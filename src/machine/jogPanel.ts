@@ -43,8 +43,8 @@ const keyboardJogs = new Map<string, Jog>([
   ["ArrowRight", xNegJog],
   ["ArrowUp", yNegJog],
   ["ArrowDown", yPosJog],
-  ["PageDown", zPosJog],
-  ["PageUp", zNegJog],
+  ["PageDown", zNegJog],
+  ["PageUp", zPosJog],
 ])
 
 
