@@ -48,6 +48,7 @@ let axis = {
   mpg: {
     a_pin: pin(PinCap.Input),
     b_pin: pin(PinCap.Input),
+    pulses_per_rev: int(1, 0, 1000000),
     gain: float(1, 0.01, 1000),
     reverse: bool(false),
   },
