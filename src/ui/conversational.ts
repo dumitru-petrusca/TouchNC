@@ -1,16 +1,24 @@
-import { element, textInput, label } from './ui';
+import { element, textInput, label, panel } from './ui';
 import { column, row } from './panel';
 import { button } from './button';
 import { svgIcon, Icon } from './icons';
-import { Settings, SettingGroup, Setting, float_, int_, group, GroupSetting, SettingAttr } from '../config/settings';
+import { Settings, SettingGroup, Setting, float_, int_, group, GroupSetting, SettingAttr, IntegerSetting, FloatSetting } from '../config/settings';
 import { SettingsUI } from '../config/settingsui';
 import { sendCommandAndGetStatus } from '../http/http';
 import { currentState } from '../machine/machine';
 import { positionChannel } from '../events/eventbus';
+import { Numpad, NumpadType } from './numpad';
+import { closeModal, pushModal } from '../dialog/modaldlg';
+import { modalClass } from '../dialog/dialogStyles';
+import { css, cssClass } from './commonStyles';
 
 class ConversationalSettings extends Settings {
     root: SettingGroup;
     onConfigChange?: () => void;
+
+    getGrpVal<T>(group: SettingGroup, name: string, def: T): T {
+        return (group.getSetting(name)?.getValue() as T) ?? def;
+    }
 
     constructor() {
         super();
@@ -46,6 +54,20 @@ class ConversationalSettings extends Settings {
 
         this.root.groups.push(gridPattern);
         gridPattern.setParent(this.root);
+
+        // Placeholder Groups for UI Expansion
+        const addPlaceholder = (name: string) => {
+            const g = new SettingGroup("conversational/" + name, 0);
+            g.name = name;
+            this.root.groups.push(g);
+            g.setParent(this.root);
+        };
+
+        addPlaceholder("edge_probing");
+        addPlaceholder("midpoint_probing");
+        addPlaceholder("hole_center_probing");
+        addPlaceholder("rectangular_pocket");
+        addPlaceholder("circular_pocket");
 
         // Operation Selector (GroupSetting)
         // "this" refers to the group containing the setting (root)
@@ -99,18 +121,194 @@ let currentHoleIndex = 0;
 let lastHoleIndex = -1;
 let currentGroup: SettingGroup | undefined; // For position updates
 
+const patternGridClass = cssClass("pattern-grid", css`
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 15px;
+    width: 900px;
+    margin: auto;
+    background: rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(10px);
+    padding: 30px;
+    border-radius: 20px;
+    border: 1px solid rgba(51, 122, 183, 0.3);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
+    font-family: 'Inter', 'Segoe UI', sans-serif;
+`);
+
+const patternTileClass = cssClass("pattern-tile", css`
+    background: linear-gradient(135deg, #ffffff 0%, #f6f8fa 100%);
+    color: #333;
+    padding: 20px;
+    border-radius: 12px;
+    text-align: center;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid #e1e4e8;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    height: 160px;
+    font-size: 1rem;
+    transition: all 0.2s ease;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+    touch-action: manipulation;
+`);
+
+const patternActiveTileClass = cssClass("pattern-tile-active", css`
+    background: linear-gradient(135deg, #e8f5e9 0%, #c8e6c9 100%);
+    border-color: #4CAF50;
+    box-shadow: inset 0 2px 4px rgba(0,0,0,0.1);
+`);
+
+const patternCancelTileClass = cssClass("pattern-cancel-tile", css`
+    background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
+    border-color: #dee2e6;
+`);
+
+const patternHeaderClass = cssClass("pattern-header", css`
+    grid-column: span 3;
+    background: linear-gradient(90deg, #337AB7 0%, #2e6da4 100%);
+    color: white;
+    text-align: center;
+    padding: 20px;
+    border-radius: 12px;
+    margin-bottom: 20px;
+    font-weight: 800;
+    font-size: 1.6rem;
+    letter-spacing: 1px;
+    box-shadow: 0 4px 10px rgba(51, 122, 183, 0.3);
+`);
+
+function getPatternIcon(value: string): string {
+    const size = "40";
+    const color = "#337AB7";
+    switch (value) {
+        case "circular_pattern":
+            return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" stroke-dasharray="2 2"/><circle cx="12" cy="3" r="2" fill="${color}"/><circle cx="12" cy="21" r="2" fill="${color}"/><circle cx="3" cy="12" r="2" fill="${color}"/><circle cx="21" cy="12" r="2" fill="${color}"/></svg>`;
+        case "grid_pattern":
+            return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="6" rx="1" fill="${color}"/><rect x="15" y="3" width="6" height="6" rx="1" fill="${color}"/><rect x="3" y="15" width="6" height="6" rx="1" fill="${color}"/><rect x="15" y="15" width="6" height="6" rx="1" fill="${color}"/></svg>`;
+        case "edge_probing":
+            return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2"><line x1="4" y1="20" x2="20" y2="20"/><line x1="4" y1="4" x2="4" y2="20"/><circle cx="8" cy="12" r="3" fill="${color}"/><path d="M8 12h8" stroke-dasharray="2 2"/></svg>`;
+        case "midpoint_probing":
+            return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2"><line x1="4" y1="4" x2="4" y2="20"/><line x1="20" y1="4" x2="20" y2="20"/><circle cx="12" cy="12" r="3" fill="${color}"/></svg>`;
+        case "hole_center_probing":
+            return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2"><circle cx="12" cy="12" r="8" stroke-dasharray="2 2"/><circle cx="12" cy="12" r="3" fill="${color}"/><path d="M12 2v20M2 12h20"/></svg>`;
+        case "rectangular_pocket":
+            return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2"><rect x="4" y="6" width="16" height="12" rx="2" stroke-dasharray="2 2"/><path d="M12 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" fill="${color}"/></svg>`;
+        case "circular_pocket":
+            return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2"><circle cx="12" cy="12" r="8" stroke-dasharray="4 2"/><circle cx="12" cy="12" r="3" fill="${color}"/></svg>`;
+        default:
+            return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2"><circle cx="12" cy="12" r="10"/></svg>`;
+    }
+}
+
+function openPatternSelector(root: SettingGroup, onSelect: () => void) {
+    const op = root.getSetting("operation") as GroupSetting;
+    const currentVal = op.getSelectedGroup()?.name;
+    const options = op.options.filter(o => o.value !== "NONE");
+
+    const tiles = options.map(opt => {
+        const isActive = opt.value === currentVal;
+        const iconSource = getPatternIcon(opt.value);
+        const icon = element('div', '', undefined, iconSource);
+        const label = element('div', '', undefined, opt.text.toUpperCase());
+
+        const tile = panel("", isActive ? patternTileClass.plus(patternActiveTileClass) : patternTileClass, [
+            icon,
+            label
+        ]);
+        tile.onclick = () => {
+            op.setValue(opt.value);
+            closeModal();
+            onSelect();
+        };
+        return tile;
+    });
+
+    const cancelIcon = `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#666" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
+    const cancelTile = panel("", patternTileClass.plus(patternCancelTileClass), [
+        element('div', '', undefined, cancelIcon),
+        element('div', '', undefined, "CANCEL")
+    ]);
+    cancelTile.onclick = () => closeModal();
+
+    const dialog = panel("", modalClass, [
+        panel("", patternGridClass, [
+            panel("", patternHeaderClass, "SELECT OPERATION"),
+            ...tiles,
+            // With 7 options + 1 cancel = 8 items. 
+            // Total grid items to align Cancel to bottom right: 3 * N.
+            // 7 tiles + cancel = 8. We need 1 spacer to make it 9.
+            ...(new Array(3 - ((tiles.length + 1) % 3 || 3)).fill(0).map(() => panel("", cssClass("spacer", css`visibility:hidden;`)))),
+            cancelTile
+        ])
+    ]);
+
+    document.body.appendChild(dialog);
+    pushModal(dialog, () => document.body.removeChild(dialog));
+}
+
+interface SettingHotspot {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    setting?: Setting<any, any>;
+    action?: () => void;
+}
+let settingHotspots: SettingHotspot[] = [];
+
+function drawSettingLabel(ctx: CanvasRenderingContext2D, x: number, y: number, labelText: string, value: string, setting: Setting<any, any>, width: number = 140) {
+    const h = 40;
+    const w = width;
+
+    // Map long labels to short codes
+    const map: Record<string, string> = {
+        "Diam": "D",
+        "Holes": "N",
+        "Start Angle": "α",
+        "Center X": "CX",
+        "Center Y": "CY",
+        "Start X": "SX",
+        "Start Y": "SY",
+        "Angle": "A",
+        "Count X": "NX",
+        "Delta X": "DX",
+        "Count Y": "NY",
+        "Delta Y": "DY"
+    };
+    const label = map[labelText] || labelText;
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Text format: "LABEL = VALUE"
+    ctx.fillStyle = '#222';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${label} = ${value}`, 0, h / 2);
+
+    // Hotspot for touch
+    settingHotspots.push({ x, y, w, h, setting });
+    ctx.restore();
+}
+
 export function conversationalPanel() {
     // Ensure settings are "loaded"
     convSettings.load().then(() => { });
 
     const canvas = element('canvas', 'conv-canvas', undefined) as HTMLCanvasElement;
-    canvas.width = 600;
-    canvas.height = 600;
+    canvas.width = 1000;
+    canvas.height = 700;
     canvas.style.width = "100%";
     canvas.style.height = "100%";
     canvas.style.objectFit = "contain";
     canvas.style.border = "1px solid #ccc";
-    canvas.style.backgroundColor = "#fff";
+    canvas.style.backgroundColor = "#f0f0f0"; // Lighter background
     canvas.style.alignSelf = "center";
 
     const contentDiv = column('conv-content').build();
@@ -124,24 +322,16 @@ export function conversationalPanel() {
         canvas.onclick = null;
         convSettings.onConfigChange = undefined;
 
-        // Create Main Pane (Handles Selector + Active Subgroup)
-        const pane = convUI.createPane(convSettings.root);
-        pane.style.height = "100%";
-        pane.style.overflowY = "auto";
-
         // Reset state
         currentHoleIndex = 0;
         lastHoleIndex = -1;
 
-        // Layout
-        const splitLayout = row()
-            .gap("10px")
-            .add("1fr", pane)
-            .add("2fr", canvas)
+        const layout = column()
+            .add("1fr", canvas)
             .build();
-        splitLayout.style.height = "100%";
+        layout.style.height = "100%";
 
-        contentDiv.appendChild(splitLayout);
+        contentDiv.appendChild(layout);
 
         // Initial Draw
         drawPattern(canvas, convSettings.root);
@@ -153,9 +343,6 @@ export function conversationalPanel() {
 
             if (!group) return;
 
-            // Common Calculations for Scale & Transform
-            // Note: We duplicate draw logic here to map click -> world. 
-            // Ideally should refactor into a shared "getPointsAndTransform" helper.
             const rect = canvas.getBoundingClientRect();
             // DOM Scale (if CSS size != attribute size)
             const scaleX_DOM = canvas.width / rect.width;
@@ -163,111 +350,25 @@ export function conversationalPanel() {
             const clickX_Canv = (e.clientX - rect.left) * scaleX_DOM;
             const clickY_Canv = (e.clientY - rect.top) * scaleY_DOM;
 
-            const w = canvas.width;
-            const h = canvas.height;
-            const padding = 20;
+            // --- Hit Test Settings ---
+            for (const hs of settingHotspots) {
+                if (clickX_Canv >= hs.x && clickX_Canv <= hs.x + hs.w &&
+                    clickY_Canv >= hs.y && clickY_Canv <= hs.y + hs.h) {
 
-            let points: { x: number, y: number, i: number }[] = [];
+                    if (hs.action) {
+                        hs.action();
+                    } else if (hs.setting) {
+                        const s = hs.setting;
+                        let type = NumpadType.FLOAT;
+                        if (s instanceof IntegerSetting) type = NumpadType.INTEGER;
 
-            // --- Generate Points based on Type ---
-            if (group.name === "circular_pattern") {
-                const cx = group.getSetting<number>("cx")?.getValue() ?? 0;
-                const cy = group.getSetting<number>("cy")?.getValue() ?? 0;
-                const dia = group.getSetting<number>("dia")?.getValue() ?? 50;
-                const count = group.getSetting<number>("count")?.getValue() ?? 6;
-                const startAngle = group.getSetting<number>("start_angle")?.getValue() ?? 0;
-                const angleSpan = group.getSetting<number>("angle_span")?.getValue() ?? 360;
-                const radius = dia / 2;
-
-                let step = 0;
-                if (count > 0) {
-                    if (Math.abs(angleSpan - 360) < 0.001) step = 360 / count;
-                    else step = count > 1 ? angleSpan / (count - 1) : 0;
-                }
-
-                for (let i = 0; i < count; i++) {
-                    const angleDeg = startAngle + (i * step);
-                    const angleRad = angleDeg * Math.PI / 180;
-                    const rx = radius * Math.cos(angleRad);
-                    const ry = radius * Math.sin(angleRad);
-                    points.push({ x: cx + rx, y: cy + ry, i });
-                }
-            } else if (group.name === "grid_pattern") {
-                const sx = group.getSetting<number>("sx")?.getValue() ?? 0;
-                const sy = group.getSetting<number>("sy")?.getValue() ?? 0;
-                const nx = group.getSetting<number>("nx")?.getValue() ?? 1;
-                const ny = group.getSetting<number>("ny")?.getValue() ?? 1;
-                const dx = group.getSetting<number>("dx")?.getValue() ?? 10;
-                const dy = group.getSetting<number>("dy")?.getValue() ?? 10;
-                const angle = group.getSetting<number>("angle")?.getValue() ?? 0;
-
-                const rad = angle * Math.PI / 180;
-                const cos = Math.cos(rad);
-                const sin = Math.sin(rad);
-
-                let idx = 0;
-                for (let iy = 0; iy < ny; iy++) {
-                    for (let ix = 0; ix < nx; ix++) {
-                        // Local grid coords
-                        const lgx = ix * dx;
-                        const lgy = iy * dy;
-
-                        // Rotate
-                        const rgx = lgx * cos - lgy * sin;
-                        const rgy = lgx * sin + lgy * cos;
-
-                        // Translate
-                        points.push({ x: sx + rgx, y: sy + rgy, i: idx++ });
-                    }
-                }
-            } else {
-                return;
-            }
-
-            // --- Determine Bounds & Scale ---
-            if (points.length === 0) return;
-            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-            points.forEach(p => {
-                if (p.x < minX) minX = p.x;
-                if (p.x > maxX) maxX = p.x;
-                if (p.y < minY) minY = p.y;
-                if (p.y > maxY) maxY = p.y;
-            });
-
-            // Prevent singular bounds
-            if (maxX - minX < 1) { maxX += 1; minX -= 1; }
-            if (maxY - minY < 1) { maxY += 1; minY -= 1; }
-
-            const scaleX = (w - 2 * padding) / (maxX - minX);
-            const scaleY = (h - 2 * padding) / (maxY - minY);
-            const scale = Math.min(scaleX, scaleY);
-
-            // Center calculation (centers the bounding box on canvas)
-            const midX = (minX + maxX) / 2;
-            const midY = (minY + maxY) / 2;
-
-            // --- Hit Test ---
-            for (const pt of points) {
-                // World -> Canvas
-                const px = w / 2 + (pt.x - midX) * scale;
-                const py = h / 2 - (pt.y - midY) * scale; // Flip Y
-
-                const distSq = (clickX_Canv - px) ** 2 + (clickY_Canv - py) ** 2;
-                if (distSq < 25 * 25) {
-                    // Hit!
-                    lastHoleIndex = pt.i;
-                    const count = points.length;
-
-                    sendCommandAndGetStatus("G90")
-                        .then(() => sendCommandAndGetStatus(`G0 X${pt.x.toFixed(4)} Y${pt.y.toFixed(4)}`))
-                        .then(() => {
-                            currentHoleIndex = pt.i + 1;
-                            if (currentHoleIndex >= count) currentHoleIndex = 0;
+                        new Numpad(type, () => "" + s.getValue(), v => {
+                            s.setValue(Number(v));
+                            convSettings.saveSetting(s);
                             drawPattern(canvas, convSettings.root);
                         });
-
-                    drawPattern(canvas, convSettings.root);
-                    break;
+                    }
+                    return;
                 }
             }
         };
@@ -305,141 +406,249 @@ function drawPattern(canvas: HTMLCanvasElement, root: SettingGroup) {
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
 
+    // Background
+    ctx.fillStyle = '#f0f0f0';
+    ctx.fillRect(0, 0, w, h);
+
     if (!group || (group.name !== "circular_pattern" && group.name !== "grid_pattern")) {
         ctx.fillStyle = "#888";
         ctx.textAlign = "center";
         ctx.font = "20px sans-serif";
-        ctx.fillText("Visualization not implemented for this type", w / 2, h / 2);
+        ctx.fillText("Select a pattern type to begin", w / 2, h / 2);
         return;
+        // Even if no group is selected, we still want the icon to be clickable
+        // to open the pattern selection modal.
     }
 
-    // Update active group ref for position updates
     currentGroup = group;
+    settingHotspots = [];
 
-    let points: { x: number, y: number, i: number }[] = [];
+    // --- Draw Pattern Icon (Top Left) ---
+    const iconX = 10, iconY = 10;
+    const iconS = 40;
 
-    // --- Generate Points ---
+    // Draw Grid Icon (3x3 dots for 'Menu')
+    const dotSize = 4;
+    const spacing = 10;
+    ctx.fillStyle = '#555';
+    for (let ix = 0; ix < 3; ix++) {
+        for (let iy = 0; iy < 3; iy++) {
+            ctx.beginPath();
+            ctx.arc(iconX + 10 + ix * spacing, iconY + 10 + iy * spacing, dotSize / 2, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    settingHotspots.push({
+        x: iconX, y: iconY, w: iconS, h: iconS,
+        action: () => {
+            openPatternSelector(root, () => drawPattern(canvas, root));
+        }
+    });
+
+    // --- Visualization Params ---
+    const topViewCenterY = h * 0.5;
+    const centerX = w / 2;
+    const topViewSize = h * 0.8;
+
     if (group.name === "circular_pattern") {
-        const cx = group.getSetting<number>("cx")?.getValue() ?? 0;
-        const cy = group.getSetting<number>("cy")?.getValue() ?? 0;
-        const dia = group.getSetting<number>("dia")?.getValue() ?? 50;
-        const count = group.getSetting<number>("count")?.getValue() ?? 6;
-        const startAngle = group.getSetting<number>("start_angle")?.getValue() ?? 0;
-        const angleSpan = group.getSetting<number>("angle_span")?.getValue() ?? 360;
+        const dia = convSettings.getGrpVal(group, "dia", 100);
+        const count = convSettings.getGrpVal(group, "count", 6);
+        const startAngle = convSettings.getGrpVal(group, "start_angle", 0);
+        const angleSpan = convSettings.getGrpVal(group, "angle_span", 360);
+        const cx = convSettings.getGrpVal(group, "cx", 0);
+        const cy = convSettings.getGrpVal(group, "cy", 0);
+
         const radius = dia / 2;
+        const scale = (topViewSize - 100) / dia;
+        const dispR = radius * scale;
 
-        let step = 0;
-        if (count > 0) {
-            if (Math.abs(angleSpan - 360) < 0.001) step = 360 / count;
-            else step = count > 1 ? angleSpan / (count - 1) : 0;
-        }
+        // Draw main circle (Pitch Circle)
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(centerX, topViewCenterY, dispR, 0, Math.PI * 2);
+        ctx.fillStyle = '#f0f0f0';
+        ctx.fill();
+        ctx.strokeStyle = '#333';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 5]); // Dotted line
+        ctx.stroke();
+        ctx.restore();
 
+        // Draw center crosshair
+        ctx.beginPath();
+        ctx.moveTo(centerX - 10, topViewCenterY); ctx.lineTo(centerX + 10, topViewCenterY);
+        ctx.moveTo(centerX, topViewCenterY - 10); ctx.lineTo(centerX, topViewCenterY + 10);
+        ctx.strokeStyle = '#333';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.beginPath(); ctx.arc(centerX, topViewCenterY, 3, 0, 2 * Math.PI); ctx.stroke();
+
+        // Draw holes
+        let step = (Math.abs(angleSpan - 360) < 0.01) ? (360 / count) : (count > 1 ? angleSpan / (count - 1) : 0);
         for (let i = 0; i < count; i++) {
-            const angleDeg = startAngle + (i * step);
-            const angleRad = angleDeg * Math.PI / 180;
-            const rx = radius * Math.cos(angleRad);
-            const ry = radius * Math.sin(angleRad);
-            points.push({ x: cx + rx, y: cy + ry, i });
-        }
-    } else if (group.name === "grid_pattern") {
-        const sx = group.getSetting<number>("sx")?.getValue() ?? 0;
-        const sy = group.getSetting<number>("sy")?.getValue() ?? 0;
-        const nx = group.getSetting<number>("nx")?.getValue() ?? 1;
-        const ny = group.getSetting<number>("ny")?.getValue() ?? 1;
-        const dx = group.getSetting<number>("dx")?.getValue() ?? 10;
-        const dy = group.getSetting<number>("dy")?.getValue() ?? 10;
-        const angle = group.getSetting<number>("angle")?.getValue() ?? 0;
+            const holeAngle = (startAngle + i * step);
+            const angRad = holeAngle * Math.PI / 180;
+            const worldHX = cx + radius * Math.cos(angRad);
+            const worldHY = cy + radius * Math.sin(angRad);
 
-        const rad = angle * Math.PI / 180;
+            const hx = centerX + dispR * Math.cos(angRad);
+            const hy = topViewCenterY - dispR * Math.sin(angRad);
+
+            ctx.beginPath();
+            ctx.arc(hx, hy, 20, 0, 2 * Math.PI);
+            ctx.fillStyle = '#f0f0f0'; // Unified background
+            ctx.fill();
+            ctx.strokeStyle = '#222';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // Number (Drawn outside, further from center)
+            const numDist = 35;
+            const nx = centerX + (dispR + numDist) * Math.cos(angRad);
+            const ny = topViewCenterY - (dispR + numDist) * Math.sin(angRad);
+
+            ctx.fillStyle = '#222';
+            ctx.font = 'bold 14px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText((i + 1).toString(), nx, ny);
+
+            // Hotspot for touch
+            settingHotspots.push({
+                x: hx - 25, y: hy - 25, w: 50, h: 50,
+                action: () => {
+                    sendCommandAndGetStatus("G90")
+                        .then(() => sendCommandAndGetStatus(`G0 X${worldHX.toFixed(4)} Y${worldHY.toFixed(4)}`))
+                        .then(() => {
+                            currentHoleIndex = (i + 1) % count;
+                            drawPattern(canvas, root);
+                        });
+                }
+            });
+        }
+
+        // --- Labels Circular ---
+        let ly = 10;
+        const lx = w - 140; // Closer to top-right corner
+        drawSettingLabel(ctx, lx, ly, "Diam", dia.toFixed(3), group.getSetting("dia")!); ly += 45;
+        drawSettingLabel(ctx, lx, ly, "Holes", count.toString(), group.getSetting("count")!); ly += 45;
+        drawSettingLabel(ctx, lx, ly, "Start Angle", startAngle.toFixed(3), group.getSetting("start_angle")!); ly += 45;
+        drawSettingLabel(ctx, lx, ly, "Center X", cx.toFixed(3), group.getSetting("cx")!); ly += 45;
+        drawSettingLabel(ctx, lx, ly, "Center Y", cy.toFixed(3), group.getSetting("cy")!);
+
+
+    } else if (group.name === "grid_pattern") {
+        const sx = convSettings.getGrpVal(group, "sx", 0);
+        const sy = convSettings.getGrpVal(group, "sy", 0);
+        const nx = convSettings.getGrpVal(group, "nx", 3);
+        const ny = convSettings.getGrpVal(group, "ny", 2);
+        const dx = convSettings.getGrpVal(group, "dx", 20);
+        const dy = convSettings.getGrpVal(group, "dy", 20);
+        const ang = convSettings.getGrpVal(group, "angle", 0);
+
+        const rad = ang * Math.PI / 180;
         const cos = Math.cos(rad);
         const sin = Math.sin(rad);
+
+        // Auto-scale grid to fit
+        const gridW = Math.abs((nx - 1) * dx);
+        const gridH = Math.abs((ny - 1) * dy);
+        const scale = Math.min((w * 0.6) / (gridW || 1), (h * 0.6) / (gridH || 1));
 
         let idx = 0;
         for (let iy = 0; iy < ny; iy++) {
             for (let ix = 0; ix < nx; ix++) {
-                const lgx = ix * dx;
-                const lgy = iy * dy;
-                const rgx = lgx * cos - lgy * sin;
-                const rgy = lgx * sin + lgy * cos;
-                points.push({ x: sx + rgx, y: sy + rgy, i: idx++ });
+                const lx = ix * dx;
+                const ly = iy * dy;
+
+                // Rotated local
+                const rx = lx * cos - ly * sin;
+                const ry = lx * sin + ly * cos;
+
+                // Canvas coords
+                const hx = centerX + (rx - (gridW / 2 * cos - gridH / 2 * sin)) * scale;
+                const hy = topViewCenterY - (ry - (gridW / 2 * sin + gridH / 2 * cos)) * scale;
+
+                const worldX = sx + rx;
+                const worldY = sy + ry;
+
+                ctx.beginPath();
+                ctx.arc(hx, hy, 20, 0, 2 * Math.PI);
+                ctx.fillStyle = '#f0f0f0';
+                ctx.fill();
+                ctx.strokeStyle = '#222';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                // Number (Drawn above/right)
+                ctx.fillStyle = '#222';
+                ctx.font = 'bold 14px sans-serif';
+                ctx.textAlign = 'left';
+                ctx.fillText((idx + 1).toString(), hx + 18, hy - 18);
+
+                const holeIdx = idx;
+                settingHotspots.push({
+                    x: hx - 25, y: hy - 25, w: 50, h: 50,
+                    action: () => {
+                        sendCommandAndGetStatus("G90")
+                            .then(() => sendCommandAndGetStatus(`G0 X${worldX.toFixed(4)} Y${worldY.toFixed(4)}`))
+                            .then(() => {
+                                currentHoleIndex = (holeIdx + 1) % (nx * ny);
+                                drawPattern(canvas, root);
+                            });
+                    }
+                });
+                idx++;
             }
         }
+
+        // Labels
+        let ly = 10;
+        const lx = w - 140; // Closer to top-right corner
+        drawSettingLabel(ctx, lx, ly, "Start X", sx.toFixed(3), group.getSetting("sx")!); ly += 45;
+        drawSettingLabel(ctx, lx, ly, "Start Y", sy.toFixed(3), group.getSetting("sy")!); ly += 45;
+        drawSettingLabel(ctx, lx, ly, "Angle", ang.toFixed(3), group.getSetting("angle")!); ly += 45;
+        drawSettingLabel(ctx, lx, ly, "Count X", nx.toString(), group.getSetting("nx")!); ly += 45;
+        drawSettingLabel(ctx, lx, ly, "Delta X", dx.toFixed(3), group.getSetting("dx")!); ly += 45;
+        drawSettingLabel(ctx, lx, ly, "Count Y", ny.toString(), group.getSetting("ny")!); ly += 45;
+        drawSettingLabel(ctx, lx, ly, "Delta Y", dy.toFixed(3), group.getSetting("dy")!);
     }
-
-    // --- Determine Bounds & Scale ---
-    if (points.length === 0) return;
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    points.forEach(p => {
-        if (p.x < minX) minX = p.x;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.y > maxY) maxY = p.y;
-    });
-
-    if (maxX - minX < 1) { maxX += 1; minX -= 1; }
-    if (maxY - minY < 1) { maxY += 1; minY -= 1; }
-
-    const padding = 20;
-    const scaleX = (w - 2 * padding) / (maxX - minX);
-    const scaleY = (h - 2 * padding) / (maxY - minY);
-    const scale = Math.min(scaleX, scaleY);
-
-    const midX = (minX + maxX) / 2;
-    const midY = (minY + maxY) / 2;
-
-    // --- Draw Axis Helper ---
-    ctx.strokeStyle = '#eee';
-    ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h); ctx.stroke();
-
-    // --- Draw Points ---
-    for (const pt of points) {
-        // World -> Canvas
-        const px = w / 2 + (pt.x - midX) * scale;
-        const py = h / 2 - (pt.y - midY) * scale;
-
-        ctx.beginPath();
-        if (pt.i === lastHoleIndex) {
-            ctx.fillStyle = 'red';
-            ctx.strokeStyle = 'darkred';
-            ctx.arc(px, py, 18, 0, 2 * Math.PI);
-            ctx.fill();
-        } else if (pt.i === currentHoleIndex) {
-            ctx.fillStyle = '#ffecb3';
-            ctx.strokeStyle = '#ffb300';
-            ctx.arc(px, py, 18, 0, 2 * Math.PI);
-            ctx.fill();
-        } else {
-            ctx.fillStyle = '#ccc';
-            ctx.strokeStyle = '#999';
-            ctx.arc(px, py, 18, 0, 2 * Math.PI);
-            ctx.fill();
-        }
-        ctx.stroke();
-
-        ctx.fillStyle = 'black';
-        ctx.font = 'bold 14px sans-serif';
-        ctx.textAlign = "center";
-
-        ctx.fillText((pt.i + 1).toString(), px, py + 5);
-    }
-
-    // Draw Center/Origin Relative to bounds if visible? 
-    // Actually our view is centered on the Bounding Box of the points.
-    // The "World Origin" might be off screen. 
-    // Let's draw the World Origin if it's within logical view? 
-    // For now, center blue dot is canvas center (which is bounding box center).
-    // Let's make the canvas center dot distinct (Center of Pattern)
-    ctx.fillStyle = 'blue';
-    ctx.fillRect(w / 2 - 2, h / 2 - 2, 4, 4);
 
     // --- Draw Machine Position Crosshair ---
     if (currentState && currentState.wpos) {
+        // Determine logical bounds for translation
+        // For circular pattern, we center on (cx, cy)
+        let worldCX = 0, worldCY = 0, worldScale = 1;
+        if (group.name === "circular_pattern") {
+            worldCX = convSettings.getGrpVal(group, "cx", 0);
+            worldCY = convSettings.getGrpVal(group, "cy", 0);
+            const dia = convSettings.getGrpVal(group, "dia", 100);
+            worldScale = (topViewSize - 100) / (dia || 1);
+        } else if (group.name === "grid_pattern") {
+            const nx = convSettings.getGrpVal(group, "nx", 3);
+            const ny = convSettings.getGrpVal(group, "ny", 2);
+            const dx = convSettings.getGrpVal(group, "dx", 20);
+            const dy = convSettings.getGrpVal(group, "dy", 20);
+            const gridW = Math.abs((nx - 1) * dx);
+            const gridH = Math.abs((ny - 1) * dy);
+            worldScale = Math.min((w * 0.6) / (gridW || 1), (h * 0.6) / (gridH || 1));
+
+            // Adjust world center for grid (offset from sx, sy)
+            const ang = convSettings.getGrpVal(group, "angle", 0) * Math.PI / 180;
+            const cos = Math.cos(ang);
+            const sin = Math.sin(ang);
+            const midLX = gridW / 2;
+            const midLY = gridH / 2;
+            worldCX = convSettings.getGrpVal(group, "sx", 0) + (midLX * cos - midLY * sin);
+            worldCY = convSettings.getGrpVal(group, "sy", 0) + (midLX * sin + midLY * cos);
+        }
+
         const mx = currentState.wpos[0];
         const my = currentState.wpos[1];
 
-        const mpx = w / 2 + (mx - midX) * scale;
-        const mpy = h / 2 - (my - midY) * scale;
+        const mpx = centerX + (mx - worldCX) * worldScale;
+        const mpy = topViewCenterY - (my - worldCY) * worldScale;
 
         ctx.strokeStyle = 'green';
         ctx.lineWidth = 2;
@@ -451,19 +660,5 @@ function drawPattern(canvas: HTMLCanvasElement, root: SettingGroup) {
         ctx.stroke();
         ctx.lineWidth = 1;
     }
-
 }
 
-function option(text: string) {
-    const opt = document.createElement('option');
-    opt.text = text;
-    opt.value = text;
-    return opt;
-}
-
-function optGroup(label: string, opts: HTMLElement[]) {
-    const group = document.createElement('optgroup');
-    group.label = label;
-    opts.forEach(o => group.appendChild(o));
-    return group;
-}
