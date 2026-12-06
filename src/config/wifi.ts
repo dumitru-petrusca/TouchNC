@@ -57,8 +57,9 @@ function enable(settinPattern: string, enable: () => boolean): EnableRule {
 
 export let wifi = new WiFi()
 export let wifiUI = new SettingsUI(wifi, "wifisettings",
+    {title: "WiFi", mode: "restart"},
     enable("^Hostname$", () => wifi.getSelect("MDNS/Enable")!.getValue() == "ON"),
     enable("^Sta/.*", () => ["STA", "STA>AP"].includes(getWiFiMode()!.getValue())),
-    enable("^Sta/IP$", () => wifi.getSelect("Sta/IPMode")!.getValue() == "Static"),
+    enable("^Sta/(IP|Gateway|Netmask)$", () => wifi.getSelect("Sta/IPMode")!.getValue() == "Static"),
     enable("^AP/.*", () => ["AP", "STA>AP"].includes(getWiFiMode()!.getValue())),
 )

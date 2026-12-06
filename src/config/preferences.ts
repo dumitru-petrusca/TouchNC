@@ -144,7 +144,8 @@ function createSettings(js: any) {
       select_(CONNECTION_MONITORING, js[CONNECTION_MONITORING], ["None", "Report"]),
       int_(RECOVER_AFTER, js[RECOVER_AFTER], 1, 60000),
     ]),
-    new SettingGroup("/tool_length_offset", SettingAttr.VIRTUAL, [
+    // Edited on the Tools page; kept here (hidden) so it is still loaded and saved in touchnc.json.
+    new SettingGroup("/tool_length_offset", SettingAttr.VIRTUAL | SettingAttr.HIDDEN, [
       new SelectSetting(PROBE_TYPE, js[PROBE_TYPE], [new SelectOption(0, "manual", "Manual"), new SelectOption(1, "probe", "Probe")]),
       float_(PROBE_OFFSET, js[PROBE_OFFSET], 0, 10000),
       float_(PROBE_FEED, js[PROBE_FEED], 0, 10000),

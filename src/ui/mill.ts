@@ -26,7 +26,8 @@ import { column } from './panel';
 import { AlertDialog } from '../dialog/alertdlg';
 import { MachineUI } from "./machine";
 
-import { manualPanel } from './conversational';
+import {manualPanel} from './conversational';
+import {openCalculator} from './numpad';
 
 export class MillUI implements MachineUI {
 
@@ -68,6 +69,7 @@ export function millNavPanel(): HTMLElement {
   return panel('', navRowClass, [
     createMenu('dropdown', "Menu", "left", [
       new MenuItem("Stop program", stopProgram, false, canStopProgram),
+      new MenuItem("Calculator", () => openCalculator()),
       new MenuItem("Status", () => new StatusDialog()),
       new MenuItem("Pins", () => new AlertDialog("Pins", currentState.pins)),
       new MenuItem("Files", () => new FSDialog(FSType.Local), true),

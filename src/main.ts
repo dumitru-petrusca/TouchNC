@@ -55,8 +55,8 @@ const buildUI = (container: HTMLElement) => {
       addTab(new Tab(TAB_TOOLS, Icon.tools, 'Tool Table', toolsTab, requestTools));
     }
 
-    let preferencesUI = new SettingsUI(preferences, "preferences");
-    let machineSettingsUI = new SettingsUI(machineSettings, "machineSettings")
+    let preferencesUI = new SettingsUI(preferences, "preferences", {title: "Preferences", mode: "auto"});
+    let machineSettingsUI = new SettingsUI(machineSettings, "machineSettings", {title: "Machine Settings", mode: "save", filters: true});
 
     // settings, WiFi and preferences (reporting, saved to the controller) are locked while a program runs
     addTab(new Tab(TAB_SETTINGS, Icon.cog, 'Settings', unsafeWhileRunning(machineSettingsUI.create()), () => machineSettingsUI.loadAndDisplay()));

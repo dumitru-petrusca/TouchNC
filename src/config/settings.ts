@@ -312,6 +312,11 @@ export abstract class Settings {
       .then(settings => this.settings = settings)
   }
 
+  reload(): Promise<SettingGroup> {
+    this.settings = undefined;
+    return this.load();
+  }
+
   parseSetting(s: any): Setting<any, any> {
     switch (s.T) {
       case "I":

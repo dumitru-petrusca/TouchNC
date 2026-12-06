@@ -19,6 +19,7 @@ import {JogPanel} from '../machine/jogPanel';
 import {AlertDialog} from '../dialog/alertdlg';
 import {MachineUI} from "./machine";
 import {canStopProgram, stopProgram} from './program';
+import {openCalculator} from './numpad';
 
 export class LatheUI implements MachineUI {
   manualTab(): HTMLElement | null {
@@ -67,6 +68,7 @@ export function latheNavPanel() {
   return panel('', navRowClass, [
     createMenu('dropdown', "Menu", "left", [
       new MenuItem("Stop program", stopProgram, false, canStopProgram),
+      new MenuItem("Calculator", () => openCalculator()),
       new MenuItem("Status", () => new StatusDialog()),
       new MenuItem("Files", () => new FSDialog(FSType.Local), true),
       new MenuItem("Homing", homeAll, true),

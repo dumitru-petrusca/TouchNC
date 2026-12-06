@@ -58,6 +58,7 @@ export function globalCss(selector: string, css: Css) {
 // ---- Theme: colours and the two text sizes. Light is the default; Dark is chosen in Preferences.
 // Text sizes are in rem (the root font is 10px), so they don't compound when nested.
 globalCss(':root', css`
+  color-scheme: light;
   --text-normal: 2.72rem;
   --text-small: 2.08rem;
 
@@ -65,6 +66,12 @@ globalCss(':root', css`
   --text: #000000;
   --muted: #8a8a8a;
   --panel-bg: #ffffff;
+  --card-bg: #f6f8fa;
+  --card-header: #e6ecf2;
+  --card-configured-header: #d8eedc;
+  --card-configured-accent: #3f9a3f;
+  --card-border: #c5d1dc;
+  --row-sep: rgba(0, 0, 0, 0.08);
   --border: #5755d9;
   --btn-bg: #add8e6;
   --btn-text: #000000;
@@ -73,6 +80,7 @@ globalCss(':root', css`
   --btn-on-bg: #9bd89b;
   --btn-on-ring: #3f9a3f;
   --input-bg: #e0ffff;
+  --calc-util-bg: #eef2f6;
   --menu-bg: #f9f9f9;
   --menu-hover: #e0e0e0;
   --viewer-bg: #ffffff;
@@ -82,10 +90,17 @@ globalCss(':root', css`
 `)
 
 globalCss(':root[data-theme="dark"]', css`
+  color-scheme: dark;
   --bg: #15181c;
   --text: #e8e8e8;
   --muted: #8d97a1;
   --panel-bg: #1e2227;
+  --card-bg: #1e2227;
+  --card-header: #252b33;
+  --card-configured-header: #1d3226;
+  --card-configured-accent: #4aa85b;
+  --card-border: #36404d;
+  --row-sep: rgba(255, 255, 255, 0.07);
   --border: #3b4452;
   --btn-bg: #27496d;
   --btn-text: #eef4fa;
@@ -94,6 +109,7 @@ globalCss(':root[data-theme="dark"]', css`
   --btn-on-bg: #2e7a3a;
   --btn-on-ring: #7fd68e;
   --input-bg: #1f3a44;
+  --calc-util-bg: #2a3038;
   --menu-bg: #1e2227;
   --menu-hover: #2c333b;
   --viewer-bg: #1e2227;
@@ -124,7 +140,7 @@ export const textInputClass = cssClass("textInput", css`
 
 cssClass("textInput:disabled", css`
   background: var(--btn-disabled-bg);
-  color: var(--text);
+  color: var(--btn-disabled-text);
 `)
 
 export const btnClass = cssClass("btn", css`
