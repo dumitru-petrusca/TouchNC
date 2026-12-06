@@ -1,0 +1,508 @@
+import {GCodeModel, MoveKind} from './gcodeModel';
+import {STOCK_COLORS, StockBox, StockMesh, stockVolume} from './stockBox';
+import {MAX_GRID_CELL, MAX_GRID_CELLS} from './simMethod';
+
+/**
+ * Height-grid ("Z-buffer") simulation for 3D work such as reliefs: the stock top is a grid of
+ * heights, and every move lowers the cells under it to the lowest point the tool reaches there.
+ * The tool shape (flat, ball, V) enters as the height of the cutting surface at a distance d
+ * from the tool axis; for sloped moves the lowest point along the move is found per cell.
+ * Detail is limited to the cell size, so vertical walls show small steps.
+ */
+
+export interface GridInput {
+  x0: number, y0: number
+  nx: number, ny: number
+  cell: number
+  top: number, bottom: number
+  /** Straight segments, 6 floats each (x0, y0, z0, x1, y1, z1). */
+  segs: Float32Array
+  /** Per segment: tool radius, shape (0 flat, 1 ball, 2 V, 3 bull), and for V 1/tan(half angle), for bull the corner radius. */
+  tools: Float32Array
+  colors: { top: number[], side: number[], wall: number[], floorShallow: number[], floorDeep: number[] }
+  /** Round stock: a cylinder of this radius around (cx, cy); 0 for a box. */
+  radius?: number
+  /** Tube: radius of the hole (0 for none). */
+  innerRadius?: number
+  cx?: number
+  cy?: number
+}
+
+export interface GridOutput {
+  positions: Float32Array
+  normals: Float32Array
+  colors: Float32Array
+  index: Uint32Array
+  volume: number
+  maxDepth: number
+}
+
+/** Grid cell size (mm) for a stock block: as fine as MAX_GRID_CELLS allows, but not finer than 0.05 mm. */
+export function gridCellSize(stock: StockBox): number {
+  const area = (stock.x1 - stock.x0) * (stock.y1 - stock.y0);
+  return Math.min(MAX_GRID_CELL, Math.max(0.05, Math.sqrt(area / MAX_GRID_CELLS)));
+}
+
+/** Turns the model's moves into straight segments with their tools, plus warnings. */
+export function buildGridInput(model: GCodeModel, stock: StockBox, cell = gridCellSize(stock)) {
+  const segs: number[] = [];
+  const tools: number[] = [];
+  const warnings: string[] = [];
+  let rapidCuts = 0;
+  let minZ = Infinity;
+  const tol = Math.min(0.01, cell / 4);
+  for (const m of model.moves) {
+    if (Math.min(m.z0, m.z1) >= stock.top) {
+      continue;
+    }
+    minZ = Math.min(minZ, m.z0, m.z1);
+    const sideways = !!m.arc || Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-6;
+    if (m.kind == MoveKind.Rapid && (sideways || m.z1 < m.z0)) {
+      rapidCuts++;
+    }
+    const t = m.tool;
+    const shape = t.shape == 'ball' ? 1 : t.shape == 'v' ? 2 : t.shape == 'bull' ? 3 : 0;
+    const k = shape == 2 ? 1 / Math.tan(Math.max(1, Math.min(179, t.angle)) * Math.PI / 360)
+        : shape == 3 ? Math.min(t.cornerRadius ?? 0, t.diameter / 2) : 0;
+    const push = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
+      segs.push(ax, ay, az, bx, by, bz);
+      tools.push(t.diameter / 2, shape, k);
+    };
+    if (m.arc) {
+      const {cx, cy, r, a0, sweep} = m.arc;
+      const step = r > tol ? 2 * Math.acos(1 - tol / r) : Math.PI / 4;
+      const n = Math.min(10000, Math.max(1, Math.ceil(Math.abs(sweep) / step)));
+      let px = m.x0, py = m.y0, pz = m.z0;
+      for (let i = 1; i <= n; i++) {
+        const a = a0 + sweep * i / n;
+        const qx = i == n ? m.x1 : cx + r * Math.cos(a);
+        const qy = i == n ? m.y1 : cy + r * Math.sin(a);
+        const qz = m.z0 + (m.z1 - m.z0) * i / n;
+        push(px, py, pz, qx, qy, qz);
+        px = qx;
+        py = qy;
+        pz = qz;
+      }
+    } else {
+      push(m.x0, m.y0, m.z0, m.x1, m.y1, m.z1);
+    }
+  }
+  if (rapidCuts > 0) {
+    warnings.push(`${rapidCuts} rapid move${rapidCuts > 1 ? 's' : ''} (G0) cut into the stock`);
+  }
+  if (minZ < stock.bottom - 1e-3) {
+    warnings.push(`Cuts go ${(stock.bottom - minZ).toFixed(2)} mm below the bottom of the stock`);
+  }
+  const nx = Math.max(2, Math.round((stock.x1 - stock.x0) / cell) + 1);
+  const ny = Math.max(2, Math.round((stock.y1 - stock.y0) / cell) + 1);
+  const input: GridInput = {
+    x0: stock.x0, y0: stock.y0, nx, ny, cell, top: stock.top, bottom: stock.bottom,
+    radius: stock.round ? (stock.x1 - stock.x0) / 2 : 0, cx: (stock.x0 + stock.x1) / 2, cy: (stock.y0 + stock.y1) / 2,
+    innerRadius: stock.round ? (stock.inner ?? 0) / 2 : 0,
+    segs: new Float32Array(segs), tools: new Float32Array(tools),
+    colors: {
+      top: STOCK_COLORS.top, side: STOCK_COLORS.side, wall: STOCK_COLORS.wall,
+      floorShallow: STOCK_COLORS.floorShallow, floorDeep: STOCK_COLORS.floorDeep
+    },
+  };
+  return {input, warnings};
+}
+
+/**
+ * The simulation proper. Must stay self-contained (no references outside its body): it is also
+ * run in a Web Worker created from its source text.
+ */
+export function computeHeightGrid(inp: GridInput): GridOutput {
+  const {x0, y0, nx, ny, cell, top, bottom, segs, tools, colors: pal} = inp;
+  const h = new Float32Array(nx * ny).fill(top);
+
+  // height of the cutting surface above the tool tip at squared distance d2 from the axis
+  // (bull nose: flat out to R - k, then a quarter circle of radius k)
+  const profile = (shape: number, R: number, k: number, d2: number) => {
+    if (shape == 1) {
+      return R - Math.sqrt(Math.max(0, R * R - d2));
+    }
+    if (shape == 2) {
+      return Math.sqrt(d2) * k;
+    }
+    if (shape == 3) {
+      const e = Math.sqrt(d2) - (R - k);
+      return e <= 0 ? 0 : k - Math.sqrt(Math.max(0, k * k - e * e));
+    }
+    return 0;
+  };
+
+  const nseg = segs.length / 6;
+  for (let s = 0; s < nseg; s++) {
+    const ax = segs[6 * s], ay = segs[6 * s + 1], az = segs[6 * s + 2];
+    const bx = segs[6 * s + 3], by = segs[6 * s + 4], bz = segs[6 * s + 5];
+    const R = tools[3 * s], shape = tools[3 * s + 1], k = tools[3 * s + 2];
+    const zLow = Math.min(az, bz);
+    if (zLow >= top || R <= 0) {
+      continue;
+    }
+    const R2 = R * R;
+    const dx = bx - ax, dy = by - ay, dz = bz - az, L2 = dx * dx + dy * dy;
+    // height of the tool's cutting surface over the cell (ex, ey from the start) with the tip at t
+    const sweep = (t: number, ex: number, ey: number) => {
+      const qx = ex - t * dx, qy = ey - t * dy;
+      return az + dz * t + profile(shape, R, k, Math.min(R2, qx * qx + qy * qy));
+    };
+    const i0 = Math.max(0, Math.ceil((Math.min(ax, bx) - R - x0) / cell));
+    const i1 = Math.min(nx - 1, Math.floor((Math.max(ax, bx) + R - x0) / cell));
+    const j0 = Math.max(0, Math.ceil((Math.min(ay, by) - R - y0) / cell));
+    const j1 = Math.min(ny - 1, Math.floor((Math.max(ay, by) + R - y0) / cell));
+    for (let j = j0; j <= j1; j++) {
+      const ey = y0 + j * cell - ay;
+      const row = j * nx;
+      for (let i = i0; i <= i1; i++) {
+        const idx = row + i;
+        if (h[idx] <= zLow) {
+          continue;  // already at least as deep as this move can go
+        }
+        const ex = x0 + i * cell - ax;
+        let z: number;
+        if (L2 < 1e-12) {  // plunge or retract
+          const d2 = ex * ex + ey * ey;
+          if (d2 > R2) {
+            continue;
+          }
+          z = zLow + profile(shape, R, k, d2);
+        } else if (Math.abs(dz) < 1e-9) {  // level move: lowest at the closest point
+          const t = Math.max(0, Math.min(1, (ex * dx + ey * dy) / L2));
+          const qx = ex - t * dx, qy = ey - t * dy;
+          const d2 = qx * qx + qy * qy;
+          if (d2 > R2) {
+            continue;
+          }
+          z = az + profile(shape, R, k, d2);
+        } else {  // sloped move: the part of the move within reach of the cell is [t1, t2]
+          const b = ex * dx + ey * dy, c = ex * ex + ey * ey;
+          const disc = b * b - L2 * (c - R2);
+          if (disc < 0) {
+            continue;
+          }
+          const sq = Math.sqrt(disc);
+          const t1 = Math.max(0, (b - sq) / L2), t2 = Math.min(1, (b + sq) / L2);
+          if (t1 > t2) {
+            continue;
+          }
+          if (shape == 0) {
+            z = az + dz * (dz > 0 ? t1 : t2);
+          } else if (shape == 3) {
+            // bull nose: the height over the cell is convex in t (a convex, non-decreasing profile
+            // of a convex distance), so a golden-section search finds the minimum
+            let lo = t1, hi = t2;
+            for (let n = 0; n < 40 && (hi - lo) * Math.sqrt(L2) > cell * 0.01; n++) {
+              const m1 = hi - 0.618034 * (hi - lo), m2 = lo + 0.618034 * (hi - lo);
+              if (sweep(m1, ex, ey) < sweep(m2, ex, ey)) {
+                hi = m2;
+              } else {
+                lo = m1;
+              }
+            }
+            z = Math.min(sweep((lo + hi) / 2, ex, ey), sweep(t1, ex, ey), sweep(t2, ex, ey));
+          } else {
+            // The height over the cell is convex in t, so its minimum is the stationary point,
+            // clamped to [t1, t2]. Writing the offset from the cell as a (along the move) and p
+            // (perpendicular, constant), the stationary point has a closed form for both shapes.
+            const Lxy = Math.sqrt(L2);
+            const p2 = Math.max(0, c - b * b / L2);
+            let a: number;
+            if (shape == 1) {  // ball: dz * sqrt(R^2 - p^2 - a^2) = -Lxy * a
+              a = -dz * Math.sqrt(Math.max(0, R2 - p2)) / Math.sqrt(L2 + dz * dz);
+            } else {           // V: dz + k * Lxy * a / sqrt(a^2 + p^2) = 0
+              const r = -dz / (k * Lxy);
+              a = Math.abs(r) >= 1 ? (r > 0 ? Infinity : -Infinity) : r * Math.sqrt(p2) / Math.sqrt(1 - r * r);
+            }
+            const tStar = Math.max(t1, Math.min(t2, (a + b / Lxy) / Lxy));
+            z = Math.min(sweep(tStar, ex, ey), sweep(t1, ex, ey), sweep(t2, ex, ey));
+          }
+        }
+        if (z < h[idx]) {
+          h[idx] = z < bottom ? bottom : z;
+        }
+      }
+    }
+  }
+
+  // ---- mesh: top surface (smooth normals), sides, bottom
+  const rad = inp.radius || 0, rcx = inp.cx || 0, rcy = inp.cy || 0;
+  const irad = rad > 0 ? Math.min(inp.innerRadius || 0, rad * 0.999) : 0;
+  const inside = (i: number, j: number) => {
+    if (rad <= 0) {
+      return true;
+    }
+    const d = Math.hypot(x0 + i * cell - rcx, y0 + j * cell - rcy);
+    return d <= rad && d >= irad;
+  };
+  let maxDepth = 0, volume = 0;
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      if (inside(i, j)) {
+        const q = j * nx + i;
+        maxDepth = Math.max(maxDepth, top - h[q]);
+        volume += h[q] - bottom;
+      }
+    }
+  }
+  volume *= cell * cell;
+  // round stock: the rim is a polygon of nRim points
+  const nRim = rad > 0 ? Math.max(64, Math.min(4096, Math.ceil(2 * Math.PI * rad / cell))) : 0;
+  const nTop = nx * ny;
+  const nSide = rad > 0 ? 6 * nRim + 1 : 2 * (2 * nx + 2 * ny) + 4;
+  const nVert = nTop + nSide;
+  const positions = new Float32Array(nVert * 3);
+  const normals = new Float32Array(nVert * 3);
+  const colors = new Float32Array(nVert * 3);
+  const eps = 1e-4;
+  const holeZ = bottom + eps;
+
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const v = j * nx + i, z = h[v];
+      let px = x0 + i * cell, py = y0 + j * cell;
+      if (rad > 0) {  // pull points outside a round stock onto its rim (and points in a tube's hole onto its wall)
+        const d = Math.hypot(px - rcx, py - rcy);
+        if (d > rad) {
+          px = rcx + (px - rcx) * rad / d;
+          py = rcy + (py - rcy) * rad / d;
+        } else if (d < irad) {
+          const ux = d > 1e-9 ? (px - rcx) / d : 1, uy = d > 1e-9 ? (py - rcy) / d : 0;
+          px = rcx + ux * irad;
+          py = rcy + uy * irad;
+        }
+      }
+      positions[3 * v] = px;
+      positions[3 * v + 1] = py;
+      positions[3 * v + 2] = z;
+      const zl = h[v - (i > 0 ? 1 : 0)], zr = h[v + (i < nx - 1 ? 1 : 0)];
+      const zd = h[v - (j > 0 ? nx : 0)], zu = h[v + (j < ny - 1 ? nx : 0)];
+      let gx = -(zr - zl) / (cell * ((i > 0 ? 1 : 0) + (i < nx - 1 ? 1 : 0)));
+      let gy = -(zu - zd) / (cell * ((j > 0 ? 1 : 0) + (j < ny - 1 ? 1 : 0)));
+      const len = Math.hypot(gx, gy, 1);
+      normals[3 * v] = gx / len;
+      normals[3 * v + 1] = gy / len;
+      normals[3 * v + 2] = 1 / len;
+      let c: number[];
+      const depth = top - z;
+      if (depth < eps) {
+        c = pal.top;
+      } else {
+        // from the stock colour to deep blue: shallow traces stay close to the uncut colour
+        const t = 0.85 * Math.pow(Math.min(1, depth / (maxDepth || 1)), 0.8);
+        const s = pal.top, d = pal.floorDeep;
+        const floor = [s[0] + (d[0] - s[0]) * t, s[1] + (d[1] - s[1]) * t, s[2] + (d[2] - s[2]) * t];
+        const steep = Math.min(1, Math.max(0, (1 - 1 / len) * 1.5));  // 0 = flat, 1 = vertical
+        c = [floor[0] + (pal.wall[0] - floor[0]) * steep, floor[1] + (pal.wall[1] - floor[1]) * steep,
+          floor[2] + (pal.wall[2] - floor[2]) * steep];
+      }
+      colors[3 * v] = c[0];
+      colors[3 * v + 1] = c[1];
+      colors[3 * v + 2] = c[2];
+    }
+  }
+
+  const index = new Uint32Array(6 * ((nx - 1) * (ny - 1) + 2 * (nx + ny) + 1) + 18 * nRim);
+  let ni = 0;
+  const tri = (a: number, b: number, c: number) => {
+    index[ni++] = a;
+    index[ni++] = b;
+    index[ni++] = c;
+  };
+  for (let j = 0; j < ny - 1; j++) {
+    for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i, b = a + 1, c = a + nx + 1, d = a + nx;
+      if (h[a] <= holeZ && h[b] <= holeZ && h[c] <= holeZ && h[d] <= holeZ) {
+        continue;  // cut through: leave a hole
+      }
+      if (rad > 0 && !inside(i, j) && !inside(i + 1, j) && !inside(i + 1, j + 1) && !inside(i, j + 1)) {
+        continue;  // outside a round stock
+      }
+      tri(a, b, c);
+      tri(a, c, d);
+    }
+  }
+
+  // sides: pairs of (top, bottom) vertices along each edge, walked so that the faces point outward
+  let vNext = nTop;
+  const sideVertex = (src: number, z: number, nxv: number, nyv: number) => {
+    positions[3 * vNext] = positions[3 * src];
+    positions[3 * vNext + 1] = positions[3 * src + 1];
+    positions[3 * vNext + 2] = z;
+    normals[3 * vNext] = nxv;
+    normals[3 * vNext + 1] = nyv;
+    colors.set(pal.side, 3 * vNext);
+    return vNext++;
+  };
+  const side = (edge: number[], nxv: number, nyv: number) => {
+    let prevTop = -1, prevBottom = -1;
+    for (const src of edge) {
+      const t = sideVertex(src, h[src], nxv, nyv);
+      const b = sideVertex(src, bottom, nxv, nyv);
+      if (prevTop >= 0) {
+        tri(prevTop, prevBottom, b);
+        tri(prevTop, b, t);
+      }
+      prevTop = t;
+      prevBottom = b;
+    }
+  };
+  if (rad > 0) {
+    // round stock: a wall around the rim (heights sampled from the grid) and a disc at the bottom
+    const sample = (x: number, y: number) => {
+      const fi = Math.max(0, Math.min(nx - 1.001, (x - x0) / cell)), fj = Math.max(0, Math.min(ny - 1.001, (y - y0) / cell));
+      const i = Math.floor(fi), j = Math.floor(fj), u = fi - i, w = fj - j, q = j * nx + i;
+      return (h[q] * (1 - u) + h[q + 1] * u) * (1 - w) + (h[q + nx] * (1 - u) + h[q + nx + 1] * u) * w;
+    };
+    const rim = (k: number, z: number, r = rad, sign = 1) => {
+      const a = 2 * Math.PI * (k % nRim) / nRim, cos = Math.cos(a), sin = Math.sin(a);
+      const x = rcx + r * cos, y = rcy + r * sin;
+      positions[3 * vNext] = x;
+      positions[3 * vNext + 1] = y;
+      positions[3 * vNext + 2] = isNaN(z) ? sample(x, y) : z;
+      normals[3 * vNext] = sign * cos;
+      normals[3 * vNext + 1] = sign * sin;
+      colors.set(pal.side, 3 * vNext);
+      return vNext++;
+    };
+    const first = vNext;
+    for (let k = 0; k < nRim; k++) {
+      rim(k, NaN);
+      rim(k, bottom);
+    }
+    for (let k = 0; k < nRim; k++) {  // counter-clockwise walk: outward faces
+      const t0 = first + 2 * k, b0 = t0 + 1, t1 = first + 2 * ((k + 1) % nRim), b1 = t1 + 1;
+      tri(t0, b0, b1);
+      tri(t0, b1, t1);
+    }
+    const bottomRing = (r: number) => {
+      const ring = vNext;
+      for (let k = 0; k < nRim; k++) {
+        const v = rim(k, bottom, r);
+        normals[3 * v] = 0;
+        normals[3 * v + 1] = 0;
+        normals[3 * v + 2] = -1;
+      }
+      return ring;
+    };
+    if (irad > 0) {
+      // tube: the wall of the hole (faces toward the axis) and a ring at the bottom
+      const inner = vNext;
+      for (let k = 0; k < nRim; k++) {
+        rim(k, NaN, irad, -1);
+        rim(k, bottom, irad, -1);
+      }
+      for (let k = 0; k < nRim; k++) {
+        const t0 = inner + 2 * k, b0 = t0 + 1, t1 = inner + 2 * ((k + 1) % nRim), b1 = t1 + 1;
+        tri(t0, b1, b0);
+        tri(t0, t1, b1);
+      }
+      const outer = bottomRing(rad), hole = bottomRing(irad);
+      for (let k = 0; k < nRim; k++) {
+        const o0 = outer + k, o1 = outer + (k + 1) % nRim, i0 = hole + k, i1 = hole + (k + 1) % nRim;
+        tri(o0, i0, i1);
+        tri(o0, i1, o1);
+      }
+      return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth};
+    }
+    const center = vNext++;
+    positions.set([rcx, rcy, bottom], 3 * center);
+    normals[3 * center + 2] = -1;
+    colors.set(pal.side, 3 * center);
+    const ring = bottomRing(rad);
+    for (let k = 0; k < nRim; k++) {
+      tri(center, ring + (k + 1) % nRim, ring + k);
+    }
+    return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth};
+  }
+  const range = (n: number, f: (k: number) => number) => Array.from({length: n}, (_, k) => f(k));
+  side(range(nx, i => i), 0, -1);                                  // y = y0, facing -Y
+  side(range(ny, j => j * nx + nx - 1), 1, 0);                     // x = x1, facing +X
+  side(range(nx, i => (ny - 1) * nx + nx - 1 - i), 0, 1);          // y = y1, facing +Y
+  side(range(ny, j => (ny - 1 - j) * nx), -1, 0);                  // x = x0, facing -X
+  // bottom face
+  const corners = [0, nx - 1, nx * ny - 1, (ny - 1) * nx];
+  const bc = corners.map(src => {
+    const v = vNext++;
+    positions[3 * v] = positions[3 * src];
+    positions[3 * v + 1] = positions[3 * src + 1];
+    positions[3 * v + 2] = bottom;
+    normals[3 * v + 2] = -1;
+    colors.set(pal.side, 3 * v);
+    return v;
+  });
+  tri(bc[0], bc[2], bc[1]);
+  tri(bc[0], bc[3], bc[2]);
+
+  return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth};
+}
+
+let activeWorker: Worker | undefined;
+
+function runInWorker(input: GridInput): Promise<GridOutput> {
+  activeWorker?.terminate();  // a newer request supersedes the running one
+  const src = `const computeHeightGrid = (${computeHeightGrid.toString()});
+self.onmessage = (e) => {
+  const r = computeHeightGrid(e.data);
+  self.postMessage(r, [r.positions.buffer, r.normals.buffer, r.colors.buffer, r.index.buffer]);
+};`;
+  const url = URL.createObjectURL(new Blob([src], {type: 'text/javascript'}));
+  return new Promise((resolve, reject) => {
+    let worker: Worker;
+    try {
+      worker = new Worker(url);
+    } catch (e) {
+      URL.revokeObjectURL(url);
+      reject(e);
+      return;
+    }
+    activeWorker = worker;
+    const done = () => {
+      worker.terminate();
+      URL.revokeObjectURL(url);
+      if (activeWorker == worker) {
+        activeWorker = undefined;
+      }
+    };
+    worker.onmessage = (e) => {
+      done();
+      resolve(e.data as GridOutput);
+    };
+    worker.onerror = (e) => {
+      done();
+      reject(e);
+    };
+    worker.postMessage(input, [input.segs.buffer, input.tools.buffer]);
+  });
+}
+
+/** Runs the height-grid simulation, in a Web Worker when possible. */
+export async function simulateGrid(model: GCodeModel, stock: StockBox): Promise<StockMesh> {
+  const t0 = performance.now();
+  const {input, warnings} = buildGridInput(model, stock);
+  let out: GridOutput;
+  if (typeof Worker != 'undefined') {
+    try {
+      out = await runInWorker(input);
+    } catch (e) {
+      console.warn('Height grid worker unavailable, simulating on the main thread', e);
+      out = computeHeightGrid(buildGridInput(model, stock).input);  // the buffers were transferred
+    }
+  } else {
+    out = computeHeightGrid(input);
+  }
+  const blockVolume = stockVolume(stock);
+  return {
+    positions: out.positions,
+    colors: out.colors,
+    normals: out.normals,
+    index: out.index,
+    legend: [],
+    volume: out.volume,
+    removedVolume: blockVolume - out.volume,
+    levels: 0,
+    warnings,
+    millis: performance.now() - t0,
+  };
+}

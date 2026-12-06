@@ -7,6 +7,7 @@ import { probe } from '../machine/probe';
 import { registerClasses } from '../ui/commonStyles';
 import { processModal } from '../machine/modal';
 import { messages } from '../messages/messages';
+import { applyTheme, savedTheme } from '../ui/theme';
 import { restartChannel, startupChannel } from '../events/eventbus';
 import { ConnectionMonitoring, preferences } from '../config/preferences';
 import { reporting } from './reporting';
@@ -34,6 +35,7 @@ let enable_ping = true;
 
 window.onload = function () {
   registerClasses();
+  applyTheme(savedTheme());
   if (serverUrl() == "") {
     new InputDialog("Please enter the server URL", "", "http://fluidnc.local", value => {
       (window as any).serverUrl = value
@@ -49,6 +51,7 @@ function connect() {
   new ConnectDialog(firmware => {
     setMachineProperties(firmware)
     preferences.load().then(_ => {
+      applyTheme(preferences.theme());
       setupSocketWatchdog();
     })
   });
@@ -240,7 +243,8 @@ function processControllerMessage(msg: string) {
     displayMsg = processMessage(msg);
   } else if (msg.startsWith('error:')) {
     processCommandError(msg);
-    displayMsg = '<span style="color:red;">' + msg + '</span>';
+    messages.error(msg);  // opens the message strip
+    displayMsg = '';
   } else if (msg.startsWith('ALARM:') || msg.startsWith('Hold:') || msg.startsWith('Door:')) {
     if (probe.isCurrentlyProbing()) {
       // probe_failed_notification(msg); //TODO-dp function missing
@@ -259,9 +263,10 @@ function processMessage(msg: string): string {
   } else if (msg.startsWith('INFO:')) {
     return processMessage(msg.replace("INFO:", '').trim());
   } else if (msg.startsWith('ERR:')) {
-    return '<span style="color:red;">' + msg.replace("ERR:", '') + '</span>';
+    messages.errorCount++;  // opens the message strip
+    return '<span style="color:var(--msg-error);">' + msg.replace("ERR:", '') + '</span>';
   } else if (msg.startsWith('MSG,')) {
-    return '<span style="color:forestgreen;">' + msg.replace("MSG,", '') + '</span>';
+    return '<span style="color:var(--msg-info);">' + msg.replace("MSG,", '') + '</span>';
   } else {
     return msg;
   }

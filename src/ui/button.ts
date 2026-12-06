@@ -1,6 +1,6 @@
 import {EventHandler, valueOrError} from '../common/common';
 import {btnClass, css, cssClass, CssClass} from './commonStyles';
-import {beep, Content, element, getElement, ifPresent} from './ui';
+import {beep, Content, ContentElement, element, getElement, ifPresent} from './ui';
 import {Icon, svgIcon} from './icons';
 
 export function button(id: string, content: Content, title: string,
@@ -24,7 +24,7 @@ export function setButtonText(id: string, text: string) {
 export function setButton(id: string, isEnabled: boolean, iconName: Icon, onClick?: EventHandler) {
   ifPresent(id, button => {
     (button as HTMLButtonElement).disabled = !isEnabled;
-    button.replaceChildren(btnIcon(iconName, isEnabled ? "black" : "darkgray"))
+    button.replaceChildren(btnIcon(iconName))
     if (onClick != undefined) {
       button.onclick = onClick
     }
@@ -33,8 +33,25 @@ export function setButton(id: string, isEnabled: boolean, iconName: Icon, onClic
 
 export function setButtonIcon(id: string, iconName: Icon) {
   ifPresent(id, button => {
-    button.replaceChildren(btnIcon(iconName, "black"))
+    const text = button.dataset.label;
+    button.replaceChildren(...(text ? iconText(iconName, text) : [btnIcon(iconName)]))
   })
+}
+
+/** An icon with a short label after it, on one line, as button content. */
+export function iconText(icon: Icon, text: string): ContentElement[] {
+  const wrapper = document.createElement('span')  // not a bare string: appendContent() would replace the icon
+  wrapper.style.whiteSpace = 'nowrap'
+  wrapper.append(svgIcon(icon, "1.3em", "1.3em", "currentColor", btnIconTextClass), text)
+  return [wrapper]
+}
+
+/** A button with an icon and a short label; setButtonIcon() keeps the label. */
+export function labelledButton(id: string, icon: Icon, text: string, title: string, click?: EventHandler,
+                               value: string = ""): HTMLButtonElement {
+  const btn = button(id, iconText(icon, text), title, click, value)
+  btn.dataset.label = text
+  return btn
 }
 
 export function getButton(id: string) {
@@ -62,12 +79,20 @@ function getParentButtonOrError(e: Event): HTMLButtonElement {
   return valueOrError(getParentButton(e), () => `Cannot find parent button of ${(e.target as HTMLElement).id}`);
 }
 
-export function btnIcon(icon: Icon, color: string = "black"): SVGSVGElement {
-  return svgIcon(icon, "1.3em", "1.3em", "black", btnIconClass)
+/** An icon for a button, in the button's text colour (so it follows the theme and the disabled look). */
+export function btnIcon(icon: Icon, color: string = "currentColor"): SVGSVGElement {
+  return svgIcon(icon, "1.3em", "1.3em", color, btnIconClass)
 }
 
 const btnIconClass = cssClass("btnIcon", css`
     vertical-align: text-top;
     user-select: none; /* Disable text selection (standard) */
+    touch-action: manipulation;
+`)
+
+const btnIconTextClass = cssClass("btnIconText", css`
+    vertical-align: text-top;
+    margin-right: 0.3em;
+    user-select: none;
     touch-action: manipulation;
 `)

@@ -241,7 +241,8 @@ const topPanelClass = cssClass("topPanel", css`
   overflow: hidden;
 
   text-align: center;
-  background-color: #ffffff;
+  background-color: var(--bg);
+  color: var(--text);
   font-family: sans-serif;
   font-size: 3.2rem;
   user-select: none;
@@ -275,6 +276,7 @@ export const settingsPaneHeaderClass = cssClass("settingsPaneHeader", css`
   justify-content: space-between;
   align-items: center;
   background: turquoise;
+  color: #000;
   padding-right: 5px;
 
   & .btn {
@@ -314,8 +316,10 @@ const checkboxClass = cssClass("checkboxClass", css`
 
 const configuredPaneClass = cssClass("configuredPane", css`
   background-color: #e8f5e9;
+  color: #000;
 `)
 
 const defaultPaneClass = cssClass("defaultPane", css`
   background-color: #f5f5f5;
+  color: #000;
 `)

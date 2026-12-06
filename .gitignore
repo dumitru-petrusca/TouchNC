@@ -6,3 +6,5 @@ node_modules
 dist
 index.html.gz
 *~
+.venv
+__pycache__

@@ -1,13 +1,19 @@
 import {FSFile, FSType} from '../fs/fs';
-import {GCodeFile, messageChannel, positionChannel, stateChannel} from '../events/eventbus';
-import {element, label, panel, setLabel} from './ui';
+import {GCodeFile, messageChannel, stateChannel} from '../events/eventbus';
+import {element, ifPresent, label, panel, setLabel, setProgramRunning, unsafeWhileRunning} from './ui';
 import {display} from '../toolpath/display';
 import {currentState, pauseGCode, resumeGCode, reset, unlock, wposToXYZ} from '../machine/machine';
-import {serverUrl, sendCommandAndGetStatus} from '../http/http';
-import {button, setButton} from './button';
+import {CANCEL_JOG_CMD, sendCommand, sendCommandAndGetStatus, serverUrl} from '../http/http';
+import {button} from './button';
+import {stateColors} from './stateColors';
+import {EventHandler} from '../common/common';
 import {Icon, svgIcon} from './icons';
 import {FSDialog} from '../fs/fsdialog';
+import {ConfirmDialog} from '../dialog/confirmdlg';
+import {AlertDialog} from '../dialog/alertdlg';
+import {isMeasured} from '../machine/tools';
 import {css, cssClass, floatingButtonClass} from './commonStyles';
+import {setJoggingAllowed} from '../machine/jogPanel';
 
 let gCodeFile: GCodeFile | undefined = undefined;
 
@@ -23,7 +29,6 @@ export const loadGCodeFile = (file: FSFile) => {
       .then(response => response.text())
       .then(gcode => {
         console.log("Leaded file in " + (new Date().getTime() - t1) / 1000.0 + "sec")
-        positionChannel.register(_ => display.drawTool(wposToXYZ(currentState)))
         gCodeFile!.content = gcode;
         showGCode()
       });
@@ -41,56 +46,126 @@ const showGCode = () => {
   updateRunButtons();
 };
 
+/**
+ * The single run button: the main action for the state (run, pause, resume, unlock).
+ * Stopping a program is in the menu ("Stop program"), away from this button.
+ */
 export function updateRunButtons() {
+  const none = () => {
+  };
+  // while a program runs (or is paused / held by the door in the middle of one) lock everything unsafe:
+  // jogging (buttons, speeds, keyboard) and the controls marked with unsafeWhileRunning()
+  const programRunning = ['Run', 'Hold', 'Door0', 'Door1'].includes(currentState.name);
+  setJoggingAllowed(!programRunning);
+  setProgramRunning(programRunning);
   switch (currentState.name) {
     case 'Idle':
       let gCodeLoaded = gCodeFile != null && gCodeFile.content != '';
-      setButton('btn-start', gCodeLoaded, Icon.play, runGCode);
-      setButton('btn-pause', false, Icon.pause);
+      setRunButton(gCodeLoaded, Icon.play, 'Run', runGCode);
       break;
     case 'Run':
     case 'Jog':
     case 'Home':
-      setButton('btn-start', false, Icon.play);
-      setButton('btn-pause', true, Icon.pause, pauseGCode);
+      setRunButton(true, Icon.pause, 'Pause', pauseGCode);
       break;
     case 'Sleep':
-      setButton('btn-start', false, Icon.lockClosed);
-      setButton('btn-pause', true, Icon.stop, reset);
+      setRunButton(true, Icon.lockClosed, 'Wake up', reset);  // a reset wakes the controller up
       break;
     case 'Alarm':
-      setButton('btn-start', true, Icon.lockClosed, unlock);
-      setButton('btn-pause', true, Icon.stop, reset);
+      setRunButton(true, Icon.lockClosed, 'Unlock', unlock);
       break;
     case 'Door1':
-      setButton('btn-start', false, Icon.play, resumeGCode);
-      setButton('btn-pause', true, Icon.stop, reset);
+      setRunButton(false, Icon.play, 'Door open', none);
       break;
     case 'Door0':
     case 'Hold':
-      setButton('btn-start', true, Icon.play, resumeGCode);
-      setButton('btn-pause', true, Icon.stop, reset);
+      setRunButton(true, Icon.play, 'Resume', resumeGCode);
       break;
     case 'Check':
-      setButton('btn-start', true, Icon.play);
-      setButton('btn-pause', true, Icon.stop, reset);
+      setRunButton(false, Icon.play, 'Check mode', none);
       break;
   }
   updateProgramProgress();
 }
 
+/** The run button: icon and label for its action, in the colours of the machine state. */
+function setRunButton(enabled: boolean, icon: Icon, text: string, onClick: EventHandler) {
+  ifPresent('btn-start', e => {
+    const btn = e as HTMLButtonElement;
+    btn.disabled = !enabled;
+    const colors = enabled ? stateColors(currentState.name) : {background: '', color: ''};
+    btn.style.backgroundColor = colors.background;
+    btn.style.color = colors.color;
+    btn.replaceChildren(svgIcon(icon, '1.3em', '1.3em', enabled && colors.color ? colors.color : 'currentColor', runIconClass), text);
+    btn.onclick = onClick;
+  });
+}
+
+const runIconClass = cssClass('runIcon', css`
+  vertical-align: text-top;
+  margin-right: 0.3em;
+`)
+
+/** "Stop program" is available while a program runs or is paused, during homing, and in check mode. */
+export const canStopProgram = () => ['Run', 'Hold', 'Door0', 'Door1', 'Home', 'Check'].includes(currentState.name);
+
+/**
+ * Stops a running program without losing the machine position: a reset while the machine moves
+ * aborts the motion abruptly (FluidNC raises an alarm and the position is no longer trusted), so
+ * first decelerate to a stop with a feed hold, then reset. Jogs are simply cancelled.
+ */
+export const stopProgram = () => {
+  if (currentState.name == 'Jog') {
+    sendCommand(CANCEL_JOG_CMD);
+    return;
+  }
+  if (currentState.name == 'Home') {
+    reset();  // homing can only be aborted by a reset
+    return;
+  }
+  pauseGCode();
+  const started = Date.now();
+  const timer = setInterval(() => {
+    // Hold:1 = still decelerating, Hold:0 = stopped
+    const stopped = currentState.name != 'Run' && !(currentState.name == 'Hold' && currentState.message == 'Hold:1');
+    if (stopped || Date.now() - started > 10000) {
+      clearInterval(timer);
+      reset();
+    }
+  }, 100);
+};
+
 const runGCode = () => {
-  if (gCodeFile != null) {
-    sendCommandAndGetStatus('$sd/run=' + gCodeFile.path);
+  if (gCodeFile == null) {
+    return;
+  }
+  const path = gCodeFile.path;
+  const run = () => sendCommandAndGetStatus('$sd/run=' + path);
+  // every tool the program uses needs a measured length (Tools page), or Z would be wrong after a tool change
+  const unmeasured = display.programTools().filter(t => !isMeasured(t.number!));
+  if (unmeasured.length > 0) {
+    const list = unmeasured.map(t => `T${t.number}`).join(', ');
+    new AlertDialog('Cannot run', `${list} ${unmeasured.length == 1 ? 'has' : 'have'} no measured length. Measure ${unmeasured.length == 1 ? 'it' : 'them'} on the Tools page first.`);
+    return;
+  }
+  // problems FluidNC would reject or that are likely to crash: ask before running
+  const errors = display.validationErrors();
+  if (errors.length > 0) {
+    const escape = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const list = errors.slice(0, 4).map(e => `\u2022 ${escape(e.message)}`).join('<br>');
+    const more = errors.length > 4 ? `<br>(+${errors.length - 4} more, see the messages)` : '';
+    new ConfirmDialog(`This program has ${errors.length} problem${errors.length == 1 ? '' : 's'}:<br>${list}${more}<br>Run it anyway?`, run);
+  } else {
+    run();
   }
 };
 
 export function toolPathPanel() {
   return panel('previewpane', previewPaneClass, [
-    element('canvas', 'toolpath', toolPathClass, ''),
+    display.element('toolpath'),
     label('filename', "", fileNameClass),
-    button('open-gcode-file', svgIcon(Icon.file, "1.1em", "1.1em"), 'Open GCode File',
-        () => new FSDialog(FSType.SDCard, (file) => loadGCodeFile(file)), "", floatingButtonClass)
+    unsafeWhileRunning(button('open-gcode-file', svgIcon(Icon.file, "1.1em", "1.1em"), 'Open GCode File',
+        () => new FSDialog(FSType.SDCard, (file) => loadGCodeFile(file)), "", floatingButtonClass))
   ]);
 }
 
@@ -104,20 +179,11 @@ const previewPaneClass = cssClass("previewPane", css`
   height: 100%;
 `)
 
-const toolPathClass = cssClass("toolPath", css`
-  height: 100%;
-  width: 100%;
-  z-index: 0;
-  user-select: none;
-  overflow: hidden;
-  box-sizing: border-box;
-  border: 0.05rem solid #5755d9;
-`)
-
 const fileNameClass = cssClass("fileName", css`
   position: absolute;
-  top: 0.01em;
-  left: 0.2em;
+  top: 0.2em;
+  left: 0.4em;
+  font-size: var(--text-small);
   z-index: 1;
   user-select: none;
 `)

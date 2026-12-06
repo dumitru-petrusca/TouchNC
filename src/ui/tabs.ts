@@ -45,12 +45,12 @@ function clickTab(e: Event) {
 }
 
 export function selectTab(newTab: string) {
-  getButton(selectedTab).style.background = "lightblue"
+  getButton(selectedTab).style.background = ""
   tabs.get(selectedTab)?.getContent().remove()
   let selectedButton = getButton(newTab);
   if (selectedButton != null) {
     selectedTab = newTab
-    selectedButton.style.background = "white"
+    selectedButton.style.background = "var(--bg)"  // the selected tab joins the page
     tabs.get(selectedTab)?.select();
   }
 }
@@ -62,12 +62,18 @@ export function addTab(tab: Tab) {
 export function createMainMenu() {
   let buttons = panel('', tabsClass, []);
   tabs.forEach((tab, _) => buttons.appendChild(menuItem(tab.id, tab.icon, tab.title, clickTab)));
-  let logo = menuItem("", svgIcon(Icon.logo, "50px", "50px", "green"), "TouchNC", _ => new StatusDialog())
+  // the app name as the sidebar logo: "Touch" with "NC" below, indented
+  const name = document.createElement('div');
+  name.className = logoTextClass.name;
+  name.innerHTML = '<span>Touch</span><span>NC</span>';
+  let logo = menuItem("", name, "TouchNC", _ => new StatusDialog())
+  logo.style.padding = '0';
+  logo.classList.add(logoTileClass.name);
   return panel('', mainMenuClass, [logo, buttons]);
 }
 
 function menuIcon(icon: Icon): SVGSVGElement {
-  return svgIcon(icon, "50px", "50px", "black", menuIconClass);
+  return svgIcon(icon, "50px", "50px", "currentColor", menuIconClass);
 }
 
 const menuIconClass = cssClass("menuIcon", css`
@@ -77,8 +83,8 @@ const menuIconClass = cssClass("menuIcon", css`
 const mainMenuClass = cssClass("mainMenu", css`
   display: grid;
   grid-template-rows: auto 1fr;
-  gap: 3px;
-  background: cadetblue;
+  background: var(--btn-bg);
+  color: var(--btn-text);
   width: 60px;
 `)
 
@@ -86,5 +92,37 @@ const tabsClass = cssClass("tabs", css`
   display: grid;
   grid-template-rows: repeat(5, auto) 1fr;
   width: 60px;
-  background-color: lightblue;
+  background-color: var(--btn-bg);
+`)
+
+const logoTextClass = cssClass("logoText", css`
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 0 3px;
+  box-sizing: border-box;
+  font-family: -apple-system, "Helvetica Neue", Arial, sans-serif;
+  font-weight: 800;
+  line-height: 0.9;
+  color: white;
+  user-select: none;
+`)
+
+/** The logo stands out from the tab buttons: a dark tile with the name in white and amber. */
+const logoTileClass = cssClass("logoTile", css`
+  background-color: #14304d;
+  height: 76px;
+`)
+
+cssClass("logoText span:first-child", css`
+  font-size: 18.5px;
+  letter-spacing: -0.6px;
+`)
+
+cssClass("logoText span:last-child", css`
+  font-size: 32px;
+  color: #ffc433;
+  align-self: flex-end;
+  margin-right: 1px;
 `)

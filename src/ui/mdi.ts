@@ -13,6 +13,28 @@ export function mdi() {
     .build()
 }
 
+/**
+ * A list of MDI lines (the MDI entry on the Manual page). Each line keeps its text on this device,
+ * so frequently used commands stay ready: tap ▶ (or press Enter) to send a line again.
+ */
+export function mdiRows(count: number) {
+  const rows = Array.from({length: count}, (_, i) => {
+    const id = `manual-mdi-${i}`
+    const r = mdiInput(id)
+    r.style.height = 'auto'  // one line each, not the whole list's height
+    const input = r.querySelector('input') as HTMLInputElement
+    const key = `touchnc.mdi.${i}`
+    input.value = localStorage.getItem(key) ?? ''
+    input.addEventListener('input', () => localStorage.setItem(key, input.value))
+    return r
+  })
+  const list = column('manual-mdi').height('auto').addAll('auto', rows).build()
+  list.style.alignContent = 'start'
+  list.style.rowGap = '10px'
+  list.style.overflowY = 'auto'
+  return list
+}
+
 function mdiInput(id: string) {
   let input = textInput(id, "GCode", "");
   input.addEventListener('keyup', mdiEnterKey);
@@ -50,7 +72,8 @@ function flashButton(btn: HTMLElement | null) {
 }
 
 const mdiBtnClass = cssClass("mdiBtn", css`
-  background-color: lightcyan;
+  background-color: var(--input-bg);
+  color: var(--text);
   height: 40px;
 `)
 

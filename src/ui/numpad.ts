@@ -207,7 +207,8 @@ const numpadClass = cssClass("numpad", css`
   box-shadow: 0 8px 16px 0 rgba(0, 0, 0, 0.2);
   margin: auto;
   padding: 10px;
-  background-color: #fefefe;
+  background-color: var(--panel-bg);
+  color: var(--text);
   font-size: 32px;
 `)
 
@@ -215,36 +216,41 @@ const valueClass = cssClass("value", css`
   grid-column: span 3;
   text-align: right;
   font-size: 42px;
-  background: lightcyan;
+  background: var(--input-bg);
   height: 80px;
 `)
 
 const numberClass = cssClass("number", css`
   text-align: center;
-  border: 1px solid #c1c1c1;
-  background: white;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
   height: 80px;
 `)
 
 const controlClass = cssClass("control", css`
   background: #ffecd7;
+  color: #000;
   height: 80px;
 `)
 
 const gotoClass = cssClass("goto", css`
   grid-column: span 2;
   background: lightcoral;
+  color: #000;
   height: 80px;
 `)
 
 const setClass = cssClass("set", css`
   grid-column: span 2;
   background: lightgreen;
+  color: #000;
   height: 80px;
 `)
 
 const cancelClass = cssClass("cancel", css`
   grid-column: span 2;
   background: lightgray;
+  color: #000;
   height: 80px;
 `)

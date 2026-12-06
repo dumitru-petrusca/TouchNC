@@ -1,15 +1,14 @@
 import { axesDRO } from './dro';
-import { mdi } from './mdi';
-import { messagesPanel } from '../messages/messagesui';
+import { messageStrip } from '../messages/messagesui';
 import { createOverridesPanel } from '../machine/override';
-import { label, panel, toggleFullscreen } from './ui';
+import { label, panel, toggleFullscreen, unsafeWhileRunning } from './ui';
 import { navRowClass, tabletTabClass } from './commonStyles';
 import { createMenu, MenuItem } from './menu';
 import { StatusDialog } from '../dialog/statusdlg';
 import { FSDialog } from '../fs/fsdialog';
 import { FSType } from '../fs/fs';
 import { currentState, homeAll, restart } from '../machine/machine';
-import { btnIcon, button } from './button';
+import { btnIcon, button, labelledButton } from './button';
 import {
   toggleCoolantState,
   toggleCoordinateSystem,
@@ -17,78 +16,76 @@ import {
   toggleSpindleState,
   toggleUnits
 } from '../machine/modal';
-import { toolPathPanel } from './program';
-import { createToolTable } from '../machine/tools';
+import { canStopProgram, stopProgram, toolPathPanel } from './program';
+import { display } from '../toolpath/display';
+import { jobBar } from '../toolpath/jobBar';
+import { toolsPanel } from './toolsPage';
 import { Icon } from './icons';
 import { sendCommandAndGetStatus, UNLOCK_CMD } from '../http/http';
-import { probe } from '../machine/probe';
-import { column, row } from './panel';
+import { column } from './panel';
 import { AlertDialog } from '../dialog/alertdlg';
 import { MachineUI } from "./machine";
 
-import { conversationalPanel } from './conversational';
+import { manualPanel } from './conversational';
 
 export class MillUI implements MachineUI {
 
   manualTab(): HTMLElement | null {
-    return panel('tablettab', tabletTabClass, [
+    // MDI and manual operations (bolt circle, grid, ...) fill the page; the messages are a strip below
+    const tab = panel('tablettab', tabletTabClass, [
       millNavPanel(),
       axesDRO(),
-      panel('mdi-conv-row', undefined, ""), // Spacer for the 3rd 'auto' row
-      row()
-        .add("2fr", conversationalPanel())
-        .add("1fr", column().add("auto", mdi()).add("1fr", messagesPanel()))
-        .build(),
+      unsafeWhileRunning(manualPanel()),
+      messageStrip(),
     ])
+    tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr) auto'
+    return tab
   }
 
   programTab(): HTMLElement | null {
     return panel('tablettab', tabletTabClass, [
       millNavPanel(),
       axesDRO(),
-      createOverridesPanel(),
+      createOverridesPanel(display.toolbar()),
       statusPanel(),
     ])
   }
 
   toolsTab(): HTMLElement | null {
-    return panel('tablettab', tabletTabClass, [
+    // the tool table and the selected tool (with its length measurement); messages are a strip below
+    const tab = panel('tablettab', tabletTabClass, [
       millNavPanel(),
       axesDRO(),
-      mdi(),
-      row()
-        .overflow("auto")
-        .maxWidth("100%")
-        .add("2fr", createToolTable())
-        .add("3fr", column()
-          .add("auto", probe.probeRow())
-          .add("1fr", messagesPanel())
-        )
-        .build()
+      unsafeWhileRunning(toolsPanel()),
+      messageStrip(),
     ])
+    tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr) auto'
+    return tab
   }
 }
 
-function millNavPanel(): HTMLElement {
+export function millNavPanel(): HTMLElement {
   return panel('', navRowClass, [
     createMenu('dropdown', "Menu", "left", [
+      new MenuItem("Stop program", stopProgram, false, canStopProgram),
       new MenuItem("Status", () => new StatusDialog()),
       new MenuItem("Pins", () => new AlertDialog("Pins", currentState.pins)),
-      new MenuItem("Files", () => new FSDialog(FSType.Local)),
-      new MenuItem("Homing", homeAll),
-      new MenuItem("Restart", restart),
+      new MenuItem("Files", () => new FSDialog(FSType.Local), true),
+      new MenuItem("Homing", homeAll, true),
+      new MenuItem("Restart", restart, true),
     ]),
     // label('time-of-day', "4:30"),
     label('tool', "T0"),
     label('plane', "XY"),
-    button('units', 'mm', 'Switch between mm and Inch modes', toggleUnits),
-    button('wpos-label', 'WPos', "Coordinate System", toggleCoordinateSystem),
-    button('active-state', "Idle", "Machine State", _ => sendCommandAndGetStatus(UNLOCK_CMD)),
-    button('distance', "ABS", "Distance Mode", toggleDistanceMode),
-    button('spindle', btnIcon(Icon.spindleOff), "Spindle", toggleSpindleState),
-    button('coolant', btnIcon(Icon.coolantOff), "Coolant", toggleCoolantState),
-    button('btn-start', btnIcon(Icon.play), 'Start or Resume Program'),
-    button('btn-pause', btnIcon(Icon.pause), 'Pause or Stop Program'),
+    unsafeWhileRunning(button('units', 'mm', 'Switch between mm and Inch modes', toggleUnits)),
+    unsafeWhileRunning(button('wpos-label', 'WPos', "Coordinate System", toggleCoordinateSystem)),
+    // not locked while running: it shows the state in colour; a tap only unlocks an alarm
+    button('active-state', "Idle", "Machine state (tap to unlock an alarm)",
+        _ => currentState.name == 'Alarm' && sendCommandAndGetStatus(UNLOCK_CMD)),
+    unsafeWhileRunning(button('distance', "ABS", "Distance Mode", toggleDistanceMode)),
+    unsafeWhileRunning(labelledButton('spindle', Icon.spindleOff, 'Spindle', "Spindle", toggleSpindleState)),
+    labelledButton('coolant', Icon.coolantOff, 'Coolant', "Coolant", toggleCoolantState),
+    button('btn-start', btnIcon(Icon.play), 'Run, Pause or Resume the Program'),
     // label('line', 'info', "0"),
     // label('runtime', 'info', "12:23"),
     button('fullscreen', btnIcon(Icon.fullscreen), 'Toggle Fullscreen', toggleFullscreen),
@@ -96,9 +93,11 @@ function millNavPanel(): HTMLElement {
 }
 
 function statusPanel(): HTMLElement {
-  return row('status')
-    .overflow("auto").maxWidth("100%").maxHeight("100%")
-    .add("1fr", messagesPanel())
-    .add("2fr", toolPathPanel())
+  // the viewer gets the full width; messages are a one-line strip under it that opens on a tap
+  return column('status')
+    .overflow("visible").maxWidth("100%").maxHeight("100%")
+    .add("minmax(0, 1fr)", toolPathPanel())
+    .add("auto", jobBar().element)
+    .add("auto", messageStrip())
     .build()
 }

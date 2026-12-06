@@ -1,469 +1,554 @@
-import { element, textInput, label } from './ui';
-import { column, row } from './panel';
-import { button } from './button';
-import { svgIcon, Icon } from './icons';
-import { Settings, SettingGroup, Setting, float_, int_, group, GroupSetting, SettingAttr } from '../config/settings';
-import { SettingsUI } from '../config/settingsui';
-import { sendCommandAndGetStatus } from '../http/http';
-import { currentState } from '../machine/machine';
-import { positionChannel } from '../events/eventbus';
+import {panel} from './ui';
+import {button, iconText, labelledButton} from './button';
+import {Icon} from './icons';
+import {Numpad, NumpadType} from './numpad';
+import {css, cssClass, setToggled} from './commonStyles';
+import {cssVar} from './theme';
+import {sendCommandAndGetStatus} from '../http/http';
+import {currentState} from '../machine/machine';
+import {isInchMode, mmToCurrent} from '../machine/modal';
+import {positionChannel, stateChannel, unitChannel} from '../events/eventbus';
+import {mdiRows} from './mdi';
+import {MANUAL_OPS, ManualOp, moveCommands, Param, Point, pointsOp, Values, withDefaults} from './conversational/op';
 
-class ConversationalSettings extends Settings {
-    root: SettingGroup;
-    onConfigChange?: () => void;
+/**
+ * The Manual page: pick an operation (bolt circle, grid, ...), set it up, then step the machine
+ * through its points. Tapping a point in the preview only selects it; the machine moves only on
+ * "Next", which lifts to the clearance height first and never moves Z down.
+ * Values are in the current units (mm or inches) and are remembered on this device.
+ */
 
-    constructor() {
-        super();
-        this.root = new SettingGroup("conversational", 0);
+const STORAGE_KEY = 'touchnc.manual';
 
-        // Subgroup: Circular Pattern
-        // Path convention ensures unique identification
-        const circPattern = new SettingGroup("conversational/circular_pattern", 0);
-        circPattern.name = "circular_pattern"; // Explicitly set internal name to match Option value
-
-        circPattern.settings.push(float_("cx", 0.0, -1000, 1000).setDisplayName("Center X"));
-        circPattern.settings.push(float_("cy", 0.0, -1000, 1000).setDisplayName("Center Y"));
-        circPattern.settings.push(float_("dia", 50.0, 0, 1000).setDisplayName("Diameter"));
-        circPattern.settings.push(int_("count", 6, 1, 1000).setDisplayName("Hole Count"));
-        circPattern.settings.push(float_("start_angle", 0.0, -360, 360).setDisplayName("Start Angle"));
-        circPattern.settings.push(float_("angle_span", 360.0, -360, 360).setDisplayName("Angle Span"));
-
-        // Link Child to Parent
-        this.root.groups.push(circPattern);
-        circPattern.setParent(this.root);
-
-        // Subgroup: Grid Pattern
-        const gridPattern = new SettingGroup("conversational/grid_pattern", 0);
-        gridPattern.name = "grid_pattern";
-
-        gridPattern.settings.push(float_("sx", 0.0, -1000, 1000).setDisplayName("Start X"));
-        gridPattern.settings.push(float_("sy", 0.0, -1000, 1000).setDisplayName("Start Y"));
-        gridPattern.settings.push(int_("nx", 3, 1, 1000).setDisplayName("Count X"));
-        gridPattern.settings.push(int_("ny", 2, 1, 1000).setDisplayName("Count Y"));
-        gridPattern.settings.push(float_("dx", 10.0, -1000, 1000).setDisplayName("Delta X"));
-        gridPattern.settings.push(float_("dy", 10.0, -1000, 1000).setDisplayName("Delta Y"));
-        gridPattern.settings.push(float_("angle", 0.0, -360, 360).setDisplayName("Angle"));
-
-        this.root.groups.push(gridPattern);
-        gridPattern.setParent(this.root);
-
-        // Operation Selector (GroupSetting)
-        // "this" refers to the group containing the setting (root)
-        const op = group("this");
-        op.setName("operation");
-        op.setDisplayName("Operation");
-
-        // Intercept setValue to trigger UI updates when dropdown changes
-        const originalSet = op.setValue.bind(op);
-        op.setValue = (v: string) => {
-            const res = originalSet(v);
-            this.onConfigChange?.();
-            return res;
-        };
-
-        this.root.settings.push(op);
-        op.setParent(this.root);
-
-        // Finalize to populate options from the parent's groups
-        op.finalize();
-
-        // Default
-        op.setValue("circular_pattern");
-    }
-
-    protected async loadSettings(): Promise<SettingGroup> {
-        return this.root;
-    }
-
-    async saveSetting(s: Setting<any, any>): Promise<any> {
-        this.onConfigChange?.();
-        return Promise.resolve();
-    }
-
-    async saveSettings(): Promise<void> {
-        return Promise.resolve();
-    }
+interface Stored {
+  op: string
+  values: Record<string, Values>
+  clearance: number
 }
 
-class ConversationalUI extends SettingsUI {
-    constructor(settings: Settings, id: string) {
-        super(settings, id);
-    }
+function loadStored(): Stored {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
+    return {op: s.op ?? MDI, values: s.values ?? {}, clearance: s.clearance ?? 5};  // MDI by default
+  } catch (e) {
+    return {op: MDI, values: {}, clearance: 5};
+  }
 }
 
-// Singleton instances
-const convSettings = new ConversationalSettings();
-const convUI = new ConversationalUI(convSettings, "conv-settings-ui");
+const decimals = () => isInchMode() ? 3 : 2;
+const fmt = (v: number) => v.toFixed(decimals());
+/** The work position in the current units. */
+const machineXYZ = () => (currentState.wpos ?? [0, 0, 0]).map(v => mmToCurrent(v));
 
-let currentHoleIndex = 0;
-let lastHoleIndex = -1;
-let currentGroup: SettingGroup | undefined; // For position updates
+class ManualPage {
+  private stored = loadStored()
+  private op: ManualOp = MANUAL_OPS.find(o => o.name == this.stored.op) ?? MANUAL_OPS[0]
+  private target = 0
+  private done = new Set<number>()
+  private points: Point[] = []
 
-export function conversationalPanel() {
-    // Ensure settings are "loaded"
-    convSettings.load().then(() => { });
+  private readonly canvas = document.createElement('canvas')
+  private readonly opButtons = new Map<string, HTMLButtonElement>()
+  private readonly setup = panel('manual-setup', setupClass)
+  private readonly goBtn = labelledButton('manual-go', Icon.play, 'Next', 'Move the machine to the selected point (then the next one is selected)', () => this.go())
+  private readonly mdiPanel = mdiRows(MDI_LINES)
+  private preview?: HTMLElement
+  /** Preview transform: work coordinates to canvas pixels. */
+  private view = {scale: 1, ox: 0, oy: 0}
+  private pointRadius = 18
 
-    const canvas = element('canvas', 'conv-canvas', undefined) as HTMLCanvasElement;
-    canvas.width = 600;
-    canvas.height = 600;
-    canvas.style.width = "100%";
-    canvas.style.height = "100%";
-    canvas.style.objectFit = "contain";
-    canvas.style.border = "1px solid #ccc";
-    canvas.style.backgroundColor = "#fff";
-    canvas.style.alignSelf = "center";
-
-    const contentDiv = column('conv-content').build();
-    contentDiv.style.height = "100%";
-    contentDiv.style.overflowY = "hidden";
-
-    const update = () => {
-        contentDiv.innerHTML = "";
-
-        // Cleanup listeners
-        canvas.onclick = null;
-        convSettings.onConfigChange = undefined;
-
-        // Create Main Pane (Handles Selector + Active Subgroup)
-        const pane = convUI.createPane(convSettings.root);
-        pane.style.height = "100%";
-        pane.style.overflowY = "auto";
-
-        // Reset state
-        currentHoleIndex = 0;
-        lastHoleIndex = -1;
-
-        // Layout
-        const splitLayout = row()
-            .gap("10px")
-            .add("1fr", pane)
-            .add("2fr", canvas)
-            .build();
-        splitLayout.style.height = "100%";
-
-        contentDiv.appendChild(splitLayout);
-
-        // Initial Draw
-        drawPattern(canvas, convSettings.root);
-
-        // Click Handler (Dynamic based on selected group)
-        canvas.onclick = (e) => {
-            const op = convSettings.root.getSetting("operation") as GroupSetting;
-            const group = op.getSelectedGroup();
-
-            if (!group) return;
-
-            // Common Calculations for Scale & Transform
-            // Note: We duplicate draw logic here to map click -> world. 
-            // Ideally should refactor into a shared "getPointsAndTransform" helper.
-            const rect = canvas.getBoundingClientRect();
-            // DOM Scale (if CSS size != attribute size)
-            const scaleX_DOM = canvas.width / rect.width;
-            const scaleY_DOM = canvas.height / rect.height;
-            const clickX_Canv = (e.clientX - rect.left) * scaleX_DOM;
-            const clickY_Canv = (e.clientY - rect.top) * scaleY_DOM;
-
-            const w = canvas.width;
-            const h = canvas.height;
-            const padding = 20;
-
-            let points: { x: number, y: number, i: number }[] = [];
-
-            // --- Generate Points based on Type ---
-            if (group.name === "circular_pattern") {
-                const cx = group.getSetting<number>("cx")?.getValue() ?? 0;
-                const cy = group.getSetting<number>("cy")?.getValue() ?? 0;
-                const dia = group.getSetting<number>("dia")?.getValue() ?? 50;
-                const count = group.getSetting<number>("count")?.getValue() ?? 6;
-                const startAngle = group.getSetting<number>("start_angle")?.getValue() ?? 0;
-                const angleSpan = group.getSetting<number>("angle_span")?.getValue() ?? 360;
-                const radius = dia / 2;
-
-                let step = 0;
-                if (count > 0) {
-                    if (Math.abs(angleSpan - 360) < 0.001) step = 360 / count;
-                    else step = count > 1 ? angleSpan / (count - 1) : 0;
-                }
-
-                for (let i = 0; i < count; i++) {
-                    const angleDeg = startAngle + (i * step);
-                    const angleRad = angleDeg * Math.PI / 180;
-                    const rx = radius * Math.cos(angleRad);
-                    const ry = radius * Math.sin(angleRad);
-                    points.push({ x: cx + rx, y: cy + ry, i });
-                }
-            } else if (group.name === "grid_pattern") {
-                const sx = group.getSetting<number>("sx")?.getValue() ?? 0;
-                const sy = group.getSetting<number>("sy")?.getValue() ?? 0;
-                const nx = group.getSetting<number>("nx")?.getValue() ?? 1;
-                const ny = group.getSetting<number>("ny")?.getValue() ?? 1;
-                const dx = group.getSetting<number>("dx")?.getValue() ?? 10;
-                const dy = group.getSetting<number>("dy")?.getValue() ?? 10;
-                const angle = group.getSetting<number>("angle")?.getValue() ?? 0;
-
-                const rad = angle * Math.PI / 180;
-                const cos = Math.cos(rad);
-                const sin = Math.sin(rad);
-
-                let idx = 0;
-                for (let iy = 0; iy < ny; iy++) {
-                    for (let ix = 0; ix < nx; ix++) {
-                        // Local grid coords
-                        const lgx = ix * dx;
-                        const lgy = iy * dy;
-
-                        // Rotate
-                        const rgx = lgx * cos - lgy * sin;
-                        const rgy = lgx * sin + lgy * cos;
-
-                        // Translate
-                        points.push({ x: sx + rgx, y: sy + rgy, i: idx++ });
-                    }
-                }
-            } else {
-                return;
-            }
-
-            // --- Determine Bounds & Scale ---
-            if (points.length === 0) return;
-            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-            points.forEach(p => {
-                if (p.x < minX) minX = p.x;
-                if (p.x > maxX) maxX = p.x;
-                if (p.y < minY) minY = p.y;
-                if (p.y > maxY) maxY = p.y;
-            });
-
-            // Prevent singular bounds
-            if (maxX - minX < 1) { maxX += 1; minX -= 1; }
-            if (maxY - minY < 1) { maxY += 1; minY -= 1; }
-
-            const scaleX = (w - 2 * padding) / (maxX - minX);
-            const scaleY = (h - 2 * padding) / (maxY - minY);
-            const scale = Math.min(scaleX, scaleY);
-
-            // Center calculation (centers the bounding box on canvas)
-            const midX = (minX + maxX) / 2;
-            const midY = (minY + maxY) / 2;
-
-            // --- Hit Test ---
-            for (const pt of points) {
-                // World -> Canvas
-                const px = w / 2 + (pt.x - midX) * scale;
-                const py = h / 2 - (pt.y - midY) * scale; // Flip Y
-
-                const distSq = (clickX_Canv - px) ** 2 + (clickY_Canv - py) ** 2;
-                if (distSq < 25 * 25) {
-                    // Hit!
-                    lastHoleIndex = pt.i;
-                    const count = points.length;
-
-                    sendCommandAndGetStatus("G90")
-                        .then(() => sendCommandAndGetStatus(`G0 X${pt.x.toFixed(4)} Y${pt.y.toFixed(4)}`))
-                        .then(() => {
-                            currentHoleIndex = pt.i + 1;
-                            if (currentHoleIndex >= count) currentHoleIndex = 0;
-                            drawPattern(canvas, convSettings.root);
-                        });
-
-                    drawPattern(canvas, convSettings.root);
-                    break;
-                }
-            }
-        };
-
-        // Re-draw on any change
-        convSettings.onConfigChange = () => {
-            drawPattern(canvas, convSettings.root);
-        };
+  build(): HTMLElement {
+    const opButton = (name: string, label: string, title: string, icon: string, click: () => void) => {
+      const b = button(`manual-op-${name}`, '', title, click, '', opBtnClass);
+      b.innerHTML = `<svg viewBox="0 0 24 24" width="1.6em" height="1.6em" fill="none" stroke="currentColor" stroke-width="1.6">${icon}</svg><span>${label}</span>`;
+      this.opButtons.set(name, b);
+      return b;
     };
+    // MDI first: a list of command lines, then the pattern operations
+    const ops = panel('manual-ops', opsClass, [
+      opButton(MDI, 'MDI', 'Type and send G-code commands', MDI_ICON, () => this.selectMdi()),
+      ...MANUAL_OPS.map(op => opButton(op.name, op.label, op.title, op.icon, () => this.selectOp(op))),
+    ]);
+    const preview = this.preview = panel('manual-preview', previewClass, [this.canvas]);
+    this.mdiPanel.classList.add(mdiPanelClass.name);
+    this.canvas.onpointerup = e => this.tap(e);
+    new ResizeObserver(() => this.draw()).observe(preview);
 
-    // Subscribe to machine position updates
-    positionChannel.register(() => {
-        // Redraw current active group via root
-        drawPattern(canvas, convSettings.root);
+    this.goBtn.classList.add(goClass.name);
+
+    positionChannel.register(() => this.refreshLive(), 'manual-page');
+    stateChannel.register(() => this.refreshLive(), 'manual-page');
+    unitChannel.register(() => this.selectOp(this.op), 'manual-page');
+    window.addEventListener('themechange', () => this.draw());
+
+    const startWithMdi = this.stored.op == MDI;
+    this.selectOp(this.op);
+    if (startWithMdi) {
+      this.selectMdi();
+    }
+    return panel('manual', pageClass, [panel('', topClass, [ops, preview, this.setup, this.mdiPanel])]);
+  }
+
+  // ---- state
+
+  private get values(): Values {
+    return withDefaults(this.op, this.stored.values[this.op.name]);
+  }
+
+  private setValue(key: string, v: number) {
+    this.stored.values[this.op.name] = {...this.values, [key]: v};
+    this.changed();
+  }
+
+  /** The pattern changed: start again, keeping the selection if it still exists. */
+  private changed() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(this.stored));
+    this.points = this.op.points(this.values);
+    this.done.clear();
+    this.target = Math.min(this.target, Math.max(0, this.points.length - 1));
+    this.buildSetup();
+    this.refresh();
+  }
+
+  private selectOp(op: ManualOp) {
+    this.op = op;
+    this.stored.op = op.name;
+    this.opButtons.forEach((b, name) => setToggled(b, name == op.name));
+    this.showMdi(false);
+    this.target = 0;
+    this.changed();
+  }
+
+  /** The MDI entry: the command lines take the place of the preview, the settings and the action bar. */
+  private selectMdi() {
+    this.stored.op = MDI;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(this.stored));
+    this.opButtons.forEach((b, name) => setToggled(b, name == MDI));
+    this.showMdi(true);
+  }
+
+  private showMdi(mdi: boolean) {
+    this.mdiPanel.style.display = mdi ? 'grid' : 'none';  // the list is a grid (one row per line)
+    for (const e of [this.preview, this.setup]) {
+      if (e) {
+        e.style.display = mdi ? 'none' : '';
+      }
+    }
+  }
+
+  private select(i: number) {
+    if (i >= 0 && i < this.points.length) {
+      this.target = i;
+      this.refresh();
+    }
+  }
+
+  private go() {
+    const p = this.points[this.target];
+    if (!p || currentState.name != 'Idle') {
+      return;
+    }
+    const commands = moveCommands(p, {
+      clearance: this.stored.clearance, lift: true, currentZ: machineXYZ()[2], decimals: decimals() + 1,
     });
+    const index = this.target;
+    if (this.done.size >= this.points.length) {
+      this.done.clear();  // all done: going again starts a new round
+    }
+    commands.reduce((chain, c) => chain.then(() => sendCommandAndGetStatus(c)), Promise.resolve())
+        .then(() => {
+          this.done.add(index);
+          if (index == this.target) {
+            this.target = this.nextUndone(index);  // ready for the next Go; tap another point to change it
+          }
+          this.refresh();
+        });
+  }
 
-    // Defer initial update
-    setTimeout(update, 0);
+  /** The first point after `i` (going round) that is not done yet, or `i` when all are done. */
+  private nextUndone(i: number): number {
+    for (let k = 1; k <= this.points.length; k++) {
+      const j = (i + k) % this.points.length;
+      if (!this.done.has(j)) {
+        return j;
+      }
+    }
+    return i;
+  }
 
-    return column('conversational')
-        .overflow("hidden")
-        .add("1fr", contentDiv)
-        .build();
-}
+  // ---- setup panel
 
-function drawPattern(canvas: HTMLCanvasElement, root: SettingGroup) {
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+  private buildSetup() {
+    const rows: HTMLElement[] = [panel('', sectionClass, this.op.title)];
+    const v = this.values;
+    if (this.op == pointsOp) {
+      rows.push(...this.pointRows(v));
+    } else {
+      for (const p of this.op.params) {
+        rows.push(panel('', paramLabelClass, p.label), this.valueButton(p, v[p.key]));
+      }
+    }
+    rows.push(panel('', sectionClass, 'Moves'));
+    rows.push(panel('', paramLabelClass, 'Clearance Z'),
+        this.numberButton('manual-clearance', fmt(this.stored.clearance), NumpadType.FLOAT, () => '' + this.stored.clearance, x => {
+          this.stored.clearance = x;
+          this.changed();
+        }));
+    rows.push(this.goBtn);
+    this.setup.replaceChildren(...rows);
+  }
 
-    // Determine active group
-    const op = root.getSetting("operation") as GroupSetting;
-    const group = op?.getSelectedGroup();
+  private valueButton(p: Param, value: number): HTMLElement {
+    if (p.kind == 'toggle') {
+      const b = button('', value ? 'On' : 'Off', p.label, () => this.setValue(p.key, value ? 0 : 1));
+      setToggled(b, !!value);
+      return b;
+    }
+    const text = p.kind == 'count' ? '' + Math.round(value) : p.kind == 'angle' ? `${+value.toFixed(2)}\u00b0` : fmt(value);
+    return this.numberButton('', text, p.kind == 'count' ? NumpadType.INTEGER : NumpadType.FLOAT, () => '' + value, x => {
+      const lo = p.min ?? -1e6, hi = p.max ?? 1e6;
+      this.setValue(p.key, Math.min(hi, Math.max(lo, p.kind == 'count' ? Math.round(x) : x)));
+    });
+  }
 
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
+  private numberButton(id: string, text: string, type: NumpadType, get: () => string, set: (v: number) => void): HTMLElement {
+    return button(id, text, 'Change', () => new Numpad(type, get, s => {
+      const x = Number(s);
+      if (isFinite(x)) {
+        set(x);
+      }
+    }));
+  }
 
-    if (!group || (group.name !== "circular_pattern" && group.name !== "grid_pattern")) {
-        ctx.fillStyle = "#888";
-        ctx.textAlign = "center";
-        ctx.font = "20px sans-serif";
-        ctx.fillText("Visualization not implemented for this type", w / 2, h / 2);
-        return;
+  /** The Points operation: a list of X/Y rows, plus buttons to add one here or by typing. */
+  private pointRows(v: Values): HTMLElement[] {
+    const n = Math.round(v.n ?? 0);
+    const rows: HTMLElement[] = [];
+    const save = (values: Values) => {
+      this.stored.values[pointsOp.name] = values;
+      this.changed();
+    };
+    for (let i = 0; i < n; i++) {
+      const del = button('', iconText(Icon.x, `${i + 1}`), `Remove point ${i + 1}`, () => {
+        const pts = pointsOp.points(v).filter((_, k) => k != i);
+        save(pointsToValues(pts));
+      });
+      const coord = (axis: 'x' | 'y') => this.numberButton('', `${axis.toUpperCase()} ${fmt(v[`${axis}${i}`] ?? 0)}`, NumpadType.FLOAT,
+          () => '' + (v[`${axis}${i}`] ?? 0), x => save({...v, [`${axis}${i}`]: x}));
+      rows.push(panel('', pointRowClass, [del, coord('x'), coord('y')]));
+    }
+    const add = (p: Point) => save(pointsToValues([...pointsOp.points(v), p]));
+    rows.push(panel('', addRowClass, [
+        labelledButton('', Icon.crosshair, 'Add here', 'Add the current position as a point', () => {
+          const [x, y] = machineXYZ();
+          add({x: +x.toFixed(decimals() + 1), y: +y.toFixed(decimals() + 1)});
+        }),
+        button('', '+ Add', 'Add a point at 0, 0 and type its position', () => add({x: 0, y: 0})),
+    ]));
+    return rows;
+  }
+
+  // ---- live parts: action bar and preview
+
+  private refresh() {
+    this.refreshLive();
+  }
+
+  private refreshLive() {
+    const p = this.points[this.target];
+    this.goBtn.disabled = !p || currentState.name != 'Idle';
+    this.draw();
+  }
+
+  private draw() {
+    const canvas = this.canvas, holder = canvas.parentElement;
+    if (!holder) {
+      return;
+    }
+    const dpr = window.devicePixelRatio || 1;
+    const w = holder.clientWidth, h = holder.clientHeight;
+    if (w == 0 || h == 0) {
+      return;
+    }
+    if (canvas.width != Math.round(w * dpr) || canvas.height != Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const ctx = canvas.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const text = cssVar('--text') || '#000', muted = cssVar('--muted') || '#888';
+    // text in the preview follows the page's text sizes (the canvas works in CSS pixels)
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+    const small = 2.08 * rem, label = 2.2 * rem;
+    ctx.fillStyle = cssVar('--viewer-bg') || '#fff';
+    ctx.fillRect(0, 0, w, h);
+
+    // fit the pattern and its guides (and the work zero, if close) into the view
+    const pts = this.points;
+    const guide = this.op.guide?.(this.values) ?? {};
+    const xs: number[] = pts.map(p => p.x), ys: number[] = pts.map(p => p.y);
+    if (guide.circle) {
+      xs.push(guide.circle.cx - guide.circle.r, guide.circle.cx + guide.circle.r);
+      ys.push(guide.circle.cy - guide.circle.r, guide.circle.cy + guide.circle.r);
+    }
+    for (const q of [...(guide.polygon ?? []), ...(guide.polyline ?? [])]) {
+      xs.push(q.x);
+      ys.push(q.y);
+    }
+    if (xs.length == 0) {
+      xs.push(-10, 10);
+      ys.push(-10, 10);
+    }
+    let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const size = Math.max(x1 - x0, y1 - y0, 1e-3);
+    if (Math.hypot(Math.max(x0, Math.min(0, x1)), Math.max(y0, Math.min(0, y1))) < size * 0.5) {
+      x0 = Math.min(x0, 0); x1 = Math.max(x1, 0); y0 = Math.min(y0, 0); y1 = Math.max(y1, 0);
+    }
+    const margin = 9 * rem;  // room for the points and their numbers outside them
+    const scale = Math.min((w - 2 * margin) / Math.max(x1 - x0, 1e-3), (h - 2 * margin) / Math.max(y1 - y0, 1e-3));
+    const ox = w / 2 - (x0 + x1) / 2 * scale, oy = h / 2 + (y0 + y1) / 2 * scale;
+    this.view = {scale, ox, oy};
+    const X = (x: number) => ox + x * scale, Y = (y: number) => oy - y * scale;
+
+    // point size: a fraction of the closest spacing, readable on a touch screen
+    let closest = Infinity;
+    for (let i = 1; i < pts.length; i++) {
+      closest = Math.min(closest, Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y) * scale);
+    }
+    const r = this.pointRadius = Math.max(0.7 * rem, Math.min(2.4 * rem, isFinite(closest) ? closest * 0.32 : 2.4 * rem));
+
+    // work zero
+    ctx.strokeStyle = muted;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(X(0) - 10, Y(0)); ctx.lineTo(X(0) + 10, Y(0));
+    ctx.moveTo(X(0), Y(0) - 10); ctx.lineTo(X(0), Y(0) + 10);
+    ctx.stroke();
+    ctx.fillStyle = muted;
+    ctx.font = `${small}px sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    if (!pts.some(p => Math.hypot(X(p.x) - X(0), Y(p.y) - Y(0)) < 6 * rem)) {  // unless a point covers it
+      ctx.fillText('X0 Y0', X(0) + 8, Y(0) + 6);
     }
 
-    // Update active group ref for position updates
-    currentGroup = group;
-
-    let points: { x: number, y: number, i: number }[] = [];
-
-    // --- Generate Points ---
-    if (group.name === "circular_pattern") {
-        const cx = group.getSetting<number>("cx")?.getValue() ?? 0;
-        const cy = group.getSetting<number>("cy")?.getValue() ?? 0;
-        const dia = group.getSetting<number>("dia")?.getValue() ?? 50;
-        const count = group.getSetting<number>("count")?.getValue() ?? 6;
-        const startAngle = group.getSetting<number>("start_angle")?.getValue() ?? 0;
-        const angleSpan = group.getSetting<number>("angle_span")?.getValue() ?? 360;
-        const radius = dia / 2;
-
-        let step = 0;
-        if (count > 0) {
-            if (Math.abs(angleSpan - 360) < 0.001) step = 360 / count;
-            else step = count > 1 ? angleSpan / (count - 1) : 0;
-        }
-
-        for (let i = 0; i < count; i++) {
-            const angleDeg = startAngle + (i * step);
-            const angleRad = angleDeg * Math.PI / 180;
-            const rx = radius * Math.cos(angleRad);
-            const ry = radius * Math.sin(angleRad);
-            points.push({ x: cx + rx, y: cy + ry, i });
-        }
-    } else if (group.name === "grid_pattern") {
-        const sx = group.getSetting<number>("sx")?.getValue() ?? 0;
-        const sy = group.getSetting<number>("sy")?.getValue() ?? 0;
-        const nx = group.getSetting<number>("nx")?.getValue() ?? 1;
-        const ny = group.getSetting<number>("ny")?.getValue() ?? 1;
-        const dx = group.getSetting<number>("dx")?.getValue() ?? 10;
-        const dy = group.getSetting<number>("dy")?.getValue() ?? 10;
-        const angle = group.getSetting<number>("angle")?.getValue() ?? 0;
-
-        const rad = angle * Math.PI / 180;
-        const cos = Math.cos(rad);
-        const sin = Math.sin(rad);
-
-        let idx = 0;
-        for (let iy = 0; iy < ny; iy++) {
-            for (let ix = 0; ix < nx; ix++) {
-                const lgx = ix * dx;
-                const lgy = iy * dy;
-                const rgx = lgx * cos - lgy * sin;
-                const rgy = lgx * sin + lgy * cos;
-                points.push({ x: sx + rgx, y: sy + rgy, i: idx++ });
-            }
-        }
+    // guides
+    ctx.setLineDash([6, 6]);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = muted;
+    if (guide.circle) {
+      ctx.beginPath();
+      ctx.arc(X(guide.circle.cx), Y(guide.circle.cy), guide.circle.r * scale, 0, 2 * Math.PI);
+      ctx.stroke();
     }
-
-    // --- Determine Bounds & Scale ---
-    if (points.length === 0) return;
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    points.forEach(p => {
-        if (p.x < minX) minX = p.x;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.y > maxY) maxY = p.y;
-    });
-
-    if (maxX - minX < 1) { maxX += 1; minX -= 1; }
-    if (maxY - minY < 1) { maxY += 1; minY -= 1; }
-
-    const padding = 20;
-    const scaleX = (w - 2 * padding) / (maxX - minX);
-    const scaleY = (h - 2 * padding) / (maxY - minY);
-    const scale = Math.min(scaleX, scaleY);
-
-    const midX = (minX + maxX) / 2;
-    const midY = (minY + maxY) / 2;
-
-    // --- Draw Axis Helper ---
-    ctx.strokeStyle = '#eee';
-    ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h); ctx.stroke();
-
-    // --- Draw Points ---
-    for (const pt of points) {
-        // World -> Canvas
-        const px = w / 2 + (pt.x - midX) * scale;
-        const py = h / 2 - (pt.y - midY) * scale;
-
+    for (const [a, b] of guide.lines ?? []) {
+      ctx.beginPath();
+      ctx.moveTo(X(a.x), Y(a.y));
+      ctx.lineTo(X(b.x), Y(b.y));
+      ctx.stroke();
+    }
+    for (const [line, closed] of [[guide.polygon, true], [guide.polyline, false]] as [Point[] | undefined, boolean][]) {
+      if (line && line.length > 1) {
         ctx.beginPath();
-        if (pt.i === lastHoleIndex) {
-            ctx.fillStyle = 'red';
-            ctx.strokeStyle = 'darkred';
-            ctx.arc(px, py, 18, 0, 2 * Math.PI);
-            ctx.fill();
-        } else if (pt.i === currentHoleIndex) {
-            ctx.fillStyle = '#ffecb3';
-            ctx.strokeStyle = '#ffb300';
-            ctx.arc(px, py, 18, 0, 2 * Math.PI);
-            ctx.fill();
-        } else {
-            ctx.fillStyle = '#ccc';
-            ctx.strokeStyle = '#999';
-            ctx.arc(px, py, 18, 0, 2 * Math.PI);
-            ctx.fill();
+        line.forEach((q, i) => i == 0 ? ctx.moveTo(X(q.x), Y(q.y)) : ctx.lineTo(X(q.x), Y(q.y)));
+        if (closed) {
+          ctx.closePath();
         }
         ctx.stroke();
+      }
+    }
+    ctx.setLineDash([]);
 
-        ctx.fillStyle = 'black';
-        ctx.font = 'bold 14px sans-serif';
-        ctx.textAlign = "center";
+    // the points: done grey, the target blue, the rest open
+    pts.forEach((p, i) => {
+      const px = X(p.x), py = Y(p.y);
+      const isTarget = i == this.target;
+      ctx.beginPath();
+      ctx.arc(px, py, isTarget ? r + 3 : r, 0, 2 * Math.PI);
+      ctx.fillStyle = this.done.has(i) ? muted : (cssVar('--viewer-bg') || '#fff');
+      ctx.fill();
+      ctx.lineWidth = isTarget ? 6 : 2;
+      ctx.strokeStyle = isTarget ? TARGET_COLOR : text;
+      ctx.stroke();
+      if (pts.length <= 100) {
+        // the number, above the point
+        ctx.fillStyle = isTarget ? TARGET_COLOR : text;
+        ctx.font = `bold ${Math.round(Math.max(1.4 * rem, Math.min(label, r)))}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        const ly = py - (isTarget ? r + 3 : r) - 0.4 * rem;
+        ctx.lineWidth = 0.6 * rem;  // a halo in the background colour, so guide lines don't cross the number
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = cssVar('--viewer-bg') || '#fff';
+        ctx.strokeText(`${i + 1}`, px, ly);
+        ctx.fillText(`${i + 1}`, px, ly);
+      }
+    });
 
-        ctx.fillText((pt.i + 1).toString(), px, py + 5);
+    // the machine: a green cross, or an arrow at the edge when it is outside the view
+    const [mx, my] = machineXYZ();
+    let px = X(mx), py = Y(my);
+    ctx.strokeStyle = MACHINE_COLOR;
+    ctx.fillStyle = MACHINE_COLOR;
+    ctx.lineWidth = 3;
+    if (px >= 0 && px <= w && py >= 0 && py <= h) {
+      ctx.beginPath();
+      ctx.moveTo(px - 14, py); ctx.lineTo(px + 14, py);
+      ctx.moveTo(px, py - 14); ctx.lineTo(px, py + 14);
+      ctx.stroke();
+    } else {
+      const ax = w / 2, ay = h / 2, dx = px - ax, dy = py - ay;
+      const t = Math.min((w / 2 - 16) / Math.abs(dx || 1e-9), (h / 2 - 16) / Math.abs(dy || 1e-9));
+      px = ax + dx * t; py = ay + dy * t;
+      const d = Math.hypot(dx, dy), ux = dx / d, uy = dy / d;
+      ctx.beginPath();
+      ctx.moveTo(px + ux * 12, py + uy * 12);
+      ctx.lineTo(px - ux * 8 - uy * 9, py - uy * 8 + ux * 9);
+      ctx.lineTo(px - ux * 8 + uy * 9, py - uy * 8 - ux * 9);
+      ctx.closePath();
+      ctx.fill();
     }
 
-    // Draw Center/Origin Relative to bounds if visible? 
-    // Actually our view is centered on the Bounding Box of the points.
-    // The "World Origin" might be off screen. 
-    // Let's draw the World Origin if it's within logical view? 
-    // For now, center blue dot is canvas center (which is bounding box center).
-    // Let's make the canvas center dot distinct (Center of Pattern)
-    ctx.fillStyle = 'blue';
-    ctx.fillRect(w / 2 - 2, h / 2 - 2, 4, 4);
+  }
 
-    // --- Draw Machine Position Crosshair ---
-    if (currentState && currentState.wpos) {
-        const mx = currentState.wpos[0];
-        const my = currentState.wpos[1];
-
-        const mpx = w / 2 + (mx - midX) * scale;
-        const mpy = h / 2 - (my - midY) * scale;
-
-        ctx.strokeStyle = 'green';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(mpx - 10, mpy);
-        ctx.lineTo(mpx + 10, mpy);
-        ctx.moveTo(mpx, mpy - 10);
-        ctx.lineTo(mpx, mpy + 10);
-        ctx.stroke();
-        ctx.lineWidth = 1;
+  /** A tap on the preview selects the nearest point (it does not move the machine). */
+  private tap(e: PointerEvent) {
+    const rect = this.canvas.getBoundingClientRect();
+    const tx = e.clientX - rect.left, ty = e.clientY - rect.top;
+    const {scale, ox, oy} = this.view;
+    let best = -1, bestD = Math.max(28, this.pointRadius + 10);
+    this.points.forEach((p, i) => {
+      const d = Math.hypot(ox + p.x * scale - tx, oy - p.y * scale - ty);
+      if (d < bestD) {
+        best = i;
+        bestD = d;
+      }
+    });
+    if (best >= 0) {
+      this.select(best);
     }
-
+  }
 }
 
-function option(text: string) {
-    const opt = document.createElement('option');
-    opt.text = text;
-    opt.value = text;
-    return opt;
+const TARGET_COLOR = '#2f74d0';
+const MDI = 'mdi';
+const MDI_LINES = 10;
+const MDI_ICON = '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9 L10 12 L7 15 M12 15 H17"/>';
+const MACHINE_COLOR = '#2e9a3a';
+
+function pointsToValues(pts: Point[]): Values {
+  const v: Values = {n: pts.length};
+  pts.forEach((p, i) => {
+    v[`x${i}`] = p.x;
+    v[`y${i}`] = p.y;
+  });
+  return v;
 }
 
-function optGroup(label: string, opts: HTMLElement[]) {
-    const group = document.createElement('optgroup');
-    group.label = label;
-    opts.forEach(o => group.appendChild(o));
-    return group;
+export function manualPanel(): HTMLElement {
+  return new ManualPage().build();
 }
+
+const pageClass = cssClass("manualPage", css`
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+`)
+
+const topClass = cssClass("manualTop", css`
+  display: grid;
+  grid-template-columns: 1.15fr 4fr 1.8fr;
+  gap: 10px;
+  min-height: 0;
+`)
+
+const opsClass = cssClass("manualOps", css`
+  display: grid;
+  grid-auto-rows: 2.25em;
+  gap: 10px;
+  align-content: start;
+  overflow-y: auto;
+`)
+
+const opBtnClass = cssClass("manualOpBtn", css`
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15em;
+  font-size: var(--text-small);
+`)
+
+const previewClass = cssClass("manualPreview", css`
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  border: 0.05rem solid var(--border);
+`)
+
+cssClass("manualPreview canvas", css`
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: manipulation;
+`)
+
+const setupClass = cssClass("manualSetup", css`
+  display: grid;
+  grid-template-columns: 1fr 1.3fr;
+  gap: 10px;
+  align-content: start;
+  overflow-y: auto;
+  min-height: 0;
+  font-size: var(--text-small);
+`)
+
+cssClass("manualSetup .btn", css`
+  font-size: var(--text-small);
+`)
+
+const sectionClass = cssClass("manualSection", css`
+  grid-column: 1 / -1;
+  text-align: left;
+  font-size: var(--text-normal);
+  font-weight: 600;
+  border-bottom: 2px solid var(--btn-bg);
+  padding-bottom: 2px;
+`)
+
+// the Points list: number (tap to remove), X, Y
+const pointRowClass = cssClass("manualPointRow", css`
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 1.4fr;
+  gap: 10px;
+`)
+
+const addRowClass = cssClass("manualAddRow", css`
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+`)
+
+const paramLabelClass = cssClass("manualParamLabel", css`
+  display: flex;
+  align-items: center;
+  text-align: left;
+`)
+
+const mdiPanelClass = cssClass("manualMdi", css`
+  grid-column: 2 / -1;
+  min-height: 0;
+  font-size: var(--text-normal);
+`)
+
+const goClass = cssClass("manualGo", css`
+  grid-column: 1 / -1;
+  background-color: #2f74d0;  /* TARGET_COLOR, like the running state */
+  color: white;
+`)

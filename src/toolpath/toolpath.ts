@@ -111,7 +111,10 @@ export class Toolpath {
         const x = v2.x - v1.x;
         const y = v2.y - v1.y;
         const distance = Math.sqrt(x * x + y * y);
-        let height = -Math.sqrt(4 * radius * radius - x * x - y * y) / 2;
+        let height = -Math.sqrt(Math.max(0, 4 * radius * radius - x * x - y * y)) / 2;
+        if (radius < 0) { // negative R selects the arc longer than 180 degrees
+          height = -height;
+        }
         const offsetX = x / 2 - y / distance * height;
         const offsetY = y / 2 + x / distance * height;
         v0.x = v1.x + offsetX;
@@ -123,7 +126,7 @@ export class Toolpath {
     },
     'G3': (params: any) => {
       this.modal.motion = 'G3';
-      const v1 = this.position;
+      const v1 = this.position.copy();  // copy: the plane permutation below must not modify the current position
       const v2 = this.translate(params.X, params.Y, params.Z, this.isRelativeDistance())
       const v0 = new Coordinate( // fixed point
           this.translateI(params.I),
@@ -154,7 +157,7 @@ export class Toolpath {
         const x = v2.x - v1.x;
         const y = v2.y - v1.y;
         const distance = Math.sqrt(x * x + y * y);
-        let height = Math.sqrt(4 * radius * radius - x * x - y * y) / 2;
+        let height = Math.sqrt(Math.max(0, 4 * radius * radius - x * x - y * y)) / 2;
         if (radius < 0) {
           height = -height;
         }
@@ -214,6 +217,10 @@ export class Toolpath {
     // G38.5: Probe away from workpiece, stop on loss of contact
     'G38.5': (_: any) => {
       this.modal.motion = 'G38.5'
+    },
+    // G40: Cancel cutter radius compensation (compensation itself is not simulated)
+    'G40': () => {
+      this.modal.cutter = 'G40'
     },
     // G43.1: Tool Length Offset
     'G43.1': (_: any) => {
@@ -294,7 +301,7 @@ export class Toolpath {
           this.position.y = ymm;
         }
         if (params.Z != undefined) {
-          const zmm = this.translateX(params.Z, false);
+          const zmm = this.translateZ(params.Z, false);
           this.g92offset.z += this.position.z - zmm;
           this.position.z = zmm;
         }
@@ -394,6 +401,9 @@ export class Toolpath {
       if (tool != undefined) {
         this.modal.tool = tool;
       }
+    },
+    // F: feed rate on its own (e.g. "G1 Z-1 F50"); nothing to draw, but avoids "no handler" log spam
+    'F': () => {
     }
   };
 

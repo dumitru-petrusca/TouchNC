@@ -1,62 +1,93 @@
-import {ifPresent, label, setTextInput, textInput} from '../ui/ui';
-import {GET_TOOL_TABLE_CMD, sendCommandAndGetStatus} from '../http/http';
-import {mposClass} from '../ui/commonStyles';
-import {btnIcon, button, getButtonValuesAsNumber, setButtonText} from '../ui/button';
+import {GET_PARSER_STATE_CMD, GET_TOOL_TABLE_CMD, sendCommandAndGetStatus} from '../http/http';
 import {currentModal, mmToDisplay} from './modal';
 import {toolChannel, unitChannel} from '../events/eventbus';
-import {Icon} from '../ui/icons';
-import {spacer} from '../ui/ui';
 import {range} from '../common/common';
-import {column, row} from '../ui/panel';
+import {messages} from '../messages/messages';
 
-interface Tool {
+/**
+ * The tool table (kept by the modified FluidNC firmware as `$T<n>=<name>,<offset>`): tool names
+ * and length offsets. Offsets are relative to the reference tool, T1; T1's absolute Z (machine
+ * position when it was measured) is kept here, so the other tools can be measured against it.
+ * Which tools have been measured is also kept here: an offset of 0 can't tell.
+ */
+
+export interface ToolEntry {
   number: number;
   name: string;
   offset: number;
 }
 
-export let tools = range(0, 15).map(n => ({
+export const TOOL_COUNT = 15;
+export const EMPTY_NAME = '--';
+const MEASURED_KEY = 'touchnc.tools.measured';
+const REFERENCE_KEY = 'touchnc.tools.referenceZ';
+
+export let tools = range(0, TOOL_COUNT + 1).map(n => ({
   number: n,
-  name: "--",
+  name: EMPTY_NAME,
   offset: 0.0
-}) as Tool);
+}) as ToolEntry);
 
-const makeToolRow = (tool: Tool) => {
-  const n = tool.number;
-  return row()
-      .add("2fr", button(`tool-${n}-number`, "" + n, `Select tool ${n}`, btnSelectTool, "" + n))
-      .add("20fr", textInput(`tool-${n}-name`, "Tool Name", tool.name, btnSetToolName(n)))
-      .add("5fr", label(`tool-${n}-offset`, "" + tool.offset, mposClass))
-      .add("2fr", button(`tool-${n}-delete`, btnIcon(Icon.x), `Remove tool ${n}`, btnRemoveTool, "" + n))
-      .build()
+const stored = (key: string) => typeof localStorage != 'undefined' ? localStorage.getItem(key) : null;
+const measured = new Set<number>(JSON.parse(stored(MEASURED_KEY) ?? '[]'));
+tools[0].offset = parseFloat(stored(REFERENCE_KEY) ?? '0') || 0;  // T1's absolute Z
+
+const listeners: (() => void)[] = [];
+
+/** Called whenever the tool table, the measured tools or the current tool change. */
+export function onToolsChanged(listener: () => void) {
+  listeners.push(listener);
 }
 
-export function createToolTable() {
-  return column('tool-table')
-      .overflowY('auto')
-      .gap('10px')
-      .addAll("auto", tools.slice(1).map(makeToolRow))
-      .add("1fr", spacer(1))
-      .build();
+function changed() {
+  listeners.forEach(l => l());
 }
 
-function btnSetToolName(n: number) {
-  return (event: Event) => {
-    let text = (event.target as HTMLInputElement).value
-    let name = text.substring(0, 32)
-    let offset = tools[n].offset
-    sendCommandAndGetStatus(`$T${n}=${name},${offset}`);
+function saveMeasured() {
+  localStorage.setItem(MEASURED_KEY, JSON.stringify([...measured]));
+}
+
+export const isEmpty = (n: number) => !tools[n] || tools[n].name == EMPTY_NAME || tools[n].name == '';
+
+/** A tool's length is known: measured here, or (from before this was tracked) a non-zero offset. */
+export function isMeasured(n: number): boolean {
+  if (measured.has(n)) {
+    return true;
   }
+  return n != 1 && !isEmpty(n) && tools[n].offset != 0;
 }
 
-const btnRemoveTool = (event: Event) => {
-  let n = getButtonValuesAsNumber(event)
-  sendCommandAndGetStatus(`$T${n}=--,0`);
+/** A name the firmware accepts: no commas (the field separator), at most 32 characters. */
+export const cleanName = (name: string) => name.replace(/,/g, ' ').trim().substring(0, 32) || EMPTY_NAME;
+
+export function setToolName(n: number, name: string) {
+  sendCommandAndGetStatus(`$T${n}=${cleanName(name)},${tools[n].offset}`);
 }
 
-const btnSelectTool = (event: Event) => {
-  let n = getButtonValuesAsNumber(event)
-  sendCommandAndGetStatus(`T${n}`);
+/** Selects the tool, then asks for the parser state ($G): the current tool is only reported there. */
+export function loadTool(n: number) {
+  sendCommandAndGetStatus(`T${n}`).then(() => sendCommandAndGetStatus(GET_PARSER_STATE_CMD));
+}
+
+export function clearTool(n: number) {
+  measured.delete(n);
+  saveMeasured();
+  sendCommandAndGetStatus(`$T${n}=${EMPTY_NAME},0`);
+  changed();
+}
+
+/**
+ * Replaces the whole table with these tools (number and name): the other slots are emptied and
+ * every length has to be measured again.
+ */
+export function replaceTools(newTools: { number: number, name: string }[]) {
+  measured.clear();
+  saveMeasured();
+  for (let n = 1; n <= TOOL_COUNT; n++) {
+    const t = newTools.find(t => t.number == n);
+    sendCommandAndGetStatus(`$T${n}=${t ? cleanName(t.name) : EMPTY_NAME},0`);
+  }
+  changed();
 }
 
 /**
@@ -68,37 +99,37 @@ export const setCurrentToolOffset = (zMPos: number) => {
   let n = currentModal.tool;
   let offset = 0
   if (n == 1) {
-    tools[0].offset = zMPos // tool 0 is stores the absolute Z position of tool 1, TODO-dp persist the value
+    tools[0].offset = zMPos
+    localStorage.setItem(REFERENCE_KEY, '' + zMPos);
   } else {
     offset = zMPos - tools[0].offset;
   }
+  measured.add(n);
+  saveMeasured();
   sendCommandAndGetStatus(`$T${n}=${(tools[n].name)},${offset}`);
+  messages.info(n == 1 ? `T1 measured: reference set` : `T${n} measured: ${offset >= 0 ? '+' : ''}${mmToDisplay(offset)}`);
+  changed();
 }
 
 export const processTools = (msg: string) => {
   msg.replace("[TOOLS:", '').replace(']', '').split(';').map(setTool)
-  updateUI()
+  changed()
 }
 
 export const processTool = (msg: string) => {
   setTool(msg.replace("[TOOL:", '').replace(']', ''));
-  updateUI()
+  changed()
 }
 
 function setTool(toolStr: string) {
   const parts = toolStr.split(',');
-  let tool = tools[parseInt(parts[0])];
+  const n = parseInt(parts[0]);
+  let tool = tools[n];
+  if (!tool || n == 0) {
+    return;  // tool 0 is T1's absolute Z, kept by TouchNC
+  }
   tool.name = parts[1]
   tool.offset = parseFloat(parts[2])
-}
-
-function updateUI() {
-  tools.forEach(tool => {
-    setTextInput(`tool-${tool.number}-name`, tool.name);
-    setButtonText(`tool-${tool.number}-offset`, mmToDisplay(tool.offset));
-    ifPresent(`tool-${tool.number}-number`, e => e.style.backgroundColor = "lightblue")
-  })
-  ifPresent(`tool-${currentModal.tool}-number`, e => e.style.backgroundColor = "cadetblue")
 }
 
 export function requestTools() {
@@ -108,5 +139,5 @@ export function requestTools() {
   }
 }
 
-unitChannel.register(updateUI)
-toolChannel.register(updateUI)
+unitChannel.register(changed)
+toolChannel.register(changed)

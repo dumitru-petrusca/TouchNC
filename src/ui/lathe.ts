@@ -1,5 +1,5 @@
-import {label, panel, spacer, toggleFullscreen} from './ui';
-import {btnIcon, button} from './button';
+import {label, panel, spacer, toggleFullscreen, unsafeWhileRunning} from './ui';
+import {btnIcon, button, labelledButton} from './button';
 import {currentState, homeAll, restart} from '../machine/machine';
 import {EventHandler} from '../common/common';
 import {css, cssClass, navRowClass} from './commonStyles';
@@ -18,14 +18,15 @@ import {coordButton} from './coordinateButton';
 import {JogPanel} from '../machine/jogPanel';
 import {AlertDialog} from '../dialog/alertdlg';
 import {MachineUI} from "./machine";
+import {canStopProgram, stopProgram} from './program';
 
 export class LatheUI implements MachineUI {
   manualTab(): HTMLElement | null {
     return panel('tablettab', latheTabClass, [
       latheNavPanel(),
       axesDRO(),
-      latheControls(),
-      mdi(),
+      unsafeWhileRunning(latheControls()),
+      unsafeWhileRunning(mdi()),
       messagesPanel(),
     ])
   }
@@ -65,23 +66,23 @@ export function latheControls() {
 export function latheNavPanel() {
   return panel('', navRowClass, [
     createMenu('dropdown', "Menu", "left", [
+      new MenuItem("Stop program", stopProgram, false, canStopProgram),
       new MenuItem("Status", () => new StatusDialog()),
-      new MenuItem("Files", () => new FSDialog(FSType.Local)),
-      new MenuItem("Homing", homeAll),
+      new MenuItem("Files", () => new FSDialog(FSType.Local), true),
+      new MenuItem("Homing", homeAll, true),
       // new MenuItem("Reset", reset),
-      new MenuItem("Restart", restart),
+      new MenuItem("Restart", restart, true),
     ]),
     // label('time-of-day', "4:30"),
     label('tool', "T0"),
     label('plane', "XY"),
-    button('units', 'mm', 'Switch between mm and Inch modes', toggleUnits),
-    button('wpos-label', 'WPos', "Coordinate System", toggleCoordinateSystem),
+    unsafeWhileRunning(button('units', 'mm', 'Switch between mm and Inch modes', toggleUnits)),
+    unsafeWhileRunning(button('wpos-label', 'WPos', "Coordinate System", toggleCoordinateSystem)),
     label('active-state', "Idle"),
-    button('distance', "ABS", "Distance Mode", toggleDistanceMode),
-    button('spindle', btnIcon(Icon.spindleOff), "Spindle", toggleSpindleState),
-    button('coolant', btnIcon(Icon.coolantOff), "Coolant", toggleCoolantState),
-    button('btn-start', btnIcon(Icon.play), 'Start or Resume Program'),
-    button('btn-pause', btnIcon(Icon.pause), 'Pause or Stop Program'),
+    unsafeWhileRunning(button('distance', "ABS", "Distance Mode", toggleDistanceMode)),
+    unsafeWhileRunning(labelledButton('spindle', Icon.spindleOff, 'Spindle', "Spindle", toggleSpindleState)),
+    labelledButton('coolant', Icon.coolantOff, 'Coolant', "Coolant", toggleCoolantState),
+    button('btn-start', btnIcon(Icon.play), 'Run, Pause or Resume the Program'),
     // label('line', 'info', "0"),
     // label('runtime', 'info', "12:23"),
     button('fullscreen', btnIcon(Icon.fullscreen), 'Toggle Fullscreen', toggleFullscreen),
@@ -101,7 +102,8 @@ export const latheTabClass = cssClass("latheTab", css`
   grid-template-rows: auto auto auto auto auto 1fr;
   gap: 10px;
   text-align: center;
-  background-color: #ffffff;
+  background-color: var(--bg);
+  color: var(--text);
   font-family: sans-serif;
   font-size: 3.2rem;
   user-select: none;

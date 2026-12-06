@@ -2,13 +2,24 @@ import { CANCEL_JOG_CMD, sendCommand, sendCommandAndGetStatus } from '../http/ht
 import { btnIcon, button, getButton } from '../ui/button';
 import { isMmMode, mmToCurrent, mmToDisplay } from './modal';
 import { Content, getElement, isInputFocused, panel } from '../ui/ui';
-import { css, cssClass } from '../ui/commonStyles';
+import { css, cssClass, setToggled } from '../ui/commonStyles';
 import { Icon } from '../ui/icons';
 import { SelectOption, SelectSetting } from '../config/settings';
 import { SettingButtonGroup } from '../ui/toggleButton';
 import { preferences } from '../config/preferences';
 import { machineSettings } from '../config/machinesettings';
 import { JogDebouncer } from './jogDebouncer';
+
+/** Jogging is not allowed while a program runs; set by ui/program.ts from the machine state. */
+let joggingAllowed = true;
+const joggingListeners: (() => void)[] = [];
+
+export function setJoggingAllowed(allowed: boolean) {
+  if (allowed != joggingAllowed) {
+    joggingAllowed = allowed;
+    joggingListeners.forEach(f => f());
+  }
+}
 
 const STEP = "step";
 const debounceDelayMs = 100
@@ -48,43 +59,116 @@ const keyboardJogs = new Map<string, Jog>([
 ])
 
 
-export class JogPanel {
-  setting: SelectSetting;
-  feedGroup: SettingButtonGroup
-  keyDebouncers: Map<string, JogDebouncer> = new Map()
+function createJogSetting(): SelectSetting {
+  if (KEYBOARD_JOGGING_ONLY) {
+    return new SelectSetting("jog.rate", STEP, [
+      new SelectOption(0, STEP, "Step", Icon.walk),  // one 0.01 mm (0.001") step per key press
+      new SelectOption(1, "1", `${preferences.jogRate(1)}%`),
+      new SelectOption(2, "2", `${preferences.jogRate(2)}%`),
+      new SelectOption(3, "3", `${preferences.jogRate(3)}%`),
+      new SelectOption(4, "4", `${preferences.jogRate(4)}%`),
+      new SelectOption(5, "5", `${preferences.jogRate(5)}%`)
+    ]);
+  }
+  return new SelectSetting("speeds", STEP, [
+    new SelectOption(0, STEP, STEP),
+    new SelectOption(1, "1", "", Icon.walk),
+    new SelectOption(2, "2", "", Icon.run),
+    new SelectOption(3, "3", "", Icon.sprint)
+  ]);
+}
+
+/**
+ * Owns the jog speed setting and the window keyboard listeners. There is exactly one instance,
+ * shared by every JogPanel (one per tab), so a key press starts exactly one jog no matter how many
+ * panels exist.
+ */
+class JogController {
+  readonly setting: SelectSetting = createJogSetting()
+  private readonly keyDebouncers: Map<string, JogDebouncer> = new Map()
 
   constructor() {
-    if (KEYBOARD_JOGGING_ONLY) {
-      this.setting = new SelectSetting("jog.rate", STEP, [
-        new SelectOption(0, STEP, "", Icon.walk),
-        new SelectOption(1, "1", `${preferences.jogRate(1)}%`),
-        new SelectOption(2, "2", `${preferences.jogRate(2)}%`),
-        new SelectOption(3, "3", `${preferences.jogRate(3)}%`),
-        new SelectOption(4, "4", `${preferences.jogRate(4)}%`),
-        new SelectOption(5, "5", `${preferences.jogRate(5)}%`)
-      ]);
-    } else {
-      this.setting = new SelectSetting("speeds", STEP, [
-        new SelectOption(0, STEP, STEP),
-        new SelectOption(1, "1", "", Icon.walk),
-        new SelectOption(2, "2", "", Icon.run),
-        new SelectOption(3, "3", "", Icon.sprint)
-      ]);
-    }
-    this.feedGroup = new SettingButtonGroup(this.setting);
     keyboardJogs.forEach((jog, key) => {
       this.keyDebouncers.set(key, new JogDebouncer(debounceDelayMs,
         () => this.startJog(jog),
         () => this.cancelJog()
       ));
     })
-    window.addEventListener("keydown", this.handleKeyDown.bind(this))
-    window.addEventListener("keyup", this.handleKeyUp.bind(this))
-    window.addEventListener("blur", this.handleBlur.bind(this))
+    window.addEventListener("keydown", this.handleKeyDown)
+    window.addEventListener("keyup", this.handleKeyUp)
+    window.addEventListener("blur", this.handleBlur)
   }
+
+  startJog(jog: Jog) {
+    if (this.setting.getValue() == STEP) {
+      let step = isMmMode() ? "0.01" : "0.001"
+      let feed = mmToDisplay(100);
+      sendCommandAndGetStatus(`$J=G91 F${feed} ${jog.axis}${jog.dir}${step}`);
+    } else {
+      let i = this.setting.index();
+      let feedPercent = Number(preferences.jogRate(i)) / 100.0;
+      let maxFeed = machineSettings.floatSetting(`/axes/${jog.axis}/max_rate_mm_per_min`).getValue();
+      let feed = mmToCurrent(maxFeed * feedPercent)
+      sendCommandAndGetStatus(`$J=G91 F${feed.toFixed(2)} ${jog.axis}${jog.dir}1000`);
+    }
+  }
+
+  cancelJog(btn?: HTMLButtonElement) {
+    if (btn) setToggled(btn, false)
+    console.log("Cancel Jog")
+    sendCommand(CANCEL_JOG_CMD);
+  }
+
+  private handleBlur = () => {
+    // Stop machine for safety
+    sendCommand(CANCEL_JOG_CMD);
+    // We could trying to reset debouncers, but simple safety stop is usually enough.
+    // If the window loses focus, the user needs to re-press keys anyway.
+  }
+
+  private handleKeyDown = (event: KeyboardEvent) => {
+    if (event.repeat || isInputFocused || !joggingAllowed) return;
+    const debouncer = this.keyDebouncers.get(event.key);
+    if (debouncer != undefined) {
+      debouncer.handleStart();
+      event.preventDefault();
+    }
+  }
+
+  private handleKeyUp = (event: KeyboardEvent) => {
+    const debouncer = this.keyDebouncers.get(event.key);
+    if (debouncer != undefined) {
+      debouncer.handleEnd();
+      event.preventDefault();
+    }
+  }
+}
+
+// Created lazily, on the first JogPanel, so preferences are loaded before the speed labels are built.
+let jogController: JogController | undefined
+
+function getJogController(): JogController {
+  jogController ??= new JogController()
+  return jogController
+}
+
+/** The jog speed buttons (and on-screen jog buttons) for one tab. */
+export class JogPanel {
+  private readonly controller: JogController = getJogController()
+  private readonly feedGroup: SettingButtonGroup = new SettingButtonGroup(this.controller.setting)
+  private readonly jogButtons: HTMLButtonElement[] = []
 
   create() {
     let feedButtons = this.feedGroup.build();
+    const updateEnabled = () => {
+      const enabled = joggingAllowed;
+      for (const b of [...feedButtons, ...this.jogButtons]) {
+        b.disabled = !enabled;
+        b.style.opacity = enabled ? '' : '0.4';  // the selected speed has an inline colour: dim instead
+      }
+    };
+    joggingListeners.push(updateEnabled);
+    setTimeout(updateEnabled);
     if (KEYBOARD_JOGGING_ONLY) {
       return panel('', keyboardJogPanelClass, [
         feedButtons[0],
@@ -112,61 +196,18 @@ export class JogPanel {
     }
   }
 
-  jogButton = (jog: Jog) => {
+  private jogButton = (jog: Jog) => {
     let id = jog.axis + jog.dir
     let btn = button(id, jog.icon, `Move ${jog.axis}`, undefined, jog.axis);
+    this.jogButtons.push(btn);
     new JogDebouncer(debounceDelayMs,
       () => {
-        btn.style.backgroundColor = "#d0f0d0"
-        this.startJog(jog)
+        setToggled(btn, true)
+        this.controller.startJog(jog)
       },
-      () => this.cancelJog(btn)
+      () => this.controller.cancelJog(btn)
     ).registerListener(btn)
     return btn
-  }
-
-  startJog(jog: Jog) {
-    if (this.setting.getValue() == STEP) {
-      let step = isMmMode() ? "0.01" : "0.001"
-      let feed = mmToDisplay(100);
-      sendCommandAndGetStatus(`$J=G91 F${feed} ${jog.axis}${jog.dir}${step}`);
-    } else {
-      let i = this.setting.index();
-      let feedPercent = Number(preferences.jogRate(i)) / 100.0;
-      let maxFeed = machineSettings.floatSetting(`/axes/${jog.axis}/max_rate_mm_per_min`).getValue();
-      let feed = mmToCurrent(maxFeed * feedPercent)
-      sendCommandAndGetStatus(`$J=G91 F${feed.toFixed(2)} ${jog.axis}${jog.dir}1000`);
-    }
-  }
-
-  cancelJog(btn?: HTMLButtonElement) {
-    if (btn) btn.style.backgroundColor = "lightblue"
-    console.log("Cancel Jog")
-    sendCommand(CANCEL_JOG_CMD);
-  }
-
-  handleBlur = () => {
-    // Stop machine for safety
-    sendCommand(CANCEL_JOG_CMD);
-    // We could trying to reset debouncers, but simple safety stop is usually enough.
-    // If the window loses focus, the user needs to re-press keys anyway.
-  }
-
-  handleKeyDown = (event: KeyboardEvent) => {
-    if (event.repeat || isInputFocused) return;
-    const debouncer = this.keyDebouncers.get(event.key);
-    if (debouncer != undefined) {
-      debouncer.handleStart();
-      event.preventDefault();
-    }
-  }
-
-  handleKeyUp = (event: KeyboardEvent) => {
-    const debouncer = this.keyDebouncers.get(event.key);
-    if (debouncer != undefined) {
-      debouncer.handleEnd();
-      event.preventDefault();
-    }
   }
 }
 
@@ -176,7 +217,7 @@ const jogPanelClass = cssClass("jogPanel", css`
     grid-template-rows: 1fr 1fr 1fr;
     gap: 10px;
     height: 100%;
-    font-size: 30px;
+    font-size: calc(var(--text-small) / 0.85);  /* the buttons (0.85em) get the small text size */
 `)
 
 const keyboardJogPanelClass = cssClass("keyboardJogPanelClass", css`
@@ -185,5 +226,11 @@ const keyboardJogPanelClass = cssClass("keyboardJogPanelClass", css`
     grid-template-rows: 1fr 1fr 1fr;
     gap: 10px;
     height: 100%;
-    font-size: 30px;
+    font-size: calc(var(--text-small) / 0.85);  /* the buttons (0.85em) get the small text size */
+`)
+
+// wider than their text, so they are easy to hit
+cssClass("keyboardJogPanelClass .btn", css`
+    min-width: 5.2em;
+    padding: 0 0.3em;
 `)

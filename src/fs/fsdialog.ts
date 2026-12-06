@@ -56,7 +56,7 @@ export class FSDialog {
     for (let file of response.files) {
       if (file.isDir) {
         rows.push(panel("", filesRow, [
-          svgIcon(Icon.folder, "1em", "1em", "black"), // icon
+          svgIcon(Icon.folder, "1em", "1em", "currentColor"), // icon
           button("", file.name, "", () => this.fs.cdChild(file).then(files => this.updateFiles(files)), "", transparentClass), // name
           label("", ""), // size
           label("", ""), // download
@@ -65,7 +65,7 @@ export class FSDialog {
         ]))
       } else {
         rows.push(panel("", filesRow, [
-          svgIcon(Icon.file, "1em", "1em", "black"),
+          svgIcon(Icon.file, "1em", "1em", "currentColor"),
           this.action == null ?
               label("", file.name) :
               button("", file.name, "", () => this.fileSelected(file), "", transparentClass),
@@ -178,7 +178,8 @@ const filesContentClass = cssClass("filesContent", css`
   box-shadow: 0 8px 16px 0 rgba(0, 0, 0, 0.2);
   margin: auto;
   padding: 10px;
-  background-color: #fefefe;
+  background-color: var(--panel-bg);
+  color: var(--text);
   font-size: 3.2rem;
   width: fit-content;
 `)
