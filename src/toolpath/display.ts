@@ -1,516 +1,604 @@
-import {
-  Coordinate2,
-  currentState,
-  wposToXYZ,
-  xHomeDir,
-  xHomePos,
-  xMaxTravel,
-  yHomeDir,
-  yHomePos,
-  yMaxTravel
-} from '../machine/machine';
-import {ifPresent, isInputFocused} from '../ui/ui';
-import {Toolpath} from './toolpath';
-import {Modal2} from './types';
-import {Coordinate, GCodeFile} from '../events/eventbus';
+import {currentState, wposToXYZ} from '../machine/machine';
+import {css, cssClass} from '../ui/commonStyles';
+import {Coordinate, GCodeFile, positionChannel, progressChannel} from '../events/eventbus';
+import {buildModel, GCodeModel, Tool} from './gcodeModel';
+import {simulateStock} from './stockSim';
+import {parseLength, resolveStock, STOCK_ORIGINS, StockBox, StockSettings, StockShape} from './stockBox';
+import {simulateGrid} from './heightGrid';
+import {chooseSimulation, SimMode} from './simMethod';
+import {Viewer3D, ViewName} from './viewer3d';
+import {btnIcon, button} from '../ui/button';
+import {Icon} from '../ui/icons';
+import {messages} from '../messages/messages';
+import {describeLines, Issue, MachineEnvelope, validateProgram} from './validate';
+import {xHomeDir, xHomePos, xMaxTravel, yHomeDir, yHomePos, yMaxTravel} from '../machine/machine';
 
-const toolRadius = 6;
-const toolRectWH = toolRadius * 2 + 4;  // Slop to encompass the entire image area
-const shrink = 0.90;
-let inset = 30;
+/**
+ * G-code preview: 3D toolpaths plus the simulated stock after material removal.
+ * Owns the DOM of the preview area (canvas, toolbar, status line, settings) and keeps
+ * the public API of the previous canvas-based display used by ui/program.ts.
+ */
 
-let canvas: HTMLCanvasElement;
-let ctx: CanvasRenderingContext2D;
-let tpUnits = 'G21';
-let tpBbox = {
-  min: {
-    x: Infinity,
-    y: Infinity
-  },
-  max: {
-    x: -Infinity,
-    y: -Infinity
-  },
-  isSet: false
-};
-let tool = new Coordinate2(0, 0);
-let toolSave: ImageData | null;
-let initialMoves = true;
-let xOffset = 0;
-let yOffset = 0;
-let scaler = 1;
-let xx = 0, xy = 0, xz = 0, yx = 0, yy = 0, yz = 0;  // The coefficients determine the projection matrix.
-let theta: number = 30, phi: number = 30
-
-const resetBbox = () => {
-  tpBbox.min.x = Infinity;
-  tpBbox.min.y = Infinity;
-  tpBbox.max.x = -Infinity;
-  tpBbox.max.y = -Infinity;
-  tpBbox.isSet = false;
-};
-
-const drawOrigin = (radius: number) => {
-  const po = projection(new Coordinate(0, 0, 0));
-  ctx.beginPath();
-  ctx.strokeStyle = 'red';
-  ctx.arc(po.x, po.y, radius, 0, Math.PI * 2, false);
-  ctx.moveTo(-radius * 1.5, 0);
-  ctx.lineTo(radius * 1.5, 0);
-  ctx.moveTo(0, -radius * 1.5);
-  ctx.lineTo(0, radius * 1.5);
-  ctx.stroke();
-};
-
-function haveBoundary() {
-  return xHomePos != Infinity && yHomePos != Infinity;
+interface Overrides {
+  stock: StockSettings
+  mode: SimMode
 }
 
-const drawMachineBounds = () => {
-  if (!haveBoundary()) {
-    return;
-  }
-
-  const xMin = (xHomeDir == 1) ? xHomePos - xMaxTravel : xHomePos;
-  const yMin = (yHomeDir == 1) ? yHomePos - yMaxTravel : yHomePos;
-
-  const xMax = xMin + xMaxTravel;
-  const yMax = yMin + yMaxTravel;
-
-  const wcoX = currentState.mpos![0] - currentState.wpos[0];
-  const wcoY = currentState.mpos![1] - currentState.wpos[1];
-  const p0 = projection(new Coordinate(xMin - wcoX, yMin - wcoY, 0));
-  const p1 = projection(new Coordinate(xMin - wcoX, yMax - wcoY, 0));
-  const p2 = projection(new Coordinate(xMax - wcoX, yMax - wcoY, 0));
-  const p3 = projection(new Coordinate(xMax - wcoX, yMin - wcoY, 0));
-
-  tpBbox.min.x = Math.min(tpBbox.min.x, p0.x, p1.x);
-  tpBbox.min.y = Math.min(tpBbox.min.y, p0.y, p3.y);
-  tpBbox.max.x = Math.max(tpBbox.max.x, p2.x, p3.x);
-  tpBbox.max.y = Math.max(tpBbox.max.y, p1.y, p2.y);
-  tpBbox.isSet = true;
-
-  ctx.beginPath();
-  ctx.moveTo(p0.x, p0.y);
-  ctx.lineTo(p1.x, p1.y);
-  ctx.lineTo(p2.x, p2.y);
-  ctx.lineTo(p3.x, p3.y);
-  ctx.lineTo(p0.x, p0.y);
-  ctx.strokeStyle = "green";
-  ctx.stroke();
-};
-
-const initDisplayer = () => {
-  if (canvas == null) {
-    ifPresent('toolpath', (e) => {
-      canvas = e as HTMLCanvasElement;
-      // canvas.addEventListener("mouseup", updateGcodeViewerAngle);
-      window.addEventListener('keydown', handleKeyDown2);
-      ctx = canvas.getContext("2d", {willReadFrequently: true})!;
-      console.log("TP = " + ctx)
-      ctx.lineWidth = 0.1;
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = 'blue';
-    });
-  }
-};
-
-function handleKeyDown2(event: KeyboardEvent) {
-  if (!isInputFocused) {
-    switch (event.key) {
-      case "ArrowRight":
-        display.redraw(10, 0)
-        event.preventDefault();
-        break;
-      case "ArrowLeft":
-        display.redraw(-10, 0)
-        event.preventDefault();
-        break;
-      case "ArrowUp":
-        display.redraw(0, 10)
-        event.preventDefault();
-        break;
-      case "ArrowDown":
-        display.redraw(0, -10)
-        event.preventDefault();
-        break;
-    }
-  }
+interface FileSettings {
+  overrides: Overrides
+  edited: Set<string>
+  /** What the user typed in the number fields, e.g. '3in'. */
+  texts: Map<string, string>
 }
 
-const clearCanvas = () => {
-  initDisplayer();
+function newFileSettings(): FileSettings {
+  return {overrides: {mode: 'auto', stock: {shape: 'auto', origin: 'auto'}}, edited: new Set(), texts: new Map()};
+}
 
-  // Reset the transform and clear the canvas
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-
-  let tpRect = (canvas.parentNode as HTMLElement).getBoundingClientRect();
-  canvas.width = tpRect.width ? tpRect.width : 400;
-  canvas.height = tpRect.height ? tpRect.height : 400;
-
-  ctx.fillStyle = "white";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-};
-
-const transformCanvas = () => {
-  toolSave = null;
-
-  clearCanvas();
-
-  if (!tpBbox.isSet) {
-    scaler = 1;
-    xOffset = 0;
-    yOffset = 0;
-    return;
-  }
-
-  let imageWidth = tpBbox.max.x - tpBbox.min.x;
-  let imageHeight = tpBbox.max.y - tpBbox.min.y;
-  if (imageWidth == 0) {
-    imageWidth = 1;
-  }
-  if (imageHeight == 0) {
-    imageHeight = 1;
-  }
-  const scaleX = (canvas.width - inset * 2) / imageWidth;
-  const scaleY = (canvas.height - inset * 2) / imageHeight;
-  const minScale = Math.min(scaleX, scaleY);
-
-  scaler = Math.abs(minScale * shrink);
-  xOffset = inset - tpBbox.min.x * scaler;
-  yOffset = (canvas.height - inset) - tpBbox.min.y * (-scaler);
-
-  // Canvas coordinates of image bounding box top and right
-  // const imageTop = scaler * imageHeight;
-  // const imageRight = scaler * imageWidth;
-
-  // Show the X and Y limit coordinates of the GCode program.
-  // We do this before scaling because after we invert the Y coordinate,
-  // text would be displayed upside-down.
-  // tp.fillStyle = "black";
-  // tp.font = "14px Ariel";
-  // tp.textAlign = "center";
-  // tp.textBaseline = "bottom";
-  // tp.fillText(formatLimit(tpBbox.min.y), imageRight/2, canvas.height-inset);
-  // tp.textBaseline = "top";
-  // tp.fillText(formatLimit(tpBbox.max.y), imageRight/2, canvas.height-inset - imageTop);
-  // tp.textAlign = "left";
-  // tp.textBaseline = "center";
-  // tp.fillText(formatLimit(tpBbox.min.x), inset, canvas.height-inset - imageTop/2);
-  // tp.textAlign = "right";
-  // tp.textBaseline = "center";
-  // tp.fillText(formatLimit(tpBbox.max.x), inset+imageRight, canvas.height-inset - imageTop/2);
-  // Transform the path coordinate system so the image fills the canvas
-  // with a small inset, and +Y goes upward.
-  // The net transform from image space (x,y) to pixel space (x',y') is:
-  //   x' =  scaler*x + xOffset
-  //   y' = -scaler*y + yOffset
-  // We use setTransform() instead of a sequence of scale() and translate() calls
-  // because we need to perform the transform manually for getImageData(), which
-  // uses pixel coordinates, and there is no standard way to read back the current
-  // transform matrix.
-
-  ctx.setTransform(scaler, 0, 0, -scaler, xOffset, yOffset);
-  ctx.lineWidth = 0.5 / scaler;
-  drawOrigin(imageWidth * 0.04);
-};
-
-const bboxHandlers = {
-  addLine: (modal: Modal2, start: Coordinate, end: Coordinate) => {
-    // Update tpUnits in case it changed in a previous line
-    tpUnits = modal.units;
-
-    const ps = projection(start);
-    const pe = projection(end);
-
-    tpBbox.min.x = Math.min(tpBbox.min.x, ps.x, pe.x);
-    tpBbox.min.y = Math.min(tpBbox.min.y, ps.y, pe.y);
-    tpBbox.max.x = Math.max(tpBbox.max.x, ps.x, pe.x);
-    tpBbox.max.y = Math.max(tpBbox.max.y, ps.y, pe.y);
-    tpBbox.isSet = true;
-  },
-  addArcCurve: (modal: Modal2, start: Coordinate, end: Coordinate, center: Coordinate) => {
-    // To determine the precise bounding box of a circular arc we
-    // must account for the possibility that the arc crosses one or
-    // more axes.  If so, the bounding box includes the "bulges" of
-    // the arc across those axes.
-
-    // Update units in case it changed in a previous line
-    tpUnits = modal.units;
-
-    if (modal.motion == 'G2') {  // clockwise
-      const tmp = start;
-      start = end;
-      end = tmp;
-    }
-
-    const ps = projection(start);
-    const pc = projection(center);
-    const pe = projection(end);
-
-    // Coordinates relative to the center of the arc
-    const sx = ps.x - pc.x;
-    const sy = ps.y - pc.y;
-    const ex = pe.x - pc.x;
-    const ey = pe.y - pc.y;
-
-    const radius = Math.hypot(sx, sy);
-
-    // Axis crossings - plus and minus x and y
-    let px = false;
-    let py = false;
-    let mx = false;
-    let my = false;
-
-    // There are ways to express this decision tree in fewer lines
-    // of code by converting to alternate representations like angles,
-    // but this way is probably the most computationally efficient.
-    // It avoids any use of transcendental functions.  Every path
-    // through this decision tree is either 4 or 5 simple comparisons.
-    if (ey >= 0) {              // End in upper half plane
-      if (ex > 0) {             // End in quadrant 0 - X+ Y+
-        if (sy >= 0) {          // Start in upper half plane
-          if (sx > 0) {         // Start in quadrant 0 - X+ Y+
-            if (sx <= ex) {     // wraparound
-              px = py = mx = my = true;
-            }
-          } else {              // Start in quadrant 1 - X- Y+
-            mx = my = px = true;
-          }
-        } else {                // Start in lower half plane
-          if (sx > 0) {         // Start in quadrant 3 - X+ Y-
-            px = true;
-          } else {              // Start in quadrant 2 - X- Y-
-            my = px = true;
-          }
-        }
-      } else {                  // End in quadrant 1 - X- Y+
-        if (sy >= 0) {          // Start in upper half plane
-          if (sx > 0) {         // Start in quadrant 0 - X+ Y+
-            py = true;
-          } else {              // Start in quadrant 1 - X- Y+
-            if (sx <= ex) {     // wraparound
-              px = py = mx = my = true;
-            }
-          }
-        } else {                // Start in lower half plane
-          if (sx > 0) {         // Start in quadrant 3 - X+ Y-
-            px = py = true;
-          } else {              // Start in quadrant 2 - X- Y-
-            my = px = py = true;
-          }
-        }
-      }
-    } else {                    // ey < 0 - end in lower half plane
-      if (ex > 0) {             // End in quadrant 3 - X+ Y+
-        if (sy >= 0) {          // Start in upper half plane
-          if (sx > 0) {         // Start in quadrant 0 - X+ Y+
-            py = mx = my = true;
-          } else {              // Start in quadrant 1 - X- Y+
-            mx = my = true;
-          }
-        } else {                // Start in lower half plane
-          if (sx > 0) {         // Start in quadrant 3 - X+ Y-
-            if (sx >= ex) {      // wraparound
-              px = py = mx = my = true;
-            }
-          } else {              // Start in quadrant 2 - X- Y-
-            my = true;
-          }
-        }
-      } else {                  // End in quadrant 2 - X- Y+
-        if (sy >= 0) {          // Start in upper half plane
-          if (sx > 0) {         // Start in quadrant 0 - X+ Y+
-            py = mx = true;
-          } else {              // Start in quadrant 1 - X- Y+
-            mx = true;
-          }
-        } else {                // Start in lower half plane
-          if (sx > 0) {         // Start in quadrant 3 - X+ Y-
-            px = py = mx = true;
-          } else {              // Start in quadrant 2 - X- Y-
-            if (sx >= ex) {      // wraparound
-              px = py = mx = my = true;
-            }
-          }
-        }
-      }
-    }
-    const maxX = px ? pc.x + radius : Math.max(ps.x, pe.x);
-    const maxY = py ? pc.y + radius : Math.max(ps.y, pe.y);
-    const minX = mx ? pc.x - radius : Math.min(ps.x, pe.x);
-    const minY = my ? pc.y - radius : Math.min(ps.y, pe.y);
-
-    const minZ = Math.min(start.z, end.z);
-    const maxZ = Math.max(start.z, end.z);
-
-    const p0 = projection(new Coordinate(minX, minY, minZ));
-    const p1 = projection(new Coordinate(minX, maxY, minZ));
-    const p2 = projection(new Coordinate(maxX, maxY, minZ));
-    const p3 = projection(new Coordinate(maxX, minY, minZ));
-    const p4 = projection(new Coordinate(minX, minY, maxZ));
-    const p5 = projection(new Coordinate(minX, maxY, maxZ));
-    const p6 = projection(new Coordinate(maxX, maxY, maxZ));
-    const p7 = projection(new Coordinate(maxX, minY, maxZ));
-
-    tpBbox.min.x = Math.min(tpBbox.min.x, p0.x, p1.x, p2.x, p3.x, p4.x, p5.x, p6.x, p7.x);
-    tpBbox.min.y = Math.min(tpBbox.min.y, p0.y, p1.y, p2.y, p3.y, p4.y, p5.y, p6.y, p7.y);
-    tpBbox.max.x = Math.max(tpBbox.max.x, p0.x, p1.x, p2.x, p3.x, p4.x, p5.x, p6.x, p7.x);
-    tpBbox.max.y = Math.max(tpBbox.max.y, p0.y, p1.y, p2.y, p3.y, p4.y, p5.y, p6.y, p7.y);
-    tpBbox.isSet = true;
-  }
-};
-
-const displayHandlers = {
-  addLine: (modal: Modal2, start: Coordinate, end: Coordinate) => {
-    const motion = modal.motion;
-    if (motion == 'G0') {
-      ctx.strokeStyle = initialMoves ? 'red' : 'green';
-    } else {
-      ctx.strokeStyle = 'blue';
-      // Don't cancel initialMoves on no-motion G1 (e.g. G1 F30) or on Z-only moves
-      if (start.x != end.x || start.y != end.y) {
-        initialMoves = false;
-      }
-    }
-
-    const ps = projection(start);
-    const pe = projection(end);
-    ctx.beginPath();
-    // tp.moveTo(start.x, start.y);
-    // tp.lineTo(end.x, end.y);
-    ctx.moveTo(ps.x, ps.y);
-    ctx.lineTo(pe.x, pe.y);
-    ctx.stroke();
-  },
-  addArcCurve: (modal: Modal2, start: Coordinate, end: Coordinate, center: Coordinate, rotations: number) => {
-    const deltaX1 = start.x - center.x;
-    const deltaY1 = start.y - center.y;
-    const radius = Math.hypot(deltaX1, deltaY1);
-    const deltaX2 = end.x - center.x;
-    const deltaY2 = end.y - center.y;
-    let theta1 = Math.atan2(deltaY1, deltaX1);
-    let theta2 = Math.atan2(deltaY2, deltaX2);
-    const cw = modal.motion == "G2";
-    if (!cw && theta2 < theta1) {
-      theta2 += Math.PI * 2;
-    } else if (cw && theta2 > theta1) {
-      theta2 -= Math.PI * 2;
-    }
-    if (theta1 == theta2) {
-      theta2 += Math.PI * ((cw) ? -2 : 2);
-    }
-    if (rotations > 1) {
-      theta2 += (rotations - 1) * Math.PI * ((cw) ? -2 : 2);
-    }
-
-    initialMoves = false;
-
-    ctx.beginPath();
-    ctx.strokeStyle = 'blue';
-    const deltaTheta = theta2 - theta1;
-    const n = 10 * Math.ceil(Math.abs(deltaTheta) / Math.PI);
-    const dt = (deltaTheta) / n;
-    const dz = (end.z - start.z) / n;
-    const ps = projection(start);
-    ctx.moveTo(ps.x, ps.y);
-    let next = new Coordinate(0, 0, 0)
-    let theta = theta1;
-    next.z = start.z;
-    for (let i = 0; i < n; i++) {
-      theta += dt;
-      next.x = center.x + radius * Math.cos(theta);
-      next.y = center.y + radius * Math.sin(theta);
-      next.z += dz;
-      const pe = projection(next);
-      ctx.lineTo(pe.x, pe.y);
-    }
-    ctx.stroke();
-  },
-};
-
-// Arrow notation does not work here because arrow functions are not linked to an
-// object prototype, hence the prototype assignments below will fail
 class ToolPathDisplay {
   private gcodeFile?: GCodeFile
+  private root?: HTMLElement
+  private viewer?: Viewer3D
+  private status?: HTMLElement
+  private settings?: HTMLElement
+  private toggles = new Map<string, HTMLButtonElement[]>()
+  private gearButtons: HTMLButtonElement[] = []
+  private model?: GCodeModel
+  private stock?: StockBox
+  /** Settings per file path, kept in memory while the app runs. */
+  private perFile = new Map<string, FileSettings>()
+  private current: FileSettings = newFileSettings()
+  private inputs = new Map<string, HTMLInputElement>()
+  private selects = new Map<string, HTMLSelectElement>()
+
+  private get overrides(): Overrides {
+    return this.current.overrides;
+  }
+
+  /** Settings changed by the user; the others follow the guess. */
+  private get edited(): Set<string> {
+    return this.current.edited;
+  }
+  private simToken = 0
+  private lastTool: Tool = {diameter: 6.35, shape: 'flat', angle: 90, source: 'default'}
+  /** A new file was loaded: pick the default visibility of the toolpaths for its kind of job. */
+  private newFile = false
+  private lastWarnings = ''
+  private issues: Issue[] = []
+
+  /** The preview element: a container for the 3D view with its overlays. */
+  element(id: string): HTMLElement {
+    const root = document.createElement('div');
+    root.id = id;
+    root.className = viewerRootClass.name;
+    const canvasHolder = document.createElement('div');
+    canvasHolder.className = canvasHolderClass.name;
+    root.appendChild(canvasHolder);
+
+    this.status = document.createElement('div');
+    this.status.className = statusClass.name;
+    root.appendChild(this.status);
+
+
+    this.settings = this.createSettings();
+    root.appendChild(this.settings);
+    // close the settings when clicking or touching anywhere else (the gear button toggles them itself)
+    document.addEventListener('pointerdown', e => {
+      const target = e.target as Node;
+      if (this.settings?.style.display != 'none' && !this.settings!.contains(target)
+          && !this.gearButtons.some(g => g.contains(target))) {
+        this.settings!.style.display = 'none';
+      }
+    }, true);
+
+    this.root = root;
+    // WebGL needs the element to be attached and sized: create the viewer lazily
+    requestAnimationFrame(() => {
+      if (!this.viewer && this.ensureViewer(canvasHolder) && this.gcodeFile?.content) {
+        this.showToolPath(wposToXYZ(currentState));
+      }
+    });
+    return root;
+  }
+
+  /**
+   * The viewer's buttons (views, fit, toggles, settings) as standard app buttons, for the screen
+   * layout to place, e.g. on the feed / RPM override row.
+   */
+  toolbar(): HTMLElement {
+    const bar = document.createElement('div');
+    bar.className = toolbarClass.name;
+    const views: [ViewName, string, Icon][] = [['top', 'Top', Icon.viewTop], ['front', 'Front', Icon.viewFront],
+      ['left', 'Left', Icon.viewLeft], ['right', 'Right', Icon.viewRight], ['iso', 'Iso', Icon.viewIso]];
+    for (const [view, label, icon] of views) {
+      bar.appendChild(button('', btnIcon(icon), `${label} view`, () => this.viewer?.setView(view)));
+    }
+    bar.appendChild(button('', btnIcon(Icon.fitView), 'Centre and fit the drawing', () => this.viewer?.fit()));
+    const toggles: [string, Icon, string][] = [['paths', Icon.toolpaths, 'Show toolpaths'],
+      ['rapids', Icon.rapids, 'Show rapid moves'], ['stock', Icon.stock, 'Show the stock after material removal']];
+    for (const [key, icon, title] of toggles) {
+      const b = button('', btnIcon(icon), title, () => {
+        const v = this.viewer?.getVisibility() as any;
+        if (v) {
+          this.viewer!.setVisibility({[key]: !v[key]});
+          this.updateToggles();
+        }
+      });
+      this.toggles.set(key, [...(this.toggles.get(key) ?? []), b]);
+      bar.appendChild(b);
+    }
+    const gear = button('', btnIcon(Icon.cog), 'Stock and simulation settings', () => this.toggleSettings());
+    this.gearButtons.push(gear);
+    bar.appendChild(gear);
+    this.updateToggles();
+    return bar;
+  }
+
+  private ensureViewer(holder?: HTMLElement): Viewer3D | undefined {
+    if (!this.viewer && this.root) {
+      holder = holder ?? this.root.firstElementChild as HTMLElement;
+      try {
+        this.viewer = new Viewer3D(holder);
+      } catch (e) {
+        this.setStatus(`3D view unavailable: ${e}`, true);
+        return undefined;
+      }
+      this.updateToggles();
+    }
+    return this.viewer;
+  }
+
+
+  private updateToggles() {
+    const v = this.viewer?.getVisibility() as any;
+    if (v) {
+      // the selected-state colour used by the other toggle buttons of the app (e.g. jog speeds)
+      this.toggles.forEach((buttons, key) => buttons.forEach(b => b.style.backgroundColor = v[key] ? '#d0f0d0' : ''));
+    }
+  }
+
+  /**
+   * The settings always show the values in use: guessed ones until the user changes them.
+   * Fields the user changed are overrides; clearing a number field returns it to the guess.
+   */
+  private createSettings(): HTMLElement {
+    const panel = document.createElement('div');
+    panel.className = settingsClass.name;
+    panel.style.display = 'none';
+    // keys typed in the settings (arrows, Page Up/Down...) must not reach the keyboard jogging
+    for (const type of ['keydown', 'keyup']) {
+      panel.addEventListener(type, e => e.stopPropagation());
+    }
+    const boxRows = [
+      this.numberRow('X', 'length', v => this.setStockSize('length', v)),
+      this.numberRow('Y', 'width', v => this.setStockSize('width', v)),
+    ];
+    const cylinderRows = [this.numberRow('Diameter', 'diameter', v => this.setStockSize('diameter', v))];
+    const innerRow = this.numberRow('Inner diameter', 'innerDiameter', v => this.overrides.stock.innerDiameter = v);
+    const heightRow = this.numberRow('Z (thickness)', 'height', v => this.overrides.stock.height = v);
+    const originRow = this.selectRow('Origin', 'origin', STOCK_ORIGINS.filter(([v]) => v != 'auto'),
+        v => this.overrides.stock.origin = v as StockSettings['origin']);
+    this.showStockRows = (shape: StockShape) => {
+      const round = shape == 'cylinder' || shape == 'tube';
+      boxRows.forEach(r => r.style.display = round ? 'none' : '');
+      cylinderRows.forEach(r => r.style.display = round ? '' : 'none');
+      cylinderRows[0].querySelector('span')!.textContent = shape == 'tube' ? 'Outer diameter' : 'Diameter';
+      innerRow.style.display = shape == 'tube' ? '' : 'none';
+      originRow.style.display = round ? 'none' : '';
+    };
+    panel.appendChild(this.selectRow('Stock type', 'shape', [['box', 'box'], ['cylinder', 'cylinder'], ['tube', 'tube']], v => {
+      this.overrides.stock.shape = v as StockShape;
+      this.showStockRows(v as StockShape);
+    }));
+    [...boxRows, ...cylinderRows, innerRow, heightRow, originRow].forEach(r => panel.appendChild(r));
+    this.showStockRows('box');
+
+    panel.appendChild(this.selectRow('Simulation method', 'mode',
+        [['layers', '2.5D'], ['grid', '3D'], ['unsupported', 'not supported']], v => this.overrides.mode = v as SimMode));
+    const unsupported = this.selects.get('mode')!.options[2];
+    unsupported.disabled = true;
+    return panel;
+  }
+
+  private showStockRows: (shape: StockShape) => void = () => {
+  }
+
+  /**
+   * A stock size typed in the settings. The box size (X, Y) and the cylinder diameter describe the
+   * same stock, so the last one typed wins and the other shape follows it (inscribed cylinder,
+   * box around the cylinder): typing one clears the other.
+   */
+  private setStockSize(key: 'length' | 'width' | 'diameter', v: number | undefined) {
+    const stock = this.overrides.stock;
+    stock[key] = v;
+    if (v == undefined) {
+      return;
+    }
+    for (const other of key == 'diameter' ? ['length', 'width'] as const : ['diameter'] as const) {
+      stock[other] = undefined;
+      this.edited.delete(other);
+      this.current.texts.delete(other);
+    }
+  }
+
+  /** A length field: plain numbers are mm; "15mm", "1.5cm", '3"', "3in" or "1 1/2in" are converted. */
+  private numberRow(label: string, key: string, set: (v: number | undefined) => void): HTMLElement {
+    const row = document.createElement('label');
+    const text = document.createElement('span');
+    text.textContent = label;
+    row.appendChild(text);
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.inputMode = 'decimal';
+    input.title = 'mm unless a unit is given, e.g. 15mm, 1.5cm, 3", 3in. Clear to use the guess.';
+    input.onchange = () => {
+      const v = parseLength(input.value);
+      const invalid = input.value.trim() != '' && v == undefined;
+      input.classList.toggle(invalidClass.name, invalid);
+      if (invalid) {
+        return;
+      }
+      if (v == undefined) {
+        this.edited.delete(key);  // cleared: back to the guess
+        this.current.texts.delete(key);
+      } else {
+        this.edited.add(key);
+        this.current.texts.set(key, input.value);
+      }
+      set(v);
+      this.refresh();
+    };
+    this.inputs.set(key, input);
+    row.appendChild(input);
+    return row;
+  }
+
+  private selectRow(label: string, key: string, options: [string, string][], set: (value: string) => void): HTMLElement {
+    const row = document.createElement('label');
+    const text = document.createElement('span');
+    text.textContent = label;
+    row.appendChild(text);
+    const select = document.createElement('select');
+    for (const [value, text] of options) {
+      const o = document.createElement('option');
+      o.value = value;
+      o.textContent = text;
+      select.appendChild(o);
+    }
+    select.onchange = () => {
+      this.edited.add(key);
+      set(select.value);
+      this.refresh();
+    };
+    this.selects.set(key, select);
+    row.appendChild(select);
+    return row;
+  }
+
+  /** Fills the fields the user has not changed with the stock in use. */
+  private showStock(stock: StockBox | undefined) {
+    const f = (v: number) => (Math.round(v * 100) / 100).toString();
+    const setInput = (key: string, v?: number) => {
+      const input = this.inputs.get(key);
+      if (input && !this.edited.has(key)) {
+        input.value = v != undefined ? f(v) : '';
+        input.classList.remove(invalidClass.name);
+      }
+    };
+    const setSelect = (key: string, v: string) => {
+      const select = this.selects.get(key);
+      if (select && !this.edited.has(key)) {
+        select.value = v;
+      }
+    };
+    setInput('length', stock && stock.x1 - stock.x0);
+    setInput('width', stock && stock.y1 - stock.y0);
+    setInput('diameter', stock && stock.x1 - stock.x0);
+    setInput('innerDiameter', stock?.inner);
+    setInput('height', stock && stock.top - stock.bottom);
+    const shape: StockShape = stock?.round ? (stock.inner ? 'tube' : 'cylinder') : 'box';
+    setSelect('shape', shape);
+    setSelect('origin', stock ? originOf(stock) : '');
+    this.showStockRows(shape);
+  }
+
+  private toggleSettings() {
+    if (this.settings) {
+      this.settings.style.display = this.settings.style.display == 'none' ? 'block' : 'none';
+    }
+  }
+
+  private setStatus(text: string, warning = false, title = '') {
+    if (this.status) {
+      this.status.textContent = text;
+      this.status.title = title;
+      this.status.classList.toggle(warningClass.name, warning);
+    }
+  }
+
+  // ------------------------------------------------------------------ public API (used by ui/program.ts)
 
   setGcodeFile(gCodeFile: GCodeFile) {
     this.gcodeFile = gCodeFile;
+    this.newFile = true;
+    // each file has its own settings: the ones entered for it before, or fresh guesses
+    let settings = this.perFile.get(gCodeFile.path);
+    if (!settings) {
+      settings = newFileSettings();
+      this.perFile.set(gCodeFile.path, settings);
+    }
+    this.current = settings;
+    this.lastWarnings = '';
+    this.showEditedSettings();
+  }
+
+  /** Puts the values the user entered for the current file back into the fields. */
+  private showEditedSettings() {
+    this.inputs.forEach((input, key) => {
+      input.classList.remove(invalidClass.name);
+      input.value = this.edited.has(key) ? this.current.texts.get(key) ?? '' : '';
+    });
+    const o = this.overrides;
+    const values: { [key: string]: string } = {shape: o.stock.shape, origin: o.stock.origin, mode: o.mode};
+    this.selects.forEach((select, key) => {
+      if (this.edited.has(key)) {
+        select.value = values[key];
+      }
+    });
   }
 
   showToolPath(initialPosition: Coordinate) {
-    console.log("showToolPath")
-    this.clear()
-    updateView(0, 0)
-    resetBbox();
-
-    let drawBounds = false;
-    if (drawBounds) {
-      drawMachineBounds(); //Adds the machine bounds to the bounding box
-    }
-
-    const gcodeLines = this.gcodeFile!.content.split('\n');
-    new Toolpath(initialPosition, new Modal2(), bboxHandlers.addLine, bboxHandlers.addArcCurve).loadFromLinesSync(gcodeLines);
-    transformCanvas();
-    if (!tpBbox.isSet) {
+    const viewer = this.ensureViewer();
+    if (!viewer || !this.gcodeFile) {
       return;
     }
-    initialMoves = true;
-    new Toolpath(initialPosition, new Modal2(), displayHandlers.addLine, displayHandlers.addArcCurve).loadFromLinesSync(gcodeLines);
-    this.drawTool(initialPosition);
-    if (drawBounds) {
-      drawMachineBounds();
+    let model: GCodeModel;
+    try {
+      model = buildModel(this.gcodeFile.content, initialPosition);
+    } catch (e) {
+      console.error(e);
+      this.setStatus(`Cannot read G-code: ${e}`, true);
+      return;
     }
+    this.model = model;
+    this.lastTool = model.tools.length ? model.tools[model.tools.length - 1] : this.lastTool;
+    viewer.setModel(model);
+    this.simulate();
+    this.drawTool(initialPosition);
+  }
+
+  /** Re-runs with the current overrides. */
+  refresh() {
+    if (this.gcodeFile?.content) {
+      this.showToolPath(wposToXYZ(currentState));
+    }
+  }
+
+  private simulate() {
+    const model = this.model!;
+    const viewer = this.viewer!;
+    const token = ++this.simToken;
+    const stock = model.hasCuts() ? resolveStock(model, this.overrides.stock) : undefined;
+    this.showStock(stock);
+    this.validate(model, stock);
+    const choice = chooseSimulation(model, stock, this.edited.has('mode') ? this.overrides.mode : 'auto');
+    const modeSelect = this.selects.get('mode');
+    if (modeSelect && (!this.edited.has('mode') || choice.method == 'unsupported')) {
+      modeSelect.value = choice.method;
+    }
+    console.log(`Simulation: ${choice.method} (${choice.reason})`);
+    if (this.newFile) {
+      // dense 3D rasters hide the simulated surface: start with the toolpaths off for those
+      this.newFile = false;
+      viewer.setVisibility({paths: choice.method != 'grid'});
+      this.updateToggles();
+    }
+    if (choice.method == 'unsupported' || !stock) {
+      this.stock = undefined;
+      viewer.setStock(undefined, undefined);
+      this.setStatus('Simulation not supported', false, choice.reason);
+      return;
+    }
+    this.stock = stock;
+    viewer.setStock(stock, undefined);
+    viewer.fit();
+    this.setStatus('');
+    // let the browser paint the toolpaths before the simulation runs
+    setTimeout(() => {
+      if (token != this.simToken) {
+        return;
+      }
+      const run = choice.method == 'grid' ? simulateGrid(model, stock) : simulateStock(model, stock);
+      run.then(mesh => {
+        if (token != this.simToken) {
+          return;
+        }
+        console.log(`Simulation: ${mesh.millis.toFixed(0)} ms`);
+        viewer.setStock(stock, mesh);
+        mesh.warnings.forEach(w => console.warn(`G-code preview: ${w}`));  // the validation reports these
+      }).catch(e => {
+        console.error(e);
+        if (token == this.simToken) {
+          this.setStatus(`Simulation failed: ${e}`, true);
+        }
+      });
+    }, 30);
+  }
+
+  /**
+   * Checks the program (see validate.ts) and reports the result in the messages panel, once per file
+   * and stock (not again on every redraw).
+   */
+  private validate(model: GCodeModel, stock: StockBox | undefined) {
+    this.issues = validateProgram(this.gcodeFile?.content ?? '', model, stock, machineEnvelope());
+    const name = escapeHtml(this.gcodeFile?.path ?? 'G-code');
+    const key = `${name}|${this.issues.map(i => i.severity + i.message + i.lines.length).join('|')}`;
+    if (key == this.lastWarnings) {
+      return;
+    }
+    this.lastWarnings = key;
+    const errors = this.issues.filter(i => i.severity == 'error').length;
+    const warnings = this.issues.length - errors;
+    if (this.issues.length == 0) {
+      messages.info(`${name}: checked, no problems found`);
+      return;
+    }
+    const summary = `${name}: ${errors} error${errors == 1 ? '' : 's'}, ${warnings} warning${warnings == 1 ? '' : 's'}`;
+    (errors ? messages.error : messages.warning).call(messages, summary);
+    for (const issue of this.issues) {
+      const where = describeLines(issue.lines);
+      const text = `\u2022 ${escapeHtml(issue.message)}${where ? ` (${where})` : ''}`;
+      (issue.severity == 'error' ? messages.error : messages.warning).call(messages, text);
+    }
+  }
+
+  /** Problems that FluidNC would reject or that are likely to crash, for the current program. */
+  validationErrors(): Issue[] {
+    return this.issues.filter(i => i.severity == 'error');
   }
 
   redraw(dTheta: number, dPhi: number) {
-    updateView(dTheta, dPhi)
-    this.showToolPath(wposToXYZ(currentState));
-  };
+    this.viewer?.rotate(dTheta, dPhi);
+  }
 
   drawTool(tp: Coordinate) {
-    if (toolSave != null) {
-      ctx.putImageData(toolSave, tool.x, tool.y);
+    this.viewer?.setToolPosition(tp.x, tp.y, tp.z, this.lastTool);
+  }
+
+  setProgress(percent: number) {
+    if (this.model) {
+      this.viewer?.setProgress(percent > 0 ? percent / 100 * this.model.length : -1);
     }
-
-    const p = projection(tp);
-    tool.x = scaler * p.x + xOffset - toolRadius - 2;
-    tool.y = -scaler * p.y + yOffset - toolRadius - 2;
-    toolSave = ctx.getImageData(tool.x, tool.y, toolRectWH, toolRectWH);
-
-    ctx.beginPath();
-    ctx.strokeStyle = 'magenta';
-    ctx.fillStyle = 'magenta';
-    ctx.arc(p.x, p.y, toolRadius / scaler, 0, Math.PI * 2, true);
-    ctx.fill();
-    ctx.stroke();
   }
 
   clear() {
-    clearCanvas();
+    this.simToken++;
+    this.model = undefined;
+    this.stock = undefined;
+    this.viewer?.setModel(undefined);
+    this.setStatus('');
   }
 }
 
-const projection = (wpos: Coordinate): Coordinate2 => {
-  return new Coordinate2(
-    wpos.x * xx + wpos.y * xy + wpos.z * xz,
-    wpos.x * yx + wpos.y * yy + wpos.z * yz
-  )
-};
-
-function updateView(dTheta: number, dPhi: number) {
-  theta += dTheta;
-  phi += dPhi;
-
-  let thetaRad = Math.PI * theta / 180
-  let phiRad = Math.PI * phi / 180
-
-  xx = Math.cos(thetaRad);
-  xy = Math.sin(thetaRad);
-  xz = 0.0;
-  yx = -Math.cos(thetaRad) * Math.sin(phiRad);
-  yy = Math.cos(thetaRad) * Math.cos(phiRad);
-  yz = Math.sin(phiRad);
+/** Where the work origin is on the stock, as a settings value ('' if not the centre or a corner). */
+function originOf(s: StockBox): string {
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.01 * Math.max(1, s.x1 - s.x0, s.y1 - s.y0);
+  if (near(s.x0, -s.x1) && near(s.y0, -s.y1)) {
+    return 'center';
+  }
+  const v = near(s.y0, 0) ? 'lower' : near(s.y1, 0) ? 'upper' : '';
+  const h = near(s.x0, 0) ? 'left' : near(s.x1, 0) ? 'right' : '';
+  return v && h ? `${v}-${h}` : '';
 }
 
+/** The machine's X/Y travel in machine coordinates, if FluidNC reported it, with the current work offset. */
+function machineEnvelope(): MachineEnvelope | undefined {
+  if (![xHomePos, yHomePos, xMaxTravel, yMaxTravel, xHomeDir, yHomeDir].every(isFinite)) {
+    return undefined;
+  }
+  const xMin = xHomeDir == 1 ? xHomePos - xMaxTravel : xHomePos;
+  const yMin = yHomeDir == 1 ? yHomePos - yMaxTravel : yHomePos;
+  const wco: [number, number] = [currentState.mpos[0] - currentState.wpos[0], currentState.mpos[1] - currentState.wpos[1]];
+  return {min: [xMin, yMin], max: [xMin + xMaxTravel, yMin + yMaxTravel], wco};
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+
 export const display = new ToolPathDisplay();
+
+positionChannel.register(() => display.drawTool(wposToXYZ(currentState)));
+progressChannel.register(() => display.setProgress(currentState.sdPercent));
+
+
+const viewerRootClass = cssClass("viewerRoot", css`
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+  border: 0.05rem solid #5755d9;
+  user-select: none;
+`)
+
+const canvasHolderClass = cssClass("viewerCanvas", css`
+  position: absolute;
+  inset: 0;
+`)
+
+const toolbarClass = cssClass("viewerToolbar", css`
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 6px;
+  width: 100%;
+`)
+
+
+
+
+const statusClass = cssClass("viewerStatus", css`
+  position: absolute;
+  right: 0.4em;
+  bottom: 0.4em;
+  z-index: 1;
+  max-width: 55%;
+  font-size: 0.75em;
+  text-align: right;
+  color: #333;
+  background: rgba(255, 255, 255, 0.8);
+  padding: 0.15em 0.4em;
+  border-radius: 4px;
+`)
+
+cssClass("viewerStatus:empty", css`
+  display: none;
+`)
+
+const warningClass = cssClass("viewerWarning", css`
+  color: #a04000;
+`)
+
+const settingsClass = cssClass("viewerSettings", css`
+  position: absolute;
+  left: 0.3em;
+  bottom: 0.3em;
+  z-index: 2;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid #b8c4d6;
+  border-radius: 6px;
+  padding: 0.5em 0.7em;
+  font-size: 0.8em;
+  max-width: 19em;
+`)
+
+
+cssClass("viewerSettings label", css`
+  display: grid;
+  grid-template-columns: 9em 6.4em;
+  align-items: center;
+  gap: 0.4em;
+  margin: 0.2em 0;
+  text-align: left;
+`)
+
+cssClass("viewerSettings label span", css`
+  text-align: left;
+  justify-self: start;
+`)
+
+const invalidClass = cssClass("viewerInvalid", css`
+  outline: 2px solid #d04000;
+`)
+
+cssClass("viewerSettings input", css`
+  width: 6em;
+  font-size: 1em;
+`)
+
+cssClass("viewerSettings select", css`
+  width: 6.4em;
+  font-size: 1em;
+`)

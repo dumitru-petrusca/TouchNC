@@ -1,0 +1,513 @@
+import {parseLine} from './parser';
+import {Toolpath} from './toolpath';
+import {Modal2} from './types';
+import {Coordinate} from '../events/eventbus';
+
+/**
+ * Geometry extracted from a G-code program, shared by the 3D viewer (line segments)
+ * and the stock simulation (moves with exact arcs and the tool diameter in use).
+ * All values are in mm, in work coordinates.
+ */
+
+export enum MoveKind {
+  Rapid = 0,
+  Feed = 1,
+  Plunge = 2,
+}
+
+/** flat end mill, ball nose, bull nose (flat with a corner radius), V (pointed: V bit, drill, countersink) */
+export type ToolShape = 'flat' | 'ball' | 'bull' | 'v';
+
+export type ToolSource = 'comment' | 'description' | 'override' | 'default';
+
+/** The cutter: diameter (mm), shape, and for V bits the included angle (degrees). */
+export interface Tool {
+  diameter: number
+  shape: ToolShape
+  angle: number
+  source: ToolSource
+  /** Corner radius (mm): the radius for 'bull', diameter / 2 for 'ball', otherwise 0. */
+  cornerRadius?: number
+  /** Flute (cutting) length (mm), if the file gives it. */
+  fluteLength?: number
+  /** Tool number (T word of the tool comment). */
+  number?: number
+  /** Tool type named by the CAM system, e.g. ENDMILL, BALLNOSE, DRILL. */
+  kind?: string
+}
+
+/** One motion command. Arcs in the XY plane (G17) keep their exact geometry for the simulation. */
+export interface Move {
+  kind: MoveKind
+  /** 1-based line number in the program. */
+  line: number
+  tool: Tool
+  /** Same as tool.diameter. */
+  toolDiameter: number
+  x0: number, y0: number, z0: number
+  x1: number, y1: number, z1: number
+  /** XY arc: centre, radius, start angle and signed sweep (CCW positive), Z varies linearly (helix). */
+  arc?: { cx: number, cy: number, r: number, a0: number, sweep: number }
+}
+
+export interface StockComment {
+  length: number
+  width: number
+  height: number
+}
+
+export interface Bounds {
+  min: [number, number, number]
+  max: [number, number, number]
+}
+
+export interface ModelOptions {
+  /** Forces this tool diameter for every move (mm). */
+  toolDiameterOverride?: number
+  /** Forces this tool shape (and V angle, degrees) for every move. */
+  toolShapeOverride?: ToolShape
+  toolAngleOverride?: number
+  /** Used when the file has no tool information (mm). */
+  defaultToolDiameter?: number
+  /** Max chord error used to draw arcs (mm). */
+  arcTolerance?: number
+}
+
+const DEFAULT_TOOL_DIAMETER = 6.35;
+const DEFAULT_V_ANGLE = 90;
+
+export class GCodeModel {
+  /** Line-segment end points for drawing, 6 floats per segment. */
+  positions: Float32Array = new Float32Array(0)
+  /** MoveKind of each drawn segment. */
+  kinds: Uint8Array = new Uint8Array(0)
+  /** Character offset (≈ byte offset) of the end of the source line of each drawn segment. */
+  offsets: Uint32Array = new Uint32Array(0)
+  /** Total characters in the program. */
+  length = 0
+  moves: Move[] = []
+  /** Bounds of all drawn motion (excluding the move from the initial machine position). */
+  bounds: Bounds = emptyBounds()
+  /** Bounds of the cutting (non-rapid) moves: the part of the drawing worth framing. */
+  feedBounds: Bounds = emptyBounds()
+  /** Bounds of moves below Z0, expanded by the tool radius in XY. */
+  cutBounds: Bounds = emptyBounds()
+  /** Bounds of the tool centre for cutting (non-rapid) moves below Z0. */
+  cutCenterBounds: Bounds = emptyBounds()
+  /** The program uses inches (G20). */
+  inches = false
+  stock?: StockComment
+  /** Tools used by the moves, in order of appearance. */
+  tools: Tool[] = []
+  /** The program moves rotary axes (A, B or C). */
+  usesRotaryAxes = false
+  /** Arcs whose end point is not on the circle (FluidNC rejects these): line and radius error (mm). */
+  badArcs: { line: number, error: number }[] = []
+  warnings: string[] = []
+
+  get segmentCount() {
+    return this.kinds.length;
+  }
+
+  hasCuts() {
+    return this.cutBounds.min[0] <= this.cutBounds.max[0];
+  }
+}
+
+export function emptyBounds(): Bounds {
+  return {min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity]};
+}
+
+function extend(b: Bounds, x: number, y: number, z: number, r = 0) {
+  b.min[0] = Math.min(b.min[0], x - r);
+  b.min[1] = Math.min(b.min[1], y - r);
+  b.min[2] = Math.min(b.min[2], z);
+  b.max[0] = Math.max(b.max[0], x + r);
+  b.max[1] = Math.max(b.max[1], y + r);
+  b.max[2] = Math.max(b.max[2], z);
+}
+
+// (TOOL T1 D=6.35)   - written by GRBL-Post; optional TYPE=FLAT|BALL|V and ANGLE=<degrees>
+const TOOL_RE = /\(\s*TOOL\b[^)]*?\bD\s*=\s*([-+]?\d*\.?\d+)[^)]*\)/i;
+const TOOL_TYPE_RE = /\bTYPE\s*=\s*([A-Z-]+)/i;
+const TOOL_ANGLE_RE = /\bANGLE\s*=\s*(\d*\.?\d+)/i;
+const TOOL_NUMBER_RE = /\bT\s*(\d+)/i;
+// GRBL-Post writes these after the (TOOL ...) line: (TOOL_CR=0) (TOOL_FL=19.) (TOOL_TYPE=201.)
+// (TOOL_SHAPE=ENDMILL) (TOOL_ANGLE=0.)
+const TOOL_PROPERTY_RE = /\(\s*TOOL_(CR|FL|TYPE|SHAPE|ANGLE)\s*=\s*([^)\s]*)\s*\)/i;
+
+/** CAMWorks milling tool type codes (TOOL_TYPE), as GRBL-Post names them in TOOL_SHAPE. */
+export const CAM_TOOL_TYPES: { [code: number]: string } = {
+  201: 'ENDMILL', 202: 'BALLNOSE', 203: 'HOGNOSE', 221: 'TAPERED_ENDMILL', 222: 'TAPERED_BALLNOSE',
+  223: 'TAPERED_HOGNOSE', 204: 'DRILL', 205: 'BORE', 206: 'REAM', 207: 'TAP', 208: 'CENTER_DRILL',
+  209: 'CORNER_ROUND', 210: 'COUNTERSINK', 211: 'SP_THREAD_MILL', 212: 'MP_THREAD_MILL', 213: 'DOVETAIL',
+  214: 'KEYWAY', 216: 'LOLLIPOP', 217: 'FACEMILL',
+};
+
+/**
+ * Simulated tip shape for a CAM tool type, and the included angle to use for pointed tools when the
+ * file gives none. Tapered tools are simulated by their tip (the taper only changes the walls).
+ */
+function shapeOfKind(kind: string): { shape: ToolShape, angle?: number } | undefined {
+  switch (kind.toUpperCase()) {
+    case 'BALLNOSE': case 'TAPERED_BALLNOSE': case 'LOLLIPOP':
+      return {shape: 'ball'};
+    case 'HOGNOSE': case 'TAPERED_HOGNOSE':
+      return {shape: 'bull'};
+    case 'DRILL':
+      return {shape: 'v', angle: 118};
+    case 'CENTER_DRILL': case 'COUNTERSINK':
+      return {shape: 'v', angle: 90};
+    case 'ENDMILL': case 'TAPERED_ENDMILL': case 'FACEMILL': case 'BORE': case 'REAM': case 'TAP':
+    case 'CORNER_ROUND': case 'SP_THREAD_MILL': case 'MP_THREAD_MILL': case 'DOVETAIL': case 'KEYWAY':
+      return {shape: 'flat'};
+  }
+  return undefined;
+}
+
+/** What the file says about a tool; turned into a Tool by toolFromProps. */
+interface ToolProps {
+  diameter: number
+  number?: number
+  shape?: ToolShape
+  angle?: number
+  cornerRadius?: number
+  fluteLength?: number
+  kind?: string
+}
+
+/** The tool described by `p`: shape from the tool type, refined by the corner radius. */
+function toolFromProps(p: ToolProps, source: ToolSource): Tool {
+  const byKind = p.kind ? shapeOfKind(p.kind) : undefined;
+  let shape: ToolShape = byKind?.shape ?? p.shape ?? 'flat';
+  const r = p.diameter / 2;
+  const cr = p.cornerRadius ?? 0;
+  if (shape == 'flat' && cr > 0) {
+    shape = 'bull';
+  }
+  if (shape == 'bull') {
+    shape = cr <= 1e-6 ? 'flat' : cr >= r - 1e-6 ? 'ball' : 'bull';
+  }
+  const angle = p.angle && p.angle > 0 ? p.angle : byKind?.angle ?? DEFAULT_V_ANGLE;
+  return {
+    diameter: p.diameter, shape, angle, source,
+    cornerRadius: shape == 'ball' ? r : shape == 'bull' ? cr : 0,
+    fluteLength: p.fluteLength && p.fluteLength > 0 ? p.fluteLength : undefined,
+    number: p.number,
+    kind: p.kind,
+  };
+}
+const ROTARY_RE = /(^|[^A-Z])[ABC]\s*[-+]?\d*\.?\d/i;
+// (STOCK L=100 W=80 H=25.4)
+const STOCK_RE = /\(\s*STOCK\b[^)]*?\bL\s*=\s*([\d.]+)[^)]*?\bW\s*=\s*([\d.]+)[^)]*?\bH\s*=\s*([\d.]+)/i;
+// Free-text tool descriptions such as (1/4 end mill), (6mm flat endmill), (0.125" ball mill)
+const DESCRIPTION_RE = /\(([^)]*\b(?:end\s*-?\s*mill|endmill|flat|ball|bull|bit|cutter|router|drill|em|v-?bit|vee|engrav\w*|chamfer)\b[^)]*)\)/i;
+
+/** Tool shape named in a TYPE= value or a free-text description, or undefined. */
+export function shapeFromText(text: string): ToolShape | undefined {
+  if (/\bball/i.test(text)) {
+    return 'ball';
+  }
+  if (/\b(v|v-?bit|vee|v-?groove|engrav\w*|chamfer)\b/i.test(text) || /\bv\s*-?\s*bit/i.test(text)) {
+    return 'v';
+  }
+  if (/\b(flat|end\s*-?\s*mill|endmill|em|square)\b/i.test(text)) {
+    return 'flat';
+  }
+  return undefined;
+}
+
+/** Included angle of a V bit in a description such as "60 deg V-bit" or "90° engraver". */
+export function angleFromText(text: string): number | undefined {
+  const m = text.match(/(\d+(?:\.\d+)?)\s*(?:°|deg\w*)/i);
+  return m ? parseFloat(m[1]) : undefined;
+}
+
+/** Extracts a diameter in mm from a free-text tool description, or undefined. */
+export function diameterFromDescription(text: string): number | undefined {
+  let m = text.match(/(\d+(?:\.\d+)?)\s*mm\b/i);
+  if (m) {
+    return parseFloat(m[1]);
+  }
+  m = text.match(/(?:(\d+)\s*[- ]\s*)?(\d+)\s*\/\s*(\d+)\s*(?:"|in\b|inch)?/i);  // 1/4, 1-1/2", 3/8in
+  if (m && parseInt(m[3]) > 0) {
+    return ((m[1] ? parseInt(m[1]) : 0) + parseInt(m[2]) / parseInt(m[3])) * 25.4;
+  }
+  m = text.match(/(\d*\.\d+|\d+)\s*(?:"|in\b|inch)/i);
+  if (m) {
+    return parseFloat(m[1]) * 25.4;
+  }
+  return undefined;
+}
+
+/**
+ * Parses G-code into a GCodeModel.
+ * @param initialPosition current work position; the first move starts there
+ */
+export function buildModel(gcode: string, initialPosition: Coordinate, options: ModelOptions = {}): GCodeModel {
+  const model = new GCodeModel();
+  const arcTol = options.arcTolerance ?? 0.01;
+  const pos: number[] = [];
+  const kinds: number[] = [];
+  const offsets: number[] = [];
+  let lineEnd = 0;
+  let lineNumber = 0;
+  let firstSegment = true;
+
+  const applyOverrides = (t: Tool): Tool => {
+    if (options.toolDiameterOverride) {
+      t.diameter = options.toolDiameterOverride;
+      t.source = 'override';
+    }
+    if (options.toolShapeOverride) {
+      t.shape = options.toolShapeOverride;
+      t.angle = options.toolAngleOverride || t.angle;
+    }
+    if (t.shape == 'ball') {
+      t.cornerRadius = t.diameter / 2;
+    } else if (t.shape != 'bull') {
+      t.cornerRadius = 0;
+    } else if (!(t.cornerRadius! < t.diameter / 2)) {
+      t.shape = 'ball';
+      t.cornerRadius = t.diameter / 2;
+    }
+    return t;
+  };
+  let tool: Tool = applyOverrides({
+    diameter: options.defaultToolDiameter ?? DEFAULT_TOOL_DIAMETER, shape: 'flat', angle: DEFAULT_V_ANGLE, source: 'default'
+  });
+  // the (TOOL ...) comment being read, amended by the TOOL_xx lines after it
+  let toolProps: ToolProps | undefined;
+  let toolRecorded = false;
+  let explicitTools = false;
+  let defaultToolCut = false;
+  let toolDiameter = tool.diameter;
+
+  const recordTool = () => {
+    if (!toolRecorded) {
+      model.tools.push(tool);
+      toolRecorded = true;
+    }
+  };
+
+  const setTool = (props: ToolProps, source: ToolSource) => {
+    if (!(props.diameter > 0)) {
+      return;
+    }
+    if (source == 'comment') {
+      explicitTools = true;
+      toolProps = props;
+    } else if (source == 'description' && explicitTools) {
+      return;  // the file has (TOOL ... D=) comments: ignore free-text descriptions
+    } else {
+      toolProps = undefined;
+    }
+    tool = applyOverrides(toolFromProps(props, source));
+    toolDiameter = tool.diameter;
+    toolRecorded = false;
+  };
+
+  /** A TOOL_xx line: amends the tool of the (TOOL ...) comment before it. */
+  const amendTool = (key: string, value: string, inch: number) => {
+    if (!toolProps) {
+      return;
+    }
+    const n = parseFloat(value);
+    switch (key.toUpperCase()) {
+      case 'CR':
+        toolProps.cornerRadius = isFinite(n) ? n * inch : undefined;
+        break;
+      case 'FL':
+        toolProps.fluteLength = isFinite(n) ? n * inch : undefined;
+        break;
+      case 'TYPE':
+        if (!toolProps.kind && CAM_TOOL_TYPES[Math.round(n)]) {
+          toolProps.kind = CAM_TOOL_TYPES[Math.round(n)];
+        }
+        break;
+      case 'SHAPE':
+        if (value) {
+          toolProps.kind = value.toUpperCase();
+        }
+        break;
+      case 'ANGLE':
+        toolProps.angle = isFinite(n) ? n : undefined;
+        break;
+    }
+    const props = toolProps;
+    setTool({...props}, 'comment');
+    toolProps = props;
+  };
+
+  const addSegment = (kind: MoveKind, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => {
+    pos.push(x0, y0, z0, x1, y1, z1);
+    kinds.push(kind);
+    offsets.push(lineEnd);
+    if (!(firstSegment && kind == MoveKind.Rapid)) {
+      extend(model.bounds, x0, y0, z0);
+    }
+    extend(model.bounds, x1, y1, z1);
+    if (kind != MoveKind.Rapid) {
+      extend(model.feedBounds, x0, y0, z0);
+      extend(model.feedBounds, x1, y1, z1);
+    }
+    if (Math.min(z0, z1) < 0) {
+      const r = tool.diameter / 2;
+      extend(model.cutBounds, x0, y0, z0, r);
+      extend(model.cutBounds, x1, y1, z1, r);
+      if (kind != MoveKind.Rapid) {
+        extend(model.cutCenterBounds, x0, y0, z0);
+        extend(model.cutCenterBounds, x1, y1, z1);
+      }
+    }
+    firstSegment = false;
+  };
+
+  const noteCut = (m: Move) => {
+    if (Math.min(m.z0, m.z1) < 0) {
+      if (tool.source == 'default') {
+        defaultToolCut = true;
+      }
+    }
+  };
+
+  const addLine = (modal: Modal2, start: Coordinate, end: Coordinate) => {
+    let kind = MoveKind.Feed;
+    if (modal.motion == 'G0') {
+      kind = MoveKind.Rapid;
+    } else if (start.x == end.x && start.y == end.y && end.z < start.z) {
+      kind = MoveKind.Plunge;
+    }
+    addSegment(kind, start.x, start.y, start.z, end.x, end.y, end.z);
+    recordTool();
+    const m: Move = {kind, line: lineNumber, tool, toolDiameter, x0: start.x, y0: start.y, z0: start.z, x1: end.x, y1: end.y, z1: end.z};
+    model.moves.push(m);
+    noteCut(m);
+  };
+
+  // start/end/center arrive permuted so that the arc lies in the first two coordinates
+  // (G17: XY, G18: ZX, G19: YZ); see Toolpath.handlers.G2
+  const addArc = (modal: Modal2, start: Coordinate, end: Coordinate, center: Coordinate, rotations: number) => {
+    const unpermute = (u: number, v: number, w: number): [number, number, number] => {
+      switch (modal.plane) {
+        case 'G18':
+          return [v, w, u];
+        case 'G19':
+          return [w, u, v];
+        default:
+          return [u, v, w];
+      }
+    };
+    const r = Math.hypot(start.x - center.x, start.y - center.y);
+    // like GRBL/FluidNC: the end point must be on the same circle (0.005 mm and 0.1% tolerance)
+    const rEnd = Math.hypot(end.x - center.x, end.y - center.y);
+    if (Math.abs(rEnd - r) > 0.005 && Math.abs(rEnd - r) > 0.001 * r) {
+      model.badArcs.push({line: lineNumber, error: Math.abs(rEnd - r)});
+    }
+    const a0 = Math.atan2(start.y - center.y, start.x - center.x);
+    let a1 = Math.atan2(end.y - center.y, end.x - center.x);
+    const cw = modal.motion == 'G2';
+    if (cw) {
+      if (a1 >= a0 - 1e-12) {
+        a1 -= 2 * Math.PI;
+      }
+    } else if (a1 <= a0 + 1e-12) {
+      a1 += 2 * Math.PI;
+    }
+    let sweep = a1 - a0;
+    if (rotations > 1) {
+      sweep += (rotations - 1) * 2 * Math.PI * (cw ? -1 : 1);
+    }
+
+    const step = r > arcTol ? 2 * Math.acos(1 - arcTol / r) : Math.PI / 4;
+    const n = Math.min(10000, Math.max(2, Math.ceil(Math.abs(sweep) / step)));
+    let [px, py, pz] = unpermute(start.x, start.y, start.z);
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      const a = a0 + sweep * t;
+      let [qx, qy, qz] = (i == n)
+          ? unpermute(end.x, end.y, end.z)
+          : unpermute(center.x + r * Math.cos(a), center.y + r * Math.sin(a), start.z + (end.z - start.z) * t);
+      addSegment(MoveKind.Feed, px, py, pz, qx, qy, qz);
+      if (modal.plane != 'G17') {  // the simulation only knows XY arcs: use the chords
+        recordTool();
+        const m: Move = {kind: MoveKind.Feed, line: lineNumber, tool, toolDiameter, x0: px, y0: py, z0: pz, x1: qx, y1: qy, z1: qz};
+        model.moves.push(m);
+        noteCut(m);
+      }
+      [px, py, pz] = [qx, qy, qz];
+    }
+    if (modal.plane == 'G17') {
+      recordTool();
+      const m: Move = {
+        kind: MoveKind.Feed, line: lineNumber, tool, toolDiameter,
+        x0: start.x, y0: start.y, z0: start.z, x1: end.x, y1: end.y, z1: end.z,
+        arc: {cx: center.x, cy: center.y, r, a0, sweep}
+      };
+      model.moves.push(m);
+      noteCut(m);
+    }
+  };
+
+  const toolpath = new Toolpath(initialPosition, new Modal2(), addLine, addArc);
+  const t0 = performance.now();
+  let lineStart = 0;
+  while (lineStart <= gcode.length) {
+    let nl = gcode.indexOf('\n', lineStart);
+    if (nl < 0) {
+      nl = gcode.length;
+    }
+    const raw = gcode.substring(lineStart, nl);
+    lineEnd = nl;
+    lineNumber++;
+    lineStart = nl + 1;
+
+    if (raw.indexOf('(') >= 0) {
+      const inch = toolpath.modal.units == 'G20' ? 25.4 : 1;
+      let m = raw.match(TOOL_RE);
+      if (m) {
+        const type = m[0].match(TOOL_TYPE_RE);
+        const angle = m[0].match(TOOL_ANGLE_RE);
+        const number = m[0].match(TOOL_NUMBER_RE);
+        setTool({
+          diameter: parseFloat(m[1]) * inch,
+          shape: type ? shapeFromText(type[1]) : undefined,
+          angle: angle ? parseFloat(angle[1]) : undefined,
+          number: number ? parseInt(number[1]) : undefined,
+        }, 'comment');
+      } else if ((m = raw.match(TOOL_PROPERTY_RE))) {
+        amendTool(m[1], m[2], inch);
+      } else if ((m = raw.match(STOCK_RE))) {
+        const s = {length: parseFloat(m[1]) * inch, width: parseFloat(m[2]) * inch, height: parseFloat(m[3]) * inch};
+        if (s.length > 0 && s.width > 0) {
+          model.stock = s;
+        }
+      } else if ((m = raw.match(DESCRIPTION_RE))) {
+        const d = diameterFromDescription(m[1]);
+        if (d) {
+          setTool({diameter: d, shape: shapeFromText(m[1]), angle: angleFromText(m[1])}, 'description');
+        }
+      }
+    }
+    const line = raw.trim();
+    if (!model.usesRotaryAxes && ROTARY_RE.test(raw.replace(/\(.*?\)|;.*$/g, '').toUpperCase())) {
+      model.usesRotaryAxes = true;
+    }
+    if (line.length != 0) {
+      parseLine(line, toolpath);
+      if (toolpath.modal.units == 'G20') {
+        model.inches = true;
+      }
+    }
+  }
+  model.length = gcode.length;
+  model.positions = new Float32Array(pos);
+  model.kinds = new Uint8Array(kinds);
+  model.offsets = new Uint32Array(offsets);
+
+  if (defaultToolCut) {
+    model.warnings.push(`No tool size in file, assuming Ø${(options.defaultToolDiameter ?? DEFAULT_TOOL_DIAMETER).toFixed(2)} mm`);
+  }
+  console.log(`G-code model: ${model.segmentCount} segments, ${model.moves.length} moves in ${(performance.now() - t0).toFixed(0)} ms`);
+  return model;
+}

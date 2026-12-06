@@ -1,4 +1,4 @@
-import { label,} from './ui';
+import { label, unsafeWhileRunning } from './ui';
 import {btnIcon, button, getButtonValueAsString} from './button';
 import {axisNames, getAxisPosition, gotoAxisPosition, lockAxis, setAxisPosition} from '../machine/machine';
 import {Numpad, NumpadType} from './numpad';
@@ -23,12 +23,12 @@ function makeDRO(axis: string): HTMLElement {
   return row(`${axis}-dro`)
       .maxWidth("100%")
       .add("1fr", label('', axisU))
-      .add("5fr", button(`wpos-${axis}`, '0.00', `Modify ${axis} position`, showAxisNumpad, axis))
+      .add("5fr", unsafeWhileRunning(button(`wpos-${axis}`, '0.00', `Modify ${axis} position`, showAxisNumpad, axis)))
       .add("2fr", label(`mpos-${axis}`, '0.00', mposClass))
-      .add("3fr", button(`zero-${axis}`, btnIcon(Icon.delete), `Set ${axisU} to 0`, btnZeroAxis, axisU))
-      .add("3fr", button(`lock-${axis}`, btnIcon(Icon.lockClosed), `Toggle ${axisU} MPG`, lockAxis, axisU))
-      .add("3fr", button(`half-${axis}`, `1/2`, `Divide ${axisU} by 2`, btnHalfAxis, axisU))
-      .add("3fr", button(`goto0-${axis}`, btnIcon(Icon.gotoZero), `Goto 0 in ${axisU}`, btnGoto0, axisU))
+      .add("3fr", unsafeWhileRunning(button(`zero-${axis}`, btnIcon(Icon.delete), `Set ${axisU} to 0`, btnZeroAxis, axisU)))
+      .add("3fr", unsafeWhileRunning(button(`lock-${axis}`, btnIcon(Icon.lockClosed), `Toggle ${axisU} MPG`, lockAxis, axisU)))
+      .add("3fr", unsafeWhileRunning(button(`half-${axis}`, `1/2`, `Divide ${axisU} by 2`, btnHalfAxis, axisU)))
+      .add("3fr", unsafeWhileRunning(button(`goto0-${axis}`, btnIcon(Icon.gotoZero), `Goto 0 in ${axisU}`, btnGoto0, axisU)))
       .build()
 }
 

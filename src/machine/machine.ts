@@ -166,7 +166,8 @@ function updateOverrides(state: State, force: boolean = false) {
 
 export const processMachineState = (response: string) => {
   const state: State = structuredClone(currentState)
-  response.substring(1, response.length - 2).split('|').forEach(field => {
+  // The report is already trimmed: strip only the enclosing '<' and '>'.
+  response.substring(1, response.length - 1).split('|').forEach(field => {
     const [tag, value] = field.split(':');
     if (tag === "Door") {
       state.name = "Door" + value;
@@ -347,7 +348,9 @@ function updateEnabled(state: State, force: boolean = false) {
       setEnabledAll("axis-position", !running2);
       setEnabledAll("mdi", !running2);
       setEnabledAll("tool-table", !running2);
-      setEnabledAll('ovr-controls', running2);
+      // only the feed / spindle override buttons: the same row also holds the G-code viewer's buttons
+      setEnabledAll('ovr-feed', running2);
+      setEnabledAll('ovr-spindle', running2);
       setEnabled('units', !running2);
       setEnabled('wpos-label', !running2);
       setEnabled('distance', !running2);

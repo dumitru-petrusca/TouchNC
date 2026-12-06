@@ -11,6 +11,7 @@ import {LatheUI} from './ui/lathe';
 import {Icon} from './ui/icons';
 import {wifiUI} from './config/wifi';
 import {SettingsUI} from './config/settingsui';
+import {unsafeWhileRunning} from './ui/ui';
 
 let app: HTMLElement
 
@@ -57,9 +58,10 @@ const buildUI = (container: HTMLElement) => {
     let preferencesUI = new SettingsUI(preferences, "preferences");
     let machineSettingsUI = new SettingsUI(machineSettings, "machineSettings")
 
-    addTab(new Tab(TAB_SETTINGS, Icon.cog, 'Settings', machineSettingsUI.create(), () => machineSettingsUI.loadAndDisplay()));
-    addTab(new Tab(TAB_WIFI, Icon.folder, 'WiFi', wifiUI.create(), () => wifiUI.loadAndDisplay()));
-    addTab(new Tab(TAB_PREFERENCES, Icon.prefs, 'Preferences', preferencesUI.create(), () => preferencesUI.loadAndDisplay()));
+    // settings, WiFi and preferences (reporting, saved to the controller) are locked while a program runs
+    addTab(new Tab(TAB_SETTINGS, Icon.cog, 'Settings', unsafeWhileRunning(machineSettingsUI.create()), () => machineSettingsUI.loadAndDisplay()));
+    addTab(new Tab(TAB_WIFI, Icon.wifi, 'WiFi', unsafeWhileRunning(wifiUI.create()), () => wifiUI.loadAndDisplay()));
+    addTab(new Tab(TAB_PREFERENCES, Icon.prefs, 'Preferences', unsafeWhileRunning(preferencesUI.create()), () => preferencesUI.loadAndDisplay()));
 
     app.appendChild(createMainMenu())
     selectTab(preferences.defaultTab())

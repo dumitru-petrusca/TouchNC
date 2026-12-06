@@ -1,4 +1,4 @@
-import {LinePos, Word, ParsedLine, fromPairs} from './types';
+import {LinePos, Word, ParsedLine} from './types';
 import {Toolpath} from './toolpath';
 
 // http://reprap.org/wiki/G-code#Special_fields
@@ -84,44 +84,63 @@ export function parseLine(line: string, toolpath: Toolpath) {
   interpret(parsedLine, toolpath);
 }
 
+// Motion commands (modal group 1)
+// (canned cycles are motion codes too: not drawn, but their axis words must not become a G0/G1 move)
+const MOTION_CODES = new Set([0, 1, 2, 3, 38.2, 38.3, 38.4, 38.5, 73, 76, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89]);
+// Non-motion G-codes that use the axis words of their line themselves (dwell, offsets, homing, machine coords)
+const AXIS_WORD_CONSUMERS = new Set([4, 10, 28, 30, 53, 92]);
+const AXIS_LETTERS = ['X', 'Y', 'Z', 'A', 'B', 'C'];
+
+/**
+ * Executes one line as RS274/NGC does: the non-motion G/M codes first, in order, then the motion
+ * (explicit, or the modal motion mode) with all the parameter words of the line. This way
+ * "G0 G90 X1 Y2" moves to X1 Y2 even though the axis words follow G90.
+ */
 function interpret(parsedLine: ParsedLine, toolpath: Toolpath) {
-  for (const group of parsedLine.partitionByGroup()) {
-    const pair = group[0] || [];
-    const l = pair.letter;
-    const v = pair.value;
-    let cmd = '';
-    let args = {};
-
-    if (l == 'G') {
-      cmd = l + v;
-      args = fromPairs(group.slice(1));
-      if (v == 0 || v == 1 || v == 2 || v == 3 || v == 38.2 || v == 38.3 || v == 38.4 || v == 38.5) {
-        toolpath.motionMode = cmd;
-      } else if (v == 80) {
-        toolpath.motionMode = '';
-      }
-    } else if (l == 'M') {
-      cmd = "" + (l + v);
-      args = fromPairs(group.slice(1));
-    } else if (l == 'T') { // T1 ; w/o M6
-      cmd = l;
-      args = v;
-    } else if (l == 'F') { // F750 ; w/o motion command
-      cmd = l;
-      args = v;
-    } else if (l == 'X' || l == 'Y' || l == 'Z' || l == 'A' || l == 'B' || l == 'C' || l == 'I' || l == 'J' || l == 'K' || l == 'P') {
-      // Use previous motion command if the line does not start with G-code or M-code.
-      cmd = toolpath.motionMode;
-      args = fromPairs(group);
+  const params: any = {};
+  const commands: Word[] = [];
+  for (const w of parsedLine.words) {
+    if (w.letter == 'G' || w.letter == 'M' || w.letter == 'T') {
+      commands.push(w);
+    } else {
+      params[w.letter] = w.value;
     }
+  }
 
-    if (cmd != "") {
-      let handlers = toolpath.handlers as any;
-      if (typeof handlers[cmd] == 'function') {
-        handlers[cmd](args);
-      } else {
-        console.log("no handler for: " + parsedLine.line)
+  const handlers = toolpath.handlers as any;
+  const run = (cmd: string, args: any) => {
+    if (typeof handlers[cmd] == 'function') {
+      handlers[cmd](args);
+    } else {
+      console.log("no handler for: " + cmd + " in " + parsedLine.line)
+    }
+  };
+
+  let motion: string | undefined = undefined;
+  let axisWordsUsed = false;
+  for (const w of commands) {
+    if (w.letter == 'G') {
+      if (MOTION_CODES.has(w.value)) {
+        motion = 'G' + w.value;
+        toolpath.motionMode = w.value == 80 ? '' : motion;
+        continue;
       }
+      if (AXIS_WORD_CONSUMERS.has(Math.floor(w.value))) {
+        axisWordsUsed = true;
+      }
+      run('G' + w.value, params);
+    } else if (w.letter == 'M') {
+      run('M' + w.value, params);
+    } else {
+      run('T', w.value);
+    }
+  }
+
+  const hasAxisWords = AXIS_LETTERS.some(k => params[k] !== undefined);
+  if (hasAxisWords && !axisWordsUsed) {
+    const cmd = motion ?? toolpath.motionMode;
+    if (cmd && cmd != 'G80') {
+      run(cmd, params);
     }
   }
 }

@@ -6,9 +6,14 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 app.whenReady().then(() => {
+  const icon = path.join(__dirname, 'build', 'icon.png');
+  if (process.platform === 'darwin' && app.dock) {
+    app.dock.setIcon(icon);  // when run with "electron ." (the packaged app takes its icon from build/)
+  }
   let mainWindow = new BrowserWindow({
     width: 1920,
     height: 1080,
+    icon,
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,

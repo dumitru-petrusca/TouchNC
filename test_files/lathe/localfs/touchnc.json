@@ -1,0 +1,18 @@
+{
+  "Default Tab": "Manual",
+  "Feedback": "None",
+  "Report Type": "Auto",
+  "Report Interval (ms)": 50,
+  "Connection Monitoring": "Report",
+  "Recover After": 2000,
+  "type": "probe",
+  "Offset": 0,
+  "Feed": 100,
+  "Travel": 50,
+  "Retract": 10,
+  "Rate 1 (%)": 10,
+  "Rate 2 (%)": 25,
+  "Rate 3 (%)": 50,
+  "Rate 4 (%)": 75,
+  "Rate 5 (%)": 100
+}

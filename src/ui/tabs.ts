@@ -62,7 +62,12 @@ export function addTab(tab: Tab) {
 export function createMainMenu() {
   let buttons = panel('', tabsClass, []);
   tabs.forEach((tab, _) => buttons.appendChild(menuItem(tab.id, tab.icon, tab.title, clickTab)));
-  let logo = menuItem("", svgIcon(Icon.logo, "50px", "50px", "green"), "TouchNC", _ => new StatusDialog())
+  // the app name as the sidebar logo: "Touch" with "NC" below, indented
+  const name = document.createElement('div');
+  name.className = logoTextClass.name;
+  name.innerHTML = '<span>Touch</span><span>NC</span>';
+  let logo = menuItem("", name, "TouchNC", _ => new StatusDialog())
+  logo.style.padding = '0';
   return panel('', mainMenuClass, [logo, buttons]);
 }
 
@@ -77,8 +82,7 @@ const menuIconClass = cssClass("menuIcon", css`
 const mainMenuClass = cssClass("mainMenu", css`
   display: grid;
   grid-template-rows: auto 1fr;
-  gap: 3px;
-  background: cadetblue;
+  background: lightblue;
   width: 60px;
 `)
 
@@ -87,4 +91,29 @@ const tabsClass = cssClass("tabs", css`
   grid-template-rows: repeat(5, auto) 1fr;
   width: 60px;
   background-color: lightblue;
+`)
+
+const logoTextClass = cssClass("logoText", css`
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 0 3px;
+  box-sizing: border-box;
+  font-family: -apple-system, "Helvetica Neue", Arial, sans-serif;
+  font-weight: 800;
+  line-height: 0.95;
+  color: black;
+  user-select: none;
+`)
+
+cssClass("logoText span:first-child", css`
+  font-size: 18.5px;
+  letter-spacing: -0.6px;
+`)
+
+cssClass("logoText span:last-child", css`
+  font-size: 22px;
+  align-self: flex-end;
+  margin-right: 2px;
 `)

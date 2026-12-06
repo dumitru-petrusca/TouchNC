@@ -17,6 +17,7 @@ import gulpSass from 'gulp-sass';
 import * as sass from 'sass';
 import {build} from 'electron-builder';
 import path from 'path';
+import fs from 'fs';
 import {fileURLToPath} from 'url';
 
 function parseArgs() {
@@ -33,11 +34,27 @@ function clean() {
   return del(['dist']);
 }
 
+// Provides 'virtual:manifold-wasm': the manifold-3d WASM binary as a base64 string, so that the
+// bundle is self-contained (fetching a .wasm file does not work from file:// in Electron).
+function inlineManifoldWasm() {
+  const id = '\0virtual:manifold-wasm';
+  return {
+    name: 'inline-manifold-wasm',
+    resolveId: (source) => source === 'virtual:manifold-wasm' ? id : null,
+    load: (source) => source === id
+        ? `export default ${JSON.stringify(fs.readFileSync('node_modules/manifold-3d/manifold.wasm').toString('base64'))};`
+        : null,
+  };
+}
+
 function js() {
   return rollup({
     input: ['dist/src/http/socket.js'],
+    // 'module' is only imported by manifold-3d when running under Node
+    external: ['module'],
     plugins: [
-      resolve(),
+      inlineManifoldWasm(),
+      resolve({browser: true}),
       commonjs()
     ],
   }).then(bundle => bundle.write({
@@ -45,6 +62,7 @@ function js() {
     format: 'iife', // Use 'es' if you prefer ES modules
     name: "App",
     sourcemap: true,
+    inlineDynamicImports: true,
   }));
 }
 

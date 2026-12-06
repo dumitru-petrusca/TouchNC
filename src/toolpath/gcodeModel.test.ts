@@ -1,0 +1,236 @@
+import {buildModel, diameterFromDescription, GCodeModel, MoveKind} from './gcodeModel';
+import {defaultStock, guessStock, parseLength, resolveStock, stockVolume} from './stockBox';
+import {Coordinate} from '../events/eventbus';
+
+const origin = () => new Coordinate(0, 0, 0);
+
+function points(model: GCodeModel): number[][] {
+  const p: number[][] = [];
+  for (let i = 0; i < model.positions.length; i += 3) {
+    p.push([model.positions[i], model.positions[i + 1], model.positions[i + 2]]);
+  }
+  return p;
+}
+
+function last(model: GCodeModel): number[] {
+  const n = model.positions.length;
+  return [model.positions[n - 3], model.positions[n - 2], model.positions[n - 1]];
+}
+
+function close(a: number[], b: number[], eps = 1e-3) {
+  expect(a.length).toBe(b.length);
+  a.forEach((v, i) => expect(Math.abs(v - b[i])).toBeLessThan(eps));
+}
+
+describe('G-code model', () => {
+  test('axis words after a non-motion G-code belong to the motion', () => {
+    const m = buildModel('G0 G90 X10 Y5\nZ-1\n', origin());
+    close(last(m), [10, 5, -1]);
+    expect(m.kinds[0]).toBe(MoveKind.Rapid);
+  });
+
+  test('lines without axis words do not move', () => {
+    const m = buildModel('G0 G54 G17 G21 G40 G90 G94\nG1 F100\n', origin());
+    expect(m.segmentCount).toBe(0);
+  });
+
+  test('plunge, feed and modal motion', () => {
+    const m = buildModel('G0 X1 Y1 Z5\nG1 Z-1 F50\nX3\n', origin());
+    expect(Array.from(m.kinds)).toEqual([MoveKind.Rapid, MoveKind.Plunge, MoveKind.Feed]);
+    close(last(m), [3, 1, -1]);
+  });
+
+  test('relative and inch moves', () => {
+    close(last(buildModel('G91 G1 X1\nX1\n', origin())), [2, 0, 0]);
+    close(last(buildModel('G20 G1 X1\n', origin())), [25.4, 0, 0]);
+  });
+
+  test('XY arc with I/J keeps exact geometry for the simulation', () => {
+    const m = buildModel('G0 X10 Y0\nG3 X-10 Y0 I-10 J0\n', origin());
+    const arc = m.moves[1].arc!;
+    expect(arc.r).toBeCloseTo(10);
+    expect(arc.sweep).toBeCloseTo(Math.PI);
+    const ys = points(m).map(p => p[1]);
+    expect(Math.max(...ys)).toBeCloseTo(10, 1);  // CCW from +X to -X passes through +Y
+  });
+
+  test('R arcs: positive R takes the short arc, negative R the long one', () => {
+    const short = buildModel('G2 X10 Y0 R5\n', origin());
+    expect(Math.max(...points(short).map(p => p[1]))).toBeCloseTo(5, 1);  // CW semicircle above
+    const long = buildModel('G2 X6 Y0 R-5\n', origin());
+    expect(Math.abs(long.moves[0].arc!.sweep)).toBeGreaterThan(Math.PI);
+  });
+
+  test('G18 arcs are drawn in the XZ plane', () => {
+    const m = buildModel('G18 G2 X10 Z0 I5 K0\n', origin());
+    const p = points(m);
+    expect(Math.max(...p.map(q => Math.abs(q[1])))).toBeLessThan(1e-6);
+    expect(Math.max(...p.map(q => Math.abs(q[2])))).toBeCloseTo(5, 1);
+    close(last(m), [10, 0, 0]);
+    expect(m.moves[0].arc).toBeUndefined();  // the simulation gets chords
+  });
+
+  test('G19 arcs are drawn in the YZ plane', () => {
+    const m = buildModel('G19 G3 Y10 Z0 J5 K0\n', origin());
+    const p = points(m);
+    expect(Math.max(...p.map(q => Math.abs(q[0])))).toBeLessThan(1e-6);
+    expect(Math.max(...p.map(q => Math.abs(q[2])))).toBeCloseTo(5, 1);
+  });
+
+  test('tool diameter from comments', () => {
+    expect(diameterFromDescription('1/4 end mill')).toBeCloseTo(6.35);
+    expect(diameterFromDescription('6mm flat endmill')).toBeCloseTo(6);
+    expect(diameterFromDescription('0.125" ball mill')).toBeCloseTo(3.175);
+    expect(diameterFromDescription('1-1/2 inch cutter')).toBeCloseTo(38.1);
+
+    const described = buildModel('(1/4 end mill)\nG1 Z-1\n', origin());
+    expect(described.moves[0].toolDiameter).toBeCloseTo(6.35);
+
+    const explicit = buildModel('(TOOL T1 D=3.175)\n(1/4 end mill)\nG1 Z-1\n', origin());
+    expect(explicit.moves[0].toolDiameter).toBeCloseTo(3.175);
+
+    const none = buildModel('G1 Z-1\n', origin(), {defaultToolDiameter: 2});
+    expect(none.moves[0].toolDiameter).toBe(2);
+    expect(none.warnings.length).toBe(1);
+
+    const override = buildModel('(TOOL T1 D=3.175)\nG1 Z-1\n', origin(), {toolDiameterOverride: 8});
+    expect(override.moves[0].toolDiameter).toBe(8);
+  });
+
+  test('GRBL-Post tool lines: type, corner radius, flute length, angle', () => {
+    const tool = (lines: string) => buildModel(`(TOOL T3 D=6)\n${lines}G1 Z-1\n`, origin()).tools[0];
+    const end = tool('(TOOL_CR=0)\n(TOOL_FL=19.)\n(TOOL_TYPE=201.)\n(TOOL_SHAPE=ENDMILL)\n(TOOL_ANGLE=0.)\n');
+    expect(end).toMatchObject({diameter: 6, shape: 'flat', cornerRadius: 0, fluteLength: 19, number: 3, kind: 'ENDMILL'});
+    expect(tool('(TOOL_TYPE=202.)\n')).toMatchObject({shape: 'ball', cornerRadius: 3, kind: 'BALLNOSE'});
+    expect(tool('(TOOL_CR=1)\n(TOOL_TYPE=203.)\n')).toMatchObject({shape: 'bull', cornerRadius: 1});
+    expect(tool('(TOOL_CR=1)\n(TOOL_TYPE=201.)\n')).toMatchObject({shape: 'bull', cornerRadius: 1});  // end mill with a radius
+    expect(tool('(TOOL_CR=3)\n')).toMatchObject({shape: 'ball', cornerRadius: 3});
+    expect(tool('(TOOL_TYPE=204.)\n(TOOL_ANGLE=0.)\n')).toMatchObject({shape: 'v', angle: 118, kind: 'DRILL'});
+    expect(tool('(TOOL_TYPE=210.)\n(TOOL_ANGLE=82.)\n')).toMatchObject({shape: 'v', angle: 82});
+    expect(tool('(TOOL_SHAPE=BALLNOSE)\n')).toMatchObject({shape: 'ball'});  // name without the code
+    // inch files: lengths in inches
+    const inch = buildModel('G20\n(TOOL T1 D=0.25)\n(TOOL_CR=0.05)\n(TOOL_FL=0.75)\nG1 Z-0.1\n', origin()).tools[0];
+    expect(inch.cornerRadius).toBeCloseTo(1.27);
+    expect(inch.fluteLength).toBeCloseTo(19.05);
+    // TOOL_xx lines without a (TOOL ...) comment are ignored
+    expect(buildModel('(TOOL_TYPE=202.)\nG1 Z-1\n', origin()).tools[0].shape).toBe('flat');
+  });
+
+  test('progress offsets point at the end of the source line', () => {
+    const text = 'G0 X1\nG1 X2\n';
+    const m = buildModel(text, origin());
+    expect(Array.from(m.offsets)).toEqual([5, 11]);
+  });
+});
+
+describe('default stock', () => {
+  test('from a STOCK comment, centred on the origin when the cuts are centred', () => {
+    const m = buildModel('(STOCK L=100 W=80 H=20)\n(TOOL T1 D=6)\nG0 X-10 Y-10\nG1 Z-2\nX10 Y10\n', origin());
+    expect(defaultStock(m)).toEqual({x0: -50, y0: -40, x1: 50, y1: 40, top: 0, bottom: -20});
+  });
+
+  test('from a STOCK comment, with the origin at the lower left corner', () => {
+    const m = buildModel('(STOCK L=100 W=80 H=20)\n(TOOL T1 D=6)\nG0 X60 Y50\nG1 Z-2\nX70\n', origin());
+    expect(defaultStock(m)).toEqual({x0: 0, y0: 0, x1: 100, y1: 80, top: 0, bottom: -20});
+  });
+
+  test('without a STOCK comment: the cut area plus a margin', () => {
+    const m = buildModel('(TOOL T1 D=6)\nG0 X20 Y20\nG1 Z-2\nX40\n', origin());
+    const s = defaultStock(m);
+    expect(s.x0).toBeLessThan(17);
+    expect(s.x1).toBeGreaterThan(43);
+    expect(s.bottom).toBeLessThan(-2);
+  });
+});
+
+describe('stock guess', () => {
+  test('raster from the origin: origin at the lower left, stock ends where the tool does', () => {
+    // inches, tool centre from 0 to 4.999" x 0 to 2.999", like a relief from Vectric
+    let g = 'G20\nG0 X0.001 Y0.001 Z0.05\nG1 Z-0.01\n';
+    for (let y = 0; y <= 3; y += 0.5) {
+      g += `X4.999 Y${y.toFixed(3)}\nX0.001\n`;
+    }
+    g += 'X0.001 Y2.999\n';
+    const s = guessStock(buildModel(g, origin()));
+    expect(s.x0).toBe(0);
+    expect(s.y0).toBe(0);
+    expect(s.x1).toBeCloseTo(127, 5);   // snapped to 5"
+    expect(s.y1).toBeCloseTo(76.2, 5);  // 3"
+    expect(s.bottom).toBeCloseTo(-2 * 25.4 / 8, 5);  // depth + 3 mm, rounded up to 1/8"
+  });
+
+  test('cuts symmetric around the origin: centred stock', () => {
+    const s = guessStock(buildModel('(TOOL T1 D=6)\nG0 X-20 Y-10\nG1 Z-2\nX20\nY10\nX-20\nY-10\n', origin()));
+    expect(s.x0).toBeCloseTo(-s.x1, 5);
+    expect(s.y0).toBeCloseTo(-s.y1, 5);
+    expect(s.x1).toBeGreaterThan(23);
+  });
+
+  test('cylinder from a box size: inscribed in the box', () => {
+    // STOCK comment, cuts centred: the box is centred, the cylinder too
+    const m = buildModel('(STOCK L=80 W=60 H=20)\n(TOOL T1 D=6)\nG0 X-20 Y0\nG1 Z-2\nG2 X-20 Y0 I20 J0\n', origin());
+    expect(resolveStock(m, {shape: 'cylinder', origin: 'auto'}))
+        .toEqual({x0: -30, y0: -30, x1: 30, y1: 30, top: 0, bottom: -20, round: true});
+    // a box with the origin at its lower left, sized in the settings
+    expect(resolveStock(m, {shape: 'cylinder', length: 50, width: 70, origin: 'lower-left'}))
+        .toEqual({x0: 0, y0: 10, x1: 50, y1: 60, top: 0, bottom: -20, round: true});
+    // a diameter in the settings wins
+    expect(resolveStock(m, {shape: 'cylinder', diameter: 40, origin: 'auto'}).x1).toBeCloseTo(20);
+  });
+
+  test('box from a cylinder diameter: the box around the cylinder', () => {
+    const m = buildModel('(STOCK L=80 W=60 H=20)\n(TOOL T1 D=6)\nG0 X-20 Y0\nG1 Z-2\nG2 X-20 Y0 I20 J0\n', origin());
+    expect(resolveStock(m, {shape: 'box', diameter: 50, origin: 'auto'}))
+        .toEqual({x0: -25, y0: -25, x1: 25, y1: 25, top: 0, bottom: -20});
+    // a box size typed in the settings wins over the diameter
+    expect(resolveStock(m, {shape: 'box', diameter: 50, length: 90, width: 70, origin: 'center'}).x1).toBeCloseTo(45);
+  });
+
+  test('tube: the cylinder with a hole', () => {
+    const m = buildModel('(STOCK L=80 W=60 H=20)\n(TOOL T1 D=6)\nG0 X-20 Y0\nG1 Z-2\nG2 X-20 Y0 I20 J0\n', origin());
+    expect(resolveStock(m, {shape: 'tube', origin: 'auto'}))
+        .toEqual({x0: -30, y0: -30, x1: 30, y1: 30, top: 0, bottom: -20, round: true, inner: 30});  // ID: half the OD
+    expect(resolveStock(m, {shape: 'tube', diameter: 50, innerDiameter: 40, origin: 'auto'}))
+        .toMatchObject({x1: 25, inner: 40});
+    expect(resolveStock(m, {shape: 'tube', diameter: 50, innerDiameter: 60, origin: 'auto'}).inner).toBeLessThan(50);
+    expect(stockVolume(resolveStock(m, {shape: 'tube', diameter: 50, innerDiameter: 40, origin: 'auto'})))
+        .toBeCloseTo(Math.PI * (2500 - 1600) / 4 * 20);
+  });
+
+  test('settings: box with an origin, cylinder', () => {
+    const m = buildModel('(TOOL T1 D=6)\nG0 X-20 Y0\nG1 Z-2\nG2 X-20 Y0 I20 J0\n', origin());
+    expect(resolveStock(m, {shape: 'box', length: 100, width: 50, height: 10, origin: 'lower-left'}))
+        .toEqual({x0: 0, y0: 0, x1: 100, y1: 50, top: 0, bottom: -10});
+    const c = resolveStock(m, {shape: 'cylinder', origin: 'auto'});
+    expect(c.round).toBe(true);
+    expect(c.x0).toBeCloseTo(-c.x1, 5);       // axis at the origin
+    expect(c.x1 - c.x0).toBeGreaterThan(46);  // covers the 20 mm circle plus the tool
+    expect(c.x1 - c.x0).toBeLessThan(52);
+    const d = resolveStock(m, {shape: 'cylinder', diameter: 60, height: 5, origin: 'auto'});
+    expect(d).toMatchObject({x0: -30, x1: 30, bottom: -5, round: true});
+  });
+});
+
+describe('typed lengths', () => {
+  test('mm by default, units and fractions converted', () => {
+    expect(parseLength('15')).toBe(15);
+    expect(parseLength(' 15mm ')).toBe(15);
+    expect(parseLength('15 mm')).toBe(15);
+    expect(parseLength('1.5cm')).toBeCloseTo(15);
+    expect(parseLength('3"')).toBeCloseTo(76.2);
+    expect(parseLength('3 in')).toBeCloseTo(76.2);
+    expect(parseLength('.5in')).toBeCloseTo(12.7);
+    expect(parseLength('1/2"')).toBeCloseTo(12.7);
+    expect(parseLength('1 1/2"')).toBeCloseTo(38.1);
+    expect(parseLength('1-1/2in')).toBeCloseTo(38.1);
+    expect(parseLength('2 inches')).toBeCloseTo(50.8);
+  });
+
+  test('blank or invalid', () => {
+    expect(parseLength('')).toBeUndefined();
+    expect(parseLength('abc')).toBeUndefined();
+    expect(parseLength('3ft')).toBeUndefined();
+    expect(parseLength('0')).toBeUndefined();
+    expect(parseLength('-5')).toBeUndefined();
+  });
+});

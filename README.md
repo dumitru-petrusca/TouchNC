@@ -10,6 +10,7 @@
 - DRO-like user experience, optimized for touch screens and tablets
 - Support for manual CNC machine operation (requires MPGs on each axis and a modified FluidNC firmware)
 - Support for CNC program execution
+- 3D G-code preview (toolpaths, projections, live tool position, executed portion) with a simulation of the stock after material removal (flat end mills, 2.5D). Tool and stock sizes are read from `(TOOL T1 D=6.35)` and `(STOCK L=100 W=80 H=25.4)` comments (written by [GRBL-Post](https://github.com/dumitru-petrusca/GRBL-Post)) or from the tool description, and can be overridden in the viewer.
 - Build-in tool table editor (requires a modified FluidNC firmware)
 - Automatic re-connection if communication with FluidNC is lost
 - Full-featured machine configuration editor
@@ -39,12 +40,37 @@ Refreshing the page will give a default page that allows you to upload a new ind
 You can submit issues [here](https://github.com/dumitru-petrusca/TouchNC/issues)   
 
 ## Development
-For quick local development you can build and start a local dev server with:
+`fluidnc-web-sim.py` lets you develop without hardware. One-time setup:
 ```
-$  gulp package --lang en; python fluidnc-web-sim.py
-$  gulp package --lang en; python fluidnc-web-sim.py 10.0.0.121
+$  python3 -m venv .venv
+$  .venv/bin/pip install -r requirements.txt
 ```
-The UI is served on localhost:8080 and proxies web communication to either "fluidnc.local" or the provided FluidNC IP address.
+
+### Simulator (no hardware)
+```
+$  .venv/bin/python fluidnc-web-sim.py                    # mill
+$  .venv/bin/python fluidnc-web-sim.py --machine LATHE    # lathe
+```
+It simulates a FluidNC controller: position and work offsets, Idle/Run/Jog/Home/Hold/Alarm states,
+jogging, MDI G-code (including arcs), homing, unlock, feed hold/resume/reset, overrides, probing
+(surface at machine Z=-30, see `--probe-z`), the tool table, MPG locks, and running SD files with progress.
+Files come from `test_files/<machine>/localfs` (`config.yaml`, `touchnc.json`) and `test_files/sd` (G-code).
+
+Then either run the Electron app against it:
+```
+$  gulp run --url http://localhost:8080
+```
+or build the UI and open http://localhost:8080 in a browser:
+```
+$  gulp package --lang en
+```
+
+### Proxy (real hardware)
+```
+$  gulp package --lang en; .venv/bin/python fluidnc-web-sim.py 10.0.0.121
+```
+Serves the local `dist/index.html` on localhost:8080 and forwards HTTP and WebSocket traffic to the
+given FluidNC address, so you can test UI builds without uploading `index.html.gz`.
 
 ## Contribution
 Just submit PRs!
