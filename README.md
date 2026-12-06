@@ -48,3 +48,21 @@ The UI is served on localhost:8080 and proxies web communication to either "flui
 
 ## Contribution
 Just submit PRs!
+
+
+gulp.task('run-electron', (done) => {
+  const __filename = fileURLToPath(import.meta.url);
+  const __dirname = path.dirname(__filename);
+  const isWindows = process.platform === 'win32';
+  let electronPath = path.join(__dirname, 'node_modules', '.bin', 'electron');
+  if (isWindows) {
+    electronPath = 'C:\\Users\\Dumitru\\TouchNC\\node_modules\\electron\\dist\\electron'
+  }
+  let url = parseArgs().url;
+  console.log("Server URL: " + url);
+  const electronProcess = spawn(electronPath, ['.'], {
+    stdio: 'inherit',
+    env: {...process.env, NODE_ENV: 'development', SERVER_URL: url}
+  });
+  electronProcess.on('close', () => done()); // Exit Gulp task when Electron exits
+});
