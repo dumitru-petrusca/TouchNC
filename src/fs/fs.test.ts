@@ -1,9 +1,13 @@
-import {parseResponse} from './fs';
+import {encodePath, parseResponse} from './fs';
 
 test('parse response', () => {
   let r = parseResponse(json);
   expect(JSON.stringify(r))
       .toBe(`{"files":[{"name":"index.html.gz","path":"/index.html.gz","size":34336,"isDir":false},{"name":"favicon.ico","path":"/favicon.ico","size":15406,"isDir":false},{"name":"config.yaml","path":"/config.yaml","size":2283,"isDir":false},{"name":"macrocfg.json","path":"/macrocfg.json","size":1090,"isDir":false},{"name":"preferences.json","path":"/preferences.json","size":795,"isDir":false},{"name":"preferences2.json","path":"/preferences2.json","size":790,"isDir":false},{"name":"touchnc.json","path":"/touchnc.json","size":168,"isDir":false}],"total":196608,"used":77824}`)
+});
+
+test('encodePath encodes special characters per segment while keeping slashes', () => {
+  expect(encodePath('/jobs/a+b & c#1.nc')).toBe('/jobs/a%2Bb%20%26%20c%231.nc');
 });
 
 let json = `

@@ -4,7 +4,7 @@ import {FEED_HOLD_CMD, FEED_RESUME_CMD, GET_PARSER_STATE_CMD, HOME_CMD, RESET_CM
 import {Icon, svgIcon} from '../ui/icons';
 import {paintState} from '../ui/stateColors';
 import {css, cssClass, setToggled} from '../ui/commonStyles';
-import {Coordinate, positionChannel, progressChannel, restartChannel, State, stateChannel, tabSelectChannel, unitChannel} from '../events/eventbus';
+import {Coordinate, positionChannel, progressChannel, resetChannel, restartChannel, State, stateChannel, tabSelectChannel, unitChannel} from '../events/eventbus';
 import {getButtonValueAsString, iconText} from '../ui/button';
 import {currentModal, mmToDisplay} from './modal';
 import {arraysEqual} from '../common/common';
@@ -78,9 +78,7 @@ export const requestModes = () => sendCommandAndGetStatus(GET_PARSER_STATE_CMD);
 
 export const reset = () => {
   sendCommand(RESET_CMD);
-  // if (isProbing) {
-  // probe_failed_notification('Probe Canceled'); //TODO(dp) function is missing
-  // }
+  resetChannel.sendEvent();
   // To stop FluidNC you send a reset character, which causes some modes
   // be reset to their default values.  In particular, it sets G21 mode,
   // which affects the coordinate display and the jog distances.
@@ -170,6 +168,8 @@ function updateOverrides(state: State, force: boolean = false) {
 
 export const processMachineState = (response: string) => {
   const state: State = structuredClone(currentState)
+  let mpos: number[] | undefined;
+  let wpos: number[] | undefined;
   // The report is already trimmed: strip only the enclosing '<' and '>'.
   response.substring(1, response.length - 1).split('|').forEach(field => {
     const [tag, value] = field.split(':');
@@ -186,11 +186,9 @@ export const processMachineState = (response: string) => {
     } else if (tag === "Ln") {
       state.lineNumber = parseInt(value);
     } else if (tag === "MPos") {
-      state.mpos = value.split(',').map((v) => parseFloat(v));
-      state.wpos = state.mpos.map((v, index) => v - currentState.wco[index]);
+      mpos = value.split(',').map((v) => parseFloat(v));
     } else if (tag === "WPos") {
-      state.wpos = value.split(',').map((v) => parseFloat(v));
-      state.mpos = state.wpos.map((v, index) => v + currentState.wco[index]);
+      wpos = value.split(',').map((v) => parseFloat(v));
     } else if (tag === "WCO") {
       state.wco = value.split(',').map((v) => parseFloat(v));
     } else if (tag === "FS") {
@@ -211,6 +209,14 @@ export const processMachineState = (response: string) => {
       state.lathe_rpm = parseFloat(value);
     }
   });
+  // Derive work/machine positions after all fields (including WCO in the same report) are parsed.
+  if (mpos) {
+    state.mpos = mpos;
+    state.wpos = mpos.map((v, index) => v - (state.wco[index] ?? 0));
+  } else if (wpos) {
+    state.wpos = wpos;
+    state.mpos = wpos.map((v, index) => v + (state.wco[index] ?? 0));
+  }
   updateState(state);
 }
 

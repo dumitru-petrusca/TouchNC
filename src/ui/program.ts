@@ -1,4 +1,4 @@
-import {FSFile, FSType} from '../fs/fs';
+import {encodePath, FSFile, FSType} from '../fs/fs';
 import {GCodeFile, messageChannel, stateChannel} from '../events/eventbus';
 import {element, ifPresent, label, panel, setLabel, setProgramRunning, unsafeWhileRunning} from './ui';
 import {display} from '../toolpath/display';
@@ -16,21 +16,42 @@ import {css, cssClass, floatingButtonClass} from './commonStyles';
 import {setJoggingAllowed} from '../machine/jogPanel';
 
 let gCodeFile: GCodeFile | undefined = undefined;
+let loadToken = 0;
 
 export const loadGCodeFile = (file: FSFile) => {
-  gCodeFile = new GCodeFile(file);
-  if (!gCodeFile.canDisplay()) {
-    showGCode()
-    return
-  }
+  const next = new GCodeFile(file);
+  gCodeFile = next;
+  const token = ++loadToken;
   setLabel('filename', file.path);
-  let t1 = new Date().getTime()
-  fetch(serverUrl(`/SD${file.path}`))
-      .then(response => response.text())
+  if (!next.canDisplay()) {
+    showGCode();
+    return;
+  }
+  let t1 = new Date().getTime();
+  fetch(serverUrl(`/SD${encodePath(file.path)}`))
+      .then(response => {
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status} ${response.statusText}`.trim());
+        }
+        return response.text();
+      })
       .then(gcode => {
-        console.log("Leaded file in " + (new Date().getTime() - t1) / 1000.0 + "sec")
-        gCodeFile!.content = gcode;
-        showGCode()
+        if (token != loadToken || gCodeFile !== next) {
+          return;  // stale response: a newer file was opened before this download finished
+        }
+        console.log("Loaded file in " + (new Date().getTime() - t1) / 1000.0 + "sec");
+        next.content = gcode;
+        showGCode();
+      })
+      .catch(reason => {
+        if (token != loadToken || gCodeFile !== next) {
+          return;
+        }
+        gCodeFile = undefined;
+        setLabel('filename', `${file.path} (failed to load)`);
+        display.clear();
+        updateRunButtons();
+        new AlertDialog('Failed to load file', `${file.path}: ${reason}`);
       });
 };
 
@@ -60,7 +81,8 @@ export function updateRunButtons() {
   setProgramRunning(programRunning);
   switch (currentState.name) {
     case 'Idle':
-      let gCodeLoaded = gCodeFile != null && gCodeFile.content != '';
+      // Non-displayable files (>= 1 MB) don't fetch content but can still be run by path.
+      let gCodeLoaded = gCodeFile != null && (!gCodeFile.canDisplay() || gCodeFile.content != '');
       setRunButton(gCodeLoaded, Icon.play, 'Run', runGCode);
       break;
     case 'Run':

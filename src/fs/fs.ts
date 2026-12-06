@@ -107,9 +107,9 @@ export class FS {
   }
 
   sendFileCommand(action: string, fileName: string, newFileName: string = ""): Promise<FSResponse> {
-    let url = `${this.baseUrl}?action=${action}&filename=${encodeURI(fileName)}&path=${encodeURI(this.currentPath)}`;
+    let url = `${this.baseUrl}?action=${encodeURIComponent(action)}&filename=${encodeURIComponent(fileName)}&path=${encodeURIComponent(this.currentPath)}`;
     if (action == "rename") {
-      url += `&newname=${encodeURI(newFileName)}`
+      url += `&newname=${encodeURIComponent(newFileName)}`
     }
     return sendHttpRequest(url).then(value => Promise.resolve(parseResponse(value)))
   }
@@ -165,6 +165,10 @@ function parseSize(size: string) {
     default:
       return Number(val)
   }
+}
+
+export function encodePath(path: string): string {
+  return path.split('/').map(s => encodeURIComponent(s)).join('/');
 }
 
 export function toSizeString(size: number) {

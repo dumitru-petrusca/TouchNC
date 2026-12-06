@@ -1,6 +1,6 @@
 import {getElement, label, panel, setEnabled, setLabel} from '../ui/ui';
 import {httpCommunicationLocked, serverUrl} from '../http/http';
-import {FS, FSFile, FSResponse, FSType, toSizeString} from './fs';
+import {encodePath, FS, FSFile, FSResponse, FSType, toSizeString} from './fs';
 import {closeModal, pushModal} from '../dialog/modaldlg';
 import {AlertDialog} from '../dialog/alertdlg';
 import {translate} from '../translate.js';
@@ -99,7 +99,7 @@ export class FSDialog {
   }
 
   download(file: FSFile) {
-    let url = (this.fs.type == FSType.SDCard) ? "SD/" + file.path : file.path;
+    let url = (this.fs.type == FSType.SDCard) ? "/SD" + encodePath(file.path) : encodePath(file.path);
 
     // (window as any).electron.downloadFile(serverUrl(url))
     //     .then(() => console.log('Download started!'))

@@ -4,6 +4,7 @@
 .tsbuildinfo
 node_modules
 dist
+release
 index.html.gz
 *~
 .venv

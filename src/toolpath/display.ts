@@ -455,8 +455,12 @@ class ToolPathDisplay {
   clear() {
     this.simToken++;
     jobBar().setModel(undefined);
+    this.gcodeFile = undefined;
+    this.newFile = false;
     this.model = undefined;
     this.toolsModel = undefined;
+    this.issues = [];
+    this.lastWarnings = '';
     this.modelListeners.forEach(l => l());
     this.stock = undefined;
     this.viewer?.setModel(undefined);

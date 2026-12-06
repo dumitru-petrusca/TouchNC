@@ -18,4 +18,12 @@ describe('processMachineState', () => {
     expect(currentState.feedRate).toBe(120);
     expect(currentState.spindleSpeed).toBe(9000);
   });
+
+  test('computes WPos using WCO from the same status report', () => {
+    processMachineState('<Idle|MPos:10.000,20.000,30.000|WCO:0.000,0.000,0.000>');
+    expect(currentState.wpos).toEqual([10, 20, 30]);
+    processMachineState('<Idle|MPos:10.000,20.000,30.000|WCO:2.000,5.000,10.000>');
+    expect(currentState.wco).toEqual([2, 5, 10]);
+    expect(currentState.wpos).toEqual([8, 15, 20]);
+  });
 });

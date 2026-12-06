@@ -4,7 +4,7 @@ import {currentState, homeAll, restart} from '../machine/machine';
 import {EventHandler} from '../common/common';
 import {css, cssClass, navRowClass} from './commonStyles';
 import {sendCommandAndGetStatus} from '../http/http';
-import {toggleCoolantState, toggleCoordinateSystem, toggleDistanceMode, toggleSpindleState, toggleUnits} from '../machine/modal';
+import {mmToCurrent, toggleCoolantState, toggleCoordinateSystem, toggleDistanceMode, toggleSpindleState, toggleUnits} from '../machine/modal';
 import {createMenu, MenuItem} from './menu';
 import {FSDialog} from '../fs/fsdialog';
 import {FSType} from '../fs/fs';
@@ -46,15 +46,16 @@ export function latheControls() {
   let maxBtn = coordButton(new FloatSetting("max", 0, -1e6, 1e6));
   let pitchBtn = coordButton(new FloatSetting("pitch", 0, 0, 1e6));
 
+  const fmt = (mm: number) => Number(mmToCurrent(mm).toFixed(4));
   return panel('lathe_rpm', latheRowClass, [
-    button('', "\u25C0", 'Cut Left', _ => sendCommandAndGetStatus(`F${pitchBtn.getValue()} G32 X${minBtn.getValue()}`)),
+    button('', "\u25C0", 'Cut Left', _ => sendCommandAndGetStatus(`F${fmt(pitchBtn.getValue())} G32 X${fmt(minBtn.getValue())}`)),
     spacer(1),
-    button('', "\u25B6", "Cut Right", _ => sendCommandAndGetStatus(`F${pitchBtn.getValue()} G32 X${maxBtn.getValue()}`)),
+    button('', "\u25B6", "Cut Right", _ => sendCommandAndGetStatus(`F${fmt(pitchBtn.getValue())} G32 X${fmt(maxBtn.getValue())}`)),
     spacer(1),
 
-    button('', "\u25C0\u25C0", 'Rapid Left', _ => sendCommandAndGetStatus(`G0 X${minBtn.getValue()}`)),
+    button('', "\u25C0\u25C0", 'Rapid Left', _ => sendCommandAndGetStatus(`G0 X${fmt(minBtn.getValue())}`)),
     spacer(1),
-    button('', "\u25B6\u25B6", "Rapid Right", _ => sendCommandAndGetStatus(`G0 X${maxBtn.getValue()}`)),
+    button('', "\u25B6\u25B6", "Rapid Right", _ => sendCommandAndGetStatus(`G0 X${fmt(maxBtn.getValue())}`)),
     spacer(1),
 
     minBtn.build(),

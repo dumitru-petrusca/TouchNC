@@ -110,7 +110,7 @@ function processNextCommand() {
   }
   log("Sending Command: " + command.cmd)
   log("http: " + command.cmd)
-  sendHttpRequest("/command?commandText=" + encodeURI(command.cmd).replace("#", "%23"))
+  sendHttpRequest("/command?commandText=" + encodeURIComponent(command.cmd))
       .then(_ => {
         if (!WAIT_FOR_OK_CMD.has(command.cmd)) {
           processCommandCompletion(false)
@@ -149,11 +149,17 @@ export function sendHttpRequest(url: string): Promise<string> {
 }
 
 
+let customServerUrl: string | undefined;
+
+export function setServerUrl(url: string) {
+  customServerUrl = url;
+}
+
 export function serverUrl(url: string = "") {
   if (url.startsWith("/command")) {
     url = url.indexOf("?") == -1 ? `${url}?` : `${url}&PAGEID=${pageId}`;
   }
-  let server = ((window as any).serverUrl ?? "").trim()
+  let server = (customServerUrl ?? (window as any).serverUrl ?? "").trim()
   server = server.endsWith("/") ? server.substring(0, server.length - 1) : server
   url = url.startsWith("/") ? url.substring(1) : url
   let separator = url != "" ? "/" : ""

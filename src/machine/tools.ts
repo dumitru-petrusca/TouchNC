@@ -1,5 +1,5 @@
 import {GET_PARSER_STATE_CMD, GET_TOOL_TABLE_CMD, sendCommandAndGetStatus} from '../http/http';
-import {currentModal, mmToDisplay} from './modal';
+import {currentModal, isInchMode, mmToCurrent, mmToDisplay} from './modal';
 import {toolChannel, unitChannel} from '../events/eventbus';
 import {range} from '../common/common';
 import {messages} from '../messages/messages';
@@ -57,11 +57,17 @@ export function isMeasured(n: number): boolean {
   return n != 1 && !isEmpty(n) && tools[n].offset != 0;
 }
 
-/** A name the firmware accepts: no commas (the field separator), at most 32 characters. */
-export const cleanName = (name: string) => name.replace(/,/g, ' ').trim().substring(0, 32) || EMPTY_NAME;
+/** A name the firmware accepts: no field/URL separators, at most 31 chars (char _name[32] + NUL). */
+export const cleanName = (name: string) => name.replace(/[,;&#]/g, ' ').trim().substring(0, 31) || EMPTY_NAME;
+
+/** FluidNC's `$Tn=` parses the offset in the active units (G20 multiplies by 25.4). */
+function formatFirmwareOffset(offsetMm: number): string {
+  const value = mmToCurrent(offsetMm);
+  return Number(value.toFixed(isInchMode() ? 5 : 3)).toString();
+}
 
 export function setToolName(n: number, name: string) {
-  sendCommandAndGetStatus(`$T${n}=${cleanName(name)},${tools[n].offset}`);
+  sendCommandAndGetStatus(`$T${n}=${cleanName(name)},${formatFirmwareOffset(tools[n].offset)}`);
 }
 
 /** Selects the tool, then asks for the parser state ($G): the current tool is only reported there. */
@@ -106,7 +112,7 @@ export const setCurrentToolOffset = (zMPos: number) => {
   }
   measured.add(n);
   saveMeasured();
-  sendCommandAndGetStatus(`$T${n}=${(tools[n].name)},${offset}`);
+  sendCommandAndGetStatus(`$T${n}=${cleanName(tools[n].name)},${formatFirmwareOffset(offset)}`);
   messages.info(n == 1 ? `T1 measured: reference set` : `T${n} measured: ${offset >= 0 ? '+' : ''}${mmToDisplay(offset)}`);
   changed();
 }

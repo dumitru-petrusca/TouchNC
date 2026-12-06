@@ -4,6 +4,7 @@ import {EventChannel} from './eventchannel';
 export let startupChannel = new EventChannel<void>()
 export let tabSelectChannel = new EventChannel<TabSelectEvent>()
 export let restartChannel = new EventChannel<void>()
+export let resetChannel = new EventChannel<void>()
 export let unitChannel = new EventChannel<UnitEvent>()
 export let toolChannel = new EventChannel<void>()
 export let positionChannel = new EventChannel<void>()

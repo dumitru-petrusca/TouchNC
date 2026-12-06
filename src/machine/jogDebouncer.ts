@@ -22,35 +22,47 @@ export class JogDebouncer {
       case JogState.NONE: // start the jog
         this.state = JogState.JOGGING
         this.startAction()
-        console.log(`handleStart - NONE - start jog`)
         break
-      case JogState.JOGGING: // we're already jogging, ignore the event
-        console.log(`handleStart - JOGGING - ignore`)
+      case JogState.JOGGING: // already jogging, ignore duplicate press
         break
-      case JogState.STOPPING: // cancel the stopping state and resume jogging
-        clearTimeout(this.stoppingTimeout)
+      case JogState.STOPPING: // cancel the pending stop and resume jogging
+        if (this.stoppingTimeout != undefined) {
+          clearTimeout(this.stoppingTimeout);
+          this.stoppingTimeout = undefined;
+        }
         this.state = JogState.JOGGING
-        console.log(`handleStart - STOPPING - revert to jogging`)
         break
     }
   }
 
   handleEnd() {
     switch (this.state) {
-      case JogState.NONE: // we're not jogging, ignore
-        console.log(`handleEnd - NONE - not jogging`)
+      case JogState.NONE: // not jogging, ignore
         break
-      case JogState.JOGGING: // stop the jog
+      case JogState.JOGGING: // schedule jog cancel
+        this.state = JogState.STOPPING;
         this.stoppingTimeout = setTimeout(() => {
+          this.stoppingTimeout = undefined;
           this.endAction()
           this.state = JogState.NONE
         }, this.debounceDelayMs);
-        console.log(`handleEnd - JOGGING - cancel jog`)
         break
-      case JogState.STOPPING: // we're already stopping, ignore
-        console.log(`handleEnd - STOPPED - already stopping`)
+      case JogState.STOPPING: // already stopping, ignore
         break
     }
+  }
+
+  isStopping(): boolean {
+    return this.state == JogState.STOPPING;
+  }
+
+  /** Cancels any pending stop timer and returns to NONE (e.g. on window blur or switching keys). */
+  reset() {
+    if (this.stoppingTimeout != undefined) {
+      clearTimeout(this.stoppingTimeout);
+      this.stoppingTimeout = undefined;
+    }
+    this.state = JogState.NONE;
   }
 
   registerListener(button: HTMLButtonElement) {

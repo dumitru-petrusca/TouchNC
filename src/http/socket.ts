@@ -2,7 +2,7 @@ import { initUI } from '../main';
 import { processMachineState, processSettingRead, setMachineProperties } from '../machine/machine';
 import { processTool, processTools } from '../machine/tools';
 import { ConnectDialog, disableUI, enableUI, firmware } from '../dialog/connectdlg';
-import { CancelCurrentUpload, getPageId, processCommandCompletion, processCommandError, serverUrl, setPageId } from './http';
+import { CancelCurrentUpload, getPageId, processCommandCompletion, processCommandError, serverUrl, setPageId, setServerUrl } from './http';
 import { probe } from '../machine/probe';
 import { registerClasses } from '../ui/commonStyles';
 import { processModal } from '../machine/modal';
@@ -26,8 +26,6 @@ let socket: WebSocket | null = null;
 let connectionStatus = ConnectionStatus.DISCONNECTED;
 let lastReportTime: number;
 
-let prevMsg = ""
-
 let event_source: EventSource;
 let interval_ping: NodeJS.Timeout;
 let last_ping = 0;
@@ -38,7 +36,7 @@ window.onload = function () {
   applyTheme(savedTheme());
   if (serverUrl() == "") {
     new InputDialog("Please enter the server URL", "", "http://fluidnc.local", value => {
-      (window as any).serverUrl = value
+      setServerUrl(value);
       connect();
     });
   } else {
@@ -148,7 +146,7 @@ function startSocket() {
     // console.log("Report");
     lastReportTime = (new Date()).getTime();
     if (e.data instanceof ArrayBuffer) {
-      getMessage(e.data)?.split('\n').forEach(processControllerMessage);
+      parseControllerFrame(e.data).forEach(processControllerMessage);
     } else {
       processProtocolMessage(e.data as string);
     }
@@ -158,32 +156,19 @@ function startSocket() {
 export function disconnect() {
   connectionStatus = ConnectionStatus.DISCONNECTED;
   lastDisconnectTime = Date.now();
+  probe.cancel();
   disableUI();
   socket?.close();
 }
 
-function getMessage(data: any): string | null {
-  let msg = ""
-  for (const byte of new Uint8Array(data)) {
-    msg += String.fromCharCode(byte);
-    if (byte == 10) {
-      break
-    }
+/** Decodes a binary WebSocket frame from FluidNC into trimmed non-empty lines without throwing. */
+export function parseControllerFrame(data: ArrayBuffer | Uint8Array): string[] {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  let text = "";
+  for (const byte of bytes) {
+    text += String.fromCharCode(byte);
   }
-  msg = msg.trim()
-  if (msg.startsWith("error:")) {
-    prevMsg = msg;
-    return null;
-  }
-  if (prevMsg.startsWith("error:")) {
-    if (msg.startsWith("[MSG:ERR")) {
-      msg = prevMsg.trim() + msg.substring(8, msg.length - 1).trim();
-    } else {
-      throw "Unexpected message after error: " + msg
-    }
-    prevMsg = ""
-  }
-  return msg.replace('\r\n', '\n').trim();
+  return text.replace(/\r\n/g, '\n').split('\n').map(s => s.trim()).filter(s => s.length > 0);
 }
 
 function processProtocolMessage(msg: string) {
@@ -243,11 +228,14 @@ function processControllerMessage(msg: string) {
     displayMsg = processMessage(msg);
   } else if (msg.startsWith('error:')) {
     processCommandError(msg);
+    if (probe.isCurrentlyProbing()) {
+      probe.cancel(msg);
+    }
     messages.error(msg);  // opens the message strip
     displayMsg = '';
   } else if (msg.startsWith('ALARM:') || msg.startsWith('Hold:') || msg.startsWith('Door:')) {
     if (probe.isCurrentlyProbing()) {
-      // probe_failed_notification(msg); //TODO-dp function missing
+      probe.cancel(msg);
     }
   } else if (msg.startsWith('$')) {
     processSettingRead(msg);
@@ -288,6 +276,7 @@ function DHT_events(e: any) {
 }
 
 function processReset() {
+  probe.cancel();
   reporting.start();
 }
 

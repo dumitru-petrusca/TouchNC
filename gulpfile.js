@@ -141,7 +141,7 @@ function buildElectron() {
   return build({
     config: {
       directories: {
-        output: "dist"
+        output: "release"
       },
       win: {
         target: "nsis"

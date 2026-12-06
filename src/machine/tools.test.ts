@@ -6,7 +6,7 @@ jest.mock('../http/http', () => ({
 jest.mock('../messages/messages', () => ({messages: {info: jest.fn()}}));
 
 import {sendCommandAndGetStatus} from '../http/http';
-import {cleanName, clearTool, isMeasured, loadTool, processTools, replaceTools, setCurrentToolOffset, tools} from './tools';
+import {cleanName, clearTool, isMeasured, loadTool, processTools, replaceTools, setCurrentToolOffset, setToolName, tools} from './tools';
 import {currentModal} from './modal';
 import {buildModel} from '../toolpath/gcodeModel';
 import {Coordinate} from '../events/eventbus';
@@ -17,6 +17,7 @@ describe('tool table', () => {
   beforeEach(() => {
     (sendCommandAndGetStatus as jest.Mock).mockClear();
     localStorage.clear();
+    currentModal.units = 'G21';
   });
 
   test('a tool is measured once its length is measured; an old non-zero offset also counts', () => {
@@ -62,10 +63,25 @@ describe('tool table', () => {
     expect(sent()).toEqual(['T2', '$G']);
   });
 
-  test('names', () => {
-    expect(cleanName('  a,b  ')).toBe('a b');
+  test('names strip separators and fit in 31 chars (+ NUL)', () => {
+    expect(cleanName('  a,b;c&d#e  ')).toBe('a b c d e');
     expect(cleanName('')).toBe('--');
-    expect(cleanName('x'.repeat(40)).length).toBe(32);
+    expect(cleanName('x'.repeat(40)).length).toBe(31);
+  });
+
+  test('tool offsets are sent in inches when G20 is active', () => {
+    processTools('[TOOLS:1,ref,0;2,endmill,25.4]');
+    currentModal.units = 'G20';
+    currentModal.tool = 1;
+    setCurrentToolOffset(-50);
+    currentModal.tool = 2;
+    setCurrentToolOffset(-24.6);  // +25.4 mm = +1 inch
+    expect(sent()).toContain('$T2=endmill,1');
+
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    tools[2].offset = 12.7;  // 0.5 inch in mm
+    setToolName(2, '1/2 mill');
+    expect(sent()).toEqual(['$T2=1/2 mill,0.5']);
   });
 
   test('program tools carry the description written before their (TOOL ...) line', () => {

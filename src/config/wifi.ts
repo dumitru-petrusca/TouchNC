@@ -39,7 +39,8 @@ class WiFi extends Settings {
   }
 
   saveSetting(s: Setting<any, any>): Promise<any> {
-    return sendHttpRequest(`/command?plain=[ESP401]P=${s.path} V=${s.getValue()}`)
+    const value = String(s.getValue()).replace(/([\\ ])/g, '\\$1');
+    return sendHttpRequest(`/command?plain=${encodeURIComponent(`[ESP401]P=${s.path} V=${value}`)}`);
   }
 
   saveSettings(): Promise<void> {

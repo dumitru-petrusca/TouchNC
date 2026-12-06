@@ -120,16 +120,29 @@ class JogController {
   }
 
   private handleBlur = () => {
-    // Stop machine for safety
+    // Stop machine and reset all debouncers so keys never stay stuck after focus returns.
+    this.keyDebouncers.forEach(d => d.reset());
     sendCommand(CANCEL_JOG_CMD);
-    // We could trying to reset debouncers, but simple safety stop is usually enough.
-    // If the window loses focus, the user needs to re-press keys anyway.
   }
 
   private handleKeyDown = (event: KeyboardEvent) => {
     if (event.repeat || isInputFocused || !joggingAllowed) return;
+    const jog = keyboardJogs.get(event.key);
+    if (jog == undefined) return;
+    if (this.setting.getValue() == STEP) {
+      // Each tap in step mode is a discrete small move: never debounce or cancel on keyup.
+      this.startJog(jog);
+      event.preventDefault();
+      return;
+    }
     const debouncer = this.keyDebouncers.get(event.key);
     if (debouncer != undefined) {
+      // Cancel any other key's pending stop timeout so its global jog-cancel won't abort this new jog.
+      this.keyDebouncers.forEach((other, key) => {
+        if (key != event.key && other.isStopping()) {
+          other.reset();
+        }
+      });
       debouncer.handleStart();
       event.preventDefault();
     }
