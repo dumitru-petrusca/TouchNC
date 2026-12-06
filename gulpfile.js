@@ -16,9 +16,7 @@ import commonjs from '@rollup/plugin-commonjs';
 import gulpSass from 'gulp-sass';
 import * as sass from 'sass';
 import {build} from 'electron-builder';
-import path from 'path';
 import fs from 'fs';
-import {fileURLToPath} from 'url';
 
 function parseArgs() {
   let args = {};
@@ -158,19 +156,24 @@ function buildElectron() {
   });
 }
 
-gulp.task('run-electron', (done) => {
-  const __filename = fileURLToPath(import.meta.url);
-  const __dirname = path.dirname(__filename);
-  const isWindows = process.platform === 'win32';
-  const electronPath = path.join(__dirname, 'node_modules', '.bin',
-      isWindows ? 'electron.cmd' : 'electron');
+gulp.task('run-electron', async () => {
+  const {default: electronPath} = await import('electron');
   let url = parseArgs().url;
   console.log("Server URL: " + url);
-  const electronProcess = spawn(electronPath, ['.'], {
-    stdio: 'inherit',
-    env: {...process.env, NODE_ENV: 'development', SERVER_URL: url}
+  const env = {...process.env, NODE_ENV: 'development'};
+  if (url !== undefined) {
+    env.SERVER_URL = url;
+  }
+  delete env.ELECTRON_RUN_AS_NODE;
+  await new Promise((done, reject) => {
+    const electronProcess = spawn(electronPath, ['.'], {
+      stdio: 'inherit',
+      windowsHide: false,
+      env
+    });
+    electronProcess.on('error', reject);
+    electronProcess.on('close', () => done()); // Exit Gulp task when Electron exits
   });
-  electronProcess.on('close', () => done()); // Exit Gulp task when Electron exits
 });
 
 gulp.task('run', gulp.series(ts, js, scss, lang, html, 'run-electron'));
