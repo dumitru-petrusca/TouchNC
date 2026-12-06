@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {GCodeModel, MoveKind, Tool} from './gcodeModel';
 import {StockBox, StockMesh} from './stockBox';
+import {cssVar} from '../ui/theme';
 
 export type ViewName = 'top' | 'front' | 'left' | 'right' | 'iso';
 
@@ -139,6 +140,8 @@ export class Viewer3D {
     container.appendChild(this.canvas);
 
     this.scene.background = new THREE.Color(COLORS.background);
+    this.applyTheme();
+    window.addEventListener('themechange', this.onThemeChange);
     this.camera = new THREE.OrthographicCamera(-50, 50, 50, -50, -10000, 10000);
     this.camera.up.set(0, 0, 1);
     this.scene.add(this.camera);
@@ -155,7 +158,7 @@ export class Viewer3D {
 
     this.tool = new THREE.Mesh(
         new THREE.CylinderGeometry(1, 1, 1, 32).rotateX(Math.PI / 2).translate(0, 0, 0.5),
-        new THREE.MeshStandardMaterial({color: COLORS.tool, transparent: true, opacity: 0.55, side: THREE.DoubleSide}));
+        new THREE.MeshStandardMaterial({color: COLORS.tool, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide}));
     this.tool.visible = false;
     this.scene.add(this.tool);
 
@@ -432,7 +435,21 @@ export class Viewer3D {
     this.render();
   }
 
+  private readonly onThemeChange = () => {
+    this.applyTheme();
+    this.render();
+  }
+
+  /** The background follows the theme (--viewer-bg). */
+  private applyTheme() {
+    const bg = cssVar('--viewer-bg');
+    if (bg) {
+      (this.scene.background as THREE.Color).set(bg);
+    }
+  }
+
   dispose() {
+    window.removeEventListener('themechange', this.onThemeChange);
     this.resizeObserver.disconnect();
     this.controls.dispose();
     this.setModel(undefined);

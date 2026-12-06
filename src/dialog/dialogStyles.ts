@@ -21,7 +21,8 @@ export const contentClass = cssClass("content", css`
   box-shadow: 0 8px 16px 0 rgba(0, 0, 0, 0.2);
   margin: auto;
   padding: 10px;
-  background-color: #fefefe;
+  background-color: var(--panel-bg);
+  color: var(--text);
   font-size: 3.2rem;
   width: 50%;
 `)
@@ -43,7 +44,7 @@ export const titleRowClass = cssClass("titleRow", css`
 `)
 
 export const titleClass = cssClass("title", css`
-  background: lightcyan;
+  background: var(--input-bg);
   align-content: center;
 `)
 

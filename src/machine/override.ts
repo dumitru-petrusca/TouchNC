@@ -13,13 +13,13 @@ export function createOverridesPanel(extra?: HTMLElement) {
   const feed =
     panel('ovr-feed', overrideWidgetClass, [
       override(btnIcon(Icon.down), '\x92', 'Decrease feedrate by 10%'),
-      button('feed-ovr', 'Feed / 100%', 'Cancel feed override', btnFeedOvrCancel),
+      button('feed-ovr', 'F 0 \u00b7 100%', 'Feed rate and override (tap to reset the override)', btnFeedOvrCancel),
       override(btnIcon(Icon.up), '\x91', 'Increase feedrate by 10%'),
     ]);
   const spindle =
     panel('ovr-spindle', overrideWidgetClass, [
       override(btnIcon(Icon.down), '\x9b', 'Decrease spindle speed by 10%'),
-      button('spindle-ovr', 'RPM / 100%', 'Cancel spindle override', btnSpindleOvrCancel),
+      button('spindle-ovr', 'S 0 \u00b7 100%', 'Spindle speed and override (tap to reset the override)', btnSpindleOvrCancel),
       override(btnIcon(Icon.up), '\x9a', 'Increase spindle speed by 10%')
     ]);
   // With the viewer buttons the row is packed edge to edge; without them the two widgets are kept apart.

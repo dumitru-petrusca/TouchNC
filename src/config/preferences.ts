@@ -12,11 +12,13 @@ import {
 import { sendHttpRequest, writeFile } from '../http/http';
 import { messages } from '../messages/messages';
 import { KEYBOARD_JOGGING_ONLY } from "../machine/jogPanel";
+import { applyTheme, savedTheme, THEMES } from "../ui/theme";
 
 const preferencesFileName = "touchnc.json";
 
 export const DEFAULT_TAB = "Default Tab";
 export const FEEDBACK = "Feedback";
+export const THEME = "Theme";
 
 export const REPORT_TYPE = "Report Type";
 export const REPORT_INTERVAL = "Report Interval (ms)";
@@ -80,6 +82,9 @@ class Preferences extends Settings {
   }
 
   saveSetting(s: Setting<any, any>): Promise<any> {
+    if (s.path == THEME) {
+      applyTheme(s.getValue());
+    }
     return writeFile(preferencesFileName, this.serializeSettings());
   }
 
@@ -94,6 +99,7 @@ class Preferences extends Settings {
   }
 
   defaultTab = () => this.getOrDefault(DEFAULT_TAB, TAB_MANUAL);
+  theme = () => this.getOrDefault(THEME, savedTheme());
   feedbackMode = () => this.getSelect(FEEDBACK)?.index() ?? FeedbackMode.None;
 
   connectionMonitoring = () => this.getSelect(CONNECTION_MONITORING)?.index() ?? ConnectionMonitoring.None;
@@ -128,6 +134,7 @@ function createSettings(js: any) {
     new SettingGroup("/basic", SettingAttr.VIRTUAL, [
       select_(DEFAULT_TAB, js[DEFAULT_TAB], [TAB_MANUAL, TAB_PROGRAM]),
       select_(FEEDBACK, js[FEEDBACK], ["None", "Audio", "Tactile"]),
+      select_(THEME, js[THEME], THEMES),
     ]),
     new SettingGroup("/reporting", SettingAttr.VIRTUAL, [
       select_(REPORT_TYPE, js[REPORT_TYPE], ["None", "Auto", "Polling"]),
@@ -150,6 +157,7 @@ function createSettings(js: any) {
 
 function applyDefaults(js: any) {
   applyDefault(FEEDBACK, "None", js)
+  applyDefault(THEME, savedTheme(), js)
   applyDefault(CONNECTION_MONITORING, "Report", js)
   applyDefault(DEFAULT_TAB, TAB_MANUAL, js)
   applyDefault(REPORT_INTERVAL, 50, js)

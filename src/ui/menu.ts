@@ -77,7 +77,8 @@ const btnMenuClass = cssClass("btnMenu", css`
   height: 60px;
   border: none;
   border-radius: 0;
-  background-color: lightblue;
+  background-color: var(--btn-bg);
+  color: var(--btn-text);
   font-size: x-large;
   cursor: pointer;
 `)
@@ -87,9 +88,10 @@ const menuClass = cssClass("menu", css`
   animation: slide-down .15s ease 1;
   overflow-y: auto;
   position: absolute;
-  background-color: #f9f9f9;
+  background-color: var(--menu-bg);
+  color: var(--text);
   box-shadow: 0 8px 16px 0 rgba(0, 0, 0, 0.2);
-  border: 1px solid #dddddd;
+  border: 1px solid var(--border);
   user-select: none;
   max-height: 50vh;
   min-width: 160px;
@@ -100,21 +102,21 @@ const menuClass = cssClass("menu", css`
 
 const menuItemClass = cssClass("menuItem", css`
   text-align: left;
-  font-size: 20px;
+  font-size: var(--text-small);
   padding: 10px 16px;
   white-space: nowrap;
   cursor: pointer;
 `)
 
 cssClass("menuItem:hover", css`
-  background: #e0e0e0
+  background: var(--menu-hover)
 `)
 
 cssClass("menuItem:active", css`
-  background: #d0f0d0
+  background: var(--btn-on-bg)
 `)
 
 const menuItemDisabledClass = cssClass("menuItemDisabled", css`
-  color: #aaa;
+  color: var(--muted);
   cursor: default;
 `)

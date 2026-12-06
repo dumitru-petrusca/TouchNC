@@ -1,21 +1,32 @@
 import {messageChannel, startupChannel} from '../events/eventbus';
+import {css, cssClass} from '../ui/commonStyles';
 
 const maxCount = 100
+
+// colours come from the theme (see commonStyles.ts), readable on light and dark backgrounds
+const errorClass = cssClass("msgError", css`color: var(--msg-error);`)
+const warningClass = cssClass("msgWarning", css`color: var(--msg-warning);`)
+const infoClass = cssClass("msgInfo", css`color: var(--msg-info);`)
 
 export class Messages {
   messagesText = ""
   count = 0;
+  /** The newest message (HTML), for the one-line message strip. */
+  lastMessage = ""
+  /** Counts the errors so far: the message strip opens when it changes. */
+  errorCount = 0
 
   error(msg: string) {
-    this.message('<span style="color:red;">' + msg + '</span>')
+    this.errorCount++
+    this.message(`<span class="${errorClass.name}">${msg}</span>`)
   }
 
   warning(msg: string) {
-    this.message('<span style="color:darkorange;">' + msg + '</span>')
+    this.message(`<span class="${warningClass.name}">${msg}</span>`)
   }
 
   info(msg: string) {
-    this.message('<span style="color:darkgreen;">' + msg + '</span>')
+    this.message(`<span class="${infoClass.name}">${msg}</span>`)
   }
 
   message(msg: string) {
@@ -23,6 +34,7 @@ export class Messages {
     if (shouldIgnore(msg.trim())) {
       return;
     }
+    this.lastMessage = msg
     this.messagesText += this.count == 0 ? msg : `<br>` + msg
     if (this.count == maxCount) {
       let i = this.messagesText.indexOf("<br>");
@@ -35,6 +47,7 @@ export class Messages {
 
   clear() {
     this.messagesText = ""
+    this.lastMessage = ""
     this.count = 0
     messageChannel.sendEvent();
   }

@@ -2,8 +2,10 @@ import {Firmware} from '../dialog/connectdlg';
 import {ifPresent, setEnabled, setLabel} from '../ui/ui';
 import {FEED_HOLD_CMD, FEED_RESUME_CMD, GET_PARSER_STATE_CMD, HOME_CMD, RESET_CMD, sendCommand, sendCommandAndGetStatus, sendHttpRequest, UNLOCK_CMD} from '../http/http';
 import {Icon, svgIcon} from '../ui/icons';
+import {paintState} from '../ui/stateColors';
+import {css, cssClass, setToggled} from '../ui/commonStyles';
 import {Coordinate, positionChannel, progressChannel, restartChannel, State, stateChannel, tabSelectChannel, unitChannel} from '../events/eventbus';
-import {getButtonValueAsString} from '../ui/button';
+import {getButtonValueAsString, iconText} from '../ui/button';
 import {currentModal, mmToDisplay} from './modal';
 import {arraysEqual} from '../common/common';
 import {ConfirmDialog} from '../dialog/confirmdlg';
@@ -156,11 +158,13 @@ export function wposToXYZ(state: State): Coordinate {
 }
 
 function updateOverrides(state: State, force: boolean = false) {
-  if (state.ovr.feed != currentState.ovr.feed || force) {
-    setLabel('feed-ovr', "Feed / " + state.ovr.feed + '%');
+  // the actual feed and spindle speed with the override: "F 300 · 100%", "S 12000 · 100%"
+  if (state.ovr.feed != currentState.ovr.feed || state.feedRate != currentState.feedRate || force) {
+    const feed = currentModal.units == 'G21' ? Number(state.feedRate || 0).toFixed(0) : (Number(state.feedRate || 0) / 25.4).toFixed(1);
+    setLabel('feed-ovr', `F ${feed} \u00b7 ${state.ovr.feed}%`);
   }
-  if (state.ovr.spindle != currentState.ovr.spindle || force) {
-    setLabel('spindle-ovr', "RPM / " + state.ovr.spindle + '%');
+  if (state.ovr.spindle != currentState.ovr.spindle || state.spindleSpeed != currentState.spindleSpeed || force) {
+    setLabel('spindle-ovr', `S ${state.spindleSpeed || 0} \u00b7 ${state.ovr.spindle}%`);
   }
 }
 
@@ -285,6 +289,7 @@ function updateStateName(state: State, force: boolean = false) {
       stateName = rateText + " " + state.spindleSpeed + " " + spindleDirText(state);
     }
     setLabel('active-state', stateName);
+    ifPresent('active-state', e => paintState(e, state.name));
   }
 }
 
@@ -321,12 +326,23 @@ function updateMPGs(state: State, force: boolean = false) {
     for (let i = 0; i < axisCount; i++) {
       let axis = axisNames[i];
       ifPresent(`lock-${axis}`, btn => {
+        // three clearly different looks: handwheel live (green, open lock), locked (closed lock),
+        // and no handwheel on this axis (disabled, no icon)
         let mpgEnabled = machineSettings.isConfigured(`/axes/${axis}/mpg/a_pin`);
         let mpgUnlocked = state.mpgs & (1 << i);
-        let iconColor = mpgEnabled ? (mpgUnlocked ? "black" : "red") : "darkgray";
-        let icon = mpgEnabled ? (mpgUnlocked ? Icon.lockOpen : Icon.lockClosed) : Icon.lockClosed;
-        (btn as HTMLButtonElement).replaceChildren(svgIcon(icon, "1em", "1em", iconColor));
-        (btn as HTMLButtonElement).disabled = !mpgEnabled;
+        const b = btn as HTMLButtonElement;
+        if (!mpgEnabled) {
+          b.replaceChildren('No MPG');
+          setToggled(b, false);
+        } else if (mpgUnlocked) {
+          b.replaceChildren(...iconText(Icon.lockOpen, 'Unlocked'));
+          setToggled(b, true);
+        } else {
+          b.replaceChildren(...iconText(Icon.lockClosed, 'Locked'));
+          setToggled(b, false);
+        }
+        b.disabled = !mpgEnabled;
+
       })
     }
   }

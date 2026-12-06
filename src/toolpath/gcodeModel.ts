@@ -34,6 +34,8 @@ export interface Tool {
   number?: number
   /** Tool type named by the CAM system, e.g. ENDMILL, BALLNOSE, DRILL. */
   kind?: string
+  /** The tool's description in the file, e.g. "1/4 end mill" (the comment before its (TOOL ...) line). */
+  description?: string
 }
 
 /** One motion command. Arcs in the XY plane (G17) keep their exact geometry for the simulation. */
@@ -48,6 +50,10 @@ export interface Move {
   x1: number, y1: number, z1: number
   /** XY arc: centre, radius, start angle and signed sweep (CCW positive), Z varies linearly (helix). */
   arc?: { cx: number, cy: number, r: number, a0: number, sweep: number }
+  /** Feed rate in mm/min (0 if none was given yet); for the time estimate. */
+  feed?: number
+  /** Character offset of the end of the move's line, to match the controller's progress. */
+  end?: number
 }
 
 export interface StockComment {
@@ -174,6 +180,7 @@ interface ToolProps {
   cornerRadius?: number
   fluteLength?: number
   kind?: string
+  description?: string
 }
 
 /** The tool described by `p`: shape from the tool type, refined by the corner radius. */
@@ -195,8 +202,10 @@ function toolFromProps(p: ToolProps, source: ToolSource): Tool {
     fluteLength: p.fluteLength && p.fluteLength > 0 ? p.fluteLength : undefined,
     number: p.number,
     kind: p.kind,
+    description: p.description,
   };
 }
+const FEED_RE = /F\s*(\d*\.?\d+)/i;
 const ROTARY_RE = /(^|[^A-Z])[ABC]\s*[-+]?\d*\.?\d/i;
 // (STOCK L=100 W=80 H=25.4)
 const STOCK_RE = /\(\s*STOCK\b[^)]*?\bL\s*=\s*([\d.]+)[^)]*?\bW\s*=\s*([\d.]+)[^)]*?\bH\s*=\s*([\d.]+)/i;
@@ -452,6 +461,8 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
   const toolpath = new Toolpath(initialPosition, new Modal2(), addLine, addArc);
   const t0 = performance.now();
   let lineStart = 0;
+  let feed = 0;  // mm/min
+  let description: string | undefined;  // the last tool description comment
   while (lineStart <= gcode.length) {
     let nl = gcode.indexOf('\n', lineStart);
     if (nl < 0) {
@@ -474,7 +485,9 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
           shape: type ? shapeFromText(type[1]) : undefined,
           angle: angle ? parseFloat(angle[1]) : undefined,
           number: number ? parseInt(number[1]) : undefined,
+          description,
         }, 'comment');
+        description = undefined;
       } else if ((m = raw.match(TOOL_PROPERTY_RE))) {
         amendTool(m[1], m[2], inch);
       } else if ((m = raw.match(STOCK_RE))) {
@@ -483,6 +496,7 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
           model.stock = s;
         }
       } else if ((m = raw.match(DESCRIPTION_RE))) {
+        description = m[1].trim();  // GRBL-Post writes it just before the (TOOL ...) line
         const d = diameterFromDescription(m[1]);
         if (d) {
           setTool({diameter: d, shape: shapeFromText(m[1]), angle: angleFromText(m[1])}, 'description');
@@ -494,9 +508,18 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
       model.usesRotaryAxes = true;
     }
     if (line.length != 0) {
+      const first = model.moves.length;
       parseLine(line, toolpath);
       if (toolpath.modal.units == 'G20') {
         model.inches = true;
+      }
+      const f = line.replace(/\(.*?\)|;.*$/g, '').match(FEED_RE);
+      if (f) {
+        feed = parseFloat(f[1]) * (toolpath.modal.units == 'G20' ? 25.4 : 1);
+      }
+      for (let k = first; k < model.moves.length; k++) {
+        model.moves[k].feed = feed;
+        model.moves[k].end = lineEnd;
       }
     }
   }

@@ -45,12 +45,12 @@ function clickTab(e: Event) {
 }
 
 export function selectTab(newTab: string) {
-  getButton(selectedTab).style.background = "lightblue"
+  getButton(selectedTab).style.background = ""
   tabs.get(selectedTab)?.getContent().remove()
   let selectedButton = getButton(newTab);
   if (selectedButton != null) {
     selectedTab = newTab
-    selectedButton.style.background = "white"
+    selectedButton.style.background = "var(--bg)"  // the selected tab joins the page
     tabs.get(selectedTab)?.select();
   }
 }
@@ -68,11 +68,12 @@ export function createMainMenu() {
   name.innerHTML = '<span>Touch</span><span>NC</span>';
   let logo = menuItem("", name, "TouchNC", _ => new StatusDialog())
   logo.style.padding = '0';
+  logo.classList.add(logoTileClass.name);
   return panel('', mainMenuClass, [logo, buttons]);
 }
 
 function menuIcon(icon: Icon): SVGSVGElement {
-  return svgIcon(icon, "50px", "50px", "black", menuIconClass);
+  return svgIcon(icon, "50px", "50px", "currentColor", menuIconClass);
 }
 
 const menuIconClass = cssClass("menuIcon", css`
@@ -82,7 +83,8 @@ const menuIconClass = cssClass("menuIcon", css`
 const mainMenuClass = cssClass("mainMenu", css`
   display: grid;
   grid-template-rows: auto 1fr;
-  background: lightblue;
+  background: var(--btn-bg);
+  color: var(--btn-text);
   width: 60px;
 `)
 
@@ -90,7 +92,7 @@ const tabsClass = cssClass("tabs", css`
   display: grid;
   grid-template-rows: repeat(5, auto) 1fr;
   width: 60px;
-  background-color: lightblue;
+  background-color: var(--btn-bg);
 `)
 
 const logoTextClass = cssClass("logoText", css`
@@ -102,9 +104,15 @@ const logoTextClass = cssClass("logoText", css`
   box-sizing: border-box;
   font-family: -apple-system, "Helvetica Neue", Arial, sans-serif;
   font-weight: 800;
-  line-height: 0.95;
-  color: black;
+  line-height: 0.9;
+  color: white;
   user-select: none;
+`)
+
+/** The logo stands out from the tab buttons: a dark tile with the name in white and amber. */
+const logoTileClass = cssClass("logoTile", css`
+  background-color: #14304d;
+  height: 76px;
 `)
 
 cssClass("logoText span:first-child", css`
@@ -113,7 +121,8 @@ cssClass("logoText span:first-child", css`
 `)
 
 cssClass("logoText span:last-child", css`
-  font-size: 22px;
+  font-size: 32px;
+  color: #ffc433;
   align-self: flex-end;
-  margin-right: 2px;
+  margin-right: 1px;
 `)

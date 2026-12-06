@@ -1,9 +1,13 @@
 import {currentState, wposToXYZ} from '../machine/machine';
-import {css, cssClass} from '../ui/commonStyles';
+import {btnClass, css, cssClass, setToggled} from '../ui/commonStyles';
+import {label, panel} from '../ui/ui';
+import {Numpad, NumpadType} from '../ui/numpad';
+import {closeModal, pushModal} from '../dialog/modaldlg';
+import {contentClass, modalClass, titleClass, titleRowClass} from '../dialog/dialogStyles';
 import {Coordinate, GCodeFile, positionChannel, progressChannel} from '../events/eventbus';
 import {buildModel, GCodeModel, Tool} from './gcodeModel';
 import {simulateStock} from './stockSim';
-import {parseLength, resolveStock, STOCK_ORIGINS, StockBox, StockSettings, StockShape} from './stockBox';
+import {resolveStock, STOCK_ORIGINS, StockBox, StockSettings, StockShape} from './stockBox';
 import {simulateGrid} from './heightGrid';
 import {chooseSimulation, SimMode} from './simMethod';
 import {Viewer3D, ViewName} from './viewer3d';
@@ -12,6 +16,7 @@ import {Icon} from '../ui/icons';
 import {messages} from '../messages/messages';
 import {describeLines, Issue, MachineEnvelope, validateProgram} from './validate';
 import {xHomeDir, xHomePos, xMaxTravel, yHomeDir, yHomePos, yMaxTravel} from '../machine/machine';
+import {jobBar} from './jobBar';
 
 /**
  * G-code preview: 3D toolpaths plus the simulated stock after material removal.
@@ -27,12 +32,10 @@ interface Overrides {
 interface FileSettings {
   overrides: Overrides
   edited: Set<string>
-  /** What the user typed in the number fields, e.g. '3in'. */
-  texts: Map<string, string>
 }
 
 function newFileSettings(): FileSettings {
-  return {overrides: {mode: 'auto', stock: {shape: 'auto', origin: 'auto'}}, edited: new Set(), texts: new Map()};
+  return {overrides: {mode: 'auto', stock: {shape: 'auto', origin: 'auto'}}, edited: new Set()};
 }
 
 class ToolPathDisplay {
@@ -40,16 +43,16 @@ class ToolPathDisplay {
   private root?: HTMLElement
   private viewer?: Viewer3D
   private status?: HTMLElement
-  private settings?: HTMLElement
+  /** The settings dialog's rows while it is open. */
+  private settingsBody?: HTMLElement
+  private lastStock?: StockBox
+  private lastMethod = ''
   private toggles = new Map<string, HTMLButtonElement[]>()
-  private gearButtons: HTMLButtonElement[] = []
   private model?: GCodeModel
   private stock?: StockBox
   /** Settings per file path, kept in memory while the app runs. */
   private perFile = new Map<string, FileSettings>()
   private current: FileSettings = newFileSettings()
-  private inputs = new Map<string, HTMLInputElement>()
-  private selects = new Map<string, HTMLSelectElement>()
 
   private get overrides(): Overrides {
     return this.current.overrides;
@@ -80,16 +83,6 @@ class ToolPathDisplay {
     root.appendChild(this.status);
 
 
-    this.settings = this.createSettings();
-    root.appendChild(this.settings);
-    // close the settings when clicking or touching anywhere else (the gear button toggles them itself)
-    document.addEventListener('pointerdown', e => {
-      const target = e.target as Node;
-      if (this.settings?.style.display != 'none' && !this.settings!.contains(target)
-          && !this.gearButtons.some(g => g.contains(target))) {
-        this.settings!.style.display = 'none';
-      }
-    }, true);
 
     this.root = root;
     // WebGL needs the element to be attached and sized: create the viewer lazily
@@ -127,9 +120,7 @@ class ToolPathDisplay {
       this.toggles.set(key, [...(this.toggles.get(key) ?? []), b]);
       bar.appendChild(b);
     }
-    const gear = button('', btnIcon(Icon.cog), 'Stock and simulation settings', () => this.toggleSettings());
-    this.gearButtons.push(gear);
-    bar.appendChild(gear);
+    bar.appendChild(button('', btnIcon(Icon.cog), 'Stock and simulation settings', () => this.openSettings()));
     this.updateToggles();
     return bar;
   }
@@ -153,60 +144,119 @@ class ToolPathDisplay {
     const v = this.viewer?.getVisibility() as any;
     if (v) {
       // the selected-state colour used by the other toggle buttons of the app (e.g. jog speeds)
-      this.toggles.forEach((buttons, key) => buttons.forEach(b => b.style.backgroundColor = v[key] ? '#d0f0d0' : ''));
+      this.toggles.forEach((buttons, key) => buttons.forEach(b => setToggled(b, !!v[key])));
     }
   }
 
   /**
-   * The settings always show the values in use: guessed ones until the user changes them.
-   * Fields the user changed are overrides; clearing a number field returns it to the guess.
+   * The stock and simulation settings as a dialog of standard buttons. It always shows the values in
+   * use: the guesses until the user changes them; Reset goes back to the guesses for this file.
    */
-  private createSettings(): HTMLElement {
-    const panel = document.createElement('div');
-    panel.className = settingsClass.name;
-    panel.style.display = 'none';
-    // keys typed in the settings (arrows, Page Up/Down...) must not reach the keyboard jogging
-    for (const type of ['keydown', 'keyup']) {
-      panel.addEventListener(type, e => e.stopPropagation());
-    }
-    const boxRows = [
-      this.numberRow('X', 'length', v => this.setStockSize('length', v)),
-      this.numberRow('Y', 'width', v => this.setStockSize('width', v)),
-    ];
-    const cylinderRows = [this.numberRow('Diameter', 'diameter', v => this.setStockSize('diameter', v))];
-    const innerRow = this.numberRow('Inner diameter', 'innerDiameter', v => this.overrides.stock.innerDiameter = v);
-    const heightRow = this.numberRow('Z (thickness)', 'height', v => this.overrides.stock.height = v);
-    const originRow = this.selectRow('Origin', 'origin', STOCK_ORIGINS.filter(([v]) => v != 'auto'),
-        v => this.overrides.stock.origin = v as StockSettings['origin']);
-    this.showStockRows = (shape: StockShape) => {
-      const round = shape == 'cylinder' || shape == 'tube';
-      boxRows.forEach(r => r.style.display = round ? 'none' : '');
-      cylinderRows.forEach(r => r.style.display = round ? '' : 'none');
-      cylinderRows[0].querySelector('span')!.textContent = shape == 'tube' ? 'Outer diameter' : 'Diameter';
-      innerRow.style.display = shape == 'tube' ? '' : 'none';
-      originRow.style.display = round ? 'none' : '';
-    };
-    panel.appendChild(this.selectRow('Stock type', 'shape', [['box', 'box'], ['cylinder', 'cylinder'], ['tube', 'tube']], v => {
-      this.overrides.stock.shape = v as StockShape;
-      this.showStockRows(v as StockShape);
-    }));
-    [...boxRows, ...cylinderRows, innerRow, heightRow, originRow].forEach(r => panel.appendChild(r));
-    this.showStockRows('box');
-
-    panel.appendChild(this.selectRow('Simulation method', 'mode',
-        [['layers', '2.5D'], ['grid', '3D'], ['unsupported', 'not supported']], v => this.overrides.mode = v as SimMode));
-    const unsupported = this.selects.get('mode')!.options[2];
-    unsupported.disabled = true;
-    return panel;
+  private openSettings() {
+    const body = panel('', settingsGridClass);
+    const content = panel('', contentClass.plus(settingsDialogClass), [
+      panel('', titleRowClass, label('', 'Stock and simulation', titleClass)),
+      body,
+      panel('', settingsFooterClass, [
+        button('', 'Reset', 'Back to the guessed values for this file', () => this.resetSettings()),
+        button('', 'Close', 'Close', () => closeModal()),
+      ]),
+    ]);
+    const dialog = panel('', modalClass, content);
+    document.body.appendChild(dialog);
+    this.settingsBody = body;
+    pushModal(dialog, () => {
+      document.body.removeChild(dialog);
+      this.settingsBody = undefined;
+    });
+    this.renderSettings();
   }
 
-  private showStockRows: (shape: StockShape) => void = () => {
+  private renderSettings() {
+    const body = this.settingsBody;
+    if (!body) {
+      return;
+    }
+    const stock = this.lastStock;
+    const shape: StockShape = stock?.round ? (stock.inner ? 'tube' : 'cylinder') : 'box';
+    const rows: HTMLElement[] = [];
+    const row = (text: string, control: HTMLElement) => rows.push(panel('', settingsLabelClass, text), control);
+    const group = (options: [string, string][], current: string, set: (v: string) => void) =>
+        panel('', settingsGroupClass, options.map(([value, text]) => {
+          const b = button('', text, text, () => set(value));
+          setToggled(b, value == current);
+          return b;
+        }));
+
+    row('Stock', group([['box', 'Box'], ['cylinder', 'Cylinder'], ['tube', 'Tube']], shape,
+        v => this.changeSetting('shape', () => this.overrides.stock.shape = v as StockShape)));
+    if (shape == 'box') {
+      row('X', this.lengthButton('length', stock && stock.x1 - stock.x0, v => this.setStockSize('length', v)));
+      row('Y', this.lengthButton('width', stock && stock.y1 - stock.y0, v => this.setStockSize('width', v)));
+    } else {
+      row(shape == 'tube' ? 'Outer diameter' : 'Diameter',
+          this.lengthButton('diameter', stock && stock.x1 - stock.x0, v => this.setStockSize('diameter', v)));
+      if (shape == 'tube') {
+        row('Inner diameter', this.lengthButton('innerDiameter', stock?.inner, v => this.overrides.stock.innerDiameter = v));
+      }
+    }
+    row('Thickness (Z)', this.lengthButton('height', stock && stock.top - stock.bottom, v => this.overrides.stock.height = v));
+    if (shape == 'box') {
+      row('Origin', this.originSelect(stock ? originOf(stock) : ''));
+    }
+    row('Simulation', this.lastMethod == 'unsupported'
+        ? panel('', settingsLabelClass, 'Not supported for this program')
+        : group([['layers', '2.5D'], ['grid', '3D']], this.lastMethod,
+            v => this.changeSetting('mode', () => this.overrides.mode = v as SimMode)));
+    body.replaceChildren(...rows);
+  }
+
+  /** A length (mm) as a button that opens the numpad; values the user set are bold. */
+  private lengthButton(key: string, value: number | undefined, set: (v: number) => void): HTMLElement {
+    const text = value != undefined ? `${+value.toFixed(2)} mm` : '\u2014';
+    const b = button('', text, 'Change', () => new Numpad(NumpadType.FLOAT, () => value != undefined ? '' + +value.toFixed(2) : '', s => {
+      const v = Number(s);
+      if (isFinite(v) && v > 0) {
+        this.changeSetting(key, () => set(v));
+      }
+    }));
+    b.classList.toggle(settingsEditedClass.name, this.edited.has(key));
+    return b;
+  }
+
+  private originSelect(current: string): HTMLElement {
+    const select = document.createElement('select');
+    select.className = `${btnClass.name} ${settingsSelectClass.name}`;
+    for (const [value, text] of STOCK_ORIGINS.filter(([v]) => v != 'auto')) {
+      const o = document.createElement('option');
+      o.value = value;
+      o.textContent = text;
+      select.appendChild(o);
+    }
+    select.value = current;
+    select.onchange = () => this.changeSetting('origin', () => this.overrides.stock.origin = select.value as StockSettings['origin']);
+    return select;
+  }
+
+  private changeSetting(key: string, change: () => void) {
+    this.edited.add(key);
+    change();
+    this.refresh();
+  }
+
+  private resetSettings() {
+    this.current = newFileSettings();
+    if (this.gcodeFile) {
+      this.perFile.set(this.gcodeFile.path, this.current);
+    }
+    this.refresh();
+    this.renderSettings();
   }
 
   /**
-   * A stock size typed in the settings. The box size (X, Y) and the cylinder diameter describe the
-   * same stock, so the last one typed wins and the other shape follows it (inscribed cylinder,
-   * box around the cylinder): typing one clears the other.
+   * A stock size set in the settings. The box size (X, Y) and the cylinder diameter describe the
+   * same stock, so the last one set wins and the other shape follows it (inscribed cylinder,
+   * box around the cylinder): setting one clears the other.
    */
   private setStockSize(key: 'length' | 'width' | 'diameter', v: number | undefined) {
     const stock = this.overrides.stock;
@@ -217,94 +267,6 @@ class ToolPathDisplay {
     for (const other of key == 'diameter' ? ['length', 'width'] as const : ['diameter'] as const) {
       stock[other] = undefined;
       this.edited.delete(other);
-      this.current.texts.delete(other);
-    }
-  }
-
-  /** A length field: plain numbers are mm; "15mm", "1.5cm", '3"', "3in" or "1 1/2in" are converted. */
-  private numberRow(label: string, key: string, set: (v: number | undefined) => void): HTMLElement {
-    const row = document.createElement('label');
-    const text = document.createElement('span');
-    text.textContent = label;
-    row.appendChild(text);
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.inputMode = 'decimal';
-    input.title = 'mm unless a unit is given, e.g. 15mm, 1.5cm, 3", 3in. Clear to use the guess.';
-    input.onchange = () => {
-      const v = parseLength(input.value);
-      const invalid = input.value.trim() != '' && v == undefined;
-      input.classList.toggle(invalidClass.name, invalid);
-      if (invalid) {
-        return;
-      }
-      if (v == undefined) {
-        this.edited.delete(key);  // cleared: back to the guess
-        this.current.texts.delete(key);
-      } else {
-        this.edited.add(key);
-        this.current.texts.set(key, input.value);
-      }
-      set(v);
-      this.refresh();
-    };
-    this.inputs.set(key, input);
-    row.appendChild(input);
-    return row;
-  }
-
-  private selectRow(label: string, key: string, options: [string, string][], set: (value: string) => void): HTMLElement {
-    const row = document.createElement('label');
-    const text = document.createElement('span');
-    text.textContent = label;
-    row.appendChild(text);
-    const select = document.createElement('select');
-    for (const [value, text] of options) {
-      const o = document.createElement('option');
-      o.value = value;
-      o.textContent = text;
-      select.appendChild(o);
-    }
-    select.onchange = () => {
-      this.edited.add(key);
-      set(select.value);
-      this.refresh();
-    };
-    this.selects.set(key, select);
-    row.appendChild(select);
-    return row;
-  }
-
-  /** Fills the fields the user has not changed with the stock in use. */
-  private showStock(stock: StockBox | undefined) {
-    const f = (v: number) => (Math.round(v * 100) / 100).toString();
-    const setInput = (key: string, v?: number) => {
-      const input = this.inputs.get(key);
-      if (input && !this.edited.has(key)) {
-        input.value = v != undefined ? f(v) : '';
-        input.classList.remove(invalidClass.name);
-      }
-    };
-    const setSelect = (key: string, v: string) => {
-      const select = this.selects.get(key);
-      if (select && !this.edited.has(key)) {
-        select.value = v;
-      }
-    };
-    setInput('length', stock && stock.x1 - stock.x0);
-    setInput('width', stock && stock.y1 - stock.y0);
-    setInput('diameter', stock && stock.x1 - stock.x0);
-    setInput('innerDiameter', stock?.inner);
-    setInput('height', stock && stock.top - stock.bottom);
-    const shape: StockShape = stock?.round ? (stock.inner ? 'tube' : 'cylinder') : 'box';
-    setSelect('shape', shape);
-    setSelect('origin', stock ? originOf(stock) : '');
-    this.showStockRows(shape);
-  }
-
-  private toggleSettings() {
-    if (this.settings) {
-      this.settings.style.display = this.settings.style.display == 'none' ? 'block' : 'none';
     }
   }
 
@@ -329,22 +291,8 @@ class ToolPathDisplay {
     }
     this.current = settings;
     this.lastWarnings = '';
-    this.showEditedSettings();
-  }
-
-  /** Puts the values the user entered for the current file back into the fields. */
-  private showEditedSettings() {
-    this.inputs.forEach((input, key) => {
-      input.classList.remove(invalidClass.name);
-      input.value = this.edited.has(key) ? this.current.texts.get(key) ?? '' : '';
-    });
-    const o = this.overrides;
-    const values: { [key: string]: string } = {shape: o.stock.shape, origin: o.stock.origin, mode: o.mode};
-    this.selects.forEach((select, key) => {
-      if (this.edited.has(key)) {
-        select.value = values[key];
-      }
-    });
+    this.toolsModel = undefined;
+    this.modelListeners.forEach(l => l());
   }
 
   showToolPath(initialPosition: Coordinate) {
@@ -361,6 +309,8 @@ class ToolPathDisplay {
       return;
     }
     this.model = model;
+    jobBar().setModel(model);
+    this.modelListeners.forEach(l => l());
     this.lastTool = model.tools.length ? model.tools[model.tools.length - 1] : this.lastTool;
     viewer.setModel(model);
     this.simulate();
@@ -379,13 +329,11 @@ class ToolPathDisplay {
     const viewer = this.viewer!;
     const token = ++this.simToken;
     const stock = model.hasCuts() ? resolveStock(model, this.overrides.stock) : undefined;
-    this.showStock(stock);
+    this.lastStock = stock;
     this.validate(model, stock);
     const choice = chooseSimulation(model, stock, this.edited.has('mode') ? this.overrides.mode : 'auto');
-    const modeSelect = this.selects.get('mode');
-    if (modeSelect && (!this.edited.has('mode') || choice.method == 'unsupported')) {
-      modeSelect.value = choice.method;
-    }
+    this.lastMethod = choice.method;
+    this.renderSettings();
     console.log(`Simulation: ${choice.method} (${choice.reason})`);
     if (this.newFile) {
       // dense 3D rasters hide the simulated surface: start with the toolpaths off for those
@@ -465,6 +413,39 @@ class ToolPathDisplay {
     this.viewer?.setToolPosition(tp.x, tp.y, tp.z, this.lastTool);
   }
 
+  private modelListeners: (() => void)[] = []
+  /** The loaded file parsed for its tools when the viewer has not built the model (e.g. not shown yet). */
+  private toolsModel?: GCodeModel
+
+  /** Called when a program is loaded or cleared. */
+  onModelChange(listener: () => void) {
+    this.modelListeners.push(listener);
+  }
+
+  /** The numbered tools of the loaded program, once each, in order of number. */
+  programTools(): Tool[] {
+    const byNumber = new Map<number, Tool>();
+    let model = this.model;
+    if (!model && this.gcodeFile?.content) {
+      try {
+        model = this.toolsModel ??= buildModel(this.gcodeFile.content, new Coordinate(0, 0, 0));
+      } catch (e) {
+        // unreadable: no tools
+      }
+    }
+    for (const t of model?.tools ?? []) {
+      if (t.number != undefined && !byNumber.has(t.number)) {
+        byNumber.set(t.number, t);
+      }
+    }
+    return [...byNumber.values()].sort((a, b) => a.number! - b.number!);
+  }
+
+  /** The loaded program's file name, if any. */
+  programName(): string | undefined {
+    return this.gcodeFile?.content ? this.gcodeFile.path : undefined;
+  }
+
   setProgress(percent: number) {
     if (this.model) {
       this.viewer?.setProgress(percent > 0 ? percent / 100 * this.model.length : -1);
@@ -473,7 +454,10 @@ class ToolPathDisplay {
 
   clear() {
     this.simToken++;
+    jobBar().setModel(undefined);
     this.model = undefined;
+    this.toolsModel = undefined;
+    this.modelListeners.forEach(l => l());
     this.stock = undefined;
     this.viewer?.setModel(undefined);
     this.setStatus('');
@@ -519,7 +503,7 @@ const viewerRootClass = cssClass("viewerRoot", css`
   height: 100%;
   overflow: hidden;
   box-sizing: border-box;
-  border: 0.05rem solid #5755d9;
+  border: 0.05rem solid var(--border);
   user-select: none;
 `)
 
@@ -545,10 +529,11 @@ const statusClass = cssClass("viewerStatus", css`
   bottom: 0.4em;
   z-index: 1;
   max-width: 55%;
-  font-size: 0.75em;
+  font-size: var(--text-small);
   text-align: right;
-  color: #333;
-  background: rgba(255, 255, 255, 0.8);
+  color: var(--text);
+  background: var(--panel-bg);
+  opacity: 0.9;
   padding: 0.15em 0.4em;
   border-radius: 4px;
 `)
@@ -558,47 +543,50 @@ cssClass("viewerStatus:empty", css`
 `)
 
 const warningClass = cssClass("viewerWarning", css`
-  color: #a04000;
+  color: var(--msg-warning);
 `)
 
-const settingsClass = cssClass("viewerSettings", css`
-  position: absolute;
-  left: 0.3em;
-  bottom: 0.3em;
-  z-index: 2;
-  background: rgba(255, 255, 255, 0.95);
-  border: 1px solid #b8c4d6;
-  border-radius: 6px;
-  padding: 0.5em 0.7em;
-  font-size: 0.8em;
-  max-width: 19em;
+const settingsDialogClass = cssClass("viewerSettingsDialog", css`
+  width: min(92%, 64rem);
 `)
 
-
-cssClass("viewerSettings label", css`
+const settingsFooterClass = cssClass("viewerSettingsFooter", css`
   display: grid;
-  grid-template-columns: 9em 6.4em;
+  grid-template-columns: repeat(2, minmax(5em, auto));
+  justify-content: end;
+  gap: 10px;
+  margin-top: 10px;
+`)
+
+cssClass("viewerSettingsFooter .btn", css`
+  padding: 0 1em;
+`)
+
+const settingsGridClass = cssClass("viewerSettingsGrid", css`
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px 20px;
   align-items: center;
-  gap: 0.4em;
-  margin: 0.2em 0;
+`)
+
+const settingsLabelClass = cssClass("viewerSettingsLabel", css`
   text-align: left;
+  font-size: var(--text-normal);
 `)
 
-cssClass("viewerSettings label span", css`
-  text-align: left;
-  justify-self: start;
+const settingsGroupClass = cssClass("viewerSettingsGroup", css`
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 10px;
 `)
 
-const invalidClass = cssClass("viewerInvalid", css`
-  outline: 2px solid #d04000;
+const settingsSelectClass = cssClass("viewerSettingsSelect", css`
+  text-align: center;
+  text-align-last: center;
 `)
 
-cssClass("viewerSettings input", css`
-  width: 6em;
-  font-size: 1em;
-`)
-
-cssClass("viewerSettings select", css`
-  width: 6.4em;
-  font-size: 1em;
+/** A value the user set (not the guess). */
+const settingsEditedClass = cssClass("viewerSettingsEdited", css`
+  font-weight: 700;
 `)

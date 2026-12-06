@@ -1,5 +1,5 @@
 import {label, panel, spacer, toggleFullscreen, unsafeWhileRunning} from './ui';
-import {btnIcon, button} from './button';
+import {btnIcon, button, labelledButton} from './button';
 import {currentState, homeAll, restart} from '../machine/machine';
 import {EventHandler} from '../common/common';
 import {css, cssClass, navRowClass} from './commonStyles';
@@ -80,8 +80,8 @@ export function latheNavPanel() {
     unsafeWhileRunning(button('wpos-label', 'WPos', "Coordinate System", toggleCoordinateSystem)),
     label('active-state', "Idle"),
     unsafeWhileRunning(button('distance', "ABS", "Distance Mode", toggleDistanceMode)),
-    unsafeWhileRunning(button('spindle', btnIcon(Icon.spindleOff), "Spindle", toggleSpindleState)),
-    button('coolant', btnIcon(Icon.coolantOff), "Coolant", toggleCoolantState),
+    unsafeWhileRunning(labelledButton('spindle', Icon.spindleOff, 'Spindle', "Spindle", toggleSpindleState)),
+    labelledButton('coolant', Icon.coolantOff, 'Coolant', "Coolant", toggleCoolantState),
     button('btn-start', btnIcon(Icon.play), 'Run, Pause or Resume the Program'),
     // label('line', 'info', "0"),
     // label('runtime', 'info', "12:23"),
@@ -102,7 +102,8 @@ export const latheTabClass = cssClass("latheTab", css`
   grid-template-rows: auto auto auto auto auto 1fr;
   gap: 10px;
   text-align: center;
-  background-color: #ffffff;
+  background-color: var(--bg);
+  color: var(--text);
   font-family: sans-serif;
   font-size: 3.2rem;
   user-select: none;

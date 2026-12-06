@@ -1,6 +1,7 @@
+import {setToggled} from './commonStyles';
 import {Consumer, Producer, randomString} from '../common/common';
 import {BooleanSetting, SelectOption, SelectSetting} from '../config/settings';
-import {btnIcon, button} from './button';
+import {btnIcon, button, iconText} from './button';
 import {tabSelectChannel} from "../events/eventbus";
 import {currentState} from "../machine/machine";
 
@@ -36,7 +37,7 @@ export class ToggleButton {
 
   update() {
     console.log("Value: " + this.getValue())
-    this.e!.style.background = this.getValue() ? "#d0f0d0" : "lightblue";
+    setToggled(this.e!, !!this.getValue());
     console.log("Color: " + this.e!.style.background)
   }
 
@@ -70,11 +71,11 @@ export class SettingButtonGroup {
   }
 
   private update() {
-    this.buttons?.forEach(b => b.style.backgroundColor = "lightblue")
+    this.buttons?.forEach(b => setToggled(b, false))
     let value = localStorage.getItem(this.setting.path)!
     this.setting.setValue(value)
     let i = this.setting.indexOf(value)
-    this.buttons![i].style.backgroundColor = "#d0f0d0"
+    setToggled(this.buttons![i], true)
   }
 
   build(): HTMLButtonElement[] {
@@ -84,7 +85,7 @@ export class SettingButtonGroup {
   }
 
   private makeButton(option: SelectOption) {
-    let content = option.icon ? btnIcon(option.icon) : option.text;
+    let content = option.icon ? (option.text ? iconText(option.icon, option.text) : btnIcon(option.icon)) : option.text;
     return button(option.value, content, `Feed ${option.text}`, _ => {
       localStorage.setItem(this.setting.path, option.value);
       this.update();

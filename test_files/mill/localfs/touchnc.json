@@ -1,11 +1,12 @@
 {
   "Default Tab": "Manual",
   "Feedback": "None",
+  "Theme": "Light",
   "Report Type": "Auto",
   "Report Interval (ms)": 50,
   "Connection Monitoring": "Report",
   "Recover After": 2000,
-  "type": "probe",
+  "type": "manual",
   "Offset": 0,
   "Feed": 100,
   "Travel": 50,

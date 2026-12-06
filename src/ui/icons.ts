@@ -52,6 +52,7 @@ export enum Icon {
   toolpaths,
   rapids,
   stock,
+  crosshair,
 }
 
 export const iconList = new Map<Icon, string>([
@@ -108,6 +109,7 @@ const strokeIconList = new Map<Icon, { stroke: string, fill?: string }>([
   [Icon.toolpaths, {stroke: "M200 -780 H760 V-620 H200 V-460 H760 V-300 H330", fill: "M190 -300 a70 70 0 1 0 140 0 a70 70 0 1 0 -140 0 Z"}],
   [Icon.rapids, {stroke: "M190 -730 L440 -480 L190 -230 M520 -730 L770 -480 L520 -230"}],
   [Icon.stock, {stroke: "M130 -680 H370 V-520 H590 V-680 H830 V-200 H130 Z"}],
+  [Icon.crosshair, {stroke: "M480 -800 V-640 M480 -320 V-160 M160 -480 H320 M640 -480 H800 M480 -700 a220 220 0 1 0 0.1 0 Z", fill: "M440 -480 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 Z"}],
 ]);
 
 export function svgIcon(

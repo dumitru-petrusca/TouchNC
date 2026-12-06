@@ -1,9 +1,9 @@
 import { label, unsafeWhileRunning } from './ui';
-import {btnIcon, button, getButtonValueAsString} from './button';
+import {button, getButtonValueAsString, labelledButton} from './button';
 import {axisNames, getAxisPosition, gotoAxisPosition, lockAxis, setAxisPosition} from '../machine/machine';
 import {Numpad, NumpadType} from './numpad';
 import {isInchMode, mmToCurrent} from '../machine/modal';
-import {mposClass} from './commonStyles';
+import {droMposClass, wposClass} from './commonStyles';
 import {Icon} from './icons';
 import {column, row} from './panel';
 import {JogPanel} from '../machine/jogPanel';
@@ -23,12 +23,12 @@ function makeDRO(axis: string): HTMLElement {
   return row(`${axis}-dro`)
       .maxWidth("100%")
       .add("1fr", label('', axisU))
-      .add("5fr", unsafeWhileRunning(button(`wpos-${axis}`, '0.00', `Modify ${axis} position`, showAxisNumpad, axis)))
-      .add("2fr", label(`mpos-${axis}`, '0.00', mposClass))
-      .add("3fr", unsafeWhileRunning(button(`zero-${axis}`, btnIcon(Icon.delete), `Set ${axisU} to 0`, btnZeroAxis, axisU)))
-      .add("3fr", unsafeWhileRunning(button(`lock-${axis}`, btnIcon(Icon.lockClosed), `Toggle ${axisU} MPG`, lockAxis, axisU)))
-      .add("3fr", unsafeWhileRunning(button(`half-${axis}`, `1/2`, `Divide ${axisU} by 2`, btnHalfAxis, axisU)))
-      .add("3fr", unsafeWhileRunning(button(`goto0-${axis}`, btnIcon(Icon.gotoZero), `Goto 0 in ${axisU}`, btnGoto0, axisU)))
+      .add("5fr", unsafeWhileRunning(button(`wpos-${axis}`, '0.00', `Modify ${axis} position`, showAxisNumpad, axis, wposClass)))
+      .add("2fr", label(`mpos-${axis}`, '0.00', droMposClass))
+      .add("3fr", unsafeWhileRunning(labelledButton(`zero-${axis}`, Icon.delete, 'Zero', `Set ${axisU} to 0`, btnZeroAxis, axisU)))
+      .add("3fr", unsafeWhileRunning(labelledButton(`lock-${axis}`, Icon.lockClosed, 'Locked', `Lock or unlock the ${axisU} handwheel (MPG)`, lockAxis, axisU)))
+      .add("3fr", unsafeWhileRunning(button(`half-${axis}`, 'Half', `Divide ${axisU} by 2`, btnHalfAxis, axisU)))
+      .add("3fr", unsafeWhileRunning(labelledButton(`goto0-${axis}`, Icon.gotoZero, 'Go to 0', `Goto 0 in ${axisU}`, btnGoto0, axisU)))
       .build()
 }
 

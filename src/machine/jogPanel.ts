@@ -2,7 +2,7 @@ import { CANCEL_JOG_CMD, sendCommand, sendCommandAndGetStatus } from '../http/ht
 import { btnIcon, button, getButton } from '../ui/button';
 import { isMmMode, mmToCurrent, mmToDisplay } from './modal';
 import { Content, getElement, isInputFocused, panel } from '../ui/ui';
-import { css, cssClass } from '../ui/commonStyles';
+import { css, cssClass, setToggled } from '../ui/commonStyles';
 import { Icon } from '../ui/icons';
 import { SelectOption, SelectSetting } from '../config/settings';
 import { SettingButtonGroup } from '../ui/toggleButton';
@@ -62,7 +62,7 @@ const keyboardJogs = new Map<string, Jog>([
 function createJogSetting(): SelectSetting {
   if (KEYBOARD_JOGGING_ONLY) {
     return new SelectSetting("jog.rate", STEP, [
-      new SelectOption(0, STEP, "", Icon.walk),
+      new SelectOption(0, STEP, "Step", Icon.walk),  // one 0.01 mm (0.001") step per key press
       new SelectOption(1, "1", `${preferences.jogRate(1)}%`),
       new SelectOption(2, "2", `${preferences.jogRate(2)}%`),
       new SelectOption(3, "3", `${preferences.jogRate(3)}%`),
@@ -114,7 +114,7 @@ class JogController {
   }
 
   cancelJog(btn?: HTMLButtonElement) {
-    if (btn) btn.style.backgroundColor = "lightblue"
+    if (btn) setToggled(btn, false)
     console.log("Cancel Jog")
     sendCommand(CANCEL_JOG_CMD);
   }
@@ -202,7 +202,7 @@ export class JogPanel {
     this.jogButtons.push(btn);
     new JogDebouncer(debounceDelayMs,
       () => {
-        btn.style.backgroundColor = "#d0f0d0"
+        setToggled(btn, true)
         this.controller.startJog(jog)
       },
       () => this.controller.cancelJog(btn)
@@ -217,7 +217,7 @@ const jogPanelClass = cssClass("jogPanel", css`
     grid-template-rows: 1fr 1fr 1fr;
     gap: 10px;
     height: 100%;
-    font-size: 30px;
+    font-size: calc(var(--text-small) / 0.85);  /* the buttons (0.85em) get the small text size */
 `)
 
 const keyboardJogPanelClass = cssClass("keyboardJogPanelClass", css`
@@ -226,5 +226,11 @@ const keyboardJogPanelClass = cssClass("keyboardJogPanelClass", css`
     grid-template-rows: 1fr 1fr 1fr;
     gap: 10px;
     height: 100%;
-    font-size: 30px;
+    font-size: calc(var(--text-small) / 0.85);  /* the buttons (0.85em) get the small text size */
+`)
+
+// wider than their text, so they are easy to hit
+cssClass("keyboardJogPanelClass .btn", css`
+    min-width: 5.2em;
+    padding: 0 0.3em;
 `)
