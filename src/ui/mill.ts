@@ -6,7 +6,7 @@ import { createMenu, MenuItem } from './menu';
 import { StatusDialog } from '../dialog/statusdlg';
 import { FSDialog } from '../fs/fsdialog';
 import { FSType } from '../fs/fs';
-import { currentState, homeAll, restart } from '../machine/machine';
+import { currentState, homeAll, restart, unlock } from '../machine/machine';
 import { btnIcon, button, labelledButton } from './button';
 import {
   toggleCoolantState,
@@ -19,7 +19,6 @@ import { canStopProgram, stopProgram, toolPathPanel } from './program';
 import { display } from '../toolpath/display';
 import { toolsPanel } from './toolsPage';
 import { Icon } from './icons';
-import { sendCommandAndGetStatus, UNLOCK_CMD } from '../http/http';
 import { row } from './panel';
 import { AlertDialog } from '../dialog/alertdlg';
 import { MachineUI } from "./machine";
@@ -87,7 +86,7 @@ export function millNavPanel(): HTMLElement {
     unsafeWhileRunning(button('wpos-label', 'WPos', "Coordinate System", toggleCoordinateSystem)),
     // not locked while running: it shows the state in colour; a tap only unlocks an alarm
     button('active-state', "Idle", "Machine state (tap to unlock an alarm)",
-        _ => currentState.name == 'Alarm' && sendCommandAndGetStatus(UNLOCK_CMD)),
+        _ => currentState.name == 'Alarm' && unlock()),
     unsafeWhileRunning(button('distance', "ABS", "Distance Mode", toggleDistanceMode)),
     unsafeWhileRunning(labelledButton('spindle', Icon.spindleOff, 'Spindle', "Spindle", toggleSpindleState)),
     labelledButton('coolant', Icon.coolantOff, 'Coolant', "Coolant", toggleCoolantState),

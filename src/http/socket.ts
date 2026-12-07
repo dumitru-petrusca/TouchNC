@@ -1,5 +1,5 @@
 import { initUI } from '../main';
-import { processMachineState, processSettingRead, setMachineProperties } from '../machine/machine';
+import { markCriticalAlarm, onControllerReset, processMachineState, processSettingRead, setMachineProperties } from '../machine/machine';
 import { processTool, processTools } from '../machine/tools';
 import { ConnectDialog, disableUI, enableUI, firmware } from '../dialog/connectdlg';
 import { CancelCurrentUpload, getPageId, processCommandCompletion, processCommandError, serverUrl, setPageId, setServerUrl } from './http';
@@ -239,13 +239,19 @@ function processControllerMessage(msg: string) {
       probe.cancel(msg);
     }
     if (msg.startsWith('ALARM:')) {
+      // HardLimit (1), SoftLimit (2), and HardStop/E-Stop (13) enter State::Critical in FluidNC.
+      const code = parseInt(msg.substring(6));
+      if (code == 1 || code == 2 || code == 13) {
+        markCriticalAlarm();
+      }
       messages.error(msg);
       return;
     }
   } else if (msg.startsWith('$')) {
     processSettingRead(msg);
-  } else if (msg.startsWith('Grbl ')) {  // TODO-dp does this happen?
+  } else if (msg.startsWith('Grbl ')) {
     processReset();
+    onControllerReset();
   }
   messages.message(displayMsg);
 }
@@ -256,7 +262,11 @@ function processMessage(msg: string): void {
   } else if (msg.startsWith('INFO:')) {
     processMessage(msg.replace("INFO:", '').trim());
   } else if (msg.startsWith('ERR:')) {
-    messages.error(msg.replace("ERR:", '').trim());
+    const errText = msg.replace("ERR:", '').trim();
+    if (/reset to continue/i.test(errText)) {
+      markCriticalAlarm();
+    }
+    messages.error(errText);
   } else if (msg.startsWith('MSG,')) {
     messages.info(msg.replace("MSG,", '').trim());
   } else {

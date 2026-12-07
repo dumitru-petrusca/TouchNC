@@ -1,5 +1,7 @@
-import { currentState, processMachineState } from './machine';
+import * as http from '../http/http';
+import { currentState, markCriticalAlarm, onControllerReset, processMachineState, unlock } from './machine';
 import { machineSettings } from '../config/machinesettings';
+import { messages } from '../messages/messages';
 
 // jsdom doesn't provide structuredClone, which processMachineState uses.
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
@@ -26,6 +28,13 @@ describe('processMachineState', () => {
     processMachineState('<Idle|MPos:10.000,20.000,30.000|WCO:2.000,5.000,10.000>');
     expect(currentState.wco).toEqual([2, 5, 10]);
     expect(currentState.wpos).toEqual([8, 15, 20]);
+  });
+
+  test('clears active pins when FluidNC omits Pn: after releasing E-Stop', () => {
+    processMachineState('<Alarm|MPos:0,0,0|FS:0,0|Pn:E>');
+    expect(currentState.pins).toBe('E');
+    processMachineState('<Alarm|MPos:0,0,0|FS:0,0>');
+    expect(currentState.pins).toBe('');
   });
 
   test('refreshes MPG buttons once machineSettings finishes loading asynchronously', async () => {
@@ -71,5 +80,74 @@ describe('processMachineState', () => {
 
     machineSettings.settings = undefined;
     document.body.innerHTML = '';
+  });
+});
+
+describe('unlock', () => {
+  let sent: string[];
+  let cmdSpy: jest.SpyInstance;
+  let statusCmdSpy: jest.SpyInstance;
+  let warnSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    sent = [];
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+    cmdSpy = jest.spyOn(http, 'sendCommand').mockImplementation(async cmd => { sent.push(cmd); });
+    statusCmdSpy = jest.spyOn(http, 'sendCommandAndGetStatus').mockImplementation(async cmd => { sent.push(cmd); });
+    warnSpy = jest.spyOn(messages, 'warning').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    cmdSpy.mockRestore();
+    statusCmdSpy.mockRestore();
+    warnSpy.mockRestore();
+    jest.useRealTimers();
+  });
+
+  test('warns and refuses to unlock while E-Stop pin is still active', async () => {
+    processMachineState('<Alarm|MPos:0,0,0|FS:0,0|Pn:E>');
+    await unlock();
+    expect(sent).toEqual([]);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('E-Stop'));
+  });
+
+  test('resets then unlocks after a critical alarm (E-Stop / hard limit)', async () => {
+    processMachineState('<Alarm|MPos:0,0,0|FS:0,0>');
+    markCriticalAlarm();
+
+    const p = unlock();
+    await Promise.resolve();
+    // Ctrl-X sent first; $X waits for FluidNC post-reset banner (after flushRx).
+    expect(sent).toEqual([http.RESET_CMD]);
+
+    onControllerReset();
+    await p;
+    expect(sent).toEqual([http.RESET_CMD, http.UNLOCK_CMD, http.GET_PARSER_STATE_CMD]);
+  });
+
+  test('unlocks regular alarms with $X alone without resetting', async () => {
+    jest.useFakeTimers();
+    processMachineState('<Alarm|MPos:0,0,0|FS:0,0>');
+    statusCmdSpy.mockImplementation(async cmd => {
+      sent.push(cmd);
+      if (cmd == http.UNLOCK_CMD) {
+        processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+      }
+    });
+
+    const p = unlock();
+    await jest.advanceTimersByTimeAsync(350);
+    await p;
+    expect(sent).toEqual([http.UNLOCK_CMD]);
+  });
+
+  test('falls back to Ctrl-X + $X if $X leaves controller stuck in State::Critical', async () => {
+    jest.useFakeTimers();
+    processMachineState('<Alarm|MPos:0,0,0|FS:0,0>');
+
+    const p = unlock();
+    await jest.advanceTimersByTimeAsync(700);
+    await p;
+    expect(sent).toEqual([http.UNLOCK_CMD, http.RESET_CMD, http.UNLOCK_CMD, http.GET_PARSER_STATE_CMD]);
   });
 });

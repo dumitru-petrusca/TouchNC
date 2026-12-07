@@ -11,6 +11,7 @@ import {arraysEqual} from '../common/common';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {translate} from '../translate';
 import {machineSettings} from '../config/machinesettings';
+import {messages} from '../messages/messages';
 
 export const LATHE = "LATHE"
 export const MILL = "MILL"
@@ -72,17 +73,99 @@ export function restart() {
   });
 }
 
-export const unlock = () => sendCommandAndGetStatus(UNLOCK_CMD);
+let criticalAlarm = false;
+let resetWaiters: (() => void)[] = [];
+let unlockInFlight = false;
+
+/** FluidNC entered State::Critical (E-Stop, hard/soft limit) and requires Ctrl-X before $X. */
+export function markCriticalAlarm() {
+  criticalAlarm = true;
+}
+
+/** FluidNC finished a soft reset (sent its Grbl banner after allChannels.flushRx()). */
+export function onControllerReset() {
+  criticalAlarm = false;
+  const waiters = resetWaiters.splice(0);
+  waiters.forEach(fn => fn());
+}
+
+function waitForReset(timeoutMs = 350): Promise<void> {
+  return new Promise(resolve => {
+    let done = false;
+    const finish = () => {
+      if (done) {
+        return;
+      }
+      done = true;
+      clearTimeout(timer);
+      const i = resetWaiters.indexOf(finish);
+      if (i >= 0) {
+        resetWaiters.splice(i, 1);
+      }
+      resolve();
+    };
+    resetWaiters.push(finish);
+    const timer = setTimeout(finish, timeoutMs);
+  });
+}
+
+function resetThenUnlock(): Promise<void> {
+  const ready = waitForReset();
+  resetChannel.sendEvent();
+  return sendCommand(RESET_CMD)
+    .then(() => ready)
+    .then(() => sendCommandAndGetStatus(UNLOCK_CMD))
+    .then(() => requestModes());
+}
+
+/**
+ * Unlocks an alarm. Regular alarms (State::Alarm) clear with $X alone; critical alarms like
+ * E-Stop, hard limits, and soft limits put FluidNC in State::Critical where $X is silently ignored
+ * until a soft reset (Ctrl-X) transitions out of Critical first.
+ */
+export function unlock(): Promise<void> {
+  if (currentState.pins.includes('E')) {
+    messages.warning('E-Stop is still active. Release E-Stop before unlocking.');
+    return Promise.resolve();
+  }
+  if (currentState.pins.includes('F')) {
+    messages.warning('Fault pin is still active. Clear the fault before unlocking.');
+    return Promise.resolve();
+  }
+  if (currentState.pins.includes('R')) {
+    messages.warning('Reset pin is still active. Release Reset before unlocking.');
+    return Promise.resolve();
+  }
+  if (unlockInFlight) {
+    return Promise.resolve();
+  }
+  unlockInFlight = true;
+  const done = () => { unlockInFlight = false; };
+
+  const flow = criticalAlarm
+    ? resetThenUnlock()
+    // Try $X first so regular alarms unlock without resetting modal state; if still in Alarm after
+    // status returns (e.g. reconnected while already in State::Critical), fall back to reset + $X.
+    : sendCommandAndGetStatus(UNLOCK_CMD)
+        .then(() => new Promise<void>(resolve => setTimeout(resolve, 300)))
+        .then(() => currentState.name == 'Alarm' ? resetThenUnlock() : undefined);
+  return flow.catch(() => {}).finally(done);
+}
+
 export const homeAll = () => sendCommandAndGetStatus(HOME_CMD);
 export const requestModes = () => sendCommandAndGetStatus(GET_PARSER_STATE_CMD);
 
 export const reset = () => {
-  sendCommand(RESET_CMD);
+  const ready = waitForReset();
   resetChannel.sendEvent();
   // To stop FluidNC you send a reset character, which causes some modes
   // be reset to their default values.  In particular, it sets G21 mode,
   // which affects the coordinate display and the jog distances.
-  requestModes();
+  // Wait for FluidNC's post-reset banner (sent after flushRx) before asking for $G.
+  sendCommand(RESET_CMD)
+    .then(() => ready)
+    .then(() => requestModes())
+    .catch(() => {});
 };
 
 export const askMachineBbox = () => {
@@ -168,6 +251,7 @@ function updateOverrides(state: State, force: boolean = false) {
 
 export const processMachineState = (response: string) => {
   const state: State = structuredClone(currentState)
+  state.pins = "";  // FluidNC omits |Pn: when no input pins are active
   let mpos: number[] | undefined;
   let wpos: number[] | undefined;
   // The report is already trimmed: strip only the enclosing '<' and '>'.
@@ -233,6 +317,10 @@ function updateState(state: State, force: boolean = false) {
   let positionEvent = !arraysEqual(state.wpos, currentState.wpos) || force;
   let stateEvent = state.name != currentState.name || force;
   let progressEvent = state.sdPercent != currentState.sdPercent || force;
+
+  if (state.name != 'Alarm') {
+    criticalAlarm = false;
+  }
 
   currentState = state;
 
