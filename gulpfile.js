@@ -20,9 +20,17 @@ import fs from 'fs';
 
 function parseArgs() {
   let args = {};
-  for (let i = 3; i < process.argv.length; i += 2) {
-    let name = process.argv[i].trim().replace(/^-+/, '');
-    args[name] = process.argv[i + 1].trim();
+  for (let i = 3; i < process.argv.length; i++) {
+    let token = process.argv[i].trim();
+    if (!token.startsWith('-')) {
+      continue;
+    }
+    let eq = token.indexOf('=');
+    if (eq != -1) {
+      args[token.slice(0, eq).replace(/^-+/, '')] = token.slice(eq + 1).trim();
+    } else if (i + 1 < process.argv.length) {
+      args[token.replace(/^-+/, '')] = process.argv[++i].trim();
+    }
   }
   return args;
 }
@@ -158,15 +166,22 @@ function buildElectron() {
 
 gulp.task('run-electron', async () => {
   const {default: electronPath} = await import('electron');
-  let url = parseArgs().url;
+  const args = parseArgs();
+  let url = args.url;
+  const resolution = args.resolution ?? args.size;
   console.log("Server URL: " + url);
   const env = {...process.env, NODE_ENV: 'development'};
   if (url !== undefined) {
     env.SERVER_URL = url;
   }
   delete env.ELECTRON_RUN_AS_NODE;
+  const electronArgs = ['.'];
+  if (resolution) {
+    console.log("Resolution: " + resolution);
+    electronArgs.push('--resolution', resolution);
+  }
   await new Promise((done, reject) => {
-    const electronProcess = spawn(electronPath, ['.'], {
+    const electronProcess = spawn(electronPath, electronArgs, {
       stdio: 'inherit',
       windowsHide: false,
       env

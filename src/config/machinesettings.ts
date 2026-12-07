@@ -5,6 +5,7 @@ import {messages} from '../messages/messages';
 import {machineTemplate} from './machinetemplate';
 import {Pin} from './esp32';
 import {Set2} from '../common/set';
+import {machineSettingsChannel} from '../events/eventbus';
 
 let configFileName = "config.yaml"
 
@@ -14,6 +15,16 @@ export class MachineSettings extends Settings {
   constructor(strict: boolean = false) {
     super();
     this.strict = strict;
+  }
+
+  override load(): Promise<SettingGroup> {
+    const alreadyLoaded = this.settings != undefined;
+    return super.load().then(settings => {
+      if (!alreadyLoaded) {
+        machineSettingsChannel.sendEvent();
+      }
+      return settings;
+    });
   }
 
   loadSettings(): Promise<SettingGroup> {
@@ -93,7 +104,10 @@ export class MachineSettings extends Settings {
   saveSettings(): Promise<any> {
     let yml = this.serializeSettings();
     console.log(yml)
-    return writeFile("config.yaml", yml)
+    return writeFile("config.yaml", yml).then(r => {
+      machineSettingsChannel.sendEvent();
+      return r;
+    });
   }
 
   getDisplayGroups() {

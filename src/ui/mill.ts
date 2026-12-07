@@ -1,5 +1,4 @@
 import { axesDRO } from './dro';
-import { messageStrip } from '../messages/messagesui';
 import { createOverridesPanel } from '../machine/override';
 import { label, panel, toggleFullscreen, unsafeWhileRunning } from './ui';
 import { navRowClass, tabletTabClass } from './commonStyles';
@@ -18,11 +17,10 @@ import {
 } from '../machine/modal';
 import { canStopProgram, stopProgram, toolPathPanel } from './program';
 import { display } from '../toolpath/display';
-import { jobBar } from '../toolpath/jobBar';
 import { toolsPanel } from './toolsPage';
 import { Icon } from './icons';
 import { sendCommandAndGetStatus, UNLOCK_CMD } from '../http/http';
-import { column } from './panel';
+import { row } from './panel';
 import { AlertDialog } from '../dialog/alertdlg';
 import { MachineUI } from "./machine";
 
@@ -32,35 +30,41 @@ import {openCalculator} from './numpad';
 export class MillUI implements MachineUI {
 
   manualTab(): HTMLElement | null {
-    // MDI and manual operations (bolt circle, grid, ...) fill the page; the messages are a strip below
+    // MDI and manual operations fill the page; messages live in the global sidebar drawer.
     const tab = panel('tablettab', tabletTabClass, [
       millNavPanel(),
       axesDRO(),
       unsafeWhileRunning(manualPanel()),
-      messageStrip(),
     ])
-    tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr) auto'
+    tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr)'
     return tab
   }
 
   programTab(): HTMLElement | null {
-    return panel('tablettab', tabletTabClass, [
+    // 3D viewer gets the full height on the left; feed/spindle overrides + viewer controls sit vertically on the right.
+    const body = row('program-body')
+      .overflow("hidden").maxWidth("100%").maxHeight("100%")
+      .add("minmax(0, 1fr)", toolPathPanel())
+      .add("242px", createOverridesPanel(display.toolbar()))
+      .build();
+    body.style.minHeight = '0';
+    const tab = panel('tablettab', tabletTabClass, [
       millNavPanel(),
       axesDRO(),
-      createOverridesPanel(display.toolbar()),
-      statusPanel(),
+      body,
     ])
+    tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr)'
+    return tab
   }
 
   toolsTab(): HTMLElement | null {
-    // the tool table and the selected tool (with its length measurement); messages are a strip below
+    // Tool table and selected tool fill the page; messages live in the global sidebar drawer.
     const tab = panel('tablettab', tabletTabClass, [
       millNavPanel(),
       axesDRO(),
       unsafeWhileRunning(toolsPanel()),
-      messageStrip(),
     ])
-    tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr) auto'
+    tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr)'
     return tab
   }
 }
@@ -92,14 +96,4 @@ export function millNavPanel(): HTMLElement {
     // label('runtime', 'info', "12:23"),
     button('fullscreen', btnIcon(Icon.fullscreen), 'Toggle Fullscreen', toggleFullscreen),
   ])
-}
-
-function statusPanel(): HTMLElement {
-  // the viewer gets the full width; messages are a one-line strip under it that opens on a tap
-  return column('status')
-    .overflow("visible").maxWidth("100%").maxHeight("100%")
-    .add("minmax(0, 1fr)", toolPathPanel())
-    .add("auto", jobBar().element)
-    .add("auto", messageStrip())
-    .build()
 }

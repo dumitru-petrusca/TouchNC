@@ -73,7 +73,7 @@ class ToolsPage {
         tags.push(tag('loaded', loadedTagClass.name));
       }
       if (program.has(n)) {
-        tags.push(isMeasured(n) ? tag('in program', programTagClass.name) : tag('in program \u00b7 not measured', warnTagClass.name));
+        tags.push(isMeasured(n) || program.size <= 1 ? tag('in program', programTagClass.name) : tag('in program \u00b7 not measured', warnTagClass.name));
       }
       const name = empty ? `<span class="${mutedClass.name}">empty</span>` : escapeHtml(tools[n].name);
       const row = document.createElement('div');
@@ -106,15 +106,11 @@ class ToolsPage {
     const clear = labelledButton('', Icon.x, 'Clear', `Empty T${n}`, () =>
         new ConfirmDialog(`Clear T${n}${isEmpty(n) ? '' : ` (${escapeHtml(tools[n].name)})`}?`, () => clearTool(n)));
     clear.disabled = isEmpty(n) && !isMeasured(n);
-    const title = panel('', titleRowClass, [
-      panel('', titleTextClass, isEmpty(n) ? `T${n}` : `T${n} \u00b7 ${escapeHtml(tools[n].name)}`), clear]);
-    const items: HTMLElement[] = [title];
-
     const name = textInput(`tool-${n}-name`, 'Tool name', isEmpty(n) ? '' : tools[n].name,
         e => setToolName(n, (e.target as HTMLInputElement).value));
-    items.push(label('Name'), name);
+    const title = panel('', titleRowClass, [panel('', titleTextClass, `T${n}`), name, clear]);
+    const items: HTMLElement[] = [title];
 
-    items.push(panel('', sectionClass, 'Measure length'));
     const probeMode = this.probeMode();
     items.push(label('Method'), this.methodSelect(probeMode));
     items.push(label('Plate thickness'), this.settingButton(PROBE_OFFSET));
@@ -312,6 +308,7 @@ const warnTagClass = cssClass("toolsTagWarn", css`background: #ffc433; color: bl
 const sideClass = cssClass("toolsSide", css`
   display: grid;
   grid-template-columns: 1fr 1.2fr;
+  grid-auto-rows: max-content;
   gap: 10px;
   align-content: start;
   overflow-y: auto;
@@ -323,18 +320,12 @@ cssClass("toolsSide .btn", css`
   font-size: var(--text-small);
 `)
 
-cssClass("toolsSide .textInput", css`
-  font-size: var(--text-small);
-  height: 50px;
-  padding-left: 0.4em;
-`)
-
 const titleRowClass = cssClass("toolsTitleRow", css`
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: auto 1fr auto;
   gap: 10px;
-  align-items: end;
+  align-items: center;
   border-bottom: 2px solid var(--btn-bg);
   padding-bottom: 4px;
 `)
@@ -342,6 +333,14 @@ const titleRowClass = cssClass("toolsTitleRow", css`
 cssClass("toolsTitleRow .btn", css`
   height: 1.8em;
   padding: 0 0.8em;
+`)
+
+cssClass("toolsTitleRow .textInput", css`
+  font-size: var(--text-small);
+  height: 1.8em;
+  padding-left: 0.4em;
+  box-sizing: border-box;
+  min-width: 0;
 `)
 
 const titleTextClass = cssClass("toolsTitleText", css`
@@ -357,18 +356,6 @@ const methodSelectClass = cssClass("toolsMethod", css`
   text-align: center;
   text-align-last: center;
   appearance: auto;
-`)
-
-const sectionClass = cssClass("toolsSection", css`
-  grid-column: 1 / -1;
-  text-align: left;
-  font-size: var(--text-normal);
-  font-weight: 600;
-  border-bottom: 2px solid var(--btn-bg);
-  padding-bottom: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 `)
 
 const labelClass = cssClass("toolsLabel", css`

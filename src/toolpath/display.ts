@@ -518,9 +518,8 @@ const canvasHolderClass = cssClass("viewerCanvas", css`
 
 const toolbarClass = cssClass("viewerToolbar", css`
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  gap: 6px;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
   width: 100%;
 `)
 

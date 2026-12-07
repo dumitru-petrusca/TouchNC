@@ -1,7 +1,7 @@
 import {EventHandler, valueOrError} from '../common/common';
 import {btnClass, css, cssClass, CssClass} from './commonStyles';
-import {beep, Content, ContentElement, element, getElement, ifPresent} from './ui';
 import {Icon, svgIcon} from './icons';
+import {beep, Content, ContentElement, element, getElement, ifPresent} from './ui';
 
 export function button(id: string, content: Content, title: string,
                        click?: EventHandler, value: string = "", css?: CssClass): HTMLButtonElement {

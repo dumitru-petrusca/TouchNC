@@ -2,6 +2,7 @@ import {encodePath, FSFile, FSType} from '../fs/fs';
 import {GCodeFile, messageChannel, stateChannel} from '../events/eventbus';
 import {element, ifPresent, label, panel, setLabel, setProgramRunning, unsafeWhileRunning} from './ui';
 import {display} from '../toolpath/display';
+import {jobBar} from '../toolpath/jobBar';
 import {currentState, pauseGCode, resumeGCode, reset, unlock, wposToXYZ} from '../machine/machine';
 import {CANCEL_JOG_CMD, sendCommand, sendCommandAndGetStatus, serverUrl} from '../http/http';
 import {button} from './button';
@@ -11,18 +12,23 @@ import {Icon, svgIcon} from './icons';
 import {FSDialog} from '../fs/fsdialog';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {AlertDialog} from '../dialog/alertdlg';
-import {isMeasured} from '../machine/tools';
+import {unmeasuredProgramTools} from '../machine/tools';
 import {css, cssClass, floatingButtonClass} from './commonStyles';
 import {setJoggingAllowed} from '../machine/jogPanel';
 
 let gCodeFile: GCodeFile | undefined = undefined;
 let loadToken = 0;
+let fileNameEl: HTMLElement | undefined = undefined;
 
 export const loadGCodeFile = (file: FSFile) => {
   const next = new GCodeFile(file);
   gCodeFile = next;
   const token = ++loadToken;
-  setLabel('filename', file.path);
+  if (fileNameEl) {
+    fileNameEl.textContent = file.path;
+  } else {
+    setLabel('filename', file.path);
+  }
   if (!next.canDisplay()) {
     showGCode();
     return;
@@ -163,10 +169,10 @@ const runGCode = () => {
   }
   const path = gCodeFile.path;
   const run = () => sendCommandAndGetStatus('$sd/run=' + path);
-  // every tool the program uses needs a measured length (Tools page), or Z would be wrong after a tool change
-  const unmeasured = display.programTools().filter(t => !isMeasured(t.number!));
+  // when a program uses more than one tool, every tool needs a measured length so Z stays right across tool changes
+  const unmeasured = unmeasuredProgramTools(display.programTools().map(t => t.number!));
   if (unmeasured.length > 0) {
-    const list = unmeasured.map(t => `T${t.number}`).join(', ');
+    const list = unmeasured.map(n => `T${n}`).join(', ');
     new AlertDialog('Cannot run', `${list} ${unmeasured.length == 1 ? 'has' : 'have'} no measured length. Measure ${unmeasured.length == 1 ? 'it' : 'them'} on the Tools page first.`);
     return;
   }
@@ -183,9 +189,13 @@ const runGCode = () => {
 };
 
 export function toolPathPanel() {
+  fileNameEl = label('filename', gCodeFile?.path ?? "", fileNameClass);
   return panel('previewpane', previewPaneClass, [
     display.element('toolpath'),
-    label('filename', "", fileNameClass),
+    panel('', previewInfoClass, [
+      fileNameEl,
+      jobBar().element,
+    ]),
     unsafeWhileRunning(button('open-gcode-file', svgIcon(Icon.file, "1.1em", "1.1em"), 'Open GCode File',
         () => new FSDialog(FSType.SDCard, (file) => loadGCodeFile(file)), "", floatingButtonClass))
   ]);
@@ -201,13 +211,22 @@ const previewPaneClass = cssClass("previewPane", css`
   height: 100%;
 `)
 
-const fileNameClass = cssClass("fileName", css`
+const previewInfoClass = cssClass("previewInfo", css`
   position: absolute;
-  top: 0.2em;
-  left: 0.4em;
-  font-size: var(--text-small);
+  top: 0.3em;
+  left: 0.5em;
   z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15em;
+  pointer-events: none;
   user-select: none;
+`)
+
+const fileNameClass = cssClass("fileName", css`
+  font-size: var(--text-small);
+  line-height: 1.25;
 `)
 
 stateChannel.register(updateRunButtons)

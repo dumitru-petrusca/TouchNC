@@ -57,6 +57,15 @@ export function isMeasured(n: number): boolean {
   return n != 1 && !isEmpty(n) && tools[n].offset != 0;
 }
 
+/**
+ * Tool numbers from a program that need measuring before running. A single-tool program does not
+ * need tool length offsets because Z is zeroed directly with that tool.
+ */
+export function unmeasuredProgramTools(toolNumbers: number[]): number[] {
+  const unique = [...new Set(toolNumbers)];
+  return unique.length > 1 ? unique.filter(n => !isMeasured(n)) : [];
+}
+
 /** A name the firmware accepts: no field/URL separators, at most 31 chars (char _name[32] + NUL). */
 export const cleanName = (name: string) => name.replace(/[,;&#]/g, ' ').trim().substring(0, 31) || EMPTY_NAME;
 

@@ -6,7 +6,7 @@ jest.mock('../http/http', () => ({
 jest.mock('../messages/messages', () => ({messages: {info: jest.fn()}}));
 
 import {sendCommandAndGetStatus} from '../http/http';
-import {cleanName, clearTool, isMeasured, loadTool, processTools, replaceTools, setCurrentToolOffset, setToolName, tools} from './tools';
+import {cleanName, clearTool, isMeasured, loadTool, processTools, replaceTools, setCurrentToolOffset, setToolName, tools, unmeasuredProgramTools} from './tools';
 import {currentModal} from './modal';
 import {buildModel} from '../toolpath/gcodeModel';
 import {Coordinate} from '../events/eventbus';
@@ -87,5 +87,20 @@ describe('tool table', () => {
   test('program tools carry the description written before their (TOOL ...) line', () => {
     const m = buildModel('(1/4 end mill)\n(TOOL T1 D=6.35)\nG1 Z-1 F100\n(TOOL T2 D=3)\nG1 Z-2\n', new Coordinate(0, 0, 0));
     expect(m.tools.map(t => [t.number, t.description])).toEqual([[1, '1/4 end mill'], [2, undefined]]);
+  });
+
+  test('unmeasured tool lengths only block programs that use more than one tool', () => {
+    replaceTools([{number: 1, name: '1/4 end mill'}, {number: 2, name: 'ball'}]);
+    processTools('[TOOLS:1,1/4 end mill,0;2,ball,0]');
+    expect(unmeasuredProgramTools([])).toEqual([]);
+    expect(unmeasuredProgramTools([1])).toEqual([]);
+    expect(unmeasuredProgramTools([1, 1])).toEqual([]);
+    expect(unmeasuredProgramTools([1, 2])).toEqual([1, 2]);
+    currentModal.tool = 1;
+    setCurrentToolOffset(-50);
+    expect(unmeasuredProgramTools([1, 2])).toEqual([2]);
+    currentModal.tool = 2;
+    setCurrentToolOffset(-47.5);
+    expect(unmeasuredProgramTools([1, 2])).toEqual([]);
   });
 });

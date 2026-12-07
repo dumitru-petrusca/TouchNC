@@ -230,7 +230,6 @@ const jogPanelClass = cssClass("jogPanel", css`
     grid-template-rows: 1fr 1fr 1fr;
     gap: 10px;
     height: 100%;
-    font-size: calc(var(--text-small) / 0.85);  /* the buttons (0.85em) get the small text size */
 `)
 
 const keyboardJogPanelClass = cssClass("keyboardJogPanelClass", css`
@@ -239,11 +238,10 @@ const keyboardJogPanelClass = cssClass("keyboardJogPanelClass", css`
     grid-template-rows: 1fr 1fr 1fr;
     gap: 10px;
     height: 100%;
-    font-size: calc(var(--text-small) / 0.85);  /* the buttons (0.85em) get the small text size */
 `)
 
 // wider than their text, so they are easy to hit
 cssClass("keyboardJogPanelClass .btn", css`
-    min-width: 5.2em;
+    min-width: 4.1em;
     padding: 0 0.3em;
 `)

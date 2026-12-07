@@ -59,7 +59,7 @@ export function addTab(tab: Tab) {
   tabs.set(tab.id, tab)
 }
 
-export function createMainMenu() {
+export function createMainMenu(footer?: HTMLElement) {
   let buttons = panel('', tabsClass, []);
   tabs.forEach((tab, _) => buttons.appendChild(menuItem(tab.id, tab.icon, tab.title, clickTab)));
   // the app name as the sidebar logo: "Touch" with "NC" below, indented
@@ -69,7 +69,11 @@ export function createMainMenu() {
   let logo = menuItem("", name, "TouchNC", _ => new StatusDialog())
   logo.style.padding = '0';
   logo.classList.add(logoTileClass.name);
-  return panel('', mainMenuClass, [logo, buttons]);
+  const children: HTMLElement[] = [logo, buttons];
+  if (footer) {
+    children.push(footer);
+  }
+  return panel('', mainMenuClass, children);
 }
 
 function menuIcon(icon: Icon): SVGSVGElement {
@@ -82,10 +86,12 @@ const menuIconClass = cssClass("menuIcon", css`
 
 const mainMenuClass = cssClass("mainMenu", css`
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto 1fr auto;
   background: var(--btn-bg);
   color: var(--btn-text);
   width: 60px;
+  position: relative;
+  z-index: 45;
 `)
 
 const tabsClass = cssClass("tabs", css`

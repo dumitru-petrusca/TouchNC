@@ -212,10 +212,27 @@ export const floatingButtonClass = cssClass("floatingButton", css`
 
 export const navRowClass = cssClass("navRow", css`
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr 1fr 1fr 5fr 1fr 2.5fr 2.5fr 4fr 1fr;  /* spindle and coolant have labels */
+  grid-template-columns: 1fr auto auto 1.05fr 1.15fr 5.9fr 1.15fr 1.9fr 1.9fr 3.2fr 1fr;
   gap: 10px;
   width: 100%;
   max-width: 100%;
+`)
+
+cssClass("navRow #tool, .navRow #plane", css`
+  height: 50px;
+  justify-content: center;
+  white-space: nowrap;
+`)
+
+cssClass("navRow #active-state", css`
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 0.25em;
+`)
+
+cssClass("navRow #spindle, .navRow #coolant", css`
+  font-size: var(--text-small);
 `)
 
 export const transparentClass = cssClass("transparent", css`

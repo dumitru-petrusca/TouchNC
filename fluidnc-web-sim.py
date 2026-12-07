@@ -82,7 +82,10 @@ hub = None  # WebSocketHub
 
 
 def log(msg):
-    print(time.strftime('%H:%M:%S'), msg, flush=True)
+    try:
+        print(time.strftime('%H:%M:%S'), msg, flush=True)
+    except (OSError, ValueError):
+        pass  # stdout went away (e.g. the launching terminal closed); keep serving
 
 
 def err(code, extra=None):

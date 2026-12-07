@@ -6,8 +6,8 @@ import {GCodeModel} from './gcodeModel';
 import {DEFAULT_RAPID, estimateJobTime, formatDuration, JobTime, RapidRates, remainingTime} from './jobTime';
 
 /**
- * The job line under the G-code viewer: before a run the estimated time; while running a progress
- * bar with the elapsed time and the estimated time left; after a run how long it took.
+ * Job time / progress text shown on the G-code viewer canvas under the file name:
+ * before a run the estimated time; while running the percentage and time left; after a run how long it took.
  */
 
 const RUNNING = ['Run', 'Hold', 'Door0', 'Door1'];
@@ -26,22 +26,14 @@ function rapidRates(): RapidRates {
 
 class JobBar {
   readonly element: HTMLElement
-  private readonly fill: HTMLElement
-  private readonly text: HTMLElement
   private model?: GCodeModel
   private job?: JobTime
   private runStart = 0
   private lastRun = 0
-  private timer?: ReturnType<typeof setInterval>
 
   constructor() {
-    this.fill = document.createElement('div');
-    this.fill.className = fillClass.name;
-    this.text = document.createElement('div');
-    this.text.className = textClass.name;
     this.element = document.createElement('div');
-    this.element.className = barClass.name;
-    this.element.append(this.fill, this.text);
+    this.element.className = statusClass.name;
     progressChannel.register(() => this.update(), 'job-bar');
     stateChannel.register(() => this.stateChanged(), 'job-bar');
     this.update();
@@ -58,11 +50,9 @@ class JobBar {
     const running = RUNNING.includes(currentState.name);
     if (running && !this.runStart) {
       this.runStart = Date.now();
-      this.timer = setInterval(() => this.update(), 1000);
     } else if (!running && this.runStart) {
       this.lastRun = (Date.now() - this.runStart) / 1000;
       this.runStart = 0;
-      clearInterval(this.timer);
     }
     this.update();
   }
@@ -76,49 +66,34 @@ class JobBar {
     if (this.runStart) {
       const percent = Math.max(0, Math.min(100, currentState.sdPercent || 0));
       const left = remainingTime(job, percent / 100 * this.model.length);
-      const elapsed = (Date.now() - this.runStart) / 1000;
-      this.fill.style.width = `${percent}%`;
-      this.text.textContent = `${Math.round(percent)}% \u00b7 ${formatDuration(elapsed)} elapsed \u00b7 ~${formatDuration(left)} left`;
+      this.element.textContent = `${Math.round(percent)}% \u00b7 ~${formatDuration(left)} left`;
+      this.element.classList.add(runningClass.name);
     } else {
-      this.fill.style.width = '0';
-      this.text.textContent = this.lastRun
-          ? `Done in ${formatDuration(this.lastRun)} (estimated ~${formatDuration(job.total)})`
-          : `Estimated time ~${formatDuration(job.total)}`;
+      this.element.classList.remove(runningClass.name);
+      this.element.textContent = this.lastRun
+        ? `Done in ${formatDuration(this.lastRun)}`
+        : `Estimated time ~${formatDuration(job.total)}`;
     }
   }
 }
 
 let bar: JobBar | undefined;
 
-/** The job bar (one, shared): created on first use. */
+/** The job status overlay (one, shared): created on first use. */
 export function jobBar(): JobBar {
   bar ??= new JobBar();
   return bar;
 }
 
-const barClass = cssClass("jobBar", css`
-  position: relative;
-  height: 1.6em;
-  box-sizing: border-box;
-  border: 1px solid var(--border);
-  background: var(--panel-bg);
+const statusClass = cssClass("jobStatus", css`
   font-size: var(--text-small);
-  overflow: hidden;
-`)
-
-const fillClass = cssClass("jobBarFill", css`
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 0;
-  background: var(--btn-on-bg);
-  transition: width 0.5s linear;
-`)
-
-const textClass = cssClass("jobBarText", css`
-  position: relative;
-  line-height: 1.6em;
-  padding: 0 0.5em;
+  line-height: 1.25;
+  color: var(--muted);
   text-align: left;
-  white-space: nowrap;
   font-variant-numeric: tabular-nums;
+`)
+
+const runningClass = cssClass("jobStatusRunning", css`
+  color: var(--text);
+  font-weight: 600;
 `)

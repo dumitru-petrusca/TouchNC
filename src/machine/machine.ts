@@ -4,7 +4,7 @@ import {FEED_HOLD_CMD, FEED_RESUME_CMD, GET_PARSER_STATE_CMD, HOME_CMD, RESET_CM
 import {Icon, svgIcon} from '../ui/icons';
 import {paintState} from '../ui/stateColors';
 import {css, cssClass, setToggled} from '../ui/commonStyles';
-import {Coordinate, positionChannel, progressChannel, resetChannel, restartChannel, State, stateChannel, tabSelectChannel, unitChannel} from '../events/eventbus';
+import {Coordinate, machineSettingsChannel, positionChannel, progressChannel, resetChannel, restartChannel, State, stateChannel, tabSelectChannel, unitChannel} from '../events/eventbus';
 import {getButtonValueAsString, iconText} from '../ui/button';
 import {currentModal, mmToDisplay} from './modal';
 import {arraysEqual} from '../common/common';
@@ -328,13 +328,15 @@ function spindleDirText(state: State) {
 }
 
 function updateMPGs(state: State, force: boolean = false) {
-  if (state.mpgs != currentState.mpgs || force) {
+  const running = state.name == 'Run' || state.name == 'Hold';
+  const runningChanged = currentState.name == '' || (currentState.name == 'Run' || currentState.name == 'Hold') != running;
+  if (state.mpgs != currentState.mpgs || runningChanged || force) {
     for (let i = 0; i < axisCount; i++) {
       let axis = axisNames[i];
       ifPresent(`lock-${axis}`, btn => {
         // three clearly different looks: handwheel live (green, open lock), locked (closed lock),
         // and no handwheel on this axis (disabled, no icon)
-        let mpgEnabled = machineSettings.isConfigured(`/axes/${axis}/mpg/a_pin`);
+        let mpgEnabled = !!machineSettings.isConfigured(`/axes/${axis}/mpg/a_pin`);
         let mpgUnlocked = state.mpgs & (1 << i);
         const b = btn as HTMLButtonElement;
         if (!mpgEnabled) {
@@ -347,7 +349,7 @@ function updateMPGs(state: State, force: boolean = false) {
           b.replaceChildren(...iconText(Icon.lockClosed, 'Locked'));
           setToggled(b, false);
         }
-        b.disabled = !mpgEnabled;
+        b.disabled = !mpgEnabled || running;
 
       })
     }
@@ -409,3 +411,4 @@ function updateGCode(state: State, force: boolean = false) {
 
 unitChannel.register(_ => updatePositions(currentState, true))
 tabSelectChannel.register(_ => updateState(currentState, true), "machine", 0)
+machineSettingsChannel.register(_ => updateMPGs(currentState, true))

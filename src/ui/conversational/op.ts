@@ -25,8 +25,6 @@ export type Values = Record<string, number>;
 /** Guides drawn under the points in the preview (dashed). */
 export interface Guide {
     circle?: { cx: number, cy: number, r: number }
-    polygon?: Point[]
-    polyline?: Point[]
     /** Separate straight lines, e.g. the rows and columns of a grid. */
     lines?: [Point, Point][]
 }
@@ -125,75 +123,7 @@ export const gridOp: ManualOp = {
     },
 };
 
-export const lineOp: ManualOp = {
-    name: 'line',
-    label: 'Line',
-    title: 'Points on a line',
-    icon: '<path d="M4 18 L20 6" fill="none" stroke-dasharray="1.5 1.5"/><g fill="currentColor" stroke="none"><circle cx="4" cy="18" r="2"/><circle cx="9.3" cy="14" r="2"/><circle cx="14.6" cy="10" r="2"/><circle cx="20" cy="6" r="2"/></g>',
-    params: [
-        {key: 'sx', label: 'Start X', kind: 'length', def: 0},
-        {key: 'sy', label: 'Start Y', kind: 'length', def: 0},
-        {key: 'ex', label: 'End X', kind: 'length', def: 50},
-        {key: 'ey', label: 'End Y', kind: 'length', def: 0},
-        {key: 'count', label: 'Points', kind: 'count', def: 5, min: 2, max: 1000},
-    ],
-    points(v) {
-        const n = Math.max(2, Math.round(v.count));
-        return Array.from({length: n}, (_, i) => ({
-            x: v.sx + (v.ex - v.sx) * i / (n - 1),
-            y: v.sy + (v.ey - v.sy) * i / (n - 1),
-        }));
-    },
-    guide: v => ({polyline: [{x: v.sx, y: v.sy}, {x: v.ex, y: v.ey}]}),
-};
-
-export const rectangleOp: ManualOp = {
-    name: 'rectangle',
-    label: 'Rectangle',
-    title: 'Rectangle',
-    icon: '<rect x="4" y="6" width="16" height="12" fill="none" stroke-dasharray="2 2"/><g fill="currentColor" stroke="none"><circle cx="4" cy="6" r="2"/><circle cx="20" cy="6" r="2"/><circle cx="4" cy="18" r="2"/><circle cx="20" cy="18" r="2"/></g>',
-    params: [
-        {key: 'x', label: 'Corner X', kind: 'length', def: 0},
-        {key: 'y', label: 'Corner Y', kind: 'length', def: 0},
-        {key: 'w', label: 'Width', kind: 'length', def: 60},
-        {key: 'h', label: 'Height', kind: 'length', def: 40},
-        {key: 'angle', label: 'Angle', kind: 'angle', def: 0},
-        {key: 'mid', label: 'Mid points', kind: 'toggle', def: 0},
-    ],
-    points(v) {
-        const c = {x: v.x, y: v.y};
-        // counter-clockwise from the corner, optionally with the middle of each side
-        const corners: Point[] = [{x: v.x, y: v.y}, {x: v.x + v.w, y: v.y}, {x: v.x + v.w, y: v.y + v.h}, {x: v.x, y: v.y + v.h}];
-        const pts: Point[] = [];
-        corners.forEach((p, i) => {
-            pts.push(p);
-            if (v.mid) {
-                const q = corners[(i + 1) % 4];
-                pts.push({x: (p.x + q.x) / 2, y: (p.y + q.y) / 2});
-            }
-        });
-        return pts.map(p => rotate(p, c, v.angle));
-    },
-    guide(v) {
-        const c = {x: v.x, y: v.y};
-        return {polygon: [{x: v.x, y: v.y}, {x: v.x + v.w, y: v.y}, {x: v.x + v.w, y: v.y + v.h}, {x: v.x, y: v.y + v.h}].map(p => rotate(p, c, v.angle))};
-    },
-};
-
-/** Points typed in or taken from the machine position; their values are a flat list x0, y0, x1, y1... */
-export const pointsOp: ManualOp = {
-    name: 'points',
-    label: 'Points',
-    title: 'Points',
-    icon: '<g fill="currentColor" stroke="none"><circle cx="6" cy="8" r="2"/><circle cx="16" cy="5" r="2"/><circle cx="18" cy="16" r="2"/><circle cx="8" cy="18" r="2"/></g>',
-    params: [],
-    points(v) {
-        const n = Math.round(v.n ?? 0);
-        return Array.from({length: n}, (_, i) => ({x: v[`x${i}`] ?? 0, y: v[`y${i}`] ?? 0}));
-    },
-};
-
-export const MANUAL_OPS: ManualOp[] = [circleOp, gridOp, lineOp, rectangleOp, pointsOp];
+export const MANUAL_OPS: ManualOp[] = [circleOp, gridOp];
 
 /** The parameter values with defaults for anything missing. */
 export function withDefaults(op: ManualOp, v: Values | undefined): Values {

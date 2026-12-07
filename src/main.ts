@@ -12,6 +12,7 @@ import {Icon} from './ui/icons';
 import {wifiUI} from './config/wifi';
 import {SettingsUI} from './config/settingsui';
 import {unsafeWhileRunning} from './ui/ui';
+import {messagesSidebarButton, mountMessagesOverlay} from './messages/messagesui';
 
 let app: HTMLElement
 
@@ -63,7 +64,10 @@ const buildUI = (container: HTMLElement) => {
     addTab(new Tab(TAB_WIFI, Icon.wifi, 'WiFi', unsafeWhileRunning(wifiUI.create()), () => wifiUI.loadAndDisplay()));
     addTab(new Tab(TAB_PREFERENCES, Icon.prefs, 'Preferences', unsafeWhileRunning(preferencesUI.create()), () => preferencesUI.loadAndDisplay()));
 
-    app.appendChild(createMainMenu())
+    app.appendChild(createMainMenu(machine == MILL ? messagesSidebarButton() : undefined))
+    if (machine == MILL) {
+      mountMessagesOverlay(app)
+    }
     selectTab(preferences.defaultTab())
   }
 }

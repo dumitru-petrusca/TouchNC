@@ -225,17 +225,22 @@ function processControllerMessage(msg: string) {
   } else if (msg.startsWith('[PRB:')) {
     probe.processProbeResult(msg);
   } else if (msg.startsWith('[MSG:')) {
-    displayMsg = processMessage(msg);
+    processMessage(msg);
+    return;
   } else if (msg.startsWith('error:')) {
     processCommandError(msg);
     if (probe.isCurrentlyProbing()) {
       probe.cancel(msg);
     }
-    messages.error(msg);  // opens the message strip
-    displayMsg = '';
+    messages.error(msg);  // opens the messages drawer
+    return;
   } else if (msg.startsWith('ALARM:') || msg.startsWith('Hold:') || msg.startsWith('Door:')) {
     if (probe.isCurrentlyProbing()) {
       probe.cancel(msg);
+    }
+    if (msg.startsWith('ALARM:')) {
+      messages.error(msg);
+      return;
     }
   } else if (msg.startsWith('$')) {
     processSettingRead(msg);
@@ -245,18 +250,17 @@ function processControllerMessage(msg: string) {
   messages.message(displayMsg);
 }
 
-function processMessage(msg: string): string {
+function processMessage(msg: string): void {
   if (msg.startsWith("[MSG:")) {
-    return processMessage(msg.replace("[MSG:", '').replace("]", '').trim());
+    processMessage(msg.replace("[MSG:", '').replace("]", '').trim());
   } else if (msg.startsWith('INFO:')) {
-    return processMessage(msg.replace("INFO:", '').trim());
+    processMessage(msg.replace("INFO:", '').trim());
   } else if (msg.startsWith('ERR:')) {
-    messages.errorCount++;  // opens the message strip
-    return '<span style="color:var(--msg-error);">' + msg.replace("ERR:", '') + '</span>';
+    messages.error(msg.replace("ERR:", '').trim());
   } else if (msg.startsWith('MSG,')) {
-    return '<span style="color:var(--msg-info);">' + msg.replace("MSG,", '') + '</span>';
+    messages.info(msg.replace("MSG,", '').trim());
   } else {
-    return msg;
+    messages.info(msg);
   }
 }
 

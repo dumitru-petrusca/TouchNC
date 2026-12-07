@@ -1,4 +1,4 @@
-import {circleOp, gridOp, lineOp, moveCommands, pointsOp, rectangleOp, withDefaults} from './op';
+import {circleOp, gridOp, moveCommands, withDefaults} from './op';
 
 const round = (pts: { x: number, y: number }[]) => pts.map(p => [+p.x.toFixed(3), +p.y.toFixed(3)]);
 
@@ -16,22 +16,6 @@ describe('manual operations', () => {
     expect(round(gridOp.points(v))).toEqual([[0, 0], [10, 0], [20, 0], [20, 5], [10, 5], [0, 5]]);
     const r = withDefaults(gridOp, {sx: 1, sy: 1, nx: 2, ny: 1, dx: 10, dy: 5, angle: 90});
     expect(round(gridOp.points(r))).toEqual([[1, 1], [1, 11]]);
-  });
-
-  test('line: evenly spaced from start to end', () => {
-    const v = withDefaults(lineOp, {sx: 0, sy: 0, ex: 30, ey: -30, count: 4});
-    expect(round(lineOp.points(v))).toEqual([[0, 0], [10, -10], [20, -20], [30, -30]]);
-  });
-
-  test('rectangle: corners counter-clockwise, optionally with the mid points', () => {
-    const v = withDefaults(rectangleOp, {x: 0, y: 0, w: 4, h: 2, angle: 0, mid: 0});
-    expect(round(rectangleOp.points(v))).toEqual([[0, 0], [4, 0], [4, 2], [0, 2]]);
-    expect(round(rectangleOp.points({...v, mid: 1}))).toEqual([[0, 0], [2, 0], [4, 0], [4, 1], [4, 2], [2, 2], [0, 2], [0, 1]]);
-  });
-
-  test('points: the list as entered', () => {
-    expect(pointsOp.points({n: 2, x0: 1, y0: 2, x1: 3, y1: 4})).toEqual([{x: 1, y: 2}, {x: 3, y: 4}]);
-    expect(pointsOp.points({})).toEqual([]);
   });
 
   test('defaults fill missing or invalid values', () => {

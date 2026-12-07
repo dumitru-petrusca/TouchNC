@@ -1,5 +1,5 @@
 import {panel} from './ui';
-import {button, iconText, labelledButton} from './button';
+import {button, labelledButton} from './button';
 import {Icon} from './icons';
 import {Numpad, NumpadType} from './numpad';
 import {css, cssClass, setToggled} from './commonStyles';
@@ -9,7 +9,7 @@ import {currentState} from '../machine/machine';
 import {isInchMode, mmToCurrent} from '../machine/modal';
 import {positionChannel, stateChannel, unitChannel} from '../events/eventbus';
 import {mdiRows} from './mdi';
-import {MANUAL_OPS, ManualOp, moveCommands, Param, Point, pointsOp, Values, withDefaults} from './conversational/op';
+import {MANUAL_OPS, ManualOp, moveCommands, Param, Point, Values, withDefaults} from './conversational/op';
 
 /**
  * The Manual page: pick an operation (bolt circle, grid, ...), set it up, then step the machine
@@ -60,7 +60,7 @@ class ManualPage {
   build(): HTMLElement {
     const opButton = (name: string, label: string, title: string, icon: string, click: () => void) => {
       const b = button(`manual-op-${name}`, '', title, click, '', opBtnClass);
-      b.innerHTML = `<svg viewBox="0 0 24 24" width="1.6em" height="1.6em" fill="none" stroke="currentColor" stroke-width="1.6">${icon}</svg><span>${label}</span>`;
+      b.innerHTML = `<svg viewBox="0 0 24 24" width="1.3em" height="1.3em" fill="none" stroke="currentColor" stroke-width="1.6">${icon}</svg><span>${label}</span>`;
       this.opButtons.set(name, b);
       return b;
     };
@@ -81,7 +81,7 @@ class ManualPage {
     unitChannel.register(() => this.selectOp(this.op), 'manual-page');
     window.addEventListener('themechange', () => this.draw());
 
-    const startWithMdi = this.stored.op == MDI;
+    const startWithMdi = !MANUAL_OPS.some(o => o.name == this.stored.op);
     this.selectOp(this.op);
     if (startWithMdi) {
       this.selectMdi();
@@ -179,16 +179,11 @@ class ManualPage {
   // ---- setup panel
 
   private buildSetup() {
-    const rows: HTMLElement[] = [panel('', sectionClass, this.op.title)];
+    const rows: HTMLElement[] = [];
     const v = this.values;
-    if (this.op == pointsOp) {
-      rows.push(...this.pointRows(v));
-    } else {
-      for (const p of this.op.params) {
-        rows.push(panel('', paramLabelClass, p.label), this.valueButton(p, v[p.key]));
-      }
+    for (const p of this.op.params) {
+      rows.push(panel('', paramLabelClass, p.label), this.valueButton(p, v[p.key]));
     }
-    rows.push(panel('', sectionClass, 'Moves'));
     rows.push(panel('', paramLabelClass, 'Clearance Z'),
         this.numberButton('manual-clearance', fmt(this.stored.clearance), NumpadType.FLOAT, () => '' + this.stored.clearance, x => {
           this.stored.clearance = x;
@@ -218,34 +213,6 @@ class ManualPage {
         set(x);
       }
     }));
-  }
-
-  /** The Points operation: a list of X/Y rows, plus buttons to add one here or by typing. */
-  private pointRows(v: Values): HTMLElement[] {
-    const n = Math.round(v.n ?? 0);
-    const rows: HTMLElement[] = [];
-    const save = (values: Values) => {
-      this.stored.values[pointsOp.name] = values;
-      this.changed();
-    };
-    for (let i = 0; i < n; i++) {
-      const del = button('', iconText(Icon.x, `${i + 1}`), `Remove point ${i + 1}`, () => {
-        const pts = pointsOp.points(v).filter((_, k) => k != i);
-        save(pointsToValues(pts));
-      });
-      const coord = (axis: 'x' | 'y') => this.numberButton('', `${axis.toUpperCase()} ${fmt(v[`${axis}${i}`] ?? 0)}`, NumpadType.FLOAT,
-          () => '' + (v[`${axis}${i}`] ?? 0), x => save({...v, [`${axis}${i}`]: x}));
-      rows.push(panel('', pointRowClass, [del, coord('x'), coord('y')]));
-    }
-    const add = (p: Point) => save(pointsToValues([...pointsOp.points(v), p]));
-    rows.push(panel('', addRowClass, [
-        labelledButton('', Icon.crosshair, 'Add here', 'Add the current position as a point', () => {
-          const [x, y] = machineXYZ();
-          add({x: +x.toFixed(decimals() + 1), y: +y.toFixed(decimals() + 1)});
-        }),
-        button('', '+ Add', 'Add a point at 0, 0 and type its position', () => add({x: 0, y: 0})),
-    ]));
-    return rows;
   }
 
   // ---- live parts: action bar and preview
@@ -290,10 +257,6 @@ class ManualPage {
     if (guide.circle) {
       xs.push(guide.circle.cx - guide.circle.r, guide.circle.cx + guide.circle.r);
       ys.push(guide.circle.cy - guide.circle.r, guide.circle.cy + guide.circle.r);
-    }
-    for (const q of [...(guide.polygon ?? []), ...(guide.polyline ?? [])]) {
-      xs.push(q.x);
-      ys.push(q.y);
     }
     if (xs.length == 0) {
       xs.push(-10, 10);
@@ -346,16 +309,6 @@ class ManualPage {
       ctx.moveTo(X(a.x), Y(a.y));
       ctx.lineTo(X(b.x), Y(b.y));
       ctx.stroke();
-    }
-    for (const [line, closed] of [[guide.polygon, true], [guide.polyline, false]] as [Point[] | undefined, boolean][]) {
-      if (line && line.length > 1) {
-        ctx.beginPath();
-        line.forEach((q, i) => i == 0 ? ctx.moveTo(X(q.x), Y(q.y)) : ctx.lineTo(X(q.x), Y(q.y)));
-        if (closed) {
-          ctx.closePath();
-        }
-        ctx.stroke();
-      }
     }
     ctx.setLineDash([]);
 
@@ -432,18 +385,9 @@ class ManualPage {
 
 const TARGET_COLOR = '#2f74d0';
 const MDI = 'mdi';
-const MDI_LINES = 10;
+const MDI_LINES = 8;
 const MDI_ICON = '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9 L10 12 L7 15 M12 15 H17"/>';
 const MACHINE_COLOR = '#2e9a3a';
-
-function pointsToValues(pts: Point[]): Values {
-  const v: Values = {n: pts.length};
-  pts.forEach((p, i) => {
-    v[`x${i}`] = p.x;
-    v[`y${i}`] = p.y;
-  });
-  return v;
-}
 
 export function manualPanel(): HTMLElement {
   return new ManualPage().build();
@@ -459,14 +403,14 @@ const pageClass = cssClass("manualPage", css`
 
 const topClass = cssClass("manualTop", css`
   display: grid;
-  grid-template-columns: 1.15fr 4fr 1.8fr;
+  grid-template-columns: max-content minmax(0, 1fr) minmax(300px, 0.45fr);
   gap: 10px;
   min-height: 0;
 `)
 
 const opsClass = cssClass("manualOps", css`
   display: grid;
-  grid-auto-rows: 2.25em;
+  grid-auto-rows: 56px;
   gap: 10px;
   align-content: start;
   overflow-y: auto;
@@ -475,11 +419,13 @@ const opsClass = cssClass("manualOps", css`
 const opBtnClass = cssClass("manualOpBtn", css`
   height: 100%;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  justify-content: center;
-  gap: 0.15em;
-  font-size: var(--text-small);
+  justify-content: flex-start;
+  gap: 0.45em;
+  padding: 0 0.6em;
+  font-size: var(--text-normal);
+  white-space: nowrap;
 `)
 
 const previewClass = cssClass("manualPreview", css`
@@ -499,8 +445,9 @@ cssClass("manualPreview canvas", css`
 
 const setupClass = cssClass("manualSetup", css`
   display: grid;
-  grid-template-columns: 1fr 1.3fr;
-  gap: 10px;
+  grid-template-columns: 1fr 1.2fr;
+  grid-auto-rows: max-content;
+  gap: 8px;
   align-content: start;
   overflow-y: auto;
   min-height: 0;
@@ -509,30 +456,7 @@ const setupClass = cssClass("manualSetup", css`
 
 cssClass("manualSetup .btn", css`
   font-size: var(--text-small);
-`)
-
-const sectionClass = cssClass("manualSection", css`
-  grid-column: 1 / -1;
-  text-align: left;
-  font-size: var(--text-normal);
-  font-weight: 600;
-  border-bottom: 2px solid var(--btn-bg);
-  padding-bottom: 2px;
-`)
-
-// the Points list: number (tap to remove), X, Y
-const pointRowClass = cssClass("manualPointRow", css`
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: 1fr 1.4fr 1.4fr;
-  gap: 10px;
-`)
-
-const addRowClass = cssClass("manualAddRow", css`
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  height: 46px;
 `)
 
 const paramLabelClass = cssClass("manualParamLabel", css`
@@ -551,4 +475,8 @@ const goClass = cssClass("manualGo", css`
   grid-column: 1 / -1;
   background-color: #2f74d0;  /* TARGET_COLOR, like the running state */
   color: white;
+`)
+
+cssClass("manualSetup .manualGo", css`
+  height: 50px;
 `)
