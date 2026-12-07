@@ -46,6 +46,10 @@ export class WeightList<T> {
     this.items.sort((a, b) => a.weight - b.weight)
   }
 
+  remove(item: T) {
+    this.items = this.items.filter(wi => wi.item !== item)
+  }
+
   forEach(f: (item: T) => void) {
     for (const wi of this.items) {
       f(wi.item)

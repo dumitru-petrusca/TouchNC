@@ -4,6 +4,7 @@ import { label, panel, toggleFullscreen, unsafeWhileRunning } from './ui';
 import { navRowClass, tabletTabClass } from './commonStyles';
 import { createMenu, MenuItem } from './menu';
 import { StatusDialog } from '../dialog/statusdlg';
+import { PinsDialog } from '../dialog/pinsdlg';
 import { FSDialog } from '../fs/fsdialog';
 import { FSType } from '../fs/fs';
 import { currentState, homeAll, restart, unlock } from '../machine/machine';
@@ -20,7 +21,6 @@ import { display } from '../toolpath/display';
 import { toolsPanel } from './toolsPage';
 import { Icon } from './icons';
 import { row } from './panel';
-import { AlertDialog } from '../dialog/alertdlg';
 import { MachineUI } from "./machine";
 
 import {manualPanel} from './conversational';
@@ -74,7 +74,7 @@ export function millNavPanel(): HTMLElement {
       new MenuItem("Stop program", stopProgram, false, canStopProgram),
       new MenuItem("Calculator", () => openCalculator()),
       new MenuItem("Status", () => new StatusDialog()),
-      new MenuItem("Pins", () => new AlertDialog("Pins", currentState.pins)),
+      new MenuItem("Pins", () => new PinsDialog()),
       new MenuItem("Files", () => new FSDialog(FSType.Local), true),
       new MenuItem("Homing", homeAll, true),
       new MenuItem("Restart", restart, true),

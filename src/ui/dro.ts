@@ -27,7 +27,7 @@ function makeDRO(axis: string): HTMLElement {
       .add("2fr", label(`mpos-${axis}`, '0.00', droMposClass))
       .add("2.8fr", unsafeWhileRunning(labelledButton(`zero-${axis}`, Icon.delete, 'Zero', `Set ${axisU} to 0`, btnZeroAxis, axisU)))
       .add("3.8fr", unsafeWhileRunning(labelledButton(`lock-${axis}`, Icon.lockClosed, 'Locked', `Lock or unlock the ${axisU} handwheel (MPG)`, lockAxis, axisU)))
-      .add("2.4fr", unsafeWhileRunning(button(`half-${axis}`, 'Half', `Divide ${axisU} by 2`, btnHalfAxis, axisU)))
+      .add("2.4fr", unsafeWhileRunning(button(`half-${axis}`, '1/2', `Divide ${axisU} by 2`, btnHalfAxis, axisU)))
       .add("3.4fr", unsafeWhileRunning(labelledButton(`goto0-${axis}`, Icon.gotoZero, 'Go to 0', `Goto 0 in ${axisU}`, btnGoto0, axisU)))
       .build()
 }

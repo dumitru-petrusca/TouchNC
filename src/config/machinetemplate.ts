@@ -282,6 +282,8 @@ export let machineTemplate = {
     macro2_pin: pin(PinCap.Input),
     macro3_pin: pin(PinCap.Input),
     fault_pin: pin(PinCap.Input),
+    estop_pin: pin(PinCap.Input),
+    homing_button_pin: pin(PinCap.Input),
   },
 
   status_outputs: {

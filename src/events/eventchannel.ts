@@ -9,6 +9,10 @@ export class EventChannel<E> {
     this.listeners.add(name, weight, listener)
   }
 
+  unregister(listener: Listener<E>) {
+    this.listeners.remove(listener)
+  }
+
   sendEvent(e: E) {
     this.listeners.forEach(listener => listener(e))
   }

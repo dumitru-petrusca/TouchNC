@@ -6,6 +6,54 @@ import {cssVar} from '../ui/theme';
 
 export type ViewName = 'top' | 'front' | 'left' | 'right' | 'iso';
 
+export interface ViewerVisibility {
+  paths: boolean
+  rapids: boolean
+  stock: boolean
+}
+
+export interface BoxBounds {
+  min: [number, number, number]
+  max: [number, number, number]
+}
+
+/**
+ * Bounding box of the currently visible viewer layers (paths, rapids, stock).
+ * Falls back to all available geometry only when every visible layer is empty.
+ */
+export function visibleSceneBounds(
+    visibility: ViewerVisibility,
+    parts: { paths?: BoxBounds, rapids?: BoxBounds, stock?: BoxBounds, all?: BoxBounds }
+): THREE.Box3 {
+  const box = new THREE.Box3();
+  const add = (b?: { min: number[], max: number[] }) => {
+    if (b && isFinite(b.min[0])) {
+      box.expandByPoint(new THREE.Vector3(b.min[0], b.min[1], b.min[2]));
+      box.expandByPoint(new THREE.Vector3(b.max[0], b.max[1], b.max[2]));
+    }
+  };
+  if (visibility.paths) {
+    add(parts.paths);
+  }
+  if (visibility.rapids) {
+    add(parts.rapids);
+  }
+  if (visibility.stock) {
+    add(parts.stock);
+  }
+  if (box.isEmpty()) {
+    add(parts.paths);
+    add(parts.stock);
+  }
+  if (box.isEmpty()) {
+    add(parts.all);
+  }
+  if (box.isEmpty()) {
+    box.set(new THREE.Vector3(-50, -50, -10), new THREE.Vector3(50, 50, 10));
+  }
+  return box;
+}
+
 const COLORS = {
   background: 0xffffff,
   feed: new THREE.Color(0x1f5fd6),
@@ -35,7 +83,17 @@ class PathLines {
     g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     g.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
     g.computeBoundingSphere();
+    g.computeBoundingBox();
     this.object = new THREE.LineSegments(g, new THREE.LineBasicMaterial({vertexColors: true}));
+  }
+
+  get bounds(): BoxBounds | undefined {
+    const b = this.object.geometry.boundingBox;
+    if (!b || b.isEmpty() || !isFinite(b.min.x)) {
+      return undefined;
+    }
+    const z = this.object.position.z;
+    return {min: [b.min.x, b.min.y, b.min.z + z], max: [b.max.x, b.max.y, b.max.z + z]};
   }
 
   private paint(i: number, done: boolean) {
@@ -291,6 +349,7 @@ export class Viewer3D {
       } else {
         g.computeVertexNormals();
       }
+      g.computeBoundingBox();
       const m = new THREE.MeshStandardMaterial({
         vertexColors: true, roughness: 0.7, metalness: 0, flatShading: !mesh.normals,
       });
@@ -350,30 +409,21 @@ export class Viewer3D {
 
   // ------------------------------------------------------------------ camera
 
-  /**
-   * What the camera frames: the stock and the cutting moves. Rapids and retracts to the safe
-   * height are left out so that the part, not the air above it, is centred.
-   */
+  /** What the camera frames: only the currently visible layers (paths, rapids, stock). */
   private sceneBox(): THREE.Box3 {
-    const box = new THREE.Box3();
-    const add = (b?: { min: number[], max: number[] }) => {
-      if (b && isFinite(b.min[0])) {
-        box.expandByPoint(new THREE.Vector3(b.min[0], b.min[1], b.min[2]));
-        box.expandByPoint(new THREE.Vector3(b.max[0], b.max[1], b.max[2]));
-      }
-    };
-    add(this.model?.feedBounds);
-    if (this.stock) {
-      box.expandByPoint(new THREE.Vector3(this.stock.x0, this.stock.y0, this.stock.bottom));
-      box.expandByPoint(new THREE.Vector3(this.stock.x1, this.stock.y1, this.stock.top));
+    let stock: BoxBounds | undefined;
+    const meshBox = this.stockMesh?.geometry.boundingBox;
+    if (meshBox && !meshBox.isEmpty() && isFinite(meshBox.min.x)) {
+      stock = {min: [meshBox.min.x, meshBox.min.y, meshBox.min.z], max: [meshBox.max.x, meshBox.max.y, meshBox.max.z]};
+    } else if (this.stock) {
+      stock = {min: [this.stock.x0, this.stock.y0, this.stock.bottom], max: [this.stock.x1, this.stock.y1, this.stock.top]};
     }
-    if (box.isEmpty()) {
-      add(this.model?.bounds);  // rapids only
-    }
-    if (box.isEmpty()) {
-      box.set(new THREE.Vector3(-50, -50, -10), new THREE.Vector3(50, 50, 10));
-    }
-    return box;
+    return visibleSceneBounds(this.visibility, {
+      paths: this.cuts?.bounds ?? this.model?.feedBounds,
+      rapids: this.rapids?.bounds,
+      stock,
+      all: this.model?.bounds,
+    });
   }
 
   setView(view: ViewName) {

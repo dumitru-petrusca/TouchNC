@@ -4,7 +4,7 @@ import {FEED_HOLD_CMD, FEED_RESUME_CMD, GET_PARSER_STATE_CMD, HOME_CMD, RESET_CM
 import {Icon, svgIcon} from '../ui/icons';
 import {paintState} from '../ui/stateColors';
 import {css, cssClass, setToggled} from '../ui/commonStyles';
-import {Coordinate, machineSettingsChannel, positionChannel, progressChannel, resetChannel, restartChannel, State, stateChannel, tabSelectChannel, unitChannel} from '../events/eventbus';
+import {Coordinate, machineSettingsChannel, pinsChannel, positionChannel, progressChannel, resetChannel, restartChannel, State, stateChannel, tabSelectChannel, unitChannel} from '../events/eventbus';
 import {getButtonValueAsString, iconText} from '../ui/button';
 import {currentModal, mmToDisplay} from './modal';
 import {arraysEqual} from '../common/common';
@@ -317,6 +317,7 @@ function updateState(state: State, force: boolean = false) {
   let positionEvent = !arraysEqual(state.wpos, currentState.wpos) || force;
   let stateEvent = state.name != currentState.name || force;
   let progressEvent = state.sdPercent != currentState.sdPercent || force;
+  let pinsEvent = state.pins != currentState.pins || force;
 
   if (state.name != 'Alarm') {
     criticalAlarm = false;
@@ -332,6 +333,9 @@ function updateState(state: State, force: boolean = false) {
   }
   if (progressEvent) {
     progressChannel.sendEvent()
+  }
+  if (pinsEvent) {
+    pinsChannel.sendEvent()
   }
 }
 

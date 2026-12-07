@@ -9,6 +9,7 @@ import {createMenu, MenuItem} from './menu';
 import {FSDialog} from '../fs/fsdialog';
 import {FSType} from '../fs/fs';
 import {StatusDialog} from '../dialog/statusdlg';
+import {PinsDialog} from '../dialog/pinsdlg';
 import {axesDRO} from './dro';
 import {messagesPanel} from '../messages/messagesui';
 import {Icon} from './icons';
@@ -71,6 +72,7 @@ export function latheNavPanel() {
       new MenuItem("Stop program", stopProgram, false, canStopProgram),
       new MenuItem("Calculator", () => openCalculator()),
       new MenuItem("Status", () => new StatusDialog()),
+      new MenuItem("Pins", () => new PinsDialog()),
       new MenuItem("Files", () => new FSDialog(FSType.Local), true),
       new MenuItem("Homing", homeAll, true),
       // new MenuItem("Reset", reset),

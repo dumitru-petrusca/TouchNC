@@ -12,6 +12,7 @@ export let stateChannel = new EventChannel<void>()
 export let progressChannel = new EventChannel<void>()
 export let messageChannel = new EventChannel<void>()
 export let machineSettingsChannel = new EventChannel<void>()
+export let pinsChannel = new EventChannel<void>()
 
 export class AbstractEvent {
   toString(): string {
