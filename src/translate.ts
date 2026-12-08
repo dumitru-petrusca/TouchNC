@@ -44,75 +44,7 @@ let language_list = [
 //endRemoveIf(zh_cn_lang_disabled)
 ];
 
-// //removeIf(production)
-// let translated_list = [];
-//
-// //endRemoveIf(production)
-
-function build_language_list(id_item: string) {
-  let content = "<select class='form-control'  id='" + id_item + "' onchange='translate_text(this.value)'>\n";
-  for (let lang_i = 0; lang_i < language_list.length; lang_i++) {
-    content += "<option value='" + language_list[lang_i][0] + "'";
-    if (language_list[lang_i][0] == language) content += " selected";
-    content += ">" + language_list[lang_i][1] + "</option>\n";
-  }
-  content += "</select>\n";
-  return content;
-}
-
-function translate_text(lang: string) {
-  language = lang;
-  let currentTranslation = {};
-  for (let lang_i = 0; lang_i < language_list.length; lang_i++) {
-    if (language_list[lang_i][0] == lang) {
-      currentTranslation = language_list[lang_i][2];
-    }
-  }
-  let elements = document.getElementsByTagName('*');
-  for (let i = 0; i < elements.length; i++) {
-    if (elements[i].hasAttribute('translate')) {
-      let content = "";
-      if (!elements[i].hasAttribute('english_content')) {
-        content = elements[i].innerHTML;
-        content.trim();
-        elements[i].setAttribute('english_content', content);
-        // //removeIf(production)
-        // let item = {
-        //   content: content
-        // };
-        // translated_list.push(item);
-        // //endRemoveIf(production)
-      }
-      content = elements[i].getAttribute('english_content')!;
-      elements[i].innerHTML = translate(content);
-    }
-    //add support for placeholder attribut
-    if (elements[i].hasAttribute('translateph') && elements[i].hasAttribute('placeholder')) {
-      let content = "";
-      if (!elements[i].hasAttribute('english_content')) {
-        content = elements[i].getAttribute('placeholder')!;
-        content.trim();
-        // //removeIf(production)
-        // let item = {
-        //   content: content
-        // };
-        // translated_list.push(item);
-        // //endRemoveIf(production)
-        elements[i].setAttribute('english_content', content);
-      }
-      content = elements[i].getAttribute('english_content')!;
-      elements[i].setAttribute('placeholder', decodeHtml(translate(content))!)
-    }
-  }
-}
-
-export function decodeHtml(text: string) {
-  const e = document.createElement('div');
-  e.innerHTML = text;
-  return e.textContent;
-}
-
-export function translate(item_text: string, withTag: boolean = false) {
+export function translate(item_text: string) {
   // TODO-dp do this loop once
   let currentTranslation: any = [];
   for (let i = 0; i < language_list.length; i++) {
@@ -122,8 +54,5 @@ export function translate(item_text: string, withTag: boolean = false) {
   }
   let translated = currentTranslation[item_text];
   if (translated === undefined) translated = item_text;
-  if (withTag) {
-    translated = "<span english_content=\"" + item_text + "\" translate>" + translated + "</span>";
-  }
   return translated;
 }

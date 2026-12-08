@@ -17,17 +17,9 @@ import {messagesSidebarButton, mountMessagesOverlay} from './messages/messagesui
 let app: HTMLElement
 
 export function initUI() {
-  if (firmware.authentication) {
-    // openConnectDialog();
-  }
-  //check if we need setup
-  if (firmware.target === "???") {
-    //TODO-dp
-    // closeModal("Connection successful");
-    // setupdlg();
-  } else {
+  // a controller that still needs setup ("???") keeps the connect dialog up
+  if (firmware.target !== "???") {
     closeModal();
-    // checkStartupMessage();
   }
   machineSettings.load();
   buildUI(document.body);
