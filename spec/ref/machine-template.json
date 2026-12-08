@@ -1,0 +1,5044 @@
+{
+  "path": "/",
+  "name": "",
+  "attributes": [
+    "VIRTUAL"
+  ],
+  "groups": [
+    {
+      "path": "/general",
+      "name": "general",
+      "attributes": [
+        "VIRTUAL"
+      ],
+      "settings": [
+        {
+          "path": "/name",
+          "name": "Name",
+          "type": "string",
+          "default": "None",
+          "minLen": 0,
+          "maxLen": 32
+        },
+        {
+          "path": "/board",
+          "name": "Board",
+          "type": "string",
+          "default": "None",
+          "minLen": 0,
+          "maxLen": 32
+        },
+        {
+          "path": "/meta",
+          "name": "Meta",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 32
+        }
+      ]
+    },
+    {
+      "path": "/various",
+      "name": "various",
+      "attributes": [
+        "VIRTUAL"
+      ],
+      "settings": [
+        {
+          "path": "/arc_tolerance_mm",
+          "name": "Arc Tolerance (mm)",
+          "type": "float",
+          "default": 0.002,
+          "min": 0.001,
+          "max": 1
+        },
+        {
+          "path": "/junction_deviation_mm",
+          "name": "Junction Deviation (mm)",
+          "type": "float",
+          "default": 0.01,
+          "min": 0.01,
+          "max": 1
+        },
+        {
+          "path": "/verbose_errors",
+          "name": "Verbose Errors",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "path": "/report_inches",
+          "name": "Report Inches",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "path": "/enable_parking_override_control",
+          "name": "Parking Override Control",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "path": "/use_line_numbers",
+          "name": "Use Line Numbers",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "path": "/planner_blocks",
+          "name": "Planner Blocks",
+          "type": "int",
+          "default": 16,
+          "min": 10,
+          "max": 120
+        }
+      ]
+    },
+    {
+      "path": "/i2c0",
+      "name": "i2c0",
+      "settings": [
+        {
+          "path": "/i2c0/sda_pin",
+          "name": "Sda Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Input",
+            "Output"
+          ]
+        },
+        {
+          "path": "/i2c0/scl_pin",
+          "name": "Scl Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        },
+        {
+          "path": "/i2c0/frequency",
+          "name": "Frequency",
+          "type": "int",
+          "default": 100000,
+          "min": 0,
+          "max": 20000000
+        }
+      ]
+    },
+    {
+      "path": "/i2c1",
+      "name": "i2c1",
+      "settings": [
+        {
+          "path": "/i2c1/sda_pin",
+          "name": "Sda Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Input",
+            "Output"
+          ]
+        },
+        {
+          "path": "/i2c1/scl_pin",
+          "name": "Scl Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        },
+        {
+          "path": "/i2c1/frequency",
+          "name": "Frequency",
+          "type": "int",
+          "default": 100000,
+          "min": 0,
+          "max": 20000000
+        }
+      ]
+    },
+    {
+      "path": "/uart1",
+      "name": "uart1",
+      "settings": [
+        {
+          "path": "/uart1/rxd_pin",
+          "name": "Rxd Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Input"
+          ]
+        },
+        {
+          "path": "/uart1/txd_pin",
+          "name": "Txd Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        },
+        {
+          "path": "/uart1/rts_pin",
+          "name": "Rts Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        },
+        {
+          "path": "/uart1/baud",
+          "name": "Baud",
+          "type": "int",
+          "default": 115200,
+          "min": 2400,
+          "max": 10000000
+        },
+        {
+          "path": "/uart1/mode",
+          "name": "Mode",
+          "type": "select",
+          "default": "8N1",
+          "options": [
+            {
+              "id": 0,
+              "value": "8N1",
+              "text": "8N1"
+            },
+            {
+              "id": 1,
+              "value": "8E1",
+              "text": "8E1"
+            },
+            {
+              "id": 2,
+              "value": "8O1",
+              "text": "8O1"
+            },
+            {
+              "id": 3,
+              "value": "8N2",
+              "text": "8N2"
+            },
+            {
+              "id": 4,
+              "value": "7N1",
+              "text": "7N1"
+            },
+            {
+              "id": 5,
+              "value": "7E1",
+              "text": "7E1"
+            },
+            {
+              "id": 6,
+              "value": "7O1",
+              "text": "7O1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/uart2",
+      "name": "uart2",
+      "settings": [
+        {
+          "path": "/uart2/rxd_pin",
+          "name": "Rxd Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Input"
+          ]
+        },
+        {
+          "path": "/uart2/txd_pin",
+          "name": "Txd Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        },
+        {
+          "path": "/uart2/rts_pin",
+          "name": "Rts Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        },
+        {
+          "path": "/uart2/baud",
+          "name": "Baud",
+          "type": "int",
+          "default": 115200,
+          "min": 2400,
+          "max": 10000000
+        },
+        {
+          "path": "/uart2/mode",
+          "name": "Mode",
+          "type": "select",
+          "default": "8N1",
+          "options": [
+            {
+              "id": 0,
+              "value": "8N1",
+              "text": "8N1"
+            },
+            {
+              "id": 1,
+              "value": "8E1",
+              "text": "8E1"
+            },
+            {
+              "id": 2,
+              "value": "8O1",
+              "text": "8O1"
+            },
+            {
+              "id": 3,
+              "value": "8N2",
+              "text": "8N2"
+            },
+            {
+              "id": 4,
+              "value": "7N1",
+              "text": "7N1"
+            },
+            {
+              "id": 5,
+              "value": "7E1",
+              "text": "7E1"
+            },
+            {
+              "id": 6,
+              "value": "7O1",
+              "text": "7O1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/uart3",
+      "name": "uart3",
+      "settings": [
+        {
+          "path": "/uart3/rxd_pin",
+          "name": "Rxd Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Input"
+          ]
+        },
+        {
+          "path": "/uart3/txd_pin",
+          "name": "Txd Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        },
+        {
+          "path": "/uart3/rts_pin",
+          "name": "Rts Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        },
+        {
+          "path": "/uart3/baud",
+          "name": "Baud",
+          "type": "int",
+          "default": 115200,
+          "min": 2400,
+          "max": 10000000
+        },
+        {
+          "path": "/uart3/mode",
+          "name": "Mode",
+          "type": "select",
+          "default": "8N1",
+          "options": [
+            {
+              "id": 0,
+              "value": "8N1",
+              "text": "8N1"
+            },
+            {
+              "id": 1,
+              "value": "8E1",
+              "text": "8E1"
+            },
+            {
+              "id": 2,
+              "value": "8O1",
+              "text": "8O1"
+            },
+            {
+              "id": 3,
+              "value": "8N2",
+              "text": "8N2"
+            },
+            {
+              "id": 4,
+              "value": "7N1",
+              "text": "7N1"
+            },
+            {
+              "id": 5,
+              "value": "7E1",
+              "text": "7E1"
+            },
+            {
+              "id": 6,
+              "value": "7O1",
+              "text": "7O1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/uart_channel1",
+      "name": "uart_channel1",
+      "settings": [
+        {
+          "path": "/uart_channel1/report_interval_ms",
+          "name": "Report Interval (ms)",
+          "type": "int",
+          "default": 0,
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "path": "/uart_channel1/uart_num",
+          "name": "UART Num",
+          "type": "int",
+          "default": 0,
+          "min": 0,
+          "max": 2
+        },
+        {
+          "path": "/uart_channel1/message_level",
+          "name": "Message Level",
+          "type": "select",
+          "default": "Verbose",
+          "options": [
+            {
+              "id": 0,
+              "value": "None",
+              "text": "None"
+            },
+            {
+              "id": 1,
+              "value": "Error",
+              "text": "Error"
+            },
+            {
+              "id": 2,
+              "value": "Warn",
+              "text": "Warn"
+            },
+            {
+              "id": 3,
+              "value": "Info",
+              "text": "Info"
+            },
+            {
+              "id": 4,
+              "value": "Debug",
+              "text": "Debug"
+            },
+            {
+              "id": 5,
+              "value": "Verbose",
+              "text": "Verbose"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/uart_channel2",
+      "name": "uart_channel2",
+      "settings": [
+        {
+          "path": "/uart_channel2/report_interval_ms",
+          "name": "Report Interval (ms)",
+          "type": "int",
+          "default": 0,
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "path": "/uart_channel2/uart_num",
+          "name": "UART Num",
+          "type": "int",
+          "default": 0,
+          "min": 0,
+          "max": 2
+        },
+        {
+          "path": "/uart_channel2/message_level",
+          "name": "Message Level",
+          "type": "select",
+          "default": "Verbose",
+          "options": [
+            {
+              "id": 0,
+              "value": "None",
+              "text": "None"
+            },
+            {
+              "id": 1,
+              "value": "Error",
+              "text": "Error"
+            },
+            {
+              "id": 2,
+              "value": "Warn",
+              "text": "Warn"
+            },
+            {
+              "id": 3,
+              "value": "Info",
+              "text": "Info"
+            },
+            {
+              "id": 4,
+              "value": "Debug",
+              "text": "Debug"
+            },
+            {
+              "id": 5,
+              "value": "Verbose",
+              "text": "Verbose"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/spi",
+      "name": "spi",
+      "settings": [
+        {
+          "path": "/spi/miso_pin",
+          "name": "Miso Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        },
+        {
+          "path": "/spi/mosi_pin",
+          "name": "Mosi Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Input"
+          ]
+        },
+        {
+          "path": "/spi/sck_pin",
+          "name": "Sck Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/vspi",
+      "name": "vspi",
+      "settings": [
+        {
+          "path": "/vspi/miso_pin",
+          "name": "Miso Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        },
+        {
+          "path": "/vspi/mosi_pin",
+          "name": "Mosi Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Input"
+          ]
+        },
+        {
+          "path": "/vspi/sck_pin",
+          "name": "Sck Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/w5500",
+      "name": "w5500",
+      "settings": [
+        {
+          "path": "/w5500/cs_pin",
+          "name": "Cs Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        },
+        {
+          "path": "/w5500/interrupt_pin",
+          "name": "Interrupt Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Input"
+          ]
+        },
+        {
+          "path": "/w5500/ip",
+          "name": "Ip",
+          "type": "AlphanumericSetting",
+          "default": "192.168.2.2"
+        },
+        {
+          "path": "/w5500/gateway",
+          "name": "Gateway",
+          "type": "AlphanumericSetting",
+          "default": "192.168.2.1"
+        },
+        {
+          "path": "/w5500/netmask",
+          "name": "Netmask",
+          "type": "AlphanumericSetting",
+          "default": "255.255.255.0"
+        }
+      ]
+    },
+    {
+      "path": "/i2so",
+      "name": "i2so",
+      "settings": [
+        {
+          "path": "/i2so/bck_pin",
+          "name": "Bck Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        },
+        {
+          "path": "/i2so/data_pin",
+          "name": "Data Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        },
+        {
+          "path": "/i2so/ws_pin",
+          "name": "Ws Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/sdcard",
+      "name": "sdcard",
+      "settings": [
+        {
+          "path": "/sdcard/cs_pin",
+          "name": "Cs Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Output"
+          ]
+        },
+        {
+          "path": "/sdcard/card_detect_pin",
+          "name": "Card Detect Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Input"
+          ]
+        },
+        {
+          "path": "/sdcard/frequency_hz",
+          "name": "Frequency Hz",
+          "type": "int",
+          "default": 8000000,
+          "min": 400000,
+          "max": 20000000
+        }
+      ]
+    },
+    {
+      "path": "/oled",
+      "name": "oled",
+      "settings": [
+        {
+          "path": "/oled/report_interval_ms",
+          "name": "Report Interval (ms)",
+          "type": "int",
+          "default": 500,
+          "min": 100,
+          "max": 5000
+        },
+        {
+          "path": "/oled/i2c_num",
+          "name": "I2C Num",
+          "type": "int",
+          "default": 0,
+          "min": 0,
+          "max": 1
+        },
+        {
+          "path": "/oled/i2c_address",
+          "name": "I2C Address",
+          "type": "int",
+          "default": 60,
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "path": "/oled/width",
+          "name": "Width",
+          "type": "int",
+          "default": 64,
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "path": "/oled/height",
+          "name": "Height",
+          "type": "int",
+          "default": 48,
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "path": "/oled/flip",
+          "name": "Flip",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "path": "/oled/mirror",
+          "name": "Mirror",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "path": "/oled/type",
+          "name": "Type",
+          "type": "select",
+          "default": "SH1106",
+          "options": [
+            {
+              "id": 0,
+              "value": "SH1106",
+              "text": "SH1106"
+            }
+          ]
+        },
+        {
+          "path": "/oled/radio_delay_ms",
+          "name": "Radio Delay (ms)",
+          "type": "int",
+          "default": 0,
+          "min": 0,
+          "max": 1000000
+        }
+      ]
+    },
+    {
+      "path": "/start",
+      "name": "start",
+      "settings": [
+        {
+          "path": "/start/must_home",
+          "name": "Must Home",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "path": "/start/deactivate_parking",
+          "name": "Deactivate Parking",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "path": "/start/check_limits",
+          "name": "Check Limits",
+          "type": "bool",
+          "default": true
+        }
+      ]
+    },
+    {
+      "path": "/parking",
+      "name": "parking",
+      "settings": [
+        {
+          "path": "/parking/enable",
+          "name": "Enable",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "path": "/parking/axis",
+          "name": "Axis",
+          "type": "select",
+          "default": "Z",
+          "options": [
+            {
+              "id": 0,
+              "value": "X",
+              "text": "X"
+            },
+            {
+              "id": 1,
+              "value": "Y",
+              "text": "Y"
+            },
+            {
+              "id": 2,
+              "value": "Z",
+              "text": "Z"
+            }
+          ]
+        },
+        {
+          "path": "/parking/target_mpos_mm",
+          "name": "Target Mpos (mm)",
+          "type": "float",
+          "default": -5,
+          "min": -1000000,
+          "max": 1000000
+        },
+        {
+          "path": "/parking/rate_mm_per_min",
+          "name": "Rate (mm/min)",
+          "type": "float",
+          "default": 800,
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "path": "/parking/pullout_distance_mm",
+          "name": "Pullout Distance (mm)",
+          "type": "float",
+          "default": 5,
+          "min": 0,
+          "max": 3e+38
+        },
+        {
+          "path": "/parking/pullout_rate_mm_per_min",
+          "name": "Pullout Rate (mm/min)",
+          "type": "float",
+          "default": 250,
+          "min": 0,
+          "max": 1000000
+        }
+      ]
+    },
+    {
+      "path": "/coolant",
+      "name": "coolant",
+      "settings": [
+        {
+          "path": "/coolant/flood_pin",
+          "name": "Flood Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/coolant/mist_pin",
+          "name": "Mist Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/coolant/delay_ms",
+          "name": "Delay (ms)",
+          "type": "int",
+          "default": 0,
+          "min": 0,
+          "max": 10000
+        }
+      ]
+    },
+    {
+      "path": "/probe",
+      "name": "probe",
+      "settings": [
+        {
+          "path": "/probe/pin",
+          "name": "Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/probe/toolsetter_pin",
+          "name": "Toolsetter Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/probe/check_mode_start",
+          "name": "Check Mode Start",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "path": "/probe/hard_stop",
+          "name": "Hard Stop",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "path": "/stepping",
+      "name": "stepping",
+      "settings": [
+        {
+          "path": "/stepping/engine",
+          "name": "Engine",
+          "type": "select",
+          "default": "RMT_ENGINE",
+          "options": [
+            {
+              "id": 0,
+              "value": "TIMED",
+              "text": "TIMED"
+            },
+            {
+              "id": 1,
+              "value": "RMT_ENGINE",
+              "text": "RMT_ENGINE"
+            },
+            {
+              "id": 2,
+              "value": "I2S_STATIC",
+              "text": "I2S_STATIC"
+            },
+            {
+              "id": 3,
+              "value": "I2S_STREAM",
+              "text": "I2S_STREAM"
+            }
+          ]
+        },
+        {
+          "path": "/stepping/idle_ms",
+          "name": "Idle (ms)",
+          "type": "int",
+          "default": 255,
+          "min": 0,
+          "max": 10000000
+        },
+        {
+          "path": "/stepping/pulse_us",
+          "name": "Pulse (us)",
+          "type": "int",
+          "default": 4,
+          "min": 0,
+          "max": 30
+        },
+        {
+          "path": "/stepping/dir_delay_us",
+          "name": "Dir Delay (us)",
+          "type": "int",
+          "default": 0,
+          "min": 0,
+          "max": 10
+        },
+        {
+          "path": "/stepping/disable_delay_us",
+          "name": "Disable Delay (us)",
+          "type": "int",
+          "default": 0,
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "path": "/stepping/segments",
+          "name": "Segments",
+          "type": "int",
+          "default": 12,
+          "min": 6,
+          "max": 20
+        }
+      ]
+    },
+    {
+      "path": "/kinematics",
+      "name": "kinematics",
+      "attributes": [
+        "ONE_OF"
+      ],
+      "settings": [
+        {
+          "path": "/kinematics/_type",
+          "name": " Type",
+          "type": "select",
+          "default": "NONE",
+          "options": [
+            {
+              "id": 0,
+              "value": "NONE",
+              "text": "None"
+            },
+            {
+              "id": 1,
+              "value": "Cartesian",
+              "text": "Cartesian"
+            },
+            {
+              "id": 2,
+              "value": "midtbot",
+              "text": "Midtbot"
+            },
+            {
+              "id": 3,
+              "value": "CoreXY",
+              "text": "CoreXY"
+            },
+            {
+              "id": 4,
+              "value": "WallPlotter",
+              "text": "WallPlotter"
+            },
+            {
+              "id": 5,
+              "value": "parallel_delta",
+              "text": "Parallel Delta"
+            }
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "path": "/kinematics/Cartesian",
+          "name": "Cartesian"
+        },
+        {
+          "path": "/kinematics/midtbot",
+          "name": "midtbot"
+        },
+        {
+          "path": "/kinematics/CoreXY",
+          "name": "CoreXY"
+        },
+        {
+          "path": "/kinematics/WallPlotter",
+          "name": "WallPlotter",
+          "settings": [
+            {
+              "path": "/kinematics/WallPlotter/left_axis",
+              "name": "Left Axis",
+              "type": "int",
+              "default": 0,
+              "min": -1000000,
+              "max": 1000000
+            },
+            {
+              "path": "/kinematics/WallPlotter/left_anchor_x",
+              "name": "Left Anchor X",
+              "type": "float",
+              "default": -100,
+              "min": -1000000,
+              "max": 1000000
+            },
+            {
+              "path": "/kinematics/WallPlotter/left_anchor_y",
+              "name": "Left Anchor Y",
+              "type": "float",
+              "default": 100,
+              "min": -1000000,
+              "max": 1000000
+            },
+            {
+              "path": "/kinematics/WallPlotter/right_axis",
+              "name": "Right Axis",
+              "type": "int",
+              "default": 1,
+              "min": -1000000,
+              "max": 1000000
+            },
+            {
+              "path": "/kinematics/WallPlotter/right_anchor_x",
+              "name": "Right Anchor X",
+              "type": "float",
+              "default": 100,
+              "min": -1000000,
+              "max": 1000000
+            },
+            {
+              "path": "/kinematics/WallPlotter/right_anchor_y",
+              "name": "Right Anchor Y",
+              "type": "float",
+              "default": 100,
+              "min": -1000000,
+              "max": 1000000
+            },
+            {
+              "path": "/kinematics/WallPlotter/segment_length",
+              "name": "Segment Length",
+              "type": "float",
+              "default": 10,
+              "min": -1000000,
+              "max": 1000000
+            }
+          ]
+        },
+        {
+          "path": "/kinematics/parallel_delta",
+          "name": "parallel_delta",
+          "settings": [
+            {
+              "path": "/kinematics/parallel_delta/crank_mm",
+              "name": "Crank (mm)",
+              "type": "float",
+              "default": 70,
+              "min": 50,
+              "max": 500
+            },
+            {
+              "path": "/kinematics/parallel_delta/base_triangle_mm",
+              "name": "Base Triangle (mm)",
+              "type": "float",
+              "default": 179.437,
+              "min": 20,
+              "max": 500
+            },
+            {
+              "path": "/kinematics/parallel_delta/linkage_mm",
+              "name": "Linkage (mm)",
+              "type": "float",
+              "default": 133.5,
+              "min": 20,
+              "max": 500
+            },
+            {
+              "path": "/kinematics/parallel_delta/end_effector_triangle_mm",
+              "name": "End Effector Triangle (mm)",
+              "type": "float",
+              "default": 86.603,
+              "min": 20,
+              "max": 500
+            },
+            {
+              "path": "/kinematics/parallel_delta/kinematic_segment_len_mm",
+              "name": "Kinematic Segment Len (mm)",
+              "type": "float",
+              "default": 1,
+              "min": 0.05,
+              "max": 20
+            },
+            {
+              "path": "/kinematics/parallel_delta/homing_mpos_radians",
+              "name": "Homing Mpos Radians",
+              "type": "string",
+              "default": "0, 0, 0",
+              "minLen": -1000000,
+              "maxLen": 1000000
+            },
+            {
+              "path": "/kinematics/parallel_delta/soft_limits",
+              "name": "Soft Limits",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/kinematics/parallel_delta/max_z_mm",
+              "name": "Max Z (mm)",
+              "type": "float",
+              "default": 0,
+              "min": -10000,
+              "max": 0
+            },
+            {
+              "path": "/kinematics/parallel_delta/use_servos",
+              "name": "Use Servos",
+              "type": "bool",
+              "default": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/axes",
+      "name": "axes",
+      "settings": [
+        {
+          "path": "/axes/shared_stepper_disable_pin",
+          "name": "Shared Disable Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/shared_stepper_reset_pin",
+          "name": "Shared Reset Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/homing_runs",
+          "name": "Homing Runs",
+          "type": "int",
+          "default": 2,
+          "min": 1,
+          "max": 5
+        }
+      ]
+    },
+    {
+      "path": "/axes/x",
+      "name": "x",
+      "settings": [
+        {
+          "path": "/axes/x/steps_per_mm",
+          "name": "Steps/mm",
+          "type": "float",
+          "default": 80,
+          "min": 0.001,
+          "max": 100000
+        },
+        {
+          "path": "/axes/x/max_rate_mm_per_min",
+          "name": "Max Rate (mm/min)",
+          "type": "float",
+          "default": 1000,
+          "min": 0.001,
+          "max": 250000
+        },
+        {
+          "path": "/axes/x/acceleration_mm_per_sec2",
+          "name": "Acceleration (mm/s²)",
+          "type": "float",
+          "default": 25,
+          "min": 0.001,
+          "max": 100000
+        },
+        {
+          "path": "/axes/x/max_travel_mm",
+          "name": "Max Travel (mm)",
+          "type": "float",
+          "default": 1000,
+          "min": 0.1,
+          "max": 10000000
+        },
+        {
+          "path": "/axes/x/soft_limits",
+          "name": "Soft Limits",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "path": "/axes/x/homing",
+      "name": "homing",
+      "settings": [
+        {
+          "path": "/axes/x/homing/cycle",
+          "name": "Cycle",
+          "type": "int",
+          "default": 0,
+          "min": -1,
+          "max": 6
+        },
+        {
+          "path": "/axes/x/homing/allow_single_axis",
+          "name": "Allow Single Axis",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "path": "/axes/x/homing/positive_direction",
+          "name": "Positive Direction",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "path": "/axes/x/homing/mpos_mm",
+          "name": "Mpos (mm)",
+          "type": "float",
+          "default": 0,
+          "min": -1000000,
+          "max": 1000000
+        },
+        {
+          "path": "/axes/x/homing/feed_mm_per_min",
+          "name": "Feed (mm/min)",
+          "type": "float",
+          "default": 50,
+          "min": 1,
+          "max": 100000
+        },
+        {
+          "path": "/axes/x/homing/seek_mm_per_min",
+          "name": "Seek (mm/min)",
+          "type": "float",
+          "default": 200,
+          "min": 1,
+          "max": 100000
+        },
+        {
+          "path": "/axes/x/homing/settle_ms",
+          "name": "Settle (ms)",
+          "type": "int",
+          "default": 250,
+          "min": 0,
+          "max": 1000
+        },
+        {
+          "path": "/axes/x/homing/seek_scaler",
+          "name": "Seek Scaler",
+          "type": "float",
+          "default": 1.1,
+          "min": 1,
+          "max": 100
+        },
+        {
+          "path": "/axes/x/homing/feed_scaler",
+          "name": "Feed Scaler",
+          "type": "float",
+          "default": 1.1,
+          "min": 1,
+          "max": 100
+        }
+      ]
+    },
+    {
+      "path": "/axes/x/mpg",
+      "name": "mpg",
+      "settings": [
+        {
+          "path": "/axes/x/mpg/a_pin",
+          "name": "A Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/x/mpg/b_pin",
+          "name": "B Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/x/mpg/pulses_per_rev",
+          "name": "Pulses/rev",
+          "type": "int",
+          "default": 1,
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "path": "/axes/x/mpg/gain",
+          "name": "Gain",
+          "type": "float",
+          "default": 1,
+          "min": 0.01,
+          "max": 1000
+        },
+        {
+          "path": "/axes/x/mpg/reverse",
+          "name": "Reverse",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "path": "/axes/x/motor0",
+      "name": "motor0",
+      "settings": [
+        {
+          "path": "/axes/x/motor0/limit_neg_pin",
+          "name": "Limit Neg Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/x/motor0/limit_pos_pin",
+          "name": "Limit Pos Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/x/motor0/limit_all_pin",
+          "name": "Limit All Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/x/motor0/hard_limits",
+          "name": "Hard Limits",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "path": "/axes/x/motor0/pulloff_mm",
+          "name": "Pulloff (mm)",
+          "type": "float",
+          "default": 1,
+          "min": 0.1,
+          "max": 100000
+        }
+      ]
+    },
+    {
+      "path": "/axes/x/motor0/driver",
+      "name": "driver",
+      "attributes": [
+        "VIRTUAL",
+        "ONE_OF"
+      ],
+      "settings": [
+        {
+          "path": "/axes/x/motor0/_type",
+          "name": " Type",
+          "type": "select",
+          "default": "NONE",
+          "options": [
+            {
+              "id": 0,
+              "value": "NONE",
+              "text": "None"
+            },
+            {
+              "id": 1,
+              "value": "standard_stepper",
+              "text": "Standard Stepper"
+            },
+            {
+              "id": 2,
+              "value": "stepstick",
+              "text": "Stepstick"
+            }
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "path": "/axes/x/motor0/standard_stepper",
+          "name": "standard_stepper",
+          "settings": [
+            {
+              "path": "/axes/x/motor0/standard_stepper/step_pin",
+              "name": "Step Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor0/standard_stepper/direction_pin",
+              "name": "Direction Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor0/standard_stepper/disable_pin",
+              "name": "Disable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/axes/x/motor0/stepstick",
+          "name": "stepstick",
+          "settings": [
+            {
+              "path": "/axes/x/motor0/stepstick/step_pin",
+              "name": "Step Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor0/stepstick/direction_pin",
+              "name": "Direction Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor0/stepstick/disable_pin",
+              "name": "Disable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor0/stepstick/ms1_pin",
+              "name": "Ms1 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor0/stepstick/ms2_pin",
+              "name": "Ms2 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor0/stepstick/ms3_pin",
+              "name": "Ms3 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor0/stepstick/reset_pin",
+              "name": "Reset Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/axes/x/motor1",
+      "name": "motor1",
+      "settings": [
+        {
+          "path": "/axes/x/motor1/limit_neg_pin",
+          "name": "Limit Neg Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/x/motor1/limit_pos_pin",
+          "name": "Limit Pos Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/x/motor1/limit_all_pin",
+          "name": "Limit All Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/x/motor1/hard_limits",
+          "name": "Hard Limits",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "path": "/axes/x/motor1/pulloff_mm",
+          "name": "Pulloff (mm)",
+          "type": "float",
+          "default": 1,
+          "min": 0.1,
+          "max": 100000
+        }
+      ]
+    },
+    {
+      "path": "/axes/x/motor1/driver",
+      "name": "driver",
+      "attributes": [
+        "VIRTUAL",
+        "ONE_OF"
+      ],
+      "settings": [
+        {
+          "path": "/axes/x/motor1/_type",
+          "name": " Type",
+          "type": "select",
+          "default": "NONE",
+          "options": [
+            {
+              "id": 0,
+              "value": "NONE",
+              "text": "None"
+            },
+            {
+              "id": 1,
+              "value": "standard_stepper",
+              "text": "Standard Stepper"
+            },
+            {
+              "id": 2,
+              "value": "stepstick",
+              "text": "Stepstick"
+            }
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "path": "/axes/x/motor1/standard_stepper",
+          "name": "standard_stepper",
+          "settings": [
+            {
+              "path": "/axes/x/motor1/standard_stepper/step_pin",
+              "name": "Step Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor1/standard_stepper/direction_pin",
+              "name": "Direction Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor1/standard_stepper/disable_pin",
+              "name": "Disable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/axes/x/motor1/stepstick",
+          "name": "stepstick",
+          "settings": [
+            {
+              "path": "/axes/x/motor1/stepstick/step_pin",
+              "name": "Step Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor1/stepstick/direction_pin",
+              "name": "Direction Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor1/stepstick/disable_pin",
+              "name": "Disable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor1/stepstick/ms1_pin",
+              "name": "Ms1 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor1/stepstick/ms2_pin",
+              "name": "Ms2 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor1/stepstick/ms3_pin",
+              "name": "Ms3 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/x/motor1/stepstick/reset_pin",
+              "name": "Reset Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/axes/y",
+      "name": "y",
+      "settings": [
+        {
+          "path": "/axes/y/steps_per_mm",
+          "name": "Steps/mm",
+          "type": "float",
+          "default": 80,
+          "min": 0.001,
+          "max": 100000
+        },
+        {
+          "path": "/axes/y/max_rate_mm_per_min",
+          "name": "Max Rate (mm/min)",
+          "type": "float",
+          "default": 1000,
+          "min": 0.001,
+          "max": 250000
+        },
+        {
+          "path": "/axes/y/acceleration_mm_per_sec2",
+          "name": "Acceleration (mm/s²)",
+          "type": "float",
+          "default": 25,
+          "min": 0.001,
+          "max": 100000
+        },
+        {
+          "path": "/axes/y/max_travel_mm",
+          "name": "Max Travel (mm)",
+          "type": "float",
+          "default": 1000,
+          "min": 0.1,
+          "max": 10000000
+        },
+        {
+          "path": "/axes/y/soft_limits",
+          "name": "Soft Limits",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "path": "/axes/y/homing",
+      "name": "homing",
+      "settings": [
+        {
+          "path": "/axes/y/homing/cycle",
+          "name": "Cycle",
+          "type": "int",
+          "default": 0,
+          "min": -1,
+          "max": 6
+        },
+        {
+          "path": "/axes/y/homing/allow_single_axis",
+          "name": "Allow Single Axis",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "path": "/axes/y/homing/positive_direction",
+          "name": "Positive Direction",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "path": "/axes/y/homing/mpos_mm",
+          "name": "Mpos (mm)",
+          "type": "float",
+          "default": 0,
+          "min": -1000000,
+          "max": 1000000
+        },
+        {
+          "path": "/axes/y/homing/feed_mm_per_min",
+          "name": "Feed (mm/min)",
+          "type": "float",
+          "default": 50,
+          "min": 1,
+          "max": 100000
+        },
+        {
+          "path": "/axes/y/homing/seek_mm_per_min",
+          "name": "Seek (mm/min)",
+          "type": "float",
+          "default": 200,
+          "min": 1,
+          "max": 100000
+        },
+        {
+          "path": "/axes/y/homing/settle_ms",
+          "name": "Settle (ms)",
+          "type": "int",
+          "default": 250,
+          "min": 0,
+          "max": 1000
+        },
+        {
+          "path": "/axes/y/homing/seek_scaler",
+          "name": "Seek Scaler",
+          "type": "float",
+          "default": 1.1,
+          "min": 1,
+          "max": 100
+        },
+        {
+          "path": "/axes/y/homing/feed_scaler",
+          "name": "Feed Scaler",
+          "type": "float",
+          "default": 1.1,
+          "min": 1,
+          "max": 100
+        }
+      ]
+    },
+    {
+      "path": "/axes/y/mpg",
+      "name": "mpg",
+      "settings": [
+        {
+          "path": "/axes/y/mpg/a_pin",
+          "name": "A Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/y/mpg/b_pin",
+          "name": "B Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/y/mpg/pulses_per_rev",
+          "name": "Pulses/rev",
+          "type": "int",
+          "default": 1,
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "path": "/axes/y/mpg/gain",
+          "name": "Gain",
+          "type": "float",
+          "default": 1,
+          "min": 0.01,
+          "max": 1000
+        },
+        {
+          "path": "/axes/y/mpg/reverse",
+          "name": "Reverse",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "path": "/axes/y/motor0",
+      "name": "motor0",
+      "settings": [
+        {
+          "path": "/axes/y/motor0/limit_neg_pin",
+          "name": "Limit Neg Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/y/motor0/limit_pos_pin",
+          "name": "Limit Pos Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/y/motor0/limit_all_pin",
+          "name": "Limit All Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/y/motor0/hard_limits",
+          "name": "Hard Limits",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "path": "/axes/y/motor0/pulloff_mm",
+          "name": "Pulloff (mm)",
+          "type": "float",
+          "default": 1,
+          "min": 0.1,
+          "max": 100000
+        }
+      ]
+    },
+    {
+      "path": "/axes/y/motor0/driver",
+      "name": "driver",
+      "attributes": [
+        "VIRTUAL",
+        "ONE_OF"
+      ],
+      "settings": [
+        {
+          "path": "/axes/y/motor0/_type",
+          "name": " Type",
+          "type": "select",
+          "default": "NONE",
+          "options": [
+            {
+              "id": 0,
+              "value": "NONE",
+              "text": "None"
+            },
+            {
+              "id": 1,
+              "value": "standard_stepper",
+              "text": "Standard Stepper"
+            },
+            {
+              "id": 2,
+              "value": "stepstick",
+              "text": "Stepstick"
+            }
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "path": "/axes/y/motor0/standard_stepper",
+          "name": "standard_stepper",
+          "settings": [
+            {
+              "path": "/axes/y/motor0/standard_stepper/step_pin",
+              "name": "Step Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor0/standard_stepper/direction_pin",
+              "name": "Direction Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor0/standard_stepper/disable_pin",
+              "name": "Disable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/axes/y/motor0/stepstick",
+          "name": "stepstick",
+          "settings": [
+            {
+              "path": "/axes/y/motor0/stepstick/step_pin",
+              "name": "Step Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor0/stepstick/direction_pin",
+              "name": "Direction Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor0/stepstick/disable_pin",
+              "name": "Disable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor0/stepstick/ms1_pin",
+              "name": "Ms1 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor0/stepstick/ms2_pin",
+              "name": "Ms2 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor0/stepstick/ms3_pin",
+              "name": "Ms3 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor0/stepstick/reset_pin",
+              "name": "Reset Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/axes/y/motor1",
+      "name": "motor1",
+      "settings": [
+        {
+          "path": "/axes/y/motor1/limit_neg_pin",
+          "name": "Limit Neg Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/y/motor1/limit_pos_pin",
+          "name": "Limit Pos Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/y/motor1/limit_all_pin",
+          "name": "Limit All Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/y/motor1/hard_limits",
+          "name": "Hard Limits",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "path": "/axes/y/motor1/pulloff_mm",
+          "name": "Pulloff (mm)",
+          "type": "float",
+          "default": 1,
+          "min": 0.1,
+          "max": 100000
+        }
+      ]
+    },
+    {
+      "path": "/axes/y/motor1/driver",
+      "name": "driver",
+      "attributes": [
+        "VIRTUAL",
+        "ONE_OF"
+      ],
+      "settings": [
+        {
+          "path": "/axes/y/motor1/_type",
+          "name": " Type",
+          "type": "select",
+          "default": "NONE",
+          "options": [
+            {
+              "id": 0,
+              "value": "NONE",
+              "text": "None"
+            },
+            {
+              "id": 1,
+              "value": "standard_stepper",
+              "text": "Standard Stepper"
+            },
+            {
+              "id": 2,
+              "value": "stepstick",
+              "text": "Stepstick"
+            }
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "path": "/axes/y/motor1/standard_stepper",
+          "name": "standard_stepper",
+          "settings": [
+            {
+              "path": "/axes/y/motor1/standard_stepper/step_pin",
+              "name": "Step Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor1/standard_stepper/direction_pin",
+              "name": "Direction Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor1/standard_stepper/disable_pin",
+              "name": "Disable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/axes/y/motor1/stepstick",
+          "name": "stepstick",
+          "settings": [
+            {
+              "path": "/axes/y/motor1/stepstick/step_pin",
+              "name": "Step Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor1/stepstick/direction_pin",
+              "name": "Direction Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor1/stepstick/disable_pin",
+              "name": "Disable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor1/stepstick/ms1_pin",
+              "name": "Ms1 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor1/stepstick/ms2_pin",
+              "name": "Ms2 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor1/stepstick/ms3_pin",
+              "name": "Ms3 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/y/motor1/stepstick/reset_pin",
+              "name": "Reset Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/axes/z",
+      "name": "z",
+      "settings": [
+        {
+          "path": "/axes/z/steps_per_mm",
+          "name": "Steps/mm",
+          "type": "float",
+          "default": 80,
+          "min": 0.001,
+          "max": 100000
+        },
+        {
+          "path": "/axes/z/max_rate_mm_per_min",
+          "name": "Max Rate (mm/min)",
+          "type": "float",
+          "default": 1000,
+          "min": 0.001,
+          "max": 250000
+        },
+        {
+          "path": "/axes/z/acceleration_mm_per_sec2",
+          "name": "Acceleration (mm/s²)",
+          "type": "float",
+          "default": 25,
+          "min": 0.001,
+          "max": 100000
+        },
+        {
+          "path": "/axes/z/max_travel_mm",
+          "name": "Max Travel (mm)",
+          "type": "float",
+          "default": 1000,
+          "min": 0.1,
+          "max": 10000000
+        },
+        {
+          "path": "/axes/z/soft_limits",
+          "name": "Soft Limits",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "path": "/axes/z/homing",
+      "name": "homing",
+      "settings": [
+        {
+          "path": "/axes/z/homing/cycle",
+          "name": "Cycle",
+          "type": "int",
+          "default": 0,
+          "min": -1,
+          "max": 6
+        },
+        {
+          "path": "/axes/z/homing/allow_single_axis",
+          "name": "Allow Single Axis",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "path": "/axes/z/homing/positive_direction",
+          "name": "Positive Direction",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "path": "/axes/z/homing/mpos_mm",
+          "name": "Mpos (mm)",
+          "type": "float",
+          "default": 0,
+          "min": -1000000,
+          "max": 1000000
+        },
+        {
+          "path": "/axes/z/homing/feed_mm_per_min",
+          "name": "Feed (mm/min)",
+          "type": "float",
+          "default": 50,
+          "min": 1,
+          "max": 100000
+        },
+        {
+          "path": "/axes/z/homing/seek_mm_per_min",
+          "name": "Seek (mm/min)",
+          "type": "float",
+          "default": 200,
+          "min": 1,
+          "max": 100000
+        },
+        {
+          "path": "/axes/z/homing/settle_ms",
+          "name": "Settle (ms)",
+          "type": "int",
+          "default": 250,
+          "min": 0,
+          "max": 1000
+        },
+        {
+          "path": "/axes/z/homing/seek_scaler",
+          "name": "Seek Scaler",
+          "type": "float",
+          "default": 1.1,
+          "min": 1,
+          "max": 100
+        },
+        {
+          "path": "/axes/z/homing/feed_scaler",
+          "name": "Feed Scaler",
+          "type": "float",
+          "default": 1.1,
+          "min": 1,
+          "max": 100
+        }
+      ]
+    },
+    {
+      "path": "/axes/z/mpg",
+      "name": "mpg",
+      "settings": [
+        {
+          "path": "/axes/z/mpg/a_pin",
+          "name": "A Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/z/mpg/b_pin",
+          "name": "B Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/z/mpg/pulses_per_rev",
+          "name": "Pulses/rev",
+          "type": "int",
+          "default": 1,
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "path": "/axes/z/mpg/gain",
+          "name": "Gain",
+          "type": "float",
+          "default": 1,
+          "min": 0.01,
+          "max": 1000
+        },
+        {
+          "path": "/axes/z/mpg/reverse",
+          "name": "Reverse",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "path": "/axes/z/motor0",
+      "name": "motor0",
+      "settings": [
+        {
+          "path": "/axes/z/motor0/limit_neg_pin",
+          "name": "Limit Neg Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/z/motor0/limit_pos_pin",
+          "name": "Limit Pos Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/z/motor0/limit_all_pin",
+          "name": "Limit All Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/z/motor0/hard_limits",
+          "name": "Hard Limits",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "path": "/axes/z/motor0/pulloff_mm",
+          "name": "Pulloff (mm)",
+          "type": "float",
+          "default": 1,
+          "min": 0.1,
+          "max": 100000
+        }
+      ]
+    },
+    {
+      "path": "/axes/z/motor0/driver",
+      "name": "driver",
+      "attributes": [
+        "VIRTUAL",
+        "ONE_OF"
+      ],
+      "settings": [
+        {
+          "path": "/axes/z/motor0/_type",
+          "name": " Type",
+          "type": "select",
+          "default": "NONE",
+          "options": [
+            {
+              "id": 0,
+              "value": "NONE",
+              "text": "None"
+            },
+            {
+              "id": 1,
+              "value": "standard_stepper",
+              "text": "Standard Stepper"
+            },
+            {
+              "id": 2,
+              "value": "stepstick",
+              "text": "Stepstick"
+            }
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "path": "/axes/z/motor0/standard_stepper",
+          "name": "standard_stepper",
+          "settings": [
+            {
+              "path": "/axes/z/motor0/standard_stepper/step_pin",
+              "name": "Step Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor0/standard_stepper/direction_pin",
+              "name": "Direction Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor0/standard_stepper/disable_pin",
+              "name": "Disable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/axes/z/motor0/stepstick",
+          "name": "stepstick",
+          "settings": [
+            {
+              "path": "/axes/z/motor0/stepstick/step_pin",
+              "name": "Step Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor0/stepstick/direction_pin",
+              "name": "Direction Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor0/stepstick/disable_pin",
+              "name": "Disable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor0/stepstick/ms1_pin",
+              "name": "Ms1 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor0/stepstick/ms2_pin",
+              "name": "Ms2 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor0/stepstick/ms3_pin",
+              "name": "Ms3 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor0/stepstick/reset_pin",
+              "name": "Reset Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/axes/z/motor1",
+      "name": "motor1",
+      "settings": [
+        {
+          "path": "/axes/z/motor1/limit_neg_pin",
+          "name": "Limit Neg Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/z/motor1/limit_pos_pin",
+          "name": "Limit Pos Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/z/motor1/limit_all_pin",
+          "name": "Limit All Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/axes/z/motor1/hard_limits",
+          "name": "Hard Limits",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "path": "/axes/z/motor1/pulloff_mm",
+          "name": "Pulloff (mm)",
+          "type": "float",
+          "default": 1,
+          "min": 0.1,
+          "max": 100000
+        }
+      ]
+    },
+    {
+      "path": "/axes/z/motor1/driver",
+      "name": "driver",
+      "attributes": [
+        "VIRTUAL",
+        "ONE_OF"
+      ],
+      "settings": [
+        {
+          "path": "/axes/z/motor1/_type",
+          "name": " Type",
+          "type": "select",
+          "default": "NONE",
+          "options": [
+            {
+              "id": 0,
+              "value": "NONE",
+              "text": "None"
+            },
+            {
+              "id": 1,
+              "value": "standard_stepper",
+              "text": "Standard Stepper"
+            },
+            {
+              "id": 2,
+              "value": "stepstick",
+              "text": "Stepstick"
+            }
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "path": "/axes/z/motor1/standard_stepper",
+          "name": "standard_stepper",
+          "settings": [
+            {
+              "path": "/axes/z/motor1/standard_stepper/step_pin",
+              "name": "Step Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor1/standard_stepper/direction_pin",
+              "name": "Direction Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor1/standard_stepper/disable_pin",
+              "name": "Disable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/axes/z/motor1/stepstick",
+          "name": "stepstick",
+          "settings": [
+            {
+              "path": "/axes/z/motor1/stepstick/step_pin",
+              "name": "Step Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor1/stepstick/direction_pin",
+              "name": "Direction Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor1/stepstick/disable_pin",
+              "name": "Disable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor1/stepstick/ms1_pin",
+              "name": "Ms1 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor1/stepstick/ms2_pin",
+              "name": "Ms2 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor1/stepstick/ms3_pin",
+              "name": "Ms3 Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/axes/z/motor1/stepstick/reset_pin",
+              "name": "Reset Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/macros",
+      "name": "macros",
+      "settings": [
+        {
+          "path": "/macros/startup_line0",
+          "name": "Startup Line0",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 256
+        },
+        {
+          "path": "/macros/startup_line1",
+          "name": "Startup Line1",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 256
+        },
+        {
+          "path": "/macros/Macro0",
+          "name": "Macro0",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 256
+        },
+        {
+          "path": "/macros/Macro1",
+          "name": "Macro1",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 256
+        },
+        {
+          "path": "/macros/Macro2",
+          "name": "Macro2",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 256
+        },
+        {
+          "path": "/macros/Macro3",
+          "name": "Macro3",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 256
+        },
+        {
+          "path": "/macros/after_homing",
+          "name": "After Homing",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 256
+        },
+        {
+          "path": "/macros/after_reset",
+          "name": "After Reset",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 256
+        },
+        {
+          "path": "/macros/after_unlock",
+          "name": "After Unlock",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 256
+        }
+      ]
+    },
+    {
+      "path": "/control",
+      "name": "control",
+      "settings": [
+        {
+          "path": "/control/safety_door_pin",
+          "name": "Safety Door Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/control/reset_pin",
+          "name": "Reset Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/control/feed_hold_pin",
+          "name": "Feed Hold Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/control/cycle_start_pin",
+          "name": "Cycle Start Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/control/macro0_pin",
+          "name": "Macro0 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/control/macro1_pin",
+          "name": "Macro1 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/control/macro2_pin",
+          "name": "Macro2 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/control/macro3_pin",
+          "name": "Macro3 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/control/fault_pin",
+          "name": "Fault Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/control/estop_pin",
+          "name": "Estop Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/control/homing_button_pin",
+          "name": "Homing Button Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/status_outputs",
+      "name": "status_outputs",
+      "settings": [
+        {
+          "path": "/status_outputs/report_interval_ms",
+          "name": "Report Interval (ms)",
+          "type": "int",
+          "default": 500,
+          "min": 100,
+          "max": 5000
+        },
+        {
+          "path": "/status_outputs/idle_pin",
+          "name": "Idle Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/status_outputs/run_pin",
+          "name": "Run Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/status_outputs/hold_pin",
+          "name": "Hold Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/status_outputs/alarm_pin",
+          "name": "Alarm Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/user_outputs",
+      "name": "user_outputs",
+      "settings": [
+        {
+          "path": "/user_outputs/analog0_pin",
+          "name": "Analog0 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/user_outputs/analog1_pin",
+          "name": "Analog1 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/user_outputs/analog2_pin",
+          "name": "Analog2 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/user_outputs/analog3_pin",
+          "name": "Analog3 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/user_outputs/analog0_hz",
+          "name": "Analog0 Hz",
+          "type": "int",
+          "default": 5000,
+          "min": 1,
+          "max": 20000000
+        },
+        {
+          "path": "/user_outputs/analog1_hz",
+          "name": "Analog1 Hz",
+          "type": "int",
+          "default": 5000,
+          "min": 1,
+          "max": 20000000
+        },
+        {
+          "path": "/user_outputs/analog2_hz",
+          "name": "Analog2 Hz",
+          "type": "int",
+          "default": 5000,
+          "min": 1,
+          "max": 20000000
+        },
+        {
+          "path": "/user_outputs/analog3_hz",
+          "name": "Analog3 Hz",
+          "type": "int",
+          "default": 5000,
+          "min": 1,
+          "max": 20000000
+        },
+        {
+          "path": "/user_outputs/digital0_pin",
+          "name": "Digital0 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/user_outputs/digital1_pin",
+          "name": "Digital1 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/user_outputs/digital2_pin",
+          "name": "Digital2 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/user_outputs/digital3_pin",
+          "name": "Digital3 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/user_outputs/digital4_pin",
+          "name": "Digital4 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/user_outputs/digital5_pin",
+          "name": "Digital5 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/user_outputs/digital6_pin",
+          "name": "Digital6 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        },
+        {
+          "path": "/user_outputs/digital7_pin",
+          "name": "Digital7 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Output"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/user_inputs",
+      "name": "user_inputs",
+      "settings": [
+        {
+          "path": "/user_inputs/analog0_pin",
+          "name": "Analog0 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/user_inputs/analog1_pin",
+          "name": "Analog1 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/user_inputs/analog2_pin",
+          "name": "Analog2 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/user_inputs/analog3_pin",
+          "name": "Analog3 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/user_inputs/digital0_pin",
+          "name": "Digital0 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/user_inputs/digital1_pin",
+          "name": "Digital1 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/user_inputs/digital2_pin",
+          "name": "Digital2 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/user_inputs/digital3_pin",
+          "name": "Digital3 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/user_inputs/digital4_pin",
+          "name": "Digital4 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/user_inputs/digital5_pin",
+          "name": "Digital5 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/user_inputs/digital6_pin",
+          "name": "Digital6 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        },
+        {
+          "path": "/user_inputs/digital7_pin",
+          "name": "Digital7 Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "Input"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/synchro",
+      "name": "synchro",
+      "settings": [
+        {
+          "path": "/synchro/index_pin",
+          "name": "Index Pin",
+          "type": "pin",
+          "default": "NO_PIN",
+          "caps": [
+            "GPIO",
+            "Input"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/spindle",
+      "name": "spindle",
+      "attributes": [
+        "VIRTUAL",
+        "ONE_OF"
+      ],
+      "settings": [
+        {
+          "path": "/_type",
+          "name": " Type",
+          "type": "select",
+          "default": "NONE",
+          "options": [
+            {
+              "id": 0,
+              "value": "NONE",
+              "text": "None"
+            },
+            {
+              "id": 1,
+              "value": "NoSpindle",
+              "text": "NoSpindle"
+            },
+            {
+              "id": 2,
+              "value": "DAC",
+              "text": "DAC"
+            },
+            {
+              "id": 3,
+              "value": "H100",
+              "text": "H100"
+            },
+            {
+              "id": 4,
+              "value": "Huanyang",
+              "text": "Huanyang"
+            },
+            {
+              "id": 5,
+              "value": "YL620",
+              "text": "YL620"
+            },
+            {
+              "id": 6,
+              "value": "SiemensV20",
+              "text": "SiemensV20"
+            },
+            {
+              "id": 7,
+              "value": "NowForever",
+              "text": "NowForever"
+            },
+            {
+              "id": 8,
+              "value": "H2A",
+              "text": "H2A"
+            },
+            {
+              "id": 9,
+              "value": "DanfossVLT2800",
+              "text": "DanfossVLT2800"
+            },
+            {
+              "id": 10,
+              "value": "PWM",
+              "text": "PWM"
+            },
+            {
+              "id": 11,
+              "value": "BESC",
+              "text": "BESC"
+            },
+            {
+              "id": 12,
+              "value": "Laser",
+              "text": "Laser"
+            },
+            {
+              "id": 13,
+              "value": "10V",
+              "text": "10V"
+            },
+            {
+              "id": 14,
+              "value": "HBridge",
+              "text": "HBridge"
+            },
+            {
+              "id": 15,
+              "value": "OnOff",
+              "text": "OnOff"
+            },
+            {
+              "id": 16,
+              "value": "Relay",
+              "text": "Relay"
+            }
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "path": "/NoSpindle",
+          "name": "NoSpindle"
+        },
+        {
+          "path": "/DAC",
+          "name": "DAC"
+        },
+        {
+          "path": "/H100",
+          "name": "H100",
+          "settings": [
+            {
+              "path": "/H100/uart_num",
+              "name": "UART Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 10000000
+            },
+            {
+              "path": "/H100/modbus_id",
+              "name": "Modbus Id",
+              "type": "int",
+              "default": 1,
+              "min": 0,
+              "max": 247
+            },
+            {
+              "path": "/H100/spinup_ms",
+              "name": "Spinup (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/H100/spindown_ms",
+              "name": "Spindown (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/H100/tool_num",
+              "name": "Tool Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "path": "/H100/speed_map",
+              "name": "Speed Map",
+              "type": "string",
+              "default": "0=0% 750=25% 1500=50% 3000=100%",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/H100/off_on_alarm",
+              "name": "Off On Alarm",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/H100/m6_macro",
+              "name": "M6 Macro",
+              "type": "string",
+              "default": "",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/H100/atc",
+              "name": "ATC",
+              "type": "select",
+              "default": "NONE",
+              "options": [
+                {
+                  "id": 0,
+                  "value": "NONE",
+                  "text": "None"
+                },
+                {
+                  "id": 1,
+                  "value": "atc_manual",
+                  "text": "ATC Manual"
+                },
+                {
+                  "id": 2,
+                  "value": "atc_tool_table",
+                  "text": "ATC Tool Table"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/Huanyang",
+          "name": "Huanyang",
+          "settings": [
+            {
+              "path": "/Huanyang/uart_num",
+              "name": "UART Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 10000000
+            },
+            {
+              "path": "/Huanyang/modbus_id",
+              "name": "Modbus Id",
+              "type": "int",
+              "default": 1,
+              "min": 0,
+              "max": 247
+            },
+            {
+              "path": "/Huanyang/spinup_ms",
+              "name": "Spinup (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/Huanyang/spindown_ms",
+              "name": "Spindown (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/Huanyang/tool_num",
+              "name": "Tool Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "path": "/Huanyang/speed_map",
+              "name": "Speed Map",
+              "type": "string",
+              "default": "0=0% 750=25% 1500=50% 3000=100%",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/Huanyang/off_on_alarm",
+              "name": "Off On Alarm",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/Huanyang/m6_macro",
+              "name": "M6 Macro",
+              "type": "string",
+              "default": "",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/Huanyang/atc",
+              "name": "ATC",
+              "type": "select",
+              "default": "NONE",
+              "options": [
+                {
+                  "id": 0,
+                  "value": "NONE",
+                  "text": "None"
+                },
+                {
+                  "id": 1,
+                  "value": "atc_manual",
+                  "text": "ATC Manual"
+                },
+                {
+                  "id": 2,
+                  "value": "atc_tool_table",
+                  "text": "ATC Tool Table"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/YL620",
+          "name": "YL620",
+          "settings": [
+            {
+              "path": "/YL620/uart_num",
+              "name": "UART Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 10000000
+            },
+            {
+              "path": "/YL620/modbus_id",
+              "name": "Modbus Id",
+              "type": "int",
+              "default": 1,
+              "min": 0,
+              "max": 247
+            },
+            {
+              "path": "/YL620/spinup_ms",
+              "name": "Spinup (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/YL620/spindown_ms",
+              "name": "Spindown (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/YL620/tool_num",
+              "name": "Tool Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "path": "/YL620/speed_map",
+              "name": "Speed Map",
+              "type": "string",
+              "default": "0=0% 750=25% 1500=50% 3000=100%",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/YL620/off_on_alarm",
+              "name": "Off On Alarm",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/YL620/m6_macro",
+              "name": "M6 Macro",
+              "type": "string",
+              "default": "",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/YL620/atc",
+              "name": "ATC",
+              "type": "select",
+              "default": "NONE",
+              "options": [
+                {
+                  "id": 0,
+                  "value": "NONE",
+                  "text": "None"
+                },
+                {
+                  "id": 1,
+                  "value": "atc_manual",
+                  "text": "ATC Manual"
+                },
+                {
+                  "id": 2,
+                  "value": "atc_tool_table",
+                  "text": "ATC Tool Table"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/SiemensV20",
+          "name": "SiemensV20",
+          "settings": [
+            {
+              "path": "/SiemensV20/uart_num",
+              "name": "UART Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 10000000
+            },
+            {
+              "path": "/SiemensV20/modbus_id",
+              "name": "Modbus Id",
+              "type": "int",
+              "default": 1,
+              "min": 0,
+              "max": 247
+            },
+            {
+              "path": "/SiemensV20/spinup_ms",
+              "name": "Spinup (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/SiemensV20/spindown_ms",
+              "name": "Spindown (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/SiemensV20/tool_num",
+              "name": "Tool Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "path": "/SiemensV20/speed_map",
+              "name": "Speed Map",
+              "type": "string",
+              "default": "0=0% 750=25% 1500=50% 3000=100%",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/SiemensV20/off_on_alarm",
+              "name": "Off On Alarm",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/SiemensV20/m6_macro",
+              "name": "M6 Macro",
+              "type": "string",
+              "default": "",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/SiemensV20/atc",
+              "name": "ATC",
+              "type": "select",
+              "default": "NONE",
+              "options": [
+                {
+                  "id": 0,
+                  "value": "NONE",
+                  "text": "None"
+                },
+                {
+                  "id": 1,
+                  "value": "atc_manual",
+                  "text": "ATC Manual"
+                },
+                {
+                  "id": 2,
+                  "value": "atc_tool_table",
+                  "text": "ATC Tool Table"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/NowForever",
+          "name": "NowForever",
+          "settings": [
+            {
+              "path": "/NowForever/uart_num",
+              "name": "UART Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 10000000
+            },
+            {
+              "path": "/NowForever/modbus_id",
+              "name": "Modbus Id",
+              "type": "int",
+              "default": 1,
+              "min": 0,
+              "max": 247
+            },
+            {
+              "path": "/NowForever/spinup_ms",
+              "name": "Spinup (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/NowForever/spindown_ms",
+              "name": "Spindown (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/NowForever/tool_num",
+              "name": "Tool Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "path": "/NowForever/speed_map",
+              "name": "Speed Map",
+              "type": "string",
+              "default": "0=0% 750=25% 1500=50% 3000=100%",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/NowForever/off_on_alarm",
+              "name": "Off On Alarm",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/NowForever/m6_macro",
+              "name": "M6 Macro",
+              "type": "string",
+              "default": "",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/NowForever/atc",
+              "name": "ATC",
+              "type": "select",
+              "default": "NONE",
+              "options": [
+                {
+                  "id": 0,
+                  "value": "NONE",
+                  "text": "None"
+                },
+                {
+                  "id": 1,
+                  "value": "atc_manual",
+                  "text": "ATC Manual"
+                },
+                {
+                  "id": 2,
+                  "value": "atc_tool_table",
+                  "text": "ATC Tool Table"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/H2A",
+          "name": "H2A",
+          "settings": [
+            {
+              "path": "/H2A/uart_num",
+              "name": "UART Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 10000000
+            },
+            {
+              "path": "/H2A/modbus_id",
+              "name": "Modbus Id",
+              "type": "int",
+              "default": 1,
+              "min": 0,
+              "max": 247
+            },
+            {
+              "path": "/H2A/spinup_ms",
+              "name": "Spinup (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/H2A/spindown_ms",
+              "name": "Spindown (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/H2A/tool_num",
+              "name": "Tool Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "path": "/H2A/speed_map",
+              "name": "Speed Map",
+              "type": "string",
+              "default": "0=0% 750=25% 1500=50% 3000=100%",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/H2A/off_on_alarm",
+              "name": "Off On Alarm",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/H2A/m6_macro",
+              "name": "M6 Macro",
+              "type": "string",
+              "default": "",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/H2A/atc",
+              "name": "ATC",
+              "type": "select",
+              "default": "NONE",
+              "options": [
+                {
+                  "id": 0,
+                  "value": "NONE",
+                  "text": "None"
+                },
+                {
+                  "id": 1,
+                  "value": "atc_manual",
+                  "text": "ATC Manual"
+                },
+                {
+                  "id": 2,
+                  "value": "atc_tool_table",
+                  "text": "ATC Tool Table"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/DanfossVLT2800",
+          "name": "DanfossVLT2800",
+          "settings": [
+            {
+              "path": "/DanfossVLT2800/uart_num",
+              "name": "UART Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 10000000
+            },
+            {
+              "path": "/DanfossVLT2800/modbus_id",
+              "name": "Modbus Id",
+              "type": "int",
+              "default": 1,
+              "min": 0,
+              "max": 247
+            },
+            {
+              "path": "/DanfossVLT2800/spinup_ms",
+              "name": "Spinup (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/DanfossVLT2800/spindown_ms",
+              "name": "Spindown (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/DanfossVLT2800/tool_num",
+              "name": "Tool Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "path": "/DanfossVLT2800/speed_map",
+              "name": "Speed Map",
+              "type": "string",
+              "default": "0=0% 750=25% 1500=50% 3000=100%",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/DanfossVLT2800/off_on_alarm",
+              "name": "Off On Alarm",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/DanfossVLT2800/m6_macro",
+              "name": "M6 Macro",
+              "type": "string",
+              "default": "",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/DanfossVLT2800/atc",
+              "name": "ATC",
+              "type": "select",
+              "default": "NONE",
+              "options": [
+                {
+                  "id": 0,
+                  "value": "NONE",
+                  "text": "None"
+                },
+                {
+                  "id": 1,
+                  "value": "atc_manual",
+                  "text": "ATC Manual"
+                },
+                {
+                  "id": 2,
+                  "value": "atc_tool_table",
+                  "text": "ATC Tool Table"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/PWM",
+          "name": "PWM",
+          "settings": [
+            {
+              "path": "/PWM/pwm_hz",
+              "name": "PWM Hz",
+              "type": "int",
+              "default": 5000,
+              "min": 1,
+              "max": 20000000
+            },
+            {
+              "path": "/PWM/direction_pin",
+              "name": "Direction Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/PWM/output_pin",
+              "name": "Output Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output",
+                "PWM"
+              ]
+            },
+            {
+              "path": "/PWM/enable_pin",
+              "name": "Enable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/PWM/disable_with_s0",
+              "name": "Disable With S0",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/PWM/s0_with_disable",
+              "name": "S0 With Disable",
+              "type": "bool",
+              "default": true
+            },
+            {
+              "path": "/PWM/spinup_ms",
+              "name": "Spinup (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/PWM/spindown_ms",
+              "name": "Spindown (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/PWM/tool_num",
+              "name": "Tool Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "path": "/PWM/speed_map",
+              "name": "Speed Map",
+              "type": "string",
+              "default": "0=0% 750=25% 1500=50% 3000=100%",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/PWM/off_on_alarm",
+              "name": "Off On Alarm",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/PWM/m6_macro",
+              "name": "M6 Macro",
+              "type": "string",
+              "default": "",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/PWM/atc",
+              "name": "ATC",
+              "type": "select",
+              "default": "NONE",
+              "options": [
+                {
+                  "id": 0,
+                  "value": "NONE",
+                  "text": "None"
+                },
+                {
+                  "id": 1,
+                  "value": "atc_manual",
+                  "text": "ATC Manual"
+                },
+                {
+                  "id": 2,
+                  "value": "atc_tool_table",
+                  "text": "ATC Tool Table"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/BESC",
+          "name": "BESC",
+          "settings": [
+            {
+              "path": "/BESC/pwm_hz",
+              "name": "PWM Hz",
+              "type": "int",
+              "default": 5000,
+              "min": 1,
+              "max": 20000000
+            },
+            {
+              "path": "/BESC/direction_pin",
+              "name": "Direction Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            },
+            {
+              "path": "/BESC/output_pin",
+              "name": "Output Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output",
+                "PWM"
+              ]
+            },
+            {
+              "path": "/BESC/enable_pin",
+              "name": "Enable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            },
+            {
+              "path": "/BESC/disable_with_s0",
+              "name": "Disable With S0",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/BESC/s0_with_disable",
+              "name": "S0 With Disable",
+              "type": "bool",
+              "default": true
+            },
+            {
+              "path": "/BESC/spinup_ms",
+              "name": "Spinup (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/BESC/spindown_ms",
+              "name": "Spindown (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/BESC/tool_num",
+              "name": "Tool Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "path": "/BESC/speed_map",
+              "name": "Speed Map",
+              "type": "string",
+              "default": "0=0% 750=25% 1500=50% 3000=100%",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/BESC/off_on_alarm",
+              "name": "Off On Alarm",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/BESC/m6_macro",
+              "name": "M6 Macro",
+              "type": "string",
+              "default": "",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/BESC/atc",
+              "name": "ATC",
+              "type": "select",
+              "default": "NONE",
+              "options": [
+                {
+                  "id": 0,
+                  "value": "NONE",
+                  "text": "None"
+                },
+                {
+                  "id": 1,
+                  "value": "atc_manual",
+                  "text": "ATC Manual"
+                },
+                {
+                  "id": 2,
+                  "value": "atc_tool_table",
+                  "text": "ATC Tool Table"
+                }
+              ]
+            },
+            {
+              "path": "/BESC/min_pulse_us",
+              "name": "Min Pulse (us)",
+              "type": "int",
+              "default": 900,
+              "min": 500,
+              "max": 3000
+            },
+            {
+              "path": "/BESC/max_pulse_us",
+              "name": "Max Pulse (us)",
+              "type": "int",
+              "default": 2200,
+              "min": 500,
+              "max": 3000
+            }
+          ]
+        },
+        {
+          "path": "/Laser",
+          "name": "Laser",
+          "settings": [
+            {
+              "path": "/Laser/pwm_hz",
+              "name": "PWM Hz",
+              "type": "int",
+              "default": 5000,
+              "min": 1000,
+              "max": 100000
+            },
+            {
+              "path": "/Laser/output_pin",
+              "name": "Output Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output",
+                "PWM"
+              ]
+            },
+            {
+              "path": "/Laser/enable_pin",
+              "name": "Enable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            },
+            {
+              "path": "/Laser/disable_with_s0",
+              "name": "Disable With S0",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/Laser/s0_with_disable",
+              "name": "S0 With Disable",
+              "type": "bool",
+              "default": true
+            },
+            {
+              "path": "/Laser/spinup_ms",
+              "name": "Spinup (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/Laser/spindown_ms",
+              "name": "Spindown (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/Laser/tool_num",
+              "name": "Tool Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "path": "/Laser/speed_map",
+              "name": "Speed Map",
+              "type": "string",
+              "default": "0=0% 750=25% 1500=50% 3000=100%",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/Laser/off_on_alarm",
+              "name": "Off On Alarm",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/Laser/m6_macro",
+              "name": "M6 Macro",
+              "type": "string",
+              "default": "",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/Laser/atc",
+              "name": "ATC",
+              "type": "select",
+              "default": "NONE",
+              "options": [
+                {
+                  "id": 0,
+                  "value": "NONE",
+                  "text": "None"
+                },
+                {
+                  "id": 1,
+                  "value": "atc_manual",
+                  "text": "ATC Manual"
+                },
+                {
+                  "id": 2,
+                  "value": "atc_tool_table",
+                  "text": "ATC Tool Table"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/10V",
+          "name": "10V",
+          "settings": [
+            {
+              "path": "/10V/forward_pin",
+              "name": "Forward Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            },
+            {
+              "path": "/10V/reverse_pin",
+              "name": "Reverse Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            },
+            {
+              "path": "/10V/pwm_hz",
+              "name": "PWM Hz",
+              "type": "int",
+              "default": 5000,
+              "min": 1,
+              "max": 20000000
+            },
+            {
+              "path": "/10V/direction_pin",
+              "name": "Direction Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            },
+            {
+              "path": "/10V/output_pin",
+              "name": "Output Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output",
+                "PWM"
+              ]
+            },
+            {
+              "path": "/10V/enable_pin",
+              "name": "Enable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            },
+            {
+              "path": "/10V/disable_with_s0",
+              "name": "Disable With S0",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/10V/s0_with_disable",
+              "name": "S0 With Disable",
+              "type": "bool",
+              "default": true
+            },
+            {
+              "path": "/10V/spinup_ms",
+              "name": "Spinup (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/10V/spindown_ms",
+              "name": "Spindown (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/10V/tool_num",
+              "name": "Tool Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "path": "/10V/speed_map",
+              "name": "Speed Map",
+              "type": "string",
+              "default": "0=0% 750=25% 1500=50% 3000=100%",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/10V/off_on_alarm",
+              "name": "Off On Alarm",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/10V/m6_macro",
+              "name": "M6 Macro",
+              "type": "string",
+              "default": "",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/10V/atc",
+              "name": "ATC",
+              "type": "select",
+              "default": "NONE",
+              "options": [
+                {
+                  "id": 0,
+                  "value": "NONE",
+                  "text": "None"
+                },
+                {
+                  "id": 1,
+                  "value": "atc_manual",
+                  "text": "ATC Manual"
+                },
+                {
+                  "id": 2,
+                  "value": "atc_tool_table",
+                  "text": "ATC Tool Table"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/HBridge",
+          "name": "HBridge",
+          "settings": [
+            {
+              "path": "/HBridge/pwm_hz",
+              "name": "PWM Hz",
+              "type": "int",
+              "default": 5000,
+              "min": 1,
+              "max": 20000000
+            },
+            {
+              "path": "/HBridge/output_cw_pin",
+              "name": "Output Cw Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/HBridge/output_ccw_pin",
+              "name": "Output Ccw Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/HBridge/enable_pin",
+              "name": "Enable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            },
+            {
+              "path": "/HBridge/disable_with_s0",
+              "name": "Disable With S0",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/HBridge/spinup_ms",
+              "name": "Spinup (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/HBridge/spindown_ms",
+              "name": "Spindown (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/HBridge/tool_num",
+              "name": "Tool Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "path": "/HBridge/speed_map",
+              "name": "Speed Map",
+              "type": "string",
+              "default": "0=0% 750=25% 1500=50% 3000=100%",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/HBridge/off_on_alarm",
+              "name": "Off On Alarm",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/HBridge/m6_macro",
+              "name": "M6 Macro",
+              "type": "string",
+              "default": "",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/HBridge/atc",
+              "name": "ATC",
+              "type": "select",
+              "default": "NONE",
+              "options": [
+                {
+                  "id": 0,
+                  "value": "NONE",
+                  "text": "None"
+                },
+                {
+                  "id": 1,
+                  "value": "atc_manual",
+                  "text": "ATC Manual"
+                },
+                {
+                  "id": 2,
+                  "value": "atc_tool_table",
+                  "text": "ATC Tool Table"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/OnOff",
+          "name": "OnOff",
+          "settings": [
+            {
+              "path": "/OnOff/output_pin",
+              "name": "Output Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/OnOff/enable_pin",
+              "name": "Enable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            },
+            {
+              "path": "/OnOff/disable_with_s0",
+              "name": "Disable With S0",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/OnOff/s0_with_disable",
+              "name": "S0 With Disable",
+              "type": "bool",
+              "default": true
+            },
+            {
+              "path": "/OnOff/spinup_ms",
+              "name": "Spinup (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/OnOff/spindown_ms",
+              "name": "Spindown (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/OnOff/tool_num",
+              "name": "Tool Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "path": "/OnOff/speed_map",
+              "name": "Speed Map",
+              "type": "string",
+              "default": "0=0% 750=25% 1500=50% 3000=100%",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/OnOff/off_on_alarm",
+              "name": "Off On Alarm",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/OnOff/m6_macro",
+              "name": "M6 Macro",
+              "type": "string",
+              "default": "",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/OnOff/atc",
+              "name": "ATC",
+              "type": "select",
+              "default": "NONE",
+              "options": [
+                {
+                  "id": 0,
+                  "value": "NONE",
+                  "text": "None"
+                },
+                {
+                  "id": 1,
+                  "value": "atc_manual",
+                  "text": "ATC Manual"
+                },
+                {
+                  "id": 2,
+                  "value": "atc_tool_table",
+                  "text": "ATC Tool Table"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/Relay",
+          "name": "Relay",
+          "settings": [
+            {
+              "path": "/Relay/output_pin",
+              "name": "Output Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Output"
+              ]
+            },
+            {
+              "path": "/Relay/enable_pin",
+              "name": "Enable Pin",
+              "type": "pin",
+              "default": "NO_PIN",
+              "caps": [
+                "Input"
+              ]
+            },
+            {
+              "path": "/Relay/disable_with_s0",
+              "name": "Disable With S0",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/Relay/s0_with_disable",
+              "name": "S0 With Disable",
+              "type": "bool",
+              "default": true
+            },
+            {
+              "path": "/Relay/spinup_ms",
+              "name": "Spinup (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/Relay/spindown_ms",
+              "name": "Spindown (ms)",
+              "type": "int",
+              "default": 0,
+              "min": 0,
+              "max": 60000
+            },
+            {
+              "path": "/Relay/tool_num",
+              "name": "Tool Num",
+              "type": "int",
+              "default": -1,
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "path": "/Relay/speed_map",
+              "name": "Speed Map",
+              "type": "string",
+              "default": "0=0% 750=25% 1500=50% 3000=100%",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/Relay/off_on_alarm",
+              "name": "Off On Alarm",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "path": "/Relay/m6_macro",
+              "name": "M6 Macro",
+              "type": "string",
+              "default": "",
+              "minLen": 0,
+              "maxLen": 256
+            },
+            {
+              "path": "/Relay/atc",
+              "name": "ATC",
+              "type": "select",
+              "default": "NONE",
+              "options": [
+                {
+                  "id": 0,
+                  "value": "NONE",
+                  "text": "None"
+                },
+                {
+                  "id": 1,
+                  "value": "atc_manual",
+                  "text": "ATC Manual"
+                },
+                {
+                  "id": 2,
+                  "value": "atc_tool_table",
+                  "text": "ATC Tool Table"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/atc",
+      "name": "atc",
+      "attributes": [
+        "VIRTUAL",
+        "ONE_OF",
+        "HIDDEN"
+      ],
+      "groups": [
+        {
+          "path": "/atc_manual",
+          "name": "atc_manual",
+          "settings": [
+            {
+              "path": "/atc_manual/safe_z_mpos_mm",
+              "name": "Safe Z Mpos (mm)",
+              "type": "float",
+              "default": 50,
+              "min": -100000,
+              "max": 100000
+            },
+            {
+              "path": "/atc_manual/probe_seek_rate_mm_per_min",
+              "name": "Probe Seek Rate (mm/min)",
+              "type": "float",
+              "default": 200,
+              "min": 1,
+              "max": 10000
+            },
+            {
+              "path": "/atc_manual/probe_feed_rate_mm_per_min",
+              "name": "Probe Feed Rate (mm/min)",
+              "type": "float",
+              "default": 80,
+              "min": 1,
+              "max": 10000
+            },
+            {
+              "path": "/atc_manual/change_mpos_mm",
+              "name": "Change Mpos (mm)",
+              "type": "string",
+              "default": "0, 0, 0",
+              "minLen": -1000000,
+              "maxLen": 1000000
+            },
+            {
+              "path": "/atc_manual/ets_mpos_mm",
+              "name": "Ets Mpos (mm)",
+              "type": "string",
+              "default": "0, 0, 0",
+              "minLen": -1000000,
+              "maxLen": 1000000
+            },
+            {
+              "path": "/atc_manual/ets_rapid_z_mpos_mm",
+              "name": "Ets Rapid Z Mpos (mm)",
+              "type": "float",
+              "default": 0,
+              "min": -1000000,
+              "max": 1000000
+            }
+          ]
+        },
+        {
+          "path": "/atc_tool_table",
+          "name": "atc_tool_table"
+        }
+      ]
+    }
+  ]
+}

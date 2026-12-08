@@ -1,0 +1,97 @@
+# Decisions
+
+## Decisions
+- [D1] Single gzipped HTML bundle (`index.html.gz`) via Rollup + Gulp with `manifold-3d` WASM
+  inlined as base64 (`virtual:manifold-wasm`).
+  Why: ESP32 SPIFFS serves a single self-contained file without external CDN access or `file://`
+  CORS issues in Electron ([N1]).
+- [D2] Optional Electron desktop wrapper (`main.js`, `preload.js`) with `contextIsolation: true` and
+  `nodeIntegration: false`, loading `dist/index.html` and injecting `window.serverUrl` via
+  `SERVER_URL`.
+  Why: lets machinists run TouchNC as a kiosk/desktop app on a shop computer or against a remote
+  FluidNC IP during development.
+- [D3] Zero frontend framework (vanilla TypeScript DOM helpers and CSS custom properties).
+  Why: keeps the gzipped bundle compact for ESP32 flash storage and gives direct, low-overhead
+  control over touch events, capture-phase program locks and 20 Hz DRO updates ([N1], [N2]).
+- [D4] Dual stock-simulation engines: 2.5D exact `manifold-3d` WASM layers for flat-endmill 2.5D
+  cuts, and a 3D height-grid Z-buffer in an inline Blob Web Worker for ball/bull/V-bits and complex
+  3D surfacing.
+  Why: 2.5D Clipper2/Manifold produces crisp vertical walls for prismatic mill parts, while the
+  worker height-grid handles 3D tool profiles without freezing the UI ([N3], [N4]).
+- [D5] In-place indentation-based YAML AST (`src/config/yaml.ts`) instead of a generic YAML
+  serializer.
+  Why: preserves user comments, formatting, key order, and controller sections unknown to the
+  TouchNC template ([I7], [B3]).
+- [D6] Single-file local Python simulator and hardware proxy (`fluidnc-web-sim.py` / `sim/`) with
+  `--test-api` for Playwright E2E tests.
+  Why: allows full end-to-end UI testing of alarms, jogging, probing, overrides and SD runs without
+  risking a real CNC machine ([C4], [N5]).
+- [D7] Document capture-phase event blocking (`data-unsafe-while-running` + `body.programRunning`)
+  for the running program lock.
+  Why: prevents accidental touch or keyboard input from reaching DRO zeroing, spindle, file open,
+  tools, or settings controls while a job is running or held ([I1]).
+- [D8] Real-time single-byte commands bypass the 20-entry FIFO HTTP command queue.
+  Why: Pause (`!`), Resume (`~`), Soft Reset (`0x18`), Jog Cancel (`0x85`), and feed/spindle
+  overrides must reach FluidNC immediately even when line commands are queued ([I9]).
+
+## Open questions
+- [Q1] (raised 2026-12-08) Unit-handling inconsistencies when the controller is in inch mode
+  (`G20`): continuous jog sends `$J=G91 F<feed> <axis><dir>1000` without `G21` (1,000 inches in
+  `G20`); `probe.ts` sends `G38.6 Z-<travel> F<feed> P<plate>` with raw mm preference values without
+  `G21`; `tools.ts` sends `$T<n>=` offsets in active units while parsing `[TOOL:` responses as mm.
+  Current behaviour: works in `G21`, mis-scales in `G20` ([R25], [R63], [R64]). Options: always emit
+  explicit `G21` on jog and probe commands and standardize `$T<n>` on mm; convert all jog/probe
+  distances to active units. Recommendation: always emit `G21` on jog and probe commands and keep
+  `$T<n>` in mm.
+- [Q2] (raised 2026-12-08) Case mismatch in continuous jog max-rate lookup: `jogPanel.ts` queries
+  `/axes/${jog.axis}/max_rate_mm_per_min` with uppercase `X`/`Y`/`Z`, whereas `config.yaml` and
+  `machine.ts` use lowercase `/axes/x/...`, causing it to fall back to `1,000 mm/min` ([R24]).
+  Current behaviour: uppercase path lookup. Options: lowercase `jog.axis` in the settings lookup;
+  make `machineSettings.getOrTemplateDefault` case-insensitive. Recommendation: lowercase `jog.axis`
+  (and verify case-insensitivity).
+- [Q3] (raised 2026-12-08) Server URL and WebSocket scheme: `index.html` does not set
+  `window.serverUrl` (so raw `index.html.gz` served from ESP32 prompts for a server URL on load
+  instead of using `location.origin`), and `socket.ts` hardcodes `ws:` by splitting on `:` (breaking
+  `https:`/`wss:` and bare hosts) ([R1], [R3], [X6]). Current behaviour: prompts when
+  `window.serverUrl` is unset and hardcodes `ws:`. Options: default to `location.origin` when served
+  over `http(s):` and derive `ws:`/`wss:` via `new URL(...)`; keep current prompt. Recommendation:
+  default to `location.origin` on `http(s):` and parse with `new URL(...)`.
+- [Q4] (raised 2026-12-08) Browser-local tool reference Z and `T0` guard: `T1`'s absolute reference
+  Z and the measured-tool set live only in `localStorage` (not synced across browsers/devices), and
+  `setCurrentToolOffset` does not guard against `modal.tool == 0` (which would send `$T0=...`)
+  ([R58], [R64]). Current behaviour: `localStorage` only, no `T0` guard. Options: guard `tool >= 1`
+  and keep browser-local tracking; persist measured state on the controller or LocalFS.
+  Recommendation: guard `tool >= 1` immediately and decide whether multi-device sync is needed.
+- [Q5] (raised 2026-12-08) Positioning ops (`Circle`, `Grid`) store coordinates and `Clearance Z` in
+  whatever units were active when entered (not rescaled on `G20`/`G21` switch), unlike
+  conversational milling ops which store canonical mm ([R67], [R68]). Current behaviour: raw active
+  units for point ops, canonical mm for mill ops. Options: store point ops in canonical mm like mill
+  ops; keep current behaviour. Recommendation: store point ops in canonical mm.
+- [Q6] (raised 2026-12-08) File manager subfolder uploads and error handling (`BUG.md` #33, #51,
+  #53, #59): subfolder uploads send `path` only in the multipart body rather than the query string
+  (causing FluidNC to return the root listing), `fs.ts` ignores the server's `status` field, and
+  `parseResponse` can produce `//` paths ([R74], [R76]). Current behaviour: open bugs in `BUG.md`.
+  Options: pass `path` in query string, check `status` and normalize paths; leave as-is.
+  Recommendation: fix per `BUG.md` #33/#51/#53/#59.
+- [Q7] (raised 2026-12-08) IP numpad validation (`BUG.md` #63) and modal reconnect interruption
+  (`BUG.md` #18): IP numpad currently accepts malformed addresses such as `999.1.1.1` or `1..2`, and
+  reconnecting calls `closeModal()` closing whichever user dialog was open ([R3], [R38]). Current
+  behaviour: open bugs in `BUG.md`. Options: validate 4 octets `0`–`255` on IP commit and track the
+  connect modal handle separately; leave as-is. Recommendation: fix both.
+- [Q8] (raised 2026-12-08) ESP32 pin metadata defects: `esp32.ts` lists nonexistent `gpio.29`,
+  `machinetemplate.ts` declares several output pins (stepper disable/reset, spindle enable/dir,
+  `spi.miso_pin`/`mosi_pin`) with inverted `PinCap.Input`/`Output`, and `pindialog.ts` swaps DOM IDs
+  `pin_bias` and `pin_name` ([R85]). Current behaviour: defects present in source. Options: fix pin
+  capability table, template caps and swapped IDs; leave as-is. Recommendation: fix all three with
+  unit tests.
+- [Q9] (raised 2026-12-08) Lathe with `Default Tab = Program` (`BUG.md` #29): `LatheUI` has no
+  `Program` tab, so a Lathe configured with `Default Tab: Program` starts with an empty main area
+  ([R3], [R33]). Current behaviour: open bug in `BUG.md`. Options: fall back to `Manual` when the
+  requested default tab does not exist; hide `Program` from Preferences on Lathe. Recommendation: do
+  both.
+- [Q10] (raised 2026-12-08) `G-code` parser handling of `#` parameters, `[...]` expressions and
+  `O`-words (`BUG.md` #23) plus `G53`/`G28`/`G30` preview (`BUG.md` #60): skipped lines can leave
+  wrong motion state or zero moves in the 3D preview ([R47], [R50]). Current behaviour: warns in
+  validator; parser still partially misinterprets skipped lines. Options: skip lines containing
+  `#`/`[`/`O`-words cleanly in `parser.ts` before interpreting motion; keep current behaviour.
+  Recommendation: skip cleanly in `parser.ts`.

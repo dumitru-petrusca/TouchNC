@@ -1,0 +1,204 @@
+# Machine
+
+## Surfaces
+### Navigation bar and machine controls
+| ID | Name | Handle | Does |
+| --- | --- | --- | --- |
+| [U8] | Nav menu | `#dropdown-menu-button` | [R31], [R32] |
+| [U9] | Units toggle | `#units` | [R20] |
+| [U10] | WCS selector | `#wpos-label` | [R20] |
+| [U11] | Distance toggle | `#distance` | [R20] |
+| [U12] | State badge / Unlock | `#active-state` | [R17], [R29], [R33] |
+| [U13] | Spindle toggle | `#spindle` | [R30] |
+| [U14] | Coolant toggle | `#coolant` | [R30] |
+| [U15] | Primary action button | `#btn-start` | [R29], [R31], [R41], [R72] |
+| [U16] | Stop program menu item | `#Stop program` | [R31] |
+| [U17] | Homing menu item | `#Homing` | [R28] |
+| [U18] | Calculator menu item | `#Calculator` | [R38] |
+
+### DRO, jogging, lathe and MDI
+| ID | Name | Handle | Does |
+| --- | --- | --- | --- |
+| [U19] | Axis work position | `#wpos-x` | [R21], [R22], [R23.1], [R38] |
+| [U20] | Axis Zero / Half / Go to 0 | `#zero-x`, `#half-x`, `#goto0-x` | [R21], [R22], [R23.1] |
+| [U21] | MPG axis lock toggle | `#lock-x` | [R21], [R23], [R23.1] |
+| [U22] | Keyboard jog rate panel | `.keyboardJogPanelClass` | [R24], [R25], [R26], [R27] |
+| [U23] | Lathe manual controls | `#lathe_rpm` | [R34] |
+| [U24] | MDI command rows | `#manual-mdi`, `#mdi` | [R35] |
+
+## Behavior
+### Status, positions and modal state
+- [R17] Every `<...>` status report updates {machineState} (`Idle`, `Run`, `Hold`, `Jog`, `Home`,
+  `Alarm`, `Door0`, `Door1`, `Check`, `Sleep`), feed rate, spindle speed, overrides, accessory flags
+  (`A:`), pin flags (`Pn:`, cleared when absent), MPG bitmask (`MPG:`), lathe RPM (`RPM:`), and SD
+  progress (`SD:`). When `|SD:` is present while the state tag is `Idle`, TouchNC promotes
+  {machineState} to `Run`. [U12] displays `"Manual"` for `Idle`, `"<feed> <unit> <rpm> CW|CCW|Off"`
+  for `Run`, and the state name otherwise ([P3]).
+  - [E6] ([R17]): `<Run|MPos:0,0,0|FS:800,12000|A:S>` in `G21` → [U12] shows `800 mm/min 12000 CW`.
+- [R18] Each status report updates {positions} in millimetres: when `MPos:` is present,
+  `wpos = mpos - wco`; when `WPos:` is present, `mpos = wpos + wco`; `WCO:` updates `wco`. Once per
+  session on first connect, TouchNC queries X and Y `homing/mpos_mm`, `homing/positive_direction`
+  and `max_travel_mm` via plain HTTP ([C1]) to populate {machineLimits} for program bounds checks.
+  Timing: queried once on first WebSocket open.
+  Order: after UI build and `$G`/`?`.
+  Overlap: guarded by a one-shot flag (`machineBboxAsked`).
+  Failure: failed limit queries leave that axis limit at `Infinity`.
+- [R19] Every `[GC:...]` report updates {modal} (motion, WCS, plane, units, distance, feed mode,
+  program state, spindle, mist, flood, parking, tool, feed rate, spindle speed). Nav bar labels show
+  `T<tool>` and plane (`G17`→`XY`, `G18`→`XZ`, `G19`→`YZ`).
+- [R20] Tapping [U9] toggles `G21` (`mm`) and `G20` (`in`) followed by `$G`; tapping [U10] cycles
+  WCS `G54` → `G55` → `G56` → `G57` → `G58` → `G59` → `G54`; tapping [U11] toggles `G90` (`ABS`) and
+  `G91` (`INC`) ([C1]). All three are disabled while {RunningOrHeld} and locked while
+  {ProgramLocked} ([I1]).
+  Timing: single queued command (+ `?`, plus `$G` for units).
+  Order: UI updates when the controller reports the new modal state.
+  Overlap: queued FIFO ([R8]).
+  Failure: controller `error:` is logged to {messagesLog}.
+- [R20.1] Otherwise: unknown status report fields or unsupported modal codes in `[GC:...]` are
+  ignored without corrupting {machineState}, {positions}, or {modal}.
+
+### DRO and manual axis actions
+- [R21] The DRO renders one row per {Axis} showing the axis letter, work position [U19], muted
+  machine position (`#mpos-<axis>`), and action buttons [U20] and [U21]. Coordinates convert from
+  internal millimetres to active units and format with 2 decimals in `G21` (mm) and 3 decimals in
+  `G20` (in). While {ProgramLocked}, [U19] stays readable as a large plain readout with input
+  blocked ([I1]).
+  - [E7] ([R21]): `wpos[0] = 25.4` mm → `#wpos-x` shows `25.40` in `G21` and `1.000` in `G20`.
+- [R22] DRO axis actions send work-coordinate commands ([C1]) and are locked while {ProgramLocked}:
+  tapping [U19] opens the float numpad with `Get` (current WPos), `Set` (`G10 L20 P0 <axis><v>`),
+  and `Go` (`G90 G0 <axis><v>`); `Zero` sends `G10 L20 P0 <AXIS>0`; `1/2` sends
+  `G10 L20 P0 <AXIS><wpos/2>` in current units; `Go to 0` sends `G90 G0 <AXIS>0` ([U20]).
+  Timing: queued command (+ `?`).
+  Order: FIFO via [R8].
+  Overlap: disabled during {RunningOrHeld}.
+  Failure: controller `error:` is logged to {messagesLog}.
+- [R23] Each axis row's [U21] button toggles its MPG handwheel lock via `$TL<AXIS>` ([C2]). When
+  `/axes/<axis>/mpg/a_pin` is not configured in {machineConfig}, the button shows `No MPG` and stays
+  disabled. Otherwise it shows `Unlocked` (highlighted) when bit `1 << axisIndex` is set in `MPG:`,
+  or `Locked` when clear.
+  Timing: queued command (+ `?`).
+  Order: state reflects live `MPG:` telemetry.
+  Overlap: disabled during {RunningOrHeld} or when no MPG pin is configured.
+  Failure: unsupported firmware returns `error:`, logged to {messagesLog}.
+- [R23.1] Otherwise: while {RunningOrHeld}, all DRO buttons ([U19], [U20], [U21]) ignore taps and
+  send no commands ([I1]).
+
+### Keyboard jogging
+- [R24] [U22] presents six speed buttons in a 2×3 grid (`Step` plus `Rate 1`–`Rate 5` percentages
+  from {preferences}, default `10%`, `25%`, `50%`, `75%`, `100%`). Step mode jogs `0.01` mm in `G21`
+  or `0.001` in in `G20` at `F100 mm/min`; rate modes jog continuously at `maxRate * percent`
+  (default fallback `1,000 mm/min`, see [Q2]).
+- [R25] When jogging is allowed (not {ProgramLocked}, no input/textarea/select/numpad focused,
+  [I8]), keyboard arrows and page keys send jog commands ([C1]): `ArrowLeft` (`X+`), `ArrowRight`
+  (`X-`), `ArrowUp` (`Y-`), `ArrowDown` (`Y+`), `PageUp` (`Z+`), `PageDown` (`Z-`). Step mode sends
+  `$J=G91 F<feed> <axis><dir><step>` directly; continuous mode debounces key-repeat gaps with a 100
+  ms `STOPPING` window and sends `$J=G91 F<feed> <axis><dir>1000` (see [Q1]).
+  Timing: 100 ms debounce window on release; immediate cancel on explicit keyup after window.
+  Order: switching to another jog key cancels any pending `STOPPING` timer first.
+  Overlap: at most one continuous jog command active per key; disabled while {ProgramLocked}.
+  Failure: jog rejection is logged to {messagesLog}.
+  - [E8] ([R25]): `Rate 1 (10%)` selected, `ArrowLeft` held then released → sends
+    `$J=G91 F... X+1000` on press and sends `0x85` (jog cancel) after release.
+- [R26] Releasing a jog key after continuous motion or blurring the browser window (`window.blur`)
+  resets all jog debouncers and sends the real-time jog-cancel byte `0x85` ([I8], [I9], [C1]).
+  Timing: immediate real-time HTTP request.
+  Order: debouncers reset before `0x85` is sent.
+  Overlap: bypasses line queue ([I9]).
+  Failure: HTTP errors are logged; controller remains in `Idle` or stops on disconnect.
+- [R27] Otherwise: when an input element or modal numpad has focus, or while {ProgramLocked}, jog
+  keys are not intercepted by [U22] and send no commands ([I1], [I8]).
+
+### Homing, unlock, stop, spindle and coolant
+- [R28] Tapping [U17] sends `$H` (+ `?`) with a 330,000 ms command timeout ([C1]). Disabled while
+  {ProgramLocked} ([I1]).
+  Timing: up to 330,000 ms reply timeout ([R8]).
+  Order: queued FIFO.
+  Overlap: disabled during {RunningOrHeld}.
+  Failure: homing alarm or timeout is logged as an error.
+- [R29] Tapping [U15] in `Alarm` (or [U12] in Mill mode) runs unlock ([C1]): if `Pn:` contains `E`,
+  `F`, or `R`, TouchNC refuses and logs [M9] ([I3]). Otherwise, if {criticalAlarm} is set, it sends
+  soft reset (`0x18`, waits up to 350 ms for `Grbl `), then `$X` and `$G`; otherwise it sends `$X`
+  and falls back to reset + `$X` + `$G` if the controller is still in `Alarm` after 300 ms.
+  Timing: 300 ms check after `$X`; 350 ms wait for `Grbl ` after `0x18`.
+  Order: pin check → `$X` (or reset → `$X` → `$G`).
+  Overlap: guarded by `unlockInFlight` so double-taps do not stack.
+  Failure: active safety pin shows [M9] and sends no command ([I3]).
+  - [E9] ([R29]): machine is in `Alarm` with `Pn:E` → tapping `Unlock` logs
+    `E-Stop is still active. Release E-Stop before unlocking.` and sends nothing.
+  - [E10] ([R29]): machine has `ALARM:1` ({criticalAlarm} true) with no safety pins active → tapping
+    `Unlock` sends `0x18`, waits for `Grbl `, sends `$X`, then sends `$G`.
+- [R30] Tapping [U13] (`Spindle`) sends `M5` if {modal} spindle is `M3`/`M4`, or `M3` otherwise;
+  locked while {ProgramLocked} ([I1]). Tapping [U14] (`Coolant`) sends `M9` if mist or flood is on,
+  or `M7` otherwise, and stays unlocked during program execution ([C1]).
+  Timing: queued command (+ `?`).
+  Order: FIFO via [R8].
+  Overlap: [U13] is disabled during {RunningOrHeld}; [U14] remains usable.
+  Failure: controller `error:` is logged to {messagesLog}.
+- [R31] [U15] acts by {machineState} ([C1]): `Idle` runs the active tab's primary action or loaded
+  program; `Run`/`Jog`/`Home` sends `!` (`Pause`); `Hold`/`Door0` sends `~` (`Resume`); `Sleep`
+  resets (`Wake up`); `Alarm` runs [R29]; `Door1` and `Check` disable it. [U16] (enabled on `Run`/
+  `Hold`/`Door0`/`Door1`/`Home`/`Check`) sends `0x85` on `Jog`, reset on `Home`, or `!`, polls every
+  100 ms up to 10,000 ms until stopped, and resets (`0x18`).
+  Timing: real-time `!`/`~`/`0x18`/`0x85` bypass the queue ([I9]); stop polls every 100 ms (10 s).
+  Order: for `Stop program`, feed hold completes before soft reset (`0x18`) is sent.
+  Overlap: `0x18` drops all queued line commands ([R8]).
+  Failure: if `Hold:1` does not settle within 10,000 ms, reset is sent anyway.
+  - [E11] ([R31]): program is in `Run` → user opens [U8] and taps [U16] → sends `!`, waits until
+    `Hold:0` (not `Hold:1`), then sends `0x18`, `$G`, and `?`.
+- [R32] Otherwise: tapping [U8] opens the navigation menu (`Stop program`, `Calculator`, `Status`,
+  `Pins`, `Files`, `Homing`, `Restart`); disabled items ignore taps.
+
+### Lathe controls and MDI
+- [R33] When {MachineType} is `LATHE`, TouchNC displays only `Manual`, `Settings`, `WiFi` and
+  `Preferences` tabs (no `Program` or `Tools` tabs), omits the sidebar messages drawer in favour of
+  an inline messages panel, and renders [U12] as a non-clickable label.
+- [R34] On Lathe `Manual`, [U23] shows three mm-backed coordinate buttons (`min`, `max`, `pitch`),
+  live spindle RPM (`#lathe-rpm`), and four motion triggers ([C1]): `Cut Left`
+  (`F<pitch> G32 X<min>`), `Cut Right` (`F<pitch> G32 X<max>`), `Rapid Left` (`G0 X<min>`), and
+  `Rapid Right` (`G0 X<max>`).
+  Timing: queued command (+ `?`).
+  Order: FIFO via [R8].
+  Overlap: locked while {ProgramLocked} ([I1]).
+  Failure: controller `error:` is logged to {messagesLog}.
+- [R35] [U24] provides 8 persisted MDI rows (`localStorage['touchnc.mdi.0'..'7']`) on Mill `Manual`
+  and 3 non-persisted rows on Lathe `Manual`. Clicking a row's play button or pressing `Enter` in
+  its text field sends the line via `sendCommandAndGetStatus` ([C1]) and flashes the play button
+  green (`#88dd88`) for 200 ms.
+  Timing: queued command (+ `?`); 200 ms visual flash.
+  Order: FIFO via [R8].
+  Overlap: locked while {ProgramLocked} ([I1]).
+  Failure: controller `error:` is logged to {messagesLog}.
+- [R36] Otherwise: empty or non-submitted MDI rows send no commands; pressing keys other than
+  `Enter` only edits the input field.
+
+### Numpad and calculator
+- [R37] The calculator engine supports `+`, `−`, `×`, `÷` with standard operator precedence (`×`/`÷`
+  before `+`/`−`), live preview, `+/-` sign toggle, `⌫` backspace, `C` clear, `=`, and `in→mm`
+  (`× 25.4`) / `mm→in` (`÷ 25.4`) conversions. Results round to 6 decimals stripping trailing zeros
+  (values with `|n| < 1e-9` display `0`); division by zero, non-finite values, or `|n| >= 1e12`
+  display `Error` and block committing.
+  - [E12] ([R37]): `2 + 3 × 4 =` → `14`; `1` then `in→mm` → `25.4`; `5 ÷ 0 =` → `Error`.
+- [R38] Tapping [U18] opens the standalone float calculator (`Close` / `=`); tapping [U19] opens the
+  DRO numpad (`Cancel`, `Get`, `Go`, `Set`, `=`); numeric settings open the setting numpad
+  (`Cancel`, `Get`, `Set`, `=`); IP settings open the 4-column IP numpad (digits, `.` up to 3 dots,
+  `⌫`, `C`, `Get`, `Cancel`, `Set`, see [Q7]). While open, window capture-phase keyboard handlers
+  accept `0`–`9`, `.`, `+`/`-`/`*`/`/`, `=`, `Enter`, `Backspace`/`Delete`, `c`, `g`, `q` and
+  `Escape`, blocking keys from reaching jog controls ([I8]).
+  - [E13] ([R38]): DRO numpad open on `#wpos-x`, user types `12.5` and presses `Enter` → commits
+    `Set`, sending `G10 L20 P0 X12.5` and closing the numpad.
+- [R39] Otherwise: pressing `Set` or `Go` when the display is `Error` keeps the numpad open and
+  invokes no callback; `Cancel`, `Close`, `Escape` or `q` closes with no change.
+
+## Flows
+### [F2] Home, jog, zero an axis and recover from an alarm
+Goal: the operator clears a startup alarm, homes the mill, jogs to a workpiece edge and zeros X.
+Start: TouchNC is connected to a Mill in `Alarm` with no safety pins active.
+
+| # | Actor does | TouchNC shows / does | Rules |
+| --- | --- | --- | --- |
+| 1 | Taps `#btn-start` (`Unlock`) | Sends `$X` (with reset fallback if critical), state transitions to `Idle` | [R29], [R31] |
+| 2 | Opens Menu → `Homing` | Sends `$H`, state shows `Home` then `Idle`, DRO updates machine positions | [R17], [R18], [R28] |
+| 3 | Selects `Rate 2 (25%)` and holds `ArrowLeft` | Sends continuous `$J=G91 ... X+1000`; on release sends `0x85` | [R24], [R25], [R26] |
+| 4 | Taps `#zero-x` (`Zero`) | Sends `G10 L20 P0 X0`; `#wpos-x` reads `0.00` | [R21], [R22] |
+
+End: the mill is homed, stationary in `Idle`, and work X is zeroed.

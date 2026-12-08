@@ -1,0 +1,64 @@
+# Baselines
+
+## Baselines
+- [B1] Standard: RS274/NGC and FluidNC / GRBL 1.1 G-code dialect
+  Source: FluidNC G-code documentation and GRBL 1.1 interface specification; Version: GRBL 1.1 /
+  FluidNC 3.x
+  Covers: [R47], [R48], [R49], [R50].
+  Deviations: canned drill cycles (`G73`, `G76`, `G81`–`G89`), cutter radius compensation
+  (`G41`/`G42`), `G43` table TLO, `G90.1` absolute IJK, `#` parameters and `O`-words are not
+  simulated ([X4]).
+- [B2] Standard: ESP3D WebUI v2 HTTP and WebSocket protocol
+  Source: ESP3D-WEBUI / FluidNC web server interface; Version: ESP3D v2 / FluidNC 3.x
+  Covers: [C1], [R2], [R3], [R7], [R8], [R74], [R87], [R88].
+  Deviations: extended with custom FluidNC firmware commands in [C2].
+- [B3] Golden file: FluidNC `sixpack_tmc` YAML round-trip fixture
+  Path: `src/config/testdata/sixpack_tmc.edited.yaml`
+  Compare: exact text
+  Covers: [T2], [I7], [R83], [E27].
+- [B4] Golden file: FluidNC `config.yaml` machine template schema (51 groups, 471 settings)
+  Path: `spec/ref/machine-template.json`
+  Compare: exact text
+  Covers: [T2], [R81], [R82].
+- [B5] Golden file: ESP32, I2SO and UART pin capability table (109 pins)
+  Path: `spec/ref/esp32-pins.json`
+  Compare: exact text
+  Covers: [R85].
+- [B6] Golden file: Conversational `Face` default mm G-code (`60 × 40 × 1.0`, `Ø6.35`, `T1`)
+  Path: `spec/ref/conv-face.nc`
+  Compare: exact text
+  Covers: [R69], [R71].
+- [B7] Golden file: Conversational `Circ Pocket` default mm G-code (`Ø30 × 5.0`, `Ø6.35`, `T1`)
+  Path: `spec/ref/conv-circ-pocket.nc`
+  Compare: exact text
+  Covers: [R69], [R71].
+- [B8] Golden file: Conversational `Rect Pocket` default mm G-code (`50 × 30 × 5.0`, `Ø6.35`, `T1`)
+  Path: `spec/ref/conv-rect-pocket.nc`
+  Compare: exact text
+  Covers: [R69], [R71].
+- [B9] Golden file: Conversational `Slot` default mm G-code (`40 × 10 × 5.0`, `Ø6.35`, `T1`)
+  Path: `spec/ref/conv-slot.nc`
+  Compare: exact text
+  Covers: [R69], [R71].
+- [B10] Reference image: Mill `Manual` tab with DRO, Jog panel, and `Facing` 3D preview (`1366×768`,
+  Dark)
+  Path: `spec/ref/screen-manual.png`
+  Compare: at most 1% of pixels differ (threshold 0.1)
+  Covers: [P1], [P2], [P3], [R21], [R24], [R68], [R70].
+- [B11] Reference image: Mill `Program` tab with `Portafilter.txt` 3D stock simulation (`1366×768`,
+  Dark)
+  Path: `spec/ref/screen-program.png`
+  Compare: at most 1% of pixels differ (threshold 0.1)
+  Covers: [P1], [P4], [R40], [R44], [R45], [R52], [R53], [R55].
+- [B12] Reference image: Mill `Tools` tab with 15-slot tool table and probe panel (`1366×768`, Dark)
+  Path: `spec/ref/screen-tools.png`
+  Compare: at most 1% of pixels differ (threshold 0.1)
+  Covers: [P1], [R58], [R62].
+- [B13] Reference image: DRO axis numpad overlay (`1366×768`, Dark)
+  Path: `spec/ref/screen-numpad.png`
+  Compare: at most 1% of pixels differ (threshold 0.1)
+  Covers: [P2], [R37], [R38].
+- [B14] Reference image: FluidNC `Settings` (`config.yaml`) editor tab (`1366×768`, Dark)
+  Path: `spec/ref/screen-settings.png`
+  Compare: at most 1% of pixels differ (threshold 0.1)
+  Covers: [P1], [P2], [R82].

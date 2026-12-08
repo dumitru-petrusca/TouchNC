@@ -1,0 +1,1054 @@
+{
+  "pins": [
+    {
+      "pin": "gpio.0",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "ADC",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.1",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.3",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.5",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.16",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.17",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.18",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.19",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.21",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.22",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.23",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.29",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.2",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "ADC",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.4",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "ADC",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.12",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "ADC",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.13",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "ADC",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.14",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "ADC",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.15",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "ADC",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.27",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "ADC",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.32",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "ADC",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.33",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "ADC",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.25",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "ADC",
+        "DAC",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.26",
+      "caps": [
+        "GPIO",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown",
+        "ADC",
+        "DAC",
+        "PWM",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.34",
+      "caps": [
+        "GPIO",
+        "Input",
+        "ADC",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.35",
+      "caps": [
+        "GPIO",
+        "Input",
+        "ADC",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.36",
+      "caps": [
+        "GPIO",
+        "Input",
+        "ADC",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.37",
+      "caps": [
+        "GPIO",
+        "Input",
+        "ADC",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.38",
+      "caps": [
+        "GPIO",
+        "Input",
+        "ADC",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "gpio.39",
+      "caps": [
+        "GPIO",
+        "Input",
+        "ADC",
+        "ISR",
+        "UART"
+      ]
+    },
+    {
+      "pin": "i2so.0",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.1",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.2",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.3",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.4",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.5",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.6",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.7",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.8",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.9",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.10",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.11",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.12",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.13",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.14",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.15",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.16",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.17",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.18",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.19",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.20",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.21",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.22",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.23",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.24",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.25",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.26",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.27",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.28",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.29",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.30",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "i2so.31",
+      "caps": [
+        "I2SO",
+        "Output"
+      ]
+    },
+    {
+      "pin": "uart_channel1.0",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.1",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.2",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.3",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.4",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.5",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.6",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.7",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.8",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.9",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.10",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.11",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.12",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.13",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.14",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.15",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.16",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.17",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.18",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.19",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.20",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.21",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel1.22",
+      "caps": [
+        "UART1",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.0",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.1",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.2",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.3",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.4",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.5",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.6",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.7",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.8",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.9",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.10",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.11",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.12",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.13",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.14",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.15",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.16",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.17",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.18",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.19",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.20",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.21",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    },
+    {
+      "pin": "uart_channel2.22",
+      "caps": [
+        "UART2",
+        "Input",
+        "Output",
+        "PullUp",
+        "PullDown"
+      ]
+    }
+  ]
+}

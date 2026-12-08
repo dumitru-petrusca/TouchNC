@@ -1,0 +1,4 @@
+{
+  "tests": ["src/**/*.test.ts", "e2e/**/*.spec.ts"],
+  "out": "spec/.out"
+}

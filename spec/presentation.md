@@ -1,0 +1,31 @@
+# Presentation
+
+## Presentation
+- [P1] **Top-level layout:** a fixed `60` px vertical left sidebar (`.mainMenu`) with the
+  `"TouchNC"` logo tile (`#14304d` background, white `"Touch"`, `#ffc433` `"NC"`), vertical tab
+  icons (`Manual`, `Program`, `Tools`, `Settings`, `WiFi`, `Preferences` on Mill; `Manual`,
+  `Settings`, `WiFi`, `Preferences` on Lathe), and the Mill messages toggle at the bottom. Each Mill
+  operational tab stacks an 11-column top nav bar, the DRO + jog panel row, and the tab body
+  (`minmax(0, 1fr)`). Reference screens (`1366×768`, Dark theme): [B10] (`Manual`), [B11]
+  (`Program`), [B12] (`Tools`), [B13] (DRO numpad), [B14] (`Settings`).
+- [P2] **Themes:** `Light` and `Dark` themes controlled by `document.documentElement.dataset.theme`
+  (`light` | `dark`) and CSS custom properties, persisted in `localStorage['touchnc.theme']` and
+  `touchnc.json`. The 3D viewer canvas background syncs to `--viewer-bg` (`#ffffff` fallback).
+- [P3] **Machine state colours** (shared by `#active-state` and `#btn-start`):
+  - `Idle`: `#c4ebc4` background, `black` text
+  - `Run`, `Jog`, `Home`: `#2f74d0` background, `white` text
+  - `Hold`, `Door0`, `Door1`: `#ffc433` background, `black` text
+  - `Alarm`: `#d93636` background, `white` text
+  - `Check`: `#b99cf0` background, `black` text
+  - `Sleep`: `#c8c8c8` background, `black` text
+- [P4] **3D viewer palette:** cutting feeds `#1f5fd6`, plunges `#00a0a0`, rapids `#e8590c`, executed
+  segments `#b0b0b0`, live tool marker translucent magenta `#d400d4` (`opacity 0.3`). Simulated
+  stock mesh: uncut maple top `[0.87, 0.74, 0.56]`, sides/bottom `[0.74, 0.61, 0.45]`, machined
+  walls slate `[0.36, 0.39, 0.44]`, machined floors depth-ramped from light blue
+  `[0.60, 0.84, 0.97]` to deep blue `[0.08, 0.24, 0.62]`.
+- [P5] **Program lock visual state:** while `body.programRunning` is set, elements with
+  `data-unsafe-while-running` dim to `opacity: 0.4` with `pointer-events: none`, except DRO work
+  positions (`.btn.wpos`), which stay at full `opacity: 1` and `1.15em` as plain large readouts.
+  Numeric DRO readouts use `tabular-nums`.
+- [P6] **Touch feedback:** every button press triggers the configured `Feedback` mode: `Tactile`
+  calls `navigator.vibrate(200)`, `Audio` plays an embedded WAV click, and `None` is silent.

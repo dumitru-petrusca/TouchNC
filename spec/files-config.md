@@ -1,0 +1,140 @@
+# Files and Configuration
+
+## Surfaces
+### File manager, configuration and messages
+| ID | Name | Handle | Does |
+| --- | --- | --- | --- |
+| [U51] | LocalFS menu item | `#Files` | [R74] |
+| [U52] | File dialog search | `#fs-search` | [R75] |
+| [U53] | File dialog actions | `Upload`, `New folder`, `Rename`, `Delete` | [R76], [R77] |
+| [U54] | Preferences tab | `#Preferences` | [R79], [R80] |
+| [U55] | Settings tab | `#Settings` | [R82], [R83], [R84] |
+| [U56] | Settings Save / Reload | `Save`, `Reload` | [R81], [R84] |
+| [U57] | ESP32 Pin picker dialog | `Pin` | [R85], [R86] |
+| [U58] | WiFi tab | `#WiFi` | [R87], [R88] |
+| [U59] | Messages sidebar button | `.messagesSidebarBtn` | [R90] |
+| [U60] | Messages drawer / Clear | `Messages`, `Clear` | [R90], [R91] |
+
+## Behavior
+### File manager (LocalFS and SD Card)
+- [R74] The file manager targets `FluidNC` LocalFS (`/files`, opened from [U51] for management only)
+  or `SD Card` (`/upload`, opened from [U26] to select a G-code program) ([C1]). Opening starts at
+  `/` and sends `GET <baseUrl>?action=list&filename=all&path=<encodedPath>`, parsing
+  `{ files, path, total, used }` (`size == -1` denotes a directory) and excluding dot-files and
+  `System Volume Information`.
+  Timing: fetches on open, navigation, refresh and after mutating actions.
+  Order: responses arriving after the dialog closes are ignored.
+  Overlap: [U51] is locked while {ProgramLocked} ([I1]).
+  Failure: HTTP errors log to {messagesLog} (see [Q6]).
+- [R75] The file list supports clickable path breadcrumbs, `Up`, live substring filtering via [U52],
+  and sorting by `name` (natural numeric case-insensitive) or `size` (largest first) with folders
+  always listed first. A footer storage bar displays `Free: <free> / <total> (<percent>% used)`
+  coloured blue (`< 75%`), amber (`75%`–`89%`), or red (`>= 90%`).
+  - [E26] ([R75]): `total = 100 MB`, `used = 92 MB` → storage bar turns red and reads
+    `Free: 8.0M / 100.0M (92% used)`.
+- [R76] [U53] sends HTTP file operations against `<baseUrl>` ([C1]): `New folder`
+  (`action=createdir`), `Rename` (`action=rename&newname=...`), `Delete` after confirmation
+  (`action=deletedir|delete`), single-file multipart `Upload` (`POST <baseUrl>` with `path`,
+  `<dir><name>S`, `myfile[]`, see [Q6]), and `Download` (`/SD<encodedPath>` or `<encodedPath>`).
+  Timing: refreshes the listing from each server response.
+  Order: confirmation precedes `Delete`; upload blocks closing the dialog with [M14].
+  Overlap: one upload at a time.
+  Failure: empty trimmed names are rejected before sending; HTTP errors log to {messagesLog}.
+- [R77] Otherwise: attempting to close the file dialog while an upload is active shows [M14] and
+  keeps the dialog open; clicking a non-directory file in LocalFS mode does nothing.
+
+### Preferences (`touchnc.json`)
+- [R78] On startup ([R2]), TouchNC reads `GET touchnc.json` ([C1], [T1]) into {preferences}:
+  Timing: loaded once during startup handshake.
+  Order: completes before UI build and reporting start.
+  Overlap: single startup load.
+  Failure: missing or invalid JSON logs [M15] and applies built-in defaults.
+
+  | Key | Values / Range | Default |
+  | --- | --- | --- |
+  | `Default Tab`, `Feedback`, `Theme` | `Manual`\|`Program`; `None`\|`Audio`\|`Tactile`; `Light`\|`Dark` | `Manual`, `None`, saved/`Light` |
+  | `Report Type`, `Report Interval (ms)` | `None`\|`Auto`\|`Polling`; `1`–`60000` | `Auto`, `50` |
+  | `Connection Monitoring`, `Recover After` | `None`\|`Report`; `1`–`60000` | `Report`, `2000` |
+  | `type`, `Offset`, `Feed`, `Travel`, `Retract` | hidden probe settings (`manual`\|`probe`, `0`–`10000`) | `probe`, `0`, `100`, `1000`, `10` |
+  | `Rate 1 (%)`–`Rate 5 (%)` | `0`–`100` | `10`, `25`, `50`, `75`, `100` |
+- [R79] On [U54] (locked while {ProgramLocked}, [I1]), editing any preference saves immediately in
+  auto-save mode by writing the serialized JSON to `POST /files` (`touchnc.json`) ([C1], [T1]).
+  Changing `Theme` immediately updates `document.documentElement.dataset.theme`, persists
+  `localStorage['touchnc.theme']`, and notifies themed views (including the 3D viewer background).
+  Timing: immediate HTTP `POST /files` per field change.
+  Order: value updates, writes `touchnc.json`, and reverts on failure.
+  Overlap: disabled while {ProgramLocked}.
+  Failure: write error reverts the setting and widget and displays [M16].
+- [R80] Otherwise: hidden `/tool_length_offset` preferences are omitted from [U54] (edited on the
+  Tools tab, [R62]) while remaining preserved in every `touchnc.json` save; out-of-range numeric
+  values are refused by field validation.
+
+### FluidNC machine configuration (`config.yaml`) and pin picker
+- [R81] On WebSocket open ([R3]), TouchNC loads `GET config.yaml` from LocalFS ([C1], [T2]) into an
+  indentation-based YAML AST that handles case-insensitive keys, quoted values, and empty `{ }`
+  groups while attaching comments and blank lines as trivia. Failed loads leave {machineConfig}
+  undefined and disable saving ([I6]).
+  Timing: loaded asynchronously on connect without blocking DRO or machine control.
+  Order: parsed AST binds against the FluidNC machine template ([B4]: `general`, `various`, buses,
+  `start`, `parking`, `stepping`, `kinematics`, `axes`, `coolant`, `probe`, `macros`, `control`,
+  `status_outputs`, `user_outputs`, `user_inputs`, `synchro`, `spindle`, `atc`).
+  Overlap: reload via [U56] prompts if dirty.
+  Failure: read or parse failure logs an error and leaves `Save` disabled ([I6]).
+- [R82] [U55] (locked while {ProgramLocked}, [I1]) renders {machineConfig} with filter pills
+  (`Configured`, `All`, `Board & Buses`, `Axes`, `Spindle & I/O`), `ONE_OF` group selectors
+  (kinematics, motor drivers, spindle type) that preserve shared setting names across alternatives,
+  and per-group `Reset` buttons.
+- [R83] Serializing edits works on a clone of the loaded YAML AST ([T2], [I7], [B3]): unchanged
+  lines keep their exact original text, comments, blank lines and EOL (`\r\n`/`\n`); unrecognized
+  root sections and keys stay untouched; deleting a node transfers its comments to the next sibling
+  or trailing trivia; `ONE_OF` switches remove deselected alternatives.
+  - [E27] ([R83]): editing `/axes/x/steps_per_mm` in `sixpack_tmc.yaml` and saving → only the edited
+    line changes; all comments and unrecognized TMC sections stay intact ([B3]).
+- [R84] Tapping [U56] `Save` writes `config.yaml` via `POST /files` ([C1]), clears dirty state,
+  emits `machineSettingsChannel`, and prompts `Settings saved. Restart FluidNC?` (confirming sends
+  `[ESP444]RESTART`, [R15]). Tapping `Reload` confirms when dirty and re-fetches `config.yaml`.
+  Timing: `POST /files` completes before the restart prompt appears.
+  Order: save → clear dirty → restart prompt.
+  Overlap: disabled when clean, unloaded ([I6]), or {ProgramLocked}.
+  Failure: write failure keeps dirty state and displays [M16].
+- [R85] Tapping any pin field opens [U57] with three selectors (`Pin`, `Bias`, `Active High/Low`)
+  enforcing ESP32 pin capabilities ([B5], see [Q8]). Available pins exclude pins already used
+  elsewhere in {machineConfig}, always retaining `NO_PIN`, the field's current pin, and any
+  unrecognized raw pin string verbatim; `Pull Up`/`Pull Down` options enable only when the selected
+  pin supports them.
+  - [E28] ([R85]): opening [U57] for a motor step output pin → `gpio.34`–`gpio.39` (input-only) and
+    pins already assigned to limit switches are omitted from the selectable list.
+- [R86] Otherwise: cancelling [U57] leaves the {PinConfig} unchanged; unrecognized options on an
+  existing pin string (such as `ds2`) are preserved when saved.
+
+### Wi-Fi settings
+- [R87] Opening [U58] (locked while {ProgramLocked}, [I1]) fetches `GET /command?plain=[ESP400]`
+  ([C1]) and renders `WiFi` (`WiFi/Mode`, `MDNS`, `Hostname`), `Network` (`Sta/*`), and
+  `Access Point` (`AP/*`) groups, omitting keys absent from the controller's EEPROM JSON. Field
+  enablement follows dependencies: `Hostname` disables when `MDNS/Enable == "OFF"`; `Sta/*` enables
+  only in `STA` or `STA>AP`; `Sta/IP`, `Sta/Gateway` and `Sta/Netmask` disable in `DHCP`; `AP/*`
+  enables only in `AP` or `STA>AP`.
+  Timing: fetched when the Wi-Fi tab loads.
+  Order: dependency enable rules apply immediately on load and on every mode change.
+  Overlap: disabled while {ProgramLocked}.
+  Failure: HTTP or JSON errors log to {messagesLog}.
+- [R88] Editing any Wi-Fi field immediately sends `GET /command?plain=[ESP401]P=<path> V=<escaped>`
+  (escaping `\` and spaces with `\`) ([C1]). [U58] provides a `Restart FluidNC` button ([R15]).
+  Timing: immediate plain HTTP request per edit.
+  Order: reverts widget and setting on failure.
+  Overlap: disabled while {ProgramLocked}.
+  Failure: HTTP error reverts the value and shows [M16].
+- [R89] Otherwise: Wi-Fi keys that are disabled by the current `WiFi/Mode`, `MDNS/Enable`, or
+  `Sta/IPMode` cannot be edited until the controlling mode enables them.
+
+### Messages log and overlay
+- [R90] {messagesLog} stores up to 100 entries (`INFO`, `WARN`, `ERR`), dropping empty lines and
+  noisy prefixes (`ok`, `[GC`, `[G54:`, `[TOOL`, `websocket auto report interval set to`). On Mill,
+  tapping [U59] toggles the slide-over [U60] drawer anchored below the DRO, showing an unread badge
+  capped at `9+`; up to 3 toasts appear when closed (`INFO` auto-dismisses after 4,200 ms; `WARN`
+  and `ERR` persist), and any `ERR` entry automatically opens [U60] and clears toasts. On Lathe,
+  messages render in an inline panel below MDI.
+  - [E29] ([R90]): controller sends `error:9` while Mill drawer is closed → drawer opens
+    automatically showing the `ERR` entry and clears pending toasts.
+- [R91] Otherwise: tapping `Clear` in [U60] empties {messagesLog} and resets the unread badge; when
+  {messagesLog} exceeds 100 entries, the oldest entry is dropped.

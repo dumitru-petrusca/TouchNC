@@ -1,0 +1,172 @@
+# Connection
+
+## Surfaces
+### Connection and diagnostics
+| ID | Name | Handle | Does |
+| --- | --- | --- | --- |
+| [U1] | Server URL dialog | `Please enter the server URL` | [R1] |
+| [U2] | Connection overlay | `Connecting to FluidNC…` | [R2], [R3], [R4], [R5], [R16.1] |
+| [U3] | Logo / Status trigger | `.logoTile` | [R13] |
+| [U4] | Status menu item | `#Status` | [R13] |
+| [U5] | Pins menu item | `#Pins` | [R14] |
+| [U6] | Restart menu item | `#Restart` | [R15] |
+| [U7] | Fullscreen toggle | `#fullscreen` | [R16] |
+
+## Behavior
+### Startup and handshake
+- [R1] On page load, TouchNC initializes module listeners in fixed order (messages, tools, program,
+  probe, tab mount, socket), installs `beforeunload` protection ([I2]) and disables the browser
+  context menu, applies the saved theme, and resolves the server URL. When `window.serverUrl` is
+  empty, [U1] prompts for a URL defaulting to `http://fluidnc.local` before connecting ([C3]).
+  Timing: synchronous before the first HTTP request.
+  Order: listeners register before any channel emits.
+  Overlap: single startup run per page load.
+  Failure: dismissing [U1] leaves TouchNC unconnected until reloaded.
+- [R2] Connecting displays the blocking modal [U2] and sends `GET /command?plain=[ESP800]` ([C1]).
+  TouchNC parses the `#`-delimited `key:value` response into {firmware} (version, target, hardware,
+  WebSocket port, `axisCount`, and {MachineType} from `meta:machine=...`, defaulting to `MILL`),
+  loads {preferences} from `touchnc.json` ([R79]), applies the theme, and starts the socket
+  watchdog.
+  Timing: starts immediately after [R1].
+  Order: `[ESP800]` completes before preferences load and before the WebSocket opens.
+  Overlap: one handshake in flight at a time.
+  Failure: HTTP failure shows [M1]; unparseable response shows [M2].
+  - [E2] ([R2]): `[ESP800]` returns
+    `FW version:3.9#FW target:FluidNC#webcommunication:Sync: 81#axis:3#meta:machine=LATHE` →
+    {firmware} sets `port = 81`, `axisCount = 3`, and {MachineType} = `LATHE`.
+- [R3] TouchNC opens a WebSocket to `ws://<host>:<firmware.port>` with subprotocol `arduino` and
+  `binaryType = "arraybuffer"` ([C1]). On open, it starts machine config loading asynchronously,
+  builds the `MillUI` or `LatheUI` once (selecting `Default Tab`), sends `$G` and `?`, queries X/Y
+  axis limits once ([R18]), starts reporting ([R10]), sets {connectionStatus} to `CONNECTED`, closes
+  [U2] with [M3], and emits startup (`Welcome to TouchNC!`, [M4]).
+  Timing: WebSocket connects within 5,000 ms ([R5]).
+  Order: UI is built before `startupChannel` emits; `$G` and `?` follow immediately.
+  Overlap: reconnections reuse the existing UI (`buildUI` runs once).
+  Failure: timeout or socket error triggers [R4].
+- [R4] When the WebSocket closes, errors, or the watchdog detects silence, TouchNC transitions
+  {connectionStatus} to `DISCONNECTED`, records the disconnect time, cancels any active probe, drops
+  all pending queued commands with `"Disconnected"`, closes the socket, and shows [U2] ([I4], [C1]).
+  Timing: immediate on close/error, or on the next 100 ms watchdog tick.
+  Order: probe cancellation and queue flush happen before showing [U2].
+  Overlap: stale close/error events from superseded sockets are ignored.
+  Failure: reconnect attempts repeat per [R5].
+- [R5] A 100 ms watchdog manages connection health ([C1]):
+  - While `CONNECTED` with monitoring mode `Report`, if elapsed time since the last WebSocket
+    message exceeds `Recover After` (default 2,000 ms; fallback 5,000 ms), it calls [R4].
+  - While `DISCONNECTED`, after 2,000 ms it opens a fresh WebSocket (`CONNECTING`).
+  - While `CONNECTING`, after 5,000 ms without open it closes the socket and returns to
+    `DISCONNECTED`.
+    Timing: 100 ms polling interval; 2,000 ms reconnect delay; 5,000 ms connect timeout.
+    Order: strictly sequential state transitions `DISCONNECTED` → `CONNECTING` → `CONNECTED`.
+    Overlap: at most one active socket at a time.
+    Failure: remains in `DISCONNECTED` and retries every 2,000 ms indefinitely ([I4]).
+- [R6] Otherwise: WebSocket text frames `CURRENT_ID:<id>` and `PING:<id>` update {pageId} and
+  refresh the watchdog timestamp; `ERROR:` and `MSG:` text frames are logged to the console only;
+  unknown text frames are ignored ([C1]).
+  Timing: processed synchronously on message arrival.
+  Order: FIFO in arrival order.
+  Overlap: n/a.
+  Failure: malformed text frames are ignored without disconnecting.
+
+### Command queue, WebSocket framing and reporting
+- [R7] Binary WebSocket frames are decoded as bytes, split on `\r\n`/`\n`, trimmed, and dispatched
+  by line prefix: `<` (status report), `[GC:` (modal state), `[TOOLS:`/`[TOOL:` (tool table), `ok`
+  (command success), `[PRB:` (probe result), `[MSG:` (controller message), `error:` (command error),
+  `ALARM:`/`Hold:`/`Door:` (alarms and holds), `$` (setting read), and `Grbl ` (controller reset).
+  Any other non-empty line is appended to {messagesLog} ([C1]).
+  Timing: synchronous per frame.
+  Order: lines execute in exact arrival order.
+  Overlap: n/a.
+  Failure: `error:`, `ALARM:`, `Hold:`, `Door:` and `Grbl ` cancel any active probe; `Grbl ` also
+  drops pending queued commands with `"Reset"` and restarts reporting ([R10]).
+  - [E3] ([R7]): WebSocket receives `ALARM:1` → active probe is cancelled, {criticalAlarm} is set,
+    and `ALARM:1` is logged as an error.
+- [R8] Line commands sent through the command queue go via
+  `GET /command?commandText=<cmd>&PAGEID=<pageId>` FIFO with at most one command in flight and a
+  maximum queue depth of 20 ([C1]). Real-time single-byte commands (`?`, `!`, `~`, `0x18`, `0x85`,
+  and `>= 0x80`) bypass the queue and resolve on the HTTP response ([I9]). Sending `0x18`
+  immediately drops all queued commands with `"Reset"`.
+  Timing: queued commands time out after 330,000 ms for `$H`, `G38*` and `G4`, and 60,000 ms
+  otherwise.
+  Order: FIFO for line commands; immediate for real-time bytes.
+  Overlap: commands starting with `[ESP` are rejected with [M5] (must use plain HTTP).
+  Failure: queue depth >= 20 throws [M6]; timeout rejects with [M7] and advances the queue.
+  - [E4] ([R8]): `G0 X10` is queued and waiting for `ok`, then the user taps Pause (`!`) → `!` is
+    sent immediately over HTTP without waiting for `G0 X10` to finish.
+- [R9] When {pageId} is empty at send time, a queued command resolves on its HTTP response instead
+  of waiting for a WebSocket `ok`; once {pageId} is set, queued commands resolve on WebSocket `ok`
+  and reject on `error:` ([C1]).
+  Timing: per command lifecycle.
+  Order: resolves the head of the queue (`commandList[0]`).
+  Overlap: n/a.
+  Failure: HTTP network error rejects the command and advances the queue.
+- [R10] Reporting starts on WebSocket open and after every `Grbl ` reset banner using {preferences}
+  (default `Auto` at `50` ms) ([C1]): `Auto` sends `$Report/Interval=<ms>`, `Polling` schedules
+  `setInterval` sending `?` every `<ms>`, and `None` sends `$Report/Interval=0` and clears polling.
+  Timing: default 50 ms interval ([N2]).
+  Order: any previous polling interval is cleared before starting a new one.
+  Overlap: switching report type cancels the previous mode.
+  Failure: command errors are logged; watchdog handles missing reports ([R5]).
+- [R11] `sendCommandAndGetStatus(cmd)` sends `cmd` through [R8] and, upon completion, fires a
+  trailing `?` status request without awaiting it ([C1]).
+  Timing: `?` is sent immediately after `cmd` resolves.
+  Order: `cmd` completes before `?` is dispatched.
+  Overlap: multiple calls queue their main commands in FIFO order.
+  Failure: errors from the trailing `?` are suppressed; errors from `cmd` propagate to the caller.
+- [R12] Otherwise: plain controller requests (`[ESP800]`, `[ESP400]`, `[ESP401]`, `[ESP420]plain`,
+  `[ESP444]RESTART`, and `$/axes/...`) use `GET /command?plain=<cmd>&PAGEID=<pageId>` directly,
+  bypassing the line queue ([C1]).
+  Timing: immediate HTTP request.
+  Order: independent of the line queue.
+  Overlap: concurrent plain requests are allowed.
+  Failure: HTTP errors reject the caller's promise.
+
+### System diagnostics and global controls
+- [R13] Tapping [U3] or [U4] opens the `System Properties` dialog, which fetches `[ESP420]plain`
+  ([C1]) and displays four cards: `Machine & Firmware` (TouchNC `0.1`, firmware version, machine
+  type and axis count), `Hardware & Memory` (CPU, free memory, temperature with amber `>= 65°C` and
+  red `>= 80°C`), `Network` (mode, SSID, status, IP, MAC), and `Storage` (LocalFS and SD usage). A
+  `Refresh` button re-fetches and stamps `Updated HH:MM:SS`.
+  Timing: fetches immediately on open and on `Refresh`.
+  Order: shows `Loading system information…` until the response arrives.
+  Overlap: closing the dialog ignores late responses.
+  Failure: unavailable storage shows `Unavailable`; HTTP errors display in the dialog.
+- [R14] Tapping [U5] opens the `Input Pins` dialog, which maps all 19 standard FluidNC `Pn:` flags
+  (limits `X`–`C`, probe `P`, toolsetter `T`, control `E`/`F`/`R`/`D`/`H`/`S`/`O`, macros `0`–`3`)
+  to their configured GPIOs from {machineConfig}, plus any unknown flags under `Other` ([C1]). While
+  open, active pins highlight `ACTIVE` and previously triggered pins keep an amber `seen` badge
+  until `Clear` is tapped.
+  Timing: updates live on every status report.
+  Order: live status reports update badges in arrival order.
+  Overlap: n/a.
+  Failure: missing `config.yaml` shows `—` for GPIO labels while still displaying live pin activity.
+  - [E5] ([R14]): status report includes `Pn:ZP` while `Input Pins` is open, then `Pn:` clears → `Z`
+    and `P` show `ACTIVE` during the first report and keep amber `seen` badges afterwards.
+- [R15] Tapping [U6] prompts with a confirmation dialog (`Restart FluidNC`, [M8]); confirming emits
+  `restartChannel` (disconnecting the socket) and sends `[ESP444]RESTART` via plain HTTP ([C1]).
+  Timing: immediate after confirmation.
+  Order: confirmation → disconnect → restart command.
+  Overlap: disabled while {ProgramLocked} ([I1]).
+  Failure: cancelling the confirmation sends nothing.
+- [R16] Tapping [U7] toggles browser fullscreen mode (`document.documentElement.requestFullscreen` /
+  `document.exitFullscreen`) ([C3]).
+  Timing: immediate on tap.
+  Order: n/a.
+  Overlap: available even while {ProgramLocked}.
+  Failure: browser fullscreen errors are ignored without affecting machine control.
+- [R16.1] Otherwise: tapping outside a modal dialog does not dismiss critical confirmations or [U2];
+  pressing `Escape` closes standard dialogs when permitted.
+
+## Flows
+### [F1] Connect to FluidNC and recover from a connection drop
+Goal: the operator opens TouchNC, connects to a controller, loses Wi-Fi briefly, and resumes safely.
+Start: TouchNC loads in a browser with `window.serverUrl` set to a reachable FluidNC controller.
+
+| # | Actor does | TouchNC shows / does | Rules |
+| --- | --- | --- | --- |
+| 1 | Opens TouchNC | Shows `Connecting to FluidNC…`, runs `[ESP800]`, loads `touchnc.json`, opens WebSocket | [R1], [R2], [R3] |
+| 2 | Controller streams status | Closes overlay, shows Mill or Lathe UI, starts 50 ms auto-reports | [R3], [R10] |
+| 3 | Wi-Fi drops for 3 s | Watchdog times out after `Recover After`, cancels probe, drops queue, shows `Connecting to FluidNC…` | [R4], [R5], [I4] |
+| 4 | Wi-Fi returns | Watchdog reconnects after 2,000 ms, re-queries `$G`/`?`, restarts reporting, closes overlay | [R3], [R5], [R10] |
+
+End: UI reflects live controller state again without stale queued commands.

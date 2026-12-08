@@ -1,0 +1,28 @@
+# Messages
+
+## Messages
+- [M1] `"Firmware Identification Error"` alert with the HTTP error reason. (modal alert; [R2])
+- [M2] `"Firmware parsing error: "` alert with the raw `[ESP800]` response. (modal alert; [R2])
+- [M3] `"Connecting to FluidNC…"` on the blocking connection card; `"Connection successful"` close
+  reason. (modal overlay; [R2], [R3], [R4])
+- [M4] `"Welcome to TouchNC!"` logged on startup. (info log; [R3])
+- [M5] `"Pass commands starting with [ESP to SendGetHttp()."` (exception; [R8])
+- [M6] `"Too many http requests, maximum 20 allowed."` (exception; [R8])
+- [M7] `"No reply to <cmd>"` (command timeout error; [R8])
+- [M8] `"Restart FluidNC"` confirmation dialog before `[ESP444]RESTART`. (confirm dialog; [R15],
+  [R84])
+- [M9] Active safety pin unlock warnings:
+  - `"E-Stop is still active. Release E-Stop before unlocking."`
+  - `"Fault pin is still active. Clear the fault before unlocking."`
+  - `"Reset pin is still active. Release Reset before unlocking."` (warning log; [R29], [I3])
+- [M10] `"Cannot run"` alert when a multi-tool program has unmeasured tools. (modal alert; [R42],
+  [I5])
+- [M11] Probe error alerts (`"Error"` title, accompanied by audio beep): `"Probe failed"`,
+  `"Probe timed out"`, or controller error text. (modal alert; [R63])
+- [M12] `"T1 measured: reference set"` (info log; [R63], [R64])
+- [M13] `"T<n> measured: +<offset>"` or `"T<n> measured: -<offset>"` (info log; [R63], [R64])
+- [M14] `"Busy..."` alert when attempting to close the file dialog during an active upload. (modal
+  alert; [R76], [R77])
+- [M15] `"Cannot load preferences; using defaults instead."` (warning log; [R78])
+- [M16] `"Set failed"` alert when saving preferences, `config.yaml`, or a Wi-Fi setting fails.
+  (modal alert; [R79], [R84], [R88])

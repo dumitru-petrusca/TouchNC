@@ -1,0 +1,154 @@
+# Program
+
+## Surfaces
+### Program execution and overrides
+| ID | Name | Handle | Does |
+| --- | --- | --- | --- |
+| [U25] | Program tab | `#Program` | [R40], [R41], [R72] |
+| [U26] | Open G-code button | `#open-gcode-file` | [R40], [R74] |
+| [U27] | Filename and job status | `#filename` | [R40], [R44] |
+| [U28] | Feed override controls | `#ovr-feed` | [R45] |
+| [U29] | Spindle override controls | `#ovr-spindle` | [R45] |
+
+### 3D viewer toolbar and stock settings
+| ID | Name | Handle | Does |
+| --- | --- | --- | --- |
+| [U30] | 3D canvas container | `#toolpath` | [R40], [R52], [R53], [R54] |
+| [U31] | Camera view buttons | `Top view` | [R52] |
+| [U32] | Fit drawing button | `Centre and fit the drawing` | [R52] |
+| [U33] | Layer visibility toggles | `Show toolpaths` | [R53] |
+| [U34] | Stock simulation toggle | `Show the stock after material removal` | [R55], [R56] |
+| [U35] | Stock settings dialog | `Stock and simulation settings` | [R54], [R55], [R56], [R57] |
+
+## Behavior
+### Loading, safety guards, running and overrides
+- [R40] On [U25] (Mill only), tapping [U26] opens the SD card file dialog ([R74]). Choosing a file
+  stores it in {loadedProgram}, updates [U27], and fetches `GET /SD<encodedPath>` ([C1]) when its
+  size is strictly under `1,000,000` bytes; files `>= 1,000,000` bytes display
+  `"<path> (too large to show)"`, clear the 3D view, and remain runnable by path. Stale fetches from
+  earlier selections are discarded via a monotonic load token.
+  Timing: async HTTP fetch; UI updates when the latest fetch completes.
+  Order: only the newest `loadToken` renders to [U30].
+  Overlap: disabled while {RunningOrHeld}; newer file selection cancels display of older fetches.
+  Failure: fetch errors log to {messagesLog} without crashing the viewer.
+  - [E14] ([R40]): selecting `/big.nc` (1,200,000 bytes) → `#filename` shows
+    `/big.nc (too large to show)`, 3D preview clears, and `Run` still sends `$sd/run=/big.nc`.
+- [R41] When [U25] is active and {machineState} is `Idle` with a {loadedProgram}, tapping [U15]
+  (`Run`) checks [R42] and then sends `$sd/run=<path>` ([C1]).
+  Timing: queued command (+ `?`).
+  Order: pre-run guards [R42] complete before `$sd/run=` is sent.
+  Overlap: disabled once {machineState} leaves `Idle`.
+  Failure: blocked by [R42] or controller `error:` logged to {messagesLog}.
+- [R42] Pre-run safety guards before sending `$sd/run=`:
+  - If {loadedProgram} uses more than one tool number and any of those tools is unmeasured in
+    {tools}, TouchNC blocks execution with [M10] ([I5]).
+  - If G-code validation ([R49], [R50]) reported one or more errors, TouchNC prompts with a
+    confirmation dialog listing up to 4 errors before proceeding.
+  - [E15] ([R42]): program uses `T1` and `T2`, `T2` is not measured → tapping `Run` opens
+    `Cannot run` alert and sends no `$sd/run=` command.
+- [R43] Whenever {ProgramLocked} is true (`Run`, `Hold`, `Door0`, `Door1`), TouchNC sets
+  `body.programRunning`, blurs focus inside `data-unsafe-while-running` containers, disables
+  keyboard jogging, and blocks pointer, keyboard, focus and change events inside unsafe containers
+  at the document capture phase ([I1]). Sidebar tabs, `Menu` (`Stop program`, `Calculator`,
+  `Status`, `Pins`), `#active-state`, `#coolant`, `#btn-start`, `#fullscreen`, 3D viewer, and
+  overrides stay enabled.
+- [R44] Under [U27], the read-only job status overlay shows `Estimated time ~<dur>` while idle
+  before running, `<round(sdPercent)>% · ~<remaining> left` (bold) while {ProgramLocked}, and
+  `Done in <elapsed>` after completion ([X3]).
+- [R45] [U28] (`-10%`, `F <rate> · <ovr>%`, `+10%`) sends real-time bytes `0x92`, `0x90`, `0x91`;
+  [U29] (`-10%`, `S <rpm> · <ovr>%`, `+10%`) sends `0x9b`, `0x99`, `0x9a` ([I9], [C1]). Both
+  override panels are enabled only when {RunningOrHeld} is true.
+  Timing: immediate real-time HTTP request.
+  Order: bypasses line queue ([I9]).
+  Overlap: disabled in `Idle`, `Alarm`, `Jog`, `Home`, `Check`, `Sleep`.
+  Failure: HTTP errors are logged; telemetry shows actual controller override percentages.
+- [R46] Otherwise: tapping `Run` with no file loaded is a no-op (`#btn-start` disabled); cancelling
+  the validation-error confirmation sends no `$sd/run=` command.
+
+### G-code parsing, comments, validation and job time
+- [R47] The G-code parser strips `(...)`/`;...` comments, skips `$` lines, checks `*` XOR checksums,
+  runs non-motion words before motion, and outputs work-coordinate mm ([B1]). It handles `G0`/`G1`,
+  `G2`/`G3` (incremental `I`/`J`/`K` or `R`, helical Z, `P` turns), `G17`–`G19`, `G20`/`G21`,
+  `G90`/`G91`, `G54`–`G59`, `G92`/`G92.1`, `G40`, `G43.1`, `G49`, `G4`, `G80`, `G93`–`G95`,
+  `M0`–`M9`, `M30`, `T`, `F`. `G17` arcs chordalize at `0.01` mm (2–10,000 segments); radial error
+  `> 0.005` mm and `> 0.001 * r` is flagged as a bad arc.
+- [R48] Tool and stock metadata are parsed from comments in active units (`G20`/`G21`):
+  - `(TOOL [T<n>] D=<dia> [TYPE=FLAT|BALL|V] [ANGLE=<deg>])` and follow-up comments `(TOOL_CR=...)`,
+    `(TOOL_FL=...)`, `(TOOL_TYPE=201..217)`, `(TOOL_SHAPE=...)`, `(TOOL_ANGLE=...)`.
+  - Free-text tool descriptions (when no explicit `(TOOL ... D=)` has appeared) parse mm, fractional
+    inch, or decimal inch diameters and shapes. If no tool is found, TouchNC assumes a `Ø6.35 mm`
+    flat end mill and emits a warning when cutting below `Z0`.
+  - `(STOCK L=<len> W=<wid> H=<ht>)` sets explicit stock dimensions when `L > 0` and `W > 0`.
+  - [E16] ([R48]): `(TOOL T1 D=6.35 TYPE=FLAT)` and `(STOCK L=100 W=80 H=25.4)` in `G21` →
+    {GCodeModel} records tool `T1` (`Ø6.35 mm` flat) and stock `100 × 80 × 25.4` mm.
+- [R49] Validation checks every program against FluidNC / GRBL 1.1 rules ([B1]) and reports errors
+  for: lines `> 255` characters, unreadable text, unsupported word letters or G/M codes (including
+  `G41`/`G42`, `G43`, `G64`, `G73`/`G76`/`G81`–`G89`, `G90.1`, `G95`, `G98`/`G99`), `G1`/`G2`/`G3`
+  with axis words and no `F > 0` (or missing per-line `F` under `G93`), bad arcs, `G0` rapid moves
+  below stock top moving sideways or downward, and cutting below stock top with the spindle off.
+  - [E17] ([R49]): `G0 Z-2` followed by `G0 X20` below stock top `Z0` → validation error
+    `Rapid move (G0) into the stock`.
+- [R50] Validation reports warnings (deduplicated by severity and message, logged once per file and
+  stock configuration) for: `$` lines inside a program, `#`/`[`/`<` parameters or `O`-words, `G53`/
+  `G28`/`G30` machine moves, cutting with `S0`, cutting below `stock.bottom - 0.001` mm, cutting
+  deeper than `tool.fluteLength + 0.001` mm, no cuts below `Z0`, X/Y travel exceeding
+  {machineLimits} by `> 0.01` mm, default tool assumption, and missing `M2`/`M30`.
+- [R51] Job time estimation sums rapid move durations (`max(|dx|/rx, |dy|/ry, |dz|/rz)`, using
+  configured axis `max_rate_mm_per_min` or `5,000 mm/min` fallback) and feed durations
+  (`moveLength / feed`), ignoring acceleration, dwells and tool changes. Remaining time during a run
+  uses binary search over move end character offsets at `sdPercent / 100 * model.length`.
+  - [E18] ([R51]): single `G1 X100 F600` (100 mm at 600 mm/min) → estimated time `10 s`.
+
+### 3D toolpath viewer and stock simulation
+- [R52] [U30] renders the {GCodeModel} with Three.js WebGL using an orthographic Z-up camera and
+  orbit/pan/zoom controls (touch: 1-finger rotate, 2-finger dolly/pan) ([C3], [N4]). [U31] switches
+  between `Top`, `Front`, `Left`, `Right` and `Iso` preset views; [U32] frames currently visible
+  layers while preserving the camera angle.
+  Timing: renders on demand via `requestAnimationFrame`.
+  Order: viewport resizes and camera moves schedule one frame.
+  Overlap: multiple invalidations coalesce into one frame.
+  Failure: if WebGL context creation fails, the rest of TouchNC remains operational.
+- [R53] Toolpaths render as separate cutting and rapid line segments shifted `+0.02` mm in Z: feeds
+  in blue (`#1f5fd6`), plunges in teal (`#00a0a0`), rapids in orange (`#e8590c`), and executed
+  segments (from `sdPercent`) in grey (`#b0b0b0`). [U33] toggles cutting paths (default on, except
+  auto-hidden when 3D height-grid simulation is chosen) and rapids (default off). A translucent
+  magenta tool marker (`#d400d4`) tracks live work position using the program's last tool profile.
+- [R54] When no `(STOCK ...)` comment is present, TouchNC guesses a {StockBox} from cut bounds
+  (checking edge-0 and symmetric-0 origins, snapping within `0.3` mm to whole mm or `1/16"` in
+  `G20`, thickness `max(depth * 1.5, depth + 3)`). [U35] lets the user override stock shape (`Box`,
+  `Cylinder`, `Tube`), dimensions, thickness, box origin, and simulation mode (`2.5D` / `3D`), or
+  `Reset` to defaults; overrides persist in memory per file path for the session ([X7]).
+- [R55] Simulation method selection chooses `unsupported` when there are no cuts below `Z0`, rotary
+  axes (`A`/`B`/`C`) are used, or 3D grid cell size would exceed `1.0` mm; it chooses `grid` (3D)
+  for non-flat tools (`ball`, `bull`, `v`), more than 50 flat Z levels, or rising sideways cut
+  fraction `> 0.2`; otherwise `layers` (2.5D). [U34] toggles simulated stock visibility (default
+  on). 2.5D simulation uses inlined `manifold-3d` WASM on the main thread (debounced 30 ms, 1 µm
+  depth quantisation) ([N4]).
+- [R56] 3D simulation uses a height-grid Z-buffer in an inline Blob Web Worker
+  (`MAX_GRID_CELLS = 1,500,000`, cell size `0.05`–`1.0` mm) supporting flat, ball, bull-nose and
+  V-bit profiles, falling back to the main thread if `Worker` is unavailable ([C3], [N3]).
+  Timing: starts after debounce; terminates any superseded worker on new input.
+  Order: only the latest simulation job updates the scene mesh.
+  Overlap: older worker results are discarded.
+  Failure: unsupported geometry hides the stock mesh and displays `Not supported for this program`
+  in [U35].
+  - [E19] ([R55], [R56]): program with a `TYPE=BALL` tool cutting below `Z0` → auto-selects `3D`
+    height-grid worker simulation and hides toolpath overlay lines by default.
+- [R57] Otherwise: invalid or non-positive numbers entered in [U35] are ignored and do not corrupt
+  the stock mesh.
+
+## Flows
+### [F3] Load, validate, run and override an SD card CNC program
+Goal: the operator loads a G-code program from SD, verifies its 3D stock preview, runs it, adjusts
+feed override, and watches it complete.
+Start: TouchNC is connected to a Mill in `Idle` with all required tools measured.
+
+| # | Actor does | TouchNC shows / does | Rules |
+| --- | --- | --- | --- |
+| 1 | Opens `Program` tab and taps `#open-gcode-file` | Lists SD card files; operator picks `/part.nc` | [R40], [R74] |
+| 2 | Inspects 3D preview | Parses G-code, runs validation, simulates stock removal, displays estimated time | [R47]–[R56] |
+| 3 | Taps `#btn-start` (`Run`) | Passes tool/validation guards, sends `$sd/run=/part.nc`, locks unsafe controls, enables overrides | [R41], [R42], [R43], [I1] |
+| 4 | Taps `#ovr-feed` `+10%` during cut | Sends real-time `0x91` immediately; greys completed toolpath and updates `% · ~left` | [R44], [R45], [R53], [I9] |
+| 5 | Program finishes (`M30`) | State returns to `Idle`, unlocks controls, shows `Done in <elapsed>` | [R43], [R44] |
+
+End: the part finishes, all controls unlock, and total runtime is displayed.

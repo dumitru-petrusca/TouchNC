@@ -1,0 +1,84 @@
+# Conversational
+
+## Surfaces
+### Manual sidebar and conversational controls
+| ID | Name | Handle | Does |
+| --- | --- | --- | --- |
+| [U42] | Manual op sidebar | `#manual-ops` | [R66], [R67.1] |
+| [U43] | Point op buttons | `#manual-op-circle`, `#manual-op-grid` | [R66], [R67] |
+| [U44] | Point op Next button | `#manual-go` | [R67], [R67.1] |
+| [U45] | Milling op buttons | `#manual-op-face`, `#manual-op-circ-pocket`, `#manual-op-rect-pocket`, `#manual-op-slot` | [R66], [R68], [R69] |
+| [U46] | Geometry / Cutting tabs | `#conv-tab-geom`, `#conv-tab-cut` | [R68] |
+| [U47] | Use current XY / active tool | `#conv-here`, `#conv-from-tool` | [R68] |
+| [U48] | Conversational 3D preview | `#conv-preview-3d` | [R70] |
+| [U49] | Run / Program buttons | `#conv-run`, `#conv-program` | [R72], [R73] |
+| [U50] | Save button | `#conv-save` | [R73] |
+
+## Behavior
+### Manual operations and point positioning
+- [R66] On the Mill `Manual` tab (locked while {ProgramLocked}, [I1]), [U42] switches between `MDI`
+  ([R35]), two positioning ops ([U43]: `Circle`, `Grid`), and four conversational milling ops
+  ([U45]: `Face`, `Circ Pocket`, `Rect Pocket`, `Slot`) ([X5]). Active selection and per-op
+  parameters persist in {manualPrefs} (`localStorage['touchnc.manual']`, [T3]).
+- [R67] [U43] generates a 2D point pattern (`Circle`: centre X/Y, diameter, 1–360 holes, start
+  angle, span; `Grid`: start X/Y, 1–100 count X/Y, spacing X/Y, angle, zig-zag order) with a shared
+  `Clearance Z` (default `5`) and interactive 2D canvas preview. Tapping a point selects it; tapping
+  [U44] (`Next`) raises Z (`G90 G0 Z<clearance>` only if current work Z is below
+  `clearance - 1e-6`), rapids `G0 X<x> Y<y>` ([C1]), marks the point visited, and advances to the
+  next unvisited point (see [Q5]).
+  Timing: one or two queued `G0` commands (+ `?`).
+  Order: Z clearance retract precedes XY rapid whenever below clearance.
+  Overlap: disabled while {ProgramLocked}.
+  Failure: controller `error:` is logged to {messagesLog}.
+  - [E23] ([R67]): `Circle` with 6 holes, diameter `50`, start angle `90°`, clearance Z `5`, current
+    Z `-2` → tapping `Next` sends `G90 G0 Z5` then `G0 X0 Y25` and selects hole 2.
+- [R67.1] Otherwise: while {ProgramLocked}, [U42]–[U44] are locked and ignore input ([I1]); invalid
+  point-op counts are clamped to their valid bounds.
+
+### Conversational milling operations and G-code emission
+- [R68] [U45] provides four single-op milling generators (`Face`, `Circ Pocket`, `Rect Pocket`,
+  `Slot`) split across [U46] (`Geometry`, `Cutting`). Parameters are stored in mm and `mm/min` and
+  displayed in active units: `Tool Ø` (`0.1`–`200`), `RPM` (`0`–`60,000`), `Feed` (`1`–`20,000`),
+  `Plunge` (`1`–`10,000`), `Safe Z` (`0.5`–`200`), `Stepdown` (`0.05`–`100`), `Stepover`
+  (`5`–`95%`), and `Finish`/`Finish Z` (`0`–`50`). [U47] fills `Work XY` (`Here`) or `Tool Ø`
+  (`Use T<n>`).
+- [R69] Operation-specific geometry and toolpath rules:
+  - `Face`: origin (`Corner`/`Center`), `Width X`, `Length Y`, `Top Z`, `Depth`, axis
+    (`Along X`/`Along Y`), passes (`Zig-Zag`/`One-Way`).
+  - `Circ Pocket`: centre X/Y, `Diameter`, `Top Z`, `Depth`, radial `Finish` (capped at
+    `0.45 * rFinal`), `Ramp °`, `Cut` (`Climb` `G3` / `Conv` `G2`), `Entry` (`Helix`/`Plunge`).
+  - `Rect Pocket`: origin (`Center`/`Corner`), `Width X`, `Length Y`, `Corner R`, `Top Z`, `Depth`,
+    `Stepover` clamped `<= 0.68 * D` to avoid corner islands, `Entry` (`Ramp`/`Helix`/`Plunge`,
+    falling back from `Helix` to `Ramp` when too narrow).
+  - `Slot`: origin (`Center`/`Start`), `Length`, `Width`, `Angle °`, `Top Z`, `Depth`, `Entry`
+    (`Ramp`/`Plunge`).
+  - [E24] ([R69]): `Circ Pocket` with `Diameter = 20` mm and `Tool Ø = 25` mm → generator reports a
+    validation error (tool larger than pocket) and disables `Run`, `Program` and `Save…`.
+- [R70] [U48] previews the generated G-code live using the 2.5D `manifold-3d` simulator (debounced
+  90 ms, [N4]) with preset view/fit/layer toolbar buttons, live tool marker, pass count, estimated
+  duration, and the first generator or [R49]/[R50] validation error/warning badge.
+- [R71] Generated G-code formats coordinates to 3 decimals (mm) or 4 decimals (in), feeds to 0
+  decimals (mm/min) or 1 decimal (ipm), emits full circles as two 180° `G2`/`G3` arcs with
+  incremental `I`/`J`, and wraps passes between preamble (`G21`/`G20 G90 G17 G94`,
+  `(TOOL T<n> D=<dia> TYPE=FLAT)`, `(STOCK L=... W=... H=...)`, `G0 Z<safeZ>`, `M3 S<rpm>`) and
+  footer (`G0 Z<safeZ>`, `M5`, `M30`). Default mm outputs match [B6], [B7], [B8], and [B9].
+- [R72] When the active milling op is valid, {machineState} is `Idle`, and no upload is in flight,
+  tapping [U49] `Program` uploads `/_conv.nc` to SD root ([C1]), switches to [U25] (`Program`), and
+  loads the generated G-code for inspection; tapping [U49] `Run` (or [U15] in `Idle`) confirms
+  first, then uploads `/_conv.nc`, switches to [U25], loads it, and starts `$sd/run=/_conv.nc`
+  ([R41]).
+  Timing: SD upload completes before switching tabs or starting execution.
+  Order: confirmation (for `Run`) → upload `/_conv.nc` → switch to `Program` → load (→ run).
+  Overlap: buttons disable while an upload is in progress or while not `Idle`.
+  Failure: upload error logs to {messagesLog} and does not start `$sd/run=`.
+  - [E25] ([R72]): valid `Face` op (`60 × 40`), user taps `Run` and confirms → uploads `/_conv.nc`,
+    switches to `Program`, and sends `$sd/run=/_conv.nc`.
+- [R73] Otherwise: tapping [U50] (`Save…`) while the op is valid and not uploading opens an input
+  dialog prefilled with the op's default filename (`face_<W>x<L>.nc`, `pocket_d<D>.nc`,
+  `pocket_<W>x<L>.nc`, or `slot_<L>x<W>.nc`), sanitizes invalid characters to `_`, appends `.nc`
+  unless the extension is `.nc`/`.gcode`/`.gc`/`.ngc`/`.tap`/`.txt`, and uploads to SD root ([C1]).
+  When parameters are invalid, [U49] and [U50] stay disabled.
+  Timing: single HTTP multipart upload to `/upload`.
+  Order: input dialog → sanitize → upload.
+  Overlap: disabled while an upload is in progress; does not require `Idle`.
+  Failure: cancelling input sends nothing; upload errors log to {messagesLog}.
