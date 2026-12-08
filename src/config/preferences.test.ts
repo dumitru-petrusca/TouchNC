@@ -6,6 +6,7 @@ jest.mock('../messages/messages', () => ({messages: {warning: jest.fn(), info: j
 
 import {sendHttpRequest, writeFile} from '../http/http';
 import {messages} from '../messages/messages';
+import {themeChannel} from '../events/eventbus';
 import {
   CONNECTION_MONITORING, ConnectionMonitoring, DEFAULT_TAB, FEEDBACK, FeedbackMode, JOG_RATE_1, JOG_RATE_4,
   preferences, PROBE_FEED, PROBE_TYPE, RECOVER_AFTER, REPORT_INTERVAL, REPORT_TYPE, ReportType, TAB_MANUAL, TAB_PROGRAM,
@@ -130,7 +131,7 @@ describe('saving preferences', () => {
     send.mockReturnValue(Promise.reject('404'));
     await preferences.reload();
     const listener = jest.fn();
-    window.addEventListener('themechange', listener);
+    themeChannel.register(listener);
     const theme = preferences.get(THEME)!;
     theme.setValue('Dark');
     await preferences.saveSetting(theme);
@@ -140,7 +141,7 @@ describe('saving preferences', () => {
     // other settings leave the theme alone
     await preferences.saveSetting(preferences.get(FEEDBACK)!);
     expect(listener).toHaveBeenCalledTimes(1);
-    window.removeEventListener('themechange', listener);
+    themeChannel.unregister(listener);
     expect(write).toHaveBeenCalledTimes(2);
   });
 
@@ -154,7 +155,7 @@ describe('with on-screen jogging', () => {
   test('three jog rates with their own defaults', async () => {
     let fresh: typeof import('./preferences') | undefined;
     jest.isolateModules(() => {
-      jest.doMock('../machine/jogPanel', () => ({KEYBOARD_JOGGING_ONLY: false}));
+      jest.doMock('./jogConfig', () => ({KEYBOARD_JOGGING_ONLY: false}));
       fresh = require('./preferences');
     });
     const http = require('../http/http');
@@ -162,6 +163,6 @@ describe('with on-screen jogging', () => {
     await fresh!.preferences.reload();
     expect([1, 2, 3].map(i => fresh!.preferences.jogRate(i))).toEqual([10, 50, 75]);
     expect(fresh!.preferences.get(JOG_RATE_4)).toBeUndefined();
-    jest.dontMock('../machine/jogPanel');
+    jest.dontMock('./jogConfig');
   });
 });

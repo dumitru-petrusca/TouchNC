@@ -389,7 +389,7 @@ describe('ConversationalPreview3D', () => {
     p.renderProgram('Slot', 'a', slot(), POS);
     await jest.advanceTimersByTimeAsync(100);
     const viewer = mockViewers[0];
-    (p as any).viewer = undefined;
+    (p as any).preview.current = undefined;  // the PreviewController's viewer
     resolve({...MESH});
     await jest.advanceTimersByTimeAsync(1);
     expect(viewer.setStock).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({millis: 5}));

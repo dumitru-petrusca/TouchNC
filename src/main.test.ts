@@ -1,12 +1,12 @@
 export {};
 
-// Tests for the top-level UI composition (initUI/buildUI) and the global page guards in main.ts.
-// main.ts keeps the app container in module state and builds the UI only once, so each test
-// loads a fresh copy of the module with lightweight mocks of the UI building blocks.
+// Tests for startup (start/connect), the top-level UI composition (initUI/buildUI) and the global
+// page guards in main.ts. main.ts keeps the app container in module state and builds the UI only
+// once, so each test loads a fresh copy of the module with lightweight mocks of the building blocks.
 
 let mockMachineType = 'MILL';
 
-jest.mock('./dialog/connectdlg', () => ({firmware: {authentication: false, target: 'esp32'}}));
+jest.mock('./dialog/connectdlg', () => ({ConnectDialog: jest.fn(), firmware: {authentication: false, target: 'esp32'}}));
 jest.mock('./machine/machine', () => ({
   MILL: 'MILL',
   get machine() {
@@ -15,8 +15,9 @@ jest.mock('./machine/machine', () => ({
   currentState: {name: 'Idle'},
   askMachineBbox: jest.fn(),
   requestModes: jest.fn(),
+  setMachineProperties: jest.fn(),
 }));
-jest.mock('./machine/tools', () => ({requestTools: jest.fn()}));
+jest.mock('./machine/tools', () => ({requestTools: jest.fn(), initTools: jest.fn()}));
 jest.mock('./dialog/modaldlg', () => ({closeModal: jest.fn()}));
 jest.mock('./events/eventbus', () => ({tabSelectChannel: {register: jest.fn()}}));
 jest.mock('./ui/tabs', () => ({
@@ -27,13 +28,18 @@ jest.mock('./ui/tabs', () => ({
     return menu;
   }),
   selectTab: jest.fn(),
-  Tab: jest.fn().mockImplementation(function (this: any, name, icon, title, content, onSelect) {
-    Object.assign(this, {name, icon, title, content, onSelect});
+  Tab: jest.fn().mockImplementation(function (this: any, name, icon, title, content, onSelect, primaryAction) {
+    Object.assign(this, {name, icon, title, content, onSelect, primaryAction});
   }),
 }));
 jest.mock('./config/machinesettings', () => ({machineSettings: {load: jest.fn(), id: 'machineSettings'}}));
 jest.mock('./config/preferences', () => ({
-  preferences: {defaultTab: jest.fn(() => 'Program'), id: 'preferences'},
+  preferences: {
+    defaultTab: jest.fn(() => 'Program'),
+    id: 'preferences',
+    load: jest.fn(() => Promise.resolve()),
+    theme: jest.fn(() => 'pref-theme'),
+  },
   TAB_MANUAL: 'Manual',
   TAB_PROGRAM: 'Program',
   TAB_TOOLS: 'Tools',
@@ -46,12 +52,15 @@ jest.mock('./ui/icons', () => ({
 }));
 
 const mockTabs = {manual: true, program: true, tools: true};
+// the tab pages' primary (run button) actions: only the manual page has one
+const mockPrimaryActions: Record<string, (() => undefined) | undefined> = {manual: () => undefined};
 function mockMachineUI(kind: string) {
   return jest.fn().mockImplementation(function (this: any) {
     this.kind = kind;
-    this.manualTab = () => (mockTabs.manual ? Object.assign(document.createElement('div'), {id: `${kind}-manual`}) : null);
-    this.programTab = () => (mockTabs.program ? Object.assign(document.createElement('div'), {id: `${kind}-program`}) : null);
-    this.toolsTab = () => (mockTabs.tools ? Object.assign(document.createElement('div'), {id: `${kind}-tools`}) : null);
+    const page = (id: string) => ({content: Object.assign(document.createElement('div'), {id: `${kind}-${id}`}), primaryAction: mockPrimaryActions[id]});
+    this.manualTab = () => (mockTabs.manual ? page('manual') : null);
+    this.programTab = () => (mockTabs.program ? page('program') : null);
+    this.toolsTab = () => (mockTabs.tools ? page('tools') : null);
   });
 }
 jest.mock('./ui/mill', () => ({MillUI: mockMachineUI('mill')}));
@@ -80,6 +89,14 @@ jest.mock('./messages/messagesui', () => ({
   }),
   mountMessagesOverlay: jest.fn(),
 }));
+jest.mock('./messages/messages', () => ({initMessages: jest.fn()}));
+jest.mock('./ui/program', () => ({initProgram: jest.fn()}));
+jest.mock('./machine/probe', () => ({initProbe: jest.fn()}));
+jest.mock('./http/socket', () => ({initSocket: jest.fn(), setupSocketWatchdog: jest.fn()}));
+jest.mock('./http/http', () => ({serverUrl: jest.fn(() => 'http://fluidnc.local'), setServerUrl: jest.fn()}));
+jest.mock('./ui/commonStyles', () => ({registerClasses: jest.fn()}));
+jest.mock('./ui/theme', () => ({applyTheme: jest.fn(), savedTheme: jest.fn(() => 'saved-theme')}));
+jest.mock('./dialog/inputdlg', () => ({InputDialog: jest.fn()}));
 
 type Mod = typeof import('./main');
 
@@ -102,8 +119,27 @@ function load() {
     settingsui: require('./config/settingsui'),
     ui: require('./ui/ui'),
     messagesui: require('./messages/messagesui'),
+    connectdlg: require('./dialog/connectdlg'),
+    socket: require('./http/socket'),
+    http: require('./http/http'),
+    styles: require('./ui/commonStyles'),
+    theme: require('./ui/theme'),
+    inputdlg: require('./dialog/inputdlg'),
+    inits: [
+      require('./messages/messages').initMessages,
+      require('./machine/tools').initTools,
+      require('./ui/program').initProgram,
+      require('./machine/probe').initProbe,
+      require('./http/socket').initSocket,
+    ] as jest.Mock[],
   };
 }
+
+const flushPromises = async () => {
+  for (let i = 0; i < 5; i++) {
+    await Promise.resolve();
+  }
+};
 
 type Ctx = ReturnType<typeof load>;
 const tabsAdded = (ctx: Ctx) => ctx.tabs.addTab.mock.calls.map((c: any[]) => c[0]);
@@ -112,6 +148,74 @@ beforeEach(() => {
   mockMachineType = 'MILL';
   mockTabs.manual = mockTabs.program = mockTabs.tools = true;
   document.body.innerHTML = '';
+});
+
+describe('start', () => {
+  test('importing main.ts only hooks window.onload: no listeners, no connection', () => {
+    const ctx = load();
+    expect(window.onload).toBe(ctx.main.start);
+    ctx.inits.forEach(init => expect(init).not.toHaveBeenCalled());
+    expect(ctx.eventbus.tabSelectChannel.register).not.toHaveBeenCalled();
+    expect(ctx.connectdlg.ConnectDialog).not.toHaveBeenCalled();
+  });
+
+  test('registers every module\'s event listeners, in order, before connecting', () => {
+    const ctx = load();
+    const calls: string[] = [];
+    const names = ['messages', 'tools', 'program', 'probe', 'socket'];
+    ctx.inits.forEach((init, i) => init.mockImplementation(() => calls.push(names[i])));
+    ctx.eventbus.tabSelectChannel.register.mockImplementation(() => calls.push('main'));
+    ctx.connectdlg.ConnectDialog.mockImplementation(() => calls.push('connect'));
+
+    ctx.main.start();
+
+    expect(calls).toEqual(['messages', 'tools', 'program', 'probe', 'main', 'socket', 'connect']);
+    expect(ctx.eventbus.tabSelectChannel.register).toHaveBeenCalledWith(expect.any(Function), 'main', -10);
+  });
+
+  test('asks for the server URL when none is configured, then connects', () => {
+    const ctx = load();
+    ctx.http.serverUrl.mockReturnValue('');
+
+    ctx.main.start();
+
+    expect(ctx.styles.registerClasses).toHaveBeenCalled();
+    expect(ctx.theme.applyTheme).toHaveBeenCalledWith('saved-theme');
+    expect(ctx.inputdlg.InputDialog).toHaveBeenCalledTimes(1);
+    const [prompt, , placeholder, onValue] = ctx.inputdlg.InputDialog.mock.calls[0];
+    expect(prompt).toBe('Please enter the server URL');
+    expect(placeholder).toBe('http://fluidnc.local');
+    expect(ctx.connectdlg.ConnectDialog).not.toHaveBeenCalled();
+
+    onValue('http://192.168.1.10');
+    expect(ctx.http.setServerUrl).toHaveBeenCalledWith('http://192.168.1.10');
+    expect(ctx.connectdlg.ConnectDialog).toHaveBeenCalledTimes(1);
+    ctx.http.serverUrl.mockReturnValue('http://fluidnc.local');
+  });
+
+  test('connects straight away when a server URL is configured', () => {
+    const ctx = load();
+
+    ctx.main.start();
+
+    expect(ctx.inputdlg.InputDialog).not.toHaveBeenCalled();
+    expect(ctx.connectdlg.ConnectDialog).toHaveBeenCalledTimes(1);
+  });
+
+  test('after the firmware handshake, loads preferences, applies the theme and opens the socket, which builds the UI', async () => {
+    const ctx = load();
+    ctx.main.start();
+    const onConnect = ctx.connectdlg.ConnectDialog.mock.calls[0][0];
+    const fw = {target: 'esp32', machine: 'MILL'};
+
+    onConnect(fw);
+    expect(ctx.machine.setMachineProperties).toHaveBeenCalledWith(fw);
+    expect(ctx.preferences.load).toHaveBeenCalled();
+    expect(ctx.socket.setupSocketWatchdog).not.toHaveBeenCalled();
+    await flushPromises();
+    expect(ctx.theme.applyTheme).toHaveBeenLastCalledWith('pref-theme');
+    expect(ctx.socket.setupSocketWatchdog).toHaveBeenCalledWith(ctx.main.initUI);
+  });
 });
 
 describe('initUI', () => {
@@ -210,6 +314,10 @@ describe('buildUI', () => {
     expect(tabs[0].onSelect).toBeUndefined();
     expect(tabs[1].onSelect).toBeUndefined();
     expect(tabs[2].onSelect).toBe(ctx.tools.requestTools);
+    // the tab pages' primary actions go to their tabs
+    expect(tabs[0].primaryAction).toBe(mockPrimaryActions.manual);
+    expect(tabs[1].primaryAction).toBeUndefined();
+    expect(tabs[2].primaryAction).toBeUndefined();
 
     tabs[3].onSelect();
     expect(machineSettingsUI.loadAndDisplay).toHaveBeenCalledTimes(1);
@@ -246,6 +354,7 @@ describe('buildUI', () => {
 
   test('selected tab content is appended to the app container', () => {
     const ctx = load();
+    ctx.main.start();
     expect(ctx.eventbus.tabSelectChannel.register).toHaveBeenCalledWith(expect.any(Function), 'main', -10);
     const listener = ctx.eventbus.tabSelectChannel.register.mock.calls[0][0];
     ctx.main.initUI();
@@ -260,6 +369,7 @@ describe('buildUI', () => {
 describe('page guards', () => {
   test.each(['Hold', 'Run', 'Jog', 'Home'])('blocks page unload while the machine is in %s', state => {
     const ctx = load();
+    ctx.main.start();
     ctx.machine.currentState.name = state;
     const event = new Event('beforeunload', {cancelable: true});
 
@@ -270,6 +380,7 @@ describe('page guards', () => {
 
   test.each(['Idle', 'Alarm', 'Check', 'Sleep'])('allows page unload in %s', state => {
     const ctx = load();
+    ctx.main.start();
     ctx.machine.currentState.name = state;
     const event = new Event('beforeunload', {cancelable: true});
 
@@ -281,7 +392,7 @@ describe('page guards', () => {
   test('suppresses the browser context menu', () => {
     const spy = jest.spyOn(document, 'addEventListener');
     try {
-      load();
+      load().main.start();
       const call = spy.mock.calls.find(c => c[0] === 'contextmenu');
       expect(call).toBeDefined();
       const event = new Event('contextmenu', {cancelable: true});

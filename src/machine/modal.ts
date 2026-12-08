@@ -1,8 +1,5 @@
-import {setLabel} from '../ui/ui';
-import {setButtonIcon, setButtonText} from '../ui/button';
 import {GET_PARSER_STATE_CMD, sendCommand, sendCommandAndGetStatus} from '../http/http';
-import {tabSelectChannel, toolChannel, unitChannel, UnitEvent} from '../events/eventbus';
-import {Icon} from '../ui/icons';
+import {modalChannel, toolChannel, unitChannel, UnitEvent} from '../events/eventbus';
 
 const MM = 'G21';
 const INCH = 'G20';
@@ -42,18 +39,6 @@ const modalModes = [
   {name: 'parking', values: ['M56']}
 ];
 
-let spindleModeNames = new Map<string, Icon>([
-  ['M3', Icon.spindleCw],
-  ['M4', Icon.spindleCcw],
-  ['M5', Icon.spindleOff],
-])
-
-let planeNames = new Map<string, string>([
-  ['G17', 'XY'],
-  ['G18', 'XZ'],
-  ['G19', 'YZ'],
-])
-
 export let currentModal = new ModalType()
 export let oldModal = new ModalType()
 
@@ -82,7 +67,7 @@ export const processModal = (msg: string) => {
 
   oldModal = currentModal
   currentModal = modal;
-  updateModes();
+  modalChannel.sendEvent(currentModal);  // the nav bar widgets render from it
 
   if (oldModal.units != currentModal.units) {
     unitChannel.sendEvent(new UnitEvent(currentModal.units))
@@ -90,26 +75,6 @@ export const processModal = (msg: string) => {
   if (oldModal.tool != currentModal.tool) {
     toolChannel.sendEvent()
   }
-}
-
-const updateModes = () => {
-  setLabel('tool', 'T' + currentModal.tool)
-  setLabel('plane', planeNames.get(currentModal.plane) || '')
-  setButtonText('units', currentModal.units == MM ? 'mm' : 'in')
-  setButtonText('wpos-label', currentModal.wcs);
-  setButtonText('distance', currentModal.distance == 'G90' ? 'ABS' : 'INC');
-  setButtonIcon('spindle', spindleModeNames.get(currentModal.spindle)!);
-  setButtonIcon('coolant', getCoolantIcon());
-};
-
-function getCoolantIcon() {
-  let icon = Icon.coolantOff
-  if (currentModal.mist == 'M7') {
-    icon = Icon.coolantOn
-  } else if (currentModal.flood == 'M8') {
-    icon = Icon.coolantOn
-  }
-  return icon
 }
 
 export const isInchMode = () => currentModal.units == INCH;
@@ -148,5 +113,3 @@ function rotateCoordinateSystem(): string {
 export function toggleCoordinateSystem() {
   sendCommand(rotateCoordinateSystem())
 }
-
-tabSelectChannel.register(updateModes, "modal", 0)

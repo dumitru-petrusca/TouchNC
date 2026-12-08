@@ -338,7 +338,7 @@ export let machineTemplate = {
     _attributes: SettingAttr.VIRTUAL | SettingAttr.ONE_OF,
     _type: group("this", SettingAttr.VIRTUAL),
 
-    Null: {},
+    NoSpindle: {},
     DAC: {},  // TODO add spindle
 
     H100: vfd,
@@ -398,7 +398,7 @@ export let machineTemplate = {
       atc: group("/atc"),
     },
 
-    _10v: {
+    "10V": {
       forward_pin: pin(PinCap.Input),
       reverse_pin: pin(PinCap.Input),
       pwm_hz: int(5000, 1, 20000000),

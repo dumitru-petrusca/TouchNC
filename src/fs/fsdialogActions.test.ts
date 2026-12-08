@@ -4,20 +4,14 @@ import {closeModal} from '../dialog/modaldlg';
 import {AlertDialog} from '../dialog/alertdlg';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {InputDialog} from '../dialog/inputdlg';
-import {httpCommunicationLocked} from '../http/http';
 
 jest.mock('../dialog/alertdlg', () => ({AlertDialog: jest.fn()}));
 jest.mock('../dialog/confirmdlg', () => ({ConfirmDialog: jest.fn()}));
 jest.mock('../dialog/inputdlg', () => ({InputDialog: jest.fn()}));
-jest.mock('../http/http', () => ({
-  ...jest.requireActual('../http/http'),
-  httpCommunicationLocked: jest.fn(() => false),
-}));
 
 const alertMock = AlertDialog as unknown as jest.Mock;
 const confirmMock = ConfirmDialog as unknown as jest.Mock;
 const inputMock = InputDialog as unknown as jest.Mock;
-const lockedMock = httpCommunicationLocked as unknown as jest.Mock;
 
 type Listing = { files: { name: string, size: number }[], total?: string, used?: string };
 
@@ -80,8 +74,6 @@ describe('FSDialog actions', () => {
     alertMock.mockClear();
     confirmMock.mockClear();
     inputMock.mockClear();
-    lockedMock.mockReset();
-    lockedMock.mockReturnValue(false);
   });
 
   afterEach(() => {
@@ -103,15 +95,15 @@ describe('FSDialog actions', () => {
 
   test('title shows Local FS vs SD Card', async () => {
     await open(FSType.Local, {});
-    expect(document.querySelector('.fsHeaderTitle')!.textContent).toBe('FluidNC');
+    expect(document.querySelector('.titleText')!.textContent).toBe('FluidNC');
     closeModal('');
     await open(FSType.SDCard, {});
-    expect(document.querySelector('.fsHeaderTitle')!.textContent).toBe('SD Card');
+    expect(document.querySelector('.titleText')!.textContent).toBe('SD Card');
   });
 
   test('empty folder shows empty state and count', async () => {
     await open(FSType.SDCard, {'/': {files: []}});
-    expect(document.querySelector('.fsEmptyState')!.textContent).toBe('Folder is empty');
+    expect(document.querySelector('.dialogEmptyState')!.textContent).toBe('Folder is empty');
     expect(document.getElementById('fs-count')!.textContent).toBe('0 items');
     expect((document.getElementById('file-up') as HTMLButtonElement).disabled).toBe(true);
   });
@@ -122,7 +114,7 @@ describe('FSDialog actions', () => {
     const search = document.getElementById('fs-search') as HTMLInputElement;
     search.value = '  zzz ';
     search.dispatchEvent(new Event('input'));
-    expect(document.querySelector('.fsEmptyState')!.textContent).toBe('No files matching "zzz"');
+    expect(document.querySelector('.dialogEmptyState')!.textContent).toBe('No files matching "zzz"');
     expect(document.getElementById('fs-count')!.textContent).toBe('0 of 1');
     expect(document.getElementById('fs-search-clear')!.style.display).toBe('');
   });
@@ -148,22 +140,22 @@ describe('FSDialog actions', () => {
   });
 
   test('storage bar classes and text', async () => {
-    const fill = () => document.querySelector('.fsStorageFill') as HTMLElement;
+    const fill = () => document.querySelector('.storageFill') as HTMLElement;
     await open(FSType.SDCard, {'/': {files: [], total: '100 KB', used: '50 KB'}});
     expect(fill().style.width).toBe('50%');
-    expect(fill().classList.contains('fsStorageWarn')).toBe(false);
-    expect(fill().classList.contains('fsStorageDanger')).toBe(false);
+    expect(fill().classList.contains('storageWarn')).toBe(false);
+    expect(fill().classList.contains('storageDanger')).toBe(false);
     expect(document.getElementById('fs-summary')!.textContent).toBe('Free: 50.0K / 100.0K (50% used)');
     closeModal('');
 
     await open(FSType.SDCard, {'/': {files: [], total: '100 KB', used: '75 KB'}});
-    expect(fill().classList.contains('fsStorageWarn')).toBe(true);
-    expect(fill().classList.contains('fsStorageDanger')).toBe(false);
+    expect(fill().classList.contains('storageWarn')).toBe(true);
+    expect(fill().classList.contains('storageDanger')).toBe(false);
     closeModal('');
 
     await open(FSType.SDCard, {'/': {files: [], total: '100 KB', used: '95 KB'}});
-    expect(fill().classList.contains('fsStorageWarn')).toBe(false);
-    expect(fill().classList.contains('fsStorageDanger')).toBe(true);
+    expect(fill().classList.contains('storageWarn')).toBe(false);
+    expect(fill().classList.contains('storageDanger')).toBe(true);
     closeModal('');
 
     await open(FSType.SDCard, {'/': {files: [], total: '0', used: '0'}});
@@ -253,7 +245,7 @@ describe('FSDialog actions', () => {
     await open(FSType.SDCard, {'/': {files: [{name: 'a', size: -1}]}},
         u => u.includes('path=%2Fa%2F') ? {ok: false, status: 500} : undefined);
     (rowFor('a').querySelector('.fsRowMainClick') as HTMLElement).click();
-    expect(document.querySelector('.fsEmptyState')!.textContent).toBe('Loading\u2026');
+    expect(document.querySelector('.dialogEmptyState')!.textContent).toBe('Loading\u2026');
     await flush();
     expect(alertMock).toHaveBeenCalledTimes(1);
     expect(alertMock.mock.calls[0][0]).toBe('Error');
@@ -310,7 +302,7 @@ describe('FSDialog actions', () => {
     sizeBtn.click();
     expect(sizeBtn.classList.contains(onClass!)).toBe(true);
     expect(nameBtn.classList.contains(onClass!)).toBe(false);
-    expect(document.querySelector('.fsEmptyState')!.textContent).toBe('Loading files\u2026');
+    expect(document.querySelector('.dialogEmptyState')!.textContent).toBe('Loading files\u2026');
     resolve(listResponse('/', {files: [{name: 'a.nc', size: 1}, {name: 'b.nc', size: 9}]}));
     await flush();
     expect([...document.querySelectorAll('.fsFileName')].map(e => e.textContent)).toEqual(['b.nc', 'a.nc']);
@@ -354,6 +346,26 @@ describe('FSDialog actions', () => {
     document.getElementById('fs-close')!.click();
     expect(document.getElementById('fs-modal')).not.toBeNull();
     expect(alertMock).toHaveBeenCalledWith('Busy...', 'Upload is ongoing, please wait and retry.');
+    // Escape and the backdrop go through the same check
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+    document.getElementById('fs-modal')!.click();
+    expect(document.getElementById('fs-modal')).not.toBeNull();
+    expect(alertMock).toHaveBeenCalledTimes(3);
+  });
+
+  test('Escape closes', async () => {
+    await open(FSType.SDCard, {});
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+    expect(document.getElementById('fs-modal')).toBeNull();
+  });
+
+  // BUG.md #31: LittleFS allows any name, and the dialog's own Folder button can create one
+  test('file and folder names are shown as text, never as HTML', async () => {
+    const evil = '<img src=x onerror=alert(1)>&amp;';
+    await open(FSType.Local, {'/': {files: [{name: evil, size: -1}, {name: 'a<b>.nc', size: 10}]}});
+    expect(document.querySelector('#fs-dialog img, #fs-dialog b')).toBeNull();
+    expect([...document.querySelectorAll('.fsFileName')].map(e => e.textContent)).toEqual([evil, 'a<b>.nc']);
+    expect(btnByTitle(rowFor(evil), 'Delete')!.title).toBe(`Delete ${evil}`);
   });
 
   test('createDir via InputDialog: blank ignored, trimmed name sent', async () => {
@@ -414,7 +426,7 @@ describe('FSDialog actions', () => {
     confirmMock.mock.calls[0][1]();
     await flush();
     expect(urls(fetch).pop()).toBe('/upload?action=delete&filename=x.nc&path=/');
-    expect(document.querySelector('.fsEmptyState')!.textContent).toBe('Folder is empty');
+    expect(document.querySelector('.dialogEmptyState')!.textContent).toBe('Folder is empty');
   });
 
   test('delete folder uses deletedir; error shows alert', async () => {
@@ -455,14 +467,6 @@ describe('FSDialog actions', () => {
     await flush();
     expect(alertMock).toHaveBeenCalledTimes(1);
     expect(alertMock.mock.calls[0][0]).toBe('Error');
-  });
-
-  test('upload blocked when communications are locked', async () => {
-    await open(FSType.SDCard, {});
-    lockedMock.mockReturnValue(true);
-    document.getElementById('fs-upload')!.click();
-    expect(alertMock).toHaveBeenCalledWith('Busy...', 'Communications are currently locked, please wait and retry.');
-    expect(document.querySelector('input[type=file]')).toBeNull();
   });
 
   function clickUpload(): HTMLInputElement {

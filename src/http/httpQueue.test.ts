@@ -1,9 +1,6 @@
 // Command queue, page id, server URL and file upload behaviour of http.ts.
 import {
-  CancelCurrentUpload,
   getPageId,
-  httpCommunicationLocked,
-  lockHttpCommunication,
   dropPendingCommands,
   isRealtimeCommand,
   processCommandCompletion,
@@ -54,7 +51,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  lockHttpCommunication();  // drop anything left in the queue
+  // complete anything left in the queue (at most 20 lines), so no command or reply timer leaks into the next test
+  for (let i = 0; i <= 20; i++) {
+    processCommandCompletion(true);
+  }
   (globalThis as any).fetch = originalFetch;
 });
 
@@ -138,21 +138,16 @@ describe('command queue', () => {
     expect(sentCommands()).toEqual(['$I']);
   });
 
-  test('lockHttpCommunication drops queued commands; a late reply is harmless', async () => {
-    sendCommand('A');
-    sendCommand('B');
-    lockHttpCommunication();
+  test('dropPendingCommands drops queued commands; a late reply is harmless', async () => {
+    sendCommand('A').catch(() => {});
+    sendCommand('B').catch(() => {});
+    dropPendingCommands('Disconnected');
     await answer();  // reply for A arrives after the queue was cleared
     expect(sentCommands()).toEqual(['A']);
     const c = sendCommand('C');
     expect(sentCommands()).toEqual(['A', 'C']);
     await answer();
     await c;
-  });
-
-  test('stub helpers', () => {
-    expect(httpCommunicationLocked()).toBe(false);
-    expect(CancelCurrentUpload()).toBeUndefined();
   });
 });
 
@@ -450,5 +445,11 @@ describe('writeFile', () => {
     expect(file.size).toBe('{"a":1}'.length);
     pending.shift()!.resolve(response);
     await expect(p).resolves.toBe(response);
+  });
+
+  test('rejects on a non-OK response, so a failed upload is not reported as saved (bug 41)', async () => {
+    const p = writeFile('config.yaml', 'name: x');
+    pending.shift()!.resolve({ok: false, status: 500, statusText: 'Internal Server Error'});
+    await expect(p).rejects.toThrow('Cannot write config.yaml: 500 Internal Server Error');
   });
 });

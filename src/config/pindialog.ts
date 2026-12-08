@@ -1,10 +1,8 @@
-import {element, label, panel} from '../ui/ui';
+import {element, panel} from '../ui/ui';
 import {btnClass, css, cssClass} from '../ui/commonStyles';
-import {contentClass, dialogBtnClass, dialogPrimaryBtnClass, modalClass, titleClass, titleRowClass, twoButtonRowStyle} from '../dialog/dialogStyles';
-import {closeModal, pushModal} from '../dialog/modaldlg';
+import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {PinSetting, SelectOption} from './settings';
 import {Consumer} from '../common/common';
-import {button} from '../ui/button';
 import {machineSettings} from './machinesettings';
 import {esp32, NO_PIN, NO_PIN_CONFIG, NO_PIN_TEXT, parsePinConfig, Pin, PinActive, PinBias, PinCap, pinComparator, PinConfig} from './esp32';
 import {List} from '../common/list';
@@ -20,8 +18,10 @@ export class PinDialog {
   private caps: PinCap;
   private active: PinActive;
   private bias: PinBias;
+  private readonly original: PinConfig;
 
   constructor(title: string, pinSetting: PinSetting, set: Consumer<PinConfig>) {
+    this.original = pinSetting.getValue();
     this.pin = pinSetting.pin();
     this.caps = pinSetting.caps;
     this.bias = pinSetting.bias();
@@ -29,21 +29,18 @@ export class PinDialog {
     this.addPinOptions();
     this.updateBiasOptions();
     this.addActiveOptions();
-    let dialog = panel("", modalClass,
-        panel("", contentClass, [
-          panel("", titleRowClass, label("", title, titleClass)),
-          panel("", controlRowClass, [this.pinElement, this.biasElement, this.activeElement]),
-          panel("", twoButtonRowStyle, [
-            button("", "Cancel", "Cancel", () => closeModal(""), "", dialogBtnClass),
-            button("", "Ok", "Ok", () => {
-              set(this.value())
-              closeModal("")
-            }, "", dialogPrimaryBtnClass)
-          ])
-        ])
-    )
-    document.body.appendChild(dialog);
-    pushModal(dialog, () => document.body.removeChild(dialog))
+    // Cancel, Escape and a tap outside close it without a change
+    const shell: DialogShell = new DialogShell({
+      title,
+      body: panel("", controlRowClass, [this.pinElement, this.biasElement, this.activeElement]),
+      actions: [
+        dialogButton("", "Cancel", () => shell.close()),
+        dialogButton("", "Ok", () => {
+          set(this.value())
+          shell.close()
+        }, "primary"),
+      ],
+    })
   }
 
   addPinOptions() {
@@ -52,8 +49,12 @@ export class PinDialog {
         .addAll(NO_PIN, this.pin)
         .sortedList(pinComparator)
         .map(p => optionElement(p.toString(), p.toString()))
+    if (this.original.raw != undefined) {
+      // a pin we don't know (e.g. another board's), offered as it was written so that OK keeps it
+      pins.pushFirst(optionElement(this.original.raw, this.original.raw))
+    }
     this.pinElement.replaceChildren(...pins)
-    this.pinElement.value = this.pin.toString()
+    this.pinElement.value = this.original.raw ?? this.pin.toString()
   }
 
   updateBiasOptions() {
@@ -76,17 +77,26 @@ export class PinDialog {
   }
 
   value(): PinConfig {
-    let bias = this.biasElement.selectedOptions.item(0)?.value
-    let active = this.activeElement.selectedOptions.item(0)?.value
-    let v = this.pinElement.selectedOptions.item(0)?.value!
+    // nothing selected: the stored value
+    let v = this.pinElement.selectedOptions.item(0)?.value ?? this.original.raw ?? this.pin.toString()
+    let bias = this.biasElement.selectedOptions.item(0)?.value ?? this.bias
+    let active = this.activeElement.selectedOptions.item(0)?.value ?? this.active
+    if (v == this.original.raw) {
+      return this.original
+    }
     if (v == NO_PIN_TEXT) {
       return NO_PIN_CONFIG
     }
+    const samePin = v == this.original.pin.toString()
     if (bias != "od") {
       v += ":" + bias
     }
-    if (active != "ah") {
+    if (active != "high") {
       v += ":" + active
+    }
+    if (samePin) {
+      // other attributes of the same pin (e.g. the drive strength `ds2`) are kept
+      this.original.options.forEach(o => v += ":" + o)
     }
     return parsePinConfig(v);
   }

@@ -1,0 +1,214 @@
+name: "6 Pack TMC2209 XYZABC"
+board: "6 Pack"
+meta: "machine=MILL"
+arc_tolerance_mm: 0.01
+junction_deviation_mm: 0.01
+verbose_errors: true
+report_inches: false
+enable_parking_override_control: false
+use_line_numbers: false
+planner_blocks: 16
+
+########################################
+## Golden-file test config: everything the settings template does not know
+## (TMC drivers, A/B/C axes, i2so.16+ and uart_channel2 pins) must survive a save.
+########################################
+
+stepping:
+  engine: I2S_STREAM
+  idle_ms: 250
+  pulse_us: 4
+  dir_delay_us: 1
+  disable_delay_us: 0
+
+uart1:
+  txd_pin: gpio.4
+  rxd_pin: gpio.16
+  rts_pin: NO_PIN
+  baud: 115200
+  mode: 8N1
+
+uart2:
+  txd_pin: gpio.14
+  rxd_pin: gpio.15
+  baud: 1000000
+  mode: 8N1
+
+uart_channel2:
+  uart_num: 2
+  report_interval_ms: 100
+  message_level: Info
+
+i2so:
+  bck_pin: gpio.22
+  data_pin: gpio.21
+  ws_pin: gpio.17
+
+axes:
+  shared_stepper_disable_pin: i2so.0
+  homing_runs: 1
+
+  x:
+    steps_per_mm: 800
+    max_rate_mm_per_min: 2000.0
+    acceleration_mm_per_sec2: 25
+    max_travel_mm: 310
+    soft_limits: false
+    homing:
+      cycle: 2
+      mpos_mm: 150
+      positive_direction: false
+    ####### Motor (this banner must not swallow the keys below)
+    motor0:
+      limit_neg_pin: gpio.33:low:pu
+      limit_pos_pin: no_pin
+      limit_all_pin: void
+      hard_limits: false
+      pulloff_mm: 1.000
+      tmc_2209:
+        uart_num: 1
+        addr: 0
+        r_sense_ohms: 0.110
+        run_amps: 1.000
+        hold_amps: 0.500
+        microsteps: 16
+        stallguard: 0
+        stallguard_debug: false
+        toff_disable: 0
+        toff_stealthchop: 5
+        toff_coolstep: 3
+        run_mode: StealthChop
+        homing_mode: StealthChop
+        use_enable: false
+        step_pin: i2so.2
+        direction_pin: i2so.1
+        disable_pin: NO_PIN
+    motor1:
+      null_motor:
+
+  y:
+    steps_per_mm: 800
+    max_rate_mm_per_min: 2000
+    acceleration_mm_per_sec2: 25
+    max_travel_mm: 450
+    homing:
+      cycle: 2
+      mpos_mm: 225
+      positive_direction: false
+    ## max_travel_mm: 1000
+    motor0:
+      limit_neg_pin: gpio.35:low
+      limit_pos_pin: uart_channel2.4:low
+      hard_limits: false
+      tmc_2209:
+        uart_num: 1
+        addr: 1
+        r_sense_ohms: 0.110
+        run_amps: 1.000
+        hold_amps: 0.500
+        microsteps: 16
+        step_pin: i2so.18
+        direction_pin: i2so.19:low
+        disable_pin: NO_PIN
+
+  z:
+    steps_per_mm: 400
+    max_rate_mm_per_min: 1000
+    acceleration_mm_per_sec2: 25
+    max_travel_mm: 80
+    homing:
+      cycle: 1
+      mpos_mm: 0
+      positive_direction: true
+    motor0:
+      limit_pos_pin: gpio.34
+      hard_limits: false
+
+      standard_stepper:
+        step_pin: i2so.20
+        direction_pin: i2so.21:low
+        disable_pin: i2so.22
+
+  a:
+    steps_per_mm: 80
+    max_rate_mm_per_min: 3600
+    acceleration_mm_per_sec2: 50
+    max_travel_mm: 360
+    motor0:
+      limit_all_pin: uart_channel2.3:low
+      standard_stepper:
+        step_pin: i2so.25
+        direction_pin: i2so.26:low
+        disable_pin: i2so.31
+
+  b:
+    steps_per_mm: 80
+    max_rate_mm_per_min: 3600
+    acceleration_mm_per_sec2: 50
+    max_travel_mm: 360
+    motor0:
+      rc_servo:
+        output_pin: gpio.2
+        pwm_hz: 50
+        min_pulse_us: 1000
+        max_pulse_us: 2000
+
+  c:
+    steps_per_mm: 80
+    max_rate_mm_per_min: 3600
+    acceleration_mm_per_sec2: 50
+    max_travel_mm: 360
+    motor0:
+      solenoid:
+        output_pin: i2so.27
+        pwm_hz: 5000
+        off_percent: 0.000
+        pull_percent: 100.000
+        hold_percent: 20.000
+        pull_ms: 1000
+
+10V:
+  forward_pin: i2so.28
+  reverse_pin: i2so.29
+  output_pin: gpio.26
+  enable_pin: uart_channel2.5
+  direction_pin: NO_PIN
+  disable_with_s0: false
+  s0_with_disable: true
+  spinup_ms: 3000
+  spindown_ms: 3000
+  tool_num: 0
+  speed_map: 0=0% 24000=100%
+  off_on_alarm: true
+
+probe:
+  pin: gpio.32:low:pu
+  toolsetter_pin:
+  check_mode_start: true
+  hard_stop: true
+
+control:
+  safety_door_pin: NO_PIN
+  reset_pin: no_pin
+  feed_hold_pin: gpio.36:low
+  cycle_start_pin: gpio.39:low
+
+coolant:
+  flood_pin: uart_channel2.6
+  mist_pin: i2so.30
+  delay_ms: 5
+
+macros:
+  startup_line0: G21
+  macro0: $SD/Run=home.nc
+
+user_outputs:
+  digital0_pin: i2so.24
+
+# Not part of the settings template at all
+extenders:
+  pinextenderA:
+    pca9539:
+      i2c_num: 0
+      device_id: 0
+      interrupt_pin: gpio.36

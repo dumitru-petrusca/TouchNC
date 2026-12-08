@@ -1,8 +1,8 @@
 import {panel} from '../ui/ui';
-import {button} from '../ui/button';
 import {css, cssClass} from '../ui/commonStyles';
-import {closeModal, pushModal} from './modaldlg';
-import {contentClass, modalClass} from './dialogStyles';
+import {DialogShell, dialogButton} from './dialogShell';
+import {emptyStateClass, sectionTitleClass, subtitleClass} from './dialogStyles';
+import {setStorageBar, storageBar} from './storageBar';
 import {sendHttpRequest} from '../http/http';
 import {FS, FSResponse, FSType, toSizeString} from '../fs/fs';
 import {SettingGroup} from '../config/settings';
@@ -88,25 +88,14 @@ function storageRow(name: string, fsResult: PromiseSettledResult<FSResponse>): H
     ]);
   }
 
-  const total = Math.max(0, fsResult.value.total);
-  const used = Math.max(0, Math.min(total, fsResult.value.used));
-  const free = Math.max(0, total - used);
-  const pct = total > 0 ? Math.round((used / total) * 100) : 0;
-
-  const fill = panel('', barFillClass);
-  fill.style.width = `${pct}%`;
-  if (pct >= 90) {
-    fill.classList.add(barDangerClass.name);
-  } else if (pct >= 75) {
-    fill.classList.add(barWarnClass.name);
-  }
-
+  const bar = storageBar();
+  const {free, total, percent} = setStorageBar(bar, fsResult.value.used, fsResult.value.total);
   return panel('', storageBlockClass, [
     panel('', storageHeaderClass, [
       panel('', storageNameClass, name),
-      panel('', storageStatsClass, `${toSizeString(free)} free / ${toSizeString(total)} (${pct}% used)`),
+      panel('', storageStatsClass, `${toSizeString(free)} free / ${toSizeString(total)} (${percent}% used)`),
     ]),
-    panel('', barTrackClass, fill),
+    bar,
   ]);
 }
 
@@ -119,45 +108,28 @@ export class StatusDialog {
   private closed = false
 
   constructor() {
-    this.machineBadgeEl = panel('status-machine-badge', headerSubtitleClass, '');
+    this.machineBadgeEl = panel('status-machine-badge', subtitleClass, '');
     this.statePillEl = panel('status-state-pill', statePillClass, '');
 
-    const header = panel('', headerRowClass, [
-      panel('', headerLeftClass, [
-        panel('', headerTitleClass, 'System Properties'),
-        this.machineBadgeEl,
-      ]),
-      panel('', headerRightClass, [
-        this.statePillEl,
-        panel('', uiVerClass, WEB_UI_VERSION),
-      ]),
-    ]);
-
     this.bodyEl = panel('status-values', bodyGridClass, [
-      panel('', loadingClass, 'Loading system information\u2026'),
+      panel('', emptyStateClass.plus(loadingClass), 'Loading system information\u2026'),
     ]);
 
-    this.updatedEl = panel('status-updated', updatedClass, '');
-    this.refreshBtn = button('status-refresh', 'Refresh', 'Refresh system properties', () => this.load(), '', footerBtnClass);
-    const closeBtn = button('status-close', 'Close', 'Close', () => closeModal(''), '', footerBtnClass);
+    this.updatedEl = panel('status-updated');
+    this.refreshBtn = dialogButton('status-refresh', 'Refresh', () => this.load(), 'normal', 'Refresh system properties');
 
-    const footer = panel('', footerRowClass, [
-      this.updatedEl,
-      panel('', footerBtnsClass, [this.refreshBtn, closeBtn]),
-    ]);
-
-    const content = panel('status-dialog', contentClass.plus(statusDialogClass), [header, this.bodyEl, footer]);
-    const dialog = panel('status-modal', modalClass.plus(statusModalClass), content);
-    dialog.onclick = e => {
-      if (e.target === dialog) {
-        closeModal('');
-      }
-    };
-
-    document.body.appendChild(dialog);
-    pushModal(dialog, () => {
-      this.closed = true;
-      dialog.remove();
+    const shell = new DialogShell({
+      title: 'System Properties',
+      subtitle: this.machineBadgeEl,
+      headerRight: [this.statePillEl, panel('', uiVerClass, WEB_UI_VERSION)],
+      body: this.bodyEl,
+      footerInfo: this.updatedEl,
+      actions: [this.refreshBtn, dialogButton('status-close', 'Close', () => shell.close())],
+      size: 'large',
+      id: 'status-modal',
+      contentId: 'status-dialog',
+      contentCss: statusDialogClass,
+      onClosed: () => this.closed = true,
     });
 
     this.syncHeaderState();
@@ -281,64 +253,14 @@ export class StatusDialog {
 
   private makeCard(title: string, children: HTMLElement[]): HTMLElement {
     return panel('', cardClass, [
-      panel('', cardTitleClass, title),
+      panel('', sectionTitleClass.plus(cardTitleClass), title),
       panel('', cardBodyClass, children),
     ]);
   }
 }
 
-const statusModalClass = cssClass("statusModal", css`
-  padding: clamp(16px, 12vh, 96px) 16px 16px;
-  box-sizing: border-box;
-`)
-
 const statusDialogClass = cssClass("statusDialog", css`
   width: min(94vw, 840px);
-  margin: 0 auto;
-  padding: 14px;
-  gap: 12px;
-  box-sizing: border-box;
-  border-radius: 6px;
-`)
-
-const headerRowClass = cssClass("statusHeaderRow", css`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  background: var(--card-header);
-  border: 1px solid var(--card-border);
-  border-radius: 4px;
-  padding: 8px 12px;
-`)
-
-const headerLeftClass = cssClass("statusHeaderLeft", css`
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  min-width: 0;
-`)
-
-const headerTitleClass = cssClass("statusHeaderTitle", css`
-  font-size: var(--text-normal);
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
-`)
-
-const headerSubtitleClass = cssClass("statusHeaderSub", css`
-  font-size: 1.7rem;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-`)
-
-const headerRightClass = cssClass("statusHeaderRight", css`
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
 `)
 
 const statePillClass = cssClass("statusStatePill", css`
@@ -363,10 +285,6 @@ const bodyGridClass = cssClass("statusBodyGrid", css`
 
 const loadingClass = cssClass("statusLoading", css`
   grid-column: 1 / -1;
-  padding: 36px 12px;
-  font-size: 1.9rem;
-  color: var(--muted);
-  text-align: center;
 `)
 
 const cardClass = cssClass("statusCard", css`
@@ -382,12 +300,6 @@ const cardClass = cssClass("statusCard", css`
 `)
 
 const cardTitleClass = cssClass("statusCardTitle", css`
-  font-size: 1.45rem;
-  font-weight: 700;
-  color: var(--muted);
-  text-align: left;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   padding-bottom: 5px;
   border-bottom: 1px solid var(--row-sep);
 `)
@@ -479,54 +391,3 @@ const storageStatsClass = cssClass("statusStorageStats", css`
   white-space: nowrap;
 `)
 
-const barTrackClass = cssClass("statusBarTrack", css`
-  width: 100%;
-  height: 9px;
-  border-radius: 5px;
-  background: var(--row-sep);
-  overflow: hidden;
-`)
-
-const barFillClass = cssClass("statusBarFill", css`
-  height: 100%;
-  min-width: 2px;
-  border-radius: 5px;
-  background: #337AB7;
-  transition: width 160ms ease;
-`)
-
-const barWarnClass = cssClass("statusBarWarn", css`
-  background: #e5a000;
-`)
-
-const barDangerClass = cssClass("statusBarDanger", css`
-  background: #e03e3e;
-`)
-
-const footerRowClass = cssClass("statusFooterRow", css`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-top: 6px;
-  border-top: 1px solid var(--row-sep);
-`)
-
-const updatedClass = cssClass("statusUpdated", css`
-  font-size: 1.5rem;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-`)
-
-const footerBtnsClass = cssClass("statusFooterBtns", css`
-  display: flex;
-  gap: 10px;
-`)
-
-const footerBtnClass = cssClass("statusFooterBtn", css`
-  width: auto;
-  min-width: 104px;
-  height: 44px;
-  padding: 0 18px;
-  font-size: var(--text-small);
-`)

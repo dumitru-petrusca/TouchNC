@@ -1,4 +1,4 @@
-import {esp32, NO_PIN, parsePinConfig, Pin, PinCap, pinComparator} from './esp32';
+import {esp32, NO_PIN, NO_PIN_CONFIG, parsePinConfig, Pin, PinCap, pinComparator} from './esp32';
 import {List} from '../common/list';
 
 test('parse pin full', () => {
@@ -49,20 +49,52 @@ test('parse i2so', () => {
   expect(v.toString()).toBe("i2so.8")
 });
 
-test('parse missing i2so', () => {
+test('parse i2so above 15 (bug 19)', () => {
   let v = parsePinConfig("i2so.17");
-  expect(v.pin).toBe(NO_PIN)
-  expect(v.bias).toBe("od")
-  expect(v.active).toBe("high")
-  expect(v.toString()).toBe("NO_PIN")
+  expect(v.pin).toBe(esp32.getPin(17, PinCap.I2SO))
+  expect(v.toString()).toBe("i2so.17")
+  expect(parsePinConfig("i2so.31").toString()).toBe("i2so.31")
 });
 
-test('parse missing gpio', () => {
-  let v = parsePinConfig("gpio.11");
-  expect(v.pin).toBe(NO_PIN)
-  expect(v.bias).toBe("od")
-  expect(v.active).toBe("high")
-  expect(v.toString()).toBe("NO_PIN")
+test('parse uart_channel2 (bug 19)', () => {
+  let v = parsePinConfig("uart_channel2.3:low");
+  expect(v.pin).toBe(esp32.getPin(3, PinCap.UART2))
+  expect(v.active).toBe("low")
+  expect(v.toString()).toBe("uart_channel2.3:low")
+});
+
+test('a pin this board does not have is kept as written (bug 19)', () => {
+  for (const text of ["i2so.32", "gpio.11", "gpio.11:low", "foo", "gpio.x"]) {
+    let v = parsePinConfig(text);
+    expect(v.pin).toBe(NO_PIN)
+    expect(v.bias).toBe("od")
+    expect(v.active).toBe("high")
+    expect(v.toString()).toBe(text)
+  }
+});
+
+test('no_pin, void and empty values in any case are NO_PIN (bug 5)', () => {
+  for (const text of ["NO_PIN", "no_pin", "No_Pin", "void", "VOID", "", "  "]) {
+    let v = parsePinConfig(text);
+    expect(v).toBe(NO_PIN_CONFIG)
+    expect(v.toString()).toBe("NO_PIN")
+  }
+});
+
+test('pin options in any order (bug 20)', () => {
+  let v = parsePinConfig("gpio.32:low:pu");
+  expect(v.pin).toBe(esp32.getPin(32, PinCap.GPIO))
+  expect(v.bias).toBe("pu")
+  expect(v.active).toBe("low")
+  expect(v.toString()).toBe("gpio.32:pu:low")
+  expect(parsePinConfig("GPIO.32:LOW").active).toBe("low")
+});
+
+test('other pin options are kept (bug 20)', () => {
+  let v = parsePinConfig("gpio.33:ds2:low");
+  expect(v.active).toBe("low")
+  expect(v.options).toEqual(["ds2"])
+  expect(v.toString()).toBe("gpio.33:low:ds2")
 });
 
 test('get pins', () => {

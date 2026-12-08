@@ -6,6 +6,11 @@ import '../ui/ui';
 import '../ui/icons';
 import {sendCommand} from '../http/http';
 import {createOverridesPanel} from './override';
+import {processMachineState} from './machine';
+import {currentModal} from './modal';
+
+// jsdom doesn't provide structuredClone, which processMachineState uses.
+(globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
 const sendCommandMock = sendCommand as jest.Mock;
 
@@ -13,6 +18,8 @@ describe('feed and spindle override panel', () => {
   beforeEach(() => {
     sendCommandMock.mockClear();
     document.body.innerHTML = '';
+    // the override buttons only work while a program runs
+    processMachineState('<Run|MPos:0,0,0|FS:0,0|Ov:100,100,100>');
   });
 
   afterEach(() => {
@@ -79,5 +86,29 @@ describe('feed and spindle override panel', () => {
     const up = buttons('ovr-spindle')[2];
     up.querySelector('svg')!.dispatchEvent(new MouseEvent('click', {bubbles: true}));
     expect(sendCommandMock).toHaveBeenCalledWith('\x9a');
+  });
+
+  test('the labels show the actual feed and spindle speed with their override', () => {
+    const p = createOverridesPanel();
+    const label = (id: string) => (p.querySelector(`#${id}`) as HTMLElement).textContent;
+    processMachineState('<Run|MPos:0,0,0|FS:1234.6,12000|Ov:120,100,80>');
+    expect(label('feed-ovr')).toBe('F 1235 \u00b7 120%');
+    expect(label('spindle-ovr')).toBe('S 12000 \u00b7 80%');
+    // in inches: in/min to one decimal, shown at the next report
+    currentModal.units = 'G20';
+    processMachineState('<Run|MPos:0,0,0|FS:254,0|Ov:90,100,100>');
+    expect(label('feed-ovr')).toBe('F 10.0 \u00b7 90%');
+    expect(label('spindle-ovr')).toBe('S 0 \u00b7 100%');
+    currentModal.units = 'G21';
+  });
+
+  test('the override buttons are disabled unless a program runs or is paused', () => {
+    const p = createOverridesPanel();  // not in the page: like the Program tab while another tab is shown
+    const all = () => Array.from(p.querySelectorAll('button'));
+    expect(all().every(b => !b.disabled)).toBe(true);
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+    expect(all().every(b => b.disabled)).toBe(true);
+    processMachineState('<Hold:0|MPos:0,0,0|FS:0,0>');
+    expect(all().every(b => !b.disabled)).toBe(true);
   });
 });

@@ -72,42 +72,66 @@ function parsePinType(pinType: string) {
   return PinCap.GPIO
 }
 
+const PIN_NAME = /^(gpio|i2so|uart_channel1|uart_channel2)\.(\d+)$/i;
+
+/**
+ * Parses a FluidNC pin value such as `gpio.32:low:pu`.
+ * - `NO_PIN`, `no_pin`, `void` (any case) and an empty value all mean "no pin", as in FluidNC.
+ * - The options after the pin may come in any order. Options other than pu/pd and low/high (e.g. the
+ *   drive strength `ds2`) are kept and written back.
+ * - A pin this board doesn't have, or text we can't parse, is kept as raw text so that saving the
+ *   config doesn't change it.
+ */
 export function parsePinConfig(value: string): PinConfig {
-  if (value.trim() == NO_PIN_TEXT) {
+  const text = value.trim()
+  if (text == "" || /^(no_pin|void)$/i.test(text)) {
     return NO_PIN_CONFIG
   }
-  let s = value.split(":").map(s => s.trim());
-  let parts = s[0].split(".")
-  let type = parsePinType(parts[0].trim());
-  let pin = esp32.getPin(Number(parts[1].trim()), type)
+  const [name, ...attributes] = text.split(":").map(s => s.trim());
+  const match = name.match(PIN_NAME)
+  const pin = match ? esp32.getPin(Number(match[2]), parsePinType(match[1].toLowerCase())) : NO_PIN
+  if (pin == NO_PIN) {
+    return new PinConfig(NO_PIN, "od", "high", [], text)
+  }
   let bias: PinBias = "od"
   let active: PinActive = "high"
-  if (s.length == 2) {
-    if (s[1] == "pu" || s[1] == "pd") {
-      bias = s[1].trim() as PinBias
+  const options: string[] = []
+  for (const attribute of attributes) {
+    const a = attribute.toLowerCase()
+    if (a == "pu" || a == "pd") {
+      bias = a
+    } else if (a == "low" || a == "high") {
+      active = a
     } else {
-      active = s[1].trim() as PinActive
+      options.push(attribute)
     }
   }
-  if (s.length == 3) {
-    bias = s[1].trim() as PinBias
-    active = s[2].trim() as PinActive
-  }
-  return new PinConfig(pin, bias, active)
+  return new PinConfig(pin, bias, active, options)
 }
 
 export class PinConfig {
   pin: Pin
   bias: PinBias = "od"
   active: PinActive = "high"
+  // other pin attributes (e.g. `ds2`), kept as written
+  options: string[]
+  // the original text of a pin we don't know; it is written back unchanged
+  raw?: string
 
-  constructor(pin: Pin, bias: PinBias, active: PinActive) {
+  constructor(pin: Pin, bias: PinBias, active: PinActive, options: string[] = [], raw?: string) {
     this.pin = pin;
     this.bias = bias;
     this.active = active;
+    this.options = options;
+    if (raw != undefined) {
+      this.raw = raw;
+    }
   }
 
   toString() {
+    if (this.raw != undefined) {
+      return this.raw
+    }
     if (this.pin.number == -1) {
       return NO_PIN_TEXT
     }
@@ -117,6 +141,9 @@ export class PinConfig {
     }
     if (this.active != "high") {
       str += ":" + this.active
+    }
+    for (const option of this.options) {
+      str += ":" + option
     }
     return str;
   }
@@ -139,8 +166,9 @@ export class ESP32 {
     this.add([2, 4, 12, 13, 14, 15, 27, 32, 33], PinCap.GPIO | PinCap.Input | PinCap.Output | PinCap.PullUp | PinCap.PullDown | PinCap.ADC | PinCap.PWM | PinCap.ISR | PinCap.UART);
     this.add([25, 26], PinCap.GPIO | PinCap.Input | PinCap.Output | PinCap.PullUp | PinCap.PullDown | PinCap.ADC | PinCap.DAC | PinCap.PWM | PinCap.ISR | PinCap.UART);
     this.add(range(34, 39), PinCap.GPIO | PinCap.Input | PinCap.ADC | PinCap.ISR | PinCap.UART);
-    this.add(range(0, 15), PinCap.I2SO | PinCap.Output);
+    this.add(range(0, 31), PinCap.I2SO | PinCap.Output);  // FluidNC supports up to 32 I2S outputs
     this.add(range(0, 22), PinCap.UART1 | PinCap.Input | PinCap.Output | PinCap.PullUp | PinCap.PullDown);
+    this.add(range(0, 22), PinCap.UART2 | PinCap.Input | PinCap.Output | PinCap.PullUp | PinCap.PullDown);
   }
 
   add(pins: number[], cap: PinCap) {

@@ -1,10 +1,10 @@
 import * as ui from './ui';
 import {
-  appendContent, beep, checkbox, element, getElement, getTextInput, ifPresent, isProgramRunning, label, panel,
-  setEnabled, setLabel, setProgramRunning, setTextInput, spacer, textInput, toggleFullscreen, unsafeWhileRunning
+  appendContent, checkbox, element, getElement, getTextInput, ifPresent, isProgramRunning, label, panel,
+  setEnabled, setProgramRunning, setTextInput, spacer, textInput, toggleFullscreen, unsafeWhileRunning
 } from './ui';
 import {cssClass, css} from './commonStyles';
-import {FeedbackMode, preferences} from '../config/preferences';
+import {setText} from './stateView';
 
 const extra = cssClass('extraTestClass', css`color: red;`);
 
@@ -17,7 +17,9 @@ afterEach(() => {
 describe('elements', () => {
   test('element sets id, class, change handler and content', () => {
     const onChange = jest.fn();
-    const e = element('select', 'sel', extra, '<option>a</option>', onChange);
+    const option = document.createElement('option');
+    option.textContent = 'a';
+    const e = element('select', 'sel', extra, option, onChange);
     expect(e.tagName).toBe('SELECT');
     expect(e.id).toBe('sel');
     expect(e.className).toBe('extraTestClass');
@@ -61,12 +63,15 @@ describe('elements', () => {
     appendContent(e, null);
     appendContent(e, undefined);
     expect(e.innerHTML).toBe('');
+    // strings are text, never markup (BUG.md #31)
     appendContent(e, '<b>x</b>');
-    expect(e.innerHTML).toBe('<b>x</b>');
+    expect(e.textContent).toBe('<b>x</b>');
+    expect(e.children).toHaveLength(0);
     const span = document.createElement('span');
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    appendContent(e, [span, [svg] as any]);
-    expect(Array.from(e.children)).toEqual([e.firstElementChild, span, svg]);
+    appendContent(e, [span, [svg] as any, ' & more']);
+    expect(Array.from(e.children)).toEqual([span, svg]);
+    expect(e.textContent).toBe('<b>x</b> & more');
     expect(() => appendContent(e, 42 as any)).toThrow('Unsupported child');
   });
 
@@ -92,15 +97,26 @@ describe('elements', () => {
     expect(() => setEnabled('missing', false)).not.toThrow();
   });
 
-  test('label: a flex row; setLabel replaces its content', () => {
+  test('label: a flex row', () => {
     const l = label('l1', 'Hello');
     document.body.append(l);
     expect(l.tagName).toBe('DIV');
     expect(l.className).toBe('label');
     expect(l.innerHTML).toBe('Hello');
-    setLabel('l1', 'Bye');
-    expect(l.innerHTML).toBe('Bye');
-    expect(() => setLabel('missing', 'x')).not.toThrow();
+  });
+
+  // BUG.md #31: a crafted file name must show as text, not run as HTML
+  test('label, panel and setText render strings as text', () => {
+    const name = '<img src=x onerror="alert(1)">&amp;';
+    const l = label('l5', name);
+    const p = panel('p5', undefined, name);
+    document.body.append(l, p);
+    expect(l.textContent).toBe(name);
+    expect(p.textContent).toBe(name);
+    expect(document.querySelector('img')).toBeNull();
+    setText(l, '<i>x</i>');
+    expect(l.textContent).toBe('<i>x</i>');
+    expect(l.children).toHaveLength(0);
   });
 
   test('label with an extra class gets that class and the content', () => {
@@ -134,6 +150,10 @@ describe('elements', () => {
     t.dispatchEvent(new Event('change'));
     expect(onChange).toHaveBeenCalled();
     expect(textInput('ti2', 'p').value).toBe('');
+    // the value is only the input's value, never parsed as child markup (BUG.md #31)
+    const v = textInput('ti3', 'p', '<b>x</b>');
+    expect(v.value).toBe('<b>x</b>');
+    expect(v.childNodes).toHaveLength(0);
   });
 
   test('checkbox', () => {
@@ -159,79 +179,6 @@ describe('elements', () => {
     expect(s.className).toBe('spacer');
     expect(s.id).toBe('');
     expect(s.innerHTML).toBe('');
-  });
-});
-
-describe('feedback', () => {
-  const nav = window.navigator as any;
-  const hadVibrate = 'vibrate' in nav;
-  const savedVibrate = nav.vibrate;
-
-  afterEach(() => {
-    if (hadVibrate) {
-      nav.vibrate = savedVibrate;
-    } else {
-      delete nav.vibrate;
-    }
-  });
-
-  test('tactile mode vibrates', () => {
-    jest.spyOn(preferences, 'feedbackMode').mockReturnValue(FeedbackMode.Tactile);
-    nav.vibrate = jest.fn();
-    const play = jest.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve());
-    beep();
-    expect(nav.vibrate).toHaveBeenCalledWith(200);
-    expect(play).not.toHaveBeenCalled();
-  });
-
-  test('tactile mode without vibration support does nothing', () => {
-    jest.spyOn(preferences, 'feedbackMode').mockReturnValue(FeedbackMode.Tactile);
-    delete nav.vibrate;
-    const play = jest.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve());
-    expect(() => beep()).not.toThrow();
-    expect(play).not.toHaveBeenCalled();
-  });
-
-  test('no feedback: neither sound nor vibration', () => {
-    jest.spyOn(preferences, 'feedbackMode').mockReturnValue(FeedbackMode.None);
-    nav.vibrate = jest.fn();
-    const play = jest.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve());
-    beep();
-    expect(nav.vibrate).not.toHaveBeenCalled();
-    expect(play).not.toHaveBeenCalled();
-  });
-
-  test('audio mode plays a sound, creating the audio element once', () => {
-    jest.isolateModules(() => {
-      const fresh = require('./ui') as typeof ui;
-      const prefs = require('../config/preferences');
-      jest.spyOn(prefs.preferences, 'feedbackMode').mockReturnValue(prefs.FeedbackMode.Audio);
-      const play = jest.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve());
-      const AudioCtor = jest.spyOn(window, 'Audio');
-      fresh.beep();
-      fresh.beep();
-      expect(play).toHaveBeenCalledTimes(2);
-      expect(AudioCtor).toHaveBeenCalledTimes(1);
-      expect(AudioCtor.mock.calls[0][0]).toMatch(/^data:audio\/wav;base64,/);
-      fresh.setProgramRunning(false);
-    });
-  });
-
-  test('audio mode stays silent (and stops trying) when audio cannot be created', () => {
-    jest.isolateModules(() => {
-      const fresh = require('./ui') as typeof ui;
-      const prefs = require('../config/preferences');
-      jest.spyOn(prefs.preferences, 'feedbackMode').mockReturnValue(prefs.FeedbackMode.Audio);
-      const play = jest.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve());
-      const AudioCtor = jest.spyOn(window, 'Audio').mockImplementation(() => {
-        throw new Error('no audio');
-      });
-      expect(() => fresh.beep()).not.toThrow();
-      expect(() => fresh.beep()).not.toThrow();
-      expect(AudioCtor).toHaveBeenCalledTimes(1);
-      expect(play).not.toHaveBeenCalled();
-      fresh.setProgramRunning(false);
-    });
   });
 });
 

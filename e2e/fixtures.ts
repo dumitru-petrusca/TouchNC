@@ -1,4 +1,4 @@
-import {test as base, expect, Page} from '@playwright/test';
+import {Browser, test as base, expect, Page} from '@playwright/test';
 import {ChildProcess, spawn} from 'child_process';
 import * as fs from 'fs';
 import * as net from 'net';
@@ -191,7 +191,27 @@ type Fixtures = {
   ui: Page;
 };
 
-export const test = base.extend<Fixtures>({
+/** How long a worker waits for Chrome to close before it moves on (see the browser fixture). */
+const BROWSER_CLOSE_TIMEOUT_MS = 5_000;
+
+export const test = base.extend<Fixtures, {browser: Browser}>({
+  // Replaces Playwright's browser fixture only to bound how long closing it may take. With the installed
+  // Chrome (much newer than this Playwright release) browser.close() sometimes never resolves although
+  // Chrome has already exited, which left a worker hanging at the end of the run and the run never
+  // finished. The browser is launched exactly as the built-in fixture would.
+  browser: [async ({playwright, browserName, headless, channel, launchOptions}, use) => {
+    const browser = await playwright[browserName].launch({...launchOptions, headless, channel});
+    await use(browser);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = await Promise.race([
+      browser.close().then(() => false, () => false),
+      new Promise<boolean>(resolve => timer = setTimeout(() => resolve(true), BROWSER_CLOSE_TIMEOUT_MS)),
+    ]);
+    clearTimeout(timer);
+    if (timedOut) {
+      console.warn(`browser.close() did not finish within ${BROWSER_CLOSE_TIMEOUT_MS} ms; continuing`);
+    }
+  }, {scope: 'worker', timeout: 30_000}],
   sim: async ({}, use, testInfo) => {
     const sim = await startSimulator();
     await use(sim);

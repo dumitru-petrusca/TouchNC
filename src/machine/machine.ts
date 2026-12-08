@@ -1,16 +1,9 @@
-import {Firmware} from '../dialog/connectdlg';
-import {ifPresent, setEnabled, setLabel} from '../ui/ui';
+import type {Firmware} from '../dialog/connectdlg';
 import {FEED_HOLD_CMD, FEED_RESUME_CMD, GET_PARSER_STATE_CMD, HOME_CMD, RESET_CMD, sendCommand, sendCommandAndGetStatus, sendHttpRequest, UNLOCK_CMD} from '../http/http';
-import {Icon, svgIcon} from '../ui/icons';
-import {paintState} from '../ui/stateColors';
-import {css, cssClass, setToggled} from '../ui/commonStyles';
-import {Coordinate, machineSettingsChannel, pinsChannel, positionChannel, progressChannel, resetChannel, restartChannel, State, stateChannel, tabSelectChannel, unitChannel} from '../events/eventbus';
-import {getButtonValueAsString, iconText} from '../ui/button';
-import {currentModal, mmToDisplay} from './modal';
+import {Coordinate, pinsChannel, positionChannel, progressChannel, resetChannel, restartChannel, State, stateChannel, statusReportChannel} from '../events/eventbus';
+import {getButtonValueAsString} from '../ui/button';
 import {arraysEqual} from '../common/common';
 import {ConfirmDialog} from '../dialog/confirmdlg';
-import {translate} from '../translate';
-import {machineSettings} from '../config/machinesettings';
 import {messages} from '../messages/messages';
 
 export const LATHE = "LATHE"
@@ -20,11 +13,32 @@ export let axisNames = ['x', 'y', 'z', 'a', 'b', 'c'];
 export let axisCount = 3;
 export let machine = MILL;
 export let machineBboxAsked = false;
-export let xMaxTravel = Infinity, yMaxTravel = Infinity
-export let xHomePos = Infinity, yHomePos = Infinity
-export let xHomeDir = Infinity, yHomeDir = Infinity
+
+/**
+ * One axis's travel limits, from the controller's config ($/axes/<axis>/...). Unknown values are
+ * Infinity until askMachineBbox()'s replies arrive.
+ */
+export class AxisLimits {
+  maxTravel = Infinity
+  homePos = Infinity
+  /** 1: homes towards +, -1: towards - */
+  homeDir = Infinity
+
+  /** The machine-coordinate range the axis can reach, or undefined while not all values are known. */
+  range(): { min: number, max: number } | undefined {
+    if (![this.maxTravel, this.homePos, this.homeDir].every(isFinite)) {
+      return undefined;
+    }
+    // homing to + puts the home position at the top of the travel
+    const min = this.homeDir == 1 ? this.homePos - this.maxTravel : this.homePos;
+    return {min, max: min + this.maxTravel};
+  }
+}
+
+/** The machine's per-axis limits, by lower-case axis name. */
+export const machineLimits: Record<string, AxisLimits> =
+    Object.fromEntries(['x', 'y', 'z', 'a', 'b', 'c'].map(a => [a, new AxisLimits()]));
 export let currentState: State = new State();
-let startTime = 0;
 
 export function setMachineProperties(firmware: Firmware) {
   machine = firmware.machine
@@ -67,7 +81,7 @@ export function lockAxis(e: Event) {
 }
 
 export function restart() {
-  new ConfirmDialog(translate("Restart FluidNC"), () => {
+  new ConfirmDialog("Restart FluidNC", () => {
     restartChannel.sendEvent()
     sendHttpRequest("/command?plain=" + encodeURIComponent("[ESP444]RESTART"));
   });
@@ -194,24 +208,20 @@ export function processSettingRead(result: string) {
   if (!value) {
     return;
   }
-  switch (name) {
-    case '$/axes/x/max_travel_mm':
-      xMaxTravel = parseFloat(value);
+  const m = name.match(/^\$\/axes\/([xyzabc])\/(max_travel_mm|homing\/mpos_mm|homing\/positive_direction)$/);
+  const limits = m && machineLimits[m[1]];
+  if (!limits) {
+    return;
+  }
+  switch (m[2]) {
+    case 'max_travel_mm':
+      limits.maxTravel = parseFloat(value);
       return;
-    case '$/axes/y/max_travel_mm':
-      yMaxTravel = parseFloat(value);
+    case 'homing/mpos_mm':
+      limits.homePos = parseFloat(value);
       return;
-    case '$/axes/x/homing/mpos_mm':
-      xHomePos = parseFloat(value);
-      return;
-    case '$/axes/y/homing/mpos_mm':
-      yHomePos = parseFloat(value);
-      return;
-    case '$/axes/x/homing/positive_direction':
-      xHomeDir = value == "true" ? 1 : -1;
-      return;
-    case '$/axes/y/homing/positive_direction':
-      yHomeDir = value == "true" ? 1 : -1;
+    case 'homing/positive_direction':
+      limits.homeDir = value == "true" ? 1 : -1;
       return;
   }
 }
@@ -236,17 +246,6 @@ export class Coordinate2 {
 
 export function wposToXYZ(state: State): Coordinate {
   return new Coordinate(state.wpos[0], state.wpos[1], state.wpos[2])
-}
-
-function updateOverrides(state: State, force: boolean = false) {
-  // the actual feed and spindle speed with the override: "F 300 · 100%", "S 12000 · 100%"
-  if (state.ovr.feed != currentState.ovr.feed || state.feedRate != currentState.feedRate || force) {
-    const feed = currentModal.units == 'G21' ? Number(state.feedRate || 0).toFixed(0) : (Number(state.feedRate || 0) / 25.4).toFixed(1);
-    setLabel('feed-ovr', `F ${feed} \u00b7 ${state.ovr.feed}%`);
-  }
-  if (state.ovr.spindle != currentState.ovr.spindle || state.spindleSpeed != currentState.spindleSpeed || force) {
-    setLabel('spindle-ovr', `S ${state.spindleSpeed || 0} \u00b7 ${state.ovr.spindle}%`);
-  }
 }
 
 export const processMachineState = (response: string) => {
@@ -311,20 +310,15 @@ export const processMachineState = (response: string) => {
   updateState(state);
 }
 
-function updateState(state: State, force: boolean = false) {
-  updateEnabled(state, force);
-  updateMPGs(state, force);
-  updateStateName(state, force)
-  updateOverrides(state, force)
-  updateLathe(state, force);
-  updatePositions(state, force);
-  updateGCode(state, force);
-  updateTime();
-
-  let positionEvent = !arraysEqual(state.wpos, currentState.wpos) || force;
-  let stateEvent = state.name != currentState.name || force;
-  let progressEvent = state.sdPercent != currentState.sdPercent || force;
-  let pinsEvent = state.pins != currentState.pins || force;
+/**
+ * Makes `state` the current state and publishes it: statusReportChannel with every report (the
+ * state widgets render from it), the other channels only when their part changed.
+ */
+function updateState(state: State) {
+  const positionEvent = !arraysEqual(state.wpos, currentState.wpos);
+  const stateEvent = state.name != currentState.name;
+  const progressEvent = state.sdPercent != currentState.sdPercent;
+  const pinsEvent = state.pins != currentState.pins;
 
   if (state.name != 'Alarm') {
     criticalAlarm = false;
@@ -332,6 +326,7 @@ function updateState(state: State, force: boolean = false) {
 
   currentState = state;
 
+  statusReportChannel.sendEvent(state);
   if (positionEvent) {
     positionChannel.sendEvent()
   }
@@ -385,132 +380,7 @@ function handleSD(value: string, state: State) {
   }
 }
 
-function updateStateName(state: State, force: boolean = false) {
-  if (currentState.name != state.name || currentState.feedRate != state.feedRate ||
-      currentState.spindleSpeed != state.spindleSpeed || currentState.spindleDirection != state.spindleDirection || force) {
-    let stateName = state.name
-    if (stateName == "Idle") {
-      stateName = "Manual";
-    } else if (stateName == 'Run') {
-      const rateNumber = currentModal.units == 'G21' ? Number(state.feedRate).toFixed(0) : Number(state.feedRate / 25.4).toFixed(2);
-      const rateText = rateNumber + (currentModal.units == 'G21' ? ' mm/min' : ' in/min');
-      stateName = rateText + " " + state.spindleSpeed + " " + spindleDirText(state);
-    }
-    setLabel('active-state', stateName);
-    ifPresent('active-state', e => paintState(e, state.name));
-  }
+/** A program is running or paused (feed hold): the controls that would interfere are disabled. */
+export function runningOrHeld(state: State): boolean {
+  return state.name == 'Run' || state.name == 'Hold';
 }
-
-function updateTime() {
-  const now = new Date();
-  setLabel('time-of-day', now.getHours() + ':' + String(now.getMinutes()).padStart(2, '0'));
-  if (currentState.name == 'Run') {
-    let elapsed = now.getTime() - startTime;
-    if (elapsed < 0) {
-      elapsed = 0;
-    }
-    let seconds = Math.floor(elapsed / 1000);
-    const minutes = Math.floor(seconds / 60);
-    seconds = seconds % 60;
-    setLabel('runtime', minutes + ':' + seconds);
-  } else {
-    startTime = now.getTime();
-  }
-}
-
-function spindleDirText(state: State) {
-  switch (state.spindleDirection) {
-    case 'M3':
-      return 'CW';
-    case 'M4':
-      return 'CCW';
-    case 'M5':
-      return 'Off';
-  }
-}
-
-function updateMPGs(state: State, force: boolean = false) {
-  const running = state.name == 'Run' || state.name == 'Hold';
-  const runningChanged = currentState.name == '' || (currentState.name == 'Run' || currentState.name == 'Hold') != running;
-  if (state.mpgs != currentState.mpgs || runningChanged || force) {
-    for (let i = 0; i < axisCount; i++) {
-      let axis = axisNames[i];
-      ifPresent(`lock-${axis}`, btn => {
-        // three clearly different looks: handwheel live (green, open lock), locked (closed lock),
-        // and no handwheel on this axis (disabled, no icon)
-        let mpgEnabled = !!machineSettings.isConfigured(`/axes/${axis}/mpg/a_pin`);
-        let mpgUnlocked = state.mpgs & (1 << i);
-        const b = btn as HTMLButtonElement;
-        if (!mpgEnabled) {
-          b.replaceChildren('No MPG');
-          setToggled(b, false);
-        } else if (mpgUnlocked) {
-          b.replaceChildren(...iconText(Icon.lockOpen, 'Unlocked'));
-          setToggled(b, true);
-        } else {
-          b.replaceChildren(...iconText(Icon.lockClosed, 'Locked'));
-          setToggled(b, false);
-        }
-        b.disabled = !mpgEnabled || running;
-
-      })
-    }
-  }
-}
-
-function setEnabledAll(id: string, enabled: boolean) {
-  document.querySelectorAll(`#${id} *`).forEach(e => {
-    if (e.tagName === "INPUT" || e.tagName === "BUTTON" || e.tagName === "SELECT" || e.tagName === "TEXTAREA") {
-      (e as any).disabled = !enabled;
-    }
-  });
-}
-
-function updateEnabled(state: State, force: boolean = false) {
-  const running1 = currentState.name == 'Run' || currentState.name == 'Hold';
-  const running2 = state.name == 'Run' || state.name == 'Hold';
-  if (currentState.name == "" || running1 != running2 || force) {
-    ifPresent("units", _ => {
-      setEnabledAll("axis-position", !running2);
-      setEnabledAll("mdi", !running2);
-      setEnabledAll("tool-table", !running2);
-      // only the feed / spindle override buttons: the same row also holds the G-code viewer's buttons
-      setEnabledAll('ovr-feed', running2);
-      setEnabledAll('ovr-spindle', running2);
-      setEnabled('units', !running2);
-      setEnabled('wpos-label', !running2);
-      setEnabled('distance', !running2);
-      setEnabled('spindle', !running2);
-      setEnabled('open-gcode-file', !running2);
-    })
-  }
-}
-
-export function updatePositions(state: State, force: boolean = false) {
-  state.wpos.forEach((pos, index) => {
-    if (index < axisCount && (pos != currentState.wpos[index] || force)) {
-      setLabel(`wpos-${axisNames[index]}`, mmToDisplay(pos));
-    }
-  });
-  state.mpos?.forEach((pos, index) => {
-    if (index < axisCount && (pos != currentState.mpos[index] || force)) {
-      setLabel('mpos-' + axisNames[index], mmToDisplay(pos));
-    }
-  });
-}
-
-function updateLathe(state: State, force: boolean = false) {
-  if (machine === LATHE && (currentState.lathe_rpm != state.lathe_rpm || force)) {
-    setLabel("lathe-rpm", state.lathe_rpm.toFixed(0) + " rpm");
-  }
-}
-
-function updateGCode(state: State, force: boolean = false) {
-  if (currentState.lineNumber != state.lineNumber || force) {
-    setLabel('line', "" + state.lineNumber);
-  }
-}
-
-unitChannel.register(_ => updatePositions(currentState, true))
-tabSelectChannel.register(_ => updateState(currentState, true), "machine", 0)
-machineSettingsChannel.register(_ => updateMPGs(currentState, true))

@@ -1,12 +1,12 @@
 import {encodePath, FSFile, FSType} from '../fs/fs';
-import {GCodeFile, messageChannel, stateChannel, tabSelectChannel} from '../events/eventbus';
-import {getSelectedTab} from './tabs';
-import {element, ifPresent, label, panel, setLabel, setProgramRunning, unsafeWhileRunning} from './ui';
+import {GCodeFile, primaryActionChannel, stateChannel, tabSelectChannel} from '../events/eventbus';
+import {PrimaryAction, selectedPrimaryAction} from './tabs';
+import {label, panel, setProgramRunning, unsafeWhileRunning} from './ui';
 import {display} from '../toolpath/display';
 import {jobBar} from '../toolpath/jobBar';
-import {currentState, pauseGCode, resumeGCode, reset, unlock, wposToXYZ} from '../machine/machine';
+import {currentState, pauseGCode, resumeGCode, reset, runningOrHeld, unlock, wposToXYZ} from '../machine/machine';
 import {CANCEL_JOG_CMD, sendCommand, sendCommandAndGetStatus, serverUrl} from '../http/http';
-import {button} from './button';
+import {btnIcon, button} from './button';
 import {stateColors} from './stateColors';
 import {EventHandler} from '../common/common';
 import {Icon, svgIcon} from './icons';
@@ -16,24 +16,19 @@ import {AlertDialog} from '../dialog/alertdlg';
 import {unmeasuredProgramTools} from '../machine/tools';
 import {css, cssClass, floatingButtonClass} from './commonStyles';
 import {setJoggingAllowed} from '../machine/jogPanel';
+import {followMachine, LastShown} from './stateView';
 
 let gCodeFile: GCodeFile | undefined = undefined;
 let loadToken = 0;
 let fileNameEl: HTMLElement | undefined = undefined;
+/** The run buttons: one in each tab's nav bar. */
+const runButtons: HTMLButtonElement[] = [];
 
-export interface IdleRunOverride {
-  tab: string
-  enabled: boolean
-  label: string
-  run: () => void
-}
-
-let idleRunOverride: IdleRunOverride | undefined = undefined;
-
-/** Lets another tab (e.g. Manual conversational milling) take over the top-bar Run button while Idle. */
-export function setIdleRunOverride(override?: IdleRunOverride) {
-  idleRunOverride = override;
-  updateRunButtons();
+/** Shows the loaded program's file name (or what went wrong with it) in the tool path panel. */
+function setFileName(text: string) {
+  if (fileNameEl) {
+    fileNameEl.textContent = text;
+  }
 }
 
 /** Loads an already-uploaded generated G-code program straight into the Program tab without re-fetching it. */
@@ -43,11 +38,7 @@ export function loadGeneratedGCode(path: string, content: string) {
   next.content = content;
   gCodeFile = next;
   ++loadToken;
-  if (fileNameEl) {
-    fileNameEl.textContent = path;
-  } else {
-    setLabel('filename', path);
-  }
+  setFileName(path);
   showGCode();
 }
 
@@ -59,11 +50,7 @@ export const loadGCodeFile = (file: FSFile) => {
   const next = new GCodeFile(file);
   gCodeFile = next;
   const token = ++loadToken;
-  if (fileNameEl) {
-    fileNameEl.textContent = file.path;
-  } else {
-    setLabel('filename', file.path);
-  }
+  setFileName(file.path);
   if (!next.canDisplay()) {
     showGCode();
     return;
@@ -89,7 +76,7 @@ export const loadGCodeFile = (file: FSFile) => {
           return;
         }
         gCodeFile = undefined;
-        setLabel('filename', `${file.path} (failed to load)`);
+        setFileName(`${file.path} (failed to load)`);
         display.clear();
         updateRunButtons();
         new AlertDialog('Failed to load file', `${file.path}: ${reason}`);
@@ -102,16 +89,32 @@ const showGCode = () => {
     display.setGcodeFile(gCodeFile!)
     display.showToolPath(wposToXYZ(currentState));
   } else {
-    setLabel('filename', gCodeFile!.path + " (too large to show)");
+    setFileName(gCodeFile!.path + " (too large to show)");
     display.clear();
   }
   updateRunButtons();
 };
 
 /**
- * The single run button: the main action for the state (run, pause, resume, unlock).
- * Stopping a program is in the menu ("Stop program"), away from this button.
+ * The run button for a nav bar. There is one in each tab's nav bar; all of them show the main
+ * action for the state (run, pause, resume, unlock). Stopping a program is in the menu ("Stop
+ * program"), away from this button.
  */
+export function runButton(): HTMLButtonElement {
+  const btn = button('btn-start', btnIcon(Icon.play), 'Run, Pause or Resume the Program');
+  runButtons.push(btn);
+  updateRunButtons();
+  return btn;
+}
+
+/** The Run button's action while Idle when the selected tab offers none: run the loaded program. */
+function runProgramAction(): PrimaryAction {
+  // Non-displayable files (>= 1 MB) don't fetch content but can still be run by path.
+  const gCodeLoaded = gCodeFile != null && (!gCodeFile.canDisplay() || gCodeFile.content != '');
+  return {enabled: gCodeLoaded, label: 'Run', run: runGCode};
+}
+
+/** Sets the run buttons for the machine state, and locks the unsafe controls while a program runs. */
 export function updateRunButtons() {
   const none = () => {
   };
@@ -122,50 +125,44 @@ export function updateRunButtons() {
   setProgramRunning(programRunning);
   switch (currentState.name) {
     case 'Idle':
-      if (idleRunOverride && getSelectedTab() == idleRunOverride.tab) {
-        setRunButton(idleRunOverride.enabled, Icon.play, idleRunOverride.label, idleRunOverride.run);
-        break;
-      }
-      // Non-displayable files (>= 1 MB) don't fetch content but can still be run by path.
-      let gCodeLoaded = gCodeFile != null && (!gCodeFile.canDisplay() || gCodeFile.content != '');
-      setRunButton(gCodeLoaded, Icon.play, 'Run', runGCode);
+      // the selected tab's own action (e.g. the Manual page's milling ops), or run the loaded program
+      const action = selectedPrimaryAction() ?? runProgramAction();
+      setRunButtons(action.enabled, Icon.play, action.label, action.run);
       break;
     case 'Run':
     case 'Jog':
     case 'Home':
-      setRunButton(true, Icon.pause, 'Pause', pauseGCode);
+      setRunButtons(true, Icon.pause, 'Pause', pauseGCode);
       break;
     case 'Sleep':
-      setRunButton(true, Icon.lockClosed, 'Wake up', reset);  // a reset wakes the controller up
+      setRunButtons(true, Icon.lockClosed, 'Wake up', reset);  // a reset wakes the controller up
       break;
     case 'Alarm':
-      setRunButton(true, Icon.lockClosed, 'Unlock', unlock);
+      setRunButtons(true, Icon.lockClosed, 'Unlock', unlock);
       break;
     case 'Door1':
-      setRunButton(false, Icon.play, 'Door open', none);
+      setRunButtons(false, Icon.play, 'Door open', none);
       break;
     case 'Door0':
     case 'Hold':
-      setRunButton(true, Icon.play, 'Resume', resumeGCode);
+      setRunButtons(true, Icon.play, 'Resume', resumeGCode);
       break;
     case 'Check':
-      setRunButton(false, Icon.play, 'Check mode', none);
+      setRunButtons(false, Icon.play, 'Check mode', none);
       break;
   }
-  updateProgramProgress();
 }
 
-/** The run button: icon and label for its action, in the colours of the machine state. */
-function setRunButton(enabled: boolean, icon: Icon, text: string, onClick: EventHandler) {
-  ifPresent('btn-start', e => {
-    const btn = e as HTMLButtonElement;
+/** The run buttons: icon and label for their action, in the colours of the machine state. */
+function setRunButtons(enabled: boolean, icon: Icon, text: string, onClick: EventHandler) {
+  for (const btn of runButtons) {
     btn.disabled = !enabled;
     const colors = enabled ? stateColors(currentState.name) : {background: '', color: ''};
     btn.style.backgroundColor = colors.background;
     btn.style.color = colors.color;
     btn.replaceChildren(svgIcon(icon, '1.3em', '1.3em', enabled && colors.color ? colors.color : 'currentColor', runIconClass), text);
     btn.onclick = onClick;
-  });
+  }
 }
 
 const runIconClass = cssClass('runIcon', css`
@@ -218,10 +215,10 @@ const runGCode = () => {
   // problems FluidNC would reject or that are likely to crash: ask before running
   const errors = display.validationErrors();
   if (errors.length > 0) {
-    const escape = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const list = errors.slice(0, 4).map(e => `\u2022 ${escape(e.message)}`).join('<br>');
-    const more = errors.length > 4 ? `<br>(+${errors.length - 4} more, see the messages)` : '';
-    new ConfirmDialog(`This program has ${errors.length} problem${errors.length == 1 ? '' : 's'}:<br>${list}${more}<br>Run it anyway?`, run);
+    // plain text: the dialog shows it as text and keeps the line breaks
+    const list = errors.slice(0, 4).map(e => `\u2022 ${e.message}`).join('\n');
+    const more = errors.length > 4 ? `\n(+${errors.length - 4} more, see the messages)` : '';
+    new ConfirmDialog(`This program has ${errors.length} problem${errors.length == 1 ? '' : 's'}:\n${list}${more}\nRun it anyway?`, run);
   } else {
     run();
   }
@@ -229,19 +226,22 @@ const runGCode = () => {
 
 export function toolPathPanel() {
   fileNameEl = label('filename', gCodeFile?.path ?? "", fileNameClass);
+  const open = button('open-gcode-file', svgIcon(Icon.file, "1.1em", "1.1em"), 'Open GCode File',
+      () => new FSDialog(FSType.SDCard, (file) => loadGCodeFile(file)), "", floatingButtonClass);
+  const running = new LastShown<boolean>();
+  followMachine(() => {
+    if (running.changed(runningOrHeld(currentState))) {
+      open.disabled = runningOrHeld(currentState);
+    }
+  }, 'open-gcode-file');
   return panel('previewpane', previewPaneClass, [
     display.element('toolpath'),
     panel('', previewInfoClass, [
       fileNameEl,
       jobBar().element,
     ]),
-    unsafeWhileRunning(button('open-gcode-file', svgIcon(Icon.file, "1.1em", "1.1em"), 'Open GCode File',
-        () => new FSDialog(FSType.SDCard, (file) => loadGCodeFile(file)), "", floatingButtonClass))
+    unsafeWhileRunning(open)
   ]);
-}
-
-function updateProgramProgress() {
-  setLabel('line', "" + currentState.sdPercent);
 }
 
 const previewPaneClass = cssClass("previewPane", css`
@@ -268,6 +268,9 @@ const fileNameClass = cssClass("fileName", css`
   line-height: 1.25;
 `)
 
-stateChannel.register(updateRunButtons)
-messageChannel.register(updateProgramProgress)
-tabSelectChannel.register(updateRunButtons, 'program-run', 1)
+/** Registers the run buttons' event listeners. Called once, by main.ts at startup. */
+export function initProgram() {
+  stateChannel.register(updateRunButtons)
+  tabSelectChannel.register(updateRunButtons, 'program-run', 1)
+  primaryActionChannel.register(updateRunButtons, 'program-run')
+}

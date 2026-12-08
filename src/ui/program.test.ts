@@ -19,7 +19,7 @@ jest.mock('../toolpath/display', () => ({
     validationErrors: jest.fn(() => []),
   },
 }));
-jest.mock('./tabs', () => ({getSelectedTab: jest.fn(() => 'manual')}));
+jest.mock('./tabs', () => ({selectedPrimaryAction: jest.fn(() => undefined)}));
 jest.mock('../machine/jogPanel', () => ({setJoggingAllowed: jest.fn()}));
 jest.mock('../dialog/alertdlg', () => ({AlertDialog: jest.fn()}));
 jest.mock('../dialog/confirmdlg', () => ({ConfirmDialog: jest.fn()}));
@@ -41,14 +41,14 @@ interface Ctx {
   sendCommand: jest.Mock
   sendCommandAndGetStatus: jest.Mock
   display: Record<string, jest.Mock>
-  getSelectedTab: jest.Mock
+  selectedPrimaryAction: jest.Mock
   setJoggingAllowed: jest.Mock
   AlertDialog: jest.Mock
   ConfirmDialog: jest.Mock
   FSDialog: jest.Mock
 }
 
-/** program.ts keeps the loaded file, the file-name element and the Run override in module state: load it fresh. */
+/** program.ts keeps the loaded file, the file-name element and the run buttons in module state: load it fresh. */
 function load(): Ctx {
   let ctx!: Ctx;
   jest.isolateModules(() => {
@@ -64,12 +64,15 @@ function load(): Ctx {
       sendCommand: require('../http/http').sendCommand,
       sendCommandAndGetStatus: require('../http/http').sendCommandAndGetStatus,
       display: require('../toolpath/display').display,
-      getSelectedTab: require('./tabs').getSelectedTab,
+      selectedPrimaryAction: require('./tabs').selectedPrimaryAction,
       setJoggingAllowed: require('../machine/jogPanel').setJoggingAllowed,
       AlertDialog: require('../dialog/alertdlg').AlertDialog,
       ConfirmDialog: require('../dialog/confirmdlg').ConfirmDialog,
       FSDialog: require('../fs/fsdialog').FSDialog,
     };
+    // the event listeners main.ts registers at startup, in its order
+    ctx.tools.initTools();
+    program.initProgram();
   });
   return ctx;
 }
@@ -117,14 +120,17 @@ const flush = () => new Promise(r => jest.requireActual<typeof globalThis>('time
 
 beforeEach(() => {
   localStorage.clear();
-  document.body.innerHTML = '<button id="btn-start"></button><div id="filename"></div><div id="line"></div>';
+  document.body.innerHTML = '';
   logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
   // the jest.mock()ed modules are shared by the isolated module registries: start from clean mocks
   jest.clearAllMocks();
   ctx = load();
   ctx.display.programTools.mockReturnValue([]);
   ctx.display.validationErrors.mockReturnValue([]);
-  ctx.getSelectedTab.mockReturnValue('manual');
+  ctx.selectedPrimaryAction.mockReturnValue(undefined);
+  // a nav bar's run button and the Program tab's tool path panel (with the file name)
+  document.body.append(ctx.program.runButton(), ctx.program.toolPathPanel());
+  ctx.display.element.mockClear();
 });
 
 afterEach(() => {
@@ -225,12 +231,22 @@ describe('run button follows the machine state', () => {
     expect(() => ctx.program.updateRunButtons()).not.toThrow();
   });
 
-  test('the progress label shows the SD percentage on state and message updates', () => {
-    setState('<Run|MPos:0,0,0|FS:0,0|SD:42.5,/job.nc>');
-    expect(document.getElementById('line')!.innerHTML).toBe('42.5');
-    ctx.machine.currentState.sdPercent = 60;
-    ctx.bus.messageChannel.sendEvent();
-    expect(document.getElementById('line')!.innerHTML).toBe('60');
+  test('every nav bar has a run button, and all of them follow the state (also on tabs not shown)', () => {
+    const other = ctx.program.runButton();  // another tab's nav bar, detached
+    setState('Alarm');
+    expect(other.textContent).toBe('Unlock');
+    expect(runButtonText()).toBe('Unlock');
+    setState('Run');
+    expect(other.textContent).toBe('Pause');
+    other.click();
+    expect(ctx.sendCommand).toHaveBeenLastCalledWith('!');
+    setState('Idle');
+    expect(other.disabled).toBe(true);  // nothing loaded
+  });
+
+  test('a new run button shows the current state at once', () => {
+    setState('Hold0');
+    expect(ctx.program.runButton().textContent).toBe('Resume');
   });
 });
 
@@ -488,7 +504,7 @@ describe('checks before running', () => {
     expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
     expect(ctx.ConfirmDialog).toHaveBeenCalledTimes(1);
     const [text, action] = ctx.ConfirmDialog.mock.calls[0];
-    expect(text).toBe('This program has 1 problem:<br>\u2022 Arc &lt;R&gt; &amp; end mismatch<br>Run it anyway?');
+    expect(text).toBe('This program has 1 problem:\n\u2022 Arc <R> & end mismatch\nRun it anyway?');
     action();
     expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$sd/run=/job.nc');
   });
@@ -498,8 +514,8 @@ describe('checks before running', () => {
         ['a', 'b', 'c', 'd', 'e', 'f'].map(m => ({severity: 'error', message: m, lines: [1]})));
     runButton().click();
     const [text] = ctx.ConfirmDialog.mock.calls[0];
-    expect(text).toBe('This program has 6 problems:<br>\u2022 a<br>\u2022 b<br>\u2022 c<br>\u2022 d'
-        + '<br>(+2 more, see the messages)<br>Run it anyway?');
+    expect(text).toBe('This program has 6 problems:\n\u2022 a\n\u2022 b\n\u2022 c\n\u2022 d'
+        + '\n(+2 more, see the messages)\nRun it anyway?');
     expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
   });
 
@@ -508,7 +524,7 @@ describe('checks before running', () => {
         ['a', 'b', 'c', 'd'].map(m => ({severity: 'error', message: m, lines: [1]})));
     runButton().click();
     const [text] = ctx.ConfirmDialog.mock.calls[0];
-    expect(text).toBe('This program has 4 problems:<br>\u2022 a<br>\u2022 b<br>\u2022 c<br>\u2022 d<br>Run it anyway?');
+    expect(text).toBe('This program has 4 problems:\n\u2022 a\n\u2022 b\n\u2022 c\n\u2022 d\nRun it anyway?');
   });
 
   test('the unmeasured-tool check comes before the validation check', () => {
@@ -520,25 +536,25 @@ describe('checks before running', () => {
   });
 });
 
-describe('idle Run override', () => {
-  test('takes over the Run button only on its tab and only while Idle', () => {
+describe("the selected tab's primary action", () => {
+  test('takes over the Run button while Idle; without one the Run button runs the loaded program', () => {
     const run = jest.fn();
     setState('Idle');
-    ctx.getSelectedTab.mockReturnValue('manual');
-    ctx.program.setIdleRunOverride({tab: 'manual', enabled: true, label: 'Mill pocket', run});
+    ctx.selectedPrimaryAction.mockReturnValue({enabled: true, label: 'Mill pocket', run});
+    ctx.bus.tabSelectChannel.sendEvent(new ctx.bus.TabSelectEvent('manual', document.createElement('div')));
     expect(runButtonText()).toBe('Mill pocket');
     expect(runButton().disabled).toBe(false);
     runButton().click();
     expect(run).toHaveBeenCalledTimes(1);
 
-    // another tab: the normal Run button (no program loaded: disabled)
-    ctx.getSelectedTab.mockReturnValue('program');
+    // a tab without one: the normal Run button (no program loaded: disabled)
+    ctx.selectedPrimaryAction.mockReturnValue(undefined);
     ctx.bus.tabSelectChannel.sendEvent(new ctx.bus.TabSelectEvent('program', document.createElement('div')));
     expect(runButtonText()).toBe('Run');
     expect(runButton().disabled).toBe(true);
 
     // back on its tab
-    ctx.getSelectedTab.mockReturnValue('manual');
+    ctx.selectedPrimaryAction.mockReturnValue({enabled: true, label: 'Mill pocket', run});
     ctx.bus.tabSelectChannel.sendEvent(new ctx.bus.TabSelectEvent('manual', document.createElement('div')));
     expect(runButtonText()).toBe('Mill pocket');
 
@@ -548,16 +564,17 @@ describe('idle Run override', () => {
     setState('Idle');
     expect(runButtonText()).toBe('Mill pocket');
 
-    // removed
-    ctx.program.setIdleRunOverride(undefined);
+    // the tab's action changed while it stays selected: it says so on primaryActionChannel
+    ctx.selectedPrimaryAction.mockReturnValue(undefined);
+    ctx.bus.primaryActionChannel.sendEvent();
     expect(runButtonText()).toBe('Run');
   });
 
-  test('a disabled override disables the button', () => {
+  test('a disabled action disables the button', () => {
     setState('Idle');
-    ctx.getSelectedTab.mockReturnValue('manual');
     ctx.program.loadGeneratedGCode('/job.nc', 'G0 X1\n');
-    ctx.program.setIdleRunOverride({tab: 'manual', enabled: false, label: 'Nothing to mill', run: jest.fn()});
+    ctx.selectedPrimaryAction.mockReturnValue({enabled: false, label: 'Nothing to mill', run: jest.fn()});
+    ctx.bus.primaryActionChannel.sendEvent();
     expect(runButtonText()).toBe('Nothing to mill');
     expect(runButton().disabled).toBe(true);
     expect(runButton().style.backgroundColor).toBe('');
@@ -612,13 +629,17 @@ describe('tool path panel', () => {
     expect((p.querySelector('#filename') as HTMLElement).textContent).toBe('/c.nc');
   });
 
-  test('Open is locked while a program runs', () => {
+  test('Open is locked and disabled while a program runs', () => {
     document.body.innerHTML = '<button id="btn-start"></button>';
     const p = ctx.program.toolPathPanel();
     document.body.append(p);
     setState('Run');
-    (p.querySelector('#open-gcode-file') as HTMLButtonElement).click();
+    const open = p.querySelector('#open-gcode-file') as HTMLButtonElement;
+    expect(open.disabled).toBe(true);
+    open.click();
     expect(ctx.FSDialog).not.toHaveBeenCalled();
+    setState('Hold0');
+    expect(open.disabled).toBe(true);
     setState('Idle');
     (p.querySelector('#open-gcode-file') as HTMLButtonElement).click();
     expect(ctx.FSDialog).toHaveBeenCalledTimes(1);

@@ -1,19 +1,6 @@
-import {closeModal, getActiveModal, pushModal} from './modaldlg';
-import {label, panel} from '../ui/ui';
-import {
-  contentClass,
-  dialogBadge,
-  dialogBtnClass,
-  dialogDangerBtnClass,
-  dialogPrimaryBtnClass,
-  modalClass,
-  textRowClass,
-  titleClass,
-  titleRowClass,
-  twoButtonRowStyle
-} from './dialogStyles';
+import {Content} from '../ui/ui';
 import {Consumer} from '../common/common';
-import {button} from '../ui/button';
+import {DialogShell, dialogButton, dialogMessage} from './dialogShell';
 
 export interface ConfirmOptions {
   title?: string
@@ -24,61 +11,39 @@ export interface ConfirmOptions {
 
 const DESTRUCTIVE_RE = /\b(delete|clear|discard|reset|replace|remove|erase|problem|problems|anyway)\b/i;
 
+/**
+ * Asks a yes/no question. `text` is shown as plain text (line breaks kept), or as the given
+ * elements; the action runs on Yes. No, Escape and a tap outside cancel.
+ */
 export class ConfirmDialog {
   action?: Consumer<void>;
   dialog: HTMLElement
-  private readonly onKey = (e: KeyboardEvent) => {
-    if (getActiveModal()?.element !== this.dialog) {
-      return;
-    }
-    if (e.key == 'Escape') {
-      e.preventDefault();
-      this.close('no');
-    }
-  };
+  private readonly shell: DialogShell
 
-  constructor(text: string, action?: Consumer<void>, opts: ConfirmOptions = {}) {
+  constructor(text: Content, action?: Consumer<void>, opts: ConfirmOptions = {}) {
     this.action = action;
-    const isDanger = opts.danger ?? DESTRUCTIVE_RE.test(text);
-    const title = opts.title ?? (/\bdelete\b/i.test(text) ? 'Confirm Delete' : 'Confirm');
+    const body = dialogMessage(text);
+    const plainText = body.textContent ?? '';
+    const isDanger = opts.danger ?? DESTRUCTIVE_RE.test(plainText);
+    const title = opts.title ?? (/\bdelete\b/i.test(plainText) ? 'Confirm Delete' : 'Confirm');
     const confirmLabel = opts.confirmLabel ?? 'Yes';
     const cancelLabel = opts.cancelLabel ?? 'No';
 
-    this.dialog = this.createDialog(title, text, confirmLabel, cancelLabel, isDanger);
-    document.body.appendChild(this.dialog);
-    window.addEventListener('keydown', this.onKey);
-    pushModal(this.dialog, () => {
-      window.removeEventListener('keydown', this.onKey);
-      this.dialog.remove();
+    this.shell = new DialogShell({
+      title,
+      badge: isDanger ? 'warning' : 'question',
+      body,
+      actions: [
+        dialogButton('', cancelLabel, () => this.close('no')),
+        dialogButton('', confirmLabel, () => this.close('yes'), isDanger ? 'danger' : 'primary'),
+      ],
+      onDismiss: () => this.close('no'),
     });
-  }
-
-  createDialog(title: string, text: string, confirmLabel: string, cancelLabel: string, isDanger: boolean): HTMLElement {
-    const header = panel('', titleClass, [
-      dialogBadge(isDanger ? 'warning' : 'question'),
-      label('', title),
-    ]);
-    const body = panel('', textRowClass, label('', text));
-    const dialog = panel('', modalClass,
-        panel('', contentClass, [
-          panel('', titleRowClass, header),
-          body,
-          panel('', twoButtonRowStyle, [
-            button('', cancelLabel, cancelLabel, () => this.close('no'), '', dialogBtnClass),
-            button('', confirmLabel, confirmLabel, () => this.close('yes'), '', isDanger ? dialogDangerBtnClass : dialogPrimaryBtnClass),
-          ]),
-        ])
-    );
-    dialog.onclick = e => {
-      if (e.target === dialog) {
-        this.close('no');
-      }
-    };
-    return dialog;
+    this.dialog = this.shell.element;
   }
 
   close(answer: string) {
-    closeModal('');
+    this.shell.close();
     if (answer == 'yes') {
       this.action?.();
     }

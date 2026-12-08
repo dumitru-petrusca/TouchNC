@@ -1,16 +1,19 @@
 import { label, unsafeWhileRunning } from './ui';
-import {button, getButtonValueAsString, labelledButton} from './button';
-import {axisNames, getAxisPosition, gotoAxisPosition, lockAxis, setAxisPosition} from '../machine/machine';
+import {button, getButtonValueAsString, iconText, labelledButton} from './button';
+import {axisNames, currentState, getAxisPosition, gotoAxisPosition, lockAxis, runningOrHeld, setAxisPosition} from '../machine/machine';
 import {Numpad, NumpadType} from './numpad';
 import {mmToCurrent, mmToDisplay} from '../machine/modal';
-import {droMposClass, wposClass} from './commonStyles';
+import {droMposClass, setToggled, wposClass} from './commonStyles';
 import {Icon} from './icons';
 import {column, row} from './panel';
 import {JogPanel} from '../machine/jogPanel';
+import {machineSettings} from '../config/machinesettings';
+import {machineSettingsChannel} from '../events/eventbus';
+import {followMachine, LastShown, setControlsEnabled, setText} from './stateView';
 
 export function axesDRO() {
   let droRows = column('axis-position').maxWidth("100%");
-  axisNames.forEach(axis => droRows.add("auto", makeDRO(axis)))
+  axisNames.forEach((axis, index) => droRows.add("auto", new AxisRow(axis, index).element))
   return row()
       .maxWidth(`100%`)
       .add("1fr", droRows)
@@ -18,18 +21,79 @@ export function axesDRO() {
       .build()
 }
 
-function makeDRO(axis: string): HTMLElement {
-  let axisU = axis.toUpperCase()
-  return row(`${axis}-dro`)
-      .maxWidth("100%")
-      .add("0.8fr", label('', axisU))
-      .add("4.6fr", unsafeWhileRunning(button(`wpos-${axis}`, '0.00', `Modify ${axis} position`, showAxisNumpad, axis, wposClass)))
-      .add("2fr", label(`mpos-${axis}`, '0.00', droMposClass))
-      .add("2.8fr", unsafeWhileRunning(labelledButton(`zero-${axis}`, Icon.delete, 'Zero', `Set ${axisU} to 0`, btnZeroAxis, axisU)))
-      .add("3.8fr", unsafeWhileRunning(labelledButton(`lock-${axis}`, Icon.lockClosed, 'Locked', `Lock or unlock the ${axisU} handwheel (MPG)`, lockAxis, axisU)))
-      .add("2.4fr", unsafeWhileRunning(button(`half-${axis}`, '1/2', `Divide ${axisU} by 2`, btnHalfAxis, axisU)))
-      .add("3.4fr", unsafeWhileRunning(labelledButton(`goto0-${axis}`, Icon.gotoZero, 'Go to 0', `Goto 0 in ${axisU}`, btnGoto0, axisU)))
-      .build()
+/**
+ * One axis of the DRO: its work and machine positions (in the current units), its buttons, and its
+ * handwheel (MPG) lock. It follows the machine state itself: see stateView.ts.
+ */
+class AxisRow {
+  readonly element: HTMLElement
+  private readonly wpos: HTMLButtonElement
+  private readonly mpos: HTMLElement
+  private readonly lock: HTMLButtonElement
+  private readonly running = new LastShown<boolean>()
+  private readonly lockLook = new LastShown<string>()
+
+  constructor(private readonly axis: string, private readonly index: number) {
+    const axisU = axis.toUpperCase()
+    this.wpos = button(`wpos-${axis}`, '0.00', `Modify ${axis} position`, showAxisNumpad, axis, wposClass)
+    this.mpos = label(`mpos-${axis}`, '0.00', droMposClass)
+    this.lock = labelledButton(`lock-${axis}`, Icon.lockClosed, 'Locked', `Lock or unlock the ${axisU} handwheel (MPG)`, lockAxis, axisU)
+    this.element = row(`${axis}-dro`)
+        .maxWidth("100%")
+        .add("0.8fr", label('', axisU))
+        .add("4.6fr", unsafeWhileRunning(this.wpos))
+        .add("2fr", this.mpos)
+        .add("2.8fr", unsafeWhileRunning(labelledButton(`zero-${axis}`, Icon.delete, 'Zero', `Set ${axisU} to 0`, btnZeroAxis, axisU)))
+        .add("3.8fr", unsafeWhileRunning(this.lock))
+        .add("2.4fr", unsafeWhileRunning(button(`half-${axis}`, '1/2', `Divide ${axisU} by 2`, btnHalfAxis, axisU)))
+        .add("3.4fr", unsafeWhileRunning(labelledButton(`goto0-${axis}`, Icon.gotoZero, 'Go to 0', `Goto 0 in ${axisU}`, btnGoto0, axisU)))
+        .build()
+    followMachine(() => this.render(), `dro-${axis}`)
+    // config.yaml loads asynchronously: show the handwheel as soon as it is known to be there
+    machineSettingsChannel.register(() => this.render(), `dro-${axis}`)
+  }
+
+  private render() {
+    const state = currentState
+    const wpos = state.wpos[this.index]
+    if (wpos != undefined) {
+      setText(this.wpos, mmToDisplay(wpos))
+    }
+    const mpos = state.mpos?.[this.index]
+    if (mpos != undefined) {
+      setText(this.mpos, mmToDisplay(mpos))
+    }
+    const running = runningOrHeld(state)
+    if (this.running.changed(running)) {
+      setControlsEnabled(this.element, !running)
+      this.lockLook.reset()  // that also enabled the lock button: set it again
+    }
+    this.renderLock(running)
+  }
+
+  /**
+   * Three clearly different looks: handwheel live (green, open lock), locked (closed lock), and no
+   * handwheel on this axis (disabled, no icon). Locked while a program runs.
+   */
+  private renderLock(running: boolean) {
+    const mpgEnabled = !!machineSettings.isConfigured(`/axes/${this.axis}/mpg/a_pin`)
+    const mpgUnlocked = !!(currentState.mpgs & (1 << this.index))
+    if (!this.lockLook.changed(`${mpgEnabled} ${mpgUnlocked} ${running}`)) {
+      return
+    }
+    const b = this.lock
+    if (!mpgEnabled) {
+      b.replaceChildren('No MPG')
+      setToggled(b, false)
+    } else if (mpgUnlocked) {
+      b.replaceChildren(...iconText(Icon.lockOpen, 'Unlocked'))
+      setToggled(b, true)
+    } else {
+      b.replaceChildren(...iconText(Icon.lockClosed, 'Locked'))
+      setToggled(b, false)
+    }
+    b.disabled = !mpgEnabled || running
+  }
 }
 
 function showAxisNumpad(e: Event) {

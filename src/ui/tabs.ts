@@ -8,11 +8,36 @@ import {tabSelectChannel, TabSelectEvent} from '../events/eventbus';
 import {TAB_MANUAL} from '../config/preferences';
 import {StatusDialog} from '../dialog/statusdlg';
 
+/** What the run button does while the machine is Idle, when a tab offers its own action. */
+export interface PrimaryAction {
+  enabled: boolean
+  label: string
+  run: () => void
+}
+
+/**
+ * A tab's primary action, asked for each time the run button is set: undefined when the tab has
+ * none (right now), and the run button runs the loaded program. When the answer changes while the
+ * tab stays selected, the tab sends primaryActionChannel.
+ */
+export type PrimaryActionProvider = () => PrimaryAction | undefined
+
+/** A tab's content, and its primary action if it has one. */
+export interface TabPage {
+  content: HTMLElement
+  primaryAction?: PrimaryActionProvider
+}
+
 let tabs: Map<string, Tab> = new Map()
 let selectedTab = TAB_MANUAL
 
 export function getSelectedTab(): string {
   return selectedTab;
+}
+
+/** The selected tab's primary action, if it has one right now. */
+export function selectedPrimaryAction(): PrimaryAction | undefined {
+  return tabs.get(selectedTab)?.primaryAction?.();
 }
 
 export class Tab {
@@ -22,13 +47,16 @@ export class Tab {
   c?: HTMLElement
   icon: SVGSVGElement;
   title: string;
+  primaryAction?: PrimaryActionProvider
 
-  constructor(name: string, icon: Icon, title: string, content: HTMLElement, onSelect?: Consumer<any>) {
+  constructor(name: string, icon: Icon, title: string, content: HTMLElement, onSelect?: Consumer<any>,
+              primaryAction?: PrimaryActionProvider) {
     this.id = name;
     this.icon = menuIcon(icon);
     this.title = title;
     this.content = content;
     this.onSelect = onSelect;
+    this.primaryAction = primaryAction;
   }
 
   getContent() {

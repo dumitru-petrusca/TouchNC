@@ -24,7 +24,6 @@ jest.mock('./conversational/preview3d', () => {
 });
 
 jest.mock('./program', () => ({
-  setIdleRunOverride: jest.fn(),
   loadGeneratedGCode: jest.fn(),
   runLoadedProgram: jest.fn(),
 }));
@@ -49,7 +48,13 @@ jest.mock('../dialog/confirmdlg', () => {
   class ConfirmDialog {
     static last: any;
 
-    constructor(public text: string, public action?: () => void) {
+    text: string
+
+    // the message is text and elements (the title in bold); keep it as markup to check both
+    constructor(content: string | (string | Node)[], public action?: () => void) {
+      const div = document.createElement('div');
+      div.append(...[content].flat());
+      this.text = div.innerHTML;
       ConfirmDialog.last = this;
     }
   }
@@ -180,11 +185,17 @@ function load() {
     messages: require('../messages/messages'),
     preview: require('./conversational/preview3d'),
     config: require('../config/preferences'),
+    bus: require('../events/eventbus'),
   };
 }
 
+/** The Manual tab's primary (run button) action: what the top-bar Run button does while Idle. */
+let primaryAction: () => any;
+
 function build(): HTMLElement {
-  page = M.conv.manualPanel();
+  const tabPage = M.conv.manualPage();
+  page = tabPage.content;
+  primaryAction = tabPage.primaryAction;
   document.body.appendChild(page);
   return page;
 }
@@ -194,10 +205,7 @@ const flush = () => new Promise(r => setTimeout(r, 0));
 const preview3d = () => M.preview.ConversationalPreview3D.instances[M.preview.ConversationalPreview3D.instances.length - 1];
 const ctx = (): Recorder => contexts.get(page.querySelector('canvas') as HTMLCanvasElement)!;
 const sentCommands = (): string[] => M.http.sendCommandAndGetStatus.mock.calls.map((c: any[]) => c[0]);
-const lastOverride = () => {
-  const calls = M.program.setIdleRunOverride.mock.calls;
-  return calls[calls.length - 1][0];
-};
+const lastOverride = () => primaryAction();
 const stored = () => JSON.parse(localStorage.getItem('touchnc.manual')!);
 
 /** Clicks a value button (opening the mocked Numpad) and "types" a value into it. */
@@ -268,7 +276,7 @@ describe('Manual page: MDI mode and persistence', () => {
     expect($('manual-setup').style.display).toBe('none');
     expect($('conv-setup').style.display).toBe('none');
     expect(preview3d().setVisible).toHaveBeenLastCalledWith(false);
-    expect(M.program.setIdleRunOverride).toHaveBeenLastCalledWith(undefined);
+    expect(lastOverride()).toBeUndefined();  // MDI has no run button action
     expect(stored().op).toBe('mdi');
     // all op buttons exist
     for (const name of ['mdi', 'circle', 'grid', 'face', 'circ-pocket', 'rect-pocket', 'slot']) {
@@ -470,11 +478,11 @@ describe('Manual page: point ops (Circle, Grid)', () => {
     // zero-size holder: draw bails out (no new frame)
     previewSize = {w: 0, h: 0};
     const n = ctx().calls.length;
-    window.dispatchEvent(new Event('themechange'));
+    M.bus.themeChannel.sendEvent('Light');
     expect(ctx().calls.length).toBe(n);
 
     previewSize = {w: 500, h: 400};
-    window.dispatchEvent(new Event('themechange'));
+    M.bus.themeChannel.sendEvent('Light');
     expect(ctx().calls.length).toBeGreaterThan(n);
     expect(page.querySelector('canvas')!.width).toBe(500);
   });
@@ -507,7 +515,7 @@ describe('Manual page: point ops (Circle, Grid)', () => {
     expect(pointBtn('Diameter').textContent).toBe('50.00');
     setInch(true);  // unit channel -> onUnitsOrToolsChanged -> changedPoint
     expect(pointBtn('Diameter').textContent).toBe('50.000');
-    M.tools.processTools('[TOOLS:2,3mm drill,0]');  // onToolsChanged
+    M.tools.processTools('[TOOLS:2,3mm drill,0]');  // toolTableChannel
     expect(pointBtn('Diameter').textContent).toBe('50.000');
   });
 
@@ -552,12 +560,11 @@ describe('Manual page: milling ops', () => {
     expect(result.gcode).toContain('G');
     expect(forceFit).toBe(true);
 
-    // action buttons enabled; idle-run override registered
+    // action buttons enabled; the tab's run button action offered
     expect($('conv-run').disabled).toBe(false);
     expect($('conv-program').disabled).toBe(false);
     expect($('conv-save').disabled).toBe(false);
     const ov = lastOverride();
-    expect(ov.tab).toBe(M.config.TAB_MANUAL);
     expect(ov.enabled).toBe(true);
     expect(ov.label).toBe('Run');
   });
@@ -738,12 +745,17 @@ describe('Manual page: milling ops', () => {
     expect(M.input.InputDialog.last).toBeUndefined();
   });
 
-  test('leaving mill mode clears the idle run override', () => {
+  test('leaving mill mode clears the run button action, and says so', () => {
     build();
+    const changed = jest.fn();
+    M.bus.primaryActionChannel.register(changed);
     $('manual-op-face').click();
     expect(lastOverride()).toBeDefined();
+    expect(changed).toHaveBeenCalled();
+    changed.mockClear();
     $('manual-op-circle').click();
     expect(lastOverride()).toBeUndefined();
+    expect(changed).toHaveBeenCalled();
   });
 });
 

@@ -35,7 +35,8 @@ export class CoordinateButton {
   build(): HTMLButtonElement {
     this.e = numpadButton(this.id, this.name, "", NumpadType.FLOAT, v => this.setValue(parseFloat(v)));
     this.update()
-    unitChannel.register(_ => this.update())  // TODO-dp should remove the listener when the component dies?
+    // never unregistered: these buttons are built once, with the UI, and live as long as the page
+    unitChannel.register(_ => this.update())
     return this.e
   }
 

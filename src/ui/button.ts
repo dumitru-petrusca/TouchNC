@@ -1,7 +1,8 @@
 import {EventHandler, valueOrError} from '../common/common';
 import {btnClass, css, cssClass, CssClass} from './commonStyles';
 import {Icon, svgIcon} from './icons';
-import {beep, Content, ContentElement, element, getElement, ifPresent} from './ui';
+import {Content, ContentElement, element, getElement} from './ui';
+import {beep} from './feedback';
 
 export function button(id: string, content: Content, title: string,
                        click?: EventHandler, value: string = "", css?: CssClass): HTMLButtonElement {
@@ -15,32 +16,15 @@ export function button(id: string, content: Content, title: string,
   return btn
 }
 
-export function setButtonText(id: string, text: string) {
-  ifPresent(id, button => {
-    button.replaceChildren(text)
-  })
-}
-
-export function setButton(id: string, isEnabled: boolean, iconName: Icon, onClick?: EventHandler) {
-  ifPresent(id, button => {
-    (button as HTMLButtonElement).disabled = !isEnabled;
-    button.replaceChildren(btnIcon(iconName))
-    if (onClick != undefined) {
-      button.onclick = onClick
-    }
-  })
-}
-
-export function setButtonIcon(id: string, iconName: Icon) {
-  ifPresent(id, button => {
-    const text = button.dataset.label;
-    button.replaceChildren(...(text ? iconText(iconName, text) : [btnIcon(iconName)]))
-  })
+/** Changes a button's icon; a labelled button (see labelledButton()) keeps its label. */
+export function setButtonIcon(button: HTMLElement, iconName: Icon) {
+  const text = button.dataset.label;
+  button.replaceChildren(...(text ? iconText(iconName, text) : [btnIcon(iconName)]))
 }
 
 /** An icon with a short label after it, on one line, as button content. */
 export function iconText(icon: Icon, text: string): ContentElement[] {
-  const wrapper = document.createElement('span')  // not a bare string: appendContent() would replace the icon
+  const wrapper = document.createElement('span')  // one element, so the icon and text stay on one line
   wrapper.style.whiteSpace = 'nowrap'
   wrapper.append(svgIcon(icon, "1.3em", "1.3em", "currentColor", btnIconTextClass), text)
   return [wrapper]

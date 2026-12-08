@@ -1,4 +1,4 @@
-import {groupName, pin, settingName} from './settings';
+import {alpha, AlphanumericSetting, bool, BooleanSetting, cloneSetting, float, float_, FloatSetting, group, GroupSetting, groupName, int, int_, IntegerSetting, pin, select, SettingAttr, settingName, string, StringSetting} from './settings';
 import {PinCap} from './esp32';
 
 test('pin validation', () => {
@@ -21,4 +21,70 @@ test('settingName', () => {
 
 test('groupName', () => {
   expect(groupName("/axes/x/motor0/driver")).toBe("X Motor 0 Driver")
+});
+
+test('pin validation accepts options in any order (bug 20)', () => {
+  let p = pin(PinCap.Input);
+  expect(p.validate("gpio.32:low:pu")).toBe(true)
+  expect(p.validate("gpio.32:pu:pd")).toBe(false)
+  expect(p.validate("gpio.32:low:high")).toBe(false)
+  expect(p.validate("gpio.32:foo")).toBe(false)
+});
+
+test('each setting reads its own config.yaml values', () => {
+  expect(int(0, 0, 10).parse("7")).toBe(7)
+  expect(float(0, 0, 10).parse("1500.0")).toBe(1500)
+  expect(bool(false).parse("true")).toBe(true)
+  expect(bool(true).parse("false")).toBe(false)
+  expect(string("", 0, 10).parse("a b")).toBe("a b")
+  expect(alpha("").parse("1.2.3.4")).toBe("1.2.3.4")
+  expect(select("a", ["a", "b"]).parse("b")).toBe("b")
+  expect(pin(PinCap.Input).parse("gpio.32:low").active).toBe("low")
+});
+
+test('load marks the setting as configured', () => {
+  const s = int(5, 0, 10)
+  expect(s.isConfigured()).toBe(false)
+  s.load("5")
+  expect(s.getValue()).toBe(5)
+  expect(s.isConfigured()).toBe(true)
+});
+
+test('yamlValue keeps the text from the file when it means the same value', () => {
+  const f = float(0, 0, 10000).setValue(1500)
+  expect(f.yamlValue("1500.0")).toBe("1500.0")
+  expect(f.yamlValue("1500.5")).toBe("1500")
+  expect(f.yamlValue(undefined)).toBe("1500")
+  const p = pin(PinCap.Input).setValue("gpio.32:pu:low")
+  expect(p.yamlValue("gpio.32:low:pu")).toBe("gpio.32:low:pu")
+  expect(p.yamlValue("no_pin")).toBe("gpio.32:pu:low")
+  expect(pin(PinCap.Input).yamlValue("")).toBe("")
+  // a number we can't read stays as written
+  const i = int(0, 0, 10)
+  i.load("abc")
+  expect(i.yamlValue("abc")).toBe("abc")
+});
+
+test('clone copies kind, limits and value', () => {
+  const i = int_("/a/i", 3, 1, 9).setValue(4)
+  const c = i.clone()
+  expect(c).toBeInstanceOf(IntegerSetting)
+  expect([c.path, c.defaultValue, c.min, c.max, c.getValue()]).toEqual(["/a/i", 3, 1, 9, 4])
+  const f = cloneSetting(float_("/a/f", 1, 0.5, 2))
+  expect(f).toBeInstanceOf(FloatSetting)
+  expect([f.min, f.max]).toEqual([0.5, 2])
+  expect(cloneSetting(bool(true))).toBeInstanceOf(BooleanSetting)
+  expect(cloneSetting(string("x", 0, 5))).toBeInstanceOf(StringSetting)
+  expect(cloneSetting(alpha("1.1.1.1"))).toBeInstanceOf(AlphanumericSetting)
+  expect(cloneSetting(select("a", ["a", "b"])).options.length).toBe(2)
+  expect(cloneSetting(pin(PinCap.Output)).caps).toBe(PinCap.Output)
+  const g = group("/atc", SettingAttr.VIRTUAL).clone()
+  expect(g).toBeInstanceOf(GroupSetting)
+  expect([g.groupPath, g.attr]).toEqual(["/atc", SettingAttr.VIRTUAL])
+});
+
+test('only pin settings report a used pin, only group settings have linked settings', () => {
+  expect(int(0, 0, 1).usedPin()).toBeUndefined()
+  expect(pin(PinCap.Input).setValue("gpio.32").usedPin()!.toString()).toBe("gpio.32")
+  expect(bool(true).linkedSettings()).toEqual([])
 });

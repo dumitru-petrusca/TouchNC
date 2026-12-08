@@ -9,6 +9,9 @@ jest.mock('../http/http', () => ({
 
 import {sendCommandAndGetStatus} from '../http/http';
 import {mdi, mdiRows} from './mdi';
+import {processMachineState} from '../machine/machine';
+
+(globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
 const sent = () => (sendCommandAndGetStatus as jest.Mock).mock.calls.map(c => c[0]);
 const input = (id: string) => document.getElementById(id) as HTMLInputElement;
@@ -41,6 +44,17 @@ describe('MDI', () => {
       expect(btn('btn_' + id).value).toBe(id);
     }
     expect(document.getElementById('mdi')).not.toBeNull();
+  });
+
+  test('mdi() lines are disabled while a program runs or is paused', () => {
+    const e = mdi();  // also when its tab is not shown
+    const controls = () => Array.from(e.querySelectorAll('input, button')) as HTMLInputElement[];
+    processMachineState('<Run|MPos:0,0,0|FS:0,0>');
+    expect(controls().every(c => c.disabled)).toBe(true);
+    processMachineState('<Hold:0|MPos:0,0,0|FS:0,0>');
+    expect(controls().every(c => c.disabled)).toBe(true);
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+    expect(controls().every(c => !c.disabled)).toBe(true);
   });
 
   test('the send button sends its line and flashes', () => {

@@ -1,5 +1,11 @@
 import {css, cssClass} from '../ui/commonStyles';
 
+// Styles shared by all dialogs. Dialogs get them through DialogShell (dialogShell.ts); only the
+// numpad (a keypad, not a dialog with header and footer) uses the backdrop class directly.
+
+// ---- Backdrop and box
+
+/** The full-screen dimmed backdrop; the dialog box sits near the top, centred horizontally. */
 export const modalClass = cssClass("modal", css`
   position: fixed;
   z-index: 10000;
@@ -13,6 +19,7 @@ export const modalClass = cssClass("modal", css`
   background-color: rgba(0, 0, 0, 0.52);
 `)
 
+/** The dialog box: header, body and footer stacked. */
 export const contentClass = cssClass("content", css`
   display: grid;
   grid-template-rows: auto auto;
@@ -29,6 +36,19 @@ export const contentClass = cssClass("content", css`
   width: min(92vw, 540px);
 `)
 
+/** Large dialogs (Pins, Status, Files) sit higher and pack a little tighter; each sets its own width. */
+export const modalLargeClass = cssClass("modalLarge", css`
+  padding: clamp(16px, 12vh, 96px) 16px 16px;
+`)
+
+export const contentLargeClass = cssClass("contentLarge", css`
+  padding: 14px;
+  gap: 10px;
+  border-radius: 6px;
+`)
+
+// ---- Header
+
 export const titleRowClass = cssClass("titleRow", css`
   display: grid;
   grid-template-columns: 1fr;
@@ -36,6 +56,7 @@ export const titleRowClass = cssClass("titleRow", css`
   max-width: 100%;
 `)
 
+/** The header bar: optional badge, title, optional subtitle, and optional items on the right. */
 export const titleClass = cssClass("title", css`
   display: flex;
   align-items: center;
@@ -50,6 +71,35 @@ export const titleClass = cssClass("title", css`
   text-align: left;
   box-sizing: border-box;
 `)
+
+export const titleTextClass = cssClass("titleText", css`
+  white-space: nowrap;
+`)
+
+/** Muted text right after the title (item count, machine name...). */
+export const subtitleClass = cssClass("subtitle", css`
+  font-size: 1.7rem;
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+`)
+
+/** Items at the right end of the header (sort buttons, state, summary). */
+export const headerRightClass = cssClass("headerRight", css`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: var(--text-small);
+  font-weight: 400;
+`)
+
+// ---- Body
 
 export const textRowClass = cssClass("textRow", css`
   display: flex;
@@ -68,61 +118,88 @@ export const textRowClass = cssClass("textRow", css`
   box-sizing: border-box;
 `)
 
-export const oneButtonRowClass = cssClass("oneButtonRow", css`
+/** A message: at least one label high, vertically centred; line breaks in the text are kept. */
+export const messageClass = cssClass("dialogMessage", css`
   display: flex;
+  align-items: center;
+  min-height: 40px;
+`)
+
+export const messageTextClass = cssClass("dialogMessageText", css`
+  white-space: pre-line;
+`)
+
+/** Card section title inside a dialog body ("LIMITS & PROBE", "NETWORK"). */
+export const sectionTitleClass = cssClass("dialogSectionTitle", css`
+  font-size: 1.55rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-align: left;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+`)
+
+/** Centred grey text while a list is loading or empty. */
+export const emptyStateClass = cssClass("dialogEmptyState", css`
+  margin: auto;
+  padding: 36px 16px;
+  font-size: 1.85rem;
+  color: var(--muted);
+  text-align: center;
+`)
+
+// ---- Footer
+
+/** The footer: optional info on the left (hint, storage, last update), the buttons on the right. */
+export const footerClass = cssClass("dialogFooter", css`
+  display: flex;
+  align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  padding-top: 10px;
+  padding-top: 8px;
   border-top: 1px solid var(--row-sep);
   box-sizing: border-box;
 `)
 
-export const twoButtonRowStyle = cssClass("twoButtonRow", css`
+export const footerInfoClass = cssClass("dialogFooterInfo", css`
+  flex: 1;
+  min-width: 0;
+  font-size: 1.5rem;
+  color: var(--muted);
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+`)
+
+export const footerButtonsClass = cssClass("dialogFooterBtns", css`
   display: flex;
-  justify-content: flex-end;
   gap: 10px;
-  width: 100%;
-  padding-top: 10px;
-  border-top: 1px solid var(--row-sep);
-  box-sizing: border-box;
+  flex-shrink: 0;
 `)
 
-export const dialogBtnClass = cssClass("dialogBtn", css`
-  width: auto;
-  min-width: 108px;
-  height: 44px;
-  padding: 0 20px;
-  font-size: var(--text-small);
-`)
+// ---- Buttons. The three kinds share their size (one rule for all three classes).
 
+export const dialogBtnClass = cssClass("dialogBtn", css``)
 export const dialogPrimaryBtnClass = cssClass("dialogPrimaryBtn", css`
-  width: auto;
-  min-width: 108px;
-  height: 44px;
-  padding: 0 20px;
-  font-size: var(--text-small);
   font-weight: 600;
   background-color: #2f74d0;
   color: white;
 `)
-
 export const dialogDangerBtnClass = cssClass("dialogDangerBtn", css`
-  width: auto;
-  min-width: 108px;
-  height: 44px;
-  padding: 0 20px;
-  font-size: var(--text-small);
   font-weight: 600;
   background-color: #c93737;
   color: white;
 `)
 
-export const dialogIconClass = cssClass("dialogIcon", css`
-  width: 22px;
-  height: 22px;
-  flex-shrink: 0;
+cssClass("dialogBtn, .dialogPrimaryBtn, .dialogDangerBtn", css`
+  width: auto;
+  min-width: 108px;
+  height: 44px;
+  padding: 0 20px;
+  font-size: var(--text-small);
 `)
+
+// ---- Input dialog
 
 export const dialogInputLabelClass = cssClass("dialogInputLabel", css`
   font-size: 1.6rem;
@@ -148,8 +225,46 @@ cssClass("dialogInput:focus", css`
   box-shadow: 0 0 0 2px rgba(51, 122, 183, 0.28);
 `)
 
+// ---- Storage bar (storageBar.ts): blue, amber from 75 % used, red from 90 %
+
+export const storageTrackClass = cssClass("storageTrack", css`
+  width: 100%;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--row-sep);
+  overflow: hidden;
+`)
+
+export const storageFillClass = cssClass("storageFill", css`
+  height: 100%;
+  min-width: 2px;
+  border-radius: 4px;
+  background: #337AB7;
+  transition: width 160ms ease;
+`)
+
+export const storageWarnClass = cssClass("storageWarn", css`
+  background: #e5a000;
+`)
+
+export const storageDangerClass = cssClass("storageDanger", css`
+  background: #e03e3e;
+`)
+
+// ---- Header badge
+
+const dialogIconClass = cssClass("dialogIcon", css`
+  display: inline-flex;
+  align-items: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+`)
+
+export type BadgeKind = 'info' | 'warning' | 'danger' | 'question';
+
 /** Small inline SVG badge for dialog headers (info / warning / error / question). */
-export function dialogBadge(kind: 'info' | 'warning' | 'danger' | 'question'): HTMLElement {
+export function dialogBadge(kind: BadgeKind): HTMLElement {
   const colors = {
     info: '#337AB7',
     warning: '#e5a000',
@@ -165,8 +280,7 @@ export function dialogBadge(kind: 'info' | 'warning' | 'danger' | 'question'): H
   const wrap = document.createElement('span');
   wrap.className = dialogIconClass.name;
   wrap.style.color = colors[kind];
-  wrap.style.display = 'inline-flex';
-  wrap.style.alignItems = 'center';
+  // constant markup from the table above, never user text
   wrap.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths[kind]}</svg>`;
   return wrap;
 }

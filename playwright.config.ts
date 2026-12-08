@@ -11,8 +11,9 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', {open: 'never'}]] : 'list',
   use: {
-    // the installed Chrome, so no Playwright browser download is needed; set E2E_CHANNEL= to use bundled Chromium
-    channel: process.env.E2E_CHANNEL ?? 'chrome',
+    // Playwright's own Chromium (`npx playwright install chromium`), which matches this Playwright release.
+    // E2E_CHANNEL=chrome uses the installed Google Chrome instead.
+    channel: process.env.E2E_CHANNEL || undefined,
     headless: true,
     viewport: {width: 1366, height: 768},
     trace: 'retain-on-failure',

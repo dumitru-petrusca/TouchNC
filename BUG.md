@@ -12,62 +12,25 @@ written as a skipped test describing the correct behavior, then fixed, so every 
 regression test. Bugs that were fixed are moved to [Fixed](#fixed); entries that were only partly fixed
 now describe what is left. New open bugs found by the tests are numbered 58 and up.
 
+**Update 2026-12-07 (later):** the code-quality refactor (startup, settings, dialogs, Manual page, 3D
+preview, state-driven UI) fixed 4, 5, 6, 19, 20, 22, 31, 41 and 58; see F34–F36.
+
 Line numbers are as of the review that found the bug. Severity reflects the impact on a real machine:
 **High** = wrong machine motion, data loss, or a feature that can't be used; **Medium** = wrong behavior
 with a realistic trigger; **Low** = cosmetic, rare, or simulator/test-only.
 
 | Severity | Open | Fixed |
 | --- | --- | --- |
-| High | 3 | — |
-| Medium | 8 | 5 (15, 16, 17, 35, 36) |
-| Low | 18 | 8 (38, 42, 50, 52, 54, 55, 56, 57) |
-| Not in the review | — | 17 (F4, F12–F25, F31, F32) |
+| High | 0 | 3 (4, 5, 6) |
+| Medium | 4 | 9 (15, 16, 17, 19, 20, 22, 31, 35, 36) |
+| Low | 16 | 10 (38, 41, 42, 50, 52, 54, 55, 56, 57, 58) |
+| Not in the review | — | 18 (F4, F12–F25, F31, F32, F36) |
 
 ---
 
 ## High
 
-### 4. Saving settings deletes every config section the template doesn't know about (TMC drivers, A/B/C axes, 10V spindle)
-[machinesettings.ts](src/config/machinesettings.ts#L33-L43), [machinetemplate.ts](src/config/machinetemplate.ts#L27) · Config
-- **Symptom:** Load a config.yaml with `motor0: tmc_2209: {…}`, an `a:` axis or a `10V:` spindle, then
-  press Save: all three are missing from the new file (reproduced). After the restart the machine has
-  no step/dir pins or spindle.
-- **Cause:** `parseSettings` keeps only keys that exist in `machineTemplate` and only logs the rest.
-  `serializeSettings` rebuilds the file from the template alone. The template has no TMC, rc_servo,
-  solenoid or dynamixel drivers (TODO at line 27), axes a/b/c are commented out (256-258), ModbusVFD
-  and Plasma spindles are missing, and two spindle keys don't match FluidNC's names: `_10v` vs `10V`
-  and `Null` vs `NoSpindle`. Choosing those in the UI writes sections FluidNC doesn't recognise.
-- **Fix:** Keep unknown YAML subtrees and merge them back on save (or edit the parsed YAML in place).
-  At minimum, warn or refuse to save when unknown keys were found. Rename the template keys to `10V`
-  and `NoSpindle`.
-
-### 5. If config.yaml fails to load or parse, Save overwrites it with `" { }"`
-[machinesettings.ts](src/config/machinesettings.ts#L19-L27), [esp32.ts](src/config/esp32.ts#L75-L82) · Config
-- **Symptom:** After a failed load, the Settings tab is empty but Save still works, and pressing it
-  uploads a config.yaml containing just ` { }` (reproduced). The controller loses its whole
-  configuration. Easy triggers that FluidNC accepts: `pin: no_pin` (lowercase), `pin: void`, or an empty
-  `pin:`. Each makes `parsePinConfig` throw `Cannot read properties of undefined (reading 'trim')`. The
-  empty tree is cached until a page reload, and continuous jogging then throws
-  (`jogPanel.ts` `floatSetting(...).getValue()`).
-- **Cause:** The `.catch` in `loadSettings` also catches errors thrown by `parseSettings` and returns
-  an empty `SettingGroup` as if it were valid. `parsePinConfig` handles only the exact string `NO_PIN`.
-- **Fix:** Treat a failed load as an error, not an empty config: keep `settings` undefined so it can be
-  retried, and disable Save until it loads. Make `parsePinConfig` accept `no_pin`/`void` in any case,
-  treat an empty value as NO_PIN, and keep unknown formats as raw text instead of throwing.
-
-### 6. Save throws `__enabled field missing` when a nested group is configured but its parent isn't
-[settings.ts](src/config/settings.ts#L417-L427), [yaml.ts](src/config/yaml.ts#L98-L129) · Config
-- **Symptom:** Choosing `stepstick` for `/axes/x/motor1`, setting a pin and saving fails, and so does
-  pressing the reset (X) button on the "Axes X" pane and then saving (both reproduced). The exception
-  is thrown synchronously, so the `.catch` in settingsui never runs: nothing is saved and the user
-  gets no message.
-- **Cause:** `instantiate()` flattens child groups into the caller's list, so a group's `groups` array
-  is empty and `isConfigured` can't see configured descendants. The parent never calls `setGroup`, and
-  `YAML.setValue` creates the missing parent as a plain `{}` without `__enabled`, which `toYAML`
-  rejects.
-- **Fix:** Create missing parent objects with `yamlObject(true)` in `YAML.setValue`, or compute
-  `isConfigured` over the real descendants. Call `saveSettings` inside a promise so errors reach
-  the `.catch`.
+None open (4, 5 and 6 were fixed by the settings refactor, F34).
 
 ---
 
@@ -80,34 +43,6 @@ with a realistic trigger; **Low** = cosmetic, rare, or simulator/test-only.
 - **Cause:** `disableUI()` pushes one modal, but on reconnect both `initUI()` and `enableUI()` call
   `closeModal()`, which always closes whatever modal is on top.
 - **Fix:** Keep a reference to the ConnectDialog and close only that one.
-
-### 19. i2so pins 16-31 and all `uart_channel2` pins are read as NO_PIN and erased on save
-[esp32.ts](src/config/esp32.ts#L142-L169) · Config
-- **Symptom:** `direction_pin: i2so.20` or `uart_channel2.3` loads as NO_PIN, and Save writes `NO_PIN`
-  (reproduced). Boards with 24 I2S outputs (e.g. 6-Pack motor slots 5-6) lose their pins. The pin
-  dialog never offers these pins.
-- **Cause:** Only i2so.0-15 are registered (FluidNC allows 32), and no UART2 pins are registered at
-  all. `getPin()` returns NO_PIN when nothing matches.
-- **Fix:** Register i2so.0-31 and the UART2 pins, and keep the original string for unknown pins.
-
-### 20. Pin options in `low:pu` order are misread, and the pin dialog then writes `gpio.33:undefined`
-[esp32.ts](src/config/esp32.ts#L85-L95), [pindialog.ts](src/config/pindialog.ts#L66-L91) · Config
-- **Symptom:** FluidNC's own example configs use `gpio.32:low:pu`. Opening the pin dialog on such a pin
-  and pressing OK gives `gpio.33:undefined` (reproduced, also for `:ds2`), and FluidNC then fails with
-  "Bad GPIO option".
-- **Cause:** `parsePinConfig` assigns options by position (`s[1]` = bias, `s[2]` = active). In the dialog
-  the unknown value leaves nothing selected, and `value()` appends `":" + undefined`.
-- **Fix:** Parse options by value in any order and keep unknown ones. Fall back to the stored value when
-  nothing is selected.
-
-### 22. Comment lines starting with `##` are read as disabled keys and silently reset later settings
-[yaml.ts](src/config/yaml.ts#L15-L28) · Config
-- **Symptom:** A banner comment such as `####### Motor` (or `## note`) inside the `x:` block attaches the
-  following lines to the wrong parent. Those settings fall back to defaults (`max_travel_mm` read back
-  as 1000; reproduced), and Save writes the defaults to the controller. FluidNC treats every `#` line
-  as a comment.
-- **Fix:** Treat `##` as a disabled marker only when the rest is a valid `key:` line; otherwise skip it
-  without touching the indent stack.
 
 ### 23. Parameters, expressions and O-word lines are parsed as moves to 0 and change the motion mode
 [parser.ts](src/toolpath/parser.ts#L43-L74), [parser.ts](src/toolpath/parser.ts#L150-L156) · G-code parsing
@@ -129,18 +64,6 @@ with a realistic trigger; **Low** = cosmetic, rare, or simulator/test-only.
 - **Still open:** at startup no tab has been shown yet, so ignoring the missing default tab leaves the
   main area empty.
 - **Fix:** In `buildUI`, fall back to the Manual tab when the default tab doesn't exist.
-
-### 31. File names go into `innerHTML`, so a crafted file name can inject HTML or script
-[fsdialog.ts](src/fs/fsdialog.ts), [ui.ts](src/ui/ui.ts#L49) · Dialogs/files
-- **Symptom:** A LittleFS file named e.g. `<img src=x onerror=alert(1)>` (which the dialog's own "Folder"
-  button can create) runs script when the Files dialog lists it, or in the rename and delete dialogs.
-  Names containing `<` or `&` also display wrongly. (FAT doesn't allow `< > "`, so the SD card isn't
-  affected. Electron's context isolation keeps this inside the page.)
-- **Cause:** `label()`, `button()`, `panel()` and `setLabel()` set `innerHTML` for every string, and the
-  redesigned Files, Confirm, Alert and Input dialogs still pass names through them. `textInput` also
-  passes `value` as the input's inner HTML.
-- **Fix:** Render untrusted strings with `textContent` or text nodes, and stop passing `value` as content
-  in `textInput`.
 
 ### 33. After uploading into a subfolder, the dialog shows the root folder's files under the subfolder's name
 [fs.ts](src/fs/fs.ts#L82-L107) · Dialogs/files
@@ -178,12 +101,6 @@ with a realistic trigger; **Low** = cosmetic, rare, or simulator/test-only.
   stops auto-reports while idle, which causes the same loop.
 - **Fix:** Use report monitoring only when reports are enabled, with
   `max(recovery period, a few × interval)` as the timeout.
-
-### 41. "Settings saved. Restart FluidNC?" appears even when the upload failed
-[http.ts](src/http/http.ts#L163-L170) · Config
-- **Cause:** `writeFile` never checks `response.ok`, so FluidNC's 500 responses look like success.
-  Failed preference saves therefore never trigger the undo either.
-- **Fix:** Throw when `!response.ok`, as `sendHttpRequest` already does.
 
 ### 43. Fraction tool sizes after a tool number (`T1 1/4`) are read as mixed numbers
 [gcodeModel.ts](src/toolpath/gcodeModel.ts#L236-L250) · G-code parsing
@@ -224,13 +141,6 @@ with a realistic trigger; **Low** = cosmetic, rare, or simulator/test-only.
 - **Cause:** `fileSelected` calls `close()`, which shows "Busy..." and stays open, and then calls the
   action anyway.
 - **Fix:** Have `close()` return whether it actually closed, and call the action only if it did.
-
-### 58. File names with `&` or `<` show as `&amp;` / `&lt;` in the Messages drawer
-[display.ts](src/toolpath/display.ts#L382-L398), [messages.ts](src/messages/messages.ts#L71) · Rendering
-- **Cause:** The program check escapes the file name and issue text before calling `messages.info/error`,
-  and `messages.ts` escapes again for its HTML copy. The drawer and toasts show `entry.text` with
-  `textContent`, so the first escaping shows up literally.
-- **Fix:** Pass plain text to `messages`; it already escapes where HTML is built.
 
 ### 59. SD file paths may get a double slash
 [fs.ts](src/fs/fs.ts#L160-L175) · Dialogs/files
@@ -414,8 +324,7 @@ together ([settings.ts](src/config/settings.ts)). Regression test: [settings.tes
 G38.6-9 are now mapped onto G38.2-5 as FluidNC's non-modal probes: always mm (axes and F) and always
 incremental, whatever G20/G90 is active. A P word allows one axis word only (error:36 otherwise) and on
 contact sets the current WCS on that axis to `contact - P`, as `MotionControl.cpp` does. A missed G38.8
-now raises ALARM:5 like G38.4 ([fluidnc-web-sim.py](fluidnc-web-sim.py)). Bug 10 can now be seen in the
-simulator. Still simplified: the probe surface is one plane at `--probe-z`, so the "away" probes
+now raises ALARM:5 like G38.4 ([fluidnc-web-sim.py](fluidnc-web-sim.py)). Still simplified: the probe surface is one plane at `--probe-z`, so the "away" probes
 (G38.4/5, G38.8/9) trigger the same way as the "toward" ones.
 
 ### F27 (bug 36). The simulator stopped file jobs on "unsupported command" and sent a stray `error:N` (fixed 2026-12-07)
@@ -466,6 +375,42 @@ in a different order from run to run. Now ([http.ts](src/http/http.ts)):
 
 Regression tests: [httpQueue.test.ts](src/http/httpQueue.test.ts), [socket.test.ts](src/http/socket.test.ts),
 and [jog.spec.ts](e2e/jog.spec.ts), which checks the jog order again.
+
+### F34 (bugs 4, 5, 6, 19, 20, 22, 41). Saving Machine Settings could lose or corrupt config.yaml (fixed 2026-12-07)
+The settings code was rewritten ([settings.ts](src/config/settings.ts), [yaml.ts](src/config/yaml.ts),
+[esp32.ts](src/config/esp32.ts), [pindialog.ts](src/config/pindialog.ts)):
+- **Save edits the loaded file in place.** Comments, blank lines, quotes, key order and every section the
+  template doesn't know (TMC drivers, A/B/C axes, extenders, …) are kept; only edited values change.
+- **The spindle keys now match FluidNC:** `10V` and `NoSpindle` (bug 4).
+- **A failed load can't be saved over:** the settings stay unloaded and Save is disabled (bug 5).
+- **Pins:**
+  - `no_pin`, `void` and empty pin values are accepted (bug 5).
+  - Unknown pin text is kept as written (bug 19).
+  - i2so.0–31 and uart_channel2 pins are known (bug 19).
+  - Pin options are read in any order and never written as `undefined` (bug 20).
+- **Nested groups:** missing parent groups are created properly, and save errors reach the "Save Failed"
+  alert (bug 6).
+- **Comments:** `##` lines are comments, not disabled keys (bug 22).
+- **Restart prompt:** "Settings saved. Restart?" only appears after a successful upload (bug 41).
+
+Regression tests: golden-file round trips in
+[configRoundTrip.test.ts](src/config/configRoundTrip.test.ts). Loading and saving a realistic 6-Pack/TMC
+config, the bundled mill and lathe configs and the demo config gives back the identical file, and edits
+change only the edited lines.
+
+### F35 (bugs 31, 58). File names and other strings were inserted as HTML (fixed 2026-12-07)
+`label()`, `button()`, `panel()`, `element()` and `setLabel()` now add strings as text, and `textInput` no
+longer passes its value in as markup ([ui.ts](src/ui/ui.ts)). Dialogs that need structure pass elements.
+A crafted file name can't inject HTML, and `&`/`<` show correctly in the Messages drawer. Tests:
+[ui.test.ts](src/ui/ui.test.ts) and the dialog tests.
+
+### F36. The end-to-end run sometimes never finished (fixed 2026-12-07)
+With the installed Google Chrome (159, managed on this Mac), `browser.close()` at the end of a Playwright
+worker sometimes never resolved although Chrome had exited, so the run hung after all tests passed. The
+tests now use Playwright's own Chromium, which matches the Playwright release
+([playwright.config.ts](playwright.config.ts)); `E2E_CHANNEL=chrome` still selects the installed Chrome.
+A guarded `browser` fixture stops waiting for the close after 5 s ([fixtures.ts](e2e/fixtures.ts)). A run is
+also faster: about 20 s instead of 45–90 s.
 
 ### Not a bug: `label()` with a class drops the base label style
 The tests first flagged this, but the 12 callers that pass a class (dialog titles, the file name over the

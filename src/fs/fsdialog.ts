@@ -3,14 +3,14 @@ import {btnIcon, button, labelledButton} from '../ui/button';
 import {Icon, svgIcon} from '../ui/icons';
 import {css, cssClass, setToggled} from '../ui/commonStyles';
 import {Consumer} from '../common/common';
-import {httpCommunicationLocked, serverUrl} from '../http/http';
+import {serverUrl} from '../http/http';
 import {encodePath, FS, FSFile, FSResponse, FSType, toSizeString} from './fs';
-import {closeModal, pushModal} from '../dialog/modaldlg';
 import {AlertDialog} from '../dialog/alertdlg';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {InputDialog} from '../dialog/inputdlg';
-import {modalClass} from '../dialog/dialogStyles';
-import {translate} from '../translate';
+import {DialogShell, dialogButton} from '../dialog/dialogShell';
+import {emptyStateClass, subtitleClass} from '../dialog/dialogStyles';
+import {setStorageBar, storageBar} from '../dialog/storageBar';
 
 export type SortMode = 'name' | 'size';
 
@@ -31,6 +31,7 @@ export class FSDialog {
   readonly fs: FS
   readonly action?: Consumer<FSFile>
   readonly dialog: HTMLElement
+  private readonly shell: DialogShell
 
   private readonly listEl: HTMLElement
   private readonly breadcrumbsEl: HTMLElement
@@ -41,7 +42,7 @@ export class FSDialog {
   private readonly searchInput: HTMLInputElement
   private readonly clearSearchBtn: HTMLButtonElement
   private readonly storageTextEl: HTMLElement
-  private readonly storageFillEl: HTMLElement
+  private readonly storageBarEl: HTMLElement
   private readonly refreshBtn: HTMLButtonElement
 
   private lastResponse?: FSResponse
@@ -53,21 +54,9 @@ export class FSDialog {
     this.action = action;
     this.fs = new FS(type);
 
-    this.countEl = panel('fs-count', headerCountClass, '');
+    this.countEl = panel('fs-count', subtitleClass, '');
     this.sortNameBtn = button('fs-sort-name', 'A\u2013Z', 'Sort by name', () => this.setSort('name'), '', sortBtnClass);
     this.sortSizeBtn = button('fs-sort-size', 'Size', 'Sort by size', () => this.setSort('size'), '', sortBtnClass);
-
-    const header = panel('', headerRowClass, [
-      panel('', headerLeftClass, [
-        panel('', headerTitleClass, this.fs.name),
-        this.countEl,
-      ]),
-      panel('', sortGroupClass, [
-        panel('', sortLabelClass, 'Sort'),
-        this.sortNameBtn,
-        this.sortSizeBtn,
-      ]),
-    ]);
 
     this.upBtn = button('file-up', btnIcon(Icon.folderUp), 'Go to parent folder', () => this.goUp(), '', toolbarIconBtnClass);
     this.upBtn.disabled = true;
@@ -111,34 +100,27 @@ export class FSDialog {
     ]);
 
     this.storageTextEl = panel('fs-summary', storageTextClass, '');
-    this.storageFillEl = panel('', storageFillClass);
-    const storageWrap = panel('', storageWrapClass, [
-      this.storageTextEl,
-      panel('', storageTrackClass, this.storageFillEl),
-    ]);
+    this.storageBarEl = storageBar();
+    this.refreshBtn = dialogButton('fs-refresh', 'Refresh', () => this.reload(), 'normal', 'Reload folder');
 
-    this.refreshBtn = button('fs-refresh', 'Refresh', 'Reload folder', () => this.reload(), '', footerBtnClass);
-    const closeBtn = button('fs-close', 'Close', 'Close', () => this.close(), '', footerBtnClass);
-    const footer = panel('', footerRowClass, [
-      storageWrap,
-      panel('', footerBtnsClass, [this.refreshBtn, closeBtn]),
-    ]);
-
-    const content = panel('fs-dialog', filesContentClass, [header, toolbar, this.listEl, footer]);
-    this.dialog = panel('fs-modal', modalClass.plus(fsModalClass), content);
-    this.dialog.onclick = e => {
-      if (e.target === this.dialog) {
-        this.close();
-      }
-    };
+    this.shell = new DialogShell({
+      title: this.fs.name,
+      subtitle: this.countEl,
+      headerRight: [panel('', sortLabelClass, 'Sort'), this.sortNameBtn, this.sortSizeBtn],
+      body: [toolbar, this.listEl],
+      footerInfo: panel('', storageWrapClass, [this.storageTextEl, this.storageBarEl]),
+      actions: [this.refreshBtn, dialogButton('fs-close', 'Close', () => this.close())],
+      size: 'large',
+      id: 'fs-modal',
+      contentId: 'fs-dialog',
+      modalCss: fsModalClass,
+      contentCss: filesContentClass,
+      onDismiss: () => this.close(),
+      onClosed: () => this.closed = true,
+    });
+    this.dialog = this.shell.element;
 
     this.syncSortButtons();
-    document.body.appendChild(this.dialog);
-    pushModal(this.dialog, () => {
-      this.closed = true;
-      this.dialog.remove();
-    });
-
     this.reload();
   }
 
@@ -166,7 +148,7 @@ export class FSDialog {
           if (!this.closed) {
             this.refreshBtn.disabled = false;
             this.close();
-            new AlertDialog(translate('Error'), String(reason));
+            new AlertDialog('Error', String(reason));
           }
         });
   }
@@ -182,7 +164,7 @@ export class FSDialog {
       }
     }).catch(reason => {
       if (!this.closed) {
-        new AlertDialog(translate('Error'), String(reason));
+        new AlertDialog('Error', String(reason));
         this.renderList(false);
       }
     });
@@ -238,14 +220,8 @@ export class FSDialog {
   }
 
   private renderStorage(response: FSResponse) {
-    const total = Math.max(0, response.total);
-    const used = Math.max(0, Math.min(total, response.used));
-    const free = Math.max(0, total - used);
-    const pct = total > 0 ? Math.round((used / total) * 100) : 0;
-    this.storageTextEl.textContent = `${translate('Free:')} ${toSizeString(free)} / ${toSizeString(total)} (${pct}% used)`;
-    this.storageFillEl.style.width = `${pct}%`;
-    this.storageFillEl.classList.toggle(storageWarnClass.name, pct >= 75 && pct < 90);
-    this.storageFillEl.classList.toggle(storageDangerClass.name, pct >= 90);
+    const {free, total, percent} = setStorageBar(this.storageBarEl, response.used, response.total);
+    this.storageTextEl.textContent = `${'Free:'} ${toSizeString(free)} / ${toSizeString(total)} (${percent}% used)`;
   }
 
   private renderList(scrollTop: boolean) {
@@ -282,7 +258,7 @@ export class FSDialog {
     const sizeEl = panel('', fileSizeClass, file.isDir ? 'Folder' : toSizeString(file.size));
 
     // Entire left side (icon + name + size) is a single generous touch target to open/select.
-    const main = panel('', clickable ? rowMainClickableClass : rowMainClass, [icon, nameEl, sizeEl]);
+    const main = panel('', clickable ? rowMainClass.plus(rowClickableClass) : rowMainClass, [icon, nameEl, sizeEl]);
     if (clickable) {
       main.onclick = () => {
         if (file.isDir) {
@@ -301,7 +277,7 @@ export class FSDialog {
     }
     actions.push(
         button('', btnIcon(Icon.edit), `Rename ${file.name}`, () => this.rename(file), '', rowActionBtnClass),
-        button('', btnIcon(Icon.delete), `Delete ${file.name}`, () => this.delete(file), '', rowDeleteBtnClass),
+        button('', btnIcon(Icon.delete), `Delete ${file.name}`, () => this.delete(file), '', rowActionBtnClass),
     );
 
     return panel('', fileRowClass, [main, panel('', rowActionsClass, actions)]);
@@ -309,14 +285,14 @@ export class FSDialog {
 
   close() {
     if (this.fs.getUploadingFile() != '') {
-      new AlertDialog(translate('Busy...'), translate('Upload is ongoing, please wait and retry.'));
+      new AlertDialog('Busy...', 'Upload is ongoing, please wait and retry.');
       return;
     }
-    closeModal('');
+    this.shell.close();
   }
 
   createDir() {
-    new InputDialog(translate('Enter Directory Name'), translate('Name:'), '', (fileName: string) => {
+    new InputDialog('Enter Directory Name', 'Name:', '', (fileName: string) => {
       if (fileName.trim().length > 0) {
         this.navigate(this.fs.createDir(fileName.trim()));
       }
@@ -335,18 +311,18 @@ export class FSDialog {
 
   delete(file: FSFile) {
     const type = file.isDir ? 'folder' : 'file';
-    new ConfirmDialog(translate(`Delete ${type} ${file.name}?`),
+    new ConfirmDialog(`Delete ${type} ${file.name}?`,
         () => this.fs.deleteFile(file)
             .then(files => this.updateFiles(files))
-            .catch(reason => new AlertDialog(translate('Error'), String(reason))));
+            .catch(reason => new AlertDialog('Error', String(reason))));
   }
 
   rename(file: FSFile) {
-    new InputDialog(translate('New File Name'), translate('Name:'), file.name, (newFileName: string) => {
+    new InputDialog('New File Name', 'Name:', file.name, (newFileName: string) => {
       if (newFileName != null && newFileName.trim() != '') {
         this.fs.renameFile(file, newFileName.trim())
             .then(files => this.updateFiles(files))
-            .catch(reason => new AlertDialog(translate('Error'), String(reason)));
+            .catch(reason => new AlertDialog('Error', String(reason)));
       }
     });
   }
@@ -357,10 +333,6 @@ export class FSDialog {
   }
 
   uploadFile() {
-    if (httpCommunicationLocked()) {
-      new AlertDialog(translate('Busy...'), translate('Communications are currently locked, please wait and retry.'));
-      return;
-    }
     const input = document.createElement('input');
     input.type = 'file';
     input.style.display = 'none';
@@ -374,7 +346,7 @@ export class FSDialog {
         this.fs.uploadFile(files)
             .then(res => this.updateFiles(res))
             .catch(reason => {
-              new AlertDialog(translate('Error'), `Upload failed: ${reason}`);
+              new AlertDialog('Error', `Upload failed: ${reason}`);
               if (this.lastResponse) {
                 this.renderStorage(this.lastResponse);
               }
@@ -386,63 +358,17 @@ export class FSDialog {
   }
 }
 
+// the Files dialog is tall: closer to the top, and its list scrolls instead of the backdrop
 const fsModalClass = cssClass("fsModal", css`
   padding: clamp(14px, 6vh, 48px) 16px 16px;
-  box-sizing: border-box;
   overflow: hidden;
 `)
 
+// header, toolbar, the file list (takes the free height and scrolls), footer
 const filesContentClass = cssClass("filesContent", css`
-  display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
-  gap: 10px;
   width: min(94vw, 920px);
   height: min(86vh, 660px);
-  margin: 0 auto;
-  padding: 14px;
-  box-sizing: border-box;
-  border-radius: 6px;
-  border: 2px solid #337AB7;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
-  background-color: var(--panel-bg);
-  color: var(--text);
-`)
-
-const headerRowClass = cssClass("fsHeaderRow", css`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  background: var(--card-header);
-  border: 1px solid var(--card-border);
-  border-radius: 4px;
-  padding: 7px 12px;
-`)
-
-const headerLeftClass = cssClass("fsHeaderLeft", css`
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  min-width: 0;
-`)
-
-const headerTitleClass = cssClass("fsHeaderTitle", css`
-  font-size: var(--text-normal);
-  font-weight: 600;
-  color: var(--text);
-`)
-
-const headerCountClass = cssClass("fsHeaderCount", css`
-  font-size: 1.65rem;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-`)
-
-const sortGroupClass = cssClass("fsSortGroup", css`
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
 `)
 
 const sortLabelClass = cssClass("fsSortLabel", css`
@@ -589,14 +515,6 @@ cssClass("files::-webkit-scrollbar-thumb", css`
   background-clip: content-box;
 `)
 
-const emptyStateClass = cssClass("fsEmptyState", css`
-  margin: auto;
-  padding: 36px 16px;
-  font-size: 1.85rem;
-  color: var(--muted);
-  text-align: center;
-`)
-
 const fileRowClass = cssClass("fsFileRow", css`
   display: flex;
   align-items: center;
@@ -629,16 +547,8 @@ const rowMainClass = cssClass("fsRowMain", css`
   box-sizing: border-box;
 `)
 
-const rowMainClickableClass = cssClass("fsRowMainClick", css`
-  flex: 1;
-  min-width: 0;
-  min-height: 42px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 8px;
-  border-radius: 4px;
-  box-sizing: border-box;
+// the whole left side of a folder (or of a file, when picking one) opens it
+const rowClickableClass = cssClass("fsRowMainClick", css`
   cursor: pointer;
   touch-action: pan-y;
 `)
@@ -699,26 +609,6 @@ const rowActionSpacerClass = cssClass("fsRowActionSpacer", css`
   flex-shrink: 0;
 `)
 
-const rowDeleteBtnClass = cssClass("fsRowDeleteBtn", css`
-  width: 52px;
-  min-width: 52px;
-  height: 44px;
-  padding: 0;
-  font-size: 2.1rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-`)
-
-const footerRowClass = cssClass("fsFooterRow", css`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding-top: 6px;
-  border-top: 1px solid var(--row-sep);
-`)
-
 const storageWrapClass = cssClass("fsStorageWrap", css`
   display: flex;
   flex-direction: column;
@@ -729,46 +619,6 @@ const storageWrapClass = cssClass("fsStorageWrap", css`
 `)
 
 const storageTextClass = cssClass("fsStorageText", css`
-  font-size: 1.5rem;
-  color: var(--muted);
-  text-align: left;
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 `)
 
-const storageTrackClass = cssClass("fsStorageTrack", css`
-  width: 100%;
-  height: 7px;
-  border-radius: 4px;
-  background: var(--row-sep);
-  overflow: hidden;
-`)
-
-const storageFillClass = cssClass("fsStorageFill", css`
-  height: 100%;
-  min-width: 2px;
-  border-radius: 4px;
-  background: #337AB7;
-`)
-
-const storageWarnClass = cssClass("fsStorageWarn", css`
-  background: #e5a000;
-`)
-
-const storageDangerClass = cssClass("fsStorageDanger", css`
-  background: #e03e3e;
-`)
-
-const footerBtnsClass = cssClass("fsFooterBtns", css`
-  display: flex;
-  gap: 10px;
-  flex-shrink: 0;
-`)
-
-const footerBtnClass = cssClass("fsFooterBtn", css`
-  width: auto;
-  min-width: 104px;
-  height: 44px;
-  padding: 0 18px;
-  font-size: var(--text-small);
-`)

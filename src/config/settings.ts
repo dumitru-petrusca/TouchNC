@@ -12,6 +12,28 @@ export enum SettingAttr {
   HIDDEN = 1 << 2,
 }
 
+/**
+ * Double dispatch on the kind of setting, for code outside this module that needs a different behaviour per
+ * kind (e.g. the settings UI creating a widget). `other` is called for setting classes that don't override
+ * `accept`.
+ */
+export interface SettingVisitor<R> {
+  integer(s: IntegerSetting): R
+  float(s: FloatSetting): R
+  boolean(s: BooleanSetting): R
+  string(s: StringSetting): R
+  alphanumeric(s: AlphanumericSetting): R
+  pin(s: PinSetting): R
+  select(s: SelectSetting): R
+  group(s: GroupSetting): R
+  other(s: Setting<any, any>): R
+}
+
+/** What happened while saving the settings into a config.yaml document (see SettingGroup.save). */
+export class SaveContext {
+  readonly saved = new Set<SettingGroup>()     // groups written to the document
+  readonly created = new Set<SettingGroup>()   // groups that weren't in the document before
+}
 
 export abstract class Setting<T, B extends Setting<T, B>> {
   parent?: SettingGroup
@@ -55,10 +77,68 @@ export abstract class Setting<T, B extends Setting<T, B>> {
     this.configured = true
   }
 
-  save(yml: YAML) {
-    if (this.isReal()) {
-      yml.setValue(this.path, this.stringValue())
+  /** Converts a value as written in config.yaml. */
+  parse(text: string): T {
+    return text as any
+  }
+
+  /** Sets the value read from config.yaml. */
+  load(text: string) {
+    this.setConfigured()
+    this.setValue(this.parse(text))
+  }
+
+  /**
+   * The text to write to config.yaml. When the file already has a text that means the same value (e.g. `1500.0`
+   * for 1500, or `gpio.5:low:pu`), that text is kept so that lines the user didn't edit don't change.
+   */
+  yamlValue(previous?: string): string {
+    if (previous != undefined && this.valuesEqual(this.parse(previous), this.value)) {
+      return previous
     }
+    return this.stringValue()
+  }
+
+  /**
+   * Writes this setting into the document: always when `writeAll` (its group is new in the file), otherwise
+   * only when it is in the file already or was changed.
+   */
+  save(yml: YAML, writeAll: boolean, _: SaveContext) {
+    if (this.isReal() && (writeAll || this.isConfigured())) {
+      const previous = yml.get(this.path)
+      yml.setValue(this.path, this.yamlValue(typeof previous == "string" ? previous : undefined))
+    }
+  }
+
+  /** Removes this setting from the document, so that FluidNC uses its default. */
+  remove(yml: YAML) {
+    if (this.isReal()) {
+      yml.delete(this.path)
+    }
+  }
+
+  /** A copy with the same name, limits and value. */
+  clone(): B {
+    throw `Cannot clone setting: ${this.path}`;
+  }
+
+  accept<R>(visitor: SettingVisitor<R>): R {
+    return visitor.other(this)
+  }
+
+  /** Settings that are shown together with this one (the settings of the group a GroupSetting selects). */
+  linkedSettings(): Setting<any, any>[] {
+    return []
+  }
+
+  /** The pin this setting uses, if any. */
+  usedPin(): Pin | undefined {
+    return undefined
+  }
+
+  /** Whether this setting selects one of its group's alternatives, and the selection changed since loading. */
+  selectionChanged(): boolean {
+    return false
   }
 
   finalize() {
@@ -72,6 +152,7 @@ export abstract class Setting<T, B extends Setting<T, B>> {
   public valuesEqual(v1: T, v2: T): boolean {
     if (v1 === v2) return true;
     if (v1 == null || v2 == null) return v1 === v2;
+    if (typeof v1 === 'number' && typeof v2 === 'number' && isNaN(v1) && isNaN(v2)) return true;
     if (typeof v1 === 'object') {
       return JSON.stringify(v1) === JSON.stringify(v2);
     }
@@ -81,12 +162,17 @@ export abstract class Setting<T, B extends Setting<T, B>> {
   isReal = () => true;
 
   stringValue(): string {
-    return this.value as string
+    return "" + this.value
   }
 
   resetToDefault() {
     this.value = this.defaultValue;
     this.configured = false;
+  }
+
+  // Copies the value into a clone made by a subclass.
+  protected withValueOf(s: B): B {
+    return this.setValue(s.getValue())
   }
 }
 
@@ -94,6 +180,10 @@ export class BooleanSetting extends Setting<boolean, BooleanSetting> {
   constructor(name: string, defaultValue: boolean) {
     super(name, defaultValue);
   }
+
+  parse = (text: string) => text == "true";
+  clone = () => new BooleanSetting(this.path, this.defaultValue).withValueOf(this);
+  accept = <R>(v: SettingVisitor<R>): R => v.boolean(this);
 }
 
 export class StringSetting extends Setting<string, StringSetting> {
@@ -105,12 +195,18 @@ export class StringSetting extends Setting<string, StringSetting> {
     this.min = min;
     this.max = max;
   }
+
+  clone = () => new StringSetting(this.path, this.defaultValue, this.min, this.max).withValueOf(this);
+  accept = <R>(v: SettingVisitor<R>): R => v.string(this);
 }
 
 export class AlphanumericSetting extends Setting<string, AlphanumericSetting> {
   constructor(name: string, defaultValue: string) {
     super(name, defaultValue);
   }
+
+  clone = () => new AlphanumericSetting(this.path, this.defaultValue).withValueOf(this);
+  accept = <R>(v: SettingVisitor<R>): R => v.alphanumeric(this);
 }
 
 export class IntegerSetting extends Setting<number, IntegerSetting> {
@@ -122,6 +218,10 @@ export class IntegerSetting extends Setting<number, IntegerSetting> {
     this.min = min;
     this.max = max;
   }
+
+  parse = (text: string) => parseInt(text);
+  clone = () => new IntegerSetting(this.path, this.defaultValue, this.min, this.max).withValueOf(this);
+  accept = <R>(v: SettingVisitor<R>): R => v.integer(this);
 }
 
 export class FloatSetting extends Setting<number, FloatSetting> {
@@ -133,6 +233,10 @@ export class FloatSetting extends Setting<number, FloatSetting> {
     this.min = min;
     this.max = max;
   }
+
+  parse = (text: string) => parseFloat(text);
+  clone = () => new FloatSetting(this.path, this.defaultValue, this.min, this.max).withValueOf(this);
+  accept = <R>(v: SettingVisitor<R>): R => v.float(this);
 }
 
 export class SelectSetting extends Setting<string, SelectSetting> {
@@ -145,6 +249,14 @@ export class SelectSetting extends Setting<string, SelectSetting> {
 
   setOptions = (options: SelectOption[]) => {
     this.options = options.sort((o1, o2) => o1.id - o2.id);
+  }
+
+  clone(): SelectSetting {
+    return new SelectSetting(this.path, this.defaultValue, this.options).withValueOf(this);
+  }
+
+  accept<R>(v: SettingVisitor<R>): R {
+    return v.select(this);
   }
 
   index = (): number => this.indexOf(this.getValue());
@@ -167,12 +279,18 @@ export class PinSetting extends Setting<PinConfig, PinSetting> {
     return super.setValue(value)
   }
 
+  // a pin and at most one pull-up/down and one active-low/high attribute, in any order
   validate(value: string) {
-    let s = value.split(":").map(s => s.trim());
-    return (s.length == 1 && this.pinOk(s[0])) ||
-      (s.length == 2 && this.pinOk(s[0]) && (this.isUpDown(s[1]) || this.isLowHigh(s[1]))) ||
-      (s.length == 3 && this.pinOk(s[0]) && this.isUpDown(s[1]) && this.isLowHigh(s[2]))
+    const [pin, ...attributes] = value.split(":").map(s => s.trim());
+    const bias = attributes.filter(this.isUpDown).length
+    const active = attributes.filter(this.isLowHigh).length
+    return this.pinOk(pin) && bias <= 1 && active <= 1 && bias + active == attributes.length
   }
+
+  parse = (text: string) => parsePinConfig(text);
+  clone = () => new PinSetting(this.path, this.defaultValue, this.caps).withValueOf(this);
+  accept = <R>(v: SettingVisitor<R>): R => v.pin(this);
+  usedPin = () => this.value.pin;
 
   pinOk = (pin: string) => pin.includes('.') && parsePinConfig(pin).hasCaps(this.caps);
   isUpDown = (s: string) => s == "pu" || s == "pd";
@@ -183,10 +301,15 @@ export class PinSetting extends Setting<PinConfig, PinSetting> {
   stringValue = () => this.value.toString()
 }
 
+/**
+ * Selects one of the alternatives of a group (e.g. the spindle type, a motor's driver, or a spindle's ATC).
+ * `groupName` is the path of the ONE_OF group holding the alternatives, or "this" for the group the setting is in.
+ */
 export class GroupSetting extends SelectSetting {
   groupPath: string;
   group?: SettingGroup;
   attr: SettingAttr;
+  private loadedValue = "NONE";
 
   constructor(name: string, groupName: string, attr: SettingAttr) {
     super(name, "NONE", []);
@@ -209,6 +332,7 @@ export class GroupSetting extends SelectSetting {
     if (this.isVirtual()) {
       this.setValue(this.group!.groups.find(g => g.isConfigured())?.name ?? "NONE")
     }
+    this.loadedValue = this.value
   }
 
   setValue(value: string): SelectSetting {
@@ -222,9 +346,34 @@ export class GroupSetting extends SelectSetting {
     return super.setValue(value);
   }
 
-  save(yml: YAML) {
-    super.save(yml);
-    this.getSelectedGroup()?.save(yml, true);
+  // writes the selection (unless virtual), then the selected group in full
+  save(yml: YAML, writeAll: boolean, ctx: SaveContext) {
+    super.save(yml, writeAll, ctx);
+    const selected = this.getSelectedGroup()
+    if (selected != undefined && !yml.has(selected.path)) {
+      // a newly selected alternative goes where the one it replaces is
+      const replaced = this.group?.groups.find(g => g != selected && yml.has(g.path))
+      if (replaced != undefined) {
+        yml.insertBefore(replaced.path)
+      }
+    }
+    selected?.save(yml, ctx, true);
+  }
+
+  clone(): GroupSetting {
+    return new GroupSetting(this.path, this.groupPath, this.attr).withValueOf(this) as GroupSetting;
+  }
+
+  accept<R>(v: SettingVisitor<R>): R {
+    return v.group(this);
+  }
+
+  linkedSettings(): Setting<any, any>[] {
+    return this.group?.groups.find(g => g.name == this.value)?.settings ?? [];
+  }
+
+  selectionChanged(): boolean {
+    return this.groupPath == "this" && this.value != this.loadedValue;
   }
 
   private getParent(): SettingGroup {
@@ -235,7 +384,7 @@ export class GroupSetting extends SelectSetting {
   }
 
   getSelectedGroup = () => this.group?.getGroupByName(this.value!);
-  getLinkedSettings = () => this.group?.groups.find(g => g.name == this.value)?.settings ?? [];
+  getLinkedSettings = () => this.linkedSettings();
   isReal = () => (this.attr & SettingAttr.VIRTUAL) == 0;
   isVirtual = () => !this.isReal();
 }
@@ -271,28 +420,7 @@ export const group = (group: string, attr: SettingAttr = 0) => new GroupSetting(
 export const pin = (cap: PinCap) => new PinSetting("", NO_PIN_CONFIG, cap).setValue(NO_PIN_CONFIG);
 
 export function cloneSetting<T extends Setting<any, T>>(s: T): T {
-  let ss: Setting<any, any>
-  if (s instanceof IntegerSetting) {
-    ss = new IntegerSetting(s.path, s.defaultValue, s.min, s.min)
-  } else if (s instanceof FloatSetting) {
-    ss = new FloatSetting(s.path, s.defaultValue, s.min, s.min)
-  } else if (s instanceof BooleanSetting) {
-    ss = new BooleanSetting(s.path, s.defaultValue)
-  } else if (s instanceof StringSetting) {
-    ss = new StringSetting(s.path, s.defaultValue, s.min, s.max)
-  } else if (s instanceof AlphanumericSetting) {
-    ss = new AlphanumericSetting(s.path, s.defaultValue)
-  } else if (s instanceof PinSetting) {
-    ss = new PinSetting(s.path, s.defaultValue, s.caps)
-  } else if (s instanceof GroupSetting) {
-    ss = new GroupSetting(s.path, s.groupPath, s.attr)
-  } else if (s instanceof SelectSetting) {
-    ss = new SelectSetting(s.path, s.defaultValue, s.options)
-  } else {
-    throw `Cannot clone setting: ${s}`;
-  }
-  ss.setValue(s.getValue())  // TODO not sure about this
-  return ss as any
+  return s.clone()
 }
 
 export abstract class Settings {
@@ -365,9 +493,8 @@ export class SettingGroup {
   settings: Setting<any, any>[]
   groups: SettingGroup[]
   parent?: SettingGroup;
-  // TODO-dp - figure this out
+  // the group is in the loaded config.yaml (see finalize)
   configured: boolean = false;
-  enabled: boolean = true;
 
   constructor(path: string, attributes: SettingAttr,
     settings: Setting<any, any>[] = [], groups: SettingGroup[] = []) {
@@ -419,16 +546,60 @@ export class SettingGroup {
     return undefined
   }
 
-  save(yml: YAML, force = false) {
+  /**
+   * Writes this group and the groups below it into the loaded config.yaml document, in place.
+   *
+   * A configured group that isn't in the file yet is written in full. A group that is in the file keeps its
+   * keys; only the keys the user changed are added. A group that isn't configured (e.g. reset to defaults)
+   * loses the keys this template knows; keys it doesn't know are never removed. The alternatives of a ONE_OF
+   * group are written only when selected (see GroupSetting.save); call `removeDeselected` afterwards.
+   */
+  save(yml: YAML, ctx: SaveContext, force = false) {
     if (force || this.isConfigured()) {
-      if (!this.isVirtual()) {
-        yml.setGroup(this.path, this.enabled)
+      ctx.saved.add(this)
+      let writeAll: boolean
+      if (this.isVirtual()) {
+        // a virtual group has no key of its own: it is new when none of its keys is in the file
+        writeAll = !this.settings.some(s => s.isReal() && yml.has(s.path))
+      } else {
+        writeAll = yml.ensureGroup(this.path)
+        if (writeAll) {
+          ctx.created.add(this)
+        }
       }
-      this.settings.forEach(s => s.save(yml))
+      this.settings.forEach(s => s.save(yml, writeAll, ctx))
+    } else {
+      this.settings.forEach(s => s.remove(yml))
+      if (!this.isVirtual()) {
+        yml.deleteIfEmpty(this.path)
+      }
     }
     if (!this.isOneOf()) {
-      this.groups.forEach(g => g.save(yml))
+      this.groups.forEach(g => g.save(yml, ctx))
     }
+  }
+
+  /**
+   * After `save`: when the user switched a ONE_OF group to another alternative (or to none), removes the
+   * alternatives that weren't written. Inside a group other than the top level (e.g. a motor), an alternative
+   * the template doesn't know (e.g. a TMC driver) is removed too, so that the motor doesn't end up with two
+   * drivers. At the top level, unknown sections are kept (FluidNC allows several spindles).
+   */
+  removeDeselected(yml: YAML, ctx: SaveContext) {
+    if (this.isOneOf() && this.groups.length > 0) {
+      const switched = this.settings.some(s => s.selectionChanged()) || this.groups.some(g => ctx.created.has(g))
+      if (switched) {
+        this.groups.filter(g => !ctx.saved.has(g)).forEach(g => yml.delete(g.path))
+        const container = this.groups[0].path.substring(0, this.groups[0].path.lastIndexOf("/"))
+        if (container != "") {
+          const root = this.getRoot()
+          yml.groupKeys(container)
+            .filter(key => root.getGroup(container + "/" + key) == undefined)
+            .forEach(key => yml.delete(container + "/" + key))
+        }
+      }
+    }
+    this.groups.forEach(g => g.removeDeselected(yml, ctx))
   }
 
   setParent(parent: SettingGroup): SettingGroup {
@@ -437,7 +608,7 @@ export class SettingGroup {
   }
 
   finalize(yml: YAML) {
-    this.configured = yml.get(this.path) != undefined
+    this.configured = yml.has(this.path)
     this.groups.forEach(g => g.finalize(yml))
     this.settings.forEach(s => s.finalize())
   }
@@ -446,11 +617,9 @@ export class SettingGroup {
     let expansion: Setting<any, any>[] = []
     let q = [...this.settings]
     while (q.length != 0) {
-      let s = q.shift()
-      if (s instanceof GroupSetting) {
-        q.push(...s.getLinkedSettings())
-      }
-      expansion.push(s as any)
+      let s = q.shift()!
+      q.push(...s.linkedSettings())
+      expansion.push(s)
     }
     return expansion
   }
@@ -467,11 +636,9 @@ export class SettingGroup {
 
   getUsedPins(set: Set2<Pin>) {
     for (const setting of this.settings) {
-      if (setting instanceof PinSetting) {
-        let pin = setting.pin();
-        if (pin) {
-          set.add(pin)
-        }
+      let pin = setting.usedPin();
+      if (pin) {
+        set.add(pin)
       }
     }
     this.groups.forEach(g => g.getUsedPins(set))
@@ -480,12 +647,10 @@ export class SettingGroup {
   getRoot = (r: SettingGroup = this): SettingGroup => r.parent == undefined ? r : this.getRoot(r.parent);
   isConfigured = (): boolean =>
     this.configured ||
-    this.enabled !== true ||
     this.settings.some(s => s.isConfigured()) ||
     this.groups.some(g => g.isConfigured());
 
   isModified = (): boolean =>
-    this.enabled !== true ||
     this.settings.some(s => s.isModified()) ||
     this.groups.some(g => g.isModified());
 

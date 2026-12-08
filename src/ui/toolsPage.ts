@@ -6,11 +6,11 @@ import {css, cssClass} from './commonStyles';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {currentState} from '../machine/machine';
 import {currentModal, currentToMm, mmToDisplay} from '../machine/modal';
-import {stateChannel} from '../events/eventbus';
+import {programModelChannel, stateChannel, toolTableChannel} from '../events/eventbus';
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE} from '../config/preferences';
 import {probe} from '../machine/probe';
 import {
-  clearTool, isEmpty, isMeasured, loadTool, onToolsChanged, replaceTools, setToolName, TOOL_COUNT, tools
+  clearTool, isEmpty, isMeasured, loadTool, replaceTools, setToolName, TOOL_COUNT, tools
 } from '../machine/tools';
 import {display} from '../toolpath/display';
 import {messages} from '../messages/messages';
@@ -42,8 +42,8 @@ class ToolsPage {
 
   build(): HTMLElement {
     const header = panel('', headerClass, [panel('', titleClass, 'Tools'), this.useProgramBtn]);
-    onToolsChanged(() => this.refresh());
-    display.onModelChange(() => this.refresh());
+    toolTableChannel.register(() => this.refresh(), 'tools-page');
+    programModelChannel.register(() => this.refresh(), 'tools-page');
     stateChannel.register(() => this.refresh(), 'tools-page');
     this.refresh();
     return panel('tools-page', pageClass, [panel('', leftClass, [header, this.list]), this.side]);
@@ -104,7 +104,7 @@ class ToolsPage {
     const loaded = n == currentModal.tool;
     const idle = currentState.name == 'Idle';
     const clear = labelledButton('', Icon.x, 'Clear', `Empty T${n}`, () =>
-        new ConfirmDialog(`Clear T${n}${isEmpty(n) ? '' : ` (${escapeHtml(tools[n].name)})`}?`, () => clearTool(n)));
+        new ConfirmDialog(`Clear T${n}${isEmpty(n) ? '' : ` (${tools[n].name})`}?`, () => clearTool(n)));
     clear.disabled = isEmpty(n) && !isMeasured(n);
     const name = textInput(`tool-${n}-name`, 'Tool name', isEmpty(n) ? '' : tools[n].name,
         e => setToolName(n, (e.target as HTMLInputElement).value));
@@ -182,8 +182,9 @@ class ToolsPage {
     if (programTools.length == 0) {
       return;
     }
-    const names = programTools.map(t => `T${t.number} ${escapeHtml(programToolName(t))}`).join('<br>');
-    new ConfirmDialog(`Replace the tool table with the tools of ${escapeHtml(display.programName() ?? 'the program')}?<br>${names}<br>`
+    // plain text: the dialog shows it as text and keeps the line breaks
+    const names = programTools.map(t => `T${t.number} ${programToolName(t)}`).join('\n');
+    new ConfirmDialog(`Replace the tool table with the tools of ${display.programName() ?? 'the program'}?\n${names}\n`
         + `All lengths will need measuring.`, () => replaceTools(programTools.map(t => ({number: t.number!, name: programToolName(t)}))));
   }
 }

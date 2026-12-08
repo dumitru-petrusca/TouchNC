@@ -1,0 +1,155 @@
+import {Content, element, panel} from '../ui/ui';
+import {button} from '../ui/button';
+import {CssClass} from '../ui/commonStyles';
+import {closeModal, getActiveModal, pushModal} from './modaldlg';
+import {
+  BadgeKind,
+  contentClass,
+  contentLargeClass,
+  dialogBadge,
+  dialogBtnClass,
+  dialogDangerBtnClass,
+  dialogPrimaryBtnClass,
+  footerButtonsClass,
+  footerClass,
+  footerInfoClass,
+  headerRightClass,
+  messageClass,
+  messageTextClass,
+  modalClass,
+  modalLargeClass,
+  textRowClass,
+  titleClass,
+  titleRowClass,
+  titleTextClass
+} from './dialogStyles';
+
+export interface DialogShellOptions {
+  /** The header text; without a title (and badge, subtitle, right items) there is no header bar. */
+  title?: string
+  /** An icon before the title. */
+  badge?: BadgeKind
+  /** Muted text right after the title (keep a reference to update it). */
+  subtitle?: HTMLElement
+  /** Items at the right end of the header. */
+  headerRight?: Content
+  body: Content
+  /** Info at the left of the footer (hint, storage bar, last update). */
+  footerInfo?: Content
+  /** The footer buttons, right-aligned (see dialogButton()); no buttons and no info: no footer. */
+  actions?: HTMLElement[]
+  /** 'large' for the full dialogs (Pins, Status, Files): higher up, tighter padding. */
+  size?: 'small' | 'large'
+  /** Id of the backdrop element. */
+  id?: string
+  /** Id of the dialog box. */
+  contentId?: string
+  /** Extra class for the backdrop. */
+  modalCss?: CssClass
+  /** Extra class for the dialog box (e.g. its width). */
+  contentCss?: CssClass
+  /** A tap on the backdrop or Escape; closes the dialog by default. */
+  onDismiss?: () => void
+  /** Enter while this is the top dialog; ignored by default. */
+  onEnter?: () => void
+  /** Called once the dialog is closed and removed (unsubscribe listeners here). */
+  onClosed?: () => void
+}
+
+/**
+ * The frame every dialog shares: a dimmed backdrop, a box with a header bar (badge, title,
+ * subtitle, items on the right), a body and a footer (info on the left, buttons on the right).
+ * It is shown on creation and goes on the modal stack (modaldlg.ts); a tap on the backdrop or
+ * Escape dismisses it, and keys only reach the dialog on top of the stack.
+ */
+export class DialogShell {
+  /** The backdrop: the element on the modal stack. */
+  readonly element: HTMLElement
+  /** The dialog box. */
+  readonly content: HTMLElement
+  private readonly options: DialogShellOptions
+  private readonly onKey = (e: KeyboardEvent) => {
+    if (!this.isActive()) {
+      return;
+    }
+    if (e.key == 'Escape') {
+      e.preventDefault();
+      this.dismiss();
+    } else if (e.key == 'Enter' && this.options.onEnter) {
+      e.preventDefault();
+      this.options.onEnter();
+    }
+  };
+
+  constructor(options: DialogShellOptions) {
+    this.options = options;
+    const large = options.size == 'large';
+
+    const headerItems = [
+      ...(options.badge ? [dialogBadge(options.badge)] : []),
+      ...(options.title != undefined ? [element('span', '', titleTextClass, options.title)] : []),
+      ...(options.subtitle ? [options.subtitle] : []),
+      ...(options.headerRight != undefined ? [panel('', headerRightClass, options.headerRight)] : []),
+    ];
+    const actions = options.actions ?? [];
+    const footerItems = [
+      ...(options.footerInfo != undefined ? [panel('', footerInfoClass, options.footerInfo)] : []),
+      ...(actions.length > 0 ? [panel('', footerButtonsClass, actions)] : []),
+    ];
+
+    const contentCss = large ? contentClass.plus(contentLargeClass) : contentClass;
+    const modalCss = large ? modalClass.plus(modalLargeClass) : modalClass;
+    this.content = panel(options.contentId ?? '', contentCss.plus(options.contentCss), [
+      ...(headerItems.length > 0 ? [panel('', titleRowClass, panel('', titleClass, headerItems))] : []),
+      ...[options.body].flat(),
+      ...(footerItems.length > 0 ? [panel('', footerClass, footerItems)] : []),
+    ]);
+    this.element = panel(options.id ?? '', modalCss.plus(options.modalCss), this.content);
+    this.element.onclick = e => {
+      if (e.target === this.element) {
+        this.dismiss();
+      }
+    };
+
+    document.body.appendChild(this.element);
+    window.addEventListener('keydown', this.onKey);
+    pushModal(this.element, () => {
+      window.removeEventListener('keydown', this.onKey);
+      this.element.remove();
+      options.onClosed?.();
+    });
+  }
+
+  /** Whether this dialog is the one on top of the modal stack. */
+  isActive(): boolean {
+    return getActiveModal()?.element === this.element;
+  }
+
+  /** What a backdrop tap or Escape does (closes, unless onDismiss says otherwise). */
+  dismiss() {
+    if (this.options.onDismiss) {
+      this.options.onDismiss();
+    } else {
+      this.close();
+    }
+  }
+
+  /** Closes the dialog on top of the stack (this one, when it is active). */
+  close() {
+    closeModal('');
+  }
+}
+
+export type DialogButtonKind = 'normal' | 'primary' | 'danger';
+
+/** A footer button: the label is also its tooltip unless a title is given. */
+export function dialogButton(id: string, label: string, onClick: () => void, kind: DialogButtonKind = 'normal',
+                             title: string = label): HTMLButtonElement {
+  const css = kind == 'primary' ? dialogPrimaryBtnClass : kind == 'danger' ? dialogDangerBtnClass : dialogBtnClass;
+  return button(id, label, title, () => onClick(), '', css);
+}
+
+/** The body of a message dialog: text (line breaks kept) or elements, shown as given. */
+export function dialogMessage(content: Content): HTMLElement {
+  return panel('', textRowClass, panel('', messageClass, element('span', '', messageTextClass, content)));
+}

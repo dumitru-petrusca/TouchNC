@@ -2,6 +2,7 @@ import {processMachineState} from '../machine/machine';
 import {machineSettings} from '../config/machinesettings';
 import {closeModal} from './modaldlg';
 import {PIN_GROUPS, PinsDialog} from './pinsdlg';
+import {pinsChannel} from '../events/eventbus';
 
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
@@ -80,5 +81,23 @@ control:
 
     document.getElementById('pins-close')!.click();
     expect(document.getElementById('pins-modal')).toBeNull();
+  });
+});
+
+describe('PinsDialog shell', () => {
+  afterEach(() => {
+    while (document.getElementById('pins-modal')) {
+      closeModal('');
+    }
+    document.body.innerHTML = '';
+  });
+
+  test('Escape closes it and stops the live updates', () => {
+    const unregister = jest.spyOn(pinsChannel, 'unregister');
+    new PinsDialog();
+    expect(document.querySelector('#pins-dialog .titleText')!.textContent).toBe('Input Pins');
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+    expect(document.getElementById('pins-modal')).toBeNull();
+    expect(unregister).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,21 +1,21 @@
 import {currentState, wposToXYZ} from '../machine/machine';
 import {btnClass, css, cssClass, setToggled} from '../ui/commonStyles';
-import {label, panel} from '../ui/ui';
+import {panel} from '../ui/ui';
 import {Numpad, NumpadType} from '../ui/numpad';
-import {closeModal, pushModal} from '../dialog/modaldlg';
-import {contentClass, modalClass, titleClass, titleRowClass} from '../dialog/dialogStyles';
-import {Coordinate, GCodeFile, positionChannel, progressChannel} from '../events/eventbus';
+import {DialogShell, dialogButton} from '../dialog/dialogShell';
+import {Coordinate, GCodeFile, positionChannel, programModelChannel, progressChannel} from '../events/eventbus';
 import {buildModel, GCodeModel, Tool} from './gcodeModel';
 import {simulateStock} from './stockSim';
 import {resolveStock, STOCK_ORIGINS, StockBox, StockSettings, StockShape} from './stockBox';
 import {simulateGrid} from './heightGrid';
 import {chooseSimulation, SimMode} from './simMethod';
-import {Viewer3D, ViewName} from './viewer3d';
+import {Viewer3D} from './viewer3d';
+import {PreviewController} from './previewController';
 import {btnIcon, button} from '../ui/button';
 import {Icon} from '../ui/icons';
 import {messages} from '../messages/messages';
 import {describeLines, Issue, MachineEnvelope, validateProgram} from './validate';
-import {xHomeDir, xHomePos, xMaxTravel, yHomeDir, yHomePos, yMaxTravel} from '../machine/machine';
+import {machineLimits} from '../machine/machine';
 import {jobBar} from './jobBar';
 
 /**
@@ -41,18 +41,22 @@ function newFileSettings(): FileSettings {
 class ToolPathDisplay {
   private gcodeFile?: GCodeFile
   private root?: HTMLElement
-  private viewer?: Viewer3D
+  /** The viewer, the toolbar buttons and the simulation scheduling (shared with the Manual page's preview). */
+  private readonly preview = new PreviewController(e => this.setStatus(`3D view unavailable: ${e}`, true))
   private status?: HTMLElement
   /** The settings dialog's rows while it is open. */
   private settingsBody?: HTMLElement
   private lastStock?: StockBox
   private lastMethod = ''
-  private toggles = new Map<string, HTMLButtonElement[]>()
   private model?: GCodeModel
   private stock?: StockBox
   /** Settings per file path, kept in memory while the app runs. */
   private perFile = new Map<string, FileSettings>()
   private current: FileSettings = newFileSettings()
+
+  private get viewer(): Viewer3D | undefined {
+    return this.preview.viewer;
+  }
 
   private get overrides(): Overrides {
     return this.current.overrides;
@@ -62,7 +66,6 @@ class ToolPathDisplay {
   private get edited(): Set<string> {
     return this.current.edited;
   }
-  private simToken = 0
   private lastTool: Tool = {diameter: 6.35, shape: 'flat', angle: 90, source: 'default'}
   /** A new file was loaded: pick the default visibility of the toolpaths for its kind of job. */
   private newFile = false
@@ -101,51 +104,21 @@ class ToolPathDisplay {
   toolbar(): HTMLElement {
     const bar = document.createElement('div');
     bar.className = toolbarClass.name;
-    const views: [ViewName, string, Icon][] = [['top', 'Top', Icon.viewTop], ['front', 'Front', Icon.viewFront],
-      ['left', 'Left', Icon.viewLeft], ['right', 'Right', Icon.viewRight], ['iso', 'Iso', Icon.viewIso]];
-    for (const [view, label, icon] of views) {
-      bar.appendChild(button('', btnIcon(icon), `${label} view`, () => this.viewer?.setView(view)));
-    }
-    bar.appendChild(button('', btnIcon(Icon.fitView), 'Centre and fit the drawing', () => this.viewer?.fit()));
-    const toggles: [string, Icon, string][] = [['paths', Icon.toolpaths, 'Show toolpaths'],
-      ['rapids', Icon.rapids, 'Show rapid moves'], ['stock', Icon.stock, 'Show the stock after material removal']];
-    for (const [key, icon, title] of toggles) {
-      const b = button('', btnIcon(icon), title, () => {
-        const v = this.viewer?.getVisibility() as any;
-        if (v) {
-          this.viewer!.setVisibility({[key]: !v[key]});
-          this.updateToggles();
-        }
-      });
-      this.toggles.set(key, [...(this.toggles.get(key) ?? []), b]);
-      bar.appendChild(b);
-    }
+    bar.append(...this.preview.toolbarButtons({
+      views: [['top', 'Top view', Icon.viewTop], ['front', 'Front view', Icon.viewFront], ['left', 'Left view', Icon.viewLeft],
+        ['right', 'Right view', Icon.viewRight], ['iso', 'Iso view', Icon.viewIso]],
+      fitTitle: 'Centre and fit the drawing',
+      layerTitles: {paths: 'Show toolpaths', rapids: 'Show rapid moves', stock: 'Show the stock after material removal'},
+    }));
     bar.appendChild(button('', btnIcon(Icon.cog), 'Stock and simulation settings', () => this.openSettings()));
-    this.updateToggles();
     return bar;
   }
 
   private ensureViewer(holder?: HTMLElement): Viewer3D | undefined {
     if (!this.viewer && this.root) {
-      holder = holder ?? this.root.firstElementChild as HTMLElement;
-      try {
-        this.viewer = new Viewer3D(holder);
-      } catch (e) {
-        this.setStatus(`3D view unavailable: ${e}`, true);
-        return undefined;
-      }
-      this.updateToggles();
+      return this.preview.ensureViewer(holder ?? this.root.firstElementChild as HTMLElement);
     }
     return this.viewer;
-  }
-
-
-  private updateToggles() {
-    const v = this.viewer?.getVisibility() as any;
-    if (v) {
-      // the selected-state colour used by the other toggle buttons of the app (e.g. jog speeds)
-      this.toggles.forEach((buttons, key) => buttons.forEach(b => setToggled(b, !!v[key])));
-    }
   }
 
   /**
@@ -154,21 +127,17 @@ class ToolPathDisplay {
    */
   private openSettings() {
     const body = panel('', settingsGridClass);
-    const content = panel('', contentClass.plus(settingsDialogClass), [
-      panel('', titleRowClass, label('', 'Stock and simulation', titleClass)),
+    const shell: DialogShell = new DialogShell({
+      title: 'Stock and simulation',
       body,
-      panel('', settingsFooterClass, [
-        button('', 'Reset', 'Back to the guessed values for this file', () => this.resetSettings()),
-        button('', 'Close', 'Close', () => closeModal()),
-      ]),
-    ]);
-    const dialog = panel('', modalClass, content);
-    document.body.appendChild(dialog);
-    this.settingsBody = body;
-    pushModal(dialog, () => {
-      document.body.removeChild(dialog);
-      this.settingsBody = undefined;
+      actions: [
+        dialogButton('', 'Reset', () => this.resetSettings(), 'normal', 'Back to the guessed values for this file'),
+        dialogButton('', 'Close', () => shell.close()),
+      ],
+      contentCss: settingsDialogClass,
+      onClosed: () => this.settingsBody = undefined,
     });
+    this.settingsBody = body;
     this.renderSettings();
   }
 
@@ -292,7 +261,7 @@ class ToolPathDisplay {
     this.current = settings;
     this.lastWarnings = '';
     this.toolsModel = undefined;
-    this.modelListeners.forEach(l => l());
+    programModelChannel.sendEvent();
   }
 
   showToolPath(initialPosition: Coordinate) {
@@ -310,7 +279,7 @@ class ToolPathDisplay {
     }
     this.model = model;
     jobBar().setModel(model);
-    this.modelListeners.forEach(l => l());
+    programModelChannel.sendEvent();
     this.lastTool = model.tools.length ? model.tools[model.tools.length - 1] : this.lastTool;
     viewer.setModel(model);
     this.simulate();
@@ -327,7 +296,7 @@ class ToolPathDisplay {
   private simulate() {
     const model = this.model!;
     const viewer = this.viewer!;
-    const token = ++this.simToken;
+    this.preview.cancelSimulation();
     const stock = model.hasCuts() ? resolveStock(model, this.overrides.stock) : undefined;
     this.lastStock = stock;
     this.validate(model, stock);
@@ -339,7 +308,7 @@ class ToolPathDisplay {
       // dense 3D rasters hide the simulated surface: start with the toolpaths off for those
       this.newFile = false;
       viewer.setVisibility({paths: choice.method != 'grid'});
-      this.updateToggles();
+      this.preview.syncToggles();
     }
     if (choice.method == 'unsupported' || !stock) {
       this.stock = undefined;
@@ -352,25 +321,16 @@ class ToolPathDisplay {
     viewer.fit();
     this.setStatus('');
     // let the browser paint the toolpaths before the simulation runs
-    setTimeout(() => {
-      if (token != this.simToken) {
-        return;
+    this.preview.simulateLater(30, () => choice.method == 'grid' ? simulateGrid(model, stock) : simulateStock(model, stock), (viewer, mesh) => {
+      console.log(`Simulation: ${mesh.millis.toFixed(0)} ms`);
+      viewer.setStock(stock, mesh);
+      mesh.warnings.forEach(w => console.warn(`G-code preview: ${w}`));  // the validation reports these
+    }, (e, current) => {
+      console.error(e);
+      if (current) {
+        this.setStatus(`Simulation failed: ${e}`, true);
       }
-      const run = choice.method == 'grid' ? simulateGrid(model, stock) : simulateStock(model, stock);
-      run.then(mesh => {
-        if (token != this.simToken) {
-          return;
-        }
-        console.log(`Simulation: ${mesh.millis.toFixed(0)} ms`);
-        viewer.setStock(stock, mesh);
-        mesh.warnings.forEach(w => console.warn(`G-code preview: ${w}`));  // the validation reports these
-      }).catch(e => {
-        console.error(e);
-        if (token == this.simToken) {
-          this.setStatus(`Simulation failed: ${e}`, true);
-        }
-      });
-    }, 30);
+    });
   }
 
   /**
@@ -379,7 +339,8 @@ class ToolPathDisplay {
    */
   private validate(model: GCodeModel, stock: StockBox | undefined) {
     this.issues = validateProgram(this.gcodeFile?.content ?? '', model, stock, machineEnvelope());
-    const name = escapeHtml(this.gcodeFile?.path ?? 'G-code');
+    // plain text: messages.ts escapes it where it builds HTML (BUG.md #58)
+    const name = this.gcodeFile?.path ?? 'G-code';
     const key = `${name}|${this.issues.map(i => i.severity + i.message + i.lines.length).join('|')}`;
     if (key == this.lastWarnings) {
       return;
@@ -395,7 +356,7 @@ class ToolPathDisplay {
     (errors ? messages.error : messages.warning).call(messages, summary);
     for (const issue of this.issues) {
       const where = describeLines(issue.lines);
-      const text = `\u2022 ${escapeHtml(issue.message)}${where ? ` (${where})` : ''}`;
+      const text = `\u2022 ${issue.message}${where ? ` (${where})` : ''}`;
       (issue.severity == 'error' ? messages.error : messages.warning).call(messages, text);
     }
   }
@@ -413,14 +374,8 @@ class ToolPathDisplay {
     this.viewer?.setToolPosition(tp.x, tp.y, tp.z, this.lastTool);
   }
 
-  private modelListeners: (() => void)[] = []
   /** The loaded file parsed for its tools when the viewer has not built the model (e.g. not shown yet). */
   private toolsModel?: GCodeModel
-
-  /** Called when a program is loaded or cleared. */
-  onModelChange(listener: () => void) {
-    this.modelListeners.push(listener);
-  }
 
   /** The numbered tools of the loaded program, once each, in order of number. */
   programTools(): Tool[] {
@@ -453,7 +408,7 @@ class ToolPathDisplay {
   }
 
   clear() {
-    this.simToken++;
+    this.preview.cancelSimulation();
     jobBar().setModel(undefined);
     this.gcodeFile = undefined;
     this.newFile = false;
@@ -461,7 +416,7 @@ class ToolPathDisplay {
     this.toolsModel = undefined;
     this.issues = [];
     this.lastWarnings = '';
-    this.modelListeners.forEach(l => l());
+    programModelChannel.sendEvent();
     this.stock = undefined;
     this.viewer?.setModel(undefined);
     this.setStatus('');
@@ -481,17 +436,13 @@ function originOf(s: StockBox): string {
 
 /** The machine's X/Y travel in machine coordinates, if FluidNC reported it, with the current work offset. */
 function machineEnvelope(): MachineEnvelope | undefined {
-  if (![xHomePos, yHomePos, xMaxTravel, yMaxTravel, xHomeDir, yHomeDir].every(isFinite)) {
+  const x = machineLimits.x.range();
+  const y = machineLimits.y.range();
+  if (!x || !y) {
     return undefined;
   }
-  const xMin = xHomeDir == 1 ? xHomePos - xMaxTravel : xHomePos;
-  const yMin = yHomeDir == 1 ? yHomePos - yMaxTravel : yHomePos;
   const wco: [number, number] = [currentState.mpos[0] - currentState.wpos[0], currentState.mpos[1] - currentState.wpos[1]];
-  return {min: [xMin, yMin], max: [xMin + xMaxTravel, yMin + yMaxTravel], wco};
-}
-
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return {min: [x.min, y.min], max: [x.max, y.max], wco};
 }
 
 
@@ -551,18 +502,6 @@ const warningClass = cssClass("viewerWarning", css`
 
 const settingsDialogClass = cssClass("viewerSettingsDialog", css`
   width: min(92%, 64rem);
-`)
-
-const settingsFooterClass = cssClass("viewerSettingsFooter", css`
-  display: grid;
-  grid-template-columns: repeat(2, minmax(5em, auto));
-  justify-content: end;
-  gap: 10px;
-  margin-top: 10px;
-`)
-
-cssClass("viewerSettingsFooter .btn", css`
-  padding: 0 1em;
 `)
 
 const settingsGridClass = cssClass("viewerSettingsGrid", css`

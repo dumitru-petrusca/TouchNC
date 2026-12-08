@@ -1,43 +1,35 @@
 export {};
 
-// Tests for the WebSocket bootstrap, connection watchdog and incoming message routing.
-// socket.ts keeps module-level state and assigns window.onload at import time, so every
-// test loads a fresh copy of the module (and fresh copies of the mocked collaborators).
-
-jest.mock('../main', () => ({initUI: jest.fn()}));
+// Tests for the WebSocket connection watchdog and incoming message routing. (Startup, which used
+// to live here, is tested in main.test.ts.) socket.ts keeps module-level state, so every test
+// loads a fresh copy of the module (and fresh copies of the mocked collaborators).
 jest.mock('../machine/machine', () => ({
   markCriticalAlarm: jest.fn(),
   onControllerReset: jest.fn(),
   processMachineState: jest.fn(),
   processSettingRead: jest.fn(),
-  setMachineProperties: jest.fn(),
 }));
 jest.mock('../machine/tools', () => ({processTool: jest.fn(), processTools: jest.fn()}));
 jest.mock('../dialog/connectdlg', () => ({
-  ConnectDialog: jest.fn(),
   disableUI: jest.fn(),
   enableUI: jest.fn(),
   firmware: {async: false, port: 81},
 }));
 jest.mock('./http', () => ({
-  CancelCurrentUpload: jest.fn(),
   dropPendingCommands: jest.fn(),
   getPageId: jest.fn(() => ''),
   processCommandCompletion: jest.fn(),
   processCommandError: jest.fn(),
   serverUrl: jest.fn(() => 'http://fluidnc.local'),
   setPageId: jest.fn(),
-  setServerUrl: jest.fn(),
 }));
 jest.mock('../machine/probe', () => ({
   probe: {processProbeResult: jest.fn(), isCurrentlyProbing: jest.fn(() => false), cancel: jest.fn()},
 }));
-jest.mock('../ui/commonStyles', () => ({registerClasses: jest.fn()}));
 jest.mock('../machine/modal', () => ({processModal: jest.fn()}));
 jest.mock('../messages/messages', () => ({
   messages: {error: jest.fn(), info: jest.fn(), message: jest.fn()},
 }));
-jest.mock('../ui/theme', () => ({applyTheme: jest.fn(), savedTheme: jest.fn(() => 'saved-theme')}));
 jest.mock('../events/eventbus', () => ({
   startupChannel: {sendEvent: jest.fn()},
   restartChannel: {register: jest.fn()},
@@ -45,14 +37,11 @@ jest.mock('../events/eventbus', () => ({
 jest.mock('../config/preferences', () => ({
   ConnectionMonitoring: {None: 0, Report: 1},
   preferences: {
-    load: jest.fn(() => Promise.resolve()),
-    theme: jest.fn(() => 'pref-theme'),
     connectionMonitoring: jest.fn(() => 0),
     recoveryPeriod: jest.fn(() => 1000),
   },
 }));
 jest.mock('./reporting', () => ({reporting: {start: jest.fn()}}));
-jest.mock('../dialog/inputdlg', () => ({InputDialog: jest.fn()}));
 
 class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
@@ -89,38 +78,21 @@ class FakeWebSocket {
   }
 }
 
-class FakeEventSource {
-  static instances: FakeEventSource[] = [];
-  listeners: Record<string, (e: any) => void> = {};
-  close = jest.fn();
-
-  constructor(public url: string) {
-    FakeEventSource.instances.push(this);
-  }
-
-  addEventListener(name: string, listener: (e: any) => void) {
-    this.listeners[name] = listener;
-  }
-}
-
 type Mod = typeof import('./socket');
 
 interface Ctx {
   socket: Mod;
-  main: jest.Mocked<typeof import('../main')>;
+  onOpen: jest.Mock;
   machine: any;
   tools: any;
   connectdlg: any;
   http: any;
   probe: any;
-  styles: any;
   modal: any;
   messages: any;
-  theme: any;
   eventbus: any;
   preferences: any;
   reporting: any;
-  inputdlg: any;
 }
 
 function load(): Ctx {
@@ -128,20 +100,17 @@ function load(): Ctx {
   const socket = require('./socket') as Mod;
   return {
     socket,
-    main: require('../main'),
+    onOpen: jest.fn(),
     machine: require('../machine/machine'),
     tools: require('../machine/tools'),
     connectdlg: require('../dialog/connectdlg'),
     http: require('./http'),
     probe: require('../machine/probe').probe,
-    styles: require('../ui/commonStyles'),
     modal: require('../machine/modal'),
     messages: require('../messages/messages').messages,
-    theme: require('../ui/theme'),
     eventbus: require('../events/eventbus'),
     preferences: require('../config/preferences').preferences,
     reporting: require('./reporting').reporting,
-    inputdlg: require('../dialog/inputdlg'),
   };
 }
 
@@ -158,7 +127,6 @@ beforeEach(() => {
   jest.useFakeTimers({now: 1_000_000});
   FakeWebSocket.instances = [];
   FakeWebSocket.throwOnConstruct = false;
-  FakeEventSource.instances = [];
   (globalThis as any).WebSocket = FakeWebSocket;
   delete (window as any).EventSource;
   logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -175,7 +143,7 @@ afterEach(() => {
 /** Loads the module, starts the watchdog and lets it create the first socket. */
 function startConnected(opts: {open?: boolean} = {}): Ctx & {ws: FakeWebSocket} {
   const ctx = load();
-  ctx.socket.setupSocketWatchdog();
+  ctx.socket.setupSocketWatchdog(ctx.onOpen);
   jest.advanceTimersByTime(100);
   expect(FakeWebSocket.instances).toHaveLength(1);
   const ws = FakeWebSocket.instances[0];
@@ -185,47 +153,23 @@ function startConnected(opts: {open?: boolean} = {}): Ctx & {ws: FakeWebSocket} 
   return {...ctx, ws};
 }
 
-describe('window.onload bootstrap', () => {
-  test('asks for the server URL when none is configured, then connects', () => {
+describe('setup', () => {
+  test('importing socket.ts has no side effects', () => {
     const ctx = load();
-    ctx.http.serverUrl.mockReturnValue('');
-
-    (window.onload as any)();
-
-    expect(ctx.styles.registerClasses).toHaveBeenCalled();
-    expect(ctx.theme.applyTheme).toHaveBeenCalledWith('saved-theme');
-    expect(ctx.inputdlg.InputDialog).toHaveBeenCalledTimes(1);
-    const [prompt, , placeholder, onValue] = ctx.inputdlg.InputDialog.mock.calls[0];
-    expect(prompt).toBe('Please enter the server URL');
-    expect(placeholder).toBe('http://fluidnc.local');
-    expect(ctx.connectdlg.ConnectDialog).not.toHaveBeenCalled();
-
-    onValue('http://192.168.1.10');
-    expect(ctx.http.setServerUrl).toHaveBeenCalledWith('http://192.168.1.10');
-    expect(ctx.connectdlg.ConnectDialog).toHaveBeenCalledTimes(1);
+    expect(ctx.eventbus.restartChannel.register).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(10_000);
+    expect(FakeWebSocket.instances).toHaveLength(0);
   });
 
-  test('connects straight away when a server URL is configured', () => {
+  test('initSocket registers disconnect on the restart channel', () => {
     const ctx = load();
-
-    (window.onload as any)();
-
-    expect(ctx.inputdlg.InputDialog).not.toHaveBeenCalled();
-    expect(ctx.connectdlg.ConnectDialog).toHaveBeenCalledTimes(1);
+    ctx.socket.initSocket();
+    expect(ctx.eventbus.restartChannel.register).toHaveBeenCalledWith(ctx.socket.disconnect);
   });
 
-  test('after the firmware handshake, loads preferences, applies the theme and starts the socket', async () => {
+  test('the watchdog opens the socket on its first tick', () => {
     const ctx = load();
-    (window.onload as any)();
-    const onConnect = ctx.connectdlg.ConnectDialog.mock.calls[0][0];
-    const fw = {target: 'esp32', machine: 'MILL'};
-
-    onConnect(fw);
-    expect(ctx.machine.setMachineProperties).toHaveBeenCalledWith(fw);
-    expect(ctx.preferences.load).toHaveBeenCalled();
-    await flushPromises();
-    expect(ctx.theme.applyTheme).toHaveBeenLastCalledWith('pref-theme');
-
+    ctx.socket.setupSocketWatchdog(ctx.onOpen);
     expect(FakeWebSocket.instances).toHaveLength(0);
     jest.advanceTimersByTime(100);
     expect(FakeWebSocket.instances).toHaveLength(1);
@@ -234,21 +178,17 @@ describe('window.onload bootstrap', () => {
     expect(ws.protocols).toEqual(['arduino']);
     expect(ws.binaryType).toBe('arraybuffer');
   });
-
-  test('registers disconnect on the restart channel', () => {
-    const ctx = load();
-    expect(ctx.eventbus.restartChannel.register).toHaveBeenCalledWith(ctx.socket.disconnect);
-  });
 });
 
 describe('connection watchdog', () => {
-  test('on open initialises the UI, starts reporting and announces startup', () => {
-    const {ws, main, reporting, connectdlg, eventbus} = startConnected({open: false});
-    expect(main.initUI).not.toHaveBeenCalled();
+  test('on open calls the open handler (main.ts builds the UI), starts reporting and announces startup', () => {
+    const {ws, onOpen, reporting, connectdlg, eventbus} = startConnected({open: false});
+    expect(onOpen).not.toHaveBeenCalled();
+    reporting.start.mockImplementation(() => expect(onOpen).toHaveBeenCalled());  // the UI is built first
 
     ws.open();
 
-    expect(main.initUI).toHaveBeenCalledTimes(1);
+    expect(onOpen).toHaveBeenCalledTimes(1);
     expect(reporting.start).toHaveBeenCalledTimes(1);
     expect(connectdlg.enableUI).toHaveBeenCalledTimes(1);
     expect(eventbus.startupChannel.sendEvent).toHaveBeenCalledTimes(1);
@@ -369,7 +309,7 @@ describe('connection watchdog', () => {
   test('a failing WebSocket constructor is logged and retried after 2s', () => {
     const ctx = load();
     FakeWebSocket.throwOnConstruct = true;
-    ctx.socket.setupSocketWatchdog();
+    ctx.socket.setupSocketWatchdog(ctx.onOpen);
 
     jest.advanceTimersByTime(100);
     expect(errorSpy).toHaveBeenCalledTimes(1);
@@ -393,7 +333,8 @@ describe('connection watchdog', () => {
   });
 
   test('the restart channel listener closes the live socket', () => {
-    const {ws, eventbus, connectdlg} = startConnected();
+    const {ws, eventbus, connectdlg, socket} = startConnected();
+    socket.initSocket();
     const listener = eventbus.restartChannel.register.mock.calls[0][0];
 
     listener();
@@ -406,40 +347,17 @@ describe('connection watchdog', () => {
 });
 
 describe('async firmware (ESP3D style)', () => {
-  test('connects to /ws on the page host and subscribes to server events', () => {
+  test('connects to /ws on the page host and opens no EventSource', () => {
     const ctx = load();
     ctx.connectdlg.firmware.async = true;
-    (window as any).EventSource = FakeEventSource;
-    ctx.socket.setupSocketWatchdog();
-    jest.advanceTimersByTime(100);
-
-    expect(FakeWebSocket.instances[0].url).toBe('ws://' + document.location.host + '/ws');
-    expect(FakeEventSource.instances).toHaveLength(1);
-    const es = FakeEventSource.instances[0];
-    expect(es.url).toBe('/events');
-    expect(Object.keys(es.listeners).sort()).toEqual(['ActiveID', 'DHT', 'InitID']);
-
-    es.listeners.InitID({data: '42'});
-    expect(ctx.http.setPageId).toHaveBeenCalledWith('42');
-
-    ctx.http.getPageId.mockReturnValue('42');
-    es.listeners.ActiveID({data: '42'});
-    expect(es.close).not.toHaveBeenCalled();
-    es.listeners.ActiveID({data: '43'});
-    expect(es.close).toHaveBeenCalledTimes(1);
-
-    es.listeners.DHT({data: 'bad'});
-    expect(logSpy).toHaveBeenCalledWith('DHT data invalid: bad');
-  });
-
-  test('works without EventSource support', () => {
-    const ctx = load();
-    ctx.connectdlg.firmware.async = true;
-    ctx.socket.setupSocketWatchdog();
+    const eventSource = jest.fn();
+    (window as any).EventSource = eventSource;
+    ctx.socket.setupSocketWatchdog(ctx.onOpen);
     jest.advanceTimersByTime(100);
 
     expect(FakeWebSocket.instances).toHaveLength(1);
-    expect(FakeEventSource.instances).toHaveLength(0);
+    expect(FakeWebSocket.instances[0].url).toBe('ws://' + document.location.host + '/ws');
+    expect(eventSource).not.toHaveBeenCalled();
   });
 });
 
@@ -609,47 +527,35 @@ describe('protocol (text) message routing', () => {
     expect(http.setPageId).toHaveBeenCalledWith('5');
   });
 
-  // The first PING starts the 10 s heartbeat check, once.
-  test('the first PING starts a single heartbeat check interval', () => {
+  // Liveness is the watchdog's job (any message counts as a report), so PING starts no timer of its own.
+  test('PING starts no heartbeat timer', () => {
     const {ws} = startConnected();
     const before = jest.getTimerCount();
     ws.receiveText('PING:5');
-    expect(jest.getTimerCount()).toBe(before + 1);
     ws.receiveText('PING:6');
-    expect(jest.getTimerCount()).toBe(before + 1);
+    expect(jest.getTimerCount()).toBe(before);
   });
 
-  test('ACTIVE_ID only reacts when another page became active', () => {
-    const {ws, http} = startConnected();
-    http.getPageId.mockReturnValue('3');
-    ws.receiveText('ACTIVE_ID:3');
-    expect(logSpy).not.toHaveBeenCalledWith('ACTIVE_ID = 3');
-    ws.receiveText('ACTIVE_ID:4');
-    expect(logSpy).toHaveBeenCalledWith('ACTIVE_ID = 3');
-  });
-
-  test('DHT data from another page is handled', () => {
-    const {ws, http} = startConnected();
-    http.getPageId.mockReturnValue('1');
-    ws.receiveText('DHT:21.5');
-    expect(logSpy).toHaveBeenCalledWith('DHT data invalid: 21.5');
+  test('ESP3D-only ACTIVE_ID and DHT messages are ignored', () => {
+    const {ws, http, messages} = startConnected();
     logSpy.mockClear();
-    ws.receiveText('DHT:1');
+    ws.receiveText('ACTIVE_ID:4');
+    ws.receiveText('DHT:21.5 40');
+    expect(http.setPageId).not.toHaveBeenCalled();
+    expect(messages.message).not.toHaveBeenCalled();
     expect(logSpy).not.toHaveBeenCalled();
   });
 
-  test('ERROR cancels the current upload', () => {
-    const {ws, http} = startConnected();
+  test('ERROR is logged', () => {
+    const {ws} = startConnected();
     ws.receiveText('ERROR:3:Upload failed');
-    expect(http.CancelCurrentUpload).toHaveBeenCalledTimes(1);
     expect(logSpy).toHaveBeenCalledWith('Protocol Err: Upload failed code:3');
   });
 
   test('MSG is logged', () => {
-    const {ws, http} = startConnected();
+    const {ws} = startConnected();
     ws.receiveText('MSG:1:Upload done');
     expect(logSpy).toHaveBeenCalledWith('Protocol Msg: Upload done code:1');
-    expect(http.CancelCurrentUpload).not.toHaveBeenCalled();
   });
 
   test('text without a name:value pair and unknown names are ignored', () => {
@@ -657,7 +563,6 @@ describe('protocol (text) message routing', () => {
     ws.receiveText('garbage');
     ws.receiveText('UNKNOWN:1');
     expect(http.setPageId).not.toHaveBeenCalled();
-    expect(http.CancelCurrentUpload).not.toHaveBeenCalled();
     expect(messages.message).not.toHaveBeenCalled();
   });
 
@@ -680,20 +585,5 @@ describe('parseControllerFrame', () => {
     expect(socket.parseControllerFrame(bytes)).toEqual(['ok', '$10=1']);
     expect(socket.parseControllerFrame(bytes.buffer as ArrayBuffer)).toEqual(['ok', '$10=1']);
     expect(socket.parseControllerFrame(new Uint8Array([]))).toEqual([]);
-  });
-});
-
-describe('Handle_DHT', () => {
-  test('logs invalid data and accepts "temp humidity" pairs', () => {
-    const {socket} = load();
-    socket.Handle_DHT('21.5 40');
-    expect(logSpy).not.toHaveBeenCalled();
-    socket.Handle_DHT('21.5');
-    expect(logSpy).toHaveBeenCalledWith('DHT data invalid: 21.5');
-  });
-
-  test('Disable_interface is a no-op', () => {
-    const {socket} = load();
-    expect(() => socket.Disable_interface(true)).not.toThrow();
   });
 });

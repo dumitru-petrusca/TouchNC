@@ -3,15 +3,13 @@ import * as http from '../http/http';
 import * as m from './machine';
 import {LATHE, MILL, processMachineState, processSettingRead} from './machine';
 import {currentModal} from './modal';
-import {machineSettings} from '../config/machinesettings';
 import {messages} from '../messages/messages';
 import {Firmware} from '../dialog/connectdlg';
-import {State} from '../events/eventbus';
+import {pinsChannel, positionChannel, progressChannel, State, stateChannel, statusReportChannel} from '../events/eventbus';
 
 // jsdom doesn't provide structuredClone, which processMachineState uses.
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
-const label = (id: string) => document.getElementById(id)!.innerHTML;
 const flush = () => new Promise(r => setTimeout(r, 0));
 
 let sent: string[];
@@ -22,9 +20,6 @@ beforeEach(() => {
   sent = [];
   cmdSpy = jest.spyOn(http, 'sendCommand').mockImplementation(async cmd => { sent.push(cmd); });
   statusSpy = jest.spyOn(http, 'sendCommandAndGetStatus').mockImplementation(async cmd => { sent.push(cmd); });
-  document.body.innerHTML = ['feed-ovr', 'spindle-ovr', 'time-of-day', 'runtime', 'active-state', 'line',
-    'lathe-rpm', 'wpos-x', 'wpos-y', 'wpos-z', 'mpos-x', 'mpos-y', 'mpos-z']
-      .map(id => `<div id="${id}"></div>`).join('');
 });
 
 afterEach(() => {
@@ -183,28 +178,43 @@ describe('machine bounding box settings', () => {
       '/command?plain=$/axes/y/max_travel_mm',
     ]);
     expect(m.machineBboxAsked).toBe(true);
-    expect(m.xHomePos).toBe(-5);
-    expect(m.xHomeDir).toBe(1);
-    expect(m.xMaxTravel).toBe(300);
-    expect(m.yHomePos).toBe(7.5);
-    expect(m.yHomeDir).toBe(-1);
-    expect(m.yMaxTravel).toBe(Infinity);
+    expect(m.machineLimits.x.homePos).toBe(-5);
+    expect(m.machineLimits.x.homeDir).toBe(1);
+    expect(m.machineLimits.x.maxTravel).toBe(300);
+    expect(m.machineLimits.y.homePos).toBe(7.5);
+    expect(m.machineLimits.y.homeDir).toBe(-1);
+    expect(m.machineLimits.y.maxTravel).toBe(Infinity);
+    // X homes to +: its travel ends at the home position
+    expect(m.machineLimits.x.range()).toEqual({min: -305, max: -5});
+    expect(m.machineLimits.y.range()).toBeUndefined();  // max travel unknown
     expect(log).toHaveBeenCalledWith('Error no such setting');
   });
 
   test('processSettingRead parses values and ignores malformed / unknown input', () => {
     processSettingRead('$/axes/y/max_travel_mm=450.5');
-    expect(m.yMaxTravel).toBe(450.5);
+    expect(m.machineLimits.y.maxTravel).toBe(450.5);
     processSettingRead('$/axes/x/homing/positive_direction=false');
-    expect(m.xHomeDir).toBe(-1);
+    expect(m.machineLimits.x.homeDir).toBe(-1);
     processSettingRead('$/axes/y/homing/positive_direction=true');
-    expect(m.yHomeDir).toBe(1);
+    expect(m.machineLimits.y.homeDir).toBe(1);
     processSettingRead('$/axes/x/max_travel_mm');      // no value
     processSettingRead('$/axes/x/max_travel_mm=');     // empty value
-    processSettingRead('$/axes/z/max_travel_mm=99');   // unknown
+    processSettingRead('$/axes/q/max_travel_mm=99');   // unknown axis
+    processSettingRead('$/axes/x/steps_per_mm=80');    // not a limit
     processSettingRead('error:3');
-    expect(m.xMaxTravel).toBe(300);
-    expect(m.yMaxTravel).toBe(450.5);
+    expect(m.machineLimits.x.maxTravel).toBe(300);
+    expect(m.machineLimits.y.maxTravel).toBe(450.5);
+    expect(m.machineLimits.q).toBeUndefined();
+  });
+
+  test('every axis has its own limits', () => {
+    processSettingRead('$/axes/z/max_travel_mm=99');
+    processSettingRead('$/axes/z/homing/mpos_mm=0');
+    processSettingRead('$/axes/z/homing/positive_direction=true');
+    expect(m.machineLimits.z.range()).toEqual({min: -99, max: 0});
+    processSettingRead('$/axes/z/homing/positive_direction=false');  // homes to -: travel starts at home
+    expect(m.machineLimits.z.range()).toEqual({min: 0, max: 99});
+    expect(m.machineLimits.x.maxTravel).toBe(300);
   });
 });
 
@@ -225,27 +235,17 @@ describe('processMachineState fields', () => {
   test.each(['Jog', 'Home', 'Check', 'Sleep', 'Alarm'])('state %s', name => {
     processMachineState(`<${name}|MPos:0,0,0>`);
     expect(m.currentState.name).toBe(name);
-    expect(label('active-state')).toBe(name);
   });
 
-  test('Idle is shown as Manual', () => {
-    processMachineState('<Alarm|MPos:0,0,0>');
-    processMachineState('<Idle|MPos:0,0,0>');
-    expect(label('active-state')).toBe('Manual');
-  });
-
-  test('Ln sets the line number label', () => {
+  test('Ln sets the line number', () => {
     processMachineState('<Run|MPos:0,0,0|Ln:42>');
     expect(m.currentState.lineNumber).toBe(42);
-    expect(label('line')).toBe('42');
   });
 
-  test('WPos derives MPos from WCO and updates position labels', () => {
+  test('WPos derives MPos from WCO', () => {
     processMachineState('<Idle|WPos:1,2,3|WCO:10,20,30>');
     expect(m.currentState.wpos).toEqual([1, 2, 3]);
     expect(m.currentState.mpos).toEqual([11, 22, 33]);
-    expect(label('wpos-x')).toBe('1.00');
-    expect(label('mpos-z')).toBe('33.00');
   });
 
   test('WPos with fewer WCO components treats missing offsets as 0', () => {
@@ -255,29 +255,11 @@ describe('processMachineState fields', () => {
     expect(m.currentState.wpos).toEqual([0, 1, 2, 4]);
   });
 
-  test('FS and Ov update state and the override labels (mm)', () => {
+  test('FS and Ov update the feed, speed and overrides', () => {
     processMachineState('<Run|MPos:0,0,0|FS:1234.5,12000|Ov:120,50,80>');
     expect(m.currentState.feedRate).toBe(1234.5);
     expect(m.currentState.spindleSpeed).toBe(12000);
     expect(m.currentState.ovr).toEqual(expect.objectContaining({feed: 120, rapid: 50, spindle: 80}));
-    expect(label('feed-ovr')).toBe('F 1235 \u00b7 120%');
-    expect(label('spindle-ovr')).toBe('S 12000 \u00b7 80%');
-  });
-
-  test('feed override label in inches', () => {
-    currentModal.units = 'G20';
-    processMachineState('<Run|MPos:0,0,0|FS:254,1000|Ov:90,100,100>');
-    expect(label('feed-ovr')).toBe('F 10.0 \u00b7 90%');
-  });
-
-  test('Run label shows feed, speed and spindle direction (mm and inch)', () => {
-    processMachineState('<Run|MPos:0,0,0|FS:120,9000|A:S>');
-    expect(label('active-state')).toBe('120 mm/min 9000 CW');
-    processMachineState('<Run|MPos:0,0,0|FS:120,9000|A:C>');
-    expect(label('active-state')).toBe('120 mm/min 9000 CCW');
-    currentModal.units = 'G20';
-    processMachineState('<Run|MPos:0,0,0|FS:254,9000|A:>');
-    expect(label('active-state')).toBe('10.00 in/min 9000 Off');
   });
 
   test('A: accessory field', () => {
@@ -327,31 +309,12 @@ describe('processMachineState fields', () => {
     expect(m.currentState.mpos).toEqual([1, 2, 3]);
   });
 
-  test('time of day and runtime labels', () => {
-    jest.useFakeTimers();
-    const t0 = new Date(2024, 0, 1, 9, 5, 0).getTime();
-    jest.setSystemTime(t0);
-    processMachineState('<Idle|MPos:0,0,0>');
-    expect(label('time-of-day')).toBe('9:05');
-    jest.setSystemTime(t0 + 1000);
-    processMachineState('<Run|MPos:0,0,0>');   // previous state Idle: start time reset
-    jest.setSystemTime(t0 + 1000 + 65000);
-    processMachineState('<Run|MPos:0,0,0>');
-    expect(label('runtime')).toBe('1:5');
-    jest.setSystemTime(t0 - 10000);           // clock went backwards
-    processMachineState('<Run|MPos:0,0,0>');
-    expect(label('runtime')).toBe('0:0');
-  });
-
-  test('lathe RPM label only on lathes', () => {
+  test('RPM sets the lathe spindle speed; setMachineProperties sets the machine type and axes', () => {
     processMachineState('<Idle|MPos:0,0,0|RPM:1234.4>');
     expect(m.currentState.lathe_rpm).toBe(1234.4);
-    expect(label('lathe-rpm')).toBe('');
     m.setMachineProperties({machine: LATHE, axes: 3} as Firmware);
     try {
       expect(m.machine).toBe(LATHE);
-      processMachineState('<Idle|MPos:0,0,0|RPM:800.2>');
-      expect(label('lathe-rpm')).toBe('800 rpm');
     } finally {
       m.setMachineProperties({machine: MILL, axes: 3} as Firmware);
     }
@@ -359,45 +322,55 @@ describe('processMachineState fields', () => {
   });
 });
 
-describe('MPG lock buttons and enabled state', () => {
-  beforeEach(() => {
-    document.body.innerHTML += `
-      <button id="units"></button>
-      <div id="axis-position"><input id="ax-in"><button id="lock-x"></button><button id="lock-y"></button><button id="lock-z"></button></div>
-      <div id="ovr-feed"><button id="feed-plus"></button></div>`;
-    machineSettings.settings = machineSettings.parseSettings(
-        'axes:\n  x:\n    mpg:\n      a_pin: gpio.32\n  y:\n    mpg:\n      a_pin: gpio.33\n');
+describe('publishing the state', () => {
+  test('statusReportChannel gets every report, after currentState is updated', () => {
+    const seen: any[] = [];
+    const listener = (s: State) => seen.push([s, m.currentState.wpos[0]]);
+    statusReportChannel.register(listener);
+    try {
+      processMachineState('<Idle|MPos:5,0,0|WCO:0,0,0>');
+      processMachineState('<Idle|MPos:5,0,0|WCO:0,0,0>');  // nothing changed: still sent
+      expect(seen).toHaveLength(2);
+      expect(seen[0][0].wpos[0]).toBe(5);
+      expect(seen[1][0]).toBe(m.currentState);
+      expect(seen[0][1]).toBe(5);  // currentState was already the new state
+    } finally {
+      statusReportChannel.unregister(listener);
+    }
   });
-  afterEach(() => {
-    machineSettings.settings = undefined;
+
+  test('the other channels are sent only when their part changes', () => {
+    processMachineState('<Idle|MPos:0,0,0|WCO:0,0,0|Pn:|SD:0,>');
+    processMachineState('<Idle|MPos:0,0,0|WCO:0,0,0>');
+    const counts = {position: 0, state: 0, progress: 0, pins: 0};
+    const listeners = {
+      position: () => counts.position++, state: () => counts.state++,
+      progress: () => counts.progress++, pins: () => counts.pins++,
+    };
+    positionChannel.register(listeners.position);
+    stateChannel.register(listeners.state);
+    progressChannel.register(listeners.progress);
+    pinsChannel.register(listeners.pins);
+    try {
+      processMachineState('<Idle|MPos:0,0,0|WCO:0,0,0>');
+      expect(counts).toEqual({position: 0, state: 0, progress: 0, pins: 0});
+      processMachineState('<Idle|MPos:1,0,0|WCO:0,0,0>');
+      expect(counts).toEqual({position: 1, state: 0, progress: 0, pins: 0});
+      processMachineState('<Alarm|MPos:1,0,0|WCO:0,0,0|Pn:X>');
+      expect(counts).toEqual({position: 1, state: 1, progress: 0, pins: 1});
+      processMachineState('<Idle|MPos:1,0,0|WCO:0,0,0|SD:12,/a.nc>');
+      expect(counts).toEqual({position: 1, state: 2, progress: 1, pins: 2});
+    } finally {
+      positionChannel.unregister(listeners.position);
+      stateChannel.unregister(listeners.state);
+      progressChannel.unregister(listeners.progress);
+      pinsChannel.unregister(listeners.pins);
+    }
   });
 
-  test('shows No MPG / Unlocked / Locked and disables while running', () => {
-    const btn = (a: string) => document.getElementById(`lock-${a}`) as HTMLButtonElement;
-    processMachineState('<Idle|MPos:0,0,0|MPG:1>');
-    expect(btn('x').textContent).toContain('Unlocked');
-    expect(btn('y').textContent).toContain('Locked');
-    expect(btn('y').textContent).not.toContain('Unlocked');
-    expect(btn('z').textContent).toBe('No MPG');
-    expect(btn('x').disabled).toBe(false);
-    expect(btn('y').disabled).toBe(false);
-    expect(btn('z').disabled).toBe(true);
-
-    processMachineState('<Idle|MPos:0,0,0|MPG:2>');
-    expect(btn('x').textContent).not.toContain('Unlocked');
-    expect(btn('y').textContent).toContain('Unlocked');
-
-    processMachineState('<Run|MPos:0,0,0|MPG:2>');
-    expect(btn('x').disabled).toBe(true);
-    expect(btn('y').disabled).toBe(true);
-    expect((document.getElementById('ax-in') as HTMLInputElement).disabled).toBe(true);
-    expect((document.getElementById('feed-plus') as HTMLButtonElement).disabled).toBe(false);
-    expect((document.getElementById('units') as HTMLButtonElement).disabled).toBe(true);
-
-    processMachineState('<Idle|MPos:0,0,0|MPG:2>');
-    expect(btn('y').disabled).toBe(false);
-    expect((document.getElementById('ax-in') as HTMLInputElement).disabled).toBe(false);
-    expect((document.getElementById('feed-plus') as HTMLButtonElement).disabled).toBe(true);
-    expect((document.getElementById('units') as HTMLButtonElement).disabled).toBe(false);
+  test('runningOrHeld: Run and Hold', () => {
+    const state = (name: string) => Object.assign(new State(), {name});
+    expect(['Run', 'Hold'].map(n => m.runningOrHeld(state(n)))).toEqual([true, true]);
+    expect(['Idle', 'Jog', 'Home', 'Alarm', 'Door0', 'Door1', 'Check', 'Sleep', ''].some(n => m.runningOrHeld(state(n)))).toBe(false);
   });
 });

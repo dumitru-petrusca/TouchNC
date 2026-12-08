@@ -1,5 +1,3 @@
-import {translate} from '../translate';
-
 export const GET_SYSTEM_COMMANDS_CMD = '$+'; // Displays all the supported system commands
 export const GET_COMMANDS_CMD = '$CMD'; // Get system commands info
 export const GET_GCODE_PARAMS_CMD = '$#';  // Displays the values Work Coordinate Offsets, Tool Length Offsets, Probe offset
@@ -61,16 +59,6 @@ export function getPageId(): string {
   return pageId
 }
 
-export function CancelCurrentUpload() {
-  //TODO-dp implement
-}
-
-export function lockHttpCommunication() {
-  //TODO-dp implement
-  commandList.forEach(c => clearTimeout(c.timer));
-  commandList = [];
-}
-
 /**
  * Gives up on every queued line command: after a controller reset (FluidNC flushes its input and never
  * replies to them) or a disconnect. Their promises reject with `reason`.
@@ -82,11 +70,6 @@ export function dropPendingCommands(reason: string) {
     clearTimeout(c.timer);
     c.reject(reason);
   });
-}
-
-export function httpCommunicationLocked() {
-  //TODO-dp implement
-  return false;
 }
 
 function log(s: string) {
@@ -146,10 +129,6 @@ function processNextCommand() {
     return; // nothing to do
   }
   let command = commandList[0];
-  if (httpCommunicationLocked()) {
-    console.error("Communication locked while sending command: " + JSON.stringify(commandList[0]) + ". Current command: " + JSON.stringify(command))
-    throw new Error(translate("Communication locked!"));
-  }
   log("Sending Command: " + command.cmd)
   log("http: " + command.cmd)
   // without a page id the controller can't route the reply to our WebSocket, so the HTTP response has to do
@@ -230,4 +209,11 @@ export function writeFile(name: string, js: string): Promise<Response> {
   form.append('path', '/');
   form.append('myfile[]', file, name);
   return fetch(serverUrl("/files"), {method: 'POST', body: form})
+      .then(response => {
+        // FluidNC answers a failed upload with an error status (bug 41)
+        if (!response.ok) {
+          throw new Error(`Cannot write ${name}: ${response.status} ${response.statusText ?? ""}`.trim());
+        }
+        return response;
+      })
 }

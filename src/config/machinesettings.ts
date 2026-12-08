@@ -1,5 +1,5 @@
 import {sendHttpRequest, writeFile} from '../http/http';
-import {AlphanumericSetting, BooleanSetting, cloneSetting, FloatSetting, GroupSetting, IntegerSetting, PinSetting, SelectSetting, Setting, SettingAttr, SettingGroup, Settings, StringSetting} from './settings';
+import {cloneSetting, SaveContext, Setting, SettingAttr, SettingGroup, Settings} from './settings';
 import {YAML} from './yaml';
 import {messages} from '../messages/messages';
 import {machineTemplate} from './machinetemplate';
@@ -11,6 +11,8 @@ let configFileName = "config.yaml"
 
 export class MachineSettings extends Settings {
   private strict: boolean;
+  // config.yaml as loaded. Saving edits a copy of it, so that everything the template doesn't know is kept.
+  private document?: YAML;
 
   constructor(strict: boolean = false) {
     super();
@@ -31,9 +33,11 @@ export class MachineSettings extends Settings {
     return sendHttpRequest(configFileName)
         .then(yml => this.parseSettings(yml))
         .catch(reason => {
-          console.log("Cannot load preferences; using defaults instead: " + reason)
-          messages.warning("Cannot load preferences; using defaults instead.")
-          return new SettingGroup("", SettingAttr.VIRTUAL);
+          // No empty settings in place of the real ones: they could be saved over config.yaml. The settings
+          // stay unloaded, so they can't be saved, and the next load tries again.
+          console.log("Cannot load the machine settings: " + reason)
+          messages.warning("Cannot load the machine settings (config.yaml).")
+          throw reason
         })
   }
 
@@ -42,50 +46,31 @@ export class MachineSettings extends Settings {
     group.groups.push(...(instantiate(machineTemplate, "", group)))
     let yml = new YAML().parse(yamlStr);
     yml.traverse((path, value) => {
-          path = path.toLowerCase();
-          let s = group.getSetting(path);
-          if (s == undefined) {
-            if (this.strict) {
-              throw new Error("Cannot find setting " + path)
-            } else {
-              console.error("Cannot find setting " + path)
-              return
-            }
-          }
-          s.setConfigured()
-          if (s instanceof IntegerSetting) {
-            s.setValue(parseInt(value))
-          } else if (s instanceof FloatSetting) {
-            s.setValue(parseFloat(value))
-          } else if (s instanceof BooleanSetting) {
-            s.setValue(value == "true")
-          } else if (s instanceof StringSetting) {
-            s.setValue(value)
-          } else if (s instanceof PinSetting) {
-            s.setValue(value)
-          } else if (s instanceof AlphanumericSetting) {
-            s.setValue(value)
-          } else if (s instanceof GroupSetting) {
-            s.setValue(value)
-          } else if (s instanceof SelectSetting) {
-            s.setValue(value)
+          let s = group.getSetting(path.toLowerCase());
+          if (s != undefined) {
+            s.load(value)
+          } else if (group.getGroup(path) == undefined) {  // `key:` with nothing below it can be an empty group
+            this.notInTemplate("setting", path)
           }
         },
-        (path, enabled) => {
-          let g = group.getGroup(path);
-          if (g == undefined) {
-            if (this.strict) {
-              throw new Error("Cannot find group " + path)
-            } else {
-              console.error("Cannot find group " + path)
-            }
-          } else {
-            g.enabled = enabled
+        path => {
+          if (group.getGroup(path) != undefined) {
+            return true
           }
+          this.notInTemplate("group", path)
+          return false  // nothing to read below it; saving keeps it as it is
         }
     )
     group.finalize(yml)
+    this.document = yml
     return group
+  }
+
+  private notInTemplate(kind: string, path: string) {
+    if (this.strict) {
+      throw new Error(`Cannot find ${kind} ${path.toLowerCase()}`)
+    }
+    console.error(`Cannot find ${kind} ${path.toLowerCase()}`)
   }
 
 
@@ -95,19 +80,30 @@ export class MachineSettings extends Settings {
     return Promise.resolve()
   }
 
-  serializeSettings() {
-    let yml = new YAML()
-    this.settings!.save(yml)
+  /** The loaded config.yaml with the current settings applied to it. */
+  serializeSettings(): string {
+    if (this.settings == undefined) {
+      throw new Error("The machine settings are not loaded")
+    }
+    let yml = (this.document ?? new YAML()).clone()
+    let ctx = new SaveContext()
+    this.settings.save(yml, ctx)
+    this.settings.removeDeselected(yml, ctx)
     return yml.serialize();
   }
 
   saveSettings(): Promise<any> {
-    let yml = this.serializeSettings();
-    console.log(yml)
-    return writeFile("config.yaml", yml).then(r => {
-      machineSettingsChannel.sendEvent();
-      return r;
-    });
+    // serialize inside the promise, so that an error reaches the caller's catch
+    return Promise.resolve()
+        .then(() => this.serializeSettings())
+        .then(yml => {
+          console.log(yml)
+          return writeFile(configFileName, yml)
+        })
+        .then(r => {
+          machineSettingsChannel.sendEvent();
+          return r;
+        });
   }
 
   getDisplayGroups() {

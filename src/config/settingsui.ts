@@ -1,9 +1,8 @@
 import { numpadButton, NumpadType } from '../ui/numpad';
 import { AlertDialog } from '../dialog/alertdlg';
-import { translate } from '../translate';
 import { btnClass, css, cssClass, CssClass, setToggled } from '../ui/commonStyles';
 import { Consumer } from '../common/common';
-import { AlphanumericSetting, BooleanSetting, FloatSetting, groupName, GroupSetting, IntegerSetting, PinSetting, SelectSetting, Setting, SettingGroup, Settings, StringSetting } from './settings';
+import { groupName, SelectSetting, Setting, SettingGroup, Settings } from './settings';
 import { element, getElement, ifPresent, label, panel, setEnabled, textInput, toggleFullscreen } from '../ui/ui';
 import { btnIcon, button } from '../ui/button';
 import { Icon } from '../ui/icons';
@@ -55,18 +54,8 @@ function matchesFilter(group: SettingGroup, filter: SettingsFilter): boolean {
   }
 }
 
-function defaultOptionsFor(id: string): Required<SettingsUIOptions> {
-  if (id == 'machineSettings') {
-    return { title: 'Machine Settings', mode: 'save', filters: true };
-  }
-  if (id == 'wifisettings') {
-    return { title: 'WiFi', mode: 'restart', filters: false };
-  }
-  if (id == 'preferences') {
-    return { title: 'Preferences', mode: 'auto', filters: false };
-  }
-  return { title: 'Settings', mode: 'save', filters: false };
-}
+// Callers pass the options for their page (see main.ts and wifi.ts); these are only the fallbacks.
+const DEFAULT_OPTIONS: Required<SettingsUIOptions> = { title: 'Settings', mode: 'save', filters: false };
 
 export class SettingsUI {
   readonly settings: Settings;
@@ -87,7 +76,6 @@ export class SettingsUI {
   constructor(settings: Settings, id: string, optionsOrRule?: SettingsUIOptions | EnableRule, ...enableRules: EnableRule[]) {
     this.settings = settings;
     this.id = id;
-    const defaults = defaultOptionsFor(id);
     let opts: SettingsUIOptions = {};
     if (optionsOrRule instanceof EnableRule) {
       this.enableRules = [optionsOrRule, ...enableRules];
@@ -95,19 +83,30 @@ export class SettingsUI {
       opts = optionsOrRule ?? {};
       this.enableRules = enableRules;
     }
-    this.title = opts.title ?? defaults.title;
-    this.mode = opts.mode ?? defaults.mode;
-    this.showFilters = opts.filters ?? defaults.filters;
+    this.title = opts.title ?? DEFAULT_OPTIONS.title;
+    this.mode = opts.mode ?? DEFAULT_OPTIONS.mode;
+    this.showFilters = opts.filters ?? DEFAULT_OPTIONS.filters;
     this.highlightConfigured = this.showFilters;
   }
 
   loadAndDisplay() {
     this.settings.load()
       .then(() => this.display())
+      .catch(reason => {
+        // nothing was loaded, so there is nothing that could be saved
+        this.updateSaveEnabled();
+        new AlertDialog("Error", "Cannot load the settings: " + reason);
+      })
+  }
+
+  private updateSaveEnabled() {
+    if (this.saveBtn) {
+      this.saveBtn.disabled = this.settings.settings == undefined;
+    }
   }
 
   private restartFluidNC() {
-    new ConfirmDialog(translate("Restart FluidNC"), () => {
+    new ConfirmDialog("Restart FluidNC", () => {
       restartChannel.sendEvent();
       sendHttpRequest("/command?plain=" + encodeURIComponent("[ESP444]RESTART"));
     });
@@ -127,7 +126,7 @@ export class SettingsUI {
         ifPresent(this.id, e => e.replaceChildren());
         this.display();
       })
-      .catch(reason => new AlertDialog(translate("Error"), "" + reason));
+      .catch(reason => new AlertDialog("Error", "" + reason));
   }
 
   settingsNavPanel() {
@@ -163,16 +162,20 @@ export class SettingsUI {
     const actions: HTMLElement[] = [];
     if (this.mode == 'save') {
       this.saveBtn = button(`${this.id}-save`, 'Save', 'Save Settings', () =>
-        this.settings.saveSettings()
+        // inside the promise, so that an error thrown while saving reaches the catch
+        Promise.resolve()
+          .then(() => this.settings.saveSettings())
           .then(() => {
+            // only after the upload succeeded
             this.markDirty(false);
-            new ConfirmDialog(translate("Settings saved. Restart FluidNC?"), () => {
+            new ConfirmDialog("Settings saved. Restart FluidNC?", () => {
               restartChannel.sendEvent();
               sendHttpRequest("/command?plain=" + encodeURIComponent("[ESP444]RESTART"));
             });
           })
-          .catch(reason => new AlertDialog(translate("Save Failed"), "Error " + reason)),
+          .catch(reason => new AlertDialog("Save Failed", "Error " + reason)),
         '', settingsActionClass);
+      this.updateSaveEnabled();
       const reloadBtn = button(`${this.id}-reload`, 'Reload', 'Reload settings from controller', () => {
         if (this.dirty) {
           new ConfirmDialog('Discard unsaved changes and reload settings?', () => this.doReload());
@@ -199,6 +202,7 @@ export class SettingsUI {
   }
 
   display() {
+    this.updateSaveEnabled()
     ifPresent(this.id, e => {
       if (e.children.length == 0) {
         e.replaceChildren(...this.createPanes())
@@ -261,7 +265,7 @@ export class SettingsUI {
     let headerItems: HTMLElement[] = [title];
     if (this.mode == 'save') {
       headerItems.push(button(`${group.path}-reset`, "Reset", "Reset to defaults",
-        () => new ConfirmDialog(translate("Reset {{name}} settings?").replace("{{name}}", groupName(group.path)), () => this.resetGroup(group)),
+        () => new ConfirmDialog(`Reset ${groupName(group.path)} settings?`, () => this.resetGroup(group)),
         "", resetBtnClass));
     }
     let header = panel("", settingsPaneHeaderClass, headerItems);
@@ -298,57 +302,42 @@ export class SettingsUI {
   }
 
   createWidget(s: Setting<any, any>, redrawCallback: Consumer<string>): HTMLElement {
-    if (s instanceof IntegerSetting) {
-      const b = numpadButton(s.path, "", "" + s.getValue(), NumpadType.INTEGER, v => {
-        s.setValue(Number(v))
+    const control = <E extends HTMLElement>(e: E): E => {
+      e.classList.add(settingsControlClass.name);
+      return e;
+    };
+    const numpad = (s: Setting<any, any>, type: NumpadType, convert: (v: string) => any) =>
+      control(numpadButton(s.path, "", "" + s.getValue(), type, v => {
+        s.setValue(convert(v))
         this.saveSetting(s);
-      });
-      b.classList.add(settingsControlClass.name);
-      return b;
-    } else if (s instanceof FloatSetting) {
-      const b = numpadButton(s.path, "", "" + s.getValue(), NumpadType.FLOAT, v => {
-        s.setValue(Number(v))
-        this.saveSetting(s);
-      });
-      b.classList.add(settingsControlClass.name);
-      return b;
-    } else if (s instanceof BooleanSetting) {
-      const btn = button(s.path, s.getValue() ? "On" : "Off", s.name, () => {
-        const next = !s.getValue();
-        s.setValue(next);
-        this.updateToggle(btn, next);
-        this.saveSetting(s);
-      }, "", settingsToggleClass);
-      this.updateToggle(btn, s.getValue());
-      return btn;
-    } else if (s instanceof StringSetting) {
-      return textInput(s.path, "", s.getValue(), (e) => {
+      }));
+    return s.accept<HTMLElement>({
+      integer: s => numpad(s, NumpadType.INTEGER, Number),
+      float: s => numpad(s, NumpadType.FLOAT, Number),
+      alphanumeric: s => numpad(s, NumpadType.IP, v => v),
+      boolean: s => {
+        const btn = button(s.path, s.getValue() ? "On" : "Off", s.name, () => {
+          const next = !s.getValue();
+          s.setValue(next);
+          this.updateToggle(btn, next);
+          this.saveSetting(s);
+        }, "", settingsToggleClass);
+        this.updateToggle(btn, s.getValue());
+        return btn;
+      },
+      string: s => textInput(s.path, "", s.getValue(), (e) => {
         s.setValue((e.target as HTMLInputElement).value)
         this.saveSetting(s);
-      }, settingsInputClass)
-    } else if (s instanceof PinSetting) {
-      const b = pinButton("", s.name, s, value => {
+      }, settingsInputClass),
+      pin: s => control(pinButton("", s.name, s, value => {
         s.setValue(value)
         this.saveSetting(s);
-      });
-      b.classList.add(settingsControlClass.name);
-      return b;
-    } else if (s instanceof AlphanumericSetting) {
-      const b = numpadButton(s.path, "", "" + s.getValue(), NumpadType.IP, v => {
-        s.setValue(v)
-        this.saveSetting(s);
-      });
-      b.classList.add(settingsControlClass.name);
-      return b;
-    } else if (s instanceof GroupSetting) {
-      return select(s.path, btnClass.plus(settingsSelectClass), s, (value) => {
-        redrawCallback?.(value)
-      })
-    } else if (s instanceof SelectSetting) {
-      return select(s.path, btnClass.plus(settingsSelectClass), s, _ => this.saveSetting(s))
-    } else {
-      return label(s.path, "N/A", settingsValueClass);
-    }
+      })),
+      // choosing another group shows other settings: the pane is redrawn
+      group: s => select(s.path, btnClass.plus(settingsSelectClass), s, value => redrawCallback?.(value)),
+      select: s => select(s.path, btnClass.plus(settingsSelectClass), s, _ => this.saveSetting(s)),
+      other: s => label(s.path, "N/A", settingsValueClass),
+    });
   }
 
   private updateToggle(btn: HTMLButtonElement, on: boolean) {
@@ -362,7 +351,7 @@ export class SettingsUI {
   }
 
   updateWidget(e: HTMLElement, s: Setting<any, any>) {
-    if (s instanceof BooleanSetting && e instanceof HTMLButtonElement) {
+    if (e instanceof HTMLButtonElement && typeof s.getValue() == "boolean") {
       this.updateToggle(e, s.getValue());
     } else if (e instanceof HTMLInputElement) {
       if (e.type == "checkbox") {
@@ -391,7 +380,7 @@ export class SettingsUI {
       .catch(reason => {
         setting.undo()
         ifPresent(setting.path, e => this.updateWidget(e, setting))
-        new AlertDialog(translate("Set failed"), "Error " + reason)
+        new AlertDialog("Set failed", "Error " + reason)
       })
   }
 

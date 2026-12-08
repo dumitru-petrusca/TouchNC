@@ -2,7 +2,7 @@ import {Coordinate} from '../../events/eventbus';
 import {buildModel} from '../../toolpath/gcodeModel';
 import {validateProgram} from '../../toolpath/validate';
 import {chooseSimulation} from '../../toolpath/simMethod';
-import {circPocketOp, faceOp, MILL_OPS, MillOp, rectPocketOp, slotOp, withMillDefaults} from './millOps';
+import {circPocketOp, faceOp, formatLength, MILL_OPS, MillOp, rectPocketOp, slotOp, withMillDefaults, zLevels} from './millOps';
 
 function checkValid(op: MillOp, overrides: Record<string, number> = {}, inches = false) {
   const values = {...withMillDefaults(op, {}), ...overrides};
@@ -90,5 +90,53 @@ describe('Conversational mill operations', () => {
     expect(slotOp.generate({width: 20, length: 15, toolDia: 6}, {inches: false}).errors[0]).toContain('Slot length');
     expect(faceOp.generate({rpm: 0}, {inches: false}).errors[0]).toContain('RPM');
     expect(faceOp.generate({zTop: 2, safeZ: 2}, {inches: false}).errors[0]).toContain('Safe Z');
+  });
+});
+
+describe('Mill operation subtitles and file names', () => {
+  const values = (op: MillOp, overrides: Record<string, number> = {}) => ({...withMillDefaults(op, {}), ...overrides});
+
+  test('formatLength shows mm with 2 decimals and inches with 3', () => {
+    expect(formatLength(6.35, false)).toBe('6.35');
+    expect(formatLength(6.35, true)).toBe('0.250');
+    expect(formatLength(-1, false)).toBe('-1.00');
+  });
+
+  test.each([
+    [faceOp, {}, false, '60.00 \u00d7 40.00 \u00d7 1.00 mm \u00b7 \u00d86.35'],
+    [faceOp, {width: 25.4, length: 50.8, depth: 2.54}, true, '1.000 \u00d7 2.000 \u00d7 0.100 in \u00b7 \u00d80.250'],
+    [circPocketOp, {}, false, '\u00d830.00 \u00d7 5.00 mm \u00b7 Tool \u00d86.35'],
+    [circPocketOp, {dia: 25.4}, true, '\u00d81.000 \u00d7 0.197 in \u00b7 Tool \u00d80.250'],
+    [rectPocketOp, {}, false, '50.00 \u00d7 30.00 \u00d7 5.00 mm \u00b7 \u00d86.35'],
+    [slotOp, {}, false, '40.00 \u00d7 10.00 \u00d7 5.00 mm'],
+    [slotOp, {angle: 0.005}, false, '40.00 \u00d7 10.00 \u00d7 5.00 mm'],
+    [slotOp, {angle: -12.34}, false, '40.00 \u00d7 10.00 \u00d7 5.00 mm @ -12.3\u00b0'],
+  ] as [MillOp, Record<string, number>, boolean, string][])('subtitle %#', (op, overrides, inches, expected) => {
+    expect(op.subtitle(values(op, overrides), inches)).toBe(expected);
+  });
+
+  test.each([
+    [faceOp, {}, false, 'face_60x40.nc'],
+    [faceOp, {width: 60, length: 40}, true, 'face_2_36x1_57.nc'],
+    [circPocketOp, {dia: 30.4}, false, 'pocket_d30.nc'],
+    [circPocketOp, {dia: 25.4}, true, 'pocket_d1.nc'],
+    [rectPocketOp, {}, false, 'pocket_50x30.nc'],
+    [slotOp, {}, false, 'slot_40x10.nc'],
+    [slotOp, {length: 12.7}, true, 'slot_0_5x0_39.nc'],
+  ] as [MillOp, Record<string, number>, boolean, string][])('file name %#', (op, overrides, inches, expected) => {
+    expect(op.fileName(values(op, overrides), inches)).toBe(expected);
+  });
+
+  test('every operation has its own subtitle and file name', () => {
+    const names = MILL_OPS.map(op => op.fileName(withMillDefaults(op, {}), false));
+    expect(new Set(names).size).toBe(MILL_OPS.length);
+    for (const op of MILL_OPS) {
+      expect(op.subtitle(withMillDefaults(op, {}), false)).toMatch(/ mm/);
+    }
+  });
+
+  test('zLevels is still available from millOps', () => {
+    expect(zLevels(0, 2, 1)).toEqual([-1, -2]);
+    expect(zLevels(0, 2.2, 1, 0.2)).toEqual([-1, -2, -2.2]);
   });
 });

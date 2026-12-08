@@ -125,9 +125,18 @@ const pane = (path: string) => el(`${path}-pane`);
 const lastConfirm = () => confirmMock.mock.calls[confirmMock.mock.calls.length - 1];
 const lastAlert = () => alertMock.mock.calls[alertMock.mock.calls.length - 1];
 
+// The options each page passes (main.ts, wifi.ts); other ids get the defaults
+const PAGE_OPTIONS: Record<string, any> = {
+  machineSettings: {title: 'Machine Settings', mode: 'save', filters: true},
+  wifisettings: {title: 'WiFi', mode: 'restart'},
+  preferences: {title: 'Preferences', mode: 'auto'},
+};
+
 async function setup(id = 'machineSettings', modified = true, ...rest: any[]) {
   const s = new FakeSettings(modified);
-  const ui = new SettingsUI(s, id, ...rest);
+  const ui = rest.length == 0 && PAGE_OPTIONS[id]
+    ? new SettingsUI(s, id, PAGE_OPTIONS[id])
+    : new SettingsUI(s, id, ...rest);
   document.body.replaceChildren(ui.create());
   await s.load();
   ui.display();
@@ -144,7 +153,7 @@ beforeEach(() => {
 });
 
 describe('constructor options', () => {
-  test('machineSettings defaults: title, save mode, filters', async () => {
+  test('machine settings page options: title, save mode, filters', async () => {
     await setup('machineSettings');
     expect(document.querySelector('.settingsPageTitle')!.textContent).toBe('Machine Settings');
     expect(btn('machineSettings-save')).not.toBeNull();
@@ -155,7 +164,7 @@ describe('constructor options', () => {
     expect(btn('/general-reset')).not.toBeNull();
   });
 
-  test('wifisettings defaults: restart mode, no filters', async () => {
+  test('WiFi page options: restart mode, no filters', async () => {
     await setup('wifisettings');
     expect(document.querySelector('.settingsPageTitle')!.textContent).toBe('WiFi');
     expect(btn('wifisettings-restart')).not.toBeNull();
@@ -164,7 +173,7 @@ describe('constructor options', () => {
     expect(btn('/general-reset')).toBeNull();
   });
 
-  test('preferences defaults: auto mode, no save/restart buttons', async () => {
+  test('preferences page options: auto mode, no save/restart buttons', async () => {
     await setup('preferences');
     expect(document.querySelector('.settingsPageTitle')!.textContent).toBe('Preferences');
     expect(btn('preferences-save')).toBeNull();
@@ -216,7 +225,7 @@ describe('constructor options', () => {
 describe('loading and display', () => {
   test('loadAndDisplay loads settings and creates visible panes only', async () => {
     const s = new FakeSettings();
-    const ui = new SettingsUI(s, 'machineSettings');
+    const ui = new SettingsUI(s, 'machineSettings', PAGE_OPTIONS.machineSettings);
     document.body.replaceChildren(ui.create());
     ui.loadAndDisplay();
     await flush();
@@ -230,7 +239,7 @@ describe('loading and display', () => {
 
   test('display without the container element does nothing', () => {
     const s = new FakeSettings();
-    const ui = new SettingsUI(s, 'machineSettings');
+    const ui = new SettingsUI(s, 'machineSettings', PAGE_OPTIONS.machineSettings);
     expect(() => ui.display()).not.toThrow();
   });
 
@@ -322,7 +331,7 @@ describe('filters', () => {
       }
       return Promise.resolve(root);
     });
-    const ui = new SettingsUI(s, 'machineSettings');
+    const ui = new SettingsUI(s, 'machineSettings', PAGE_OPTIONS.machineSettings);
     document.body.replaceChildren(ui.create());
     await s.load();
     ui.display();
@@ -369,8 +378,8 @@ describe('save mode (machine settings)', () => {
     expect(save.classList.contains('settingsSaveDirty')).toBe(true);
 
     save.click();
-    expect(s.saveSettings).toHaveBeenCalledTimes(1);
     await flush();
+    expect(s.saveSettings).toHaveBeenCalledTimes(1);
     expect(save.classList.contains('settingsSaveDirty')).toBe(false);
     expect(lastConfirm()[0]).toBe('Settings saved. Restart FluidNC?');
     expect(httpMock).not.toHaveBeenCalled();
@@ -392,6 +401,35 @@ describe('save mode (machine settings)', () => {
     expect(lastAlert()).toEqual(['Save Failed', 'Error disk full']);
     expect(confirmMock).not.toHaveBeenCalled();
     expect(btn('machineSettings-save').classList.contains('settingsSaveDirty')).toBe(true);
+  });
+
+  test('an error thrown while saving is shown, not lost (bug 6)', async () => {
+    const {s} = await setup();
+    s.saveSettings.mockImplementationOnce(() => {
+      throw new Error('__enabled field missing');
+    });
+    btn('machineSettings-save').click();
+    await flush();
+    expect(lastAlert()).toEqual(['Save Failed', 'Error Error: __enabled field missing']);
+    expect(confirmMock).not.toHaveBeenCalled();
+  });
+
+  test('Save is disabled while the settings are not loaded (bug 5)', async () => {
+    const s = new FakeSettings();
+    s.loadMock.mockImplementationOnce(() => Promise.reject('timeout'));
+    const ui = new SettingsUI(s, 'machineSettings', PAGE_OPTIONS.machineSettings);
+    document.body.replaceChildren(ui.create());
+    ui.loadAndDisplay();
+    await flush();
+    expect(btn('machineSettings-save').disabled).toBe(true);
+    expect(lastAlert()).toEqual(['Error', 'Cannot load the settings: timeout']);
+    expect(pane('/general')).toBeNull();
+
+    // the next visit loads them
+    ui.loadAndDisplay();
+    await flush();
+    expect(btn('machineSettings-save').disabled).toBe(false);
+    expect(pane('/general')).not.toBeNull();
   });
 
   test('reload without changes reloads immediately and rebuilds panes', async () => {

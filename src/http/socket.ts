@@ -1,17 +1,17 @@
-import { initUI } from '../main';
-import { markCriticalAlarm, onControllerReset, processMachineState, processSettingRead, setMachineProperties } from '../machine/machine';
+import { markCriticalAlarm, onControllerReset, processMachineState, processSettingRead } from '../machine/machine';
 import { processTool, processTools } from '../machine/tools';
-import { ConnectDialog, disableUI, enableUI, firmware } from '../dialog/connectdlg';
-import { CancelCurrentUpload, dropPendingCommands, getPageId, processCommandCompletion, processCommandError, serverUrl, setPageId, setServerUrl } from './http';
+import { disableUI, enableUI, firmware } from '../dialog/connectdlg';
+import { dropPendingCommands, processCommandCompletion, processCommandError, serverUrl, setPageId } from './http';
 import { probe } from '../machine/probe';
-import { registerClasses } from '../ui/commonStyles';
 import { processModal } from '../machine/modal';
 import { messages } from '../messages/messages';
-import { applyTheme, savedTheme } from '../ui/theme';
 import { restartChannel, startupChannel } from '../events/eventbus';
 import { ConnectionMonitoring, preferences } from '../config/preferences';
 import { reporting } from './reporting';
-import { InputDialog } from '../dialog/inputdlg';
+
+// The WebSocket to the controller: connects (and reconnects, from a watchdog), and dispatches the
+// messages it receives. Startup (asking for the server, the firmware handshake, building the UI) is
+// done by main.ts.
 
 enum ConnectionStatus {
   CONNECTED,
@@ -19,43 +19,26 @@ enum ConnectionStatus {
   CONNECTING
 }
 
-const convertDHT2Fahrenheit = false;
 const WATCHDOG_INTERVAL_MS = 100;
 
 let socket: WebSocket | null = null;
 let connectionStatus = ConnectionStatus.DISCONNECTED;
 let lastReportTime: number;
 
-let event_source: EventSource;
-let interval_ping: NodeJS.Timeout | undefined;
-let last_ping = 0;
-let enable_ping = true;
+/** Called each time the socket opens, before reporting starts; main.ts builds the UI from it. */
+let onSocketOpen: () => void = () => {};
 
-window.onload = function () {
-  registerClasses();
-  applyTheme(savedTheme());
-  if (serverUrl() == "") {
-    new InputDialog("Please enter the server URL", "", "http://fluidnc.local", value => {
-      setServerUrl(value);
-      connect();
-    });
-  } else {
-    console.log(`Connecting to ${serverUrl()}`);
-    connect();
-  }
-};
-
-function connect() {
-  new ConnectDialog(firmware => {
-    setMachineProperties(firmware)
-    preferences.load().then(_ => {
-      applyTheme(preferences.theme());
-      setupSocketWatchdog();
-    })
-  });
+/** Registers the socket's event listeners. Called once, by main.ts at startup. */
+export function initSocket() {
+  restartChannel.register(disconnect)
 }
 
-export function setupSocketWatchdog() {
+/**
+ * Starts connecting: a watchdog opens the socket and reopens it whenever it closes or (with report
+ * monitoring) goes quiet. `onOpen` runs on every (re)connect, before reporting starts.
+ */
+export function setupSocketWatchdog(onOpen: () => void) {
+  onSocketOpen = onOpen;
   connectionStatus = ConnectionStatus.DISCONNECTED;
   setInterval(watchdog, WATCHDOG_INTERVAL_MS);
 }
@@ -91,12 +74,6 @@ function startSocket() {
   connectStartTime = Date.now();
   try {
     if (firmware.async) {
-      if (!!window.EventSource) {
-        event_source = new EventSource('/events');
-        event_source.addEventListener('InitID', Init_events, false);
-        event_source.addEventListener('ActiveID', ActiveID_events, false);
-        event_source.addEventListener('DHT', DHT_events, false);
-      }
       socket = new WebSocket('ws://' + document.location.host + '/ws', ['arduino']);
     } else {
       let parts = serverUrl().split(":");
@@ -113,7 +90,7 @@ function startSocket() {
   socket.binaryType = "arraybuffer";
   socket.onopen = function (_) {
     console.log(`WebSocket connected`);
-    initUI();
+    onSocketOpen();
     connectionStatus = ConnectionStatus.CONNECTED;
     reporting.start();
     lastReportTime = new Date().getTime();
@@ -183,26 +160,11 @@ function processProtocolMessage(msg: string) {
     setPageId(value)
     console.log("CURRENT_ID = " + value);
   } else if (name === 'PING') {
-    if (enable_ping) {
-      setPageId(value)
-      last_ping = Date.now();
-      if (interval_ping == undefined) {  // start the heartbeat check once, on the first PING
-        interval_ping = setInterval(check_ping, 10 * 1000);
-      }
-    }
-  } else if (name === 'ACTIVE_ID') {
-    let pageId = getPageId();
-    if (pageId != value) {
-      Disable_interface(false);
-      console.log("ACTIVE_ID = " + pageId);
-    }
-  } else if (name === 'DHT') {
-    if (getPageId() != value) {
-      Handle_DHT(value);
-    }
+    // FluidNC's keep-alive. Liveness is checked by the watchdog (any message counts as a report), so
+    // the PING only refreshes the page id. ACTIVE_ID and DHT (ESP3D features) are ignored.
+    setPageId(value)
   } else if (name === 'ERROR') {
     console.log("Protocol Err: " + split[2] + " code:" + value);
-    CancelCurrentUpload();
   } else if (name === 'MSG') {
     console.log("Protocol Msg: " + split[2] + " code:" + value);
   }
@@ -276,67 +238,7 @@ function processMessage(msg: string): void {
   }
 }
 
-function Init_events(e: any) {
-  setPageId(e.data)
-}
-
-function ActiveID_events(e: any) {
-  if (getPageId() != e.data) {
-    Disable_interface(false);
-    event_source.close();
-  }
-}
-
-function DHT_events(e: any) {
-  Handle_DHT(e.data);
-}
-
 function processReset() {
   probe.cancel();
   reporting.start();
 }
-
-export function Handle_DHT(data: string) {
-  const tdata = data.split(" ");
-  if (tdata.length != 2) {
-    console.log("DHT data invalid: " + data);
-    return;
-  }
-  const temp = (convertDHT2Fahrenheit) ? (parseFloat(tdata[0]) * 1.8) + 32 : parseFloat(tdata[0]);
-  let temps = temp.toFixed(2).toString() + "&deg;";
-  temps += convertDHT2Fahrenheit ? "F" : "C";
-  // getElement('DHT_humidity').innerHTML = parseFloat(tdata[1]).toFixed(2).toString() + "%";
-  // getElement('DHT_temperature').innerHTML = temps;
-}
-
-function check_ping() {
-  //if ((Date.now() - last_ping) > 20000){
-  //Disable_interface(true);
-  //console.log("No heart beat for more than 20s");
-  //}
-}
-
-export function Disable_interface(_: boolean) {
-  /*
-    //block all communication
-    lockHttpCommunication();
-    log_off = true;
-    if (interval_ping != -1) clearInterval(interval_ping);
-    //clear all waiting commands
-    clearCommandList();
-    //no camera
-    id('camera_frame').src = "";
-    //No auto check
-    on_autocheck_position(false);
-    if (async_webcommunication) {
-      event_source.removeEventListener('ActiveID', ActiveID_events, false);
-      event_source.removeEventListener('InitID', Init_events, false);
-      event_source.removeEventListener('DHT', DHT_events, false);
-    }
-    socket.close();
-    document.title += "(" + decode_entitie(translate("Disabled")) + ")";
-    UIdisableddlg(lostcon);
-  */
-}
-
-restartChannel.register(disconnect)

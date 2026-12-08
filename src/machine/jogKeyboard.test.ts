@@ -33,7 +33,8 @@ import '../ui/ui';
 import '../ui/icons';
 import {element} from '../ui/ui';
 import {sendCommand, sendCommandAndGetStatus} from '../http/http';
-import {JogPanel, KEYBOARD_JOGGING_ONLY, setJoggingAllowed} from './jogPanel';
+import {JogPanel, setJoggingAllowed} from './jogPanel';
+import {KEYBOARD_JOGGING_ONLY} from '../config/jogConfig';
 
 const jogCmd = sendCommandAndGetStatus as jest.Mock;
 const cmd = sendCommand as jest.Mock;

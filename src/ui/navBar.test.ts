@@ -1,0 +1,318 @@
+import './ui';
+import './icons';
+import './button';
+
+jest.mock('../http/http', () => ({
+  ...jest.requireActual('../http/http'),
+  sendCommandAndGetStatus: jest.fn(() => Promise.resolve()),
+  sendCommand: jest.fn(() => Promise.resolve()),
+  sendHttpRequest: jest.fn(() => Promise.resolve('')),
+}));
+jest.mock('./numpad', () => ({
+  NumpadType: {INTEGER: 0, FLOAT: 1, IP: 2},
+  Numpad: jest.fn(),
+  openCalculator: jest.fn(),
+}));
+// the run button is tested with program.ts: a stand-in
+jest.mock('./program', () => ({
+  canStopProgram: jest.fn(() => false),
+  stopProgram: jest.fn(),
+  runButton: jest.fn(() => {
+    const b = document.createElement('button');
+    b.id = 'btn-start';
+    b.title = 'Run, Pause or Resume the Program';
+    return b;
+  }),
+}));
+jest.mock('../fs/fsdialog', () => ({FSDialog: jest.fn()}));
+jest.mock('../dialog/statusdlg', () => ({StatusDialog: jest.fn()}));
+jest.mock('../dialog/pinsdlg', () => ({PinsDialog: jest.fn()}));
+jest.mock('../dialog/confirmdlg', () => ({ConfirmDialog: jest.fn()}));
+
+import {sendCommand, sendCommandAndGetStatus, sendHttpRequest} from '../http/http';
+import {openCalculator} from './numpad';
+import {canStopProgram, stopProgram} from './program';
+import {FSDialog} from '../fs/fsdialog';
+import {FSType} from '../fs/fs';
+import {StatusDialog} from '../dialog/statusdlg';
+import {PinsDialog} from '../dialog/pinsdlg';
+import {ConfirmDialog} from '../dialog/confirmdlg';
+import {navBar, stateText} from './navBar';
+import {currentModal, processModal} from '../machine/modal';
+import {processMachineState} from '../machine/machine';
+import {setProgramRunning} from './ui';
+import {State} from '../events/eventbus';
+
+(globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
+
+const sentWithStatus = () => (sendCommandAndGetStatus as jest.Mock).mock.calls.map(c => c[0]);
+const sentPlain = () => (sendCommand as jest.Mock).mock.calls.map(c => c[0]);
+const byId = (id: string) => document.getElementById(id) as HTMLElement;
+
+const MODAL = '[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]';
+
+describe('nav bar', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    document.body.innerHTML = '';
+    processModal(MODAL);
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+  });
+
+  afterEach(() => {
+    setProgramRunning(false);
+    document.body.innerHTML = '';
+  });
+
+  describe('controls (mill options)', () => {
+    beforeEach(() => {
+      document.body.appendChild(navBar({stateUnlocksAlarm: true}));
+    });
+
+    const menuItem = (text: string) => byId(text);
+    const openMenu = () => byId('dropdown-menu-button').click();
+
+    test('has the menu with all items and the status/mode buttons', () => {
+      for (const t of ['Stop program', 'Calculator', 'Status', 'Pins', 'Files', 'Homing', 'Restart']) {
+        expect(menuItem(t)).not.toBeNull();
+      }
+      expect(byId('dropdownmenu-content').children.length).toBe(7);
+      expect(byId('tool').textContent).toBe('T0');
+      expect(byId('plane').textContent).toBe('XY');
+      expect(byId('units').textContent).toBe('mm');
+      expect(byId('wpos-label').textContent).toBe('G54');
+      expect(byId('active-state').textContent).toBe('Manual');  // Idle
+      expect(byId('active-state').title).toBe('Machine state (tap to unlock an alarm)');
+      expect(byId('distance').textContent).toBe('ABS');
+      expect(byId('spindle').textContent).toContain('Spindle');
+      expect(byId('coolant').textContent).toContain('Coolant');
+      expect(byId('btn-start').title).toBe('Run, Pause or Resume the Program');
+      expect(byId('fullscreen').title).toBe('Toggle Fullscreen');
+    });
+
+    test('Stop program is greyed out and inert unless a program can be stopped', () => {
+      openMenu();
+      expect(byId('dropdownmenu-content').style.display).toBe('block');
+      expect(menuItem('Stop program').classList.contains('menuItemDisabled')).toBe(true);
+      menuItem('Stop program').click();
+      expect(stopProgram).not.toHaveBeenCalled();
+
+      (canStopProgram as jest.Mock).mockReturnValue(true);
+      openMenu();
+      expect(menuItem('Stop program').classList.contains('menuItemDisabled')).toBe(false);
+      menuItem('Stop program').click();
+      expect(stopProgram).toHaveBeenCalledTimes(1);
+      expect(byId('dropdownmenu-content').style.display).toBe('none');
+      (canStopProgram as jest.Mock).mockReturnValue(false);
+    });
+
+    test('Stop program stays available while a program runs', () => {
+      (canStopProgram as jest.Mock).mockReturnValue(true);
+      setProgramRunning(true);
+      menuItem('Stop program').click();
+      expect(stopProgram).toHaveBeenCalledTimes(1);
+      (canStopProgram as jest.Mock).mockReturnValue(false);
+    });
+
+    test('menu items open their dialogs or run their commands', () => {
+      menuItem('Calculator').click();
+      expect(openCalculator).toHaveBeenCalledTimes(1);
+      menuItem('Status').click();
+      expect(StatusDialog).toHaveBeenCalledTimes(1);
+      menuItem('Pins').click();
+      expect(PinsDialog).toHaveBeenCalledTimes(1);
+      menuItem('Files').click();
+      expect(FSDialog).toHaveBeenCalledWith(FSType.Local);
+      menuItem('Homing').click();
+      expect(sentWithStatus()).toEqual(['$H']);
+    });
+
+    test('Restart asks first, then restarts FluidNC', () => {
+      menuItem('Restart').click();
+      expect(ConfirmDialog).toHaveBeenCalledTimes(1);
+      const [text, action] = (ConfirmDialog as jest.Mock).mock.calls[0];
+      expect(text).toContain('Restart');
+      expect(sendHttpRequest).not.toHaveBeenCalled();
+      action();
+      expect(sendHttpRequest).toHaveBeenCalledWith('/command?plain=' + encodeURIComponent('[ESP444]RESTART'));
+    });
+
+    test('Files, Homing and Restart are locked while a program runs; Calculator, Status and Pins are not', () => {
+      setProgramRunning(true);
+      menuItem('Files').click();
+      menuItem('Homing').click();
+      menuItem('Restart').click();
+      expect(FSDialog).not.toHaveBeenCalled();
+      expect(ConfirmDialog).not.toHaveBeenCalled();
+      expect(sentWithStatus()).toEqual([]);
+      menuItem('Calculator').click();
+      menuItem('Status').click();
+      menuItem('Pins').click();
+      expect(openCalculator).toHaveBeenCalledTimes(1);
+      expect(StatusDialog).toHaveBeenCalledTimes(1);
+      expect(PinsDialog).toHaveBeenCalledTimes(1);
+    });
+
+    // the unlock is cleared after it settles: let it finish so the next test can unlock again
+    const unlocked = async () => {
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+      await new Promise(r => setTimeout(r, 350));
+    };
+
+    test('tapping the state unlocks an alarm, and does nothing otherwise', async () => {
+      byId('active-state').click();
+      expect(sentWithStatus()).toEqual([]);
+      processMachineState('<Alarm|MPos:0,0,0|FS:0,0>');
+      byId('active-state').click();
+      expect(sentWithStatus()).toEqual(['$X']);
+      await unlocked();
+      expect(sentWithStatus()).toEqual(['$X']);  // no reset needed: the alarm cleared
+    });
+
+    test('the state button still works while a program runs', async () => {
+      processMachineState('<Alarm|MPos:0,0,0|FS:0,0>');
+      setProgramRunning(true);
+      byId('active-state').click();
+      expect(sentWithStatus()).toEqual(['$X']);
+      await unlocked();
+    });
+
+    test('mode buttons toggle units, coordinate system, distance mode, spindle and coolant', () => {
+      currentModal.units = 'G20';
+      currentModal.wcs = 'G59';
+      currentModal.distance = 'G91';
+      currentModal.spindle = 'M3';
+      currentModal.mist = 'M9';
+      currentModal.flood = 'M8';
+      byId('units').click();
+      byId('wpos-label').click();
+      byId('distance').click();
+      byId('spindle').click();
+      byId('coolant').click();
+      expect(sentWithStatus()).toEqual(['G21']);
+      expect(sentPlain()).toEqual(['$G', 'G54', 'G90', 'M5', 'M9']);
+    });
+
+    test('units, coordinate system, distance and spindle are locked while running; coolant is not', () => {
+      currentModal.mist = 'M9';
+      currentModal.flood = 'M9';
+      setProgramRunning(true);
+      byId('units').click();
+      byId('wpos-label').click();
+      byId('distance').click();
+      byId('spindle').click();
+      byId('coolant').click();
+      expect(sentWithStatus()).toEqual([]);
+      expect(sentPlain()).toEqual(['M7']);
+    });
+  });
+
+  describe('follows the machine', () => {
+    /** A nav bar copy, by element id. */
+    const copy = () => {
+      const bar = navBar({stateUnlocksAlarm: true});
+      return (id: string) => bar.querySelector(`#${id}`) as HTMLButtonElement;
+    };
+
+    test('the modal state from a $G report, in every copy (also one not in the page)', () => {
+      const shown = copy();
+      const hidden = copy();
+      processModal('[GC:G1 G55 G18 G20 G91 G94 M3 M8 T4 F100 S1000]');
+      for (const bar of [shown, hidden]) {
+        expect(bar('tool').textContent).toBe('T4');
+        expect(bar('plane').textContent).toBe('XZ');
+        expect(bar('units').textContent).toBe('in');
+        expect(bar('wpos-label').textContent).toBe('G55');
+        expect(bar('distance').textContent).toBe('INC');
+        expect(bar('spindle').textContent).toContain('Spindle');
+        expect(bar('coolant').textContent).toContain('Coolant');
+      }
+      const icon = (b: HTMLElement) => b.querySelector('svg')!.innerHTML;
+      const spindleCw = icon(shown('spindle'));
+      const coolantOn = icon(shown('coolant'));
+      processModal('[GC:G0 G54 G19 G21 G90 G94 M4 M7 T4 F0 S0]');
+      expect(shown('plane').textContent).toBe('YZ');
+      expect(icon(shown('spindle'))).not.toBe(spindleCw);  // counter-clockwise
+      expect(icon(shown('coolant'))).toBe(coolantOn);       // mist is on too
+      processModal(MODAL);
+      expect(icon(hidden('spindle'))).not.toBe(spindleCw);  // off
+      expect(icon(hidden('coolant'))).not.toBe(coolantOn);
+      expect(hidden('units').textContent).toBe('mm');
+    });
+
+    test('a new copy shows the current values at once', () => {
+      processModal('[GC:G0 G57 G17 G20 G90 G94 M5 M9 T7 F0 S0]');
+      processMachineState('<Alarm|MPos:0,0,0|FS:0,0>');
+      const late = copy();
+      expect(late('tool').textContent).toBe('T7');
+      expect(late('wpos-label').textContent).toBe('G57');
+      expect(late('units').textContent).toBe('in');
+      expect(late('active-state').textContent).toBe('Alarm');
+      processModal(MODAL);
+    });
+
+    test('the machine state, in its colours', () => {
+      const bar = copy();
+      processMachineState('<Alarm|MPos:0,0,0|FS:0,0>');
+      expect(bar('active-state').textContent).toBe('Alarm');
+      const alarm = bar('active-state').style.backgroundColor;
+      expect(alarm).not.toBe('');
+      processMachineState('<Run|MPos:0,0,0|FS:120,9000|A:S>');
+      expect(bar('active-state').textContent).toBe('120 mm/min 9000 CW');
+      expect(bar('active-state').style.backgroundColor).not.toBe(alarm);
+      // the feed in the current units, at the next report
+      processModal('[GC:G0 G54 G17 G20 G90 G94 M3 M9 T0 F0 S0]');
+      expect(bar('active-state').textContent).toBe('4.72 in/min 9000 CW');
+      processModal(MODAL);
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+      expect(bar('active-state').textContent).toBe('Manual');
+    });
+
+    test('units, coordinate system, distance and spindle are disabled while a program runs or is paused', () => {
+      const bar = copy();
+      const modes = () => ['units', 'wpos-label', 'distance', 'spindle'].map(bar);
+      expect(modes().every(b => !b.disabled)).toBe(true);
+      processMachineState('<Run|MPos:0,0,0|FS:0,0>');
+      expect(modes().every(b => b.disabled)).toBe(true);
+      expect(bar('coolant').disabled).toBe(false);
+      processMachineState('<Hold:0|MPos:0,0,0|FS:0,0>');
+      expect(modes().every(b => b.disabled)).toBe(true);
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+      expect(modes().every(b => !b.disabled)).toBe(true);
+    });
+  });
+
+  describe('lathe options', () => {
+    test('the machine state is a plain label, in the state colours', () => {
+      const bar = navBar({stateUnlocksAlarm: false});
+      document.body.appendChild(bar);
+      const state = byId('active-state');
+      expect(state.tagName).toBe('DIV');
+      processMachineState('<Alarm|MPos:0,0,0|FS:0,0>');
+      expect(state.textContent).toBe('Alarm');
+      expect(state.style.backgroundColor).not.toBe('');
+      state.click();
+      expect(sentWithStatus()).toEqual([]);
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+      // otherwise the same bar
+      expect(bar.children.length).toBe(navBar({stateUnlocksAlarm: true}).children.length);
+    });
+  });
+});
+
+describe('stateText', () => {
+  const state = (fields: Partial<State>) => Object.assign(new State(), fields);
+
+  test('Idle is shown as Manual; other states by name', () => {
+    expect(stateText(state({name: 'Idle'}), true)).toBe('Manual');
+    for (const name of ['Jog', 'Home', 'Check', 'Sleep', 'Alarm', 'Hold', 'Door1']) {
+      expect(stateText(state({name}), true)).toBe(name);
+    }
+  });
+
+  test('Run shows feed, speed and spindle direction (mm and inch)', () => {
+    expect(stateText(state({name: 'Run', feedRate: 120, spindleSpeed: 9000, spindleDirection: 'M3'}), true)).toBe('120 mm/min 9000 CW');
+    expect(stateText(state({name: 'Run', feedRate: 120, spindleSpeed: 9000, spindleDirection: 'M4'}), true)).toBe('120 mm/min 9000 CCW');
+    expect(stateText(state({name: 'Run', feedRate: 254, spindleSpeed: 9000, spindleDirection: 'M5'}), false)).toBe('10.00 in/min 9000 Off');
+  });
+});

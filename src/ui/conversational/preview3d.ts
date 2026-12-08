@@ -1,12 +1,11 @@
 import {panel} from '../ui';
-import {btnIcon, button} from '../button';
 import {Icon} from '../icons';
-import {css, cssClass, setToggled} from '../commonStyles';
+import {css, cssClass} from '../commonStyles';
 import {Coordinate} from '../../events/eventbus';
 import {buildModel, GCodeModel, Tool} from '../../toolpath/gcodeModel';
-import {StockBox} from '../../toolpath/stockBox';
 import {simulateStock} from '../../toolpath/stockSim';
-import {Viewer3D, ViewName} from '../../toolpath/viewer3d';
+import {Viewer3D} from '../../toolpath/viewer3d';
+import {PreviewController} from '../../toolpath/previewController';
 import {DEFAULT_RAPID, estimateJobTime, formatDuration, RapidRates} from '../../toolpath/jobTime';
 import {machineSettings} from '../../config/machinesettings';
 import {validateProgram} from '../../toolpath/validate';
@@ -35,12 +34,13 @@ export class ConversationalPreview3D {
   private readonly titleEl: HTMLElement
   private readonly metaEl: HTMLElement
   private readonly alertEl: HTMLElement
-  private readonly toggles = new Map<string, HTMLButtonElement>()
-  private viewer?: Viewer3D
+  /** The viewer, the toolbar buttons and the simulation scheduling (shared with the Program page's preview). */
+  private readonly preview = new PreviewController(e => {
+    this.viewerError = `3D preview unavailable: ${e}`;
+    this.showAlert(this.viewerError, true);
+  })
   /** Why the 3D viewer could not be created (e.g. no WebGL), shown when there is nothing more important. */
   private viewerError?: string
-  private simToken = 0
-  private simTimer?: ReturnType<typeof setTimeout>
   private lastTool?: Tool
   private lastFitKey = ''
   private lastResult?: { title: string, subtitle: string, result: MillProgramResult, pos: Coordinate }
@@ -53,59 +53,27 @@ export class ConversationalPreview3D {
     this.alertEl.style.display = 'none';
 
     const info = panel('', infoOverlayClass, [this.titleEl, this.metaEl, this.alertEl]);
-    const toolbar = this.createToolbar();
+    const toolbar = panel('', toolbarClass, this.preview.toolbarButtons({
+      views: [['top', 'Top view', Icon.viewTop], ['iso', 'Isometric view', Icon.viewIso]],
+      fitTitle: 'Zoom to fit',
+      layerTitles: {paths: 'Show toolpaths', rapids: 'Show rapid moves', stock: 'Show simulated stock'},
+      buttonClass: toolBtnClass,
+    }));
     this.root = panel('conv-preview-3d', rootClass, [this.holder, info, toolbar]);
     this.root.style.display = 'none';
   }
 
-  private createToolbar(): HTMLElement {
-    const bar = panel('', toolbarClass);
-    const views: [ViewName, string, Icon][] = [
-      ['top', 'Top view', Icon.viewTop],
-      ['iso', 'Isometric view', Icon.viewIso],
-    ];
-    for (const [view, title, icon] of views) {
-      bar.appendChild(button('', btnIcon(icon), title, () => this.viewer?.setView(view), '', toolBtnClass));
-    }
-    bar.appendChild(button('', btnIcon(Icon.fitView), 'Zoom to fit', () => this.viewer?.fit(), '', toolBtnClass));
-
-    const layerToggles: [keyof ReturnType<Viewer3D['getVisibility']>, Icon, string][] = [
-      ['paths', Icon.toolpaths, 'Show toolpaths'],
-      ['rapids', Icon.rapids, 'Show rapid moves'],
-      ['stock', Icon.stock, 'Show simulated stock'],
-    ];
-    for (const [key, icon, title] of layerToggles) {
-      const b = button('', btnIcon(icon), title, () => {
-        const v = this.viewer?.getVisibility();
-        if (v) {
-          this.viewer!.setVisibility({[key]: !v[key]});
-          this.syncToggles();
-        }
-      }, '', toolBtnClass);
-      this.toggles.set(key, b);
-      bar.appendChild(b);
-    }
-    return bar;
-  }
-
-  private syncToggles() {
-    const v = this.viewer?.getVisibility();
-    if (v) {
-      this.toggles.forEach((b, key) => setToggled(b, !!(v as any)[key]));
-    }
+  private get viewer(): Viewer3D | undefined {
+    return this.preview.viewer;
   }
 
   private ensureViewer(): Viewer3D | undefined {
     if (!this.viewer && this.holder.isConnected) {
-      try {
-        this.viewer = new Viewer3D(this.holder);
+      const viewer = this.preview.ensureViewer(this.holder);
+      if (viewer) {
         this.viewerError = undefined;
-        this.syncToggles();
-      } catch (e) {
-        this.viewerError = `3D preview unavailable: ${e}`;
-        this.showAlert(this.viewerError, true);
-        return undefined;
       }
+      return viewer;
     }
     return this.viewer;
   }
@@ -134,11 +102,7 @@ export class ConversationalPreview3D {
   renderProgram(title: string, subtitle: string, result: MillProgramResult, pos: Coordinate, forceFit = false): PreviewSummary {
     this.lastResult = {title, subtitle, result, pos};
     this.titleEl.textContent = title;
-    const token = ++this.simToken;
-    if (this.simTimer) {
-      clearTimeout(this.simTimer);
-      this.simTimer = undefined;
-    }
+    this.preview.cancelSimulation();
 
     const viewer = this.ensureViewer();
 
@@ -200,18 +164,10 @@ export class ConversationalPreview3D {
       if (this.lastTool) {
         viewer.setToolPosition(pos.x, pos.y, pos.z, this.lastTool);
       }
-      this.syncToggles();
-      this.simTimer = setTimeout(() => {
-        if (token != this.simToken) {
-          return;
-        }
-        simulateStock(model, result.stock).then(mesh => {
-          if (token != this.simToken || !this.viewer) {
-            return;
-          }
-          this.viewer.setStock(result.stock, mesh);
-        }).catch(e => console.warn('Conversational stock simulation:', e));
-      }, 90);
+      this.preview.syncToggles();
+      this.preview.simulateLater(90, () => simulateStock(model, result.stock),
+          (viewer, mesh) => viewer.setStock(result.stock, mesh),
+          e => console.warn('Conversational stock simulation:', e));
     }
 
     return {valid: errors.length == 0, durationText, passes: result.passes, errors, warnings};

@@ -1,8 +1,7 @@
 import {panel} from '../ui/ui';
-import {button} from '../ui/button';
 import {css, cssClass} from '../ui/commonStyles';
-import {closeModal, pushModal} from './modaldlg';
-import {contentClass, modalClass} from './dialogStyles';
+import {DialogShell, dialogButton} from './dialogShell';
+import {sectionTitleClass} from './dialogStyles';
 import {currentState} from '../machine/machine';
 import {machineSettings} from '../config/machinesettings';
 import {machineSettingsChannel, pinsChannel} from '../events/eventbus';
@@ -117,14 +116,10 @@ export class PinsDialog {
 
   constructor() {
     this.summaryEl = panel('pins-summary', summaryClass, '');
-    const header = panel('', headerRowClass, [
-      panel('', headerTitleClass, 'Input Pins'),
-      this.summaryEl,
-    ]);
 
     const body = panel('pins-body', bodyClass);
     for (const group of PIN_GROUPS) {
-      body.appendChild(panel('', groupTitleClass, group.title));
+      body.appendChild(panel('', sectionTitleClass, group.title));
       const grid = panel('', pinGridClass);
       for (const spec of group.pins) {
         const card = this.makeCard(spec);
@@ -136,38 +131,34 @@ export class PinsDialog {
 
     this.extraGrid = panel('pins-extra-grid', pinGridClass);
     this.extraSection = panel('pins-extra', extraSectionClass, [
-      panel('', groupTitleClass, 'Other'),
+      panel('', sectionTitleClass, 'Other'),
       this.extraGrid,
     ]);
     this.extraSection.style.display = 'none';
     body.appendChild(this.extraSection);
 
-    this.clearBtn = button('pins-clear', 'Clear', 'Clear triggered pin history', () => {
+    this.clearBtn = dialogButton('pins-clear', 'Clear', () => {
       this.seen.clear();
       this.refresh();
-    }, '', footerBtnClass);
-    const closeBtn = button('pins-close', 'Close', 'Close', () => closeModal(''), '', footerBtnClass);
-    const footer = panel('', footerRowClass, [
-      panel('', hintClass, 'Updates live \u00b7 amber marks any pin triggered while open'),
-      panel('', footerButtonsClass, [this.clearBtn, closeBtn]),
-    ]);
+    }, 'normal', 'Clear triggered pin history');
 
-    const content = panel('pins-dialog', contentClass.plus(pinsDialogClass), [header, body, footer]);
-    const dialog = panel('pins-modal', modalClass.plus(pinsModalClass), content);
-    dialog.onclick = e => {
-      if (e.target === dialog) {
-        closeModal('');
-      }
-    };
-
-    document.body.appendChild(dialog);
+    const shell = new DialogShell({
+      title: 'Input Pins',
+      headerRight: this.summaryEl,
+      body,
+      footerInfo: 'Updates live \u00b7 amber marks any pin triggered while open',
+      actions: [this.clearBtn, dialogButton('pins-close', 'Close', () => shell.close())],
+      size: 'large',
+      id: 'pins-modal',
+      contentId: 'pins-dialog',
+      contentCss: pinsDialogClass,
+      onClosed: () => {
+        pinsChannel.unregister(this.onPins);
+        machineSettingsChannel.unregister(this.onSettings);
+      },
+    });
     pinsChannel.register(this.onPins, 'pins-dialog');
     machineSettingsChannel.register(this.onSettings, 'pins-dialog');
-    pushModal(dialog, () => {
-      pinsChannel.unregister(this.onPins);
-      machineSettingsChannel.unregister(this.onSettings);
-      dialog.remove();
-    });
 
     this.refreshConfig();
     this.refresh();
@@ -243,35 +234,8 @@ export class PinsDialog {
   }
 }
 
-const pinsModalClass = cssClass("pinsModal", css`
-  padding: clamp(16px, 12vh, 96px) 16px 16px;
-  box-sizing: border-box;
-`)
-
 const pinsDialogClass = cssClass("pinsDialog", css`
   width: min(94vw, 940px);
-  margin: 0 auto;
-  padding: 14px;
-  gap: 10px;
-  box-sizing: border-box;
-  border-radius: 6px;
-`)
-
-const headerRowClass = cssClass("pinsHeaderRow", css`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  background: var(--card-header);
-  border: 1px solid var(--card-border);
-  border-radius: 4px;
-  padding: 6px 12px;
-`)
-
-const headerTitleClass = cssClass("pinsHeaderTitle", css`
-  font-size: var(--text-normal);
-  font-weight: 600;
-  color: var(--text);
 `)
 
 const summaryClass = cssClass("pinsSummary", css`
@@ -296,16 +260,6 @@ const bodyClass = cssClass("pinsBody", css`
   gap: 8px;
   max-height: 70vh;
   overflow-y: auto;
-`)
-
-const groupTitleClass = cssClass("pinsGroupTitle", css`
-  font-size: 1.65rem;
-  font-weight: 600;
-  color: var(--muted);
-  text-align: left;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  margin-top: 2px;
 `)
 
 const pinGridClass = cssClass("pinsGrid", css`
@@ -440,30 +394,3 @@ cssClass("pinCardSeen .pinStatusTag", css`
   color: var(--msg-warning);
 `)
 
-const footerRowClass = cssClass("pinsFooter", css`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-top: 4px;
-  border-top: 1px solid var(--row-sep);
-`)
-
-const hintClass = cssClass("pinsHint", css`
-  font-size: 1.55rem;
-  color: var(--muted);
-  text-align: left;
-`)
-
-const footerButtonsClass = cssClass("pinsFooterBtns", css`
-  display: flex;
-  gap: 10px;
-`)
-
-const footerBtnClass = cssClass("pinsFooterBtn", css`
-  width: auto;
-  min-width: 100px;
-  height: 44px;
-  padding: 0 18px;
-  font-size: var(--text-small);
-`)

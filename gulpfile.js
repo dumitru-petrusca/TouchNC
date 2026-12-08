@@ -55,7 +55,7 @@ function inlineManifoldWasm() {
 
 function js() {
   return rollup({
-    input: ['dist/src/http/socket.js'],
+    input: ['dist/src/main.js'],
     // 'module' is only imported by manifold-3d when running under Node
     external: ['module'],
     plugins: [
@@ -70,25 +70,6 @@ function js() {
     sourcemap: true,
     inlineDynamicImports: true,
   }));
-}
-
-function lang() {
-  let lang = parseArgs().lang;
-  return gulp.src('dist/src/app.js')
-      .pipe(removeCode({de_lang_disabled: lang !== 'de'}))
-      .pipe(removeCode({en_lang_disabled: lang !== 'en'}))
-      .pipe(removeCode({es_lang_disabled: lang !== 'es'}))
-      .pipe(removeCode({fr_lang_disabled: lang !== 'fr'}))
-      .pipe(removeCode({it_lang_disabled: lang !== 'it'}))
-      .pipe(removeCode({ja_lang_disabled: lang !== 'ja'}))
-      .pipe(removeCode({hu_lang_disabled: lang !== 'hu'}))
-      .pipe(removeCode({pl_lang_disabled: lang !== 'pl'}))
-      .pipe(removeCode({ptbr_lang_disabled: lang !== 'ptbr'}))
-      .pipe(removeCode({ru_lang_disabled: lang !== 'ru'}))
-      .pipe(removeCode({tr_lang_disabled: lang !== 'tr'}))
-      .pipe(removeCode({uk_lang_disabled: lang !== 'uk'}))
-      .pipe(removeCode({zh_cn_lang_disabled: lang !== 'zh_cn'}))
-      .pipe(gulp.dest('./dist/src/'));
 }
 
 function min() {
@@ -191,9 +172,9 @@ gulp.task('run-electron', async () => {
   });
 });
 
-gulp.task('run', gulp.series(ts, js, scss, lang, html, 'run-electron'));
+gulp.task('run', gulp.series(ts, js, scss, html, 'run-electron'));
 gulp.task('electron',
-    gulp.series(clean, ts, js, scss, lang, min, html, buildElectron));
+    gulp.series(clean, ts, js, scss, min, html, buildElectron));
 
-gulp.task('compile', gulp.series(ts, js, scss, lang, html, buildElectron));
-gulp.task('package', gulp.series(clean, ts, js, scss, lang, min, html, zip));
+gulp.task('compile', gulp.series(ts, js, scss, html, buildElectron));
+gulp.task('package', gulp.series(clean, ts, js, scss, min, html, zip));

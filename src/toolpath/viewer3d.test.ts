@@ -39,7 +39,7 @@ jest.mock('three/examples/jsm/controls/OrbitControls.js', () => {
 import * as THREE from 'three';
 import {BoxBounds, visibleSceneBounds, Viewer3D} from './viewer3d';
 import {buildModel, GCodeModel, MoveKind, Tool} from './gcodeModel';
-import {Coordinate} from '../events/eventbus';
+import {Coordinate, themeChannel} from '../events/eventbus';
 import {StockBox, StockMesh} from './stockBox';
 
 // ------------------------------------------------------------------ test environment
@@ -241,14 +241,14 @@ describe('Viewer3D setup', () => {
     const v = new Viewer3D(container());
     expect(inner(v).scene.background.getHexString()).toBe('123456');
     document.documentElement.style.setProperty('--viewer-bg', '#abcdef');
-    window.dispatchEvent(new Event('themechange'));
+    themeChannel.sendEvent('Light');
     expect(inner(v).scene.background.getHexString()).toBe('abcdef');
   });
 
   test('without a theme colour the background stays as it was', () => {
     const v = new Viewer3D(container());
     const before = inner(v).scene.background.getHexString();
-    window.dispatchEvent(new Event('themechange'));
+    themeChannel.sendEvent('Light');
     expect(inner(v).scene.background.getHexString()).toBe(before);
   });
 
@@ -263,7 +263,7 @@ describe('Viewer3D setup', () => {
     expect(inner(v).rapids).toBeUndefined();
     // the theme listener is gone
     document.documentElement.style.setProperty('--viewer-bg', '#112233');
-    window.dispatchEvent(new Event('themechange'));
+    themeChannel.sendEvent('Light');
     expect(inner(v).scene.background.getHexString()).not.toBe('112233');
   });
 });

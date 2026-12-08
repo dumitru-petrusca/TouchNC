@@ -1,5 +1,5 @@
 import {LinePos, Word, ParsedLine} from './types';
-import {Toolpath} from './toolpath';
+import type {Toolpath} from './toolpath';
 
 // http://reprap.org/wiki/G-code#Special_fields
 // The checksum "cs" for a GCode string "cmd" (including its line number) is computed
@@ -44,15 +44,12 @@ export function parseLine(line: string, toolpath: Toolpath) {
   for (linePos.pos = 0; linePos.pos < linePos.line.length;) {
     const letter = linePos.line[linePos.pos++].toUpperCase();
 
+    // G-code parameters (#1=..., X#1) are not supported: the preview skips them
     if (letter == '#') {
-      //TODO-dp
-      // const status = assign_param(s);
       console.error("OOPS, we cannot handle #")
       continue;
     }
 
-    //TODO-dp
-    // const value = read_number(s, false);
     const value = readFloat(linePos);
     if (isNaN(value)) {
       console.error("Bad GCode number: " + linePos.line);
@@ -78,9 +75,6 @@ export function parseLine(line: string, toolpath: Toolpath) {
     console.error("GCode checksum failed: " + rawLine)
     parsedLine.err = true; // checksum failed
   }
-
-  //TODO-dp
-  // perform_assignments();
 
   interpret(parsedLine, toolpath);
 }

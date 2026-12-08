@@ -1,6 +1,8 @@
+import type {TabPage} from './tabs';
 
+/** The tabs a machine type (mill, lathe) has: null for a tab it does not have. */
 export interface MachineUI {
-  manualTab(): HTMLElement | null;
-  programTab(): HTMLElement | null;
-  toolsTab(): HTMLElement | null;
+  manualTab(): TabPage | null;
+  programTab(): TabPage | null;
+  toolsTab(): TabPage | null;
 }

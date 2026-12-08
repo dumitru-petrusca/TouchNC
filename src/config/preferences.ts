@@ -11,7 +11,7 @@ import {
 } from './settings';
 import { sendHttpRequest, writeFile } from '../http/http';
 import { messages } from '../messages/messages';
-import { KEYBOARD_JOGGING_ONLY } from "../machine/jogPanel";
+import { KEYBOARD_JOGGING_ONLY } from "./jogConfig";
 import { applyTheme, savedTheme, THEMES } from "../ui/theme";
 
 const preferencesFileName = "touchnc.json";

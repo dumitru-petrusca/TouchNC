@@ -11,7 +11,7 @@ jest.mock('./machine', () => ({
 jest.mock('../dialog/alertdlg', () => ({
   AlertDialog: jest.fn(),
 }));
-jest.mock('../ui/ui', () => ({
+jest.mock('../ui/feedback', () => ({
   beep: jest.fn(),
 }));
 
@@ -31,8 +31,10 @@ jest.mock('../config/preferences', () => ({
 import {sendCommand} from '../http/http';
 import {setCurrentToolOffset} from './tools';
 import {setAxisPosition} from './machine';
-import {probe} from './probe';
+import {initProbe, probe} from './probe';
 import {resetChannel} from '../events/eventbus';
+
+initProbe();  // main.ts registers the probe's reset listener at startup
 
 describe('Probe', () => {
   beforeEach(() => {

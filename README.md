@@ -62,12 +62,12 @@ $  gulp run --url http://localhost:8080
 ```
 or build the UI and open http://localhost:8080 in a browser:
 ```
-$  gulp package --lang en
+$  gulp package
 ```
 
 ### Proxy (real hardware)
 ```
-$  gulp package --lang en; .venv/bin/python fluidnc-web-sim.py 10.0.0.121
+$  gulp package; .venv/bin/python fluidnc-web-sim.py 10.0.0.121
 ```
 Serves the local `dist/index.html` on localhost:8080 and forwards HTTP and WebSocket traffic to the
 given FluidNC address, so you can test UI builds without uploading `index.html.gz`.
@@ -77,10 +77,11 @@ given FluidNC address, so you can test UI builds without uploading `index.html.g
 $  npm test              # unit tests (Jest, jsdom)
 $  npm run test:e2e      # builds the UI, then runs the end-to-end tests
 $  npm run test:e2e:only # end-to-end tests against the current dist/index.html
+$  npm run test:e2e:setup # once: download Playwright's Chromium
 ```
-The end-to-end tests (`e2e/`, [Playwright](https://playwright.dev)) drive the built UI in headless Chrome
-against `fluidnc-web-sim.py`. They need the Python venv above and an installed Google Chrome (or run
-`npx playwright install chromium` and set `E2E_CHANNEL=` to use Playwright's Chromium). Each test starts
+The end-to-end tests (`e2e/`, [Playwright](https://playwright.dev)) drive the built UI in headless Chromium
+against `fluidnc-web-sim.py`. They need the Python venv above and, once, `npx playwright install chromium`
+(Playwright's own Chromium; `E2E_CHANNEL=chrome` uses an installed Google Chrome instead). Each test starts
 its own simulator on free ports with a private copy of `test_files`, so tests run in parallel and can't
 affect each other or your files. The simulator runs with `--test-api` and `--speed 10`: the `/__sim/*`
 endpoints let a test read the machine state, see the commands the UI sent, raise alarms and move the

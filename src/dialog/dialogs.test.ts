@@ -62,3 +62,52 @@ describe('Shared dialogs (ConfirmDialog, AlertDialog, InputDialog)', () => {
     expect(document.querySelector('.modal')).toBeNull();
   });
 });
+
+describe('Shared dialogs: text, line breaks and markup (BUG.md #31)', () => {
+  afterEach(() => {
+    while (document.querySelector('.modal')) {
+      closeModal('');
+    }
+    document.body.innerHTML = '';
+  });
+
+  test('ConfirmDialog shows a crafted name as text and keeps line breaks', () => {
+    new ConfirmDialog('Delete file <img src=x onerror=alert(1)>?\nThis cannot be undone.');
+    expect(document.querySelector('.modal img')).toBeNull();
+    const text = document.querySelector('.dialogMessageText')!;
+    expect(text.textContent).toBe('Delete file <img src=x onerror=alert(1)>?\nThis cannot be undone.');
+    expect(document.querySelector('.title')!.textContent).toContain('Confirm Delete');
+  });
+
+  test('ConfirmDialog accepts elements for structure; danger and title come from their text', () => {
+    const b = document.createElement('b');
+    b.textContent = 'Facing';
+    new ConfirmDialog(['Run ', b, '?\n60 \u00d7 40 mm'], undefined, {});
+    expect(document.querySelector('.dialogMessageText b')!.textContent).toBe('Facing');
+    expect(document.querySelector('.dialogMessageText')!.textContent).toBe('Run Facing?\n60 \u00d7 40 mm');
+    expect([...document.querySelectorAll('button')].find(b => b.textContent == 'Yes')!.classList.contains('dialogPrimaryBtn')).toBe(true);
+    closeModal('');
+    new ConfirmDialog(['Clear ', document.createElement('span'), 'T2?']);
+    expect([...document.querySelectorAll('button')].find(b => b.textContent == 'Yes')!.classList.contains('dialogDangerBtn')).toBe(true);
+  });
+
+  test('AlertDialog and InputDialog render strings as text; Escape/backdrop cancel the input', () => {
+    new AlertDialog('Error', 'Could not open <b>x</b> & y');
+    expect(document.querySelector('.modal b')).toBeNull();
+    expect(document.querySelector('.textRow')!.textContent).toBe('Could not open <b>x</b> & y');
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
+    expect(document.querySelector('.modal')).toBeNull();
+
+    const submitted: string[] = [];
+    new InputDialog('Rename <i>it</i>', 'Name <u>here</u>:', '<s>old</s>', v => submitted.push(v));
+    expect(document.querySelector('.modal i, .modal u, .modal s')).toBeNull();
+    expect(document.querySelector('.dialogInputLabel')!.textContent).toBe('Name <u>here</u>:');
+    expect((document.querySelector('input.dialogInput') as HTMLInputElement).value).toBe('<s>old</s>');
+    (document.querySelector('.modal') as HTMLElement).click();
+    expect(document.querySelector('.modal')).toBeNull();
+    new InputDialog('T', '', 'v', v => submitted.push(v));
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+    expect(document.querySelector('.modal')).toBeNull();
+    expect(submitted).toEqual([]);
+  });
+});

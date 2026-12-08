@@ -1,6 +1,6 @@
 import {GET_PARSER_STATE_CMD, GET_TOOL_TABLE_CMD, sendCommandAndGetStatus} from '../http/http';
 import {currentModal, isInchMode, mmToCurrent, mmToDisplay} from './modal';
-import {toolChannel, unitChannel} from '../events/eventbus';
+import {toolChannel, toolTableChannel, unitChannel} from '../events/eventbus';
 import {range} from '../common/common';
 import {messages} from '../messages/messages';
 
@@ -32,15 +32,9 @@ const stored = (key: string) => typeof localStorage != 'undefined' ? localStorag
 const measured = new Set<number>(JSON.parse(stored(MEASURED_KEY) ?? '[]'));
 tools[0].offset = parseFloat(stored(REFERENCE_KEY) ?? '0') || 0;  // T1's absolute Z
 
-const listeners: (() => void)[] = [];
-
-/** Called whenever the tool table, the measured tools or the current tool change. */
-export function onToolsChanged(listener: () => void) {
-  listeners.push(listener);
-}
-
+/** Tells toolTableChannel's listeners that the tool table, the measured tools or the current tool changed. */
 function changed() {
-  listeners.forEach(l => l());
+  toolTableChannel.sendEvent();
 }
 
 function saveMeasured() {
@@ -148,11 +142,11 @@ function setTool(toolStr: string) {
 }
 
 export function requestTools() {
-  let hasToolTable = true // TODO-dp
-  if (hasToolTable) {
-    sendCommandAndGetStatus(GET_TOOL_TABLE_CMD);
-  }
+  sendCommandAndGetStatus(GET_TOOL_TABLE_CMD);
 }
 
-unitChannel.register(changed)
-toolChannel.register(changed)
+/** Registers the tool table's event listeners. Called once, by main.ts at startup. */
+export function initTools() {
+  unitChannel.register(changed)
+  toolChannel.register(changed)
+}

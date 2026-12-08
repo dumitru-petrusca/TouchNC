@@ -3,6 +3,7 @@ import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {GCodeModel, MoveKind, Tool} from './gcodeModel';
 import {StockBox, StockMesh} from './stockBox';
 import {cssVar} from '../ui/theme';
+import {themeChannel} from '../events/eventbus';
 
 export type ViewName = 'top' | 'front' | 'left' | 'right' | 'iso';
 
@@ -199,7 +200,7 @@ export class Viewer3D {
 
     this.scene.background = new THREE.Color(COLORS.background);
     this.applyTheme();
-    window.addEventListener('themechange', this.onThemeChange);
+    themeChannel.register(this.onThemeChange, 'viewer3d');
     this.camera = new THREE.OrthographicCamera(-50, 50, 50, -50, -10000, 10000);
     this.camera.up.set(0, 0, 1);
     this.scene.add(this.camera);
@@ -499,7 +500,7 @@ export class Viewer3D {
   }
 
   dispose() {
-    window.removeEventListener('themechange', this.onThemeChange);
+    themeChannel.unregister(this.onThemeChange);
     this.resizeObserver.disconnect();
     this.controls.dispose();
     this.setModel(undefined);

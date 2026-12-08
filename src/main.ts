@@ -1,6 +1,6 @@
-import {firmware} from './dialog/connectdlg';
-import {askMachineBbox, currentState, machine, MILL, requestModes} from './machine/machine';
-import {requestTools} from './machine/tools';
+import {ConnectDialog, firmware} from './dialog/connectdlg';
+import {askMachineBbox, currentState, machine, MILL, requestModes, setMachineProperties} from './machine/machine';
+import {initTools, requestTools} from './machine/tools';
 import {closeModal} from './dialog/modaldlg';
 import {tabSelectChannel} from './events/eventbus';
 import {addTab, createMainMenu, selectTab, Tab} from './ui/tabs';
@@ -13,6 +13,19 @@ import {wifiUI} from './config/wifi';
 import {SettingsUI} from './config/settingsui';
 import {unsafeWhileRunning} from './ui/ui';
 import {messagesSidebarButton, mountMessagesOverlay} from './messages/messagesui';
+import {initMessages} from './messages/messages';
+import {initProgram} from './ui/program';
+import {initProbe} from './machine/probe';
+import {initSocket, setupSocketWatchdog} from './http/socket';
+import {serverUrl, setServerUrl} from './http/http';
+import {registerClasses} from './ui/commonStyles';
+import {applyTheme, savedTheme} from './ui/theme';
+import {InputDialog} from './dialog/inputdlg';
+
+// The application entry point (the bundle is built from this file). Startup order:
+//   window.onload -> start(): register event listeners, apply styles and theme, ask for the server URL
+//   if needed -> connect(): firmware handshake (connect dialog), load preferences, open the socket
+//   -> each time the socket opens: initUI() builds the UI (once) and queries the controller.
 
 let app: HTMLElement
 
@@ -35,17 +48,17 @@ const buildUI = (container: HTMLElement) => {
 
     let manualTab = ui.manualTab();
     if (manualTab != null) {
-      addTab(new Tab(TAB_MANUAL, Icon.person, 'Manual Operation', manualTab));
+      addTab(new Tab(TAB_MANUAL, Icon.person, 'Manual Operation', manualTab.content, undefined, manualTab.primaryAction));
     }
 
     let programTab = ui.programTab();
     if (programTab != null) {
-      addTab(new Tab(TAB_PROGRAM, Icon.playCircle, 'CNC Program', programTab));
+      addTab(new Tab(TAB_PROGRAM, Icon.playCircle, 'CNC Program', programTab.content, undefined, programTab.primaryAction));
     }
 
     let toolsTab = ui.toolsTab();
     if (toolsTab != null) {
-      addTab(new Tab(TAB_TOOLS, Icon.tools, 'Tool Table', toolsTab, requestTools));
+      addTab(new Tab(TAB_TOOLS, Icon.tools, 'Tool Table', toolsTab.content, requestTools, toolsTab.primaryAction));
     }
 
     let preferencesUI = new SettingsUI(preferences, "preferences", {title: "Preferences", mode: "auto"});
@@ -64,18 +77,62 @@ const buildUI = (container: HTMLElement) => {
   }
 }
 
-tabSelectChannel.register(e => app.appendChild(e.content), "main", -10)
+/**
+ * Registers every module's event listeners, in a fixed order (listeners of equal weight run in
+ * registration order). Before this was explicit, they registered on import, in import order.
+ */
+function initModules() {
+  initMessages();
+  initTools();
+  initProgram();
+  initProbe();
+  tabSelectChannel.register(e => app.appendChild(e.content), "main", -10)
+  initSocket();
+}
 
-window.onbeforeunload = (event) => {
-  if (["Hold", "Run", "Jog"
-    , "Home"].includes(currentState.name)) {
+/** Page guards: no browser context menu; ask before leaving the page while the machine moves. */
+function installPageGuards() {
+  window.onbeforeunload = (event) => {
+    if (["Hold", "Run", "Jog"
+      , "Home"].includes(currentState.name)) {
+      event.preventDefault();
+    }
+  }
+
+  document.addEventListener("contextmenu", function (event) {
     event.preventDefault();
+  });
+}
+
+/** Starts the application; runs on window.onload. */
+export function start() {
+  initModules();
+  installPageGuards();
+  registerClasses();
+  applyTheme(savedTheme());
+  if (serverUrl() == "") {
+    new InputDialog("Please enter the server URL", "", "http://fluidnc.local", value => {
+      setServerUrl(value);
+      connect();
+    });
+  } else {
+    console.log(`Connecting to ${serverUrl()}`);
+    connect();
   }
 }
 
-document.addEventListener("contextmenu", function (event) {
-  event.preventDefault();
-});
+/** Firmware handshake, then preferences, then the socket (which builds the UI when it opens). */
+function connect() {
+  new ConnectDialog(firmware => {
+    setMachineProperties(firmware)
+    preferences.load().then(_ => {
+      applyTheme(preferences.theme());
+      setupSocketWatchdog(initUI);
+    })
+  });
+}
+
+window.onload = start;
 
 // document.addEventListener("touchstart", function (event) {
 //   if (event.touches.length > 1) {

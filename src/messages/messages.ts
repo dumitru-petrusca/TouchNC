@@ -103,4 +103,7 @@ function shouldIgnore(msg: string) {
 
 export let messages = new Messages()
 
-startupChannel.register(_ => messages.info("Welcome to TouchNC!"))
+/** Registers the message log's event listeners. Called once, by main.ts at startup. */
+export function initMessages() {
+  startupChannel.register(_ => messages.info("Welcome to TouchNC!"))
+}

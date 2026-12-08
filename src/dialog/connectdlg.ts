@@ -1,7 +1,7 @@
 import {label, panel} from '../ui/ui';
-import {closeModal, pushModal} from './modaldlg';
+import {closeModal} from './modaldlg';
 import {Consumer} from '../common/common';
-import {contentClass, modalClass} from './dialogStyles';
+import {DialogShell} from './dialogShell';
 import {css, cssClass} from '../ui/commonStyles';
 import {AlertDialog} from './alertdlg';
 import {sendHttpRequest} from '../http/http';
@@ -28,13 +28,16 @@ export class ConnectDialog {
 
   constructor(onConnect?: Consumer<Firmware>) {
     this.onSuccess = onConnect
-    let dialog = panel("", modalClass,
-        panel("", contentClass.plus(connectingCardClass), [
-          panel("", connectingDotClass),
-          label("", "Connecting to FluidNC\u2026", connectingClass),
-        ]));
-    document.body.appendChild(dialog)
-    pushModal(dialog, () => document.body.removeChild(dialog))
+    // A bare card (no header or footer) that the user can't dismiss: enableUI() closes it once the
+    // socket is open.
+    new DialogShell({
+      body: [
+        panel("", connectingDotClass),
+        label("", "Connecting to FluidNC\u2026", connectingClass),
+      ],
+      contentCss: connectingCardClass,
+      onDismiss: () => {},
+    })
     if (onConnect != null) {
       const url = "/command?plain=" + encodeURIComponent("[ESP800]");
       sendHttpRequest(url)

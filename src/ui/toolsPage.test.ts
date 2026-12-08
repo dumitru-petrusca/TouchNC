@@ -21,10 +21,8 @@ jest.mock('../machine/probe', () => ({
   probe: {isProbeMode: jest.fn(() => true), measure: jest.fn()},
 }));
 // the 3D viewer (three.js, manifold wasm) is not needed: only the program's tools and name
-const mockModelListeners: (() => void)[] = [];
 jest.mock('../toolpath/display', () => ({
   display: {
-    onModelChange: jest.fn((l: () => void) => mockModelListeners.push(l)),
     programTools: jest.fn(() => []),
     programName: jest.fn(() => undefined),
   },
@@ -42,6 +40,11 @@ import {processMachineState} from '../machine/machine';
 import {processTools, replaceTools, setCurrentToolOffset} from '../machine/tools';
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE} from '../config/preferences';
 import {Tool} from '../toolpath/gcodeModel';
+import {programModelChannel} from '../events/eventbus';
+import {initTools} from '../machine/tools';
+
+// the event listeners main.ts registers at startup
+initTools();
 
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
@@ -252,7 +255,7 @@ describe('Tools page', () => {
       expect(useProgramBtn().disabled).toBe(true);
       expect(useProgramBtn().textContent).toBe('Use program tools');
       programTools.mockReturnValue([tool({number: 2})]);
-      mockModelListeners.forEach(l => l());
+      programModelChannel.sendEvent();
       expect(useProgramBtn().disabled).toBe(false);
       expect(row(2).querySelector('.toolsTagProgram')).not.toBeNull();
     });
@@ -267,8 +270,9 @@ describe('Tools page', () => {
       useProgramBtn().click();
       expect(confirmCalls().length).toBe(1);
       const [text, action] = confirmCalls()[0];
-      expect(text).toContain('Replace the tool table with the tools of part&amp;1.nc?');
-      expect(text).toContain('T1 1/4 &lt;flat&gt;');
+      // plain text (the dialog renders it as text, BUG.md #31), one tool per line
+      expect(text).toContain('Replace the tool table with the tools of part&1.nc?\n');
+      expect(text).toContain('T1 1/4 <flat>\n');
       expect(text).toContain('T3 3 mm drill');
       expect(text).toContain('All lengths will need measuring.');
       expect(sent()).toEqual([]);

@@ -28,8 +28,9 @@ import {sendCommandAndGetStatus} from '../http/http';
 import {Numpad, NumpadType} from './numpad';
 import {axesDRO} from './dro';
 import {axisNames, processMachineState} from '../machine/machine';
-import {currentModal} from '../machine/modal';
+import {currentModal, processModal} from '../machine/modal';
 import {setProgramRunning} from './ui';
+import {machineSettings} from '../config/machinesettings';
 
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
@@ -68,7 +69,7 @@ describe('axes DRO', () => {
       }
     }
     expect(btn('zero-x').textContent).toContain('Zero');
-    expect(btn('lock-x').textContent).toContain('Locked');
+    expect(btn('lock-x').textContent).toBe('No MPG');  // config.yaml has no handwheel (not loaded)
     expect(btn('half-x').textContent).toBe('1/2');
     expect(btn('goto0-x').textContent).toContain('Go to 0');
     expect(btn('zero-y').title).toBe('Set Y to 0');
@@ -108,9 +109,11 @@ describe('axes DRO', () => {
     expect(sent()).toEqual(['G90 G0 Y0']);
   });
 
-  test('the lock button toggles the MPG lock of the axis', () => {
+  test('the lock button toggles the MPG lock of the axis', async () => {
+    await loadConfig('axes:\n  z:\n    mpg:\n      a_pin: gpio.32\n');
     tap('lock-z');
     expect(sent()).toEqual(['$TLZ']);
+    machineSettings.settings = undefined;
   });
 
   test('tapping the position opens a numpad that reads, sets and moves to the position', () => {
@@ -136,4 +139,84 @@ describe('axes DRO', () => {
     expect(sent()).toEqual([]);
     expect(Numpad).not.toHaveBeenCalled();
   });
+
+  test('refreshes the MPG buttons once machineSettings finishes loading asynchronously', async () => {
+    machineSettings.settings = undefined;
+    const lockX = btn('lock-x');
+    const lockY = btn('lock-y');
+
+    // Status arrives before config.yaml has finished loading: buttons show "No MPG".
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|MPG:1>');
+    expect(lockX.textContent).toBe('No MPG');
+    expect(lockX.disabled).toBe(true);
+    expect(lockY.textContent).toBe('No MPG');
+    expect(lockY.disabled).toBe(true);
+
+    // config.yaml loads asynchronously with X MPG configured: X updates immediately without a tab switch.
+    await loadConfig('axes:\n  x:\n    mpg:\n      a_pin: gpio.32\n');
+    expect(lockX.textContent).toContain('Unlocked');
+    expect(lockX.disabled).toBe(false);
+    expect(lockY.textContent).toBe('No MPG');
+    expect(lockY.disabled).toBe(true);
+
+    // locked by the controller
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|MPG:0>');
+    expect(lockX.textContent).toContain('Locked');
+    expect(lockX.disabled).toBe(false);
+
+    // Transitioning Run -> Idle without an MPG state change keeps unconfigured axes disabled.
+    processMachineState('<Run|MPos:0,0,0|FS:0,0|MPG:1>');
+    expect(lockX.disabled).toBe(true);
+    expect(lockY.disabled).toBe(true);
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|MPG:1>');
+    expect(lockX.disabled).toBe(false);
+    expect(lockY.disabled).toBe(true);
+
+    machineSettings.settings = undefined;
+  });
+
+  test('the row controls are disabled while a program runs or is paused', () => {
+    const controls = () => ['wpos-x', 'zero-x', 'half-x', 'goto0-x', 'zero-y'].map(btn);
+    expect(controls().every(b => !b.disabled)).toBe(true);
+    processMachineState('<Run|MPos:0,0,0|FS:0,0>');
+    expect(controls().every(b => b.disabled)).toBe(true);
+    processMachineState('<Hold:0|MPos:0,0,0|FS:0,0>');
+    expect(controls().every(b => b.disabled)).toBe(true);
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+    expect(controls().every(b => !b.disabled)).toBe(true);
+  });
+
+  test('every copy follows the machine, also one that is not in the page (a hidden tab)', () => {
+    const hidden = axesDRO();  // another tab's copy, detached
+    const inHidden = (id: string) => hidden.querySelector(`#${id}`) as HTMLButtonElement;
+    processMachineState('<Run|MPos:25.4,5,15|FS:0,0|WCO:0,0,0>');
+    expect(inHidden('wpos-x').textContent).toBe('25.40');
+    expect(inHidden('zero-x').disabled).toBe(true);
+    expect(btn('wpos-x').textContent).toBe('25.40');
+
+    // a units change ($G report) shows the positions in the new units, in every copy
+    processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T0 F0 S0]');
+    expect(inHidden('wpos-x').textContent).toBe('1.000');
+    expect(btn('wpos-x').textContent).toBe('1.000');
+    expect((hidden.querySelector('#mpos-x') as HTMLElement).textContent).toBe('1.000');
+    processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]');
+    processMachineState('<Idle|MPos:25.4,5,15|FS:0,0|WCO:0,0,0>');
+  });
+
+  test('a new copy shows the current values at once', () => {
+    processMachineState('<Idle|MPos:7,8,9|FS:0,0|WCO:0,0,0>');
+    const late = axesDRO();
+    expect((late.querySelector('#wpos-y') as HTMLElement).textContent).toBe('8.00');
+    expect((late.querySelector('#mpos-z') as HTMLElement).textContent).toBe('9.00');
+  });
 });
+
+/** Loads config.yaml (the machine settings) from `yaml`. */
+async function loadConfig(yaml: string) {
+  const spy = jest.spyOn(machineSettings, 'loadSettings').mockResolvedValue(machineSettings.parseSettings(yaml));
+  try {
+    await machineSettings.load();
+  } finally {
+    spy.mockRestore();
+  }
+}

@@ -1,146 +1,295 @@
-import {string} from './settings';
+/**
+ * A small YAML reader/writer for FluidNC's config.yaml.
+ *
+ * FluidNC's config is a tree of `key: value` lines nested by indentation. The document keeps every line as it
+ * was read (comments, blank lines, quotes, indentation, key order and keys nobody here knows about) so that
+ * saving changes only the lines that were edited. Changed values are rewritten as `key: value`; new keys are
+ * inserted next to the keys written just before them (see `touch`).
+ *
+ * Every line whose first non-blank character is `#` is a comment, as in FluidNC. Keys are matched without
+ * regard to case, as FluidNC does.
+ */
+export class YamlNode {
+  key: string
+  value: string                // the scalar value, without quotes; "" for groups
+  indent: number
+  children: YamlNode[] = []
+  trivia: string[] = []        // comment and blank lines just before this line
+  raw?: string                 // the line as read; undefined once the line has to be generated
+  emptyGroup = false           // written as `key: { }`
+  parent?: YamlNode
 
-const enabledField = "__enabled";
-const empty = yamlObject(true)
+  constructor(key: string, value: string, indent: number) {
+    this.key = key;
+    this.value = value;
+    this.indent = indent;
+  }
+
+  isGroup = () => this.children.length > 0 || this.emptyGroup;
+
+  header(): string {
+    if (this.raw != undefined) {
+      return this.raw
+    }
+    const value = this.children.length == 0 && this.emptyGroup ? "{ }" : this.value
+    return " ".repeat(this.indent) + this.key + ":" + (value == "" ? "" : " " + value)
+  }
+
+  clone(parent?: YamlNode): YamlNode {
+    const n = new YamlNode(this.key, this.value, this.indent)
+    n.trivia = [...this.trivia]
+    n.raw = this.raw
+    n.emptyGroup = this.emptyGroup
+    n.parent = parent
+    n.children = this.children.map(c => c.clone(n))
+    return n
+  }
+}
 
 export class YAML {
-  yml: Record<string, any> = yamlObject(true)
+  private root = new YamlNode("", "", -1)
+  private trailing: string[] = []
+  private eol = "\n"
+  private finalNewline = true
+  // for each group, the child last written by setValue/ensureGroup: new keys are inserted after it
+  private cursors = new Map<YamlNode, YamlNode>()
 
   parse(yamlString: string): YAML {
-    const lines = yamlString.split("\n")
-    const stack: { [key: string]: any }[] = [yamlObject(true)]
-    const indentStack: number[] = [-1]
-    for (let i = 0; i < lines.length; i++) {
-      let line = lines[i]
-      let disabled = line.trim().startsWith("##");
-      if (disabled) {
-        line = line.substring(line.indexOf("##") + 2)
-      } else if (line.trim().startsWith("#")) {
+    this.eol = yamlString.includes("\r\n") ? "\r\n" : "\n"
+    this.finalNewline = yamlString.endsWith("\n")
+    const lines = yamlString.split(/\r?\n/)
+    if (this.finalNewline) {
+      lines.pop()
+    }
+    this.root = new YamlNode("", "", -1)
+    const stack: YamlNode[] = [this.root]
+    let trivia: string[] = []
+    for (const line of lines) {
+      const text = line.trim()
+      if (text == "" || text.startsWith("#") || !text.includes(":")) {
+        trivia.push(line)   // blank line, comment, or something we can't read: kept as is
         continue
       }
-      if (line.trim().length == 0) continue;  // Skip empty lines
-      const indent = line.search(/\S/) // Count leading spaces
-      line = line.trim()
-      while (indentStack[indentStack.length - 1] >= indent) {
+      const indent = line.search(/\S/)
+      while (stack[stack.length - 1].indent >= indent) {
         stack.pop()
-        indentStack.pop()
       }
-      let key = line.substring(0, line.indexOf(":")).trim()
-      let value: any = line.substring(line.indexOf(":") + 1).trim()
-      if (value.startsWith("\"")) {
-        value = value.substring(1, value.length - 1)
+      const colon = text.indexOf(":")
+      const value = text.substring(colon + 1).trim()
+      const node = new YamlNode(text.substring(0, colon).trim(), unquote(value), indent)
+      node.raw = line
+      node.trivia = trivia
+      trivia = []
+      if (value.match(/^\{.*}$/)) {
+        node.emptyGroup = true
+        node.value = ""
       }
-      if (value.match("{.*}")) { // empty object
-        value = empty
-      }
-      const obj = stack[stack.length - 1]
+      const parent = stack[stack.length - 1]
+      node.parent = parent
+      parent.children.push(node)
       if (value == "") {
-        obj[key] = yamlObject(!disabled)
-        stack.push(obj[key])
-        indentStack.push(indent)
-      } else {
-        obj[key] = value
+        stack.push(node)   // may have children
       }
     }
-    this.yml = stack[0]
-    this.finish(this.yml)
+    this.trailing = trivia
     return this
   }
 
-  finish(obj: Record<string, any>) {
-    for (const key of Object.keys(obj)) {
-      let child = obj[key];
-      if (typeof child == "object") {
-        this.finish(child)
-        if (Object.keys(child).length == 1 && child != empty) { // object with 1 child is empty, only has __enabled field
-          obj[key] = ""
+  clone(): YAML {
+    const yml = new YAML()
+    yml.root = this.root.clone()
+    yml.trailing = [...this.trailing]
+    yml.eol = this.eol
+    yml.finalNewline = this.finalNewline
+    return yml
+  }
+
+  /** The value at `path` for a scalar, the node for a group, or undefined if there is nothing there. */
+  get(path: string): string | YamlNode | undefined {
+    const node = this.find(path)
+    if (node == undefined) {
+      return undefined
+    }
+    return node.isGroup() ? node : node.value
+  }
+
+  has = (path: string): boolean => this.find(path) != undefined;
+
+  /** The keys of the groups directly under `path`. */
+  groupKeys = (path: string): string[] => this.find(path)?.children.filter(c => c.isGroup()).map(c => c.key) ?? [];
+
+  /**
+   * Calls `settingConsumer` for every scalar and `groupConsumer` for every group, in document order.
+   * Returning false from `groupConsumer` skips the group's children.
+   */
+  traverse(settingConsumer: (path: string, value: string) => void,
+           groupConsumer: (path: string) => boolean | void) {
+    const walk = (node: YamlNode, path: string) => {
+      for (const child of node.children) {
+        const childPath = path + "/" + child.key
+        if (!child.isGroup()) {
+          settingConsumer(childPath, child.value)
+        } else if (groupConsumer(childPath) !== false) {
+          walk(child, childPath)
         }
       }
     }
+    walk(this.root, "")
   }
 
-  get(path: string): any | undefined {
-    let obj = this.yml
-    for (const part of path.substring(1).split("/")) {
-      if (obj && typeof obj === 'object' && obj.hasOwnProperty(part)) {
-        obj = obj[part]
+  /** Sets a scalar, creating it (and its parent groups) if needed. An unchanged value keeps its line as is. */
+  setValue(path: string, value: string) {
+    const parts = splitPath(path)
+    const parent = this.ensure(parts.slice(0, -1))
+    const key = parts[parts.length - 1]
+    let node = findChild(parent, key)
+    if (node == undefined) {
+      node = this.insert(parent, new YamlNode(key, value, childIndent(parent)))
+    } else if (!node.isGroup() && node.value !== value) {
+      node.value = value
+      node.raw = undefined
+    }
+    this.cursors.set(parent, node)
+  }
+
+  /** Makes sure the group at `path` exists; returns true if it had to be created. */
+  ensureGroup(path: string): boolean {
+    const existed = this.has(path)
+    this.ensure(splitPath(path))
+    return !existed
+  }
+
+  /** The next key inserted next to the one at `path` goes just before it. */
+  insertBefore(path: string) {
+    const node = this.find(path)
+    if (node?.parent != undefined) {
+      const i = node.parent.children.indexOf(node)
+      if (i > 0) {
+        this.cursors.set(node.parent, node.parent.children[i - 1])
       } else {
-        return undefined
+        this.cursors.delete(node.parent)
       }
     }
-    return obj
   }
 
-  traverse(settingConsumer: (path: string, value: string) => void,
-           groupConsumer: (path: string, enabled: boolean) => void) {
-    return this.iterate_(this.yml, "", settingConsumer, groupConsumer)
-  }
-
-  iterate_(obj: Record<string, any> | string, path: string,
-           settingConsumer: (path: string, value: string) => void,
-           groupConsumer: (path: string, enabled: boolean) => void) {
-    if (typeof obj == "string") {
-      settingConsumer(path, obj)
+  /** Removes everything at `path`. Comments just above a removed key are kept (moved to the next line). */
+  delete(path: string) {
+    const parts = splitPath(path)
+    const parent = this.find(parts.slice(0, -1))
+    if (parent == undefined) {
       return
     }
-    groupConsumer(path, obj[enabledField])
-    for (const key of Object.keys(obj)) {
-      if (key != enabledField) {
-        this.iterate_(obj[key], path + "/" + key, settingConsumer, groupConsumer)
+    let node: YamlNode | undefined
+    while ((node = findChild(parent, parts[parts.length - 1])) != undefined) {
+      const comments = node.trivia.filter(line => line.trim() != "")
+      const next = nextNode(node)
+      parent.children.splice(parent.children.indexOf(node), 1)
+      if (next) {
+        next.trivia.unshift(...comments)
+      } else {
+        this.trailing.unshift(...comments)
+      }
+      if (parent != this.root && parent.children.length == 0) {
+        parent.emptyGroup = true
+        parent.raw = undefined
       }
     }
   }
 
-  setGroup(path: string, enabled: boolean) {
-    this.setValue(path + "/" + enabledField, enabled)
-  }
-
-  setValue(path: string, value: any = undefined) {
-    let fields = path.substring(1).split("/");
-    let obj = this.yml
-    for (let i = 0; i < fields.length - 1; i++) {
-      let f = fields[i]
-      obj = obj[f] == undefined ? (obj[f] = {}) : obj[f];
-    }
-    if (value != undefined) {
-      obj[fields[fields.length - 1]] = value
+  /** Removes the group at `path` if nothing is left in it. */
+  deleteIfEmpty(path: string) {
+    const node = this.find(path)
+    if (node != undefined && node.children.length == 0) {
+      this.delete(path)
     }
   }
 
   serialize(): string {
-    return toYAML("", this.yml, "", true)
+    const lines: string[] = []
+    const emit = (node: YamlNode) => {
+      lines.push(...node.trivia, node.header())
+      node.children.forEach(emit)
+    }
+    this.root.children.forEach(emit)
+    lines.push(...this.trailing)
+    return lines.join(this.eol) + (this.finalNewline && lines.length > 0 ? this.eol : "")
+  }
+
+  private find(path: string | string[]): YamlNode | undefined {
+    let node: YamlNode | undefined = this.root
+    for (const part of typeof path == "string" ? splitPath(path) : path) {
+      node = findChild(node, part)
+      if (node == undefined) {
+        return undefined
+      }
+    }
+    return node
+  }
+
+  // Finds or creates the groups along `parts`, marking each one as written.
+  private ensure(parts: string[]): YamlNode {
+    let node = this.root
+    for (const part of parts) {
+      let child = findChild(node, part)
+      if (child == undefined) {
+        child = new YamlNode(part, "", childIndent(node))
+        child.emptyGroup = true
+        child.trivia = [""]   // a blank line before each new group
+        this.insert(node, child)
+      }
+      this.cursors.set(node, child)
+      node = child
+    }
+    return node
+  }
+
+  // Inserts after the sibling written last, or first if none was written yet.
+  private insert(parent: YamlNode, node: YamlNode): YamlNode {
+    if (parent.children.length == 0 && parent != this.root && (parent.emptyGroup || parent.value != "")) {
+      // `key: { }` or `key: value` becomes a group
+      parent.emptyGroup = false
+      parent.value = ""
+      parent.raw = undefined
+    }
+    const cursor = this.cursors.get(parent)
+    const index = cursor == undefined ? 0 : parent.children.indexOf(cursor) + 1
+    parent.children.splice(index, 0, node)
+    node.parent = parent
+    return node
   }
 }
 
-function yamlObject(enabled: boolean): Record<string, any> {
-  let obj: Record<string, any> = {};
-  obj[enabledField] = enabled
-  return obj;
+function splitPath(path: string): string[] {
+  return path.split("/").filter(p => p != "")
 }
 
-function toYAML(name: string, value: Record<string, any>, indent: string, enabled: boolean) {
-  if (typeof value != "object") {
-    let comment = enabled ? "" : "##"
-    return comment + indent + name + (": " + value).trim() + "\n"
-  }
-
-  if (value[enabledField] == undefined) {
-    throw new Error(`__enabled field missing in group '${name}': ` + JSON.stringify(value))
-  }
-
-  let isRoot = name == ""
-  enabled = enabled && value[enabledField]
-  let comment = enabled ? "" : "##"
-  let yaml = isRoot ? "" : "\n" + comment + indent + name + ":"
-  if (Object.keys(value).length == 1) { // Object is empty
-    return yaml + " { }\n"
-  }
-  yaml += isRoot ? "" : "\n"
-  indent += isRoot ? "" : "  "
-  for (const key of Object.keys(value)) {
-    if (key != enabledField) {
-      yaml += toYAML(key, value[key], indent, enabled)
+// The last child with this key (later duplicates win, as when the file is read by FluidNC).
+function findChild(node: YamlNode, key: string): YamlNode | undefined {
+  const k = key.toLowerCase()
+  for (let i = node.children.length - 1; i >= 0; i--) {
+    if (node.children[i].key.toLowerCase() == k) {
+      return node.children[i]
     }
   }
-  return yaml
+  return undefined
+}
+
+function childIndent(node: YamlNode): number {
+  return node.children.length > 0 ? node.children[0].indent : node.indent < 0 ? 0 : node.indent + 2
+}
+
+// The node written after `node` and its children, if any.
+function nextNode(node: YamlNode): YamlNode | undefined {
+  for (let n: YamlNode | undefined = node; n?.parent != undefined; n = n.parent) {
+    const siblings = n.parent.children
+    const i = siblings.indexOf(n)
+    if (i + 1 < siblings.length) {
+      return siblings[i + 1]
+    }
+  }
+  return undefined
+}
+
+function unquote(value: string): string {
+  return value.startsWith("\"") ? value.substring(1, value.length - 1) : value
 }

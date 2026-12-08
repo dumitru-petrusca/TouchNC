@@ -16,26 +16,18 @@ const mockSimulateGrid = jest.fn();
 
 jest.mock('../machine/machine', () => {
   const {Coordinate, State} = require('../events/eventbus');
+  const {AxisLimits} = jest.requireActual('../machine/machine');
   return {
     currentState: new State(),
     wposToXYZ: (s: any) => new Coordinate(s.wpos[0], s.wpos[1], s.wpos[2]),
-    get xHomePos() {
-      return mockEnv.xHomePos;
-    },
-    get yHomePos() {
-      return mockEnv.yHomePos;
-    },
-    get xMaxTravel() {
-      return mockEnv.xMaxTravel;
-    },
-    get yMaxTravel() {
-      return mockEnv.yMaxTravel;
-    },
-    get xHomeDir() {
-      return mockEnv.xHomeDir;
-    },
-    get yHomeDir() {
-      return mockEnv.yHomeDir;
+    // the real per-axis limits class, with the values of mockEnv
+    machineLimits: {
+      get x() {
+        return Object.assign(new AxisLimits(), {homePos: mockEnv.xHomePos, maxTravel: mockEnv.xMaxTravel, homeDir: mockEnv.xHomeDir});
+      },
+      get y() {
+        return Object.assign(new AxisLimits(), {homePos: mockEnv.yHomePos, maxTravel: mockEnv.yMaxTravel, homeDir: mockEnv.yHomeDir});
+      },
     },
   };
 });
@@ -460,13 +452,13 @@ describe('ToolPathDisplay validation', () => {
     expect(l.display.validationErrors()).toEqual([]);
   });
 
-  test('a clean program is reported as checked, with an escaped file name', async () => {
+  test('a clean program is reported as checked, with the file name as plain text (BUG.md #58)', async () => {
     const l = load();
     const info = jest.spyOn(l.messages, 'info');
     l.display.setGcodeFile(file('<a>&b.nc', CLEAN));
     l.display.element('preview');
     await jest.advanceTimersByTimeAsync(20);
-    expect(info).toHaveBeenCalledWith('&lt;a&gt;&amp;b.nc: checked, no problems found');
+    expect(info).toHaveBeenCalledWith('<a>&b.nc: checked, no problems found');
     expect(l.display.validationErrors()).toEqual([]);
   });
 
@@ -524,7 +516,7 @@ describe('ToolPathDisplay public API', () => {
   test('model listeners are told about loads, draws and clears', async () => {
     const l = load();
     const listener = jest.fn();
-    l.display.onModelChange(listener);
+    l.bus.programModelChannel.register(listener);
     l.display.setGcodeFile(file('a.nc', CLEAN));
     expect(listener).toHaveBeenCalledTimes(1);
     l.display.element('preview');

@@ -4,13 +4,23 @@ import { Icon, svgIcon } from './icons';
 import { sendCommandAndGetStatus } from '../http/http';
 import { css, cssClass } from './commonStyles';
 import { row, column } from './panel';
+import { currentState, runningOrHeld } from '../machine/machine';
+import { followMachine, LastShown, setControlsEnabled } from './stateView';
 
+/** Three MDI lines (the lathe's Manual tab), disabled while a program runs. */
 export function mdi() {
-  return column('mdi')
+  const e = column('mdi')
     .add("1fr", mdiInput('mditext0'))
     .add("1fr", mdiInput('mditext1'))
     .add("1fr", mdiInput('mditext2'))
     .build()
+  const running = new LastShown<boolean>()
+  followMachine(() => {
+    if (running.changed(runningOrHeld(currentState))) {
+      setControlsEnabled(e, !runningOrHeld(currentState))
+    }
+  }, 'mdi')
+  return e
 }
 
 /**

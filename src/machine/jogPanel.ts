@@ -9,21 +9,23 @@ import { SettingButtonGroup } from '../ui/toggleButton';
 import { preferences } from '../config/preferences';
 import { machineSettings } from '../config/machinesettings';
 import { JogDebouncer } from './jogDebouncer';
+import { KEYBOARD_JOGGING_ONLY } from '../config/jogConfig';
+import { EventChannel } from '../events/eventchannel';
 
 /** Jogging is not allowed while a program runs; set by ui/program.ts from the machine state. */
 let joggingAllowed = true;
-const joggingListeners: (() => void)[] = [];
+/** Tells the jog panels when jogging becomes allowed or not (only this module's panels listen). */
+const joggingAllowedChannel = new EventChannel<boolean>();
 
 export function setJoggingAllowed(allowed: boolean) {
   if (allowed != joggingAllowed) {
     joggingAllowed = allowed;
-    joggingListeners.forEach(f => f());
+    joggingAllowedChannel.sendEvent(allowed);
   }
 }
 
 const STEP = "step";
 const debounceDelayMs = 100
-export const KEYBOARD_JOGGING_ONLY = true
 
 type Axis = "X" | "Y" | "Z"
 type Dir = "-" | "+"
@@ -180,7 +182,7 @@ export class JogPanel {
         b.style.opacity = enabled ? '' : '0.4';  // the selected speed has an inline colour: dim instead
       }
     };
-    joggingListeners.push(updateEnabled);
+    joggingAllowedChannel.register(updateEnabled, 'jog-panel');
     setTimeout(updateEnabled);
     if (KEYBOARD_JOGGING_ONLY) {
       return panel('', keyboardJogPanelClass, [

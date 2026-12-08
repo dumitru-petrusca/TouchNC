@@ -17,8 +17,9 @@ test.describe('settings', () => {
 
     const config = path.join(sim.files, 'mill', 'localfs', 'config.yaml');
     await expect.poll(() => fs.readFileSync(config, 'utf-8')).toMatch(/^name: E2E Mill$/m);
-    // the rest of the file survived the round trip
-    expect(fs.readFileSync(config, 'utf-8')).toMatch(/board: ESP32v4/);
+    // the rest of the file survived the round trip unchanged (comments and quotes included)
+    const original = fs.readFileSync(path.join(process.cwd(), 'test_files', 'mill', 'localfs', 'config.yaml'), 'utf-8');
+    expect(fs.readFileSync(config, 'utf-8')).toBe(original.replace(/^name: .*$/m, 'name: E2E Mill'));
   });
 
   test('Preferences are stored on the controller and survive a reload', async ({ui, sim}) => {
@@ -28,7 +29,15 @@ test.describe('settings', () => {
     await theme.selectOption({label: 'Light'});
 
     const prefs = path.join(sim.files, 'mill', 'localfs', 'touchnc.json');
-    await expect.poll(() => JSON.parse(fs.readFileSync(prefs, 'utf-8')).Theme).toBe('Light');
+    // the simulator may be halfway through writing the file: treat unreadable JSON as "not yet"
+    const savedTheme = () => {
+      try {
+        return JSON.parse(fs.readFileSync(prefs, 'utf-8')).Theme;
+      } catch {
+        return undefined;
+      }
+    };
+    await expect.poll(savedTheme).toBe('Light');
 
     await ui.reload();
     await ui.locator('#Preferences').click();

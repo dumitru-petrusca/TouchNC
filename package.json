@@ -43,8 +43,9 @@
   "main": "main.js",
   "scripts": {
     "test": "jest",
-    "test:e2e": "gulp package --lang en && playwright test",
-    "test:e2e:only": "playwright test"
+    "test:e2e": "gulp package && playwright test",
+    "test:e2e:only": "playwright test",
+    "test:e2e:setup": "playwright install chromium"
   },
   "bugs": {
     "url": "https://github.com/dumitru-petrusca/TouchNC/issues"

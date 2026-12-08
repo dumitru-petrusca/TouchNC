@@ -1,45 +1,36 @@
 import { axesDRO } from './dro';
 import { createOverridesPanel } from '../machine/override';
-import { label, panel, toggleFullscreen, unsafeWhileRunning } from './ui';
-import { navRowClass, tabletTabClass } from './commonStyles';
-import { createMenu, MenuItem } from './menu';
-import { StatusDialog } from '../dialog/statusdlg';
-import { PinsDialog } from '../dialog/pinsdlg';
-import { FSDialog } from '../fs/fsdialog';
-import { FSType } from '../fs/fs';
-import { currentState, homeAll, restart, unlock } from '../machine/machine';
-import { btnIcon, button, labelledButton } from './button';
-import {
-  toggleCoolantState,
-  toggleCoordinateSystem,
-  toggleDistanceMode,
-  toggleSpindleState,
-  toggleUnits
-} from '../machine/modal';
-import { canStopProgram, stopProgram, toolPathPanel } from './program';
+import { panel, unsafeWhileRunning } from './ui';
+import { tabletTabClass } from './commonStyles';
+import { toolPathPanel } from './program';
 import { display } from '../toolpath/display';
 import { toolsPanel } from './toolsPage';
-import { Icon } from './icons';
 import { row } from './panel';
 import { MachineUI } from "./machine";
+import { TabPage } from './tabs';
+import { navBar } from './navBar';
 
-import {manualPanel} from './conversational';
-import {openCalculator} from './numpad';
+import {manualPage} from './conversational';
+
+/** The mill's nav bar: tapping the machine state unlocks an alarm. */
+const millNavBar = () => navBar({stateUnlocksAlarm: true});
 
 export class MillUI implements MachineUI {
 
-  manualTab(): HTMLElement | null {
+  manualTab(): TabPage | null {
     // MDI and manual operations fill the page; messages live in the global sidebar drawer.
+    // The page's milling ops offer the run button's action (run the generated program).
+    const page = manualPage();
     const tab = panel('tablettab', tabletTabClass, [
-      millNavPanel(),
+      millNavBar(),
       axesDRO(),
-      unsafeWhileRunning(manualPanel()),
+      unsafeWhileRunning(page.content),
     ])
     tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr)'
-    return tab
+    return {content: tab, primaryAction: page.primaryAction}
   }
 
-  programTab(): HTMLElement | null {
+  programTab(): TabPage | null {
     // 3D viewer gets the full height on the left; feed/spindle overrides + viewer controls sit vertically on the right.
     const body = row('program-body')
       .overflow("hidden").maxWidth("100%").maxHeight("100%")
@@ -48,51 +39,22 @@ export class MillUI implements MachineUI {
       .build();
     body.style.minHeight = '0';
     const tab = panel('tablettab', tabletTabClass, [
-      millNavPanel(),
+      millNavBar(),
       axesDRO(),
       body,
     ])
     tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr)'
-    return tab
+    return {content: tab}
   }
 
-  toolsTab(): HTMLElement | null {
+  toolsTab(): TabPage | null {
     // Tool table and selected tool fill the page; messages live in the global sidebar drawer.
     const tab = panel('tablettab', tabletTabClass, [
-      millNavPanel(),
+      millNavBar(),
       axesDRO(),
       unsafeWhileRunning(toolsPanel()),
     ])
     tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr)'
-    return tab
+    return {content: tab}
   }
-}
-
-export function millNavPanel(): HTMLElement {
-  return panel('', navRowClass, [
-    createMenu('dropdown', "Menu", "left", [
-      new MenuItem("Stop program", stopProgram, false, canStopProgram),
-      new MenuItem("Calculator", () => openCalculator()),
-      new MenuItem("Status", () => new StatusDialog()),
-      new MenuItem("Pins", () => new PinsDialog()),
-      new MenuItem("Files", () => new FSDialog(FSType.Local), true),
-      new MenuItem("Homing", homeAll, true),
-      new MenuItem("Restart", restart, true),
-    ]),
-    // label('time-of-day', "4:30"),
-    label('tool', "T0"),
-    label('plane', "XY"),
-    unsafeWhileRunning(button('units', 'mm', 'Switch between mm and Inch modes', toggleUnits)),
-    unsafeWhileRunning(button('wpos-label', 'WPos', "Coordinate System", toggleCoordinateSystem)),
-    // not locked while running: it shows the state in colour; a tap only unlocks an alarm
-    button('active-state', "Idle", "Machine state (tap to unlock an alarm)",
-        _ => currentState.name == 'Alarm' && unlock()),
-    unsafeWhileRunning(button('distance', "ABS", "Distance Mode", toggleDistanceMode)),
-    unsafeWhileRunning(labelledButton('spindle', Icon.spindleOff, 'Spindle', "Spindle", toggleSpindleState)),
-    labelledButton('coolant', Icon.coolantOff, 'Coolant', "Coolant", toggleCoolantState),
-    button('btn-start', btnIcon(Icon.play), 'Run, Pause or Resume the Program'),
-    // label('line', 'info', "0"),
-    // label('runtime', 'info', "12:23"),
-    button('fullscreen', btnIcon(Icon.fullscreen), 'Toggle Fullscreen', toggleFullscreen),
-  ])
 }

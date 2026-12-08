@@ -1141,7 +1141,7 @@ def add_headers(response):
 def index():
     path = os.path.join(HERE, 'dist', 'index.html')
     if not os.path.isfile(path):
-        return 'dist/index.html not found. Build the UI first, e.g. "gulp package --lang en".', 404
+        return 'dist/index.html not found. Build the UI first, e.g. "gulp package".', 404
     with open(path, encoding='utf-8') as f:
         html = f.read()
     # Lets the UI connect back to this server without asking for the server URL.

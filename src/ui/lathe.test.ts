@@ -29,21 +29,19 @@ jest.mock('./numpad', () => ({
 jest.mock('./program', () => ({
   canStopProgram: jest.fn(() => false),
   stopProgram: jest.fn(),
+  runButton: jest.fn(() => {
+    const b = document.createElement('button');
+    b.id = 'btn-start';
+    return b;
+  }),
 }));
 jest.mock('../fs/fsdialog', () => ({FSDialog: jest.fn()}));
 jest.mock('../dialog/statusdlg', () => ({StatusDialog: jest.fn()}));
 jest.mock('../dialog/pinsdlg', () => ({PinsDialog: jest.fn()}));
 jest.mock('../dialog/confirmdlg', () => ({ConfirmDialog: jest.fn()}));
 
-import {sendCommand, sendCommandAndGetStatus, sendHttpRequest} from '../http/http';
-import {openCalculator} from './numpad';
-import {canStopProgram, stopProgram} from './program';
-import {FSDialog} from '../fs/fsdialog';
-import {FSType} from '../fs/fs';
-import {StatusDialog} from '../dialog/statusdlg';
-import {PinsDialog} from '../dialog/pinsdlg';
-import {ConfirmDialog} from '../dialog/confirmdlg';
-import {latheControls, latheNavPanel, latheTabClass, LatheUI} from './lathe';
+import {sendCommandAndGetStatus} from '../http/http';
+import {latheControls, latheTabClass, LatheUI} from './lathe';
 import {currentModal} from '../machine/modal';
 import {processMachineState} from '../machine/machine';
 import {setProgramRunning} from './ui';
@@ -51,7 +49,6 @@ import {setProgramRunning} from './ui';
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
 const sentWithStatus = () => (sendCommandAndGetStatus as jest.Mock).mock.calls.map(c => c[0]);
-const sentPlain = () => (sendCommand as jest.Mock).mock.calls.map(c => c[0]);
 const byTitle = (title: string) => document.querySelector(`button[title="${title}"]`) as HTMLButtonElement;
 const byId = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -70,12 +67,16 @@ describe('Lathe UI', () => {
 
   describe('LatheUI', () => {
     test('the manual tab has the nav bar, DRO, lathe controls, MDI and messages', () => {
-      const tab = new LatheUI().manualTab()!;
+      const page = new LatheUI().manualTab()!;
+      expect(page.primaryAction).toBeUndefined();
+      const tab = page.content;
       document.body.appendChild(tab);
       expect(tab.id).toBe('tablettab');
       expect(tab.className).toBe(latheTabClass.name);
       expect(tab.children.length).toBe(5);
       expect(byId('dropdown-menu-button')).not.toBeNull();
+      expect(byId('active-state').tagName).toBe('DIV');  // the lathe's machine state is a plain label
+      expect(byId('btn-start')).not.toBeNull();
       expect(byId('x-dro')).not.toBeNull();
       expect(byId('lathe_rpm')).not.toBeNull();
       expect(byId('mdi')).not.toBeNull();
@@ -88,7 +89,7 @@ describe('Lathe UI', () => {
     });
 
     test('lathe controls and MDI are locked while a program runs', () => {
-      document.body.appendChild(new LatheUI().manualTab()!);
+      document.body.appendChild(new LatheUI().manualTab()!.content);
       setProgramRunning(true);
       byTitle('Rapid Left').click();
       byId('btn_mditext0').click();
@@ -105,7 +106,7 @@ describe('Lathe UI', () => {
       expect(byTitle('Min').textContent).toBe('Min 0.00');
       expect(byTitle('Max').textContent).toBe('Max 0.00');
       expect(byTitle('Pitch').textContent).toBe('Pitch 0.00');
-      expect(byId('lathe-rpm').textContent).toBe('70 rpm');
+      expect(byId('lathe-rpm').textContent).toBe('0 rpm');  // the current spindle speed
       for (const t of ['Cut Left', 'Cut Right', 'Rapid Left', 'Rapid Right']) {
         expect(byTitle(t)).not.toBeNull();
       }
@@ -153,109 +154,12 @@ describe('Lathe UI', () => {
     });
   });
 
-  describe('nav panel', () => {
-    beforeEach(() => {
-      document.body.appendChild(latheNavPanel());
-    });
-
-    const menuItem = (text: string) => byId(text);
-    const openMenu = () => byId('dropdown-menu-button').click();
-
-    test('has the menu with all items and the status/mode buttons', () => {
-      for (const t of ['Stop program', 'Calculator', 'Status', 'Pins', 'Files', 'Homing', 'Restart']) {
-        expect(menuItem(t)).not.toBeNull();
-      }
-      expect(byId('tool').textContent).toBe('T0');
-      expect(byId('plane').textContent).toBe('XY');
-      expect(byId('units').textContent).toBe('mm');
-      expect(byId('wpos-label').textContent).toBe('WPos');
-      expect(byId('active-state').textContent).toBe('Idle');
-      expect(byId('distance').textContent).toBe('ABS');
-      expect(byId('spindle').textContent).toContain('Spindle');
-      expect(byId('coolant').textContent).toContain('Coolant');
-      expect(byId('btn-start')).not.toBeNull();
-      expect(byId('fullscreen')).not.toBeNull();
-    });
-
-    test('opening the menu shows it; Stop program is greyed out and inert unless it can stop', () => {
-      openMenu();
-      const content = byId('dropdownmenu-content');
-      expect(content.style.display).toBe('block');
-      expect(menuItem('Stop program').classList.contains('menuItemDisabled')).toBe(true);
-      menuItem('Stop program').click();
-      expect(stopProgram).not.toHaveBeenCalled();
-
-      (canStopProgram as jest.Mock).mockReturnValue(true);
-      openMenu();
-      expect(menuItem('Stop program').classList.contains('menuItemDisabled')).toBe(false);
-      menuItem('Stop program').click();
-      expect(stopProgram).toHaveBeenCalledTimes(1);
-      expect(content.style.display).toBe('none');
-      (canStopProgram as jest.Mock).mockReturnValue(false);
-    });
-
-    test('menu items open their dialogs or run their commands', () => {
-      menuItem('Calculator').click();
-      expect(openCalculator).toHaveBeenCalledTimes(1);
-      menuItem('Status').click();
-      expect(StatusDialog).toHaveBeenCalledTimes(1);
-      menuItem('Pins').click();
-      expect(PinsDialog).toHaveBeenCalledTimes(1);
-      menuItem('Files').click();
-      expect(FSDialog).toHaveBeenCalledWith(FSType.Local);
-      menuItem('Homing').click();
-      expect(sentWithStatus()).toEqual(['$H']);
-    });
-
-    test('Restart asks first, then restarts FluidNC', () => {
-      menuItem('Restart').click();
-      expect(ConfirmDialog).toHaveBeenCalledTimes(1);
-      expect(sendHttpRequest).not.toHaveBeenCalled();
-      const [text, action] = (ConfirmDialog as jest.Mock).mock.calls[0];
-      expect(text).toContain('Restart');
-      action();
-      expect(sendHttpRequest).toHaveBeenCalledWith('/command?plain=' + encodeURIComponent('[ESP444]RESTART'));
-    });
-
-    test('unsafe menu items do nothing while a program runs', () => {
-      setProgramRunning(true);
-      menuItem('Homing').click();
-      menuItem('Files').click();
-      menuItem('Restart').click();
-      expect(sentWithStatus()).toEqual([]);
-      expect(FSDialog).not.toHaveBeenCalled();
-      expect(ConfirmDialog).not.toHaveBeenCalled();
-      // safe ones still work
-      menuItem('Status').click();
-      expect(StatusDialog).toHaveBeenCalledTimes(1);
-    });
-
-    test('mode buttons toggle units, coordinate system, distance mode, spindle and coolant', () => {
-      currentModal.units = 'G21';
-      currentModal.wcs = 'G54';
-      currentModal.distance = 'G90';
-      currentModal.spindle = 'M5';
-      currentModal.mist = 'M9';
-      currentModal.flood = 'M9';
-      byId('units').click();
-      byId('wpos-label').click();
-      byId('distance').click();
-      byId('spindle').click();
-      byId('coolant').click();
-      expect(sentWithStatus()).toEqual(['G20']);
-      expect(sentPlain()).toEqual(['$G', 'G55', 'G91', 'M3', 'M7']);
-    });
-
-    test('mode buttons except coolant are locked while a program runs', () => {
-      currentModal.flood = 'M8';
-      setProgramRunning(true);
-      byId('units').click();
-      byId('wpos-label').click();
-      byId('distance').click();
-      byId('spindle').click();
-      byId('coolant').click();
-      expect(sentWithStatus()).toEqual([]);
-      expect(sentPlain()).toEqual(['M9']);
-    });
+  test('the rpm label follows the spindle speed the lathe reports, also when not in the page', () => {
+    const controls = latheControls();
+    const rpm = controls.querySelector('#lathe-rpm') as HTMLElement;
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|RPM:800.2>');
+    expect(rpm.textContent).toBe('800 rpm');
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|RPM:0>');
+    expect(rpm.textContent).toBe('0 rpm');
   });
 });

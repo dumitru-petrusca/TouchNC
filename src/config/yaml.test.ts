@@ -19,24 +19,20 @@ board: "ESP32v4"
   expect(yml.get("/meta")).toBe("");
 });
 
-test('complex case', () => {
-  let yml = new YAML().parse(`
+test('complex case keeps the text as written', () => {
+  const text = `
 obj1:
 
   obj2: 
     field1: 
     field2: { } 
   field1: 
-`)
-  expect(yml.serialize()).toBe(`
-obj1:
-
-  obj2:
-    field1:
-
-    field2: { }
-  field1:
-`)
+`
+  let yml = new YAML().parse(text)
+  expect(yml.serialize()).toBe(text)
+  expect(yml.get("/obj1/obj2/field1")).toBe("")
+  expect(yml.has("/obj1/obj2/field2")).toBe(true)
+  expect(yml.get("/obj1/field1")).toBe("")
 });
 
 test('loadAndSerialize', () => {
@@ -45,8 +41,8 @@ test('loadAndSerialize', () => {
   expect(ymlStr).toBe(configYaml);
 });
 
-test('comments are ignored', () => {
-  let yml = new YAML().parse(`
+test('comments are ignored but kept', () => {
+  const text = `
 name: Demo
 board: ESP32v4
 
@@ -54,32 +50,181 @@ board: ESP32v4
 #  flood_pin: i2so.7
 #  mist_pin: i2so.8
 #  delay_ms: 0
-`)
-  let ymlStr = yml.serialize()
-  expect(ymlStr).toBe(`name: Demo
-board: ESP32v4
-`);
+`
+  let yml = new YAML().parse(text)
+  expect(yml.get("/coolant")).toBe(undefined)
+  expect(yml.get("/board")).toBe("ESP32v4")
+  expect(yml.serialize()).toBe(text);
 });
 
-test('disabled are preserved', () => {
-  let yml = new YAML().parse(`
+test("'##' lines are comments too (bug 22)", () => {
+  const text = `
 name: Demo
-board: ESP32v4
-
+axes:
+  x:
+    steps_per_mm: 80
+####### Motor
+    ## max_travel_mm: 1000
+    max_travel_mm: 300
+    motor0:
+      hard_limits: true
 ##coolant:
 ##  flood_pin: i2so.7
-##  mist_pin: i2so.8
-##  delay_ms: 0
+`
+  let yml = new YAML().parse(text)
+  expect(yml.get("/axes/x/max_travel_mm")).toBe("300")
+  expect(yml.get("/axes/x/motor0/hard_limits")).toBe("true")
+  expect(yml.get("/coolant")).toBe(undefined)
+  expect(yml.serialize()).toBe(text);
+});
+
+test('setValue rewrites only changed lines and inserts new keys after the last key written', () => {
+  let yml = new YAML().parse(`a: 1
+g:
+   x: "quoted"   
+   y: 2
+   sub:
+     z: 3
 `)
-  let ymlStr = yml.serialize()
-  expect(ymlStr).toBe(`name: Demo
-board: ESP32v4
+  yml.setValue("/a", "1")
+  yml.setValue("/g/x", "quoted")
+  yml.setValue("/g/new", "n")
+  yml.setValue("/g/y", "5")
+  yml.setValue("/g/sub/z", "3")
+  yml.setValue("/g/sub/w", "4")
+  yml.setValue("/b", "b")
+  expect(yml.serialize()).toBe(`a: 1
+g:
+   x: "quoted"   
+   new: n
+   y: 5
+   sub:
+     z: 3
+     w: 4
+b: b
+`)
+});
 
-##coolant:
-##  flood_pin: i2so.7
-##  mist_pin: i2so.8
-##  delay_ms: 0
-`);
+test('a new key goes first when nothing was written in its group yet', () => {
+  let yml = new YAML().parse(`axes:
+
+  x:
+    steps_per_mm: 80
+`)
+  yml.setValue("/axes/homing_runs", "2")
+  expect(yml.serialize()).toBe(`axes:
+  homing_runs: 2
+
+  x:
+    steps_per_mm: 80
+`)
+});
+
+test('setValue creates missing groups (bug 6)', () => {
+  let yml = new YAML().parse(`name: x
+`)
+  yml.setValue("/name", "x")
+  expect(yml.ensureGroup("/kinematics/Cartesian")).toBe(true)
+  expect(yml.ensureGroup("/kinematics/Cartesian")).toBe(false)
+  yml.setValue("/axes/x/motor1/stepstick/step_pin", "gpio.4")
+  expect(yml.serialize()).toBe(`name: x
+
+kinematics:
+
+  Cartesian: { }
+
+axes:
+
+  x:
+
+    motor1:
+
+      stepstick:
+        step_pin: gpio.4
+`)
+});
+
+test('keys are matched without regard to case; later duplicates win', () => {
+  let yml = new YAML().parse(`PWM:
+  M6_macro: a
+atc: 1
+ATC: 2
+`)
+  expect(yml.get("/pwm/m6_macro")).toBe("a")
+  expect(yml.get("/atc")).toBe("2")
+  yml.setValue("/pwm/m6_macro", "b")
+  expect(yml.serialize()).toBe(`PWM:
+  M6_macro: b
+atc: 1
+ATC: 2
+`)
+});
+
+test('delete keeps the comments above the deleted key', () => {
+  let yml = new YAML().parse(`a: 1
+
+# the spindle
+PWM:
+  # speed
+  pwm_hz: 5000
+b: 2
+`)
+  yml.delete("/PWM")
+  expect(yml.serialize()).toBe(`a: 1
+# the spindle
+b: 2
+`)
+  yml.delete("/b")
+  yml.delete("/missing/key")
+  expect(yml.serialize()).toBe(`a: 1
+# the spindle
+`)
+});
+
+test('a group left empty is written as { }, and deleteIfEmpty removes it', () => {
+  let yml = new YAML().parse(`g:
+  a: 1
+h:
+  b: 2
+`)
+  yml.delete("/g/a")
+  yml.deleteIfEmpty("/h")
+  expect(yml.serialize()).toBe(`g: { }
+h:
+  b: 2
+`)
+  yml.deleteIfEmpty("/g")
+  expect(yml.serialize()).toBe(`h:
+  b: 2
+`)
+});
+
+test('adding a key to an empty group', () => {
+  let yml = new YAML().parse(`Cartesian: {}
+atc_tool_table:
+`)
+  yml.setValue("/Cartesian/a", "1")
+  yml.setValue("/atc_tool_table/b", "2")
+  expect(yml.serialize()).toBe(`Cartesian:
+  a: 1
+atc_tool_table:
+  b: 2
+`)
+});
+
+test('clone is independent and keeps the line endings', () => {
+  let yml = new YAML().parse("a: 1\r\nb: 2")
+  let copy = yml.clone()
+  copy.setValue("/a", "3")
+  expect(yml.serialize()).toBe("a: 1\r\nb: 2")
+  expect(copy.serialize()).toBe("a: 3\r\nb: 2")
+  expect(new YAML().parse("").serialize()).toBe("")
+});
+
+test('groupKeys', () => {
+  let yml = new YAML().parse(configYaml)
+  expect(yml.groupKeys("/axes/x/motor0")).toEqual(["stepstick"])
+  expect(yml.groupKeys("/axes/q")).toEqual([])
 });
 
 test('getYamlValue', () => {
@@ -94,7 +239,7 @@ test('iterate', () => {
   let s: string[] = []
   yml.traverse((path, value) => {
     s.push(`${path}=${value}`)
-  }, (path, enabled) => {
+  }, _ => {
   })
   expect(s).toStrictEqual([
     "/name=Demo",

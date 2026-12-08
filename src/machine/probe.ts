@@ -1,7 +1,6 @@
-import {beep} from '../ui/ui';
+import {beep} from '../ui/feedback';
 import {sendCommand} from '../http/http';
 import {AlertDialog} from '../dialog/alertdlg';
-import {translate} from '../translate';
 import {setCurrentToolOffset} from './tools';
 import {getAxisMachinePosition, setAxisPosition} from './machine';
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE} from '../config/preferences';
@@ -64,7 +63,7 @@ export class Probe {
     }
     this.clearState();
     if (reason) {
-      new AlertDialog(translate("Error"), reason);
+      new AlertDialog("Error", reason);
       beep();
     }
   }
@@ -90,7 +89,7 @@ export class Probe {
 
   private error(reason: string) {
     this.clearState();
-    new AlertDialog(translate("Error"), reason);
+    new AlertDialog("Error", reason);
     beep();
   }
 
@@ -100,4 +99,8 @@ export class Probe {
 }
 
 export const probe = new Probe();
-resetChannel.register(() => probe.cancel());
+
+/** Registers the probe's event listeners. Called once, by main.ts at startup. */
+export function initProbe() {
+  resetChannel.register(() => probe.cancel());
+}

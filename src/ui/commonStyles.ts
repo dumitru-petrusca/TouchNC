@@ -35,17 +35,24 @@ export function cssClass(name: string, css: Css): CssClass {
   return cssClass
 }
 
+const STYLESHEET_ID = 'touchnc-styles';
+
+/**
+ * Writes all CSS (the global rules, then every cssClass() in the order they were defined) into one
+ * <style> element in the head. The order matters for the cascade, exactly as with one tag per rule.
+ * Calling it again rewrites the same element, so it never adds duplicate rules.
+ */
 export function registerClasses(): void {
-  const global = document.createElement('style');
-  global.innerHTML = globalRules.join('\n');
-  document.head.appendChild(global);
-  for (const c of classes) {
-    // console.log(`Registering class ${c.name} = ${c.style}`)
-    const style = document.createElement('style');
-    style.type = 'text/css';
-    style.innerHTML = `.${c.name} { ${c.style} }`;
+  let style = document.getElementById(STYLESHEET_ID) as HTMLStyleElement | null;
+  if (style == null) {
+    style = document.createElement('style');
+    style.id = STYLESHEET_ID;
     document.head.appendChild(style);
   }
+  style.textContent = [
+    ...globalRules,
+    ...classes.map(c => `.${c.name} { ${c.style} }`),
+  ].join('\n');
 }
 
 const globalRules: string[] = []

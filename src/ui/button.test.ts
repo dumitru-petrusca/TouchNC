@@ -2,7 +2,7 @@ import './ui';
 import {Icon} from './icons';
 import {
   btnIcon, button, getButton, getButtonValueAsString, getButtonValuesAsNumber, getParentButton, iconText,
-  labelledButton, setButton, setButtonIcon, setButtonText
+  labelledButton, setButtonIcon
 } from './button';
 import {setProgramRunning} from './ui';
 import {cssClass, css} from './commonStyles';
@@ -48,6 +48,7 @@ describe('buttons', () => {
     expect(b.title).toBe('Start');
     expect(b.value).toBe('42');
     expect(b.innerHTML).toBe('Go');
+    expect(button('b3', 'a<b>&c', 'x').textContent).toBe('a<b>&c');  // text, not markup (BUG.md #31)
     b.click();
     expect(click).toHaveBeenCalledTimes(1);
     expect(vibrate).toHaveBeenCalledWith(200);
@@ -68,38 +69,6 @@ describe('buttons', () => {
     expect(() => getButton('missing')).toThrow('Cannot find element');
   });
 
-  test('setButtonText replaces the content', () => {
-    const b = button('b4', btnIcon(Icon.logo), 't');
-    document.body.append(b);
-    setButtonText('b4', 'Hello');
-    expect(b.textContent).toBe('Hello');
-    expect(b.querySelector('svg')).toBeNull();
-    expect(() => setButtonText('missing', 'x')).not.toThrow();
-  });
-
-  test('setButton sets enabled state and icon, and replaces the handler only when given', () => {
-    const original = jest.fn();
-    const b = button('b5', 'text', 't', original);
-    document.body.append(b);
-    setButton('b5', false, Icon.logo);
-    expect(b.disabled).toBe(true);
-    expect(b.textContent).toBe('');
-    const svg = b.querySelector('svg')!;
-    expect(svg).not.toBeNull();
-    expect(svg.getAttribute('class')).toContain('btnIcon');
-    b.disabled = false;
-    b.click();
-    expect(original).toHaveBeenCalledTimes(1);
-
-    const replacement = jest.fn();
-    setButton('b5', true, Icon.logo, replacement);
-    expect(b.disabled).toBe(false);
-    b.click();
-    expect(replacement).toHaveBeenCalledTimes(1);
-    expect(original).toHaveBeenCalledTimes(1);
-    expect(() => setButton('missing', true, Icon.logo)).not.toThrow();
-  });
-
   test('labelled buttons keep their label when the icon changes; plain buttons get just the icon', () => {
     const lb = labelledButton('lb', Icon.logo, 'Home', 'Go home', undefined, 'v');
     const pb = button('pb', 'plain', 't');
@@ -110,16 +79,15 @@ describe('buttons', () => {
     expect(lb.querySelectorAll('svg')).toHaveLength(1);
     const svgBefore = lb.querySelector('svg')!.outerHTML;
 
-    setButtonIcon('lb', Icon.spindleCw);
+    setButtonIcon(lb, Icon.spindleCw);
     expect(lb.textContent).toBe('Home');
     expect(lb.querySelectorAll('svg')).toHaveLength(1);
     expect(lb.querySelector('svg')!.getAttribute('class')).toContain('btnIconText');
     expect(lb.querySelector('svg')!.outerHTML).not.toBe(svgBefore);
 
-    setButtonIcon('pb', Icon.spindleCw);
+    setButtonIcon(pb, Icon.spindleCw);
     expect(pb.textContent).toBe('');
     expect(pb.querySelector('svg')!.getAttribute('class')).toContain('btnIcon');
-    expect(() => setButtonIcon('missing', Icon.logo)).not.toThrow();
   });
 
   test('a labelled button calls its handler and has an empty default value', () => {

@@ -1,6 +1,6 @@
 // On-screen jog buttons. They are only built when KEYBOARD_JOGGING_ONLY is false; that flag is a
-// compile-time constant, so these tests flip the module's exported binding before the first
-// JogPanel (and so the shared controller and its speed setting) is created.
+// compile-time constant (in config/jogConfig.ts), so these tests flip that module's exported binding
+// before the first JogPanel (and so the shared controller and its speed setting) is created.
 jest.mock('../http/http', () => ({
   CANCEL_JOG_CMD: '\x85',
   sendCommand: jest.fn(() => Promise.resolve()),
@@ -27,6 +27,7 @@ import '../ui/icons';
 import {btnOnClass} from '../ui/commonStyles';
 import {sendCommand, sendCommandAndGetStatus} from '../http/http';
 import * as jogPanelModule from './jogPanel';
+import * as jogConfig from '../config/jogConfig';
 
 const jogCmd = sendCommandAndGetStatus as jest.Mock;
 const cmd = sendCommand as jest.Mock;
@@ -36,7 +37,7 @@ const btn = (id: string) => panel.querySelector(`[id="${id}"]`) as HTMLButtonEle
 
 beforeAll(() => {
   jest.useFakeTimers();
-  (jogPanelModule as any).KEYBOARD_JOGGING_ONLY = false;
+  (jogConfig as any).KEYBOARD_JOGGING_ONLY = false;
   panel = new jogPanelModule.JogPanel().create();
   jest.runOnlyPendingTimers();
 });
