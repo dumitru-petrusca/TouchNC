@@ -6,10 +6,10 @@ jest.mock('../http/http', () => ({
 jest.mock('../messages/messages', () => ({messages: {info: jest.fn()}}));
 
 import {sendCommandAndGetStatus} from '../http/http';
-import {cleanName, clearTool, isMeasured, loadTool, processTools, replaceTools, setCurrentToolOffset, setToolName, tools, unmeasuredProgramTools} from './tools';
-import {currentModal} from './modal';
+import {cleanName, clearTool, initTools, isMeasured, loadTool, processTools, replaceTools, setCurrentToolOffset, setToolName, tools, unmeasuredProgramTools} from './tools';
+import {currentModal, ModalType} from './modal';
 import {buildModel} from '../toolpath/gcodeModel';
-import {Coordinate} from '../events/eventbus';
+import {Coordinate, ModalEvent, modalChannel, toolTableChannel} from '../events/eventbus';
 
 const sent = () => (sendCommandAndGetStatus as jest.Mock).mock.calls.map(c => c[0]);
 
@@ -102,5 +102,28 @@ describe('tool table', () => {
     currentModal.tool = 2;
     setCurrentToolOffset(-47.5);
     expect(unmeasuredProgramTools([1, 2])).toEqual([]);
+  });
+});
+
+describe('initTools', () => {
+  test('a $G report tells the tool table listeners only when the units or the current tool changed', () => {
+    const listener = jest.fn();
+    toolTableChannel.register(listener);
+    initTools();
+    const modal = (units: 'G20' | 'G21', tool: number, feedRate = 0) =>
+        Object.assign(new ModalType(), {units, tool, feedRate});
+    const report = (m: ModalType, previous: ModalType) => modalChannel.sendEvent(new ModalEvent(m, previous));
+    try {
+      report(modal('G21', 1, 100), modal('G21', 1, 0));  // only the feed rate
+      expect(listener).not.toHaveBeenCalled();
+      report(modal('G20', 1), modal('G21', 1));
+      expect(listener).toHaveBeenCalledTimes(1);
+      report(modal('G20', 2), modal('G20', 1));
+      expect(listener).toHaveBeenCalledTimes(2);
+      report(modal('G21', 3), modal('G20', 2));  // both: told once
+      expect(listener).toHaveBeenCalledTimes(3);
+    } finally {
+      toolTableChannel.unregister(listener);
+    }
   });
 });

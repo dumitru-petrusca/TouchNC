@@ -5,7 +5,7 @@ import {LATHE, MILL, processMachineState, processSettingRead} from './machine';
 import {currentModal} from './modal';
 import {messages} from '../messages/messages';
 import {Firmware} from '../dialog/connectdlg';
-import {pinsChannel, positionChannel, progressChannel, State, stateChannel, statusReportChannel} from '../events/eventbus';
+import {State, StatusReportEvent, statusReportChannel} from '../events/eventbus';
 
 // jsdom doesn't provide structuredClone, which processMachineState uses.
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
@@ -325,32 +325,32 @@ describe('processMachineState fields', () => {
 describe('publishing the state', () => {
   test('statusReportChannel gets every report, after currentState is updated', () => {
     const seen: any[] = [];
-    const listener = (s: State) => seen.push([s, m.currentState.wpos[0]]);
+    const listener = (e: StatusReportEvent) => seen.push([e, m.currentState.wpos[0]]);
     statusReportChannel.register(listener);
     try {
       processMachineState('<Idle|MPos:5,0,0|WCO:0,0,0>');
       processMachineState('<Idle|MPos:5,0,0|WCO:0,0,0>');  // nothing changed: still sent
       expect(seen).toHaveLength(2);
-      expect(seen[0][0].wpos[0]).toBe(5);
-      expect(seen[1][0]).toBe(m.currentState);
+      expect(seen[0][0].state.wpos[0]).toBe(5);
+      expect(seen[1][0].state).toBe(m.currentState);
+      expect(seen[1][0].previous).toBe(seen[0][0].state);  // the state it replaced
       expect(seen[0][1]).toBe(5);  // currentState was already the new state
     } finally {
       statusReportChannel.unregister(listener);
     }
   });
 
-  test('the other channels are sent only when their part changes', () => {
+  test('the event tells which parts changed since the previous report', () => {
     processMachineState('<Idle|MPos:0,0,0|WCO:0,0,0|Pn:|SD:0,>');
     processMachineState('<Idle|MPos:0,0,0|WCO:0,0,0>');
     const counts = {position: 0, state: 0, progress: 0, pins: 0};
-    const listeners = {
-      position: () => counts.position++, state: () => counts.state++,
-      progress: () => counts.progress++, pins: () => counts.pins++,
+    const listener = (e: StatusReportEvent) => {
+      counts.position += +e.positionChanged();
+      counts.state += +e.nameChanged();
+      counts.progress += +e.progressChanged();
+      counts.pins += +e.pinsChanged();
     };
-    positionChannel.register(listeners.position);
-    stateChannel.register(listeners.state);
-    progressChannel.register(listeners.progress);
-    pinsChannel.register(listeners.pins);
+    statusReportChannel.register(listener);
     try {
       processMachineState('<Idle|MPos:0,0,0|WCO:0,0,0>');
       expect(counts).toEqual({position: 0, state: 0, progress: 0, pins: 0});
@@ -360,11 +360,10 @@ describe('publishing the state', () => {
       expect(counts).toEqual({position: 1, state: 1, progress: 0, pins: 1});
       processMachineState('<Idle|MPos:1,0,0|WCO:0,0,0|SD:12,/a.nc>');
       expect(counts).toEqual({position: 1, state: 2, progress: 1, pins: 2});
+      processMachineState('<Idle|MPos:1,0,0|WCO:1,0,0|SD:12,/a.nc>');  // a new work offset moves wpos
+      expect(counts).toEqual({position: 2, state: 2, progress: 1, pins: 2});
     } finally {
-      positionChannel.unregister(listeners.position);
-      stateChannel.unregister(listeners.state);
-      progressChannel.unregister(listeners.progress);
-      pinsChannel.unregister(listeners.pins);
+      statusReportChannel.unregister(listener);
     }
   });
 

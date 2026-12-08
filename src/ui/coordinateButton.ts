@@ -1,7 +1,7 @@
 import {Producer, randomString} from '../common/common';
 import {FloatSetting} from '../config/settings';
 import {currentToMm, mmToDisplay} from '../machine/modal';
-import {unitChannel} from '../events/eventbus';
+import {modalChannel} from '../events/eventbus';
 import {numpadButton, NumpadType} from './numpad';
 import {btnIcon} from './button';
 import {Icon} from './icons';
@@ -36,7 +36,11 @@ export class CoordinateButton {
     this.e = numpadButton(this.id, this.name, "", NumpadType.FLOAT, v => this.setValue(parseFloat(v)));
     this.update()
     // never unregistered: these buttons are built once, with the UI, and live as long as the page
-    unitChannel.register(_ => this.update())
+    modalChannel.register(e => {
+      if (e.unitsChanged()) {
+        this.update();
+      }
+    })
     return this.e
   }
 

@@ -1,8 +1,7 @@
 import type {Firmware} from '../dialog/connectdlg';
 import {FEED_HOLD_CMD, FEED_RESUME_CMD, GET_PARSER_STATE_CMD, HOME_CMD, RESET_CMD, sendCommand, sendCommandAndGetStatus, sendHttpRequest, UNLOCK_CMD} from '../http/http';
-import {Coordinate, pinsChannel, positionChannel, progressChannel, resetChannel, restartChannel, State, stateChannel, statusReportChannel} from '../events/eventbus';
+import {Coordinate, resetChannel, restartChannel, State, StatusReportEvent, statusReportChannel} from '../events/eventbus';
 import {getButtonValueAsString} from '../ui/button';
-import {arraysEqual} from '../common/common';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {messages} from '../messages/messages';
 
@@ -311,34 +310,19 @@ export const processMachineState = (response: string) => {
 }
 
 /**
- * Makes `state` the current state and publishes it: statusReportChannel with every report (the
- * state widgets render from it), the other channels only when their part changed.
+ * Makes `state` the current state and publishes it on statusReportChannel, with every report (the
+ * state widgets render from it). The event carries the previous state, so listeners that care only
+ * about a change (position, state name, progress, pins) check it.
  */
 function updateState(state: State) {
-  const positionEvent = !arraysEqual(state.wpos, currentState.wpos);
-  const stateEvent = state.name != currentState.name;
-  const progressEvent = state.sdPercent != currentState.sdPercent;
-  const pinsEvent = state.pins != currentState.pins;
-
   if (state.name != 'Alarm') {
     criticalAlarm = false;
   }
 
+  const previous = currentState;
   currentState = state;
 
-  statusReportChannel.sendEvent(state);
-  if (positionEvent) {
-    positionChannel.sendEvent()
-  }
-  if (stateEvent) {
-    stateChannel.sendEvent()
-  }
-  if (progressEvent) {
-    progressChannel.sendEvent()
-  }
-  if (pinsEvent) {
-    pinsChannel.sendEvent()
-  }
+  statusReportChannel.sendEvent(new StatusReportEvent(state, previous));
 }
 
 function handleArray(array: string, state: State) {

@@ -26,6 +26,8 @@ export type PrimaryActionProvider = () => PrimaryAction | undefined
 export interface TabPage {
   content: HTMLElement
   primaryAction?: PrimaryActionProvider
+  /** The element that overlays (the Messages drawer) start below while the tab is shown: its DRO. */
+  anchor?: HTMLElement
 }
 
 let tabs: Map<string, Tab> = new Map()

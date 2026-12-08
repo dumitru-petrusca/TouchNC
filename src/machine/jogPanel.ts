@@ -109,7 +109,8 @@ class JogController {
     } else {
       let i = this.setting.index();
       let feedPercent = Number(preferences.jogRate(i)) / 100.0;
-      let maxFeed = machineSettings.floatSetting(`/axes/${jog.axis}/max_rate_mm_per_min`).getValue();
+      // the template default until config.yaml is loaded; 1000 mm/min if the axis isn't in the template
+      let maxFeed = machineSettings.getOrTemplateDefault(`/axes/${jog.axis}/max_rate_mm_per_min`, 1000);
       let feed = mmToCurrent(maxFeed * feedPercent)
       sendCommandAndGetStatus(`$J=G91 F${feed.toFixed(2)} ${jog.axis}${jog.dir}1000`);
     }

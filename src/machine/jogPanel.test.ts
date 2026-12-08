@@ -4,7 +4,8 @@ jest.mock('../http/http', () => ({
   sendCommandAndGetStatus: jest.fn(() => Promise.resolve()),
 }));
 jest.mock('../config/preferences', () => ({
-  preferences: { jogRate: () => 10 },
+  FeedbackMode: { None: 0, Audio: 1, Tactile: 2 },
+  preferences: { jogRate: () => 10, feedbackMode: () => 0 },
 }));
 
 import { sendCommandAndGetStatus } from '../http/http';
@@ -20,4 +21,19 @@ test('one key press starts one jog, however many jog panels exist', () => {
 
   const jogs = (sendCommandAndGetStatus as jest.Mock).mock.calls.filter(([cmd]) => cmd.startsWith('$J='));
   expect(jogs).toHaveLength(1);
+});
+
+test('continuous jogging uses the template max rate while the machine settings are not loaded', () => {
+  // the real machine settings, never loaded (e.g. config.yaml failed to load)
+  const panel = new JogPanel().create();
+  window.dispatchEvent(new Event('blur'));  // reset the key debouncers of the test above
+  (sendCommandAndGetStatus as jest.Mock).mockClear();
+  // the first speed button is "step", the next ones jog continuously
+  (panel.querySelectorAll('button')[1] as HTMLButtonElement).click();
+
+  expect(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))).not.toThrow();
+
+  // 10% (preferences.jogRate) of the template's 1000 mm/min
+  const jogs = (sendCommandAndGetStatus as jest.Mock).mock.calls.filter(([cmd]) => cmd.startsWith('$J='));
+  expect(jogs).toEqual([['$J=G91 F100.00 X+1000']]);
 });

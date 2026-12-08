@@ -73,14 +73,11 @@ function startSocket() {
   connectionStatus = ConnectionStatus.CONNECTING;
   connectStartTime = Date.now();
   try {
-    if (firmware.async) {
-      socket = new WebSocket('ws://' + document.location.host + '/ws', ['arduino']);
-    } else {
-      let parts = serverUrl().split(":");
-      let url = `ws:${parts[1]}:${firmware.port}`
-      console.log(`Connecting to WebSocket ${url}`);
-      socket = new WebSocket(url, ['arduino']);
-    }
+    // the server's host, on the WebSocket port from the [ESP800] reply
+    let parts = serverUrl().split(":");
+    let url = `ws:${parts[1]}:${firmware.port}`
+    console.log(`Connecting to WebSocket ${url}`);
+    socket = new WebSocket(url, ['arduino']);
   } catch (exception) {
     console.error(exception);
     connectionStatus = ConnectionStatus.DISCONNECTED;

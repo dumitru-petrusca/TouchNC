@@ -2,7 +2,7 @@ import {processMachineState} from '../machine/machine';
 import {machineSettings} from '../config/machinesettings';
 import {closeModal} from './modaldlg';
 import {PIN_GROUPS, PinsDialog} from './pinsdlg';
-import {pinsChannel} from '../events/eventbus';
+import {statusReportChannel} from '../events/eventbus';
 
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
@@ -93,7 +93,7 @@ describe('PinsDialog shell', () => {
   });
 
   test('Escape closes it and stops the live updates', () => {
-    const unregister = jest.spyOn(pinsChannel, 'unregister');
+    const unregister = jest.spyOn(statusReportChannel, 'unregister');
     new PinsDialog();
     expect(document.querySelector('#pins-dialog .titleText')!.textContent).toBe('Input Pins');
     window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));

@@ -3,7 +3,7 @@ import {askMachineBbox, currentState, machine, MILL, requestModes, setMachinePro
 import {initTools, requestTools} from './machine/tools';
 import {closeModal} from './dialog/modaldlg';
 import {tabSelectChannel} from './events/eventbus';
-import {addTab, createMainMenu, selectTab, Tab} from './ui/tabs';
+import {addTab, createMainMenu, selectTab, Tab, TabPage} from './ui/tabs';
 import {machineSettings} from './config/machinesettings';
 import {preferences, TAB_MANUAL, TAB_PREFERENCES, TAB_PROGRAM, TAB_SETTINGS, TAB_TOOLS, TAB_WIFI} from './config/preferences';
 import {MillUI} from './ui/mill';
@@ -34,7 +34,10 @@ export function initUI() {
   if (firmware.target !== "???") {
     closeModal();
   }
-  machineSettings.load();
+  // A failed load has already warned in the messages (MachineSettings.loadSettings) and the settings stay
+  // unloaded (their readers fall back to defaults); the Settings tab tries again. Catch it, so it isn't
+  // an unhandled rejection.
+  machineSettings.load().catch(reason => console.log("Machine settings not loaded: " + reason));
   buildUI(document.body);
   requestModes();
   askMachineBbox();
@@ -45,19 +48,29 @@ const buildUI = (container: HTMLElement) => {
     app = container
 
     let ui = machine == MILL ? new MillUI() : new LatheUI()
+    // each tab's overlay anchor (its DRO), for the Messages drawer
+    const anchors = new Map<string, HTMLElement>()
+    const remember = (tabId: string, page: TabPage) => {
+      if (page.anchor) {
+        anchors.set(tabId, page.anchor)
+      }
+    }
 
     let manualTab = ui.manualTab();
     if (manualTab != null) {
+      remember(TAB_MANUAL, manualTab)
       addTab(new Tab(TAB_MANUAL, Icon.person, 'Manual Operation', manualTab.content, undefined, manualTab.primaryAction));
     }
 
     let programTab = ui.programTab();
     if (programTab != null) {
+      remember(TAB_PROGRAM, programTab)
       addTab(new Tab(TAB_PROGRAM, Icon.playCircle, 'CNC Program', programTab.content, undefined, programTab.primaryAction));
     }
 
     let toolsTab = ui.toolsTab();
     if (toolsTab != null) {
+      remember(TAB_TOOLS, toolsTab)
       addTab(new Tab(TAB_TOOLS, Icon.tools, 'Tool Table', toolsTab.content, requestTools, toolsTab.primaryAction));
     }
 
@@ -71,7 +84,7 @@ const buildUI = (container: HTMLElement) => {
 
     app.appendChild(createMainMenu(machine == MILL ? messagesSidebarButton() : undefined))
     if (machine == MILL) {
-      mountMessagesOverlay(app)
+      mountMessagesOverlay(app, tabId => anchors.get(tabId))
     }
     selectTab(preferences.defaultTab())
   }

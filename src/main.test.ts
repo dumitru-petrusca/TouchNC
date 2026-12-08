@@ -32,7 +32,7 @@ jest.mock('./ui/tabs', () => ({
     Object.assign(this, {name, icon, title, content, onSelect, primaryAction});
   }),
 }));
-jest.mock('./config/machinesettings', () => ({machineSettings: {load: jest.fn(), id: 'machineSettings'}}));
+jest.mock('./config/machinesettings', () => ({machineSettings: {load: jest.fn(() => Promise.resolve()), id: 'machineSettings'}}));
 jest.mock('./config/preferences', () => ({
   preferences: {
     defaultTab: jest.fn(() => 'Program'),
@@ -57,7 +57,12 @@ const mockPrimaryActions: Record<string, (() => undefined) | undefined> = {manua
 function mockMachineUI(kind: string) {
   return jest.fn().mockImplementation(function (this: any) {
     this.kind = kind;
-    const page = (id: string) => ({content: Object.assign(document.createElement('div'), {id: `${kind}-${id}`}), primaryAction: mockPrimaryActions[id]});
+    // the manual and program pages have an overlay anchor (their DRO), the tools page none
+    const page = (id: string) => ({
+      content: Object.assign(document.createElement('div'), {id: `${kind}-${id}`}),
+      primaryAction: mockPrimaryActions[id],
+      anchor: id == 'tools' ? undefined : Object.assign(document.createElement('div'), {id: `${kind}-${id}-dro`}),
+    });
     this.manualTab = () => (mockTabs.manual ? page('manual') : null);
     this.programTab = () => (mockTabs.program ? page('program') : null);
     this.toolsTab = () => (mockTabs.tools ? page('tools') : null);
@@ -243,6 +248,24 @@ describe('initUI', () => {
     expect(ctx.tabs.addTab).toHaveBeenCalled();
   });
 
+  test('a failed machine settings load is caught: no unhandled rejection, the UI is still built', async () => {
+    const ctx = load();
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      ctx.machineSettings.load.mockImplementationOnce(() => Promise.reject(new Error('config.yaml: 404')));
+
+      expect(() => ctx.main.initUI()).not.toThrow();
+      await new Promise(resolve => setTimeout(resolve, 0));  // unhandled rejections are reported by now
+
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(ctx.tabs.addTab).toHaveBeenCalled();
+      expect(ctx.machine.requestModes).toHaveBeenCalledTimes(1);
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
   test('builds the UI only once across reconnects but re-queries the controller each time', () => {
     const ctx = load();
 
@@ -283,7 +306,13 @@ describe('buildUI', () => {
     const button = ctx.messagesui.messagesSidebarButton.mock.results[0].value;
     expect(ctx.tabs.createMainMenu).toHaveBeenCalledWith(button);
     expect(document.body.querySelector('#main-menu')).not.toBeNull();
-    expect(ctx.messagesui.mountMessagesOverlay).toHaveBeenCalledWith(document.body);
+    expect(ctx.messagesui.mountMessagesOverlay).toHaveBeenCalledWith(document.body, expect.any(Function));
+    // the overlay gets each tab's anchor by tab id
+    const anchorOf = ctx.messagesui.mountMessagesOverlay.mock.calls[0][1];
+    expect(anchorOf('Manual').id).toBe('mill-manual-dro');
+    expect(anchorOf('Program').id).toBe('mill-program-dro');
+    expect(anchorOf('Tools')).toBeUndefined();
+    expect(anchorOf('Settings')).toBeUndefined();
     expect(ctx.tabs.selectTab).toHaveBeenCalledWith('Program');
   });
 

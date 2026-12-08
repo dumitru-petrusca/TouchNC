@@ -455,19 +455,19 @@ export abstract class Settings {
         return string_(s.P, s.V, parseInt(s.M), parseInt(s.S))
       case "A":
         return alpha_(s.P, s.V)
-      case "B":
-        // TODO-dp simplify
-        let options = (s.O as any[]).map(o => {
-          let name = Object.keys(o)[0];
-          return new SelectOption(o[name], name, name)
-        }).sort((o1, o2) => o1.id - o2.id);
-
-        if (options.length == 2 && options[0].value == "False" && options[1].value == "True") {
-          return bool_(s.P, parseInt(s.V) == 1)
-        } else {
-          let value = options.find(o => o.id == s.V)!.value;
-          return select_(s.P, value, options.map(o => o.value))
+      case "B": {
+        // a choice: [ESP400] lists the options as [{name: id}, ...] (ids as numbers or strings) and V is
+        // the chosen id. The options False/True make a boolean.
+        let options = (s.O as Record<string, number | string>[])
+          .map(o => Object.entries(o)[0])
+          .map(([name, id]) => ({name, id: Number(id)}))
+          .sort((o1, o2) => o1.id - o2.id);
+        let names = options.map(o => o.name);
+        if (names.join() == "False,True") {
+          return bool_(s.P, Number(s.V) == 1)
         }
+        return select_(s.P, options.find(o => o.id == Number(s.V))!.name, names)
+      }
       default:
         throw `Unknown setting type ${s.T}`
     }

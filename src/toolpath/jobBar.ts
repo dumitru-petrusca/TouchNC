@@ -1,6 +1,6 @@
 import {currentState} from '../machine/machine';
 import {machineSettings} from '../config/machinesettings';
-import {progressChannel, stateChannel} from '../events/eventbus';
+import {statusReportChannel} from '../events/eventbus';
 import {css, cssClass} from '../ui/commonStyles';
 import {GCodeModel} from './gcodeModel';
 import {DEFAULT_RAPID, estimateJobTime, formatDuration, JobTime, RapidRates, remainingTime} from './jobTime';
@@ -14,12 +14,9 @@ const RUNNING = ['Run', 'Hold', 'Door0', 'Door1'];
 
 function rapidRates(): RapidRates {
   const rate = (axis: string) => {
-    try {
-      const v = machineSettings.floatSetting(`/axes/${axis}/max_rate_mm_per_min`).getValue();
-      return v > 0 ? v : DEFAULT_RAPID;
-    } catch (e) {
-      return DEFAULT_RAPID;  // settings not loaded (yet)
-    }
+    // DEFAULT_RAPID while the settings aren't loaded (yet)
+    const v = machineSettings.getOrDefault(`/axes/${axis}/max_rate_mm_per_min`, DEFAULT_RAPID);
+    return v > 0 ? v : DEFAULT_RAPID;
   };
   return {x: rate('x'), y: rate('y'), z: rate('z')};
 }
@@ -34,8 +31,13 @@ class JobBar {
   constructor() {
     this.element = document.createElement('div');
     this.element.className = statusClass.name;
-    progressChannel.register(() => this.update(), 'job-bar');
-    stateChannel.register(() => this.stateChanged(), 'job-bar');
+    statusReportChannel.register(e => {
+      if (e.nameChanged()) {
+        this.stateChanged();  // updates the text too
+      } else if (e.progressChanged()) {
+        this.update();
+      }
+    }, 'job-bar');
     this.update();
   }
 

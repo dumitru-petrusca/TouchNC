@@ -13,10 +13,8 @@ export class Firmware {
   directSd = false
   primarySd = "/ext/"
   secondarySd = "/sd/"
-  async = false
   authentication = false
-  ip = ""
-  port = 0
+  port = 0  // the WebSocket port
   axes = -1
   machine = ""
 }
@@ -63,7 +61,7 @@ export class ConnectDialog {
 // FW HW:Direct SD  # primary sd:/sd # secondary sd:none  # authentication:no # webcommunication: Sync: 81 # meta:a=b,c=d # axis:3
 export function parseFirmwareData(response: string, pairDelimiter = "#", keyValDelimiter = ":", fw = new Firmware()): Firmware {
   for (const sections of response.split(pairDelimiter).map(s => s.trim())) {
-    let [name, value, value2, value3] = sections.split(keyValDelimiter).map(s => s.trim());
+    let [name, value, value2] = sections.split(keyValDelimiter).map(s => s.trim());
     if (name == "FW version") {
       fw.version = value
     } else if (name == "FW target") {
@@ -77,11 +75,9 @@ export function parseFirmwareData(response: string, pairDelimiter = "#", keyValD
     } else if (name == "authentication") {
       fw.authentication = value == "yes";
     } else if (name == "webcommunication") {
-      fw.async = value == "Async"
-      if (!fw.async) {
-        fw.port = parseInt(value2);
-        fw.ip = value3 != "" ? value3 : document.location.hostname;
-      }
+      // FluidNC always reports "webcommunication: Sync: <port>" (WebUI/WifiConfig.cpp): the WebSocket is on
+      // its own port. ESP3D's "Async" mode (a WebSocket on the HTTP port) doesn't exist in FluidNC.
+      fw.port = parseInt(value2);
     } else if (name == "axis") {
       fw.axes = parseInt(value)
     } else if (name == "meta") {

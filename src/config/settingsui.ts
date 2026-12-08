@@ -1,15 +1,22 @@
 import { numpadButton, NumpadType } from '../ui/numpad';
 import { AlertDialog } from '../dialog/alertdlg';
-import { btnClass, css, cssClass, CssClass, setToggled } from '../ui/commonStyles';
+import { btnClass, CssClass, setToggled } from '../ui/commonStyles';
 import { Consumer } from '../common/common';
 import { groupName, SelectSetting, Setting, SettingGroup, Settings } from './settings';
-import { element, getElement, ifPresent, label, panel, setEnabled, textInput, toggleFullscreen } from '../ui/ui';
+import { element, label, panel, textInput, toggleFullscreen } from '../ui/ui';
 import { btnIcon, button } from '../ui/button';
 import { Icon } from '../ui/icons';
 import { ConfirmDialog } from '../dialog/confirmdlg';
 import { restartChannel } from '../events/eventbus';
 import { sendHttpRequest } from '../http/http';
 import { pinButton } from './pindialog';
+import {
+  configuredDotClass, configuredPaneClass, defaultPaneClass, disabledLabelClass, filterCountClass, filterGroupClass,
+  filterPillClass, resetBtnClass, saveDirtyClass, settingsActionClass, settingsActionsClass, settingsControlClass,
+  settingsHeaderBarClass, settingsIconActionClass, settingsInputClass, settingsLabelClass, settingsListClass,
+  settingsPageTitleClass, settingsPaneClass, settingsPaneHeaderClass, settingsPaneTitleClass, settingsPanelClass,
+  settingsRowClass, settingsSelectClass, settingsToggleClass, settingsValueClass, topPanelClass,
+} from './settingsStyles';
 
 export class EnableRule {
   settingPattern: string
@@ -54,6 +61,19 @@ function matchesFilter(group: SettingGroup, filter: SettingsFilter): boolean {
   }
 }
 
+/** The control of one setting and its label, as shown in a pane. */
+interface SettingWidget {
+  control: HTMLElement;
+  label: HTMLElement;
+}
+
+/** One group's pane: its element, its Reset button (save mode only) and the widgets of its settings by path. */
+interface PaneView {
+  element: HTMLElement;
+  resetBtn?: HTMLElement;
+  widgets: Map<string, SettingWidget>;
+}
+
 // Callers pass the options for their page (see main.ts and wifi.ts); these are only the fallbacks.
 const DEFAULT_OPTIONS: Required<SettingsUIOptions> = { title: 'Settings', mode: 'save', filters: false };
 
@@ -72,6 +92,10 @@ export class SettingsUI {
   private filterButtons = new Map<SettingsFilter, HTMLButtonElement>();
   private configuredCountEl?: HTMLElement;
   private allCountEl?: HTMLElement;
+  // The UI holds its own elements (no lookups by id): the container of the panes (from create()) and
+  // the panes currently shown, by group path. A pane is replaced when it is redrawn.
+  private panesEl?: HTMLElement;
+  private panes = new Map<string, PaneView>();
 
   constructor(settings: Settings, id: string, optionsOrRule?: SettingsUIOptions | EnableRule, ...enableRules: EnableRule[]) {
     this.settings = settings;
@@ -123,7 +147,8 @@ export class SettingsUI {
     this.settings.reload()
       .then(() => {
         this.markDirty(false);
-        ifPresent(this.id, e => e.replaceChildren());
+        this.panesEl?.replaceChildren();
+        this.panes.clear();
         this.display();
       })
       .catch(reason => new AlertDialog("Error", "" + reason));
@@ -195,30 +220,35 @@ export class SettingsUI {
   }
 
   create(): HTMLElement {
+    // the id stays for the page's CSS and tests
+    this.panesEl = panel(this.id, settingsPanelClass, []);
     return panel("", topPanelClass, [
       this.settingsNavPanel(),
-      panel(this.id, settingsPanelClass, [])
+      this.panesEl
     ])
   }
 
+  /** Shows the loaded settings: creates the panes the first time, then updates their widgets. Needs create() first. */
   display() {
     this.updateSaveEnabled()
-    ifPresent(this.id, e => {
-      if (e.children.length == 0) {
-        e.replaceChildren(...this.createPanes())
-      } else {
-        this.update()
+    const e = this.panesEl;
+    if (e == undefined) {
+      return;
+    }
+    if (e.children.length == 0) {
+      e.replaceChildren(...this.createPanes())
+    } else {
+      this.update()
+    }
+    this.updateVisibility()
+    if (this.showFilters) {
+      if (!this.filterInitialized) {
+        const configuredCount = this.visibleGroups().filter(g => g.isModified()).length;
+        this.activeFilter = configuredCount > 0 ? 'configured' : 'all';
+        this.filterInitialized = true;
       }
-      this.updateVisibility()
-      if (this.showFilters) {
-        if (!this.filterInitialized) {
-          const configuredCount = this.visibleGroups().filter(g => g.isModified()).length;
-          this.activeFilter = configuredCount > 0 ? 'configured' : 'all';
-          this.filterInitialized = true;
-        }
-        this.applyFilter();
-      }
-    })
+      this.applyFilter();
+    }
   }
 
   private visibleGroups(): SettingGroup[] {
@@ -246,46 +276,73 @@ export class SettingsUI {
     this.updateFilterCounts();
     this.filterButtons.forEach((btn, key) => setToggled(btn, key == this.activeFilter));
     for (const g of this.visibleGroups()) {
-      ifPresent(`${g.path}-pane`, e => {
-        e.style.display = matchesFilter(g, this.activeFilter) ? '' : 'none';
-      });
+      const pane = this.panes.get(g.path);
+      if (pane) {
+        pane.element.style.display = matchesFilter(g, this.activeFilter) ? '' : 'none';
+      }
     }
   }
 
   createPanes() {
+    this.panes.clear();
     return this.visibleGroups().map(g => this.createPane(g));
   }
 
+  /** Creates the pane of a group and makes it the group's current pane (see redrawPane). */
   createPane(group: SettingGroup): HTMLElement {
+    // the ids are not used by the UI itself; tests and the end-to-end tests find elements by them
     let paneId = `${group.path}-pane`, listId = `${group.path}-list`;
     let title = panel("", settingsPaneTitleClass, [
       element("span", "", configuredDotClass),
       element("span", "", undefined, groupName(group.path)),
     ]);
     let headerItems: HTMLElement[] = [title];
+    let resetBtn: HTMLElement | undefined;
     if (this.mode == 'save') {
-      headerItems.push(button(`${group.path}-reset`, "Reset", "Reset to defaults",
+      resetBtn = button(`${group.path}-reset`, "Reset", "Reset to defaults",
         () => new ConfirmDialog(`Reset ${groupName(group.path)} settings?`, () => this.resetGroup(group)),
-        "", resetBtnClass));
+        "", resetBtnClass);
+      headerItems.push(resetBtn);
     }
     let header = panel("", settingsPaneHeaderClass, headerItems);
 
-    let rows: HTMLElement[] = group.expandSettings().map(s =>
-      panel("", settingsRowClass, [
-        label(s.path + "_label", s.name, settingsLabelClass),
-        this.createWidget(s, _ => {
-          if (this.mode == 'save') {
-            this.markDirty(true);
-          }
-          getElement(paneId).replaceWith(this.createPane(group));
-          this.updateFilterCounts();
-        })
-      ])
-    );
+    const widgets = new Map<string, SettingWidget>();
+    let rows: HTMLElement[] = group.expandSettings().map(s => {
+      const settingLabel = label(s.path + "_label", s.name, settingsLabelClass);
+      const control = this.createWidget(s, _ => {
+        if (this.mode == 'save') {
+          this.markDirty(true);
+        }
+        this.redrawPane(group);
+        this.updateFilterCounts();
+      });
+      widgets.set(s.path, {control, label: settingLabel});
+      return panel("", settingsRowClass, [settingLabel, control]);
+    });
     let list = panel(listId, settingsListClass, rows);
-    const e = panel(paneId, settingsPaneClass, [header, list]);
-    this.updatePaneStyle(e, group);
-    return e;
+    const pane: PaneView = {element: panel(paneId, settingsPaneClass, [header, list]), resetBtn, widgets};
+    this.panes.set(group.path, pane);
+    this.updatePaneStyle(pane, group);
+    return pane.element;
+  }
+
+  /** Replaces the group's pane (if shown) with a new one, e.g. to show the settings of another chosen group. */
+  private redrawPane(group: SettingGroup) {
+    const old = this.panes.get(group.path)?.element;
+    const fresh = this.createPane(group);
+    old?.replaceWith(fresh);
+  }
+
+  /** The widgets showing a setting (normally one). */
+  private widgetsOf(path: string): SettingWidget[] {
+    const result: SettingWidget[] = [];
+    this.panes.forEach(p => {
+      const w = p.widgets.get(path);
+      if (w) {
+        result.push(w);
+      }
+    });
+    return result;
   }
 
   private resetGroup(group: SettingGroup) {
@@ -298,7 +355,9 @@ export class SettingsUI {
     this.updateGroupStyles();
     this.updateFilterCounts();
     // Re-create the pane to ensure widgets (especially dropdowns) are refreshed
-    ifPresent(`${group.path}-pane`, e => e.replaceWith(this.createPane(group)));
+    if (this.panes.has(group.path)) {
+      this.redrawPane(group);
+    }
   }
 
   createWidget(s: Setting<any, any>, redrawCallback: Consumer<string>): HTMLElement {
@@ -346,7 +405,7 @@ export class SettingsUI {
   }
 
   update(group: SettingGroup = this.settings.settings!) {
-    group.settings.forEach(s => ifPresent(s.path, e => this.updateWidget(e, s)))
+    group.settings.forEach(s => this.widgetsOf(s.path).forEach(w => this.updateWidget(w.control, s)))
     group.groups.forEach(g => this.update(g))
   }
 
@@ -379,7 +438,7 @@ export class SettingsUI {
       })
       .catch(reason => {
         setting.undo()
-        ifPresent(setting.path, e => this.updateWidget(e, setting))
+        this.widgetsOf(setting.path).forEach(w => this.updateWidget(w.control, setting))
         new AlertDialog("Set failed", "Error " + reason)
       })
   }
@@ -387,8 +446,10 @@ export class SettingsUI {
   updateVisibility(group: SettingGroup = this.settings.settings!) {
     for (const setting of group.settings) {
       let enabled = this.enableRules.find(rule => setting.path.match(rule.settingPattern) && !rule.enabled()) == undefined;
-      setEnabled(setting.path, enabled)
-      ifPresent(setting.path + "_label", e => e.classList.toggle(disabledLabelClass.name, !enabled))
+      for (const w of this.widgetsOf(setting.path)) {
+        (w.control as any).disabled = !enabled;  // buttons, inputs and selects
+        w.label.classList.toggle(disabledLabelClass.name, !enabled);
+      }
     }
     for (const g of group.groups) {
       this.updateVisibility(g)
@@ -397,11 +458,15 @@ export class SettingsUI {
 
   updateGroupStyles() {
     this.settings.getDisplayGroups()?.forEach(g => {
-      ifPresent(`${g.path}-pane`, e => this.updatePaneStyle(e, g));
+      const pane = this.panes.get(g.path);
+      if (pane) {
+        this.updatePaneStyle(pane, g);
+      }
     });
   }
 
-  updatePaneStyle(e: HTMLElement, group: SettingGroup) {
+  private updatePaneStyle(pane: PaneView, group: SettingGroup) {
+    const e = pane.element;
     const isModified = group.isModified();
     if (this.highlightConfigured) {
       e.classList.toggle(configuredPaneClass.name, isModified);
@@ -409,9 +474,8 @@ export class SettingsUI {
     } else {
       e.classList.remove(configuredPaneClass.name, defaultPaneClass.name);
     }
-    const resetBtn = e.querySelector(`[id="${group.path}-reset"]`) as HTMLElement;
-    if (resetBtn) {
-      resetBtn.style.visibility = isModified ? "visible" : "hidden";
+    if (pane.resetBtn) {
+      pane.resetBtn.style.visibility = isModified ? "visible" : "hidden";
     }
   }
 }
@@ -434,286 +498,3 @@ export function select(id: string, css: CssClass, select: SelectSetting, onChang
   e.value = "" + select.index()
   return e
 }
-
-
-const topPanelClass = cssClass("topPanel", css`
-  display: grid;
-  grid-template-rows: auto 1fr;
-  gap: 10px;
-  height: 100%;
-  overflow: hidden;
-  padding: 10px 10px 0 10px;
-  box-sizing: border-box;
-
-  text-align: center;
-  background-color: var(--bg);
-  color: var(--text);
-  font-family: sans-serif;
-  font-size: 3.2rem;
-  user-select: none;
-
-  width: 100%;
-  max-width: 100%;
-  max-height: 100%;
-`)
-
-const settingsHeaderBarClass = cssClass("settingsHeaderBar", css`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  width: 100%;
-`)
-
-const settingsPageTitleClass = cssClass("settingsPageTitle", css`
-  font-size: 2.4rem;
-  font-weight: 700;
-  color: var(--text);
-  white-space: nowrap;
-  margin-right: 4px;
-`)
-
-const filterGroupClass = cssClass("settingsFilterGroup", css`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-`)
-
-const filterPillClass = cssClass("settingsFilterPill", css`
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: auto;
-  height: 44px;
-  padding: 0 14px;
-  border-radius: 6px;
-  font-size: 1.8rem;
-  white-space: nowrap;
-  background-color: var(--calc-util-bg);
-  color: var(--text);
-  border: 1px solid var(--card-border);
-`)
-
-cssClass("settingsFilterPill.btnOn", css`
-  background-color: var(--btn-on-bg);
-  color: var(--text);
-  border-color: transparent;
-`)
-
-const filterCountClass = cssClass("settingsFilterCount", css`
-  font-size: 1.45rem;
-  opacity: 0.75;
-  font-variant-numeric: tabular-nums;
-`)
-
-const settingsActionsClass = cssClass("settingsActions", css`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-`)
-
-const settingsActionClass = cssClass("settingsAction", css`
-  width: auto;
-  height: 44px;
-  padding: 0 16px;
-  border-radius: 6px;
-  font-size: 1.9rem;
-  white-space: nowrap;
-`)
-
-const saveDirtyClass = cssClass("settingsSaveDirty", css`
-  background-color: #2f74d0;
-  color: #ffffff;
-`)
-
-const settingsIconActionClass = cssClass("settingsIconAction", css`
-  width: 48px;
-  height: 44px;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-`)
-
-const settingsPanelClass = cssClass("settingsPanel", css`
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-auto-rows: max-content;
-  gap: 12px;
-  align-content: start;
-  padding-bottom: 12px;
-  box-sizing: border-box;
-  height: 100%;
-  font-size: var(--text-small);
-  overflow: auto;
-`)
-
-export const settingsPaneClass = cssClass("settingsPane", css`
-  display: flex;
-  flex-direction: column;
-  background-color: var(--card-bg);
-  color: var(--text);
-  border: 1px solid var(--card-border);
-  border-radius: 8px;
-  text-align: left;
-`)
-
-export const settingsPaneHeaderClass = cssClass("settingsPaneHeader", css`
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  background: var(--card-header);
-  color: var(--text);
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--card-border);
-  border-radius: 7px 7px 0 0;
-  min-height: 44px;
-  box-sizing: border-box;
-`)
-
-export const settingsPaneTitleClass = cssClass("settingsPaneTitle", css`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 2.1rem;
-  font-weight: 600;
-  text-align: left;
-  min-width: 0;
-`)
-
-const configuredDotClass = cssClass("configuredDot", css`
-  display: none;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: var(--card-configured-accent);
-`)
-
-const resetBtnClass = cssClass("settingsResetBtn", css`
-  width: auto;
-  height: 32px;
-  padding: 0 12px;
-  font-size: 1.6rem;
-  border-radius: 4px;
-  background-color: var(--calc-util-bg);
-  color: var(--text);
-  border: 1px solid var(--card-border);
-  flex-shrink: 0;
-`)
-
-export const settingsListClass = cssClass("settingsList", css`
-  display: flex;
-  flex-direction: column;
-  padding: 4px 12px 8px 12px;
-`)
-
-const settingsRowClass = cssClass("settingsRow", css`
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  gap: 8px;
-  align-items: center;
-  padding: 5px 0;
-  border-bottom: 1px solid var(--row-sep);
-`)
-
-cssClass("settingsRow:last-child", css`
-  border-bottom: none;
-`)
-
-export const settingsLabelClass = cssClass("settingsLabel", css`
-  display: flex;
-  align-items: center;
-  text-align: left;
-  min-height: 40px;
-  font-size: 1.95rem;
-  line-height: 1.15;
-  color: var(--text);
-`)
-
-const disabledLabelClass = cssClass("settingsLabelDisabled", css`
-  color: var(--muted);
-  opacity: 0.55;
-`)
-
-const settingsValueClass = cssClass("settingsValue", css`
-  text-align: right;
-  font-size: 1.95rem;
-`)
-
-const settingsControlClass = cssClass("settingsControl", css`
-  height: 42px;
-  border-radius: 4px;
-  font-size: 1.9rem;
-  padding: 0 6px;
-  box-sizing: border-box;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`)
-
-const settingsSelectClass = cssClass("settingsSelect", css`
-  height: 42px;
-  border-radius: 4px;
-  font-size: 1.9rem;
-  padding: 0 6px;
-  box-sizing: border-box;
-  text-align: center;
-  text-align-last: center;
-`)
-
-const settingsInputClass = cssClass("settingsInput", css`
-  height: 42px;
-  border-radius: 4px;
-  font-size: 1.9rem;
-  padding: 0 8px;
-  border: 1px solid var(--card-border);
-  background: var(--input-bg);
-  color: var(--text);
-  box-sizing: border-box;
-`)
-
-const settingsToggleClass = cssClass("settingsToggle", css`
-  height: 42px;
-  border-radius: 4px;
-  font-size: 1.9rem;
-  background-color: var(--calc-util-bg);
-  color: var(--muted);
-  border: 1px solid var(--card-border);
-`)
-
-cssClass("settingsToggle.btnOn", css`
-  background-color: var(--btn-on-bg);
-  color: var(--text);
-  border-color: transparent;
-`)
-
-cssClass("settingsToggle:disabled", css`
-  background-color: var(--btn-disabled-bg);
-  color: var(--btn-disabled-text);
-  box-shadow: none;
-`)
-
-const configuredPaneClass = cssClass("configuredPane", css`
-  border-left: 4px solid var(--card-configured-accent);
-`)
-
-cssClass("configuredPane .settingsPaneHeader", css`
-  background: var(--card-configured-header);
-`)
-
-cssClass("configuredPane .configuredDot", css`
-  display: inline-block;
-`)
-
-const defaultPaneClass = cssClass("defaultPane", css`
-  opacity: 0.78;
-`)
-
-cssClass("defaultPane .settingsPaneTitle", css`
-  color: var(--muted);
-`)

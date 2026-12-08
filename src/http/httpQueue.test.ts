@@ -1,6 +1,5 @@
 // Command queue, page id, server URL and file upload behaviour of http.ts.
 import {
-  getPageId,
   dropPendingCommands,
   isRealtimeCommand,
   processCommandCompletion,
@@ -348,9 +347,12 @@ describe('sendCommandAndGetStatus', () => {
 });
 
 describe('page id', () => {
-  test('setPageId/getPageId round trip', () => {
+  test('setPageId sets the PAGEID that /command requests carry', async () => {
     setPageId('abc123');
-    expect(getPageId()).toBe('abc123');
+    const p = sendHttpRequest('/command?plain=' + encodeURIComponent('[ESP800]'));
+    expect(fetchMock.mock.calls[0][0]).toBe(`/command?plain=${encodeURIComponent('[ESP800]')}&PAGEID=abc123`);
+    await answer();
+    await p;
   });
 
   test('/command URLs carry the PAGEID parameter', async () => {

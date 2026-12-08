@@ -3,7 +3,7 @@ import {btnClass, css, cssClass, setToggled} from '../ui/commonStyles';
 import {panel} from '../ui/ui';
 import {Numpad, NumpadType} from '../ui/numpad';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
-import {Coordinate, GCodeFile, positionChannel, programModelChannel, progressChannel} from '../events/eventbus';
+import {Coordinate, GCodeFile, programModelChannel, statusReportChannel} from '../events/eventbus';
 import {buildModel, GCodeModel, Tool} from './gcodeModel';
 import {simulateStock} from './stockSim';
 import {resolveStock, STOCK_ORIGINS, StockBox, StockSettings, StockShape} from './stockBox';
@@ -448,8 +448,15 @@ function machineEnvelope(): MachineEnvelope | undefined {
 
 export const display = new ToolPathDisplay();
 
-positionChannel.register(() => display.drawTool(wposToXYZ(currentState)));
-progressChannel.register(() => display.setProgress(currentState.sdPercent));
+// the tool follows the work position, the path's colouring the SD job's progress
+statusReportChannel.register(e => {
+  if (e.positionChanged()) {
+    display.drawTool(wposToXYZ(e.state));
+  }
+  if (e.progressChanged()) {
+    display.setProgress(e.state.sdPercent);
+  }
+});
 
 
 const viewerRootClass = cssClass("viewerRoot", css`

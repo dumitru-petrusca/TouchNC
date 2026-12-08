@@ -1,4 +1,4 @@
-import {alpha, AlphanumericSetting, bool, BooleanSetting, cloneSetting, float, float_, FloatSetting, group, GroupSetting, groupName, int, int_, IntegerSetting, pin, select, SettingAttr, settingName, string, StringSetting} from './settings';
+import {alpha, AlphanumericSetting, bool, BooleanSetting, cloneSetting, float, float_, FloatSetting, group, GroupSetting, groupName, int, int_, IntegerSetting, pin, select, SelectSetting, SettingAttr, settingName, Settings, string, StringSetting} from './settings';
 import {PinCap} from './esp32';
 
 test('pin validation', () => {
@@ -88,3 +88,28 @@ test('only pin settings report a used pin, only group settings have linked setti
   expect(pin(PinCap.Input).setValue("gpio.32").usedPin()!.toString()).toBe("gpio.32")
   expect(bool(true).linkedSettings()).toEqual([])
 });
+
+describe('parseSetting of an [ESP400] choice (T: B)', () => {
+  class TestSettings extends Settings {
+    protected loadSettings = () => Promise.reject('unused')
+    saveSetting = () => Promise.resolve()
+    saveSettings = () => Promise.resolve()
+  }
+  const parse = (s: any) => new TestSettings().parseSetting(s)
+
+  test('False/True options make a boolean', () => {
+    let s = parse({P: 'Telnet/Enable', T: 'B', V: '1', O: [{'True': '1'}, {'False': '0'}]})
+    expect(s).toBeInstanceOf(BooleanSetting)
+    expect(s.getValue()).toBe(true)
+    expect(parse({P: 'Telnet/Enable', T: 'B', V: 0, O: [{'False': 0}, {'True': 1}]}).getValue()).toBe(false)
+  })
+
+  test('other options make a select, ordered by id, with the chosen one as value', () => {
+    let s = parse({P: 'Sta/IPMode', T: 'B', V: '1', O: [{'Static': '1'}, {'DHCP': '0'}]})
+    expect(s).toBeInstanceOf(SelectSetting)
+    expect(s.getValue()).toBe('Static')
+    expect((s as SelectSetting).options.map(o => o.value)).toEqual(['DHCP', 'Static'])
+    // ids as numbers, a string V
+    expect(parse({P: 'WiFi/Mode', T: 'B', V: '2', O: [{'Off': 0}, {'STA': 1}, {'AP': 2}]}).getValue()).toBe('AP')
+  })
+})

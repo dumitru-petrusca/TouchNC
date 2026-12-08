@@ -1,5 +1,5 @@
 import {GET_PARSER_STATE_CMD, sendCommand, sendCommandAndGetStatus} from '../http/http';
-import {modalChannel, toolChannel, unitChannel, UnitEvent} from '../events/eventbus';
+import {ModalEvent, modalChannel} from '../events/eventbus';
 
 const MM = 'G21';
 const INCH = 'G20';
@@ -40,7 +40,6 @@ const modalModes = [
 ];
 
 export let currentModal = new ModalType()
-export let oldModal = new ModalType()
 
 export const processModal = (msg: string) => {
   let modal = structuredClone(currentModal)
@@ -65,16 +64,10 @@ export const processModal = (msg: string) => {
     }
   });
 
-  oldModal = currentModal
+  const previous = currentModal
   currentModal = modal;
-  modalChannel.sendEvent(currentModal);  // the nav bar widgets render from it
-
-  if (oldModal.units != currentModal.units) {
-    unitChannel.sendEvent(new UnitEvent(currentModal.units))
-  }
-  if (oldModal.tool != currentModal.tool) {
-    toolChannel.sendEvent()
-  }
+  // the nav bar widgets render from it; listeners that care about a unit or tool change check the event
+  modalChannel.sendEvent(new ModalEvent(currentModal, previous));
 }
 
 export const isInchMode = () => currentModal.units == INCH;

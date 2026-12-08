@@ -6,7 +6,7 @@ import {css, cssClass} from './commonStyles';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {currentState} from '../machine/machine';
 import {currentModal, currentToMm, mmToDisplay} from '../machine/modal';
-import {programModelChannel, stateChannel, toolTableChannel} from '../events/eventbus';
+import {programModelChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE} from '../config/preferences';
 import {probe} from '../machine/probe';
 import {
@@ -44,7 +44,11 @@ class ToolsPage {
     const header = panel('', headerClass, [panel('', titleClass, 'Tools'), this.useProgramBtn]);
     toolTableChannel.register(() => this.refresh(), 'tools-page');
     programModelChannel.register(() => this.refresh(), 'tools-page');
-    stateChannel.register(() => this.refresh(), 'tools-page');
+    statusReportChannel.register(e => {
+      if (e.nameChanged()) {
+        this.refresh();
+      }
+    }, 'tools-page');
     this.refresh();
     return panel('tools-page', pageClass, [panel('', leftClass, [header, this.list]), this.side]);
   }

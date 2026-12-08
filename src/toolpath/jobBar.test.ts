@@ -1,20 +1,16 @@
 jest.mock('../machine/machine', () => ({
   currentState: {name: 'Idle', message: '', sdPercent: 0},
 }));
-jest.mock('../config/machinesettings', () => ({
-  machineSettings: {floatSetting: jest.fn()},
-}));
 
-import {Coordinate} from '../events/eventbus';
+import {Coordinate, State, StatusReportEvent} from '../events/eventbus';
 import {buildModel} from './gcodeModel';
 
 type Loaded = {
   bar: ReturnType<typeof import('./jobBar').jobBar>
   jobBar: typeof import('./jobBar').jobBar
-  progressChannel: typeof import('../events/eventbus').progressChannel
-  stateChannel: typeof import('../events/eventbus').stateChannel
+  statusReportChannel: typeof import('../events/eventbus').statusReportChannel
   state: { name: string, message: string, sdPercent: number }
-  floatSetting: jest.Mock
+  machineSettings: typeof import('../config/machinesettings').machineSettings
 };
 
 /** A fresh jobBar module (it is a singleton) with fresh event channels. */
@@ -28,10 +24,9 @@ function load(): Loaded {
     loaded = {
       jobBar: jb.jobBar,
       bar: jb.jobBar(),
-      progressChannel: bus.progressChannel,
-      stateChannel: bus.stateChannel,
+      statusReportChannel: bus.statusReportChannel,
       state: machine.currentState,
-      floatSetting: ms.machineSettings.floatSetting,
+      machineSettings: ms.machineSettings,  // the real one, not loaded
     };
   });
   loaded.state.name = 'Idle';
@@ -42,6 +37,13 @@ function load(): Loaded {
 // 3 feed moves of 10 mm at 600 mm/min: 1 s each
 const THREE_SECONDS = 'G1 X10 F600\nG1 X20\nG1 X30\n';
 const model = (gcode: string) => buildModel(gcode, new Coordinate(0, 0, 0));
+
+/** Loads machine settings with these axis max rates (mm/min). */
+function loadRates(l: Loaded, x: number, y: number, z: number) {
+  const axis = (rate: number) => `  max_rate_mm_per_min: ${rate}\n`;
+  l.machineSettings.settings = l.machineSettings.parseSettings(
+      `axes:\n x:\n${axis(x)} y:\n${axis(y)} z:\n${axis(z)}`.replace(/^  max/gm, '    max'));
+}
 
 describe('job bar', () => {
   let now: number;
@@ -56,15 +58,20 @@ describe('job bar', () => {
     nowSpy.mockRestore();
   });
 
-  function setState(l: Loaded, name: string, sdPercent = l.state.sdPercent) {
+  /** A status report: updates the (mocked) current state and sends it with the state it replaced. */
+  function report(l: Loaded, name: string, sdPercent: number) {
+    const previous = {...l.state} as State;
     l.state.name = name;
     l.state.sdPercent = sdPercent;
-    l.stateChannel.sendEvent();
+    l.statusReportChannel.sendEvent(new StatusReportEvent(l.state as State, previous));
+  }
+
+  function setState(l: Loaded, name: string, sdPercent = l.state.sdPercent) {
+    report(l, name, sdPercent);
   }
 
   function setProgress(l: Loaded, sdPercent: number) {
-    l.state.sdPercent = sdPercent;
-    l.progressChannel.sendEvent();
+    report(l, l.state.name, sdPercent);
   }
 
   test('is a shared element, hidden until a program is loaded', () => {
@@ -78,7 +85,7 @@ describe('job bar', () => {
 
   test('shows the estimated time of a loaded program and hides it for an empty one', () => {
     const l = load();
-    l.floatSetting.mockImplementation(() => { throw new Error('not loaded'); });
+    // the settings aren't loaded: the default rapid rate, no error
     l.bar.setModel(model(THREE_SECONDS));
     expect(l.bar.element.style.display).toBe('');
     expect(l.bar.element.textContent).toBe('Estimated time ~0:03');
@@ -99,25 +106,27 @@ describe('job bar', () => {
     // 120 mm rapid in X
     const rapid = 'G0 X120\n';
 
-    l.floatSetting.mockImplementation((path: string) => ({getValue: () => path.includes('/x/') ? 1200 : 3000}));
+    loadRates(l, 1200, 3000, 3000);
     l.bar.setModel(model(rapid));
-    expect(l.floatSetting).toHaveBeenCalledWith('/axes/x/max_rate_mm_per_min');
-    expect(l.floatSetting).toHaveBeenCalledWith('/axes/y/max_rate_mm_per_min');
-    expect(l.floatSetting).toHaveBeenCalledWith('/axes/z/max_rate_mm_per_min');
     expect(l.bar.element.textContent).toBe('Estimated time ~0:06');  // 120 / 1200 * 60
+    loadRates(l, 3000, 1200, 3000);
+    l.bar.setModel(model('G0 Y120\n'));
+    expect(l.bar.element.textContent).toBe('Estimated time ~0:06');
+    loadRates(l, 3000, 3000, 1200);
+    l.bar.setModel(model('G0 Z120\n'));
+    expect(l.bar.element.textContent).toBe('Estimated time ~0:06');
 
-    l.floatSetting.mockImplementation(() => ({getValue: () => 0}));
+    loadRates(l, 0, 0, 0);
     l.bar.setModel(model('G0 X500\n'));
     expect(l.bar.element.textContent).toBe('Estimated time ~0:06');  // 500 / 5000 (default) * 60
 
-    l.floatSetting.mockImplementation(() => { throw new Error('settings not loaded'); });
-    l.bar.setModel(model('G0 X500\n'));
+    l.machineSettings.settings = undefined;  // not loaded
+    expect(() => l.bar.setModel(model('G0 X500\n'))).not.toThrow();
     expect(l.bar.element.textContent).toBe('Estimated time ~0:06');
   });
 
   test('while running shows the progress and time left, then how long the run took', () => {
     const l = load();
-    l.floatSetting.mockImplementation(() => { throw new Error(); });
     l.bar.setModel(model(THREE_SECONDS));
 
     now = 10_000;
@@ -155,7 +164,6 @@ describe('job bar', () => {
 
   test('the percentage is clamped to 0..100 and a missing value counts as 0', () => {
     const l = load();
-    l.floatSetting.mockImplementation(() => { throw new Error(); });
     l.bar.setModel(model(THREE_SECONDS));
     setState(l, 'Run', 0);
 
@@ -171,7 +179,6 @@ describe('job bar', () => {
 
   test('a program loaded during a run shows its progress right away', () => {
     const l = load();
-    l.floatSetting.mockImplementation(() => { throw new Error(); });
     setState(l, 'Run', 0);  // nothing loaded: hidden
     expect(l.bar.element.style.display).toBe('none');
     l.bar.setModel(model(THREE_SECONDS));

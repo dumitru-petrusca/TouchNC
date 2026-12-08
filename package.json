@@ -45,7 +45,8 @@
     "test": "jest",
     "test:e2e": "gulp package && playwright test",
     "test:e2e:only": "playwright test",
-    "test:e2e:setup": "playwright install chromium"
+    "test:e2e:setup": "playwright install chromium",
+    "test:sim": ".venv/bin/python -m unittest discover -s tests -t ."
   },
   "bugs": {
     "url": "https://github.com/dumitru-petrusca/TouchNC/issues"

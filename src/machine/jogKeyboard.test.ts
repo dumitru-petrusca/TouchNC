@@ -19,7 +19,7 @@ const maxRates: Record<string, number> = {
 };
 jest.mock('../config/machinesettings', () => ({
   machineSettings: {
-    floatSetting: (path: string) => ({getValue: () => maxRates[path]}),
+    getOrTemplateDefault: (path: string, fallback: number) => maxRates[path] ?? fallback,
   },
 }));
 let units: 'G21' | 'G20' = 'G21';

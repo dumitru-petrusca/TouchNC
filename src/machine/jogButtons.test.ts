@@ -14,7 +14,7 @@ jest.mock('../config/preferences', () => ({
   },
 }));
 jest.mock('../config/machinesettings', () => ({
-  machineSettings: {floatSetting: () => ({getValue: () => 1000})},
+  machineSettings: {getOrTemplateDefault: () => 1000},
 }));
 jest.mock('./modal', () => ({
   isMmMode: () => true,

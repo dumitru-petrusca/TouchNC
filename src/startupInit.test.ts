@@ -12,8 +12,8 @@ jest.mock('./toolpath/display', () => ({display: {}}));
 type Bus = typeof import('./events/eventbus');
 
 function spyOnChannels(bus: Bus) {
-  return ['startupChannel', 'tabSelectChannel', 'unitChannel', 'toolChannel', 'machineSettingsChannel',
-    'resetChannel', 'stateChannel', 'messageChannel', 'restartChannel', 'primaryActionChannel']
+  return ['startupChannel', 'tabSelectChannel', 'modalChannel', 'statusReportChannel', 'machineSettingsChannel',
+    'resetChannel', 'messageChannel', 'restartChannel', 'primaryActionChannel']
     .map(name => jest.spyOn((bus as any)[name], 'register'));
 }
 
@@ -61,7 +61,7 @@ test('initTools, initProgram, initProbe, initSocket each register their listener
   count('program', require('./ui/program').initProgram);
   count('probe', require('./machine/probe').initProbe);
   count('socket', require('./http/socket').initSocket);
-  expect(counts).toEqual({tools: 2, program: 3, probe: 1, socket: 1});
+  expect(counts).toEqual({tools: 1, program: 3, probe: 1, socket: 1});
 });
 
 test('initProbe: a controller reset cancels probing', () => {

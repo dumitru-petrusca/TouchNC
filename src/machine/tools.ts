@@ -1,6 +1,6 @@
 import {GET_PARSER_STATE_CMD, GET_TOOL_TABLE_CMD, sendCommandAndGetStatus} from '../http/http';
 import {currentModal, isInchMode, mmToCurrent, mmToDisplay} from './modal';
-import {toolChannel, toolTableChannel, unitChannel} from '../events/eventbus';
+import {modalChannel, toolTableChannel} from '../events/eventbus';
 import {range} from '../common/common';
 import {messages} from '../messages/messages';
 
@@ -147,6 +147,10 @@ export function requestTools() {
 
 /** Registers the tool table's event listeners. Called once, by main.ts at startup. */
 export function initTools() {
-  unitChannel.register(changed)
-  toolChannel.register(changed)
+  // a unit change redraws the lengths, a tool change the current tool
+  modalChannel.register(e => {
+    if (e.unitsChanged() || e.toolChanged()) {
+      changed();
+    }
+  })
 }

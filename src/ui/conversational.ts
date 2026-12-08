@@ -1,7 +1,7 @@
 import {panel} from './ui';
 import {button} from './button';
 import {setToggled} from './commonStyles';
-import {positionChannel, stateChannel, themeChannel, toolChannel, toolTableChannel, unitChannel} from '../events/eventbus';
+import {modalChannel, statusReportChannel, themeChannel, toolTableChannel} from '../events/eventbus';
 import {mdiRows} from './mdi';
 import type {PrimaryAction, TabPage} from './tabs';
 import {MANUAL_OPS, ManualOp, Values} from './conversational/op';
@@ -78,10 +78,16 @@ class ManualPage {
       }
     }).observe(preview);
 
-    positionChannel.register(() => this.refreshLive(), 'manual-page');
-    stateChannel.register(() => this.refreshLive(), 'manual-page');
-    unitChannel.register(() => this.onUnitsOrToolsChanged(), 'manual-page');
-    toolChannel.register(() => this.onUnitsOrToolsChanged(), 'manual-page');
+    statusReportChannel.register(e => {
+      if (e.positionChanged() || e.nameChanged()) {
+        this.refreshLive();
+      }
+    }, 'manual-page');
+    modalChannel.register(e => {
+      if (e.unitsChanged() || e.toolChanged()) {
+        this.onUnitsOrToolsChanged();
+      }
+    }, 'manual-page');
     toolTableChannel.register(() => this.onUnitsOrToolsChanged(), 'manual-page');
     themeChannel.register(() => {
       if (this.mode == 'point') {

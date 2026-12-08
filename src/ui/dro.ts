@@ -11,14 +11,27 @@ import {machineSettings} from '../config/machinesettings';
 import {machineSettingsChannel} from '../events/eventbus';
 import {followMachine, LastShown, setControlsEnabled, setText} from './stateView';
 
-export function axesDRO() {
+export function axesDRO(): HTMLElement {
+  return axesDROPanel().element
+}
+
+/** The DRO: its element (the axis rows next to the jog panel), and the axis rows alone. */
+export interface AxesDRO {
+  element: HTMLElement
+  /** The column of axis rows; the Messages drawer starts below it (see TabPage.anchor). */
+  positions: HTMLElement
+}
+
+export function axesDROPanel(): AxesDRO {
   let droRows = column('axis-position').maxWidth("100%");
   axisNames.forEach((axis, index) => droRows.add("auto", new AxisRow(axis, index).element))
-  return row()
+  const positions = droRows.build()
+  const element = row()
       .maxWidth(`100%`)
-      .add("1fr", droRows)
+      .add("1fr", positions)
       .add("auto", new JogPanel().create())
       .build()
+  return {element, positions}
 }
 
 /**

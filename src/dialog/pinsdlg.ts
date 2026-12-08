@@ -4,7 +4,7 @@ import {DialogShell, dialogButton} from './dialogShell';
 import {sectionTitleClass} from './dialogStyles';
 import {currentState} from '../machine/machine';
 import {machineSettings} from '../config/machinesettings';
-import {machineSettingsChannel, pinsChannel} from '../events/eventbus';
+import {machineSettingsChannel, StatusReportEvent, statusReportChannel} from '../events/eventbus';
 import {NO_PIN_TEXT, PinConfig} from '../config/esp32';
 
 export interface PinSpec {
@@ -111,7 +111,11 @@ export class PinsDialog {
   private readonly extraSection: HTMLElement
   private readonly extraGrid: HTMLElement
   private readonly clearBtn: HTMLButtonElement
-  private readonly onPins = () => this.refresh()
+  private readonly onPins = (e: StatusReportEvent) => {
+    if (e.pinsChanged()) {
+      this.refresh();
+    }
+  }
   private readonly onSettings = () => this.refreshConfig()
 
   constructor() {
@@ -153,11 +157,11 @@ export class PinsDialog {
       contentId: 'pins-dialog',
       contentCss: pinsDialogClass,
       onClosed: () => {
-        pinsChannel.unregister(this.onPins);
+        statusReportChannel.unregister(this.onPins);
         machineSettingsChannel.unregister(this.onSettings);
       },
     });
-    pinsChannel.register(this.onPins, 'pins-dialog');
+    statusReportChannel.register(this.onPins, 'pins-dialog');
     machineSettingsChannel.register(this.onSettings, 'pins-dialog');
 
     this.refreshConfig();

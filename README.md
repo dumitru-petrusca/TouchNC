@@ -78,6 +78,7 @@ $  npm test              # unit tests (Jest, jsdom)
 $  npm run test:e2e      # builds the UI, then runs the end-to-end tests
 $  npm run test:e2e:only # end-to-end tests against the current dist/index.html
 $  npm run test:e2e:setup # once: download Playwright's Chromium
+$  npm run test:sim      # simulator unit tests (Python unittest, needs the venv above)
 ```
 The end-to-end tests (`e2e/`, [Playwright](https://playwright.dev)) drive the built UI in headless Chromium
 against `fluidnc-web-sim.py`. They need the Python venv above and, once, `npx playwright install chromium`
@@ -87,6 +88,11 @@ affect each other or your files. The simulator runs with `--test-api` and `--spe
 endpoints let a test read the machine state, see the commands the UI sent, raise alarms and move the
 machine. Use `npx playwright test --ui` or `--headed` to watch them, and
 `npx playwright show-trace test-results/<test>/trace.zip` to inspect a failure.
+
+The simulator itself is the `sim/` package (`gcode`, `machine`, `server`, `proxy`, `main`);
+`fluidnc-web-sim.py` is only its entry point. Its unit tests (`tests/sim/`, standard library `unittest`)
+drive the machine model directly, without a network: `npm run test:sim`, or
+`.venv/bin/python -m unittest discover -s tests -t .`.
 
 ## Contribution
 Just submit PRs!

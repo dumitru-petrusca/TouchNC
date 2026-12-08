@@ -26,7 +26,7 @@ jest.mock('../machine/jogPanel', () => ({
 
 import {sendCommandAndGetStatus} from '../http/http';
 import {Numpad, NumpadType} from './numpad';
-import {axesDRO} from './dro';
+import {axesDRO, axesDROPanel} from './dro';
 import {axisNames, processMachineState} from '../machine/machine';
 import {currentModal, processModal} from '../machine/modal';
 import {setProgramRunning} from './ui';
@@ -201,6 +201,15 @@ describe('axes DRO', () => {
     expect((hidden.querySelector('#mpos-x') as HTMLElement).textContent).toBe('1.000');
     processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]');
     processMachineState('<Idle|MPos:25.4,5,15|FS:0,0|WCO:0,0,0>');
+  });
+
+  test('axesDROPanel gives the DRO and its column of axis rows', () => {
+    const dro = axesDROPanel();
+    expect(dro.positions.id).toBe('axis-position');
+    expect(dro.element.contains(dro.positions)).toBe(true);
+    for (const axis of axisNames) {
+      expect(dro.positions.querySelector(`#${axis}-dro`)).not.toBeNull();
+    }
   });
 
   test('a new copy shows the current values at once', () => {

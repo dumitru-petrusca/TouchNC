@@ -1036,3 +1036,48 @@ axes:
       pulses_per_rev: 500
       gain: 1
 `
+describe('getOrTemplateDefault', () => {
+  test('is the template default while the settings are not loaded', () => {
+    let machineSettings = new MachineSettings(true)
+    expect(machineSettings.settings).toBeUndefined()
+    expect(machineSettings.getOrTemplateDefault('/axes/x/max_rate_mm_per_min', -1)).toBe(1000)
+    expect(machineSettings.getOrTemplateDefault('/axes/Z/steps_per_mm', -1)).toBe(80)  // any case
+    // reading defaults doesn't load anything
+    expect(machineSettings.settings).toBeUndefined()
+  })
+
+  test('is the loaded value once the settings are loaded', () => {
+    let machineSettings = new MachineSettings(true)
+    machineSettings.settings = machineSettings.parseSettings('axes:\n  x:\n    max_rate_mm_per_min: 2500\n')
+    expect(machineSettings.getOrTemplateDefault('/axes/x/max_rate_mm_per_min', -1)).toBe(2500)
+    // not in config.yaml: the template default
+    expect(machineSettings.getOrTemplateDefault('/axes/y/max_rate_mm_per_min', -1)).toBe(1000)
+  })
+
+  test('is the fallback for a setting the template does not have', () => {
+    let machineSettings = new MachineSettings(true)
+    expect(machineSettings.getOrTemplateDefault('/axes/q/max_rate_mm_per_min', 42)).toBe(42)
+    machineSettings.settings = machineSettings.parseSettings('')
+    expect(machineSettings.getOrTemplateDefault('/axes/q/max_rate_mm_per_min', 42)).toBe(42)
+  })
+})
+
+test('a failed load warns once, rejects and leaves the settings unloaded', async () => {
+  const http = require('../http/http');
+  const {messages} = require('../messages/messages');
+  const request = jest.spyOn(http, 'sendHttpRequest').mockImplementation(() => Promise.reject('404'));
+  const warning = jest.spyOn(messages, 'warning').mockImplementation(() => undefined);
+  const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+  try {
+    let machineSettings = new MachineSettings(true)
+    await expect(machineSettings.load()).rejects.toBe('404')
+    expect(warning).toHaveBeenCalledTimes(1)
+    expect(machineSettings.settings).toBeUndefined()
+    // the readers still work
+    expect(machineSettings.getOrTemplateDefault('/axes/x/max_rate_mm_per_min', -1)).toBe(1000)
+  } finally {
+    request.mockRestore()
+    warning.mockRestore()
+    log.mockRestore()
+  }
+})

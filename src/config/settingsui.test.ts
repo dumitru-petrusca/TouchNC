@@ -582,6 +582,74 @@ describe('value change handlers', () => {
   });
 });
 
+describe('element references (no lookups by id)', () => {
+  test('two pages with the same setting paths each update their own widgets', async () => {
+    const a = new FakeSettings();
+    const b = new FakeSettings();
+    const uiA = new SettingsUI(a, 'pageA', {mode: 'auto'}, new EnableRule('/general/name', () => false));
+    const uiB = new SettingsUI(b, 'pageB', {mode: 'auto'});
+    // both in the page: the ids collide, so a lookup by id would find page A's widgets
+    document.body.replaceChildren(uiA.create(), uiB.create());
+    await a.load();
+    await b.load();
+    uiA.display();
+    uiB.display();
+    const inPage = (page: string, path: string) =>
+      document.querySelector(`[id="${page}"] [id="${path}"]`) as HTMLInputElement;
+    const labelIn = (page: string, path: string) =>
+      document.querySelector(`[id="${page}"] [id="${path}_label"]`) as HTMLElement;
+
+    // the enable rule of page A disables only page A's control and label
+    expect(inPage('pageA', '/general/name').disabled).toBe(true);
+    expect(labelIn('pageA', '/general/name').classList.contains('settingsLabelDisabled')).toBe(true);
+    expect(inPage('pageB', '/general/name').disabled).toBe(false);
+    expect(labelIn('pageB', '/general/name').classList.contains('settingsLabelDisabled')).toBe(false);
+
+    b.get('/general/name')!.setValue('only b');
+    uiB.display();
+    expect(inPage('pageB', '/general/name').value).toBe('only b');
+    expect(inPage('pageA', '/general/name').value).toBe('abc');
+  });
+
+  test('a page that is not in the document (another tab) is still created and updated', async () => {
+    const s = new FakeSettings();
+    const ui = new SettingsUI(s, 'machineSettings', PAGE_OPTIONS.machineSettings);
+    const page = ui.create();  // never attached
+    await s.load();
+    ui.display();
+    const name = page.querySelector('[id="/general/name"]') as HTMLInputElement;
+    expect(name).not.toBeNull();
+    s.get('/general/name')!.setValue('detached');
+    ui.display();
+    expect(name.value).toBe('detached');
+  });
+
+  test('a redrawn pane is the one that is updated, filtered and styled afterwards', async () => {
+    const {s, ui} = await setup();
+    const oldPane = pane('/spindle');
+    const sel = el('/spindle/_type') as HTMLSelectElement;
+    sel.value = '' + (s.get('/spindle/_type') as SelectSetting).indexOf('pwm');
+    sel.dispatchEvent(new Event('change'));
+    const newPane = pane('/spindle');
+    expect(newPane).not.toBe(oldPane);
+    expect(oldPane.isConnected).toBe(false);
+
+    // the new pane's widgets follow the settings
+    s.get('/spindle/pwm/freq')!.setValue(1234);
+    ui.display();
+    expect(String(btn('/spindle/pwm/freq').innerText)).toBe('1234');
+
+    // and the filter hides the new pane, not the old one
+    btn('machineSettings-filter-board').click();
+    expect(newPane.style.display).toBe('none');
+    btn('machineSettings-filter-all').click();
+    expect(newPane.style.display).toBe('');
+
+    // its Reset button shows, since the group is now modified
+    expect(btn('/spindle-reset').style.visibility).toBe('visible');
+  });
+});
+
 describe('restart mode (wifi)', () => {
   test('restart button confirms then restarts FluidNC', async () => {
     await setup('wifisettings');

@@ -1,4 +1,4 @@
-import { axesDRO } from './dro';
+import { axesDROPanel } from './dro';
 import { createOverridesPanel } from '../machine/override';
 import { panel, unsafeWhileRunning } from './ui';
 import { tabletTabClass } from './commonStyles';
@@ -21,13 +21,14 @@ export class MillUI implements MachineUI {
     // MDI and manual operations fill the page; messages live in the global sidebar drawer.
     // The page's milling ops offer the run button's action (run the generated program).
     const page = manualPage();
+    const dro = axesDROPanel();
     const tab = panel('tablettab', tabletTabClass, [
       millNavBar(),
-      axesDRO(),
+      dro.element,
       unsafeWhileRunning(page.content),
     ])
     tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr)'
-    return {content: tab, primaryAction: page.primaryAction}
+    return {content: tab, primaryAction: page.primaryAction, anchor: dro.positions}
   }
 
   programTab(): TabPage | null {
@@ -38,23 +39,25 @@ export class MillUI implements MachineUI {
       .add("242px", createOverridesPanel(display.toolbar()))
       .build();
     body.style.minHeight = '0';
+    const dro = axesDROPanel();
     const tab = panel('tablettab', tabletTabClass, [
       millNavBar(),
-      axesDRO(),
+      dro.element,
       body,
     ])
     tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr)'
-    return {content: tab}
+    return {content: tab, anchor: dro.positions}
   }
 
   toolsTab(): TabPage | null {
     // Tool table and selected tool fill the page; messages live in the global sidebar drawer.
+    const dro = axesDROPanel();
     const tab = panel('tablettab', tabletTabClass, [
       millNavBar(),
-      axesDRO(),
+      dro.element,
       unsafeWhileRunning(toolsPanel()),
     ])
     tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr)'
-    return {content: tab}
+    return {content: tab, anchor: dro.positions}
   }
 }

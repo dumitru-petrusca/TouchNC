@@ -561,14 +561,25 @@ describe('ToolPathDisplay public API', () => {
   });
 
   test('position and progress events update the view', async () => {
-    const {viewer, bus, machine} = await mounted(CLEAN);
-    machine.currentState.wpos = [4, 5, 6];
-    bus.positionChannel.sendEvent();
+    const {viewer, bus} = await mounted(CLEAN);
+    // a status report: only the parts that changed since the previous one are redrawn
+    let previous = new bus.State();
+    const report = (change: object) => {
+      const state = Object.assign(new bus.State(), previous, change);
+      bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(state, previous));
+      previous = state;
+    };
+    report({wpos: [4, 5, 6]});
     expect(viewer.setToolPosition).toHaveBeenLastCalledWith(4, 5, 6, expect.anything());
-    machine.currentState.sdPercent = 25;
-    bus.progressChannel.sendEvent();
+    viewer.setProgress.mockClear();
+    report({sdPercent: 25});
     const model = viewer.setModel.mock.calls[0][0];
     expect(viewer.setProgress).toHaveBeenLastCalledWith(model.length / 4);
+    viewer.setToolPosition.mockClear();
+    viewer.setProgress.mockClear();
+    report({});  // nothing changed
+    expect(viewer.setToolPosition).not.toHaveBeenCalled();
+    expect(viewer.setProgress).not.toHaveBeenCalled();
   });
 
   test('drawTool and redraw without a viewer do nothing', () => {

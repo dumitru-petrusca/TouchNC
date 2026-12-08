@@ -1,5 +1,5 @@
 import {encodePath, FSFile, FSType} from '../fs/fs';
-import {GCodeFile, primaryActionChannel, stateChannel, tabSelectChannel} from '../events/eventbus';
+import {GCodeFile, primaryActionChannel, statusReportChannel, tabSelectChannel} from '../events/eventbus';
 import {PrimaryAction, selectedPrimaryAction} from './tabs';
 import {label, panel, setProgramRunning, unsafeWhileRunning} from './ui';
 import {display} from '../toolpath/display';
@@ -270,7 +270,11 @@ const fileNameClass = cssClass("fileName", css`
 
 /** Registers the run buttons' event listeners. Called once, by main.ts at startup. */
 export function initProgram() {
-  stateChannel.register(updateRunButtons)
+  statusReportChannel.register(e => {
+    if (e.nameChanged()) {
+      updateRunButtons();
+    }
+  })
   tabSelectChannel.register(updateRunButtons, 'program-run', 1)
   primaryActionChannel.register(updateRunButtons, 'program-run')
 }

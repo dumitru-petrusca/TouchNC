@@ -77,6 +77,15 @@ describe('Mill UI', () => {
       return tab.children[2] as HTMLElement;
     };
 
+    test('each tab gives its own DRO\'s axis rows as the overlay anchor', () => {
+      const ui = new MillUI();
+      for (const page of [ui.manualTab()!, ui.programTab()!, ui.toolsTab()!]) {
+        expect(page.anchor).toBeDefined();
+        expect(page.anchor!.id).toBe('axis-position');
+        expect(page.content.children[1].contains(page.anchor!)).toBe(true);
+      }
+    });
+
     test('the manual tab: nav bar, DRO, then the manual page (locked while running)', () => {
       const page = new MillUI().manualTab()!;
       // the manual page's milling ops offer the run button's action

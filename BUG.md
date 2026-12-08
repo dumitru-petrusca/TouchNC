@@ -324,7 +324,7 @@ together ([settings.ts](src/config/settings.ts)). Regression test: [settings.tes
 G38.6-9 are now mapped onto G38.2-5 as FluidNC's non-modal probes: always mm (axes and F) and always
 incremental, whatever G20/G90 is active. A P word allows one axis word only (error:36 otherwise) and on
 contact sets the current WCS on that axis to `contact - P`, as `MotionControl.cpp` does. A missed G38.8
-now raises ALARM:5 like G38.4 ([fluidnc-web-sim.py](fluidnc-web-sim.py)). Still simplified: the probe surface is one plane at `--probe-z`, so the "away" probes
+now raises ALARM:5 like G38.4 ([sim/machine.py](sim/machine.py)). Still simplified: the probe surface is one plane at `--probe-z`, so the "away" probes
 (G38.4/5, G38.8/9) trigger the same way as the "toward" ones.
 
 ### F27 (bug 36). The simulator stopped file jobs on "unsupported command" and sent a stray `error:N` (fixed 2026-12-07)

@@ -1,4 +1,5 @@
 import {messages} from './messages';
+import {tabSelectChannel, TabSelectEvent} from '../events/eventbus';
 import {
   isMessagesDrawerOpen,
   messagesSidebarButton,
@@ -83,5 +84,59 @@ describe('messages overlay (sidebar toggle, drawer, and toasts)', () => {
     setMessagesDrawerOpen(true);
     document.getElementById('messages-drawer-close')!.click();
     expect(isMessagesDrawerOpen()).toBe(false);
+  });
+});
+
+describe('messages drawer position (below the shown tab\'s anchor)', () => {
+  /** An element laid out from y=0 to `bottom` (jsdom does no layout). */
+  const laidOut = (bottom: number, id = '') => {
+    const e = document.createElement('div');
+    e.id = id;
+    e.getBoundingClientRect = () => ({top: 0, bottom, height: bottom, left: 0, right: 100, width: 100} as DOMRect);
+    return e;
+  };
+  const top = (id: string) => document.getElementById(id)!.style.top;
+  const selectTab = (tabId: string) => tabSelectChannel.sendEvent(new TabSelectEvent(tabId, document.createElement('div')));
+
+  beforeEach(() => {
+    resetMessagesOverlayForTest();
+    document.body.innerHTML = '';
+  });
+
+  afterEach(() => resetMessagesOverlayForTest());
+
+  test('the drawer and scrim start below the anchor the caller gives for the selected tab', () => {
+    const manualDro = laidOut(120);
+    const programDro = laidOut(200);
+    const anchors: Record<string, HTMLElement> = {manual: manualDro, program: programDro};
+    document.body.append(manualDro, programDro, messagesSidebarButton());
+    mountMessagesOverlay(document.body, tabId => anchors[tabId]);
+
+    selectTab('manual');
+    expect(top('messages-drawer')).toBe('130px');
+    expect(top('messages-scrim')).toBe('130px');
+
+    selectTab('program');
+    expect(top('messages-drawer')).toBe('210px');
+
+    // a tab without an anchor (e.g. Settings): the drawer fills the height
+    selectTab('settings');
+    expect(top('messages-drawer')).toBe('0px');
+  });
+
+  test('another component\'s element is not looked up by id, and a detached anchor is ignored', () => {
+    // the DRO's id is in the page, but the overlay only follows the anchor it was given
+    document.body.append(laidOut(150, 'axis-position'), messagesSidebarButton());
+    const detached = laidOut(300);
+    mountMessagesOverlay(document.body, () => detached);
+    selectTab('manual');
+    expect(top('messages-drawer')).toBe('0px');
+  });
+
+  test('without an anchor provider the drawer starts at the top', () => {
+    document.body.append(laidOut(150, 'axis-position'), messagesSidebarButton());
+    mountMessagesOverlay(document.body);
+    selectTab('manual');
+    expect(top('messages-drawer')).toBe('0px');
   });
 });

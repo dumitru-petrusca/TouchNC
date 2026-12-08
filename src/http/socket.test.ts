@@ -13,11 +13,10 @@ jest.mock('../machine/tools', () => ({processTool: jest.fn(), processTools: jest
 jest.mock('../dialog/connectdlg', () => ({
   disableUI: jest.fn(),
   enableUI: jest.fn(),
-  firmware: {async: false, port: 81},
+  firmware: {port: 81},
 }));
 jest.mock('./http', () => ({
   dropPendingCommands: jest.fn(),
-  getPageId: jest.fn(() => ''),
   processCommandCompletion: jest.fn(),
   processCommandError: jest.fn(),
   serverUrl: jest.fn(() => 'http://fluidnc.local'),
@@ -128,7 +127,6 @@ beforeEach(() => {
   FakeWebSocket.instances = [];
   FakeWebSocket.throwOnConstruct = false;
   (globalThis as any).WebSocket = FakeWebSocket;
-  delete (window as any).EventSource;
   logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
   errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -343,21 +341,6 @@ describe('connection watchdog', () => {
     expect(connectdlg.disableUI).toHaveBeenCalled();
     jest.advanceTimersByTime(2100);
     expect(FakeWebSocket.instances).toHaveLength(2);
-  });
-});
-
-describe('async firmware (ESP3D style)', () => {
-  test('connects to /ws on the page host and opens no EventSource', () => {
-    const ctx = load();
-    ctx.connectdlg.firmware.async = true;
-    const eventSource = jest.fn();
-    (window as any).EventSource = eventSource;
-    ctx.socket.setupSocketWatchdog(ctx.onOpen);
-    jest.advanceTimersByTime(100);
-
-    expect(FakeWebSocket.instances).toHaveLength(1);
-    expect(FakeWebSocket.instances[0].url).toBe('ws://' + document.location.host + '/ws');
-    expect(eventSource).not.toHaveBeenCalled();
   });
 });
 

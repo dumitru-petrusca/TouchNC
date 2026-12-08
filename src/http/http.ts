@@ -55,10 +55,6 @@ export function setPageId(id: string) {
   pageId = id
 }
 
-export function getPageId(): string {
-  return pageId
-}
-
 /**
  * Gives up on every queued line command: after a controller reset (FluidNC flushes its input and never
  * replies to them) or a disconnect. Their promises reject with `reason`.

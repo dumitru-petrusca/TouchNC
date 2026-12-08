@@ -570,6 +570,19 @@ describe("the selected tab's primary action", () => {
     expect(runButtonText()).toBe('Run');
   });
 
+  test('status reports update the Run button only when the state name changes', () => {
+    setState('Idle');
+    ctx.selectedPrimaryAction.mockReturnValue({enabled: true, label: 'Mill pocket', run: jest.fn()});
+    ctx.bus.primaryActionChannel.sendEvent();
+    expect(runButtonText()).toBe('Mill pocket');
+    ctx.selectedPrimaryAction.mockReturnValue({enabled: true, label: 'Drill', run: jest.fn()});
+    setState('<Idle|MPos:1,2,3|FS:0,0>');  // only the position moved: not redrawn
+    expect(runButtonText()).toBe('Mill pocket');
+    setState('Run');
+    setState('Idle');
+    expect(runButtonText()).toBe('Drill');
+  });
+
   test('a disabled action disables the button', () => {
     setState('Idle');
     ctx.program.loadGeneratedGCode('/job.nc', 'G0 X1\n');

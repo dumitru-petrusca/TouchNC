@@ -13,6 +13,8 @@ export class MachineSettings extends Settings {
   private strict: boolean;
   // config.yaml as loaded. Saving edits a copy of it, so that everything the template doesn't know is kept.
   private document?: YAML;
+  // the template with its default values, built on first use; see getOrTemplateDefault
+  private defaults?: SettingGroup;
 
   constructor(strict: boolean = false) {
     super();
@@ -41,9 +43,17 @@ export class MachineSettings extends Settings {
         })
   }
 
+  /**
+   * A setting's value that is safe to read at any time: the loaded value, or the template default while
+   * config.yaml isn't loaded (not yet, or the load failed). `fallback` if the template has no such setting.
+   */
+  getOrTemplateDefault<T>(path: string, fallback: T): T {
+    let setting = this.get<T>(path) ?? (this.defaults ??= templateGroup()).getSetting<T>(path.toLowerCase())
+    return setting?.getValue() ?? fallback
+  }
+
   parseSettings(yamlStr: string): SettingGroup {
-    let group = new SettingGroup("", SettingAttr.VIRTUAL);
-    group.groups.push(...(instantiate(machineTemplate, "", group)))
+    let group = templateGroup()
     let yml = new YAML().parse(yamlStr);
     yml.traverse((path, value) => {
           let s = group.getSetting(path.toLowerCase());
@@ -116,6 +126,13 @@ export class MachineSettings extends Settings {
     this.settings?.getUsedPins(set)
     return set
   }
+}
+
+/** A settings tree built from the machine template, holding the template defaults. */
+function templateGroup(): SettingGroup {
+  let group = new SettingGroup("", SettingAttr.VIRTUAL);
+  group.groups.push(...(instantiate(machineTemplate, "", group)))
+  return group
 }
 
 function instantiate(obj: any, path: string, parent: SettingGroup): SettingGroup[] {
