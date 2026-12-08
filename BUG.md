@@ -19,8 +19,8 @@ with a realistic trigger; **Low** = cosmetic, rare, or simulator/test-only.
 | Severity | Open | Fixed |
 | --- | --- | --- |
 | High | 3 | — |
-| Medium | 11 | 2 (16, 17) |
-| Low | 21 | 5 (38, 42, 50, 52, 57) |
+| Medium | 9 | 4 (16, 17, 35, 36) |
+| Low | 18 | 8 (38, 42, 50, 52, 54, 55, 56, 57) |
 | Not in the review | — | 15 (F4, F12–F25) |
 
 ---
@@ -166,26 +166,6 @@ with a realistic trigger; **Low** = cosmetic, rare, or simulator/test-only.
   conversational Save…) does the same, but only ever uploads to `/`.
 - **Fix:** Add `?path=…` to the POST URL, or reload the listing after the upload.
 
-### 35. The simulator handles G38.6 (the UI's only probe command) wrong: it uses modal G90/G20 and ignores P
-[fluidnc-web-sim.py](fluidnc-web-sim.py#L658-L769) · Simulator
-- **Symptom:** `G38.6 Z-20 F100 P<offset>` is treated as an absolute move to work Z=-20, which can move
-  the tool up and raise ALARM:5 when FluidNC would touch off. In G20 it also scales Z and F by 25.4.
-  P is ignored, so bug 10 can't be seen in the simulator.
-- **Cause:** In FluidNC, G38.6-9 are incremental, always in mm, and apply P to the WCS on contact
-  (`GCode.cpp:452-455, 1274`, `MotionControl.cpp:380-397`). The simulator treats every G38.x as a modal
-  G38.2. `probe_missed` also leaves out G38.8.
-- **Fix:** Map G38.6-9 to G38.2-5 with a "non-modal" flag: no unit conversion, incremental target, and
-  set the WCS from P on contact. Add G38.8 to the probe-failure alarm list.
-
-### 36. The simulator stops file jobs on "unsupported command" and sends a stray `error:N`
-[fluidnc-web-sim.py](fluidnc-web-sim.py#L829-L849) · Simulator
-- **Symptom:** A file line like `G43 H1` stops the simulated job, while FluidNC logs it and keeps going.
-  The simulator also sends `error:20` to every client, which the UI treats as the reply to whatever
-  command is first in its queue (rejecting e.g. a polled `?`).
-- **Cause:** FluidNC's `InputFile::ack` sends only `[MSG:ERR: Error N … at line L]`, with no `error:N`
-  line, and doesn't stop the job for error 20.
-- **Fix:** Match that behavior.
-
 ---
 
 ## Low
@@ -257,27 +237,6 @@ with a realistic trigger; **Low** = cosmetic, rare, or simulator/test-only.
 - **Cause:** `fileSelected` calls `close()`, which shows "Busy..." and stays open, and then calls the
   action anyway.
 - **Fix:** Have `close()` return whether it actually closed, and call the action only if it did.
-
-### 54. Simulated MPGs start locked and keep their lock state after a restart
-[fluidnc-web-sim.py](fluidnc-web-sim.py#L231-L275) · Simulator
-- **Symptom:** The simulator reports `MPG:0` at boot, while FluidNC starts every MPG unlocked
-  (`MPG.h` `_locked = false`), so it reports `MPG:1` for X.
-- **Fix:** In `power_on()`, set `mpg_unlocked` to the mask of axes that have an MPG.
-
-### 55. Simulator homing defaults differ from FluidNC
-[fluidnc-web-sim.py](fluidnc-web-sim.py#L549-L558) · Simulator
-- **Symptom:** With the bundled mill config, `$H` homes X and Y in the simulator, while FluidNC logs "No
-  homing cycles defined" and goes to Alarm. Axes with `cycle: -1` are skipped instead of having their
-  position set, and `$HX` on an axis with `cycle: 0` returns error:5.
-- **Fix:** Default `cycle` to 0. Let `$Hx` home that axis whatever its cycle is. Handle `-1` by setting
-  `mpos` directly, and alarm when there is nothing to home.
-
-### 56. The simulator sends no status reports by default
-[fluidnc-web-sim.py](fluidnc-web-sim.py#L229) · Simulator
-- **Cause:** FluidNC starts each WebSocket client with a 200 ms report interval (`WSChannel.cpp:19`). The
-  simulator starts at 0 and uses one interval for all clients. This only matters with Report Type =
-  None (see bug 40).
-- **Fix:** Default to 200 ms for each client.
 
 ### 58. File names with `&` or `<` show as `&amp;` / `&lt;` in the Messages drawer
 [display.ts](src/toolpath/display.ts#L382-L398), [messages.ts](src/messages/messages.ts#L71) · Rendering
@@ -464,6 +423,34 @@ inside a fixed-height dialog ([fsdialog.ts](src/fs/fsdialog.ts)).
 ### F25. Pin fields validated the stored pin instead of the typed one (fixed 2026-12-07)
 `PinSetting.pinOk` ignored its argument and checked the current value, so every typed pin passed or failed
 together ([settings.ts](src/config/settings.ts)). Regression test: [settings.test.ts](src/config/settings.test.ts).
+
+### F26 (bug 35). The simulator handled G38.6 (the UI's probe command) wrong (fixed 2026-12-07)
+G38.6-9 are now mapped onto G38.2-5 as FluidNC's non-modal probes: always mm (axes and F) and always
+incremental, whatever G20/G90 is active. A P word allows one axis word only (error:36 otherwise) and on
+contact sets the current WCS on that axis to `contact - P`, as `MotionControl.cpp` does. A missed G38.8
+now raises ALARM:5 like G38.4 ([fluidnc-web-sim.py](fluidnc-web-sim.py)). Bug 10 can now be seen in the
+simulator. Still simplified: the probe surface is one plane at `--probe-z`, so the "away" probes
+(G38.4/5, G38.8/9) trigger the same way as the "toward" ones.
+
+### F27 (bug 36). The simulator stopped file jobs on "unsupported command" and sent a stray `error:N` (fixed 2026-12-07)
+Like `InputFile::ack`, a failing file line now logs only `[MSG:ERR: Error N (…) in <file> at line L: <text>]`.
+Error 20 (unsupported command) is skipped and the job keeps going; any other error stops the job with a
+"File job error" message. No `error:N` line is sent.
+
+### F28 (bug 54). Simulated MPGs started locked (fixed 2026-12-07)
+`power_on()` unlocks every axis that has an MPG, as FluidNC does (`MPG.h` `_locked = false`), so the
+bundled mill reports `MPG:1` at boot.
+
+### F29 (bug 55). Simulator homing defaults differed from FluidNC (fixed 2026-12-07)
+`home()` now follows `Machine/Homing.cpp`: `cycle` defaults to 0 (not homed by `$H`), `cycle: -1` sets the
+axis's MPos without moving, `$H<axis>` homes that axis whatever its cycle, and when nothing is left to home
+it logs "No homing cycles defined" and goes to Alarm. With the bundled mill config `$H` now alarms, as on
+real FluidNC.
+
+### F30 (bug 56). The simulator sent no status reports by default (fixed 2026-12-07)
+Each WebSocket client now starts with a 200 ms report interval (`WSChannel.cpp`), and `$Report/Interval`
+changes only the interval of the client in the command's `PAGEID`. A command without a `PAGEID` changes
+every client.
 
 ### Not a bug: `label()` with a class drops the base label style
 The tests first flagged this, but the 12 callers that pass a class (dialog titles, the file name over the

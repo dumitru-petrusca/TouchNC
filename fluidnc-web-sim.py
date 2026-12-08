@@ -68,6 +68,7 @@ ERRORS = {
     20: 'Unsupported command',
     22: 'Undefined feed rate',
     33: 'Invalid gcode target',
+    36: 'Unused words',
     66: 'Failed to open file',
     81: 'Invalid value',
     182: 'No MPG for axis',
@@ -146,6 +147,8 @@ class WebSocketHub:
         self.next_id += 1
         queue = asyncio.Queue()
         self.clients[cid] = (ws, queue)
+        if sim is not None:
+            sim.client_connected(cid)
         log(f'WebSocket #{cid} connected')
         writer = asyncio.create_task(self._writer(ws, queue))
         queue.put_nowait(f'currentID:{cid}')
@@ -159,6 +162,8 @@ class WebSocketHub:
         finally:
             writer.cancel()
             self.clients.pop(cid, None)
+            if sim is not None:
+                sim.client_disconnected(cid)
             log(f'WebSocket #{cid} disconnected')
 
     @staticmethod
@@ -191,15 +196,18 @@ class WebSocketHub:
 
 class Move:
     """A queued motion (or dwell/pause) segment. Targets are machine positions in mm."""
-    __slots__ = ('kind', 'target', 'rate', 'line', 'time_left', 'probe')
+    __slots__ = ('kind', 'target', 'rate', 'line', 'time_left', 'probe', 'offset_axis', 'offset')
 
-    def __init__(self, kind, target=None, rate=0.0, line=0, time_left=0.0, probe=None):
+    def __init__(self, kind, target=None, rate=0.0, line=0, time_left=0.0, probe=None,
+                 offset_axis=None, offset=None):
         self.kind = kind  # rapid | feed | jog | home | probe | dwell | pause
         self.target = target
         self.rate = rate  # mm/min
         self.line = line
         self.time_left = time_left
-        self.probe = probe  # G38.x code for probe moves
+        self.probe = probe  # G38.2-G38.5 for probe moves (G38.6-9 are mapped onto these)
+        self.offset_axis = offset_axis  # probe P word: on contact set this WCS axis to contact - offset
+        self.offset = offset
 
 
 class Job:
@@ -229,8 +237,10 @@ class Simulator:
         self.tools = [['--', 0.0] for _ in range(MAX_TOOLS)]
         for n, name, offset in [(1, 'Reference endmill', 0.0), (2, '3mm drill', -12.5), (3, '90deg chamfer', 4.2)]:
             self.tools[n] = [name, offset]
-        self.report_interval_ms = 0
-        self.next_report = 0.0
+        # Per-WebSocket-client automatic status reports: client id -> [interval ms, next report time].
+        # FluidNC's WSChannel starts every client at 200 ms (WSChannel.cpp).
+        self.reports = {}
+        self.client = None  # WebSocket client whose command is being executed
         self.mpg_unlocked = 0
         self.probe_z = opts.probe_z
         self.rpm = opts.rpm
@@ -272,6 +282,8 @@ class Simulator:
             self.prb = [0.0, 0.0, 0.0]
             self.prb_ok = 0
             self.tool = 0
+            # FluidNC MPGs start unlocked (MPG.h: _locked = false).
+            self.mpg_unlocked = sum(1 << i for i in range(3) if self.has_mpg(i))
             self.soft_reset()
             must_home = bool((self.cfg.get('start') or {}).get('must_home', False))
             self.state = 'Alarm' if must_home else 'Idle'
@@ -356,7 +368,7 @@ class Simulator:
 
     # ---- command entry points ------------------------------------------
 
-    def websocket_command(self, cmd):
+    def websocket_command(self, cmd, client=None):
         """Commands whose output goes to the WebSocket (G-code, most $ commands)."""
         with self.lock:
             if cmd in REALTIME_CMDS or (len(cmd) == 1 and ord(cmd) >= 0x80):
@@ -365,8 +377,20 @@ class Simulator:
             if not line:
                 return ['ok']
             if line.startswith('$'):
-                return self.dollar(line)
+                self.client = client
+                try:
+                    return self.dollar(line)
+                finally:
+                    self.client = None
             return self.mdi(line)
+
+    def client_connected(self, cid):
+        with self.lock:
+            self.reports[cid] = [200, 0.0]
+
+    def client_disconnected(self, cid):
+        with self.lock:
+            self.reports.pop(cid, None)
 
     def sync_command(self, cmd):
         """Commands answered in the HTTP response ([ESPxxx], $/settings). No 'ok'."""
@@ -472,13 +496,17 @@ class Simulator:
             self.mpg_unlocked ^= 1 << i
             return ['ok']
         if key == 'REPORT/INTERVAL':
+            # Per channel in FluidNC. A command without a PAGEID applies to every client.
+            targets = [self.client] if self.client in self.reports else list(self.reports)
             if value is None:
-                return [f'$Report/Interval={self.report_interval_ms}', 'ok']
+                current = self.reports[targets[0]][0] if targets else 0
+                return [f'$Report/Interval={current}', 'ok']
             try:
-                self.report_interval_ms = max(0, int(float(value)))
+                interval = max(0, int(float(value)))
             except ValueError:
                 return err(81)
-            self.next_report = 0.0
+            for cid in targets:
+                self.reports[cid] = [interval, 0.0]
             return ['ok']
         if key in ('SS', 'STARTUP/SHOW'):
             return self.startup_log() + ['ok']
@@ -547,6 +575,8 @@ class Simulator:
         return [f'[TOOL:{self.tool_string(n)}]', 'ok']
 
     def home(self, only_axis):
+        """Mirrors Machine/Homing.cpp: cycle defaults to 0 (not homed by $H), cycle -1 sets
+        MPos without moving, $H<axis> homes that axis whatever its cycle."""
         if self.state not in ('Idle', 'Alarm'):
             return err(8)
         cycles = {}
@@ -554,11 +584,17 @@ class Simulator:
             homing = self.axis_cfg(a).get('homing')
             if homing is None or (only_axis and a != only_axis):
                 continue
-            cycle = int(homing.get('cycle', 1 if a == 'Z' else 2))
-            if cycle > 0:
-                cycles.setdefault(cycle, []).append((i, float(homing.get('mpos_mm', 0.0))))
+            cycle = int(homing.get('cycle', 0))
+            mpos = float(homing.get('mpos_mm', 0.0))
+            if cycle == -1:
+                self.mpos[i] = mpos
+                if only_axis:
+                    return ['ok']
+            elif only_axis or cycle > 0:
+                cycles.setdefault(max(cycle, 1), []).append((i, mpos))
         if not cycles:
-            return err(5)
+            self.state = 'Alarm'
+            return ['[MSG:ERR: No homing cycles defined]', 'ok']
         pos = list(self.mpos)
         for cycle in sorted(cycles):
             axes = cycles[cycle]
@@ -656,9 +692,13 @@ class Simulator:
                 vals[letter] = float(num)
 
         m = self.modal
-        motion, nonmodal, g53 = None, None, False
+        motion, nonmodal, g53, g38_nonmodal = None, None, False, False
         for g in gcodes:
-            if g in ('G0', 'G1', 'G2', 'G3', 'G32', 'G80') or g.startswith('G38.'):
+            if g in ('G38.6', 'G38.7', 'G38.8', 'G38.9'):
+                # FluidNC non-modal probes: G38.6-9 behave like G38.2-5 but always take mm
+                # and incremental distances (GCode.cpp, nonmodalG38).
+                motion, g38_nonmodal = f'G38.{int(g[4]) - 4}', True
+            elif g in ('G0', 'G1', 'G2', 'G3', 'G32', 'G80', 'G38.2', 'G38.3', 'G38.4', 'G38.5'):
                 motion = g
             elif g in ('G4', 'G10', 'G28', 'G30', 'G92', 'G92.1', 'G43.1', 'G49'):
                 nonmodal = g
@@ -681,7 +721,7 @@ class Simulator:
         if motion == 'G32' and not self.has_synchro():
             raise GCodeError(20)
 
-        conv = 25.4 if m['units'] == 'G20' else 1.0
+        conv = 25.4 if m['units'] == 'G20' and not g38_nonmodal else 1.0
         if 'F' in vals:
             m['F'] = vals['F'] * conv
             if self.has_synchro():
@@ -753,8 +793,9 @@ class Simulator:
         if axis_vals and motion != 'G80':
             wco = self.wco()
             target = list(planned)
+            incremental = m['distance'] == 'G91' or g38_nonmodal
             for i, v in axis_vals.items():
-                target[i] = v if g53 else (v + wco[i] if m['distance'] == 'G90' else planned[i] + v)
+                target[i] = v if g53 else (planned[i] + v if incremental else v + wco[i])
             if motion == 'G0':
                 self.queue.append(Move('rapid', target, self.rapid_rate(planned, target), line_no))
             elif motion == 'G32':
@@ -769,7 +810,13 @@ class Simulator:
                 elif motion in ('G2', 'G3'):
                     self.queue_arc(planned, target, vals, motion == 'G2', conv, line_no)
                 else:
-                    self.queue.append(Move('probe', target, m['F'], line_no, probe=motion))
+                    offset_axis = offset = None
+                    if 'P' in vals:
+                        if len(axis_vals) > 1:
+                            raise GCodeError(36)  # GcodeUnusedWords: P allows a single axis word
+                        offset_axis, offset = next(iter(axis_vals)), vals['P']
+                    self.queue.append(Move('probe', target, m['F'], line_no, probe=motion,
+                                           offset_axis=offset_axis, offset=offset))
 
         if program_end:
             m.update(motion='G1', wcs='G54', plane='G17', distance='G90', feed_mode='G94',
@@ -824,10 +871,15 @@ class Simulator:
             self.feed_job(out)
             self.advance(dt, out)
             now = time.monotonic()
-            if self.report_interval_ms > 0 and now >= self.next_report:
-                self.next_report = now + self.report_interval_ms / 1000.0
-                out.append(self.status_report())
+            due = []
+            for cid, rep in self.reports.items():
+                if rep[0] > 0 and now >= rep[1]:
+                    rep[1] = now + rep[0] / 1000.0
+                    due.append(cid)
+            status = self.status_report() if due else None
         hub.send_lines(out)
+        for cid in due:
+            hub.send_lines([status], cid)
 
     def feed_job(self, out):
         job = self.job
@@ -843,8 +895,13 @@ class Simulator:
                 if self.execute_gcode(text, job.index):
                     job.done = True
             except GCodeError as e:
-                out += err(e.code, f'[MSG:ERR: Bad GCode: {text}]')
-                out.append(f'[MSG:ERR: /sd{job.path} job failed at line {job.index}]')
+                # InputFile::ack: a file line error is logged (no error:N). Unsupported
+                # commands are skipped; any other error stops the job.
+                out.append(f'[MSG:ERR: Error {e.code} ({ERRORS.get(e.code, "Error")}) in {job.path} '
+                           f'at line {job.index}: {text}]')
+                if e.code == 20:
+                    continue
+                out.append(f'[MSG:INFO: File job error: Error:{e.code} in {job.path} at line: {job.index}]')
                 self.queue.clear()
                 self.current = None
                 self.job = None
@@ -904,7 +961,7 @@ class Simulator:
                 remaining = 0.0
                 arrived = False
             self.feed_now = rate
-            if mv.kind == 'probe' and self.probe_contact(start_z, new_pos, out):
+            if mv.kind == 'probe' and self.probe_contact(mv, start_z, new_pos, out):
                 continue
             self.mpos = new_pos
             if arrived:
@@ -921,7 +978,7 @@ class Simulator:
             return min(mv.rate * self.feed_ovr / 100.0, min(self.max_rate(i) for i in range(3)))
         return mv.rate
 
-    def probe_contact(self, start_z, new_pos, out):
+    def probe_contact(self, mv, start_z, new_pos, out):
         """Simulated probe surface: a horizontal plane at machine Z = --probe-z."""
         if not start_z >= self.probe_z >= new_pos[2]:
             return False
@@ -933,12 +990,16 @@ class Simulator:
         self.current = None
         self.queue.clear()
         out.append(f'[PRB:{fmt3(self.prb)}:1]')
+        if mv.offset_axis is not None:
+            # MotionControl.cpp: the current WCS axis becomes contact - P.
+            self.wcs[self.modal['wcs']][mv.offset_axis] = new_pos[mv.offset_axis] - mv.offset
+            out.append('[MSG:INFO: Probe offset applied:]')
         return True
 
     def probe_missed(self, mv, out):
         self.prb, self.prb_ok = list(self.mpos), 0
         out.append(f'[PRB:{fmt3(self.prb)}:0]')
-        if mv.probe in ('G38.2', 'G38.4', 'G38.6'):
+        if mv.probe in ('G38.2', 'G38.4'):  # G38.6/G38.8 are mapped onto these
             self.queue.clear()
             self.job = None
             self.state = 'Alarm'
@@ -1086,8 +1147,9 @@ def do_command():
     if upper.startswith('[ESP') or upper.startswith('$/'):
         return Response(sim.sync_command(cmd), mimetype='text/plain')
     page_id = request.args.get('PAGEID', '')
-    lines = sim.websocket_command(cmd)
-    hub.send_lines(lines, int(page_id) if page_id.isdigit() else None)
+    client = int(page_id) if page_id.isdigit() else None
+    lines = sim.websocket_command(cmd, client)
+    hub.send_lines(lines, client)
     return ''
 
 
