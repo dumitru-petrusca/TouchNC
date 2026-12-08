@@ -106,6 +106,30 @@ export class FS {
         });
   }
 
+  uploadTextFile(name: string, content: string, dir = this.currentPath): Promise<string> {
+    const cleanDir = dir.endsWith('/') ? dir : dir + '/';
+    const cleanName = name.replace(/^\/+/, '');
+    const blob = new Blob([content], {type: 'text/plain'});
+    const file = new File([blob], cleanName, {type: 'text/plain'});
+    const form = new FormData();
+    form.append('path', cleanDir);
+    form.append(cleanDir + cleanName + 'S', String(file.size));
+    form.append('myfile[]', file, cleanDir + cleanName);
+    this.uploadingFile = cleanName;
+    return fetch(serverUrl(this.baseUrl), {method: 'POST', body: form})
+        .then(response => {
+          this.uploadingFile = '';
+          if (!response.ok) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+          }
+          return cleanDir + cleanName;
+        })
+        .catch(reason => {
+          this.uploadingFile = '';
+          throw reason instanceof Error ? reason : new Error(String(reason));
+        });
+  }
+
   sendFileCommand(action: string, fileName: string, newFileName: string = ""): Promise<FSResponse> {
     let url = `${this.baseUrl}?action=${encodeURIComponent(action)}&filename=${encodeURIComponent(fileName)}&path=${encodeURIComponent(this.currentPath)}`;
     if (action == "rename") {

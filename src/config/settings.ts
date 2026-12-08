@@ -174,7 +174,7 @@ export class PinSetting extends Setting<PinConfig, PinSetting> {
       (s.length == 3 && this.pinOk(s[0]) && this.isUpDown(s[1]) && this.isLowHigh(s[2]))
   }
 
-  pinOk = (pin: string) => this.value.hasCaps(this.caps);
+  pinOk = (pin: string) => pin.includes('.') && parsePinConfig(pin).hasCaps(this.caps);
   isUpDown = (s: string) => s == "pu" || s == "pd";
   isLowHigh = (s: string) => s == "low" || s == "high";
   pin = () => this.value.pin

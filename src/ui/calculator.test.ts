@@ -159,4 +159,311 @@ describe('calculator', () => {
     expect(formatNumber(Infinity)).toBe('Error');
     expect(formatNumber(NaN)).toBe('Error');
   });
+
+  describe('edge cases', () => {
+    const type = (c: Calculator, s: string) => s.split('').forEach(ch => ch == '.' ? c.dot() : c.digit(ch));
+
+    test('evaluateTokens of nothing is 0', () => {
+      expect(evaluateTokens([])).toBe(0);
+      expect(evaluateTokens([7])).toBe(7);
+      expect(evaluateTokens([1, '/', 0])).toBeNaN();
+    });
+
+    test('formatNumber rejects very large magnitudes and flushes tiny ones', () => {
+      expect(formatNumber(1e12)).toBe('Error');
+      expect(formatNumber(-1e12)).toBe('Error');
+      expect(formatNumber(999999999999)).toBe('999999999999');
+      expect(formatNumber(1e-10)).toBe('0');
+      expect(formatNumber(0.0000004)).toBe('0');
+      expect(formatNumber(0.0000006)).toBe('0.000001');
+      expect(formatNumber(-2.5)).toBe('-2.5');
+    });
+
+    test('non-digit input is ignored', () => {
+      const c = new Calculator();
+      c.digit('a');
+      c.digit('12');
+      expect(c.display).toBe('0');
+    });
+
+    test('max digits caps digit and dot entry', () => {
+      const c = new Calculator(3);
+      type(c, '12345');
+      expect(c.display).toBe('123');
+      c.dot();
+      expect(c.display).toBe('123');
+      c.clear();
+      type(c, '12.34');
+      expect(c.display).toBe('12.');
+    });
+
+    test('second dot is ignored', () => {
+      const c = new Calculator();
+      type(c, '1.2.3');
+      expect(c.display).toBe('1.23');
+    });
+
+    test('leading zero replaced, negative zero keeps its sign', () => {
+      const c = new Calculator();
+      c.digit('0');
+      c.digit('5');
+      expect(c.display).toBe('5');
+      c.clear();
+      c.toggleSign();
+      expect(c.display).toBe('-0');
+      c.digit('7');
+      expect(c.display).toBe('-7');
+      c.toggleSign();
+      expect(c.display).toBe('7');
+    });
+
+    test('digit after a loaded value (setFrom) starts fresh and clears the conversion label', () => {
+      const c = new Calculator();
+      c.digit('1');
+      c.inToMm();
+      expect(c.expression).toBe('1 in \u2192 mm');
+      c.digit('3');
+      expect(c.display).toBe('3');
+      expect(c.expression).toBe('');
+    });
+
+    test('dot after equals starts a fresh number', () => {
+      const c = new Calculator();
+      c.digit('2'); c.operator('+'); c.digit('2'); c.equals();
+      c.dot();
+      expect(c.display).toBe('0.');
+      expect(c.expression).toBe('');
+      c.digit('5');
+      c.operator('+');
+      c.digit('1');
+      c.equals();
+      expect(c.display).toBe('1.5');
+    });
+
+    test('dot right after an operator starts the next operand at 0.', () => {
+      const c = new Calculator();
+      c.digit('3'); c.operator('*');
+      c.dot(); c.digit('5');
+      expect(c.display).toBe('0.5');
+      expect(c.expression).toBe('3 \u00d7');
+      c.equals();
+      expect(c.display).toBe('1.5');
+    });
+
+    test('dot after a loaded value with no expression clears it', () => {
+      const c = new Calculator();
+      c.setFrom('9');
+      c.dot();
+      expect(c.display).toBe('0.');
+    });
+
+    test('dot after an error clears the error', () => {
+      const c = new Calculator();
+      c.digit('1'); c.operator('/'); c.digit('0'); c.equals();
+      c.dot();
+      expect(c.isError).toBe(false);
+      expect(c.display).toBe('0.');
+    });
+
+    test('operations are ignored while in error, except clearing ones', () => {
+      const c = new Calculator();
+      c.digit('1'); c.operator('/'); c.digit('0'); c.equals();
+      expect(c.expression).toBe('1 \u00f7 0 =');
+      c.toggleSign();
+      c.operator('+');
+      c.equals();
+      c.inToMm();
+      c.mmToIn();
+      expect(c.isError).toBe(true);
+      expect(c.display).toBe('Error');
+      c.backspace();
+      expect(c.isError).toBe(false);
+      expect(c.display).toBe('0');
+      expect(c.expression).toBe('');
+    });
+
+    test('toggling sign after equals keeps the result and drops the expression', () => {
+      const c = new Calculator();
+      c.digit('4'); c.operator('+'); c.digit('1'); c.equals();
+      c.toggleSign();
+      expect(c.display).toBe('-5');
+      expect(c.expression).toBe('');
+      c.operator('+');
+      c.digit('2');
+      c.equals();
+      expect(c.display).toBe('-3');
+    });
+
+    test('backspace edits, empties to 0, and clears a negative single digit', () => {
+      const c = new Calculator();
+      type(c, '12');
+      c.backspace();
+      expect(c.display).toBe('1');
+      c.backspace();
+      expect(c.display).toBe('0');
+      c.backspace();
+      expect(c.display).toBe('0');
+      c.digit('5'); c.toggleSign();
+      c.backspace();
+      expect(c.display).toBe('0');
+    });
+
+    test('backspace after equals edits the result and drops the expression', () => {
+      const c = new Calculator();
+      c.digit('1'); c.digit('2'); c.operator('+'); c.digit('3'); c.equals();
+      expect(c.display).toBe('15');
+      c.backspace();
+      expect(c.display).toBe('1');
+      expect(c.expression).toBe('');
+    });
+
+    test('backspace in the second operand keeps the expression', () => {
+      const c = new Calculator();
+      c.digit('1'); c.operator('+'); c.digit('2'); c.digit('3');
+      c.backspace();
+      expect(c.display).toBe('2');
+      expect(c.expression).toBe('1 +');
+    });
+
+    test('chained operators evaluate left to right with precedence previews', () => {
+      const c = new Calculator();
+      c.digit('2'); c.operator('+');
+      c.digit('3'); c.operator('*');
+      expect(c.display).toBe('3');
+      c.digit('4'); c.operator('-');
+      expect(c.display).toBe('14');
+      c.digit('1'); c.operator('/');
+      expect(c.display).toBe('1');
+      c.digit('2');
+      c.equals();
+      expect(c.display).toBe('13.5');
+    });
+
+    test('operator replacement whose preview overflows keeps the previous display', () => {
+      const c = new Calculator();
+      type(c, '999999999999'); c.operator('+');
+      type(c, '999999999999'); c.operator('*');
+      expect(c.display).toBe('999999999999');
+      c.operator('+'); // preview would be 2e12 -> Error, so display stays
+      expect(c.display).toBe('999999999999');
+      expect(c.isError).toBe(false);
+      expect(c.expression).toBe('999999999999 + 999999999999 +');
+    });
+
+    test('operator whose preview overflows fails with the expression', () => {
+      const c = new Calculator();
+      type(c, '9999999'); c.operator('*');
+      type(c, '9999999'); c.operator('*');
+      expect(c.isError).toBe(true);
+      expect(c.display).toBe('Error');
+      expect(c.expression).toBe('9999999 \u00d7 9999999');
+    });
+
+    test('operator division by zero preview fails', () => {
+      const c = new Calculator();
+      c.digit('8'); c.operator('/'); c.digit('0'); c.operator('+');
+      expect(c.isError).toBe(true);
+    });
+
+    test('repeated equals is stable', () => {
+      const c = new Calculator();
+      c.digit('2'); c.operator('*'); c.digit('3');
+      c.equals();
+      expect(c.display).toBe('6');
+      c.equals();
+      c.equals();
+      expect(c.display).toBe('6');
+      expect(c.isError).toBe(false);
+    });
+
+    test('equals with only a number normalizes it', () => {
+      const c = new Calculator();
+      type(c, '1.50');
+      c.equals();
+      expect(c.display).toBe('1.5');
+      c.clear();
+      c.toggleSign();
+      c.equals();
+      expect(c.display).toBe('0');
+    });
+
+    test('equals with only an overflowing number fails', () => {
+      const c = new Calculator();
+      type(c, '9999999999999');
+      c.equals();
+      expect(c.isError).toBe(true);
+      expect(c.expression).toBe('');
+    });
+
+    test('equals overflow in an expression fails with the expression text', () => {
+      const c = new Calculator();
+      type(c, '999999999999'); c.operator('+'); c.digit('1');
+      c.equals();
+      expect(c.isError).toBe(true);
+      expect(c.expression).toBe('999999999999 + 1 =');
+    });
+
+    test('conversion overflow fails', () => {
+      const c = new Calculator();
+      type(c, '999999999999');
+      c.inToMm();
+      expect(c.isError).toBe(true);
+      expect(c.display).toBe('Error');
+    });
+
+    test('conversion of a negative operand in an expression keeps the expression', () => {
+      const c = new Calculator();
+      type(c, '100'); c.operator('-');
+      c.digit('1'); c.toggleSign();
+      c.inToMm();
+      expect(c.display).toBe('-25.4');
+      expect(c.expression).toBe('100 \u2212');
+      c.equals();
+      expect(c.display).toBe('125.4');
+    });
+
+    test('setFrom ignores blank, non-numeric and out of range input', () => {
+      const c = new Calculator();
+      c.digit('4');
+      c.setFrom('   ');
+      c.setFrom('abc');
+      c.setFrom('Infinity');
+      c.setFrom('1e13');
+      expect(c.display).toBe('4');
+      c.setFrom(' -3.250 ');
+      expect(c.display).toBe('-3.25');
+    });
+
+    test('setFrom clears an error or a finished result', () => {
+      const c = new Calculator();
+      c.digit('1'); c.operator('/'); c.digit('0'); c.equals();
+      c.setFrom('5');
+      expect(c.isError).toBe(false);
+      expect(c.display).toBe('5');
+      expect(c.expression).toBe('');
+
+      c.operator('+'); c.digit('1'); c.equals();
+      c.setFrom('2');
+      expect(c.expression).toBe('');
+      c.operator('*'); c.digit('3'); c.equals();
+      expect(c.display).toBe('6');
+    });
+
+    test('commit rejects overflowing numbers (float and integer)', () => {
+      const c = new Calculator();
+      type(c, '9999999999999');
+      expect(c.commit()).toBeNull();
+      expect(c.commit(true)).toBeNull();
+    });
+
+    test('commit rounds to integer, including negatives and halves', () => {
+      const c = new Calculator();
+      type(c, '2.5');
+      expect(c.commit(true)).toBe('3');
+      c.clear();
+      type(c, '7.4'); c.toggleSign();
+      expect(c.commit(true)).toBe('-7');
+      expect(c.commit()).toBe('-7.4');
+    });
+  });
 });

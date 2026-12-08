@@ -62,7 +62,6 @@ test('change ATC to tool table', () => {
       `name: Demo
 board: ESP32v4
 meta:
-machine: MILL
 arc_tolerance_mm: 0.002
 junction_deviation_mm: 0.01
 verbose_errors: true
@@ -164,10 +163,9 @@ axes:
     mpg:
       a_pin: gpio.32
       b_pin: gpio.33
-      reverse: false
       pulses_per_rev: 1000
-      max_rpm: 250
-      max_rate_factor: 0.75
+      gain: 1
+      reverse: false
 
     motor0:
       limit_neg_pin: gpio.34:low
@@ -258,7 +256,6 @@ test('switch spindle type', () => {
       `name: Demo
 board: ESP32v4
 meta:
-machine: MILL
 arc_tolerance_mm: 0.002
 junction_deviation_mm: 0.01
 verbose_errors: true
@@ -360,10 +357,9 @@ axes:
     mpg:
       a_pin: gpio.32
       b_pin: gpio.33
-      reverse: false
       pulses_per_rev: 1000
-      max_rpm: 250
-      max_rate_factor: 0.75
+      gain: 1
+      reverse: false
 
     motor0:
       limit_neg_pin: gpio.34:low
@@ -453,7 +449,6 @@ test('change x axis driver', () => {
       `name: Demo
 board: ESP32v4
 meta:
-machine: MILL
 arc_tolerance_mm: 0.002
 junction_deviation_mm: 0.01
 verbose_errors: true
@@ -555,10 +550,9 @@ axes:
     mpg:
       a_pin: gpio.32
       b_pin: gpio.33
-      reverse: false
       pulses_per_rev: 1000
-      max_rpm: 250
-      max_rate_factor: 0.75
+      gain: 1
+      reverse: false
 
     motor0:
       limit_neg_pin: gpio.34:low
@@ -649,7 +643,6 @@ test('change coordinate system', () => {
       `name: Demo
 board: ESP32v4
 meta:
-machine: MILL
 arc_tolerance_mm: 0.002
 junction_deviation_mm: 0.01
 verbose_errors: true
@@ -760,10 +753,9 @@ axes:
     mpg:
       a_pin: gpio.32
       b_pin: gpio.33
-      reverse: false
       pulses_per_rev: 1000
-      max_rpm: 250
-      max_rate_factor: 0.75
+      gain: 1
+      reverse: false
 
     motor0:
       limit_neg_pin: gpio.34:low
@@ -875,7 +867,6 @@ function setupUI() {
 }
 
 let configYamlCased = `name: "Epoxy Granite Mill"
-machine: MILL
 board: "ESP32v4"
 
 
@@ -996,8 +987,7 @@ axes:
       b_pin: gpio.39
       reverse: false
       pulses_per_rev: 500
-      max_rpm: 240.0
-      max_rate_factor: 0.5
+      gain: 1
 
 
   y:
@@ -1021,8 +1011,7 @@ axes:
       b_pin: gpio.35
       reverse: true
       pulses_per_rev: 500
-      max_rpm: 240.0
-      max_rate_factor: 0.5
+      gain: 1
 
 
   z:
@@ -1045,6 +1034,5 @@ axes:
       b_pin: gpio.33
       reverse: true
       pulses_per_rev: 500
-      max_rpm: 240.0
-      max_rate_factor: 0.5
+      gain: 1
 `

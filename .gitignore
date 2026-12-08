@@ -9,3 +9,5 @@ index.html.gz
 *~
 .venv
 __pycache__
+coverage
+

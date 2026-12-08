@@ -1,0 +1,771 @@
+/**
+ * Tests for the Program tab's G-code preview (display.ts), driven through jsdom with a fake 3D viewer
+ * and fake simulations. Each test loads a fresh copy of the module graph (the display is a singleton).
+ */
+
+const mockEnv = {
+  xHomePos: Infinity, yHomePos: Infinity, xMaxTravel: Infinity, yMaxTravel: Infinity,
+  xHomeDir: Infinity, yHomeDir: Infinity,
+};
+const mockViewers: any[] = [];
+let mockViewerError: any = undefined;
+const mockNumpad: { last?: any } = {};
+const mockJobBar = {setModel: jest.fn()};
+const mockSimulateStock = jest.fn();
+const mockSimulateGrid = jest.fn();
+
+jest.mock('../machine/machine', () => {
+  const {Coordinate, State} = require('../events/eventbus');
+  return {
+    currentState: new State(),
+    wposToXYZ: (s: any) => new Coordinate(s.wpos[0], s.wpos[1], s.wpos[2]),
+    get xHomePos() {
+      return mockEnv.xHomePos;
+    },
+    get yHomePos() {
+      return mockEnv.yHomePos;
+    },
+    get xMaxTravel() {
+      return mockEnv.xMaxTravel;
+    },
+    get yMaxTravel() {
+      return mockEnv.yMaxTravel;
+    },
+    get xHomeDir() {
+      return mockEnv.xHomeDir;
+    },
+    get yHomeDir() {
+      return mockEnv.yHomeDir;
+    },
+  };
+});
+
+jest.mock('./viewer3d', () => {
+  class Viewer3D {
+    visibility = {paths: true, rapids: true, stock: true};
+    setModel = jest.fn();
+    setStock = jest.fn();
+    fit = jest.fn();
+    setView = jest.fn();
+    setToolPosition = jest.fn();
+    setProgress = jest.fn();
+    rotate = jest.fn();
+    getVisibility = jest.fn(() => ({...this.visibility}));
+    setVisibility = jest.fn((v: any) => Object.assign(this.visibility, v));
+
+    constructor(public holder: HTMLElement) {
+      if (mockViewerError) {
+        throw mockViewerError;
+      }
+      mockViewers.push(this);
+    }
+  }
+
+  return {Viewer3D};
+});
+
+jest.mock('./jobBar', () => ({jobBar: () => mockJobBar}));
+jest.mock('./stockSim', () => ({simulateStock: (...a: any[]) => mockSimulateStock(...a)}));
+jest.mock('./heightGrid', () => ({simulateGrid: (...a: any[]) => mockSimulateGrid(...a)}));
+jest.mock('../ui/numpad', () => {
+  class Numpad {
+    constructor(public type: any, public get: () => string, public set: (s: string) => void) {
+      mockNumpad.last = this;
+    }
+  }
+
+  return {Numpad, NumpadType: {INTEGER: 0, FLOAT: 1, IP: 2}};
+});
+
+import type {GCodeFile} from '../events/eventbus';
+
+(globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
+
+// ------------------------------------------------------------------ fixtures
+
+/** A clean 2.5D slot: spindle on, feed, M30. */
+const CLEAN = '(TOOL T1 D=6)\nG21 G90\nM3 S10000\nG0 Z5\nG0 X10 Y10\nG1 Z-2 F300\nG1 X30\nG0 Z5\nM5\nM30\n';
+/** Cuts with the spindle off and has no program end. */
+const BAD = '(TOOL T1 D=6)\nG0 X10 Y10\nG1 Z-2 F300\nX30\nG0 Z5\n';
+/** Nothing below Z0. */
+const NO_CUTS = '(TOOL T1 D=6)\nM3 S1000\nG0 X10 Y10\nG1 Z1 F100\nX30\nM30\n';
+/** A ball nose: simulated on the height grid. */
+const BALL = '(TOOL T1 D=6 TYPE=BALL)\nM3 S1000\nG0 X10 Y10\nG1 Z-2 F300\nX30\nG0 Z5\nM30\n';
+/** Several numbered tools, T3 used twice. */
+const TOOLS = '(TOOL T3 D=3)\nM3 S1000\nG0 X5 Y5\nG1 Z-1 F100\nX10\nG0 Z5\n' +
+    '(TOOL T1 D=6)\nG0 X20 Y5\nG1 Z-1 F100\nX25\nG0 Z5\n' +
+    '(TOOL T3 D=3)\nG0 X30 Y5\nG1 Z-1 F100\nX35\nG0 Z5\nM30\n';
+
+const MESH = {
+  positions: new Float32Array(9), colors: new Float32Array(9), legend: [], volume: 1, removedVolume: 1,
+  levels: 1, warnings: [] as string[], millis: 12,
+};
+
+function file(path: string, content: string): GCodeFile {
+  return {path, size: content.length, content, canDisplay: () => true} as GCodeFile;
+}
+
+interface Loaded {
+  display: any
+  messages: any
+  bus: typeof import('../events/eventbus')
+  machine: any
+  gcodeModel: typeof import('./gcodeModel')
+}
+
+function load(): Loaded {
+  let loaded!: Loaded;
+  jest.isolateModules(() => {
+    require('../ui/ui');  // before ui/button (circular imports)
+    loaded = {
+      display: require('./display').display,
+      messages: require('../messages/messages').messages,
+      bus: require('../events/eventbus'),
+      machine: require('../machine/machine'),
+      gcodeModel: require('./gcodeModel'),
+    };
+  });
+  return loaded;
+}
+
+/** A display with its element attached and the viewer created. */
+async function mounted(content?: string, path = 'job.nc') {
+  const l = load();
+  if (content != undefined) {
+    l.display.setGcodeFile(file(path, content));
+  }
+  const root: HTMLElement = l.display.element('preview');
+  document.body.appendChild(root);
+  const bar: HTMLElement = l.display.toolbar();
+  document.body.appendChild(bar);
+  await jest.advanceTimersByTimeAsync(20);  // requestAnimationFrame: creates the viewer
+  return {...l, root, bar, viewer: mockViewers[mockViewers.length - 1]};
+}
+
+/** Lets the simulation timer fire and its promise settle. */
+async function runSimulation() {
+  await jest.advanceTimersByTimeAsync(40);
+}
+
+const status = (root: HTMLElement) => root.children[1] as HTMLElement;
+const buttonByTitle = (parent: ParentNode, title: string) =>
+    [...parent.querySelectorAll('button')].find(b => b.title == title) as HTMLButtonElement;
+const buttonByText = (parent: ParentNode, text: string) =>
+    [...parent.querySelectorAll('button')].find(b => b.textContent == text) as HTMLButtonElement;
+const lastStock = (viewer: any) => viewer.setStock.mock.calls[viewer.setStock.mock.calls.length - 1][0];
+const isToggled = (b: HTMLElement) => b.classList.contains('btnOn');  // setToggled() in ui/commonStyles
+const isEdited = (b: HTMLElement) => b.classList.contains('viewerSettingsEdited');
+
+/** The settings dialog body: labels and their controls, by label text. */
+function settingsRows(): Map<string, HTMLElement> {
+  const dialog = [...document.body.children].find(e => e.textContent?.includes('Stock and simulation'))!;
+  const grid = buttonByText(dialog, 'Box').parentElement!.parentElement!;
+  const rows = new Map<string, HTMLElement>();
+  const children = [...grid.children] as HTMLElement[];
+  for (let i = 0; i + 1 < children.length; i += 2) {
+    rows.set(children[i].textContent!, children[i + 1]);
+  }
+  return rows;
+}
+
+function settingsDialog(): HTMLElement | undefined {
+  return [...document.body.children].find(e => e.textContent?.includes('Stock and simulation')) as HTMLElement;
+}
+
+let logSpy: jest.SpyInstance, warnSpy: jest.SpyInstance, errorSpy: jest.SpyInstance;
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  document.body.replaceChildren();
+  mockViewers.length = 0;
+  mockViewerError = undefined;
+  mockNumpad.last = undefined;
+  mockJobBar.setModel.mockReset();
+  mockSimulateStock.mockReset().mockImplementation(() => Promise.resolve({...MESH}));
+  mockSimulateGrid.mockReset().mockImplementation(() => Promise.resolve({...MESH}));
+  Object.assign(mockEnv, {
+    xHomePos: Infinity, yHomePos: Infinity, xMaxTravel: Infinity, yMaxTravel: Infinity,
+    xHomeDir: Infinity, yHomeDir: Infinity,
+  });
+  logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+  warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+  logSpy.mockRestore();
+  warnSpy.mockRestore();
+  errorSpy.mockRestore();
+});
+
+// ------------------------------------------------------------------ tests
+
+describe('ToolPathDisplay element and viewer', () => {
+  test('element() builds the canvas holder and status line, and creates the viewer on the next frame', async () => {
+    const l = load();
+    const root: HTMLElement = l.display.element('preview');
+    expect(root.id).toBe('preview');
+    expect(root.children).toHaveLength(2);
+    expect(mockViewers).toHaveLength(0);
+    document.body.appendChild(root);
+    await jest.advanceTimersByTimeAsync(20);
+    expect(mockViewers).toHaveLength(1);
+    expect(mockViewers[0].holder).toBe(root.children[0]);
+    // no file: nothing is drawn
+    expect(mockViewers[0].setModel).not.toHaveBeenCalled();
+  });
+
+  test('a file loaded before the view exists is drawn once the viewer is created', async () => {
+    const {viewer, root} = await mounted(CLEAN);
+    expect(viewer.setModel).toHaveBeenCalledTimes(1);
+    const model = viewer.setModel.mock.calls[0][0];
+    expect(model.moves.length).toBeGreaterThan(0);
+    expect(model.hasCuts()).toBe(true);
+    expect(mockJobBar.setModel).toHaveBeenCalledWith(model);
+    // the stock is shown at once, the simulated mesh later
+    expect(viewer.setStock).toHaveBeenCalledWith(expect.objectContaining({top: 0}), undefined);
+    expect(viewer.fit).toHaveBeenCalled();
+    expect(status(root).textContent).toBe('');
+    expect(mockSimulateStock).not.toHaveBeenCalled();
+    await runSimulation();
+    expect(mockSimulateStock).toHaveBeenCalledTimes(1);
+    expect(mockSimulateStock.mock.calls[0][0]).toBe(model);
+    expect(viewer.setStock).toHaveBeenLastCalledWith(mockSimulateStock.mock.calls[0][1], expect.objectContaining({millis: 12}));
+    // a 2.5D job keeps its toolpaths visible
+    expect(viewer.setVisibility).toHaveBeenCalledWith({paths: true});
+    // the tool is drawn at the machine's work position
+    expect(viewer.setToolPosition).toHaveBeenCalledWith(0, 0, 0, expect.objectContaining({diameter: 6}));
+  });
+
+  test('the rAF callback does nothing when the viewer already exists', async () => {
+    const l = load();
+    l.display.setGcodeFile(file('a.nc', CLEAN));
+    const root = l.display.element('one');
+    document.body.appendChild(root);
+    l.display.showToolPath(new l.bus.Coordinate(0, 0, 0));  // creates the viewer before the frame
+    expect(mockViewers).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(20);
+    expect(mockViewers).toHaveLength(1);
+    expect(mockViewers[0].setModel).toHaveBeenCalledTimes(1);
+  });
+
+  test('reports when the 3D view cannot be created', async () => {
+    mockViewerError = new Error('no WebGL');
+    const l = load();
+    l.display.setGcodeFile(file('a.nc', CLEAN));
+    const root = l.display.element('preview');
+    await jest.advanceTimersByTimeAsync(20);
+    expect(status(root).textContent).toBe('3D view unavailable: Error: no WebGL');
+    expect(status(root).classList.length).toBe(2);  // the warning style
+    // showToolPath without a viewer does nothing
+    l.display.showToolPath(new l.bus.Coordinate(0, 0, 0));
+    expect(mockViewers).toHaveLength(0);
+  });
+
+  test('showToolPath before element() or without a file does nothing', () => {
+    const l = load();
+    l.display.showToolPath(new l.bus.Coordinate(0, 0, 0));
+    expect(mockViewers).toHaveLength(0);
+    l.display.element('x');
+    l.display.showToolPath(new l.bus.Coordinate(0, 0, 0));  // viewer, but no file
+    expect(mockViewers).toHaveLength(1);
+    expect(mockViewers[0].setModel).not.toHaveBeenCalled();
+  });
+
+  test('a G-code file that cannot be read is reported', async () => {
+    const l = load();
+    jest.spyOn(l.gcodeModel, 'buildModel').mockImplementation(() => {
+      throw new Error('bad file');
+    });
+    l.display.setGcodeFile(file('a.nc', CLEAN));
+    const root = l.display.element('preview');
+    await jest.advanceTimersByTimeAsync(20);
+    expect(status(root).textContent).toBe('Cannot read G-code: Error: bad file');
+    expect(mockViewers[0].setModel).not.toHaveBeenCalled();
+    // no tools from an unreadable file
+    expect(l.display.programTools()).toEqual([]);
+  });
+});
+
+describe('ToolPathDisplay toolbar', () => {
+  test('has view, fit, layer toggle and settings buttons', async () => {
+    const {bar, viewer} = await mounted(CLEAN);
+    expect(bar.querySelectorAll('button')).toHaveLength(10);
+    for (const [title, view] of [['Top view', 'top'], ['Front view', 'front'], ['Left view', 'left'],
+      ['Right view', 'right'], ['Iso view', 'iso']]) {
+      buttonByTitle(bar, title).click();
+      expect(viewer.setView).toHaveBeenLastCalledWith(view);
+    }
+    viewer.fit.mockClear();
+    buttonByTitle(bar, 'Centre and fit the drawing').click();
+    expect(viewer.fit).toHaveBeenCalledTimes(1);
+  });
+
+  test('layer toggles flip the viewer visibility and show the state', async () => {
+    const {bar, viewer} = await mounted(CLEAN);
+    const paths = buttonByTitle(bar, 'Show toolpaths');
+    const rapids = buttonByTitle(bar, 'Show rapid moves');
+    const stock = buttonByTitle(bar, 'Show the stock after material removal');
+    expect(isToggled(paths)).toBe(true);
+    expect(isToggled(rapids)).toBe(true);
+    rapids.click();
+    expect(viewer.setVisibility).toHaveBeenLastCalledWith({rapids: false});
+    expect(isToggled(rapids)).toBe(false);
+    expect(isToggled(stock)).toBe(true);
+    stock.click();
+    expect(viewer.setVisibility).toHaveBeenLastCalledWith({stock: false});
+    expect(isToggled(stock)).toBe(false);
+    stock.click();
+    expect(isToggled(stock)).toBe(true);
+    paths.click();
+    expect(viewer.visibility).toEqual({paths: false, rapids: false, stock: true});
+    expect(isToggled(paths)).toBe(false);
+  });
+
+  test('toolbar buttons do nothing before the viewer exists', () => {
+    const l = load();
+    const bar: HTMLElement = l.display.toolbar();
+    expect(() => {
+      buttonByTitle(bar, 'Top view').click();
+      buttonByTitle(bar, 'Centre and fit the drawing').click();
+      buttonByTitle(bar, 'Show toolpaths').click();
+    }).not.toThrow();
+    expect(isToggled(buttonByTitle(bar, 'Show toolpaths'))).toBe(false);
+  });
+
+  test('a toolbar created before the viewer is synced when the viewer appears', async () => {
+    const l = load();
+    const bar: HTMLElement = l.display.toolbar();
+    l.display.element('preview');
+    await jest.advanceTimersByTimeAsync(20);
+    expect(isToggled(buttonByTitle(bar, 'Show toolpaths'))).toBe(true);
+  });
+});
+
+describe('ToolPathDisplay simulation', () => {
+  test('programs without cuts are not simulated', async () => {
+    const {viewer, root} = await mounted(NO_CUTS);
+    expect(viewer.setStock).toHaveBeenCalledWith(undefined, undefined);
+    expect(status(root).textContent).toBe('Simulation not supported');
+    expect(status(root).title).toMatch(/no cuts below Z0/);
+    await runSimulation();
+    expect(mockSimulateStock).not.toHaveBeenCalled();
+    expect(mockSimulateGrid).not.toHaveBeenCalled();
+  });
+
+  test('3D jobs (ball nose) use the height grid and start with the toolpaths hidden', async () => {
+    const {viewer} = await mounted(BALL);
+    expect(viewer.setVisibility).toHaveBeenCalledWith({paths: false});
+    await runSimulation();
+    expect(mockSimulateGrid).toHaveBeenCalledTimes(1);
+    expect(mockSimulateStock).not.toHaveBeenCalled();
+    expect(viewer.setStock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({levels: 1}));
+  });
+
+  test('the default visibility is picked only once per loaded file', async () => {
+    const {display, viewer} = await mounted(CLEAN);
+    expect(viewer.setVisibility).toHaveBeenCalledTimes(1);
+    display.refresh();
+    expect(viewer.setVisibility).toHaveBeenCalledTimes(1);
+  });
+
+  test('simulation warnings go to the console', async () => {
+    mockSimulateStock.mockImplementation(() => Promise.resolve({...MESH, warnings: ['2 rapid moves (G0) cut into the stock']}));
+    await mounted(CLEAN);
+    await runSimulation();
+    expect(warnSpy).toHaveBeenCalledWith('G-code preview: 2 rapid moves (G0) cut into the stock');
+  });
+
+  test('a failed simulation is shown in the status line', async () => {
+    mockSimulateStock.mockImplementation(() => Promise.reject(new Error('boom')));
+    const {root} = await mounted(CLEAN);
+    await runSimulation();
+    expect(status(root).textContent).toBe('Simulation failed: Error: boom');
+    expect(errorSpy).toHaveBeenCalled();
+  });
+
+  test('a newer redraw cancels the pending simulation', async () => {
+    const {display} = await mounted(CLEAN);
+    display.refresh();
+    display.refresh();
+    await runSimulation();
+    expect(mockSimulateStock).toHaveBeenCalledTimes(1);
+  });
+
+  test('results of a superseded simulation are dropped', async () => {
+    let resolve!: (m: any) => void, reject!: (e: any) => void;
+    mockSimulateStock.mockImplementationOnce(() => new Promise(r => resolve = r));
+    const {display, viewer, root} = await mounted(CLEAN);
+    await runSimulation();
+    display.clear();
+    resolve({...MESH});
+    await jest.advanceTimersByTimeAsync(1);
+    expect(viewer.setStock).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({millis: 12}));
+
+    // and failures of a superseded simulation are not reported
+    mockSimulateStock.mockImplementationOnce(() => new Promise((_, r) => reject = r));
+    display.setGcodeFile(file('b.nc', CLEAN));
+    display.refresh();
+    await runSimulation();
+    display.clear();
+    reject(new Error('late'));
+    await jest.advanceTimersByTimeAsync(1);
+    expect(status(root).textContent).toBe('');
+  });
+
+  test('clear() before the timer fires: nothing is simulated', async () => {
+    const {display} = await mounted(CLEAN);
+    display.clear();
+    await runSimulation();
+    expect(mockSimulateStock).not.toHaveBeenCalled();
+  });
+});
+
+describe('ToolPathDisplay validation', () => {
+  test('errors and warnings are reported once per file and stock', async () => {
+    const l = load();
+    const error = jest.spyOn(l.messages, 'error');
+    const warning = jest.spyOn(l.messages, 'warning');
+    l.display.setGcodeFile(file('bad.nc', BAD));
+    l.display.element('preview');
+    await jest.advanceTimersByTimeAsync(20);
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(/^bad\.nc: 1 error, 1 warning$/));
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(/^\u2022 Cutting with the spindle off \(lines? /));
+    expect(warning).toHaveBeenCalledWith('\u2022 No M2 or M30 at the end: the spindle may keep running');
+    const count = error.mock.calls.length + warning.mock.calls.length;
+    l.display.refresh();
+    expect(error.mock.calls.length + warning.mock.calls.length).toBe(count);
+    // validationErrors() lists only the errors
+    const errors = l.display.validationErrors();
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe('Cutting with the spindle off');
+    expect(errors[0].severity).toBe('error');
+    // loading the file again reports again
+    l.display.setGcodeFile(file('bad.nc', BAD));
+    l.display.refresh();
+    expect(error.mock.calls.length + warning.mock.calls.length).toBe(2 * count);
+  });
+
+  test('a program with only warnings is reported as a warning', async () => {
+    const l = load();
+    const warning = jest.spyOn(l.messages, 'warning');
+    const error = jest.spyOn(l.messages, 'error');
+    l.display.setGcodeFile(file('w.nc', NO_CUTS));
+    l.display.element('preview');
+    await jest.advanceTimersByTimeAsync(20);
+    expect(error).not.toHaveBeenCalled();
+    expect(warning).toHaveBeenCalledWith(expect.stringMatching(/^w\.nc: 0 errors, \d+ warnings?$/));
+    expect(warning).toHaveBeenCalledWith('\u2022 Nothing is cut below Z0: is Z0 at the top of the stock?');
+    expect(l.display.validationErrors()).toEqual([]);
+  });
+
+  test('a clean program is reported as checked, with an escaped file name', async () => {
+    const l = load();
+    const info = jest.spyOn(l.messages, 'info');
+    l.display.setGcodeFile(file('<a>&b.nc', CLEAN));
+    l.display.element('preview');
+    await jest.advanceTimersByTimeAsync(20);
+    expect(info).toHaveBeenCalledWith('&lt;a&gt;&amp;b.nc: checked, no problems found');
+    expect(l.display.validationErrors()).toEqual([]);
+  });
+
+  test('checks the machine travel when the machine reported it', async () => {
+    Object.assign(mockEnv, {xHomePos: 0, yHomePos: 0, xMaxTravel: 20, yMaxTravel: 100, xHomeDir: 1, yHomeDir: -1});
+    const l = load();
+    const warning = jest.spyOn(l.messages, 'warning');
+    l.display.setGcodeFile(file('t.nc', CLEAN));
+    l.display.element('preview');
+    await jest.advanceTimersByTimeAsync(20);
+    // X travel -20..0 (homing towards +X), the program goes to X30
+    expect(warning).toHaveBeenCalledWith('\u2022 Goes outside the machine travel in X (if the machine is homed)');
+  });
+
+  test('a work offset inside the travel passes the travel check', async () => {
+    Object.assign(mockEnv, {xHomePos: 0, yHomePos: 0, xMaxTravel: 500, yMaxTravel: 500, xHomeDir: -1, yHomeDir: -1});
+    const l = load();
+    l.machine.currentState.mpos = [100, 100, 0];
+    l.machine.currentState.wpos = [0, 0, 0];
+    const info = jest.spyOn(l.messages, 'info');
+    l.display.setGcodeFile(file('t.nc', CLEAN));
+    l.display.element('preview');
+    await jest.advanceTimersByTimeAsync(20);
+    expect(info).toHaveBeenCalledWith('t.nc: checked, no problems found');
+  });
+});
+
+describe('ToolPathDisplay public API', () => {
+  test('programTools() lists numbered tools once each, by number, also before the view exists', () => {
+    const l = load();
+    expect(l.display.programTools()).toEqual([]);
+    l.display.setGcodeFile(file('tools.nc', TOOLS));
+    const tools = l.display.programTools();
+    expect(tools.map((t: any) => t.number)).toEqual([1, 3]);
+    expect(tools.map((t: any) => t.diameter)).toEqual([6, 3]);
+    // cached
+    expect(l.display.programTools()).toEqual(tools);
+  });
+
+  test('programTools() uses the drawn model once there is one', async () => {
+    const {display, viewer} = await mounted(TOOLS);
+    expect(viewer.setModel).toHaveBeenCalled();
+    expect(display.programTools().map((t: any) => t.number)).toEqual([1, 3]);
+  });
+
+  test('programName() is the path of a loaded program', () => {
+    const l = load();
+    expect(l.display.programName()).toBeUndefined();
+    l.display.setGcodeFile(file('empty.nc', ''));
+    expect(l.display.programName()).toBeUndefined();
+    l.display.setGcodeFile(file('a.nc', CLEAN));
+    expect(l.display.programName()).toBe('a.nc');
+  });
+
+  test('model listeners are told about loads, draws and clears', async () => {
+    const l = load();
+    const listener = jest.fn();
+    l.display.onModelChange(listener);
+    l.display.setGcodeFile(file('a.nc', CLEAN));
+    expect(listener).toHaveBeenCalledTimes(1);
+    l.display.element('preview');
+    await jest.advanceTimersByTimeAsync(20);
+    expect(listener).toHaveBeenCalledTimes(2);
+    l.display.clear();
+    expect(listener).toHaveBeenCalledTimes(3);
+  });
+
+  test('clear() empties the view and forgets the program', async () => {
+    const {display, viewer, root} = await mounted(BAD);
+    expect(display.validationErrors()).toHaveLength(1);
+    mockJobBar.setModel.mockClear();
+    display.clear();
+    expect(mockJobBar.setModel).toHaveBeenCalledWith(undefined);
+    expect(viewer.setModel).toHaveBeenLastCalledWith(undefined);
+    expect(display.validationErrors()).toEqual([]);
+    expect(display.programName()).toBeUndefined();
+    expect(display.programTools()).toEqual([]);
+    expect(status(root).textContent).toBe('');
+    // refresh without a file does nothing
+    viewer.setModel.mockClear();
+    display.refresh();
+    expect(viewer.setModel).not.toHaveBeenCalled();
+  });
+
+  test('redraw rotates, drawTool moves the tool, setProgress shows the progress', async () => {
+    const {display, viewer, bus} = await mounted(CLEAN);
+    display.redraw(0.1, -0.2);
+    expect(viewer.rotate).toHaveBeenCalledWith(0.1, -0.2);
+    display.drawTool(new bus.Coordinate(1, 2, 3));
+    expect(viewer.setToolPosition).toHaveBeenLastCalledWith(1, 2, 3, expect.objectContaining({diameter: 6, number: 1}));
+    const model = viewer.setModel.mock.calls[0][0];
+    display.setProgress(50);
+    expect(viewer.setProgress).toHaveBeenLastCalledWith(model.length / 2);
+    display.setProgress(0);
+    expect(viewer.setProgress).toHaveBeenLastCalledWith(-1);
+    display.clear();
+    viewer.setProgress.mockClear();
+    display.setProgress(10);
+    expect(viewer.setProgress).not.toHaveBeenCalled();
+  });
+
+  test('position and progress events update the view', async () => {
+    const {viewer, bus, machine} = await mounted(CLEAN);
+    machine.currentState.wpos = [4, 5, 6];
+    bus.positionChannel.sendEvent();
+    expect(viewer.setToolPosition).toHaveBeenLastCalledWith(4, 5, 6, expect.anything());
+    machine.currentState.sdPercent = 25;
+    bus.progressChannel.sendEvent();
+    const model = viewer.setModel.mock.calls[0][0];
+    expect(viewer.setProgress).toHaveBeenLastCalledWith(model.length / 4);
+  });
+
+  test('drawTool and redraw without a viewer do nothing', () => {
+    const l = load();
+    expect(() => {
+      l.display.drawTool(new l.bus.Coordinate(1, 2, 3));
+      l.display.redraw(1, 1);
+      l.display.setProgress(10);
+    }).not.toThrow();
+  });
+});
+
+describe('ToolPathDisplay settings dialog', () => {
+  async function openSettings(content = CLEAN, path = 'job.nc') {
+    const m = await mounted(content, path);
+    buttonByTitle(m.bar, 'Stock and simulation settings').click();
+    return m;
+  }
+
+  test('shows the values in use for a box', async () => {
+    const {viewer} = await openSettings();
+    const stock = lastStock(viewer);
+    const rows = settingsRows();
+    expect([...rows.keys()]).toEqual(['Stock', 'X', 'Y', 'Thickness (Z)', 'Origin', 'Simulation']);
+    expect(isToggled(buttonByText(rows.get('Stock')!, 'Box'))).toBe(true);
+    expect(isToggled(buttonByText(rows.get('Stock')!, 'Cylinder'))).toBe(false);
+    expect(rows.get('X')!.textContent).toBe(`${+(stock.x1 - stock.x0).toFixed(2)} mm`);
+    expect(rows.get('Y')!.textContent).toBe(`${+(stock.y1 - stock.y0).toFixed(2)} mm`);
+    expect(rows.get('Thickness (Z)')!.textContent).toBe(`${+(stock.top - stock.bottom).toFixed(2)} mm`);
+    expect(isToggled(buttonByText(rows.get('Simulation')!, '2.5D'))).toBe(true);
+    expect(isToggled(buttonByText(rows.get('Simulation')!, '3D'))).toBe(false);
+    const origin = rows.get('Origin') as HTMLSelectElement;
+    expect([...origin.options].map(o => o.value)).toEqual(['center', 'lower-left', 'lower-right', 'upper-left', 'upper-right']);
+  });
+
+  test('changing a size through the numpad redraws with the new stock', async () => {
+    const {viewer} = await openSettings();
+    settingsRows().get('X')!.click();
+    const pad = mockNumpad.last;
+    expect(pad.type).toBe(1);
+    const before = lastStock(viewer);
+    expect(pad.get()).toBe('' + +(before.x1 - before.x0).toFixed(2));
+    pad.set('77');
+    expect(lastStock(viewer).x1 - lastStock(viewer).x0).toBeCloseTo(77, 6);
+    const x = settingsRows().get('X')!;
+    expect(x.textContent).toBe('77 mm');
+    expect(isEdited(x)).toBe(true);  // set by the user: bold
+    expect(isEdited(settingsRows().get('Y')!)).toBe(false);
+    // invalid values are ignored
+    const calls = viewer.setStock.mock.calls.length;
+    settingsRows().get('Y')!.click();
+    mockNumpad.last.set('-3');
+    mockNumpad.last.set('abc');
+    mockNumpad.last.set('0');
+    expect(viewer.setStock.mock.calls.length).toBe(calls);
+    mockNumpad.last.set('33');
+    expect(lastStock(viewer).y1 - lastStock(viewer).y0).toBeCloseTo(33, 6);
+    settingsRows().get('Thickness (Z)')!.click();
+    mockNumpad.last.set('12');
+    expect(lastStock(viewer).bottom).toBeCloseTo(-12, 6);
+  });
+
+  test('the origin select moves the stock', async () => {
+    const {viewer} = await openSettings();
+    const select = settingsRows().get('Origin') as HTMLSelectElement;
+    select.value = 'center';
+    select.dispatchEvent(new Event('change'));
+    let s = lastStock(viewer);
+    expect(s.x0).toBeCloseTo(-s.x1, 6);
+    expect(s.y0).toBeCloseTo(-s.y1, 6);
+    expect((settingsRows().get('Origin') as HTMLSelectElement).value).toBe('center');
+    const sel2 = settingsRows().get('Origin') as HTMLSelectElement;
+    sel2.value = 'upper-right';
+    sel2.dispatchEvent(new Event('change'));
+    s = lastStock(viewer);
+    expect(s.x1).toBeCloseTo(0, 6);
+    expect(s.y1).toBeCloseTo(0, 6);
+    expect((settingsRows().get('Origin') as HTMLSelectElement).value).toBe('upper-right');
+    const sel3 = settingsRows().get('Origin') as HTMLSelectElement;
+    sel3.value = 'lower-left';
+    sel3.dispatchEvent(new Event('change'));
+    expect((settingsRows().get('Origin') as HTMLSelectElement).value).toBe('lower-left');
+  });
+
+  test('cylinder and tube stock', async () => {
+    const {viewer} = await openSettings();
+    buttonByText(settingsRows().get('Stock')!, 'Cylinder').click();
+    expect(lastStock(viewer).round).toBe(true);
+    let rows = settingsRows();
+    expect([...rows.keys()]).toEqual(['Stock', 'Diameter', 'Thickness (Z)', 'Simulation']);
+    rows.get('Diameter')!.click();
+    mockNumpad.last.set('80');
+    let s = lastStock(viewer);
+    expect(s.x1 - s.x0).toBeCloseTo(80, 6);
+
+    buttonByText(settingsRows().get('Stock')!, 'Tube').click();
+    rows = settingsRows();
+    expect([...rows.keys()]).toEqual(['Stock', 'Outer diameter', 'Inner diameter', 'Thickness (Z)', 'Simulation']);
+    s = lastStock(viewer);
+    expect(s.inner).toBeGreaterThan(0);
+    rows.get('Inner diameter')!.click();
+    mockNumpad.last.set('20');
+    expect(lastStock(viewer).inner).toBeCloseTo(20, 6);
+    expect(settingsRows().get('Inner diameter')!.textContent).toBe('20 mm');
+  });
+
+  test('box size and cylinder diameter replace each other', async () => {
+    const {viewer} = await openSettings();
+    settingsRows().get('X')!.click();
+    mockNumpad.last.set('60');
+    buttonByText(settingsRows().get('Stock')!, 'Cylinder').click();
+    settingsRows().get('Diameter')!.click();
+    mockNumpad.last.set('90');
+    // back to a box: the box around the 90 mm cylinder, not the 60 mm length set before
+    buttonByText(settingsRows().get('Stock')!, 'Box').click();
+    const s = lastStock(viewer);
+    expect(s.round).toBeFalsy();
+    expect(s.x1 - s.x0).toBeCloseTo(90, 6);
+    expect(s.y1 - s.y0).toBeCloseTo(90, 6);
+    // a box length clears the diameter again
+    settingsRows().get('X')!.click();
+    mockNumpad.last.set('70');
+    expect(lastStock(viewer).x1 - lastStock(viewer).x0).toBeCloseTo(70, 6);
+  });
+
+  test('the simulation method can be forced', async () => {
+    await openSettings();
+    buttonByText(settingsRows().get('Simulation')!, '3D').click();
+    expect(isToggled(buttonByText(settingsRows().get('Simulation')!, '3D'))).toBe(true);
+    await runSimulation();
+    expect(mockSimulateGrid).toHaveBeenCalledTimes(1);
+    expect(mockSimulateStock).not.toHaveBeenCalled();
+  });
+
+  test('a program that cannot be simulated says so', async () => {
+    await openSettings(NO_CUTS);
+    const rows = settingsRows();
+    expect(rows.get('Simulation')!.textContent).toBe('Not supported for this program');
+    // no stock: sizes are shown as a dash, and a numpad shows nothing
+    expect(rows.get('X')!.textContent).toBe('\u2014');
+    rows.get('X')!.click();
+    expect(mockNumpad.last.get()).toBe('');
+    expect((rows.get('Origin') as HTMLSelectElement).value).toBe('');
+  });
+
+  test('Reset goes back to the guesses, Close closes the dialog', async () => {
+    const {viewer} = await openSettings();
+    const guess = lastStock(viewer);
+    settingsRows().get('X')!.click();
+    mockNumpad.last.set('123');
+    expect(lastStock(viewer).x1 - lastStock(viewer).x0).toBeCloseTo(123, 6);
+    buttonByText(settingsDialog()!, 'Reset').click();
+    expect(lastStock(viewer)).toEqual(guess);
+    expect(isEdited(settingsRows().get('X')!)).toBe(false);
+    buttonByText(settingsDialog()!, 'Close').click();
+    expect(settingsDialog()).toBeUndefined();
+  });
+
+  test('Reset without a file keeps working', () => {
+    const l = load();
+    l.display.element('preview');
+    const bar = l.display.toolbar();
+    buttonByTitle(bar, 'Stock and simulation settings').click();
+    const rows = settingsRows();
+    expect(rows.get('X')!.textContent).toBe('\u2014');
+    expect(() => buttonByText(settingsDialog()!, 'Reset').click()).not.toThrow();
+    buttonByText(settingsDialog()!, 'Close').click();
+  });
+
+  test('settings are kept per file', async () => {
+    const {display, viewer, bar} = await openSettings(CLEAN, 'a.nc');
+    buttonByText(settingsRows().get('Stock')!, 'Cylinder').click();
+    expect(lastStock(viewer).round).toBe(true);
+    buttonByText(settingsDialog()!, 'Close').click();
+
+    display.setGcodeFile(file('b.nc', CLEAN));
+    display.refresh();
+    expect(lastStock(viewer).round).toBeFalsy();
+
+    display.setGcodeFile(file('a.nc', CLEAN));
+    display.refresh();
+    expect(lastStock(viewer).round).toBe(true);
+
+    // Reset applies to the current file only
+    buttonByTitle(bar, 'Stock and simulation settings').click();
+    buttonByText(settingsDialog()!, 'Reset').click();
+    expect(lastStock(viewer).round).toBeFalsy();
+    display.setGcodeFile(file('a.nc', CLEAN));
+    display.refresh();
+    expect(lastStock(viewer).round).toBeFalsy();
+  });
+});

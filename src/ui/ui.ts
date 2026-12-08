@@ -78,12 +78,9 @@ export function ifPresent(name: string, action: (e: HTMLElement) => void) {
 
 // Label
 
+/** A label: the default label style (flex row, 40 px high), or `css` instead of it when given. */
 export function label(id: string, content: Content, css?: CssClass): HTMLElement {
-  let e = panel(id, labelClass.plus(css), content);
-  if (css != null) {
-    e.className = css.name;
-  }
-  return e
+  return panel(id, css ?? labelClass, content);
 }
 
 const labelClass = cssClass("label", css`

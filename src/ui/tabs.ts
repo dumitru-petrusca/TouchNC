@@ -1,5 +1,5 @@
 import {Consumer} from '../common/common';
-import {getButton, getParentButton} from './button';
+import {getParentButton} from './button';
 import {panel} from './ui';
 import {Icon, svgIcon} from './icons';
 import {menuItem} from './menu';
@@ -10,6 +10,10 @@ import {StatusDialog} from '../dialog/statusdlg';
 
 let tabs: Map<string, Tab> = new Map()
 let selectedTab = TAB_MANUAL
+
+export function getSelectedTab(): string {
+  return selectedTab;
+}
 
 export class Tab {
   id: string
@@ -45,14 +49,18 @@ function clickTab(e: Event) {
 }
 
 export function selectTab(newTab: string) {
-  getButton(selectedTab).style.background = ""
-  tabs.get(selectedTab)?.getContent().remove()
-  let selectedButton = getButton(newTab);
-  if (selectedButton != null) {
-    selectedTab = newTab
-    selectedButton.style.background = "var(--bg)"  // the selected tab joins the page
-    tabs.get(selectedTab)?.select();
+  const selectedButton = document.getElementById(newTab) as HTMLButtonElement | null;
+  if (selectedButton == null) {
+    return;  // unknown tab: keep the current one shown
   }
+  const oldButton = document.getElementById(selectedTab);
+  if (oldButton != null) {
+    oldButton.style.background = ""
+  }
+  tabs.get(selectedTab)?.getContent().remove()
+  selectedTab = newTab
+  selectedButton.style.background = "var(--bg)"  // the selected tab joins the page
+  tabs.get(selectedTab)?.select();
 }
 
 export function addTab(tab: Tab) {

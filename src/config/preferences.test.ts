@@ -1,0 +1,167 @@
+jest.mock('../http/http', () => ({
+  sendHttpRequest: jest.fn(),
+  writeFile: jest.fn(() => Promise.resolve({ok: true})),
+}));
+jest.mock('../messages/messages', () => ({messages: {warning: jest.fn(), info: jest.fn(), error: jest.fn()}}));
+
+import {sendHttpRequest, writeFile} from '../http/http';
+import {messages} from '../messages/messages';
+import {
+  CONNECTION_MONITORING, ConnectionMonitoring, DEFAULT_TAB, FEEDBACK, FeedbackMode, JOG_RATE_1, JOG_RATE_4,
+  preferences, PROBE_FEED, PROBE_TYPE, RECOVER_AFTER, REPORT_INTERVAL, REPORT_TYPE, ReportType, TAB_MANUAL, TAB_PROGRAM,
+  THEME
+} from './preferences';
+
+const send = sendHttpRequest as jest.Mock;
+const write = writeFile as jest.Mock;
+
+beforeEach(() => {
+  send.mockReset();
+  write.mockClear();
+  (messages.warning as jest.Mock).mockClear();
+  localStorage.clear();
+  jest.spyOn(console, 'log').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+describe('preferences before loading', () => {
+  test('getters fall back to built-in defaults', () => {
+    preferences.settings = undefined;
+    expect(preferences.defaultTab()).toBe(TAB_MANUAL);
+    expect(preferences.theme()).toBe('Light');
+    localStorage.setItem('touchnc.theme', 'Dark');
+    expect(preferences.theme()).toBe('Dark');
+    expect(preferences.feedbackMode()).toBe(FeedbackMode.None);
+    expect(preferences.connectionMonitoring()).toBe(ConnectionMonitoring.None);
+    expect(preferences.recoveryPeriod()).toBe(5000);
+    expect(preferences.reportInterval()).toBe(50);
+    expect(preferences.reportType()).toBe(ReportType.NONE);
+    expect(preferences.getDisplayGroups()).toEqual([]);
+  });
+});
+
+describe('loading preferences', () => {
+  test('when touchnc.json cannot be read: a warning and the defaults', async () => {
+    send.mockReturnValue(Promise.reject('404'));
+    await preferences.reload();
+    expect(send).toHaveBeenCalledWith('touchnc.json');
+    expect(messages.warning).toHaveBeenCalledWith(expect.stringContaining('Cannot load preferences'));
+    expect(preferences.defaultTab()).toBe(TAB_MANUAL);
+    expect(preferences.feedbackMode()).toBe(FeedbackMode.None);
+    expect(preferences.theme()).toBe('Light');
+    expect(preferences.connectionMonitoring()).toBe(ConnectionMonitoring.Report);
+    expect(preferences.recoveryPeriod()).toBe(2000);
+    expect(preferences.reportInterval()).toBe(50);
+    expect(preferences.reportType()).toBe(ReportType.AUTO);
+    expect([1, 2, 3, 4, 5].map(i => preferences.jogRate(i))).toEqual([10, 25, 50, 75, 100]);
+    expect(preferences.getOrDefault(PROBE_TYPE, '')).toBe('probe');
+    expect(preferences.getOrDefault(PROBE_FEED, 0)).toBe(100);
+    expect(preferences.getDisplayGroups().map(g => g.path))
+        .toEqual(['/basic', '/reporting', '/connection/recovery', '/tool_length_offset', '/jog_rates']);
+  });
+
+  test('invalid JSON also falls back to the defaults', async () => {
+    send.mockReturnValue(Promise.resolve('{not json'));
+    await preferences.reload();
+    expect(messages.warning).toHaveBeenCalled();
+    expect(preferences.reportType()).toBe(ReportType.AUTO);
+  });
+
+  test('the saved theme is the default theme', async () => {
+    localStorage.setItem('touchnc.theme', 'Dark');
+    send.mockReturnValue(Promise.reject('404'));
+    await preferences.reload();
+    expect(preferences.theme()).toBe('Dark');
+  });
+
+  test('values from touchnc.json override the defaults', async () => {
+    send.mockReturnValue(Promise.resolve(JSON.stringify({
+      [DEFAULT_TAB]: TAB_PROGRAM, [FEEDBACK]: 'Tactile', [THEME]: 'Dark', [REPORT_TYPE]: 'Polling',
+      [REPORT_INTERVAL]: 200, [CONNECTION_MONITORING]: 'None', [RECOVER_AFTER]: 9000, [JOG_RATE_1]: 5,
+    })));
+    await preferences.reload();
+    expect(messages.warning).not.toHaveBeenCalled();
+    expect(preferences.defaultTab()).toBe(TAB_PROGRAM);
+    expect(preferences.feedbackMode()).toBe(FeedbackMode.Tactile);
+    expect(preferences.theme()).toBe('Dark');
+    expect(preferences.reportType()).toBe(ReportType.POLLING);
+    expect(preferences.reportInterval()).toBe(200);
+    expect(preferences.connectionMonitoring()).toBe(ConnectionMonitoring.None);
+    expect(preferences.recoveryPeriod()).toBe(9000);
+    expect(preferences.jogRate(1)).toBe(5);
+    expect(preferences.jogRate(2)).toBe(25);
+  });
+
+  test('load() reuses loaded settings; reload() reads again', async () => {
+    send.mockReturnValue(Promise.resolve(JSON.stringify({[FEEDBACK]: 'Audio'})));
+    const first = await preferences.reload();
+    expect(await preferences.load()).toBe(first);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(preferences.feedbackMode()).toBe(FeedbackMode.Audio);
+    send.mockReturnValue(Promise.resolve(JSON.stringify({[FEEDBACK]: 'None'})));
+    expect(await preferences.reload()).not.toBe(first);
+    expect(preferences.feedbackMode()).toBe(FeedbackMode.None);
+  });
+});
+
+describe('saving preferences', () => {
+  test('saving a setting writes all preferences as JSON to touchnc.json', async () => {
+    send.mockReturnValue(Promise.resolve(JSON.stringify({[REPORT_INTERVAL]: 75})));
+    await preferences.reload();
+    preferences.getSelect(FEEDBACK)!.setValue('Audio');
+    const s = preferences.get(FEEDBACK)!;
+    await preferences.saveSetting(s);
+    expect(write).toHaveBeenCalledTimes(1);
+    const [name, json] = write.mock.calls[0];
+    expect(name).toBe('touchnc.json');
+    const js = JSON.parse(json);
+    expect(js[FEEDBACK]).toBe('Audio');
+    expect(js[REPORT_INTERVAL]).toBe(75);
+    expect(js[JOG_RATE_4]).toBe(75);
+    expect(js[PROBE_TYPE]).toBe('probe');
+    expect(Object.keys(js)).toHaveLength(17);
+    expect(json).toContain('\n  "');  // pretty-printed
+  });
+
+  test('saving the theme applies it', async () => {
+    send.mockReturnValue(Promise.reject('404'));
+    await preferences.reload();
+    const listener = jest.fn();
+    window.addEventListener('themechange', listener);
+    const theme = preferences.get(THEME)!;
+    theme.setValue('Dark');
+    await preferences.saveSetting(theme);
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // other settings leave the theme alone
+    await preferences.saveSetting(preferences.get(FEEDBACK)!);
+    expect(listener).toHaveBeenCalledTimes(1);
+    window.removeEventListener('themechange', listener);
+    expect(write).toHaveBeenCalledTimes(2);
+  });
+
+  test('saveSettings is a no-op', async () => {
+    await expect(preferences.saveSettings()).resolves.toBeUndefined();
+    expect(write).not.toHaveBeenCalled();
+  });
+});
+
+describe('with on-screen jogging', () => {
+  test('three jog rates with their own defaults', async () => {
+    let fresh: typeof import('./preferences') | undefined;
+    jest.isolateModules(() => {
+      jest.doMock('../machine/jogPanel', () => ({KEYBOARD_JOGGING_ONLY: false}));
+      fresh = require('./preferences');
+    });
+    const http = require('../http/http');
+    (http.sendHttpRequest as jest.Mock).mockReturnValue(Promise.reject('404'));
+    await fresh!.preferences.reload();
+    expect([1, 2, 3].map(i => fresh!.preferences.jogRate(i))).toEqual([10, 50, 75]);
+    expect(fresh!.preferences.get(JOG_RATE_4)).toBeUndefined();
+    jest.dontMock('../machine/jogPanel');
+  });
+});

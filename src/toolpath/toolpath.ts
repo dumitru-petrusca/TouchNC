@@ -29,7 +29,13 @@ export class Toolpath {
   }
 
   offsetAddArcCurve(start: Coordinate, end: Coordinate, center: Coordinate, rotations: number) {
-    this.addArc(this.modal, this.offsetG92(start), this.offsetG92(end), this.offsetG92(center), rotations);
+    // the arc points are permuted to the plane's axes (G18: z,x,y  G19: y,z,x): permute the G92 offset the same way
+    const o = this.g92offset;
+    const offset = this.isZXPlane() ? new Coordinate(o.z, o.x, o.y)
+        : this.isYZPlane() ? new Coordinate(o.y, o.z, o.x)
+            : o;
+    const shift = (p: Coordinate) => new Coordinate(p.x + offset.x, p.y + offset.y, p.z + offset.z);
+    this.addArc(this.modal, shift(start), shift(end), shift(center), rotations);
   }
 
   handlers = {
@@ -351,7 +357,7 @@ export class Toolpath {
     },
     // M2: Program End
     'M2': () => {
-      this.modal.program = 'M3'
+      this.modal.program = 'M2'
     },
     // M30: Program End
     'M30': () => {

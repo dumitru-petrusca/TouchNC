@@ -11,7 +11,11 @@ export class Reporting {
     this.intervalMs = preferences.reportInterval()
     console.log("Enable reporting: " + this.type + ", " + this.intervalMs)
 
-    // disableReporting()
+    // start() runs again on every reconnect and controller reset: never leave an old polling timer behind
+    if (this.pollingInterval != undefined) {
+      clearInterval(this.pollingInterval);
+      this.pollingInterval = undefined;
+    }
     if (this.intervalMs <= 0) {
       return
     }

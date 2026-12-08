@@ -100,7 +100,6 @@ test('iterate', () => {
     "/name=Demo",
     "/board=ESP32v4",
     "/meta=",
-    "/machine=MILL",
     "/arc_tolerance_mm=0.002",
     "/junction_deviation_mm=0.01",
     "/verbose_errors=true",
@@ -170,10 +169,9 @@ test('iterate', () => {
     "/axes/x/homing/feed_scaler=1.1",
     "/axes/x/mpg/a_pin=gpio.32",
     "/axes/x/mpg/b_pin=gpio.33",
-    "/axes/x/mpg/reverse=false",
     "/axes/x/mpg/pulses_per_rev=1000",
-    "/axes/x/mpg/max_rpm=250",
-    "/axes/x/mpg/max_rate_factor=0.75",
+    "/axes/x/mpg/gain=1",
+    "/axes/x/mpg/reverse=false",
     "/axes/x/motor0/limit_neg_pin=gpio.34:low",
     "/axes/x/motor0/limit_pos_pin=gpio.35:low",
     "/axes/x/motor0/limit_all_pin=NO_PIN",
@@ -242,7 +240,6 @@ export let configYaml =
     `name: Demo
 board: ESP32v4
 meta:
-machine: MILL
 arc_tolerance_mm: 0.002
 junction_deviation_mm: 0.01
 verbose_errors: true
@@ -344,10 +341,9 @@ axes:
     mpg:
       a_pin: gpio.32
       b_pin: gpio.33
-      reverse: false
       pulses_per_rev: 1000
-      max_rpm: 250
-      max_rate_factor: 0.75
+      gain: 1
+      reverse: false
 
     motor0:
       limit_neg_pin: gpio.34:low

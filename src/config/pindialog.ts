@@ -1,6 +1,6 @@
 import {element, label, panel} from '../ui/ui';
 import {btnClass, css, cssClass} from '../ui/commonStyles';
-import {contentClass, modalClass, titleClass, titleRowClass, twoButtonRowStyle} from '../dialog/dialogStyles';
+import {contentClass, dialogBtnClass, dialogPrimaryBtnClass, modalClass, titleClass, titleRowClass, twoButtonRowStyle} from '../dialog/dialogStyles';
 import {closeModal, pushModal} from '../dialog/modaldlg';
 import {PinSetting, SelectOption} from './settings';
 import {Consumer} from '../common/common';
@@ -34,11 +34,11 @@ export class PinDialog {
           panel("", titleRowClass, label("", title, titleClass)),
           panel("", controlRowClass, [this.pinElement, this.biasElement, this.activeElement]),
           panel("", twoButtonRowStyle, [
+            button("", "Cancel", "Cancel", () => closeModal(""), "", dialogBtnClass),
             button("", "Ok", "Ok", () => {
               set(this.value())
               closeModal("")
-            }),
-            button("", "Cancel", "Cancel", () => closeModal(""))
+            }, "", dialogPrimaryBtnClass)
           ])
         ])
     )

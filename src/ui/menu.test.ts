@@ -1,0 +1,174 @@
+import './ui';
+import './icons';
+import {setProgramRunning} from './ui';
+import {createMenu, menuItem, MenuItem} from './menu';
+
+function pointerDown(target: Element) {
+  target.dispatchEvent(new Event('pointerdown', {bubbles: true}));
+}
+
+describe('createMenu (dropdown menu)', () => {
+  afterEach(() => {
+    setProgramRunning(false);
+    document.body.innerHTML = '';
+  });
+
+  function setup(items: MenuItem[]) {
+    const menu = createMenu('files', 'Files', 'right', items);
+    document.body.appendChild(menu);
+    const button = document.getElementById('files-menu-button') as HTMLButtonElement;
+    const content = document.getElementById('filesmenu-content') as HTMLElement;
+    return {menu, button, content};
+  }
+
+  test('builds a container with the menu button and a hidden list of items', () => {
+    const {menu, button, content} = setup([
+      new MenuItem('Upload', () => {}),
+      new MenuItem('Refresh', () => {}),
+    ]);
+    expect(menu.id).toBe('files');
+    expect(menu.children[0]).toBe(button);
+    expect(menu.children[1]).toBe(content);
+    expect(button.tagName).toBe('BUTTON');
+    expect(button.querySelector('svg')).not.toBeNull();
+    expect(content.style.display).toBe('');
+    expect(Array.from(content.children).map(c => c.textContent)).toEqual(['Upload', 'Refresh']);
+    expect(Array.from(content.children).map(c => c.className)).toEqual(['menuItem', 'menuItem']);
+  });
+
+  test('clicking the button opens the menu; clicking an item runs its action and closes it', () => {
+    const upload = jest.fn();
+    const refresh = jest.fn();
+    const {button, content} = setup([new MenuItem('Upload', upload), new MenuItem('Refresh', refresh)]);
+
+    button.click();
+    expect(content.style.display).toBe('block');
+
+    (content.children[1] as HTMLElement).click();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh.mock.calls[0][0]).toBeInstanceOf(Event);
+    expect(upload).not.toHaveBeenCalled();
+    expect(content.style.display).toBe('none');
+  });
+
+  test('pointerdown outside the menu closes it; inside the menu or on the button it stays open', () => {
+    const outside = document.createElement('div');
+    document.body.appendChild(outside);
+    const {button, content} = setup([new MenuItem('Upload', () => {})]);
+
+    // closed menu: an outside pointerdown leaves it alone
+    pointerDown(outside);
+    expect(content.style.display).toBe('');
+
+    button.click();
+    pointerDown(content.children[0]);
+    expect(content.style.display).toBe('block');
+    pointerDown(button);
+    expect(content.style.display).toBe('block');
+    const icon = button.querySelector('svg')!;
+    pointerDown(icon);
+    expect(content.style.display).toBe('block');
+
+    pointerDown(outside);
+    expect(content.style.display).toBe('none');
+  });
+
+  test('items whose predicate returns false are greyed out on open and do nothing when clicked', () => {
+    let canDelete = false;
+    const del = jest.fn();
+    const always = jest.fn();
+    const {button, content} = setup([
+      new MenuItem('Delete', del, false, () => canDelete),
+      new MenuItem('Always', always, false, () => true),
+      new MenuItem('NoPredicate', () => {}),
+    ]);
+    const [delItem, alwaysItem, plainItem] = Array.from(content.children) as HTMLElement[];
+
+    button.click();
+    expect(delItem.classList.contains('menuItemDisabled')).toBe(true);
+    expect(alwaysItem.classList.contains('menuItemDisabled')).toBe(false);
+    expect(plainItem.classList.contains('menuItemDisabled')).toBe(false);
+
+    delItem.click();
+    expect(del).not.toHaveBeenCalled();
+    expect(content.style.display).toBe('block');  // a disabled item does not close the menu
+
+    // the predicate is re-evaluated each time the menu opens
+    canDelete = true;
+    pointerDown(document.body);
+    button.click();
+    expect(delItem.classList.contains('menuItemDisabled')).toBe(false);
+    delItem.click();
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(content.style.display).toBe('none');
+
+    alwaysItem.click();
+    expect(always).toHaveBeenCalledTimes(1);
+  });
+
+  test('unsafe items are marked and blocked while a program runs; safe items still work', () => {
+    const format = jest.fn();
+    const show = jest.fn();
+    const {button, content} = setup([
+      new MenuItem('Format', format, true),
+      new MenuItem('Show', show),
+    ]);
+    const [unsafeItem, safeItem] = Array.from(content.children) as HTMLElement[];
+    expect(unsafeItem.hasAttribute('data-unsafe-while-running')).toBe(true);
+    expect(safeItem.hasAttribute('data-unsafe-while-running')).toBe(false);
+
+    setProgramRunning(true);
+    button.click();
+    unsafeItem.click();
+    expect(format).not.toHaveBeenCalled();
+    expect(content.style.display).toBe('block');
+    safeItem.click();
+    expect(show).toHaveBeenCalledTimes(1);
+
+    setProgramRunning(false);
+    button.click();
+    unsafeItem.click();
+    expect(format).toHaveBeenCalledTimes(1);
+  });
+
+  test('an item without an action still closes the menu', () => {
+    const item = new MenuItem('Nothing', undefined as any);
+    const {button, content} = setup([item]);
+    button.click();
+    (content.children[0] as HTMLElement).click();
+    expect(content.style.display).toBe('none');
+  });
+
+  test('MenuItem defaults', () => {
+    const fn = () => {};
+    const item = new MenuItem('Name', fn);
+    expect(item.text).toBe('Name');
+    expect(item.onClick).toBe(fn);
+    expect(item.unsafe).toBe(false);
+    expect(item.isEnabled).toBeUndefined();
+  });
+});
+
+describe('menuItem (sidebar menu button)', () => {
+  test('creates a button with id, title, value, content and click handler', () => {
+    const click = jest.fn();
+    const icon = document.createElement('span');
+    const btn = menuItem('tab1', icon, 'Tab One', click, 'v1');
+    expect(btn).toBeInstanceOf(HTMLButtonElement);
+    expect(btn.id).toBe('tab1');
+    expect(btn.title).toBe('Tab One');
+    expect(btn.value).toBe('v1');
+    expect(btn.className).toBe('btnMenu');
+    expect(btn.firstChild).toBe(icon);
+    btn.click();
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+
+  test('without a click handler there is no onclick, and the value defaults to empty', () => {
+    const btn = menuItem('', 'Text', 'T');
+    expect(btn.hasAttribute('id')).toBe(false);
+    expect(btn.onclick).toBeNull();
+    expect(btn.value).toBe('');
+    expect(btn.innerHTML).toBe('Text');
+  });
+});

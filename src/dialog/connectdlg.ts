@@ -1,7 +1,7 @@
 import {label, panel} from '../ui/ui';
 import {closeModal, pushModal} from './modaldlg';
 import {Consumer} from '../common/common';
-import {modalClass} from './dialogStyles';
+import {contentClass, modalClass} from './dialogStyles';
 import {css, cssClass} from '../ui/commonStyles';
 import {AlertDialog} from './alertdlg';
 import {sendHttpRequest} from '../http/http';
@@ -28,7 +28,11 @@ export class ConnectDialog {
 
   constructor(onConnect?: Consumer<Firmware>) {
     this.onSuccess = onConnect
-    let dialog = panel("", modalClass, label("", "Connecting...", connectingClass));
+    let dialog = panel("", modalClass,
+        panel("", contentClass.plus(connectingCardClass), [
+          panel("", connectingDotClass),
+          label("", "Connecting to FluidNC\u2026", connectingClass),
+        ]));
     document.body.appendChild(dialog)
     pushModal(dialog, () => document.body.removeChild(dialog))
     if (onConnect != null) {
@@ -98,9 +102,27 @@ export function enableUI() {
   closeModal("Connection successful");
 }
 
+export const connectingCardClass = cssClass("connectingCard", css`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  width: min(90vw, 420px);
+  padding: 24px 28px;
+`)
+
+const connectingDotClass = cssClass("connectingDot", css`
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #337AB7;
+  box-shadow: 0 0 10px rgba(51, 122, 183, 0.8);
+  flex-shrink: 0;
+`)
+
 export const connectingClass = cssClass("connecting", css`
-  align-content: center;
-  font-size: 40px;
+  font-size: var(--text-normal);
+  font-weight: 600;
+  color: var(--text);
   text-align: center;
-  background: coral;
 `)

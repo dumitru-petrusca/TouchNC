@@ -1,0 +1,114 @@
+import './ui';
+import './icons';
+import './button';
+
+jest.mock('../http/http', () => ({
+  ...jest.requireActual('../http/http'),
+  sendCommandAndGetStatus: jest.fn(() => Promise.resolve()),
+}));
+
+import {sendCommandAndGetStatus} from '../http/http';
+import {mdi, mdiRows} from './mdi';
+
+const sent = () => (sendCommandAndGetStatus as jest.Mock).mock.calls.map(c => c[0]);
+const input = (id: string) => document.getElementById(id) as HTMLInputElement;
+const btn = (id: string) => document.getElementById(id) as HTMLButtonElement;
+const type = (id: string, text: string) => {
+  input(id).value = text;
+  input(id).dispatchEvent(new Event('input', {bubbles: true}));
+};
+const key = (id: string, k: string) =>
+    input(id).dispatchEvent(new KeyboardEvent('keyup', {key: k, bubbles: true}));
+
+describe('MDI', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    document.body.innerHTML = '';
+    localStorage.clear();
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    document.body.innerHTML = '';
+  });
+
+  test('mdi() has three G-code lines, each with a send button', () => {
+    document.body.appendChild(mdi());
+    for (const id of ['mditext0', 'mditext1', 'mditext2']) {
+      expect(input(id).placeholder).toBe('GCode');
+      expect(btn('btn_' + id).title).toBe('Submit GCode Command');
+      expect(btn('btn_' + id).value).toBe(id);
+    }
+    expect(document.getElementById('mdi')).not.toBeNull();
+  });
+
+  test('the send button sends its line and flashes', () => {
+    document.body.appendChild(mdi());
+    input('mditext1').value = 'G0 X10';
+    // tap the icon inside the button, as a finger would
+    const icon = btn('btn_mditext1').querySelector('svg')!;
+    icon.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    expect(sent()).toEqual(['G0 X10']);
+    expect(btn('btn_mditext1').style.backgroundColor).not.toBe('');
+    jest.advanceTimersByTime(250);
+    expect(btn('btn_mditext1').style.backgroundColor).toBe('');
+  });
+
+  test('Enter sends the line, leaves the field and flashes its button; other keys do nothing', () => {
+    document.body.appendChild(mdi());
+    input('mditext0').value = 'M3 S1000';
+    input('mditext0').focus();
+    key('mditext0', 'a');
+    expect(sent()).toEqual([]);
+    key('mditext0', 'Enter');
+    expect(sent()).toEqual(['M3 S1000']);
+    expect(document.activeElement).not.toBe(input('mditext0'));
+    expect(btn('btn_mditext0').style.backgroundColor).not.toBe('');
+    jest.advanceTimersByTime(250);
+    expect(btn('btn_mditext0').style.backgroundColor).toBe('');
+  });
+
+  test('Enter in a field without a button in the page still sends', () => {
+    const list = mdi();
+    const field = list.querySelector('#mditext2') as HTMLInputElement;
+    list.querySelector('#btn_mditext2')!.remove();
+    document.body.appendChild(list);
+    field.value = 'G4 P1';
+    field.dispatchEvent(new KeyboardEvent('keyup', {key: 'Enter', bubbles: true}));
+    expect(sent()).toEqual(['G4 P1']);
+  });
+
+  test('mdiRows keeps each line on this device', () => {
+    localStorage.setItem('touchnc.mdi.1', 'G28');
+    const list = mdiRows(3);
+    document.body.appendChild(list);
+    expect(list.id).toBe('manual-mdi');
+    expect(list.style.overflowY).toBe('auto');
+    expect(input('manual-mdi-0').value).toBe('');
+    expect(input('manual-mdi-1').value).toBe('G28');
+    expect(input('manual-mdi-2').value).toBe('');
+    expect(input('manual-mdi-0').parentElement!.style.height).toBe('auto');
+
+    type('manual-mdi-2', 'G0 Z5');
+    expect(localStorage.getItem('touchnc.mdi.2')).toBe('G0 Z5');
+
+    // a fresh list (e.g. after a reload) shows the saved lines
+    document.body.innerHTML = '';
+    document.body.appendChild(mdiRows(3));
+    expect(input('manual-mdi-2').value).toBe('G0 Z5');
+    expect(input('manual-mdi-1').value).toBe('G28');
+  });
+
+  test('mdiRows lines can be sent again with their button', () => {
+    localStorage.setItem('touchnc.mdi.0', '$H');
+    document.body.appendChild(mdiRows(2));
+    btn('btn_manual-mdi-0').click();
+    expect(sent()).toEqual(['$H']);
+  });
+
+  test('mdiRows(0) is an empty list', () => {
+    const list = mdiRows(0);
+    expect(list.querySelectorAll('input').length).toBe(0);
+  });
+});

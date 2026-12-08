@@ -254,6 +254,7 @@ export const processMachineState = (response: string) => {
   state.pins = "";  // FluidNC omits |Pn: when no input pins are active
   let mpos: number[] | undefined;
   let wpos: number[] | undefined;
+  let sawOverrides = false, sawAccessories = false;
   // The report is already trimmed: strip only the enclosing '<' and '>'.
   response.substring(1, response.length - 1).split('|').forEach(field => {
     const [tag, value] = field.split(':');
@@ -280,8 +281,10 @@ export const processMachineState = (response: string) => {
       state.feedRate = parseFloat(fsRates[0]);
       state.spindleSpeed = parseInt(fsRates[1]);
     } else if (tag === "Ov") {
+      sawOverrides = true;
       handleOverrides(value, state);
     } else if (tag === "A") {
+      sawAccessories = true;
       handleArray(value, state);
     } else if (tag === "SD") {
       handleSD(value, state);
@@ -293,6 +296,10 @@ export const processMachineState = (response: string) => {
       state.lathe_rpm = parseFloat(value);
     }
   });
+  // FluidNC reports A: together with Ov:, and leaves A: out when the spindle and all coolant are off.
+  if (sawOverrides && !sawAccessories) {
+    handleArray('', state);
+  }
   // Derive work/machine positions after all fields (including WCO in the same report) are parsed.
   if (mpos) {
     state.mpos = mpos;
@@ -340,7 +347,10 @@ function updateState(state: State, force: boolean = false) {
 }
 
 function handleArray(array: string, state: State) {
+  // A: lists everything that is on: anything not listed is off
   state.spindleDirection = 'M5';
+  state.flood = false;
+  state.mist = false;
   Array.from(array).forEach(v => {
     switch (v) {
       case 'S':

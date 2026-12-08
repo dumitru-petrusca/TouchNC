@@ -1,5 +1,6 @@
 import {encodePath, FSFile, FSType} from '../fs/fs';
-import {GCodeFile, messageChannel, stateChannel} from '../events/eventbus';
+import {GCodeFile, messageChannel, stateChannel, tabSelectChannel} from '../events/eventbus';
+import {getSelectedTab} from './tabs';
 import {element, ifPresent, label, panel, setLabel, setProgramRunning, unsafeWhileRunning} from './ui';
 import {display} from '../toolpath/display';
 import {jobBar} from '../toolpath/jobBar';
@@ -19,6 +20,40 @@ import {setJoggingAllowed} from '../machine/jogPanel';
 let gCodeFile: GCodeFile | undefined = undefined;
 let loadToken = 0;
 let fileNameEl: HTMLElement | undefined = undefined;
+
+export interface IdleRunOverride {
+  tab: string
+  enabled: boolean
+  label: string
+  run: () => void
+}
+
+let idleRunOverride: IdleRunOverride | undefined = undefined;
+
+/** Lets another tab (e.g. Manual conversational milling) take over the top-bar Run button while Idle. */
+export function setIdleRunOverride(override?: IdleRunOverride) {
+  idleRunOverride = override;
+  updateRunButtons();
+}
+
+/** Loads an already-uploaded generated G-code program straight into the Program tab without re-fetching it. */
+export function loadGeneratedGCode(path: string, content: string) {
+  const name = path.split('/').pop() || path;
+  const next = new GCodeFile(new FSFile(name, path, content.length, false));
+  next.content = content;
+  gCodeFile = next;
+  ++loadToken;
+  if (fileNameEl) {
+    fileNameEl.textContent = path;
+  } else {
+    setLabel('filename', path);
+  }
+  showGCode();
+}
+
+export function runLoadedProgram() {
+  runGCode();
+}
 
 export const loadGCodeFile = (file: FSFile) => {
   const next = new GCodeFile(file);
@@ -87,6 +122,10 @@ export function updateRunButtons() {
   setProgramRunning(programRunning);
   switch (currentState.name) {
     case 'Idle':
+      if (idleRunOverride && getSelectedTab() == idleRunOverride.tab) {
+        setRunButton(idleRunOverride.enabled, Icon.play, idleRunOverride.label, idleRunOverride.run);
+        break;
+      }
       // Non-displayable files (>= 1 MB) don't fetch content but can still be run by path.
       let gCodeLoaded = gCodeFile != null && (!gCodeFile.canDisplay() || gCodeFile.content != '');
       setRunButton(gCodeLoaded, Icon.play, 'Run', runGCode);
@@ -231,3 +270,4 @@ const fileNameClass = cssClass("fileName", css`
 
 stateChannel.register(updateRunButtons)
 messageChannel.register(updateProgramProgress)
+tabSelectChannel.register(updateRunButtons, 'program-run', 1)

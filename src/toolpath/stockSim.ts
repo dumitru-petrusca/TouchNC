@@ -342,7 +342,10 @@ function colorize(positions: Float32Array, stock: StockBox, levels: number[]) {
       } else {
         color = floorColor(stock.top - z);
       }
-    } else if (onBoundary(ax, ay) && onBoundary(bx, by) && onBoundary(cx, cy)) {
+    } else if (onBoundary(ax, ay) && onBoundary(bx, by) && onBoundary(cx, cy)
+        && onBoundary((ax + bx + cx) / 3, (ay + by + cy) / 3)) {
+      // the triangle itself lies on the outline, not only its corners: a wall of a cut running from
+      // one edge of the stock to the other has its corners on the outline but crosses the stock
       color = STOCK_COLORS.side;
     } else {
       color = STOCK_COLORS.wall;

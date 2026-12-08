@@ -71,11 +71,24 @@ export class SettingButtonGroup {
   }
 
   private update() {
-    this.buttons?.forEach(b => setToggled(b, false))
+    if (!this.buttons) {
+      return;  // not built yet (e.g. a tab switch before the panel is shown)
+    }
+    this.buttons.forEach(b => setToggled(b, false))
+    const options = this.setting.options;
     let value = localStorage.getItem(this.setting.path)!
+    let i = options.findIndex(o => o.value == value);
+    if (i < 0) {
+      // a stored value that is no longer an option (e.g. after an upgrade): fall back to the setting's value
+      i = Math.max(0, options.findIndex(o => o.value == this.setting.getValue()));
+      value = options[i]?.value;
+      if (value == undefined) {
+        return;
+      }
+      localStorage.setItem(this.setting.path, value);
+    }
     this.setting.setValue(value)
-    let i = this.setting.indexOf(value)
-    setToggled(this.buttons![i], true)
+    setToggled(this.buttons[i], true)
   }
 
   build(): HTMLButtonElement[] {

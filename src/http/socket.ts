@@ -27,7 +27,7 @@ let connectionStatus = ConnectionStatus.DISCONNECTED;
 let lastReportTime: number;
 
 let event_source: EventSource;
-let interval_ping: NodeJS.Timeout;
+let interval_ping: NodeJS.Timeout | undefined;
 let last_ping = 0;
 let enable_ping = true;
 
@@ -185,7 +185,7 @@ function processProtocolMessage(msg: string) {
     if (enable_ping) {
       setPageId(value)
       last_ping = Date.now();
-      if (interval_ping != null) {
+      if (interval_ping == undefined) {  // start the heartbeat check once, on the first PING
         interval_ping = setInterval(check_ping, 10 * 1000);
       }
     }
