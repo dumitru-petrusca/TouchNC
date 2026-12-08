@@ -11,3 +11,5 @@ index.html.gz
 __pycache__
 coverage
 
+test-results
+playwright-report

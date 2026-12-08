@@ -21,6 +21,7 @@ jest.mock('../dialog/connectdlg', () => ({
 }));
 jest.mock('./http', () => ({
   CancelCurrentUpload: jest.fn(),
+  dropPendingCommands: jest.fn(),
   getPageId: jest.fn(() => ''),
   processCommandCompletion: jest.fn(),
   processCommandError: jest.fn(),
@@ -281,6 +282,8 @@ describe('connection watchdog', () => {
     expect(probe.cancel).toHaveBeenCalledTimes(1);
     expect(connectdlg.disableUI).toHaveBeenCalledTimes(1);
     expect(ws.close).toHaveBeenCalledTimes(1);
+    // queued commands will get no reply on this connection (bug 15)
+    expect(require('./http').dropPendingCommands).toHaveBeenCalledWith('Disconnected');
 
     jest.advanceTimersByTime(1900);
     expect(FakeWebSocket.instances).toHaveLength(1);
@@ -490,6 +493,8 @@ describe('controller (binary) message routing', () => {
     expect(probe.cancel).toHaveBeenCalledWith();
     expect(reporting.start).toHaveBeenCalledTimes(1);
     expect(machine.onControllerReset).toHaveBeenCalledTimes(1);
+    // FluidNC flushed its input, so queued commands will never be answered (bug 15)
+    expect(require('./http').dropPendingCommands).toHaveBeenCalledWith('Reset');
     expect(messages.message).toHaveBeenCalledWith("Grbl 3.7 [FluidNC v3.7.8 (wifi) '$' for help]");
   });
 

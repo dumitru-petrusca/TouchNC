@@ -19,9 +19,9 @@ with a realistic trigger; **Low** = cosmetic, rare, or simulator/test-only.
 | Severity | Open | Fixed |
 | --- | --- | --- |
 | High | 3 | — |
-| Medium | 9 | 4 (16, 17, 35, 36) |
+| Medium | 8 | 5 (15, 16, 17, 35, 36) |
 | Low | 18 | 8 (38, 42, 50, 52, 54, 55, 56, 57) |
-| Not in the review | — | 15 (F4, F12–F25) |
+| Not in the review | — | 17 (F4, F12–F25, F31, F32) |
 
 ---
 
@@ -72,19 +72,6 @@ with a realistic trigger; **Low** = cosmetic, rare, or simulator/test-only.
 ---
 
 ## Medium
-
-### 15. Each command is completed twice: once by the HTTP 200 and again by the WebSocket `ok`/`error`
-[http.ts](src/http/http.ts#L26), [http.ts](src/http/http.ts#L113-L139) · Comms
-- **Symptom:** `sendCommand` promises resolve or reject for the wrong command. E.g. MDI `G0 X99999` (soft
-  limit) resolves as successful, then its `error:N` rejects the `?` queued after it, and that rejection
-  is unhandled. Up to two `/command` requests run at once, and promises resolve before the
-  controller has run the line.
-- **Cause:** `WAIT_FOR_OK_CMD` is empty, so every HTTP 200 calls `processCommandCompletion`. FluidNC
-  replies 200 as soon as the line is queued. socket.ts then shifts the queue again for each `ok` and
-  each `error:`.
-- **Fix:** Use one completion source: complete normal commands on the WebSocket `ok`/`error`, and
-  complete only realtime characters (`? ! ~ 0x18 0x85`, overrides) and `$/…`/`[ESP…` on HTTP. Return or
-  catch the inner `sendCommand(GET_STATUS_CMD)` promise.
 
 ### 18. Reconnecting closes the dialog the user had open
 [main.ts](src/main.ts#L19-L24), [connectdlg.ts](src/dialog/connectdlg.ts#L92-L102) · Comms / Dialogs
@@ -282,10 +269,9 @@ with a realistic trigger; **Low** = cosmetic, rare, or simulator/test-only.
 ### 64. Status polling keeps running while disconnected, and a full command queue throws
 [reporting.ts](src/http/reporting.ts), [http.ts](src/http/http.ts#L75-L83) · Comms
 - **What's left of bug 16** after F5: polling isn't stopped in `disconnect()`, and when the queue holds 20
-  commands `sendCommand` throws synchronously instead of rejecting, which would also drop Feed Hold or
-  jog cancel. With the timer pile-up fixed, the queue rarely fills.
-- **Fix:** Call `disableReporting()` in `disconnect()`, and return `Promise.reject` when the queue is full
-  (but always let realtime characters through).
+  line commands `sendCommand` throws synchronously instead of rejecting. Realtime characters (polls, Feed
+  Hold, jog cancel) no longer go through the queue (F33), so they can't be dropped by a full queue.
+- **Fix:** Call `disableReporting()` in `disconnect()`, and return `Promise.reject` when the queue is full.
 
 ### 65. Minor code oddities
 - `groupName('/general')` returns `" General"` with a leading space, so the reset confirm reads
@@ -451,6 +437,35 @@ real FluidNC.
 Each WebSocket client now starts with a 200 ms report interval (`WSChannel.cpp`), and `$Report/Interval`
 changes only the interval of the client in the command's `PAGEID`. A command without a `PAGEID` changes
 every client.
+
+### F31. The simulator never auto-reported modal changes, so the mode buttons didn't update (fixed 2026-12-07)
+Found by the end-to-end tests. FluidNC sends `[GC:…]` to every auto-reporting channel when the modal state
+or tool changes (`Channel::autoReportGCodeState`; while moving, motion mode, F and S changes alone don't
+count). The simulator didn't, so after tapping ABS/INC, G54, Spindle or Coolant the buttons kept their
+old state. The simulator now does the same.
+
+### F32. The simulator rejected the probe retract with `error:8` (fixed 2026-12-07)
+Found by the end-to-end tests. After a probe touched, the simulator stayed in Run until its next tick, so
+the UI's retract jog (sent on `[PRB:…]`) was refused as "not idle" and the tool stayed on the plate.
+FluidNC finishes the probe line before reading the next command, so the machine is idle by then. The
+simulator now goes idle on contact.
+
+### F33 (bug 15). Each command was completed twice: by the HTTP 200 and again by the WebSocket `ok`/`error` (fixed 2026-12-07)
+Every HTTP 200 completed the queued command, and socket.ts completed another one on each `ok`/`error`. So
+promises resolved before the controller had run the line, errors rejected the wrong command, and up to two
+`/command` requests ran at once. The end-to-end tests showed quick jog key presses reaching the controller
+in a different order from run to run. Now ([http.ts](src/http/http.ts)):
+- A line command completes only on its `ok`/`error`, and the next line is sent after that. The HTTP
+  response completes it only when there is no page id yet, because then the reply can't reach the WebSocket.
+  A late HTTP response or failure no longer affects the next command.
+- Realtime characters (`? ! ~`, Ctrl-X, jog cancel, overrides) are sent at once, outside the queue, and
+  complete on the HTTP response. A status poll or feed hold no longer waits behind a homing cycle.
+- A reset (sent, or the controller's `Grbl` banner) and a disconnect drop the queued lines, which will
+  never get a reply. A line with no reply is given up after 60 s, or 330 s for homing, probing and dwells.
+- The status request that `sendCommandAndGetStatus` sends no longer produces an unhandled rejection.
+
+Regression tests: [httpQueue.test.ts](src/http/httpQueue.test.ts), [socket.test.ts](src/http/socket.test.ts),
+and [jog.spec.ts](e2e/jog.spec.ts), which checks the jog order again.
 
 ### Not a bug: `label()` with a class drops the base label style
 The tests first flagged this, but the 12 callers that pass a class (dialog titles, the file name over the

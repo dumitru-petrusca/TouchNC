@@ -1,0 +1,50 @@
+import {expect, test} from './fixtures';
+
+test.describe('connection and status', () => {
+  test('connects, shows the machine state and follows status reports', async ({ui, sim}) => {
+    await expect(ui.locator('#active-state')).toHaveText('Manual');  // Idle is shown as "Manual"
+    await expect(ui.locator('#wpos-x')).toHaveText('0.00');
+
+    // the position comes from the simulator's automatic status reports
+    await sim.set({mpos: [12.5, -3, 4]});
+    await expect(ui.locator('#wpos-x')).toHaveText('12.50');
+    await expect(ui.locator('#wpos-y')).toHaveText('-3.00');
+    await expect(ui.locator('#wpos-z')).toHaveText('4.00');
+    await expect(ui.locator('#mpos-x')).toHaveText('12.50');
+  });
+
+  test('shows the work position relative to the active WCS', async ({ui, sim}) => {
+    await sim.command('G10 L2 P1 X10 Y20 Z-5');
+    await sim.set({mpos: [15, 25, 0]});
+    await expect(ui.locator('#wpos-x')).toHaveText('5.00');
+    await expect(ui.locator('#wpos-y')).toHaveText('5.00');
+    await expect(ui.locator('#wpos-z')).toHaveText('5.00');
+    await expect(ui.locator('#mpos-x')).toHaveText('15.00');
+  });
+
+  test('shows the MPG lock state and toggles it', async ({ui, sim}) => {
+    // FluidNC starts MPGs unlocked; only X has an MPG in the bundled mill config
+    await expect(ui.locator('#lock-x')).toContainText('Unlocked');
+    await expect(ui.locator('#lock-y')).toContainText('No MPG');
+    await expect(ui.locator('#lock-y')).toBeDisabled();
+
+    await ui.locator('#lock-x').click();
+    await expect(ui.locator('#lock-x')).toContainText('Locked');
+    await sim.waitFor(s => expect(s.mpg_unlocked).toBe(0));
+
+    await ui.locator('#lock-x').click();
+    await expect(ui.locator('#lock-x')).toContainText('Unlocked');
+    await sim.waitFor(s => expect(s.mpg_unlocked).toBe(1));
+  });
+
+  test('reconnects after the controller restarts', async ({ui, sim}) => {
+    await ui.locator('#dropdown-menu-button').first().click();
+    await ui.locator('.menuItem', {hasText: 'Restart'}).first().click();
+    await ui.getByRole('button', {name: 'Yes'}).click();
+    await expect.poll(() => sim.log).toContain('Simulated restart');
+    // the UI comes back on its own and shows live positions again
+    await expect.poll(async () => (await sim.state()).clients, {timeout: 20_000}).toBeGreaterThan(0);
+    await sim.set({mpos: [7, 0, 0]});
+    await expect(ui.locator('#wpos-x')).toHaveText('7.00', {timeout: 20_000});
+  });
+});

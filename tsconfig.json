@@ -13,5 +13,6 @@
     "tsBuildInfoFile": ".tsbuildinfo",
     "allowSyntheticDefaultImports": true
   },
-  "include": ["**/*.ts", "**/*.js"] // Include TS and JS files in your project
+  "include": ["**/*.ts", "**/*.js"], // Include TS and JS files in your project
+  "exclude": ["node_modules", "dist", "e2e", "playwright.config.ts", "test-results", "playwright-report"]
 }

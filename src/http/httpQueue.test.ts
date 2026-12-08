@@ -4,7 +4,11 @@ import {
   getPageId,
   httpCommunicationLocked,
   lockHttpCommunication,
+  dropPendingCommands,
+  isRealtimeCommand,
   processCommandCompletion,
+  processCommandError,
+  replyTimeoutMs,
   sendCommand,
   sendCommandAndGetStatus,
   sendHttpRequest,
@@ -152,6 +156,175 @@ describe('command queue', () => {
   });
 });
 
+// Bug 15: with a page id the controller sends each line's ok/error to our WebSocket, and that reply,
+// not the HTTP response (sent as soon as the line is queued), completes the command.
+describe('replies complete line commands (bug 15)', () => {
+  beforeEach(() => setPageId('7'));
+
+  test('a line completes on its ok, not on the HTTP response, and only then is the next one sent', async () => {
+    const done: string[] = [];
+    const a = sendCommand('G0 X1').then(() => done.push('a'));
+    sendCommand('G0 X2').then(() => done.push('b'));
+    await answer();  // HTTP 200: queued on the controller, not run yet
+    expect(done).toEqual([]);
+    expect(sentCommands()).toEqual(['G0 X1']);
+
+    processCommandCompletion(true);
+    await a;
+    expect(done).toEqual(['a']);
+    expect(sentCommands()).toEqual(['G0 X1', 'G0 X2']);
+    await answer();
+    expect(done).toEqual(['a']);
+    processCommandCompletion(true);
+    await flush();
+    expect(done).toEqual(['a', 'b']);
+  });
+
+  test('an error rejects the line that caused it, not the next one', async () => {
+    const a = sendCommand('G0 X99999').catch(e => `a: ${e}`);
+    let bResult = 'pending';
+    const b = sendCommand('G0 X1').then(() => bResult = 'resolved', e => bResult = `rejected: ${e}`);
+    await answer();
+    processCommandError('error:15');
+    expect(await a).toBe('a: error:15');
+    await flush();
+    expect(sentCommands()).toEqual(['G0 X99999', 'G0 X1']);
+    expect(bResult).toBe('pending');  // b waits for its own reply
+    await answer();
+    processCommandCompletion(true);
+    await b;
+    expect(bResult).toBe('resolved');
+  });
+
+  test('a reply that arrives before the HTTP response completes the line once', async () => {
+    const a = sendCommand('G0 X1');
+    let bDone = false;
+    sendCommand('G0 X2').then(() => bDone = true);
+    processCommandCompletion(true);  // ok over the WebSocket first
+    await a;
+    expect(sentCommands()).toEqual(['G0 X1', 'G0 X2']);
+    await answer();                  // the late HTTP 200 for G0 X1
+    expect(bDone).toBe(false);       // ...does not complete G0 X2
+  });
+
+  test('a failed HTTP request after the reply does not touch the next line', async () => {
+    const a = sendCommand('G0 X1');
+    let bResult = 'pending';
+    sendCommand('G0 X2').then(() => bResult = 'resolved', () => bResult = 'rejected');
+    processCommandCompletion(true);
+    await a;
+    pending.shift()!.reject('network hiccup');  // G0 X1's request fails late
+    await flush();
+    expect(bResult).toBe('pending');
+  });
+
+  test('without a page id the HTTP response completes the line (the reply cannot reach us)', async () => {
+    setPageId('');
+    const p = sendCommand('$G');
+    await answer();
+    await expect(p).resolves.toBeUndefined();
+  });
+
+  test('realtime commands go out at once, even while a line waits, and complete on HTTP', async () => {
+    sendCommand('$H');  // homing: no reply until it finishes
+    await answer();
+    const hold = sendCommand('!');
+    const status = sendCommand('?');
+    sendCommand('\x91');  // feed override +10%
+    expect(sentCommands()).toEqual(['$H', '!', '?', '\x91']);
+    await answer();
+    await answer();
+    await answer();
+    await expect(hold).resolves.toBeUndefined();
+    await expect(status).resolves.toBeUndefined();
+  });
+
+  test('a reset is sent at once and drops the queued lines, which get no reply', async () => {
+    const a = sendCommand('G0 X1').catch(e => `a: ${e}`);
+    const b = sendCommand('G0 X2').catch(e => `b: ${e}`);
+    await answer();
+    const reset = sendCommand('\x18');
+    expect(await a).toBe('a: Reset');
+    expect(await b).toBe('b: Reset');
+    expect(sentCommands()).toEqual(['G0 X1', '\x18']);
+    await answer();
+    await reset;
+    // a late ok is harmless and the queue works again
+    processCommandCompletion(true);
+    const c = sendCommand('$X');
+    expect(sentCommands()).toEqual(['G0 X1', '\x18', '$X']);
+    await answer();
+    processCommandCompletion(true);
+    await c;
+  });
+
+  test('dropPendingCommands rejects every queued line; a late error is harmless', async () => {
+    const a = sendCommand('G0 X1').catch(e => e);
+    const b = sendCommand('G0 X2').catch(e => e);
+    dropPendingCommands('Disconnected');
+    expect(await a).toBe('Disconnected');
+    expect(await b).toBe('Disconnected');
+    expect(() => processCommandError('error:9')).not.toThrow();
+    expect(sentCommands()).toEqual(['G0 X1']);
+  });
+
+  test('a line that never gets a reply is given up after its timeout and the queue moves on', async () => {
+    jest.useFakeTimers();
+    try {
+      const a = sendCommand('G0 X1').catch(e => e);
+      sendCommand('G0 X2');
+      pending.shift()!.resolve(ok());
+      await Promise.resolve();
+      jest.advanceTimersByTime(59_000);
+      expect(sentCommands()).toEqual(['G0 X1']);
+      jest.advanceTimersByTime(1_000);
+      expect(await a).toBe('No reply to G0 X1');
+      expect(sentCommands()).toEqual(['G0 X1', 'G0 X2']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a reply clears the timeout', async () => {
+    jest.useFakeTimers();
+    try {
+      const a = sendCommand('G0 X1');
+      let bResult = 'pending';
+      sendCommand('G0 X2').then(() => bResult = 'resolved', e => bResult = `rejected: ${e}`);
+      processCommandCompletion(true);
+      await a;
+      jest.advanceTimersByTime(59_999);  // G0 X1's timer must not fire for G0 X2
+      await Promise.resolve();
+      expect(bResult).toBe('pending');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe('command classification', () => {
+  test('realtime commands are the single-character ones', () => {
+    for (const c of ['?', '!', '~', '\x18', '\x85', '\x90', '\x91', '\x99', '\xA0']) {
+      expect(isRealtimeCommand(c)).toBe(true);
+    }
+    for (const c of ['$H', '$X', 'G0 X1', '$J=G91 X1 F100', 'M3', '$', 'X', '']) {
+      expect(isRealtimeCommand(c)).toBe(false);
+    }
+  });
+
+  test('homing, probing and dwells may take minutes to reply; other lines a minute', () => {
+    expect(replyTimeoutMs('$H')).toBe(330_000);
+    expect(replyTimeoutMs('$HZ')).toBe(330_000);
+    expect(replyTimeoutMs('G38.6 Z-50 F100 P0')).toBe(330_000);
+    expect(replyTimeoutMs('g4 p30')).toBe(330_000);
+    expect(replyTimeoutMs('G04 P30')).toBe(330_000);
+    expect(replyTimeoutMs('G0 X1')).toBe(60_000);
+    expect(replyTimeoutMs('G40')).toBe(60_000);
+    expect(replyTimeoutMs('G43.1 Z2')).toBe(60_000);
+    expect(replyTimeoutMs('$J=G91 F100 X1')).toBe(60_000);
+  });
+});
+
 describe('sendCommandAndGetStatus', () => {
   test('requests a status report after the command completes', async () => {
     const p = sendCommandAndGetStatus('$H');
@@ -190,6 +363,7 @@ describe('page id', () => {
     const p = sendCommand('$G');
     expect(pending[0].url).toBe(`/command?commandText=${encodeURIComponent('$G')}&PAGEID=42`);
     await answer();
+    processCommandCompletion(true);  // the reply arrives on our WebSocket
     await p;
   });
 

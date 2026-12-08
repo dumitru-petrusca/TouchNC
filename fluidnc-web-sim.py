@@ -80,6 +80,7 @@ app = Flask(__name__)
 opts = None  # parsed command line
 sim = None  # Simulator (simulator mode only)
 hub = None  # WebSocketHub
+COMMANDS = []  # recent commands, for the end-to-end test API
 
 
 def log(msg):
@@ -386,7 +387,7 @@ class Simulator:
 
     def client_connected(self, cid):
         with self.lock:
-            self.reports[cid] = [200, 0.0]
+            self.reports[cid] = [200, 0.0, None]
 
     def client_disconnected(self, cid):
         with self.lock:
@@ -506,7 +507,7 @@ class Simulator:
             except ValueError:
                 return err(81)
             for cid in targets:
-                self.reports[cid] = [interval, 0.0]
+                self.reports[cid] = [interval, 0.0, self.reports[cid][2]]
             return ['ok']
         if key in ('SS', 'STARTUP/SHOW'):
             return self.startup_log() + ['ok']
@@ -872,14 +873,30 @@ class Simulator:
             self.advance(dt, out)
             now = time.monotonic()
             due = []
+            modes = []
+            current = dict(self.modal, tool=self.tool)
+            moving = self.state in ('Run', 'Jog', 'Home', 'Hold')
             for cid, rep in self.reports.items():
                 if rep[0] > 0 and now >= rep[1]:
                     rep[1] = now + rep[0] / 1000.0
                     due.append(cid)
+                # Channel::autoReportGCodeState: auto-reporting channels also get [GC:...] when the modal
+                # state or tool changes. While moving, motion mode, F and S changes alone don't count.
+                if rep[0] > 0:
+                    last = rep[2]
+                    if last is not None and moving:
+                        last = dict(last, motion=current['motion'], F=current['F'], S=current['S'])
+                    if last != current:
+                        rep[2] = current
+                        modes.append(cid)
             status = self.status_report() if due else None
+            gc = self.gc_report() if modes else None
         hub.send_lines(out)
         for cid in due:
             hub.send_lines([status], cid)
+        for cid in modes:
+            hub.send_lines([gc], cid)
+
 
     def feed_job(self, out):
         job = self.job
@@ -989,6 +1006,11 @@ class Simulator:
         self.prb, self.prb_ok = list(new_pos), 1
         self.current = None
         self.queue.clear()
+        self.feed_now = 0.0
+        if self.job is None and self.state == 'Run':
+            # FluidNC finishes the probe line before reading the next command, so a command sent
+            # in reply to [PRB:] (e.g. a retract jog) finds the machine idle.
+            self.state = 'Idle'
         out.append(f'[PRB:{fmt3(self.prb)}:1]')
         if mv.offset_axis is not None:
             # MotionControl.cpp: the current WCS axis becomes contact - P.
@@ -1076,7 +1098,6 @@ class Simulator:
     def restart(self):
         log('Simulated restart')
         self.cfg = self.load_config()
-        self.report_interval_ms = 0
         self.power_on()
         hub.close_all()
 
@@ -1153,8 +1174,73 @@ def do_command():
     return ''
 
 
+# ---- test API (--test-api): lets end-to-end tests read and drive the simulated machine ----
+
+def test_api(f):
+    def wrapper(*args, **kwargs):
+        if not opts.test_api or opts.proxy:
+            return 'Not found', 404
+        with sim.lock:
+            return f(*args, **kwargs)
+    wrapper.__name__ = f.__name__
+    return wrapper
+
+
+@app.route('/__sim/state', methods=['GET'])
+@test_api
+def sim_state():
+    wco = sim.wco()
+    return json.dumps({
+        'state': sim.state, 'mpos': sim.mpos, 'wpos': [sim.mpos[i] - wco[i] for i in range(3)],
+        'wco': wco, 'wcs': sim.wcs, 'g92': sim.g92, 'tlo': sim.tlo, 'modal': sim.modal,
+        'tool': sim.tool, 'mpg_unlocked': sim.mpg_unlocked, 'prb': sim.prb, 'prb_ok': sim.prb_ok,
+        'overrides': [sim.feed_ovr, sim.rapid_ovr, sim.spindle_ovr], 'hold': sim.hold,
+        'job': None if sim.job is None else {'path': sim.job.path, 'percent': sim.job.percent()},
+        'busy': sim.busy(), 'clients': len(hub.clients),
+    })
+
+
+@app.route('/__sim/commands', methods=['GET', 'DELETE'])
+@test_api
+def sim_commands():
+    """The commands the UI sent (status polls excluded). DELETE clears the list."""
+    if request.method == 'DELETE':
+        COMMANDS.clear()
+        return 'ok'
+    return json.dumps(COMMANDS)
+
+
+@app.route('/__sim/alarm', methods=['POST'])
+@test_api
+def sim_alarm():
+    """Raise an alarm as if a limit switch or E-stop tripped (default ALARM:1 hard limit)."""
+    code = int(request.args.get('code', 1))
+    sim.queue.clear()
+    sim.current = None
+    sim.job = None
+    sim.feed_now = 0.0
+    sim.state = 'Alarm'
+    hub.send_lines([f'ALARM:{code}'])
+    return 'ok'
+
+
+@app.route('/__sim/set', methods=['POST'])
+@test_api
+def sim_set():
+    """Change simulation parameters: speed, probe_z, mpos=x,y,z."""
+    if 'speed' in request.args:
+        opts.speed = float(request.args['speed'])
+    if 'probe_z' in request.args:
+        sim.probe_z = float(request.args['probe_z'])
+    if 'mpos' in request.args:
+        sim.mpos = [float(v) for v in request.args['mpos'].split(',')]
+    return 'ok'
+
+
 def log_command(cmd):
     if cmd != '?':
+        COMMANDS.append(cmd)
+        del COMMANDS[:-500]
         log('CMD ' + (cmd if cmd.isprintable() else repr(cmd)))
 
 
@@ -1323,6 +1409,9 @@ def parse_args():
     p.add_argument('--files', default=os.path.join(HERE, 'test_files'), help='simulated file systems')
     p.add_argument('--probe-z', type=float, default=-30.0, help='machine Z of the simulated probe surface')
     p.add_argument('--rpm', type=float, default=300.0, help='simulated lathe spindle RPM (configs with synchro)')
+    p.add_argument('--speed', type=float, default=1.0, help='simulated time multiplier (e.g. 5 = motion 5x faster)')
+    p.add_argument('--test-api', action='store_true',
+                   help='enable the /__sim/* endpoints used by the end-to-end tests')
     p.add_argument('-v', '--verbose', action='store_true', help='log every HTTP request')
     args = p.parse_args()
     args.machine = (args.machine or args.legacy_machine or 'MILL').upper()
@@ -1342,7 +1431,7 @@ async def serve_websockets():
         while True:
             await asyncio.sleep(TICK_S)
             now = time.monotonic()
-            sim.tick(now - last)
+            sim.tick((now - last) * opts.speed)
             last = now
 
 

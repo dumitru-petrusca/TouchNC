@@ -32,7 +32,8 @@ export class Probe {
       const travel = preferences.floatSetting(PROBE_MAX_TRAVEL).getValue();
       const feed = preferences.floatSetting(PROBE_FEED).getValue();
       this.armTimeout(travel, feed);
-      sendCommand(`G38.6 Z-${travel} F${feed} P${plate}`).catch(reason => this.error(String(reason)));
+      // an error reply fails the probe; a reset or disconnect has already cancelled it (no second dialog)
+      sendCommand(`G38.6 Z-${travel} F${feed} P${plate}`).catch(reason => this.isProbing && this.error(String(reason)));
     } else {
       // the operator has already positioned Z at the touch point
       setCurrentToolOffset(getAxisMachinePosition('Z'));

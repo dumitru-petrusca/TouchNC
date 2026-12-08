@@ -2,7 +2,7 @@
 export default {
   // testEnvironment: "node",
   testEnvironment: "jsdom",
-  testPathIgnorePatterns: ["/node_modules/", "/dist/"],
+  testPathIgnorePatterns: ["/node_modules/", "/dist/", "/e2e/"],
   transform: {
     "^.+.tsx?$": ["ts-jest",{}],
   },

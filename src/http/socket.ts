@@ -2,7 +2,7 @@ import { initUI } from '../main';
 import { markCriticalAlarm, onControllerReset, processMachineState, processSettingRead, setMachineProperties } from '../machine/machine';
 import { processTool, processTools } from '../machine/tools';
 import { ConnectDialog, disableUI, enableUI, firmware } from '../dialog/connectdlg';
-import { CancelCurrentUpload, getPageId, processCommandCompletion, processCommandError, serverUrl, setPageId, setServerUrl } from './http';
+import { CancelCurrentUpload, dropPendingCommands, getPageId, processCommandCompletion, processCommandError, serverUrl, setPageId, setServerUrl } from './http';
 import { probe } from '../machine/probe';
 import { registerClasses } from '../ui/commonStyles';
 import { processModal } from '../machine/modal';
@@ -157,6 +157,7 @@ export function disconnect() {
   connectionStatus = ConnectionStatus.DISCONNECTED;
   lastDisconnectTime = Date.now();
   probe.cancel();
+  dropPendingCommands("Disconnected");
   disableUI();
   socket?.close();
 }
@@ -250,6 +251,7 @@ function processControllerMessage(msg: string) {
   } else if (msg.startsWith('$')) {
     processSettingRead(msg);
   } else if (msg.startsWith('Grbl ')) {
+    dropPendingCommands("Reset");  // the controller flushed its input: queued lines get no reply
     processReset();
     onControllerReset();
   }

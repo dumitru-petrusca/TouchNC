@@ -23,7 +23,22 @@ export const FEED_HOLD_CMD = '!'; // Initiates a feed hold, which pauses the mac
 export const FEED_RESUME_CMD = '~'; // Resumes program execution after a feed hold
 export const RESET_CMD = '\x18'; // Performs a reset of the FluidNC controller (same as Ctrl-X)
 
-const WAIT_FOR_OK_CMD = new Set<string>([])
+/**
+ * Realtime commands: single characters FluidNC acts on as soon as they arrive, without an `ok`/`error`
+ * reply. They are sent at once, outside the line queue, and complete on the HTTP response.
+ */
+export function isRealtimeCommand(cmd: string): boolean {
+  return cmd.length == 1 && ("?!~\x18\x85".includes(cmd) || cmd.charCodeAt(0) >= 0x80);
+}
+
+/**
+ * How long a line command may wait for its `ok`/`error` before the queue gives up on it and moves on.
+ * Homing, probing and dwells only reply when they have finished.
+ */
+export function replyTimeoutMs(cmd: string): number {
+  const c = cmd.trim().toUpperCase();
+  return /^\$H|G38|G0?4\b/.test(c) ? 330_000 : 60_000;
+}
 
 const maxCommandCount = 20;
 
@@ -31,8 +46,10 @@ interface Cmd {
   cmd: string,
   resolve: (value: void) => void;
   reject: (reason?: any) => void;
+  timer?: ReturnType<typeof setTimeout>;
 }
 
+/** Line commands: the head has been sent and waits for its reply, the rest wait their turn. */
 let commandList: Cmd[] = [];
 let pageId = ""
 
@@ -50,7 +67,21 @@ export function CancelCurrentUpload() {
 
 export function lockHttpCommunication() {
   //TODO-dp implement
+  commandList.forEach(c => clearTimeout(c.timer));
   commandList = [];
+}
+
+/**
+ * Gives up on every queued line command: after a controller reset (FluidNC flushes its input and never
+ * replies to them) or a disconnect. Their promises reject with `reason`.
+ */
+export function dropPendingCommands(reason: string) {
+  const dropped = commandList;
+  commandList = [];
+  dropped.forEach(c => {
+    clearTimeout(c.timer);
+    c.reject(reason);
+  });
 }
 
 export function httpCommunicationLocked() {
@@ -67,7 +98,7 @@ export function sendCommandAndGetStatus(cmd: string): Promise<void> {
   return sendCommand(cmd)
       .then(_ => {
         if (cmd != GET_STATUS_CMD) {
-          sendCommand(GET_STATUS_CMD)
+          sendCommand(GET_STATUS_CMD).catch(() => {})  // a missed poll is harmless; the next report updates
         }
       });
 }
@@ -75,11 +106,17 @@ export function sendCommandAndGetStatus(cmd: string): Promise<void> {
 export function sendCommand(cmd: string): Promise<void> {
   console.log("CMD: " + cmd)
   log("sendCommand: " + cmd)
-  if (commandList.length >= maxCommandCount) {
-    throw new Error(`Too many http requests, maximum ${maxCommandCount} allowed.`)
-  }
   if (cmd.startsWith("[ESP")) {
     throw new Error("Pass commands starting with [ESP to SendGetHttp().")
+  }
+  if (isRealtimeCommand(cmd)) {
+    if (cmd == RESET_CMD) {
+      dropPendingCommands("Reset");  // a reset flushes the controller's input: no replies will come
+    }
+    return sendHttpRequest("/command?commandText=" + encodeURIComponent(cmd)).then(() => undefined);
+  }
+  if (commandList.length >= maxCommandCount) {
+    throw new Error(`Too many http requests, maximum ${maxCommandCount} allowed.`)
   }
   let promise = new Promise<void>((resolve, reject) => {
     log("In Promose")
@@ -98,6 +135,11 @@ export function sendCommand(cmd: string): Promise<void> {
   return promise;
 }
 
+/**
+ * Sends the head of the queue. A line command completes on its `ok`/`error` from the controller
+ * (processCommandCompletion / processCommandError, called by socket.ts), not on the HTTP response:
+ * FluidNC answers the HTTP request as soon as the line is queued, before running it.
+ */
 function processNextCommand() {
   log("processNextCommand: " + commandList.length)
   if (commandList.length == 0) {
@@ -110,19 +152,31 @@ function processNextCommand() {
   }
   log("Sending Command: " + command.cmd)
   log("http: " + command.cmd)
+  // without a page id the controller can't route the reply to our WebSocket, so the HTTP response has to do
+  const replyOnHttp = pageId == "";
+  command.timer = setTimeout(() => {
+    if (commandList[0] === command) {
+      processCommandError(`No reply to ${command.cmd}`);
+    }
+  }, replyTimeoutMs(command.cmd));
   sendHttpRequest("/command?commandText=" + encodeURIComponent(command.cmd))
       .then(_ => {
-        if (!WAIT_FOR_OK_CMD.has(command.cmd)) {
+        if (replyOnHttp && commandList[0] === command) {
           processCommandCompletion(false)
         }
       })
-      .catch(reason => processCommandError(reason))
+      .catch(reason => {
+        if (commandList[0] === command) {  // not already completed by its reply
+          processCommandError(reason)
+        }
+      })
 }
 
 export const processCommandCompletion = (okReceived: boolean) => {
   let command = commandList.shift();
   if (command != undefined) {
     log("Command Success: " + command?.cmd + ", " + commandList.length)
+    clearTimeout(command.timer);
     command?.resolve?.()
     processNextCommand();
   } else {
@@ -131,10 +185,13 @@ export const processCommandCompletion = (okReceived: boolean) => {
 }
 
 export const processCommandError = (msg: string) => {
-  let command = commandList[0];
-  log("Command Error: " + command?.cmd + ", " + msg + ", " + commandList.length)
-  commandList.shift();
-  command?.reject?.(msg)
+  let command = commandList.shift();
+  if (command == undefined) {
+    return;  // an error nobody is waiting for (e.g. after the queue was dropped)
+  }
+  log("Command Error: " + command.cmd + ", " + msg + ", " + commandList.length)
+  clearTimeout(command.timer);
+  command.reject(msg)
   processNextCommand();
 }
 

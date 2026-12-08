@@ -2,6 +2,7 @@
   "name": "touchnc",
   "description": "TouchNC",
   "devDependencies": {
+    "@playwright/test": "^1.53.0",
     "@rollup/plugin-commonjs": "^28.0.2",
     "@rollup/plugin-node-resolve": "^16.0.0",
     "@types/jest": "^29.5.14",
@@ -41,7 +42,9 @@
   "version": "1.0.0",
   "main": "main.js",
   "scripts": {
-    "test": "jest"
+    "test": "jest",
+    "test:e2e": "gulp package --lang en && playwright test",
+    "test:e2e:only": "playwright test"
   },
   "bugs": {
     "url": "https://github.com/dumitru-petrusca/TouchNC/issues"
