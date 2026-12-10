@@ -131,7 +131,8 @@ describe('G-code model', () => {
         {diameter: 20, shape: 'flat', kind: 'WOODRUFF', fluteLength: 3, shankDiameter: 8});
     expect(tool('(TOOL T3 TYPE=DRILL D=5. CR=0 FL=40. SD=5. ANGLE=135.)')).toMatchObject({shape: 'v', angle: 135, kind: 'DRILL'});
     expect(tool('(TOOL T3 TYPE=DRILL D=5. CR=0 FL=40. SD=5. ANGLE=0.)')).toMatchObject({shape: 'v', angle: 118});
-    expect(tool('(TOOL T3 TYPE=COUNTERSINK D=10.)')).toMatchObject({shape: 'v', angle: 90});
+    expect(tool('(TOOL T3 TYPE=COUNTER D=10.)')).toMatchObject({shape: 'v', angle: 90, kind: 'COUNTER'});
+    expect(tool('(TOOL T3 TYPE=COUNTERSINK D=10.)')).toMatchObject({kind: 'COUNTER'});  // older name
     expect(tool('(TOOL T4 TYPE=BULL D=6. CR=1.)')).toMatchObject({shape: 'bull', cornerRadius: 1});
     expect(tool('(TOOL T4 TYPE=FLAT D=6. CR=1.)')).toMatchObject({shape: 'bull', cornerRadius: 1, kind: 'FLAT'});
     expect(tool('(TOOL T5 TYPE=TAPER_BALL D=1. CR=0.5 FL=20. SD=6. TAPER=1.5)')).toMatchObject(

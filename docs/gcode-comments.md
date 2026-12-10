@@ -34,7 +34,7 @@ it (e.g. `(1/4 end mill)`) is taken as the tool's description.
 | `CR` | Corner radius. `0` or missing: sharp corner. A flat tool with `CR > 0` is simulated as a bull nose. |
 | `FL` | Flute length: only this much of the tool, from the tip, cuts. Missing: the tool cuts all the way up. |
 | `SD` | Shank diameter, above the flutes. `0` or missing: the cutting diameter. The shank never cuts. |
-| `ANGLE` | Included point angle of pointed tools (`DRILL`, `CENTER`, `SPOT_DRILL`, `COUNTERSINK`, `CHAMFER`, `V`). `0` or missing: the type's default. |
+| `ANGLE` | Included point angle of pointed tools (`DRILL`, `CENTER`, `SPOT_DRILL`, `COUNTER`, `CHAMFER`, `V`). `0` or missing: the type's default. |
 | `TAPER` | Taper of the sides of tapered tools, per side (`0` = straight sides). |
 
 ### Tool types
@@ -50,7 +50,7 @@ it (e.g. `(1/4 end mill)`) is taken as the tool's description.
 | `DRILL` | Twist drill | point | 118 |
 | `CENTER` | Center drill | point | 90 |
 | `SPOT_DRILL` | Spot drill | point | 90 |
-| `COUNTERSINK` | Countersink | point | 90 |
+| `COUNTER` | Countersink | point | 90 |
 | `COUNTERBORE` | Counterbore | flat | |
 | `REAMER` | Reamer | flat | |
 | `BORE` | Boring bar / boring head | flat | |

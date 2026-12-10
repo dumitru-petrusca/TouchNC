@@ -160,7 +160,7 @@ export const TOOL_TYPES: { [type: string]: { shape: ToolShape, angle?: number, t
   TAPER_FLAT: {shape: 'flat', tapered: true}, TAPER_BALL: {shape: 'ball', tapered: true},
   TAPER_BULL: {shape: 'bull', tapered: true},
   DRILL: {shape: 'v', angle: 118}, CENTER: {shape: 'v', angle: 90}, SPOT_DRILL: {shape: 'v', angle: 90},
-  COUNTERSINK: {shape: 'v', angle: 90}, CHAMFER: {shape: 'v', angle: 90}, V: {shape: 'v'},
+  COUNTER: {shape: 'v', angle: 90}, CHAMFER: {shape: 'v', angle: 90}, V: {shape: 'v'},
   COUNTERBORE: {shape: 'flat'}, REAMER: {shape: 'flat'}, BORE: {shape: 'flat'}, TAP: {shape: 'flat'},
   RADIUS: {shape: 'flat'}, THREAD_SP: {shape: 'flat'}, THREAD_MP: {shape: 'flat'},
   DOVETAIL: {shape: 'flat'}, WOODRUFF: {shape: 'flat'}, LOLLIPOP: {shape: 'ball'}, FACE: {shape: 'flat'},
@@ -170,7 +170,7 @@ export const TOOL_TYPES: { [type: string]: { shape: ToolShape, angle?: number, t
 export const CAM_TOOL_TYPES: { [code: number]: string } = {
   201: 'FLAT', 202: 'BALL', 203: 'BULL', 221: 'TAPER_FLAT', 222: 'TAPER_BALL', 223: 'TAPER_BULL',
   204: 'DRILL', 205: 'BORE', 206: 'REAMER', 207: 'TAP', 208: 'CENTER', 209: 'RADIUS',
-  210: 'COUNTERSINK', 211: 'THREAD_SP', 212: 'THREAD_MP', 213: 'DOVETAIL', 214: 'WOODRUFF',
+  210: 'COUNTER', 211: 'THREAD_SP', 212: 'THREAD_MP', 213: 'DOVETAIL', 214: 'WOODRUFF',
   216: 'LOLLIPOP', 217: 'FACE',
 };
 
@@ -181,6 +181,7 @@ const OLD_TOOL_NAMES: { [name: string]: string } = {
   TAPERED_FLAT: 'TAPER_FLAT', TAPERED_BALL: 'TAPER_BALL', TAPERED_BULL: 'TAPER_BULL',
   CORNER_ROUND: 'RADIUS', SP_THREAD_MILL: 'THREAD_SP', MP_THREAD_MILL: 'THREAD_MP',
   THREAD_MILL: 'THREAD_SP', THREAD_MILL_MULTI: 'THREAD_MP', CENTER_DRILL: 'CENTER',
+  COUNTERSINK: 'COUNTER',
   KEYWAY: 'WOODRUFF', FACEMILL: 'FACE',
 };
 
