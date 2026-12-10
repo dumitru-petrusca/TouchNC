@@ -778,4 +778,10 @@ describe('Viewer3D tool', () => {
     v.setToolPosition(0, 0, 0, {...flatTool(6, 20), shankDiameter: 6});
     expect(toolBox(v).max.z).toBeCloseTo(20);
   });
+  test('[R95] a tapered tool widens along its taper up to the flute length', () => {
+    const v = new Viewer3D(container());
+    v.setToolPosition(0, 0, 0, {...flatTool(2, 10), taper: 5});
+    expect(toolBox(v).max.z).toBeCloseTo(10);
+    expect(toolBox(v).max.x).toBeCloseTo(1 + 10 * Math.tan(5 * Math.PI / 180), 3);
+  });
 });

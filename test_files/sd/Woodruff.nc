@@ -2,11 +2,7 @@
 G0 G54 G17 G21 G40 G90 G94
 
 (10 mm end mill: entry slot for the neck)
-(TOOL T1 D=10.)
-(TOOL_CR=0)
-(TOOL_FL=25.)
-(TOOL_TYPE=201.)
-(TOOL_SHAPE=ENDMILL)
+(TOOL T1 TYPE=FLAT D=10. CR=0 FL=25. SD=10.)
 G90 G0 Z25.
 M5
 (MSG Change to T1)
@@ -20,12 +16,7 @@ X70. F600.
 G0 Z25.
 
 (Woodruff 20 mm x 3 mm, 8 mm neck: horizontal slot under the top)
-(TOOL T2 D=20.)
-(TOOL_CR=0)
-(TOOL_FL=3.)
-(TOOL_SD=8.)
-(TOOL_TYPE=214.)
-(TOOL_SHAPE=KEYWAY)
+(TOOL T2 TYPE=WOODRUFF D=20. CR=0 FL=3. SD=8.)
 G90 G0 Z25.
 M5
 (MSG Change to T2)

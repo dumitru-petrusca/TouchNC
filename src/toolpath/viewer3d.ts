@@ -366,7 +366,7 @@ export class Viewer3D {
     const h = tool.fluteLength || (b && isFinite(b.max[2]) ? Math.max(10, (b.max[2] - b.min[2]) * 0.6) : 20);
     // the shank only when it differs from the cutter (e.g. the neck of a Woodruff cutter)
     const shank = tool.fluteLength && Math.abs(shankDiameterOf(tool) - tool.diameter) > 1e-6 ? shankDiameterOf(tool) : undefined;
-    const key = `${tool.shape} ${tool.diameter} ${tool.cornerRadius} ${tool.angle} ${h} ${shank}`;
+    const key = `${tool.shape} ${tool.diameter} ${tool.cornerRadius} ${tool.angle} ${h} ${shank} ${tool.taper}`;
     if (key != this.toolKey) {
       this.toolKey = key;
       this.tool.geometry.dispose();
@@ -542,7 +542,9 @@ function toolGeometry(tool: Tool, height: number, shankDiameter?: number): THREE
     pts.push(new THREE.Vector2(R, 0));
   }
   const top = Math.max(height, tip);
-  pts.push(new THREE.Vector2(R, top));
+  // tapered sides widen from the tip shape up to the top of the flutes
+  const taper = tool.taper ? Math.tan(tool.taper * Math.PI / 180) : 0;
+  pts.push(new THREE.Vector2(R + (top - tip) * taper, top));
   if (shankDiameter) {
     const shankTop = top + Math.max(10, height);
     pts.push(new THREE.Vector2(shankDiameter / 2, top), new THREE.Vector2(shankDiameter / 2, shankTop),

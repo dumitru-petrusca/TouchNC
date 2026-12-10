@@ -1,0 +1,84 @@
+# Tool and stock comments in G-code
+
+TouchNC reads tool and stock data from G-code comments in this CAM-neutral format. Any post
+processor can write it, so programs from different CAM systems look the same to TouchNC. The
+reference post that writes it is [GRBL-Post](https://github.com/dumitru-petrusca/GRBL-Post) (CAMWorks /
+SOLIDWORKS CAM).
+
+All lengths are in the program's units (`G20` inches, `G21` mm); angles are in degrees. Keys are
+case-insensitive, separated by spaces, in any order. Numbers may have a trailing decimal point
+(`19.`).
+
+## Stock
+
+```
+(STOCK L=<length> W=<width> H=<height>)
+```
+
+Size of the stock, written once before the first move. `Z0` is the top of the stock.
+
+## Tool
+
+```
+(TOOL T<n> TYPE=<type> D=<diameter> [CR=<corner radius>] [FL=<flute length>] [SD=<shank diameter>] [ANGLE=<point angle>] [TAPER=<taper angle>])
+```
+
+Written at every tool change, before the first move with that tool. A free-text comment just before
+it (e.g. `(1/4 end mill)`) is taken as the tool's description.
+
+| Key | Meaning |
+|---|---|
+| `T` | Tool number. |
+| `TYPE` | Tool family, from the table below. Leave it out when the family is unknown: the tool is then simulated by its diameter and corner radius. |
+| `D` | Cutting diameter. For tapered tools: the diameter at the tip (for a ball, the ball's diameter). |
+| `CR` | Corner radius. `0` or missing: sharp corner. A flat tool with `CR > 0` is simulated as a bull nose. |
+| `FL` | Flute length: only this much of the tool, from the tip, cuts. Missing: the tool cuts all the way up. |
+| `SD` | Shank diameter, above the flutes. `0` or missing: the cutting diameter. The shank never cuts. |
+| `ANGLE` | Included point angle of pointed tools (`DRILL`, `CENTER_DRILL`, `SPOT_DRILL`, `COUNTERSINK`, `CHAMFER`, `V`). `0` or missing: the type's default. |
+| `TAPER` | Taper of the sides of tapered tools, per side (`0` = straight sides). |
+
+### Tool types
+
+| `TYPE` | Tool | Simulated as | Default `ANGLE` |
+|---|---|---|---|
+| `FLAT` | Flat end mill | flat | |
+| `BALL` | Ball end mill | ball | |
+| `BULL` | Bull nose end mill (`CR`) | bull nose | |
+| `TAPERED_FLAT` | Tapered flat end mill (`TAPER`) | flat, tapered sides | |
+| `TAPERED_BALL` | Tapered ball end mill (`TAPER`) | ball, tapered sides | |
+| `TAPERED_BULL` | Tapered bull nose end mill (`CR`, `TAPER`) | bull nose, tapered sides | |
+| `DRILL` | Twist drill | point | 118 |
+| `CENTER_DRILL` | Center drill | point | 90 |
+| `SPOT_DRILL` | Spot drill | point | 90 |
+| `COUNTERSINK` | Countersink | point | 90 |
+| `COUNTERBORE` | Counterbore | flat | |
+| `REAMER` | Reamer | flat | |
+| `BORING_BAR` | Boring bar | flat | |
+| `TAP` | Tap | flat | |
+| `RADIUS` | Corner rounding mill | flat | |
+| `THREAD_MILL` | Single-point thread mill | flat | |
+| `THREAD_MILL_MULTI` | Multi-point thread mill | flat | |
+| `DOVETAIL` | Dovetail cutter | flat | |
+| `WOODRUFF` | Woodruff / keyway / T-slot cutter (`SD` < `D`) | flat, narrow neck | |
+| `LOLLIPOP` | Lollipop (undercut ball) | ball | |
+| `FACE` | Face mill | flat | |
+| `CHAMFER` | Chamfer mill | point | 90 |
+| `V` | V-bit / engraver | point | 90 |
+
+### Examples
+
+```
+(1/4 end mill)
+(TOOL T1 TYPE=FLAT D=6.35 CR=0 FL=19. SD=6.35)
+(TOOL T2 TYPE=WOODRUFF D=20. CR=0 FL=3. SD=8.)
+(TOOL T3 TYPE=DRILL D=5. CR=0 FL=40. SD=5. ANGLE=118.)
+(TOOL T4 TYPE=TAPERED_BALL D=1. CR=0.5 FL=20. SD=6. TAPER=1.5)
+```
+
+## Older forms, still read
+
+- `TYPE=FLAT|BALL|V` and `ANGLE=` as above, without the other keys.
+- Separate lines after the `(TOOL ...)` line, written by earlier versions of GRBL-Post:
+  `(TOOL_CR=...)`, `(TOOL_FL=...)`, `(TOOL_SD=...)`, `(TOOL_TYPE=<CAMWorks code>)`,
+  `(TOOL_SHAPE=<name>)`, `(TOOL_ANGLE=...)`.
+- Free-text tool descriptions such as `(1/4 60 deg v-bit)` when there is no `(TOOL ... D=)` line.

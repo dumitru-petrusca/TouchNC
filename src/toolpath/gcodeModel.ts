@@ -33,9 +33,11 @@ export interface Tool {
   /** Shank diameter (mm), if the file gives it; the shank never cuts. Narrower than `diameter` for
    *  Woodruff / keyway cutters, which cut undercuts. See shankDiameterOf and hasNarrowNeck. */
   shankDiameter?: number
+  /** Taper of the sides of a tapered tool (degrees per side), if any. `diameter` is then at the tip. */
+  taper?: number
   /** Tool number (T word of the tool comment). */
   number?: number
-  /** Tool type named by the CAM system, e.g. ENDMILL, BALLNOSE, DRILL. */
+  /** Standard tool type (docs/gcode-comments.md), e.g. FLAT, BALL, DRILL, WOODRUFF. */
   kind?: string
   /** The tool's description in the file, e.g. "1/4 end mill" (the comment before its (TOOL ...) line). */
   description?: string
@@ -136,42 +138,57 @@ function extend(b: Bounds, x: number, y: number, z: number, r = 0) {
   b.max[2] = Math.max(b.max[2], z);
 }
 
-// (TOOL T1 D=6.35)   - written by GRBL-Post; optional TYPE=FLAT|BALL|V and ANGLE=<degrees>
+// Tool comments, in the format of docs/gcode-comments.md:
+// (TOOL T1 TYPE=FLAT D=6.35 CR=0 FL=19. SD=6.35 [ANGLE=118.] [TAPER=1.5])
 const TOOL_RE = /\(\s*TOOL\b[^)]*?\bD\s*=\s*([-+]?\d*\.?\d+)[^)]*\)/i;
-const TOOL_TYPE_RE = /\bTYPE\s*=\s*([A-Z-]+)/i;
-const TOOL_ANGLE_RE = /\bANGLE\s*=\s*(\d*\.?\d+)/i;
+const TOOL_TYPE_RE = /\bTYPE\s*=\s*([A-Z0-9_.-]+)/i;
 const TOOL_NUMBER_RE = /\bT\s*(\d+)/i;
-// GRBL-Post writes these after the (TOOL ...) line: (TOOL_CR=0) (TOOL_FL=19.) (TOOL_TYPE=201.)
-// (TOOL_SD=6.35) (TOOL_SHAPE=ENDMILL) (TOOL_ANGLE=0.)
+/** Numeric keys of the tool comment: lengths (converted from inches in G20) and angles. */
+const TOOL_KEY_RE = (key: string) => new RegExp(`\\b${key}\\s*=\\s*([-+]?\\d*\\.?\\d+)`, 'i');
+const TOOL_CR_RE = TOOL_KEY_RE('CR'), TOOL_FL_RE = TOOL_KEY_RE('FL'), TOOL_SD_RE = TOOL_KEY_RE('SD');
+const TOOL_ANGLE_RE = TOOL_KEY_RE('ANGLE'), TOOL_TAPER_RE = TOOL_KEY_RE('TAPER');
+// Earlier GRBL-Post versions wrote these after the (TOOL ...) line: (TOOL_CR=0) (TOOL_FL=19.)
+// (TOOL_SD=6.35) (TOOL_TYPE=201.) (TOOL_SHAPE=ENDMILL) (TOOL_ANGLE=0.)
 const TOOL_PROPERTY_RE = /\(\s*TOOL_(CR|FL|SD|TYPE|SHAPE|ANGLE)\s*=\s*([^)\s]*)\s*\)/i;
 
-/** CAMWorks milling tool type codes (TOOL_TYPE), as GRBL-Post names them in TOOL_SHAPE. */
-export const CAM_TOOL_TYPES: { [code: number]: string } = {
-  201: 'ENDMILL', 202: 'BALLNOSE', 203: 'HOGNOSE', 221: 'TAPERED_ENDMILL', 222: 'TAPERED_BALLNOSE',
-  223: 'TAPERED_HOGNOSE', 204: 'DRILL', 205: 'BORE', 206: 'REAM', 207: 'TAP', 208: 'CENTER_DRILL',
-  209: 'CORNER_ROUND', 210: 'COUNTERSINK', 211: 'SP_THREAD_MILL', 212: 'MP_THREAD_MILL', 213: 'DOVETAIL',
-  214: 'KEYWAY', 216: 'LOLLIPOP', 217: 'FACEMILL',
+/**
+ * Standard tool types (docs/gcode-comments.md): the simulated tip shape, the included angle of
+ * pointed tools when the file gives none, and whether the sides are tapered (TAPER).
+ */
+export const TOOL_TYPES: { [type: string]: { shape: ToolShape, angle?: number, tapered?: boolean } } = {
+  FLAT: {shape: 'flat'}, BALL: {shape: 'ball'}, BULL: {shape: 'bull'},
+  TAPERED_FLAT: {shape: 'flat', tapered: true}, TAPERED_BALL: {shape: 'ball', tapered: true},
+  TAPERED_BULL: {shape: 'bull', tapered: true},
+  DRILL: {shape: 'v', angle: 118}, CENTER_DRILL: {shape: 'v', angle: 90}, SPOT_DRILL: {shape: 'v', angle: 90},
+  COUNTERSINK: {shape: 'v', angle: 90}, CHAMFER: {shape: 'v', angle: 90}, V: {shape: 'v'},
+  COUNTERBORE: {shape: 'flat'}, REAMER: {shape: 'flat'}, BORING_BAR: {shape: 'flat'}, TAP: {shape: 'flat'},
+  RADIUS: {shape: 'flat'}, THREAD_MILL: {shape: 'flat'}, THREAD_MILL_MULTI: {shape: 'flat'},
+  DOVETAIL: {shape: 'flat'}, WOODRUFF: {shape: 'flat'}, LOLLIPOP: {shape: 'ball'}, FACE: {shape: 'flat'},
 };
 
-/**
- * Simulated tip shape for a CAM tool type, and the included angle to use for pointed tools when the
- * file gives none. Tapered tools are simulated by their tip (the taper only changes the walls).
- */
-function shapeOfKind(kind: string): { shape: ToolShape, angle?: number } | undefined {
-  switch (kind.toUpperCase()) {
-    case 'BALLNOSE': case 'TAPERED_BALLNOSE': case 'LOLLIPOP':
-      return {shape: 'ball'};
-    case 'HOGNOSE': case 'TAPERED_HOGNOSE':
-      return {shape: 'bull'};
-    case 'DRILL':
-      return {shape: 'v', angle: 118};
-    case 'CENTER_DRILL': case 'COUNTERSINK':
-      return {shape: 'v', angle: 90};
-    case 'ENDMILL': case 'TAPERED_ENDMILL': case 'FACEMILL': case 'BORE': case 'REAM': case 'TAP':
-    case 'CORNER_ROUND': case 'SP_THREAD_MILL': case 'MP_THREAD_MILL': case 'DOVETAIL': case 'KEYWAY':
-      return {shape: 'flat'};
+/** CAMWorks milling tool type codes (TOOL_TYPE in older GRBL-Post files) as standard types. */
+export const CAM_TOOL_TYPES: { [code: number]: string } = {
+  201: 'FLAT', 202: 'BALL', 203: 'BULL', 221: 'TAPERED_FLAT', 222: 'TAPERED_BALL', 223: 'TAPERED_BULL',
+  204: 'DRILL', 205: 'BORING_BAR', 206: 'REAMER', 207: 'TAP', 208: 'CENTER_DRILL', 209: 'RADIUS',
+  210: 'COUNTERSINK', 211: 'THREAD_MILL', 212: 'THREAD_MILL_MULTI', 213: 'DOVETAIL', 214: 'WOODRUFF',
+  216: 'LOLLIPOP', 217: 'FACE',
+};
+
+/** Names written by older GRBL-Post versions in (TOOL_SHAPE=...), as standard types. */
+const OLD_TOOL_NAMES: { [name: string]: string } = {
+  ENDMILL: 'FLAT', BALLNOSE: 'BALL', HOGNOSE: 'BULL', TAPERED_ENDMILL: 'TAPERED_FLAT',
+  TAPERED_BALLNOSE: 'TAPERED_BALL', TAPERED_HOGNOSE: 'TAPERED_BULL', BORE: 'BORING_BAR', REAM: 'REAMER',
+  CORNER_ROUND: 'RADIUS', SP_THREAD_MILL: 'THREAD_MILL', MP_THREAD_MILL: 'THREAD_MILL_MULTI',
+  KEYWAY: 'WOODRUFF', FACEMILL: 'FACE',
+};
+
+/** The standard tool type for a TYPE value: a standard name, an older name, or a CAMWorks code. */
+export function standardToolType(value: string): string | undefined {
+  const v = value.toUpperCase().replace(/\.$/, '');
+  if (/^\d+$/.test(v)) {
+    return CAM_TOOL_TYPES[parseInt(v)];
   }
-  return undefined;
+  return TOOL_TYPES[v] ? v : OLD_TOOL_NAMES[v];
 }
 
 /** What the file says about a tool; turned into a Tool by toolFromProps. */
@@ -183,13 +200,14 @@ interface ToolProps {
   cornerRadius?: number
   fluteLength?: number
   shankDiameter?: number
+  taper?: number
   kind?: string
   description?: string
 }
 
 /** The tool described by `p`: shape from the tool type, refined by the corner radius. */
 function toolFromProps(p: ToolProps, source: ToolSource): Tool {
-  const byKind = p.kind ? shapeOfKind(p.kind) : undefined;
+  const byKind = p.kind ? TOOL_TYPES[p.kind] : undefined;
   let shape: ToolShape = byKind?.shape ?? p.shape ?? 'flat';
   const r = p.diameter / 2;
   const cr = p.cornerRadius ?? 0;
@@ -205,6 +223,7 @@ function toolFromProps(p: ToolProps, source: ToolSource): Tool {
     cornerRadius: shape == 'ball' ? r : shape == 'bull' ? cr : 0,
     fluteLength: p.fluteLength && p.fluteLength > 0 ? p.fluteLength : undefined,
     shankDiameter: p.shankDiameter && p.shankDiameter > 0 ? p.shankDiameter : undefined,
+    taper: byKind?.tapered && p.taper && p.taper > 0 && p.taper < 45 ? p.taper : undefined,
     number: p.number,
     kind: p.kind,
     description: p.description,
@@ -356,9 +375,7 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
         }
         break;
       case 'SHAPE':
-        if (value) {
-          toolProps.kind = value.toUpperCase();
-        }
+        toolProps.kind = standardToolType(value) ?? toolProps.kind;
         break;
       case 'ANGLE':
         toolProps.angle = isFinite(n) ? n : undefined;
@@ -499,12 +516,21 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
       let m = raw.match(TOOL_RE);
       if (m) {
         const type = m[0].match(TOOL_TYPE_RE);
-        const angle = m[0].match(TOOL_ANGLE_RE);
+        const kind = type ? standardToolType(type[1]) : undefined;
         const number = m[0].match(TOOL_NUMBER_RE);
+        const num = (re: RegExp, scale = 1) => {
+          const k = m![0].match(re);
+          return k ? parseFloat(k[1]) * scale : undefined;
+        };
         setTool({
           diameter: parseFloat(m[1]) * inch,
-          shape: type ? shapeFromText(type[1]) : undefined,
-          angle: angle ? parseFloat(angle[1]) : undefined,
+          kind,
+          shape: type && !kind ? shapeFromText(type[1]) : undefined,  // TYPE=FLAT|BALL|V, or a free word
+          angle: num(TOOL_ANGLE_RE),
+          cornerRadius: num(TOOL_CR_RE, inch),
+          fluteLength: num(TOOL_FL_RE, inch),
+          shankDiameter: num(TOOL_SD_RE, inch),
+          taper: num(TOOL_TAPER_RE),
           number: number ? parseInt(number[1]) : undefined,
           description,
         }, 'comment');

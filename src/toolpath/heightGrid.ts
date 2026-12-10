@@ -13,6 +13,9 @@ import {MAX_GRID_CELL, MAX_GRID_CELLS} from './simMethod';
  * (the cell height at most the highest tip Z over the cell plus the flute length). A cell higher
  * than that within the shank's reach is a shank hit, reported per segment; the shank never cuts.
  * Undercuts (Woodruff cutters) cannot be shown: a grid has one height per point.
+ *
+ * Tapered tools: beyond the tip shape the cutting surface rises along the taper (a cone tangent to
+ * the ball or corner radius), up to the flute length or the depth of the move.
  */
 
 /** The shank's reach is this much narrower than the shank (mm); see stockSim.ts. */
@@ -27,7 +30,8 @@ export interface GridInput {
   segs: Float32Array
   /** Per segment: tool radius, shape (0 flat, 1 ball, 2 V, 3 bull), and for V 1/tan(half angle), for bull the corner radius. */
   tools: Float32Array
-  /** Per segment, when given: flute length (0 for none) and shank radius (what the shank reaches). */
+  /** Per segment, when given: flute length (0 for none), shank radius (what the shank reaches) and
+   *  tan(taper) of tapered tools (0 for straight sides). */
   flutes?: Float32Array
   colors: { top: number[], side: number[], wall: number[], floorShallow: number[], floorDeep: number[] }
   /** Round stock: a cylinder of this radius around (cx, cy); 0 for a box. */
@@ -81,13 +85,14 @@ export function buildGridInput(model: GCodeModel, stock: StockBox, cell = gridCe
         : shape == 3 ? Math.min(t.cornerRadius ?? 0, t.diameter / 2) : 0;
     const fl = t.fluteLength ?? 0;
     const shankR = fl > 0 ? Math.max(0, shankDiameterOf(t) / 2 - SHANK_CLEARANCE) : 0;
+    const tanTaper = t.taper && shape != 2 ? Math.tan(t.taper * Math.PI / 180) : 0;
     if (hasNarrowNeck(t) && m.kind != MoveKind.Rapid) {
       undercut.add(t.number != undefined ? `T${t.number}` : 'the tool');
     }
     const push = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
       segs.push(ax, ay, az, bx, by, bz);
       tools.push(t.diameter / 2, shape, k);
-      flutes.push(fl, shankR);
+      flutes.push(fl, shankR, tanTaper);
       segMoves.push(moveIndex);
     };
     if (m.arc) {
@@ -161,17 +166,36 @@ export function computeHeightGrid(inp: GridInput): GridOutput {
     const ax = segs[6 * s], ay = segs[6 * s + 1], az = segs[6 * s + 2];
     const bx = segs[6 * s + 3], by = segs[6 * s + 4], bz = segs[6 * s + 5];
     const R = tools[3 * s], shape = tools[3 * s + 1], k = tools[3 * s + 2];
-    const FL = flutes ? flutes[2 * s] : 0, SR = flutes ? flutes[2 * s + 1] : 0;
+    const FL = flutes ? flutes[3 * s] : 0, SR = flutes ? flutes[3 * s + 1] : 0;
+    const tanT = flutes ? flutes[3 * s + 2] : 0;
     const zLow = Math.min(az, bz), zHigh = Math.max(az, bz);
     if (zLow >= top || R <= 0) {
       continue;
     }
-    const R2 = R * R, SR2 = SR * SR, reach = Math.max(R, FL > 0 ? SR : 0);
+    // tapered sides: the cone starts where it is tangent to the tip shape (dT, hT) and cuts out to
+    // radius Rc, at the flute length or at the stock top, whichever is lower
+    let dT = R, hT = 0, Rc = R;
+    if (tanT > 0) {
+      const cosT = 1 / Math.sqrt(1 + tanT * tanT), sinT = tanT * cosT;
+      if (shape == 1) {
+        dT = R * cosT;
+        hT = R * (1 - sinT);
+      } else if (shape == 3) {
+        dT = R - k + k * cosT;
+        hT = k * (1 - sinT);
+      }
+      const height = FL > 0 ? Math.min(FL, top - zLow) : top - zLow;
+      Rc = Math.max(R, dT + Math.max(0, height - hT) * tanT);
+    }
+    const R2 = Rc * Rc, SR2 = SR * SR, reach = Math.max(Rc, FL > 0 ? SR : 0), dT2 = dT * dT;
+    // height of the cutting surface above the tip at squared distance d2 (at most R2) from the axis
+    const prof = (d2: number) => tanT > 0 && d2 > dT2 ? hT + (Math.sqrt(d2) - dT) / tanT
+        : profile(shape, R, k, Math.min(R * R, d2));
     const dx = bx - ax, dy = by - ay, dz = bz - az, L2 = dx * dx + dy * dy;
     // height of the tool's cutting surface over the cell (ex, ey from the start) with the tip at t
     const sweep = (t: number, ex: number, ey: number) => {
       const qx = ex - t * dx, qy = ey - t * dy;
-      return az + dz * t + profile(shape, R, k, Math.min(R2, qx * qx + qy * qy));
+      return az + dz * t + prof(Math.min(R2, qx * qx + qy * qy));
     };
     const i0 = Math.max(0, Math.ceil((Math.min(ax, bx) - reach - x0) / cell));
     const i1 = Math.min(nx - 1, Math.floor((Math.max(ax, bx) + reach - x0) / cell));
@@ -201,7 +225,7 @@ export function computeHeightGrid(inp: GridInput): GridOutput {
           if (d2 > R2) {
             continue;
           }
-          z = zLow + profile(shape, R, k, d2);
+          z = zLow + prof(d2);
           tipHigh = zHigh;
         } else if (Math.abs(dz) < 1e-9) {  // level move: lowest at the closest point
           const t = Math.max(0, Math.min(1, (ex * dx + ey * dy) / L2));
@@ -210,7 +234,7 @@ export function computeHeightGrid(inp: GridInput): GridOutput {
           if (d2 > R2) {
             continue;
           }
-          z = az + profile(shape, R, k, d2);
+          z = az + prof(d2);
           tipHigh = az;
         } else {  // sloped move: the part of the move within reach of the cell is [t1, t2]
           const b = ex * dx + ey * dy, c = ex * ex + ey * ey;
@@ -224,11 +248,11 @@ export function computeHeightGrid(inp: GridInput): GridOutput {
             continue;
           }
           tipHigh = az + dz * (dz > 0 ? t2 : t1);
-          if (shape == 0) {
+          if (shape == 0 && tanT == 0) {
             z = az + dz * (dz > 0 ? t1 : t2);
-          } else if (shape == 3) {
-            // bull nose: the height over the cell is convex in t (a convex, non-decreasing profile
-            // of a convex distance), so a golden-section search finds the minimum
+          } else if (shape == 3 || tanT > 0) {
+            // bull nose and tapered tools: the height over the cell is convex in t (a convex,
+            // non-decreasing profile of a convex distance), so a golden-section search finds the minimum
             let lo = t1, hi = t2;
             for (let n = 0; n < 40 && (hi - lo) * Math.sqrt(L2) > cell * 0.01; n++) {
               const m1 = hi - 0.618034 * (hi - lo), m2 = lo + 0.618034 * (hi - lo);

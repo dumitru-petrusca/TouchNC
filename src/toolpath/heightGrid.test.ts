@@ -267,3 +267,54 @@ describe('choosing the simulation for Woodruff cutters', () => {
     expect(choose(g)).toBe('grid');  // more than 50 depths
   });
 });
+
+describe('tapered tools in the height grid', () => {
+  test('[E34] [R95] a tapered flat end mill cuts sloped walls along its taper', () => {
+    const tan10 = Math.tan(10 * Math.PI / 180);
+    const {heightAt} = grid('(TOOL T1 TYPE=TAPERED_FLAT D=2 FL=10 TAPER=10)\nG0 X5 Y10 Z5\nG1 Z-5 F100\nX35\n');
+    expect(heightAt(20, 10)).toBeCloseTo(-5, 4);
+    expect(heightAt(20, 11)).toBeCloseTo(-5, 4);                    // the tip radius
+    expect(heightAt(20, 11.5)).toBeCloseTo(-5 + 0.5 / tan10, 3);   // on the taper
+    expect(heightAt(20, 12)).toBeCloseTo(0, 5);                     // the taper reaches the top at 1 + 5 tan 10° = 1.88
+  });
+
+  test('[R95] sloped moves of tapered tools match a brute-force search', () => {
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const tanT = Math.tan(5 * Math.PI / 180), cosT = Math.cos(5 * Math.PI / 180), sinT = Math.sin(5 * Math.PI / 180);
+    for (const [shape, R, k] of [[0, 1, 0], [1, 1, 0], [3, 1.5, 0.5]] as const) {
+      const [dT, hT] = shape == 1 ? [R * cosT, R * (1 - sinT)] : shape == 3 ? [R - k + k * cosT, k * (1 - sinT)] : [R, 0];
+      const base = (d: number) => shape == 1 ? R - Math.sqrt(R * R - d * d)
+          : shape == 3 ? (d <= R - k ? 0 : k - Math.sqrt(Math.max(0, k * k - (d - R + k) ** 2))) : 0;
+      const prof = (d: number) => d <= dT ? base(d) : hT + (d - dT) / tanT;
+      for (let n = 0; n < 10; n++) {
+        const ax = 5 + rnd() * 10, ay = 5 + rnd() * 10, az = -rnd() * 4;
+        const bx = 5 + rnd() * 30, by = 5 + rnd() * 10, bz = -rnd() * 4;
+        const input = {
+          x0: 0, y0: 0, nx: 81, ny: 41, cell: 0.5, top: 0, bottom: -10,
+          segs: new Float32Array([ax, ay, az, bx, by, bz]), tools: new Float32Array([R, shape, k]),
+          flutes: new Float32Array([0, 0, tanT]),
+          colors: {top: [1, 1, 1], side: [1, 1, 1], wall: [1, 1, 1], floorShallow: [1, 1, 1], floorDeep: [1, 1, 1]},
+        };
+        const out = computeHeightGrid(input);
+        const s6 = input.segs;
+        for (let q = 0; q < 30; q++) {
+          const i = Math.floor(rnd() * 81), j = Math.floor(rnd() * 41);
+          const px = i * 0.5, py = j * 0.5;
+          let best = 0;
+          for (let s = 0; s <= 20000; s++) {
+            const t = s / 20000;
+            const d = Math.hypot(px - (s6[0] + (s6[3] - s6[0]) * t), py - (s6[1] + (s6[4] - s6[1]) * t));
+            best = Math.min(best, s6[2] + (s6[5] - s6[2]) * t + prof(d));
+          }
+          expect(out.positions[3 * (j * 81 + i) + 2]).toBeCloseTo(Math.max(best, -10), 2);
+        }
+      }
+    }
+  });
+
+  test('[R95] tapered tools are simulated on the grid', () => {
+    const model = buildModel('(TOOL T1 TYPE=TAPERED_FLAT D=2 FL=10 TAPER=3)\nG0 X0 Y0\nG1 Z-1 F100\nX20\n', origin());
+    expect(chooseSimulation(model, defaultStock(model)).method).toBe('grid');
+  });
+});

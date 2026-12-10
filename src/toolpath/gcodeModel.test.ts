@@ -97,17 +97,19 @@ describe('G-code model', () => {
     expect(override.moves[0].toolDiameter).toBe(8);
   });
 
-  test('[R48] GRBL-Post tool lines: type, corner radius, flute length, shank diameter, angle', () => {
+  test('[R48] older GRBL-Post tool lines: type, corner radius, flute length, shank diameter, angle', () => {
     const tool = (lines: string) => buildModel(`(TOOL T3 D=6)\n${lines}G1 Z-1\n`, origin()).tools[0];
     const end = tool('(TOOL_CR=0)\n(TOOL_FL=19.)\n(TOOL_TYPE=201.)\n(TOOL_SHAPE=ENDMILL)\n(TOOL_ANGLE=0.)\n');
-    expect(end).toMatchObject({diameter: 6, shape: 'flat', cornerRadius: 0, fluteLength: 19, number: 3, kind: 'ENDMILL'});
-    expect(tool('(TOOL_TYPE=202.)\n')).toMatchObject({shape: 'ball', cornerRadius: 3, kind: 'BALLNOSE'});
+    expect(end).toMatchObject({diameter: 6, shape: 'flat', cornerRadius: 0, fluteLength: 19, number: 3, kind: 'FLAT'});
+    expect(tool('(TOOL_TYPE=202.)\n')).toMatchObject({shape: 'ball', cornerRadius: 3, kind: 'BALL'});
     expect(tool('(TOOL_CR=1)\n(TOOL_TYPE=203.)\n')).toMatchObject({shape: 'bull', cornerRadius: 1});
     expect(tool('(TOOL_CR=1)\n(TOOL_TYPE=201.)\n')).toMatchObject({shape: 'bull', cornerRadius: 1});  // end mill with a radius
     expect(tool('(TOOL_CR=3)\n')).toMatchObject({shape: 'ball', cornerRadius: 3});
     expect(tool('(TOOL_TYPE=204.)\n(TOOL_ANGLE=0.)\n')).toMatchObject({shape: 'v', angle: 118, kind: 'DRILL'});
     expect(tool('(TOOL_TYPE=210.)\n(TOOL_ANGLE=82.)\n')).toMatchObject({shape: 'v', angle: 82});
-    expect(tool('(TOOL_SHAPE=BALLNOSE)\n')).toMatchObject({shape: 'ball'});  // name without the code
+    expect(tool('(TOOL_SHAPE=BALLNOSE)\n')).toMatchObject({shape: 'ball', kind: 'BALL'});  // name without the code
+    expect(tool('(TOOL_TYPE=214.)\n')).toMatchObject({shape: 'flat', kind: 'WOODRUFF'});
+    expect(tool('(TOOL_SHAPE=KEYWAY)\n')).toMatchObject({kind: 'WOODRUFF'});
     // inch files: lengths in inches
     const inch = buildModel('G20\n(TOOL T1 D=0.25)\n(TOOL_CR=0.05)\n(TOOL_FL=0.75)\nG1 Z-0.1\n', origin()).tools[0];
     expect(inch.cornerRadius).toBeCloseTo(1.27);
@@ -119,6 +121,32 @@ describe('G-code model', () => {
     expect(inchShank.shankDiameter).toBeCloseTo(6.35);
     // TOOL_xx lines without a (TOOL ...) comment are ignored
     expect(buildModel('(TOOL_TYPE=202.)\nG1 Z-1\n', origin()).tools[0].shape).toBe('flat');
+  });
+
+  test('[E33] [R48] the standard tool line: TYPE, D, CR, FL, SD, ANGLE and TAPER in one comment', () => {
+    const tool = (line: string, units = 'G21') => buildModel(`${units}\n${line}\nG1 Z-0.1\n`, origin()).tools[0];
+    expect(tool('(TOOL T1 TYPE=FLAT D=6.35 CR=0 FL=19. SD=6.35)')).toMatchObject(
+        {diameter: 6.35, shape: 'flat', kind: 'FLAT', cornerRadius: 0, fluteLength: 19, shankDiameter: 6.35, number: 1});
+    expect(tool('(TOOL T2 TYPE=WOODRUFF D=20. CR=0 FL=3. SD=8.)')).toMatchObject(
+        {diameter: 20, shape: 'flat', kind: 'WOODRUFF', fluteLength: 3, shankDiameter: 8});
+    expect(tool('(TOOL T3 TYPE=DRILL D=5. CR=0 FL=40. SD=5. ANGLE=135.)')).toMatchObject({shape: 'v', angle: 135, kind: 'DRILL'});
+    expect(tool('(TOOL T3 TYPE=DRILL D=5. CR=0 FL=40. SD=5. ANGLE=0.)')).toMatchObject({shape: 'v', angle: 118});
+    expect(tool('(TOOL T3 TYPE=COUNTERSINK D=10.)')).toMatchObject({shape: 'v', angle: 90});
+    expect(tool('(TOOL T4 TYPE=BULL D=6. CR=1.)')).toMatchObject({shape: 'bull', cornerRadius: 1});
+    expect(tool('(TOOL T4 TYPE=FLAT D=6. CR=1.)')).toMatchObject({shape: 'bull', cornerRadius: 1, kind: 'FLAT'});
+    expect(tool('(TOOL T5 TYPE=TAPERED_BALL D=1. CR=0.5 FL=20. SD=6. TAPER=1.5)')).toMatchObject(
+        {shape: 'ball', kind: 'TAPERED_BALL', taper: 1.5, diameter: 1});
+    expect(tool('(TOOL T5 TYPE=FLAT D=6. TAPER=1.5)').taper).toBeUndefined();  // only tapered types have a taper
+    // older forms: TYPE=BALL|V, a CAMWorks code as TYPE, no TYPE at all
+    expect(tool('(TOOL T6 D=6 TYPE=V ANGLE=60)')).toMatchObject({shape: 'v', angle: 60});
+    expect(tool('(TOOL T6 D=6 TYPE=202.)')).toMatchObject({shape: 'ball', kind: 'BALL'});
+    expect(tool('(TOOL T6 D=6 CR=0 FL=10.)')).toMatchObject({shape: 'flat', kind: undefined, fluteLength: 10});
+    // inch files: lengths in inches, angles in degrees
+    const inch = tool('(TOOL T7 TYPE=WOODRUFF D=0.75 CR=0 FL=0.125 SD=0.25)', 'G20');
+    expect(inch.diameter).toBeCloseTo(19.05);
+    expect(inch.fluteLength).toBeCloseTo(3.175);
+    expect(inch.shankDiameter).toBeCloseTo(6.35);
+    expect(tool('(TOOL T7 TYPE=TAPERED_FLAT D=0.125 TAPER=2.)', 'G20').taper).toBe(2);
   });
 
   test('progress offsets point at the end of the source line', () => {

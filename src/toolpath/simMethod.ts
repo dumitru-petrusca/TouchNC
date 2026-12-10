@@ -45,8 +45,8 @@ export function jobStats(model: GCodeModel, top = 0): JobStats {
     if (Math.min(m.z0, m.z1) >= top) {
       continue;
     }
-    if (m.tool.shape != 'flat') {
-      nonFlatTool = true;
+    if (m.tool.shape != 'flat' || m.tool.taper) {
+      nonFlatTool = true;  // ball, bull, V or tapered: only the grid shows their sloped walls
     }
     if (hasNarrowNeck(m.tool)) {
       narrowNeckTool = true;
@@ -86,7 +86,7 @@ export function chooseSimulation(model: GCodeModel, stock: StockBox | undefined,
 function autoChoice(model: GCodeModel, stock: StockBox): SimChoice {
   const s = jobStats(model, stock.top);
   if (s.nonFlatTool) {
-    return {method: 'grid', reason: 'ball or V tool'};
+    return {method: 'grid', reason: 'ball, V or tapered tool'};
   }
   if (s.narrowNeckTool) {
     return {method: 'layers', reason: 'undercut (Woodruff) tool'};
