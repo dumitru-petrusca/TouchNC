@@ -4,8 +4,9 @@ import {StockBox} from './stockBox';
 /**
  * Checks a G-code program before it runs, for things FluidNC rejects (unsupported codes, invalid
  * arcs, missing feed rates, over-long lines) and for things likely to damage the tool or the work
- * (cutting with the spindle off, rapids into the stock, cutting through the stock, cutting deeper
- * than the flutes, leaving the machine's travel).
+ * (cutting with the spindle off, rapids into the stock, cutting through the stock, leaving the
+ * machine's travel). Whether the shank above the flutes hits the stock depends on what earlier
+ * moves removed, so the stock simulations check that (stockSim.ts, heightGrid.ts).
  */
 
 export type Severity = 'error' | 'warning';
@@ -196,11 +197,6 @@ export function validateProgram(gcode: string, model: GCodeModel, stock?: StockB
     }
     if (stock && Math.min(m.z0, m.z1) < stock.bottom - 1e-3) {
       issues.add('warning', `Cuts below the bottom of the ${(stock.top - stock.bottom).toFixed(2)} mm stock`, m.line);
-    }
-    const flutes = m.tool.fluteLength;
-    if (flutes && m.kind != MoveKind.Rapid && top - Math.min(m.z0, m.z1) > flutes + 1e-3) {
-      const name = m.tool.number != undefined ? `T${m.tool.number}` : 'The tool';
-      issues.add('warning', `${name} cuts deeper than its ${flutes.toFixed(2)} mm flute length`, m.line);
     }
   }
   if (!cuts && model.moves.length > 0) {

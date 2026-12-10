@@ -1,8 +1,8 @@
 import Module from 'manifold-3d';
 import type {CrossSection, Manifold, ManifoldToplevel, SimplePolygon} from 'manifold-3d';
 import wasmBase64 from 'virtual:manifold-wasm';
-import {GCodeModel, Move} from './gcodeModel';
-import {STOCK_COLORS, StockBox, StockMesh, stockContours, stockVolume} from './stockBox';
+import {GCodeModel, Move, shankDiameterOf} from './gcodeModel';
+import {SimIssue, STOCK_COLORS, StockBox, StockMesh, stockContours, stockVolume} from './stockBox';
 
 export type {StockBox, StockMesh} from './stockBox';
 export {STOCK_COLORS} from './stockBox';
@@ -19,7 +19,20 @@ export {STOCK_COLORS} from './stockBox';
  *
  * Walls are exact up to the polygonisation tolerance. Ramps and helices are approximated by
  * slicing them into short pieces (`rampStep`), each cut at its deepest Z.
+ *
+ * Flute length: when a tool has one, only its flutes cut. A footprint then removes material in a
+ * band from its deepest Z up to its highest tip Z plus the flute length, instead of all the way up,
+ * and each slab removes the footprints whose band covers it. A tool with a shank narrower than the
+ * cutter (Woodruff / keyway) leaves an overhang this way; its underside is drawn as a ceiling. The
+ * shank never cuts: where it passes through material left at the end, the simulation reports it
+ * (`issues`). That check ignores the order of the moves, so material removed only later is missed.
  */
+
+/** The shank's footprint is this much narrower than the shank (mm), so that a shank as wide as the
+ *  cutter, following its own cut, does not touch the walls it just cut. */
+const SHANK_CLEARANCE = 0.02;
+/** Overlap between a shank footprint and the remaining material that counts as a hit (mm²). */
+const SHANK_HIT_AREA = 1e-3;
 
 
 export interface SimOptions {
@@ -103,13 +116,17 @@ function annularSector(cx: number, cy: number, r: number, a0: number, sweep: num
 }
 
 interface Footprint {
+  /** Deepest tip Z of this piece of the move. */
   z: number
+  /** Highest tip Z of this piece of the move (equal to z for level moves). */
+  zTip: number
   polygon: SimplePolygon
 }
 
-/** Splits a move into footprints, each with the deepest Z it reaches. */
-export function footprints(m: Move, top: number, tol: number, rampStep: number, out: Footprint[]) {
-  const R = m.toolDiameter / 2;
+/** Splits a move into footprints, each with the deepest and highest Z it reaches; `R` is the radius
+ *  of the swept disc (the tool's by default). */
+export function footprints(m: Move, top: number, tol: number, rampStep: number, out: Footprint[],
+                           R = m.toolDiameter / 2) {
   const zMin = Math.min(m.z0, m.z1);
   if (zMin >= top || R <= 0) {
     return;
@@ -122,21 +139,21 @@ export function footprints(m: Move, top: number, tol: number, rampStep: number, 
     for (let i = 0; i < n; i++) {
       const za = m.z0 + (m.z1 - m.z0) * i / n;
       const zb = m.z0 + (m.z1 - m.z0) * (i + 1) / n;
-      const z = Math.min(za, zb);
+      const z = Math.min(za, zb), zTip = Math.max(za, zb);
       if (z >= top) {
         continue;
       }
       const sa = a0 + sweep * i / n;
       const ss = sweep / n;
       if (r > R + tol) {
-        out.push({z, polygon: annularSector(cx, cy, r, sa, ss, R, tol)});
+        out.push({z, zTip, polygon: annularSector(cx, cy, r, sa, ss, R, tol)});
       } else {
         // tool wider than the arc radius: fall back to chords
         const k = segmentsFor(r, ss, tol);
         for (let j = 0; j < k; j++) {
           const b0 = sa + ss * j / k, b1 = sa + ss * (j + 1) / k;
           out.push({
-            z, polygon: stadium(cx + r * Math.cos(b0), cy + r * Math.sin(b0),
+            z, zTip, polygon: stadium(cx + r * Math.cos(b0), cy + r * Math.sin(b0),
                 cx + r * Math.cos(b1), cy + r * Math.sin(b1), R, tol)
           });
         }
@@ -146,18 +163,19 @@ export function footprints(m: Move, top: number, tol: number, rampStep: number, 
   }
   const lenXY = Math.hypot(m.x1 - m.x0, m.y1 - m.y0);
   if (lenXY < 1e-6) {  // plunge or retract: a disc at the deepest point
-    out.push({z: zMin, polygon: circle(m.x1, m.y1, R, tol)});
+    out.push({z: zMin, zTip: Math.max(m.z0, m.z1), polygon: circle(m.x1, m.y1, R, tol)});
     return;
   }
   const n = Math.max(1, Math.ceil(dz / rampStep));
   for (let i = 0; i < n; i++) {
     const t0 = i / n, t1 = (i + 1) / n;
-    const z = Math.min(m.z0 + (m.z1 - m.z0) * t0, m.z0 + (m.z1 - m.z0) * t1);
+    const za = m.z0 + (m.z1 - m.z0) * t0, zb = m.z0 + (m.z1 - m.z0) * t1;
+    const z = Math.min(za, zb);
     if (z >= top) {
       continue;
     }
     out.push({
-      z, polygon: stadium(
+      z, zTip: Math.max(za, zb), polygon: stadium(
           m.x0 + (m.x1 - m.x0) * t0, m.y0 + (m.y1 - m.y0) * t0,
           m.x0 + (m.x1 - m.x0) * t1, m.y0 + (m.y1 - m.y0) * t1, R, tol)
     });
@@ -185,9 +203,17 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
   };
 
   try {
-    // 1. footprints, grouped by depth (quantised to 1 micron)
+    // 1. footprints, grouped by depth (quantised to 1 micron). Each removes material in a band
+    //    [lo, hi]: from its deepest Z up to its highest tip Z plus the flute length, or all the way
+    //    up (hi = Infinity) when the flute length is unknown or reaches above the stock.
+    const q = (z: number) => Math.round(z * 1000) / 1000;
+    const unbounded = new Map<number, SimplePolygon[]>();  // by lo
+    const bounded: { lo: number, hi: number, polygon: SimplePolygon }[] = [];
+    const shanks: { lo: number, polygon: SimplePolygon, line: number, tool: string, fluteLength: number }[] = [];
+    const floorLevels = new Set<number>();
     const fps: Footprint[] = [];
     let rapidCuts = 0;
+    let minZ = Infinity;
     for (const m of model.moves) {
       const before = fps.length;
       footprints(m, stock.top, tol, rampStep, fps);
@@ -196,56 +222,85 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
       if (m.kind == 0 && fps.length > before && (sideways || m.z1 < m.z0)) {
         rapidCuts++;
       }
+      const fl = m.tool.fluteLength;
+      let shankInStock = false;
+      for (let k = before; k < fps.length; k++) {
+        const f = fps[k];
+        minZ = Math.min(minZ, f.z);
+        const lo = Math.max(q(f.z), stock.bottom - 1);
+        floorLevels.add(lo);
+        const hi = fl ? q(f.zTip + fl) : Infinity;
+        if (hi >= stock.top) {
+          let list = unbounded.get(lo);
+          if (!list) {
+            unbounded.set(lo, list = []);
+          }
+          list.push(f.polygon);
+        } else {
+          bounded.push({lo, hi, polygon: f.polygon});
+          shankInStock = true;
+        }
+      }
+      const shankR = shankDiameterOf(m.tool) / 2 - SHANK_CLEARANCE;
+      if (shankInStock && fl && shankR > 0) {
+        const sfps: Footprint[] = [];
+        footprints(m, stock.top, tol, rampStep, sfps, shankR);
+        const tool = m.tool.number != undefined ? `T${m.tool.number}` : 'The tool';
+        for (const f of sfps) {
+          const lo = q(f.zTip + fl);
+          if (lo < stock.top) {
+            shanks.push({lo, polygon: f.polygon, line: m.line, tool, fluteLength: fl});
+          }
+        }
+      }
     }
     if (rapidCuts > 0) {
       warnings.push(`${rapidCuts} rapid move${rapidCuts > 1 ? 's' : ''} (G0) cut into the stock`);
     }
-    const byLevel = new Map<number, SimplePolygon[]>();
-    let minZ = Infinity;
-    for (const f of fps) {
-      minZ = Math.min(minZ, f.z);
-      const z = Math.max(Math.round(f.z * 1000) / 1000, stock.bottom - 1);
-      let list = byLevel.get(z);
-      if (!list) {
-        byLevel.set(z, list = []);
-      }
-      list.push(f.polygon);
-    }
-    const levels = [...byLevel.keys()].sort((a, b) => a - b);  // deepest first
     if (minZ < stock.bottom - 1e-3) {
       warnings.push(`Cuts go ${(stock.bottom - minZ).toFixed(2)} mm below the bottom of the stock`);
     }
+    const levels = [...new Set([...floorLevels, ...bounded.map(b => b.hi)])].sort((a, b) => a - b);  // deepest first
 
-    // 2. regions cut at least to each level: cumulative unions from the deepest level up,
-    //    clipped to the stock (Clipper2 via CrossSection)
+    // 2. the area removed in each slab, from levels[i] up to the next level: the cumulative union of
+    //    the unbounded footprints at levels[i] or deeper, plus the bounded footprints whose band
+    //    covers the slab; clipped to the stock (Clipper2 via CrossSection)
     const rect = keep(new CrossSection(stockContours(stock, tol)));  // box, cylinder or tube cross-section
-    const cut: CrossSection[] = [];  // cut[i]: area cut down to levels[i] or deeper
+    const boundedCs = bounded.map(b => ({lo: b.lo, hi: b.hi, cs: keep(new CrossSection(b.polygon))}));
+    const removed: (CrossSection | undefined)[] = [];  // removed[i]: area cut between levels[i] and the next level
     let region: CrossSection | undefined;
-    for (const z of levels) {
-      const parts: CrossSection[] = byLevel.get(z)!.map(p => keep(new CrossSection(p)));
-      if (region) {
-        parts.push(region);
+    levels.forEach((z, i) => {
+      const parts: CrossSection[] = (unbounded.get(z) ?? []).map(p => keep(new CrossSection(p)));
+      if (parts.length) {
+        if (region) {
+          parts.push(region);
+        }
+        region = keep(CrossSection.union(parts));
       }
-      region = keep(CrossSection.union(parts));
-      const clipped = keep(region.intersect(rect));
-      options.onLevel?.(z, clipped.area());
-      cut.push(clipped);
-    }
+      const zNext = i + 1 < levels.length ? levels[i + 1] : stock.top;
+      const covering = boundedCs.filter(b => b.lo <= z + 1e-9 && b.hi >= zNext - 1e-9).map(b => b.cs);
+      const all = region ? [region, ...covering] : covering;
+      const cut = all.length == 0 ? undefined : keep(keep(all.length == 1 ? all[0] : CrossSection.union(all)).intersect(rect));
+      options.onLevel?.(z, cut ? cut.area() : 0);
+      removed.push(cut);
+    });
 
     // 3. the remaining material, as a stack of slabs: between two consecutive levels the material is
-    //    the stock outline minus the area cut at the lower level. Extruding 2D regions is much faster
-    //    than 3D booleans; the faces where slabs touch are inside the solid and never visible.
+    //    the stock outline minus the area removed there. Extruding 2D regions is much faster than 3D
+    //    booleans; the faces where slabs touch are inside the solid and never visible.
     const slabs: { bottom: number, top: number, area: CrossSection }[] = [];
     let below = stock.bottom;
     for (let i = 0; i <= levels.length; i++) {
       const top = Math.min(i < levels.length ? levels[i] : stock.top, stock.top);
       if (top > below + 1e-6) {
-        slabs.push({bottom: below, top, area: i == 0 ? rect : keep(rect.subtract(cut[i - 1]))});
+        const cut = i == 0 ? undefined : removed[i - 1];
+        slabs.push({bottom: below, top, area: cut ? keep(rect.subtract(cut)) : rect});
         below = top;
       }
     }
-    // Only the visible faces are kept: slab walls, the stock top and bottom, and the floors
-    // (the area cut to exactly each level), so that no internal faces cause seams.
+    // Only the visible faces are kept: slab walls, the stock top and bottom, the floors (material
+    // below a level and none above) and the ceilings of undercuts (material above and none below),
+    // so that no internal faces cause seams.
     const tris: number[] = [];
     const e = 1e-4;
     const addTriangles = (solid: Manifold, keepTriangle: (nz: number, z: number) => boolean) => {
@@ -271,24 +326,33 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
       addTriangles(solid, (nz, z) => Math.abs(nz) < 0.99
           || (nz > 0 && z > stock.top - e) || (nz < 0 && z < stock.bottom + e));
     }
-    levels.forEach((z, i) => {
+    for (let k = 1; k < slabs.length; k++) {
+      const z = slabs[k].bottom;
       if (z <= stock.bottom + e || z >= stock.top - e) {
-        return;
+        continue;
       }
-      const floor = i == 0 ? cut[0] : keep(cut[i].subtract(cut[i - 1]));
+      const floor = keep(slabs[k - 1].area.subtract(slabs[k].area));
       if (!floor.isEmpty()) {
         addTriangles(keep(keep(floor.extrude(1)).translate([0, 0, z - 1])), (nz, zc) => nz > 0.99 && zc > z - e);
       }
-    });
+      const ceiling = keep(slabs[k].area.subtract(slabs[k - 1].area));
+      if (!ceiling.isEmpty()) {
+        addTriangles(keep(keep(ceiling.extrude(1)).translate([0, 0, z])), (nz, zc) => nz < -0.99 && zc < z + e);
+      }
+    }
+
+    // 4. shanks passing through the material left at the end
+    const issues = shankHits(CrossSection, shanks, slabs, keep);
     const blockVolume = stockVolume(stock);
 
-    const result = colorize(new Float32Array(tris), stock, levels);
+    const result = colorize(new Float32Array(tris), stock, [...floorLevels].sort((a, b) => a - b));
     return {
       ...result,
       volume,
       removedVolume: blockVolume - volume,
-      levels: levels.length,
+      levels: floorLevels.size,
       warnings,
+      issues,
       millis: performance.now() - t0,
     };
   } finally {
@@ -302,7 +366,60 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
   }
 }
 
-/** Colours each triangle by what it is: stock top/sides, wall, or floor by depth. */
+/**
+ * Moves whose shank footprint overlaps the material of a slab it passes through (slabs at or above
+ * the bottom of the shank), one issue per tool with all such lines.
+ */
+function shankHits(CrossSection: ManifoldToplevel['CrossSection'],
+                   shanks: { lo: number, polygon: SimplePolygon, line: number, tool: string, fluteLength: number }[],
+                   slabs: { bottom: number, top: number, area: CrossSection }[],
+                   keep: <T extends { delete(): void }>(o: T) => T): SimIssue[] {
+  if (shanks.length == 0) {
+    return [];
+  }
+  shanks.sort((a, b) => a.lo - b.lo);
+  const cs = shanks.map(s => keep(new CrossSection(s.polygon)));
+  const hit = new Array<boolean>(shanks.length).fill(false);
+  let n = 0;  // shanks[0..n) reach down to the current slab
+  let union: CrossSection | undefined;
+  for (const slab of slabs) {
+    const start = n;
+    while (n < shanks.length && shanks[n].lo <= slab.bottom + 1e-9) {
+      n++;
+    }
+    if (n > start) {
+      const parts = cs.slice(start, n);
+      if (union) {
+        parts.push(union);
+      }
+      union = keep(parts.length == 1 ? parts[0] : CrossSection.union(parts));
+    }
+    if (!union || slab.area.isEmpty() || keep(union.intersect(slab.area)).area() <= SHANK_HIT_AREA) {
+      continue;
+    }
+    for (let k = 0; k < n; k++) {  // which moves: only when some shank hits this slab
+      if (!hit[k] && keep(cs[k].intersect(slab.area)).area() > SHANK_HIT_AREA) {
+        hit[k] = true;
+      }
+    }
+  }
+  const byTool = new Map<string, { fluteLength: number, lines: Set<number> }>();
+  shanks.forEach((s, k) => {
+    if (hit[k]) {
+      let t = byTool.get(s.tool);
+      if (!t) {
+        byTool.set(s.tool, t = {fluteLength: s.fluteLength, lines: new Set()});
+      }
+      t.lines.add(s.line);
+    }
+  });
+  return [...byTool].map(([tool, t]) => ({
+    message: `${tool} shank hits the stock above its ${t.fluteLength.toFixed(2)} mm flute length`,
+    lines: [...t.lines].sort((a, b) => a - b),
+  }));
+}
+
+/** Colours each triangle by what it is: stock top/sides, wall, floor by depth, or undercut ceiling (wall colour). */
 function colorize(positions: Float32Array, stock: StockBox, levels: number[]) {
   const nTri = positions.length / 9;
   const colors = new Float32Array(positions.length);
@@ -337,7 +454,9 @@ function colorize(positions: Float32Array, stock: StockBox, levels: number[]) {
     let color: [number, number, number];
     if (Math.abs(nz / nl) > 0.99) {
       const z = (az + bz + cz) / 3;
-      if (z > stock.top - e || z < stock.bottom + e) {
+      if (nz < 0 && z > stock.bottom + e) {
+        color = STOCK_COLORS.wall;  // the underside of an undercut
+      } else if (z > stock.top - e || z < stock.bottom + e) {
         color = z > stock.top - e ? STOCK_COLORS.top : STOCK_COLORS.side;
       } else {
         color = floorColor(stock.top - z);

@@ -28,8 +28,11 @@ export interface Tool {
   source: ToolSource
   /** Corner radius (mm): the radius for 'bull', diameter / 2 for 'ball', otherwise 0. */
   cornerRadius?: number
-  /** Flute (cutting) length (mm), if the file gives it. */
+  /** Flute (cutting) length (mm), if the file gives it. Only this length of the tool cuts. */
   fluteLength?: number
+  /** Shank diameter (mm), if the file gives it; the shank never cuts. Narrower than `diameter` for
+   *  Woodruff / keyway cutters, which cut undercuts. See shankDiameterOf and hasNarrowNeck. */
+  shankDiameter?: number
   /** Tool number (T word of the tool comment). */
   number?: number
   /** Tool type named by the CAM system, e.g. ENDMILL, BALLNOSE, DRILL. */
@@ -139,8 +142,8 @@ const TOOL_TYPE_RE = /\bTYPE\s*=\s*([A-Z-]+)/i;
 const TOOL_ANGLE_RE = /\bANGLE\s*=\s*(\d*\.?\d+)/i;
 const TOOL_NUMBER_RE = /\bT\s*(\d+)/i;
 // GRBL-Post writes these after the (TOOL ...) line: (TOOL_CR=0) (TOOL_FL=19.) (TOOL_TYPE=201.)
-// (TOOL_SHAPE=ENDMILL) (TOOL_ANGLE=0.)
-const TOOL_PROPERTY_RE = /\(\s*TOOL_(CR|FL|TYPE|SHAPE|ANGLE)\s*=\s*([^)\s]*)\s*\)/i;
+// (TOOL_SD=6.35) (TOOL_SHAPE=ENDMILL) (TOOL_ANGLE=0.)
+const TOOL_PROPERTY_RE = /\(\s*TOOL_(CR|FL|SD|TYPE|SHAPE|ANGLE)\s*=\s*([^)\s]*)\s*\)/i;
 
 /** CAMWorks milling tool type codes (TOOL_TYPE), as GRBL-Post names them in TOOL_SHAPE. */
 export const CAM_TOOL_TYPES: { [code: number]: string } = {
@@ -179,6 +182,7 @@ interface ToolProps {
   angle?: number
   cornerRadius?: number
   fluteLength?: number
+  shankDiameter?: number
   kind?: string
   description?: string
 }
@@ -200,11 +204,25 @@ function toolFromProps(p: ToolProps, source: ToolSource): Tool {
     diameter: p.diameter, shape, angle, source,
     cornerRadius: shape == 'ball' ? r : shape == 'bull' ? cr : 0,
     fluteLength: p.fluteLength && p.fluteLength > 0 ? p.fluteLength : undefined,
+    shankDiameter: p.shankDiameter && p.shankDiameter > 0 ? p.shankDiameter : undefined,
     number: p.number,
     kind: p.kind,
     description: p.description,
   };
 }
+/** Diameter of the tool's shank: the file's TOOL_SD, or the cutting diameter when it gives none. */
+export function shankDiameterOf(tool: Tool): number {
+  return tool.shankDiameter ?? tool.diameter;
+}
+
+/**
+ * True for tools whose shank is narrower than the cutter and whose flute length is known (Woodruff /
+ * keyway / T-slot cutters): they cut a band of `fluteLength` under the material, leaving an undercut.
+ */
+export function hasNarrowNeck(tool: Tool): boolean {
+  return !!tool.fluteLength && shankDiameterOf(tool) < tool.diameter - 1e-6;
+}
+
 const FEED_RE = /F\s*(\d*\.?\d+)/i;
 const ROTARY_RE = /(^|[^A-Z])[ABC]\s*[-+]?\d*\.?\d/i;
 // (STOCK L=100 W=80 H=25.4)
@@ -328,6 +346,9 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
         break;
       case 'FL':
         toolProps.fluteLength = isFinite(n) ? n * inch : undefined;
+        break;
+      case 'SD':
+        toolProps.shankDiameter = isFinite(n) ? n * inch : undefined;
         break;
       case 'TYPE':
         if (!toolProps.kind && CAM_TOOL_TYPES[Math.round(n)]) {

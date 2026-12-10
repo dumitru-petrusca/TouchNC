@@ -200,3 +200,70 @@ describe('tool shapes from comments', () => {
   });
 });
 
+
+describe('flute length and shank in the height grid', () => {
+  const WOODRUFF = '(TOOL T2 D=20)\n(TOOL_FL=3.)\n(TOOL_SD=8.)\nG0 X-20 Y10 Z5\nG1 Z-6 F100\nX60\nG0 Z5\n';
+
+  /** Grid run with the issues of simulateGrid (shank hits mapped to lines, plus undercut warnings). */
+  function gridIssues(gcode: string) {
+    const model = buildModel(gcode, origin());
+    const {input, segMoves, issues} = buildGridInput(model, STOCK, 0.1);
+    const out = computeHeightGrid(input);
+    const lines = new Set<number>();
+    out.shankHits.forEach((hit, s) => hit && lines.add(model.moves[segMoves[s]].line));
+    return {lines: [...lines].sort((a, b) => a - b), issues: issues.map(i => i.message), out, input};
+  }
+
+  test('[R92] [R94] a pass deeper than the flutes: the surface above the flutes is not cut, the shank hit is found', () => {
+    const {heightAt} = grid('(TOOL T3 D=6)\n(TOOL_FL=3.)\nG0 X-10 Y10 Z5\nG1 Z-5 F100\nX50\nG0 Z5\n');
+    expect(heightAt(20, 10)).toBeCloseTo(0, 5);  // the stock top is 5 mm above the tip: out of reach of the flutes
+    const {lines} = gridIssues('(TOOL T3 D=6)\n(TOOL_FL=3.)\nG0 X-10 Y10 Z5\nG1 Z-5 F100\nX50\nG0 Z5\n');
+    expect(lines).toEqual([5]);
+  });
+
+  test('[E32] [R92] [R94] stepping down within the flute length cuts to depth without shank hits', () => {
+    const g = '(TOOL T2 D=6)\n(TOOL_FL=3.)\nG0 X10 Y10 Z5\nG1 Z-2 F100\nX30\nZ-4\nX10\nG0 Z5\n';
+    const {heightAt} = grid(g);
+    expect(heightAt(20, 10)).toBeCloseTo(-4, 5);
+    expect(gridIssues(g).lines).toEqual([]);
+  });
+
+  test('[R93] [R94] a Woodruff in the grid: its undercut is not shown and is reported, the shank hit too', () => {
+    const {lines, issues} = gridIssues(WOODRUFF);
+    expect(issues).toEqual(['3D simulation does not show the undercut cut by T2']);
+    expect(lines).toEqual([6]);
+    expect(grid(WOODRUFF).heightAt(20, 10)).toBeCloseTo(0, 5);
+  });
+
+  test('[R92] tools without a flute length still cut all the way up', () => {
+    expect(grid('(TOOL T3 D=6)\nG0 X-10 Y10 Z5\nG1 Z-5 F100\nX50\n').heightAt(20, 10)).toBeCloseTo(-5, 5);
+  });
+});
+
+describe('choosing the simulation for Woodruff cutters', () => {
+  const choose = (gcode: string) => {
+    const model = buildModel(gcode, origin());
+    return chooseSimulation(model, model.hasCuts() ? defaultStock(model) : undefined).method;
+  };
+  const WOODRUFF = '(TOOL T2 D=20)\n(TOOL_FL=3.)\n(TOOL_SD=8.)\nG0 X-20 Y10 Z5\nG1 Z-6 F100\nX60\n';
+
+  test('[R93] a narrow-neck tool keeps the program in 2.5D, even with many depths', () => {
+    let g = WOODRUFF;
+    for (let i = 1; i <= 60; i++) {
+      g += `G1 Z${(-6 - i * 0.05).toFixed(2)}\nX${i % 2 ? -20 : 60}\n`;
+    }
+    expect(choose(g)).toBe('layers');
+  });
+
+  test('[R93] with a ball tool as well, the grid is used', () => {
+    expect(choose(WOODRUFF + '(TOOL T3 D=6 TYPE=BALL)\nG1 Z-1\nX20\n')).toBe('grid');
+  });
+
+  test('[R93] a shank as wide as the cutter is not a narrow neck', () => {
+    let g = '(TOOL T2 D=6)\n(TOOL_FL=3.)\n(TOOL_SD=6.)\nG0 X0 Y0\n';
+    for (let i = 1; i <= 60; i++) {
+      g += `G1 Z${(-i * 0.05).toFixed(2)}\nX${i % 2 ? 20 : 0}\n`;
+    }
+    expect(choose(g)).toBe('grid');  // more than 50 depths
+  });
+});

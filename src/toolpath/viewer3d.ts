@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
-import {GCodeModel, MoveKind, Tool} from './gcodeModel';
+import {GCodeModel, MoveKind, shankDiameterOf, Tool} from './gcodeModel';
 import {StockBox, StockMesh} from './stockBox';
 import {cssVar} from '../ui/theme';
 import {themeChannel} from '../events/eventbus';
@@ -364,11 +364,13 @@ export class Viewer3D {
     this.tool.position.set(x, y, z);
     const b = this.model?.bounds;
     const h = tool.fluteLength || (b && isFinite(b.max[2]) ? Math.max(10, (b.max[2] - b.min[2]) * 0.6) : 20);
-    const key = `${tool.shape} ${tool.diameter} ${tool.cornerRadius} ${tool.angle} ${h}`;
+    // the shank only when it differs from the cutter (e.g. the neck of a Woodruff cutter)
+    const shank = tool.fluteLength && Math.abs(shankDiameterOf(tool) - tool.diameter) > 1e-6 ? shankDiameterOf(tool) : undefined;
+    const key = `${tool.shape} ${tool.diameter} ${tool.cornerRadius} ${tool.angle} ${h} ${shank}`;
     if (key != this.toolKey) {
       this.toolKey = key;
       this.tool.geometry.dispose();
-      this.tool.geometry = toolGeometry(tool, h);
+      this.tool.geometry = toolGeometry(tool, h, shank);
     }
     this.tool.visible = true;
     this.render();
@@ -512,7 +514,11 @@ export class Viewer3D {
  * The cutter as a solid of revolution with its tip at the origin, pointing down (-Z): its tip
  * shape (flat, ball, bull nose, V) and `height` (the flute length when known).
  */
-function toolGeometry(tool: Tool, height: number): THREE.BufferGeometry {
+/**
+ * The tool as a solid of revolution: the cutting part (tip shape, then the cutting diameter) up to
+ * `height`, and with `shankDiameter` the shank above it (a narrower neck for Woodruff cutters).
+ */
+function toolGeometry(tool: Tool, height: number, shankDiameter?: number): THREE.BufferGeometry {
   const R = tool.diameter / 2;
   const pts: THREE.Vector2[] = [new THREE.Vector2(0, 0)];
   const arc = (cx: number, r: number) => {  // quarter circle from the bottom (cx, 0) out to (cx + r, r)
@@ -536,7 +542,14 @@ function toolGeometry(tool: Tool, height: number): THREE.BufferGeometry {
     pts.push(new THREE.Vector2(R, 0));
   }
   const top = Math.max(height, tip);
-  pts.push(new THREE.Vector2(R, top), new THREE.Vector2(0, top));
+  pts.push(new THREE.Vector2(R, top));
+  if (shankDiameter) {
+    const shankTop = top + Math.max(10, height);
+    pts.push(new THREE.Vector2(shankDiameter / 2, top), new THREE.Vector2(shankDiameter / 2, shankTop),
+        new THREE.Vector2(0, shankTop));
+  } else {
+    pts.push(new THREE.Vector2(0, top));
+  }
   // LatheGeometry revolves around +Y: turn +Y into +Z
   return new THREE.LatheGeometry(pts, 32).rotateX(Math.PI / 2);
 }

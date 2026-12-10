@@ -6,7 +6,7 @@ import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {Coordinate, GCodeFile, programModelChannel, statusReportChannel} from '../events/eventbus';
 import {buildModel, GCodeModel, Tool} from './gcodeModel';
 import {simulateStock} from './stockSim';
-import {resolveStock, STOCK_ORIGINS, StockBox, StockSettings, StockShape} from './stockBox';
+import {resolveStock, SimIssue, STOCK_ORIGINS, StockBox, StockSettings, StockShape} from './stockBox';
 import {simulateGrid} from './heightGrid';
 import {chooseSimulation, SimMode} from './simMethod';
 import {Viewer3D} from './viewer3d';
@@ -70,6 +70,7 @@ class ToolPathDisplay {
   /** A new file was loaded: pick the default visibility of the toolpaths for its kind of job. */
   private newFile = false
   private lastWarnings = ''
+  private lastSimWarnings = ''
   private issues: Issue[] = []
 
   /** The preview element: a container for the 3D view with its overlays. */
@@ -260,6 +261,7 @@ class ToolPathDisplay {
     }
     this.current = settings;
     this.lastWarnings = '';
+    this.lastSimWarnings = '';
     this.toolsModel = undefined;
     programModelChannel.sendEvent();
   }
@@ -325,6 +327,7 @@ class ToolPathDisplay {
       console.log(`Simulation: ${mesh.millis.toFixed(0)} ms`);
       viewer.setStock(stock, mesh);
       mesh.warnings.forEach(w => console.warn(`G-code preview: ${w}`));  // the validation reports these
+      this.reportSimulationIssues(mesh.issues ?? []);
     }, (e, current) => {
       console.error(e);
       if (current) {
@@ -358,6 +361,24 @@ class ToolPathDisplay {
       const where = describeLines(issue.lines);
       const text = `\u2022 ${issue.message}${where ? ` (${where})` : ''}`;
       (issue.severity == 'error' ? messages.error : messages.warning).call(messages, text);
+    }
+  }
+
+  /**
+   * Problems only the simulation finds (shank hits, undercuts the 3D grid cannot show), reported in
+   * the messages panel after the validation, once per file and stock (not again on every redraw).
+   */
+  private reportSimulationIssues(issues: SimIssue[]) {
+    const name = this.gcodeFile?.path ?? 'G-code';
+    const key = `${name}|${issues.map(i => i.message + i.lines.length).join('|')}`;
+    if (issues.length == 0 || key == this.lastSimWarnings) {
+      return;
+    }
+    this.lastSimWarnings = key;
+    messages.warning(`${name}: ${issues.length} simulation warning${issues.length == 1 ? '' : 's'}`);
+    for (const issue of issues) {
+      const where = describeLines(issue.lines);
+      messages.warning(`\u2022 ${issue.message}${where ? ` (${where})` : ''}`);
     }
   }
 
@@ -416,6 +437,7 @@ class ToolPathDisplay {
     this.toolsModel = undefined;
     this.issues = [];
     this.lastWarnings = '';
+    this.lastSimWarnings = '';
     programModelChannel.sendEvent();
     this.stock = undefined;
     this.viewer?.setModel(undefined);

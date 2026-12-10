@@ -428,3 +428,69 @@ describe('footprints', () => {
     expect(out[0].polygon.length).toBeGreaterThanOrEqual(6);
   });
 });
+
+describe('flute length and shank (Woodruff cutters)', () => {
+  const WOODRUFF = '(TOOL T2 D=20)\n(TOOL_FL=3.)\n(TOOL_SD=8.)\nG0 X-20 Y10 Z5\nG1 Z-6 F100\nX60\nG0 Z5\n';
+  const SLOT = '(TOOL T1 D=10)\nG0 X-10 Y10 Z5\nG1 Z-3 F100\nX50\nG0 Z5\n';
+  const simulate = (gcode: string) => simulateStock(buildModel(gcode, new Coordinate(0, 0, 10)), STOCK);
+
+  /** Horizontal triangles facing down (nz < 0) or up, with the mean Z of each, and their colour. */
+  function horizontal(mesh: { positions: Float32Array, colors: Float32Array }, down: boolean) {
+    const out: { z: number, area: number, color: string }[] = [];
+    const p = mesh.positions;
+    for (let i = 0; i < p.length; i += 9) {
+      const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2];
+      const wx = p[i + 6] - p[i], wy = p[i + 7] - p[i + 1], wz = p[i + 8] - p[i + 2];
+      const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+      const len = Math.hypot(nx, ny, nz);
+      if (Math.abs(nz / len) > 0.99 && (nz < 0) == down) {
+        const c = mesh.colors;
+        out.push({
+          z: (p[i + 2] + p[i + 5] + p[i + 8]) / 3, area: len / 2,
+          color: [c[i], c[i + 1], c[i + 2]].map(v => v.toFixed(3)).join(','),
+        });
+      }
+    }
+    return out;
+  }
+
+  test('[E30] [R92] [R94] a Woodruff pass under a slot leaves an undercut and no shank warning', async () => {
+    const mesh = await simulate(SLOT + WOODRUFF);
+    expect(mesh.issues).toEqual([]);
+    // slot: 10 wide x 40 long x 3 deep; Woodruff band: 20 wide (the whole stock) x 40 x 3 (Z-6 to Z-3)
+    expect(mesh.removedVolume).toBeCloseTo(10 * 40 * 3 + 20 * 40 * 3, 0);
+    // the overhang beside the slot, seen from below at Z-3, in the wall colour
+    const ceiling = horizontal(mesh, true).filter(t => Math.abs(t.z + 3) < 1e-3);
+    expect(ceiling.reduce((a, t) => a + t.area, 0)).toBeCloseTo((20 - 10) * 40, 0);
+    expect(new Set(ceiling.map(t => t.color))).toEqual(new Set([key(STOCK_COLORS.wall)]));
+  });
+
+  test('[E31] [R94] the shank of a Woodruff entering through solid stock is reported, and does not cut', async () => {
+    const mesh = await simulate(WOODRUFF);
+    expect(mesh.issues).toEqual([{message: 'T2 shank hits the stock above its 3.00 mm flute length', lines: [6]}]);
+    expect(mesh.removedVolume).toBeCloseTo(20 * 40 * 3, 0);  // only the band of the flutes
+  });
+
+  test('[E32] [R92] [R94] stepping down deeper than the flutes is fine when the passes above cleared the way', async () => {
+    const mesh = await simulate('(TOOL T2 D=6)\n(TOOL_FL=3.)\nG0 X10 Y10 Z5\nG1 Z-2 F100\nX30\nZ-4\nX10\nG0 Z5\n');
+    expect(mesh.issues).toEqual([]);
+    expect(mesh.removedVolume).toBeCloseTo(stadiumArea(20) * 4, 0);
+  });
+
+  test('[R92] [R94] a single pass deeper than the flutes leaves the top of the cut and warns', async () => {
+    const mesh = await simulate('(TOOL T3 D=6)\n(TOOL_FL=3.)\nG0 X-10 Y10 Z5\nG1 Z-5 F100\nX50\nG0 Z5\n');
+    expect(mesh.issues).toEqual([{message: 'T3 shank hits the stock above its 3.00 mm flute length', lines: [5]}]);
+    expect(mesh.removedVolume).toBeCloseTo(6 * 40 * 3, 0);  // Z-5 to Z-2 only
+  });
+
+  test('[R92] tools without a flute length cut all the way up', async () => {
+    const mesh = await simulate('(TOOL T3 D=6)\nG0 X-10 Y10 Z5\nG1 Z-5 F100\nX50\nG0 Z5\n');
+    expect(mesh.issues).toEqual([]);
+    expect(mesh.removedVolume).toBeCloseTo(6 * 40 * 5, 0);
+  });
+
+  test('[R94] a shank wider than the cutter rubs the walls of a slot deeper than the flutes', async () => {
+    const mesh = await simulate('(TOOL T4 D=3)\n(TOOL_FL=2.)\n(TOOL_SD=6.)\nG0 X10 Y10 Z5\nG1 Z-1 F100\nX30\nZ-2\nX10\nZ-3\nX30\nG0 Z5\n');
+    expect(mesh.issues).toEqual([{message: 'T4 shank hits the stock above its 2.00 mm flute length', lines: [10]}]);
+  });
+});

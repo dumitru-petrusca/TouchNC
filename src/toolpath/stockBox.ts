@@ -14,7 +14,15 @@ export interface StockMesh {
   removedVolume: number
   levels: number
   warnings: string[]
+  /** Problems only the simulation finds (e.g. a shank passing through the stock), for the messages panel. */
+  issues?: SimIssue[]
   millis: number
+}
+
+/** A warning found by a stock simulation, with the 1-based program lines where it happens. */
+export interface SimIssue {
+  message: string
+  lines: number[]
 }
 
 export const STOCK_COLORS = {

@@ -66,6 +66,8 @@ yet cite Format 7 IDs.
   progress tracking, and parser warnings
 - def {StockBox} = workpiece geometry (`box`, `cylinder`, or `tube`) with origin (`center` or one of
   the four corners), dimensions in millimetres, and `top` (`0`) to `bottom` (`-thickness`)
+- def {NarrowNeckTool} = a program tool with a known flute length whose shank diameter (`TOOL_SD`)
+  is smaller than its cutting diameter, e.g. a Woodruff, keyway or T-slot cutter
 - def {PinConfig} = an ESP32/FluidNC pin assignment (`NO_PIN`, `gpio.<n>`, `i2so.<n>`,
   `uart_channel1.<n>`, or `uart_channel2.<n>`) with optional bias (`:pu`/`:pd`) and polarity
   (`:high`/`:low`)

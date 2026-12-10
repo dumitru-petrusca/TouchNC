@@ -1,4 +1,4 @@
-import {GCodeModel, MoveKind} from './gcodeModel';
+import {GCodeModel, hasNarrowNeck, MoveKind} from './gcodeModel';
 import {StockBox} from './stockBox';
 
 /**
@@ -8,6 +8,8 @@ import {StockBox} from './stockBox';
  *  - 'grid': 3D work (reliefs, surfacing): ball or V tools, many depths, or cutting moves that go
  *    up and down while moving sideways. Height-grid simulation (heightGrid.ts).
  *  - 'unsupported': everything else; the toolpaths are shown but not simulated.
+ * Programs using a Woodruff / keyway cutter (narrow neck) stay 2.5D unless they also use ball or V
+ * tools: only the layers can represent the undercuts they cut.
  */
 
 export type SimMethod = 'layers' | 'grid' | 'unsupported';
@@ -32,10 +34,12 @@ export interface JobStats {
   risingLength: number
   levels: number
   nonFlatTool: boolean
+  /** A tool with a shank narrower than its cutter cuts below the stock top. */
+  narrowNeckTool: boolean
 }
 
 export function jobStats(model: GCodeModel, top = 0): JobStats {
-  let cutLength = 0, risingLength = 0, nonFlatTool = false;
+  let cutLength = 0, risingLength = 0, nonFlatTool = false, narrowNeckTool = false;
   const levels = new Set<number>();
   for (const m of model.moves) {
     if (Math.min(m.z0, m.z1) >= top) {
@@ -43,6 +47,9 @@ export function jobStats(model: GCodeModel, top = 0): JobStats {
     }
     if (m.tool.shape != 'flat') {
       nonFlatTool = true;
+    }
+    if (hasNarrowNeck(m.tool)) {
+      narrowNeckTool = true;
     }
     if (m.kind == MoveKind.Rapid) {
       continue;
@@ -58,7 +65,7 @@ export function jobStats(model: GCodeModel, top = 0): JobStats {
       risingLength += len;
     }
   }
-  return {cutLength, risingLength, levels: levels.size, nonFlatTool};
+  return {cutLength, risingLength, levels: levels.size, nonFlatTool, narrowNeckTool};
 }
 
 export function chooseSimulation(model: GCodeModel, stock: StockBox | undefined, mode: SimMode = 'auto'): SimChoice {
@@ -80,6 +87,9 @@ function autoChoice(model: GCodeModel, stock: StockBox): SimChoice {
   const s = jobStats(model, stock.top);
   if (s.nonFlatTool) {
     return {method: 'grid', reason: 'ball or V tool'};
+  }
+  if (s.narrowNeckTool) {
+    return {method: 'layers', reason: 'undercut (Woodruff) tool'};
   }
   if (s.levels > MAX_LAYER_LEVELS) {
     return {method: 'grid', reason: `${s.levels} cutting depths`};

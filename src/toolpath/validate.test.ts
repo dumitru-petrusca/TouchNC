@@ -18,9 +18,10 @@ describe('G-code validation', () => {
     expect(check(OK_HEADER + 'G0 X0 Y0 Z5\nG1 Z-1 F100\nX20\nG2 X40 Y0 I10 J0\nG0 Z5\nM5\nM30\n')).toEqual([]);
   });
 
-  test('cutting deeper than the flute length', () => {
+  test('[R50] [R94] cutting deeper than the flute length is left to the stock simulation (shank hits)', () => {
+    // stepping down: the first pass cleared the way for the shank, so this is not a problem
     const m = messages('G21 G90 G17\n(TOOL T2 D=6)\n(TOOL_FL=3.)\nM3 S10000\nG0 X0 Y0 Z5\nG1 Z-2 F100\nX10\nZ-4\nX0\nG0 Z5\nM5\nM30\n');
-    expect(m).toEqual(['warning: T2 cuts deeper than its 3.00 mm flute length @8,9']);
+    expect(m).toEqual([]);
   });
 
   test('unsupported codes, with the reason', () => {

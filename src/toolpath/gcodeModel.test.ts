@@ -97,7 +97,7 @@ describe('G-code model', () => {
     expect(override.moves[0].toolDiameter).toBe(8);
   });
 
-  test('GRBL-Post tool lines: type, corner radius, flute length, angle', () => {
+  test('[R48] GRBL-Post tool lines: type, corner radius, flute length, shank diameter, angle', () => {
     const tool = (lines: string) => buildModel(`(TOOL T3 D=6)\n${lines}G1 Z-1\n`, origin()).tools[0];
     const end = tool('(TOOL_CR=0)\n(TOOL_FL=19.)\n(TOOL_TYPE=201.)\n(TOOL_SHAPE=ENDMILL)\n(TOOL_ANGLE=0.)\n');
     expect(end).toMatchObject({diameter: 6, shape: 'flat', cornerRadius: 0, fluteLength: 19, number: 3, kind: 'ENDMILL'});
@@ -112,6 +112,11 @@ describe('G-code model', () => {
     const inch = buildModel('G20\n(TOOL T1 D=0.25)\n(TOOL_CR=0.05)\n(TOOL_FL=0.75)\nG1 Z-0.1\n', origin()).tools[0];
     expect(inch.cornerRadius).toBeCloseTo(1.27);
     expect(inch.fluteLength).toBeCloseTo(19.05);
+    // [R48] shank diameter: TOOL_SD, in active units; 0 means none (the cutting diameter)
+    expect(tool('(TOOL_FL=3.)\n(TOOL_SD=4.)\n')).toMatchObject({fluteLength: 3, shankDiameter: 4});
+    expect(tool('(TOOL_SD=0)\n').shankDiameter).toBeUndefined();
+    const inchShank = buildModel('G20\n(TOOL T1 D=0.75)\n(TOOL_SD=0.25)\nG1 Z-0.1\n', origin()).tools[0];
+    expect(inchShank.shankDiameter).toBeCloseTo(6.35);
     // TOOL_xx lines without a (TOOL ...) comment are ignored
     expect(buildModel('(TOOL_TYPE=202.)\nG1 Z-1\n', origin()).tools[0].shape).toBe('flat');
   });

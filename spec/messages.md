@@ -26,3 +26,5 @@
 - [M15] `"Cannot load preferences; using defaults instead."` (warning log; [R78])
 - [M16] `"Set failed"` alert when saving preferences, `config.yaml`, or a Wi-Fi setting fails.
   (modal alert; [R79], [R84], [R88])
+- [M17] `"T<n> shank hits the stock above its <FL> mm flute length"` (warning log; [R94])
+- [M18] `"3D simulation does not show the undercut cut by T<n>"` (warning log; [R93])

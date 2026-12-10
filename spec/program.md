@@ -74,7 +74,8 @@
   `> 0.005` mm and `> 0.001 * r` is flagged as a bad arc.
 - [R48] Tool and stock metadata are parsed from comments in active units (`G20`/`G21`):
   - `(TOOL [T<n>] D=<dia> [TYPE=FLAT|BALL|V] [ANGLE=<deg>])` and follow-up comments `(TOOL_CR=...)`,
-    `(TOOL_FL=...)`, `(TOOL_TYPE=201..217)`, `(TOOL_SHAPE=...)`, `(TOOL_ANGLE=...)`.
+    `(TOOL_FL=...)` (flute length), `(TOOL_SD=...)` (shank diameter; `0` or missing means the
+    cutting diameter), `(TOOL_TYPE=201..217)`, `(TOOL_SHAPE=...)`, `(TOOL_ANGLE=...)`.
   - Free-text tool descriptions (when no explicit `(TOOL ... D=)` has appeared) parse mm, fractional
     inch, or decimal inch diameters and shapes. If no tool is found, TouchNC assumes a `Ø6.35 mm`
     flat end mill and emits a warning when cutting below `Z0`.
@@ -90,9 +91,9 @@
     `Rapid move (G0) into the stock`.
 - [R50] Validation reports warnings (deduplicated by severity and message, logged once per file and
   stock configuration) for: `$` lines inside a program, `#`/`[`/`<` parameters or `O`-words, `G53`/
-  `G28`/`G30` machine moves, cutting with `S0`, cutting below `stock.bottom - 0.001` mm, cutting
-  deeper than `tool.fluteLength + 0.001` mm, no cuts below `Z0`, X/Y travel exceeding
-  {machineLimits} by `> 0.01` mm, default tool assumption, and missing `M2`/`M30`.
+  `G28`/`G30` machine moves, cutting with `S0`, cutting below `stock.bottom - 0.001` mm, no cuts
+  below `Z0`, X/Y travel exceeding {machineLimits} by `> 0.01` mm, default tool assumption, and
+  missing `M2`/`M30`.
 - [R51] Job time estimation sums rapid move durations (`max(|dx|/rx, |dy|/ry, |dz|/rz)`, using
   configured axis `max_rate_mm_per_min` or `5,000 mm/min` fallback) and feed durations
   (`moveLength / feed`), ignoring acceleration, dwells and tool changes. Remaining time during a run
@@ -134,6 +135,29 @@
   in [U35].
   - [E19] ([R55], [R56]): program with a `TYPE=BALL` tool cutting below `Z0` → auto-selects `3D`
     height-grid worker simulation and hides toolpath overlay lines by default.
+- [R92] When a tool has a flute length `FL`, only its flutes cut. 2.5D: a move piece whose tip spans
+  `zLow`–`zHigh` removes material from `zLow` up to `zHigh + FL` (the stock top when higher), and
+  the undersides of undercuts are drawn in the wall colour. 3D: a grid cell is lowered only when its
+  height is at most the move's highest tip Z over the cell plus `FL`. Tools without a flute length
+  cut all the way up.
+  - [E30] ([R92], [R93], [R94]): `T1` `Ø10` slot to `Z-3` along `Y10` from `X-10` to `X50`, then
+    Woodruff `T2` `Ø20` `TOOL_FL=3` `TOOL_SD=8` along the same line at `Z-6` → 2.5D, material
+    remains above `Z-3` beside the slot, an undercut ceiling at `Z-3`, and no [M17].
+- [R93] A program with no non-flat tools that cuts with a {NarrowNeckTool} chooses `layers` (2.5D),
+  because the 3D grid cannot represent undercuts. When the 3D grid runs anyway, its undercuts are
+  not shown and [M18] is reported for each {NarrowNeckTool}. The tool marker ([R53]) draws the shank
+  above the flutes whenever `TOOL_SD` differs from the cutting diameter.
+- [R94] The shank (diameter `TOOL_SD`, else the cutting diameter) never cuts. Where its footprint,
+  `0.02` mm narrower, passes through stock above the flutes (2.5D: the material left at the end; 3D:
+  the cell height at that move), [M17] is reported with the program lines.
+  Timing: [M17] and [M18] reach the messages panel when the simulation result arrives.
+  Order: after the validation messages; once per file and stock configuration.
+  Overlap: results of superseded simulations are discarded and report nothing.
+  Failure: a failed simulation reports no [M17] or [M18].
+  - [E31] ([R94]): the [E30] Woodruff pass without the `T1` slot → [M17]
+    `T2 shank hits the stock above its 3.00 mm flute length`.
+  - [E32] ([R94]): `T2` `Ø6` `TOOL_FL=3` cutting `Z-2` then `Z-4` along the same path → no [M17]
+    (the first pass cleared the band above the second).
 - [R57] Otherwise: invalid or non-positive numbers entered in [U35] are ignored and do not corrupt
   the stock mesh.
 

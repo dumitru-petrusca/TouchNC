@@ -369,6 +369,27 @@ describe('ToolPathDisplay simulation', () => {
     expect(warnSpy).toHaveBeenCalledWith('G-code preview: 2 rapid moves (G0) cut into the stock');
   });
 
+  test('[R94] [M17] shank hits found by the simulation go to the messages panel once, after the validation', async () => {
+    const issues = [{message: 'T2 shank hits the stock above its 3.00 mm flute length', lines: [6]}];
+    mockSimulateStock.mockImplementation(() => Promise.resolve({...MESH, issues}));
+    const l = load();
+    const order: string[] = [];
+    jest.spyOn(l.messages, 'info').mockImplementation((t: any) => order.push(`info ${t}`));
+    jest.spyOn(l.messages, 'warning').mockImplementation((t: any) => order.push(`warning ${t}`));
+    l.display.setGcodeFile(file('w.nc', CLEAN));
+    document.body.appendChild(l.display.element('preview'));
+    await jest.advanceTimersByTimeAsync(20);
+    await runSimulation();
+    expect(order).toEqual([
+      'info w.nc: checked, no problems found',
+      'warning w.nc: 1 simulation warning',
+      'warning \u2022 T2 shank hits the stock above its 3.00 mm flute length (line 6)',
+    ]);
+    l.display.refresh();  // a redraw with the same result reports nothing again
+    await runSimulation();
+    expect(order).toHaveLength(3);
+  });
+
   test('a failed simulation is shown in the status line', async () => {
     mockSimulateStock.mockImplementation(() => Promise.reject(new Error('boom')));
     const {root} = await mounted(CLEAN);

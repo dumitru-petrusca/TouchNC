@@ -754,4 +754,28 @@ describe('Viewer3D tool', () => {
     expect(toolBox(v).max.z).toBeCloseTo(3);
     expect(toolBox(v).max.x).toBeCloseTo(3);
   });
+
+  test('[R93] a Woodruff cutter is drawn with its narrow neck above the flutes', () => {
+    const v = new Viewer3D(container());
+    v.setToolPosition(0, 0, 0, {...flatTool(20, 3), shankDiameter: 8});
+    const pos = inner(v).tool.geometry.getAttribute('position') as THREE.BufferAttribute;
+    let widthLow = 0, widthHigh = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const r = Math.hypot(pos.getX(i), pos.getY(i));
+      if (pos.getZ(i) < 2.9) {
+        widthLow = Math.max(widthLow, r);
+      } else if (pos.getZ(i) > 3.1) {
+        widthHigh = Math.max(widthHigh, r);
+      }
+    }
+    expect(widthLow).toBeCloseTo(10, 3);   // the cutter
+    expect(widthHigh).toBeCloseTo(4, 3);   // the neck
+    expect(toolBox(v).max.z).toBeCloseTo(3 + 10);  // the shank is at least 10 mm long
+  });
+
+  test('[R93] a shank as wide as the cutter adds nothing', () => {
+    const v = new Viewer3D(container());
+    v.setToolPosition(0, 0, 0, {...flatTool(6, 20), shankDiameter: 6});
+    expect(toolBox(v).max.z).toBeCloseTo(20);
+  });
 });
