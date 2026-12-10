@@ -53,7 +53,7 @@ it (e.g. `(1/4 end mill)`) is taken as the tool's description.
 | `COUNTERSINK` | Countersink | point | 90 |
 | `COUNTERBORE` | Counterbore | flat | |
 | `REAMER` | Reamer | flat | |
-| `BORING_BAR` | Boring bar | flat | |
+| `BORE` | Boring bar / boring head | flat | |
 | `TAP` | Tap | flat | |
 | `RADIUS` | Corner rounding mill | flat | |
 | `THREAD_MILL` | Single-point thread mill | flat | |

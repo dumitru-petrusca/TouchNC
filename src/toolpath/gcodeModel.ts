@@ -161,7 +161,7 @@ export const TOOL_TYPES: { [type: string]: { shape: ToolShape, angle?: number, t
   TAPERED_BULL: {shape: 'bull', tapered: true},
   DRILL: {shape: 'v', angle: 118}, CENTER_DRILL: {shape: 'v', angle: 90}, SPOT_DRILL: {shape: 'v', angle: 90},
   COUNTERSINK: {shape: 'v', angle: 90}, CHAMFER: {shape: 'v', angle: 90}, V: {shape: 'v'},
-  COUNTERBORE: {shape: 'flat'}, REAMER: {shape: 'flat'}, BORING_BAR: {shape: 'flat'}, TAP: {shape: 'flat'},
+  COUNTERBORE: {shape: 'flat'}, REAMER: {shape: 'flat'}, BORE: {shape: 'flat'}, TAP: {shape: 'flat'},
   RADIUS: {shape: 'flat'}, THREAD_MILL: {shape: 'flat'}, THREAD_MILL_MULTI: {shape: 'flat'},
   DOVETAIL: {shape: 'flat'}, WOODRUFF: {shape: 'flat'}, LOLLIPOP: {shape: 'ball'}, FACE: {shape: 'flat'},
 };
@@ -169,7 +169,7 @@ export const TOOL_TYPES: { [type: string]: { shape: ToolShape, angle?: number, t
 /** CAMWorks milling tool type codes (TOOL_TYPE in older GRBL-Post files) as standard types. */
 export const CAM_TOOL_TYPES: { [code: number]: string } = {
   201: 'FLAT', 202: 'BALL', 203: 'BULL', 221: 'TAPERED_FLAT', 222: 'TAPERED_BALL', 223: 'TAPERED_BULL',
-  204: 'DRILL', 205: 'BORING_BAR', 206: 'REAMER', 207: 'TAP', 208: 'CENTER_DRILL', 209: 'RADIUS',
+  204: 'DRILL', 205: 'BORE', 206: 'REAMER', 207: 'TAP', 208: 'CENTER_DRILL', 209: 'RADIUS',
   210: 'COUNTERSINK', 211: 'THREAD_MILL', 212: 'THREAD_MILL_MULTI', 213: 'DOVETAIL', 214: 'WOODRUFF',
   216: 'LOLLIPOP', 217: 'FACE',
 };
@@ -177,7 +177,7 @@ export const CAM_TOOL_TYPES: { [code: number]: string } = {
 /** Names written by older GRBL-Post versions in (TOOL_SHAPE=...), as standard types. */
 const OLD_TOOL_NAMES: { [name: string]: string } = {
   ENDMILL: 'FLAT', BALLNOSE: 'BALL', HOGNOSE: 'BULL', TAPERED_ENDMILL: 'TAPERED_FLAT',
-  TAPERED_BALLNOSE: 'TAPERED_BALL', TAPERED_HOGNOSE: 'TAPERED_BULL', BORE: 'BORING_BAR', REAM: 'REAMER',
+  TAPERED_BALLNOSE: 'TAPERED_BALL', TAPERED_HOGNOSE: 'TAPERED_BULL', REAM: 'REAMER',
   CORNER_ROUND: 'RADIUS', SP_THREAD_MILL: 'THREAD_MILL', MP_THREAD_MILL: 'THREAD_MILL_MULTI',
   KEYWAY: 'WOODRUFF', FACEMILL: 'FACE',
 };
