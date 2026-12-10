@@ -134,8 +134,8 @@ describe('G-code model', () => {
     expect(tool('(TOOL T3 TYPE=COUNTERSINK D=10.)')).toMatchObject({shape: 'v', angle: 90});
     expect(tool('(TOOL T4 TYPE=BULL D=6. CR=1.)')).toMatchObject({shape: 'bull', cornerRadius: 1});
     expect(tool('(TOOL T4 TYPE=FLAT D=6. CR=1.)')).toMatchObject({shape: 'bull', cornerRadius: 1, kind: 'FLAT'});
-    expect(tool('(TOOL T5 TYPE=TAPERED_BALL D=1. CR=0.5 FL=20. SD=6. TAPER=1.5)')).toMatchObject(
-        {shape: 'ball', kind: 'TAPERED_BALL', taper: 1.5, diameter: 1});
+    expect(tool('(TOOL T5 TYPE=TAPER_BALL D=1. CR=0.5 FL=20. SD=6. TAPER=1.5)')).toMatchObject(
+        {shape: 'ball', kind: 'TAPER_BALL', taper: 1.5, diameter: 1});
     expect(tool('(TOOL T5 TYPE=FLAT D=6. TAPER=1.5)').taper).toBeUndefined();  // only tapered types have a taper
     // older forms: TYPE=BALL|V, a CAMWorks code as TYPE, no TYPE at all
     expect(tool('(TOOL T6 D=6 TYPE=V ANGLE=60)')).toMatchObject({shape: 'v', angle: 60});
@@ -146,7 +146,7 @@ describe('G-code model', () => {
     expect(inch.diameter).toBeCloseTo(19.05);
     expect(inch.fluteLength).toBeCloseTo(3.175);
     expect(inch.shankDiameter).toBeCloseTo(6.35);
-    expect(tool('(TOOL T7 TYPE=TAPERED_FLAT D=0.125 TAPER=2.)', 'G20').taper).toBe(2);
+    expect(tool('(TOOL T7 TYPE=TAPER_FLAT D=0.125 TAPER=2.)', 'G20').taper).toBe(2);
   });
 
   test('progress offsets point at the end of the source line', () => {

@@ -271,7 +271,7 @@ describe('choosing the simulation for Woodruff cutters', () => {
 describe('tapered tools in the height grid', () => {
   test('[E34] [R95] a tapered flat end mill cuts sloped walls along its taper', () => {
     const tan10 = Math.tan(10 * Math.PI / 180);
-    const {heightAt} = grid('(TOOL T1 TYPE=TAPERED_FLAT D=2 FL=10 TAPER=10)\nG0 X5 Y10 Z5\nG1 Z-5 F100\nX35\n');
+    const {heightAt} = grid('(TOOL T1 TYPE=TAPER_FLAT D=2 FL=10 TAPER=10)\nG0 X5 Y10 Z5\nG1 Z-5 F100\nX35\n');
     expect(heightAt(20, 10)).toBeCloseTo(-5, 4);
     expect(heightAt(20, 11)).toBeCloseTo(-5, 4);                    // the tip radius
     expect(heightAt(20, 11.5)).toBeCloseTo(-5 + 0.5 / tan10, 3);   // on the taper
@@ -314,7 +314,7 @@ describe('tapered tools in the height grid', () => {
   });
 
   test('[R95] tapered tools are simulated on the grid', () => {
-    const model = buildModel('(TOOL T1 TYPE=TAPERED_FLAT D=2 FL=10 TAPER=3)\nG0 X0 Y0\nG1 Z-1 F100\nX20\n', origin());
+    const model = buildModel('(TOOL T1 TYPE=TAPER_FLAT D=2 FL=10 TAPER=3)\nG0 X0 Y0\nG1 Z-1 F100\nX20\n', origin());
     expect(chooseSimulation(model, defaultStock(model)).method).toBe('grid');
   });
 });

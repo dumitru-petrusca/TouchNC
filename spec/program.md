@@ -77,8 +77,8 @@
   - `(TOOL T<n> TYPE=<type> D=<dia> [CR=] [FL=] [SD=] [ANGLE=] [TAPER=])`: corner radius, flute
     length, shank diameter (`0` or missing: the cutting diameter), point angle (`0` or missing: the
     type's default), and side taper (tapered types only). `TYPE` is a standard type (`FLAT`, `BALL`,
-    `BULL`, `TAPERED_FLAT`, `DRILL`, `WOODRUFF`, … per the document), which sets the simulated
-    shape, else a CAMWorks code or a shape word (`BALL`, `V`).
+    `BULL`, `TAPER_FLAT`, `DRILL`, `WOODRUFF`, … per the document), which sets the simulated shape,
+    else a CAMWorks code or a shape word (`BALL`, `V`).
   - Older follow-up comments `(TOOL_CR=...)`, `(TOOL_FL=...)`, `(TOOL_SD=...)`,
     `(TOOL_TYPE=201..223)`, `(TOOL_SHAPE=...)`, `(TOOL_ANGLE=...)` amend the `(TOOL ...)` before
     them.
@@ -169,7 +169,7 @@
 - [R95] A tool with a `TAPER` (tapered types only) cuts with a cone tangent to its tip shape (flat,
   ball or bull nose), out to where the cone reaches the flute length or the stock top. Such programs
   choose `grid` (3D), and the tool marker ([R53]) widens along the taper.
-  - [E34] ([R95]): `(TOOL T1 TYPE=TAPERED_FLAT D=2 FL=10 TAPER=10)` cutting at `Z-5` → floor `Ø2 mm`
+  - [E34] ([R95]): `(TOOL T1 TYPE=TAPER_FLAT D=2 FL=10 TAPER=10)` cutting at `Z-5` → floor `Ø2 mm`
     wide, wall `0.5 mm` beyond it at `Z-5 + 0.5 / tan 10°`, reaching the top `1.88 mm` from the
     path.
 - [R57] Otherwise: invalid or non-positive numbers entered in [U35] are ignored and do not corrupt

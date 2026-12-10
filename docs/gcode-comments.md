@@ -44,9 +44,9 @@ it (e.g. `(1/4 end mill)`) is taken as the tool's description.
 | `FLAT` | Flat end mill | flat | |
 | `BALL` | Ball end mill | ball | |
 | `BULL` | Bull nose end mill (`CR`) | bull nose | |
-| `TAPERED_FLAT` | Tapered flat end mill (`TAPER`) | flat, tapered sides | |
-| `TAPERED_BALL` | Tapered ball end mill (`TAPER`) | ball, tapered sides | |
-| `TAPERED_BULL` | Tapered bull nose end mill (`CR`, `TAPER`) | bull nose, tapered sides | |
+| `TAPER_FLAT` | Tapered flat end mill (`TAPER`) | flat, tapered sides | |
+| `TAPER_BALL` | Tapered ball end mill (`TAPER`) | ball, tapered sides | |
+| `TAPER_BULL` | Tapered bull nose end mill (`CR`, `TAPER`) | bull nose, tapered sides | |
 | `DRILL` | Twist drill | point | 118 |
 | `CENTER_DRILL` | Center drill | point | 90 |
 | `SPOT_DRILL` | Spot drill | point | 90 |
@@ -72,7 +72,7 @@ it (e.g. `(1/4 end mill)`) is taken as the tool's description.
 (TOOL T1 TYPE=FLAT D=6.35 CR=0 FL=19. SD=6.35)
 (TOOL T2 TYPE=WOODRUFF D=20. CR=0 FL=3. SD=8.)
 (TOOL T3 TYPE=DRILL D=5. CR=0 FL=40. SD=5. ANGLE=118.)
-(TOOL T4 TYPE=TAPERED_BALL D=1. CR=0.5 FL=20. SD=6. TAPER=1.5)
+(TOOL T4 TYPE=TAPER_BALL D=1. CR=0.5 FL=20. SD=6. TAPER=1.5)
 ```
 
 ## Older forms, still read
