@@ -162,7 +162,7 @@ export const TOOL_TYPES: { [type: string]: { shape: ToolShape, angle?: number, t
   DRILL: {shape: 'v', angle: 118}, CENTER_DRILL: {shape: 'v', angle: 90}, SPOT_DRILL: {shape: 'v', angle: 90},
   COUNTERSINK: {shape: 'v', angle: 90}, CHAMFER: {shape: 'v', angle: 90}, V: {shape: 'v'},
   COUNTERBORE: {shape: 'flat'}, REAMER: {shape: 'flat'}, BORE: {shape: 'flat'}, TAP: {shape: 'flat'},
-  RADIUS: {shape: 'flat'}, THREAD_MILL: {shape: 'flat'}, THREAD_MILL_MULTI: {shape: 'flat'},
+  RADIUS: {shape: 'flat'}, THREAD_SP: {shape: 'flat'}, THREAD_MP: {shape: 'flat'},
   DOVETAIL: {shape: 'flat'}, WOODRUFF: {shape: 'flat'}, LOLLIPOP: {shape: 'ball'}, FACE: {shape: 'flat'},
 };
 
@@ -170,7 +170,7 @@ export const TOOL_TYPES: { [type: string]: { shape: ToolShape, angle?: number, t
 export const CAM_TOOL_TYPES: { [code: number]: string } = {
   201: 'FLAT', 202: 'BALL', 203: 'BULL', 221: 'TAPER_FLAT', 222: 'TAPER_BALL', 223: 'TAPER_BULL',
   204: 'DRILL', 205: 'BORE', 206: 'REAMER', 207: 'TAP', 208: 'CENTER_DRILL', 209: 'RADIUS',
-  210: 'COUNTERSINK', 211: 'THREAD_MILL', 212: 'THREAD_MILL_MULTI', 213: 'DOVETAIL', 214: 'WOODRUFF',
+  210: 'COUNTERSINK', 211: 'THREAD_SP', 212: 'THREAD_MP', 213: 'DOVETAIL', 214: 'WOODRUFF',
   216: 'LOLLIPOP', 217: 'FACE',
 };
 
@@ -179,7 +179,8 @@ const OLD_TOOL_NAMES: { [name: string]: string } = {
   ENDMILL: 'FLAT', BALLNOSE: 'BALL', HOGNOSE: 'BULL', TAPERED_ENDMILL: 'TAPER_FLAT',
   TAPERED_BALLNOSE: 'TAPER_BALL', TAPERED_HOGNOSE: 'TAPER_BULL', REAM: 'REAMER',
   TAPERED_FLAT: 'TAPER_FLAT', TAPERED_BALL: 'TAPER_BALL', TAPERED_BULL: 'TAPER_BULL',
-  CORNER_ROUND: 'RADIUS', SP_THREAD_MILL: 'THREAD_MILL', MP_THREAD_MILL: 'THREAD_MILL_MULTI',
+  CORNER_ROUND: 'RADIUS', SP_THREAD_MILL: 'THREAD_SP', MP_THREAD_MILL: 'THREAD_MP',
+  THREAD_MILL: 'THREAD_SP', THREAD_MILL_MULTI: 'THREAD_MP',
   KEYWAY: 'WOODRUFF', FACEMILL: 'FACE',
 };
 

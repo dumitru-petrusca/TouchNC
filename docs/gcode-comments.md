@@ -56,8 +56,8 @@ it (e.g. `(1/4 end mill)`) is taken as the tool's description.
 | `BORE` | Boring bar / boring head | flat | |
 | `TAP` | Tap | flat | |
 | `RADIUS` | Corner rounding mill | flat | |
-| `THREAD_MILL` | Single-point thread mill | flat | |
-| `THREAD_MILL_MULTI` | Multi-point thread mill | flat | |
+| `THREAD_SP` | Single-point thread mill | flat | |
+| `THREAD_MP` | Multi-point thread mill | flat | |
 | `DOVETAIL` | Dovetail cutter | flat | |
 | `WOODRUFF` | Woodruff / keyway / T-slot cutter (`SD` < `D`) | flat, narrow neck | |
 | `LOLLIPOP` | Lollipop (undercut ball) | ball | |
