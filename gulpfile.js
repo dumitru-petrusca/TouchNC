@@ -8,7 +8,6 @@ import merge from 'merge-stream';
 import del from 'del';
 import gzip from 'gulp-gzip';
 import htmlmin from 'gulp-htmlmin';
-import smoosher from 'gulp-smoosher';
 import size from 'gulp-size';
 import {rollup} from 'rollup';
 import resolve from '@rollup/plugin-node-resolve';
@@ -17,6 +16,8 @@ import gulpSass from 'gulp-sass';
 import * as sass from 'sass';
 import {build} from 'electron-builder';
 import fs from 'fs';
+import path from 'path';
+import {Transform} from 'stream';
 
 function parseArgs() {
   let args = {};
@@ -85,6 +86,31 @@ function min() {
   );
 }
 
+function inlineSmooshedAssets() {
+  return new Transform({
+    objectMode: true,
+    transform(file, _enc, cb) {
+      if (!file.isBuffer()) {
+        return cb(null, file);
+      }
+      try {
+        const base = file.base;
+        const html = file.contents.toString('utf8').replace(
+            /<!--\s*smoosh\s*-->([\s\S]*?)<!--\s*endsmoosh\s*-->/g,
+            (_block, inner) => inner
+                .replace(/<link\b[^>]*\bhref=["']([^"']+)["'][^>]*\/?>/gi,
+                    (_m, href) => `<style>${fs.readFileSync(path.join(base, href), 'utf8')}</style>`)
+                .replace(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*><\/script>/gi,
+                    (_m, src) => `<script>${fs.readFileSync(path.join(base, src), 'utf8')}</script>`));
+        file.contents = Buffer.from(html, 'utf8');
+        cb(null, file);
+      } catch (err) {
+        cb(err);
+      }
+    }
+  });
+}
+
 function html() {
   return merge(
       gulp.src(['images/**/*.*'])
@@ -92,7 +118,7 @@ function html() {
       gulp.src(['index.html'])
           .pipe(removeCode({production: true}))
           .pipe(removeCode({cleanheader: true}))
-          .pipe(smoosher())
+          .pipe(inlineSmooshedAssets())
           .pipe(htmlmin({collapseWhitespace: true, minifyCSS: true}))
           .pipe(gulp.dest('dist'))
   );

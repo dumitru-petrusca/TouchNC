@@ -1,6 +1,6 @@
 # Spec: TouchNC
 Type: Graphical
-Format: 7
+Format: 0.1
 
 ## Files
 - [Connection](connection.md): startup, FluidNC transport, watchdog, status and pin diagnostics
@@ -41,7 +41,21 @@ Units: Millimetres (`G21`) internally for positions, limits, preferences and too
 millimetres (2 decimals) or inches (`G20`, 3 decimals); feed in `mm/min` or `in/min`; durations in
 milliseconds; sizes in bytes.
 Status: Implemented; specification authored retroactively from the codebase. Existing tests do not
-yet cite Format 7 IDs.
+yet cite Format 0.1 IDs.
+Next I: 10
+Next T: 4
+Next U: 61
+Next R: 96
+Next E: 35
+Next F: 5
+Next N: 6
+Next C: 5
+Next M: 19
+Next P: 7
+Next B: 15
+Next D: 9
+Next X: 8
+Next Q: 11
 
 ## Defs
 - def {MachineType} = `MILL` or `LATHE`, declared by FluidNC in `[ESP800]` `meta:machine=...`
