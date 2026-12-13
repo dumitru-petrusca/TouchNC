@@ -325,4 +325,30 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     expect(latin1(sdFile)).toContain('"shape":"tube"');
     expect(Buffer.from(stripCamBlock(sdFile)).equals(Buffer.from(ROUNDED))).toBe(true);
   });
+
+  test('[R138] [R140] [R143] opening a plain STEP file with an existing localStorage plan migrates it into the file on save/close', async () => {
+    const p = plan(1, 'Reference endmill', {type: 'FLAT', diameterMm: 10});
+    saveModelPlan(stepFingerprint(ROUNDED), 'rounded-cube.step', p);
+    let flushBeforeClose: (() => Promise<void>) | undefined;
+    const bridge = {
+      grantFile: jest.fn(async () => '/cad/rounded-cube.step'),
+      writeStep: jest.fn(async (filePath: string) => ({ok: true, path: filePath, diverted: false})),
+      saveSession: jest.fn(async (_s: any) => true),
+      loadSession: jest.fn(async () => null),
+      clearSession: jest.fn(async () => true),
+      onFlushBeforeClose: jest.fn((h: () => Promise<void>) => (flushBeforeClose = h)),
+    };
+    (window as any).touchncCam = bridge;
+    mountCam();
+    await loadLocal(ROUNDED);
+    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (2)');
+    expect(bridge.writeStep).not.toHaveBeenCalled();  // still debounced (2 s)
+    await flushBeforeClose!();
+    expect(bridge.writeStep).toHaveBeenCalledTimes(1);
+    const [writtenPath, bytes] = bridge.writeStep.mock.calls[0] as unknown as [string, Uint8Array];
+    expect(writtenPath).toBe('/cad/rounded-cube.step');
+    expect(latin1(bytes)).toContain('/* TOUCHNC-CAM v1');
+    expect(latin1(bytes)).toContain('"name":"Ball pocket"');
+    expect(Buffer.from(stripCamBlock(bytes)).equals(Buffer.from(ROUNDED))).toBe(true);
+  });
 });

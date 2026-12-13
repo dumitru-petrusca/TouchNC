@@ -688,8 +688,9 @@
     fingerprint and toolpath cache keys.
 - [R138] Loading a STEP file with a valid CAM block restores the embedded plan, validated against
   the model like [R120] (invalid setups, faces, edges and IDs dropped); `localStorage` is used only
-  for a file without a block. A malformed block (bad JSON, wrong format or version, no setup) logs
-  [M19] and the model loads as without a block.
+  for a file without a block, and when a `localStorage` plan is restored for a file with no CAM
+  block yet, it is scheduled to be saved back into that file ([R140], [R141]). A malformed block
+  (bad JSON, wrong format or version, no setup) logs [M19] and the model loads as without a block.
   - [E74] ([R138], [M19]): a block whose JSON is cut short logs
     `Body.STEP: CAM plan in the file is unreadable; ignored.` and the model loads with its
     `localStorage` plan, or the guessed `Setup 1` and `Plan (0)`.

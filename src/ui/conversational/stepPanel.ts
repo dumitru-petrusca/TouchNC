@@ -543,7 +543,8 @@ export class StepPanel {
     const fingerprint = stepFingerprint(geometry);
     const embedded = readEmbeddedPlan(bytes, model);
     let restored: { plan: MachiningPlan, activeSetupName?: string } | undefined;
-    let saveBack = false;
+    let renumbered = false;
+    let migratedFromStorage = false;
     let skipped = false;
     if (embedded.status == 'ok') {
       const imported = await this.importEmbeddedPlan(token, embedded, fileName);
@@ -552,7 +553,7 @@ export class StepPanel {
       }
       if (imported) {
         restored = {plan: imported.plan, activeSetupName: embedded.activeSetupName};
-        saveBack = imported.renumbered;
+        renumbered = imported.renumbered;
       } else {
         skipped = true;  // Skip plan: the model opens with a fresh plan ([R139])
       }
@@ -560,8 +561,12 @@ export class StepPanel {
       console.log(`CAM block of ${fileName} ignored: ${embedded.reason}`);
       messages.warning(`${fileName}: CAM plan in the file is unreadable; ignored.`);
     }
-    if (!skipped) {
-      restored ??= loadModelPlan(fingerprint, model);
+    if (!skipped && !restored) {
+      restored = loadModelPlan(fingerprint, model);
+      // Migrate a localStorage-only plan into a plain STEP file on the normal save schedule ([R138]).
+      if (restored && embedded.status == 'none') {
+        migratedFromStorage = true;
+      }
     }
     this.closePlanFile();
     this.loading = false;
@@ -599,10 +604,17 @@ export class StepPanel {
       this.showAlert(this.viewerError);
     }
     this.renderState();
-    if (saveBack) {
+    if (renumbered) {
       this.persistPlan();  // the plan's tools were renumbered ([R139])
-    } else if (!fromRestore) {
-      void saveLastCamSession({fileName, source, sourcePath, bytes});
+    } else {
+      if (migratedFromStorage) {
+        const build = this.planBytesBuilder();
+        this.planBytes = build;
+        this.planFile?.changed(build);
+      }
+      if (!fromRestore) {
+        void saveLastCamSession({fileName, source, sourcePath, bytes});
+      }
     }
   }
 
