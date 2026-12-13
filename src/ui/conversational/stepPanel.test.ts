@@ -1,0 +1,859 @@
+/**
+ * DOM tests for the CAM tab: STEP 3D model viewer + Gemini AI Assistant
+ * ([U61]–[U67], [R66], [R74], [R96]–[R102], [I8]).
+ */
+
+let lastViewer: any;
+let lastSelectionCb: ((sel: any) => void) | undefined;
+
+jest.mock('../../step/stepViewer3d', () => {
+  class StepViewer3D {
+    setModel = jest.fn();
+    setPartVisible = jest.fn();
+    setShowEdges = jest.fn();
+    setShowAxes = jest.fn();
+    setSetupOverlay = jest.fn();
+    setSimulatedStock = jest.fn();
+    setSimulatedPathsVisible = jest.fn();
+    setSimulatedStockVisible = jest.fn();
+    isSimulatedStockActive = jest.fn(() => false);
+    selectFace = jest.fn();
+    selectFaces = jest.fn(() => []);
+    selectEdges = jest.fn(() => []);
+    clearSelection = jest.fn();
+    focusSelection = jest.fn();
+    capturePngBase64 = jest.fn(() => 'FAKEPNG');
+    setView = jest.fn();
+    fit = jest.fn();
+    resize = jest.fn();
+    dispose = jest.fn();
+    constructor(_container: HTMLElement, onSelectionChanged?: (sel: any) => void) {
+      lastViewer = this;
+      lastSelectionCb = onSelectionChanged;
+    }
+  }
+  return {StepViewer3D};
+});
+
+jest.mock('./preview3d', () => ({
+  ConversationalPreview3D: class {
+    root = document.createElement('div');
+    setVisible = jest.fn();
+    updateToolPosition = jest.fn();
+    renderProgram = jest.fn(() => ({valid: true, durationText: '~0:10', passes: 1, errors: [], warnings: []}));
+  },
+}));
+
+jest.mock('../../toolpath/stockSim', () => ({
+  simulateStock: jest.fn(async () => ({
+    positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]),
+    colors: new Float32Array([0.8, 0.7, 0.5, 0.8, 0.7, 0.5, 0.8, 0.7, 0.5]),
+    legend: [],
+    volume: 100,
+    removedVolume: 12,
+    levels: 1,
+    warnings: [],
+    millis: 1,
+  })),
+}));
+
+jest.mock('../program', () => ({
+  loadGeneratedGCode: jest.fn(),
+  runLoadedProgram: jest.fn(),
+}));
+
+jest.mock('../../http/http', () => ({
+  ...jest.requireActual('../../http/http'),
+  sendCommandAndGetStatus: jest.fn(() => Promise.resolve()),
+}));
+
+const selectTabMock = jest.fn();
+jest.mock('../tabs', () => ({selectTab: (...args: any[]) => selectTabMock(...args)}));
+
+let lastFSDialogArgs: any;
+jest.mock('../../fs/fsdialog', () => ({
+  FSDialog: class {
+    constructor(type: any, action: any, filter?: any) {
+      lastFSDialogArgs = {type, action, filter};
+    }
+  },
+}));
+
+class NoopResizeObserver {
+  observe() {}
+  disconnect() {}
+}
+(globalThis as any).ResizeObserver = NoopResizeObserver;
+(globalThis as any).requestAnimationFrame = (cb: FrameRequestCallback) => {
+  cb(0);
+  return 1;
+};
+(globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
+
+import * as fs from 'fs';
+import * as path from 'path';
+import {manualPage} from '../conversational';
+import {camPage} from '../camPage';
+
+/** Builds the CAM tab and selects it (its content joins the page, then onSelect runs). */
+function mountCam() {
+  const page = camPage();
+  document.body.appendChild(page.content);
+  page.onSelect?.();
+  return page;
+}
+import {FSFile, FSType} from '../../fs/fs';
+import {processModal} from '../../machine/modal';
+import {messages} from '../../messages/messages';
+import {preferences, TAB_PREFERENCES, TAB_PROGRAM} from '../../config/preferences';
+import {loadGeneratedGCode} from '../program';
+import {preferencesChannel} from '../../events/eventbus';
+import {OcctResult} from '../../step/stepModel';
+import {resetOcctLoaderForTests, setStepParserForTests} from '../../step/occtLoader';
+import {sendCommandAndGetStatus} from '../../http/http';
+import {tools} from '../../machine/tools';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const occtImportJs: () => Promise<{
+  ReadStepFile(bytes: Uint8Array, params: { linearUnit: string } | null): OcctResult
+}> = require('occt-import-js');
+
+const CUBE_BYTES = new Uint8Array(fs.readFileSync(path.join(__dirname, '../../step/testdata/cube-10x10.stp')));
+const ROUNDED_BYTES = new Uint8Array(fs.readFileSync(path.join(__dirname, '../../step/testdata/rounded-cube.step')));
+let cubeOcctResult: OcctResult;
+let roundedOcctResult: OcctResult;
+
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+beforeAll(async () => {
+  const occt = await occtImportJs();
+  cubeOcctResult = occt.ReadStepFile(CUBE_BYTES, {linearUnit: 'millimeter'});
+  roundedOcctResult = occt.ReadStepFile(ROUNDED_BYTES, {linearUnit: 'millimeter'});
+});
+
+beforeEach(() => {
+  document.body.innerHTML = '';
+  localStorage.clear();
+  lastViewer = undefined;
+  lastSelectionCb = undefined;
+  lastFSDialogArgs = undefined;
+  selectTabMock.mockClear();
+  resetOcctLoaderForTests();
+  processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
+  messages.clear();
+  jest.spyOn(preferences, 'geminiApiKey').mockReturnValue('');
+  jest.spyOn(preferences, 'geminiModel').mockReturnValue('gemini-4-hydrogen');
+  jest.spyOn(preferences, 'geminiThinkingLevel').mockReturnValue('medium');
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
+  test('[R96] [R99] [R66] the CAM tab has only the file bar above the viewport and inspector; Manual no longer has CAM', () => {
+    const page = mountCam();
+
+    expect(page.primaryAction).toBeUndefined();
+    expect(page.anchor).toBeUndefined();
+    const rows = [...page.content.children] as HTMLElement[];
+    expect(rows).toHaveLength(2);
+    expect(rows[0].id).toBe('cam-top-bar');
+    expect(rows[0].querySelector('#cam-file-bar')).not.toBeNull();
+    expect([...rows[0].querySelectorAll('button')].map(b => b.id)).toEqual(['step-open-local', 'step-open-sd', 'step-clear', 'cam-plan-generate', 'cam-fullscreen']);
+    // fullscreen stays usable while a program runs ([R16]): it is outside the locked file bar
+    expect(document.getElementById('cam-fullscreen')!.closest('[data-unsafe-while-running]')).toBeNull();
+    expect(rows[1].querySelector('#step-preview-3d')).not.toBeNull();
+    expect(rows[1].querySelector('#step-setup')).not.toBeNull();
+    expect(document.querySelector('#wpos-x, #active-state, #units')).toBeNull();  // no DRO or nav bar
+
+    expect(document.getElementById('step-empty')!.style.display).toBe('flex');
+    expect(document.getElementById('step-details')!.style.display).toBe('none');
+    expect((document.getElementById('step-clear') as HTMLButtonElement).disabled).toBe(true);
+
+    // the Manual page no longer offers CAM; a saved 'cam' selection falls back to MDI
+    document.body.innerHTML = '';
+    localStorage.setItem('touchnc.manual', JSON.stringify({op: 'cam'}));
+    const manual = manualPage();
+    document.body.appendChild(manual.content);
+    expect(document.getElementById('manual-op-cam')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('touchnc.manual')!).op).toBe('mdi');
+  });
+
+  test('[E35] [E37] [R96] [R97] [R98] [R99] loads local STEP file, inspects face, switches G21/G20 units, and clears', async () => {
+    const parseSpy = jest.fn(async () => cubeOcctResult);
+    setStepParserForTests(parseSpy);
+
+    mountCam();
+    (document.getElementById('cam-tab-inspect') as HTMLButtonElement).click();
+
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([CUBE_BYTES], 'Cube 10x10.stp', {type: 'application/step'});
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => CUBE_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    await flush();
+    await flush();
+
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+    expect(document.getElementById('step-title')!.textContent).toBe('Cube 10x10.stp');
+    expect(document.getElementById('step-meta')!.textContent).toContain('10.00 \u00d7 10.00 \u00d7 10.00 mm');
+    expect(document.getElementById('step-meta')!.textContent).toContain('1 part \u00b7 6 faces');
+    expect(document.getElementById('step-empty')!.style.display).toBe('none');
+    expect((document.getElementById('step-clear') as HTMLButtonElement).disabled).toBe(false);
+    expect(lastViewer.setModel).toHaveBeenCalledTimes(1);
+
+    // Simulate tapping face #1 on the 3D viewport -> [E37] [R98]
+    const loadedModel = lastViewer.setModel.mock.calls[0][0];
+    lastSelectionCb!({faces: [loadedModel.faces[0]], edges: []});
+    const faceCard = document.getElementById('step-face-info')!;
+    expect(faceCard.textContent).toContain('Face #1');
+    expect(faceCard.textContent).toContain('Planar');
+    expect(faceCard.textContent).toContain('100.00 mm\u00b2');
+
+    // Hovering an edge shows its label; clicking it shows the edge card ([E41], [R103]).
+    const hoverEl = document.getElementById('step-hover')!;
+    expect(hoverEl.style.display).toBe('none');
+    lastViewer.onHoverChanged(loadedModel.edges[9]);
+    expect(hoverEl.style.display).toBe('');
+    expect(hoverEl.textContent).toBe('Edge #10 \u00b7 Straight \u00b7 10.00 mm');
+    lastViewer.onHoverChanged(undefined);
+    expect(hoverEl.style.display).toBe('none');
+    lastSelectionCb!({faces: [], edges: [loadedModel.edges[9]]});
+    expect(faceCard.textContent).toContain('Edge #10');
+    expect(faceCard.textContent).toContain('#3, #4');
+    lastSelectionCb!({faces: [loadedModel.faces[0]], edges: []});
+
+    // Switch to inches (G20): reformats dimensions & face area without re-parsing ([R99]).
+    processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T1 F0 S0]');
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+    expect(document.getElementById('step-meta')!.textContent).toContain('0.394 \u00d7 0.394 \u00d7 0.394 in');
+    expect(faceCard.textContent).toContain('0.155 in\u00b2');
+
+    // Toggle part visibility, edges, axes, and camera views ([R97], [R98]).
+    (document.getElementById('step-part-0') as HTMLButtonElement).click();
+    expect(lastViewer.setPartVisible).toHaveBeenCalledWith(0, false);
+    (document.getElementById('step-view-top') as HTMLButtonElement).click();
+    expect(lastViewer.setView).toHaveBeenCalledWith('top');
+    (document.getElementById('step-toggle-edges') as HTMLButtonElement).click();
+    expect(lastViewer.setShowEdges).toHaveBeenCalledWith(false);
+    (document.getElementById('step-axes-btn') as HTMLButtonElement).click();
+    expect(lastViewer.setShowAxes).toHaveBeenCalledWith(false);
+
+    // Clear resets to empty state ([R97], [R99]).
+    (document.getElementById('step-clear') as HTMLButtonElement).click();
+    expect(document.getElementById('step-empty')!.style.display).toBe('flex');
+    expect((document.getElementById('step-clear') as HTMLButtonElement).disabled).toBe(true);
+    expect(lastViewer.setModel).toHaveBeenLastCalledWith(undefined);
+  });
+
+  test('[E38] [E39] [R100] [R101] [R102] Assistant prompts for key, then chats with tools, highlights selection, and escapes HTML', async () => {
+    setStepParserForTests(async () => cubeOcctResult);
+    mountCam();
+
+    // Without API key: shows prompt and opens Preferences on click ([E38]).
+    expect(document.getElementById('cam-no-key')!.style.display).toBe('');
+    expect(document.getElementById('cam-chat-active')!.style.display).toBe('none');
+    (document.getElementById('cam-open-prefs') as HTMLButtonElement).click();
+    expect(selectTabMock).toHaveBeenCalledWith(TAB_PREFERENCES);
+
+    // Configure key & fire preferencesChannel -> chat composer activates.
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    preferencesChannel.sendEvent();
+    expect(document.getElementById('cam-no-key')!.style.display).toBe('none');
+    expect(document.getElementById('cam-chat-active')!.style.display).toBe('');
+
+    // Load Cube 10x10.stp
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([CUBE_BYTES], 'Cube 10x10.stp');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => CUBE_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    await flush();
+    await flush();
+
+    // Mock Gemini Interactions API: selects Face #4 and Edge #2, then answers with Markdown + <script>.
+    const origFetch = globalThis.fetch;
+    let callCount = 0;
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      callCount++;
+      if (callCount == 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            id: 'int_1',
+            status: 'requires_action',
+            steps: [
+              {type: 'function_call', id: 'c1', name: 'select_faces', arguments: {faceIds: [4]}},
+              {type: 'function_call', id: 'c2', name: 'select_edges', arguments: {edgeIds: [2, 10]}},
+            ],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 'int_2',
+          status: 'completed',
+          steps: [{
+            type: 'model_output',
+            content: [{type: 'text', text: 'Highlighted **Face #4** and edges. <script>bad()</script>'}],
+          }],
+        }),
+      };
+    }) as any;
+
+    try {
+      const input = document.getElementById('cam-chat-input') as HTMLTextAreaElement;
+      // Blank submission is ignored ([R102]).
+      input.value = '   ';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      expect(callCount).toBe(0);
+
+      input.value = 'Highlight the top face and two edges';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      await flush();
+      await flush();
+      await flush();
+
+      expect(lastViewer.selectFaces).toHaveBeenCalledWith([4]);
+      expect(lastViewer.selectEdges).toHaveBeenCalledWith([2, 10]);
+      expect(document.getElementById('cam-selection-bar')!.textContent).toContain('Face #4');
+      expect(document.getElementById('cam-selection-bar')!.textContent).toContain('2 edges');
+
+      const statusEl = document.getElementById('cam-agent-status')!;
+      expect(statusEl.textContent).toContain('Highlighted Face #4');
+      // Expand latest Markdown reply and confirm <script> is escaped ([E38])
+      (document.getElementById('cam-agent-toggle') as HTMLButtonElement).click();
+      const replyEl = document.getElementById('cam-agent-reply')!;
+      expect(replyEl.innerHTML).toContain('<strong>Face #4</strong>');
+      expect(replyEl.innerHTML).not.toContain('<script>');
+
+      // Clear resets session and hides the status strip.
+      (document.getElementById('cam-chat-clear') as HTMLButtonElement).click();
+      expect(statusEl.style.display).toBe('none');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  test('[E43] [R105] add_tool shows an Apply/Cancel card and writes the tool table only after Apply', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    for (let n = 1; n <= 15; n++) tools[n].name = '--';
+    const send = sendCommandAndGetStatus as jest.Mock;
+    send.mockClear();
+
+    mountCam();
+
+    const origFetch = globalThis.fetch;
+    const bodies: any[] = [];
+    globalThis.fetch = jest.fn(async (_u: any, init: any): Promise<any> => {
+      bodies.push(JSON.parse(init.body));
+      const steps = bodies.length == 1
+          ? [{type: 'function_call', id: 'w1', name: 'add_tool', arguments: {name: '6mm ball 2FL'}}]
+          : [{type: 'model_output', content: [{type: 'text', text: 'T1 added; measure it on the Tools page.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `i${bodies.length}`, steps})};
+    }) as any;
+
+    try {
+      const input = document.getElementById('cam-chat-input') as HTMLTextAreaElement;
+      input.value = 'Add a 6 mm ball end mill';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 5; i++) await flush();
+
+      const cardsEl = document.getElementById('cam-agent-cards')!;
+      const statusEl = document.getElementById('cam-agent-status')!;
+      expect(cardsEl.textContent).toContain('Add T1: 6mm ball 2FL');
+      expect(statusEl.textContent).toContain('Waiting for your confirmation');
+      expect(send.mock.calls.map(c => c[0])).toEqual(['$TT']);  // read only, nothing written yet
+
+      (cardsEl.querySelector('.camCardApply') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+
+      expect(send.mock.calls.map(c => c[0])).toEqual(['$TT', '$TT', '$T1=6mm ball 2FL,0', '$TT']);
+      expect(cardsEl.textContent).toContain('Applied');
+      expect(statusEl.textContent).toContain('T1 added; measure it on the Tools page.');
+      expect(JSON.parse(bodies[1].input[0].result[0].text)).toEqual({status: 'applied', number: 1, name: '6mm ball 2FL'});
+
+      // a second proposal cancelled by Cancel: nothing written
+      send.mockClear();
+      bodies.length = 0;
+      input.value = 'Add another';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 5; i++) await flush();
+      expect(cardsEl.querySelector('.camCardCancel')).not.toBeNull();
+      (cardsEl.querySelector('.camCardCancel') as HTMLButtonElement).click();
+      for (let i = 0; i < 5; i++) await flush();
+      expect(send.mock.calls.map(c => c[0])).toEqual(['$TT']);
+      expect(JSON.parse(bodies[1].input[0].result[0].text)).toEqual({status: 'cancelled'});
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  test('[E45] [E46] [R108] [R106] the Plan tab lists operations and tools; tapping selects targets; a new model empties it', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? 'Reference endmill' : '--';
+    setStepParserForTests(async () => roundedOcctResult);
+    mountCam();
+
+    const plan = document.getElementById('cam-tab-plan') as HTMLButtonElement;
+    expect(plan.textContent).toBe('Plan (0)');
+    plan.click();
+    expect(document.getElementById('cam-plan-content')!.childElementCount).toBe(0);
+
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const load = async (bytes = ROUNDED_BYTES, name = 'rounded-cube.step') => {
+      const file = new File([bytes], name);
+      Object.defineProperty(file, 'arrayBuffer', {value: async () => bytes.buffer.slice(0)});
+      Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+      fileInput.dispatchEvent(new Event('change'));
+      for (let i = 0; i < 3; i++) await flush();
+    };
+    await load();
+
+    // the agent writes a plan with set_plan
+    const askForPlan = async () => {
+      const origFetch = globalThis.fetch;
+      let calls = 0;
+      globalThis.fetch = jest.fn(async (): Promise<any> => {
+        calls++;
+        const steps = calls == 1
+            ? [{type: 'function_call', id: 'p1', name: 'set_plan', arguments: {
+              name: 'Rounded cube', material: '6061 aluminium',
+              operations: [
+                {type: 'face', name: 'Facing', faceIds: [6], toolNumber: 1, depthMm: 1, stepoverPercent: 60, feedMmPerMin: 900},
+                {type: 'fillet', name: 'Fillet R5', faceIds: [3], edgeIds: [8, 9], toolDescription: '6mm ball 2FL', notes: 'Finish pass only'},
+              ]}}]
+            : [{type: 'model_output', content: [{type: 'text', text: 'Plan written: 2 operations.'}]}];
+        return {ok: true, status: 200, json: async () => ({id: `p${calls}`, steps})};
+      }) as any;
+      try {
+        const input = document.getElementById('cam-chat-input') as HTMLTextAreaElement;
+        input.value = 'Create a machining plan for this part';
+        (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+        for (let i = 0; i < 6; i++) await flush();
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    };
+    await askForPlan();
+
+    expect(plan.textContent).toBe('Plan (2)');
+    expect(document.getElementById('cam-agent-status')!.textContent).toContain('Plan written: 2 operations.');
+    const pane = document.getElementById('cam-plan-pane')!;
+    // no plan summary or tools-required boxes: each card shows its own tool
+    expect(document.getElementById('cam-plan-info')).toBeNull();
+    expect(document.getElementById('cam-plan-tools')).toBeNull();
+    expect(pane.textContent).toContain('T1 \u00b7 Reference endmill');
+    expect(pane.textContent).toContain('New \u00b7 6mm ball 2FL');
+    const cards = [...pane.querySelectorAll('.camPlanOp')] as HTMLElement[];
+    expect(cards).toHaveLength(2);
+    expect(cards[0].textContent).toContain('1Facing');
+    expect(cards[0].textContent).toContain('TypeFaceSetupSetup 1');
+    expect(cards[0].textContent).toContain('ToolT1 \u00b7 Reference endmill');
+    expect(cards[0].textContent).toContain('Depth1.00 mmStepover60%Feed900 mm/min');
+    expect(cards[1].textContent).not.toMatch(/Face|Edge|#3|#8/);  // targets are selected by tapping, not listed
+    expect(cards[1].textContent).not.toContain('Finish pass only');  // agent notes are not shown
+
+    // tapping card 2 selects face #3 and edges #8, #9 and frames them, without moving the list
+    const list = pane.querySelector('.camPlanList') as HTMLElement;
+    list.scrollTop = 40;
+    cards[1].click();
+    expect((pane.querySelector('.camPlanList') as HTMLElement).scrollTop).toBe(40);
+    expect(pane.querySelectorAll('.camPlanOp')[1].className).toContain('camPlanOpSelected');
+    expect(lastViewer.selectFaces).toHaveBeenLastCalledWith([3]);
+    expect(lastViewer.selectEdges).toHaveBeenLastCalledWith([8, 9]);
+    expect(lastViewer.focusSelection).toHaveBeenCalled();
+
+    // x removes operations one by one; there is no Clear plan button, and agent notes are not shown
+    expect(document.getElementById('cam-plan-clear')).toBeNull();
+    expect(pane.textContent).not.toContain('Finish pass only');
+    (pane.querySelector('.camPlanOp .camPlanRemove') as HTMLButtonElement).click();
+    expect(plan.textContent).toBe('Plan (1)');
+    (pane.querySelector('.camPlanOp .camPlanRemove') as HTMLButtonElement).click();
+    expect(plan.textContent).toBe('Plan (0)');
+
+    // a different model empties the plan ([E46])
+    await askForPlan();
+    expect(plan.textContent).toBe('Plan (2)');
+    await load(CUBE_BYTES, 'cube.step');
+    expect(plan.textContent).toBe('Plan (0)');
+  });
+
+  test('[E49] [R111] [R114] [R110] Setup sub-tab edits WCS/orientation/stock/origin, updates 3D overlay and Inspect Work row', async () => {
+    setStepParserForTests(async () => roundedOcctResult);
+    mountCam();
+
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 3; i++) await flush();
+
+    // Setup overlay drawn on load
+    expect(lastViewer.setSetupOverlay).toHaveBeenCalled();
+
+    // Select top face #6 -> Inspect shows Work X-2.500 Y0.000 Z-1.000 ([E49])
+    (document.getElementById('cam-tab-inspect') as HTMLButtonElement).click();
+    const model = lastViewer.setModel.mock.calls[0][0];
+    const face6 = model.faces[5];
+    lastSelectionCb!({faces: [face6], edges: []});
+    expect(document.getElementById('step-face-info')!.textContent).toContain('WorkX-2.500 Y0.000 Z0.000');
+
+    // Open Setup sub-tab ([R114])
+    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+    const setupPane = document.getElementById('cam-setup-pane')!;
+    expect(setupPane.textContent).toContain('10.00 \u00d7 10.00 \u00d7 10.00 mm');
+    expect(document.getElementById('cam-setup-zero')!.textContent).toBe('Zero at: centre, stock top');
+
+    // Switch to Cylinder stock -> auto size Ø14.14 x 10.00 mm, origin at centre, corners gone
+    (document.getElementById('cam-stock-cylinder') as HTMLButtonElement).click();
+    expect(setupPane.textContent).toContain('\u00d814.14 \u00d7 10.00 mm');
+    expect(document.getElementById('cam-setup-zero')!.textContent).toBe('Zero at: centre, stock top');
+    expect(setupPane.querySelector('[data-origin-xy="front-left"]')).toBeNull();
+    expect(document.getElementById('step-face-info')!.textContent).toContain('WorkX-2.500 Y0.000 Z0.000');
+
+    // Switch to Tube stock -> auto OD/ID, fixed mode exposes Outer Ø & Inner Ø, corners still gone
+    (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
+    expect(setupPane.textContent).toContain('OD \u00d814.14 / ID \u00d87.07 \u00d7 10.00 mm');
+    expect(setupPane.querySelector('[data-origin-xy="front-left"]')).toBeNull();
+    (document.getElementById('cam-stock-fixed') as HTMLButtonElement).click();
+    const odInput = document.getElementById('cam-stock-diameter') as HTMLInputElement;
+    const idInput = document.getElementById('cam-stock-inner-diameter') as HTMLInputElement;
+    expect(odInput).not.toBeNull();
+    expect(idInput).not.toBeNull();
+    odInput.value = '40';
+    odInput.dispatchEvent(new Event('change'));
+    const idInput2 = document.getElementById('cam-stock-inner-diameter') as HTMLInputElement;
+    idInput2.value = '20';
+    idInput2.dispatchEvent(new Event('change'));
+    expect(setupPane.textContent).toContain('OD \u00d840.00 / ID \u00d820.00 \u00d7 10.00 mm');
+    (document.getElementById('cam-stock-auto') as HTMLButtonElement).click();
+
+    // Back to Box, pick front-left corner, select bottom face #4, click Use selected face -> Z=0 fixed to Face #4
+    (document.getElementById('cam-stock-box') as HTMLButtonElement).click();
+    (setupPane.querySelector('[data-origin-xy="front-left"]') as HTMLButtonElement).click();
+    expect(document.getElementById('step-face-info')!.textContent).toContain('WorkX2.500 Y5.000 Z0.000');
+    const face4 = model.faces[3];
+    lastSelectionCb!({faces: [face4], edges: []});
+    const useFace = document.getElementById('cam-setup-use-face') as HTMLButtonElement;
+    expect(useFace.disabled).toBe(false);
+    useFace.click();
+    expect(document.getElementById('cam-setup-zero')!.textContent).toBe('Zero at: front-left corner, Face #4');
+    expect(document.getElementById('cam-setup-z-locked')!.textContent).toContain('Face #4');
+
+    // Add setup copies Setup 1 -> Setup 2, Remove removes it
+    (document.getElementById('cam-setup-add') as HTMLButtonElement).click();
+    const sel = document.getElementById('cam-setup-select') as HTMLSelectElement;
+    expect(sel.options).toHaveLength(2);
+    expect(sel.value).toBe('Setup 2');
+    (document.getElementById('cam-setup-remove') as HTMLButtonElement).click();
+    expect((document.getElementById('cam-setup-select') as HTMLSelectElement).options).toHaveLength(1);
+  });
+
+  test('[E53] [R116] [R115] Generate G-code button shows only in Electron, sends contour plan, and opens Program tab', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
+    setStepParserForTests(async () => roundedOcctResult);
+    delete (window as any).touchncCam;
+    (loadGeneratedGCode as jest.Mock).mockClear();
+    selectTabMock.mockClear();
+
+    mountCam();
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 3; i++) await flush();
+
+    // Agent adds a contour operation
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      calls++;
+      const steps = calls == 1
+          ? [{type: 'function_call', id: 'c1', name: 'set_plan', arguments: {
+            name: 'Contour demo',
+            operations: [{type: 'contour', name: 'Outer contour', toolNumber: 1, side: 'outside', cutDirection: 'climb'}],
+          }}]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Done.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `c${calls}`, steps})};
+    }) as any;
+    try {
+      const input = document.getElementById('cam-chat-input') as HTMLTextAreaElement;
+      input.value = 'Plan contour';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // Without window.touchncCam (browser), the top-bar Generate button is hidden
+    (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-plan-generate')!.style.display).toBe('none');
+    expect(document.getElementById('cam-plan-generate')!.closest('#cam-file-bar')).not.toBeNull();
+
+    // With window.touchncCam (Electron), clicking Generate invokes bridge and opens Program tab
+    const genMock = jest.fn(async (): Promise<any> => ({
+      ok: true,
+      gcode: '(STOCK L=14.000 W=14.000 H=11.000)\nG21\nG54\nM5\nM30\n',
+      operations: [{id: 1, name: 'Outer contour', status: 'ok', moves: 20}],
+      seconds: 1.2,
+    }));
+    (window as any).touchncCam = {generateGCode: genMock};
+    try {
+      // Trigger re-render by toggling unit refresh or re-opening plan via Clear+reload? Just click Setup -> Plan or dispatch refresh
+      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      (document.getElementById('cam-stock-box') as HTMLButtonElement).click(); // triggers setPlan -> renderPlan
+      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+
+      const genBtn = document.getElementById('cam-plan-generate') as HTMLButtonElement;
+      expect(genBtn).not.toBeNull();
+      expect(genBtn.disabled).toBe(false);
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      genBtn.click();
+      for (let i = 0; i < 4; i++) await flush();
+
+      expect(genMock).toHaveBeenCalledTimes(1);
+      const sentCmds = (sendCommandAndGetStatus as jest.Mock).mock.calls.map(c => c[0]);
+      expect(sentCmds).toContain('$T1=3mm flat 2FL,0');
+      expect(sentCmds).toContain('$T2=--,0');
+      expect(selectTabMock).toHaveBeenCalledWith(TAB_PROGRAM);
+      expect(loadGeneratedGCode).toHaveBeenCalledWith('/Contour_demo.nc', expect.stringContaining('(STOCK L=14.000'), true);
+
+      // Error case stays on CAM and shows inline error
+      selectTabMock.mockClear();
+      genMock.mockResolvedValueOnce({ok: false, gcode: '', operations: [], error: 'FreeCAD not found'});
+      (document.getElementById('cam-plan-generate') as HTMLButtonElement).click();
+      for (let i = 0; i < 4; i++) await flush();
+
+      expect(selectTabMock).not.toHaveBeenCalled();
+      expect(document.getElementById('cam-plan-status')!.textContent).toContain('FreeCAD not found');
+    } finally {
+      delete (window as any).touchncCam;
+    }
+  });
+
+  test('[R121] [R116] Generate G-code button enables for pocket-only plans and sends pocket operations', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
+    setStepParserForTests(async () => roundedOcctResult);
+    (loadGeneratedGCode as jest.Mock).mockClear();
+    selectTabMock.mockClear();
+
+    const genMock = jest.fn(async (req: any): Promise<any> => ({
+      ok: true,
+      gcode: '(STOCK L=10.000 W=10.000 H=10.000)\nG21\nG54\nM5\nM30\n',
+      operations: req.operations.map((o: any) => ({id: o.id, name: o.name, status: 'ok', moves: 18})),
+      seconds: 0.8,
+    }));
+    (window as any).touchncCam = {generateGCode: genMock};
+
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      calls++;
+      const steps = calls == 1
+          ? [{type: 'function_call', id: 'p1', name: 'set_plan', arguments: {
+            name: 'Pocket demo',
+            operations: [{type: 'pocket', name: 'Rough pocket', toolNumber: 1, faceIds: [6], stepdownMm: 2, stepoverPercent: 50, stockToLeaveMm: 0.25, cutDirection: 'climb'}],
+          }}]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Pocket plan ready.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `pk${calls}`, steps})};
+    }) as any;
+
+    try {
+      mountCam();
+      const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+      const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+      Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+      Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+      fileInput.dispatchEvent(new Event('change'));
+      for (let i = 0; i < 3; i++) await flush();
+
+      const input = document.getElementById('cam-chat-input') as HTMLTextAreaElement;
+      input.value = 'Plan pocket';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+
+      const genBtn = document.getElementById('cam-plan-generate') as HTMLButtonElement;
+      expect(genBtn).not.toBeNull();
+      expect(genBtn.disabled).toBe(false);
+      genBtn.click();
+      for (let i = 0; i < 4; i++) await flush();
+
+      expect(genMock).toHaveBeenCalledTimes(1);
+      expect(genMock.mock.calls[0][0].operations[0]).toMatchObject({
+        type: 'pocket',
+        name: 'Rough pocket',
+        faceIds: [6],
+        stepdownMm: 2,
+        stepoverPercent: 50,
+        stockToLeaveMm: 0.25,
+        cutDirection: 'climb',
+      });
+      expect(selectTabMock).toHaveBeenCalledWith(TAB_PROGRAM);
+      expect(loadGeneratedGCode).toHaveBeenCalledWith('/Pocket_demo.nc', expect.stringContaining('(STOCK L=10.000'), true);
+    } finally {
+      globalThis.fetch = origFetch;
+      delete (window as any).touchncCam;
+    }
+  });
+
+  test('[E36] [R96] rejects non-STEP local files and parse failures with an alert badge and error log', async () => {
+    setStepParserForTests(async () => ({success: false, meshes: []}));
+    mountCam();
+
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const badExt = new File(['hello'], 'notes.txt', {type: 'text/plain'});
+    Object.defineProperty(fileInput, 'files', {value: [badExt], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    await flush();
+
+    const alertEl = document.getElementById('step-alert')!;
+    expect(alertEl.style.display).toBe('');
+    expect(alertEl.textContent).toContain('Unsupported file');
+    expect(messages.entries.some(e => e.level == 'error')).toBe(true);
+
+    const corrupt = new File([new Uint8Array([1, 2, 3])], 'broken.step');
+    Object.defineProperty(corrupt, 'arrayBuffer', {value: async () => new Uint8Array([1, 2, 3]).buffer});
+    Object.defineProperty(fileInput, 'files', {value: [corrupt], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    await flush();
+    await flush();
+
+    expect(alertEl.textContent).toContain('broken.step');
+    expect(document.getElementById('step-empty')!.style.display).toBe('flex');
+  });
+
+  test('[R74] [R96] Open SD filters to .step/.stp files and downloads from /SD/<path>', async () => {
+    setStepParserForTests(async () => cubeOcctResult);
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      arrayBuffer: async () => CUBE_BYTES.buffer.slice(0),
+    })) as any;
+
+    try {
+      mountCam();
+      (document.getElementById('cam-tab-inspect') as HTMLButtonElement).click();
+      (document.getElementById('step-open-sd') as HTMLButtonElement).click();
+
+      expect(lastFSDialogArgs.type).toBe(FSType.SDCard);
+      expect(lastFSDialogArgs.filter(new FSFile('part.step', '/part.step', 100, false))).toBe(true);
+      expect(lastFSDialogArgs.filter(new FSFile('part.STP', '/part.STP', 100, false))).toBe(true);
+      expect(lastFSDialogArgs.filter(new FSFile('job.nc', '/job.nc', 100, false))).toBe(false);
+
+      lastFSDialogArgs.action(new FSFile('bracket.stp', '/cad/bracket.stp', CUBE_BYTES.byteLength, false));
+      await flush();
+      await flush();
+
+      expect((globalThis.fetch as jest.Mock).mock.calls[0][0]).toContain('/SD/cad/bracket.stp');
+      expect(document.getElementById('step-info')!.textContent).toContain('SD: /cad/bracket.stp');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  test('[E58] [R120] auto-saves plan per STEP file and restores last session across restarts', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
+    setStepParserForTests(async () => roundedOcctResult);
+
+    // Mock Electron session bridge to simulate persistent userData across restarts
+    let savedSession: any = null;
+    (window as any).touchncCam = {
+      generateGCode: jest.fn(),
+      saveSession: jest.fn(async (s: any) => { savedSession = s; return true; }),
+      loadSession: jest.fn(async () => savedSession),
+      clearSession: jest.fn(async () => { savedSession = null; return true; }),
+    };
+
+    try {
+      // 1. First session: open rounded-cube.step, switch to tube stock, and add an operation
+      mountCam();
+      const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+      const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+      Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+      Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+      fileInput.dispatchEvent(new Event('change'));
+      for (let i = 0; i < 3; i++) await flush();
+
+      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
+
+      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+      const origFetch = globalThis.fetch;
+      let step = 0;
+      globalThis.fetch = jest.fn(async () => {
+        step++;
+        const steps = step == 1
+            ? [{
+              type: 'function_call', id: 'c1', name: 'set_plan', arguments: {
+                name: 'Persisted plan',
+                operations: [{type: 'contour', name: 'Outer cut', toolNumber: 1, faceIds: [6]}],
+              },
+            }]
+            : [{type: 'model_output', content: [{type: 'text', text: 'Saved plan.'}]}];
+        return {ok: true, status: 200, json: async () => ({id: `p${step}`, steps})} as any;
+      }) as any;
+      try {
+        (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Plan contour';
+        (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+        for (let i = 0; i < 6; i++) await flush();
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (1)');
+      expect(savedSession?.fileName).toBe('rounded-cube.step');
+
+      // 2. Simulate app restart: fresh StepPanel mount auto-restores model, tube stock, and Plan (1)
+      document.body.innerHTML = '';
+      mountCam();
+      for (let i = 0; i < 5; i++) await flush();
+      expect(document.getElementById('step-title')!.textContent).toBe('rounded-cube.step');
+      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (1)');
+      expect(document.getElementById('cam-plan-pane')!.textContent).toContain('Outer cut');
+      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      expect(document.getElementById('cam-setup-pane')!.textContent).toContain('OD \u00d814.14 / ID \u00d87.07');
+
+      // 3. Tapping Clear empties the session (restart opens empty), but re-opening same file restores Plan (1)
+      (document.getElementById('step-clear') as HTMLButtonElement).click();
+      await flush();
+      expect(savedSession).toBeNull();
+
+      document.body.innerHTML = '';
+      mountCam();
+      for (let i = 0; i < 4; i++) await flush();
+      expect(document.getElementById('step-empty')!.style.display).toBe('flex');
+      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
+
+      const fileInput2 = document.getElementById('step-file-input') as HTMLInputElement;
+      const file2 = new File([ROUNDED_BYTES], 'rounded-cube.step');
+      Object.defineProperty(file2, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+      Object.defineProperty(fileInput2, 'files', {value: [file2], configurable: true});
+      fileInput2.dispatchEvent(new Event('change'));
+      for (let i = 0; i < 3; i++) await flush();
+      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (1)');
+
+      // 4. Removing the only operation saves the empty plan so re-opening starts at Plan (0)
+      (document.querySelector('.camPlanOp .camPlanRemove') as HTMLButtonElement).click();
+      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
+
+      document.body.innerHTML = '';
+      mountCam();
+      for (let i = 0; i < 5; i++) await flush();
+      expect(document.getElementById('step-title')!.textContent).toBe('rounded-cube.step');
+      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
+    } finally {
+      delete (window as any).touchncCam;
+    }
+  });
+});

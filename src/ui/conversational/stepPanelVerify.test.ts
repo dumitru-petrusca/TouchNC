@@ -1,0 +1,328 @@
+/**
+ * DOM tests for the op-card verification row of the deviation analysis ([R126], [R127]).
+ */
+
+let lastViewer: any;
+let lastSelectionCb: ((sel: any) => void) | undefined;
+
+jest.mock('../../step/stepViewer3d', () => {
+  class StepViewer3D {
+    setModel = jest.fn();
+    setPartVisible = jest.fn();
+    setShowEdges = jest.fn();
+    setShowAxes = jest.fn();
+    setSetupOverlay = jest.fn();
+    setSimulatedStock = jest.fn();
+    setSimulatedPathsVisible = jest.fn();
+    setSimulatedStockVisible = jest.fn();
+    isSimulatedStockActive = jest.fn(() => false);
+    selectFace = jest.fn();
+    selectFaces = jest.fn(() => []);
+    selectEdges = jest.fn(() => []);
+    clearSelection = jest.fn();
+    focusSelection = jest.fn();
+    capturePngBase64 = jest.fn(() => 'FAKEPNG');
+    setView = jest.fn();
+    fit = jest.fn();
+    resize = jest.fn();
+    dispose = jest.fn();
+    constructor(_container: HTMLElement, onSelectionChanged?: (sel: any) => void) {
+      lastViewer = this;
+      lastSelectionCb = onSelectionChanged;
+    }
+  }
+  return {StepViewer3D};
+});
+
+jest.mock('./preview3d', () => ({
+  ConversationalPreview3D: class {
+    root = document.createElement('div');
+    setVisible = jest.fn();
+    updateToolPosition = jest.fn();
+    renderProgram = jest.fn(() => ({valid: true, durationText: '~0:10', passes: 1, errors: [], warnings: []}));
+  },
+}));
+
+jest.mock('../../toolpath/stockSim', () => ({
+  simulateStock: jest.fn(async () => ({
+    positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]),
+    colors: new Float32Array([0.8, 0.7, 0.5, 0.8, 0.7, 0.5, 0.8, 0.7, 0.5]),
+    legend: [],
+    volume: 100,
+    removedVolume: 12,
+    levels: 1,
+    warnings: [],
+    millis: 1,
+  })),
+}));
+
+jest.mock('../program', () => ({
+  loadGeneratedGCode: jest.fn(),
+  runLoadedProgram: jest.fn(),
+}));
+
+jest.mock('../../http/http', () => ({
+  ...jest.requireActual('../../http/http'),
+  sendCommandAndGetStatus: jest.fn(() => Promise.resolve()),
+}));
+
+const selectTabMock = jest.fn();
+jest.mock('../tabs', () => ({selectTab: (...args: any[]) => selectTabMock(...args)}));
+
+let lastFSDialogArgs: any;
+jest.mock('../../fs/fsdialog', () => ({
+  FSDialog: class {
+    constructor(type: any, action: any, filter?: any) {
+      lastFSDialogArgs = {type, action, filter};
+    }
+  },
+}));
+
+class NoopResizeObserver {
+  observe() {}
+  disconnect() {}
+}
+(globalThis as any).ResizeObserver = NoopResizeObserver;
+(globalThis as any).requestAnimationFrame = (cb: FrameRequestCallback) => {
+  cb(0);
+  return 1;
+};
+(globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
+
+import * as fs from 'fs';
+import * as path from 'path';
+import {manualPage} from '../conversational';
+import {camPage} from '../camPage';
+
+/** Builds the CAM tab and selects it (its content joins the page, then onSelect runs). */
+function mountCam() {
+  const page = camPage();
+  document.body.appendChild(page.content);
+  page.onSelect?.();
+  return page;
+}
+import {FSFile, FSType} from '../../fs/fs';
+import {processModal} from '../../machine/modal';
+import {messages} from '../../messages/messages';
+import {preferences, TAB_PREFERENCES, TAB_PROGRAM} from '../../config/preferences';
+import {loadGeneratedGCode} from '../program';
+import {preferencesChannel} from '../../events/eventbus';
+import {OcctResult} from '../../step/stepModel';
+import {resetOcctLoaderForTests, setStepParserForTests} from '../../step/occtLoader';
+import {sendCommandAndGetStatus} from '../../http/http';
+import {tools} from '../../machine/tools';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const occtImportJs: () => Promise<{
+  ReadStepFile(bytes: Uint8Array, params: { linearUnit: string } | null): OcctResult
+}> = require('occt-import-js');
+
+const CUBE_BYTES = new Uint8Array(fs.readFileSync(path.join(__dirname, '../../step/testdata/cube-10x10.stp')));
+const ROUNDED_BYTES = new Uint8Array(fs.readFileSync(path.join(__dirname, '../../step/testdata/rounded-cube.step')));
+let cubeOcctResult: OcctResult;
+let roundedOcctResult: OcctResult;
+
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+beforeAll(async () => {
+  const occt = await occtImportJs();
+  cubeOcctResult = occt.ReadStepFile(CUBE_BYTES, {linearUnit: 'millimeter'});
+  roundedOcctResult = occt.ReadStepFile(ROUNDED_BYTES, {linearUnit: 'millimeter'});
+});
+
+beforeEach(() => {
+  document.body.innerHTML = '';
+  localStorage.clear();
+  lastViewer = undefined;
+  lastSelectionCb = undefined;
+  lastFSDialogArgs = undefined;
+  selectTabMock.mockClear();
+  resetOcctLoaderForTests();
+  processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
+  messages.clear();
+  jest.spyOn(preferences, 'geminiApiKey').mockReturnValue('');
+  jest.spyOn(preferences, 'geminiModel').mockReturnValue('gemini-4-hydrogen');
+  jest.spyOn(preferences, 'geminiThinkingLevel').mockReturnValue('medium');
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+
+const GCODE = [
+  '(STOCK L=10.000 W=10.000 H=10.000)',
+  '(3mm flat 2FL)',
+  '(TOOL T1 TYPE=FLAT D=3.000)',
+  'G21 G90 G17 G54',
+  '(Rough pocket)',
+  'M3 S12000',
+  'G0 Z5',
+  'G0 X0 Y0',
+  'G1 Z-2 F200',
+  'G1 X2 F800',
+  'G0 Z5',
+  '(Finish pocket)',
+  'G0 X0 Y0',
+  'G1 Z-3 F200',
+  'G1 X3 F800',
+  'G0 Z5',
+  'M5',
+  'M30',
+  '',
+].join('\n');
+
+function bridgeReply(req: any, verdictKind: 'pass' | 'gouge'): any {
+  const ops = req.operations;
+  const gouging = verdictKind == 'gouge';
+  const leftOp = (o: any, i: number) => ({
+    id: o.id, name: o.name, toleranceMm: o.toleranceMm ?? 0.02, stockToLeaveMm: o.stockToLeaveMm ?? 0, checked: true,
+    ...(o.contextOnly ? {context: true} : {}),
+    faceCount: 2, samples: 400, resolutionMm: 0.6, maxMm: i == 0 ? 3.7 : 0.254, robustMaxMm: i == 0 ? 0.25 : 0.254,
+    robustExcessMm: 0.004, robustUnderMm: 0, meanMm: 0.1, inTolPercent: 100,
+    worst: {faceId: 7, xMm: 4, yMm: 1, zMm: -3, leftoverMm: i == 0 ? 3.7 : 0.254},
+    overPercent: 0, underPercent: 0, restPercent: 0, undercutPercent: 0, overOnFloorsPercent: 0,
+    // the first op leaves the corners for the second op
+    leftForLater: i == 0 && ops.length > 1 ? [{id: ops[1].id, name: ops[1].name, percent: 12, robustMaxMm: 3.7, maxMm: 3.7}] : [],
+    faces: [{faceId: 6, kind: 'floor', expectedMm: 0, samples: 200, resolutionMm: 0.6, maxMm: 0.01, robustMaxMm: 0.01, meanMm: 0, minMm: 0, inTolPercent: 100, overPercent: 0, underPercent: 0, restPercent: 0, undercutPercent: 0}],
+  });
+  return {
+    ok: true,
+    gcode: GCODE,
+    operations: ops.map((o: any) => ({id: o.id, name: o.name, status: 'ok', moves: 5, ...(o.contextOnly ? {context: true} : {})})),
+    gouge: {
+      checked: true, toleranceMm: 0.02, ok: !gouging, volumeMm3: gouging ? 3.2 : 0,
+      maxDepthMm: gouging ? 0.5 : 0, locationCount: gouging ? 1 : 0,
+      locations: gouging ? [{opId: ops[0].id, opName: ops[0].name, xMm: 1, yMm: 0, zMm: -2.5, zMinMm: -3, zMaxMm: -2, volumeMm3: 3.2, depthMm: 0.5}] : [],
+      operations: ops.map((o: any, i: number) => ({id: o.id, name: o.name, volumeMm3: gouging && i == 0 ? 3.2 : 0, maxDepthMm: gouging && i == 0 ? 0.5 : 0, toleranceMm: o.toleranceMm ?? 0.02})),
+    },
+    leftover: {
+      checked: true, seconds: 0.1,
+      operations: ops.map(leftOp),
+      ...(req.planCheck ? {plan: {
+        opIds: ops.map((o: any) => o.id), toleranceMm: 0.02, checked: true, faceCount: 3, samples: 600, resolutionMm: 0.6,
+        maxMm: 0.03, robustMaxMm: 0.012, robustExcessMm: 0.012, robustUnderMm: 0, meanMm: 0.004, inTolPercent: 99.6,
+        overPercent: 0.4, underPercent: 0, restPercent: 0, undercutPercent: 0, overOnFloorsPercent: 0, faces: [],
+      }} : {}),
+    },
+  };
+}
+
+describe('CAM op-card verification row (stepPanel.ts)', () => {
+  test('[E64] [R127] [R126] [R128] [R129] [R130] [R106] card preview verifies the whole setup: verdict rows, left-for-later notes and the plan summary badge', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
+    setStepParserForTests(async () => roundedOcctResult);
+    let kind: 'pass' | 'gouge' = 'pass';
+    const genMock = jest.fn(async (req: any): Promise<any> => bridgeReply(req, kind));
+    (window as any).touchncCam = {generateGCode: genMock};
+
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      calls++;
+      const steps = calls == 1
+          ? [{type: 'function_call', id: 'p1', name: 'set_plan', arguments: {
+            name: 'Two pockets',
+            operations: [
+              {type: 'pocket', name: 'Rough pocket', toolNumber: 1, faceIds: [6], stockToLeaveMm: 0.25},
+              {type: 'pocket', name: 'Finish pocket', toolNumber: 1, faceIds: [6], toleranceMm: 0.05},
+            ],
+          }}]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Plan ready.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `v${calls}`, steps})};
+    }) as any;
+
+    try {
+      mountCam();
+      const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+      const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+      Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+      Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+      fileInput.dispatchEvent(new Event('change'));
+      for (let i = 0; i < 3; i++) await flush();
+      const input = document.getElementById('cam-chat-input') as HTMLTextAreaElement;
+      input.value = 'Plan pockets';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+
+      const cards = () => [...document.querySelectorAll('.camPlanOp')] as HTMLElement[];
+      expect(cards()).toHaveLength(2);
+      expect(cards()[1].textContent).toContain('Tol');
+      expect(document.querySelector('.camPlanVerify')).toBeNull();
+      // no plan summary box: no plan-level row or Verify plan button in the UI
+      expect(document.querySelector('.camPlanVerifyAll')).toBeNull();
+      expect(document.getElementById('cam-plan-verify')).toBeNull();
+
+      // Tapping card 2 alone: the other op of the setup is sent as context only, with the deviation
+      // and plan-level flags
+      cards()[1].click();
+      for (let i = 0; i < 8; i++) await flush();
+      expect(genMock).toHaveBeenCalledTimes(1);
+      const req = genMock.mock.calls[0][0];
+      expect(req).toMatchObject({deviationCheck: true, gougeCheck: true, planCheck: true});
+      expect(req.operations.map((o: any) => [o.name, !!o.contextOnly, o.toleranceMm])).toEqual([
+        ['Rough pocket', true, undefined],
+        ['Finish pocket', false, 0.05],
+      ]);
+
+      // Every op of the setup gets a row; op 1's corner material is left for op 2, so it passes
+      let rows = cards().map(c => c.querySelector('.camPlanVerify') as HTMLElement);
+      expect(rows.map(r => r.dataset.verdict)).toEqual(['pass', 'pass']);
+      expect(rows[0].textContent).toContain('Leftover max 0.25 mm');  // robust, not the raw 3.70
+      expect(rows[0].textContent).toContain('\u2192 3.70 mm left for op 2');
+      expect((rows[0].querySelector('.camVerifyBadge') as HTMLElement).title).toContain('3.70 mm left for op 2 (Finish pocket)');
+      const leftItem = [...rows[0].querySelectorAll('.camPlanVerifyItem')].find(e => e.textContent!.startsWith('Leftover'))! as HTMLElement;
+      expect(leftItem.title).toBe('Raw max 3.70 mm on Face #7 at X4.00 Y1.00 Z-3.00');
+      expect(rows[1].textContent).toContain('Gouge 0.00 mm');
+      expect(rows[1].textContent).toContain('Leftover max 0.25 mm');
+      expect(rows[1].textContent).toContain('Tolerance 100%');
+
+      expect(document.querySelector('.camPlanVerifyAll')).toBeNull();
+
+      // Inches (G20) reformat the rows
+      processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T1 F0 S0]');
+      for (let i = 0; i < 2; i++) await flush();
+      expect(cards()[1].querySelector('.camPlanVerify')!.textContent).toContain('Leftover max 0.010 in');
+      processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
+      for (let i = 0; i < 2; i++) await flush();
+
+      // Tapping card 1 now reuses the setup's results: no new deviation analysis
+      cards()[1].click();  // deselect
+      cards()[0].click();
+      for (let i = 0; i < 8; i++) await flush();
+      expect(genMock.mock.calls[1][0].deviationCheck).toBeUndefined();
+
+      // Editing a parameter clears results; tapping a card re-runs the analysis: a gouging result turns op 1 red
+      kind = 'gouge';
+      cards()[0].click();  // deselect
+      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      (document.getElementById('cam-stock-box') as HTMLButtonElement).click();  // setup change clears the cache
+      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+      cards()[0].click();
+      for (let i = 0; i < 8; i++) await flush();
+      expect(genMock.mock.calls.at(-1)![0]).toMatchObject({deviationCheck: true, planCheck: true});
+      const gougeRow = cards()[0].querySelector('.camPlanVerify') as HTMLElement;
+      expect(gougeRow.dataset.verdict).toBe('gouge');
+      expect(gougeRow.textContent).toContain('Gouge 0.50 mm');
+      const badge = gougeRow.querySelector('.camVerifyBadge') as HTMLElement;
+      expect(badge.title).toContain('gouges the part 0.500 mm deep');
+      const selectedBefore = cards()[0].className;
+      badge.click();
+      await flush();
+      const status = document.getElementById('cam-plan-status')!;
+      expect(status.textContent).toContain('Rough pocket: Gouge');
+      expect(status.textContent).toContain('gouge 0.50 mm at X1.00 Y0.00 Z-3.00');
+      expect(cards()[0].className).toBe(selectedBefore);
+
+      // Editing the plan clears the rows (same lifetime as the preview cache)
+      (document.querySelector('.camPlanRemove') as HTMLButtonElement).click();
+      await flush();
+      expect(document.querySelector('.camPlanVerify')).toBeNull();
+      expect(document.querySelector('.camPlanVerifyAll')).toBeNull();
+    } finally {
+      globalThis.fetch = origFetch;
+      delete (window as any).touchncCam;
+    }
+  });
+});

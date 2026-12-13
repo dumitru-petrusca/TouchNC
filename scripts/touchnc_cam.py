@@ -1,0 +1,2742 @@
+"""TouchNC <-> FreeCAD CAM toolpath generator ([R115]-[R118], [R121], [R131]).
+
+Run:
+  TOUCHNC_CAM_IN=plan.json TOUCHNC_CAM_OUT=result.json freecadcmd scripts/touchnc_cam.py
+
+Transforms the STEP model rigidly into the active CamSetup's work coordinate system
+(X0 Y0 Z0 = work origin, +Z = machine spindle up), generates:
+  - `contour`: FreeCAD Path.Op.Profile
+  - `pocket`: FreeCAD Path.Op.PocketShape
+  - `slot` (open, non-Woodruff): FreeCAD Path.Op.PocketShape
+  - `slot` (Woodruff / undercut): exact B-rep radial-entry undercut generator with 3D solid
+    collision checks on the vertical plunge/retract corridor and shank clearance
+  - `chamfer`: FreeCAD Path.Op.Deburr with a chamfer / V tool (one op per edge chain)
+posts with `grbl`, and applies FluidNC fixups.
+"""
+import json
+import math
+import os
+import re
+import sys
+import time
+import traceback
+
+T0 = time.time()
+
+import FreeCAD
+import Part
+import Path
+import Path.Main.Job as PathJob
+import Path.Tool.Controller as PathToolController
+from Path.Tool.toolbit import ToolBit
+from Path.Post.Processor import PostProcessorFactory
+from Machine.models.machine import Machine, Toolhead, ToolheadType
+
+IN = os.environ.get("TOUCHNC_CAM_IN", "plan.json")
+OUT = os.environ.get("TOUCHNC_CAM_OUT", "result.json")
+
+Path.Log.setLevel(Path.Log.Level.ERROR)
+
+
+def log(*a):
+    print("[touchnc-cam]", *a, file=sys.stderr)
+
+
+def write_result(payload):
+    with open(OUT, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=1)
+
+
+def is_horizontal_plane(face, sign=0):
+    if face.Surface.__class__.__name__ != "Plane":
+        return False
+    n = face.normalAt(0, 0)
+    if sign > 0:
+        return n.z > 0.95
+    if sign < 0:
+        return n.z < -0.95
+    return abs(n.z) > 0.95
+
+
+def is_vertical_wall(face):
+    t = face.Surface.__class__.__name__
+    if t == "Plane":
+        return abs(face.normalAt(0, 0).z) < 0.05
+    if t == "Cylinder":
+        return abs(face.Surface.Axis.z) > 0.95
+    return False
+
+
+def is_horizontal_edge(edge):
+    bb = edge.BoundBox
+    return abs(bb.ZMax - bb.ZMin) < 0.05 and edge.Length > 1e-4
+
+
+def edge_mid_and_tangent(edge):
+    p0, p1 = edge.FirstParameter, edge.LastParameter
+    pm = 0.5 * (p0 + p1)
+    mid = edge.valueAt(pm)
+    tan = edge.tangentAt(pm)
+    tan = FreeCAD.Vector(tan.x, tan.y, 0.0)
+    if tan.Length < 1e-9:
+        return mid, FreeCAD.Vector(1.0, 0.0, 0.0)
+    tan.normalize()
+    return mid, tan
+
+
+def generate_woodruff_slot_gcode(spec, shape, faces, tool_spec, stock_z_top, edge_objs):
+    """Generates collision-checked FluidNC G-code lines for an undercut / Woodruff slot ([R118])."""
+    D = float(tool_spec["diameterMm"])
+    R = D / 2.0
+    fl = tool_spec.get("fluteLengthMm")
+    if fl is None or float(fl) <= 0:
+        raise ValueError(
+            f'Woodruff cutter "{tool_spec["name"]}" needs a flute height/thickness '
+            '(name it like "12mm woodruff 4mm" or set toolFluteLengthMm).'
+        )
+    fl = float(fl)
+    sd = float(tool_spec.get("shankDiameterMm") or min(D / 2.0, 8.0))
+    leave = max(0.0, float(spec.get("stockToLeaveMm") or 0.0))
+    feed = float(spec.get("feedMmPerMin") or 300.0)
+    vert_feed = max(min(feed * 0.5, 250.0), 50.0)
+    safe_z = stock_z_top + 5.0
+    cut_dir = str(spec.get("cutDirection") or "climb").lower()
+
+    face_ids = [int(i) for i in spec.get("faceIds", []) if 1 <= int(i) <= len(faces)]
+    target_faces = [faces[i - 1] for i in face_ids]
+
+    # 1. Determine z_floor and z_ceiling from target faces, adjacent walls, and target edges
+    floor_zs = [f.BoundBox.ZMin for f in target_faces if is_horizontal_plane(f, +1)]
+    ceil_zs = [f.BoundBox.ZMax for f in target_faces if is_horizontal_plane(f, -1)]
+    wall_faces = [f for f in target_faces if is_vertical_wall(f)]
+    horiz_edges = [e for e in edge_objs if is_horizontal_edge(e)]
+
+    z_candidates = (
+        floor_zs
+        + ceil_zs
+        + [z for f in wall_faces for z in (f.BoundBox.ZMin, f.BoundBox.ZMax)]
+        + [e.BoundBox.ZMin for e in horiz_edges]
+    )
+    if not z_candidates:
+        raise ValueError("Undercut slot needs target floor/ceiling/wall faces or undercut wall edges.")
+
+    z_floor = min(floor_zs) if floor_zs else min(z_candidates)
+    z_ceiling = max(ceil_zs) if ceil_zs else max(z_candidates)
+
+    # If only floor faces/edges were given, inspect adjacent vertical wall faces in the solid to find ceiling Z
+    if z_ceiling <= z_floor + 0.05:
+        ref_edges = list(horiz_edges)
+        for f in target_faces:
+            if is_horizontal_plane(f, +1):
+                ref_edges.extend([e for e in f.Edges if is_horizontal_edge(e)])
+        for f in faces:
+            if not is_vertical_wall(f):
+                continue
+            if any(any(fe.isSame(re_e) for re_e in ref_edges) for fe in f.Edges):
+                if abs(f.BoundBox.ZMin - z_floor) < 0.05 and f.BoundBox.ZMax > z_ceiling:
+                    z_ceiling = f.BoundBox.ZMax
+
+    if z_ceiling <= z_floor + 0.05 and spec.get("depthMm") is not None and float(spec["depthMm"]) > 0:
+        z_ceiling = z_floor + float(spec["depthMm"])
+
+    slot_height = z_ceiling - z_floor
+    if slot_height <= 0.01:
+        raise ValueError("Could not determine undercut slot height (include floor & ceiling/wall faces or depthMm).")
+    if fl > slot_height + 0.02:
+        raise ValueError(
+            f"Woodruff cutter height ({fl:.2f} mm) exceeds slot height ({slot_height:.2f} mm)."
+        )
+
+    # 2. Collect horizontal wall edges to cut (lines & circular arcs), determining solid vs open side
+    raw_edges = list(horiz_edges)
+    if not raw_edges:
+        for f in wall_faces:
+            for e in f.Edges:
+                if is_horizontal_edge(e) and abs(e.BoundBox.ZMin - z_floor) < 0.05:
+                    raw_edges.append(e)
+    if not raw_edges:
+        for f in target_faces:
+            if is_horizontal_plane(f, +1):
+                for e in f.Edges:
+                    if is_horizontal_edge(e):
+                        raw_edges.append(e)
+
+    # Deduplicate and keep only straight/circular edges bordering solid material on one side
+    z_mid = 0.5 * (z_floor + z_ceiling)
+    cut_edges = []
+    for e in raw_edges:
+        if any(e.isSame(x["edge"]) for x in cut_edges):
+            continue
+        cname = e.Curve.__class__.__name__
+        if cname not in ("Line", "Circle"):
+            continue
+        mid, tan = edge_mid_and_tangent(e)
+        n_left = FreeCAD.Vector(-tan.y, tan.x, 0.0)
+        n_right = FreeCAD.Vector(tan.y, -tan.x, 0.0)
+        eps = 0.25
+        p_left = FreeCAD.Vector(mid.x + eps * n_left.x, mid.y + eps * n_left.y, z_mid)
+        p_right = FreeCAD.Vector(mid.x + eps * n_right.x, mid.y + eps * n_right.y, z_mid)
+        in_left = shape.isInside(p_left, 1e-4, False)
+        in_right = shape.isInside(p_right, 1e-4, False)
+        if in_left == in_right:
+            continue
+        air_normal = n_right if in_left else n_left
+        info = {"edge": e, "kind": cname, "mid": mid, "tan": tan, "air_normal": air_normal}
+        if cname == "Circle":
+            c = e.Curve.Center
+            rad = float(e.Curve.Radius)
+            to_center = FreeCAD.Vector(c.x - mid.x, c.y - mid.y, 0.0)
+            inward = to_center.dot(air_normal) > 0
+            info.update(center=FreeCAD.Vector(c.x, c.y, 0.0), radius=rad, inward=inward)
+        cut_edges.append(info)
+
+    if not cut_edges:
+        raise ValueError("No straight or circular undercut wall edges found on the selected faces/edges.")
+
+    # 3. 3D collision check helper for vertical cutter entry/retract corridor
+    def is_entry_clear(x, y):
+        h = (stock_z_top + 5.0) - (z_floor - 0.05)
+        cyl = Part.makeCylinder(R + 0.15, max(h, 1.0), FreeCAD.Vector(x, y, z_floor - 0.05), FreeCAD.Vector(0, 0, 1))
+        return cyl.common(shape).Volume < 1e-3
+
+    # Resolve entry point: explicit entryPoint, explicit entryFaceId, or auto-search on open side
+    entry = None
+    if spec.get("entryPoint") is not None:
+        ex, ey = float(spec["entryPoint"][0]), float(spec["entryPoint"][1])
+        if not is_entry_clear(ex, ey):
+            raise ValueError(
+                f"Entry point ({ex:.2f}, {ey:.2f}) collides with the part; choose a clear plunge location."
+            )
+        entry = (ex, ey)
+    elif spec.get("entryFaceId") is not None:
+        ef_id = int(spec["entryFaceId"])
+        if ef_id < 1 or ef_id > len(faces):
+            raise ValueError(f"entryFaceId #{ef_id} does not exist.")
+        ef = faces[ef_id - 1]
+        cands = []
+        if ef.Surface.__class__.__name__ == "Cylinder":
+            c = ef.Surface.Center
+            cands.append((c.x, c.y))
+        com = ef.CenterOfMass
+        cands.append((com.x, com.y))
+        for cx, cy in cands:
+            if is_entry_clear(cx, cy):
+                entry = (cx, cy)
+                break
+        if entry is None:
+            raise ValueError(
+                f"Entry face #{ef_id} does not provide a collision-free vertical corridor for Ø{D:.2f} mm cutter."
+            )
+    else:
+        cands = []
+        for ce in cut_edges:
+            mid = ce["mid"]
+            an = ce["air_normal"]
+            for dist in (R + 1.0, R + 2.5, R + 5.0, D + 2.0, D + 6.0, D * 2.0, D * 3.0):
+                cands.append((mid.x + an.x * dist, mid.y + an.y * dist))
+            if ce["kind"] == "Circle" and ce["inward"]:
+                c = ce["center"]
+                cands.append((c.x, c.y))
+            if ce["kind"] == "Line":
+                e = ce["edge"]
+                p0 = e.valueAt(e.FirstParameter)
+                p1 = e.valueAt(e.LastParameter)
+                t = ce["tan"]
+                for dist in (R + 1.0, R + 3.0, D + 2.0):
+                    cands.append((p0.x - t.x * dist + an.x * (R + 0.5), p0.y - t.y * dist + an.y * (R + 0.5)))
+                    cands.append((p1.x + t.x * dist + an.x * (R + 0.5), p1.y + t.y * dist + an.y * (R + 0.5)))
+        ref_x = sum(ce["mid"].x for ce in cut_edges) / len(cut_edges)
+        ref_y = sum(ce["mid"].y for ce in cut_edges) / len(cut_edges)
+        cands.sort(key=lambda pt: (pt[0] - ref_x) ** 2 + (pt[1] - ref_y) ** 2)
+        for cx, cy in cands:
+            if is_entry_clear(cx, cy):
+                entry = (cx, cy)
+                break
+        if entry is None:
+            raise ValueError(
+                f"No collision-free vertical entry corridor found for Ø{D:.2f} mm Woodruff cutter; "
+                "specify entryPoint or entryFaceId."
+            )
+
+    ex, ey = entry
+
+    # 4. Axial Z levels (cutter bottom Z: top-down from z_ceiling - fl to z_floor)
+    z_low = z_floor
+    z_high = max(z_floor, z_ceiling - fl)
+    if z_high - z_low <= 0.01:
+        z_levels = [z_low]
+    else:
+        max_step = min(float(spec.get("stepdownMm") or (fl * 0.75)), fl * 0.95)
+        max_step = max(max_step, 0.05)
+        n_steps = max(1, int(math.ceil((z_high - z_low) / max_step)))
+        z_levels = [z_high - (z_high - z_low) * i / n_steps for i in range(n_steps + 1)]
+
+    # 5. Build exact non-gouging 2D cavity offset chains & check shank clearance against overhang
+    def is_shank_clear_at(x, y):
+        z_shank_bot = z_high + fl + 0.05
+        h = (stock_z_top + 2.0) - z_shank_bot
+        if h <= 0.05:
+            return True
+        cyl = Part.makeCylinder(sd / 2.0 + 0.05, h, FreeCAD.Vector(x, y, z_shank_bot), FreeCAD.Vector(0, 0, 1))
+        return cyl.common(shape).Volume < 1e-3
+
+    def measure_radial_depth(ce):
+        mid = ce["mid"]
+        an = ce["air_normal"]
+        z_above = z_ceiling + 0.3
+        max_overhang = 0.0
+        for step_i in range(1, 161):
+            d = step_i * 0.25
+            pt = FreeCAD.Vector(mid.x + an.x * d, mid.y + an.y * d, z_above)
+            if shape.isInside(pt, 1e-4, False):
+                max_overhang = d
+            elif max_overhang > 0:
+                break
+        return max_overhang
+
+    # Extract the 2D horizontal air cavity at z_mid containing (ex, ey).
+    # Offsetting this 2D cavity inward by (R + leave) with join=0 (arc) computes the exact
+    # non-gouging rolling-cutter path: tight concave corner fillets (rad < R) trim cleanly into
+    # sharp corners instead of failing or gouging adjacent walls.
+    half_t = min(0.1, max(slot_height * 0.25, 0.005))
+    z_slice = z_mid - half_t
+    bb = shape.BoundBox
+    pad = max(4.0 * D, 40.0)
+    slab = Part.makeBox(
+        bb.XLength + 2.0 * pad,
+        bb.YLength + 2.0 * pad,
+        2.0 * half_t,
+        FreeCAD.Vector(bb.XMin - pad, bb.YMin - pad, z_slice),
+    )
+    air_3d = slab.cut(shape)
+    air_faces = [
+        f for f in air_3d.Faces
+        if f.Surface.__class__.__name__ == "Plane"
+        and abs(f.BoundBox.ZMin - z_slice) < 1e-3
+        and abs(f.BoundBox.ZMax - z_slice) < 1e-3
+    ]
+    pt_entry = FreeCAD.Vector(ex, ey, z_slice)
+    cav = next((f for f in air_faces if f.isInside(pt_entry, 1e-3, True)), None)
+    if cav is None:
+        raise ValueError(
+            f"Entry point ({ex:.2f}, {ey:.2f}) is not inside the open cavity at slot mid-height."
+        )
+    cav_boundary = Part.Compound(cav.Wires)
+
+    # Project selected target wall edges onto z_slice so 2D distance filtering is exact.
+    projected_targets = []
+    for ce in cut_edges:
+        e_copy = ce["edge"].copy()
+        dz = z_slice - e_copy.BoundBox.ZMin
+        e_copy.translate(FreeCAD.Vector(0.0, 0.0, dz))
+        projected_targets.append(e_copy)
+    target_compound = Part.Compound(projected_targets)
+
+    def edge_to_segments(e):
+        """Converts one directed FreeCAD edge into 2D Line/Circle segments (splitting >180 deg arcs)."""
+        rev = e.Orientation == "Reversed"
+        cname = e.Curve.__class__.__name__
+        if cname == "Line":
+            p0 = e.valueAt(e.LastParameter if rev else e.FirstParameter)
+            p1 = e.valueAt(e.FirstParameter if rev else e.LastParameter)
+            if math.hypot(p1.x - p0.x, p1.y - p0.y) < 1e-4:
+                return []
+            return [{
+                "kind": "Line",
+                "p0": FreeCAD.Vector(p0.x, p0.y, 0.0),
+                "p1": FreeCAD.Vector(p1.x, p1.y, 0.0),
+            }]
+        if cname == "Circle":
+            c = e.Curve.Center
+            rad = float(e.Curve.Radius)
+            fpar, lpar = e.FirstParameter, e.LastParameter
+            span = lpar - fpar
+            if abs(span) < 1e-6 or rad < 1e-4:
+                return []
+            n_sub = max(1, int(math.ceil(abs(span) / (math.pi * 0.95))))
+            segs = []
+            for k in range(n_sub):
+                if not rev:
+                    t0 = fpar + span * k / n_sub
+                    t1 = fpar + span * (k + 1) / n_sub
+                else:
+                    t0 = lpar - span * k / n_sub
+                    t1 = lpar - span * (k + 1) / n_sub
+                tm = 0.5 * (t0 + t1)
+                p0 = e.valueAt(t0)
+                pm = e.valueAt(tm)
+                p1 = e.valueAt(t1)
+                if math.hypot(p1.x - p0.x, p1.y - p0.y) < 1e-4 and n_sub == 1 and abs(span) < math.pi:
+                    continue
+                a0 = math.atan2(p0.y - c.y, p0.x - c.x)
+                am = math.atan2(pm.y - c.y, pm.x - c.x)
+                a1 = math.atan2(p1.y - c.y, p1.x - c.x)
+                ccw = ((am - a0) % (2.0 * math.pi)) < ((a1 - a0) % (2.0 * math.pi))
+                segs.append({
+                    "kind": "Circle",
+                    "p0": FreeCAD.Vector(p0.x, p0.y, 0.0),
+                    "p1": FreeCAD.Vector(p1.x, p1.y, 0.0),
+                    "center": FreeCAD.Vector(c.x, c.y, 0.0),
+                    "radius": rad,
+                    "a0": a0,
+                    "a1": a1,
+                    "ccw": ccw,
+                })
+            return segs
+        pts = e.discretize(Deflection=0.05)
+        if rev:
+            pts = list(reversed(pts))
+        segs = []
+        for a, b in zip(pts[:-1], pts[1:]):
+            if math.hypot(b.x - a.x, b.y - a.y) < 1e-4:
+                continue
+            segs.append({
+                "kind": "Line",
+                "p0": FreeCAD.Vector(a.x, a.y, 0.0),
+                "p1": FreeCAD.Vector(b.x, b.y, 0.0),
+            })
+        return segs
+
+    def reverse_chain(chain):
+        out = []
+        for seg in reversed(chain):
+            if seg["kind"] == "Line":
+                out.append({"kind": "Line", "p0": seg["p1"], "p1": seg["p0"]})
+            else:
+                out.append({
+                    "kind": "Circle",
+                    "p0": seg["p1"],
+                    "p1": seg["p0"],
+                    "center": seg["center"],
+                    "radius": seg["radius"],
+                    "a0": seg["a1"],
+                    "a1": seg["a0"],
+                    "ccw": not seg["ccw"],
+                })
+        return out
+
+    def seg_mid_and_tangent(seg):
+        if seg["kind"] == "Line":
+            p0, p1 = seg["p0"], seg["p1"]
+            mid = FreeCAD.Vector(0.5 * (p0.x + p1.x), 0.5 * (p0.y + p1.y), 0.0)
+            v = FreeCAD.Vector(p1.x - p0.x, p1.y - p0.y, 0.0)
+            if v.Length > 1e-9:
+                v.normalize()
+            return mid, v
+        c, rad, a0, a1, ccw = seg["center"], seg["radius"], seg["a0"], seg["a1"], seg["ccw"]
+        sweep = ((a1 - a0) % (2.0 * math.pi)) if ccw else -((a0 - a1) % (2.0 * math.pi))
+        am = a0 + 0.5 * sweep
+        mid = FreeCAD.Vector(c.x + rad * math.cos(am), c.y + rad * math.sin(am), 0.0)
+        tan = FreeCAD.Vector(-math.sin(am), math.cos(am), 0.0) if ccw else FreeCAD.Vector(math.sin(am), -math.cos(am), 0.0)
+        return mid, tan
+
+    def orient_chain(chain):
+        """Orients chain for climb (open air on left, solid on right) or conventional milling."""
+        want_climb = cut_dir == "climb"
+        votes_climb = 0
+        for seg in chain:
+            mid, tan = seg_mid_and_tangent(seg)
+            if tan.Length < 1e-6:
+                continue
+            eps = 0.2
+            p_left = FreeCAD.Vector(mid.x - tan.y * eps, mid.y + tan.x * eps, z_slice)
+            p_right = FreeCAD.Vector(mid.x + tan.y * eps, mid.y - tan.x * eps, z_slice)
+            d_left = Part.Vertex(p_left).distToShape(cav_boundary)[0]
+            d_right = Part.Vertex(p_right).distToShape(cav_boundary)[0]
+            if abs(d_left - d_right) > 1e-4:
+                votes_climb += 1 if d_left > d_right else -1
+        if votes_climb != 0 and ((votes_climb > 0) != want_climb):
+            return reverse_chain(chain)
+        return chain
+
+    def build_offset_chains(offset_dist):
+        try:
+            off = cav.makeOffset2D(-offset_dist, join=0, fill=False, openResult=False, intersection=True)
+        except Exception:
+            return []
+        if not off or not off.Wires:
+            return []
+
+        chains = []
+        tol = 0.65
+        for w in off.Wires:
+            ordered = list(w.OrderedEdges)
+            if not ordered:
+                continue
+            # Filter out the artificial outer slab boundary wire and isolate edges matching selected walls
+            flags = []
+            for e in ordered:
+                pm = e.valueAt(0.5 * (e.FirstParameter + e.LastParameter))
+                d = Part.Vertex(FreeCAD.Vector(pm.x, pm.y, z_slice)).distToShape(target_compound)[0]
+                flags.append(d <= offset_dist + tol)
+            if not any(flags):
+                continue
+
+            if all(flags) and w.isClosed():
+                chain = []
+                for e in ordered:
+                    chain.extend(edge_to_segments(e))
+                if not chain:
+                    continue
+                chain = orient_chain(chain)
+                # Rotate closed loop to begin at the vertex closest to entry (ex, ey)
+                best_i = min(
+                    range(len(chain)),
+                    key=lambda idx: (chain[idx]["p0"].x - ex) ** 2 + (chain[idx]["p0"].y - ey) ** 2,
+                )
+                chain = chain[best_i:] + chain[:best_i]
+                chains.append(chain)
+            else:
+                # Group contiguous matching edges (wrapping around closed wires) into connected chains
+                n = len(ordered)
+                start_offset = 0
+                if w.isClosed() and flags[0] and flags[-1]:
+                    for idx in range(n):
+                        if not flags[idx]:
+                            start_offset = idx
+                            break
+                cur_edges = []
+                for step_k in range(n):
+                    idx = (start_offset + step_k) % n
+                    if flags[idx]:
+                        cur_edges.append(ordered[idx])
+                    elif cur_edges:
+                        ch = []
+                        for e in cur_edges:
+                            ch.extend(edge_to_segments(e))
+                        if ch:
+                            chains.append(orient_chain(ch))
+                        cur_edges = []
+                if cur_edges:
+                    ch = []
+                    for e in cur_edges:
+                        ch.extend(edge_to_segments(e))
+                    if ch:
+                        chains.append(orient_chain(ch))
+        return chains
+
+    # Build final pass chains and verify 3D shank clearance along every segment
+    final_offset = R + leave
+    final_chains = build_offset_chains(final_offset)
+    if not final_chains:
+        raise ValueError(
+            f"Cutter Ø{D:.2f} mm does not fit inside the selected undercut cavity."
+        )
+
+    for chain in final_chains:
+        for seg in chain:
+            pts = [seg["p0"], seg["p1"]]
+            if seg["kind"] == "Line":
+                pts.append(FreeCAD.Vector(0.5 * (seg["p0"].x + seg["p1"].x), 0.5 * (seg["p0"].y + seg["p1"].y), 0.0))
+            else:
+                c = seg["center"]
+                a0, a1, ccw = seg["a0"], seg["a1"], seg["ccw"]
+                sweep = ((a1 - a0) % (2.0 * math.pi)) if ccw else -((a0 - a1) % (2.0 * math.pi))
+                for frac in (0.25, 0.5, 0.75):
+                    ang = a0 + sweep * frac
+                    pts.append(FreeCAD.Vector(c.x + seg["radius"] * math.cos(ang), c.y + seg["radius"] * math.sin(ang), 0.0))
+            for pt in pts:
+                if not is_shank_clear_at(pt.x, pt.y):
+                    raise ValueError(
+                        f"Shank (Ø{sd:.2f} mm) collides with the overhang along the undercut path "
+                        f"at ({pt.x:.2f}, {pt.y:.2f}); use a larger cutter diameter or narrower shank."
+                    )
+
+    # Radial stepover schedule (roughing passes from open side outward, finishing on final_chains)
+    so_pct = float(spec.get("stepoverPercent") or 25.0)
+    radial_step = max(0.2, D * (so_pct / 100.0))
+    u_depth = max(measure_radial_depth(ce) for ce in cut_edges)
+    pass_chain_sets = []
+    if u_depth > radial_step + 0.05:
+        n_rad = max(1, int(math.ceil(u_depth / radial_step)))
+        for k in range(1, n_rad):
+            rough_off = final_offset + u_depth * (n_rad - k) / n_rad
+            rough_chains = build_offset_chains(rough_off)
+            if rough_chains:
+                pass_chain_sets.append(rough_chains)
+    pass_chain_sets.append(final_chains)
+
+    # 6. Emit safe G-code lines (FreeCAD CustomOp parses F in mm/s; grbl_post converts to mm/min)
+    feed_s = feed / 60.0
+    vert_feed_s = vert_feed / 60.0
+    safe_name = re.sub(r"[()]", "", str(spec.get("name") or "Undercut slot")).strip()
+    lines = [
+        f"({safe_name})",
+        f"G0 Z{safe_z:.3f}",
+        f"G0 X{ex:.3f} Y{ey:.3f}",
+    ]
+    for z in z_levels:
+        lines.append(f"G1 Z{z:.3f} F{vert_feed_s:.4f}")
+        for chains in pass_chain_sets:
+            for chain in chains:
+                p_start = chain[0]["p0"]
+                lines.append(f"G1 X{p_start.x:.3f} Y{p_start.y:.3f} F{feed_s:.4f}")
+                for seg in chain:
+                    p0, p1 = seg["p0"], seg["p1"]
+                    if seg["kind"] == "Line":
+                        lines.append(f"G1 X{p1.x:.3f} Y{p1.y:.3f} F{feed_s:.4f}")
+                    else:
+                        c = seg["center"]
+                        cmd = "G3" if seg["ccw"] else "G2"
+                        ci = c.x - p0.x
+                        cj = c.y - p0.y
+                        lines.append(f"{cmd} X{p1.x:.3f} Y{p1.y:.3f} I{ci:.3f} J{cj:.3f} F{feed_s:.4f}")
+                lines.append(f"G1 X{ex:.3f} Y{ey:.3f} F{feed_s:.4f}")
+    lines.append(f"G0 Z{safe_z:.3f}")
+    return lines
+
+
+# ---- CAD gouge check ([R124], [C6]) ---------------------------------------------------------------
+# Opt-in (request `gougeCheck: true`). For every generated operation, the tool's swept volume is
+# built per Z level from its toolpath (2D Minkowski sum of the moves with the cutter radius, unioned
+# with Path.Area/Clipper, extruded over each tool-profile slice) and intersected with the finished
+# part solid in work coordinates. The cutter is shrunk by GOUGE_TOL radially and raised by GOUGE_TOL
+# at the tip, so only penetration deeper than the tolerance counts (touching walls or floors and
+# stock-to-leave clearance are not gouges). Curved tool tips are under-approximated (no false alarms).
+GOUGE_TOL = 0.02
+GOUGE_Z_BIN = 0.25        # ramps/helices are split into pieces of at most this Z drop
+GOUGE_SAGITTA = 0.004     # inscribed-polygon chord error for cutter circles and arcs (mm)
+GOUGE_MAX_LOCATIONS = 8
+GOUGE_TIME_BUDGET = 25.0  # s; FreeCAD itself is killed by Electron after 60 s
+
+
+def _circle_steps(r, sweep):
+    """Polygon steps for an arc of radius r and sweep (rad) with chord error <= GOUGE_SAGITTA."""
+    if r <= GOUGE_SAGITTA * 2:
+        return max(2, int(math.ceil(abs(sweep) / (math.pi / 4))))
+    da = 2.0 * math.acos(max(-1.0, min(1.0, 1.0 - GOUGE_SAGITTA / r)))
+    return max(2, int(math.ceil(abs(sweep) / max(da, 1e-3))))
+
+
+def _arc_pts(cx, cy, r, a0, sweep):
+    n = _circle_steps(r, sweep)
+    return [(cx + r * math.cos(a0 + sweep * i / n), cy + r * math.sin(a0 + sweep * i / n)) for i in range(n + 1)]
+
+
+def _stadium(p0, p1, r):
+    """Closed polygon of a disc of radius r swept along the segment p0 -> p1 (2D)."""
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    a = math.atan2(dy, dx) if math.hypot(dx, dy) > 1e-9 else 0.0
+    pts = _arc_pts(p1[0], p1[1], r, a - math.pi / 2, math.pi)
+    pts += _arc_pts(p0[0], p0[1], r, a + math.pi / 2, math.pi)
+    return pts
+
+
+def _arc_band(cx, cy, ra, a0, sweep, r):
+    """Closed polygon of a disc of radius r swept along an arc (|sweep| <= pi, ra > r)."""
+    a1 = a0 + sweep
+    sgn = 1.0 if sweep >= 0 else -1.0
+    pts = _arc_pts(cx, cy, ra + r, a0, sweep)
+    ex, ey = cx + ra * math.cos(a1), cy + ra * math.sin(a1)
+    pts += _arc_pts(ex, ey, r, a1, sgn * math.pi)
+    pts += _arc_pts(cx, cy, ra - r, a1, -sweep)
+    sx, sy = cx + ra * math.cos(a0), cy + ra * math.sin(a0)
+    pts += _arc_pts(sx, sy, r, a0 + math.pi, sgn * math.pi)
+    return pts
+
+
+def _union_polys(polys):
+    """Unions closed 2D polygons (lists of (x, y)) at Z=0 with Path.Area, divide and conquer."""
+    def to_wire(p):
+        vs = [FreeCAD.Vector(x, y, 0) for x, y in p]
+        vs.append(vs[0])
+        return Part.makePolygon(vs)
+
+    def rec(items):
+        if len(items) <= 48:
+            area = Path.Area(Fill=1, Coplanar=0, FitArcs=False)
+            area.add([to_wire(p) if isinstance(p, list) else p for p in items])
+            return area.getShape()
+        mid = len(items) // 2
+        parts = [s for s in (rec(items[:mid]), rec(items[mid:])) if not s.isNull() and s.Faces]
+        if not parts:
+            return Part.Shape()
+        area = Path.Area(Fill=1, Coplanar=0, FitArcs=False)
+        area.add(parts)
+        return area.getShape()
+
+    return rec(polys)
+
+
+CONE_SLICE_MM = 0.1      # gouge-check slice height of pointed tool tips ([R124], [R131])
+CONE_MAX_SLICES = 40
+CONE_FINE_SLICE_MM = 0.02  # ... within a chamfer's own depth above the tip ([R131])
+CONE_FINE_MAX_SLICES = 100
+
+
+def tool_profile(tool, height, fine_h=None):
+    """Cutter profile as (h0, h1, radius) slices above the tip (radius is the smallest in the slice)."""
+    r = float(tool["diameterMm"]) / 2.0
+    t_type = str(tool.get("type") or "FLAT").upper()
+    fl = tool.get("fluteLengthMm")
+    sd = tool.get("shankDiameterMm")
+    cr = tool.get("cornerRadiusMm")
+    shank_r = float(sd) / 2.0 if sd else None
+    slices = []
+    if t_type == "WOODRUFF":
+        thick = float(fl) if fl else 1.0
+        slices.append((0.0, thick, r))
+        slices.append((thick, height, shank_r if shank_r else min(r, 8.0) / 2.0))
+        return [s for s in slices if s[1] > s[0] + 1e-9]
+    tip_top = 0.0
+    if t_type == "BALL" or (t_type == "BULL" and cr):
+        c = r if t_type == "BALL" else min(float(cr), r)
+        k = 4
+        for i in range(k):
+            h0, h1 = c * i / k, c * (i + 1) / k
+            rad = (r - c) + math.sqrt(max(0.0, c * c - (c - h0) ** 2))
+            slices.append((h0, h1, rad))
+        tip_top = c
+    elif t_type in ("DRILL", "CHAMFER", "V", "SPOT_DRILL", "COUNTER") and tool.get("tipAngleDeg"):
+        half = math.radians(float(tool["tipAngleDeg"]) / 2.0)
+        cone_h = r / max(math.tan(half), 1e-6)
+        # cone slices of at most CONE_SLICE_MM (at least 4, at most CONE_MAX_SLICES): a chamfer
+        # only a little too deep must still intersect the part; up to `fine_h` above the tip (the
+        # chamfer's own depth) slices of CONE_FINE_SLICE_MM keep the staircase within the
+        # tolerance on a chamfer face ([R131])
+        hs = []
+        start = 0.0
+        if fine_h and fine_h > 0:
+            start = min(float(fine_h), cone_h)
+            n_f = max(1, min(CONE_FINE_MAX_SLICES, int(math.ceil(start / CONE_FINE_SLICE_MM))))
+            hs = [start * i / n_f for i in range(n_f)]
+        rest = cone_h - start
+        if rest > 1e-9:
+            k = max(1 if hs else 4, min(CONE_MAX_SLICES, int(math.ceil(rest / CONE_SLICE_MM))))
+            hs += [start + rest * i / k for i in range(k)]
+        hs.append(cone_h)
+        for h0, h1 in zip(hs, hs[1:]):
+            slices.append((h0, h1, h0 * math.tan(half)))
+        tip_top = cone_h
+    flute_top = max(tip_top, float(fl)) if fl else height
+    slices.append((tip_top, min(flute_top, height), r))
+    if flute_top < height:
+        slices.append((flute_top, height, shank_r if shank_r else r))
+    # merge neighbours with the same radius
+    merged = []
+    for s in slices:
+        if s[1] <= s[0] + 1e-9:
+            continue
+        if merged and abs(merged[-1][2] - s[2]) < 1e-9 and abs(merged[-1][1] - s[0]) < 1e-9:
+            merged[-1] = (merged[-1][0], s[1], s[2])
+        else:
+            merged.append(s)
+    return merged
+
+
+def toolpath_pieces(commands, stock_top, collapse_vertical=False):
+    """Moves of a FreeCAD Path as 2D pieces at their lowest Z: ('line', z, p0, p1) or
+    ('arc', z, cx, cy, ra, a0, sweep). Applies TouchNC's rapid fixups (diagonal retracts split).
+    With `collapse_vertical` (cutters whose radius never shrinks upwards: all but Woodruff), a pure
+    vertical move is one piece at its lowest Z instead of one per GOUGE_Z_BIN."""
+    pieces = []
+    pos = None
+    for c in commands:
+        name = c.Name.upper()
+        if name not in ("G0", "G00", "G1", "G01", "G2", "G02", "G3", "G03"):
+            continue
+        p = c.Parameters
+        if pos is None:
+            pos = [float(p.get("X", 0.0)), float(p.get("Y", 0.0)), float(p.get("Z", 1e9))]
+            continue
+        nxt = [float(p.get("X", pos[0])), float(p.get("Y", pos[1])), float(p.get("Z", pos[2]))]
+        if name in ("G0", "G00"):
+            same_xy = abs(nxt[0] - pos[0]) < 1e-9 and abs(nxt[1] - pos[1]) < 1e-9
+            if not same_xy and nxt[2] >= stock_top - 1e-6 and pos[2] < stock_top - 1e-6:
+                pos = [pos[0], pos[1], nxt[2]]  # retract straight up first (fluidnc_fixups)
+        if name in ("G2", "G02", "G3", "G03") and ("I" in p or "J" in p):
+            cx, cy = pos[0] + float(p.get("I", 0.0)), pos[1] + float(p.get("J", 0.0))
+            ra = math.hypot(pos[0] - cx, pos[1] - cy)
+            a0 = math.atan2(pos[1] - cy, pos[0] - cx)
+            a1 = math.atan2(nxt[1] - cy, nxt[0] - cx)
+            ccw = name in ("G3", "G03")
+            sweep = a1 - a0
+            if ccw and sweep <= 1e-9:
+                sweep += 2 * math.pi
+            elif not ccw and sweep >= -1e-9:
+                sweep -= 2 * math.pi
+            dz = nxt[2] - pos[2]
+            n = max(1, int(math.ceil(abs(dz) / GOUGE_Z_BIN)), int(math.ceil(abs(sweep) / math.pi)))
+            for i in range(n):
+                za = pos[2] + dz * i / n
+                zb = pos[2] + dz * (i + 1) / n
+                pieces.append(("arc", min(za, zb), cx, cy, ra, a0 + sweep * i / n, sweep / n, abs(dz) < 1e-9))
+        else:
+            dz = nxt[2] - pos[2]
+            n = max(1, int(math.ceil(abs(dz) / GOUGE_Z_BIN)))
+            if collapse_vertical and abs(nxt[0] - pos[0]) < 1e-9 and abs(nxt[1] - pos[1]) < 1e-9:
+                n = 1  # a plunge/retract: the tool at its lowest Z holds every higher position ([R131])
+            for i in range(n):
+                fa, fb = i / n, (i + 1) / n
+                pa = (pos[0] + (nxt[0] - pos[0]) * fa, pos[1] + (nxt[1] - pos[1]) * fa)
+                pb = (pos[0] + (nxt[0] - pos[0]) * fb, pos[1] + (nxt[1] - pos[1]) * fb)
+                pieces.append(("line", min(pos[2] + dz * fa, pos[2] + dz * fb), pa, pb, abs(dz) < 1e-9))
+        pos = nxt
+    return _merge_collinear(pieces)
+
+
+def _merge_collinear(pieces):
+    """Joins consecutive line pieces at the same Z that continue in the same direction."""
+    out = []
+    for pc in pieces:
+        if out and pc[0] == "line" and out[-1][0] == "line" and abs(out[-1][1] - pc[1]) < 1e-9 and pc[4] and out[-1][4]:
+            _, z, a, b, _flat = out[-1]
+            c = pc[3]
+            if abs(b[0] - pc[2][0]) < 1e-9 and abs(b[1] - pc[2][1]) < 1e-9:
+                ux, uy = b[0] - a[0], b[1] - a[1]
+                vx, vy = c[0] - b[0], c[1] - b[1]
+                lu, lv = math.hypot(ux, uy), math.hypot(vx, vy)
+                if lu > 1e-9 and lv > 1e-9 and abs(ux * vy - uy * vx) <= 1e-6 * lu * lv and ux * vx + uy * vy > 0:
+                    out[-1] = ("line", z, a, c, True)
+                    continue
+        out.append(pc)
+    return out
+
+
+def cluster_levels(pieces):
+    """Groups pieces into Z levels. Horizontal moves keep their exact Z (a bounded cutter slice such
+    as a Woodruff disc must keep its exact top); a ramp/plunge piece joins the horizontal level at
+    most GOUGE_Z_BIN below it (lowering it is conservative), otherwise ramp pieces cluster among
+    themselves at the lowest Z of each GOUGE_Z_BIN window."""
+    flat = sorted(set(round(pc[1], 4) for pc in pieces if pc[-1]))
+    levels = {}
+    loose = []
+    import bisect
+    for pc in pieces:
+        z = round(pc[1], 4)
+        if pc[-1]:
+            levels.setdefault(z, []).append(pc)
+            continue
+        i = bisect.bisect_right(flat, z + 1e-9) - 1
+        if i >= 0 and z - flat[i] <= GOUGE_Z_BIN + 1e-9:
+            levels.setdefault(flat[i], []).append(pc)
+        else:
+            loose.append(pc)
+    start = None
+    for pc in sorted(loose, key=lambda q: q[1]):
+        z = round(pc[1], 4)
+        if start is None or z > start + GOUGE_Z_BIN + 1e-9:
+            start = z
+        levels.setdefault(start, []).append(pc)
+    return levels
+
+
+def _piece_polys(pc, r):
+    if pc[0] == "line":
+        return [_stadium(pc[2], pc[3], r)]
+    _, _z, cx, cy, ra, a0, sweep, _flat = pc
+    if ra > r + 1e-6:
+        return [_arc_band(cx, cy, ra, a0, sweep, r)]
+    # tight arc: sweep as short chords
+    n = max(1, _circle_steps(max(ra, 1e-3), sweep))
+    pts = [(cx + ra * math.cos(a0 + sweep * i / n), cy + ra * math.sin(a0 + sweep * i / n)) for i in range(n + 1)]
+    return [_stadium(pts[i], pts[i + 1], r) for i in range(n)]
+
+
+def _area_op(a, b, op):
+    """2D boolean of two Z=0 face shapes with Path.Area (op: 0 union, 1 difference)."""
+    area = Path.Area(Fill=1, Coplanar=0, FitArcs=False)
+    area.add(a)
+    area.add(b, op=op)
+    return area.getShape()
+
+
+def _faces_over(shape, min_area):
+    return [] if shape.isNull() else [f for f in shape.Faces if f.Area > min_area]
+
+
+class GougeBudgetExceeded(Exception):
+    pass
+
+
+def gouge_check(op_records, shape, tool_specs, stock_top, budget_s=GOUGE_TIME_BUDGET, bands_out=None):
+    """Returns the gouge report for generated ops: [(spec, FreeCAD op, context_only)], see GOUGE_TOL.
+
+    The top (cap-reaching) slice of the cutter at level z occupies region(z) x [z, cap]; a higher
+    level's slab over XY already swept by lower levels is a subset of theirs, so each level only
+    intersects the part with its *new* XY area (exact, and volumes of levels never overlap).
+    Each op's cutter is shrunk by its own tolerance (`toleranceMm`, default GOUGE_TOL).
+    When `bands_out` is a dict, the swept prisms of every op are stored in it as
+    bands_out[op id] = [(faces at Z=0, z0, z1, shrink)] for the leftover check ([R126]); context-only
+    ops (earlier ops sent for cumulative leftover) only build bands and are not reported.
+    """
+    t0 = time.time()
+    bb = shape.BoundBox
+    z_cap = max(stock_top, bb.ZMax) + 1.0
+    locations = []
+    by_op = []
+    total = 0.0
+    boundary = None
+
+    def check_budget():
+        if time.time() - t0 > budget_s:
+            raise GougeBudgetExceeded()
+
+    for spec, op, context_only in op_records:
+        tool = tool_specs.get(int(spec["toolNumber"]))
+        if not tool:
+            continue
+        tol = op_tolerance(spec)
+        pieces = [pc for pc in toolpath_pieces(op.Path.Commands, stock_top, str(tool.get("type") or "FLAT").upper() != "WOODRUFF")
+                  if pc[1] < bb.ZMax - tol]
+        op_gouges = []
+        op_bands = []
+        if pieces:
+            levels = cluster_levels(pieces)
+            r_max = float(tool["diameterMm"]) / 2.0
+            swept_union = {}  # (h0, radius) of the cap-reaching slice -> 2D union of lower levels
+            for z, lv in sorted(levels.items()):
+                prof = tool_profile(tool, z_cap - z, spec.get("_coneFineMm"))
+                for si, (h0, h1, rad) in enumerate(prof):
+                    check_budget()
+                    r_eff = rad - tol
+                    z0 = z + h0 + (tol if h0 <= 1e-9 else 0.0)
+                    z1 = min(z + h1, z_cap)
+                    if r_eff <= 0.01 or z1 <= z0 + 1e-6 or z0 >= bb.ZMax or z1 <= bb.ZMin:
+                        continue
+                    polys = []
+                    for pc in lv:
+                        if pc[0] == "line":
+                            xs = (pc[2][0], pc[3][0]); ys = (pc[2][1], pc[3][1])
+                        else:
+                            xs = (pc[2] - pc[4], pc[2] + pc[4]); ys = (pc[3] - pc[4], pc[3] + pc[4])
+                        if min(xs) - r_max > bb.XMax or max(xs) + r_max < bb.XMin or min(ys) - r_max > bb.YMax or max(ys) + r_max < bb.YMin:
+                            continue
+                        polys.extend(_piece_polys(pc, r_eff))
+                    if not polys:
+                        continue
+                    region = _union_polys(polys)
+                    if region.isNull() or not region.Faces:
+                        continue
+                    if si == len(prof) - 1 and z1 >= z_cap - 1e-6:
+                        key = (round(h0, 6), round(rad, 6))
+                        prev = swept_union.get(key)
+                        if prev is not None:
+                            swept_union[key] = _area_op(prev, region, 0)
+                            region = _area_op(region, prev, 1)
+                        else:
+                            swept_union[key] = region
+                    faces_new = _faces_over(region, 1e-3)
+                    if not faces_new:
+                        continue
+                    op_bands.append((faces_new, z0, z1, tol))
+                    solids = []
+                    for f in faces_new:
+                        s = f.extrude(FreeCAD.Vector(0, 0, z1 - z0))
+                        s.translate(FreeCAD.Vector(0, 0, z0))
+                        solids.append(s)
+                    swept = solids[0] if len(solids) == 1 else Part.makeCompound(solids)
+                    common = shape.common(swept)
+                    if common.isNull() or common.Volume <= 1e-3:
+                        continue
+                    op_gouges.extend(s for s in (common.Solids or [common]) if s.Volume > 1e-3)
+        if bands_out is not None:
+            bands_out[spec["id"]] = op_bands
+        # group touching pieces into gouge locations (volumes of different levels never overlap
+        # for the cap slice; lower tip/flute slices may overlap, so the fused volume is used)
+        gouge_solids = op_gouges
+        if 1 < len(op_gouges) <= 30 and time.time() - t0 < budget_s - 5.0:
+            try:
+                fused = op_gouges[0].fuse(op_gouges[1:]).removeSplitter()
+                gouge_solids = [s for s in (fused.Solids or [fused]) if s.Volume > 1e-3]
+            except Exception:
+                log(traceback.format_exc())
+        op_vol = 0.0
+        op_depth = 0.0
+        gouge_solids.sort(key=lambda g: -g.Volume)
+        for i, sol in enumerate(gouge_solids):
+            com = sol.CenterOfMass
+            op_vol += sol.Volume
+            depth = None
+            if i < GOUGE_DEPTH_SOLIDS:
+                if boundary is None:
+                    boundary = Part.makeCompound(shape.Faces)
+                depth = gouge_depth(sol, boundary, tol)
+                op_depth = max(op_depth, depth)
+            locations.append({
+                "opId": spec["id"],
+                "opName": str(spec.get("name") or f"Op {spec['id']}"),
+                "xMm": round(com.x, 3), "yMm": round(com.y, 3), "zMm": round(com.z, 3),
+                "zMinMm": round(sol.BoundBox.ZMin, 3),
+                "zMaxMm": round(sol.BoundBox.ZMax, 3),
+                "volumeMm3": round(sol.Volume, 4),
+                **({"depthMm": round(depth, 3)} if depth is not None else {}),
+            })
+        total += op_vol
+        log(f"gouge check {spec.get('name')}: {len(pieces)} pieces, {time.time() - t0:.2f}s, {op_vol:.3f} mm3, depth {op_depth:.3f}")
+        by_op.append({
+            "id": spec["id"], "name": str(spec.get("name") or f"Op {spec['id']}"),
+            "volumeMm3": round(op_vol, 4), "maxDepthMm": round(op_depth, 3), "toleranceMm": tol,
+            **({"context": True} if context_only else {}),
+        })
+    locations.sort(key=lambda g: -g["volumeMm3"])
+    return {
+        "checked": True,
+        "toleranceMm": GOUGE_TOL,
+        "ok": total <= 1e-3,
+        "volumeMm3": round(total, 4),
+        "maxDepthMm": round(max([o["maxDepthMm"] for o in by_op] or [0.0]), 3),
+        "locationCount": len(locations),
+        "locations": locations[:GOUGE_MAX_LOCATIONS],
+        "operations": by_op,
+        "seconds": round(time.time() - t0, 2),
+    }
+
+
+GOUGE_DEPTH_SOLIDS = 6    # gouge regions (largest first) whose penetration depth is measured
+GOUGE_DEPTH_POINTS = 60   # boundary sample points per gouge region
+
+
+def op_tolerance(spec):
+    """The op's verification tolerance in mm ([R126]); default GOUGE_TOL."""
+    try:
+        t = float(spec.get("toleranceMm"))
+        return t if 0.0 < t <= 5.0 else GOUGE_TOL
+    except (TypeError, ValueError):
+        return GOUGE_TOL
+
+
+def gouge_depth(sol, boundary, tol):
+    """Max penetration of a gouge region into the part: the largest distance from sample points on
+    its boundary (vertices and a 3x3 UV grid per face) to the original part surface, plus the
+    cutter shrink `tol` (the region was computed with a cutter shrunk by `tol`)."""
+    pts = [v.Point for v in sol.Vertexes]
+    for f in sol.Faces:
+        try:
+            u0, u1, v0, v1 = f.ParameterRange
+            for i in range(3):
+                for j in range(3):
+                    u = u0 + (i + 0.5) / 3.0 * (u1 - u0)
+                    v = v0 + (j + 0.5) / 3.0 * (v1 - v0)
+                    if f.isPartOfDomain(u, v):
+                        pts.append(f.valueAt(u, v))
+        except Exception:
+            pass
+    if len(pts) > GOUGE_DEPTH_POINTS:
+        step = len(pts) / float(GOUGE_DEPTH_POINTS)
+        pts = [pts[int(i * step)] for i in range(GOUGE_DEPTH_POINTS)]
+    best = 0.0
+    for p in pts:
+        try:
+            best = max(best, boundary.distToShape(Part.Vertex(p))[0])
+        except Exception:
+            pass
+    return best + tol
+
+
+# ---- Leftover check ([R126]) -----------------------------------------------------------------
+# Remaining material on an op's target faces after the ops simulated together up to it (plus
+# context-only earlier ops of the setup), in plan order. Sample points on each target face (UV grid,
+# inset from the face boundary) shoot a ray along the outward normal; material ends where the ray
+# enters any earlier/current swept band (prism of a cutter region), leaves the stock, or re-enters
+# the part. leftover = that distance minus the band's cutter shrink. Expected leftover: the op's
+# stockToLeave on non-horizontal faces, 0 on horizontal ones (the generators leave stock radially).
+KEEP_TOOL_DOWN_FACTOR = 2.0  # link at depth only when shorter than this many tool diameters (longer links retract)
+LEFTOVER_MAX_POINTS_FACE = 400
+LEFTOVER_MAX_POINTS_OP = 3000
+LEFTOVER_MIN_RES = 0.5
+LEFTOVER_RAY_MAX = 20.0
+LEFTOVER_LABEL_POINTS = 120  # labelled samples per request (shared by its operations)
+LEFTOVER_TIME_BUDGET = 15.0
+LEFTOVER_MAX_FACES = 8
+
+
+class LeftoverBudgetExceeded(Exception):
+    pass
+
+
+def _band_edges(faces_list):
+    import numpy as np
+    segs = []
+    for f in faces_list:
+        for w in f.Wires:
+            pts = w.discretize(Deflection=0.002)
+            for a, b in zip(pts, pts[1:]):
+                segs.append((a.x, a.y, b.x, b.y))
+            if len(pts) > 1 and (pts[0] - pts[-1]).Length > 1e-9:
+                segs.append((pts[-1].x, pts[-1].y, pts[0].x, pts[0].y))
+    return np.array(segs, dtype=float).reshape(-1, 4)
+
+
+def _pip(P, E):
+    """Even-odd point-in-polygon of 2D points P (n,2) against edges E (m,4)."""
+    import numpy as np
+    out = np.zeros(len(P), dtype=bool)
+    if len(P) == 0 or len(E) == 0:
+        return out
+    x1, y1, x2, y2 = E[:, 0], E[:, 1], E[:, 2], E[:, 3]
+    step = max(1, int(3e6 // len(E)))
+    for s in range(0, len(P), step):
+        px = P[s:s + step, 0:1]
+        py = P[s:s + step, 1:2]
+        cond = (y1 > py) != (y2 > py)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            xi = x1 + (py - y1) * (x2 - x1) / (y2 - y1)
+        out[s:s + step] = (np.count_nonzero(cond & (px < xi), axis=1) % 2) == 1
+    return out
+
+
+def _first_hit(A, B, E):
+    """Smallest s in [0, 1] where segment A + s (B - A) crosses an edge of E; inf when none."""
+    import numpy as np
+    res = np.full(len(A), np.inf)
+    if len(A) == 0 or len(E) == 0:
+        return res
+    x1, y1 = E[:, 0], E[:, 1]
+    ex, ey = E[:, 2] - x1, E[:, 3] - y1
+    step = max(1, int(3e6 // len(E)))
+    for s0 in range(0, len(A), step):
+        ax = A[s0:s0 + step, 0:1]
+        ay = A[s0:s0 + step, 1:2]
+        dx = B[s0:s0 + step, 0:1] - ax
+        dy = B[s0:s0 + step, 1:2] - ay
+        denom = dx * ey - dy * ex
+        wx = x1 - ax
+        wy = y1 - ay
+        with np.errstate(divide="ignore", invalid="ignore"):
+            s = (wx * ey - wy * ex) / denom
+            u = (wx * dy - wy * dx) / denom
+        ok = (np.abs(denom) > 1e-15) & (s >= 0) & (s <= 1) & (u >= 0) & (u <= 1)
+        res[s0:s0 + step] = np.where(ok, s, np.inf).min(axis=1)
+    return res
+
+
+def _band_entry(P, N, band):
+    """Ray parameter where rays P + t N (t in [0, RAY_MAX]) first enter a band; inf when never."""
+    import numpy as np
+    E, zlo, zhi, bbox = band["E"], band["zlo"], band["zhi"], band["bbox"]
+    n = len(P)
+    t = np.full(n, np.inf)
+    nz = N[:, 2]
+    flat = np.abs(nz) < 1e-9
+    inz = (P[:, 2] >= zlo) & (P[:, 2] <= zhi)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ta = (zlo - P[:, 2]) / nz
+        tb = (zhi - P[:, 2]) / nz
+    lo = np.where(flat, np.where(inz, 0.0, np.inf), np.minimum(ta, tb))
+    hi = np.where(flat, np.where(inz, LEFTOVER_RAY_MAX, -np.inf), np.maximum(ta, tb))
+    lo = np.maximum(lo, 0.0)
+    hi = np.minimum(hi, LEFTOVER_RAY_MAX)
+    valid = lo <= hi
+    if not valid.any():
+        return t
+    A = P[:, :2] + np.where(np.isfinite(lo), lo, 0.0)[:, None] * N[:, :2]
+    B = P[:, :2] + np.where(np.isfinite(hi), hi, 0.0)[:, None] * N[:, :2]
+    x0, x1, y0, y1 = bbox
+    near = valid & ~((np.maximum(A[:, 0], B[:, 0]) < x0) | (np.minimum(A[:, 0], B[:, 0]) > x1)
+                     | (np.maximum(A[:, 1], B[:, 1]) < y0) | (np.minimum(A[:, 1], B[:, 1]) > y1))
+    idx = np.nonzero(near)[0]
+    if len(idx) == 0:
+        return t
+    Ai, Bi = A[idx], B[idx]
+    inside = _pip(Ai, E)
+    s = _first_hit(Ai, Bi, E)
+    ti = np.where(inside, lo[idx], lo[idx] + s * (hi[idx] - lo[idx]))
+    t[idx] = ti
+    return t
+
+
+def _stock_exit(P, N, stock):
+    """Ray parameter where rays leave the raw stock (box, cylinder or tube) in work coordinates."""
+    import numpy as np
+    t = np.full(len(P), np.inf)
+    mn, mx = stock["min"], stock["max"]
+    axes = (2,) if stock["round"] else (0, 1, 2)
+    for k in axes:
+        nk = N[:, k]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            tk = np.where(nk > 1e-12, (mx[k] - P[:, k]) / nk, np.where(nk < -1e-12, (mn[k] - P[:, k]) / nk, np.inf))
+        t = np.minimum(t, tk)
+    if stock["round"]:
+        cx, cy = stock["center"]
+        qx, qy = P[:, 0] - cx, P[:, 1] - cy
+        dx, dy = N[:, 0], N[:, 1]
+        a = dx * dx + dy * dy
+        b = 2 * (qx * dx + qy * dy)
+        for radius, outer in ((stock["r"], True), (stock.get("ri"), False)):
+            if not radius:
+                continue
+            c = qx * qx + qy * qy - radius * radius
+            disc = b * b - 4 * a * c
+            with np.errstate(divide="ignore", invalid="ignore"):
+                root = np.sqrt(np.maximum(disc, 0.0))
+                tr = (-b + root) / (2 * a) if outer else (-b - root) / (2 * a)
+            ok = (a > 1e-12) & (disc >= 0) & (tr >= 0)
+            t = np.minimum(t, np.where(ok, tr, np.inf))
+    return np.maximum(t, 0.0)
+
+
+def sample_face(face, inset, max_pts):
+    """UV grid samples (point, outward normal) inside `face`, at least `inset` mm from its boundary.
+    Returns (samples, resolution mm)."""
+    u0, u1, v0, v1 = face.ParameterRange
+
+    def length(fixed_u, a, b):
+        tot = 0.0
+        prev = None
+        for i in range(17):
+            w = a + (b - a) * i / 16.0
+            p = face.valueAt(fixed_u, w) if fixed_u is not None else face.valueAt(w, vm)
+            if prev is not None:
+                tot += (p - prev).Length
+            prev = p
+        return tot
+
+    um, vm = (u0 + u1) / 2.0, (v0 + v1) / 2.0
+    lu = max(length(None, u0, u1), 1e-6)
+    lv = max(length(um, v0, v1), 1e-6)
+    res = max(LEFTOVER_MIN_RES, math.sqrt(max(face.Area, 1e-6) / max_pts))
+    nu = max(1, int(math.ceil(lu / res)))
+    nv = max(1, int(math.ceil(lv / res)))
+    while nu * nv > 4 * max_pts:
+        res *= 1.25
+        nu = max(1, int(math.ceil(lu / res)))
+        nv = max(1, int(math.ceil(lv / res)))
+    du = inset * (u1 - u0) / lu
+    dv = inset * (v1 - v0) / lv
+    out = []
+    for i in range(nu):
+        u = u0 + (i + 0.5) * (u1 - u0) / nu
+        for j in range(nv):
+            v = v0 + (j + 0.5) * (v1 - v0) / nv
+            if not (face.isPartOfDomain(u, v) and face.isPartOfDomain(u - du, v) and face.isPartOfDomain(u + du, v)
+                    and face.isPartOfDomain(u, v - dv) and face.isPartOfDomain(u, v + dv)):
+                continue
+            try:
+                out.append((face.valueAt(u, v), face.normalAt(u, v)))
+            except Exception:
+                pass
+    if len(out) > max_pts:
+        step = len(out) / float(max_pts)
+        out = [out[int(k * step)] for k in range(max_pts)]
+    return out, res
+
+
+def _faces_sharing(shape, faces, edge, exclude=None):
+    out = []
+    for i, f in enumerate(faces, 1):
+        if exclude is not None and i == exclude:
+            continue
+        if any(edge.isSame(e) for e in f.Edges):
+            out.append(i)
+    return out
+
+
+def target_faces(spec, faces, shape, edge_objs):
+    """1-based ids of the faces an operation finishes ([R126]): its faceIds (a contour's horizontal
+    outline face is replaced by the walls hanging from that outline on the cut side; a pocket floor
+    adds the walls rising from it) plus the walls hanging from its edges (and, for pockets, the
+    floors at their foot)."""
+    t_type = spec["type"]
+    ids = set()
+    face_ids = [int(i) for i in spec.get("faceIds", []) if 1 <= int(i) <= len(faces)]
+    side = str(spec.get("side") or "outside").lower()
+    for fid in face_ids:
+        f = faces[fid - 1]
+        fz = f.BoundBox.ZMax
+        if t_type == "contour" and is_horizontal_plane(f):
+            inner = [w for w in f.Wires if not w.isSame(f.OuterWire)]
+            wires = inner if side == "inside" and inner else [f.OuterWire]
+            for w in wires:
+                for e in w.Edges:
+                    for g in _faces_sharing(shape, faces, e, exclude=fid):
+                        gf = faces[g - 1]
+                        if not is_horizontal_plane(gf) and gf.BoundBox.ZMin < fz - 0.05:
+                            ids.add(g)
+            continue
+        ids.add(fid)
+        if t_type in ("pocket", "slot") and is_horizontal_plane(f, 1):
+            for e in f.Edges:
+                for g in _faces_sharing(shape, faces, e, exclude=fid):
+                    gf = faces[g - 1]
+                    if not is_horizontal_plane(gf) and gf.BoundBox.ZMax > fz + 0.05:
+                        ids.add(g)
+    for e in edge_objs or []:
+        ez = e.BoundBox.ZMax
+        for g in _faces_sharing(shape, faces, e):
+            gf = faces[g - 1]
+            if is_horizontal_plane(gf) or gf.BoundBox.ZMin >= ez - 0.05 or gf.BoundBox.ZMax > ez + 0.05:
+                continue
+            ids.add(g)
+            if t_type in ("pocket", "slot"):
+                for e2 in gf.Edges:
+                    if abs(e2.BoundBox.ZMax - gf.BoundBox.ZMin) > 0.05:
+                        continue
+                    for h in _faces_sharing(shape, faces, e2, exclude=g):
+                        if is_horizontal_plane(faces[h - 1], 1):
+                            ids.add(h)
+    return sorted(ids)
+
+
+class PartMesh:
+    """Triangle mesh of the finished part (work coordinates) for exact ray/part intersections:
+    vectorized Moller-Trumbore with per-chunk bounding-box culling ([R126])."""
+
+    def __init__(self, shape, deflection=0.01):
+        import numpy as np
+        pts, tris = shape.tessellate(deflection)
+        V = np.array([[p.x, p.y, p.z] for p in pts], dtype=float)
+        T = np.array(tris, dtype=int).reshape(-1, 3)
+        self.A = V[T[:, 0]]
+        self.B = V[T[:, 1]]
+        self.C = V[T[:, 2]]
+        self.lo = np.minimum(np.minimum(self.A, self.B), self.C)
+        self.hi = np.maximum(np.maximum(self.A, self.B), self.C)
+        self.E1 = self.B - self.A
+        self.E2 = self.C - self.A
+
+    def first_hit(self, P, D, t_min, t_max, chunk=48):
+        """Smallest t in (t_min, t_max] where rays P + t D hit the part; inf when none."""
+        import numpy as np
+        n = len(P)
+        out = np.full(n, np.inf)
+        if n == 0:
+            return out
+        order = np.lexsort((P[:, 1], P[:, 0]))
+        for s in range(0, n, chunk):
+            idx = order[s:s + chunk]
+            p, d, tmax = P[idx], D[idx], np.broadcast_to(t_max, (n,))[idx] if np.ndim(t_max) else np.full(len(idx), t_max)
+            a = p + t_min * d
+            b = p + tmax[:, None] * d
+            lo = np.minimum(a, b).min(axis=0) - 1e-6
+            hi = np.maximum(a, b).max(axis=0) + 1e-6
+            m = np.nonzero(np.all(self.hi >= lo, axis=1) & np.all(self.lo <= hi, axis=1))[0]
+            if len(m) == 0:
+                continue
+            A, E1, E2 = self.A[m], self.E1[m], self.E2[m]
+            dd = d[:, None, :]
+            pvec = np.cross(dd, E2[None, :, :])
+            det = np.einsum('ijk,jk->ij', pvec, E1)
+            with np.errstate(divide='ignore', invalid='ignore'):
+                inv = 1.0 / det
+                tvec = p[:, None, :] - A[None, :, :]
+                u = np.einsum('ijk,ijk->ij', tvec, pvec) * inv
+                qvec = np.cross(tvec, E1[None, :, :])
+                v = np.einsum('ijk,ik->ij', qvec, d) * inv
+                t = np.einsum('ijk,jk->ij', qvec, E2) * inv
+            ok = (np.abs(det) > 1e-12) & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9) & (t > t_min) & (t <= tmax[:, None])
+            out[idx] = np.where(ok, t, np.inf).min(axis=1)
+        return out
+
+
+def _wpercentile(values, weights, q):
+    """Weighted percentile (q in 0..100) of `values`."""
+    import numpy as np
+    if len(values) == 0:
+        return 0.0
+    o = np.argsort(values)
+    v, w = values[o], weights[o]
+    c = np.cumsum(w)
+    c = c / c[-1]
+    return float(v[min(len(v) - 1, int(np.searchsorted(c, q / 100.0)))])
+
+
+LEFTOVER_ROBUST_Q = 99.0   # robust max: area-weighted 99th percentile of the samples
+LEFTOVER_REENTRY_MIN = 0.05  # part hits closer than this are the sample's own (tessellated) face
+
+
+def _sample_targets(faces, targets, leave, z_min, max_points, expected_for=None):
+    """Samples target faces -> dict of numpy arrays (P, N, face id, expected, weight, kind index) and
+    per-face metadata."""
+    import numpy as np
+    total_area = sum(faces[fid - 1].Area for fid in targets) or 1.0
+    Ps, Ns, F, X, W, K = [], [], [], [], [], []
+    meta = {}
+    kinds = ("floor", "ceiling", "wall", "slope")
+    for fid in targets:
+        f = faces[fid - 1]
+        try:
+            n_mid = f.normalAt(*[(a + b) / 2.0 for a, b in (f.ParameterRange[0:2], f.ParameterRange[2:4])])
+        except Exception:
+            n_mid = FreeCAD.Vector(0, 0, 0)
+        kind = "floor" if n_mid.z > 0.95 else "ceiling" if n_mid.z < -0.95 else "wall" if abs(n_mid.z) < 0.05 else "slope"
+        horizontal = kind in ("floor", "ceiling")
+        face_leave = expected_for(fid) if expected_for else leave
+        expected = 0.0 if horizontal else face_leave
+        inset = 0.1 + (face_leave if horizontal else 0.0)
+        budget = int(max(30, min(LEFTOVER_MAX_POINTS_FACE, max_points * f.Area / total_area)))
+        samples, res = sample_face(f, inset, budget)
+        if z_min is not None:
+            samples = [s for s in samples if s[0].z >= z_min - 1e-6]
+        if not samples:
+            continue
+        meta[fid] = {"kind": kind, "expected": expected, "res": res}
+        for p, n in samples:
+            Ps.append((p.x, p.y, p.z))
+            Ns.append((n.x, n.y, n.z))
+            F.append(fid)
+            X.append(expected)
+            W.append(res * res)
+            K.append(kinds.index(kind))
+    if not Ps:
+        return None, meta
+    N = np.array(Ns, dtype=float)
+    nl = np.linalg.norm(N, axis=1)
+    N = N / np.where(nl > 0, nl, 1.0)[:, None]
+    return {"P": np.array(Ps, dtype=float), "N": N, "F": np.array(F), "X": np.array(X), "W": np.array(W),
+            "K": np.array(K)}, meta
+
+
+def _thickness(S, bands, stock, mesh):
+    """Material thickness along each sample's outward normal: until the ray enters a swept band
+    (minus that band's cutter shrink), leaves the raw stock, or re-enters the finished part."""
+    import numpy as np
+    P, N = S["P"], S["N"]
+    t = np.minimum(_stock_exit(P, N, stock), LEFTOVER_RAY_MAX)
+    shrink = np.zeros(len(P))
+    for band in bands:
+        tb = _band_entry(P, N, band)
+        better = tb < t
+        t = np.where(better, tb, t)
+        shrink = np.where(better, band["shrink"], shrink)
+    hit = mesh.first_hit(P, N, LEFTOVER_REENTRY_MIN, t)
+    reentry = hit < t
+    t = np.where(reentry, hit, t)
+    shrink = np.where(reentry, 0.0, shrink)
+    return t, shrink
+
+
+def _face_rows(S, left, own, over, under, labels, meta, tol, resolved=None):
+    import numpy as np
+    rows = []
+    for fid, m in meta.items():
+        sel = S["F"] == fid
+        if not sel.any():
+            continue
+        own_f = sel & own
+        lf = left[sel]
+        lo = left[own_f] if own_f.any() else np.zeros(1)
+        wo = S["W"][own_f] if own_f.any() else np.ones(1)
+        n_own = max(1, int(own_f.sum()))
+        res_over = sel & over & own
+        lab = labels.get(fid, {"rest": 0, "undercut": 0, "n": 0})
+        share = (lambda c: round(100.0 * c / lab["n"], 1)) if lab["n"] else (lambda c: 0.0)
+        worst = int(np.nonzero(sel)[0][int(np.argmax(lf))])
+        rows.append({
+            "faceId": fid,
+            "kind": m["kind"],
+            "expectedMm": round(m["expected"], 3),
+            "samples": int(sel.sum()),
+            "resolutionMm": round(m["res"], 2),
+            "maxMm": round(float(lf.max()), 3),
+            "robustMaxMm": round(_wpercentile(lo, wo, LEFTOVER_ROBUST_Q), 3),
+            "meanMm": round(float(np.average(lo, weights=wo)), 3),
+            "minMm": round(float(lf.min()), 3),
+            "inTolPercent": round(100.0 * np.count_nonzero(own_f & ~over & ~under) / n_own, 1),
+            "overPercent": round(100.0 * np.count_nonzero(res_over) / n_own, 1),
+            "underPercent": round(100.0 * np.count_nonzero(own_f & under) / n_own, 1),
+            "leftForLaterPercent": round(100.0 * np.count_nonzero(sel & ~own) / int(sel.sum()), 1),
+            "restPercent": share(lab["rest"]),
+            "undercutPercent": share(lab["undercut"]),
+            "worst": {"xMm": round(float(S["P"][worst, 0]), 3), "yMm": round(float(S["P"][worst, 1]), 3),
+                      "zMm": round(float(S["P"][worst, 2]), 3), "leftoverMm": round(float(left[worst]), 3)},
+            "_w": float(S["W"][own_f].sum()),
+        })
+    return rows
+
+
+def _label(shape, mesh, S, idx, left, tool_of, tol, stock_top, labels, budget_end):
+    """Labels residual over-tolerance samples. `tool_of(face id)` -> (radius, type) of the cutter
+    that finishes the face. Vertical cutters: undercut (the part lies straight above the sample) or
+    rest (a tangent cutter column of the tool radius would cut the part, or a flat cutter on a
+    slope). A Woodruff/undercut disc already reaches under overhangs and its generator stays
+    collision-free, so whatever it leaves is rest material it cannot reach (e.g. concave fillets
+    smaller than the disc radius)."""
+    import numpy as np
+    if len(idx) == 0:
+        return
+    P, N, F, K = S["P"], S["N"], S["F"], S["K"]
+    # undercut: vertical ray just off the surface hits the part below the stock top (vectorized)
+    up = np.tile(np.array([0.0, 0.0, 1.0]), (len(idx), 1))
+    start = P[idx] + N[idx] * 0.05 + up * 0.05
+    tmax = np.maximum(stock_top + 1.0 - start[:, 2], 0.0)
+    hit = mesh.first_hit(start, up, 1e-6, tmax)
+    for j, k in enumerate(idx):
+        fid = int(F[k])
+        tool_r, tool_type = tool_of(fid)
+        lab = labels.setdefault(fid, {"rest": 0, "undercut": 0, "n": 0})
+        lab["n"] += 1
+        if tool_type == "WOODRUFF":
+            lab["rest"] += 1
+        elif np.isfinite(hit[j]):
+            lab["undercut"] += 1
+        elif K[k] == 3 and tool_type == "FLAT":
+            lab["rest"] += 1
+        elif time.time() < budget_end and _is_rest(shape, P[k], N[k], tool_r, tol, stock_top):
+            lab["rest"] += 1
+
+
+def _is_rest(shape, p, n, tool_r, tol, stock_top):
+    """True when a cutter of radius `tool_r` placed tangent to the point (its column from one radius
+    above the point upward) would cut into the part; floor-like points also try the column shifted
+    away from the nearest part point (a flat cutter covers them from up to one radius away)."""
+    if tool_r <= 0:
+        return False
+    V = FreeCAD.Vector
+    p0 = V(float(p[0]), float(p[1]), float(p[2]))
+    nv = V(float(n[0]), float(n[1]), float(n[2]))
+    top = max(stock_top, p0.z) + 1.0
+    hz = math.hypot(nv.x, nv.y)
+    wall_like = abs(nv.z) < 0.7 and hz > 1e-9
+    cx, cy = (p0.x + nv.x / hz * tool_r, p0.y + nv.y / hz * tool_r) if wall_like else (p0.x, p0.y)
+    lo_z = min(p0.z + tool_r, top - 1e-3)
+    try:
+        dist = shape.distToShape(Part.makeLine(V(cx, cy, lo_z), V(cx, cy, top)))
+        d = dist[0]
+        if d < tool_r - 2 * tol and not wall_like:
+            q = dist[1][0][0]  # (point on the part, point on the column)
+            ax, ay = cx - q.x, cy - q.y
+            al = math.hypot(ax, ay)
+            if al > 1e-9:
+                shift = min(tool_r - 2 * tol, tool_r - d + 2 * tol)
+                cx2, cy2 = cx + ax / al * shift, cy + ay / al * shift
+                d = max(d, shape.distToShape(Part.makeLine(V(cx2, cy2, lo_z), V(cx2, cy2, top)))[0])
+    except Exception:
+        return False
+    return d < tool_r - 2 * tol
+
+
+def _summary(base, S, left, own, over, under, rows, excess):
+    import numpy as np
+    W = S["W"]
+    w_own = W[own]
+    n_w = float(w_own.sum()) or 1.0
+    res_over = over & own
+    over_w = float(W[res_over].sum())
+    worst = int(np.argmax(left))
+    by_kind = lambda kind: float(W[res_over & (S["K"] == kind)].sum())
+    rest_w = sum(r["restPercent"] * r["overPercent"] * r["_w"] for r in rows)
+    undercut_w = sum(r["undercutPercent"] * r["overPercent"] * r["_w"] for r in rows)
+    over_rows_w = sum(r["overPercent"] * r["_w"] for r in rows)
+    return {
+        **base,
+        "checked": True,
+        "faceCount": len(rows),
+        "samples": int(len(left)),
+        "resolutionMm": round(max(r["resolutionMm"] for r in rows), 2),
+        "maxMm": round(float(left.max()), 3),
+        "worst": {"faceId": int(S["F"][worst]), "xMm": round(float(S["P"][worst, 0]), 3), "yMm": round(float(S["P"][worst, 1]), 3),
+                  "zMm": round(float(S["P"][worst, 2]), 3), "leftoverMm": round(float(left[worst]), 3)},
+        "robustMaxMm": round(_wpercentile(left[own], w_own, LEFTOVER_ROBUST_Q), 3) if own.any() else 0.0,
+        "robustExcessMm": round(_wpercentile(excess[own], w_own, LEFTOVER_ROBUST_Q), 3) if own.any() else 0.0,
+        "robustUnderMm": round(_wpercentile(excess[own], w_own, 100.0 - LEFTOVER_ROBUST_Q), 3) if own.any() else 0.0,
+        "meanMm": round(float(np.average(left[own], weights=w_own)), 3) if own.any() else 0.0,
+        "inTolPercent": round(100.0 * float(W[own & ~over & ~under].sum()) / n_w, 1),
+        "overPercent": round(100.0 * over_w / n_w, 1),
+        "underPercent": round(100.0 * float(W[own & under].sum()) / n_w, 1),
+        "restPercent": round(rest_w / over_rows_w, 1) if over_rows_w > 0 else 0.0,
+        "undercutPercent": round(undercut_w / over_rows_w, 1) if over_rows_w > 0 else 0.0,
+        "overOnFloorsPercent": round(100.0 * by_kind(0) / over_w, 1) if over_w > 0 else 0.0,
+    }
+
+
+def leftover_check(op_records, bands, shape, faces, tool_specs, stock, stock_top, plan_check=False,
+                   budget_s=LEFTOVER_TIME_BUDGET):
+    """Leftover statistics on every op's target faces ([R126]) and, with `plan_check`, the plan-level
+    result after all operations. `op_records` are (spec, op, context_only, target face ids, target z
+    min) in plan order. Each op is measured after its own and all earlier bands; over-tolerance
+    material that a LATER op removes is attributed to that op ("left for op N") and does not count
+    against this op."""
+    import numpy as np
+    t0 = time.time()
+    budget_end = t0 + budget_s
+    mesh = PartMesh(shape)
+    op_bands = []
+    for spec, _op, _ctx, _targets, _zmin in op_records:
+        lst = []
+        for faces_new, z0, z1, shrink in bands.get(spec["id"], []):
+            E = _band_edges(faces_new)
+            if len(E) == 0:
+                continue
+            lst.append({
+                "E": E, "zlo": z0, "zhi": z1, "shrink": shrink,
+                "bbox": (E[:, [0, 2]].min(), E[:, [0, 2]].max(), E[:, [1, 3]].min(), E[:, [1, 3]].max()),
+            })
+        op_bands.append(lst)
+    names = [str(sp.get("name") or f"Op {sp['id']}") for sp, *_ in op_records]
+    results = []
+    label_quota = max(30, LEFTOVER_LABEL_POINTS // max(1, len(op_records)))
+    for k, (spec, _op, context_only, targets, z_min) in enumerate(op_records):
+        name = names[k]
+        tol = op_tolerance(spec)
+        leave = max(0.0, float(spec.get("stockToLeaveMm") or 0.0))
+        base = {"id": spec["id"], "name": name, "toleranceMm": tol, "stockToLeaveMm": leave,
+                **({"context": True} if context_only else {})}
+        if time.time() > budget_end:
+            results.append({**base, "checked": False, "error": f"Leftover check stopped after {budget_s:.0f} s."})
+            continue
+        if not targets:
+            results.append({**base, "checked": False, "error": "No target faces to measure."})
+            continue
+        S, meta = _sample_targets(faces, targets, leave, z_min, LEFTOVER_MAX_POINTS_OP)
+        if S is None:
+            results.append({**base, "checked": False, "error": "No sample points on the target faces."})
+            continue
+        cum = [b for lst in op_bands[:k + 1] for b in lst]
+        t, shrink = _thickness(S, cum, stock, mesh)
+        left = np.maximum(0.0, t - shrink)
+        excess = left - S["X"]
+        over = excess > tol
+        under = excess < -tol
+        # attribution to later ops: add their bands one by one
+        resolved_by = np.full(len(left), -1)
+        t2, s2 = t.copy(), shrink.copy()
+        for j in range(k + 1, len(op_records)):
+            if not (over & (resolved_by < 0)).any():
+                break
+            for band in op_bands[j]:
+                tb = _band_entry(S["P"], S["N"], band)
+                better = tb < t2
+                t2 = np.where(better, tb, t2)
+                s2 = np.where(better, band["shrink"], s2)
+            left2 = np.maximum(0.0, t2 - s2)
+            newly = over & (resolved_by < 0) & (left2 - S["X"] <= tol)
+            resolved_by[newly] = j
+        own = resolved_by < 0
+        tool = tool_specs.get(int(spec["toolNumber"])) or {}
+        tool_info = (float(tool.get("diameterMm") or 0.0) / 2.0, str(tool.get("type") or "FLAT").upper())
+        labels = {}
+        res_idx = np.nonzero(over & own)[0]
+        if len(res_idx) > label_quota:
+            res_idx = res_idx[np.linspace(0, len(res_idx) - 1, label_quota).astype(int)]
+        _label(shape, mesh, S, res_idx, left, lambda _fid: tool_info, tol, stock_top, labels, budget_end)
+        rows = _face_rows(S, left, own, over, under, labels, meta, tol)
+        summary = _summary(base, S, left, own, over, under, rows, excess)
+        later = []
+        for j in sorted(set(int(v) for v in resolved_by if v >= 0)):
+            sel = resolved_by == j
+            later.append({
+                "id": op_records[j][0]["id"], "name": names[j],
+                "percent": round(100.0 * float(S["W"][sel].sum()) / float(S["W"].sum()), 1),
+                "robustMaxMm": round(_wpercentile(left[sel], S["W"][sel], LEFTOVER_ROBUST_Q), 3),
+                "maxMm": round(float(left[sel].max()), 3),
+            })
+        summary["leftForLater"] = later
+        for r in rows:
+            r.pop("_w")
+        rows.sort(key=lambda r: (r["inTolPercent"], -r["robustMaxMm"]))
+        summary["faces"] = rows[:LEFTOVER_MAX_FACES]
+        log(f"leftover check {name}: {summary['samples']} samples on {len(rows)} faces, {time.time() - t0:.2f}s, "
+            f"robust {summary['robustMaxMm']} raw {summary['maxMm']}, later {[(l['id'], l['robustMaxMm']) for l in later]}")
+        results.append(summary)
+
+    plan = None
+    if plan_check and time.time() <= budget_end:
+        # final in-process stock (all ops of the request) vs the union of all target faces; expected
+        # leftover on a face = stock to leave of the LAST op that targets it
+        last_leave = {}
+        last_tool = {}
+        for spec, _op, _ctx, targets, z_min in op_records:
+            tool = tool_specs.get(int(spec["toolNumber"])) or {}
+            for fid in targets or []:
+                last_leave[fid] = max(0.0, float(spec.get("stockToLeaveMm") or 0.0))
+                last_tool[fid] = (float(tool.get("diameterMm") or 0.0) / 2.0, str(tool.get("type") or "FLAT").upper())
+        union = sorted(last_leave)
+        tol = min([op_tolerance(sp) for sp, *_ in op_records] or [GOUGE_TOL])
+        if union:
+            S, meta = _sample_targets(faces, union, 0.0, None, LEFTOVER_MAX_POINTS_OP, expected_for=lambda fid: last_leave[fid])
+            if S is not None:
+                t, shrink = _thickness(S, [b for lst in op_bands for b in lst], stock, mesh)
+                left = np.maximum(0.0, t - shrink)
+                excess = left - S["X"]
+                over = excess > tol
+                under = excess < -tol
+                own = np.ones(len(left), dtype=bool)
+                labels = {}
+                res_idx = np.nonzero(over)[0]
+                if len(res_idx) > 40:
+                    res_idx = res_idx[np.linspace(0, len(res_idx) - 1, 40).astype(int)]
+                _label(shape, mesh, S, res_idx, left, lambda fid: last_tool.get(fid, (0.0, "FLAT")), tol, stock_top, labels, budget_end)
+                rows = _face_rows(S, left, own, over, under, labels, meta, tol)
+                plan = _summary({"opIds": [sp["id"] for sp, *_ in op_records], "toleranceMm": tol}, S, left, own, over, under, rows, excess)
+                for r in rows:
+                    r.pop("_w")
+                rows.sort(key=lambda r: (r["inTolPercent"], -r["robustMaxMm"]))
+                plan["faces"] = rows[:LEFTOVER_MAX_FACES]
+                log(f"plan leftover: {plan['samples']} samples on {len(rows)} faces, robust {plan['robustMaxMm']}, in tol {plan['inTolPercent']}%")
+    return results, plan, round(time.time() - t0, 2)
+
+
+# ---- Chamfer ([R131]) -------------------------------------------------------------------------
+CHAMFER_TOOL_TYPES = ("CHAMFER", "V", "SPOT_DRILL", "COUNTER")
+CHAMFER_DEFAULT_ANGLE = {"CHAMFER": 90.0, "SPOT_DRILL": 90.0, "COUNTER": 90.0}  # V-bits must give one
+CHAMFER_DEFAULT_EXTRA = 0.1   # mm the V tip goes below the chamfer so it does not rub with its point
+CHAMFER_ANGLE_TOL = 1.0       # deg: a targeted chamfer face's slope vs the tool's half angle
+CHAMFER_WIDTH_TOL = 0.05      # mm: chamferWidthMm differing more from a chamfer face is reported
+
+
+def chamfer_top_edge(shape, faces, edge):
+    """True for a convex top edge a V tool can chamfer from above: horizontal, between an up-facing
+    horizontal face at its Z and a non-horizontal face hanging down from it (wall or slope)."""
+    if not is_horizontal_edge(edge):
+        return False
+    ez = edge.BoundBox.ZMax
+    ids = _faces_sharing(shape, faces, edge)
+    if len(ids) != 2:
+        return False
+    a, b = faces[ids[0] - 1], faces[ids[1] - 1]
+    for top, side in ((a, b), (b, a)):
+        if (is_horizontal_plane(top, +1) and abs(top.BoundBox.ZMax - ez) < 1e-3
+                and not is_horizontal_plane(side) and side.BoundBox.ZMax <= ez + 1e-3
+                and side.BoundBox.ZMin < ez - 1e-3):
+            return True
+    return False
+
+
+def chamfer_face_info(face):
+    """For a planar or conical chamfer face (outward normal pointing up and sideways): its
+    horizontal width, height, the included tool angle matching its slope, and its horizontal
+    bottom edges; else None."""
+    if type(face.Surface).__name__ not in ("Plane", "Cone"):
+        return None
+    u0, u1, v0, v1 = face.ParameterRange
+    n = face.normalAt((u0 + u1) / 2.0, (v0 + v1) / 2.0)
+    nxy = math.hypot(n.x, n.y)
+    if n.z < 0.02 or nxy < 0.02:
+        return None
+    bb = face.BoundBox
+    h = bb.ZMax - bb.ZMin
+    if h < 1e-3:
+        return None
+    slope = math.atan2(n.z, nxy)  # angle of the face from vertical
+    bottom = [e for e in face.Edges if is_horizontal_edge(e) and abs(e.BoundBox.ZMax - bb.ZMin) < 1e-3]
+    top = [e for e in face.Edges if is_horizontal_edge(e) and abs(e.BoundBox.ZMax - bb.ZMax) < 1e-3]
+    return {"w": h * math.tan(slope), "h": h, "angle": 2.0 * math.degrees(slope), "bottom": bottom, "top": top, "zTop": bb.ZMax}
+
+
+def _edges_on(cur, orig_edges):
+    """Edges of `cur` lying on any of `orig_edges` (the same edges after neighbours were chamfered)."""
+    out = []
+    for e in orig_edges:
+        bb = FreeCAD.BoundBox(e.BoundBox)
+        bb.enlarge(1e-4)
+        for ce in cur.Edges:
+            if ce.Length > 1e-6 and bb.isInside(ce.BoundBox) and all(e.distToShape(v)[0] < 1e-5 for v in ce.Vertexes):
+                if not any(ce.isSame(x) for x in out):
+                    out.append(ce)
+    return out
+
+
+class _OpGroup:
+    """Several FreeCAD ops generated for one plan operation (e.g. one Deburr op per chamfer edge
+    chain, [R131]): `Path` holds their commands in order, `parts` the ops for the post-processor."""
+
+    def __init__(self, ops):
+        self.parts = list(ops)
+        self.Label = ops[0].Label
+        self.Path = Path.Path([c for o in ops for c in o.Path.Commands])
+        secs = 0
+        for o in ops:
+            m = re.match(r"^(\d+):(\d+):(\d+)$", str(getattr(o, "CycleTime", "") or ""))
+            secs += int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) if m else 0
+        self.CycleTime = f"{secs // 3600:02d}:{secs // 60 % 60:02d}:{secs % 60:02d}"
+        self.Active = True
+
+
+def chamfer_design_shape(shape, items):
+    """The part with the planned chamfers of sharp top edges cut, so the gouge check ([R124]) does
+    not count the intended chamfers ([R131]). `items` are (original edges, horizontal width,
+    vertical depth); OCC's two-distance chamfer measures the first distance on the edge's first
+    face, so edges are split by whether that face is the horizontal top face. An edge chamfered
+    by several operations keeps the widest chamfer."""
+    widest = []  # [edge, w, d]
+    for edges, w, d in items:
+        for e in edges:
+            hit = next((it for it in widest if it[0].isSame(e)), None)
+            if hit is None:
+                widest.append([e, w, d])
+            elif w > hit[1]:
+                hit[1], hit[2] = w, d
+    merged = {}
+    for e, w, d in widest:
+        merged.setdefault((round(w, 6), round(d, 6)), []).append(e)
+    out = shape
+    for (w, d), orig in merged.items():
+        pending = [orig]
+        while pending:
+            cur = _edges_on(out, pending.pop(0))
+            if not cur:
+                continue
+            if abs(w - d) < 1e-6:
+                out = out.makeChamfer(w, cur)
+                continue
+            top_first, side_first = [], []
+            for ce in cur:
+                ref = next((f for f in out.Faces if any(ce.isSame(x) for x in f.Edges)), None)
+                (top_first if ref is not None and is_horizontal_plane(ref) else side_first).append(ce)
+            if top_first:
+                out = out.makeChamfer(w, d, top_first)
+                if side_first:
+                    pending.append(side_first)
+            else:
+                out = out.makeChamfer(d, w, side_first)
+    return out
+
+
+def main():
+    plan = json.load(open(IN, encoding="utf-8"))
+    base_dir = os.path.dirname(os.path.abspath(IN))
+    step_path = plan["step"] if os.path.isabs(plan["step"]) else os.path.join(base_dir, plan["step"])
+
+    setup = plan["setup"]
+    uX, uY, uZ = setup["basis"]
+    ox, oy, oz = setup["originOriented"]
+    wcs = setup.get("wcs", "G54")
+    sb_min = setup["workStockBounds"]["min"]
+    sb_max = setup["workStockBounds"]["max"]
+    mb_min = setup["workModelBounds"]["min"]
+    mb_max = setup["workModelBounds"]["max"]
+    stock_z_top = float(sb_max[2])
+
+    doc = FreeCAD.newDocument("TouchNC")
+
+    # ---- Load STEP and transform rigidly into work coordinates (preserves Face1..FaceN) ----
+    raw_shape = Part.read(step_path)
+    mat = FreeCAD.Matrix(
+        float(uX[0]), float(uX[1]), float(uX[2]), -float(ox),
+        float(uY[0]), float(uY[1]), float(uY[2]), -float(oy),
+        float(uZ[0]), float(uZ[1]), float(uZ[2]), -float(oz),
+        0.0, 0.0, 0.0, 1.0,
+    )
+    shape = raw_shape.transformed(mat)
+    faces = shape.Faces
+
+    base = doc.addObject("Part::Feature", "Part")
+    base.Shape = shape
+    job = PathJob.Create("Job", [base], None)
+    job.Fixtures = [wcs]
+    model = job.Model.Group[0]
+
+    # Match stock extents around the transformed model in work coordinates
+    st = job.Stock
+    st.ExtXneg = max(0.0, float(mb_min[0]) - float(sb_min[0]))
+    st.ExtXpos = max(0.0, float(sb_max[0]) - float(mb_max[0]))
+    st.ExtYneg = max(0.0, float(mb_min[1]) - float(sb_min[1]))
+    st.ExtYpos = max(0.0, float(sb_max[1]) - float(mb_max[1]))
+    st.ExtZneg = max(0.0, float(mb_min[2]) - float(sb_min[2]))
+    st.ExtZpos = max(0.0, float(sb_max[2]) - float(mb_max[2]))
+    doc.recompute()
+
+    # ---- Tools ----------------------------------------------------------------------------
+    TYPE_TO_SHAPE = {
+        "FLAT": "endmill.fcstd",
+        "BALL": "ballend.fcstd",
+        "BULL": "bullnose.fcstd",
+        "CHAMFER": "chamfer.fcstd",
+        "V": "v-bit.fcstd",
+        "DRILL": "drill.fcstd",
+        "WOODRUFF": "slittingsaw.fcstd",
+        "SPOT_DRILL": "chamfer.fcstd",
+        "COUNTER": "chamfer.fcstd",
+    }
+    tool_specs = {}
+    controllers = {}
+    for t in plan.get("tools", []):
+        num = int(t["number"])
+        dia = t.get("diameterMm")
+        if dia is None or float(dia) <= 0:
+            continue
+        t_type = str(t.get("type") or "FLAT").upper()
+        shape_id = TYPE_TO_SHAPE.get(t_type, "endmill.fcstd")
+        try:
+            bit = ToolBit.from_shape_id(shape_id).attach_to_doc(doc=doc)
+        except Exception:
+            bit = ToolBit.from_shape_id("endmill.fcstd").attach_to_doc(doc=doc)
+        bit.Label = str(t.get("name") or f"T{num}")
+        bit.Diameter = float(dia)
+        tip_angle = float(t["tipAngleDeg"]) if t.get("tipAngleDeg") is not None else CHAMFER_DEFAULT_ANGLE.get(t_type)
+        if shape_id in ("chamfer.fcstd", "v-bit.fcstd") and tip_angle and 1.0 <= tip_angle < 180.0:
+            # pointed cutter for Path.Op.Deburr ([R131]): sharp tip (TouchNC has no tip flat)
+            try:
+                bit.CuttingEdgeAngle = tip_angle
+                bit.TipDiameter = 0.0
+                bit.CuttingEdgeHeight = float(dia) / 2.0 / math.tan(math.radians(tip_angle / 2.0))
+            except Exception:
+                log(traceback.format_exc())
+        tc = PathToolController.Create(f"TC{num}", bit, num)
+        tc.Label = bit.Label
+        controllers[num] = tc
+        tool_specs[num] = {
+            "number": num,
+            "name": bit.Label,
+            "type": t_type,
+            "diameterMm": float(dia),
+            "fluteLengthMm": float(t["fluteLengthMm"]) if t.get("fluteLengthMm") is not None else None,
+            "shankDiameterMm": float(t["shankDiameterMm"]) if t.get("shankDiameterMm") is not None else None,
+            "cornerRadiusMm": float(t["cornerRadiusMm"]) if t.get("cornerRadiusMm") is not None else None,
+            "tipAngleDeg": tip_angle,
+        }
+    job.Tools.Group = list(controllers.values())
+
+    def tc_for(op_spec):
+        n = int(op_spec["toolNumber"])
+        if n not in controllers:
+            raise ValueError(f"Tool T{n} has no valid diameter.")
+        src = controllers[n]
+        tc = PathToolController.Create(f"TC{n}_op{op_spec['id']}", src.Tool, n)
+        tc.Label = src.Label
+        rpm = float(op_spec.get("spindleRpm") or 12000)
+        feed = float(op_spec.get("feedMmPerMin") or 800)
+        tc.SpindleSpeed = rpm
+        tc.HorizFeed = f"{feed} mm/min"
+        tc.VertFeed = f"{max(feed / 3.0, 50.0)} mm/min"
+        job.Tools.Group = job.Tools.Group + [tc]
+        return tc
+
+    def resolve_edges(pairs):
+        names = []
+        objs = []
+        seen = set()
+        for pair in pairs:
+            if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+                continue
+            a, b = int(pair[0]), int(pair[1])
+            if a < 1 or a > len(faces) or b < 1 or b > len(faces):
+                continue
+            fa, fb = faces[a - 1], faces[b - 1]
+            for i, e in enumerate(shape.Edges, 1):
+                if i in seen:
+                    continue
+                if any(e.isSame(x) for x in fa.Edges) and any(e.isSame(x) for x in fb.Edges):
+                    names.append(f"Edge{i}")
+                    objs.append(e)
+                    seen.add(i)
+        return names, objs
+
+    def clear_expr(op, prop, value):
+        op.setExpression(prop, None)
+        setattr(op, prop, value)
+
+    def apply_keep_tool_down(op, spec):
+        """Keep the tool down between passes and Z levels ([R132]): FreeCAD links moves at depth when the
+        link is shorter than KEEP_TOOL_DOWN_FACTOR tool diameters (and FreeCAD finds it collision-free)
+        instead of retracting to SafeHeight. Longer links still retract: FreeCAD's own collision check
+        let unlimited links clip an overhang's corner. `keepToolDown: false` retracts after every pass."""
+        if hasattr(op, "RetractThreshold") and spec.get("keepToolDown", True) is not False:
+            t = tool_specs.get(int(spec["toolNumber"])) or {}
+            dia = float(t.get("diameterMm") or 0.0)
+            op.RetractThreshold = KEEP_TOOL_DOWN_FACTOR * dia
+
+    def make_tube_skip_disk(z, tool_dia, stock_leave):
+        """Disk of air inside a `tube` stock's bore, at height `z`, shrunk so the cutter keeps a
+        (tool diameter + 2 mm) plunge/clearance band in the bore ([R121]). None for other stock."""
+        if str(setup.get("stockShape") or "").lower() != "tube" or not setup.get("stockInnerDiameterMm"):
+            return None
+        inner_r = float(setup["stockInnerDiameterMm"]) / 2.0
+        skip_r = inner_r - tool_dia - 2.0 * stock_leave - 2.0
+        if skip_r <= 2.0:
+            return None
+        cx = (float(sb_min[0]) + float(sb_max[0])) / 2.0
+        cy = (float(sb_min[1]) + float(sb_max[1])) / 2.0
+        return Part.Face(Part.Wire(Part.makeCircle(skip_r, FreeCAD.Vector(cx, cy, z))))
+
+    def build_edge_loop_air_skip_faces(edge_objs, tool_dia, stock_leave):
+        """For an edge-loop pocket on `tube` stock: the loop's region minus the air inside the
+        tube bore, so the pocket doesn't clear the empty centre ([R121]). None when not applicable."""
+        import Path
+
+        if not edge_objs:
+            return None
+        try:
+            wires = [Part.Wire(es) for es in Part.sortEdges(list(edge_objs))]
+        except Exception:
+            return None
+        closed = [w for w in wires if w.isClosed()]
+        if len(closed) != 1 or closed[0].BoundBox.ZLength > 0.05:
+            return None
+        z = closed[0].BoundBox.ZMax
+        disk = make_tube_skip_disk(z, tool_dia, stock_leave)
+        if disk is None:
+            return None
+        try:
+            region = Part.Face(closed[0])
+        except Exception:
+            return None
+        if disk.common(region).Area < disk.Area * 0.98:
+            return None  # the bore isn't inside this loop
+        area = Path.Area(Fill=2, Coplanar=0, FitArcs=True)
+        area.add(region, op=0)
+        area.add(disk, op=1)
+        big = [f for f in area.getShape().Faces if f.Area > 0.5]
+        return big or None
+
+    def build_open_sky_pocket_faces(floor_ids, floor_z, start_z, tool_dia, stock_leave, use_tube_skip=True):
+        """
+        Builds clean 2D pocket face(s) at `floor_z` for horizontal floor face(s):
+        - Keeps solid islands (inner wires with walls rising above `floor_z`)
+        - Opens inner bores/holes whose walls only go DOWN (air, not obstacles)
+        - Clips out the 2D XY shadow of any solid overhanging between `floor_z` and `start_z`
+          (e.g. bayonet lugs above an undercut floor), preventing vertical endmill collisions
+        - Optionally skips redundant center air-cutting inside an open tube stock bore.
+        Returns (faces_list, used_helper, used_tube_skip).
+        """
+        import Path
+
+        has_open_inner = False
+        has_overhang = False
+        island_faces = []
+        overhang_slices = []
+        outer_faces = []
+
+        for fid in floor_ids:
+            ff = faces[fid - 1]
+            outer_face = Part.Face(ff.OuterWire)
+            outer_faces.append(outer_face)
+            for w in ff.Wires:
+                if w.isSame(ff.OuterWire):
+                    continue
+                is_island = False
+                for e in w.Edges:
+                    for af in faces:
+                        if af.isSame(ff):
+                            continue
+                        if any(ae.isSame(e) for ae in af.Edges):
+                            if af.BoundBox.ZMax > floor_z + 0.05:
+                                is_island = True
+                                break
+                    if is_island:
+                        break
+                if is_island:
+                    island_faces.append(Part.Face(w))
+                else:
+                    has_open_inner = True
+
+            h = max(0.2, start_z - floor_z)
+            prism = outer_face.extrude(FreeCAD.Vector(0, 0, h))
+            prism.translate(FreeCAD.Vector(0, 0, 0.05))
+            overhang = prism.common(shape)
+            if overhang.Volume > 1e-3:
+                has_overhang = True
+                zs = sorted(set(round(v.Z, 3) for v in overhang.Vertexes))
+                sample_zs = [(a + b) / 2.0 for a, b in zip(zs, zs[1:]) if b - a > 0.05]
+                if not sample_zs:
+                    sample_zs = [(overhang.BoundBox.ZMin + overhang.BoundBox.ZMax) / 2.0]
+                for sz in sample_zs:
+                    for sw in overhang.slice(FreeCAD.Vector(0, 0, 1), sz):
+                        if sw.isClosed():
+                            sf = Part.Face(sw)
+                            sf.translate(FreeCAD.Vector(0, 0, floor_z - sz))
+                            overhang_slices.append(sf)
+
+        tube_skip_disk = make_tube_skip_disk(floor_z, tool_dia, stock_leave) if use_tube_skip else None
+
+        if not has_open_inner and not has_overhang and tube_skip_disk is None:
+            return None, False, False
+
+        area = Path.Area(Fill=2, Coplanar=0, FitArcs=True)
+        for of in outer_faces:
+            area.add(of, op=0)
+        for isf in island_faces:
+            area.add(isf, op=1)
+        for ovf in overhang_slices:
+            area.add(ovf, op=1)
+
+        applied_skip = False
+        if tube_skip_disk is not None:
+            base_shape = area.getShape()
+            if base_shape.Faces and tube_skip_disk.common(base_shape).Area >= tube_skip_disk.Area * 0.98:
+                area.add(tube_skip_disk, op=1)
+                applied_skip = True
+
+        raw = area.getShape()
+        big_faces = [f for f in raw.Faces if f.Area > 0.5]
+        if not big_faces:
+            return None, False, False
+        return big_faces, True, applied_skip
+
+    def build_pocket_op(spec, label_default, face_ids, edge_names_list, edge_objs):
+        """Builds a FreeCAD Path.Op.PocketShape operation for `pocket` and open `slot` ([R118], [R121])."""
+        import Path.Op.PocketShape as PocketOp
+
+        if not face_ids and not edge_names_list:
+            raise ValueError(f'{spec["type"].capitalize()} operation requires target face(s) or edge loop(s).')
+
+        floor_ids = [i for i in face_ids if is_horizontal_plane(faces[i - 1], +1)]
+        wall_ids = [i for i in face_ids if is_vertical_wall(faces[i - 1])]
+        extra_non_floor_ids = []
+        if floor_ids:
+            floor_edges = [e for i in floor_ids for e in faces[i - 1].Edges]
+            kept_face_ids = []
+            for i in face_ids:
+                if i in floor_ids:
+                    kept_face_ids.append(i)
+                elif is_vertical_wall(faces[i - 1]) and any(
+                    any(fe.isSame(we) for fe in floor_edges) for we in faces[i - 1].Edges
+                ):
+                    continue  # redundant sidewall of an already-selected floor face
+                else:
+                    kept_face_ids.append(i)
+                    extra_non_floor_ids.append(i)
+            pocket_sub = [f"Face{i}" for i in kept_face_ids]
+        elif face_ids:
+            pocket_sub = [f"Face{i}" for i in face_ids]
+        else:
+            pocket_sub = edge_names_list
+
+        # Determine pocket_top, start_z, and target_final
+        coplanar_floors = (
+            bool(floor_ids)
+            and not extra_non_floor_ids
+            and (max(faces[i - 1].BoundBox.ZMax for i in floor_ids) - min(faces[i - 1].BoundBox.ZMin for i in floor_ids)) < 0.05
+        )
+        if wall_ids:
+            pocket_top = max(faces[i - 1].BoundBox.ZMax for i in wall_ids)
+        elif floor_ids:
+            floor_z = min(faces[i - 1].BoundBox.ZMin for i in floor_ids)
+            # Walk up to 2 hops from floor edges (handling floor fillets like R1mm -> vertical wall)
+            frontier = [faces[i - 1] for i in floor_ids]
+            seen_ids = set(floor_ids)
+            rising_tops = []
+            for _ in range(2):
+                f_edges = [e for f in frontier for e in f.Edges]
+                nxt = []
+                for idx, f in enumerate(faces, 1):
+                    if idx in seen_ids:
+                        continue
+                    if f.BoundBox.ZMax > floor_z + 0.05 and not is_horizontal_plane(f, +1) and not is_horizontal_plane(f, -1):
+                        if any(any(fe.isSame(we) for fe in f_edges) for we in f.Edges):
+                            seen_ids.add(idx)
+                            rising_tops.append(f.BoundBox.ZMax)
+                            nxt.append(f)
+                frontier = nxt
+                if not frontier:
+                    break
+            pocket_top = max(rising_tops) if rising_tops else stock_z_top
+        elif edge_objs:
+            pocket_top = max(e.BoundBox.ZMax for e in edge_objs)
+        else:
+            pocket_top = float(mb_max[2])
+
+        target_final = None
+        explicit_start = None
+        if coplanar_floors:
+            floor_z = min(faces[i - 1].BoundBox.ZMin for i in floor_ids)
+            target_final = floor_z
+            if spec.get("depthMm") is not None and float(spec["depthMm"]) > 0:
+                depth = float(spec["depthMm"])
+                cand_start = min(stock_z_top, floor_z + depth)
+                explicit_start = cand_start if cand_start > floor_z + 0.01 else max(pocket_top, stock_z_top)
+            else:
+                explicit_start = max(pocket_top, floor_z + 0.1)
+        elif spec.get("depthMm") is not None and float(spec["depthMm"]) > 0:
+            depth = float(spec["depthMm"])
+            target_final = pocket_top - depth
+            if floor_ids and stock_z_top > pocket_top + 0.05:
+                floor_z = min(faces[i - 1].BoundBox.ZMin for i in floor_ids)
+                if abs((stock_z_top - depth) - floor_z) < 0.05:
+                    target_final = floor_z
+
+        t_num = int(spec["toolNumber"])
+        tool_dia = float(tool_specs[t_num]["diameterMm"]) if t_num in tool_specs else 6.0
+        stock_leave = max(0.0, float(spec.get("stockToLeaveMm") or 0.0))
+
+        def configure_and_recompute(base_pair, op_name_suffix=""):
+            op = PocketOp.Create(f"Op{spec['id']}{op_name_suffix}", parentJob=job)
+            op.Label = str(spec.get("name") or label_default)
+            op.ToolController = tc_for(spec)
+            op.Base = [base_pair]
+
+            if hasattr(op, "ClearingPattern"):
+                op.ClearingPattern = "Offset"
+            elif hasattr(op, "OffsetPattern"):
+                op.OffsetPattern = "Offset"
+
+            cut_dir = str(spec.get("cutDirection") or "climb").lower()
+            if hasattr(op, "CutMode"):
+                op.CutMode = "Conventional" if cut_dir == "conventional" else "Climb"
+
+            if spec.get("stepoverPercent") is not None:
+                op.StepOver = max(1, min(100, int(round(float(spec["stepoverPercent"])))))
+            if spec.get("stepdownMm") is not None and float(spec["stepdownMm"]) > 0:
+                clear_expr(op, "StepDown", float(spec["stepdownMm"]))
+            if spec.get("stockToLeaveMm") is not None and float(spec["stockToLeaveMm"]) >= 0:
+                # Positive ExtraOffset shrinks the pocket boundary inward to leave stock on the walls.
+                op.ExtraOffset = float(spec["stockToLeaveMm"])
+            apply_keep_tool_down(op, spec)
+
+            doc.recompute()
+
+            final_z = target_final
+            if final_z is None and not face_ids and edge_objs and op.FinalDepth.Value >= pocket_top - 0.01:
+                adj_wall_bots = [
+                    f.BoundBox.ZMin for f in faces
+                    if is_vertical_wall(f)
+                    and f.BoundBox.ZMin < pocket_top - 0.05
+                    and any(any(ee.isSame(we) for ee in edge_objs) for we in f.Edges)
+                ]
+                if adj_wall_bots:
+                    final_z = min(adj_wall_bots)
+
+            need_recompute = False
+            if explicit_start is not None:
+                if abs(op.StartDepth.Value - explicit_start) > 1e-4:
+                    clear_expr(op, "StartDepth", explicit_start)
+                    need_recompute = True
+            elif op.StartDepth.Value < pocket_top - 1e-4:
+                clear_expr(op, "StartDepth", pocket_top)
+                need_recompute = True
+            if final_z is not None:
+                clear_expr(op, "FinalDepth", final_z)
+                need_recompute = True
+            if need_recompute:
+                doc.recompute()
+            return op
+
+        if coplanar_floors:
+            floor_z = min(faces[i - 1].BoundBox.ZMin for i in floor_ids)
+            helper_faces, used_helper, used_skip = build_open_sky_pocket_faces(
+                floor_ids, floor_z, explicit_start, tool_dia, stock_leave, use_tube_skip=True
+            )
+            if used_helper and helper_faces:
+                helper = doc.addObject("Part::Feature", f"PocketGeo_{spec['id']}")
+                helper.Shape = Part.makeCompound(helper_faces) if len(helper_faces) > 1 else helper_faces[0]
+                job.Model.addObject(helper)
+                doc.recompute()
+                op = configure_and_recompute((helper, [f"Face{i}" for i in range(1, len(helper_faces) + 1)]))
+                cut_cnt = sum(1 for c in op.Path.Commands if c.Name in ("G1", "G01", "G2", "G02", "G3", "G03"))
+                if cut_cnt == 0 and used_skip:
+                    # Retry without tube-bore skip in case narrow wall + ExtraOffset left no ring room
+                    op.Active = False
+                    helper_faces2, used2, _ = build_open_sky_pocket_faces(
+                        floor_ids, floor_z, explicit_start, tool_dia, stock_leave, use_tube_skip=False
+                    )
+                    if used2 and helper_faces2:
+                        helper2 = doc.addObject("Part::Feature", f"PocketGeo_{spec['id']}_full")
+                        helper2.Shape = Part.makeCompound(helper_faces2) if len(helper_faces2) > 1 else helper_faces2[0]
+                        job.Model.addObject(helper2)
+                        doc.recompute()
+                        return configure_and_recompute((helper2, [f"Face{i}" for i in range(1, len(helper_faces2) + 1)]), "_full")
+                return op
+
+        if not face_ids and edge_objs:
+            # Edge-loop pocket on tube stock: skip the empty centre of the bore
+            loop_faces = build_edge_loop_air_skip_faces(edge_objs, tool_dia, stock_leave)
+            if loop_faces:
+                helper = doc.addObject("Part::Feature", f"PocketGeo_{spec['id']}")
+                helper.Shape = Part.makeCompound(loop_faces) if len(loop_faces) > 1 else loop_faces[0]
+                job.Model.addObject(helper)
+                doc.recompute()
+                op = configure_and_recompute((helper, [f"Face{i}" for i in range(1, len(loop_faces) + 1)]))
+                cut_cnt = sum(1 for c in op.Path.Commands if c.Name in ("G1", "G01", "G2", "G02", "G3", "G03"))
+                if cut_cnt > 0:
+                    return op
+                op.Active = False  # ring too narrow for the cutter: fall back to the full loop
+                return configure_and_recompute((model, pocket_sub), "_full")
+
+        return configure_and_recompute((model, pocket_sub))
+
+    def edge_index(e):
+        for i, x in enumerate(shape.Edges, 1):
+            if x.isSame(e):
+                return i
+        raise ValueError("Chamfer edge not found in the model.")
+
+    def chamfer_material_side(op, z_edge, off, above=False):
+        """'right' / 'left': the side of the longest cutting move (tested at its middle, just below
+        the chamfered edge, or just above it for the bottom edge of a chamfer face) the part lies
+        on; None when both or neither side is material."""
+        pos = None
+        best = None  # (length, x, y, tx, ty)
+        for c in op.Path.Commands:
+            name = c.Name.upper()
+            p = c.Parameters
+            if name not in ("G0", "G00", "G1", "G01", "G2", "G02", "G3", "G03"):
+                continue
+            nxt = [float(p.get("X", pos[0] if pos else 0.0)), float(p.get("Y", pos[1] if pos else 0.0)),
+                   float(p.get("Z", pos[2] if pos else 1e9))]
+            if pos is not None and name not in ("G0", "G00") and nxt[2] <= z_edge + 1e-6:
+                if name in ("G1", "G01"):
+                    dx, dy = nxt[0] - pos[0], nxt[1] - pos[1]
+                    cand = (math.hypot(dx, dy), (pos[0] + nxt[0]) / 2.0, (pos[1] + nxt[1]) / 2.0, dx, dy)
+                else:
+                    cx, cy = pos[0] + float(p.get("I", 0.0)), pos[1] + float(p.get("J", 0.0))
+                    ra = math.hypot(pos[0] - cx, pos[1] - cy)
+                    a0 = math.atan2(pos[1] - cy, pos[0] - cx)
+                    a1 = math.atan2(nxt[1] - cy, nxt[0] - cx)
+                    cw = name in ("G2", "G02")
+                    sweep = a1 - a0
+                    if cw and sweep >= -1e-9:
+                        sweep -= 2 * math.pi
+                    elif not cw and sweep <= 1e-9:
+                        sweep += 2 * math.pi
+                    am = a0 + sweep / 2.0
+                    rx, ry = math.cos(am), math.sin(am)
+                    cand = (ra * abs(sweep), cx + ra * rx, cy + ra * ry, ry if cw else -ry, -rx if cw else rx)
+                if cand[0] > 1e-6 and (best is None or cand[0] > best[0]):
+                    best = cand
+            pos = nxt
+        if best is None:
+            return None
+        _, x, y, tx, ty = best
+        ln = math.hypot(tx, ty)
+        right = (ty / ln, -tx / ln)
+        d = off + 0.05
+        inside = [shape.isInside(FreeCAD.Vector(x + s * right[0] * d, y + s * right[1] * d, z_edge + (0.02 if above else -0.02)), 1e-4, False)
+                  for s in (1.0, -1.0)]
+        if inside[0] == inside[1]:
+            return None
+        return "right" if inside[0] else "left"
+
+    def build_chamfer_ops(spec, face_ids, edge_objs):
+        """Chamfers convex top edges and/or chamfer faces with FreeCAD Path.Op.Deburr ([R131]).
+        Sharp top edges (selected, or the convex top edges of a selected horizontal face or wall)
+        are chamfered `chamferWidthMm` wide; a selected planar/conical chamfer face of the model is
+        cut through its bottom edge with Deburr width 0 (its own width; a larger chamferWidthMm
+        widens it). Deburr puts the tip `ExtraDepth * tan(angle/2)` (+ tip radius, 0 here) to the
+        open side of the edge, `Width / tan(angle/2) + ExtraDepth` below it. One Deburr op per
+        edge chain, each oriented for the cut direction (climb: part on the right of the cutter)."""
+        import Path.Op.Deburr as DeburrOp
+
+        t_num = int(spec["toolNumber"])
+        if t_num not in tool_specs:
+            raise ValueError(f"Tool T{t_num} has no valid diameter.")
+        tool = tool_specs[t_num]
+        if tool["type"] not in CHAMFER_TOOL_TYPES:
+            raise ValueError(f"Chamfer needs a chamfer, V-bit, spot drill or countersink tool; T{t_num} ({tool['name']}) is {tool['type']}.")
+        angle = tool.get("tipAngleDeg")
+        if not angle or not 1.0 <= float(angle) < 180.0:
+            raise ValueError(f"T{t_num} ({tool['name']}) has no tip angle: set tipAngleDeg in the tool table.")
+        angle = float(angle)
+        tan_h = math.tan(math.radians(angle / 2.0))
+        r_tool = tool["diameterMm"] / 2.0
+        extra = CHAMFER_DEFAULT_EXTRA if spec.get("extraDepthMm") is None else max(0.0, float(spec["extraDepthMm"]))
+        width = float(spec["chamferWidthMm"]) if spec.get("chamferWidthMm") is not None and float(spec["chamferWidthMm"]) > 0 else None
+
+        sharp = []      # shape edge indexes of sharp convex top edges
+        bottoms = []    # (face id, face info, bottom edge indexes) of targeted chamfer faces
+        for e in edge_objs:
+            if not chamfer_top_edge(shape, faces, e):
+                raise ValueError(f"The edge at Z{e.BoundBox.ZMax:.3f} is not a convex top edge a chamfer tool can reach from above (pick the top edge of a wall, pocket or hole).")
+            sharp.append(edge_index(e))
+        for fid in face_ids:
+            f = faces[fid - 1]
+            info = chamfer_face_info(f)
+            if info:
+                if abs(info["angle"] - angle) > CHAMFER_ANGLE_TOL:
+                    raise ValueError(f"Chamfer face #{fid} needs a {info['angle']:.1f}° tool; T{t_num} ({tool['name']}) is {angle:.1f}°.")
+                if not info["bottom"]:
+                    raise ValueError(f"Chamfer face #{fid} has no horizontal bottom edge.")
+                for e in info["top"]:
+                    for g in _faces_sharing(shape, faces, e, exclude=fid):
+                        if faces[g - 1].BoundBox.ZMax > info["zTop"] + 1e-3:
+                            raise ValueError(f"Chamfer face #{fid} is a concave bevel under a wall (face #{g} rises above it): a chamfer tool cannot cut it from above.")
+                # a slope ending on a floor is cut with the tip on the floor (no extra depth)
+                info["onFloor"] = any(is_horizontal_plane(faces[g - 1], +1) for e in info["bottom"]
+                                      for g in _faces_sharing(shape, faces, e, exclude=fid))
+                bottoms.append((fid, info, [edge_index(e) for e in info["bottom"]]))
+                continue
+            if is_horizontal_plane(f, +1):
+                tops = [e for e in f.Edges if chamfer_top_edge(shape, faces, e)]
+            elif is_vertical_wall(f):
+                tops = [e for e in f.Edges if abs(e.BoundBox.ZMin - f.BoundBox.ZMax) < 1e-3 and chamfer_top_edge(shape, faces, e)]
+            else:
+                raise ValueError(f"Face #{fid} cannot be chamfered: target top edges, a horizontal face, a wall, or a planar or conical chamfer face.")
+            if not tops:
+                raise ValueError(f"Face #{fid} has no convex top edges to chamfer.")
+            sharp.extend(edge_index(e) for e in tops)
+        sharp = list(dict.fromkeys(sharp))
+        if not sharp and not bottoms:
+            raise ValueError("Chamfer operation requires target edge(s) or face(s).")
+        if sharp and width is None:
+            raise ValueError("Chamfering edges needs chamferWidthMm (or target a chamfer face of the model to use its width).")
+        # a chamfer face is cut to its own width unless chamferWidthMm (measured, like for sharp
+        # edges, from the virtual sharp corner) overrides it; the checks then flag the difference
+        face_w = lambda info: width if width is not None else info["w"]
+        face_extra = lambda info: 0.0 if info.get("onFloor") else extra
+        for w_top, x in ([(width, extra)] if sharp else []) + [(face_w(b[1]), face_extra(b[1])) for b in bottoms]:
+            need = w_top + x * tan_h
+            if need > r_tool + 1e-6:
+                raise ValueError(f"Chamfer width {w_top:.3f} mm with {x:.3f} mm extra depth needs a cutting radius of {need:.3f} mm; T{t_num} ({tool['name']}) reaches {r_tool:.3f} mm.")
+
+        groups = []  # (Deburr width, extra depth, edge indexes)
+        if sharp:
+            groups.append((width, extra, sharp))
+            spec["_chamferDesign"] = [([shape.Edges[i - 1] for i in sharp], width, width / tan_h)]
+        by_w = {}
+        for b in bottoms:  # Deburr on the face's bottom edge: width beyond the face's own
+            by_w.setdefault((round(face_w(b[1]) - b[1]["w"], 4), face_extra(b[1])), []).extend(b[2])
+        groups.extend((w, x, idxs) for (w, x), idxs in by_w.items())
+        spec["_targets"] = [b[0] for b in bottoms]  # leftover is measured on modelled chamfer faces
+        # height of the chamfer above the tool tip: the gouge/leftover check slices it finely
+        depths = ([width / tan_h + extra] if sharp else []) + [
+            b[1]["h"] + (face_w(b[1]) - b[1]["w"]) / tan_h + face_extra(b[1]) for b in bottoms]
+        spec["_coneFineMm"] = min(2.0, max(depths) + 0.05)
+
+        tc = tc_for(spec)
+        want = "right" if str(spec.get("cutDirection") or "climb").lower() == "climb" else "left"
+        stepdown = float(spec["stepdownMm"]) if spec.get("stepdownMm") is not None and float(spec["stepdownMm"]) > 0 else None
+        ops = []
+        chains = []
+        for deburr_w, x_depth, idxs in groups:
+            for chain in Part.sortEdges([shape.Edges[i - 1] for i in idxs]):
+                # sortEdges returns (re-oriented) copies: map them back to the model's edges
+                chain = [next(shape.Edges[i - 1] for i in idxs
+                              if abs(shape.Edges[i - 1].Length - ce.Length) < 1e-6
+                              and shape.Edges[i - 1].CenterOfMass.distanceToPoint(ce.CenterOfMass) < 1e-6)
+                         for ce in chain]
+                # Deburr only follows the first edge of an OPEN multi-edge chain: give it one edge at a
+                # time (closed loops, e.g. a pocket rim or hole, are followed whole)
+                try:
+                    closed = len(chain) > 1 and Part.Wire(chain).isClosed()
+                except Exception:
+                    closed = False
+                if closed or len(chain) == 1:
+                    chains.append((deburr_w, x_depth, idxs, chain))
+                else:
+                    chains.extend((deburr_w, x_depth, idxs, [e]) for e in chain)
+        for deburr_w, x_depth, idxs, chain in chains:
+            n = len(ops) + 1
+            op = DeburrOp.Create(f"Op{spec['id']}_{n}", parentJob=job)
+            op.Label = str(spec.get("name") or f"Chamfer {spec['id']}") + (f" {n}" if n > 1 else "")
+            op.ToolController = tc
+            op.Base = [(model, [f"Edge{edge_index(e)}" for e in chain])]
+            op.Width = deburr_w
+            op.ExtraDepth = x_depth
+            if stepdown:
+                clear_expr(op, "StepDown", stepdown)
+            op.Direction = "CW"
+            doc.recompute()
+            z_edge = max(e.BoundBox.ZMax for e in chain)
+            on_face = idxs is not sharp  # bottom edges of chamfer faces: the part lies under the slope
+            side = chamfer_material_side(op, z_edge, x_depth * tan_h, on_face)
+            if side is not None and side != want:
+                op.Direction = "CCW"
+                doc.recompute()
+                side = chamfer_material_side(op, z_edge, x_depth * tan_h, on_face)
+            if side != want:
+                raise ValueError(f"Could not find the open side of the chamfer edges at Z{z_edge:.3f} (is the edge between a top face and a wall?).")
+            ops.append(op)
+        cut_z = [float(c.Parameters["Z"]) for o in ops for c in o.Path.Commands
+                 if c.Name in ("G1", "G2", "G3") and "Z" in c.Parameters]
+        widths = ([f"{width:.3f} mm"] if sharp else []) + [
+            f"{face_w(b[1]):.3f} mm (face #{b[0]}" + (f" is {b[1]['w']:.3f} mm)" if abs(face_w(b[1]) - b[1]['w']) > CHAMFER_WIDTH_TOL else ")")
+            for b in bottoms]
+        spec["_message"] = (f"Chamfer {', '.join(widths)} with a {angle:g}° tool, {len(ops)} edge chain(s)"
+                            + (f", deepest Z{min(cut_z):.3f}" if cut_z else ""))
+        return ops[0] if len(ops) == 1 else _OpGroup(ops)
+
+    # ---- Operations (`contour`, `pocket`, `slot` and `chamfer`, [R115]-[R118], [R121], [R131]) --
+    results = []
+    active_ops = []
+    ok_records = []
+    for spec in plan.get("operations", []):
+        r = {"id": spec["id"], "name": spec.get("name") or f"Op {spec['id']}", "type": spec["type"]}
+        context_only = bool(spec.get("contextOnly"))
+        if context_only:
+            r["context"] = True  # earlier op generated only for the cumulative leftover check ([R126])
+        t1 = time.time()
+        if spec["type"] not in ("contour", "pocket", "slot", "chamfer"):
+            r.update(status="skipped", message="Skipped (only contour, pocket, slot and chamfer supported)")
+            r["seconds"] = 0.0
+            results.append(r)
+            continue
+
+        try:
+            face_ids = [int(i) for i in spec.get("faceIds", []) if 1 <= int(i) <= len(faces)]
+            edge_names_list, edge_objs = resolve_edges(spec.get("edgeFaces", []))
+
+            if spec["type"] == "contour":
+                import Path.Op.Profile as ProfileOp
+                op = ProfileOp.Create(f"Op{spec['id']}", parentJob=job)
+                op.Label = str(spec.get("name") or f"Contour {spec['id']}")
+                op.ToolController = tc_for(spec)
+                # FreeCAD Path.Op.Profile ignores edges whenever any Face is also in Base.
+                # When explicit contour edges are given, pass ONLY those edges to Base (any lower
+                # faceIds, e.g. a pocket floor, act as a depth reference rather than the XY outline).
+                contour_sub = edge_names_list if edge_names_list else [f"Face{i}" for i in face_ids]
+                if contour_sub:
+                    op.Base = [(model, contour_sub)]
+
+                side = "Inside" if str(spec.get("side") or "outside").lower() == "inside" else "Outside"
+                cut_dir = str(spec.get("cutDirection") or "climb").lower()
+                op.Side = side
+                op.UseComp = True
+                apply_keep_tool_down(op, spec)
+                if side == "Outside":
+                    op.Direction = "CW" if cut_dir == "climb" else "CCW"
+                else:
+                    op.Direction = "CCW" if cut_dir == "climb" else "CW"
+                    if not contour_sub:
+                        op.processPerimeter = False
+                        op.processHoles = True
+
+                if spec.get("stepdownMm") is not None and float(spec["stepdownMm"]) > 0:
+                    clear_expr(op, "StepDown", float(spec["stepdownMm"]))
+                if spec.get("stockToLeaveMm") is not None and float(spec["stockToLeaveMm"]) >= 0:
+                    op.OffsetExtra = float(spec["stockToLeaveMm"])
+
+                doc.recompute()
+
+                if edge_objs:
+                    ref_top = max(e.BoundBox.ZMax for e in edge_objs)
+                elif face_ids:
+                    ref_top = max(faces[i - 1].BoundBox.ZMax for i in face_ids)
+                else:
+                    ref_top = float(mb_max[2])
+
+                target_final = None
+                if spec.get("depthMm") is not None and float(spec["depthMm"]) > 0:
+                    target_final = ref_top - float(spec["depthMm"])
+                elif edge_objs and face_ids:
+                    floor_z = min(faces[i - 1].BoundBox.ZMin for i in face_ids)
+                    if floor_z < ref_top - 0.05:
+                        target_final = floor_z
+
+                if spec.get("depthMm") is not None and target_final is not None:
+                    spec["_targetZMin"] = target_final  # leftover is only expected down to depthMm
+                if target_final is not None:
+                    if op.StartDepth.Value < ref_top:
+                        clear_expr(op, "StartDepth", ref_top)
+                    clear_expr(op, "FinalDepth", target_final)
+                    doc.recompute()
+
+            elif spec["type"] == "pocket":
+                op = build_pocket_op(spec, f"Pocket {spec['id']}", face_ids, edge_names_list, edge_objs)
+
+            elif spec["type"] == "chamfer":
+                op = build_chamfer_ops(spec, face_ids, edge_objs)
+
+            else:  # spec["type"] == "slot"
+                t_num = int(spec["toolNumber"])
+                if t_num not in tool_specs:
+                    raise ValueError(f"Tool T{t_num} has no valid diameter.")
+                tspec = tool_specs[t_num]
+                has_ceiling = any(is_horizontal_plane(faces[i - 1], -1) for i in face_ids)
+                is_undercut = (
+                    tspec["type"] == "WOODRUFF"
+                    or spec.get("entryPoint") is not None
+                    or spec.get("entryFaceId") is not None
+                    or has_ceiling
+                )
+                if is_undercut:
+                    import Path.Op.Custom as CustomOp
+                    gcode_lines = generate_woodruff_slot_gcode(spec, shape, faces, tspec, stock_z_top, edge_objs)
+                    op = CustomOp.Create(f"Op{spec['id']}", parentJob=job)
+                    op.Label = str(spec.get("name") or f"Slot {spec['id']}")
+                    op.ToolController = tc_for(spec)
+                    op.Gcode = gcode_lines
+                    doc.recompute()
+                else:
+                    op = build_pocket_op(spec, f"Slot {spec['id']}", face_ids, edge_names_list, edge_objs)
+
+            moves = sum(
+                1 for c in op.Path.Commands
+                if c.Name in ("G0", "G00", "G1", "G01", "G2", "G02", "G3", "G03")
+            )
+            cut_moves = sum(
+                1 for c in op.Path.Commands
+                if c.Name in ("G1", "G01", "G2", "G02", "G3", "G03")
+            )
+            if moves == 0 or cut_moves == 0:
+                op.Active = False
+                r.update(status="empty", message="FreeCAD produced no cutting moves (check targets, tool diameter, and depths)")
+            else:
+                r.update(status="ok", moves=moves, cycleTime=str(getattr(op, "CycleTime", "")))
+                if spec.get("_message"):
+                    r["message"] = spec["_message"]
+                if not context_only:
+                    active_ops.extend(getattr(op, "parts", [op]))
+                ok_records.append((spec, op, context_only))
+                if plan.get("deviationCheck") and spec["type"] != "chamfer":  # chamfer sets its own
+                    try:
+                        spec["_targets"] = target_faces(spec, faces, shape, edge_objs)
+                    except Exception:
+                        log(traceback.format_exc())
+                        spec["_targets"] = []
+        except Exception as e:
+            r.update(status="error", message=str(e) or e.__class__.__name__)
+            log(traceback.format_exc())
+        r["seconds"] = round(time.time() - t1, 2)
+        results.append(r)
+
+    # ---- Post-process (grbl + FluidNC fixups) ---------------------------------------------
+    def tool_comment(t):
+        s = f"(TOOL T{t['number']} TYPE={t['type']} D={t['diameterMm']:.3f}"
+        if t.get("cornerRadiusMm") is not None and float(t["cornerRadiusMm"]) > 0:
+            s += f" CR={float(t['cornerRadiusMm']):.3f}"
+        if t.get("fluteLengthMm") is not None:
+            s += f" FL={float(t['fluteLengthMm']):.3f}"
+        if t.get("shankDiameterMm") is not None:
+            s += f" SD={float(t['shankDiameterMm']):.3f}"
+        if t.get("tipAngleDeg") is not None:
+            s += f" ANGLE={float(t['tipAngleDeg']):.2f}"
+        if t.get("taperAngleDeg") is not None:
+            s += f" TAPER={float(t['taperAngleDeg']):.2f}"
+        return s + ")"
+
+    def fluidnc_fixups(text):
+        stock_shape = str(setup.get("stockShape") or "box").lower()
+        stock_comment = (
+            f"(STOCK L={float(sb_max[0]) - float(sb_min[0]):.3f} "
+            f"W={float(sb_max[1]) - float(sb_min[1]):.3f} "
+            f"H={float(sb_max[2]) - float(sb_min[2]):.3f}"
+        )
+        if stock_shape == "tube" and setup.get("stockInnerDiameterMm"):
+            stock_comment += f" SHAPE=TUBE ID={float(setup['stockInnerDiameterMm']):.3f}"
+        elif stock_shape == "cylinder":
+            stock_comment += " SHAPE=CYLINDER"
+        stock_comment += ")"
+        out = [stock_comment]
+        pos = {"X": 0.0, "Y": 0.0, "Z": 1e9}
+        feed = None
+        tool_change_z = stock_z_top + 25.0
+        current_tool = None
+        spindle_on = False
+        last_spindle_cmd = None
+        for line in text.splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            if re.match(r"^G43\s+H\d+$", s):
+                continue
+            if s.startswith("(Output Time") or s.startswith("(Document"):
+                continue
+            if s.startswith("(T"):
+                s = re.sub(r"\d{3}\)$", ")", s)
+            tm = re.match(r"^(?:M0?6\s+T(\d+)|T(\d+)\s+M0?6)\b", s)
+            if tm:
+                t_num = int(tm.group(1) or tm.group(2))
+                if t_num in tool_specs:
+                    t_info = tool_specs[t_num]
+                    clean_label = re.sub(r"[()]", "", str(t_info["name"])).strip()
+                    # Drop FreeCAD's redundant pre-M6 tool-label comment if it matches the tool name
+                    if out and out[-1].startswith("(") and out[-1].endswith(")"):
+                        prev_clean = re.sub(r"\d{3}$", "", out[-1][1:-1]).strip()
+                        if prev_clean == clean_label or prev_clean == f"T{t_info['number']} {clean_label}":
+                            out.pop()
+                    if t_num == current_tool:
+                        continue
+                    current_tool = t_num
+                    # Emit FluidNC tool-change sequence for atc_tool_table / M6_macro:
+                    # tool comments, safe Z retract, spindle stop, then T<n> M6 (which applies
+                    # G43.1 Z<offset> from the tool table and pauses at M0 for manual swap).
+                    if clean_label:
+                        out.append(f"({clean_label})")
+                    out.append(tool_comment(t_info))
+                    out.append(f"G90 G0 Z{tool_change_z:.3f}")
+                    out.append("M5")
+                    out.append(f"T{t_num} M6")
+                    pos["Z"] = tool_change_z
+                    feed = None
+                    spindle_on = False
+                    continue
+
+            if re.match(r"^M0?[34]\b", s):
+                spindle_on = True
+                last_spindle_cmd = s
+            elif re.match(r"^M0?5\b", s):
+                spindle_on = False
+
+            words = {m.group(1): float(m.group(2)) for m in re.finditer(r"([XYZF])(-?\d+(?:\.\d+)?)", s)}
+            if s.startswith(("G1 ", "G2 ", "G3 ")):
+                if not spindle_on and last_spindle_cmd:
+                    out.append(last_spindle_cmd)
+                    spindle_on = True
+                if "F" in words:
+                    feed = words["F"]
+            if s.startswith("G0 ") and feed:
+                nxt = {k: words.get(k, pos[k]) for k in "XYZ"}
+                same_xy = nxt["X"] == pos["X"] and nxt["Y"] == pos["Y"]
+                if same_xy and nxt["Z"] >= pos["Z"]:
+                    pass  # pure upward retract stays rapid
+                elif nxt["Z"] < stock_z_top - 1e-6:
+                    s = "G1" + s[2:] + f" F{feed:.3f}"
+                elif pos["Z"] < stock_z_top - 1e-6 and not same_xy:
+                    out.append(f"G0 Z{nxt['Z']:.3f}")
+                    s = f"G0 X{nxt['X']:.3f} Y{nxt['Y']:.3f}"
+            if s.startswith(("M6", "M06")):
+                feed = None
+            for k in "XYZ":
+                if k in words:
+                    pos[k] = words[k]
+            out.append(s)
+        out += ["M5", "M30"]
+        return "\n".join(out) + "\n"
+
+    gcode = ""
+    if active_ops:
+        try:
+            for o in list(job.Operations.Group):
+                if o not in active_ops:
+                    o.Active = False
+            post = PostProcessorFactory.get_post_processor(job, "grbl")
+            post._machine = Machine.create_3axis_config()
+            post._machine.name = "TouchNC FluidNC"
+            post._machine.processing.translate_drill_cycles = True
+            post.apply_configuration_bundle()
+            post._machine.toolheads = [Toolhead(
+                name="Spindle",
+                toolhead_type=ToolheadType.ROTARY,
+                min_rpm=0,
+                max_rpm=24000,
+                max_power_kw=1.0,
+            )]
+            sections = post.export2() or []
+            raw_gcode = "\n".join(s[1] for s in sections if s and s[1])
+            if raw_gcode.strip():
+                gcode = fluidnc_fixups(raw_gcode)
+        except Exception as e:
+            log(traceback.format_exc())
+            results.append({"id": None, "name": "post", "status": "error", "message": str(e)})
+
+    has_error = any(r["status"] in ("error", "empty") for r in results if not r.get("context"))
+    payload = {
+        "ok": (not has_error) and bool(gcode),
+        "gcode": gcode,
+        "operations": results,
+    }
+    deviation = bool(plan.get("deviationCheck"))
+    bands = {} if deviation else None
+    if (plan.get("gougeCheck") or deviation) and any(not c for _, _, c in ok_records):
+        # the finished part includes the planned chamfers of sharp edges ([R131])
+        gouge_shape = shape
+        design = [it for sp, _o, _c in ok_records for it in sp.get("_chamferDesign") or []]
+        if design:
+            try:
+                gouge_shape = chamfer_design_shape(shape, design)
+            except Exception:
+                log(traceback.format_exc())
+        try:
+            payload["gouge"] = gouge_check(ok_records, gouge_shape, tool_specs, stock_z_top, bands_out=bands)
+        except GougeBudgetExceeded:
+            payload["gouge"] = {"checked": False, "error": f"Gouge check stopped after {GOUGE_TIME_BUDGET:.0f} s (toolpath too complex)."}
+            bands = None
+        except Exception as e:
+            log(traceback.format_exc())
+            payload["gouge"] = {"checked": False, "error": str(e) or e.__class__.__name__}
+            bands = None
+    if deviation and any(not c for _, _, c in ok_records):
+        if bands is None:
+            payload["leftover"] = {"checked": False, "error": "The gouge check did not finish, so leftover was not measured."}
+        else:
+            try:
+                stock = {
+                    "round": str(setup.get("stockShape") or "box").lower() in ("cylinder", "tube"),
+                    "min": [float(v) for v in sb_min], "max": [float(v) for v in sb_max],
+                    "center": ((float(sb_min[0]) + float(sb_max[0])) / 2.0, (float(sb_min[1]) + float(sb_max[1])) / 2.0),
+                    "r": (float(sb_max[0]) - float(sb_min[0])) / 2.0,
+                    "ri": float(setup["stockInnerDiameterMm"]) / 2.0 if setup.get("stockInnerDiameterMm") else None,
+                }
+                recs = [(sp, o, c, sp.get("_targets") or [], sp.get("_targetZMin")) for sp, o, c in ok_records]
+                ops_left, plan_left, secs = leftover_check(recs, bands, shape, faces, tool_specs, stock, stock_z_top,
+                                                           plan_check=bool(plan.get("planCheck")))
+                payload["leftover"] = {"checked": True, "operations": ops_left, "seconds": secs,
+                                       **({"plan": plan_left} if plan_left else {})}
+            except Exception as e:
+                log(traceback.format_exc())
+                payload["leftover"] = {"checked": False, "error": str(e) or e.__class__.__name__}
+    payload["seconds"] = round(time.time() - T0, 2)
+    write_result(payload)
+
+
+try:
+    main()
+except Exception as exc:
+    log(traceback.format_exc())
+    write_result({
+        "ok": False,
+        "gcode": "",
+        "error": str(exc) or exc.__class__.__name__,
+        "operations": [],
+        "seconds": round(time.time() - T0, 2),
+    })

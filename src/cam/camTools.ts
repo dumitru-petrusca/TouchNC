@@ -1,0 +1,1426 @@
+import {currentState} from '../machine/machine';
+import {currentModal, isInchMode} from '../machine/modal';
+import {
+  addTool, cleanName, effectiveToolParams, hasToolParams, isEmpty, isMeasured, refreshTools,
+  sanitizeToolParams, TOOL_COUNT, TOOL_TYPE_OPTIONS, toolDisplayName, ToolParams, tools,
+  toolTypeFromName, updateTool,
+} from '../machine/tools';
+
+export {toolTypeFromName};
+import {
+  describeNormal, formatStepArea, formatStepLength, measureEntities, MeasureTarget, StepEdge, StepFace, StepModel,
+} from '../step/stepModel';
+import type {StepViewName} from '../step/stepViewer3d';
+import {
+  describeOrigin, describeUp, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, ROTATION_DEGS, STOCK_MODES,
+  STOCK_SHAPES, UP_AXES, WCS_OPTIONS,
+} from './camSetup';
+import {
+  addOperation, CONTOUR_SIDES, CUT_DIRECTIONS, MachiningPlan, moveOperation, OPERATION_TYPES,
+  PlanEnvironment, PlanOperation, PlanResult, planForAgent, removeOperation, removeSetup, setOrigin, setPlan,
+  setSetup, setupForAgent, setupsForAgent, updateOperation, updatePlanInfo,
+} from './machiningPlan';
+import type {OpSimOutcome} from './camGenerator';
+
+/**
+ * Internal tool declarations and execution for the CAM AI assistant ([R101], [R102]).
+ * Tools expose B-rep geometry/topology inspection, measurements, machine/tool-table context,
+ * and interactive 3D viewport selection/camera control (never exposing API keys or secrets).
+ */
+
+export interface CamToolDeclaration {
+  type: 'function'
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+}
+
+export interface CamAgentContext {
+  model: StepModel | undefined
+  selectedFaceIds: number[]
+  selectedEdgeIds: number[]
+  partVisible: boolean[]
+  showEdges: boolean
+  showAxes: boolean
+  selectFaces(ids: number[], mode: 'replace' | 'add' | 'remove', focus: boolean): number[]
+  selectEdges(ids: number[], mode: 'replace' | 'add' | 'remove', focus: boolean): number[]
+  clearSelection(): void
+  setView(opts: {
+    view?: StepViewName | 'fit' | 'selection'
+    showEdges?: boolean
+    showAxes?: boolean
+    partVisibility?: Array<{ partIndex: number, visible: boolean }>
+  }): void
+  captureViewport(view?: StepViewName | 'fit' | 'selection'): string | undefined
+  /** The machining plan ([R106]) and how to store an edited one (the UI re-renders). */
+  plan: MachiningPlan
+  commitPlan(plan: MachiningPlan): void
+  /** Currently selected setup name in the Setup tab ([R111], [R112]). */
+  activeSetupName?: string
+  selectSetup?(name: string): void
+  /**
+   * Generates + simulates the given supported operations of ONE setup (Electron/FreeCAD), sharing
+   * the op-card stock-preview cache ([R119], [R123]). Undefined outside the desktop app.
+   */
+  simulateOperations?(ops: PlanOperation[], opts: { gougeCheck: boolean, deviationCheck?: boolean, signal?: AbortSignal }): Promise<OpSimOutcome>
+  /**
+   * Silently renders a simulated stock (optionally with toolpath lines) from a preset angle and
+   * returns a base64 PNG, leaving the live viewport, camera and selection unchanged ([R123]).
+   */
+  captureSimulation?(outcome: Extract<OpSimOutcome, { ok: true }>, opts: { view: StepViewName, showToolpath: boolean }): string | undefined
+}
+
+export interface CamToolOutput {
+  data: Record<string, unknown>
+  imagePngBase64?: string
+  /** More PNG images after `imagePngBase64` (e.g. one per simulated setup, [R123]). */
+  extraImagesPngBase64?: string[]
+  isError?: boolean
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+const rVec = (v: [number, number, number]) => [r3(v[0]), r3(v[1]), r3(v[2])];
+
+function formatBounds(b: { min: [number, number, number], max: [number, number, number] }) {
+  return {
+    minMm: rVec(b.min),
+    maxMm: rVec(b.max),
+    sizeMm: [r3(b.max[0] - b.min[0]), r3(b.max[1] - b.min[1]), r3(b.max[2] - b.min[2])],
+  };
+}
+
+function summarizeFace(face: StepFace, includeTopology: boolean) {
+  const out: Record<string, unknown> = {
+    id: face.id,
+    partIndex: face.meshIndex,
+    partName: face.meshName,
+    surfaceType: face.surfaceType,
+    areaMm2: r2(face.area),
+    centroidMm: rVec(face.centroid),
+    bounds: formatBounds(face.bounds),
+  };
+  if (face.normal) {
+    out.normal = rVec(face.normal);
+    out.normalAxis = describeNormal(face.normal);
+  }
+  if (face.surfaceType == 'cylindrical' && face.radius != undefined && face.axis && face.center) {
+    out.radiusMm = r3(face.radius);
+    out.diameterMm = r3(face.radius * 2);
+    out.axis = rVec(face.axis);
+    out.axisLabel = describeNormal(face.axis);
+    out.centerMm = rVec(face.center);
+  }
+  if (includeTopology) {
+    out.edgeIds = face.edgeIds;
+    out.adjacentFaceIds = face.adjacentFaceIds;
+    out.triangleCount = face.triangleCount;
+  } else {
+    out.edgeIds = face.edgeIds;
+  }
+  return out;
+}
+
+function summarizeEdge(edge: StepEdge, includeBounds: boolean) {
+  const out: Record<string, unknown> = {
+    id: edge.id,
+    partIndex: edge.meshIndex,
+    partName: edge.meshName,
+    kind: edge.kind,
+    closed: edge.closed,
+    lengthMm: r3(edge.length),
+    faceIds: edge.faceIds,
+    startMm: rVec(edge.start),
+    endMm: rVec(edge.end),
+  };
+  if (edge.direction) {
+    out.direction = rVec(edge.direction);
+    out.directionAxis = describeNormal(edge.direction);
+  }
+  if (edge.kind == 'circular' && edge.radius != undefined && edge.center && edge.axis) {
+    out.radiusMm = r3(edge.radius);
+    out.diameterMm = r3(edge.radius * 2);
+    out.centerMm = rVec(edge.center);
+    out.axis = rVec(edge.axis);
+    out.axisLabel = describeNormal(edge.axis);
+  }
+  if (includeBounds) {
+    out.bounds = formatBounds(edge.bounds);
+  }
+  return out;
+}
+
+/** The fields of one plan operation, shared by set_plan, add_operation and update_operation. */
+function operationProperties(): Record<string, unknown> {
+  return {
+    name: {type: 'string', description: 'Short operation name, e.g. "Face top", "Rough pocket", "Drill 4x M5 holes".'},
+    type: {type: 'string', enum: OPERATION_TYPES.map(o => o.value), description: 'Operation type.'},
+    setup: {type: 'string', description: 'Name of one of the plan\'s setups (see get_setups; default the first setup, e.g. "Setup 1").'},
+    toolNumber: {type: 'integer', description: 'A USED tool-table slot (see get_tool_table).'},
+    toolDescription: {type: 'string', description: 'A tool the table lacks, named like "6mm ball 2FL" or "3mm drill" (flagged missing). Use instead of toolNumber.'},
+    toolDiameterMm: {type: 'number', description: 'Optional explicit cutter diameter in mm (> 0), if not parseable from the tool name.'},
+    toolFluteLengthMm: {type: 'number', description: 'Optional cutter flute height / Woodruff thickness in mm (> 0), e.g. 4 for a "12mm woodruff 4mm" cutter.'},
+    toolShankDiameterMm: {type: 'number', description: 'Optional shank diameter in mm (> 0) for narrow-neck / Woodruff cutters (default min(D/2, 8)).'},
+    faceIds: {type: 'array', items: {type: 'integer'}, description: '1-based B-rep face ids this operation machines (for pockets, pass the horizontal floor face(s), or vertical wall faces for through-pockets without a floor; for edge-driven contours, put the contour loop in edgeIds and depth in depthMm, using any lower floor face only as a depth reference).'},
+    edgeIds: {type: 'array', items: {type: 'integer'}, description: '1-based B-rep edge ids this operation machines (e.g. a contour edge loop, closed pocket rim loop when no faces are selected, chamfered edges, or undercut slot edges).'},
+    side: {type: 'string', enum: [...CONTOUR_SIDES], description: 'Contour cut side: outside (default) or inside.'},
+    cutDirection: {type: 'string', enum: [...CUT_DIRECTIONS], description: 'Cut direction: climb (default) or conventional.'},
+    entryPoint: {type: 'array', items: {type: 'number'}, description: 'Optional clear [x, y] plunge/retract coordinate in work mm for undercut/Woodruff slots.'},
+    entryFaceId: {type: 'integer', description: 'Optional 1-based face ID of an open bore/pocket where a Woodruff/undercut cutter can plunge and retract safely.'},
+    depthMm: {type: 'number', description: 'Total depth of cut in mm.'},
+    stepdownMm: {type: 'number', description: 'Axial depth per pass in mm.'},
+    stepoverPercent: {type: 'number', description: 'Radial stepover as % of tool diameter (1-100).'},
+    stockToLeaveMm: {type: 'number', description: 'Stock left for a later finishing operation, mm.'},
+    toleranceMm: {type: 'number', description: 'Optional verification tolerance in mm (0.001-5, default 0.02) for the gouge and leftover checks of simulate_operations.'},
+    chamferWidthMm: {type: 'number', description: 'Chamfer operations: chamfer width in mm (0.01-100) measured on the top face from the sharp edge. Required for chamfering sharp edges; omit when targeting a chamfer face modelled in the part (its width is used).'},
+    extraDepthMm: {type: 'number', description: 'Chamfer operations: how far the chamfer tool tip goes below the chamfer, mm (0-10, default 0.1) so the point does not rub.'},
+    keepToolDown: {type: 'boolean', description: 'Pocket/contour: stay at depth between passes and Z levels when the link move is collision-free (default true, fewer retracts). false retracts to the safe height after every pass.'},
+    spindleRpm: {type: 'number', description: 'Suggested spindle speed.'},
+    feedMmPerMin: {type: 'number', description: 'Suggested cutting feed in mm/min.'},
+    notes: {type: 'string', description: 'Anything else worth knowing (strategy, cautions).'},
+  };
+}
+
+function planToolDeclarations(): CamToolDeclaration[] {
+  const op = operationProperties();
+  return [
+    {
+      type: 'function',
+      name: 'get_plan',
+      description: 'Return the current machining plan: name, material, stock, notes, the ordered operations (id, position, type, tool, targets, parameters) and the tools required (flagging tools the table lacks).',
+      parameters: {type: 'object', properties: {}},
+    },
+    {
+      type: 'function',
+      name: 'set_plan',
+      description: 'Replace the whole machining plan in one call (all or nothing). Use this to create a plan: operations in machining order, each with a type, a tool (toolNumber for a used tool-table slot, else toolDescription), the faces/edges it machines, and suggested parameters. Plans only: no toolpaths or G-code are produced.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: {type: 'string', description: 'Plan name, e.g. "Bracket - op 1".'},
+          material: {type: 'string', description: 'Workpiece material, e.g. "6061 aluminium".'},
+          stock: {type: 'string', description: 'Stock description, e.g. "65 x 45 x 15 mm block".'},
+          notes: {type: 'string', description: 'Plan-level notes (workholding, assumptions).'},
+          operations: {type: 'array', items: {type: 'object', properties: op, required: ['type']}},
+        },
+        required: ['operations'],
+      },
+    },
+    {
+      type: 'function',
+      name: 'update_plan_info',
+      description: 'Change the plan name, material, stock or notes.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: {type: 'string'}, material: {type: 'string'}, stock: {type: 'string'}, notes: {type: 'string'},
+        },
+      },
+    },
+    {
+      type: 'function',
+      name: 'add_operation',
+      description: 'Add one operation to the plan, at an optional 1-based position (default: the end).',
+      parameters: {
+        type: 'object',
+        properties: {...op, position: {type: 'integer', description: '1-based position in the plan.'}},
+        required: ['type'],
+      },
+    },
+    {
+      type: 'function',
+      name: 'update_operation',
+      description: 'Change fields of an existing operation (by its id from get_plan); fields left out keep their values.',
+      parameters: {
+        type: 'object',
+        properties: {id: {type: 'integer', description: 'Operation id (not its position).'}, ...op},
+        required: ['id'],
+      },
+    },
+    {
+      type: 'function',
+      name: 'remove_operation',
+      description: 'Remove an operation from the plan by its id.',
+      parameters: {type: 'object', properties: {id: {type: 'integer'}}, required: ['id']},
+    },
+    {
+      type: 'function',
+      name: 'move_operation',
+      description: 'Move an operation (by id) to a new 1-based position in the plan.',
+      parameters: {
+        type: 'object',
+        properties: {id: {type: 'integer'}, position: {type: 'integer'}},
+        required: ['id', 'position'],
+      },
+    },
+  ];
+}
+
+function setupToolDeclarations(): CamToolDeclaration[] {
+  return [
+    {
+      type: 'function',
+      name: 'get_setups',
+      description: 'Return all machining setups in the plan (work offset, up axis or face, rotation, stock shape/size/margins, work origin, and computed stock & model bounds in work coordinates) and which setup is active.',
+      parameters: {type: 'object', properties: {}},
+    },
+    {
+      type: 'function',
+      name: 'set_setup',
+      description: 'Create or update a machining setup by name (no confirmation required). Specify upAxis (+Z/-Z/+X/-X/+Y/-Y) or upFaceId (a planar face whose outward normal becomes +Z and whose plane becomes Z0), rotationDeg (0/90/180/270), wcs (G54-G59), stockShape (box/cylinder/tube), stockMode (auto/fixed), margins and fixed dimensions.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: {type: 'string', description: 'Setup name, e.g. "Setup 1" or "Setup 2".'},
+          wcs: {type: 'string', enum: [...WCS_OPTIONS], description: 'Work coordinate offset (G54-G59).'},
+          upAxis: {type: 'string', enum: [...UP_AXES], description: 'Model axis pointing up (+Z). Mutually exclusive with upFaceId.'},
+          upFaceId: {type: 'integer', description: '1-based planar face ID whose outward normal becomes +Z and whose plane becomes Z0. Mutually exclusive with upAxis.'},
+          rotationDeg: {type: 'integer', enum: [...ROTATION_DEGS], description: 'Rotation about the up axis in degrees.'},
+          stockShape: {type: 'string', enum: [...STOCK_SHAPES], description: 'Stock shape: box, cylinder, or tube.'},
+          stockMode: {type: 'string', enum: [...STOCK_MODES], description: 'auto (model bounds + margins) or fixed dimensions.'},
+          marginSideMm: {type: 'number', description: 'Side/radial stock margin in mm (>= 0).'},
+          marginTopMm: {type: 'number', description: 'Top stock margin in mm (>= 0).'},
+          marginBottomMm: {type: 'number', description: 'Bottom stock margin in mm (>= 0).'},
+          lengthMm: {type: 'number', description: 'Fixed box length along X in mm (> 0).'},
+          widthMm: {type: 'number', description: 'Fixed box width along Y in mm (> 0).'},
+          diameterMm: {type: 'number', description: 'Fixed cylinder or tube outer diameter in mm (> 0).'},
+          innerDiameterMm: {type: 'number', description: 'Fixed tube inner bore diameter in mm (> 0, smaller than outer diameter).'},
+          heightMm: {type: 'number', description: 'Fixed stock height along Z in mm (> 0).'},
+        },
+        required: ['name'],
+      },
+    },
+    {
+      type: 'function',
+      name: 'set_origin',
+      description: 'Set the work coordinate origin (X0 Y0 Z0) of a setup. Box stock allows any corner (front-left, front-right, back-left, back-right) or centre; cylinder and tube stock allow centre only. Z0 is stock-top, model-top or stock-bottom (unless up is a face, which fixes Z0 to that face).',
+      parameters: {
+        type: 'object',
+        properties: {
+          setup: {type: 'string', description: 'Setup name (default: active setup).'},
+          xy: {type: 'string', enum: [...ORIGIN_XY_OPTIONS], description: 'XY origin on the stock (corners only for box stock; centre for box, cylinder, or tube).'},
+          z: {type: 'string', enum: [...ORIGIN_Z_OPTIONS], description: 'Z0 reference plane (not allowed when up is a planar face).'},
+        },
+      },
+    },
+    {
+      type: 'function',
+      name: 'remove_setup',
+      description: 'Remove a setup by name. Refused if it is the last setup or if any operation uses it.',
+      parameters: {
+        type: 'object',
+        properties: {name: {type: 'string', description: 'Setup name to remove.'}},
+        required: ['name'],
+      },
+    },
+  ];
+}
+
+export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
+  {
+    type: 'function',
+    name: 'get_model_summary',
+    description:
+        'Return the loaded STEP model file name, source, overall dimensions and bounds in mm, part list (with visibility, face/edge/triangle counts), total faces/edges, and currently selected face/edge IDs.',
+    parameters: {type: 'object', properties: {}},
+  },
+  {
+    type: 'function',
+    name: 'list_faces',
+    description:
+        'List or filter 1-based B-rep faces of the loaded STEP model. Use filters to find top/bottom/side faces, cylindrical holes/fillets, or faces at specific Z heights or areas.',
+    parameters: {
+      type: 'object',
+      properties: {
+        partIndex: {type: 'integer', description: 'Optional 0-based part index to filter by.'},
+        surfaceType: {
+          type: 'string',
+          enum: ['planar', 'cylindrical', 'curved'],
+          description: 'Filter by face surface classification.',
+        },
+        normalAxis: {
+          type: 'string',
+          enum: ['+X', '-X', '+Y', '-Y', '+Z', '-Z'],
+          description: 'Filter planar faces whose outward normal aligns with this axis (e.g. "+Z" for upward faces).',
+        },
+        minZ: {type: 'number', description: 'Minimum face Z bound in mm.'},
+        maxZ: {type: 'number', description: 'Maximum face Z bound in mm.'},
+        minArea: {type: 'number', description: 'Minimum face area in mm².'},
+        maxArea: {type: 'number', description: 'Maximum face area in mm².'},
+        limit: {type: 'integer', description: 'Maximum faces to return (default 50, max 200).'},
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'get_face_details',
+    description:
+        'Return full geometry and topology (surface type, normal or cylinder radius/axis/center, area, centroid, bounds, bounding edge IDs, adjacent face IDs) for specific 1-based face IDs.',
+    parameters: {
+      type: 'object',
+      properties: {
+        faceIds: {
+          type: 'array',
+          items: {type: 'integer'},
+          description: '1-based face IDs to inspect.',
+        },
+      },
+      required: ['faceIds'],
+    },
+  },
+  {
+    type: 'function',
+    name: 'list_edges',
+    description:
+        'List or filter 1-based B-rep edges of the loaded STEP model. Use filters to find straight edges, circular arcs/holes, closed loops, edges bordering a face, or edges at a Z level.',
+    parameters: {
+      type: 'object',
+      properties: {
+        partIndex: {type: 'integer', description: 'Optional 0-based part index.'},
+        kind: {
+          type: 'string',
+          enum: ['straight', 'circular', 'curved'],
+          description: 'Filter by edge geometry kind.',
+        },
+        closed: {type: 'boolean', description: 'Filter by whether the edge is a closed loop (e.g. hole rim).'},
+        faceId: {type: 'integer', description: 'Only return edges incident to this 1-based face ID.'},
+        minLength: {type: 'number', description: 'Minimum edge length in mm.'},
+        maxLength: {type: 'number', description: 'Maximum edge length in mm.'},
+        minRadius: {type: 'number', description: 'Minimum radius in mm (circular edges only).'},
+        maxRadius: {type: 'number', description: 'Maximum radius in mm (circular edges only).'},
+        zLevel: {type: 'number', description: 'Only return edges lying within 0.05 mm of this Z elevation (mm).'},
+        limit: {type: 'integer', description: 'Maximum edges to return (default 50, max 200).'},
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'get_edge_details',
+    description:
+        'Return full geometry (kind, closed, length, direction or circle center/radius/diameter/axis, start/end points, bounds, incident face IDs) for specific 1-based edge IDs.',
+    parameters: {
+      type: 'object',
+      properties: {
+        edgeIds: {
+          type: 'array',
+          items: {type: 'integer'},
+          description: '1-based edge IDs to inspect.',
+        },
+      },
+      required: ['edgeIds'],
+    },
+  },
+  {
+    type: 'function',
+    name: 'measure_distance',
+    description:
+        'Measure minimum distance, center-to-center distance, ΔX/ΔY/ΔZ offset (mm), and normal/axis angle (degrees) between any two entities (face, edge, or 3D point in mm).',
+    parameters: {
+      type: 'object',
+      properties: {
+        fromKind: {type: 'string', enum: ['face', 'edge', 'point'], description: 'Kind of the first entity.'},
+        fromId: {type: 'integer', description: '1-based face or edge ID when fromKind is face or edge.'},
+        fromPoint: {
+          type: 'array',
+          items: {type: 'number'},
+          description: '[x, y, z] in mm when fromKind is point.',
+        },
+        toKind: {type: 'string', enum: ['face', 'edge', 'point'], description: 'Kind of the second entity.'},
+        toId: {type: 'integer', description: '1-based face or edge ID when toKind is face or edge.'},
+        toPoint: {
+          type: 'array',
+          items: {type: 'number'},
+          description: '[x, y, z] in mm when toKind is point.',
+        },
+      },
+      required: ['fromKind', 'toKind'],
+    },
+  },
+  {
+    type: 'function',
+    name: 'get_machine_context',
+    description:
+        'Return current CNC controller context for CAM planning: display units (mm/in), active WCS, work/machine position, active tool, and configured tool table entries (numbers, names, offsets, parsed diameters).',
+    parameters: {type: 'object', properties: {}},
+  },
+  {
+    type: 'function',
+    name: 'get_tool_table',
+    description:
+        'Return the CNC tool table (T1-T15): name (null when empty), structured CAM geometry from tools.json (falling back to name parsing: type, diameterMm, fluteLengthMm, shankDiameterMm, cornerRadiusMm, flutes, tipAngleDeg, taperAngleDeg, material), length offset relative to T1 (mm), measured flag, active flag, and emptySlots.',
+    parameters: {type: 'object', properties: {}},
+  },
+  {
+    type: 'function',
+    name: 'select_faces',
+    description:
+        'Select and highlight 1-based B-rep faces in cyan on the 3D viewport so the user can see them clearly.',
+    parameters: {
+      type: 'object',
+      properties: {
+        faceIds: {
+          type: 'array',
+          items: {type: 'integer'},
+          description: '1-based face IDs to select (pass [] with mode="replace" to clear face selection).',
+        },
+        mode: {
+          type: 'string',
+          enum: ['replace', 'add', 'remove'],
+          description: 'How to update the face selection (default "replace").',
+        },
+        focus: {
+          type: 'boolean',
+          description: 'If true, zoom/frame the camera onto the selected geometry.',
+        },
+      },
+      required: ['faceIds'],
+    },
+  },
+  {
+    type: 'function',
+    name: 'select_edges',
+    description:
+        'Select and highlight 1-based B-rep edges in bright orange on the 3D viewport so the user can see them clearly.',
+    parameters: {
+      type: 'object',
+      properties: {
+        edgeIds: {
+          type: 'array',
+          items: {type: 'integer'},
+          description: '1-based edge IDs to select (pass [] with mode="replace" to clear edge selection).',
+        },
+        mode: {
+          type: 'string',
+          enum: ['replace', 'add', 'remove'],
+          description: 'How to update the edge selection (default "replace").',
+        },
+        focus: {
+          type: 'boolean',
+          description: 'If true, zoom/frame the camera onto the selected geometry.',
+        },
+      },
+      required: ['edgeIds'],
+    },
+  },
+  {
+    type: 'function',
+    name: 'clear_selection',
+    description: 'Clear all currently highlighted faces and edges in the 3D viewport.',
+    parameters: {type: 'object', properties: {}},
+  },
+  {
+    type: 'function',
+    name: 'set_view',
+    description:
+        'Change the 3D viewport camera angle, display toggles (B-rep edges, XYZ axes), or per-part visibility.',
+    parameters: {
+      type: 'object',
+      properties: {
+        view: {
+          type: 'string',
+          enum: ['top', 'front', 'left', 'right', 'iso', 'fit', 'selection'],
+          description: 'Optional camera preset ("selection" zooms to current selection).',
+        },
+        showEdges: {type: 'boolean', description: 'Optional toggle for B-rep boundary edge lines.'},
+        showAxes: {type: 'boolean', description: 'Optional toggle for origin XYZ axes.'},
+        partVisibility: {
+          type: 'array',
+          description: 'Optional visibility updates for specific 0-based part indices.',
+          items: {
+            type: 'object',
+            properties: {
+              partIndex: {type: 'integer'},
+              visible: {type: 'boolean'},
+            },
+            required: ['partIndex', 'visible'],
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'capture_viewport',
+    description:
+        'Capture a PNG image of the 3D STEP viewport so you can visually inspect the part, orientation, features, or highlights. Optionally captures from a preset angle without changing the user\'s on-screen camera.',
+    parameters: {
+      type: 'object',
+      properties: {
+        view: {
+          type: 'string',
+          enum: ['top', 'front', 'left', 'right', 'iso', 'fit', 'selection'],
+          description: 'Optional camera angle to capture from (does not change the user\'s live viewport).',
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'simulate_operations',
+    description:
+        'Verify machining operations: generates FreeCAD G-code for contour/pocket/slot/chamfer operations (desktop app only), validates it, simulates material removal on the setup stock, optionally checks the cutter against the CAD part for gouges, and returns per-operation results (status, moves, Z levels cut, cut bounds in work mm, cycle time, and a deviation verdict pass/leftover/gouge/unchecked with max gouge depth and leftover vs stock to leave on the operation\'s target faces), validator issues, removed/remaining stock volume and a PNG of the simulated stock. Read-only: never changes the machine, the plan or the user\'s view. Call it after creating or editing contour, pocket, slot or chamfer operations.',
+    parameters: {
+      type: 'object',
+      properties: {
+        operationIds: {
+          type: 'array',
+          items: {type: 'integer'},
+          description: 'Optional operation ids to simulate together (default: all contour/pocket/slot/chamfer operations of the active setup). Operations of different setups are simulated per setup (at most 3 setups).',
+        },
+        view: {
+          type: 'string',
+          enum: ['iso', 'top', 'front', 'left', 'right'],
+          description: 'Optional camera angle for the simulated-stock image (default iso).',
+        },
+        showToolpath: {type: 'boolean', description: 'Optional: draw the cutting toolpath lines on the image (default false).'},
+        includeImage: {type: 'boolean', description: 'Optional: return a PNG of the simulated stock (default true).'},
+        gougeCheck: {type: 'boolean', description: 'Optional: run the CAD deviation check (default true): gouges of the cutter into the whole part (max depth, volume, locations) and leftover material on each operation\'s target faces vs its stock to leave, with a per-operation verdict pass/leftover/gouge/unchecked.'},
+      },
+    },
+  },  ...planToolDeclarations(),
+  ...setupToolDeclarations(),
+  {
+    type: 'function',
+    name: 'add_tool',
+    description:
+        'Propose adding a tool to an EMPTY slot of the CNC tool table (with optional structured geometry saved in tools.json). The user must tap Apply on a confirmation card before it is written. Never sets Z length offsets (they come from measuring on the Tools page).',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: {type: 'string', description: 'Tool name, at most 31 characters, without , ; & #.'},
+        number: {type: 'integer', description: 'Optional empty slot 1-15; default: the lowest empty slot.'},
+        type: {type: 'string', enum: TOOL_TYPE_OPTIONS.map(o => o.value), description: 'Optional standard tool type (FLAT, BALL, BULL, WOODRUFF, DRILL, CHAMFER, etc.).'},
+        diameterMm: {type: 'number', description: 'Optional cutting diameter in mm (> 0).'},
+        fluteLengthMm: {type: 'number', description: 'Optional cutting / flute length (or Woodruff cutter thickness) in mm (> 0).'},
+        shankDiameterMm: {type: 'number', description: 'Optional shank diameter in mm (> 0).'},
+        cornerRadiusMm: {type: 'number', description: 'Optional corner radius in mm (>= 0, for bullnose endmills).'},
+        flutes: {type: 'integer', description: 'Optional flute count (1-32).'},
+        tipAngleDeg: {type: 'number', description: 'Optional included tip angle in degrees (1-179, for drills/chamfers/V-bits).'},
+        taperAngleDeg: {type: 'number', description: 'Optional side taper angle per side in degrees (for tapered endmills).'},
+        material: {type: 'string', description: 'Optional cutter material (e.g. Carbide, HSS, Cobalt).'},
+      },
+      required: ['name'],
+    },
+  },
+  {
+    type: 'function',
+    name: 'update_tool',
+    description:
+        'Propose updating structured geometry parameters (saved in tools.json) and/or renaming an EXISTING non-empty tool slot T1-T15. Preserves its measured Z length offset. The user must tap Apply on a confirmation card before it is written.',
+    parameters: {
+      type: 'object',
+      properties: {
+        number: {type: 'integer', description: 'Existing used tool slot 1-15.'},
+        name: {type: 'string', description: 'Optional new tool name (<= 31 chars, without , ; & #).'},
+        type: {type: 'string', enum: TOOL_TYPE_OPTIONS.map(o => o.value), description: 'Optional standard tool type.'},
+        diameterMm: {type: 'number', description: 'Optional cutting diameter in mm (> 0).'},
+        fluteLengthMm: {type: 'number', description: 'Optional flute length / Woodruff thickness in mm (> 0).'},
+        shankDiameterMm: {type: 'number', description: 'Optional shank diameter in mm (> 0).'},
+        cornerRadiusMm: {type: 'number', description: 'Optional corner radius in mm (>= 0).'},
+        flutes: {type: 'integer', description: 'Optional flute count (1-32).'},
+        tipAngleDeg: {type: 'number', description: 'Optional included tip angle in degrees (1-179).'},
+        taperAngleDeg: {type: 'number', description: 'Optional side taper angle per side in degrees.'},
+        material: {type: 'string', description: 'Optional cutter material (e.g. Carbide, HSS, Cobalt).'},
+      },
+      required: ['number'],
+    },
+  },
+];
+
+/** Short live summary injected with every user message (never includes API keys or secrets). */
+export function buildCamContextSummary(ctx: CamAgentContext): string {
+  const inches = isInchMode();
+  const unit = inches ? 'in' : 'mm';
+  const lines: string[] = [`Display units: ${inches ? 'inches (G20)' : 'millimetres (G21)'}`];
+
+  if (!ctx.model) {
+    lines.push('Loaded STEP model: none');
+    return lines.join('\n');
+  }
+  const m = ctx.model;
+  const dx = formatStepLength(m.size[0], inches);
+  const dy = formatStepLength(m.size[1], inches);
+  const dz = formatStepLength(m.size[2], inches);
+  lines.push(
+      `Loaded STEP model: ${m.fileName} (${m.source == 'sd' ? `SD: ${m.sourcePath ?? m.fileName}` : 'Local'})`,
+      `Size: ${dx} × ${dy} × ${dz} ${unit} (${r2(m.size[0])} × ${r2(m.size[1])} × ${r2(m.size[2])} mm)`,
+      `Topology: ${m.parts.length} part(s), ${m.faces.length} face(s), ${m.edges.length} edge(s)`,
+  );
+  if (ctx.selectedFaceIds.length > 0) {
+    const faceDesc = ctx.selectedFaceIds.slice(0, 8).map(id => {
+      const f = m.faces[id - 1];
+      if (!f) return `#${id}`;
+      const detail = f.normal ? `planar ${describeNormal(f.normal)}`
+          : f.surfaceType == 'cylindrical' && f.radius != undefined ? `cylindrical R=${formatStepLength(f.radius, inches)} ${unit}`
+              : 'curved';
+      return `Face #${id} (${detail}, ${formatStepArea(f.area, inches)})`;
+    }).join(', ');
+    const more = ctx.selectedFaceIds.length > 8 ? ` (+${ctx.selectedFaceIds.length - 8} more)` : '';
+    lines.push(`Selected faces: ${faceDesc}${more}`);
+  } else {
+    lines.push('Selected faces: none');
+  }
+  const setups = ctx.plan.setups ?? [];
+  if (setups.length > 0) {
+    const activeName = ctx.activeSetupName ?? setups[0].name;
+    const summary = setups.map(s =>
+        `${s.name}${s.name == activeName ? ' [active]' : ''} (${s.wcs}, up ${describeUp(s)}, ${s.stock.shape}, zero at ${describeOrigin(s)})`,
+    ).join('; ');
+    lines.push(`Setups: ${summary}`);
+  }
+  lines.push(ctx.plan.operations.length > 0
+      ? `Machining plan: "${ctx.plan.name || 'unnamed'}", ${ctx.plan.operations.length} operation(s) (call get_plan for details)`
+      : 'Machining plan: empty');
+  if (ctx.selectedEdgeIds.length > 0) {
+    const edgeList = ctx.selectedEdgeIds.slice(0, 10).map(id => `#${id}`).join(', ');
+    const more = ctx.selectedEdgeIds.length > 10 ? ` (+${ctx.selectedEdgeIds.length - 10} more)` : '';
+    lines.push(`Selected edges: ${edgeList}${more}`);
+  } else {
+    lines.push('Selected edges: none');
+  }
+  return lines.join('\n');
+}
+
+/** Human-readable chip label shown in the chat turn while/after the agent calls a tool. */
+export function describeCamToolUsage(name: string, args: Record<string, unknown>): string {
+  switch (name) {
+    case 'get_model_summary':
+      return 'Inspected model summary';
+    case 'list_faces': {
+      const bits: string[] = [];
+      if (typeof args.surfaceType == 'string') bits.push(args.surfaceType);
+      if (typeof args.normalAxis == 'string') bits.push(args.normalAxis);
+      return bits.length > 0 ? `Listed ${bits.join(' ')} faces` : 'Listed faces';
+    }
+    case 'get_face_details': {
+      const ids = Array.isArray(args.faceIds) ? args.faceIds : [];
+      return ids.length == 1 ? `Inspected Face #${ids[0]}` : `Inspected ${ids.length} faces`;
+    }
+    case 'list_edges': {
+      const bits: string[] = [];
+      if (typeof args.kind == 'string') bits.push(args.kind);
+      if (typeof args.faceId == 'number') bits.push(`on Face #${args.faceId}`);
+      return bits.length > 0 ? `Listed ${bits.join(' ')} edges` : 'Listed edges';
+    }
+    case 'get_edge_details': {
+      const ids = Array.isArray(args.edgeIds) ? args.edgeIds : [];
+      return ids.length == 1 ? `Inspected Edge #${ids[0]}` : `Inspected ${ids.length} edges`;
+    }
+    case 'measure_distance':
+      return 'Measured distance';
+    case 'get_machine_context':
+      return 'Checked machine & tools';
+    case 'get_tool_table':
+      return 'Checked tool table';
+    case 'get_plan':
+      return 'Read the plan';
+    case 'set_plan': {
+      const n = Array.isArray(args.operations) ? args.operations.length : 0;
+      return `Wrote a plan (${n} ${n == 1 ? 'operation' : 'operations'})`;
+    }
+    case 'update_plan_info':
+      return 'Updated plan info';
+    case 'add_operation':
+      return typeof args.name == 'string' ? `Added operation "${args.name}"` : 'Added an operation';
+    case 'update_operation':
+      return `Updated operation ${args.id ?? ''}`.trim();
+    case 'remove_operation':
+      return `Removed operation ${args.id ?? ''}`.trim();
+    case 'move_operation':
+      return `Moved operation ${args.id ?? ''}`.trim();
+    case 'get_setups':
+      return 'Checked setups';
+    case 'set_setup':
+      return typeof args.name == 'string' ? `Updated setup "${args.name}"` : 'Updated setup';
+    case 'set_origin':
+      return typeof args.xy == 'string' ? `Set origin (${args.xy})` : 'Updated work origin';
+    case 'remove_setup':
+      return typeof args.name == 'string' ? `Removed setup "${args.name}"` : 'Removed setup';
+    case 'add_tool':
+      return typeof args.number == 'number' ? `Proposed adding T${args.number}` : 'Proposed adding a tool';
+    case 'update_tool':
+      return typeof args.number == 'number' ? `Proposed updating T${args.number}` : 'Proposed updating a tool';
+    case 'select_faces': {
+      const ids = Array.isArray(args.faceIds) ? args.faceIds : [];
+      if (ids.length == 0) return 'Cleared face selection';
+      return ids.length == 1 ? `Selected Face #${ids[0]}` : `Selected ${ids.length} faces`;
+    }
+    case 'select_edges': {
+      const ids = Array.isArray(args.edgeIds) ? args.edgeIds : [];
+      if (ids.length == 0) return 'Cleared edge selection';
+      return ids.length == 1 ? `Selected Edge #${ids[0]}` : `Selected ${ids.length} edges`;
+    }
+    case 'clear_selection':
+      return 'Cleared selection';
+    case 'set_view':
+      return typeof args.view == 'string' ? `Set view (${args.view})` : 'Updated viewport';
+    case 'capture_viewport':
+      return 'Captured 3D viewport';
+    case 'simulate_operations': {
+      const n = Array.isArray(args.operationIds) ? args.operationIds.length : 0;
+      return n == 0 ? 'Simulated operations' : `Simulated ${n} ${n == 1 ? 'operation' : 'operations'}`;
+    }
+    default:
+      return `Called ${name}`;
+  }
+}
+
+/**
+ * Present-tense label for the live one-line agent status while a long-running tool runs ([R100],
+ * [R123]); undefined when the chip label is used as is.
+ */
+export function describeCamToolActivity(name: string, args: Record<string, unknown>): string | undefined {
+  if (name == 'simulate_operations') {
+    const n = Array.isArray(args.operationIds) ? args.operationIds.length : 0;
+    return n == 0 ? 'Simulating operations' : `Simulating ${n} ${n == 1 ? 'operation' : 'operations'}`;
+  }
+  return undefined;
+}
+
+function parseIntList(raw: unknown): number[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: number[] = [];
+  for (const v of raw) {
+    const n = typeof v == 'number' ? v : Number(v);
+    if (!Number.isInteger(n)) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+
+function parseMeasureTarget(
+    kindRaw: unknown,
+    idRaw: unknown,
+    pointRaw: unknown,
+): MeasureTarget | { error: string } {
+  if (kindRaw === 'face' || kindRaw === 'edge') {
+    const id = typeof idRaw == 'number' ? idRaw : Number(idRaw);
+    if (!Number.isInteger(id) || id < 1) {
+      return {error: `Invalid ${kindRaw} ID "${String(idRaw)}". Provide a positive 1-based integer.`};
+    }
+    return {kind: kindRaw, id};
+  }
+  if (kindRaw == 'point') {
+    if (!Array.isArray(pointRaw) || pointRaw.length != 3 || pointRaw.some(n => typeof n != 'number' || !isFinite(n))) {
+      return {error: 'Invalid point coordinates. Provide [x, y, z] numbers in mm.'};
+    }
+    return {kind: 'point', point: [pointRaw[0], pointRaw[1], pointRaw[2]]};
+  }
+  return {error: `Invalid target kind "${String(kindRaw)}". Use "face", "edge", or "point".`};
+}
+
+/** Executes one CAM agent tool call against the live STEP model and viewport context. */
+export function executeCamTool(
+    name: string,
+    args: Record<string, unknown>,
+    ctx: CamAgentContext,
+): CamToolOutput {
+  const err = (message: string): CamToolOutput => ({data: {error: message}, isError: true});
+  const requireModel = (): StepModel | undefined => ctx.model;
+
+  switch (name) {
+    case 'get_model_summary': {
+      const m = requireModel();
+      if (!m) {
+        return {data: {loaded: false, message: 'No STEP model is currently loaded.'}};
+      }
+      return {
+        data: {
+          loaded: true,
+          fileName: m.fileName,
+          source: m.source,
+          sourcePath: m.sourcePath ?? null,
+          displayUnits: isInchMode() ? 'in' : 'mm',
+          sizeMm: rVec(m.size),
+          bounds: formatBounds(m.bounds),
+          totalParts: m.parts.length,
+          totalFaces: m.faces.length,
+          totalEdges: m.edges.length,
+          totalTriangles: m.triangleCount,
+          parts: m.parts.map(p => ({
+            partIndex: p.index,
+            name: p.name,
+            visible: ctx.partVisible[p.index] ?? true,
+            faceCount: p.faces.length,
+            edgeCount: p.edges.length,
+            triangleCount: p.triangleCount,
+            bounds: formatBounds(p.bounds),
+          })),
+          selectedFaceIds: [...ctx.selectedFaceIds],
+          selectedEdgeIds: [...ctx.selectedEdgeIds],
+          showEdges: ctx.showEdges,
+          showAxes: ctx.showAxes,
+        },
+      };
+    }
+
+    case 'list_faces': {
+      const m = requireModel();
+      if (!m) return err('No STEP model is loaded.');
+      let faces = m.faces;
+      if (typeof args.partIndex == 'number') {
+        faces = faces.filter(f => f.meshIndex == args.partIndex);
+      }
+      if (typeof args.surfaceType == 'string') {
+        faces = faces.filter(f => f.surfaceType == args.surfaceType);
+      }
+      if (typeof args.normalAxis == 'string') {
+        faces = faces.filter(f => f.normal != undefined && describeNormal(f.normal) == args.normalAxis);
+      }
+      if (typeof args.minZ == 'number') {
+        const minZ = args.minZ;
+        faces = faces.filter(f => f.bounds.max[2] >= minZ - 1e-3);
+      }
+      if (typeof args.maxZ == 'number') {
+        const maxZ = args.maxZ;
+        faces = faces.filter(f => f.bounds.min[2] <= maxZ + 1e-3);
+      }
+      if (typeof args.minArea == 'number') {
+        faces = faces.filter(f => f.area >= (args.minArea as number));
+      }
+      if (typeof args.maxArea == 'number') {
+        faces = faces.filter(f => f.area <= (args.maxArea as number));
+      }
+      const limit = Math.max(1, Math.min(200, typeof args.limit == 'number' ? Math.floor(args.limit) : 50));
+      return {
+        data: {
+          totalMatching: faces.length,
+          truncated: faces.length > limit,
+          faces: faces.slice(0, limit).map(f => summarizeFace(f, false)),
+        },
+      };
+    }
+
+    case 'get_face_details': {
+      const m = requireModel();
+      if (!m) return err('No STEP model is loaded.');
+      const ids = parseIntList(args.faceIds);
+      if (!ids || ids.length == 0) {
+        return err('Provide a non-empty array of integer faceIds.');
+      }
+      const missing = ids.filter(id => id < 1 || id > m.faces.length);
+      if (missing.length > 0) {
+        return err(`Face ID(s) out of range: ${missing.join(', ')} (model has ${m.faces.length} faces).`);
+      }
+      return {
+        data: {
+          faces: ids.map(id => summarizeFace(m.faces[id - 1], true)),
+        },
+      };
+    }
+
+    case 'list_edges': {
+      const m = requireModel();
+      if (!m) return err('No STEP model is loaded.');
+      let edges = m.edges;
+      if (typeof args.partIndex == 'number') {
+        edges = edges.filter(e => e.meshIndex == args.partIndex);
+      }
+      if (typeof args.kind == 'string') {
+        edges = edges.filter(e => e.kind == args.kind);
+      }
+      if (typeof args.closed == 'boolean') {
+        edges = edges.filter(e => e.closed == args.closed);
+      }
+      if (typeof args.faceId == 'number') {
+        edges = edges.filter(e => e.faceIds.includes(args.faceId as number));
+      }
+      if (typeof args.minLength == 'number') {
+        edges = edges.filter(e => e.length >= (args.minLength as number));
+      }
+      if (typeof args.maxLength == 'number') {
+        edges = edges.filter(e => e.length <= (args.maxLength as number));
+      }
+      if (typeof args.minRadius == 'number') {
+        edges = edges.filter(e => e.radius != undefined && e.radius >= (args.minRadius as number));
+      }
+      if (typeof args.maxRadius == 'number') {
+        edges = edges.filter(e => e.radius != undefined && e.radius <= (args.maxRadius as number));
+      }
+      if (typeof args.zLevel == 'number') {
+        const z = args.zLevel as number;
+        edges = edges.filter(e => Math.abs(e.bounds.min[2] - z) <= 0.05 && Math.abs(e.bounds.max[2] - z) <= 0.05);
+      }
+      const limit = Math.max(1, Math.min(200, typeof args.limit == 'number' ? Math.floor(args.limit) : 50));
+      return {
+        data: {
+          totalMatching: edges.length,
+          truncated: edges.length > limit,
+          edges: edges.slice(0, limit).map(e => summarizeEdge(e, false)),
+        },
+      };
+    }
+
+    case 'get_edge_details': {
+      const m = requireModel();
+      if (!m) return err('No STEP model is loaded.');
+      const ids = parseIntList(args.edgeIds);
+      if (!ids || ids.length == 0) {
+        return err('Provide a non-empty array of integer edgeIds.');
+      }
+      const missing = ids.filter(id => id < 1 || id > m.edges.length);
+      if (missing.length > 0) {
+        return err(`Edge ID(s) out of range: ${missing.join(', ')} (model has ${m.edges.length} edges).`);
+      }
+      return {
+        data: {
+          edges: ids.map(id => summarizeEdge(m.edges[id - 1], true)),
+        },
+      };
+    }
+
+    case 'measure_distance': {
+      const m = requireModel();
+      if (!m) return err('No STEP model is loaded.');
+      const a = parseMeasureTarget(args.fromKind, args.fromId, args.fromPoint);
+      if ('error' in a) return err(a.error);
+      const b = parseMeasureTarget(args.toKind, args.toId, args.toPoint);
+      if ('error' in b) return err(b.error);
+      try {
+        const res = measureEntities(m, a, b);
+        return {
+          data: {
+            minDistanceMm: r3(res.minDistanceMm),
+            centerDistanceMm: r3(res.centerDistanceMm),
+            deltaMm: rVec(res.deltaMm),
+            closestPointAMm: rVec(res.closestPointA),
+            closestPointBMm: rVec(res.closestPointB),
+            ...(res.angleDeg != undefined ? {angleDeg: r2(res.angleDeg)} : {}),
+          },
+        };
+      } catch (e) {
+        return err(e instanceof Error ? e.message : String(e));
+      }
+    }
+
+    case 'get_machine_context': {
+      const configuredTools = tools
+          .filter(t => t && t.number >= 1 && !isEmpty(t.number))
+          .map(t => {
+            const p = effectiveToolParams(t.number);
+            return {
+              number: t.number,
+              name: toolDisplayName(t.number),
+              offsetMm: r3(t.offset),
+              type: p.type ?? null,
+              diameterMm: p.diameterMm ?? null,
+              parsedDiameterMm: p.diameterMm ?? null,
+              ...(p.fluteLengthMm != undefined ? {fluteLengthMm: p.fluteLengthMm} : {}),
+              ...(p.shankDiameterMm != undefined ? {shankDiameterMm: p.shankDiameterMm} : {}),
+              ...(p.cornerRadiusMm != undefined ? {cornerRadiusMm: p.cornerRadiusMm} : {}),
+              ...(p.flutes != undefined ? {flutes: p.flutes} : {}),
+              ...(p.tipAngleDeg != undefined ? {tipAngleDeg: p.tipAngleDeg} : {}),
+              ...(p.taperAngleDeg != undefined ? {taperAngleDeg: p.taperAngleDeg} : {}),
+              ...(p.material != undefined ? {material: p.material} : {}),
+            };
+          });
+      return {
+        data: {
+          machineState: currentState.name || 'Unknown',
+          units: isInchMode() ? 'in (G20)' : 'mm (G21)',
+          wcs: currentModal.wcs,
+          wposMm: currentState.wpos ? currentState.wpos.slice(0, 3).map(r3) : null,
+          mposMm: currentState.mpos ? currentState.mpos.slice(0, 3).map(r3) : null,
+          activeTool: currentModal.tool,
+          configuredTools,
+        },
+      };
+    }
+
+    case 'get_plan':
+      return {data: planForAgent(ctx.plan)};
+
+    case 'set_plan':
+    case 'update_plan_info':
+    case 'add_operation':
+    case 'update_operation':
+    case 'remove_operation':
+    case 'move_operation': {
+      const env = planEnvironment(ctx.model);
+      const edit = {
+        set_plan: setPlan, update_plan_info: updatePlanInfo, add_operation: addOperation,
+        update_operation: updateOperation, remove_operation: removeOperation, move_operation: moveOperation,
+      }[name] as (p: MachiningPlan, a: Record<string, unknown>, e: PlanEnvironment) => PlanResult;
+      const res = edit(ctx.plan, args, env);
+      if (!res.ok) {
+        return err(res.error);
+      }
+      ctx.commitPlan(res.plan);
+      return {
+        data: {
+          ok: true,
+          ...(res.operation ? {operationId: res.operation.id} : {}),
+          plan: planForAgent(res.plan),
+        },
+      };
+    }
+
+    case 'get_setups':
+      return {data: setupsForAgent(ctx.plan, ctx.model, ctx.activeSetupName)};
+
+    case 'set_setup': {
+      const res = setSetup(ctx.plan, args, planEnvironment(ctx.model));
+      if (!res.ok) return err(res.error);
+      ctx.commitPlan(res.plan);
+      if (res.setup) ctx.selectSetup?.(res.setup.name);
+      return {
+        data: {
+          ok: true,
+          setup: res.setup ? setupForAgent(res.setup, ctx.model) : null,
+          ...setupsForAgent(res.plan, ctx.model, res.setup?.name ?? ctx.activeSetupName),
+        },
+      };
+    }
+
+    case 'set_origin': {
+      const res = setOrigin(ctx.plan, args, planEnvironment(ctx.model), ctx.activeSetupName);
+      if (!res.ok) return err(res.error);
+      ctx.commitPlan(res.plan);
+      if (res.setup) ctx.selectSetup?.(res.setup.name);
+      return {
+        data: {
+          ok: true,
+          setup: res.setup ? setupForAgent(res.setup, ctx.model) : null,
+          ...setupsForAgent(res.plan, ctx.model, res.setup?.name ?? ctx.activeSetupName),
+        },
+      };
+    }
+
+    case 'remove_setup': {
+      const res = removeSetup(ctx.plan, args);
+      if (!res.ok) return err(res.error);
+      ctx.commitPlan(res.plan);
+      return {
+        data: {
+          ok: true,
+          ...setupsForAgent(res.plan, ctx.model, ctx.activeSetupName),
+        },
+      };
+    }
+
+    case 'get_tool_table': {
+      const slots = [];
+      const emptySlots: number[] = [];
+      for (let n = 1; n <= TOOL_COUNT; n++) {
+        const t = tools[n];
+        const empty = isEmpty(n);
+        if (empty) {
+          emptySlots.push(n);
+        }
+        const p = empty ? {} : effectiveToolParams(n);
+        slots.push({
+          number: n,
+          name: empty ? null : toolDisplayName(n),
+          diameterMm: empty ? null : (p.diameterMm ?? null),
+          type: empty ? null : (p.type ?? null),
+          ...(p.fluteLengthMm != undefined ? {fluteLengthMm: p.fluteLengthMm} : {}),
+          ...(p.shankDiameterMm != undefined ? {shankDiameterMm: p.shankDiameterMm} : {}),
+          ...(p.cornerRadiusMm != undefined ? {cornerRadiusMm: p.cornerRadiusMm} : {}),
+          ...(p.flutes != undefined ? {flutes: p.flutes} : {}),
+          ...(p.tipAngleDeg != undefined ? {tipAngleDeg: p.tipAngleDeg} : {}),
+          ...(p.taperAngleDeg != undefined ? {taperAngleDeg: p.taperAngleDeg} : {}),
+          ...(p.material != undefined ? {material: p.material} : {}),
+          offsetMm: empty ? null : r3(t.offset),
+          measured: !empty && isMeasured(n),
+          active: currentModal.tool == n,
+        });
+      }
+      return {
+        data: {
+          displayUnits: isInchMode() ? 'in' : 'mm',
+          activeTool: currentModal.tool,
+          slots,
+          emptySlots,
+        },
+      };
+    }
+
+    case 'select_faces': {
+      const m = requireModel();
+      if (!m) return err('No STEP model is loaded.');
+      const ids = parseIntList(args.faceIds);
+      if (!ids) {
+        return err('faceIds must be an array of integers.');
+      }
+      const invalid = ids.filter(id => id < 1 || id > m.faces.length);
+      if (invalid.length > 0) {
+        return err(`Face ID(s) out of range: ${invalid.join(', ')} (model has ${m.faces.length} faces).`);
+      }
+      const mode: 'replace' | 'add' | 'remove' = args.mode === 'add' || args.mode === 'remove' ? args.mode : 'replace';
+      const focus = Boolean(args.focus);
+      const selectedFaceIds = ctx.selectFaces(ids, mode, focus);
+      return {
+        data: {
+          selectedFaceIds,
+          selectedEdgeIds: [...ctx.selectedEdgeIds],
+        },
+      };
+    }
+
+    case 'select_edges': {
+      const m = requireModel();
+      if (!m) return err('No STEP model is loaded.');
+      const ids = parseIntList(args.edgeIds);
+      if (!ids) {
+        return err('edgeIds must be an array of integers.');
+      }
+      const invalid = ids.filter(id => id < 1 || id > m.edges.length);
+      if (invalid.length > 0) {
+        return err(`Edge ID(s) out of range: ${invalid.join(', ')} (model has ${m.edges.length} edges).`);
+      }
+      const mode: 'replace' | 'add' | 'remove' = args.mode === 'add' || args.mode === 'remove' ? args.mode : 'replace';
+      const focus = Boolean(args.focus);
+      const selectedEdgeIds = ctx.selectEdges(ids, mode, focus);
+      return {
+        data: {
+          selectedEdgeIds,
+          selectedFaceIds: [...ctx.selectedFaceIds],
+        },
+      };
+    }
+
+    case 'clear_selection': {
+      ctx.clearSelection();
+      return {data: {selectedFaceIds: [], selectedEdgeIds: []}};
+    }
+
+    case 'set_view': {
+      const validViews = new Set(['top', 'front', 'left', 'right', 'iso', 'fit', 'selection']);
+      const view = typeof args.view == 'string' && validViews.has(args.view)
+          ? (args.view as StepViewName | 'fit' | 'selection')
+          : undefined;
+      if (args.view != undefined && !view) {
+        return err(`Invalid view "${String(args.view)}". Use top, front, left, right, iso, fit, or selection.`);
+      }
+      let partVisibility: Array<{ partIndex: number, visible: boolean }> | undefined;
+      if (Array.isArray(args.partVisibility)) {
+        const m = requireModel();
+        if (!m) return err('No STEP model is loaded.');
+        partVisibility = [];
+        for (const item of args.partVisibility) {
+          if (!item || typeof item != 'object') return err('Invalid partVisibility item.');
+          const idx = Number((item as any).partIndex);
+          const vis = Boolean((item as any).visible);
+          if (!Number.isInteger(idx) || idx < 0 || idx >= m.parts.length) {
+            return err(`Part index ${String((item as any).partIndex)} out of range (0..${m.parts.length - 1}).`);
+          }
+          partVisibility.push({partIndex: idx, visible: vis});
+        }
+      }
+      ctx.setView({
+        view,
+        showEdges: typeof args.showEdges == 'boolean' ? args.showEdges : undefined,
+        showAxes: typeof args.showAxes == 'boolean' ? args.showAxes : undefined,
+        partVisibility,
+      });
+      return {
+        data: {
+          ok: true,
+          view: view ?? null,
+          showEdges: ctx.showEdges,
+          showAxes: ctx.showAxes,
+        },
+      };
+    }
+
+    case 'capture_viewport': {
+      const m = requireModel();
+      if (!m) return err('No STEP model is loaded.');
+      let view: StepViewName | 'fit' | 'selection' | undefined;
+      if (typeof args.view == 'string') {
+        const validViews = new Set(['top', 'front', 'left', 'right', 'iso', 'fit', 'selection']);
+        if (!validViews.has(args.view)) {
+          return err(`Invalid view "${args.view}".`);
+        }
+        view = args.view as StepViewName | 'fit' | 'selection';
+      }
+      const png = ctx.captureViewport(view);
+      if (!png) {
+        return err('3D viewport snapshot unavailable.');
+      }
+      return {
+        data: {
+          captured: true,
+          view: view ?? 'current',
+          selectedFaceIds: [...ctx.selectedFaceIds],
+          selectedEdgeIds: [...ctx.selectedEdgeIds],
+        },
+        imagePngBase64: png,
+      };
+    }
+
+    case 'simulate_operations':
+      // Asynchronous tool: runCamAgentTurn awaits executeSimulateOperations (camSimulate.ts, [R123]).
+      return err('simulate_operations runs asynchronously and is not available here.');
+
+    default:
+      return err(`Unknown tool "${name}".`);
+  }
+}
+
+// ---- Tool-table write tools (confirmation required, [R105])
+
+/** Agent tools that change the machine and need the user's confirmation before they run. */
+export const CAM_WRITE_TOOLS = new Set(['add_tool', 'update_tool']);
+
+/** Tools that need the tool table freshly read from the controller first ([R104], [R105]). */
+export const CAM_TOOL_TABLE_TOOLS = new Set([
+  'get_tool_table', 'add_tool', 'update_tool', 'set_plan', 'add_operation', 'update_operation',
+]);
+
+/** The model and the tool table, as the plan validation needs them ([R107]). */
+export function planEnvironment(model: StepModel | undefined): PlanEnvironment {
+  return {
+    model,
+    toolName: n => Number.isInteger(n) && n >= 1 && n <= TOOL_COUNT && !isEmpty(n) ? toolDisplayName(n) : undefined,
+    toolType: name => toolTypeFromName(name),
+    toolParams: n => Number.isInteger(n) && n >= 1 && n <= TOOL_COUNT && !isEmpty(n) ? effectiveToolParams(n) : undefined,
+  };
+}
+
+/** A validated write proposal, shown to the user as a confirmation card. */
+export interface CamWriteAction {
+  tool: 'add_tool' | 'update_tool'
+  number: number
+  name: string
+  params?: ToolParams
+  /** Card text, e.g. "Add T3: 6mm flat 3FL". */
+  description: string
+}
+
+const PROGRAM_LOCKED_STATES = ['Run', 'Hold', 'Door0', 'Door1'];
+
+/** Whether a program runs or is held, which locks every change to the machine ([I1]). */
+export function machineLocked(): boolean {
+  return PROGRAM_LOCKED_STATES.includes(currentState.name);
+}
+
+function summarizeWriteParams(p: ToolParams): string {
+  const bits: string[] = [];
+  if (p.type) bits.push(p.type);
+  if (p.diameterMm != undefined) bits.push(`\u00d8${p.diameterMm}mm`);
+  if (p.fluteLengthMm != undefined) bits.push(`FL${p.fluteLengthMm}`);
+  if (p.shankDiameterMm != undefined) bits.push(`SD${p.shankDiameterMm}`);
+  if (p.cornerRadiusMm != undefined) bits.push(`CR${p.cornerRadiusMm}`);
+  if (p.flutes != undefined) bits.push(`${p.flutes}FL`);
+  if (p.tipAngleDeg != undefined) bits.push(`${p.tipAngleDeg}\u00b0`);
+  if (p.taperAngleDeg != undefined) bits.push(`taper ${p.taperAngleDeg}\u00b0`);
+  if (p.material) bits.push(p.material);
+  return bits.join(' ');
+}
+
+/** Validates a write tool call before any card is shown; errors go straight back to the agent. */
+export function prepareCamWriteTool(
+    name: string,
+    args: Record<string, unknown>,
+): { ok: true, action: CamWriteAction } | { ok: false, error: string } {
+  if (name != 'add_tool' && name != 'update_tool') {
+    return {ok: false, error: `Unknown write tool "${name}".`};
+  }
+  if (machineLocked()) {
+    return {ok: false, error: 'The tool table cannot be changed while a program runs or is held.'};
+  }
+  const params = sanitizeToolParams(args);
+  const paramSummary = summarizeWriteParams(params);
+
+  if (name == 'update_tool') {
+    const number = typeof args.number == 'number' ? args.number : Number(args.number);
+    if (!Number.isInteger(number) || number < 1 || number > TOOL_COUNT) {
+      return {ok: false, error: `Tool number must be 1-${TOOL_COUNT}.`};
+    }
+    if (isEmpty(number)) {
+      return {ok: false, error: `T${number} is empty; use add_tool to add a new tool.`};
+    }
+    const rawName = typeof args.name == 'string' ? args.name : undefined;
+    const nextName = rawName != undefined ? cleanName(rawName) : tools[number].name;
+    if (rawName != undefined && (!rawName.trim() || nextName == '--')) {
+      return {ok: false, error: 'Provide a non-empty tool name.'};
+    }
+    if (rawName == undefined && !hasToolParams(params)) {
+      return {ok: false, error: 'Provide at least one parameter or name to update.'};
+    }
+    const detail = paramSummary ? ` (${paramSummary})` : '';
+    return {
+      ok: true,
+      action: {
+        tool: 'update_tool',
+        number,
+        name: nextName,
+        ...(hasToolParams(params) ? {params} : {}),
+        description: `Update T${number}: ${nextName}${detail}`,
+      },
+    };
+  }
+
+  const rawName = typeof args.name == 'string' ? args.name : '';
+  const cleaned = cleanName(rawName);
+  if (!rawName.trim() || cleaned == '--') {
+    return {ok: false, error: 'Provide a non-empty tool name.'};
+  }
+  let number: number;
+  if (args.number == undefined) {
+    const free = [];
+    for (let n = 1; n <= TOOL_COUNT; n++) {
+      if (isEmpty(n)) free.push(n);
+    }
+    if (free.length == 0) {
+      return {ok: false, error: `The tool table is full (T1-T${TOOL_COUNT}); a slot must be cleared on the Tools page first.`};
+    }
+    number = free[0];
+  } else {
+    number = typeof args.number == 'number' ? args.number : Number(args.number);
+    if (!Number.isInteger(number) || number < 1 || number > TOOL_COUNT) {
+      return {ok: false, error: `Tool number must be 1-${TOOL_COUNT}.`};
+    }
+    if (!isEmpty(number)) {
+      return {ok: false, error: `T${number} is already used ("${tools[number].name}"); only empty slots can be added.`};
+    }
+  }
+  const detail = paramSummary ? ` (${paramSummary})` : '';
+  return {
+    ok: true,
+    action: {
+      tool: 'add_tool',
+      number,
+      name: cleaned,
+      ...(hasToolParams(params) ? {params} : {}),
+      description: `Add T${number}: ${cleaned}${detail}`,
+    },
+  };
+}
+
+export interface CamWriteResult {
+  status: 'applied' | 'cancelled' | 'error'
+  number?: number
+  name?: string
+  error?: string
+}
+
+/** Runs a confirmed write: re-checks the lock and the slot, then writes the tool table. */
+export async function applyCamWriteAction(action: CamWriteAction): Promise<CamWriteResult> {
+  if (machineLocked()) {
+    return {status: 'error', error: 'The tool table cannot be changed while a program runs or is held.'};
+  }
+  try {
+    await refreshTools();  // the slot may have been filled/changed on another device or the Tools page
+  } catch (e) {
+    return {status: 'error', error: `Could not read the tool table from the controller: ${e instanceof Error ? e.message : e}`};
+  }
+  if (action.tool == 'add_tool' && !isEmpty(action.number)) {
+    return {status: 'error', error: `T${action.number} was filled meanwhile ("${tools[action.number].name}").`};
+  }
+  if (action.tool == 'update_tool' && isEmpty(action.number)) {
+    return {status: 'error', error: `T${action.number} was cleared meanwhile.`};
+  }
+  try {
+    if (action.tool == 'update_tool') {
+      await updateTool(action.number, {name: action.name, params: action.params});
+    } else {
+      await addTool(action.number, action.name, action.params);
+    }
+    await refreshTools();
+    return {status: 'applied', number: action.number, name: action.name};
+  } catch (e) {
+    return {status: 'error', error: e instanceof Error ? e.message : String(e)};
+  }
+}

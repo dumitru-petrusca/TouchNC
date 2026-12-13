@@ -36,7 +36,7 @@ Electron package (`dmg`, `nsis`, `AppImage`).
 Input: Touch screen, pointer and keyboard; FluidNC HTTP/WebSocket telemetry; SD card and LocalFS
 files.
 External: FluidNC controller ([C1], [C2]), browser platform APIs ([C3]), local Python simulator and
-proxy ([C4]).
+proxy ([C4]), Google Gemini Interactions API ([C5]), FreeCAD via the Electron CAM bridge ([C6]).
 Units: Millimetres (`G21`) internally for positions, limits, preferences and toolpaths; displayed in
 millimetres (2 decimals) or inches (`G20`, 3 decimals); feed in `mm/min` or `in/min`; durations in
 milliseconds; sizes in bytes.
@@ -44,18 +44,18 @@ Status: Implemented; specification authored retroactively from the codebase. Exi
 yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
-Next U: 61
-Next R: 96
-Next E: 35
+Next U: 71
+Next R: 133
+Next E: 70
 Next F: 5
 Next N: 6
-Next C: 5
+Next C: 7
 Next M: 19
 Next P: 7
 Next B: 15
-Next D: 9
-Next X: 8
-Next Q: 11
+Next D: 11
+Next X: 9
+Next Q: 14
 
 ## Defs
 - def {MachineType} = `MILL` or `LATHE`, declared by FluidNC in `[ESP800]` `meta:machine=...`
@@ -72,7 +72,8 @@ Next Q: 11
   (`G93`/`G94`), program (`M0`/`M1`/`M2`/`M30`), spindle (`M3`/`M4`/`M5`), mist (`M7`/`M9`), flood
   (`M8`/`M9`), parking (`M56`), active tool number (`T`), feed rate (`F`), and spindle speed (`S`)
 - def {ToolSlot} = one of 15 numbered tool entries `T1`–`T15` with a name (max 31 characters, `--`
-  when empty) and a Z length offset in millimetres relative to `T1`
+  when empty), a Z length offset in millimetres relative to `T1`, and optional structured CAM
+  geometry stored in LocalFS `tools.json` ([R122])
 - def {GCodeFile} = a file entry on SD card or LocalFS with `name`, `path`, `size` (bytes, `-1` for
   a directory), and `isDir`
 - def {GCodeModel} = parsed mill toolpath in work millimetres containing moves (`Rapid`, `Feed`,
@@ -80,6 +81,17 @@ Next Q: 11
   progress tracking, and parser warnings
 - def {StockBox} = workpiece geometry (`box`, `cylinder`, or `tube`) with origin (`center` or one of
   the four corners), dimensions in millimetres, and `top` (`0`) to `bottom` (`-thickness`)
+- def {StepModel} = a parsed STEP CAD model in millimetres containing named parts (triangle meshes,
+  optional colours, numbered B-rep faces with area/planarity/cylinder/adjacency metadata, and
+  numbered B-rep edges with length/curve/incident-face metadata) plus overall axis-aligned bounds
+- def {MachiningPlan} = a named, ordered list of planned CAM operations for the loaded {StepModel}
+  (plan name, material, stock, notes and {CamSetup}s; per operation: id, name, type, setup, tool,
+  target faces and edges, and optional side, cut direction, depth, stepdown, stepover, stock to
+  leave, spindle speed, feed and notes)
+- def {CamSetup} = a machining setup for the loaded {StepModel}: name, work offset (`G54`–`G59`),
+  orientation (the model direction or planar face that points up the machine's `+Z`, and a rotation
+  about it), box, cylinder, or tube stock (auto with margins, or a fixed size), and the work origin
+  (`X0 Y0 Z0`)
 - def {NarrowNeckTool} = a program tool with a known flute length whose shank diameter (`TOOL_SD`)
   is smaller than its cutting diameter, e.g. a Woodruff, keyway or T-slot cutter
 - def {PinConfig} = an ESP32/FluidNC pin assignment (`NO_PIN`, `gpio.<n>`, `i2so.<n>`,
@@ -116,14 +128,17 @@ Next Q: 11
   bytes), plus in-memory per-file stock/simulation overrides; lifetime page session ([R40])
 - {manualPrefs}: active Manual tab operation, point-op parameters and conversational milling
   parameters persisted in `localStorage['touchnc.manual']` ([R66])
+- {camPlan}: {MachiningPlan} for the loaded STEP model, in memory only; emptied when the model is
+  cleared or another model is loaded ([R106])
 - {messagesLog}: ring buffer of up to 100 timestamped info, warning and error entries; lifetime page
   session ([R90])
 
 ## Data
 - [T1] `touchnc.json` on LocalFS: flat JSON object storing {preferences} keys (`Default Tab`,
   `Feedback`, `Theme`, `Report Type`, `Report Interval (ms)`, `Connection Monitoring`,
-  `Recover After`, `type`, `Offset`, `Feed`, `Travel`, `Retract`, and `Rate 1 (%)`–`Rate 5 (%)`).
-  Missing or invalid files fall back to defaults with a warning ([R79]).
+  `Recover After`, `type`, `Offset`, `Feed`, `Travel`, `Retract`, `Rate 1 (%)`–`Rate 5 (%)`,
+  `Gemini API Key`, `Gemini Model`, and `Gemini Thinking`). Missing or invalid files fall back to
+  defaults with a warning ([R79]).
 - [T2] `config.yaml` on LocalFS: FluidNC machine configuration YAML edited in place while preserving
   comments, blank lines, line endings, key order and unrecognized keys ([R82], [B3]).
 - [T3] Browser `localStorage` keys: `touchnc.theme` (`Light`/`Dark`), `touchnc.manual` (JSON
@@ -159,8 +174,10 @@ Next Q: 11
 
 ## Qualities
 - [N1] Single-file ESP32 deployment bundle (`index.html.gz`) builds cleanly via `gulp package` with
-  zero external runtime network fetches (all JS, CSS and `manifold-3d` WASM inlined; currently ~478
-  KB gzipped) ([D1]).
+  zero external runtime network fetches during startup or machine operation (all JS, CSS and
+  `manifold-3d` WASM inlined; currently ~495 KB gzipped) ([D1]). The optional `occt-import-js`
+  OpenCascade WASM is never inlined into `index.html.gz` and is loaded only on demand when opening a
+  STEP file ([D9]).
 - [N2] Status telemetry updates the DRO, nav bar and live 3D tool position at up to 20 Hz (default
   50 ms auto-report interval) without redundant DOM writes for unchanged values ([R10], [R17]).
 - [N3] 3D height-grid stock simulation runs off the main thread in a Web Worker, capping grid
@@ -187,6 +204,8 @@ Next Q: 11
 - [X6] TouchNC does not support controller authentication prompts, HTTPS/WSS transport (see [Q3]),
   or multi-machine simultaneous connections.
 - [X7] TouchNC does not persist Program viewer stock/simulation overrides across page reloads.
+- [X8] The CAM machining plan ([R106]) does not generate toolpaths for operations other than
+  `contour`, `pocket`, `slot` and `chamfer`, and does not generate toolpaths outside Electron.
 
 ## Discretionary
 - Exact icon artwork, minor CSS spacing, and wording of non-quoted informational messages not listed

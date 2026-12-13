@@ -1,0 +1,759 @@
+import {angleFromText, diameterFromDescription} from '../toolpath/gcodeModel';
+import {parseToolDimensions, ToolParams} from '../machine/tools';
+import type {StepModel} from '../step/stepModel';
+
+export {parseToolDimensions};
+import {
+  CamSetup, cloneSetup, defaultSetup, describeOrigin, describeUp, evaluateSetup, guessSetupForModel,
+  isRoundStock, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, OriginXY, OriginZ, ROTATION_DEGS, RotationDeg,
+  STOCK_MODES, STOCK_SHAPES, StockMode, StockShape, UP_AXES, UpAxis, WCS_OPTIONS, WcsName,
+} from './camSetup';
+
+/**
+ * The CAM machining plan ([R106], [R107]): a stub, ordered list of planned operations for the
+ * loaded STEP model, with the tool each one needs. No toolpaths or G-code ([X8]). Pure functions:
+ * every edit validates and returns a new plan, or an error and leaves the plan as it was.
+ */
+
+/** Operation types the FreeCAD Electron generator supports ([R115]-[R118], [R121], [R131]). */
+export const SUPPORTED_GENERATE_TYPES = new Set(['contour', 'pocket', 'slot', 'chamfer']);
+
+/** Tool types a `chamfer` operation can use ([R131]); all but `V` default to a 90° tip. */
+export const CHAMFER_TOOL_TYPES = ['CHAMFER', 'V', 'SPOT_DRILL', 'COUNTER'];
+
+export const OPERATION_TYPES = [
+  {value: 'face', label: 'Face'},
+  {value: 'adaptive', label: 'Adaptive clearing'},
+  {value: 'pocket', label: 'Pocket'},
+  {value: 'contour', label: 'Contour'},
+  {value: 'slot', label: 'Slot'},
+  {value: 'bore', label: 'Bore'},
+  {value: 'drill', label: 'Drill'},
+  {value: 'spot_drill', label: 'Spot drill'},
+  {value: 'tap', label: 'Tap'},
+  {value: 'ream', label: 'Ream'},
+  {value: 'chamfer', label: 'Chamfer'},
+  {value: 'fillet', label: 'Fillet'},
+  {value: 'thread_mill', label: 'Thread mill'},
+  {value: 'engrave', label: 'Engrave'},
+  {value: 'surface_3d', label: '3D surface'},
+  {value: 'other', label: 'Other'},
+] as const;
+
+export type OperationType = typeof OPERATION_TYPES[number]['value'];
+
+export const operationTypeLabel = (t: string) => OPERATION_TYPES.find(o => o.value == t)?.label ?? t;
+
+/** The tool an operation uses: a slot of the tool table, or one the table lacks. */
+export interface PlanTool {
+  /** Tool table slot (1-15), when the tool is in the table. */
+  number?: number
+  /** The table name, or the description of a missing tool (e.g. "3mm drill"). */
+  description: string
+  diameterMm?: number
+  /** Cutter flute height / thickness in mm (e.g. 4 mm on a "12mm woodruff 4mm" cutter, [R117]). */
+  fluteLengthMm?: number
+  /** Shank diameter in mm (for narrow-neck / Woodruff clearance and simulation, [R117]). */
+  shankDiameterMm?: number
+  /** Standard tool type parsed from the name (FLAT, BALL, DRILL, WOODRUFF, ...). */
+  type?: string
+  /** Corner radius in mm (bullnose / tapered bullnose, [R122]). */
+  cornerRadiusMm?: number
+  /** Number of flutes ([R122]). */
+  flutes?: number
+  /** Included tip angle in degrees (drills, chamfers, V-bits, [R122]). */
+  tipAngleDeg?: number
+  /** Side taper angle per side in degrees ([R122]). */
+  taperAngleDeg?: number
+  /** Cutter material (e.g. Carbide, HSS, [R122]). */
+  material?: string
+  /** The tool table has no such tool yet. */
+  missing: boolean
+}
+
+export const CONTOUR_SIDES = ['outside', 'inside'] as const;
+export type ContourSide = typeof CONTOUR_SIDES[number];
+
+export const CUT_DIRECTIONS = ['climb', 'conventional'] as const;
+export type CutDirection = typeof CUT_DIRECTIONS[number];
+
+export interface PlanOperation {
+  /** Unique within the plan; stays the same when operations move. */
+  id: number
+  name: string
+  type: OperationType
+  setup: string
+  tool: PlanTool
+  faceIds: number[]
+  edgeIds: number[]
+  /** Contour cut side ([R115]); defaults to 'outside'. */
+  side?: ContourSide
+  /** Milling cut direction ([R115]); defaults to 'climb'. */
+  cutDirection?: CutDirection
+  /** Clear vertical plunge/retract XY point in work mm for undercut slots ([R117]). */
+  entryPoint?: [number, number]
+  /** Clear entry bore/pocket 1-based face ID for undercut slots ([R117]). */
+  entryFaceId?: number
+  depthMm?: number
+  stepdownMm?: number
+  stepoverPercent?: number
+  stockToLeaveMm?: number
+  /** Verification tolerance in mm for gouge and leftover checks ([R126]); default 0.02. */
+  toleranceMm?: number
+  /** Chamfer width in mm from the (virtual) sharp edge ([R131]); a targeted chamfer face gives its own. */
+  chamferWidthMm?: number
+  /** How far the chamfer tool's tip goes below the chamfer, mm ([R131]); default 0.1. */
+  extraDepthMm?: number
+  /** Stay at depth between passes and Z levels when the link is collision-free ([R132]); default true. */
+  keepToolDown?: boolean
+  spindleRpm?: number
+  feedMmPerMin?: number
+  notes?: string
+}
+
+export interface MachiningPlan {
+  name: string
+  material?: string
+  stock?: string
+  notes?: string
+  /** Machining setups ([R109]); always at least one. */
+  setups: CamSetup[]
+  operations: PlanOperation[]
+  /** The id the next new operation gets. */
+  nextId: number
+}
+
+export const emptyPlan = (model?: StepModel): MachiningPlan => ({
+  name: '',
+  setups: [model ? guessSetupForModel(model) : defaultSetup()],
+  operations: [],
+  nextId: 1,
+});
+
+/** What validation needs to know about the world: the model and the tool table. */
+export interface PlanEnvironment {
+  model: StepModel | undefined
+  /** The name in a used tool-table slot, or undefined for an empty slot / no such slot. */
+  toolName(n: number): string | undefined
+  /** Standard tool type from a tool name (FLAT, BALL, ...), if any. */
+  toolType(name: string): string | undefined
+  /** Optional structured parameters for a used tool-table slot ([R122]). */
+  toolParams?(n: number): ToolParams | undefined
+}
+
+export type PlanResult = { ok: true, plan: MachiningPlan, operation?: PlanOperation, setup?: CamSetup } | { ok: false, error: string };
+
+const MAX_OPERATIONS = 100;
+const MAX_TEXT = 200;
+
+function text(v: unknown, field: string, max = MAX_TEXT): string | undefined {
+  if (v == undefined) return undefined;
+  if (typeof v != 'string') throw new Error(`${field} must be text.`);
+  const t = v.trim();
+  return t ? t.slice(0, max) : undefined;
+}
+
+function num(v: unknown, field: string, min: number, max: number): number | undefined {
+  if (v == undefined) return undefined;
+  const n = typeof v == 'number' ? v : Number(v);
+  if (!Number.isFinite(n) || n < min || n > max) {
+    throw new Error(`${field} must be a number from ${min} to ${max}.`);
+  }
+  return n;
+}
+
+function ids(v: unknown, field: string, count: number, kind: string): number[] {
+  if (v == undefined) return [];
+  if (!Array.isArray(v)) throw new Error(`${field} must be an array of integers.`);
+  const out: number[] = [];
+  for (const x of v) {
+    const n = typeof x == 'number' ? x : Number(x);
+    if (!Number.isInteger(n)) throw new Error(`${field} must be an array of integers.`);
+    if (n < 1 || n > count) throw new Error(`${kind} #${n} does not exist (the model has ${count} ${kind.toLowerCase()}s).`);
+    if (!out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+/** Parses diameter/flute height from names like "12mm woodruff 4mm" or "12x4 woodruff" ([R117]). */
+function finalizeTool(
+    base: Omit<PlanTool, 'fluteLengthMm' | 'shankDiameterMm'>,
+    explicitDia: number | undefined,
+    explicitFl: number | undefined,
+    explicitSd: number | undefined,
+    stored?: ToolParams,
+): PlanTool {
+  const parsed = parseToolDimensions(base.description);
+  const type = base.type ?? stored?.type;
+  const diameterMm = explicitDia ?? stored?.diameterMm ?? base.diameterMm ?? parsed.diameterMm;
+  const fluteLengthMm = explicitFl ?? stored?.fluteLengthMm ?? parsed.fluteLengthMm;
+  const shankDiameterMm = explicitSd
+      ?? stored?.shankDiameterMm
+      ?? (type == 'WOODRUFF' && diameterMm != undefined ? Math.min(diameterMm / 2, 8) : undefined);
+  // pointed chamfer tools: tip angle from the table, else from the name ("12mm 90deg chamfer", [R131])
+  const namedAngle = type != undefined && CHAMFER_TOOL_TYPES.includes(type) ? angleFromText(base.description) : undefined;
+  const tipAngleDeg = stored?.tipAngleDeg ?? (namedAngle != undefined && namedAngle >= 1 && namedAngle < 180 ? namedAngle : undefined);
+  return {
+    ...base,
+    ...(type != undefined ? {type} : {}),
+    diameterMm,
+    ...(fluteLengthMm != undefined ? {fluteLengthMm} : {}),
+    ...(shankDiameterMm != undefined ? {shankDiameterMm} : {}),
+    ...(stored?.cornerRadiusMm != undefined ? {cornerRadiusMm: stored.cornerRadiusMm} : {}),
+    ...(stored?.flutes != undefined ? {flutes: stored.flutes} : {}),
+    ...(tipAngleDeg != undefined ? {tipAngleDeg} : {}),
+    ...(stored?.taperAngleDeg != undefined ? {taperAngleDeg: stored.taperAngleDeg} : {}),
+    ...(stored?.material != undefined ? {material: stored.material} : {}),
+  };
+}
+
+function resolveTool(args: Record<string, unknown>, env: PlanEnvironment, previous?: PlanTool): PlanTool {
+  const hasNumber = args.toolNumber != undefined;
+  const description = text(args.toolDescription, 'toolDescription', 31);
+  const explicitDia = args.toolDiameterMm !== undefined ? posNum(args.toolDiameterMm, 'toolDiameterMm') : undefined;
+  const explicitFl = args.toolFluteLengthMm !== undefined ? posNum(args.toolFluteLengthMm, 'toolFluteLengthMm') : undefined;
+  const explicitSd = args.toolShankDiameterMm !== undefined ? posNum(args.toolShankDiameterMm, 'toolShankDiameterMm') : undefined;
+  if (hasNumber) {
+    const n = typeof args.toolNumber == 'number' ? args.toolNumber : Number(args.toolNumber);
+    if (!Number.isInteger(n)) throw new Error('toolNumber must be an integer.');
+    const name = env.toolName(n);
+    if (name == undefined) {
+      throw new Error(`T${n} is not in the tool table. Use a used slot from get_tool_table, or toolDescription for a tool the table lacks.`);
+    }
+    const stored = env.toolParams?.(n);
+    return finalizeTool(
+        {
+          number: n,
+          description: name,
+          diameterMm: stored?.diameterMm ?? diameterFromDescription(name),
+          type: stored?.type ?? env.toolType(name),
+          missing: false,
+        },
+        explicitDia, explicitFl, explicitSd, stored,
+    );
+  }
+  if (description) {
+    return finalizeTool(
+        {description, diameterMm: diameterFromDescription(description), type: env.toolType(description), missing: true},
+        explicitDia, explicitFl, explicitSd,
+    );
+  }
+  if (previous) {
+    return {
+      ...previous,
+      ...(explicitDia !== undefined ? {diameterMm: explicitDia} : {}),
+      ...(explicitFl !== undefined ? {fluteLengthMm: explicitFl} : {}),
+      ...(explicitSd !== undefined ? {shankDiameterMm: explicitSd} : {}),
+    };
+  }
+  throw new Error('Each operation needs a tool: toolNumber (a used tool-table slot) or toolDescription (a tool the table lacks).');
+}
+
+function parseEntryPoint(v: unknown): [number, number] | undefined {
+  if (v == undefined) return undefined;
+  if (!Array.isArray(v) || v.length != 2) throw new Error('entryPoint must be [x, y] in work mm.');
+  const x = typeof v[0] == 'number' ? v[0] : Number(v[0]);
+  const y = typeof v[1] == 'number' ? v[1] : Number(v[1]);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 100000 || Math.abs(y) > 100000) {
+    throw new Error('entryPoint coordinates must be finite numbers.');
+  }
+  return [x, y];
+}
+
+function parseEntryFaceId(v: unknown, faceCount: number): number | undefined {
+  if (v == undefined) return undefined;
+  const n = typeof v == 'number' ? v : Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > faceCount) {
+    throw new Error(`entryFaceId #${String(v)} does not exist (the model has ${faceCount} faces).`);
+  }
+  return n;
+}
+
+function parseContourSide(v: unknown): ContourSide | undefined {
+  if (v == undefined) return undefined;
+  if (typeof v != 'string') throw new Error(`side must be one of: ${CONTOUR_SIDES.join(', ')}.`);
+  const s = v.trim().toLowerCase();
+  if (!(CONTOUR_SIDES as readonly string[]).includes(s)) {
+    throw new Error(`side must be one of: ${CONTOUR_SIDES.join(', ')}.`);
+  }
+  return s as ContourSide;
+}
+
+function parseCutDirection(v: unknown): CutDirection | undefined {
+  if (v == undefined) return undefined;
+  if (typeof v != 'string') throw new Error(`cutDirection must be one of: ${CUT_DIRECTIONS.join(', ')}.`);
+  const s = v.trim().toLowerCase();
+  if (!(CUT_DIRECTIONS as readonly string[]).includes(s)) {
+    throw new Error(`cutDirection must be one of: ${CUT_DIRECTIONS.join(', ')}.`);
+  }
+  return s as CutDirection;
+}
+
+/** Builds an operation from tool arguments; `base` is the operation being updated, if any. */
+function buildOperation(
+    args: Record<string, unknown>,
+    env: PlanEnvironment,
+    id: number,
+    setups: CamSetup[],
+    base?: PlanOperation,
+): PlanOperation {
+  const model = env.model!;
+  const typeArg = args.type ?? base?.type;
+  if (!OPERATION_TYPES.some(o => o.value == typeArg)) {
+    throw new Error(`type must be one of: ${OPERATION_TYPES.map(o => o.value).join(', ')}.`);
+  }
+  const name = text(args.name, 'name') ?? base?.name ?? operationTypeLabel(String(typeArg));
+  const setupName = text(args.setup, 'setup', 60) ?? base?.setup ?? setups[0].name;
+  if (!setups.some(s => s.name == setupName)) {
+    throw new Error(`Setup "${setupName}" does not exist (available: ${setups.map(s => s.name).join(', ')}). Create it with set_setup first.`);
+  }
+  const pick = <T>(key: string, parsed: T | undefined, prev: T | undefined): T | undefined =>
+      args[key] !== undefined ? parsed : prev;
+  return {
+    id,
+    name,
+    type: typeArg as OperationType,
+    setup: setupName,
+    tool: resolveTool(args, env, base?.tool),
+    faceIds: args.faceIds !== undefined ? ids(args.faceIds, 'faceIds', model.faces.length, 'Face') : base?.faceIds ?? [],
+    edgeIds: args.edgeIds !== undefined ? ids(args.edgeIds, 'edgeIds', model.edges.length, 'Edge') : base?.edgeIds ?? [],
+    side: pick('side', parseContourSide(args.side), base?.side),
+    cutDirection: pick('cutDirection', parseCutDirection(args.cutDirection), base?.cutDirection),
+    entryPoint: pick('entryPoint', parseEntryPoint(args.entryPoint), base?.entryPoint),
+    entryFaceId: pick('entryFaceId', parseEntryFaceId(args.entryFaceId, model.faces.length), base?.entryFaceId),
+    depthMm: pick('depthMm', num(args.depthMm, 'depthMm', 0, 10000), base?.depthMm),
+    stepdownMm: pick('stepdownMm', num(args.stepdownMm, 'stepdownMm', 0, 1000), base?.stepdownMm),
+    stepoverPercent: pick('stepoverPercent', num(args.stepoverPercent, 'stepoverPercent', 1, 100), base?.stepoverPercent),
+    stockToLeaveMm: pick('stockToLeaveMm', num(args.stockToLeaveMm, 'stockToLeaveMm', 0, 100), base?.stockToLeaveMm),
+    toleranceMm: pick('toleranceMm', num(args.toleranceMm, 'toleranceMm', 0.001, 5), base?.toleranceMm),
+    chamferWidthMm: pick('chamferWidthMm', num(args.chamferWidthMm, 'chamferWidthMm', 0.01, 100), base?.chamferWidthMm),
+    extraDepthMm: pick('extraDepthMm', num(args.extraDepthMm, 'extraDepthMm', 0, 10), base?.extraDepthMm),
+    keepToolDown: pick('keepToolDown', parseBool(args.keepToolDown, 'keepToolDown'), base?.keepToolDown),
+    spindleRpm: pick('spindleRpm', num(args.spindleRpm, 'spindleRpm', 0, 100000), base?.spindleRpm),
+    feedMmPerMin: pick('feedMmPerMin', num(args.feedMmPerMin, 'feedMmPerMin', 0, 100000), base?.feedMmPerMin),
+    notes: pick('notes', text(args.notes, 'notes', 500), base?.notes),
+  };
+}
+
+function parseBool(v: unknown, field: string): boolean | undefined {
+  if (v == undefined) return undefined;
+  if (typeof v == 'boolean') return v;
+  if (v === 'true' || v === 'false') return v === 'true';
+  throw new Error(`${field} must be true or false.`);
+}
+
+function guard(fn: () => PlanResult): PlanResult {
+  try {
+    return fn();
+  } catch (e) {
+    return {ok: false, error: e instanceof Error ? e.message : String(e)};
+  }
+}
+
+function needModel(env: PlanEnvironment) {
+  if (!env.model) throw new Error('No STEP model is loaded: open one before planning.');
+}
+
+function position(v: unknown, length: number): number {
+  const p = num(v, 'position', 1, length + 1);
+  if (p == undefined) return length;
+  if (!Number.isInteger(p)) throw new Error('position must be an integer.');
+  return p - 1;
+}
+
+function find(plan: MachiningPlan, id: unknown): number {
+  const n = typeof id == 'number' ? id : Number(id);
+  const i = plan.operations.findIndex(o => o.id == n);
+  if (i < 0) throw new Error(`Operation id ${String(id)} is not in the plan (ids: ${plan.operations.map(o => o.id).join(', ') || 'none'}).`);
+  return i;
+}
+
+/** Replaces the whole plan (all or nothing), preserving configured setups. */
+export function setPlan(plan: MachiningPlan, args: Record<string, unknown>, env: PlanEnvironment): PlanResult {
+  return guard(() => {
+    needModel(env);
+    const setups = plan.setups.length > 0 ? plan.setups : [defaultSetup()];
+    const ops = args.operations ?? [];
+    if (!Array.isArray(ops)) throw new Error('operations must be an array.');
+    if (ops.length > MAX_OPERATIONS) throw new Error(`A plan has at most ${MAX_OPERATIONS} operations.`);
+    const operations = ops.map((o, i) => {
+      if (!o || typeof o != 'object') throw new Error(`Operation ${i + 1} must be an object.`);
+      try {
+        return buildOperation(o as Record<string, unknown>, env, i + 1, setups);
+      } catch (e) {
+        throw new Error(`Operation ${i + 1}: ${e instanceof Error ? e.message : e}`);
+      }
+    });
+    return {
+      ok: true,
+      plan: {
+        name: text(args.name, 'name') ?? '',
+        material: text(args.material, 'material'),
+        stock: text(args.stock, 'stock'),
+        notes: text(args.notes, 'notes', 500),
+        setups,
+        operations,
+        nextId: operations.length + 1,
+      },
+    };
+  });
+}
+
+export function updatePlanInfo(plan: MachiningPlan, args: Record<string, unknown>, env: PlanEnvironment): PlanResult {
+  return guard(() => {
+    needModel(env);
+    const next = {...plan};
+    if (args.name !== undefined) next.name = text(args.name, 'name') ?? '';
+    if (args.material !== undefined) next.material = text(args.material, 'material');
+    if (args.stock !== undefined) next.stock = text(args.stock, 'stock');
+    if (args.notes !== undefined) next.notes = text(args.notes, 'notes', 500);
+    return {ok: true, plan: next};
+  });
+}
+
+export function addOperation(plan: MachiningPlan, args: Record<string, unknown>, env: PlanEnvironment): PlanResult {
+  return guard(() => {
+    needModel(env);
+    if (plan.operations.length >= MAX_OPERATIONS) throw new Error(`A plan has at most ${MAX_OPERATIONS} operations.`);
+    const setups = plan.setups.length > 0 ? plan.setups : [defaultSetup()];
+    const at = position(args.position, plan.operations.length);
+    const op = buildOperation(args, env, plan.nextId, setups);
+    const operations = [...plan.operations];
+    operations.splice(at, 0, op);
+    return {ok: true, plan: {...plan, setups, operations, nextId: plan.nextId + 1}, operation: op};
+  });
+}
+
+export function updateOperation(plan: MachiningPlan, args: Record<string, unknown>, env: PlanEnvironment): PlanResult {
+  return guard(() => {
+    needModel(env);
+    const setups = plan.setups.length > 0 ? plan.setups : [defaultSetup()];
+    const i = find(plan, args.id);
+    const op = buildOperation(args, env, plan.operations[i].id, setups, plan.operations[i]);
+    const operations = [...plan.operations];
+    operations[i] = op;
+    return {ok: true, plan: {...plan, setups, operations}, operation: op};
+  });
+}
+
+export function removeOperation(plan: MachiningPlan, args: Record<string, unknown>): PlanResult {
+  return guard(() => {
+    const i = find(plan, args.id);
+    return {ok: true, plan: {...plan, operations: plan.operations.filter((_, k) => k != i)}};
+  });
+}
+
+export function moveOperation(plan: MachiningPlan, args: Record<string, unknown>): PlanResult {
+  return guard(() => {
+    const i = find(plan, args.id);
+    const operations = [...plan.operations];
+    const [op] = operations.splice(i, 1);
+    const p = num(args.position, 'position', 1, plan.operations.length);
+    if (p == undefined || !Number.isInteger(p)) throw new Error('position must be an integer.');
+    operations.splice(p - 1, 0, op);
+    return {ok: true, plan: {...plan, operations}, operation: op};
+  });
+}
+
+/** The distinct tools the plan needs, in order of first use. */
+export function requiredTools(plan: MachiningPlan): PlanTool[] {
+  const seen = new Map<string, PlanTool>();
+  for (const op of plan.operations) {
+    const key = op.tool.number != undefined ? `T${op.tool.number}` : `new:${op.tool.description.toLowerCase()}`;
+    if (!seen.has(key)) seen.set(key, op.tool);
+  }
+  return [...seen.values()];
+}
+
+const MAX_SETUPS = 20;
+
+function parseWcs(v: unknown): WcsName {
+  if (typeof v != 'string') throw new Error(`wcs must be one of: ${WCS_OPTIONS.join(', ')}.`);
+  const s = v.trim().toUpperCase();
+  if (!(WCS_OPTIONS as readonly string[]).includes(s)) {
+    throw new Error(`wcs must be one of: ${WCS_OPTIONS.join(', ')}.`);
+  }
+  return s as WcsName;
+}
+
+function parseUpAxis(v: unknown): UpAxis {
+  if (typeof v != 'string') throw new Error(`upAxis must be one of: ${UP_AXES.join(', ')}.`);
+  const s = v.trim().replace(/\u2212/g, '-').toUpperCase();
+  if (!(UP_AXES as readonly string[]).includes(s)) {
+    throw new Error(`upAxis must be one of: ${UP_AXES.join(', ')}.`);
+  }
+  return s as UpAxis;
+}
+
+function parseRotationDeg(v: unknown): RotationDeg {
+  const n = typeof v == 'number' ? v : Number(v);
+  if (!(ROTATION_DEGS as readonly number[]).includes(n)) {
+    throw new Error(`rotationDeg must be one of: ${ROTATION_DEGS.join(', ')}.`);
+  }
+  return n as RotationDeg;
+}
+
+function parseStockShape(v: unknown): StockShape {
+  if (typeof v != 'string') throw new Error(`stockShape must be one of: ${STOCK_SHAPES.join(', ')}.`);
+  const s = v.trim().toLowerCase();
+  if (!(STOCK_SHAPES as readonly string[]).includes(s)) {
+    throw new Error(`stockShape must be one of: ${STOCK_SHAPES.join(', ')}.`);
+  }
+  return s as StockShape;
+}
+
+function parseStockMode(v: unknown): StockMode {
+  if (typeof v != 'string') throw new Error(`stockMode must be one of: ${STOCK_MODES.join(', ')}.`);
+  const s = v.trim().toLowerCase();
+  if (!(STOCK_MODES as readonly string[]).includes(s)) {
+    throw new Error(`stockMode must be one of: ${STOCK_MODES.join(', ')}.`);
+  }
+  return s as StockMode;
+}
+
+function parseOriginXY(v: unknown): OriginXY {
+  if (typeof v != 'string') throw new Error(`xy must be one of: ${ORIGIN_XY_OPTIONS.join(', ')}.`);
+  let s = v.trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/-corner$/, '');
+  if (s == 'center') s = 'centre';
+  if (!(ORIGIN_XY_OPTIONS as readonly string[]).includes(s)) {
+    throw new Error(`xy must be one of: ${ORIGIN_XY_OPTIONS.join(', ')}.`);
+  }
+  return s as OriginXY;
+}
+
+function parseOriginZ(v: unknown): OriginZ {
+  if (typeof v != 'string') throw new Error(`z must be one of: ${ORIGIN_Z_OPTIONS.join(', ')}.`);
+  const s = v.trim().toLowerCase().replace(/[\s_]+/g, '-');
+  if (!(ORIGIN_Z_OPTIONS as readonly string[]).includes(s)) {
+    throw new Error(`z must be one of: ${ORIGIN_Z_OPTIONS.join(', ')}.`);
+  }
+  return s as OriginZ;
+}
+
+function posNum(v: unknown, field: string): number {
+  const n = typeof v == 'number' ? v : Number(v);
+  if (!Number.isFinite(n) || n <= 0 || n > 10000) {
+    throw new Error(`${field} must be a number greater than 0 and at most 10000.`);
+  }
+  return n;
+}
+
+/** Creates or updates a setup by name ([R109], [R110], [R112], [R113]). */
+export function setSetup(plan: MachiningPlan, args: Record<string, unknown>, env: PlanEnvironment): PlanResult {
+  return guard(() => {
+    needModel(env);
+    const model = env.model!;
+    const name = text(args.name, 'name', 60);
+    if (!name) throw new Error('Setup name is required.');
+
+    const setups = plan.setups.length > 0 ? [...plan.setups] : [defaultSetup()];
+    const existingIdx = setups.findIndex(s => s.name == name);
+    if (existingIdx < 0 && setups.length >= MAX_SETUPS) {
+      throw new Error(`A plan has at most ${MAX_SETUPS} setups.`);
+    }
+    const base = existingIdx >= 0 ? cloneSetup(setups[existingIdx], name) : defaultSetup(name);
+
+    if (args.wcs !== undefined) base.wcs = parseWcs(args.wcs);
+
+    const hasUpAxis = args.upAxis !== undefined || args.up !== undefined;
+    const hasUpFace = args.upFaceId !== undefined;
+    if (hasUpAxis && hasUpFace) {
+      throw new Error('Specify either upAxis or upFaceId, not both.');
+    }
+    if (hasUpAxis) {
+      base.up = {kind: 'axis', axis: parseUpAxis(args.upAxis ?? args.up)};
+    } else if (hasUpFace) {
+      const fid = typeof args.upFaceId == 'number' ? args.upFaceId : Number(args.upFaceId);
+      if (!Number.isInteger(fid) || fid < 1 || fid > model.faces.length) {
+        throw new Error(`Face #${String(args.upFaceId)} does not exist (the model has ${model.faces.length} faces).`);
+      }
+      const face = model.faces[fid - 1];
+      if (!face.planar || !face.normal) {
+        throw new Error(`Face #${fid} is not planar (${face.surfaceType}); choose a planar face for up.`);
+      }
+      base.up = {kind: 'face', faceId: fid};
+    }
+
+    if (args.rotationDeg !== undefined) base.rotationDeg = parseRotationDeg(args.rotationDeg);
+
+    const prevShape = base.stock.shape;
+    if (args.stockShape !== undefined) base.stock.shape = parseStockShape(args.stockShape);
+    if (args.stockMode !== undefined) base.stock.mode = parseStockMode(args.stockMode);
+    if (args.marginSideMm !== undefined) base.stock.marginSideMm = num(args.marginSideMm, 'marginSideMm', 0, 10000)!;
+    if (args.marginTopMm !== undefined) base.stock.marginTopMm = num(args.marginTopMm, 'marginTopMm', 0, 10000)!;
+    if (args.marginBottomMm !== undefined) base.stock.marginBottomMm = num(args.marginBottomMm, 'marginBottomMm', 0, 10000)!;
+
+    let gaveFixedDim = false;
+    if (args.lengthMm !== undefined) { base.stock.lengthMm = posNum(args.lengthMm, 'lengthMm'); gaveFixedDim = true; }
+    if (args.widthMm !== undefined) { base.stock.widthMm = posNum(args.widthMm, 'widthMm'); gaveFixedDim = true; }
+    if (args.diameterMm !== undefined) { base.stock.diameterMm = posNum(args.diameterMm, 'diameterMm'); gaveFixedDim = true; }
+    if (args.innerDiameterMm !== undefined) { base.stock.innerDiameterMm = posNum(args.innerDiameterMm, 'innerDiameterMm'); gaveFixedDim = true; }
+    if (args.heightMm !== undefined) { base.stock.heightMm = posNum(args.heightMm, 'heightMm'); gaveFixedDim = true; }
+    if (gaveFixedDim && args.stockMode === undefined) base.stock.mode = 'fixed';
+
+    if (base.stock.shape == 'tube' && base.stock.innerDiameterMm != undefined && base.stock.mode == 'fixed') {
+      const outerDia = base.stock.diameterMm ?? evaluateSetup({...base, stock: {...base.stock, innerDiameterMm: undefined}}, model).stockDiameter!;
+      if (base.stock.innerDiameterMm >= outerDia) {
+        throw new Error(`innerDiameterMm (${base.stock.innerDiameterMm}) must be smaller than outer diameter (${Math.round(outerDia * 100) / 100} mm).`);
+      }
+    }
+
+    if (args.originXY !== undefined || args.xy !== undefined) {
+      const xy = parseOriginXY(args.originXY ?? args.xy);
+      if (isRoundStock(base.stock.shape) && xy != 'centre') {
+        throw new Error(`${base.stock.shape == 'tube' ? 'Tube' : 'Cylinder'} stock origin must be "centre" (corners are only available for box stock).`);
+      }
+      base.originXY = xy;
+    } else if (isRoundStock(base.stock.shape) && !isRoundStock(prevShape)) {
+      base.originXY = 'centre';
+    }
+
+    if (args.originZ !== undefined || args.z !== undefined) {
+      if (base.up.kind == 'face') {
+        throw new Error(`Z0 is fixed to Face #${base.up.faceId} while that face defines up.`);
+      }
+      base.originZ = parseOriginZ(args.originZ ?? args.z);
+    }
+
+    if (existingIdx >= 0) {
+      setups[existingIdx] = base;
+    } else {
+      setups.push(base);
+    }
+    return {ok: true, plan: {...plan, setups}, setup: base};
+  });
+}
+
+/** Moves the work origin (XY corner/centre and/or Z) of a setup ([R110], [R112]). */
+export function setOrigin(
+    plan: MachiningPlan,
+    args: Record<string, unknown>,
+    env: PlanEnvironment,
+    defaultSetupName?: string,
+): PlanResult {
+  return guard(() => {
+    needModel(env);
+    const setups = plan.setups.length > 0 ? [...plan.setups] : [defaultSetup()];
+    const name = text(args.setup ?? args.name, 'setup', 60) ?? defaultSetupName ?? setups[0].name;
+    const idx = setups.findIndex(s => s.name == name);
+    if (idx < 0) {
+      throw new Error(`Setup "${name}" does not exist (available: ${setups.map(s => s.name).join(', ')}).`);
+    }
+    const rawXY = args.xy ?? args.originXY;
+    const rawZ = args.z ?? args.originZ;
+    if (rawXY === undefined && rawZ === undefined) {
+      throw new Error('Specify xy and/or z.');
+    }
+    const next = cloneSetup(setups[idx], setups[idx].name);
+    if (rawXY !== undefined) {
+      const xy = parseOriginXY(rawXY);
+      if (isRoundStock(next.stock.shape) && xy != 'centre') {
+        throw new Error(`${next.stock.shape == 'tube' ? 'Tube' : 'Cylinder'} stock origin must be "centre" (corners are only available for box stock).`);
+      }
+      next.originXY = xy;
+    }
+    if (rawZ !== undefined) {
+      if (next.up.kind == 'face') {
+        throw new Error(`Z0 is fixed to Face #${next.up.faceId} while that face defines up.`);
+      }
+      next.originZ = parseOriginZ(rawZ);
+    }
+    setups[idx] = next;
+    return {ok: true, plan: {...plan, setups}, setup: next};
+  });
+}
+
+/** Removes a setup if it is not the last one and no operation uses it ([R112]). */
+export function removeSetup(plan: MachiningPlan, args: Record<string, unknown>): PlanResult {
+  return guard(() => {
+    const name = text(args.name ?? args.setup, 'name', 60);
+    if (!name) throw new Error('Setup name is required.');
+    const idx = plan.setups.findIndex(s => s.name == name);
+    if (idx < 0) {
+      throw new Error(`Setup "${name}" does not exist (available: ${plan.setups.map(s => s.name).join(', ')}).`);
+    }
+    if (plan.setups.length <= 1) {
+      throw new Error('Cannot remove the last setup.');
+    }
+    if (plan.operations.some(op => op.setup == name)) {
+      throw new Error(`Setup "${name}" is used by one or more operations.`);
+    }
+    return {ok: true, plan: {...plan, setups: plan.setups.filter((_, k) => k != idx)}};
+  });
+}
+
+/** Copies a setup under the next available name ("Setup 2", "Setup 3", ...) for the Setup UI ([R114]). */
+export function addSetupCopy(plan: MachiningPlan, sourceName: string): PlanResult {
+  return guard(() => {
+    const setups = plan.setups.length > 0 ? [...plan.setups] : [defaultSetup()];
+    if (setups.length >= MAX_SETUPS) throw new Error(`A plan has at most ${MAX_SETUPS} setups.`);
+    const src = setups.find(s => s.name == sourceName) ?? setups[0];
+    let n = setups.length + 1;
+    while (setups.some(s => s.name == `Setup ${n}`)) n++;
+    const copy = cloneSetup(src, `Setup ${n}`);
+    setups.push(copy);
+    return {ok: true, plan: {...plan, setups}, setup: copy};
+  });
+}
+
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+const rVec = (v: [number, number, number]) => [r3(v[0]), r3(v[1]), r3(v[2])];
+
+export function setupForAgent(setup: CamSetup, model: StepModel | undefined) {
+  const base: Record<string, unknown> = {
+    name: setup.name,
+    wcs: setup.wcs,
+    up: describeUp(setup),
+    upAxis: setup.up.kind == 'axis' ? setup.up.axis : null,
+    upFaceId: setup.up.kind == 'face' ? setup.up.faceId : null,
+    rotationDeg: setup.rotationDeg,
+    stock: {...setup.stock},
+    originXY: isRoundStock(setup.stock.shape) ? 'centre' : setup.originXY,
+    originZ: setup.up.kind == 'face' ? `Face #${setup.up.faceId}` : setup.originZ,
+    zeroAt: describeOrigin(setup),
+  };
+  if (model) {
+    const ev = evaluateSetup(setup, model);
+    base.computedStockMm = setup.stock.shape == 'tube'
+        ? {outerDiameterMm: r3(ev.stockDiameter!), innerDiameterMm: r3(ev.stockInnerDiameter!), heightMm: r3(ev.stockHeight)}
+        : setup.stock.shape == 'cylinder'
+            ? {diameterMm: r3(ev.stockDiameter!), heightMm: r3(ev.stockHeight)}
+            : {sizeMm: rVec(ev.stockSize)};
+    base.originModelMm = rVec(ev.originModel);
+    base.workModelBoundsMm = {min: rVec(ev.workModelBounds.min), max: rVec(ev.workModelBounds.max)};
+    base.workStockBoundsMm = {min: rVec(ev.workStockBounds.min), max: rVec(ev.workStockBounds.max)};
+  }
+  return base;
+}
+
+export function setupsForAgent(plan: MachiningPlan, model: StepModel | undefined, activeSetupName?: string) {
+  return {
+    activeSetup: activeSetupName ?? plan.setups[0]?.name ?? null,
+    setups: plan.setups.map(s => setupForAgent(s, model)),
+  };
+}
+
+/** The plan as the agent sees it (get_plan and every plan edit's result). */
+export function planForAgent(plan: MachiningPlan) {
+  return {
+    name: plan.name || null,
+    material: plan.material ?? null,
+    stock: plan.stock ?? null,
+    notes: plan.notes ?? null,
+    setups: plan.setups.map(s => ({
+      name: s.name,
+      wcs: s.wcs,
+      up: describeUp(s),
+      rotationDeg: s.rotationDeg,
+      stockShape: s.stock.shape,
+      zeroAt: describeOrigin(s),
+    })),
+    operationCount: plan.operations.length,
+    operations: plan.operations.map((op, i) => ({position: i + 1, ...op})),
+    toolsRequired: requiredTools(plan).map(t => ({
+      toolNumber: t.number ?? null, description: t.description, diameterMm: t.diameterMm ?? null,
+      fluteLengthMm: t.fluteLengthMm ?? null, shankDiameterMm: t.shankDiameterMm ?? null,
+      type: t.type ?? null, missing: t.missing,
+    })),
+  };
+}

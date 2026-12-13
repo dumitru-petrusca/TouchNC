@@ -1,0 +1,3022 @@
+import {panel} from '../ui';
+import {button} from '../button';
+import {Icon, svgIcon} from '../icons';
+import {css, cssClass, setToggled} from '../commonStyles';
+import {isInchMode} from '../../machine/modal';
+import {encodePath, FSFile, FSType} from '../../fs/fs';
+import {FSDialog} from '../../fs/fsdialog';
+import {serverUrl} from '../../http/http';
+import {messages} from '../../messages/messages';
+import {preferences, TAB_PREFERENCES, TAB_PROGRAM} from '../../config/preferences';
+import {preferencesChannel} from '../../events/eventbus';
+import {selectTab} from '../tabs';
+import {loadGeneratedGCode} from '../program';
+import {refreshTools, replaceTools} from '../../machine/tools';
+import {
+  buildStepModel, describeNormal, formatStepArea, formatStepLength, isStepFileName, StepEdge, StepFace, StepModel,
+  traceEdgeContour,
+} from '../../step/stepModel';
+import {parseStepBytes} from '../../step/occtLoader';
+import {SelectionSnapshot, StepViewer3D, StepViewName} from '../../step/stepViewer3d';
+import {applyCamWriteAction, CamAgentContext, CamWriteAction, CamWriteResult, machineLocked} from '../../cam/camTools';
+import {CamToolBadge, runCamAgentTurn} from '../../cam/camAgent';
+import {renderMarkdown} from '../../cam/markdown';
+import {
+  addSetupCopy, emptyPlan, MachiningPlan, operationTypeLabel, PlanOperation, PlanTool, removeOperation,
+  removeSetup, } from '../../cam/machiningPlan';
+import {
+  CamSetup, cloneSetup, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
+  UpAxis, Vec3, WCS_OPTIONS,
+} from '../../cam/camSetup';
+import {generateContourGCode, getCamBridge, OpSimOutcome, simulatePlanOperations, SUPPORTED_GENERATE_TYPES} from '../../cam/camGenerator';
+import type {DeviationVerdict, OpDeviation, PlanDeviation} from '../../cam/camDeviation';
+import {
+  clearLastCamSession, loadLastCamSession, loadModelPlan, saveLastCamSession,
+  saveModelPlan, stepFingerprint,
+} from '../../cam/camStorage';
+
+type CamSubTab = 'plan' | 'setup' | 'inspect';
+
+/** A tool-table change waiting for the user's Apply/Cancel ([R105]). */
+interface WriteCard {
+  action: CamWriteAction
+  status: 'pending' | 'applying' | 'applied' | 'cancelled' | 'error'
+  error?: string
+  resolve: (r: CamWriteResult) => void
+}
+
+interface ChatTurn {
+  question: string
+  toolsUsed: CamToolBadge[]
+  cards: WriteCard[]
+  pending: boolean
+  answer?: string
+  error?: string
+}
+
+/**
+ * The CAM tab's content ([U61]–[U66], [R96]–[R105]); camPage.ts lays it out:
+ *  - Left/center: interactive OpenCascade STEP 3D model viewport with multi-face (cyan) and
+ *    multi-edge (orange) selection highlighting.
+ *  - Top bar (`fileBar`): Open Local / Open SD / Clear.
+ *  - Right column: `Assistant` (Gemini AI agent with internal
+ *    geometry, measurement, selection, and viewport tools) and `Inspect` (model, face/edge, parts).
+ */
+export class StepPanel {
+  /** Right-hand assistant & inspector column (#step-setup). */
+  readonly setup = panel('step-setup', setupClass)
+  /** Open Local / Open SD / Clear, for the CAM tab's top bar (#cam-file-bar). */
+  readonly fileBar: HTMLElement
+  /** Left/center 3D viewport container (#step-preview-3d). */
+  readonly previewElement: HTMLElement
+
+  private readonly holder = panel('', holderClass)
+  private readonly titleEl = panel('step-title', titleClass, 'CAM')
+  private readonly metaEl = panel('step-meta', metaClass, '')
+  private readonly alertEl = panel('step-alert', alertClass, '')
+  private readonly hoverEl = panel('step-hover', hoverLabelClass, '')
+  private readonly simBarEl: HTMLElement
+  private readonly simStockBtn: HTMLButtonElement
+  private readonly simPathsBtn: HTMLButtonElement
+  private readonly emptyEl: HTMLElement
+  private readonly loadingEl = panel('step-loading', loadingClass, '')
+  private readonly fileInput: HTMLInputElement
+  private readonly openLocalBtn: HTMLButtonElement
+  private readonly openSdBtn: HTMLButtonElement
+  private readonly clearBtn: HTMLButtonElement
+  /** Generate G-code (Electron only), in the top bar (#cam-file-bar). */
+  private readonly generateBtn: HTMLButtonElement
+  private readonly edgesToolbarBtn: HTMLButtonElement
+  private readonly edgesBtn: HTMLButtonElement
+  private readonly axesBtn: HTMLButtonElement
+
+  // Right-column sub-tabs: Plan / Setup / Inspect
+  private readonly subTabsEl = panel('', subTabsClass)
+  private readonly planTabBtn: HTMLButtonElement
+  private readonly setupTabBtn: HTMLButtonElement
+  private readonly inspectTabBtn: HTMLButtonElement
+  private readonly setupPane = panel('cam-setup-pane', setupPaneClass)
+  private setupListEl?: HTMLElement
+  private readonly planPane = panel('cam-plan-pane', planPaneClass)
+  private readonly planContentEl = panel('cam-plan-content', planContentClass)
+  private planListEl?: HTMLElement
+  private readonly inspectPane = panel('cam-inspect-pane', inspectPaneClass)
+  private readonly detailsEl = panel('step-details', detailsClass)
+  private readonly infoEl = panel('step-info', cardClass)
+  private readonly faceInfoEl = panel('step-face-info', cardClass)
+  private readonly partsEl = panel('step-parts', cardClass)
+
+  // Compact Assistant dock at the bottom of the Plan pane ([U66], [R100])
+  private readonly assistantDockEl = panel('cam-assistant-dock', assistantDockClass)
+  private readonly noKeyEl: HTMLElement
+  private readonly chatActiveEl = panel('cam-chat-active', chatActiveClass)
+  private readonly selectionBarEl = panel('cam-selection-bar', selectionBarClass)
+  private readonly agentCardsEl = panel('cam-agent-cards', agentCardsClass)
+  private readonly agentStatusEl = panel('cam-agent-status', agentStatusClass)
+  private readonly agentReplyEl = panel('cam-agent-reply', agentReplyClass)
+  private readonly chatInput: HTMLTextAreaElement
+  private readonly chatSendBtn: HTMLButtonElement
+  private readonly chatClearBtn: HTMLButtonElement
+
+  private viewer?: StepViewer3D
+  private viewerError?: string
+  private model?: StepModel
+  private stepBytes?: Uint8Array
+  private currentFingerprint?: string
+  private restoredLastSession = false
+  private selectedFaces: StepFace[] = []
+  private selectedEdges: StepEdge[] = []
+  private partVisible: boolean[] = []
+  private showEdges = true
+  private showAxes = true
+  private loading = false
+  private loadToken = 0
+  private active = false
+  private subTab: CamSubTab = 'plan'
+  private plan: MachiningPlan = emptyPlan()
+  private activeSetupName = 'Setup 1'
+  private selectedOpIds = new Set<number>()
+  private simActive = false
+  private simShowPaths = false
+  private simShowStock = true
+  private simToken = 0
+  private readonly simCache = new Map<string, Extract<OpSimOutcome, { ok: true }>>()
+  /** Latest deviation verdict per operation id, shown on the op cards ([R126]); same lifetime as simCache. */
+  private readonly opDeviations = new Map<number, OpDeviation>()
+  /** Plan-level result per setup after all its operations ([R130]); same lifetime as opDeviations. */
+  private readonly planDeviations = new Map<string, PlanDeviation>()
+  private generating = false
+  private planStatus?: { kind: 'info' | 'error', text: string }
+
+  // AI assistant session state (keeps context via previousInteractionId, shows only latest status)
+  private chatTurns: ChatTurn[] = []
+  private replyExpanded = false
+  private previousInteractionId?: string
+  private chatInFlight = false
+  private chatAbort?: AbortController
+
+  constructor() {
+    this.alertEl.style.display = 'none';
+    this.hoverEl.style.display = 'none';
+    this.loadingEl.style.display = 'none';
+
+    this.simStockBtn = button('step-sim-stock', 'Stock', 'Show or hide the simulated stock', () => {
+      this.simShowStock = !this.simShowStock;
+      setToggled(this.simStockBtn, this.simShowStock);
+      this.viewer?.setSimulatedStockVisible(this.simShowStock);
+    }, '', simBarBtnClass);
+    setToggled(this.simStockBtn, this.simShowStock);
+    this.simPathsBtn = button('step-sim-paths', 'Toolpath', 'Show or hide cutting toolpath lines', () => {
+      this.simShowPaths = !this.simShowPaths;
+      setToggled(this.simPathsBtn, this.simShowPaths);
+      this.viewer?.setSimulatedPathsVisible(this.simShowPaths);
+    }, '', simBarBtnClass);
+    setToggled(this.simPathsBtn, this.simShowPaths);
+    const simBackBtn = button('step-sim-back', 'Back to model', 'Return to the STEP CAD model view',
+        () => this.exitOpSimulation(true), '', simBarBtnClass);
+    this.simBarEl = panel('step-sim-bar', simBarClass, [this.simStockBtn, this.simPathsBtn, simBackBtn]);
+    this.simBarEl.style.display = 'none';
+
+    this.emptyEl = panel('step-empty', emptyClass, [
+      panel('', emptyTitleClass, 'Open a .step or .stp file'),
+      panel('', emptyHintClass, 'Choose a local file, browse the SD card, or drop a STEP file here'),
+    ]);
+
+    const infoOverlay = panel('', infoOverlayClass, [this.titleEl, this.metaEl, this.alertEl]);
+
+    const viewBtn = (id: string, title: string, icon: Icon, view: StepViewName) =>
+        button(id, svgIcon(icon, '22px', '22px'), title, () => this.viewer?.setView(view), '', toolBtnClass);
+    const fitBtn = button('step-view-fit', svgIcon(Icon.fitView, '22px', '22px'), 'Zoom to fit',
+        () => this.viewer?.fit(), '', toolBtnClass);
+    this.edgesToolbarBtn = button('step-toggle-edges', '', 'Show B-rep edges',
+        () => this.setShowEdges(!this.showEdges), '', toolBtnClass);
+    this.edgesToolbarBtn.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">${EDGES_ICON}</svg>`;
+    setToggled(this.edgesToolbarBtn, this.showEdges);
+
+    const toolbar = panel('step-toolbar', toolbarClass, [
+      viewBtn('step-view-top', 'Top view', Icon.viewTop, 'top'),
+      viewBtn('step-view-front', 'Front view', Icon.viewFront, 'front'),
+      viewBtn('step-view-right', 'Right view', Icon.viewRight, 'right'),
+      viewBtn('step-view-iso', 'Isometric view', Icon.viewIso, 'iso'),
+      fitBtn,
+      this.edgesToolbarBtn,
+    ]);
+
+    this.previewElement = panel('step-preview-3d', rootClass, [
+      this.holder,
+      this.emptyEl,
+      this.loadingEl,
+      infoOverlay,
+      toolbar,
+      this.hoverEl,
+      this.simBarEl,
+    ]);
+    this.previewElement.style.display = 'none';
+    this.wireDragAndDrop();
+
+    // Top open/clear row
+    this.fileInput = document.createElement('input');
+    this.fileInput.id = 'step-file-input';
+    this.fileInput.type = 'file';
+    this.fileInput.accept = '.step,.stp,.STEP,.STP';
+    this.fileInput.style.display = 'none';
+    this.fileInput.onchange = () => {
+      const file = this.fileInput.files?.[0];
+      this.fileInput.value = '';
+      if (file) {
+        void this.loadLocalFile(file);
+      }
+    };
+
+    this.openLocalBtn = button('step-open-local', 'Open Local\u2026', 'Open a STEP file from this device',
+        () => this.fileInput.click(), '', openPrimaryBtnClass);
+    this.openSdBtn = button('step-open-sd', 'Open SD\u2026', 'Browse STEP files on the FluidNC SD card',
+        () => this.openSdDialog(), '', openActionBtnClass);
+    this.clearBtn = button('step-clear', 'Clear', 'Unload the current STEP model',
+        () => this.clear(), '', clearBtnClass);
+
+    this.generateBtn = button('cam-plan-generate', 'Generate G-code', 'Generate G-code via FreeCAD and open in Program',
+        () => void this.generateGCode(), '', generateBtnClass);
+    this.generateBtn.style.display = 'none';
+    const rightGroup = panel('', fileBarRightClass, [this.generateBtn]);
+
+    this.fileBar = panel('cam-file-bar', fileBarClass,
+        [this.openLocalBtn, this.openSdBtn, this.clearBtn, rightGroup, this.fileInput]);
+
+    // Sub-tabs (Plan / Setup / Inspect)
+    this.planTabBtn = button('cam-tab-plan', 'Plan (0)', 'The machining plan and CAM assistant',
+        () => this.setSubTab('plan'), '', subTabBtnClass);
+    this.setupTabBtn = button('cam-tab-setup', 'Setup', 'Work coordinate system, orientation, and stock',
+        () => this.setSubTab('setup'), '', subTabBtnClass);
+    this.inspectTabBtn = button('cam-tab-inspect', 'Inspect', 'Model bounds, faces, edges, and parts',
+        () => this.setSubTab('inspect'), '', subTabBtnClass);
+    this.subTabsEl.replaceChildren(this.planTabBtn, this.setupTabBtn, this.inspectTabBtn);
+
+    // Inspect pane
+    this.edgesBtn = button('step-edges-btn', 'Edges', 'Show B-rep face boundary edges',
+        () => this.setShowEdges(!this.showEdges), '', displayToggleBtnClass);
+    this.axesBtn = button('step-axes-btn', 'Axes', 'Show origin XYZ axes',
+        () => this.setShowAxes(!this.showAxes), '', displayToggleBtnClass);
+    setToggled(this.edgesBtn, this.showEdges);
+    setToggled(this.axesBtn, this.showAxes);
+    const displayRow = panel('', displayRowClass, [this.edgesBtn, this.axesBtn]);
+    this.detailsEl.replaceChildren(this.infoEl, this.faceInfoEl, this.partsEl);
+    this.inspectPane.replaceChildren(this.detailsEl, displayRow);
+
+    // Assistant dock (under the Plan list)
+    const openPrefsBtn = button('cam-open-prefs', 'Open Preferences', 'Open Preferences to enter your Gemini API key',
+        () => selectTab(TAB_PREFERENCES), '', setupSmallBtnClass);
+    this.noKeyEl = panel('cam-no-key', noKeyBarClass, [
+      panel('', noKeyTextClass, 'Gemini API key required'),
+      openPrefsBtn,
+    ]);
+
+    this.chatInput = document.createElement('textarea');
+    this.chatInput.id = 'cam-chat-input';
+    this.chatInput.rows = 2;
+    this.chatInput.placeholder = 'Ask the assistant to plan, edit ops, set origin, or select features\u2026';
+    this.chatInput.className = chatInputClass.name;
+    this.chatInput.addEventListener('keydown', ev => {
+      if (ev.key == 'Enter' && !ev.shiftKey) {
+        ev.preventDefault();
+        void this.submitInput();
+      }
+    });
+
+    this.chatSendBtn = button('cam-chat-send', 'Send', 'Send message to CAM assistant', () => {
+      if (this.chatInFlight) {
+        this.abortChat();
+      } else {
+        void this.submitInput();
+      }
+    }, '', chatSendBtnClass);
+    this.chatClearBtn = button('cam-chat-clear', 'Clear', 'Reset assistant session',
+        () => this.clearChat(), '', chatClearBtnClass);
+
+    const composer = panel('cam-chat-composer', composerClass, [
+      this.chatInput,
+      panel('', composerActionsClass, [this.chatSendBtn, this.chatClearBtn]),
+    ]);
+
+    this.agentCardsEl.style.display = 'none';
+    this.agentStatusEl.style.display = 'none';
+    this.agentReplyEl.style.display = 'none';
+
+    this.chatActiveEl.replaceChildren(
+        this.agentCardsEl, this.agentStatusEl, this.agentReplyEl, composer,
+    );
+    this.assistantDockEl.replaceChildren(this.selectionBarEl, this.noKeyEl, this.chatActiveEl);
+    this.planPane.replaceChildren(this.planContentEl, this.assistantDockEl);
+
+    this.setup.replaceChildren(this.subTabsEl, this.planPane, this.setupPane, this.inspectPane);
+    this.setup.style.display = 'none';
+
+    preferencesChannel.register(() => this.renderChatPanel(), 'step-panel');
+    this.syncSubTabs();
+    this.renderState();
+  }
+
+  setVisible(visible: boolean) {
+    const wasHidden = !this.active;
+    this.active = visible;
+    this.previewElement.style.display = visible ? '' : 'none';
+    this.setup.style.display = visible ? '' : 'none';
+    this.fileBar.style.display = visible ? '' : 'none';
+    if (visible && wasHidden) {
+      this.activate();
+    }
+  }
+
+  /**
+   * The page is shown (its tab was selected): creates the 3D viewer once its holder is in the page,
+   * and fits it to the current size.
+   */
+  activate() {
+    this.active = true;
+    this.renderChatPanel();
+    if (!this.restoredLastSession && !this.model && !this.loading) {
+      this.restoredLastSession = true;
+      void this.restoreLastSession();
+    }
+    requestAnimationFrame(() => {
+      if (!this.active) {
+        return;
+      }
+      const created = !this.viewer;
+      const viewer = this.ensureViewer();
+      if (viewer) {
+        viewer.resize();
+        if (created && this.model) {
+          viewer.fit();  // keep the user's camera when coming back to the tab
+          this.syncSetupOverlay();
+        }
+      }
+    });
+  }
+
+  /** Re-formats units (mm/in) when controller modal units change without re-parsing. */
+  refresh() {
+    this.renderState();
+  }
+
+  /** Clears the current model, cancels any in-flight load, and restores the empty prompt. */
+  clear() {
+    ++this.loadToken;
+    this.restoredLastSession = true;
+    this.loading = false;
+    this.simCache.clear();
+    this.opDeviations.clear();
+    this.planDeviations.clear();
+    this.exitOpSimulation(true);
+    this.model = undefined;
+    this.stepBytes = undefined;
+    this.currentFingerprint = undefined;
+    this.selectedFaces = [];
+    this.selectedEdges = [];
+    this.partVisible = [];
+    this.previousInteractionId = undefined;
+    this.setPlan(emptyPlan(), false);
+    this.hideAlert();
+    this.viewer?.setModel(undefined);
+    this.renderState();
+    void clearLastCamSession();
+  }
+
+  /** Selects a single face by 1-based ID (or clears selection when undefined). */
+  selectFace(faceId: number | undefined) {
+    this.applyFaceSelection(faceId == undefined ? [] : [faceId], 'replace', false);
+  }
+
+  private setSubTab(tab: CamSubTab) {
+    this.subTab = tab;
+    if (tab != 'plan' && (this.simActive || this.viewer?.isSimulatedStockActive())) {
+      this.exitOpSimulation(true);
+    }
+    this.syncSubTabs();
+  }
+
+  private syncSubTabs() {
+    setToggled(this.planTabBtn, this.subTab == 'plan');
+    setToggled(this.setupTabBtn, this.subTab == 'setup');
+    setToggled(this.inspectTabBtn, this.subTab == 'inspect');
+    this.planPane.style.display = this.subTab == 'plan' ? '' : 'none';
+    this.setupPane.style.display = this.subTab == 'setup' ? '' : 'none';
+    this.inspectPane.style.display = this.subTab == 'inspect' ? '' : 'none';
+  }
+
+  // ---- File loading
+
+  /** Opens a local browser `File` object (from file input or drag-and-drop). */
+  loadLocalFile(file: File): Promise<void> {
+    if (!isStepFileName(file.name)) {
+      this.reportError(`Unsupported file "${file.name}" (expected .step or .stp)`);
+      return Promise.resolve();
+    }
+    this.restoredLastSession = true;
+    const token = ++this.loadToken;
+    this.startLoading(`Reading ${file.name}\u2026`);
+    return readFileBytes(file)
+        .then(bytes => this.parseAndDisplay(token, bytes, file.name, 'local'))
+        .catch(err => this.handleLoadFailure(token, file.name, err));
+  }
+
+  /** Downloads and loads a STEP file from the FluidNC SD card. */
+  loadFromSD(file: FSFile): Promise<void> {
+    if (!isStepFileName(file.name)) {
+      this.reportError(`Unsupported file "${file.name}" (expected .step or .stp)`);
+      return Promise.resolve();
+    }
+    this.restoredLastSession = true;
+    const token = ++this.loadToken;
+    this.startLoading(`Downloading ${file.name}\u2026`);
+    return fetch(serverUrl(`/SD${encodePath(file.path)}`))
+        .then(res => {
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status} ${res.statusText}`.trim());
+          }
+          return res.arrayBuffer();
+        })
+        .then(buf => this.parseAndDisplay(token, new Uint8Array(buf), file.name, 'sd', file.path))
+        .catch(err => this.handleLoadFailure(token, file.path, err));
+  }
+
+  private async restoreLastSession(): Promise<void> {
+    const token = this.loadToken;
+    const session = await loadLastCamSession();
+    if (!session || token != this.loadToken || this.model || this.loading) {
+      return;
+    }
+    this.startLoading(`Restoring ${session.fileName}\u2026`);
+    try {
+      await this.parseAndDisplay(token, session.bytes, session.fileName, session.source, session.sourcePath, true);
+    } catch {
+      if (token == this.loadToken) {
+        this.loading = false;
+        this.renderState();
+      }
+      void clearLastCamSession();
+    }
+  }
+
+  private openSdDialog() {
+    new FSDialog(FSType.SDCard, file => {
+      void this.loadFromSD(file);
+    }, f => isStepFileName(f.name));
+  }
+
+  private async parseAndDisplay(
+      token: number,
+      bytes: Uint8Array,
+      fileName: string,
+      source: 'local' | 'sd',
+      sourcePath?: string,
+      fromRestore = false,
+  ) {
+    if (token != this.loadToken) {
+      return;
+    }
+    if (bytes.byteLength == 0) {
+      throw new Error('STEP file is empty');
+    }
+    const raw = await parseStepBytes(bytes, status => {
+      if (token == this.loadToken) {
+        this.loadingEl.textContent = status;
+      }
+    });
+    if (token != this.loadToken) {
+      return;
+    }
+    const model = buildStepModel(raw, fileName, source, sourcePath);
+    const fingerprint = stepFingerprint(bytes);
+    const restored = loadModelPlan(fingerprint, model);
+    this.loading = false;
+    this.simCache.clear();
+    this.opDeviations.clear();
+    this.planDeviations.clear();
+    this.exitOpSimulation(true);
+    this.model = model;
+    this.stepBytes = bytes;
+    this.currentFingerprint = fingerprint;
+    this.selectedFaces = [];
+    this.selectedEdges = [];
+    this.partVisible = model.parts.map(() => true);
+    this.previousInteractionId = undefined;  // start fresh model context for the agent
+    this.cancelPendingCards();
+    if (restored) {
+      this.activeSetupName = restored.activeSetupName ?? restored.plan.setups[0]?.name ?? 'Setup 1';
+      this.setPlan(restored.plan, false);
+    } else {
+      this.setPlan(emptyPlan(model), false);  // guess Setup 1 from the loaded part's shape ([R106], [R109])
+    }
+    this.hideAlert();
+
+    const viewer = this.ensureViewer();
+    if (viewer) {
+      viewer.setShowEdges(this.showEdges);
+      viewer.setShowAxes(this.showAxes);
+      viewer.setModel(model);
+      this.syncSetupOverlay();
+    } else if (this.viewerError) {
+      this.showAlert(this.viewerError);
+    }
+    this.renderState();
+    if (!fromRestore) {
+      void saveLastCamSession({fileName, source, sourcePath, bytes});
+    }
+  }
+
+  private startLoading(status: string) {
+    this.loading = true;
+    this.hideAlert();
+    this.loadingEl.textContent = status;
+    this.renderState();
+  }
+
+  private handleLoadFailure(token: number, label: string, err: unknown) {
+    if (token != this.loadToken) {
+      return;
+    }
+    this.loading = false;
+    const detail = err instanceof Error ? err.message : String(err);
+    this.reportError(`${label}: ${detail}`);
+    this.renderState();
+  }
+
+  private reportError(text: string) {
+    this.showAlert(text);
+    messages.error(`STEP viewer: ${text}`);
+  }
+
+  private showAlert(text: string) {
+    this.alertEl.textContent = text;
+    this.alertEl.style.display = '';
+  }
+
+  private hideAlert() {
+    this.alertEl.textContent = '';
+    this.alertEl.style.display = 'none';
+  }
+
+  private ensureViewer(): StepViewer3D | undefined {
+    if (!this.viewer && this.holder.isConnected) {
+      try {
+        this.viewer = new StepViewer3D(this.holder, (sel: SelectionSnapshot) => {
+          this.selectedFaces = sel.faces;
+          this.selectedEdges = sel.edges;
+          this.renderSelectionViews();
+        });
+        this.viewer.onHoverChanged = edge => this.renderHover(edge);
+        this.viewer.setShowEdges(this.showEdges);
+        this.viewer.setShowAxes(this.showAxes);
+        this.viewerError = undefined;
+      } catch (e) {
+        this.viewerError = `3D preview unavailable: ${e}`;
+      }
+    }
+    return this.viewer;
+  }
+
+  private setShowEdges(show: boolean) {
+    this.showEdges = show;
+    setToggled(this.edgesToolbarBtn, show);
+    setToggled(this.edgesBtn, show);
+    this.viewer?.setShowEdges(show);
+  }
+
+  private setShowAxes(show: boolean) {
+    this.showAxes = show;
+    setToggled(this.axesBtn, show);
+    this.viewer?.setShowAxes(show);
+  }
+
+  private wireDragAndDrop() {
+    this.previewElement.addEventListener('dragover', ev => {
+      ev.preventDefault();
+      this.previewElement.classList.add(dragOverClass.name);
+    });
+    this.previewElement.addEventListener('dragleave', () => {
+      this.previewElement.classList.remove(dragOverClass.name);
+    });
+    this.previewElement.addEventListener('drop', ev => {
+      ev.preventDefault();
+      this.previewElement.classList.remove(dragOverClass.name);
+      const file = ev.dataTransfer?.files?.[0];
+      if (file) {
+        void this.loadLocalFile(file);
+      }
+    });
+  }
+
+  // ---- Selection coordination (shared by mouse taps, Inspect UI, and AI agent tools)
+
+  private applyFaceSelection(ids: number[], mode: 'replace' | 'add' | 'remove', focus: boolean): number[] {
+    if (this.simActive) {
+      this.exitOpSimulation(true);
+    }
+    if (!this.model) {
+      this.selectedFaces = [];
+      this.viewer?.selectFaces([]);
+      this.renderSelectionViews();
+      return [];
+    }
+    const current = this.selectedFaces.map(f => f.id);
+    let nextIds: number[];
+    if (mode == 'add') {
+      nextIds = [...new Set([...current, ...ids])];
+    } else if (mode == 'remove') {
+      const rm = new Set(ids);
+      nextIds = current.filter(id => !rm.has(id));
+    } else {
+      nextIds = [...new Set(ids)];
+    }
+    const validIds = nextIds.filter(id => id >= 1 && id <= this.model!.faces.length);
+    this.selectedFaces = validIds.map(id => this.model!.faces[id - 1]);
+    this.viewer?.selectFaces(validIds);
+    if (focus && validIds.length > 0) {
+      this.viewer?.focusSelection();
+    }
+    this.renderSelectionViews();
+    return validIds;
+  }
+
+  private applyEdgeSelection(ids: number[], mode: 'replace' | 'add' | 'remove', focus: boolean): number[] {
+    if (this.simActive) {
+      this.exitOpSimulation(true);
+    }
+    if (!this.model) {
+      this.selectedEdges = [];
+      this.viewer?.selectEdges([]);
+      this.renderSelectionViews();
+      return [];
+    }
+    const current = this.selectedEdges.map(e => e.id);
+    let nextIds: number[];
+    if (mode == 'add') {
+      nextIds = [...new Set([...current, ...ids])];
+    } else if (mode == 'remove') {
+      const rm = new Set(ids);
+      nextIds = current.filter(id => !rm.has(id));
+    } else {
+      nextIds = [...new Set(ids)];
+    }
+    const validIds = nextIds.filter(id => id >= 1 && id <= this.model!.edges.length);
+    this.selectedEdges = validIds.map(id => this.model!.edges[id - 1]);
+    this.viewer?.selectEdges(validIds);
+    if (focus && validIds.length > 0) {
+      this.viewer?.focusSelection();
+    }
+    this.renderSelectionViews();
+    return validIds;
+  }
+
+  private clearAllSelection() {
+    this.selectedFaces = [];
+    this.selectedEdges = [];
+    this.viewer?.clearSelection();
+    this.renderSelectionViews();
+  }
+
+  private buildAgentContext(): CamAgentContext {
+    return {
+      model: this.model,
+      selectedFaceIds: this.selectedFaces.map(f => f.id),
+      selectedEdgeIds: this.selectedEdges.map(e => e.id),
+      partVisible: [...this.partVisible],
+      showEdges: this.showEdges,
+      showAxes: this.showAxes,
+      selectFaces: (ids, mode, focus) => this.applyFaceSelection(ids, mode, focus),
+      selectEdges: (ids, mode, focus) => this.applyEdgeSelection(ids, mode, focus),
+      clearSelection: () => this.clearAllSelection(),
+      setView: opts => {
+        if (opts.showEdges != undefined) {
+          this.setShowEdges(opts.showEdges);
+        }
+        if (opts.showAxes != undefined) {
+          this.setShowAxes(opts.showAxes);
+        }
+        if (opts.partVisibility) {
+          for (const pv of opts.partVisibility) {
+            this.partVisible[pv.partIndex] = pv.visible;
+            this.viewer?.setPartVisible(pv.partIndex, pv.visible);
+          }
+          this.renderParts();
+        }
+        if (opts.view == 'fit') {
+          this.viewer?.fit();
+        } else if (opts.view == 'selection') {
+          this.viewer?.focusSelection();
+        } else if (opts.view) {
+          this.viewer?.setView(opts.view);
+        }
+      },
+      captureViewport: view => this.viewer?.capturePngBase64(view),
+      plan: this.plan,
+      commitPlan: plan => this.setPlan(plan),
+      activeSetupName: this.activeSetup().name,
+      selectSetup: name => this.selectSetup(name),
+      ...(getCamBridge() && this.model && this.stepBytes ? {
+        simulateOperations: (ops, opts) => this.agentSimulateOperations(ops, opts),
+        captureSimulation: (outcome, opts) => this.viewer?.captureSimulatedStockPng({
+          evalSetup: outcome.evalSetup,
+          stockMesh: outcome.stockMesh,
+          gcodeModel: outcome.gcodeModel,
+          showPaths: opts.showToolpath,
+        }, opts.view),
+      } : {}),
+    };
+  }
+
+  /**
+   * Agent `simulate_operations` backend ([R123]): generates + simulates one setup's supported ops
+   * through the same per-selection cache as the op-card stock preview ([R119]), so tapping those
+   * cards afterwards shows the stock instantly. Never touches the live viewport or the machine.
+   */
+  private async agentSimulateOperations(
+      ops: PlanOperation[],
+      opts: { gougeCheck: boolean, deviationCheck?: boolean, signal?: AbortSignal },
+  ): Promise<OpSimOutcome> {
+    const model = this.model;
+    const bytes = this.stepBytes;
+    const plan = this.plan;
+    if (!model || !bytes) {
+      return {ok: false, error: 'No STEP model is loaded.'};
+    }
+    const key = this.opsSimCacheKey(ops);
+    const cached = this.simCache.get(key);
+    if (cached && (!opts.gougeCheck || cached.gouge?.checked) && (!opts.deviationCheck || cached.deviations)) {
+      return cached;
+    }
+    const outcome = await simulatePlanOperations(plan, ops, model, bytes, {
+      gougeCheck: opts.gougeCheck, deviationCheck: opts.deviationCheck, signal: opts.signal,
+    });
+    if (outcome.ok && !opts.signal?.aborted && this.plan === plan && this.model === model) {
+      this.simCache.set(key, outcome);
+      this.recordDeviations(outcome);
+    }
+    return outcome;
+  }
+
+  /** Stores the deviation verdicts of a simulation for the op cards and re-renders them ([R126]). */
+  private recordDeviations(outcome: Extract<OpSimOutcome, { ok: true }>) {
+    if (!outcome.deviations || outcome.deviations.length == 0) return;
+    for (const d of outcome.deviations) {
+      this.opDeviations.set(d.opId, d);
+    }
+    if (outcome.planDeviation) {
+      this.planDeviations.set(outcome.planDeviation.setup, outcome.planDeviation);
+    }
+    this.renderPlan();
+  }
+
+  /** Whether every supported op of the setup and the setup itself already have deviation results. */
+  private hasSetupDeviations(setup: string): boolean {
+    return this.planDeviations.has(setup) && this.plan.operations
+        .filter(o => o.setup == setup && SUPPORTED_GENERATE_TYPES.has(o.type))
+        .every(o => this.opDeviations.has(o.id));
+  }
+
+  /** Per-face details of an op's deviation for the plan status line ([R126]). */
+  private deviationDetails(d: OpDeviation): string {
+    const inches = isInchMode();
+    const len = (mm: number) => `${formatStepLength(mm, inches)} ${inches ? 'in' : 'mm'}`;
+    const bits = [`${d.opName}: ${VERDICT_LABELS[d.verdict]}${d.reason ? ` \u2014 ${d.reason}` : ''}`];
+    if (d.note) bits.push(d.note);
+    if (d.leftover?.worst && d.leftover.maxMm != undefined && d.leftover.maxMm > (d.leftover.robustMaxMm ?? d.leftover.maxMm)) {
+      const w = d.leftover.worst;
+      bits.push(`raw max ${len(w.leftoverMm)}${w.faceId ? ` on Face #${w.faceId}` : ''} at X${formatStepLength(w.xMm, inches)} Y${formatStepLength(w.yMm, inches)} Z${formatStepLength(w.zMm, inches)}`);
+    }
+    if (d.gouge && d.gouge.volumeMm3 > 0) {
+      bits.push(...d.gouge.locations.slice(0, 2).map(l =>
+        `gouge ${len(l.depthMm ?? d.gouge!.maxDepthMm)} at X${formatStepLength(l.xMm, inches)} Y${formatStepLength(l.yMm, inches)} Z${formatStepLength(l.zMinMm, inches)}${l.line ? ` (line ${l.line})` : ''}`));
+    }
+    for (const f of (d.leftover?.faces ?? []).filter(f => f.inTolPercent < 100).slice(0, 3)) {
+      bits.push(`Face #${f.faceId} ${f.kind}: max ${len(f.robustMaxMm ?? f.maxMm)}, ${Math.round(f.inTolPercent)}% in tol${f.restPercent + f.undercutPercent >= 50 ? ' (rest material)' : ''}`);
+    }
+    return bits.join(' \u00b7 ');
+  }
+
+  /** The compact verification row under an op card's parameter table ([R126]). */
+  private renderVerifyRow(d: OpDeviation): HTMLElement {
+    const inches = isInchMode();
+    const len = (mm: number) => `${formatStepLength(mm, inches)} ${inches ? 'in' : 'mm'}`;
+    const badge = panel('', verifyBadgeClasses[d.verdict], VERDICT_LABELS[d.verdict]);
+    badge.classList.add('camVerifyBadge');
+    badge.title = [d.reason, d.note].filter(Boolean).join(' \u00b7 ');
+    badge.onclick = ev => {
+      ev.stopPropagation();
+      this.planStatus = {kind: d.verdict == 'pass' ? 'info' : 'error', text: this.deviationDetails(d)};
+      this.renderPlan();
+    };
+    const items: HTMLElement[] = [badge];
+    if (d.gouge) items.push(panel('', verifyItemClass, `Gouge ${len(d.gouge.maxDepthMm)}`));
+    if (d.leftover?.checked && d.leftover.maxMm != undefined) {
+      // robust headline ([R128]); the raw max and its location are in the tooltip and details
+      const robust = d.leftover.robustMaxMm ?? d.leftover.maxMm;
+      const left = panel('', verifyItemClass, `Leftover max ${len(robust)}`);
+      const w = d.leftover.worst;
+      left.title = `Raw max ${len(d.leftover.maxMm)}${w?.faceId ? ` on Face #${w.faceId}` : ''}${w ? ` at X${formatStepLength(w.xMm, inches)} Y${formatStepLength(w.yMm, inches)} Z${formatStepLength(w.zMm, inches)}` : ''}`;
+      items.push(left);
+      items.push(panel('', verifyItemClass, `Tolerance ${Math.round(d.leftover.inTolPercent ?? 0)}%`));
+    }
+    for (const l of d.leftover?.leftForLater ?? []) {
+      const pos = this.plan.operations.findIndex(o => o.id == l.id);
+      const later = panel('', verifyItemClass, `\u2192 ${len(l.robustMaxMm)} left for op ${pos >= 0 ? pos + 1 : l.id}`);
+      later.classList.add('camVerifyLater');
+      later.title = l.name;
+      items.push(later);
+    }
+    const row = panel('', verifyRowClass, items);
+    row.classList.add('camPlanVerify');
+    row.dataset.verdict = d.verdict;
+    return row;
+  }
+
+  // ---- AI Assistant chat execution
+
+  private submitInput(): Promise<void> {
+    const q = this.chatInput.value.trim();
+    if (!q || this.chatInFlight) {
+      return Promise.resolve();
+    }
+    this.chatInput.value = '';
+    return this.submitQuestion(q);
+  }
+
+  private submitQuestion(question: string): Promise<void> {
+    const trimmed = question.trim();
+    if (!trimmed || this.chatInFlight) {
+      return Promise.resolve();
+    }
+    const turn: ChatTurn = {
+      question: trimmed,
+      toolsUsed: [],
+      cards: [],
+      pending: true,
+    };
+    this.replyExpanded = false;
+    this.chatTurns.push(turn);
+    return this.executeTurn(turn);
+  }
+
+  private retryTurn(turn: ChatTurn): Promise<void> {
+    if (this.chatInFlight) {
+      return Promise.resolve();
+    }
+    this.replyExpanded = false;
+    turn.error = undefined;
+    turn.answer = undefined;
+    turn.toolsUsed = [];
+    turn.cards = [];
+    turn.pending = true;
+    return this.executeTurn(turn);
+  }
+
+  private async executeTurn(turn: ChatTurn): Promise<void> {
+    this.chatInFlight = true;
+    this.chatAbort = new AbortController();
+    const signal = this.chatAbort.signal;
+    this.renderChatPanel();
+
+    try {
+      const res = await runCamAgentTurn({
+        question: turn.question,
+        previousInteractionId: this.previousInteractionId,
+        apiKey: preferences.geminiApiKey(),
+        model: preferences.geminiModel(),
+        thinkingLevel: preferences.geminiThinkingLevel(),
+        getContext: () => this.buildAgentContext(),
+        onToolUsed: badge => {
+          turn.toolsUsed.push(badge);
+          this.renderChatPanel();
+        },
+        refreshToolTable: () => refreshTools(),
+        onRequestConfirmation: action => new Promise<CamWriteResult>(resolve => {
+          turn.cards.push({action, status: 'pending', resolve});
+          this.renderChatPanel();
+        }),
+        signal,
+      });
+      this.previousInteractionId = res.interactionId || this.previousInteractionId;
+      turn.answer = res.answer;
+    } catch (err) {
+      if (err instanceof Error && err.name == 'AbortError') {
+        turn.error = 'Cancelled.';
+      } else {
+        turn.error = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      turn.pending = false;
+      this.chatInFlight = false;
+      this.chatAbort = undefined;
+      this.renderChatPanel();
+    }
+  }
+
+  private abortChat() {
+    this.cancelPendingCards();
+    this.chatAbort?.abort();
+  }
+
+  /** Cancels every card still waiting for Apply/Cancel (Stop, Clear, a new model). */
+  private cancelPendingCards() {
+    for (const turn of this.chatTurns) {
+      for (const card of turn.cards) {
+        if (card.status == 'pending') {
+          card.status = 'cancelled';
+          card.resolve({status: 'cancelled'});
+        }
+      }
+    }
+  }
+
+  private async applyCard(card: WriteCard) {
+    if (card.status != 'pending') {
+      return;
+    }
+    card.status = 'applying';
+    this.renderChatPanel();
+    const result = machineLocked()
+        ? {status: 'error' as const, error: 'The tool table cannot be changed while a program runs or is held.'}
+        : await applyCamWriteAction(card.action);
+    card.status = result.status == 'applied' ? 'applied' : 'error';
+    card.error = result.error;
+    card.resolve(result);
+    this.renderChatPanel();
+  }
+
+  private cancelCard(card: WriteCard) {
+    if (card.status != 'pending') {
+      return;
+    }
+    card.status = 'cancelled';
+    card.resolve({status: 'cancelled'});
+    this.renderChatPanel();
+  }
+
+  private clearChat() {
+    this.cancelPendingCards();
+    this.chatAbort?.abort();
+    this.chatAbort = undefined;
+    this.chatInFlight = false;
+    this.chatTurns = [];
+    this.replyExpanded = false;
+    this.previousInteractionId = undefined;
+    this.renderChatPanel();
+  }
+
+  // ---- Rendering
+
+  private renderState() {
+    this.renderSetup();
+    this.renderPlan();  // lengths follow the display units
+    const inches = isInchMode();
+    const unit = inches ? 'in' : 'mm';
+    const hasModel = !!this.model;
+
+    this.clearBtn.disabled = !hasModel && !this.loading;
+    this.loadingEl.style.display = this.loading ? 'flex' : 'none';
+    this.emptyEl.style.display = !hasModel && !this.loading ? 'flex' : 'none';
+    this.detailsEl.style.display = hasModel ? '' : 'none';
+
+    if (!this.model) {
+      this.titleEl.textContent = 'CAM';
+      this.metaEl.textContent = '';
+      this.infoEl.replaceChildren();
+      this.faceInfoEl.replaceChildren();
+      this.partsEl.replaceChildren();
+      this.renderChatPanel();
+      return;
+    }
+
+    const m = this.model;
+    const dx = formatStepLength(m.size[0], inches);
+    const dy = formatStepLength(m.size[1], inches);
+    const dz = formatStepLength(m.size[2], inches);
+    const partLabel = `${m.parts.length} ${m.parts.length == 1 ? 'part' : 'parts'}`;
+    const faceLabel = `${m.faces.length} ${m.faces.length == 1 ? 'face' : 'faces'}`;
+    const edgeLabel = `${m.edges.length} ${m.edges.length == 1 ? 'edge' : 'edges'}`;
+
+    this.titleEl.textContent = m.fileName;
+    this.metaEl.textContent = `${dx} \u00d7 ${dy} \u00d7 ${dz} ${unit} \u00b7 ${partLabel} \u00b7 ${faceLabel}`;
+
+    const srcText = m.source == 'sd' ? `SD: ${m.sourcePath ?? m.fileName}` : 'Local file';
+    const fmtRange = (a: number, b: number) => `${formatStepLength(a, inches)} .. ${formatStepLength(b, inches)} ${unit}`;
+
+    this.infoEl.replaceChildren(
+        panel('', cardHeaderClass, 'Model'),
+        kvRow('File', m.fileName),
+        kvRow('Source', srcText),
+        kvRow('Size', `${dx} \u00d7 ${dy} \u00d7 ${dz} ${unit}`),
+        kvRow('X bounds', fmtRange(m.bounds.min[0], m.bounds.max[0])),
+        kvRow('Y bounds', fmtRange(m.bounds.min[1], m.bounds.max[1])),
+        kvRow('Z bounds', fmtRange(m.bounds.min[2], m.bounds.max[2])),
+        kvRow('Topology', `${partLabel} \u00b7 ${faceLabel} \u00b7 ${edgeLabel}`),
+    );
+
+    this.renderSelectionViews();
+    this.renderParts();
+    this.renderChatPanel();
+  }
+
+  private renderSelectionViews() {
+    this.renderFaceInfo();
+    this.renderSelectionBar();
+    this.renderSetup();
+  }
+
+  /** The label at the bottom of the viewport describing the edge under the pointer ([R103]). */
+  private renderHover(edge: StepEdge | undefined) {
+    if (!edge) {
+      this.hoverEl.style.display = 'none';
+      this.hoverEl.textContent = '';
+      return;
+    }
+    const inches = isInchMode();
+    const unit = inches ? 'in' : 'mm';
+    const geometry = edge.kind == 'circular' && edge.radius != undefined
+        ? `${edge.closed ? 'Circle' : 'Arc'} R${formatStepLength(edge.radius, inches)}`
+        : edge.kind == 'straight' ? 'Straight' : 'Curved';
+    this.hoverEl.textContent = `Edge #${edge.id} \u00b7 ${geometry} \u00b7 ${formatStepLength(edge.length, inches)} ${unit}`;
+    this.hoverEl.style.display = '';
+  }
+
+  private renderSelectionBar() {
+    const fCount = this.selectedFaces.length;
+    const eCount = this.selectedEdges.length;
+    if (!this.model || (fCount == 0 && eCount == 0)) {
+      this.selectionBarEl.style.display = 'none';
+      this.selectionBarEl.replaceChildren();
+      return;
+    }
+    const parts: string[] = [];
+    if (fCount == 1) {
+      parts.push(`Face #${this.selectedFaces[0].id}`);
+    } else if (fCount > 1) {
+      parts.push(`${fCount} faces`);
+    }
+    if (eCount == 1) {
+      parts.push(`Edge #${this.selectedEdges[0].id}`);
+    } else if (eCount > 1) {
+      parts.push(`${eCount} edges`);
+    }
+    const labelEl = panel('', selectionBarTextClass, `Selected: ${parts.join(' \u00b7 ')}`);
+    const barBtns: HTMLElement[] = [labelEl];
+    if (eCount > 0) {
+      barBtns.push(button('cam-select-contour', 'Contour', 'Select the full connected edge contour (or double-click an edge)',
+          () => this.selectEdgeContour(), '', selectionBarBtnClass));
+    }
+    const inspectBtn = button('', 'Inspect', 'Show selection details', () => this.setSubTab('inspect'), '', selectionBarBtnClass);
+    const clearBtn = button('', '\u00d7', 'Clear selection', () => this.clearAllSelection(), '', miniBtnClass);
+    barBtns.push(inspectBtn, clearBtn);
+    this.selectionBarEl.style.display = 'flex';
+    this.selectionBarEl.replaceChildren(...barBtns);
+  }
+
+  /** Expands the currently selected edge(s) to their full connected contour(s) ([R103]). */
+  private selectEdgeContour() {
+    if (!this.model || this.selectedEdges.length == 0) {
+      return;
+    }
+    const up = evaluateSetup(this.activeSetup(), this.model).basis[2];
+    const expanded: number[] = [];
+    for (const e of this.selectedEdges) {
+      for (const id of traceEdgeContour(this.model, e.id, up)) {
+        if (!expanded.includes(id)) {
+          expanded.push(id);
+        }
+      }
+    }
+    if (expanded.length > 0) {
+      this.applyEdgeSelection(expanded, 'replace', false);
+    }
+  }
+
+  private renderFaceInfo() {
+    if (!this.model) {
+      this.faceInfoEl.replaceChildren();
+      return;
+    }
+    const fCount = this.selectedFaces.length;
+    const eCount = this.selectedEdges.length;
+
+    if (fCount == 0 && eCount == 0) {
+      this.faceInfoEl.replaceChildren(
+          panel('', cardHeaderClass, 'Selection'),
+          panel('', hintTextClass, 'Click a face or edge on the model (Shift+click to add) or ask the Assistant'),
+      );
+      return;
+    }
+
+    const inches = isInchMode();
+    const unit = inches ? 'in' : 'mm';
+    const ev = evaluateSetup(this.activeSetup(), this.model);
+    const fmtWork = (pt: Vec3) => {
+      const w = ev.modelToWork(pt);
+      const scale = inches ? 1 / 25.4 : 1;
+      const d = inches ? 4 : 3;
+      const fmt = (v: number) => {
+        const s = (v * scale).toFixed(d);
+        return s == `-${(0).toFixed(d)}` ? (0).toFixed(d) : s;
+      };
+      return `X${fmt(w[0])} Y${fmt(w[1])} Z${fmt(w[2])}`;
+    };
+    const deselectBtn = button('step-face-clear', '\u00d7', 'Clear selection',
+        () => this.clearAllSelection(), '', miniBtnClass);
+
+    const rows: HTMLElement[] = [];
+
+    if (fCount == 1 && eCount == 0) {
+      const face = this.selectedFaces[0];
+      const fdx = formatStepLength(face.bounds.max[0] - face.bounds.min[0], inches);
+      const fdy = formatStepLength(face.bounds.max[1] - face.bounds.min[1], inches);
+      const fdz = formatStepLength(face.bounds.max[2] - face.bounds.min[2], inches);
+      const surfaceText = face.surfaceType == 'planar' && face.normal
+          ? `Planar (${describeNormal(face.normal)})`
+          : face.surfaceType == 'cylindrical' && face.radius != undefined && face.axis
+              ? `Cylindrical (R=${formatStepLength(face.radius, inches)} ${unit}, ${describeNormal(face.axis)})`
+              : 'Curved';
+
+      rows.push(
+          panel('', cardHeaderRowClass, [panel('', cardHeaderClass, `Face #${face.id}`), deselectBtn]),
+          kvRow('Part', face.meshName),
+          kvRow('Surface', surfaceText),
+          kvRow('Area', formatStepArea(face.area, inches)),
+          kvRow('Size', `${fdx} \u00d7 ${fdy} \u00d7 ${fdz} ${unit}`),
+      );
+      if (face.planar && face.normal && Math.abs(face.normal[2]) >= 0.9995) {
+        rows.push(kvRow('Z level', `${formatStepLength(face.bounds.min[2], inches)} ${unit}`));
+      }
+      rows.push(kvRow('Work', fmtWork(face.surfaceType == 'cylindrical' && face.center ? face.center : face.centroid)));
+      if (face.edgeIds.length > 0) {
+        rows.push(kvRow('Edges', face.edgeIds.slice(0, 8).map(id => `#${id}`).join(', ')
+            + (face.edgeIds.length > 8 ? ` (+${face.edgeIds.length - 8})` : '')));
+      }
+    } else if (eCount == 1 && fCount == 0) {
+      const edge = this.selectedEdges[0];
+      const kindText = edge.kind == 'circular' && edge.radius != undefined
+          ? `${edge.closed ? 'Circle' : 'Arc'} (R=${formatStepLength(edge.radius, inches)} ${unit})`
+          : edge.kind == 'straight' && edge.direction
+              ? `Straight (${describeNormal(edge.direction)})`
+              : 'Curved';
+      rows.push(
+          panel('', cardHeaderRowClass, [panel('', cardHeaderClass, `Edge #${edge.id}`), deselectBtn]),
+          kvRow('Part', edge.meshName),
+          kvRow('Geometry', kindText),
+          kvRow('Length', `${formatStepLength(edge.length, inches)} ${unit}`),
+          ...(edge.kind == 'circular' && edge.center ? [kvRow('Work', fmtWork(edge.center))] : []),
+          kvRow('Faces', edge.faceIds.map(id => `#${id}`).join(', ') || 'none'),
+      );
+    } else {
+      const titleParts: string[] = [];
+      if (fCount > 0) titleParts.push(`${fCount} ${fCount == 1 ? 'Face' : 'Faces'}`);
+      if (eCount > 0) titleParts.push(`${eCount} ${eCount == 1 ? 'Edge' : 'Edges'}`);
+      rows.push(panel('', cardHeaderRowClass, [panel('', cardHeaderClass, titleParts.join(' & ')), deselectBtn]));
+      if (fCount > 0) {
+        const totalArea = this.selectedFaces.reduce((acc, f) => acc + f.area, 0);
+        rows.push(
+            kvRow('Faces', this.selectedFaces.slice(0, 8).map(f => `#${f.id}`).join(', ')
+                + (fCount > 8 ? ` (+${fCount - 8})` : '')),
+            kvRow('Total area', formatStepArea(totalArea, inches)),
+        );
+      }
+      if (eCount > 0) {
+        const totalLen = this.selectedEdges.reduce((acc, e) => acc + e.length, 0);
+        rows.push(
+            kvRow('Edges', this.selectedEdges.slice(0, 8).map(e => `#${e.id}`).join(', ')
+                + (eCount > 8 ? ` (+${eCount - 8})` : '')),
+            kvRow('Total len', `${formatStepLength(totalLen, inches)} ${unit}`),
+        );
+      }
+    }
+
+    this.faceInfoEl.replaceChildren(...rows);
+  }
+
+  private renderParts() {
+    if (!this.model) {
+      this.partsEl.replaceChildren();
+      return;
+    }
+    const rows: HTMLElement[] = [panel('', cardHeaderClass, `Parts (${this.model.parts.length})`)];
+    this.model.parts.forEach((part, idx) => {
+      const visible = this.partVisible[idx] ?? true;
+      const swatch = panel('', swatchClass);
+      if (part.color) {
+        const [r, g, b] = part.color.map(c => Math.round(c * 255));
+        swatch.style.backgroundColor = `rgb(${r}, ${g}, ${b})`;
+      }
+      const nameEl = panel('', partNameClass, `${part.name} (${part.faces.length}f / ${part.edges.length}e)`);
+      nameEl.title = part.name;
+      const toggleBtn = button(`step-part-${idx}`, visible ? 'Shown' : 'Hidden',
+          `Toggle visibility of ${part.name}`, () => {
+            const next = !(this.partVisible[idx] ?? true);
+            this.partVisible[idx] = next;
+            this.viewer?.setPartVisible(idx, next);
+            this.renderParts();
+          }, '', partToggleBtnClass);
+      setToggled(toggleBtn, visible);
+      rows.push(panel('', partRowClass, [swatch, nameEl, toggleBtn]));
+    });
+    this.partsEl.replaceChildren(...rows);
+  }
+
+  // ---- Setups & work coordinates ([R109]-[R114])
+
+  private activeSetup(): CamSetup {
+    return this.plan.setups.find(s => s.name == this.activeSetupName) ?? this.plan.setups[0];
+  }
+
+  private selectSetup(name: string) {
+    if (!this.plan.setups.some(s => s.name == name)) return;
+    this.activeSetupName = name;
+    if (this.model && this.currentFingerprint) {
+      saveModelPlan(this.currentFingerprint, this.model.fileName, this.plan, this.activeSetupName);
+    }
+    this.syncSetupOverlay();
+    this.renderSetup();
+    this.renderFaceInfo();
+  }
+
+  private syncSetupOverlay() {
+    if (this.model) {
+      this.viewer?.setSetupOverlay(evaluateSetup(this.activeSetup(), this.model));
+    } else {
+      this.viewer?.setSetupOverlay(undefined);
+    }
+  }
+
+  private mutateActiveSetup(edit: (s: CamSetup) => void) {
+    const cur = this.activeSetup();
+    const copy = cloneSetup(cur, cur.name);
+    edit(copy);
+    if (isRoundStock(copy.stock.shape)) {
+      copy.originXY = 'centre';
+    }
+    const setups = this.plan.setups.map(s => s.name == copy.name ? copy : s);
+    this.setPlan({...this.plan, setups});
+  }
+
+  private renderSetup() {
+    const scrollTop = this.setupListEl?.scrollTop ?? 0;
+    if (!this.model) {
+      this.setupListEl = panel('', setupListClass, [
+        panel('cam-setup-empty', cardClass, [
+          panel('', cardHeaderClass, 'No model loaded'),
+          panel('', hintTextClass, 'Open a STEP file to configure setups, stock, and work coordinates.'),
+        ]),
+      ]);
+      this.setupPane.replaceChildren(this.setupListEl);
+      return;
+    }
+
+    const setup = this.activeSetup();
+    const ev = evaluateSetup(setup, this.model);
+    const inches = isInchMode();
+    const unit = inches ? 'in' : 'mm';
+    const toDisp = (mm: number) => Number((inches ? mm / 25.4 : mm).toFixed(inches ? 4 : 2));
+    const fromDisp = (v: number) => inches ? v * 25.4 : v;
+
+    // 1. Setup selector, WCS, and summary
+    const select = document.createElement('select');
+    select.id = 'cam-setup-select';
+    select.className = setupSelectClass.name;
+    for (const s of this.plan.setups) {
+      const opt = document.createElement('option');
+      opt.value = s.name;
+      opt.textContent = `${s.name} (${s.wcs})`;
+      opt.selected = s.name == setup.name;
+      select.appendChild(opt);
+    }
+    select.onchange = () => this.selectSetup(select.value);
+
+    const addBtn = button('cam-setup-add', 'Add setup', 'Copy the selected setup', () => {
+      const res = addSetupCopy(this.plan, setup.name);
+      if (res.ok && res.setup) {
+        this.activeSetupName = res.setup.name;
+        this.setPlan(res.plan);
+      }
+    }, '', setupSmallBtnClass);
+
+    const usedByOp = this.plan.operations.some(op => op.setup == setup.name);
+    const removeBtn = button('cam-setup-remove', 'Remove',
+        usedByOp ? 'Cannot remove a setup used by operations' : 'Remove this setup', () => {
+          const res = removeSetup(this.plan, {name: setup.name});
+          if (res.ok) this.setPlan(res.plan);
+        }, '', setupSmallBtnClass);
+    removeBtn.disabled = this.plan.setups.length <= 1 || usedByOp;
+
+    const wcsBtns = WCS_OPTIONS.map(wcs => {
+      const b = button('', wcs, `Work offset ${wcs}`, () => this.mutateActiveSetup(s => { s.wcs = wcs; }), '', setupSegBtnClass);
+      b.dataset.wcs = wcs;
+      setToggled(b, setup.wcs == wcs);
+      return b;
+    });
+
+    const summaryCard = panel('cam-setup-summary', cardClass, [
+      panel('', setupPickerRowClass, [select, addBtn, removeBtn]),
+      panel('', setupSeg6Class, wcsBtns),
+      kvRow('Stock', formatStockSize(ev, inches)),
+      panel('cam-setup-zero', setupZeroTextClass, `Zero at: ${ev.zeroAt}`),
+    ]);
+
+    // 2. Orientation (up axis or planar face + rotation)
+    const axisBtns = UP_AXES.map(axis => {
+      const label = axis.replace('-', '\u2212');
+      const b = button('', label, `Set ${label} as machine +Z`, () => this.mutateActiveSetup(s => {
+        s.up = {kind: 'axis', axis: axis as UpAxis};
+      }), '', setupSegBtnClass);
+      b.dataset.upAxis = axis;
+      setToggled(b, setup.up.kind == 'axis' && setup.up.axis == axis);
+      return b;
+    });
+
+    const selectedPlanar = this.selectedFaces.length == 1 && this.selectedEdges.length == 0
+        && this.selectedFaces[0].planar && this.selectedFaces[0].normal
+        ? this.selectedFaces[0] : undefined;
+    const useFaceLabel = setup.up.kind == 'face'
+        ? `Using Face #${setup.up.faceId} (Z=0)`
+        : selectedPlanar ? `Use selected face (#${selectedPlanar.id})` : 'Use selected face';
+    const useFaceBtn = button('cam-setup-use-face', useFaceLabel,
+        'Align machine +Z and Z=0 to the selected planar face', () => {
+          if (!selectedPlanar) return;
+          this.mutateActiveSetup(s => { s.up = {kind: 'face', faceId: selectedPlanar.id}; });
+        }, '', setupFullBtnClass);
+    useFaceBtn.disabled = !selectedPlanar;
+    setToggled(useFaceBtn, setup.up.kind == 'face');
+
+    const rotBtns = ROTATION_DEGS.map(deg => {
+      const b = button('', `${deg}\u00b0`, `Rotate ${deg} degrees about +Z`, () => this.mutateActiveSetup(s => {
+        s.rotationDeg = deg;
+      }), '', setupSegBtnClass);
+      b.dataset.rot = String(deg);
+      setToggled(b, setup.rotationDeg == deg);
+      return b;
+    });
+
+    const orientCard = panel('cam-setup-orient', cardClass, [
+      panel('', cardHeaderClass, 'Orientation (Z up)'),
+      panel('', setupSeg6Class, axisBtns),
+      useFaceBtn,
+      panel('', setupSubLabelClass, 'Rotation about Z'),
+      panel('', setupSeg4Class, rotBtns),
+    ]);
+
+    // 3. Stock (box / cylinder / tube, auto / fixed, margins / dimensions)
+    const boxBtn = button('cam-stock-box', 'Box', 'Rectangular box stock', () => this.mutateActiveSetup(s => {
+      s.stock.shape = 'box';
+    }), '', setupSegBtnClass);
+    setToggled(boxBtn, setup.stock.shape == 'box');
+    const cylBtn = button('cam-stock-cylinder', 'Cylinder', 'Cylindrical stock', () => this.mutateActiveSetup(s => {
+      s.stock.shape = 'cylinder';
+      s.originXY = 'centre';
+    }), '', setupSegBtnClass);
+    setToggled(cylBtn, setup.stock.shape == 'cylinder');
+    const tubeBtn = button('cam-stock-tube', 'Tube', 'Hollow tube stock', () => this.mutateActiveSetup(s => {
+      s.stock.shape = 'tube';
+      s.originXY = 'centre';
+    }), '', setupSegBtnClass);
+    setToggled(tubeBtn, setup.stock.shape == 'tube');
+
+    const autoBtn = button('cam-stock-auto', 'Auto', 'Size from model bounds plus margins', () => this.mutateActiveSetup(s => {
+      s.stock.mode = 'auto';
+    }), '', setupSegBtnClass);
+    setToggled(autoBtn, setup.stock.mode == 'auto');
+    const fixedBtn = button('cam-stock-fixed', 'Fixed', 'Fixed stock dimensions', () => this.mutateActiveSetup(s => {
+      s.stock.mode = 'fixed';
+      if (s.stock.lengthMm == undefined) s.stock.lengthMm = Math.round(ev.stockSize[0] * 100) / 100;
+      if (s.stock.widthMm == undefined) s.stock.widthMm = Math.round(ev.stockSize[1] * 100) / 100;
+      if (s.stock.diameterMm == undefined) {
+        const d = ev.stockDiameter ?? Math.hypot(ev.stockSize[0], ev.stockSize[1]);
+        s.stock.diameterMm = Math.round(d * 100) / 100;
+      }
+      if (s.stock.innerDiameterMm == undefined) {
+        const id = ev.stockInnerDiameter ?? (s.stock.diameterMm / 2);
+        s.stock.innerDiameterMm = Math.round(id * 100) / 100;
+      }
+      if (s.stock.heightMm == undefined) s.stock.heightMm = Math.round(ev.stockHeight * 100) / 100;
+    }), '', setupSegBtnClass);
+    setToggled(fixedBtn, setup.stock.mode == 'fixed');
+
+    const numField = (id: string, label: string, mmVal: number, min: number, onCommit: (mm: number) => void, max = 10000) => {
+      const inp = document.createElement('input');
+      inp.id = id;
+      inp.type = 'number';
+      inp.step = inches ? '0.01' : '0.5';
+      inp.min = String(min);
+      inp.value = String(toDisp(mmVal));
+      inp.className = setupNumInputClass.name;
+      inp.onchange = () => {
+        const raw = Number(inp.value);
+        if (!Number.isFinite(raw)) {
+          inp.value = String(toDisp(mmVal));
+          return;
+        }
+        const mm = fromDisp(raw);
+        if (mm < min || mm > max) {
+          inp.value = String(toDisp(mmVal));
+          return;
+        }
+        onCommit(mm);
+      };
+      return panel('', setupFieldClass, [
+        panel('', setupFieldLabelClass, `${label} (${unit})`),
+        inp,
+      ]);
+    };
+
+    const stockFields: HTMLElement[] = [];
+    if (setup.stock.mode == 'auto') {
+      stockFields.push(panel('', setupFields3Class, [
+        numField('cam-margin-side', 'Sides', setup.stock.marginSideMm, 0, mm => this.mutateActiveSetup(s => { s.stock.marginSideMm = mm; })),
+        numField('cam-margin-top', 'Top', setup.stock.marginTopMm, 0, mm => this.mutateActiveSetup(s => { s.stock.marginTopMm = mm; })),
+        numField('cam-margin-bottom', 'Bottom', setup.stock.marginBottomMm, 0, mm => this.mutateActiveSetup(s => { s.stock.marginBottomMm = mm; })),
+      ]));
+    } else if (setup.stock.shape == 'tube') {
+      const outerDia = setup.stock.diameterMm ?? ev.stockDiameter ?? 10;
+      const innerDia = setup.stock.innerDiameterMm ?? ev.stockInnerDiameter ?? Math.max(0.1, outerDia / 2);
+      stockFields.push(panel('', setupFields2Class, [
+        numField('cam-stock-diameter', 'Outer \u00d8', outerDia, 0.2, mm => this.mutateActiveSetup(s => {
+          s.stock.diameterMm = mm;
+          if (s.stock.innerDiameterMm != undefined && s.stock.innerDiameterMm >= mm) {
+            s.stock.innerDiameterMm = Math.max(0.1, Math.round((mm - 0.1) * 100) / 100);
+          }
+        })),
+        numField('cam-stock-inner-diameter', 'Inner \u00d8', innerDia, 0.1, mm => this.mutateActiveSetup(s => {
+          s.stock.innerDiameterMm = mm;
+        }), Math.max(0.1, outerDia - 0.1)),
+        numField('cam-stock-height', 'Height', setup.stock.heightMm ?? ev.stockHeight, 0.1, mm => this.mutateActiveSetup(s => { s.stock.heightMm = mm; })),
+        numField('cam-margin-top', 'Top +', setup.stock.marginTopMm, 0, mm => this.mutateActiveSetup(s => { s.stock.marginTopMm = mm; })),
+      ]));
+    } else if (setup.stock.shape == 'cylinder') {
+      stockFields.push(panel('', setupFields3Class, [
+        numField('cam-stock-diameter', 'Diameter', setup.stock.diameterMm ?? ev.stockDiameter ?? 10, 0.1, mm => this.mutateActiveSetup(s => { s.stock.diameterMm = mm; })),
+        numField('cam-stock-height', 'Height', setup.stock.heightMm ?? ev.stockHeight, 0.1, mm => this.mutateActiveSetup(s => { s.stock.heightMm = mm; })),
+        numField('cam-margin-top', 'Top +', setup.stock.marginTopMm, 0, mm => this.mutateActiveSetup(s => { s.stock.marginTopMm = mm; })),
+      ]));
+    } else {
+      stockFields.push(panel('', setupFields2Class, [
+        numField('cam-stock-length', 'Length X', setup.stock.lengthMm ?? ev.stockSize[0], 0.1, mm => this.mutateActiveSetup(s => { s.stock.lengthMm = mm; })),
+        numField('cam-stock-width', 'Width Y', setup.stock.widthMm ?? ev.stockSize[1], 0.1, mm => this.mutateActiveSetup(s => { s.stock.widthMm = mm; })),
+        numField('cam-stock-height', 'Height Z', setup.stock.heightMm ?? ev.stockHeight, 0.1, mm => this.mutateActiveSetup(s => { s.stock.heightMm = mm; })),
+        numField('cam-margin-top', 'Top +', setup.stock.marginTopMm, 0, mm => this.mutateActiveSetup(s => { s.stock.marginTopMm = mm; })),
+      ]));
+    }
+
+    const stockCard = panel('cam-setup-stock', cardClass, [
+      panel('', cardHeaderClass, 'Stock'),
+      panel('', setupSeg3Class, [boxBtn, cylBtn, tubeBtn]),
+      panel('', setupSeg2Class, [autoBtn, fixedBtn]),
+      ...stockFields,
+    ]);
+
+    // 4. Work origin (XY + Z)
+    const isRound = isRoundStock(setup.stock.shape);
+    const xyBtn = (xy: OriginXY, label: string) => {
+      const b = button('', label, `Set X0 Y0 at ${label.toLowerCase()}`, () => this.mutateActiveSetup(s => {
+        s.originXY = xy;
+      }), '', setupSegBtnClass);
+      b.dataset.originXy = xy;
+      b.disabled = isRound && xy != 'centre';
+      setToggled(b, (isRound ? 'centre' : setup.originXY) == xy);
+      return b;
+    };
+    const xyControls = isRound
+        ? panel('', setupSeg1Class, [xyBtn('centre', setup.stock.shape == 'tube' ? 'Centre (tube axis)' : 'Centre (cylinder axis)')])
+        : panel('', setupOriginGridClass, [
+          xyBtn('back-left', 'Back-left'),
+          panel('', setupGridSpacerClass),
+          xyBtn('back-right', 'Back-right'),
+          panel('', setupGridSpacerClass),
+          xyBtn('centre', 'Centre'),
+          panel('', setupGridSpacerClass),
+          xyBtn('front-left', 'Front-left'),
+          panel('', setupGridSpacerClass),
+          xyBtn('front-right', 'Front-right'),
+        ]);
+
+    const zOptions: Array<[OriginZ, string]> = [
+      ['stock-top', 'Stock top'],
+      ['model-top', 'Model top'],
+      ['stock-bottom', 'Stock bottom'],
+    ];
+    const zControls = setup.up.kind == 'face'
+        ? panel('cam-setup-z-locked', hintTextClass, `Z=0 fixed to Face #${setup.up.faceId}`)
+        : panel('', setupSeg3Class, zOptions.map(([z, label]) => {
+          const b = button('', label, `Set Z0 at ${label.toLowerCase()}`, () => this.mutateActiveSetup(s => {
+            s.originZ = z;
+          }), '', setupSegBtnClass);
+          b.dataset.originZ = z;
+          setToggled(b, setup.originZ == z);
+          return b;
+        }));
+
+    const originCard = panel('cam-setup-origin', cardClass, [
+      panel('', cardHeaderClass, 'Work origin (X0 Y0 Z0)'),
+      panel('', setupSubLabelClass, 'XY origin'),
+      xyControls,
+      panel('', setupSubLabelClass, 'Z origin'),
+      zControls,
+    ]);
+
+    this.setupListEl = panel('', setupListClass, [summaryCard, orientCard, stockCard, originCard]);
+    this.setupPane.replaceChildren(this.setupListEl);
+    this.setupListEl.scrollTop = scrollTop;
+  }
+
+  // ---- Machining plan ([R106]-[R108])
+
+  private setPlan(plan: MachiningPlan, persist = true) {
+    this.plan = plan;
+    this.planStatus = undefined;
+    this.simCache.clear();
+    this.opDeviations.clear();
+    this.planDeviations.clear();
+    this.exitOpSimulation(false);
+    if (!plan.setups.some(s => s.name == this.activeSetupName)) {
+      this.activeSetupName = plan.setups[0]?.name ?? 'Setup 1';
+    }
+    const validIds = new Set(plan.operations.map(o => o.id));
+    for (const id of [...this.selectedOpIds]) {
+      if (!validIds.has(id)) {
+        this.selectedOpIds.delete(id);
+      }
+    }
+    if (persist && this.model && this.currentFingerprint) {
+      saveModelPlan(this.currentFingerprint, this.model.fileName, this.plan, this.activeSetupName);
+    }
+    this.syncSetupOverlay();
+    this.renderSetup();
+    this.renderFaceInfo();
+    this.renderPlan();
+  }
+
+  /** Exits simulated stock preview and returns the 3D viewport to the STEP CAD model ([R119]). */
+  private exitOpSimulation(clearSelectedOps: boolean) {
+    ++this.simToken;
+    this.simActive = false;
+    this.simBarEl.style.display = 'none';
+    if (!this.loading) {
+      this.loadingEl.style.display = 'none';
+    }
+    this.viewer?.setSimulatedStock(undefined);
+    if (clearSelectedOps && this.selectedOpIds.size > 0) {
+      this.selectedOpIds.clear();
+      this.renderPlan();
+    }
+  }
+
+  private opsSimCacheKey(ops: PlanOperation[]): string {
+    const setup = this.plan.setups.find(s => s.name == ops[0].setup) ?? this.plan.setups[0];
+    return JSON.stringify({setup, ops});
+  }
+
+  private applyOpSimulation(outcome: Extract<OpSimOutcome, { ok: true }>) {
+    const viewer = this.ensureViewer();
+    this.simActive = true;
+    this.hoverEl.style.display = 'none';
+    viewer?.setSimulatedStock({
+      evalSetup: outcome.evalSetup,
+      stockMesh: outcome.stockMesh,
+      gcodeModel: outcome.gcodeModel,
+      showPaths: this.simShowPaths,
+    });
+    viewer?.setSimulatedStockVisible(this.simShowStock);
+    // No label in the bar: the simulated operations and any warnings are in its tooltip
+    const namesTitle = `Stock after: ${outcome.label}`;
+    this.simBarEl.dataset.label = namesTitle;
+    this.simBarEl.title = outcome.warnings.length > 0 ? `${namesTitle}\n${outcome.warnings.join('\n')}` : namesTitle;
+    setToggled(this.simStockBtn, this.simShowStock);
+    setToggled(this.simPathsBtn, this.simShowPaths);
+    this.simBarEl.style.display = 'flex';
+  }
+
+  /** Highlights the union of faces & edges of the given operations on the STEP CAD model. */
+  private highlightOperationsOnModel(ops: PlanOperation[]) {
+    const faceIds = [...new Set(ops.flatMap(o => o.faceIds))];
+    const edgeIds = [...new Set(ops.flatMap(o => o.edgeIds))];
+    this.applyFaceSelection(faceIds, 'replace', false);
+    this.applyEdgeSelection(edgeIds, 'replace', false);
+    if (faceIds.length + edgeIds.length > 0) {
+      this.viewer?.focusSelection();
+    }
+  }
+
+  /**
+   * Tapping an operation card toggles it in the multi-selection ([R108], [R119]):
+   * - If no cards remain selected, returns to the STEP CAD model.
+   * - In Electron with 1+ supported selected ops, generates & simulates their combined material
+   *   removal on the setup's raw stock (caching per combination).
+   * - Outside Electron or when only stub ops are selected, highlights the union of their targets.
+   */
+  private toggleOperation(op: PlanOperation) {
+    if (this.selectedOpIds.has(op.id)) {
+      this.selectedOpIds.delete(op.id);
+    } else {
+      this.selectedOpIds.add(op.id);
+    }
+
+    if (this.selectedOpIds.size == 0) {
+      const wasSim = this.simActive || !!this.viewer?.isSimulatedStockActive();
+      this.planStatus = undefined;
+      this.exitOpSimulation(false);
+      if (!wasSim) {
+        this.clearAllSelection();
+      }
+      this.renderPlan();
+      return;
+    }
+
+    const selectedOps = this.plan.operations.filter(o => this.selectedOpIds.has(o.id));
+    const uniqueSetups = [...new Set(selectedOps.map(o => o.setup))];
+    if (uniqueSetups.length == 1 && uniqueSetups[0] != this.activeSetupName && this.plan.setups.some(s => s.name == uniqueSetups[0])) {
+      this.activeSetupName = uniqueSetups[0];
+      this.syncSetupOverlay();
+      this.renderSetup();
+    }
+
+    const hasBridge = !!getCamBridge();
+    const supported = selectedOps.filter(o => SUPPORTED_GENERATE_TYPES.has(o.type));
+    const canSim = hasBridge && supported.length > 0 && !!this.model && !!this.stepBytes;
+    if (!canSim) {
+      this.exitOpSimulation(false);
+      this.planStatus = hasBridge && supported.length == 0
+          ? {kind: 'info', text: `Stock preview is available for contour, pocket, slot and chamfer operations (${selectedOps[0].type} is a stub).`}
+          : undefined;
+      this.highlightOperationsOnModel(selectedOps);
+      this.renderPlan();
+      return;
+    }
+
+    this.planStatus = undefined;
+    this.renderPlan();
+
+    const key = this.opsSimCacheKey(supported);
+    const cached = this.simCache.get(key);
+    if (cached) {
+      ++this.simToken;
+      if (!this.loading) {
+        this.loadingEl.style.display = 'none';
+      }
+      this.applyOpSimulation(cached);
+      this.recordDeviations(cached);
+      return;
+    }
+
+    const token = ++this.simToken;
+    const desc = supported.length == 1 ? supported[0].name : `${supported.length} operations`;
+    this.loadingEl.textContent = `Generating toolpath for ${desc}\u2026`;
+    this.loadingEl.style.display = 'flex';
+    void simulatePlanOperations(this.plan, supported, this.model!, this.stepBytes!, {
+      // the deviation analysis covers the whole setup, so it runs once until the plan changes
+      deviationCheck: !this.hasSetupDeviations(supported[0].setup),
+      onStage: stage => {
+        if (token != this.simToken) return;
+        this.loadingEl.textContent = stage == 'generating'
+            ? `Generating toolpath for ${desc}\u2026`
+            : `Simulating ${desc}\u2026`;
+      },
+    }).then(outcome => {
+      if (token != this.simToken) {
+        return;
+      }
+      if (!this.loading) {
+        this.loadingEl.style.display = 'none';
+      }
+      if (!outcome.ok) {
+        this.exitOpSimulation(false);
+        this.planStatus = {kind: 'error', text: outcome.error};
+        messages.error(`CAM preview: ${outcome.error}`);
+        this.highlightOperationsOnModel(selectedOps);
+        this.renderPlan();
+        return;
+      }
+      this.simCache.set(key, outcome);
+      this.applyOpSimulation(outcome);
+      this.recordDeviations(outcome);
+    });
+  }
+
+  private planToolText(tool: PlanTool): string {
+    return tool.number != undefined ? `T${tool.number} \u00b7 ${tool.description}` : `New \u00b7 ${tool.description}`;
+  }
+
+  private renderPlan() {
+    const plan = this.plan;
+    const n = plan.operations.length;
+    this.planTabBtn.textContent = `Plan (${n})`;
+    this.updateGenerateButton();
+    const inches = isInchMode();
+    const unit = inches ? 'in' : 'mm';
+    const len = (mm: number) => `${formatStepLength(mm, inches)} ${unit}`;
+    const nodes: HTMLElement[] = [];
+
+    if (n == 0 && !plan.name) {
+      this.planListEl = undefined;
+      this.planContentEl.replaceChildren();
+      return;
+    }
+
+    plan.operations.forEach((op, i) => {
+      const remove = button('', '\u00d7', `Remove ${op.name}`, ev => {
+        ev?.stopPropagation?.();
+        const res = removeOperation(this.plan, {id: op.id});
+        if (res.ok) this.setPlan(res.plan);
+      }, '', miniBtnClass);
+      remove.classList.add('camPlanRemove');
+
+      // label/value table: type, setup and tool on full rows, parameters two per row
+      const cell = (label: string, value: string, wide = false, valueClass = planOpValueClass) => {
+        const l = panel('', planOpLabelClass, label);
+        const v = panel('', valueClass, value);
+        if (wide) v.classList.add(planOpWideClass.name);
+        return [l, v];
+      };
+      const params: [string, string][] = [];
+      if (op.side && op.type != 'chamfer') params.push(['Side', op.side == 'inside' ? 'Inside' : 'Outside']);  // chamfer side is found from the part ([R131])
+      if (op.cutDirection) params.push(['Cut', op.cutDirection == 'conventional' ? 'Conv' : 'Climb']);
+      if (op.depthMm != undefined) params.push(['Depth', len(op.depthMm)]);
+      if (op.chamferWidthMm != undefined) params.push(['Chamfer', len(op.chamferWidthMm)]);
+      if (op.extraDepthMm != undefined) params.push(['Extra depth', len(op.extraDepthMm)]);
+      if (op.stepdownMm != undefined) params.push(['Stepdown', len(op.stepdownMm)]);
+      if (op.stepoverPercent != undefined) params.push(['Stepover', `${Math.round(op.stepoverPercent)}%`]);
+      if (op.stockToLeaveMm != undefined) params.push(['Leave', len(op.stockToLeaveMm)]);
+      if (op.toleranceMm != undefined) params.push(['Tol', `\u00b1${len(op.toleranceMm)}`]);
+      if (op.keepToolDown === false) params.push(['Retract', 'Each pass']);
+      if (op.spindleRpm != undefined) params.push(['Spindle', `${Math.round(op.spindleRpm)} RPM`]);
+      if (op.feedMmPerMin != undefined) {
+        params.push(['Feed', inches ? `${(op.feedMmPerMin / 25.4).toFixed(1)} ipm` : `${Math.round(op.feedMmPerMin)} mm/min`]);
+      }
+      const table = panel('', planOpTableClass, [
+        ...cell('Type', operationTypeLabel(op.type), true),
+        ...cell('Setup', op.setup, true),
+        ...cell('Tool', this.planToolText(op.tool), true, op.tool.missing ? planOpToolMissingClass : planOpToolClass),
+        ...params.flatMap(([l, v]) => cell(l, v)),
+      ]);
+
+      const card = panel('', planOpClass, [
+        panel('', planOpHeadClass, [
+          panel('', planOpNumClass, String(i + 1)),
+          panel('', planOpNameClass, op.name),
+          remove,
+        ]),
+        table,
+        ...(this.opDeviations.has(op.id) ? [this.renderVerifyRow(this.opDeviations.get(op.id)!)] : []),
+      ]);
+      card.classList.add('camPlanOp');
+      card.dataset.opId = String(op.id);
+      if (this.selectedOpIds.has(op.id)) card.classList.add(planOpSelectedClass.name);
+      card.onclick = () => this.toggleOperation(op);
+      nodes.push(card);
+    });
+
+    const children: HTMLElement[] = [];
+    // re-rendering (e.g. after tapping a card) keeps the list where the user scrolled it
+    const scrollTop = this.planListEl?.scrollTop ?? 0;
+    this.planListEl = panel('', planListClass, nodes);
+    children.push(this.planListEl);
+    if (this.planStatus) {
+      children.push(panel('cam-plan-status',
+          this.planStatus.kind == 'error' ? planStatusErrorClass : planStatusInfoClass,
+          this.planStatus.text));
+    }
+    this.planContentEl.replaceChildren(...children);
+    this.planListEl.scrollTop = scrollTop;
+  }
+
+  /** Generate G-code in the top bar: shown only in Electron, enabled with a supported operation. */
+  private updateGenerateButton() {
+    const hasBridge = !!getCamBridge();
+    const hasSupported = this.plan.operations.some(o => SUPPORTED_GENERATE_TYPES.has(o.type));
+    this.generateBtn.style.display = hasBridge ? '' : 'none';
+    this.generateBtn.textContent = this.generating ? 'Generating\u2026' : 'Generate G-code';
+    this.generateBtn.title = hasSupported
+        ? 'Generate G-code via FreeCAD and open in Program'
+        : 'Add a contour, pocket, slot or chamfer operation to generate G-code';
+    this.generateBtn.disabled = this.generating || !hasSupported || !this.model || !this.stepBytes || machineLocked();
+  }
+
+  private async generateGCode() {
+    if (this.generating || !this.model || !this.stepBytes || machineLocked()) {
+      return;
+    }
+    this.generating = true;
+    this.planStatus = undefined;
+    this.renderPlan();
+
+    const outcome = await generateContourGCode(this.plan, this.model, this.stepBytes);
+    this.generating = false;
+
+    if (!outcome.ok) {
+      const errMsg = outcome.error || 'Could not generate G-code.';
+      this.planStatus = {kind: 'error', text: errMsg};
+      messages.error(`CAM generate: ${errMsg}`);
+      this.renderPlan();
+      return;
+    }
+
+    const okCount = outcome.operations.filter(o => o.status == 'ok').length;
+    const skippedCount = outcome.operations.filter(o => o.status == 'skipped').length;
+    const secs = outcome.seconds != undefined ? ` in ${outcome.seconds.toFixed(1)} s` : '';
+    const skipNote = skippedCount > 0 ? ` (${skippedCount} skipped)` : '';
+    const info = `Generated ${okCount} ${okCount == 1 ? 'op' : 'ops'}${skipNote}${secs}`;
+    this.planStatus = {kind: 'info', text: info};
+    messages.info(`CAM: ${info} \u2192 ${outcome.fileName}`);
+    if (outcome.tools.length > 0) {
+      replaceTools(outcome.tools);
+    }
+    this.renderPlan();
+    selectTab(TAB_PROGRAM);
+    loadGeneratedGCode(outcome.fileName, outcome.gcode, true);
+  }
+
+  private renderCard(card: WriteCard): HTMLElement {
+    const el = panel('', writeCardClass);
+    el.appendChild(panel('', writeCardTextClass, card.action.description));
+    if (card.status == 'pending') {
+      const apply = button('', 'Apply', `Apply: ${card.action.description}`, () => void this.applyCard(card), '', writeCardApplyClass);
+      const cancel = button('', 'Cancel', 'Cancel this change', () => this.cancelCard(card), '', writeCardBtnClass);
+      apply.classList.add('camCardApply');
+      cancel.classList.add('camCardCancel');
+      el.appendChild(panel('', writeCardActionsClass, [apply, cancel]));
+    } else {
+      const status = panel('', card.status == 'error' ? writeCardErrorClass : writeCardStatusClass, cardStatusText(card));
+      el.appendChild(status);
+    }
+    return el;
+  }
+
+  private renderChatPanel() {
+    const hasKey = Boolean(preferences.geminiApiKey());
+    this.noKeyEl.style.display = hasKey ? 'none' : '';
+    this.chatActiveEl.style.display = hasKey ? '' : 'none';
+    if (!hasKey) {
+      return;
+    }
+
+    this.renderSelectionBar();
+    this.chatSendBtn.textContent = this.chatInFlight ? 'Stop' : 'Send';
+    this.chatSendBtn.title = this.chatInFlight ? 'Cancel request' : 'Send message to CAM assistant';
+    this.chatClearBtn.disabled = this.chatTurns.length == 0 && !this.chatInFlight;
+
+    const latest = this.chatTurns[this.chatTurns.length - 1];
+    if (!latest) {
+      this.agentCardsEl.style.display = 'none';
+      this.agentCardsEl.replaceChildren();
+      this.agentStatusEl.style.display = 'none';
+      this.agentStatusEl.replaceChildren();
+      this.agentReplyEl.style.display = 'none';
+      this.agentReplyEl.replaceChildren();
+      return;
+    }
+
+    // Active/recent tool-table confirmation cards from the latest turn ([R105])
+    if (latest.cards.length > 0) {
+      this.agentCardsEl.style.display = '';
+      this.agentCardsEl.replaceChildren(...latest.cards.map(c => this.renderCard(c)));
+    } else {
+      this.agentCardsEl.style.display = 'none';
+      this.agentCardsEl.replaceChildren();
+    }
+
+    // Single-line live agent status strip ([R100])
+    this.agentStatusEl.style.display = 'flex';
+    this.agentStatusEl.className = agentStatusClass.name;
+    this.agentStatusEl.removeAttribute('role');
+
+    if (latest.pending) {
+      const waiting = latest.cards.some(c => c.status == 'pending' || c.status == 'applying');
+      const lastTool = latest.toolsUsed[latest.toolsUsed.length - 1];
+      const text = waiting
+          ? 'Waiting for your confirmation\u2026'
+          : lastTool ? `${lastTool.activeLabel ?? lastTool.label}\u2026` : 'Thinking\u2026';
+      this.agentStatusEl.replaceChildren(
+          panel('', agentDotActiveClass),
+          panel('', agentStatusTextClass, text),
+      );
+      this.agentReplyEl.style.display = 'none';
+      this.agentReplyEl.replaceChildren();
+      return;
+    }
+
+    if (latest.error) {
+      this.agentStatusEl.className = `${agentStatusClass.name} ${agentStatusErrorClass.name}`;
+      this.agentStatusEl.setAttribute('role', 'alert');
+      const retryBtn = button('', 'Retry', 'Retry this request', () => void this.retryTurn(latest), '', chatRetryBtnClass);
+      retryBtn.disabled = this.chatInFlight;
+      this.agentStatusEl.replaceChildren(
+          panel('', chatErrorTextClass, latest.error),
+          retryBtn,
+      );
+      this.agentReplyEl.style.display = 'none';
+      this.agentReplyEl.replaceChildren();
+      return;
+    }
+
+    // Done: show 1-line summary of the latest reply (or last tool action), expandable on click
+    const lastTool = latest.toolsUsed[latest.toolsUsed.length - 1];
+    const summaryText = firstSummaryLine(latest.answer) || lastTool?.label || 'Done';
+    const textEl = panel('', agentStatusTextClass, summaryText);
+    textEl.title = summaryText;
+    const statusChildren: HTMLElement[] = [panel('', agentDotDoneClass), textEl];
+
+    if (latest.answer) {
+      const toggle = button('cam-agent-toggle', this.replyExpanded ? '\u25b4' : '\u25be',
+          this.replyExpanded ? 'Hide assistant reply' : 'Show full assistant reply',
+          () => {
+            this.replyExpanded = !this.replyExpanded;
+            this.renderChatPanel();
+          }, '', agentToggleBtnClass);
+      textEl.style.cursor = 'pointer';
+      textEl.onclick = () => {
+        this.replyExpanded = !this.replyExpanded;
+        this.renderChatPanel();
+      };
+      statusChildren.push(toggle);
+    }
+    this.agentStatusEl.replaceChildren(...statusChildren);
+
+    if (latest.answer && this.replyExpanded) {
+      const mdDiv = panel('', chatMdClass);
+      mdDiv.innerHTML = renderMarkdown(latest.answer);
+      this.agentReplyEl.style.display = '';
+      this.agentReplyEl.replaceChildren(mdDiv);
+    } else {
+      this.agentReplyEl.style.display = 'none';
+      this.agentReplyEl.replaceChildren();
+    }
+  }
+}
+
+function firstSummaryLine(markdown: string | undefined): string {
+  if (!markdown) return '';
+  for (const raw of markdown.split(/\r?\n/)) {
+    const clean = raw
+        .replace(/^#+\s*/, '')
+        .replace(/^[-*]\s+/, '')
+        .replace(/[`*_]/g, '')
+        .trim();
+    if (clean) return clean;
+  }
+  return '';
+}
+
+function cardStatusText(card: WriteCard): string {
+  switch (card.status) {
+    case 'applying': return 'Applying\u2026';
+    case 'applied': return 'Applied';
+    case 'cancelled': return 'Cancelled';
+    case 'error': return `Failed: ${card.error ?? 'unknown error'}`;
+    default: return '';
+  }
+}
+
+function readFileBytes(file: File): Promise<Uint8Array> {
+  if (typeof file.arrayBuffer == 'function') {
+    return file.arrayBuffer().then(buf => new Uint8Array(buf));
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read file'));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function kvRow(label: string, value: string): HTMLElement {
+  return panel('', kvRowClass, [
+    panel('', kvLabelClass, label),
+    panel('', kvValueClass, value),
+  ]);
+}
+
+const EDGES_ICON = '<path d="M12 3 L20 7.5 V16.5 L12 21 L4 16.5 V7.5 Z M4 7.5 L12 12 L20 7.5 M12 12 V21"/>';
+
+// ---- Styles
+
+const rootClass = cssClass("stepPreview3d", css`
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+`)
+
+const dragOverClass = cssClass("stepDragOver", css`
+  outline: 2px dashed #2f74d0;
+  outline-offset: -4px;
+`)
+
+const holderClass = cssClass("stepPreviewHolder", css`
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+`)
+
+const infoOverlayClass = cssClass("stepPreviewInfo", css`
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--viewer-bg) 80%, transparent);
+  pointer-events: none;
+  user-select: none;
+  max-width: calc(100% - 260px);
+`)
+
+const titleClass = cssClass("stepPreviewTitle", css`
+  font-size: 1.9rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.2;
+`)
+
+const metaClass = cssClass("stepPreviewMeta", css`
+  font-size: 1.5rem;
+  color: var(--muted);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+`)
+
+const hoverLabelClass = cssClass("stepHoverLabel", css`
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 2;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--viewer-bg) 82%, transparent);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  user-select: none;
+`)
+
+const simBarClass = cssClass("stepSimBar", css`
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--viewer-bg) 88%, transparent);
+  border: 1px solid var(--border);
+  max-width: calc(100% - 16px);
+  box-sizing: border-box;
+`)
+
+const simBarBtnClass = cssClass("stepSimBarBtn", css`
+  width: auto;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 1.35rem;
+  flex-shrink: 0;
+`)
+
+const alertClass = cssClass("stepPreviewAlert", css`
+  margin-top: 3px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 1.45rem;
+  font-weight: 600;
+  line-height: 1.25;
+  background: rgba(224, 62, 62, 0.18);
+  border: 1px solid #e03e3e;
+  color: var(--msg-error);
+`)
+
+const emptyClass = cssClass("stepEmpty", css`
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  text-align: center;
+  pointer-events: none;
+  user-select: none;
+`)
+
+const emptyTitleClass = cssClass("stepEmptyTitle", css`
+  font-size: 2.1rem;
+  font-weight: 600;
+  color: var(--text);
+`)
+
+const emptyHintClass = cssClass("stepEmptyHint", css`
+  font-size: 1.55rem;
+  color: var(--muted);
+  max-width: 340px;
+`)
+
+const loadingClass = cssClass("stepLoading", css`
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.9rem;
+  font-weight: 600;
+  color: var(--text);
+  background: color-mix(in srgb, var(--viewer-bg) 78%, transparent);
+`)
+
+const toolbarClass = cssClass("stepPreviewToolbar", css`
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  gap: 5px;
+`)
+
+const toolBtnClass = cssClass("stepPreviewBtn", css`
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+`)
+
+const setupClass = cssClass("stepSetup", css`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+`)
+
+const fileBarClass = cssClass("camFileBar", css`
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+`)
+
+cssClass("camFileBar .btn", css`
+  width: 170px;
+  height: 48px;
+  font-size: 2rem;
+`)
+
+const openPrimaryBtnClass = cssClass("stepOpenPrimary", css`
+  height: 38px;
+  font-size: 1.65rem;
+  font-weight: 600;
+  background-color: #2f74d0;
+  color: white;
+  padding: 0 8px;
+`)
+
+const openActionBtnClass = cssClass("stepOpenAction", css`
+  height: 38px;
+  font-size: 1.65rem;
+  padding: 0 8px;
+`)
+
+const clearBtnClass = cssClass("stepClearBtn", css`
+  height: 38px;
+  font-size: 1.6rem;
+  padding: 0 6px;
+`)
+
+const generateBtnClass = cssClass("camGenerateBtn", css`
+  font-weight: 600;
+  background-color: #2f74d0;
+  color: white;
+  padding: 0 8px;
+`)
+
+const fileBarRightClass = cssClass("camFileBarRight", css`
+  margin-left: auto;
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+`)
+
+cssClass("camFileBar .camGenerateBtn", css`
+  width: 240px;
+`)
+
+
+const subTabsClass = cssClass("camSubTabs", css`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+`)
+
+const subTabBtnClass = cssClass("camSubTabBtn", css`
+  height: 34px;
+  font-size: 1.6rem;
+  font-weight: 600;
+  padding: 0 6px;
+`)
+
+const inspectPaneClass = cssClass("camInspectPane", css`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+`)
+
+const detailsClass = cssClass("stepDetails", css`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  min-height: 0;
+`)
+
+const cardClass = cssClass("stepCard", css`
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 10px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 5px;
+`)
+
+const cardHeaderRowClass = cssClass("stepCardHeaderRow", css`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+`)
+
+const cardHeaderClass = cssClass("stepCardHeader", css`
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--text);
+  text-align: left;
+  white-space: nowrap;
+  margin-bottom: 1px;
+`)
+
+const kvRowClass = cssClass("stepKvRow", css`
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  gap: 6px;
+  align-items: baseline;
+  font-size: 1.4rem;
+  line-height: 1.22;
+`)
+
+const kvLabelClass = cssClass("stepKvLabel", css`
+  color: var(--muted);
+  text-align: left;
+  white-space: nowrap;
+`)
+
+const kvValueClass = cssClass("stepKvValue", css`
+  color: var(--text);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`)
+
+const hintTextClass = cssClass("stepHintText", css`
+  font-size: 1.4rem;
+  color: var(--muted);
+  text-align: left;
+  line-height: 1.3;
+`)
+
+const miniBtnClass = cssClass("stepMiniBtn", css`
+  width: 28px;
+  min-width: 28px;
+  height: 24px;
+  flex-shrink: 0;
+  padding: 0;
+  font-size: 1.65rem;
+  line-height: 1;
+`)
+
+const partRowClass = cssClass("stepPartRow", css`
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  font-size: 1.4rem;
+`)
+
+const swatchClass = cssClass("stepPartSwatch", css`
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: #9eb2c4;
+  border: 1px solid var(--border);
+`)
+
+const partNameClass = cssClass("stepPartName", css`
+  color: var(--text);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`)
+
+const partToggleBtnClass = cssClass("stepPartToggle", css`
+  width: auto;
+  min-width: 64px;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 1.35rem;
+`)
+
+const displayRowClass = cssClass("stepDisplayRow", css`
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--row-sep);
+`)
+
+const displayToggleBtnClass = cssClass("stepDisplayBtn", css`
+  height: 34px;
+  font-size: 1.6rem;
+`)
+
+// ---- Assistant dock styles
+
+const planContentClass = cssClass("camPlanContent", css`
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+`)
+
+const assistantDockClass = cssClass("camAssistantDock", css`
+  flex-shrink: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--row-sep);
+`)
+
+const noKeyBarClass = cssClass("camNoKeyBar", css`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 5px;
+`)
+
+const noKeyTextClass = cssClass("camNoKeyText", css`
+  font-size: 1.35rem;
+  color: var(--muted);
+  text-align: left;
+`)
+
+const chatActiveClass = cssClass("camChatActive", css`
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+`)
+
+const agentCardsClass = cssClass("camAgentCards", css`
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+`)
+
+const agentStatusClass = cssClass("camAgentStatus", css`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 26px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+`)
+
+const agentStatusErrorClass = cssClass("camAgentStatusError", css`
+  background: rgba(224, 62, 62, 0.16);
+  border-color: #e03e3e;
+`)
+
+const agentDotActiveClass = cssClass("camAgentDotActive", css`
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #38bdf8;
+  flex-shrink: 0;
+`)
+
+const agentDotDoneClass = cssClass("camAgentDotDone", css`
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex-shrink: 0;
+`)
+
+const agentStatusTextClass = cssClass("camAgentStatusText", css`
+  flex: 1;
+  min-width: 0;
+  font-size: 1.3rem;
+  color: var(--text);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+`)
+
+const agentToggleBtnClass = cssClass("camAgentToggleBtn", css`
+  width: 24px;
+  min-width: 24px;
+  height: 22px;
+  padding: 0;
+  font-size: 1.3rem;
+  flex-shrink: 0;
+`)
+
+const agentReplyClass = cssClass("camAgentReply", css`
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: var(--viewer-bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 1.35rem;
+  line-height: 1.35;
+  text-align: left;
+  word-break: break-word;
+`)
+
+const selectionBarClass = cssClass("camSelectionBar", css`
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 5px;
+`)
+
+const selectionBarTextClass = cssClass("camSelectionBarText", css`
+  flex: 1;
+  min-width: 0;
+  font-size: 1.35rem;
+  color: var(--text);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`)
+
+const selectionBarBtnClass = cssClass("camSelectionBarBtn", css`
+  width: auto;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 1.3rem;
+  flex-shrink: 0;
+`)
+
+const chatMdClass = cssClass("camMd", css`
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+`)
+
+cssClass("camMd p", css`
+  margin: 0;
+`)
+
+cssClass("camMd ul, .camMd ol", css`
+  margin: 0;
+  padding-left: 18px;
+`)
+
+cssClass("camMd code", css`
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.92em;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--card-bg);
+`)
+
+cssClass("camMd pre", css`
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--card-bg);
+  overflow-x: auto;
+`)
+
+cssClass("camMd pre code", css`
+  padding: 0;
+  background: transparent;
+`)
+
+cssClass("camMd table", css`
+  border-collapse: collapse;
+  font-size: 0.92em;
+  width: 100%;
+`)
+
+cssClass("camMd th, .camMd td", css`
+  border: 1px solid var(--border);
+  padding: 3px 6px;
+  text-align: left;
+`)
+
+cssClass("camMd a", css`
+  color: #5ba4f5;
+`)
+
+const chatErrorTextClass = cssClass("camChatErrorText", css`
+  flex: 1;
+  text-align: left;
+  word-break: break-word;
+`)
+
+const chatRetryBtnClass = cssClass("camChatRetryBtn", css`
+  width: auto;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 1.35rem;
+  flex-shrink: 0;
+`)
+
+const composerClass = cssClass("camComposer", css`
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: stretch;
+`)
+
+const chatInputClass = cssClass("camChatInput", css`
+  resize: none;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--viewer-bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 1.45rem;
+  line-height: 1.25;
+  min-height: 54px;
+`)
+
+const composerActionsClass = cssClass("camComposerActions", css`
+  display: grid;
+  grid-template-rows: 1.2fr 1fr;
+  gap: 4px;
+  min-height: 0;
+`)
+
+const chatSendBtnClass = cssClass("camChatSendBtn", css`
+  width: 68px;
+  height: auto;
+  min-height: 0;
+  padding: 0 8px;
+  font-size: 1.45rem;
+  font-weight: 600;
+  background-color: #2f74d0;
+  color: white;
+`)
+
+const chatClearBtnClass = cssClass("camChatClearBtn", css`
+  width: 68px;
+  height: auto;
+  min-height: 0;
+  padding: 0 6px;
+  font-size: 1.3rem;
+`)
+
+const writeCardClass = cssClass("camWriteCard", css`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--card-bg);
+  border: 1px solid #f59e0b;
+`)
+
+const writeCardTextClass = cssClass("camWriteCardText", css`
+  font-size: 1.45rem;
+  font-weight: 600;
+  color: var(--text);
+  text-align: left;
+`)
+
+const writeCardActionsClass = cssClass("camWriteCardActions", css`
+  display: flex;
+  gap: 6px;
+`)
+
+const writeCardBtnClass = cssClass("camWriteCardBtn", css`
+  width: auto;
+  height: 30px;
+  padding: 0 14px;
+  font-size: 1.4rem;
+`)
+
+const writeCardApplyClass = cssClass("camWriteCardApply", css`
+  width: auto;
+  height: 30px;
+  padding: 0 14px;
+  font-size: 1.4rem;
+  font-weight: 600;
+  background-color: #2f74d0;
+  color: white;
+`)
+
+const writeCardStatusClass = cssClass("camWriteCardStatus", css`
+  font-size: 1.3rem;
+  color: var(--muted);
+  text-align: left;
+`)
+
+const writeCardErrorClass = cssClass("camWriteCardError", css`
+  font-size: 1.3rem;
+  color: var(--msg-error);
+  text-align: left;
+`)
+
+// ---- Machining plan styles
+
+const planPaneClass = cssClass("camPlanPane", css`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+`)
+
+const planListClass = cssClass("camPlanList", css`
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+`)
+
+const planFooterClass = cssClass("camPlanFooter", css`
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--row-sep);
+`)
+
+const planFooterTwoClass = cssClass("camPlanFooterTwo", css`
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--row-sep);
+`)
+
+const planStatusErrorClass = cssClass("camPlanStatusError", css`
+  flex-shrink: 0;
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-size: 1.3rem;
+  color: #fecaca;
+  background: rgba(185, 28, 28, 0.25);
+  border: 1px solid rgba(239, 68, 68, 0.55);
+`)
+
+const planStatusInfoClass = cssClass("camPlanStatusInfo", css`
+  flex-shrink: 0;
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-size: 1.3rem;
+  color: #bbf7d0;
+  background: rgba(21, 128, 61, 0.2);
+  border: 1px solid rgba(34, 197, 94, 0.45);
+`)
+
+const VERDICT_LABELS: Record<DeviationVerdict, string> = {
+  pass: 'Pass', leftover: 'Leftover', gouge: 'Gouge', unchecked: 'Unchecked',
+};
+
+const verifyRowClass = cssClass("camPlanVerifyRow", css`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 3px;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+`)
+
+const verifyItemClass = cssClass("camPlanVerifyItem", css`
+  color: var(--muted);
+  white-space: nowrap;
+`)
+
+
+const verifyBadgeClasses: Record<DeviationVerdict, ReturnType<typeof cssClass>> = {
+  pass: cssClass("camVerifyPass", css`
+    padding: 1px 8px;
+    border-radius: 10px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    color: #052e16;
+    background: #22c55e;
+  `),
+  leftover: cssClass("camVerifyLeftover", css`
+    padding: 1px 8px;
+    border-radius: 10px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    color: #451a03;
+    background: #f59e0b;
+  `),
+  gouge: cssClass("camVerifyGouge", css`
+    padding: 1px 8px;
+    border-radius: 10px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    color: #ffffff;
+    background: #dc2626;
+  `),
+  unchecked: cssClass("camVerifyUnchecked", css`
+    padding: 1px 8px;
+    border-radius: 10px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    color: #e5e7eb;
+    background: #6b7280;
+  `),
+};
+
+
+
+
+
+const planOpClass = cssClass("camPlanOpCard", css`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  cursor: pointer;
+  text-align: left;
+`)
+
+const planOpSelectedClass = cssClass("camPlanOpSelected", css`
+  border-color: #38bdf8;
+  box-shadow: inset 3px 0 0 #38bdf8;
+`)
+
+const planOpHeadClass = cssClass("camPlanOpHead", css`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`)
+
+const planOpNumClass = cssClass("camPlanOpNum", css`
+  min-width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  background: var(--btn-bg);
+  color: var(--text);
+  font-size: 1.25rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+`)
+
+const planOpNameClass = cssClass("camPlanOpName", css`
+  flex: 1;
+  min-width: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`)
+
+const planOpTableClass = cssClass("camPlanOpTable", css`
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 1px;
+  align-items: baseline;
+  font-size: 1.3rem;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+`)
+
+const planOpLabelClass = cssClass("camPlanOpLabel", css`
+  color: var(--muted);
+`)
+
+const planOpValueClass = cssClass("camPlanOpValue", css`
+  color: var(--text);
+  overflow-wrap: anywhere;
+`)
+
+const planOpWideClass = cssClass("camPlanOpWide", css`
+  grid-column: 2 / -1;
+`)
+
+const planOpToolClass = cssClass("camPlanOpTool", css`
+  color: var(--text);
+  overflow-wrap: anywhere;
+`)
+
+const planOpToolMissingClass = cssClass("camPlanOpToolMissing", css`
+  color: #f59e0b;
+  overflow-wrap: anywhere;
+`)
+
+const setupPaneClass = cssClass("camSetupPane", css`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+`)
+
+const setupListClass = cssClass("camSetupList", css`
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+`)
+
+const setupPickerRowClass = cssClass("camSetupPickerRow", css`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 5px;
+  align-items: center;
+`)
+
+const setupSelectClass = cssClass("camSetupSelect", css`
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--input-bg, var(--card-bg));
+  color: var(--text);
+  font-size: 1.4rem;
+`)
+
+const setupSmallBtnClass = cssClass("camSetupSmallBtn", css`
+  height: 32px;
+  padding: 0 9px;
+  font-size: 1.35rem;
+`)
+
+const setupSegBtnClass = cssClass("camSetupSegBtn", css`
+  height: 30px;
+  padding: 0 4px;
+  font-size: 1.3rem;
+`)
+
+const setupFullBtnClass = cssClass("camSetupFullBtn", css`
+  height: 32px;
+  width: 100%;
+  font-size: 1.35rem;
+`)
+
+const setupSeg1Class = cssClass("camSetupSeg1", css`
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 4px;
+`)
+
+const setupSeg2Class = cssClass("camSetupSeg2", css`
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+`)
+
+const setupSeg3Class = cssClass("camSetupSeg3", css`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+`)
+
+const setupSeg4Class = cssClass("camSetupSeg4", css`
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+`)
+
+const setupSeg6Class = cssClass("camSetupSeg6", css`
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+`)
+
+const setupOriginGridClass = cssClass("camSetupOriginGrid", css`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 6px;
+  border: 1px dashed var(--border);
+  border-radius: 5px;
+`)
+
+const setupGridSpacerClass = cssClass("camSetupGridSpacer", css`
+  min-height: 10px;
+`)
+
+const setupSubLabelClass = cssClass("camSetupSubLabel", css`
+  font-size: 1.25rem;
+  color: var(--muted);
+  margin-top: 2px;
+  text-align: left;
+`)
+
+const setupZeroTextClass = cssClass("camSetupZeroText", css`
+  font-size: 1.35rem;
+  font-weight: 600;
+  color: #38bdf8;
+  text-align: left;
+`)
+
+const setupFields2Class = cssClass("camSetupFields2", css`
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+`)
+
+const setupFields3Class = cssClass("camSetupFields3", css`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+`)
+
+const setupFieldClass = cssClass("camSetupField", css`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+`)
+
+const setupFieldLabelClass = cssClass("camSetupFieldLabel", css`
+  font-size: 1.2rem;
+  color: var(--muted);
+`)
+
+const setupNumInputClass = cssClass("camSetupNumInput", css`
+  width: 100%;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--input-bg, var(--card-bg));
+  color: var(--text);
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+`)

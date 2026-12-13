@@ -189,14 +189,16 @@ export class BooleanSetting extends Setting<boolean, BooleanSetting> {
 export class StringSetting extends Setting<string, StringSetting> {
   min: number
   max: number
+  secret: boolean
 
-  constructor(name: string, defaultValue: string, min: number, max: number) {
+  constructor(name: string, defaultValue: string, min: number, max: number, secret = false) {
     super(name, defaultValue)
     this.min = min;
     this.max = max;
+    this.secret = secret;
   }
 
-  clone = () => new StringSetting(this.path, this.defaultValue, this.min, this.max).withValueOf(this);
+  clone = () => new StringSetting(this.path, this.defaultValue, this.min, this.max, this.secret).withValueOf(this);
   accept = <R>(v: SettingVisitor<R>): R => v.string(this);
 }
 
@@ -405,6 +407,7 @@ export class SelectOption {
 
 export const string = (value: string, min: number, max: number) => string_("", value, min, max)
 export const string_ = (name: string, value: string, min: number, max: number) => new StringSetting(name, value, min, max).setValue(value);
+export const secretString_ = (name: string, value: string, min: number, max: number) => new StringSetting(name, value, min, max, true).setValue(value);
 export const alpha = (value: string) => new AlphanumericSetting("", value).setValue(value);
 export const alpha_ = (name: string, value: string) => new AlphanumericSetting(name, value).setValue(value);
 export const int_ = (name: string, value: number, min: number, max: number) => new IntegerSetting(name, value, min, max).setValue(value);
@@ -681,6 +684,8 @@ let acronyms = new Map([
   ["adcard", "SD Card"],
   ["spi", "SPI"],
   ["oled", "OLED"],
+  ["ai", "AI"],
+  ["api", "API"],
 ]);
 
 export function groupName(path: string) {

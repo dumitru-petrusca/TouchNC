@@ -1,0 +1,287 @@
+jest.mock('three', () => {
+  const actual = jest.requireActual('three');
+  class FakeRenderer {
+    domElement = document.createElement('canvas');
+    setPixelRatio = jest.fn();
+    setSize = jest.fn();
+    render = jest.fn();
+    dispose = jest.fn();
+  }
+  return {...actual, WebGLRenderer: FakeRenderer};
+});
+
+jest.mock('three/examples/jsm/controls/OrbitControls.js', () => {
+  const THREE = jest.requireActual('three');
+  class OrbitControls {
+    target = new THREE.Vector3();
+    enableDamping = true;
+    zoomToCursor = false;
+    screenSpacePanning = false;
+    touches: any = {};
+    listeners: Record<string, (() => void)[]> = {};
+    update = jest.fn();
+    dispose = jest.fn();
+    constructor(public camera: any, public dom: HTMLElement) {}
+    addEventListener(type: string, cb: () => void) {
+      (this.listeners[type] ??= []).push(cb);
+    }
+  }
+  return {OrbitControls};
+});
+
+// Fat-line modules are ES modules (not transformed by Jest): small stand-ins built on real three.js.
+jest.mock('three/examples/jsm/lines/LineSegmentsGeometry.js', () => {
+  const THREE = jest.requireActual('three');
+  class LineSegmentsGeometry extends THREE.BufferGeometry {
+    positions: number[] = [];
+    setPositions(p: number[]) {
+      this.positions = p;
+      return this;
+    }
+  }
+  return {LineSegmentsGeometry};
+});
+jest.mock('three/examples/jsm/lines/LineMaterial.js', () => {
+  const THREE = jest.requireActual('three');
+  class LineMaterial extends THREE.Material {
+    resolution = new THREE.Vector2();
+    color: any;
+    linewidth: number;
+    constructor(p: any) {
+      super();
+      this.color = new THREE.Color(p.color);
+      this.linewidth = p.linewidth;
+      this.opacity = p.opacity;
+    }
+  }
+  return {LineMaterial};
+});
+jest.mock('three/examples/jsm/lines/LineSegments2.js', () => {
+  const THREE = jest.requireActual('three');
+  class LineSegments2 extends THREE.Mesh {}
+  return {LineSegments2};
+});
+
+import * as fs from 'fs';
+import * as path from 'path';
+import {buildStepModel, OcctResult} from './stepModel';
+import {pointSegmentDistance2D, StepViewer3D} from './stepViewer3d';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const occtImportJs: () => Promise<{
+  ReadStepFile(bytes: Uint8Array, params: { linearUnit: string } | null): OcctResult
+}> = require('occt-import-js');
+
+class NoopResizeObserver {
+  observe() {}
+  disconnect() {}
+}
+(globalThis as any).ResizeObserver = NoopResizeObserver;
+
+describe('StepViewer3D (stepViewer3d.ts)', () => {
+  test('[R97] [R98] builds meshes, B-rep edges, toggles part visibility/edges/axes, and highlights selected face', async () => {
+    const occt = await occtImportJs();
+    const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));
+    const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'cube-10x10.stp', 'local');
+
+    const container = document.createElement('div');
+    const onFace = jest.fn();
+    const viewer = new StepViewer3D(container, onFace);
+    viewer.setModel(model);
+
+    expect(viewer.getShowEdges()).toBe(true);
+    expect(viewer.getShowAxes()).toBe(true);
+
+    viewer.setShowEdges(false);
+    expect(viewer.getShowEdges()).toBe(false);
+    viewer.setShowAxes(false);
+    expect(viewer.getShowAxes()).toBe(false);
+
+    const face = viewer.selectFace(2);
+    expect(face?.id).toBe(2);
+    expect(viewer.selectFaces([1, 2]).map(f => f.id)).toEqual([1, 2]);
+    expect(viewer.selectEdges([1, 2, 3]).map(e => e.id)).toEqual([1, 2, 3]);
+    viewer.focusSelection();
+    viewer.clearSelection();
+    expect(viewer.getSelectedFaceIds()).toEqual([]);
+    expect(viewer.getSelectedEdgeIds()).toEqual([]);
+    expect(viewer.selectFace(undefined)).toBeUndefined();
+
+    viewer.setPartVisible(0, false);
+    viewer.setView('top');
+    viewer.setView('front');
+    viewer.setView('right');
+    viewer.setView('iso');
+    viewer.fit();
+
+    viewer.setModel(undefined);
+    viewer.dispose();
+  });
+
+  test('[E41] [R103] hovering the top-face outline in Top view highlights Edge #10; clicking selects it', async () => {
+    const occt = await occtImportJs();
+    const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));
+    const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'cube-10x10.stp', 'local');
+
+    const container = document.createElement('div');
+    const onSelection = jest.fn();
+    const viewer = new StepViewer3D(container, onSelection);
+    const onHover = jest.fn();
+    viewer.onHoverChanged = onHover;
+    // jsdom has no layout: the viewer falls back to a 400 x 400 view; give the canvas the same box
+    viewer.canvas.getBoundingClientRect = () => ({left: 0, top: 0, width: 400, height: 400, right: 400, bottom: 400, x: 0, y: 0, toJSON: () => ({})}) as DOMRect;
+    viewer.setModel(model);
+    viewer.setView('top');
+
+    // Top view: X right, Y up, the 10 mm cube spans 10 / (2 * 5 * 1.15) of the height around the
+    // centre, so the outline at x = +5 is at 200 + 400 * 0.4348 = 373.9 px. Just inside it:
+    // the top edge (#10, faces +X/+Z) wins over the coinciding bottom edge (#7) behind it.
+    viewer.updateHover(371, 200);
+    expect(viewer.getHoveredEdgeId()).toBe(10);
+    expect(onHover).toHaveBeenLastCalledWith(model.edges[9]);
+    expect(model.edges[9].faceIds).toEqual([3, 4]);
+    expect(viewer.canvas.style.cursor).toBe('pointer');
+
+    // far from any edge (middle of the top face): no hover
+    viewer.updateHover(200, 200);
+    expect(viewer.getHoveredEdgeId()).toBeUndefined();
+    expect(onHover).toHaveBeenLastCalledWith(undefined);
+
+    // click near the edge selects the edge instead of the face under it
+    viewer.pickAt(371, 200);
+    expect(viewer.getSelectedEdgeIds()).toEqual([10]);
+    expect(viewer.getSelectedFaceIds()).toEqual([]);
+    expect(onSelection).toHaveBeenLastCalledWith({faces: [], edges: [model.edges[9]]});
+
+    // click in the middle of the top face selects the face; Shift+click on the edge adds it
+    viewer.pickAt(200, 200);
+    expect(viewer.getSelectedFaceIds()).toEqual([4]);
+    expect(viewer.getSelectedEdgeIds()).toEqual([]);
+    viewer.pickAt(371, 200, true);
+    expect(viewer.getSelectedFaceIds()).toEqual([4]);
+    expect(viewer.getSelectedEdgeIds()).toEqual([10]);
+    viewer.pickAt(371, 200, true);
+    expect(viewer.getSelectedEdgeIds()).toEqual([]);
+
+    viewer.dispose();
+  });
+
+  test('[R101] capturePngBase64(view) renders the requested angle without moving the on-screen camera', async () => {
+    const occt = await occtImportJs();
+    const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));
+    const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'cube-10x10.stp', 'local');
+
+    const container = document.createElement('div');
+    const viewer = new StepViewer3D(container);
+    viewer.canvas.toDataURL = () => 'data:image/png;base64,FAKEPNG';
+    viewer.setModel(model);
+    viewer.setView('iso');
+    const cam = (viewer as any).camera;
+    const beforePos = cam.position.toArray();
+    const beforeQuat = cam.quaternion.toArray();
+    const beforeZoom = cam.zoom;
+
+    const renderedPositions: number[][] = [];
+    const origRender = (viewer as any).renderer.render;
+    (viewer as any).renderer.render = jest.fn((scene: any, camera: any) => {
+      renderedPositions.push(camera.position.toArray());
+      return origRender.call((viewer as any).renderer, scene, camera);
+    });
+
+    const png = viewer.capturePngBase64('top');
+    expect(png).toBe('FAKEPNG');
+    expect(renderedPositions).toHaveLength(2);
+    expect(renderedPositions[0]).not.toEqual(beforePos); // snapshot rendered from top view
+    expect(renderedPositions[1]).toEqual(beforePos);     // live view immediately restored
+    expect(cam.position.toArray()).toEqual(beforePos);
+    expect(cam.quaternion.toArray()).toEqual(beforeQuat);
+    expect(cam.zoom).toBe(beforeZoom);
+
+    viewer.dispose();
+  });
+
+  test('[R103] point-to-segment distance in screen pixels', () => {
+    expect(pointSegmentDistance2D(5, 3, 0, 0, 10, 0)).toEqual({dist: 3, t: 0.5});
+    expect(pointSegmentDistance2D(-4, 3, 0, 0, 10, 0)).toEqual({dist: 5, t: 0});
+    expect(pointSegmentDistance2D(1, 1, 2, 2, 2, 2).dist).toBeCloseTo(Math.SQRT2);
+  });
+
+  test('[E56] [R119] setSimulatedStock hides CAD model & stock outline, shows stock + toggleable paths, and restores model', async () => {
+    const occt = await occtImportJs();
+    const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));
+    const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'cube-10x10.stp', 'local');
+    const {defaultSetup, evaluateSetup} = require('../cam/camSetup');
+    const {buildModel} = require('../toolpath/gcodeModel');
+    const {Coordinate} = require('../events/eventbus');
+    const ev = evaluateSetup(defaultSetup(), model);
+
+    const container = document.createElement('div');
+    const viewer = new StepViewer3D(container);
+    viewer.setModel(model);
+    viewer.setSetupOverlay(ev);
+
+    const gcodeModel = buildModel('(TOOL T1 TYPE=FLAT D=3)\nG21 G90\nG0 Z5\nG0 X0 Y0\nG1 Z-2 F200\nG1 X5 Y0 F500\nG0 Z5\n', new Coordinate(0, 0, 5));
+    const stockMesh = {
+      positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]),
+      colors: new Float32Array([0.8, 0.7, 0.5, 0.8, 0.7, 0.5, 0.8, 0.7, 0.5]),
+      legend: [],
+      volume: 100,
+      removedVolume: 10,
+      levels: 1,
+      warnings: [],
+      millis: 1,
+    };
+
+    expect(viewer.isSimulatedStockActive()).toBe(false);
+    viewer.setSimulatedStock({evalSetup: ev, stockMesh, gcodeModel, showPaths: false});
+
+    expect(viewer.isSimulatedStockActive()).toBe(true);
+    expect((viewer as any).modelGroup.visible).toBe(false);
+    expect((viewer as any).setupStockGroup.visible).toBe(false);
+    expect((viewer as any).setupTriadGroup.visible).toBe(true);
+    const simGroup = (viewer as any).simStockGroup;
+    expect(simGroup.getObjectByName('cam-sim-stock-mesh')).toBeDefined();
+    const pathsObj = simGroup.getObjectByName('cam-sim-paths');
+    expect(pathsObj).toBeDefined();
+    expect(pathsObj.visible).toBe(false);
+
+    viewer.setSimulatedPathsVisible(true);
+    expect(pathsObj.visible).toBe(true);
+
+    // [R119] Stock toggle hides only the stock mesh (toolpath-only view)
+    viewer.setSimulatedStockVisible(false);
+    expect(simGroup.getObjectByName('cam-sim-stock-mesh').visible).toBe(false);
+    expect(pathsObj.visible).toBe(true);
+    viewer.setSimulatedStockVisible(true);
+    expect(simGroup.getObjectByName('cam-sim-stock-mesh').visible).toBe(true);
+
+    viewer.setSimulatedStock(undefined);
+    expect(viewer.isSimulatedStockActive()).toBe(false);
+    expect((viewer as any).modelGroup.visible).toBe(true);
+    expect((viewer as any).setupStockGroup.visible).toBe(true);
+
+    viewer.dispose();
+  });
+
+  test('[E57] [R103] pickContourAt traces and selects the full top-face contour of a cube edge', async () => {
+    const occt = await occtImportJs();
+    const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));
+    const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'cube-10x10.stp', 'local');
+    const topFace = model.faces.find(f => f.planar && f.normal && f.normal[2] > 0.99)!;
+    const seedEdge = model.edges[topFace.edgeIds[0] - 1];
+
+    const container = document.createElement('div');
+    let lastSel: any;
+    const viewer = new StepViewer3D(container, sel => { lastSel = sel; });
+    viewer.setModel(model);
+    jest.spyOn(viewer, 'pickEdgeAt').mockReturnValue(seedEdge);
+
+    const ids = viewer.pickContourAt(100, 100, false);
+    expect([...ids].sort((a, b) => a - b)).toEqual([...topFace.edgeIds].sort((a, b) => a - b));
+    expect(lastSel.edges.map((e: any) => e.id).sort((a: number, b: number) => a - b))
+        .toEqual([...topFace.edgeIds].sort((a, b) => a - b));
+    expect(lastSel.faces).toEqual([]);
+
+    viewer.dispose();
+  });
+});

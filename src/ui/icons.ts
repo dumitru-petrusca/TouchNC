@@ -54,6 +54,7 @@ export enum Icon {
   stock,
   crosshair,
   messages,
+  cam,
 }
 
 export const iconList = new Map<Icon, string>([
@@ -111,6 +112,7 @@ const strokeIconList = new Map<Icon, { stroke: string, fill?: string }>([
   [Icon.rapids, {stroke: "M190 -730 L440 -480 L190 -230 M520 -730 L770 -480 L520 -230"}],
   [Icon.stock, {stroke: "M130 -680 H370 V-520 H590 V-680 H830 V-200 H130 Z"}],
   [Icon.crosshair, {stroke: "M480 -800 V-640 M480 -320 V-160 M160 -480 H320 M640 -480 H800 M480 -700 a220 220 0 1 0 0.1 0 Z", fill: "M440 -480 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 Z"}],
+  [Icon.cam, {stroke: "M480 -860 L810 -670 L810 -290 L480 -100 L150 -290 L150 -670 ZM150 -670 L480 -480 L810 -670 M480 -480 V-100"}],
   [Icon.messages, {stroke: "M190 -760 H770 A60 60 0 0 1 830 -700 V-330 A60 60 0 0 1 770 -270 H310 L130 -130 V-700 A60 60 0 0 1 190 -760 Z M290 -580 H670 M290 -430 H530"}],
 ]);
 

@@ -37,4 +37,41 @@ test.describe('tool length measurement', () => {
     await sim.waitFor(s => expect(s.state).toBe('Alarm'), 20_000);
     await expect(ui.getByText('Probe failed')).toBeVisible();
   });
+
+  test('[E60] [R122] structured tool geometry persists in LocalFS tools.json across reloads', async ({ui, sim}) => {
+    const enterNum = async (value: string) => {
+      const pad = ui.locator('.numpad');
+      await expect(pad).toBeVisible();
+      await pad.getByRole('button', {name: 'C', exact: true}).click();
+      for (const ch of value) {
+        await pad.getByRole('button', {name: ch, exact: true}).click();
+      }
+      await pad.getByRole('button', {name: 'Set'}).click();
+      await expect(pad).toBeHidden();
+    };
+
+    await sim.command('T1 M6');
+    await ui.locator('#Tools').click();
+    await ui.locator('#tools-tab-geometry').click();
+    await ui.locator('#tool-type').selectOption('WOODRUFF');
+    await ui.locator('#tool-diameter').click();
+    await enterNum('12');
+    await ui.locator('#tool-flute-length').click();
+    await enterNum('4');
+    await ui.locator('#tool-material').selectOption('Carbide');
+
+    await expect(ui.locator('#tool-diameter')).toHaveText('12.00');
+    await expect(ui.locator('#tool-flute-length')).toHaveText('4.00');
+    await expect(ui.locator('#tools-list .toolsRow').first()).toContainText('\u00d812');
+
+    // Reload the app and verify tools.json is restored from controller LocalFS
+    await ui.reload();
+    await ui.locator('#Tools').waitFor();
+    await ui.locator('#Tools').click();
+    await ui.locator('#tools-tab-geometry').click();
+    await expect(ui.locator('#tool-type')).toHaveValue('WOODRUFF');
+    await expect(ui.locator('#tool-diameter')).toHaveText('12.00');
+    await expect(ui.locator('#tool-flute-length')).toHaveText('4.00');
+    await expect(ui.locator('#tool-material')).toHaveValue('Carbide');
+  });
 });

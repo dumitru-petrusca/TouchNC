@@ -65,6 +65,8 @@ export interface StockComment {
   length: number
   width: number
   height: number
+  shape?: 'box' | 'cylinder' | 'tube'
+  innerDiameter?: number
 }
 
 export interface Bounds {
@@ -247,10 +249,12 @@ export function hasNarrowNeck(tool: Tool): boolean {
 
 const FEED_RE = /F\s*(\d*\.?\d+)/i;
 const ROTARY_RE = /(^|[^A-Z])[ABC]\s*[-+]?\d*\.?\d/i;
-// (STOCK L=100 W=80 H=25.4)
-const STOCK_RE = /\(\s*STOCK\b[^)]*?\bL\s*=\s*([\d.]+)[^)]*?\bW\s*=\s*([\d.]+)[^)]*?\bH\s*=\s*([\d.]+)/i;
-// Free-text tool descriptions such as (1/4 end mill), (6mm flat endmill), (0.125" ball mill)
-const DESCRIPTION_RE = /\(([^)]*\b(?:end\s*-?\s*mill|endmill|flat|ball|bull|bit|cutter|router|drill|em|v-?bit|vee|engrav\w*|chamfer)\b[^)]*)\)/i;
+// (STOCK L=100 W=80 H=25.4) or (STOCK L=84.8 W=84.8 H=27 SHAPE=TUBE ID=69.8)
+const STOCK_RE = /\(\s*STOCK\b[^)]*?\bL\s*=\s*([\d.]+)[^)]*?\bW\s*=\s*([\d.]+)[^)]*?\bH\s*=\s*([\d.]+)[^)]*\)/i;
+const STOCK_SHAPE_RE = /\bSHAPE\s*=\s*(BOX|CYLINDER|TUBE)\b/i;
+const STOCK_ID_RE = /\bID\s*=\s*([\d.]+)/i;
+// Free-text tool descriptions such as (1/4 end mill), (6mm flat endmill), (20mm woodruff 3mm)
+const DESCRIPTION_RE = /\(([^)]*\b(?:end\s*-?\s*mill|endmill|flat|ball|bull|bit|cutter|router|drill|em|v-?bit|vee|engrav\w*|chamfer|woodruff|keyway|t-?slot|dovetail|lollipop|reamer|tap|bore|counterbore|countersink|face\s*-?\s*mill|facemill)\b[^)]*)\)/i;
 
 /** Tool shape named in a TYPE= value or a free-text description, or undefined. */
 export function shapeFromText(text: string): ToolShape | undefined {
@@ -541,7 +545,16 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
       } else if ((m = raw.match(TOOL_PROPERTY_RE))) {
         amendTool(m[1], m[2], inch);
       } else if ((m = raw.match(STOCK_RE))) {
-        const s = {length: parseFloat(m[1]) * inch, width: parseFloat(m[2]) * inch, height: parseFloat(m[3]) * inch};
+        const shapeMatch = m[0].match(STOCK_SHAPE_RE);
+        const idMatch = m[0].match(STOCK_ID_RE);
+        const inner = idMatch ? parseFloat(idMatch[1]) * inch : undefined;
+        const s: StockComment = {
+          length: parseFloat(m[1]) * inch,
+          width: parseFloat(m[2]) * inch,
+          height: parseFloat(m[3]) * inch,
+          ...(shapeMatch ? {shape: shapeMatch[1].toLowerCase() as 'box' | 'cylinder' | 'tube'} : {}),
+          ...(inner && inner > 0 ? {innerDiameter: inner} : {}),
+        };
         if (s.length > 0 && s.width > 0) {
           model.stock = s;
         }

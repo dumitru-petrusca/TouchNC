@@ -32,6 +32,10 @@ export class LatheUI implements MachineUI {
     return null
   }
 
+  camTab(): TabPage | null {
+    return null
+  }
+
   toolsTab(): TabPage | null {
     return null;
   }

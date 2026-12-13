@@ -9,11 +9,16 @@ import {
   drawerEntryTextClass, drawerHeaderClass, drawerLogClass, drawerOpenClass, drawerTagClass, drawerTitleClass,
   drawerTitleWrapClass, entryErrClass, entryInfoClass, entryWarnClass, messageClearClass, messageHeaderClass,
   messagePaneClass, messageTitleClass, messagesClass, scrimClass, scrimOpenClass, sidebarBtnClass,
-  sidebarBtnOpenClass, sidebarFooterClass, toastBarClass, toastBodyClass, toastClass, toastCopyClass,
-  toastDismissClass, toastErrClass, toastLabelClass, toastTextClass, toastWarnClass, toastsClass,
+  sidebarBtnOpenClass, sidebarFooterClass, toastBarClass, toastBarErrClass, toastBarWarnClass, toastBodyClass,
+  toastClass, toastCopyClass, toastDismissClass, toastErrClass, toastLabelClass, toastTextClass, toastWarnClass,
+  toastsClass,
 } from './messagesStyles';
 
-const INFO_TOAST_MS = 4200;
+const TOAST_MS: Record<MessageLevel, number> = {
+  info: 4200,
+  warning: 8000,
+  error: 12000,
+};
 const MAX_TOASTS = 3;
 
 const SEVERITY: Record<MessageLevel, number> = {info: 1, warning: 2, error: 3};
@@ -193,18 +198,9 @@ class MessagesOverlay {
       return;
     }
 
-    let sawError = false;
     for (const entry of newEntries) {
       this.unread++;
       this.unreadSeverity = Math.max(this.unreadSeverity, SEVERITY[entry.level]);
-      if (entry.level == 'error') {
-        sawError = true;
-      }
-    }
-
-    if (sawError) {
-      this.setOpen(true);
-      return;
     }
 
     this.updateBadge();
@@ -308,6 +304,9 @@ class MessagesOverlay {
     msg.textContent = entry.text;
     copy.append(label, msg);
 
+    const ms = TOAST_MS[entry.level];
+    const timer = setTimeout(() => toast.remove(), ms);
+
     const dismiss = document.createElement('button');
     dismiss.type = 'button';
     dismiss.className = toastDismissClass.name;
@@ -315,20 +314,24 @@ class MessagesOverlay {
     dismiss.textContent = '\u00d7';
     dismiss.onclick = e => {
       e.stopPropagation();
+      clearTimeout(timer);
       toast.remove();
     };
 
     body.append(copy, dismiss);
     toast.appendChild(body);
 
-    if (entry.level == 'info') {
-      const bar = document.createElement('div');
-      bar.className = toastBarClass.name;
-      toast.appendChild(bar);
-      setTimeout(() => toast.remove(), INFO_TOAST_MS);
-    }
+    const bar = document.createElement('div');
+    const barLevelCls = entry.level == 'error' ? toastBarErrClass.name
+      : entry.level == 'warning' ? toastBarWarnClass.name : '';
+    bar.className = barLevelCls ? `${toastBarClass.name} ${barLevelCls}` : toastBarClass.name;
+    bar.style.animationDuration = `${ms}ms`;
+    toast.appendChild(bar);
 
-    toast.onclick = () => this.setOpen(true);
+    toast.onclick = () => {
+      clearTimeout(timer);
+      this.setOpen(true);
+    };
     this.toastsEl.appendChild(toast);
   }
 }

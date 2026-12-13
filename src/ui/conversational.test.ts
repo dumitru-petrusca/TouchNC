@@ -23,6 +23,27 @@ jest.mock('./conversational/preview3d', () => {
   return {ConversationalPreview3D};
 });
 
+jest.mock('../step/stepViewer3d', () => {
+  class StepViewer3D {
+    setModel = jest.fn();
+    setPartVisible = jest.fn();
+    setShowEdges = jest.fn();
+    setShowAxes = jest.fn();
+    selectFace = jest.fn();
+    selectFaces = jest.fn(() => []);
+    selectEdges = jest.fn(() => []);
+    clearSelection = jest.fn();
+    focusSelection = jest.fn();
+    capturePngBase64 = jest.fn(() => '');
+    setView = jest.fn();
+    fit = jest.fn();
+    resize = jest.fn();
+    dispose = jest.fn();
+  }
+
+  return {StepViewer3D};
+});
+
 jest.mock('./program', () => ({
   loadGeneratedGCode: jest.fn(),
   runLoadedProgram: jest.fn(),

@@ -182,6 +182,40 @@ export function footprints(m: Move, top: number, tol: number, rampStep: number, 
   }
 }
 
+/**
+ * The rounded or pointed tip of a ball, bull-nose or V tool as stacked discs: [h0, h1) above the
+ * tip with the radius at the slice's middle, up to `height` (where the full radius starts). Flat and
+ * tapered tools have no tip slices. Lets the layer simulation show ball / V cuts (chamfers) as fine
+ * steps, so it can be used with Woodruff undercuts, which the height grid cannot show.
+ */
+export function tipSlices(m: Move, maxStep = 0.05): { slices: { h0: number, h1: number, r: number }[], height: number } {
+  const t = m.tool;
+  const R = m.toolDiameter / 2;
+  let height = 0;
+  let radiusAt: (h: number) => number = () => R;
+  if (t.shape == 'v' && t.angle > 0 && t.angle < 180) {
+    const tanH = Math.tan((t.angle / 2) * Math.PI / 180);
+    height = R / tanH;
+    radiusAt = h => Math.min(R, h * tanH);
+  } else if (t.shape == 'ball' || t.shape == 'bull') {
+    const c = Math.min(R, t.shape == 'ball' ? R : (t.cornerRadius ?? 0));
+    if (c > 0) {
+      height = c;
+      radiusAt = h => (R - c) + Math.sqrt(Math.max(0, c * c - (c - h) * (c - h)));
+    }
+  }
+  if (height <= 1e-6) {
+    return {slices: [], height: 0};
+  }
+  const n = Math.min(400, Math.max(1, Math.ceil(height / Math.max(maxStep, height / 400))));
+  const slices = [];
+  for (let i = 0; i < n; i++) {
+    const h0 = height * i / n, h1 = height * (i + 1) / n;
+    slices.push({h0, h1, r: radiusAt((h0 + h1) / 2)});
+  }
+  return {slices, height};
+}
+
 // ---------------------------------------------------------------------------- simulation
 
 export async function simulateStock(model: GCodeModel, stock: StockBox, options: SimOptions = {}): Promise<StockMesh> {
@@ -215,8 +249,27 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
     let rapidCuts = 0;
     let minZ = Infinity;
     for (const m of model.moves) {
+      // ball / V tips: one bounded band per tip slice, then the full radius above the tip
+      const tip = tipSlices(m);
+      for (const sl of tip.slices) {
+        const sfp: Footprint[] = [];
+        footprints(m, stock.top - sl.h0, tol, rampStep, sfp, sl.r);
+        for (const f of sfp) {
+          const lo = Math.max(q(f.z + sl.h0), stock.bottom - 1);
+          const hi = q(f.zTip + sl.h1);
+          if (lo >= stock.top) continue;
+          minZ = Math.min(minZ, f.z);
+          floorLevels.add(lo);
+          bounded.push({lo, hi: Math.min(hi, stock.top), polygon: f.polygon});
+        }
+      }
       const before = fps.length;
-      footprints(m, stock.top, tol, rampStep, fps);
+      footprints(m, stock.top - tip.height, tol, rampStep, fps);
+      if (tip.height > 0) {
+        for (let k = before; k < fps.length; k++) {  // the full-radius part starts above the tip
+          fps[k] = {...fps[k], z: fps[k].z + tip.height, zTip: fps[k].zTip + tip.height};
+        }
+      }
       // a rapid is a problem when it moves sideways or down inside the stock; retracts are fine
       const sideways = Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-6 || m.arc;
       if (m.kind == 0 && fps.length > before && (sideways || m.z1 < m.z0)) {
@@ -229,7 +282,7 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
         minZ = Math.min(minZ, f.z);
         const lo = Math.max(q(f.z), stock.bottom - 1);
         floorLevels.add(lo);
-        const hi = fl ? q(f.zTip + fl) : Infinity;
+        const hi = fl ? q(f.zTip - tip.height + fl) : Infinity;  // the flutes start at the tip
         if (hi >= stock.top) {
           let list = unbounded.get(lo);
           if (!list) {

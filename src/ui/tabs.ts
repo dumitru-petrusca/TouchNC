@@ -28,6 +28,8 @@ export interface TabPage {
   primaryAction?: PrimaryActionProvider
   /** The element that overlays (the Messages drawer) start below while the tab is shown: its DRO. */
   anchor?: HTMLElement
+  /** Called each time the tab is selected, after its content joined the page. */
+  onSelect?: () => void
 }
 
 let tabs: Map<string, Tab> = new Map()

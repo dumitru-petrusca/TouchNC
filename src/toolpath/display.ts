@@ -1,9 +1,10 @@
 import {currentState, wposToXYZ} from '../machine/machine';
+import {currentModal} from '../machine/modal';
 import {btnClass, css, cssClass, setToggled} from '../ui/commonStyles';
 import {panel} from '../ui/ui';
 import {Numpad, NumpadType} from '../ui/numpad';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
-import {Coordinate, GCodeFile, programModelChannel, statusReportChannel} from '../events/eventbus';
+import {Coordinate, GCodeFile, modalChannel, programModelChannel, statusReportChannel} from '../events/eventbus';
 import {buildModel, GCodeModel, Tool} from './gcodeModel';
 import {simulateStock} from './stockSim';
 import {resolveStock, SimIssue, STOCK_ORIGINS, StockBox, StockSettings, StockShape} from './stockBox';
@@ -282,10 +283,25 @@ class ToolPathDisplay {
     this.model = model;
     jobBar().setModel(model);
     programModelChannel.sendEvent();
-    this.lastTool = model.tools.length ? model.tools[model.tools.length - 1] : this.lastTool;
+    this.lastTool = this.activeTool(model);
     viewer.setModel(model);
     this.simulate();
     this.drawTool(initialPosition);
+  }
+
+  /** Tool to show on the 3D cone: the loaded tool when the program uses it, else the program's first tool. */
+  private activeTool(model?: GCodeModel): Tool {
+    if (!model?.tools.length) {
+      return this.lastTool;
+    }
+    return model.tools.find(t => t.number == currentModal.tool) ?? model.tools[0];
+  }
+
+  onToolChanged() {
+    if (this.model?.tools.length) {
+      this.lastTool = this.activeTool(this.model);
+      this.drawTool(wposToXYZ(currentState));
+    }
   }
 
   /** Re-runs with the current overrides. */
@@ -477,6 +493,12 @@ statusReportChannel.register(e => {
   }
   if (e.progressChanged()) {
     display.setProgress(e.state.sdPercent);
+  }
+});
+
+modalChannel.register(e => {
+  if (e.toolChanged()) {
+    display.onToolChanged();
   }
 });
 

@@ -1,6 +1,7 @@
 import {
   float_,
   int_,
+  secretString_,
   select_,
   SelectOption,
   SelectSetting,
@@ -10,6 +11,7 @@ import {
   Settings
 } from './settings';
 import { sendHttpRequest, writeFile } from '../http/http';
+import { preferencesChannel } from '../events/eventbus';
 import { messages } from '../messages/messages';
 import { KEYBOARD_JOGGING_ONLY } from "./jogConfig";
 import { applyTheme, savedTheme, THEMES } from "../ui/theme";
@@ -28,6 +30,7 @@ export const RECOVER_AFTER = "Recover After";
 
 export const TAB_MANUAL = "Manual"
 export const TAB_PROGRAM = "Program"
+export const TAB_CAM = "CAM"
 export const TAB_TOOLS = "Tools"
 export const TAB_WIFI = "WiFi"
 export const TAB_SETTINGS = "Settings"
@@ -44,6 +47,28 @@ export const JOG_RATE_2 = "Rate 2 (%)"
 export const JOG_RATE_3 = "Rate 3 (%)"
 export const JOG_RATE_4 = "Rate 4 (%)"
 export const JOG_RATE_5 = "Rate 5 (%)"
+
+export const GEMINI_API_KEY = "Gemini API Key"
+export const GEMINI_MODEL = "Gemini Model"
+export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
+export const GEMINI_MODEL_OPTIONS = [
+  {value: "gemini-4-hydrogen", label: "4 Hydrogen"},
+  {value: "gemini-4-neon", label: "4 Neon"},
+  {value: "gemini-4-carbon", label: "4 Carbon"},
+  {value: "gemini-3.5-flash-lite", label: "3.5 Flash-Lite"},
+]
+export const GEMINI_MODELS = GEMINI_MODEL_OPTIONS.map(o => o.value)
+
+export const GEMINI_THINKING = "Gemini Thinking"
+export const DEFAULT_GEMINI_THINKING = "medium"
+/** Interactions API `generation_config.thinking_level` values. */
+export const GEMINI_THINKING_OPTIONS = [
+  {value: "minimal", label: "Minimal"},
+  {value: "low", label: "Low"},
+  {value: "medium", label: "Medium"},
+  {value: "high", label: "High"},
+]
+export const GEMINI_THINKING_LEVELS = GEMINI_THINKING_OPTIONS.map(o => o.value)
 
 export enum FeedbackMode {
   None,
@@ -78,14 +103,21 @@ class Preferences extends Settings {
         messages.warning("Cannot load preferences; using defaults instead.")
         return {};
       })
-      .then(js => Promise.resolve(createSettings(js)));
+      .then(js => {
+        const group = createSettings(js);
+        preferencesChannel.sendEvent();
+        return group;
+      });
   }
 
   saveSetting(s: Setting<any, any>): Promise<any> {
     if (s.path == THEME) {
       applyTheme(s.getValue());
     }
-    return writeFile(preferencesFileName, this.serializeSettings());
+    return writeFile(preferencesFileName, this.serializeSettings()).then(res => {
+      preferencesChannel.sendEvent();
+      return res;
+    });
   }
 
   saveSettings(): Promise<void> {
@@ -108,6 +140,16 @@ class Preferences extends Settings {
   reportType = () => this.getSelect(REPORT_TYPE)?.index() ?? ReportType.NONE;
 
   jogRate = (i: number) => this.intSetting(`Rate ${i} (%)`).getValue();
+
+  geminiApiKey = () => (this.getOrDefault(GEMINI_API_KEY, "") as string).trim();
+  geminiModel = () => {
+    const m = (this.getOrDefault(GEMINI_MODEL, DEFAULT_GEMINI_MODEL) as string).trim();
+    return GEMINI_MODELS.includes(m) ? m : DEFAULT_GEMINI_MODEL;
+  };
+  geminiThinkingLevel = () => {
+    const t = (this.getOrDefault(GEMINI_THINKING, DEFAULT_GEMINI_THINKING) as string).trim();
+    return GEMINI_THINKING_LEVELS.includes(t) ? t : DEFAULT_GEMINI_THINKING;
+  };
 }
 
 function createJoggingSettings(js: any): SettingGroup {
@@ -152,7 +194,14 @@ function createSettings(js: any) {
       float_(PROBE_MAX_TRAVEL, js[PROBE_MAX_TRAVEL], 0, 10000),
       float_(PROBE_RETRACT, js[PROBE_RETRACT], 0, 10000),
     ]),
-    createJoggingSettings(js)
+    createJoggingSettings(js),
+    new SettingGroup("/ai", SettingAttr.VIRTUAL, [
+      secretString_(GEMINI_API_KEY, js[GEMINI_API_KEY], 0, 256),
+      new SelectSetting(GEMINI_MODEL, js[GEMINI_MODEL],
+          GEMINI_MODEL_OPTIONS.map((o, i) => new SelectOption(i, o.value, o.label))),
+      new SelectSetting(GEMINI_THINKING, js[GEMINI_THINKING],
+          GEMINI_THINKING_OPTIONS.map((o, i) => new SelectOption(i, o.value, o.label))),
+    ]),
   ]);
 }
 
@@ -169,6 +218,15 @@ function applyDefaults(js: any) {
   applyDefault(PROBE_FEED, 100, js)
   applyDefault(PROBE_MAX_TRAVEL, 1000, js)
   applyDefault(PROBE_RETRACT, 10, js)
+  applyDefault(GEMINI_API_KEY, "", js)
+  applyDefault(GEMINI_MODEL, DEFAULT_GEMINI_MODEL, js)
+  if (!GEMINI_MODELS.includes(js[GEMINI_MODEL])) {
+    js[GEMINI_MODEL] = DEFAULT_GEMINI_MODEL
+  }
+  applyDefault(GEMINI_THINKING, DEFAULT_GEMINI_THINKING, js)
+  if (!GEMINI_THINKING_LEVELS.includes(js[GEMINI_THINKING])) {
+    js[GEMINI_THINKING] = DEFAULT_GEMINI_THINKING
+  }
   if (KEYBOARD_JOGGING_ONLY) {
     applyDefault(JOG_RATE_1, 10, js)
     applyDefault(JOG_RATE_2, 25, js)

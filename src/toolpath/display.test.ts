@@ -102,6 +102,7 @@ interface Loaded {
   messages: any
   bus: typeof import('../events/eventbus')
   machine: any
+  modal: typeof import('../machine/modal')
   gcodeModel: typeof import('./gcodeModel')
 }
 
@@ -114,6 +115,7 @@ function load(): Loaded {
       messages: require('../messages/messages').messages,
       bus: require('../events/eventbus'),
       machine: require('../machine/machine'),
+      modal: require('../machine/modal'),
       gcodeModel: require('./gcodeModel'),
     };
   });
@@ -601,6 +603,32 @@ describe('ToolPathDisplay public API', () => {
     report({});  // nothing changed
     expect(viewer.setToolPosition).not.toHaveBeenCalled();
     expect(viewer.setProgress).not.toHaveBeenCalled();
+  });
+
+  test('multi-tool programs draw the active/first tool (not the last tool) and update on tool changes', async () => {
+    const multi = [
+      '(1/4in flat 3FL)',
+      '(TOOL T1 TYPE=FLAT D=6.350)',
+      'G21 G90 G0 Z5',
+      'G1 Z-2 F300',
+      'G1 X10 Y0 F800',
+      'G0 Z5',
+      '(20mm woodruff 3mm)',
+      '(TOOL T3 TYPE=WOODRUFF D=20.000 FL=3.000 SD=8.000)',
+      'G1 Z-6 F200',
+      'G1 X15 Y0 F400',
+      'G0 Z5',
+      'M30',
+    ].join('\n');
+    const {viewer, bus, modal} = await mounted(multi);
+    // Shows T1 (1/4in flat), NOT T3 (20mm woodruff)
+    expect(viewer.setToolPosition).toHaveBeenLastCalledWith(0, 0, 0, expect.objectContaining({number: 1, diameter: 6.35}));
+
+    // Switching loaded modal tool to T3 updates the 3D tool preview to T3
+    const prev = Object.assign(new modal.ModalType(), modal.currentModal);
+    modal.currentModal.tool = 3;
+    bus.modalChannel.sendEvent(new bus.ModalEvent(modal.currentModal, prev));
+    expect(viewer.setToolPosition).toHaveBeenLastCalledWith(0, 0, 0, expect.objectContaining({number: 3, diameter: 20}));
   });
 
   test('drawTool and redraw without a viewer do nothing', () => {

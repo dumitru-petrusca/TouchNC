@@ -657,4 +657,46 @@ describe('tool path panel', () => {
     (p.querySelector('#open-gcode-file') as HTMLButtonElement).click();
     expect(ctx.FSDialog).toHaveBeenCalledTimes(1);
   });
+
+  test('[R116] pressing Run on an in-memory generated program uploads it to SD before sending $sd/run=', async () => {
+    globalThis.fetch = jest.fn(() => Promise.resolve({ok: true, status: 200, statusText: 'OK'})) as any;
+    const btn = ctx.program.runButton();
+    const p = ctx.program.toolPathPanel();
+    document.body.append(btn, p);
+    setState('Idle');
+
+    ctx.program.loadGeneratedGCode('/Cube_Contour.nc', 'G21\nG0 Z5\nM30\n', true);
+    expect(globalThis.fetch).not.toHaveBeenCalled();  // nothing uploaded on preview
+
+    btn.click();
+    await flush();
+    await flush();
+    expect(globalThis.fetch).toHaveBeenCalledWith('/upload', expect.objectContaining({method: 'POST'}));
+    expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$sd/run=/Cube_Contour.nc');
+  });
+
+  test('[R43] refreshes parser state ($G) when a job pauses (Run -> Hold) or finishes (Run/Hold -> Idle)', () => {
+    setState('Idle');
+    ctx.sendCommandAndGetStatus.mockClear();
+
+    setState('Run');
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalledWith('$G');
+
+    setState('Hold0');
+    expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$G');
+    ctx.sendCommandAndGetStatus.mockClear();
+
+    setState('Run');
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalledWith('$G');
+
+    setState('Idle');
+    expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$G');
+    ctx.sendCommandAndGetStatus.mockClear();
+
+    // Hold -> Idle (e.g. Stop program while paused) also refreshes $G
+    setState('Hold0');
+    ctx.sendCommandAndGetStatus.mockClear();
+    setState('Idle');
+    expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$G');
+  });
 });

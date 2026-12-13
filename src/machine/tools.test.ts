@@ -2,11 +2,17 @@ jest.mock('../http/http', () => ({
   GET_TOOL_TABLE_CMD: '$T',
   GET_PARSER_STATE_CMD: '$G',
   sendCommandAndGetStatus: jest.fn(() => Promise.resolve()),
+  sendHttpRequest: jest.fn(() => Promise.reject('404')),
+  writeFile: jest.fn(() => Promise.resolve({ok: true})),
 }));
-jest.mock('../messages/messages', () => ({messages: {info: jest.fn()}}));
+jest.mock('../messages/messages', () => ({messages: {info: jest.fn(), warning: jest.fn()}}));
 
-import {sendCommandAndGetStatus} from '../http/http';
-import {cleanName, clearTool, initTools, isMeasured, loadTool, processTools, replaceTools, setCurrentToolOffset, setToolName, tools, unmeasuredProgramTools} from './tools';
+import {sendCommandAndGetStatus, sendHttpRequest, writeFile} from '../http/http';
+import {
+  addTool, cleanName, clearTool, effectiveToolParams, initTools, isMeasured, loadTool,
+  loadToolParams, processTools, replaceTools, setCurrentToolOffset, setToolName, setToolParams,
+  tools, TOOLS_FILE_NAME, unmeasuredProgramTools, updateTool,
+} from './tools';
 import {currentModal, ModalType} from './modal';
 import {buildModel} from '../toolpath/gcodeModel';
 import {Coordinate, ModalEvent, modalChannel, toolTableChannel} from '../events/eventbus';
@@ -102,6 +108,72 @@ describe('tool table', () => {
     currentModal.tool = 2;
     setCurrentToolOffset(-47.5);
     expect(unmeasuredProgramTools([1, 2])).toEqual([]);
+  });
+
+  test('[E60] [R122] structured parameters persist in tools.json without disturbing Z offsets and drop on $TT name mismatch', async () => {
+    (writeFile as jest.Mock).mockClear();
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    processTools('[TOOLS:1,1/4 flat,0;2,6mm endmill,-3.1;3,--,0]');
+
+    await setToolParams(2, {
+      type: 'WOODRUFF',
+      diameterMm: 12,
+      fluteLengthMm: 4,
+      shankDiameterMm: 6,
+      flutes: 6,
+      material: 'Carbide',
+    });
+    // Editing geometry saves tools.json and does NOT send $T2= or change offset -3.1
+    expect(sent()).toEqual([]);
+    expect(tools[2].offset).toBe(-3.1);
+    expect(tools[2]).toMatchObject({
+      type: 'WOODRUFF', diameterMm: 12, fluteLengthMm: 4, shankDiameterMm: 6, flutes: 6, material: 'Carbide',
+    });
+    expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.any(String));
+    const savedJson = JSON.parse((writeFile as jest.Mock).mock.calls.at(-1)[1]);
+    expect(savedJson.tools['2']).toMatchObject({
+      name: '6mm endmill', type: 'WOODRUFF', diameterMm: 12, fluteLengthMm: 4, shankDiameterMm: 6,
+    });
+
+    // Reloading tools.json re-attaches when $TT name matches
+    (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify(savedJson));
+    await loadToolParams();
+    expect(tools[2].diameterMm).toBe(12);
+    expect(tools[2].type).toBe('WOODRUFF');
+
+    // External rename on controller drops stale geometry and falls back to name parsing
+    processTools('[TOOLS:2,3mm drill,0]');
+    expect(tools[2].diameterMm).toBeUndefined();
+    expect(tools[2].type).toBeUndefined();
+    expect(effectiveToolParams(2)).toMatchObject({type: 'DRILL', diameterMm: 3});
+
+    // Editing geometry on an unnamed empty slot keeps the name blank and saves tools.json
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    (writeFile as jest.Mock).mockClear();
+    await setToolParams(3, {type: 'FLAT', diameterMm: 8, flutes: 3});
+    expect(sent()).toEqual([]);
+    expect(tools[3]).toMatchObject({name: '--', type: 'FLAT', diameterMm: 8, flutes: 3});
+    expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"diameterMm": 8'));
+
+    // Deleting the custom name keeps structured geometry and Z offset intact
+    tools[3].offset = 1.5;
+    await setToolName(3, 'My 8mm');
+    (writeFile as jest.Mock).mockClear();
+    await setToolName(3, '');
+    expect(tools[3]).toMatchObject({name: '--', offset: 1.5, type: 'FLAT', diameterMm: 8, flutes: 3});
+    expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"name": "--"'));
+
+    // addTool with params + updateTool preserving offset + clearTool removing from tools.json
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    await addTool(4, 'Bull 10', {type: 'BULL', diameterMm: 10, cornerRadiusMm: 1.5});
+    expect(sent()).toEqual(['$T4=Bull 10,0']);
+    tools[4].offset = 2.25;
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    await updateTool(4, {params: {fluteLengthMm: 25}});
+    expect(sent()).toEqual([]);  // geometry-only update never sends $T4=
+    expect(tools[4]).toMatchObject({offset: 2.25, diameterMm: 10, cornerRadiusMm: 1.5, fluteLengthMm: 25});
+    clearTool(4);
+    expect(tools[4].diameterMm).toBeUndefined();
   });
 });
 

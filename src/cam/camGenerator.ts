@@ -1,0 +1,696 @@
+import {Coordinate} from '../events/eventbus';
+import type {StepModel} from '../step/stepModel';
+import {buildModel, GCodeModel} from '../toolpath/gcodeModel';
+import {simulateGrid} from '../toolpath/heightGrid';
+import {jobStats, MAX_GRID_CELL, MAX_GRID_CELLS, MAX_LAYER_LEVELS, MAX_RISING_FRACTION} from '../toolpath/simMethod';
+import type {StockBox, StockMesh} from '../toolpath/stockBox';
+import {simulateStock} from '../toolpath/stockSim';
+import {EvaluatedSetup, evaluateSetup, isRoundStock, OrientedBounds, StockShape, Vec3} from './camSetup';
+import type {ReplaceToolSpec} from '../machine/tools';
+import {CHAMFER_TOOL_TYPES, MachiningPlan, PlanOperation, SUPPORTED_GENERATE_TYPES} from './machiningPlan';
+import {buildDeviations, CamLeftoverReport, mergeLeftoverReports, OpDeviation, planDeviation, PlanDeviation} from './camDeviation';
+
+/**
+ * Client for Electron's FreeCAD CAM contour toolpath generator ([R115], [R116]).
+ * Pure payload builder + IPC invoker; never runs or saves G-code to the machine automatically.
+ */
+
+export interface CamGenerateSetupPayload {
+  name: string
+  wcs: string
+  basis: [Vec3, Vec3, Vec3]
+  originOriented: Vec3
+  stockShape: StockShape
+  stockInnerDiameterMm?: number
+  workStockBounds: OrientedBounds
+  workModelBounds: OrientedBounds
+}
+
+export interface CamGenerateToolPayload {
+  number: number
+  name: string
+  type: string
+  diameterMm: number
+  fluteLengthMm?: number
+  shankDiameterMm?: number
+  cornerRadiusMm?: number
+  flutes?: number
+  tipAngleDeg?: number
+  taperAngleDeg?: number
+  material?: string
+}
+
+export interface CamGenerateOpPayload {
+  id: number
+  name: string
+  type: string
+  toolNumber: number
+  faceIds: number[]
+  edgeFaces: [number, number][]
+  side: 'outside' | 'inside'
+  cutDirection: 'climb' | 'conventional'
+  entryPoint?: [number, number]
+  entryFaceId?: number
+  depthMm?: number
+  stepdownMm?: number
+  stepoverPercent?: number
+  stockToLeaveMm?: number
+  /** Verification tolerance (mm) for the gouge and leftover checks ([R126]). */
+  toleranceMm?: number
+  /** Chamfer width from the (virtual) sharp edge, mm (`chamfer`, [R131]). */
+  chamferWidthMm?: number
+  /** Chamfer tool tip depth below the chamfer, mm (`chamfer`, default 0.1, [R131]). */
+  extraDepthMm?: number
+  /** `false` retracts between every pass and Z level; default keeps the tool down ([R132]). */
+  keepToolDown?: boolean
+  spindleRpm?: number
+  feedMmPerMin?: number
+  /** Earlier op of the setup generated only for the cumulative leftover check (not in the G-code, [R126]). */
+  contextOnly?: boolean
+}
+
+export interface CamGenerateRequest {
+  stepBytes: Uint8Array
+  setup: CamGenerateSetupPayload
+  tools: CamGenerateToolPayload[]
+  operations: CamGenerateOpPayload[]
+  /** Opt-in CAD gouge check of the generated toolpaths against the part solid ([R124], [C6]). */
+  gougeCheck?: boolean
+  /** Opt-in deviation analysis: gouge check plus leftover on target faces ([R126], [C6]). */
+  deviationCheck?: boolean
+  /** Also return the plan-level result after all operations of the request ([R130], [C6]). */
+  planCheck?: boolean
+}
+
+export interface CamGenerateOpResult {
+  id: number | null
+  name: string
+  type?: string
+  status: 'ok' | 'skipped' | 'empty' | 'error'
+  message?: string
+  moves?: number
+  cycleTime?: string
+  seconds?: number
+  /** A context-only op ([R126]): generated for the leftover check, not part of the G-code. */
+  context?: boolean
+}
+
+/** One region where the cutter's swept volume penetrates the finished part ([R124]). */
+export interface CamGougeLocation {
+  opId: number
+  opName: string
+  xMm: number
+  yMm: number
+  zMm: number
+  zMinMm: number
+  zMaxMm: number
+  volumeMm3: number
+  /** Estimated max penetration depth into the part (mm, [R126]). */
+  depthMm?: number
+  /** 1-based G-code line of the nearest cutting move, added by the agent tool ([R126]). */
+  line?: number
+}
+
+/** Result of the CAD gouge check (work coordinates, mm) ([R124], [C6]). */
+export interface CamGougeReport {
+  checked: boolean
+  error?: string
+  toleranceMm?: number
+  ok?: boolean
+  volumeMm3?: number
+  locationCount?: number
+  locations?: CamGougeLocation[]
+  /** Deepest penetration over all operations (mm, [R126]). */
+  maxDepthMm?: number
+  operations?: Array<{ id: number, name: string, volumeMm3: number, maxDepthMm?: number, toleranceMm?: number }>
+  seconds?: number
+}
+
+export interface CamGenerateResponse {
+  ok: boolean
+  gcode: string
+  operations: CamGenerateOpResult[]
+  error?: string
+  seconds?: number
+  /** Present when the request set `gougeCheck` or `deviationCheck` ([R124]). */
+  gouge?: CamGougeReport
+  /** Present when the request set `deviationCheck` ([R126]). */
+  leftover?: CamLeftoverReport
+}
+
+export interface TouchNcCamBridge {
+  generateGCode(req: CamGenerateRequest): Promise<CamGenerateResponse>
+}
+
+export interface CamGenerateOutcome {
+  ok: boolean
+  gcode: string
+  fileName: string
+  operations: CamGenerateOpResult[]
+  tools: ReplaceToolSpec[]
+  error?: string
+  seconds?: number
+  gouge?: CamGougeReport
+  leftover?: CamLeftoverReport
+}
+
+export interface GenerateOptions {
+  /** Ask FreeCAD to run the CAD gouge check ([R124]). */
+  gougeCheck?: boolean
+  /** Ask FreeCAD for the deviation analysis (gouge + leftover, [R126]). */
+  deviationCheck?: boolean
+  /** Ops sent only as earlier context for the cumulative leftover check ([R126]). */
+  contextOpIds?: Set<number>
+  /** Also return the plan-level result after all operations of the request ([R130]). */
+  planCheck?: boolean
+}
+
+/** Combines the gouge reports of several per-setup requests into one. */
+export function mergeGougeReports(reports: CamGougeReport[]): CamGougeReport | undefined {
+  if (reports.length == 0) return undefined;
+  if (reports.length == 1) return reports[0];
+  const failed = reports.find(r => !r.checked);
+  if (failed) return failed;
+  const locations = reports.flatMap(r => r.locations ?? []).sort((a, b) => b.volumeMm3 - a.volumeMm3);
+  const volume = reports.reduce((s, r) => s + (r.volumeMm3 ?? 0), 0);
+  return {
+    checked: true,
+    toleranceMm: reports[0].toleranceMm,
+    ok: reports.every(r => r.ok !== false),
+    volumeMm3: Math.round(volume * 10000) / 10000,
+    maxDepthMm: Math.max(0, ...reports.map(r => r.maxDepthMm ?? 0)),
+    locationCount: reports.reduce((s, r) => s + (r.locationCount ?? 0), 0),
+    locations: locations.slice(0, 8),
+    operations: reports.flatMap(r => r.operations ?? []),
+    seconds: Math.round(reports.reduce((s, r) => s + (r.seconds ?? 0), 0) * 100) / 100,
+  };
+}
+
+/** Returns the Electron CAM bridge when running in the desktop app, else undefined. */
+export function getCamBridge(): TouchNcCamBridge | undefined {
+  const g = (typeof window !== 'undefined' ? (window as any).touchncCam : undefined) as TouchNcCamBridge | undefined;
+  return g && typeof g.generateGCode == 'function' ? g : undefined;
+}
+
+/** Operation types supported by the FreeCAD Electron generator ([R115]-[R118], [R121], [R131]). */
+export {SUPPORTED_GENERATE_TYPES};
+
+/** Builds validated per-setup FreeCAD request payloads for supported plan operations ([R115]-[R118], [R121]). */
+export function buildContourRequests(
+    plan: MachiningPlan,
+    model: StepModel,
+    stepBytes: Uint8Array,
+    options: GenerateOptions = {},
+): { ok: true, requests: CamGenerateRequest[], skipped: CamGenerateOpResult[] } | { ok: false, error: string } {
+  const activeOps = plan.operations.filter(op => SUPPORTED_GENERATE_TYPES.has(op.type));
+  if (activeOps.length == 0) {
+    return {ok: false, error: 'The plan has no contour, pocket, slot or chamfer operations to generate.'};
+  }
+
+  // Assign stable tool numbers: real tool-table slot when present, else lowest free placeholder >= 1.
+  const usedNumbers = new Set<number>();
+  for (const op of activeOps) {
+    if (op.tool.number != undefined) usedNumbers.add(op.tool.number);
+  }
+  const placeholderByKey = new Map<string, number>();
+  let nextPlaceholder = 1;
+  const toolNumberFor = (op: PlanOperation): number => {
+    if (op.tool.number != undefined) return op.tool.number;
+    const key = `${op.tool.description.toLowerCase()}|${op.tool.diameterMm ?? ''}|${op.tool.fluteLengthMm ?? ''}|${op.tool.shankDiameterMm ?? ''}`;
+    const existing = placeholderByKey.get(key);
+    if (existing != undefined) return existing;
+    while (usedNumbers.has(nextPlaceholder)) nextPlaceholder++;
+    usedNumbers.add(nextPlaceholder);
+    placeholderByKey.set(key, nextPlaceholder);
+    return nextPlaceholder++;
+  };
+
+  // Validate tool diameters (and Woodruff flute height) before spawning FreeCAD ([E52], [R117]).
+  const toolMap = new Map<number, CamGenerateToolPayload>();
+  const opPayloads = new Map<number, CamGenerateOpPayload>();
+  for (const op of activeOps) {
+    const dia = op.tool.diameterMm;
+    if (dia == undefined || !Number.isFinite(dia) || dia <= 0) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" has no tool diameter (name the tool like "6mm flat 3FL" or set toolDiameterMm).`,
+      };
+    }
+    if (op.type == 'slot' && op.tool.type == 'WOODRUFF' && (op.tool.fluteLengthMm == undefined || op.tool.fluteLengthMm <= 0)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" uses a Woodruff cutter without flute thickness (name it like "12mm woodruff 4mm" or set toolFluteLengthMm).`,
+      };
+    }
+    if (op.type == 'chamfer' && !CHAMFER_TOOL_TYPES.includes(op.tool.type ?? '')) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a chamfer, V-bit, spot drill or countersink tool (it uses ${op.tool.type ?? 'an untyped tool'}).`,
+      };
+    }
+    if (op.type == 'chamfer' && op.tool.type == 'V' && op.tool.tipAngleDeg == undefined) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" uses a V-bit without a tip angle (set tipAngleDeg in the tool table or name it like "6mm 60deg v-bit").`,
+      };
+    }
+    const num = toolNumberFor(op);
+    if (!toolMap.has(num)) {
+      toolMap.set(num, {
+        number: num,
+        name: op.tool.description,
+        type: op.tool.type ?? 'FLAT',
+        diameterMm: dia,
+        ...(op.tool.fluteLengthMm != undefined ? {fluteLengthMm: op.tool.fluteLengthMm} : {}),
+        ...(op.tool.shankDiameterMm != undefined ? {shankDiameterMm: op.tool.shankDiameterMm} : {}),
+        ...(op.tool.cornerRadiusMm != undefined ? {cornerRadiusMm: op.tool.cornerRadiusMm} : {}),
+        ...(op.tool.flutes != undefined ? {flutes: op.tool.flutes} : {}),
+        ...(op.tool.tipAngleDeg != undefined ? {tipAngleDeg: op.tool.tipAngleDeg} : {}),
+        ...(op.tool.taperAngleDeg != undefined ? {taperAngleDeg: op.tool.taperAngleDeg} : {}),
+        ...(op.tool.material != undefined ? {material: op.tool.material} : {}),
+      });
+    }
+    const edgeFaces: [number, number][] = [];
+    for (const eid of op.edgeIds) {
+      const edge = model.edges[eid - 1];
+      if (edge && edge.faceIds.length >= 2) {
+        edgeFaces.push([edge.faceIds[0], edge.faceIds[1]]);
+      }
+    }
+    opPayloads.set(op.id, {
+      id: op.id,
+      name: op.name,
+      type: op.type,
+      toolNumber: num,
+      faceIds: [...op.faceIds],
+      edgeFaces,
+      side: op.side ?? 'outside',
+      cutDirection: op.cutDirection ?? 'climb',
+      ...(op.entryPoint ? {entryPoint: [...op.entryPoint] as [number, number]} : {}),
+      ...(op.entryFaceId != undefined ? {entryFaceId: op.entryFaceId} : {}),
+      depthMm: op.depthMm,
+      stepdownMm: op.stepdownMm,
+      stepoverPercent: op.stepoverPercent,
+      stockToLeaveMm: op.stockToLeaveMm,
+      ...(op.toleranceMm != undefined ? {toleranceMm: op.toleranceMm} : {}),
+      ...(op.type == 'chamfer' && op.chamferWidthMm != undefined ? {chamferWidthMm: op.chamferWidthMm} : {}),
+      ...(op.type == 'chamfer' && op.extraDepthMm != undefined ? {extraDepthMm: op.extraDepthMm} : {}),
+      ...(op.keepToolDown != undefined ? {keepToolDown: op.keepToolDown} : {}),
+      ...(options.contextOpIds?.has(op.id) ? {contextOnly: true} : {}),
+      spindleRpm: op.spindleRpm,
+      feedMmPerMin: op.feedMmPerMin,
+    });
+  }
+
+  // Group contiguous operations by setup so each setup uses its own work coordinate transform.
+  const groups: Array<{ setupName: string, ops: CamGenerateOpPayload[] }> = [];
+  const skipped: CamGenerateOpResult[] = [];
+  for (const op of plan.operations) {
+    if (!SUPPORTED_GENERATE_TYPES.has(op.type)) {
+      skipped.push({id: op.id, name: op.name, type: op.type, status: 'skipped', message: 'Skipped (only contour, pocket, slot and chamfer supported)'});
+      continue;
+    }
+    const payload = opPayloads.get(op.id)!;
+    const last = groups[groups.length - 1];
+    if (last && last.setupName == op.setup) {
+      last.ops.push(payload);
+    } else {
+      groups.push({setupName: op.setup, ops: [payload]});
+    }
+  }
+
+  const requests: CamGenerateRequest[] = [];
+  for (const g of groups) {
+    const setup = plan.setups.find(s => s.name == g.setupName) ?? plan.setups[0];
+    if (!setup) {
+      return {ok: false, error: `Setup "${g.setupName}" not found.`};
+    }
+    const ev = evaluateSetup(setup, model);
+    const groupToolNums = new Set(g.ops.map(o => o.toolNumber));
+    requests.push({
+      stepBytes,
+      setup: {
+        name: setup.name,
+        wcs: setup.wcs,
+        basis: ev.basis,
+        originOriented: ev.originOriented,
+        stockShape: setup.stock.shape,
+        ...(setup.stock.shape == 'tube' && ev.stockInnerDiameter != undefined ? {stockInnerDiameterMm: ev.stockInnerDiameter} : {}),
+        workStockBounds: ev.workStockBounds,
+        workModelBounds: ev.workModelBounds,
+      },
+      tools: [...toolMap.values()].filter(t => groupToolNums.has(t.number)),
+      operations: g.ops,
+      ...(options.gougeCheck || options.deviationCheck ? {gougeCheck: true} : {}),
+      ...(options.deviationCheck ? {deviationCheck: true} : {}),
+      ...(options.planCheck ? {planCheck: true} : {}),
+    });
+  }
+
+  return {ok: true, requests, skipped};
+}
+
+export function generatedFileName(plan: MachiningPlan, model: StepModel): string {
+  const base = (plan.name || model.fileName.replace(/\.(step|stp)$/i, '') || 'cam-plan')
+      .replace(/[^a-zA-Z0-9._-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 48) || 'cam-plan';
+  return `/${base}.nc`;
+}
+
+/** Generates FluidNC G-code for the plan's supported operations via Electron's FreeCAD bridge ([R116], [R118], [R121]). */
+export async function generateContourGCode(
+    plan: MachiningPlan,
+    model: StepModel,
+    stepBytes: Uint8Array,
+    bridge = getCamBridge(),
+    options: GenerateOptions = {},
+): Promise<CamGenerateOutcome> {
+  const fileName = generatedFileName(plan, model);
+  if (!bridge) {
+    return {ok: false, gcode: '', fileName, operations: [], tools: [], error: 'G-code generation requires the Electron desktop app.'};
+  }
+  const built = buildContourRequests(plan, model, stepBytes, options);
+  if (!built.ok) {
+    return {ok: false, gcode: '', fileName, operations: [], tools: [], error: built.error};
+  }
+
+  const allToolsMap = new Map<number, ReplaceToolSpec>();
+  for (const req of built.requests) {
+    for (const t of req.tools) {
+      if (!allToolsMap.has(t.number)) {
+        allToolsMap.set(t.number, {
+          number: t.number,
+          name: t.name,
+          type: t.type,
+          diameterMm: t.diameterMm,
+          ...(t.fluteLengthMm != undefined ? {fluteLengthMm: t.fluteLengthMm} : {}),
+          ...(t.shankDiameterMm != undefined ? {shankDiameterMm: t.shankDiameterMm} : {}),
+          ...(t.cornerRadiusMm != undefined ? {cornerRadiusMm: t.cornerRadiusMm} : {}),
+          ...(t.flutes != undefined ? {flutes: t.flutes} : {}),
+          ...(t.tipAngleDeg != undefined ? {tipAngleDeg: t.tipAngleDeg} : {}),
+          ...(t.taperAngleDeg != undefined ? {taperAngleDeg: t.taperAngleDeg} : {}),
+          ...(t.material != undefined ? {material: t.material} : {}),
+        });
+      }
+    }
+  }
+  const usedTools = [...allToolsMap.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([, spec]) => spec);
+
+  const allOps: CamGenerateOpResult[] = [...built.skipped];
+  const gcodeParts: string[] = [];
+  const gougeReports: CamGougeReport[] = [];
+  const leftoverReports: CamLeftoverReport[] = [];
+  let totalSec = 0;
+
+  for (const req of built.requests) {
+    let res: CamGenerateResponse;
+    try {
+      res = await bridge.generateGCode(req);
+    } catch (e) {
+      return {
+        ok: false,
+        gcode: '',
+        fileName,
+        operations: allOps,
+        tools: usedTools,
+        error: e instanceof Error ? e.message : String(e),
+      };
+    }
+    if (res.seconds) totalSec += res.seconds;
+    if (Array.isArray(res.operations)) allOps.push(...res.operations);
+    if (res.gouge) gougeReports.push(res.gouge);
+    if (res.leftover) leftoverReports.push(res.leftover);
+    if (!res.ok || !res.gcode.trim()) {
+      const opErr = (res.operations ?? []).find(o => !o.context && (o.status == 'error' || o.status == 'empty'));
+      return {
+        ok: false,
+        gcode: '',
+        fileName,
+        operations: allOps,
+        tools: usedTools,
+        error: res.error || (opErr ? `${opErr.name}: ${opErr.message}` : 'FreeCAD produced no G-code.'),
+        seconds: Math.round(totalSec * 100) / 100,
+      };
+    }
+    gcodeParts.push(res.gcode.trim());
+  }
+
+  // Merge multi-setup programs cleanly (strip intermediate M5/M30 only between sections)
+  let gcode = gcodeParts[0] + '\n';
+  if (gcodeParts.length > 1) {
+    const merged: string[] = [];
+    gcodeParts.forEach((part, idx) => {
+      let lines = part.split('\n');
+      if (idx < gcodeParts.length - 1) {
+        while (lines.length > 0 && /^(M5|M30)\b/.test(lines[lines.length - 1].trim())) lines.pop();
+      }
+      if (idx > 0) {
+        lines = lines.filter(l => !l.trim().startsWith('(STOCK '));
+      }
+      merged.push(...lines);
+    });
+    gcode = merged.join('\n') + '\n';
+  }
+
+  return {
+    ok: true,
+    gcode,
+    fileName,
+    operations: allOps,
+    tools: usedTools,
+    seconds: Math.round(totalSec * 100) / 100,
+    ...(gougeReports.length > 0 ? {gouge: mergeGougeReports(gougeReports)} : {}),
+    ...(leftoverReports.length > 0 ? {leftover: mergeLeftoverReports(leftoverReports)} : {}),
+  };
+}
+
+/** Result of generating and simulating material removal for one or more plan operations ([R119]). */
+export type OpSimOutcome = {
+  ok: true
+  opIds: number[]
+  opNames: string[]
+  label: string
+  gcode: string
+  gcodeModel: GCodeModel
+  stockBox: StockBox
+  stockMesh: StockMesh
+  evalSetup: EvaluatedSetup
+  warnings: string[]
+  /** Per-operation FreeCAD status (moves, cycle time) ([R123]). */
+  opResults?: CamGenerateOpResult[]
+  /** Simulation method used. */
+  method?: 'layers' | 'grid'
+  /** CAD gouge check, when requested ([R124]). */
+  gouge?: CamGougeReport
+  /** Leftover check on target faces, when the deviation analysis was requested ([R126]). */
+  leftover?: CamLeftoverReport
+  /** Per-operation deviation verdicts, when the deviation analysis was requested ([R126]). */
+  deviations?: OpDeviation[]
+  /** Plan-level verdict of the setup after all its operations ([R130]). */
+  planDeviation?: PlanDeviation
+} | {
+  ok: false
+  error: string
+  opResults?: CamGenerateOpResult[]
+};
+
+export interface SimulateOpOptions {
+  bridge?: TouchNcCamBridge
+  onStage?: (stage: 'generating' | 'simulating') => void
+  simulate?: (gcodeModel: GCodeModel, stock: StockBox, method: 'layers' | 'grid') => Promise<StockMesh>
+  /** Also run the CAD gouge check in FreeCAD ([R124]). */
+  gougeCheck?: boolean
+  /**
+   * Run the deviation analysis (gouge + leftover, [R126]). Earlier supported ops of the same setup
+   * that are not selected are sent as context-only ops so leftover is cumulative in plan order.
+   */
+  deviationCheck?: boolean
+  /** Cancels the run: resolves `{ok: false, error: 'Cancelled.'}` and discards late results. */
+  signal?: AbortSignal
+}
+
+/** Converts an evaluated CamSetup's stock bounds and shape into a StockBox in work coordinates. */
+export function stockBoxForSetup(ev: EvaluatedSetup): StockBox {
+  const b = ev.workStockBounds;
+  const round = isRoundStock(ev.setup.stock.shape);
+  return {
+    x0: b.min[0],
+    y0: b.min[1],
+    x1: b.max[0],
+    y1: b.max[1],
+    top: b.max[2],
+    bottom: b.min[2],
+    round,
+    ...(ev.setup.stock.shape == 'tube' && ev.stockInnerDiameter != undefined ? {inner: ev.stockInnerDiameter} : {}),
+  };
+}
+
+/** Picks 'layers' vs 'grid' simulation for a work-coordinate GCodeModel and explicit StockBox. */
+export function pickOpSimMethod(gcodeModel: GCodeModel, stock: StockBox): 'layers' | 'grid' {
+  const s = jobStats(gcodeModel, stock.top);
+  // undercuts (Woodruff) only show in the layers, which draw ball / V tips as fine steps
+  const wantGrid = !s.narrowNeckTool && (s.nonFlatTool || (
+      s.levels > MAX_LAYER_LEVELS
+      || (s.cutLength > 0 && s.risingLength / s.cutLength > MAX_RISING_FRACTION)
+  ));
+  if (wantGrid) {
+    const area = (stock.x1 - stock.x0) * (stock.y1 - stock.y0);
+    if (Math.sqrt(area / MAX_GRID_CELLS) <= MAX_GRID_CELL) {
+      return 'grid';
+    }
+  }
+  return 'layers';
+}
+
+/**
+ * Generates G-code for one or more selected plan operations (in plan order, within one setup) via
+ * Electron/FreeCAD and simulates their combined material removal on the setup's raw stock ([R119]).
+ */
+export async function simulatePlanOperations(
+    plan: MachiningPlan,
+    ops: PlanOperation[],
+    model: StepModel,
+    stepBytes: Uint8Array,
+    options: SimulateOpOptions = {},
+): Promise<OpSimOutcome> {
+  if (ops.length == 0) {
+    return {ok: false, error: 'No operations selected.'};
+  }
+  const supported = ops.filter(o => SUPPORTED_GENERATE_TYPES.has(o.type));
+  if (supported.length == 0) {
+    return {ok: false, error: `Stock preview is not yet supported for "${ops[0].type}" operations.`};
+  }
+  const setupNames = [...new Set(supported.map(o => o.setup))];
+  if (setupNames.length > 1) {
+    return {ok: false, error: 'Select operations from the same setup to preview combined stock removal.'};
+  }
+  const bridge = options.bridge ?? getCamBridge();
+  if (!bridge) {
+    return {ok: false, error: 'Stock preview requires the Electron desktop app.'};
+  }
+  const setup = plan.setups.find(s => s.name == setupNames[0]) ?? plan.setups[0];
+  if (!setup) {
+    return {ok: false, error: `Setup "${setupNames[0]}" not found.`};
+  }
+
+  options.onStage?.('generating');
+  const cancelled = () => !!options.signal?.aborted;
+  const selectedIds = new Set(supported.map(o => o.id));
+  let sent = supported;
+  let contextOpIds: Set<number> | undefined;
+  if (options.deviationCheck) {
+    // every supported op of the setup is sent: earlier ones make leftover cumulative, later ones
+    // let leftover be attributed to the op that removes it, and all of them give the plan-level
+    // result after all operations ([R126], [R129], [R130]); non-selected ops are context only
+    const context = plan.operations.filter(o =>
+      !selectedIds.has(o.id) && o.setup == setupNames[0] && SUPPORTED_GENERATE_TYPES.has(o.type));
+    if (context.length > 0) {
+      contextOpIds = new Set(context.map(o => o.id));
+      sent = plan.operations.filter(o => selectedIds.has(o.id) || contextOpIds!.has(o.id));
+    }
+  }
+  const gen = await raceAbort(
+      generateContourGCode({...plan, operations: sent}, model, stepBytes, bridge, {
+        gougeCheck: options.gougeCheck, deviationCheck: options.deviationCheck, contextOpIds,
+        planCheck: options.deviationCheck,
+      }),
+      options.signal,
+  );
+  if (!gen || cancelled()) {
+    return {ok: false, error: 'Cancelled.'};
+  }
+  const opResults = gen.operations.filter(o => o.status != 'skipped' && !o.context && (o.id == null || selectedIds.has(o.id)));
+  if (!gen.ok) {
+    return {ok: false, error: gen.error || 'Failed to generate toolpath.', opResults};
+  }
+
+  options.onStage?.('simulating');
+  const evalSetup = evaluateSetup(setup, model);
+  const stockBox = stockBoxForSetup(evalSetup);
+  const gcodeModel = buildModel(gen.gcode, new Coordinate(0, 0, stockBox.top + 5));
+  if (gcodeModel.usesRotaryAxes) {
+    return {ok: false, error: 'Rotary axes (A/B/C) are not supported by stock simulation.', opResults};
+  }
+
+  const method = pickOpSimMethod(gcodeModel, stockBox);
+  const simFn = options.simulate ?? ((m, s, kind) => kind == 'grid' ? simulateGrid(m, s) : simulateStock(m, s));
+  let stockMesh: StockMesh;
+  try {
+    const mesh = await raceAbort(simFn(gcodeModel, stockBox, method), options.signal);
+    if (!mesh || cancelled()) {
+      return {ok: false, error: 'Cancelled.'};
+    }
+    stockMesh = mesh;
+  } catch (e) {
+    return {ok: false, error: `Stock simulation failed: ${e instanceof Error ? e.message : String(e)}`, opResults};
+  }
+
+  const warnings = [...stockMesh.warnings];
+  if (stockMesh.issues) {
+    for (const iss of stockMesh.issues) {
+      warnings.push(iss.message);
+    }
+  }
+  const hasCuts = gcodeModel.moves.some(m => Math.min(m.z0, m.z1) < stockBox.top - 1e-6);
+  if (!hasCuts) {
+    warnings.push('Toolpath makes no cuts below stock top.');
+  }
+
+  const opNames = supported.map(o => o.name);
+  return {
+    ok: true,
+    opIds: supported.map(o => o.id),
+    opNames,
+    label: opNames.length == 1 ? opNames[0] : `${opNames.length} operations`,
+    gcode: gen.gcode,
+    gcodeModel,
+    stockBox,
+    stockMesh,
+    evalSetup,
+    warnings,
+    opResults,
+    method,
+    ...(gen.gouge ? {gouge: gen.gouge} : {}),
+    ...(gen.leftover ? {leftover: gen.leftover} : {}),
+    ...(options.deviationCheck ? {
+      // verdicts of every op of the setup (selected and context) and the plan-level result
+      deviations: buildDeviations(sent.filter(o => SUPPORTED_GENERATE_TYPES.has(o.type)),
+          gen.operations.filter(o => o.status != 'skipped'), gen.gouge, gen.leftover, plan.operations),
+      planDeviation: planDeviation(setupNames[0], gen.gouge, gen.leftover),
+    } : {}),
+  };
+}
+
+/** Resolves with the promise's value, or undefined as soon as `signal` aborts (the late value is dropped). */
+function raceAbort<T>(p: Promise<T>, signal?: AbortSignal): Promise<T | undefined> {
+  if (!signal) return p;
+  if (signal.aborted) {
+    p.catch(() => {});
+    return Promise.resolve(undefined);
+  }
+  return new Promise<T | undefined>((resolve, reject) => {
+    const onAbort = () => resolve(undefined);
+    signal.addEventListener('abort', onAbort, {once: true});
+    p.then(v => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(v);
+    }, e => {
+      signal.removeEventListener('abort', onAbort);
+      if (signal.aborted) resolve(undefined); else reject(e);
+    });
+  });
+}
+
+/** Convenience wrapper to simulate a single plan operation ([R119]). */
+export function simulatePlanOperation(
+    plan: MachiningPlan,
+    op: PlanOperation,
+    model: StepModel,
+    stepBytes: Uint8Array,
+    options: SimulateOpOptions = {},
+): Promise<OpSimOutcome> {
+  return simulatePlanOperations(plan, [op], model, stepBytes, options);
+}

@@ -129,7 +129,9 @@ class JogController {
   }
 
   private handleKeyDown = (event: KeyboardEvent) => {
-    if (event.repeat || isInputFocused || !joggingAllowed) return;
+    const activeTag = document.activeElement?.tagName;
+    const editableFocused = activeTag == 'INPUT' || activeTag == 'TEXTAREA' || activeTag == 'SELECT';
+    if (event.repeat || isInputFocused || editableFocused || !joggingAllowed) return;
     const jog = keyboardJogs.get(event.key);
     if (jog == undefined) return;
     if (this.setting.getValue() == STEP) {

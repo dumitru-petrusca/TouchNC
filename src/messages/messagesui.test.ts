@@ -24,14 +24,14 @@ describe('messages overlay (sidebar toggle, drawer, and toasts)', () => {
     jest.useRealTimers();
   });
 
-  test('tracks unread count, severity badge, and toast persistence for info vs warning', () => {
+  test('[R90] tracks unread count, severity badge, and slower auto-dismiss for info vs warning', () => {
     const badge = document.getElementById('messages-badge')!;
     const toasts = document.getElementById('messages-toasts')!;
 
     expect(badge.style.display).toBe('none');
     expect(isMessagesDrawerOpen()).toBe(false);
 
-    // Info message: shows blue badge + auto-fading toast
+    // Info message: shows blue badge + 4.2s auto-fading toast
     messages.info('T2 loaded (-4.21)');
     expect(badge.style.display).toBe('flex');
     expect(badge.textContent).toBe('1');
@@ -39,7 +39,7 @@ describe('messages overlay (sidebar toggle, drawer, and toasts)', () => {
     expect(toasts.children.length).toBe(1);
     expect(toasts.textContent).toContain('T2 loaded (-4.21)');
 
-    // Warning escalates badge severity to amber and persists past info auto-dismiss
+    // Warning escalates badge severity to amber and persists past info auto-dismiss, then fades at 8s
     messages.warning('Soft limits not enabled');
     expect(badge.textContent).toBe('2');
     expect(badge.className).toContain('msgBadgeWarn');
@@ -49,7 +49,13 @@ describe('messages overlay (sidebar toggle, drawer, and toasts)', () => {
     expect(toasts.children.length).toBe(1);
     expect(toasts.textContent).toContain('Soft limits not enabled');
 
-    // Tapping the toast opens the drawer and clears unread badge & toasts
+    jest.advanceTimersByTime(4000);
+    expect(toasts.children.length).toBe(0);
+    expect(badge.textContent).toBe('2');  // unread badge stays until the log is opened
+
+    // Another warning: tapping its toast opens the drawer and clears unread badge & toasts
+    messages.warning('Soft limits still off');
+    expect(toasts.children.length).toBe(1);
     (toasts.firstElementChild as HTMLElement).click();
     expect(isMessagesDrawerOpen()).toBe(true);
     expect(badge.style.display).toBe('none');
@@ -57,12 +63,32 @@ describe('messages overlay (sidebar toggle, drawer, and toasts)', () => {
     expect(document.getElementById('messages-drawer-log')!.textContent).toContain('Soft limits not enabled');
   });
 
-  test('auto-opens the drawer on error messages and escapes HTML in message text', () => {
+  test('[E29] [R90] shows error toast (12s auto-dismiss) with red badge, logs escaped HTML, and opens drawer on tap', () => {
+    const badge = document.getElementById('messages-badge')!;
+    const toasts = document.getElementById('messages-toasts')!;
+
     messages.error('ALARM:1 <hard limit>');
-    expect(isMessagesDrawerOpen()).toBe(true);
-    expect(document.getElementById('messages-badge')!.style.display).toBe('none');
+    expect(isMessagesDrawerOpen()).toBe(false);
+    expect(badge.style.display).toBe('flex');
+    expect(badge.className).toContain('msgBadgeErr');
+    expect(toasts.children.length).toBe(1);
+    expect(toasts.textContent).toContain('ALARM:1 <hard limit>');
     expect(document.getElementById('messages-drawer-log')!.textContent).toContain('ALARM:1 <hard limit>');
     expect(messages.messagesText).toContain('&lt;hard limit&gt;');
+
+    // Persists past 8s warning window, then auto-dismisses by 12s
+    jest.advanceTimersByTime(9000);
+    expect(toasts.children.length).toBe(1);
+    jest.advanceTimersByTime(3500);
+    expect(toasts.children.length).toBe(0);
+
+    // Tapping an error toast opens the drawer and clears the badge & pending toasts
+    messages.error('error:9');
+    expect(toasts.children.length).toBe(1);
+    (toasts.firstElementChild as HTMLElement).click();
+    expect(isMessagesDrawerOpen()).toBe(true);
+    expect(badge.style.display).toBe('none');
+    expect(toasts.children.length).toBe(0);
   });
 
   test('toggle button, scrim, close button, and clear button work cleanly', () => {

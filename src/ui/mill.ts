@@ -11,6 +11,7 @@ import { TabPage } from './tabs';
 import { navBar } from './navBar';
 
 import {manualPage} from './conversational';
+import {camPage} from './camPage';
 
 /** The mill's nav bar: tapping the machine state unlocks an alarm. */
 const millNavBar = () => navBar({stateUnlocksAlarm: true});
@@ -47,6 +48,11 @@ export class MillUI implements MachineUI {
     ])
     tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr)'
     return {content: tab, anchor: dro.positions}
+  }
+
+  camTab(): TabPage | null {
+    // No nav bar, DRO or jog panel: the whole page is for the model, the viewer and the assistant.
+    return camPage();
   }
 
   toolsTab(): TabPage | null {

@@ -1,10 +1,10 @@
-import {encodePath, FSFile, FSType} from '../fs/fs';
+import {encodePath, FS, FSFile, FSType} from '../fs/fs';
 import {GCodeFile, primaryActionChannel, statusReportChannel, tabSelectChannel} from '../events/eventbus';
 import {PrimaryAction, selectedPrimaryAction} from './tabs';
 import {label, panel, setProgramRunning, unsafeWhileRunning} from './ui';
 import {display} from '../toolpath/display';
 import {jobBar} from '../toolpath/jobBar';
-import {currentState, pauseGCode, resumeGCode, reset, runningOrHeld, unlock, wposToXYZ} from '../machine/machine';
+import {currentState, pauseGCode, requestModes, resumeGCode, reset, runningOrHeld, unlock, wposToXYZ} from '../machine/machine';
 import {CANCEL_JOG_CMD, sendCommand, sendCommandAndGetStatus, serverUrl} from '../http/http';
 import {btnIcon, button} from './button';
 import {stateColors} from './stateColors';
@@ -19,6 +19,8 @@ import {setJoggingAllowed} from '../machine/jogPanel';
 import {followMachine, LastShown} from './stateView';
 
 let gCodeFile: GCodeFile | undefined = undefined;
+let needsSdUpload = false;
+let uploadingToSd = false;
 let loadToken = 0;
 let fileNameEl: HTMLElement | undefined = undefined;
 /** The run buttons: one in each tab's nav bar. */
@@ -31,12 +33,17 @@ function setFileName(text: string) {
   }
 }
 
-/** Loads an already-uploaded generated G-code program straight into the Program tab without re-fetching it. */
-export function loadGeneratedGCode(path: string, content: string) {
+/**
+ * Loads a generated G-code program straight into the Program tab without re-fetching it.
+ * When `inMemoryOnly` is true (e.g. CAM preview, [R116]), nothing is written to SD until the user
+ * presses Run, which uploads it to the SD card before sending `$sd/run=`.
+ */
+export function loadGeneratedGCode(path: string, content: string, inMemoryOnly = false) {
   const name = path.split('/').pop() || path;
   const next = new GCodeFile(new FSFile(name, path, content.length, false));
   next.content = content;
   gCodeFile = next;
+  needsSdUpload = inMemoryOnly;
   ++loadToken;
   setFileName(path);
   showGCode();
@@ -49,6 +56,7 @@ export function runLoadedProgram() {
 export const loadGCodeFile = (file: FSFile) => {
   const next = new GCodeFile(file);
   gCodeFile = next;
+  needsSdUpload = false;
   const token = ++loadToken;
   setFileName(file.path);
   if (!next.canDisplay()) {
@@ -204,7 +212,32 @@ const runGCode = () => {
     return;
   }
   const path = gCodeFile.path;
-  const run = () => sendCommandAndGetStatus('$sd/run=' + path);
+  const run = () => {
+    if (!needsSdUpload) {
+      sendCommandAndGetStatus('$sd/run=' + path);
+      return;
+    }
+    if (uploadingToSd || !gCodeFile) {
+      return;
+    }
+    const targetFile = gCodeFile;
+    const uploadName = targetFile.path.split('/').pop() || 'cam-plan.nc';
+    uploadingToSd = true;
+    new FS(FSType.SDCard).uploadTextFile(uploadName, targetFile.content, '/')
+        .then(uploadedPath => {
+          uploadingToSd = false;
+          if (gCodeFile !== targetFile) {
+            return;
+          }
+          needsSdUpload = false;
+          setFileName(uploadedPath);
+          sendCommandAndGetStatus('$sd/run=' + uploadedPath);
+        })
+        .catch(reason => {
+          uploadingToSd = false;
+          new AlertDialog('Failed to upload program', `Could not write /${uploadName} to SD card: ${reason}`);
+        });
+  };
   // when a program uses more than one tool, every tool needs a measured length so Z stays right across tool changes
   const unmeasured = unmeasuredProgramTools(display.programTools().map(t => t.number!));
   if (unmeasured.length > 0) {
@@ -273,6 +306,12 @@ export function initProgram() {
   statusReportChannel.register(e => {
     if (e.nameChanged()) {
       updateRunButtons();
+      // Refresh parser state ($G) when a job pauses (e.g. M6/M0 tool change) or finishes,
+      // keeping the nav bar T<n> and 3D tool model in sync even if [GC:] wasn't auto-reported.
+      if ((e.previous.name == 'Run' && e.state.name == 'Hold')
+          || ((e.previous.name == 'Run' || e.previous.name == 'Hold') && e.state.name == 'Idle')) {
+        requestModes().catch(() => {});
+      }
     }
   })
   tabSelectChannel.register(updateRunButtons, 'program-run', 1)

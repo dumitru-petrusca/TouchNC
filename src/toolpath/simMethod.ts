@@ -8,8 +8,8 @@ import {StockBox} from './stockBox';
  *  - 'grid': 3D work (reliefs, surfacing): ball or V tools, many depths, or cutting moves that go
  *    up and down while moving sideways. Height-grid simulation (heightGrid.ts).
  *  - 'unsupported': everything else; the toolpaths are shown but not simulated.
- * Programs using a Woodruff / keyway cutter (narrow neck) stay 2.5D unless they also use ball or V
- * tools: only the layers can represent the undercuts they cut.
+ * Programs using a Woodruff / keyway cutter (narrow neck) stay 2.5D even with ball or V tools: only
+ * the layers can represent the undercuts they cut, and they draw ball / V tips as fine steps.
  */
 
 export type SimMethod = 'layers' | 'grid' | 'unsupported';
@@ -85,11 +85,12 @@ export function chooseSimulation(model: GCodeModel, stock: StockBox | undefined,
 
 function autoChoice(model: GCodeModel, stock: StockBox): SimChoice {
   const s = jobStats(model, stock.top);
+  if (s.narrowNeckTool) {
+    // only the layers show undercuts; ball / V tips are drawn there as fine steps
+    return {method: 'layers', reason: s.nonFlatTool ? 'undercut (Woodruff) tool with ball / V tips' : 'undercut (Woodruff) tool'};
+  }
   if (s.nonFlatTool) {
     return {method: 'grid', reason: 'ball, V or tapered tool'};
-  }
-  if (s.narrowNeckTool) {
-    return {method: 'layers', reason: 'undercut (Woodruff) tool'};
   }
   if (s.levels > MAX_LAYER_LEVELS) {
     return {method: 'grid', reason: `${s.levels} cutting depths`};

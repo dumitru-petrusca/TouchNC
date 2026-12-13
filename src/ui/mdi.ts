@@ -1,6 +1,5 @@
 import { textInput } from './ui';
 import { button, getButton, getButtonValueAsString, getParentButton } from './button';
-import { Icon, svgIcon } from './icons';
 import { sendCommandAndGetStatus } from '../http/http';
 import { css, cssClass } from './commonStyles';
 import { row, column } from './panel';
@@ -46,12 +45,33 @@ export function mdiRows(count: number) {
 }
 
 function mdiInput(id: string) {
-  let input = textInput(id, "GCode", "");
+  const input = textInput(id, "G-code", "", undefined, mdiInputClass);
+  input.spellcheck = false;
+  input.autocomplete = 'off';
+  input.setAttribute('autocapitalize', 'characters');
   input.addEventListener('keyup', mdiEnterKey);
-  return row().gap("0px")
-    .add("1fr", button('btn_' + id, svgIcon(Icon.play), 'Submit GCode Command', btnMDI, id, mdiBtnClass))
-    .add("8fr", input)
+  const send = button('btn_' + id, sendIcon(), 'Submit GCode Command', btnMDI, id, mdiBtnClass);
+  return row().gap("8px")
+    .add("1fr", input)
+    .add("56px", send)
     .build()
+}
+
+/** A filled, rounded play triangle centred in its box (the shared icon set is offset). */
+function sendIcon(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '28');
+  svg.setAttribute('height', '28');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  // centroid at (12, 12): vertices (8,5) (19,12) (8,19), nudged right for optical balance
+  path.setAttribute('d', 'M8.5 5.6v12.8a1 1 0 0 0 1.53.85l10.1-6.4a1 1 0 0 0 0-1.7l-10.1-6.4A1 1 0 0 0 8.5 5.6z');
+  path.setAttribute('fill', 'currentColor');
+  path.setAttribute('transform', 'translate(-2.3 0)');
+  svg.appendChild(path);
+  return svg;
 }
 
 function btnMDI(e: Event) {
@@ -74,16 +94,65 @@ const mdiEnterKey = (e: KeyboardEvent) => {
 
 function flashButton(btn: HTMLElement | null) {
   if (btn) {
-    btn.style.backgroundColor = "#88dd88"; // slight green
+    btn.style.backgroundColor = "#3f9a3f"; // green: sent
     setTimeout(() => {
       btn.style.backgroundColor = "";
     }, 200);
   }
 }
 
-const mdiBtnClass = cssClass("mdiBtn", css`
-  background-color: var(--input-bg);
-  color: var(--text);
-  height: 40px;
+const mdiInputClass = cssClass("mdiInput", css`
+  height: 44px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.8em;
+  letter-spacing: 0.02em;
+  cursor: text;
+  transition: border-color 0.15s, box-shadow 0.15s;
 `)
 
+cssClass("mdiInput:focus", css`
+  border-color: #2f74d0;
+  box-shadow: 0 0 0 3px rgba(47, 116, 208, 0.35);
+`)
+
+cssClass("mdiInput::placeholder", css`
+  color: var(--muted);
+  opacity: 0.7;
+`)
+
+cssClass("mdiInput:disabled", css`
+  opacity: 0.55;
+`)
+
+const mdiBtnClass = cssClass("mdiBtn", css`
+  height: 44px;
+  width: 56px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background-color: #2f74d0;
+  color: white;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: background-color 0.2s, filter 0.15s, transform 0.05s;
+`)
+
+cssClass("mdiBtn:active", css`
+  transform: translateY(1px);
+  filter: brightness(0.9);
+`)
+
+cssClass("mdiBtn:disabled", css`
+  background-color: var(--btn-disabled-bg);
+  color: var(--btn-disabled-text);
+  box-shadow: none;
+`)
+
+cssClass("mdiBtn svg", css`
+  pointer-events: none;
+`)

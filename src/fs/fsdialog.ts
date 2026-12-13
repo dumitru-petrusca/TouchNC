@@ -56,9 +56,11 @@ export class FSDialog {
   private sortMode: SortMode = 'name'
   private filterText = ''
   private closed = false
+  private readonly fileFilter?: (file: FSFile) => boolean
 
-  constructor(type: FSType, action?: Consumer<FSFile>) {
+  constructor(type: FSType, action?: Consumer<FSFile>, fileFilter?: (file: FSFile) => boolean) {
     this.action = action;
+    this.fileFilter = fileFilter;
     this.fs = new FS(type);
 
     this.countEl = panel('fs-count', subtitleClass, '');
@@ -235,7 +237,8 @@ export class FSDialog {
     if (!this.lastResponse) {
       return;
     }
-    const all = sortFiles(this.lastResponse.files, this.sortMode);
+    const sorted = sortFiles(this.lastResponse.files, this.sortMode);
+    const all = this.fileFilter ? sorted.filter(f => f.isDir || this.fileFilter!(f)) : sorted;
     const q = this.filterText.trim().toLowerCase();
     const shown = q ? all.filter(f => f.name.toLowerCase().includes(q)) : all;
 
@@ -244,7 +247,10 @@ export class FSDialog {
         : `${all.length} ${all.length == 1 ? 'item' : 'items'}`;
 
     if (shown.length == 0) {
-      this.listEl.replaceChildren(panel('', emptyStateClass, q ? `No files matching "${this.filterText.trim()}"` : 'Folder is empty'));
+      const emptyMsg = q
+          ? `No files matching "${this.filterText.trim()}"`
+          : (this.fileFilter && sorted.length > 0 ? 'No matching files in this folder' : 'Folder is empty');
+      this.listEl.replaceChildren(panel('', emptyStateClass, emptyMsg));
       return;
     }
 

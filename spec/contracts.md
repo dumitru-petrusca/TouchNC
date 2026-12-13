@@ -8,7 +8,7 @@
     - `GET /command?plain=<cmd>&PAGEID=<id>` — plain ESP/config queries (`[ESP800]`, `[ESP400]`,
       `[ESP401]`, `[ESP420]plain`, `[ESP444]RESTART`, `$/axes/...`).
     - `GET /files` and `POST /files` — LocalFS (SPIFFS) file operations and direct config/preference
-      writes (`touchnc.json`, `config.yaml`).
+      writes (`touchnc.json`, `tools.json`, `config.yaml`).
     - `GET /upload`, `POST /upload`, `GET /SD/<path>` — SD card file operations and G-code reads.
   - Verbatim HTTP wire formats:
     - `[ESP800]` response (`#`-separated `key:value`; `meta:` contains `,`-separated `k=v` pairs):
@@ -86,11 +86,54 @@
   - Electron desktop wrapper (`main.js`, `preload.js`): `contextIsolation: true`,
     `nodeIntegration: false`, `webSecurity: true`, default `1366×768` content size
     (`--resolution WxH` / `WINDOW_SIZE`, minimum `320×240`), exposing read-only `window.serverUrl`
-    when `SERVER_URL` is set.
+    when `SERVER_URL` is set and `window.touchncOcct.loadAssets()` via IPC to read bundled
+    `dist/occt/occt-import-js.{js,wasm}` without `file://` fetch errors ([D9]).
 - [C4] Local Python FluidNC simulator and proxy (`fluidnc-web-sim.py`, `sim/` package):
-  - Simulator mode emulates [C1] and [C2] backed by `test_files/<machine>/localfs` and
-    `test_files/sd` (default ports `8080` HTTP / `8081` WS, optional `--test-api` endpoints
-    `GET /__sim/state`, `GET|DELETE /__sim/commands`, `POST /__sim/alarm?code=<n>`,
+  - Simulator mode emulates [C1] and [C2] (including `atc_tool_table` on `M6`: applying the
+    tool-table Z offset and, during a job, stopping the spindle, emitting an install prompt, and
+    pausing in `Hold`) backed by `test_files/<machine>/localfs` and `test_files/sd` (default ports
+    `8080` HTTP / `8081` WS, optional `--test-api` endpoints `GET /__sim/state`,
+    `GET|DELETE /__sim/commands`, `POST /__sim/alarm?code=<n>`,
     `POST /__sim/set?speed=&probe_z=&mpos=` for Playwright E2E tests).
   - Proxy mode serves local `dist/index.html` (injecting `window.serverUrl = location.origin`) and
-    forwards HTTP and WebSocket traffic to a real FluidNC host.
+    forwards HTTP and WebSocket traffic to a real FluidNC host. Both simulator and proxy modes serve
+    local `dist/occt/*` assets at `GET /occt/<filename>` for offline STEP parsing ([D9]).
+- [C5] Google Gemini Interactions API (`v1`, [D10]):
+  - Endpoint: `POST https://generativelanguage.googleapis.com/v1/interactions` with headers
+    `Content-Type: application/json` and `x-goog-api-key: <Gemini API Key>`.
+  - Request fields: `model`, `system_instruction`, `tools` (`type: "function"` declarations),
+    `generation_config` (`thinking_level` from `Gemini Thinking`, default `"medium"`), optional
+    `previous_interaction_id`, and `input` (user text or array of `function_result` steps matching
+    `call_id` and `name`, supporting `text` and PNG `image` content blocks).
+  - Response fields: `id`, `status`, and `steps` (`function_call`, `model_output`, `thought`).
+  - Errors: non-2xx JSON `{ error: { message } }` or network/abort errors are surfaced in [U66] with
+    `Retry`; API keys are never sent in prompts or logged ([R100]).
+- [C6] Electron FreeCAD CAM bridge (`window.touchncCam.generateGCode(req)` in `preload.js`, IPC
+  `cam:generate-gcode` in `main.js`, running `freecadcmd scripts/touchnc_cam.py` with
+  `TOUCHNC_CAM_IN`/`TOUCHNC_CAM_OUT` JSON files, [R116]):
+  - Request: `stepBytes`, `setup` (`name`, `wcs`, `basis`, `originOriented`, `stockShape`, optional
+    `stockInnerDiameterMm`, `workStockBounds`, `workModelBounds`), `tools` (`number`, `name`,
+    `type`, `diameterMm` and optional geometry), `operations` (`id`, `name`, `type`, `toolNumber`,
+    `faceIds`, `edgeFaces`, `side`, `cutDirection`, optional entry, depth, stepdown, stepover, stock
+    to leave, `toleranceMm`, `chamferWidthMm` and `extraDepthMm` (`chamfer` only, [R131]), speed,
+    feed and `contextOnly`), optional `gougeCheck` (default `false`, [R124]), optional
+    `deviationCheck` (default `false`; implies the gouge check, [R126]) and optional `planCheck`
+    (default `false`; plan-level result, [R130]).
+  - Response: `ok` (context-only operations do not count), `gcode` (without context-only
+    operations), `operations` (`id`, `name`, `type`, `status` `ok`/`skipped`/`empty`/`error`,
+    `message`, `moves`, `cycleTime`, `seconds`, `context: true` for context-only ones), optional
+    `error`, `seconds`; when requested, `gouge` (`checked`, optional `error`, `toleranceMm`, `ok`,
+    `volumeMm3`, `maxDepthMm`, `locationCount`, `locations` of `opId`, `opName`, `xMm`, `yMm`,
+    `zMm`, `zMinMm`, `zMaxMm`, `volumeMm3`, `depthMm`, per-operation `operations` of `id`, `name`,
+    `volumeMm3`, `maxDepthMm`, `toleranceMm`, `context`, and `seconds`) and, with `deviationCheck`,
+    `leftover` (`checked`, optional `error`, `seconds`, `operations` of `id`, `name`, `toleranceMm`,
+    `stockToLeaveMm`, `context`, `checked`, `error`, `faceCount`, `samples`, `resolutionMm`,
+    `maxMm`, `worst` (`faceId`, `xMm`, `yMm`, `zMm`, `leftoverMm`), `robustMaxMm`, `robustExcessMm`,
+    `robustUnderMm`, `meanMm`, `inTolPercent`, `overPercent`, `underPercent`, `restPercent`,
+    `undercutPercent`, `overOnFloorsPercent`, `leftForLater` (`id`, `name`, `percent`,
+    `robustMaxMm`, `maxMm`) and up to 8 `faces` of `faceId`, `kind`, `expectedMm`, `samples`,
+    `resolutionMm`, `maxMm`, `robustMaxMm`, `meanMm`, `minMm`, `inTolPercent`, `overPercent`,
+    `underPercent`, `leftForLaterPercent`, `restPercent`, `undercutPercent`, `worst`; with
+    `planCheck`, `plan` with the same statistics plus `opIds` and without attribution).
+  - Errors: missing `freecadcmd`, an invalid request or the `60 s` timeout return `ok: false` with
+    `error`; the renderer never writes to the SD card or the controller through this bridge.

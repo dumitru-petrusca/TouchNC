@@ -4,5 +4,6 @@ import type {TabPage} from './tabs';
 export interface MachineUI {
   manualTab(): TabPage | null;
   programTab(): TabPage | null;
+  camTab(): TabPage | null;
   toolsTab(): TabPage | null;
 }

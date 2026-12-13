@@ -51,7 +51,9 @@
   keyboard jogging, and blocks pointer, keyboard, focus and change events inside unsafe containers
   at the document capture phase ([I1]). Sidebar tabs, `Menu` (`Stop program`, `Calculator`,
   `Status`, `Pins`), `#active-state`, `#coolant`, `#btn-start`, `#fullscreen`, 3D viewer, and
-  overrides stay enabled.
+  overrides stay enabled. When {machineState} transitions `Run -> Hold` (e.g. an `M6`/`M0` tool
+  change pause) or `Run`/`Hold -> Idle`, TouchNC sends `$G` ([C1]) so the active tool (`T<n>`) and
+  modal state stay in sync with the controller.
 - [R44] Under [U27], the read-only job status overlay shows `Estimated time ~<dur>` while idle
   before running, `<round(sdPercent)>% · ~<remaining> left` (bold) while {ProgramLocked}, and
   `Done in <elapsed>` after completion ([X3]).
@@ -87,7 +89,8 @@
   - Free-text tool descriptions (when no explicit `(TOOL ... D=)` has appeared) parse mm, fractional
     inch, or decimal inch diameters and shapes. If no tool is found, TouchNC assumes a `Ø6.35 mm`
     flat end mill and emits a warning when cutting below `Z0`.
-  - `(STOCK L=<len> W=<wid> H=<ht>)` sets explicit stock dimensions when `L > 0` and `W > 0`.
+  - `(STOCK L=<len> W=<wid> H=<ht> [SHAPE=BOX|CYLINDER|TUBE] [ID=<inner>])` sets explicit stock
+    dimensions (and optional shape / tube inner diameter) when `L > 0` and `W > 0`.
   - [E16] ([R48]): `(TOOL T1 D=6.35 TYPE=FLAT)` and `(STOCK L=100 W=80 H=25.4)` in `G21` →
     {GCodeModel} records tool `T1` (`Ø6.35 mm` flat) and stock `100 × 80 × 25.4` mm.
 - [R49] Validation checks every program against FluidNC / GRBL 1.1 rules ([B1]) and reports errors
@@ -128,11 +131,13 @@
   `Cylinder`, `Tube`), dimensions, thickness, box origin, and simulation mode (`2.5D` / `3D`), or
   `Reset` to defaults; overrides persist in memory per file path for the session ([X7]).
 - [R55] Simulation method selection chooses `unsupported` when there are no cuts below `Z0`, rotary
-  axes (`A`/`B`/`C`) are used, or 3D grid cell size would exceed `1.0` mm; it chooses `grid` (3D)
-  for non-flat tools (`ball`, `bull`, `v`), more than 50 flat Z levels, or rising sideways cut
-  fraction `> 0.2`; otherwise `layers` (2.5D). [U34] toggles simulated stock visibility (default
-  on). 2.5D simulation uses inlined `manifold-3d` WASM on the main thread (debounced 30 ms, 1 µm
-  depth quantisation) ([N4]).
+  axes (`A`/`B`/`C`) are used, or 3D grid cell size would exceed `1.0` mm; it chooses `layers`
+  (2.5D) for any program with a {NarrowNeckTool} ([R93]); otherwise `grid` (3D) for non-flat tools
+  (`ball`, `bull`, `v`), more than 50 flat Z levels, or rising sideways cut fraction `> 0.2`;
+  otherwise `layers`. In `layers`, ball, bull-nose and V tips are drawn as stacked discs at most
+  `0.05` mm thick (the radius at each slice's middle), so chamfers next to undercuts show as fine
+  steps. [U34] toggles simulated stock visibility (default on). 2.5D simulation uses inlined
+  `manifold-3d` WASM on the main thread (debounced 30 ms, 1 µm depth quantisation) ([N4]).
 - [R56] 3D simulation uses a height-grid Z-buffer in an inline Blob Web Worker
   (`MAX_GRID_CELLS = 1,500,000`, cell size `0.05`–`1.0` mm) supporting flat, ball, bull-nose and
   V-bit profiles, falling back to the main thread if `Worker` is unavailable ([C3], [N3]).
@@ -151,10 +156,10 @@
   - [E30] ([R92], [R93], [R94]): `T1` `Ø10` slot to `Z-3` along `Y10` from `X-10` to `X50`, then
     Woodruff `T2` `Ø20` `TOOL_FL=3` `TOOL_SD=8` along the same line at `Z-6` → 2.5D, material
     remains above `Z-3` beside the slot, an undercut ceiling at `Z-3`, and no [M17].
-- [R93] A program with no non-flat tools that cuts with a {NarrowNeckTool} chooses `layers` (2.5D),
-  because the 3D grid cannot represent undercuts. When the 3D grid runs anyway, its undercuts are
-  not shown and [M18] is reported for each {NarrowNeckTool}. The tool marker ([R53]) draws the shank
-  above the flutes whenever `TOOL_SD` differs from the cutting diameter.
+- [R93] A program that cuts with a {NarrowNeckTool} chooses `layers` (2.5D), even with ball or V
+  tools, because the 3D grid cannot represent undercuts. When the 3D grid runs anyway, its undercuts
+  are not shown and [M18] is reported for each {NarrowNeckTool}. The tool marker ([R53]) draws the
+  shank above the flutes whenever `TOOL_SD` differs from the cutting diameter.
 - [R94] The shank (diameter `TOOL_SD`, else the cutting diameter) never cuts. Where its footprint,
   `0.02` mm narrower, passes through stock above the flutes (2.5D: the material left at the end; 3D:
   the cell height at that move), [M17] is reported with the program lines.

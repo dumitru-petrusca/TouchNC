@@ -70,7 +70,10 @@ class ManualPage {
       ...MILL_OPS.map(op => opButton(op.name, op.label, op.title, op.icon, () => this.selectMillOp(op))),
     ]);
 
-    const preview = this.preview = panel('manual-preview', previewClass, [this.point.canvas, this.mill.previewElement]);
+    const preview = this.preview = panel('manual-preview', previewClass, [
+      this.point.canvas,
+      this.mill.previewElement,
+    ]);
     this.mdiPanel.classList.add(mdiPanelClass.name);
     new ResizeObserver(() => {
       if (this.mode == 'point') {
@@ -162,6 +165,7 @@ class ManualPage {
     this.setMode('mill', op.name);
     this.mill.selectOp(op);
   }
+
 }
 
 const MDI = 'mdi';

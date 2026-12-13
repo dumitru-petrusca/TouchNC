@@ -25,13 +25,16 @@ export function element(type: string, id: string, css?: CssClass, content?: Cont
   if (onChange != undefined) {
     e.onchange = onChange
   }
+  const isTextControl = () =>
+      type == "textarea" ||
+      (type == "input" && ["text", "password", "search"].includes((e as HTMLInputElement).type));
   e.onfocus = () => {
-    if (type == "input" && (e as HTMLInputElement).type == "text") {
+    if (isTextControl()) {
       isInputFocused = true;
     }
   }
   e.onblur = () => {
-    if (type == "input" && (e as HTMLInputElement).type == "text") {
+    if (isTextControl()) {
       isInputFocused = false;
     }
   }

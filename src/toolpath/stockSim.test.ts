@@ -25,7 +25,7 @@ jest.mock('manifold-3d', () => {
 import {Coordinate} from '../events/eventbus';
 import {buildModel, Move, MoveKind, Tool} from './gcodeModel';
 import {StockBox, stockVolume} from './stockBox';
-import {footprints, loadManifold, simulateStock, simulateStockWith, SimOptions, STOCK_COLORS} from './stockSim';
+import {footprints, loadManifold, simulateStock, simulateStockWith, SimOptions, STOCK_COLORS, tipSlices} from './stockSim';
 
 const STOCK: StockBox = {x0: 0, y0: 0, x1: 40, y1: 20, top: 0, bottom: -10};
 const TOOL: Tool = {diameter: 6, shape: 'flat', angle: 90, source: 'comment'};
@@ -492,5 +492,25 @@ describe('flute length and shank (Woodruff cutters)', () => {
   test('[R94] a shank wider than the cutter rubs the walls of a slot deeper than the flutes', async () => {
     const mesh = await simulate('(TOOL T4 D=3)\n(TOOL_FL=2.)\n(TOOL_SD=6.)\nG0 X10 Y10 Z5\nG1 Z-1 F100\nX30\nZ-2\nX10\nZ-3\nX30\nG0 Z5\n');
     expect(mesh.issues).toEqual([{message: 'T4 shank hits the stock above its 2.00 mm flute length', lines: [10]}]);
+  });
+});
+
+describe('ball and V tips in the 2.5D layers ([R55], [R93])', () => {
+  test('[R55] tipSlices: a 90° V tip is stacked discs up to its cone height, a flat tool has none', () => {
+    const v: Tool = {diameter: 12, shape: 'v', angle: 90, source: 'comment'};
+    const t = tipSlices(move({tool: v, toolDiameter: 12}));
+    expect(t.height).toBeCloseTo(6, 6);
+    expect(t.slices.length).toBeGreaterThanOrEqual(120);  // at most 0.05 mm thick
+    expect(t.slices[0].r).toBeCloseTo(t.slices[0].h1 / 2, 6);  // radius at the slice middle = h
+    expect(t.slices.at(-1)!.r).toBeLessThan(6);
+    expect(tipSlices(move({})).slices).toEqual([]);
+  });
+
+  test('[R55] [R93] a V chamfer pass in the layers removes the V groove, not a full-width slot', async () => {
+    // 90° V tool Ø12 along Y10 at Z-1: groove 2 mm wide at the top, 1 mm deep, 40 mm long -> 40 mm³
+    const mesh = await simulateStock(buildModel('(TOOL T3 TYPE=V D=12 ANGLE=90)\nG0 X-10 Y10 Z5\nG1 Z-1 F100\nX50\nG0 Z5\n',
+        new Coordinate(0, 0, 10)), STOCK);
+    expect(mesh.removedVolume).toBeGreaterThan(36);
+    expect(mesh.removedVolume).toBeLessThan(44);
   });
 });

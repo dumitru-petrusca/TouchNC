@@ -47,12 +47,12 @@ def parse_setting_value(s):
 
 
 class Move:
-    """A queued motion (or dwell/pause) segment. Targets are machine positions in mm."""
-    __slots__ = ('kind', 'target', 'rate', 'line', 'time_left', 'probe', 'offset_axis', 'offset')
+    """A queued motion (or dwell/pause/msg) segment. Targets are machine positions in mm."""
+    __slots__ = ('kind', 'target', 'rate', 'line', 'time_left', 'probe', 'offset_axis', 'offset', 'text')
 
     def __init__(self, kind, target=None, rate=0.0, line=0, time_left=0.0, probe=None,
-                 offset_axis=None, offset=None):
-        self.kind = kind  # rapid | feed | jog | home | probe | dwell | pause
+                 offset_axis=None, offset=None, text=None):
+        self.kind = kind  # rapid | feed | jog | home | probe | dwell | pause | msg
         self.target = target
         self.rate = rate  # mm/min
         self.line = line
@@ -60,6 +60,7 @@ class Move:
         self.probe = probe  # G38.2-G38.5 for probe moves (G38.6-9 are mapped onto these)
         self.offset_axis = offset_axis  # probe P word: on contact set this WCS axis to contact - offset
         self.offset = offset
+        self.text = text
 
 
 class Job:
@@ -554,6 +555,10 @@ class Simulator:
 
     def execute_gcode(self, raw, line_no):
         """Executes one block. Returns True on program end (M2/M30)."""
+        for m_msg in re.finditer(r'\(\s*MSG[\s,]+([^)]*)\)', raw, re.I):
+            msg_text = m_msg.group(1).strip()
+            if msg_text:
+                self.queue.append(Move('msg', line=line_no, text=msg_text))
         text = re.sub(r'\([^)]*\)', '', raw).split(';')[0].replace('%', '').upper()
         if not text.strip():
             return False
@@ -621,7 +626,22 @@ class Simulator:
                 m['flood'] = True
             elif code == 9:
                 m['mist'] = m['flood'] = False
-            elif code not in (6, 56):
+            elif code == 6:
+                # Emulate FluidNC atc_tool_table (ToolTable_ATC::tool_change):
+                # T0 clears TLO; T1..15 applies the tool-table Z offset and, during a job,
+                # stops the spindle, prompts the operator, and pauses at M0.
+                if self.tool == 0:
+                    self.tlo = 0.0
+                    if self.job is not None:
+                        self.queue.append(Move('msg', line=line_no, text='TLO Z reset to 0'))
+                elif 1 <= self.tool < MAX_TOOLS:
+                    self.tlo = self.tools[self.tool][1]
+                    if self.job is not None:
+                        m['spindle'] = 'M5'
+                        self.queue.append(Move('msg', line=line_no,
+                                               text=f'Install tool #{self.tool} then resume to continue'))
+                        self.queue.append(Move('pause', line=line_no))
+            elif code != 56:
                 raise GCodeError(20)
 
         axis_vals = {AXES.index(a): vals[a] * conv for a in AXES if a in vals}
@@ -778,6 +798,8 @@ class Simulator:
         job = self.job
         if job is None or self.hold or self.state == 'Alarm':
             return
+        if any(m.kind == 'pause' for m in self.queue):
+            return
         while not job.done and len(self.queue) < 4:
             if job.index >= len(job.lines):
                 job.done = True
@@ -800,6 +822,8 @@ class Simulator:
                 self.job = None
                 self.state = 'Idle'
                 return
+            if any(m.kind == 'pause' for m in self.queue):
+                break
         if job.done and self.current is None and not self.queue:
             job.pos = job.size
             out.append(f'[MSG:INFO: /sd{job.path} job succeeded]')
@@ -834,6 +858,10 @@ class Simulator:
                 self.feed_now = 0.0
                 if mv.time_left <= 1e-9:
                     self.current = None
+                continue
+            if mv.kind == 'msg':
+                self.current = None
+                out.append(f'[MSG:MSG,{mv.text}]')
                 continue
             if mv.kind == 'pause':
                 self.current = None

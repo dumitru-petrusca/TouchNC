@@ -1,11 +1,11 @@
 import {ConnectDialog, firmware} from './dialog/connectdlg';
 import {askMachineBbox, currentState, machine, MILL, requestModes, setMachineProperties} from './machine/machine';
-import {initTools, requestTools} from './machine/tools';
+import {initTools, loadToolParams, requestTools} from './machine/tools';
 import {closeModal} from './dialog/modaldlg';
 import {tabSelectChannel} from './events/eventbus';
 import {addTab, createMainMenu, selectTab, Tab, TabPage} from './ui/tabs';
 import {machineSettings} from './config/machinesettings';
-import {preferences, TAB_MANUAL, TAB_PREFERENCES, TAB_PROGRAM, TAB_SETTINGS, TAB_TOOLS, TAB_WIFI} from './config/preferences';
+import {preferences, TAB_CAM, TAB_MANUAL, TAB_PREFERENCES, TAB_PROGRAM, TAB_SETTINGS, TAB_TOOLS, TAB_WIFI} from './config/preferences';
 import {MillUI} from './ui/mill';
 import {LatheUI} from './ui/lathe';
 import {Icon} from './ui/icons';
@@ -41,6 +41,7 @@ export function initUI() {
   buildUI(document.body);
   requestModes();
   askMachineBbox();
+  void loadToolParams();
 }
 
 const buildUI = (container: HTMLElement) => {
@@ -66,6 +67,12 @@ const buildUI = (container: HTMLElement) => {
     if (programTab != null) {
       remember(TAB_PROGRAM, programTab)
       addTab(new Tab(TAB_PROGRAM, Icon.playCircle, 'CNC Program', programTab.content, undefined, programTab.primaryAction));
+    }
+
+    let camTab = ui.camTab();
+    if (camTab != null) {
+      remember(TAB_CAM, camTab)
+      addTab(new Tab(TAB_CAM, Icon.cam, 'CAM', camTab.content, camTab.onSelect, camTab.primaryAction));
     }
 
     let toolsTab = ui.toolsTab();

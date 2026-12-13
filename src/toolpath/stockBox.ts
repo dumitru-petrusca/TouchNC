@@ -223,16 +223,17 @@ function place(model: GCodeModel, L: number, W: number, H: number, origin: Stock
 
 /** The stock to simulate: the settings, completed with the (STOCK ...) comment and the guess. */
 export function resolveStock(model: GCodeModel, settings: StockSettings): StockBox {
-  if (settings.shape == 'tube') {
-    // the cylinder, with a hole: by default half the outer diameter
+  const shape: StockShape = settings.shape == 'auto' ? (model.stock?.shape ?? 'auto') : settings.shape;
+  if (shape == 'tube') {
+    // the cylinder, with a hole: from settings, (STOCK ... ID=), or half the outer diameter
     const c = resolveStock(model, {...settings, shape: 'cylinder'});
     const D = c.x1 - c.x0;
-    const id = settings.innerDiameter || snap(D / 2, model.inches);
+    const id = settings.innerDiameter || model.stock?.innerDiameter || snap(D / 2, model.inches);
     return {...c, inner: Math.min(id, D - 0.1)};
   }
   const guess = guessStock(model);
   const H = settings.height || model.stock?.height || (guess.top - guess.bottom);
-  if (settings.shape == 'cylinder') {
+  if (shape == 'cylinder') {
     // a box size from the settings or the (STOCK ...) comment: the cylinder inscribed in that box
     const boxL = settings.length || model.stock?.length, boxW = settings.width || model.stock?.width;
     if (!settings.diameter && boxL && boxW) {

@@ -229,6 +229,12 @@ describe('stock guess', () => {
     expect(resolveStock(m, {shape: 'tube', diameter: 50, innerDiameter: 60, origin: 'auto'}).inner).toBeLessThan(50);
     expect(stockVolume(resolveStock(m, {shape: 'tube', diameter: 50, innerDiameter: 40, origin: 'auto'})))
         .toBeCloseTo(Math.PI * (2500 - 1600) / 4 * 20);
+
+    // (STOCK ... SHAPE=TUBE ID=...) auto-selects tube stock and inner diameter
+    const mt = buildModel('(STOCK L=84.800 W=84.800 H=27.000 SHAPE=TUBE ID=69.800)\n(TOOL T1 D=6)\nG0 X-35 Y0\nG1 Z-2\nG2 X-35 Y0 I35 J0\n', origin());
+    expect(mt.stock).toEqual({length: 84.8, width: 84.8, height: 27, shape: 'tube', innerDiameter: 69.8});
+    expect(resolveStock(mt, {shape: 'auto', origin: 'auto'}))
+        .toEqual({x0: -42.4, y0: -42.4, x1: 42.4, y1: 42.4, top: 0, bottom: -27, round: true, inner: 69.8});
   });
 
   test('settings: box with an origin, cylinder', () => {

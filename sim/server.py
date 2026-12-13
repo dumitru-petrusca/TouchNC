@@ -232,6 +232,16 @@ def create_app(ctx):
             return proxy.forward(opts)
         return json.dumps({'status': 'ok', 'authentication_lvl': 'admin'})
 
+    @app.route('/occt/<path:filename>', methods=['GET'])
+    def do_get_occt(filename):
+        """Serves local OpenCascade WASM assets for both simulator and proxy modes ([C4], [D9])."""
+        occt_dir = os.path.join(ROOT, 'dist', 'occt')
+        if not os.path.isdir(occt_dir):
+            return 'dist/occt not found. Build the UI first, e.g. "gulp package".', 404
+        mimetype = 'application/wasm' if filename.endswith('.wasm') else (
+            'application/javascript' if filename.endswith('.js') else None)
+        return send_from_directory(occt_dir, filename, mimetype=mimetype)
+
     @app.route('/<path:filename>', methods=['GET'])
     def do_get_file(filename):
         if opts.proxy:

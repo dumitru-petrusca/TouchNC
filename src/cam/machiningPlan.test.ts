@@ -1,0 +1,115 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import {buildStepModel, OcctResult, StepModel} from '../step/stepModel';
+import {
+  addOperation, emptyPlan, MachiningPlan, moveOperation, PlanEnvironment, planForAgent, removeOperation,
+  requiredTools, setPlan, updateOperation, updatePlanInfo,
+} from './machiningPlan';
+import {toolTypeFromName} from './camTools';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const occtImportJs: () => Promise<{
+  ReadStepFile(bytes: Uint8Array, params: { linearUnit: string } | null): OcctResult
+}> = require('occt-import-js');
+
+let model: StepModel;
+const table: Record<number, string> = {1: 'Reference endmill', 2: '3mm drill'};
+const env = (m: StepModel | undefined = model): PlanEnvironment => ({
+  model: m,
+  toolName: n => table[n],
+  toolType: toolTypeFromName,
+});
+
+beforeAll(async () => {
+  const occt = await occtImportJs();
+  const raw = occt.ReadStepFile(
+      new Uint8Array(fs.readFileSync(path.join(__dirname, '../step/testdata/rounded-cube.step'))),
+      {linearUnit: 'millimeter'},
+  );
+  model = buildStepModel(raw, 'rounded-cube.step', 'local');
+});
+
+const twoOps = {
+  name: 'Rounded cube',
+  material: '6061 aluminium',
+  stock: '12 x 12 x 12 mm block',
+  operations: [
+    {type: 'face', name: 'Facing', faceIds: [6], toolNumber: 1, depthMm: 1, stepoverPercent: 60, spindleRpm: 10000, feedMmPerMin: 900},
+    {type: 'fillet', name: 'Fillet R5', faceIds: [3], edgeIds: [8, 9], toolDescription: '6mm ball 2FL', stepoverPercent: 10, stockToLeaveMm: 0},
+  ],
+};
+
+function planned(): MachiningPlan {
+  const r = setPlan(emptyPlan(), twoOps, env());
+  if (!r.ok) throw new Error(r.error);
+  return r.plan;
+}
+
+describe('machining plan (machiningPlan.ts)', () => {
+  test('[E44] [R106] [R107] set_plan stores operations with tools from the table or flagged missing', () => {
+    const plan = planned();
+    expect(plan.name).toBe('Rounded cube');
+    expect(plan.material).toBe('6061 aluminium');
+    expect(plan.operations.map(o => [o.id, o.type, o.name, o.setup])).toEqual([
+      [1, 'face', 'Facing', 'Setup 1'],
+      [2, 'fillet', 'Fillet R5', 'Setup 1'],
+    ]);
+    expect(plan.operations[0].tool).toEqual({number: 1, description: 'Reference endmill', diameterMm: undefined, type: 'FLAT', missing: false});
+    expect(plan.operations[1].tool).toEqual({description: '6mm ball 2FL', diameterMm: 6, type: 'BALL', missing: true});
+    expect(plan.operations[1].edgeIds).toEqual([8, 9]);
+    expect(requiredTools(plan).map(t => t.description)).toEqual(['Reference endmill', '6mm ball 2FL']);
+    const forAgent = planForAgent(plan);
+    expect(forAgent.operations[1]).toMatchObject({position: 2, id: 2});
+    expect(forAgent.toolsRequired[1]).toMatchObject({toolNumber: null, missing: true});
+  });
+
+  test('[E44] [R107] invalid operations are rejected and leave the plan unchanged (all or nothing)', () => {
+    const plan = planned();
+    const bad = (ops: any[]) => setPlan(plan, {operations: ops}, env());
+    expect(bad([{type: 'face', toolNumber: 9}])).toMatchObject({ok: false, error: expect.stringContaining('T9 is not in the tool table')});
+    expect(bad([{type: 'face', toolNumber: 1}, {type: 'pocket', toolNumber: 1, faceIds: [99]}]))
+        .toMatchObject({ok: false, error: expect.stringContaining('Operation 2: Face #99 does not exist')});
+    expect(bad([{type: 'face'}])).toMatchObject({ok: false, error: expect.stringContaining('needs a tool')});
+    expect(bad([{type: 'laser', toolNumber: 1}])).toMatchObject({ok: false, error: expect.stringContaining('type must be one of')});
+    expect(bad([{type: 'face', toolNumber: 1, stepoverPercent: 150}])).toMatchObject({ok: false, error: expect.stringContaining('stepoverPercent')});
+    expect(setPlan(emptyPlan(), twoOps, {...env(), model: undefined})).toMatchObject({ok: false, error: expect.stringContaining('No STEP model')});
+    expect(plan.operations).toHaveLength(2);  // the original was not touched
+  });
+
+  test('[R107] add, update, move and remove operations by id; info updates', () => {
+    let plan = planned();
+    const add = addOperation(plan, {type: 'chamfer', name: 'Chamfer top edges', edgeIds: [5, 14], toolNumber: 2, position: 2}, env());
+    expect(add.ok).toBe(true);
+    plan = (add as any).plan;
+    expect(plan.operations.map(o => o.id)).toEqual([1, 3, 2]);
+
+    const upd = updateOperation(plan, {id: 3, toolDescription: '90deg chamfer 6mm', depthMm: 0.5}, env());
+    plan = (upd as any).plan;
+    expect(plan.operations[1]).toMatchObject({id: 3, name: 'Chamfer top edges', depthMm: 0.5, edgeIds: [5, 14]});
+    expect(plan.operations[1].tool).toMatchObject({description: '90deg chamfer 6mm', type: 'CHAMFER', missing: true});
+
+    plan = (moveOperation(plan, {id: 3, position: 3}) as any).plan;
+    expect(plan.operations.map(o => o.id)).toEqual([1, 2, 3]);
+    plan = (removeOperation(plan, {id: 1}) as any).plan;
+    expect(plan.operations.map(o => o.id)).toEqual([2, 3]);
+    expect(removeOperation(plan, {id: 1})).toMatchObject({ok: false, error: expect.stringContaining('not in the plan')});
+
+    plan = (updatePlanInfo(plan, {name: 'Op 2', notes: 'Hold in soft jaws'}, env()) as any).plan;
+    expect(plan).toMatchObject({name: 'Op 2', notes: 'Hold in soft jaws', material: '6061 aluminium'});
+
+    // ids keep increasing after removals
+    plan = (addOperation(plan, {type: 'drill', toolNumber: 2}, env()) as any).plan;
+    expect(plan.operations.at(-1)).toMatchObject({id: 4, name: 'Drill'});
+  });
+
+  test('[R106] [R126] operations accept an optional verification tolerance (0.001-5 mm)', () => {
+    const res = addOperation(emptyPlan(model), {type: 'pocket', name: 'P', toolNumber: 1, faceIds: [6], toleranceMm: 0.05}, env());
+    expect(res.ok && res.operation!.toleranceMm).toBe(0.05);
+    expect(addOperation(emptyPlan(model), {type: 'pocket', toolNumber: 1, toleranceMm: 0}, env())).toMatchObject({ok: false, error: expect.stringContaining('toleranceMm')});
+    expect(addOperation(emptyPlan(model), {type: 'pocket', toolNumber: 1, toleranceMm: 6}, env()).ok).toBe(false);
+    if (!res.ok) return;
+    const upd = updateOperation(res.plan, {id: res.operation!.id, toleranceMm: 0.01}, env());
+    expect(upd.ok && upd.plan.operations[0].toleranceMm).toBe(0.01);
+    expect(JSON.stringify(planForAgent(upd.ok ? upd.plan : res.plan))).toContain('"toleranceMm":0.01');
+  });
+});

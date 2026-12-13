@@ -39,7 +39,7 @@ describe('MDI', () => {
   test('mdi() has three G-code lines, each with a send button', () => {
     document.body.appendChild(mdi());
     for (const id of ['mditext0', 'mditext1', 'mditext2']) {
-      expect(input(id).placeholder).toBe('GCode');
+      expect(input(id).placeholder).toBe('G-code');
       expect(btn('btn_' + id).title).toBe('Submit GCode Command');
       expect(btn('btn_' + id).value).toBe(id);
     }

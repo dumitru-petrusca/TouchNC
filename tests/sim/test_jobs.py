@@ -74,6 +74,84 @@ class JobTest(SimTestCase):
         self.assertIsNone(self.sim.job)
         self.assertAlmostEqual(self.sim.mpos[0], 0)
 
+    def test_manual_tool_change_pauses_at_m0_with_msg_and_tool_selected(self):
+        with open(f'{self.files}/sd/toolchange.nc', 'w') as f:
+            f.write(
+                'G21 G90\n'
+                'T1\n'
+                'M3 S12000\n'
+                'G1 X5 F600\n'
+                'G0 Z25\n'
+                'M5\n'
+                'T3\n'
+                '(MSG Change to T3 - woodruff)\n'
+                'M0\n'
+                'M3 S6000\n'
+                'G1 X10 F400\n'
+                'M5\nM30\n'
+            )
+        self.ok('$SD/Run=/toolchange.nc')
+        for _ in range(200):
+            self.sim.tick(0.1)
+            if self.sim.state == 'Hold':
+                break
+        # Paused cleanly at M0 before M3 S6000 / Op 2: spindle off, T3 active, MSG emitted
+        self.assertEqual(self.sim.state, 'Hold')
+        self.assertEqual(self.sim.tool, 3)
+        self.assertEqual(self.sim.modal['spindle'], 'M5')
+        self.assertPos(self.sim.mpos, [5, 0, 25])
+        self.assertIn('[MSG:MSG,Change to T3 - woodruff]', self.sent())
+
+        # Resuming runs Op 2 to completion
+        self.sim.websocket_command('~')
+        self.settle()
+        self.assertEqual(self.sim.state, 'Idle')
+        self.assertPos(self.sim.mpos, [10, 0, 25])
+        self.assertEqual(self.sim.tool, 3)
+
+    def test_m6_emulates_atc_tool_table_in_job_and_mdi(self):
+        # [C4] atc_tool_table emulation: M6 applies tool-table Z offset and, during a job,
+        # stops spindle, emits install prompt, and pauses in Hold; MDI M6 stays Idle.
+        self.assertEqual(self.cmd('$T1=1/4in flat,0.0')[-1], 'ok')
+        self.assertEqual(self.cmd('$T3=20mm woodruff,4.5')[-1], 'ok')
+        self.ok('T1 M6')
+        self.assertEqual(self.sim.state, 'Idle')
+        self.assertEqual(self.sim.tool, 1)
+        self.assertAlmostEqual(self.sim.tlo, 0.0)
+
+        with open(f'{self.files}/sd/atc.nc', 'w') as f:
+            f.write(
+                'G21 G90\n'
+                'M3 S12000\n'
+                'G1 X5 F600\n'
+                'G90 G0 Z25\n'
+                'M5\n'
+                'T3 M6\n'
+                'M3 S6000\n'
+                'G1 X10 F400\n'
+                'M5\nM30\n'
+            )
+        self.ok('$SD/Run=/atc.nc')
+        for _ in range(200):
+            self.sim.tick(0.1)
+            if self.sim.state == 'Hold':
+                break
+        self.assertEqual(self.sim.state, 'Hold')
+        self.assertEqual(self.sim.tool, 3)
+        self.assertAlmostEqual(self.sim.tlo, 4.5)
+        self.assertEqual(self.sim.modal['spindle'], 'M5')
+        self.assertIn('[MSG:MSG,Install tool #3 then resume to continue]', self.sent())
+        # $G works while paused in Hold and reports T3
+        gc_lines = self.cmd('$G')
+        self.assertTrue(any('T3' in ln for ln in gc_lines))
+
+        self.sim.websocket_command('~')
+        self.settle()
+        self.assertEqual(self.sim.state, 'Idle')
+        self.assertEqual(self.sim.tool, 3)
+        self.assertAlmostEqual(self.sim.tlo, 4.5)
+        self.assertAlmostEqual(self.sim.mpos[0], 10.0)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -17,6 +17,8 @@ export let restartChannel = new EventChannel<void>()
 export let resetChannel = new EventChannel<void>()
 export let messageChannel = new EventChannel<void>()
 export let machineSettingsChannel = new EventChannel<void>()
+/** Client preferences (`touchnc.json`) were loaded or updated (preferences.ts). */
+export let preferencesChannel = new EventChannel<void>()
 /** Every status report, after machine.ts has updated currentState: the state widgets render from it. */
 export let statusReportChannel = new EventChannel<StatusReportEvent>()
 /** Every parser state ($G) report, after modal.ts has updated currentModal. */

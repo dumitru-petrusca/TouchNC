@@ -1,32 +1,98 @@
-import {GET_PARSER_STATE_CMD, GET_TOOL_TABLE_CMD, sendCommandAndGetStatus} from '../http/http';
+import {
+  GET_PARSER_STATE_CMD, GET_TOOL_TABLE_CMD, sendCommandAndGetStatus, sendHttpRequest, writeFile,
+} from '../http/http';
 import {currentModal, isInchMode, mmToCurrent, mmToDisplay} from './modal';
 import {modalChannel, toolTableChannel} from '../events/eventbus';
 import {range} from '../common/common';
 import {messages} from '../messages/messages';
+import {diameterFromDescription, standardToolType} from '../toolpath/gcodeModel';
 
 /**
- * The tool table (kept by the modified FluidNC firmware as `$T<n>=<name>,<offset>`): tool names
- * and length offsets. Offsets are relative to the reference tool, T1; T1's absolute Z (machine
- * position when it was measured) is kept here, so the other tools can be measured against it.
- * Which tools have been measured is also kept here: an offset of 0 can't tell.
+ * The tool table (T1-T15):
+ * - FluidNC firmware NVS (`$TT` / `$T<n>=<name>,<offset>`) owns slot names and measured Z length
+ *   offsets (relative to reference tool T1; T1's absolute machine Z and the measured set live in
+ *   localStorage).
+ * - LocalFS `tools.json` ([R122]) owns structured CAM geometry per slot (type, diameter, flute
+ *   length, shank diameter, corner radius, flutes, tip/taper angles, material), keyed alongside
+ *   each slot's saved `$TT` name so an external `$T<n>=` change never pairs stale geometry with a
+ *   different cutter.
  */
 
-export interface ToolEntry {
+export const TOOL_TYPE_OPTIONS = [
+  {value: 'FLAT', label: 'Flat endmill'},
+  {value: 'BALL', label: 'Ball endmill'},
+  {value: 'BULL', label: 'Bullnose'},
+  {value: 'WOODRUFF', label: 'Woodruff / T-slot'},
+  {value: 'DRILL', label: 'Drill'},
+  {value: 'SPOT_DRILL', label: 'Spot drill'},
+  {value: 'CHAMFER', label: 'Chamfer'},
+  {value: 'V', label: 'V-bit'},
+  {value: 'TAP', label: 'Tap'},
+  {value: 'REAMER', label: 'Reamer'},
+  {value: 'FACE', label: 'Face mill'},
+  {value: 'TAPER_FLAT', label: 'Tapered flat'},
+  {value: 'TAPER_BALL', label: 'Tapered ball'},
+  {value: 'TAPER_BULL', label: 'Tapered bullnose'},
+] as const;
+
+export const TOOL_MATERIAL_OPTIONS = ['Carbide', 'HSS', 'Cobalt'] as const;
+
+export interface ToolParams {
+  /** Standard tool type (FLAT, BALL, BULL, WOODRUFF, DRILL, CHAMFER, ...). */
+  type?: string;
+  /** Cutting diameter in mm (> 0). */
+  diameterMm?: number;
+  /** Cutting / flute length (or Woodruff cutter thickness) in mm (> 0). */
+  fluteLengthMm?: number;
+  /** Shank diameter in mm (> 0). */
+  shankDiameterMm?: number;
+  /** Corner radius in mm (>= 0, for bullnose / tapered bullnose). */
+  cornerRadiusMm?: number;
+  /** Number of flutes (positive integer). */
+  flutes?: number;
+  /** Included tip angle in degrees (1..179, for drills, chamfers, V-bits). */
+  tipAngleDeg?: number;
+  /** Side taper angle per side in degrees (> 0, < 90, for tapered endmills). */
+  taperAngleDeg?: number;
+  /** Cutter material (e.g. Carbide, HSS, Cobalt). */
+  material?: string;
+}
+
+export interface ToolEntry extends ToolParams {
   number: number;
   name: string;
   offset: number;
 }
 
+export type ReplaceToolSpec = { number: number; name: string } & ToolParams;
+
+interface SavedToolRecord extends ToolParams {
+  name: string;
+}
+
 export const TOOL_COUNT = 15;
 export const EMPTY_NAME = '--';
+export const TOOLS_FILE_NAME = 'tools.json';
 const MEASURED_KEY = 'touchnc.tools.measured';
 const REFERENCE_KEY = 'touchnc.tools.referenceZ';
+
+const TOOL_PARAM_KEYS: (keyof ToolParams)[] = [
+  'type', 'diameterMm', 'fluteLengthMm', 'shankDiameterMm',
+  'cornerRadiusMm', 'flutes', 'tipAngleDeg', 'taperAngleDeg', 'material',
+];
+
+const TOOL_TYPE_ALIASES: Record<string, string> = {
+  END_MILL: 'FLAT', ENDMILL: 'FLAT', VBIT: 'V', V_BIT: 'V', SPOT: 'SPOT_DRILL',
+  TSLOT: 'WOODRUFF', T_SLOT: 'WOODRUFF', SLOTTER: 'WOODRUFF',
+};
 
 export let tools = range(0, TOOL_COUNT + 1).map(n => ({
   number: n,
   name: EMPTY_NAME,
-  offset: 0.0
+  offset: 0.0,
 }) as ToolEntry);
+
+const savedParams = new Map<number, SavedToolRecord>();
 
 const stored = (key: string) => typeof localStorage != 'undefined' ? localStorage.getItem(key) : null;
 const measured = new Set<number>(JSON.parse(stored(MEASURED_KEY) ?? '[]'));
@@ -41,7 +107,17 @@ function saveMeasured() {
   localStorage.setItem(MEASURED_KEY, JSON.stringify([...measured]));
 }
 
-export const isEmpty = (n: number) => !tools[n] || tools[n].name == EMPTY_NAME || tools[n].name == '';
+/** Whether slot n has a non-empty custom name in FluidNC's tool table. */
+export const hasCustomName = (n: number) => !!tools[n] && tools[n].name != EMPTY_NAME && tools[n].name != '';
+
+/** Whether slot n has neither a custom name nor stored CAM geometry. */
+export const isEmpty = (n: number) => !hasCustomName(n) && !hasToolParams(tools[n]);
+
+/** Display name for a used slot: its custom name, or an auto-generated label from its geometry. */
+export function toolDisplayName(n: number): string {
+  if (hasCustomName(n)) return tools[n].name;
+  return hasToolParams(tools[n]) ? autoToolName(tools[n]) : '';
+}
 
 /** A tool's length is known: measured here, or (from before this was tracked) a non-zero offset. */
 export function isMeasured(n: number): boolean {
@@ -69,8 +145,371 @@ function formatFirmwareOffset(offsetMm: number): string {
   return Number(value.toFixed(isInchMode() ? 5 : 3)).toString();
 }
 
-export function setToolName(n: number, name: string) {
-  sendCommandAndGetStatus(`$T${n}=${cleanName(name)},${formatFirmwareOffset(tools[n].offset)}`);
+/** The standard tool type named in a tool-table name (e.g. "6mm ball 2FL" -> BALL), if any. */
+export function toolTypeFromName(name: string): string | undefined {
+  const tokens = name.toUpperCase().split(/[\s-]+/).filter(Boolean);
+  for (let i = 0; i + 1 < tokens.length; i++) {
+    const pair = `${tokens[i]}_${tokens[i + 1]}`;
+    const t = TOOL_TYPE_ALIASES[pair] ?? (standardToolType(pair) && !/^\d+$/.test(pair) ? standardToolType(pair) : undefined);
+    if (t) return t;
+  }
+  for (const tok of tokens) {
+    if (/^\d/.test(tok)) continue;  // sizes and flute counts, not CAMWorks codes
+    const t = TOOL_TYPE_ALIASES[tok] ?? standardToolType(tok);
+    if (t) return t;
+  }
+  return undefined;
+}
+
+/**
+ * Extracts cutting diameter and optional second dimension (flute length / Woodruff thickness) from
+ * a tool description like "12mm woodruff 4mm" or "12x4 woodruff".
+ */
+export function parseToolDimensions(name: string): { diameterMm?: number; fluteLengthMm?: number } {
+  const xMatch = name.match(/\b(\d+(?:\.\d+)?)\s*(mm|in|")?\s*[x\u00d7]\s*(\d+(?:\.\d+)?)\s*(mm|in|")?/i);
+  if (xMatch) {
+    const unit = (xMatch[4] ?? xMatch[2] ?? 'mm').toLowerCase();
+    const scale = unit == 'in' || unit == '"' ? 25.4 : 1;
+    const d = parseFloat(xMatch[1]) * scale;
+    const fl = parseFloat(xMatch[3]) * scale;
+    if (d > 0 && fl > 0) return {diameterMm: d, fluteLengthMm: fl};
+  }
+  const dia = diameterFromDescription(name);
+  const tokens: number[] = [];
+  const re = /(?:(\d+)\s*[- ]\s*)?(\d+)\s*\/\s*(\d+)\s*(?:"|in\b|inch)|(\d+(?:\.\d+)?)\s*(mm|in\b|inch|")/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(name)) != null) {
+    if (m[2] && m[3] && parseInt(m[3]) > 0) {
+      tokens.push(((m[1] ? parseInt(m[1]) : 0) + parseInt(m[2]) / parseInt(m[3])) * 25.4);
+    } else if (m[4] && m[5]) {
+      const u = m[5].toLowerCase();
+      tokens.push(parseFloat(m[4]) * (u == 'mm' ? 1 : 25.4));
+    }
+  }
+  return {
+    diameterMm: dia ?? tokens[0],
+    fluteLengthMm: tokens.length >= 2 ? tokens[1] : undefined,
+  };
+}
+
+/** Validates and normalizes structured tool parameters, dropping invalid or unset fields. */
+export function sanitizeToolParams(raw: Partial<ToolParams> | Record<string, unknown> | undefined): ToolParams {
+  const out: ToolParams = {};
+  if (!raw || typeof raw != 'object') return out;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.type == 'string' && r.type.trim()) {
+    const t = standardToolType(r.type.trim()) ?? TOOL_TYPE_ALIASES[r.type.trim().toUpperCase()];
+    if (t) out.type = t;
+  }
+  const pos = (v: unknown, max = 1000): number | undefined => {
+    const n = typeof v == 'number' ? v : (typeof v == 'string' && v.trim() != '' ? Number(v) : NaN);
+    return Number.isFinite(n) && n > 0 && n <= max ? Math.round(n * 10000) / 10000 : undefined;
+  };
+  const dia = pos(r.diameterMm);
+  if (dia != undefined) out.diameterMm = dia;
+  const fl = pos(r.fluteLengthMm);
+  if (fl != undefined) out.fluteLengthMm = fl;
+  const sd = pos(r.shankDiameterMm);
+  if (sd != undefined) out.shankDiameterMm = sd;
+  if (r.cornerRadiusMm != undefined && r.cornerRadiusMm !== '') {
+    const cr = typeof r.cornerRadiusMm == 'number' ? r.cornerRadiusMm : Number(r.cornerRadiusMm);
+    if (Number.isFinite(cr) && cr >= 0 && cr <= 500) {
+      out.cornerRadiusMm = Math.round(cr * 10000) / 10000;
+    }
+  }
+  if (r.flutes != undefined && r.flutes !== '') {
+    const flt = typeof r.flutes == 'number' ? r.flutes : Number(r.flutes);
+    if (Number.isInteger(flt) && flt >= 1 && flt <= 32) {
+      out.flutes = flt;
+    }
+  }
+  if (r.tipAngleDeg != undefined && r.tipAngleDeg !== '') {
+    const ang = typeof r.tipAngleDeg == 'number' ? r.tipAngleDeg : Number(r.tipAngleDeg);
+    if (Number.isFinite(ang) && ang > 0 && ang < 180) {
+      out.tipAngleDeg = Math.round(ang * 100) / 100;
+    }
+  }
+  if (r.taperAngleDeg != undefined && r.taperAngleDeg !== '') {
+    const tap = typeof r.taperAngleDeg == 'number' ? r.taperAngleDeg : Number(r.taperAngleDeg);
+    if (Number.isFinite(tap) && tap > 0 && tap < 90) {
+      out.taperAngleDeg = Math.round(tap * 100) / 100;
+    }
+  }
+  if (typeof r.material == 'string' && r.material.trim()) {
+    out.material = r.material.trim().substring(0, 24);
+  }
+  return out;
+}
+
+export function hasToolParams(p: ToolParams | undefined): boolean {
+  if (!p) return false;
+  return TOOL_PARAM_KEYS.some(k => p[k] != undefined);
+}
+
+export function extractToolParams(entry: ToolParams | undefined): ToolParams {
+  const out: ToolParams = {};
+  if (!entry) return out;
+  for (const k of TOOL_PARAM_KEYS) {
+    if (entry[k] != undefined) {
+      (out as any)[k] = entry[k];
+    }
+  }
+  return out;
+}
+
+function applyParamsToEntry(entry: ToolEntry, params: ToolParams | undefined) {
+  for (const k of TOOL_PARAM_KEYS) {
+    if (params && params[k] != undefined) {
+      (entry as any)[k] = params[k];
+    } else {
+      delete (entry as any)[k];
+    }
+  }
+}
+
+function reconcileSlot(n: number) {
+  const entry = tools[n];
+  if (!entry || n == 0) return;
+  const rec = savedParams.get(n);
+  const currentName = entry.name || EMPTY_NAME;
+  if (rec && rec.name == currentName) {
+    applyParamsToEntry(entry, rec);
+  } else {
+    applyParamsToEntry(entry, undefined);
+  }
+}
+
+/**
+ * Effective structured tool parameters for slot n: explicit `tools.json` fields win, falling back
+ * to values parsed from the tool's `$TT` name when no structured value is stored.
+ */
+export function effectiveToolParams(n: number): ToolParams {
+  const entry = tools[n];
+  if (!entry || n < 1 || n > TOOL_COUNT || isEmpty(n)) return {};
+  const explicit = extractToolParams(entry);
+  const parsed = hasCustomName(n) ? parseToolDimensions(entry.name) : {};
+  const type = explicit.type ?? (hasCustomName(n) ? toolTypeFromName(entry.name) : undefined);
+  const diameterMm = explicit.diameterMm ?? parsed.diameterMm;
+  const fluteLengthMm = explicit.fluteLengthMm ?? parsed.fluteLengthMm;
+  const shankDiameterMm = explicit.shankDiameterMm
+      ?? (type == 'WOODRUFF' && diameterMm != undefined ? Math.min(diameterMm / 2, 8) : undefined);
+  return {
+    ...explicit,
+    ...(type != undefined ? {type} : {}),
+    ...(diameterMm != undefined ? {diameterMm} : {}),
+    ...(fluteLengthMm != undefined ? {fluteLengthMm} : {}),
+    ...(shankDiameterMm != undefined ? {shankDiameterMm} : {}),
+  };
+}
+
+/** Auto-generates a concise firmware-safe tool name from structured parameters (for empty slots). */
+export function autoToolName(params: ToolParams): string {
+  const parts: string[] = [];
+  if (params.diameterMm != undefined) {
+    parts.push(`${+params.diameterMm.toFixed(3)}mm`);
+  }
+  const typeLabel = params.type ? params.type.toLowerCase().replace(/_/g, ' ') : 'tool';
+  parts.push(typeLabel);
+  if (params.type == 'WOODRUFF' && params.fluteLengthMm != undefined) {
+    parts.push(`${+params.fluteLengthMm.toFixed(3)}mm`);
+  }
+  if (params.flutes != undefined) {
+    parts.push(`${params.flutes}FL`);
+  }
+  return cleanName(parts.join(' '));
+}
+
+/** Compact summary shown on the Tools list row when a slot has structured parameters saved. */
+export function formatToolSummary(n: number): string {
+  const entry = tools[n];
+  if (!entry || isEmpty(n) || !hasToolParams(entry)) return '';
+  const bits: string[] = [];
+  if (entry.diameterMm != undefined) {
+    const d = mmToDisplay(entry.diameterMm).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+    bits.push(`\u00d8${d}${isInchMode() ? '"' : ''}`);
+  }
+  if (entry.type) {
+    bits.push(entry.type.toLowerCase().replace(/_/g, ' '));
+  }
+  if (entry.fluteLengthMm != undefined) {
+    const fl = mmToDisplay(entry.fluteLengthMm).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+    bits.push(`FL${fl}`);
+  }
+  if (entry.flutes != undefined) {
+    bits.push(`${entry.flutes}FL`);
+  }
+  return bits.join(' \u00b7 ');
+}
+
+/** Loads structured T1-T15 tool parameters from LocalFS `tools.json` ([R122]). */
+export function loadToolParams(): Promise<void> {
+  if (typeof sendHttpRequest != 'function') {
+    return Promise.resolve();
+  }
+  let req: Promise<string>;
+  try {
+    req = Promise.resolve(sendHttpRequest(TOOLS_FILE_NAME));
+  } catch (reason) {
+    console.log('Tool parameters not loaded: ' + reason);
+    return Promise.resolve();
+  }
+  return req
+      .then(text => {
+        if (typeof text != 'string') return;
+        const parsed = JSON.parse(text);
+        const rawTools = parsed && typeof parsed == 'object' && parsed.tools && typeof parsed.tools == 'object'
+            ? parsed.tools as Record<string, unknown>
+            : {};
+        savedParams.clear();
+        for (let n = 1; n <= TOOL_COUNT; n++) {
+          const item = rawTools[String(n)];
+          if (item && typeof item == 'object') {
+            const name = typeof (item as any).name == 'string' ? cleanName((item as any).name) : EMPTY_NAME;
+            const params = sanitizeToolParams(item as Record<string, unknown>);
+            if (hasToolParams(params)) {
+              savedParams.set(n, {name, ...params});
+            }
+          }
+          reconcileSlot(n);
+        }
+        changed();
+      })
+      .catch(reason => {
+        // Missing tools.json (404) on a fresh controller is normal; stay silent.
+        console.log('Tool parameters not loaded: ' + reason);
+      });
+}
+
+/** Persists all slots with structured parameters to LocalFS `tools.json` ([R122]). */
+export function saveToolParams(): Promise<void> {
+  if (typeof writeFile != 'function') {
+    return Promise.resolve();
+  }
+  const out: Record<string, SavedToolRecord> = {};
+  for (let n = 1; n <= TOOL_COUNT; n++) {
+    const rec = savedParams.get(n);
+    if (rec && hasToolParams(rec)) {
+      out[String(n)] = rec;
+    }
+  }
+  const body = JSON.stringify({version: 1, tools: out}, null, 2);
+  let req: Promise<unknown>;
+  try {
+    req = Promise.resolve(writeFile(TOOLS_FILE_NAME, body));
+  } catch (reason) {
+    console.log('Cannot save tool parameters: ' + reason);
+    return Promise.resolve();
+  }
+  return req
+      .then(() => undefined)
+      .catch(reason => {
+        console.log('Cannot save tool parameters: ' + reason);
+        messages.warning('Cannot save tool parameters to tools.json.');
+      });
+}
+
+/**
+ * Updates structured geometry parameters for slot n without disturbing its Z length offset ([R122]).
+ * Explicit `undefined` values in `patch` clear that field.
+ */
+export function setToolParams(n: number, patch: Partial<ToolParams>): Promise<unknown> {
+  if (n < 1 || n > TOOL_COUNT) return Promise.resolve();
+  const mergedRaw: Record<string, unknown> = {...extractToolParams(tools[n])};
+  for (const k of TOOL_PARAM_KEYS) {
+    if (k in patch) {
+      mergedRaw[k] = patch[k];
+    }
+  }
+  const merged = sanitizeToolParams(mergedRaw);
+  const wasEmpty = isEmpty(n);
+  if (wasEmpty && !hasToolParams(merged)) {
+    return Promise.resolve();
+  }
+  const slotName = tools[n].name || EMPTY_NAME;
+  tools[n].name = slotName;
+  applyParamsToEntry(tools[n], merged);
+  const had = savedParams.has(n);
+  if (hasToolParams(merged)) {
+    savedParams.set(n, {name: slotName, ...merged});
+  } else {
+    savedParams.delete(n);
+  }
+  changed();
+  return (hasToolParams(merged) || had) ? saveToolParams() : Promise.resolve();
+}
+
+export function setToolName(n: number, name: string): Promise<unknown> {
+  const cleaned = cleanName(name);
+  tools[n].name = cleaned;
+  let save: Promise<void> | undefined;
+  const existing = savedParams.get(n);
+  if (existing) {
+    existing.name = cleaned;
+    save = saveToolParams();
+  }
+  const cmd = sendCommandAndGetStatus(`$T${n}=${cleaned},${formatFirmwareOffset(tools[n].offset)}`);
+  changed();
+  return save ? Promise.all([cmd, save]) : cmd;
+}
+
+/** Names an empty slot (with optional structured geometry): a new tool with no length yet. */
+export function addTool(n: number, name: string, params?: ToolParams): Promise<unknown> {
+  const cleaned = cleanName(name);
+  measured.delete(n);
+  saveMeasured();
+  tools[n].name = cleaned;
+  tools[n].offset = 0;
+  const cleanParams = sanitizeToolParams(params);
+  applyParamsToEntry(tools[n], cleanParams);
+  const had = savedParams.has(n);
+  if (cleaned != EMPTY_NAME && hasToolParams(cleanParams)) {
+    savedParams.set(n, {name: cleaned, ...cleanParams});
+  } else {
+    savedParams.delete(n);
+  }
+  const save = (hasToolParams(cleanParams) || had) ? saveToolParams() : Promise.resolve();
+  return Promise.all([
+    sendCommandAndGetStatus(`$T${n}=${cleaned},0`),
+    save,
+  ]).then(() => changed());
+}
+
+/**
+ * Updates an existing tool slot's structured geometry and/or name while preserving its measured Z
+ * length offset ([R105], [R122]).
+ */
+export function updateTool(n: number, opts: { name?: string; params?: Partial<ToolParams> }): Promise<unknown> {
+  if (n < 1 || n > TOOL_COUNT || isEmpty(n)) return Promise.resolve();
+  const tasks: Promise<unknown>[] = [];
+  const nextName = opts.name != undefined ? cleanName(opts.name) : tools[n].name;
+  const nameChanged = opts.name != undefined && nextName != EMPTY_NAME && nextName != tools[n].name;
+  if (nameChanged) {
+    tools[n].name = nextName;
+  }
+  const mergedRaw: Record<string, unknown> = {...extractToolParams(tools[n])};
+  if (opts.params) {
+    for (const k of TOOL_PARAM_KEYS) {
+      if (k in opts.params) {
+        mergedRaw[k] = opts.params[k];
+      }
+    }
+  }
+  const merged = sanitizeToolParams(mergedRaw);
+  applyParamsToEntry(tools[n], merged);
+  const had = savedParams.has(n);
+  if (hasToolParams(merged)) {
+    savedParams.set(n, {name: tools[n].name, ...merged});
+  } else {
+    savedParams.delete(n);
+  }
+  if (hasToolParams(merged) || had) {
+    tasks.push(saveToolParams());
+  }
+  if (nameChanged) {
+    tasks.push(sendCommandAndGetStatus(`$T${n}=${tools[n].name},${formatFirmwareOffset(tools[n].offset)}`));
+  }
+  changed();
+  return Promise.all(tasks);
 }
 
 /** Selects the tool, then asks for the parser state ($G): the current tool is only reported there. */
@@ -81,20 +520,38 @@ export function loadTool(n: number) {
 export function clearTool(n: number) {
   measured.delete(n);
   saveMeasured();
+  applyParamsToEntry(tools[n], undefined);
+  const had = savedParams.delete(n);
   sendCommandAndGetStatus(`$T${n}=${EMPTY_NAME},0`);
+  if (had) {
+    void saveToolParams();
+  }
   changed();
 }
 
 /**
- * Replaces the whole table with these tools (number and name): the other slots are emptied and
- * every length has to be measured again.
+ * Replaces the whole table with these tools (number, name, and optional structured geometry):
+ * the other slots are emptied and every length has to be measured again.
  */
-export function replaceTools(newTools: { number: number, name: string }[]) {
+export function replaceTools(newTools: ReplaceToolSpec[]) {
   measured.clear();
   saveMeasured();
+  const hadAny = savedParams.size > 0;
+  savedParams.clear();
+  let anyParams = false;
   for (let n = 1; n <= TOOL_COUNT; n++) {
-    const t = newTools.find(t => t.number == n);
-    sendCommandAndGetStatus(`$T${n}=${t ? cleanName(t.name) : EMPTY_NAME},0`);
+    const t = newTools.find(item => item.number == n);
+    const cleaned = t ? cleanName(t.name) : EMPTY_NAME;
+    const cleanParams = t ? sanitizeToolParams(t) : {};
+    applyParamsToEntry(tools[n], cleanParams);
+    if (t && cleaned != EMPTY_NAME && hasToolParams(cleanParams)) {
+      savedParams.set(n, {name: cleaned, ...cleanParams});
+      anyParams = true;
+    }
+    sendCommandAndGetStatus(`$T${n}=${cleaned},0`);
+  }
+  if (anyParams || hadAny) {
+    void saveToolParams();
   }
   changed();
 }
@@ -106,9 +563,9 @@ export function replaceTools(newTools: { number: number, name: string }[]) {
  */
 export const setCurrentToolOffset = (zMPos: number) => {
   let n = currentModal.tool;
-  let offset = 0
+  let offset = 0;
   if (n == 1) {
-    tools[0].offset = zMPos
+    tools[0].offset = zMPos;
     localStorage.setItem(REFERENCE_KEY, '' + zMPos);
   } else {
     offset = zMPos - tools[0].offset;
@@ -118,17 +575,17 @@ export const setCurrentToolOffset = (zMPos: number) => {
   sendCommandAndGetStatus(`$T${n}=${cleanName(tools[n].name)},${formatFirmwareOffset(offset)}`);
   messages.info(n == 1 ? `T1 measured: reference set` : `T${n} measured: ${offset >= 0 ? '+' : ''}${mmToDisplay(offset)}`);
   changed();
-}
+};
 
 export const processTools = (msg: string) => {
-  msg.replace("[TOOLS:", '').replace(']', '').split(';').map(setTool)
-  changed()
-}
+  msg.replace('[TOOLS:', '').replace(']', '').split(';').map(setTool);
+  changed();
+};
 
 export const processTool = (msg: string) => {
-  setTool(msg.replace("[TOOL:", '').replace(']', ''));
-  changed()
-}
+  setTool(msg.replace('[TOOL:', '').replace(']', ''));
+  changed();
+};
 
 function setTool(toolStr: string) {
   const parts = toolStr.split(',');
@@ -137,12 +594,22 @@ function setTool(toolStr: string) {
   if (!tool || n == 0) {
     return;  // tool 0 is T1's absolute Z, kept by TouchNC
   }
-  tool.name = parts[1]
-  tool.offset = parseFloat(parts[2])
+  tool.name = parts[1];
+  tool.offset = parseFloat(parts[2]);
+  reconcileSlot(n);
 }
 
 export function requestTools() {
   sendCommandAndGetStatus(GET_TOOL_TABLE_CMD);
+  void loadToolParams();
+}
+
+/** Reads the tool table (`$TT`) and `tools.json` from the controller; resolves once both finish. */
+export function refreshTools(): Promise<void> {
+  return Promise.all([
+    sendCommandAndGetStatus(GET_TOOL_TABLE_CMD),
+    loadToolParams(),
+  ]).then(() => undefined);
 }
 
 /** Registers the tool table's event listeners. Called once, by main.ts at startup. */
@@ -152,5 +619,5 @@ export function initTools() {
     if (e.unitsChanged() || e.toolChanged()) {
       changed();
     }
-  })
+  });
 }

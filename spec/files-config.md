@@ -8,6 +8,7 @@
 | [U52] | File dialog search | `#fs-search` | [R75] |
 | [U53] | File dialog actions | `Upload`, `New folder`, `Rename`, `Delete` | [R76], [R77] |
 | [U54] | Preferences tab | `#Preferences` | [R79], [R80] |
+| [U67] | AI preferences pane | `#/ai-pane` (`Gemini API Key`, `Gemini Model`, `Gemini Thinking`) | [R78], [R79], [R100] |
 | [U55] | Settings tab | `#Settings` | [R82], [R83], [R84] |
 | [U56] | Settings Save / Reload | `Save`, `Reload` | [R81], [R84] |
 | [U57] | ESP32 Pin picker dialog | `Pin` | [R85], [R86] |
@@ -18,8 +19,9 @@
 ## Behavior
 ### File manager (LocalFS and SD Card)
 - [R74] The file manager targets `FluidNC` LocalFS (`/files`, opened from [U51] for management only)
-  or `SD Card` (`/upload`, opened from [U26] to select a G-code program) ([C1]). Opening starts at
-  `/` and sends `GET <baseUrl>?action=list&filename=all&path=<encodedPath>`, parsing
+  or `SD Card` (`/upload`, opened from [U26] to select a G-code program or from [U62] filtered to
+  folders and `.step`/`.stp` files to open a STEP model) ([C1]). Opening starts at `/` and sends
+  `GET <baseUrl>?action=list&filename=all&path=<encodedPath>`, parsing
   `{ files, path, total, used }` (`size == -1` denotes a directory) and excluding dot-files and
   `System Volume Information`.
   Timing: fetches on open, navigation, refresh and after mutating actions.
@@ -57,6 +59,9 @@
   | `Connection Monitoring`, `Recover After` | `None`\|`Report`; `1`–`60000` | `Report`, `2000` |
   | `type`, `Offset`, `Feed`, `Travel`, `Retract` | hidden probe settings (`manual`\|`probe`, `0`–`10000`) | `probe`, `0`, `100`, `1000`, `10` |
   | `Rate 1 (%)`–`Rate 5 (%)` | `0`–`100` | `10`, `25`, `50`, `75`, `100` |
+  | `Gemini API Key` | masked string (`0`–`256` chars, [U67]) | `""` |
+  | `Gemini Model` | `gemini-4-hydrogen`\|`gemini-4-neon`\|`gemini-4-carbon`\|`gemini-3.5-flash-lite` | `gemini-4-hydrogen` |
+  | `Gemini Thinking` | `minimal`\|`low`\|`medium`\|`high` (shown `Minimal`–`High`) | `medium` |
 - [R79] On [U54] (locked while {ProgramLocked}, [I1]), editing any preference saves immediately in
   auto-save mode by writing the serialized JSON to `POST /files` (`touchnc.json`) ([C1], [T1]).
   Changing `Theme` immediately updates `document.documentElement.dataset.theme`, persists
@@ -131,10 +136,12 @@
 - [R90] {messagesLog} stores up to 100 entries (`INFO`, `WARN`, `ERR`), dropping empty lines and
   noisy prefixes (`ok`, `[GC`, `[G54:`, `[TOOL`, `websocket auto report interval set to`). On Mill,
   tapping [U59] toggles the slide-over [U60] drawer anchored below the DRO, showing an unread badge
-  capped at `9+`; up to 3 toasts appear when closed (`INFO` auto-dismisses after 4,200 ms; `WARN`
-  and `ERR` persist), and any `ERR` entry automatically opens [U60] and clears toasts. On Lathe,
-  messages render in an inline panel below MDI.
-  - [E29] ([R90]): controller sends `error:9` while Mill drawer is closed → drawer opens
-    automatically showing the `ERR` entry and clears pending toasts.
+  capped at `9+` coloured by highest unread severity; up to 3 toasts appear when closed and
+  auto-dismiss with a countdown bar (`INFO` after 4,200 ms, `WARN` after 8,000 ms, `ERR` after
+  12,000 ms), and tapping a toast opens [U60] and clears pending toasts. On Lathe, messages render
+  in an inline panel below MDI.
+  - [E29] ([R90]): controller sends `error:9` while Mill drawer is closed → red unread badge and an
+    `ERR` toast appear (auto-dismissing after 12,000 ms) while logging the entry in [U60]; tapping
+    the toast opens [U60] and clears pending toasts.
 - [R91] Otherwise: tapping `Clear` in [U60] empties {messagesLog} and resets the unread badge; when
   {messagesLog} exceeds 100 entries, the oldest entry is dropped.

@@ -124,6 +124,16 @@ function html() {
   );
 }
 
+function occt(cb) {
+  const srcDir = path.join('node_modules', 'occt-import-js', 'dist');
+  const dstDir = path.join('dist', 'occt');
+  fs.mkdirSync(dstDir, {recursive: true});
+  for (const name of ['occt-import-js.js', 'occt-import-js.wasm']) {
+    fs.copyFileSync(path.join(srcDir, name), path.join(dstDir, name));
+  }
+  cb();
+}
+
 function zip() {
   return gulp.src('dist/index.html')
       .pipe(gzip({gzipOptions: {level: 9}}))
@@ -198,9 +208,9 @@ gulp.task('run-electron', async () => {
   });
 });
 
-gulp.task('run', gulp.series(ts, js, scss, html, 'run-electron'));
+gulp.task('run', gulp.series(ts, js, scss, html, occt, 'run-electron'));
 gulp.task('electron',
-    gulp.series(clean, ts, js, scss, min, html, buildElectron));
+    gulp.series(clean, ts, js, scss, min, html, occt, buildElectron));
 
-gulp.task('compile', gulp.series(ts, js, scss, html, buildElectron));
-gulp.task('package', gulp.series(clean, ts, js, scss, min, html, zip));
+gulp.task('compile', gulp.series(ts, js, scss, html, occt, buildElectron));
+gulp.task('package', gulp.series(clean, ts, js, scss, min, html, occt, zip));

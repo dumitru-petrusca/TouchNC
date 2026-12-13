@@ -384,10 +384,18 @@ export class SettingsUI {
         this.updateToggle(btn, s.getValue());
         return btn;
       },
-      string: s => textInput(s.path, "", s.getValue(), (e) => {
-        s.setValue((e.target as HTMLInputElement).value)
-        this.saveSetting(s);
-      }, settingsInputClass),
+      string: s => {
+        const input = textInput(s.path, "", s.getValue(), (e) => {
+          s.setValue((e.target as HTMLInputElement).value)
+          this.saveSetting(s);
+        }, settingsInputClass);
+        if (s.secret) {
+          input.type = 'password';
+          input.autocomplete = 'off';
+          input.spellcheck = false;
+        }
+        return input;
+      },
       pin: s => control(pinButton("", s.name, s, value => {
         s.setValue(value)
         this.saveSetting(s);

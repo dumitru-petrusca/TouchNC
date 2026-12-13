@@ -45,20 +45,30 @@
   Path: `spec/ref/screen-manual.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
   Covers: [P1], [P2], [P3], [R21], [R24], [R68], [R70].
+  Updated: 2026-12-11: Added CAM (STEP 3D viewer) sub-tab button to the Mill Manual sidebar
+  (#manual-ops)
+  Updated: 2026-12-11: CAM moved from the Manual sidebar to a top-level tab; CAM icon added to the
+  main menu
 - [B11] Reference image: Mill `Program` tab with `Portafilter.txt` 3D stock simulation (`1366×768`,
   Dark)
   Path: `spec/ref/screen-program.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
   Covers: [P1], [P4], [R40], [R44], [R45], [R52], [R53], [R55].
+  Updated: 2026-12-11: Added the CAM tab icon to the Mill main menu
 - [B12] Reference image: Mill `Tools` tab with 15-slot tool table and probe panel (`1366×768`, Dark)
   Path: `spec/ref/screen-tools.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
   Covers: [P1], [R58], [R62].
+  Updated: 2026-12-11: Added the CAM tab icon to the Mill main menu
+  Updated: 2026-12-12: Added Measure/Geometry sub-tab bar to Tools side panel for structured T1-T15
+  tool parameters in LocalFS tools.json ([R122])
 - [B13] Reference image: DRO axis numpad overlay (`1366×768`, Dark)
   Path: `spec/ref/screen-numpad.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
   Covers: [P2], [R37], [R38].
+  Updated: 2026-12-11: Added the CAM tab icon to the Mill main menu
 - [B14] Reference image: FluidNC `Settings` (`config.yaml`) editor tab (`1366×768`, Dark)
   Path: `spec/ref/screen-settings.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
   Covers: [P1], [P2], [R82].
+  Updated: 2026-12-11: Added the CAM tab icon to the Mill main menu

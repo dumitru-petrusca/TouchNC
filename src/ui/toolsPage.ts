@@ -10,17 +10,25 @@ import {programModelChannel, statusReportChannel, toolTableChannel} from '../eve
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE} from '../config/preferences';
 import {probe} from '../machine/probe';
 import {
-  clearTool, isEmpty, isMeasured, loadTool, replaceTools, setToolName, TOOL_COUNT, tools
+  clearTool, effectiveToolParams, formatToolSummary, hasCustomName, isEmpty, isMeasured,
+  loadTool, replaceTools, ReplaceToolSpec, setToolName, setToolParams, TOOL_COUNT,
+  TOOL_MATERIAL_OPTIONS, TOOL_TYPE_OPTIONS, ToolParams, tools,
 } from '../machine/tools';
 import {display} from '../toolpath/display';
-import {messages} from '../messages/messages';
 import {Tool} from '../toolpath/gcodeModel';
 
 /**
- * The Tools page: the tool table on the left (tags for the reference tool, the loaded tool, and
- * the tools the loaded program uses, flagged when not measured), the selected tool on the right
- * with its length measurement. Lengths are only set by measuring. Tapping a tool only selects it.
+ * The Tools page: the tool table (T1-T15) on the left (tags for the reference tool, the loaded
+ * tool, and the tools the loaded program uses, flagged when not measured), the selected tool on
+ * the right with `Measure` (length probing) and `Geometry` (structured CAM parameters stored in
+ * LocalFS `tools.json`, [R122]) sub-tabs. Lengths are only set by measuring.
  */
+
+type SideTab = 'measure' | 'geometry';
+
+const CORNER_RADIUS_TYPES = new Set(['BULL', 'TAPER_BULL']);
+const TIP_ANGLE_TYPES = new Set(['DRILL', 'SPOT_DRILL', 'CENTER', 'COUNTER', 'CHAMFER', 'V']);
+const TAPER_ANGLE_TYPES = new Set(['TAPER_FLAT', 'TAPER_BALL', 'TAPER_BULL']);
 
 /** A name for a program tool in the table: its description in the file, or its type and size. */
 export function programToolName(t: Tool): string {
@@ -31,10 +39,30 @@ export function programToolName(t: Tool): string {
   return `${+t.diameter.toFixed(3)} mm ${kind}`;
 }
 
+function programToolToReplaceSpec(t: Tool): ReplaceToolSpec {
+  const spec: ReplaceToolSpec = {
+    number: t.number!,
+    name: programToolName(t),
+  };
+  if (t.kind) spec.type = t.kind;
+  else if (t.shape == 'ball') spec.type = 'BALL';
+  else if (t.shape == 'bull') spec.type = 'BULL';
+  else if (t.shape == 'v') spec.type = 'V';
+  else spec.type = 'FLAT';
+  if (t.diameter > 0) spec.diameterMm = t.diameter;
+  if (t.fluteLength && t.fluteLength > 0) spec.fluteLengthMm = t.fluteLength;
+  if (t.shankDiameter && t.shankDiameter > 0) spec.shankDiameterMm = t.shankDiameter;
+  if (t.shape == 'bull' && t.cornerRadius && t.cornerRadius > 0) spec.cornerRadiusMm = t.cornerRadius;
+  if (t.shape == 'v' && t.angle > 0 && t.angle < 180) spec.tipAngleDeg = t.angle;
+  if (t.taper && t.taper > 0 && t.taper < 90) spec.taperAngleDeg = t.taper;
+  return spec;
+}
+
 class ToolsPage {
   /** The tool shown on the right: the loaded one (or the one just tapped, until the controller confirms it). */
   private selected = Math.max(1, Math.min(TOOL_COUNT, currentModal.tool || 1))
   private lastLoaded = currentModal.tool
+  private sideTab: SideTab = 'measure'
   private readonly list = panel('tools-list', listClass)
   private readonly side = panel('tools-side', sideClass)
   private readonly useProgramBtn = button('tools-use-program', 'Use program tools',
@@ -55,11 +83,10 @@ class ToolsPage {
 
   private refresh() {
     if (currentModal.tool != this.lastLoaded) {
-      // the controller reports a new current tool: show it, and say so
+      // the controller reports a new current tool: select it in the table
       this.lastLoaded = currentModal.tool;
       if (currentModal.tool >= 1 && currentModal.tool <= TOOL_COUNT) {
         this.selected = currentModal.tool;
-        messages.info(`T${currentModal.tool} loaded${isMeasured(currentModal.tool) ? ` (${lengthText(currentModal.tool)})` : ' (not measured)'}`);
       }
     }
     const program = new Map(display.programTools().map(t => [t.number!, t]));
@@ -79,12 +106,21 @@ class ToolsPage {
       if (program.has(n)) {
         tags.push(isMeasured(n) || program.size <= 1 ? tag('in program', programTagClass.name) : tag('in program \u00b7 not measured', warnTagClass.name));
       }
-      const name = empty ? `<span class="${mutedClass.name}">empty</span>` : escapeHtml(tools[n].name);
+      const spec = formatToolSummary(n);
+      const hasName = hasCustomName(n);
+      let labelHtml: string;
+      if (empty) {
+        labelHtml = `<span class="${mutedClass.name}">empty</span>`;
+      } else if (hasName) {
+        labelHtml = `${escapeHtml(tools[n].name)}${spec ? ` <span class="${specClass.name}">${escapeHtml(spec)}</span>` : ''}`;
+      } else {
+        labelHtml = escapeHtml(spec);
+      }
       const row = document.createElement('div');
       row.className = rowClass.name;
       row.classList.toggle(loadedRowClass.name, n == currentModal.tool);
       row.classList.toggle(selectedRowClass.name, n == this.selected);
-      row.innerHTML = `<span class="${numClass.name}">${n}</span><span class="${nameClass.name}">${name} ${tags.join(' ')}</span>`
+      row.innerHTML = `<span class="${numClass.name}">${n}</span><span class="${nameClass.name}">${labelHtml} ${tags.join(' ')}</span>`
           + `<span class="${lengthClass.name}">${lengthText(n)}</span>`;
       row.onclick = () => {
         // tapping a tool loads it (T<n>: no motion, it switches the tool length offset); idle only
@@ -101,20 +137,41 @@ class ToolsPage {
     this.buildSide();
   }
 
-  // ---- the selected tool and its measurement
+  // ---- the selected tool, measurement and geometry
 
   private buildSide() {
     const n = this.selected;
     const loaded = n == currentModal.tool;
     const idle = currentState.name == 'Idle';
     const clear = labelledButton('', Icon.x, 'Clear', `Empty T${n}`, () =>
-        new ConfirmDialog(`Clear T${n}${isEmpty(n) ? '' : ` (${tools[n].name})`}?`, () => clearTool(n)));
+        new ConfirmDialog(`Clear T${n}${hasCustomName(n) ? ` (${tools[n].name})` : ''}?`, () => clearTool(n)));
     clear.disabled = isEmpty(n) && !isMeasured(n);
-    const name = textInput(`tool-${n}-name`, 'Tool name', isEmpty(n) ? '' : tools[n].name,
-        e => setToolName(n, (e.target as HTMLInputElement).value));
+    const name = textInput(`tool-${n}-name`, 'Tool name', hasCustomName(n) ? tools[n].name : '',
+        e => void setToolName(n, (e.target as HTMLInputElement).value));
     const title = panel('', titleRowClass, [panel('', titleTextClass, `T${n}`), name, clear]);
-    const items: HTMLElement[] = [title];
 
+    const measureTab = button('tools-tab-measure', 'Measure', 'Measure tool length offset', () => {
+      this.sideTab = 'measure';
+      this.buildSide();
+    });
+    const geomTab = button('tools-tab-geometry', 'Geometry', 'Edit tool CAM geometry parameters', () => {
+      this.sideTab = 'geometry';
+      this.buildSide();
+    });
+    measureTab.classList.toggle(subTabActiveClass.name, this.sideTab == 'measure');
+    geomTab.classList.toggle(subTabActiveClass.name, this.sideTab == 'geometry');
+    const subTabs = panel('tools-side-tabs', subTabsClass, [measureTab, geomTab]);
+
+    const items: HTMLElement[] = [title, subTabs];
+    if (this.sideTab == 'measure') {
+      this.appendMeasureControls(items, n, loaded, idle);
+    } else {
+      this.appendGeometryControls(items, n);
+    }
+    this.side.replaceChildren(...items);
+  }
+
+  private appendMeasureControls(items: HTMLElement[], n: number, loaded: boolean, idle: boolean) {
     const probeMode = this.probeMode();
     items.push(label('Method'), this.methodSelect(probeMode));
     items.push(label('Plate thickness'), this.settingButton(PROBE_OFFSET));
@@ -128,7 +185,158 @@ class ToolsPage {
     measure.classList.add(measureClass.name);
     measure.disabled = !loaded || !idle;  // until the controller confirms the tool change
     items.push(measure);
-    this.side.replaceChildren(...items);
+  }
+
+  private appendGeometryControls(items: HTMLElement[], n: number) {
+    const entry = tools[n];
+    const eff = effectiveToolParams(n);
+    const activeType = entry.type ?? eff.type;
+
+    items.push(label('Type'), this.typeSelect(n, entry.type));
+    items.push(label('Diameter'), this.lengthParamButton(n, 'tool-diameter', 'Diameter', 'diameterMm', entry.diameterMm, eff.diameterMm, false));
+    items.push(label('Flute length'), this.lengthParamButton(n, 'tool-flute-length', 'Flute length', 'fluteLengthMm', entry.fluteLengthMm, eff.fluteLengthMm, false));
+    items.push(label('Shank diameter'), this.lengthParamButton(n, 'tool-shank-diameter', 'Shank diameter', 'shankDiameterMm', entry.shankDiameterMm, eff.shankDiameterMm, false));
+
+    if ((activeType && CORNER_RADIUS_TYPES.has(activeType)) || entry.cornerRadiusMm != undefined) {
+      items.push(label('Corner radius'), this.lengthParamButton(n, 'tool-corner-radius', 'Corner radius', 'cornerRadiusMm', entry.cornerRadiusMm, undefined, true));
+    }
+    if ((activeType && TIP_ANGLE_TYPES.has(activeType)) || entry.tipAngleDeg != undefined) {
+      items.push(label('Tip angle (\u00b0)'), this.angleParamButton(n, 'tool-tip-angle', 'Tip angle', 'tipAngleDeg', entry.tipAngleDeg, 180));
+    }
+    if ((activeType && TAPER_ANGLE_TYPES.has(activeType)) || entry.taperAngleDeg != undefined) {
+      items.push(label('Taper angle (\u00b0)'), this.angleParamButton(n, 'tool-taper-angle', 'Taper angle', 'taperAngleDeg', entry.taperAngleDeg, 90));
+    }
+    items.push(label('Flutes'), this.flutesButton(n, entry.flutes));
+    items.push(label('Material'), this.materialSelect(n, entry.material));
+  }
+
+  private typeSelect(n: number, value: string | undefined): HTMLElement {
+    const select = document.createElement('select');
+    select.id = 'tool-type';
+    select.className = `btn ${methodSelectClass.name}`;
+    const blank = document.createElement('option');
+    blank.value = '';
+    blank.textContent = '\u2014';
+    select.appendChild(blank);
+    for (const opt of TOOL_TYPE_OPTIONS) {
+      const o = document.createElement('option');
+      o.value = opt.value;
+      o.textContent = opt.label;
+      select.appendChild(o);
+    }
+    if (value && !TOOL_TYPE_OPTIONS.some(o => o.value == value)) {
+      const custom = document.createElement('option');
+      custom.value = value;
+      custom.textContent = value;
+      select.appendChild(custom);
+    }
+    select.value = value ?? '';
+    select.onchange = () => {
+      void setToolParams(n, {type: select.value || undefined});
+    };
+    return select;
+  }
+
+  private materialSelect(n: number, value: string | undefined): HTMLElement {
+    const select = document.createElement('select');
+    select.id = 'tool-material';
+    select.className = `btn ${methodSelectClass.name}`;
+    const blank = document.createElement('option');
+    blank.value = '';
+    blank.textContent = '\u2014';
+    select.appendChild(blank);
+    for (const mat of TOOL_MATERIAL_OPTIONS) {
+      const o = document.createElement('option');
+      o.value = mat;
+      o.textContent = mat;
+      select.appendChild(o);
+    }
+    if (value && !(TOOL_MATERIAL_OPTIONS as readonly string[]).includes(value)) {
+      const custom = document.createElement('option');
+      custom.value = value;
+      custom.textContent = value;
+      select.appendChild(custom);
+    }
+    select.value = value ?? '';
+    select.onchange = () => {
+      void setToolParams(n, {material: select.value || undefined});
+    };
+    return select;
+  }
+
+  private lengthParamButton(
+      n: number,
+      id: string,
+      title: string,
+      field: 'diameterMm' | 'fluteLengthMm' | 'shankDiameterMm' | 'cornerRadiusMm',
+      storedMm: number | undefined,
+      hintMm: number | undefined,
+      allowZero: boolean,
+  ): HTMLElement {
+    const text = storedMm != undefined ? mmToDisplay(storedMm) : '\u2014';
+    const initial = storedMm != undefined ? mmToDisplay(storedMm) : (hintMm != undefined ? mmToDisplay(hintMm) : '');
+    const btn = button(id, text, title, () => new Numpad(NumpadType.FLOAT, () => initial, v => {
+      const trimmed = v.trim();
+      if (!trimmed) {
+        void setToolParams(n, {[field]: undefined} as Partial<ToolParams>);
+        return;
+      }
+      const x = Number(trimmed);
+      if (isFinite(x) && (allowZero ? x >= 0 : x > 0)) {
+        void setToolParams(n, {[field]: currentToMm(x)} as Partial<ToolParams>);
+      }
+    }));
+    if (storedMm == undefined) {
+      btn.classList.add(mutedBtnClass.name);
+    }
+    return btn;
+  }
+
+  private angleParamButton(
+      n: number,
+      id: string,
+      title: string,
+      field: 'tipAngleDeg' | 'taperAngleDeg',
+      storedDeg: number | undefined,
+      maxExclusive: number,
+  ): HTMLElement {
+    const text = storedDeg != undefined ? `${+storedDeg.toFixed(2)}\u00b0` : '\u2014';
+    const initial = storedDeg != undefined ? String(+storedDeg.toFixed(2)) : '';
+    const btn = button(id, text, title, () => new Numpad(NumpadType.FLOAT, () => initial, v => {
+      const trimmed = v.trim();
+      if (!trimmed) {
+        void setToolParams(n, {[field]: undefined} as Partial<ToolParams>);
+        return;
+      }
+      const x = Number(trimmed);
+      if (isFinite(x) && x > 0 && x < maxExclusive) {
+        void setToolParams(n, {[field]: x} as Partial<ToolParams>);
+      }
+    }));
+    if (storedDeg == undefined) {
+      btn.classList.add(mutedBtnClass.name);
+    }
+    return btn;
+  }
+
+  private flutesButton(n: number, storedFlutes: number | undefined): HTMLElement {
+    const text = storedFlutes != undefined ? String(storedFlutes) : '\u2014';
+    const initial = storedFlutes != undefined ? String(storedFlutes) : '';
+    const btn = button('tool-flutes', text, 'Flutes', () => new Numpad(NumpadType.INTEGER, () => initial, v => {
+      const trimmed = v.trim();
+      if (!trimmed) {
+        void setToolParams(n, {flutes: undefined});
+        return;
+      }
+      const x = Number(trimmed);
+      if (Number.isInteger(x) && x >= 1 && x <= 32) {
+        void setToolParams(n, {flutes: x});
+      }
+    }));
+    if (storedFlutes == undefined) {
+      btn.classList.add(mutedBtnClass.name);
+    }
+    return btn;
   }
 
   private probeMode(): boolean {
@@ -189,7 +397,7 @@ class ToolsPage {
     // plain text: the dialog shows it as text and keeps the line breaks
     const names = programTools.map(t => `T${t.number} ${programToolName(t)}`).join('\n');
     new ConfirmDialog(`Replace the tool table with the tools of ${display.programName() ?? 'the program'}?\n${names}\n`
-        + `All lengths will need measuring.`, () => replaceTools(programTools.map(t => ({number: t.number!, name: programToolName(t)}))));
+        + `All lengths will need measuring.`, () => replaceTools(programTools.map(programToolToReplaceSpec)));
   }
 }
 
@@ -285,6 +493,12 @@ const nameClass = cssClass("toolsName", css`
   text-overflow: ellipsis;
 `)
 
+const specClass = cssClass("toolsSpec", css`
+  color: var(--muted);
+  font-size: 0.85em;
+  margin-left: 0.35em;
+`)
+
 const lengthClass = cssClass("toolsLength", css`
   font-variant-numeric: tabular-nums;
   min-width: 4.5em;
@@ -292,6 +506,10 @@ const lengthClass = cssClass("toolsLength", css`
 `)
 
 const mutedClass = cssClass("toolsMuted", css`
+  color: var(--muted);
+`)
+
+const mutedBtnClass = cssClass("toolsMutedBtn", css`
   color: var(--muted);
 `)
 
@@ -355,6 +573,23 @@ const titleTextClass = cssClass("toolsTitleText", css`
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+`)
+
+const subTabsClass = cssClass("toolsSubTabs", css`
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+`)
+
+cssClass("toolsSubTabs .btn", css`
+  height: 1.9em;
+  padding: 0 0.6em;
+`)
+
+const subTabActiveClass = cssClass("toolsSubTabActive", css`
+  background: var(--btn-on-bg);
+  color: var(--btn-on-fg, white);
 `)
 
 const methodSelectClass = cssClass("toolsMethod", css`

@@ -162,6 +162,11 @@ describe('choosing the simulation', () => {
     expect(choose('(1/4 60 deg v-bit)\nG0 X0 Y0\nG1 Z-1\nX20\n')).toBe('grid');
   });
 
+  test('[R93] [R55] a Woodruff undercut plus a V chamfer stays in the layers (the grid cannot show undercuts)', () => {
+    expect(choose('(TOOL T2 D=20)\n(TOOL_FL=3.)\n(TOOL_SD=8.)\nG0 X-20 Y10 Z5\nG1 Z-6 F100\nX60\nG0 Z5\n'
+        + '(TOOL T3 TYPE=V D=12 ANGLE=90)\nG0 X0 Y0\nG1 Z-0.6\nX20\n')).toBe('layers');
+  });
+
   test('a relief raster (moving up and down while cutting) uses the grid', () => {
     let g = '(TOOL T1 D=3.175)\nG0 X0 Y0\nG1 Z0\n';
     for (let y = 0; y < 10; y++) {
@@ -255,8 +260,8 @@ describe('choosing the simulation for Woodruff cutters', () => {
     expect(choose(g)).toBe('layers');
   });
 
-  test('[R93] with a ball tool as well, the grid is used', () => {
-    expect(choose(WOODRUFF + '(TOOL T3 D=6 TYPE=BALL)\nG1 Z-1\nX20\n')).toBe('grid');
+  test('[R93] with a ball tool as well, the layers are still used (they draw the ball tip as steps)', () => {
+    expect(choose(WOODRUFF + '(TOOL T3 D=6 TYPE=BALL)\nG1 Z-1\nX20\n')).toBe('layers');
   });
 
   test('[R93] a shank as wide as the cutter is not a narrow neck', () => {

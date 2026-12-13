@@ -8,7 +8,8 @@ import {sendHttpRequest, writeFile} from '../http/http';
 import {messages} from '../messages/messages';
 import {themeChannel} from '../events/eventbus';
 import {
-  CONNECTION_MONITORING, ConnectionMonitoring, DEFAULT_TAB, FEEDBACK, FeedbackMode, JOG_RATE_1, JOG_RATE_4,
+  CONNECTION_MONITORING, ConnectionMonitoring, DEFAULT_GEMINI_MODEL, DEFAULT_TAB, FEEDBACK, FeedbackMode,
+  GEMINI_API_KEY, GEMINI_MODEL, GEMINI_THINKING, DEFAULT_GEMINI_THINKING, JOG_RATE_1, JOG_RATE_4,
   preferences, PROBE_FEED, PROBE_TYPE, RECOVER_AFTER, REPORT_INTERVAL, REPORT_TYPE, ReportType, TAB_MANUAL, TAB_PROGRAM,
   THEME
 } from './preferences';
@@ -60,8 +61,11 @@ describe('loading preferences', () => {
     expect([1, 2, 3, 4, 5].map(i => preferences.jogRate(i))).toEqual([10, 25, 50, 75, 100]);
     expect(preferences.getOrDefault(PROBE_TYPE, '')).toBe('probe');
     expect(preferences.getOrDefault(PROBE_FEED, 0)).toBe(100);
+    expect(preferences.geminiApiKey()).toBe('');
+    expect(preferences.geminiModel()).toBe(DEFAULT_GEMINI_MODEL);
+    expect(preferences.geminiThinkingLevel()).toBe('medium');
     expect(preferences.getDisplayGroups().map(g => g.path))
-        .toEqual(['/basic', '/reporting', '/connection/recovery', '/tool_length_offset', '/jog_rates']);
+        .toEqual(['/basic', '/reporting', '/connection/recovery', '/tool_length_offset', '/jog_rates', '/ai']);
   });
 
   test('invalid JSON also falls back to the defaults', async () => {
@@ -82,6 +86,7 @@ describe('loading preferences', () => {
     send.mockReturnValue(Promise.resolve(JSON.stringify({
       [DEFAULT_TAB]: TAB_PROGRAM, [FEEDBACK]: 'Tactile', [THEME]: 'Dark', [REPORT_TYPE]: 'Polling',
       [REPORT_INTERVAL]: 200, [CONNECTION_MONITORING]: 'None', [RECOVER_AFTER]: 9000, [JOG_RATE_1]: 5,
+      [GEMINI_API_KEY]: '  AIzaTestKey123  ', [GEMINI_MODEL]: 'gemini-4-neon', [GEMINI_THINKING]: 'high',
     })));
     await preferences.reload();
     expect(messages.warning).not.toHaveBeenCalled();
@@ -94,6 +99,9 @@ describe('loading preferences', () => {
     expect(preferences.recoveryPeriod()).toBe(9000);
     expect(preferences.jogRate(1)).toBe(5);
     expect(preferences.jogRate(2)).toBe(25);
+    expect(preferences.geminiApiKey()).toBe('AIzaTestKey123');
+    expect(preferences.geminiModel()).toBe('gemini-4-neon');
+    expect(preferences.geminiThinkingLevel()).toBe('high');
   });
 
   test('load() reuses loaded settings; reload() reads again', async () => {
@@ -123,7 +131,10 @@ describe('saving preferences', () => {
     expect(js[REPORT_INTERVAL]).toBe(75);
     expect(js[JOG_RATE_4]).toBe(75);
     expect(js[PROBE_TYPE]).toBe('probe');
-    expect(Object.keys(js)).toHaveLength(17);
+    expect(js[GEMINI_API_KEY]).toBe('');
+    expect(js[GEMINI_MODEL]).toBe(DEFAULT_GEMINI_MODEL);
+    expect(js[GEMINI_THINKING]).toBe(DEFAULT_GEMINI_THINKING);
+    expect(Object.keys(js)).toHaveLength(20);
     expect(json).toContain('\n  "');  // pretty-printed
   });
 

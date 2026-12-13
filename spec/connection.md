@@ -10,7 +10,7 @@
 | [U4] | Status menu item | `#Status` | [R13] |
 | [U5] | Pins menu item | `#Pins` | [R14] |
 | [U6] | Restart menu item | `#Restart` | [R15] |
-| [U7] | Fullscreen toggle | `#fullscreen` | [R16] |
+| [U7] | Fullscreen toggle | `#fullscreen`, `#cam-fullscreen`, `#<settings-id>-fullscreen` | [R16] |
 
 ## Behavior
 ### Startup and handshake
@@ -148,8 +148,10 @@
   Order: confirmation → disconnect → restart command.
   Overlap: disabled while {ProgramLocked} ([I1]).
   Failure: cancelling the confirmation sends nothing.
-- [R16] Tapping [U7] toggles browser fullscreen mode (`document.documentElement.requestFullscreen` /
-  `document.exitFullscreen`) ([C3]).
+- [R16] Every top-level tab shows [U7]: the nav bar (`#fullscreen`) on `Manual`, `Program` and
+  `Tools`, the CAM top bar (`#cam-fullscreen`, right end) on `CAM`, and the settings header
+  (`#<settings-id>-fullscreen`) on `Settings`, `WiFi` and `Preferences`. Tapping it toggles browser
+  fullscreen mode (`document.documentElement.requestFullscreen` / `document.exitFullscreen`) ([C3]).
   Timing: immediate on tap.
   Order: n/a.
   Overlap: available even while {ProgramLocked}.

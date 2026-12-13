@@ -36,6 +36,8 @@ jest.mock('./conversational', () => ({
   manualPage: jest.fn(() => ({content: fakeEl('fake-manual'), primaryAction: mockManualAction})),
 }));
 jest.mock('./toolsPage', () => ({toolsPanel: jest.fn(() => fakeEl('fake-tools'))}));
+const mockCamSelect = jest.fn();
+jest.mock('./camPage', () => ({camPage: jest.fn(() => ({content: fakeEl('fake-cam'), onSelect: mockCamSelect}))}));
 jest.mock('../fs/fsdialog', () => ({FSDialog: jest.fn()}));
 jest.mock('../dialog/statusdlg', () => ({StatusDialog: jest.fn()}));
 jest.mock('../dialog/pinsdlg', () => ({PinsDialog: jest.fn()}));
@@ -129,6 +131,14 @@ describe('Mill UI', () => {
       setProgramRunning(true);
       inner.click();
       expect(clicks).toBe(1);
+    });
+
+    test('[R96] the CAM tab: the CAM page as is, with no nav bar, DRO or run action', () => {
+      const page = new MillUI().camTab()!;
+      expect(page.content.id).toBe('fake-cam');
+      expect(page.onSelect).toBe(mockCamSelect);
+      expect(page.primaryAction).toBeUndefined();
+      expect(page.anchor).toBeUndefined();
     });
   });
 });

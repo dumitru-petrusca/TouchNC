@@ -33,6 +33,15 @@
 - [D8] Real-time single-byte commands bypass the 20-entry FIFO HTTP command queue.
   Why: Pause (`!`), Resume (`~`), Soft Reset (`0x18`), Jog Cancel (`0x85`), and feed/spindle
   overrides must reach FluidNC immediately even when line commands are queued ([I9]).
+- [D9] On-demand client-side OpenCascade (`occt-import-js` WASM) in a Blob Web Worker, loaded via
+  Electron IPC, local `/occt/`, or jsDelivr CDN and never inlined into `index.html.gz`.
+  Why: keeps the ESP32 bundle compact ([N1]), avoids blocking 20 Hz DRO updates ([N2]), works
+  offline in Electron and the local simulator/proxy, and preserves exact B-rep face ranges ([R96]).
+- [D10] Direct REST client for Google Gemini Interactions API (`v1/interactions`, `steps` schema,
+  `previous_interaction_id`) with a zero-dependency safe Markdown renderer.
+  Why: keeps `index.html.gz` compact for ESP32 flash ([N1]), uses the current Interactions API and
+  Gemini 4 models instead of legacy `generateContent`, and matches the PortfolioTracker agent
+  pattern ([C5], [R100]).
 
 ## Open questions
 - [Q1] (raised 2026-12-08) Unit-handling inconsistencies when the controller is in inch mode
@@ -95,3 +104,6 @@
   validator; parser still partially misinterprets skipped lines. Options: skip lines containing
   `#`/`[`/`O`-words cleanly in `parser.ts` before interpreting motion; keep current behaviour.
   Recommendation: skip cleanly in `parser.ts`.
+- [Q11] (removed 2026-12-11: replaced by [R110])
+- [Q12] (removed 2026-12-11: replaced by [R114])
+- [Q13] (removed 2026-12-11: replaced by [R110])
