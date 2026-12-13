@@ -132,6 +132,26 @@ class AssembleTest(unittest.TestCase):
             if ln.startswith("G0 ") and "Z-" in ln:
                 self.fail(f"Sub-surface rapid leaked: {ln}")
 
+    def test_helical_bore_gcode_preserved(self):
+        """[R151] [R116] fluidnc_fixups preserves helical G2/G3 X Y Z I J F moves and splits diagonal retracts"""
+        raw = single(1, "6mm flat 3FL", 12000, [
+            "G0 Z5.000", "G0 X3.000 Y0.000", "G1 Z0.000 F266.670",
+            "G3 X-3.000 Y0.000 Z-1.000 F400.562 I-3.000 J0.000",
+            "G3 X3.000 Y0.000 Z-2.000 F400.562 I3.000 J0.000",
+            "G2 X-3.000 Y0.000 Z-3.000 F400.562 I-3.000 J0.000",
+            "G0 X1.500 Y0.000 Z3.000",
+            "G0 Z5.000",
+        ], "Bore 12mm")
+        prog = tcp.assemble_program(SETUP, self.specs, [blocks(raw, 1, 12000)])
+        out = prog.splitlines()
+        self.assertIn("G3 X-3.000 Y0.000 Z-1.000 F400.562 I-3.000 J0.000", out)
+        self.assertIn("G3 X3.000 Y0.000 Z-2.000 F400.562 I3.000 J0.000", out)
+        self.assertIn("G2 X-3.000 Y0.000 Z-3.000 F400.562 I-3.000 J0.000", out)
+        # Diagonal retract out of the bore splits into vertical Z retract first, then XY rapid
+        i = out.index("G2 X-3.000 Y0.000 Z-3.000 F400.562 I-3.000 J0.000")
+        self.assertEqual(out[i + 1:i + 3], ["G0 Z3.000", "G0 X1.500 Y0.000"])
+        self.assertIn("bore", tcp.SUPPORTED_TYPES)
+
 
 class CachedRunTest(unittest.TestCase):
     """The FreeCAD-free run Electron starts when every op and check of a request is cached."""

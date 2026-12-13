@@ -25,7 +25,7 @@ GOUGE_TOL = 0.02
 GOUGE_MAX_LOCATIONS = 8
 CHAMFER_DEFAULT_ANGLE = {"CHAMFER": 90.0, "SPOT_DRILL": 90.0, "COUNTER": 90.0}  # V-bits must give one
 DEFAULT_TIP_ANGLE = {**CHAMFER_DEFAULT_ANGLE, "CENTER": 90.0, "DRILL": 118.0}
-SUPPORTED_TYPES = ("face", "contour", "pocket", "slot", "chamfer", "drill", "spot_drill")
+SUPPORTED_TYPES = ("face", "contour", "pocket", "slot", "chamfer", "drill", "spot_drill", "bore")
 
 
 def log(*a):
@@ -239,7 +239,7 @@ def fluidnc_fixups(text, setup, tool_specs):
             spindle_on = False
 
         words = {m.group(1): float(m.group(2)) for m in re.finditer(r"([XYZF])(-?\d+(?:\.\d+)?)", s)}
-        if s.startswith(("G1 ", "G2 ", "G3 ")):
+        if s.startswith(("G1 ", "G01 ", "G2 ", "G02 ", "G3 ", "G03 ")):
             if not spindle_on and last_spindle_cmd:
                 out.append(last_spindle_cmd)
                 spindle_on = True

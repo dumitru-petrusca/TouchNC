@@ -45,8 +45,8 @@ yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
 Next U: 71
-Next R: 150
-Next E: 81
+Next R: 152
+Next E: 83
 Next F: 5
 Next N: 6
 Next C: 8
@@ -205,8 +205,8 @@ Next Q: 14
   or multi-machine simultaneous connections.
 - [X7] TouchNC does not persist Program viewer stock/simulation overrides across page reloads.
 - [X8] The CAM machining plan ([R106]) does not generate toolpaths for operations other than
-  `contour`, `pocket`, `slot`, `chamfer`, `drill` and `spot_drill`, and does not generate toolpaths
-  outside Electron.
+  `face`, `contour`, `pocket`, `slot`, `chamfer`, `drill`, `spot_drill` and `bore`, and does not
+  generate toolpaths outside Electron.
 
 ## Discretionary
 - Exact icon artwork, minor CSS spacing, and wording of non-quoted informational messages not listed

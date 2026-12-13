@@ -2411,3 +2411,190 @@ describe('CAM drill and spot_drill generation ([R149])', () => {
     }
   }, 240_000);
 });
+
+describe('[R151] helical bore (Path.Op.Helix)', () => {
+  test('[R151] bore validates endmill tool types and rejects drills, chamfer, V-bit, tap and woodruff cutters', () => {
+    const build = (toolDescription: string) => {
+      const p = addOperation(emptyPlan(roundedModel), {
+        type: 'bore', name: 'Helical bore', toolDescription, faceIds: [1],
+      }, env());
+      expect(p.ok).toBe(true);
+      if (!p.ok) throw new Error(p.error);
+      return buildContourRequests(p.plan, roundedModel, roundedBytes);
+    };
+    for (const okTool of ['6mm flat 3FL', '6mm bull 2FL', '6mm ball 2FL', '6mm endmill']) {
+      const r = build(okTool);
+      expect(r.ok).toBe(true);
+    }
+    for (const badTool of [
+      '6mm drill', '12mm woodruff 4mm', '6mm 60deg v-bit', '12mm 90deg chamfer',
+      '6mm spot drill', '10mm countersink', '3mm center drill', '6mm tap',
+    ]) {
+      const r = build(badTool);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error).toContain('flat, bull-nose or ball endmill');
+    }
+  });
+
+  test('[E82] [R151] [R124] [R126] FreeCAD Helix bores blind, through, wide, rough and multi-hole bores cleanly', async () => {
+    const cmd = findFreeCadForTest();
+    if (!cmd) return;
+    const td = fs.mkdtempSync(path.join(os.tmpdir(), 'touchnc-bore-'));
+    try {
+      // 80 x 40 x 20 block (top Z0) with:
+      // - Ø12 x 10 mm blind bore at (-15, 0)
+      // - Ø20 through bore at (15, 0)
+      // - Ø6 x 10 mm small blind bore at (0, 12)
+      const stepPath = path.join(td, 'bore-block.step');
+      const mk = path.join(td, 'mk.py');
+      fs.writeFileSync(mk, [
+        'import FreeCAD, Part',
+        'from FreeCAD import Vector as V',
+        'box = Part.makeBox(80, 40, 20, V(-40, -20, -20))',
+        'h12 = Part.makeCylinder(6.0, 10.0, V(-15, 0, -10))',
+        'h20 = Part.makeCylinder(10.0, 24.0, V(15, 0, -22))',
+        'h6 = Part.makeCylinder(3.0, 10.0, V(0, 12, -10))',
+        `box.cut(h12).cut(h20).cut(h6).removeSplitter().exportStep(${JSON.stringify(stepPath)})`,
+      ].join('\n'));
+      expect(spawnSync(cmd, [mk], {timeout: 60_000}).status).toBe(0);
+      const occt = await occtImportJs();
+      const bytes = new Uint8Array(fs.readFileSync(stepPath));
+      const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'bore-block.step', 'local');
+
+      const findCyl = (cx: number, cy: number, r: number) =>
+          model.faces.filter(f => f.surfaceType == 'cylindrical' && f.radius != undefined && Math.abs(f.radius - r) < 0.1
+              && f.center != undefined && Math.hypot(f.center[0] - cx, f.center[1] - cy) < 0.2).map(f => f.id);
+      const bore12 = findCyl(-15, 0, 6);
+      const bore20 = findCyl(15, 0, 10);
+      const bore6 = findCyl(0, 12, 3);
+      expect(bore12.length).toBeGreaterThan(0);
+      expect(bore20.length).toBeGreaterThan(0);
+      expect(bore6.length).toBeGreaterThan(0);
+
+      // Top rim circular edge(s) of the Ø12 hole for edge-targeted bore test
+      const rim12 = model.edges.filter(e => e.kind == 'circular' && e.radius != undefined && Math.abs(e.radius - 6) < 0.1
+          && e.center != undefined && Math.hypot(e.center[0] + 15, e.center[1]) < 0.2 && Math.abs(e.bounds.max[2]) < 0.05).map(e => e.id);
+      expect(rim12.length).toBeGreaterThan(0);
+
+      const s1 = setSetup(emptyPlan(model), {name: 'Setup 1', marginTopMm: 0}, env(model));
+      if (!s1.ok) throw new Error(s1.error);
+      const bridge = freecadBridge(cmd, td, stepPath);
+      const tool6 = {toolDescription: '6mm flat 3FL', spindleRpm: 12000, feedMmPerMin: 800};
+
+      // (a) Finish helical bore of Ø12 x 10 mm blind hole (climb = G3, R = 3 mm)
+      const pFin = setPlan(s1.plan, {name: 'Bore finish', operations: [
+        {type: 'bore', name: 'Bore 12 finish', ...tool6, faceIds: bore12, stepdownMm: 2, stockToLeaveMm: 0, cutDirection: 'climb'},
+      ]}, env(model));
+      if (!pFin.ok) throw new Error(pFin.error);
+      const fin = await simulatePlanOperations(pFin.plan, pFin.plan.operations, model, bytes, {
+        bridge, gougeCheck: true, deviationCheck: true,
+      });
+      if (!fin.ok) throw new Error(fin.error);
+      expect(validateProgram(fin.gcode, fin.gcodeModel, fin.stockBox).filter(i => i.severity == 'error')).toEqual([]);
+      // Helical G3 moves with descending Z and exact radius R = (12 - 6) / 2 = 3 mm
+      const helicalFin = fin.gcodeModel.moves.filter(m => m.arc && m.z1 < m.z0 - 1e-4);
+      expect(helicalFin.length).toBeGreaterThanOrEqual(8);
+      expect(helicalFin.every(m => m.arc!.sweep > 0 && Math.abs(m.arc!.r - 3.0) < 0.01)).toBe(true);
+      expect(fin.gcode).toMatch(/G3 X-?[\d.]+ Y-?[\d.]+ Z-[\d.]+ F[\d.]+ I-?3\.000/);
+      expect(Math.min(...fin.gcodeModel.moves.filter(m => m.kind != 0).map(m => m.z1))).toBeCloseTo(-10, 2);
+      // Stock simulation removes Ø12 x 10 mm cylinder (~1131 mm³)
+      expect(fin.stockMesh.removedVolume).toBeGreaterThan(1050);
+      expect(fin.stockMesh.removedVolume).toBeLessThan(1200);
+      // Deviation: no gouge, inTolPercent >= 99%, Pass
+      expect(fin.gouge).toMatchObject({checked: true, ok: true, volumeMm3: 0});
+      expect(fin.deviations![0].verdict).toBe('pass');
+      expect(fin.deviations![0].leftover!.inTolPercent!).toBeGreaterThanOrEqual(99);
+      expect(fin.deviations![0].leftover!.robustMaxMm!).toBeLessThan(0.02);
+
+      // (b) Rough helical bore with stockToLeaveMm = 0.5 leaves wall material (R = 2.5 mm, no gouge, Pass)
+      const pRough = setPlan(s1.plan, {name: 'Bore rough', operations: [
+        {type: 'bore', name: 'Bore 12 rough', ...tool6, faceIds: bore12, stepdownMm: 2, stockToLeaveMm: 0.5, cutDirection: 'climb'},
+      ]}, env(model));
+      if (!pRough.ok) throw new Error(pRough.error);
+      const rough = await simulatePlanOperations(pRough.plan, pRough.plan.operations, model, bytes, {
+        bridge, gougeCheck: true, deviationCheck: true,
+      });
+      if (!rough.ok) throw new Error(rough.error);
+      expect(validateProgram(rough.gcode, rough.gcodeModel, rough.stockBox).filter(i => i.severity == 'error')).toEqual([]);
+      const helicalRough = rough.gcodeModel.moves.filter(m => m.arc && m.z1 < m.z0 - 1e-4);
+      expect(helicalRough.length).toBeGreaterThanOrEqual(8);
+      expect(helicalRough.every(m => Math.abs(m.arc!.r - 2.5) < 0.01)).toBe(true);
+      expect(rough.gouge).toMatchObject({checked: true, ok: true, volumeMm3: 0});
+      expect(rough.deviations![0].verdict).toBe('pass');
+      const wallRow = rough.deviations![0].leftover!.faces!.find(f => f.kind == 'wall')!;
+      expect(wallRow.robustMaxMm!).toBeGreaterThan(0.47);
+      expect(wallRow.robustMaxMm!).toBeLessThan(0.53);
+
+      // (c) Edge-targeted conventional bore with depthMm override (CW G2 down to Z-5)
+      const pEdge = setPlan(s1.plan, {name: 'Bore edge', operations: [
+        {type: 'bore', name: 'Bore 12 edge conv', ...tool6, edgeIds: rim12, depthMm: 5, stepdownMm: 2.5, cutDirection: 'conventional'},
+      ]}, env(model));
+      if (!pEdge.ok) throw new Error(pEdge.error);
+      const edgeRes = await simulatePlanOperations(pEdge.plan, pEdge.plan.operations, model, bytes, {
+        bridge, gougeCheck: true, deviationCheck: true,
+      });
+      if (!edgeRes.ok) throw new Error(edgeRes.error);
+      expect(validateProgram(edgeRes.gcode, edgeRes.gcodeModel, edgeRes.stockBox).filter(i => i.severity == 'error')).toEqual([]);
+      const helicalConv = edgeRes.gcodeModel.moves.filter(m => m.arc && m.z1 < m.z0 - 1e-4);
+      expect(helicalConv.length).toBeGreaterThanOrEqual(4);
+      expect(helicalConv.every(m => m.arc!.sweep < 0)).toBe(true);  // G2 = CW = conventional inside hole
+      expect(Math.min(...edgeRes.gcodeModel.moves.filter(m => m.kind != 0).map(m => m.z1))).toBeCloseTo(-5, 2);
+      expect(edgeRes.gouge).toMatchObject({checked: true, ok: true, volumeMm3: 0});
+      expect(edgeRes.deviations![0].verdict).toBe('pass');
+
+      // (d) Multi-pass wide Ø20 mm through bore with Ø6 endmill (concentric passes R=3..7 mm)
+      const pWide = setPlan(s1.plan, {name: 'Wide bore', operations: [
+        {type: 'bore', name: 'Bore 20 through', ...tool6, faceIds: bore20, stepdownMm: 4, stepoverPercent: 50, cutDirection: 'climb'},
+      ]}, env(model));
+      if (!pWide.ok) throw new Error(pWide.error);
+      const wide = await simulatePlanOperations(pWide.plan, pWide.plan.operations, model, bytes, {
+        bridge, gougeCheck: true, deviationCheck: true,
+      });
+      if (!wide.ok) throw new Error(wide.error);
+      expect(validateProgram(wide.gcode, wide.gcodeModel, wide.stockBox).filter(i => i.severity == 'error')).toEqual([]);
+      const wideRadii = [...new Set(wide.gcodeModel.moves.filter(m => m.arc).map(m => Math.round(m.arc!.r * 10) / 10))].sort((a, b) => a - b);
+      expect(wideRadii.length).toBeGreaterThanOrEqual(2);
+      expect(wideRadii[0]).toBeCloseTo(3.0, 1);
+      expect(wideRadii.at(-1)!).toBeCloseTo(7.0, 1);
+      // Stock simulation removes Ø20 x 20 mm cylinder (~6283 mm³)
+      expect(wide.stockMesh.removedVolume).toBeGreaterThan(6050);
+      expect(wide.stockMesh.removedVolume).toBeLessThan(6500);
+      expect(wide.gouge).toMatchObject({checked: true, ok: true, volumeMm3: 0});
+      expect(wide.deviations![0].verdict).toBe('pass');
+      expect(wide.deviations![0].leftover!.inTolPercent!).toBeGreaterThanOrEqual(99);
+
+      // (e) Multiple holes of different depths in one bore op (Ø12 to -10 and Ø20 to -20)
+      const pMulti = setPlan(s1.plan, {name: 'Multi bore', operations: [
+        {type: 'bore', name: 'Bore both', ...tool6, faceIds: [...bore12, ...bore20], stepdownMm: 4, stepoverPercent: 50},
+      ]}, env(model));
+      if (!pMulti.ok) throw new Error(pMulti.error);
+      const multi = await simulatePlanOperations(pMulti.plan, pMulti.plan.operations, model, bytes, {
+        bridge, gougeCheck: true, deviationCheck: true,
+      });
+      if (!multi.ok) throw new Error(multi.error);
+      expect(validateProgram(multi.gcode, multi.gcodeModel, multi.stockBox).filter(i => i.severity == 'error')).toEqual([]);
+      expect(multi.gouge).toMatchObject({checked: true, ok: true, volumeMm3: 0});
+      expect(multi.deviations![0].verdict).toBe('pass');
+      expect(multi.deviations![0].leftover!.inTolPercent!).toBeGreaterThanOrEqual(99);
+
+      // (f) Tool too large for bore returns a clear error
+      const pBig = setPlan(s1.plan, {name: 'Too big', operations: [
+        {type: 'bore', name: 'Too big tool', toolDescription: '10mm flat 3FL', faceIds: bore6},
+      ]}, env(model));
+      if (!pBig.ok) throw new Error(pBig.error);
+      const bigRes = await generateContourGCode(pBig.plan, model, bytes, bridge);
+      expect(bigRes.ok).toBe(false);
+      expect(bigRes.error).toContain('Tool Ø10 mm is too large for Ø6.0 mm bore');
+
+      const pEqual = setPlan(s1.plan, {name: 'Equal dia', operations: [
+        {type: 'bore', name: 'Equal tool', ...tool6, faceIds: bore6},
+      ]}, env(model));
+      if (!pEqual.ok) throw new Error(pEqual.error);
+      const eqRes = await generateContourGCode(pEqual.plan, model, bytes, bridge);
+      expect(eqRes.ok).toBe(false);
+      expect(eqRes.error).toContain('Tool Ø6 mm is too large for Ø6.0 mm bore');
+    } finally {
+      fs.rmSync(td, {recursive: true, force: true});
+    }
+  }, 240_000);
+});

@@ -8,8 +8,8 @@ import {simulateStock} from '../toolpath/stockSim';
 import {EvaluatedSetup, evaluateSetup, isRoundStock, OrientedBounds, StockShape, Vec3} from './camSetup';
 import type {ReplaceToolSpec} from '../machine/tools';
 import {
-  CHAMFER_TOOL_TYPES, DRILL_TOOL_TYPES, FACE_TOOL_TYPES, MachiningPlan, PlanOperation, SPOT_DRILL_TOOL_TYPES,
-  SUPPORTED_GENERATE_TYPES,
+  BORE_TOOL_TYPES, CHAMFER_TOOL_TYPES, DRILL_TOOL_TYPES, FACE_TOOL_TYPES, MachiningPlan, PlanOperation,
+  SPOT_DRILL_TOOL_TYPES, SUPPORTED_GENERATE_TYPES,
 } from './machiningPlan';
 import {buildDeviations, CamLeftoverReport, mergeLeftoverReports, OpDeviation, planDeviation, PlanDeviation} from './camDeviation';
 
@@ -217,7 +217,7 @@ export function buildContourRequests(
 ): { ok: true, requests: CamGenerateRequest[], skipped: CamGenerateOpResult[] } | { ok: false, error: string } {
   const activeOps = plan.operations.filter(op => SUPPORTED_GENERATE_TYPES.has(op.type));
   if (activeOps.length == 0) {
-    return {ok: false, error: 'The plan has no face, contour, pocket, slot, chamfer, drill or spot_drill operations to generate.'};
+    return {ok: false, error: 'The plan has no face, contour, pocket, slot, chamfer, drill, spot_drill or bore operations to generate.'};
   }
 
   // Assign stable tool numbers: real tool-table slot when present, else lowest free placeholder >= 1.
@@ -291,6 +291,12 @@ export function buildContourRequests(
         error: `Operation "${op.name}" uses a V-bit without a tip angle (set tipAngleDeg in the tool table or name it like "6mm 60deg v-bit").`,
       };
     }
+    if (op.type == 'bore' && op.tool.type != undefined && !BORE_TOOL_TYPES.includes(op.tool.type)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a flat, bull-nose or ball endmill (it uses ${op.tool.type}).`,
+      };
+    }
     const num = toolNumberFor(op);
     if (!toolMap.has(num)) {
       toolMap.set(num, {
@@ -345,7 +351,7 @@ export function buildContourRequests(
   const skipped: CamGenerateOpResult[] = [];
   for (const op of plan.operations) {
     if (!SUPPORTED_GENERATE_TYPES.has(op.type)) {
-      skipped.push({id: op.id, name: op.name, type: op.type, status: 'skipped', message: 'Skipped (only face, contour, pocket, slot, chamfer, drill and spot_drill supported)'});
+      skipped.push({id: op.id, name: op.name, type: op.type, status: 'skipped', message: 'Skipped (only face, contour, pocket, slot, chamfer, drill, spot_drill and bore supported)'});
       continue;
     }
     const payload = opPayloads.get(op.id)!;

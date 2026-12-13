@@ -530,4 +530,27 @@ describe('ball and V tips in the 2.5D layers ([R55], [R93])', () => {
     expect(drillMesh.removedVolume).toBeLessThan(260);
     expect(drillMesh.warnings).toEqual([]);
   });
+
+  test('[R151] helical G3 bore moves remove a clean cylindrical bore without warnings', async () => {
+    // Ø6 flat endmill boring a Ø12 x 6 mm blind hole centred at (20, 10) (arc radius R = 3 mm)
+    const gcode = [
+      '(TOOL T1 TYPE=FLAT D=6.000)',
+      'G0 Z5.000',
+      'G0 X23.000 Y10.000',
+      'G1 Z0.000 F250',
+      'G3 X17.000 Y10.000 Z-1.500 I-3.000 J0.000 F400',
+      'G3 X23.000 Y10.000 Z-3.000 I3.000 J0.000 F400',
+      'G3 X17.000 Y10.000 Z-4.500 I-3.000 J0.000 F400',
+      'G3 X23.000 Y10.000 Z-6.000 I3.000 J0.000 F400',
+      'G3 X17.000 Y10.000 Z-6.000 I-3.000 J0.000 F400',
+      'G3 X23.000 Y10.000 Z-6.000 I3.000 J0.000 F400',
+      'G0 Z5.000',
+    ].join('\n');
+    const mesh = await simulateStock(buildModel(gcode, new Coordinate(0, 0, 10)), STOCK);
+    const expected = Math.PI * 6 * 6 * 6;  // ~678.6 mm³
+    expect(mesh.warnings).toEqual([]);
+    expect(mesh.issues).toEqual([]);
+    expect(mesh.removedVolume).toBeGreaterThan(expected * 0.96);
+    expect(mesh.removedVolume).toBeLessThan(expected * 1.02);
+  });
 });

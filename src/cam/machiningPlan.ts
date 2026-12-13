@@ -15,8 +15,8 @@ import {
  * every edit validates and returns a new plan, or an error and leaves the plan as it was.
  */
 
-/** Operation types the FreeCAD Electron generator supports ([R115]-[R118], [R121], [R131], [R147], [R149]). */
-export const SUPPORTED_GENERATE_TYPES = new Set(['face', 'contour', 'pocket', 'slot', 'chamfer', 'drill', 'spot_drill']);
+/** Operation types the FreeCAD Electron generator supports ([R115]-[R118], [R121], [R131], [R147], [R149], [R151]). */
+export const SUPPORTED_GENERATE_TYPES = new Set(['face', 'contour', 'pocket', 'slot', 'chamfer', 'drill', 'spot_drill', 'bore']);
 
 /** Tool types a `face` operation can use ([R147]); untyped tools default to `FLAT`. */
 export const FACE_TOOL_TYPES = ['FLAT', 'BULL', 'FACE'];
@@ -29,6 +29,9 @@ export const DRILL_TOOL_TYPES = ['DRILL', 'CENTER', 'SPOT_DRILL', 'FLAT'];
 
 /** Tool types a `spot_drill` operation can use ([R149]); `V` requires `tipAngleDeg`. */
 export const SPOT_DRILL_TOOL_TYPES = ['SPOT_DRILL', 'CENTER', 'CHAMFER', 'V', 'COUNTER', 'DRILL'];
+
+/** Tool types a `bore` operation can use ([R151]); untyped tools default to `FLAT`. */
+export const BORE_TOOL_TYPES = ['FLAT', 'BULL', 'BALL'];
 
 /** Pointed tool types whose included tip angle may appear in the tool name. */
 const POINTED_TOOL_TYPES = ['CHAMFER', 'V', 'SPOT_DRILL', 'COUNTER', 'DRILL', 'CENTER'];

@@ -84,7 +84,7 @@ export async function executeSimulateOperations(
     const active = ctx.activeSetupName ?? plan.setups[0]?.name;
     ops = plan.operations.filter(o => o.setup == active && SUPPORTED_GENERATE_TYPES.has(o.type));
     if (ops.length == 0) {
-      return err(`Setup "${active}" has no face, contour, pocket, slot, chamfer, drill or spot_drill operations to simulate; pass operationIds for another setup.`);
+      return err(`Setup "${active}" has no face, contour, pocket, slot, chamfer, drill, spot_drill or bore operations to simulate; pass operationIds for another setup.`);
     }
   }
 
@@ -94,7 +94,7 @@ export async function executeSimulateOperations(
   }));
   const supported = ops.filter(o => SUPPORTED_GENERATE_TYPES.has(o.type));
   if (supported.length == 0) {
-    return {data: {error: 'None of these operations can be simulated (only face, contour, pocket, slot, chamfer, drill and spot_drill generate G-code).', skipped}, isError: true};
+    return {data: {error: 'None of these operations can be simulated (only face, contour, pocket, slot, chamfer, drill, spot_drill and bore generate G-code).', skipped}, isError: true};
   }
 
   const groups: Array<{ setup: string, ops: PlanOperation[] }> = [];

@@ -1,4 +1,4 @@
-"""TouchNC <-> FreeCAD CAM toolpath generator ([R115]-[R118], [R121], [R131], [R149]).
+"""TouchNC <-> FreeCAD CAM toolpath generator ([R115]-[R118], [R121], [R131], [R147], [R149], [R151]).
 
 Run:
   TOUCHNC_CAM_IN=plan.json TOUCHNC_CAM_OUT=result.json freecadcmd scripts/touchnc_cam.py
@@ -13,6 +13,7 @@ Transforms the STEP model rigidly into the active CamSetup's work coordinate sys
     collision checks on the vertical plunge/retract corridor and shank clearance
   - `chamfer`: FreeCAD Path.Op.Deburr with a chamfer / V tool (one op per edge chain)
   - `drill` / `spot_drill`: FreeCAD Path.Op.Drilling (expanded to pure G0/G1 for FluidNC)
+  - `bore`: FreeCAD Path.Op.Helix helical boring with a flat / bull / ball endmill
 posts each operation alone with `grbl`, and assembles the FluidNC program from the per-operation
 blocks with `touchnc_cam_post.py` (shared with Electron's FreeCAD-free run of fully cached requests).
 With a `cache` spec in the plan (keys from Electron's `camCache.cjs`, [R133]), cached operations,
@@ -1363,7 +1364,7 @@ def gouge_check_op(spec, op, tool, st):
                 faces_new = _faces_over(region, 1e-3)
                 if not faces_new:
                     continue
-                E = _band_edges(faces_new)
+                E = _band_edges(faces_new, 2.0 * tol + 1e-3)
                 if len(E):
                     op_bands.append(_band(E, z0, z1, tol))
                 if z0 >= bb.ZMax:
@@ -1544,11 +1545,16 @@ def _wires_to_2d_edges(wires):
     return np.array(segs, dtype=float).reshape(-1, 4)
 
 
-def _band_edges(faces_list):
+def _band_edges(faces_list, min_hole_span=0.0):
     import numpy as np
     segs = []
     for f in faces_list:
+        outer = f.OuterWire if min_hole_span > 0.0 else None
         for w in f.Wires:
+            if outer is not None and not w.isSame(outer):
+                wbb = w.BoundBox
+                if wbb.XLength <= min_hole_span and wbb.YLength <= min_hole_span:
+                    continue  # shrink-artifact pinhole (<= 2*tol) covered by the unshrunk cutter
             pts = w.discretize(Deflection=0.002)
             if not pts:
                 for e in w.Edges:
@@ -2036,7 +2042,8 @@ def _sample_targets(faces, targets, leave, z_min, max_points, expected_for=None,
             if sample_cache is not None:
                 sample_cache[ckey] = (samples, res)
         if z_min is not None:
-            samples = [s for s in samples if s[0].z >= z_min - 1e-6]
+            z_lo = z_min - 1e-6 if horizontal else z_min + inset
+            samples = [s for s in samples if s[0].z >= z_lo]
         if not samples:
             continue
         meta[fid] = {"kind": kind, "expected": expected, "res": res}
@@ -2383,6 +2390,24 @@ def _vertical_cone_info(face):
     radii = [float(e.Curve.Radius) for e in face.Edges if e.Curve.__class__.__name__ == "Circle"]
     max_r = max(radii) if radii else max(bb.XLength, bb.YLength) / 2.0
     return (float(c.x), float(c.y), max_r, float(bb.ZMax), float(bb.ZMin), n.z > 0.05)
+
+
+# ---- Bore ([R151]) ----------------------------------------------------------------------------
+BORE_TOOL_TYPES = ("FLAT", "BULL", "BALL")
+
+
+def is_internal_cylinder(face):
+    """True for a vertical cylindrical internal bore wall (normal points toward cylinder axis)."""
+    if face.Surface.__class__.__name__ != "Cylinder":
+        return False
+    if abs(face.Surface.Axis.z) <= 0.95:
+        return False
+    u0, u1, v0, v1 = face.ParameterRange
+    um, vm = 0.5 * (u0 + u1), 0.5 * (v0 + v1)
+    p = face.valueAt(um, vm)
+    n = face.normalAt(um, vm)
+    c = face.Surface.Center
+    return (c.x - p.x) * n.x + (c.y - p.y) * n.y > 0.0
 
 
 # ---- Chamfer ([R131]) -------------------------------------------------------------------------
@@ -3542,6 +3567,226 @@ def main():
             spec["_message"] = f"Drill {len(hole_order)} hole(s){peck_msg}, deepest Z{min_final:.3f}"
         return ops[0] if len(ops) == 1 else _OpGroup(ops)
 
+
+    def build_bore_ops(spec, face_ids, edge_objs):
+        """Helical boring of circular holes/bores with FreeCAD Path.Op.Helix ([R151]).
+        Accepts vertical cylindrical internal bore faces (and/or blind bore floor faces) and
+        horizontal circular hole-rim edges. Validates tool type (FLAT/BULL/BALL) and tool diameter
+        strictly smaller than every targeted bore (including stockToLeaveMm). Groups holes by
+        (StartDepth, FinalDepth) top-down when a single operation spans bores of different depths."""
+        import Path.Op.Helix as HelixOp
+
+        t_num = int(spec["toolNumber"])
+        if t_num not in tool_specs:
+            raise ValueError(f"Tool T{t_num} has no valid diameter.")
+        tool = tool_specs[t_num]
+        if tool["type"] not in BORE_TOOL_TYPES:
+            raise ValueError(
+                f"Bore needs a flat, bull-nose or ball endmill; T{t_num} ({tool['name']}) is {tool['type']}."
+            )
+        tool_d = float(tool["diameterMm"])
+        stock_leave = max(0.0, float(spec.get("stockToLeaveMm") or 0.0))
+        depth_override = float(spec["depthMm"]) if spec.get("depthMm") is not None and float(spec["depthMm"]) > 0 else None
+
+        if not face_ids and not edge_objs:
+            raise ValueError("Bore operation requires target cylindrical bore face(s) or circular hole edge(s).")
+
+        def sibling_cyl_walls(cx, cy, rad, z_bot, z_top):
+            """All 1-based internal vertical cylinder faces of the same bore (handles split STEP cylinders)."""
+            out = []
+            for fi, f in enumerate(faces, 1):
+                if not is_internal_cylinder(f):
+                    continue
+                fc = f.Surface.Center
+                if (abs(f.Surface.Radius - rad) < 0.05
+                        and math.hypot(fc.x - cx, fc.y - cy) < 0.05
+                        and f.BoundBox.ZMax >= z_bot - 0.05
+                        and f.BoundBox.ZMin <= z_top + 0.05):
+                    out.append(fi)
+            return out
+
+        holes = []  # list of dicts: {cx, cy, diam, z_top, z_bot, base_sub, wall_fids, floor_fids}
+
+        def add_hole(cx, cy, diam, z_top, z_bot, base_sub, wall_fids, floor_fid=None):
+            rad = diam / 2.0
+            for h in holes:
+                if (math.hypot(h["cx"] - cx, h["cy"] - cy) < 0.05
+                        and abs(h["diam"] - diam) < 0.05
+                        and h["z_top"] >= z_bot - 0.05 and z_top >= h["z_bot"] - 0.05):
+                    h["z_top"] = max(h["z_top"], z_top)
+                    h["z_bot"] = min(h["z_bot"], z_bot)
+                    h["wall_fids"].update(wall_fids)
+                    if floor_fid is not None:
+                        h["floor_fids"].add(floor_fid)
+                    if h["base_sub"].startswith("Edge") and base_sub.startswith("Face"):
+                        h["base_sub"] = base_sub
+                    return
+            sibs = set(wall_fids)
+            if wall_fids:
+                sibs.update(sibling_cyl_walls(cx, cy, rad, z_bot, z_top))
+                z_top = max([z_top] + [faces[i - 1].BoundBox.ZMax for i in sibs])
+                z_bot = min([z_bot] + [faces[i - 1].BoundBox.ZMin for i in sibs])
+            holes.append({
+                "cx": cx, "cy": cy, "diam": diam, "z_top": z_top, "z_bot": z_bot,
+                "base_sub": base_sub, "wall_fids": sibs,
+                "floor_fids": {floor_fid} if floor_fid is not None else set(),
+            })
+
+        # 1. Cylindrical wall faces first, then optional horizontal circular bore floor faces
+        deferred_floors = []
+        for fid in face_ids:
+            f = faces[fid - 1]
+            if f.Surface.__class__.__name__ == "Cylinder" and abs(f.Surface.Axis.z) > 0.95:
+                if not is_internal_cylinder(f):
+                    raise ValueError(f"Face #{fid} is an external cylinder (boss), not an internal bore.")
+                c = f.Surface.Center
+                add_hole(c.x, c.y, 2.0 * float(f.Surface.Radius), f.BoundBox.ZMax, f.BoundBox.ZMin, f"Face{fid}", [fid])
+            elif is_horizontal_plane(f, +1):
+                deferred_floors.append(fid)
+            else:
+                raise ValueError(f"Face #{fid} is not a vertical cylindrical bore face.")
+
+        for fid in deferred_floors:
+            f = faces[fid - 1]
+            fz = f.BoundBox.ZMax
+            rising = []
+            for e in f.OuterWire.Edges:
+                for g in _faces_sharing(shape, faces, e, exclude=fid):
+                    gf = faces[g - 1]
+                    if is_internal_cylinder(gf) and abs(gf.BoundBox.ZMin - fz) < 0.05 and gf.BoundBox.ZMax > fz + 0.05:
+                        rising.append(g)
+            if not rising:
+                raise ValueError(f"Face #{fid} is not a circular bore floor (no vertical cylindrical bore wall rises from it).")
+            wf = faces[rising[0] - 1]
+            c = wf.Surface.Center
+            rad = float(wf.Surface.Radius)
+            if any(math.hypot(faces[g - 1].Surface.Center.x - c.x, faces[g - 1].Surface.Center.y - c.y) > 0.05
+                   or abs(faces[g - 1].Surface.Radius - rad) > 0.05 for g in rising):
+                raise ValueError(f"Face #{fid} borders multiple distinct cylinders; select the bore wall face(s) directly.")
+            add_hole(c.x, c.y, 2.0 * rad, max(faces[g - 1].BoundBox.ZMax for g in rising), fz, f"Face{rising[0]}", rising, floor_fid=fid)
+
+        # 2. Horizontal circular hole-rim edges
+        for e in edge_objs:
+            if not is_horizontal_edge(e) or e.Curve.__class__.__name__ != "Circle" or abs(e.Curve.Axis.z) <= 0.95:
+                raise ValueError(f"Edge at Z{e.BoundBox.ZMax:.3f} is not a horizontal circular hole rim.")
+            c = e.Curve.Center
+            rad = float(e.Curve.Radius)
+            diam = 2.0 * rad
+            ez = e.BoundBox.ZMax
+            shared = _faces_sharing(shape, faces, e)
+            walls = [
+                g for g in shared
+                if is_internal_cylinder(faces[g - 1])
+                and abs(faces[g - 1].Surface.Radius - rad) < 0.05
+                and math.hypot(faces[g - 1].Surface.Center.x - c.x, faces[g - 1].Surface.Center.y - c.y) < 0.05
+            ]
+            if walls:
+                z_top = max(faces[g - 1].BoundBox.ZMax for g in walls)
+                z_bot = min(faces[g - 1].BoundBox.ZMin for g in walls)
+                add_hole(c.x, c.y, diam, z_top, z_bot, f"Face{walls[0]}", walls)
+            else:
+                bosses = [
+                    g for g in shared
+                    if faces[g - 1].Surface.__class__.__name__ == "Cylinder"
+                    and abs(faces[g - 1].Surface.Axis.z) > 0.95
+                    and not is_internal_cylinder(faces[g - 1])
+                ]
+                if bosses:
+                    raise ValueError(f"Circular edge at ({c.x:.2f}, {c.y:.2f}) belongs to an external boss, not an internal bore.")
+                if depth_override is None:
+                    raise ValueError(f"Circular edge at ({c.x:.2f}, {c.y:.2f}) has no cylindrical wall; specify depthMm.")
+                eid = shape_idx.edge_index(e)
+                if eid is None:
+                    raise ValueError("Circular hole edge not found in the model.")
+                add_hole(c.x, c.y, diam, ez, ez - depth_override, f"Edge{eid}", [])
+
+        if not holes:
+            raise ValueError("No circular bore holes found on the selected faces/edges.")
+
+        # 3. Validate tool diameter & stock-to-leave clearance, compute depths and target faces
+        targets = set()
+        for h in holes:
+            diam = h["diam"]
+            if tool_d >= diam - 1e-4:
+                raise ValueError(f"Tool Ø{tool_d:g} mm is too large for Ø{diam:.1f} mm bore.")
+            if stock_leave > 0.0 and (diam / 2.0 - tool_d / 2.0 - stock_leave) <= 1e-4:
+                raise ValueError(
+                    f"Tool Ø{tool_d:g} mm with {stock_leave:g} mm stock to leave does not fit inside Ø{diam:.1f} mm bore."
+                )
+            h_top = h["z_top"]
+            start_z = stock_z_top if (h_top >= float(mb_max[2]) - 0.05 and stock_z_top > h_top + 1e-4) else h_top
+            final_z = (h_top - depth_override) if depth_override is not None else h["z_bot"]
+            if start_z <= final_z + 1e-4:
+                raise ValueError(f"Bore at ({h['cx']:.2f}, {h['cy']:.2f}) has non-positive depth (start Z{start_z:.3f}, final Z{final_z:.3f}).")
+            h["start_z"] = start_z
+            h["final_z"] = final_z
+
+            targets.update(h["wall_fids"])
+            if final_z <= h["z_bot"] + 0.05:
+                targets.update(h["floor_fids"])
+                # Also detect blind bore floor / counterbore seat attached to the bottom of the bore walls
+                rad = diam / 2.0
+                cx, cy = h["cx"], h["cy"]
+                for wfid in h["wall_fids"]:
+                    wf = faces[wfid - 1]
+                    for we in wf.Edges:
+                        if not is_horizontal_edge(we) or abs(we.BoundBox.ZMax - h["z_bot"]) > 0.05:
+                            continue
+                        for adj in _faces_sharing(shape, faces, we, exclude=wfid):
+                            af = faces[adj - 1]
+                            if not is_horizontal_plane(af, +1) or abs(af.BoundBox.ZMax - h["z_bot"]) > 0.05:
+                                continue
+                            abb = af.BoundBox
+                            if (abb.XMin >= cx - rad - 0.1 and abb.XMax <= cx + rad + 0.1
+                                    and abb.YMin >= cy - rad - 0.1 and abb.YMax <= cy + rad + 0.1):
+                                targets.add(adj)
+
+        spec["_targets"] = sorted(targets)
+        if depth_override is not None:
+            spec["_targetZMin"] = min(h["final_z"] for h in holes)
+
+        # 4. Group holes by (start_z, final_z) sorted top-down so each Helix op gets exact depths
+        by_depth = {}
+        for h in holes:
+            key = (round(h["start_z"], 3), round(h["final_z"], 3))
+            by_depth.setdefault(key, []).append(h)
+
+        tc = tc_for(spec)
+        cut_dir = str(spec.get("cutDirection") or "climb").lower()
+        stepdown = float(spec["stepdownMm"]) if spec.get("stepdownMm") is not None and float(spec["stepdownMm"]) > 0 else None
+        stepover = max(1, min(100, int(round(float(spec["stepoverPercent"]))))) if spec.get("stepoverPercent") is not None else 50
+        ops = []
+        for idx_g, ((start_z, final_z), grp) in enumerate(sorted(by_depth.items(), key=lambda kv: (-kv[0][0], -kv[0][1])), 1):
+            op = HelixOp.Create(f"Op{spec['id']}" + (f"_{idx_g}" if len(by_depth) > 1 else ""), parentJob=job)
+            op.Label = str(spec.get("name") or f"Bore {spec['id']}") + (f" {idx_g}" if idx_g > 1 else "")
+            op.ToolController = tc
+            op.Base = [(model, [h["base_sub"] for h in grp])]
+            op.Side = "Inside"
+            op.StartAt = "Inside"
+            op.CutMode = "Conventional" if cut_dir == "conventional" else "Climb"
+            op.FinishHelixCircle = True
+            op.RetractFromWall = False
+            op.StepOver = stepover
+            op.RadialStockToLeaveOuter = stock_leave
+            op.RadialStockToLeaveInner = 0.0
+            if stepdown is not None:
+                clear_expr(op, "HelixMaxPitch", stepdown)
+            clear_expr(op, "StartDepth", start_z)
+            clear_expr(op, "FinalDepth", final_z)
+            clear_expr(op, "StepDown", start_z - final_z)
+            ops.append(op)
+        if ops:
+            doc.recompute()
+
+        diams = sorted(set(round(h["diam"], 2) for h in holes))
+        d_str = f"Ø{diams[0]:g} mm" if len(diams) == 1 else f"Ø{diams[0]:g}–Ø{diams[-1]:g} mm"
+        deepest = min(h["final_z"] for h in holes)
+        spec["_message"] = (
+            f"Helical bore {len(holes)} hole(s) ({d_str}), deepest Z{deepest:.3f}"
+            + (f", {stock_leave:g} mm wall stock" if stock_leave > 0 else "")
+        )
+        return ops[0] if len(ops) == 1 else _OpGroup(ops)
+
     # ---- Per-op post-processing ([R116], [R133]) ------------------------------------------------
     def post_alone(parts):
         """`grbl` output of one plan operation's FreeCAD op(s) posted alone (the rest inactive)."""
@@ -3592,7 +3837,7 @@ def main():
         if side.get("_chamferDesignIdx"):
             spec["_chamferDesign"] = [([shape.Edges[i - 1] for i in idxs], w, d) for idxs, w, d in side["_chamferDesignIdx"]]
 
-    # ---- Operations (`face`, `contour`, `pocket`, `slot` and `chamfer`, [R115]-[R118], [R121], [R131], [R147]) --
+    # ---- Operations (`face`, `contour`, `pocket`, `slot`, `chamfer`, `drill`, `spot_drill`, `bore`) --
     cache = tcp.Cache(plan.get("cache"))
     results = []
     posts = []        # post blocks of the G-code ops, in plan order
@@ -3604,7 +3849,7 @@ def main():
             r["context"] = True  # earlier op generated only for the cumulative leftover check ([R126])
         t1 = time.time()
         if spec["type"] not in tcp.SUPPORTED_TYPES:
-            r.update(status="skipped", message="Skipped (only face, contour, pocket, slot, chamfer, drill and spot_drill supported)")
+            r.update(status="skipped", message="Skipped (only face, contour, pocket, slot, chamfer, drill, spot_drill and bore supported)")
             r["seconds"] = 0.0
             results.append(r)
             continue
@@ -3695,6 +3940,9 @@ def main():
             elif spec["type"] in ("drill", "spot_drill"):
                 op = build_drill_ops(spec, face_ids, edge_objs)
 
+            elif spec["type"] == "bore":
+                op = build_bore_ops(spec, face_ids, edge_objs)
+
             else:  # spec["type"] == "slot"
                 t_num = int(spec["toolNumber"])
                 if t_num not in tool_specs:
@@ -3733,7 +3981,7 @@ def main():
                 r.update(status="ok", moves=moves, cycleTime=str(getattr(op, "CycleTime", "")))
                 if spec.get("_message"):
                     r["message"] = spec["_message"]
-                if "_targets" not in spec:  # chamfer, face, drill and spot_drill set their own targets
+                if "_targets" not in spec:  # chamfer, face, drill, spot_drill and bore set their own targets
                     try:
                         spec["_targets"] = target_faces(spec, faces, shape, edge_objs)
                     except Exception:

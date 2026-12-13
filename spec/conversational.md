@@ -18,7 +18,7 @@
 | [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123] |
 | [U64] | STEP model & face inspector | `#step-setup` | [R96], [R98], [R99], [R101], [R103], [R111] |
 | [U65] | CAM Plan / Setup / Inspect sub-tabs | `#cam-tab-plan`, `#cam-tab-setup`, `#cam-tab-inspect` | [R98], [R100], [R108], [R114] |
-| [U68] | Machining plan list | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149] |
+| [U68] | Machining plan list | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151] |
 | [U69] | CAM setup editor | `#cam-setup-pane` | [R114] |
 | [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125] |
 
@@ -310,7 +310,7 @@
     generates; one using `custom endmill` (no diameter) returns an error naming the operation.
 - [R116] In the Electron desktop app, the CAM top bar (`#cam-file-bar`, right-aligned) shows a
   `Generate G-code` button (`#cam-plan-generate`, disabled with no `face`, `contour`, `pocket`,
-  `slot`, `chamfer`, `drill` or `spot_drill` operations, hidden outside Electron). Tapping it sends
+  `slot`, `chamfer`, `drill`, `spot_drill` or `bore` operations, hidden outside Electron). Tapping it sends
   the loaded STEP bytes, active {CamSetup} transform/stock/origin/WCS, and supported operations over
   Electron IPC (`cam:generate-gcode`) to `scripts/touchnc_cam.py` run by `freecadcmd` (only
   operations missing from the [R133] toolpath cache are generated; a fully cached plan needs no
@@ -461,6 +461,34 @@
     errors, `gouge.ok = true` (`volumeMm3 = 0`), and `100%` hole-wall leftover in tolerance; an
     oversized `8mm drill` on the `Ø6` holes reports `gouge.ok = false` (`maxDepthMm ≈ 1.0 mm`); a
     `10mm 90deg spot drill` spots both centres to `Z-1.500` with `gouge.ok = true`.
+- [R151] `bore` operations generate helical boring G-code via Electron/FreeCAD `Path.Op.Helix`
+  ([R116]) using a `FLAT`, `BULL` or `BALL` endmill (or untyped, defaulting to `FLAT`; `DRILL`,
+  `WOODRUFF`, `V`, `CHAMFER`, `SPOT_DRILL`, `COUNTER`, `CENTER`, `THREAD_*`, `TAP` and other
+  non-endmill types are refused before FreeCAD runs) whose diameter is strictly smaller than every
+  targeted bore diameter (minus `2 · stockToLeaveMm`). Targets: one or more vertical internal
+  cylindrical bore wall faces (deduplicating split half-cylinders and accepting circular blind-bore
+  floors) and/or horizontal circular hole-rim edges in `edgeIds`; external bosses and non-circular
+  targets are refused. Parameters: `stepdownMm` sets `HelixMaxPitch` (helical descent per revolution
+  with `StepDown = StartDepth − FinalDepth`), `stepoverPercent` (`1`–`100%`, default `50%`) sets
+  concentric radial passes starting from `StartAt = Inside` (`inner_radius = toolRadius`) outward to
+  `outer_radius = boreRadius − toolRadius − RadialStockToLeaveOuter`, positive `stockToLeaveMm` sets
+  `RadialStockToLeaveOuter` (leaving wall stock without overcutting), `cutDirection` (`climb` = CCW
+  `G3` inside hole, `conventional` = CW `G2`), `depthMm` (optional override from hole top),
+  `FinishHelixCircle = true`, and vertical retract (`RetractFromWall = false`). Holes of different
+  `(StartDepth, FinalDepth)` group top-down into separate `Helix` ops. Helical `G2`/`G3 X Y Z I J`
+  moves are preserved by `fluidnc_fixups`, split per Z slice (`GOUGE_Z_BIN`) for the gouge and
+  leftover checks ([R124], [R126]; shrink-artifact center pinholes `<= 2 · tolerance` are omitted
+  from leftover bands), and simulated cleanly in stock preview (`stockSim` / `heightGrid`); target
+  faces include the cylindrical bore wall(s) and, when reached, any blind bore floor or counterbore
+  seat. [U68] op cards omit `Side` for `bore`.
+  - [E82] ([R151]): on an `80 × 40 × 20 mm` block with a `Ø12 × 10 mm` blind bore, a `Ø20` through
+    bore and a `Ø6 × 10 mm` small hole, a `6mm flat 3FL` bores the `Ø12` hole in helical `G3` arcs
+    (`R = 3 mm`, `stepdownMm = 2`, 0 validator errors, stock simulation removes the bore); with
+    `stockToLeaveMm = 0.5` it leaves `≈ 0.50 mm` on the bore wall with `gouge.ok === true` and
+    `Pass`; with `stockToLeaveMm = 0` it achieves `gouge.ok === true` and `inTolPercent >= 99%`
+    (`Pass`); boring the `Ø20` hole with `stepoverPercent = 50` emits concentric inner-to-outer
+    passes clearing the center and wall (`Pass`); a `Ø10` endmill on the `Ø6` hole or a `DRILL` tool
+    returns an error.
 - [R132] `face`, `pocket` and `contour` operations keep the tool down between passes and Z levels by
   default (`keepToolDown`, default `true`): `scripts/touchnc_cam.py` sets FreeCAD's
   `RetractThreshold` to `2` tool diameters, so linking moves shorter than that stay at depth (when
@@ -518,7 +546,7 @@
     keeps the rows, a stock shape change removes them.
 - [R119] Tapping operation cards in [U68] toggles them in a multi-selection (`1+` operations). While
   in Electron, selecting one or more supported operations (`face`, `contour`, `pocket`, `slot`,
-  `chamfer`, `drill` or `spot_drill`, all from the same setup) generates G-code for the selected
+  `chamfer`, `drill`, `spot_drill` or `bore`, all from the same setup) generates G-code for the selected
   operations in plan order ([R116], [R118], [R121]), simulates their combined material removal on
   the setup's raw stock (`box`, `cylinder`, or `tube`, including `WOODRUFF` undercuts via 2.5D
   layers or 3D height-grid for non-flat tools), and switches [U63] in place to show only the
@@ -538,7 +566,7 @@
     adds it to the selection and simulates both operations together; toggling `Toolpath` shows/hides
     the lines, and tapping `Back to model` or deselecting both cards restores the STEP model.
 - [R123] In Electron, the agent tool `simulate_operations` verifies `face`, `contour`, `pocket`,
-  `slot`, `chamfer`, `drill` and `spot_drill` operations without confirmation and without touching
+  `slot`, `chamfer`, `drill`, `spot_drill` and `bore` operations without confirmation and without touching
   the machine, the SD card, the tool table, the plan or the live [U63] view (camera, selection,
   [R119] preview and `#step-sim-bar` stay as they were). For `operationIds` (default: the supported
   operations of the active setup; operations of several setups are simulated per setup, at most `3`
@@ -603,7 +631,7 @@
     the block's top face, or an `inside` contour on the `Ø16` pocket wall `3 mm` below its floor,
     reports gouge volume `> 0` at that operation.
 - [R125] The CAM agent's system prompt requires it, after creating or editing `face`, `contour`,
-  `pocket`, `slot`, `chamfer`, `drill` or `spot_drill` operations, to call `simulate_operations`
+  `pocket`, `slot`, `chamfer`, `drill`, `spot_drill` or `bore` operations, to call `simulate_operations`
   before answering; compare statuses, Z levels, cut bounds, gouges, validator errors, removed volume
   and the image with the request; fix problems with `update_operation` (or other plan and setup
   tools) and simulate again until correct within the `20`-call cap ([R101]); treat any deviation
@@ -714,7 +742,7 @@
 - [R146] In the Electron desktop app, the CAM top bar (`#cam-file-bar`, right-aligned beside
   `Generate G-code`, [R116]) shows a secondary `Verify` button (`#cam-plan-verify`, hidden outside
   Electron, disabled without a loaded model or any `face`, `contour`, `pocket`, `slot`, `chamfer`,
-  `drill` or `spot_drill` operation, or while generating or verifying). Tapping it runs the
+  `drill`, `spot_drill` or `bore` operation, or while generating or verifying). Tapping it runs the
   deviation analysis (`deviationCheck: true`, `gougeCheck: true`, `planCheck: true`, [R126], [R130])
   for every setup of {camPlan} that has supported operations and updates the op cards' verification
   rows ([R127]) without switching tabs, touching the machine or showing a toast on success.

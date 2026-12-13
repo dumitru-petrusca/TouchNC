@@ -120,7 +120,7 @@
     `Retry`; API keys are never sent in prompts or logged ([R100]).
 - [C6] Electron FreeCAD CAM bridge (`window.touchncCam.generateGCode(req)` in `preload.js`, IPC
   `cam:generate-gcode` in `main.js` via `camCache.cjs`, running `freecadcmd scripts/touchnc_cam.py`
-  with `TOUCHNC_CAM_IN`/`TOUCHNC_CAM_OUT` JSON files and the [R133] toolpath cache, [R116];
+  with `TOUCHNC_CAM_IN`/`TOUCHNC_CAM_OUT` JSON files and the [R133] toolpath cache, [R116], [R151];
   `window.touchncCam.cachedResult(req)`, IPC `cam:cached-result`, answers the same request only from
   the cache, else `null`):
   - Request: `stepBytes` (CAM block stripped before hashing and before FreeCAD reads it, [R137]),
