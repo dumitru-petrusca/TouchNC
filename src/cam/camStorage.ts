@@ -267,6 +267,7 @@ function sanitizeOperation(
     ...(optRange(r.toleranceMm, 0.001, 5) != undefined ? {toleranceMm: optRange(r.toleranceMm, 0.001, 5)} : {}),
     ...(optRange(r.chamferWidthMm, 0.01, 100) != undefined ? {chamferWidthMm: optRange(r.chamferWidthMm, 0.01, 100)} : {}),
     ...(optRange(r.extraDepthMm, 0, 10) != undefined ? {extraDepthMm: optRange(r.extraDepthMm, 0, 10)} : {}),
+    ...(optRange(r.peckDepthMm, 0.05, 1000) != undefined ? {peckDepthMm: optRange(r.peckDepthMm, 0.05, 1000)} : {}),
     ...(typeof r.keepToolDown == 'boolean' ? {keepToolDown: r.keepToolDown} : {}),
     ...(optRange(r.spindleRpm, 0, 100000) != undefined ? {spindleRpm: optRange(r.spindleRpm, 0, 100000)} : {}),
     ...(optRange(r.feedMmPerMin, 0, 100000) != undefined ? {feedMmPerMin: optRange(r.feedMmPerMin, 0, 100000)} : {}),

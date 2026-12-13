@@ -858,4 +858,45 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       delete (window as any).touchncCam;
     }
   });
+
+  test('[R149] [U68] drill op card displays Peck increment in active units', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    setStepParserForTests(async () => roundedOcctResult);
+    mountCam();
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 4; i++) await flush();
+
+    const origFetch = globalThis.fetch;
+    let step = 0;
+    globalThis.fetch = jest.fn(async () => {
+      step++;
+      const steps = step == 1
+          ? [{
+            type: 'function_call', id: 'd1', name: 'set_plan', arguments: {
+              name: 'Drill plan',
+              operations: [{
+                type: 'drill', name: 'Peck holes', toolDescription: '6mm drill',
+                faceIds: [6], depthMm: 10, peckDepthMm: 3, spindleRpm: 4000, feedMmPerMin: 150,
+              }],
+            },
+          }]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Planned drill.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `dr${step}`, steps})} as any;
+    }) as any;
+    try {
+      (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Plan peck drill';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+    const planText = document.getElementById('cam-plan-pane')!.textContent ?? '';
+    expect(planText).toContain('Peck holes');
+    expect(planText).toContain('Peck');
+    expect(planText).toContain('3.00 mm');
+  });
 });

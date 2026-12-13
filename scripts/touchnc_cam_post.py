@@ -24,7 +24,8 @@ CACHE_VERSION = 1
 GOUGE_TOL = 0.02
 GOUGE_MAX_LOCATIONS = 8
 CHAMFER_DEFAULT_ANGLE = {"CHAMFER": 90.0, "SPOT_DRILL": 90.0, "COUNTER": 90.0}  # V-bits must give one
-SUPPORTED_TYPES = ("face", "contour", "pocket", "slot", "chamfer")
+DEFAULT_TIP_ANGLE = {**CHAMFER_DEFAULT_ANGLE, "CENTER": 90.0, "DRILL": 118.0}
+SUPPORTED_TYPES = ("face", "contour", "pocket", "slot", "chamfer", "drill", "spot_drill")
 
 
 def log(*a):
@@ -41,7 +42,7 @@ def tool_specs_from(tools):
             continue
         num = int(t["number"])
         t_type = str(t.get("type") or "FLAT").upper()
-        tip_angle = float(t["tipAngleDeg"]) if t.get("tipAngleDeg") is not None else CHAMFER_DEFAULT_ANGLE.get(t_type)
+        tip_angle = float(t["tipAngleDeg"]) if t.get("tipAngleDeg") is not None else DEFAULT_TIP_ANGLE.get(t_type)
         specs[num] = {
             "number": num,
             "name": str(t.get("name") or f"T{num}"),
@@ -70,10 +71,108 @@ def tool_comment(t):
     return s + ")"
 
 
-# ---- FluidNC program ([R116]) -----------------------------------------------------------------
+# ---- FluidNC program ([R116], [R149]) ---------------------------------------------------------
+_CANNED_G = re.compile(r"\bG0?(8[0123]|9[89])\b", re.IGNORECASE)
+_MOTION_G = re.compile(r"\bG0?([0123])\b", re.IGNORECASE)
+_WORD_RE = re.compile(r"([A-Za-z])(-?\d+(?:\.\d+)?)")
+
+
+def _expand_canned_drills(lines):
+    """Defensive expansion of any canned drill cycles (`G81`/`G82`/`G83`, `G98`/`G99`, `G80`) into
+    pure `G0`/`G1` (and `G4` for `G82`) moves for FluidNC, which rejects canned drill cycles ([R149]).
+    FreeCAD's `grbl` post with `translate_drill_cycles = True` already expands these, so this is a
+    safety net guaranteeing zero canned cycle words ever reach FluidNC."""
+    out = []
+    pos = {"X": 0.0, "Y": 0.0, "Z": None}
+    feed = None
+    return_mode = "G98"
+    initial_z = None
+    active = None
+    params = {}
+    for raw in lines:
+        s = raw.strip()
+        if not s or s.startswith("("):
+            out.append(raw)
+            continue
+        code_part = re.sub(r"\(.*?\)", "", s)
+        g_matches = [int(m.group(1)) for m in _CANNED_G.finditer(code_part)]
+        mot_matches = [int(m.group(1)) for m in _MOTION_G.finditer(code_part)]
+        words = {m.group(1).upper(): float(m.group(2)) for m in _WORD_RE.finditer(code_part)}
+        if "F" in words:
+            feed = words["F"]
+        if 98 in g_matches:
+            return_mode = "G98"
+        if 99 in g_matches:
+            return_mode = "G99"
+        if 80 in g_matches:
+            active = None
+            params = {}
+            initial_z = None
+        if mot_matches:
+            active = None
+            params = {}
+            initial_z = None
+
+        cycle = next((g for g in g_matches if g in (81, 82, 83)), None)
+        if cycle is not None:
+            if active is None:
+                initial_z = pos["Z"]
+            active = cycle
+            for k in ("Z", "R", "Q", "P", "F"):
+                if k in words:
+                    params[k] = words[k]
+        elif active is not None and not mot_matches and ("X" in words or "Y" in words or "Z" in words):
+            for k in ("Z", "R", "Q", "P", "F"):
+                if k in words:
+                    params[k] = words[k]
+        else:
+            cleaned = _CANNED_G.sub("", s).strip()
+            cleaned = re.sub(r"\s{2,}", " ", cleaned)
+            if cleaned:
+                for k in "XYZ":
+                    if k in words:
+                        pos[k] = words[k]
+                out.append(cleaned)
+            continue
+
+        x = words.get("X", pos["X"])
+        y = words.get("Y", pos["Y"])
+        r_z = params.get("R", pos["Z"] if pos["Z"] is not None else 5.0)
+        z_bot = params.get("Z", r_z)
+        f_val = params.get("F", feed)
+        f_str = f" F{f_val:.3f}" if f_val is not None and f_val > 0 else ""
+        retract_z = initial_z if (return_mode == "G98" and initial_z is not None and initial_z > r_z + 1e-6) else r_z
+
+        if pos["Z"] is None or pos["Z"] < r_z - 1e-6:
+            out.append(f"G0 Z{r_z:.3f}")
+        out.append(f"G0 X{x:.3f} Y{y:.3f}")
+        out.append(f"G0 Z{r_z:.3f}")
+        if active == 83 and params.get("Q", 0.0) > 1e-6 and z_bot < r_z - 1e-6:
+            q = params["Q"]
+            cur = r_z
+            prev = r_z
+            while cur > z_bot + 1e-6:
+                if prev < r_z - 1e-6:
+                    out.append(f"G0 X{x:.3f} Y{y:.3f} Z{min(r_z, prev + 0.15):.3f}")
+                cur = max(z_bot, cur - q)
+                out.append(f"G1 X{x:.3f} Y{y:.3f} Z{cur:.3f}{f_str}")
+                out.append(f"G0 X{x:.3f} Y{y:.3f} Z{r_z:.3f}")
+                prev = cur
+            if retract_z > r_z + 1e-6:
+                out.append(f"G0 Z{retract_z:.3f}")
+        else:
+            out.append(f"G1 X{x:.3f} Y{y:.3f} Z{z_bot:.3f}{f_str}")
+            if active == 82 and params.get("P", 0.0) > 0:
+                out.append(f"G4 P{params['P']:.3f}")
+            out.append(f"G0 X{x:.3f} Y{y:.3f} Z{retract_z:.3f}")
+        pos["X"], pos["Y"], pos["Z"] = x, y, retract_z
+    return out
+
+
 def fluidnc_fixups(text, setup, tool_specs):
-    """FreeCAD `grbl` output -> FluidNC program: `(STOCK …)` comment, no `G43 Hn`, safe tool-change
-    sequence once per tool change, sub-surface rapids as `G1`, diagonal retracts split, `M5`/`M30`."""
+    """FreeCAD `grbl` output -> FluidNC program: `(STOCK …)` comment, no `G43 Hn`, no canned drill
+    cycles (`G81`–`G83`/`G98`/`G99`), safe tool-change sequence once per tool change, sub-surface
+    rapids as `G1`, diagonal retracts split, `M5`/`M30`."""
     sb_min = setup["workStockBounds"]["min"]
     sb_max = setup["workStockBounds"]["max"]
     stock_z_top = float(sb_max[2])
@@ -95,7 +194,7 @@ def fluidnc_fixups(text, setup, tool_specs):
     current_tool = None
     spindle_on = False
     last_spindle_cmd = None
-    for line in text.splitlines():
+    for line in _expand_canned_drills(text.splitlines()):
         s = line.strip()
         if not s:
             continue

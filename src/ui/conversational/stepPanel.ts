@@ -1940,7 +1940,7 @@ export class StepPanel {
     if (!canSim) {
       this.exitOpSimulation(false);
       this.planStatus = hasBridge && supported.length == 0
-          ? {kind: 'info', text: `Stock preview is available for face, contour, pocket, slot and chamfer operations (${selectedOps[0].type} is a stub).`}
+          ? {kind: 'info', text: `Stock preview is available for face, contour, pocket, slot, chamfer, drill and spot_drill operations (${selectedOps[0].type} is a stub).`}
           : undefined;
       this.highlightOperationsOnModel(selectedOps);
       this.renderPlan();
@@ -2035,9 +2035,10 @@ export class StepPanel {
         return [l, v];
       };
       const params: [string, string][] = [];
-      if (op.side && op.type != 'chamfer' && op.type != 'face') params.push(['Side', op.side == 'inside' ? 'Inside' : 'Outside']);  // chamfer/face ignore side ([R131], [R147])
-      if (op.cutDirection) params.push(['Cut', op.cutDirection == 'conventional' ? 'Conv' : 'Climb']);
+      if (op.side && op.type != 'chamfer' && op.type != 'face' && op.type != 'drill' && op.type != 'spot_drill') params.push(['Side', op.side == 'inside' ? 'Inside' : 'Outside']);  // chamfer/face/drill ignore side ([R131], [R147], [R149])
+      if (op.cutDirection && op.type != 'drill' && op.type != 'spot_drill') params.push(['Cut', op.cutDirection == 'conventional' ? 'Conv' : 'Climb']);
       if (op.depthMm != undefined) params.push(['Depth', len(op.depthMm)]);
+      if (op.peckDepthMm != undefined) params.push(['Peck', len(op.peckDepthMm)]);
       if (op.chamferWidthMm != undefined) params.push(['Chamfer', len(op.chamferWidthMm)]);
       if (op.extraDepthMm != undefined) params.push(['Extra depth', len(op.extraDepthMm)]);
       if (op.stepdownMm != undefined) params.push(['Stepdown', len(op.stepdownMm)]);
@@ -2094,14 +2095,14 @@ export class StepPanel {
     this.verifyBtn.textContent = this.verifying ? 'Verifying\u2026' : 'Verify';
     this.verifyBtn.title = hasSupported
         ? 'Check gouges and leftover material for all supported operations'
-        : 'Add a face, contour, pocket, slot or chamfer operation to verify';
+        : 'Add a face, contour, pocket, slot, chamfer, drill or spot_drill operation to verify';
     this.verifyBtn.disabled = this.verifying || this.generating || !hasSupported || !this.model || !this.stepBytes;
 
     this.generateBtn.style.display = hasBridge ? '' : 'none';
     this.generateBtn.textContent = this.generating ? 'Generating\u2026' : 'Generate G-code';
     this.generateBtn.title = hasSupported
         ? 'Generate G-code via FreeCAD and open in Program'
-        : 'Add a face, contour, pocket, slot or chamfer operation to generate G-code';
+        : 'Add a face, contour, pocket, slot, chamfer, drill or spot_drill operation to generate G-code';
     this.generateBtn.disabled = this.generating || this.verifying || !hasSupported || !this.model || !this.stepBytes || machineLocked();
   }
 

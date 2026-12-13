@@ -18,7 +18,7 @@
 | [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123] |
 | [U64] | STEP model & face inspector | `#step-setup` | [R96], [R98], [R99], [R101], [R103], [R111] |
 | [U65] | CAM Plan / Setup / Inspect sub-tabs | `#cam-tab-plan`, `#cam-tab-setup`, `#cam-tab-inspect` | [R98], [R100], [R108], [R114] |
-| [U68] | Machining plan list | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147] |
+| [U68] | Machining plan list | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149] |
 | [U69] | CAM setup editor | `#cam-setup-pane` | [R114] |
 | [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125] |
 
@@ -310,19 +310,19 @@
     generates; one using `custom endmill` (no diameter) returns an error naming the operation.
 - [R116] In the Electron desktop app, the CAM top bar (`#cam-file-bar`, right-aligned) shows a
   `Generate G-code` button (`#cam-plan-generate`, disabled with no `face`, `contour`, `pocket`,
-  `slot` or `chamfer` operations, hidden outside Electron). Tapping it sends the loaded STEP bytes,
-  active {CamSetup} transform/stock/origin/WCS, and supported operations over Electron IPC
-  (`cam:generate-gcode`) to `scripts/touchnc_cam.py` run by `freecadcmd` (only operations missing
-  from the [R133] toolpath cache are generated; a fully cached plan needs no FreeCAD run, [R134];
-  `grbl` post-processor with FluidNC fixups: no `G43 Hn`, safe tool-change sequence
-  `G90 G0 Z<stockTop+25>` / `M5` / `T<n> M6` on each tool change for FluidNC `atc_tool_table` /
-  `M6_macro`, sub-surface rapids converted to `G1`, diagonal retracts split, TouchNC `(STOCK …)`,
-  `(tool name)` and `(TOOL …)` comments, `M5`/`M30`). On success, TouchNC replaces the tool table
-  ({tools}) with the generated program's tools and structured parameters (emptying unused slots,
-  saving `tools.json` per [R122], and clearing old length measurements) and loads the generated
-  program in memory into the `Program` tab ([R40]) for 3D preview, stock simulation and program
-  check — never saving to SD or running automatically ([I1]); pressing `Run` uploads it to the SD
-  card first before sending `$sd/run=`.
+  `slot`, `chamfer`, `drill` or `spot_drill` operations, hidden outside Electron). Tapping it sends
+  the loaded STEP bytes, active {CamSetup} transform/stock/origin/WCS, and supported operations over
+  Electron IPC (`cam:generate-gcode`) to `scripts/touchnc_cam.py` run by `freecadcmd` (only
+  operations missing from the [R133] toolpath cache are generated; a fully cached plan needs no
+  FreeCAD run, [R134]; `grbl` post-processor with FluidNC fixups: no `G43 Hn`, no canned drill
+  cycles `G81`–`G83`/`G98`/`G99` ([R149]), safe tool-change sequence `G90 G0 Z<stockTop+25>` / `M5`
+  / `T<n> M6` on each tool change for FluidNC `atc_tool_table` / `M6_macro`, sub-surface rapids
+  converted to `G1`, diagonal retracts split, TouchNC `(STOCK …)`, `(tool name)` and `(TOOL …)`
+  comments, `M5`/`M30`). On success, TouchNC replaces the tool table ({tools}) with the generated
+  program's tools and structured parameters (emptying unused slots, saving `tools.json` per [R122],
+  and clearing old length measurements) and loads the generated program in memory into the `Program`
+  tab ([R40]) for 3D preview, stock simulation and program check — never saving to SD or running
+  automatically ([I1]); pressing `Run` uploads it to the SD card first before sending `$sd/run=`.
   Timing: asynchronous Electron IPC with a `300 s` timeout; the button shows `Generating…` while in
   flight.
   Order: operations emit in plan order, using each operation's setup coordinates and work offset.
@@ -431,6 +431,36 @@
     `0.5 mm` expected leftover; on a stepped part with a raised `20 × 20 × 10 mm` centre boss,
     facing the lower shelf clears it (`100%` in tolerance) with `0 mm³` gouge against the boss and
     honours `keepToolDown`; drill/ball/Woodruff tools and vertical wall faces are refused.
+- [R149] `drill` and `spot_drill` operations generate G-code via Electron/FreeCAD `Path.Op.Drilling`
+  ([R116]), targeting vertical cylindrical hole faces in `faceIds` and/or horizontal circular
+  hole-rim edges in `edgeIds` (multiple holes share one operation, deduplicated by XY centre and
+  grouped by `(StartDepth, FinalDepth)` when tops or depths differ; outer bosses and non-hole
+  faces/edges are refused). Tool validation (before FreeCAD runs): `drill` accepts `DRILL` (default
+  `118°` tip), `CENTER` (`90°`), `SPOT_DRILL` (`90°`), `FLAT` or untyped tools and refuses other
+  types; `spot_drill` accepts `SPOT_DRILL`, `CENTER`, `CHAMFER`, `V` (requiring `tipAngleDeg`),
+  `COUNTER` or `DRILL` and refuses `FLAT`, `BALL`, `BULL`, `FACE`, `WOODRUFF`, `THREAD_*` and
+  untyped tools. Depths: omitting `depthMm` on `drill` drills to each hole's bottom — extending
+  through holes that reach the part bottom by the tool tip cone height (`r / tan(tipAngle / 2)`) so
+  the full diameter breaks cleanly through, stopping at the coaxial conical bottom apex when
+  present, or stopping at a blind hole's bottom `ZMin`; explicit `depthMm` drills to exact tip depth
+  `holeTop − depthMm`. `drill` supports optional `peckDepthMm` (`0.05`–`1000 mm`, displayed as
+  `Peck` on [U68] cards in active units), setting FreeCAD `PeckEnabled`/`PeckDepth`. `spot_drill`
+  plunges `depthMm` below the hole top, or
+  `min(1.5, toolRadius · 0.6, holeRadius · 0.8 / tan(angle / 2))` (clamped to hole depth, at least
+  `0.2 mm`) when omitted. FluidNC compatibility: FreeCAD's `grbl` post
+  (`translate_drill_cycles = True`) and `fluidnc_fixups` defensively expand all `G81`/`G82`/`G83`
+  canned cycles and strip `G80`/`G98`/`G99` into pure `G0`/`G1` (+ `G4` dwell) moves with zero
+  canned cycle words in the output. Pure vertical plunges (including `G81`–`G83` commands in
+  `op.Path.Commands`) sweep vertical cylinder/cone bands in [R124]/[R126] (with pointed tip cones
+  via `tool_profile`) and remove round holes in both 2.5D layer (`stockSim`) and 3D height grid
+  (`heightGrid`) stock simulation; `drill` targets its hole wall faces (and coaxial cone bottom) for
+  leftover, while `spot_drill` has no leftover target faces (`unchecked`, still gouge-checked).
+  - [E80] ([R149], [R124], [R126]): on a `60 × 30 × 15 mm` block with two `Ø6 mm` through holes at
+    `X-15 Y0` and `X15 Y0`, a `6mm drill` (`peckDepthMm = 4`) emits pure `G0`/`G1` peck plunges at
+    both centres down to `Z-16.803` with zero `G81`/`G82`/`G83`/`G98`/`G99` words, `0` validator
+    errors, `gouge.ok = true` (`volumeMm3 = 0`), and `100%` hole-wall leftover in tolerance; an
+    oversized `8mm drill` on the `Ø6` holes reports `gouge.ok = false` (`maxDepthMm ≈ 1.0 mm`); a
+    `10mm 90deg spot drill` spots both centres to `Z-1.500` with `gouge.ok = true`.
 - [R132] `face`, `pocket` and `contour` operations keep the tool down between passes and Z levels by
   default (`keepToolDown`, default `true`): `scripts/touchnc_cam.py` sets FreeCAD's
   `RetractThreshold` to `2` tool diameters, so linking moves shorter than that stay at depth (when
@@ -487,47 +517,47 @@
     model restores the saved plan and its row from the cache; a setup action that changes nothing
     keeps the rows, a stock shape change removes them.
 - [R119] Tapping operation cards in [U68] toggles them in a multi-selection (`1+` operations). While
-  in Electron, selecting one or more supported operations (`face`, `contour`, `pocket`, `slot` or
-  `chamfer`, all from the same setup) generates G-code for the selected operations in plan order
-  ([R116], [R118], [R121]), simulates their combined material removal on the setup's raw stock
-  (`box`, `cylinder`, or `tube`, including `WOODRUFF` undercuts via 2.5D layers or 3D height-grid
-  for non-flat tools), and switches [U63] in place to show only the simulated stock and the setup's
-  XYZ axes (hiding the STEP model and raw stock outline). An overlay bar (`#step-sim-bar`, no text
-  label; its tooltip reads `Stock after: <op name>` or `<N> operations` plus any warnings) shows a
-  `Stock` toggle (`#step-sim-stock`, on by default; off shows only the toolpath), a `Toolpath`
-  toggle (`#step-sim-paths`, off by default), and `Back to model` (`#step-sim-back`). Deselecting
-  all cards, tapping `Back to model`, switching to `Setup`/`Inspect`, or modifying the plan returns
-  to the STEP model. Tapping op cards does not run the gouge check or deviation analysis
-  (`gougeCheck: false`, `deviationCheck: false`); any verification rows already cached for the setup
-  ([R127], [R135], [R146]) remain shown on the cards. Results are cached per selection by content
-  ([R135]; shared with `simulate_operations`, [R123]) and generated through the [R133] toolpath
-  cache; superseded requests are not shown. `Generate G-code` ([R116]) always generates the full
-  plan regardless of card selection.
+  in Electron, selecting one or more supported operations (`face`, `contour`, `pocket`, `slot`,
+  `chamfer`, `drill` or `spot_drill`, all from the same setup) generates G-code for the selected
+  operations in plan order ([R116], [R118], [R121]), simulates their combined material removal on
+  the setup's raw stock (`box`, `cylinder`, or `tube`, including `WOODRUFF` undercuts via 2.5D
+  layers or 3D height-grid for non-flat tools), and switches [U63] in place to show only the
+  simulated stock and the setup's XYZ axes (hiding the STEP model and raw stock outline). An overlay
+  bar (`#step-sim-bar`, no text label; its tooltip reads `Stock after: <op name>` or `<N> operations`
+  plus any warnings) shows a `Stock` toggle (`#step-sim-stock`, on by default; off shows only the
+  toolpath), a `Toolpath` toggle (`#step-sim-paths`, off by default), and `Back to model`
+  (`#step-sim-back`). Deselecting all cards, tapping `Back to model`, switching to `Setup`/`Inspect`,
+  or modifying the plan returns to the STEP model. Tapping op cards does not run the gouge check or
+  deviation analysis (`gougeCheck: false`, `deviationCheck: false`); any verification rows already
+  cached for the setup ([R127], [R135], [R146]) remain shown on the cards. Results are cached per
+  selection by content ([R135]; shared with `simulate_operations`, [R123]) and generated through the
+  [R133] toolpath cache; superseded requests are not shown. `Generate G-code` ([R116]) always
+  generates the full plan regardless of card selection.
   - [E56] ([R119]): tapping card 1 (`contour`) in Electron generates its G-code, hides the STEP
     model, and displays its simulated stock with toolpath lines hidden by default; tapping card 2
     adds it to the selection and simulates both operations together; toggling `Toolpath` shows/hides
     the lines, and tapping `Back to model` or deselecting both cards restores the STEP model.
 - [R123] In Electron, the agent tool `simulate_operations` verifies `face`, `contour`, `pocket`,
-  `slot` and `chamfer` operations without confirmation and without touching the machine, the SD
-  card, the tool table, the plan or the live [U63] view (camera, selection, [R119] preview and
-  `#step-sim-bar` stay as they were). For `operationIds` (default: the supported operations of the
-  active setup; operations of several setups are simulated per setup, at most `3` setups per call;
-  stub types are listed as `skipped`) it generates G-code over [C6] ([R116]), validates it against
-  the setup stock ([R49], [R50]), simulates stock removal ([R119]) and, unless `gougeCheck` is
-  `false`, runs the CAD gouge check and deviation analysis ([R124], [R126]). It returns compact
-  JSON: per operation `status` (`ok`, `empty`, `error` or `skipped`) and message, `cached: true`
-  when its toolpath came from the [R133] cache, moves, descending `zLevelsMm` (at most 16, with
-  `zLevelCount`), `deepestZMm`, `cutBoundsMm` (work mm), cycle time and a `deviation` block
-  (verdict, reason, tolerance, gouge max depth/volume/up to 3 locations with the nearest G-code
-  `line`, leftover summary and up to 4 worst faces); a `verdicts` count; the stock; validator error
-  and warning counts with up to 8 issues; simulation method, removed and remaining stock volume
-  (mm³) and up to 6 warnings; and the gouge report. Unless `includeImage` is `false`, it adds a PNG
-  of the simulated stock (one per setup) from `view` (`iso` by default, `top`, `front`, `left`,
-  `right`), with cutting toolpath lines when `showToolpath` is `true`, rendered silently: the live
-  scene is swapped and fully restored within one synchronous render. Results go into the [R119]
-  preview cache, so tapping those operation cards afterwards shows the stock without regenerating.
-  Its chip reads `Simulated <n> operations` (`Simulated operations` for the default selection) and
-  `#cam-agent-status` shows `Simulating <n> operations…` while it runs ([R100]).
+  `slot`, `chamfer`, `drill` and `spot_drill` operations without confirmation and without touching
+  the machine, the SD card, the tool table, the plan or the live [U63] view (camera, selection,
+  [R119] preview and `#step-sim-bar` stay as they were). For `operationIds` (default: the supported
+  operations of the active setup; operations of several setups are simulated per setup, at most `3`
+  setups per call; stub types are listed as `skipped`) it generates G-code over [C6] ([R116]),
+  validates it against the setup stock ([R49], [R50]), simulates stock removal ([R119]) and, unless
+  `gougeCheck` is `false`, runs the CAD gouge check and deviation analysis ([R124], [R126]). It
+  returns compact JSON: per operation `status` (`ok`, `empty`, `error` or `skipped`) and message,
+  `cached: true` when its toolpath came from the [R133] cache, moves, descending `zLevelsMm` (at
+  most 16, with `zLevelCount`), `deepestZMm`, `cutBoundsMm` (work mm), cycle time and a `deviation`
+  block (verdict, reason, tolerance, gouge max depth/volume/up to 3 locations with the nearest
+  G-code `line`, leftover summary and up to 4 worst faces); a `verdicts` count; the stock; validator
+  error and warning counts with up to 8 issues; simulation method, removed and remaining stock
+  volume (mm³) and up to 6 warnings; and the gouge report. Unless `includeImage` is `false`, it adds
+  a PNG of the simulated stock (one per setup) from `view` (`iso` by default, `top`, `front`,
+  `left`, `right`), with cutting toolpath lines when `showToolpath` is `true`, rendered silently:
+  the live scene is swapped and fully restored within one synchronous render. Results go into the
+  [R119] preview cache, so tapping those operation cards afterwards shows the stock without
+  regenerating. Its chip reads `Simulated <n> operations` (`Simulated operations` for the default
+  selection) and `#cam-agent-status` shows `Simulating <n> operations…` while it runs ([R100]).
   Timing: asynchronous (FreeCAD generation, gouge check and stock simulation); it counts toward the
   `20`-call cap ([R101]).
   Order: setups in order of their first operation, operations in plan order; per setup: generate
@@ -573,15 +603,15 @@
     the block's top face, or an `inside` contour on the `Ø16` pocket wall `3 mm` below its floor,
     reports gouge volume `> 0` at that operation.
 - [R125] The CAM agent's system prompt requires it, after creating or editing `face`, `contour`,
-  `pocket`, `slot` or `chamfer` operations, to call `simulate_operations` before answering; compare
-  statuses, Z levels, cut bounds, gouges, validator errors, removed volume and the image with the
-  request; fix problems with `update_operation` (or other plan and setup tools) and simulate again
-  until correct within the `20`-call cap ([R101]); treat any deviation verdict other than `pass`
-  ([R126]) as something to fix, or, for rest material the tool cannot reach (corners, undercuts,
-  slopes), to explain with a follow-up proposal; material left for a later operation ([R129]) is not
-  a fault; the plan-level `afterAllOperations` result ([R130]) is the final acceptance check; then
-  report briefly what it verified, saying that stub operation types and results outside the desktop
-  app could not be verified.
+  `pocket`, `slot`, `chamfer`, `drill` or `spot_drill` operations, to call `simulate_operations`
+  before answering; compare statuses, Z levels, cut bounds, gouges, validator errors, removed volume
+  and the image with the request; fix problems with `update_operation` (or other plan and setup
+  tools) and simulate again until correct within the `20`-call cap ([R101]); treat any deviation
+  verdict other than `pass` ([R126]) as something to fix, or, for rest material the tool cannot
+  reach (corners, undercuts, slopes), to explain with a follow-up proposal; material left for a
+  later operation ([R129]) is not a fault; the plan-level `afterAllOperations` result ([R130]) is
+  the final acceptance check; then report briefly what it verified, saying that stub operation types
+  and results outside the desktop app could not be verified.
 - [R126] Deviation analysis ("stock vs model" compare): with `deviationCheck: true` in the [C6]
   request (sent by `Verify` [R146] and by `simulate_operations` [R123]), FreeCAD runs the gouge
   check ([R124], measured against the whole part) and a leftover check on each operation's target
@@ -683,11 +713,11 @@
     plan-level result `leftover` (robust `≈ 0.15 mm`, `96%` in tolerance, worst the fillets).
 - [R146] In the Electron desktop app, the CAM top bar (`#cam-file-bar`, right-aligned beside
   `Generate G-code`, [R116]) shows a secondary `Verify` button (`#cam-plan-verify`, hidden outside
-  Electron, disabled without a loaded model or any `face`, `contour`, `pocket`, `slot` or `chamfer`
-  operation, or while generating or verifying). Tapping it runs the deviation analysis
-  (`deviationCheck: true`, `gougeCheck: true`, `planCheck: true`, [R126], [R130]) for every setup of
-  {camPlan} that has supported operations and updates the op cards' verification rows ([R127])
-  without switching tabs, touching the machine or showing a toast on success.
+  Electron, disabled without a loaded model or any `face`, `contour`, `pocket`, `slot`, `chamfer`,
+  `drill` or `spot_drill` operation, or while generating or verifying). Tapping it runs the
+  deviation analysis (`deviationCheck: true`, `gougeCheck: true`, `planCheck: true`, [R126], [R130])
+  for every setup of {camPlan} that has supported operations and updates the op cards' verification
+  rows ([R127]) without switching tabs, touching the machine or showing a toast on success.
   Timing: asynchronous Electron IPC ([C6], reusing the [R133] toolpath cache); the button reads
   `Verifying…` while in flight.
   Order: setups with supported operations are verified in plan order; results for a model or setup

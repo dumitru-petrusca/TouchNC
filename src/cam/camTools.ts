@@ -161,8 +161,8 @@ function operationProperties(): Record<string, unknown> {
     toolDiameterMm: {type: 'number', description: 'Optional explicit cutter diameter in mm (> 0), if not parseable from the tool name.'},
     toolFluteLengthMm: {type: 'number', description: 'Optional cutter flute height / Woodruff thickness in mm (> 0), e.g. 4 for a "12mm woodruff 4mm" cutter.'},
     toolShankDiameterMm: {type: 'number', description: 'Optional shank diameter in mm (> 0) for narrow-neck / Woodruff cutters (default min(D/2, 8)).'},
-    faceIds: {type: 'array', items: {type: 'integer'}, description: '1-based B-rep face ids this operation machines (for face, pass horizontal top planar face(s) or omit/leave empty to face the whole stock top down to model top; for pockets, pass the horizontal floor face(s), or vertical wall faces for through-pockets without a floor; for edge-driven contours, put the contour loop in edgeIds and depth in depthMm, using any lower floor face only as a depth reference).'},
-    edgeIds: {type: 'array', items: {type: 'integer'}, description: '1-based B-rep edge ids this operation machines (e.g. a contour edge loop, closed pocket rim loop when no faces are selected, chamfered edges, or undercut slot edges).'},
+    faceIds: {type: 'array', items: {type: 'integer'}, description: '1-based B-rep face ids this operation machines (for face, pass horizontal top planar face(s) or omit/leave empty to face the whole stock top down to model top; for pockets, pass the horizontal floor face(s), or vertical wall faces for through-pockets without a floor; for edge-driven contours, put the contour loop in edgeIds and depth in depthMm, using any lower floor face only as a depth reference; for drill/spot_drill, pass the cylindrical hole wall face(s)).'},
+    edgeIds: {type: 'array', items: {type: 'integer'}, description: '1-based B-rep edge ids this operation machines (e.g. a contour edge loop, closed pocket rim loop when no faces are selected, chamfered edges, circular hole-rim edges for drill/spot_drill, or undercut slot edges).'},
     side: {type: 'string', enum: [...CONTOUR_SIDES], description: 'Contour cut side: outside (default) or inside.'},
     cutDirection: {type: 'string', enum: [...CUT_DIRECTIONS], description: 'Cut direction: climb (default) or conventional.'},
     entryPoint: {type: 'array', items: {type: 'number'}, description: 'Optional clear [x, y] plunge/retract coordinate in work mm for undercut/Woodruff slots.'},
@@ -174,6 +174,7 @@ function operationProperties(): Record<string, unknown> {
     toleranceMm: {type: 'number', description: 'Optional verification tolerance in mm (0.001-5, default 0.02) for the gouge and leftover checks of simulate_operations.'},
     chamferWidthMm: {type: 'number', description: 'Chamfer operations: chamfer width in mm (0.01-100) measured on the top face from the sharp edge. Required for chamfering sharp edges; omit when targeting a chamfer face modelled in the part (its width is used).'},
     extraDepthMm: {type: 'number', description: 'Chamfer operations: how far the chamfer tool tip goes below the chamfer, mm (0-10, default 0.1) so the point does not rub.'},
+    peckDepthMm: {type: 'number', description: 'Drill operations: peck increment in mm (0.05-1000) for chip-breaking peck drilling; omit for a single plunge.'},
     keepToolDown: {type: 'boolean', description: 'Face/pocket/contour: stay at depth between passes and Z levels when the link move is collision-free (default true, fewer retracts). false retracts to the safe height after every pass.'},
     spindleRpm: {type: 'number', description: 'Suggested spindle speed.'},
     feedMmPerMin: {type: 'number', description: 'Suggested cutting feed in mm/min.'},
@@ -558,14 +559,14 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
     type: 'function',
     name: 'simulate_operations',
     description:
-        'Verify machining operations: generates FreeCAD G-code for face/contour/pocket/slot/chamfer operations (desktop app only), validates it, simulates material removal on the setup stock, optionally checks the cutter against the CAD part for gouges, and returns per-operation results (status, moves, Z levels cut, cut bounds in work mm, cycle time, and a deviation verdict pass/leftover/gouge/unchecked with max gouge depth and leftover vs stock to leave on the operation\'s target faces), validator issues, removed/remaining stock volume and a PNG of the simulated stock. Read-only: never changes the machine, the plan or the user\'s view. Call it after creating or editing face, contour, pocket, slot or chamfer operations.',
+        'Verify machining operations: generates FreeCAD G-code for face/contour/pocket/slot/chamfer/drill/spot_drill operations (desktop app only), validates it, simulates material removal on the setup stock, optionally checks the cutter against the CAD part for gouges, and returns per-operation results (status, moves, Z levels cut, cut bounds in work mm, cycle time, and a deviation verdict pass/leftover/gouge/unchecked with max gouge depth and leftover vs stock to leave on the operation\'s target faces), validator issues, removed/remaining stock volume and a PNG of the simulated stock. Read-only: never changes the machine, the plan or the user\'s view. Call it after creating or editing face, contour, pocket, slot, chamfer, drill or spot_drill operations.',
     parameters: {
       type: 'object',
       properties: {
         operationIds: {
           type: 'array',
           items: {type: 'integer'},
-          description: 'Optional operation ids to simulate together (default: all face/contour/pocket/slot/chamfer operations of the active setup). Operations of different setups are simulated per setup (at most 3 setups).',
+          description: 'Optional operation ids to simulate together (default: all face/contour/pocket/slot/chamfer/drill/spot_drill operations of the active setup). Operations of different setups are simulated per setup (at most 3 setups).',
         },
         view: {
           type: 'string',

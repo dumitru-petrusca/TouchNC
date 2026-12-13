@@ -513,4 +513,21 @@ describe('ball and V tips in the 2.5D layers ([R55], [R93])', () => {
     expect(mesh.removedVolume).toBeGreaterThan(36);
     expect(mesh.removedVolume).toBeLessThan(44);
   });
+
+  test('[R149] pure vertical plunges remove a round hole in 2.5D stock simulation (flat and pointed drill)', async () => {
+    // Ø6 flat plunge at (20, 10) from Z5 down to Z-10: cylinder π * 3² * 10 ≈ 282.74 mm³
+    const flatMesh = await simulateStock(buildModel('(TOOL T1 TYPE=FLAT D=6.000)\nG0 X20 Y10 Z5\nG1 Z-10 F150\nG0 Z5\n',
+        new Coordinate(0, 0, 10)), STOCK);
+    expect(flatMesh.removedVolume).toBeGreaterThan(275);
+    expect(flatMesh.removedVolume).toBeLessThan(290);
+    expect(flatMesh.warnings).toEqual([]);
+
+    // Ø6 118° drill plunge at (20, 10) down to Z-10: cone tip h = 3 / tan(59°) ≈ 1.803 mm
+    // Volume = π * 3² * (10 - h) + (1/3) * π * 3² * h = π * 9 * (10 - 2h/3) ≈ 248.77 mm³
+    const drillMesh = await simulateStock(buildModel('(TOOL T2 TYPE=DRILL D=6.000 ANGLE=118.00)\nG0 X20 Y10 Z5\nG1 Z-10 F150\nG0 Z5\n',
+        new Coordinate(0, 0, 10)), STOCK);
+    expect(drillMesh.removedVolume).toBeGreaterThan(235);
+    expect(drillMesh.removedVolume).toBeLessThan(260);
+    expect(drillMesh.warnings).toEqual([]);
+  });
 });

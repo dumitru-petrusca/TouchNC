@@ -55,7 +55,7 @@ describe('Deviation verdicts (camDeviation.ts)', () => {
   });
 
   test('[R126] unchecked: stub type, failed op, missing or failed checks', () => {
-    expect(deviationVerdict(op({type: 'drill'}), undefined, gouge(), left())).toMatchObject({verdict: 'unchecked', reason: expect.stringContaining('stub')});
+    expect(deviationVerdict(op({type: 'tap'}), undefined, gouge(), left())).toMatchObject({verdict: 'unchecked', reason: expect.stringContaining('stub')});
     expect(deviationVerdict(op(), {...ok, status: 'empty', message: 'no cutting moves'}, gouge(), left()).reason).toContain('no toolpath (empty');
     expect(deviationVerdict(op(), ok, undefined, undefined).verdict).toBe('unchecked');
     expect(deviationVerdict(op(), ok, {checked: false, error: 'stopped'}, undefined).reason).toContain('stopped');
@@ -65,7 +65,7 @@ describe('Deviation verdicts (camDeviation.ts)', () => {
   });
 
   test('[R126] [R123] builds per-op deviations, merges reports and compacts them for the agent', () => {
-    const ops = [op(), op({id: 2, name: 'Drill', type: 'drill'})];
+    const ops = [op(), op({id: 2, name: 'Tap', type: 'tap'})];
     const devs = buildDeviations(ops, [ok], gouge(), left());
     expect(devs.map(d => d.verdict)).toEqual(['pass', 'unchecked']);
     expect(mergeLeftoverReports([left(), {checked: true, operations: [leftOp({id: 2})]}])!.operations).toHaveLength(2);

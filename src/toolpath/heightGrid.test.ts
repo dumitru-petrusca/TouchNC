@@ -322,4 +322,33 @@ describe('tapered tools in the height grid', () => {
     const model = buildModel('(TOOL T1 TYPE=TAPER_FLAT D=2 FL=10 TAPER=3)\nG0 X0 Y0\nG1 Z-1 F100\nX20\n', origin());
     expect(chooseSimulation(model, defaultStock(model)).method).toBe('grid');
   });
+
+  test('[R149] pure vertical drill and spot_drill plunges remove a round conical-bottom hole on the height grid', () => {
+    const stock = {x0: 0, y0: 0, x1: 40, y1: 20, top: 0, bottom: -15};
+    // Ø6 118° drill at (20, 10) down to Z-10 -> center Z=-10, at r=2mm Z=-10 + 2/tan(59°) ≈ -8.80, outside r=3mm Z=0
+    const drillModel = buildModel('(TOOL T1 TYPE=DRILL D=6.000 ANGLE=118.00)\nG0 X20 Y10 Z5\nG1 Z-10 F150\nG0 Z5\n', origin());
+    const {input} = buildGridInput(drillModel, stock, 0.25);
+    const out = computeHeightGrid(input);
+    const heightAt = (x: number, y: number) => {
+      const i = Math.round((x - input.x0) / input.cell);
+      const j = Math.round((y - input.y0) / input.cell);
+      return out.positions[3 * (j * input.nx + i) + 2];
+    };
+    expect(heightAt(20, 10)).toBeCloseTo(-10, 2);
+    expect(heightAt(22, 10)).toBeCloseTo(-10 + 2 / Math.tan(59 * Math.PI / 180), 2);
+    expect(heightAt(23.5, 10)).toBeCloseTo(0, 4);
+
+    // Ø10 90° spot drill at (10, 10) down to Z-1.5 -> center Z=-1.5, at r=1mm Z=-0.5, at r=2mm Z=0
+    const spotModel = buildModel('(TOOL T2 TYPE=SPOT_DRILL D=10.000 ANGLE=90.00)\nG0 X10 Y10 Z5\nG1 Z-1.5 F120\nG0 Z5\n', origin());
+    const {input: sIn} = buildGridInput(spotModel, stock, 0.25);
+    const sOut = computeHeightGrid(sIn);
+    const sAt = (x: number, y: number) => {
+      const i = Math.round((x - sIn.x0) / sIn.cell);
+      const j = Math.round((y - sIn.y0) / sIn.cell);
+      return sOut.positions[3 * (j * sIn.nx + i) + 2];
+    };
+    expect(sAt(10, 10)).toBeCloseTo(-1.5, 2);
+    expect(sAt(11, 10)).toBeCloseTo(-0.5, 2);
+    expect(sAt(12, 10)).toBeCloseTo(0, 4);
+  });
 });

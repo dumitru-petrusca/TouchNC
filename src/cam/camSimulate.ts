@@ -84,7 +84,7 @@ export async function executeSimulateOperations(
     const active = ctx.activeSetupName ?? plan.setups[0]?.name;
     ops = plan.operations.filter(o => o.setup == active && SUPPORTED_GENERATE_TYPES.has(o.type));
     if (ops.length == 0) {
-      return err(`Setup "${active}" has no face, contour, pocket, slot or chamfer operations to simulate; pass operationIds for another setup.`);
+      return err(`Setup "${active}" has no face, contour, pocket, slot, chamfer, drill or spot_drill operations to simulate; pass operationIds for another setup.`);
     }
   }
 
@@ -94,7 +94,7 @@ export async function executeSimulateOperations(
   }));
   const supported = ops.filter(o => SUPPORTED_GENERATE_TYPES.has(o.type));
   if (supported.length == 0) {
-    return {data: {error: 'None of these operations can be simulated (only face, contour, pocket, slot and chamfer generate G-code).', skipped}, isError: true};
+    return {data: {error: 'None of these operations can be simulated (only face, contour, pocket, slot, chamfer, drill and spot_drill generate G-code).', skipped}, isError: true};
   }
 
   const groups: Array<{ setup: string, ops: PlanOperation[] }> = [];
@@ -179,7 +179,8 @@ export function cutStats(moves: Move[], stockTop: number): OpStats | undefined {
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (const m of cuts) {
     const flat = Math.abs(m.z1 - m.z0) < 1e-4;
-    if (flat && (m.arc || Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-4)) {
+    if ((flat && (m.arc || Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-4))
+        || (m.kind == MoveKind.Plunge && m.z1 < stockTop - 1e-3)) {
       levels.add(r2(m.z1));
     }
     const [bx0, bx1, by0, by1] = moveXYBounds(m);

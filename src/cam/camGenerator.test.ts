@@ -2202,3 +2202,212 @@ describe('[R147] face operation (Path.Op.MillFace)', () => {
     }
   }, 120_000);
 });
+
+describe('CAM drill and spot_drill generation ([R149])', () => {
+  test('[R149] drill and spot_drill payloads: peckDepthMm forwarding and tool-type validation', () => {
+    const p = setPlan(emptyPlan(roundedModel), {
+      name: 'Holes',
+      operations: [
+        {type: 'spot_drill', name: 'Spot', toolDescription: '10mm 90deg spot drill', faceIds: [6], depthMm: 1.5, peckDepthMm: 2},
+        {type: 'drill', name: 'Drill', toolDescription: '6mm drill', faceIds: [6], peckDepthMm: 3.5},
+      ],
+    }, env());
+    if (!p.ok) throw new Error(p.error);
+    const built = buildContourRequests(p.plan, roundedModel, roundedBytes);
+    if (!built.ok) throw new Error(built.error);
+    expect(built.skipped).toEqual([]);
+    // peckDepthMm is forwarded only for drill, not spot_drill
+    expect(built.requests[0].operations[0].peckDepthMm).toBeUndefined();
+    expect(built.requests[0].operations[1].peckDepthMm).toBe(3.5);
+
+    const buildWith = (type: 'drill' | 'spot_drill', toolDescription: string) => {
+      const r = addOperation(emptyPlan(roundedModel), {type, name: 'Op', toolDescription, faceIds: [6]}, env());
+      if (!r.ok) throw new Error(r.error);
+      return buildContourRequests(r.plan, roundedModel, roundedBytes);
+    };
+
+    // drill allows DRILL, CENTER, SPOT_DRILL, FLAT, or untyped
+    for (const okTool of ['6mm drill', '4mm center drill', '8mm spot drill', '6mm flat 2FL', '6mm custom']) {
+      expect(buildWith('drill', okTool).ok).toBe(true);
+    }
+    // drill rejects WOODRUFF, V, CHAMFER, COUNTER, THREAD_SP, THREAD_MP, TAP, BORE
+    for (const badTool of [
+      '12mm woodruff 4mm', '6mm 60deg v-bit', '10mm chamfer', '12mm countersink',
+      '6mm thread_sp', '6mm thread_mp', '6mm tap', '10mm bore',
+    ]) {
+      const res = buildWith('drill', badTool);
+      expect(res.ok).toBe(false);
+    }
+
+    // spot_drill allows SPOT_DRILL, CENTER, CHAMFER, V (with tipAngleDeg), COUNTER, DRILL
+    for (const okTool of [
+      '10mm spot drill', '4mm center drill', '10mm chamfer', '6mm 90deg v-bit', '12mm countersink', '6mm drill',
+    ]) {
+      expect(buildWith('spot_drill', okTool).ok).toBe(true);
+    }
+    // spot_drill rejects V without angle, FLAT, BALL, BULL, FACE, WOODRUFF, THREAD_SP, untyped
+    for (const badTool of [
+      '6mm v-bit', '6mm flat 3FL', '6mm ball 2FL', '6mm bull', '40mm face mill',
+      '12mm woodruff 4mm', '6mm thread_sp', '6mm custom',
+    ]) {
+      const res = buildWith('spot_drill', badTool);
+      expect(res.ok).toBe(false);
+    }
+  });
+
+  test('[E80] [R149] [R124] [R126] FreeCAD Drilling: standard + peck drilling, zero canned cycles, oversized gouge, and spot_drill', async () => {
+    const cmd = findFreeCadForTest();
+    if (!cmd) return;
+    const td = fs.mkdtempSync(path.join(os.tmpdir(), 'touchnc-drill-'));
+    try {
+      // 60 x 30 x 15 mm block (Z = -15..0) with two Ø6 through holes at (-15, 0) and (15, 0),
+      // plus a Ø8 x 4 mm outer boss at (0, 10) to verify outer bosses are refused
+      const stepPath = path.join(td, 'holes.step');
+      const mk = path.join(td, 'mk.py');
+      fs.writeFileSync(mk, [
+        'import FreeCAD, Part',
+        'from FreeCAD import Vector as V',
+        'box = Part.makeBox(60, 30, 15, V(-30, -15, -15))',
+        'h1 = Part.makeCylinder(3.0, 20, V(-15, 0, -17))',
+        'h2 = Part.makeCylinder(3.0, 20, V(15, 0, -17))',
+        'boss = Part.makeCylinder(4.0, 4, V(0, 10, 0))',
+        `box.cut(h1).cut(h2).fuse(boss).removeSplitter().exportStep(${JSON.stringify(stepPath)})`,
+      ].join('\n'));
+      expect(spawnSync(cmd, [mk], {timeout: 60_000}).status).toBe(0);
+
+      const bytes = new Uint8Array(fs.readFileSync(stepPath));
+      const occt = await occtImportJs();
+      const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'holes.step', 'local');
+      // Use top face of main block (Z=0) or Setup 1 with stock top = Z=4 (boss top); holes sit at Z=0..-15
+      const holeFaces = model.faces
+          .filter(f => f.surfaceType == 'cylindrical' && f.radius != undefined && Math.abs(f.radius - 3.0) < 0.05)
+          .sort((a, b) => a.center![0] - b.center![0]);
+      const bossFace = model.faces.find(f => f.surfaceType == 'cylindrical' && f.radius != undefined && Math.abs(f.radius - 4.0) < 0.05)!;
+      expect(holeFaces).toHaveLength(2);
+      expect(bossFace).toBeTruthy();
+
+      const holeIds = holeFaces.map(f => f.id);
+      const rimEdges = holeFaces.flatMap(f => f.edgeIds.map(id => model.edges[id - 1]))
+          .filter(e => e.kind == 'circular' && Math.abs(e.bounds.max[2]) < 0.05)
+          .map(e => e.id);
+      expect(rimEdges.length).toBeGreaterThanOrEqual(2);
+
+      // Put Z0 on the block top face (Z=0 in model) via originZ: 'model-top' or fixed setup
+      const topFace = model.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95 && Math.abs(f.bounds.max[2]) < 0.05)!;
+      const s1 = setSetup(emptyPlan(model), {name: 'Setup 1', upFaceId: topFace.id, marginTopMm: 0}, env(model));
+      if (!s1.ok) throw new Error(s1.error);
+      const bridge = freecadBridge(cmd, td, stepPath);
+
+      const assertNoCannedCycles = (gcode: string) => {
+        const stripped = gcode.split('\n').map(l => l.replace(/\(.*?\)/g, '')).join('\n');
+        expect(stripped).not.toMatch(/\bG0?(81|82|83|98|99)\b/i);
+      };
+
+      // (a) Standard drill on 2 Ø6 through holes: auto tip breakthrough, 0 gouge, 100% hole-wall leftover in tol
+      const pStd = setPlan(s1.plan, {
+        name: 'Std drill',
+        operations: [{
+          type: 'drill', name: 'Drill 2x M6', toolDescription: '6mm drill',
+          faceIds: holeIds, spindleRpm: 4000, feedMmPerMin: 150,
+        }],
+      }, env(model));
+      if (!pStd.ok) throw new Error(pStd.error);
+      const std = await simulatePlanOperation(pStd.plan, pStd.plan.operations[0], model, bytes, {
+        bridge, gougeCheck: true, deviationCheck: true,
+      });
+      if (!std.ok) throw new Error(std.error);
+      assertNoCannedCycles(std.gcode);
+      expect(validateProgram(std.gcode, std.gcodeModel, std.stockBox).filter(i => i.severity == 'error')).toEqual([]);
+      expect(std.gcode).toContain('(TOOL T1 TYPE=DRILL D=6.000 ANGLE=118.00)');
+      expect(std.gcode).toContain('F150.000');
+      const stdPlunges = std.gcodeModel.moves.filter(m => m.kind == 2 && m.z1 < -10);
+      expect(stdPlunges).toHaveLength(2);
+      expect(stdPlunges.map(m => m.x1).sort((a, b) => a - b)).toEqual([-15, 15]);
+      expect(stdPlunges.every(m => Math.abs(m.y1) < 1e-3)).toBe(true);
+      const expectedBreakthrough = -(15 + 3.0 / Math.tan(59 * Math.PI / 180));
+      expect(stdPlunges[0].z1).toBeCloseTo(expectedBreakthrough, 2);
+      expect(std.gouge).toMatchObject({checked: true, ok: true, volumeMm3: 0});
+      expect(std.deviations![0]).toMatchObject({verdict: 'pass'});
+      expect(std.deviations![0].leftover!.inTolPercent).toBe(100);
+      expect(std.deviations![0].leftover!.robustMaxMm!).toBeLessThan(0.02);
+      expect(std.stockMesh.removedVolume).toBeGreaterThan(100);
+
+      // (b) Peck drilling (peckDepthMm = 4) targeted by circular rim edges: pure G0/G1 peck cycles
+      const pPeck = setPlan(s1.plan, {
+        name: 'Peck drill',
+        operations: [{
+          type: 'drill', name: 'Peck 2x M6', toolDescription: '6mm drill',
+          edgeIds: rimEdges, peckDepthMm: 4, spindleRpm: 4000, feedMmPerMin: 150,
+        }],
+      }, env(model));
+      if (!pPeck.ok) throw new Error(pPeck.error);
+      const peck = await simulatePlanOperation(pPeck.plan, pPeck.plan.operations[0], model, bytes, {
+        bridge, gougeCheck: true, deviationCheck: true,
+      });
+      if (!peck.ok) throw new Error(peck.error);
+      assertNoCannedCycles(peck.gcode);
+      expect(validateProgram(peck.gcode, peck.gcodeModel, peck.stockBox).filter(i => i.severity == 'error')).toEqual([]);
+      const peckPlunges = peck.gcodeModel.moves.filter(m => m.kind == 2 && m.z1 < -0.1);
+      const peckRetracts = peck.gcodeModel.moves.filter(m => m.kind == 0 && m.z0 < -0.1 && m.z1 > 0);
+      expect(peckPlunges.length).toBeGreaterThanOrEqual(8);  // multiple pecks per hole across 2 holes
+      expect(peckRetracts.length).toBeGreaterThanOrEqual(8);
+      expect(Math.min(...peckPlunges.map(m => m.z1))).toBeCloseTo(expectedBreakthrough, 2);
+      expect(peck.gouge).toMatchObject({checked: true, ok: true, volumeMm3: 0});
+      expect(peck.deviations![0]).toMatchObject({verdict: 'pass'});
+      expect(peck.deviations![0].leftover!.inTolPercent).toBe(100);
+
+      // (c) Oversized drill (Ø8 on Ø6 holes): gouge check catches the ~1 mm radial penetration!
+      const pOver = setPlan(s1.plan, {
+        name: 'Oversized',
+        operations: [{
+          type: 'drill', name: 'Too big', toolDescription: '8mm drill',
+          faceIds: holeIds, spindleRpm: 3500, feedMmPerMin: 120,
+        }],
+      }, env(model));
+      if (!pOver.ok) throw new Error(pOver.error);
+      const over = await simulatePlanOperation(pOver.plan, pOver.plan.operations[0], model, bytes, {
+        bridge, gougeCheck: true, deviationCheck: true,
+      });
+      if (!over.ok) throw new Error(over.error);
+      assertNoCannedCycles(over.gcode);
+      expect(over.gouge!.checked).toBe(true);
+      expect(over.gouge!.ok).toBe(false);
+      expect(over.gouge!.volumeMm3!).toBeGreaterThan(200);
+      expect(over.gouge!.maxDepthMm!).toBeGreaterThan(0.8);
+      expect(over.gouge!.maxDepthMm!).toBeLessThan(1.2);
+      expect(over.deviations![0].verdict).toBe('gouge');
+
+      // (d) spot_drill followed by drill on the 2 holes: shallow spot at Z-1.5, zero gouge, combined plan passes
+      const pCombo = setPlan(s1.plan, {
+        name: 'Spot + Drill',
+        operations: [
+          {type: 'spot_drill', name: 'Spot 2x', toolDescription: '10mm 90deg spot drill', faceIds: holeIds, spindleRpm: 5000, feedMmPerMin: 120},
+          {type: 'drill', name: 'Drill 2x', toolDescription: '6mm drill', faceIds: holeIds, peckDepthMm: 5, spindleRpm: 4000, feedMmPerMin: 150},
+        ],
+      }, env(model));
+      if (!pCombo.ok) throw new Error(pCombo.error);
+      const combo = await simulatePlanOperations(pCombo.plan, pCombo.plan.operations, model, bytes, {
+        bridge, gougeCheck: true, deviationCheck: true,
+      });
+      if (!combo.ok) throw new Error(combo.error);
+      assertNoCannedCycles(combo.gcode);
+      expect(validateProgram(combo.gcode, combo.gcodeModel, combo.stockBox).filter(i => i.severity == 'error')).toEqual([]);
+      expect(combo.gcode).toContain('Z-1.500');
+      expect(combo.gouge).toMatchObject({checked: true, ok: true, volumeMm3: 0});
+      expect(combo.deviations!.map(d => d.verdict)).toEqual(['unchecked', 'pass']);
+      expect(combo.planDeviation!.verdict).toBe('pass');
+
+      // (e) Targeting an outer cylindrical boss is refused cleanly
+      const pBoss = setPlan(s1.plan, {
+        name: 'Boss',
+        operations: [{type: 'drill', name: 'Bad boss', toolDescription: '6mm drill', faceIds: [bossFace.id]}],
+      }, env(model));
+      if (!pBoss.ok) throw new Error(pBoss.error);
+      const bossRes = await generateContourGCode(pBoss.plan, model, bytes, bridge);
+      expect(bossRes.ok).toBe(false);
+      expect(bossRes.error).toContain('outer cylindrical boss');
+    } finally {
+      fs.rmSync(td, {recursive: true, force: true});
+    }
+  }, 240_000);
+});

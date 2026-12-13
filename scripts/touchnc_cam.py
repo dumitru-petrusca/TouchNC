@@ -1,4 +1,4 @@
-"""TouchNC <-> FreeCAD CAM toolpath generator ([R115]-[R118], [R121], [R131]).
+"""TouchNC <-> FreeCAD CAM toolpath generator ([R115]-[R118], [R121], [R131], [R149]).
 
 Run:
   TOUCHNC_CAM_IN=plan.json TOUCHNC_CAM_OUT=result.json freecadcmd scripts/touchnc_cam.py
@@ -12,6 +12,7 @@ Transforms the STEP model rigidly into the active CamSetup's work coordinate sys
   - `slot` (Woodruff / undercut): exact B-rep radial-entry undercut generator with 3D solid
     collision checks on the vertical plunge/retract corridor and shank clearance
   - `chamfer`: FreeCAD Path.Op.Deburr with a chamfer / V tool (one op per edge chain)
+  - `drill` / `spot_drill`: FreeCAD Path.Op.Drilling (expanded to pure G0/G1 for FluidNC)
 posts each operation alone with `grbl`, and assembles the FluidNC program from the per-operation
 blocks with `touchnc_cam_post.py` (shared with Electron's FreeCAD-free run of fully cached requests).
 With a `cache` spec in the plan (keys from Electron's `camCache.cjs`, [R133]), cached operations,
@@ -677,7 +678,9 @@ def _arc_pts(cx, cy, r, a0, sweep):
 def _stadium(p0, p1, r):
     """Closed polygon of a disc of radius r swept along the segment p0 -> p1 (2D)."""
     dx, dy = p1[0] - p0[0], p1[1] - p0[1]
-    a = math.atan2(dy, dx) if math.hypot(dx, dy) > 1e-9 else 0.0
+    if math.hypot(dx, dy) <= 1e-9:
+        return _arc_pts(p0[0], p0[1], r, 0.0, 2.0 * math.pi)[:-1]
+    a = math.atan2(dy, dx)
     pts = _arc_pts(p1[0], p1[1], r, a - math.pi / 2, math.pi)
     pts += _arc_pts(p0[0], p0[1], r, a + math.pi / 2, math.pi)
     return pts
@@ -748,7 +751,7 @@ def tool_profile(tool, height, fine_h=None):
             rad = (r - c) + math.sqrt(max(0.0, c * c - (c - h0) ** 2))
             slices.append((h0, h1, rad))
         tip_top = c
-    elif t_type in ("DRILL", "CHAMFER", "V", "SPOT_DRILL", "COUNTER") and tool.get("tipAngleDeg"):
+    elif t_type in ("DRILL", "CENTER", "CHAMFER", "V", "SPOT_DRILL", "COUNTER") and tool.get("tipAngleDeg"):
         half = math.radians(float(tool["tipAngleDeg"]) / 2.0)
         cone_h = r / max(math.tan(half), 1e-6)
         # cone slices of at most CONE_SLICE_MM (at least 4, at most CONE_MAX_SLICES): a chamfer
@@ -796,6 +799,20 @@ def toolpath_pieces(commands, stock_top, collapse_vertical=False, vertical_corri
     pos = None
     for c in commands:
         name = c.Name.upper()
+        if name in ("G81", "G82", "G83"):
+            p = c.Parameters
+            x = float(p.get("X", pos[0] if pos else 0.0))
+            y = float(p.get("Y", pos[1] if pos else 0.0))
+            r_z = float(p.get("R", pos[2] if pos else stock_top + 3.0))
+            z_bot = float(p.get("Z", r_z))
+            if vertical_corridors is not None:
+                if abs(r_z - z_bot) > 1e-9:
+                    vertical_corridors.append((x, y, min(r_z, z_bot), max(r_z, z_bot)))
+            else:
+                # Exact bottom Z of the plunge: pointed/cylindrical drill at its lowest Z holds every higher Z ([R149])
+                pieces.append(("line", min(r_z, z_bot), (x, y), (x, y), True))
+            pos = [x, y, r_z]
+            continue
         if name not in ("G0", "G00", "G1", "G01", "G2", "G02", "G3", "G03"):
             continue
         p = c.Parameters
@@ -834,9 +851,12 @@ def toolpath_pieces(commands, stock_top, collapse_vertical=False, vertical_corri
                     vertical_corridors.append((pos[0], pos[1], min(pos[2], nxt[2]), max(pos[2], nxt[2])))
                 pos = nxt
                 continue
-            n = max(1, int(math.ceil(abs(dz) / GOUGE_Z_BIN)))
             if collapse_vertical and same_xy:
-                n = 1  # a plunge/retract: the tool at its lowest Z holds every higher position ([R131])
+                # a plunge/retract: the tool at its lowest Z holds every higher position ([R131], [R149])
+                pieces.append(("line", min(pos[2], nxt[2]), (pos[0], pos[1]), (pos[0], pos[1]), True))
+                pos = nxt
+                continue
+            n = max(1, int(math.ceil(abs(dz) / GOUGE_Z_BIN)))
             for i in range(n):
                 fa, fb = i / n, (i + 1) / n
                 pa = (pos[0] + (nxt[0] - pos[0]) * fa, pos[1] + (nxt[1] - pos[1]) * fa)
@@ -2324,6 +2344,47 @@ FACE_TOOL_TYPES = ("FLAT", "BULL", "FACE")
 FACE_DEFAULT_STEPOVER = 60.0
 
 
+# ---- Drill & spot drill ([R149]) --------------------------------------------------------------
+DRILL_TOOL_TYPES = ("DRILL", "CENTER", "SPOT_DRILL", "FLAT")
+SPOT_DRILL_TOOL_TYPES = ("SPOT_DRILL", "CENTER", "CHAMFER", "V", "COUNTER", "DRILL")
+SPOT_DRILL_DEFAULT_DEPTH = 1.5  # mm max default depth when depthMm is omitted
+
+
+def _vertical_cylinder_info(face):
+    """For a vertical cylindrical face: (cx, cy, radius, z_top, z_bot, is_hole); else None."""
+    if face.Surface.__class__.__name__ != "Cylinder":
+        return None
+    if abs(face.Surface.Axis.z) < 0.95:
+        return None
+    u0, u1, v0, v1 = face.ParameterRange
+    um, vm = (u0 + u1) / 2.0, (v0 + v1) / 2.0
+    p = face.valueAt(um, vm)
+    n = face.normalAt(um, vm)
+    c = face.Surface.Center
+    is_hole = (n.x * (c.x - p.x) + n.y * (c.y - p.y)) > 0.0
+    bb = face.BoundBox
+    return (float(c.x), float(c.y), float(face.Surface.Radius), float(bb.ZMax), float(bb.ZMin), is_hole)
+
+
+def _vertical_cone_info(face):
+    """For a vertical conical hole face (inward normal): (cx, cy, max_r, z_top, z_bot, is_bottom); else None."""
+    if face.Surface.__class__.__name__ != "Cone":
+        return None
+    if abs(face.Surface.Axis.z) < 0.95:
+        return None
+    u0, u1, v0, v1 = face.ParameterRange
+    um, vm = (u0 + u1) / 2.0, (v0 + v1) / 2.0
+    p = face.valueAt(um, vm)
+    n = face.normalAt(um, vm)
+    c = face.Surface.Center
+    if (n.x * (c.x - p.x) + n.y * (c.y - p.y)) <= 0.0:
+        return None
+    bb = face.BoundBox
+    radii = [float(e.Curve.Radius) for e in face.Edges if e.Curve.__class__.__name__ == "Circle"]
+    max_r = max(radii) if radii else max(bb.XLength, bb.YLength) / 2.0
+    return (float(c.x), float(c.y), max_r, float(bb.ZMax), float(bb.ZMin), n.z > 0.05)
+
+
 # ---- Chamfer ([R131]) -------------------------------------------------------------------------
 CHAMFER_TOOL_TYPES = ("CHAMFER", "V", "SPOT_DRILL", "COUNTER")
 CHAMFER_DEFAULT_ANGLE = tcp.CHAMFER_DEFAULT_ANGLE  # V-bits must give one
@@ -2496,6 +2557,7 @@ def main():
         "CHAMFER": "chamfer.fcstd",
         "V": "v-bit.fcstd",
         "DRILL": "drill.fcstd",
+        "CENTER": "chamfer.fcstd",
         "WOODRUFF": "slittingsaw.fcstd",
         "SPOT_DRILL": "chamfer.fcstd",
         "COUNTER": "chamfer.fcstd",
@@ -2513,11 +2575,16 @@ def main():
         bit.Diameter = tspec["diameterMm"]
         tip_angle = tspec["tipAngleDeg"]
         if shape_id in ("chamfer.fcstd", "v-bit.fcstd") and tip_angle and 1.0 <= tip_angle < 180.0:
-            # pointed cutter for Path.Op.Deburr ([R131]): sharp tip (TouchNC has no tip flat)
+            # pointed cutter for Path.Op.Deburr / Drilling ([R131], [R149]): sharp tip
             try:
                 bit.CuttingEdgeAngle = tip_angle
                 bit.TipDiameter = 0.0
                 bit.CuttingEdgeHeight = tspec["diameterMm"] / 2.0 / math.tan(math.radians(tip_angle / 2.0))
+            except Exception:
+                log(traceback.format_exc())
+        elif shape_id == "drill.fcstd" and tip_angle and 1.0 <= tip_angle < 180.0:
+            try:
+                bit.TipAngle = tip_angle
             except Exception:
                 log(traceback.format_exc())
         tc = PathToolController.Create(f"TC{num}", bit, num)
@@ -2533,10 +2600,11 @@ def main():
         tc = PathToolController.Create(f"TC{n}_op{op_spec['id']}", src.Tool, n)
         tc.Label = src.Label
         rpm = float(op_spec.get("spindleRpm") or 12000)
-        feed = float(op_spec.get("feedMmPerMin") or 800)
+        is_drill = op_spec.get("type") in ("drill", "spot_drill")
+        feed = float(op_spec.get("feedMmPerMin") or (150 if is_drill else 800))
         tc.SpindleSpeed = rpm
         tc.HorizFeed = f"{feed} mm/min"
-        tc.VertFeed = f"{max(feed / 3.0, 50.0)} mm/min"
+        tc.VertFeed = f"{feed if is_drill else max(feed / 3.0, 50.0)} mm/min"
         job.Tools.Group = job.Tools.Group + [tc]
         return tc
 
@@ -3249,6 +3317,231 @@ def main():
                             + (f", deepest Z{min(cut_z):.3f}" if cut_z else ""))
         return ops[0] if len(ops) == 1 else _OpGroup(ops)
 
+    def build_drill_ops(spec, face_ids, edge_objs):
+        """Drills or spot-drills vertical holes via FreeCAD Path.Op.Drilling ([R149]).
+        Targets cylindrical hole faces and/or circular hole-rim edges; supports multiple holes in one
+        operation (grouped by (StartDepth, FinalDepth) when holes have different tops or depths).
+        `drill` supports optional `peckDepthMm` (PeckEnabled/PeckDepth). When `depthMm` is omitted
+        on `drill`, through holes (reaching the part bottom) extend by the drill tip cone height so
+        the full diameter breaks cleanly through; blind holes drill to the hole bottom (or coaxial
+        conical bottom apex). Explicit `depthMm` drills to exact tip depth `holeTop - depthMm`.
+        `spot_drill` makes a shallow cut of `depthMm` (default min(1.5, toolRadius*0.6, holeRadius*0.8/tan(angle/2)))."""
+        import Path.Op.Drilling as DrillingOp
+
+        is_spot = spec["type"] == "spot_drill"
+        t_num = int(spec["toolNumber"])
+        if t_num not in tool_specs:
+            raise ValueError(f"Tool T{t_num} has no valid diameter.")
+        tool = tool_specs[t_num]
+        t_type = tool["type"]
+        if is_spot:
+            if t_type not in SPOT_DRILL_TOOL_TYPES:
+                raise ValueError(
+                    f"Spot drill needs a spot drill, center drill, chamfer, V-bit, countersink or drill tool; "
+                    f"T{t_num} ({tool['name']}) is {t_type}."
+                )
+            if t_type == "V" and not (tool.get("tipAngleDeg") and 1.0 <= float(tool["tipAngleDeg"]) < 180.0):
+                raise ValueError(f"T{t_num} ({tool['name']}) has no tip angle: set tipAngleDeg in the tool table.")
+        else:
+            if t_type not in DRILL_TOOL_TYPES:
+                raise ValueError(
+                    f"Drill needs a drill, center drill, spot drill or flat tool; "
+                    f"T{t_num} ({tool['name']}) is {t_type}."
+                )
+
+        tool_r = float(tool["diameterMm"]) / 2.0
+        tip_angle = tool.get("tipAngleDeg")
+        tan_h = None
+        tip_h = 0.0
+        if t_type in ("DRILL", "CENTER", "SPOT_DRILL", "CHAMFER", "V", "COUNTER") and tip_angle and 1.0 <= float(tip_angle) < 180.0:
+            tan_h = math.tan(math.radians(float(tip_angle) / 2.0))
+            tip_h = tool_r / max(tan_h, 1e-6)
+
+        def find_coaxial_cone_bottom(cyl_fid, cx, cy, z_bot):
+            """Finds a coaxial upward-facing conical drill-point bottom sharing a bottom edge of cyl_fid."""
+            f = faces[cyl_fid - 1]
+            for e in f.Edges:
+                if abs(e.BoundBox.ZMax - z_bot) > 0.05:
+                    continue
+                for g in _faces_sharing(shape, faces, e, exclude=cyl_fid):
+                    ci = _vertical_cone_info(faces[g - 1])
+                    if ci and ci[5] and math.hypot(ci[0] - cx, ci[1] - cy) < 0.05 and ci[4] < z_bot - 1e-3:
+                        return g, ci
+            return None, None
+
+        holes = {}  # (round(cx, 3), round(cy, 3)) -> dict
+        hole_order = []
+
+        def add_hole(cx, cy, radius, z_top, z_bot, base_sub, target_fids, has_cone_bottom=False):
+            key = (round(cx, 3), round(cy, 3))
+            if key not in holes:
+                holes[key] = {
+                    "cx": cx, "cy": cy, "radius": radius,
+                    "z_top": z_top, "z_bot": z_bot,
+                    "base_sub": base_sub,
+                    "target_fids": set(target_fids),
+                    "has_cone_bottom": has_cone_bottom,
+                }
+                hole_order.append(key)
+            else:
+                h = holes[key]
+                h["z_top"] = max(h["z_top"], z_top)
+                h["z_bot"] = min(h["z_bot"], z_bot)
+                h["radius"] = max(h["radius"], radius)
+                h["target_fids"].update(target_fids)
+                if has_cone_bottom:
+                    h["has_cone_bottom"] = True
+                if base_sub.startswith("Face") and not h["base_sub"].startswith("Face"):
+                    h["base_sub"] = base_sub
+
+        for fid in face_ids:
+            f = faces[fid - 1]
+            cyl = _vertical_cylinder_info(f)
+            if cyl:
+                cx, cy, rad, z_top, z_bot, is_hole = cyl
+                if not is_hole:
+                    raise ValueError(f"Face #{fid} is an outer cylindrical boss, not a hole.")
+                t_fids = {fid}
+                has_cone = False
+                cone_fid, ci = find_coaxial_cone_bottom(fid, cx, cy, z_bot)
+                if cone_fid is not None and ci is not None:
+                    z_bot = min(z_bot, ci[4])
+                    t_fids.add(cone_fid)
+                    has_cone = True
+                add_hole(cx, cy, rad, z_top, z_bot, f"Face{fid}", t_fids, has_cone)
+                continue
+            cone = _vertical_cone_info(f)
+            if cone:
+                cx, cy, rad, z_top, z_bot, is_bot = cone
+                add_hole(cx, cy, rad, z_top, z_bot, f"Face{fid}", {fid}, is_bot)
+                continue
+            raise ValueError(
+                f"Face #{fid} is not a vertical cylindrical hole face (select hole wall faces or circular hole-rim edges)."
+            )
+
+        for e in edge_objs:
+            if e.Curve.__class__.__name__ != "Circle" or abs(e.Curve.Axis.z) < 0.95 or not is_horizontal_edge(e):
+                raise ValueError(
+                    f"Edge at Z{e.BoundBox.ZMax:.3f} is not a horizontal circular hole rim edge."
+                )
+            c = e.Curve.Center
+            rad = float(e.Curve.Radius)
+            ez = float(e.BoundBox.ZMax)
+            adj = _faces_sharing(shape, faces, e)
+            found_cyl = None
+            is_boss_edge = False
+            for g in adj:
+                gf = faces[g - 1]
+                cyl = _vertical_cylinder_info(gf)
+                if cyl and math.hypot(cyl[0] - c.x, cyl[1] - c.y) < 0.05:
+                    if not cyl[5]:
+                        is_boss_edge = True
+                    elif gf.BoundBox.ZMin < ez - 0.05:
+                        found_cyl = (g, cyl)
+                        break
+            if is_boss_edge and found_cyl is None:
+                raise ValueError(f"Circular edge at ({c.x:.2f}, {c.y:.2f}) belongs to an outer boss, not a hole.")
+            if found_cyl is not None:
+                g, cyl = found_cyl
+                t_fids = {g}
+                z_bot = cyl[4]
+                has_cone = False
+                cone_fid, ci = find_coaxial_cone_bottom(g, cyl[0], cyl[1], z_bot)
+                if cone_fid is not None and ci is not None:
+                    z_bot = min(z_bot, ci[4])
+                    t_fids.add(cone_fid)
+                    has_cone = True
+                add_hole(cyl[0], cyl[1], cyl[2], max(ez, cyl[3]), z_bot, f"Face{g}", t_fids, has_cone)
+            else:
+                add_hole(float(c.x), float(c.y), rad, ez, ez, f"Edge{edge_index(e)}", set(), False)
+
+        if not hole_order:
+            raise ValueError(
+                f"{'Spot drill' if is_spot else 'Drill'} operation requires cylindrical hole face(s) or circular hole-rim edge(s)."
+            )
+
+        part_z_min = float(shape.BoundBox.ZMin)
+        explicit_depth = float(spec["depthMm"]) if spec.get("depthMm") is not None and float(spec["depthMm"]) > 0 else None
+        peck = (
+            float(spec["peckDepthMm"])
+            if (not is_spot and spec.get("peckDepthMm") is not None and float(spec["peckDepthMm"]) > 0)
+            else None
+        )
+
+        # Group holes by (start_z, final_z) so holes with different tops or depths each get their exact depth
+        groups = {}
+        group_order = []
+        all_targets = set()
+        for key in hole_order:
+            h = holes[key]
+            start_z = h["z_top"]
+            if is_spot:
+                if explicit_depth is not None:
+                    d = explicit_depth
+                else:
+                    cands = [SPOT_DRILL_DEFAULT_DEPTH, tool_r * 0.6]
+                    if tan_h is not None and h["radius"] > 0:
+                        cands.append(h["radius"] * 0.8 / max(tan_h, 1e-6))
+                    hole_depth = h["z_top"] - h["z_bot"]
+                    if hole_depth > 0.1:
+                        cands.append(hole_depth)
+                    d = max(0.2, min(cands))
+                final_z = start_z - d
+            else:
+                if explicit_depth is not None:
+                    final_z = start_z - explicit_depth
+                else:
+                    hole_bot = h["z_bot"]
+                    if hole_bot >= start_z - 0.01:
+                        raise ValueError(
+                            "Could not determine hole depth from the selected edge(s); specify depthMm or select the cylindrical hole face(s)."
+                        )
+                    is_through = (not h["has_cone_bottom"]) and (hole_bot <= part_z_min + 0.05)
+                    final_z = hole_bot - tip_h if (is_through and tip_h > 0.0) else hole_bot
+            all_targets.update(h["target_fids"])
+            gkey = (round(start_z, 3), round(final_z, 3))
+            if gkey not in groups:
+                groups[gkey] = (start_z, final_z, [])
+                group_order.append(gkey)
+            groups[gkey][2].append(h)
+
+        tc = tc_for(spec)
+        ops = []
+        label_base = str(spec.get("name") or (f"Spot drill {spec['id']}" if is_spot else f"Drill {spec['id']}"))
+        for idx, gkey in enumerate(group_order, 1):
+            start_z, final_z, grp_holes = groups[gkey]
+            op_name = f"Op{spec['id']}" if len(group_order) == 1 else f"Op{spec['id']}_{idx}"
+            op = DrillingOp.Create(op_name, parentJob=job)
+            op.Label = label_base if idx == 1 else f"{label_base} {idx}"
+            op.ToolController = tc
+            op.Base = [(model, [h["base_sub"] for h in grp_holes])]
+            op.ExtraOffset = "None"
+            clear_expr(op, "StartDepth", start_z)
+            clear_expr(op, "FinalDepth", final_z)
+            clear_expr(op, "SafeHeight", max(stock_z_top + 3.0, start_z + 2.0))
+            clear_expr(op, "ClearanceHeight", max(stock_z_top + 5.0, start_z + 5.0))
+            if peck is not None:
+                op.PeckEnabled = True
+                clear_expr(op, "PeckDepth", peck)
+            else:
+                op.PeckEnabled = False
+            ops.append(op)
+        doc.recompute()
+
+        min_final = min(groups[g][1] for g in group_order)
+        if tip_h > 0.0:
+            spec["_coneFineMm"] = min(tip_h, 2.5)
+        if is_spot:
+            spec["_targets"] = []  # spot drill leaves hole depth for the following drill op ([R149])
+            spec["_message"] = f"Spot drill {len(hole_order)} hole(s), deepest Z{min_final:.3f}"
+        else:
+            spec["_targets"] = sorted(all_targets)
+            if explicit_depth is not None:
+                spec["_targetZMin"] = min_final
+            peck_msg = f", peck {peck:.2f} mm" if peck is not None else ""
+            spec["_message"] = f"Drill {len(hole_order)} hole(s){peck_msg}, deepest Z{min_final:.3f}"
+        return ops[0] if len(ops) == 1 else _OpGroup(ops)
+
     # ---- Per-op post-processing ([R116], [R133]) ------------------------------------------------
     def post_alone(parts):
         """`grbl` output of one plan operation's FreeCAD op(s) posted alone (the rest inactive)."""
@@ -3311,7 +3604,7 @@ def main():
             r["context"] = True  # earlier op generated only for the cumulative leftover check ([R126])
         t1 = time.time()
         if spec["type"] not in tcp.SUPPORTED_TYPES:
-            r.update(status="skipped", message="Skipped (only face, contour, pocket, slot and chamfer supported)")
+            r.update(status="skipped", message="Skipped (only face, contour, pocket, slot, chamfer, drill and spot_drill supported)")
             r["seconds"] = 0.0
             results.append(r)
             continue
@@ -3399,6 +3692,9 @@ def main():
             elif spec["type"] == "chamfer":
                 op = build_chamfer_ops(spec, face_ids, edge_objs)
 
+            elif spec["type"] in ("drill", "spot_drill"):
+                op = build_drill_ops(spec, face_ids, edge_objs)
+
             else:  # spec["type"] == "slot"
                 t_num = int(spec["toolNumber"])
                 if t_num not in tool_specs:
@@ -3424,11 +3720,11 @@ def main():
 
             moves = sum(
                 1 for c in op.Path.Commands
-                if c.Name in ("G0", "G00", "G1", "G01", "G2", "G02", "G3", "G03")
+                if c.Name in ("G0", "G00", "G1", "G01", "G2", "G02", "G3", "G03", "G81", "G82", "G83")
             )
             cut_moves = sum(
                 1 for c in op.Path.Commands
-                if c.Name in ("G1", "G01", "G2", "G02", "G3", "G03")
+                if c.Name in ("G1", "G01", "G2", "G02", "G3", "G03", "G81", "G82", "G83")
             )
             if moves == 0 or cut_moves == 0:
                 op.Active = False
@@ -3437,7 +3733,7 @@ def main():
                 r.update(status="ok", moves=moves, cycleTime=str(getattr(op, "CycleTime", "")))
                 if spec.get("_message"):
                     r["message"] = spec["_message"]
-                if "_targets" not in spec:  # chamfer and face set their own targets
+                if "_targets" not in spec:  # chamfer, face, drill and spot_drill set their own targets
                     try:
                         spec["_targets"] = target_faces(spec, faces, shape, edge_objs)
                     except Exception:

@@ -166,4 +166,20 @@ describe('CAM plan and session persistence (camStorage.ts)', () => {
     localStorage.setItem(PLANS_STORAGE_KEY, JSON.stringify(raw));
     expect(loadModelPlan(fp, roundedModel)!.plan.operations[0].toleranceMm).toBeUndefined();
   });
+
+  test('[R120] [R149] persists and sanitizes drill peckDepthMm', () => {
+    const res = addOperation(emptyPlan(roundedModel), {
+      type: 'drill', name: 'Drill', toolDescription: '6mm drill', faceIds: [6], peckDepthMm: 3.5,
+    }, env());
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const fp = stepFingerprint(ROUNDED_BYTES);
+    saveModelPlan(fp, 'rounded-cube.step', res.plan, 'Setup 1');
+    expect(loadModelPlan(fp, roundedModel)!.plan.operations[0].peckDepthMm).toBe(3.5);
+    const raw = JSON.parse(localStorage.getItem(PLANS_STORAGE_KEY)!);
+    const entry = Array.isArray(raw) ? raw[0] : Object.values(raw)[0] as any;
+    (entry.plan ?? entry).operations[0].peckDepthMm = 0;
+    localStorage.setItem(PLANS_STORAGE_KEY, JSON.stringify(raw));
+    expect(loadModelPlan(fp, roundedModel)!.plan.operations[0].peckDepthMm).toBeUndefined();
+  });
 });

@@ -7,7 +7,10 @@ import type {StockBox, StockMesh} from '../toolpath/stockBox';
 import {simulateStock} from '../toolpath/stockSim';
 import {EvaluatedSetup, evaluateSetup, isRoundStock, OrientedBounds, StockShape, Vec3} from './camSetup';
 import type {ReplaceToolSpec} from '../machine/tools';
-import {CHAMFER_TOOL_TYPES, FACE_TOOL_TYPES, MachiningPlan, PlanOperation, SUPPORTED_GENERATE_TYPES} from './machiningPlan';
+import {
+  CHAMFER_TOOL_TYPES, DRILL_TOOL_TYPES, FACE_TOOL_TYPES, MachiningPlan, PlanOperation, SPOT_DRILL_TOOL_TYPES,
+  SUPPORTED_GENERATE_TYPES,
+} from './machiningPlan';
 import {buildDeviations, CamLeftoverReport, mergeLeftoverReports, OpDeviation, planDeviation, PlanDeviation} from './camDeviation';
 
 /**
@@ -61,6 +64,8 @@ export interface CamGenerateOpPayload {
   chamferWidthMm?: number
   /** Chamfer tool tip depth below the chamfer, mm (`chamfer`, default 0.1, [R131]). */
   extraDepthMm?: number
+  /** Peck drilling depth increment in mm (`drill`, [R149]). */
+  peckDepthMm?: number
   /** `false` retracts between every pass and Z level; default keeps the tool down ([R132]). */
   keepToolDown?: boolean
   spindleRpm?: number
@@ -212,7 +217,7 @@ export function buildContourRequests(
 ): { ok: true, requests: CamGenerateRequest[], skipped: CamGenerateOpResult[] } | { ok: false, error: string } {
   const activeOps = plan.operations.filter(op => SUPPORTED_GENERATE_TYPES.has(op.type));
   if (activeOps.length == 0) {
-    return {ok: false, error: 'The plan has no face, contour, pocket, slot or chamfer operations to generate.'};
+    return {ok: false, error: 'The plan has no face, contour, pocket, slot, chamfer, drill or spot_drill operations to generate.'};
   }
 
   // Assign stable tool numbers: real tool-table slot when present, else lowest free placeholder >= 1.
@@ -268,6 +273,24 @@ export function buildContourRequests(
         error: `Operation "${op.name}" uses a V-bit without a tip angle (set tipAngleDeg in the tool table or name it like "6mm 60deg v-bit").`,
       };
     }
+    if (op.type == 'drill' && op.tool.type != undefined && !DRILL_TOOL_TYPES.includes(op.tool.type)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a drill, center drill, spot drill or flat tool (it uses ${op.tool.type}).`,
+      };
+    }
+    if (op.type == 'spot_drill' && !SPOT_DRILL_TOOL_TYPES.includes(op.tool.type ?? '')) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a spot drill, center drill, chamfer, V-bit, countersink or drill tool (it uses ${op.tool.type ?? 'an untyped tool'}).`,
+      };
+    }
+    if (op.type == 'spot_drill' && op.tool.type == 'V' && op.tool.tipAngleDeg == undefined) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" uses a V-bit without a tip angle (set tipAngleDeg in the tool table or name it like "6mm 60deg v-bit").`,
+      };
+    }
     const num = toolNumberFor(op);
     if (!toolMap.has(num)) {
       toolMap.set(num, {
@@ -309,6 +332,7 @@ export function buildContourRequests(
       ...(op.toleranceMm != undefined ? {toleranceMm: op.toleranceMm} : {}),
       ...(op.type == 'chamfer' && op.chamferWidthMm != undefined ? {chamferWidthMm: op.chamferWidthMm} : {}),
       ...(op.type == 'chamfer' && op.extraDepthMm != undefined ? {extraDepthMm: op.extraDepthMm} : {}),
+      ...(op.type == 'drill' && op.peckDepthMm != undefined ? {peckDepthMm: op.peckDepthMm} : {}),
       ...(op.keepToolDown != undefined ? {keepToolDown: op.keepToolDown} : {}),
       ...(options.contextOpIds?.has(op.id) ? {contextOnly: true} : {}),
       spindleRpm: op.spindleRpm,
@@ -321,7 +345,7 @@ export function buildContourRequests(
   const skipped: CamGenerateOpResult[] = [];
   for (const op of plan.operations) {
     if (!SUPPORTED_GENERATE_TYPES.has(op.type)) {
-      skipped.push({id: op.id, name: op.name, type: op.type, status: 'skipped', message: 'Skipped (only face, contour, pocket, slot and chamfer supported)'});
+      skipped.push({id: op.id, name: op.name, type: op.type, status: 'skipped', message: 'Skipped (only face, contour, pocket, slot, chamfer, drill and spot_drill supported)'});
       continue;
     }
     const payload = opPayloads.get(op.id)!;

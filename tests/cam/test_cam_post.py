@@ -94,6 +94,44 @@ class AssembleTest(unittest.TestCase):
         self.assertEqual(rep["operations"][1], {"id": 2, "name": "Op 2", "volumeMm3": 2.0, "maxDepthMm": 0.4, "toleranceMm": 0.05, "context": True})
         self.assertEqual(rep["seconds"], 1.23)
 
+    def test_fluidnc_expands_canned_drill_cycles(self):
+        """[R149] fluidnc_fixups defensively expands G81/G82/G83 and strips G80/G98/G99 into pure G0/G1 (+ G4)"""
+        drill_tools = tcp.tool_specs_from([
+            {"number": 1, "name": "6mm drill", "type": "DRILL", "diameterMm": 6},
+            {"number": 2, "name": "10mm spot drill", "type": "SPOT_DRILL", "diameterMm": 10},
+        ])
+        self.assertEqual(drill_tools[1]["tipAngleDeg"], 118.0)
+        self.assertEqual(drill_tools[2]["tipAngleDeg"], 90.0)
+        raw = "\n".join([
+            "(Machine: TouchNC FluidNC)", "(T1=6mm drill)", "G21", "G54",
+            "(6mm drill)", "M6 T1", "G43 H1", "M3 S4000",
+            "(Drill holes)",
+            "G0 Z5.000",
+            "G98 G83 X-5.000 Y0.000 Z-8.000 R2.000 Q3.000 F120.000",
+            "X5.000 Y0.000",
+            "G80",
+            "G99 G82 X0.000 Y4.000 Z-2.000 R2.000 P0.500 F100.000",
+            "G80",
+            "G81 X0.000 Y-4.000 Z-5.000 R2.000 F120.000",
+            "G80",
+        ])
+        out = tcp.fluidnc_fixups(raw, SETUP, drill_tools)
+        for bad in ("G80", "G81", "G82", "G83", "G98", "G99"):
+            self.assertNotRegex(out, rf"\b{bad}\b")
+        self.assertIn("(TOOL T1 TYPE=DRILL D=6.000 ANGLE=118.00)", out)
+        # Peck drill reached Z-8.000 at both X-5 and X5 with intermediate pecks
+        self.assertIn("G1 X-5.000 Y0.000 Z-8.000 F120.000", out)
+        self.assertIn("G1 X5.000 Y0.000 Z-8.000 F120.000", out)
+        # G82 dwell preserved as G4 P0.500
+        self.assertIn("G1 X0.000 Y4.000 Z-2.000 F100.000", out)
+        self.assertIn("G4 P0.500", out)
+        # G81 expanded to G1
+        self.assertIn("G1 X0.000 Y-4.000 Z-5.000 F120.000", out)
+        # No downward G0 below stock top (Z=0)
+        for ln in out.splitlines():
+            if ln.startswith("G0 ") and "Z-" in ln:
+                self.fail(f"Sub-surface rapid leaked: {ln}")
+
 
 class CachedRunTest(unittest.TestCase):
     """The FreeCAD-free run Electron starts when every op and check of a request is cached."""

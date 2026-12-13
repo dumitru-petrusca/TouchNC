@@ -112,4 +112,19 @@ describe('machining plan (machiningPlan.ts)', () => {
     expect(upd.ok && upd.plan.operations[0].toleranceMm).toBe(0.01);
     expect(JSON.stringify(planForAgent(upd.ok ? upd.plan : res.plan))).toContain('"toleranceMm":0.01');
   });
+
+  test('[R149] drill operations accept peckDepthMm (0.05-1000 mm) and parse drill tip angle from description', () => {
+    const res = addOperation(emptyPlan(model), {
+      type: 'drill', name: 'Peck holes', toolDescription: '6mm 135deg drill', faceIds: [6], peckDepthMm: 3,
+    }, env());
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.operation!.peckDepthMm).toBe(3);
+    expect(res.operation!.tool).toMatchObject({type: 'DRILL', diameterMm: 6, tipAngleDeg: 135});
+    expect(addOperation(emptyPlan(model), {type: 'drill', toolNumber: 2, peckDepthMm: 0}, env()).ok).toBe(false);
+    expect(addOperation(emptyPlan(model), {type: 'drill', toolNumber: 2, peckDepthMm: -2}, env()).ok).toBe(false);
+    expect(addOperation(emptyPlan(model), {type: 'drill', toolNumber: 2, peckDepthMm: 1001}, env()).ok).toBe(false);
+    const upd = updateOperation(res.plan, {id: res.operation!.id, peckDepthMm: 2.5}, env());
+    expect(upd.ok && upd.plan.operations[0].peckDepthMm).toBe(2.5);
+  });
 });

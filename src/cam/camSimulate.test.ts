@@ -79,7 +79,7 @@ function makePlan(): MachiningPlan {
     operations: [
       {type: 'contour', name: 'Outer contour', toolNumber: 1, side: 'outside'},
       {type: 'pocket', name: 'Inner pocket', toolNumber: 1, faceIds: [6]},
-      {type: 'drill', name: 'Spot holes', toolDescription: '3mm drill'},
+      {type: 'tap', name: 'Tap holes', toolDescription: 'M5 tap'},
     ],
   }, env());
   if (!res.ok) throw new Error(res.error);
@@ -164,7 +164,7 @@ describe('CAM agent simulate_operations tool (camSimulate.ts)', () => {
     const ctx = makeCtx(plan);
     const out = await executeSimulateOperations({view: 'top', showToolpath: true}, ctx);
 
-    // default selection: supported ops of the active setup (the drill stub is not simulated)
+    // default selection: supported ops of the active setup (the tap stub is not simulated)
     expect(ctx.simulateOperations).toHaveBeenCalledTimes(1);
     const [ops, opts] = (ctx.simulateOperations as jest.Mock).mock.calls[0];
     expect(ops.map((o: PlanOperation) => o.name)).toEqual(['Outer contour', 'Inner pocket']);
@@ -201,7 +201,7 @@ describe('CAM agent simulate_operations tool (camSimulate.ts)', () => {
     const ctx2 = makeCtx(plan, {captureSimulation: jest.fn(() => undefined)});
     const out2 = await executeSimulateOperations({operationIds: [2, 3], gougeCheck: false}, ctx2);
     expect((ctx2.simulateOperations as jest.Mock).mock.calls[0][1]).toMatchObject({gougeCheck: false});
-    expect((out2.data as any).skipped).toEqual([expect.objectContaining({id: 3, type: 'drill', status: 'skipped'})]);
+    expect((out2.data as any).skipped).toEqual([expect.objectContaining({id: 3, type: 'tap', status: 'skipped'})]);
     expect((out2.data as any).image).toContain('unavailable');
     expect(out2.imagePngBase64).toBeUndefined();
     const out3 = await executeSimulateOperations({includeImage: false}, ctx2);

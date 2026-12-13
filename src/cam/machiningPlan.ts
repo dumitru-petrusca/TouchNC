@@ -15,14 +15,23 @@ import {
  * every edit validates and returns a new plan, or an error and leaves the plan as it was.
  */
 
-/** Operation types the FreeCAD Electron generator supports ([R115]-[R118], [R121], [R131], [R147]). */
-export const SUPPORTED_GENERATE_TYPES = new Set(['face', 'contour', 'pocket', 'slot', 'chamfer']);
+/** Operation types the FreeCAD Electron generator supports ([R115]-[R118], [R121], [R131], [R147], [R149]). */
+export const SUPPORTED_GENERATE_TYPES = new Set(['face', 'contour', 'pocket', 'slot', 'chamfer', 'drill', 'spot_drill']);
 
 /** Tool types a `face` operation can use ([R147]); untyped tools default to `FLAT`. */
 export const FACE_TOOL_TYPES = ['FLAT', 'BULL', 'FACE'];
 
 /** Tool types a `chamfer` operation can use ([R131]); all but `V` default to a 90° tip. */
 export const CHAMFER_TOOL_TYPES = ['CHAMFER', 'V', 'SPOT_DRILL', 'COUNTER'];
+
+/** Tool types a `drill` operation can use ([R149]); untyped tools are also accepted. */
+export const DRILL_TOOL_TYPES = ['DRILL', 'CENTER', 'SPOT_DRILL', 'FLAT'];
+
+/** Tool types a `spot_drill` operation can use ([R149]); `V` requires `tipAngleDeg`. */
+export const SPOT_DRILL_TOOL_TYPES = ['SPOT_DRILL', 'CENTER', 'CHAMFER', 'V', 'COUNTER', 'DRILL'];
+
+/** Pointed tool types whose included tip angle may appear in the tool name. */
+const POINTED_TOOL_TYPES = ['CHAMFER', 'V', 'SPOT_DRILL', 'COUNTER', 'DRILL', 'CENTER'];
 
 export const OPERATION_TYPES = [
   {value: 'face', label: 'Face'},
@@ -107,6 +116,8 @@ export interface PlanOperation {
   chamferWidthMm?: number
   /** How far the chamfer tool's tip goes below the chamfer, mm ([R131]); default 0.1. */
   extraDepthMm?: number
+  /** Peck drilling depth increment in mm (`drill`, [R149]); omit for a single plunge. */
+  peckDepthMm?: number
   /** Stay at depth between passes and Z levels when the link is collision-free ([R132]); default true. */
   keepToolDown?: boolean
   spindleRpm?: number
@@ -193,8 +204,8 @@ function finalizeTool(
   const shankDiameterMm = explicitSd
       ?? stored?.shankDiameterMm
       ?? (type == 'WOODRUFF' && diameterMm != undefined ? Math.min(diameterMm / 2, 8) : undefined);
-  // pointed chamfer tools: tip angle from the table, else from the name ("12mm 90deg chamfer", [R131])
-  const namedAngle = type != undefined && CHAMFER_TOOL_TYPES.includes(type) ? angleFromText(base.description) : undefined;
+  // pointed tools: tip angle from the table, else from the name ("12mm 90deg chamfer", "6mm 135deg drill", [R131], [R149])
+  const namedAngle = type != undefined && POINTED_TOOL_TYPES.includes(type) ? angleFromText(base.description) : undefined;
   const tipAngleDeg = stored?.tipAngleDeg ?? (namedAngle != undefined && namedAngle >= 1 && namedAngle < 180 ? namedAngle : undefined);
   return {
     ...base,
@@ -331,6 +342,7 @@ function buildOperation(
     toleranceMm: pick('toleranceMm', num(args.toleranceMm, 'toleranceMm', 0.001, 5), base?.toleranceMm),
     chamferWidthMm: pick('chamferWidthMm', num(args.chamferWidthMm, 'chamferWidthMm', 0.01, 100), base?.chamferWidthMm),
     extraDepthMm: pick('extraDepthMm', num(args.extraDepthMm, 'extraDepthMm', 0, 10), base?.extraDepthMm),
+    peckDepthMm: pick('peckDepthMm', num(args.peckDepthMm, 'peckDepthMm', 0.05, 1000), base?.peckDepthMm),
     keepToolDown: pick('keepToolDown', parseBool(args.keepToolDown, 'keepToolDown'), base?.keepToolDown),
     spindleRpm: pick('spindleRpm', num(args.spindleRpm, 'spindleRpm', 0, 100000), base?.spindleRpm),
     feedMmPerMin: pick('feedMmPerMin', num(args.feedMmPerMin, 'feedMmPerMin', 0, 100000), base?.feedMmPerMin),
