@@ -24,7 +24,7 @@ CACHE_VERSION = 1
 GOUGE_TOL = 0.02
 GOUGE_MAX_LOCATIONS = 8
 CHAMFER_DEFAULT_ANGLE = {"CHAMFER": 90.0, "SPOT_DRILL": 90.0, "COUNTER": 90.0}  # V-bits must give one
-SUPPORTED_TYPES = ("contour", "pocket", "slot", "chamfer")
+SUPPORTED_TYPES = ("face", "contour", "pocket", "slot", "chamfer")
 
 
 def log(*a):

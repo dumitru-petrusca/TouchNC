@@ -15,8 +15,11 @@ import {
  * every edit validates and returns a new plan, or an error and leaves the plan as it was.
  */
 
-/** Operation types the FreeCAD Electron generator supports ([R115]-[R118], [R121], [R131]). */
-export const SUPPORTED_GENERATE_TYPES = new Set(['contour', 'pocket', 'slot', 'chamfer']);
+/** Operation types the FreeCAD Electron generator supports ([R115]-[R118], [R121], [R131], [R147]). */
+export const SUPPORTED_GENERATE_TYPES = new Set(['face', 'contour', 'pocket', 'slot', 'chamfer']);
+
+/** Tool types a `face` operation can use ([R147]); untyped tools default to `FLAT`. */
+export const FACE_TOOL_TYPES = ['FLAT', 'BULL', 'FACE'];
 
 /** Tool types a `chamfer` operation can use ([R131]); all but `V` default to a 90° tip. */
 export const CHAMFER_TOOL_TYPES = ['CHAMFER', 'V', 'SPOT_DRILL', 'COUNTER'];

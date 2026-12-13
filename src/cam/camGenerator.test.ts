@@ -81,12 +81,12 @@ function freecadBridge(cmd: string, td: string, stepPath: string): TouchNcCamBri
 }
 
 describe('CAM contour G-code generator (camGenerator.ts)', () => {
-  test('[E52] [R115] resolves tool diameters (including New tools), rejects missing diameters, and skips non-contour ops', () => {
-    // New tool with parseable diameter ("6mm flat 3FL") + non-contour op (skipped)
+  test('[E52] [R115] resolves tool diameters (including New tools), rejects missing diameters, and skips unsupported stub ops', () => {
+    // New tool with parseable diameter ("6mm flat 3FL") + unsupported stub op (skipped)
     const p1 = setPlan(emptyPlan(), {
       name: 'Cube profile',
       operations: [
-        {type: 'face', name: 'Face top', toolNumber: 1, faceIds: [6]},
+        {type: 'tap', name: 'Tap M5', toolNumber: 1, faceIds: [6]},
         {type: 'contour', name: 'Outer contour', toolDescription: '6mm flat 3FL', side: 'outside', cutDirection: 'climb', edgeIds: [1], stepdownMm: 2},
       ],
     }, env());
@@ -97,7 +97,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     expect(built.ok).toBe(true);
     if (!built.ok) return;
     expect(built.skipped).toHaveLength(1);
-    expect(built.skipped[0]).toMatchObject({name: 'Face top', status: 'skipped'});
+    expect(built.skipped[0]).toMatchObject({name: 'Tap M5', status: 'skipped'});
     expect(built.requests).toHaveLength(1);
     expect(built.requests[0].tools).toEqual([{number: 1, name: '6mm flat 3FL', type: 'FLAT', diameterMm: 6}]);
     expect(built.requests[0].operations[0]).toMatchObject({
@@ -544,7 +544,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     const planRes = setPlan(emptyPlan(roundedModel), {
       name: 'Multi op',
       operations: [
-        {type: 'face', name: 'Face top', toolDescription: '6mm flat 3FL'},
+        {type: 'tap', name: 'Tap M5', toolDescription: '5mm tap'},
         {type: 'contour', name: 'Outer contour', toolDescription: '3mm flat 2FL', side: 'outside', cutDirection: 'climb', stepdownMm: 2},
         {type: 'contour', name: 'Second contour', toolDescription: '3mm flat 2FL'},
       ],
@@ -1939,4 +1939,266 @@ describe('[R133] per-operation toolpath cache (camCache.cjs + touchnc_cam.py)', 
       fs.rmSync(td, {recursive: true, force: true});
     }
   }, 300_000);
+});
+
+describe('[R147] face operation (Path.Op.MillFace)', () => {
+  test('[R147] validates face tool types (allows FLAT/BULL/FACE/untyped, rejects drills/ball/woodruff/chamfer/etc.)', () => {
+    for (const desc of ['10mm flat 3FL', '12mm bull 4FL', '50mm face mill', '8mm cutter']) {
+      const p = addOperation(emptyPlan(), {type: 'face', name: 'Face top', toolDescription: desc}, env());
+      expect(p.ok).toBe(true);
+      if (!p.ok) return;
+      const built = buildContourRequests(p.plan, roundedModel, roundedBytes);
+      expect(built.ok).toBe(true);
+    }
+
+    const rejected: Array<{ desc: string, type: string }> = [
+      {desc: '6mm drill', type: 'DRILL'},
+      {desc: '12mm woodruff 4mm', type: 'WOODRUFF'},
+      {desc: '6mm 60deg v-bit', type: 'V'},
+      {desc: '10mm chamfer', type: 'CHAMFER'},
+      {desc: '6mm spot drill', type: 'SPOT_DRILL'},
+      {desc: '12mm countersink', type: 'COUNTER'},
+      {desc: '5mm center drill', type: 'CENTER'},
+      {desc: '6mm tap', type: 'TAP'},
+      {desc: '8mm reamer', type: 'REAMER'},
+      {desc: '6mm ball 2FL', type: 'BALL'},
+    ];
+    for (const {desc, type} of rejected) {
+      const p = addOperation(emptyPlan(), {type: 'face', name: `Face with ${type}`, toolDescription: desc}, env());
+      expect(p.ok).toBe(true);
+      if (!p.ok) return;
+      const built = buildContourRequests(p.plan, roundedModel, roundedBytes);
+      expect(built.ok).toBe(false);
+      if (!built.ok) {
+        expect(built.error).toContain(`Face with ${type}`);
+        expect(built.error).toContain(type);
+      }
+    }
+
+    // Explicit structured tool types (BORE, THREAD_SP, THREAD_MP) are also rejected
+    for (const badType of ['BORE', 'THREAD_SP', 'THREAD_MP']) {
+      const customEnv: PlanEnvironment = {
+        model: roundedModel,
+        toolName: n => n == 1 ? '10mm custom' : undefined,
+        toolType: () => badType,
+        toolParams: n => n == 1 ? {type: badType, diameterMm: 10} : undefined,
+      };
+      const p = addOperation(emptyPlan(), {type: 'face', name: `Face ${badType}`, toolNumber: 1}, customEnv);
+      expect(p.ok).toBe(true);
+      if (!p.ok) return;
+      const built = buildContourRequests(p.plan, roundedModel, roundedBytes);
+      expect(built.ok).toBe(false);
+      if (!built.ok) expect(built.error).toContain(badType);
+    }
+  });
+
+  test('[E78] [R147] FreeCAD MillFace faces whole stock top and explicit faces with stockToLeaveMm, keepToolDown, gouge=0 and leftover 100% in tol', async () => {
+    const cmd = findFreeCadForTest();
+    if (!cmd) return;
+    const td = fs.mkdtempSync(path.join(os.tmpdir(), 'touchnc-face-block-'));
+    try {
+      // 60 x 40 x 10 mm block, stock has +2 mm top margin and +3 mm side margin (Z0 = stock top, model top = -2)
+      const stepPath = path.join(td, 'block.step');
+      const mk = path.join(td, 'mk.py');
+      fs.writeFileSync(mk, [
+        'import FreeCAD, Part',
+        `Part.makeBox(60, 40, 10, FreeCAD.Vector(-30, -20, -10)).exportStep(${JSON.stringify(stepPath)})`,
+      ].join('\n'));
+      expect(spawnSync(cmd, [mk], {timeout: 30_000}).status).toBe(0);
+      const bytes = new Uint8Array(fs.readFileSync(stepPath));
+      const occt = await occtImportJs();
+      const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'block.step', 'local');
+      const topFace = model.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95)!;
+      const sideFace = model.faces.find(f => f.planar && f.normal && Math.abs(f.normal[2]) < 0.05)!;
+      expect(topFace && sideFace).toBeTruthy();
+
+      const s1 = setSetup(emptyPlan(model), {name: 'Setup 1', marginSideMm: 3, marginTopMm: 2, marginBottomMm: 0}, env(model));
+      expect(s1.ok).toBe(true);
+      if (!s1.ok) return;
+      const bridge = freecadBridge(cmd, td, stepPath);
+
+      // 1. No faceIds (whole stock top) from Z=0 down to model top Z=-2 in 1 mm steps
+      const pWhole = setPlan(s1.plan, {
+        name: 'Face whole stock',
+        operations: [{
+          type: 'face', name: 'Face stock top', toolDescription: '16mm face mill',
+          stepdownMm: 1, stepoverPercent: 60, cutDirection: 'climb', spindleRpm: 10000, feedMmPerMin: 1200,
+        }],
+      }, env(model));
+      expect(pWhole.ok).toBe(true);
+      if (!pWhole.ok) return;
+
+      const t0 = Date.now();
+      const simWhole = await simulatePlanOperation(pWhole.plan, pWhole.plan.operations[0], model, bytes, {
+        bridge, gougeCheck: true, deviationCheck: true,
+      });
+      const wholeMs = Date.now() - t0;
+      expect(simWhole.ok).toBe(true);
+      if (!simWhole.ok) return;
+
+      const issues = validateProgram(simWhole.gcode, simWhole.gcodeModel, simWhole.stockBox);
+      expect(issues.filter(i => i.severity == 'error')).toEqual([]);
+      const cutZs = [...new Set(simWhole.gcodeModel.moves
+          .filter(m => m.kind != 0 && Math.abs(m.z1 - m.z0) < 1e-4 && m.z1 < -1e-4
+              && (m.arc || Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-4))
+          .map(m => Math.round(m.z1 * 1000) / 1000))]
+          .sort((a, b) => b - a);
+      expect(cutZs).toEqual([-1, -2]);
+      // Tool edge covers full stock top ([-33, 33] x [-23, 23] with Ø16 R=8 => centers reach >= 25 in X, >= 15 in Y)
+      const cutXs = simWhole.gcodeModel.moves.filter(m => m.kind != 0 && m.z1 < -1.5).flatMap(m => [m.x0, m.x1]);
+      expect(Math.min(...cutXs)).toBeLessThanOrEqual(-30);
+      expect(Math.max(...cutXs)).toBeGreaterThanOrEqual(30);
+      expect(simWhole.gouge?.checked).toBe(true);
+      expect(simWhole.gouge?.ok).toBe(true);
+      expect(simWhole.gouge?.volumeMm3).toBe(0);
+      expect(simWhole.leftover?.checked).toBe(true);
+      expect(simWhole.leftover?.operations?.[0]?.inTolPercent).toBe(100);
+      expect(simWhole.leftover?.operations?.[0]?.robustMaxMm).toBeLessThanOrEqual(0.02);
+      expect(simWhole.deviations?.[0]?.verdict).toBe('pass');
+
+      // 2. Explicit top faceIds with axial stockToLeaveMm = 0.5 -> cuts to Z=-1.5, passes leftover check at 0.5 mm
+      const pLeave = setPlan(s1.plan, {
+        name: 'Face rough leave',
+        operations: [{
+          type: 'face', name: 'Rough face', toolDescription: '12mm flat 3FL',
+          faceIds: [topFace.id], stepdownMm: 0.75, stepoverPercent: 60, stockToLeaveMm: 0.5,
+          spindleRpm: 12000, feedMmPerMin: 1000,
+        }],
+      }, env(model));
+      expect(pLeave.ok).toBe(true);
+      if (!pLeave.ok) return;
+      const simLeave = await simulatePlanOperation(pLeave.plan, pLeave.plan.operations[0], model, bytes, {
+        bridge, gougeCheck: true, deviationCheck: true,
+      });
+      expect(simLeave.ok).toBe(true);
+      if (!simLeave.ok) return;
+      const leaveZs = [...new Set(simLeave.gcodeModel.moves
+          .filter(m => m.kind != 0 && Math.abs(m.z1 - m.z0) < 1e-4 && m.z1 < -1e-4
+              && (m.arc || Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-4))
+          .map(m => Math.round(m.z1 * 1000) / 1000))]
+          .sort((a, b) => b - a);
+      expect(leaveZs[leaveZs.length - 1]).toBeCloseTo(-1.5, 2);
+      expect(simLeave.gouge?.ok).toBe(true);
+      expect(simLeave.gouge?.volumeMm3).toBe(0);
+      expect(simLeave.leftover?.operations?.[0]?.inTolPercent).toBe(100);
+      expect(simLeave.leftover?.operations?.[0]?.robustMaxMm).toBeCloseTo(0.5, 2);
+      expect(simLeave.deviations?.[0]?.verdict).toBe('pass');
+
+      // 3. Cylinder & tube stock whole-top facing both pass with 0 gouge and 100% leftover in tol
+      const sCyl = setSetup(emptyPlan(model), {name: 'Setup 1', stockShape: 'cylinder', marginSideMm: 3, marginTopMm: 2, marginBottomMm: 0}, env(model));
+      expect(sCyl.ok).toBe(true);
+      if (!sCyl.ok) return;
+      const pCyl = setPlan(sCyl.plan, {
+        name: 'Face cylinder stock',
+        operations: [{
+          type: 'face', name: 'Face cyl top', toolDescription: '16mm face mill',
+          stepdownMm: 2, stepoverPercent: 60, spindleRpm: 10000, feedMmPerMin: 1200,
+        }],
+      }, env(model));
+      expect(pCyl.ok).toBe(true);
+      if (!pCyl.ok) return;
+      const simCyl = await simulatePlanOperation(pCyl.plan, pCyl.plan.operations[0], model, bytes, {
+        bridge, gougeCheck: true, deviationCheck: true,
+      });
+      expect(simCyl.ok).toBe(true);
+      if (!simCyl.ok) return;
+      expect(simCyl.gouge?.ok).toBe(true);
+      expect(simCyl.gouge?.volumeMm3).toBe(0);
+      expect(simCyl.leftover?.operations?.[0]?.inTolPercent).toBe(100);
+      expect(simCyl.deviations?.[0]?.verdict).toBe('pass');
+
+      // 4. Non-horizontal face is refused cleanly
+      const pSide = setPlan(s1.plan, {
+        name: 'Bad face',
+        operations: [{type: 'face', name: 'Side wall', toolDescription: '12mm flat 3FL', faceIds: [sideFace.id]}],
+      }, env(model));
+      expect(pSide.ok).toBe(true);
+      if (!pSide.ok) return;
+      const resSide = await generateContourGCode(pSide.plan, model, bytes, bridge);
+      expect(resSide.ok).toBe(false);
+      expect(resSide.error).toContain('horizontal upward-facing');
+
+      // eslint-disable-next-line no-console
+      console.log(`face block test: whole stock ${wholeMs} ms, gouge ${simWhole.gouge?.volumeMm3} mm³, leftover ${simWhole.leftover?.operations?.[0]?.inTolPercent}% in tol`);
+    } finally {
+      fs.rmSync(td, {recursive: true, force: true});
+    }
+  }, 120_000);
+
+  test('[E78] [R147] FreeCAD MillFace faces lower flat face on a stepped part without gouging the raised boss (and honours keepToolDown)', async () => {
+    const cmd = findFreeCadForTest();
+    if (!cmd) return;
+    const td = fs.mkdtempSync(path.join(os.tmpdir(), 'touchnc-face-stepped-'));
+    try {
+      // Base 60 x 40 x 10 (Z[-20, -10]) + raised 20 x 20 x 10 center boss (Z[-10, 0])
+      const stepPath = path.join(td, 'stepped.step');
+      const mk = path.join(td, 'mk.py');
+      fs.writeFileSync(mk, [
+        'import FreeCAD, Part',
+        'from FreeCAD import Vector as V',
+        'b = Part.makeBox(60, 40, 10, V(-30, -20, -20)).fuse(Part.makeBox(20, 20, 10, V(-10, -10, -10))).removeSplitter()',
+        `b.exportStep(${JSON.stringify(stepPath)})`,
+      ].join('\n'));
+      expect(spawnSync(cmd, [mk], {timeout: 30_000}).status).toBe(0);
+      const bytes = new Uint8Array(fs.readFileSync(stepPath));
+      const occt = await occtImportJs();
+      const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'stepped.step', 'local');
+      const lowerFace = model.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95 && Math.abs(f.bounds.max[2] + 10) < 0.05)!;
+      expect(lowerFace).toBeTruthy();
+
+      const s1 = setSetup(emptyPlan(model), {name: 'Setup 1', marginSideMm: 2, marginTopMm: 0, marginBottomMm: 0}, env(model));
+      expect(s1.ok).toBe(true);
+      if (!s1.ok) return;
+      const bridge = freecadBridge(cmd, td, stepPath);
+      const p = setPlan(s1.plan, {
+        name: 'Face step around boss',
+        operations: [{
+          type: 'face', name: 'Face lower shelf', toolDescription: '10mm flat 3FL',
+          faceIds: [lowerFace.id], stepdownMm: 5, stepoverPercent: 60, spindleRpm: 12000, feedMmPerMin: 1000,
+        }],
+      }, env(model));
+      expect(p.ok).toBe(true);
+      if (!p.ok) return;
+
+      const t0 = Date.now();
+      const sim = await simulatePlanOperation(p.plan, p.plan.operations[0], model, bytes, {
+        bridge, gougeCheck: true, deviationCheck: true,
+      });
+      const ms = Date.now() - t0;
+      expect(sim.ok).toBe(true);
+      if (!sim.ok) return;
+
+      const issues = validateProgram(sim.gcode, sim.gcodeModel, sim.stockBox);
+      expect(issues.filter(i => i.severity == 'error')).toEqual([]);
+      expect(sim.gouge?.checked).toBe(true);
+      expect(sim.gouge?.ok).toBe(true);
+      expect(sim.gouge?.volumeMm3).toBe(0);
+      expect(sim.leftover?.checked).toBe(true);
+      expect(sim.leftover?.operations?.[0]?.inTolPercent).toBe(100);
+      expect(sim.deviations?.[0]?.verdict).toBe('pass');
+
+      // keepToolDown: false retracts out of the stock between passes; default keeps the tool down
+      const pRetract = setPlan(s1.plan, {
+        name: 'Face step retract',
+        operations: [{
+          type: 'face', name: 'Face lower shelf', toolDescription: '10mm flat 3FL',
+          faceIds: [lowerFace.id], stepdownMm: 5, stepoverPercent: 60, keepToolDown: false,
+          spindleRpm: 12000, feedMmPerMin: 1000,
+        }],
+      }, env(model));
+      expect(pRetract.ok).toBe(true);
+      if (!pRetract.ok) return;
+      const resRetract = await generateContourGCode(pRetract.plan, model, bytes, bridge);
+      expect(resRetract.ok).toBe(true);
+      const countRetracts = (gcode: string) => {
+        const gm = buildModel(gcode, {x: 0, y: 0, z: 5} as any);
+        return gm.moves.filter(m => m.kind == 0 && m.z0 < -0.1 && m.z1 > 0.5).length;
+      };
+      expect(countRetracts(resRetract.gcode)).toBeGreaterThan(countRetracts(sim.gcode));
+      // eslint-disable-next-line no-console
+      console.log(`face stepped test: ${ms} ms, gouge ${sim.gouge?.volumeMm3} mm³, leftover ${sim.leftover?.operations?.[0]?.inTolPercent}% in tol, retracts ${countRetracts(sim.gcode)} vs ${countRetracts(resRetract.gcode)}`);
+    } finally {
+      fs.rmSync(td, {recursive: true, force: true});
+    }
+  }, 120_000);
 });

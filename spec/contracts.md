@@ -128,10 +128,10 @@
     `stockInnerDiameterMm`, `workStockBounds`, `workModelBounds`), `tools` (`number`, `name`,
     `type`, `diameterMm` and optional geometry), `operations` (`id`, `name`, `type`, `toolNumber`,
     `faceIds`, `edgeFaces`, `side`, `cutDirection`, optional entry, depth, stepdown, stepover, stock
-    to leave, `toleranceMm`, `chamferWidthMm` and `extraDepthMm` (`chamfer` only, [R131]), speed,
-    feed and `contextOnly`), optional `gougeCheck` (default `false`, [R124]), optional
-    `deviationCheck` (default `false`; implies the gouge check, [R126]) and optional `planCheck`
-    (default `false`; plan-level result, [R130]).
+    to leave (axial for `face` [R147], radial for radial ops), `toleranceMm`, `chamferWidthMm` and
+    `extraDepthMm` (`chamfer` only, [R131]), speed, feed and `contextOnly`), optional `gougeCheck`
+    (default `false`, [R124]), optional `deviationCheck` (default `false`; implies the gouge check,
+    [R126]) and optional `planCheck` (default `false`; plan-level result, [R130]).
   - Response: `ok` (context-only operations do not count), `gcode` (without context-only
     operations), `operations` (`id`, `name`, `type`, `status` `ok`/`skipped`/`empty`/`error`,
     `message`, `moves`, `cycleTime`, `seconds`, `context: true` for context-only ones, `cached`
