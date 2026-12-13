@@ -170,12 +170,18 @@ def _expand_canned_drills(lines):
 
 
 def fluidnc_fixups(text, setup, tool_specs):
-    """FreeCAD `grbl` output -> FluidNC program: `(STOCK …)` comment, no `G43 Hn`, no canned drill
-    cycles (`G81`–`G83`/`G98`/`G99`), safe tool-change sequence once per tool change, sub-surface
-    rapids as `G1`, diagonal retracts split, `M5`/`M30`."""
+    """FreeCAD `grbl` output -> FluidNC program (aligned with FluidPost, [R116]):
+    `(STOCK …)` comment, safety reset `G0 <WCS> G17 G21 G40 G90 G94`, no `G43 Hn`, no canned drill
+    cycles (`G81`–`G83`/`G98`/`G99`), safe tool-change sequence (`G90 G0 Z<top+25>`, `M9`, `M5`,
+    `T<n> M6`, `G90 <WCS>`) once per tool change, `G4 P3` spindle spin-up dwell when starting from
+    stopped, sub-surface rapids as `G1`, diagonal retracts split, and safe end (`G90 G0 Z<top+25>`,
+    `M9`, `M5`, `M30`)."""
     sb_min = setup["workStockBounds"]["min"]
     sb_max = setup["workStockBounds"]["max"]
     stock_z_top = float(sb_max[2])
+    wcs = str(setup.get("wcs") or "G54").strip().upper()
+    if not re.match(r"^G5[4-9]$", wcs):
+        wcs = "G54"
     stock_shape = str(setup.get("stockShape") or "box").lower()
     stock_comment = (
         f"(STOCK L={float(sb_max[0]) - float(sb_min[0]):.3f} "
@@ -187,7 +193,7 @@ def fluidnc_fixups(text, setup, tool_specs):
     elif stock_shape == "cylinder":
         stock_comment += " SHAPE=CYLINDER"
     stock_comment += ")"
-    out = [stock_comment]
+    out = [stock_comment, f"G0 {wcs} G17 G21 G40 G90 G94"]
     pos = {"X": 0.0, "Y": 0.0, "Z": 1e9}
     feed = None
     tool_change_z = stock_z_top + 25.0
@@ -201,6 +207,9 @@ def fluidnc_fixups(text, setup, tool_specs):
         if re.match(r"^G43\s+H\d+$", s):
             continue
         if s.startswith("(Output Time") or s.startswith("(Document"):
+            continue
+        # Drop FreeCAD's bare preamble G21 / WCS lines (already in the FluidPost safety reset line)
+        if current_tool is None and (s == "G21" or s == wcs):
             continue
         if s.startswith("(T"):
             s = re.sub(r"\d{3}\)$", ")", s)
@@ -219,29 +228,37 @@ def fluidnc_fixups(text, setup, tool_specs):
                     continue
                 current_tool = t_num
                 # Emit FluidNC tool-change sequence for atc_tool_table / M6_macro:
-                # tool comments, safe Z retract, spindle stop, then T<n> M6 (which applies
-                # G43.1 Z<offset> from the tool table and pauses at M0 for manual swap).
+                # tool comments, safe Z retract, coolant/spindle stop, T<n> M6 (applies G43.1 Z<offset>
+                # from the tool table and pauses at M0 for manual swap), then re-assert G90 + WCS.
                 if clean_label:
                     out.append(f"({clean_label})")
                 out.append(tool_comment(t_info))
                 out.append(f"G90 G0 Z{tool_change_z:.3f}")
+                out.append("M9")
                 out.append("M5")
                 out.append(f"T{t_num} M6")
+                out.append(f"G90 {wcs}")
                 pos["Z"] = tool_change_z
                 feed = None
                 spindle_on = False
                 continue
 
         if re.match(r"^M0?[34]\b", s):
+            was_off = not spindle_on
             spindle_on = True
             last_spindle_cmd = s
-        elif re.match(r"^M0?5\b", s):
+            out.append(s)
+            if was_off:
+                out.append("G4 P3")
+            continue
+        if re.match(r"^M0?5\b", s):
             spindle_on = False
 
         words = {m.group(1): float(m.group(2)) for m in re.finditer(r"([XYZF])(-?\d+(?:\.\d+)?)", s)}
         if s.startswith(("G1 ", "G01 ", "G2 ", "G02 ", "G3 ", "G03 ")):
             if not spindle_on and last_spindle_cmd:
                 out.append(last_spindle_cmd)
+                out.append("G4 P3")
                 spindle_on = True
             if "F" in words:
                 feed = words["F"]
@@ -261,7 +278,7 @@ def fluidnc_fixups(text, setup, tool_specs):
             if k in words:
                 pos[k] = words[k]
         out.append(s)
-    out += ["M5", "M30"]
+    out += [f"G90 G0 Z{tool_change_z:.3f}", "M9", "M5", "M30"]
     return "\n".join(out) + "\n"
 
 

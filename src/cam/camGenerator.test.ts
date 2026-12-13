@@ -214,13 +214,13 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     const res = await generateContourGCode(p.plan, roundedModel, roundedBytes, realBridge);
     expect(res.ok).toBe(true);
     expect(res.tools).toEqual([{number: 1, name: '3mm flat 2FL', type: 'FLAT', diameterMm: 3}]);
-    expect(res.gcode).toContain('(STOCK L=10.000 W=10.000 H=10.000)');
+    expect(res.gcode).toContain('(STOCK L=10.000 W=10.000 H=10.000)\nG0 G54 G17 G21 G40 G90 G94');
     expect(res.gcode).toContain(
-        '(3mm flat 2FL)\n(TOOL T1 TYPE=FLAT D=3.000)\nG90 G0 Z25.000\nM5\nT1 M6',
+        '(3mm flat 2FL)\n(TOOL T1 TYPE=FLAT D=3.000)\nG90 G0 Z25.000\nM9\nM5\nT1 M6\nG90 G54\nM3 S14000\nG4 P3',
     );
     expect(res.gcode).not.toContain('(T1=T1 ');
     expect(res.gcode).not.toMatch(/G43\s+H/i);
-    expect(res.gcode).toContain('M5\nM30');
+    expect(res.gcode).toContain('G90 G0 Z25.000\nM9\nM5\nM30');
 
     const model = buildModel(res.gcode, {x: 0, y: 0, z: 0} as any);
     expect(model.tools[0]).toMatchObject({number: 1, description: '3mm flat 2FL', diameter: 3});
@@ -239,8 +239,8 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     if (!p2.ok) return;
     const res2 = await generateContourGCode(p2.plan, roundedModel, roundedBytes, realBridge);
     expect(res2.ok).toBe(true);
-    expect(res2.gcode).toContain('(3mm flat 2FL)\n(TOOL T1 TYPE=FLAT D=3.000)\nG90 G0 Z25.000\nM5\nT1 M6');
-    expect(res2.gcode).toContain('(6mm flat 3FL)\n(TOOL T2 TYPE=FLAT D=6.000)\nG90 G0 Z25.000\nM5\nT2 M6');
+    expect(res2.gcode).toContain('(3mm flat 2FL)\n(TOOL T1 TYPE=FLAT D=3.000)\nG90 G0 Z25.000\nM9\nM5\nT1 M6\nG90 G54');
+    expect(res2.gcode).toContain('(6mm flat 3FL)\n(TOOL T2 TYPE=FLAT D=6.000)\nG90 G0 Z25.000\nM9\nM5\nT2 M6\nG90 G54');
     const m2 = buildModel(res2.gcode, {x: 0, y: 0, z: 0} as any);
     expect(validateProgram(res2.gcode, m2, {x0: -5, y0: -5, x1: 5, y1: 5, top: 0, bottom: -10}).filter(i => i.severity == 'error')).toEqual([]);
 
@@ -1550,7 +1550,7 @@ describe('CAM chamfer generation ([R131])', () => {
       // (a) pocket rim, inside: tip 0.1 mm into the pocket at Z = -(1 + 0.1), climb (CCW), material removed
       const a = await simulatePlanOperation(p.plan, rimOp, model, block.bytes, {bridge, gougeCheck: true});
       if (!a.ok) throw new Error(a.error);
-      expect(a.gcode).toContain('(12mm 90deg chamfer)\n(TOOL T1 TYPE=CHAMFER D=12.000 ANGLE=90.00)\nG90 G0 Z25.000\nM5\nT1 M6');
+      expect(a.gcode).toContain('(12mm 90deg chamfer)\n(TOOL T1 TYPE=CHAMFER D=12.000 ANGLE=90.00)\nG90 G0 Z25.000\nM9\nM5\nT1 M6\nG90 G54');
       expect(a.gcode).toContain('G0 X-34.900 Y9.900');
       expect(a.gcode).toContain('G1 X-34.900 Y-9.900 Z-1.100 F600.000');  // first side runs -Y: CCW = climb inside
       const aMoves = cutMoves(a.gcode);

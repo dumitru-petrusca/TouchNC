@@ -314,12 +314,14 @@
   the loaded STEP bytes, active {CamSetup} transform/stock/origin/WCS, and supported operations over
   Electron IPC (`cam:generate-gcode`) to `scripts/touchnc_cam.py` run by `freecadcmd` (only
   operations missing from the [R133] toolpath cache are generated; a fully cached plan needs no
-  FreeCAD run, [R134]; `grbl` post-processor with FluidNC fixups: no `G43 Hn`, no canned drill
-  cycles `G81`–`G83`/`G98`/`G99` ([R149]), safe tool-change sequence `G90 G0 Z<stockTop+25>` / `M5`
-  / `T<n> M6` on each tool change for FluidNC `atc_tool_table` / `M6_macro`, sub-surface rapids
-  converted to `G1`, diagonal retracts split, TouchNC `(STOCK …)`, `(tool name)` and `(TOOL …)`
-  comments, `M5`/`M30`). On success, TouchNC replaces the tool table ({tools}) with the generated
-  program's tools and structured parameters (emptying unused slots, saving `tools.json` per [R122],
+  FreeCAD run, [R134]; `grbl` post-processor with FluidNC fixups: safety reset block
+  `G0 <WCS> G17 G21 G40 G90 G94` after `(STOCK …)`, no `G43 Hn`, no canned drill cycles
+  `G81`–`G83`/`G98`/`G99` ([R149]), safe tool-change sequence
+  `G90 G0 Z<stockTop+25>` / `M9` / `M5` / `T<n> M6` / `G90 <WCS>` on each tool change for FluidNC
+  `atc_tool_table` / `M6_macro`, `G4 P3` spindle spin-up dwell when starting a stopped spindle,
+  sub-surface rapids converted to `G1`, diagonal retracts split, TouchNC `(STOCK …)`, `(tool name)`
+  and `(TOOL …)` comments, safe end `G90 G0 Z<stockTop+25>` / `M9` / `M5` / `M30`). On success,
+  TouchNC replaces the tool table ({tools}) with the generated program's tools and structured
   and clearing old length measurements) and loads the generated program in memory into the `Program`
   tab ([R40]) for 3D preview, stock simulation and program check — never saving to SD or running
   automatically ([I1]); pressing `Run` uploads it to the SD card first before sending `$sd/run=`.

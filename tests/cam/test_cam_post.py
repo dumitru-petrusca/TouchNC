@@ -64,20 +64,35 @@ class AssembleTest(unittest.TestCase):
         prog = tcp.assemble_program(SETUP, self.specs, [self.p1, self.p2, self.p3, self.p4])
         out = prog.splitlines()
         self.assertEqual([ln for ln in out if ln.endswith(" M6")], ["T1 M6", "T2 M6", "T1 M6"])
-        self.assertEqual(out[0], "(STOCK L=20.000 W=20.000 H=10.000)")
-        self.assertEqual(out[1:3], ["(Machine: TouchNC FluidNC)", "(T1=6mm flat 3FL)"])
-        self.assertEqual(out[-2:], ["M5", "M30"])
+        self.assertEqual(out[0:2], ["(STOCK L=20.000 W=20.000 H=10.000)", "G0 G54 G17 G21 G40 G90 G94"])
+        self.assertEqual(out[2:4], ["(Machine: TouchNC FluidNC)", "(T1=6mm flat 3FL)"])
+        self.assertEqual(out[-4:], ["G90 G0 Z25.000", "M9", "M5", "M30"])
         self.assertIn("(TOOL T2 TYPE=CHAMFER D=12.000 ANGLE=90.00)", out)
-        # op 2 follows op 1 directly (no spindle stop or tool change between them)
+        # tool change: safe retract, coolant/spindle off, T<n> M6, G90 WCS, spindle start + 3 s spin-up dwell
+        tc1 = out.index("T1 M6")
+        self.assertEqual(out[tc1 - 3:tc1 + 4], ["G90 G0 Z25.000", "M9", "M5", "T1 M6", "G90 G54", "M3 S12000", "G4 P3"])
+        # op 2 follows op 1 directly (no spindle stop, dwell or tool change between them)
         i = out.index("(Outline)")
         self.assertEqual(out[i - 1], "G0 Z5.000")
         self.assertIn("M3 S15000", out)
+        # 3 tool starts from stopped -> 3 spin-up dwells
+        self.assertEqual(out.count("G4 P3"), 3)
 
     def test_single_op_program_is_a_complete_program(self):
         """[R134] [R133] the op's own blocks give the program a request with only that op produces"""
         prog = tcp.assemble_program(SETUP, self.specs, [self.p2]).splitlines()
-        self.assertEqual(prog[:4], ["(STOCK L=20.000 W=20.000 H=10.000)", "(Machine: TouchNC FluidNC)", "(T1=6mm flat 3FL)", "(Fixture: G54)"])
+        self.assertEqual(prog[:5], [
+            "(STOCK L=20.000 W=20.000 H=10.000)", "G0 G54 G17 G21 G40 G90 G94",
+            "(Machine: TouchNC FluidNC)", "(T1=6mm flat 3FL)", "(Fixture: G54)",
+        ])
+        # no redundant bare G21 / G54 lines in the preamble
+        self.assertNotIn("G21", prog[:prog.index("T1 M6")])
+        self.assertNotIn("G54", prog[:prog.index("T1 M6")])
         self.assertIn("T1 M6", prog)
+        # custom WCS (G55) is reflected in both safety reset line and post-M6 re-assert
+        prog55 = tcp.assemble_program({**SETUP, "wcs": "G55"}, self.specs, [self.p2]).splitlines()
+        self.assertEqual(prog55[1], "G0 G55 G17 G21 G40 G90 G94")
+        self.assertEqual(prog55[prog55.index("T1 M6") + 1], "G90 G55")
         self.assertEqual(tcp.assemble_program(SETUP, self.specs, []), "")
 
     def test_merge_gouge(self):

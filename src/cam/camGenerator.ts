@@ -495,7 +495,7 @@ export async function generateContourGCode(
     gcodeParts.forEach((part, idx) => {
       let lines = part.split('\n');
       if (idx < gcodeParts.length - 1) {
-        while (lines.length > 0 && /^(M5|M30)\b/.test(lines[lines.length - 1].trim())) lines.pop();
+        while (lines.length > 0 && /^(M5|M9|M30)\b/.test(lines[lines.length - 1].trim())) lines.pop();
       }
       if (idx > 0) {
         lines = lines.filter(l => !l.trim().startsWith('(STOCK '));
