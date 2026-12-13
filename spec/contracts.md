@@ -149,7 +149,7 @@
     `resolutionMm`, `maxMm`, `robustMaxMm`, `meanMm`, `minMm`, `inTolPercent`, `overPercent`,
     `underPercent`, `leftForLaterPercent`, `restPercent`, `undercutPercent`, `worst`; with
     `planCheck`, `plan` with the same statistics plus `opIds` and without attribution).
-  - Errors: missing `freecadcmd`, an invalid request or the `60 s` timeout return `ok: false` with
+  - Errors: missing `freecadcmd`, an invalid request or the `300 s` timeout return `ok: false` with
     `error`; the renderer never writes to the SD card or the controller through this bridge.
 - [C7] TouchNC CAM block in STEP files ([R136], [D12]): one ISO 10303-21 comment placed immediately
   before the final `END-ISO-10303-21;`:

@@ -603,7 +603,7 @@ GOUGE_TOL = tcp.GOUGE_TOL
 GOUGE_Z_BIN = 0.25        # ramps/helices are split into pieces of at most this Z drop
 GOUGE_SAGITTA = 0.004     # inscribed-polygon chord error for cutter circles and arcs (mm)
 GOUGE_MAX_LOCATIONS = tcp.GOUGE_MAX_LOCATIONS
-GOUGE_TIME_BUDGET = 25.0  # s; FreeCAD itself is killed by Electron after 60 s
+GOUGE_TIME_BUDGET = 90.0  # s; FreeCAD itself is killed by Electron after 300 s
 
 
 def _circle_steps(r, sweep):
@@ -1059,7 +1059,7 @@ LEFTOVER_MAX_POINTS_OP = 3000
 LEFTOVER_MIN_RES = 0.5
 LEFTOVER_RAY_MAX = 20.0
 LEFTOVER_LABEL_POINTS = 120  # labelled samples per request (shared by its operations)
-LEFTOVER_TIME_BUDGET = 15.0
+LEFTOVER_TIME_BUDGET = 60.0
 LEFTOVER_MAX_FACES = 8
 
 

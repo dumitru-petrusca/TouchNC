@@ -323,7 +323,7 @@
   program in memory into the `Program` tab ([R40]) for 3D preview, stock simulation and program
   check — never saving to SD or running automatically ([I1]); pressing `Run` uploads it to the SD
   card first before sending `$sd/run=`.
-  Timing: asynchronous Electron IPC with a `60 s` timeout; the button shows `Generating…` while in
+  Timing: asynchronous Electron IPC with a `300 s` timeout; the button shows `Generating…` while in
   flight.
   Order: operations emit in plan order, using each operation's setup coordinates and work offset.
   Overlap: one generation in flight at a time; disabled while {ProgramLocked} ([I1]).
@@ -530,7 +530,7 @@
   plus the shrink), and up to 8 largest locations (operation, centre X/Y/Z, Z range, volume, depth).
   `Generate G-code` ([R116]) does not request it.
   Timing: inside the FreeCAD run (about `2.5 s` for the 3,100-move recess pocket of `Body.STEP`);
-  stopped after `25 s` (over the operations not cached, [R133]) with `checked: false`.
+  stopped after `90 s` (over the operations not cached, [R133]) with `checked: false`.
   Order: after all operations are generated and before the response is written.
   Overlap: one check per FreeCAD run; operations are checked in plan order; cached per-operation
   results are reused.
@@ -580,7 +580,7 @@
   corners, narrow areas or slopes, or under an overhang), too shallow (most excess on floors),
   walls, or less than stock to leave), `pass`, or `unchecked` (stub type, no toolpath, no target
   faces, a failed or timed-out check, or outside Electron).
-  Timing: inside the FreeCAD run, after the gouge check; the leftover check stops after `15 s`
+  Timing: inside the FreeCAD run, after the gouge check; the leftover check stops after `60 s`
   (remaining operations `checked: false`). On the user's `Body.STEP` plan (rough pocket, finish
   contour, Woodruff slots) the whole setup takes about `13 s` in FreeCAD (gouge `5 s`, leftover
   `2.3 s` including the plan-level result); with its operations cached ([R133]), changing one of

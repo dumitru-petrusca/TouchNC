@@ -22,11 +22,11 @@ const path = require('path');
 const {stripCamBlock} = require('./stepFile.cjs');
 
 const CACHE_VERSION = 1;
-const FREECAD_TIMEOUT_MS = 60_000;
+const FREECAD_TIMEOUT_MS = 300_000;
 const ASSEMBLE_TIMEOUT_MS = 15_000;
 const CACHE_MAX_BYTES = 512 * 1024 * 1024;
 const CACHE_MAX_FILES = 4000;
-const CACHE_KEEP_RECENT_MS = 2 * 60_000;  // never evict entries a running request may still read
+const CACHE_KEEP_RECENT_MS = 10 * 60_000;  // never evict entries a running request may still read
 const CACHE_KINDS = ['ops', 'gouge', 'leftover'];
 const SCRIPT_FILES = ['touchnc_cam.py', 'touchnc_cam_post.py'];
 
@@ -206,7 +206,8 @@ function runProcess(cmd, args, env, timeoutMs) {
 function createCamService(opts) {
   const scriptDir = opts.scriptDir;
   const cacheDir = opts.cacheDir;
-  const timeoutMs = opts.timeoutMs ?? FREECAD_TIMEOUT_MS;
+  const envTimeoutS = Number(process.env.FREECAD_TIMEOUT_S);
+  const timeoutMs = opts.timeoutMs ?? (Number.isFinite(envTimeoutS) && envTimeoutS > 0 ? envTimeoutS * 1000 : FREECAD_TIMEOUT_MS);
   const maxBytes = opts.maxBytes ?? CACHE_MAX_BYTES;
   const maxFiles = opts.maxFiles ?? CACHE_MAX_FILES;
   const inflight = new Map();
@@ -324,7 +325,11 @@ function createCamService(opts) {
     const out = await runScript(cmd, 'touchnc_cam.py', {json, stepBytes}, timeoutMs);
     scheduleEviction();
     if (out.timedOut) {
-      return {ok: false, gcode: '', operations: [], error: `FreeCAD timed out after ${Math.round(timeoutMs / 1000)} s.`};
+      const detail = (out.run?.stderr || '').trim().split('\n').slice(-4).join(' | ');
+      return {
+        ok: false, gcode: '', operations: [],
+        error: `FreeCAD timed out after ${Math.round(timeoutMs / 1000)} s.${detail ? ` (${detail})` : ''}`,
+      };
     }
     if (out.result) return out.result;
     const detail = out.run.stderr.trim().split('\n').slice(-4).join(' | ');
