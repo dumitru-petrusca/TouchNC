@@ -8,8 +8,8 @@ import {simulateStock} from '../toolpath/stockSim';
 import {EvaluatedSetup, evaluateSetup, isRoundStock, OrientedBounds, StockShape, Vec3} from './camSetup';
 import type {ReplaceToolSpec} from '../machine/tools';
 import {
-  BORE_TOOL_TYPES, CHAMFER_TOOL_TYPES, DRILL_TOOL_TYPES, FACE_TOOL_TYPES, MachiningPlan, PlanOperation,
-  SPOT_DRILL_TOOL_TYPES, SUPPORTED_GENERATE_TYPES,
+  ADAPTIVE_TOOL_TYPES, BORE_TOOL_TYPES, CHAMFER_TOOL_TYPES, DRILL_TOOL_TYPES, FACE_TOOL_TYPES, MachiningPlan,
+  PlanOperation, SPOT_DRILL_TOOL_TYPES, SUPPORTED_GENERATE_TYPES,
 } from './machiningPlan';
 import {buildDeviations, CamLeftoverReport, mergeLeftoverReports, OpDeviation, planDeviation, PlanDeviation} from './camDeviation';
 
@@ -205,10 +205,10 @@ export function getCamBridge(): TouchNcCamBridge | undefined {
   return g && typeof g.generateGCode == 'function' ? g : undefined;
 }
 
-/** Operation types supported by the FreeCAD Electron generator ([R115]-[R118], [R121], [R131]). */
+/** Operation types supported by the FreeCAD Electron generator ([R115]-[R118], [R121], [R131], [R153]). */
 export {SUPPORTED_GENERATE_TYPES};
 
-/** Builds validated per-setup FreeCAD request payloads for supported plan operations ([R115]-[R118], [R121]). */
+/** Builds validated per-setup FreeCAD request payloads for supported plan operations ([R115]-[R118], [R121], [R131], [R153]). */
 export function buildContourRequests(
     plan: MachiningPlan,
     model: StepModel,
@@ -217,7 +217,7 @@ export function buildContourRequests(
 ): { ok: true, requests: CamGenerateRequest[], skipped: CamGenerateOpResult[] } | { ok: false, error: string } {
   const activeOps = plan.operations.filter(op => SUPPORTED_GENERATE_TYPES.has(op.type));
   if (activeOps.length == 0) {
-    return {ok: false, error: 'The plan has no face, contour, pocket, slot, chamfer, drill, spot_drill or bore operations to generate.'};
+    return {ok: false, error: 'The plan has no face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operations to generate.'};
   }
 
   // Assign stable tool numbers: real tool-table slot when present, else lowest free placeholder >= 1.
@@ -297,6 +297,12 @@ export function buildContourRequests(
         error: `Operation "${op.name}" needs a flat, bull-nose or ball endmill (it uses ${op.tool.type}).`,
       };
     }
+    if (op.type == 'adaptive' && op.tool.type != undefined && !ADAPTIVE_TOOL_TYPES.includes(op.tool.type)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a flat or bullnose endmill for adaptive clearing (it uses ${op.tool.type}).`,
+      };
+    }
     const num = toolNumberFor(op);
     if (!toolMap.has(num)) {
       toolMap.set(num, {
@@ -327,7 +333,7 @@ export function buildContourRequests(
       toolNumber: num,
       faceIds: [...op.faceIds],
       edgeFaces,
-      side: op.side ?? 'outside',
+      side: op.side ?? (op.type == 'adaptive' ? 'inside' : 'outside'),
       cutDirection: op.cutDirection ?? 'climb',
       ...(op.entryPoint ? {entryPoint: [...op.entryPoint] as [number, number]} : {}),
       ...(op.entryFaceId != undefined ? {entryFaceId: op.entryFaceId} : {}),
@@ -351,7 +357,7 @@ export function buildContourRequests(
   const skipped: CamGenerateOpResult[] = [];
   for (const op of plan.operations) {
     if (!SUPPORTED_GENERATE_TYPES.has(op.type)) {
-      skipped.push({id: op.id, name: op.name, type: op.type, status: 'skipped', message: 'Skipped (only face, contour, pocket, slot, chamfer, drill, spot_drill and bore supported)'});
+      skipped.push({id: op.id, name: op.name, type: op.type, status: 'skipped', message: 'Skipped (only face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill and bore supported)'});
       continue;
     }
     const payload = opPayloads.get(op.id)!;

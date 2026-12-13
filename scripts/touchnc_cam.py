@@ -1,4 +1,4 @@
-"""TouchNC <-> FreeCAD CAM toolpath generator ([R115]-[R118], [R121], [R131], [R147], [R149], [R151]).
+"""TouchNC <-> FreeCAD CAM toolpath generator ([R115]-[R118], [R121], [R131], [R147], [R149], [R151], [R153]).
 
 Run:
   TOUCHNC_CAM_IN=plan.json TOUCHNC_CAM_OUT=result.json freecadcmd scripts/touchnc_cam.py
@@ -8,6 +8,7 @@ Transforms the STEP model rigidly into the active CamSetup's work coordinate sys
   - `face`: FreeCAD Path.Op.MillFace (explicit top planar faces or whole stock top)
   - `contour`: FreeCAD Path.Op.Profile
   - `pocket`: FreeCAD Path.Op.PocketShape
+  - `adaptive`: FreeCAD Path.Op.Adaptive (constant-engagement inside/outside clearing)
   - `slot` (open, non-Woodruff): FreeCAD Path.Op.PocketShape
   - `slot` (Woodruff / undercut): exact B-rep radial-entry undercut generator with 3D solid
     collision checks on the vertical plunge/retract corridor and shank clearance
@@ -1293,14 +1294,18 @@ def gouge_check_op(spec, op, tool, st):
         swept_union = {}  # (h0, radius) of the cap-reaching slice -> 2D union of lower levels
         seen_xy = {}      # (h0, radius) -> set of rounded XY piece keys already unioned at lower Z
         for z, lv in sorted(levels.items()):
-            # Filter level pieces to part XY bbox once per level
+            # Filter level pieces to part XY bbox padded by LEFTOVER_RAY_MAX so outside cuts
+            # (with stockToLeaveMm > 0 or outside adaptive roughing) are kept in op_bands for
+            # leftover_check; _level_mesh_prefilter still skips 3D booleans for non-touching slices.
+            xy_pad = LEFTOVER_RAY_MAX
             lv_in = []
             for pc in lv:
                 if pc[0] == "line":
                     xs = (pc[2][0], pc[3][0]); ys = (pc[2][1], pc[3][1])
                 else:
                     xs = (pc[2] - pc[4], pc[2] + pc[4]); ys = (pc[3] - pc[4], pc[3] + pc[4])
-                if min(xs) - r_max > bb.XMax or max(xs) + r_max < bb.XMin or min(ys) - r_max > bb.YMax or max(ys) + r_max < bb.YMin:
+                if (min(xs) - r_max > bb.XMax + xy_pad or max(xs) + r_max < bb.XMin - xy_pad
+                        or min(ys) - r_max > bb.YMax + xy_pad or max(ys) + r_max < bb.YMin - xy_pad):
                     continue
                 lv_in.append(pc)
             if not lv_in:
@@ -1891,10 +1896,10 @@ def _faces_sharing(shape, faces, edge, exclude=None):
 
 
 def target_faces(spec, faces, shape, edge_objs):
-    """1-based ids of the faces an operation finishes ([R126]): its faceIds (a contour's horizontal
-    outline face is replaced by the walls hanging from that outline on the cut side; a pocket floor
-    adds the walls rising from it) plus the walls hanging from its edges (and, for pockets, the
-    floors at their foot)."""
+    """1-based ids of the faces an operation finishes ([R126]): its faceIds (a contour's or outside
+    adaptive's horizontal outline face is replaced by the walls hanging from that outline on the cut
+    side; a pocket, slot, or inside adaptive floor adds the walls rising from it) plus the walls
+    hanging from its edges (and, for pockets/slots/inside adaptive, the floors at their foot)."""
     t_type = spec["type"]
     ids = set()
     face_ids = [int(i) for i in spec.get("faceIds", []) if 1 <= int(i) <= len(faces)]
@@ -1906,22 +1911,33 @@ def target_faces(spec, faces, shape, edge_objs):
             i for i, f in enumerate(faces, 1)
             if is_horizontal_plane(f, +1) and abs(f.BoundBox.ZMax - z_top) < 0.05
         )
-    side = str(spec.get("side") or "outside").lower()
+    default_side = "inside" if t_type == "adaptive" else "outside"
+    side = str(spec.get("side") or default_side).lower()
+    is_inside_clear = t_type in ("pocket", "slot") or (t_type == "adaptive" and side == "inside")
+    is_outside_outline = t_type == "contour" or (t_type == "adaptive" and side == "outside")
     for fid in face_ids:
         f = faces[fid - 1]
         fz = f.BoundBox.ZMax
-        if t_type == "contour" and is_horizontal_plane(f):
+        if is_outside_outline and is_horizontal_plane(f):
             inner = [w for w in f.Wires if not w.isSame(f.OuterWire)]
-            wires = inner if side == "inside" and inner else [f.OuterWire]
+            wires = inner if (t_type == "contour" and side == "inside" and inner) else [f.OuterWire]
+            found_hanging = False
             for w in wires:
                 for e in w.Edges:
                     for g in _faces_sharing(shape, faces, e, exclude=fid):
                         gf = faces[g - 1]
                         if not is_horizontal_plane(gf) and gf.BoundBox.ZMin < fz - 0.05:
                             ids.add(g)
+                            found_hanging = True
+            if not found_hanging and t_type == "adaptive":
+                for e in f.OuterWire.Edges:
+                    for g in _faces_sharing(shape, faces, e, exclude=fid):
+                        gf = faces[g - 1]
+                        if not is_horizontal_plane(gf) and gf.BoundBox.ZMax > fz + 0.05:
+                            ids.add(g)
             continue
         ids.add(fid)
-        if t_type in ("pocket", "slot") and is_horizontal_plane(f, 1):
+        if is_inside_clear and is_horizontal_plane(f, 1):
             for e in f.Edges:
                 for g in _faces_sharing(shape, faces, e, exclude=fid):
                     gf = faces[g - 1]
@@ -1934,7 +1950,7 @@ def target_faces(spec, faces, shape, edge_objs):
             if is_horizontal_plane(gf) or gf.BoundBox.ZMin >= ez - 0.05 or gf.BoundBox.ZMax > ez + 0.05:
                 continue
             ids.add(g)
-            if t_type in ("pocket", "slot"):
+            if is_inside_clear:
                 for e2 in gf.Edges:
                     if abs(e2.BoundBox.ZMax - gf.BoundBox.ZMin) > 0.05:
                         continue
@@ -2408,6 +2424,15 @@ def is_internal_cylinder(face):
     n = face.normalAt(um, vm)
     c = face.Surface.Center
     return (c.x - p.x) * n.x + (c.y - p.y) * n.y > 0.0
+
+
+# ---- Adaptive clearing ([R153]) ---------------------------------------------------------------
+ADAPTIVE_TOOL_TYPES = ("FLAT", "BULL")
+ADAPTIVE_DEFAULT_STEPOVER = 20.0
+ADAPTIVE_TOLERANCE_MM = 0.08     # mm: fast Adaptive2d calculation while staying well within 0.02 mm wall accuracy
+ADAPTIVE_KEEP_DOWN_RATIO = 3.0   # keep tool down on cleared-area links up to 3x direct distance
+ADAPTIVE_HELIX_RAMP_ANGLE = 5.0  # deg: helical ramp entry angle
+ADAPTIVE_LIFT_DISTANCE = 0.0     # mm: stay at cut level on cleared links (matches FreeCAD default)
 
 
 # ---- Chamfer ([R131]) -------------------------------------------------------------------------
@@ -3137,6 +3162,248 @@ def main():
 
         return configure_and_recompute((model, pocket_sub))
 
+    def build_adaptive_op(spec, face_ids, edge_names_list, edge_objs):
+        """Builds a FreeCAD Path.Op.Adaptive constant-engagement roughing operation ([R153]).
+        Supports `side = 'inside'` (pocket clearing of floors, vertical walls, or closed edge loops,
+        including open-sky/overhang/tube-bore helpers) and `side = 'outside'` (roughing around a
+        boss or part perimeter from the stock boundary, using `UseOutline = True`)."""
+        import Path.Op.Adaptive as AdaptiveOp
+
+        t_num = int(spec["toolNumber"])
+        if t_num not in tool_specs:
+            raise ValueError(f"Tool T{t_num} has no valid diameter.")
+        tool = tool_specs[t_num]
+        if tool["type"] not in ADAPTIVE_TOOL_TYPES:
+            raise ValueError(
+                f"Adaptive clearing needs a flat or bullnose endmill; T{t_num} ({tool['name']}) is {tool['type']}."
+            )
+        tool_dia = float(tool["diameterMm"])
+        stock_leave = max(0.0, float(spec.get("stockToLeaveMm") or 0.0))
+        side = "Outside" if str(spec.get("side") or "inside").lower() == "outside" else "Inside"
+        stepover = (
+            float(spec["stepoverPercent"])
+            if spec.get("stepoverPercent") is not None
+            else ADAPTIVE_DEFAULT_STEPOVER
+        )
+        stepover = max(1.0, min(100.0, stepover))
+        keep_down = ADAPTIVE_KEEP_DOWN_RATIO if spec.get("keepToolDown", True) is not False else 0.0
+        if str(spec.get("cutDirection") or "climb").lower() == "conventional":
+            spec["_message"] = "Adaptive clearing always uses climb milling."
+
+        def configure_and_recompute(base_pair, explicit_start, target_final, op_name_suffix=""):
+            op = AdaptiveOp.Create(f"Op{spec['id']}{op_name_suffix}", parentJob=job)
+            op.Label = str(spec.get("name") or f"Adaptive {spec['id']}")
+            op.ToolController = tc_for(spec)
+            op.Base = [base_pair]
+            op.Side = side
+            op.OperationType = "Clearing"
+            op.UseOutline = side == "Outside"
+            op.FinishingProfile = True
+            op.Tolerance = ADAPTIVE_TOLERANCE_MM
+            op.StepOverPercent = stepover
+            op.StockToLeave = stock_leave
+            op.KeepToolDownRatio = keep_down
+            op.LiftDistance = ADAPTIVE_LIFT_DISTANCE
+            op.HelixMaxRampAngle = ADAPTIVE_HELIX_RAMP_ANGLE
+            op.HelixMaxDiameterPercent = 100
+            op.HelixMinDiameterPercent = 10
+            if spec.get("stepdownMm") is not None and float(spec["stepdownMm"]) > 0:
+                clear_expr(op, "StepDown", float(spec["stepdownMm"]))
+            if explicit_start is not None:
+                clear_expr(op, "StartDepth", explicit_start)
+            if target_final is not None:
+                clear_expr(op, "FinalDepth", target_final)
+            doc.recompute()
+            return op
+
+        if side == "Outside":
+            if edge_names_list:
+                base_pair = (model, edge_names_list)
+                ref_top = max(e.BoundBox.ZMax for e in edge_objs)
+            elif face_ids:
+                base_pair = (model, [f"Face{i}" for i in face_ids])
+                ref_top = max(faces[i - 1].BoundBox.ZMax for i in face_ids)
+            else:
+                import TechDraw
+                outline_wire = TechDraw.findShapeOutline(shape, 1, FreeCAD.Vector(0, 0, 1))
+                outline_face = Part.Face(outline_wire)
+                helper = doc.addObject("Part::Feature", f"AdaptiveOutline_{spec['id']}")
+                helper.Shape = outline_face
+                job.Model.addObject(helper)
+                base_pair = (helper, ["Face1"])
+                ref_top = float(mb_max[2])
+
+            explicit_start = stock_z_top if abs(ref_top - float(mb_max[2])) < 0.05 else ref_top
+            target_final = None
+            if spec.get("depthMm") is not None and float(spec["depthMm"]) > 0:
+                target_final = ref_top - float(spec["depthMm"])
+                spec["_targetZMin"] = target_final
+            elif edge_objs and face_ids:
+                floor_z = min(faces[i - 1].BoundBox.ZMin for i in face_ids)
+                if floor_z < ref_top - 0.05:
+                    target_final = floor_z
+            elif face_ids:
+                # Infer bottom Z from hanging walls of a selected top face or selected vertical walls
+                wall_mins = []
+                for fid in face_ids:
+                    f = faces[fid - 1]
+                    if is_horizontal_plane(f):
+                        fz = f.BoundBox.ZMax
+                        for e in f.OuterWire.Edges:
+                            for g in _faces_sharing(shape, faces, e, exclude=fid):
+                                gf = faces[g - 1]
+                                if not is_horizontal_plane(gf) and gf.BoundBox.ZMin < fz - 0.05:
+                                    wall_mins.append(gf.BoundBox.ZMin)
+                    elif is_vertical_wall(f):
+                        wall_mins.append(f.BoundBox.ZMin)
+                target_final = min(wall_mins) if wall_mins else float(mb_min[2])
+            else:
+                target_final = float(mb_min[2])
+            if target_final is not None and target_final >= explicit_start - 1e-4:
+                target_final = float(mb_min[2])
+            return configure_and_recompute(base_pair, explicit_start, target_final)
+
+        # Inside clearing: floor faces, vertical walls, or closed edge loops
+        if not face_ids and not edge_names_list:
+            raise ValueError("Adaptive clearing requires target face(s) or edge loop(s).")
+
+        floor_ids = [i for i in face_ids if is_horizontal_plane(faces[i - 1], +1)]
+        wall_ids = [i for i in face_ids if is_vertical_wall(faces[i - 1])]
+        extra_non_floor_ids = []
+        if floor_ids:
+            floor_edges = [e for i in floor_ids for e in faces[i - 1].Edges]
+            kept_face_ids = []
+            for i in face_ids:
+                if i in floor_ids:
+                    kept_face_ids.append(i)
+                elif is_vertical_wall(faces[i - 1]) and any(
+                    any(fe.isSame(we) for fe in floor_edges) for we in faces[i - 1].Edges
+                ):
+                    continue  # redundant sidewall of an already-selected floor face
+                else:
+                    kept_face_ids.append(i)
+                    extra_non_floor_ids.append(i)
+            adap_sub = [f"Face{i}" for i in kept_face_ids]
+        elif face_ids:
+            adap_sub = [f"Face{i}" for i in face_ids]
+        else:
+            adap_sub = edge_names_list
+
+        coplanar_floors = (
+            bool(floor_ids)
+            and not extra_non_floor_ids
+            and (max(faces[i - 1].BoundBox.ZMax for i in floor_ids) - min(faces[i - 1].BoundBox.ZMin for i in floor_ids)) < 0.05
+        )
+        if wall_ids:
+            pocket_top = max(faces[i - 1].BoundBox.ZMax for i in wall_ids)
+        elif floor_ids:
+            floor_z = min(faces[i - 1].BoundBox.ZMin for i in floor_ids)
+            frontier = [faces[i - 1] for i in floor_ids]
+            seen_ids = set(floor_ids)
+            rising_tops = []
+            for _ in range(2):
+                f_edges = [e for f in frontier for e in f.Edges]
+                nxt = []
+                for idx, f in enumerate(faces, 1):
+                    if idx in seen_ids:
+                        continue
+                    if f.BoundBox.ZMax > floor_z + 0.05 and not is_horizontal_plane(f, +1) and not is_horizontal_plane(f, -1):
+                        if any(any(fe.isSame(we) for fe in f_edges) for we in f.Edges):
+                            seen_ids.add(idx)
+                            rising_tops.append(f.BoundBox.ZMax)
+                            nxt.append(f)
+                frontier = nxt
+                if not frontier:
+                    break
+            pocket_top = max(rising_tops) if rising_tops else stock_z_top
+        elif edge_objs:
+            pocket_top = max(e.BoundBox.ZMax for e in edge_objs)
+        else:
+            pocket_top = float(mb_max[2])
+
+        target_final = None
+        explicit_start = pocket_top
+        if coplanar_floors:
+            floor_z = min(faces[i - 1].BoundBox.ZMin for i in floor_ids)
+            target_final = floor_z
+            if spec.get("depthMm") is not None and float(spec["depthMm"]) > 0:
+                depth = float(spec["depthMm"])
+                cand_start = min(stock_z_top, floor_z + depth)
+                explicit_start = cand_start if cand_start > floor_z + 0.01 else max(pocket_top, stock_z_top)
+            else:
+                explicit_start = max(pocket_top, floor_z + 0.1)
+        elif spec.get("depthMm") is not None and float(spec["depthMm"]) > 0:
+            depth = float(spec["depthMm"])
+            target_final = pocket_top - depth
+            if floor_ids and stock_z_top > pocket_top + 0.05:
+                floor_z = min(faces[i - 1].BoundBox.ZMin for i in floor_ids)
+                if abs((stock_z_top - depth) - floor_z) < 0.05:
+                    target_final = floor_z
+            if not floor_ids:
+                spec["_targetZMin"] = target_final
+        elif wall_ids:
+            target_final = min(faces[i - 1].BoundBox.ZMin for i in wall_ids)
+        elif not face_ids and edge_objs:
+            adj_wall_bots = [
+                f.BoundBox.ZMin for f in faces
+                if is_vertical_wall(f)
+                and f.BoundBox.ZMin < pocket_top - 0.05
+                and any(any(ee.isSame(we) for ee in edge_objs) for we in f.Edges)
+            ]
+            if adj_wall_bots:
+                target_final = min(adj_wall_bots)
+
+        if coplanar_floors:
+            floor_z = min(faces[i - 1].BoundBox.ZMin for i in floor_ids)
+            helper_faces, used_helper, used_skip = build_open_sky_pocket_faces(
+                floor_ids, floor_z, explicit_start, tool_dia, stock_leave, use_tube_skip=True
+            )
+            if used_helper and helper_faces:
+                helper = doc.addObject("Part::Feature", f"AdaptiveGeo_{spec['id']}")
+                helper.Shape = Part.makeCompound(helper_faces) if len(helper_faces) > 1 else helper_faces[0]
+                job.Model.addObject(helper)
+                op = configure_and_recompute(
+                    (helper, [f"Face{i}" for i in range(1, len(helper_faces) + 1)]),
+                    explicit_start,
+                    target_final,
+                )
+                cut_cnt = sum(1 for c in op.Path.Commands if c.Name in ("G1", "G01", "G2", "G02", "G3", "G03"))
+                if cut_cnt == 0 and used_skip:
+                    op.Active = False
+                    helper_faces2, used2, _ = build_open_sky_pocket_faces(
+                        floor_ids, floor_z, explicit_start, tool_dia, stock_leave, use_tube_skip=False
+                    )
+                    if used2 and helper_faces2:
+                        helper2 = doc.addObject("Part::Feature", f"AdaptiveGeo_{spec['id']}_full")
+                        helper2.Shape = Part.makeCompound(helper_faces2) if len(helper_faces2) > 1 else helper_faces2[0]
+                        job.Model.addObject(helper2)
+                        return configure_and_recompute(
+                            (helper2, [f"Face{i}" for i in range(1, len(helper_faces2) + 1)]),
+                            explicit_start,
+                            target_final,
+                            "_full",
+                        )
+                return op
+
+        if not face_ids and edge_objs:
+            loop_faces = build_edge_loop_air_skip_faces(edge_objs, tool_dia, stock_leave)
+            if loop_faces:
+                helper = doc.addObject("Part::Feature", f"AdaptiveGeo_{spec['id']}")
+                helper.Shape = Part.makeCompound(loop_faces) if len(loop_faces) > 1 else loop_faces[0]
+                job.Model.addObject(helper)
+                op = configure_and_recompute(
+                    (helper, [f"Face{i}" for i in range(1, len(loop_faces) + 1)]),
+                    explicit_start,
+                    target_final,
+                )
+                cut_cnt = sum(1 for c in op.Path.Commands if c.Name in ("G1", "G01", "G2", "G02", "G3", "G03"))
+                if cut_cnt > 0:
+                    return op
+                op.Active = False
+                return configure_and_recompute((model, adap_sub), explicit_start, target_final, "_full")
+
+        return configure_and_recompute((model, adap_sub), explicit_start, target_final)
+
     def edge_index(e):
         idx = shape_idx.edge_index(e)
         if idx is not None:
@@ -3837,7 +4104,7 @@ def main():
         if side.get("_chamferDesignIdx"):
             spec["_chamferDesign"] = [([shape.Edges[i - 1] for i in idxs], w, d) for idxs, w, d in side["_chamferDesignIdx"]]
 
-    # ---- Operations (`face`, `contour`, `pocket`, `slot`, `chamfer`, `drill`, `spot_drill`, `bore`) --
+    # ---- Operations (`face`, `adaptive`, `contour`, `pocket`, `slot`, `chamfer`, `drill`, `spot_drill`, `bore`) --
     cache = tcp.Cache(plan.get("cache"))
     results = []
     posts = []        # post blocks of the G-code ops, in plan order
@@ -3849,7 +4116,7 @@ def main():
             r["context"] = True  # earlier op generated only for the cumulative leftover check ([R126])
         t1 = time.time()
         if spec["type"] not in tcp.SUPPORTED_TYPES:
-            r.update(status="skipped", message="Skipped (only face, contour, pocket, slot, chamfer, drill, spot_drill and bore supported)")
+            r.update(status="skipped", message="Skipped (only face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill and bore supported)")
             r["seconds"] = 0.0
             results.append(r)
             continue
@@ -3933,6 +4200,9 @@ def main():
 
             elif spec["type"] == "pocket":
                 op = build_pocket_op(spec, f"Pocket {spec['id']}", face_ids, edge_names_list, edge_objs)
+
+            elif spec["type"] == "adaptive":
+                op = build_adaptive_op(spec, face_ids, edge_names_list, edge_objs)
 
             elif spec["type"] == "chamfer":
                 op = build_chamfer_ops(spec, face_ids, edge_objs)

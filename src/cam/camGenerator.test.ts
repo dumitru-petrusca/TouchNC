@@ -2598,3 +2598,204 @@ describe('[R151] helical bore (Path.Op.Helix)', () => {
     }
   }, 240_000);
 });
+
+describe('[R153] adaptive clearing (Path.Op.Adaptive)', () => {
+  test('[E84] [R153] validates tool types for adaptive clearing and defaults side to inside', () => {
+    // Accepts FLAT, BULL, and untyped tools (with diameter)
+    for (const tool of [
+      {toolDescription: '6mm flat 3FL'},
+      {toolDescription: '6mm bull 3FL'},
+      {toolDescription: 'custom roughing cutter', toolDiameterMm: 6},
+    ]) {
+      const p = setPlan(emptyPlan(roundedModel), {
+        name: 'Adaptive ok',
+        operations: [{type: 'adaptive', name: 'Adaptive pocket', ...tool, faceIds: [6], stepoverPercent: 20}],
+      }, env());
+      expect(p.ok).toBe(true);
+      if (!p.ok) continue;
+      const built = buildContourRequests(p.plan, roundedModel, roundedBytes);
+      expect(built.ok).toBe(true);
+      if (built.ok) {
+        expect(built.requests[0].operations[0].side).toBe('inside');
+      }
+    }
+
+    // Rejects unsuitable tool types before running FreeCAD
+    for (const badTool of [
+      '6mm drill',
+      '12mm woodruff 4mm',
+      '12mm 90deg chamfer',
+      '6mm 60deg v-bit',
+      '6mm ball 2FL',
+      '6mm spot drill',
+      'M6 tap',
+    ]) {
+      const p = setPlan(emptyPlan(roundedModel), {
+        name: 'Adaptive bad tool',
+        operations: [{type: 'adaptive', name: 'Bad adaptive', toolDescription: badTool, toolDiameterMm: 6, faceIds: [6]}],
+      }, env());
+      expect(p.ok).toBe(true);
+      if (!p.ok) continue;
+      const built = buildContourRequests(p.plan, roundedModel, roundedBytes);
+      expect(built.ok).toBe(false);
+      if (!built.ok) {
+        expect(built.error).toContain('Bad adaptive');
+      }
+    }
+  });
+
+  test('[E84] [R153] adaptive clearing of closed pockets produces helical ramp, zero gouge, accurate leftover and clean stock sim', async () => {
+    const cmd = findFreeCadForTest();
+    if (!cmd) return;
+    const td = fs.mkdtempSync(path.join(os.tmpdir(), 'touchnc-adaptive-in-'));
+    try {
+      const stepPath = path.join(td, 'pockets.step');
+      const mk = path.join(td, 'mk.py');
+      fs.writeFileSync(mk, [
+        'import FreeCAD, Part',
+        'from FreeCAD import Vector as V',
+        'box = Part.makeBox(80, 40, 20, V(-40, -20, -20))',
+        'rect = Part.makeBox(30, 20, 8, V(-30, -10, -8))',
+        'cyl = Part.makeCylinder(8, 6, V(20, 0, -6))',
+        `box.cut(rect).cut(cyl).removeSplitter().exportStep(${JSON.stringify(stepPath)})`,
+      ].join('\n'));
+      expect(spawnSync(cmd, [mk], {timeout: 30_000}).status).toBe(0);
+
+      const bytes = new Uint8Array(fs.readFileSync(stepPath));
+      const occt = await occtImportJs();
+      const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'pockets.step', 'local');
+      const cylFloor = model.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95 && Math.abs(f.bounds.min[2] + 6) < 0.05)!;
+      const rectFloor = model.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95 && Math.abs(f.bounds.min[2] + 8) < 0.05)!;
+      expect(cylFloor && rectFloor).toBeTruthy();
+
+      const p = setPlan(emptyPlan(model), {
+        name: 'Adaptive pockets',
+        operations: [
+          {
+            type: 'adaptive', name: 'Adaptive cyl', toolDescription: '6mm flat 3FL',
+            faceIds: [cylFloor.id], depthMm: 6, stepdownMm: 3, stepoverPercent: 20,
+            stockToLeaveMm: 0.2, spindleRpm: 12000, feedMmPerMin: 800,
+          },
+          {
+            type: 'adaptive', name: 'Adaptive rect', toolDescription: '6mm flat 3FL',
+            faceIds: [rectFloor.id], depthMm: 8, stepdownMm: 4, stepoverPercent: 20,
+            stockToLeaveMm: 0.2, spindleRpm: 12000, feedMmPerMin: 800,
+          },
+        ],
+      }, env(model));
+      expect(p.ok).toBe(true);
+      if (!p.ok) return;
+
+      const t0 = Date.now();
+      const sim = await simulatePlanOperations(p.plan, p.plan.operations, model, bytes, {
+        bridge: freecadBridge(cmd, td, stepPath),
+        gougeCheck: true,
+        deviationCheck: true,
+      });
+      const elapsedMs = Date.now() - t0;
+      if (!sim.ok) throw new Error(sim.error);
+
+      expect(elapsedMs).toBeLessThan(30_000);
+      expect(sim.opResults?.every(o => o.status == 'ok' && (o.moves ?? 0) > 100)).toBe(true);
+      // Helical ramp entry: descending arc moves (G3 ... Z...)
+      const helicalMoves = sim.gcodeModel.moves.filter(m => m.arc && m.z1 < m.z0 - 1e-4);
+      expect(helicalMoves.length).toBeGreaterThan(0);
+
+      // 0 FluidNC validator errors and positive stock removal
+      const issues = validateProgram(sim.gcode, sim.gcodeModel, sim.stockBox);
+      expect(issues.filter(i => i.severity == 'error')).toEqual([]);
+      expect(sim.stockMesh.removedVolume).toBeGreaterThan(1000);
+
+      // Gouge free & accurate leftover matching stockToLeaveMm = 0.2
+      expect(sim.gouge?.checked).toBe(true);
+      expect(sim.gouge?.ok).toBe(true);
+      expect(sim.gouge?.volumeMm3).toBe(0);
+      const cylDev = sim.deviations?.find(d => d.opName == 'Adaptive cyl');
+      expect(cylDev?.verdict).toBe('pass');
+      expect(cylDev?.leftover?.robustMaxMm).toBeCloseTo(0.2, 1);
+
+      // keepToolDown: false retracts out of stock more often than default keepToolDown: true
+      const retractsOf = async (keepToolDown?: boolean) => {
+        const pr = setPlan(emptyPlan(model), {
+          name: 'Adaptive KTD',
+          operations: [{
+            type: 'adaptive', name: 'Adaptive rect', toolDescription: '6mm flat 3FL',
+            faceIds: [rectFloor.id], depthMm: 8, stepdownMm: 4, stepoverPercent: 20, stockToLeaveMm: 0.2,
+            ...(keepToolDown != undefined ? {keepToolDown} : {}),
+          }],
+        }, env(model));
+        if (!pr.ok) throw new Error(pr.error);
+        const r = await generateContourGCode(pr.plan, model, bytes, freecadBridge(cmd, td, stepPath));
+        expect(r.ok).toBe(true);
+        const g = buildModel(r.gcode, {x: 0, y: 0, z: 5} as any);
+        return g.moves.filter(m => m.kind == 0 && m.z0 < -0.05 && m.z1 > 0).length;
+      };
+      const downRetracts = await retractsOf(true);
+      const eachPassRetracts = await retractsOf(false);
+      expect(eachPassRetracts).toBeGreaterThan(downRetracts);
+    } finally {
+      fs.rmSync(td, {recursive: true, force: true});
+    }
+  }, 120_000);
+
+  test('[E84] [R153] adaptive outside clearing roughs around a block from stock boundary with zero gouge and accurate wall leftover', async () => {
+    const cmd = findFreeCadForTest();
+    if (!cmd) return;
+    const td = fs.mkdtempSync(path.join(os.tmpdir(), 'touchnc-adaptive-out-'));
+    try {
+      const stepPath = path.join(td, 'block.step');
+      const mk = path.join(td, 'mk.py');
+      fs.writeFileSync(mk, [
+        'import FreeCAD, Part',
+        `Part.makeBox(40, 30, 15, FreeCAD.Vector(-20, -15, -15)).exportStep(${JSON.stringify(stepPath)})`,
+      ].join('\n'));
+      expect(spawnSync(cmd, [mk], {timeout: 30_000}).status).toBe(0);
+
+      const bytes = new Uint8Array(fs.readFileSync(stepPath));
+      const occt = await occtImportJs();
+      const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'block.step', 'local');
+      const top = model.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95 && Math.abs(f.bounds.max[2]) < 0.05)!;
+      expect(top).toBeTruthy();
+
+      const s = setSetup(emptyPlan(model), {name: 'Setup 1', marginSideMm: 10, marginTopMm: 0, marginBottomMm: 0}, env(model));
+      if (!s.ok) throw new Error(s.error);
+      const p = setPlan(s.plan, {
+        name: 'Adaptive outside',
+        operations: [{
+          type: 'adaptive', name: 'Outside rough', toolDescription: '6mm flat 3FL',
+          faceIds: [top.id], side: 'outside', depthMm: 10, stepdownMm: 5,
+          stepoverPercent: 20, stockToLeaveMm: 0.2, spindleRpm: 12000, feedMmPerMin: 800,
+        }],
+      }, env(model));
+      expect(p.ok).toBe(true);
+      if (!p.ok) return;
+
+      const sim = await simulatePlanOperation(p.plan, p.plan.operations[0], model, bytes, {
+        bridge: freecadBridge(cmd, td, stepPath),
+        gougeCheck: true,
+        deviationCheck: true,
+      });
+      if (!sim.ok) throw new Error(sim.error);
+
+      expect(sim.opResults?.[0].status).toBe('ok');
+      // Clearing moves extend outside the 40x30 block (|X| > 20 or |Y| > 15)
+      const outsideMoves = sim.gcodeModel.moves.filter(
+          m => m.kind != 0 && m.z1 < -0.5 && (Math.abs(m.x1) > 20.1 || Math.abs(m.y1) > 15.1));
+      expect(outsideMoves.length).toBeGreaterThan(50);
+
+      const issues = validateProgram(sim.gcode, sim.gcodeModel, sim.stockBox);
+      expect(issues.filter(i => i.severity == 'error')).toEqual([]);
+      expect(sim.stockMesh.removedVolume).toBeGreaterThan(5000);
+
+      expect(sim.gouge?.checked).toBe(true);
+      expect(sim.gouge?.ok).toBe(true);
+      expect(sim.gouge?.volumeMm3).toBe(0);
+      const dev = sim.deviations?.[0];
+      expect(dev?.verdict).toBe('pass');
+      expect(dev?.leftover?.robustMaxMm).toBeCloseTo(0.2, 2);
+      expect(dev?.leftover?.inTolPercent).toBeGreaterThanOrEqual(99);
+    } finally {
+      fs.rmSync(td, {recursive: true, force: true});
+    }
+  }, 120_000);
+});

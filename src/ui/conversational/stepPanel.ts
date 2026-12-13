@@ -1940,7 +1940,7 @@ export class StepPanel {
     if (!canSim) {
       this.exitOpSimulation(false);
       this.planStatus = hasBridge && supported.length == 0
-          ? {kind: 'info', text: `Stock preview is available for face, contour, pocket, slot, chamfer, drill, spot_drill and bore operations (${selectedOps[0].type} is a stub).`}
+          ? {kind: 'info', text: `Stock preview is available for face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill and bore operations (${selectedOps[0].type} is a stub).`}
           : undefined;
       this.highlightOperationsOnModel(selectedOps);
       this.renderPlan();
@@ -2095,14 +2095,14 @@ export class StepPanel {
     this.verifyBtn.textContent = this.verifying ? 'Verifying\u2026' : 'Verify';
     this.verifyBtn.title = hasSupported
         ? 'Check gouges and leftover material for all supported operations'
-        : 'Add a face, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to verify';
+        : 'Add a face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to verify';
     this.verifyBtn.disabled = this.verifying || this.generating || !hasSupported || !this.model || !this.stepBytes;
 
     this.generateBtn.style.display = hasBridge ? '' : 'none';
     this.generateBtn.textContent = this.generating ? 'Generating\u2026' : 'Generate G-code';
     this.generateBtn.title = hasSupported
         ? 'Generate G-code via FreeCAD and open in Program'
-        : 'Add a face, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to generate G-code';
+        : 'Add a face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to generate G-code';
     this.generateBtn.disabled = this.generating || this.verifying || !hasSupported || !this.model || !this.stepBytes || machineLocked();
   }
 
