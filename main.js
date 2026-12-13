@@ -1,7 +1,5 @@
 import {app, BrowserWindow, ipcMain} from 'electron';
 import fs from 'fs/promises';
-import {constants as fsConstants} from 'fs';
-import os from 'os';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import camCache from './camCache.cjs';
@@ -12,37 +10,6 @@ const __dirname = path.dirname(__filename);
 
 const DEFAULT_WIDTH = 1366;
 const DEFAULT_HEIGHT = 768;
-
-async function isExecutable(p) {
-  try {
-    await fs.access(p, fsConstants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function findFreeCadCmd() {
-  const candidates = [
-    process.env.FREECAD_CMD,
-    '/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd',
-    '/Applications/FreeCAD.app/Contents/MacOS/FreeCADCmd',
-    '/usr/bin/freecadcmd',
-    '/usr/local/bin/freecadcmd',
-    '/opt/homebrew/bin/freecadcmd',
-  ].filter(Boolean);
-  for (const c of candidates) {
-    if (await isExecutable(c)) return c;
-  }
-  const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
-  for (const dir of pathDirs) {
-    for (const bin of ['freecadcmd', 'FreeCADCmd', 'freecadcmd.exe', 'FreeCADCmd.exe']) {
-      const full = path.join(dir, bin);
-      if (await isExecutable(full)) return full;
-    }
-  }
-  return undefined;
-}
 
 function parseResolution(argv, env) {
   let raw = env.WINDOW_SIZE;
@@ -93,7 +60,7 @@ app.whenReady().then(() => {
   const camService = camCache.createCamService({
     cacheDir: path.join(app.getPath('userData'), 'cam-cache'),
     scriptDir: path.join(__dirname, 'scripts'),
-    findFreeCadCmd,
+    findFreeCadCmd: () => camCache.findFreeCadCmd(),
   });
   ipcMain.handle('cam:generate-gcode', (_event, req) => camService.generate(req));
   // The same response only when everything is cached (no FreeCAD), else null ([R133]).

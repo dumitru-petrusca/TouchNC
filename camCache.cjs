@@ -87,11 +87,83 @@ function buildPlanJson(req, stepPath, cache) {
 
 async function isExecutable(p) {
   try {
+    const s = await fs.stat(p);
+    if (!s.isFile()) return false;
     await fs.access(p, fsConstants.X_OK);
     return true;
   } catch {
     return false;
   }
+}
+
+/**
+ * Locates the FreeCAD headless CLI (`freecadcmd` / `FreeCADCmd.exe`):
+ * 1. `FREECAD_CMD` env var
+ * 2. Platform install locations (macOS `/Applications/FreeCAD.app`, Linux `/usr/...`,
+ *    Windows `ProgramFiles` / `ProgramFiles(x86)` / `LOCALAPPDATA\Programs` `FreeCAD*` dirs, newest first)
+ * 3. `PATH` directories.
+ */
+async function findFreeCadCmd(opts = {}) {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  const check = opts.isExec ?? isExecutable;
+  const listDir = opts.readdir ?? (d => fs.readdir(d));
+  const pathMod = platform == 'win32' ? path.win32 : path;
+
+  const candidates = [];
+  if (env.FREECAD_CMD) candidates.push(env.FREECAD_CMD);
+  if (platform == 'win32') {
+    const roots = [
+      env.ProgramFiles || env.PROGRAMFILES || 'C:\\Program Files',
+      env['ProgramFiles(x86)'],
+      env.LOCALAPPDATA ? pathMod.join(env.LOCALAPPDATA, 'Programs') : undefined,
+    ].filter(Boolean);
+    const seenRoots = new Set();
+    for (const root of roots) {
+      const key = root.toLowerCase();
+      if (seenRoots.has(key)) continue;
+      seenRoots.add(key);
+      let entries;
+      try {
+        entries = await listDir(root);
+      } catch {
+        continue;
+      }
+      const fcDirs = entries
+          .filter(name => /^freecad/i.test(name))
+          .sort((a, b) => b.localeCompare(a, undefined, {numeric: true, sensitivity: 'base'}));
+      for (const dir of fcDirs) {
+        candidates.push(
+            pathMod.join(root, dir, 'bin', 'FreeCADCmd.exe'),
+            pathMod.join(root, dir, 'bin', 'freecadcmd.exe'),
+            pathMod.join(root, dir, 'FreeCADCmd.exe'),
+        );
+      }
+    }
+  } else {
+    candidates.push(
+        '/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd',
+        '/Applications/FreeCAD.app/Contents/MacOS/FreeCADCmd',
+        '/usr/bin/freecadcmd',
+        '/usr/local/bin/freecadcmd',
+        '/opt/homebrew/bin/freecadcmd',
+    );
+  }
+  for (const c of candidates) {
+    if (await check(c)) return c;
+  }
+  const delim = platform == 'win32' ? ';' : ':';
+  const pathVal = env.PATH || env.Path || '';
+  const bins = platform == 'win32'
+      ? ['FreeCADCmd.exe', 'freecadcmd.exe']
+      : ['freecadcmd', 'FreeCADCmd'];
+  for (const dir of pathVal.split(delim).filter(Boolean)) {
+    for (const bin of bins) {
+      const full = pathMod.join(dir, bin);
+      if (await check(full)) return full;
+    }
+  }
+  return undefined;
 }
 
 async function exists(p) {
@@ -332,4 +404,4 @@ function createCamService(opts) {
   return {generate, evict, cacheKeys: (req, ctx) => cacheKeys(req, ctx)};
 }
 
-module.exports = {createCamService, cacheKeys, stableStringify, buildPlanJson, CACHE_VERSION};
+module.exports = {createCamService, cacheKeys, stableStringify, buildPlanJson, findFreeCadCmd, CACHE_VERSION};

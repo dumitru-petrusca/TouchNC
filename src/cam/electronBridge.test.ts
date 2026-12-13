@@ -113,3 +113,43 @@ test('[C3] [R140] [R143] Electron exposes only granted STEP writes and saves bef
   const cache = fs.readFileSync(path.join(__dirname, '../../camCache.cjs'), 'utf8');
   expect(cache).toMatch(/const stepBytes = stripCamBlock\(Buffer\.from\(req\.stepBytes\)\)/);
 });
+
+describe('[C6] findFreeCadCmd locates FreeCADCmd across platforms', () => {
+  test('[C6] finds the newest FreeCAD install under Windows Program Files and LOCALAPPDATA\\Programs', async () => {
+    const dirs: Record<string, string[]> = {
+      'C:\\Program Files': ['Common Files', 'FreeCAD 1.0', 'FreeCAD 26.3', 'Git'],
+      'C:\\Users\\cnc\\AppData\\Local\\Programs': ['FreeCAD 1.1'],
+    };
+    const existing = new Set([
+      'C:\\Program Files\\FreeCAD 1.0\\bin\\FreeCADCmd.exe',
+      'C:\\Program Files\\FreeCAD 26.3\\bin\\FreeCADCmd.exe',
+      'C:\\Users\\cnc\\AppData\\Local\\Programs\\FreeCAD 1.1\\bin\\FreeCADCmd.exe',
+    ]);
+    const cmd = await camCache.findFreeCadCmd({
+      platform: 'win32',
+      env: {ProgramFiles: 'C:\\Program Files', LOCALAPPDATA: 'C:\\Users\\cnc\\AppData\\Local', Path: ''},
+      readdir: async (d: string) => dirs[d] ?? [],
+      isExec: async (p: string) => existing.has(p),
+    });
+    expect(cmd).toBe('C:\\Program Files\\FreeCAD 26.3\\bin\\FreeCADCmd.exe');
+
+    // Falls back to per-user LOCALAPPDATA\Programs when Program Files has no FreeCAD
+    const userCmd = await camCache.findFreeCadCmd({
+      platform: 'win32',
+      env: {ProgramFiles: 'C:\\Program Files', LOCALAPPDATA: 'C:\\Users\\cnc\\AppData\\Local', Path: ''},
+      readdir: async (d: string) => (d == 'C:\\Program Files' ? ['Git'] : dirs[d] ?? []),
+      isExec: async (p: string) => existing.has(p),
+    });
+    expect(userCmd).toBe('C:\\Users\\cnc\\AppData\\Local\\Programs\\FreeCAD 1.1\\bin\\FreeCADCmd.exe');
+
+    // Explicit FREECAD_CMD overrides everything
+    const custom = 'D:\\Tools\\FreeCAD\\bin\\FreeCADCmd.exe';
+    const overrideCmd = await camCache.findFreeCadCmd({
+      platform: 'win32',
+      env: {FREECAD_CMD: custom, ProgramFiles: 'C:\\Program Files'},
+      readdir: async (d: string) => dirs[d] ?? [],
+      isExec: async (p: string) => p == custom || existing.has(p),
+    });
+    expect(overrideCmd).toBe(custom);
+  });
+});
