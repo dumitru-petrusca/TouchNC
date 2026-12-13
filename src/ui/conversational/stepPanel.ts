@@ -105,6 +105,8 @@ export class StepPanel {
   private readonly clearBtn: HTMLButtonElement
   /** Download the STEP file with the plan embedded, when it cannot be written back ([R144]). */
   private readonly downloadBtn: HTMLButtonElement
+  /** Verify gouges & leftover material on demand (Electron only), in the top bar ([R146]). */
+  private readonly verifyBtn: HTMLButtonElement
   /** Generate G-code (Electron only), in the top bar (#cam-file-bar). */
   private readonly generateBtn: HTMLButtonElement
   private readonly edgesToolbarBtn: HTMLButtonElement
@@ -180,6 +182,8 @@ export class StepPanel {
   private verifyMemo = new Map<string, { key?: string, deviations?: { ops: Map<number, OpDeviation>, plan: PlanDeviation } }>()
   private checksLookupToken = 0
   private generating = false
+  private verifying = false
+  private verifyToken = 0
   private planStatus?: { kind: 'info' | 'error', text: string }
 
   // AI assistant session state (keeps context via previousInteractionId, shows only latest status)
@@ -272,10 +276,13 @@ export class StepPanel {
         () => this.downloadWithPlan(), '', clearBtnClass);
     this.downloadBtn.style.display = 'none';
 
+    this.verifyBtn = button('cam-plan-verify', 'Verify', 'Check gouges and leftover material for all supported operations',
+        () => void this.verifyPlan(), '', verifyBtnClass);
+    this.verifyBtn.style.display = 'none';
     this.generateBtn = button('cam-plan-generate', 'Generate G-code', 'Generate G-code via FreeCAD and open in Program',
         () => void this.generateGCode(), '', generateBtnClass);
     this.generateBtn.style.display = 'none';
-    const rightGroup = panel('', fileBarRightClass, [this.generateBtn]);
+    const rightGroup = panel('', fileBarRightClass, [this.verifyBtn, this.generateBtn]);
 
     this.fileBar = panel('cam-file-bar', fileBarClass,
         [this.openLocalBtn, this.openSdBtn, this.clearBtn, this.downloadBtn, rightGroup, this.fileInput]);
@@ -403,6 +410,8 @@ export class StepPanel {
     ++this.loadToken;
     this.restoredLastSession = true;
     this.loading = false;
+    this.verifying = false;
+    ++this.verifyToken;
     this.closePlanFile();
     this.simCache.clear();
     this.setupChecks.clear();
@@ -570,6 +579,8 @@ export class StepPanel {
     }
     this.closePlanFile();
     this.loading = false;
+    this.verifying = false;
+    ++this.verifyToken;
     this.simCache.clear();
     this.setupChecks.clear();
     this.exitOpSimulation(true);
@@ -1940,10 +1951,7 @@ export class StepPanel {
     this.renderPlan();
 
     const key = this.opsSimCacheKey(supported);
-    const setup = supported[0].setup;
-    // a preview without the setup's verdicts runs again with the deviation analysis (cached ops are
-    // reused by Electron, [R133])
-    const cached = key && this.hasSetupDeviations(setup) ? this.simCacheGet(key) : undefined;
+    const cached = key ? this.simCacheGet(key) : undefined;
     if (cached) {
       ++this.simToken;
       if (!this.loading) {
@@ -1957,12 +1965,11 @@ export class StepPanel {
     const desc = supported.length == 1 ? supported[0].name : `${supported.length} operations`;
     this.loadingEl.textContent = `Generating toolpath for ${desc}\u2026`;
     this.loadingEl.style.display = 'flex';
-    // the deviation analysis covers the whole setup, so it runs once until its operations change
-    const deviationCheck = !this.hasSetupDeviations(setup);
-    const verifyKey = deviationCheck ? this.currentVerifyKey(setup) : undefined;
     const model = this.model!;
+    // Op-card previews generate & simulate without running gouge/deviation checks ([R119], [R146])
     void simulatePlanOperations(this.plan, supported, model, this.stepBytes!, {
-      deviationCheck,
+      gougeCheck: false,
+      deviationCheck: false,
       onStage: stage => {
         if (token != this.simToken) return;
         this.loadingEl.textContent = stage == 'generating'
@@ -1972,8 +1979,7 @@ export class StepPanel {
     }).then(outcome => {
       if (outcome.ok && this.model === model) {
         // results are content-keyed, so they are kept even when superseded ([R133])
-        if (key) this.simCacheSet(key, outcome, verifyKey);
-        this.recordChecks(setup, verifyKey, outcome);
+        if (key) this.simCacheSet(key, outcome);
       }
       if (token != this.simToken) {
         return;
@@ -2080,20 +2086,80 @@ export class StepPanel {
     this.planListEl.scrollTop = scrollTop;
   }
 
-  /** Generate G-code in the top bar: shown only in Electron, enabled with a supported operation. */
+  /** Verify & Generate G-code in the top bar: shown only in Electron, enabled with a supported operation. */
   private updateGenerateButton() {
     const hasBridge = !!getCamBridge();
     const hasSupported = this.plan.operations.some(o => SUPPORTED_GENERATE_TYPES.has(o.type));
+    this.verifyBtn.style.display = hasBridge ? '' : 'none';
+    this.verifyBtn.textContent = this.verifying ? 'Verifying\u2026' : 'Verify';
+    this.verifyBtn.title = hasSupported
+        ? 'Check gouges and leftover material for all supported operations'
+        : 'Add a contour, pocket, slot or chamfer operation to verify';
+    this.verifyBtn.disabled = this.verifying || this.generating || !hasSupported || !this.model || !this.stepBytes;
+
     this.generateBtn.style.display = hasBridge ? '' : 'none';
     this.generateBtn.textContent = this.generating ? 'Generating\u2026' : 'Generate G-code';
     this.generateBtn.title = hasSupported
         ? 'Generate G-code via FreeCAD and open in Program'
         : 'Add a contour, pocket, slot or chamfer operation to generate G-code';
-    this.generateBtn.disabled = this.generating || !hasSupported || !this.model || !this.stepBytes || machineLocked();
+    this.generateBtn.disabled = this.generating || this.verifying || !hasSupported || !this.model || !this.stepBytes || machineLocked();
+  }
+
+  /** On-demand deviation analysis (gouge + leftover) for every setup with supported operations ([R146]). */
+  private async verifyPlan() {
+    if (this.verifying || this.generating || !this.model || !this.stepBytes) {
+      return;
+    }
+    const model = this.model;
+    const bytes = this.stepBytes;
+    const plan = this.plan;
+    const setupsToCheck = plan.setups
+        .map(s => ({name: s.name, ops: setupOperations(plan, s.name)}))
+        .filter(s => s.ops.length > 0);
+    if (setupsToCheck.length == 0) {
+      return;
+    }
+    const token = ++this.verifyToken;
+    this.verifying = true;
+    this.planStatus = undefined;
+    this.renderPlan();
+
+    try {
+      for (const {name: setupName, ops} of setupsToCheck) {
+        const key = setupVerifyKey(plan, model, setupName);
+        const outcome = await generateContourGCode({...plan, operations: ops}, model, bytes, undefined, {
+          gougeCheck: true,
+          deviationCheck: true,
+          planCheck: true,
+        });
+        if (token != this.verifyToken || this.model !== model) {
+          return;
+        }
+        if (!outcome.ok) {
+          const errMsg = outcome.error || 'Could not verify plan.';
+          this.planStatus = {kind: 'error', text: errMsg};
+          messages.error(`CAM verify: ${errMsg}`);
+          return;
+        }
+        if (key != undefined && key == this.currentVerifyKey(setupName)) {
+          this.setChecks(setupName, {
+            key,
+            opResults: outcome.operations.filter(o => o.status != 'skipped'),
+            gouge: outcome.gouge,
+            leftover: outcome.leftover,
+          });
+        }
+      }
+    } finally {
+      if (token == this.verifyToken) {
+        this.verifying = false;
+        this.renderPlan();
+      }
+    }
   }
 
   private async generateGCode() {
-    if (this.generating || !this.model || !this.stepBytes || machineLocked()) {
+    if (this.generating || this.verifying || !this.model || !this.stepBytes || machineLocked()) {
       return;
     }
     this.generating = true;
@@ -2578,6 +2644,11 @@ const clearBtnClass = cssClass("stepClearBtn", css`
   padding: 0 6px;
 `)
 
+const verifyBtnClass = cssClass("camVerifyBtn", css`
+  font-weight: 600;
+  padding: 0 8px;
+`)
+
 const generateBtnClass = cssClass("camGenerateBtn", css`
   font-weight: 600;
   background-color: #2f74d0;
@@ -2590,6 +2661,10 @@ const fileBarRightClass = cssClass("camFileBarRight", css`
   display: flex;
   align-items: stretch;
   gap: 10px;
+`)
+
+cssClass("camFileBar .camVerifyBtn", css`
+  width: 140px;
 `)
 
 cssClass("camFileBar .camGenerateBtn", css`

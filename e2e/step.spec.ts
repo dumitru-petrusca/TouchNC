@@ -726,21 +726,32 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(verify1).toContainText('Leftover max 0.40 mm');
     await expect(verify1).toContainText('Tolerance 92%');
 
-    // The agent gets the result after all operations; the UI has no plan summary box
+    // The agent gets the result after all operations; the UI has no plan summary box, and the top bar has Verify ([R146])
     expect(data.afterAllOperations).toMatchObject({verdict: 'pass', leftover: {robustMaxMm: 0.008}});
     await expect(ui.locator('#cam-plan-info')).toHaveCount(0);
-    await expect(ui.locator('#cam-plan-verify')).toHaveCount(0);
+    await expect(ui.locator('#cam-plan-verify')).toBeVisible();
+    await expect(ui.locator('#cam-plan-verify')).toBeEnabled();
     // read-only: no tool-table writes and no SD access (set_plan only reads the table with $TT)
     expect((await sim.commands()).filter(c => /^\$T\d+=/.test(c) || /^\$sd\//i.test(c))).toEqual([]);
 
-    // Card 1 alone is a new selection (one FreeCAD call); adding card 2 selects the pair the agent
-    // already simulated, which comes from the shared cache without another FreeCAD call
+    // Card 1 alone is a new selection (one FreeCAD call, WITHOUT gouge/deviation checks, [R119]);
+    // adding card 2 selects the pair the agent already simulated, from the shared cache without another call
     await ui.locator('.camPlanOp').nth(0).click();
     await expect(ui.locator('#step-sim-bar')).toHaveAttribute('data-label', 'Stock after: Outer contour', {timeout: 10_000});
     expect(await ui.evaluate(() => (window as any).__camSimCalls)).toBe(2);
+    expect(await ui.evaluate(() => (window as any).__gougeFlags)).toEqual([true, false]);
+    expect(await ui.evaluate(() => (window as any).__deviationFlags)).toEqual([true, false]);
     await ui.locator('.camPlanOp').nth(1).click();
     await expect(ui.locator('#step-sim-bar')).toHaveAttribute('data-label', 'Stock after: 2 operations', {timeout: 10_000});
     expect(await ui.evaluate(() => (window as any).__camSimCalls)).toBe(2);
+
+    // Tapping Verify runs deviation analysis on demand ([R146], [E77]) without leaving the CAM tab
+    await ui.locator('#cam-plan-verify').click();
+    await expect.poll(() => ui.evaluate(() => (window as any).__camSimCalls)).toBe(3);
+    expect(await ui.evaluate(() => (window as any).__gougeFlags)).toEqual([true, false, true]);
+    expect(await ui.evaluate(() => (window as any).__deviationFlags)).toEqual([true, false, true]);
+    await expect(verify0).toHaveAttribute('data-verdict', 'pass');
+    await expect(verify1).toHaveAttribute('data-verdict', 'leftover');
   });
 
   test('[E58] [R120] persists CAM setups and operations across page reloads and re-opening the STEP file', async ({ui, sim}) => {

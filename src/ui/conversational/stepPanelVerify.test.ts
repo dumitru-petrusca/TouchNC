@@ -208,13 +208,25 @@ function bridgeReply(req: any, verdictKind: 'pass' | 'gouge'): any {
   };
 }
 
-describe('CAM op-card verification row (stepPanel.ts)', () => {
-  test('[E64] [R127] [R126] [R128] [R129] [R130] [R135] [R106] card preview verifies the whole setup: verdict rows, left-for-later notes and the plan summary badge', async () => {
+describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => {
+  test('[E77] [E64] [R146] [R119] [R127] [R126] [R128] [R129] [R130] [R135] [R106] op-card preview skips checks; Verify button populates verdict rows and left-for-later notes', async () => {
     (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
     for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
     setStepParserForTests(async () => roundedOcctResult);
     let kind: 'pass' | 'gouge' = 'pass';
-    const genMock = jest.fn(async (req: any): Promise<any> => bridgeReply(req, kind));
+    let verifyGate: (() => void) | undefined;
+    const genMock = jest.fn(async (req: any): Promise<any> => {
+      if (verifyGate) {
+        await new Promise<void>(resolve => {
+          const release = verifyGate!;
+          verifyGate = () => {
+            release();
+            resolve();
+          };
+        });
+      }
+      return bridgeReply(req, kind);
+    });
     (window as any).touchncCam = {generateGCode: genMock};
 
     const origFetch = globalThis.fetch;
@@ -247,27 +259,61 @@ describe('CAM op-card verification row (stepPanel.ts)', () => {
       for (let i = 0; i < 6; i++) await flush();
 
       const cards = () => [...document.querySelectorAll('.camPlanOp')] as HTMLElement[];
+      const verifyBtn = document.getElementById('cam-plan-verify') as HTMLButtonElement;
+      const genBtn = document.getElementById('cam-plan-generate') as HTMLButtonElement;
       expect(cards()).toHaveLength(2);
       expect(cards()[1].textContent).toContain('Tol');
       expect(document.querySelector('.camPlanVerify')).toBeNull();
-      // no plan summary box: no plan-level row or Verify plan button in the UI
+      // no plan summary box; top bar has the secondary Verify button beside Generate G-code ([R146])
       expect(document.querySelector('.camPlanVerifyAll')).toBeNull();
-      expect(document.getElementById('cam-plan-verify')).toBeNull();
+      expect(verifyBtn).not.toBeNull();
+      expect(verifyBtn.closest('#cam-file-bar')).not.toBeNull();
+      expect(verifyBtn.style.display).toBe('');
+      expect(verifyBtn.disabled).toBe(false);
+      expect(verifyBtn.textContent).toBe('Verify');
 
-      // Tapping card 2 alone: the other op of the setup is sent as context only, with the deviation
-      // and plan-level flags
+      // Tapping card 2 alone previews ONLY card 2 with NO gougeCheck / deviationCheck ([R119], [E77])
       cards()[1].click();
       for (let i = 0; i < 8; i++) await flush();
       expect(genMock).toHaveBeenCalledTimes(1);
-      const req = genMock.mock.calls[0][0];
+      const previewReq = genMock.mock.calls[0][0];
+      expect(previewReq.gougeCheck).toBeUndefined();
+      expect(previewReq.deviationCheck).toBeUndefined();
+      expect(previewReq.planCheck).toBeUndefined();
+      expect(previewReq.operations.map((o: any) => [o.name, !!o.contextOnly, o.toleranceMm])).toEqual([
+        ['Finish pocket', false, 0.05],
+      ]);
+      expect(document.querySelector('.camPlanVerify')).toBeNull();
+
+      // Clicking Verify runs the full setup deviation analysis ([R146]) and shows Verifying… while in flight
+      let released = false;
+      verifyGate = () => { released = true; };
+      messages.clear();
+      verifyBtn.click();
+      await flush();
+      expect(verifyBtn.textContent).toBe('Verifying\u2026');
+      expect(verifyBtn.disabled).toBe(true);
+      expect(genBtn.disabled).toBe(true);
+      verifyGate!();
+      verifyGate = undefined;
+      for (let i = 0; i < 8; i++) await flush();
+
+      expect(released).toBe(true);
+      expect(verifyBtn.textContent).toBe('Verify');
+      expect(verifyBtn.disabled).toBe(false);
+      expect(genBtn.disabled).toBe(false);
+      expect(selectTabMock).not.toHaveBeenCalled();
+      expect(messages.entries.filter(m => m.level == 'info')).toHaveLength(0);  // no noisy toast on success
+      expect(genMock).toHaveBeenCalledTimes(2);
+      const req = genMock.mock.calls[1][0];
       expect(req).toMatchObject({deviationCheck: true, gougeCheck: true, planCheck: true});
       expect(req.operations.map((o: any) => [o.name, !!o.contextOnly, o.toleranceMm])).toEqual([
-        ['Rough pocket', true, undefined],
+        ['Rough pocket', false, undefined],
         ['Finish pocket', false, 0.05],
       ]);
 
       // Every op of the setup gets a row; op 1's corner material is left for op 2, so it passes
-      let rows = cards().map(c => c.querySelector('.camPlanVerify') as HTMLElement);
+      const rows = cards().map(c => c.querySelector('.camPlanVerify') as HTMLElement);
       expect(rows.map(r => r.dataset.verdict)).toEqual(['pass', 'pass']);
       expect(rows[0].textContent).toContain('Leftover max 0.25 mm');  // robust, not the raw 3.70
       expect(rows[0].textContent).toContain('\u2192 3.70 mm left for op 2');
@@ -287,13 +333,15 @@ describe('CAM op-card verification row (stepPanel.ts)', () => {
       processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
       for (let i = 0; i < 2; i++) await flush();
 
-      // Tapping card 1 now reuses the setup's results: no new deviation analysis
+      // Tapping card 1 now previews without running checks and keeps the existing verdict badges
       cards()[1].click();  // deselect
       cards()[0].click();
       for (let i = 0; i < 8; i++) await flush();
-      expect(genMock.mock.calls[1][0].deviationCheck).toBeUndefined();
+      expect(genMock.mock.calls[2][0].deviationCheck).toBeUndefined();
+      expect(genMock.mock.calls[2][0].gougeCheck).toBeUndefined();
+      expect(cards().map(c => (c.querySelector('.camPlanVerify') as HTMLElement | null)?.dataset.verdict)).toEqual(['pass', 'pass']);
 
-      // Editing the setup clears results; tapping a card re-runs the analysis: a gouging result turns op 1 red
+      // Editing the setup clears results; clicking a card does NOT re-verify; Verify re-runs analysis
       kind = 'gouge';
       cards()[0].click();  // deselect
       // a setup action that changes nothing keeps the verdicts: they are keyed by content ([R133])
@@ -307,7 +355,12 @@ describe('CAM op-card verification row (stepPanel.ts)', () => {
       expect(document.querySelector('.camPlanVerify')).toBeNull();
       cards()[0].click();
       for (let i = 0; i < 8; i++) await flush();
-      expect(genMock.mock.calls.at(-1)![0]).toMatchObject({deviationCheck: true, planCheck: true});
+      expect(genMock.mock.calls.at(-1)![0].deviationCheck).toBeUndefined();
+      expect(document.querySelector('.camPlanVerify')).toBeNull();
+
+      verifyBtn.click();
+      for (let i = 0; i < 8; i++) await flush();
+      expect(genMock.mock.calls.at(-1)![0]).toMatchObject({deviationCheck: true, gougeCheck: true, planCheck: true});
       const gougeRow = cards()[0].querySelector('.camPlanVerify') as HTMLElement;
       expect(gougeRow.dataset.verdict).toBe('gouge');
       expect(gougeRow.textContent).toContain('Gouge 0.50 mm');
@@ -320,6 +373,13 @@ describe('CAM op-card verification row (stepPanel.ts)', () => {
       expect(status.textContent).toContain('Rough pocket: Gouge');
       expect(status.textContent).toContain('gouge 0.50 mm at X1.00 Y0.00 Z-3.00');
       expect(cards()[0].className).toBe(selectedBefore);
+
+      // Verify failure surfaces error inline and logs to messages without leaving CAM
+      genMock.mockResolvedValueOnce({ok: false, gcode: '', operations: [], error: 'FreeCAD crashed'});
+      verifyBtn.click();
+      for (let i = 0; i < 6; i++) await flush();
+      expect(document.getElementById('cam-plan-status')!.textContent).toContain('FreeCAD crashed');
+      expect(messages.entries.some(m => m.level == 'error' && m.text.includes('FreeCAD crashed'))).toBe(true);
 
       // Editing the plan clears the rows (same lifetime as the preview cache)
       (document.querySelector('.camPlanRemove') as HTMLButtonElement).click();

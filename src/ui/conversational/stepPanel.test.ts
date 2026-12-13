@@ -160,7 +160,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].id).toBe('cam-top-bar');
     expect(rows[0].querySelector('#cam-file-bar')).not.toBeNull();
-    expect([...rows[0].querySelectorAll('button')].map(b => b.id)).toEqual(['step-open-local', 'step-open-sd', 'step-clear', 'step-download', 'cam-plan-generate', 'cam-fullscreen']);
+    expect([...rows[0].querySelectorAll('button')].map(b => b.id)).toEqual(['step-open-local', 'step-open-sd', 'step-clear', 'step-download', 'cam-plan-verify', 'cam-plan-generate', 'cam-fullscreen']);
     // fullscreen stays usable while a program runs ([R16]): it is outside the locked file bar
     expect(document.getElementById('cam-fullscreen')!.closest('[data-unsafe-while-running]')).toBeNull();
     expect(rows[1].querySelector('#step-preview-3d')).not.toBeNull();
@@ -593,8 +593,10 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       globalThis.fetch = origFetch;
     }
 
-    // Without window.touchncCam (browser), the top-bar Generate button is hidden
+    // Without window.touchncCam (browser), the top-bar Verify and Generate buttons are hidden
     (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-plan-verify')!.style.display).toBe('none');
+    expect(document.getElementById('cam-plan-verify')!.closest('#cam-file-bar')).not.toBeNull();
     expect(document.getElementById('cam-plan-generate')!.style.display).toBe('none');
     expect(document.getElementById('cam-plan-generate')!.closest('#cam-file-bar')).not.toBeNull();
 
