@@ -111,7 +111,7 @@ import {preferencesChannel} from '../../events/eventbus';
 import {OcctResult} from '../../step/stepModel';
 import {resetOcctLoaderForTests, setStepParserForTests} from '../../step/occtLoader';
 import {sendCommandAndGetStatus} from '../../http/http';
-import {tools} from '../../machine/tools';
+import {isMeasured, processTools, replaceTools, setCurrentToolOffset, tools} from '../../machine/tools';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const occtImportJs: () => Promise<{
@@ -622,9 +622,9 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       for (let i = 0; i < 4; i++) await flush();
 
       expect(genMock).toHaveBeenCalledTimes(1);
+      // T1 in the table already matches the plan's tool identically -> tool table and offsets are untouched
       const sentCmds = (sendCommandAndGetStatus as jest.Mock).mock.calls.map(c => c[0]);
-      expect(sentCmds).toContain('$T1=3mm flat 2FL,0');
-      expect(sentCmds).toContain('$T2=--,0');
+      expect(sentCmds.filter(c => /^\$T\d+=/.test(c))).toEqual([]);
       expect(selectTabMock).toHaveBeenCalledWith(TAB_PROGRAM);
       expect(loadGeneratedGCode).toHaveBeenCalledWith('/Contour_demo.nc', expect.stringContaining('(STOCK L=14.000'), true);
 
@@ -898,5 +898,111 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(planText).toContain('Peck holes');
     expect(planText).toContain('Peck');
     expect(planText).toContain('3.00 mm');
+  });
+
+  test('[R116] [M23] Generate G-code preserves measured offsets when program tools are identical, and warns before replacing on mismatch', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    setStepParserForTests(async () => roundedOcctResult);
+    replaceTools([]);
+    processTools('[TOOLS:1,6mm flat 2FL,0;2,3mm flat 2FL,-8.5;3,12mm 90deg chamfer,-4.2;4,--,0]');
+    processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
+    setCurrentToolOffset(-40);  // T1 measured as reference; T2/T3 have offsets
+
+    mountCam();
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 4; i++) await flush();
+
+    // Create a plan using identical T1 and T2 (leaving T3 unused in the table)
+    const origFetch = globalThis.fetch;
+    let step = 0;
+    globalThis.fetch = jest.fn(async () => {
+      step++;
+      const steps = step == 1
+          ? [{
+            type: 'function_call', id: 'm1', name: 'set_plan', arguments: {
+              name: 'Matching tools',
+              operations: [
+                {type: 'contour', name: 'Outer', toolNumber: 1, faceIds: [6], side: 'outside', stepdownMm: 2},
+                {type: 'pocket', name: 'Finish', toolNumber: 2, faceIds: [6], stepdownMm: 2},
+              ],
+            },
+          }]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Done.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `mt${step}`, steps})} as any;
+    }) as any;
+    try {
+      (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Plan matching tools';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    const genMock = jest.fn(async (): Promise<any> => ({
+      ok: true,
+      gcode: '(STOCK L=10.000 W=10.000 H=10.000)\nG0 G54 G17 G21 G40 G90 G94\nM5\nM30\n',
+      operations: [{id: 1, name: 'Outer', status: 'ok', moves: 10}, {id: 2, name: 'Finish', status: 'ok', moves: 10}],
+      seconds: 0.1,
+    }));
+    (window as any).touchncCam = {generateGCode: genMock};
+    try {
+      // Refresh Generate button visibility
+      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      (document.getElementById('cam-stock-box') as HTMLButtonElement).click();
+      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+
+      // 1. All program tools match their table slots identically -> no dialog, no $T writes, offsets preserved!
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      (document.getElementById('cam-plan-generate') as HTMLButtonElement).click();
+      for (let i = 0; i < 4; i++) await flush();
+
+      expect(document.getElementById('cam-tool-replace')).toBeNull();
+      expect(genMock).toHaveBeenCalledTimes(1);
+      expect((sendCommandAndGetStatus as jest.Mock).mock.calls.filter(c => /^\$T\d+=/.test(c[0]))).toEqual([]);
+      expect(isMeasured(1)).toBe(true);
+      expect(tools[2].offset).toBe(-8.5);
+      expect(tools[3].offset).toBe(-4.2);
+
+      // 2. Change T2 in the controller table to a different diameter -> mismatch warns BEFORE FreeCAD runs
+      processTools('[TOOLS:1,6mm flat 2FL,0;2,8mm flat 2FL,-8.5;3,12mm 90deg chamfer,-4.2;4,--,0]');
+      genMock.mockClear();
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      (document.getElementById('cam-plan-generate') as HTMLButtonElement).click();
+      await flush();
+
+      const dialog = document.getElementById('cam-tool-replace');
+      expect(dialog).not.toBeNull();
+      expect(dialog!.textContent).toContain('Replace tool table?');
+      expect(dialog!.textContent).toContain('T2');
+      expect(dialog!.textContent).toContain('clear all measured tool length offsets');
+      expect(genMock).not.toHaveBeenCalled();  // FreeCAD not started yet
+
+      // Cancel aborts without generating or touching offsets
+      (document.getElementById('cam-tool-replace-cancel') as HTMLButtonElement).click();
+      for (let i = 0; i < 3; i++) await flush();
+      expect(genMock).not.toHaveBeenCalled();
+      expect((sendCommandAndGetStatus as jest.Mock).mock.calls.filter(c => /^\$T\d+=/.test(c[0]))).toEqual([]);
+      expect(isMeasured(1)).toBe(true);
+
+      // Confirming "Replace & Generate" generates and replaces the whole tool table (clearing offsets)
+      (document.getElementById('cam-plan-generate') as HTMLButtonElement).click();
+      await flush();
+      (document.getElementById('cam-tool-replace-confirm') as HTMLButtonElement).click();
+      for (let i = 0; i < 4; i++) await flush();
+
+      expect(genMock).toHaveBeenCalledTimes(1);
+      const sentCmds = (sendCommandAndGetStatus as jest.Mock).mock.calls.map(c => c[0]);
+      expect(sentCmds).toContain('$T1=6mm flat 2FL,0');
+      expect(sentCmds).toContain('$T2=3mm flat 2FL,0');
+      expect(sentCmds).toContain('$T3=--,0');
+      expect(isMeasured(1)).toBe(false);
+    } finally {
+      delete (window as any).touchncCam;
+      replaceTools([]);
+    }
   });
 });

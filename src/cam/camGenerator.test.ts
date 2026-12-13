@@ -23,7 +23,7 @@ import {spawnSync} from 'child_process';
 import {buildStepModel, OcctResult, StepModel, traceEdgeContour} from '../step/stepModel';
 import {buildModel} from '../toolpath/gcodeModel';
 import {validateProgram} from '../toolpath/validate';
-import {buildContourRequests, generateContourGCode, mergeGougeReports, simulatePlanOperation, simulatePlanOperations, stockBoxForSetup, TouchNcCamBridge} from './camGenerator';
+import {buildContourRequests, generateContourGCode, mergeGougeReports, mismatchedProgramTools, simulatePlanOperation, simulatePlanOperations, stockBoxForSetup, TouchNcCamBridge} from './camGenerator';
 import {addOperation, emptyPlan, parseToolDimensions, PlanEnvironment, setPlan, setSetup} from './machiningPlan';
 import {toolTypeFromName} from './camTools';
 
@@ -171,6 +171,34 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     const noBridge = await generateContourGCode(p.plan, roundedModel, roundedBytes, undefined);
     expect(noBridge.ok).toBe(false);
     expect(noBridge.error).toContain('Electron');
+  });
+
+  test('[R116] mismatchedProgramTools requires every program tool to be identical to its slot (name, geometry and material)', () => {
+    const slots: Record<number, { name: string, params: Record<string, unknown> }> = {
+      1: {name: '6.35mm flat 2FL', params: {type: 'FLAT', diameterMm: 6.35, fluteLengthMm: 15, shankDiameterMm: 6.35}},
+      2: {name: '15.32mm woodruff 2.35mm 10FL', params: {type: 'WOODRUFF', diameterMm: 15.32, fluteLengthMm: 2.35, shankDiameterMm: 5}},
+      3: {name: '12.7mm v 4FL', params: {type: 'V', diameterMm: 12.7, fluteLengthMm: 10, shankDiameterMm: 12.7, flutes: 4, tipAngleDeg: 90, material: 'HSS'}},
+    };
+    const table = {
+      isEmpty: (n: number) => !(n in slots),
+      name: (n: number) => slots[n]?.name ?? '--',
+      params: (n: number) => (slots[n]?.params ?? {}) as any,
+    };
+    const t1 = {number: 1, name: '6.35mm flat 2FL', type: 'FLAT', diameterMm: 6.35, fluteLengthMm: 15, shankDiameterMm: 6.35};
+    const t2 = {number: 2, name: '15.32mm woodruff 2.35mm 10FL', type: 'WOODRUFF', diameterMm: 15.32, fluteLengthMm: 2.35, shankDiameterMm: 5};
+    const t3 = {number: 3, name: '12.7mm v 4FL', type: 'V', diameterMm: 12.7, fluteLengthMm: 10, shankDiameterMm: 12.7, flutes: 4, tipAngleDeg: 90, material: 'HSS'};
+
+    // Exact match (all 3 or subset of slots) -> no mismatches
+    expect(mismatchedProgramTools([t1, t2, t3], table)).toEqual([]);
+    expect(mismatchedProgramTools([t1, t2], table)).toEqual([]);
+    // Empty slot -> mismatch
+    expect(mismatchedProgramTools([t1, {number: 4, name: '4mm drill', type: 'DRILL', diameterMm: 4}], table))
+        .toEqual([expect.objectContaining({kind: 'empty', tool: expect.objectContaining({number: 4})})]);
+    // Different diameter, flute length, material, or name -> mismatch
+    expect(mismatchedProgramTools([{...t1, diameterMm: 6}], table)[0]?.kind).toBe('different');
+    expect(mismatchedProgramTools([{...t1, fluteLengthMm: 20}], table)[0]?.kind).toBe('different');
+    expect(mismatchedProgramTools([{...t3, material: 'CARBIDE'}], table)[0]?.kind).toBe('different');
+    expect(mismatchedProgramTools([{...t1, name: '1/4 roughing flat'}], table)[0]?.kind).toBe('different');
   });
 
   test('[E53] [R116] FreeCAD scripts/touchnc_cam.py produces valid FluidNC G-code for rounded-cube.step', async () => {

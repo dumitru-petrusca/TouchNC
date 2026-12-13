@@ -34,3 +34,7 @@
   `Skip plan`, `Use T<k>` (only when a slot is free) and `Overwrite T<n>`. (confirm dialog; [R139])
 - [M21] `"<file> changed on disk; CAM plan saved to <name>.cam.step"` (warning log; [R142])
 - [M22] `"Cannot save CAM plan to <file>: <reason>"` (error log; [R140], [R141])
+- [M23] Tool table mismatch before `Generate G-code` (`#cam-tool-replace`, [R116]): title
+  `"Replace tool table?"`, message listing each empty or differing slot and warning that continuing
+  replaces the tool table and clears all measured tool length offsets; buttons `"Cancel"` and
+  `"Replace & Generate"`.

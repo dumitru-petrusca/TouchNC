@@ -396,6 +396,12 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#cam-plan-generate')).toBeEnabled();
     await ui.locator('#cam-plan-generate').click();
 
+    // Simulator fixture has non-zero tool offsets and T1 is "Reference endmill" != "3mm flat 2FL":
+    // TouchNC warns before replacing the tool table and clearing offsets ([R116], [M23]).
+    await expect(ui.locator('#cam-tool-replace')).toBeVisible();
+    await expect(ui.locator('#cam-tool-replace')).toContainText('Replace tool table?');
+    await ui.locator('#cam-tool-replace-confirm').click();
+
     await expect(ui.locator('#filename')).toContainText('/Cube_Contour.nc', {timeout: 10_000});
     const sent = await ui.evaluate(() => (window as any).__lastCamReq);
     expect(sent).toEqual({wcs: 'G54', opCount: 1, dia: 3});

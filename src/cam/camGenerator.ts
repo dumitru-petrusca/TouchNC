@@ -6,7 +6,8 @@ import {jobStats, MAX_GRID_CELL, MAX_GRID_CELLS, MAX_LAYER_LEVELS, MAX_RISING_FR
 import type {StockBox, StockMesh} from '../toolpath/stockBox';
 import {simulateStock} from '../toolpath/stockSim';
 import {EvaluatedSetup, evaluateSetup, isRoundStock, OrientedBounds, StockShape, Vec3} from './camSetup';
-import type {ReplaceToolSpec} from '../machine/tools';
+import {cleanName, ReplaceToolSpec, ToolParams} from '../machine/tools';
+import {sameToolGeometry, ToolTableView} from './camEmbed';
 import {
   ADAPTIVE_TOOL_TYPES, BORE_TOOL_TYPES, CHAMFER_TOOL_TYPES, DRILL_TOOL_TYPES, FACE_TOOL_TYPES, MachiningPlan,
   PlanOperation, SPOT_DRILL_TOOL_TYPES, SUPPORTED_GENERATE_TYPES,
@@ -408,25 +409,14 @@ export function generatedFileName(plan: MachiningPlan, model: StepModel): string
   return `/${base}.nc`;
 }
 
-/** Generates FluidNC G-code for the plan's supported operations via Electron's FreeCAD bridge ([R116], [R118], [R121]). */
-export async function generateContourGCode(
-    plan: MachiningPlan,
-    model: StepModel,
-    stepBytes: Uint8Array,
-    bridge = getCamBridge(),
-    options: GenerateOptions = {},
-): Promise<CamGenerateOutcome> {
-  const fileName = generatedFileName(plan, model);
-  if (!bridge) {
-    return {ok: false, gcode: '', fileName, operations: [], tools: [], error: 'G-code generation requires the Electron desktop app.'};
-  }
-  const built = buildContourRequests(plan, model, stepBytes, options);
-  if (!built.ok) {
-    return {ok: false, gcode: '', fileName, operations: [], tools: [], error: built.error};
-  }
+export type ProgramToolMismatch =
+    | { kind: 'empty', tool: ReplaceToolSpec }
+    | { kind: 'different', tool: ReplaceToolSpec, currentName: string, currentParams: ToolParams };
 
+/** Extracts the deduplicated, slot-sorted tool specs used by a list of built CAM requests. */
+export function programToolsFromRequests(requests: CamGenerateRequest[]): ReplaceToolSpec[] {
   const allToolsMap = new Map<number, ReplaceToolSpec>();
-  for (const req of built.requests) {
+  for (const req of requests) {
     for (const t of req.tools) {
       if (!allToolsMap.has(t.number)) {
         allToolsMap.set(t.number, {
@@ -445,9 +435,66 @@ export async function generateContourGCode(
       }
     }
   }
-  const usedTools = [...allToolsMap.entries()]
+  return [...allToolsMap.entries()]
       .sort((a, b) => a[0] - b[0])
       .map(([, spec]) => spec);
+}
+
+/**
+ * Compares the tools a CAM program needs against the controller's tool table ([R116]).
+ * Returns every slot where the table is empty or does not hold an identical tool (same name,
+ * geometry and material). An empty array means every program tool is already identical in its slot
+ * and all measured length offsets can be preserved.
+ */
+export function mismatchedProgramTools(
+    programTools: ReplaceToolSpec[],
+    table: ToolTableView,
+): ProgramToolMismatch[] {
+  const out: ProgramToolMismatch[] = [];
+  for (const tool of programTools) {
+    const n = tool.number;
+    if (table.isEmpty(n)) {
+      out.push({kind: 'empty', tool});
+      continue;
+    }
+    const currentName = table.name(n);
+    const currentParams = table.params(n);
+    const normalizedCur: ToolParams = {
+      ...currentParams,
+      type: currentParams.type ?? (currentParams.diameterMm != undefined ? 'FLAT' : undefined),
+    };
+    const normalizedProg: ToolParams = {
+      ...tool,
+      type: tool.type ?? 'FLAT',
+    };
+    const identical = cleanName(tool.name) == cleanName(currentName)
+        && sameToolGeometry(normalizedProg, normalizedCur)
+        && (tool.material ?? undefined) === (currentParams.material ?? undefined);
+    if (!identical) {
+      out.push({kind: 'different', tool, currentName, currentParams});
+    }
+  }
+  return out;
+}
+
+/** Generates FluidNC G-code for the plan's supported operations via Electron's FreeCAD bridge ([R116], [R118], [R121]). */
+export async function generateContourGCode(
+    plan: MachiningPlan,
+    model: StepModel,
+    stepBytes: Uint8Array,
+    bridge = getCamBridge(),
+    options: GenerateOptions = {},
+): Promise<CamGenerateOutcome> {
+  const fileName = generatedFileName(plan, model);
+  if (!bridge) {
+    return {ok: false, gcode: '', fileName, operations: [], tools: [], error: 'G-code generation requires the Electron desktop app.'};
+  }
+  const built = buildContourRequests(plan, model, stepBytes, options);
+  if (!built.ok) {
+    return {ok: false, gcode: '', fileName, operations: [], tools: [], error: built.error};
+  }
+
+  const usedTools = programToolsFromRequests(built.requests);
 
   const allOps: CamGenerateOpResult[] = [...built.skipped];
   const gcodeParts: string[] = [];

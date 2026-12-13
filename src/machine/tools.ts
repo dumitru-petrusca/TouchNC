@@ -127,6 +127,14 @@ export function isMeasured(n: number): boolean {
   return n != 1 && !isEmpty(n) && tools[n].offset != 0;
 }
 
+/** Whether any tool slot (1..TOOL_COUNT) currently has a measured length or non-zero offset. */
+export function hasMeasuredTools(): boolean {
+  for (let n = 1; n <= TOOL_COUNT; n++) {
+    if (isMeasured(n)) return true;
+  }
+  return false;
+}
+
 /**
  * Tool numbers from a program that need measuring before running. A single-tool program does not
  * need tool length offsets because Z is zeroed directly with that tool.

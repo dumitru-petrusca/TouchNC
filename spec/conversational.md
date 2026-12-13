@@ -320,11 +320,18 @@
   `G90 G0 Z<stockTop+25>` / `M9` / `M5` / `T<n> M6` / `G90 <WCS>` on each tool change for FluidNC
   `atc_tool_table` / `M6_macro`, `G4 P3` spindle spin-up dwell when starting a stopped spindle,
   sub-surface rapids converted to `G1`, diagonal retracts split, TouchNC `(STOCK …)`, `(tool name)`
-  and `(TOOL …)` comments, safe end `G90 G0 Z<stockTop+25>` / `M9` / `M5` / `M30`). On success,
-  TouchNC replaces the tool table ({tools}) with the generated program's tools and structured
-  and clearing old length measurements) and loads the generated program in memory into the `Program`
-  tab ([R40]) for 3D preview, stock simulation and program check — never saving to SD or running
-  automatically ([I1]); pressing `Run` uploads it to the SD card first before sending `$sd/run=`.
+  and `(TOOL …)` comments, safe end `G90 G0 Z<stockTop+25>` / `M9` / `M5` / `M30`). Before
+  generating, TouchNC compares every tool the program uses with its slot in the tool table ({tools}):
+  when every program tool is identical to the tool in its slot (same name, geometry and material),
+  the tool table and all measured length offsets are left untouched (unused slots are kept too);
+  when at least one program tool is missing from the table or differs and any tool currently has a
+  measured length or non-zero offset, TouchNC warns ([M23]) before generating (`Cancel` / `Replace &
+  Generate`), and on confirmation (or when no tool lengths are measured) replaces the tool table
+  ({tools}) on success with the generated program's tools and structured parameters (emptying unused
+  slots, saving `tools.json` per [R122], and clearing all length measurements). On success, TouchNC
+  loads the generated program in memory into the `Program` tab ([R40]) for 3D preview, stock
+  simulation and program check — never saving to SD or running automatically ([I1]); pressing `Run`
+  uploads it to the SD card first before sending `$sd/run=`.
   Timing: asynchronous Electron IPC with a `300 s` timeout; the button shows `Generating…` while in
   flight.
   Order: operations emit in plan order, using each operation's setup coordinates and work offset.

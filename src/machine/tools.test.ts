@@ -9,7 +9,7 @@ jest.mock('../messages/messages', () => ({messages: {info: jest.fn(), warning: j
 
 import {sendCommandAndGetStatus, sendHttpRequest, writeFile} from '../http/http';
 import {
-  addTool, cleanName, clearTool, effectiveToolParams, initTools, isMeasured, loadTool,
+  addTool, cleanName, clearTool, effectiveToolParams, hasMeasuredTools, initTools, isMeasured, loadTool,
   loadToolParams, processTools, replaceTools, setCurrentToolOffset, setToolName, setToolParams,
   tools, TOOLS_FILE_NAME, unmeasuredProgramTools, updateTool,
 } from './tools';
@@ -174,6 +174,26 @@ describe('tool table', () => {
     expect(tools[4]).toMatchObject({offset: 2.25, diameterMm: 10, cornerRadiusMm: 1.5, fluteLengthMm: 25});
     clearTool(4);
     expect(tools[4].diameterMm).toBeUndefined();
+  });
+  test('[R116] hasMeasuredTools is false when all offsets are zero and unmeasured, true when any tool is measured or offset', () => {
+    replaceTools([]);
+    for (let n = 1; n <= 15; n++) {
+      tools[n].name = '--';
+      tools[n].offset = 0;
+    }
+    processTools('[TOOLS:1,6mm flat,0;2,3mm flat,0;3,--,0]');
+    expect(hasMeasuredTools()).toBe(false);
+
+    // Non-zero firmware offset on T2 counts as measured
+    processTools('[TOOLS:1,6mm flat,0;2,3mm flat,-12.5;3,--,0]');
+    expect(hasMeasuredTools()).toBe(true);
+
+    // Measuring T1 (reference, offset 0) also sets hasMeasuredTools
+    processTools('[TOOLS:1,6mm flat,0;2,3mm flat,0;3,--,0]');
+    expect(hasMeasuredTools()).toBe(false);
+    currentModal.tool = 1;
+    setCurrentToolOffset(-50);
+    expect(hasMeasuredTools()).toBe(true);
   });
 });
 

@@ -12,8 +12,8 @@ import {preferencesChannel} from '../../events/eventbus';
 import {selectTab} from '../tabs';
 import {loadGeneratedGCode} from '../program';
 import {
-  addTool, effectiveToolParams, isEmpty as isToolSlotEmpty, refreshTools, replaceTools, toolDisplayName,
-  toolTableReported,
+  addTool, effectiveToolParams, hasMeasuredTools, isEmpty as isToolSlotEmpty, refreshTools, replaceTools,
+  toolDisplayName, toolTableReported,
 } from '../../machine/tools';
 import {currentState} from '../../machine/machine';
 import {statusReportChannel} from '../../events/eventbus';
@@ -35,8 +35,9 @@ import {
   UpAxis, Vec3, WCS_OPTIONS,
 } from '../../cam/camSetup';
 import {
-  cachedSetupVerification, generateContourGCode, getCamBridge, OpSimOutcome, requestKey, SetupCheckResults,
-  setupOperations, setupVerifyKey, simulatePlanOperations, SUPPORTED_GENERATE_TYPES,
+  buildContourRequests, cachedSetupVerification, generateContourGCode, getCamBridge, mismatchedProgramTools,
+  OpSimOutcome, ProgramToolMismatch, programToolsFromRequests, requestKey, SetupCheckResults, setupOperations,
+  setupVerifyKey, simulatePlanOperations, SUPPORTED_GENERATE_TYPES,
 } from '../../cam/camGenerator';
 import {buildDeviations, planDeviation} from '../../cam/camDeviation';
 import type {DeviationVerdict, OpDeviation, PlanDeviation} from '../../cam/camDeviation';
@@ -2163,6 +2164,24 @@ export class StepPanel {
     if (this.generating || this.verifying || !this.model || !this.stepBytes || machineLocked()) {
       return;
     }
+
+    // Check program tools against the controller's tool table before generating ([R116]):
+    // if every program tool is identical to its slot, preserve the table and all measured offsets;
+    // if any tool is missing or different, warn before replacing the table when offsets exist.
+    let shouldReplaceTools = true;
+    const prebuilt = buildContourRequests(this.plan, this.model, this.stepBytes);
+    if (prebuilt.ok) {
+      const plannedTools = programToolsFromRequests(prebuilt.requests);
+      const mismatches = mismatchedProgramTools(plannedTools, stepToolTable);
+      shouldReplaceTools = mismatches.length > 0;
+      if (shouldReplaceTools && hasMeasuredTools()) {
+        const confirmed = await askToolTableReplace(mismatches);
+        if (!confirmed || this.generating || this.verifying || !this.model || !this.stepBytes || machineLocked()) {
+          return;
+        }
+      }
+    }
+
     this.generating = true;
     this.planStatus = undefined;
     this.renderPlan();
@@ -2186,7 +2205,7 @@ export class StepPanel {
     const info = `Generated ${okCount} ${okCount == 1 ? 'op' : 'ops'}${skipNote}${secs}`;
     this.planStatus = {kind: 'info', text: info};
     messages.info(`CAM: ${info} \u2192 ${outcome.fileName}`);
-    if (outcome.tools.length > 0) {
+    if (shouldReplaceTools && outcome.tools.length > 0) {
       replaceTools(outcome.tools);
     }
     this.renderPlan();
@@ -2412,6 +2431,38 @@ function askToolConflict(fileName: string, m: Extract<ToolMatch, { kind: 'confli
       actions,
       contentId: 'cam-tool-conflict',
       onDismiss: () => answer('skip'),
+    });
+  });
+}
+
+/** Warns before Generate G-code replaces the tool table and clears measured length offsets ([R116], [M23]). */
+function askToolTableReplace(mismatches: ProgramToolMismatch[]): Promise<boolean> {
+  return new Promise(resolve => {
+    let answered = false;
+    const answer = (ok: boolean) => {
+      if (answered) return;
+      answered = true;
+      shell.close();
+      resolve(ok);
+    };
+    const details = mismatches.map(m => {
+      const n = m.tool.number;
+      const want = `${m.tool.name} (${describeToolGeometry(m.tool)})`;
+      if (m.kind == 'empty') return `T${n} is empty (program uses ${want})`;
+      return `T${n} is ${m.currentName} (${describeToolGeometry(m.currentParams)}), program uses ${want}`;
+    }).join('; ');
+    const text = `The program's tools do not match the tool table: ${details}. `
+        + `Continuing will replace the tool table and clear all measured tool length offsets. All tools will need to be measured again.`;
+    const shell = new DialogShell({
+      title: 'Replace tool table?',
+      badge: 'warning',
+      body: dialogMessage(text),
+      actions: [
+        dialogButton('cam-tool-replace-cancel', 'Cancel', () => answer(false)),
+        dialogButton('cam-tool-replace-confirm', 'Replace & Generate', () => answer(true), 'danger'),
+      ],
+      contentId: 'cam-tool-replace',
+      onDismiss: () => answer(false),
     });
   });
 }
