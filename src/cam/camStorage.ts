@@ -8,10 +8,12 @@ import {
   CONTOUR_SIDES, ContourSide, CUT_DIRECTIONS, CutDirection, MachiningPlan, OPERATION_TYPES,
   OperationType, PlanOperation, PlanTool,
 } from './machiningPlan';
+import {stripCamBlock} from './stepCamBlock';
 
 /**
  * Persistence for CAM setups, operations, and the last loaded STEP session ([R120]).
- * - Per-file plans live in localStorage keyed by a fast content fingerprint of the STEP bytes.
+ * - Per-file plans are embedded in the STEP file ([R136], camEmbed.ts); a copy lives in
+ *   localStorage keyed by a fast content fingerprint of the STEP bytes without the CAM block.
  * - Last-session STEP bytes live in Electron userData via IPC when available, else IndexedDB.
  */
 
@@ -35,6 +37,8 @@ export interface CamSessionData {
   fileName: string
   source: 'local' | 'sd'
   sourcePath?: string
+  /** A controller-file save of the plan is still pending ([R141], [R143]). */
+  pendingSave?: boolean
   bytes: Uint8Array
 }
 
@@ -44,8 +48,12 @@ export interface TouchNcSessionBridge {
   clearSession?: () => Promise<boolean>
 }
 
-/** Deterministic, synchronous content fingerprint of STEP bytes (no WebCrypto required on LAN HTTP). */
-export function stepFingerprint(bytes: Uint8Array): string {
+/**
+ * Deterministic, synchronous content fingerprint of STEP bytes (no WebCrypto required on LAN HTTP),
+ * ignoring TouchNC's CAM block so saving a plan never changes it ([R137]).
+ */
+export function stepFingerprint(stepBytes: Uint8Array): string {
+  const bytes = stripCamBlock(stepBytes);
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
   for (let i = 0; i < bytes.length; i++) {
@@ -190,6 +198,11 @@ function sanitizeTool(raw: unknown): PlanTool | undefined {
     ...(optPos(r.fluteLengthMm) != undefined ? {fluteLengthMm: optPos(r.fluteLengthMm)} : {}),
     ...(optPos(r.shankDiameterMm) != undefined ? {shankDiameterMm: optPos(r.shankDiameterMm)} : {}),
     ...(typeof r.type == 'string' && r.type ? {type: r.type} : {}),
+    ...(optRange(r.cornerRadiusMm, 0, 500) != undefined ? {cornerRadiusMm: optRange(r.cornerRadiusMm, 0, 500)} : {}),
+    ...(typeof r.flutes == 'number' && Number.isInteger(r.flutes) && r.flutes >= 1 && r.flutes <= 32 ? {flutes: r.flutes} : {}),
+    ...(optRange(r.tipAngleDeg, 0.01, 179.99) != undefined ? {tipAngleDeg: optRange(r.tipAngleDeg, 0.01, 179.99)} : {}),
+    ...(optRange(r.taperAngleDeg, 0.01, 89.99) != undefined ? {taperAngleDeg: optRange(r.taperAngleDeg, 0.01, 89.99)} : {}),
+    ...(typeof r.material == 'string' && r.material.trim() ? {material: r.material.trim().slice(0, 24)} : {}),
     missing: Boolean(r.missing),
   };
 }
@@ -267,8 +280,21 @@ export function loadModelPlan(
     model: StepModel,
 ): { plan: MachiningPlan, activeSetupName?: string } | undefined {
   const entry = readPlansMap()[fingerprint];
-  if (!entry || !entry.plan || typeof entry.plan != 'object') return undefined;
-  const rawPlan = entry.plan as unknown as Record<string, unknown>;
+  if (!entry) return undefined;
+  return sanitizeStoredPlan(entry.plan, entry.activeSetupName, model);
+}
+
+/**
+ * Validates a stored plan (localStorage entry or embedded CAM block, [R120], [R138]) against the
+ * loaded STEP model: invalid setups, faces, edges and IDs are dropped; undefined without a setup.
+ */
+export function sanitizeStoredPlan(
+    raw: unknown,
+    rawActiveSetupName: unknown,
+    model: StepModel,
+): { plan: MachiningPlan, activeSetupName?: string } | undefined {
+  if (!raw || typeof raw != 'object') return undefined;
+  const rawPlan = raw as Record<string, unknown>;
   if (!Array.isArray(rawPlan.setups) || !Array.isArray(rawPlan.operations)) return undefined;
 
   const setups: CamSetup[] = [];
@@ -300,8 +326,8 @@ export function loadModelPlan(
     operations,
     nextId: Math.max(rawNext, maxId + 1, 1),
   };
-  const activeSetupName = typeof entry.activeSetupName == 'string' && seenNames.has(entry.activeSetupName)
-      ? entry.activeSetupName : setups[0].name;
+  const activeSetupName = typeof rawActiveSetupName == 'string' && seenNames.has(rawActiveSetupName)
+      ? rawActiveSetupName : setups[0].name;
   return {plan, activeSetupName};
 }
 
@@ -383,6 +409,7 @@ export async function saveLastCamSession(session: CamSessionData): Promise<void>
         fileName: session.fileName,
         source: session.source,
         sourcePath: session.sourcePath,
+        pendingSave: session.pendingSave === true,
         bytes: session.bytes,
       }, IDB_KEY);
       tx.oncomplete = () => { db.close(); resolve(); };
@@ -409,6 +436,7 @@ export async function loadLastCamSession(): Promise<CamSessionData | undefined> 
         fileName: raw.fileName,
         source: raw.source == 'sd' ? 'sd' : 'local',
         sourcePath: typeof raw.sourcePath == 'string' ? raw.sourcePath : undefined,
+        pendingSave: raw.pendingSave === true,
         bytes,
       };
     } catch {
@@ -437,6 +465,7 @@ export async function loadLastCamSession(): Promise<CamSessionData | undefined> 
           fileName: raw.fileName,
           source: raw.source == 'sd' ? 'sd' : 'local',
           sourcePath: typeof raw.sourcePath == 'string' ? raw.sourcePath : undefined,
+          pendingSave: raw.pendingSave === true,
           bytes,
         });
       };

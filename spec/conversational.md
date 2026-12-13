@@ -14,11 +14,11 @@
 | [U49] | Run / Program buttons | `#conv-run`, `#conv-program` | [R72], [R73] |
 | [U50] | Save button | `#conv-save` | [R73] |
 | [U61] | CAM tab (main menu) | `#CAM` | [R96] |
-| [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-clear` | [R74], [R96], [R97], [R99] |
+| [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144] |
 | [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123] |
 | [U64] | STEP model & face inspector | `#step-setup` | [R96], [R98], [R99], [R101], [R103], [R111] |
 | [U65] | CAM Plan / Setup / Inspect sub-tabs | `#cam-tab-plan`, `#cam-tab-setup`, `#cam-tab-inspect` | [R98], [R100], [R108], [R114] |
-| [U68] | Machining plan list | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R119], [R126], [R127], [R130], [R131] |
+| [U68] | Machining plan list | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R119], [R126], [R127], [R130], [R131], [R135] |
 | [U69] | CAM setup editor | `#cam-setup-pane` | [R114] |
 | [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125] |
 
@@ -312,15 +312,17 @@
   `Generate G-code` button (`#cam-plan-generate`, disabled with no `contour`, `pocket`, `slot` or
   `chamfer` operations, hidden outside Electron). Tapping it sends the loaded STEP bytes, active
   {CamSetup} transform/stock/origin/WCS, and supported operations over Electron IPC
-  (`cam:generate-gcode`) to `scripts/touchnc_cam.py` run by `freecadcmd` (`grbl` post-processor with
-  FluidNC fixups: no `G43 Hn`, safe tool-change sequence `G90 G0 Z<stockTop+25>` / `M5` / `T<n> M6`
-  on each tool change for FluidNC `atc_tool_table` / `M6_macro`, sub-surface rapids converted to
-  `G1`, diagonal retracts split, TouchNC `(STOCK …)`, `(tool name)` and `(TOOL …)` comments,
-  `M5`/`M30`). On success, TouchNC replaces the tool table ({tools}) with the generated program's
-  tools and structured parameters (emptying unused slots, saving `tools.json` per [R122], and
-  clearing old length measurements) and loads the generated program in memory into the `Program` tab
-  ([R40]) for 3D preview, stock simulation and program check — never saving to SD or running
-  automatically ([I1]); pressing `Run` uploads it to the SD card first before sending `$sd/run=`.
+  (`cam:generate-gcode`) to `scripts/touchnc_cam.py` run by `freecadcmd` (only operations missing
+  from the [R133] toolpath cache are generated; a fully cached plan needs no FreeCAD run, [R134];
+  `grbl` post-processor with FluidNC fixups: no `G43 Hn`, safe tool-change sequence
+  `G90 G0 Z<stockTop+25>` / `M5` / `T<n> M6` on each tool change for FluidNC `atc_tool_table` /
+  `M6_macro`, sub-surface rapids converted to `G1`, diagonal retracts split, TouchNC `(STOCK …)`,
+  `(tool name)` and `(TOOL …)` comments, `M5`/`M30`). On success, TouchNC replaces the tool table
+  ({tools}) with the generated program's tools and structured parameters (emptying unused slots,
+  saving `tools.json` per [R122], and clearing old length measurements) and loads the generated
+  program in memory into the `Program` tab ([R40]) for 3D preview, stock simulation and program
+  check — never saving to SD or running automatically ([I1]); pressing `Run` uploads it to the SD
+  card first before sending `$sd/run=`.
   Timing: asynchronous Electron IPC with a `60 s` timeout; the button shows `Generating…` while in
   flight.
   Order: operations emit in plan order, using each operation's setup coordinates and work offset.
@@ -410,6 +412,52 @@
   - [E69] ([R132]): on the user's `Body.STEP` rough pocket (`Ø6.35`, stepdown `2 mm`, `6` levels)
     the default retracts out of the stock once instead of `24` times and still reports gouge `0`; on
     a recess under bayonet lugs it retracts `19` instead of `48` times with gouge `0`.
+- [R133] Electron keeps a per-operation toolpath cache in `<userData>/cam-cache` ([C6], [D11]): for
+  each `ok` operation its FreeCAD toolpath, check fields, result and `grbl` blocks posted alone
+  (`ops/`), its gouge result and swept bands (`gouge/`), and per setup the leftover verdicts
+  (`leftover/`). Keys are sha256 of all inputs: `touchnc_cam.py` and `touchnc_cam_post.py`, the
+  `freecadcmd` executable, the STEP bytes without the CAM block ([R137]), the setup payload without
+  its name, the operation's tool, and the operation payload without `contextOnly` (gouge: plus every
+  `chamfer` operation of the request; leftover: the ordered gouge keys and `planCheck`). A FreeCAD
+  run generates and checks only what is missing; operation results report `cached`.
+  Timing: cache files are read and written inside the [R116] request; only successful operations,
+  finished gouge results and leftover checks within their time budget are stored.
+  Order: operations, gouge results and leftover verdicts are reused or computed in plan order.
+  Overlap: identical requests in flight share one run; the cache keeps at most `512 MB` and `4,000`
+  files, deleting least recently used entries (never those used in the last `2 min`).
+  Failure: an unreadable or missing entry is generated again; errors and empty toolpaths are never
+  cached.
+  - [E70] ([R133], [R134]): on an `80 × 40 × 20 mm` block with a `30 × 20 × 8 mm` pocket, rough
+    pocket and outline (`T1`, `12000` RPM), rim chamfer (`T2`) and finish pocket (`T1`, `15000` RPM)
+    emit `T1 M6`, `T2 M6`, `T1 M6`; repeating the request reuses every operation (`cached: true`)
+    without FreeCAD within `3 s`; changing the outline regenerates only it; both programs equal a
+    fresh uncached generation byte for byte; a cached deviation analysis answers another selection
+    of the setup; a cache-only lookup after another operation changed returns `null`.
+- [R134] Every program is assembled from its operations' blocks by `scripts/touchnc_cam_post.py` (no
+  FreeCAD import): FreeCAD's header with one `(T<n>=…)` line per tool, a tool change only when the
+  tool number, spindle speed or direction changes, then the [R116] FluidNC fixups, so fresh, partly
+  cached and fully cached programs are byte-identical. When every operation and requested check is
+  cached, Electron runs it with a plain Python 3 (FreeCAD's own, else `python3`) instead of FreeCAD
+  (`cached: true`); `cam:cached-result` answers only such requests, else `null`.
+  Timing: a fully cached request returns within about `0.1 s`; `cam:cached-result` never starts
+  FreeCAD.
+  Order: the operations' blocks are joined in plan order, context-only operations left out.
+  Overlap: n/a (one assembly per request).
+  Failure: without a usable Python 3 or with an entry gone meanwhile, the request runs in FreeCAD.
+- [R135] The CAM tab caches stock previews ([R119]) per selection by its FreeCAD request payloads (8
+  most recent) and each setup's verification results ([R126], [R130]) in [U68] by the payloads of
+  all its supported operations: a plan edit drops only what it changes (an edited operation drops
+  its setup's rows; other and unchanged setups keep theirs), a model change drops all. After a plan
+  commit or model load (also after a restart), setups without rows ask `cam:cached-result` for their
+  deviation analysis and show its rows when cached.
+  Timing: asynchronous after the commit or load; rows appear when the cached result arrives.
+  Order: per setup in plan order; a result for a plan or model that changed meanwhile is dropped.
+  Overlap: a newer commit supersedes pending lookups.
+  Failure: a cache miss or bridge error shows no row and runs nothing.
+  - [E71] ([R135], [R127]): after `set_plan` with two pockets of one setup whose analysis is cached,
+    both cards show `Pass` without a FreeCAD call; removing one shows no row (a miss); reloading the
+    model restores the saved plan and its row from the cache; a setup action that changes nothing
+    keeps the rows, a stock shape change removes them.
 - [R119] Tapping operation cards in [U68] toggles them in a multi-selection (`1+` operations). While
   in Electron, selecting one or more supported operations (`contour`, `pocket`, `slot` or `chamfer`,
   all from the same setup) generates G-code for the selected operations in plan order ([R116],
@@ -422,9 +470,9 @@
   toggle (`#step-sim-paths`, off by default), and `Back to model` (`#step-sim-back`). Deselecting
   all cards, tapping `Back to model`, switching to `Setup`/`Inspect`, or modifying the plan returns
   to the STEP model. The preview also requests the deviation analysis ([R126]) for the op cards
-  ([R127]). Results are cached per selection until the plan or setup changes (the cache is shared
-  with `simulate_operations`, [R123]); superseded requests are discarded. `Generate G-code` ([R116])
-  always generates the full plan regardless of card selection.
+  ([R127]). Results are cached per selection by content ([R135]; shared with `simulate_operations`,
+  [R123]) and generated through the [R133] toolpath cache; superseded requests are not shown.
+  `Generate G-code` ([R116]) always generates the full plan regardless of card selection.
   - [E56] ([R119]): tapping card 1 (`contour`) in Electron generates its G-code, hides the STEP
     model, and displays its simulated stock with toolpath lines hidden by default; tapping card 2
     adds it to the selection and simulates both operations together; toggling `Toolpath` shows/hides
@@ -437,17 +485,18 @@
   listed as `skipped`) it generates G-code over [C6] ([R116]), validates it against the setup stock
   ([R49], [R50]), simulates stock removal ([R119]) and, unless `gougeCheck` is `false`, runs the CAD
   gouge check and deviation analysis ([R124], [R126]). It returns compact JSON: per operation
-  `status` (`ok`, `empty`, `error` or `skipped`) and message, moves, descending `zLevelsMm` (at most
-  16, with `zLevelCount`), `deepestZMm`, `cutBoundsMm` (work mm), cycle time and a `deviation` block
-  (verdict, reason, tolerance, gouge max depth/volume/up to 3 locations with the nearest G-code
-  `line`, leftover summary and up to 4 worst faces); a `verdicts` count; the stock; validator error
-  and warning counts with up to 8 issues; simulation method, removed and remaining stock volume
-  (mm³) and up to 6 warnings; and the gouge report. Unless `includeImage` is `false`, it adds a PNG
-  of the simulated stock (one per setup) from `view` (`iso` by default, `top`, `front`, `left`,
-  `right`), with cutting toolpath lines when `showToolpath` is `true`, rendered silently: the live
-  scene is swapped and fully restored within one synchronous render. Results go into the [R119]
-  preview cache, so tapping those operation cards afterwards shows the stock without regenerating.
-  Its chip reads `Simulated <n> operations` (`Simulated operations` for the default selection) and
+  `status` (`ok`, `empty`, `error` or `skipped`) and message, `cached: true` when its toolpath came
+  from the [R133] cache, moves, descending `zLevelsMm` (at most 16, with `zLevelCount`),
+  `deepestZMm`, `cutBoundsMm` (work mm), cycle time and a `deviation` block (verdict, reason,
+  tolerance, gouge max depth/volume/up to 3 locations with the nearest G-code `line`, leftover
+  summary and up to 4 worst faces); a `verdicts` count; the stock; validator error and warning
+  counts with up to 8 issues; simulation method, removed and remaining stock volume (mm³) and up to
+  6 warnings; and the gouge report. Unless `includeImage` is `false`, it adds a PNG of the simulated
+  stock (one per setup) from `view` (`iso` by default, `top`, `front`, `left`, `right`), with
+  cutting toolpath lines when `showToolpath` is `true`, rendered silently: the live scene is swapped
+  and fully restored within one synchronous render. Results go into the [R119] preview cache, so
+  tapping those operation cards afterwards shows the stock without regenerating. Its chip reads
+  `Simulated <n> operations` (`Simulated operations` for the default selection) and
   `#cam-agent-status` shows `Simulating <n> operations…` while it runs ([R100]).
   Timing: asynchronous (FreeCAD generation, gouge check and stock simulation); it counts toward the
   `20`-call cap ([R101]).
@@ -481,9 +530,10 @@
   plus the shrink), and up to 8 largest locations (operation, centre X/Y/Z, Z range, volume, depth).
   `Generate G-code` ([R116]) does not request it.
   Timing: inside the FreeCAD run (about `2.5 s` for the 3,100-move recess pocket of `Body.STEP`);
-  stopped after `25 s` with `checked: false`.
+  stopped after `25 s` (over the operations not cached, [R133]) with `checked: false`.
   Order: after all operations are generated and before the response is written.
-  Overlap: one check per FreeCAD run; operations are checked in plan order.
+  Overlap: one check per FreeCAD run; operations are checked in plan order; cached per-operation
+  results are reused.
   Failure: errors return `{ checked: false, error }` without failing generation.
   - [E62] ([R124]): on an `80 × 40 × 20 mm` block with a blind `30 × 20 × 8 mm` and a `Ø16 × 6 mm`
     pocket, both pockets cut with a `6mm flat 3FL` report gouge volume `0`; an `inside` contour on
@@ -533,7 +583,9 @@
   Timing: inside the FreeCAD run, after the gouge check; the leftover check stops after `15 s`
   (remaining operations `checked: false`). On the user's `Body.STEP` plan (rough pocket, finish
   contour, Woodruff slots) the whole setup takes about `13 s` in FreeCAD (gouge `5 s`, leftover
-  `2.3 s` including the plan-level result).
+  `2.3 s` including the plan-level result); with its operations cached ([R133]), changing one of
+  them re-runs only that operation, its gouge check and the leftover check (about `4.8 s`), and an
+  unchanged setup answers in about `40 ms` without FreeCAD.
   Order: operations in plan order, each measured after its own and all earlier bands.
   Overlap: one analysis per FreeCAD run.
   Failure: a failed gouge or leftover check returns `{ checked: false, error }` and the verdict
@@ -553,11 +605,12 @@
   `→ <mm> left for op <N>`, in active units. Tapping the badge (without toggling the card) shows the
   reason, the note, the raw max location, gouge locations and worst faces in the plan status line. A
   card preview runs the deviation analysis only while the setup lacks results (it covers every
-  operation of the setup). Rows are cleared with the [R119] cache (plan, setup or model change) and
-  are not persisted.
+  operation of the setup). Rows stay while the setup's operations, tools and stock are unchanged and
+  return from the [R133] cache after a restart ([R135]); a model change clears them.
   - [E64] ([R127]): after a simulation whose `Inner pocket` deviation is `pass` with gouge `0` and
     leftover max `0.004 mm`, its card shows `Pass`, `Gouge 0.00 mm`, `Leftover max 0.00 mm` and
-    `Tolerance 100%`; in `G20` the values read in inches; editing the plan removes the row.
+    `Tolerance 100%`; in `G20` the values read in inches; editing an operation of its setup removes
+    the row.
 - [R128] Robust leftover statistic: the headline leftover of an operation, face or plan is the
   area-weighted 99th percentile of its samples (`robustMaxMm`; samples weigh their grid cell area),
   so isolated samples at face edges or fillet tangencies cannot dominate; the raw maximum and its
@@ -586,8 +639,8 @@
   operation, without attribution). The plan verdict is `gouge` when any operation gouges deeper than
   its tolerance, else the robust rule [R128], else `pass`, or `unchecked`. It is not shown in the UI
   (no plan summary box or `Verify plan` button); `simulate_operations` returns it to the agent as
-  `afterAllOperations`, which uses it as the final acceptance check. Results clear with the [R119]
-  cache and are not persisted.
+  `afterAllOperations`, which uses it as the final acceptance check. Results follow the op rows'
+  lifetime ([R127], [R135]).
   - [E67] ([R130]): on the user's `Body.STEP` plan (rough pocket leave `0.2`, finish contour,
     `15.32 × 2.35 mm` Woodruff slots) the rough pocket is `pass` (walls `0.20` = leave) with
     `10.20 mm left for op 2` (loop corners the finish contour clears) and `5.20 mm left for op 3`
@@ -595,19 +648,105 @@
     with rest material `≈ 0.15 mm` on the `R6.5` fillets the `Ø15.32` disc cannot reach, and the
     plan-level result `leftover` (robust `≈ 0.15 mm`, `96%` in tolerance, worst the fillets).
 - [R120] CAM persistence across restarts:
-  - Per-file plans: every edit to {camPlan} (setups, active setup, or operations) auto-saves to
-    `localStorage` (`touchnc.cam.plans`, up to 25 most-recent models) keyed by a deterministic
-    content fingerprint of the STEP bytes. Re-opening the same STEP file validates and restores its
-    saved setups and operations (sanitizing any invalid IDs); removing every operation saves the
-    empty plan for the current model.
+  - Per-file plans: every edit to {camPlan} (setups, active setup, or operations) is embedded in the
+    STEP file itself ([R136]–[R144]) and also auto-saves to `localStorage` (`touchnc.cam.plans`, up
+    to 25 most-recent models) keyed by a deterministic content fingerprint of the STEP bytes without
+    the CAM block ([R137]). Re-opening the same STEP file validates and restores its embedded plan,
+    else (no block) its `localStorage` plan (sanitizing any invalid IDs); removing every operation
+    saves the empty plan for the current model.
   - Last session auto-restore: loading a STEP file caches its bytes and metadata (in Electron
     `userData/cam-session/` via IPC `cam:save-session`/`cam:load-session`/`cam:clear-session`, else
-    browser `IndexedDB` `touchnc-cam`). On the first visit to the `CAM` tab after a restart (keeping
-    OpenCascade lazy on startup per [N1]), TouchNC automatically reloads the last STEP file and its
-    saved plan. Tapping `Clear` (`#step-clear`) clears the cached last session (without deleting the
-    per-file saved plan) so a subsequent restart starts empty.
+    browser `IndexedDB` `touchnc-cam`), refreshed with the latest plan embedded on every plan save,
+    with the original source, path and whether a controller-file save is still pending ([R143]). On
+    the first visit to the `CAM` tab after a restart (keeping OpenCascade lazy on startup per [N1]),
+    TouchNC automatically reloads the last STEP file and its saved plan, saving later edits to the
+    original file. Tapping `Clear` (`#step-clear`) clears the cached last session (without deleting
+    the per-file saved plan) so a subsequent restart starts empty.
   - [E58] ([R120]): loading `rounded-cube.step`, switching Setup 1 to `tube` stock and adding a
     contour operation, then restarting/reloading and opening the `CAM` tab restores
     `rounded-cube.step`, `tube` stock, and `Plan (1)`. Tapping `Clear` empties the session so a
     subsequent restart starts empty, while re-opening `rounded-cube.step` restores `Plan (1)`;
     removing the operation with `×` saves the empty plan so re-opening starts at `Plan (0)`.
+
+### CAM plan embedded in the STEP file
+- [R136] Every plan save writes {camPlan} into the STEP file as one ISO 10303-21 comment block
+  ([C7]) just before the final `END-ISO-10303-21;`: the format version, the plan with its active
+  setup (everything [R120] stores) and, per tool-table slot the operations use, the slot number,
+  name and every [R122] parameter. The block is pure ASCII and never contains `*/`; replacing it
+  leaves every other byte of the file unchanged, and stripping it restores the original bytes.
+  - [E72] ([R136], [C7]): embedding a plan named `Tête *Body*/1` with `T1` `6mm flat 3FL` (`FLAT`,
+    `Ø6`, `FL15`) into a CR CR LF STEP file inserts
+    `/* TOUCHNC-CAM v1<CR><CR><LF>{"format":"touchnc-cam",…<CR><CR><LF>…}<CR><CR><LF>*/<CR><CR><LF>`
+    (JSON lines of at most 100 characters) before `END-ISO-10303-21;` with
+    `T\u00eate \u002aBody\u002a/1` escaped; embedding another plan replaces only the block, and
+    stripping it gives the original file byte for byte.
+- [R137] The model identity ignores the CAM block: the [R120] fingerprint, the [R133] toolpath cache
+  keys and the STEP file FreeCAD reads ([C6]) all use the STEP bytes with every CAM block stripped,
+  so saving a plan never changes the model's identity nor invalidates cached toolpaths.
+  - [E73] ([R137], [R133]): `freecadcmd` and `occt-import-js` load a STEP file with a 100 KB CAM
+    block exactly like the file without it (same face count and volume), and both produce the same
+    fingerprint and toolpath cache keys.
+- [R138] Loading a STEP file with a valid CAM block restores the embedded plan, validated against
+  the model like [R120] (invalid setups, faces, edges and IDs dropped); `localStorage` is used only
+  for a file without a block. A malformed block (bad JSON, wrong format or version, no setup) logs
+  [M19] and the model loads as without a block.
+  - [E74] ([R138], [M19]): a block whose JSON is cut short logs
+    `Body.STEP: CAM plan in the file is unreadable; ignored.` and the model loads with its
+    `localStorage` plan, or the guessed `Setup 1` and `Plan (0)`.
+- [R139] Before an embedded plan is shown, each embedded tool is matched with the tool table (read
+  again with `$TT` and `tools.json`): the same geometry in its slot (type, diameter, flute length,
+  shank, corner radius, flutes, tip and taper angles; names and material ignored) is used as is; an
+  empty slot gets the tool ([R105] `add_tool`); a different tool in the slot opens [M20] with
+  `Overwrite T<n>`, `Use T<k>` (the lowest slot that is empty and not used by the plan; its
+  operations are renumbered) and `Skip plan` (the plan is not loaded; the model opens with the
+  guessed `Setup 1` and `Plan (0)`).
+  Timing: table writes happen only after every conflict is answered; the table is read for at most
+  `4 s`.
+  Order: tool-table writes ([R122], [C2]) precede showing the plan; a renumbered plan is saved back.
+  Overlap: a newer load or `Clear` discards the pending answers; nothing is written while
+  {ProgramLocked}.
+  Failure: an unreadable tool table (no controller) skips matching and writes nothing; the plan
+  still loads.
+  - [E75] ([R139], [M20]): an embedded `T3` `6mm ball 2FL` (`BALL`, `Ø6`) against a table holding
+    `T3` `3mm drill` and empty `T4` asks `Tool conflict`; `Use T4` sends `$T4=6mm ball 2FL,0`,
+    leaves `T3` unchanged and renumbers the plan's `T3` operations to `T4`; `Overwrite T3` sends
+    `$T3=6mm ball 2FL,0`; `Skip plan` writes nothing and shows `Plan (0)`.
+- [R140] In Electron, a STEP file opened from this computer (picker or drop; its path read in
+  `preload.js` with `webUtils.getPathForFile`) is saved `2 s` after the last plan change and when
+  the window closes, through the main process ([C3]): written to a temporary file in the same folder
+  and renamed over the original, only to a path the user opened (or its `.cam.step` sibling).
+  Timing: no message while saving or after a successful save.
+  Order: the save follows the [R120] `localStorage` save and the session refresh.
+  Overlap: changes during a write schedule one more save; identical content is not written again.
+  Failure: a write error logs [M22]; the original file stays intact and the plan stays in
+  `localStorage`.
+- [R141] A STEP file opened from the SD card is saved back by the [R76] upload only when the file is
+  closed (`Clear`, opening another file, quitting Electron) and on `Generate G-code`, and only while
+  {machineState} is `Idle`, `Alarm` or `Sleep` (an SD job streams while `Run`/`Hold`): it uploads
+  `<name>.touchnc.tmp` next to it, then deletes the original and renames the upload over it.
+  Timing: no message while saving or after a successful save; at Electron quit the upload has at
+  most `10 s` before it is abandoned (the original stays).
+  Order: `Generate G-code` starts generating without waiting for the upload.
+  Overlap: in any other state the save waits until the state allows it; a save is never started
+  while a job runs or is held.
+  Failure: an HTTP error logs [M22] and leaves the save pending for the next close or generate.
+- [R142] Before writing, TouchNC re-reads the target and compares its geometry (CAM block stripped)
+  with the loaded model's: when it differs (e.g. re-exported from CAD) the original is left alone,
+  the model and plan are written to `<name>.cam.step` in the same folder instead, later saves go
+  there, and [M21] is logged once. A missing target is written anew.
+  - [E76] ([R142], [M21]): after `Body.STEP` is re-exported with another geometry, the next save
+    writes `Body.cam.step` (loaded geometry + plan), leaves `Body.STEP` unchanged and logs
+    `Body.STEP changed on disk; CAM plan saved to Body.cam.step`.
+- [R143] Closing the Electron window first asks the CAM tab to save ([C3]): a pending local save is
+  written at once and a pending SD save starts when the machine state allows it ([R141]); the window
+  closes when the renderer answers, or after `15 s`. The session copy ([R120]) always holds the
+  latest plan, the original source and path, and whether an SD save is still pending; a restored
+  session saves to the original file, and a pending SD save is written at the next close or
+  generate.
+- [R144] When the STEP file cannot be written back (opened from this device in a plain browser), the
+  plan stays in `localStorage` ([R120]) and the CAM top bar shows `Download` (`#step-download`),
+  which downloads the STEP file with the current plan embedded under its original name; the button
+  is hidden for every other source.
+- [R145] Otherwise: a STEP file without a CAM block loads and saves as before [R120] until its plan
+  changes; a block that does not end right before the final `END-ISO-10303-21;` is not a CAM block
+  and is never changed; loading a file writes it only when [R139] renumbered its plan.

@@ -45,15 +45,15 @@ yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
 Next U: 71
-Next R: 133
-Next E: 70
+Next R: 146
+Next E: 77
 Next F: 5
 Next N: 6
-Next C: 7
-Next M: 19
+Next C: 8
+Next M: 23
 Next P: 7
 Next B: 15
-Next D: 11
+Next D: 13
 Next X: 9
 Next Q: 14
 

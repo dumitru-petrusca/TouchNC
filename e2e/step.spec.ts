@@ -797,6 +797,80 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#cam-plan-pane')).toContainText('Saved contour');
   });
 
+  test('[E75] [R136] [R138] [R139] [R141] a plan embedded in an SD STEP file survives Clear and re-opening; a changed tool asks', async ({ui, sim}) => {
+    sim.writeFile('localfs', 'touchnc.json', JSON.stringify({...PREFERENCES, 'Gemini API Key': 'AIzaE2ETestKey'}));
+    sim.writeFile('localfs', 'tools.json', JSON.stringify({version: 1, tools: {}}));
+    const original = fs.readFileSync(ROUNDED_STEP, 'latin1');
+    sim.writeFile('sd', 'rounded.step', original);
+    const sdPath = path.join(sim.files, 'sd', 'rounded.step');
+    await ui.reload();
+    await ui.locator('#CAM').click();
+    const openFromSd = async () => {
+      await ui.locator('#step-open-sd').click();
+      await ui.locator('.fsFileName', {hasText: 'rounded.step'}).click();
+    };
+    await openFromSd();
+    await expect(ui.locator('#step-meta')).toContainText('7 faces', {timeout: 20_000});
+
+    let step = 0;
+    await ui.route('https://generativelanguage.googleapis.com/v1/interactions', async route => {
+      step++;
+      const steps = step == 1
+          ? [{type: 'function_call', id: 'em1', name: 'set_plan', arguments: {
+            name: 'Embedded cube', operations: [{type: 'contour', name: 'Embedded contour', toolNumber: 1, faceIds: [6]}],
+          }}]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Done.'}]}];
+      await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({id: `em${step}`, steps})});
+    });
+    await ui.locator('#cam-chat-input').fill('Plan a contour');
+    await ui.locator('#cam-chat-send').click();
+    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (1)', {timeout: 10_000});
+    expect(fs.readFileSync(sdPath, 'latin1')).toBe(original);  // SD files are saved on close only
+
+    // Clear closes the file: the plan is written into it (temp upload + rename), geometry untouched
+    await ui.locator('#step-clear').click();
+    await expect.poll(() => fs.readFileSync(sdPath, 'latin1').includes('/* TOUCHNC-CAM v1'), {timeout: 10_000}).toBe(true);
+    const saved = fs.readFileSync(sdPath, 'latin1');
+    expect(saved.replace(/\/\* TOUCHNC-CAM v1[\s\S]*?\*\/\r?\n(?=END-ISO-10303-21;)/, '')).toBe(original);
+    expect(saved).toContain('"name":"Embedded contour"');
+    expect(saved).toContain('"tools":[{"number":1,"name":"Reference endmill"');
+    expect(sim.fileExists('sd', 'rounded.step.touchnc.tmp')).toBe(false);
+
+    // re-opening restores the plan from the file itself (not from this browser's storage)
+    await ui.evaluate(() => localStorage.removeItem('touchnc.cam.plans'));
+    await openFromSd();
+    await expect(ui.locator('#cam-plan-pane')).toContainText('Embedded contour', {timeout: 20_000});
+    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (1)');
+    await expect(ui.locator('#cam-tool-conflict')).toHaveCount(0);
+
+    // another tool in T1 now: the user is asked, and Use T4 adds the plan's tool to T4
+    await sim.command('$T1=6mm ball 2FL,0');
+    await ui.locator('#step-clear').click();
+    await sim.clearCommands();
+    await openFromSd();
+    const dialog = ui.locator('#cam-tool-conflict');
+    await expect(dialog).toContainText('Tool conflict', {timeout: 20_000});
+    await expect(dialog).toContainText('rounded.step uses T1 Reference endmill');
+    await expect(dialog).toContainText('but T1 in the tool table is 6mm ball 2FL');
+    expect((await sim.commands()).filter(c => /^\$T\d+=/.test(c))).toEqual([]);
+    await ui.locator('#cam-tool-renumber').click();
+    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (1)');
+    await expect.poll(async () => (await sim.commands()).filter(c => /^\$T\d+=/.test(c))).toEqual(['$T4=Reference endmill,0']);
+  });
+
+  test('[R144] a STEP file opened from this device in a browser downloads with its plan embedded', async ({ui}) => {
+    await ui.locator('#CAM').click();
+    await expect(ui.locator('#step-download')).toBeHidden();
+    await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
+    await expect(ui.locator('#step-meta')).toContainText('7 faces', {timeout: 20_000});
+    const [download] = await Promise.all([ui.waitForEvent('download'), ui.locator('#step-download').click()]);
+    expect(download.suggestedFilename()).toBe('rounded-cube.step');
+    const text = fs.readFileSync(await download.path(), 'latin1');
+    expect(text).toContain('/* TOUCHNC-CAM v1');
+    expect(text).toContain('"format":"touchnc-cam"');
+    expect(text.replace(/\/\* TOUCHNC-CAM v1[\s\S]*?\*\/\r?\n(?=END-ISO-10303-21;)/, '')).toBe(fs.readFileSync(ROUNDED_STEP, 'latin1'));
+  });
+
   test('[E36] [R96] shows an error badge for corrupt STEP bytes', async ({ui}) => {
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles({

@@ -28,3 +28,9 @@
   (modal alert; [R79], [R84], [R88])
 - [M17] `"T<n> shank hits the stock above its <FL> mm flute length"` (warning log; [R94])
 - [M18] `"3D simulation does not show the undercut cut by T<n>"` (warning log; [R93])
+- [M19] `"<file>: CAM plan in the file is unreadable; ignored."` (warning log; [R138])
+- [M20] `"Tool conflict"` dialog:
+  `"<file> uses T<n> <name> (<geometry>), but T<n> in the tool table is <name> (<geometry>)."` with
+  `Skip plan`, `Use T<k>` (only when a slot is free) and `Overwrite T<n>`. (confirm dialog; [R139])
+- [M21] `"<file> changed on disk; CAM plan saved to <name>.cam.step"` (warning log; [R142])
+- [M22] `"Cannot save CAM plan to <file>: <reason>"` (error log; [R140], [R141])

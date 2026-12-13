@@ -255,6 +255,7 @@ export function summarizeSimulation(
       ...(r?.message ? {message: r.message} : {}),
       ...(r?.moves != undefined ? {moves: r.moves} : {}),
       ...(r?.cycleTime ? {cycleTime: r.cycleTime} : {}),
+      ...(r?.cached ? {cached: true} : {}),  // toolpath reused from the cache ([R133])
     };
   };
 

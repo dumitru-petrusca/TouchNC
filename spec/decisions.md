@@ -42,6 +42,22 @@
   Why: keeps `index.html.gz` compact for ESP32 flash ([N1]), uses the current Interactions API and
   Gemini 4 models instead of legacy `generateContent`, and matches the PortfolioTracker agent
   pattern ([C5], [R100]).
+- [D11] Per-operation toolpath cache owned by the Electron main process (`camCache.cjs`: keys,
+  storage, eviction, in-flight sharing) with one FreeCAD-free Python implementation of the program
+  assembly (`scripts/touchnc_cam_post.py`), used by FreeCAD runs and by fully cached requests alike.
+  Why: each operation's toolpath is computed against the finished model and raw stock only (no rest
+  machining), so it is reusable on its own; only tool changes and the cumulative leftover check
+  depend on order. Assembling in Python keeps a single `fluidnc_fixups` (no JavaScript copy) and
+  makes cached and fresh programs byte-identical, while keys computed in one place cannot drift
+  between processes ([R133], [R134]).
+
+- [D12] The CAM plan travels inside the STEP file as an ISO 10303-21 comment ([C7]) rather than in a
+  sidecar file or only in browser storage, with the tools' full geometry and a geometry identity
+  that ignores the comment.
+  Why: STEP readers skip comments (verified with FreeCAD `Part.read` and `occt-import-js`), so the
+  model stays a valid STEP file for CAD tools while the plan follows the file between computers,
+  browsers and the SD card; ignoring the block keeps fingerprints and toolpath caches stable across
+  saves ([R136], [R137]).
 
 ## Open questions
 - [Q1] (raised 2026-12-08) Unit-handling inconsistencies when the controller is in inch mode

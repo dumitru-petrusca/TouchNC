@@ -3,7 +3,7 @@ import {button} from '../button';
 import {Icon, svgIcon} from '../icons';
 import {css, cssClass, setToggled} from '../commonStyles';
 import {isInchMode} from '../../machine/modal';
-import {encodePath, FSFile, FSType} from '../../fs/fs';
+import {encodePath, FSFile, FSType, readSdFile, replaceSdFile} from '../../fs/fs';
 import {FSDialog} from '../../fs/fsdialog';
 import {serverUrl} from '../../http/http';
 import {messages} from '../../messages/messages';
@@ -11,7 +11,13 @@ import {preferences, TAB_PREFERENCES, TAB_PROGRAM} from '../../config/preference
 import {preferencesChannel} from '../../events/eventbus';
 import {selectTab} from '../tabs';
 import {loadGeneratedGCode} from '../program';
-import {refreshTools, replaceTools} from '../../machine/tools';
+import {
+  addTool, effectiveToolParams, isEmpty as isToolSlotEmpty, refreshTools, replaceTools, toolDisplayName,
+  toolTableReported,
+} from '../../machine/tools';
+import {currentState} from '../../machine/machine';
+import {statusReportChannel} from '../../events/eventbus';
+import {DialogShell, dialogButton, dialogMessage} from '../../dialog/dialogShell';
 import {
   buildStepModel, describeNormal, formatStepArea, formatStepLength, isStepFileName, StepEdge, StepFace, StepModel,
   traceEdgeContour,
@@ -28,14 +34,27 @@ import {
   CamSetup, cloneSetup, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
   UpAxis, Vec3, WCS_OPTIONS,
 } from '../../cam/camSetup';
-import {generateContourGCode, getCamBridge, OpSimOutcome, simulatePlanOperations, SUPPORTED_GENERATE_TYPES} from '../../cam/camGenerator';
+import {
+  cachedSetupVerification, generateContourGCode, getCamBridge, OpSimOutcome, requestKey, SetupCheckResults,
+  setupOperations, setupVerifyKey, simulatePlanOperations, SUPPORTED_GENERATE_TYPES,
+} from '../../cam/camGenerator';
+import {buildDeviations, planDeviation} from '../../cam/camDeviation';
 import type {DeviationVerdict, OpDeviation, PlanDeviation} from '../../cam/camDeviation';
 import {
   clearLastCamSession, loadLastCamSession, loadModelPlan, saveLastCamSession,
   saveModelPlan, stepFingerprint,
 } from '../../cam/camStorage';
+import {
+  buildCamDocument, ConflictChoice, describeToolGeometry, EmbeddedPlanResult, embeddedToolsFor, matchEmbeddedTools,
+  planToolImport, readEmbeddedPlan, renumberPlanTools, ToolMatch, ToolTableView,
+} from '../../cam/camEmbed';
+import {embedCamBlock, encodeCamJson, stripCamBlock} from '../../cam/stepCamBlock';
+import {LOCAL_SAVE_DEBOUNCE_MS, PlanFileIo, PlanFileSaver, PlanFileTarget} from '../../cam/camPlanFile';
 
 type CamSubTab = 'plan' | 'setup' | 'inspect';
+
+/** Stock previews kept per selection ([R119], [R133]); simulated stock meshes are large. */
+const SIM_CACHE_MAX = 8;
 
 /** A tool-table change waiting for the user's Apply/Cancel ([R105]). */
 interface WriteCard {
@@ -84,6 +103,8 @@ export class StepPanel {
   private readonly openLocalBtn: HTMLButtonElement
   private readonly openSdBtn: HTMLButtonElement
   private readonly clearBtn: HTMLButtonElement
+  /** Download the STEP file with the plan embedded, when it cannot be written back ([R144]). */
+  private readonly downloadBtn: HTMLButtonElement
   /** Generate G-code (Electron only), in the top bar (#cam-file-bar). */
   private readonly generateBtn: HTMLButtonElement
   private readonly edgesToolbarBtn: HTMLButtonElement
@@ -123,6 +144,13 @@ export class StepPanel {
   private model?: StepModel
   private stepBytes?: Uint8Array
   private currentFingerprint?: string
+  /** Where the plan is saved back to ([R140]-[R144]) and its saver for the current file. */
+  private fileTarget: PlanFileTarget = {kind: 'none'}
+  private fileSource?: { fileName: string, source: 'local' | 'sd', sourcePath?: string }
+  private planFile?: PlanFileSaver
+  /** The current STEP file with the current plan embedded (built lazily). */
+  private planBytes?: () => Uint8Array
+  private sessionTimer?: ReturnType<typeof setTimeout>
   private restoredLastSession = false
   private selectedFaces: StepFace[] = []
   private selectedEdges: StepEdge[] = []
@@ -140,11 +168,17 @@ export class StepPanel {
   private simShowPaths = false
   private simShowStock = true
   private simToken = 0
-  private readonly simCache = new Map<string, Extract<OpSimOutcome, { ok: true }>>()
-  /** Latest deviation verdict per operation id, shown on the op cards ([R126]); same lifetime as simCache. */
-  private readonly opDeviations = new Map<number, OpDeviation>()
-  /** Plan-level result per setup after all its operations ([R130]); same lifetime as opDeviations. */
-  private readonly planDeviations = new Map<string, PlanDeviation>()
+  /**
+   * Stock previews per selection ([R119]), keyed by the selection's FreeCAD request payloads so they
+   * survive unrelated plan edits ([R133]); least recently used first, at most SIM_CACHE_MAX (meshes
+   * are big). `verifyKey` is the setup's verification key when the outcome carries its verdicts.
+   */
+  private readonly simCache = new Map<string, { outcome: Extract<OpSimOutcome, { ok: true }>, verifyKey?: string }>()
+  /** Verification results per setup with the key they were computed for ([R126], [R127], [R133]). */
+  private readonly setupChecks = new Map<string, SetupCheckResults & { key: string }>()
+  /** Per-plan memo of each setup's current verification key and rebuilt verdicts. */
+  private verifyMemo = new Map<string, { key?: string, deviations?: { ops: Map<number, OpDeviation>, plan: PlanDeviation } }>()
+  private checksLookupToken = 0
   private generating = false
   private planStatus?: { kind: 'info' | 'error', text: string }
 
@@ -234,6 +268,9 @@ export class StepPanel {
         () => this.openSdDialog(), '', openActionBtnClass);
     this.clearBtn = button('step-clear', 'Clear', 'Unload the current STEP model',
         () => this.clear(), '', clearBtnClass);
+    this.downloadBtn = button('step-download', 'Download', 'Download the STEP file with the CAM plan embedded',
+        () => this.downloadWithPlan(), '', clearBtnClass);
+    this.downloadBtn.style.display = 'none';
 
     this.generateBtn = button('cam-plan-generate', 'Generate G-code', 'Generate G-code via FreeCAD and open in Program',
         () => void this.generateGCode(), '', generateBtnClass);
@@ -241,7 +278,9 @@ export class StepPanel {
     const rightGroup = panel('', fileBarRightClass, [this.generateBtn]);
 
     this.fileBar = panel('cam-file-bar', fileBarClass,
-        [this.openLocalBtn, this.openSdBtn, this.clearBtn, rightGroup, this.fileInput]);
+        [this.openLocalBtn, this.openSdBtn, this.clearBtn, this.downloadBtn, rightGroup, this.fileInput]);
+    // Electron asks before closing the window so the plan is saved first ([R143], [C3]).
+    getStepFileBridge()?.onFlushBeforeClose?.(() => this.flushBeforeQuit());
 
     // Sub-tabs (Plan / Setup / Inspect)
     this.planTabBtn = button('cam-tab-plan', 'Plan (0)', 'The machining plan and CAM assistant',
@@ -364,13 +403,16 @@ export class StepPanel {
     ++this.loadToken;
     this.restoredLastSession = true;
     this.loading = false;
+    this.closePlanFile();
     this.simCache.clear();
-    this.opDeviations.clear();
-    this.planDeviations.clear();
+    this.setupChecks.clear();
     this.exitOpSimulation(true);
     this.model = undefined;
     this.stepBytes = undefined;
     this.currentFingerprint = undefined;
+    this.fileTarget = {kind: 'none'};
+    this.fileSource = undefined;
+    this.planBytes = undefined;
     this.selectedFaces = [];
     this.selectedEdges = [];
     this.partVisible = [];
@@ -415,8 +457,13 @@ export class StepPanel {
     this.restoredLastSession = true;
     const token = ++this.loadToken;
     this.startLoading(`Reading ${file.name}\u2026`);
-    return readFileBytes(file)
-        .then(bytes => this.parseAndDisplay(token, bytes, file.name, 'local'))
+    // Electron: the file's real path, so the plan can be saved back into it ([R140])
+    const bridge = getStepFileBridge();
+    const pathPromise: Promise<string> = bridge?.grantFile ? bridge.grantFile(file).catch(() => '') : Promise.resolve('');
+    // a pending save of the current file is written before any file is read again
+    const flushed = this.planFile?.flush('close') ?? Promise.resolve();
+    return Promise.all([readFileBytes(flushed.then(() => file)), pathPromise])
+        .then(([bytes, path]) => this.parseAndDisplay(token, bytes, file.name, 'local', path || undefined))
         .catch(err => this.handleLoadFailure(token, file.name, err));
   }
 
@@ -429,7 +476,9 @@ export class StepPanel {
     this.restoredLastSession = true;
     const token = ++this.loadToken;
     this.startLoading(`Downloading ${file.name}\u2026`);
-    return fetch(serverUrl(`/SD${encodePath(file.path)}`))
+    const flushed = this.planFile?.flush('close') ?? Promise.resolve();
+    return flushed
+        .then(() => fetch(serverUrl(`/SD${encodePath(file.path)}`), {cache: 'no-store'}))
         .then(res => {
           if (!res.ok) {
             throw new Error(`HTTP ${res.status} ${res.statusText}`.trim());
@@ -448,7 +497,8 @@ export class StepPanel {
     }
     this.startLoading(`Restoring ${session.fileName}\u2026`);
     try {
-      await this.parseAndDisplay(token, session.bytes, session.fileName, session.source, session.sourcePath, true);
+      await this.parseAndDisplay(token, session.bytes, session.fileName, session.source, session.sourcePath, true,
+          session.pendingSave === true);
     } catch {
       if (token == this.loadToken) {
         this.loading = false;
@@ -471,6 +521,7 @@ export class StepPanel {
       source: 'local' | 'sd',
       sourcePath?: string,
       fromRestore = false,
+      pendingSave = false,
   ) {
     if (token != this.loadToken) {
       return;
@@ -478,7 +529,9 @@ export class StepPanel {
     if (bytes.byteLength == 0) {
       throw new Error('STEP file is empty');
     }
-    const raw = await parseStepBytes(bytes, status => {
+    // the model's identity and every FreeCAD request ignore the CAM block ([R137])
+    const geometry = stripCamBlock(bytes);
+    const raw = await parseStepBytes(geometry, status => {
       if (token == this.loadToken) {
         this.loadingEl.textContent = status;
       }
@@ -487,16 +540,42 @@ export class StepPanel {
       return;
     }
     const model = buildStepModel(raw, fileName, source, sourcePath);
-    const fingerprint = stepFingerprint(bytes);
-    const restored = loadModelPlan(fingerprint, model);
+    const fingerprint = stepFingerprint(geometry);
+    const embedded = readEmbeddedPlan(bytes, model);
+    let restored: { plan: MachiningPlan, activeSetupName?: string } | undefined;
+    let saveBack = false;
+    let skipped = false;
+    if (embedded.status == 'ok') {
+      const imported = await this.importEmbeddedPlan(token, embedded, fileName);
+      if (token != this.loadToken) {
+        return;
+      }
+      if (imported) {
+        restored = {plan: imported.plan, activeSetupName: embedded.activeSetupName};
+        saveBack = imported.renumbered;
+      } else {
+        skipped = true;  // Skip plan: the model opens with a fresh plan ([R139])
+      }
+    } else if (embedded.status == 'invalid') {
+      console.log(`CAM block of ${fileName} ignored: ${embedded.reason}`);
+      messages.warning(`${fileName}: CAM plan in the file is unreadable; ignored.`);
+    }
+    if (!skipped) {
+      restored ??= loadModelPlan(fingerprint, model);
+    }
+    this.closePlanFile();
     this.loading = false;
     this.simCache.clear();
-    this.opDeviations.clear();
-    this.planDeviations.clear();
+    this.setupChecks.clear();
     this.exitOpSimulation(true);
     this.model = model;
-    this.stepBytes = bytes;
+    this.stepBytes = geometry;
     this.currentFingerprint = fingerprint;
+    this.fileSource = {fileName, source, sourcePath};
+    this.fileTarget = planFileTargetFor(source, sourcePath);
+    this.planBytes = () => bytes;
+    this.planFile = new PlanFileSaver(stepPlanFileIo, this.fileTarget, fileName, geometry,
+        {pending: pendingSave, build: () => bytes});
     this.selectedFaces = [];
     this.selectedEdges = [];
     this.partVisible = model.parts.map(() => true);
@@ -520,9 +599,132 @@ export class StepPanel {
       this.showAlert(this.viewerError);
     }
     this.renderState();
-    if (!fromRestore) {
+    if (saveBack) {
+      this.persistPlan();  // the plan's tools were renumbered ([R139])
+    } else if (!fromRestore) {
       void saveLastCamSession({fileName, source, sourcePath, bytes});
     }
+  }
+
+  // ---- Plan embedded in the STEP file ([R136]-[R144])
+
+  /**
+   * Matches the embedded plan's tools with the tool table, asking about conflicts ([R139]); the
+   * plan to show, or undefined when it is skipped (or a newer load started).
+   */
+  private async importEmbeddedPlan(
+      token: number,
+      embedded: Extract<EmbeddedPlanResult, { status: 'ok' }>,
+      fileName: string,
+  ): Promise<{ plan: MachiningPlan, renumbered: boolean } | undefined> {
+    const unchanged = {plan: embedded.plan, renumbered: false};
+    if (embedded.tools.length == 0 || !toolTableReported || machineLocked()) {
+      return unchanged;  // no controller (or locked): the tool table is neither checked nor written
+    }
+    this.loadingEl.textContent = 'Checking tools\u2026';
+    const read = await Promise.race([
+      refreshTools().then(() => true, () => false),
+      new Promise<boolean>(resolve => setTimeout(() => resolve(false), TOOL_TABLE_READ_TIMEOUT_MS)),
+    ]);
+    if (token != this.loadToken) return undefined;
+    if (!read || machineLocked()) return unchanged;
+    const matches = matchEmbeddedTools(embedded.tools, stepToolTable);
+    const choices = new Map<number, ConflictChoice>();
+    for (const m of matches) {
+      if (m.kind != 'conflict') continue;
+      const choice = await askToolConflict(fileName, m);
+      if (token != this.loadToken) return undefined;
+      if (choice == 'skip') return undefined;
+      choices.set(m.tool.number, choice);
+    }
+    const imp = planToolImport(matches, choices);
+    if (!imp) return undefined;
+    for (const w of imp.writes) {
+      await addTool(w.slot, w.name, w.params);
+    }
+    return {plan: renumberPlanTools(embedded.plan, imp.renumber), renumbered: imp.renumber.size > 0};
+  }
+
+  /**
+   * Saves the current plan everywhere it lives ([R120], [R136]): `localStorage`, the STEP file
+   * (through the saver's timing rules) and the last-session copy.
+   */
+  private persistPlan() {
+    if (!this.model || !this.currentFingerprint || !this.stepBytes) return;
+    saveModelPlan(this.currentFingerprint, this.model.fileName, this.plan, this.activeSetupName);
+    const build = this.planBytesBuilder();
+    this.planBytes = build;
+    this.planFile?.changed(build);
+    this.scheduleSessionSave();
+  }
+
+  /** Builds (lazily, once) the STEP file with the current plan embedded ([R136]). */
+  private planBytesBuilder(): () => Uint8Array {
+    const doc = buildCamDocument(this.plan, this.activeSetupName, this.model!.fileName,
+        embeddedToolsFor(this.plan, stepToolTable));
+    const json = encodeCamJson(doc);
+    const geometry = this.stepBytes!;
+    let memo: Uint8Array | undefined;
+    return () => (memo ??= embedCamBlock(geometry, json));
+  }
+
+  private scheduleSessionSave() {
+    clearTimeout(this.sessionTimer);
+    this.sessionTimer = setTimeout(() => {
+      this.sessionTimer = undefined;
+      void this.saveSessionNow();
+    }, LOCAL_SAVE_DEBOUNCE_MS);
+  }
+
+  /** The last-session copy with the latest plan, its real target and pending state ([R143]). */
+  private saveSessionNow(): Promise<void> {
+    clearTimeout(this.sessionTimer);
+    this.sessionTimer = undefined;
+    if (!this.fileSource || !this.planBytes) return Promise.resolve();
+    const t = this.planFile?.target ?? this.fileTarget;
+    return saveLastCamSession({
+      fileName: this.fileSource.fileName,
+      source: this.fileSource.source,
+      sourcePath: t.kind == 'none' ? this.fileSource.sourcePath : t.path,
+      pendingSave: t.kind == 'sd' && !!this.planFile?.pending,
+      bytes: this.planBytes(),
+    });
+  }
+
+  /** The file is closed (Clear, another file): its pending save is written now or when allowed ([R141]). */
+  private closePlanFile() {
+    const saver = this.planFile;
+    if (!saver) return;
+    this.planFile = undefined;
+    if (this.sessionTimer) {
+      clearTimeout(this.sessionTimer);
+      this.sessionTimer = undefined;
+    }
+    void saver.flush('close').finally(() => saver.dispose());
+  }
+
+  /** Electron is closing the window ([R143]): save the plan and the session copy first. */
+  private async flushBeforeQuit(): Promise<void> {
+    try {
+      await this.planFile?.flush('quit');
+    } finally {
+      await this.saveSessionNow();
+    }
+  }
+
+  /** Downloads the STEP file with the current plan embedded ([R144]). */
+  private downloadWithPlan() {
+    if (!this.model || !this.stepBytes) return;
+    const blob = new Blob([this.planBytesBuilder()() as BlobPart], {type: 'application/step'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = this.model.fileName;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   private startLoading(status: string) {
@@ -742,37 +944,93 @@ export class StepPanel {
       return {ok: false, error: 'No STEP model is loaded.'};
     }
     const key = this.opsSimCacheKey(ops);
-    const cached = this.simCache.get(key);
-    if (cached && (!opts.gougeCheck || cached.gouge?.checked) && (!opts.deviationCheck || cached.deviations)) {
-      return cached;
+    const cached = key ? this.simCacheGet(key) : undefined;
+    const setup = ops[0]?.setup;
+    if (cached && (!opts.gougeCheck || cached.outcome.gouge?.checked)
+        && (!opts.deviationCheck || (cached.outcome.deviations && cached.verifyKey != undefined && cached.verifyKey == this.currentVerifyKey(setup)))) {
+      return cached.outcome;
     }
+    const verifyKey = opts.deviationCheck ? setupVerifyKey(plan, model, setup) : undefined;
     const outcome = await simulatePlanOperations(plan, ops, model, bytes, {
       gougeCheck: opts.gougeCheck, deviationCheck: opts.deviationCheck, signal: opts.signal,
     });
-    if (outcome.ok && !opts.signal?.aborted && this.plan === plan && this.model === model) {
-      this.simCache.set(key, outcome);
-      this.recordDeviations(outcome);
+    if (outcome.ok && !opts.signal?.aborted && this.model === model) {
+      if (key) this.simCacheSet(key, outcome, verifyKey);
+      this.recordChecks(setup, verifyKey, outcome);
     }
     return outcome;
   }
 
-  /** Stores the deviation verdicts of a simulation for the op cards and re-renders them ([R126]). */
-  private recordDeviations(outcome: Extract<OpSimOutcome, { ok: true }>) {
-    if (!outcome.deviations || outcome.deviations.length == 0) return;
-    for (const d of outcome.deviations) {
-      this.opDeviations.set(d.opId, d);
-    }
-    if (outcome.planDeviation) {
-      this.planDeviations.set(outcome.planDeviation.setup, outcome.planDeviation);
-    }
+  /** Stores a simulation's verification results for its setup and re-renders the op cards ([R126]). */
+  private recordChecks(setup: string, key: string | undefined, outcome: Extract<OpSimOutcome, { ok: true }>) {
+    if (!key || !outcome.setupOpResults || !outcome.deviations) return;
+    this.setChecks(setup, {key, opResults: outcome.setupOpResults, gouge: outcome.gouge, leftover: outcome.leftover});
+  }
+
+  private setChecks(setup: string, checks: SetupCheckResults & { key: string }) {
+    const current = this.currentVerifyKey(setup);
+    if (checks.key != current && this.setupChecks.get(setup)?.key == current) return;  // keep the valid ones
+    this.setupChecks.set(setup, checks);
+    const memo = this.verifyMemo.get(setup);
+    if (memo) memo.deviations = undefined;
     this.renderPlan();
   }
 
-  /** Whether every supported op of the setup and the setup itself already have deviation results. */
+  /** The setup's verification key for the current plan (memoized until the plan changes). */
+  private currentVerifyKey(setup: string): string | undefined {
+    let memo = this.verifyMemo.get(setup);
+    if (!memo) {
+      memo = {key: this.model ? setupVerifyKey(this.plan, this.model, setup) : undefined};
+      this.verifyMemo.set(setup, memo);
+    }
+    return memo.key;
+  }
+
+  /**
+   * The setup's verdicts for the current plan: rebuilt from its stored results while its operations,
+   * tools and stock are unchanged ([R127], [R133]); undefined otherwise.
+   */
+  private setupDeviations(setup: string): { ops: Map<number, OpDeviation>, plan: PlanDeviation } | undefined {
+    const checks = this.setupChecks.get(setup);
+    const key = this.currentVerifyKey(setup);
+    if (!checks || key == undefined || checks.key != key) return undefined;
+    const memo = this.verifyMemo.get(setup)!;
+    if (!memo.deviations) {
+      const devs = buildDeviations(setupOperations(this.plan, setup), checks.opResults, checks.gouge, checks.leftover, this.plan.operations);
+      memo.deviations = {ops: new Map(devs.map(d => [d.opId, d])), plan: planDeviation(setup, checks.gouge, checks.leftover)};
+    }
+    return memo.deviations;
+  }
+
+  private opDeviation(op: PlanOperation): OpDeviation | undefined {
+    return this.setupDeviations(op.setup)?.ops.get(op.id);
+  }
+
+  /** Whether the setup already has verification results for the current plan. */
   private hasSetupDeviations(setup: string): boolean {
-    return this.planDeviations.has(setup) && this.plan.operations
-        .filter(o => o.setup == setup && SUPPORTED_GENERATE_TYPES.has(o.type))
-        .every(o => this.opDeviations.has(o.id));
+    return this.setupDeviations(setup) != undefined;
+  }
+
+  /**
+   * Restores the verdicts of setups that lack them from the Electron toolpath cache (after a restart
+   * or a plan edit back to an earlier state), without ever running FreeCAD ([R127], [R133]).
+   */
+  private lookupCachedChecks() {
+    const model = this.model;
+    const bytes = this.stepBytes;
+    const bridge = getCamBridge();
+    if (!model || !bytes || !bridge?.cachedResult) return;
+    const token = ++this.checksLookupToken;
+    const plan = this.plan;
+    for (const setup of plan.setups.map(s => s.name)) {
+      if (this.hasSetupDeviations(setup)) continue;
+      const key = this.currentVerifyKey(setup);
+      if (key == undefined) continue;
+      void cachedSetupVerification(plan, model, bytes, setup, bridge).then(res => {
+        if (!res || token != this.checksLookupToken || this.model !== model || this.currentVerifyKey(setup) != key) return;
+        this.setChecks(setup, {key, ...res});
+      });
+    }
   }
 
   /** Per-face details of an op's deviation for the plan status line ([R126]). */
@@ -974,6 +1232,7 @@ export class StepPanel {
     const hasModel = !!this.model;
 
     this.clearBtn.disabled = !hasModel && !this.loading;
+    this.downloadBtn.style.display = hasModel && this.fileTarget.kind == 'none' ? '' : 'none';
     this.loadingEl.style.display = this.loading ? 'flex' : 'none';
     this.emptyEl.style.display = !hasModel && !this.loading ? 'flex' : 'none';
     this.detailsEl.style.display = hasModel ? '' : 'none';
@@ -1229,9 +1488,7 @@ export class StepPanel {
   private selectSetup(name: string) {
     if (!this.plan.setups.some(s => s.name == name)) return;
     this.activeSetupName = name;
-    if (this.model && this.currentFingerprint) {
-      saveModelPlan(this.currentFingerprint, this.model.fileName, this.plan, this.activeSetupName);
-    }
+    this.persistPlan();
     this.syncSetupOverlay();
     this.renderSetup();
     this.renderFaceInfo();
@@ -1528,9 +1785,11 @@ export class StepPanel {
   private setPlan(plan: MachiningPlan, persist = true) {
     this.plan = plan;
     this.planStatus = undefined;
-    this.simCache.clear();
-    this.opDeviations.clear();
-    this.planDeviations.clear();
+    // previews and verdicts are keyed by content ([R133]): only those whose requests changed go stale
+    this.verifyMemo.clear();
+    for (const setup of [...this.setupChecks.keys()]) {
+      if (this.setupChecks.get(setup)!.key != this.currentVerifyKey(setup)) this.setupChecks.delete(setup);
+    }
     this.exitOpSimulation(false);
     if (!plan.setups.some(s => s.name == this.activeSetupName)) {
       this.activeSetupName = plan.setups[0]?.name ?? 'Setup 1';
@@ -1541,13 +1800,14 @@ export class StepPanel {
         this.selectedOpIds.delete(id);
       }
     }
-    if (persist && this.model && this.currentFingerprint) {
-      saveModelPlan(this.currentFingerprint, this.model.fileName, this.plan, this.activeSetupName);
+    if (persist) {
+      this.persistPlan();
     }
     this.syncSetupOverlay();
     this.renderSetup();
     this.renderFaceInfo();
     this.renderPlan();
+    this.lookupCachedChecks();
   }
 
   /** Exits simulated stock preview and returns the 3D viewport to the STEP CAD model ([R119]). */
@@ -1565,9 +1825,26 @@ export class StepPanel {
     }
   }
 
-  private opsSimCacheKey(ops: PlanOperation[]): string {
-    const setup = this.plan.setups.find(s => s.name == ops[0].setup) ?? this.plan.setups[0];
-    return JSON.stringify({setup, ops});
+  /** The selection's preview cache key: its FreeCAD request payloads ([R119], [R133]). */
+  private opsSimCacheKey(ops: PlanOperation[]): string | undefined {
+    return this.model ? requestKey(this.plan, this.model, ops) : undefined;
+  }
+
+  private simCacheGet(key: string) {
+    const hit = this.simCache.get(key);
+    if (hit) {  // most recently used last
+      this.simCache.delete(key);
+      this.simCache.set(key, hit);
+    }
+    return hit;
+  }
+
+  private simCacheSet(key: string, outcome: Extract<OpSimOutcome, { ok: true }>, verifyKey?: string) {
+    this.simCache.delete(key);
+    this.simCache.set(key, {outcome, ...(verifyKey != undefined && outcome.deviations ? {verifyKey} : {})});
+    while (this.simCache.size > SIM_CACHE_MAX) {
+      this.simCache.delete(this.simCache.keys().next().value!);
+    }
   }
 
   private applyOpSimulation(outcome: Extract<OpSimOutcome, { ok: true }>) {
@@ -1651,14 +1928,16 @@ export class StepPanel {
     this.renderPlan();
 
     const key = this.opsSimCacheKey(supported);
-    const cached = this.simCache.get(key);
+    const setup = supported[0].setup;
+    // a preview without the setup's verdicts runs again with the deviation analysis (cached ops are
+    // reused by Electron, [R133])
+    const cached = key && this.hasSetupDeviations(setup) ? this.simCacheGet(key) : undefined;
     if (cached) {
       ++this.simToken;
       if (!this.loading) {
         this.loadingEl.style.display = 'none';
       }
-      this.applyOpSimulation(cached);
-      this.recordDeviations(cached);
+      this.applyOpSimulation(cached.outcome);
       return;
     }
 
@@ -1666,9 +1945,12 @@ export class StepPanel {
     const desc = supported.length == 1 ? supported[0].name : `${supported.length} operations`;
     this.loadingEl.textContent = `Generating toolpath for ${desc}\u2026`;
     this.loadingEl.style.display = 'flex';
-    void simulatePlanOperations(this.plan, supported, this.model!, this.stepBytes!, {
-      // the deviation analysis covers the whole setup, so it runs once until the plan changes
-      deviationCheck: !this.hasSetupDeviations(supported[0].setup),
+    // the deviation analysis covers the whole setup, so it runs once until its operations change
+    const deviationCheck = !this.hasSetupDeviations(setup);
+    const verifyKey = deviationCheck ? this.currentVerifyKey(setup) : undefined;
+    const model = this.model!;
+    void simulatePlanOperations(this.plan, supported, model, this.stepBytes!, {
+      deviationCheck,
       onStage: stage => {
         if (token != this.simToken) return;
         this.loadingEl.textContent = stage == 'generating'
@@ -1676,6 +1958,11 @@ export class StepPanel {
             : `Simulating ${desc}\u2026`;
       },
     }).then(outcome => {
+      if (outcome.ok && this.model === model) {
+        // results are content-keyed, so they are kept even when superseded ([R133])
+        if (key) this.simCacheSet(key, outcome, verifyKey);
+        this.recordChecks(setup, verifyKey, outcome);
+      }
       if (token != this.simToken) {
         return;
       }
@@ -1690,9 +1977,7 @@ export class StepPanel {
         this.renderPlan();
         return;
       }
-      this.simCache.set(key, outcome);
       this.applyOpSimulation(outcome);
-      this.recordDeviations(outcome);
     });
   }
 
@@ -1760,7 +2045,7 @@ export class StepPanel {
           remove,
         ]),
         table,
-        ...(this.opDeviations.has(op.id) ? [this.renderVerifyRow(this.opDeviations.get(op.id)!)] : []),
+        ...(this.opDeviation(op) ? [this.renderVerifyRow(this.opDeviation(op)!)] : []),
       ]);
       card.classList.add('camPlanOp');
       card.dataset.opId = String(op.id);
@@ -1802,6 +2087,7 @@ export class StepPanel {
     this.generating = true;
     this.planStatus = undefined;
     this.renderPlan();
+    void this.planFile?.flush('generate');  // SD files are saved on Generate, without waiting ([R141])
 
     const outcome = await generateContourGCode(this.plan, this.model, this.stepBytes);
     this.generating = false;
@@ -1970,7 +2256,90 @@ function cardStatusText(card: WriteCard): string {
   }
 }
 
-function readFileBytes(file: File): Promise<Uint8Array> {
+/** How long matching an embedded plan's tools waits for the tool table ([R139]). */
+const TOOL_TABLE_READ_TIMEOUT_MS = 4000;
+
+/** The Electron STEP file bridge in preload.js ([C3]); absent in a plain browser. */
+interface StepFileBridge {
+  grantFile?: (file: File) => Promise<string>
+  writeStep?: (path: string, bytes: Uint8Array) => Promise<{ ok: true, path: string, diverted: boolean } | { ok: false, error: string }>
+  onFlushBeforeClose?: (handler: () => Promise<void>) => void
+}
+
+function getStepFileBridge(): StepFileBridge | undefined {
+  const g = typeof window != 'undefined' ? (window as any).touchncCam : undefined;
+  return g && typeof g == 'object' ? g as StepFileBridge : undefined;
+}
+
+/** Where a loaded file's plan is saved ([R140], [R141], [R144]). */
+function planFileTargetFor(source: 'local' | 'sd', sourcePath?: string): PlanFileTarget {
+  if (source == 'sd' && sourcePath) return {kind: 'sd', path: sourcePath};
+  if (source == 'local' && sourcePath && getStepFileBridge()?.writeStep) return {kind: 'local', path: sourcePath};
+  return {kind: 'none'};
+}
+
+/** The machine states in which the SD card may be written ([R141]): never while a job streams. */
+const CONTROLLER_WRITABLE_STATES = ['Idle', 'Alarm', 'Sleep'];
+
+const stepPlanFileIo: PlanFileIo = {
+  writeLocal: async (path, bytes) => {
+    const bridge = getStepFileBridge();
+    if (!bridge?.writeStep) return {ok: false, error: 'not available'};
+    return bridge.writeStep(path, bytes);
+  },
+  readSd: (path, signal) => readSdFile(path, signal),
+  writeSd: (path, bytes, signal) => replaceSdFile(path, bytes, signal),
+  controllerWritable: () => CONTROLLER_WRITABLE_STATES.includes(currentState.name),
+  onControllerState: listener => {
+    const l = () => listener();
+    statusReportChannel.register(l, 'cam-plan-file');
+    return () => statusReportChannel.unregister(l);
+  },
+  warn: text => messages.warning(text),
+  error: text => messages.error(text),
+};
+
+/** The tool table as camEmbed.ts sees it. */
+const stepToolTable: ToolTableView = {
+  isEmpty: n => isToolSlotEmpty(n),
+  name: n => toolDisplayName(n),
+  params: n => effectiveToolParams(n),
+};
+
+/** Asks what to do with an embedded tool whose slot holds another tool ([R139], [M20]). */
+function askToolConflict(fileName: string, m: Extract<ToolMatch, { kind: 'conflict' }>): Promise<ConflictChoice> {
+  return new Promise(resolve => {
+    let answered = false;
+    const answer = (c: ConflictChoice) => {
+      if (answered) return;
+      answered = true;
+      shell.close();
+      resolve(c);
+    };
+    const n = m.tool.number;
+    const text = `${fileName} uses T${n} ${m.tool.name} (${describeToolGeometry(m.tool)}), `
+        + `but T${n} in the tool table is ${m.currentName} (${describeToolGeometry(m.currentParams)}).`;
+    const actions = [
+      dialogButton('cam-tool-skip', 'Skip plan', () => answer('skip')),
+      ...(m.freeSlot != undefined
+          ? [dialogButton('cam-tool-renumber', `Use T${m.freeSlot}`, () => answer('renumber'), 'primary')]
+          : []),
+      dialogButton('cam-tool-overwrite', `Overwrite T${n}`, () => answer('overwrite'), 'danger'),
+    ];
+    const shell = new DialogShell({
+      title: 'Tool conflict',
+      badge: 'warning',
+      body: dialogMessage(text),
+      actions,
+      contentId: 'cam-tool-conflict',
+      onDismiss: () => answer('skip'),
+    });
+  });
+}
+
+function readFileBytes(fileOrPromise: File | Promise<File>): Promise<Uint8Array> {
+  if (fileOrPromise instanceof Promise) return fileOrPromise.then(f => readFileBytes(f));
+  const file = fileOrPromise;
   if (typeof file.arrayBuffer == 'function') {
     return file.arrayBuffer().then(buf => new Uint8Array(buf));
   }

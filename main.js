@@ -1,17 +1,17 @@
 import {app, BrowserWindow, ipcMain} from 'electron';
-import {spawn} from 'child_process';
 import fs from 'fs/promises';
 import {constants as fsConstants} from 'fs';
 import os from 'os';
 import path from 'path';
 import {fileURLToPath} from 'url';
+import camCache from './camCache.cjs';
+import stepFile from './stepFile.cjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const DEFAULT_WIDTH = 1366;
 const DEFAULT_HEIGHT = 768;
-const FREECAD_TIMEOUT_MS = 60_000;
 
 async function isExecutable(p) {
   try {
@@ -42,32 +42,6 @@ async function findFreeCadCmd() {
     }
   }
   return undefined;
-}
-
-function runFreeCad(cmd, scriptPath, inPath, outPath) {
-  return new Promise((resolve) => {
-    const child = spawn(cmd, [scriptPath], {
-      env: {...process.env, TOUCHNC_CAM_IN: inPath, TOUCHNC_CAM_OUT: outPath},
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stderr = '';
-    let timedOut = false;
-    child.stderr.on('data', chunk => {
-      if (stderr.length < 16_000) stderr += String(chunk);
-    });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGKILL');
-    }, FREECAD_TIMEOUT_MS);
-    child.on('error', err => {
-      clearTimeout(timer);
-      resolve({code: -1, stderr: String(err), timedOut: false});
-    });
-    child.on('close', code => {
-      clearTimeout(timer);
-      resolve({code: code ?? -1, stderr, timedOut});
-    });
-  });
 }
 
 function parseResolution(argv, env) {
@@ -113,59 +87,27 @@ app.whenReady().then(() => {
     };
   });
 
-  // Generate contour G-code (and the optional gouge check) via FreeCAD headless CLI ([R116], [R124], [C6]).
-  ipcMain.handle('cam:generate-gcode', async (_event, req) => {
-    const cmd = await findFreeCadCmd();
-    if (!cmd) {
-      return {
-        ok: false,
-        gcode: '',
-        operations: [],
-        error: 'FreeCAD (freecadcmd) not found. Install FreeCAD 1.0+ or set FREECAD_CMD.',
-      };
-    }
-    if (!req || !req.stepBytes || !req.setup || !Array.isArray(req.operations)) {
-      return {ok: false, gcode: '', operations: [], error: 'Invalid CAM generation request.'};
-    }
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'touchnc-cam-'));
-    try {
-      const stepPath = path.join(tmpDir, 'part.step');
-      const inPath = path.join(tmpDir, 'plan.json');
-      const outPath = path.join(tmpDir, 'result.json');
-      await fs.writeFile(stepPath, Buffer.from(req.stepBytes));
-      await fs.writeFile(inPath, JSON.stringify({
-        step: stepPath,
-        setup: req.setup,
-        tools: req.tools || [],
-        operations: req.operations,
-        gougeCheck: req.gougeCheck === true,
-        deviationCheck: req.deviationCheck === true,
-        planCheck: req.planCheck === true,
-      }), 'utf8');
-
-      const scriptPath = path.join(__dirname, 'scripts', 'touchnc_cam.py');
-      const run = await runFreeCad(cmd, scriptPath, inPath, outPath);
-      if (run.timedOut) {
-        return {ok: false, gcode: '', operations: [], error: 'FreeCAD timed out after 60 s.'};
-      }
-      try {
-        const text = await fs.readFile(outPath, 'utf8');
-        return JSON.parse(text);
-      } catch {
-        const detail = run.stderr.trim().split('\n').slice(-4).join(' | ');
-        return {
-          ok: false,
-          gcode: '',
-          operations: [],
-          error: `FreeCAD exited with code ${run.code}${detail ? `: ${detail}` : ''}`,
-        };
-      }
-    } finally {
-      await fs.rm(tmpDir, {recursive: true, force: true}).catch(() => {});
-    }
+  // Generate G-code (and the optional checks) via FreeCAD headless CLI with the per-operation
+  // toolpath cache in userData/cam-cache ([R116], [R124], [R133], [C6]); camCache.cjs builds the
+  // touchnc_cam.py request and runs FreeCAD only for what is not cached.
+  const camService = camCache.createCamService({
+    cacheDir: path.join(app.getPath('userData'), 'cam-cache'),
+    scriptDir: path.join(__dirname, 'scripts'),
+    findFreeCadCmd,
   });
+  ipcMain.handle('cam:generate-gcode', (_event, req) => camService.generate(req));
+  // The same response only when everything is cached (no FreeCAD), else null ([R133]).
+  ipcMain.handle('cam:cached-result', (_event, req) => camService.generate(req, {cacheOnly: true}));
 
-  // Persist last CAM STEP session in Electron userData so restarts restore model + plan ([R120]).
+  // Plans saved back into the STEP files the user opened ([R140], [R142], [C3]): only paths read
+  // from picked/dropped files in preload.js (webUtils.getPathForFile) or a restored session, and
+  // their .cam.step siblings, can be written; writes are atomic.
+  const stepFiles = stepFile.createStepFileService();
+  ipcMain.handle('cam:grant-step-file', (_event, p) => stepFiles.grant(p));
+  ipcMain.handle('cam:write-step', (_event, req) =>
+    stepFiles.write(req && req.path, req && req.bytes ? req.bytes : new Uint8Array(0)));
+
+  // Persist last CAM STEP session in Electron userData so restarts restore model + plan ([R120], [R143]).
   const camSessionDir = () => path.join(app.getPath('userData'), 'cam-session');
   const MAX_SESSION_BYTES = 50 * 1024 * 1024;
   ipcMain.handle('cam:save-session', async (_event, session) => {
@@ -174,12 +116,19 @@ app.whenReady().then(() => {
     if (buf.byteLength == 0 || buf.byteLength > MAX_SESSION_BYTES) return false;
     const dir = camSessionDir();
     await fs.mkdir(dir, {recursive: true});
+    const source = session.source == 'sd' ? 'sd' : 'local';
+    // a local path is kept only when it was granted, so a session cannot unlock other files
+    const keepPath = typeof session.sourcePath == 'string'
+        && (source == 'sd' || stepFiles.isAllowed(session.sourcePath));
     const meta = {
       fileName: session.fileName,
-      source: session.source == 'sd' ? 'sd' : 'local',
-      ...(typeof session.sourcePath == 'string' ? {sourcePath: session.sourcePath} : {}),
+      source,
+      ...(keepPath ? {sourcePath: session.sourcePath} : {}),
+      ...(session.pendingSave === true ? {pendingSave: true} : {}),
     };
-    await fs.writeFile(path.join(dir, 'last.step'), buf);
+    const tmp = path.join(dir, 'last.step.tmp');
+    await fs.writeFile(tmp, buf);
+    await fs.rename(tmp, path.join(dir, 'last.step'));
     await fs.writeFile(path.join(dir, 'last.json'), JSON.stringify(meta), 'utf8');
     return true;
   });
@@ -193,10 +142,15 @@ app.whenReady().then(() => {
       ]);
       const meta = JSON.parse(metaText);
       if (!meta || typeof meta.fileName != 'string' || stepBuf.byteLength == 0) return null;
+      const source = meta.source == 'sd' ? 'sd' : 'local';
+      if (source == 'local' && typeof meta.sourcePath == 'string') {
+        stepFiles.grant(meta.sourcePath);  // the restored session saves to the original file ([R143])
+      }
       return {
         fileName: meta.fileName,
-        source: meta.source == 'sd' ? 'sd' : 'local',
+        source,
         sourcePath: typeof meta.sourcePath == 'string' ? meta.sourcePath : undefined,
+        pendingSave: meta.pendingSave === true,
         bytes: new Uint8Array(stepBuf.buffer, stepBuf.byteOffset, stepBuf.byteLength),
       };
     } catch {
@@ -230,6 +184,28 @@ app.whenReady().then(() => {
       allowRunningInsecureContent: false,
       preload: path.join(__dirname, 'preload.js') // Path to your preload script
     },
+  });
+
+  // Closing first lets the CAM tab save its plan ([R143], [C3]): the renderer answers
+  // cam:close-flushed when done; the window closes anyway after CLOSE_FLUSH_TIMEOUT_MS.
+  const CLOSE_FLUSH_TIMEOUT_MS = 15_000;
+  let closeFlushed = false;
+  let closeTimer = undefined;
+  const finishClose = () => {
+    if (closeFlushed) return;
+    closeFlushed = true;
+    clearTimeout(closeTimer);
+    if (!mainWindow.isDestroyed()) mainWindow.close();
+  };
+  ipcMain.on('cam:close-flushed', event => {
+    if (!mainWindow.isDestroyed() && event.sender === mainWindow.webContents) finishClose();
+  });
+  mainWindow.on('close', event => {
+    if (closeFlushed || mainWindow.webContents.isDestroyed() || mainWindow.webContents.isCrashed?.()) return;
+    event.preventDefault();
+    if (closeTimer) return;  // already asked
+    closeTimer = setTimeout(finishClose, CLOSE_FLUSH_TIMEOUT_MS);
+    mainWindow.webContents.send('cam:flush-before-close');
   });
 
   // const isDev = process.env.NODE_ENV === 'development';

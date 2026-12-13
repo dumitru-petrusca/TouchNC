@@ -209,7 +209,7 @@ function bridgeReply(req: any, verdictKind: 'pass' | 'gouge'): any {
 }
 
 describe('CAM op-card verification row (stepPanel.ts)', () => {
-  test('[E64] [R127] [R126] [R128] [R129] [R130] [R106] card preview verifies the whole setup: verdict rows, left-for-later notes and the plan summary badge', async () => {
+  test('[E64] [R127] [R126] [R128] [R129] [R130] [R135] [R106] card preview verifies the whole setup: verdict rows, left-for-later notes and the plan summary badge', async () => {
     (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
     for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
     setStepParserForTests(async () => roundedOcctResult);
@@ -293,12 +293,18 @@ describe('CAM op-card verification row (stepPanel.ts)', () => {
       for (let i = 0; i < 8; i++) await flush();
       expect(genMock.mock.calls[1][0].deviationCheck).toBeUndefined();
 
-      // Editing a parameter clears results; tapping a card re-runs the analysis: a gouging result turns op 1 red
+      // Editing the setup clears results; tapping a card re-runs the analysis: a gouging result turns op 1 red
       kind = 'gouge';
       cards()[0].click();  // deselect
+      // a setup action that changes nothing keeps the verdicts: they are keyed by content ([R133])
       (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
-      (document.getElementById('cam-stock-box') as HTMLButtonElement).click();  // setup change clears the cache
+      (document.getElementById('cam-stock-box') as HTMLButtonElement).click();
       (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+      expect(cards().map(c => (c.querySelector('.camPlanVerify') as HTMLElement | null)?.dataset.verdict)).toEqual(['pass', 'pass']);
+      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      (document.getElementById('cam-stock-cylinder') as HTMLButtonElement).click();  // setup change clears them
+      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+      expect(document.querySelector('.camPlanVerify')).toBeNull();
       cards()[0].click();
       for (let i = 0; i < 8; i++) await flush();
       expect(genMock.mock.calls.at(-1)![0]).toMatchObject({deviationCheck: true, planCheck: true});
@@ -320,6 +326,70 @@ describe('CAM op-card verification row (stepPanel.ts)', () => {
       await flush();
       expect(document.querySelector('.camPlanVerify')).toBeNull();
       expect(document.querySelector('.camPlanVerifyAll')).toBeNull();
+    } finally {
+      globalThis.fetch = origFetch;
+      delete (window as any).touchncCam;
+    }
+  });
+
+  test('[E71] [R135] [R127] [R133] verdicts come back from the Electron toolpath cache without FreeCAD after a plan commit or a reload', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
+    setStepParserForTests(async () => roundedOcctResult);
+    const genMock = jest.fn(async (req: any): Promise<any> => bridgeReply(req, 'pass'));
+    // the cache holds the two-op setup only: any other request is a miss
+    const cacheMock = jest.fn(async (req: any): Promise<any> => req.operations.length == 2 ? bridgeReply(req, 'pass') : null);
+    (window as any).touchncCam = {generateGCode: genMock, cachedResult: cacheMock};
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      calls++;
+      const steps = calls == 1
+          ? [{type: 'function_call', id: 'p1', name: 'set_plan', arguments: {
+            name: 'Two pockets',
+            operations: [
+              {type: 'pocket', name: 'Rough pocket', toolNumber: 1, faceIds: [6], stockToLeaveMm: 0.25},
+              {type: 'pocket', name: 'Finish pocket', toolNumber: 1, faceIds: [6], toleranceMm: 0.05},
+            ],
+          }}]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Plan ready.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `v${calls}`, steps})};
+    }) as any;
+    const loadFile = async () => {
+      const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+      const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+      Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+      Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+      fileInput.dispatchEvent(new Event('change'));
+      for (let i = 0; i < 4; i++) await flush();
+    };
+    const verdicts = () => [...document.querySelectorAll('.camPlanOp')]
+        .map(c => (c.querySelector('.camPlanVerify') as HTMLElement | null)?.dataset.verdict);
+    try {
+      mountCam();
+      await loadFile();
+      const input = document.getElementById('cam-chat-input') as HTMLTextAreaElement;
+      input.value = 'Plan pockets';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+
+      // set_plan committed: the setup's verdicts are looked up in the cache only (all ops, plan check)
+      expect(verdicts()).toEqual(['pass', 'pass']);
+      expect(genMock).not.toHaveBeenCalled();
+      expect(cacheMock.mock.calls.at(-1)![0]).toMatchObject({deviationCheck: true, gougeCheck: true, planCheck: true});
+      expect(cacheMock.mock.calls.at(-1)![0].operations.map((o: any) => !!o.contextOnly)).toEqual([false, false]);
+
+      // a cache miss after an edit of the setup shows no rows and still runs nothing
+      (document.querySelector('.camPlanRemove') as HTMLButtonElement).click();
+      for (let i = 0; i < 3; i++) await flush();
+      expect(verdicts()).toEqual([undefined]);
+      expect(genMock).not.toHaveBeenCalled();
+
+      // reloading the model (as after a restart) restores the saved plan and, from the cache, its rows
+      (window as any).touchncCam.cachedResult = jest.fn(async (req: any) => bridgeReply(req, 'pass'));
+      await loadFile();
+      expect(verdicts()).toEqual(['pass']);
+      expect(genMock).not.toHaveBeenCalled();
     } finally {
       globalThis.fetch = origFetch;
       delete (window as any).touchncCam;

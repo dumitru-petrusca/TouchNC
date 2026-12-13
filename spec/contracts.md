@@ -88,6 +88,16 @@
     (`--resolution WxH` / `WINDOW_SIZE`, minimum `320×240`), exposing read-only `window.serverUrl`
     when `SERVER_URL` is set and `window.touchncOcct.loadAssets()` via IPC to read bundled
     `dist/occt/occt-import-js.{js,wasm}` without `file://` fetch errors ([D9]).
+  - Electron STEP file bridge (`window.touchncCam`, [R140], [R143]): `grantFile(file)` reads the
+    picked or dropped file's path with `webUtils.getPathForFile` in `preload.js` and registers it in
+    the main process (IPC `cam:grant-step-file`, returns the path or `""`); `writeStep(path, bytes)`
+    (IPC `cam:write-step`) writes only a registered path or its `.cam.step` sibling: it re-reads the
+    target, writes `<name>.cam.step` instead when the target's geometry (CAM block stripped) differs
+    from the new bytes' ([R142]), writes a temporary file in the same folder and renames it over the
+    target, and returns `{ok, path, diverted}` or `{ok: false, error}`; there is no other file-write
+    IPC. A registered path survives in the session metadata (`cam:save-session` keeps a local
+    `sourcePath` only when registered; `cam:load-session` registers it again). On window close the
+    main process sends `cam:flush-before-close` and closes on `cam:close-flushed` or after `15 s`.
 - [C4] Local Python FluidNC simulator and proxy (`fluidnc-web-sim.py`, `sim/` package):
   - Simulator mode emulates [C1] and [C2] (including `atc_tool_table` on `M6`: applying the
     tool-table Z offset and, during a job, stopping the spindle, emitting an install prompt, and
@@ -109,9 +119,12 @@
   - Errors: non-2xx JSON `{ error: { message } }` or network/abort errors are surfaced in [U66] with
     `Retry`; API keys are never sent in prompts or logged ([R100]).
 - [C6] Electron FreeCAD CAM bridge (`window.touchncCam.generateGCode(req)` in `preload.js`, IPC
-  `cam:generate-gcode` in `main.js`, running `freecadcmd scripts/touchnc_cam.py` with
-  `TOUCHNC_CAM_IN`/`TOUCHNC_CAM_OUT` JSON files, [R116]):
-  - Request: `stepBytes`, `setup` (`name`, `wcs`, `basis`, `originOriented`, `stockShape`, optional
+  `cam:generate-gcode` in `main.js` via `camCache.cjs`, running `freecadcmd scripts/touchnc_cam.py`
+  with `TOUCHNC_CAM_IN`/`TOUCHNC_CAM_OUT` JSON files and the [R133] toolpath cache, [R116];
+  `window.touchncCam.cachedResult(req)`, IPC `cam:cached-result`, answers the same request only from
+  the cache, else `null`):
+  - Request: `stepBytes` (CAM block stripped before hashing and before FreeCAD reads it, [R137]),
+    `setup` (`name`, `wcs`, `basis`, `originOriented`, `stockShape`, optional
     `stockInnerDiameterMm`, `workStockBounds`, `workModelBounds`), `tools` (`number`, `name`,
     `type`, `diameterMm` and optional geometry), `operations` (`id`, `name`, `type`, `toolNumber`,
     `faceIds`, `edgeFaces`, `side`, `cutDirection`, optional entry, depth, stepdown, stepover, stock
@@ -121,12 +134,13 @@
     (default `false`; plan-level result, [R130]).
   - Response: `ok` (context-only operations do not count), `gcode` (without context-only
     operations), `operations` (`id`, `name`, `type`, `status` `ok`/`skipped`/`empty`/`error`,
-    `message`, `moves`, `cycleTime`, `seconds`, `context: true` for context-only ones), optional
-    `error`, `seconds`; when requested, `gouge` (`checked`, optional `error`, `toleranceMm`, `ok`,
-    `volumeMm3`, `maxDepthMm`, `locationCount`, `locations` of `opId`, `opName`, `xMm`, `yMm`,
-    `zMm`, `zMinMm`, `zMaxMm`, `volumeMm3`, `depthMm`, per-operation `operations` of `id`, `name`,
-    `volumeMm3`, `maxDepthMm`, `toleranceMm`, `context`, and `seconds`) and, with `deviationCheck`,
-    `leftover` (`checked`, optional `error`, `seconds`, `operations` of `id`, `name`, `toleranceMm`,
+    `message`, `moves`, `cycleTime`, `seconds`, `context: true` for context-only ones, `cached`
+    ([R133])), optional `error`, `seconds`, `cached: true` when assembled without FreeCAD; when
+    requested, `gouge` (`checked`, optional `error`, `toleranceMm`, `ok`, `volumeMm3`, `maxDepthMm`,
+    `locationCount`, `locations` of `opId`, `opName`, `xMm`, `yMm`, `zMm`, `zMinMm`, `zMaxMm`,
+    `volumeMm3`, `depthMm`, per-operation `operations` of `id`, `name`, `volumeMm3`, `maxDepthMm`,
+    `toleranceMm`, `context`, `seconds` and `cached`) and, with `deviationCheck`, `leftover`
+    (`checked`, optional `error`, `seconds`, `cached`, `operations` of `id`, `name`, `toleranceMm`,
     `stockToLeaveMm`, `context`, `checked`, `error`, `faceCount`, `samples`, `resolutionMm`,
     `maxMm`, `worst` (`faceId`, `xMm`, `yMm`, `zMm`, `leftoverMm`), `robustMaxMm`, `robustExcessMm`,
     `robustUnderMm`, `meanMm`, `inTolPercent`, `overPercent`, `underPercent`, `restPercent`,
@@ -137,3 +151,17 @@
     `planCheck`, `plan` with the same statistics plus `opIds` and without attribution).
   - Errors: missing `freecadcmd`, an invalid request or the `60 s` timeout return `ok: false` with
     `error`; the renderer never writes to the SD card or the controller through this bridge.
+- [C7] TouchNC CAM block in STEP files ([R136], [D12]): one ISO 10303-21 comment placed immediately
+  before the final `END-ISO-10303-21;`:
+  - Layout: `/* TOUCHNC-CAM v1` EOL JSON EOL `*/` EOL, where EOL is the line ending just before
+    `END-ISO-10303-21;` (else the file's first line ending, else LF), and the JSON is split into
+    lines of at most 100 characters joined by that EOL (OpenCascade's STEP reader fails on comment
+    lines over 16 KB); readers remove the line breaks before parsing.
+  - JSON: `format: "touchnc-cam"`, `version: 1`, `fileName`, `activeSetupName`, `plan` (`name`,
+    optional `material`, `stock`, `notes`, `setups`, `operations`, `nextId`, as [R120]) and `tools`
+    (`number` 1–15, `name`, optional `type`, `diameterMm`, `fluteLengthMm`, `shankDiameterMm`,
+    `cornerRadiusMm`, `flutes`, `tipAngleDeg`, `taperAngleDeg`, `material`, as [R122]).
+  - Encoding: ASCII only; every character above `0x7E` and every `*` is written as `\uXXXX` inside
+    JSON strings, so the comment never contains `*/`.
+  - Stripping: removes from `/* TOUCHNC-CAM v` through `*/` and the line ending after it, when that
+    is directly followed by the final `END-ISO-10303-21;`; nothing else in the file changes.

@@ -11,7 +11,10 @@ Transforms the STEP model rigidly into the active CamSetup's work coordinate sys
   - `slot` (Woodruff / undercut): exact B-rep radial-entry undercut generator with 3D solid
     collision checks on the vertical plunge/retract corridor and shank clearance
   - `chamfer`: FreeCAD Path.Op.Deburr with a chamfer / V tool (one op per edge chain)
-posts with `grbl`, and applies FluidNC fixups.
+posts each operation alone with `grbl`, and assembles the FluidNC program from the per-operation
+blocks with `touchnc_cam_post.py` (shared with Electron's FreeCAD-free run of fully cached requests).
+With a `cache` spec in the plan (keys from Electron's `camCache.cjs`, [R133]), cached operations,
+gouge results and leftover verdicts are reused and only the missing ones are computed.
 """
 import json
 import math
@@ -22,6 +25,9 @@ import time
 import traceback
 
 T0 = time.time()
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import touchnc_cam_post as tcp  # noqa: E402
 
 import FreeCAD
 import Part
@@ -593,10 +599,10 @@ def generate_woodruff_slot_gcode(spec, shape, faces, tool_spec, stock_z_top, edg
 # part solid in work coordinates. The cutter is shrunk by GOUGE_TOL radially and raised by GOUGE_TOL
 # at the tip, so only penetration deeper than the tolerance counts (touching walls or floors and
 # stock-to-leave clearance are not gouges). Curved tool tips are under-approximated (no false alarms).
-GOUGE_TOL = 0.02
+GOUGE_TOL = tcp.GOUGE_TOL
 GOUGE_Z_BIN = 0.25        # ramps/helices are split into pieces of at most this Z drop
 GOUGE_SAGITTA = 0.004     # inscribed-polygon chord error for cutter circles and arcs (mm)
-GOUGE_MAX_LOCATIONS = 8
+GOUGE_MAX_LOCATIONS = tcp.GOUGE_MAX_LOCATIONS
 GOUGE_TIME_BUDGET = 25.0  # s; FreeCAD itself is killed by Electron after 60 s
 
 
@@ -849,138 +855,154 @@ class GougeBudgetExceeded(Exception):
     pass
 
 
-def gouge_check(op_records, shape, tool_specs, stock_top, budget_s=GOUGE_TIME_BUDGET, bands_out=None):
-    """Returns the gouge report for generated ops: [(spec, FreeCAD op, context_only)], see GOUGE_TOL.
+class GougeState:
+    """Shared state of one run's gouge checks: the (design) part, its bounds and the time budget."""
+
+    def __init__(self, shape, stock_top, budget_s=GOUGE_TIME_BUDGET):
+        self.shape = shape
+        self.bb = shape.BoundBox
+        self.stock_top = stock_top
+        self.z_cap = max(stock_top, self.bb.ZMax) + 1.0
+        self.t0 = time.time()
+        self.budget_s = budget_s
+        self.boundary = None
+
+    def check_budget(self):
+        if time.time() - self.t0 > self.budget_s:
+            raise GougeBudgetExceeded()
+
+
+def gouge_check_op(spec, op, tool, st):
+    """Gouge result of one generated op (see GOUGE_TOL) and its swept bands for the leftover check.
 
     The top (cap-reaching) slice of the cutter at level z occupies region(z) x [z, cap]; a higher
     level's slab over XY already swept by lower levels is a subset of theirs, so each level only
     intersects the part with its *new* XY area (exact, and volumes of levels never overlap).
-    Each op's cutter is shrunk by its own tolerance (`toleranceMm`, default GOUGE_TOL).
-    When `bands_out` is a dict, the swept prisms of every op are stored in it as
-    bands_out[op id] = [(faces at Z=0, z0, z1, shrink)] for the leftover check ([R126]); context-only
-    ops (earlier ops sent for cumulative leftover) only build bands and are not reported.
+    The op's cutter is shrunk by its own tolerance (`toleranceMm`, default GOUGE_TOL).
+    Returns (report, bands): report = {id, name, volume (unrounded), volumeMm3, maxDepthMm,
+    toleranceMm, locations (largest first), seconds}; bands = [{E, zlo, zhi, shrink, bbox}] (the swept
+    prisms as 2D edge arrays, [R126]). Depends only on the op, its tool and `st` ([R133]).
     """
-    t0 = time.time()
-    bb = shape.BoundBox
-    z_cap = max(stock_top, bb.ZMax) + 1.0
+    t_op = time.time()
+    shape, bb, z_cap = st.shape, st.bb, st.z_cap
+    tol = op_tolerance(spec)
+    pieces = [pc for pc in toolpath_pieces(op.Path.Commands, st.stock_top, str(tool.get("type") or "FLAT").upper() != "WOODRUFF")
+              if pc[1] < bb.ZMax - tol]
+    op_gouges = []
+    op_bands = []
+    if pieces:
+        levels = cluster_levels(pieces)
+        r_max = float(tool["diameterMm"]) / 2.0
+        swept_union = {}  # (h0, radius) of the cap-reaching slice -> 2D union of lower levels
+        for z, lv in sorted(levels.items()):
+            prof = tool_profile(tool, z_cap - z, spec.get("_coneFineMm"))
+            for si, (h0, h1, rad) in enumerate(prof):
+                st.check_budget()
+                r_eff = rad - tol
+                z0 = z + h0 + (tol if h0 <= 1e-9 else 0.0)
+                z1 = min(z + h1, z_cap)
+                if r_eff <= 0.01 or z1 <= z0 + 1e-6 or z0 >= bb.ZMax or z1 <= bb.ZMin:
+                    continue
+                polys = []
+                for pc in lv:
+                    if pc[0] == "line":
+                        xs = (pc[2][0], pc[3][0]); ys = (pc[2][1], pc[3][1])
+                    else:
+                        xs = (pc[2] - pc[4], pc[2] + pc[4]); ys = (pc[3] - pc[4], pc[3] + pc[4])
+                    if min(xs) - r_max > bb.XMax or max(xs) + r_max < bb.XMin or min(ys) - r_max > bb.YMax or max(ys) + r_max < bb.YMin:
+                        continue
+                    polys.extend(_piece_polys(pc, r_eff))
+                if not polys:
+                    continue
+                region = _union_polys(polys)
+                if region.isNull() or not region.Faces:
+                    continue
+                if si == len(prof) - 1 and z1 >= z_cap - 1e-6:
+                    key = (round(h0, 6), round(rad, 6))
+                    prev = swept_union.get(key)
+                    if prev is not None:
+                        swept_union[key] = _area_op(prev, region, 0)
+                        region = _area_op(region, prev, 1)
+                    else:
+                        swept_union[key] = region
+                faces_new = _faces_over(region, 1e-3)
+                if not faces_new:
+                    continue
+                solids = []
+                for f in faces_new:
+                    s = f.extrude(FreeCAD.Vector(0, 0, z1 - z0))
+                    s.translate(FreeCAD.Vector(0, 0, z0))
+                    solids.append(s)
+                swept = solids[0] if len(solids) == 1 else Part.makeCompound(solids)
+                common = shape.common(swept)
+                E = _band_edges(faces_new)  # (after the booleans: Path.Area faces discretize empty before)
+                if len(E):
+                    op_bands.append(_band(E, z0, z1, tol))
+                if common.isNull() or common.Volume <= 1e-3:
+                    continue
+                op_gouges.extend(s for s in (common.Solids or [common]) if s.Volume > 1e-3)
+    # group touching pieces into gouge locations (volumes of different levels never overlap
+    # for the cap slice; lower tip/flute slices may overlap, so the fused volume is used)
+    gouge_solids = op_gouges
+    if 1 < len(op_gouges) <= 30 and time.time() - st.t0 < st.budget_s - 5.0:
+        try:
+            fused = op_gouges[0].fuse(op_gouges[1:]).removeSplitter()
+            gouge_solids = [s for s in (fused.Solids or [fused]) if s.Volume > 1e-3]
+        except Exception:
+            log(traceback.format_exc())
+    op_vol = 0.0
+    op_depth = 0.0
     locations = []
-    by_op = []
-    total = 0.0
-    boundary = None
-
-    def check_budget():
-        if time.time() - t0 > budget_s:
-            raise GougeBudgetExceeded()
-
-    for spec, op, context_only in op_records:
-        tool = tool_specs.get(int(spec["toolNumber"]))
-        if not tool:
-            continue
-        tol = op_tolerance(spec)
-        pieces = [pc for pc in toolpath_pieces(op.Path.Commands, stock_top, str(tool.get("type") or "FLAT").upper() != "WOODRUFF")
-                  if pc[1] < bb.ZMax - tol]
-        op_gouges = []
-        op_bands = []
-        if pieces:
-            levels = cluster_levels(pieces)
-            r_max = float(tool["diameterMm"]) / 2.0
-            swept_union = {}  # (h0, radius) of the cap-reaching slice -> 2D union of lower levels
-            for z, lv in sorted(levels.items()):
-                prof = tool_profile(tool, z_cap - z, spec.get("_coneFineMm"))
-                for si, (h0, h1, rad) in enumerate(prof):
-                    check_budget()
-                    r_eff = rad - tol
-                    z0 = z + h0 + (tol if h0 <= 1e-9 else 0.0)
-                    z1 = min(z + h1, z_cap)
-                    if r_eff <= 0.01 or z1 <= z0 + 1e-6 or z0 >= bb.ZMax or z1 <= bb.ZMin:
-                        continue
-                    polys = []
-                    for pc in lv:
-                        if pc[0] == "line":
-                            xs = (pc[2][0], pc[3][0]); ys = (pc[2][1], pc[3][1])
-                        else:
-                            xs = (pc[2] - pc[4], pc[2] + pc[4]); ys = (pc[3] - pc[4], pc[3] + pc[4])
-                        if min(xs) - r_max > bb.XMax or max(xs) + r_max < bb.XMin or min(ys) - r_max > bb.YMax or max(ys) + r_max < bb.YMin:
-                            continue
-                        polys.extend(_piece_polys(pc, r_eff))
-                    if not polys:
-                        continue
-                    region = _union_polys(polys)
-                    if region.isNull() or not region.Faces:
-                        continue
-                    if si == len(prof) - 1 and z1 >= z_cap - 1e-6:
-                        key = (round(h0, 6), round(rad, 6))
-                        prev = swept_union.get(key)
-                        if prev is not None:
-                            swept_union[key] = _area_op(prev, region, 0)
-                            region = _area_op(region, prev, 1)
-                        else:
-                            swept_union[key] = region
-                    faces_new = _faces_over(region, 1e-3)
-                    if not faces_new:
-                        continue
-                    op_bands.append((faces_new, z0, z1, tol))
-                    solids = []
-                    for f in faces_new:
-                        s = f.extrude(FreeCAD.Vector(0, 0, z1 - z0))
-                        s.translate(FreeCAD.Vector(0, 0, z0))
-                        solids.append(s)
-                    swept = solids[0] if len(solids) == 1 else Part.makeCompound(solids)
-                    common = shape.common(swept)
-                    if common.isNull() or common.Volume <= 1e-3:
-                        continue
-                    op_gouges.extend(s for s in (common.Solids or [common]) if s.Volume > 1e-3)
-        if bands_out is not None:
-            bands_out[spec["id"]] = op_bands
-        # group touching pieces into gouge locations (volumes of different levels never overlap
-        # for the cap slice; lower tip/flute slices may overlap, so the fused volume is used)
-        gouge_solids = op_gouges
-        if 1 < len(op_gouges) <= 30 and time.time() - t0 < budget_s - 5.0:
-            try:
-                fused = op_gouges[0].fuse(op_gouges[1:]).removeSplitter()
-                gouge_solids = [s for s in (fused.Solids or [fused]) if s.Volume > 1e-3]
-            except Exception:
-                log(traceback.format_exc())
-        op_vol = 0.0
-        op_depth = 0.0
-        gouge_solids.sort(key=lambda g: -g.Volume)
-        for i, sol in enumerate(gouge_solids):
-            com = sol.CenterOfMass
-            op_vol += sol.Volume
-            depth = None
-            if i < GOUGE_DEPTH_SOLIDS:
-                if boundary is None:
-                    boundary = Part.makeCompound(shape.Faces)
-                depth = gouge_depth(sol, boundary, tol)
-                op_depth = max(op_depth, depth)
-            locations.append({
-                "opId": spec["id"],
-                "opName": str(spec.get("name") or f"Op {spec['id']}"),
-                "xMm": round(com.x, 3), "yMm": round(com.y, 3), "zMm": round(com.z, 3),
-                "zMinMm": round(sol.BoundBox.ZMin, 3),
-                "zMaxMm": round(sol.BoundBox.ZMax, 3),
-                "volumeMm3": round(sol.Volume, 4),
-                **({"depthMm": round(depth, 3)} if depth is not None else {}),
-            })
-        total += op_vol
-        log(f"gouge check {spec.get('name')}: {len(pieces)} pieces, {time.time() - t0:.2f}s, {op_vol:.3f} mm3, depth {op_depth:.3f}")
-        by_op.append({
-            "id": spec["id"], "name": str(spec.get("name") or f"Op {spec['id']}"),
-            "volumeMm3": round(op_vol, 4), "maxDepthMm": round(op_depth, 3), "toleranceMm": tol,
-            **({"context": True} if context_only else {}),
+    gouge_solids.sort(key=lambda g: -g.Volume)
+    for i, sol in enumerate(gouge_solids):
+        com = sol.CenterOfMass
+        op_vol += sol.Volume
+        depth = None
+        if i < GOUGE_DEPTH_SOLIDS:
+            if st.boundary is None:
+                st.boundary = Part.makeCompound(shape.Faces)
+            depth = gouge_depth(sol, st.boundary, tol)
+            op_depth = max(op_depth, depth)
+        locations.append({
+            "opId": spec["id"],
+            "opName": str(spec.get("name") or f"Op {spec['id']}"),
+            "xMm": round(com.x, 3), "yMm": round(com.y, 3), "zMm": round(com.z, 3),
+            "zMinMm": round(sol.BoundBox.ZMin, 3),
+            "zMaxMm": round(sol.BoundBox.ZMax, 3),
+            "volumeMm3": round(sol.Volume, 4),
+            **({"depthMm": round(depth, 3)} if depth is not None else {}),
         })
-    locations.sort(key=lambda g: -g["volumeMm3"])
-    return {
-        "checked": True,
-        "toleranceMm": GOUGE_TOL,
-        "ok": total <= 1e-3,
-        "volumeMm3": round(total, 4),
-        "maxDepthMm": round(max([o["maxDepthMm"] for o in by_op] or [0.0]), 3),
-        "locationCount": len(locations),
-        "locations": locations[:GOUGE_MAX_LOCATIONS],
-        "operations": by_op,
-        "seconds": round(time.time() - t0, 2),
+    log(f"gouge check {spec.get('name')}: {len(pieces)} pieces, {time.time() - st.t0:.2f}s, {op_vol:.3f} mm3, depth {op_depth:.3f}")
+    report = {
+        "id": spec["id"], "name": str(spec.get("name") or f"Op {spec['id']}"),
+        "volume": op_vol, "volumeMm3": round(op_vol, 4), "maxDepthMm": round(op_depth, 3), "toleranceMm": tol,
+        "locations": locations, "seconds": round(time.time() - t_op, 2),
     }
+    return report, op_bands
+
+
+def _band(E, z0, z1, shrink):
+    return {"E": E, "zlo": z0, "zhi": z1, "shrink": shrink,
+            "bbox": (E[:, [0, 2]].min(), E[:, [0, 2]].max(), E[:, [1, 3]].min(), E[:, [1, 3]].max())}
+
+
+def save_bands(path, bands):
+    """Swept bands of one op as .npz (E0..En-1 and an (n, 3) array of zlo, zhi, shrink, [R133])."""
+    import numpy as np
+    arrays = {f"E{i}": b["E"] for i, b in enumerate(bands)}
+    arrays["meta"] = np.array([[b["zlo"], b["zhi"], b["shrink"]] for b in bands], dtype=float).reshape(-1, 3)
+    tmp = f"{path}.{os.getpid()}.tmp.npz"
+    np.savez(tmp, **arrays)
+    os.replace(tmp, path)
+
+
+def load_bands(path):
+    import numpy as np
+    with np.load(path) as data:
+        meta = data["meta"]
+        bands = [_band(np.array(data[f"E{i}"]), float(m[0]), float(m[1]), float(m[2])) for i, m in enumerate(meta)]
+    os.utime(path, None)  # least-recently-used eviction ([R133])
+    return bands
 
 
 GOUGE_DEPTH_SOLIDS = 6    # gouge regions (largest first) whose penetration depth is measured
@@ -1530,29 +1552,18 @@ def _summary(base, S, left, own, over, under, rows, excess):
     }
 
 
-def leftover_check(op_records, bands, shape, faces, tool_specs, stock, stock_top, plan_check=False,
+def leftover_check(op_records, op_bands, shape, faces, tool_specs, stock, stock_top, plan_check=False,
                    budget_s=LEFTOVER_TIME_BUDGET):
     """Leftover statistics on every op's target faces ([R126]) and, with `plan_check`, the plan-level
     result after all operations. `op_records` are (spec, op, context_only, target face ids, target z
-    min) in plan order. Each op is measured after its own and all earlier bands; over-tolerance
-    material that a LATER op removes is attributed to that op ("left for op N") and does not count
-    against this op."""
+    min) in plan order and `op_bands` their swept bands ({E, zlo, zhi, shrink, bbox}, from
+    gouge_check_op or the cache). Each op is measured after its own and all earlier bands;
+    over-tolerance material that a LATER op removes is attributed to that op ("left for op N") and
+    does not count against this op. Returns (op results, plan result, seconds, budget hit)."""
     import numpy as np
     t0 = time.time()
     budget_end = t0 + budget_s
     mesh = PartMesh(shape)
-    op_bands = []
-    for spec, _op, _ctx, _targets, _zmin in op_records:
-        lst = []
-        for faces_new, z0, z1, shrink in bands.get(spec["id"], []):
-            E = _band_edges(faces_new)
-            if len(E) == 0:
-                continue
-            lst.append({
-                "E": E, "zlo": z0, "zhi": z1, "shrink": shrink,
-                "bbox": (E[:, [0, 2]].min(), E[:, [0, 2]].max(), E[:, [1, 3]].min(), E[:, [1, 3]].max()),
-            })
-        op_bands.append(lst)
     names = [str(sp.get("name") or f"Op {sp['id']}") for sp, *_ in op_records]
     results = []
     label_quota = max(30, LEFTOVER_LABEL_POINTS // max(1, len(op_records)))
@@ -1654,12 +1665,12 @@ def leftover_check(op_records, bands, shape, faces, tool_specs, stock, stock_top
                 rows.sort(key=lambda r: (r["inTolPercent"], -r["robustMaxMm"]))
                 plan["faces"] = rows[:LEFTOVER_MAX_FACES]
                 log(f"plan leftover: {plan['samples']} samples on {len(rows)} faces, robust {plan['robustMaxMm']}, in tol {plan['inTolPercent']}%")
-    return results, plan, round(time.time() - t0, 2)
+    return results, plan, round(time.time() - t0, 2), time.time() > budget_end
 
 
 # ---- Chamfer ([R131]) -------------------------------------------------------------------------
 CHAMFER_TOOL_TYPES = ("CHAMFER", "V", "SPOT_DRILL", "COUNTER")
-CHAMFER_DEFAULT_ANGLE = {"CHAMFER": 90.0, "SPOT_DRILL": 90.0, "COUNTER": 90.0}  # V-bits must give one
+CHAMFER_DEFAULT_ANGLE = tcp.CHAMFER_DEFAULT_ANGLE  # V-bits must give one
 CHAMFER_DEFAULT_EXTRA = 0.1   # mm the V tip goes below the chamfer so it does not rub with its point
 CHAMFER_ANGLE_TOL = 1.0       # deg: a targeted chamfer face's slope vs the tool's half angle
 CHAMFER_WIDTH_TOL = 0.05      # mm: chamferWidthMm differing more from a chamfer face is reported
@@ -1829,43 +1840,29 @@ def main():
         "SPOT_DRILL": "chamfer.fcstd",
         "COUNTER": "chamfer.fcstd",
     }
-    tool_specs = {}
+    tool_specs = tcp.tool_specs_from(plan.get("tools", []))
     controllers = {}
-    for t in plan.get("tools", []):
-        num = int(t["number"])
-        dia = t.get("diameterMm")
-        if dia is None or float(dia) <= 0:
-            continue
-        t_type = str(t.get("type") or "FLAT").upper()
+    for num, tspec in tool_specs.items():
+        t_type = tspec["type"]
         shape_id = TYPE_TO_SHAPE.get(t_type, "endmill.fcstd")
         try:
             bit = ToolBit.from_shape_id(shape_id).attach_to_doc(doc=doc)
         except Exception:
             bit = ToolBit.from_shape_id("endmill.fcstd").attach_to_doc(doc=doc)
-        bit.Label = str(t.get("name") or f"T{num}")
-        bit.Diameter = float(dia)
-        tip_angle = float(t["tipAngleDeg"]) if t.get("tipAngleDeg") is not None else CHAMFER_DEFAULT_ANGLE.get(t_type)
+        bit.Label = tspec["name"]
+        bit.Diameter = tspec["diameterMm"]
+        tip_angle = tspec["tipAngleDeg"]
         if shape_id in ("chamfer.fcstd", "v-bit.fcstd") and tip_angle and 1.0 <= tip_angle < 180.0:
             # pointed cutter for Path.Op.Deburr ([R131]): sharp tip (TouchNC has no tip flat)
             try:
                 bit.CuttingEdgeAngle = tip_angle
                 bit.TipDiameter = 0.0
-                bit.CuttingEdgeHeight = float(dia) / 2.0 / math.tan(math.radians(tip_angle / 2.0))
+                bit.CuttingEdgeHeight = tspec["diameterMm"] / 2.0 / math.tan(math.radians(tip_angle / 2.0))
             except Exception:
                 log(traceback.format_exc())
         tc = PathToolController.Create(f"TC{num}", bit, num)
         tc.Label = bit.Label
         controllers[num] = tc
-        tool_specs[num] = {
-            "number": num,
-            "name": bit.Label,
-            "type": t_type,
-            "diameterMm": float(dia),
-            "fluteLengthMm": float(t["fluteLengthMm"]) if t.get("fluteLengthMm") is not None else None,
-            "shankDiameterMm": float(t["shankDiameterMm"]) if t.get("shankDiameterMm") is not None else None,
-            "cornerRadiusMm": float(t["cornerRadiusMm"]) if t.get("cornerRadiusMm") is not None else None,
-            "tipAngleDeg": tip_angle,
-        }
     job.Tools.Group = list(controllers.values())
 
     def tc_for(op_spec):
@@ -2352,6 +2349,7 @@ def main():
         if sharp:
             groups.append((width, extra, sharp))
             spec["_chamferDesign"] = [([shape.Edges[i - 1] for i in sharp], width, width / tan_h)]
+            spec["_chamferDesignIdx"] = [(list(sharp), width, width / tan_h)]  # cacheable form ([R133])
         by_w = {}
         for b in bottoms:  # Deburr on the face's bottom edge: width beyond the face's own
             by_w.setdefault((round(face_w(b[1]) - b[1]["w"], 4), face_extra(b[1])), []).extend(b[2])
@@ -2415,9 +2413,60 @@ def main():
                             + (f", deepest Z{min(cut_z):.3f}" if cut_z else ""))
         return ops[0] if len(ops) == 1 else _OpGroup(ops)
 
+    # ---- Per-op post-processing ([R116], [R133]) ------------------------------------------------
+    def post_alone(parts):
+        """`grbl` output of one plan operation's FreeCAD op(s) posted alone (the rest inactive)."""
+        keep = set(id(p) for p in parts)
+        for o in list(job.Operations.Group):
+            o.Active = id(o) in keep
+        post = PostProcessorFactory.get_post_processor(job, "grbl")
+        post._machine = Machine.create_3axis_config()
+        post._machine.name = "TouchNC FluidNC"
+        post._machine.processing.translate_drill_cycles = True
+        post.apply_configuration_bundle()
+        post._machine.toolheads = [Toolhead(
+            name="Spindle",
+            toolhead_type=ToolheadType.ROTARY,
+            min_rpm=0,
+            max_rpm=24000,
+            max_power_kw=1.0,
+        )]
+        sections = post.export2() or []
+        for o in list(job.Operations.Group):
+            o.Active = False
+        return "\n".join(s[1] for s in sections if s and s[1])
+
+    def path_commands(op):
+        return [[c.Name, dict(c.Parameters)] for c in op.Path.Commands]
+
+    class CachedOp:
+        """A cached operation's toolpath for the gouge and leftover checks ([R133])."""
+
+        def __init__(self, entry):
+            self.Path = Path.Path([Path.Command(n, {k: float(v) for k, v in p.items()}) for n, p in entry["path"]])
+            self.Label = entry.get("label") or ""
+            self.CycleTime = entry["result"].get("cycleTime", "")
+
+    class _PathSnapshot:
+        """A generated op's toolpath copied before posting (posting deactivates the op)."""
+
+        def __init__(self, op):
+            self.Path = Path.Path(list(op.Path.Commands))
+            self.Label = op.Label
+            self.CycleTime = getattr(op, "CycleTime", "")
+
+    def restore_side_fields(spec, entry):
+        side = entry.get("side") or {}
+        for k in ("_targets", "_targetZMin", "_coneFineMm", "_message"):
+            if side.get(k) is not None:
+                spec[k] = side[k]
+        if side.get("_chamferDesignIdx"):
+            spec["_chamferDesign"] = [([shape.Edges[i - 1] for i in idxs], w, d) for idxs, w, d in side["_chamferDesignIdx"]]
+
     # ---- Operations (`contour`, `pocket`, `slot` and `chamfer`, [R115]-[R118], [R121], [R131]) --
+    cache = tcp.Cache(plan.get("cache"))
     results = []
-    active_ops = []
+    posts = []        # post blocks of the G-code ops, in plan order
     ok_records = []
     for spec in plan.get("operations", []):
         r = {"id": spec["id"], "name": spec.get("name") or f"Op {spec['id']}", "type": spec["type"]}
@@ -2425,11 +2474,24 @@ def main():
         if context_only:
             r["context"] = True  # earlier op generated only for the cumulative leftover check ([R126])
         t1 = time.time()
-        if spec["type"] not in ("contour", "pocket", "slot", "chamfer"):
+        if spec["type"] not in tcp.SUPPORTED_TYPES:
             r.update(status="skipped", message="Skipped (only contour, pocket, slot and chamfer supported)")
             r["seconds"] = 0.0
             results.append(r)
             continue
+
+        entry = cache.op_entry(spec["id"])
+        if entry is not None:
+            try:
+                op = CachedOp(entry)
+                restore_side_fields(spec, entry)
+                results.append(tcp.op_result(spec, entry, context_only))
+                if not context_only:
+                    posts.append(entry["post"])
+                ok_records.append((spec, op, context_only))
+                continue
+            except Exception:
+                log(traceback.format_exc())  # unreadable entry: generate it again
 
         try:
             face_ids = [int(i) for i in spec.get("faceIds", []) if 1 <= int(i) <= len(faces)]
@@ -2534,180 +2596,116 @@ def main():
                 r.update(status="ok", moves=moves, cycleTime=str(getattr(op, "CycleTime", "")))
                 if spec.get("_message"):
                     r["message"] = spec["_message"]
-                if not context_only:
-                    active_ops.extend(getattr(op, "parts", [op]))
-                ok_records.append((spec, op, context_only))
-                if plan.get("deviationCheck") and spec["type"] != "chamfer":  # chamfer sets its own
+                if spec["type"] != "chamfer":  # chamfer sets its own targets
                     try:
                         spec["_targets"] = target_faces(spec, faces, shape, edge_objs)
                     except Exception:
                         log(traceback.format_exc())
                         spec["_targets"] = []
+                parts = getattr(op, "parts", [op])
+                # an independent copy of the toolpath for the checks: posting deactivates the op,
+                # which empties its FreeCAD Path
+                op = _PathSnapshot(op)
+                # the op posted alone: its tool change and moves, reused by every program ([R133])
+                tc = parts[0].ToolController
+                post_blocks = tcp.split_post(post_alone(parts), tc.ToolNumber, float(tc.SpindleSpeed),
+                                             str(getattr(tc, "SpindleDir", "Forward")))
+                # FreeCAD makes labels unique within a document: keep the operation's own name in
+                # its comments so its blocks do not depend on the other operations of the run
+                for p in parts:
+                    want = p.Label
+                    base = str(spec.get("name") or "")
+                    if base and want != base and re.fullmatch(re.escape(base) + r"\d{3}", want):
+                        post_blocks["body"] = [f"({base})" if ln == f"({want})" else ln for ln in post_blocks["body"]]
+                r["cached"] = False
+                if not context_only:
+                    posts.append(post_blocks)
+                ok_records.append((spec, op, context_only))
+                cache.save_op(spec["id"], {
+                    "result": {k: r[k] for k in ("status", "moves", "cycleTime", "message") if k in r},
+                    "seconds": round(time.time() - t1, 2),
+                    "label": parts[0].Label,
+                    "path": path_commands(op),
+                    "side": {k: spec[k] for k in ("_targets", "_targetZMin", "_coneFineMm", "_message", "_chamferDesignIdx")
+                             if spec.get(k) is not None},
+                    "post": post_blocks,
+                })
         except Exception as e:
             r.update(status="error", message=str(e) or e.__class__.__name__)
             log(traceback.format_exc())
         r["seconds"] = round(time.time() - t1, 2)
         results.append(r)
 
-    # ---- Post-process (grbl + FluidNC fixups) ---------------------------------------------
-    def tool_comment(t):
-        s = f"(TOOL T{t['number']} TYPE={t['type']} D={t['diameterMm']:.3f}"
-        if t.get("cornerRadiusMm") is not None and float(t["cornerRadiusMm"]) > 0:
-            s += f" CR={float(t['cornerRadiusMm']):.3f}"
-        if t.get("fluteLengthMm") is not None:
-            s += f" FL={float(t['fluteLengthMm']):.3f}"
-        if t.get("shankDiameterMm") is not None:
-            s += f" SD={float(t['shankDiameterMm']):.3f}"
-        if t.get("tipAngleDeg") is not None:
-            s += f" ANGLE={float(t['tipAngleDeg']):.2f}"
-        if t.get("taperAngleDeg") is not None:
-            s += f" TAPER={float(t['taperAngleDeg']):.2f}"
-        return s + ")"
-
-    def fluidnc_fixups(text):
-        stock_shape = str(setup.get("stockShape") or "box").lower()
-        stock_comment = (
-            f"(STOCK L={float(sb_max[0]) - float(sb_min[0]):.3f} "
-            f"W={float(sb_max[1]) - float(sb_min[1]):.3f} "
-            f"H={float(sb_max[2]) - float(sb_min[2]):.3f}"
-        )
-        if stock_shape == "tube" and setup.get("stockInnerDiameterMm"):
-            stock_comment += f" SHAPE=TUBE ID={float(setup['stockInnerDiameterMm']):.3f}"
-        elif stock_shape == "cylinder":
-            stock_comment += " SHAPE=CYLINDER"
-        stock_comment += ")"
-        out = [stock_comment]
-        pos = {"X": 0.0, "Y": 0.0, "Z": 1e9}
-        feed = None
-        tool_change_z = stock_z_top + 25.0
-        current_tool = None
-        spindle_on = False
-        last_spindle_cmd = None
-        for line in text.splitlines():
-            s = line.strip()
-            if not s:
-                continue
-            if re.match(r"^G43\s+H\d+$", s):
-                continue
-            if s.startswith("(Output Time") or s.startswith("(Document"):
-                continue
-            if s.startswith("(T"):
-                s = re.sub(r"\d{3}\)$", ")", s)
-            tm = re.match(r"^(?:M0?6\s+T(\d+)|T(\d+)\s+M0?6)\b", s)
-            if tm:
-                t_num = int(tm.group(1) or tm.group(2))
-                if t_num in tool_specs:
-                    t_info = tool_specs[t_num]
-                    clean_label = re.sub(r"[()]", "", str(t_info["name"])).strip()
-                    # Drop FreeCAD's redundant pre-M6 tool-label comment if it matches the tool name
-                    if out and out[-1].startswith("(") and out[-1].endswith(")"):
-                        prev_clean = re.sub(r"\d{3}$", "", out[-1][1:-1]).strip()
-                        if prev_clean == clean_label or prev_clean == f"T{t_info['number']} {clean_label}":
-                            out.pop()
-                    if t_num == current_tool:
-                        continue
-                    current_tool = t_num
-                    # Emit FluidNC tool-change sequence for atc_tool_table / M6_macro:
-                    # tool comments, safe Z retract, spindle stop, then T<n> M6 (which applies
-                    # G43.1 Z<offset> from the tool table and pauses at M0 for manual swap).
-                    if clean_label:
-                        out.append(f"({clean_label})")
-                    out.append(tool_comment(t_info))
-                    out.append(f"G90 G0 Z{tool_change_z:.3f}")
-                    out.append("M5")
-                    out.append(f"T{t_num} M6")
-                    pos["Z"] = tool_change_z
-                    feed = None
-                    spindle_on = False
-                    continue
-
-            if re.match(r"^M0?[34]\b", s):
-                spindle_on = True
-                last_spindle_cmd = s
-            elif re.match(r"^M0?5\b", s):
-                spindle_on = False
-
-            words = {m.group(1): float(m.group(2)) for m in re.finditer(r"([XYZF])(-?\d+(?:\.\d+)?)", s)}
-            if s.startswith(("G1 ", "G2 ", "G3 ")):
-                if not spindle_on and last_spindle_cmd:
-                    out.append(last_spindle_cmd)
-                    spindle_on = True
-                if "F" in words:
-                    feed = words["F"]
-            if s.startswith("G0 ") and feed:
-                nxt = {k: words.get(k, pos[k]) for k in "XYZ"}
-                same_xy = nxt["X"] == pos["X"] and nxt["Y"] == pos["Y"]
-                if same_xy and nxt["Z"] >= pos["Z"]:
-                    pass  # pure upward retract stays rapid
-                elif nxt["Z"] < stock_z_top - 1e-6:
-                    s = "G1" + s[2:] + f" F{feed:.3f}"
-                elif pos["Z"] < stock_z_top - 1e-6 and not same_xy:
-                    out.append(f"G0 Z{nxt['Z']:.3f}")
-                    s = f"G0 X{nxt['X']:.3f} Y{nxt['Y']:.3f}"
-            if s.startswith(("M6", "M06")):
-                feed = None
-            for k in "XYZ":
-                if k in words:
-                    pos[k] = words[k]
-            out.append(s)
-        out += ["M5", "M30"]
-        return "\n".join(out) + "\n"
-
+    # ---- Program: the G-code ops' blocks assembled by touchnc_cam_post ([R116], [R133]) ---------
     gcode = ""
-    if active_ops:
-        try:
-            for o in list(job.Operations.Group):
-                if o not in active_ops:
-                    o.Active = False
-            post = PostProcessorFactory.get_post_processor(job, "grbl")
-            post._machine = Machine.create_3axis_config()
-            post._machine.name = "TouchNC FluidNC"
-            post._machine.processing.translate_drill_cycles = True
-            post.apply_configuration_bundle()
-            post._machine.toolheads = [Toolhead(
-                name="Spindle",
-                toolhead_type=ToolheadType.ROTARY,
-                min_rpm=0,
-                max_rpm=24000,
-                max_power_kw=1.0,
-            )]
-            sections = post.export2() or []
-            raw_gcode = "\n".join(s[1] for s in sections if s and s[1])
-            if raw_gcode.strip():
-                gcode = fluidnc_fixups(raw_gcode)
-        except Exception as e:
-            log(traceback.format_exc())
-            results.append({"id": None, "name": "post", "status": "error", "message": str(e)})
+    try:
+        gcode = tcp.assemble_program(setup, tool_specs, posts)
+    except Exception as e:
+        log(traceback.format_exc())
+        results.append({"id": None, "name": "post", "status": "error", "message": str(e)})
 
-    has_error = any(r["status"] in ("error", "empty") for r in results if not r.get("context"))
-    payload = {
-        "ok": (not has_error) and bool(gcode),
-        "gcode": gcode,
-        "operations": results,
-    }
+    extra = {}
+    context_ids = set(sp["id"] for sp, _o, c in ok_records if c)
     deviation = bool(plan.get("deviationCheck"))
-    bands = {} if deviation else None
-    if (plan.get("gougeCheck") or deviation) and any(not c for _, _, c in ok_records):
-        # the finished part includes the planned chamfers of sharp edges ([R131])
-        gouge_shape = shape
-        design = [it for sp, _o, _c in ok_records for it in sp.get("_chamferDesign") or []]
-        if design:
-            try:
-                gouge_shape = chamfer_design_shape(shape, design)
-            except Exception:
-                log(traceback.format_exc())
+    any_main = any(not c for _, _, c in ok_records)
+    op_bands = {}     # op id -> swept bands, for the leftover check
+    gouge_ok = True
+    if (plan.get("gougeCheck") or deviation) and any_main:
+        st = None
         try:
-            payload["gouge"] = gouge_check(ok_records, gouge_shape, tool_specs, stock_z_top, bands_out=bands)
+            reports = []
+            computed = 0.0
+            for sp, o, c in ok_records:
+                g = cache.gouge_entry(sp["id"])
+                bands_path = cache.path("gouge", cache.gouge.get(str(sp["id"])), ".npz")
+                if g is not None and deviation:
+                    try:
+                        op_bands[sp["id"]] = load_bands(bands_path)
+                    except Exception:
+                        log(traceback.format_exc())
+                        g = None
+                if g is None:
+                    tool = tool_specs.get(int(sp["toolNumber"]))
+                    if not tool:
+                        continue
+                    if st is None:
+                        # the finished part includes the planned chamfers of sharp edges ([R131])
+                        gouge_shape = shape
+                        design = [it for s2, _o2, _c2 in ok_records for it in s2.get("_chamferDesign") or []]
+                        if design:
+                            try:
+                                gouge_shape = chamfer_design_shape(shape, design)
+                            except Exception:
+                                log(traceback.format_exc())
+                        st = GougeState(gouge_shape, stock_z_top)
+                    report, bands = gouge_check_op(sp, o, tool, st)
+                    computed += report["seconds"]
+                    op_bands[sp["id"]] = bands
+                    if bands_path:
+                        try:
+                            os.makedirs(os.path.dirname(bands_path), exist_ok=True)
+                            save_bands(bands_path, bands)
+                            cache.save("gouge", cache.gouge.get(str(sp["id"])), {"report": report})
+                        except Exception:
+                            log(traceback.format_exc())
+                    g = {"report": report}
+                reports.append({**g["report"], **({"context": True} if c else {})})
+            extra["gouge"] = tcp.merge_gouge(reports, time.time() - st.t0 if st else 0.0)
+            if st is None:
+                extra["gouge"]["cached"] = True
         except GougeBudgetExceeded:
-            payload["gouge"] = {"checked": False, "error": f"Gouge check stopped after {GOUGE_TIME_BUDGET:.0f} s (toolpath too complex)."}
-            bands = None
+            extra["gouge"] = {"checked": False, "error": f"Gouge check stopped after {GOUGE_TIME_BUDGET:.0f} s (toolpath too complex)."}
+            gouge_ok = False
         except Exception as e:
             log(traceback.format_exc())
-            payload["gouge"] = {"checked": False, "error": str(e) or e.__class__.__name__}
-            bands = None
-    if deviation and any(not c for _, _, c in ok_records):
-        if bands is None:
-            payload["leftover"] = {"checked": False, "error": "The gouge check did not finish, so leftover was not measured."}
+            extra["gouge"] = {"checked": False, "error": str(e) or e.__class__.__name__}
+            gouge_ok = False
+    if deviation and any_main:
+        lo = cache.leftover_entry()
+        if lo is not None:
+            extra["leftover"] = {**tcp.with_context(lo["report"], context_ids), "cached": True}
+        elif not gouge_ok:
+            extra["leftover"] = {"checked": False, "error": "The gouge check did not finish, so leftover was not measured."}
         else:
             try:
                 stock = {
@@ -2718,15 +2716,17 @@ def main():
                     "ri": float(setup["stockInnerDiameterMm"]) / 2.0 if setup.get("stockInnerDiameterMm") else None,
                 }
                 recs = [(sp, o, c, sp.get("_targets") or [], sp.get("_targetZMin")) for sp, o, c in ok_records]
-                ops_left, plan_left, secs = leftover_check(recs, bands, shape, faces, tool_specs, stock, stock_z_top,
-                                                           plan_check=bool(plan.get("planCheck")))
-                payload["leftover"] = {"checked": True, "operations": ops_left, "seconds": secs,
-                                       **({"plan": plan_left} if plan_left else {})}
+                ops_left, plan_left, secs, budget_hit = leftover_check(
+                    recs, [op_bands.get(sp["id"], []) for sp, _o, _c in ok_records], shape, faces, tool_specs, stock,
+                    stock_z_top, plan_check=bool(plan.get("planCheck")))
+                extra["leftover"] = {"checked": True, "operations": ops_left, "seconds": secs,
+                                     **({"plan": plan_left} if plan_left else {})}
+                if not budget_hit:
+                    cache.save("leftover", cache.leftover_key, {"report": extra["leftover"]})
             except Exception as e:
                 log(traceback.format_exc())
-                payload["leftover"] = {"checked": False, "error": str(e) or e.__class__.__name__}
-    payload["seconds"] = round(time.time() - T0, 2)
-    write_result(payload)
+                extra["leftover"] = {"checked": False, "error": str(e) or e.__class__.__name__}
+    write_result(tcp.finish_response(results, gcode, extra, T0))
 
 
 try:

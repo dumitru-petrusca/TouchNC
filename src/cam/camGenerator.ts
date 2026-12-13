@@ -93,6 +93,8 @@ export interface CamGenerateOpResult {
   seconds?: number
   /** A context-only op ([R126]): generated for the leftover check, not part of the G-code. */
   context?: boolean
+  /** Served from the per-operation toolpath cache without regenerating ([R133]). */
+  cached?: boolean
 }
 
 /** One region where the cutter's swept volume penetrates the finished part ([R124]). */
@@ -124,6 +126,8 @@ export interface CamGougeReport {
   maxDepthMm?: number
   operations?: Array<{ id: number, name: string, volumeMm3: number, maxDepthMm?: number, toleranceMm?: number }>
   seconds?: number
+  /** Every operation's result came from the toolpath cache ([R133]). */
+  cached?: boolean
 }
 
 export interface CamGenerateResponse {
@@ -136,10 +140,14 @@ export interface CamGenerateResponse {
   gouge?: CamGougeReport
   /** Present when the request set `deviationCheck` ([R126]). */
   leftover?: CamLeftoverReport
+  /** Assembled from the toolpath cache without running FreeCAD ([R133]). */
+  cached?: boolean
 }
 
 export interface TouchNcCamBridge {
   generateGCode(req: CamGenerateRequest): Promise<CamGenerateResponse>
+  /** The response only when every operation and check is cached (no FreeCAD run), else null ([R133]). */
+  cachedResult?(req: CamGenerateRequest): Promise<CamGenerateResponse | null>
 }
 
 export interface CamGenerateOutcome {
@@ -491,6 +499,9 @@ export type OpSimOutcome = {
   deviations?: OpDeviation[]
   /** Plan-level verdict of the setup after all its operations ([R130]). */
   planDeviation?: PlanDeviation
+  /** With the deviation analysis: every op result of the setup (selected and context), so the
+   *  verdicts can be rebuilt for a later plan ([R127], [R133]). */
+  setupOpResults?: CamGenerateOpResult[]
 } | {
   ok: false
   error: string
@@ -660,6 +671,7 @@ export async function simulatePlanOperations(
       deviations: buildDeviations(sent.filter(o => SUPPORTED_GENERATE_TYPES.has(o.type)),
           gen.operations.filter(o => o.status != 'skipped'), gen.gouge, gen.leftover, plan.operations),
       planDeviation: planDeviation(setupNames[0], gen.gouge, gen.leftover),
+      setupOpResults: gen.operations.filter(o => o.status != 'skipped'),
     } : {}),
   };
 }
@@ -693,4 +705,58 @@ export function simulatePlanOperation(
     options: SimulateOpOptions = {},
 ): Promise<OpSimOutcome> {
   return simulatePlanOperations(plan, [op], model, stepBytes, options);
+}
+
+/**
+ * Identity of the FreeCAD requests for `ops` (setup, tools and operation payloads, no STEP bytes or
+ * check flags): equal keys mean equal toolpaths, so results stay valid across unrelated plan edits
+ * ([R119], [R133]). Undefined when the ops cannot be generated.
+ */
+export function requestKey(plan: MachiningPlan, model: StepModel, ops: PlanOperation[]): string | undefined {
+  if (ops.length == 0) return undefined;
+  const built = buildContourRequests({...plan, operations: ops}, model, new Uint8Array(0));
+  if (!built.ok) return undefined;
+  return JSON.stringify(built.requests.map(r => ({setup: r.setup, tools: r.tools, operations: r.operations})));
+}
+
+/** Supported operations of one setup, in plan order (the scope of its deviation analysis, [R126]). */
+export function setupOperations(plan: MachiningPlan, setupName: string): PlanOperation[] {
+  return plan.operations.filter(o => o.setup == setupName && SUPPORTED_GENERATE_TYPES.has(o.type));
+}
+
+/** Key of a setup's verification results: every supported operation of it ([R127], [R133]). */
+export function setupVerifyKey(plan: MachiningPlan, model: StepModel, setupName: string): string | undefined {
+  return requestKey(plan, model, setupOperations(plan, setupName));
+}
+
+/** Raw verification results of one setup (rebuilt into verdicts for the current plan). */
+export interface SetupCheckResults {
+  opResults: CamGenerateOpResult[]
+  gouge?: CamGougeReport
+  leftover?: CamLeftoverReport
+}
+
+/**
+ * The setup's deviation analysis from the Electron toolpath cache only ([R133]): resolves undefined
+ * unless every operation, gouge result and leftover verdict of the setup is cached (FreeCAD never runs).
+ */
+export async function cachedSetupVerification(
+    plan: MachiningPlan,
+    model: StepModel,
+    stepBytes: Uint8Array,
+    setupName: string,
+    bridge = getCamBridge(),
+): Promise<SetupCheckResults | undefined> {
+  const ops = setupOperations(plan, setupName);
+  if (!bridge?.cachedResult || ops.length == 0) return undefined;
+  const built = buildContourRequests({...plan, operations: ops}, model, stepBytes, {deviationCheck: true, planCheck: true});
+  if (!built.ok || built.requests.length != 1) return undefined;
+  let res: CamGenerateResponse | null;
+  try {
+    res = await bridge.cachedResult(built.requests[0]);
+  } catch {
+    return undefined;
+  }
+  if (!res || !Array.isArray(res.operations) || !res.gouge || !res.leftover) return undefined;
+  return {opResults: res.operations.filter(o => o.status != 'skipped'), gouge: res.gouge, leftover: res.leftover};
 }

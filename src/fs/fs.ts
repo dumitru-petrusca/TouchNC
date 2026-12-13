@@ -208,3 +208,60 @@ export function toSizeString(size: number) {
   return size.toFixed(0)
 }
 
+
+/** Splits an SD path into its folder (with trailing `/`) and file name. */
+function splitSdPath(path: string): { dir: string, name: string } {
+  const p = path.startsWith('/') ? path : `/${path}`;
+  const slash = p.lastIndexOf('/');
+  return {dir: p.slice(0, slash + 1), name: p.slice(slash + 1)};
+}
+
+/** Throws when an ESP3D file-manager reply reports an error in its `status` field. */
+function checkFileStatus(text: string, what: string) {
+  let status = '';
+  try {
+    status = String(JSON.parse(text)?.status ?? '');
+  } catch {
+    return;  // not JSON (e.g. `dontlist`): HTTP status already checked
+  }
+  if (/^cannot\b|error|fail/i.test(status)) {
+    throw new Error(`${what}: ${status}`);
+  }
+}
+
+/** Reads an SD card file (`GET /SD<path>`, [C1]); undefined when it does not exist. */
+export async function readSdFile(path: string, signal?: AbortSignal): Promise<Uint8Array | undefined> {
+  const res = await fetch(serverUrl(`/SD${encodePath(path)}`), {signal, cache: 'no-store'});
+  if (res.status == 404) return undefined;
+  if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText ?? ''}`.trim());
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/**
+ * Replaces (or creates) an SD card file through the [R76] upload ([R141]): uploads
+ * `<name>.touchnc.tmp` next to it, deletes the original, then renames the upload over it, so an
+ * interrupted upload never truncates the original.
+ */
+export async function replaceSdFile(path: string, bytes: Uint8Array, signal?: AbortSignal): Promise<void> {
+  const {dir, name} = splitSdPath(path);
+  const tmpName = `${name}.touchnc.tmp`;
+  const file = new File([bytes as BlobPart], tmpName, {type: 'application/octet-stream'});
+  const form = new FormData();
+  form.append('path', dir);
+  form.append(dir + tmpName + 'S', String(file.size));
+  form.append('myfile[]', file, dir + tmpName);
+  const up = await fetch(serverUrl('/upload'), {method: 'POST', body: form, signal});
+  if (!up.ok) throw new Error(`upload failed: HTTP ${up.status}`);
+  checkFileStatus(await up.text(), 'upload failed');
+  if (signal?.aborted) throw new Error('aborted');
+  const cmd = async (action: string, filename: string, extra = '') => {
+    const url = `/upload?action=${action}&filename=${encodeURIComponent(filename)}&path=${encodeURIComponent(dir)}${extra}`;
+    const res = await fetch(serverUrl(url), {cache: 'no-store'});
+    if (!res.ok) throw new Error(`${action} failed: HTTP ${res.status}`);
+    return res.text();
+  };
+  // a missing original (first save of a .cam.step sibling) only makes the delete report an error;
+  // any other delete failure makes the rename fail, which is reported
+  await cmd('delete', name);
+  checkFileStatus(await cmd('rename', tmpName, `&newname=${encodeURIComponent(name)}`), 'rename failed');
+}

@@ -577,7 +577,11 @@ export const setCurrentToolOffset = (zMPos: number) => {
   changed();
 };
 
+/** Whether the controller has reported its tool table (`[TOOLS:]`) at least once. */
+export let toolTableReported = false;
+
 export const processTools = (msg: string) => {
+  toolTableReported = true;
   msg.replace('[TOOLS:', '').replace(']', '').split(';').map(setTool);
   changed();
 };

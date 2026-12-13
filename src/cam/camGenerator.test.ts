@@ -1829,3 +1829,114 @@ describe('[R131] chamfer open edge chains', () => {
     }
   }, 120_000);
 });
+
+describe('[R133] per-operation toolpath cache (camCache.cjs + touchnc_cam.py)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const camCache = require('../../camCache.cjs');
+
+  test('[E70] [R133] [R134] [R116] only changed ops regenerate; fully cached requests skip FreeCAD; cached programs equal fresh ones', async () => {
+    const cmd = findFreeCadForTest();
+    if (!cmd) return;
+    const td = fs.mkdtempSync(path.join(os.tmpdir(), 'touchnc-cache-'));
+    try {
+      // 80 x 40 x 20 block (top Z0) with a 30 x 20 x 8 pocket
+      const stepPath = path.join(td, 'block.step');
+      const mk = path.join(td, 'mk.py');
+      fs.writeFileSync(mk, [
+        'import FreeCAD, Part',
+        'from FreeCAD import Vector as V',
+        'box = Part.makeBox(80, 40, 20, V(-40, -20, -20))',
+        `box.cut(Part.makeBox(30, 20, 8, V(-35, -10, -8))).removeSplitter().exportStep(${JSON.stringify(stepPath)})`,
+      ].join('\n'));
+      expect(spawnSync(cmd, [mk], {timeout: 60_000}).status).toBe(0);
+      const bytes = new Uint8Array(fs.readFileSync(stepPath));
+      const occt = await occtImportJs();
+      const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'block.step', 'local');
+      const floor = model.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95 && Math.abs(f.bounds.max[2] + 8) < 0.01)!;
+      const top = model.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95 && Math.abs(f.bounds.max[2]) < 0.01)!;
+      const rim = top.edgeIds.map(id => model.edges[id - 1])
+          .filter(e => e.kind == 'straight' && e.bounds.min[0] > -35.1 && e.bounds.max[0] < -4.9 && Math.abs(e.bounds.max[1]) < 10.1).map(e => e.id);
+      expect(floor && top && rim.length == 4).toBeTruthy();
+      const s1 = setSetup(emptyPlan(model), {name: 'Setup 1', marginTopMm: 0}, env(model));
+      if (!s1.ok) throw new Error(s1.error);
+      const flat = {toolDescription: '6mm flat 3FL', toolFluteLengthMm: 15};
+      const ops = [
+        {type: 'pocket', name: 'Rough pocket', ...flat, faceIds: [floor.id], stepdownMm: 4, stockToLeaveMm: 0.2, spindleRpm: 12000, feedMmPerMin: 800},
+        {type: 'contour', name: 'Outline', ...flat, faceIds: [top.id], side: 'outside', depthMm: 3, stepdownMm: 3, spindleRpm: 12000, feedMmPerMin: 600},
+        {type: 'chamfer', name: 'Rim chamfer', toolDescription: '12mm 90deg chamfer', edgeIds: rim, chamferWidthMm: 1, spindleRpm: 12000, feedMmPerMin: 400},
+        {type: 'pocket', name: 'Finish pocket', ...flat, faceIds: [floor.id], stepdownMm: 8, spindleRpm: 15000, feedMmPerMin: 500},
+      ];
+      const mkPlan = (o: any[]) => {
+        const p = setPlan(s1.plan, {name: 'Cache', operations: o}, env(model));
+        if (!p.ok) throw new Error(p.error);
+        return p.plan;
+      };
+      const plan = mkPlan(ops);
+      const finder = async () => cmd;
+      const fresh = camCache.createCamService({scriptDir: path.join(__dirname, '../../scripts'), findFreeCadCmd: finder});
+      const cacheDir = path.join(td, 'cam-cache');
+      const svc = camCache.createCamService({cacheDir, scriptDir: path.join(__dirname, '../../scripts'), findFreeCadCmd: finder});
+      const responses: any[] = [];
+      const bridge: TouchNcCamBridge = {
+        generateGCode: async req => {
+          const r = await svc.generate(req);
+          responses.push(r);
+          return r;
+        },
+        cachedResult: req => svc.generate(req, {cacheOnly: true}),
+      };
+      const freshBridge: TouchNcCamBridge = {generateGCode: req => fresh.generate(req)};
+      const timed = async <T>(f: () => Promise<T>): Promise<[T, number]> => {
+        const t0 = Date.now();
+        const v = await f();
+        return [v, Date.now() - t0];
+      };
+      const cachedFlags = () => responses.at(-1).operations.map((o: any) => o.cached);
+
+      const f0 = await generateContourGCode(plan, model, bytes, freshBridge);
+      expect(f0.ok).toBe(true);
+      // one T1 M6 for the two T1 ops at the same speed, T2 for the chamfer, T1 again after it
+      expect(f0.gcode.split('\n').filter(l => / M6$/.test(l))).toEqual(['T1 M6', 'T2 M6', 'T1 M6']);
+      const [c1, cold] = await timed(() => generateContourGCode(plan, model, bytes, bridge));
+      expect(cachedFlags()).toEqual([false, false, false, false]);
+      expect(c1.gcode).toBe(f0.gcode);
+      const [c2, warm] = await timed(() => generateContourGCode(plan, model, bytes, bridge));
+      expect(responses.at(-1).cached).toBe(true);  // assembled without FreeCAD
+      expect(cachedFlags()).toEqual([true, true, true, true]);
+      expect(c2.gcode).toBe(f0.gcode);
+      expect(warm).toBeLessThan(3000);
+
+      // one op changed: only it regenerates, and the program equals a fresh full generation
+      const changed = mkPlan(ops.map((o, i) => (i == 1 ? {...o, depthMm: 4, stepdownMm: 2} : o)));
+      const [c3, oneChanged] = await timed(() => generateContourGCode(changed, model, bytes, bridge));
+      expect(cachedFlags()).toEqual([true, false, true, true]);
+      const f3 = await generateContourGCode(changed, model, bytes, freshBridge);
+      expect(c3.gcode).toBe(f3.gcode);
+      expect(c3.gcode).not.toBe(f0.gcode);
+
+      // checks: a selection preview with the deviation analysis, then the same selection again and
+      // another selection of the setup come from the cache (gouge results, bands and verdicts)
+      const [d1, devCold] = await timed(() => simulatePlanOperations(changed, [changed.operations[0]], model, bytes, {bridge, deviationCheck: true}));
+      if (!d1.ok) throw new Error(d1.error);
+      expect(responses.at(-1).gouge.cached).toBeUndefined();
+      const [d2, devWarm] = await timed(() => simulatePlanOperations(changed, [changed.operations[3]], model, bytes, {bridge, deviationCheck: true}));
+      if (!d2.ok) throw new Error(d2.error);
+      expect(responses.at(-1)).toMatchObject({cached: true, gouge: {cached: true}, leftover: {cached: true}});
+      expect(d2.deviations!.map(d => d.verdict)).toEqual(d1.deviations!.map(d => d.verdict));
+      // cache-only lookups never run FreeCAD: a miss is null
+      const missPlan = mkPlan(ops.map((o, i) => (i == 0 ? {...o, stockToLeaveMm: 0.3} : o)));
+      const miss = buildContourRequests(missPlan, model, bytes, {deviationCheck: true, planCheck: true});
+      expect(miss.ok && await bridge.cachedResult!(miss.requests[0])).toBeNull();
+      // a changed op of the setup re-runs FreeCAD for that op and the leftover check only
+      const d3 = await simulatePlanOperations(missPlan, [missPlan.operations[3]], model, bytes, {bridge, deviationCheck: true});
+      if (!d3.ok) throw new Error(d3.error);
+      expect(cachedFlags()).toEqual([false, true, true, true]);
+      expect(responses.at(-1).leftover.cached).toBeUndefined();
+      // eslint-disable-next-line no-console
+      console.log(`toolpath cache: cold ${cold} ms, fully cached ${warm} ms, one op changed ${oneChanged} ms; ` +
+          `deviation cold ${devCold} ms, cached ${devWarm} ms`);
+    } finally {
+      fs.rmSync(td, {recursive: true, force: true});
+    }
+  }, 300_000);
+});
