@@ -115,4 +115,60 @@ test.describe('running a program', () => {
     await ui.locator('#messages-toggle').click();
     await expect(ui.locator('#messages-drawer-log')).toContainText('Error 20');
   });
+
+  test('[F3] [U71] [R156] [R157] [E89] [E91] [I1] live simulation playback bar plays, skips ops, resets, and hides on Run', async ({ui, sim}) => {
+    const multiOp = `(STOCK L=60 W=30 H=15)
+G21 G90 G94
+(TOOL T1 TYPE=FLAT D=6)
+S10000 M3
+(OP Rough)
+G0 Z5
+G0 X10 Y10
+G1 Z-2 F300
+G1 X40 Y10 F600
+G0 Z5
+(OP Finish)
+G0 X10 Y20
+G1 Z-3 F300
+G1 X40 Y20 F600
+G0 Z5
+M5
+M30
+`;
+    sim.writeFile('sd', 'two_ops.nc', multiOp);
+    await slow(sim);
+    await openProgram(ui, 'two_ops.nc');
+
+    const bar = ui.locator('#sim-bar');
+    await expect(bar).toBeVisible();
+    await expect(ui.locator('#sim-info')).toContainText('1/2 Rough');
+    await expect(ui.locator('#sim-speed')).toHaveText('10\u00d7');
+    await expect(ui.locator('#sim-reset')).toBeDisabled();
+
+    // Speed cycling
+    await ui.locator('#sim-speed').click();
+    await expect(ui.locator('#sim-speed')).toHaveText('25\u00d7');
+
+    // Skip Next Op carves Op 1 and jumps to Op 2
+    await ui.locator('#sim-next-op').click();
+    await expect(ui.locator('#sim-info')).toContainText('2/2 Finish');
+    await expect(ui.locator('#sim-reset')).toBeEnabled();
+
+    // Skip Prev Op returns to Op 1
+    await ui.locator('#sim-prev-op').click();
+    await expect(ui.locator('#sim-info')).toContainText('1/2 Rough');
+
+    // Play & Done (Reset)
+    await ui.locator('#sim-play').click();
+    await expect(ui.locator('#sim-play')).toHaveAttribute('title', 'Pause simulation');
+    await ui.locator('#sim-reset').click();
+    await expect(ui.locator('#sim-reset')).toBeDisabled();
+    await expect(ui.locator('#sim-play')).toHaveAttribute('title', 'Play simulation');
+
+    // Starting the machine immediately stops dry-run simulation and hides #sim-bar
+    await ui.locator('#sim-play').click();
+    await startProgram(ui);
+    await expect(ui.locator('#btn-start')).toHaveText('Pause');
+    await expect(bar).toBeHidden();
+  });
 });

@@ -4,7 +4,7 @@
 ### Program execution and overrides
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U25] | Program tab | `#Program` | [R40], [R41], [R72] |
+| [U25] | Program tab | `#Program` | [R40], [R41], [R72], [R156] |
 | [U26] | Open G-code button | `#open-gcode-file` | [R40], [R74] |
 | [U27] | Filename and job status | `#filename` | [R40], [R44] |
 | [U28] | Feed override controls | `#ovr-feed` | [R45] |
@@ -13,12 +13,13 @@
 ### 3D viewer toolbar and stock settings
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U30] | 3D canvas container | `#toolpath` | [R40], [R52], [R53], [R54] |
+| [U30] | 3D canvas container | `#toolpath` | [R40], [R52], [R53], [R54], [R156] |
 | [U31] | Camera view buttons | `Top view` | [R52] |
 | [U32] | Fit drawing button | `Centre and fit the drawing` | [R52] |
 | [U33] | Layer visibility toggles | `Show toolpaths` | [R53] |
 | [U34] | Stock simulation toggle | `Show the stock after material removal` | [R55], [R56] |
 | [U35] | Stock settings dialog | `Stock and simulation settings` | [R54], [R55], [R56], [R57] |
+| [U71] | Simulation playback bar | `#sim-bar` | [R155], [R156], [R157] |
 
 ## Behavior
 ### Loading, safety guards, running and overrides
@@ -110,6 +111,15 @@
   (`moveLength / feed`), ignoring acceleration, dwells and tool changes. Remaining time during a run
   uses binary search over move end character offsets at `sdPercent / 100 * model.length`.
   - [E18] ([R51]): single `G1 X100 F600` (100 mm at 600 mm/min) → estimated time `10 s`.
+- [R154] Operation boundaries on {GCodeModel} are parsed from `(OP ...)`, `(begin operation: ...)`,
+  standalone operation label comments (excluding tool, stock and machine metadata), and tool changes
+  (`T<n> M6`, `M6 T<n>`, or mid-program `(TOOL ...)` comments). Moves are partitioned into
+  contiguous `operations` with index, name, move range, estimated time range and primary tool,
+  falling back to one operation covering the whole program when no boundaries exist.
+  - [E85] ([R154]): program with `(OP Rough)` and `(OP Finish)` on `T1` → two contiguous operations
+    covering all moves in order.
+  - [E86] ([R154]): multi-tool program (`T1 M6` then `T2 M6`) without operation comments → two
+    operations named `T1` and `T2`.
 
 ### 3D toolpath viewer and stock simulation
 - [R52] [U30] renders the {GCodeModel} with Three.js WebGL using an orthographic Z-up camera and
@@ -179,6 +189,33 @@
     path.
 - [R57] Otherwise: invalid or non-positive numbers entered in [U35] are ignored and do not corrupt
   the stock mesh.
+- [R155] Live incremental Dexel simulation partitions {StockBox} (`box`, `cylinder`, or `tube`) into
+  `32×32`-column spatial tiles (capped at `500,000` columns, cell size `0.08`–`1.0` mm) of sorted
+  solid Z intervals, supporting `flat`, `ball`, `bull`, `v`, tapered and {NarrowNeckTool} cutters
+  across linear and exact XY arc moves, re-meshing only dirty tiles with [P4] colours and `3×3`
+  Sobel-smoothed curved wall and slope normals. Stepping backward restores the latest cached
+  operation-start snapshot (or uncut stock) and replays forward.
+  - [E87] ([R155]): Woodruff `Ø20` `FL=3` `SD=8` cutting `Z-7` after a `Ø10` `Z-4` entry slot → side
+    columns retain two disjoint solid Z intervals with an undercut ceiling at `Z-4`.
+  - [E88] ([R155]): stepping a single short move dirties only the 1–4 spatial tiles touched by the
+    cutter footprint rather than re-meshing the full grid.
+- [R156] On [U25], when a loaded {GCodeModel} has cuts and supported stock, [U71] overlays the
+  bottom of [U30] with Play/Pause (`#sim-play`), Prev/Next Op (`#sim-prev-op`, `#sim-next-op`),
+  Speed (`#sim-speed`: `1×`, `2×`, `5×`, `10×`, `25×`, `50×`, default `10×`), scrub slider
+  (`#sim-scrub`), op/time readout (`#sim-info`), and Reset/Done (`#sim-reset`). Activating playback
+  swaps the static stock for live Dexel tiles, animates the 3D cutter (swapping profile on tool
+  changes, with `G0` rapids slowed to half the machine rapid rate for visibility and without carving
+  the initial rapid from the machine's prior work position or pure vertical upward retracts), and
+  greys executed toolpaths; `#sim-reset` returns to the finished stock.
+  - [E89] ([R156]): tapping `#sim-next-op` during Op 1 immediately carves Op 1, positions the cutter
+    at Op 2's start with Op 2's tool profile, and updates `#sim-info` and `#sim-scrub`.
+  - [E90] ([R156]): tapping `#sim-prev-op` more than `0.5` s into Op 2 jumps to Op 2's start;
+    tapping `#sim-prev-op` again within `0.5` s jumps to Op 1's start.
+- [R157] While {ProgramLocked} is true (`Run`, `Hold`, `Door0`, `Door1`), TouchNC immediately stops
+  any active dry-run playback, restores the static stock mesh, live tool position and SD progress,
+  and hides/blocks [U71] ([I1]). [U71] is also hidden when no cuttable program is loaded.
+  - [E91] ([R157], [I1]): dry-run playback running in `Idle`, controller enters `Run` → playback
+    stops, live tiles clear, static stock and live tool tracking resume, and `#sim-bar` hides.
 
 ## Flows
 ### [F3] Load, validate, run and override an SD card CNC program

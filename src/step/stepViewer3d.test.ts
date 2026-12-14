@@ -284,4 +284,84 @@ describe('StepViewer3D (stepViewer3d.ts)', () => {
 
     viewer.dispose();
   });
+
+  test('[R158] [R155] live Dexel tiles, cutter pose/profile, progress greying, and stock toggle inside setup frame', async () => {
+    const occt = await occtImportJs();
+    const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));
+    const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'cube-10x10.stp', 'local');
+    const {defaultSetup, evaluateSetup} = require('../cam/camSetup');
+    const {buildModel} = require('../toolpath/gcodeModel');
+    const {Coordinate} = require('../events/eventbus');
+    const ev = evaluateSetup(defaultSetup(), model);
+
+    const container = document.createElement('div');
+    const viewer = new StepViewer3D(container);
+    viewer.setModel(model);
+    viewer.setSetupOverlay(ev);
+
+    const gcode = '(TOOL T1 TYPE=FLAT D=3.000)\nG21 G90\nG0 Z5\nG0 X0 Y0\nG1 Z-2 F200\nG1 X5 Y0 F500\nG1 X5 Y5 F500\nG0 Z5\n';
+    const gcodeModel = buildModel(gcode, new Coordinate(0, 0, 5));
+    const stockMesh = {
+      positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]),
+      colors: new Float32Array([0.8, 0.7, 0.5, 0.8, 0.7, 0.5, 0.8, 0.7, 0.5]),
+      legend: [],
+      volume: 100,
+      removedVolume: 10,
+      levels: 1,
+      warnings: [],
+      millis: 1,
+    };
+
+    viewer.setSimulatedStock({evalSetup: ev, stockMesh, gcodeModel, showPaths: true});
+    const simGroup = (viewer as any).simStockGroup;
+    const staticMesh = simGroup.getObjectByName('cam-sim-stock-mesh');
+    const pathsObj = simGroup.getObjectByName('cam-sim-paths');
+    expect(staticMesh.visible).toBe(true);
+
+    // Entering live Dexel mode hides static stock and creates cam-sim-live-stock inside simStockGroup
+    viewer.setLiveStockActive(true, 2);
+    expect(staticMesh.visible).toBe(false);
+    const liveGroup = simGroup.getObjectByName('cam-sim-live-stock');
+    expect(liveGroup).toBeDefined();
+    expect(liveGroup.visible).toBe(true);
+
+    // Push a dirty tile mesh and verify Stock toggle controls liveGroup visibility
+    viewer.updateLiveStockTile({
+      tileIndex: 0,
+      positions: new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      colors: new Float32Array([0.8, 0.7, 0.5, 0.8, 0.7, 0.5, 0.8, 0.7, 0.5]),
+      index: new Uint32Array([0, 1, 2]),
+    });
+    expect(liveGroup.children).toHaveLength(1);
+    viewer.setSimulatedStockVisible(false);
+    expect(liveGroup.visible).toBe(false);
+    expect(staticMesh.visible).toBe(false);
+    viewer.setSimulatedStockVisible(true);
+    expect(liveGroup.visible).toBe(true);
+
+    // Tool pose & geometry swap (flat -> woodruff narrow-neck)
+    viewer.setToolPosition(2, 3, -1, {diameter: 3, shape: 'flat', angle: 90, source: 'comment'});
+    const toolObj = simGroup.getObjectByName('cam-sim-tool');
+    expect(toolObj).toBeDefined();
+    expect(toolObj.visible).toBe(true);
+    expect(toolObj.position.toArray()).toEqual([2, 3, -1]);
+    const flatGeom = toolObj.geometry;
+    viewer.setToolPosition(4, 1, -2, {diameter: 15, shape: 'flat', angle: 90, fluteLength: 2.35, shankDiameter: 5, source: 'comment'});
+    expect(toolObj.geometry).not.toBe(flatGeom);
+
+    // Progress greys out executed cutting segments and resets when exiting live mode
+    const colorAttr = pathsObj.geometry.getAttribute('color');
+    const unexecutedR = colorAttr.getX(0);
+    viewer.setProgress(gcode.length);
+    expect(colorAttr.getX(0)).not.toBeCloseTo(unexecutedR);
+
+    viewer.setLiveStockActive(false);
+    expect(simGroup.getObjectByName('cam-sim-live-stock')).toBeUndefined();
+    expect(simGroup.getObjectByName('cam-sim-tool')).toBeUndefined();
+    expect(staticMesh.visible).toBe(true);
+    expect(colorAttr.getX(0)).toBeCloseTo(unexecutedR);
+
+    viewer.dispose();
+  });
 });

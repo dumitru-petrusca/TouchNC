@@ -349,4 +349,18 @@ describe('CAM Gemini Interactions agent (camAgent.ts)', () => {
     expect(CAM_SYSTEM_PROMPT).toContain('Treat every verdict other than `pass` as something to fix before answering');
     expect(CAM_SYSTEM_PROMPT).toMatch(/Rest material that this tool cannot reach .* explain it and propose a follow-up/);
   });
+
+  test('[R100] [R121] the system prompt instructs finishing roughed pocket walls with inside contour rather than a second pocket', () => {
+    expect(CAM_SYSTEM_PROMPT).toMatch(/finish pocket walls after a roughing `pocket` or `adaptive` op with an inside `contour`/);
+    expect(CAM_SYSTEM_PROMPT).toContain('rather than a second `pocket`');
+    expect(CAM_SYSTEM_PROMPT).toMatch(/finish boss\/perimeter walls after outside `adaptive` roughing with an outside `contour`/);
+  });
+
+  test('[R100] the system prompt enforces very brief answers without internal IDs and with helpful solutions', () => {
+    expect(CAM_SYSTEM_PROMPT).toContain('Be extremely terse');
+    expect(CAM_SYSTEM_PROMPT).toContain('Do not use bulleted lists unless really necessary');
+    expect(CAM_SYSTEM_PROMPT).toContain('Never include internal face/edge/operation IDs');
+    expect(CAM_SYSTEM_PROMPT).toContain('propose helpful, actionable solutions');
+    expect(CAM_SYSTEM_PROMPT).toContain('most efficient, lowest-cycle-time toolpaths possible');
+  });
 });

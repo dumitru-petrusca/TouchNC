@@ -44,9 +44,9 @@ Status: Implemented; specification authored retroactively from the codebase. Exi
 yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
-Next U: 71
-Next R: 154
-Next E: 85
+Next U: 72
+Next R: 159
+Next E: 93
 Next F: 5
 Next N: 6
 Next C: 8
@@ -77,8 +77,8 @@ Next Q: 14
 - def {GCodeFile} = a file entry on SD card or LocalFS with `name`, `path`, `size` (bytes, `-1` for
   a directory), and `isDir`
 - def {GCodeModel} = parsed mill toolpath in work millimetres containing moves (`Rapid`, `Feed`,
-  `Plunge`), exact `G17` arcs, bounds, tools, optional stock dimensions, character offsets for
-  progress tracking, and parser warnings
+  `Plunge`), exact `G17` arcs, bounds, tools, operations, optional stock dimensions, character
+  offsets for progress tracking, and parser warnings
 - def {StockBox} = workpiece geometry (`box`, `cylinder`, or `tube`) with origin (`center` or one of
   the four corners), dimensions in millimetres, and `top` (`0`) to `bottom` (`-thickness`)
 - def {StepModel} = a parsed STEP CAD model in millimetres containing named parts (triangle meshes,
@@ -195,7 +195,7 @@ Next Q: 14
 - [X2] TouchNC does not support diameter/radius lathe mode (`G7`/`G8`) or custom axis remapping
   beyond the prefix of `X, Y, Z, A, B, C`.
 - [X3] TouchNC does not display an editable G-code text editor or live highlighted source-line view
-  in the Program tab, nor a manual scrub/playback slider for the 3D preview.
+  in the Program tab.
 - [X4] TouchNC does not render canned drill cycles (`G73`, `G76`, `G81`–`G89`), cutter radius
   compensation (`G41`/`G42`), `#` macro parameters/expressions, or `O`-word subroutines in the 3D
   preview.
@@ -204,9 +204,9 @@ Next Q: 14
 - [X6] TouchNC does not support controller authentication prompts, HTTPS/WSS transport (see [Q3]),
   or multi-machine simultaneous connections.
 - [X7] TouchNC does not persist Program viewer stock/simulation overrides across page reloads.
-- [X8] The CAM machining plan ([R106]) does not generate toolpaths for operations other than
-  `face`, `adaptive`, `contour`, `pocket`, `slot`, `chamfer`, `drill`, `spot_drill` and `bore`, and
-  does not generate toolpaths outside Electron.
+- [X8] The CAM machining plan ([R106]) does not generate toolpaths for operations other than `face`,
+  `adaptive`, `contour`, `pocket`, `slot`, `chamfer`, `drill`, `spot_drill` and `bore`, and does not
+  generate toolpaths outside Electron.
 
 ## Discretionary
 - Exact icon artwork, minor CSS spacing, and wording of non-quoted informational messages not listed

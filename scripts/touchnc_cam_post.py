@@ -329,7 +329,11 @@ def assemble_raw(posts):
     for p in posts:
         if prev is None or prev["tool"] != p["tool"] or prev["rpm"] != p["rpm"] or prev["dir"] != p["dir"]:
             out.extend(p["tc"])
-        out.extend(p["body"])
+        body = list(p["body"])
+        op_name = re.sub(r"[()]", "", str(p.get("name") or "")).strip()
+        if op_name and (not body or not body[0].strip().startswith("(")):
+            body.insert(0, f"(OP {op_name})")
+        out.extend(body)
         prev = p
     return "\n".join(out)
 
@@ -479,7 +483,10 @@ def assemble_cached(plan, t0):
             raise CacheMiss(f"op {spec['id']}")
         results.append(op_result(spec, entry, context_only))
         if not context_only:
-            posts.append(entry["post"])
+            post = dict(entry["post"])
+            if spec.get("name") and not post.get("name"):
+                post["name"] = spec["name"]
+            posts.append(post)
         if need_gouge:
             g = cache.gouge_entry(spec["id"])
             if g is None:

@@ -13,12 +13,12 @@
 | [U48] | Conversational 3D preview | `#conv-preview-3d` | [R70] |
 | [U49] | Run / Program buttons | `#conv-run`, `#conv-program` | [R72], [R73] |
 | [U50] | Save button | `#conv-save` | [R73] |
-| [U61] | CAM tab (main menu) | `#CAM` | [R96] |
+| [U61] | CAM tab (main menu) | `#CAM` | [R96], [R158] |
 | [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144] |
-| [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123] |
+| [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158] |
 | [U64] | STEP model & face inspector | `#step-setup` | [R96], [R98], [R99], [R101], [R103], [R111] |
 | [U65] | CAM Plan / Setup / Inspect sub-tabs | `#cam-tab-plan`, `#cam-tab-setup`, `#cam-tab-inspect` | [R98], [R100], [R108], [R114] |
-| [U68] | Machining plan list | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153] |
+| [U68] | Machining plan list | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153], [R158] |
 | [U69] | CAM setup editor | `#cam-setup-pane` | [R114] |
 | [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125] |
 
@@ -231,13 +231,13 @@
     (empty) or face `#99` returns `{ error }` and keeps the previous plan.
 - [R108] [U65] `Plan (<n>)` shows [U68]: one card per operation in order (no plan summary or
   tools-required box; the plan name, material and notes stay in the plan for the agent) with its
-  number, name and a label/value table: `Type`, `Setup` and `Tool` on full rows, then the parameters
-  set (`Side` except on chamfers, `Cut`, `Depth`, `Chamfer`, `Extra depth`, `Stepdown`, `Stepover`,
-  `Leave`, `Tol`, `Spindle`, `Feed`, in active units) two per row (agent notes are kept in the plan
-  but not shown), then the verification row when a deviation result exists ([R127]). Cards never
-  list face or edge IDs: tapping a card toggles it in the multi-selection without moving the list's
-  scroll position, and either previews the selected operation(s)' simulated stock ([R119]) or
-  selects the union of their faces and edges in [U63] and frames them; `×` removes the operation.
+  number, name, clickable verification status badge ([R127], in place of any per-card remove button)
+  and a label/value table: `Type`, `Setup` and `Tool` on full rows, then the applicable parameters
+  set (`Side`, `Cut`, `Depth`, `Peck`, `Chamfer`, `Extra depth`, `Stepdown`, `Stepover`, `Leave`,
+  `Tol`, `Spindle`, `Feed`, in active units) two per row (agent notes are kept in the plan but not
+  shown). Cards never list face or edge IDs: tapping a card toggles it in the multi-selection
+  without moving the list's scroll position, and either previews the selected operation(s)'
+  simulated stock ([R119]) or selects the union of their faces and edges in [U63] and frames them.
   Without operations the plan area is empty.
   - [E45] ([R108]): after [E44], `Plan (2)` lists `1 Facing` with `Type Face`,
     `Tool T1 · Reference endmill` and no `Face #6`, card 2 shows `Tool New · 6mm ball 2FL`; tapping
@@ -309,29 +309,29 @@
   - [E52] ([R115]): a `contour` operation using `New · 6mm flat 3FL` resolves diameter `6 mm` and
     generates; one using `custom endmill` (no diameter) returns an error naming the operation.
 - [R116] In the Electron desktop app, the CAM top bar (`#cam-file-bar`, right-aligned) shows a
-  `Generate G-code` button (`#cam-plan-generate`, disabled with no `face`, `adaptive`, `contour`, `pocket`,
-  `slot`, `chamfer`, `drill`, `spot_drill` or `bore` operations, hidden outside Electron). Tapping it sends
-  the loaded STEP bytes, active {CamSetup} transform/stock/origin/WCS, and supported operations over
-  Electron IPC (`cam:generate-gcode`) to `scripts/touchnc_cam.py` run by `freecadcmd` (only
-  operations missing from the [R133] toolpath cache are generated; a fully cached plan needs no
-  FreeCAD run, [R134]; `grbl` post-processor with FluidNC fixups: safety reset block
+  `Generate G-code` button (`#cam-plan-generate`, disabled with no `face`, `adaptive`, `contour`,
+  `pocket`, `slot`, `chamfer`, `drill`, `spot_drill` or `bore` operations, hidden outside Electron).
+  Tapping it sends the loaded STEP bytes, active {CamSetup} transform/stock/origin/WCS, and
+  supported operations over Electron IPC (`cam:generate-gcode`) to `scripts/touchnc_cam.py` run by
+  `freecadcmd` (only operations missing from the [R133] toolpath cache are generated; a fully cached
+  plan needs no FreeCAD run, [R134]; `grbl` post-processor with FluidNC fixups: safety reset block
   `G0 <WCS> G17 G21 G40 G90 G94` after `(STOCK …)`, no `G43 Hn`, no canned drill cycles
-  `G81`–`G83`/`G98`/`G99` ([R149]), safe tool-change sequence
-  `G90 G0 Z<stockTop+25>` / `M9` / `M5` / `T<n> M6` / `G90 <WCS>` on each tool change for FluidNC
-  `atc_tool_table` / `M6_macro`, `G4 P3` spindle spin-up dwell when starting a stopped spindle,
-  sub-surface rapids converted to `G1`, diagonal retracts split, TouchNC `(STOCK …)`, `(tool name)`
-  and `(TOOL …)` comments, safe end `G90 G0 Z<stockTop+25>` / `M9` / `M5` / `M30`). Before
-  generating, TouchNC compares every tool the program uses with its slot in the tool table ({tools}):
-  when every program tool is identical to the tool in its slot (same name, geometry and material),
+  `G81`–`G83`/`G98`/`G99` ([R149]), safe tool-change sequence `G90 G0 Z<stockTop+25>` / `M9` / `M5`
+  / `T<n> M6` / `G90 <WCS>` on each tool change for FluidNC `atc_tool_table` / `M6_macro`, `G4 P3`
+  spindle spin-up dwell when starting a stopped spindle, sub-surface rapids converted to `G1`,
+  diagonal retracts split, TouchNC `(STOCK …)`, `(tool name)` and `(TOOL …)` comments, safe end
+  `G90 G0 Z<stockTop+25>` / `M9` / `M5` / `M30`). Before generating, TouchNC ensures the tool table
+  has been read and compares every tool the program uses with its slot in {tools}: when every
+  program tool matches the tool in its slot (same geometry and material; cosmetic names ignored),
   the tool table and all measured length offsets are left untouched (unused slots are kept too);
   when at least one program tool is missing from the table or differs and any tool currently has a
-  measured length or non-zero offset, TouchNC warns ([M23]) before generating (`Cancel` / `Replace &
-  Generate`), and on confirmation (or when no tool lengths are measured) replaces the tool table
-  ({tools}) on success with the generated program's tools and structured parameters (emptying unused
-  slots, saving `tools.json` per [R122], and clearing all length measurements). On success, TouchNC
-  loads the generated program in memory into the `Program` tab ([R40]) for 3D preview, stock
-  simulation and program check — never saving to SD or running automatically ([I1]); pressing `Run`
-  uploads it to the SD card first before sending `$sd/run=`.
+  measured length or non-zero offset, TouchNC warns ([M23]) before generating (`Cancel` /
+  `Replace & Generate`), and on confirmation (or when no tool lengths are measured) replaces the
+  tool table ({tools}) on success with the generated program's tools and structured parameters
+  (emptying unused slots, saving `tools.json` per [R122], and clearing all length measurements). On
+  success, TouchNC loads the generated program in memory into the `Program` tab ([R40]) for 3D
+  preview, stock simulation and program check — never saving to SD or running automatically ([I1]);
+  pressing `Run` uploads it to the SD card first before sending `$sd/run=`.
   Timing: asynchronous Electron IPC with a `300 s` timeout; the button shows `Generating…` while in
   flight.
   Order: operations emit in plan order, using each operation's setup coordinates and work offset.
@@ -394,15 +394,16 @@
   `Z = edge Z − width / tan(angle / 2) − extraDepthMm` (a chamfer face ending on a floor uses no
   extra depth); `stepdownMm` splits it into passes. The open side is found from the part (pocket and
   hole rims inside, outer outlines outside), so `side` is ignored (and not shown on the card); each
-  closed edge loop is its own Deburr operation and each edge of an open chain gets its own (Deburr
-  follows only the first edge of an open multi-edge chain), oriented so `climb` keeps the part on
-  the cutter's right (`conventional` on its left). Errors: no `chamferWidthMm` for sharp edges, an
-  edge that is not a convex top edge, a face that is not a top face, wall or chamfer face, a chamfer
-  face whose slope needs a tool angle more than `1°` off, a concave bevel under a rising wall, or
-  `width + extraDepthMm · tan(angle / 2)` beyond the tool radius. The gouge check ([R124]) measures
-  against the part with the planned chamfers of sharp edges cut (the widest per edge); leftover
-  ([R126]) is measured on targeted chamfer faces, so sharp-edge chamfers are `unchecked`. [U68]
-  cards show `Chamfer` and `Extra depth` in active units.
+  closed edge loop is its own Deburr operation and each open multi-edge chain is computed per edge
+  (since Deburr follows only the first edge of an open wire) and stitched back into one continuous
+  pass per Z level without retracting and re-plunging at connected vertices, oriented so `climb`
+  keeps the part on the cutter's right (`conventional` on its left). Errors: no `chamferWidthMm` for
+  sharp edges, an edge that is not a convex top edge, a face that is not a top face, wall or chamfer
+  face, a chamfer face whose slope needs a tool angle more than `1°` off, a concave bevel under a
+  rising wall, or `width + extraDepthMm · tan(angle / 2)` beyond the tool radius. The gouge check
+  ([R124]) measures against the part with the planned chamfers of sharp edges cut (the widest per
+  edge); leftover ([R126]) is measured on targeted chamfer faces, so sharp-edge chamfers are
+  `unchecked`. [U68] cards show `Chamfer` and `Extra depth` in active units.
   - [E68] ([R131]): on an `80 × 40 × 20 mm` block with a `30 × 20 × 8 mm` pocket and a `Ø10` through
     hole, a `12mm 90deg chamfer` chamfers the pocket rim `1 mm` wide in one CCW loop at `Z-1.100`
     `0.1 mm` inside the pocket walls (0 validator errors, a `1.1 mm` groove in the simulated stock,
@@ -502,21 +503,26 @@
   `Path.Op.Adaptive` ([R116]) using a `FLAT`, `BULL`, or untyped endmill (`diameterMm > 0`; `DRILL`,
   `WOODRUFF`, `V`, `CHAMFER`, `SPOT_DRILL`, `COUNTER`, `TAP`, `BALL` and other types are refused
   before FreeCAD runs). `side` defaults to `inside` (floors, walls, or edge loops with helical ramp
-  entry `5°`, `10`–`100%` helix diameter, reusing [R121] open-sky/overhang/tube helpers); `outside`
-  clears around a boss or perimeter (`UseOutline = true`), with `OperationType = "Clearing"`,
-  `FinishingProfile = true`, `Tolerance = 0.08 mm`, `StepOverPercent` (`1`–`100%`, default `20%`),
-  `StockToLeave`, and `KeepToolDownRatio` (`3.0` when `keepToolDown` is not `false`, else `0.0`).
-  Gouge checks ([R124]) retain bands `20 mm` beyond part bounds so outside leftover ([R126])
-  verifies outer walls.
+  entry `5°`, `10`–`100%` helix diameter, reusing [R121] open-sky/overhang helpers; on `tube` stock
+  the open center bore is passed via `Adaptive2d`'s `clearedArea` rather than punching a fake inner
+  island so the tool plunges in open air and spirals smoothly outward when the bore exceeds the tool
+  diameter); `outside` clears around a boss or perimeter (`UseOutline = true`), with
+  `OperationType = "Clearing"`, `FinishingProfile = true`, `Tolerance = 0.12`,
+  `LiftDistance = 0.25 mm`, `StepOverPercent` (`1`–`100%`, default `20%`), `StockToLeave`, and
+  `KeepToolDownRatio` (`3.0` when `keepToolDown` is not `false`, else `0.0`). Gouge checks ([R124])
+  retain bands `20 mm` beyond part bounds so outside leftover ([R126]) verifies outer walls.
   - [E84] ([R153]): on an `80 × 40 × 20 mm` block with a `Ø16 × 6 mm` circular pocket and a
     `30 × 20 × 8 mm` rectangular pocket, an `adaptive` op (`6mm flat 3FL`, `stepoverPercent = 20`,
     `stepdownMm = 3`, `stockToLeaveMm = 0.2`) clears the circular pocket with helical `G3` ramp
     entry, `0` validator errors, gouge `0`, and wall leftover `≈ 0.20 mm` (`Pass`); outside clearing
     (`side: "outside"`) on a `40 × 30 × 15 mm` block in `60 × 50 × 15 mm` stock (`depthMm = 10`,
     `stockToLeaveMm = 0.2`) clears outside the perimeter with gouge `0` and all four outer walls at
-    `0.20 mm` (`100%` in tolerance); a `DRILL` or `WOODRUFF` tool is refused before FreeCAD runs.
-- [R132] `face`, `adaptive`, `pocket` and `contour` operations keep the tool down between passes and Z levels by
-  default (`keepToolDown`, default `true`): `scripts/touchnc_cam.py` sets FreeCAD's
+    `0.20 mm` (`100%` in tolerance); on a `Ø80 OD / Ø50 ID` `tube` stock with an annular
+    `Ø64 × 6 mm` counterbore, inside `adaptive` clearing plunges in the open bore and spirals
+    outward with gouge `0`, `0` rapid-cut warnings, and wall leftover `≈ 0.20 mm` (`Pass`); a
+    `DRILL` or `WOODRUFF` tool is refused before FreeCAD runs.
+- [R132] `face`, `adaptive`, `pocket` and `contour` operations keep the tool down between passes and
+  Z levels by default (`keepToolDown`, default `true`): `scripts/touchnc_cam.py` sets FreeCAD's
   `RetractThreshold` to `2` tool diameters, so linking moves shorter than that stay at depth (when
   FreeCAD finds them collision-free) and longer links still retract to the safe height (unlimited
   links let FreeCAD clip an overhang's corner). `keepToolDown: false` keeps FreeCAD's retract to the
@@ -571,47 +577,63 @@
     model restores the saved plan and its row from the cache; a setup action that changes nothing
     keeps the rows, a stock shape change removes them.
 - [R119] Tapping operation cards in [U68] toggles them in a multi-selection (`1+` operations). While
-  in Electron, selecting one or more supported operations (`face`, `adaptive`, `contour`, `pocket`, `slot`,
-  `chamfer`, `drill`, `spot_drill` or `bore`, all from the same setup) generates G-code for the selected
-  operations in plan order ([R116], [R118], [R121]), simulates their combined material removal on
-  the setup's raw stock (`box`, `cylinder`, or `tube`, including `WOODRUFF` undercuts via 2.5D
-  layers or 3D height-grid for non-flat tools), and switches [U63] in place to show only the
+  in Electron, selecting one or more supported operations (`face`, `adaptive`, `contour`, `pocket`,
+  `slot`, `chamfer`, `drill`, `spot_drill` or `bore`, all from the same setup) generates G-code for
+  the selected operations in plan order ([R116], [R118], [R121]), simulates their combined material
+  removal on the setup's raw stock (`box`, `cylinder`, or `tube`, including `WOODRUFF` undercuts via
+  2.5D layers or 3D height-grid for non-flat tools), and switches [U63] in place to show only the
   simulated stock and the setup's XYZ axes (hiding the STEP model and raw stock outline). An overlay
-  bar (`#step-sim-bar`, no text label; its tooltip reads `Stock after: <op name>` or `<N> operations`
-  plus any warnings) shows a `Stock` toggle (`#step-sim-stock`, on by default; off shows only the
-  toolpath), a `Toolpath` toggle (`#step-sim-paths`, off by default), and `Back to model`
-  (`#step-sim-back`). Deselecting all cards, tapping `Back to model`, switching to `Setup`/`Inspect`,
-  or modifying the plan returns to the STEP model. Tapping op cards does not run the gouge check or
-  deviation analysis (`gougeCheck: false`, `deviationCheck: false`); any verification rows already
-  cached for the setup ([R127], [R135], [R146]) remain shown on the cards. Results are cached per
-  selection by content ([R135]; shared with `simulate_operations`, [R123]) and generated through the
-  [R133] toolpath cache; superseded requests are not shown. `Generate G-code` ([R116]) always
-  generates the full plan regardless of card selection.
+  bar (`#step-sim-bar`, no text label; its tooltip reads `Stock after: <op name>` or
+  `<N> operations` plus any warnings) shows a `Stock` toggle (`#step-sim-stock`, on by default; off
+  shows only the toolpath), a `Toolpath` toggle (`#step-sim-paths`, off by default), and
+  `Back to model` (`#step-sim-back`). Deselecting all cards, tapping `Back to model`, switching to
+  `Setup`/`Inspect`, or modifying the plan returns to the STEP model. Tapping op cards does not run
+  the gouge check or deviation analysis (`gougeCheck: false`, `deviationCheck: false`); any
+  verification rows already cached for the setup ([R127], [R135], [R146]) remain shown on the cards.
+  Results are cached per selection by content ([R135]; shared with `simulate_operations`, [R123])
+  and generated through the [R133] toolpath cache; superseded requests are not shown.
+  `Generate G-code` ([R116]) always generates the full plan regardless of card selection.
   - [E56] ([R119]): tapping card 1 (`contour`) in Electron generates its G-code, hides the STEP
     model, and displays its simulated stock with toolpath lines hidden by default; tapping card 2
     adds it to the selection and simulates both operations together; toggling `Toolpath` shows/hides
     the lines, and tapping `Back to model` or deselecting both cards restores the STEP model.
-- [R123] In Electron, the agent tool `simulate_operations` verifies `face`, `adaptive`, `contour`, `pocket`,
-  `slot`, `chamfer`, `drill`, `spot_drill` and `bore` operations without confirmation and without touching
-  the machine, the SD card, the tool table, the plan or the live [U63] view (camera, selection,
-  [R119] preview and `#step-sim-bar` stay as they were). For `operationIds` (default: the supported
-  operations of the active setup; operations of several setups are simulated per setup, at most `3`
-  setups per call; stub types are listed as `skipped`) it generates G-code over [C6] ([R116]),
-  validates it against the setup stock ([R49], [R50]), simulates stock removal ([R119]) and, unless
-  `gougeCheck` is `false`, runs the CAD gouge check and deviation analysis ([R124], [R126]). It
-  returns compact JSON: per operation `status` (`ok`, `empty`, `error` or `skipped`) and message,
-  `cached: true` when its toolpath came from the [R133] cache, moves, descending `zLevelsMm` (at
-  most 16, with `zLevelCount`), `deepestZMm`, `cutBoundsMm` (work mm), cycle time and a `deviation`
-  block (verdict, reason, tolerance, gouge max depth/volume/up to 3 locations with the nearest
-  G-code `line`, leftover summary and up to 4 worst faces); a `verdicts` count; the stock; validator
-  error and warning counts with up to 8 issues; simulation method, removed and remaining stock
-  volume (mm³) and up to 6 warnings; and the gouge report. Unless `includeImage` is `false`, it adds
-  a PNG of the simulated stock (one per setup) from `view` (`iso` by default, `top`, `front`,
-  `left`, `right`), with cutting toolpath lines when `showToolpath` is `true`, rendered silently:
-  the live scene is swapped and fully restored within one synchronous render. Results go into the
-  [R119] preview cache, so tapping those operation cards afterwards shows the stock without
-  regenerating. Its chip reads `Simulated <n> operations` (`Simulated operations` for the default
-  selection) and `#cam-agent-status` shows `Simulating <n> operations…` while it runs ([R100]).
+- [R158] In Electron, CAM stock simulation ([R119]) supports live animated Dexel material removal
+  ([R155], [R156]) in the active setup's coordinate frame on [U63]: when the previewed G-code has
+  cuts, `#step-sim-bar` adds Play/Pause (`#step-sim-play`), Prev/Next Op (`#step-sim-prev-op`,
+  `#step-sim-next-op`), Speed (`#step-sim-speed`: `1×`–`50×`, default `10×`), scrub slider
+  (`#step-sim-scrub`), and op/time readout (`#step-sim-info`), swapping static stock for live Dexel
+  tiles, animating the 3D cutter with profile swaps, greying executed toolpaths, and respecting the
+  `Stock` and `Toolpath` toggles. `#cam-file-bar` (beside `Verify` and `Generate G-code`) also shows
+  `Simulate` (`#cam-plan-simulate`, hidden outside Electron, disabled without a model or supported
+  op or while generating/verifying), which selects all supported ops of the active setup in [U68],
+  simulates them via the [R133] cache, and starts live playback immediately; switching away from
+  [U61] pauses playback, and exiting simulation disposes live tiles.
+  - [E92] ([R158]): tapping `#cam-plan-simulate` on a two-op setup selects both cards, shows
+    `#step-sim-bar` with live playback active, cycles `#step-sim-speed` (`10×` → `25×`), skips to Op
+    2 via `#step-sim-next-op`, and returns to the STEP model with live tiles disposed on
+    `#step-sim-back`.
+- [R123] In Electron, the agent tool `simulate_operations` verifies `face`, `adaptive`, `contour`,
+  `pocket`, `slot`, `chamfer`, `drill`, `spot_drill` and `bore` operations without confirmation and
+  without touching the machine, the SD card, the tool table, the plan or the live [U63] view
+  (camera, selection, [R119] preview and `#step-sim-bar` stay as they were). For `operationIds`
+  (default: the supported operations of the active setup; operations of several setups are simulated
+  per setup, at most `3` setups per call; stub types are listed as `skipped`) it generates G-code
+  over [C6] ([R116]), validates it against the setup stock ([R49], [R50]), simulates stock removal
+  ([R119]) and, unless `gougeCheck` is `false`, runs the CAD gouge check and deviation analysis
+  ([R124], [R126]). It returns compact JSON: per operation `status` (`ok`, `empty`, `error` or
+  `skipped`) and message, `cached: true` when its toolpath came from the [R133] cache, moves,
+  descending `zLevelsMm` (at most 16, with `zLevelCount`), `deepestZMm`, `cutBoundsMm` (work mm),
+  cycle time and a `deviation` block (verdict, reason, tolerance, gouge max depth/volume/up to 3
+  locations with the nearest G-code `line`, leftover summary and up to 4 worst faces); a `verdicts`
+  count; the stock; validator error and warning counts with up to 8 issues; simulation method,
+  removed and remaining stock volume (mm³) and up to 6 warnings; and the gouge report. Unless
+  `includeImage` is `false`, it adds a PNG of the simulated stock (one per setup) from `view` (`iso`
+  by default, `top`, `front`, `left`, `right`), with cutting toolpath lines when `showToolpath` is
+  `true`, rendered silently: the live scene is swapped and fully restored within one synchronous
+  render. Results go into the [R119] preview cache, so tapping those operation cards afterwards
+  shows the stock without regenerating. Its chip reads `Simulated <n> operations`
+  (`Simulated operations` for the default selection) and `#cam-agent-status` shows
+  `Simulating <n> operations…` while it runs ([R100]).
   Timing: asynchronous (FreeCAD generation, gouge check and stock simulation); it counts toward the
   `20`-call cap ([R101]).
   Order: setups in order of their first operation, operations in plan order; per setup: generate
@@ -656,16 +678,16 @@
     pocket, both pockets cut with a `6mm flat 3FL` report gouge volume `0`; an `inside` contour on
     the block's top face, or an `inside` contour on the `Ø16` pocket wall `3 mm` below its floor,
     reports gouge volume `> 0` at that operation.
-- [R125] The CAM agent's system prompt requires it, after creating or editing `face`, `adaptive`, `contour`,
-  `pocket`, `slot`, `chamfer`, `drill`, `spot_drill` or `bore` operations, to call `simulate_operations`
-  before answering; compare statuses, Z levels, cut bounds, gouges, validator errors, removed volume
-  and the image with the request; fix problems with `update_operation` (or other plan and setup
-  tools) and simulate again until correct within the `20`-call cap ([R101]); treat any deviation
-  verdict other than `pass` ([R126]) as something to fix, or, for rest material the tool cannot
-  reach (corners, undercuts, slopes), to explain with a follow-up proposal; material left for a
-  later operation ([R129]) is not a fault; the plan-level `afterAllOperations` result ([R130]) is
-  the final acceptance check; then report briefly what it verified, saying that stub operation types
-  and results outside the desktop app could not be verified.
+- [R125] The CAM agent's system prompt requires it, after creating or editing `face`, `adaptive`,
+  `contour`, `pocket`, `slot`, `chamfer`, `drill`, `spot_drill` or `bore` operations, to call
+  `simulate_operations` before answering; compare statuses, Z levels, cut bounds, gouges, validator
+  errors, removed volume and the image with the request; fix problems with `update_operation` (or
+  other plan and setup tools) and simulate again until correct within the `20`-call cap ([R101]);
+  treat any deviation verdict other than `pass` ([R126]) as something to fix, or, for rest material
+  the tool cannot reach (corners, undercuts, slopes), to explain with a follow-up proposal; material
+  left for a later operation ([R129]) is not a fault; the plan-level `afterAllOperations` result
+  ([R130]) is the final acceptance check; then report briefly what it verified, saying that stub
+  operation types and results outside the desktop app could not be verified.
 - [R126] Deviation analysis ("stock vs model" compare): with `deviationCheck: true` in the [C6]
   request (sent by `Verify` [R146] and by `simulate_operations` [R123]), FreeCAD runs the gouge
   check ([R124], measured against the whole part) and a leftover check on each operation's target
@@ -714,20 +736,20 @@
     (too shallow) with floor leftover `≈ 2 mm`; an `inside` contour on its wall `3 mm` below the
     floor is `gouge` with depth `≈ 3 mm`; the square-cornered `30 × 20 × 8 mm` pocket is `leftover`
     with rest material in its corners.
-- [R127] Each op card in [U68] with a deviation result ([R126], from `Verify` [R146],
-  `simulate_operations` [R123], or the cache [R135]) shows a verification row under its parameter
-  table (`.camPlanVerify`, `data-verdict`): a badge `Pass` (green), `Leftover` (amber), `Gouge`
-  (red) or `Unchecked` (grey) whose tooltip is the reason and any "left for later" note, then
-  `Gouge <max depth>`, `Leftover max <mm>` (the robust max [R128]; its tooltip gives the raw max
-  with face and X/Y/Z), `Tolerance <n>%` and, per later operation that removes leftover ([R129]),
-  `→ <mm> left for op <N>`, in active units. Tapping the badge (without toggling the card) shows the
-  reason, the note, the raw max location, gouge locations and worst faces in the plan status line.
-  Rows stay while the setup's operations, tools and stock are unchanged and return from the [R133]
-  cache after a restart ([R135]); a model change clears them.
+- [R127] Each op card header in [U68] shows a clickable verification status badge (`.camPlanVerify`,
+  `data-verdict`) on its right: `Unverified` (muted outline) before verification, or `Pass` (green),
+  `Leftover` (amber), `Gouge` (red) or `Unchecked` (grey) once a deviation result exists ([R126],
+  from `Verify` [R146], `simulate_operations` [R123], or the cache [R135]). Tapping the badge
+  (without toggling the card) opens a details dialog (`#cam-verify-dialog`) showing the verdict,
+  reason, gouge max depth and locations, robust and raw leftover max (with face and X/Y/Z),
+  tolerance `%`, any "left for later" notes ([R129]), and out-of-tolerance faces in active units
+  (or, when `Unverified`, an explanation and a `Verify` button in Electron). Verdicts stay while the
+  setup's operations, tools and stock are unchanged and return from the [R133] cache after a restart
+  ([R135]); a model or setup change resets badges to `Unverified`.
   - [E64] ([R127]): after a simulation whose `Inner pocket` deviation is `pass` with gouge `0` and
-    leftover max `0.004 mm`, its card shows `Pass`, `Gouge 0.00 mm`, `Leftover max 0.00 mm` and
-    `Tolerance 100%`; in `G20` the values read in inches; editing an operation of its setup removes
-    the row.
+    leftover max `0.004 mm`, its header badge shows `Pass`; tapping it opens `#cam-verify-dialog`
+    with `Gouge 0.00 mm`, `Leftover max 0.00 mm` and `Tolerance 100%` (in inches in `G20`); editing
+    an operation or setup resets the badge to `Unverified`.
 - [R128] Robust leftover statistic: the headline leftover of an operation, face or plan is the
   area-weighted 99th percentile of its samples (`robustMaxMm`; samples weigh their grid cell area),
   so isolated samples at face edges or fillet tangencies cannot dominate; the raw maximum and its
@@ -767,11 +789,12 @@
     plan-level result `leftover` (robust `≈ 0.15 mm`, `96%` in tolerance, worst the fillets).
 - [R146] In the Electron desktop app, the CAM top bar (`#cam-file-bar`, right-aligned beside
   `Generate G-code`, [R116]) shows a secondary `Verify` button (`#cam-plan-verify`, hidden outside
-  Electron, disabled without a loaded model or any `face`, `adaptive`, `contour`, `pocket`, `slot`, `chamfer`,
-  `drill`, `spot_drill` or `bore` operation, or while generating or verifying). Tapping it runs the
-  deviation analysis (`deviationCheck: true`, `gougeCheck: true`, `planCheck: true`, [R126], [R130])
-  for every setup of {camPlan} that has supported operations and updates the op cards' verification
-  rows ([R127]) without switching tabs, touching the machine or showing a toast on success.
+  Electron, disabled without a loaded model or any `face`, `adaptive`, `contour`, `pocket`, `slot`,
+  `chamfer`, `drill`, `spot_drill` or `bore` operation, or while generating or verifying). Tapping
+  it runs the deviation analysis (`deviationCheck: true`, `gougeCheck: true`, `planCheck: true`,
+  [R126], [R130]) for every setup of {camPlan} that has supported operations and updates the op
+  cards' verification badges ([R127]) without switching tabs, touching the machine or showing a
+  toast on success.
   Timing: asynchronous Electron IPC ([C6], reusing the [R133] toolpath cache); the button reads
   `Verifying…` while in flight.
   Order: setups with supported operations are verified in plan order; results for a model or setup
@@ -780,36 +803,37 @@
   {ProgramLocked} ([I1]).
   Failure: errors display inline in `#cam-plan-status` and log to {messagesLog}.
   - [E77] ([R146], [R119]): with a two-pocket plan in Electron, tapping op card 2 generates and
-    simulates only op 2 without requesting `gougeCheck` or `deviationCheck` (no verification row
-    appears); tapping `#cam-plan-verify` sends `deviationCheck: true`, `gougeCheck: true` and
-    `planCheck: true` for the setup and populates `Pass`/`Leftover`/`Gouge` rows on both op cards.
+    simulates only op 2 without requesting `gougeCheck` or `deviationCheck` (badges stay
+    `Unverified`); tapping `#cam-plan-verify` sends `deviationCheck: true`, `gougeCheck: true` and
+    `planCheck: true` for the setup and updates the header badges to `Pass`/`Leftover`/`Gouge`.
 - [R120] CAM persistence across restarts:
-  - Per-file plans: every edit to {camPlan} (setups, active setup, or operations) is embedded in the
-    STEP file itself ([R136]–[R144]) and also auto-saves to `localStorage` (`touchnc.cam.plans`, up
-    to 25 most-recent models) keyed by a deterministic content fingerprint of the STEP bytes without
-    the CAM block ([R137]). Re-opening the same STEP file validates and restores its embedded plan,
-    else (no block) its `localStorage` plan (sanitizing any invalid IDs); removing every operation
-    saves the empty plan for the current model.
+  - Per-file plans: every edit to {camPlan} (setups, active setup, stock, or operations) is embedded
+    directly in the STEP file itself ([R136]–[R144]) — no separate `localStorage` plan map is kept.
+    Re-opening a STEP file validates and restores its embedded plan (sanitizing any invalid IDs); a
+    file without a CAM block opens with the guessed `Setup 1` and `Plan (0)`; removing every
+    operation saves the empty plan into the file.
   - Last session auto-restore: loading a STEP file caches its bytes and metadata (in Electron
     `userData/cam-session/` via IPC `cam:save-session`/`cam:load-session`/`cam:clear-session`, else
-    browser `IndexedDB` `touchnc-cam`), refreshed with the latest plan embedded on every plan save,
-    with the original source, path and whether a controller-file save is still pending ([R143]). On
-    the first visit to the `CAM` tab after a restart (keeping OpenCascade lazy on startup per [N1]),
-    TouchNC automatically reloads the last STEP file and its saved plan, saving later edits to the
-    original file. Tapping `Clear` (`#step-clear`) clears the cached last session (without deleting
-    the per-file saved plan) so a subsequent restart starts empty.
+    browser `IndexedDB` `touchnc-cam`), refreshed immediately with the latest plan embedded on every
+    plan save, with the original source, path and whether a controller-file save is still pending
+    ([R143]). On the first visit to the `CAM` tab after a restart (keeping OpenCascade lazy on
+    startup per [N1]), TouchNC automatically reloads the last STEP file and its embedded plan,
+    saving later edits to the original file. Tapping `Clear` (`#step-clear`) clears the cached last
+    session so a subsequent restart starts empty.
   - [E58] ([R120]): loading `rounded-cube.step`, switching Setup 1 to `tube` stock and adding a
     contour operation, then restarting/reloading and opening the `CAM` tab restores
-    `rounded-cube.step`, `tube` stock, and `Plan (1)`. Tapping `Clear` empties the session so a
-    subsequent restart starts empty, while re-opening `rounded-cube.step` restores `Plan (1)`;
-    removing the operation with `×` saves the empty plan so re-opening starts at `Plan (0)`.
+    `rounded-cube.step`, `tube` stock, and `Plan (1)`. Removing the operation with `×` updates the
+    embedded plan so restarting restores `Plan (0)`; tapping `Clear` empties the session so a
+    subsequent restart starts empty, and opening an un-embedded plain `rounded-cube.step` starts
+    fresh at `Plan (0)`.
 
 ### CAM plan embedded in the STEP file
 - [R136] Every plan save writes {camPlan} into the STEP file as one ISO 10303-21 comment block
   ([C7]) just before the final `END-ISO-10303-21;`: the format version, the plan with its active
-  setup (everything [R120] stores) and, per tool-table slot the operations use, the slot number,
-  name and every [R122] parameter. The block is pure ASCII and never contains `*/`; replacing it
-  leaves every other byte of the file unchanged, and stripping it restores the original bytes.
+  setup (including setups, stock, origin, operations) and, per tool-table slot the operations use,
+  the slot number, name and every [R122] parameter. The block is pure ASCII and never contains `*/`;
+  replacing it leaves every other byte of the file unchanged, and stripping it restores the original
+  bytes.
   - [E72] ([R136], [C7]): embedding a plan named `Tête *Body*/1` with `T1` `6mm flat 3FL` (`FLAT`,
     `Ø6`, `FL15`) into a CR CR LF STEP file inserts
     `/* TOUCHNC-CAM v1<CR><CR><LF>{"format":"touchnc-cam",…<CR><CR><LF>…}<CR><CR><LF>*/<CR><CR><LF>`
@@ -823,13 +847,12 @@
     block exactly like the file without it (same face count and volume), and both produce the same
     fingerprint and toolpath cache keys.
 - [R138] Loading a STEP file with a valid CAM block restores the embedded plan, validated against
-  the model like [R120] (invalid setups, faces, edges and IDs dropped); `localStorage` is used only
-  for a file without a block, and when a `localStorage` plan is restored for a file with no CAM
-  block yet, it is scheduled to be saved back into that file ([R140], [R141]). A malformed block
-  (bad JSON, wrong format or version, no setup) logs [M19] and the model loads as without a block.
+  the model like [R120] (invalid setups, faces, edges and IDs dropped). A file without a block or
+  with a malformed block (bad JSON, wrong format or version, no setup) opens with the guessed
+  `Setup 1` and `Plan (0)` (logging [M19] for a malformed block).
   - [E74] ([R138], [M19]): a block whose JSON is cut short logs
-    `Body.STEP: CAM plan in the file is unreadable; ignored.` and the model loads with its
-    `localStorage` plan, or the guessed `Setup 1` and `Plan (0)`.
+    `Body.STEP: CAM plan in the file is unreadable; ignored.` and the model loads with the guessed
+    `Setup 1` and `Plan (0)`.
 - [R139] Before an embedded plan is shown, each embedded tool is matched with the tool table (read
   again with `$TT` and `tools.json`): the same geometry in its slot (type, diameter, flute length,
   shank, corner radius, flutes, tip and taper angles; names and material ignored) is used as is; an
@@ -853,10 +876,10 @@
   the window closes, through the main process ([C3]): written to a temporary file in the same folder
   and renamed over the original, only to a path the user opened (or its `.cam.step` sibling).
   Timing: no message while saving or after a successful save.
-  Order: the save follows the [R120] `localStorage` save and the session refresh.
+  Order: the save follows the [R120] session refresh.
   Overlap: changes during a write schedule one more save; identical content is not written again.
-  Failure: a write error logs [M22]; the original file stays intact and the plan stays in
-  `localStorage`.
+  Failure: a write error logs [M22]; the original file stays intact and the plan remains in the
+  [R120] session copy.
 - [R141] A STEP file opened from the SD card is saved back by the [R76] upload only when the file is
   closed (`Clear`, opening another file, quitting Electron) and on `Generate G-code`, and only while
   {machineState} is `Idle`, `Alarm` or `Sleep` (an SD job streams while `Run`/`Hold`): it uploads
@@ -881,9 +904,9 @@
   session saves to the original file, and a pending SD save is written at the next close or
   generate.
 - [R144] When the STEP file cannot be written back (opened from this device in a plain browser), the
-  plan stays in `localStorage` ([R120]) and the CAM top bar shows `Download` (`#step-download`),
-  which downloads the STEP file with the current plan embedded under its original name; the button
-  is hidden for every other source.
-- [R145] Otherwise: a STEP file without a CAM block loads and saves as before [R120] until its plan
-  changes; a block that does not end right before the final `END-ISO-10303-21;` is not a CAM block
-  and is never changed; loading a file writes it only when [R139] renumbered its plan.
+  CAM top bar shows `Download` (`#step-download`), which downloads the STEP file with the current
+  plan embedded under its original name; the button is hidden for every other source.
+- [R145] Otherwise: a STEP file without a CAM block opens with the guessed `Setup 1` and `Plan (0)`
+  until its plan changes; a block that does not end right before the final `END-ISO-10303-21;` is
+  not a CAM block and is never changed; loading a file writes it only when [R139] renumbered its
+  plan.

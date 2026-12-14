@@ -28,7 +28,8 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
 
     // Selecting a local STEP file lazily fetches /occt/ assets and parses in a Web Worker ([E35], [R96]).
     await ui.locator('#step-file-input').setInputFiles(CUBE_STP);
-    await expect(ui.locator('#step-meta')).toContainText('10.00 × 10.00 × 10.00 mm · 1 part · 6 faces', {timeout: 20_000});
+    await expect(ui.locator('#step-info')).toContainText('10.00 × 10.00 × 10.00 mm', {timeout: 20_000});
+    await expect(ui.locator('#step-info')).toContainText('1 part · 6 faces');
     await expect(ui.locator('#step-empty')).toBeHidden();
     await expect(ui.locator('#step-clear')).toBeEnabled();
     expect(occtRequests.some(u => u.endsWith('/occt/occt-import-js.wasm'))).toBe(true);
@@ -91,7 +92,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.locator('#CAM').click();
     await expect(ui.locator('#cam-chat-active')).toBeVisible();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
-    await expect(ui.locator('#step-meta')).toContainText('7 faces', {timeout: 20_000});
+    await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
 
     // Intercept Gemini Interactions API to exercise the full multi-step tool loop
     let step = 0;
@@ -164,7 +165,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
   test('[E41] [E57] [R103] hovering an edge highlights it, clicking selects it, and double-click or Contour selects the whole loop', async ({ui}) => {
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(CUBE_STP);
-    await expect(ui.locator('#step-meta')).toContainText('6 faces', {timeout: 20_000});
+    await expect(ui.locator('#step-info')).toContainText('6 faces', {timeout: 20_000});
     await ui.locator('#step-view-top').click();
 
     // Top view: the cube spans 10 / (2 * 5 * 1.15) of the canvas height around its centre, so the
@@ -242,7 +243,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.reload();
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
-    await expect(ui.locator('#step-meta')).toContainText('faces', {timeout: 20_000});
+    await expect(ui.locator('#step-info')).toContainText('faces', {timeout: 20_000});
     await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (0)');
 
     let step = 0;
@@ -291,7 +292,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.reload();
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
-    await expect(ui.locator('#step-meta')).toContainText('7 faces', {timeout: 20_000});
+    await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
 
     await ui.locator('#cam-tab-setup').click();
     await expect(ui.locator('#cam-setup-summary')).toContainText('10.00 × 10.00 × 10.00 mm');
@@ -374,7 +375,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.reload();
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
-    await expect(ui.locator('#step-meta')).toContainText('7 faces', {timeout: 20_000});
+    await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
 
     let step = 0;
     await ui.route('https://generativelanguage.googleapis.com/v1/interactions', async route => {
@@ -425,7 +426,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#messages-drawer-log')).not.toContainText('error:66');
   });
 
-  test('[E56] [R119] [R121] clicking contour and pocket ops in Plan simulates stock removal, toggles toolpaths, caches, and returns to model', async ({ui, sim}) => {
+  test('[E56] [E92] [R119] [R121] [R158] clicking contour and pocket ops in Plan simulates stock removal, toggles toolpaths, caches, runs live playback, and returns to model', async ({ui, sim}) => {
     sim.writeFile('localfs', 'touchnc.json', JSON.stringify({...PREFERENCES, 'Gemini API Key': 'AIzaE2ETestKey'}));
     await ui.addInitScript(() => {
       (window as any).__camSimCalls = 0;
@@ -433,7 +434,19 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
         generateGCode: async (req: any) => {
           (window as any).__camSimCalls += 1;
           // selected ops (the rest of the setup rides along as context only for the deviation analysis)
-          (window as any).__lastSimOpNames = req.operations.filter((o: any) => !o.contextOnly).map((o: any) => o.name);
+          const selected = req.operations.filter((o: any) => !o.contextOnly);
+          (window as any).__lastSimOpNames = selected.map((o: any) => o.name);
+          const body = selected.flatMap((o: any, i: number) => [
+            `(OP ${o.name})`,
+            'G0 Z5.000',
+            `G0 X${-4 + i}.000 Y${-4 + i}.000`,
+            `G1 Z-${2 + i}.000 F200`,
+            `G1 X${4 - i}.000 Y${-4 + i}.000 F800`,
+            `G1 X${4 - i}.000 Y${4 - i}.000 F800`,
+            `G1 X${-4 + i}.000 Y${4 - i}.000 F800`,
+            `G1 X${-4 + i}.000 Y${-4 + i}.000 F800`,
+            'G0 Z5.000',
+          ]);
           return {
             ok: true,
             gcode: [
@@ -441,19 +454,12 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
               '(TOOL T1 TYPE=FLAT D=3.000)',
               'G21 G90 G17 G54',
               'M3 S12000',
-              'G0 Z5.000',
-              'G0 X-4.000 Y-4.000',
-              'G1 Z-4.000 F200',
-              'G1 X4.000 Y-4.000 F800',
-              'G1 X4.000 Y4.000 F800',
-              'G1 X-4.000 Y4.000 F800',
-              'G1 X-4.000 Y-4.000 F800',
-              'G0 Z5.000',
+              ...body,
               'M5',
               'M30',
               '',
             ].join('\n'),
-            operations: [{id: req.operations[0].id, name: req.operations[0].name, status: 'ok', moves: 8}],
+            operations: selected.map((o: any) => ({id: o.id, name: o.name, status: 'ok', moves: 8})),
             seconds: 0.4,
           };
         },
@@ -462,7 +468,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.reload();
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
-    await expect(ui.locator('#step-meta')).toContainText('7 faces', {timeout: 20_000});
+    await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
 
     let step = 0;
     await ui.route('https://generativelanguage.googleapis.com/v1/interactions', async route => {
@@ -528,6 +534,26 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     expect(await ui.evaluate(() => (window as any).__camSimCalls)).toBe(2);
     await card0.click();
     await expect(ui.locator('#step-sim-bar')).toBeHidden();
+
+    // [E92] [R158] Simulate button selects all supported ops of the active setup and starts live playback
+    await expect(ui.locator('#cam-plan-simulate')).toBeEnabled();
+    await ui.locator('#cam-plan-simulate').click();
+    await expect(ui.locator('#step-sim-bar')).toBeVisible({timeout: 10_000});
+    await expect(ui.locator('#step-sim-playback')).toBeVisible();
+    await expect(card0).toHaveClass(/camPlanOpSelected/);
+    await expect(card1).toHaveClass(/camPlanOpSelected/);
+    await expect(ui.locator('#step-sim-play')).toHaveClass(/\bbtnOn\b/);
+    await expect(ui.locator('#step-sim-speed')).toHaveText('10×');
+    await ui.locator('#step-sim-speed').click();
+    await expect(ui.locator('#step-sim-speed')).toHaveText('25×');
+    await ui.locator('#step-sim-play').click();
+    await expect(ui.locator('#step-sim-play')).not.toHaveClass(/\bbtnOn\b/);
+    await ui.locator('#step-sim-next-op').click();
+    await expect(ui.locator('#step-sim-info')).toContainText('2/2 Inner pocket');
+    await ui.locator('#step-sim-back').click();
+    await expect(ui.locator('#step-sim-bar')).toBeHidden();
+    await expect(card0).not.toHaveClass(/camPlanOpSelected/);
+    await expect(card1).not.toHaveClass(/camPlanOpSelected/);
   });
 
   test('[R131] [R108] [R119] a chamfer operation shows its width and extra depth, enables Generate and previews its stock', async ({ui, sim}) => {
@@ -569,7 +595,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.reload();
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
-    await expect(ui.locator('#step-meta')).toContainText('7 faces', {timeout: 20_000});
+    await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
 
     let step = 0;
     await ui.route('https://generativelanguage.googleapis.com/v1/interactions', async route => {
@@ -671,7 +697,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.reload();
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
-    await expect(ui.locator('#step-meta')).toContainText('7 faces', {timeout: 20_000});
+    await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
 
     let step = 0;
     let simResult: any;
@@ -720,17 +746,19 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     expect(data.verdicts).toEqual({pass: 1, leftover: 1});
     expect(data.operations[1].deviation).toMatchObject({verdict: 'leftover', reason: expect.stringContaining('rest material')});
 
-    // The op cards show the verdict rows from the agent's simulation
+    // The op card headers show the verdict badges from the agent's simulation (clicking opens details dialog)
     const verify0 = ui.locator('.camPlanOp').nth(0).locator('.camPlanVerify');
     const verify1 = ui.locator('.camPlanOp').nth(1).locator('.camPlanVerify');
     await expect(verify0).toHaveAttribute('data-verdict', 'pass');
     await expect(verify0).toContainText('Pass');
-    await expect(verify0).toContainText('Gouge 0.00 mm');
-    await expect(verify0).toContainText('Leftover max 0.00 mm');
-    await expect(verify0).toContainText('Tolerance 100%');
     await expect(verify1).toHaveAttribute('data-verdict', 'leftover');
-    await expect(verify1).toContainText('Leftover max 0.40 mm');
-    await expect(verify1).toContainText('Tolerance 92%');
+    await expect(verify1).toContainText('Leftover');
+    await verify1.click();
+    const verifyDialog = ui.locator('#cam-verify-dialog');
+    await expect(verifyDialog).toContainText('0.40 mm');
+    await expect(verifyDialog).toContainText('92%');
+    await ui.locator('#cam-verify-dialog-close').click();
+    await expect(verifyDialog).toHaveCount(0);
 
     // The agent gets the result after all operations; the UI has no plan summary box, and the top bar has Verify ([R146])
     expect(data.afterAllOperations).toMatchObject({verdict: 'pass', leftover: {robustMaxMm: 0.008}});
@@ -765,7 +793,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.reload();
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
-    await expect(ui.locator('#step-meta')).toContainText('7 faces', {timeout: 20_000});
+    await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
 
     // Switch to Tube stock and create a 1-op plan
     await ui.locator('#cam-tab-setup').click();
@@ -801,7 +829,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.locator('#cam-tab-setup').click();
     await expect(ui.locator('#cam-setup-summary')).toContainText('OD Ø14.14 / ID Ø7.07');
 
-    // Clear removes cached session so next reload starts empty, while re-opening restores Plan (1)
+    // Clear removes cached session so next reload starts empty, and re-opening the plain un-embedded STEP starts at Plan (0)
     await ui.locator('#step-clear').click();
     await expect(ui.locator('#step-empty')).toBeVisible();
     await ui.reload();
@@ -810,8 +838,8 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (0)');
 
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
-    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (1)', {timeout: 20_000});
-    await expect(ui.locator('#cam-plan-pane')).toContainText('Saved contour');
+    await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
+    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (0)');
   });
 
   test('[E75] [R136] [R138] [R139] [R141] a plan embedded in an SD STEP file survives Clear and re-opening; a changed tool asks', async ({ui, sim}) => {
@@ -827,7 +855,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
       await ui.locator('.fsFileName', {hasText: 'rounded.step'}).click();
     };
     await openFromSd();
-    await expect(ui.locator('#step-meta')).toContainText('7 faces', {timeout: 20_000});
+    await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
 
     let step = 0;
     await ui.route('https://generativelanguage.googleapis.com/v1/interactions', async route => {
@@ -879,7 +907,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.locator('#CAM').click();
     await expect(ui.locator('#step-download')).toBeHidden();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
-    await expect(ui.locator('#step-meta')).toContainText('7 faces', {timeout: 20_000});
+    await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
     const [download] = await Promise.all([ui.waitForEvent('download'), ui.locator('#step-download').click()]);
     expect(download.suggestedFilename()).toBe('rounded-cube.step');
     const text = fs.readFileSync(await download.path(), 'latin1');

@@ -6,7 +6,7 @@ import {jobStats, MAX_GRID_CELL, MAX_GRID_CELLS, MAX_LAYER_LEVELS, MAX_RISING_FR
 import type {StockBox, StockMesh} from '../toolpath/stockBox';
 import {simulateStock} from '../toolpath/stockSim';
 import {EvaluatedSetup, evaluateSetup, isRoundStock, OrientedBounds, StockShape, Vec3} from './camSetup';
-import {cleanName, ReplaceToolSpec, ToolParams} from '../machine/tools';
+import {ReplaceToolSpec, ToolParams} from '../machine/tools';
 import {sameToolGeometry, ToolTableView} from './camEmbed';
 import {
   ADAPTIVE_TOOL_TYPES, BORE_TOOL_TYPES, CHAMFER_TOOL_TYPES, DRILL_TOOL_TYPES, FACE_TOOL_TYPES, MachiningPlan,
@@ -467,8 +467,7 @@ export function mismatchedProgramTools(
       ...tool,
       type: tool.type ?? 'FLAT',
     };
-    const identical = cleanName(tool.name) == cleanName(currentName)
-        && sameToolGeometry(normalizedProg, normalizedCur)
+    const identical = sameToolGeometry(normalizedProg, normalizedCur)
         && (tool.material ?? undefined) === (currentParams.material ?? undefined);
     if (!identical) {
       out.push({kind: 'different', tool, currentName, currentParams});

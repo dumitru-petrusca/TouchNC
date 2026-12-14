@@ -15,6 +15,10 @@ jest.mock('../../step/stepViewer3d', () => {
     setSimulatedStock = jest.fn();
     setSimulatedPathsVisible = jest.fn();
     setSimulatedStockVisible = jest.fn();
+    setLiveStockActive = jest.fn();
+    updateLiveStockTile = jest.fn();
+    setToolPosition = jest.fn();
+    setProgress = jest.fn();
     isSimulatedStockActive = jest.fn(() => false);
     selectFace = jest.fn();
     selectFaces = jest.fn(() => []);
@@ -263,7 +267,8 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       const genBtn = document.getElementById('cam-plan-generate') as HTMLButtonElement;
       expect(cards()).toHaveLength(2);
       expect(cards()[1].textContent).toContain('Tol');
-      expect(document.querySelector('.camPlanVerify')).toBeNull();
+      expect(cards().map(c => (c.querySelector('.camPlanVerify') as HTMLElement).dataset.verdict)).toEqual(['unverified', 'unverified']);
+      expect(document.querySelector('.camPlanRemove')).toBeNull();
       // no plan summary box; top bar has the secondary Verify button beside Generate G-code ([R146])
       expect(document.querySelector('.camPlanVerifyAll')).toBeNull();
       expect(verifyBtn).not.toBeNull();
@@ -271,6 +276,17 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       expect(verifyBtn.style.display).toBe('');
       expect(verifyBtn.disabled).toBe(false);
       expect(verifyBtn.textContent).toBe('Verify');
+
+      // Clicking Unverified opens the verification details dialog without toggling the card
+      const unvBadge = cards()[0].querySelector('.camVerifyBadge') as HTMLButtonElement;
+      expect(unvBadge.textContent).toBe('Unverified');
+      unvBadge.click();
+      await flush();
+      expect(document.getElementById('cam-verify-dialog')!.textContent).toContain('not been verified yet');
+      expect(document.getElementById('cam-verify-dialog-run')).not.toBeNull();
+      (document.getElementById('cam-verify-dialog-close') as HTMLButtonElement).click();
+      await flush();
+      expect(document.getElementById('cam-verify-dialog')).toBeNull();
 
       // Tapping card 2 alone previews ONLY card 2 with NO gougeCheck / deviationCheck ([R119], [E77])
       cards()[1].click();
@@ -283,7 +299,7 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       expect(previewReq.operations.map((o: any) => [o.name, !!o.contextOnly, o.toleranceMm])).toEqual([
         ['Finish pocket', false, 0.05],
       ]);
-      expect(document.querySelector('.camPlanVerify')).toBeNull();
+      expect(cards().map(c => (c.querySelector('.camPlanVerify') as HTMLElement).dataset.verdict)).toEqual(['unverified', 'unverified']);
 
       // Clicking Verify runs the full setup deviation analysis ([R146]) and shows Verifying… while in flight
       let released = false;
@@ -312,24 +328,41 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
         ['Finish pocket', false, 0.05],
       ]);
 
-      // Every op of the setup gets a row; op 1's corner material is left for op 2, so it passes
-      const rows = cards().map(c => c.querySelector('.camPlanVerify') as HTMLElement);
-      expect(rows.map(r => r.dataset.verdict)).toEqual(['pass', 'pass']);
-      expect(rows[0].textContent).toContain('Leftover max 0.25 mm');  // robust, not the raw 3.70
-      expect(rows[0].textContent).toContain('\u2192 3.70 mm left for op 2');
-      expect((rows[0].querySelector('.camVerifyBadge') as HTMLElement).title).toContain('3.70 mm left for op 2 (Finish pocket)');
-      const leftItem = [...rows[0].querySelectorAll('.camPlanVerifyItem')].find(e => e.textContent!.startsWith('Leftover'))! as HTMLElement;
-      expect(leftItem.title).toBe('Raw max 3.70 mm on Face #7 at X4.00 Y1.00 Z-3.00');
-      expect(rows[1].textContent).toContain('Gouge 0.00 mm');
-      expect(rows[1].textContent).toContain('Leftover max 0.25 mm');
-      expect(rows[1].textContent).toContain('Tolerance 100%');
+      // Every op header gets a verdict badge; tapping it opens the details dialog ([R127])
+      const badges = cards().map(c => c.querySelector('.camPlanVerify') as HTMLButtonElement);
+      expect(badges.map(b => b.dataset.verdict)).toEqual(['pass', 'pass']);
+      expect(badges[0].textContent).toBe('Pass');
+      expect(badges[0].title).toContain('3.70 mm left for op 2 (Finish pocket)');
+
+      badges[0].click();
+      await flush();
+      const dlg0 = document.getElementById('cam-verify-dialog')!;
+      expect(dlg0.textContent).toContain('Leftover max');
+      expect(dlg0.textContent).toContain('0.25 mm');  // robust, not the raw 3.70
+      expect(dlg0.textContent).toContain('3.70 mm (Face #7) at X4.00 Y1.00 Z-3.00');
+      expect(dlg0.textContent).toContain('\u2192 3.70 mm (Finish pocket)');
+      (document.getElementById('cam-verify-dialog-close') as HTMLButtonElement).click();
+      await flush();
+
+      badges[1].click();
+      await flush();
+      const dlg1 = document.getElementById('cam-verify-dialog')!;
+      expect(dlg1.textContent).toContain('0.00 mm');
+      expect(dlg1.textContent).toContain('0.25 mm');
+      expect(dlg1.textContent).toContain('100%');
+      (document.getElementById('cam-verify-dialog-close') as HTMLButtonElement).click();
+      await flush();
 
       expect(document.querySelector('.camPlanVerifyAll')).toBeNull();
 
-      // Inches (G20) reformat the rows
+      // Inches (G20) reformat the details dialog
       processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T1 F0 S0]');
       for (let i = 0; i < 2; i++) await flush();
-      expect(cards()[1].querySelector('.camPlanVerify')!.textContent).toContain('Leftover max 0.010 in');
+      (cards()[1].querySelector('.camPlanVerify') as HTMLButtonElement).click();
+      await flush();
+      expect(document.getElementById('cam-verify-dialog')!.textContent).toContain('0.010 in');
+      (document.getElementById('cam-verify-dialog-close') as HTMLButtonElement).click();
+      await flush();
       processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
       for (let i = 0; i < 2; i++) await flush();
 
@@ -341,7 +374,7 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       expect(genMock.mock.calls[2][0].gougeCheck).toBeUndefined();
       expect(cards().map(c => (c.querySelector('.camPlanVerify') as HTMLElement | null)?.dataset.verdict)).toEqual(['pass', 'pass']);
 
-      // Editing the setup clears results; clicking a card does NOT re-verify; Verify re-runs analysis
+      // Editing the setup resets badges to unverified; clicking a card does NOT re-verify; Verify re-runs analysis
       kind = 'gouge';
       cards()[0].click();  // deselect
       // a setup action that changes nothing keeps the verdicts: they are keyed by content ([R133])
@@ -350,29 +383,31 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
       expect(cards().map(c => (c.querySelector('.camPlanVerify') as HTMLElement | null)?.dataset.verdict)).toEqual(['pass', 'pass']);
       (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
-      (document.getElementById('cam-stock-cylinder') as HTMLButtonElement).click();  // setup change clears them
+      (document.getElementById('cam-stock-cylinder') as HTMLButtonElement).click();  // setup change resets badges
       (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
-      expect(document.querySelector('.camPlanVerify')).toBeNull();
+      expect(cards().map(c => (c.querySelector('.camPlanVerify') as HTMLElement).dataset.verdict)).toEqual(['unverified', 'unverified']);
       cards()[0].click();
       for (let i = 0; i < 8; i++) await flush();
       expect(genMock.mock.calls.at(-1)![0].deviationCheck).toBeUndefined();
-      expect(document.querySelector('.camPlanVerify')).toBeNull();
+      expect(cards().map(c => (c.querySelector('.camPlanVerify') as HTMLElement).dataset.verdict)).toEqual(['unverified', 'unverified']);
 
       verifyBtn.click();
       for (let i = 0; i < 8; i++) await flush();
       expect(genMock.mock.calls.at(-1)![0]).toMatchObject({deviationCheck: true, gougeCheck: true, planCheck: true});
-      const gougeRow = cards()[0].querySelector('.camPlanVerify') as HTMLElement;
-      expect(gougeRow.dataset.verdict).toBe('gouge');
-      expect(gougeRow.textContent).toContain('Gouge 0.50 mm');
-      const badge = gougeRow.querySelector('.camVerifyBadge') as HTMLElement;
+      const badge = cards()[0].querySelector('.camVerifyBadge') as HTMLButtonElement;
+      expect(badge.dataset.verdict).toBe('gouge');
+      expect(badge.textContent).toBe('Gouge');
       expect(badge.title).toContain('gouges the part 0.500 mm deep');
       const selectedBefore = cards()[0].className;
       badge.click();
       await flush();
-      const status = document.getElementById('cam-plan-status')!;
-      expect(status.textContent).toContain('Rough pocket: Gouge');
-      expect(status.textContent).toContain('gouge 0.50 mm at X1.00 Y0.00 Z-3.00');
+      const gougeDlg = document.getElementById('cam-verify-dialog')!;
+      expect(gougeDlg.textContent).toContain('Gouge');
+      expect(gougeDlg.textContent).toContain('0.50 mm');
+      expect(gougeDlg.textContent).toContain('Gouge 0.50 mm at X1.00 Y0.00 Z-3.00');
       expect(cards()[0].className).toBe(selectedBefore);
+      (document.getElementById('cam-verify-dialog-close') as HTMLButtonElement).click();
+      await flush();
 
       // Verify failure surfaces error inline and logs to messages without leaving CAM
       genMock.mockResolvedValueOnce({ok: false, gcode: '', operations: [], error: 'FreeCAD crashed'});
@@ -381,10 +416,12 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       expect(document.getElementById('cam-plan-status')!.textContent).toContain('FreeCAD crashed');
       expect(messages.entries.some(m => m.level == 'error' && m.text.includes('FreeCAD crashed'))).toBe(true);
 
-      // Editing the plan clears the rows (same lifetime as the preview cache)
-      (document.querySelector('.camPlanRemove') as HTMLButtonElement).click();
+      // Editing the setup resets badges to unverified (same lifetime as the preview cache)
+      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
+      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
       await flush();
-      expect(document.querySelector('.camPlanVerify')).toBeNull();
+      expect(cards().map(c => (c.querySelector('.camPlanVerify') as HTMLElement).dataset.verdict)).toEqual(['unverified', 'unverified']);
       expect(document.querySelector('.camPlanVerifyAll')).toBeNull();
     } finally {
       globalThis.fetch = origFetch;
@@ -397,9 +434,17 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
     for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
     setStepParserForTests(async () => roundedOcctResult);
     const genMock = jest.fn(async (req: any): Promise<any> => bridgeReply(req, 'pass'));
-    // the cache holds the two-op setup only: any other request is a miss
-    const cacheMock = jest.fn(async (req: any): Promise<any> => req.operations.length == 2 ? bridgeReply(req, 'pass') : null);
-    (window as any).touchncCam = {generateGCode: genMock, cachedResult: cacheMock};
+    // the cache holds the box two-op setup only: changing stock to cylinder is a cache miss
+    const cacheMock = jest.fn(async (req: any): Promise<any> =>
+      req.operations.length == 2 && req.setup?.stockShape != 'cylinder' ? bridgeReply(req, 'pass') : null);
+    let savedSession: any = null;
+    (window as any).touchncCam = {
+      generateGCode: genMock,
+      cachedResult: cacheMock,
+      saveSession: jest.fn(async (s: any) => { savedSession = s; return true; }),
+      loadSession: jest.fn(async () => savedSession),
+      clearSession: jest.fn(async () => { savedSession = null; return true; }),
+    };
     const origFetch = globalThis.fetch;
     let calls = 0;
     globalThis.fetch = jest.fn(async (): Promise<any> => {
@@ -439,16 +484,20 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       expect(cacheMock.mock.calls.at(-1)![0]).toMatchObject({deviationCheck: true, gougeCheck: true, planCheck: true});
       expect(cacheMock.mock.calls.at(-1)![0].operations.map((o: any) => !!o.contextOnly)).toEqual([false, false]);
 
-      // a cache miss after an edit of the setup shows no rows and still runs nothing
-      (document.querySelector('.camPlanRemove') as HTMLButtonElement).click();
+      // a cache miss after an edit of the setup resets badges to unverified and still runs nothing
+      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      (document.getElementById('cam-stock-cylinder') as HTMLButtonElement).click();
+      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
       for (let i = 0; i < 3; i++) await flush();
-      expect(verdicts()).toEqual([undefined]);
+      expect(verdicts()).toEqual(['unverified', 'unverified']);
       expect(genMock).not.toHaveBeenCalled();
 
-      // reloading the model (as after a restart) restores the saved plan and, from the cache, its rows
+      // reloading the app (as after a restart) restores the saved session's embedded plan and, from the cache, its verdicts
       (window as any).touchncCam.cachedResult = jest.fn(async (req: any) => bridgeReply(req, 'pass'));
-      await loadFile();
-      expect(verdicts()).toEqual(['pass']);
+      document.body.innerHTML = '';
+      mountCam();
+      for (let i = 0; i < 6; i++) await flush();
+      expect(verdicts()).toEqual(['pass', 'pass']);
       expect(genMock).not.toHaveBeenCalled();
     } finally {
       globalThis.fetch = origFetch;

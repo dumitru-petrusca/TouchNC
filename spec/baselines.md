@@ -55,6 +55,8 @@
   Compare: at most 1% of pixels differ (threshold 0.1)
   Covers: [P1], [P4], [R40], [R44], [R45], [R52], [R53], [R55].
   Updated: 2026-12-11: Added the CAM tab icon to the Mill main menu
+  Updated: 2026-12-14: Added live stock-removal simulation playback bar [U71] at bottom of Program
+  3D viewport when a cuttable program is loaded ([R156])
 - [B12] Reference image: Mill `Tools` tab with 15-slot tool table and probe panel (`1366×768`, Dark)
   Path: `spec/ref/screen-tools.png`
   Compare: at most 1% of pixels differ (threshold 0.1)

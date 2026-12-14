@@ -223,6 +223,63 @@ export async function simulateStock(model: GCodeModel, stock: StockBox, options:
   return simulateStockWith(wasm, model, stock, options);
 }
 
+/** Max polygons / CrossSections merged per Clipper2 union call to avoid quadratic blowup on dense toolpaths. */
+const UNION_CHUNK = 16;
+
+/** Tree-reduces CCW footprint polygons into one CrossSection without quadratic Clipper2 blowup. */
+function unionPolygons(CrossSection: ManifoldToplevel['CrossSection'], polys: SimplePolygon[]): CrossSection {
+  if (polys.length <= UNION_CHUNK) {
+    return new CrossSection(polys, 'Positive');
+  }
+  let layer: CrossSection[] = [];
+  for (let i = 0; i < polys.length; i += UNION_CHUNK) {
+    layer.push(new CrossSection(polys.slice(i, i + UNION_CHUNK), 'Positive'));
+  }
+  while (layer.length > 1) {
+    const next: CrossSection[] = [];
+    for (let i = 0; i < layer.length; i += UNION_CHUNK) {
+      const batch = layer.slice(i, i + UNION_CHUNK);
+      if (batch.length == 1) {
+        next.push(batch[0]);
+      } else {
+        next.push(CrossSection.union(batch));
+        for (const c of batch) {
+          c.delete();
+        }
+      }
+    }
+    layer = next;
+  }
+  return layer[0];
+}
+
+/** Tree-reduces a list of CrossSections without modifying or deleting the caller's inputs. */
+function unionCrossSections(CrossSection: ManifoldToplevel['CrossSection'], items: CrossSection[]): CrossSection {
+  if (items.length <= UNION_CHUNK) {
+    return CrossSection.union(items);
+  }
+  let layer: CrossSection[] = [];
+  for (let i = 0; i < items.length; i += UNION_CHUNK) {
+    layer.push(CrossSection.union(items.slice(i, i + UNION_CHUNK)));
+  }
+  while (layer.length > 1) {
+    const next: CrossSection[] = [];
+    for (let i = 0; i < layer.length; i += UNION_CHUNK) {
+      const batch = layer.slice(i, i + UNION_CHUNK);
+      if (batch.length == 1) {
+        next.push(batch[0]);
+      } else {
+        next.push(CrossSection.union(batch));
+        for (const c of batch) {
+          c.delete();
+        }
+      }
+    }
+    layer = next;
+  }
+  return layer[0];
+}
+
 export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, stock: StockBox,
                                   options: SimOptions = {}): StockMesh {
   const t0 = performance.now();
@@ -319,21 +376,36 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
     //    the unbounded footprints at levels[i] or deeper, plus the bounded footprints whose band
     //    covers the slab; clipped to the stock (Clipper2 via CrossSection)
     const rect = keep(new CrossSection(stockContours(stock, tol)));  // box, cylinder or tube cross-section
-    const boundedCs = bounded.map(b => ({lo: b.lo, hi: b.hi, cs: keep(new CrossSection(b.polygon))}));
+    const boundedGroups = new Map<string, { lo: number, hi: number, polys: SimplePolygon[] }>();
+    for (const b of bounded) {
+      const k = `${b.lo}:${b.hi}`;
+      let g = boundedGroups.get(k);
+      if (!g) {
+        boundedGroups.set(k, g = {lo: b.lo, hi: b.hi, polys: []});
+      }
+      g.polys.push(b.polygon);
+    }
+    const boundedCs = [...boundedGroups.values()].map(g => ({
+      lo: g.lo, hi: g.hi, cs: keep(unionPolygons(CrossSection, g.polys)),
+    }));
     const removed: (CrossSection | undefined)[] = [];  // removed[i]: area cut between levels[i] and the next level
     let region: CrossSection | undefined;
     levels.forEach((z, i) => {
-      const parts: CrossSection[] = (unbounded.get(z) ?? []).map(p => keep(new CrossSection(p)));
-      if (parts.length) {
+      const levelPolys = unbounded.get(z);
+      if (levelPolys && levelPolys.length) {
+        const levelCs = unionPolygons(CrossSection, levelPolys);
         if (region) {
-          parts.push(region);
+          const merged = keep(CrossSection.union([region, levelCs]));
+          levelCs.delete();
+          region = merged;
+        } else {
+          region = keep(levelCs);
         }
-        region = keep(CrossSection.union(parts));
       }
       const zNext = i + 1 < levels.length ? levels[i + 1] : stock.top;
       const covering = boundedCs.filter(b => b.lo <= z + 1e-9 && b.hi >= zNext - 1e-9).map(b => b.cs);
       const all = region ? [region, ...covering] : covering;
-      const cut = all.length == 0 ? undefined : keep(keep(all.length == 1 ? all[0] : CrossSection.union(all)).intersect(rect));
+      const cut = all.length == 0 ? undefined : keep(keep(all.length == 1 ? all[0] : unionCrossSections(CrossSection, all)).intersect(rect));
       options.onLevel?.(z, cut ? cut.area() : 0);
       removed.push(cut);
     });

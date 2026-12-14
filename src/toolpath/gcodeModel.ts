@@ -74,6 +74,24 @@ export interface Bounds {
   max: [number, number, number]
 }
 
+/** One logical machining operation within a G-code program (for playback & op skipping). */
+export interface ProgramOperation {
+  /** 0-based index in GCodeModel.operations. */
+  index: number
+  /** Human-readable name from an op comment, tool number, or 'Program'. */
+  name: string
+  /** First move index (inclusive) in GCodeModel.moves. */
+  startMove: number
+  /** End move index (exclusive) in GCodeModel.moves. */
+  endMove: number
+  /** Estimated start time in seconds (at 5,000 mm/min rapid rate). */
+  startTimeSec: number
+  /** Estimated end time in seconds (at 5,000 mm/min rapid rate). */
+  endTimeSec: number
+  /** Primary tool used by this operation. */
+  tool?: Tool
+}
+
 export interface ModelOptions {
   /** Forces this tool diameter for every move (mm). */
   toolDiameterOverride?: number
@@ -112,6 +130,8 @@ export class GCodeModel {
   stock?: StockComment
   /** Tools used by the moves, in order of appearance. */
   tools: Tool[] = []
+  /** Contiguous logical operations partitioning `moves`, in program order. */
+  operations: ProgramOperation[] = []
   /** The program moves rotary axes (A, B or C). */
   usesRotaryAxes = false
   /** Arcs whose end point is not on the circle (FluidNC rejects these): line and radius error (mm). */
@@ -249,6 +269,27 @@ export function hasNarrowNeck(tool: Tool): boolean {
 
 const FEED_RE = /F\s*(\d*\.?\d+)/i;
 const ROTARY_RE = /(^|[^A-Z])[ABC]\s*[-+]?\d*\.?\d/i;
+// Explicit operation markers: (OP Rough), (OP: Pocket 1), (begin operation: Contour), (Operation: Face)
+const EXPLICIT_OP_RE = /^\(\s*(?:OP(?:\s*:|\s+)|begin\s+operation\s*:|operation\s*:?)\s*([^)]+?)\s*\)$/i;
+// Standalone single comment line, e.g. FreeCAD "(Pocket)" or Fusion "(2D Adaptive1)"
+const STANDALONE_COMMENT_RE = /^\(\s*([^()]+?)\s*\)$/;
+// Metadata / non-operation comments to exclude from standalone operation labels
+const NON_OP_COMMENT_RE = /^(?:T\d+\s*=|TOOL\b|TOOL_|STOCK\b|Machine\s*:|Document\s*:|Output\s+Time|Fixture\s*:|MSG\b|End\s+of\b|finish\s+operation|end\s+operation|Exported|Generated|Post\b|Material\b|Workpiece\b|Setup\b|WCS\b|Units\b|G\d+\b|M\d+\b)/i;
+const TOOL_CHANGE_RE = /\b(?:T(\d+)\s+M0?6|M0?6\s+T(\d+))\b/i;
+const DEFAULT_RAPID_MM_MIN = 5000;
+
+function estimateMoveSec(m: Move): number {
+  if (m.kind == MoveKind.Rapid) {
+    return Math.max(Math.abs(m.x1 - m.x0), Math.abs(m.y1 - m.y0), Math.abs(m.z1 - m.z0)) / DEFAULT_RAPID_MM_MIN * 60;
+  }
+  const f = m.feed ?? 0;
+  if (!(f > 0)) {
+    return 0;
+  }
+  const dz = m.z1 - m.z0;
+  const len = m.arc ? Math.hypot(Math.abs(m.arc.sweep) * m.arc.r, dz) : Math.hypot(m.x1 - m.x0, m.y1 - m.y0, dz);
+  return len / f * 60;
+}
 // (STOCK L=100 W=80 H=25.4) or (STOCK L=84.8 W=84.8 H=27 SHAPE=TUBE ID=69.8)
 const STOCK_RE = /\(\s*STOCK\b[^)]*?\bL\s*=\s*([\d.]+)[^)]*?\bW\s*=\s*([\d.]+)[^)]*?\bH\s*=\s*([\d.]+)[^)]*\)/i;
 const STOCK_SHAPE_RE = /\bSHAPE\s*=\s*(BOX|CYLINDER|TUBE)\b/i;
@@ -508,6 +549,47 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
   let lineStart = 0;
   let feed = 0;  // mm/min
   let description: string | undefined;  // the last tool description comment
+
+  interface RawOp {
+    startMove: number
+    name?: string
+    named: boolean
+    toolNum?: number
+    hasMotion: boolean
+    hasCut: boolean
+  }
+  const rawOps: RawOp[] = [];
+  let pendingLabel: string | undefined;
+
+  const openOp = (startMove: number, name: string | undefined, toolNum: number | undefined, isExplicitOp: boolean) => {
+    if (rawOps.length == 0) {
+      rawOps.push({startMove, name, named: !!name, toolNum, hasMotion: false, hasCut: false});
+      return;
+    }
+    const cur = rawOps[rawOps.length - 1];
+    if (isExplicitOp) {
+      if (!cur.named && !cur.hasCut) {
+        if (name) {
+          cur.name = name;
+          cur.named = true;
+        }
+        return;
+      }
+    } else {
+      if ((!cur.hasMotion && cur.startMove == startMove)
+          || (!cur.hasCut && (cur.toolNum == undefined || cur.toolNum == toolNum))) {
+        if (toolNum != undefined) {
+          cur.toolNum = toolNum;
+        }
+        if (name && !cur.named) {
+          cur.name = name;
+        }
+        return;
+      }
+    }
+    rawOps.push({startMove, name, named: !!name, toolNum, hasMotion: false, hasCut: false});
+  };
+
   while (lineStart <= gcode.length) {
     let nl = gcode.indexOf('\n', lineStart);
     if (nl < 0) {
@@ -517,14 +599,17 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
     lineEnd = nl;
     lineNumber++;
     lineStart = nl + 1;
+    const trimmed = raw.trim();
 
     if (raw.indexOf('(') >= 0) {
       const inch = toolpath.modal.units == 'G20' ? 25.4 : 1;
       let m = raw.match(TOOL_RE);
       if (m) {
+        pendingLabel = undefined;  // preceding comment was this tool's label, not an op
         const type = m[0].match(TOOL_TYPE_RE);
         const kind = type ? standardToolType(type[1]) : undefined;
         const number = m[0].match(TOOL_NUMBER_RE);
+        const toolNum = number ? parseInt(number[1]) : undefined;
         const num = (re: RegExp, scale = 1) => {
           const k = m![0].match(re);
           return k ? parseFloat(k[1]) * scale : undefined;
@@ -538,11 +623,13 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
           fluteLength: num(TOOL_FL_RE, inch),
           shankDiameter: num(TOOL_SD_RE, inch),
           taper: num(TOOL_TAPER_RE),
-          number: number ? parseInt(number[1]) : undefined,
+          number: toolNum,
           description,
         }, 'comment');
         description = undefined;
+        openOp(model.moves.length, undefined, toolNum, false);
       } else if ((m = raw.match(TOOL_PROPERTY_RE))) {
+        pendingLabel = undefined;
         amendTool(m[1], m[2], inch);
       } else if ((m = raw.match(STOCK_RE))) {
         const shapeMatch = m[0].match(STOCK_SHAPE_RE);
@@ -558,17 +645,41 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
         if (s.length > 0 && s.width > 0) {
           model.stock = s;
         }
+      } else if ((m = trimmed.match(EXPLICIT_OP_RE))) {
+        pendingLabel = undefined;
+        openOp(model.moves.length, m[1].trim(), undefined, true);
       } else if ((m = raw.match(DESCRIPTION_RE))) {
         description = m[1].trim();  // GRBL-Post writes it just before the (TOOL ...) line
         const d = diameterFromDescription(m[1]);
-        if (d) {
+        if (d && !explicitTools) {
+          pendingLabel = undefined;
           setTool({diameter: d, shape: shapeFromText(m[1]), angle: angleFromText(m[1])}, 'description');
+        } else {
+          // May be an op label like "(Chamfer)" / "(Drill)" / "(Face)" after M6, or a tool label
+          // immediately before (TOOL ...) — if (TOOL ...) or M6 follows, pendingLabel is cleared.
+          const standalone = trimmed.match(STANDALONE_COMMENT_RE);
+          const label = standalone ? standalone[1].trim() : '';
+          if (label && !NON_OP_COMMENT_RE.test(label) && !/^[\d.\s-]+$/.test(label)) {
+            pendingLabel = label;
+          }
+        }
+      } else if ((m = trimmed.match(STANDALONE_COMMENT_RE))) {
+        const label = m[1].trim();
+        if (label && !NON_OP_COMMENT_RE.test(label) && !/^[\d.\s-]+$/.test(label)) {
+          pendingLabel = label;
         }
       }
     }
-    const line = raw.trim();
-    if (!model.usesRotaryAxes && ROTARY_RE.test(raw.replace(/\(.*?\)|;.*$/g, '').toUpperCase())) {
+    const line = trimmed;
+    const codeOnly = raw.replace(/\(.*?\)|;.*$/g, '');
+    if (!model.usesRotaryAxes && ROTARY_RE.test(codeOnly.toUpperCase())) {
       model.usesRotaryAxes = true;
+    }
+    const tc = codeOnly.match(TOOL_CHANGE_RE);
+    if (tc) {
+      pendingLabel = undefined;  // preceding comment before M6 was a tool label
+      const toolNum = parseInt(tc[1] || tc[2]);
+      openOp(model.moves.length, undefined, toolNum, false);
     }
     if (line.length != 0) {
       const first = model.moves.length;
@@ -576,13 +687,27 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
       if (toolpath.modal.units == 'G20') {
         model.inches = true;
       }
-      const f = line.replace(/\(.*?\)|;.*$/g, '').match(FEED_RE);
+      const f = codeOnly.match(FEED_RE);
       if (f) {
         feed = parseFloat(f[1]) * (toolpath.modal.units == 'G20' ? 25.4 : 1);
       }
-      for (let k = first; k < model.moves.length; k++) {
-        model.moves[k].feed = feed;
-        model.moves[k].end = lineEnd;
+      if (model.moves.length > first) {
+        if (pendingLabel) {
+          openOp(first, pendingLabel, undefined, true);
+          pendingLabel = undefined;
+        }
+        const cur = rawOps[rawOps.length - 1];
+        for (let k = first; k < model.moves.length; k++) {
+          const mv = model.moves[k];
+          mv.feed = feed;
+          mv.end = lineEnd;
+          if (cur) {
+            cur.hasMotion = true;
+            if (mv.kind != MoveKind.Rapid || Math.min(mv.z0, mv.z1) < 0) {
+              cur.hasCut = true;
+            }
+          }
+        }
       }
     }
   }
@@ -590,6 +715,58 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
   model.positions = new Float32Array(pos);
   model.kinds = new Uint8Array(kinds);
   model.offsets = new Uint32Array(offsets);
+
+  // Finalize contiguous operations partitioning [0, model.moves.length)
+  if (model.moves.length > 0) {
+    const cumTime = new Float64Array(model.moves.length + 1);
+    for (let i = 0; i < model.moves.length; i++) {
+      cumTime[i + 1] = cumTime[i] + estimateMoveSec(model.moves[i]);
+    }
+    const valid = rawOps.filter(o => o.startMove < model.moves.length);
+    // Deduplicate identical startMove (keeping the last/most specific name)
+    const dedup: RawOp[] = [];
+    for (const o of valid) {
+      if (dedup.length > 0 && dedup[dedup.length - 1].startMove == o.startMove) {
+        const prev = dedup[dedup.length - 1];
+        if (o.name) {
+          prev.name = o.name;
+        }
+        if (o.toolNum != undefined) {
+          prev.toolNum = o.toolNum;
+        }
+      } else {
+        dedup.push(o);
+      }
+    }
+    if (dedup.length == 0) {
+      dedup.push({startMove: 0, named: false, hasMotion: true, hasCut: true});
+    } else {
+      dedup[0].startMove = 0;  // leading setup moves belong to the first operation
+    }
+    model.operations = dedup.map((o, idx) => {
+      const startMove = o.startMove;
+      const endMove = idx + 1 < dedup.length ? dedup[idx + 1].startMove : model.moves.length;
+      let opTool: Tool | undefined;
+      for (let k = startMove; k < endMove; k++) {
+        if (model.moves[k].kind != MoveKind.Rapid) {
+          opTool = model.moves[k].tool;
+          break;
+        }
+      }
+      opTool ??= model.moves[startMove]?.tool;
+      const toolNum = o.toolNum ?? opTool?.number;
+      const defaultName = toolNum != undefined && dedup.length > 1 ? `T${toolNum}` : (dedup.length > 1 ? `Op ${idx + 1}` : 'Program');
+      return {
+        index: idx,
+        name: o.name || defaultName,
+        startMove,
+        endMove,
+        startTimeSec: cumTime[startMove],
+        endTimeSec: cumTime[endMove],
+        tool: opTool,
+      };
+    });
+  }
 
   if (defaultToolCut) {
     model.warnings.push(`No tool size in file, assuming Ø${(options.defaultToolDiameter ?? DEFAULT_TOOL_DIAMETER).toFixed(2)} mm`);

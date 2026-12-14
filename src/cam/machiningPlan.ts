@@ -327,28 +327,32 @@ function buildOperation(
   if (!setups.some(s => s.name == setupName)) {
     throw new Error(`Setup "${setupName}" does not exist (available: ${setups.map(s => s.name).join(', ')}). Create it with set_setup first.`);
   }
+  const opType = typeArg as OperationType;
   const pick = <T>(key: string, parsed: T | undefined, prev: T | undefined): T | undefined =>
       args[key] !== undefined ? parsed : prev;
+  const usesStepover = opType != 'contour' && opType != 'chamfer' && opType != 'drill' && opType != 'spot_drill';
+  const usesSide = opType != 'chamfer' && opType != 'face' && opType != 'drill' && opType != 'spot_drill' && opType != 'bore';
+  const usesCutDir = opType != 'drill' && opType != 'spot_drill';
   return {
     id,
     name,
-    type: typeArg as OperationType,
+    type: opType,
     setup: setupName,
     tool: resolveTool(args, env, base?.tool),
     faceIds: args.faceIds !== undefined ? ids(args.faceIds, 'faceIds', model.faces.length, 'Face') : base?.faceIds ?? [],
     edgeIds: args.edgeIds !== undefined ? ids(args.edgeIds, 'edgeIds', model.edges.length, 'Edge') : base?.edgeIds ?? [],
-    side: pick('side', parseContourSide(args.side), base?.side),
-    cutDirection: pick('cutDirection', parseCutDirection(args.cutDirection), base?.cutDirection),
+    side: usesSide ? pick('side', parseContourSide(args.side), base?.side) : undefined,
+    cutDirection: usesCutDir ? pick('cutDirection', parseCutDirection(args.cutDirection), base?.cutDirection) : undefined,
     entryPoint: pick('entryPoint', parseEntryPoint(args.entryPoint), base?.entryPoint),
     entryFaceId: pick('entryFaceId', parseEntryFaceId(args.entryFaceId, model.faces.length), base?.entryFaceId),
     depthMm: pick('depthMm', num(args.depthMm, 'depthMm', 0, 10000), base?.depthMm),
     stepdownMm: pick('stepdownMm', num(args.stepdownMm, 'stepdownMm', 0, 1000), base?.stepdownMm),
-    stepoverPercent: pick('stepoverPercent', num(args.stepoverPercent, 'stepoverPercent', 1, 100), base?.stepoverPercent),
+    stepoverPercent: usesStepover ? pick('stepoverPercent', num(args.stepoverPercent, 'stepoverPercent', 1, 100), base?.stepoverPercent) : undefined,
     stockToLeaveMm: pick('stockToLeaveMm', num(args.stockToLeaveMm, 'stockToLeaveMm', 0, 100), base?.stockToLeaveMm),
     toleranceMm: pick('toleranceMm', num(args.toleranceMm, 'toleranceMm', 0.001, 5), base?.toleranceMm),
-    chamferWidthMm: pick('chamferWidthMm', num(args.chamferWidthMm, 'chamferWidthMm', 0.01, 100), base?.chamferWidthMm),
-    extraDepthMm: pick('extraDepthMm', num(args.extraDepthMm, 'extraDepthMm', 0, 10), base?.extraDepthMm),
-    peckDepthMm: pick('peckDepthMm', num(args.peckDepthMm, 'peckDepthMm', 0.05, 1000), base?.peckDepthMm),
+    chamferWidthMm: opType == 'chamfer' ? pick('chamferWidthMm', num(args.chamferWidthMm, 'chamferWidthMm', 0.01, 100), base?.chamferWidthMm) : undefined,
+    extraDepthMm: opType == 'chamfer' ? pick('extraDepthMm', num(args.extraDepthMm, 'extraDepthMm', 0, 10), base?.extraDepthMm) : undefined,
+    peckDepthMm: opType == 'drill' ? pick('peckDepthMm', num(args.peckDepthMm, 'peckDepthMm', 0.05, 1000), base?.peckDepthMm) : undefined,
     keepToolDown: pick('keepToolDown', parseBool(args.keepToolDown, 'keepToolDown'), base?.keepToolDown),
     spindleRpm: pick('spindleRpm', num(args.spindleRpm, 'spindleRpm', 0, 100000), base?.spindleRpm),
     feedMmPerMin: pick('feedMmPerMin', num(args.feedMmPerMin, 'feedMmPerMin', 0, 100000), base?.feedMmPerMin),

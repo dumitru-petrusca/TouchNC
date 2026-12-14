@@ -78,6 +78,16 @@ class AssembleTest(unittest.TestCase):
         # 3 tool starts from stopped -> 3 spin-up dwells
         self.assertEqual(out.count("G4 P3"), 3)
 
+    def test_emits_op_comment_when_body_has_none(self):
+        """[R154] [R133] assemble_raw emits (OP <name>) for operations whose body lacks a leading comment"""
+        no_comment_1 = {**self.p1, "body": self.p1["body"][1:], "name": "Rough Pocket"}
+        no_comment_2 = {**self.p2, "body": self.p2["body"][1:], "name": "Finish Profile"}
+        prog = tcp.assemble_program(SETUP, self.specs, [no_comment_1, no_comment_2])
+        out = prog.splitlines()
+        self.assertIn("(OP Rough Pocket)", out)
+        self.assertIn("(OP Finish Profile)", out)
+        self.assertLess(out.index("(OP Rough Pocket)"), out.index("(OP Finish Profile)"))
+
     def test_single_op_program_is_a_complete_program(self):
         """[R134] [R133] the op's own blocks give the program a request with only that op produces"""
         prog = tcp.assemble_program(SETUP, self.specs, [self.p2]).splitlines()

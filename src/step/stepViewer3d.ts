@@ -7,8 +7,11 @@ import {cssVar} from '../ui/theme';
 import {themeChannel} from '../events/eventbus';
 import {extractBrepEdgePositions, findFaceForTriangle, StepEdge, StepFace, StepModel, StepPart, traceEdgeContour} from './stepModel';
 import type {EvaluatedSetup} from '../cam/camSetup';
-import {GCodeModel, MoveKind} from '../toolpath/gcodeModel';
+import {GCodeModel, MoveKind, shankDiameterOf, Tool} from '../toolpath/gcodeModel';
 import type {StockMesh} from '../toolpath/stockBox';
+import type {DexelTileMesh} from '../toolpath/dexelSim';
+import type {SimViewer} from '../toolpath/simPlayer';
+import {toolGeometry} from '../toolpath/viewer3d';
 
 export interface StepSimulatedStock {
   evalSetup: EvaluatedSetup
@@ -26,6 +29,9 @@ const EDGE_SELECT_COLOR = 0xf59e0b;
 const EDGE_SELECT_WIDTH_PX = 3;
 const EDGE_HOVER_COLOR = 0x3b82f6;
 const EDGE_HOVER_WIDTH_PX = 2;
+const SIM_PATH_COLOR = new THREE.Color(0x38bdf8);
+const SIM_PATH_DONE_COLOR = new THREE.Color(0xb0b0b0);
+const SIM_TOOL_COLOR = 0xd400d4;
 /** How close (px) the pointer must be to an edge to hover/pick it: mouse/pen and touch. */
 export const EDGE_PICK_PX = 8;
 export const EDGE_PICK_TOUCH_PX = 14;
@@ -95,7 +101,7 @@ function edgeSegmentPositions(edges: StepEdge[]): number[] {
  * translucent cyan face selection and thin amber edge selection, camera presets, selection
  * framing, and synchronous PNG viewport snapshots.
  */
-export class StepViewer3D {
+export class StepViewer3D implements SimViewer {
   readonly canvas: HTMLCanvasElement
   private readonly container: HTMLElement
   private readonly renderer: THREE.WebGLRenderer
@@ -110,7 +116,18 @@ export class StepViewer3D {
   private readonly simStockGroup = new THREE.Group()
   private setupStockGroup?: THREE.Group
   private setupTriadGroup?: THREE.Group
+  private simStaticStockObj?: THREE.Mesh
   private simPathsObj?: THREE.LineSegments
+  private simPathColors?: Float32Array
+  private simPathOffsets?: Uint32Array
+  private simPathDoneCount = 0
+  private simStockVisible = true
+  private simGcodeModel?: GCodeModel
+  private liveStockGroup?: THREE.Group
+  private liveStockTiles: (THREE.Mesh | undefined)[] = []
+  private liveStockMaterial?: THREE.MeshStandardMaterial
+  private simToolMesh?: THREE.Mesh
+  private simToolKey = ''
   private simActive = false
   private setupUpAxis: [number, number, number] = [0, 0, 1]
   private readonly edgeSelectMaterial: LineMaterial
@@ -479,9 +496,15 @@ export class StepViewer3D {
    * frame ([R119]).
    */
   setSimulatedStock(sim: StepSimulatedStock | undefined) {
+    this.clearLiveStock();
     disposeObject(this.simStockGroup);
     this.simStockGroup.clear();
+    this.simStaticStockObj = undefined;
     this.simPathsObj = undefined;
+    this.simPathColors = undefined;
+    this.simPathOffsets = undefined;
+    this.simPathDoneCount = 0;
+    this.simGcodeModel = undefined;
 
     if (!sim) {
       this.simActive = false;
@@ -496,7 +519,14 @@ export class StepViewer3D {
       return;
     }
 
-    this.simPathsObj = this.populateSimGroup(this.simStockGroup, sim);
+    const built = this.populateSimGroup(this.simStockGroup, sim);
+    this.simStaticStockObj = built.stockMeshObj;
+    this.simStaticStockObj.visible = this.simStockVisible;
+    this.simPathsObj = built.pathsObj;
+    this.simPathColors = built.pathColors;
+    this.simPathOffsets = built.pathOffsets;
+    this.simPathDoneCount = 0;
+    this.simGcodeModel = sim.gcodeModel;
 
     this.simActive = true;
     this.setHoveredEdge(undefined);
@@ -510,6 +540,160 @@ export class StepViewer3D {
     this.render();
   }
 
+  private clearLiveStock() {
+    if (this.liveStockGroup) {
+      for (const tile of this.liveStockTiles) {
+        if (tile) {
+          tile.geometry.dispose();
+        }
+      }
+      this.liveStockTiles = [];
+      this.liveStockGroup.clear();
+      this.simStockGroup.remove(this.liveStockGroup);
+      this.liveStockGroup = undefined;
+    }
+    if (this.liveStockMaterial) {
+      this.liveStockMaterial.dispose();
+      this.liveStockMaterial = undefined;
+    }
+    if (this.simToolMesh) {
+      this.simStockGroup.remove(this.simToolMesh);
+      this.simToolMesh.geometry.dispose();
+      (this.simToolMesh.material as THREE.Material).dispose();
+      this.simToolMesh = undefined;
+      this.simToolKey = '';
+    }
+  }
+
+  /**
+   * Switches between the static finished-stock mesh and chunked live Dexel simulation tiles
+   * inside the active setup's coordinate frame ([R155], [R158]).
+   */
+  setLiveStockActive(active: boolean, tileCount = 0) {
+    if (!active) {
+      this.clearLiveStock();
+      this.setProgress(-1);
+      if (this.simStaticStockObj) {
+        this.simStaticStockObj.visible = this.simStockVisible;
+      }
+      this.render();
+      return;
+    }
+    if (!this.liveStockGroup) {
+      this.liveStockGroup = new THREE.Group();
+      this.liveStockGroup.name = 'cam-sim-live-stock';
+      this.liveStockMaterial = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.7,
+        metalness: 0,
+      });
+      this.simStockGroup.add(this.liveStockGroup);
+    } else {
+      for (const tile of this.liveStockTiles) {
+        if (tile) {
+          tile.geometry.dispose();
+        }
+      }
+      this.liveStockGroup.clear();
+    }
+    this.liveStockTiles = new Array<THREE.Mesh | undefined>(tileCount);
+    this.liveStockGroup.visible = this.simStockVisible;
+    if (this.simStaticStockObj) {
+      this.simStaticStockObj.visible = false;
+    }
+    this.render();
+  }
+
+  /** Replaces a single dirty spatial tile mesh in the live Dexel stock group ([R155], [R158]). */
+  updateLiveStockTile(data: DexelTileMesh) {
+    if (!this.liveStockGroup || !this.liveStockMaterial) {
+      return;
+    }
+    const i = data.tileIndex;
+    const prev = this.liveStockTiles[i];
+    if (prev) {
+      this.liveStockGroup.remove(prev);
+      prev.geometry.dispose();
+      this.liveStockTiles[i] = undefined;
+    }
+    if (data.positions.length > 0 && data.index.length > 0) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(data.colors, 3));
+      g.setIndex(new THREE.BufferAttribute(data.index, 1));
+      const mesh = new THREE.Mesh(g, this.liveStockMaterial);
+      this.liveStockTiles[i] = mesh;
+      this.liveStockGroup.add(mesh);
+    }
+    this.render();
+  }
+
+  /** Positions and updates the 3D cutter mesh in the active setup's work coordinate frame ([R158]). */
+  setToolPosition(x: number, y: number, z: number, tool: Tool) {
+    if (!this.simToolMesh) {
+      this.simToolMesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(1, 1, 1, 32).rotateX(Math.PI / 2).translate(0, 0, 0.5),
+          new THREE.MeshStandardMaterial({
+            color: SIM_TOOL_COLOR,
+            transparent: true,
+            opacity: 0.3,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          }));
+      this.simToolMesh.name = 'cam-sim-tool';
+      this.simStockGroup.add(this.simToolMesh);
+    }
+    this.simToolMesh.position.set(x, y, z);
+    const b = this.simGcodeModel?.bounds;
+    const h = tool.fluteLength || (b && isFinite(b.max[2]) ? Math.max(10, (b.max[2] - b.min[2]) * 0.6) : 20);
+    const shank = tool.fluteLength && Math.abs(shankDiameterOf(tool) - tool.diameter) > 1e-6 ? shankDiameterOf(tool) : undefined;
+    const key = `${tool.shape} ${tool.diameter} ${tool.cornerRadius} ${tool.angle} ${h} ${shank} ${tool.taper}`;
+    if (key != this.simToolKey) {
+      this.simToolKey = key;
+      this.simToolMesh.geometry.dispose();
+      this.simToolMesh.geometry = toolGeometry(tool, h, shank);
+    }
+    this.simToolMesh.visible = true;
+    this.render();
+  }
+
+  /** Greys out cutting toolpath segments executed up to `offset` (`< 0` resets all to unexecuted). */
+  setProgress(offset: number) {
+    if (!this.simPathsObj || !this.simPathColors || !this.simPathOffsets) {
+      return;
+    }
+    let n = 0;
+    if (offset >= 0) {
+      let lo = 0, hi = this.simPathOffsets.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (this.simPathOffsets[mid] <= offset) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      n = lo;
+    }
+    if (n == this.simPathDoneCount) {
+      return;
+    }
+    const done = n > this.simPathDoneCount;
+    const c = done ? SIM_PATH_DONE_COLOR : SIM_PATH_COLOR;
+    const [a, b] = done ? [this.simPathDoneCount, n] : [n, this.simPathDoneCount];
+    for (let i = a; i < b; i++) {
+      for (let k = 0; k < 2; k++) {
+        this.simPathColors[6 * i + 3 * k] = c.r;
+        this.simPathColors[6 * i + 3 * k + 1] = c.g;
+        this.simPathColors[6 * i + 3 * k + 2] = c.b;
+      }
+    }
+    this.simPathDoneCount = n;
+    (this.simPathsObj.geometry.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+    this.render();
+  }
+
   /**
    * Renders a simulated stock (and optional toolpath lines) from a preset view into a base64 PNG
    * without changing what the user sees: the stock is built in a temporary group, the live scene's
@@ -520,7 +704,7 @@ export class StepViewer3D {
   captureSimulatedStockPng(sim: StepSimulatedStock, view: StepViewName): string | undefined {
     const temp = new THREE.Group();
     temp.name = 'cam-sim-capture';
-    const paths = this.populateSimGroup(temp, sim);
+    const {pathsObj: paths} = this.populateSimGroup(temp, sim);
     if (paths) paths.visible = !!sim.showPaths;
     const hidden: THREE.Object3D[] = [
       this.modelGroup, this.faceHighlightGroup, this.edgeHighlightGroup, this.edgeHoverGroup,
@@ -581,8 +765,15 @@ export class StepViewer3D {
   }
 
   /** Adds the simulated stock mesh (+ toolpath lines) to `group` in the setup's frame. */
-  private populateSimGroup(group: THREE.Group, sim: StepSimulatedStock): THREE.LineSegments | undefined {
+  private populateSimGroup(group: THREE.Group, sim: StepSimulatedStock): {
+    stockMeshObj: THREE.Mesh
+    pathsObj?: THREE.LineSegments
+    pathColors?: Float32Array
+    pathOffsets?: Uint32Array
+  } {
     let pathsObj: THREE.LineSegments | undefined;
+    let pathColors: Float32Array | undefined;
+    let pathOffsets: Uint32Array | undefined;
     const mesh = sim.stockMesh;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
@@ -609,21 +800,38 @@ export class StepViewer3D {
     if (sim.gcodeModel && sim.gcodeModel.segmentCount > 0) {
       const pos = sim.gcodeModel.positions;
       const kinds = sim.gcodeModel.kinds;
-      const cutPts: number[] = [];
+      const srcOffsets = sim.gcodeModel.offsets;
+      let count = 0;
       for (let i = 0; i < kinds.length; i++) {
-        if (kinds[i] == MoveKind.Rapid) continue;
-        const o = i * 6;
-        cutPts.push(pos[o], pos[o + 1], pos[o + 2], pos[o + 3], pos[o + 4], pos[o + 5]);
+        if (kinds[i] != MoveKind.Rapid) count++;
       }
-      if (cutPts.length > 0) {
+      if (count > 0) {
+        const cutPts = new Float32Array(count * 6);
+        const colors = new Float32Array(count * 6);
+        const offsets = new Uint32Array(count);
+        let j = 0;
+        for (let i = 0; i < kinds.length; i++) {
+          if (kinds[i] == MoveKind.Rapid) continue;
+          cutPts.set(pos.subarray(6 * i, 6 * i + 6), 6 * j);
+          for (let k = 0; k < 2; k++) {
+            colors[6 * j + 3 * k] = SIM_PATH_COLOR.r;
+            colors[6 * j + 3 * k + 1] = SIM_PATH_COLOR.g;
+            colors[6 * j + 3 * k + 2] = SIM_PATH_COLOR.b;
+          }
+          offsets[j] = srcOffsets[i];
+          j++;
+        }
         const pg = new THREE.BufferGeometry();
-        pg.setAttribute('position', new THREE.Float32BufferAttribute(cutPts, 3));
-        const pm = new THREE.LineBasicMaterial({color: 0x38bdf8});
+        pg.setAttribute('position', new THREE.BufferAttribute(cutPts, 3));
+        pg.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        const pm = new THREE.LineBasicMaterial({vertexColors: true});
         const lines = new THREE.LineSegments(pg, pm);
         lines.name = 'cam-sim-paths';
         lines.position.z = 0.02;  // avoid z-fighting on cut floors
         lines.visible = !!sim.showPaths;
         pathsObj = lines;
+        pathColors = colors;
+        pathOffsets = offsets;
         group.add(lines);
       }
     }
@@ -636,7 +844,7 @@ export class StepViewer3D {
     );
     group.position.set(...ev.originModel);
     group.setRotationFromMatrix(rot);
-    return pathsObj;
+    return {stockMeshObj, pathsObj, pathColors, pathOffsets};
   }
 
   /** Shows or hides cutting toolpath lines over the simulated stock ([R119]). */
@@ -647,11 +855,19 @@ export class StepViewer3D {
     }
   }
 
-  /** Shows or hides the simulated stock mesh, e.g. to see only the toolpath ([R119]). */
+  /** Shows or hides the simulated stock mesh (static or live Dexel tiles), e.g. toolpath-only ([R119], [R158]). */
   setSimulatedStockVisible(show: boolean) {
-    const mesh = this.simStockGroup.getObjectByName('cam-sim-stock-mesh');
-    if (mesh) {
-      mesh.visible = show;
+    this.simStockVisible = show;
+    if (this.liveStockGroup) {
+      this.liveStockGroup.visible = show;
+      if (this.simStaticStockObj) {
+        this.simStaticStockObj.visible = false;
+      }
+      this.render();
+      return;
+    }
+    if (this.simStaticStockObj) {
+      this.simStaticStockObj.visible = show;
       this.render();
     }
   }
@@ -1195,6 +1411,16 @@ export class StepViewer3D {
 
   private sceneBox(): THREE.Box3 {
     const box = new THREE.Box3();
+    if (this.simActive && this.simStaticStockObj) {
+      this.simStockGroup.updateMatrixWorld(true);
+      const b = this.simStaticStockObj.geometry.boundingBox;
+      if (b && !b.isEmpty()) {
+        box.copy(b).applyMatrix4(this.simStockGroup.matrixWorld);
+        if (!box.isEmpty()) {
+          return box;
+        }
+      }
+    }
     if (this.simActive && this.simStockGroup.children.length > 0) {
       this.simStockGroup.updateMatrixWorld(true);
       box.setFromObject(this.simStockGroup);
@@ -1338,6 +1564,7 @@ export class StepViewer3D {
     this.controls.dispose();
     this.setModel(undefined);
     this.clearSetupOverlay();
+    this.clearLiveStock();
     disposeObject(this.simStockGroup);
     this.simStockGroup.clear();
     this.disposeLineGroup(this.edgeHoverGroup);

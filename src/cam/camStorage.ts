@@ -11,27 +11,17 @@ import {
 import {stripCamBlock} from './stepCamBlock';
 
 /**
- * Persistence for CAM setups, operations, and the last loaded STEP session ([R120]).
- * - Per-file plans are embedded in the STEP file ([R136], camEmbed.ts); a copy lives in
- *   localStorage keyed by a fast content fingerprint of the STEP bytes without the CAM block.
- * - Last-session STEP bytes live in Electron userData via IPC when available, else IndexedDB.
+ * Persistence for the last loaded STEP session and validation of embedded CAM plans ([R120], [R136]).
+ * - Per-file plans live inside the STEP file itself (`/* TOUCHNC-CAM v1 ... *\/`, camEmbed.ts).
+ * - Last-session STEP bytes (with the latest plan embedded) live in Electron userData via IPC when
+ *   available, else browser IndexedDB.
  */
 
-export const PLANS_STORAGE_KEY = 'touchnc.cam.plans';
 export const SESSION_FLAG_KEY = 'touchnc.cam.hasSession';
-export const MAX_SAVED_PLANS = 25;
 const MAX_BROWSER_SESSION_BYTES = 25 * 1024 * 1024;
 const IDB_NAME = 'touchnc-cam';
 const IDB_STORE = 'session';
 const IDB_KEY = 'last';
-
-export interface StoredPlanEntry {
-  version: 1
-  savedAt: number
-  fileName: string
-  activeSetupName?: string
-  plan: MachiningPlan
-}
 
 export interface CamSessionData {
   fileName: string
@@ -64,65 +54,6 @@ export function stepFingerprint(stepBytes: Uint8Array): string {
     h2 = Math.imul(h2, 0x85ebca6b);
   }
   return `v1:${bytes.length}:${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
-}
-
-function readPlansMap(): Record<string, StoredPlanEntry> {
-  if (typeof localStorage == 'undefined') return {};
-  try {
-    const raw = localStorage.getItem(PLANS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed == 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function writePlansMap(map: Record<string, StoredPlanEntry>) {
-  if (typeof localStorage == 'undefined') return;
-  const entries = Object.entries(map).sort((a, b) => (b[1]?.savedAt ?? 0) - (a[1]?.savedAt ?? 0));
-  const trimmed = entries.slice(0, MAX_SAVED_PLANS);
-  while (trimmed.length > 0) {
-    try {
-      localStorage.setItem(PLANS_STORAGE_KEY, JSON.stringify(Object.fromEntries(trimmed)));
-      return;
-    } catch {
-      trimmed.pop();  // evict oldest entries on QuotaExceededError
-    }
-  }
-  try {
-    localStorage.removeItem(PLANS_STORAGE_KEY);
-  } catch {
-    // ignore storage failures
-  }
-}
-
-/** Saves the machining plan and active setup for a STEP file fingerprint. */
-export function saveModelPlan(
-    fingerprint: string,
-    fileName: string,
-    plan: MachiningPlan,
-    activeSetupName?: string,
-) {
-  if (!fingerprint) return;
-  const map = readPlansMap();
-  map[fingerprint] = {
-    version: 1,
-    savedAt: Date.now(),
-    fileName,
-    activeSetupName,
-    plan,
-  };
-  writePlansMap(map);
-}
-
-/** Deletes any saved plan for the given STEP file fingerprint. */
-export function deleteModelPlan(fingerprint: string) {
-  if (!fingerprint) return;
-  const map = readPlansMap();
-  if (!(fingerprint in map)) return;
-  delete map[fingerprint];
-  writePlansMap(map);
 }
 
 const finiteNonNeg = (v: unknown, fallback: number): number =>
@@ -275,19 +206,9 @@ function sanitizeOperation(
   };
 }
 
-/** Loads and validates a previously saved plan for `fingerprint` against the loaded STEP model. */
-export function loadModelPlan(
-    fingerprint: string,
-    model: StepModel,
-): { plan: MachiningPlan, activeSetupName?: string } | undefined {
-  const entry = readPlansMap()[fingerprint];
-  if (!entry) return undefined;
-  return sanitizeStoredPlan(entry.plan, entry.activeSetupName, model);
-}
-
 /**
- * Validates a stored plan (localStorage entry or embedded CAM block, [R120], [R138]) against the
- * loaded STEP model: invalid setups, faces, edges and IDs are dropped; undefined without a setup.
+ * Validates an embedded CAM plan ([R120], [R138]) against the loaded STEP model: invalid setups,
+ * faces, edges and IDs are dropped; undefined without a setup.
  */
 export function sanitizeStoredPlan(
     raw: unknown,

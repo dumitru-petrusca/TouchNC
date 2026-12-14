@@ -127,4 +127,18 @@ describe('machining plan (machiningPlan.ts)', () => {
     const upd = updateOperation(res.plan, {id: res.operation!.id, peckDepthMm: 2.5}, env());
     expect(upd.ok && upd.plan.operations[0].peckDepthMm).toBe(2.5);
   });
+
+  test('[R106] switching an operation type strips inapplicable fields such as stepoverPercent on contour', () => {
+    const p = addOperation(emptyPlan(model), {
+      type: 'pocket', name: 'Finish', toolNumber: 1, faceIds: [6], stepoverPercent: 50, stepdownMm: 5,
+    }, env());
+    expect(p.ok && p.operation!.stepoverPercent).toBe(50);
+    if (!p.ok) return;
+    const upd = updateOperation(p.plan, {id: p.operation!.id, type: 'contour', side: 'inside'}, env());
+    expect(upd.ok).toBe(true);
+    if (!upd.ok) return;
+    expect(upd.plan.operations[0].type).toBe('contour');
+    expect(upd.plan.operations[0].side).toBe('inside');
+    expect(upd.plan.operations[0].stepoverPercent).toBeUndefined();
+  });
 });

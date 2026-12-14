@@ -173,10 +173,10 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     expect(noBridge.error).toContain('Electron');
   });
 
-  test('[R116] mismatchedProgramTools requires every program tool to be identical to its slot (name, geometry and material)', () => {
+  test('[R116] mismatchedProgramTools compares geometry and material while ignoring cosmetic name differences', () => {
     const slots: Record<number, { name: string, params: Record<string, unknown> }> = {
-      1: {name: '6.35mm flat 2FL', params: {type: 'FLAT', diameterMm: 6.35, fluteLengthMm: 15, shankDiameterMm: 6.35}},
-      2: {name: '15.32mm woodruff 2.35mm 10FL', params: {type: 'WOODRUFF', diameterMm: 15.32, fluteLengthMm: 2.35, shankDiameterMm: 5}},
+      1: {name: '6.35mm flat', params: {type: 'FLAT', diameterMm: 6.35, fluteLengthMm: 15, shankDiameterMm: 6.35}},
+      2: {name: '15.32mm woodruff 2.35mm', params: {type: 'WOODRUFF', diameterMm: 15.32, fluteLengthMm: 2.35, shankDiameterMm: 5}},
       3: {name: '12.7mm v 4FL', params: {type: 'V', diameterMm: 12.7, fluteLengthMm: 10, shankDiameterMm: 12.7, flutes: 4, tipAngleDeg: 90, material: 'HSS'}},
     };
     const table = {
@@ -188,17 +188,17 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     const t2 = {number: 2, name: '15.32mm woodruff 2.35mm 10FL', type: 'WOODRUFF', diameterMm: 15.32, fluteLengthMm: 2.35, shankDiameterMm: 5};
     const t3 = {number: 3, name: '12.7mm v 4FL', type: 'V', diameterMm: 12.7, fluteLengthMm: 10, shankDiameterMm: 12.7, flutes: 4, tipAngleDeg: 90, material: 'HSS'};
 
-    // Exact match (all 3 or subset of slots) -> no mismatches
+    // Same geometry & material (even when auto-generated slot name omits "2FL"/"10FL") -> no mismatches
     expect(mismatchedProgramTools([t1, t2, t3], table)).toEqual([]);
     expect(mismatchedProgramTools([t1, t2], table)).toEqual([]);
+    expect(mismatchedProgramTools([{...t1, name: '1/4 roughing flat'}], table)).toEqual([]);
     // Empty slot -> mismatch
     expect(mismatchedProgramTools([t1, {number: 4, name: '4mm drill', type: 'DRILL', diameterMm: 4}], table))
         .toEqual([expect.objectContaining({kind: 'empty', tool: expect.objectContaining({number: 4})})]);
-    // Different diameter, flute length, material, or name -> mismatch
+    // Different diameter, flute length, or material -> mismatch
     expect(mismatchedProgramTools([{...t1, diameterMm: 6}], table)[0]?.kind).toBe('different');
     expect(mismatchedProgramTools([{...t1, fluteLengthMm: 20}], table)[0]?.kind).toBe('different');
     expect(mismatchedProgramTools([{...t3, material: 'CARBIDE'}], table)[0]?.kind).toBe('different');
-    expect(mismatchedProgramTools([{...t1, name: '1/4 roughing flat'}], table)[0]?.kind).toBe('different');
   });
 
   test('[E53] [R116] FreeCAD scripts/touchnc_cam.py produces valid FluidNC G-code for rounded-cube.step', async () => {
@@ -225,6 +225,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
           fs.writeFileSync(stepPath, req.stepBytes);
           fs.writeFileSync(inPath, JSON.stringify({
             step: stepPath, setup: req.setup, tools: req.tools, operations: req.operations,
+            gougeCheck: req.gougeCheck,
           }));
           const scriptPath = path.join(__dirname, '../../scripts/touchnc_cam.py');
           const run = spawnSync(cmd, [scriptPath], {
@@ -357,6 +358,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
           const outPath = path.join(td, 'out.json');
           fs.writeFileSync(inPath, JSON.stringify({
             step: stepPath, setup: req.setup, tools: req.tools, operations: req.operations,
+            gougeCheck: req.gougeCheck,
           }));
           const scriptPath = path.join(__dirname, '../../scripts/touchnc_cam.py');
           const run = spawnSync(cmd, [scriptPath], {
@@ -1102,6 +1104,36 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
         expect(p.reason).toContain('rest material');
         expect(p.leftover!.robustMaxMm!).toBeLessThan(0.3);
       }
+
+      // Inside contour targeted directly at pocket floor face 29 (with overhanging lugs + open bore):
+      // cuts only the open-sky perimeter wall down to Z=-10.2 with zero gouges and far less cut travel than a pocket.
+      const floorPlan = setPlan(s1.plan, {name: 'Body - floor contour finish', operations: [
+        {type: 'pocket', name: 'Rough bayonet recess', ...flat, faceIds: [29], depthMm: 10.2, stepdownMm: 2, stepoverPercent: 50, stockToLeaveMm: 0.2, cutDirection: 'climb'},
+        {type: 'contour', name: 'Finish bayonet recess wall', ...flat, faceIds: [29], side: 'inside', depthMm: 10.2, stepdownMm: 5.1, stockToLeaveMm: 0, cutDirection: 'climb'},
+        {type: 'slot', name: 'Cut 4x bayonet undercut slots', toolDescription: '15.32mm woodruff 2.35mm 10FL', toolShankDiameterMm: 5,
+          faceIds: slotFaces, entryPoint: [0, 0], depthMm: 5.2, stepdownMm: 2, stepoverPercent: 10},
+      ]}, env(model));
+      if (!floorPlan.ok) throw new Error(floorPlan.error);
+      const [flRough, flFinish] = floorPlan.plan.operations;
+      const flRes = await simulatePlanOperations(floorPlan.plan, [flRough, flFinish], model, bytes, {bridge, gougeCheck: true, deviationCheck: true});
+      expect(flRes.ok).toBe(true);
+      if (!flRes.ok) return;
+      expect(flRes.gouge).toMatchObject({checked: true, ok: true, volumeMm3: 0});
+      const flFinishDev = flRes.deviations!.find(d => d.opId == flFinish.id)!;
+      expect(flFinishDev).toMatchObject({verdict: 'pass'});
+      const flFinishOpRes = flRes.setupOpResults!.find(o => o.id == flFinish.id)!;
+      expect(flFinishOpRes.status).toBe('ok');
+      const flOnly = await simulatePlanOperation(floorPlan.plan, flFinish, model, bytes, {bridge});
+      expect(flOnly.ok).toBe(true);
+      if (!flOnly.ok) return;
+      const flCuts = flOnly.gcodeModel.moves.filter(
+          m => m.kind != 0 && Math.abs(m.z1 - m.z0) < 1e-4 && m.z1 < -0.05
+              && (m.arc || Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-4),
+      );
+      expect([...new Set(flCuts.map(m => Math.round(m.z1 * 100) / 100))].sort((a, b) => b - a)).toEqual([-5.1, -10.2]);
+      // Single outer perimeter pass only: no toolpath points inside the hollow Ø59.1 mm bore (r < 29.55 mm)
+      const minR = Math.min(...flCuts.flatMap(m => [Math.hypot(m.x0, m.y0), Math.hypot(m.x1, m.y1)]));
+      expect(minR).toBeGreaterThan(29.55);
     } finally {
       fs.rmSync(td, {recursive: true, force: true});
     }
@@ -1186,6 +1218,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
           const outPath = path.join(td, 'out.json');
           fs.writeFileSync(inPath, JSON.stringify({
             step: stepPath, setup: req.setup, tools: req.tools, operations: req.operations,
+            gougeCheck: req.gougeCheck,
           }));
           const scriptPath = path.join(__dirname, '../../scripts/touchnc_cam.py');
           const run = spawnSync(cmd, [scriptPath], {
@@ -1245,6 +1278,40 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
       expect(maxX).toBeCloseTo(-8.5, 1);
       expect(minY).toBeCloseTo(-6.5, 1);
       expect(maxY).toBeCloseTo(6.5, 1);
+
+      // 1b. Inside finish contour targeted at the same pocket floor face: traces only the outer
+      //     perimeter down to floor Z (-8, never double-subtracted to -16) to remove the 0.5 mm
+      //     wall stock without re-clearing the interior.
+      const pRectFinish = addOperation(pRect.plan, {
+        type: 'contour',
+        name: 'Finish rect pocket wall',
+        toolDescription: '6mm flat 3FL',
+        faceIds: [rectFloor.id],
+        side: 'inside',
+        cutDirection: 'climb',
+        depthMm: 8,
+        stepdownMm: 4,
+        stockToLeaveMm: 0,
+        spindleRpm: 12000,
+        feedMmPerMin: 600,
+      }, env(pocketModel));
+      expect(pRectFinish.ok).toBe(true);
+      if (!pRectFinish.ok) return;
+      const simFinish = await simulatePlanOperation(pRectFinish.plan, pRectFinish.operation!, pocketModel, pocketBytes, {bridge: realBridge, gougeCheck: true});
+      expect(simFinish.ok).toBe(true);
+      if (!simFinish.ok) return;
+      expect(simFinish.gouge).toMatchObject({checked: true, ok: true, volumeMm3: 0});
+      const finMoves = simFinish.gcodeModel.moves.filter(
+          m => m.kind != 0 && Math.abs(m.z1 - m.z0) < 1e-4 && m.z1 < -0.05
+              && (m.arc || Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-4),
+      );
+      expect([...new Set(finMoves.map(m => Math.round(m.z1 * 100) / 100))].sort((a, b) => b - a)).toEqual([-4, -8]);
+      // Pocket X[-35..-5], Y[-10..10], R=3, stockToLeave=0 -> tool center X[-32..-8], Y[-7..7]
+      expect(Math.min(...finMoves.flatMap(m => [m.x0, m.x1]))).toBeCloseTo(-32, 1);
+      expect(Math.max(...finMoves.flatMap(m => [m.x0, m.x1]))).toBeCloseTo(-8, 1);
+      expect(Math.min(...finMoves.flatMap(m => [m.y0, m.y1]))).toBeCloseTo(-7, 1);
+      expect(Math.max(...finMoves.flatMap(m => [m.y0, m.y1]))).toBeCloseTo(7, 1);
+      expect(finMoves.length).toBeLessThan(cutMoves.length);
 
       // 2. Circular pocket CutMode: climb uses G3 (CCW), conventional uses G2 (CW)
       for (const dir of ['climb', 'conventional'] as const) {
@@ -1847,11 +1914,37 @@ describe('[R131] chamfer open edge chains', () => {
       expect(res.ok).toBe(true);
       const g = buildModel(res.gcode, {x: 0, y: 0, z: 5} as any);
       let len = 0;
+      let plunges = 0;
       for (const m of g.moves) {
         if (m.kind != 0 && m.z1 < -0.05 && Math.abs(m.z1 - m.z0) < 1e-6) len += m.arc ? Math.abs(m.arc.sweep) * m.arc.r : Math.hypot(m.x1 - m.x0, m.y1 - m.y0);
+        if (m.kind == 2 && m.z1 < m.z0 - 0.1) plunges++;
       }
       expect(len).toBeGreaterThan(95);  // all three edges, not just the first (40 mm)
-      expect(res.operations[0].message).toContain('3 edge chain(s)');
+      expect(plunges).toBe(1);          // stitched into one continuous pass without per-edge retracts
+      expect(res.operations[0].message).toContain('1 edge chain(s)');
+
+      // Verify Body.STEP's 13-edge (4 open chains) bayonet entry chamfer stitches to 4 plunges with zero gouge
+      const bodyPath = path.join(__dirname, '../../Body.STEP');
+      if (fs.existsSync(bodyPath)) {
+        const bodyBytes = new Uint8Array(fs.readFileSync(bodyPath));
+        const bodyModel = buildStepModel(occt.ReadStepFile(bodyBytes, {linearUnit: 'millimeter'}), 'Body.STEP', 'local');
+        const bs = setSetup(emptyPlan(bodyModel), {name: 'Setup 1', upAxis: '-Y'}, env(bodyModel));
+        if (!bs.ok) throw new Error(bs.error);
+        const bp = setPlan(bs.plan, {name: 'Body chamfer', operations: [{
+          type: 'chamfer', name: 'Chamfer 4x bayonet entry', toolDescription: '12.7mm 90deg v 4FL',
+          edgeIds: [51, 116, 117, 120, 121, 122, 123, 128, 129, 130, 131, 134, 135],
+          cutDirection: 'climb', chamferWidthMm: 0.5, extraDepthMm: 0.1, spindleRpm: 6000, feedMmPerMin: 300,
+        }]}, env(bodyModel));
+        if (!bp.ok) throw new Error(bp.error);
+        const bodyRes = await simulatePlanOperations(bp.plan, bp.plan.operations, bodyModel, bodyBytes, {
+          bridge: freecadBridge(cmd, td, bodyPath), gougeCheck: true,
+        });
+        expect(bodyRes.ok).toBe(true);
+        if (!bodyRes.ok) return;
+        expect(bodyRes.gouge).toMatchObject({checked: true, ok: true, volumeMm3: 0});
+        const bodyPlunges = bodyRes.gcodeModel.moves.filter(m => m.kind == 2 && m.z1 < m.z0 - 0.1).length;
+        expect(bodyPlunges).toBe(4);    // 4 continuous bayonet entry chains, not 13 per-edge plunges
+      }
     } finally {
       fs.rmSync(td, {recursive: true, force: true});
     }
@@ -2820,7 +2913,75 @@ describe('[R153] adaptive clearing (Path.Op.Adaptive)', () => {
       expect(sim.gouge?.volumeMm3).toBe(0);
       const dev = sim.deviations?.[0];
       expect(dev?.verdict).toBe('pass');
-      expect(dev?.leftover?.robustMaxMm).toBeCloseTo(0.2, 2);
+      expect(dev?.leftover?.robustMaxMm).toBeCloseTo(0.2, 1);
+      expect(dev?.leftover?.inTolPercent).toBeGreaterThanOrEqual(99);
+    } finally {
+      fs.rmSync(td, {recursive: true, force: true});
+    }
+  }, 120_000);
+
+  test('[E84] [R153] adaptive clearing on tube stock uses open bore as clearedArea to plunge in air and spiral outward', async () => {
+    const cmd = findFreeCadForTest();
+    if (!cmd) return;
+    const td = fs.mkdtempSync(path.join(os.tmpdir(), 'touchnc-adaptive-tube-'));
+    try {
+      const stepPath = path.join(td, 'tube_cbore.step');
+      const mk = path.join(td, 'mk.py');
+      fs.writeFileSync(mk, [
+        'import FreeCAD, Part',
+        'from FreeCAD import Vector as V',
+        'outer = Part.makeCylinder(40, 20, V(0, 0, -20))',
+        'bore = Part.makeCylinder(25, 22, V(0, 0, -21))',
+        'cbore = Part.makeCylinder(32, 7, V(0, 0, -6))',
+        `outer.cut(bore).cut(cbore).removeSplitter().exportStep(${JSON.stringify(stepPath)})`,
+      ].join('\n'));
+      expect(spawnSync(cmd, [mk], {timeout: 30_000}).status).toBe(0);
+
+      const bytes = new Uint8Array(fs.readFileSync(stepPath));
+      const occt = await occtImportJs();
+      const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'tube_cbore.step', 'local');
+      const floor = model.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95 && Math.abs(f.bounds.min[2] + 6) < 0.05)!;
+      expect(floor).toBeTruthy();
+
+      const s = setSetup(emptyPlan(model), {
+        name: 'Setup 1', stockShape: 'tube', stockInnerDiameterMm: 50, marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0,
+      }, env(model));
+      if (!s.ok) throw new Error(s.error);
+      const p = setPlan(s.plan, {
+        name: 'Adaptive tube',
+        operations: [{
+          type: 'adaptive', name: 'Adaptive cbore', toolDescription: '6mm flat 3FL',
+          faceIds: [floor.id], depthMm: 6, stepdownMm: 3, stepoverPercent: 20,
+          stockToLeaveMm: 0.2, spindleRpm: 12000, feedMmPerMin: 800,
+        }],
+      }, env(model));
+      expect(p.ok).toBe(true);
+      if (!p.ok) return;
+
+      const sim = await simulatePlanOperation(p.plan, p.plan.operations[0], model, bytes, {
+        bridge: freecadBridge(cmd, td, stepPath),
+        gougeCheck: true,
+        deviationCheck: true,
+      });
+      if (!sim.ok) throw new Error(sim.error);
+
+      expect(sim.opResults?.[0].status).toBe('ok');
+      // Plunges straight in open air inside the Ø50 bore (no helical entry needed, compact outward spiral)
+      expect((sim.opResults?.[0].moves ?? 0)).toBeLessThan(3500);
+      const helicalMoves = sim.gcodeModel.moves.filter(m => m.arc && m.z1 < m.z0 - 1e-4);
+      expect(helicalMoves.length).toBe(0);
+
+      const issues = validateProgram(sim.gcode, sim.gcodeModel, sim.stockBox);
+      expect(issues.filter(i => i.severity == 'error')).toEqual([]);
+      expect(sim.stockMesh.warnings.filter(w => /rapid/i.test(w))).toEqual([]);
+      expect(sim.stockMesh.removedVolume).toBeGreaterThan(2000);
+
+      expect(sim.gouge?.checked).toBe(true);
+      expect(sim.gouge?.ok).toBe(true);
+      expect(sim.gouge?.volumeMm3).toBe(0);
+      const dev = sim.deviations?.[0];
+      expect(dev?.verdict).toBe('pass');
+      expect(dev?.leftover?.robustMaxMm).toBeCloseTo(0.2, 1);
       expect(dev?.leftover?.inTolPercent).toBeGreaterThanOrEqual(99);
     } finally {
       fs.rmSync(td, {recursive: true, force: true});

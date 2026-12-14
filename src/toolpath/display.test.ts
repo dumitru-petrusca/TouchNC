@@ -37,6 +37,9 @@ jest.mock('./viewer3d', () => {
     visibility = {paths: true, rapids: true, stock: true};
     setModel = jest.fn();
     setStock = jest.fn();
+    setLiveStockActive = jest.fn();
+    updateLiveStockTile = jest.fn();
+    reservedBottom = 0;
     fit = jest.fn();
     setView = jest.fn();
     setToolPosition = jest.fn();
@@ -196,11 +199,12 @@ afterEach(() => {
 // ------------------------------------------------------------------ tests
 
 describe('ToolPathDisplay element and viewer', () => {
-  test('element() builds the canvas holder and status line, and creates the viewer on the next frame', async () => {
+  test('element() builds the canvas holder, status line and hidden playback bar, and creates the viewer on the next frame', async () => {
     const l = load();
     const root: HTMLElement = l.display.element('preview');
     expect(root.id).toBe('preview');
-    expect(root.children).toHaveLength(2);
+    expect(root.children).toHaveLength(3);
+    expect((root.querySelector('#sim-bar') as HTMLElement).style.display).toBe('none');
     expect(mockViewers).toHaveLength(0);
     document.body.appendChild(root);
     await jest.advanceTimersByTimeAsync(20);
@@ -819,5 +823,144 @@ describe('ToolPathDisplay settings dialog', () => {
     display.setGcodeFile(file('a.nc', CLEAN));
     display.refresh();
     expect(lastStock(viewer).round).toBeFalsy();
+  });
+});
+
+describe('live simulation playback bar [U71] [R156] [R157]', () => {
+  const TWO_OP = [
+    '(STOCK L=60 W=30 H=15)',
+    'G21 G90',
+    'M3 S10000',
+    '(TOOL T1 TYPE=FLAT D=6)',
+    '(OP Rough)',
+    'G0 Z5',
+    'G0 X10 Y10',
+    'G1 Z-2 F300',
+    'G1 X40 Y10 F600',
+    'G0 Z5',
+    '(TOOL T2 TYPE=BALL D=4)',
+    'T2 M6',
+    '(OP Finish)',
+    'G0 X10 Y20',
+    'G1 Z-3 F300',
+    'G1 X40 Y20 F600',
+    'G0 Z5',
+    'M5',
+    'M30',
+  ].join('\n');
+
+  test('[R156] [R157] playback bar is hidden without cuts and shown for cuttable programs', async () => {
+    const unloaded = await mounted();
+    expect((unloaded.root.querySelector('#sim-bar') as HTMLElement).style.display).toBe('none');
+    expect((unloaded.root.querySelector('#sim-bar') as HTMLElement).hasAttribute('data-unsafe-while-running')).toBe(true);
+
+    const noCuts = await mounted(NO_CUTS);
+    expect((noCuts.root.querySelector('#sim-bar') as HTMLElement).style.display).toBe('none');
+
+    const withCuts = await mounted(TWO_OP);
+    const bar = withCuts.root.querySelector('#sim-bar') as HTMLElement;
+    expect(bar.style.display).toBe('');
+    expect((bar.querySelector('#sim-speed') as HTMLButtonElement).textContent).toBe('10\u00d7');
+    expect((bar.querySelector('#sim-reset') as HTMLButtonElement).disabled).toBe(true);
+    expect((bar.querySelector('#sim-info') as HTMLElement).textContent).toContain('1/2 Rough');
+
+    withCuts.display.clear();
+    expect(bar.style.display).toBe('none');
+  });
+
+  test('[E89] [E90] [R156] Next Op, Prev Op, Speed, Scrub, and Done controls drive live Dexel playback', async () => {
+    const {root, viewer, display} = await mounted(TWO_OP);
+    const playBtn = root.querySelector('#sim-play') as HTMLButtonElement;
+    const nextBtn = root.querySelector('#sim-next-op') as HTMLButtonElement;
+    const prevBtn = root.querySelector('#sim-prev-op') as HTMLButtonElement;
+    const speedBtn = root.querySelector('#sim-speed') as HTMLButtonElement;
+    const scrub = root.querySelector('#sim-scrub') as HTMLInputElement;
+    const info = root.querySelector('#sim-info') as HTMLElement;
+    const resetBtn = root.querySelector('#sim-reset') as HTMLButtonElement;
+
+    // Speed cycles through presets
+    speedBtn.click();
+    expect(speedBtn.textContent).toBe('25\u00d7');
+
+    // Next Op activates live stock, carves Op 1, positions cutter at Op 2 with T2 ball tool
+    nextBtn.click();
+    expect(display.isSimulating()).toBe(true);
+    expect(viewer.setLiveStockActive).toHaveBeenCalledWith(true, expect.any(Number));
+    expect(viewer.updateLiveStockTile).toHaveBeenCalled();
+    expect(info.textContent).toContain('2/2 Finish');
+    expect(Number(scrub.value)).toBeGreaterThan(0);
+    expect(resetBtn.disabled).toBe(false);
+    const lastTool = viewer.setToolPosition.mock.calls.slice(-1)[0][3];
+    expect(lastTool.number).toBe(2);
+    expect(lastTool.shape).toBe('ball');
+
+    // Scrub slider jumps smoothly and updates info
+    scrub.value = '850';
+    scrub.oninput!(new Event('input'));
+    expect(Number(scrub.value)).toBeCloseTo(850, -1);
+
+    // Pause button keeps the same SVG child across playing frames so clicking Pause reliably fires
+    playBtn.click();
+    expect(display.simPlayer().isPlaying).toBe(true);
+    const pauseSvg = playBtn.firstElementChild;
+    expect(pauseSvg).not.toBeNull();
+    display.simPlayer().scrubFraction(0.85);  // triggers onChange while still playing (stays in Op 2)
+    expect(playBtn.firstElementChild).toBe(pauseSvg);
+    playBtn.click();
+    expect(display.simPlayer().isPlaying).toBe(false);
+    expect(playBtn.firstElementChild).not.toBe(pauseSvg);
+
+    // Prev Op restarts Op 2 (> 0.5s in), second Prev Op jumps back to Op 1
+    prevBtn.click();
+    expect(info.textContent).toContain('2/2 Finish');
+    prevBtn.click();
+    expect(info.textContent).toContain('1/2 Rough');
+    expect(Number(scrub.value)).toBe(0);
+
+    // Play / Pause toggles button state
+    playBtn.click();
+    expect(playBtn.title).toBe('Pause simulation');
+    playBtn.click();
+    expect(playBtn.title).toBe('Play simulation');
+
+    // Done / Reset exits live simulation and restores static stock
+    resetBtn.click();
+    expect(display.isSimulating()).toBe(false);
+    expect(viewer.setLiveStockActive).toHaveBeenLastCalledWith(false);
+    expect(resetBtn.disabled).toBe(true);
+  });
+
+  test('[E91] [R157] [I1] entering Run/Hold/Door immediately stops simulation, hides #sim-bar, and restores live tracking', async () => {
+    const {root, viewer, display, bus, machine} = await mounted(TWO_OP);
+    const bar = root.querySelector('#sim-bar') as HTMLElement;
+    const playBtn = root.querySelector('#sim-play') as HTMLButtonElement;
+
+    // Start live playback while Idle
+    playBtn.click();
+    expect(display.isSimulating()).toBe(true);
+    viewer.setToolPosition.mockClear();
+
+    // While simulating in Idle, live telemetry does not overwrite simulated cutter position
+    const idlePrev = Object.assign(new bus.State(), {name: 'Idle', wpos: [0, 0, 0]});
+    const idleMove = Object.assign(new bus.State(), {name: 'Idle', wpos: [99, 88, 77]});
+    Object.assign(machine.currentState, idleMove);
+    bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(idleMove, idlePrev));
+    expect(viewer.setToolPosition).not.toHaveBeenCalledWith(99, 88, 77, expect.anything());
+
+    // Controller enters Run -> playback stops immediately, static stock & live tool restore, #sim-bar hides
+    const running = Object.assign(new bus.State(), {name: 'Run', wpos: [12, 34, -2], sdPercent: 25});
+    Object.assign(machine.currentState, running);
+    bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(running, idleMove));
+
+    expect(display.isSimulating()).toBe(false);
+    expect(bar.style.display).toBe('none');
+    expect(viewer.setLiveStockActive).toHaveBeenLastCalledWith(false);
+    expect(viewer.setToolPosition).toHaveBeenCalledWith(12, 34, -2, expect.anything());
+
+    // Returning to Idle shows #sim-bar again
+    const backIdle = Object.assign(new bus.State(), {name: 'Idle', wpos: [12, 34, 5], sdPercent: 0});
+    Object.assign(machine.currentState, backIdle);
+    bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(backIdle, running));
+    expect(bar.style.display).toBe('');
   });
 });

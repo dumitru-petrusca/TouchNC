@@ -1,7 +1,8 @@
 import {currentState, wposToXYZ} from '../machine/machine';
 import {currentModal} from '../machine/modal';
+import {machineSettings} from '../config/machinesettings';
 import {btnClass, css, cssClass, setToggled} from '../ui/commonStyles';
-import {panel} from '../ui/ui';
+import {panel, unsafeWhileRunning} from '../ui/ui';
 import {Numpad, NumpadType} from '../ui/numpad';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {Coordinate, GCodeFile, modalChannel, programModelChannel, statusReportChannel} from '../events/eventbus';
@@ -13,11 +14,13 @@ import {chooseSimulation, SimMode} from './simMethod';
 import {Viewer3D} from './viewer3d';
 import {PreviewController} from './previewController';
 import {btnIcon, button} from '../ui/button';
-import {Icon} from '../ui/icons';
+import {Icon, svgIcon} from '../ui/icons';
 import {messages} from '../messages/messages';
 import {describeLines, Issue, MachineEnvelope, validateProgram} from './validate';
 import {machineLimits} from '../machine/machine';
 import {jobBar} from './jobBar';
+import {DEFAULT_RAPID, formatDuration, RapidRates} from './jobTime';
+import {SimPlayer, SimPlayerState} from './simPlayer';
 
 /**
  * G-code preview: 3D toolpaths plus the simulated stock after material removal.
@@ -39,12 +42,39 @@ function newFileSettings(): FileSettings {
   return {overrides: {mode: 'auto', stock: {shape: 'auto', origin: 'auto'}}, edited: new Set()};
 }
 
+const PROGRAM_LOCKED_STATES = ['Run', 'Hold', 'Door0', 'Door1'];
+
+function simRapidRates(): RapidRates {
+  const rate = (axis: string) => {
+    const v = machineSettings.getOrDefault(`/axes/${axis}/max_rate_mm_per_min`, DEFAULT_RAPID);
+    return v > 0 ? v : DEFAULT_RAPID;
+  };
+  return {x: rate('x'), y: rate('y'), z: rate('z')};
+}
+
 class ToolPathDisplay {
   private gcodeFile?: GCodeFile
   private root?: HTMLElement
   /** The viewer, the toolbar buttons and the simulation scheduling (shared with the Manual page's preview). */
   private readonly preview = new PreviewController(e => this.setStatus(`3D view unavailable: ${e}`, true))
   private status?: HTMLElement
+  private simBar?: HTMLElement
+  private simPlayBtn?: HTMLButtonElement
+  private simPrevBtn?: HTMLButtonElement
+  private simNextBtn?: HTMLButtonElement
+  private simSpeedBtn?: HTMLButtonElement
+  private simScrub?: HTMLInputElement
+  private simInfo?: HTMLElement
+  private simResetBtn?: HTMLButtonElement
+  private simLastPlaying?: boolean
+  private readonly player = new SimPlayer({
+    getViewer: () => this.viewer,
+    onChange: state => this.renderSimBar(state),
+    onExit: () => {
+      this.drawTool(wposToXYZ(currentState));
+      this.setProgress(currentState.sdPercent);
+    },
+  })
   /** The settings dialog's rows while it is open. */
   private settingsBody?: HTMLElement
   private lastStock?: StockBox
@@ -87,7 +117,10 @@ class ToolPathDisplay {
     this.status.className = statusClass.name;
     root.appendChild(this.status);
 
-
+    this.simBar = this.buildSimBar();
+    root.appendChild(this.simBar);
+    this.player.setProgramLocked(PROGRAM_LOCKED_STATES.includes(currentState.name));
+    this.renderSimBar(this.player.getState());
 
     this.root = root;
     // WebGL needs the element to be attached and sized: create the viewer lazily
@@ -330,11 +363,13 @@ class ToolPathDisplay {
     }
     if (choice.method == 'unsupported' || !stock) {
       this.stock = undefined;
+      this.player.clear();
       viewer.setStock(undefined, undefined);
       this.setStatus('Simulation not supported', false, choice.reason);
       return;
     }
     this.stock = stock;
+    this.player.load(model, stock, simRapidRates());
     viewer.setStock(stock, undefined);
     viewer.fit();
     this.setStatus('');
@@ -408,6 +443,9 @@ class ToolPathDisplay {
   }
 
   drawTool(tp: Coordinate) {
+    if (this.player.isActive) {
+      return;
+    }
     this.viewer?.setToolPosition(tp.x, tp.y, tp.z, this.lastTool);
   }
 
@@ -439,13 +477,129 @@ class ToolPathDisplay {
   }
 
   setProgress(percent: number) {
+    if (this.player.isActive) {
+      return;
+    }
     if (this.model) {
       this.viewer?.setProgress(percent > 0 ? percent / 100 * this.model.length : -1);
     }
   }
 
+  /** True when live dry-run simulation is actively replacing the static stock view. */
+  isSimulating(): boolean {
+    return this.player.isActive;
+  }
+
+  /** Stops any active dry-run simulation and restores the static finished-stock view. */
+  stopSimulation() {
+    this.player.stop();
+  }
+
+  /** Updates the {ProgramLocked} state, stopping dry-run playback and hiding #sim-bar while locked ([I1], [R157]). */
+  setProgramLocked(locked: boolean) {
+    this.player.setProgramLocked(locked);
+  }
+
+  /** Accessor for the playback controller (used by tests). */
+  simPlayer(): SimPlayer {
+    return this.player;
+  }
+
+  private buildSimBar(): HTMLElement {
+    const bar = unsafeWhileRunning(document.createElement('div'));
+    bar.id = 'sim-bar';
+    bar.className = simBarClass.name;
+    bar.style.display = 'none';
+
+    const prev = button('sim-prev-op', svgIcon(Icon.skipPrev, '1.15em', '1.15em'), 'Previous operation',
+      () => this.player.prevOp(), '', simBtnClass);
+    const play = button('sim-play', svgIcon(Icon.play, '1.15em', '1.15em'), 'Play simulation',
+      () => this.player.togglePlay(), '', simBtnClass);
+    const next = button('sim-next-op', svgIcon(Icon.skipNext, '1.15em', '1.15em'), 'Next operation',
+      () => this.player.nextOp(), '', simBtnClass);
+    const speed = button('sim-speed', '10\u00d7', 'Playback speed',
+      () => this.player.cycleSpeed(), '', simSpeedBtnClass);
+
+    const scrub = document.createElement('input');
+    scrub.id = 'sim-scrub';
+    scrub.type = 'range';
+    scrub.min = '0';
+    scrub.max = '1000';
+    scrub.step = '1';
+    scrub.value = '0';
+    scrub.title = 'Scrub simulation timeline';
+    scrub.className = simScrubClass.name;
+    scrub.oninput = () => this.player.scrubFraction(Number(scrub.value) / 1000);
+
+    const info = document.createElement('span');
+    info.id = 'sim-info';
+    info.className = simInfoClass.name;
+
+    const reset = button('sim-reset', 'Done', 'Return to finished stock',
+      () => this.player.stop(), '', simResetBtnClass);
+
+    bar.append(prev, play, next, speed, scrub, info, reset);
+    this.simPrevBtn = prev;
+    this.simPlayBtn = play;
+    this.simNextBtn = next;
+    this.simSpeedBtn = speed;
+    this.simScrub = scrub;
+    this.simInfo = info;
+    this.simResetBtn = reset;
+    this.simLastPlaying = undefined;
+    return bar;
+  }
+
+  private renderSimBar(state: SimPlayerState) {
+    if (!this.simBar) {
+      return;
+    }
+    this.simBar.style.display = state.available ? '' : 'none';
+    if (this.viewer) {
+      const targetReserved = state.available ? 54 : 0;
+      if (this.viewer.reservedBottom != targetReserved) {
+        this.viewer.reservedBottom = targetReserved;
+      }
+    }
+    if (!state.available) {
+      return;
+    }
+    if (this.simPlayBtn && this.simLastPlaying !== state.playing) {
+      this.simLastPlaying = state.playing;
+      const icon = state.playing ? Icon.pause : Icon.play;
+      this.simPlayBtn.replaceChildren(svgIcon(icon, '1.15em', '1.15em'));
+      this.simPlayBtn.title = state.playing ? 'Pause simulation' : 'Play simulation';
+      setToggled(this.simPlayBtn, state.playing);
+    }
+    if (this.simSpeedBtn) {
+      this.simSpeedBtn.textContent = `${state.speed}\u00d7`;
+    }
+    if (this.simScrub) {
+      const frac = state.totalTimeSec > 0 ? Math.max(0, Math.min(1, state.currentTimeSec / state.totalTimeSec)) : 0;
+      this.simScrub.value = String(Math.round(frac * 1000));
+    }
+    if (this.simInfo) {
+      const timeText = `${formatDuration(state.currentTimeSec)} / ${formatDuration(state.totalTimeSec)}`;
+      const opText = state.opCount > 1
+        ? `${state.opIndex + 1}/${state.opCount} ${state.opName}`
+        : (state.opName && state.opName != 'Program' ? state.opName : '');
+      this.simInfo.textContent = opText ? `${opText} \u00b7 ${timeText}` : timeText;
+      this.simInfo.title = this.simInfo.textContent;
+    }
+    if (this.simResetBtn) {
+      this.simResetBtn.disabled = !state.active;
+    }
+    if (this.simPrevBtn) {
+      this.simPrevBtn.disabled = state.opCount == 0;
+    }
+    if (this.simNextBtn) {
+      this.simNextBtn.disabled = state.opCount == 0;
+    }
+  }
+
   clear() {
     this.preview.cancelSimulation();
+    this.player.clear();
     jobBar().setModel(undefined);
     this.gcodeFile = undefined;
     this.newFile = false;
@@ -486,8 +640,12 @@ function machineEnvelope(): MachineEnvelope | undefined {
 
 export const display = new ToolPathDisplay();
 
-// the tool follows the work position, the path's colouring the SD job's progress
+// the tool follows the work position, the path's colouring the SD job's progress,
+// and dry-run simulation stops immediately whenever {ProgramLocked} becomes true ([I1], [R157]).
 statusReportChannel.register(e => {
+  if (e.nameChanged()) {
+    display.setProgramLocked(PROGRAM_LOCKED_STATES.includes(e.state.name));
+  }
   if (e.positionChanged()) {
     display.drawTool(wposToXYZ(e.state));
   }
@@ -582,4 +740,73 @@ const settingsSelectClass = cssClass("viewerSettingsSelect", css`
 /** A value the user set (not the guess). */
 const settingsEditedClass = cssClass("viewerSettingsEdited", css`
   font-weight: 700;
+`)
+
+const simBarClass = cssClass("simBar", css`
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+`)
+
+const simBtnClass = cssClass("simBtn", css`
+  width: auto;
+  min-width: 38px;
+  height: 36px;
+  padding: 0 8px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+`)
+
+const simSpeedBtnClass = cssClass("simSpeedBtn", css`
+  width: auto;
+  min-width: 52px;
+  height: 36px;
+  padding: 0 8px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+`)
+
+const simResetBtnClass = cssClass("simResetBtn", css`
+  width: auto;
+  min-width: 56px;
+  height: 36px;
+  padding: 0 10px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  font-size: 1.5rem;
+`)
+
+const simScrubClass = cssClass("simScrub", css`
+  flex: 1 1 80px;
+  min-width: 60px;
+  height: 28px;
+  margin: 0 4px;
+  cursor: pointer;
+  accent-color: #2f74d0;
+`)
+
+const simInfoClass = cssClass("simInfo", css`
+  font-size: 1.45rem;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+  flex-shrink: 1;
 `)

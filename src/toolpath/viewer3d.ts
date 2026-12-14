@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {GCodeModel, MoveKind, shankDiameterOf, Tool} from './gcodeModel';
 import {StockBox, StockMesh} from './stockBox';
+import {DexelTileMesh} from './dexelSim';
 import {cssVar} from '../ui/theme';
 import {themeChannel} from '../events/eventbus';
 
@@ -181,6 +182,9 @@ export class Viewer3D {
   private rapids?: PathLines
   private stockMesh?: THREE.Mesh
   private stockOutline?: THREE.LineSegments
+  private liveStockGroup?: THREE.Group
+  private liveStockTiles: (THREE.Mesh | undefined)[] = []
+  private liveStockMaterial?: THREE.MeshStandardMaterial
   private model?: GCodeModel
   private stock?: StockBox
   private renderQueued = false
@@ -278,6 +282,7 @@ export class Viewer3D {
   // ------------------------------------------------------------------ content
 
   setModel(model: GCodeModel | undefined) {
+    this.setLiveStockActive(false);
     this.cuts?.dispose();
     this.rapids?.dispose();
     this.cuts = this.rapids = undefined;
@@ -360,6 +365,73 @@ export class Viewer3D {
     this.applyVisibility();
   }
 
+  /**
+   * Switches between the static finished-stock mesh and chunked live Dexel simulation tiles ([R156]).
+   * Calling `setLiveStockActive(false)` disposes all tile geometries and restores the static stock.
+   */
+  setLiveStockActive(active: boolean, tileCount = 0) {
+    if (!active) {
+      if (this.liveStockGroup) {
+        for (const tile of this.liveStockTiles) {
+          if (tile) {
+            tile.geometry.dispose();
+          }
+        }
+        this.liveStockTiles = [];
+        this.liveStockGroup.clear();
+        this.scene.remove(this.liveStockGroup);
+        this.liveStockGroup = undefined;
+      }
+      if (this.liveStockMaterial) {
+        this.liveStockMaterial.dispose();
+        this.liveStockMaterial = undefined;
+      }
+      this.applyVisibility();
+      return;
+    }
+    if (!this.liveStockGroup) {
+      this.liveStockGroup = new THREE.Group();
+      this.liveStockMaterial = new THREE.MeshStandardMaterial({
+        vertexColors: true, roughness: 0.7, metalness: 0,
+      });
+      this.scene.add(this.liveStockGroup);
+    } else {
+      for (const tile of this.liveStockTiles) {
+        if (tile) {
+          tile.geometry.dispose();
+        }
+      }
+      this.liveStockGroup.clear();
+    }
+    this.liveStockTiles = new Array<THREE.Mesh | undefined>(tileCount);
+    this.applyVisibility();
+  }
+
+  /** Replaces a single dirty spatial tile mesh in the live Dexel stock group. */
+  updateLiveStockTile(data: DexelTileMesh) {
+    if (!this.liveStockGroup || !this.liveStockMaterial) {
+      return;
+    }
+    const i = data.tileIndex;
+    const prev = this.liveStockTiles[i];
+    if (prev) {
+      this.liveStockGroup.remove(prev);
+      prev.geometry.dispose();
+      this.liveStockTiles[i] = undefined;
+    }
+    if (data.positions.length > 0 && data.index.length > 0) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(data.colors, 3));
+      g.setIndex(new THREE.BufferAttribute(data.index, 1));
+      const mesh = new THREE.Mesh(g, this.liveStockMaterial);
+      this.liveStockTiles[i] = mesh;
+      this.liveStockGroup.add(mesh);
+    }
+    this.render();
+  }
+
   setToolPosition(x: number, y: number, z: number, tool: Tool) {
     this.tool.position.set(x, y, z);
     const b = this.model?.bounds;
@@ -401,11 +473,21 @@ export class Viewer3D {
     if (this.rapids) {
       this.rapids.object.visible = this.visibility.rapids;
     }
-    if (this.stockMesh) {
-      this.stockMesh.visible = this.visibility.stock;
-    }
-    if (this.stockOutline) {
-      this.stockOutline.visible = this.visibility.stock && !this.stockMesh;
+    if (this.liveStockGroup) {
+      this.liveStockGroup.visible = this.visibility.stock;
+      if (this.stockMesh) {
+        this.stockMesh.visible = false;
+      }
+      if (this.stockOutline) {
+        this.stockOutline.visible = false;
+      }
+    } else {
+      if (this.stockMesh) {
+        this.stockMesh.visible = this.visibility.stock;
+      }
+      if (this.stockOutline) {
+        this.stockOutline.visible = this.visibility.stock && !this.stockMesh;
+      }
     }
     this.render();
   }
@@ -518,7 +600,7 @@ export class Viewer3D {
  * The tool as a solid of revolution: the cutting part (tip shape, then the cutting diameter) up to
  * `height`, and with `shankDiameter` the shank above it (a narrower neck for Woodruff cutters).
  */
-function toolGeometry(tool: Tool, height: number, shankDiameter?: number): THREE.BufferGeometry {
+export function toolGeometry(tool: Tool, height: number, shankDiameter?: number): THREE.BufferGeometry {
   const R = tool.diameter / 2;
   const pts: THREE.Vector2[] = [new THREE.Vector2(0, 0)];
   const arc = (cx: number, r: number) => {  // quarter circle from the bottom (cx, 0) out to (cx + r, r)

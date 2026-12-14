@@ -1344,13 +1344,16 @@ def gouge_check_op(spec, op, tool, st):
             for idx_s, (si, h0, h1, rad, r_eff, z0, z1) in enumerate(active_slices):
                 st.check_budget()
                 is_cap = si == len(prof) - 1 and z1 >= z_cap - 1e-6
+                lv_eff = lv_in
                 if is_cap:
                     key = (round(h0, 6), round(rad, 6))
                     prev_xy = seen_xy.get(key)
-                    if prev_xy is not None and all(_piece_xy_key(pc) in prev_xy for pc in lv_in):
-                        continue
+                    if prev_xy is not None:
+                        lv_eff = [pc for pc in lv_in if _piece_xy_key(pc) not in prev_xy]
+                        if not lv_eff:
+                            continue
                 polys = []
-                for pc in lv_in:
+                for pc in lv_eff:
                     polys.extend(_piece_polys(pc, r_eff))
                 if not polys:
                     continue
@@ -1359,7 +1362,7 @@ def gouge_check_op(spec, op, tool, st):
                     continue
                 if is_cap:
                     key = (round(h0, 6), round(rad, 6))
-                    seen_xy.setdefault(key, set()).update(_piece_xy_key(pc) for pc in lv_in)
+                    seen_xy.setdefault(key, set()).update(_piece_xy_key(pc) for pc in lv_eff)
                     prev = swept_union.get(key)
                     if prev is not None:
                         swept_union[key] = _area_op(prev, region, 0)
@@ -1374,7 +1377,7 @@ def gouge_check_op(spec, op, tool, st):
                     op_bands.append(_band(E, z0, z1, tol))
                 if z0 >= bb.ZMax:
                     continue
-                may_hit = hit_flags[idx_s] if hit_flags is not None else _level_mesh_prefilter(mesh, lv_in, [(z0, z1, r_eff)])[0]
+                may_hit = hit_flags[idx_s] if hit_flags is not None else _level_mesh_prefilter(mesh, lv_eff, [(z0, z1, r_eff)])[0]
                 if not may_hit:
                     continue
                 solids = []
@@ -1919,6 +1922,23 @@ def target_faces(spec, faces, shape, edge_objs):
         f = faces[fid - 1]
         fz = f.BoundBox.ZMax
         if is_outside_outline and is_horizontal_plane(f):
+            # Inside contour on a pocket floor face (walls rising from OuterWire): target those
+            # rising walls rather than any downward through-bore opening.
+            if t_type == "contour" and side == "inside" and is_horizontal_plane(f, 1):
+                rising_outer = set()
+                for e in f.OuterWire.Edges:
+                    for g in _faces_sharing(shape, faces, e, exclude=fid):
+                        gf = faces[g - 1]
+                        if not is_horizontal_plane(gf) and gf.BoundBox.ZMax > fz + 0.05:
+                            rising_outer.add(g)
+                if rising_outer:
+                    ids.update(rising_outer)
+                    for e in f.Edges:
+                        for g in _faces_sharing(shape, faces, e, exclude=fid):
+                            gf = faces[g - 1]
+                            if not is_horizontal_plane(gf) and gf.BoundBox.ZMax > fz + 0.05:
+                                ids.add(g)
+                    continue
             inner = [w for w in f.Wires if not w.isSame(f.OuterWire)]
             wires = inner if (t_type == "contour" and side == "inside" and inner) else [f.OuterWire]
             found_hanging = False
@@ -2429,10 +2449,10 @@ def is_internal_cylinder(face):
 # ---- Adaptive clearing ([R153]) ---------------------------------------------------------------
 ADAPTIVE_TOOL_TYPES = ("FLAT", "BULL")
 ADAPTIVE_DEFAULT_STEPOVER = 20.0
-ADAPTIVE_TOLERANCE_MM = 0.08     # mm: fast Adaptive2d calculation while staying well within 0.02 mm wall accuracy
+ADAPTIVE_TOLERANCE = 0.12        # dimensionless Adaptive2d speed-vs-accuracy slider (FreeCAD default 0.1)
 ADAPTIVE_KEEP_DOWN_RATIO = 3.0   # keep tool down on cleared-area links up to 3x direct distance
 ADAPTIVE_HELIX_RAMP_ANGLE = 5.0  # deg: helical ramp entry angle
-ADAPTIVE_LIFT_DISTANCE = 0.0     # mm: stay at cut level on cleared links (matches FreeCAD default)
+ADAPTIVE_LIFT_DISTANCE = 0.25    # mm: small Z lift on cleared rapid links so tool doesn't drag on floor
 
 
 # ---- Chamfer ([R131]) -------------------------------------------------------------------------
@@ -2982,6 +3002,28 @@ def main():
                 op = configure_face(helper_faces2, bool(raised_slices), "_full")
         return op
 
+    def find_rising_outer_wall_top(floor_ids, floor_z):
+        """Max Z of non-horizontal walls rising above `floor_z` within 2 topological hops of
+        `floor_ids`' outer wires (handles floor fillets -> vertical wall). Returns None when no
+        walls rise from the outer perimeter (e.g. a part's top face)."""
+        seen_ids = set(floor_ids)
+        rising_tops = []
+        f_edges = [e for i in floor_ids for e in faces[i - 1].OuterWire.Edges]
+        for _ in range(2):
+            nxt = []
+            for idx, f in enumerate(faces, 1):
+                if idx in seen_ids:
+                    continue
+                if f.BoundBox.ZMax > floor_z + 0.05 and not is_horizontal_plane(f, +1) and not is_horizontal_plane(f, -1):
+                    if any(any(fe.isSame(we) for fe in f_edges) for we in f.Edges):
+                        seen_ids.add(idx)
+                        rising_tops.append(f.BoundBox.ZMax)
+                        nxt.append(f)
+            if not nxt:
+                break
+            f_edges = [e for f in nxt for e in f.Edges]
+        return max(rising_tops) if rising_tops else None
+
     def build_pocket_op(spec, label_default, face_ids, edge_names_list, edge_objs):
         """Builds a FreeCAD Path.Op.PocketShape operation for `pocket` and open `slot` ([R118], [R121])."""
         import Path.Op.PocketShape as PocketOp
@@ -3190,7 +3232,41 @@ def main():
         if str(spec.get("cutDirection") or "climb").lower() == "conventional":
             spec["_message"] = "Adaptive clearing always uses climb milling."
 
-        def configure_and_recompute(base_pair, explicit_start, target_final, op_name_suffix=""):
+        def make_tube_cleared_2d(z, clip_faces=None):
+            """2D pre-cleared polygon(s) for a `tube` stock's open center bore ([R153]).
+            FreeCAD's Path.Op.Adaptive ignores holes in the middle of stock; passing the open
+            bore as `clearedArea` lets Adaptive2d plunge in air and spiral smoothly outward
+            instead of trapping it behind a fake inner island."""
+            if str(setup.get("stockShape") or "").lower() != "tube" or not setup.get("stockInnerDiameterMm"):
+                return []
+            inner_r = float(setup["stockInnerDiameterMm"]) / 2.0
+            if inner_r <= 0.5:
+                return []
+            cx = (float(sb_min[0]) + float(sb_max[0])) / 2.0
+            cy = (float(sb_min[1]) + float(sb_max[1])) / 2.0
+            bore_face = Part.Face(Part.Wire(Part.makeCircle(inner_r, FreeCAD.Vector(cx, cy, z))))
+            if clip_faces:
+                try:
+                    clip_shape = Part.makeCompound(clip_faces) if len(clip_faces) > 1 else clip_faces[0]
+                    common = bore_face.common(clip_shape)
+                    if common.isNull() or not common.Faces or common.Area < 0.5:
+                        return []
+                    region_faces = [f for f in common.Faces if f.Area >= 0.5]
+                except Exception:
+                    region_faces = [bore_face]
+            else:
+                region_faces = [bore_face]
+            out_wires = []
+            for rf in region_faces:
+                pts = []
+                for e in rf.OuterWire.Edges:
+                    for p in e.discretize(Deflection=0.05)[:-1]:
+                        pts.append([float(p.x), float(p.y)])
+                if len(pts) >= 3:
+                    out_wires.append(pts)
+            return out_wires
+
+        def configure_and_recompute(base_pair, explicit_start, target_final, op_name_suffix="", extra_cleared_2d=None):
             op = AdaptiveOp.Create(f"Op{spec['id']}{op_name_suffix}", parentJob=job)
             op.Label = str(spec.get("name") or f"Adaptive {spec['id']}")
             op.ToolController = tc_for(spec)
@@ -3199,7 +3275,7 @@ def main():
             op.OperationType = "Clearing"
             op.UseOutline = side == "Outside"
             op.FinishingProfile = True
-            op.Tolerance = ADAPTIVE_TOLERANCE_MM
+            op.Tolerance = ADAPTIVE_TOLERANCE
             op.StepOverPercent = stepover
             op.StockToLeave = stock_leave
             op.KeepToolDownRatio = keep_down
@@ -3213,7 +3289,17 @@ def main():
                 clear_expr(op, "StartDepth", explicit_start)
             if target_final is not None:
                 clear_expr(op, "FinalDepth", target_final)
-            doc.recompute()
+            if extra_cleared_2d:
+                orig_get_cleared = AdaptiveOp.get_cleared_area
+                def _get_cleared_with_extra(op_proxy, op_obj, path_arr, z_ovr=None):
+                    return orig_get_cleared(op_proxy, op_obj, path_arr, z_ovr) + extra_cleared_2d
+                AdaptiveOp.get_cleared_area = _get_cleared_with_extra
+                try:
+                    doc.recompute()
+                finally:
+                    AdaptiveOp.get_cleared_area = orig_get_cleared
+            else:
+                doc.recompute()
             return op
 
         if side == "Outside":
@@ -3355,52 +3441,35 @@ def main():
 
         if coplanar_floors:
             floor_z = min(faces[i - 1].BoundBox.ZMin for i in floor_ids)
-            helper_faces, used_helper, used_skip = build_open_sky_pocket_faces(
-                floor_ids, floor_z, explicit_start, tool_dia, stock_leave, use_tube_skip=True
+            # Do NOT punch a fake inner island for tube stock: pass the open bore via clearedArea
+            # so Adaptive2d plunges in air and spirals smoothly outward instead of trochoidal loops.
+            helper_faces, used_helper, _ = build_open_sky_pocket_faces(
+                floor_ids, floor_z, explicit_start, tool_dia, stock_leave, use_tube_skip=False
             )
             if used_helper and helper_faces:
                 helper = doc.addObject("Part::Feature", f"AdaptiveGeo_{spec['id']}")
                 helper.Shape = Part.makeCompound(helper_faces) if len(helper_faces) > 1 else helper_faces[0]
                 job.Model.addObject(helper)
-                op = configure_and_recompute(
+                tube_cleared = make_tube_cleared_2d(floor_z, helper_faces)
+                return configure_and_recompute(
                     (helper, [f"Face{i}" for i in range(1, len(helper_faces) + 1)]),
                     explicit_start,
                     target_final,
+                    extra_cleared_2d=tube_cleared,
                 )
-                cut_cnt = sum(1 for c in op.Path.Commands if c.Name in ("G1", "G01", "G2", "G02", "G3", "G03"))
-                if cut_cnt == 0 and used_skip:
-                    op.Active = False
-                    helper_faces2, used2, _ = build_open_sky_pocket_faces(
-                        floor_ids, floor_z, explicit_start, tool_dia, stock_leave, use_tube_skip=False
-                    )
-                    if used2 and helper_faces2:
-                        helper2 = doc.addObject("Part::Feature", f"AdaptiveGeo_{spec['id']}_full")
-                        helper2.Shape = Part.makeCompound(helper_faces2) if len(helper_faces2) > 1 else helper_faces2[0]
-                        job.Model.addObject(helper2)
-                        return configure_and_recompute(
-                            (helper2, [f"Face{i}" for i in range(1, len(helper_faces2) + 1)]),
-                            explicit_start,
-                            target_final,
-                            "_full",
-                        )
-                return op
+            tube_cleared = make_tube_cleared_2d(floor_z, [faces[i - 1] for i in floor_ids])
+            return configure_and_recompute((model, adap_sub), explicit_start, target_final, extra_cleared_2d=tube_cleared)
 
         if not face_ids and edge_objs:
-            loop_faces = build_edge_loop_air_skip_faces(edge_objs, tool_dia, stock_leave)
-            if loop_faces:
-                helper = doc.addObject("Part::Feature", f"AdaptiveGeo_{spec['id']}")
-                helper.Shape = Part.makeCompound(loop_faces) if len(loop_faces) > 1 else loop_faces[0]
-                job.Model.addObject(helper)
-                op = configure_and_recompute(
-                    (helper, [f"Face{i}" for i in range(1, len(loop_faces) + 1)]),
-                    explicit_start,
-                    target_final,
-                )
-                cut_cnt = sum(1 for c in op.Path.Commands if c.Name in ("G1", "G01", "G2", "G02", "G3", "G03"))
-                if cut_cnt > 0:
-                    return op
-                op.Active = False
-                return configure_and_recompute((model, adap_sub), explicit_start, target_final, "_full")
+            tube_cleared = []
+            try:
+                wires = [Part.Wire(es) for es in Part.sortEdges(list(edge_objs))]
+                closed = [w for w in wires if w.isClosed()]
+                if len(closed) == 1 and closed[0].BoundBox.ZLength <= 0.05:
+                    tube_cleared = make_tube_cleared_2d(closed[0].BoundBox.ZMax, [Part.Face(closed[0])])
+            except Exception:
+                pass
+            return configure_and_recompute((model, adap_sub), explicit_start, target_final, extra_cleared_2d=tube_cleared)
 
         return configure_and_recompute((model, adap_sub), explicit_start, target_final)
 
@@ -3546,27 +3615,30 @@ def main():
         want = "right" if str(spec.get("cutDirection") or "climb").lower() == "climb" else "left"
         stepdown = float(spec["stepdownMm"]) if spec.get("stepdownMm") is not None and float(spec["stepdownMm"]) > 0 else None
         ops = []
-        chains = []
+        chains = []  # (deburr_w, x_depth, idxs, edges, is_closed_loop, open_group_id)
+        next_open_group = 1
         for deburr_w, x_depth, idxs in groups:
             idxs_set = set(idxs)
             for chain in Part.sortEdges([shape_idx.edges[i - 1] for i in idxs]):
                 # sortEdges returns (re-oriented) copies: map them back to the model's edges
                 chain = [shape_idx.find_by_geom(ce, idxs_set) for ce in chain]
-                # Deburr only follows the first edge of an OPEN multi-edge chain: give it one edge at a
-                # time (closed loops, e.g. a pocket rim or hole, are followed whole)
+                # Deburr only follows the first edge of an OPEN multi-edge chain: compute each edge
+                # individually, then stitch connected edges back into one continuous pass ([R131]).
                 try:
                     closed = len(chain) > 1 and Part.Wire(chain).isClosed()
                 except Exception:
                     closed = False
                 if closed or len(chain) == 1:
-                    chains.append((deburr_w, x_depth, idxs, chain, closed))
+                    chains.append((deburr_w, x_depth, idxs, chain, closed, 0))
                 else:
-                    chains.extend((deburr_w, x_depth, idxs, [e], False) for e in chain)
+                    gid = next_open_group
+                    next_open_group += 1
+                    chains.extend((deburr_w, x_depth, idxs, [e], False, gid) for e in chain)
         # Create all Deburr ops with analytically predicted Direction (offsetWireCompat returns
         # closed multi-edge loops climb-oriented for CW, while open wires and single-edge full
         # circles have material on the left for CW -> CCW for climb) and recompute once!
         op_meta = []
-        for deburr_w, x_depth, idxs, chain, is_closed_loop in chains:
+        for deburr_w, x_depth, idxs, chain, is_closed_loop, open_gid in chains:
             n = len(ops) + 1
             op = DeburrOp.Create(f"Op{spec['id']}_{n}", parentJob=job)
             op.Label = str(spec.get("name") or f"Chamfer {spec['id']}") + (f" {n}" if n > 1 else "")
@@ -3583,11 +3655,11 @@ def main():
             ops.append(op)
             z_edge = max(e.BoundBox.ZMax for e in chain)
             on_face = idxs is not sharp  # bottom edges of chamfer faces: the part lies under the slope
-            op_meta.append((op, z_edge, x_depth * tan_h, on_face))
+            op_meta.append((op, z_edge, x_depth * tan_h, on_face, open_gid))
         if ops:
             doc.recompute()
         flipped = []
-        for op, z_edge, off, on_face in op_meta:
+        for op, z_edge, off, on_face, _gid in op_meta:
             side = chamfer_material_side(op, z_edge, off, on_face)
             if side is not None and side != want:
                 op.Direction = "CCW" if op.Direction == "CW" else "CW"
@@ -3600,6 +3672,172 @@ def main():
                 side = chamfer_material_side(op, z_edge, off, on_face)
                 if side != want:
                     raise ValueError(f"Could not find the open side of the chamfer edges at Z{z_edge:.3f} (is the edge between a top face and a wall?).")
+
+        def stitch_open_chain_ops(chain_items, chain_num):
+            """Stitches per-edge Deburr ops from one open chain into a single continuous CustomOp
+            so connected edges cut without retracting and re-plunging at every vertex ([R131])."""
+            import Path.Op.Custom as CustomOp
+
+            segs = []
+            clearance_z = stock_z_top + 5.0
+            safe_z = None
+            v_feed = float(tc.VertFeed.Value) if getattr(tc, "VertFeed", None) else 2.5
+            h_feed = float(tc.HorizFeed.Value) if getattr(tc, "HorizFeed", None) else 5.0
+            z_edge_ref = max(it[1] for it in chain_items)
+            off_ref = max(it[2] for it in chain_items)
+
+            for sub_op, _ze, _of, _onf, _g in chain_items:
+                cx = cy = cz = None
+                cur_seg = None
+                for c in sub_op.Path.Commands:
+                    nm = c.Name
+                    p = c.Parameters
+                    nx = float(p["X"]) if "X" in p else cx
+                    ny = float(p["Y"]) if "Y" in p else cy
+                    nz = float(p["Z"]) if "Z" in p else cz
+                    if nm in ("G0", "G00"):
+                        if cur_seg is not None:
+                            if cur_seg["cmds"]:
+                                segs.append(cur_seg)
+                            cur_seg = None
+                        if "Z" in p:
+                            if nz > clearance_z:
+                                clearance_z = nz
+                            if nz > z_edge_ref + 0.1 and (safe_z is None or nz < safe_z):
+                                safe_z = nz
+                    elif nm in ("G1", "G01", "G2", "G02", "G3", "G03"):
+                        has_xy = ("X" in p or "Y" in p)
+                        has_z = ("Z" in p)
+                        if nm in ("G1", "G01") and has_z and not has_xy and (cz is None or nz < cz - 1e-5):
+                            if cur_seg is not None and cur_seg["cmds"]:
+                                segs.append(cur_seg)
+                            if "F" in p and float(p["F"]) > 0:
+                                v_feed = float(p["F"])
+                            cur_seg = {"z": nz, "start": (cx, cy), "end": (cx, cy), "cmds": []}
+                        elif has_xy and cur_seg is not None:
+                            if "F" in p and float(p["F"]) > 0:
+                                h_feed = float(p["F"])
+                            if cur_seg["start"][0] is None:
+                                cur_seg["start"] = (nx, ny)
+                            cur_seg["cmds"].append((nm, dict(p)))
+                            cur_seg["end"] = (nx, ny)
+                    cx, cy, cz = nx, ny, nz
+                if cur_seg is not None and cur_seg["cmds"]:
+                    segs.append(cur_seg)
+
+            if not segs:
+                return None
+
+            if safe_z is None:
+                safe_z = min(clearance_z, z_edge_ref + 3.0)
+            bridge_tol = max(0.25, 2.5 * off_ref + 0.05)
+
+            def gap_dist(a, b):
+                return math.hypot(a["end"][0] - b["start"][0], a["end"][1] - b["start"][1])
+
+            def can_join(a, b):
+                d = gap_dist(a, b)
+                if d <= 0.05:
+                    return True
+                if d <= bridge_tol:
+                    mx = 0.5 * (a["end"][0] + b["start"][0])
+                    my = 0.5 * (a["end"][1] + b["start"][1])
+                    try:
+                        return not shape.isInside(FreeCAD.Vector(mx, my, z_edge_ref - 0.05), 0.01, True)
+                    except Exception:
+                        return False
+                return False
+
+            def fmt_cmd(nm, params):
+                parts = [nm]
+                for k in ("X", "Y", "Z", "I", "J", "K", "F"):
+                    if k in params:
+                        parts.append(f"{k}{float(params[k]):.4f}")
+                return " ".join(parts)
+
+            by_z = {}
+            for s in segs:
+                by_z.setdefault(round(s["z"], 3), []).append(s)
+
+            lines = [f"G0 Z{clearance_z:.4f}"]
+            for z_key in sorted(by_z.keys(), reverse=True):
+                rem = list(by_z[z_key])
+                while rem:
+                    # Prefer a segment with no predecessor in rem (the open chain's true start)
+                    start_idx = next(
+                        (i for i, s in enumerate(rem) if not any(can_join(o, s) for j, o in enumerate(rem) if j != i)),
+                        0,
+                    )
+                    run = [rem.pop(start_idx)]
+                    while rem:
+                        cur = run[-1]
+                        cands = [(gap_dist(cur, s), i) for i, s in enumerate(rem) if can_join(cur, s)]
+                        if not cands:
+                            break
+                        cands.sort(key=lambda t: t[0])
+                        run.append(rem.pop(cands[0][1]))
+                    s0 = run[0]
+                    cut_z = s0["z"]
+                    lines.append(f"G0 X{s0['start'][0]:.4f} Y{s0['start'][1]:.4f}")
+                    lines.append(f"G0 Z{safe_z:.4f}")
+                    lines.append(f"G1 Z{cut_z:.4f} F{v_feed:.4f}")
+                    for idx_s, seg in enumerate(run):
+                        if idx_s > 0:
+                            prev_end = run[idx_s - 1]["end"]
+                            if math.hypot(prev_end[0] - seg["start"][0], prev_end[1] - seg["start"][1]) > 1e-4:
+                                lines.append(f"G1 X{seg['start'][0]:.4f} Y{seg['start'][1]:.4f} F{h_feed:.4f}")
+                        for nm, params in seg["cmds"]:
+                            p = dict(params)
+                            if "F" not in p:
+                                p["F"] = h_feed
+                            lines.append(fmt_cmd(nm, p))
+                    lines.append(f"G0 Z{clearance_z:.4f}")
+
+            stitched = CustomOp.Create(f"Op{spec['id']}_C{chain_num}", parentJob=job)
+            stitched.Label = str(spec.get("name") or f"Chamfer {spec['id']}") + (f" {chain_num}" if chain_num > 1 else "")
+            stitched.ToolController = tc
+            stitched.Gcode = lines
+            return stitched
+
+        # Stitch each multi-edge open chain into one continuous CustomOp and remove per-edge Deburr ops
+        final_ops = []
+        open_groups = {}
+        for item in op_meta:
+            gid = item[4]
+            if gid == 0:
+                final_ops.append(item[0])
+            else:
+                if gid not in open_groups:
+                    open_groups[gid] = []
+                    final_ops.append(("open", gid))
+                open_groups[gid].append(item)
+
+        if open_groups:
+            stitched_any = False
+            resolved = []
+            chain_counter = 0
+            for entry in final_ops:
+                if isinstance(entry, tuple) and entry[0] == "open":
+                    chain_counter += 1
+                    items = open_groups[entry[1]]
+                    stitched = stitch_open_chain_ops(items, chain_counter)
+                    if stitched is not None:
+                        stitched_any = True
+                        resolved.append(stitched)
+                        for sub_op, *_ in items:
+                            try:
+                                job.Operations.Group = [o for o in job.Operations.Group if o != sub_op]
+                                doc.removeObject(sub_op.Name)
+                            except Exception:
+                                sub_op.Active = False
+                    else:
+                        resolved.extend(it[0] for it in items)
+                else:
+                    resolved.append(entry)
+            if stitched_any:
+                doc.recompute()
+            ops = resolved
+
         cut_z = [float(c.Parameters["Z"]) for o in ops for c in o.Path.Commands
                  if c.Name in ("G1", "G2", "G3") and "Z" in c.Parameters]
         widths = ([f"{width:.3f} mm"] if sharp else []) + [
@@ -4146,18 +4384,68 @@ def main():
                 op = ProfileOp.Create(f"Op{spec['id']}", parentJob=job)
                 op.Label = str(spec.get("name") or f"Contour {spec['id']}")
                 op.ToolController = tc_for(spec)
-                # FreeCAD Path.Op.Profile ignores edges whenever any Face is also in Base.
-                # When explicit contour edges are given, pass ONLY those edges to Base (any lower
-                # faceIds, e.g. a pocket floor, act as a depth reference rather than the XY outline).
-                contour_sub = edge_names_list if edge_names_list else [f"Face{i}" for i in face_ids]
-                if contour_sub:
-                    op.Base = [(model, contour_sub)]
 
                 side = "Inside" if str(spec.get("side") or "outside").lower() == "inside" else "Outside"
                 cut_dir = str(spec.get("cutDirection") or "climb").lower()
                 op.Side = side
                 op.UseComp = True
                 apply_keep_tool_down(op, spec)
+
+                # Inside contour targeted at coplanar pocket floor face(s) (walls rising from
+                # OuterWire): finish only the open-sky perimeter wall down to floor_z, clipping
+                # overhangs and ignoring downward through-bores (never gouging below floor_z).
+                pocket_floor_ids = []
+                pocket_floor_top = None
+                if side == "Inside" and not edge_names_list and face_ids:
+                    fl_ids = [i for i in face_ids if is_horizontal_plane(faces[i - 1], +1)]
+                    if fl_ids:
+                        fl_edges = [e for i in fl_ids for e in faces[i - 1].Edges]
+                        extra_non_floor = [
+                            i for i in face_ids
+                            if i not in fl_ids and not (
+                                is_vertical_wall(faces[i - 1])
+                                and any(any(fe.isSame(we) for fe in fl_edges) for we in faces[i - 1].Edges)
+                            )
+                        ]
+                        z_span = max(faces[i - 1].BoundBox.ZMax for i in fl_ids) - min(faces[i - 1].BoundBox.ZMin for i in fl_ids)
+                        if not extra_non_floor and z_span < 0.05:
+                            fl_z = min(faces[i - 1].BoundBox.ZMin for i in fl_ids)
+                            r_top = find_rising_outer_wall_top(fl_ids, fl_z)
+                            if r_top is not None:
+                                pocket_floor_ids = fl_ids
+                                pocket_floor_top = r_top
+
+                if pocket_floor_ids:
+                    floor_z = min(faces[i - 1].BoundBox.ZMin for i in pocket_floor_ids)
+                    target_final = floor_z
+                    if spec.get("depthMm") is not None and float(spec["depthMm"]) > 0:
+                        cand_start = min(stock_z_top, floor_z + float(spec["depthMm"]))
+                        ref_top = cand_start if cand_start > floor_z + 0.01 else max(pocket_floor_top, stock_z_top)
+                    else:
+                        ref_top = max(pocket_floor_top, floor_z + 0.1)
+                    t_num = int(spec["toolNumber"])
+                    tool_dia = float(tool_specs[t_num]["diameterMm"]) if t_num in tool_specs else 6.0
+                    stock_leave = max(0.0, float(spec.get("stockToLeaveMm") or 0.0))
+                    helper_faces, used_helper, _ = build_open_sky_pocket_faces(
+                        pocket_floor_ids, floor_z, ref_top, tool_dia, stock_leave, use_tube_skip=False
+                    )
+                    if used_helper and helper_faces:
+                        helper = doc.addObject("Part::Feature", f"ContourGeo_{spec['id']}")
+                        helper.Shape = Part.makeCompound(helper_faces) if len(helper_faces) > 1 else helper_faces[0]
+                        job.Model.addObject(helper)
+                        contour_sub = [f"Face{i}" for i in range(1, len(helper_faces) + 1)]
+                        op.Base = [(helper, contour_sub)]
+                    else:
+                        contour_sub = [f"Face{i}" for i in pocket_floor_ids]
+                        op.Base = [(model, contour_sub)]
+                else:
+                    # FreeCAD Path.Op.Profile ignores edges whenever any Face is also in Base.
+                    # When explicit contour edges are given, pass ONLY those edges to Base (any lower
+                    # faceIds, e.g. a pocket floor, act as a depth reference rather than the XY outline).
+                    contour_sub = edge_names_list if edge_names_list else [f"Face{i}" for i in face_ids]
+                    if contour_sub:
+                        op.Base = [(model, contour_sub)]
+
                 if side == "Outside":
                     op.Direction = "CW" if cut_dir == "climb" else "CCW"
                 else:
@@ -4172,23 +4460,26 @@ def main():
                     op.OffsetExtra = float(spec["stockToLeaveMm"])
 
                 # Compute target depths before the first recompute so Profile runs once
-                if edge_objs:
-                    ref_top = max(e.BoundBox.ZMax for e in edge_objs)
-                elif face_ids:
-                    ref_top = max(faces[i - 1].BoundBox.ZMax for i in face_ids)
-                else:
-                    ref_top = float(mb_max[2])
+                if not pocket_floor_ids:
+                    if edge_objs:
+                        ref_top = max(e.BoundBox.ZMax for e in edge_objs)
+                    elif face_ids:
+                        ref_top = max(faces[i - 1].BoundBox.ZMax for i in face_ids)
+                    else:
+                        ref_top = float(mb_max[2])
 
-                target_final = None
-                if spec.get("depthMm") is not None and float(spec["depthMm"]) > 0:
-                    target_final = ref_top - float(spec["depthMm"])
-                elif edge_objs and face_ids:
-                    floor_z = min(faces[i - 1].BoundBox.ZMin for i in face_ids)
-                    if floor_z < ref_top - 0.05:
-                        target_final = floor_z
+                    target_final = None
+                    if spec.get("depthMm") is not None and float(spec["depthMm"]) > 0:
+                        target_final = ref_top - float(spec["depthMm"])
+                    elif edge_objs and face_ids:
+                        floor_z = min(faces[i - 1].BoundBox.ZMin for i in face_ids)
+                        if floor_z < ref_top - 0.05:
+                            target_final = floor_z
 
                 if spec.get("depthMm") is not None and target_final is not None:
                     spec["_targetZMin"] = target_final  # leftover is only expected down to depthMm
+                if pocket_floor_ids:
+                    clear_expr(op, "StartDepth", ref_top)
                 if target_final is not None:
                     clear_expr(op, "FinalDepth", target_final)
 
@@ -4267,9 +4558,11 @@ def main():
                                              str(getattr(tc, "SpindleDir", "Forward")))
                 # FreeCAD makes labels unique within a document: keep the operation's own name in
                 # its comments so its blocks do not depend on the other operations of the run
+                base = str(spec.get("name") or "")
+                if base:
+                    post_blocks["name"] = base
                 for p in parts:
                     want = p.Label
-                    base = str(spec.get("name") or "")
                     if base and want != base and re.fullmatch(re.escape(base) + r"\d{3}", want):
                         post_blocks["body"] = [f"({base})" if ln == f"({want})" else ln for ln in post_blocks["body"]]
                 r["cached"] = False

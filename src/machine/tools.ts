@@ -332,16 +332,17 @@ export function formatToolSummary(n: number): string {
   const entry = tools[n];
   if (!entry || isEmpty(n) || !hasToolParams(entry)) return '';
   const bits: string[] = [];
+  if (entry.type) {
+    const label = entry.type.toLowerCase().replace(/_/g, ' ');
+    bits.push(label.charAt(0).toUpperCase() + label.slice(1));
+  }
   if (entry.diameterMm != undefined) {
     const d = mmToDisplay(entry.diameterMm).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
     bits.push(`\u00d8${d}${isInchMode() ? '"' : ''}`);
   }
-  if (entry.type) {
-    bits.push(entry.type.toLowerCase().replace(/_/g, ' '));
-  }
   if (entry.fluteLengthMm != undefined) {
     const fl = mmToDisplay(entry.fluteLengthMm).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
-    bits.push(`FL${fl}`);
+    bits.push(`\u2195${fl}${isInchMode() ? '"' : ''}`);
   }
   if (entry.flutes != undefined) {
     bits.push(`${entry.flutes}FL`);

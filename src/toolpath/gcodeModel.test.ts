@@ -274,3 +274,120 @@ describe('typed lengths', () => {
     expect(parseLength('-5')).toBeUndefined();
   });
 });
+
+describe('operation boundaries [R154]', () => {
+  test('[E85] [R154] parses explicit (OP ...) and (begin operation: ...) on the same tool', () => {
+    const gcode = [
+      '(TOOL T1 TYPE=FLAT D=6)',
+      'G21 G90',
+      '(OP Rough)',
+      'G0 Z5',
+      'G1 Z-2 F200',
+      'G1 X20 F600',
+      'G0 Z5',
+      '(OP Finish)',
+      'G0 X0 Y5',
+      'G1 Z-2.5 F200',
+      'G1 X20 F400',
+      'G0 Z5',
+      'M30',
+    ].join('\n');
+    const m = buildModel(gcode, new Coordinate(0, 0, 0));
+    expect(m.operations).toHaveLength(2);
+    expect(m.operations[0]).toMatchObject({index: 0, name: 'Rough', startMove: 0});
+    expect(m.operations[1]).toMatchObject({index: 1, name: 'Finish', startMove: m.operations[0].endMove, endMove: m.moves.length});
+    expect(m.operations[0].endTimeSec).toBeGreaterThan(0);
+    expect(m.operations[1].startTimeSec).toBeCloseTo(m.operations[0].endTimeSec, 6);
+    expect(m.operations[1].endTimeSec).toBeGreaterThan(m.operations[1].startTimeSec);
+
+    const beginOp = buildModel([
+      '(TOOL T1 TYPE=FLAT D=6)',
+      '(begin operation: Pocket)',
+      'G1 Z-2 F200',
+      'G1 X10 F500',
+      '(finish operation: Pocket)',
+      '(begin operation: Contour)',
+      'G1 X20 F500',
+      'M30',
+    ].join('\n'), new Coordinate(0, 0, 0));
+    expect(beginOp.operations.map(o => o.name)).toEqual(['Pocket', 'Contour']);
+    expect(beginOp.operations[0].endMove).toBe(beginOp.operations[1].startMove);
+    expect(beginOp.operations[1].endMove).toBe(beginOp.moves.length);
+  });
+
+  test('[E86] [R154] splits multi-tool programs on T<n> M6 and mid-program (TOOL ...) comments', () => {
+    const m6Prog = buildModel([
+      'G21 G90',
+      'T1 M6',
+      'G0 X0 Y0 Z5',
+      'G1 Z-2 F200',
+      'G1 X10 F400',
+      'G0 Z5',
+      'T2 M6',
+      'G0 X20 Y0 Z5',
+      'G1 Z-1 F200',
+      'G1 X30 F400',
+      'M30',
+    ].join('\n'), new Coordinate(0, 0, 0));
+    expect(m6Prog.operations.map(o => o.name)).toEqual(['T1', 'T2']);
+    expect(m6Prog.operations[0].startMove).toBe(0);
+    expect(m6Prog.operations[1].startMove).toBe(m6Prog.operations[0].endMove);
+    expect(m6Prog.operations[1].endMove).toBe(m6Prog.moves.length);
+
+    // TouchNC CAM assembled multi-op (same tool + tool change + metadata comments)
+    const camProg = buildModel([
+      '(STOCK L=20 W=20 H=10)',
+      'G0 G54 G17 G21 G40 G90 G94',
+      '(Machine: TouchNC FluidNC)',
+      '(T1=6mm flat 3FL)',
+      '(Fixture: G54)',
+      '(6mm flat 3FL)',
+      '(TOOL T1 TYPE=FLAT D=6.000 FL=15.000)',
+      'G90 G0 Z25.000',
+      'M9',
+      'M5',
+      'T1 M6',
+      'G90 G54',
+      'M3 S12000',
+      'G4 P3',
+      '(Pocket)',
+      'G0 Z5.000',
+      'G1 Z-2.000 F100',
+      'G1 X5.000 F800',
+      'G0 Z5.000',
+      '(Outline)',
+      'G0 X8.000 Y0.000',
+      'G1 Z-3.000 F100',
+      'G1 Y5.000 F600',
+      'G0 Z5.000',
+      '(12mm 90deg chamfer)',
+      '(TOOL T2 TYPE=CHAMFER D=12.000 ANGLE=90.00)',
+      'G90 G0 Z25.000',
+      'M9',
+      'M5',
+      'T2 M6',
+      'G90 G54',
+      'M3 S9000',
+      'G4 P3',
+      '(Chamfer)',
+      'G0 X1.000 Y1.000',
+      'G1 Z-1.100 F100',
+      'G1 X3.000 F300',
+      'G0 Z5.000',
+      'G90 G0 Z25.000',
+      'M30',
+    ].join('\n'), new Coordinate(0, 0, 0));
+    expect(camProg.operations.map(o => o.name)).toEqual(['Pocket', 'Outline', 'Chamfer']);
+    expect(camProg.operations[0].tool?.number).toBe(1);
+    expect(camProg.operations[1].tool?.number).toBe(1);
+    expect(camProg.operations[2].tool?.number).toBe(2);
+    expect(camProg.operations[0].startMove).toBe(0);
+    expect(camProg.operations[2].endMove).toBe(camProg.moves.length);
+  });
+
+  test('[R154] falls back to a single operation when no boundaries exist', () => {
+    const m = buildModel('G21 G90\nG0 X0 Y0 Z5\nG1 Z-2 F200\nG1 X10 F400\n(End of Tape)\nM30\n', new Coordinate(0, 0, 0));
+    expect(m.operations).toHaveLength(1);
+    expect(m.operations[0]).toMatchObject({index: 0, name: 'Program', startMove: 0, endMove: m.moves.length});
+  });
+});

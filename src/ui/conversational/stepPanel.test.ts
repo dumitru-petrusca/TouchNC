@@ -16,6 +16,10 @@ jest.mock('../../step/stepViewer3d', () => {
     setSimulatedStock = jest.fn();
     setSimulatedPathsVisible = jest.fn();
     setSimulatedStockVisible = jest.fn();
+    setLiveStockActive = jest.fn();
+    updateLiveStockTile = jest.fn();
+    setToolPosition = jest.fn();
+    setProgress = jest.fn();
     isSimulatedStockActive = jest.fn(() => false);
     selectFace = jest.fn();
     selectFaces = jest.fn(() => []);
@@ -160,7 +164,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].id).toBe('cam-top-bar');
     expect(rows[0].querySelector('#cam-file-bar')).not.toBeNull();
-    expect([...rows[0].querySelectorAll('button')].map(b => b.id)).toEqual(['step-open-local', 'step-open-sd', 'step-clear', 'step-download', 'cam-plan-verify', 'cam-plan-generate', 'cam-fullscreen']);
+    expect([...rows[0].querySelectorAll('button')].map(b => b.id)).toEqual(['step-open-local', 'step-open-sd', 'step-clear', 'step-download', 'cam-plan-simulate', 'cam-plan-verify', 'cam-plan-generate', 'cam-fullscreen']);
     // fullscreen stays usable while a program runs ([R16]): it is outside the locked file bar
     expect(document.getElementById('cam-fullscreen')!.closest('[data-unsafe-while-running]')).toBeNull();
     expect(rows[1].querySelector('#step-preview-3d')).not.toBeNull();
@@ -197,8 +201,9 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
 
     expect(parseSpy).toHaveBeenCalledTimes(1);
     expect(document.getElementById('step-title')!.textContent).toBe('Cube 10x10.stp');
-    expect(document.getElementById('step-meta')!.textContent).toContain('10.00 \u00d7 10.00 \u00d7 10.00 mm');
-    expect(document.getElementById('step-meta')!.textContent).toContain('1 part \u00b7 6 faces');
+    expect(document.getElementById('step-meta')).toBeNull();
+    expect(document.getElementById('step-info')!.textContent).toContain('10.00 \u00d7 10.00 \u00d7 10.00 mm');
+    expect(document.getElementById('step-info')!.textContent).toContain('1 part \u00b7 6 faces');
     expect(document.getElementById('step-empty')!.style.display).toBe('none');
     expect((document.getElementById('step-clear') as HTMLButtonElement).disabled).toBe(false);
     expect(lastViewer.setModel).toHaveBeenCalledTimes(1);
@@ -227,7 +232,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     // Switch to inches (G20): reformats dimensions & face area without re-parsing ([R99]).
     processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T1 F0 S0]');
     expect(parseSpy).toHaveBeenCalledTimes(1);
-    expect(document.getElementById('step-meta')!.textContent).toContain('0.394 \u00d7 0.394 \u00d7 0.394 in');
+    expect(document.getElementById('step-info')!.textContent).toContain('0.394 \u00d7 0.394 \u00d7 0.394 in');
     expect(faceCard.textContent).toContain('0.155 in\u00b2');
 
     // Toggle part visibility, edges, axes, and camera views ([R97], [R98]).
@@ -468,17 +473,13 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(lastViewer.selectEdges).toHaveBeenLastCalledWith([8, 9]);
     expect(lastViewer.focusSelection).toHaveBeenCalled();
 
-    // x removes operations one by one; there is no Clear plan button, and agent notes are not shown
+    // cards have no X remove button (replaced by the Unverified/verdict badge), no Clear plan button, and no agent notes
     expect(document.getElementById('cam-plan-clear')).toBeNull();
+    expect(pane.querySelector('.camPlanRemove')).toBeNull();
+    expect(pane.querySelector('.camPlanVerify')!.textContent).toBe('Unverified');
     expect(pane.textContent).not.toContain('Finish pass only');
-    (pane.querySelector('.camPlanOp .camPlanRemove') as HTMLButtonElement).click();
-    expect(plan.textContent).toBe('Plan (1)');
-    (pane.querySelector('.camPlanOp .camPlanRemove') as HTMLButtonElement).click();
-    expect(plan.textContent).toBe('Plan (0)');
 
     // a different model empties the plan ([E46])
-    await askForPlan();
-    expect(plan.textContent).toBe('Plan (2)');
     await load(CUBE_BYTES, 'cube.step');
     expect(plan.textContent).toBe('Plan (0)');
   });
@@ -826,7 +827,33 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
       expect(document.getElementById('cam-setup-pane')!.textContent).toContain('OD \u00d814.14 / ID \u00d87.07');
 
-      // 3. Tapping Clear empties the session (restart opens empty), but re-opening same file restores Plan (1)
+      // 3. Removing the only operation via the agent updates the embedded session plan so restart restores Plan (0)
+      const origFetch2 = globalThis.fetch;
+      let rmStep = 0;
+      globalThis.fetch = jest.fn(async () => {
+        rmStep++;
+        const steps = rmStep == 1
+            ? [{type: 'function_call', id: 'r1', name: 'remove_operation', arguments: {id: 1}}]
+            : [{type: 'model_output', content: [{type: 'text', text: 'Removed.'}]}];
+        return {ok: true, status: 200, json: async () => ({id: `rm${rmStep}`, steps})} as any;
+      }) as any;
+      try {
+        (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+        (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Remove op 1';
+        (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+        for (let i = 0; i < 6; i++) await flush();
+      } finally {
+        globalThis.fetch = origFetch2;
+      }
+      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
+
+      document.body.innerHTML = '';
+      mountCam();
+      for (let i = 0; i < 5; i++) await flush();
+      expect(document.getElementById('step-title')!.textContent).toBe('rounded-cube.step');
+      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
+
+      // 4. Tapping Clear empties the session (restart opens empty), and opening a plain file starts at Plan (0)
       (document.getElementById('step-clear') as HTMLButtonElement).click();
       await flush();
       expect(savedSession).toBeNull();
@@ -843,17 +870,8 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       Object.defineProperty(fileInput2, 'files', {value: [file2], configurable: true});
       fileInput2.dispatchEvent(new Event('change'));
       for (let i = 0; i < 3; i++) await flush();
-      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (1)');
-
-      // 4. Removing the only operation saves the empty plan so re-opening starts at Plan (0)
-      (document.querySelector('.camPlanOp .camPlanRemove') as HTMLButtonElement).click();
       expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
-
-      document.body.innerHTML = '';
-      mountCam();
-      for (let i = 0; i < 5; i++) await flush();
-      expect(document.getElementById('step-title')!.textContent).toBe('rounded-cube.step');
-      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
+      expect(localStorage.getItem('touchnc.cam.plans')).toBeNull();
     } finally {
       delete (window as any).touchncCam;
     }
@@ -1003,6 +1021,203 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     } finally {
       delete (window as any).touchncCam;
       replaceTools([]);
+    }
+  });
+
+  test('[R96] [U68] lazy viewer creation on activate attaches an already-loaded model, and contour cards omit Stepover', async () => {
+    setStepParserForTests(async () => roundedOcctResult);
+    const {StepPanel} = require('./stepPanel');
+    const panel = new StepPanel();
+    const {embedCamBlock, encodeCamJson} = require('../../cam/stepCamBlock');
+    const embeddedBytes = embedCamBlock(ROUNDED_BYTES, encodeCamJson({
+      format: 'touchnc-cam',
+      version: 1,
+      fileName: 'rounded-cube.step',
+      activeSetupName: 'Setup 1',
+      plan: {
+        name: 'Legacy contour with stepover',
+        setups: [{
+          name: 'Setup 1', wcs: 'G54', up: {kind: 'axis', axis: '+Z'}, rotationDeg: 0,
+          stock: {shape: 'box', mode: 'auto', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0},
+          originXY: 'centre', originZ: 'stock-top',
+        }],
+        operations: [{
+          id: 1, name: 'Finish wall', type: 'contour', setup: 'Setup 1',
+          tool: {number: 1, description: '3mm flat 2FL', diameterMm: 3, missing: false},
+          faceIds: [6], edgeIds: [], side: 'inside', cutDirection: 'climb',
+          depthMm: 10, stepdownMm: 5, stepoverPercent: 50, stockToLeaveMm: 0,
+        }],
+        nextId: 2,
+      },
+      tools: [],
+    }));
+    // Load while detached (holder.isConnected == false -> viewer not yet created)
+    lastViewer = undefined;
+    const file = new File([embeddedBytes], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => embeddedBytes.buffer.slice(0)});
+    await panel.loadLocalFile(file);
+    expect(lastViewer).toBeUndefined();
+
+    // Now attach and activate: lazy viewer creation must call setModel(model) before syncSetupOverlay()
+    document.body.append(panel.fileBar, panel.previewElement, panel.setup);
+    const rafOrig = window.requestAnimationFrame;
+    window.requestAnimationFrame = (cb: FrameRequestCallback) => { cb(0); return 1; };
+    try {
+      panel.activate();
+    } finally {
+      window.requestAnimationFrame = rafOrig;
+    }
+    expect(lastViewer).toBeDefined();
+    expect(lastViewer.setModel).toHaveBeenCalledTimes(1);
+    expect(lastViewer.setModel.mock.calls[0][0].fileName).toBe('rounded-cube.step');
+    expect(lastViewer.setSetupOverlay).toHaveBeenCalled();
+
+    // Contour op card hides stale Stepover even when loaded from an older STEP file
+    const cardText = document.querySelector('.camPlanOp')!.textContent!;
+    expect(cardText).toContain('Contour');
+    expect(cardText).toContain('Inside');
+    expect(cardText).not.toContain('Stepover');
+  });
+
+  test('[E92] [R158] [R119] Simulate button and playback bar run live Dexel simulation on CAM tab', async () => {
+    setStepParserForTests(async () => roundedOcctResult);
+    const {StepPanel} = require('./stepPanel');
+    const panel = new StepPanel();
+    document.body.append(panel.fileBar, panel.previewElement, panel.setup);
+    panel.setVisible(true);
+
+    // Outside Electron, Simulate is hidden
+    const simBtn = document.getElementById('cam-plan-simulate') as HTMLButtonElement;
+    expect(simBtn.style.display).toBe('none');
+
+    const {embedCamBlock, encodeCamJson} = require('../../cam/stepCamBlock');
+    const embeddedBytes = embedCamBlock(ROUNDED_BYTES, encodeCamJson({
+      format: 'touchnc-cam',
+      version: 1,
+      fileName: 'rounded-cube.step',
+      activeSetupName: 'Setup 1',
+      plan: {
+        name: 'Two Op Plan',
+        setups: [{
+          name: 'Setup 1', wcs: 'G54', up: {kind: 'axis', axis: '+Z'}, rotationDeg: 0,
+          stock: {shape: 'box', mode: 'auto', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0},
+          originXY: 'centre', originZ: 'stock-top',
+        }],
+        operations: [
+          {
+            id: 1, name: 'Rough contour', type: 'contour', setup: 'Setup 1',
+            tool: {number: 1, description: '3mm flat 2FL', diameterMm: 3, missing: false},
+            faceIds: [6], edgeIds: [], side: 'outside', cutDirection: 'climb', stepdownMm: 2,
+          },
+          {
+            id: 2, name: 'Inner pocket', type: 'pocket', setup: 'Setup 1',
+            tool: {number: 1, description: '3mm flat 2FL', diameterMm: 3, missing: false},
+            faceIds: [6], edgeIds: [], cutDirection: 'climb', stepdownMm: 2, stepoverPercent: 50,
+          },
+        ],
+        nextId: 3,
+      },
+      tools: [],
+    }));
+
+    const genMock = jest.fn(async (): Promise<any> => ({
+      ok: true,
+      gcode: [
+        '(STOCK L=10.000 W=10.000 H=10.000)',
+        '(TOOL T1 TYPE=FLAT D=3.000)',
+        'G21 G90 G17 G54',
+        '(OP Rough contour)',
+        'G0 Z5.000',
+        'G0 X-4.000 Y-4.000',
+        'G1 Z-2.000 F200',
+        'G1 X4.000 Y-4.000 F600',
+        'G0 Z5.000',
+        '(OP Inner pocket)',
+        'G0 X-2.000 Y-2.000',
+        'G1 Z-3.000 F200',
+        'G1 X2.000 Y2.000 F600',
+        'G0 Z5.000',
+        'M5',
+        'M30',
+        '',
+      ].join('\n'),
+      operations: [
+        {id: 1, name: 'Rough contour', status: 'ok', moves: 4},
+        {id: 2, name: 'Inner pocket', status: 'ok', moves: 4},
+      ],
+      seconds: 0.2,
+    }));
+    (window as any).touchncCam = {generateGCode: genMock};
+
+    // Use a queued rAF so SimPlayer.play() does not recurse synchronously in jsdom
+    const origRaf = (globalThis as any).requestAnimationFrame;
+    const origCancel = (globalThis as any).cancelAnimationFrame;
+    const queuedFrames = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    (globalThis as any).requestAnimationFrame = (cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      queuedFrames.set(id, cb);
+      return id;
+    };
+    (globalThis as any).cancelAnimationFrame = (id: number) => {
+      queuedFrames.delete(id);
+    };
+
+    try {
+      const file = new File([embeddedBytes], 'rounded-cube.step');
+      Object.defineProperty(file, 'arrayBuffer', {value: async () => embeddedBytes.buffer.slice(0)});
+      await panel.loadLocalFile(file);
+      await flush();
+
+      expect(simBtn.style.display).toBe('');
+      expect(simBtn.disabled).toBe(false);
+
+      // Click Simulate -> selects both ops, runs FreeCAD once, shows #step-sim-bar, starts live playback
+      simBtn.click();
+      for (let i = 0; i < 6; i++) await flush();
+
+      expect(genMock).toHaveBeenCalledTimes(1);
+      expect(document.getElementById('step-sim-bar')!.style.display).toBe('flex');
+      expect(document.getElementById('step-sim-playback')!.style.display).toBe('flex');
+      expect(document.querySelectorAll('.camPlanOpSelected')).toHaveLength(2);
+      expect(panel.camSimPlayer().isActive).toBe(true);
+      expect(panel.camSimPlayer().isPlaying).toBe(true);
+      expect(lastViewer.setLiveStockActive).toHaveBeenCalledWith(true, expect.any(Number));
+
+      // Pause and resume via #step-sim-play
+      const playBtn = document.getElementById('step-sim-play') as HTMLButtonElement;
+      expect(playBtn.title).toBe('Pause simulation');
+      playBtn.click();
+      expect(panel.camSimPlayer().isPlaying).toBe(false);
+      expect(playBtn.title).toBe('Play simulation');
+      playBtn.click();
+      expect(panel.camSimPlayer().isPlaying).toBe(true);
+
+      // Speed cycling 10x -> 25x
+      const speedBtn = document.getElementById('step-sim-speed') as HTMLButtonElement;
+      expect(speedBtn.textContent).toBe('10\u00d7');
+      speedBtn.click();
+      expect(speedBtn.textContent).toBe('25\u00d7');
+
+      // Next Op skips to Op 2 and updates #step-sim-info
+      (document.getElementById('step-sim-next-op') as HTMLButtonElement).click();
+      expect(document.getElementById('step-sim-info')!.textContent).toContain('2/2 Inner pocket');
+
+      // Switching away from CAM tab pauses live playback
+      panel.setVisible(false);
+      expect(panel.camSimPlayer().isPlaying).toBe(false);
+      panel.setVisible(true);
+
+      // Back to model stops live playback, disposes live tiles, and clears selected cards
+      (document.getElementById('step-sim-back') as HTMLButtonElement).click();
+      expect(panel.camSimPlayer().isActive).toBe(false);
+      expect(lastViewer.setLiveStockActive).toHaveBeenLastCalledWith(false);
+      expect(document.getElementById('step-sim-bar')!.style.display).toBe('none');
+      expect(document.querySelectorAll('.camPlanOpSelected')).toHaveLength(0);
+    } finally {
+      delete (window as any).touchncCam;
+      (globalThis as any).requestAnimationFrame = origRaf;
+      (globalThis as any).cancelAnimationFrame = origCancel;
     }
   });
 });

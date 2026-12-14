@@ -8,6 +8,9 @@ import {FSDialog} from '../../fs/fsdialog';
 import {serverUrl} from '../../http/http';
 import {messages} from '../../messages/messages';
 import {preferences, TAB_PREFERENCES, TAB_PROGRAM} from '../../config/preferences';
+import {machineSettings} from '../../config/machinesettings';
+import {DEFAULT_RAPID, formatDuration, RapidRates} from '../../toolpath/jobTime';
+import {SimPlayer, SimPlayerState} from '../../toolpath/simPlayer';
 import {preferencesChannel} from '../../events/eventbus';
 import {selectTab} from '../tabs';
 import {loadGeneratedGCode} from '../program';
@@ -28,7 +31,7 @@ import {applyCamWriteAction, CamAgentContext, CamWriteAction, CamWriteResult, ma
 import {CamToolBadge, runCamAgentTurn} from '../../cam/camAgent';
 import {renderMarkdown} from '../../cam/markdown';
 import {
-  addSetupCopy, emptyPlan, MachiningPlan, operationTypeLabel, PlanOperation, PlanTool, removeOperation,
+  addSetupCopy, emptyPlan, MachiningPlan, operationTypeLabel, PlanOperation, PlanTool,
   removeSetup, } from '../../cam/machiningPlan';
 import {
   CamSetup, cloneSetup, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
@@ -42,20 +45,27 @@ import {
 import {buildDeviations, planDeviation} from '../../cam/camDeviation';
 import type {DeviationVerdict, OpDeviation, PlanDeviation} from '../../cam/camDeviation';
 import {
-  clearLastCamSession, loadLastCamSession, loadModelPlan, saveLastCamSession,
-  saveModelPlan, stepFingerprint,
+  clearLastCamSession, loadLastCamSession, saveLastCamSession,
 } from '../../cam/camStorage';
 import {
   buildCamDocument, ConflictChoice, describeToolGeometry, EmbeddedPlanResult, embeddedToolsFor, matchEmbeddedTools,
   planToolImport, readEmbeddedPlan, renumberPlanTools, ToolMatch, ToolTableView,
 } from '../../cam/camEmbed';
 import {embedCamBlock, encodeCamJson, stripCamBlock} from '../../cam/stepCamBlock';
-import {LOCAL_SAVE_DEBOUNCE_MS, PlanFileIo, PlanFileSaver, PlanFileTarget} from '../../cam/camPlanFile';
+import {PlanFileIo, PlanFileSaver, PlanFileTarget} from '../../cam/camPlanFile';
 
 type CamSubTab = 'plan' | 'setup' | 'inspect';
 
 /** Stock previews kept per selection ([R119], [R133]); simulated stock meshes are large. */
 const SIM_CACHE_MAX = 8;
+
+function camSimRapidRates(): RapidRates {
+  const rate = (axis: string) => {
+    const v = machineSettings.getOrDefault(`/axes/${axis}/max_rate_mm_per_min`, DEFAULT_RAPID);
+    return v > 0 ? v : DEFAULT_RAPID;
+  };
+  return {x: rate('x'), y: rate('y'), z: rate('z')};
+}
 
 /** A tool-table change waiting for the user's Apply/Cancel ([R105]). */
 interface WriteCard {
@@ -92,12 +102,24 @@ export class StepPanel {
 
   private readonly holder = panel('', holderClass)
   private readonly titleEl = panel('step-title', titleClass, 'CAM')
-  private readonly metaEl = panel('step-meta', metaClass, '')
   private readonly alertEl = panel('step-alert', alertClass, '')
   private readonly hoverEl = panel('step-hover', hoverLabelClass, '')
   private readonly simBarEl: HTMLElement
+  private readonly simPlaybackGroup: HTMLElement
+  private readonly simPrevBtn: HTMLButtonElement
+  private readonly simPlayBtn: HTMLButtonElement
+  private readonly simNextBtn: HTMLButtonElement
+  private readonly simSpeedBtn: HTMLButtonElement
+  private readonly simScrub: HTMLInputElement
+  private readonly simInfoEl: HTMLElement
   private readonly simStockBtn: HTMLButtonElement
   private readonly simPathsBtn: HTMLButtonElement
+  private simLastPlaying?: boolean
+  private simOutcomeKey?: string
+  private readonly simPlayer = new SimPlayer({
+    getViewer: () => this.viewer,
+    onChange: state => this.renderSimPlayback(state),
+  })
   private readonly emptyEl: HTMLElement
   private readonly loadingEl = panel('step-loading', loadingClass, '')
   private readonly fileInput: HTMLInputElement
@@ -106,6 +128,8 @@ export class StepPanel {
   private readonly clearBtn: HTMLButtonElement
   /** Download the STEP file with the plan embedded, when it cannot be written back ([R144]). */
   private readonly downloadBtn: HTMLButtonElement
+  /** Run live stock-removal simulation for the active setup (Electron only), in the top bar ([R158]). */
+  private readonly simulateBtn: HTMLButtonElement
   /** Verify gouges & leftover material on demand (Electron only), in the top bar ([R146]). */
   private readonly verifyBtn: HTMLButtonElement
   /** Generate G-code (Electron only), in the top bar (#cam-file-bar). */
@@ -146,14 +170,12 @@ export class StepPanel {
   private viewerError?: string
   private model?: StepModel
   private stepBytes?: Uint8Array
-  private currentFingerprint?: string
   /** Where the plan is saved back to ([R140]-[R144]) and its saver for the current file. */
   private fileTarget: PlanFileTarget = {kind: 'none'}
   private fileSource?: { fileName: string, source: 'local' | 'sd', sourcePath?: string }
   private planFile?: PlanFileSaver
   /** The current STEP file with the current plan embedded (built lazily). */
   private planBytes?: () => Uint8Array
-  private sessionTimer?: ReturnType<typeof setTimeout>
   private restoredLastSession = false
   private selectedFaces: StepFace[] = []
   private selectedEdges: StepEdge[] = []
@@ -199,6 +221,33 @@ export class StepPanel {
     this.hoverEl.style.display = 'none';
     this.loadingEl.style.display = 'none';
 
+    this.simPrevBtn = button('step-sim-prev-op', svgIcon(Icon.skipPrev, '1.15em', '1.15em'), 'Previous operation',
+        () => this.simPlayer.prevOp(), '', simPlayBtnClass);
+    this.simPlayBtn = button('step-sim-play', svgIcon(Icon.play, '1.15em', '1.15em'), 'Play simulation',
+        () => this.simPlayer.togglePlay(), '', simPlayBtnClass);
+    this.simNextBtn = button('step-sim-next-op', svgIcon(Icon.skipNext, '1.15em', '1.15em'), 'Next operation',
+        () => this.simPlayer.nextOp(), '', simPlayBtnClass);
+    this.simSpeedBtn = button('step-sim-speed', '10\u00d7', 'Playback speed',
+        () => this.simPlayer.cycleSpeed(), '', simSpeedBtnClass);
+    this.simScrub = document.createElement('input');
+    this.simScrub.id = 'step-sim-scrub';
+    this.simScrub.type = 'range';
+    this.simScrub.min = '0';
+    this.simScrub.max = '1000';
+    this.simScrub.step = '1';
+    this.simScrub.value = '0';
+    this.simScrub.title = 'Scrub simulation timeline';
+    this.simScrub.className = simScrubClass.name;
+    this.simScrub.oninput = () => this.simPlayer.scrubFraction(Number(this.simScrub.value) / 1000);
+    this.simInfoEl = document.createElement('span');
+    this.simInfoEl.id = 'step-sim-info';
+    this.simInfoEl.className = simInfoClass.name;
+    const simSep = panel('', simBarSepClass);
+    this.simPlaybackGroup = panel('step-sim-playback', simPlaybackGroupClass, [
+      this.simPrevBtn, this.simPlayBtn, this.simNextBtn, this.simSpeedBtn, this.simScrub, this.simInfoEl, simSep,
+    ]);
+    this.simPlaybackGroup.style.display = 'none';
+
     this.simStockBtn = button('step-sim-stock', 'Stock', 'Show or hide the simulated stock', () => {
       this.simShowStock = !this.simShowStock;
       setToggled(this.simStockBtn, this.simShowStock);
@@ -213,7 +262,9 @@ export class StepPanel {
     setToggled(this.simPathsBtn, this.simShowPaths);
     const simBackBtn = button('step-sim-back', 'Back to model', 'Return to the STEP CAD model view',
         () => this.exitOpSimulation(true), '', simBarBtnClass);
-    this.simBarEl = panel('step-sim-bar', simBarClass, [this.simStockBtn, this.simPathsBtn, simBackBtn]);
+    this.simBarEl = panel('step-sim-bar', simBarClass, [
+      this.simPlaybackGroup, this.simStockBtn, this.simPathsBtn, simBackBtn,
+    ]);
     this.simBarEl.style.display = 'none';
 
     this.emptyEl = panel('step-empty', emptyClass, [
@@ -221,7 +272,7 @@ export class StepPanel {
       panel('', emptyHintClass, 'Choose a local file, browse the SD card, or drop a STEP file here'),
     ]);
 
-    const infoOverlay = panel('', infoOverlayClass, [this.titleEl, this.metaEl, this.alertEl]);
+    const infoOverlay = panel('', infoOverlayClass, [this.titleEl, this.alertEl]);
 
     const viewBtn = (id: string, title: string, icon: Icon, view: StepViewName) =>
         button(id, svgIcon(icon, '22px', '22px'), title, () => this.viewer?.setView(view), '', toolBtnClass);
@@ -277,13 +328,16 @@ export class StepPanel {
         () => this.downloadWithPlan(), '', clearBtnClass);
     this.downloadBtn.style.display = 'none';
 
+    this.simulateBtn = button('cam-plan-simulate', 'Simulate', 'Animate stock removal for the active setup',
+        () => this.simulateActiveSetup(), '', simulateBtnClass);
+    this.simulateBtn.style.display = 'none';
     this.verifyBtn = button('cam-plan-verify', 'Verify', 'Check gouges and leftover material for all supported operations',
         () => void this.verifyPlan(), '', verifyBtnClass);
     this.verifyBtn.style.display = 'none';
     this.generateBtn = button('cam-plan-generate', 'Generate G-code', 'Generate G-code via FreeCAD and open in Program',
         () => void this.generateGCode(), '', generateBtnClass);
     this.generateBtn.style.display = 'none';
-    const rightGroup = panel('', fileBarRightClass, [this.verifyBtn, this.generateBtn]);
+    const rightGroup = panel('', fileBarRightClass, [this.simulateBtn, this.verifyBtn, this.generateBtn]);
 
     this.fileBar = panel('cam-file-bar', fileBarClass,
         [this.openLocalBtn, this.openSdBtn, this.clearBtn, this.downloadBtn, rightGroup, this.fileInput]);
@@ -371,6 +425,8 @@ export class StepPanel {
     this.fileBar.style.display = visible ? '' : 'none';
     if (visible && wasHidden) {
       this.activate();
+    } else if (!visible) {
+      this.simPlayer.pause();
     }
   }
 
@@ -394,7 +450,10 @@ export class StepPanel {
       if (viewer) {
         viewer.resize();
         if (created && this.model) {
-          viewer.fit();  // keep the user's camera when coming back to the tab
+          viewer.setModel(this.model);
+          this.partVisible.forEach((vis, i) => {
+            if (!vis) viewer.setPartVisible(i, false);
+          });
           this.syncSetupOverlay();
         }
       }
@@ -419,7 +478,6 @@ export class StepPanel {
     this.exitOpSimulation(true);
     this.model = undefined;
     this.stepBytes = undefined;
-    this.currentFingerprint = undefined;
     this.fileTarget = {kind: 'none'};
     this.fileSource = undefined;
     this.planBytes = undefined;
@@ -550,12 +608,9 @@ export class StepPanel {
       return;
     }
     const model = buildStepModel(raw, fileName, source, sourcePath);
-    const fingerprint = stepFingerprint(geometry);
     const embedded = readEmbeddedPlan(bytes, model);
     let restored: { plan: MachiningPlan, activeSetupName?: string } | undefined;
     let renumbered = false;
-    let migratedFromStorage = false;
-    let skipped = false;
     if (embedded.status == 'ok') {
       const imported = await this.importEmbeddedPlan(token, embedded, fileName);
       if (token != this.loadToken) {
@@ -564,19 +619,10 @@ export class StepPanel {
       if (imported) {
         restored = {plan: imported.plan, activeSetupName: embedded.activeSetupName};
         renumbered = imported.renumbered;
-      } else {
-        skipped = true;  // Skip plan: the model opens with a fresh plan ([R139])
       }
     } else if (embedded.status == 'invalid') {
       console.log(`CAM block of ${fileName} ignored: ${embedded.reason}`);
       messages.warning(`${fileName}: CAM plan in the file is unreadable; ignored.`);
-    }
-    if (!skipped && !restored) {
-      restored = loadModelPlan(fingerprint, model);
-      // Migrate a localStorage-only plan into a plain STEP file on the normal save schedule ([R138]).
-      if (restored && embedded.status == 'none') {
-        migratedFromStorage = true;
-      }
     }
     this.closePlanFile();
     this.loading = false;
@@ -587,7 +633,6 @@ export class StepPanel {
     this.exitOpSimulation(true);
     this.model = model;
     this.stepBytes = geometry;
-    this.currentFingerprint = fingerprint;
     this.fileSource = {fileName, source, sourcePath};
     this.fileTarget = planFileTargetFor(source, sourcePath);
     this.planBytes = () => bytes;
@@ -618,15 +663,8 @@ export class StepPanel {
     this.renderState();
     if (renumbered) {
       this.persistPlan();  // the plan's tools were renumbered ([R139])
-    } else {
-      if (migratedFromStorage) {
-        const build = this.planBytesBuilder();
-        this.planBytes = build;
-        this.planFile?.changed(build);
-      }
-      if (!fromRestore) {
-        void saveLastCamSession({fileName, source, sourcePath, bytes});
-      }
+    } else if (!fromRestore) {
+      void saveLastCamSession({fileName, source, sourcePath, bytes});
     }
   }
 
@@ -670,16 +708,15 @@ export class StepPanel {
   }
 
   /**
-   * Saves the current plan everywhere it lives ([R120], [R136]): `localStorage`, the STEP file
-   * (through the saver's timing rules) and the last-session copy.
+   * Saves the current plan into the STEP file (through the saver's timing rules) and refreshes the
+   * last-session copy with the latest plan embedded ([R120], [R136]).
    */
   private persistPlan() {
-    if (!this.model || !this.currentFingerprint || !this.stepBytes) return;
-    saveModelPlan(this.currentFingerprint, this.model.fileName, this.plan, this.activeSetupName);
+    if (!this.model || !this.stepBytes) return;
     const build = this.planBytesBuilder();
     this.planBytes = build;
     this.planFile?.changed(build);
-    this.scheduleSessionSave();
+    void this.saveSessionNow();
   }
 
   /** Builds (lazily, once) the STEP file with the current plan embedded ([R136]). */
@@ -692,18 +729,8 @@ export class StepPanel {
     return () => (memo ??= embedCamBlock(geometry, json));
   }
 
-  private scheduleSessionSave() {
-    clearTimeout(this.sessionTimer);
-    this.sessionTimer = setTimeout(() => {
-      this.sessionTimer = undefined;
-      void this.saveSessionNow();
-    }, LOCAL_SAVE_DEBOUNCE_MS);
-  }
-
   /** The last-session copy with the latest plan, its real target and pending state ([R143]). */
   private saveSessionNow(): Promise<void> {
-    clearTimeout(this.sessionTimer);
-    this.sessionTimer = undefined;
     if (!this.fileSource || !this.planBytes) return Promise.resolve();
     const t = this.planFile?.target ?? this.fileTarget;
     return saveLastCamSession({
@@ -720,10 +747,6 @@ export class StepPanel {
     const saver = this.planFile;
     if (!saver) return;
     this.planFile = undefined;
-    if (this.sessionTimer) {
-      clearTimeout(this.sessionTimer);
-      this.sessionTimer = undefined;
-    }
     void saver.flush('close').finally(() => saver.dispose());
   }
 
@@ -1057,60 +1080,106 @@ export class StepPanel {
     }
   }
 
-  /** Per-face details of an op's deviation for the plan status line ([R126]). */
-  private deviationDetails(d: OpDeviation): string {
-    const inches = isInchMode();
-    const len = (mm: number) => `${formatStepLength(mm, inches)} ${inches ? 'in' : 'mm'}`;
-    const bits = [`${d.opName}: ${VERDICT_LABELS[d.verdict]}${d.reason ? ` \u2014 ${d.reason}` : ''}`];
-    if (d.note) bits.push(d.note);
-    if (d.leftover?.worst && d.leftover.maxMm != undefined && d.leftover.maxMm > (d.leftover.robustMaxMm ?? d.leftover.maxMm)) {
-      const w = d.leftover.worst;
-      bits.push(`raw max ${len(w.leftoverMm)}${w.faceId ? ` on Face #${w.faceId}` : ''} at X${formatStepLength(w.xMm, inches)} Y${formatStepLength(w.yMm, inches)} Z${formatStepLength(w.zMm, inches)}`);
-    }
-    if (d.gouge && d.gouge.volumeMm3 > 0) {
-      bits.push(...d.gouge.locations.slice(0, 2).map(l =>
-        `gouge ${len(l.depthMm ?? d.gouge!.maxDepthMm)} at X${formatStepLength(l.xMm, inches)} Y${formatStepLength(l.yMm, inches)} Z${formatStepLength(l.zMinMm, inches)}${l.line ? ` (line ${l.line})` : ''}`));
-    }
-    for (const f of (d.leftover?.faces ?? []).filter(f => f.inTolPercent < 100).slice(0, 3)) {
-      bits.push(`Face #${f.faceId} ${f.kind}: max ${len(f.robustMaxMm ?? f.maxMm)}, ${Math.round(f.inTolPercent)}% in tol${f.restPercent + f.undercutPercent >= 50 ? ' (rest material)' : ''}`);
-    }
-    return bits.join(' \u00b7 ');
-  }
-
-  /** The compact verification row under an op card's parameter table ([R126]). */
-  private renderVerifyRow(d: OpDeviation): HTMLElement {
-    const inches = isInchMode();
-    const len = (mm: number) => `${formatStepLength(mm, inches)} ${inches ? 'in' : 'mm'}`;
-    const badge = panel('', verifyBadgeClasses[d.verdict], VERDICT_LABELS[d.verdict]);
-    badge.classList.add('camVerifyBadge');
-    badge.title = [d.reason, d.note].filter(Boolean).join(' \u00b7 ');
+  /** Clickable verification status pill in an op card's header ([R127]). */
+  private renderVerifyBadge(op: PlanOperation, num: number, d: OpDeviation | undefined): HTMLButtonElement {
+    const verdict = d ? d.verdict : 'unverified';
+    const label = d ? VERDICT_LABELS[d.verdict] : 'Unverified';
+    const badge = document.createElement('button');
+    badge.type = 'button';
+    badge.textContent = label;
+    badge.className = `${verifyBadgeClasses[verdict].name} camPlanVerify camVerifyBadge`;
+    badge.dataset.verdict = verdict;
+    badge.title = d
+        ? ([d.reason, d.note].filter(Boolean).join(' \u00b7 ') || 'Click for verification details')
+        : 'Not verified yet \u2014 click for details';
     badge.onclick = ev => {
       ev.stopPropagation();
-      this.planStatus = {kind: d.verdict == 'pass' ? 'info' : 'error', text: this.deviationDetails(d)};
-      this.renderPlan();
+      this.openVerifyDialog(op, num, d);
     };
-    const items: HTMLElement[] = [badge];
-    if (d.gouge) items.push(panel('', verifyItemClass, `Gouge ${len(d.gouge.maxDepthMm)}`));
-    if (d.leftover?.checked && d.leftover.maxMm != undefined) {
-      // robust headline ([R128]); the raw max and its location are in the tooltip and details
-      const robust = d.leftover.robustMaxMm ?? d.leftover.maxMm;
-      const left = panel('', verifyItemClass, `Leftover max ${len(robust)}`);
-      const w = d.leftover.worst;
-      left.title = `Raw max ${len(d.leftover.maxMm)}${w?.faceId ? ` on Face #${w.faceId}` : ''}${w ? ` at X${formatStepLength(w.xMm, inches)} Y${formatStepLength(w.yMm, inches)} Z${formatStepLength(w.zMm, inches)}` : ''}`;
-      items.push(left);
-      items.push(panel('', verifyItemClass, `Tolerance ${Math.round(d.leftover.inTolPercent ?? 0)}%`));
+    return badge;
+  }
+
+  /** Modal dialog with full verification details for one operation ([R127]). */
+  private openVerifyDialog(op: PlanOperation, num: number, d: OpDeviation | undefined) {
+    const inches = isInchMode();
+    const unit = inches ? 'in' : 'mm';
+    const len = (mm: number) => `${formatStepLength(mm, inches)} ${unit}`;
+    const verdict = d ? d.verdict : 'unverified';
+    const verdictLabel = d ? VERDICT_LABELS[d.verdict] : 'Unverified';
+
+    const statusPill = panel('', verifyBadgeClasses[verdict], verdictLabel);
+    statusPill.dataset.verdict = verdict;
+    const bodyChildren: HTMLElement[] = [
+      panel('', verifyDialogHeadClass, [
+        statusPill,
+        ...(d?.reason ? [panel('', verifyDialogReasonClass, d.reason)] : []),
+      ]),
+    ];
+
+    if (d) {
+      const rows: [string, string][] = [];
+      if (d.gouge) rows.push(['Gouge', len(d.gouge.maxDepthMm)]);
+      if (d.leftover?.checked && d.leftover.maxMm != undefined) {
+        const robust = d.leftover.robustMaxMm ?? d.leftover.maxMm;
+        rows.push(['Leftover max', len(robust)]);
+        const w = d.leftover.worst;
+        if (w) {
+          rows.push([
+            'Raw max',
+            `${len(d.leftover.maxMm)}${w.faceId ? ` (Face #${w.faceId})` : ''} at X${formatStepLength(w.xMm, inches)} Y${formatStepLength(w.yMm, inches)} Z${formatStepLength(w.zMm, inches)}`,
+          ]);
+        }
+        rows.push(['Tolerance', `${Math.round(d.leftover.inTolPercent ?? 0)}% (\u00b1${len(d.toleranceMm)})`]);
+      }
+      for (const l of d.leftover?.leftForLater ?? []) {
+        const pos = this.plan.operations.findIndex(o => o.id == l.id);
+        rows.push([`Left for op ${pos >= 0 ? pos + 1 : l.id}`, `\u2192 ${len(l.robustMaxMm)} (${l.name})`]);
+      }
+      if (d.note) rows.push(['Note', d.note]);
+      if (rows.length > 0) {
+        bodyChildren.push(panel('', verifyDialogGridClass, rows.flatMap(([k, v]) => [
+          panel('', planOpLabelClass, k),
+          panel('', verifyDialogValueClass, v),
+        ])));
+      }
+      if (d.gouge && d.gouge.volumeMm3 > 0 && d.gouge.locations.length > 0) {
+        bodyChildren.push(panel('', verifyDialogSubheadClass, 'Gouge locations'));
+        for (const l of d.gouge.locations.slice(0, 5)) {
+          bodyChildren.push(panel('', verifyDialogLineClass,
+              `Gouge ${len(l.depthMm ?? d.gouge.maxDepthMm)} at X${formatStepLength(l.xMm, inches)} Y${formatStepLength(l.yMm, inches)} Z${formatStepLength(l.zMinMm, inches)}${l.line ? ` (line ${l.line})` : ''}`));
+        }
+      }
+      const badFaces = (d.leftover?.faces ?? []).filter(f => f.inTolPercent < 100).slice(0, 5);
+      if (badFaces.length > 0) {
+        bodyChildren.push(panel('', verifyDialogSubheadClass, 'Out-of-tolerance faces'));
+        for (const f of badFaces) {
+          bodyChildren.push(panel('', verifyDialogLineClass,
+              `Face #${f.faceId} (${f.kind}): max ${len(f.robustMaxMm ?? f.maxMm)}, ${Math.round(f.inTolPercent)}% in tol${f.restPercent + f.undercutPercent >= 50 ? ' \u00b7 rest material' : ''}`));
+        }
+      }
+    } else {
+      const msg = getCamBridge()
+          ? 'This operation has not been verified yet. Tap Verify to run gouge and leftover checks for this setup.'
+          : 'This operation has not been verified yet. Verification runs in the TouchNC desktop app.';
+      bodyChildren.push(dialogMessage(msg));
     }
-    for (const l of d.leftover?.leftForLater ?? []) {
-      const pos = this.plan.operations.findIndex(o => o.id == l.id);
-      const later = panel('', verifyItemClass, `\u2192 ${len(l.robustMaxMm)} left for op ${pos >= 0 ? pos + 1 : l.id}`);
-      later.classList.add('camVerifyLater');
-      later.title = l.name;
-      items.push(later);
+
+    const body = panel('cam-verify-dialog', verifyDialogBodyClass, bodyChildren);
+    const actions: HTMLButtonElement[] = [];
+    let shell!: DialogShell;
+    if (!d && getCamBridge() && SUPPORTED_GENERATE_TYPES.has(op.type) && !this.verifying && !machineLocked()) {
+      actions.push(dialogButton('cam-verify-dialog-run', 'Verify', () => {
+        shell.close();
+        void this.verifyPlan();
+      }, 'primary'));
     }
-    const row = panel('', verifyRowClass, items);
-    row.classList.add('camPlanVerify');
-    row.dataset.verdict = d.verdict;
-    return row;
+    actions.push(dialogButton('cam-verify-dialog-close', 'Close', () => shell.close()));
+    shell = new DialogShell({
+      title: `${num} \u00b7 ${op.name}`,
+      body,
+      actions,
+      contentCss: verifyDialogClass,
+    });
   }
 
   // ---- AI Assistant chat execution
@@ -1263,7 +1332,6 @@ export class StepPanel {
 
     if (!this.model) {
       this.titleEl.textContent = 'CAM';
-      this.metaEl.textContent = '';
       this.infoEl.replaceChildren();
       this.faceInfoEl.replaceChildren();
       this.partsEl.replaceChildren();
@@ -1280,7 +1348,6 @@ export class StepPanel {
     const edgeLabel = `${m.edges.length} ${m.edges.length == 1 ? 'edge' : 'edges'}`;
 
     this.titleEl.textContent = m.fileName;
-    this.metaEl.textContent = `${dx} \u00d7 ${dy} \u00d7 ${dz} ${unit} \u00b7 ${partLabel} \u00b7 ${faceLabel}`;
 
     const srcText = m.source == 'sd' ? `SD: ${m.sourcePath ?? m.fileName}` : 'Local file';
     const fmtRange = (a: number, b: number) => `${formatStepLength(a, inches)} .. ${formatStepLength(b, inches)} ${unit}`;
@@ -1834,10 +1901,17 @@ export class StepPanel {
     this.lookupCachedChecks();
   }
 
-  /** Exits simulated stock preview and returns the 3D viewport to the STEP CAD model ([R119]). */
+  /** Accessor for the CAM live-simulation playback controller (used by tests). */
+  camSimPlayer(): SimPlayer {
+    return this.simPlayer;
+  }
+
+  /** Exits simulated stock preview and returns the 3D viewport to the STEP CAD model ([R119], [R158]). */
   private exitOpSimulation(clearSelectedOps: boolean) {
     ++this.simToken;
     this.simActive = false;
+    this.simOutcomeKey = undefined;
+    this.simPlayer.clear();
     this.simBarEl.style.display = 'none';
     if (!this.loading) {
       this.loadingEl.style.display = 'none';
@@ -1847,6 +1921,32 @@ export class StepPanel {
       this.selectedOpIds.clear();
       this.renderPlan();
     }
+  }
+
+  private renderSimPlayback(state: SimPlayerState) {
+    this.simPlaybackGroup.style.display = state.available ? 'flex' : 'none';
+    this.simBarEl.classList.toggle(simBarWideClass.name, state.available);
+    if (!state.available) {
+      return;
+    }
+    if (this.simLastPlaying !== state.playing) {
+      this.simLastPlaying = state.playing;
+      const icon = state.playing ? Icon.pause : Icon.play;
+      this.simPlayBtn.replaceChildren(svgIcon(icon, '1.15em', '1.15em'));
+      this.simPlayBtn.title = state.playing ? 'Pause simulation' : 'Play simulation';
+      setToggled(this.simPlayBtn, state.playing);
+    }
+    this.simSpeedBtn.textContent = `${state.speed}\u00d7`;
+    const frac = state.totalTimeSec > 0 ? Math.max(0, Math.min(1, state.currentTimeSec / state.totalTimeSec)) : 0;
+    this.simScrub.value = String(Math.round(frac * 1000));
+    const timeText = `${formatDuration(state.currentTimeSec)} / ${formatDuration(state.totalTimeSec)}`;
+    const opText = state.opCount > 1
+        ? `${state.opIndex + 1}/${state.opCount} ${state.opName}`
+        : (state.opName && state.opName != 'Program' ? state.opName : '');
+    this.simInfoEl.textContent = opText ? `${opText} \u00b7 ${timeText}` : timeText;
+    this.simInfoEl.title = this.simInfoEl.textContent;
+    this.simPrevBtn.disabled = state.opCount == 0;
+    this.simNextBtn.disabled = state.opCount == 0;
   }
 
   /** The selection's preview cache key: its FreeCAD request payloads ([R119], [R133]). */
@@ -1871,9 +1971,11 @@ export class StepPanel {
     }
   }
 
-  private applyOpSimulation(outcome: Extract<OpSimOutcome, { ok: true }>) {
+  private applyOpSimulation(outcome: Extract<OpSimOutcome, { ok: true }>, key?: string, autoPlay = false) {
     const viewer = this.ensureViewer();
+    this.simPlayer.clear();
     this.simActive = true;
+    this.simOutcomeKey = key;
     this.hoverEl.style.display = 'none';
     viewer?.setSimulatedStock({
       evalSetup: outcome.evalSetup,
@@ -1889,6 +1991,44 @@ export class StepPanel {
     setToggled(this.simStockBtn, this.simShowStock);
     setToggled(this.simPathsBtn, this.simShowPaths);
     this.simBarEl.style.display = 'flex';
+    this.simPlayer.load(outcome.gcodeModel, outcome.stockBox, camSimRapidRates());
+    if (autoPlay) {
+      this.simPlayer.play();
+    }
+  }
+
+  /** Selects all supported operations of the active setup, simulates them, and starts live playback ([R158]). */
+  private simulateActiveSetup() {
+    if (this.generating || this.verifying || !this.model || !this.stepBytes || !getCamBridge()) {
+      return;
+    }
+    let ops = setupOperations(this.plan, this.activeSetupName);
+    if (ops.length == 0) {
+      const found = this.plan.setups.find(s => setupOperations(this.plan, s.name).length > 0);
+      if (!found) {
+        return;
+      }
+      this.activeSetupName = found.name;
+      this.syncSetupOverlay();
+      this.renderSetup();
+      ops = setupOperations(this.plan, found.name);
+    }
+    if (this.subTab != 'plan') {
+      this.subTab = 'plan';
+      this.syncSubTabs();
+    }
+    this.selectedOpIds = new Set(ops.map(o => o.id));
+    this.planStatus = undefined;
+    this.renderPlan();
+
+    const key = this.opsSimCacheKey(ops);
+    if (this.simActive && key && this.simOutcomeKey == key) {
+      if (!this.simPlayer.isPlaying) {
+        this.simPlayer.play();
+      }
+      return;
+    }
+    this.runOpSimulation(ops, ops, key, true);
   }
 
   /** Highlights the union of faces & edges of the given operations on the STEP CAD model. */
@@ -1950,15 +2090,22 @@ export class StepPanel {
 
     this.planStatus = undefined;
     this.renderPlan();
+    this.runOpSimulation(supported, selectedOps, this.opsSimCacheKey(supported), false);
+  }
 
-    const key = this.opsSimCacheKey(supported);
+  private runOpSimulation(
+      supported: PlanOperation[],
+      selectedOps: PlanOperation[],
+      key: string | undefined,
+      autoPlay: boolean,
+  ) {
     const cached = key ? this.simCacheGet(key) : undefined;
     if (cached) {
       ++this.simToken;
       if (!this.loading) {
         this.loadingEl.style.display = 'none';
       }
-      this.applyOpSimulation(cached.outcome);
+      this.applyOpSimulation(cached.outcome, key, autoPlay);
       return;
     }
 
@@ -1996,7 +2143,7 @@ export class StepPanel {
         this.renderPlan();
         return;
       }
-      this.applyOpSimulation(outcome);
+      this.applyOpSimulation(outcome, key, autoPlay);
     });
   }
 
@@ -2021,12 +2168,7 @@ export class StepPanel {
     }
 
     plan.operations.forEach((op, i) => {
-      const remove = button('', '\u00d7', `Remove ${op.name}`, ev => {
-        ev?.stopPropagation?.();
-        const res = removeOperation(this.plan, {id: op.id});
-        if (res.ok) this.setPlan(res.plan);
-      }, '', miniBtnClass);
-      remove.classList.add('camPlanRemove');
+      const badge = this.renderVerifyBadge(op, i + 1, this.opDeviation(op));
 
       // label/value table: type, setup and tool on full rows, parameters two per row
       const cell = (label: string, value: string, wide = false, valueClass = planOpValueClass) => {
@@ -2039,11 +2181,13 @@ export class StepPanel {
       if (op.side && op.type != 'chamfer' && op.type != 'face' && op.type != 'drill' && op.type != 'spot_drill' && op.type != 'bore') params.push(['Side', op.side == 'inside' ? 'Inside' : 'Outside']);  // chamfer/face/drill/bore ignore side ([R131], [R147], [R149], [R151])
       if (op.cutDirection && op.type != 'drill' && op.type != 'spot_drill') params.push(['Cut', op.cutDirection == 'conventional' ? 'Conv' : 'Climb']);
       if (op.depthMm != undefined) params.push(['Depth', len(op.depthMm)]);
-      if (op.peckDepthMm != undefined) params.push(['Peck', len(op.peckDepthMm)]);
-      if (op.chamferWidthMm != undefined) params.push(['Chamfer', len(op.chamferWidthMm)]);
-      if (op.extraDepthMm != undefined) params.push(['Extra depth', len(op.extraDepthMm)]);
+      if (op.peckDepthMm != undefined && op.type == 'drill') params.push(['Peck', len(op.peckDepthMm)]);
+      if (op.chamferWidthMm != undefined && op.type == 'chamfer') params.push(['Chamfer', len(op.chamferWidthMm)]);
+      if (op.extraDepthMm != undefined && op.type == 'chamfer') params.push(['Extra depth', len(op.extraDepthMm)]);
       if (op.stepdownMm != undefined) params.push(['Stepdown', len(op.stepdownMm)]);
-      if (op.stepoverPercent != undefined) params.push(['Stepover', `${Math.round(op.stepoverPercent)}%`]);
+      if (op.stepoverPercent != undefined && op.type != 'contour' && op.type != 'chamfer' && op.type != 'drill' && op.type != 'spot_drill') {
+        params.push(['Stepover', `${Math.round(op.stepoverPercent)}%`]);
+      }
       if (op.stockToLeaveMm != undefined) params.push(['Leave', len(op.stockToLeaveMm)]);
       if (op.toleranceMm != undefined) params.push(['Tol', `\u00b1${len(op.toleranceMm)}`]);
       if (op.keepToolDown === false) params.push(['Retract', 'Each pass']);
@@ -2062,10 +2206,9 @@ export class StepPanel {
         panel('', planOpHeadClass, [
           panel('', planOpNumClass, String(i + 1)),
           panel('', planOpNameClass, op.name),
-          remove,
+          badge,
         ]),
         table,
-        ...(this.opDeviation(op) ? [this.renderVerifyRow(this.opDeviation(op)!)] : []),
       ]);
       card.classList.add('camPlanOp');
       card.dataset.opId = String(op.id);
@@ -2088,10 +2231,16 @@ export class StepPanel {
     this.planListEl.scrollTop = scrollTop;
   }
 
-  /** Verify & Generate G-code in the top bar: shown only in Electron, enabled with a supported operation. */
+  /** Simulate, Verify & Generate G-code in the top bar: shown only in Electron, enabled with a supported operation. */
   private updateGenerateButton() {
     const hasBridge = !!getCamBridge();
     const hasSupported = this.plan.operations.some(o => SUPPORTED_GENERATE_TYPES.has(o.type));
+    this.simulateBtn.style.display = hasBridge ? '' : 'none';
+    this.simulateBtn.title = hasSupported
+        ? 'Animate live stock removal for the active setup'
+        : 'Add a face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to simulate';
+    this.simulateBtn.disabled = this.verifying || this.generating || !hasSupported || !this.model || !this.stepBytes;
+
     this.verifyBtn.style.display = hasBridge ? '' : 'none';
     this.verifyBtn.textContent = this.verifying ? 'Verifying\u2026' : 'Verify';
     this.verifyBtn.title = hasSupported
@@ -2165,8 +2314,19 @@ export class StepPanel {
       return;
     }
 
+    // Ensure the controller tool table has been read at least once (e.g. immediate click right after startup)
+    if (!toolTableReported) {
+      await Promise.race([
+        refreshTools().catch(() => undefined),
+        new Promise<void>(resolve => setTimeout(resolve, 2000)),
+      ]);
+      if (this.generating || this.verifying || !this.model || !this.stepBytes || machineLocked()) {
+        return;
+      }
+    }
+
     // Check program tools against the controller's tool table before generating ([R116]):
-    // if every program tool is identical to its slot, preserve the table and all measured offsets;
+    // if every program tool matches its slot's geometry and material, preserve the table and all measured offsets;
     // if any tool is missing or different, warn before replacing the table when offsets exist.
     let shouldReplaceTools = true;
     const prebuilt = buildContourRequests(this.plan, this.model, this.stepBytes);
@@ -2535,13 +2695,6 @@ const titleClass = cssClass("stepPreviewTitle", css`
   line-height: 1.2;
 `)
 
-const metaClass = cssClass("stepPreviewMeta", css`
-  font-size: 1.5rem;
-  color: var(--muted);
-  line-height: 1.2;
-  font-variant-numeric: tabular-nums;
-`)
-
 const hoverLabelClass = cssClass("stepHoverLabel", css`
   position: absolute;
   left: 8px;
@@ -2565,19 +2718,83 @@ const simBarClass = cssClass("stepSimBar", css`
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 5px 8px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--viewer-bg) 88%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--viewer-bg) 92%, transparent);
   border: 1px solid var(--border);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
   max-width: calc(100% - 16px);
   box-sizing: border-box;
 `)
 
+const simBarWideClass = cssClass("stepSimBarWide", css`
+  right: 8px;
+`)
+
+const simPlaybackGroupClass = cssClass("stepSimPlayback", css`
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 0;
+  min-width: 0;
+`)
+
+const simPlayBtnClass = cssClass("stepSimPlayBtn", css`
+  width: auto;
+  min-width: 32px;
+  height: 30px;
+  padding: 0 6px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+`)
+
+const simSpeedBtnClass = cssClass("stepSimSpeedBtn", css`
+  width: auto;
+  min-width: 44px;
+  height: 30px;
+  padding: 0 6px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+`)
+
+const simScrubClass = cssClass("stepSimScrub", css`
+  flex: 1 1 60px;
+  min-width: 50px;
+  height: 24px;
+  margin: 0 2px;
+  cursor: pointer;
+  accent-color: #2f74d0;
+`)
+
+const simInfoClass = cssClass("stepSimInfo", css`
+  font-size: 1.3rem;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
+  flex-shrink: 1;
+`)
+
+const simBarSepClass = cssClass("stepSimBarSep", css`
+  width: 1px;
+  height: 20px;
+  background: var(--border);
+  margin: 0 2px;
+  flex-shrink: 0;
+`)
+
 const simBarBtnClass = cssClass("stepSimBarBtn", css`
   width: auto;
-  height: 28px;
-  padding: 0 10px;
+  height: 30px;
+  padding: 0 9px;
   font-size: 1.35rem;
   flex-shrink: 0;
 `)
@@ -2696,6 +2913,11 @@ const clearBtnClass = cssClass("stepClearBtn", css`
   padding: 0 6px;
 `)
 
+const simulateBtnClass = cssClass("camSimulateBtn", css`
+  font-weight: 600;
+  padding: 0 8px;
+`)
+
 const verifyBtnClass = cssClass("camVerifyBtn", css`
   font-weight: 600;
   padding: 0 8px;
@@ -2715,12 +2937,16 @@ const fileBarRightClass = cssClass("camFileBarRight", css`
   gap: 10px;
 `)
 
+cssClass("camFileBar .camSimulateBtn", css`
+  width: 135px;
+`)
+
 cssClass("camFileBar .camVerifyBtn", css`
-  width: 140px;
+  width: 125px;
 `)
 
 cssClass("camFileBar .camGenerateBtn", css`
-  width: 240px;
+  width: 225px;
 `)
 
 
@@ -3242,60 +3468,128 @@ const VERDICT_LABELS: Record<DeviationVerdict, string> = {
   pass: 'Pass', leftover: 'Leftover', gouge: 'Gouge', unchecked: 'Unchecked',
 };
 
-const verifyRowClass = cssClass("camPlanVerifyRow", css`
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  margin-top: 3px;
-  font-size: 1.25rem;
-  font-variant-numeric: tabular-nums;
-`)
-
-const verifyItemClass = cssClass("camPlanVerifyItem", css`
-  color: var(--muted);
-  white-space: nowrap;
-`)
-
-
-const verifyBadgeClasses: Record<DeviationVerdict, ReturnType<typeof cssClass>> = {
+const verifyBadgeClasses: Record<DeviationVerdict | 'unverified', ReturnType<typeof cssClass>> = {
   pass: cssClass("camVerifyPass", css`
-    padding: 1px 8px;
+    padding: 2px 9px;
     border-radius: 10px;
+    border: none;
+    font-family: inherit;
+    font-size: 1.15rem;
+    line-height: 1.3;
     font-weight: 700;
     cursor: pointer;
     white-space: nowrap;
+    flex-shrink: 0;
     color: #052e16;
     background: #22c55e;
   `),
   leftover: cssClass("camVerifyLeftover", css`
-    padding: 1px 8px;
+    padding: 2px 9px;
     border-radius: 10px;
+    border: none;
+    font-family: inherit;
+    font-size: 1.15rem;
+    line-height: 1.3;
     font-weight: 700;
     cursor: pointer;
     white-space: nowrap;
+    flex-shrink: 0;
     color: #451a03;
     background: #f59e0b;
   `),
   gouge: cssClass("camVerifyGouge", css`
-    padding: 1px 8px;
+    padding: 2px 9px;
     border-radius: 10px;
+    border: none;
+    font-family: inherit;
+    font-size: 1.15rem;
+    line-height: 1.3;
     font-weight: 700;
     cursor: pointer;
     white-space: nowrap;
+    flex-shrink: 0;
     color: #ffffff;
     background: #dc2626;
   `),
   unchecked: cssClass("camVerifyUnchecked", css`
-    padding: 1px 8px;
+    padding: 2px 9px;
     border-radius: 10px;
+    border: none;
+    font-family: inherit;
+    font-size: 1.15rem;
+    line-height: 1.3;
     font-weight: 700;
     cursor: pointer;
     white-space: nowrap;
+    flex-shrink: 0;
     color: #e5e7eb;
     background: #6b7280;
   `),
+  unverified: cssClass("camVerifyUnverified", css`
+    padding: 2px 9px;
+    border-radius: 10px;
+    border: 1px solid var(--card-border);
+    font-family: inherit;
+    font-size: 1.15rem;
+    line-height: 1.3;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    color: var(--muted);
+    background: transparent;
+  `),
 };
+
+const verifyDialogClass = cssClass("camVerifyDialog", css`
+  width: min(520px, 92vw);
+`)
+
+const verifyDialogBodyClass = cssClass("camVerifyDialogBody", css`
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 1.35rem;
+`)
+
+const verifyDialogHeadClass = cssClass("camVerifyDialogHead", css`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+`)
+
+const verifyDialogReasonClass = cssClass("camVerifyDialogReason", css`
+  color: var(--fg);
+  font-weight: 600;
+`)
+
+const verifyDialogGridClass = cssClass("camVerifyDialogGrid", css`
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  font-variant-numeric: tabular-nums;
+`)
+
+const verifyDialogValueClass = cssClass("camVerifyDialogValue", css`
+  color: var(--fg);
+  word-break: break-word;
+`)
+
+const verifyDialogSubheadClass = cssClass("camVerifyDialogSubhead", css`
+  margin-top: 4px;
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+`)
+
+const verifyDialogLineClass = cssClass("camVerifyDialogLine", css`
+  color: var(--fg);
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+`)
 
 
 

@@ -13,6 +13,10 @@ jest.mock('../../step/stepViewer3d', () => {
     setSimulatedStock = jest.fn();
     setSimulatedPathsVisible = jest.fn();
     setSimulatedStockVisible = jest.fn();
+    setLiveStockActive = jest.fn();
+    updateLiveStockTile = jest.fn();
+    setToolPosition = jest.fn();
+    setProgress = jest.fn();
     isSimulatedStockActive = jest.fn(() => false);
     selectFace = jest.fn();
     selectFaces = jest.fn(() => []);
@@ -75,7 +79,7 @@ import {State, StatusReportEvent, statusReportChannel} from '../../events/eventb
 import {emptyPlan, MachiningPlan, setPlan} from '../../cam/machiningPlan';
 import {buildCamDocument, embedCamDocument, EmbeddedTool} from '../../cam/camEmbed';
 import {embedCamBlock, stripCamBlock} from '../../cam/stepCamBlock';
-import {loadModelPlan, saveModelPlan, stepFingerprint} from '../../cam/camStorage';
+import {stepFingerprint} from '../../cam/camStorage';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const occtImportJs: () => Promise<{
@@ -157,13 +161,12 @@ function readBlob(blob: Blob): Promise<Uint8Array> {
 }
 
 describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
-  test('[R138] [R144] [R120] an embedded plan wins over localStorage; a browser-local file offers Download with the current plan embedded', async () => {
-    const other = plan(1, 'Reference endmill', {type: 'FLAT', diameterMm: 10});
-    saveModelPlan(stepFingerprint(ROUNDED), 'rounded-cube.step', {...other, operations: other.operations.slice(0, 1)});
+  test('[R138] [R144] [R120] an embedded plan loads from the STEP file; a browser-local file offers Download with the current plan embedded', async () => {
     mountCam();
     await loadLocal(embedded());
     expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (2)');
     expect(document.getElementById('cam-plan-pane')!.textContent).toContain('Ball pocket');
+    expect(localStorage.getItem('touchnc.cam.plans')).toBeNull();
 
     const download = document.getElementById('step-download') as HTMLButtonElement;
     expect(download.style.display).toBe('');
@@ -183,18 +186,22 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     expect(download.style.display).toBe('none');
   });
 
-  test('[E74] [R138] [M19] a malformed CAM block is ignored with a warning and the localStorage plan loads', async () => {
-    const p = plan(1, 'Reference endmill', {type: 'FLAT', diameterMm: 10});
-    saveModelPlan(stepFingerprint(ROUNDED), 'rounded-cube.step', p);
+  test('[E74] [R138] [M19] a malformed CAM block is ignored with a warning and opens with guessed Setup 1 and Plan (0)', async () => {
     const warn = jest.spyOn(messages, 'warning');
     mountCam();
     await loadLocal(embedCamBlock(ROUNDED, '{"format":"touchnc-cam","version":1,"plan":{"na'), 'Body.STEP');
     expect(warn).toHaveBeenCalledWith('Body.STEP: CAM plan in the file is unreadable; ignored.');
-    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (2)');
+    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
   });
 
   test('[E75] [R139] [M20] a different tool in the slot asks: Use T4 adds it there and renumbers; Overwrite T3 replaces T3; Skip plan writes nothing', async () => {
     processTools('[TOOLS:1,Reference endmill,0;2,3mm flat,0;3,3mm drill,0;4,--,0;5,--,0]');
+    let savedSession: any = null;
+    (window as any).touchncCam = {
+      saveSession: jest.fn(async (s: any) => { savedSession = s; return true; }),
+      loadSession: jest.fn(async () => savedSession),
+      clearSession: jest.fn(async () => { savedSession = null; return true; }),
+    };
     mountCam();
     const send = sendCommandAndGetStatus as jest.Mock;
 
@@ -210,9 +217,10 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     expect(send).toHaveBeenCalledWith('$T4=6mm ball 2FL,0');
     expect(send.mock.calls.some(c => String(c[0]).startsWith('$T3='))).toBe(false);
     expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (2)');
-    // the renumbered plan is saved
-    const saved = loadModelPlan(stepFingerprint(ROUNDED), buildStepModel(rounded, 'rounded-cube.step', 'local'));
-    expect(saved!.plan.operations.map(o => o.tool.number)).toEqual([4, 4]);
+    // the renumbered plan is embedded in the saved session copy
+    expect(savedSession).toBeTruthy();
+    expect(latin1(savedSession.bytes)).toContain('"number":4');
+    expect(latin1(savedSession.bytes)).not.toContain('"number":3');
 
     // Overwrite T3
     processTools('[TOOLS:3,3mm drill,0;4,--,0]');
@@ -326,9 +334,8 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     expect(Buffer.from(stripCamBlock(sdFile)).equals(Buffer.from(ROUNDED))).toBe(true);
   });
 
-  test('[R138] [R140] [R143] opening a plain STEP file with an existing localStorage plan migrates it into the file on save/close', async () => {
-    const p = plan(1, 'Reference endmill', {type: 'FLAT', diameterMm: 10});
-    saveModelPlan(stepFingerprint(ROUNDED), 'rounded-cube.step', p);
+  test('[R138] [R140] [R143] opening a plain STEP file ignores any legacy localStorage plan and writes edits to the STEP file on close', async () => {
+    localStorage.setItem('touchnc.cam.plans', JSON.stringify({[stepFingerprint(ROUNDED)]: {version: 1, plan: plan(1, 'Reference endmill', {type: 'FLAT', diameterMm: 10})}}));
     let flushBeforeClose: (() => Promise<void>) | undefined;
     const bridge = {
       grantFile: jest.fn(async () => '/cad/rounded-cube.step'),
@@ -341,14 +348,16 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     (window as any).touchncCam = bridge;
     mountCam();
     await loadLocal(ROUNDED);
-    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (2)');
+    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
+    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+    (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
     expect(bridge.writeStep).not.toHaveBeenCalled();  // still debounced (2 s)
     await flushBeforeClose!();
     expect(bridge.writeStep).toHaveBeenCalledTimes(1);
     const [writtenPath, bytes] = bridge.writeStep.mock.calls[0] as unknown as [string, Uint8Array];
     expect(writtenPath).toBe('/cad/rounded-cube.step');
     expect(latin1(bytes)).toContain('/* TOUCHNC-CAM v1');
-    expect(latin1(bytes)).toContain('"name":"Ball pocket"');
+    expect(latin1(bytes)).toContain('"shape":"tube"');
     expect(Buffer.from(stripCamBlock(bytes)).equals(Buffer.from(ROUNDED))).toBe(true);
   });
 });
