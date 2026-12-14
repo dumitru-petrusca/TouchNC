@@ -36,6 +36,7 @@ interface Ctx {
   program: typeof ProgramModule
   ui: typeof UiModule
   machine: typeof MachineModule
+  modal: typeof import('../machine/modal')
   bus: typeof EventBusModule
   tools: typeof ToolsModule
   sendCommand: jest.Mock
@@ -59,6 +60,7 @@ function load(): Ctx {
       program,
       ui,
       machine: require('../machine/machine'),
+      modal: require('../machine/modal'),
       bus: require('../events/eventbus'),
       tools: require('../machine/tools'),
       sendCommand: require('../http/http').sendCommand,
@@ -698,5 +700,17 @@ describe('tool path panel', () => {
     ctx.sendCommandAndGetStatus.mockClear();
     setState('Idle');
     expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$G');
+  });
+
+  test('[R20] a UI-only mm/in switch made while running is cleared when the run ends', () => {
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
+    setState('Run');
+    ctx.modal.toggleDisplayUnits();
+    expect(ctx.modal.isInchMode()).toBe(true);
+    expect(ctx.modal.currentModal.units).toBe('G21');
+    setState('Hold0');
+    expect(ctx.modal.isInchMode()).toBe(true);  // still {ProgramLocked}
+    setState('Idle');
+    expect(ctx.modal.isMmMode()).toBe(true);
   });
 });

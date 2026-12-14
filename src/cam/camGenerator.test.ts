@@ -134,7 +134,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     expect(explicitBuilt.requests[0].operations[0]).toMatchObject({side: 'inside', cutDirection: 'conventional'});
   });
 
-  test('[R116] merges multi-setup contour jobs and reports bridge errors cleanly', async () => {
+  test('[R159] [R116] merges multi-setup contour jobs and reports bridge errors cleanly', async () => {
     const s2 = setSetup(emptyPlan(), {name: 'Setup 2', upFaceId: 4, wcs: 'G55'}, env());
     expect(s2.ok).toBe(true);
     if (!s2.ok) return;
@@ -167,10 +167,16 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     expect(res.gcode.match(/\(STOCK /g)).toHaveLength(1);
     expect(res.gcode.match(/^M30$/gm)).toHaveLength(1);
 
-    // No bridge (plain browser)
+    // No bridge (plain browser): every op type is native now, so the plan generates without FreeCAD ([R159])
     const noBridge = await generateContourGCode(p.plan, roundedModel, roundedBytes, undefined);
-    expect(noBridge.ok).toBe(false);
-    expect(noBridge.error).toContain('Electron');
+    expect(noBridge.ok).toBe(true);
+    expect(noBridge.gcode.match(/\(STOCK /g)).toHaveLength(1);
+    expect(noBridge.gcode.match(/^M30$/gm)).toHaveLength(1);
+    expect(noBridge.gcode).toContain('G55');
+    // ... while the FreeCAD reference engine still needs the Electron bridge
+    const noBridgeRef = await generateContourGCode(p.plan, roundedModel, roundedBytes, undefined, {engine: 'freecad'});
+    expect(noBridgeRef.ok).toBe(false);
+    expect(noBridgeRef.error).toContain('Electron');
   });
 
   test('[R116] mismatchedProgramTools compares geometry and material while ignoring cosmetic name differences', () => {

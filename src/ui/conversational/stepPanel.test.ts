@@ -3,6 +3,14 @@
  * ([U61]–[U67], [R66], [R74], [R96]–[R102], [I8]).
  */
 
+// These UI tests drive generation through the mocked Electron bridge (`window.touchncCam`); the
+// native TS/WASM engine ([R159]) has its own suites under src/cam/native.
+jest.mock('../../cam/native/nativeCamEngine', () => ({
+  ...jest.requireActual('../../cam/native/nativeCamEngine'),
+  canRunRequestNatively: () => false,
+  hasNativeOpsToRun: () => false,
+}));
+
 let lastViewer: any;
 let lastSelectionCb: ((sel: any) => void) | undefined;
 

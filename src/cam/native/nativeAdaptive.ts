@@ -1,0 +1,1659 @@
+import type {CrossSection, ManifoldToplevel} from 'manifold-3d';
+import type {StepModel} from '../../step/stepModel';
+import type {CamGenerateSetupPayload} from '../camGenerator';
+import {
+  countMotionMoves, crossSectionFromPolys, crossSectionToPolys, distPointToPolys,
+  distPointToSegment2D, ensureCcw, estimateLinesCycleTime, faceToCrossSection2D, fitArcs2D, fmt,
+  getWorkEdges, getWorkFaces, isHorizontalEdge, isHorizontalPlane, isVerticalWall, loadManifold,
+  NativeOpInput, NativeOpResult, overhangShadowCrossSection, Path2DSegment, pointInPolys, Poly2,
+  polyArea, Pt2, resolveOpEdges, sliceCrossSectionAtZ, stitchSegmentsToLoops, stockOutlinePoly,
+  tubeBorePoly, unionCrossSections, WorkEdgeInfo, WorkFaceInfo,
+} from './nativeCamCommon';
+import type {NativeVerifyMeta} from './nativeVerifyTypes';
+
+const ADAPTIVE_TOOL_TYPES = new Set(['', 'FLAT', 'BULL']);
+const ADAPTIVE_DEFAULT_STEPOVER = 20.0;
+const ADAPTIVE_KEEP_DOWN_RATIO = 3.0;
+const ADAPTIVE_HELIX_RAMP_ANGLE_DEG = 5.0;
+const ADAPTIVE_LIFT_DISTANCE = 0.25;
+const ARC_TOL = 0.015;
+const ROUND_SEGS = 36;
+
+export function round3(n: number): number {
+  const v = Math.round(n * 1000) / 1000;
+  return Math.abs(v) < 5e-4 ? 0 : v;
+}
+
+interface ActiveChain {
+  closed: boolean
+  pts: Pt2[]
+}
+
+interface ComponentPlan {
+  compPolys: Poly2[]
+  openAirEntry: boolean
+  entryPt: Pt2
+  helixCenter?: Pt2
+  helixRadius?: number
+  peelSteps: Array<{
+    clearedPolys: Poly2[]
+    clearedPadPolys: Poly2[]
+    nextPolys: Poly2[]
+    chains: ActiveChain[]
+  }>
+  finishRings: Poly2[]
+  finalClearedPolys: Poly2[]
+  finalClearedPadPolys: Poly2[]
+}
+
+// ------------------------------------------------------------------ 2D geometry helpers
+
+export interface BBox2 {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+
+export function polysBBox(polys: Poly2[]): BBox2 {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const poly of polys) {
+    for (const [x, y] of poly) {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+  return {minX, minY, maxX, maxY};
+}
+
+export function pointInPolysFast(x: number, y: number, polys: Poly2[], bbox?: BBox2): boolean {
+  if (polys.length == 0) return false;
+  if (bbox && (x < bbox.minX - 1e-6 || x > bbox.maxX + 1e-6 || y < bbox.minY - 1e-6 || y > bbox.maxY + 1e-6)) {
+    return false;
+  }
+  return pointInPolys(x, y, polys);
+}
+
+/** Signed distance from (x, y) to polygon boundary (> 0 inside, < 0 outside). */
+export function signedDistToPolys(x: number, y: number, polys: Poly2[]): number {
+  const d = distPointToPolys(x, y, polys);
+  return pointInPolys(x, y, polys) ? d : -d;
+}
+
+/**
+ * Pole of inaccessibility (deepest interior point) of a 2D polygon with optional holes.
+ * Uses quadtree branch-and-bound (polylabel) for fast, exact placement of helical ramp entries.
+ */
+export function findPoleOfInaccessibility(polys: Poly2[], precision = 0.02): { x: number, y: number, dist: number } {
+  const bb = polysBBox(polys);
+  const width = bb.maxX - bb.minX;
+  const height = bb.maxY - bb.minY;
+  const cellSize = Math.min(width, height);
+  if (!isFinite(cellSize) || cellSize <= 1e-6) {
+    return {x: 0.5 * (bb.minX + bb.maxX), y: 0.5 * (bb.minY + bb.maxY), dist: 0};
+  }
+
+  interface Cell {
+    x: number
+    y: number
+    h: number
+    d: number
+    maxD: number
+  }
+  const makeCell = (x: number, y: number, h: number): Cell => {
+    const d = signedDistToPolys(x, y, polys);
+    return {x, y, h, d, maxD: d + h * Math.SQRT2};
+  };
+
+  let best = makeCell(0.5 * (bb.minX + bb.maxX), 0.5 * (bb.minY + bb.maxY), 0);
+  // Also try centroid of largest outer ring as initial candidate
+  let largestOuter: Poly2 | null = null;
+  let largestArea = 0;
+  for (const p of polys) {
+    const a = polyArea(p);
+    if (a > largestArea) {
+      largestArea = a;
+      largestOuter = p;
+    }
+  }
+  if (largestOuter && largestOuter.length >= 3) {
+    let cx = 0, cy = 0;
+    for (const [px, py] of largestOuter) {
+      cx += px;
+      cy += py;
+    }
+    const cCell = makeCell(cx / largestOuter.length, cy / largestOuter.length, 0);
+    if (cCell.d > best.d) best = cCell;
+  }
+
+  const queue: Cell[] = [];
+  const initStep = Math.max(cellSize / 4, Math.max(width, height) / 16);
+  const h0 = initStep * 0.5;
+  for (let x = bb.minX; x < bb.maxX; x += initStep) {
+    for (let y = bb.minY; y < bb.maxY; y += initStep) {
+      const c = makeCell(x + h0, y + h0, h0);
+      if (c.d > best.d) best = c;
+      queue.push(c);
+    }
+  }
+
+  let iter = 0;
+  while (queue.length > 0 && iter++ < 600) {
+    // Pop cell with maximum upper bound `maxD`
+    let bestIdx = 0;
+    for (let i = 1; i < queue.length; i++) {
+      if (queue[i].maxD > queue[bestIdx].maxD) bestIdx = i;
+    }
+    const cell = queue[bestIdx];
+    queue[bestIdx] = queue[queue.length - 1];
+    queue.pop();
+
+    if (cell.maxD - best.d <= precision) break;
+    const h = cell.h * 0.5;
+    if (h < 1e-4) continue;
+    const children = [
+      makeCell(cell.x - h, cell.y - h, h),
+      makeCell(cell.x + h, cell.y - h, h),
+      makeCell(cell.x - h, cell.y + h, h),
+      makeCell(cell.x + h, cell.y + h, h),
+    ];
+    for (const ch of children) {
+      if (ch.d > best.d) best = ch;
+      if (ch.maxD > best.d + precision) queue.push(ch);
+    }
+  }
+  return {x: best.x, y: best.y, dist: Math.max(0, best.d)};
+}
+
+/** Closest point on polygon boundary to (px, py). */
+export function closestPointOnPolys(px: number, py: number, polys: Poly2[]): { pt: Pt2, dist: number } {
+  let bestDist = Infinity;
+  let bestPt: Pt2 = [px, py];
+  for (const poly of polys) {
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const ax = poly[j][0], ay = poly[j][1];
+      const bx = poly[i][0], by = poly[i][1];
+      const dx = bx - ax, dy = by - ay;
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 1e-18 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+      const qx = ax + t * dx, qy = ay + t * dy;
+      const d = Math.hypot(px - qx, py - qy);
+      if (d < bestDist) {
+        bestDist = d;
+        bestPt = [qx, qy];
+      }
+    }
+  }
+  return {pt: bestPt, dist: bestDist};
+}
+
+/** Finds a safe point inside `clearedPolys` (and `compPolys`) closest to `(tx, ty)` for plunge/lead-in. */
+function safeClearedPointNear(tx: number, ty: number, clearedPolys: Poly2[], compPolys: Poly2[]): Pt2 {
+  if (clearedPolys.length == 0) return [tx, ty];
+  if (pointInPolys(tx, ty, clearedPolys) && pointInPolys(tx, ty, compPolys)) {
+    return [tx, ty];
+  }
+  const {pt} = closestPointOnPolys(tx, ty, clearedPolys);
+  // Nudge slightly inward away from (tx, ty) so plunge stays strictly inside cleared air
+  const dx = pt[0] - tx, dy = pt[1] - ty;
+  const len = Math.hypot(dx, dy);
+  if (len > 1e-4) {
+    const ux = dx / len, uy = dy / len;
+    for (const nudge of [0.05, 0.02]) {
+      const nx = pt[0] + ux * nudge;
+      const ny = pt[1] + uy * nudge;
+      if (pointInPolys(nx, ny, clearedPolys) && pointInPolys(nx, ny, compPolys)) {
+        return [nx, ny];
+      }
+    }
+  }
+  return pt;
+}
+
+/** Checks whether the straight segment a -> b stays 100% inside both `regionA` and `regionB`. */
+function isSegmentInsideBoth(
+  ax: number, ay: number, bx: number, by: number,
+  regionA: Poly2[], regionB: Poly2[], stepMm: number,
+  bboxA?: BBox2, bboxB?: BBox2,
+): boolean {
+  const dist = Math.hypot(bx - ax, by - ay);
+  const steps = Math.max(2, Math.ceil(dist / Math.max(stepMm, 0.1)));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = ax + (bx - ax) * t;
+    const y = ay + (by - ay) * t;
+    if (!pointInPolysFast(x, y, regionA, bboxA) || !pointInPolysFast(x, y, regionB, bboxB)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Subdivides any segment of a closed polygon longer than `maxSeg`. */
+export function subdivideClosedPoly(poly: Poly2, maxSeg: number): Poly2 {
+  const out: Poly2 = [];
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    out.push(a);
+    const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (d > maxSeg) {
+      const k = Math.ceil(d / maxSeg);
+      for (let j = 1; j < k; j++) {
+        const t = j / k;
+        out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+      }
+    }
+  }
+  return out;
+}
+
+/** Removes nearly collinear intermediate points from an open polyline without distorting arcs. */
+export function cleanPolyline(pts: Pt2[], tol = 0.003): Pt2[] {
+  if (pts.length <= 2) return pts;
+  const out: Pt2[] = [pts[0]];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const prev = out[out.length - 1];
+    const cur = pts[i];
+    const next = pts[i + 1];
+    if (Math.hypot(cur[0] - prev[0], cur[1] - prev[1]) < 1e-4) continue;
+    const d = distPointToSegment2D(cur[0], cur[1], prev[0], prev[1], next[0], next[1]);
+    if (d > tol) out.push(cur);
+  }
+  const last = pts[pts.length - 1];
+  if (Math.hypot(last[0] - out[out.length - 1][0], last[1] - out[out.length - 1][1]) > 1e-4) {
+    out.push(last);
+  }
+  return out;
+}
+
+export function polylineLength(pts: Pt2[], closed: boolean): number {
+  let total = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    total += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+  }
+  if (closed && pts.length >= 2) {
+    total += Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]);
+  }
+  return total;
+}
+
+/** Rotates a closed polygon so index 0 is the vertex closest to `(rx, ry)`. */
+export function rotateClosedPolyToNearest(poly: Poly2, rx: number, ry: number): Poly2 {
+  if (poly.length <= 1) return poly;
+  let bestIdx = 0;
+  let bestD2 = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const dx = poly[i][0] - rx, dy = poly[i][1] - ry;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      bestIdx = i;
+    }
+  }
+  if (bestIdx == 0) return poly;
+  return [...poly.slice(bestIdx), ...poly.slice(0, bestIdx)];
+}
+
+/**
+ * Wraps `fitArcs2D` so no fitted arc can ever bulge across a long straight chord (e.g., bridging
+ * a flat pocket wall) or exceed `compPolys` bounds.
+ */
+export function fitSafeArcs2D(pts: Pt2[], closed: boolean, compPolys: Poly2[], tol = ARC_TOL): Path2DSegment[] {
+  const rawSegs = fitArcs2D(pts, closed, tol);
+  const verts = closed && pts.length > 1 ? [...pts, pts[0]] : pts;
+  const out: Path2DSegment[] = [];
+  let vCursor = 0;
+
+  for (const seg of rawSegs) {
+    // Advance vCursor to find matching start/end indices in verts
+    let startIdx = vCursor;
+    while (startIdx < verts.length && Math.hypot(verts[startIdx][0] - seg.x0, verts[startIdx][1] - seg.y0) > 1e-4) {
+      startIdx++;
+    }
+    let endIdx = startIdx + 1;
+    while (endIdx < verts.length && Math.hypot(verts[endIdx][0] - seg.x1, verts[endIdx][1] - seg.y1) > 1e-4) {
+      endIdx++;
+    }
+    if (startIdx < verts.length && endIdx < verts.length) {
+      vCursor = endIdx;
+    }
+
+    if (seg.kind == 'line') {
+      out.push(seg);
+      continue;
+    }
+
+    // Validate arc: every sub-chord arc midpoint must stay within 0.15 mm of its chord AND never
+    // bulge outside compPolys by more than 0.008 mm (prevents bridging across flat pocket walls).
+    let arcOk = true;
+    const a0 = Math.atan2(seg.y0 - seg.cy, seg.x0 - seg.cx);
+    const a1 = Math.atan2(seg.y1 - seg.cy, seg.x1 - seg.cx);
+    let sw = seg.ccw ? (a1 - a0) : (a0 - a1);
+    while (sw <= 0) sw += 2 * Math.PI;
+    if (!seg.ccw) sw = -sw;
+
+    if (startIdx < verts.length && endIdx < verts.length) {
+      for (let k = startIdx; k < endIdx; k++) {
+        const halfChord = 0.5 * Math.hypot(verts[k + 1][0] - verts[k][0], verts[k + 1][1] - verts[k][1]);
+        if (halfChord >= seg.r) {
+          arcOk = false;
+          break;
+        }
+        const sag = seg.r - Math.sqrt(seg.r * seg.r - halfChord * halfChord);
+        if (sag > 0.15) {
+          arcOk = false;
+          break;
+        }
+        const ak0 = Math.atan2(verts[k][1] - seg.cy, verts[k][0] - seg.cx);
+        const ak1 = Math.atan2(verts[k + 1][1] - seg.cy, verts[k + 1][0] - seg.cx);
+        let dsw = seg.ccw ? (ak1 - ak0) : (ak0 - ak1);
+        while (dsw <= 0) dsw += 2 * Math.PI;
+        if (dsw > Math.PI) {
+          arcOk = false;
+          break;
+        }
+        const midAng = seg.ccw ? ak0 + 0.5 * dsw : ak0 - 0.5 * dsw;
+        const mx = seg.cx + seg.r * Math.cos(midAng);
+        const my = seg.cy + seg.r * Math.sin(midAng);
+        if (signedDistToPolys(mx, my, compPolys) < -0.008) {
+          arcOk = false;
+          break;
+        }
+      }
+    }
+
+    if (arcOk) {
+      for (const u of [0.25, 0.5, 0.75]) {
+        const a = a0 + sw * u;
+        const qx = seg.cx + seg.r * Math.cos(a);
+        const qy = seg.cy + seg.r * Math.sin(a);
+        if (signedDistToPolys(qx, qy, compPolys) < -0.008) {
+          arcOk = false;
+          break;
+        }
+      }
+    }
+
+    if (arcOk) {
+      out.push(seg);
+    } else if (startIdx < verts.length && endIdx < verts.length) {
+      for (let k = startIdx; k < endIdx; k++) {
+        const a = verts[k], b = verts[k + 1];
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-5) {
+          out.push({kind: 'line', x0: a[0], y0: a[1], x1: b[0], y1: b[1]});
+        }
+      }
+    } else {
+      out.push({kind: 'line', x0: seg.x0, y0: seg.y0, x1: seg.x1, y1: seg.y1});
+    }
+  }
+  return out;
+}
+/**
+ * Extracts only the active cutting chains from `nextPolys` (segments whose midpoints are NOT
+ * already inside `clearedPadPolys`). Preserves Clipper2's climb-milling winding order.
+ */
+function extractActiveChains(
+  nextPolys: Poly2[],
+  clearedPadPolys: Poly2[],
+  woc: number,
+): ActiveChain[] {
+  const chains: ActiveChain[] = [];
+  const clearedBBox = polysBBox(clearedPadPolys);
+  const maxSeg = Math.max(0.25, Math.min(0.6, woc * 0.45));
+
+  for (const rawPoly of nextPolys) {
+    if (rawPoly.length < 3) continue;
+    const dense = subdivideClosedPoly(rawPoly, maxSeg);
+    const n = dense.length;
+    const active = new Uint8Array(n);
+    let activeCount = 0;
+
+    for (let i = 0; i < n; i++) {
+      const a = dense[i];
+      const b = dense[(i + 1) % n];
+      const mx = 0.5 * (a[0] + b[0]);
+      const my = 0.5 * (a[1] + b[1]);
+      if (!pointInPolysFast(mx, my, clearedPadPolys, clearedBBox)) {
+        active[i] = 1;
+        activeCount++;
+      }
+    }
+
+    if (activeCount == 0) continue;
+    if (activeCount == n) {
+      // Entire ring is active (e.g., concentric spiral ring or outside clearing loop)
+      chains.push({closed: true, pts: rawPoly});
+      continue;
+    }
+
+    // Find first inactive edge so we don't split an active run across index 0
+    let firstInactive = 0;
+    while (firstInactive < n && active[firstInactive]) firstInactive++;
+
+    let idx = 0;
+    while (idx < n) {
+      const e = (firstInactive + idx) % n;
+      if (!active[e]) {
+        idx++;
+        continue;
+      }
+      const run: Pt2[] = [dense[e]];
+      while (idx < n && active[(firstInactive + idx) % n]) {
+        const curE = (firstInactive + idx) % n;
+        run.push(dense[(curE + 1) % n]);
+        idx++;
+      }
+      const cleaned = cleanPolyline(run, 0.003);
+      if (cleaned.length >= 2 && polylineLength(cleaned, false) >= 0.05) {
+        chains.push({closed: false, pts: cleaned});
+      }
+    }
+  }
+  return chains;
+}
+
+/**
+ * Estimates radial cutter engagement angle (radians) at position `p` traveling in unit direction `t`
+ * against uncut stock (`inStock && !inClearedMaterial`).
+ */
+function estimateEngagementAngle(
+  px: number, py: number, tx: number, ty: number, R: number,
+  clearedCentersPolys: Poly2[], clearedBBox: BBox2,
+  stockPolys: Poly2[], stockBBox: BBox2,
+): number {
+  const baseAng = Math.atan2(ty, tx);
+  const samples = 16;
+  const probeR = R * 0.96;
+  let engaged = 0;
+  for (let i = 0; i <= samples; i++) {
+    const a = baseAng - Math.PI * 0.5 + (Math.PI * i) / samples;
+    const qx = px + probeR * Math.cos(a);
+    const qy = py + probeR * Math.sin(a);
+    if (!pointInPolysFast(qx, qy, stockPolys, stockBBox)) continue;
+    const inCleared = pointInPolysFast(qx, qy, clearedCentersPolys, clearedBBox)
+      || distPointToPolys(qx, qy, clearedCentersPolys) <= R + 0.02;
+    if (!inCleared) engaged++;
+  }
+  return (engaged / samples) * Math.PI;
+}
+
+// ------------------------------------------------------------------ Depth & region extraction
+
+export function computeOutsideDepths(
+  op: NativeOpInput['op'],
+  setup: CamGenerateSetupPayload,
+  faceById: Map<number, WorkFaceInfo>,
+  selectedFaces: WorkFaceInfo[],
+  selectedEdges: WorkEdgeInfo[],
+): { startZ: number, finalZ: number, targetZMin?: number } {
+  const stockTop = setup.workStockBounds.max[2];
+  const modelTop = setup.workModelBounds.max[2];
+  const modelBottom = setup.workModelBounds.min[2];
+
+  let refTop = modelTop;
+  if (selectedEdges.length > 0) {
+    refTop = Math.max(...selectedEdges.map(e => e.bounds.max[2]));
+  } else if (selectedFaces.length > 0) {
+    refTop = Math.max(...selectedFaces.map(f => f.bounds.max[2]));
+  }
+
+  const startZ = Math.abs(refTop - modelTop) < 0.05 ? stockTop : refTop;
+  let finalZ: number | undefined;
+  let targetZMin: number | undefined;
+
+  if (op.depthMm != undefined && op.depthMm > 0) {
+    finalZ = refTop - op.depthMm;
+    targetZMin = finalZ;
+  } else if (selectedEdges.length > 0 && selectedFaces.length > 0) {
+    const floorZ = Math.min(...selectedFaces.map(f => f.bounds.min[2]));
+    if (floorZ < refTop - 0.05) finalZ = floorZ;
+  } else if (selectedFaces.length > 0) {
+    const wallMins: number[] = [];
+    for (const f of selectedFaces) {
+      if (isHorizontalPlane(f)) {
+        const fz = f.bounds.max[2];
+        for (const adjId of f.adjacentFaceIds) {
+          const gf = faceById.get(adjId);
+          if (gf && !isHorizontalPlane(gf) && gf.bounds.min[2] < fz - 0.05) {
+            wallMins.push(gf.bounds.min[2]);
+          }
+        }
+      } else if (isVerticalWall(f)) {
+        wallMins.push(f.bounds.min[2]);
+      }
+    }
+    finalZ = wallMins.length > 0 ? Math.min(...wallMins) : modelBottom;
+  } else {
+    finalZ = modelBottom;
+  }
+
+  if (finalZ == undefined || finalZ >= startZ - 1e-4) {
+    finalZ = modelBottom;
+  }
+  return {startZ, finalZ, targetZMin};
+}
+
+export function computeInsideDepths(
+  op: NativeOpInput['op'],
+  setup: CamGenerateSetupPayload,
+  workFaces: WorkFaceInfo[],
+  faceById: Map<number, WorkFaceInfo>,
+  selectedFaces: WorkFaceInfo[],
+  selectedEdges: WorkEdgeInfo[],
+): {
+  startZ: number
+  finalZ: number
+  floorFaces: WorkFaceInfo[]
+  wallFaces: WorkFaceInfo[]
+  coplanarFloors: boolean
+  targetZMin?: number
+} {
+  const stockTop = setup.workStockBounds.max[2];
+  const modelTop = setup.workModelBounds.max[2];
+  const modelBottom = setup.workModelBounds.min[2];
+
+  const floorFaces = selectedFaces.filter(f => isHorizontalPlane(f, +1));
+  const wallFaces = selectedFaces.filter(f => isVerticalWall(f));
+  const floorIdSet = new Set(floorFaces.map(f => f.id));
+  const floorEdgeIds = new Set(floorFaces.flatMap(f => f.edgeIds));
+  const extraNonFloorFaces: WorkFaceInfo[] = [];
+
+  if (floorFaces.length > 0) {
+    for (const f of selectedFaces) {
+      if (floorIdSet.has(f.id)) continue;
+      if (isVerticalWall(f) && f.edgeIds.some(eid => floorEdgeIds.has(eid))) {
+        continue; // redundant sidewall of an already-selected floor face
+      }
+      extraNonFloorFaces.push(f);
+    }
+  }
+
+  const coplanarFloors = floorFaces.length > 0
+    && extraNonFloorFaces.length == 0
+    && (Math.max(...floorFaces.map(f => f.bounds.max[2])) - Math.min(...floorFaces.map(f => f.bounds.min[2]))) < 0.05;
+
+  let pocketTop: number;
+  if (wallFaces.length > 0) {
+    pocketTop = Math.max(...wallFaces.map(f => f.bounds.max[2]));
+  } else if (floorFaces.length > 0) {
+    const floorZ = Math.min(...floorFaces.map(f => f.bounds.min[2]));
+    let frontier = [...floorFaces];
+    const seenIds = new Set(floorFaces.map(f => f.id));
+    const risingTops: number[] = [];
+    for (let hop = 0; hop < 2 && frontier.length > 0; hop++) {
+      const next: WorkFaceInfo[] = [];
+      for (const f of frontier) {
+        for (const adjId of f.adjacentFaceIds) {
+          if (seenIds.has(adjId)) continue;
+          const af = faceById.get(adjId);
+          if (!af) continue;
+          if (af.bounds.max[2] > floorZ + 0.05 && !isHorizontalPlane(af, +1) && !isHorizontalPlane(af, -1)) {
+            seenIds.add(adjId);
+            risingTops.push(af.bounds.max[2]);
+            next.push(af);
+          }
+        }
+      }
+      frontier = next;
+    }
+    pocketTop = risingTops.length > 0 ? Math.max(...risingTops) : stockTop;
+  } else if (selectedEdges.length > 0) {
+    pocketTop = Math.max(...selectedEdges.map(e => e.bounds.max[2]));
+  } else {
+    pocketTop = modelTop;
+  }
+
+  let startZ = pocketTop;
+  let finalZ: number;
+  let targetZMin: number | undefined;
+
+  if (coplanarFloors) {
+    const floorZ = Math.min(...floorFaces.map(f => f.bounds.min[2]));
+    finalZ = floorZ;
+    if (op.depthMm != undefined && op.depthMm > 0) {
+      const candStart = Math.min(stockTop, floorZ + op.depthMm);
+      startZ = candStart > floorZ + 0.01 ? candStart : Math.max(pocketTop, stockTop);
+    } else {
+      startZ = Math.max(pocketTop, floorZ + 0.1);
+    }
+  } else if (op.depthMm != undefined && op.depthMm > 0) {
+    finalZ = pocketTop - op.depthMm;
+    if (floorFaces.length > 0 && stockTop > pocketTop + 0.05) {
+      const floorZ = Math.min(...floorFaces.map(f => f.bounds.min[2]));
+      if (Math.abs((stockTop - op.depthMm) - floorZ) < 0.05) {
+        finalZ = floorZ;
+      }
+    }
+    if (floorFaces.length == 0) {
+      targetZMin = finalZ;
+    }
+  } else if (wallFaces.length > 0) {
+    finalZ = Math.min(...wallFaces.map(f => f.bounds.min[2]));
+  } else if (selectedFaces.length == 0 && selectedEdges.length > 0) {
+    const selEdgeFaceIds = new Set(selectedEdges.flatMap(e => e.faceIds));
+    const adjWallBots = workFaces
+      .filter(f => selEdgeFaceIds.has(f.id) && isVerticalWall(f) && f.bounds.min[2] < pocketTop - 0.05)
+      .map(f => f.bounds.min[2]);
+    finalZ = adjWallBots.length > 0 ? Math.min(...adjWallBots) : modelBottom;
+  } else {
+    finalZ = selectedFaces.length > 0 ? Math.min(...selectedFaces.map(f => f.bounds.min[2])) : modelBottom;
+  }
+
+  return {startZ, finalZ, floorFaces, wallFaces, coplanarFloors, targetZMin};
+}
+
+/**
+ * Builds the 2D clearable region for inside adaptive clearing:
+ * - For coplanar floors: opens downward bores, preserves solid islands rising above floorZ + 0.05,
+ *   and subtracts overhang shadows between floorZ + 0.05 and max(startZ, stockTop) + 0.05.
+ * - For vertical walls or edge loops: stitches closed horizontal boundary loops and subtracts overhangs.
+ */
+export function buildInsideClearableCS(
+  wasm: ManifoldToplevel,
+  model: StepModel,
+  setup: CamGenerateSetupPayload,
+  workEdges: WorkEdgeInfo[],
+  faceById: Map<number, WorkFaceInfo>,
+  floorFaces: WorkFaceInfo[],
+  wallFaces: WorkFaceInfo[],
+  selectedEdges: WorkEdgeInfo[],
+  coplanarFloors: boolean,
+  startZ: number,
+  finalZ: number,
+): CrossSection | null {
+  const stockTop = setup.workStockBounds.max[2];
+  const overhangTop = Math.max(startZ, stockTop) + 0.05;
+  const edgeById = new Map(workEdges.map(e => [e.id, e]));
+
+  if (coplanarFloors) {
+    const floorZ = Math.min(...floorFaces.map(f => f.bounds.min[2]));
+    const outerPolys: Poly2[] = [];
+    const islandPolys: Poly2[] = [];
+
+    for (const ff of floorFaces) {
+      const fcs = faceToCrossSection2D(wasm, ff, setup);
+      const polys = crossSectionToPolys(fcs);
+      fcs.delete();
+      const risingEdges: WorkEdgeInfo[] = [];
+      for (const eid of ff.edgeIds) {
+        const e = edgeById.get(eid);
+        if (!e) continue;
+        const rises = e.faceIds.some(fid => {
+          if (fid == ff.id) return false;
+          const af = faceById.get(fid);
+          return af != undefined && af.bounds.max[2] > floorZ + 0.05;
+        });
+        if (rises) risingEdges.push(e);
+      }
+
+      for (const p of polys) {
+        if (polyArea(p) > 0) {
+          outerPolys.push(p);
+        } else {
+          // Inner hole: keep as solid island only if an adjacent wall rises above floorZ + 0.05
+          const isIsland = risingEdges.some(re => {
+            const mp = re.points.length > 0 ? re.points[Math.floor(re.points.length / 2)] : re.start;
+            return distPointToPolys(mp[0], mp[1], [p]) < 0.15;
+          });
+          if (isIsland) {
+            islandPolys.push(ensureCcw(p));
+          }
+        }
+      }
+    }
+
+    let baseCS = crossSectionFromPolys(wasm, outerPolys, 'Positive');
+    if (islandPolys.length > 0) {
+      const islandCS = crossSectionFromPolys(wasm, islandPolys, 'Positive');
+      const next = baseCS.subtract(islandCS);
+      baseCS.delete();
+      islandCS.delete();
+      baseCS = next;
+    }
+    const overhangCS = overhangShadowCrossSection(wasm, model, setup, floorZ + 0.05, overhangTop);
+    if (!overhangCS.isEmpty()) {
+      const next = baseCS.subtract(overhangCS);
+      baseCS.delete();
+      baseCS = next;
+    }
+    overhangCS.delete();
+    return baseCS;
+  }
+
+  // Vertical walls or edge loops
+  let baseCS: CrossSection | null = null;
+  if (selectedEdges.length > 0 && wallFaces.length == 0 && floorFaces.length == 0) {
+    const segs: Array<[Pt2, Pt2]> = [];
+    for (const e of selectedEdges) {
+      for (let i = 0; i + 1 < e.points.length; i++) {
+        const a: Pt2 = [e.points[i][0], e.points[i][1]];
+        const b: Pt2 = [e.points[i + 1][0], e.points[i + 1][1]];
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-4) segs.push([a, b]);
+      }
+    }
+    const loops = stitchSegmentsToLoops(segs, 0.05);
+    if (loops.length > 0) baseCS = crossSectionFromPolys(wasm, loops, 'EvenOdd');
+  } else if (wallFaces.length > 0) {
+    // Collect horizontal boundary edges of selected walls, grouped by Z
+    const byZ = new Map<number, Array<[Pt2, Pt2]>>();
+    const seenEdges = new Set<number>();
+    for (const wf of wallFaces) {
+      for (const eid of wf.edgeIds) {
+        if (seenEdges.has(eid)) continue;
+        const e = edgeById.get(eid);
+        if (!e || !isHorizontalEdge(e)) continue;
+        seenEdges.add(eid);
+        const zKey = Math.round(e.bounds.min[2] * 10);
+        let list = byZ.get(zKey);
+        if (!list) {
+          list = [];
+          byZ.set(zKey, list);
+        }
+        for (let i = 0; i + 1 < e.points.length; i++) {
+          const a: Pt2 = [e.points[i][0], e.points[i][1]];
+          const b: Pt2 = [e.points[i + 1][0], e.points[i + 1][1]];
+          if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-4) list.push([a, b]);
+        }
+      }
+    }
+    // Try Z groups closest to finalZ first, then startZ
+    const sortedZKeys = [...byZ.keys()].sort((a, b) => Math.abs(a / 10 - finalZ) - Math.abs(b / 10 - finalZ));
+    for (const zk of sortedZKeys) {
+      const loops = stitchSegmentsToLoops(byZ.get(zk)!, 0.05);
+      if (loops.length > 0) {
+        const cand = crossSectionFromPolys(wasm, loops, 'EvenOdd');
+        if (!cand.isEmpty()) {
+          baseCS = cand;
+          break;
+        }
+        cand.delete();
+      }
+    }
+    // Fallback: extract pocket cavity hole from mid-height slice
+    if (!baseCS || baseCS.isEmpty()) {
+      const sliceCS = sliceCrossSectionAtZ(wasm, model, setup, 0.5 * (startZ + finalZ));
+      const slicePolys = crossSectionToPolys(sliceCS);
+      sliceCS.delete();
+      const holes = slicePolys.filter(p => polyArea(p) < 0);
+      const matched = holes.filter(h =>
+        wallFaces.some(wf => distPointToPolys(wf.centroid[0], wf.centroid[1], [h]) < 0.5));
+      if (matched.length > 0) {
+        baseCS?.delete();
+        baseCS = crossSectionFromPolys(wasm, matched.map(ensureCcw), 'Positive');
+      }
+    }
+  } else if (floorFaces.length > 0) {
+    const sections = floorFaces.map(f => faceToCrossSection2D(wasm, f, setup)).filter(s => {
+      if (s.isEmpty()) { s.delete(); return false; }
+      return true;
+    });
+    if (sections.length > 0) {
+      baseCS = unionCrossSections(wasm, sections);
+      for (const s of sections) if (s !== baseCS) s.delete();
+    }
+  }
+
+  if (baseCS && !baseCS.isEmpty()) {
+    const overhangCS = overhangShadowCrossSection(wasm, model, setup, finalZ + 0.05, overhangTop);
+    if (!overhangCS.isEmpty()) {
+      const next = baseCS.subtract(overhangCS);
+      baseCS.delete();
+      baseCS = next;
+    }
+    overhangCS.delete();
+  }
+  return baseCS;
+}
+
+// ------------------------------------------------------------------ 2D Adaptive Planner
+
+function planComponent2D(
+  wasm: ManifoldToplevel,
+  comp: CrossSection,
+  initialClearedCenters: CrossSection | null,
+  stockPolys: Poly2[],
+  side: 'inside' | 'outside',
+  R: number,
+  woc: number,
+): ComponentPlan | null {
+  const compPolys = crossSectionToPolys(comp);
+  if (compPolys.length == 0) return null;
+
+  const toolDia = 2 * R;
+  const stockBBox = polysBBox(stockPolys);
+  const optAngle = Math.acos(Math.max(-1, Math.min(1, 1 - woc / R)));
+  const maxEngageAngle = Math.min(Math.PI * 0.78, Math.max(optAngle * 1.6, optAngle + 0.45));
+
+  // Determine entry mode: open-air plunge inside initialClearedCenters vs helical G3 ramp entry
+  const airEntry = initialClearedCenters && !initialClearedCenters.isEmpty()
+    ? initialClearedCenters.intersect(comp)
+    : null;
+  const hasOpenAir = airEntry != null && !airEntry.isEmpty() && airEntry.area() > 0.01;
+
+  let openAirEntry = false;
+  let entryPt: Pt2;
+  let helixCenter: Pt2 | undefined;
+  let helixRadius: number | undefined;
+  let clearedCenters: CrossSection;
+
+  if (hasOpenAir && airEntry && initialClearedCenters) {
+    openAirEntry = true;
+    const airPolys = crossSectionToPolys(airEntry);
+    // Prefer plunging slightly inside airEntry (0.2 mm clear of stock edge) near the first cut frontier
+    const erodedAir = airEntry.offset(-0.2, 'Round', 2, 16);
+    const erodedPolys = crossSectionToPolys(erodedAir);
+    erodedAir.delete();
+    const candPolys = erodedPolys.length > 0 ? erodedPolys : airPolys;
+
+    // Pick a point on candPolys closest to the remaining uncut region
+    const uncutPreview = comp.subtract(airEntry);
+    const uncutPolys = crossSectionToPolys(uncutPreview);
+    uncutPreview.delete();
+    if (uncutPolys.length > 0 && candPolys.length > 0) {
+      const refPt = uncutPolys[0][0];
+      const nearest = closestPointOnPolys(refPt[0], refPt[1], candPolys);
+      entryPt = nearest.pt;
+    } else {
+      const pole = findPoleOfInaccessibility(candPolys, 0.05);
+      entryPt = [pole.x, pole.y];
+    }
+    // Start clearedCenters from initialClearedCenters intersected with comp (padded slightly for exterior stock)
+    const compPadded = comp.offset(0.1, 'Round', 2, 16);
+    clearedCenters = initialClearedCenters.intersect(compPadded);
+    compPadded.delete();
+    airEntry.delete();
+  } else {
+    airEntry?.delete();
+    const pole = findPoleOfInaccessibility(compPolys, 0.02);
+    const maxR = pole.dist;
+    const minHelixR = 0.05 * toolDia; // 10% of tool diameter
+    const maxHelixR = 0.45 * toolDia; // <= 90% of tool diameter (guaranteed no uncut center core)
+    if (maxR >= minHelixR + 0.02) {
+      helixRadius = Math.min(maxHelixR, maxR - 0.03);
+      helixCenter = [pole.x, pole.y];
+      entryPt = [pole.x + helixRadius, pole.y];
+    } else if (maxR >= 0.03) {
+      helixRadius = Math.max(0.02, maxR - 0.01);
+      helixCenter = [pole.x, pole.y];
+      entryPt = [pole.x + helixRadius, pole.y];
+    } else {
+      entryPt = [pole.x, pole.y];
+    }
+    const seedR = Math.max(helixRadius ?? 0.05, 0.05);
+    const seedDisk = wasm.CrossSection.circle(seedR, ROUND_SEGS).translate(pole.x, pole.y);
+    clearedCenters = seedDisk.intersect(comp);
+    seedDisk.delete();
+    if (clearedCenters.isEmpty()) {
+      clearedCenters.delete();
+      clearedCenters = wasm.CrossSection.circle(0.02, 12).translate(pole.x, pole.y);
+    }
+  }
+
+  // Constant-engagement outward peeling loop
+  const peelSteps: ComponentPlan['peelSteps'] = [];
+  const maxIter = 400;
+  try {
+    for (let iter = 0; iter < maxIter; iter++) {
+      const rem = comp.subtract(clearedCenters);
+      const remArea = rem.isEmpty() ? 0 : rem.area();
+      rem.delete();
+      if (remArea < 1e-3) break;
+
+      const expanded = clearedCenters.offset(woc, 'Round', 2, ROUND_SEGS);
+      const rawNext = expanded.intersect(comp);
+      expanded.delete();
+      const nextCleared = rawNext.simplify(0.008);
+      rawNext.delete();
+
+      const prevArea = clearedCenters.area();
+      const nextArea = nextCleared.isEmpty() ? 0 : nextCleared.area();
+      if (nextArea <= prevArea + 1e-5) {
+        nextCleared.delete();
+        break;
+      }
+
+      const clearedPolys = crossSectionToPolys(clearedCenters);
+      const clearedPad = clearedCenters.offset(0.03, 'Round', 2, 16);
+      const clearedPadPolys = crossSectionToPolys(clearedPad);
+      clearedPad.delete();
+      const nextPolys = crossSectionToPolys(nextCleared);
+
+      let chains = extractActiveChains(nextPolys, clearedPadPolys, woc);
+
+      // Check for high-engagement pinch zones (corners / narrow lobes) on open chains;
+      // if an open chain over-engages against uncut stock, split the step with a half-WOC sub-peel
+      // so radial engagement stays engagement-limited instead of slotting full-width.
+      if (chains.length > 0 && woc > 0.12 && stockPolys.length > 0) {
+        const clearedBBox = polysBBox(clearedPolys);
+        let overEngaged = false;
+        for (const ch of chains) {
+          if (ch.closed) continue;
+          const pts = ch.pts;
+          for (let i = 0; i + 1 < pts.length; i++) {
+            const dx = pts[i + 1][0] - pts[i][0];
+            const dy = pts[i + 1][1] - pts[i][1];
+            const len = Math.hypot(dx, dy);
+            if (len < 0.05) continue;
+            const mx = 0.5 * (pts[i][0] + pts[i + 1][0]);
+            const my = 0.5 * (pts[i][1] + pts[i + 1][1]);
+            const ang = estimateEngagementAngle(
+              mx, my, dx / len, dy / len, R, clearedPolys, clearedBBox, stockPolys, stockBBox,
+            );
+            if (ang > maxEngageAngle) {
+              overEngaged = true;
+              break;
+            }
+          }
+          if (overEngaged) break;
+        }
+
+        if (overEngaged) {
+          // Sub-peel with a half-WOC intermediate crescent before advancing to full WOC
+          const halfExp = clearedCenters.offset(woc * 0.5, 'Round', 2, ROUND_SEGS);
+          const halfRaw = halfExp.intersect(comp);
+          halfExp.delete();
+          const halfNext = halfRaw.simplify(0.008);
+          halfRaw.delete();
+          if (!halfNext.isEmpty() && halfNext.area() > prevArea + 1e-4) {
+            const halfPolys = crossSectionToPolys(halfNext);
+            const halfChains = extractActiveChains(halfPolys, clearedPadPolys, woc * 0.5);
+            if (halfChains.length > 0) {
+              peelSteps.push({
+                clearedPolys,
+                clearedPadPolys,
+                nextPolys: halfPolys,
+                chains: halfChains,
+              });
+              const halfPad = halfNext.offset(0.03, 'Round', 2, 16);
+              const halfPadPolys = crossSectionToPolys(halfPad);
+              halfPad.delete();
+              chains = extractActiveChains(nextPolys, halfPadPolys, woc * 0.5);
+              if (chains.length > 0) {
+                peelSteps.push({
+                  clearedPolys: halfPolys,
+                  clearedPadPolys: halfPadPolys,
+                  nextPolys,
+                  chains,
+                });
+              }
+              halfNext.delete();
+              clearedCenters.delete();
+              clearedCenters = nextCleared;
+              continue;
+            }
+          }
+          halfNext.delete();
+        }
+      }
+
+      if (chains.length > 0) {
+        peelSteps.push({clearedPolys, clearedPadPolys, nextPolys, chains});
+      }
+
+      clearedCenters.delete();
+      clearedCenters = nextCleared;
+    }
+
+    const finalClearedPolys = crossSectionToPolys(clearedCenters);
+    const finalPad = clearedCenters.offset(0.03, 'Round', 2, 16);
+    const finalClearedPadPolys = crossSectionToPolys(finalPad);
+    finalPad.delete();
+
+    // Finishing profile pass around validRegion boundaries (leaving exact stockToLeaveMm):
+    // For outside clearing, only finish the inner hole rings (the boss/part walls), skipping the
+    // artificial outer air boundary outside the stock.
+    const finishRings = side == 'outside'
+      ? compPolys.filter(p => polyArea(p) < 0)
+      : compPolys;
+
+    return {
+      compPolys,
+      openAirEntry,
+      entryPt,
+      helixCenter,
+      helixRadius,
+      peelSteps,
+      finishRings,
+      finalClearedPolys,
+      finalClearedPadPolys,
+    };
+  } finally {
+    clearedCenters.delete();
+  }
+}
+
+// ------------------------------------------------------------------ Safe FluidNC G-code Emitter
+
+export class AdaptiveGCodeEmitter {
+  readonly lines: string[] = [];
+  curX = 0;
+  curY = 0;
+  curZ: number;
+  private hasXY = false;
+  private lastFeed: number | null = null;
+
+  constructor(
+    private readonly stockTop: number,
+    private readonly safeZ: number,
+    private readonly clearanceZ: number,
+    private readonly cutFeed: number,
+    private readonly plungeFeed: number,
+    private readonly linkFeed: number,
+  ) {
+    this.curZ = safeZ;
+    this.lines.push(`G0 Z${fmt(safeZ)}`);
+  }
+
+  retractToSafe() {
+    const rz = round3(this.safeZ);
+    if (Math.abs(this.curZ - rz) > 1e-4) {
+      this.lines.push(`G0 Z${fmt(rz)}`);
+      this.curZ = rz;
+    }
+  }
+
+  rapidXYAtSafe(x: number, y: number) {
+    if (this.curZ < this.safeZ - 1e-4) {
+      this.retractToSafe();
+    }
+    const rx = round3(x), ry = round3(y);
+    if (!this.hasXY || Math.abs(rx - this.curX) > 1e-4 || Math.abs(ry - this.curY) > 1e-4) {
+      this.lines.push(`G0 X${fmt(rx)} Y${fmt(ry)}`);
+      this.curX = rx;
+      this.curY = ry;
+      this.hasXY = true;
+    }
+  }
+
+  rapidToClearance() {
+    const cz = round3(Math.max(this.clearanceZ, this.stockTop + 0.5));
+    if (this.curZ > cz + 1e-4) {
+      this.lines.push(`G0 Z${fmt(cz)}`);
+      this.curZ = cz;
+    }
+  }
+
+  feedZ(z: number, rate = this.plungeFeed) {
+    const rz = round3(z);
+    if (Math.abs(rz - this.curZ) <= 1e-4) return;
+    const fStr = this.feedWord(rate);
+    this.lines.push(`G1 Z${fmt(rz)}${fStr}`);
+    this.curZ = rz;
+  }
+
+  feedXY(x: number, y: number, rate = this.cutFeed) {
+    const rx = round3(x), ry = round3(y);
+    if (this.hasXY && Math.abs(rx - this.curX) <= 1e-4 && Math.abs(ry - this.curY) <= 1e-4) return;
+    const fStr = this.feedWord(rate);
+    this.lines.push(`G1 X${fmt(rx)} Y${fmt(ry)}${fStr}`);
+    this.curX = rx;
+    this.curY = ry;
+    this.hasXY = true;
+  }
+
+  feedXYZ(x: number, y: number, z: number, rate = this.cutFeed) {
+    const rx = round3(x), ry = round3(y), rz = round3(z);
+    const sameXY = this.hasXY && Math.abs(rx - this.curX) <= 1e-4 && Math.abs(ry - this.curY) <= 1e-4;
+    const sameZ = Math.abs(rz - this.curZ) <= 1e-4;
+    if (sameXY && sameZ) return;
+    const fStr = this.feedWord(rate);
+    const parts = ['G1'];
+    if (!sameXY) parts.push(`X${fmt(rx)}`, `Y${fmt(ry)}`);
+    if (!sameZ) parts.push(`Z${fmt(rz)}`);
+    this.lines.push(parts.join(' ') + fStr);
+    this.curX = rx;
+    this.curY = ry;
+    this.curZ = rz;
+    this.hasXY = true;
+  }
+
+  /**
+   * Emits a FluidNC-safe G2/G3 arc (optionally helical with target Z).
+   * Projects center onto perpendicular bisector when rounding introduces radius mismatch,
+   * falling back to G1 if the arc would ever violate FluidNC's 0.005 mm arc tolerance.
+   */
+  emitArc(x1: number, y1: number, cx: number, cy: number, ccw: boolean, z1?: number, rate = this.cutFeed) {
+    const rx1 = round3(x1), ry1 = round3(y1);
+    const rz1 = z1 != undefined ? round3(z1) : this.curZ;
+    const x0 = this.curX, y0 = this.curY;
+    const dx = rx1 - x0, dy = ry1 - y0;
+    const chord = Math.hypot(dx, dy);
+
+    let useCx = cx, useCy = cy;
+    if (chord > 1e-4) {
+      // Project (cx, cy) onto perpendicular bisector of (x0, y0)-(rx1, ry1) for exact equal radii
+      const mx = 0.5 * (x0 + rx1), my = 0.5 * (y0 + ry1);
+      const nx = -dy / chord, ny = dx / chord;
+      const proj = (cx - mx) * nx + (cy - my) * ny;
+      useCx = mx + proj * nx;
+      useCy = my + proj * ny;
+    }
+
+    const ri = round3(useCx - x0);
+    const rj = round3(useCy - y0);
+    const rStart = Math.hypot(ri, rj);
+    const rEnd = Math.hypot(rx1 - (x0 + ri), ry1 - (y0 + rj));
+
+    if (rStart < 0.02 || (Math.abs(rEnd - rStart) > 0.003 && Math.abs(rEnd - rStart) > 0.0005 * rStart)) {
+      // Degenerate or tiny arc -> safe linear move
+      this.feedXYZ(rx1, ry1, rz1, rate);
+      return;
+    }
+
+    const gCode = ccw ? 'G3' : 'G2';
+    const fStr = this.feedWord(rate);
+    const zPart = Math.abs(rz1 - this.curZ) > 1e-4 ? ` Z${fmt(rz1)}` : '';
+    this.lines.push(`${gCode} X${fmt(rx1)} Y${fmt(ry1)}${zPart} I${fmt(ri)} J${fmt(rj)}${fStr}`);
+    this.curX = rx1;
+    this.curY = ry1;
+    this.curZ = rz1;
+    this.hasXY = true;
+  }
+
+  emitSegments2D(segs: Path2DSegment[], rate = this.cutFeed) {
+    for (const seg of segs) {
+      if (seg.kind == 'arc') {
+        this.emitArc(seg.x1, seg.y1, seg.cx, seg.cy, seg.ccw, undefined, rate);
+      } else {
+        this.feedXY(seg.x1, seg.y1, rate);
+      }
+    }
+  }
+
+  /** Emits a CCW helical G3 ramp entry from `rampStartZ` down to `passZ`, plus a flat floor cleanup circle. */
+  emitHelixEntry(cx: number, cy: number, helixR: number, rampStartZ: number, passZ: number) {
+    const rcx = round3(cx), rcy = round3(cy);
+    const r = Math.max(0.02, round3(helixR));
+    const sx = round3(rcx + r), sy = rcy;
+    const ox = round3(rcx - r), oy = rcy;
+
+    // Descend to rampStartZ at helix start point
+    if (this.curZ > rampStartZ + 1e-4) {
+      if (this.curZ > this.clearanceZ + 1e-4) this.rapidToClearance();
+      this.feedZ(rampStartZ, this.plungeFeed);
+    } else if (Math.abs(this.curZ - rampStartZ) > 1e-4) {
+      this.feedZ(rampStartZ, this.linkFeed);
+    }
+
+    const drop = Math.max(0, rampStartZ - passZ);
+    const tanAng = Math.tan((ADAPTIVE_HELIX_RAMP_ANGLE_DEG * Math.PI) / 180);
+    const maxPitch = Math.max(0.15, 2 * Math.PI * r * tanAng);
+    const fullTurns = Math.max(1, Math.ceil(drop / maxPitch));
+    const halfTurns = fullTurns * 2;
+
+    for (let h = 1; h <= halfTurns; h++) {
+      const zNext = rampStartZ - (drop * h) / halfTurns;
+      const toOpp = h % 2 == 1;
+      const tx = toOpp ? ox : sx;
+      const ty = toOpp ? oy : sy;
+      this.emitArc(tx, ty, rcx, rcy, true, zNext, this.plungeFeed);
+    }
+    // Flat cleanup circle at passZ
+    this.emitArc(ox, oy, rcx, rcy, true, passZ, this.cutFeed);
+    this.emitArc(sx, sy, rcx, rcy, true, passZ, this.cutFeed);
+  }
+
+  /**
+   * Smart adaptive link from current position to `(tx, ty)` at `passZ`:
+   * - Respects `keepToolDown`: keeps tool down within `3 * D` through cleared area with `+0.25 mm` lift
+   *   (using fast G1 below stockTop so FluidNC never flags sub-surface rapids).
+   * - For smooth outward stepover (`<= woc * 1.25` inside `nextPolys`), feeds directly at `passZ`.
+   * - Otherwise retracts cleanly to `safeZ`, rapids to a cleared plunge point near `(tx, ty)`,
+   *   plunges in air/cleared material, and leads horizontally into `(tx, ty)`.
+   */
+  linkToCutStart(
+    tx: number, ty: number, passZ: number,
+    keepToolDown: boolean, maxKeepDownDist: number,
+    woc: number, toolR: number,
+    clearedPolys: Poly2[], clearedPadPolys: Poly2[],
+    nextPolys: Poly2[], compPolys: Poly2[],
+  ) {
+    const directDist = this.hasXY ? Math.hypot(tx - this.curX, ty - this.curY) : Infinity;
+
+    // Case 1: Already at target XY and passZ
+    if (directDist <= 0.01 && Math.abs(this.curZ - passZ) <= 0.01) {
+      return;
+    }
+
+    const stepSample = Math.min(0.5, toolR * 0.25);
+
+    // Case 2: Smooth short outward stepover at cutting depth (e.g., concentric spiral rings)
+    if (
+      keepToolDown
+      && this.hasXY
+      && Math.abs(this.curZ - passZ) <= 0.02
+      && directDist <= woc * 1.35
+      && isSegmentInsideBoth(this.curX, this.curY, tx, ty, nextPolys, compPolys, stepSample)
+    ) {
+      this.feedXY(tx, ty, this.cutFeed);
+      return;
+    }
+
+    // Compute a safe cleared lead-in point near (tx, ty) so we never plunge vertically into uncut stock
+    const leadPt = safeClearedPointNear(tx, ty, clearedPolys, compPolys);
+    const distToLead = this.hasXY ? Math.hypot(leadPt[0] - this.curX, leadPt[1] - this.curY) : Infinity;
+
+    // Case 3: Keep tool down through cleared area within keep-down ratio
+    if (
+      keepToolDown
+      && this.hasXY
+      && this.curZ < this.safeZ - 0.5
+      && distToLead <= maxKeepDownDist
+      && clearedPadPolys.length > 0
+      && isSegmentInsideBoth(this.curX, this.curY, leadPt[0], leadPt[1], clearedPadPolys, compPolys, stepSample)
+    ) {
+      const liftZ = Math.max(this.curZ, passZ) + ADAPTIVE_LIFT_DISTANCE;
+      if (this.curZ < liftZ - 1e-4) {
+        this.feedZ(liftZ, this.linkFeed);
+      }
+      this.feedXY(leadPt[0], leadPt[1], this.linkFeed);
+      this.feedZ(passZ, this.plungeFeed);
+      if (Math.hypot(tx - leadPt[0], ty - leadPt[1]) > 0.01) {
+        this.feedXY(tx, ty, this.cutFeed);
+      }
+      return;
+    }
+
+    // Case 4: Full safe retract to safeZ, rapid to cleared plunge point, plunge in air, lead-in to cut start
+    this.retractToSafe();
+    this.rapidXYAtSafe(leadPt[0], leadPt[1]);
+    this.rapidToClearance();
+    this.feedZ(passZ, this.plungeFeed);
+    if (Math.hypot(tx - leadPt[0], ty - leadPt[1]) > 0.01) {
+      this.feedXY(tx, ty, this.cutFeed);
+    }
+  }
+
+  private feedWord(rate: number): string {
+    const rf = Math.max(1, Math.round(rate));
+    if (this.lastFeed === rf) return '';
+    this.lastFeed = rf;
+    return ` F${rf}`;
+  }
+}
+
+// ------------------------------------------------------------------ Main Entry Point
+
+/**
+ * Generates native TypeScript/WASM constant-engagement climb-milling adaptive clearing G-code
+ * (`adaptive`, [R153], [E84]).
+ */
+export async function generateNativeAdaptive(input: NativeOpInput): Promise<NativeOpResult> {
+  const {op, tool, setup, model} = input;
+  const fail = (error: string): NativeOpResult => ({
+    ok: false,
+    opId: op.id,
+    name: op.name,
+    type: op.type,
+    error,
+  });
+
+  // 1. Tool validation ([R153])
+  const toolDia = Number(tool?.diameterMm ?? 0);
+  if (!(toolDia > 0) || !isFinite(toolDia)) {
+    return fail(`Tool T${tool?.number ?? op.toolNumber} has no valid diameter.`);
+  }
+  const rawType = String(tool.type || '').trim().toUpperCase();
+  if (!ADAPTIVE_TOOL_TYPES.has(rawType)) {
+    return fail(`Adaptive clearing needs a flat or bullnose endmill; T${tool.number} (${tool.name}) is ${rawType}.`);
+  }
+
+  const R = toolDia / 2;
+  const stockLeave = Math.max(0, Number(op.stockToLeaveMm ?? 0));
+  const side: 'inside' | 'outside' = String(op.side || 'inside').toLowerCase() == 'outside' ? 'outside' : 'inside';
+  const stepoverPct = Math.max(1, Math.min(100, Number(op.stepoverPercent ?? ADAPTIVE_DEFAULT_STEPOVER)));
+  const woc = Math.max(0.05, toolDia * (stepoverPct / 100));
+  const keepToolDown = op.keepToolDown !== false;
+  const maxKeepDownDist = keepToolDown ? ADAPTIVE_KEEP_DOWN_RATIO * toolDia : 0;
+  const message = String(op.cutDirection || 'climb').toLowerCase() == 'conventional'
+    ? 'Adaptive clearing always uses climb milling.'
+    : undefined;
+
+  const spindleRpm = Math.max(100, Math.round(op.spindleRpm || 12000));
+  const cutFeed = op.feedMmPerMin != undefined && op.feedMmPerMin > 0 ? op.feedMmPerMin : 800;
+  const plungeFeed = Math.max(cutFeed / 3, 50);
+  const linkFeed = Math.max(cutFeed * 2, 1600);
+
+  // 2. Analyze work faces & edges
+  const workFaces = getWorkFaces(model, setup);
+  const workEdges = getWorkEdges(model, setup);
+  const faceById = new Map(workFaces.map(f => [f.id, f]));
+  const selectedFaces = [...new Set(op.faceIds ?? [])]
+    .map(id => faceById.get(id))
+    .filter((f): f is WorkFaceInfo => f != undefined);
+  const selectedEdges = resolveOpEdges(workEdges, op.edgeFaces ?? []);
+
+  if (side == 'inside' && selectedFaces.length == 0 && selectedEdges.length == 0) {
+    return fail('Adaptive clearing requires target face(s) or edge loop(s).');
+  }
+
+  const stockTop = setup.workStockBounds.max[2];
+
+  // 3. Compute startZ, finalZ, and Z levels
+  let startZ: number;
+  let finalZ: number;
+  let targetZMin: number | undefined;
+  let floorFaces: WorkFaceInfo[] = [];
+  let wallFaces: WorkFaceInfo[] = [];
+  let coplanarFloors = false;
+
+  if (side == 'outside') {
+    const d = computeOutsideDepths(op, setup, faceById, selectedFaces, selectedEdges);
+    startZ = d.startZ;
+    finalZ = d.finalZ;
+    targetZMin = d.targetZMin;
+  } else {
+    const d = computeInsideDepths(op, setup, workFaces, faceById, selectedFaces, selectedEdges);
+    startZ = d.startZ;
+    finalZ = d.finalZ;
+    targetZMin = d.targetZMin;
+    floorFaces = d.floorFaces;
+    wallFaces = d.wallFaces;
+    coplanarFloors = d.coplanarFloors;
+  }
+
+  if (finalZ >= startZ - 1e-4) {
+    return fail(`Adaptive clearing final depth (Z${fmt(finalZ)}) is not below start depth (Z${fmt(startZ)}).`);
+  }
+
+  const totalDepth = startZ - finalZ;
+  const stepdown = op.stepdownMm != undefined && op.stepdownMm > 0
+    ? op.stepdownMm
+    : Math.min(toolDia * 0.5, totalDepth);
+
+  const zLevels: number[] = [];
+  let zCur = startZ;
+  while (zCur > finalZ + 1e-4) {
+    const zNext = zCur - stepdown;
+    if (zNext <= finalZ + 0.01) {
+      zLevels.push(finalZ);
+      break;
+    }
+    zLevels.push(zNext);
+    zCur = zNext;
+  }
+  if (zLevels.length == 0) zLevels.push(finalZ);
+
+  const safeZ = Math.max(stockTop, startZ) + 5.0;
+  const clearanceZ = Math.max(stockTop, startZ) + 1.0;
+
+  // 4. Build 2D clearable region, pre-cleared air, and stock material in Clipper2
+  const wasm = await loadManifold();
+  const stockOutline = stockOutlinePoly(setup, 0.02);
+  const stockOutlineCS = crossSectionFromPolys(wasm, [stockOutline], 'Positive');
+  const borePoly = tubeBorePoly(setup, 0.02);
+  let stockMaterialCS: CrossSection;
+  if (borePoly) {
+    const boreCS = crossSectionFromPolys(wasm, [borePoly], 'Positive');
+    stockMaterialCS = stockOutlineCS.subtract(boreCS);
+    boreCS.delete();
+  } else {
+    stockMaterialCS = stockOutlineCS.offset(0);
+  }
+  const stockPolys = crossSectionToPolys(stockMaterialCS);
+  stockMaterialCS.delete();
+
+  let clearableCS: CrossSection | null = null;
+  let initialClearedCenters: CrossSection | null = null;
+  let validRegion: CrossSection | null = null;
+
+  try {
+    if (side == 'outside') {
+      const outerPad = toolDia + Math.max(stockLeave, 1.0) + 3.0;
+      const outerBoundCS = stockOutlineCS.offset(outerPad, 'Round', 2, ROUND_SEGS);
+
+      // Obstacle: exact 2D shadow of all part solid between finalZ + 0.02 and max(startZ, stockTop) + 0.05
+      let obstacleCS = overhangShadowCrossSection(
+        wasm, model, setup, finalZ + 0.02, Math.max(startZ, stockTop) + 0.05,
+      );
+      if (obstacleCS.isEmpty() && selectedFaces.length > 0) {
+        const fcsList = selectedFaces.map(f => faceToCrossSection2D(wasm, f, setup));
+        obstacleCS.delete();
+        obstacleCS = unionCrossSections(wasm, fcsList);
+        for (const s of fcsList) if (s !== obstacleCS) s.delete();
+      }
+      if (obstacleCS.isEmpty()) {
+        outerBoundCS.delete();
+        obstacleCS.delete();
+        return fail('No part geometry found to clear around for outside adaptive clearing.');
+      }
+
+      clearableCS = outerBoundCS.subtract(obstacleCS);
+      obstacleCS.delete();
+
+      // Air outside the stock is already pre-cleared!
+      const airOuter = outerBoundCS.offset(R + 2.0, 'Round', 2, ROUND_SEGS);
+      const airMaterial = airOuter.subtract(stockOutlineCS);
+      airOuter.delete();
+      outerBoundCS.delete();
+      initialClearedCenters = airMaterial.offset(-R, 'Round', 2, ROUND_SEGS);
+      airMaterial.delete();
+    } else {
+      clearableCS = buildInsideClearableCS(
+        wasm, model, setup, workEdges, faceById,
+        floorFaces, wallFaces, selectedEdges, coplanarFloors, startZ, finalZ,
+      );
+      if (!clearableCS || clearableCS.isEmpty()) {
+        return fail('No clearable pocket region found for inside adaptive clearing.');
+      }
+      if (borePoly) {
+        const boreCS = crossSectionFromPolys(wasm, [borePoly], 'Positive');
+        const boreClearable = boreCS.intersect(clearableCS);
+        boreCS.delete();
+        if (!boreClearable.isEmpty()) {
+          initialClearedCenters = boreClearable.offset(-R, 'Round', 2, ROUND_SEGS);
+        }
+        boreClearable.delete();
+      }
+    }
+
+    validRegion = clearableCS.offset(-(R + stockLeave), 'Round', 2, ROUND_SEGS);
+    if (validRegion.isEmpty() || validRegion.area() < 1e-4) {
+      return fail(
+        `Tool T${tool.number} (Ø${toolDia.toFixed(2)} mm) with ${stockLeave.toFixed(2)} mm stock to leave does not fit in the target region.`,
+      );
+    }
+
+    // 5. Decompose validRegion into connected components and build 2D adaptive plans once
+    const rawComponents = validRegion.decompose();
+    const plans: ComponentPlan[] = [];
+    for (const comp of rawComponents) {
+      if (!comp.isEmpty() && comp.area() >= 1e-4) {
+        const plan = planComponent2D(wasm, comp, initialClearedCenters, stockPolys, side, R, woc);
+        if (plan) plans.push(plan);
+      }
+      comp.delete();
+    }
+
+    if (plans.length == 0) {
+      return fail('Adaptive clearing produced no valid cutting regions.');
+    }
+
+    // 6. Emit G-code across all Z levels
+    const emitter = new AdaptiveGCodeEmitter(stockTop, safeZ, clearanceZ, cutFeed, plungeFeed, linkFeed);
+
+    for (let zIdx = 0; zIdx < zLevels.length; zIdx++) {
+      const passZ = zLevels[zIdx];
+      const prevLevelZ = zIdx == 0 ? startZ : zLevels[zIdx - 1];
+
+      // Order components by nearest entry point from current XY
+      const remaining = [...plans];
+      while (remaining.length > 0) {
+        let bestIdx = 0;
+        let bestD = Infinity;
+        for (let i = 0; i < remaining.length; i++) {
+          const [ex, ey] = remaining[i].entryPt;
+          const d = Math.hypot(ex - emitter.curX, ey - emitter.curY);
+          if (d < bestD) {
+            bestD = d;
+            bestIdx = i;
+          }
+        }
+        const plan = remaining.splice(bestIdx, 1)[0];
+
+        // --- Entry into component ---
+        if (plan.openAirEntry) {
+          const [ex, ey] = plan.entryPt;
+          const canKeepDownBetweenLevels = keepToolDown
+            && zIdx > 0
+            && plans.length == 1
+            && emitter.curZ < safeZ - 0.5
+            && Math.hypot(ex - emitter.curX, ey - emitter.curY) <= maxKeepDownDist
+            && isSegmentInsideBoth(
+              emitter.curX, emitter.curY, ex, ey,
+              plan.finalClearedPadPolys, plan.compPolys, Math.min(0.5, R * 0.25),
+            );
+
+          if (canKeepDownBetweenLevels) {
+            const liftZ = prevLevelZ + ADAPTIVE_LIFT_DISTANCE;
+            emitter.feedZ(liftZ, linkFeed);
+            emitter.feedXY(ex, ey, linkFeed);
+            emitter.feedZ(passZ, plungeFeed);
+          } else {
+            emitter.retractToSafe();
+            emitter.rapidXYAtSafe(ex, ey);
+            emitter.rapidToClearance();
+            emitter.feedZ(passZ, plungeFeed);
+          }
+        } else if (plan.helixCenter && plan.helixRadius != undefined) {
+          const [ex, ey] = plan.entryPt;
+          const rampStartZ = Math.min(clearanceZ, prevLevelZ + 0.2);
+          const canKeepDownToHelix = keepToolDown
+            && zIdx > 0
+            && plans.length == 1
+            && emitter.curZ < safeZ - 0.5
+            && Math.hypot(ex - emitter.curX, ey - emitter.curY) <= maxKeepDownDist
+            && isSegmentInsideBoth(
+              emitter.curX, emitter.curY, ex, ey,
+              plan.finalClearedPadPolys, plan.compPolys, Math.min(0.5, R * 0.25),
+            );
+
+          if (canKeepDownToHelix) {
+            const liftZ = Math.max(prevLevelZ + ADAPTIVE_LIFT_DISTANCE, rampStartZ);
+            emitter.feedZ(liftZ, linkFeed);
+            emitter.feedXY(ex, ey, linkFeed);
+          } else {
+            emitter.retractToSafe();
+            emitter.rapidXYAtSafe(ex, ey);
+          }
+          emitter.emitHelixEntry(plan.helixCenter[0], plan.helixCenter[1], plan.helixRadius, rampStartZ, passZ);
+        } else {
+          // Tiny fallback plunge
+          const [ex, ey] = plan.entryPt;
+          emitter.retractToSafe();
+          emitter.rapidXYAtSafe(ex, ey);
+          emitter.rapidToClearance();
+          emitter.feedZ(passZ, plungeFeed);
+        }
+
+        // --- Constant-engagement outward peeling passes ---
+        for (const step of plan.peelSteps) {
+          // Order active chains within this peel ring greedily by nearest start point
+          const pending = [...step.chains];
+          while (pending.length > 0) {
+            let pickIdx = 0;
+            let pickDist = Infinity;
+            for (let i = 0; i < pending.length; i++) {
+              const ch = pending[i];
+              let d: number;
+              if (ch.closed) {
+                d = Infinity;
+                for (const p of ch.pts) {
+                  const pd = Math.hypot(p[0] - emitter.curX, p[1] - emitter.curY);
+                  if (pd < d) d = pd;
+                }
+              } else {
+                d = Math.hypot(ch.pts[0][0] - emitter.curX, ch.pts[0][1] - emitter.curY);
+              }
+              if (d < pickDist) {
+                pickDist = d;
+                pickIdx = i;
+              }
+            }
+            const ch = pending.splice(pickIdx, 1)[0];
+            if (ch.closed) {
+              const rotated = rotateClosedPolyToNearest(ch.pts, emitter.curX, emitter.curY);
+              const startPt = rotated[0];
+              emitter.linkToCutStart(
+                startPt[0], startPt[1], passZ,
+                keepToolDown, maxKeepDownDist, woc, R,
+                step.clearedPolys, step.clearedPadPolys, step.nextPolys, plan.compPolys,
+              );
+              const segs = fitSafeArcs2D(rotated, true, plan.compPolys, ARC_TOL);
+              emitter.emitSegments2D(segs, cutFeed);
+            } else {
+              const startPt = ch.pts[0];
+              emitter.linkToCutStart(
+                startPt[0], startPt[1], passZ,
+                keepToolDown, maxKeepDownDist, woc, R,
+                step.clearedPolys, step.clearedPadPolys, step.nextPolys, plan.compPolys,
+              );
+              const segs = fitSafeArcs2D(ch.pts, false, plan.compPolys, ARC_TOL);
+              emitter.emitSegments2D(segs, cutFeed);
+            }
+          }
+        }
+
+        // --- Finishing profile pass around validRegion (exact stockToLeaveMm) ---
+        const pendingFinish = [...plan.finishRings];
+        while (pendingFinish.length > 0) {
+          let bestF = 0;
+          let bestFD = Infinity;
+          for (let i = 0; i < pendingFinish.length; i++) {
+            for (const p of pendingFinish[i]) {
+              const d = Math.hypot(p[0] - emitter.curX, p[1] - emitter.curY);
+              if (d < bestFD) {
+                bestFD = d;
+                bestF = i;
+              }
+            }
+          }
+          const ring = pendingFinish.splice(bestF, 1)[0];
+          const rotated = rotateClosedPolyToNearest(ring, emitter.curX, emitter.curY);
+          const startPt = rotated[0];
+          emitter.linkToCutStart(
+            startPt[0], startPt[1], passZ,
+            keepToolDown, maxKeepDownDist, woc, R,
+            plan.finalClearedPolys, plan.finalClearedPadPolys, plan.compPolys, plan.compPolys,
+          );
+          const segs = fitSafeArcs2D(rotated, true, plan.compPolys, ARC_TOL);
+          emitter.emitSegments2D(segs, cutFeed);
+        }
+
+        if (!keepToolDown) {
+          emitter.retractToSafe();
+        }
+      }
+    }
+
+    emitter.retractToSafe();
+    const gcodeLines = emitter.lines;
+    const moves = countMotionMoves(gcodeLines);
+    const cycleTime = estimateLinesCycleTime(gcodeLines);
+
+    const verify: NativeVerifyMeta | undefined = targetZMin != undefined ? {targetZMin} : undefined;
+    return {
+      ok: true,
+      opId: op.id,
+      name: op.name,
+      type: op.type,
+      toolNumber: tool.number,
+      spindleRpm,
+      gcodeLines,
+      moves,
+      cycleTime,
+      ...(message ? {message} : {}),
+      ...(verify ? {verify} : {}),
+    };
+  } finally {
+    stockOutlineCS.delete();
+    clearableCS?.delete();
+    initialClearedCenters?.delete();
+    validRegion?.delete();
+  }
+}

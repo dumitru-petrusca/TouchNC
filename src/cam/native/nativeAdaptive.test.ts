@@ -1,0 +1,904 @@
+/**
+ * @jest-environment node
+ */
+jest.mock('virtual:manifold-wasm', () => ({
+  __esModule: true,
+  default: require('fs').readFileSync(require('path').join(process.cwd(), 'node_modules/manifold-3d/manifold.wasm')).toString('base64'),
+}), {virtual: true});
+
+jest.mock('manifold-3d', () => {
+  const fsMod = require('fs');
+  const pathMod = require('path');
+  const urlMod = require('url');
+  const file = pathMod.join(process.cwd(), 'node_modules/manifold-3d/manifold.js');
+  const src = (fsMod.readFileSync(file, 'utf8') as string)
+    .split('import.meta.url').join(JSON.stringify(urlMod.pathToFileURL(file).href))
+    .replace('await import("module")', '({createRequire: () => __require})')
+    .replace(/export default Module;\s*$/, 'return Module;');
+  const Module = new Function('__require', src)(require);
+  return {__esModule: true, default: Module};
+});
+
+import * as fs from 'fs';
+import * as path from 'path';
+import type {CrossSection, ManifoldToplevel, SimplePolygon} from 'manifold-3d';
+import {Coordinate} from '../../events/eventbus';
+import {buildStepModel, OcctBrepFace, OcctResult, StepModel} from '../../step/stepModel';
+import {buildModel, GCodeModel, MoveKind} from '../../toolpath/gcodeModel';
+import type {StockBox} from '../../toolpath/stockBox';
+import {simulateStock} from '../../toolpath/stockSim';
+import {validateProgram} from '../../toolpath/validate';
+import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
+import {CamSetup, defaultSetup, evaluateSetup} from '../camSetup';
+import {generateNativeAdaptive} from './nativeAdaptive';
+import {
+  assembleNativeProgram, crossSectionFromPolys, crossSectionToPolys, loadManifold,
+  NativeOpSuccess, overhangShadowCrossSection, Poly2, unionCrossSections,
+} from './nativeCamCommon';
+
+// ------------------------------------------------------------------ Synthetic B-rep mesh helpers
+
+class BrepMeshBuilder {
+  private positions: number[] = [];
+  private indices: number[] = [];
+  private faces: OcctBrepFace[] = [];
+
+  addFace(tris: Array<[[number, number, number], [number, number, number], [number, number, number]]>): number {
+    const first = this.indices.length / 3;
+    for (const [a, b, c] of tris) {
+      const base = this.positions.length / 3;
+      this.positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+      this.indices.push(base, base + 1, base + 2);
+    }
+    const last = this.indices.length / 3 - 1;
+    this.faces.push({first, last});
+    return this.faces.length; // 1-based face ID
+  }
+
+  addQuadFace(
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    d: [number, number, number],
+  ): number {
+    return this.addFace([[a, b, c], [a, c, d]]);
+  }
+
+  build(name: string): StepModel {
+    const res: OcctResult = {
+      success: true,
+      meshes: [{
+        name,
+        brep_faces: this.faces,
+        attributes: {position: {array: new Float32Array(this.positions)}},
+        index: {array: new Uint32Array(this.indices)},
+      }],
+    };
+    return buildStepModel(res, `${name}.step`, 'local');
+  }
+}
+
+/** 40 × 30 × 15 mm solid box centered in XY, Z in [-H, 0]. */
+function makeBoxModel(L: number, W: number, H: number): { model: StepModel, topFaceId: number } {
+  const b = new BrepMeshBuilder();
+  const hx = L / 2, hy = W / 2;
+  const p = (x: number, y: number, z: number): [number, number, number] => [x, y, z];
+  const topFaceId = b.addQuadFace(p(-hx, -hy, 0), p(hx, -hy, 0), p(hx, hy, 0), p(-hx, hy, 0));
+  b.addQuadFace(p(-hx, hy, -H), p(hx, hy, -H), p(hx, -hy, -H), p(-hx, -hy, -H));
+  b.addQuadFace(p(-hx, -hy, -H), p(hx, -hy, -H), p(hx, -hy, 0), p(-hx, -hy, 0));
+  b.addQuadFace(p(hx, -hy, -H), p(hx, hy, -H), p(hx, hy, 0), p(hx, -hy, 0));
+  b.addQuadFace(p(hx, hy, -H), p(-hx, hy, -H), p(-hx, hy, 0), p(hx, hy, 0));
+  b.addQuadFace(p(-hx, hy, -H), p(-hx, -hy, -H), p(-hx, -hy, 0), p(-hx, hy, 0));
+  return {model: b.build('box'), topFaceId};
+}
+
+/**
+ * 80 × 40 × 20 mm block with a circular pocket of diameter `pocketDia` and depth `pocketDepth`
+ * centered at `(cx, cy)`, Z in [-H, 0].
+ */
+function makeBlockWithCircularPocket(
+  L: number, W: number, H: number, pocketDia: number, pocketDepth: number, cx = 0, cy = 0, segs = 64,
+): { model: StepModel, floorFaceId: number, wallFaceId: number } {
+  const b = new BrepMeshBuilder();
+  const hx = L / 2, hy = W / 2, r = pocketDia / 2;
+  const p = (x: number, y: number, z: number): [number, number, number] => [x, y, z];
+
+  // Outer sides & bottom
+  b.addQuadFace(p(-hx, hy, -H), p(hx, hy, -H), p(hx, -hy, -H), p(-hx, -hy, -H));
+  b.addQuadFace(p(-hx, -hy, -H), p(hx, -hy, -H), p(hx, -hy, 0), p(-hx, -hy, 0));
+  b.addQuadFace(p(hx, -hy, -H), p(hx, hy, -H), p(hx, hy, 0), p(hx, -hy, 0));
+  b.addQuadFace(p(hx, hy, -H), p(-hx, hy, -H), p(-hx, hy, 0), p(hx, hy, 0));
+  b.addQuadFace(p(-hx, hy, -H), p(-hx, -hy, -H), p(-hx, -hy, 0), p(-hx, hy, 0));
+
+  // Top face (ring from circular pocket to outer rectangle)
+  const topTris: Array<[[number, number, number], [number, number, number], [number, number, number]]> = [];
+  const floorTris: Array<[[number, number, number], [number, number, number], [number, number, number]]> = [];
+  const wallTris: Array<[[number, number, number], [number, number, number], [number, number, number]]> = [];
+
+  const ringPt = (i: number, z: number): [number, number, number] => {
+    const a = (2 * Math.PI * (i % segs)) / segs;
+    return [cx + r * Math.cos(a), cy + r * Math.sin(a), z];
+  };
+  const projectToRect = (a: number): [number, number, number] => {
+    const dx = Math.cos(a), dy = Math.sin(a);
+    const tx = Math.abs(dx) > 1e-9 ? ((dx > 0 ? hx - cx : -hx - cx) / dx) : 1e9;
+    const ty = Math.abs(dy) > 1e-9 ? ((dy > 0 ? hy - cy : -hy - cy) / dy) : 1e9;
+    const t = Math.min(tx, ty);
+    return [cx + t * dx, cy + t * dy, 0];
+  };
+
+  for (let i = 0; i < segs; i++) {
+    const a0 = (2 * Math.PI * i) / segs;
+    const a1 = (2 * Math.PI * (i + 1)) / segs;
+    const i0 = ringPt(i, 0), i1 = ringPt(i + 1, 0);
+    const f0 = ringPt(i, -pocketDepth), f1 = ringPt(i + 1, -pocketDepth);
+    const o0 = projectToRect(a0), o1 = projectToRect(a1);
+
+    // Top ring (CCW outer, normal +Z)
+    topTris.push([i0, o0, o1], [i0, o1, i1]);
+    // Pocket floor disk (normal +Z)
+    floorTris.push([[cx, cy, -pocketDepth], f0, f1]);
+    // Pocket inner cylindrical wall (normal pointing inward toward axis)
+    wallTris.push([f0, i0, i1], [f0, i1, f1]);
+  }
+  b.addFace(topTris);
+  const floorFaceId = b.addFace(floorTris);
+  const wallFaceId = b.addFace(wallTris);
+
+  return {model: b.build('circular-pocket'), floorFaceId, wallFaceId};
+}
+
+/** 80 × 40 × 20 mm block with a centered `pw × ph × pocketDepth` rectangular pocket. */
+function makeBlockWithRectPocket(
+  L: number, W: number, H: number, pw: number, ph: number, pocketDepth: number,
+): { model: StepModel, floorFaceId: number, wallFaceIds: number[] } {
+  const b = new BrepMeshBuilder();
+  const hx = L / 2, hy = W / 2, px = pw / 2, py = ph / 2;
+  const p = (x: number, y: number, z: number): [number, number, number] => [x, y, z];
+
+  // Outer sides & bottom
+  b.addQuadFace(p(-hx, hy, -H), p(hx, hy, -H), p(hx, -hy, -H), p(-hx, -hy, -H));
+  b.addQuadFace(p(-hx, -hy, -H), p(hx, -hy, -H), p(hx, -hy, 0), p(-hx, -hy, 0));
+  b.addQuadFace(p(hx, -hy, -H), p(hx, hy, -H), p(hx, hy, 0), p(hx, -hy, 0));
+  b.addQuadFace(p(hx, hy, -H), p(-hx, hy, -H), p(-hx, hy, 0), p(hx, hy, 0));
+  b.addQuadFace(p(-hx, hy, -H), p(-hx, -hy, -H), p(-hx, -hy, 0), p(-hx, hy, 0));
+
+  // Top face frame (4 trapezoids around pocket opening)
+  b.addFace([
+    [p(-hx, -hy, 0), p(hx, -hy, 0), p(px, -py, 0)],
+    [p(-hx, -hy, 0), p(px, -py, 0), p(-px, -py, 0)],
+    [p(hx, -hy, 0), p(hx, hy, 0), p(px, py, 0)],
+    [p(hx, -hy, 0), p(px, py, 0), p(px, -py, 0)],
+    [p(hx, hy, 0), p(-hx, hy, 0), p(-px, py, 0)],
+    [p(hx, hy, 0), p(-px, py, 0), p(px, py, 0)],
+    [p(-hx, hy, 0), p(-hx, -hy, 0), p(-px, -py, 0)],
+    [p(-hx, hy, 0), p(-px, -py, 0), p(-px, py, 0)],
+  ]);
+
+  // Pocket floor (normal +Z)
+  const floorFaceId = b.addQuadFace(
+    p(-px, -py, -pocketDepth), p(px, -py, -pocketDepth),
+    p(px, py, -pocketDepth), p(-px, py, -pocketDepth),
+  );
+  // 4 inner vertical pocket walls (normals pointing inward)
+  const w1 = b.addQuadFace(p(-px, -py, -pocketDepth), p(-px, -py, 0), p(px, -py, 0), p(px, -py, -pocketDepth));
+  const w2 = b.addQuadFace(p(px, -py, -pocketDepth), p(px, -py, 0), p(px, py, 0), p(px, py, -pocketDepth));
+  const w3 = b.addQuadFace(p(px, py, -pocketDepth), p(px, py, 0), p(-px, py, 0), p(-px, py, -pocketDepth));
+  const w4 = b.addQuadFace(p(-px, py, -pocketDepth), p(-px, py, 0), p(-px, -py, 0), p(-px, -py, -pocketDepth));
+
+  return {model: b.build('rect-pocket'), floorFaceId, wallFaceIds: [w1, w2, w3, w4]};
+}
+
+/** 80 × 50 × 20 mm block with a 44 × 30 × 6 mm pocket containing a centered 12 × 10 mm solid island rising to Z=0. */
+function makePocketWithIsland(): { model: StepModel, floorFaceId: number } {
+  const b = new BrepMeshBuilder();
+  const hx = 40, hy = 25, H = 20, px = 22, py = 15, ix = 6, iy = 5, d = 6;
+  const p = (x: number, y: number, z: number): [number, number, number] => [x, y, z];
+
+  // Outer sides & bottom
+  b.addQuadFace(p(-hx, hy, -H), p(hx, hy, -H), p(hx, -hy, -H), p(-hx, -hy, -H));
+  b.addQuadFace(p(-hx, -hy, -H), p(hx, -hy, -H), p(hx, -hy, 0), p(-hx, -hy, 0));
+  b.addQuadFace(p(hx, -hy, -H), p(hx, hy, -H), p(hx, hy, 0), p(hx, -hy, 0));
+  b.addQuadFace(p(hx, hy, -H), p(-hx, hy, -H), p(-hx, hy, 0), p(hx, hy, 0));
+  b.addQuadFace(p(-hx, hy, -H), p(-hx, -hy, -H), p(-hx, -hy, 0), p(-hx, hy, 0));
+
+  // Top frame
+  b.addFace([
+    [p(-hx, -hy, 0), p(hx, -hy, 0), p(px, -py, 0)], [p(-hx, -hy, 0), p(px, -py, 0), p(-px, -py, 0)],
+    [p(hx, -hy, 0), p(hx, hy, 0), p(px, py, 0)], [p(hx, -hy, 0), p(px, py, 0), p(px, -py, 0)],
+    [p(hx, hy, 0), p(-hx, hy, 0), p(-px, py, 0)], [p(hx, hy, 0), p(-px, py, 0), p(px, py, 0)],
+    [p(-hx, hy, 0), p(-hx, -hy, 0), p(-px, -py, 0)], [p(-hx, hy, 0), p(-px, -py, 0), p(-px, py, 0)],
+  ]);
+
+  // Pocket floor (annular rectangle around central island, normal +Z)
+  const floorFaceId = b.addFace([
+    [p(-px, -py, -d), p(px, -py, -d), p(ix, -iy, -d)], [p(-px, -py, -d), p(ix, -iy, -d), p(-ix, -iy, -d)],
+    [p(px, -py, -d), p(px, py, -d), p(ix, iy, -d)], [p(px, -py, -d), p(ix, iy, -d), p(ix, -iy, -d)],
+    [p(px, py, -d), p(-px, py, -d), p(-ix, iy, -d)], [p(px, py, -d), p(-ix, iy, -d), p(ix, iy, -d)],
+    [p(-px, py, -d), p(-px, -py, -d), p(-ix, -iy, -d)], [p(-px, py, -d), p(-ix, -iy, -d), p(-ix, iy, -d)],
+  ]);
+
+  // Outer pocket walls
+  b.addQuadFace(p(-px, -py, -d), p(-px, -py, 0), p(px, -py, 0), p(px, -py, -d));
+  b.addQuadFace(p(px, -py, -d), p(px, -py, 0), p(px, py, 0), p(px, py, -d));
+  b.addQuadFace(p(px, py, -d), p(px, py, 0), p(-px, py, 0), p(-px, py, -d));
+  b.addQuadFace(p(-px, py, -d), p(-px, py, 0), p(-px, -py, 0), p(-px, -py, -d));
+
+  // Island top & 4 vertical walls (normals pointing outward from island into pocket)
+  b.addQuadFace(p(-ix, -iy, 0), p(ix, -iy, 0), p(ix, iy, 0), p(-ix, iy, 0));
+  b.addQuadFace(p(-ix, -iy, -d), p(ix, -iy, -d), p(ix, -iy, 0), p(-ix, -iy, 0));
+  b.addQuadFace(p(ix, -iy, -d), p(ix, iy, -d), p(ix, iy, 0), p(ix, -iy, 0));
+  b.addQuadFace(p(ix, iy, -d), p(-ix, iy, -d), p(-ix, iy, 0), p(ix, iy, 0));
+  b.addQuadFace(p(-ix, iy, -d), p(-ix, -iy, -d), p(-ix, -iy, 0), p(-ix, iy, 0));
+
+  return {model: b.build('pocket-with-island'), floorFaceId};
+}
+
+/** Tube (od / id / height H) with an annular counterbore of diameter `cbDia` and depth `cbDepth`. */
+function makeTubeWithCounterbore(
+  od: number, id: number, H: number, cbDia: number, cbDepth: number, segs = 72,
+): { model: StepModel, counterboreFloorFaceId: number } {
+  const b = new BrepMeshBuilder();
+  const rOut = od / 2, rIn = id / 2, rCb = cbDia / 2;
+
+  const pt = (r: number, i: number, z: number): [number, number, number] => {
+    const a = (2 * Math.PI * (i % segs)) / segs;
+    return [r * Math.cos(a), r * Math.sin(a), z];
+  };
+
+  const outerWall: Array<[[number, number, number], [number, number, number], [number, number, number]]> = [];
+  const innerBoreWall: Array<[[number, number, number], [number, number, number], [number, number, number]]> = [];
+  const cbWall: Array<[[number, number, number], [number, number, number], [number, number, number]]> = [];
+  const topRim: Array<[[number, number, number], [number, number, number], [number, number, number]]> = [];
+  const cbFloor: Array<[[number, number, number], [number, number, number], [number, number, number]]> = [];
+  const bottomFace: Array<[[number, number, number], [number, number, number], [number, number, number]]> = [];
+
+  for (let i = 0; i < segs; i++) {
+    // Outer wall (normal outward)
+    outerWall.push(
+      [pt(rOut, i, -H), pt(rOut, i + 1, -H), pt(rOut, i + 1, 0)],
+      [pt(rOut, i, -H), pt(rOut, i + 1, 0), pt(rOut, i, 0)],
+    );
+    // Inner bore wall from -H to -cbDepth (normal inward)
+    innerBoreWall.push(
+      [pt(rIn, i, -H), pt(rIn, i, -cbDepth), pt(rIn, i + 1, -cbDepth)],
+      [pt(rIn, i, -H), pt(rIn, i + 1, -cbDepth), pt(rIn, i + 1, -H)],
+    );
+    // Counterbore wall from -cbDepth to 0 (normal inward)
+    cbWall.push(
+      [pt(rCb, i, -cbDepth), pt(rCb, i, 0), pt(rCb, i + 1, 0)],
+      [pt(rCb, i, -cbDepth), pt(rCb, i + 1, 0), pt(rCb, i + 1, -cbDepth)],
+    );
+    // Top rim between rCb and rOut at z = 0 (normal +Z)
+    topRim.push(
+      [pt(rCb, i, 0), pt(rOut, i, 0), pt(rOut, i + 1, 0)],
+      [pt(rCb, i, 0), pt(rOut, i + 1, 0), pt(rCb, i + 1, 0)],
+    );
+    // Annular counterbore floor between rIn and rCb at z = -cbDepth (normal +Z)
+    cbFloor.push(
+      [pt(rIn, i, -cbDepth), pt(rCb, i, -cbDepth), pt(rCb, i + 1, -cbDepth)],
+      [pt(rIn, i, -cbDepth), pt(rCb, i + 1, -cbDepth), pt(rIn, i + 1, -cbDepth)],
+    );
+    // Bottom ring between rIn and rOut at z = -H (normal -Z)
+    bottomFace.push(
+      [pt(rIn, i, -H), pt(rOut, i + 1, -H), pt(rOut, i, -H)],
+      [pt(rIn, i, -H), pt(rIn, i + 1, -H), pt(rOut, i + 1, -H)],
+    );
+  }
+
+  b.addFace(outerWall);
+  b.addFace(innerBoreWall);
+  b.addFace(cbWall);
+  b.addFace(topRim);
+  const counterboreFloorFaceId = b.addFace(cbFloor);
+  b.addFace(bottomFace);
+
+  return {model: b.build('tube-counterbore'), counterboreFloorFaceId};
+}
+
+// ------------------------------------------------------------------ Setup, verification & sweep helpers
+
+function setupFromModel(
+  model: StepModel,
+  opts?: Partial<CamSetup>,
+): { payload: CamGenerateSetupPayload, stockBox: StockBox } {
+  const base = defaultSetup('Setup 1');
+  const setup: CamSetup = {
+    ...base,
+    ...opts,
+    stock: {...base.stock, ...(opts?.stock ?? {})},
+  };
+  const ev = evaluateSetup(setup, model);
+  const payload: CamGenerateSetupPayload = {
+    name: setup.name,
+    wcs: setup.wcs,
+    basis: ev.basis,
+    originOriented: ev.originOriented,
+    stockShape: setup.stock.shape,
+    stockInnerDiameterMm: ev.stockInnerDiameter,
+    workStockBounds: ev.workStockBounds,
+    workModelBounds: ev.workModelBounds,
+  };
+  const {min, max} = ev.workStockBounds;
+  const stockBox: StockBox = {
+    x0: min[0], y0: min[1], x1: max[0], y1: max[1],
+    top: max[2], bottom: min[2],
+    ...(setup.stock.shape == 'cylinder' || setup.stock.shape == 'tube' ? {round: true} : {}),
+    ...(setup.stock.shape == 'tube' && ev.stockInnerDiameter ? {inner: ev.stockInnerDiameter} : {}),
+  };
+  return {payload, stockBox};
+}
+
+function flatTool(diameterMm = 6, number = 1, type = 'FLAT'): CamGenerateToolPayload {
+  return {
+    number,
+    name: `${diameterMm}mm flat 3FL`,
+    type,
+    diameterMm,
+    fluteLengthMm: Math.max(18, diameterMm * 3),
+    shankDiameterMm: diameterMm,
+    flutes: 3,
+  };
+}
+
+/** Computes exact 2D Clipper2 union of all cutting moves' swept tool discs at `z <= maxZ`. */
+function sweptCutRegion(
+  wasm: ManifoldToplevel,
+  gcodeModel: GCodeModel,
+  toolRadius: number,
+  maxZ: number,
+): CrossSection {
+  const parts: CrossSection[] = [];
+  const segs = 24;
+  const addDisc = (x: number, y: number) => {
+    parts.push(wasm.CrossSection.circle(toolRadius, segs).translate(x, y));
+  };
+  const addStadium = (x0: number, y0: number, x1: number, y1: number) => {
+    const dx = x1 - x0, dy = y1 - y0;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-5) {
+      addDisc(x1, y1);
+      return;
+    }
+    const phi = Math.atan2(dy, dx);
+    const poly: SimplePolygon = [];
+    const n = 12;
+    for (let i = 0; i <= n; i++) {
+      const a = phi - Math.PI / 2 + (Math.PI * i) / n;
+      poly.push([x1 + toolRadius * Math.cos(a), y1 + toolRadius * Math.sin(a)]);
+    }
+    for (let i = 0; i <= n; i++) {
+      const a = phi + Math.PI / 2 + (Math.PI * i) / n;
+      poly.push([x0 + toolRadius * Math.cos(a), y0 + toolRadius * Math.sin(a)]);
+    }
+    parts.push(new wasm.CrossSection([poly], 'Positive'));
+  };
+
+  for (const m of gcodeModel.moves) {
+    if (m.kind == MoveKind.Rapid) continue;
+    if (Math.min(m.z0, m.z1) > maxZ + 1e-4) continue;
+    if (m.arc) {
+      const {cx, cy, r, a0, sweep} = m.arc;
+      const steps = Math.max(4, Math.ceil((Math.abs(sweep) * Math.max(r, 1)) / 0.5));
+      let px = m.x0, py = m.y0;
+      for (let i = 1; i <= steps; i++) {
+        const a = a0 + (sweep * i) / steps;
+        const nx = cx + r * Math.cos(a);
+        const ny = cy + r * Math.sin(a);
+        addStadium(px, py, nx, ny);
+        px = nx;
+        py = ny;
+      }
+    } else {
+      addStadium(m.x0, m.y0, m.x1, m.y1);
+    }
+  }
+
+  if (parts.length == 0) return wasm.CrossSection.compose([]);
+  const merged = unionCrossSections(wasm, parts);
+  for (const p of parts) if (p !== merged) p.delete();
+  return merged;
+}
+
+function countSafeZRetracts(lines: string[], safeZThreshold: number): number {
+  let n = 0;
+  for (const raw of lines) {
+    const m = /^G0?0\b.*\bZ(-?\d+(?:\.\d+)?)/.exec(raw.trim());
+    if (m && Number(m[1]) >= safeZThreshold - 0.1) n++;
+  }
+  return n;
+}
+
+function countHelicalMoves(lines: string[]): number {
+  let n = 0;
+  for (const raw of lines) {
+    const s = raw.trim();
+    if (/^G0?[23]\b/.test(s) && /\bZ-?\d/.test(s)) n++;
+  }
+  return n;
+}
+
+function runAndValidate(
+  setup: CamGenerateSetupPayload,
+  stockBox: StockBox,
+  tool: CamGenerateToolPayload,
+  res: NativeOpSuccess,
+): { gcode: string, gcodeModel: GCodeModel, errors: string[] } {
+  const gcode = assembleNativeProgram(setup, [tool], [res]);
+  const gcodeModel = buildModel(gcode, new Coordinate(0, 0, stockBox.top + 25));
+  const issues = validateProgram(gcode, gcodeModel, stockBox);
+  const errors = issues.filter(i => i.severity == 'error').map(i => `${i.message} (${i.lines.slice(0, 3).join(',')})`);
+  return {gcode, gcodeModel, errors};
+}
+
+// ------------------------------------------------------------------ Tests
+
+describe('nativeAdaptive ([R153], [E84])', () => {
+  test('[R153] [E84] validates tool types (allows FLAT/BULL/untyped; refuses DRILL/WOODRUFF/V/BALL)', async () => {
+    const {model, floorFaceId} = makeBlockWithCircularPocket(80, 40, 20, 16, 6);
+    const {payload: setup} = setupFromModel(model);
+    const baseOp: CamGenerateOpPayload = {
+      id: 1,
+      name: 'Adaptive Pocket',
+      type: 'adaptive',
+      toolNumber: 1,
+      faceIds: [floorFaceId],
+      edgeFaces: [],
+      side: 'inside',
+      cutDirection: 'climb',
+      stepdownMm: 3,
+      stepoverPercent: 20,
+      stockToLeaveMm: 0.2,
+    };
+
+    for (const badType of ['DRILL', 'WOODRUFF', 'V', 'CHAMFER', 'SPOT_DRILL', 'COUNTER', 'TAP', 'BALL']) {
+      const res = await generateNativeAdaptive({
+        op: baseOp,
+        tool: flatTool(6, 1, badType),
+        setup,
+        model,
+      });
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.error).toMatch(/flat or bullnose endmill/i);
+    }
+
+    for (const goodType of ['FLAT', 'BULL', '']) {
+      const res = await generateNativeAdaptive({
+        op: baseOp,
+        tool: flatTool(6, 1, goodType),
+        setup,
+        model,
+      });
+      expect(res.ok).toBe(true);
+    }
+
+    // Conventional cutDirection still succeeds with climb-milling notice
+    const convRes = await generateNativeAdaptive({
+      op: {...baseOp, cutDirection: 'conventional'},
+      tool: flatTool(6, 1, 'FLAT'),
+      setup,
+      model,
+    });
+    expect(convRes.ok).toBe(true);
+    if (convRes.ok) {
+      expect(convRes.message).toBe('Adaptive clearing always uses climb milling.');
+    }
+  });
+
+  test('[R153] [E84] closed circular pocket: helical G3 ramp entry, 0 validator errors, exact 0.20mm leftover, keepToolDown retracts', async () => {
+    const {model, floorFaceId} = makeBlockWithCircularPocket(80, 40, 20, 16, 6);
+    const {payload: setup, stockBox} = setupFromModel(model);
+    const tool = flatTool(6, 1, 'FLAT');
+    const op: CamGenerateOpPayload = {
+      id: 1,
+      name: 'Adaptive Circular Pocket',
+      type: 'adaptive',
+      toolNumber: 1,
+      faceIds: [floorFaceId],
+      edgeFaces: [],
+      side: 'inside',
+      cutDirection: 'climb',
+      stepdownMm: 3,
+      stepoverPercent: 20,
+      stockToLeaveMm: 0.2,
+      keepToolDown: true,
+    };
+
+    const res = await generateNativeAdaptive({op, tool, setup, model});
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(res.moves).toBeGreaterThan(10);
+    expect(res.cycleTime).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+    expect(countHelicalMoves(res.gcodeLines)).toBeGreaterThanOrEqual(2);
+    expect(res.gcodeLines.some(l => /^G3\b.*\bZ-/.test(l))).toBe(true);
+
+    const {gcodeModel, errors} = runAndValidate(setup, stockBox, tool, res);
+    expect(errors).toEqual([]);
+    expect(gcodeModel.badArcs).toEqual([]);
+
+    // Stock simulation: removes material cleanly with 0 shank/rapid issues
+    const mesh = await simulateStock(gcodeModel, stockBox);
+    expect(mesh.removedVolume).toBeGreaterThan(900); // pi * 7.8^2 * 6 ≈ 1146 mm³
+    expect(mesh.issues ?? []).toEqual([]);
+
+    // Verify exact 0.20 mm wall leftover and 0 gouging into pocket wall (R = 8 mm)
+    const wasm = await loadManifold();
+    const cutCS = sweptCutRegion(wasm, gcodeModel, tool.diameterMm / 2, -5.9);
+    const cutPolys = crossSectionToPolys(cutCS);
+    let maxCutR = 0;
+    for (const poly of cutPolys) {
+      for (const [x, y] of poly) {
+        maxCutR = Math.max(maxCutR, Math.hypot(x, y));
+      }
+    }
+    cutCS.delete();
+    const wallLeftover = 8.0 - maxCutR;
+    expect(wallLeftover).toBeGreaterThanOrEqual(0.17);
+    expect(wallLeftover).toBeLessThanOrEqual(0.24);
+
+    // keepToolDown: false retracts significantly more than keepToolDown: true
+    const resRetract = await generateNativeAdaptive({op: {...op, keepToolDown: false}, tool, setup, model});
+    expect(resRetract.ok).toBe(true);
+    if (resRetract.ok) {
+      const retractsKeep = countSafeZRetracts(res.gcodeLines, stockBox.top + 4.5);
+      const retractsOff = countSafeZRetracts(resRetract.gcodeLines, stockBox.top + 4.5);
+      expect(retractsOff).toBeGreaterThan(retractsKeep);
+      const {errors: errOff} = runAndValidate(setup, stockBox, tool, resRetract);
+      expect(errOff).toEqual([]);
+    }
+  });
+
+  test('[R153] [E84] closed rectangular pocket (30x20x8): helical ramp, corner peeling, exact 0.20mm leftover, 0 errors', async () => {
+    const {model, floorFaceId} = makeBlockWithRectPocket(80, 40, 20, 30, 20, 8);
+    const {payload: setup, stockBox} = setupFromModel(model);
+    const tool = flatTool(6, 1, 'FLAT');
+    const op: CamGenerateOpPayload = {
+      id: 2,
+      name: 'Adaptive Rect Pocket',
+      type: 'adaptive',
+      toolNumber: 1,
+      faceIds: [floorFaceId],
+      edgeFaces: [],
+      side: 'inside',
+      cutDirection: 'climb',
+      stepdownMm: 4,
+      stepoverPercent: 20,
+      stockToLeaveMm: 0.2,
+      keepToolDown: true,
+    };
+
+    const res = await generateNativeAdaptive({op, tool, setup, model});
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(countHelicalMoves(res.gcodeLines)).toBeGreaterThanOrEqual(2);
+    const {gcodeModel, errors} = runAndValidate(setup, stockBox, tool, res);
+    expect(errors).toEqual([]);
+    expect(gcodeModel.badArcs).toEqual([]);
+
+    const mesh = await simulateStock(gcodeModel, stockBox);
+    expect(mesh.removedVolume).toBeGreaterThan(4000); // ~29.6 * 19.6 * 8 ≈ 4641 mm³ minus corner fillets
+    expect(mesh.issues ?? []).toEqual([]);
+
+    // Check bounds of swept cut match [-14.8, 14.8] × [-9.8, 9.8] (0.20 mm wall leftover on all 4 sides)
+    const wasm = await loadManifold();
+    const cutCS = sweptCutRegion(wasm, gcodeModel, tool.diameterMm / 2, -7.9);
+    const bb = cutCS.bounds();
+    cutCS.delete();
+    expect(15.0 - bb.max[0]).toBeGreaterThanOrEqual(0.17);
+    expect(15.0 - bb.max[0]).toBeLessThanOrEqual(0.24);
+    expect(bb.min[0] - (-15.0)).toBeGreaterThanOrEqual(0.17);
+    expect(bb.min[0] - (-15.0)).toBeLessThanOrEqual(0.24);
+    expect(10.0 - bb.max[1]).toBeGreaterThanOrEqual(0.17);
+    expect(10.0 - bb.max[1]).toBeLessThanOrEqual(0.24);
+    expect(bb.min[1] - (-10.0)).toBeGreaterThanOrEqual(0.17);
+    expect(bb.min[1] - (-10.0)).toBeLessThanOrEqual(0.24);
+
+    // keepToolDown: false retracts more than true
+    const resRetract = await generateNativeAdaptive({op: {...op, keepToolDown: false}, tool, setup, model});
+    expect(resRetract.ok).toBe(true);
+    if (resRetract.ok) {
+      expect(countSafeZRetracts(resRetract.gcodeLines, stockBox.top + 4.5))
+        .toBeGreaterThan(countSafeZRetracts(res.gcodeLines, stockBox.top + 4.5));
+    }
+  });
+
+  test('[R153] inside pocket selected by vertical walls only and pocket with solid island preserve exact clearance', async () => {
+    // 1. Vertical walls selection (no floor face selected)
+    const {model: rectModel, wallFaceIds} = makeBlockWithRectPocket(80, 40, 20, 30, 20, 6);
+    const {payload: rectSetup, stockBox: rectStock} = setupFromModel(rectModel);
+    const tool = flatTool(6, 1, 'FLAT');
+    const wallRes = await generateNativeAdaptive({
+      op: {
+        id: 21,
+        name: 'Adaptive Wall-Only Pocket',
+        type: 'adaptive',
+        toolNumber: 1,
+        faceIds: wallFaceIds,
+        edgeFaces: [],
+        side: 'inside',
+        cutDirection: 'climb',
+        stepdownMm: 3,
+        stepoverPercent: 25,
+        stockToLeaveMm: 0.2,
+      },
+      tool,
+      setup: rectSetup,
+      model: rectModel,
+    });
+    expect(wallRes.ok).toBe(true);
+    if (wallRes.ok) {
+      const {gcodeModel, errors} = runAndValidate(rectSetup, rectStock, tool, wallRes);
+      expect(errors).toEqual([]);
+      expect(gcodeModel.badArcs).toEqual([]);
+      const mesh = await simulateStock(gcodeModel, rectStock);
+      expect(mesh.removedVolume).toBeGreaterThan(2800);
+      expect(mesh.issues ?? []).toEqual([]);
+    }
+
+    // 2. Pocket with a real solid island rising above floor: must NOT gouge the island!
+    const {model: islModel, floorFaceId} = makePocketWithIsland();
+    const {payload: islSetup, stockBox: islStock} = setupFromModel(islModel);
+    const islRes = await generateNativeAdaptive({
+      op: {
+        id: 22,
+        name: 'Adaptive Pocket With Island',
+        type: 'adaptive',
+        toolNumber: 1,
+        faceIds: [floorFaceId],
+        edgeFaces: [],
+        side: 'inside',
+        cutDirection: 'climb',
+        stepdownMm: 3,
+        stepoverPercent: 20,
+        stockToLeaveMm: 0.25,
+      },
+      tool,
+      setup: islSetup,
+      model: islModel,
+    });
+    expect(islRes.ok).toBe(true);
+    if (islRes.ok) {
+      const {gcodeModel, errors} = runAndValidate(islSetup, islStock, tool, islRes);
+      expect(errors).toEqual([]);
+      expect(gcodeModel.badArcs).toEqual([]);
+      const wasm = await loadManifold();
+      const cutCS = sweptCutRegion(wasm, gcodeModel, tool.diameterMm / 2, -5.9);
+      const islandWithLeave = crossSectionFromPolys(
+        wasm,
+        [[[-6.2, -5.2], [6.2, -5.2], [6.2, 5.2], [-6.2, 5.2]]],
+        'Positive',
+      );
+      const gouge = cutCS.intersect(islandWithLeave);
+      expect(gouge.isEmpty() ? 0 : gouge.area()).toBeLessThan(0.05);
+      gouge.delete();
+      islandWithLeave.delete();
+      cutCS.delete();
+    }
+  });
+
+  test('[R153] [E84] outside clearing (40x30x15 block in 60x50x15 stock): open-air plunge, 0 gouge, exact 0.20mm walls', async () => {
+    const {model} = makeBoxModel(40, 30, 15);
+    const {payload: setup, stockBox} = setupFromModel(model, {
+      stock: {
+        shape: 'box',
+        mode: 'fixed',
+        lengthMm: 60,
+        widthMm: 50,
+        heightMm: 15,
+        marginSideMm: 0,
+        marginTopMm: 0,
+        marginBottomMm: 0,
+      },
+    });
+    const tool = flatTool(6, 1, 'FLAT');
+    const op: CamGenerateOpPayload = {
+      id: 3,
+      name: 'Adaptive Outside',
+      type: 'adaptive',
+      toolNumber: 1,
+      faceIds: [],
+      edgeFaces: [],
+      side: 'outside',
+      cutDirection: 'climb',
+      depthMm: 10,
+      stepdownMm: 5,
+      stepoverPercent: 20,
+      stockToLeaveMm: 0.2,
+    };
+
+    const res = await generateNativeAdaptive({op, tool, setup, model});
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    // Outside clearing plunges in open air outside stock (0 helical ramps)
+    expect(countHelicalMoves(res.gcodeLines)).toBe(0);
+
+    const {gcodeModel, errors} = runAndValidate(setup, stockBox, tool, res);
+    expect(errors).toEqual([]);
+    expect(gcodeModel.badArcs).toEqual([]);
+
+    const mesh = await simulateStock(gcodeModel, stockBox);
+    // Stock exterior area = 60*50 - 40.4*30.4 ≈ 1772 mm², depth 10 -> ~17,720 mm³
+    expect(mesh.removedVolume).toBeGreaterThan(16500);
+    expect(mesh.issues ?? []).toEqual([]);
+
+    // Exact gouge check against the 40×30 block & wall leftover check
+    const wasm = await loadManifold();
+    const cutCS = sweptCutRegion(wasm, gcodeModel, tool.diameterMm / 2, -9.9);
+    const blockCS = crossSectionFromPolys(wasm, [[[-20, -15], [20, -15], [20, 15], [-20, 15]]], 'Positive');
+    const gougeCS = cutCS.intersect(blockCS);
+    expect(gougeCS.isEmpty() ? 0 : gougeCS.area()).toBeLessThan(1e-4);
+    gougeCS.delete();
+
+    // Remaining uncut island inside 60×50 stock should be ~40.4 × 30.4 (0.20 mm on each wall)
+    const stockCS = crossSectionFromPolys(wasm, [[[-30, -25], [30, -25], [30, 25], [-30, 25]]], 'Positive');
+    const remCS = stockCS.subtract(cutCS);
+    const remBB = remCS.bounds();
+    expect(remBB.max[0] - 20).toBeGreaterThanOrEqual(0.17);
+    expect(remBB.max[0] - 20).toBeLessThanOrEqual(0.24);
+    expect(-20 - remBB.min[0]).toBeGreaterThanOrEqual(0.17);
+    expect(-20 - remBB.min[0]).toBeLessThanOrEqual(0.24);
+    expect(remBB.max[1] - 15).toBeGreaterThanOrEqual(0.17);
+    expect(remBB.max[1] - 15).toBeLessThanOrEqual(0.24);
+    expect(-15 - remBB.min[1]).toBeGreaterThanOrEqual(0.17);
+    expect(-15 - remBB.min[1]).toBeLessThanOrEqual(0.24);
+
+    blockCS.delete();
+    stockCS.delete();
+    remCS.delete();
+    cutCS.delete();
+  });
+
+  test('[R153] [E84] tube stock annular counterbore (Ø80 OD / Ø50 ID, Ø64 counterbore): plunges in open bore (0 helix), spirals outward, fast (< 1s)', async () => {
+    const {model, counterboreFloorFaceId} = makeTubeWithCounterbore(80, 50, 20, 64, 6);
+    const {payload: setup, stockBox} = setupFromModel(model, {
+      stock: {
+        shape: 'tube',
+        mode: 'fixed',
+        diameterMm: 80,
+        innerDiameterMm: 50,
+        heightMm: 20,
+        marginSideMm: 0,
+        marginTopMm: 0,
+        marginBottomMm: 0,
+      },
+    });
+    const tool = flatTool(6, 1, 'FLAT');
+    const op: CamGenerateOpPayload = {
+      id: 4,
+      name: 'Adaptive Tube Counterbore',
+      type: 'adaptive',
+      toolNumber: 1,
+      faceIds: [counterboreFloorFaceId],
+      edgeFaces: [],
+      side: 'inside',
+      cutDirection: 'climb',
+      stepdownMm: 3,
+      stepoverPercent: 20,
+      stockToLeaveMm: 0.2,
+    };
+
+    const t0 = performance.now();
+    const res = await generateNativeAdaptive({op, tool, setup, model});
+    const elapsedMs = performance.now() - t0;
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    // Must be fast (< 1000 ms) and plunge straight in open bore (0 helical moves!)
+    expect(elapsedMs).toBeLessThan(1000);
+    expect(countHelicalMoves(res.gcodeLines)).toBe(0);
+
+    const {gcodeModel, errors} = runAndValidate(setup, stockBox, tool, res);
+    expect(errors).toEqual([]);
+    expect(gcodeModel.badArcs).toEqual([]);
+
+    const mesh = await simulateStock(gcodeModel, stockBox);
+    // Annular volume = pi * (31.8^2 - 25^2) * 6 ≈ 7280 mm³
+    expect(mesh.removedVolume).toBeGreaterThan(6800);
+    expect(mesh.issues ?? []).toEqual([]);
+
+    // Verify wall leftover ≈ 0.20 mm against Ø64 (R = 32) counterbore wall
+    const wasm = await loadManifold();
+    const cutCS = sweptCutRegion(wasm, gcodeModel, tool.diameterMm / 2, -5.9);
+    const cutPolys = crossSectionToPolys(cutCS);
+    let maxCutR = 0;
+    for (const poly of cutPolys) {
+      for (const [x, y] of poly) {
+        maxCutR = Math.max(maxCutR, Math.hypot(x, y));
+      }
+    }
+    cutCS.delete();
+    const leftover = 32.0 - maxCutR;
+    expect(leftover).toBeGreaterThanOrEqual(0.17);
+    expect(leftover).toBeLessThanOrEqual(0.24);
+  });
+
+  const bodyStepPath = path.resolve(__dirname, '../../../Body.STEP');
+  const testBody = fs.existsSync(bodyStepPath) ? test : test.skip;
+
+  testBody('[R153] [E84] Body.STEP Setup 1 (-Y up, tube Ø84.8/Ø59.1, Face 29, T1 6.35mm): 0 errors, fast, 0 gouge of bayonet lugs/walls', async () => {
+    // Load Body.STEP using occt-import-js in Node
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const occtimportjs = require('occt-import-js');
+    const occt = await occtimportjs();
+    const stepBytes = new Uint8Array(fs.readFileSync(bodyStepPath));
+    const occtRes = occt.ReadStepFile(stepBytes, null);
+    const model = buildStepModel(occtRes, 'Body.STEP', 'local');
+
+    const {payload: setup, stockBox} = setupFromModel(model, {
+      up: {kind: 'axis', axis: '-Y'},
+      stock: {
+        shape: 'tube',
+        mode: 'fixed',
+        diameterMm: 84.8,
+        innerDiameterMm: 59.1,
+        heightMm: 27,
+        marginSideMm: 0,
+        marginTopMm: 0,
+        marginBottomMm: 0,
+      },
+      originXY: 'centre',
+      originZ: 'stock-top',
+    });
+
+    const tool = flatTool(6.35, 1, 'FLAT');
+    const op: CamGenerateOpPayload = {
+      id: 10,
+      name: 'Body Face 29 Adaptive',
+      type: 'adaptive',
+      toolNumber: 1,
+      faceIds: [29],
+      edgeFaces: [],
+      side: 'inside',
+      cutDirection: 'climb',
+      depthMm: 10.2,
+      stepdownMm: 3.4,
+      stepoverPercent: 20,
+      stockToLeaveMm: 0.25,
+    };
+
+    const t0 = performance.now();
+    const res = await generateNativeAdaptive({op, tool, setup, model});
+    const elapsedMs = performance.now() - t0;
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    // Fast generation and open-bore plunge (0 helical moves)
+    expect(elapsedMs).toBeLessThan(2000);
+    expect(countHelicalMoves(res.gcodeLines)).toBe(0);
+    expect(res.moves).toBeGreaterThan(20);
+
+    const {gcodeModel, errors} = runAndValidate(setup, stockBox, tool, res);
+    expect(errors).toEqual([]);
+    expect(gcodeModel.badArcs).toEqual([]);
+
+    // Clean stock simulation
+    const mesh = await simulateStock(gcodeModel, stockBox);
+    expect(mesh.removedVolume).toBeGreaterThan(5000);
+    expect(mesh.issues ?? []).toEqual([]);
+
+    // Exact 2D gouge check against ALL solid overhangs (bayonet lugs + walls) above Face 29 (Z = -10.2)
+    const wasm = await loadManifold();
+    const cutCS = sweptCutRegion(wasm, gcodeModel, tool.diameterMm / 2, -0.05);
+    const solidAboveFloor = overhangShadowCrossSection(wasm, model, setup, -10.15, 0.05);
+    const gougeCS = cutCS.intersect(solidAboveFloor);
+    const gougeArea = gougeCS.isEmpty() ? 0 : gougeCS.area();
+    gougeCS.delete();
+    solidAboveFloor.delete();
+    cutCS.delete();
+
+    // Must have zero gouging into bayonet lugs or outer walls!
+    expect(gougeArea).toBeLessThan(0.05);
+
+    // Log benchmark summary for diagnostic visibility
+    // eslint-disable-next-line no-console
+    console.log(
+      `[Body.STEP Adaptive] time=${elapsedMs.toFixed(1)}ms moves=${res.moves} cycle=${res.cycleTime} `
+      + `removed=${mesh.removedVolume.toFixed(0)}mm³ gougeArea=${gougeArea.toFixed(4)}mm²`,
+    );
+  });
+});

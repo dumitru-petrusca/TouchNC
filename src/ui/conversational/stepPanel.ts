@@ -38,10 +38,11 @@ import {
   UpAxis, Vec3, WCS_OPTIONS,
 } from '../../cam/camSetup';
 import {
-  buildContourRequests, cachedSetupVerification, generateContourGCode, getCamBridge, mismatchedProgramTools,
-  OpSimOutcome, ProgramToolMismatch, programToolsFromRequests, requestKey, SetupCheckResults, setupOperations,
-  setupVerifyKey, simulatePlanOperations, SUPPORTED_GENERATE_TYPES,
+  buildContourRequests, cachedSetupVerification, CamGenerateOpResult, generateContourGCode, getCamBridge,
+  mismatchedProgramTools, OpSimOutcome, ProgramToolMismatch, programToolsFromRequests, requestKey, SetupCheckResults,
+  setupOperations, setupVerifyKey, simulatePlanOperations, SUPPORTED_GENERATE_TYPES,
 } from '../../cam/camGenerator';
+import {canRunRequestNatively, generateNativeOp} from '../../cam/native/nativeCamEngine';
 import {buildDeviations, planDeviation} from '../../cam/camDeviation';
 import type {DeviationVerdict, OpDeviation, PlanDeviation} from '../../cam/camDeviation';
 import {
@@ -203,6 +204,11 @@ export class StepPanel {
   private readonly setupChecks = new Map<string, SetupCheckResults & { key: string }>()
   /** Per-plan memo of each setup's current verification key and rebuilt verdicts. */
   private verifyMemo = new Map<string, { key?: string, deviations?: { ops: Map<number, OpDeviation>, plan: PlanDeviation } }>()
+  /** Estimated run times ("HH:MM:SS") per operation, keyed by single-op requestKey ([R108], [R133]). */
+  private readonly opCycleTimes = new Map<string, string>()
+  /** Per-plan memo of each operation's single-op requestKey. */
+  private opKeyMemo = new Map<number, string | undefined>()
+  private cycleTimeToken = 0
   private checksLookupToken = 0
   private generating = false
   private verifying = false
@@ -334,7 +340,7 @@ export class StepPanel {
     this.verifyBtn = button('cam-plan-verify', 'Verify', 'Check gouges and leftover material for all supported operations',
         () => void this.verifyPlan(), '', verifyBtnClass);
     this.verifyBtn.style.display = 'none';
-    this.generateBtn = button('cam-plan-generate', 'Generate G-code', 'Generate G-code via FreeCAD and open in Program',
+    this.generateBtn = button('cam-plan-generate', 'Generate G-code', 'Generate G-code and open in Program',
         () => void this.generateGCode(), '', generateBtnClass);
     this.generateBtn.style.display = 'none';
     const rightGroup = panel('', fileBarRightClass, [this.simulateBtn, this.verifyBtn, this.generateBtn]);
@@ -475,6 +481,9 @@ export class StepPanel {
     this.closePlanFile();
     this.simCache.clear();
     this.setupChecks.clear();
+    this.opCycleTimes.clear();
+    this.opKeyMemo.clear();
+    ++this.cycleTimeToken;
     this.exitOpSimulation(true);
     this.model = undefined;
     this.stepBytes = undefined;
@@ -630,6 +639,9 @@ export class StepPanel {
     ++this.verifyToken;
     this.simCache.clear();
     this.setupChecks.clear();
+    this.opCycleTimes.clear();
+    this.opKeyMemo.clear();
+    ++this.cycleTimeToken;
     this.exitOpSimulation(true);
     this.model = model;
     this.stepBytes = geometry;
@@ -1003,7 +1015,9 @@ export class StepPanel {
     });
     if (outcome.ok && !opts.signal?.aborted && this.model === model) {
       if (key) this.simCacheSet(key, outcome, verifyKey);
+      const addedTime = this.recordOpCycleTimes(plan, model, outcome.setupOpResults ?? outcome.opResults);
       this.recordChecks(setup, verifyKey, outcome);
+      if (addedTime && !verifyKey) this.renderPlan();
     }
     return outcome;
   }
@@ -1018,9 +1032,91 @@ export class StepPanel {
     const current = this.currentVerifyKey(setup);
     if (checks.key != current && this.setupChecks.get(setup)?.key == current) return;  // keep the valid ones
     this.setupChecks.set(setup, checks);
+    if (this.model) {
+      this.recordOpCycleTimes(this.plan, this.model, checks.opResults);
+    }
     const memo = this.verifyMemo.get(setup);
     if (memo) memo.deviations = undefined;
     this.renderPlan();
+  }
+
+  private opRequestKey(op: PlanOperation): string | undefined {
+    if (!this.model) return undefined;
+    if (!this.opKeyMemo.has(op.id)) {
+      this.opKeyMemo.set(op.id, requestKey(this.plan, this.model, [op]));
+    }
+    return this.opKeyMemo.get(op.id);
+  }
+
+  private setOpCycleTime(key: string, cycleTime: string): boolean {
+    const prev = this.opCycleTimes.get(key);
+    this.opCycleTimes.delete(key);
+    this.opCycleTimes.set(key, cycleTime);
+    while (this.opCycleTimes.size > 64) {
+      this.opCycleTimes.delete(this.opCycleTimes.keys().next().value!);
+    }
+    return prev != cycleTime;
+  }
+
+  private recordOpCycleTimes(plan: MachiningPlan, model: StepModel, results: CamGenerateOpResult[] | undefined): boolean {
+    if (!results || results.length == 0) return false;
+    let changed = false;
+    for (const r of results) {
+      if (r.id == null || !r.cycleTime) continue;
+      const op = plan.operations.find(o => o.id == r.id);
+      if (!op) continue;
+      const key = requestKey(plan, model, [op]);
+      if (key && this.setOpCycleTime(key, r.cycleTime)) changed = true;
+    }
+    return changed;
+  }
+
+  private opCycleTimeDisplay(op: PlanOperation): string | undefined {
+    const key = this.opRequestKey(op);
+    return key ? formatCycleTimeDisplay(this.opCycleTimes.get(key)) : undefined;
+  }
+
+  /**
+   * Computes missing per-operation estimated run times in the background using the fast native
+   * TS/WASM engine (never invokes FreeCAD) so op cards display `Est. time` right away ([R108]).
+   */
+  private estimateMissingCycleTimes() {
+    const token = ++this.cycleTimeToken;
+    const model = this.model;
+    const bytes = this.stepBytes;
+    const plan = this.plan;
+    if (!model || !bytes) return;
+    const missing: Array<{ op: PlanOperation, key: string }> = [];
+    for (const op of plan.operations) {
+      if (!SUPPORTED_GENERATE_TYPES.has(op.type)) continue;
+      const key = this.opRequestKey(op);
+      if (key && !this.opCycleTimes.has(key)) missing.push({op, key});
+    }
+    if (missing.length == 0) return;
+
+    void (async () => {
+      for (const {op, key} of missing) {
+        if (token != this.cycleTimeToken || this.model !== model) return;
+        const built = buildContourRequests({...plan, operations: [op]}, model, new Uint8Array(0));
+        if (!built.ok || built.requests.length != 1) continue;
+        const req = built.requests[0];
+        if (!canRunRequestNatively(req)) continue;
+        await new Promise<void>(r => setTimeout(r, 0));
+        if (token != this.cycleTimeToken || this.model !== model) return;
+        const opPayload = req.operations[0];
+        const tool = req.tools.find(t => t.number == opPayload?.toolNumber);
+        if (!opPayload || !tool) continue;
+        try {
+          const res = await generateNativeOp({op: opPayload, tool, setup: req.setup, model});
+          if (token != this.cycleTimeToken || this.model !== model) return;
+          if (res.ok && res.cycleTime && this.setOpCycleTime(key, res.cycleTime)) {
+            this.renderPlan();
+          }
+        } catch {
+          // Best-effort estimate; ignore failures (surfaced when user runs Verify/Simulate/Generate).
+        }
+      }
+    })();
   }
 
   /** The setup's verification key for the current plan (memoized until the plan changes). */
@@ -1878,6 +1974,7 @@ export class StepPanel {
     this.planStatus = undefined;
     // previews and verdicts are keyed by content ([R133]): only those whose requests changed go stale
     this.verifyMemo.clear();
+    this.opKeyMemo.clear();
     for (const setup of [...this.setupChecks.keys()]) {
       if (this.setupChecks.get(setup)!.key != this.currentVerifyKey(setup)) this.setupChecks.delete(setup);
     }
@@ -1899,6 +1996,7 @@ export class StepPanel {
     this.renderFaceInfo();
     this.renderPlan();
     this.lookupCachedChecks();
+    this.estimateMissingCycleTimes();
   }
 
   /** Accessor for the CAM live-simulation playback controller (used by tests). */
@@ -2114,8 +2212,9 @@ export class StepPanel {
     this.loadingEl.textContent = `Generating toolpath for ${desc}\u2026`;
     this.loadingEl.style.display = 'flex';
     const model = this.model!;
+    const plan = this.plan;
     // Op-card previews generate & simulate without running gouge/deviation checks ([R119], [R146])
-    void simulatePlanOperations(this.plan, supported, model, this.stepBytes!, {
+    void simulatePlanOperations(plan, supported, model, this.stepBytes!, {
       gougeCheck: false,
       deviationCheck: false,
       onStage: stage => {
@@ -2128,6 +2227,9 @@ export class StepPanel {
       if (outcome.ok && this.model === model) {
         // results are content-keyed, so they are kept even when superseded ([R133])
         if (key) this.simCacheSet(key, outcome);
+        if (this.recordOpCycleTimes(plan, model, outcome.opResults)) {
+          this.renderPlan();
+        }
       }
       if (token != this.simToken) {
         return;
@@ -2195,6 +2297,10 @@ export class StepPanel {
       if (op.feedMmPerMin != undefined) {
         params.push(['Feed', inches ? `${(op.feedMmPerMin / 25.4).toFixed(1)} ipm` : `${Math.round(op.feedMmPerMin)} mm/min`]);
       }
+      const estTime = this.opCycleTimeDisplay(op);
+      if (estTime) {
+        params.push(['Est. time', estTime]);
+      }
       const table = panel('', planOpTableClass, [
         ...cell('Type', operationTypeLabel(op.type), true),
         ...cell('Setup', op.setup, true),
@@ -2251,7 +2357,7 @@ export class StepPanel {
     this.generateBtn.style.display = hasBridge ? '' : 'none';
     this.generateBtn.textContent = this.generating ? 'Generating\u2026' : 'Generate G-code';
     this.generateBtn.title = hasSupported
-        ? 'Generate G-code via FreeCAD and open in Program'
+        ? 'Generate G-code and open in Program'
         : 'Add a face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to generate G-code';
     this.generateBtn.disabled = this.generating || this.verifying || !hasSupported || !this.model || !this.stepBytes || machineLocked();
   }
@@ -2347,7 +2453,9 @@ export class StepPanel {
     this.renderPlan();
     void this.planFile?.flush('generate');  // SD files are saved on Generate, without waiting ([R141])
 
-    const outcome = await generateContourGCode(this.plan, this.model, this.stepBytes);
+    const plan = this.plan;
+    const model = this.model;
+    const outcome = await generateContourGCode(plan, model, this.stepBytes);
     this.generating = false;
 
     if (!outcome.ok) {
@@ -2356,6 +2464,10 @@ export class StepPanel {
       messages.error(`CAM generate: ${errMsg}`);
       this.renderPlan();
       return;
+    }
+
+    if (this.model === model) {
+      this.recordOpCycleTimes(plan, model, outcome.operations);
     }
 
     const okCount = outcome.operations.filter(o => o.status == 'ok').length;
@@ -2489,6 +2601,18 @@ export class StepPanel {
       this.agentReplyEl.replaceChildren();
     }
   }
+}
+
+/** Formats a CAM `cycleTime` string ("HH:MM:SS" or "MM:SS") for op cards ("~7:05", "~1:02:05"). */
+export function formatCycleTimeDisplay(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const parts = raw.trim().split(':').map(Number);
+  if (parts.some(n => !Number.isFinite(n) || n < 0)) return undefined;
+  let sec = 0;
+  if (parts.length == 3) sec = parts[0] * 3600 + parts[1] * 60 + parts[2];
+  else if (parts.length == 2) sec = parts[0] * 60 + parts[1];
+  else return undefined;
+  return `~${formatDuration(sec)}`;
 }
 
 function firstSummaryLine(markdown: string | undefined): string {

@@ -1,9 +1,8 @@
 import {GET_PARSER_STATE_CMD, sendCommand, sendCommandAndGetStatus} from '../http/http';
-import {ModalEvent, modalChannel, statusReportChannel} from '../events/eventbus';
+import {ModalEvent, modalChannel} from '../events/eventbus';
 
 const MM = 'G21';
 const INCH = 'G20';
-const PROGRAM_LOCKED_STATES = ['Run', 'Hold', 'Door0', 'Door1'];
 
 export class ModalType {
   tool = 0
@@ -101,7 +100,10 @@ export const toggleDisplayUnits = () => {
   emitDisplayUnitsChange(prev, next);
 };
 
-/** Clears any UI-only display units override, syncing back to the controller's modal units. */
+/**
+ * Clears any UI-only display units override, syncing back to the controller's modal units. Called by
+ * `initProgram`'s status listener when the machine leaves {ProgramLocked} ([R20]).
+ */
 export const clearDisplayUnitsOverride = () => {
   if (displayUnitsOverride == null) {
     return;
@@ -112,12 +114,6 @@ export const clearDisplayUnitsOverride = () => {
     emitDisplayUnitsChange(prev, currentModal.units);
   }
 };
-
-statusReportChannel.register(e => {
-  if (e.nameChanged() && !PROGRAM_LOCKED_STATES.includes(e.state.name)) {
-    clearDisplayUnitsOverride();
-  }
-});
 
 export const toggleUnits = () => {
   displayUnitsOverride = null;

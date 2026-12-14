@@ -5,7 +5,7 @@ jest.mock('../http/http', () => ({
 }));
 
 import * as modal from './modal';
-import {ModalEvent, modalChannel, State, StatusReportEvent, statusReportChannel} from '../events/eventbus';
+import {ModalEvent, modalChannel} from '../events/eventbus';
 import {sendCommand, sendCommandAndGetStatus} from '../http/http';
 
 // jsdom doesn't provide structuredClone, which processModal uses.
@@ -30,7 +30,7 @@ describe('processModal publishes the parser state', () => {
     }
   });
 
-  test('[R20] [R43] toggleDisplayUnits flips display formatting without sending commands and resets on Idle', () => {
+  test('[R20] [R43] toggleDisplayUnits flips display formatting without sending commands; clearing restores controller units', () => {
     jest.clearAllMocks();
     modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
     expect(modal.isMmMode()).toBe(true);
@@ -49,12 +49,11 @@ describe('processModal publishes the parser state', () => {
       expect(seen.length).toBe(1);
       expect(seen[0].unitsChanged()).toBe(true);
 
-      // Leaving Run -> Idle automatically clears the display-only override back to controller units
-      const prev = Object.assign(new State(), {name: 'Run'});
-      const next = Object.assign(new State(), {name: 'Idle'});
-      statusReportChannel.sendEvent(new StatusReportEvent(next, prev));
+      // Clearing the override (initProgram does it when the run ends) restores the controller's units
+      modal.clearDisplayUnitsOverride();
       expect(modal.isMmMode()).toBe(true);
       expect(modal.mmToDisplay(25.4)).toBe('25.40');
+      expect(seen.length).toBe(2);
     } finally {
       modalChannel.unregister(listener);
       modal.clearDisplayUnitsOverride();

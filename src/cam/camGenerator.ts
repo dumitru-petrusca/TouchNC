@@ -13,6 +13,9 @@ import {
   PlanOperation, SPOT_DRILL_TOOL_TYPES, SUPPORTED_GENERATE_TYPES,
 } from './machiningPlan';
 import {buildDeviations, CamLeftoverReport, mergeLeftoverReports, OpDeviation, planDeviation, PlanDeviation} from './camDeviation';
+import {canRunRequestNatively, generateHybridRequest, generateNativeRequest, hasNativeOpsToRun, NATIVE_CAM_OPS} from './native/nativeCamEngine';
+
+export {NATIVE_CAM_OPS};
 
 /**
  * Client for Electron's FreeCAD CAM contour toolpath generator ([R115], [R116]).
@@ -168,6 +171,9 @@ export interface CamGenerateOutcome {
   leftover?: CamLeftoverReport
 }
 
+/** CAM toolpath engine selection ([R159]): `'auto'` uses native TS/WASM (including 3D gouge & leftover verification), `'native'` forces TS/WASM, `'freecad'` forces the FreeCAD reference backend. */
+export type CamEngine = 'auto' | 'native' | 'freecad';
+
 export interface GenerateOptions {
   /** Ask FreeCAD to run the CAD gouge check ([R124]). */
   gougeCheck?: boolean
@@ -177,6 +183,8 @@ export interface GenerateOptions {
   contextOpIds?: Set<number>
   /** Also return the plan-level result after all operations of the request ([R130]). */
   planCheck?: boolean
+  /** Toolpath engine: `'auto'` (default), `'native'` (TS/WASM), or `'freecad'` (FreeCAD reference). */
+  engine?: CamEngine
 }
 
 /** Combines the gouge reports of several per-setup requests into one. */
@@ -476,21 +484,31 @@ export function mismatchedProgramTools(
   return out;
 }
 
-/** Generates FluidNC G-code for the plan's supported operations via Electron's FreeCAD bridge ([R116], [R118], [R121]). */
+/** Generates FluidNC G-code for the plan's supported operations using native TS/WASM ([R159]) and/or Electron's FreeCAD reference bridge ([R116], [R118], [R121]). */
 export async function generateContourGCode(
     plan: MachiningPlan,
     model: StepModel,
     stepBytes: Uint8Array,
-    bridge = getCamBridge(),
+    bridge?: TouchNcCamBridge,
     options: GenerateOptions = {},
 ): Promise<CamGenerateOutcome> {
   const fileName = generatedFileName(plan, model);
-  if (!bridge) {
-    return {ok: false, gcode: '', fileName, operations: [], tools: [], error: 'G-code generation requires the Electron desktop app.'};
-  }
+  const explicitBridge = bridge !== undefined;
+  const resolvedBridge = bridge ?? getCamBridge();
+  const engine: CamEngine = options.engine ?? 'auto';
+
   const built = buildContourRequests(plan, model, stepBytes, options);
   if (!built.ok) {
+    if (!resolvedBridge && engine != 'native') {
+      return {ok: false, gcode: '', fileName, operations: [], tools: [], error: 'G-code generation requires the Electron desktop app.'};
+    }
     return {ok: false, gcode: '', fileName, operations: [], tools: [], error: built.error};
+  }
+
+  const allNative = engine == 'native'
+      || (engine == 'auto' && !explicitBridge && built.requests.every(canRunRequestNatively));
+  if (!resolvedBridge && !allNative) {
+    return {ok: false, gcode: '', fileName, operations: [], tools: [], error: 'G-code generation requires the Electron desktop app.'};
   }
 
   const usedTools = programToolsFromRequests(built.requests);
@@ -504,7 +522,17 @@ export async function generateContourGCode(
   for (const req of built.requests) {
     let res: CamGenerateResponse;
     try {
-      res = await bridge.generateGCode(req);
+      if (engine == 'native') {
+        res = await generateNativeRequest(req, model);
+      } else if (engine == 'freecad' || explicitBridge) {
+        res = await resolvedBridge!.generateGCode(req);
+      } else if (canRunRequestNatively(req)) {
+        res = await generateNativeRequest(req, model);
+      } else if (hasNativeOpsToRun(req) && resolvedBridge) {
+        res = await generateHybridRequest(req, model, resolvedBridge);
+      } else {
+        res = await resolvedBridge!.generateGCode(req);
+      }
     } catch (e) {
       return {
         ok: false,
@@ -609,6 +637,8 @@ export interface SimulateOpOptions {
   deviationCheck?: boolean
   /** Cancels the run: resolves `{ok: false, error: 'Cancelled.'}` and discards late results. */
   signal?: AbortSignal
+  /** Toolpath engine: `'auto'` (default), `'native'` (TS/WASM), or `'freecad'` (FreeCAD reference). */
+  engine?: CamEngine
 }
 
 /** Converts an evaluated CamSetup's stock bounds and shape into a StockBox in work coordinates. */
@@ -666,17 +696,7 @@ export async function simulatePlanOperations(
   if (setupNames.length > 1) {
     return {ok: false, error: 'Select operations from the same setup to preview combined stock removal.'};
   }
-  const bridge = options.bridge ?? getCamBridge();
-  if (!bridge) {
-    return {ok: false, error: 'Stock preview requires the Electron desktop app.'};
-  }
-  const setup = plan.setups.find(s => s.name == setupNames[0]) ?? plan.setups[0];
-  if (!setup) {
-    return {ok: false, error: `Setup "${setupNames[0]}" not found.`};
-  }
-
-  options.onStage?.('generating');
-  const cancelled = () => !!options.signal?.aborted;
+  const engine: CamEngine = options.engine ?? 'auto';
   const selectedIds = new Set(supported.map(o => o.id));
   let sent = supported;
   let contextOpIds: Set<number> | undefined;
@@ -691,10 +711,24 @@ export async function simulatePlanOperations(
       sent = plan.operations.filter(o => selectedIds.has(o.id) || contextOpIds!.has(o.id));
     }
   }
+  const canAllNative = engine == 'native'
+      || (engine == 'auto' && options.bridge === undefined && sent.every(o => NATIVE_CAM_OPS.has(o.type)));
+  const bridge = options.bridge ?? getCamBridge();
+  if (!bridge && !canAllNative) {
+    return {ok: false, error: 'Stock preview requires the Electron desktop app.'};
+  }
+  const setup = plan.setups.find(s => s.name == setupNames[0]) ?? plan.setups[0];
+  if (!setup) {
+    return {ok: false, error: `Setup "${setupNames[0]}" not found.`};
+  }
+
+  options.onStage?.('generating');
+  const cancelled = () => !!options.signal?.aborted;
   const gen = await raceAbort(
-      generateContourGCode({...plan, operations: sent}, model, stepBytes, bridge, {
+      generateContourGCode({...plan, operations: sent}, model, stepBytes, options.bridge, {
         gougeCheck: options.gougeCheck, deviationCheck: options.deviationCheck, contextOpIds,
         planCheck: options.deviationCheck,
+        engine: options.engine,
       }),
       options.signal,
   );

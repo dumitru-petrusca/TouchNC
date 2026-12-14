@@ -17,6 +17,9 @@ import {unmeasuredProgramTools} from '../machine/tools';
 import {css, cssClass, floatingButtonClass} from './commonStyles';
 import {setJoggingAllowed} from '../machine/jogPanel';
 import {followMachine, LastShown} from './stateView';
+import {clearDisplayUnitsOverride} from '../machine/modal';
+
+const PROGRAM_LOCKED_STATES = ['Run', 'Hold', 'Door0', 'Door1'];
 
 let gCodeFile: GCodeFile | undefined = undefined;
 let needsSdUpload = false;
@@ -306,6 +309,10 @@ export function initProgram() {
   statusReportChannel.register(e => {
     if (e.nameChanged()) {
       updateRunButtons();
+      // A UI-only mm/in display switch made while running ends with the run ([R20])
+      if (!PROGRAM_LOCKED_STATES.includes(e.state.name)) {
+        clearDisplayUnitsOverride();
+      }
       // Refresh parser state ($G) when a job pauses (e.g. M6/M0 tool change) or finishes,
       // keeping the nav bar T<n> and 3D tool model in sync even if [GC:] wasn't auto-reported.
       if ((e.previous.name == 'Run' && e.state.name == 'Hold')

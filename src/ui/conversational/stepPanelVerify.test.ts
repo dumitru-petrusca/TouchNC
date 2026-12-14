@@ -2,6 +2,14 @@
  * DOM tests for the op-card verification row of the deviation analysis ([R126], [R127]).
  */
 
+// These UI tests drive generation through the mocked Electron bridge (`window.touchncCam`); the
+// native TS/WASM engine ([R159]) has its own suites under src/cam/native.
+jest.mock('../../cam/native/nativeCamEngine', () => ({
+  ...jest.requireActual('../../cam/native/nativeCamEngine'),
+  canRunRequestNatively: () => false,
+  hasNativeOpsToRun: () => false,
+}));
+
 let lastViewer: any;
 let lastSelectionCb: ((sel: any) => void) | undefined;
 
@@ -113,6 +121,7 @@ import {loadGeneratedGCode} from '../program';
 import {preferencesChannel} from '../../events/eventbus';
 import {OcctResult} from '../../step/stepModel';
 import {resetOcctLoaderForTests, setStepParserForTests} from '../../step/occtLoader';
+import {formatCycleTimeDisplay} from './stepPanel';
 import {sendCommandAndGetStatus} from '../../http/http';
 import {tools} from '../../machine/tools';
 
@@ -499,6 +508,75 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       for (let i = 0; i < 6; i++) await flush();
       expect(verdicts()).toEqual(['pass', 'pass']);
       expect(genMock).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = origFetch;
+      delete (window as any).touchncCam;
+    }
+  });
+
+  test('[R108] op cards display formatted estimated run time from generated/verified cycleTime', async () => {
+    expect(formatCycleTimeDisplay('00:07:05')).toBe('~7:05');
+    expect(formatCycleTimeDisplay('00:00:08')).toBe('~0:08');
+    expect(formatCycleTimeDisplay('01:02:05')).toBe('~1:02:05');
+    expect(formatCycleTimeDisplay('05:30')).toBe('~5:30');
+    expect(formatCycleTimeDisplay('')).toBeUndefined();
+    expect(formatCycleTimeDisplay('invalid')).toBeUndefined();
+
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
+    setStepParserForTests(async () => roundedOcctResult);
+    const genMock = jest.fn(async (req: any): Promise<any> => {
+      const rep = bridgeReply(req, 'pass');
+      rep.operations = rep.operations.map((o: any, idx: number) => ({
+        ...o,
+        cycleTime: idx == 0 ? '00:07:05' : '00:01:23',
+      }));
+      return rep;
+    });
+    (window as any).touchncCam = {generateGCode: genMock};
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      calls++;
+      const steps = calls == 1
+          ? [{type: 'function_call', id: 't1', name: 'set_plan', arguments: {
+            name: 'Timed plan',
+            operations: [
+              {type: 'pocket', name: 'Rough pocket', toolNumber: 1, faceIds: [6], stockToLeaveMm: 0.25},
+              {type: 'pocket', name: 'Finish pocket', toolNumber: 1, faceIds: [6]},
+            ],
+          }}]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Done.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `tm${calls}`, steps})};
+    }) as any;
+    try {
+      mountCam();
+      const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+      const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+      Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+      Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+      fileInput.dispatchEvent(new Event('change'));
+      for (let i = 0; i < 4; i++) await flush();
+
+      const input = document.getElementById('cam-chat-input') as HTMLTextAreaElement;
+      input.value = 'Plan timed pockets';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+
+      // Before verification (with native mocked off), no Est. time row yet
+      const cardsBefore = [...document.querySelectorAll('.camPlanOp')];
+      expect(cardsBefore).toHaveLength(2);
+      expect(cardsBefore[0].textContent).not.toContain('Est. time');
+
+      // Click Verify -> populates Est. time on both op cards
+      (document.getElementById('cam-plan-verify') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+
+      const cardsAfter = [...document.querySelectorAll('.camPlanOp')];
+      expect(cardsAfter[0].textContent).toContain('Est. time');
+      expect(cardsAfter[0].textContent).toContain('~7:05');
+      expect(cardsAfter[1].textContent).toContain('Est. time');
+      expect(cardsAfter[1].textContent).toContain('~1:23');
     } finally {
       globalThis.fetch = origFetch;
       delete (window as any).touchncCam;

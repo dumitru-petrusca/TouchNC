@@ -38,7 +38,7 @@ import {StatusDialog} from '../dialog/statusdlg';
 import {PinsDialog} from '../dialog/pinsdlg';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {navBar, stateText} from './navBar';
-import {currentModal, processModal} from '../machine/modal';
+import {clearDisplayUnitsOverride, currentModal, processModal} from '../machine/modal';
 import {processMachineState} from '../machine/machine';
 import {setProgramRunning} from './ui';
 import {State} from '../events/eventbus';
@@ -309,6 +309,7 @@ describe('nav bar', () => {
       expect(bar.querySelector('#active-state')!.textContent).toBe('15.75 in/min 12000 CW');
       expect(sentWithStatus()).toEqual([]);  // zero G20 sent to controller mid-run
       processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+      clearDisplayUnitsOverride();  // initProgram does this when the run ends (program.test.ts)
       expect(units.textContent).toBe('mm');  // synced back to controller units
     });
   });
