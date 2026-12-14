@@ -947,20 +947,24 @@ describe('live simulation playback bar [U71] [R156] [R157]', () => {
     bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(idleMove, idlePrev));
     expect(viewer.setToolPosition).not.toHaveBeenCalledWith(99, 88, 77, expect.anything());
 
-    // Controller enters Run -> playback stops immediately, static stock & live tool restore, #sim-bar hides
+    // Controller enters Run -> dry-run stops, passive live carving starts from uncut stock, live tool tracks, #sim-bar hides
     const running = Object.assign(new bus.State(), {name: 'Run', wpos: [12, 34, -2], sdPercent: 25});
     Object.assign(machine.currentState, running);
     bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(running, idleMove));
 
     expect(display.isSimulating()).toBe(false);
+    expect(display.simPlayer().isLiveRunning).toBe(true);
     expect(bar.style.display).toBe('none');
-    expect(viewer.setLiveStockActive).toHaveBeenLastCalledWith(false);
+    expect(viewer.setLiveStockActive).toHaveBeenCalledWith(false);
+    expect(viewer.setLiveStockActive).toHaveBeenLastCalledWith(true, expect.any(Number));
     expect(viewer.setToolPosition).toHaveBeenCalledWith(12, 34, -2, expect.anything());
 
-    // Returning to Idle shows #sim-bar again
+    // Returning to Idle stops live carving, restores static finished stock, and shows #sim-bar again
     const backIdle = Object.assign(new bus.State(), {name: 'Idle', wpos: [12, 34, 5], sdPercent: 0});
     Object.assign(machine.currentState, backIdle);
     bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(backIdle, running));
+    expect(display.simPlayer().isLiveRunning).toBe(false);
+    expect(viewer.setLiveStockActive).toHaveBeenLastCalledWith(false);
     expect(bar.style.display).toBe('');
   });
 });

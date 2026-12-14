@@ -99,9 +99,19 @@ test.describe('running a program', () => {
     await openProgram(ui, 'square.nc');
     await startProgram(ui);
     await expect(ui.locator('#btn-start')).toHaveText('Pause');
+    // Units stays enabled on Program tab as a UI-only display toggle (never sends G20 mid-run)
+    await expect(ui.locator('#units')).toBeEnabled();
+    await sim.clearCommands();
+    await ui.locator('#units').click();
+    await expect(ui.locator('#units')).toHaveText('in');
+    expect(await sim.commands()).not.toContain('G20');
+    await ui.locator('#units').click();
+    await expect(ui.locator('#units')).toHaveText('mm');
+    // Switch to Manual while running: manual DRO and WCS/mode buttons stay locked
+    await ui.locator('#Manual').click();
     await expect(ui.locator('#zero-x')).toBeDisabled();
     await expect(ui.locator('#goto0-x')).toBeDisabled();
-    await expect(ui.locator('#units')).toBeDisabled();
+    await expect(ui.locator('#wpos-label')).toBeDisabled();
   });
 
   test('a file with an unsupported command runs on and reports the line', async ({ui, sim}) => {

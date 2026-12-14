@@ -225,4 +225,38 @@ describe('SimPlayer [R156] [R157]', () => {
     player.load(model, {x0: 0, x1: 120, y0: -20, y1: 20, top: 0, bottom: -10}, {x: 5000, y: 5000, z: 5000});
     expect(player.getState().totalTimeSec).toBeCloseTo(2.4 + 0.6, 2);
   });
+
+  test('[E91] [R157] passive live-run carving tracks live work position and SD progress, then restores static stock on unlock', () => {
+    const {viewer, player} = makeHarness();
+    const model = buildModel(MULTI_OP, ORIGIN);
+    player.load(model, STOCK);
+
+    player.setProgramLocked(true);
+    expect(player.startLiveRun()).toBe(true);
+    expect(player.isLiveRunning).toBe(true);
+    expect(player.isActive).toBe(false);  // live tool/progress still owned by controller telemetry
+    expect(viewer.setLiveStockActive).toHaveBeenLastCalledWith(true, expect.any(Number));
+    const topZ = (x: number, y: number) => {
+      const ivs = player.simulator!.columnIntervalsAt(x, y);
+      return ivs.length ? ivs[ivs.length - 1][1] : STOCK.bottom;
+    };
+    expect(topZ(25, 10)).toBeCloseTo(0, 3);  // uncut stock at start
+
+    // Machine cuts halfway along Op 1 (G1 X40 Y10 at Z-2) -> carves up to X=25, leaves X=35 uncut
+    (viewer.updateLiveStockTile as jest.Mock).mockClear();
+    player.syncLiveRun(45, {x: 25, y: 10, z: -2});
+    expect(viewer.updateLiveStockTile).toHaveBeenCalled();
+    expect(topZ(20, 10)).toBeCloseTo(-2, 1);
+    expect(topZ(35, 10)).toBeCloseTo(0, 3);
+
+    // Machine finishes Op 1 at X=40 -> X=35 is now carved
+    player.syncLiveRun(60, {x: 40, y: 10, z: -2});
+    expect(topZ(35, 10)).toBeCloseTo(-2, 1);
+
+    // Returning to Idle exits live run and restores static finished stock
+    player.setProgramLocked(false);
+    expect(player.isLiveRunning).toBe(false);
+    expect(viewer.setLiveStockActive).toHaveBeenLastCalledWith(false);
+    expect(player.getState().available).toBe(true);
+  });
 });

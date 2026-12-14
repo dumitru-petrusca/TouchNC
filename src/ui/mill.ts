@@ -1,4 +1,4 @@
-import { axesDROPanel } from './dro';
+import { axesDROPanel, compactAxesDRO } from './dro';
 import { createOverridesPanel } from '../machine/override';
 import { panel, unsafeWhileRunning } from './ui';
 import { tabletTabClass } from './commonStyles';
@@ -33,21 +33,21 @@ export class MillUI implements MachineUI {
   }
 
   programTab(): TabPage | null {
-    // 3D viewer gets the full height on the left; feed/spindle overrides + viewer controls sit vertically on the right.
+    // Simplified Program nav bar (no manual DRO/jog rows above): 3D viewer gets the full height on
+    // the left; compact read-only DRO + feed/spindle overrides + viewer controls sit on the right.
+    const nav = navBar({stateUnlocksAlarm: true, program: true});
     const body = row('program-body')
       .overflow("hidden").maxWidth("100%").maxHeight("100%")
       .add("minmax(0, 1fr)", toolPathPanel())
-      .add("242px", createOverridesPanel(display.toolbar()))
+      .add("242px", createOverridesPanel(display.toolbar(), compactAxesDRO()))
       .build();
     body.style.minHeight = '0';
-    const dro = axesDROPanel();
     const tab = panel('tablettab', tabletTabClass, [
-      millNavBar(),
-      dro.element,
+      nav,
       body,
     ])
-    tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr)'
-    return {content: tab, anchor: dro.positions}
+    tab.style.gridTemplateRows = 'auto minmax(0, 1fr)'
+    return {content: tab, anchor: nav}
   }
 
   camTab(): TabPage | null {

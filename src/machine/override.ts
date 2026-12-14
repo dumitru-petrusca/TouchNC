@@ -4,7 +4,7 @@ import {css, cssClass} from '../ui/commonStyles';
 import {btnIcon, button, getButtonValueAsString} from '../ui/button';
 import {Icon} from '../ui/icons';
 import {currentState, runningOrHeld} from './machine';
-import {currentModal} from './modal';
+import {isMmMode} from './modal';
 import {followMachine, LastShown, setControlsEnabled, setText} from '../ui/stateView';
 
 const override = (label: Content, value: string, help: string) => {
@@ -16,7 +16,7 @@ const override = (label: Content, value: string, help: string) => {
  * The middle buttons show the actual feed and spindle speed with their override ("F 300 · 100%");
  * the override buttons only work while a program runs.
  */
-export function createOverridesPanel(extra?: HTMLElement) {
+export function createOverridesPanel(extra?: HTMLElement, header?: HTMLElement) {
   const feedLabel = button('feed-ovr', 'F 0 \u00b7 100%', 'Feed rate and override (tap to reset the override)', btnFeedOvrCancel);
   const spindleLabel = button('spindle-ovr', 'S 0 \u00b7 100%', 'Spindle speed and override (tap to reset the override)', btnSpindleOvrCancel);
   const feed =
@@ -34,14 +34,18 @@ export function createOverridesPanel(extra?: HTMLElement) {
   const running = new LastShown<boolean>();
   followMachine(() => {
     const state = currentState;
-    setText(feedLabel, `F ${feedText(state.feedRate, currentModal.units == 'G21')} \u00b7 ${state.ovr.feed}%`);
+    setText(feedLabel, `F ${feedText(state.feedRate, isMmMode())} \u00b7 ${state.ovr.feed}%`);
     setText(spindleLabel, `S ${state.spindleSpeed || 0} \u00b7 ${state.ovr.spindle}%`);
     if (running.changed(runningOrHeld(state))) {
       setControlsEnabled(feed, runningOrHeld(state));
       setControlsEnabled(spindle, runningOrHeld(state));
     }
   }, 'overrides');
-  return panel('ovr-controls', overrideColumnClass, extra ? [feed, spindle, extra] : [feed, spindle]);
+  const items: HTMLElement[] = [];
+  if (header) items.push(header);
+  items.push(feed, spindle);
+  if (extra) items.push(extra);
+  return panel('ovr-controls', overrideColumnClass, items);
 }
 
 /** A feed rate (mm/min) in the current units: whole mm/min, or in/min to one decimal. */

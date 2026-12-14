@@ -1,6 +1,6 @@
 import {label, panel, toggleFullscreen, unsafeWhileRunning} from './ui';
 import {btnIcon, button, labelledButton, setButtonIcon} from './button';
-import {navRowClass} from './commonStyles';
+import {navRowClass, programNavRowClass} from './commonStyles';
 import {createMenu, MenuItem} from './menu';
 import {StatusDialog} from '../dialog/statusdlg';
 import {PinsDialog} from '../dialog/pinsdlg';
@@ -9,9 +9,11 @@ import {FSType} from '../fs/fs';
 import {currentState, homeAll, restart, runningOrHeld, unlock} from '../machine/machine';
 import {
   currentModal,
+  isMmMode,
   ModalType,
   toggleCoolantState,
   toggleCoordinateSystem,
+  toggleDisplayUnits,
   toggleDistanceMode,
   toggleSpindleState,
   toggleUnits
@@ -23,30 +25,47 @@ import {paintState} from './stateColors';
 import {State} from '../events/eventbus';
 import {followMachine, LastShown, setText} from './stateView';
 
+const PROGRAM_LOCKED_STATES = ['Run', 'Hold', 'Door0', 'Door1'];
+
+function handleUnitsClick() {
+  if (PROGRAM_LOCKED_STATES.includes(currentState.name) || document.body.classList.contains('programRunning')) {
+    toggleDisplayUnits();
+  } else {
+    toggleUnits();
+  }
+}
+
 export interface NavBarOptions {
   /**
    * The machine state is a button: tapping it unlocks an alarm (the mill). Otherwise (the lathe)
    * it is a plain label.
    */
   stateUnlocksAlarm: boolean
+  /**
+   * Simplified Program-tab bar ([P1]): omits manual/MDI mode toggles (plane, WCS, distance,
+   * spindle) so only Menu, active tool, units, state/feed/RPM, Coolant, Run and Fullscreen remain.
+   */
+  program?: boolean
 }
 
 /**
  * The bar at the top of the Manual, Program and Tools tabs: the menu, the modal state (tool, plane,
- * units, coordinate system, distance mode, spindle, coolant), the machine state, the run button and
- * full screen. Each tab has its own copy; each copy follows the machine itself (see stateView.ts).
+ * units, coordinate system, distance mode, spindle, coolant — or the simplified Program subset),
+ * the machine state, the run button and full screen. Each tab has its own copy; each copy follows
+ * the machine itself (see stateView.ts).
  */
 export function navBar(options: NavBarOptions): HTMLElement {
+  const compact = !!options.program;
   const tool = label('tool', "T0");
-  const plane = label('plane', "XY");
-  const units = button('units', 'mm', 'Switch between mm and Inch modes', toggleUnits);
-  const wcs = button('wpos-label', 'WPos', "Coordinate System", toggleCoordinateSystem);
+  const plane = compact ? null : label('plane', "XY");
+  const units = button('units', 'mm', 'Switch between mm and Inch modes', handleUnitsClick);
+  const wcs = compact ? null : button('wpos-label', 'WPos', "Coordinate System", toggleCoordinateSystem);
   const state = options.stateUnlocksAlarm
       // not locked while running: it shows the state in colour; a tap only unlocks an alarm
       ? button('active-state', "Idle", "Machine state (tap to unlock an alarm)", _ => currentState.name == 'Alarm' && unlock())
       : label('active-state', "Idle");
-  const distance = button('distance', "ABS", "Distance Mode", toggleDistanceMode);
-  const spindle = labelledButton('spindle', Icon.spindleOff, 'Spindle', "Spindle", toggleSpindleState);
+  const distance = compact ? null : button('distance', "ABS", "Distance Mode", toggleDistanceMode);
+  const spindle = compact ? null : labelledButton('spindle', Icon.spindleOff, 'Spindle', "Spindle", toggleSpindleState);
   const coolant = labelledButton('coolant', Icon.coolantOff, 'Coolant', "Coolant", toggleCoolantState);
 
   const spindleIcon = new LastShown<Icon>();
@@ -55,52 +74,66 @@ export function navBar(options: NavBarOptions): HTMLElement {
   const running = new LastShown<boolean>();
   followMachine(() => {
     const modal = currentModal;
+    const mm = isMmMode();
     setText(tool, 'T' + modal.tool);
-    setText(plane, planeNames.get(modal.plane) || '');
-    setText(units, modal.units == 'G21' ? 'mm' : 'in');
-    setText(wcs, modal.wcs);
-    setText(distance, modal.distance == 'G90' ? 'ABS' : 'INC');
-    if (spindleIcon.changed(spindleIcons.get(modal.spindle)!)) {
+    if (plane) setText(plane, planeNames.get(modal.plane) || '');
+    setText(units, mm ? 'mm' : 'in');
+    if (wcs) setText(wcs, modal.wcs);
+    if (distance) setText(distance, modal.distance == 'G90' ? 'ABS' : 'INC');
+    if (spindle && spindleIcon.changed(spindleIcons.get(modal.spindle)!)) {
       setButtonIcon(spindle, spindleIcons.get(modal.spindle)!);
     }
     if (coolantIcon.changed(coolantIconOf(modal))) {
       setButtonIcon(coolant, coolantIconOf(modal));
     }
 
-    const text = stateText(currentState, modal.units == 'G21');
+    const text = stateText(currentState, mm);
     if (stateLook.changed(`${currentState.name}|${text}`)) {
       state.textContent = text;
       paintState(state, currentState.name);
     }
 
-    // the modes can't change while a program runs
+    // the modes can't change while a program runs (units switches display-only locally)
     if (running.changed(runningOrHeld(currentState))) {
-      for (const b of [units, wcs, distance, spindle]) {
-        b.disabled = runningOrHeld(currentState);
+      for (const b of [wcs, distance, spindle]) {
+        if (b) b.disabled = runningOrHeld(currentState);
       }
     }
   }, 'nav-bar');
 
+  const menu = createMenu('dropdown', "Menu", "left", [
+    new MenuItem("Stop program", stopProgram, false, canStopProgram),
+    new MenuItem("Calculator", () => openCalculator()),
+    new MenuItem("Status", () => new StatusDialog()),
+    new MenuItem("Pins", () => new PinsDialog()),
+    new MenuItem("Files", () => new FSDialog(FSType.Local), true),
+    new MenuItem("Homing", homeAll, true),
+    new MenuItem("Restart", restart, true),
+  ]);
+  const fs = button('fullscreen', btnIcon(Icon.fullscreen), 'Toggle Fullscreen', toggleFullscreen);
+  if (compact) {
+    return panel('', programNavRowClass, [
+      menu,
+      tool,
+      units,
+      state,
+      coolant,
+      runButton(),
+      fs,
+    ]);
+  }
   return panel('', navRowClass, [
-    createMenu('dropdown', "Menu", "left", [
-      new MenuItem("Stop program", stopProgram, false, canStopProgram),
-      new MenuItem("Calculator", () => openCalculator()),
-      new MenuItem("Status", () => new StatusDialog()),
-      new MenuItem("Pins", () => new PinsDialog()),
-      new MenuItem("Files", () => new FSDialog(FSType.Local), true),
-      new MenuItem("Homing", homeAll, true),
-      new MenuItem("Restart", restart, true),
-    ]),
+    menu,
     tool,
-    plane,
-    unsafeWhileRunning(units),
-    unsafeWhileRunning(wcs),
+    plane!,
+    units,
+    unsafeWhileRunning(wcs!),
     state,
-    unsafeWhileRunning(distance),
-    unsafeWhileRunning(spindle),
+    unsafeWhileRunning(distance!),
+    unsafeWhileRunning(spindle!),
     coolant,
     runButton(),
-    button('fullscreen', btnIcon(Icon.fullscreen), 'Toggle Fullscreen', toggleFullscreen),
+    fs,
   ]);
 }
 

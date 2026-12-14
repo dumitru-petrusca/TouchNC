@@ -193,7 +193,7 @@ describe('nav bar', () => {
       expect(sentPlain()).toEqual(['$G', 'G54', 'G90', 'M5', 'M9']);
     });
 
-    test('units, coordinate system, distance and spindle are locked while running; coolant is not', () => {
+    test('[R20] [R43] coordinate system, distance and spindle are locked while running; coolant and display-only units stay active', () => {
       currentModal.mist = 'M9';
       currentModal.flood = 'M9';
       setProgramRunning(true);
@@ -202,8 +202,11 @@ describe('nav bar', () => {
       byId('distance').click();
       byId('spindle').click();
       byId('coolant').click();
+      expect(byId('units').textContent).toBe('in');  // display-only toggle, no G20 sent
       expect(sentWithStatus()).toEqual([]);
       expect(sentPlain()).toEqual(['M7']);
+      byId('units').click();
+      expect(byId('units').textContent).toBe('mm');
     });
   });
 
@@ -268,17 +271,45 @@ describe('nav bar', () => {
       expect(bar('active-state').textContent).toBe('Manual');
     });
 
-    test('units, coordinate system, distance and spindle are disabled while a program runs or is paused', () => {
+    test('[R20] [R43] coordinate system, distance and spindle are disabled while running or paused; units and coolant stay enabled', () => {
       const bar = copy();
-      const modes = () => ['units', 'wpos-label', 'distance', 'spindle'].map(bar);
+      const modes = () => ['wpos-label', 'distance', 'spindle'].map(bar);
       expect(modes().every(b => !b.disabled)).toBe(true);
       processMachineState('<Run|MPos:0,0,0|FS:0,0>');
       expect(modes().every(b => b.disabled)).toBe(true);
+      expect(bar('units').disabled).toBe(false);
       expect(bar('coolant').disabled).toBe(false);
       processMachineState('<Hold:0|MPos:0,0,0|FS:0,0>');
       expect(modes().every(b => b.disabled)).toBe(true);
+      expect(bar('units').disabled).toBe(false);
       processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
       expect(modes().every(b => !b.disabled)).toBe(true);
+    });
+  });
+
+  describe('program options', () => {
+    test('[P1] [R20] simplified Program nav bar has 7 controls (no WCS/plane/distance/spindle) and keeps units enabled display-only while running', () => {
+      const bar = navBar({stateUnlocksAlarm: true, program: true});
+      document.body.appendChild(bar);
+      expect(bar.children.length).toBe(7);
+      for (const id of ['dropdown-menu-button', 'tool', 'units', 'active-state', 'coolant', 'btn-start', 'fullscreen']) {
+        expect(bar.querySelector(`#${id}`)).not.toBeNull();
+      }
+      for (const omitted of ['plane', 'wpos-label', 'distance', 'spindle']) {
+        expect(bar.querySelector(`#${omitted}`)).toBeNull();
+      }
+      const units = bar.querySelector('#units') as HTMLButtonElement;
+      expect(units.disabled).toBe(false);
+      processMachineState('<Run|MPos:0,0,0|FS:400,12000|A:S>');
+      expect(units.disabled).toBe(false);
+      expect((bar.querySelector('#coolant') as HTMLButtonElement).disabled).toBe(false);
+      expect(bar.querySelector('#active-state')!.textContent).toBe('400 mm/min 12000 CW');
+      units.click();
+      expect(units.textContent).toBe('in');
+      expect(bar.querySelector('#active-state')!.textContent).toBe('15.75 in/min 12000 CW');
+      expect(sentWithStatus()).toEqual([]);  // zero G20 sent to controller mid-run
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+      expect(units.textContent).toBe('mm');  // synced back to controller units
     });
   });
 

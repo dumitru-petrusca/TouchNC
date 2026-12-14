@@ -1,8 +1,9 @@
 import {GET_PARSER_STATE_CMD, sendCommand, sendCommandAndGetStatus} from '../http/http';
-import {ModalEvent, modalChannel} from '../events/eventbus';
+import {ModalEvent, modalChannel, statusReportChannel} from '../events/eventbus';
 
 const MM = 'G21';
 const INCH = 'G20';
+const PROGRAM_LOCKED_STATES = ['Run', 'Hold', 'Door0', 'Door1'];
 
 export class ModalType {
   tool = 0
@@ -41,6 +42,21 @@ const modalModes = [
 
 export let currentModal = new ModalType()
 
+/**
+ * UI-only display units override toggled while a program is running/held ([R20], [R43]):
+ * lets the operator read the DRO and feed rate in mm or inches without ever sending G20/G21
+ * to FluidNC mid-program. Cleared automatically when leaving {ProgramLocked}.
+ */
+let displayUnitsOverride: 'G20' | 'G21' | null = null;
+
+function emitDisplayUnitsChange(prevUnits: 'G20' | 'G21', nextUnits: 'G20' | 'G21') {
+  const prev = structuredClone(currentModal);
+  prev.units = prevUnits;
+  const next = structuredClone(currentModal);
+  next.units = nextUnits;
+  modalChannel.sendEvent(new ModalEvent(next, prev));
+}
+
 export const processModal = (msg: string) => {
   let modal = structuredClone(currentModal)
   modal.parking = '';  // Otherwise there is no way to turn it off
@@ -70,13 +86,41 @@ export const processModal = (msg: string) => {
   modalChannel.sendEvent(new ModalEvent(currentModal, previous));
 }
 
-export const isInchMode = () => currentModal.units == INCH;
-export const isMmMode = () => currentModal.units == MM;
+export const displayUnits = (): 'G20' | 'G21' => displayUnitsOverride ?? currentModal.units;
+export const isInchMode = () => displayUnits() == INCH;
+export const isMmMode = () => displayUnits() == MM;
 export const currentToMm = (x: number): number => isInchMode() ? x * 25.4 : x;
 export const mmToCurrent = (x: number): number => isInchMode() ? x / 25.4 : x;
 export const mmToDisplay = (x: number): string => mmToCurrent(x).toFixed(isInchMode() ? 3 : 2);
 
+/** Toggles display units locally without sending any command to FluidNC (safe during a run). */
+export const toggleDisplayUnits = () => {
+  const prev = displayUnits();
+  const next = prev == MM ? INCH : MM;
+  displayUnitsOverride = next == currentModal.units ? null : next;
+  emitDisplayUnitsChange(prev, next);
+};
+
+/** Clears any UI-only display units override, syncing back to the controller's modal units. */
+export const clearDisplayUnitsOverride = () => {
+  if (displayUnitsOverride == null) {
+    return;
+  }
+  const prev = displayUnitsOverride;
+  displayUnitsOverride = null;
+  if (prev != currentModal.units) {
+    emitDisplayUnitsChange(prev, currentModal.units);
+  }
+};
+
+statusReportChannel.register(e => {
+  if (e.nameChanged() && !PROGRAM_LOCKED_STATES.includes(e.state.name)) {
+    clearDisplayUnitsOverride();
+  }
+});
+
 export const toggleUnits = () => {
+  displayUnitsOverride = null;
   sendCommandAndGetStatus(currentModal.units == MM ? INCH : MM);
   // The button label will be fixed by the response to $G
   sendCommand(GET_PARSER_STATE_CMD);

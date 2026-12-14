@@ -57,6 +57,12 @@
   Updated: 2026-12-11: Added the CAM tab icon to the Mill main menu
   Updated: 2026-12-14: Added live stock-removal simulation playback bar [U71] at bottom of Program
   3D viewport when a cuttable program is loaded ([R156])
+  Updated: 2026-12-14: Simplified Program top bar (7 columns) and moved read-only stacked X/Y/Z DRO
+  card into right sidebar
+  Updated: 2026-12-14: Enlarged compact DRO X/Y/Z coordinate readout in Program right sidebar
+  Updated: 2026-12-14: Restored mm/in units toggle to Program top bar (8 columns)
+  Updated: 2026-12-14: Removed G54 WCS from Program top bar (7 columns: Menu, tool, units, state,
+  Coolant, Run, Fullscreen)
 - [B12] Reference image: Mill `Tools` tab with 15-slot tool table and probe panel (`1366×768`, Dark)
   Path: `spec/ref/screen-tools.png`
   Compare: at most 1% of pixels differ (threshold 0.1)

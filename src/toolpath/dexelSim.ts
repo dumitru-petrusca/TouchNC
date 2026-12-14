@@ -619,6 +619,49 @@ export class DexelSimulator {
     return this.getPose();
   }
 
+  /** Current move index (0..moves.length) for monotonic live-run tracking. */
+  get moveIndex(): number {
+    return this.currentMoveIndex;
+  }
+
+  /** Current progress fraction [0, 1] within moves[moveIndex]. */
+  get moveT(): number {
+    return this.currentMoveT;
+  }
+
+  /**
+   * Monotonically advances carving forward to `(targetMoveIndex, targetT)` without taking
+   * snapshots or rewinding — used for passive live carving synced to a running machine ([R157]).
+   */
+  advanceToMoveFraction(targetMoveIndex: number, targetT: number): CutterPose {
+    const moves = this.model.moves;
+    const clampedIdx = Math.max(0, Math.min(moves.length, Math.floor(targetMoveIndex)));
+    const clampedT = clampedIdx >= moves.length ? 0 : Math.max(0, Math.min(1, targetT));
+    if (clampedIdx < this.currentMoveIndex || (clampedIdx == this.currentMoveIndex && clampedT <= this.currentMoveT + 1e-9)) {
+      return this.getPose();
+    }
+    while (this.currentMoveIndex < clampedIdx) {
+      const idx = this.currentMoveIndex;
+      this.carveMove(moves[idx], this.currentMoveT, 1, idx);
+      this.currentMoveIndex++;
+      this.currentMoveT = 0;
+      this.currentTimeSec = this.jobTime.cumulative[idx];
+    }
+    if (this.currentMoveIndex < moves.length && clampedT > this.currentMoveT) {
+      const idx = this.currentMoveIndex;
+      this.carveMove(moves[idx], this.currentMoveT, clampedT, idx);
+      this.currentMoveT = clampedT;
+      const mStart = idx > 0 ? this.jobTime.cumulative[idx - 1] : 0;
+      const mEnd = this.jobTime.cumulative[idx];
+      this.currentTimeSec = mStart + (mEnd - mStart) * clampedT;
+    }
+    if (this.currentMoveIndex >= moves.length) {
+      this.currentTimeSec = this.totalTimeSec;
+      this.currentMoveT = 0;
+    }
+    return this.getPose();
+  }
+
   /** Steps cleanly to the exact start of `targetMoveIndex` (0..moves.length). */
   stepToMove(targetMoveIndex: number): CutterPose {
     const moves = this.model.moves;

@@ -373,6 +373,10 @@ class ToolPathDisplay {
     viewer.setStock(stock, undefined);
     viewer.fit();
     this.setStatus('');
+    if (PROGRAM_LOCKED_STATES.includes(currentState.name)) {
+      this.player.startLiveRun();
+      this.player.syncLiveRun(currentState.sdPercent, wposToXYZ(currentState));
+    }
     // let the browser paint the toolpaths before the simulation runs
     this.preview.simulateLater(30, () => choice.method == 'grid' ? simulateGrid(model, stock) : simulateStock(model, stock), (viewer, mesh) => {
       console.log(`Simulation: ${mesh.millis.toFixed(0)} ms`);
@@ -495,9 +499,21 @@ class ToolPathDisplay {
     this.player.stop();
   }
 
-  /** Updates the {ProgramLocked} state, stopping dry-run playback and hiding #sim-bar while locked ([I1], [R157]). */
+  /**
+   * Updates the {ProgramLocked} state: stops dry-run playback and hides #sim-bar while locked,
+   * and starts passive live Dexel carving synced to the running machine ([I1], [R157]).
+   */
   setProgramLocked(locked: boolean) {
     this.player.setProgramLocked(locked);
+    if (locked) {
+      this.player.startLiveRun();
+      this.player.syncLiveRun(currentState.sdPercent, wposToXYZ(currentState));
+    }
+  }
+
+  /** Advances passive live carving to match live controller progress and work position ([R157]). */
+  syncLiveRun(sdPercent: number, tp: Coordinate) {
+    this.player.syncLiveRun(sdPercent, tp);
   }
 
   /** Accessor for the playback controller (used by tests). */
@@ -651,6 +667,9 @@ statusReportChannel.register(e => {
   }
   if (e.progressChanged()) {
     display.setProgress(e.state.sdPercent);
+  }
+  if (e.positionChanged() || e.progressChanged() || e.nameChanged()) {
+    display.syncLiveRun(e.state.sdPercent, wposToXYZ(e.state));
   }
 });
 

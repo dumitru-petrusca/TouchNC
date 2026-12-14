@@ -1,4 +1,4 @@
-import {GCodeModel, Tool} from './gcodeModel';
+import {GCodeModel, Move, Tool} from './gcodeModel';
 import {StockBox} from './stockBox';
 import {CutterPose, DexelSimulator, DexelTileMesh} from './dexelSim';
 import {DEFAULT_RAPID, estimateJobTime, JobTime, RapidRates} from './jobTime';
@@ -75,6 +75,7 @@ export class SimPlayer {
 
   private active = false
   private playing = false
+  private liveRun = false
   private locked = false
   private speed: number = DEFAULT_SIM_SPEED
   private currentTimeSec = 0
@@ -100,16 +101,26 @@ export class SimPlayer {
     return this.playing;
   }
 
+  /** True while passive live Dexel carving is tracking a running machine job ([R157]). */
+  get isLiveRunning(): boolean {
+    return this.liveRun;
+  }
+
   get simulator(): DexelSimulator | undefined {
     return this.sim;
   }
 
+  private hasCuttableModel(): boolean {
+    return !!this.model && !!this.stock && this.model.moves.length > 0 && this.model.hasCuts() && !this.model.usesRotaryAxes;
+  }
+
   private canSimulate(): boolean {
-    return !this.locked && !!this.model && !!this.stock && this.model.moves.length > 0 && this.model.hasCuts() && !this.model.usesRotaryAxes;
+    return !this.locked && this.hasCuttableModel();
   }
 
   /** Attaches a loaded program and resolved stock (lazily initializes DexelSimulator on first interaction). */
   load(model: GCodeModel | undefined, stock: StockBox | undefined, rapidRates?: RapidRates) {
+    this.stopLiveRun();
     this.exitLive(false);
     this.model = model;
     this.stock = stock;
@@ -131,7 +142,7 @@ export class SimPlayer {
     this.load(undefined, undefined);
   }
 
-  /** Enforces [I1] / [R157]: immediately cancels dry-run playback when {ProgramLocked} is true. */
+  /** Enforces [I1] / [R157]: cancels dry-run playback when locked; ends passive live carving on unlock. */
   setProgramLocked(locked: boolean) {
     if (this.locked == locked) {
       return;
@@ -140,7 +151,109 @@ export class SimPlayer {
     if (locked && this.active) {
       this.exitLive(true);
     }
+    if (!locked && this.liveRun) {
+      this.stopLiveRun();
+    }
     this.emit();
+  }
+
+  /**
+   * Starts passive live Dexel carving synced to the running machine ([R157]): resets stock to uncut
+   * and activates live tile meshes while keeping `#sim-bar` hidden and leaving tool position /
+   * path progress under the controller's live telemetry.
+   */
+  startLiveRun(): boolean {
+    if (!this.locked || !this.hasCuttableModel()) {
+      return false;
+    }
+    if (this.liveRun && this.sim) {
+      return true;
+    }
+    const viewer = this.hooks.getViewer();
+    if (!viewer) {
+      return false;
+    }
+    if (this.active) {
+      this.exitLive(true);
+    }
+    this.sim = new DexelSimulator(this.model!, this.stock!, {
+      rapidRates: this.rapidRates,
+      cellSize: this.hooks.cellSize,
+    });
+    this.liveRun = true;
+    viewer.setLiveStockActive(true, this.sim.tileCount);
+    for (const tile of this.sim.flushDirtyTiles()) {
+      viewer.updateLiveStockTile(tile);
+    }
+    return true;
+  }
+
+  /**
+   * Advances passive live carving to match the machine's current work position and SD percent.
+   * Matches `pos` against upcoming moves bounded by `sdPercent` (avoiding planner-buffer lead),
+   * with a conservative SD fallback when coarse telemetry skips intermediate moves.
+   */
+  syncLiveRun(sdPercent: number, pos?: {x: number, y: number, z: number}) {
+    if (!this.liveRun || !this.sim || !this.model) {
+      return;
+    }
+    const viewer = this.hooks.getViewer();
+    if (!viewer) {
+      return;
+    }
+    const moves = this.model.moves;
+    if (moves.length == 0) {
+      return;
+    }
+    const curIdx = this.sim.moveIndex;
+    const curT = this.sim.moveT;
+    if (curIdx >= moves.length) {
+      return;
+    }
+    const sdMaxIdx = sdPercent > 0 ? moveIndexForOffset(moves, (sdPercent / 100) * this.model.length) : curIdx;
+    let advanced = false;
+
+    if (pos) {
+      const searchEnd = Math.min(moves.length - 1, Math.max(sdMaxIdx, curIdx) + (sdPercent > 0 ? 64 : 32));
+      let bestIdx = -1;
+      let bestT = 0;
+      let bestD2 = LIVE_MATCH_TOL_MM * LIVE_MATCH_TOL_MM;
+      for (let i = curIdx; i <= searchEnd; i++) {
+        const minT = i == curIdx ? curT : 0;
+        const hit = closestPointOnMove(moves[i], pos.x, pos.y, pos.z, minT);
+        if (hit.d2 < bestD2 - 1e-6) {
+          bestD2 = hit.d2;
+          bestIdx = i;
+          bestT = hit.t;
+        }
+      }
+      if (bestIdx >= 0) {
+        this.sim.advanceToMoveFraction(bestIdx, bestT);
+        advanced = true;
+      }
+    }
+
+    if (!advanced && sdPercent > 0) {
+      if (sdPercent >= 99.9) {
+        this.sim.advanceToMoveFraction(moves.length, 0);
+      } else if (sdMaxIdx > curIdx + LIVE_BUFFER_LAG_MOVES) {
+        this.sim.advanceToMoveFraction(sdMaxIdx - LIVE_BUFFER_LAG_MOVES, 1);
+      }
+    }
+
+    for (const tile of this.sim.flushDirtyTiles()) {
+      viewer.updateLiveStockTile(tile);
+    }
+  }
+
+  /** Ends passive live carving and restores the static finished-stock mesh. */
+  stopLiveRun() {
+    if (!this.liveRun) {
+      return;
+    }
+    this.liveRun = false;
+    this.sim = undefined;
+    this.hooks.getViewer()?.setLiveStockActive(false);
   }
 
   getState(): SimPlayerState {
@@ -393,4 +506,65 @@ export class SimPlayer {
   private emit() {
     this.hooks.onChange?.(this.getState());
   }
+}
+
+/** Max 3D distance (mm) from reported live WPos to a toolpath move to snap live carving to it. */
+const LIVE_MATCH_TOL_MM = 2.0;
+/** Conservative motion-buffer lag (moves) for the SD-percent fallback when WPos does not match. */
+const LIVE_BUFFER_LAG_MOVES = 16;
+
+function moveIndexForOffset(moves: Move[], charOffset: number): number {
+  let lo = 0, hi = moves.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if ((moves[mid].end ?? 0) <= charOffset) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo;
+}
+
+function closestPointOnMove(m: Move, px: number, py: number, pz: number, minT: number): {t: number, d2: number} {
+  if (m.arc) {
+    const {cx, cy, r, a0, sweep} = m.arc;
+    const ang = Math.atan2(py - cy, px - cx);
+    let t: number;
+    if (Math.abs(sweep) >= 2 * Math.PI - 1e-6 && Math.abs(m.z1 - m.z0) > 1e-4) {
+      // Multi-turn or full-turn helix: use Z to select turn, then refine angle within that turn
+      const tz = Math.max(minT, Math.min(1, (pz - m.z0) / (m.z1 - m.z0)));
+      const expected = a0 + sweep * tz;
+      let diff = ((ang - expected + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+      t = Math.max(minT, Math.min(1, (expected + diff - a0) / sweep));
+    } else {
+      let delta = ang - a0;
+      if (sweep >= 0) {
+        delta = ((delta % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+        if (delta > sweep && delta - sweep > 2 * Math.PI - delta) {
+          delta = 0;
+        }
+      } else {
+        delta = ((delta % (2 * Math.PI)) - 2 * Math.PI) % (2 * Math.PI);
+        if (delta < sweep && sweep - delta > delta + 2 * Math.PI) {
+          delta = 0;
+        }
+      }
+      t = Math.abs(sweep) > 1e-9 ? Math.max(minT, Math.min(1, delta / sweep)) : 1;
+    }
+    const a = a0 + sweep * t;
+    const qx = cx + r * Math.cos(a);
+    const qy = cy + r * Math.sin(a);
+    const qz = m.z0 + (m.z1 - m.z0) * t;
+    const dx = px - qx, dy = py - qy, dz = pz - qz;
+    return {t, d2: dx * dx + dy * dy + dz * dz};
+  }
+  const dx = m.x1 - m.x0, dy = m.y1 - m.y0, dz = m.z1 - m.z0;
+  const len2 = dx * dx + dy * dy + dz * dz;
+  const rawT = len2 > 1e-12 ? ((px - m.x0) * dx + (py - m.y0) * dy + (pz - m.z0) * dz) / len2 : 1;
+  const t = Math.max(minT, Math.min(1, rawT));
+  const ex = px - (m.x0 + dx * t);
+  const ey = py - (m.y0 + dy * t);
+  const ez = pz - (m.z0 + dz * t);
+  return {t, d2: ex * ex + ey * ey + ez * ez};
 }

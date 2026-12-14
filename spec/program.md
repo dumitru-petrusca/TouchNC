@@ -4,7 +4,7 @@
 ### Program execution and overrides
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U25] | Program tab | `#Program` | [R40], [R41], [R72], [R156] |
+| [U25] | Program tab | `#Program` | [R21], [R40], [R41], [R72], [R156], [R157] |
 | [U26] | Open G-code button | `#open-gcode-file` | [R40], [R74] |
 | [U27] | Filename and job status | `#filename` | [R40], [R44] |
 | [U28] | Feed override controls | `#ovr-feed` | [R45] |
@@ -51,10 +51,10 @@
   `body.programRunning`, blurs focus inside `data-unsafe-while-running` containers, disables
   keyboard jogging, and blocks pointer, keyboard, focus and change events inside unsafe containers
   at the document capture phase ([I1]). Sidebar tabs, `Menu` (`Stop program`, `Calculator`,
-  `Status`, `Pins`), `#active-state`, `#coolant`, `#btn-start`, `#fullscreen`, 3D viewer, and
-  overrides stay enabled. When {machineState} transitions `Run -> Hold` (e.g. an `M6`/`M0` tool
-  change pause) or `Run`/`Hold -> Idle`, TouchNC sends `$G` ([C1]) so the active tool (`T<n>`) and
-  modal state stay in sync with the controller.
+  `Status`, `Pins`), `#units` (display-only while locked, [R20]), `#active-state`, `#coolant`,
+  `#btn-start`, `#fullscreen`, 3D viewer, and overrides stay enabled. When {machineState}
+  transitions `Run -> Hold` (e.g. an `M6`/`M0` tool change pause) or `Run`/`Hold -> Idle`, TouchNC
+  sends `$G` ([C1]) so the active tool (`T<n>`) and modal state stay in sync with the controller.
 - [R44] Under [U27], the read-only job status overlay shows `Estimated time ~<dur>` while idle
   before running, `<round(sdPercent)>% · ~<remaining> left` (bold) while {ProgramLocked}, and
   `Done in <elapsed>` after completion ([X3]).
@@ -212,10 +212,14 @@
   - [E90] ([R156]): tapping `#sim-prev-op` more than `0.5` s into Op 2 jumps to Op 2's start;
     tapping `#sim-prev-op` again within `0.5` s jumps to Op 1's start.
 - [R157] While {ProgramLocked} is true (`Run`, `Hold`, `Door0`, `Door1`), TouchNC immediately stops
-  any active dry-run playback, restores the static stock mesh, live tool position and SD progress,
-  and hides/blocks [U71] ([I1]). [U71] is also hidden when no cuttable program is loaded.
-  - [E91] ([R157], [I1]): dry-run playback running in `Idle`, controller enters `Run` → playback
-    stops, live tiles clear, static stock and live tool tracking resume, and `#sim-bar` hides.
+  any active dry-run playback, restores live tool position and SD progress, and hides/blocks [U71]
+  ([I1]). On [U25], when a cuttable program and supported stock are loaded, TouchNC automatically
+  starts passive live Dexel carving from uncut stock synced to the machine's live work position and
+  `SD:` progress (freezing on `Hold` and restoring the finished static stock mesh and [U71] once
+  {ProgramLocked} clears). [U71] is also hidden when no cuttable program is loaded.
+  - [E91] ([R157], [I1]): dry-run playback running in `Idle`, controller enters `Run` → dry-run
+    playback stops, `#sim-bar` hides, passive live Dexel carving tracks live machine position and SD
+    progress, and returning to `Idle` restores static finished stock and `#sim-bar`.
 
 ## Flows
 ### [F3] Load, validate, run and override an SD card CNC program

@@ -95,7 +95,7 @@ const menuClass = cssClass("menu", css`
   user-select: none;
   max-height: 50vh;
   min-width: 160px;
-  z-index: 1;
+  z-index: 100;
   left: inherit;
   right: inherit;
 `)

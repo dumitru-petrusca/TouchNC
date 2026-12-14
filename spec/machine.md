@@ -46,10 +46,12 @@
 - [R19] Every `[GC:...]` report updates {modal} (motion, WCS, plane, units, distance, feed mode,
   program state, spindle, mist, flood, parking, tool, feed rate, spindle speed). Nav bar labels show
   `T<tool>` and plane (`G17`→`XY`, `G18`→`XZ`, `G19`→`YZ`).
-- [R20] Tapping [U9] toggles `G21` (`mm`) and `G20` (`in`) followed by `$G`; tapping [U10] cycles
-  WCS `G54` → `G55` → `G56` → `G57` → `G58` → `G59` → `G54`; tapping [U11] toggles `G90` (`ABS`) and
-  `G91` (`INC`) ([C1]). All three are disabled while {RunningOrHeld} and locked while
-  {ProgramLocked} ([I1]).
+- [R20] Tapping [U9] sends `G21` (`mm`) or `G20` (`in`) followed by `$G` when not {ProgramLocked};
+  while {ProgramLocked}, [U9] remains enabled and switches **UI display units only** (updating DRO
+  and feed-rate formatting with zero commands sent to FluidNC, and syncing back to controller modal
+  units when {ProgramLocked} clears). Tapping [U10] cycles WCS `G54` → `G55` → `G56` → `G57` → `G58`
+  → `G59` → `G54`; tapping [U11] toggles `G90` (`ABS`) and `G91` (`INC`) ([C1]). [U10] and [U11] are
+  disabled while {RunningOrHeld} and locked while {ProgramLocked} ([I1]).
   Timing: single queued command (+ `?`, plus `$G` for units).
   Order: UI updates when the controller reports the new modal state.
   Overlap: queued FIFO ([R8]).
@@ -58,8 +60,11 @@
   ignored without corrupting {machineState}, {positions}, or {modal}.
 
 ### DRO and manual axis actions
-- [R21] The DRO renders one row per {Axis} showing the axis letter, work position [U19], muted
-  machine position (`#mpos-<axis>`), and action buttons [U20] and [U21]. Coordinates convert from
+- [R21] On `Manual` and `Tools`, the DRO renders one row per {Axis} showing the axis letter, work
+  position [U19], muted machine position (`#mpos-<axis>`), and action buttons [U20] and [U21]. On
+  [U25] (`Program`), a compact read-only coordinate card (`#compact-dro`) at the top of the right
+  sidebar displays active units (`Work (mm)` / `Work (in)`) and stacked `#wpos-<axis>` /
+  `#mpos-<axis>` values with no manual axis buttons or jog panel ([P1]). Coordinates convert from
   internal millimetres to active units and format with 2 decimals in `G21` (mm) and 3 decimals in
   `G20` (in). While {ProgramLocked}, [U19] stays readable as a large plain readout with input
   blocked ([I1]).

@@ -26,7 +26,7 @@ jest.mock('../machine/jogPanel', () => ({
 
 import {sendCommandAndGetStatus} from '../http/http';
 import {Numpad, NumpadType} from './numpad';
-import {axesDRO, axesDROPanel} from './dro';
+import {axesDRO, axesDROPanel, compactAxesDRO} from './dro';
 import {axisNames, processMachineState} from '../machine/machine';
 import {currentModal, processModal} from '../machine/modal';
 import {setProgramRunning} from './ui';
@@ -217,6 +217,25 @@ describe('axes DRO', () => {
     const late = axesDRO();
     expect((late.querySelector('#wpos-y') as HTMLElement).textContent).toBe('8.00');
     expect((late.querySelector('#mpos-z') as HTMLElement).textContent).toBe('9.00');
+  });
+
+  test('[P1] [R21] compactAxesDRO shows read-only Work and Mach positions in active units without manual controls', () => {
+    document.body.innerHTML = '';
+    const compact = compactAxesDRO();
+    document.body.appendChild(compact);
+    processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]');
+    processMachineState('<Idle|MPos:25.4,10,5|FS:0,0|WCO:5.4,2,1>');
+    expect(compact.id).toBe('compact-dro');
+    expect(compact.querySelectorAll('button').length).toBe(0);
+    expect(compact.textContent).toContain('Work (mm)');
+    expect(compact.querySelector('#wpos-x')!.textContent).toBe('20.00');
+    expect(compact.querySelector('#mpos-x')!.textContent).toBe('25.40');
+    expect(compact.querySelector('#wpos-y')!.textContent).toBe('8.00');
+    expect(compact.querySelector('#wpos-z')!.textContent).toBe('4.00');
+    processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T0 F0 S0]');
+    expect(compact.textContent).toContain('Work (in)');
+    expect(compact.querySelector('#mpos-x')!.textContent).toBe('1.000');
+    processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]');
   });
 });
 

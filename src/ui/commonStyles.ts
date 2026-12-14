@@ -225,20 +225,28 @@ export const navRowClass = cssClass("navRow", css`
   max-width: 100%;
 `)
 
-cssClass("navRow #tool, .navRow #plane", css`
+export const programNavRowClass = cssClass("programNavRow", css`
+  display: grid;
+  grid-template-columns: minmax(50px, 1fr) auto minmax(56px, 1.05fr) minmax(0, 8fr) minmax(105px, 1.9fr) minmax(160px, 3.2fr) minmax(50px, 1fr);
+  gap: 10px;
+  width: 100%;
+  max-width: 100%;
+`)
+
+cssClass("navRow #tool, .navRow #plane, .programNavRow #tool", css`
   height: 50px;
   justify-content: center;
   white-space: nowrap;
 `)
 
-cssClass("navRow #active-state", css`
+cssClass("navRow #active-state, .programNavRow #active-state", css`
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   padding: 0 0.25em;
 `)
 
-cssClass("navRow #spindle, .navRow #coolant", css`
+cssClass("navRow #spindle, .navRow #coolant, .programNavRow #coolant", css`
   font-size: var(--text-small);
 `)
 

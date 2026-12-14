@@ -79,13 +79,15 @@ describe('Mill UI', () => {
       return tab.children[2] as HTMLElement;
     };
 
-    test('each tab gives its own DRO\'s axis rows as the overlay anchor', () => {
+    test('[P1] Manual and Tools anchor overlays below their DRO; Program anchors below its nav bar', () => {
       const ui = new MillUI();
-      for (const page of [ui.manualTab()!, ui.programTab()!, ui.toolsTab()!]) {
+      for (const page of [ui.manualTab()!, ui.toolsTab()!]) {
         expect(page.anchor).toBeDefined();
         expect(page.anchor!.id).toBe('axis-position');
         expect(page.content.children[1].contains(page.anchor!)).toBe(true);
       }
+      const prog = ui.programTab()!;
+      expect(prog.anchor).toBe(prog.content.children[0]);
     });
 
     test('the manual tab: nav bar, DRO, then the manual page (locked while running)', () => {
@@ -103,18 +105,39 @@ describe('Mill UI', () => {
       expect(clicks).toBe(0);
     });
 
-    test('the program tab: nav bar, DRO, then the toolpath viewer beside the overrides and viewer toolbar', () => {
+    test('[P1] [R21] the program tab: simplified nav bar above full-height viewer beside compact DRO, overrides and viewer toolbar', () => {
       const page = new MillUI().programTab()!;
       expect(page.primaryAction).toBeUndefined();  // the run button runs the loaded program
-      const body = checkLayout(page.content);
+      const tab = page.content;
+      document.body.appendChild(tab);
+      expect(tab.id).toBe('tablettab');
+      expect(tab.className).toBe(tabletTabClass.name);
+      expect(tab.style.gridTemplateRows).toBe('auto minmax(0, 1fr)');
+      expect(tab.children.length).toBe(2);
+      const nav = tab.children[0] as HTMLElement;
+      expect(nav.querySelector('#dropdown-menu-button')).not.toBeNull();
+      expect(nav.querySelector('#active-state')!.tagName).toBe('BUTTON');
+      expect(nav.querySelector('#tool')).not.toBeNull();
+      expect(nav.querySelector('#units')).not.toBeNull();
+      expect(nav.querySelector('#wpos-label')).toBeNull();
+      expect(nav.querySelector('#coolant')).not.toBeNull();
+      expect(nav.querySelector('#btn-start')).not.toBeNull();
+      expect(nav.querySelector('#plane')).toBeNull();
+      expect(nav.querySelector('#distance')).toBeNull();
+      expect(nav.querySelector('#spindle')).toBeNull();
+      const body = tab.children[1] as HTMLElement;
       expect(body.id).toBe('program-body');
       expect(body.style.minHeight).toBe('0');
       expect(body.querySelector('#fake-toolpath')).not.toBeNull();
+      expect(body.querySelector('#compact-dro')).not.toBeNull();
+      expect(body.querySelector('#wpos-x')).not.toBeNull();
+      expect(body.querySelector('#zero-x')).toBeNull();
       expect(body.querySelector('#ovr-feed')).not.toBeNull();
       expect(body.querySelector('#ovr-spindle')).not.toBeNull();
       expect(body.querySelector('#fake-viewer-toolbar')).not.toBeNull();
-      // the viewer comes first, the overrides on the right
+      // the viewer comes first, the sidebar (compact DRO + overrides + toolbar) on the right
       expect(body.children[0].id).toBe('fake-toolpath');
+      expect(body.children[1].children[0].id).toBe('compact-dro');
       expect(display.toolbar).toHaveBeenCalledTimes(1);
     });
 
