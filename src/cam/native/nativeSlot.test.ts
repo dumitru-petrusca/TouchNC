@@ -29,6 +29,8 @@ import {StockBox} from '../../toolpath/stockBox';
 import {evaluateSetup} from '../camSetup';
 import {emptyPlan, setSetup} from '../machiningPlan';
 import {assembleNativeProgram, distPointToPolys, loadManifold, sliceWorkMeshAtZ} from './nativeCamCommon';
+import {gougeCheckNativeOps} from './nativeGouge';
+import {leftoverCheckNativeOps} from './nativeLeftover';
 import {generateNativeSlot} from './nativeSlot';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -506,9 +508,43 @@ describe('nativeSlot ([R118], [E55])', () => {
     if (!res.ok) return;
     expect(elapsedMs).toBeLessThan(200);
 
-    // Must contain safe center-bore plunge & retract at (0, 0)
+    // Must contain safe center-bore plunge & retract at (0, 0), without returning to (0, 0) between passes
     expect(res.gcodeLines).toContain('G0 X0.000 Y0.000');
     expect(res.gcodeLines.some(l => /^G1 X0\.000 Y0\.000\b/.test(l))).toBe(true);
+    const centerVisits = res.gcodeLines.filter(l => /^G[01]\s+X0\.000\s+Y0\.000\b/.test(l));
+    expect(centerVisits).toHaveLength(2);
+
+    // 3D gouge check on the linked toolpath must match zero/tolerance-clean gouge
+    const gougeOut = await gougeCheckNativeOps([{op: slotOp, tool: woodruffTool, gcodeLines: res.gcodeLines}], setupPayload, model);
+    expect(gougeOut.report.checked).toBe(true);
+    expect(gougeOut.report.maxDepthMm ?? 0).toBeLessThanOrEqual(0.03);
+    const leftoverOut = await leftoverCheckNativeOps(
+      [{op: {...slotOp, faceIds: [51, 54, 57, 60]}, tool: woodruffTool, gcodeLines: res.gcodeLines}],
+      gougeOut.bands, setupPayload, model, {planCheck: true},
+    );
+    expect(leftoverOut.checked).toBe(true);
+    expect(leftoverOut.operations?.[0]?.inTolPercent ?? 0).toBeGreaterThanOrEqual(99);
+
+    // Also verify user's exact Body.STEP op (19 faces, 8% stepover, 200 mm/min, conventional) avoids center spokes
+    const fineOp: CamGenerateOpPayload = {
+      ...slotOp,
+      faceIds: slotFaces,
+      cutDirection: 'conventional',
+      stepoverPercent: 8,
+      feedMmPerMin: 200,
+    };
+    const fineRes = await generateNativeSlot({op: fineOp, tool: woodruffTool, setup: setupPayload, model});
+    expect(fineRes.ok).toBe(true);
+    if (!fineRes.ok) return;
+    const fineCenterVisits = fineRes.gcodeLines.filter(l => /^G[01]\s+X0\.000\s+Y0\.000\b/.test(l));
+    expect(fineCenterVisits).toHaveLength(2);
+    const [fh, fm, fsSec] = fineRes.cycleTime.split(':').map(Number);
+    const fineTotalSec = fh * 3600 + fm * 60 + fsSec;
+    // Previously ~17:39 (1059 s) with spokes to (0, 0); direct linking cuts it to ~10 min or less
+    expect(fineTotalSec).toBeLessThan(660);
+    const fineGouge = await gougeCheckNativeOps([{op: fineOp, tool: woodruffTool, gcodeLines: fineRes.gcodeLines}], setupPayload, model);
+    expect(fineGouge.report.checked).toBe(true);
+    expect(fineGouge.report.maxDepthMm ?? 0).toBeLessThanOrEqual(0.03);
 
     // Must contain clean G2/G3 arc moves (including G3 climb arcs along the circular undercut walls)
     const arcLines = res.gcodeLines.filter(l => /^G[23]\s/.test(l));

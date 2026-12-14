@@ -448,6 +448,8 @@ function buildOffsetChainsForDist(
   ex: number,
   ey: number,
   cutDir: string,
+  maxBridgeLen = 0,
+  checkBridgeClear?: (x: number, y: number) => boolean,
 ): Path2DSegment[][] {
   const circSegs = Math.max(32, Math.min(180, segmentsForArc(offsetDist, 2 * Math.PI, 0.01)));
   let rawOff: CrossSection | null = null;
@@ -486,6 +488,60 @@ function buildOffsetChainsForDist(
       else allMatch = false;
     }
     if (!anyMatch) continue;
+
+    // Bridge tiny shank-clear gaps (e.g. short unselected corner fillets between adjacent walls)
+    // directly along the already-offset cavity loop instead of splitting into jagged pull-in links.
+    if (!allMatch && maxBridgeLen > 0 && checkBridgeClear) {
+      let firstTrue = -1;
+      for (let i = 0; i < n; i++) {
+        if (flags[i]) {
+          firstTrue = i;
+          break;
+        }
+      }
+      if (firstTrue >= 0) {
+        let stepK = 0;
+        while (stepK < n) {
+          const idx = (firstTrue + stepK) % n;
+          if (flags[idx]) {
+            stepK++;
+            continue;
+          }
+          const gapIndices: number[] = [];
+          let gapLen = 0;
+          while (stepK < n) {
+            const gi = (firstTrue + stepK) % n;
+            if (flags[gi]) break;
+            const a = poly[gi];
+            const b = poly[(gi + 1) % n];
+            gapLen += Math.hypot(b[0] - a[0], b[1] - a[1]);
+            gapIndices.push(gi);
+            stepK++;
+          }
+          if (gapIndices.length > 0 && gapLen <= maxBridgeLen) {
+            let bridgeOk = true;
+            for (const gi of gapIndices) {
+              const a = poly[gi];
+              const b = poly[(gi + 1) % n];
+              const segLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
+              const samples = Math.max(2, Math.ceil(segLen / 1.0));
+              for (let s = 0; s <= samples; s++) {
+                const u = s / samples;
+                if (!checkBridgeClear(a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1]))) {
+                  bridgeOk = false;
+                  break;
+                }
+              }
+              if (!bridgeOk) break;
+            }
+            if (bridgeOk) {
+              for (const gi of gapIndices) flags[gi] = true;
+            }
+          }
+        }
+        allMatch = flags.every(Boolean);
+      }
+    }
 
     if (allMatch) {
       let chain = fitArcs2D(poly, true, 0.015);
@@ -836,7 +892,12 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
 
   let cavCs: CrossSection | null = null;
   let cavBoundaryPolys: Poly2[] = [];
-  let passChainSets: Path2DSegment[][][] = [];
+  let passChainSets: Array<{ offsetDist: number, chains: Path2DSegment[][] }> = [];
+  const finalOffset = R + leave;
+  const zShankBot = zHigh + fl + 0.05;
+  const zShankTop = stockTop + 2.0;
+  const shankR = sd / 2 + 0.05;
+  const checkShankBand = buildBandCylinderChecker(allTris, model, setup, zShankBot, zShankTop);
 
   try {
     const slabCs = new wasm.CrossSection([rectPoly(bxMin, byMin, bxMax, byMax) as SimplePolygon], 'Positive');
@@ -871,19 +932,16 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
     }
 
     const targets2D = buildTargetEdges2D(cutEdges);
-    const finalOffset = R + leave;
+    const maxBridgeLen = Math.max(D, 16.0);
+    const checkBridgeClear = (x: number, y: number) => checkShankBand(x, y, shankR);
     const finalChains = buildOffsetChainsForDist(
-      cavCs, cavBoundaryPolys, targets2D, finalOffset, ex, ey, cutDir,
+      cavCs, cavBoundaryPolys, targets2D, finalOffset, ex, ey, cutDir, maxBridgeLen, checkBridgeClear,
     );
     if (finalChains.length == 0) {
       return fail(`Cutter Ø${D.toFixed(2)} mm does not fit inside the selected undercut cavity.`);
     }
 
     // 6. 3D shank-clearance verification along every cutting segment of finalChains
-    const zShankBot = zHigh + fl + 0.05;
-    const zShankTop = stockTop + 2.0;
-    const shankR = sd / 2 + 0.05;
-    const checkShankBand = buildBandCylinderChecker(allTris, model, setup, zShankBot, zShankTop);
     const checkedShank = new Set<string>();
 
     for (const chain of finalChains) {
@@ -957,19 +1015,130 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
       for (let k = 1; k < nRad; k++) {
         const roughOff = finalOffset + (uDepth * (nRad - k)) / nRad;
         const roughChains = buildOffsetChainsForDist(
-          cavCs, cavBoundaryPolys, targets2D, roughOff, ex, ey, cutDir,
+          cavCs, cavBoundaryPolys, targets2D, roughOff, ex, ey, cutDir, maxBridgeLen, checkBridgeClear,
         );
         if (roughChains.length > 0) {
-          passChainSets.push(roughChains);
+          passChainSets.push({offsetDist: roughOff, chains: roughChains});
         }
       }
     }
-    passChainSets.push(finalChains);
+    passChainSets.push({offsetDist: finalOffset, chains: finalChains});
   } finally {
     if (cavCs) cavCs.delete();
   }
 
-  // 8. Emit collision-free FluidNC G-code lines (mm, mm/min)
+  // 8. Emit collision-free FluidNC G-code lines (mm, mm/min) with fail-safe open-cavity linking
+  // Only use the full-height entry corridor (ex, ey) for initial plunge, final retract, and as
+  // fallback whenever a direct / short pull-in link cannot be proven clear of part walls & overhangs.
+  const LINK_CLEARANCE = 0.12; // extra margin beyond R+leave so transit never grazes analytic curved walls
+
+  const isSafeLinkPt = (x: number, y: number, minWallDist: number): boolean =>
+    pointInPolys(x, y, cavBoundaryPolys)
+    && distPointToPolys(x, y, cavBoundaryPolys) >= minWallDist
+    && checkShankBand(x, y, shankR);
+
+  /**
+   * Checks a transit segment `(x0, y0) -> (x1, y1)`. `allowEndpointMargin` relaxes the wall check
+   * only at the exact start/end endpoints (which lie on an offset chain) while enforcing full
+   * clearance (`minWallDist + LINK_CLEARANCE`) on interior transit samples.
+   */
+  const isSafeLinkSeg = (
+    x0: number, y0: number, x1: number, y1: number,
+    minWallDist: number,
+    endpointMode: 'both' | 'start' | 'end' | 'none' = 'none',
+  ): boolean => {
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    if (len < 1e-6) return true;
+    const steps = Math.max(2, Math.ceil(len / 0.5));
+    const d0 = distPointToPolys(x0, y0, cavBoundaryPolys);
+    const d1 = distPointToPolys(x1, y1, cavBoundaryPolys);
+    const fullClear = minWallDist + LINK_CLEARANCE;
+    for (let i = 1; i < steps; i++) {
+      const u = i / steps;
+      const px = x0 + u * (x1 - x0);
+      const py = y0 + u * (y1 - y0);
+      const distFromStart = u * len;
+      const distFromEnd = (1 - u) * len;
+      let req = fullClear;
+      if ((endpointMode == 'start' || endpointMode == 'both') && distFromStart < 1.0) {
+        // Pulling off a chain endpoint: must stay at least as far from walls as the endpoint itself
+        req = Math.min(fullClear, Math.max(finalOffset - 0.01, d0 + 0.01));
+      } else if ((endpointMode == 'end' || endpointMode == 'both') && distFromEnd < 1.0) {
+        req = Math.min(fullClear, Math.max(finalOffset - 0.01, d1 + 0.01));
+      }
+      if (!isSafeLinkPt(px, py, req)) return false;
+    }
+    const endReq = (endpointMode == 'end' || endpointMode == 'both') ? minWallDist - 0.02 : fullClear;
+    return isSafeLinkPt(x1, y1, endReq);
+  };
+
+  const pointTowardEntry = (x: number, y: number, pullMm: number): Pt2 => {
+    const dx = ex - x;
+    const dy = ey - y;
+    const d = Math.hypot(dx, dy);
+    if (d <= pullMm || d < 1e-9) return [ex, ey];
+    return [x + (dx * pullMm) / d, y + (dy * pullMm) / d];
+  };
+
+  /**
+   * Computes a collision-checked XY link from `(x0, y0)` to `(x1, y1)` keeping disc clearance
+   * `>= minWallDist + LINK_CLEARANCE` and shank clearance at every interior sample; tries direct
+   * link, then minimal single-waypoint transitions (`x0 -> a -> x1` or `x0 -> b -> x1`), then
+   * two-waypoint pull-in (`x0 -> a -> b -> x1`), and falls back to routing via `(ex, ey)`.
+   */
+  const safeLinkWaypoints = (x0: number, y0: number, x1: number, y1: number, minWallDist: number): Pt2[] => {
+    if (Math.hypot(x1 - x0, y1 - y0) < 1e-4) return [];
+    if (isSafeLinkSeg(x0, y0, x1, y1, minWallDist, 'both')) {
+      return [[x1, y1]];
+    }
+    const pulls = [0.5, 1, 2, 4, 6, 10, 15];
+    for (const pull of pulls) {
+      const a = pointTowardEntry(x0, y0, pull);
+      const b = pointTowardEntry(x1, y1, pull);
+      const okA = isSafeLinkSeg(x0, y0, a[0], a[1], minWallDist, 'start')
+        && isSafeLinkSeg(a[0], a[1], x1, y1, minWallDist, 'end');
+      const okB = isSafeLinkSeg(x0, y0, b[0], b[1], minWallDist, 'start')
+        && isSafeLinkSeg(b[0], b[1], x1, y1, minWallDist, 'end');
+      if (okA && okB) {
+        const lenA = Math.hypot(a[0] - x0, a[1] - y0) + Math.hypot(x1 - a[0], y1 - a[1]);
+        const lenB = Math.hypot(b[0] - x0, b[1] - y0) + Math.hypot(x1 - b[0], y1 - b[1]);
+        return lenA <= lenB ? [a, [x1, y1]] : [b, [x1, y1]];
+      }
+      if (okA) return [a, [x1, y1]];
+      if (okB) return [b, [x1, y1]];
+      if (
+        isSafeLinkSeg(x0, y0, a[0], a[1], minWallDist, 'start')
+        && isSafeLinkSeg(a[0], a[1], b[0], b[1], minWallDist, 'none')
+        && isSafeLinkSeg(b[0], b[1], x1, y1, minWallDist, 'end')
+      ) {
+        return [a, b, [x1, y1]];
+      }
+    }
+    return [[ex, ey], [x1, y1]];
+  };
+
+  /**
+   * Finds the nearest point along `(x, y) -> (ex, ey)` that has full-height vertical clearance
+   * (`isEntryClear` + exact 3D mesh check) so axial Z step-downs always happen in open air.
+   */
+  const nearestVerticalClearPoint = (x: number, y: number): Pt2 => {
+    const distToEntry = Math.hypot(ex - x, ey - y);
+    const maxSteps = Math.max(1, Math.ceil(distToEntry / 1.0));
+    for (let s = 0; s < maxSteps; s++) {
+      const u = s / maxSteps;
+      const px = x + u * (ex - x);
+      const py = y + u * (ey - y);
+      if (
+        isEntryClear(px, py)
+        && isCylinderClearOfMesh(model, setup, px, py, entryR, entryZLo, entryZHi)
+        && isSafeLinkSeg(x, y, px, py, finalOffset, 'start')
+      ) {
+        return [px, py];
+      }
+    }
+    return [ex, ey];
+  };
+
   const safeName = String(op.name || 'Undercut slot').replace(/[()]/g, '').trim();
   const fCut = fmt(feed);
   const fVert = fmt(vertFeed);
@@ -982,19 +1151,73 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
     `G0 X${fmt(rxEx)} Y${fmt(ryEy)}`,
   ];
 
-  for (const z of zLevels) {
+  let curX = rxEx;
+  let curY = ryEy;
+
+  const moveXY = (tx: number, ty: number) => {
+    const rx = round3(tx);
+    const ry = round3(ty);
+    if (Math.hypot(rx - curX, ry - curY) > 1e-4) {
+      lines.push(`G1 X${fmt(rx)} Y${fmt(ry)} F${fCut}`);
+      curX = rx;
+      curY = ry;
+    }
+  };
+
+  const linkTo = (tx: number, ty: number, minWallDist: number) => {
+    for (const [wx, wy] of safeLinkWaypoints(curX, curY, tx, ty, minWallDist)) {
+      moveXY(wx, wy);
+    }
+  };
+
+  for (let zi = 0; zi < zLevels.length; zi++) {
+    const z = zLevels[zi];
+    if (zi > 0) {
+      // Step down axially only in a verified full-height open-air corridor (never plunge under an overhang)
+      const [zx, zy] = nearestVerticalClearPoint(curX, curY);
+      linkTo(zx, zy, finalOffset);
+    }
     lines.push(`G1 Z${fmt(z)} F${fVert}`);
-    let curX = rxEx;
-    let curY = ryEy;
-    for (const chains of passChainSets) {
-      for (const chain of chains) {
-        const sx = round3(chain[0].x0);
-        const sy = round3(chain[0].y0);
-        if (Math.hypot(sx - curX, sy - curY) > 1e-4) {
-          lines.push(`G1 X${fmt(sx)} Y${fmt(sy)} F${fCut}`);
-          curX = sx;
-          curY = sy;
+
+    let prevOff = Infinity;
+    for (const pass of passChainSets) {
+      const remaining = [...pass.chains];
+      while (remaining.length > 0) {
+        // Pick the closest chain start to the current position so multi-slot passes walk around the perimeter
+        let bestIdx = 0;
+        let bestD2 = Infinity;
+        for (let i = 0; i < remaining.length; i++) {
+          const dx = remaining[i][0].x0 - curX;
+          const dy = remaining[i][0].y0 - curY;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestIdx = i;
+          }
         }
+        let chain = remaining.splice(bestIdx, 1)[0];
+        // If this chain is a closed 360° loop, rotate it to start at the vertex closest to (curX, curY)
+        // so consecutive radial passes step smoothly outward without lateral jumps.
+        const lastSeg = chain[chain.length - 1];
+        if (chain.length > 1 && Math.hypot(chain[0].x0 - lastSeg.x1, chain[0].y0 - lastSeg.y1) < 1e-2) {
+          let rotIdx = 0;
+          let rotD2 = Infinity;
+          for (let i = 0; i < chain.length; i++) {
+            const dx = chain[i].x0 - curX;
+            const dy = chain[i].y0 - curY;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < rotD2) {
+              rotD2 = d2;
+              rotIdx = i;
+            }
+          }
+          if (rotIdx > 0) {
+            chain = [...chain.slice(rotIdx), ...chain.slice(0, rotIdx)];
+          }
+        }
+        const linkMinOff = Math.max(finalOffset, Math.min(prevOff, pass.offsetDist));
+        linkTo(chain[0].x0, chain[0].y0, linkMinOff);
+
         for (const seg of chain) {
           const rx1 = round3(seg.x1);
           const ry1 = round3(seg.y1);
@@ -1016,14 +1239,13 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
           curX = rx1;
           curY = ry1;
         }
-        if (Math.hypot(rxEx - curX, ryEy - curY) > 1e-4) {
-          lines.push(`G1 X${fmt(rxEx)} Y${fmt(ryEy)} F${fCut}`);
-          curX = rxEx;
-          curY = ryEy;
-        }
+        prevOff = pass.offsetDist;
       }
     }
   }
+
+  // Return to the verified vertical corridor (ex, ey) once at the end before retracting to safeZ
+  linkTo(rxEx, ryEy, finalOffset);
   lines.push(`G0 Z${fmt(safeZ)}`);
 
   return {

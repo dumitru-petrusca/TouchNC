@@ -364,8 +364,13 @@
   B-rep mid-slot air cavity (`makeOffset2D` with arc joins so concave fillets smaller than the
   cutter radius trim cleanly without gouging), verify a 3D collision-free vertical entry/retract
   corridor and shank clearance against the STEP solid, plunge at the entry point, feed radially
-  across Z levels (`z_floor` to `z_ceiling − fluteLengthMm`) and radial passes, and retract radially
-  to the entry point before lifting `Z` (any collision or blocked entry returns an error).
+  across Z levels (`z_floor` to `z_ceiling − fluteLengthMm`) and radial passes—natively ([R159])
+  bridging short shank-clear corner gaps along the offset cavity loop into continuous curves,
+  ordering remaining chains by nearest neighbour, linking directly through the open cavity (or via
+  minimal pull-in waypoints with extra wall and shank clearance, falling back to the entry point
+  when not provably clear), and stepping down axially only at a verified vertical-clear point—and
+  return to the entry point once at the end before lifting `Z` (any collision or blocked entry
+  returns an error).
   - [E55] ([R118]): a `16mm woodruff 4mm` (`SD=6 mm`) slot in a `5.2 mm` tall, `3.5 mm` deep
     internal undercut off an open bore plunges in the bore, cuts 2 Z levels in radial arc passes,
     and returns to the bore before lifting `Z`; a `6 mm` thick cutter, colliding shank, or blocked
