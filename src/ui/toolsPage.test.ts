@@ -301,58 +301,27 @@ describe('Tools page', () => {
   });
 
   describe('the selected tool', () => {
-    test('shows its number, an editable name and Clear', () => {
+    test('[R60] shows its number, read-only summary (no name input) and Clear', () => {
       reportTool(2);
       build();
-      const name = side().querySelector('#tool-2-name') as HTMLInputElement;
-      expect(name.value).toBe('6mm endmill');
-      expect(name.placeholder).toBe('Tool name');
+      expect(side().querySelector('input')).toBeNull();
       expect(side().querySelector('.toolsTitleText')!.textContent).toBe('T2');
+      expect(side().querySelector('.toolsTitleSummary')!.textContent).toBe('6mm endmill');
       expect(clearBtn().textContent).toContain('Clear');
       expect(clearBtn().disabled).toBe(false);
     });
 
-    test('renaming sends the new name with the current offset', () => {
-      reportTool(2);
-      build();
-      const name = side().querySelector('#tool-2-name') as HTMLInputElement;
-      name.value = '6mm, 2 flute';
-      name.dispatchEvent(new Event('change'));
-      expect(sent()).toEqual(['$T2=6mm  2 flute,-3.1']);
-    });
-
-    test('[R60] deleting the tool name leaves it blank while preserving geometry and Z offset', async () => {
-      reportTool(2);
-      build();
-      document.getElementById('tools-tab-geometry')!.click();
-      document.getElementById('tool-diameter')!.click();
-      numpadCalls().at(-1)![2]('6');
-      await flush();
-      clearSent();
-      (writeFile as jest.Mock).mockClear();
-
-      const name = side().querySelector('#tool-2-name') as HTMLInputElement;
-      name.value = '';
-      name.dispatchEvent(new Event('change'));
-      await flush();
-
-      expect((side().querySelector('#tool-2-name') as HTMLInputElement).value).toBe('');
-      expect(sent()).toEqual(['$T2=--,-3.1']);
-      expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"diameterMm": 6'));
-      expect(tools[2]).toMatchObject({name: '--', offset: -3.1, diameterMm: 6});
-      expect(row(2).querySelector('.toolsName')!.textContent).toContain('\u00d86');
-      expect(row(2).querySelector('.toolsName')!.textContent).not.toContain('empty');
-    });
-
-    test('an empty tool has an empty name field, and Clear is disabled', async () => {
+    test('[R60] an empty tool shows muted empty summary, and Clear is disabled', async () => {
       build();
       row(3).click();
       await flush();
-      expect((side().querySelector('#tool-3-name') as HTMLInputElement).value).toBe('');
+      const summary = side().querySelector('.toolsTitleSummary')!;
+      expect(summary.textContent).toBe('empty');
+      expect(summary.classList.contains('toolsMuted')).toBe(true);
       expect(clearBtn().disabled).toBe(true);
     });
 
-    test('Clear asks with the tool name, then empties the tool', () => {
+    test('[R60] Clear asks with the tool summary, then empties the tool', () => {
       reportTool(2);
       build();
       clearBtn().click();
@@ -497,7 +466,7 @@ describe('Tools page', () => {
   });
 
   describe('tool geometry editor ([R122])', () => {
-    test('[E60] [R122] Geometry sub-tab edits structured parameters into tools.json without changing Z offset', async () => {
+    test('[E60] [R122] Geometry sub-tab edits structured parameters, auto-generates firmware name while preserving Z offset, and displays structured properties only', async () => {
       reportTool(2);
       build();
       expect(document.getElementById('tools-tab-measure')!.classList.contains('toolsSubTabActive')).toBe(true);
@@ -521,13 +490,16 @@ describe('Tools page', () => {
       numpadCalls().at(-1)![2]('6');
       await flush();
 
-      // No $T2= sent, offset preserved, tools.json written, row shows compact spec summary
-      expect(sent()).toEqual([]);
+      // Auto-generated internal name sent with preserved Z offset; row & side header show structured properties only
+      expect(sent().at(-1)).toBe('$T2=12mm woodruff 4mm,-3.1');
       expect(tools[2]).toMatchObject({
-        name: '6mm endmill', offset: -3.1, type: 'WOODRUFF', diameterMm: 12, fluteLengthMm: 4, shankDiameterMm: 6,
+        name: '12mm woodruff 4mm', offset: -3.1, type: 'WOODRUFF', diameterMm: 12, fluteLengthMm: 4, shankDiameterMm: 6,
       });
       expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"type": "WOODRUFF"'));
-      expect(row(2).querySelector('.toolsSpec')!.textContent).toContain('\u00d812');
+      const rowText = row(2).querySelector('.toolsName')!.textContent!;
+      expect(rowText).toContain('Woodruff \u00b7 \u00d812 \u00b7 \u21954');
+      expect(rowText).not.toContain('12mm woodruff');
+      expect(side().querySelector('.toolsTitleSummary')!.textContent).toBe('Woodruff \u00b7 \u00d812 \u00b7 \u21954');
 
       // Context-aware fields: BULL shows Corner radius, DRILL shows Tip angle, TAPER_FLAT shows Taper angle
       const typeSel2 = document.getElementById('tool-type') as HTMLSelectElement;
@@ -542,12 +514,13 @@ describe('Tools page', () => {
       await flush();
       expect(document.getElementById('tool-tip-angle')).not.toBeNull();
 
-      // Unit conversion: entering diameter in G20 inches stores mm
+      // Unit conversion: entering diameter in G20 inches stores mm and displays inches in summary
       processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T2 F0 S0]');
       document.getElementById('tool-diameter')!.click();
       numpadCalls().at(-1)![2]('0.25');
       await flush();
       expect(tools[2].diameterMm).toBeCloseTo(6.35, 3);
+      expect(side().querySelector('.toolsTitleSummary')!.textContent).toContain('\u00d80.25"');
     });
 
     test('[R61] [R122] Use program tools stores parsed program geometry in tools.json', () => {

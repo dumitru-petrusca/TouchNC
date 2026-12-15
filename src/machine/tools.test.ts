@@ -9,9 +9,10 @@ jest.mock('../messages/messages', () => ({messages: {info: jest.fn(), warning: j
 
 import {sendCommandAndGetStatus, sendHttpRequest, writeFile} from '../http/http';
 import {
-  addTool, cleanName, clearTool, effectiveToolParams, hasMeasuredTools, initTools, isMeasured, loadTool,
-  loadToolParams, processTools, replaceTools, setCurrentToolOffset, setToolName, setToolParams,
-  tools, TOOLS_FILE_NAME, unmeasuredProgramTools, updateTool,
+  addTool, autoToolName, cleanName, clearTool, effectiveToolParams, formatToolSummary,
+  hasMeasuredTools, initTools, isMeasured, loadTool, loadToolParams, processTool, processTools,
+  replaceTools, setCurrentToolOffset, setToolParams, tools, TOOLS_FILE_NAME,
+  unmeasuredProgramTools, updateTool,
 } from './tools';
 import {currentModal, ModalType} from './modal';
 import {buildModel} from '../toolpath/gcodeModel';
@@ -75,7 +76,7 @@ describe('tool table', () => {
     expect(cleanName('x'.repeat(40)).length).toBe(31);
   });
 
-  test('tool offsets are sent in inches when G20 is active', () => {
+  test('tool offsets are sent in inches when G20 is active', async () => {
     processTools('[TOOLS:1,ref,0;2,endmill,25.4]');
     currentModal.units = 'G20';
     currentModal.tool = 1;
@@ -86,8 +87,8 @@ describe('tool table', () => {
 
     (sendCommandAndGetStatus as jest.Mock).mockClear();
     tools[2].offset = 12.7;  // 0.5 inch in mm
-    setToolName(2, '1/2 mill');
-    expect(sent()).toEqual(['$T2=1/2 mill,0.5']);
+    await setToolParams(2, {type: 'FLAT', diameterMm: 12.7});
+    expect(sent()).toEqual(['$T2=12.7mm flat,0.5']);
   });
 
   test('program tools carry the description written before their (TOOL ...) line', () => {
@@ -110,7 +111,7 @@ describe('tool table', () => {
     expect(unmeasuredProgramTools([1, 2])).toEqual([]);
   });
 
-  test('[E60] [R122] structured parameters persist in tools.json without disturbing Z offsets and drop on $TT name mismatch', async () => {
+  test('[E60] [R122] structured parameters persist in tools.json, auto-generate firmware names while keeping Z offsets, and drop on $TT mismatch', async () => {
     (writeFile as jest.Mock).mockClear();
     (sendCommandAndGetStatus as jest.Mock).mockClear();
     processTools('[TOOLS:1,1/4 flat,0;2,6mm endmill,-3.1;3,--,0]');
@@ -123,17 +124,24 @@ describe('tool table', () => {
       flutes: 6,
       material: 'Carbide',
     });
-    // Editing geometry saves tools.json and does NOT send $T2= or change offset -3.1
-    expect(sent()).toEqual([]);
+    // Editing geometry auto-generates the internal firmware name and preserves offset -3.1
+    expect(sent()).toEqual(['$T2=12mm woodruff 4mm 6FL,-3.1']);
     expect(tools[2].offset).toBe(-3.1);
     expect(tools[2]).toMatchObject({
-      type: 'WOODRUFF', diameterMm: 12, fluteLengthMm: 4, shankDiameterMm: 6, flutes: 6, material: 'Carbide',
+      name: '12mm woodruff 4mm 6FL', type: 'WOODRUFF', diameterMm: 12, fluteLengthMm: 4,
+      shankDiameterMm: 6, flutes: 6, material: 'Carbide',
     });
+    expect(formatToolSummary(2)).toBe('Woodruff \u00b7 \u00d812 \u00b7 \u21954 \u00b7 6FL');
     expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.any(String));
     const savedJson = JSON.parse((writeFile as jest.Mock).mock.calls.at(-1)[1]);
     expect(savedJson.tools['2']).toMatchObject({
-      name: '6mm endmill', type: 'WOODRUFF', diameterMm: 12, fluteLengthMm: 4, shankDiameterMm: 6,
+      name: '12mm woodruff 4mm 6FL', type: 'WOODRUFF', diameterMm: 12, fluteLengthMm: 4, shankDiameterMm: 6,
     });
+
+    // Updating a field that doesn't change the auto-generated name does not resend $T2=
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    await setToolParams(2, {material: 'HSS'});
+    expect(sent()).toEqual([]);
 
     // Reloading tools.json re-attaches when $TT name matches
     (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify(savedJson));
@@ -147,21 +155,33 @@ describe('tool table', () => {
     expect(tools[2].type).toBeUndefined();
     expect(effectiveToolParams(2)).toMatchObject({type: 'DRILL', diameterMm: 3});
 
-    // Editing geometry on an unnamed empty slot keeps the name blank and saves tools.json
+    // Editing geometry on an empty slot auto-generates the firmware name and saves tools.json
     (sendCommandAndGetStatus as jest.Mock).mockClear();
     (writeFile as jest.Mock).mockClear();
     await setToolParams(3, {type: 'FLAT', diameterMm: 8, flutes: 3});
-    expect(sent()).toEqual([]);
-    expect(tools[3]).toMatchObject({name: '--', type: 'FLAT', diameterMm: 8, flutes: 3});
+    expect(sent()).toEqual(['$T3=8mm flat 3FL,0']);
+    expect(tools[3]).toMatchObject({name: '8mm flat 3FL', type: 'FLAT', diameterMm: 8, flutes: 3});
     expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"diameterMm": 8'));
 
-    // Deleting the custom name keeps structured geometry and Z offset intact
-    tools[3].offset = 1.5;
-    await setToolName(3, 'My 8mm');
-    (writeFile as jest.Mock).mockClear();
-    await setToolName(3, '');
-    expect(tools[3]).toMatchObject({name: '--', offset: 1.5, type: 'FLAT', diameterMm: 8, flutes: 3});
-    expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"name": "--"'));
+    // Corner radius and tip angle appear in formatToolSummary and autoToolName
+    await setToolParams(3, {type: 'V', diameterMm: 12.7, tipAngleDeg: 90, fluteLengthMm: 10, flutes: 4});
+    expect(autoToolName(tools[3])).toBe('12.7mm v 90deg 4FL');
+    expect(formatToolSummary(3)).toBe('V \u00b7 \u00d812.7 \u00b7 90\u00b0 \u00b7 \u219510 \u00b7 4FL');
+
+    // Stale [TOOL:] echo while a newer geometry write is still in flight does not wipe newer geometry
+    let resolveFirst!: () => void;
+    let resolveSecond!: () => void;
+    (sendCommandAndGetStatus as jest.Mock)
+        .mockImplementationOnce(() => new Promise<void>(r => { resolveFirst = r; }))
+        .mockImplementationOnce(() => new Promise<void>(r => { resolveSecond = r; }));
+    const p1 = setToolParams(3, {type: 'BULL', diameterMm: 10, cornerRadiusMm: 1, tipAngleDeg: undefined});
+    const p2 = setToolParams(3, {diameterMm: 12});
+    processTool('[TOOL:3,10mm bull R1 4FL,0]');
+    expect(tools[3]).toMatchObject({name: '12mm bull R1 4FL', type: 'BULL', diameterMm: 12, cornerRadiusMm: 1});
+    resolveFirst();
+    resolveSecond();
+    await Promise.all([p1, p2]);
+    expect(formatToolSummary(3)).toBe('Bull \u00b7 \u00d812 \u00b7 R1 \u00b7 \u219510 \u00b7 4FL');
 
     // addTool with params + updateTool preserving offset + clearTool removing from tools.json
     (sendCommandAndGetStatus as jest.Mock).mockClear();

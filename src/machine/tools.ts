@@ -97,6 +97,8 @@ export let tools = range(0, TOOL_COUNT + 1).map(n => ({
 }) as ToolEntry);
 
 const savedParams = new Map<number, SavedToolRecord>();
+/** Count of in-flight firmware `$T<n>=` writes initiated by `setToolParams` per slot. */
+const pendingNameWrites = new Map<number, number>();
 
 const stored = (key: string) => typeof localStorage != 'undefined' ? localStorage.getItem(key) : null;
 const measured = new Set<number>(JSON.parse(stored(MEASURED_KEY) ?? '[]'));
@@ -314,7 +316,7 @@ export function effectiveToolParams(n: number): ToolParams {
   };
 }
 
-/** Auto-generates a concise firmware-safe tool name from structured parameters (for empty slots). */
+/** Auto-generates a concise firmware-safe tool name from structured parameters. */
 export function autoToolName(params: ToolParams): string {
   const parts: string[] = [];
   if (params.diameterMm != undefined) {
@@ -322,6 +324,12 @@ export function autoToolName(params: ToolParams): string {
   }
   const typeLabel = params.type ? params.type.toLowerCase().replace(/_/g, ' ') : 'tool';
   parts.push(typeLabel);
+  if (params.cornerRadiusMm != undefined && params.cornerRadiusMm > 0) {
+    parts.push(`R${+params.cornerRadiusMm.toFixed(3)}`);
+  }
+  if (params.tipAngleDeg != undefined) {
+    parts.push(`${+params.tipAngleDeg.toFixed(2)}deg`);
+  }
   if (params.type == 'WOODRUFF' && params.fluteLengthMm != undefined) {
     parts.push(`${+params.fluteLengthMm.toFixed(3)}mm`);
   }
@@ -331,25 +339,44 @@ export function autoToolName(params: ToolParams): string {
   return cleanName(parts.join(' '));
 }
 
-/** Compact summary shown on the Tools list row when a slot has structured parameters saved. */
+function formatTrimmedLength(mm: number): string {
+  return mmToDisplay(mm).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+}
+
+/** Compact structured property summary shown on the Tools page when a slot has parameters saved. */
 export function formatToolSummary(n: number): string {
   const entry = tools[n];
   if (!entry || isEmpty(n) || !hasToolParams(entry)) return '';
+  const unit = isInchMode() ? '"' : '';
   const bits: string[] = [];
   if (entry.type) {
     const label = entry.type.toLowerCase().replace(/_/g, ' ');
     bits.push(label.charAt(0).toUpperCase() + label.slice(1));
   }
   if (entry.diameterMm != undefined) {
-    const d = mmToDisplay(entry.diameterMm).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
-    bits.push(`\u00d8${d}${isInchMode() ? '"' : ''}`);
+    bits.push(`\u00d8${formatTrimmedLength(entry.diameterMm)}${unit}`);
+  }
+  if (entry.cornerRadiusMm != undefined && entry.cornerRadiusMm > 0) {
+    bits.push(`R${formatTrimmedLength(entry.cornerRadiusMm)}${unit}`);
+  }
+  if (entry.tipAngleDeg != undefined) {
+    bits.push(`${+entry.tipAngleDeg.toFixed(2)}\u00b0`);
+  }
+  if (entry.taperAngleDeg != undefined) {
+    bits.push(`${+entry.taperAngleDeg.toFixed(2)}\u00b0`);
   }
   if (entry.fluteLengthMm != undefined) {
-    const fl = mmToDisplay(entry.fluteLengthMm).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
-    bits.push(`\u2195${fl}${isInchMode() ? '"' : ''}`);
+    bits.push(`\u2195${formatTrimmedLength(entry.fluteLengthMm)}${unit}`);
   }
   if (entry.flutes != undefined) {
     bits.push(`${entry.flutes}FL`);
+  }
+  if (bits.length == 0) {
+    if (entry.shankDiameterMm != undefined) {
+      bits.push(`Shank \u00d8${formatTrimmedLength(entry.shankDiameterMm)}${unit}`);
+    } else if (entry.material) {
+      bits.push(entry.material);
+    }
   }
   return bits.join(' \u00b7 ');
 }
@@ -423,11 +450,13 @@ export function saveToolParams(): Promise<void> {
 
 /**
  * Updates structured geometry parameters for slot n without disturbing its Z length offset ([R122]).
- * Explicit `undefined` values in `patch` clear that field.
+ * Auto-generates the internal FluidNC firmware tool name from the geometry and syncs `$T<n>=`
+ * whenever the generated name changes. Explicit `undefined` values in `patch` clear that field.
  */
 export function setToolParams(n: number, patch: Partial<ToolParams>): Promise<unknown> {
   if (n < 1 || n > TOOL_COUNT) return Promise.resolve();
-  const mergedRaw: Record<string, unknown> = {...extractToolParams(tools[n])};
+  const base = savedParams.get(n) ? extractToolParams(savedParams.get(n)) : extractToolParams(tools[n]);
+  const mergedRaw: Record<string, unknown> = {...base};
   for (const k of TOOL_PARAM_KEYS) {
     if (k in patch) {
       mergedRaw[k] = patch[k];
@@ -438,41 +467,46 @@ export function setToolParams(n: number, patch: Partial<ToolParams>): Promise<un
   if (wasEmpty && !hasToolParams(merged)) {
     return Promise.resolve();
   }
-  const slotName = tools[n].name || EMPTY_NAME;
-  tools[n].name = slotName;
-  applyParamsToEntry(tools[n], merged);
+  const prevName = tools[n].name || EMPTY_NAME;
   const had = savedParams.has(n);
+  const nextName = hasToolParams(merged) ? autoToolName(merged) : (had ? EMPTY_NAME : prevName);
+  tools[n].name = nextName;
+  applyParamsToEntry(tools[n], merged);
   if (hasToolParams(merged)) {
-    savedParams.set(n, {name: slotName, ...merged});
+    savedParams.set(n, {name: nextName, ...merged});
   } else {
     savedParams.delete(n);
   }
-  changed();
-  return (hasToolParams(merged) || had) ? saveToolParams() : Promise.resolve();
-}
-
-export function setToolName(n: number, name: string): Promise<unknown> {
-  const cleaned = cleanName(name);
-  tools[n].name = cleaned;
-  let save: Promise<void> | undefined;
-  const existing = savedParams.get(n);
-  if (existing) {
-    existing.name = cleaned;
-    save = saveToolParams();
+  const tasks: Promise<unknown>[] = [];
+  if (nextName != prevName) {
+    pendingNameWrites.set(n, (pendingNameWrites.get(n) ?? 0) + 1);
+    const cmd = Promise.resolve(
+        sendCommandAndGetStatus(`$T${n}=${nextName},${formatFirmwareOffset(tools[n].offset)}`),
+    ).finally(() => {
+      const left = (pendingNameWrites.get(n) ?? 1) - 1;
+      if (left <= 0) pendingNameWrites.delete(n);
+      else pendingNameWrites.set(n, left);
+    });
+    tasks.push(cmd);
   }
-  const cmd = sendCommandAndGetStatus(`$T${n}=${cleaned},${formatFirmwareOffset(tools[n].offset)}`);
+  if (hasToolParams(merged) || had) {
+    tasks.push(saveToolParams());
+  }
   changed();
-  return save ? Promise.all([cmd, save]) : cmd;
+  return tasks.length == 0 ? Promise.resolve() : (tasks.length == 1 ? tasks[0] : Promise.all(tasks));
 }
 
 /** Names an empty slot (with optional structured geometry): a new tool with no length yet. */
 export function addTool(n: number, name: string, params?: ToolParams): Promise<unknown> {
-  const cleaned = cleanName(name);
+  const cleanParams = sanitizeToolParams(params);
+  let cleaned = cleanName(name);
+  if (cleaned == EMPTY_NAME && hasToolParams(cleanParams)) {
+    cleaned = autoToolName(cleanParams);
+  }
   measured.delete(n);
   saveMeasured();
   tools[n].name = cleaned;
   tools[n].offset = 0;
-  const cleanParams = sanitizeToolParams(params);
   applyParamsToEntry(tools[n], cleanParams);
   const had = savedParams.has(n);
   if (cleaned != EMPTY_NAME && hasToolParams(cleanParams)) {
@@ -595,24 +629,34 @@ export let toolTableReported = false;
 
 export const processTools = (msg: string) => {
   toolTableReported = true;
-  msg.replace('[TOOLS:', '').replace(']', '').split(';').map(setTool);
+  msg.replace('[TOOLS:', '').replace(']', '').split(';').forEach(s => setTool(s, false));
   changed();
 };
 
 export const processTool = (msg: string) => {
-  setTool(msg.replace('[TOOL:', '').replace(']', ''));
+  setTool(msg.replace('[TOOL:', '').replace(']', ''), true);
   changed();
 };
 
-function setTool(toolStr: string) {
+function setTool(toolStr: string, fromSingleUpdate = false) {
   const parts = toolStr.split(',');
   const n = parseInt(parts[0]);
   let tool = tools[n];
   if (!tool || n == 0) {
     return;  // tool 0 is T1's absolute Z, kept by TouchNC
   }
-  tool.name = parts[1];
-  tool.offset = parseFloat(parts[2]);
+  const incomingName = parts[1];
+  const incomingOffset = parseFloat(parts[2]);
+  if (fromSingleUpdate && (pendingNameWrites.get(n) ?? 0) > 0) {
+    const expected = savedParams.get(n)?.name;
+    if (expected && incomingName != expected) {
+      // Stale `[TOOL:]` echo from an earlier queued `$T<n>=` while a newer geometry edit is in flight.
+      tool.offset = incomingOffset;
+      return;
+    }
+  }
+  tool.name = incomingName;
+  tool.offset = incomingOffset;
   reconcileSlot(n);
 }
 

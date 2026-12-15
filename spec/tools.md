@@ -6,21 +6,21 @@
 | --- | --- | --- | --- |
 | [U36] | Tools tab | `#Tools` | [R58], [R122] |
 | [U37] | Tool slot list | `#tools-list` | [R58], [R59], [R60], [R61.1], [R122] |
-| [U38] | Tool name input | `#tool-1-name` | [R60] |
-| [U39] | Clear tool button | `Clear` | [R60] |
+| [U39] | Clear tool button | `Clear` | [R60], [R61.1] |
 | [U40] | Use program tools button | `#tools-use-program` | [R61], [R61.1] |
 | [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65] |
-| [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R122] |
+| [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122] |
 
 ## Behavior
 ### Tool table management
 - [R58] Opening [U36] (Mill only, locked while {ProgramLocked}, [I1]) sends `$TT` (+ `?`) ([C2]) and
   loads LocalFS `tools.json` ([C1], [R122]) to refresh {tools}. [U37] renders 15 fixed slots
-  (`T1`–`T15`) showing tool number, name (or muted `empty`), compact geometry summary when set
-  (diameter/type/flutes in active units), badges (`reference` on `T1`, `loaded` on `{modal}.tool`,
-  `in program` or warning `in program · not measured` when {loadedProgram} uses `> 1` tool and the
-  slot is unmeasured), and Z offset (`—` if unmeasured, `0.00`/`0.000` on `T1`, signed `+/-` in
-  active units on `T2`–`T15`).
+  (`T1`–`T15`) showing tool number, structured geometry properties when set (type, diameter, corner
+  radius, tip/taper angle, flute length, flutes in active units — falling back to `$TT` text only
+  for legacy slots without `tools.json` geometry, or muted `empty`), badges (`reference` on `T1`,
+  `loaded` on `{modal}.tool`, `in program` or warning `in program · not measured` when
+  {loadedProgram} uses `> 1` tool and the slot is unmeasured), and Z offset (`—` if unmeasured,
+  `0.00`/`0.000` on `T1`, signed `+/-` in active units on `T2`–`T15`).
   Timing: fetched on every Tools tab selection.
   Order: `[TOOLS:...]` and `[TOOL:...]` WebSocket lines update {tools} in order and reconcile
   against `tools.json` ([R122]).
@@ -33,19 +33,16 @@
   Order: `T<n>` completes before `$G`.
   Overlap: ignored while not `Idle` or when clicking the already-loaded tool.
   Failure: controller `error:` is logged to {messagesLog}.
-- [R60] Editing [U38] sanitizes `[,;&#]` to spaces, truncates to 31 characters (blank falls back to
-  `--` in firmware while preserving any structured `tools.json` geometry and Z offset — slots with
-  geometry remain non-empty and display their geometry summary in [U37]), updates any stored
-  `tools.json` entry name ([R122]), and sends `$T<n>=<cleanName>,<offset>` ([C2]). Tapping [U39]
-  prompts with a confirmation dialog; confirming removes `n` from
+- [R60] The side-panel header displays `T<n>`, a read-only summary of the tool's structured
+  properties (falling back to `$TT` text for legacy slots, or muted `empty`), and [U39]; tool names
+  are not editable in the UI (internal firmware names are auto-generated from geometry, [R122]).
+  Tapping [U39] prompts with a confirmation dialog; confirming removes `n` from
   `localStorage['touchnc.tools.measured']`, clears any `tools.json` geometry for slot `n`, and sends
   `$T<n>=--,0` ([C2]). Manual Z-offset editing is not provided; offsets are only set by measuring.
   Timing: queued command (+ `?`).
   Order: confirmation before `$T<n>=--,0`.
   Overlap: disabled while {ProgramLocked}.
   Failure: cancelling [U39] sends nothing; controller `error:` is logged.
-  - [E20] ([R60]): entering `1/4" flat, 3fl` in `#tool-2-name` → sanitized to `1/4" flat  3fl` and
-    sent as `$T2=1/4" flat  3fl,<offset>`.
 - [R61] [U40] is enabled when {loadedProgram} defines at least one tool. Tapping it prompts with a
   confirmation dialog; confirming clears `localStorage['touchnc.tools.measured']`, writes all 15
   slots (`$T1=...` through `$T15=...`) with program tool descriptions (or `<diameter> mm <shape>`)
@@ -63,19 +60,25 @@
   updates, TouchNC attaches `tools.json` parameters to slot `n` only when the saved name matches
   `$TT` (otherwise clearing stale geometry and falling back to name parsing). On [U36],
   `#tools-side` offers `Measure` (default) and `Geometry` ([U70]) sub-tabs: editing geometry saves
-  `tools.json` without sending `$T<n>=` or altering Z offsets (and works even on an unnamed slot,
-  which displays its geometry summary in [U37]).
-  Timing: async HTTP `GET /tools.json` on startup/refresh; `POST /files` on geometry edit.
-  Order: `$TT` name reconciliation prevents stale geometry from pairing with a renamed slot.
+  `tools.json`, auto-generates a concise firmware-safe internal `$TT` name (sanitizing `[,;&#]` to
+  spaces and truncating to 31 characters), and when that internal name changes sends
+  `$T<n>=<autoName>,<offset>` ([C2]) while preserving the slot's measured Z offset (and works on
+  empty slots).
+  Timing: async HTTP `GET /tools.json` on startup/refresh; `POST /files` and queued `$T<n>=` on
+  geometry edit.
+  Order: `$TT` name reconciliation prevents stale geometry from pairing with a renamed slot; stale
+  `[TOOL:]` echoes from earlier in-flight geometry writes do not overwrite newer edits.
   Overlap: disabled while {ProgramLocked}; lengths display in active units (`mm`/`in`) and store in
   mm.
   Failure: a missing `tools.json` is ignored silently; write failures warn in {messagesLog}.
   - [E60] ([R122]): editing `T2` (`6mm endmill`, offset `-3.10 mm`) in [U70] to `Type=WOODRUFF`,
-    `Diameter=12`, `Flute length=4`, `Shank diameter=6` writes `tools.json` with `T2`'s geometry
-    without sending `$T2=` or changing `-3.10 mm`; if the controller later reports
-    `[TOOLS:2,3mm drill,0]`, `T2`'s stale Woodruff geometry is dropped.
-- [R61.1] Otherwise: while {ProgramLocked}, [U37]–[U40] are disabled; clicking the already-loaded
-  tool row or an inactive row while not `Idle` sends no `T<n>` command.
+    `Diameter=12`, `Flute length=4`, `Shank diameter=6` writes `tools.json` with `T2`'s geometry,
+    auto-generates internal firmware name `12mm woodruff 4mm`, and sends
+    `$T2=12mm woodruff 4mm,-3.1` without altering `-3.10 mm` (showing `Woodruff · Ø12 · ↕4` in [U37]
+    and the side header); if the controller later reports `[TOOLS:2,3mm drill,0]`, `T2`'s stale
+    Woodruff geometry is dropped.
+- [R61.1] Otherwise: while {ProgramLocked}, [U37], [U39], [U40] and [U70] are disabled; clicking the
+  already-loaded tool row or an inactive row while not `Idle` sends no `T<n>` command.
 
 ### Z tool-length measurement
 - [R62] The side panel selects the measurement method (`Probe` or `Manual`, stored in {preferences}

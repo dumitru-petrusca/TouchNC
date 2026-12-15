@@ -1,4 +1,4 @@
-import {panel, textInput} from './ui';
+import {panel} from './ui';
 import {button, labelledButton} from './button';
 import {Icon} from './icons';
 import {Numpad, NumpadType} from './numpad';
@@ -11,7 +11,7 @@ import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, 
 import {probe} from '../machine/probe';
 import {
   clearTool, effectiveToolParams, formatToolSummary, hasCustomName, isEmpty, isMeasured,
-  loadTool, replaceTools, ReplaceToolSpec, setToolName, setToolParams, TOOL_COUNT,
+  loadTool, replaceTools, ReplaceToolSpec, setToolParams, TOOL_COUNT,
   TOOL_MATERIAL_OPTIONS, TOOL_TYPE_OPTIONS, ToolParams, tools,
 } from '../machine/tools';
 import {display} from '../toolpath/display';
@@ -27,7 +27,7 @@ import {Tool} from '../toolpath/gcodeModel';
 type SideTab = 'measure' | 'geometry';
 
 const CORNER_RADIUS_TYPES = new Set(['BULL', 'TAPER_BULL']);
-const TIP_ANGLE_TYPES = new Set(['DRILL', 'SPOT_DRILL', 'CENTER', 'COUNTER', 'CHAMFER', 'V']);
+const TIP_ANGLE_TYPES = new Set(['DRILL', 'SPOT_DRILL', 'CENTER', 'COUNTER', 'CHAMFER', 'V', 'ENGRAVER']);
 const TAPER_ANGLE_TYPES = new Set(['TAPER_FLAT', 'TAPER_BALL', 'TAPER_BULL']);
 
 /** A name for a program tool in the table: its description in the file, or its type and size. */
@@ -106,16 +106,10 @@ class ToolsPage {
       if (program.has(n)) {
         tags.push(isMeasured(n) || program.size <= 1 ? tag('in program', programTagClass.name) : tag('in program \u00b7 not measured', warnTagClass.name));
       }
-      const spec = formatToolSummary(n);
-      const hasName = hasCustomName(n);
-      let labelHtml: string;
-      if (empty) {
-        labelHtml = `<span class="${mutedClass.name}">empty</span>`;
-      } else if (hasName) {
-        labelHtml = `${escapeHtml(tools[n].name)}${spec ? ` <span class="${specClass.name}">${escapeHtml(spec)}</span>` : ''}`;
-      } else {
-        labelHtml = escapeHtml(spec);
-      }
+      const summaryText = slotLabel(n);
+      const labelHtml = empty
+          ? `<span class="${mutedClass.name}">empty</span>`
+          : escapeHtml(summaryText);
       const row = document.createElement('div');
       row.className = rowClass.name;
       row.classList.toggle(loadedRowClass.name, n == currentModal.tool);
@@ -143,12 +137,17 @@ class ToolsPage {
     const n = this.selected;
     const loaded = n == currentModal.tool;
     const idle = currentState.name == 'Idle';
+    const labelText = slotLabel(n);
     const clear = labelledButton('', Icon.x, 'Clear', `Empty T${n}`, () =>
-        new ConfirmDialog(`Clear T${n}${hasCustomName(n) ? ` (${tools[n].name})` : ''}?`, () => clearTool(n)));
+        new ConfirmDialog(`Clear T${n}${labelText ? ` (${labelText})` : ''}?`, () => clearTool(n)));
     clear.disabled = isEmpty(n) && !isMeasured(n);
-    const name = textInput(`tool-${n}-name`, 'Tool name', hasCustomName(n) ? tools[n].name : '',
-        e => void setToolName(n, (e.target as HTMLInputElement).value));
-    const title = panel('', titleRowClass, [panel('', titleTextClass, `T${n}`), name, clear]);
+    const summary = panel('', titleSummaryClass, labelText || 'empty');
+    if (labelText) {
+      summary.title = labelText;
+    } else {
+      summary.classList.add(mutedClass.name);
+    }
+    const title = panel('', titleRowClass, [panel('', titleTextClass, `T${n}`), summary, clear]);
 
     const measureTab = button('tools-tab-measure', 'Measure', 'Measure tool length offset', () => {
       this.sideTab = 'measure';
@@ -401,6 +400,10 @@ class ToolsPage {
   }
 }
 
+function slotLabel(n: number): string {
+  return formatToolSummary(n) || (hasCustomName(n) ? tools[n].name : '');
+}
+
 function lengthText(n: number): string {
   if (!isMeasured(n)) {
     return '\u2014';
@@ -493,12 +496,6 @@ const nameClass = cssClass("toolsName", css`
   text-overflow: ellipsis;
 `)
 
-const specClass = cssClass("toolsSpec", css`
-  color: var(--muted);
-  font-size: 0.85em;
-  margin-left: 0.35em;
-`)
-
 const lengthClass = cssClass("toolsLength", css`
   font-variant-numeric: tabular-nums;
   min-width: 4.5em;
@@ -558,11 +555,12 @@ cssClass("toolsTitleRow .btn", css`
   padding: 0 0.8em;
 `)
 
-cssClass("toolsTitleRow .textInput", css`
+const titleSummaryClass = cssClass("toolsTitleSummary", css`
+  text-align: left;
   font-size: var(--text-small);
-  height: 1.8em;
-  padding-left: 0.4em;
-  box-sizing: border-box;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   min-width: 0;
 `)
 
