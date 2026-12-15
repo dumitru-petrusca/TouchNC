@@ -798,7 +798,7 @@ describe('nativeFace ([R147], [E78])', () => {
     expect(runAndValidate(setup, stockBox, tool, off).errors).toEqual([]);
   });
 
-  const bodyStepPath = path.resolve(__dirname, '../../../Body.STEP');
+  const bodyStepPath = path.resolve(__dirname, '../../../models/Body.STEP');
   const testBody = fs.existsSync(bodyStepPath) ? test : test.skip;
 
   testBody('[R147] Body.STEP (-Y up, tube Ø84.8/Ø59.1, 1 mm top stock): whole-stock facing, 0 errors, fast', async () => {

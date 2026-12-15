@@ -465,7 +465,7 @@ describe('nativeSlot ([R118], [E55])', () => {
   });
 
   test('[E55] [R118] Body.STEP Setup 1 (-Y up, tube stock): bayonet undercut slot produces clean G2/G3 arcs, 0 validator errors, 0 shank hits, and < 200 ms runtime', async () => {
-    const bodyPath = path.join(__dirname, '../../../Body.STEP');
+    const bodyPath = path.join(__dirname, '../../../models/Body.STEP');
     if (!fs.existsSync(bodyPath)) return;
 
     const bytes = new Uint8Array(fs.readFileSync(bodyPath));

@@ -39,7 +39,7 @@ import type {StepModel} from '../../step/stepModel';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const occtImportJs = require('occt-import-js');
 
-const BODY_STEP = path.resolve(process.cwd(), 'Body.STEP');
+const BODY_STEP = path.resolve(process.cwd(), 'models/Body.STEP');
 
 describe('Native TS/WASM CAM engine router ([R159])', () => {
   test('[R159] NATIVE_CAM_OPS covers every generated op type and canRunRequestNatively respects verification flags', () => {

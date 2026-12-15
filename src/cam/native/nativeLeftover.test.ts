@@ -222,7 +222,7 @@ async function runNativeOp(
   return {res, vop, bands};
 }
 
-const BODY_STEP = path.resolve(__dirname, '../../../Body.STEP');
+const BODY_STEP = path.resolve(__dirname, '../../../models/Body.STEP');
 
 describe('nativeLeftover', () => {
   test('[R126] [R128] pocket with stockToLeaveMm = 0 and 0.5 verifies walls and floor accurately', async () => {

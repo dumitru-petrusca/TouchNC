@@ -662,7 +662,7 @@ describe('nativeContour ([R115], [R116], [R132], [R159])', () => {
     expect(cutting.every(m => m.y1 <= m.y0 + 1e-6)).toBe(true);
   });
 
-  const bodyStepPath = path.resolve(__dirname, '../../../Body.STEP');
+  const bodyStepPath = path.resolve(__dirname, '../../../models/Body.STEP');
   const testBody = fs.existsSync(bodyStepPath) ? test : test.skip;
 
   testBody('[R115] [R116] Body.STEP bayonet recess (Face 29, tube Ø84.8/Ø59.1, T1 6.35 mm): inside finish contour, 0 errors, nothing cut under the lugs', async () => {

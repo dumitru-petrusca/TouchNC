@@ -810,7 +810,7 @@ describe('nativePocket ([R121], [E59], [R132], [E69])', () => {
     expect(Math.abs(ma.removedVolume - mb.removedVolume)).toBeLessThan(ma.removedVolume * 0.01);
   });
 
-  const bodyStepPath = path.resolve(__dirname, '../../../Body.STEP');
+  const bodyStepPath = path.resolve(__dirname, '../../../models/Body.STEP');
   const testBody = fs.existsSync(bodyStepPath) ? test : test.skip;
 
   testBody('[E69] [R132] [R121] Body.STEP rough bayonet recess (Face 29, Ø6.35, 6 levels): retracts once vs every ring, plunges in the bore, never under the lugs', async () => {

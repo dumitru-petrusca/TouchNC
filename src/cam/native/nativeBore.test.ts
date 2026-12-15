@@ -904,7 +904,7 @@ describe('nativeBore ([R151], [E82])', () => {
     expect(runAndValidate(blkSetup, stockBox, endmill(6), deeper).errors).toEqual([]);
   });
 
-  const bodyStep = path.resolve(__dirname, '../../../Body.STEP');
+  const bodyStep = path.resolve(__dirname, '../../../models/Body.STEP');
   (fs.existsSync(bodyStep) ? test : test.skip)('[R151] Body.STEP Setup 1 (-Y up): through bore halves bore as one hole; lug ring, bayonet groove and outer wall are refused', async () => {
     const occt = await occtImportJs();
     const model = buildStepModel(occt.ReadStepFile(new Uint8Array(fs.readFileSync(bodyStep)), {linearUnit: 'millimeter'}), 'Body.STEP', 'local');

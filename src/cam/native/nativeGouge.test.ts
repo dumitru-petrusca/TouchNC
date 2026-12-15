@@ -37,7 +37,7 @@ import type {NativeOpGougeReport, NativeVerifyOp} from './nativeVerifyTypes';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const occtImportJs = require('occt-import-js');
 
-const BODY_STEP = path.resolve(process.cwd(), 'Body.STEP');
+const BODY_STEP = path.resolve(process.cwd(), 'models/Body.STEP');
 
 type V3 = [number, number, number];
 

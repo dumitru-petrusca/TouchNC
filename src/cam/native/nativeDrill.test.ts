@@ -805,7 +805,7 @@ describe('nativeDrill ([R149], [E80])', () => {
       .toBe('Drill 2 hole(s), deepest Z-17.403; T1 Ø8.000 is wider than all 2 holes (Ø6.000)');
   });
 
-  const bodyStepPath = path.resolve(__dirname, '../../../Body.STEP');
+  const bodyStepPath = path.resolve(__dirname, '../../../models/Body.STEP');
   const testBody = fs.existsSync(bodyStepPath) ? test : test.skip;
 
   testBody('[R149] Body.STEP (-Y up, tube stock): holes under the bayonet lugs are refused as covered, open bores drill', async () => {

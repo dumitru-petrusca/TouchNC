@@ -816,7 +816,7 @@ describe('nativeAdaptive ([R153], [E84])', () => {
     expect(leftover).toBeLessThanOrEqual(0.24);
   });
 
-  const bodyStepPath = path.resolve(__dirname, '../../../Body.STEP');
+  const bodyStepPath = path.resolve(__dirname, '../../../models/Body.STEP');
   const testBody = fs.existsSync(bodyStepPath) ? test : test.skip;
 
   testBody('[R153] [E84] Body.STEP Setup 1 (-Y up, tube Ø84.8/Ø59.1, Face 29, T1 6.35mm): 0 errors, fast, 0 gouge of bayonet lugs/walls', async () => {

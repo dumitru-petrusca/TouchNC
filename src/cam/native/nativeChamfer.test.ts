@@ -828,7 +828,7 @@ describe('Native TypeScript/WASM chamfer ([R131], [E68])', () => {
   });
 
   test('[R131] Body.STEP: 4x bayonet entry rim edges (continuous chains, <100ms), counterbore bore rim, and concave bevel refusal', async () => {
-    const bodyPath = path.join(__dirname, '../../../Body.STEP');
+    const bodyPath = path.join(__dirname, '../../../models/Body.STEP');
     if (!fs.existsSync(bodyPath)) return;
 
     const bytes = new Uint8Array(fs.readFileSync(bodyPath));

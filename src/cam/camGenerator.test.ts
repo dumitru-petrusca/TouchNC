@@ -1041,7 +1041,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
 
   test('[R124] [R126] [R128] [R129] [R130] [E67] Body.STEP (-Y up, tube stock): no gouges; the user plan passes with leftover attributed to the Woodruff slots', async () => {
     const cmd = findFreeCadForTest();
-    const bodyPath = path.join(__dirname, '../../Body.STEP');
+    const bodyPath = path.join(__dirname, '../../models/Body.STEP');
     if (!cmd || !fs.existsSync(bodyPath)) return;  // optional local model (the user's untracked file)
     const td = fs.mkdtempSync(path.join(os.tmpdir(), 'touchnc-body-'));
     try {
@@ -1736,7 +1736,7 @@ describe('CAM chamfer generation ([R131])', () => {
 
   test('[R131] Body.STEP: the counterbore floor edge chamfers without gouging; the concave 45 deg bevel is refused', async () => {
     const cmd = findFreeCadForTest();
-    const bodyPath = path.join(__dirname, '../../Body.STEP');
+    const bodyPath = path.join(__dirname, '../../models/Body.STEP');
     if (!cmd || !fs.existsSync(bodyPath)) return;  // optional local model (the user's untracked file)
     const td = fs.mkdtempSync(path.join(os.tmpdir(), 'touchnc-body-chamfer-'));
     try {
@@ -1930,7 +1930,7 @@ describe('[R131] chamfer open edge chains', () => {
       expect(res.operations[0].message).toContain('1 edge chain(s)');
 
       // Verify Body.STEP's 13-edge (4 open chains) bayonet entry chamfer stitches to 4 plunges with zero gouge
-      const bodyPath = path.join(__dirname, '../../Body.STEP');
+      const bodyPath = path.join(__dirname, '../../models/Body.STEP');
       if (fs.existsSync(bodyPath)) {
         const bodyBytes = new Uint8Array(fs.readFileSync(bodyPath));
         const bodyModel = buildStepModel(occt.ReadStepFile(bodyBytes, {linearUnit: 'millimeter'}), 'Body.STEP', 'local');
