@@ -251,6 +251,8 @@ describe('Tools page', () => {
 
     test('"Use program tools" is disabled without a program, and the page follows a newly loaded program', () => {
       build();
+      expect(page().querySelector('.toolsHeader')).toBeNull();
+      expect(page().querySelector('.toolsFooter #tools-use-program')).toBe(useProgramBtn());
       expect(useProgramBtn().disabled).toBe(true);
       expect(useProgramBtn().textContent).toBe('Use program tools');
       programTools.mockReturnValue([tool({number: 2})]);

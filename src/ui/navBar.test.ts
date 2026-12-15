@@ -312,6 +312,20 @@ describe('nav bar', () => {
       clearDisplayUnitsOverride();  // initProgram does this when the run ends (program.test.ts)
       expect(units.textContent).toBe('mm');  // synced back to controller units
     });
+
+    test('[P1] [R20] simplified Tools nav bar embeds optional inline content between state and fullscreen', () => {
+      const mid = document.createElement('div');
+      mid.id = 'tools-dro';
+      const bar = navBar({stateUnlocksAlarm: true, tools: true, toolsContent: mid});
+      document.body.appendChild(bar);
+      expect(bar.children.length).toBe(6);
+      for (const id of ['dropdown-menu-button', 'tool', 'units', 'active-state', 'tools-dro', 'fullscreen']) {
+        expect(bar.querySelector(`#${id}`)).not.toBeNull();
+      }
+      for (const omitted of ['plane', 'wpos-label', 'distance', 'spindle', 'coolant', 'btn-start']) {
+        expect(bar.querySelector(`#${omitted}`)).toBeNull();
+      }
+    });
   });
 
   describe('lathe options', () => {

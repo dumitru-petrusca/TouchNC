@@ -60,14 +60,17 @@
   ignored without corrupting {machineState}, {positions}, or {modal}.
 
 ### DRO and manual axis actions
-- [R21] On `Manual` and `Tools`, the DRO renders one row per {Axis} showing the axis letter, work
-  position [U19], muted machine position (`#mpos-<axis>`), and action buttons [U20] and [U21]. On
-  [U25] (`Program`), a compact read-only coordinate card (`#compact-dro`) at the top of the right
-  sidebar displays active units (`Work (mm)` / `Work (in)`) and stacked `#wpos-<axis>` /
-  `#mpos-<axis>` values with no manual axis buttons or jog panel ([P1]). Coordinates convert from
-  internal millimetres to active units and format with 2 decimals in `G21` (mm) and 3 decimals in
-  `G20` (in). While {ProgramLocked}, [U19] stays readable as a large plain readout with input
-  blocked ([I1]).
+- [R21] On `Manual`, the DRO renders one row per {Axis} showing the axis letter, work position
+  [U19], muted machine position (`#mpos-<axis>`), and action buttons [U20] and [U21]. On [U36]
+  (`Tools`), an inline strip (`#tools-dro`) embedded in the single top bar shows read-only
+  `#wpos-<axis>` coordinates (with Z emphasized and muted `#mpos-z`), an optional Z MPG lock toggle
+  (`#lock-z`, hidden unless Z MPG is configured in {machineConfig}), and the inline jog-speed
+  buttons ([P1]). On [U25] (`Program`), a compact read-only coordinate card (`#compact-dro`) at the
+  top of the right sidebar displays active units (`Work (mm)` / `Work (in)`) and stacked
+  `#wpos-<axis>` / `#mpos-<axis>` values with no manual axis buttons or jog panel ([P1]).
+  Coordinates convert from internal millimetres to active units and format with 2 decimals in `G21`
+  (mm) and 3 decimals in `G20` (in). While {ProgramLocked}, [U19] stays readable as a large plain
+  readout with input blocked ([I1]).
   - [E7] ([R21]): `wpos[0] = 25.4` mm → `#wpos-x` shows `25.40` in `G21` and `1.000` in `G20`.
 - [R22] DRO axis actions send work-coordinate commands ([C1]) and are locked while {ProgramLocked}:
   tapping [U19] opens the float numpad with `Get` (current WPos), `Set` (`G10 L20 P0 <axis><v>`),

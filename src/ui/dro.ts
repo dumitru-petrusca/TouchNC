@@ -220,3 +220,152 @@ const compactDroMposClass = cssClass("compactDroMpos", css`
   min-width: 58px;
   white-space: nowrap;
 `)
+
+/**
+ * Single-row compact DRO + jog-speed strip for the Tools tab ([P1], [R21]): shows live read-only
+ * X/Y/Z work coordinates (with Z emphasized and muted machine Z in parentheses), an optional Z MPG
+ * lock toggle (shown only when a Z MPG is configured), and the inline jog-speed buttons.
+ */
+export function toolsDROStrip(): HTMLElement {
+  const wposEls: HTMLElement[] = [];
+  let mposZEl: HTMLElement | null = null;
+  const coordItems: HTMLElement[] = [];
+
+  axisNames.forEach((axis, index) => {
+    const isZ = axis == 'z';
+    const axisEl = panel('', isZ ? toolsDroAxisClass.plus(toolsDroAxisZClass) : toolsDroAxisClass, axis.toUpperCase());
+    const wposEl = panel(`wpos-${axis}`, isZ ? toolsDroWposClass.plus(toolsDroWposZClass) : toolsDroWposClass, '0.00');
+    wposEls[index] = wposEl;
+    const children: HTMLElement[] = [axisEl, wposEl];
+    if (isZ) {
+      mposZEl = panel(`mpos-${axis}`, toolsDroMposClass, '0.00');
+      const wrap = document.createElement('span');
+      wrap.className = toolsDroMposWrapClass.name;
+      wrap.append('(', mposZEl, ')');
+      children.push(wrap);
+    }
+    coordItems.push(panel(`${axis}-dro`, toolsDroItemClass, children));
+  });
+
+  const zIndex = axisNames.indexOf('z');
+  const zLock = unsafeWhileRunning(labelledButton('lock-z', Icon.lockClosed, 'Z MPG',
+      'Lock or unlock the Z handwheel (MPG)', lockAxis, 'Z'));
+  zLock.classList.add(toolsDroMpgBtnClass.name);
+  zLock.hidden = true;
+  zLock.style.display = 'none';
+
+  const lockLook = new LastShown<string>();
+  const render = () => {
+    const state = currentState;
+    axisNames.forEach((_, index) => {
+      const wpos = state.wpos[index];
+      if (wpos != undefined) setText(wposEls[index], mmToDisplay(wpos));
+    });
+    if (mposZEl && zIndex >= 0) {
+      const mposZ = state.mpos?.[zIndex];
+      if (mposZ != undefined) setText(mposZEl, mmToDisplay(mposZ));
+    }
+    const running = runningOrHeld(state);
+    const mpgEnabled = zIndex >= 0 && !!machineSettings.isConfigured('/axes/z/mpg/a_pin');
+    const mpgUnlocked = zIndex >= 0 && !!(state.mpgs & (1 << zIndex));
+    if (lockLook.changed(`${mpgEnabled} ${mpgUnlocked} ${running}`)) {
+      zLock.hidden = !mpgEnabled;
+      zLock.style.display = mpgEnabled ? '' : 'none';
+      if (mpgEnabled) {
+        zLock.replaceChildren(...iconText(mpgUnlocked ? Icon.lockOpen : Icon.lockClosed, mpgUnlocked ? 'Z Unlocked' : 'Z Locked'));
+        setToggled(zLock, mpgUnlocked);
+      }
+      zLock.disabled = !mpgEnabled || running;
+    }
+  };
+  followMachine(render, 'tools-dro');
+  machineSettingsChannel.register(render, 'tools-dro');
+
+  const coords = panel('', toolsDroCoordsClass, coordItems);
+  const actions = panel('', toolsDroActionsClass, [zLock, new JogPanel().create(true)]);
+  return panel('tools-dro', toolsDroStripClass, [coords, actions]);
+}
+
+const toolsDroStripClass = cssClass("toolsDroStrip", css`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 50px;
+  padding: 0 12px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+`)
+
+const toolsDroCoordsClass = cssClass("toolsDroCoords", css`
+  display: flex;
+  align-items: baseline;
+  gap: 22px;
+  min-width: 0;
+  overflow: hidden;
+`)
+
+const toolsDroItemClass = cssClass("toolsDroItem", css`
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  white-space: nowrap;
+`)
+
+const toolsDroAxisClass = cssClass("toolsDroAxis", css`
+  font-size: 2.2rem;
+  font-weight: 700;
+  color: var(--muted);
+  line-height: 1;
+`)
+
+const toolsDroAxisZClass = cssClass("toolsDroAxisZ", css`
+  color: var(--text);
+`)
+
+const toolsDroWposClass = cssClass("toolsDroWpos", css`
+  font-size: 3.0rem;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+`)
+
+const toolsDroWposZClass = cssClass("toolsDroWposZ", css`
+  font-weight: 700;
+`)
+
+const toolsDroMposWrapClass = cssClass("toolsDroMposWrap", css`
+  font-size: 1.9rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+`)
+
+const toolsDroMposClass = cssClass("toolsDroMpos", css`
+  display: inline;
+`)
+
+const toolsDroActionsClass = cssClass("toolsDroActions", css`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+`)
+
+const toolsDroMpgBtnClass = cssClass("toolsDroMpgBtn", css`
+  height: 38px;
+  width: auto;
+  padding: 0 0.6em;
+  font-size: 1.85rem;
+  white-space: nowrap;
+`)
+
+cssClass("toolsDroMpgBtn[hidden]", css`
+  display: none;
+`)

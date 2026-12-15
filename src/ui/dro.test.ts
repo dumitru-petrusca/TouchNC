@@ -26,7 +26,7 @@ jest.mock('../machine/jogPanel', () => ({
 
 import {sendCommandAndGetStatus} from '../http/http';
 import {Numpad, NumpadType} from './numpad';
-import {axesDRO, axesDROPanel, compactAxesDRO} from './dro';
+import {axesDRO, axesDROPanel, compactAxesDRO, toolsDROStrip} from './dro';
 import {axisNames, processMachineState} from '../machine/machine';
 import {currentModal, processModal} from '../machine/modal';
 import {setProgramRunning} from './ui';
@@ -236,6 +236,35 @@ describe('axes DRO', () => {
     expect(compact.textContent).toContain('Work (in)');
     expect(compact.querySelector('#mpos-x')!.textContent).toBe('1.000');
     processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]');
+  });
+
+  test('[P1] [R21] toolsDROStrip shows read-only XYZ + Mach Z, inline jog controls, and Z MPG only when configured', async () => {
+    document.body.innerHTML = '';
+    const strip = toolsDROStrip();
+    document.body.appendChild(strip);
+    processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
+    processMachineState('<Idle|MPos:25.4,10,15|FS:0,0|WCO:5.4,2,5>');
+    expect(strip.id).toBe('tools-dro');
+    expect(strip.querySelector('#wpos-x')!.textContent).toBe('20.00');
+    expect(strip.querySelector('#wpos-y')!.textContent).toBe('8.00');
+    expect(strip.querySelector('#wpos-z')!.textContent).toBe('10.00');
+    expect(strip.querySelector('#mpos-z')!.textContent).toBe('15.00');
+    expect(strip.querySelector('#zero-x')).toBeNull();
+    expect(strip.querySelector('#half-z')).toBeNull();
+    expect(strip.querySelector('#goto0-z')).toBeNull();
+    // Z MPG toggle stays hidden until Z MPG is configured in config.yaml
+    const zLock = strip.querySelector('#lock-z') as HTMLButtonElement;
+    expect(zLock.hidden).toBe(true);
+
+    await loadConfig('axes:\n  z:\n    mpg:\n      a_pin: gpio.22\n');
+    expect(zLock.hidden).toBe(false);
+    expect(zLock.disabled).toBe(false);
+    expect(zLock.textContent).toContain('Z Locked');
+    processMachineState('<Idle|MPos:25.4,10,15|FS:0,0|WCO:5.4,2,5|MPG:4>');
+    expect(zLock.textContent).toContain('Z Unlocked');
+    processMachineState('<Run|MPos:25.4,10,15|FS:500,0|WCO:5.4,2,5|MPG:4>');
+    expect(zLock.disabled).toBe(true);
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
   });
 });
 

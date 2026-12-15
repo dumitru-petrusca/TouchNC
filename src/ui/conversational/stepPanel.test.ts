@@ -465,9 +465,9 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     const cards = [...pane.querySelectorAll('.camPlanOp')] as HTMLElement[];
     expect(cards).toHaveLength(2);
     expect(cards[0].textContent).toContain('1Facing');
-    expect(cards[0].textContent).toContain('TypeFaceSetupSetup 1');
-    expect(cards[0].textContent).toContain('ToolT1 \u00b7 Reference endmill');
-    expect(cards[0].textContent).toContain('Depth1.00 mmStepover60%Feed900 mm/min');
+    expect(cards[0].textContent).toContain('TypeFaceToolT1 \u00b7 Reference endmill');
+    expect(cards[0].textContent).not.toContain('Setup 1');
+    expect(cards[0].textContent).toContain('Feed900 mm/minDepth1.00 mmStepover60%');
     expect(cards[1].textContent).not.toMatch(/Face|Edge|#3|#8/);  // targets are selected by tapping, not listed
     expect(cards[1].textContent).not.toContain('Finish pass only');  // agent notes are not shown
 

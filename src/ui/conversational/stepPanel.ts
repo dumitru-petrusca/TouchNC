@@ -2272,45 +2272,81 @@ export class StepPanel {
     plan.operations.forEach((op, i) => {
       const badge = this.renderVerifyBadge(op, i + 1, this.opDeviation(op));
 
-      // label/value table: type, setup and tool on full rows, parameters two per row
+      // label/value table ([R108]): predictable 2-column semantic rows (no Setup row)
       const cell = (label: string, value: string, wide = false, valueClass = planOpValueClass) => {
         const l = panel('', planOpLabelClass, label);
         const v = panel('', valueClass, value);
         if (wide) v.classList.add(planOpWideClass.name);
         return [l, v];
       };
-      const params: [string, string][] = [];
-      if (op.side && op.type != 'chamfer' && op.type != 'face' && op.type != 'drill' && op.type != 'spot_drill' && op.type != 'bore' && op.type != 'ream' && op.type != 'engrave' && op.type != 'surface_3d') params.push(['Side', op.side == 'inside' ? 'Inside' : 'Outside']);
-      if (op.cutDirection && op.type != 'drill' && op.type != 'spot_drill' && op.type != 'ream' && op.type != 'engrave') params.push(['Cut', op.cutDirection == 'conventional' ? 'Conv' : 'Climb']);
-      if (op.depthMm != undefined) params.push(['Depth', len(op.depthMm)]);
-      if (op.peckDepthMm != undefined && op.type == 'drill') params.push(['Peck', len(op.peckDepthMm)]);
-      if (op.threadPitchMm != undefined && op.type == 'thread_mill') params.push(['Pitch', len(op.threadPitchMm)]);
-      if (op.threadMajorDiameterMm != undefined && op.type == 'thread_mill') params.push(['Major \u00d8', len(op.threadMajorDiameterMm)]);
-      if (op.threadHand == 'left' && op.type == 'thread_mill') params.push(['Hand', 'Left']);
-      if (op.surfaceAngleDeg != undefined && op.type == 'surface_3d') params.push(['Angle', `${Math.round(op.surfaceAngleDeg)}\u00b0`]);
-      if (op.chamferWidthMm != undefined && op.type == 'chamfer') params.push(['Chamfer', len(op.chamferWidthMm)]);
-      if (op.extraDepthMm != undefined && op.type == 'chamfer') params.push(['Extra depth', len(op.extraDepthMm)]);
-      if (op.stepdownMm != undefined) params.push(['Stepdown', len(op.stepdownMm)]);
-      if (op.stepoverPercent != undefined && op.type != 'contour' && op.type != 'chamfer' && op.type != 'drill' && op.type != 'spot_drill' && op.type != 'ream' && op.type != 'engrave') {
-        params.push(['Stepover', `${Math.round(op.stepoverPercent)}%`]);
-      }
-      if (op.stockToLeaveMm != undefined) params.push(['Leave', len(op.stockToLeaveMm)]);
-      if (op.toleranceMm != undefined) params.push(['Tol', `\u00b1${len(op.toleranceMm)}`]);
-      if (op.keepToolDown === false) params.push(['Retract', 'Each pass']);
-      if (op.spindleRpm != undefined) params.push(['Spindle', `${Math.round(op.spindleRpm)} RPM`]);
-      if (op.feedMmPerMin != undefined) {
-        params.push(['Feed', inches ? `${(op.feedMmPerMin / 25.4).toFixed(1)} ipm` : `${Math.round(op.feedMmPerMin)} mm/min`]);
-      }
+      type KV = [string, string];
+      const cells: HTMLElement[] = [];
+      const addRow = (left?: KV, right?: KV) => {
+        if (left && right) {
+          cells.push(...cell(left[0], left[1]), ...cell(right[0], right[1]));
+        } else if (left) {
+          cells.push(...cell(left[0], left[1], true));
+        } else if (right) {
+          cells.push(...cell(right[0], right[1], true));
+        }
+      };
+
       const estTime = this.opCycleTimeDisplay(op);
-      if (estTime) {
-        params.push(['Est. time', estTime]);
+      const spindle: KV | undefined = op.spindleRpm != undefined ? ['Spindle', `${Math.round(op.spindleRpm)} RPM`] : undefined;
+      const feed: KV | undefined = op.feedMmPerMin != undefined
+          ? ['Feed', inches ? `${(op.feedMmPerMin / 25.4).toFixed(1)} ipm` : `${Math.round(op.feedMmPerMin)} mm/min`]
+          : undefined;
+      const depth: KV | undefined = op.depthMm != undefined ? ['Depth', len(op.depthMm)] : undefined;
+      const stepdown: KV | undefined = op.stepdownMm != undefined ? ['Stepdown', len(op.stepdownMm)] : undefined;
+      const peck: KV | undefined = op.peckDepthMm != undefined && op.type == 'drill' ? ['Peck', len(op.peckDepthMm)] : undefined;
+      const chamfer: KV | undefined = op.chamferWidthMm != undefined && op.type == 'chamfer' ? ['Chamfer', len(op.chamferWidthMm)] : undefined;
+      const extraDepth: KV | undefined = op.extraDepthMm != undefined && op.type == 'chamfer' ? ['Extra depth', len(op.extraDepthMm)] : undefined;
+      const pitch: KV | undefined = op.threadPitchMm != undefined && op.type == 'thread_mill' ? ['Pitch', len(op.threadPitchMm)] : undefined;
+      const majorDia: KV | undefined = op.threadMajorDiameterMm != undefined && op.type == 'thread_mill' ? ['Major \u00d8', len(op.threadMajorDiameterMm)] : undefined;
+      const hand: KV | undefined = op.threadHand == 'left' && op.type == 'thread_mill' ? ['Hand', 'Left'] : undefined;
+      const angle: KV | undefined = op.surfaceAngleDeg != undefined && op.type == 'surface_3d' ? ['Angle', `${Math.round(op.surfaceAngleDeg)}\u00b0`] : undefined;
+      const stepover: KV | undefined = op.stepoverPercent != undefined
+          && op.type != 'contour' && op.type != 'chamfer' && op.type != 'drill'
+          && op.type != 'spot_drill' && op.type != 'ream' && op.type != 'engrave'
+          ? ['Stepover', `${Math.round(op.stepoverPercent)}%`]
+          : undefined;
+      const leave: KV | undefined = op.stockToLeaveMm != undefined ? ['Leave', len(op.stockToLeaveMm)] : undefined;
+      const cut: KV | undefined = op.cutDirection && op.type != 'drill' && op.type != 'spot_drill' && op.type != 'ream' && op.type != 'engrave'
+          ? ['Cut', op.cutDirection == 'conventional' ? 'Conv' : 'Climb']
+          : undefined;
+      const side: KV | undefined = op.side && op.type != 'chamfer' && op.type != 'face' && op.type != 'drill'
+          && op.type != 'spot_drill' && op.type != 'bore' && op.type != 'ream' && op.type != 'engrave' && op.type != 'surface_3d'
+          ? ['Side', op.side == 'inside' ? 'Inside' : 'Outside']
+          : undefined;
+      const tol: KV | undefined = op.toleranceMm != undefined ? ['Tol', `\u00b1${len(op.toleranceMm)}`] : undefined;
+      const retract: KV | undefined = op.keepToolDown === false ? ['Retract', 'Each pass'] : undefined;
+
+      // 1. Identity & estimated run time
+      addRow(['Type', operationTypeLabel(op.type)], estTime ? ['Est. time', estTime] : undefined);
+      // 2. Tool (full width)
+      cells.push(...cell('Tool', this.planToolText(op.tool), true, op.tool.missing ? planOpToolMissingClass : planOpToolClass));
+      // 3. Speeds
+      addRow(spindle, feed);
+      // 4. Depth / cut size
+      if (op.type == 'chamfer') {
+        addRow(chamfer, extraDepth);
+        if (depth) addRow(depth, stepdown);
+      } else if (op.type == 'drill') {
+        addRow(depth, peck ?? stepdown);
+      } else {
+        addRow(depth, stepdown);
       }
-      const table = panel('', planOpTableClass, [
-        ...cell('Type', operationTypeLabel(op.type), true),
-        ...cell('Setup', op.setup, true),
-        ...cell('Tool', this.planToolText(op.tool), true, op.tool.missing ? planOpToolMissingClass : planOpToolClass),
-        ...params.flatMap(([l, v]) => cell(l, v)),
-      ]);
+      // 5. Thread / 3D surface geometry
+      addRow(pitch, majorDia);
+      addRow(angle, hand);
+      // 6. Stepover & stock to leave
+      addRow(stepover, leave);
+      // 7. Cut direction & side
+      addRow(cut, side);
+      // 8. Tolerance & retract mode
+      addRow(tol, retract);
+
+      const table = panel('', planOpTableClass, cells);
 
       const card = panel('', planOpClass, [
         panel('', planOpHeadClass, [

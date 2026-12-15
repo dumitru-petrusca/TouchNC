@@ -1,6 +1,6 @@
 import {label, panel, toggleFullscreen, unsafeWhileRunning} from './ui';
 import {btnIcon, button, labelledButton, setButtonIcon} from './button';
-import {navRowClass, programNavRowClass} from './commonStyles';
+import {navRowClass, programNavRowClass, toolsNavRowClass} from './commonStyles';
 import {createMenu, MenuItem} from './menu';
 import {StatusDialog} from '../dialog/statusdlg';
 import {PinsDialog} from '../dialog/pinsdlg';
@@ -46,16 +46,24 @@ export interface NavBarOptions {
    * spindle) so only Menu, active tool, units, state/feed/RPM, Coolant, Run and Fullscreen remain.
    */
   program?: boolean
+  /**
+   * Simplified Tools-tab bar ([P1]): Menu, active tool, units, compact state/alarm unlock,
+   * optional inline DRO/jog strip (`toolsContent`), and Fullscreen in a single row.
+   */
+  tools?: boolean
+  /** Inline DRO/jog strip embedded in the Tools top bar between the state badge and Fullscreen. */
+  toolsContent?: HTMLElement
 }
 
 /**
  * The bar at the top of the Manual, Program and Tools tabs: the menu, the modal state (tool, plane,
- * units, coordinate system, distance mode, spindle, coolant — or the simplified Program subset),
- * the machine state, the run button and full screen. Each tab has its own copy; each copy follows
- * the machine itself (see stateView.ts).
+ * units, coordinate system, distance mode, spindle, coolant — or the simplified Program/Tools
+ * subset), the machine state, the run button and full screen. Each tab has its own copy; each copy
+ * follows the machine itself (see stateView.ts).
  */
 export function navBar(options: NavBarOptions): HTMLElement {
-  const compact = !!options.program;
+  const isTools = !!options.tools;
+  const compact = !!options.program || isTools;
   const tool = label('tool', "T0");
   const plane = compact ? null : label('plane', "XY");
   const units = button('units', 'mm', 'Switch between mm and Inch modes', handleUnitsClick);
@@ -66,7 +74,7 @@ export function navBar(options: NavBarOptions): HTMLElement {
       : label('active-state', "Idle");
   const distance = compact ? null : button('distance', "ABS", "Distance Mode", toggleDistanceMode);
   const spindle = compact ? null : labelledButton('spindle', Icon.spindleOff, 'Spindle', "Spindle", toggleSpindleState);
-  const coolant = labelledButton('coolant', Icon.coolantOff, 'Coolant', "Coolant", toggleCoolantState);
+  const coolant = isTools ? null : labelledButton('coolant', Icon.coolantOff, 'Coolant', "Coolant", toggleCoolantState);
 
   const spindleIcon = new LastShown<Icon>();
   const coolantIcon = new LastShown<Icon>();
@@ -83,7 +91,7 @@ export function navBar(options: NavBarOptions): HTMLElement {
     if (spindle && spindleIcon.changed(spindleIcons.get(modal.spindle)!)) {
       setButtonIcon(spindle, spindleIcons.get(modal.spindle)!);
     }
-    if (coolantIcon.changed(coolantIconOf(modal))) {
+    if (coolant && coolantIcon.changed(coolantIconOf(modal))) {
       setButtonIcon(coolant, coolantIconOf(modal));
     }
 
@@ -111,13 +119,23 @@ export function navBar(options: NavBarOptions): HTMLElement {
     new MenuItem("Restart", restart, true),
   ]);
   const fs = button('fullscreen', btnIcon(Icon.fullscreen), 'Toggle Fullscreen', toggleFullscreen);
+  if (isTools) {
+    return panel('', toolsNavRowClass, [
+      menu,
+      tool,
+      units,
+      state,
+      ...(options.toolsContent ? [options.toolsContent] : []),
+      fs,
+    ]);
+  }
   if (compact) {
     return panel('', programNavRowClass, [
       menu,
       tool,
       units,
       state,
-      coolant,
+      coolant!,
       runButton(),
       fs,
     ]);
@@ -131,7 +149,7 @@ export function navBar(options: NavBarOptions): HTMLElement {
     state,
     unsafeWhileRunning(distance!),
     unsafeWhileRunning(spindle!),
-    coolant,
+    coolant!,
     runButton(),
     fs,
   ]);

@@ -79,13 +79,17 @@ describe('Mill UI', () => {
       return tab.children[2] as HTMLElement;
     };
 
-    test('[P1] Manual and Tools anchor overlays below their DRO; Program anchors below its nav bar', () => {
+    test('[P1] Manual anchors below its DRO; Tools and Program anchor below their single top nav bar', () => {
       const ui = new MillUI();
-      for (const page of [ui.manualTab()!, ui.toolsTab()!]) {
-        expect(page.anchor).toBeDefined();
-        expect(page.anchor!.id).toBe('axis-position');
-        expect(page.content.children[1].contains(page.anchor!)).toBe(true);
-      }
+      const manual = ui.manualTab()!;
+      expect(manual.anchor).toBeDefined();
+      expect(manual.anchor!.id).toBe('axis-position');
+      expect(manual.content.children[1].contains(manual.anchor!)).toBe(true);
+
+      const tools = ui.toolsTab()!;
+      expect(tools.anchor).toBe(tools.content.children[0]);
+      expect(tools.anchor!.querySelector('#tools-dro')).not.toBeNull();
+
       const prog = ui.programTab()!;
       expect(prog.anchor).toBe(prog.content.children[0]);
     });
@@ -141,10 +145,27 @@ describe('Mill UI', () => {
       expect(display.toolbar).toHaveBeenCalledTimes(1);
     });
 
-    test('the tools tab: nav bar, DRO, then the tools page (locked while running)', () => {
+    test('[P1] [R21] the tools tab: single combined top bar (nav + inline XYZ & jog strip) above full-height tools page (locked while running)', () => {
       const page = new MillUI().toolsTab()!;
       expect(page.primaryAction).toBeUndefined();
-      const body = checkLayout(page.content);
+      const tab = page.content;
+      document.body.appendChild(tab);
+      expect(tab.id).toBe('tablettab');
+      expect(tab.className).toBe(tabletTabClass.name);
+      expect(tab.style.gridTemplateRows).toBe('auto minmax(0, 1fr)');
+      expect(tab.children.length).toBe(2);
+      const nav = tab.children[0] as HTMLElement;
+      expect(nav.children.length).toBe(6);
+      expect(nav.querySelector('#dropdown-menu-button')).not.toBeNull();
+      expect(nav.querySelector('#active-state')!.tagName).toBe('BUTTON');
+      expect(nav.querySelector('#units')).not.toBeNull();
+      expect(nav.querySelector('#coolant')).toBeNull();
+      expect(nav.querySelector('#btn-start')).toBeNull();
+      const strip = nav.querySelector('#tools-dro') as HTMLElement;
+      expect(strip).not.toBeNull();
+      expect(strip.querySelector('#wpos-z')).not.toBeNull();
+      expect(strip.querySelector('#zero-x')).toBeNull();
+      const body = tab.children[1] as HTMLElement;
       expect(body.id).toBe('fake-tools');
       const inner = document.createElement('button');
       let clicks = 0;

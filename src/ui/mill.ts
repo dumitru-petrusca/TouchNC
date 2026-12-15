@@ -1,4 +1,4 @@
-import { axesDROPanel, compactAxesDRO } from './dro';
+import { axesDROPanel, compactAxesDRO, toolsDROStrip } from './dro';
 import { createOverridesPanel } from '../machine/override';
 import { panel, unsafeWhileRunning } from './ui';
 import { tabletTabClass } from './commonStyles';
@@ -56,14 +56,14 @@ export class MillUI implements MachineUI {
   }
 
   toolsTab(): TabPage | null {
-    // Tool table and selected tool fill the page; messages live in the global sidebar drawer.
-    const dro = axesDROPanel();
+    // Single combined Tools top bar (menu, tool, units, compact state, XYZ + inline jog, fullscreen)
+    // directly above the full-height tool table body.
+    const nav = navBar({stateUnlocksAlarm: true, tools: true, toolsContent: toolsDROStrip()});
     const tab = panel('tablettab', tabletTabClass, [
-      millNavBar(),
-      dro.element,
+      nav,
       unsafeWhileRunning(toolsPanel()),
     ])
-    tab.style.gridTemplateRows = 'auto auto minmax(0, 1fr)'
-    return {content: tab, anchor: dro.positions}
+    tab.style.gridTemplateRows = 'auto minmax(0, 1fr)'
+    return {content: tab, anchor: nav}
   }
 }

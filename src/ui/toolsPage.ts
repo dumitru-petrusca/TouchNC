@@ -69,7 +69,7 @@ class ToolsPage {
       'Replace the tool table with the tools of the loaded program', () => this.useProgramTools())
 
   build(): HTMLElement {
-    const header = panel('', headerClass, [panel('', titleClass, 'Tools'), this.useProgramBtn]);
+    const footer = panel('', footerClass, [this.useProgramBtn]);
     toolTableChannel.register(() => this.refresh(), 'tools-page');
     programModelChannel.register(() => this.refresh(), 'tools-page');
     statusReportChannel.register(e => {
@@ -78,7 +78,7 @@ class ToolsPage {
       }
     }, 'tools-page');
     this.refresh();
-    return panel('tools-page', pageClass, [panel('', leftClass, [header, this.list]), this.side]);
+    return panel('tools-page', pageClass, [this.list, panel('', rightClass, [this.side, footer])]);
   }
 
   private refresh() {
@@ -428,48 +428,37 @@ const pageClass = cssClass("toolsPage", css`
   height: 100%;
 `)
 
-const leftClass = cssClass("toolsLeft", css`
+const rightClass = cssClass("toolsRight", css`
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   gap: 10px;
   min-height: 0;
 `)
 
-const headerClass = cssClass("toolsHeader", css`
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 10px;
-  align-items: end;
-  border-bottom: 2px solid var(--btn-bg);
-  padding-bottom: 4px;
+const footerClass = cssClass("toolsFooter", css`
+  border-top: 2px solid var(--btn-bg);
+  padding-top: 8px;
 `)
 
-cssClass("toolsHeader .btn", css`
+cssClass("toolsFooter .btn", css`
   font-size: var(--text-small);
-  padding: 0 0.8em;
-  height: 1.8em;
-`)
-
-const titleClass = cssClass("toolsTitle", css`
-  text-align: left;
-  font-size: var(--text-normal);
-  font-weight: 600;
+  height: 2em;
 `)
 
 const listClass = cssClass("toolsList", css`
   display: grid;
-  grid-auto-rows: 46px;
-  gap: 8px;
-  align-content: start;
+  grid-template-rows: repeat(15, minmax(34px, 1fr));
+  gap: 4px;
+  height: 100%;
   overflow-y: auto;
   min-height: 0;
 `)
 
 const rowClass = cssClass("toolsRow", css`
   display: grid;
-  grid-template-columns: 2.4em 1fr auto;
+  grid-template-columns: 2.1em 1fr auto;
   align-items: center;
-  gap: 0.5em;
+  gap: 0.45em;
   padding: 0 0.5em;
   background: var(--menu-bg);
   font-size: var(--text-small);
@@ -484,7 +473,7 @@ const loadedRowClass = cssClass("toolsRowLoaded", css`
 `)
 
 const selectedRowClass = cssClass("toolsRowSelected", css`
-  box-shadow: inset 0 0 0 3px #2f74d0;
+  box-shadow: inset 0 0 0 2px #2f74d0;
 `)
 
 const numClass = cssClass("toolsNum", css`
@@ -512,8 +501,8 @@ const mutedBtnClass = cssClass("toolsMutedBtn", css`
 
 const tagClass = cssClass("toolsTag", css`
   display: inline-block;
-  font-size: 0.8em;
-  padding: 0.05em 0.5em;
+  font-size: 0.78em;
+  padding: 0.02em 0.45em;
   margin-left: 0.3em;
   border-radius: 0.8em;
   color: white;

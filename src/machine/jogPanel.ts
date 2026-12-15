@@ -176,7 +176,7 @@ export class JogPanel {
   private readonly feedGroup: SettingButtonGroup = new SettingButtonGroup(this.controller.setting)
   private readonly jogButtons: HTMLButtonElement[] = []
 
-  create() {
+  create(inline = false) {
     let feedButtons = this.feedGroup.build();
     const updateEnabled = () => {
       const enabled = joggingAllowed;
@@ -188,7 +188,7 @@ export class JogPanel {
     joggingAllowedChannel.register(updateEnabled, 'jog-panel');
     setTimeout(updateEnabled);
     if (KEYBOARD_JOGGING_ONLY) {
-      return panel('', keyboardJogPanelClass, [
+      return panel('', inline ? inlineJogPanelClass : keyboardJogPanelClass, [
         feedButtons[0],
         feedButtons[1],
         feedButtons[2],
@@ -249,4 +249,18 @@ const keyboardJogPanelClass = cssClass("keyboardJogPanelClass", css`
 cssClass("keyboardJogPanelClass .btn", css`
     min-width: 4.1em;
     padding: 0 0.3em;
+`)
+
+const inlineJogPanelClass = cssClass("inlineJogPanel", css`
+    display: grid;
+    grid-template-columns: repeat(6, auto);
+    gap: 5px;
+    align-items: center;
+`)
+
+cssClass("inlineJogPanel .btn", css`
+    height: 38px;
+    min-width: 2.8em;
+    padding: 0 0.42em;
+    font-size: 1.85rem;
 `)

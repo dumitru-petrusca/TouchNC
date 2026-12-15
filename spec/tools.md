@@ -4,7 +4,7 @@
 ### Tool table and probing
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U36] | Tools tab | `#Tools` | [R58], [R122] |
+| [U36] | Tools tab | `#Tools` | [R21], [R58], [R122] |
 | [U37] | Tool slot list | `#tools-list` | [R58], [R59], [R60], [R61.1], [R122] |
 | [U39] | Clear tool button | `Clear` | [R60], [R61.1] |
 | [U40] | Use program tools button | `#tools-use-program` | [R61], [R61.1] |
