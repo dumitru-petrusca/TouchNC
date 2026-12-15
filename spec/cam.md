@@ -1,0 +1,334 @@
+# CAM
+
+## Surfaces
+### CAM workspace controls
+| ID | Name | Handle | Does |
+| --- | --- | --- | --- |
+| [U61] | CAM tab (main menu) | `#CAM` | [R96], [R158] |
+| [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144] |
+| [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158] |
+| [U64] | STEP model & face inspector | `#step-setup` | [R96], [R98], [R99], [R101], [R103], [R111] |
+| [U65] | CAM Plan / Setup / Inspect sub-tabs | `#cam-tab-plan`, `#cam-tab-setup`, `#cam-tab-inspect` | [R98], [R100], [R108], [R114] |
+| [U68] | Machining plan list | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153], [R158] |
+| [U69] | CAM setup editor | `#cam-setup-pane` | [R114] |
+| [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125] |
+
+## Behavior
+### CAM (STEP 3D model viewer)
+- [R96] [U61] is a top-level Mill tab after `Program` (locked while {ProgramLocked}, [I1]). It has
+  no nav bar, DRO or jog panel: its top bar holds only [U62], and the rest of the page is the STEP
+  viewport ([U63]) beside the inspector ([U64]). [U62] loads `.step`/`.stp` files (case-insensitive)
+  via local file picker (`#step-open-local`), drag-and-drop onto [U63], or SD card (`#step-open-sd`,
+  opening [R74] filtered to folders and `.step`/`.stp` files and downloading `GET /SD<encodedPath>`,
+  [C1]), parsing to {StepModel} in millimetres via on-demand `occt-import-js` ([D9]).
+  Timing: `occt-import-js` loads lazily on the first STEP parse (never at startup, [N1]) and parses
+  in a Web Worker.
+  Order: OpenCascade asset lookup tries Electron IPC ([C3]), same-origin `/occt/`, then jsDelivr
+  CDN; newer loads or `Clear` discard stale in-flight fetches and parses.
+  Overlap: locked while {ProgramLocked} ([I1]).
+  Failure: unsupported file extensions, HTTP errors, OpenCascade load failures, or empty/unparseable
+  STEP payloads display an error badge in [U63] and log to {messagesLog}.
+  - [E35] ([R96]): loading `Cube 10x10.stp` (mm or inch STEP units) with `linearUnit: 'millimeter'`
+    builds a {StepModel} sized `10.00 × 10.00 × 10.00 mm` with `1` part and `6` B-rep faces.
+  - [E36] ([R96]): selecting a `.txt` file or corrupt STEP bytes shows an error badge in [U63] and
+    renders no model.
+- [R97] [U63] renders {StepModel} on demand in an orthographic Z-up Three.js viewport synced to
+  `--viewer-bg` ([P2]) with shaded STEP or default colours, toggleable B-rep face boundary edges
+  (default on) and origin axes (default on), orbit/pan/zoom controls, and camera preset buttons
+  (`Top`, `Front`, `Right`, `Iso`, `Fit`). Selected B-rep faces get a translucent cyan tint (50%
+  opacity) and selected B-rep edges a 3 px amber line; [U62] `Clear` unloads the model and restores
+  the empty prompt.
+- [R98] [U64] splits via [U65] into `Plan`, `Setup` and `Inspect`. `Inspect` shows file name,
+  source, overall dimensions and bounds in active units (`G21` mm / `G20` in),
+  part/face/edge/triangle counts, per-part visibility toggles, and selected face/edge details.
+  Tapping a face on [U63] selects it (`Shift+click` toggles multi-select) and displays `Face #<n>`,
+  part, surface (`Planar`/normal, `Cylindrical`/radius, or `Curved`), area, and size; tapping empty
+  space clears.
+  - [E37] ([R98]): tapping a face on `Cube 10x10.stp` highlights that face and reports
+    `Face #<1–6>`, `Planar`, area `100.00 mm²` (`0.155 in²` in `G20`), and an axis-aligned normal
+    (`±X`/`±Y`/`±Z`).
+- [R103] With a mouse or pen, the visible B-rep edge nearest the pointer within 8 px (14 px for
+  touch taps) on [U63] is hover-highlighted as a 2 px blue line, shows a pointer cursor and an
+  `Edge #<n>` label (geometry and length in active units); edges hidden behind faces are skipped.
+  Clicking a highlighted edge selects it instead of the face under it (`Shift+click` toggles it in
+  the selection) and [U64] shows `Edge #<n>`, part, geometry, length and incident faces.
+  Double-clicking an edge (or tapping `Contour`, `#cam-select-contour`, in the selection bar)
+  selects the full connected edge contour, preferring a closed loop in the machining plane
+  perpendicular to the active setup's `+Z` axis before falling back to a tangent-continuous or
+  planar face chain (`Shift+double-click` adds the contour). Hover clears while orbiting or when the
+  pointer leaves [U63].
+  - [E41] ([R103]): in `Top` view of `Cube 10x10.stp`, moving the pointer onto the right outline of
+    the top face highlights `Edge #10` (faces `#3`, `#4`, straight, `10.00 mm`); clicking selects it
+    and the selection bar reads `Selected: Edge #10`.
+  - [E57] ([R103]): double-clicking `Edge #10` (or clicking `#cam-select-contour` after selecting
+    it) on `Cube 10x10.stp` selects all 4 top-face perimeter edges (`Selected: 4 edges`).
+- [R99] Otherwise: while no STEP model is loaded, [U63] shows an open/drop prompt, `Inspect` hides
+  model details, and `#step-clear` is disabled; switching between `G21` and `G20` reformats
+  dimensions, bounds, lengths and face areas in [U63] and [U64] without re-parsing the STEP file.
+
+### CAM AI assistant
+- [R100] On [U65] `Plan` (default sub-tab), [U66] docks beneath the machining plan ([U68]). It
+  requires `Gemini API Key` in Preferences ([U67], [R78], [R79]); when unset, it hides the composer
+  and offers a button to open `Preferences`. Each question is sent with a short model/selection
+  summary (never API keys) to Gemini Interactions API ([C5], [D10]) using `Gemini Model` (default
+  `gemini-4-hydrogen`) and `Gemini Thinking` level (default `medium`), keeping session context via
+  `previous_interaction_id`. Instead of a chat transcript, `#cam-agent-status` shows a single live
+  line of what the agent is doing (current tool or latest reply, expandable to read the latest safe
+  escaped Markdown answer with `http(s)` links only).
+  Timing: asynchronous HTTPS requests; `Stop`/`Clear` aborts any in-flight request via
+  `AbortController`.
+  Order: tool calls execute sequentially, returning matching `call_id` and `name` `function_result`
+  steps.
+  Overlap: one turn in flight at a time; locked while {ProgramLocked} ([I1]).
+  Failure: HTTP/API/network errors display an inline alert with a `Retry` button without losing the
+  prompt.
+  - [E38] ([R100]): with `Gemini API Key` empty, [U66] shows the Preferences prompt; with a key set,
+    sending a question calls `POST /v1/interactions` with `x-goog-api-key` and escapes `<script>` in
+    rendered Markdown.
+- [R101] The CAM agent exposes 27 internal tools capped at `20` calls per question: inspection
+  (`get_model_summary`, `list_faces`, `get_face_details`, `list_edges`, `get_edge_details`,
+  `measure_distance`, `get_machine_context`, `get_tool_table`), viewport/selection control
+  (`select_faces`, `select_edges`, `clear_selection`, `set_view`, `capture_viewport` returning a PNG
+  snapshot without changing the on-screen view), tool-table editing (`add_tool`, `update_tool`,
+  [R105]), machining planning (`get_plan`, `set_plan`, `update_plan_info`, `add_operation`,
+  `update_operation`, `remove_operation`, `move_operation`, [R107]), setup editing (`get_setups`,
+  `set_setup`, `set_origin`, `remove_setup`, [R112]) and operation verification
+  (`simulate_operations`, [R123]). Selection tools immediately highlight the 1-based B-rep
+  faces/edges in [U63] and sync [U64].
+  - [E39] ([R101]): asking the agent to select the curved face or circular edges of
+    `rounded-cube.step` calls `list_faces`/`list_edges` then `select_faces`/`select_edges` and
+    highlights them in [U63].
+  - [E40] ([R101]): `measure_distance` between opposite faces of `Cube 10x10.stp` returns `10.00 mm`
+    and `180°`; `select_edges` with an out-of-range ID returns `{ error }` without changing
+    selection.
+- [R104] `get_tool_table` first reads the tool table from the controller (`$TT`, [C2], and LocalFS
+  `tools.json`, [R122]; a failed `$TT` read returns `{ error }`, never stale data), then returns
+  every slot `T1`–`T15` of {tools} ([R58]): number, name (`null` when empty), effective geometry
+  (`type`, `diameterMm`, `fluteLengthMm`, `shankDiameterMm`, `cornerRadiusMm`, `flutes`,
+  `tipAngleDeg`, `taperAngleDeg`, `material` — from `tools.json` when stored, falling back to name
+  parsing), length offset relative to `T1` (mm), measured flag, and whether it is the active tool,
+  plus the list of empty slots and the display units.
+  - [E42] ([R104]): with `T1` named `6mm flat 3FL` and the rest empty, `get_tool_table` reports `T1`
+    as diameter `6`, type `FLAT`, and empty slots `2`–`15`.
+- [R105] `add_tool` proposes naming an empty slot (`number` optional: the lowest empty slot) with a
+  cleaned name ([R58] rules: `,`, `;`, `&`, `#` become spaces, at most 31 characters) and optional
+  structured parameters ([R122]); `update_tool` proposes updating an existing slot's structured
+  parameters (and optional cleaned name) without disturbing its measured Z offset. The agent never
+  sets length offsets (they come from measuring, [R63]) and never clears slots. Invalid proposals
+  (used slot for `add_tool`, empty slot for `update_tool`, out-of-range slot, empty name, no empty
+  slot) return `{ error }` with no card. A valid proposal shows a confirmation card with `Apply` and
+  `Cancel` in the turn; the turn waits until one is tapped.
+  Timing: `Apply` writes `$T<n>=` ([C2]) and/or `tools.json` ([R122]) and refreshes the tool table.
+  Order: the table is read (`$TT`) before proposing and again on `Apply`, which fails if the slot
+  state changed meanwhile.
+  Overlap: blocked while {ProgramLocked} ([I1]); `Stop`, `Clear` or a new model cancel the card.
+  Failure: the card shows `Failed: <reason>`; the agent receives `{ status: "error", error }`.
+  - [E43] ([R105]): asking for a 6 mm ball end mill in an empty table proposes
+    `Add T1: 6mm ball 2FL`; tapping `Apply` sends `$T1=6mm ball 2FL,0` (and saves any structured
+    parameters to `tools.json`) and the agent receives `{ status: "applied", number: 1 }`; tapping
+    `Cancel` sends nothing and returns `{ status: "cancelled" }`.
+
+### CAM machining plan
+- [R106] {camPlan} is an ordered list of operations, each with a unique id, name, type (`face`,
+  `adaptive`, `pocket`, `contour`, `slot`, `bore`, `drill`, `spot_drill`, `tap`, `ream`, `chamfer`,
+  `fillet`, `thread_mill`, `engrave`, `surface_3d`, `other`), setup (one of the plan's setups,
+  [R109]; default the first), tool, target face and edge ids, and optional depth, stepdown, stepover
+  (`1`–`100%`), stock to leave, verification tolerance (`toleranceMm`, `0.001`–`5 mm`, default
+  `0.02`, [R126]), chamfer width and extra depth (`chamfer`, [R131]), spindle speed and feed (stored
+  in mm and mm/min). The tool is either a used slot of {tools} (`T<n>`: name, diameter and type from
+  the table) or a tool the table lacks (a description such as `3mm drill`, flagged `missing`). Other
+  operations remain stubs ([X8]); `contour`, `pocket`, `slot` and `chamfer` operations can generate
+  FluidNC G-code in Electron ([R115]–[R118], [R121], [R131]).
+- [R107] The plan tools edit {camPlan} without confirmation (it does not touch the machine):
+  `get_plan`; `set_plan` (replaces the whole plan in one call); `update_plan_info` (name, material,
+  stock, notes); `add_operation` (at an optional 1-based position, default the end);
+  `update_operation`; `remove_operation`; `move_operation` (to a 1-based position). Before an
+  operation is stored, `toolNumber` must name a used slot (the table is read first, [R104]), face
+  and edge ids must exist in the loaded model, and numbers must be in range; otherwise the call
+  returns `{ error }` and the plan is unchanged (`set_plan` is all or nothing). A plan needs a
+  loaded model.
+  - [E44] ([R107]): on `rounded-cube.step` with `T1` named `Reference endmill`, `set_plan` with a
+    facing operation on face `#6` using tool `1` and a fillet operation on face `#3` using
+    `6mm ball 2FL` stores two operations, the second flagged `missing`; an operation using tool `9`
+    (empty) or face `#99` returns `{ error }` and keeps the previous plan.
+- [R108] [U65] `Plan (<n>)` shows [U68]: one card per operation in order (no plan summary or
+  tools-required box; the plan name, material and notes stay in the plan for the agent) with its
+  number, name, clickable verification status badge ([R127], in place of any per-card remove button)
+  and a label/value table: `Type`, `Setup` and `Tool` on full rows, then the applicable parameters
+  set (`Side`, `Cut`, `Depth`, `Peck`, `Pitch`, `Major Ø`, `Hand`, `Angle`, `Chamfer`,
+  `Extra depth`, `Stepdown`, `Stepover`, `Leave`, `Tol`, `Spindle`, `Feed`, in active units) plus
+  `Est. time` (formatted estimated run time such as `~7:05`, cached per operation from
+  Verify/Simulate/Generate/cache results and estimated in the background via the native TS/WASM
+  engine [R159] when missing) two per row (agent notes are kept in the plan but not shown). Cards
+  never list face or edge IDs: tapping a card toggles it in the multi-selection without moving the
+  list's scroll position, and either previews the selected operation(s)' simulated stock ([R119]) or
+  selects the union of their faces and edges in [U63] and frames them. Without operations the plan
+  area is empty.
+  - [E45] ([R108]): after [E44], `Plan (2)` lists `1 Facing` with `Type Face`,
+    `Tool T1 · Reference endmill` and no `Face #6`, card 2 shows `Tool New · 6mm ball 2FL`; tapping
+    card 2 selects face `#3` and the list stays where it was scrolled.
+  - [E46] ([R108], [R106]): loading another STEP file or tapping `Clear` empties the in-memory plan
+    (`Plan (0)`); re-opening the same STEP file restores its saved plan ([R120]).
+- [R102] Otherwise: blank prompts and submissions while a turn is in flight are ignored; calling any
+  model or selection tool with no loaded {StepModel} or invalid ID returns `{ error }`; focusing
+  `#cam-chat-input` or masked preference inputs never triggers keyboard jogging ([I8]).
+
+### CAM setups and work coordinates
+- [R109] {camPlan} holds one or more {CamSetup}s with unique names; when a {StepModel} is loaded,
+  `Setup 1` is guessed from the part's shape: `tube` stock if the model has a circular cross-section
+  with a coaxial central through-bore around a principal axis, `cylinder` stock if it has a circular
+  cross-section without a through-bore (with that axis pointing up), else `box` stock (`+Z` up, or
+  `+Y`/`+X` when closed circular holes lie only along that axis); rotation `0°`, tight margins
+  (`0 mm` sides, top and bottom), origin at `centre` of the `stock top`, work offset `G54`. Each
+  operation's setup ([R106]) names one of them. Work coordinates are model coordinates in the
+  setup's oriented frame, shifted so the origin is `X0 Y0 Z0`.
+  - [E47] ([R109]): on `rounded-cube.step` (model `X0..10 Y0..10 Z0..10`) `Setup 1` guesses `box`
+    stock `10 × 10 × 10 mm`, `+Z` up, `centre` of `stock top`; top face `#6` centroid (`2.5, 5, 10`)
+    is at work `X-2.5 Y0 Z0`. On a `Ø40 × 20 mm` cylinder along `Y`, `Setup 1` guesses `cylinder`
+    stock, `+Y` up, `centre` of `stock top`; with a coaxial `Ø24 mm` through-bore it guesses `tube`
+    stock.
+- [R113] Stock is a box, a cylinder, or a hollow tube whose axis points up. Its auto size is the
+  model's bounding box in the oriented frame (for a cylinder or tube, the smallest circle about the
+  box centre that holds the model; for a tube, an inner bore sized to the model's coaxial central
+  through-bore minus side margin when present, else half the outer diameter) plus the margins. A
+  fixed size (length × width × height, outer diameter × height, or outer Ø / inner Ø × height) is
+  centred on the model in XY with its top `top margin` above the model's top.
+  - [E51] ([R113]): [E47] switched to cylinder stock gives `Ø14.14 × 10 mm` (`2 × √50`), origin at
+    the centre of the stock top; face `#6`'s centroid is at work `X-2.5 Y0 Z0`. Switched to tube
+    stock with fixed `OD Ø40 / ID Ø20 × 15 mm` gives `stockDiameter = 40`,
+    `stockInnerDiameter = 20`, and origin at `centre, stock top`.
+- [R110] Orientation and origin: up is `+Z`, `−Z` (turned over about X), `+X`, `−X`, `+Y`, `−Y`, or
+  a selected planar face, whose outward normal becomes `+Z` and whose plane becomes `Z0`; then a
+  rotation about up of `0°`, `90°`, `180°` or `270°`. The XY origin is a stock corner (`front-left`,
+  `front-right`, `back-left`, `back-right`) or `centre` for box stock, and always `centre` for
+  cylinder and tube stock. Z0 is the face plane, else `stock top`, `model top` or `stock bottom`.
+  The work offset is `G54`–`G59`.
+  - [E48] ([R110]): [E47] with face `#4` (bottom, normal `−Z`) up puts face `#4` and the stock top
+    at work `Z0`; face `#6`'s centroid is at work `X-2.5 Y0 Z-10`.
+- [R114] [U69] the `Setup` sub-tab edits the plan's setups: a setup picker, `Add setup` (copies the
+  selected one) and `Remove`; work offset; up (`+Z`…`−Y`, or `Use selected face` with one planar
+  face selected); rotation; stock shape; `Auto` or fixed size; margins; origin XY (corners only for
+  box stock) and Z (fixed to the face when up is a face). It shows the stock size and
+  `Zero at: <origin>`, e.g. `Zero at: centre, stock top`.
+- [R111] [U63] draws the selected setup: the stock as a translucent outline and a toggleable axis
+  triad at the origin (`X` red, `Y` green, `Z` blue, labelled `X`, `Y`, `Z`); the view is unchanged.
+  [U64] adds a `Work` row (X, Y, Z in active units) for the selected face centroid, circle centre or
+  cylinder axis point, in the selected setup.
+  - [E49] ([R111]): with [E47]'s setup, selecting face `#6` shows `Work X-2.500 Y0.000 Z0.000`.
+- [R112] The agent edits setups without confirmation: `get_setups`; `set_setup` (create or update by
+  name: work offset, up axis or `upFaceId`, rotation, stock shape `box`/`cylinder`/`tube`, size
+  including `innerDiameterMm`, margins); `set_origin` (XY corner or `centre`, and Z);
+  `remove_setup`. Invalid values, unknown IDs, non-planar up faces, a corner origin on cylinder or
+  tube stock, `innerDiameterMm >= diameterMm`, and removing the last setup or one an operation uses
+  return `{ error }` and change nothing. The context summary names each setup and its origin.
+  - [E50] ([R112]): `set_setup {name: "Setup 2", upFaceId: 4}` adds [E48]'s setup;
+    `set_origin {setup: "Setup 1", xy: "front-left"}` puts face `#6`'s centroid at work
+    `X2.5 Y5 Z0`; `remove_setup "Setup 1"` while an operation uses it returns `{ error }`.
+
+
+### CAM persistence
+- [R120] CAM persistence across restarts:
+  - Per-file plans: every edit to {camPlan} (setups, active setup, stock, or operations) is embedded
+    directly in the STEP file itself ([R136]–[R144]) — no separate `localStorage` plan map is kept.
+    Re-opening a STEP file validates and restores its embedded plan (sanitizing any invalid IDs); a
+    file without a CAM block opens with the guessed `Setup 1` and `Plan (0)`; removing every
+    operation saves the empty plan into the file.
+  - Last session auto-restore: loading a STEP file caches its bytes and metadata (in Electron
+    `userData/cam-session/` via IPC `cam:save-session`/`cam:load-session`/`cam:clear-session`, else
+    browser `IndexedDB` `touchnc-cam`), refreshed immediately with the latest plan embedded on every
+    plan save, with the original source, path and whether a controller-file save is still pending
+    ([R143]). On the first visit to the `CAM` tab after a restart (keeping OpenCascade lazy on
+    startup per [N1]), TouchNC automatically reloads the last STEP file and its embedded plan,
+    saving later edits to the original file. Tapping `Clear` (`#step-clear`) clears the cached last
+    session so a subsequent restart starts empty.
+  - [E58] ([R120]): loading `rounded-cube.step`, switching Setup 1 to `tube` stock and adding a
+    contour operation, then restarting/reloading and opening the `CAM` tab restores
+    `rounded-cube.step`, `tube` stock, and `Plan (1)`. Removing the operation with `×` updates the
+    embedded plan so restarting restores `Plan (0)`; tapping `Clear` empties the session so a
+    subsequent restart starts empty, and opening an un-embedded plain `rounded-cube.step` starts
+    fresh at `Plan (0)`.
+
+
+### CAM plan embedded in the STEP file
+- [R136] Every plan save writes {camPlan} into the STEP file as one ISO 10303-21 comment block
+  ([C7]) just before the final `END-ISO-10303-21;`: the format version, the plan with its active
+  setup (including setups, stock, origin, operations) and, per tool-table slot the operations use,
+  the slot number, name and every [R122] parameter. The block is pure ASCII and never contains `*/`;
+  replacing it leaves every other byte of the file unchanged, and stripping it restores the original
+  bytes.
+  - [E72] ([R136], [C7]): embedding a plan named `Tête *Body*/1` with `T1` `6mm flat 3FL` (`FLAT`,
+    `Ø6`, `FL15`) into a CR CR LF STEP file inserts
+    `/* TOUCHNC-CAM v1<CR><CR><LF>{"format":"touchnc-cam",…<CR><CR><LF>…}<CR><CR><LF>*/<CR><CR><LF>`
+    (JSON lines of at most 100 characters) before `END-ISO-10303-21;` with
+    `T\u00eate \u002aBody\u002a/1` escaped; embedding another plan replaces only the block, and
+    stripping it gives the original file byte for byte.
+- [R137] The model identity ignores the CAM block: the [R120] fingerprint, the [R133] toolpath cache
+  keys and the STEP file FreeCAD reads ([C6]) all use the STEP bytes with every CAM block stripped,
+  so saving a plan never changes the model's identity nor invalidates cached toolpaths.
+  - [E73] ([R137], [R133]): `freecadcmd` and `occt-import-js` load a STEP file with a 100 KB CAM
+    block exactly like the file without it (same face count and volume), and both produce the same
+    fingerprint and toolpath cache keys.
+- [R138] Loading a STEP file with a valid CAM block restores the embedded plan, validated against
+  the model like [R120] (invalid setups, faces, edges and IDs dropped). A file without a block or
+  with a malformed block (bad JSON, wrong format or version, no setup) opens with the guessed
+  `Setup 1` and `Plan (0)` (logging [M19] for a malformed block).
+  - [E74] ([R138], [M19]): a block whose JSON is cut short logs
+    `Body.STEP: CAM plan in the file is unreadable; ignored.` and the model loads with the guessed
+    `Setup 1` and `Plan (0)`.
+- [R139] Before an embedded plan is shown, each embedded tool is matched with the tool table (read
+  again with `$TT` and `tools.json`): the same geometry in its slot (type, diameter, flute length,
+  shank, corner radius, flutes, tip and taper angles; names and material ignored) is used as is; an
+  empty slot gets the tool ([R105] `add_tool`); a different tool in the slot opens [M20] with
+  `Overwrite T<n>`, `Use T<k>` (the lowest slot that is empty and not used by the plan; its
+  operations are renumbered) and `Skip plan` (the plan is not loaded; the model opens with the
+  guessed `Setup 1` and `Plan (0)`).
+  Timing: table writes happen only after every conflict is answered; the table is read for at most
+  `4 s`.
+  Order: tool-table writes ([R122], [C2]) precede showing the plan; a renumbered plan is saved back.
+  Overlap: a newer load or `Clear` discards the pending answers; nothing is written while
+  {ProgramLocked}.
+  Failure: an unreadable tool table (no controller) skips matching and writes nothing; the plan
+  still loads.
+  - [E75] ([R139], [M20]): an embedded `T3` `6mm ball 2FL` (`BALL`, `Ø6`) against a table holding
+    `T3` `3mm drill` and empty `T4` asks `Tool conflict`; `Use T4` sends `$T4=6mm ball 2FL,0`,
+    leaves `T3` unchanged and renumbers the plan's `T3` operations to `T4`; `Overwrite T3` sends
+    `$T3=6mm ball 2FL,0`; `Skip plan` writes nothing and shows `Plan (0)`.
+- [R140] In Electron, a STEP file opened from this computer (picker or drop; its path read in
+  `preload.js` with `webUtils.getPathForFile`) is saved `2 s` after the last plan change and when
+  the window closes, through the main process ([C3]): written to a temporary file in the same folder
+  and renamed over the original, only to a path the user opened (or its `.cam.step` sibling).
+  Timing: no message while saving or after a successful save.
+  Order: the save follows the [R120] session refresh.
+  Overlap: changes during a write schedule one more save; identical content is not written again.
+  Failure: a write error logs [M22]; the original file stays intact and the plan remains in the
+  [R120] session copy.
+- [R141] A STEP file opened from the SD card is saved back by the [R76] upload only when the file is
+  closed (`Clear`, opening another file, quitting Electron) and on `Generate G-code`, and only while
+  {machineState} is `Idle`, `Alarm` or `Sleep` (an SD job streams while `Run`/`Hold`): it uploads
+  `<name>.touchnc.tmp` next to it, then deletes the original and renames the upload over it.
+  Timing: no message while saving or after a successful save; at Electron quit the upload has at
+  most `10 s` before it is abandoned (the original stays).
+  Order: `Generate G-code` starts generating without waiting for the upload.
+  Overlap: in any other state the save waits until the state allows it; a save is never started
+  while a job runs or is held.
+  Failure: an HTTP error logs [M22] and leaves the save pending for the next close or generate.
+- [R142] Before writing, TouchNC re-reads the target and compares its geometry (CAM block stripped)
+  with the loaded model's: when it differs (e.g. re-exported from CAD) the original is left alone,
+  the model and plan are written to `<name>.cam.step` in the same folder instead, later saves go
+  there, and [M21] is logged once. A missing target is written anew.
+  - [E76] ([R142], [M21]): after `Body.STEP` is re-exported with another geometry, the next save
+    writes `Body.cam.step` (loaded geometry + plan), leaves `Body.STEP` unchanged and logs
+    `Body.STEP changed on disk; CAM plan saved to Body.cam.step`.
+- [R143] Closing the Electron window first asks the CAM tab to save ([C3]): a pending local save is
+  written at once and a pending SD save starts when the machine state allows it ([R141]); the window
+  closes when the renderer answers, or after `15 s`. The session copy ([R120]) always holds the
+  latest plan, the original source and path, and whether an SD save is still pending; a restored
+  session saves to the original file, and a pending SD save is written at the next close or
+  generate.
+- [R144] When the STEP file cannot be written back (opened from this device in a plain browser), the
+  CAM top bar shows `Download` (`#step-download`), which downloads the STEP file with the current
+  plan embedded under its original name; the button is hidden for every other source.
+- [R145] Otherwise: a STEP file without a CAM block opens with the guessed `Setup 1` and `Plan (0)`
+  until its plan changes; a block that does not end right before the final `END-ISO-10303-21;` is
+  not a CAM block and is never changed; loading a file writes it only when [R139] renumbered its
+  plan.

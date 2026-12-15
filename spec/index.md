@@ -9,6 +9,12 @@ Format: 0.1
   simulation
 - [Tools](tools.md): 15-slot tool table and Z tool-length probing
 - [Conversational](conversational.md): point positioning and conversational milling operations
+- [CAM](cam.md): STEP 3D model viewer, CAM AI assistant, machining plan, setups and STEP-embedded
+  plan persistence
+- [CAM Operations](cam-ops.md): native TS/WASM and FreeCAD reference toolpath generation and
+  toolpath caching
+- [CAM Simulation and Verification](cam-verify.md): live stock simulation, agent simulation, and 3D
+  gouge and leftover deviation analysis
 - [Files and Configuration](files-config.md): file manager, preferences, `config.yaml`, Wi-Fi and
   messages
 - [Contracts](contracts.md): FluidNC HTTP/WebSocket protocol, firmware extensions, browser APIs and
@@ -204,9 +210,8 @@ Next Q: 14
 - [X6] TouchNC does not support controller authentication prompts, HTTPS/WSS transport (see [Q3]),
   or multi-machine simultaneous connections.
 - [X7] TouchNC does not persist Program viewer stock/simulation overrides across page reloads.
-- [X8] The CAM machining plan ([R106]) does not generate toolpaths for operations other than `face`,
-  `adaptive`, `contour`, `pocket`, `slot`, `chamfer`, `drill`, `spot_drill` and `bore`, and does not
-  generate toolpaths outside Electron.
+- [X8] The CAM machining plan ([R106]) does not generate toolpaths for stub operations (`tap`,
+  `fillet`, `other`) and does not show Generate/Verify/Simulate buttons outside Electron.
 
 ## Discretionary
 - Exact icon artwork, minor CSS spacing, and wording of non-quoted informational messages not listed
