@@ -16,6 +16,10 @@ import {generateNativeBore} from './nativeBore';
 import {generateNativeFace} from './nativeFace';
 import {generateNativeContour} from './nativeContour';
 import {generateNativePocket} from './nativePocket';
+import {generateNativeThreadMill} from './nativeThreadMill';
+import {generateNativeReam} from './nativeReam';
+import {generateNativeEngrave} from './nativeEngrave';
+import {generateNativeSurface3d} from './nativeSurface3d';
 import {gougeCheckNativeOps} from './nativeGouge';
 import {leftoverCheckNativeOps} from './nativeLeftover';
 import type {NativeVerifyOp} from './nativeVerifyTypes';
@@ -23,6 +27,7 @@ import type {NativeVerifyOp} from './nativeVerifyTypes';
 /** Operation types implemented natively in TypeScript + manifold-3d WASM ([R159]). */
 export const NATIVE_CAM_OPS = new Set([
   'face', 'adaptive', 'contour', 'pocket', 'slot', 'chamfer', 'drill', 'spot_drill', 'bore',
+  'thread_mill', 'ream', 'engrave', 'surface_3d',
 ]);
 
 export function isNativeOpType(type: string): boolean {
@@ -82,6 +87,14 @@ export async function generateNativeOp(input: NativeOpInput): Promise<NativeOpRe
       return generateNativeDrill(input);
     case 'bore':
       return generateNativeBore(input);
+    case 'thread_mill':
+      return generateNativeThreadMill(input);
+    case 'ream':
+      return generateNativeReam(input);
+    case 'engrave':
+      return generateNativeEngrave(input);
+    case 'surface_3d':
+      return generateNativeSurface3d(input);
     default:
       return {
         ok: false,

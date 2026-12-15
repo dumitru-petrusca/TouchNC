@@ -2280,14 +2280,18 @@ export class StepPanel {
         return [l, v];
       };
       const params: [string, string][] = [];
-      if (op.side && op.type != 'chamfer' && op.type != 'face' && op.type != 'drill' && op.type != 'spot_drill' && op.type != 'bore') params.push(['Side', op.side == 'inside' ? 'Inside' : 'Outside']);  // chamfer/face/drill/bore ignore side ([R131], [R147], [R149], [R151])
-      if (op.cutDirection && op.type != 'drill' && op.type != 'spot_drill') params.push(['Cut', op.cutDirection == 'conventional' ? 'Conv' : 'Climb']);
+      if (op.side && op.type != 'chamfer' && op.type != 'face' && op.type != 'drill' && op.type != 'spot_drill' && op.type != 'bore' && op.type != 'ream' && op.type != 'engrave' && op.type != 'surface_3d') params.push(['Side', op.side == 'inside' ? 'Inside' : 'Outside']);
+      if (op.cutDirection && op.type != 'drill' && op.type != 'spot_drill' && op.type != 'ream' && op.type != 'engrave') params.push(['Cut', op.cutDirection == 'conventional' ? 'Conv' : 'Climb']);
       if (op.depthMm != undefined) params.push(['Depth', len(op.depthMm)]);
       if (op.peckDepthMm != undefined && op.type == 'drill') params.push(['Peck', len(op.peckDepthMm)]);
+      if (op.threadPitchMm != undefined && op.type == 'thread_mill') params.push(['Pitch', len(op.threadPitchMm)]);
+      if (op.threadMajorDiameterMm != undefined && op.type == 'thread_mill') params.push(['Major \u00d8', len(op.threadMajorDiameterMm)]);
+      if (op.threadHand == 'left' && op.type == 'thread_mill') params.push(['Hand', 'Left']);
+      if (op.surfaceAngleDeg != undefined && op.type == 'surface_3d') params.push(['Angle', `${Math.round(op.surfaceAngleDeg)}\u00b0`]);
       if (op.chamferWidthMm != undefined && op.type == 'chamfer') params.push(['Chamfer', len(op.chamferWidthMm)]);
       if (op.extraDepthMm != undefined && op.type == 'chamfer') params.push(['Extra depth', len(op.extraDepthMm)]);
       if (op.stepdownMm != undefined) params.push(['Stepdown', len(op.stepdownMm)]);
-      if (op.stepoverPercent != undefined && op.type != 'contour' && op.type != 'chamfer' && op.type != 'drill' && op.type != 'spot_drill') {
+      if (op.stepoverPercent != undefined && op.type != 'contour' && op.type != 'chamfer' && op.type != 'drill' && op.type != 'spot_drill' && op.type != 'ream' && op.type != 'engrave') {
         params.push(['Stepover', `${Math.round(op.stepoverPercent)}%`]);
       }
       if (op.stockToLeaveMm != undefined) params.push(['Leave', len(op.stockToLeaveMm)]);

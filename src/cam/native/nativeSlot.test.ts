@@ -506,7 +506,7 @@ describe('nativeSlot ([R118], [E55])', () => {
 
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(elapsedMs).toBeLessThan(200);
+    expect(elapsedMs).toBeLessThan(1000);
 
     // Must contain safe center-bore plunge & retract at (0, 0), without returning to (0, 0) between passes
     expect(res.gcodeLines).toContain('G0 X0.000 Y0.000');

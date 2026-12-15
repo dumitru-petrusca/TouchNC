@@ -9,8 +9,9 @@ import {EvaluatedSetup, evaluateSetup, isRoundStock, OrientedBounds, StockShape,
 import {ReplaceToolSpec, ToolParams} from '../machine/tools';
 import {sameToolGeometry, ToolTableView} from './camEmbed';
 import {
-  ADAPTIVE_TOOL_TYPES, BORE_TOOL_TYPES, CHAMFER_TOOL_TYPES, DRILL_TOOL_TYPES, FACE_TOOL_TYPES, MachiningPlan,
-  PlanOperation, SPOT_DRILL_TOOL_TYPES, SUPPORTED_GENERATE_TYPES,
+  ADAPTIVE_TOOL_TYPES, BORE_TOOL_TYPES, CHAMFER_TOOL_TYPES, DRILL_TOOL_TYPES, ENGRAVE_TOOL_TYPES, FACE_TOOL_TYPES,
+  MachiningPlan, PlanOperation, REAM_TOOL_TYPES, SPOT_DRILL_TOOL_TYPES, SUPPORTED_GENERATE_TYPES,
+  SURFACE_3D_TOOL_TYPES, THREAD_MILL_TOOL_TYPES,
 } from './machiningPlan';
 import {buildDeviations, CamLeftoverReport, mergeLeftoverReports, OpDeviation, planDeviation, PlanDeviation} from './camDeviation';
 import {canRunRequestNatively, generateHybridRequest, generateNativeRequest, hasNativeOpsToRun, NATIVE_CAM_OPS} from './native/nativeCamEngine';
@@ -70,6 +71,16 @@ export interface CamGenerateOpPayload {
   extraDepthMm?: number
   /** Peck drilling depth increment in mm (`drill`, [R149]). */
   peckDepthMm?: number
+  /** Thread pitch in mm (`thread_mill`). */
+  threadPitchMm?: number
+  /** Nominal major diameter in mm (`thread_mill`; defaults to cylinder diameter when omitted). */
+  threadMajorDiameterMm?: number
+  /** Thread handedness (`thread_mill`, default `'right'`). */
+  threadHand?: 'right' | 'left'
+  /** Thread milling axial travel (`thread_mill`, default `'bottom_up'`). */
+  threadDirection?: 'bottom_up' | 'top_down'
+  /** Parallel raster pass angle in degrees (`surface_3d`, optional; auto-aligned when omitted). */
+  surfaceAngleDeg?: number
   /** `false` retracts between every pass and Z level; default keeps the tool down ([R132]). */
   keepToolDown?: boolean
   spindleRpm?: number
@@ -226,7 +237,7 @@ export function buildContourRequests(
 ): { ok: true, requests: CamGenerateRequest[], skipped: CamGenerateOpResult[] } | { ok: false, error: string } {
   const activeOps = plan.operations.filter(op => SUPPORTED_GENERATE_TYPES.has(op.type));
   if (activeOps.length == 0) {
-    return {ok: false, error: 'The plan has no face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operations to generate.'};
+    return {ok: false, error: 'The plan has no supported operations to generate.'};
   }
 
   // Assign stable tool numbers: real tool-table slot when present, else lowest free placeholder >= 1.
@@ -312,6 +323,36 @@ export function buildContourRequests(
         error: `Operation "${op.name}" needs a flat or bullnose endmill for adaptive clearing (it uses ${op.tool.type}).`,
       };
     }
+    if (op.type == 'thread_mill' && op.tool.type != undefined && !THREAD_MILL_TOOL_TYPES.includes(op.tool.type)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a thread mill, chamfer, V-bit or flat tool (it uses ${op.tool.type}).`,
+      };
+    }
+    if (op.type == 'thread_mill' && (op.threadPitchMm == undefined || !(op.threadPitchMm > 0))) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs threadPitchMm (> 0) for thread milling.`,
+      };
+    }
+    if (op.type == 'ream' && op.tool.type != undefined && !REAM_TOOL_TYPES.includes(op.tool.type)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a reamer or flat tool (it uses ${op.tool.type}).`,
+      };
+    }
+    if (op.type == 'engrave' && op.tool.type != undefined && !ENGRAVE_TOOL_TYPES.includes(op.tool.type)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs an engraver, V-bit, chamfer, ball or flat tool (it uses ${op.tool.type}).`,
+      };
+    }
+    if (op.type == 'surface_3d' && op.tool.type != undefined && !SURFACE_3D_TOOL_TYPES.includes(op.tool.type)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a ball, bullnose or flat endmill for 3D surfacing (it uses ${op.tool.type}).`,
+      };
+    }
     const num = toolNumberFor(op);
     if (!toolMap.has(num)) {
       toolMap.set(num, {
@@ -342,7 +383,7 @@ export function buildContourRequests(
       toolNumber: num,
       faceIds: [...op.faceIds],
       edgeFaces,
-      side: op.side ?? (op.type == 'adaptive' ? 'inside' : 'outside'),
+      side: op.side ?? (op.type == 'adaptive' || op.type == 'thread_mill' ? 'inside' : 'outside'),
       cutDirection: op.cutDirection ?? 'climb',
       ...(op.entryPoint ? {entryPoint: [...op.entryPoint] as [number, number]} : {}),
       ...(op.entryFaceId != undefined ? {entryFaceId: op.entryFaceId} : {}),
@@ -354,6 +395,11 @@ export function buildContourRequests(
       ...(op.type == 'chamfer' && op.chamferWidthMm != undefined ? {chamferWidthMm: op.chamferWidthMm} : {}),
       ...(op.type == 'chamfer' && op.extraDepthMm != undefined ? {extraDepthMm: op.extraDepthMm} : {}),
       ...(op.type == 'drill' && op.peckDepthMm != undefined ? {peckDepthMm: op.peckDepthMm} : {}),
+      ...(op.type == 'thread_mill' && op.threadPitchMm != undefined ? {threadPitchMm: op.threadPitchMm} : {}),
+      ...(op.type == 'thread_mill' && op.threadMajorDiameterMm != undefined ? {threadMajorDiameterMm: op.threadMajorDiameterMm} : {}),
+      ...(op.type == 'thread_mill' && op.threadHand != undefined ? {threadHand: op.threadHand} : {}),
+      ...(op.type == 'thread_mill' && op.threadDirection != undefined ? {threadDirection: op.threadDirection} : {}),
+      ...(op.type == 'surface_3d' && op.surfaceAngleDeg != undefined ? {surfaceAngleDeg: op.surfaceAngleDeg} : {}),
       ...(op.keepToolDown != undefined ? {keepToolDown: op.keepToolDown} : {}),
       ...(options.contextOpIds?.has(op.id) ? {contextOnly: true} : {}),
       spindleRpm: op.spindleRpm,
@@ -366,7 +412,7 @@ export function buildContourRequests(
   const skipped: CamGenerateOpResult[] = [];
   for (const op of plan.operations) {
     if (!SUPPORTED_GENERATE_TYPES.has(op.type)) {
-      skipped.push({id: op.id, name: op.name, type: op.type, status: 'skipped', message: 'Skipped (only face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill and bore supported)'});
+      skipped.push({id: op.id, name: op.name, type: op.type, status: 'skipped', message: `Skipped ("${op.type}" is not supported for G-code generation)`});
       continue;
     }
     const payload = opPayloads.get(op.id)!;

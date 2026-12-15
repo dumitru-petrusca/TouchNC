@@ -16,7 +16,10 @@ import {
  */
 
 /** Operation types the FreeCAD Electron generator supports ([R115]-[R118], [R121], [R131], [R147], [R149], [R151], [R153]). */
-export const SUPPORTED_GENERATE_TYPES = new Set(['face', 'adaptive', 'contour', 'pocket', 'slot', 'chamfer', 'drill', 'spot_drill', 'bore']);
+export const SUPPORTED_GENERATE_TYPES = new Set([
+  'face', 'adaptive', 'contour', 'pocket', 'slot', 'chamfer', 'drill', 'spot_drill', 'bore',
+  'thread_mill', 'ream', 'engrave', 'surface_3d',
+]);
 
 /** Tool types a `face` operation can use ([R147]); untyped tools default to `FLAT`. */
 export const FACE_TOOL_TYPES = ['FLAT', 'BULL', 'FACE'];
@@ -36,8 +39,20 @@ export const BORE_TOOL_TYPES = ['FLAT', 'BULL', 'BALL'];
 /** Tool types an `adaptive` operation can use ([R153]); untyped tools are treated as flat endmills. */
 export const ADAPTIVE_TOOL_TYPES = ['FLAT', 'BULL'];
 
+/** Tool types a `thread_mill` operation can use; untyped tools are also accepted. */
+export const THREAD_MILL_TOOL_TYPES = ['THREAD_MILL', 'THREAD_SP', 'THREAD_MP', 'CHAMFER', 'V', 'FLAT'];
+
+/** Tool types a `ream` operation can use; untyped tools default to `FLAT`. */
+export const REAM_TOOL_TYPES = ['REAMER', 'FLAT'];
+
+/** Tool types an `engrave` operation can use; untyped tools are also accepted. */
+export const ENGRAVE_TOOL_TYPES = ['ENGRAVER', 'V', 'CHAMFER', 'SPOT_DRILL', 'BALL', 'FLAT', 'TAPER_BALL', 'TAPER_FLAT'];
+
+/** Tool types a `surface_3d` operation can use; untyped tools default to `FLAT`. */
+export const SURFACE_3D_TOOL_TYPES = ['BALL', 'BULL', 'FLAT', 'TAPER_BALL', 'TAPER_BULL'];
+
 /** Pointed tool types whose included tip angle may appear in the tool name. */
-const POINTED_TOOL_TYPES = ['CHAMFER', 'V', 'SPOT_DRILL', 'COUNTER', 'DRILL', 'CENTER'];
+const POINTED_TOOL_TYPES = ['CHAMFER', 'V', 'ENGRAVER', 'SPOT_DRILL', 'COUNTER', 'DRILL', 'CENTER'];
 
 export const OPERATION_TYPES = [
   {value: 'face', label: 'Face'},
@@ -124,6 +139,16 @@ export interface PlanOperation {
   extraDepthMm?: number
   /** Peck drilling depth increment in mm (`drill`, [R149]); omit for a single plunge. */
   peckDepthMm?: number
+  /** Thread pitch in mm (`thread_mill`). */
+  threadPitchMm?: number
+  /** Nominal major diameter in mm (`thread_mill`; defaults to hole/boss cylinder diameter when omitted). */
+  threadMajorDiameterMm?: number
+  /** Thread handedness (`thread_mill`, default `'right'`). */
+  threadHand?: 'right' | 'left'
+  /** Thread milling axial travel (`thread_mill`, default `'bottom_up'`). */
+  threadDirection?: 'bottom_up' | 'top_down'
+  /** Parallel raster pass angle in degrees (`surface_3d`, optional; auto-aligned when omitted). */
+  surfaceAngleDeg?: number
   /** Stay at depth between passes and Z levels when the link is collision-free ([R132]); default true. */
   keepToolDown?: boolean
   spindleRpm?: number
@@ -330,9 +355,11 @@ function buildOperation(
   const opType = typeArg as OperationType;
   const pick = <T>(key: string, parsed: T | undefined, prev: T | undefined): T | undefined =>
       args[key] !== undefined ? parsed : prev;
-  const usesStepover = opType != 'contour' && opType != 'chamfer' && opType != 'drill' && opType != 'spot_drill';
-  const usesSide = opType != 'chamfer' && opType != 'face' && opType != 'drill' && opType != 'spot_drill' && opType != 'bore';
-  const usesCutDir = opType != 'drill' && opType != 'spot_drill';
+  const usesStepover = opType != 'contour' && opType != 'chamfer' && opType != 'drill' && opType != 'spot_drill'
+      && opType != 'ream' && opType != 'engrave';
+  const usesSide = opType != 'chamfer' && opType != 'face' && opType != 'drill' && opType != 'spot_drill'
+      && opType != 'bore' && opType != 'ream' && opType != 'engrave' && opType != 'surface_3d';
+  const usesCutDir = opType != 'drill' && opType != 'spot_drill' && opType != 'ream' && opType != 'engrave';
   return {
     id,
     name,
@@ -353,11 +380,32 @@ function buildOperation(
     chamferWidthMm: opType == 'chamfer' ? pick('chamferWidthMm', num(args.chamferWidthMm, 'chamferWidthMm', 0.01, 100), base?.chamferWidthMm) : undefined,
     extraDepthMm: opType == 'chamfer' ? pick('extraDepthMm', num(args.extraDepthMm, 'extraDepthMm', 0, 10), base?.extraDepthMm) : undefined,
     peckDepthMm: opType == 'drill' ? pick('peckDepthMm', num(args.peckDepthMm, 'peckDepthMm', 0.05, 1000), base?.peckDepthMm) : undefined,
+    threadPitchMm: opType == 'thread_mill' ? pick('threadPitchMm', num(args.threadPitchMm, 'threadPitchMm', 0.1, 25), base?.threadPitchMm) : undefined,
+    threadMajorDiameterMm: opType == 'thread_mill' ? pick('threadMajorDiameterMm', num(args.threadMajorDiameterMm, 'threadMajorDiameterMm', 0.5, 500), base?.threadMajorDiameterMm) : undefined,
+    threadHand: opType == 'thread_mill' ? pick('threadHand', parseThreadHand(args.threadHand), base?.threadHand) : undefined,
+    threadDirection: opType == 'thread_mill' ? pick('threadDirection', parseThreadDirection(args.threadDirection), base?.threadDirection) : undefined,
+    surfaceAngleDeg: opType == 'surface_3d' ? pick('surfaceAngleDeg', num(args.surfaceAngleDeg, 'surfaceAngleDeg', -360, 360), base?.surfaceAngleDeg) : undefined,
     keepToolDown: pick('keepToolDown', parseBool(args.keepToolDown, 'keepToolDown'), base?.keepToolDown),
     spindleRpm: pick('spindleRpm', num(args.spindleRpm, 'spindleRpm', 0, 100000), base?.spindleRpm),
     feedMmPerMin: pick('feedMmPerMin', num(args.feedMmPerMin, 'feedMmPerMin', 0, 100000), base?.feedMmPerMin),
     notes: pick('notes', text(args.notes, 'notes', 500), base?.notes),
   };
+}
+
+function parseThreadHand(v: unknown): 'right' | 'left' | undefined {
+  if (v == undefined) return undefined;
+  if (typeof v != 'string') throw new Error('threadHand must be "right" or "left".');
+  const s = v.trim().toLowerCase();
+  if (s != 'right' && s != 'left') throw new Error('threadHand must be "right" or "left".');
+  return s;
+}
+
+function parseThreadDirection(v: unknown): 'bottom_up' | 'top_down' | undefined {
+  if (v == undefined) return undefined;
+  if (typeof v != 'string') throw new Error('threadDirection must be "bottom_up" or "top_down".');
+  const s = v.trim().toLowerCase();
+  if (s != 'bottom_up' && s != 'top_down') throw new Error('threadDirection must be "bottom_up" or "top_down".');
+  return s;
 }
 
 function parseBool(v: unknown, field: string): boolean | undefined {

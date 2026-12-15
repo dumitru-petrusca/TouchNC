@@ -233,14 +233,15 @@
   tools-required box; the plan name, material and notes stay in the plan for the agent) with its
   number, name, clickable verification status badge ([R127], in place of any per-card remove button)
   and a label/value table: `Type`, `Setup` and `Tool` on full rows, then the applicable parameters
-  set (`Side`, `Cut`, `Depth`, `Peck`, `Chamfer`, `Extra depth`, `Stepdown`, `Stepover`, `Leave`,
-  `Tol`, `Spindle`, `Feed`, in active units) plus `Est. time` (formatted estimated run time such as
-  `~7:05`, cached per operation from Verify/Simulate/Generate/cache results and estimated in the
-  background via the native TS/WASM engine [R159] when missing) two per row (agent notes are kept in
-  the plan but not shown). Cards never list face or edge IDs: tapping a card toggles it in the
-  multi-selection without moving the list's scroll position, and either previews the selected
-  operation(s)' simulated stock ([R119]) or selects the union of their faces and edges in [U63] and
-  frames them. Without operations the plan area is empty.
+  set (`Side`, `Cut`, `Depth`, `Peck`, `Pitch`, `Major Ø`, `Hand`, `Angle`, `Chamfer`,
+  `Extra depth`, `Stepdown`, `Stepover`, `Leave`, `Tol`, `Spindle`, `Feed`, in active units) plus
+  `Est. time` (formatted estimated run time such as `~7:05`, cached per operation from
+  Verify/Simulate/Generate/cache results and estimated in the background via the native TS/WASM
+  engine [R159] when missing) two per row (agent notes are kept in the plan but not shown). Cards
+  never list face or edge IDs: tapping a card toggles it in the multi-selection without moving the
+  list's scroll position, and either previews the selected operation(s)' simulated stock ([R119]) or
+  selects the union of their faces and edges in [U63] and frames them. Without operations the plan
+  area is empty.
   - [E45] ([R108]): after [E44], `Plan (2)` lists `1 Facing` with `Type Face`,
     `Tool T1 · Reference endmill` and no `Face #6`, card 2 shows `Tool New · 6mm ball 2FL`; tapping
     card 2 selects face `#3` and the list stays where it was scrolled.
@@ -554,18 +555,31 @@
     outward with gouge `0`, `0` rapid-cut warnings, and wall leftover `≈ 0.20 mm` (`Pass`); a
     `DRILL` or `WOODRUFF` tool is refused before FreeCAD runs.
 - [R159] Native TypeScript + `manifold-3d` WASM CAM generators and verifiers (`src/cam/native/`)
-  implement every generated op type (`face`, `adaptive`, `contour`, `pocket`, `slot`, `chamfer`,
-  `drill`, `spot_drill`, `bore`) plus 3D gouge checking ([R124]) and 3D leftover/deviation analysis
-  ([R126]–[R130]) directly from the loaded {StepModel} without requiring FreeCAD, emitting
-  FluidPost-compatible G-code ([R116]). Generators never plunge straight into uncut material (air
-  plunges, helical or ramped entries), keep the tool down only through cleared material or air
-  ([R132]), skip passes that only cut air, and refuse targets whose toolpath would cut the part. The
-  FreeCAD Python backend (`scripts/touchnc_cam.py`) is retained intact as the reference
-  implementation. `generateContourGCode` and `simulatePlanOperations` accept
-  `engine: 'auto' | 'native' | 'freecad'` (default `'auto'`: runs generation and optional
-  `gougeCheck`/`deviationCheck`/`planCheck` verification natively in TS/WASM, merging any
-  FreeCAD-only op type into the program in plan order with shared tool changes; `engine: 'freecad'`
-  or an explicit bridge uses FreeCAD).
+  implement all 13 generated op types (`face`, `adaptive`, `contour`, `pocket`, `slot`, `chamfer`,
+  `drill`, `spot_drill`, `bore`, `thread_mill`, `ream`, `engrave`, `surface_3d`) plus 3D gouge
+  checking ([R124]) and 3D leftover/deviation analysis ([R126]–[R130]) directly from the loaded
+  {StepModel} without requiring FreeCAD, emitting FluidPost-compatible G-code ([R116]). Specifically
+  for the four native-only ops:
+  - `thread_mill`: single- or multi-pass helical internal/external thread milling (`threadPitchMm`,
+    optional `threadMajorDiameterMm`, `threadHand`, `threadDirection`) using pure `G0`–`G3` moves
+    (no canned cycles), tangential arc lead-in/out, and internal centerline feed compensation.
+  - `ream`: precision hole finishing (`REAMER` or `FLAT` within `+0.05/−0.5 mm` of hole diameter)
+    with single continuous feed plunge, bottom dwell, and `G1` feed-out retract (no pecking or rapid
+    retract inside the hole).
+  - `engrave`: 2D/3D edge chaining (`edgeIds` or `faceIds` outlines) at shallow `depthMm` (default
+    `0.2 mm`) with optional multi-pass `stepdownMm` and continuous closed-loop `keepToolDown`.
+  - `surface_3d`: exact analytic ball/bull/flat 3D drop-cutter over the full part mesh bounded by
+    `manifold-3d` WASM 2D face unions, supporting parallel raster finishing (`surfaceAngleDeg`,
+    `stepoverPercent`), 3D normal `stockToLeaveMm`, and top-down multi-level `stepdownMm`.
+    Generators never plunge straight into uncut material (air plunges, helical or ramped entries),
+    keep the tool down only through cleared material or air ([R132]), skip passes that only cut air,
+    and refuse targets whose toolpath would cut the part. The FreeCAD Python backend
+    (`scripts/touchnc_cam.py`) is retained intact as the reference implementation.
+    `generateContourGCode` and `simulatePlanOperations` accept
+    `engine: 'auto' | 'native' | 'freecad'` (default `'auto'`: runs generation and optional
+    `gougeCheck`/`deviationCheck`/`planCheck` verification natively in TS/WASM, merging any
+    FreeCAD-only op type into the program in plan order with shared tool changes;
+    `engine: 'freecad'` or an explicit bridge uses FreeCAD).
   - [E93] ([R159]): on `Body.STEP` (`-Y` up, `Ø84.8 / Ø59.1` tube stock), an all-native plan
     combining `adaptive`, an inside finish `contour`, Woodruff `slot`, and `chamfer` generates
     FluidPost G-code with one `T1` tool change shared by the first two ops, `T2`/`T3` tool changes,

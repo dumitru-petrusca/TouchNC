@@ -182,9 +182,9 @@ export const TOOL_TYPES: { [type: string]: { shape: ToolShape, angle?: number, t
   TAPER_FLAT: {shape: 'flat', tapered: true}, TAPER_BALL: {shape: 'ball', tapered: true},
   TAPER_BULL: {shape: 'bull', tapered: true},
   DRILL: {shape: 'v', angle: 118}, CENTER: {shape: 'v', angle: 90}, SPOT_DRILL: {shape: 'v', angle: 90},
-  COUNTER: {shape: 'v', angle: 90}, CHAMFER: {shape: 'v', angle: 90}, V: {shape: 'v'},
+  COUNTER: {shape: 'v', angle: 90}, CHAMFER: {shape: 'v', angle: 90}, V: {shape: 'v'}, ENGRAVER: {shape: 'v', angle: 60},
   COUNTERBORE: {shape: 'flat'}, REAMER: {shape: 'flat'}, BORE: {shape: 'flat'}, TAP: {shape: 'flat'},
-  RADIUS: {shape: 'flat'}, THREAD_SP: {shape: 'flat'}, THREAD_MP: {shape: 'flat'},
+  RADIUS: {shape: 'flat'}, THREAD_SP: {shape: 'flat'}, THREAD_MP: {shape: 'flat'}, THREAD_MILL: {shape: 'flat'},
   DOVETAIL: {shape: 'flat'}, WOODRUFF: {shape: 'flat'}, LOLLIPOP: {shape: 'ball'}, FACE: {shape: 'flat'},
 };
 

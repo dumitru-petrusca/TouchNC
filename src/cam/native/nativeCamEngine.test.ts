@@ -66,14 +66,14 @@ describe('Native TS/WASM CAM engine router ([R159])', () => {
       ...dummyReq,
       deviationCheck: true,
       operations: [
-        {...dummyReq.operations[0], id: 0, type: 'thread_mill', contextOnly: true},
+        {...dummyReq.operations[0], id: 0, type: 'fillet', contextOnly: true},
         dummyReq.operations[0],
       ],
     })).toBe(false);
     expect(canRunRequestNatively({
       ...dummyReq,
       operations: [...dummyReq.operations, {
-        id: 2, name: 'Op 2', type: 'thread_mill', toolNumber: 1, faceIds: [1], edgeFaces: [], side: 'inside', cutDirection: 'climb',
+        id: 2, name: 'Op 2', type: 'fillet', toolNumber: 1, faceIds: [1], edgeFaces: [], side: 'inside', cutDirection: 'climb',
       }],
     })).toBe(false);
 
@@ -285,12 +285,12 @@ describe('Native TS/WASM CAM engine router ([R159])', () => {
     // Every op type is native now: a hypothetical FreeCAD-only op type still goes through hybrid routing
     const hybridReq: CamGenerateRequest = {
       ...built.requests[0],
-      operations: built.requests[0].operations.map(o => o.type == 'contour' ? {...o, type: 'thread_mill'} : o),
+      operations: built.requests[0].operations.map(o => o.type == 'contour' ? {...o, type: 'fillet'} : o),
     };
     const fakeBridge: TouchNcCamBridge = {
       generateGCode: jest.fn(async (req): Promise<CamGenerateResponse> => {
         // Only the non-native op should have been sent to FreeCAD!
-        expect(req.operations.map(o => o.type)).toEqual(['thread_mill']);
+        expect(req.operations.map(o => o.type)).toEqual(['fillet']);
         return {
           ok: true,
           gcode: [

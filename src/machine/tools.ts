@@ -28,7 +28,9 @@ export const TOOL_TYPE_OPTIONS = [
   {value: 'CHAMFER', label: 'Chamfer'},
   {value: 'V', label: 'V-bit'},
   {value: 'TAP', label: 'Tap'},
+  {value: 'THREAD_MILL', label: 'Thread mill'},
   {value: 'REAMER', label: 'Reamer'},
+  {value: 'ENGRAVER', label: 'Engraver'},
   {value: 'FACE', label: 'Face mill'},
   {value: 'TAPER_FLAT', label: 'Tapered flat'},
   {value: 'TAPER_BALL', label: 'Tapered ball'},
@@ -84,6 +86,8 @@ const TOOL_PARAM_KEYS: (keyof ToolParams)[] = [
 const TOOL_TYPE_ALIASES: Record<string, string> = {
   END_MILL: 'FLAT', ENDMILL: 'FLAT', VBIT: 'V', V_BIT: 'V', SPOT: 'SPOT_DRILL',
   TSLOT: 'WOODRUFF', T_SLOT: 'WOODRUFF', SLOTTER: 'WOODRUFF',
+  THREAD_MILL: 'THREAD_MILL', THREADMILL: 'THREAD_MILL',
+  ENGRAVER: 'ENGRAVER', ENGRAVE: 'ENGRAVER', REAM: 'REAMER',
 };
 
 export let tools = range(0, TOOL_COUNT + 1).map(n => ({
