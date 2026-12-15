@@ -13,7 +13,8 @@ import type {NativeVerifyMeta} from './nativeVerifyTypes';
 
 const ADAPTIVE_TOOL_TYPES = new Set(['', 'FLAT', 'BULL']);
 const ADAPTIVE_DEFAULT_STEPOVER = 20.0;
-const ADAPTIVE_KEEP_DOWN_RATIO = 3.0;
+const ADAPTIVE_KEEP_DOWN_RATIO = 25.0;
+const ADAPTIVE_KEEP_DOWN_MIN_MM = 200.0;
 const ADAPTIVE_HELIX_RAMP_ANGLE_DEG = 5.0;
 const ADAPTIVE_LIFT_DISTANCE = 0.25;
 const ARC_TOL = 0.015;
@@ -38,12 +39,14 @@ interface ComponentPlan {
   peelSteps: Array<{
     clearedPolys: Poly2[]
     clearedPadPolys: Poly2[]
+    routePolys: Poly2[]
     nextPolys: Poly2[]
     chains: ActiveChain[]
   }>
   finishRings: Poly2[]
   finalClearedPolys: Poly2[]
   finalClearedPadPolys: Poly2[]
+  finalRoutePolys: Poly2[]
 }
 
 // ------------------------------------------------------------------ 2D geometry helpers
@@ -189,19 +192,20 @@ export function closestPointOnPolys(px: number, py: number, polys: Poly2[]): { p
   return {pt: bestPt, dist: bestDist};
 }
 
-/** Finds a safe point inside `clearedPolys` (and `compPolys`) closest to `(tx, ty)` for plunge/lead-in. */
-function safeClearedPointNear(tx: number, ty: number, clearedPolys: Poly2[], compPolys: Poly2[]): Pt2 {
+/** Finds a safe interior point strictly inside `clearedPolys` and `compPolys` closest to `(tx, ty)`. */
+function safeClearedPointNear(tx: number, ty: number, clearedPolys: Poly2[], compPolys: Poly2[], margin = 0.05): Pt2 {
   if (clearedPolys.length == 0) return [tx, ty];
-  if (pointInPolys(tx, ty, clearedPolys) && pointInPolys(tx, ty, compPolys)) {
+  const insideBoth = pointInPolys(tx, ty, clearedPolys) && pointInPolys(tx, ty, compPolys);
+  if (insideBoth && distPointToPolys(tx, ty, clearedPolys) >= margin && distPointToPolys(tx, ty, compPolys) >= margin * 0.5) {
     return [tx, ty];
   }
   const {pt} = closestPointOnPolys(tx, ty, clearedPolys);
-  // Nudge slightly inward away from (tx, ty) so plunge stays strictly inside cleared air
+  // First try nudging along the inward direction from (tx, ty) -> pt when far enough from boundary
   const dx = pt[0] - tx, dy = pt[1] - ty;
   const len = Math.hypot(dx, dy);
-  if (len > 1e-4) {
+  if (len > 0.02) {
     const ux = dx / len, uy = dy / len;
-    for (const nudge of [0.05, 0.02]) {
+    for (const nudge of [Math.max(margin, 0.15), 0.06, 0.02]) {
       const nx = pt[0] + ux * nudge;
       const ny = pt[1] + uy * nudge;
       if (pointInPolys(nx, ny, clearedPolys) && pointInPolys(nx, ny, compPolys)) {
@@ -209,7 +213,25 @@ function safeClearedPointNear(tx: number, ty: number, clearedPolys: Poly2[], com
       }
     }
   }
-  return pt;
+  // Probe 16 directions around `pt` to find the deepest interior point strictly inside clearedPolys ∩ compPolys
+  for (const r of [Math.max(margin, 0.2), 0.1, 0.04]) {
+    let best: Pt2 | null = null;
+    let bestD = -1;
+    for (let k = 0; k < 16; k++) {
+      const a = (k * Math.PI) / 8;
+      const nx = pt[0] + r * Math.cos(a);
+      const ny = pt[1] + r * Math.sin(a);
+      if (pointInPolys(nx, ny, clearedPolys) && pointInPolys(nx, ny, compPolys)) {
+        const d = Math.min(distPointToPolys(nx, ny, clearedPolys), distPointToPolys(nx, ny, compPolys));
+        if (d > bestD) {
+          bestD = d;
+          best = [nx, ny];
+        }
+      }
+    }
+    if (best) return best;
+  }
+  return insideBoth ? [tx, ty] : pt;
 }
 
 /** Checks whether the straight segment a -> b stays 100% inside both `regionA` and `regionB`. */
@@ -229,6 +251,110 @@ function isSegmentInsideBoth(
     }
   }
   return true;
+}
+
+/**
+ * Finds a collision-free stay-down route from `fromPt` to `toPt` staying 100% inside
+ * `clearedPadPolys ∩ compPolys`:
+ * - Uses a direct chord when unobstructed.
+ * - Otherwise walks the shorter arc along a polygon ring of `clearedPolys` and applies
+ *   line-of-sight string-pulling so the tool glides smoothly around islands or curved pockets
+ *   at depth instead of retracting to safeZ.
+ */
+function routeStayDownPath(
+  fromPt: Pt2,
+  toPt: Pt2,
+  routePolys: Poly2[],
+  clearedPadPolys: Poly2[],
+  compPolys: Poly2[],
+  stepSample: number,
+  maxDist: number,
+): Pt2[] | null {
+  if (clearedPadPolys.length == 0) return null;
+  const directDist = Math.hypot(toPt[0] - fromPt[0], toPt[1] - fromPt[1]);
+  if (directDist <= 0.01) return [fromPt, toPt];
+  if (directDist > maxDist) return null;
+
+  const clearedBBox = polysBBox(clearedPadPolys);
+  const compBBox = polysBBox(compPolys);
+
+  if (isSegmentInsideBoth(fromPt[0], fromPt[1], toPt[0], toPt[1], clearedPadPolys, compPolys, stepSample, clearedBBox, compBBox)) {
+    return [fromPt, toPt];
+  }
+
+  let bestRoute: Pt2[] | null = null;
+  let bestLen = maxDist;
+  const maxSeg = Math.max(1.0, stepSample * 4);
+
+  for (const rawPoly of routePolys) {
+    if (rawPoly.length < 3) continue;
+    const poly = subdivideClosedPoly(rawPoly, maxSeg);
+    const n = poly.length;
+
+    let iStart = 0, dStart = Infinity;
+    let iEnd = 0, dEnd = Infinity;
+    for (let i = 0; i < n; i++) {
+      const ds = Math.hypot(poly[i][0] - fromPt[0], poly[i][1] - fromPt[1]);
+      if (ds < dStart) {
+        dStart = ds;
+        iStart = i;
+      }
+      const de = Math.hypot(poly[i][0] - toPt[0], poly[i][1] - toPt[1]);
+      if (de < dEnd) {
+        dEnd = de;
+        iEnd = i;
+      }
+    }
+
+    if (!isSegmentInsideBoth(fromPt[0], fromPt[1], poly[iStart][0], poly[iStart][1], clearedPadPolys, compPolys, stepSample, clearedBBox, compBBox)) {
+      continue;
+    }
+    if (!isSegmentInsideBoth(poly[iEnd][0], poly[iEnd][1], toPt[0], toPt[1], clearedPadPolys, compPolys, stepSample, clearedBBox, compBBox)) {
+      continue;
+    }
+
+    // Try both forward and backward walks around `poly`
+    for (const dir of [1, -1] as const) {
+      const walk: Pt2[] = [fromPt];
+      let idx = iStart;
+      let steps = 0;
+      while (steps <= n) {
+        walk.push(poly[idx]);
+        if (idx == iEnd) break;
+        idx = (idx + dir + n) % n;
+        steps++;
+      }
+      walk.push(toPt);
+
+      // Line-of-sight string-pulling to turn boundary walk into smooth shortest path
+      const pulled: Pt2[] = [walk[0]];
+      let cur = 0;
+      let valid = true;
+      while (cur < walk.length - 1) {
+        let next = cur + 1;
+        for (let k = walk.length - 1; k > cur + 1; k--) {
+          if (isSegmentInsideBoth(walk[cur][0], walk[cur][1], walk[k][0], walk[k][1], clearedPadPolys, compPolys, stepSample, clearedBBox, compBBox)) {
+            next = k;
+            break;
+          }
+        }
+        if (next == cur + 1 && !isSegmentInsideBoth(walk[cur][0], walk[cur][1], walk[next][0], walk[next][1], clearedPadPolys, compPolys, stepSample, clearedBBox, compBBox)) {
+          valid = false;
+          break;
+        }
+        pulled.push(walk[next]);
+        cur = next;
+      }
+      if (!valid) continue;
+
+      const len = polylineLength(pulled, false);
+      if (len <= bestLen) {
+        bestLen = len;
+        bestRoute = pulled;
+      }
+    }
+  }
+  return bestRoute;
 }
 
 /** Subdivides any segment of a closed polygon longer than `maxSeg`. */
@@ -894,18 +1020,101 @@ function planComponent2D(
     }
   }
 
-  // Constant-engagement outward peeling loop
+  // Constant-engagement outward peeling loop with depth-first local lobe/corner clearing:
+  // whenever the remaining uncut region splits into disconnected lobes (e.g. bayonet recesses
+  // or rectangular pocket corners), each lobe is cleared completely before moving to the next.
   const peelSteps: ComponentPlan['peelSteps'] = [];
   const maxIter = 400;
-  try {
+  let lastPt: Pt2 = [...entryPt];
+
+  const advanceLastPt = (chains: ActiveChain[]) => {
+    // Track approximate chain execution end point so nearest-lobe selection starts locally
+    const rem = [...chains];
+    while (rem.length > 0) {
+      let bestIdx = 0;
+      let bestD = Infinity;
+      for (let i = 0; i < rem.length; i++) {
+        const ch = rem[i];
+        let d = Infinity;
+        if (ch.closed) {
+          for (const p of ch.pts) {
+            const pd = Math.hypot(p[0] - lastPt[0], p[1] - lastPt[1]);
+            if (pd < d) d = pd;
+          }
+        } else {
+          d = Math.hypot(ch.pts[0][0] - lastPt[0], ch.pts[0][1] - lastPt[1]);
+        }
+        if (d < bestD) {
+          bestD = d;
+          bestIdx = i;
+        }
+      }
+      const ch = rem.splice(bestIdx, 1)[0];
+      if (ch.closed) {
+        const rot = rotateClosedPolyToNearest(ch.pts, lastPt[0], lastPt[1]);
+        lastPt = [...rot[0]];
+      } else {
+        lastPt = [...ch.pts[ch.pts.length - 1]];
+      }
+    }
+  };
+
+  const peelInto = (targetRegion: CrossSection, depth: number) => {
     for (let iter = 0; iter < maxIter; iter++) {
-      const rem = comp.subtract(clearedCenters);
+      const rem = targetRegion.subtract(clearedCenters);
       const remArea = rem.isEmpty() ? 0 : rem.area();
-      rem.delete();
-      if (remArea < 1e-3) break;
+      if (remArea < 1e-3) {
+        rem.delete();
+        break;
+      }
+
+      // If uncut material has split into multiple disconnected lobes/corners, finish each locally
+      if (depth < 6) {
+        const rawSubs = rem.decompose();
+        rem.delete();
+        const subs: CrossSection[] = [];
+        for (const s of rawSubs) {
+          if (!s.isEmpty() && s.area() >= 1e-3) {
+            subs.push(s);
+          } else {
+            s.delete();
+          }
+        }
+        if (subs.length > 1) {
+          const subPolys = subs.map(s => crossSectionToPolys(s));
+          try {
+            while (subs.length > 0) {
+              let bestIdx = 0;
+              let bestD = Infinity;
+              for (let i = 0; i < subs.length; i++) {
+                const d = closestPointOnPolys(lastPt[0], lastPt[1], subPolys[i]).dist;
+                if (d < bestD) {
+                  bestD = d;
+                  bestIdx = i;
+                }
+              }
+              const sub = subs.splice(bestIdx, 1)[0];
+              subPolys.splice(bestIdx, 1);
+              const localTarget = unionCrossSections(wasm, [clearedCenters, sub]);
+              try {
+                peelInto(localTarget, depth + 1);
+              } finally {
+                localTarget.delete();
+                sub.delete();
+              }
+            }
+          } finally {
+            for (const s of subs) s.delete();
+          }
+          break;
+        }
+        for (const s of subs) s.delete();
+      } else {
+        rem.delete();
+      }
 
       const expanded = clearedCenters.offset(woc, 'Round', 2, ROUND_SEGS);
-      const rawNext = expanded.intersect(comp);
+      const rawNext = expanded.intersect(targetRegion);
       expanded.delete();
       const nextCleared = rawNext.simplify(0.008);
       rawNext.delete();
@@ -921,6 +1130,10 @@ function planComponent2D(
       const clearedPad = clearedCenters.offset(0.03, 'Round', 2, 16);
       const clearedPadPolys = crossSectionToPolys(clearedPad);
       clearedPad.delete();
+      const routeCS = clearedCenters.offset(-0.35, 'Round', 2, 24);
+      const erodedPolys = crossSectionToPolys(routeCS);
+      routeCS.delete();
+      const routePolys = erodedPolys.length > 0 ? erodedPolys : clearedPolys;
       const nextPolys = crossSectionToPolys(nextCleared);
 
       let chains = extractActiveChains(nextPolys, clearedPadPolys, woc);
@@ -955,7 +1168,7 @@ function planComponent2D(
         if (overEngaged) {
           // Sub-peel with a half-WOC intermediate crescent before advancing to full WOC
           const halfExp = clearedCenters.offset(woc * 0.5, 'Round', 2, ROUND_SEGS);
-          const halfRaw = halfExp.intersect(comp);
+          const halfRaw = halfExp.intersect(targetRegion);
           halfExp.delete();
           const halfNext = halfRaw.simplify(0.008);
           halfRaw.delete();
@@ -966,20 +1179,28 @@ function planComponent2D(
               peelSteps.push({
                 clearedPolys,
                 clearedPadPolys,
+                routePolys,
                 nextPolys: halfPolys,
                 chains: halfChains,
               });
+              advanceLastPt(halfChains);
               const halfPad = halfNext.offset(0.03, 'Round', 2, 16);
               const halfPadPolys = crossSectionToPolys(halfPad);
               halfPad.delete();
+              const halfRouteCS = halfNext.offset(-0.35, 'Round', 2, 24);
+              const halfErodedPolys = crossSectionToPolys(halfRouteCS);
+              halfRouteCS.delete();
+              const halfRoutePolys = halfErodedPolys.length > 0 ? halfErodedPolys : halfPolys;
               chains = extractActiveChains(nextPolys, halfPadPolys, woc * 0.5);
               if (chains.length > 0) {
                 peelSteps.push({
                   clearedPolys: halfPolys,
                   clearedPadPolys: halfPadPolys,
+                  routePolys: halfRoutePolys,
                   nextPolys,
                   chains,
                 });
+                advanceLastPt(chains);
               }
               halfNext.delete();
               clearedCenters.delete();
@@ -992,17 +1213,26 @@ function planComponent2D(
       }
 
       if (chains.length > 0) {
-        peelSteps.push({clearedPolys, clearedPadPolys, nextPolys, chains});
+        peelSteps.push({clearedPolys, clearedPadPolys, routePolys, nextPolys, chains});
+        advanceLastPt(chains);
       }
 
       clearedCenters.delete();
       clearedCenters = nextCleared;
     }
+  };
+
+  try {
+    peelInto(comp, 0);
 
     const finalClearedPolys = crossSectionToPolys(clearedCenters);
     const finalPad = clearedCenters.offset(0.03, 'Round', 2, 16);
     const finalClearedPadPolys = crossSectionToPolys(finalPad);
     finalPad.delete();
+    const finalRouteCS = clearedCenters.offset(-0.35, 'Round', 2, 24);
+    const finalErodedPolys = crossSectionToPolys(finalRouteCS);
+    finalRouteCS.delete();
+    const finalRoutePolys = finalErodedPolys.length > 0 ? finalErodedPolys : finalClearedPolys;
 
     // Finishing profile pass around validRegion boundaries (leaving exact stockToLeaveMm):
     // For outside clearing, only finish the inner hole rings (the boss/part walls), skipping the
@@ -1021,6 +1251,7 @@ function planComponent2D(
       finishRings,
       finalClearedPolys,
       finalClearedPadPolys,
+      finalRoutePolys,
     };
   } finally {
     clearedCenters.delete();
@@ -1200,17 +1431,19 @@ export class AdaptiveGCodeEmitter {
 
   /**
    * Smart adaptive link from current position to `(tx, ty)` at `passZ`:
-   * - Respects `keepToolDown`: keeps tool down within `3 * D` through cleared area with `+0.25 mm` lift
-   *   (using fast G1 below stockTop so FluidNC never flags sub-surface rapids).
-   * - For smooth outward stepover (`<= woc * 1.25` inside `nextPolys`), feeds directly at `passZ`.
-   * - Otherwise retracts cleanly to `safeZ`, rapids to a cleared plunge point near `(tx, ty)`,
-   *   plunges in air/cleared material, and leads horizontally into `(tx, ty)`.
+   * - For smooth outward stepover (`<= woc * 1.35` inside `nextPolys`), feeds directly at `passZ`.
+   * - When `keepToolDown` is enabled: eases smoothly off the cut wall into `clearedPolys` while
+   *   lifting `+0.25 mm` off the floor, routes collision-free inside `clearedPadPolys ∩ compPolys`
+   *   (direct chord or string-pulled arc around islands/rings) at `linkFeed`, drops back to `passZ`
+   *   in cleared air, and leads horizontally into `(tx, ty)`.
+   * - Only retracts to `safeZ` when `keepToolDown` is disabled or no stay-down route fits within
+   *   `maxKeepDownDist`.
    */
   linkToCutStart(
     tx: number, ty: number, passZ: number,
     keepToolDown: boolean, maxKeepDownDist: number,
     woc: number, toolR: number,
-    clearedPolys: Poly2[], clearedPadPolys: Poly2[],
+    clearedPolys: Poly2[], clearedPadPolys: Poly2[], routePolys: Poly2[],
     nextPolys: Poly2[], compPolys: Poly2[],
   ) {
     const directDist = this.hasXY ? Math.hypot(tx - this.curX, ty - this.curY) : Infinity;
@@ -1235,28 +1468,53 @@ export class AdaptiveGCodeEmitter {
     }
 
     // Compute a safe cleared lead-in point near (tx, ty) so we never plunge vertically into uncut stock
-    const leadPt = safeClearedPointNear(tx, ty, clearedPolys, compPolys);
-    const distToLead = this.hasXY ? Math.hypot(leadPt[0] - this.curX, leadPt[1] - this.curY) : Infinity;
+    const leadPt = safeClearedPointNear(tx, ty, clearedPolys, compPolys, 0.05);
 
-    // Case 3: Keep tool down through cleared area within keep-down ratio
+    // Case 3: Ease off the cut wall + stay down at micro-lift height through cleared air
     if (
       keepToolDown
       && this.hasXY
       && this.curZ < this.safeZ - 0.5
-      && distToLead <= maxKeepDownDist
       && clearedPadPolys.length > 0
-      && isSegmentInsideBoth(this.curX, this.curY, leadPt[0], leadPt[1], clearedPadPolys, compPolys, stepSample)
     ) {
-      const liftZ = Math.max(this.curZ, passZ) + ADAPTIVE_LIFT_DISTANCE;
-      if (this.curZ < liftZ - 1e-4) {
-        this.feedZ(liftZ, this.linkFeed);
+      const easeMargin = Math.min(0.25, Math.max(0.08, woc * 0.2));
+      const easeOutPt = safeClearedPointNear(this.curX, this.curY, clearedPolys, compPolys, easeMargin);
+      const easeDist = Math.hypot(easeOutPt[0] - this.curX, easeOutPt[1] - this.curY);
+      // Allow up to 0.01 mm boundary quantization at curX/curY (from 3-decimal G-code rounding)
+      const curNearComp = pointInPolys(this.curX, this.curY, compPolys)
+        || distPointToPolys(this.curX, this.curY, compPolys) <= 0.01;
+      const easeMidX = 0.5 * (this.curX + easeOutPt[0]);
+      const easeMidY = 0.5 * (this.curY + easeOutPt[1]);
+      const easeInComp = curNearComp
+        && (pointInPolys(easeMidX, easeMidY, compPolys) || distPointToPolys(easeMidX, easeMidY, compPolys) <= 0.01)
+        && pointInPolys(easeOutPt[0], easeOutPt[1], compPolys);
+      const easeSafe = easeDist <= Math.max(woc * 1.75, 0.5) && easeInComp;
+      const route = easeSafe
+        ? routeStayDownPath(easeOutPt, leadPt, routePolys, clearedPadPolys, compPolys, stepSample, maxKeepDownDist)
+        : null;
+
+      if (easeSafe && route) {
+        {
+          const liftZ = Math.max(this.curZ, passZ) + ADAPTIVE_LIFT_DISTANCE;
+          // Smoothly ease off the cut wall into cleared air while lifting +0.25 mm off the floor
+          if (easeDist > 0.01) {
+            this.feedXYZ(easeOutPt[0], easeOutPt[1], liftZ, this.linkFeed);
+          } else if (this.curZ < liftZ - 1e-4) {
+            this.feedZ(liftZ, this.linkFeed);
+          }
+          // Glide along cleared stay-down route at liftZ
+          if (route.length >= 2) {
+            const routeSegs = fitSafeArcs2D(route, false, compPolys, ARC_TOL);
+            this.emitSegments2D(routeSegs, this.linkFeed);
+          }
+          // Descend back to passZ in cleared air and lead horizontally into the cut start
+          this.feedZ(passZ, this.plungeFeed);
+          if (Math.hypot(tx - leadPt[0], ty - leadPt[1]) > 0.01) {
+            this.feedXY(tx, ty, this.cutFeed);
+          }
+          return;
+        }
       }
-      this.feedXY(leadPt[0], leadPt[1], this.linkFeed);
-      this.feedZ(passZ, this.plungeFeed);
-      if (Math.hypot(tx - leadPt[0], ty - leadPt[1]) > 0.01) {
-        this.feedXY(tx, ty, this.cutFeed);
-      }
-      return;
     }
 
     // Case 4: Full safe retract to safeZ, rapid to cleared plunge point, plunge in air, lead-in to cut start
@@ -1309,7 +1567,9 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
   const stepoverPct = Math.max(1, Math.min(100, Number(op.stepoverPercent ?? ADAPTIVE_DEFAULT_STEPOVER)));
   const woc = Math.max(0.05, toolDia * (stepoverPct / 100));
   const keepToolDown = op.keepToolDown !== false;
-  const maxKeepDownDist = keepToolDown ? ADAPTIVE_KEEP_DOWN_RATIO * toolDia : 0;
+  const maxKeepDownDist = keepToolDown
+    ? Math.max(ADAPTIVE_KEEP_DOWN_RATIO * toolDia, ADAPTIVE_KEEP_DOWN_MIN_MM)
+    : 0;
   const message = String(op.cutDirection || 'climb').toLowerCase() == 'conventional'
     ? 'Adaptive clearing always uses climb milling.'
     : undefined;
@@ -1497,22 +1757,33 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
         const plan = remaining.splice(bestIdx, 1)[0];
 
         // --- Entry into component ---
+        const levelStepSample = Math.min(0.5, R * 0.25);
+        const tryLevelStayDown = (ex: number, ey: number, liftZ: number): boolean => {
+          if (!keepToolDown || zIdx == 0 || plans.length != 1 || emitter.curZ >= safeZ - 0.5) {
+            return false;
+          }
+          const easeOutPt = safeClearedPointNear(
+            emitter.curX, emitter.curY, plan.finalClearedPolys, plan.compPolys, Math.min(0.25, Math.max(0.08, woc * 0.2)),
+          );
+          const route = routeStayDownPath(
+            easeOutPt, [ex, ey], plan.finalRoutePolys, plan.finalClearedPadPolys, plan.compPolys,
+            levelStepSample, maxKeepDownDist,
+          );
+          if (!route) return false;
+          if (Math.hypot(easeOutPt[0] - emitter.curX, easeOutPt[1] - emitter.curY) > 0.01) {
+            emitter.feedXYZ(easeOutPt[0], easeOutPt[1], liftZ, linkFeed);
+          } else if (emitter.curZ < liftZ - 1e-4) {
+            emitter.feedZ(liftZ, linkFeed);
+          }
+          const segs = fitSafeArcs2D(route, false, plan.compPolys, ARC_TOL);
+          emitter.emitSegments2D(segs, linkFeed);
+          return true;
+        };
+
         if (plan.openAirEntry) {
           const [ex, ey] = plan.entryPt;
-          const canKeepDownBetweenLevels = keepToolDown
-            && zIdx > 0
-            && plans.length == 1
-            && emitter.curZ < safeZ - 0.5
-            && Math.hypot(ex - emitter.curX, ey - emitter.curY) <= maxKeepDownDist
-            && isSegmentInsideBoth(
-              emitter.curX, emitter.curY, ex, ey,
-              plan.finalClearedPadPolys, plan.compPolys, Math.min(0.5, R * 0.25),
-            );
-
-          if (canKeepDownBetweenLevels) {
-            const liftZ = prevLevelZ + ADAPTIVE_LIFT_DISTANCE;
-            emitter.feedZ(liftZ, linkFeed);
-            emitter.feedXY(ex, ey, linkFeed);
+          const liftZ = prevLevelZ + ADAPTIVE_LIFT_DISTANCE;
+          if (tryLevelStayDown(ex, ey, liftZ)) {
             emitter.feedZ(passZ, plungeFeed);
           } else {
             emitter.retractToSafe();
@@ -1523,21 +1794,8 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
         } else if (plan.helixCenter && plan.helixRadius != undefined) {
           const [ex, ey] = plan.entryPt;
           const rampStartZ = Math.min(clearanceZ, prevLevelZ + 0.2);
-          const canKeepDownToHelix = keepToolDown
-            && zIdx > 0
-            && plans.length == 1
-            && emitter.curZ < safeZ - 0.5
-            && Math.hypot(ex - emitter.curX, ey - emitter.curY) <= maxKeepDownDist
-            && isSegmentInsideBoth(
-              emitter.curX, emitter.curY, ex, ey,
-              plan.finalClearedPadPolys, plan.compPolys, Math.min(0.5, R * 0.25),
-            );
-
-          if (canKeepDownToHelix) {
-            const liftZ = Math.max(prevLevelZ + ADAPTIVE_LIFT_DISTANCE, rampStartZ);
-            emitter.feedZ(liftZ, linkFeed);
-            emitter.feedXY(ex, ey, linkFeed);
-          } else {
+          const liftZ = Math.max(prevLevelZ + ADAPTIVE_LIFT_DISTANCE, rampStartZ);
+          if (!tryLevelStayDown(ex, ey, liftZ)) {
             emitter.retractToSafe();
             emitter.rapidXYAtSafe(ex, ey);
           }
@@ -1582,7 +1840,7 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
               emitter.linkToCutStart(
                 startPt[0], startPt[1], passZ,
                 keepToolDown, maxKeepDownDist, woc, R,
-                step.clearedPolys, step.clearedPadPolys, step.nextPolys, plan.compPolys,
+                step.clearedPolys, step.clearedPadPolys, step.routePolys, step.nextPolys, plan.compPolys,
               );
               const segs = fitSafeArcs2D(rotated, true, plan.compPolys, ARC_TOL);
               emitter.emitSegments2D(segs, cutFeed);
@@ -1591,7 +1849,7 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
               emitter.linkToCutStart(
                 startPt[0], startPt[1], passZ,
                 keepToolDown, maxKeepDownDist, woc, R,
-                step.clearedPolys, step.clearedPadPolys, step.nextPolys, plan.compPolys,
+                step.clearedPolys, step.clearedPadPolys, step.routePolys, step.nextPolys, plan.compPolys,
               );
               const segs = fitSafeArcs2D(ch.pts, false, plan.compPolys, ARC_TOL);
               emitter.emitSegments2D(segs, cutFeed);
@@ -1619,7 +1877,7 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
           emitter.linkToCutStart(
             startPt[0], startPt[1], passZ,
             keepToolDown, maxKeepDownDist, woc, R,
-            plan.finalClearedPolys, plan.finalClearedPadPolys, plan.compPolys, plan.compPolys,
+            plan.finalClearedPolys, plan.finalClearedPadPolys, plan.finalRoutePolys, plan.compPolys, plan.compPolys,
           );
           const segs = fitSafeArcs2D(rotated, true, plan.compPolys, ARC_TOL);
           emitter.emitSegments2D(segs, cutFeed);

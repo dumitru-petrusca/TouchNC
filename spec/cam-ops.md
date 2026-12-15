@@ -239,9 +239,13 @@
   when the bore exceeds the tool diameter); `outside` clears around a boss or perimeter
   (`UseOutline = true`), with `OperationType = "Clearing"`, `FinishingProfile = true`,
   `Tolerance = 0.12`, `LiftDistance = 0.25 mm`, `StepOverPercent` (`1`–`100%`, default `20%`),
-  `StockToLeave`, and `KeepToolDownRatio` (`3.0` when `keepToolDown` is not `false`, else `0.0`).
-  Gouge checks ([R124]) retain bands `20 mm` beyond part bounds so outside leftover ([R126])
-  verifies outer walls.
+  `StockToLeave`, and `KeepToolDown` (`keepToolDown !== false`). Natively, when remaining uncut
+  material splits into disconnected lobes or corners, each lobe is cleared locally (depth-first,
+  nearest-neighbor order) before moving on; between cuts and Z levels (when `keepToolDown` is
+  enabled), the cutter eases smoothly off the wall into cleared air with a `+0.25 mm` floor lift and
+  glides along a collision-free string-pulled route through the eroded cleared interior (up to
+  `max(25·D, 200 mm)`) instead of retracting to safe Z. Gouge checks ([R124]) retain bands `20 mm`
+  beyond part bounds so outside leftover ([R126]) verifies outer walls.
   - [E84] ([R153]): on an `80 × 40 × 20 mm` block with a `Ø16 × 6 mm` circular pocket and a
     `30 × 20 × 8 mm` rectangular pocket, an `adaptive` op (`6mm flat 3FL`, `stepoverPercent = 20`,
     `stepdownMm = 3`, `stockToLeaveMm = 0.2`) clears the circular pocket with helical `G3` ramp

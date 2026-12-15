@@ -894,11 +894,91 @@ describe('nativeAdaptive ([R153], [E84])', () => {
     // Must have zero gouging into bayonet lugs or outer walls!
     expect(gougeArea).toBeLessThan(0.05);
 
+    // Must stay down across all lobes & Z levels (only initial safeZ + final retract = 2 safeZ moves)
+    const safeRetracts = countSafeZRetracts(res.gcodeLines, stockBox.top + 4.5);
+    expect(safeRetracts).toBeLessThanOrEqual(2);
+
     // Log benchmark summary for diagnostic visibility
     // eslint-disable-next-line no-console
     console.log(
       `[Body.STEP Adaptive] time=${elapsedMs.toFixed(1)}ms moves=${res.moves} cycle=${res.cycleTime} `
-      + `removed=${mesh.removedVolume.toFixed(0)}mm³ gougeArea=${gougeArea.toFixed(4)}mm²`,
+      + `safeRetracts=${safeRetracts} removed=${mesh.removedVolume.toFixed(0)}mm³ gougeArea=${gougeArea.toFixed(4)}mm²`,
     );
+  });
+
+  testBody('[R153] Body.STEP Setup 1 (tube Ø84.8/Ø65, stepdown 5.1, leave 0): finishes each bayonet lobe locally with zero mid-op retracts', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const occtimportjs = require('occt-import-js');
+    const occt = await occtimportjs();
+    const stepBytes = new Uint8Array(fs.readFileSync(bodyStepPath));
+    const occtRes = occt.ReadStepFile(stepBytes, null);
+    const model = buildStepModel(occtRes, 'Body.STEP', 'local');
+
+    const {payload: setup, stockBox} = setupFromModel(model, {
+      up: {kind: 'axis', axis: '-Y'},
+      stock: {
+        shape: 'tube',
+        mode: 'fixed',
+        diameterMm: 84.8,
+        innerDiameterMm: 65,
+        heightMm: 27,
+        marginSideMm: 0,
+        marginTopMm: 0,
+        marginBottomMm: 0,
+      },
+      originXY: 'centre',
+      originZ: 'stock-top',
+    });
+
+    const tool = flatTool(6.35, 1, 'FLAT');
+    const op: CamGenerateOpPayload = {
+      id: 1,
+      name: 'Clear bayonet recess (adaptive)',
+      type: 'adaptive',
+      toolNumber: 1,
+      faceIds: [29],
+      edgeFaces: [],
+      side: 'inside',
+      cutDirection: 'climb',
+      depthMm: 10.2,
+      stepdownMm: 5.1,
+      stepoverPercent: 20,
+      stockToLeaveMm: 0,
+      keepToolDown: true,
+      spindleRpm: 12000,
+      feedMmPerMin: 400,
+    };
+
+    const res = await generateNativeAdaptive({op, tool, setup, model});
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    const safeRetracts = countSafeZRetracts(res.gcodeLines, stockBox.top + 4.5);
+    const g0xy = res.gcodeLines.filter(l => /^G0\b.*X/.test(l)).length;
+    // eslint-disable-next-line no-console
+    console.log(`[Body.STEP ID=65] moves=${res.moves} cycle=${res.cycleTime} safeRetracts=${safeRetracts} g0xy=${g0xy}`);
+
+    const {gcodeModel, errors} = runAndValidate(setup, stockBox, tool, res);
+    expect(errors).toEqual([]);
+    expect(gcodeModel.badArcs).toEqual([]);
+
+    const mesh = await simulateStock(gcodeModel, stockBox);
+    expect(mesh.issues ?? []).toEqual([]);
+
+    const wasm = await loadManifold();
+    const cutCS = sweptCutRegion(wasm, gcodeModel, tool.diameterMm / 2, -0.05);
+    const solidAboveFloor = overhangShadowCrossSection(wasm, model, setup, -10.15, 0.05);
+    const gougeCS = cutCS.intersect(solidAboveFloor);
+    const gougeArea = gougeCS.isEmpty() ? 0 : gougeCS.area();
+    const deepGouge = gougeCS.offset(-0.02, 'Round', 2, 16);
+    const hasDeepGouge = !deepGouge.isEmpty();
+    deepGouge.delete();
+    gougeCS.delete();
+    solidAboveFloor.delete();
+    cutCS.delete();
+    expect(hasDeepGouge).toBe(false);
+    expect(gougeArea).toBeLessThan(0.15);
+    expect(safeRetracts).toBeLessThanOrEqual(2);
+    expect(g0xy).toBeLessThanOrEqual(1);
   });
 });

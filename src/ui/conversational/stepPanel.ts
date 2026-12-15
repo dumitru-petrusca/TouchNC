@@ -3706,7 +3706,11 @@ const verifyBadgeClasses: Record<DeviationVerdict | 'unverified', ReturnType<typ
 };
 
 const verifyDialogClass = cssClass("camVerifyDialog", css`
-  width: min(520px, 92vw);
+  width: min(560px, 92vw);
+`)
+
+cssClass("camVerifyDialog .title", css`
+  font-size: 2.1rem;
 `)
 
 const verifyDialogBodyClass = cssClass("camVerifyDialogBody", css`

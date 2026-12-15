@@ -22,6 +22,7 @@ export const modalClass = cssClass("modal", css`
 /** The dialog box: header, body and footer stacked. */
 export const contentClass = cssClass("content", css`
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto;
   gap: 14px;
   border: 2px solid #337AB7;
@@ -51,9 +52,10 @@ export const contentLargeClass = cssClass("contentLarge", css`
 
 export const titleRowClass = cssClass("titleRow", css`
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
   max-width: 100%;
+  min-width: 0;
 `)
 
 /** The header bar: optional badge, title, optional subtitle, and optional items on the right. */
@@ -70,10 +72,14 @@ export const titleClass = cssClass("title", css`
   color: var(--text);
   text-align: left;
   box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
 `)
 
 export const titleTextClass = cssClass("titleText", css`
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
 `)
 
 /** Muted text right after the title (item count, machine name...). */
