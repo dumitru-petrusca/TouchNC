@@ -262,7 +262,7 @@ describe('SimPlayer [R156] [R157]', () => {
   });
 });
 
-describe('SimPlayer cutting load [R164] [R165] [R166]', () => {
+describe('SimPlayer cutting load [R165] [R166]', () => {
   /** Distinct per-move loads: power i + 1 W, MRR 10 × that. */
   function fakeLoads(n: number): MoveLoads {
     const power = Float32Array.from({length: n}, (_, i) => i + 1);
@@ -272,7 +272,7 @@ describe('SimPlayer cutting load [R164] [R165] [R166]', () => {
     };
   }
 
-  test('[E99] [R164] the gauge follows the move being cut during playback', () => {
+  test('[R166] the current move\'s load follows playback', () => {
     const {player, states, tick} = makeHarness();
     const model = buildModel(MULTI_OP, ORIGIN);
     player.load(model, STOCK);

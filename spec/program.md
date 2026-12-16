@@ -19,14 +19,15 @@
 | [U33] | Layer visibility toggles | `Show toolpaths` | [R53] |
 | [U34] | Stock simulation toggle | `Show the stock after material removal` | [R55], [R56] |
 | [U35] | Stock settings dialog | `Stock and simulation settings` | [R54], [R55], [R56], [R57] |
-| [U71] | Simulation playback bar | `#sim-bar` | [R155], [R156], [R157], [R164], [R166] |
+| [U71] | Simulation playback bar | `#sim-bar` | [R155], [R156], [R157], [R166] |
 | [U72] | (removed 2026-12-16: replaced by [R166]) |  |  |
-| [U73] | Cutting load gauge | `#sim-load` | [R164], [R165], [R167] |
-| [U74] | Hot spots dialog | `Hot spots` | [R164], [R165], [R167] |
+| [U73] | (removed 2026-12-16: load gauge dropped) |  |  |
+| [U74] | Hot spots dialog | `Hot spots` | [R165], [R167], [R168] |
 | [U75] | (removed 2026-12-16: replaced by [R166]) |  |  |
 | [U76] | Load chart button | `#sim-load-chart` | [R166], [R167] |
-| [U77] | Load chart | `#load-chart` | [R166], [R167], [R168] |
+| [U77] | Load chart | `#load-chart` | [R165], [R166], [R167], [R168] |
 | [U78] | Spindle limit button | `#load-limit` | [R168] |
+| [U79] | Hot spots button | `#load-hot-spots` | [R165], [R167] |
 
 ## Behavior
 ### Loading, safety guards, running and overrides
@@ -228,12 +229,8 @@
     playback stops, `#sim-bar` hides, passive live Dexel carving tracks live machine position and SD
     progress, and returning to `Idle` restores static finished stock and `#sim-bar`.
 - [R163] (removed 2026-12-16: replaced by [R166])
-- [R164] Once the program's cutting loads are known ([R160], [R167]), [U73] shows in [U71] and reads
-  `<P> W · <MRR> mm³/min` for the move being cut while playback is active, on its [P8] colour, and
-  `— W` otherwise; tapping it opens [U74].
-  - [E99] ([R164]): playing [E95] during the slot move → `140 W · 12000 mm³/min` (rounded); after
-    `#sim-reset` → `— W`.
-- [R165] [U74] lists up to `5` moves with the highest `P > 0`, highest first, as
+- [R164] (removed 2026-12-16: the load gauge was dropped; the load chart shows the load)
+- [R165] [U79] (`Hot spots`, in [U77]'s header) opens [U74], which lists up to `5` moves with the highest `P > 0`, highest first, as
   `Line <n> · <P> W · <MRR> mm³/min · ae <x>% · <op name>` (`ae` only for moves with an XY length,
   op name when known), or `No cutting load`. Tapping a row closes it, pauses and jumps live playback
   to the start of that move.
@@ -251,18 +248,18 @@
 - [R167] Loads are computed on demand: 2.5D programs ([R55]) start a background height grid only
   when [U77] is first opened (or a program is loaded while it is open), showing
   `Computing load… <n>%` in its header until done; 3D programs ([R56]) take them from their stock
-  simulation (`Computing load…` until it finishes). [U73] and [U74] appear once loads are known. A
+  simulation (`Computing load…` until it finishes). [U79] appears once loads are known. A
   stock too large for the grid shows `Load not available: stock too large`.
   Timing: asynchronous (Web Worker); progress updates at least every `2 %` of the toolpath.
-  Order: the chart, [U73] and [U74] update together when the result arrives.
+  Order: the chart and [U79] update together when the result arrives.
   Overlap: loading another program, or changing the stock, discards a computation in progress.
   Failure: a failed computation shows `Load not available`; playback is unaffected.
   - [E103] ([R167]): loading a 2.5D program runs no height grid; tapping `Load` starts it, the
-    header shows `Computing load… 0%` … and then the chart, [U73] and [U74].
+    header shows `Computing load… 0%` … and then the chart and [U79].
 - [R168] [U78] in [U77]'s header reads `Limit <W> W` (or `Set limit`); tapping it opens the float
   numpad ([R38]) to set the spindle power limit (blank or `0` clears it), stored in
   `localStorage['touchnc.spindleLimitW']`. With a limit, [U77] draws it as a line and the part of
-  each bar above it red ([P8]), and the gauge ([R164]) ramps up to it.
+  each bar above it red ([P8]), and [U74] rows ramp up to it.
   - [E104] ([R168]): entering `100` → [U78] reads `Limit 100 W`, `touchnc.spindleLimitW` is `100`,
     bars above `100 W` turn red, and a reload keeps the limit.
 

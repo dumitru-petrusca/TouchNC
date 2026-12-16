@@ -197,7 +197,10 @@ export class LoadChart {
   private limit?: number
   private dragging = false
 
-  constructor(private readonly hooks: LoadChartHooks, limitButton: HTMLButtonElement, className: Record<string, string>) {
+  constructor(
+    private readonly hooks: LoadChartHooks, limitButton: HTMLButtonElement, className: Record<string, string>,
+    headerButtons: HTMLElement[] = [],
+  ) {
     this.element = document.createElement('div');
     this.element.id = 'load-chart';
     this.element.className = className.panel;
@@ -210,7 +213,7 @@ export class LoadChart {
     this.status.id = 'load-chart-status';
     this.status.className = className.status;
     this.limitButton = limitButton;
-    header.append(this.opLabel, this.status, limitButton);
+    header.append(this.opLabel, this.status, ...headerButtons, limitButton);
     const plot = document.createElement('div');
     plot.className = className.plot;
     this.canvas = document.createElement('canvas');

@@ -71,7 +71,7 @@ class ToolPathDisplay {
   private simInfo?: HTMLElement
   private simResetBtn?: HTMLButtonElement
   private simChartBtn?: HTMLButtonElement
-  private simLoadBtn?: HTMLButtonElement
+  private hotSpotsBtn?: HTMLButtonElement
   private chart?: LoadChart
   /** The load chart is open ([R166]); kept across files. */
   private chartOpen = false
@@ -137,10 +137,13 @@ class ToolPathDisplay {
     this.simBar = this.buildSimBar();
     root.appendChild(this.simBar);
     const limitBtn = button('load-limit', '', 'Spindle power limit: tap to change', () => this.editLimit(), '', chartLimitBtnClass);
+    const hotBtn = button('load-hot-spots', 'Hot spots', 'Moves with the highest cutting load', () => this.openHotSpots(), '', chartHotBtnClass);
+    hotBtn.style.display = 'none';
+    this.hotSpotsBtn = hotBtn;
     this.chart = new LoadChart({seek: move => this.player.jumpToMove(move)}, limitBtn, {
       panel: chartPanelClass.name, header: chartHeaderClass.name, op: chartOpClass.name, status: chartStatusClass.name,
       plot: chartPlotClass.name, canvas: chartCanvasClass.name, cursor: chartCursorClass.name,
-    });
+    }, [hotBtn]);
     this.chart.setLimit(this.limit);
     root.appendChild(this.chart.element);
     this.player.setProgramLocked(PROGRAM_LOCKED_STATES.includes(currentState.name));
@@ -720,12 +723,9 @@ class ToolPathDisplay {
 
     const chart = button('sim-load-chart', 'Load', 'Show the cutting load chart',
       () => this.toggleLoadChart(), '', simChartBtnClass);
-    const load = button('sim-load', '', 'Cutting load of the current move; tap for the hot spots',
-      () => this.openHotSpots(), '', simLoadBtnClass);
 
-    bar.append(prev, play, next, speed, scrub, info, chart, load, reset);
+    bar.append(prev, play, next, speed, scrub, info, chart, reset);
     this.simChartBtn = chart;
-    this.simLoadBtn = load;
     this.simPrevBtn = prev;
     this.simPlayBtn = play;
     this.simNextBtn = next;
@@ -790,16 +790,8 @@ class ToolPathDisplay {
       setToggled(this.simChartBtn, this.chartOpen);
     }
     this.chart?.setCursor(state.active ? state.currentTimeSec : undefined);
-    if (this.simLoadBtn) {
-      this.simLoadBtn.style.display = state.hasLoads ? '' : 'none';
-      const power = state.load ? formatWatts(state.load.power) : '\u2014 W';
-      const mrr = state.load ? formatMrr(state.load.mrr) : '';
-      const text = `${power}${mrr ? ` \u00b7 ${mrr}` : ''}`;
-      if (this.simLoadBtn.textContent != text) {
-        this.simLoadBtn.textContent = text;
-      }
-      this.simLoadBtn.style.background = state.load ? loadCss(state.load.power, this.limit ?? state.loadMax) : '';
-      this.simLoadBtn.style.color = state.load ? '#000' : '';
+    if (this.hotSpotsBtn) {
+      this.hotSpotsBtn.style.display = state.hasLoads ? '' : 'none';
     }
   }
 
@@ -1040,17 +1032,14 @@ const simChartBtnClass = cssClass("simChartBtn", css`
   white-space: nowrap;
 `)
 
-/** The live load gauge ([R164]): current move's power and MRR, coloured by the load ramp. */
-const simLoadBtnClass = cssClass("simLoadBtn", css`
+/** The chart header's Hot spots button ([R165]). */
+const chartHotBtnClass = cssClass("loadChartHot", css`
   width: auto;
-  min-width: 88px;
-  height: 36px;
+  height: 26px;
   padding: 0 8px;
   flex-shrink: 0;
   border-radius: 4px;
-  font-size: 1.3rem;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+  font-size: var(--text-small);
 `)
 
 const chartPanelClass = cssClass("loadChart", css`

@@ -51,7 +51,7 @@ export interface SimPlayerState {
   opName: string
   /** True when cutting loads are known for the program ([R160]). */
   hasLoads: boolean
-  /** Load of the current move while playback is active ([R164]). */
+  /** Load of the current move while playback is active ([R166]). */
   load?: { power: number, mrr: number, moveIndex: number }
   /** Top of the load colour scale (W). */
   loadMax: number

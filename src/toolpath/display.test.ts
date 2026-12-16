@@ -972,7 +972,7 @@ describe('live simulation playback bar [U71] [R156] [R157]', () => {
   });
 });
 
-describe('cutting load chart, gauge and hot spots [R164] [R165] [R166] [R167] [R168]', () => {
+describe('cutting load chart and hot spots [R165] [R166] [R167] [R168]', () => {
   const PROGRAM = (tool: string) => [
     '(STOCK L=100 W=50 H=10)',
     `(TOOL T1 TYPE=${tool} D=10)`,
@@ -1019,11 +1019,12 @@ describe('cutting load chart, gauge and hot spots [R164] [R165] [R166] [R167] [R
     expect(mockSimulateGrid).not.toHaveBeenCalled();
     const chartBtn = root.querySelector('#sim-load-chart') as HTMLButtonElement;
     const chart = root.querySelector('#load-chart') as HTMLElement;
-    const gauge = root.querySelector('#sim-load') as HTMLButtonElement;
+    const hot = root.querySelector('#load-hot-spots') as HTMLButtonElement;
     const status = root.querySelector('#load-chart-status') as HTMLElement;
+    expect(root.querySelector('#sim-load')).toBeNull();  // no load gauge in the playback bar
     expect(chartBtn.textContent).toBe('Load');
     expect(chart.style.display).toBe('none');
-    expect(gauge.style.display).toBe('none');
+    expect(hot.style.display).toBe('none');
 
     chartBtn.click();
     expect(isToggled(chartBtn)).toBe(true);
@@ -1037,8 +1038,7 @@ describe('cutting load chart, gauge and hot spots [R164] [R165] [R166] [R167] [R
     resolve(undefined);
     await jest.advanceTimersByTimeAsync(0);
     expect(status.textContent).toBe('');
-    expect(gauge.style.display).toBe('');
-    expect(gauge.textContent).toBe('\u2014 W');
+    expect(hot.style.display).toBe('');
 
     // closing and reopening does not compute again
     chartBtn.click();
@@ -1057,7 +1057,7 @@ describe('cutting load chart, gauge and hot spots [R164] [R165] [R166] [R167] [R
     await runSimulation();
     expect(mockSimulateGrid).toHaveBeenCalledTimes(1);
     expect(status.textContent).toBe('');
-    expect((root.querySelector('#sim-load') as HTMLElement).style.display).toBe('');
+    expect((root.querySelector('#load-hot-spots') as HTMLElement).style.display).toBe('');
   });
 
   test('[R167] a stock too large for the grid says so', async () => {
@@ -1116,9 +1116,6 @@ describe('cutting load chart, gauge and hot spots [R164] [R165] [R166] [R167] [R
     mockNumpad.last.set('100');
     expect(limitBtn.textContent).toBe('Limit 100 W');
     expect(localStorage.getItem(LIMIT_KEY)).toBe('100');
-    // the gauge ramps up to the limit: 80 W of 100 W
-    first.display.simPlayer().jumpToMove(first.display.simPlayer().program!.moves.findIndex((m: any) => m.line == 10));
-    expect((first.root.querySelector('#sim-load') as HTMLElement).style.background).toBe(loadCss(80, 100).replace(/,\s*/g, ', '));
 
     document.body.replaceChildren();
     const second = await mounted(BALL_SLOT);
@@ -1134,32 +1131,12 @@ describe('cutting load chart, gauge and hot spots [R164] [R165] [R166] [R167] [R
     expect(localStorage.getItem(LIMIT_KEY)).toBeNull();
   });
 
-  test('[E99] [R164] the gauge shows the current move\'s load while playing, and `\u2014 W` otherwise', async () => {
-    mockSimulateGrid.mockImplementation((model: any) => Promise.resolve(gridMesh(model)));
-    const {root, display} = await mounted(BALL_SLOT);
-    const gauge = root.querySelector('#sim-load') as HTMLButtonElement;
-    expect(gauge.style.display).toBe('none');
-    await runSimulation();
-    expect(gauge.style.display).toBe('');
-    expect(gauge.textContent).toBe('\u2014 W');
-    const player = display.simPlayer();
-    const slot = player.program!.moves.findIndex((m: any) => m.line == 10);
-    player.jumpToMove(slot);
-    expect(gauge.textContent).toBe('80 W \u00b7 8000 mm\u00b3/min');
-    expect(gauge.style.background).toBe(loadCss(80, 80).replace(/,\s*/g, ', '));
-    player.jumpToMove(slot - 1);
-    expect(gauge.textContent).toBe('70 W \u00b7 7000 mm\u00b3/min');
-    (root.querySelector('#sim-reset') as HTMLButtonElement).click();
-    expect(gauge.textContent).toBe('\u2014 W');
-    expect(gauge.style.background).toBe('');
-  });
-
-  test('[E100] [R165] tapping the gauge lists the hot spots; a row jumps playback to that move', async () => {
+  test('[E100] [R165] the chart\'s Hot spots button lists the hot spots; a row jumps playback to that move', async () => {
     mockSimulateGrid.mockImplementation((model: any) => Promise.resolve(gridMesh(model)));
     const {root, display} = await mounted(BALL_SLOT);
     await runSimulation();
-    (root.querySelector('#sim-load') as HTMLButtonElement).click();
-    const dialog = [...document.body.children].find(e => e.textContent?.includes('Hot spots')) as HTMLElement;
+    (root.querySelector('#load-hot-spots') as HTMLButtonElement).click();
+    const dialog = [...document.body.children].find(e => e !== root && e.textContent?.includes('Hot spots')) as HTMLElement;
     expect(dialog).toBeDefined();
     const rows = [...dialog.querySelectorAll('button')].filter(b => b.textContent?.startsWith('Line'));
     expect(rows.map(r => r.textContent)).toEqual([
@@ -1171,7 +1148,7 @@ describe('cutting load chart, gauge and hot spots [R164] [R165] [R166] [R167] [R
     expect(display.isSimulating()).toBe(true);
     expect(display.simPlayer().isPlaying).toBe(false);
     expect(display.simPlayer().getState().load!.power).toBe(80);
-    expect([...document.body.children].some(e => e.textContent?.includes('Hot spots'))).toBe(false);
+    expect([...document.body.children].some(e => e !== root && e.textContent?.includes('Hot spots'))).toBe(false);
   });
 
   test('[R165] no cutting load: the dialog says so', async () => {
@@ -1182,8 +1159,8 @@ describe('cutting load chart, gauge and hot spots [R164] [R165] [R166] [R167] [R
     });
     const {root} = await mounted(BALL_SLOT);
     await runSimulation();
-    (root.querySelector('#sim-load') as HTMLButtonElement).click();
-    const dialog = [...document.body.children].find(e => e.textContent?.includes('Hot spots')) as HTMLElement;
+    (root.querySelector('#load-hot-spots') as HTMLButtonElement).click();
+    const dialog = [...document.body.children].find(e => e !== root && e.textContent?.includes('Hot spots')) as HTMLElement;
     expect(dialog.textContent).toContain('No cutting load');
   });
 });
