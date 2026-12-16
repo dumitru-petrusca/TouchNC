@@ -64,16 +64,27 @@
   cutter radius trim cleanly without gouging), verify a 3D collision-free vertical entry/retract
   corridor and shank clearance against the STEP solid, plunge at the entry point, feed radially
   across Z levels (`z_floor` to `z_ceiling − fluteLengthMm`) and radial passes—natively ([R159])
+  balancing radial stepover on full-flute top Z passes when subsequent Z stepdowns are shallower
+  (never exceeding `stepoverPercent`), morphologically rounding concave corners (`(cs ⊖ B_r) ⊕ B_r ∩ cs`)
+  on main radial passes and peeling each remaining concave corner locally via a constant-engagement
+  radius schedule down to `< 0.02 mm` cusp (guarding fitted arcs against cavity overshoot),
   bridging short shank-clear corner gaps along the offset cavity loop into continuous curves,
-  ordering remaining chains by nearest neighbour, linking directly through the open cavity (or via
-  minimal pull-in waypoints with extra wall and shank clearance, falling back to the entry point
-  when not provably clear), and stepping down axially only at a verified vertical-clear point—and
-  return to the entry point once at the end before lifting `Z` (any collision or blocked entry
-  returns an error).
+  ordering remaining chains by nearest neighbour, trimming/fast-linking (`(LINK)`) already-cleared
+  open-air sections from same-setup IPW (`restMachining !== false`, [R159]) and proven cleared cavity
+  interiors, linking directly through the open cavity (or via minimal pull-in waypoints with extra
+  wall and shank clearance, falling back to the entry point when not provably clear), and stepping
+  down axially only at a verified vertical-clear point—and return to the entry point once at the end
+  before lifting `Z` (any collision or blocked entry returns an error).
   - [E55] ([R118]): a `16mm woodruff 4mm` (`SD=6 mm`) slot in a `5.2 mm` tall, `3.5 mm` deep
     internal undercut off an open bore plunges in the bore, cuts 2 Z levels in radial arc passes,
     and returns to the bore before lifting `Z`; a `6 mm` thick cutter, colliding shank, or blocked
     entry returns an error.
+  - [E109] ([R118]): `Body.STEP` embedded Ops 1 (`adaptive`) + 2 (`slot`, `T2 Ø15.32 × 2.35 mm`
+    Woodruff, `8 %` stepover, `400 mm/min`, 3 Z levels `-7.35`, `-8.78`, `-10.20`) → concave-corner
+    peeling, top-Z axial/radial balancing, and IPW open-air fast-linking reduce Op 2 peak cutting
+    power from `51.6 W` (`31.6 W` for `≥ 0.5 mm³`) to `≤ 20 W` (`~19.2 W`, peak / time-weighted
+    median `≤ 2.2 ×` vs `10.1 ×`), shorten Op 2 cycle time from `272 s` to `≤ 210 s` (`~186 s`),
+    and pass with `0` gouge, `≥ 99 %` leftover in tolerance (`100 %`), and `0` validator errors.
 - [R121] `pocket` operations generate G-code natively ([R159]; FreeCAD reference
   `Path.Op.PocketShape`, [R116]): accepting horizontal floor faces (filtering redundant sidewalls of
   selected floors), vertical walls (blind or through), or closed edge loops; using concentric
@@ -330,7 +341,10 @@
     `0.25·D` overlap for `pocket`/`face`, open-air plunges, and per-IPW-key plan caching across Z
     levels); `contour` skips only intermediate upper Z levels strictly above `finalZ` whose entire
     swept stock band is already cleared (never fragmenting wall loops or skipping `finalZ` / spring
-    passes); other finish/feature ops machine their full target while still recording cuts into IPW.
+    passes); undercut `slot` ([R118]) intersects prior cleared IPW across the Woodruff slab
+    `[z, z + fluteLengthMm]` to measure actual radial stock protrusion, skip cleared corner pockets,
+    and fast-link (`(LINK)`) cleared open-air spans; other finish/feature ops machine their full
+    target while still recording cuts into IPW.
     Single-op native previews include preceding setup ops as `contextOnly` so rest machining matches
     full-setup generation.
   - [E93] ([R159]): on `Body.STEP` (`-Y` up, `Ø84.8 / Ø59.1` tube stock), an all-native plan

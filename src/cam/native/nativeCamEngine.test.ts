@@ -864,4 +864,58 @@ describe('Same-setup IPW rest machining ([R159], [R153], [R121], [R147])', () =>
     const seconds = estimateJobTime(sim.gcodeModel, {x: 5000, y: 5000, z: 5000}).total;
     expect(seconds).toBeLessThanOrEqual(362 * 1.05);  // 6:02 before the lead-in ramps
   }, 60_000);
+
+  test('[E109] [R118] Body.STEP embedded Ops 1 + 2 undercut slot eliminates concave-corner load spikes, trims air, and passes zero gouge & leftover', async () => {
+    if (!fs.existsSync(BODY_STEP)) return;
+    const bytes = new Uint8Array(fs.readFileSync(BODY_STEP));
+    const occt = await occtImportJs();
+    const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'Body.STEP', 'local');
+    const embedded = readEmbeddedPlan(bytes, model);
+    expect(embedded.status).toBe('ok');
+    if (embedded.status != 'ok') return;
+
+    const twoOpPlan = {...embedded.plan, operations: embedded.plan.operations.slice(0, 2)};
+    expect(twoOpPlan.operations[1].type).toBe('slot');
+    const sim = await simulatePlanOperations(twoOpPlan, twoOpPlan.operations, model, bytes, {
+      gougeCheck: true,
+      deviationCheck: true,
+      simulate: (m, s) => simulateGrid(m, s, {loads: true}),
+    });
+    expect(sim.ok).toBe(true);
+    if (!sim.ok) return;
+
+    // Zero gouge, >= 99% leftover in tolerance, 0 FluidNC validator errors
+    expect(sim.gouge?.operations?.[1]?.volumeMm3).toBe(0);
+    expect(sim.gouge?.operations?.[1]?.maxDepthMm ?? 0).toBeLessThanOrEqual(0.03);
+    const op2Dev = sim.deviations?.find(d => d.opId == twoOpPlan.operations[1].id);
+    expect(op2Dev?.verdict).toBe('pass');
+    expect(op2Dev?.leftover?.inTolPercent ?? 0).toBeGreaterThanOrEqual(99);
+    const valIssues = validateProgram(sim.gcode, sim.gcodeModel, sim.stockBox);
+    expect(valIssues.filter(i => i.severity == 'error')).toEqual([]);
+
+    // Op 2 cutting-load distribution & cycle time
+    const load = sim.stockMesh.load!;
+    const op2 = sim.gcodeModel.operations[1];
+    const op2Cut: number[] = [];
+    let op2TotalSec = 0;
+    for (let i = op2.startMove; i < op2.endMove; i++) {
+      op2TotalSec += load.seconds[i];
+      if (load.volume[i] > 0 && load.power[i] > 0) op2Cut.push(i);
+    }
+    op2Cut.sort((a, b) => load.power[a] - load.power[b]);
+    const cutSec = op2Cut.reduce((a, i) => a + load.seconds[i], 0);
+    let acc = 0;
+    let median = 0;
+    for (const i of op2Cut) {
+      acc += load.seconds[i];
+      if (acc >= cutSec / 2) {
+        median = load.power[i];
+        break;
+      }
+    }
+    const peakAll = load.power[op2Cut[op2Cut.length - 1]];
+    expect(peakAll).toBeLessThanOrEqual(20);             // was 51.6 W before concave-corner peeling & Z balancing
+    expect(peakAll / median).toBeLessThanOrEqual(2.2);   // was 10.1x (51.6 W vs 5.1 W)
+    expect(op2TotalSec).toBeLessThanOrEqual(240);        // was 272.2 s before IPW open-air trimming & fast-linking
+  }, 60_000);
 });
