@@ -19,13 +19,13 @@
 | [U33] | Layer visibility toggles | `Show toolpaths` | [R53] |
 | [U34] | Stock simulation toggle | `Show the stock after material removal` | [R55], [R56] |
 | [U35] | Stock settings dialog | `Stock and simulation settings` | [R54], [R55], [R56], [R57] |
-| [U71] | Simulation playback bar | `#sim-bar` | [R155], [R156], [R157], [R166] |
+| [U71] | Simulation playback bar | `#sim-bar` | [R155], [R156], [R157], [R165], [R166], [R167], [R168], [R169] |
 | [U72] | (removed 2026-12-16: replaced by [R166]) |  |  |
 | [U73] | (removed 2026-12-16: load gauge dropped) |  |  |
 | [U74] | Hot spots dialog | `Hot spots` | [R165], [R167], [R168] |
 | [U75] | (removed 2026-12-16: replaced by [R166]) |  |  |
 | [U76] | Load chart button | `#sim-load-chart` | [R166], [R167] |
-| [U77] | Load chart | `#load-chart` | [R165], [R166], [R167], [R168] |
+| [U77] | Load chart | `#load-chart` | [R165], [R166], [R167], [R168], [R169] |
 | [U78] | Spindle limit button | `#load-limit` | [R168] |
 | [U79] | Hot spots button | `#load-hot-spots` | [R165], [R167] |
 
@@ -230,34 +230,39 @@
     progress, and returning to `Idle` restores static finished stock and `#sim-bar`.
 - [R163] (removed 2026-12-16: replaced by [R166])
 - [R164] (removed 2026-12-16: the load gauge was dropped; the load chart shows the load)
-- [R165] [U79] (`Hot spots`, in [U77]'s header) opens [U74], which lists up to `5` moves with the highest `P > 0`, highest first, as
+- [R165] [U79] (`Hot spots`, in [U71] while [U77] is shown) opens [U74], which lists up to `5` moves
+  with the highest `P > 0`, highest first, as
   `Line <n> · <P> W · <MRR> mm³/min · ae <x>% · <op name>` (`ae` only for moves with an XY length,
   op name when known), or `No cutting load`. Tapping a row closes it, pauses and jumps live playback
   to the start of that move.
   - [E100] ([R165]): [E95] → `Line 5 · 140 W · 12000 mm³/min · ae 100%` then `Line 4 · 79 W · …`;
     tapping line 5 puts the cutter at `X10 Y25 Z-2` with playback paused.
-- [R166] [U76] (`Load`, in [U71]) shows or hides [U77] above [U71]: a strip chart of `P` (y, from
-  `0` to `10 %` above the peak or the limit) against playback time (x, [R156] timeline), the highest
-  `P` per pixel column drawn as bars, each operation a shaded band whose name shows in the chart's
-  header under the pointer or the last tap, and a cursor at the playback time while playback is
-  active. Tapping or dragging on it jumps playback to the start of the move at that time ([R165]).
+- [R166] [U77] is shown above [U71] by default; [U76] (`Load`, in [U71]) hides or shows it, kept in
+  `localStorage['touchnc.loadChartOpen']` (`'0'` = hidden). [U77] plots `P` (y, `0` to `10 %` above
+  the peak or the limit) against playback time (x, [R156]): the highest `P` per pixel column as
+  bars, operations as shaded bands, and a cursor at the playback time while playback is active.
+  Tapping or dragging on it jumps playback to the start of the move at that time.
   - [E98] (removed 2026-12-16: replaced by [R166])
-  - [E102] ([R166]): [U77] open on a two-op program, tapping at `75 %` of its width → playback
-    pauses at the start of the move running at `75 %` of the time, the header names op 2, the cursor
-    at `75 %`.
-- [R167] Loads are computed on demand: 2.5D programs ([R55]) start a background height grid only
-  when [U77] is first opened (or a program is loaded while it is open), showing
-  `Computing load… <n>%` in its header until done; 3D programs ([R56]) take them from their stock
-  simulation (`Computing load…` until it finishes). [U79] appears once loads are known. A
-  stock too large for the grid shows `Load not available: stock too large`.
+  - [E102] ([R166], [R169]): [U77] open on a two-op program, tapping at `75 %` of its width →
+    playback pauses at the start of the move running at `75 %` of the time, `#sim-info` names op 2,
+    the cursor at `75 %`.
+- [R169] While [U77] is shown, `#sim-info` names the operation under the pointer (or the last tap)
+  on [U77] until the pointer leaves, and [U77] replaces `#sim-scrub` once it has loads (`#sim-scrub`
+  is shown otherwise).
+- [R167] Loads are computed while [U77] is shown: 2.5D programs ([R55]) start a background height
+  grid when a program is loaded with [U77] shown (the default) or when [U77] is first shown, showing
+  `Computing load… <n>%` in `#load-chart-status` (in [U71]) until done; 3D programs ([R56]) take
+  them from their stock simulation (`Computing load…` until it finishes). [U79] appears once loads
+  are known. A stock too large for the grid shows `Load not available: stock too large`.
   Timing: asynchronous (Web Worker); progress updates at least every `2 %` of the toolpath.
   Order: the chart and [U79] update together when the result arrives.
   Overlap: loading another program, or changing the stock, discards a computation in progress.
   Failure: a failed computation shows `Load not available`; playback is unaffected.
-  - [E103] ([R167]): loading a 2.5D program runs no height grid; tapping `Load` starts it, the
-    header shows `Computing load… 0%` … and then the chart and [U79].
-- [R168] [U78] in [U77]'s header reads `Limit <W> W` (or `Set limit`); tapping it opens the float
-  numpad ([R38]) to set the spindle power limit (blank or `0` clears it), stored in
+  - [E103] ([R167]): loading a 2.5D program with [U77] shown starts the height grid, [U71] shows
+    `Computing load… 0%` … and then the chart replaces `#sim-scrub` and [U79] appears; with [U77]
+    hidden, nothing runs until `Load` is tapped.
+- [R168] [U78] (in [U71] while [U77] is shown) reads `Limit <W> W` (or `Set limit`); tapping it
+  opens the float numpad ([R38]) to set the spindle power limit (blank or `0` clears it), stored in
   `localStorage['touchnc.spindleLimitW']`. With a limit, [U77] draws it as a line and the part of
   each bar above it red ([P8]), and [U74] rows ramp up to it.
   - [E104] ([R168]): entering `100` → [U78] reads `Limit 100 W`, `touchnc.spindleLimitW` is `100`,

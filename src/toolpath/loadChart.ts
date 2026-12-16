@@ -183,37 +183,32 @@ export function drawLoadChart(ctx: ChartContext, data: ChartData, columns: Float
 export interface LoadChartHooks {
   /** Tap or drag on the chart: seek playback to this move ([R167]). */
   seek: (moveIndex: number) => void
+  /** The operation under the pointer, or undefined when the pointer leaves ([R166]). */
+  hover?: (opName: string | undefined) => void
 }
 
-/** The chart panel: header (operation under the pointer, status, the limit button [R168]) above the canvas and cursor. */
+/**
+ * The chart panel: canvas and cursor ([R166]). The host places `status` and the limit button
+ * ([R168]) in the playback bar and shows the operation under the pointer via `hooks.hover`.
+ */
 export class LoadChart {
   readonly element: HTMLElement
   readonly canvas: HTMLCanvasElement
   readonly cursor: HTMLElement
-  readonly opLabel: HTMLElement
   readonly status: HTMLElement
   readonly limitButton: HTMLButtonElement
   private data?: ChartData
   private limit?: number
   private dragging = false
 
-  constructor(
-    private readonly hooks: LoadChartHooks, limitButton: HTMLButtonElement, className: Record<string, string>,
-    headerButtons: HTMLElement[] = [],
-  ) {
+  constructor(private readonly hooks: LoadChartHooks, limitButton: HTMLButtonElement, className: Record<string, string>) {
     this.element = document.createElement('div');
     this.element.id = 'load-chart';
     this.element.className = className.panel;
-    const header = document.createElement('div');
-    header.className = className.header;
-    this.opLabel = document.createElement('span');
-    this.opLabel.id = 'load-chart-op';
-    this.opLabel.className = className.op;
     this.status = document.createElement('span');
     this.status.id = 'load-chart-status';
     this.status.className = className.status;
     this.limitButton = limitButton;
-    header.append(this.opLabel, this.status, ...headerButtons, limitButton);
     const plot = document.createElement('div');
     plot.className = className.plot;
     this.canvas = document.createElement('canvas');
@@ -224,7 +219,7 @@ export class LoadChart {
     this.cursor.className = className.cursor;
     this.cursor.style.display = 'none';
     plot.append(this.canvas, this.cursor);
-    this.element.append(header, plot);
+    this.element.append(plot);
 
     const timeAt = (e: MouseEvent) => {
       const r = this.canvas.getBoundingClientRect();
@@ -257,6 +252,9 @@ export class LoadChart {
     const stop = () => this.dragging = false;
     this.canvas.addEventListener('pointerup', stop);
     this.canvas.addEventListener('pointercancel', stop);
+    this.canvas.addEventListener('pointerleave', () => {
+      if (!this.dragging) this.hooks.hover?.(undefined);
+    });
   }
 
   private seekTo(t: number) {
@@ -267,10 +265,10 @@ export class LoadChart {
     this.hooks.seek(moveAtTime(this.data.ends, t));
   }
 
-  /** Shows the name of the operation running at time t in the header ([R166]). */
+  /** Reports the name of the operation running at time t to the host ([R166]). */
   showOp(t: number) {
     const band = this.data?.bands.find(b => t >= b.t0 && t < b.t1) ?? this.data?.bands[this.data.bands.length - 1];
-    this.opLabel.textContent = band?.name ?? '';
+    this.hooks.hover?.(band?.name);
   }
 
   setData(data: ChartData | undefined) {

@@ -74,7 +74,8 @@ class ToolPathDisplay {
   private hotSpotsBtn?: HTMLButtonElement
   private chart?: LoadChart
   /** The load chart is open ([R166]); kept across files. */
-  private chartOpen = false
+  private chartOpen = localStorage.getItem('touchnc.loadChartOpen') != '0'
+  private hoverOp?: string
   private material: Material = materialKc()
   /** Cutting loads of the current program ([R160]): none yet, being computed, ready or failed. */
   private loadState: 'none' | 'computing' | 'ready' | 'failed' = 'none'
@@ -134,17 +135,23 @@ class ToolPathDisplay {
     this.status.className = statusClass.name;
     root.appendChild(this.status);
 
-    this.simBar = this.buildSimBar();
-    root.appendChild(this.simBar);
     const limitBtn = button('load-limit', '', 'Spindle power limit: tap to change', () => this.editLimit(), '', chartLimitBtnClass);
     const hotBtn = button('load-hot-spots', 'Hot spots', 'Moves with the highest cutting load', () => this.openHotSpots(), '', chartHotBtnClass);
     hotBtn.style.display = 'none';
     this.hotSpotsBtn = hotBtn;
-    this.chart = new LoadChart({seek: move => this.player.jumpToMove(move)}, limitBtn, {
-      panel: chartPanelClass.name, header: chartHeaderClass.name, op: chartOpClass.name, status: chartStatusClass.name,
+    this.chart = new LoadChart({
+      seek: move => this.player.jumpToMove(move),
+      hover: name => {
+        this.hoverOp = name;
+        this.renderSimBar(this.player.getState());
+      },
+    }, limitBtn, {
+      panel: chartPanelClass.name, status: chartStatusClass.name,
       plot: chartPlotClass.name, canvas: chartCanvasClass.name, cursor: chartCursorClass.name,
-    }, [hotBtn]);
+    });
     this.chart.setLimit(this.limit);
+    this.simBar = this.buildSimBar();
+    root.appendChild(this.simBar);
     root.appendChild(this.chart.element);
     this.player.setProgramLocked(PROGRAM_LOCKED_STATES.includes(currentState.name));
     this.renderSimBar(this.player.getState());
@@ -424,8 +431,8 @@ class ToolPathDisplay {
         if (mesh.load) {
           this.setLoads(mesh.load);
         } else if (this.loadState == 'computing') {
-          this.loadState = 'none';
-          this.startLoads();
+          this.loadState = 'failed';
+          this.chart?.setStatus('Load not available');
         }
       }
     }, (e, current) => {
@@ -508,6 +515,8 @@ class ToolPathDisplay {
   /** Shows or hides the load chart; the first opening computes the loads ([R166], [R167]). */
   toggleLoadChart() {
     this.chartOpen = !this.chartOpen;
+    localStorage.setItem('touchnc.loadChartOpen', this.chartOpen ? '1' : '0');
+    this.hoverOp = undefined;
     if (this.chartOpen && this.loadState == 'none') {
       this.startLoads();
     }
@@ -724,7 +733,11 @@ class ToolPathDisplay {
     const chart = button('sim-load-chart', 'Load', 'Show the cutting load chart',
       () => this.toggleLoadChart(), '', simChartBtnClass);
 
-    bar.append(prev, play, next, speed, scrub, info, chart, reset);
+    bar.append(prev, play, next, speed, scrub, info);
+    if (this.chart) {
+      bar.append(this.chart.status, this.hotSpotsBtn!, this.chart.limitButton);
+    }
+    bar.append(chart, reset);
     this.simChartBtn = chart;
     this.simPrevBtn = prev;
     this.simPlayBtn = play;
@@ -768,13 +781,17 @@ class ToolPathDisplay {
     if (this.simScrub) {
       const frac = state.totalTimeSec > 0 ? Math.max(0, Math.min(1, state.currentTimeSec / state.totalTimeSec)) : 0;
       this.simScrub.value = String(Math.round(frac * 1000));
+      // the load chart seeks once it has data; the scrubber is the fallback ([R166])
+      this.simScrub.style.display = chartShown && this.loadState == 'ready' ? 'none' : '';
     }
     if (this.simInfo) {
       const timeText = `${formatDuration(state.currentTimeSec)} / ${formatDuration(state.totalTimeSec)}`;
       const opText = state.opCount > 1
         ? `${state.opIndex + 1}/${state.opCount} ${state.opName}`
         : (state.opName && state.opName != 'Program' ? state.opName : '');
-      this.simInfo.textContent = opText ? `${opText} \u00b7 ${timeText}` : timeText;
+      this.simInfo.textContent = chartShown && this.hoverOp
+        ? this.hoverOp
+        : (opText ? `${opText} \u00b7 ${timeText}` : timeText);
       this.simInfo.title = this.simInfo.textContent;
     }
     if (this.simResetBtn) {
@@ -790,8 +807,12 @@ class ToolPathDisplay {
       setToggled(this.simChartBtn, this.chartOpen);
     }
     this.chart?.setCursor(state.active ? state.currentTimeSec : undefined);
+    if (this.chart) {
+      this.chart.status.style.display = chartShown ? '' : 'none';
+      this.chart.limitButton.style.display = chartShown ? '' : 'none';
+    }
     if (this.hotSpotsBtn) {
-      this.hotSpotsBtn.style.display = state.hasLoads ? '' : 'none';
+      this.hotSpotsBtn.style.display = chartShown && state.hasLoads ? '' : 'none';
     }
   }
 
@@ -1019,7 +1040,7 @@ const simInfoClass = cssClass("simInfo", css`
 `)
 
 /** Height (px) of the load chart panel above the playback bar ([R166]). */
-const CHART_HEIGHT = 118;
+const CHART_HEIGHT = 92;
 
 const simChartBtnClass = cssClass("simChartBtn", css`
   width: auto;
@@ -1032,14 +1053,15 @@ const simChartBtnClass = cssClass("simChartBtn", css`
   white-space: nowrap;
 `)
 
-/** The chart header's Hot spots button ([R165]). */
+/** The playback bar's Hot spots button ([R165]). */
 const chartHotBtnClass = cssClass("loadChartHot", css`
   width: auto;
-  height: 26px;
+  height: 36px;
   padding: 0 8px;
   flex-shrink: 0;
   border-radius: 4px;
-  font-size: var(--text-small);
+  font-size: 1.3rem;
+  white-space: nowrap;
 `)
 
 const chartPanelClass = cssClass("loadChart", css`
@@ -1047,7 +1069,7 @@ const chartPanelClass = cssClass("loadChart", css`
   left: 8px;
   right: 8px;
   bottom: 62px;
-  height: 110px;  /* CHART_HEIGHT - 8 */
+  height: 84px;  /* CHART_HEIGHT - 8 */
   z-index: 2;
   display: flex;
   flex-direction: column;
@@ -1059,36 +1081,21 @@ const chartPanelClass = cssClass("loadChart", css`
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
 `)
 
-const chartHeaderClass = cssClass("loadChartHeader", css`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 28px;
-  font-size: var(--text-small);
-  color: var(--text);
-`)
-
-const chartOpClass = cssClass("loadChartOp", css`
-  flex: 1 1 auto;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: 600;
-`)
-
 const chartStatusClass = cssClass("loadChartStatus", css`
   white-space: nowrap;
   color: var(--muted);
+  font-size: 1.3rem;
   font-variant-numeric: tabular-nums;
 `)
 
 const chartLimitBtnClass = cssClass("loadChartLimit", css`
   width: auto;
-  height: 26px;
+  height: 36px;
   padding: 0 8px;
   flex-shrink: 0;
   border-radius: 4px;
-  font-size: var(--text-small);
+  font-size: 1.3rem;
+  white-space: nowrap;
   color: #d93636;
   font-variant-numeric: tabular-nums;
 `)

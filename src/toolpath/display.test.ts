@@ -766,7 +766,8 @@ describe('ToolPathDisplay settings dialog', () => {
     buttonByText(settingsRows().get('Simulation')!, '3D').click();
     expect(isToggled(buttonByText(settingsRows().get('Simulation')!, '3D'))).toBe(true);
     await runSimulation();
-    expect(mockSimulateGrid).toHaveBeenCalledTimes(1);
+    // the forced 3D stock simulation (the open load chart may also run its own load grid, [R167])
+    expect(mockSimulateGrid.mock.calls.filter((c: any[]) => !c[2]?.onProgress)).toHaveLength(1);
     expect(mockSimulateStock).not.toHaveBeenCalled();
   });
 
@@ -1005,7 +1006,7 @@ describe('cutting load chart and hot spots [R165] [R166] [R167] [R168]', () => {
 
   beforeEach(() => localStorage.clear());
 
-  test('[E103] [R167] 2.5D: no load simulation on program load; opening the chart starts it with progress', async () => {
+  test('[E103] [R166] [R167] [R169] the chart is open by default: a 2.5D program computes its loads with progress; closed stays closed', async () => {
     let resolve!: (m: any) => void;
     let options: any;
     mockSimulateGrid.mockImplementation((model: any, stock: any, opts: any) => {
@@ -1016,35 +1017,53 @@ describe('cutting load chart and hot spots [R165] [R166] [R167] [R168]', () => {
     await runSimulation();
     await runSimulation();
     expect(mockSimulateStock).toHaveBeenCalledTimes(1);
-    expect(mockSimulateGrid).not.toHaveBeenCalled();
+    const bar = root.querySelector('#sim-bar') as HTMLElement;
     const chartBtn = root.querySelector('#sim-load-chart') as HTMLButtonElement;
     const chart = root.querySelector('#load-chart') as HTMLElement;
     const hot = root.querySelector('#load-hot-spots') as HTMLButtonElement;
+    const limit = root.querySelector('#load-limit') as HTMLButtonElement;
     const status = root.querySelector('#load-chart-status') as HTMLElement;
-    expect(root.querySelector('#sim-load')).toBeNull();  // no load gauge in the playback bar
-    expect(chartBtn.textContent).toBe('Load');
-    expect(chart.style.display).toBe('none');
-    expect(hot.style.display).toBe('none');
-
-    chartBtn.click();
+    const scrub = root.querySelector('#sim-scrub') as HTMLElement;
+    expect(root.querySelector('#sim-load')).toBeNull();  // no load gauge
+    expect(root.querySelector('#load-chart-op')).toBeNull();  // the op name is in the playback bar
+    // status, Hot spots and Limit live in the playback bar
+    expect(bar.contains(status) && bar.contains(hot) && bar.contains(limit)).toBe(true);
     expect(isToggled(chartBtn)).toBe(true);
     expect(chart.style.display).toBe('');
     expect(viewer.reservedBottom).toBeGreaterThan(54);
     expect(mockSimulateGrid).toHaveBeenCalledTimes(1);
     expect(options.material.kc).toBe(2.5);
     expect(status.textContent).toBe('Computing load\u2026');
+    expect(scrub.style.display).toBe('');  // scrubber until the chart has data
+    expect(hot.style.display).toBe('none');
     options.onProgress(0.42);
     expect(status.textContent).toBe('Computing load\u2026 42%');
     resolve(undefined);
     await jest.advanceTimersByTimeAsync(0);
     expect(status.textContent).toBe('');
     expect(hot.style.display).toBe('');
+    expect(scrub.style.display).toBe('none');  // the chart replaces the scrubber
 
-    // closing and reopening does not compute again
+    // closing shows the scrubber again, hides Hot spots and Limit, and is remembered
     chartBtn.click();
     expect(chart.style.display).toBe('none');
     expect(viewer.reservedBottom).toBe(54);
+    expect(scrub.style.display).toBe('');
+    expect(hot.style.display).toBe('none');
+    expect(limit.style.display).toBe('none');
+    expect(localStorage.getItem('touchnc.loadChartOpen')).toBe('0');
     chartBtn.click();
+    expect(mockSimulateGrid).toHaveBeenCalledTimes(1);  // no second computation
+    chartBtn.click();
+
+    // a new view with the chart closed computes nothing until it is opened
+    document.body.replaceChildren();
+    mockSimulateGrid.mockClear();
+    const second = await mounted(FLAT_SLOT);
+    await runSimulation();
+    await runSimulation();
+    expect(mockSimulateGrid).not.toHaveBeenCalled();
+    (second.root.querySelector('#sim-load-chart') as HTMLButtonElement).click();
     expect(mockSimulateGrid).toHaveBeenCalledTimes(1);
   });
 
@@ -1052,7 +1071,6 @@ describe('cutting load chart and hot spots [R165] [R166] [R167] [R168]', () => {
     mockSimulateGrid.mockImplementation((model: any) => Promise.resolve(gridMesh(model)));
     const {root} = await mounted(BALL_SLOT);
     const status = root.querySelector('#load-chart-status') as HTMLElement;
-    (root.querySelector('#sim-load-chart') as HTMLButtonElement).click();
     expect(status.textContent).toBe('Computing load\u2026');  // the 3D simulation is still running
     await runSimulation();
     expect(mockSimulateGrid).toHaveBeenCalledTimes(1);
@@ -1063,19 +1081,18 @@ describe('cutting load chart and hot spots [R165] [R166] [R167] [R168]', () => {
   test('[R167] a stock too large for the grid says so', async () => {
     const {root} = await mounted(FLAT_SLOT.replace('(STOCK L=100 W=50 H=10)', '(STOCK L=3000 W=3000 H=10)'));
     await runSimulation();
-    (root.querySelector('#sim-load-chart') as HTMLButtonElement).click();
     expect((root.querySelector('#load-chart-status') as HTMLElement).textContent).toBe('Load not available: stock too large');
     expect(mockSimulateGrid).not.toHaveBeenCalled();
+    expect((root.querySelector('#sim-scrub') as HTMLElement).style.display).toBe('');
   });
 
-  test('[E102] [R166] the cursor follows playback; tapping or dragging seeks to that move and names its op', async () => {
+  test('[E102] [R166] [R169] the cursor follows playback; tapping or dragging seeks to that move and names its op in the playback bar', async () => {
     mockSimulateGrid.mockImplementation((model: any) => Promise.resolve(gridMesh(model)));
     const {root, display} = await mounted(BALL_SLOT);
     await runSimulation();
-    (root.querySelector('#sim-load-chart') as HTMLButtonElement).click();
     const cursor = root.querySelector('#load-chart-cursor') as HTMLElement;
     const canvas = root.querySelector('#load-chart-canvas') as HTMLCanvasElement;
-    const op = root.querySelector('#load-chart-op') as HTMLElement;
+    const info = root.querySelector('#sim-info') as HTMLElement;
     expect(cursor.style.display).toBe('none');  // playback not active
 
     const player = display.simPlayer();
@@ -1092,17 +1109,20 @@ describe('cutting load chart and hot spots [R165] [R166] [R167] [R168]', () => {
     const plungeMove = moveAtTime(timeline.cumulative, 0.05 * timeline.total);
     expect(player.isPlaying).toBe(false);
     expect(player.getState().load!.moveIndex).toBe(plungeMove);
-    expect(op.textContent).toBe(player.program!.operations.find((o: any) => plungeMove >= o.startMove && plungeMove < o.endMove)!.name);
+    expect(info.textContent).toBe(player.program!.operations.find((o: any) => plungeMove >= o.startMove && plungeMove < o.endMove)!.name);
     // dragging to 75 % lands in the slot
     canvas.dispatchEvent(new MouseEvent('pointermove', {clientX: 250}));
     const slotMove = moveAtTime(timeline.cumulative, 0.75 * timeline.total);
     expect(player.getState().load!.moveIndex).toBe(slotMove);
-    expect(op.textContent).toBe('Slot');
+    expect(info.textContent).toBe('Slot');
     canvas.dispatchEvent(new MouseEvent('pointerup', {clientX: 250}));
     // hovering only names the op
     canvas.dispatchEvent(new MouseEvent('pointermove', {clientX: 101}));
     expect(player.getState().load!.moveIndex).toBe(slotMove);
-    expect(op.textContent).not.toBe('Slot');
+    expect(info.textContent).not.toBe('Slot');
+    // leaving the chart shows the playback op and time again
+    canvas.dispatchEvent(new MouseEvent('pointerleave'));
+    expect(info.textContent).toContain(' \u00b7 ');
   });
 
   test('[E104] [R168] the limit is edited with the numpad, stored in localStorage and kept after a reload', async () => {

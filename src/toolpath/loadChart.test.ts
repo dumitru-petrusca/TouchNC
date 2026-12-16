@@ -169,13 +169,14 @@ describe('spindle limit storage [R168]', () => {
 describe('LoadChart panel [R166]', () => {
   function panel() {
     const seek = jest.fn();
+    const hover = jest.fn();
     const limit = document.createElement('button');
-    const chart = new LoadChart({seek}, limit, {
-      panel: 'p', header: 'h', op: 'o', status: 's', plot: 'pl', canvas: 'c', cursor: 'cu',
+    const chart = new LoadChart({seek, hover}, limit, {
+      panel: 'p', status: 's', plot: 'pl', canvas: 'c', cursor: 'cu',
     });
     document.body.appendChild(chart.element);
     chart.canvas.getBoundingClientRect = () => ({left: 0, width: 400, top: 0, height: 80, right: 400, bottom: 80, x: 0, y: 0, toJSON() {}}) as DOMRect;
-    return {chart, seek, limit};
+    return {chart, seek, hover, limit};
   }
 
   let errorSpy: jest.SpyInstance;
@@ -184,7 +185,7 @@ describe('LoadChart panel [R166]', () => {
 
   test('[R166] cursor position, op name under the pointer, seek on tap and drag only while pressed', () => {
     const {data, timeline, model} = setup({5: 40});
-    const {chart, seek, limit} = panel();
+    const {chart, seek, hover, limit} = panel();
     chart.setCursor(1);
     expect(chart.cursor.style.display).toBe('none');  // no data yet
     chart.canvas.dispatchEvent(new MouseEvent('pointerdown', {clientX: 10}));
@@ -196,17 +197,19 @@ describe('LoadChart panel [R166]', () => {
     expect(chart.cursor.style.display).toBe('none');
 
     chart.canvas.dispatchEvent(new MouseEvent('pointermove', {clientX: 380}));
-    expect(chart.opLabel.textContent).toBe('Finish');
+    expect(hover).toHaveBeenLastCalledWith('Finish');
     expect(seek).not.toHaveBeenCalled();
     chart.canvas.dispatchEvent(new MouseEvent('pointerdown', {clientX: 40}));
     expect(seek).toHaveBeenLastCalledWith(moveAtTime(timeline.cumulative, 0.1 * timeline.total));
-    expect(chart.opLabel.textContent).toBe('Rough');
+    expect(hover).toHaveBeenLastCalledWith('Rough');
     chart.canvas.dispatchEvent(new MouseEvent('pointermove', {clientX: 200}));
     expect(seek).toHaveBeenLastCalledWith(moveAtTime(timeline.cumulative, 0.5 * timeline.total));
     chart.canvas.dispatchEvent(new MouseEvent('pointerup', {clientX: 200}));
     chart.canvas.dispatchEvent(new MouseEvent('pointermove', {clientX: 300}));
     expect(seek).toHaveBeenCalledTimes(2);
     expect(model.operations).toHaveLength(2);
+    chart.canvas.dispatchEvent(new MouseEvent('pointerleave'));
+    expect(hover).toHaveBeenLastCalledWith(undefined);
 
     chart.setLimit(1500);
     expect(limit.textContent).toBe('Limit 1500 W');
