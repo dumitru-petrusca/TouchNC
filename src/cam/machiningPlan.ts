@@ -107,7 +107,7 @@ export interface PlanTool {
 export const CONTOUR_SIDES = ['outside', 'inside'] as const;
 export type ContourSide = typeof CONTOUR_SIDES[number];
 
-export const CUT_DIRECTIONS = ['climb', 'conventional'] as const;
+export const CUT_DIRECTIONS = ['climb', 'conventional', 'both'] as const;
 export type CutDirection = typeof CUT_DIRECTIONS[number];
 
 export interface PlanOperation {
@@ -324,12 +324,16 @@ function parseContourSide(v: unknown): ContourSide | undefined {
   return s as ContourSide;
 }
 
-function parseCutDirection(v: unknown): CutDirection | undefined {
+function parseCutDirection(v: unknown, opType: OperationType): CutDirection | undefined {
   if (v == undefined) return undefined;
-  if (typeof v != 'string') throw new Error(`cutDirection must be one of: ${CUT_DIRECTIONS.join(', ')}.`);
+  const allowed = opType == 'adaptive' ? CUT_DIRECTIONS : (['climb', 'conventional'] as const);
+  if (typeof v != 'string') throw new Error(`cutDirection must be one of: ${allowed.join(', ')}.`);
   const s = v.trim().toLowerCase();
+  if (s == 'both' && opType != 'adaptive') {
+    throw new Error('cutDirection "both" is only supported for adaptive operations (use climb or conventional).');
+  }
   if (!(CUT_DIRECTIONS as readonly string[]).includes(s)) {
-    throw new Error(`cutDirection must be one of: ${CUT_DIRECTIONS.join(', ')}.`);
+    throw new Error(`cutDirection must be one of: ${allowed.join(', ')}.`);
   }
   return s as CutDirection;
 }
@@ -360,6 +364,7 @@ function buildOperation(
   const usesSide = opType != 'chamfer' && opType != 'face' && opType != 'drill' && opType != 'spot_drill'
       && opType != 'bore' && opType != 'ream' && opType != 'engrave' && opType != 'surface_3d';
   const usesCutDir = opType != 'drill' && opType != 'spot_drill' && opType != 'ream' && opType != 'engrave';
+  const prevCutDir = base?.cutDirection == 'both' && opType != 'adaptive' ? undefined : base?.cutDirection;
   return {
     id,
     name,
@@ -369,7 +374,7 @@ function buildOperation(
     faceIds: args.faceIds !== undefined ? ids(args.faceIds, 'faceIds', model.faces.length, 'Face') : base?.faceIds ?? [],
     edgeIds: args.edgeIds !== undefined ? ids(args.edgeIds, 'edgeIds', model.edges.length, 'Edge') : base?.edgeIds ?? [],
     side: usesSide ? pick('side', parseContourSide(args.side), base?.side) : undefined,
-    cutDirection: usesCutDir ? pick('cutDirection', parseCutDirection(args.cutDirection), base?.cutDirection) : undefined,
+    cutDirection: usesCutDir ? pick('cutDirection', parseCutDirection(args.cutDirection, opType), prevCutDir) : undefined,
     entryPoint: pick('entryPoint', parseEntryPoint(args.entryPoint), base?.entryPoint),
     entryFaceId: pick('entryFaceId', parseEntryFaceId(args.entryFaceId, model.faces.length), base?.entryFaceId),
     depthMm: pick('depthMm', num(args.depthMm, 'depthMm', 0, 10000), base?.depthMm),

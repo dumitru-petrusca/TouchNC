@@ -309,6 +309,18 @@ describe('CAM plan tools (camTools.ts)', () => {
 
     const noModel = makeCtx(undefined).ctx;
     expect(executeCamTool('set_plan', {operations: []}, noModel)).toMatchObject({isError: true});
+
+    // cutDirection "both" allowed on adaptive, rejected on non-adaptive ops
+    const adaptiveBoth = executeCamTool('add_operation', {
+      type: 'adaptive', name: 'Adaptive mixed', toolNumber: 1, faceIds: [6], cutDirection: 'both',
+    }, ctx);
+    expect(adaptiveBoth.isError).toBeFalsy();
+    expect(ctx.plan.operations.at(-1)?.cutDirection).toBe('both');
+    const pocketBoth = executeCamTool('add_operation', {
+      type: 'pocket', name: 'Pocket mixed', toolNumber: 1, faceIds: [6], cutDirection: 'both',
+    }, ctx);
+    expect(pocketBoth.isError).toBe(true);
+    expect(String(pocketBoth.data.error)).toContain('adaptive');
   });
 
   test('[E50] [R112] get_setups, set_setup, set_origin and remove_setup edit setups and update the context summary', () => {

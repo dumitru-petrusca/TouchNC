@@ -188,6 +188,7 @@ function sanitizeOperation(
     edgeIds: filterIds(r.edgeIds, model.edges.length),
     ...(typeof r.side == 'string' && (CONTOUR_SIDES as readonly string[]).includes(r.side) ? {side: r.side as ContourSide} : {}),
     ...(typeof r.cutDirection == 'string' && (CUT_DIRECTIONS as readonly string[]).includes(r.cutDirection)
+        && (r.cutDirection != 'both' || r.type == 'adaptive')
         ? {cutDirection: r.cutDirection as CutDirection} : {}),
     ...(entryPoint ? {entryPoint} : {}),
     ...(entryFaceId != undefined ? {entryFaceId} : {}),

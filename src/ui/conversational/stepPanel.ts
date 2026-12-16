@@ -2312,7 +2312,7 @@ export class StepPanel {
           : undefined;
       const leave: KV | undefined = op.stockToLeaveMm != undefined ? ['Leave', len(op.stockToLeaveMm)] : undefined;
       const cut: KV | undefined = op.cutDirection && op.type != 'drill' && op.type != 'spot_drill' && op.type != 'ream' && op.type != 'engrave'
-          ? ['Cut', op.cutDirection == 'conventional' ? 'Conv' : 'Climb']
+          ? ['Cut', op.cutDirection == 'conventional' ? 'Conv' : op.cutDirection == 'both' ? 'Both' : 'Climb']
           : undefined;
       const side: KV | undefined = op.side && op.type != 'chamfer' && op.type != 'face' && op.type != 'drill'
           && op.type != 'spot_drill' && op.type != 'bore' && op.type != 'ream' && op.type != 'engrave' && op.type != 'surface_3d'

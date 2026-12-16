@@ -3229,8 +3229,11 @@ def main():
         )
         stepover = max(1.0, min(100.0, stepover))
         keep_down = ADAPTIVE_KEEP_DOWN_RATIO if spec.get("keepToolDown", True) is not False else 0.0
-        if str(spec.get("cutDirection") or "climb").lower() == "conventional":
+        cut_dir = str(spec.get("cutDirection") or "climb").lower()
+        if cut_dir == "conventional":
             spec["_message"] = "Adaptive clearing always uses climb milling."
+        elif cut_dir == "both":
+            spec["_message"] = "FreeCAD adaptive clearing uses climb milling only."
 
         def make_tube_cleared_2d(z, clip_faces=None):
             """2D pre-cleared polygon(s) for a `tube` stock's open center bore ([R153]).

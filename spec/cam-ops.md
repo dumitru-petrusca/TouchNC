@@ -229,10 +229,16 @@
     (`Pass`); boring the `Ø20` hole with `stepoverPercent = 50` emits concentric inner-to-outer
     passes clearing the center and wall (`Pass`); a `Ø10` endmill on the `Ø6` hole or a `DRILL` tool
     returns an error.
-- [R153] `adaptive` operations generate constant-engagement climb-milling G-code natively ([R159];
-  FreeCAD reference `Path.Op.Adaptive`, [R116]) using a `FLAT`, `BULL`, or untyped endmill
+- [R153] `adaptive` operations generate constant-engagement adaptive clearing G-code natively
+  ([R159]; FreeCAD reference `Path.Op.Adaptive`, [R116]) using a `FLAT`, `BULL`, or untyped endmill
   (`diameterMm > 0`; `DRILL`, `WOODRUFF`, `V`, `CHAMFER`, `SPOT_DRILL`, `COUNTER`, `TAP`, `BALL` and
-  other types are refused before FreeCAD runs). `side` defaults to `inside` (floors, walls, or edge
+  other types are refused before FreeCAD runs). `cutDirection` defaults to `climb`; `both` (accepted
+  only on `adaptive` operations — rejected on other operation types, displayed as `Cut: Both` on
+  [U68] cards) enables native bidirectional/mixed roughing on open active peel chains (reversing a
+  chain when its end is closer to the cutter so successive passes step directly outward at cutting
+  depth with zero lift and zero return glide, while closed peel rings and the final perimeter
+  profile pass remain strictly climb-only; `conventional` still climb-mills with a notice, and the
+  FreeCAD reference backend climb-mills only). `side` defaults to `inside` (floors, walls, or edge
   loops with helical ramp entry `5°`, `10`–`100%` helix diameter, reusing [R121] open-sky/overhang
   helpers; on `tube` stock the open center bore is passed via `Adaptive2d`'s `clearedArea` rather
   than punching a fake inner island so the tool plunges in open air and spirals smoothly outward
@@ -254,8 +260,10 @@
     `stockToLeaveMm = 0.2`) clears outside the perimeter with gouge `0` and all four outer walls at
     `0.20 mm` (`100%` in tolerance); on a `Ø80 OD / Ø50 ID` `tube` stock with an annular
     `Ø64 × 6 mm` counterbore, inside `adaptive` clearing plunges in the open bore and spirals
-    outward with gouge `0`, `0` rapid-cut warnings, and wall leftover `≈ 0.20 mm` (`Pass`); a
-    `DRILL` or `WOODRUFF` tool is refused before FreeCAD runs.
+    outward with gouge `0`, `0` rapid-cut warnings, and wall leftover `≈ 0.20 mm` (`Pass`);
+    `cutDirection: "both"` on the rectangular pocket and `Body.STEP` completes with `0` validator
+    errors, `0` deep gouge, strictly fewer `G1 Z` lifts and shorter cycle time than `climb`, and a
+    climb-only final perimeter pass; a `DRILL` or `WOODRUFF` tool is refused before FreeCAD runs.
 - [R159] Native TypeScript + `manifold-3d` WASM CAM generators and verifiers (`src/cam/native/`)
   implement all 13 generated op types (`face`, `adaptive`, `contour`, `pocket`, `slot`, `chamfer`,
   `drill`, `spot_drill`, `bore`, `thread_mill`, `ream`, `engrave`, `surface_3d`) plus 3D gouge

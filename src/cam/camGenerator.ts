@@ -9,8 +9,8 @@ import {EvaluatedSetup, evaluateSetup, isRoundStock, OrientedBounds, StockShape,
 import {ReplaceToolSpec, ToolParams} from '../machine/tools';
 import {sameToolGeometry, ToolTableView} from './camEmbed';
 import {
-  ADAPTIVE_TOOL_TYPES, BORE_TOOL_TYPES, CHAMFER_TOOL_TYPES, DRILL_TOOL_TYPES, ENGRAVE_TOOL_TYPES, FACE_TOOL_TYPES,
-  MachiningPlan, PlanOperation, REAM_TOOL_TYPES, SPOT_DRILL_TOOL_TYPES, SUPPORTED_GENERATE_TYPES,
+  ADAPTIVE_TOOL_TYPES, BORE_TOOL_TYPES, CHAMFER_TOOL_TYPES, CutDirection, DRILL_TOOL_TYPES, ENGRAVE_TOOL_TYPES,
+  FACE_TOOL_TYPES, MachiningPlan, PlanOperation, REAM_TOOL_TYPES, SPOT_DRILL_TOOL_TYPES, SUPPORTED_GENERATE_TYPES,
   SURFACE_3D_TOOL_TYPES, THREAD_MILL_TOOL_TYPES,
 } from './machiningPlan';
 import {buildDeviations, CamLeftoverReport, mergeLeftoverReports, OpDeviation, planDeviation, PlanDeviation} from './camDeviation';
@@ -56,7 +56,7 @@ export interface CamGenerateOpPayload {
   faceIds: number[]
   edgeFaces: [number, number][]
   side: 'outside' | 'inside'
-  cutDirection: 'climb' | 'conventional'
+  cutDirection: CutDirection
   entryPoint?: [number, number]
   entryFaceId?: number
   depthMm?: number

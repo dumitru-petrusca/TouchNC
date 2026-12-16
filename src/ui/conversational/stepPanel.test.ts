@@ -1228,4 +1228,45 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       (globalThis as any).cancelAnimationFrame = origCancel;
     }
   });
+
+  test('[R153] [R108] op card displays Cut: Both for adaptive operations with cutDirection "both"', async () => {
+    setStepParserForTests(async () => roundedOcctResult);
+    const {StepPanel} = require('./stepPanel');
+    const panel = new StepPanel();
+    document.body.append(panel.fileBar, panel.previewElement, panel.setup);
+    panel.setVisible(true);
+    const {embedCamBlock, encodeCamJson} = require('../../cam/stepCamBlock');
+    const embeddedBytes = embedCamBlock(ROUNDED_BYTES, encodeCamJson({
+      format: 'touchnc-cam',
+      version: 1,
+      fileName: 'rounded-cube.step',
+      activeSetupName: 'Setup 1',
+      plan: {
+        name: 'Adaptive Mixed Plan',
+        setups: [{
+          name: 'Setup 1', wcs: 'G54', up: {kind: 'axis', axis: '+Z'}, rotationDeg: 0,
+          stock: {shape: 'box', mode: 'auto', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0},
+          originXY: 'centre', originZ: 'stock-top',
+        }],
+        operations: [
+          {
+            id: 1, name: 'Adaptive rough', type: 'adaptive', setup: 'Setup 1',
+            tool: {number: 1, description: '6mm flat 3FL', diameterMm: 6, missing: false},
+            faceIds: [6], edgeIds: [], side: 'inside', cutDirection: 'both', stepdownMm: 3, stepoverPercent: 20,
+          },
+        ],
+        nextId: 2,
+      },
+      tools: [],
+    }));
+    const file = new File([embeddedBytes], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => embeddedBytes.buffer.slice(0)});
+    await panel.loadLocalFile(file);
+    await flush();
+
+    const planText = document.getElementById('cam-plan-content')!.textContent || '';
+    expect(planText).toContain('Adaptive rough');
+    expect(planText).toContain('Cut');
+    expect(planText).toContain('Both');
+  });
 });

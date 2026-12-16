@@ -418,6 +418,77 @@ function countHelicalMoves(lines: string[]): number {
   return n;
 }
 
+function countG1ZLifts(lines: string[]): number {
+  let n = 0;
+  let curZ: number | undefined;
+  for (const raw of lines) {
+    const s = raw.trim();
+    const zm = /\bZ(-?\d+(?:\.\d+)?)/.exec(s);
+    if (!zm) continue;
+    const z = Number(zm[1]);
+    if (/^G0?1\b/.test(s) && curZ != undefined && z > curZ + 1e-4) {
+      n++;
+    }
+    curZ = z;
+  }
+  return n;
+}
+
+function parseCycleSeconds(hhmmss: string): number {
+  const [h, m, s] = hhmmss.split(':').map(Number);
+  return h * 3600 + m * 60 + s;
+}
+
+/** Extracts the last closed XY cutting loop at `targetZ` (the final perimeter finish pass) and returns its signed area (> 0 = CCW / climb inside pocket) and bounds. */
+function finalFinishLoopMetrics(gcodeModel: GCodeModel, targetZ: number): {
+  signedArea: number
+  minX: number
+  maxX: number
+  minY: number
+  maxY: number
+} {
+  const atZ = gcodeModel.moves.filter(
+    m => m.kind != MoveKind.Rapid && Math.abs(m.z0 - targetZ) <= 0.02 && Math.abs(m.z1 - targetZ) <= 0.02,
+  );
+  expect(atZ.length).toBeGreaterThan(4);
+  const end = atZ[atZ.length - 1];
+  const endX = end.x1, endY = end.y1;
+  const loopMoves: typeof atZ = [];
+  for (let i = atZ.length - 1; i >= 0; i--) {
+    const m = atZ[i];
+    loopMoves.push(m);
+    if (loopMoves.length >= 3 && Math.hypot(m.x0 - endX, m.y0 - endY) <= 0.02) {
+      break;
+    }
+  }
+  loopMoves.reverse();
+  const loopPts: Array<[number, number]> = [[loopMoves[0].x0, loopMoves[0].y0]];
+  for (const m of loopMoves) {
+    if (m.arc) {
+      const {cx, cy, r, a0, sweep} = m.arc;
+      const steps = Math.max(4, Math.ceil(Math.abs(sweep) / (Math.PI / 16)));
+      for (let k = 1; k <= steps; k++) {
+        const a = a0 + (sweep * k) / steps;
+        loopPts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+      }
+    } else {
+      loopPts.push([m.x1, m.y1]);
+    }
+  }
+  let twiceArea = 0;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i + 1 < loopPts.length; i++) {
+    const [x0, y0] = loopPts[i];
+    const [x1, y1] = loopPts[i + 1];
+    twiceArea += x0 * y1 - x1 * y0;
+    if (x0 < minX) minX = x0;
+    if (x0 > maxX) maxX = x0;
+    if (y0 < minY) minY = y0;
+    if (y0 > maxY) maxY = y0;
+  }
+  return {signedArea: 0.5 * twiceArea, minX, maxX, minY, maxY};
+}
+
 function runAndValidate(
   setup: CamGenerateSetupPayload,
   stockBox: StockBox,
@@ -980,5 +1051,161 @@ describe('nativeAdaptive ([R153], [E84])', () => {
     expect(gougeArea).toBeLessThan(0.15);
     expect(safeRetracts).toBeLessThanOrEqual(2);
     expect(g0xy).toBeLessThanOrEqual(1);
+  });
+
+  test('[R153] [E84] cutDirection "both" on rectangular pocket (30x20x8): 0 errors, exact leftover, fewer G1 Z lifts, shorter cycle time, climb-only finish pass', async () => {
+    const {model, floorFaceId} = makeBlockWithRectPocket(80, 40, 20, 30, 20, 8);
+    const {payload: setup, stockBox} = setupFromModel(model);
+    const tool = flatTool(6, 1, 'FLAT');
+    const baseOp: CamGenerateOpPayload = {
+      id: 30,
+      name: 'Adaptive Rect Mixed',
+      type: 'adaptive',
+      toolNumber: 1,
+      faceIds: [floorFaceId],
+      edgeFaces: [],
+      side: 'inside',
+      cutDirection: 'climb',
+      stepdownMm: 4,
+      stepoverPercent: 20,
+      stockToLeaveMm: 0.2,
+      keepToolDown: true,
+      feedMmPerMin: 400,
+    };
+
+    const climbRes = await generateNativeAdaptive({op: baseOp, tool, setup, model});
+    const bothRes = await generateNativeAdaptive({op: {...baseOp, cutDirection: 'both'}, tool, setup, model});
+    expect(climbRes.ok).toBe(true);
+    expect(bothRes.ok).toBe(true);
+    if (!climbRes.ok || !bothRes.ok) return;
+
+    expect(bothRes.message).toBeUndefined();
+    const {gcodeModel, errors} = runAndValidate(setup, stockBox, tool, bothRes);
+    expect(errors).toEqual([]);
+    expect(gcodeModel.badArcs).toEqual([]);
+
+    const mesh = await simulateStock(gcodeModel, stockBox);
+    expect(mesh.removedVolume).toBeGreaterThan(4000);
+    expect(mesh.issues ?? []).toEqual([]);
+
+    // Exact 0.20 mm wall leftover and 0 gouge on all 4 sides
+    const wasm = await loadManifold();
+    const cutCS = sweptCutRegion(wasm, gcodeModel, tool.diameterMm / 2, -7.9);
+    const bb = cutCS.bounds();
+    cutCS.delete();
+    expect(15.0 - bb.max[0]).toBeGreaterThanOrEqual(0.17);
+    expect(15.0 - bb.max[0]).toBeLessThanOrEqual(0.24);
+    expect(bb.min[0] - (-15.0)).toBeGreaterThanOrEqual(0.17);
+    expect(bb.min[0] - (-15.0)).toBeLessThanOrEqual(0.24);
+    expect(10.0 - bb.max[1]).toBeGreaterThanOrEqual(0.17);
+    expect(10.0 - bb.max[1]).toBeLessThanOrEqual(0.24);
+    expect(bb.min[1] - (-10.0)).toBeGreaterThanOrEqual(0.17);
+    expect(bb.min[1] - (-10.0)).toBeLessThanOrEqual(0.24);
+
+    // Strictly fewer G1 Z lifts and shorter cycle time than climb-only
+    const climbLifts = countG1ZLifts(climbRes.gcodeLines);
+    const bothLifts = countG1ZLifts(bothRes.gcodeLines);
+    const climbSec = parseCycleSeconds(climbRes.cycleTime);
+    const bothSec = parseCycleSeconds(bothRes.cycleTime);
+    expect(bothLifts).toBeLessThan(climbLifts);
+    expect(bothSec).toBeLessThan(climbSec);
+
+    // Final perimeter profile pass at Z = -8 must stay strictly climb-only (CCW, signedArea > 0)
+    const fin = finalFinishLoopMetrics(gcodeModel, -8);
+    expect(fin.maxX - fin.minX).toBeGreaterThan(22); // full validRegion width ~23.6 mm
+    expect(fin.maxY - fin.minY).toBeGreaterThan(12); // full validRegion height ~13.6 mm
+    expect(fin.signedArea).toBeGreaterThan(250); // positive = CCW climb inside pocket
+  });
+
+  testBody('[R153] [E84] Body.STEP Setup 1 (tube Ø84.8/Ø65, stepdown 5.1, leave 0) cutDirection "both": 0 errors, 0 deep gouge, fewer G1 Z lifts & shorter cycle time than climb, climb-only finish pass', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const occtimportjs = require('occt-import-js');
+    const occt = await occtimportjs();
+    const stepBytes = new Uint8Array(fs.readFileSync(bodyStepPath));
+    const occtRes = occt.ReadStepFile(stepBytes, null);
+    const model = buildStepModel(occtRes, 'Body.STEP', 'local');
+
+    const {payload: setup, stockBox} = setupFromModel(model, {
+      up: {kind: 'axis', axis: '-Y'},
+      stock: {
+        shape: 'tube',
+        mode: 'fixed',
+        diameterMm: 84.8,
+        innerDiameterMm: 65,
+        heightMm: 27,
+        marginSideMm: 0,
+        marginTopMm: 0,
+        marginBottomMm: 0,
+      },
+      originXY: 'centre',
+      originZ: 'stock-top',
+    });
+
+    const tool = flatTool(6.35, 1, 'FLAT');
+    const baseOp: CamGenerateOpPayload = {
+      id: 1,
+      name: 'Clear bayonet recess (adaptive)',
+      type: 'adaptive',
+      toolNumber: 1,
+      faceIds: [29],
+      edgeFaces: [],
+      side: 'inside',
+      cutDirection: 'climb',
+      depthMm: 10.2,
+      stepdownMm: 5.1,
+      stepoverPercent: 20,
+      stockToLeaveMm: 0,
+      keepToolDown: true,
+      spindleRpm: 12000,
+      feedMmPerMin: 400,
+    };
+
+    const climbRes = await generateNativeAdaptive({op: baseOp, tool, setup, model});
+    const bothRes = await generateNativeAdaptive({op: {...baseOp, cutDirection: 'both'}, tool, setup, model});
+    expect(climbRes.ok).toBe(true);
+    expect(bothRes.ok).toBe(true);
+    if (!climbRes.ok || !bothRes.ok) return;
+
+    const climbLifts = countG1ZLifts(climbRes.gcodeLines);
+    const bothLifts = countG1ZLifts(bothRes.gcodeLines);
+    const climbRetracts = countSafeZRetracts(climbRes.gcodeLines, stockBox.top + 4.5);
+    const bothRetracts = countSafeZRetracts(bothRes.gcodeLines, stockBox.top + 4.5);
+    const climbSec = parseCycleSeconds(climbRes.cycleTime);
+    const bothSec = parseCycleSeconds(bothRes.cycleTime);
+
+    const {gcodeModel, errors} = runAndValidate(setup, stockBox, tool, bothRes);
+    expect(errors).toEqual([]);
+    expect(gcodeModel.badArcs).toEqual([]);
+
+    const mesh = await simulateStock(gcodeModel, stockBox);
+    expect(mesh.issues ?? []).toEqual([]);
+
+    const wasm = await loadManifold();
+    const cutCS = sweptCutRegion(wasm, gcodeModel, tool.diameterMm / 2, -0.05);
+    const solidAboveFloor = overhangShadowCrossSection(wasm, model, setup, -10.15, 0.05);
+    const gougeCS = cutCS.intersect(solidAboveFloor);
+    const gougeArea = gougeCS.isEmpty() ? 0 : gougeCS.area();
+    const deepGouge = gougeCS.offset(-0.02, 'Round', 2, 16);
+    const hasDeepGouge = !deepGouge.isEmpty();
+    deepGouge.delete();
+    gougeCS.delete();
+    solidAboveFloor.delete();
+    cutCS.delete();
+
+    // eslint-disable-next-line no-console
+    console.log(
+      `[Body.STEP ID=65 climb vs both] climb: cycle=${climbRes.cycleTime} (${climbSec}s) lifts=${climbLifts} safeRetracts=${climbRetracts} | `
+      + `both: cycle=${bothRes.cycleTime} (${bothSec}s) lifts=${bothLifts} safeRetracts=${bothRetracts} gougeArea=${gougeArea.toFixed(4)}mm² deepGouge=${hasDeepGouge}`,
+    );
+
+    expect(hasDeepGouge).toBe(false);
+    expect(gougeArea).toBeLessThan(0.15);
+    expect(bothRetracts).toBeLessThanOrEqual(2);
+    expect(bothLifts).toBeLessThan(climbLifts);
+    expect(bothSec).toBeLessThan(climbSec);
+
+    // Final perimeter profile pass at Z = -10.2 must stay strictly climb-only (CCW, signedArea > 0)
+    const fin = finalFinishLoopMetrics(gcodeModel, -10.2);
+    expect(fin.signedArea).toBeGreaterThan(500);
   });
 });

@@ -141,4 +141,27 @@ describe('machining plan (machiningPlan.ts)', () => {
     expect(upd.plan.operations[0].side).toBe('inside');
     expect(upd.plan.operations[0].stepoverPercent).toBeUndefined();
   });
+
+  test('[R153] [R107] cutDirection "both" is accepted on adaptive and rejected on other operation types', () => {
+    const okAdaptive = addOperation(emptyPlan(model), {
+      type: 'adaptive', name: 'Adaptive mixed', toolNumber: 1, faceIds: [6], cutDirection: 'both',
+    }, env());
+    expect(okAdaptive.ok).toBe(true);
+    if (!okAdaptive.ok) return;
+    expect(okAdaptive.operation!.cutDirection).toBe('both');
+
+    for (const opType of ['pocket', 'contour', 'face', 'slot', 'bore', 'chamfer'] as const) {
+      const bad = addOperation(emptyPlan(model), {
+        type: opType, name: `Bad ${opType}`, toolNumber: 1, faceIds: [6], cutDirection: 'both',
+      }, env());
+      expect(bad).toMatchObject({ok: false, error: expect.stringContaining('only supported for adaptive')});
+    }
+
+    // Switching an adaptive op with cutDirection "both" to another type strips "both" instead of leaking it
+    const switched = updateOperation(okAdaptive.plan, {id: okAdaptive.operation!.id, type: 'pocket'}, env());
+    expect(switched.ok).toBe(true);
+    if (switched.ok) {
+      expect(switched.plan.operations[0].cutDirection).toBeUndefined();
+    }
+  });
 });
