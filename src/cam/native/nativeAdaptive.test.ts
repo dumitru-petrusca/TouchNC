@@ -30,7 +30,9 @@ import {simulateStock} from '../../toolpath/stockSim';
 import {validateProgram} from '../../toolpath/validate';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
 import {CamSetup, defaultSetup, evaluateSetup} from '../camSetup';
-import {generateNativeAdaptive} from './nativeAdaptive';
+import {
+  buildClosedRingLeadIn, buildOpenChainLeadIn, buildRampProfile, generateNativeAdaptive, rampDelta, rampLength,
+} from './nativeAdaptive';
 import {
   assembleNativeProgram, crossSectionFromPolys, crossSectionToPolys, loadManifold,
   NativeOpSuccess, overhangShadowCrossSection, Poly2, unionCrossSections,
@@ -1274,5 +1276,46 @@ describe('nativeAdaptive ([R153], [E84])', () => {
       .reduce((minR, m) => Math.min(minR, Math.hypot(m.x0, m.y0), Math.hypot(m.x1, m.y1)), Infinity);
     // Outer ring wall is R=36 mm; tool center must stay strictly outside R=36 + 3.175 - 0.05 = 39.125 mm
     expect(minCutR).toBeGreaterThan(39.0);
+  });
+
+  test('[R153] lead-in ramps: thickness grows along the engagement-limited profile; rings spiral on from cleared air, open chains ramp back to their start', () => {
+    const R = 3.175, woc = 1.27;
+    const prof = buildRampProfile(R, woc, 1.0);
+    // monotonic, steep while thin and flattening toward the stepover
+    for (let i = 1; i < prof.d.length; i++) expect(prof.d[i]).toBeGreaterThanOrEqual(prof.d[i - 1]);
+    expect(prof.maxD).toBeGreaterThan(0.95 * woc);
+    const full = rampLength(prof, prof.maxD);
+    expect(full).toBeGreaterThan(2 * woc);
+    expect(full).toBeLessThan(8 * woc);
+    expect(rampDelta(prof, rampLength(prof, 0.6))).toBeCloseTo(0.6, 2);
+    expect(rampDelta(prof, 0.5) / 0.5).toBeGreaterThan((prof.maxD - rampDelta(prof, full - 0.5)) / 0.5);
+
+    const circle = (r: number, n = 180): Poly2 => Array.from({length: n}, (_, i) => [r * Math.cos(2 * Math.PI * i / n), r * Math.sin(2 * Math.PI * i / n)] as [number, number]);
+    const cleared = [circle(20)];
+    const comp = [circle(40)];
+    // a closed ring one stepover out: the path starts on the cleared boundary, never takes more than
+    // the ring's stepover, and ends past its start (the overlap)
+    const ring = circle(20 + woc);
+    const lead = buildClosedRingLeadIn(ring, cleared, comp, prof)!;
+    expect(lead).not.toBeNull();
+    expect(Math.hypot(lead[0][0], lead[0][1])).toBeCloseTo(20, 2);
+    for (const p of lead) expect(Math.hypot(p[0], p[1])).toBeLessThanOrEqual(20 + woc + 1e-6);
+    const last = lead[lead.length - 1];
+    expect(Math.atan2(last[1], last[0])).toBeGreaterThan(0);
+    // an open chain starting with a radial push: the ramp starts on the cleared boundary, climbs to
+    // the ring without overshooting it, and ends at the chain start
+    const chain: [number, number][] = [[20, 0], ...circle(20 + woc, 360).slice(0, 60)];
+    const open = buildOpenChainLeadIn(chain, cleared, comp, prof, R)!;
+    expect(open).not.toBeNull();
+    expect(Math.hypot(open.ramp[0][0], open.ramp[0][1])).toBeCloseTo(20, 2);
+    const radii = open.ramp.map(p => Math.hypot(p[0], p[1]));
+    const top = radii.indexOf(Math.max(...radii));
+    expect(radii[top]).toBeGreaterThan(20 + 0.95 * woc);
+    expect(radii[top]).toBeLessThanOrEqual(20 + woc + 1e-6);
+    for (let i = 1; i <= top; i++) expect(radii[i]).toBeGreaterThanOrEqual(radii[i - 1] - 1e-6);
+    const end = open.ramp[open.ramp.length - 1];
+    expect(Math.hypot(end[0] - open.chain[0][0], end[1] - open.chain[0][1])).toBeLessThan(1e-6);
+    // a chain that already enters tangentially from the cleared region needs no ramp
+    expect(buildOpenChainLeadIn(circle(20, 360).slice(0, 60), cleared, comp, prof, R)).toBeNull();
   });
 });

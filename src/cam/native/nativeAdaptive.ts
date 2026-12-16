@@ -604,7 +604,7 @@ function estimateEngagementAngle(
   stockPolys: Poly2[], stockBBox: BBox2,
 ): number {
   const baseAng = Math.atan2(ty, tx);
-  const samples = 16;
+  const samples = 32;
   const probeR = R * 0.96;
   let engaged = 0;
   for (let i = 0; i <= samples; i++) {
@@ -964,8 +964,10 @@ function planComponent2D(
 
   const toolDia = 2 * R;
   const stockBBox = polysBBox(stockPolys);
-  const optAngle = Math.acos(Math.max(-1, Math.min(1, 1 - woc / R)));
-  const maxEngageAngle = Math.min(Math.PI * 0.78, Math.max(optAngle * 1.6, optAngle + 0.45));
+  const rampProfile = buildRampProfile(R, woc);
+  const maxEngageAngle = Math.acos(Math.max(-1, Math.min(1, 1 - ADAPTIVE_MAX_ENGAGE_FACTOR * woc / R)));
+  // chain starts are entered by lead-in ramps at emission, so the check skips them
+  const rampSkip = rampLength(rampProfile, rampProfile.maxD) + woc;
 
   // Determine entry mode: open-air plunge inside initialClearedCenters vs helical G3 ramp entry
   const airEntry = initialClearedCenters && !initialClearedCenters.isEmpty()
@@ -1172,11 +1174,14 @@ function planComponent2D(
         for (const ch of chains) {
           if (ch.closed) continue;
           const pts = ch.pts;
+          let sAlong = 0;
           for (let i = 0; i + 1 < pts.length; i++) {
             const dx = pts[i + 1][0] - pts[i][0];
             const dy = pts[i + 1][1] - pts[i][1];
             const len = Math.hypot(dx, dy);
+            sAlong += len;
             if (len < 0.05) continue;
+            if (sAlong < rampSkip) continue;
             const mx = 0.5 * (pts[i][0] + pts[i + 1][0]);
             const my = 0.5 * (pts[i][1] + pts[i + 1][1]);
             const ang = estimateEngagementAngle(
@@ -1308,6 +1313,245 @@ function planComponent2D(
   } finally {
     clearedCenters.delete();
   }
+}
+
+// ------------------------------------------------------------------ Engagement-limited lead-in ramps
+
+/** Lead-in ramps keep the cutter's modelled radial width within this multiple of the stepover ([R153]). */
+export const ADAPTIVE_RAMP_ENGAGE_FACTOR = 1.0;
+/** Open peel chains whose radial width exceeds this multiple of the stepover get a half-WOC sub-peel ([R153]). */
+export const ADAPTIVE_MAX_ENGAGE_FACTOR = 1.2;
+/** Sample spacing (mm) along lead-in ramps. */
+const RAMP_SAMPLE = 0.2;
+
+/** Thickness δ(u) of a lead-in ramp at path length u (tabulated every `du` mm), rising to `maxD`. */
+export interface RampProfile {
+  du: number
+  d: Float64Array
+  maxD: number
+}
+
+/**
+ * The steepest lead-in that keeps the cutter's radial width ≤ `factor · woc` ([R153]): cutting a
+ * layer of thickness δ at angle θ to it, the width is R·(1 − sin(φ0 − θ)) with sin φ0 = 1 − δ/R,
+ * so at each thickness the ramp rises at the largest θ that stays within the target. A straight
+ * radial push into a wall (θ = 90°) is several times the stepover; this profile reaches full
+ * stepover thickness after about 3·woc of travel.
+ */
+export function buildRampProfile(R: number, woc: number, factor = ADAPTIVE_RAMP_ENGAGE_FACTOR): RampProfile {
+  const target = Math.min(factor * woc, 1.9 * R);
+  const b = Math.asin(Math.max(-1, Math.min(1, 1 - target / R)));
+  const limit = 0.97 * target;
+  const du = 0.05;
+  const d: number[] = [0];
+  let cur = 0;
+  while (cur < limit && d.length < 4000) {
+    const p0 = Math.asin(Math.max(-1, Math.min(1, 1 - cur / R)));
+    const th = Math.max(0.02, Math.min(1.2, p0 - b));
+    cur = Math.min(limit, cur + du * Math.tan(th));
+    d.push(cur);
+  }
+  return {du, d: Float64Array.from(d), maxD: cur};
+}
+
+/** Ramp thickness after `u` mm of travel. */
+export function rampDelta(p: RampProfile, u: number): number {
+  if (u <= 0) return 0;
+  const x = u / p.du;
+  const i = Math.floor(x);
+  if (i >= p.d.length - 1) return p.maxD;
+  return p.d[i] + (p.d[i + 1] - p.d[i]) * (x - i);
+}
+
+/** Travel (mm) a ramp needs to reach thickness `delta` (capped at the profile's `maxD`). */
+export function rampLength(p: RampProfile, delta: number): number {
+  for (let i = 1; i < p.d.length; i++) {
+    if (p.d[i] >= delta) {
+      const span = p.d[i] - p.d[i - 1];
+      return (i - 1 + (span > 1e-12 ? (delta - p.d[i - 1]) / span : 1)) * p.du;
+    }
+  }
+  return (p.d.length - 1) * p.du;
+}
+
+/** Resamples an open polyline at ≤ `step` spacing up to `maxLen` mm; returns the points and their arc lengths. */
+function resamplePolyline(pts: Pt2[], step: number, maxLen = Infinity): { pts: Pt2[], s: number[] } {
+  const out: Pt2[] = [[pts[0][0], pts[0][1]]];
+  const s: number[] = [0];
+  let acc = 0;
+  for (let i = 0; i + 1 < pts.length && acc < maxLen; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 1e-9) continue;
+    const k = Math.max(1, Math.ceil(len / step));
+    for (let j = 1; j <= k; j++) {
+      const t = j / k;
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+      s.push(acc + len * t);
+      if (acc + len * t >= maxLen) break;
+    }
+    acc += len;
+  }
+  return {pts: out, s};
+}
+
+/** Thickness of uncut stock between a tool-centre point and the cleared-centre region (0 inside it). */
+function uncutThickness(p: Pt2, clearedPolys: Poly2[], clearedBBox: BBox2): number {
+  return pointInPolysFast(p[0], p[1], clearedPolys, clearedBBox) ? 0 : distPointToPolys(p[0], p[1], clearedPolys);
+}
+
+/** The ramp point at thickness `thick` between the cleared region and chain point `c` (uncut thickness `t`). */
+function rampPointToward(c: Pt2, t: number, thick: number, clearedPolys: Poly2[]): Pt2 {
+  if (t < 1e-6 || thick >= t) return [c[0], c[1]];
+  const b = closestPointOnPolys(c[0], c[1], clearedPolys).pt;
+  const f = Math.max(0, thick) / t;
+  return [b[0] + (c[0] - b[0]) * f, b[1] + (c[1] - b[1]) * f];
+}
+
+function rampInsideComp(pts: Pt2[], compPolys: Poly2[]): boolean {
+  return pts.every(p => pointInPolys(p[0], p[1], compPolys) || distPointToPolys(p[0], p[1], compPolys) <= 0.01);
+}
+
+/** Largest wall-side sliver (mm) a lead-in may leave by not re-tracing a chain's start up a wall. */
+const RAMP_SKIP_SLIVER = 0.05;
+
+/**
+ * Where an open chain starts with a push into thick stock (a straight radial step-out, or a
+ * corner where the chain runs up a wall into the new band), a lead-in ramp ([R153]): from the
+ * cleared region `L` mm along the chain, the cutter runs back toward the chain start while the
+ * stock it takes grows along the ramp profile, then turns and cuts the chain forward, so its
+ * radial width stays within `ADAPTIVE_RAMP_ENGAGE_FACTOR · woc`. When the chain's thin start runs
+ * up a wall (at most a `RAMP_SKIP_SLIVER` sliver between the cutter's two ends), the ramp turns at
+ * the top of that run and the chain is cut from there. Returns the ramp and the chain to cut after
+ * it, or null when the chain already enters gently or no safe ramp fits.
+ */
+export function buildOpenChainLeadIn(
+  pts: Pt2[], clearedPolys: Poly2[], compPolys: Poly2[], prof: RampProfile, R: number,
+): { ramp: Pt2[], chain: Pt2[] } | null {
+  if (clearedPolys.length == 0 || pts.length < 2) return null;
+  const clearedBBox = polysBBox(clearedPolys);
+  const uMax = rampLength(prof, prof.maxD);
+  const total = polylineLength(pts, false);
+  const scan = resamplePolyline(pts, RAMP_SAMPLE, Math.min(total, 2 * uMax + 2));
+  const tCache = new Float64Array(scan.pts.length).fill(-1);
+  const t = (i: number) => tCache[i] >= 0 ? tCache[i] : (tCache[i] = uncutThickness(scan.pts[i], clearedPolys, clearedBBox));
+  let need = false;
+  let v = 0;  // thickness of the steepest allowed entry along the chain so far
+  for (let i = 1; i < scan.pts.length && scan.s[i] <= uMax + 1; i++) {
+    // the chain climbs into the stock faster than the ramp profile allows
+    v = Math.min(t(i), rampDelta(prof, rampLength(prof, v) + scan.s[i] - scan.s[i - 1]));
+    if (t(i) > v + 0.03) {
+      need = true;
+      break;
+    }
+  }
+  if (!need) return null;
+  // the ramp merges where the chain first reaches (nearly) its full thickness
+  let tmax = 0;
+  for (let i = 0; i < scan.pts.length && scan.s[i] <= uMax + 1; i++) tmax = Math.max(tmax, t(i));
+  const tCap = Math.min(tmax, prof.maxD);
+  let iFull = 0;
+  while (iFull < scan.pts.length - 1 && t(iFull) < 0.95 * tCap) iFull++;
+  const sFull = scan.s[iFull];
+  const L = sFull + rampLength(prof, tCap);
+  if (L > scan.s[scan.s.length - 1] + 1e-6) return null;
+  const maxSkip = 2 * Math.sqrt(Math.max(0, 2 * R * RAMP_SKIP_SLIVER - RAMP_SKIP_SLIVER * RAMP_SKIP_SLIVER));
+  const iEnd = sFull <= maxSkip ? iFull : 0;
+  let iStart = 0;  // first sample at or beyond L: the ramp starts there on the cleared boundary
+  while (iStart < scan.s.length - 1 && scan.s[iStart] < L - 1e-9) iStart++;
+  const ramp: Pt2[] = [];
+  for (let i = iStart; i >= iEnd; i--) {
+    ramp.push(rampPointToward(scan.pts[i], t(i), rampDelta(prof, Math.max(0, L - scan.s[i])), clearedPolys));
+  }
+  if (ramp.length < 2 || !rampInsideComp(ramp, compPolys)) return null;
+  const turn = scan.pts[iEnd];
+  ramp[ramp.length - 1] = [turn[0], turn[1]];
+  // the chain from the turn point on
+  let chain = pts;
+  if (iEnd > 0) {
+    let acc = 0;
+    let j = 0;
+    for (; j + 1 < pts.length; j++) {
+      const len = Math.hypot(pts[j + 1][0] - pts[j][0], pts[j + 1][1] - pts[j][1]);
+      if (acc + len > sFull + 1e-9) break;
+      acc += len;
+    }
+    chain = [[turn[0], turn[1]], ...pts.slice(j + 1)];
+  }
+  return {ramp: simplifyPolyline(ramp, RAMP_SIMPLIFY_TOL), chain: cleanPolyline(chain, 0.001)};
+}
+
+/** Chord tolerance (mm) when thinning lead-in ramp points. */
+const RAMP_SIMPLIFY_TOL = 0.003;
+
+/** Ramer–Douglas–Peucker thinning of an open polyline, keeping its end points. */
+export function simplifyPolyline(pts: Pt2[], tol: number): Pt2[] {
+  if (pts.length <= 2) return pts;
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  const stack: Array<[number, number]> = [[0, pts.length - 1]];
+  while (stack.length > 0) {
+    const [a, b] = stack.pop()!;
+    let best = -1;
+    let bestD = tol;
+    for (let i = a + 1; i < b; i++) {
+      const d = distPointToSegment2D(pts[i][0], pts[i][1], pts[a][0], pts[a][1], pts[b][0], pts[b][1]);
+      if (d > bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    if (best > 0) {
+      keep[best] = 1;
+      stack.push([a, best], [best, b]);
+    }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+
+/**
+ * Lead-in for a closed peel ring entered by a radial step from the cleared region ([R153]): the
+ * cutter spirals from the cleared region onto the ring along the ramp profile, runs the ring, and
+ * overlaps the ramp section so its wedge is cut too. Returns the open path to cut (start on the
+ * cleared region), or null when the ring already starts in the cleared region or no safe ramp fits.
+ */
+export function buildClosedRingLeadIn(
+  ring: Pt2[], clearedPolys: Poly2[], compPolys: Poly2[], prof: RampProfile,
+): Pt2[] | null {
+  if (clearedPolys.length == 0 || ring.length < 3) return null;
+  const clearedBBox = polysBBox(clearedPolys);
+  const loop = [...ring, ring[0]];
+  const perimeter = polylineLength(loop, false);
+  const uMax = rampLength(prof, prof.maxD);
+  const scan = resamplePolyline(loop, RAMP_SAMPLE, Math.min(perimeter * 0.5, 2 * uMax + 2));
+  const t = scan.pts.map(p => uncutThickness(p, clearedPolys, clearedBBox));
+  if (t[0] <= 0.05) return null;
+  let tmax = 0;
+  for (const v of t) tmax = Math.max(tmax, v);
+  const L = rampLength(prof, Math.min(tmax, prof.maxD));
+  if (L > scan.s[scan.s.length - 1] + 1e-6) return null;
+  const ramp: Pt2[] = [];
+  let k = 0;
+  for (; k < scan.s.length && scan.s[k] <= L + 1e-9; k++) {
+    ramp.push(rampPointToward(scan.pts[k], t[k], rampDelta(prof, scan.s[k]), clearedPolys));
+  }
+  if (ramp.length < 2 || !rampInsideComp(ramp, compPolys)) return null;
+  const end = scan.pts[k - 1];
+  const thinRamp = simplifyPolyline(ramp, RAMP_SIMPLIFY_TOL);
+  // the rest of the ring from the ramp end, around to the start, then the overlap up to the ramp end
+  let acc = 0;
+  const rest: Pt2[] = [];
+  const overlap: Pt2[] = [];
+  for (let i = 0; i + 1 < loop.length; i++) {
+    const len = Math.hypot(loop[i + 1][0] - loop[i][0], loop[i + 1][1] - loop[i][1]);
+    if (acc + len > scan.s[k - 1] + 1e-9) {
+      rest.push(loop[i + 1]);
+    } else {
+      overlap.push(loop[i + 1]);
+    }
+    acc += len;
+  }
+  return cleanPolyline([...thinRamp, ...rest, ...overlap, end], 0.002);
 }
 
 // ------------------------------------------------------------------ Safe FluidNC G-code Emitter
@@ -1626,6 +1870,7 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
   const side: 'inside' | 'outside' = String(op.side || 'inside').toLowerCase() == 'outside' ? 'outside' : 'inside';
   const stepoverPct = Math.max(1, Math.min(100, Number(op.stepoverPercent ?? ADAPTIVE_DEFAULT_STEPOVER)));
   const woc = Math.max(0.05, toolDia * (stepoverPct / 100));
+  const rampProfile = buildRampProfile(R, woc);
   const keepToolDown = op.keepToolDown !== false;
   const maxKeepDownDist = keepToolDown
     ? Math.max(ADAPTIVE_KEEP_DOWN_RATIO * toolDia, ADAPTIVE_KEEP_DOWN_MIN_MM)
@@ -1809,6 +2054,14 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
     const useRest = op.restMachining !== false && input.ipw != null && !input.ipw.isEmpty();
     const planCache = new Map<string, ComponentPlan[]>();
 
+    const chainCuts = new WeakMap<ActiveChain, Map<string, { start: Pt2, segs: Path2DSegment[] }>>();
+    const chainCut = (ch: ActiveChain, key: string, make: () => { start: Pt2, segs: Path2DSegment[] }) => {
+      let byKey = chainCuts.get(ch);
+      if (!byKey) chainCuts.set(ch, byKey = new Map());
+      let cut = byKey.get(key);
+      if (!cut) byKey.set(key, cut = make());
+      return cut;
+    };
     const getPlansForLevel = (ipwKey: string, passZ: number): ComponentPlan[] => {
       const hit = planCache.get(ipwKey);
       if (hit) return hit;
@@ -1980,24 +2233,35 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
             const ch = pending.splice(pickIdx, 1)[0];
             if (ch.closed) {
               const rotated = rotateClosedPolyToNearest(ch.pts, emitter.curX, emitter.curY);
-              const startPt = rotated[0];
+              // Z levels sharing a plan cut the same chains: lead-ins and arc fits are computed once
+              const key = `c${ch.pts.indexOf(rotated[0])}`;
+              const cut = chainCut(ch, key, () => {
+                const lead = buildClosedRingLeadIn(rotated, step.clearedPolys, plan.compPolys, rampProfile);
+                const path = lead ?? rotated;
+                return {start: path[0], segs: fitSafeArcs2D(path, !lead, plan.compPolys, 0.006)};
+              });
               emitter.linkToCutStart(
-                startPt[0], startPt[1], passZ,
+                cut.start[0], cut.start[1], passZ,
                 keepToolDown, maxKeepDownDist, woc, R,
                 step.clearedPolys, step.clearedPadPolys, step.routePolys, step.nextPolys, plan.compPolys,
               );
-              const segs = fitSafeArcs2D(rotated, true, plan.compPolys, 0.006);
-              emitter.emitSegments2D(segs, cutFeed);
+              emitter.emitSegments2D(cut.segs, cutFeed);
             } else {
-              const pts = pickReversed ? [...ch.pts].reverse() : ch.pts;
-              const startPt = pts[0];
+              const cut = chainCut(ch, pickReversed ? 'r' : 'f', () => {
+                const pts = pickReversed ? [...ch.pts].reverse() : ch.pts;
+                const lead = buildOpenChainLeadIn(pts, step.clearedPolys, plan.compPolys, rampProfile, R);
+                const chainSegs = fitSafeArcs2D(lead ? lead.chain : pts, false, plan.compPolys, ARC_TOL);
+                return {
+                  start: lead ? lead.ramp[0] : pts[0],
+                  segs: lead ? [...fitSafeArcs2D(lead.ramp, false, plan.compPolys, ARC_TOL), ...chainSegs] : chainSegs,
+                };
+              });
               emitter.linkToCutStart(
-                startPt[0], startPt[1], passZ,
+                cut.start[0], cut.start[1], passZ,
                 keepToolDown, maxKeepDownDist, woc, R,
                 step.clearedPolys, step.clearedPadPolys, step.routePolys, step.nextPolys, plan.compPolys,
               );
-              const segs = fitSafeArcs2D(pts, false, plan.compPolys, ARC_TOL);
-              emitter.emitSegments2D(segs, cutFeed);
+              emitter.emitSegments2D(cut.segs, cutFeed);
             }
           }
         }

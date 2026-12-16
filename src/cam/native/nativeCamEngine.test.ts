@@ -24,6 +24,8 @@ import path from 'path';
 import {Coordinate} from '../../events/eventbus';
 import {buildStepModel, OcctBrepFace, OcctResult, StepModel} from '../../step/stepModel';
 import {buildModel} from '../../toolpath/gcodeModel';
+import {simulateGrid} from '../../toolpath/heightGrid';
+import {estimateJobTime} from '../../toolpath/jobTime';
 import {validateProgram} from '../../toolpath/validate';
 import {
   buildContourRequests, CamGenerateRequest, CamGenerateResponse, generateContourGCode, opContextOps, requestKey,
@@ -826,4 +828,40 @@ describe('Same-setup IPW rest machining ([R159], [R153], [R121], [R147])', () =>
     expect(op1Dev?.leftover?.inTolPercent).toBeGreaterThanOrEqual(98);
     expect(op2Dev?.leftover?.inTolPercent).toBeGreaterThanOrEqual(98);
   }, 30_000);
+
+  test('[E107] [R153] Body.STEP embedded Op 1 adaptive has no cutting-load spikes: peak ≤ 1.5 × time-weighted median power, no slower, no gouge', async () => {
+    if (!fs.existsSync(BODY_STEP)) return;
+    const bytes = new Uint8Array(fs.readFileSync(BODY_STEP));
+    const occt = await occtImportJs();
+    const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'Body.STEP', 'local');
+    const embedded = readEmbeddedPlan(bytes, model);
+    expect(embedded.status).toBe('ok');
+    if (embedded.status != 'ok') return;
+    const op = embedded.plan.operations[0];
+    expect(op.type).toBe('adaptive');
+    const plan = {...embedded.plan, operations: [op]};
+    const sim = await simulatePlanOperations(plan, plan.operations, model, bytes, {
+      gougeCheck: true, simulate: (m, s) => simulateGrid(m, s, {loads: true}),
+    });
+    expect(sim.ok).toBe(true);
+    if (!sim.ok) return;
+    expect(sim.gouge?.operations?.[0]?.volumeMm3).toBe(0);
+    const load = sim.stockMesh.load!;
+    const cut = sim.gcodeModel.moves.map((_, i) => i).filter(i => load.volume[i] >= 0.5 && load.power[i] > 0);
+    cut.sort((a, b) => load.power[a] - load.power[b]);
+    const total = cut.reduce((a, i) => a + load.seconds[i], 0);
+    let acc = 0;
+    let median = 0;
+    for (const i of cut) {
+      acc += load.seconds[i];
+      if (acc >= total / 2) {
+        median = load.power[i];
+        break;
+      }
+    }
+    const peak = load.power[cut[cut.length - 1]];
+    expect(peak / median).toBeLessThanOrEqual(1.5);  // was 4.1 (87 W radial pushes vs 21 W)
+    const seconds = estimateJobTime(sim.gcodeModel, {x: 5000, y: 5000, z: 5000}).total;
+    expect(seconds).toBeLessThanOrEqual(362 * 1.05);  // 6:02 before the lead-in ramps
+  }, 60_000);
 });

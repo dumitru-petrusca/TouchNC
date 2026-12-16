@@ -246,14 +246,19 @@
   when the bore exceeds the tool diameter); `outside` clears only the exterior around a boss or
   filled outer silhouette (`UseOutline = true`, filling interior holes of hollow rings/tubes and
   treating tube bores as pre-cleared air so the cutter never enters an internal bore), with
-  `OperationType = "Clearing"`, `FinishingProfile = true`,
-  `Tolerance = 0.12`, `LiftDistance = 0.25 mm`, `StepOverPercent` (`1`–`100%`, default `20%`),
-  `StockToLeave`, and `KeepToolDown` (`keepToolDown !== false`). Natively, when remaining uncut
-  material splits into disconnected lobes or corners, each lobe is cleared locally (depth-first,
-  nearest-neighbor order) before moving on; between cuts and Z levels (when `keepToolDown` is
-  enabled), the cutter eases smoothly off the wall into cleared air with a `+0.25 mm` floor lift and
-  glides along a collision-free string-pulled route through the eroded cleared interior (up to
-  `max(25·D, 200 mm)`) instead of retracting to safe Z. When same-setup rest machining is active
+  `OperationType = "Clearing"`, `FinishingProfile = true`, `Tolerance = 0.12`,
+  `LiftDistance = 0.25 mm`, `StepOverPercent` (`1`–`100%`, default `20%`), `StockToLeave`, and
+  `KeepToolDown` (`keepToolDown !== false`). Natively, when remaining uncut material splits into
+  disconnected lobes or corners, each lobe is cleared locally (depth-first, nearest-neighbor order)
+  before moving on; chain starts that push into thick stock (a radial step out of cleared air, or a
+  chain running up a wall into a new band) get lead-in ramps on which the stock taken grows only as
+  fast as keeps the modelled radial width within the stepover (closed rings spiral on and overlap
+  the ramp, climb only; open chains ramp back toward their start against the cut direction, then cut
+  forward), and open chains whose radial width elsewhere exceeds `1.2 ×` the stepover get a
+  half-stepover sub-peel; between cuts and Z levels (when `keepToolDown` is enabled), the cutter
+  eases smoothly off the wall into cleared air with a `+0.25 mm` floor lift and glides along a
+  collision-free string-pulled route through the eroded cleared interior (up to `max(25·D, 200 mm)`)
+  instead of retracting to safe Z. When same-setup rest machining is active
   (`restMachining !== false`, [R159]), each Z level unions prior-cleared stock into pre-cleared air
   and subtracts it from stock material before peeling — skipping already-cleared Z levels
   (`< 0.02 mm²` uncut), plunging directly in open cleared air (`0` helix), peeling only remaining
@@ -272,6 +277,11 @@
     `cutDirection: "both"` on the rectangular pocket and `Body.STEP` completes with `0` validator
     errors, `0` deep gouge, strictly fewer `G1 Z` lifts and shorter cycle time than `climb`, and a
     climb-only final perimeter pass; a `DRILL` or `WOODRUFF` tool is refused before FreeCAD runs.
+  - [E107] ([R153]): `Body.STEP` embedded Op 1 (`adaptive`, `T1 Ø6.35 mm` flat, `400 mm/min`, `20 %`
+    stepover, `Cut: Both`, tube stock) → no radial push after the bore plunge and no head-on push at
+    the bayonet lobe corners: the peak move power (moves removing `≥ 0.5 mm³`) is at most `1.5 ×`
+    the time-weighted median power (was `4.1 ×`, `87 W` vs `21 W`), the cycle time is no longer than
+    before (`5:34` vs `6:02`; `Climb` `5:46` vs `6:30`), and gouge is `0`.
 - [R159] Native TypeScript + `manifold-3d` WASM CAM generators and verifiers (`src/cam/native/`)
   implement all 13 generated op types (`face`, `adaptive`, `contour`, `pocket`, `slot`, `chamfer`,
   `drill`, `spot_drill`, `bore`, `thread_mill`, `ream`, `engrave`, `surface_3d`) plus 3D gouge
