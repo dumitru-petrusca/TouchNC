@@ -40,6 +40,14 @@ describe('G-code model', () => {
     close(last(m), [3, 1, -1]);
   });
 
+  test('[P4] an inline (LINK) comment marks feed lines and arcs as non-cutting links; rapids stay rapids', () => {
+    const m = buildModel('G0 X0 Y0 Z5\nG1 Z-1 F50\nG1 X5 Y0 F1600 (LINK)\nG3 X0 Y5 I-5 J0 (link)\nG0 Z5 (LINK)\nG1 X1\n', origin());
+    const kinds = m.moves.map(mv => mv.kind);
+    expect(kinds).toEqual([MoveKind.Rapid, MoveKind.Plunge, MoveKind.Link, MoveKind.Link, MoveKind.Rapid, MoveKind.Feed]);
+    expect(m.moves[3].arc).toBeDefined();
+    close(last(m), [1, 5, 5]);
+  });
+
   test('relative and inch moves', () => {
     close(last(buildModel('G91 G1 X1\nX1\n', origin())), [2, 0, 0]);
     close(last(buildModel('G20 G1 X1\n', origin())), [25.4, 0, 0]);

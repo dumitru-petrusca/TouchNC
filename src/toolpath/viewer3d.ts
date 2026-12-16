@@ -61,6 +61,7 @@ const COLORS = {
   feed: new THREE.Color(0x1f5fd6),
   plunge: new THREE.Color(0x00a0a0),
   rapid: new THREE.Color(0xe8590c),
+  link: new THREE.Color(0x8b949e),
   done: new THREE.Color(0xb0b0b0),
   stockOutline: 0x999999,
   tool: 0xd400d4,
@@ -99,8 +100,9 @@ class PathLines {
   }
 
   private paint(i: number, done: boolean) {
-    const c = done ? COLORS.done : this.kinds[i] == MoveKind.Rapid ? COLORS.rapid
-        : this.kinds[i] == MoveKind.Plunge ? COLORS.plunge : COLORS.feed;
+    const k = this.kinds[i];
+    const c = done ? COLORS.done : k == MoveKind.Rapid ? COLORS.rapid
+        : k == MoveKind.Plunge ? COLORS.plunge : k == MoveKind.Link ? COLORS.link : COLORS.feed;
     for (let k = 0; k < 2; k++) {
       this.colors[6 * i + 3 * k] = c.r;
       this.colors[6 * i + 3 * k + 1] = c.g;

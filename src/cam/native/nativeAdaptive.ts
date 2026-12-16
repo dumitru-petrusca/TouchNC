@@ -974,6 +974,7 @@ function planComponent2D(
   const hasOpenAir = airEntry != null && !airEntry.isEmpty() && airEntry.area() > 0.01;
 
   let openAirEntry = false;
+  let airCandPolys: Poly2[] = [];
   let entryPt: Pt2;
   let helixCenter: Pt2 | undefined;
   let helixRadius: number | undefined;
@@ -986,18 +987,18 @@ function planComponent2D(
     const erodedAir = airEntry.offset(-0.2, 'Round', 2, 16);
     const erodedPolys = crossSectionToPolys(erodedAir);
     erodedAir.delete();
-    const candPolys = erodedPolys.length > 0 ? erodedPolys : airPolys;
+    airCandPolys = erodedPolys.length > 0 ? erodedPolys : airPolys;
 
-    // Pick a point on candPolys closest to the remaining uncut region
+    // Pick a point on airCandPolys closest to the remaining uncut region
     const uncutPreview = comp.subtract(airEntry);
     const uncutPolys = crossSectionToPolys(uncutPreview);
     uncutPreview.delete();
-    if (uncutPolys.length > 0 && candPolys.length > 0) {
+    if (uncutPolys.length > 0 && airCandPolys.length > 0) {
       const refPt = uncutPolys[0][0];
-      const nearest = closestPointOnPolys(refPt[0], refPt[1], candPolys);
+      const nearest = closestPointOnPolys(refPt[0], refPt[1], airCandPolys);
       entryPt = nearest.pt;
     } else {
-      const pole = findPoleOfInaccessibility(candPolys, 0.05);
+      const pole = findPoleOfInaccessibility(airCandPolys, 0.05);
       entryPt = [pole.x, pole.y];
     }
     // Start clearedCenters from initialClearedCenters intersected with comp (padded slightly for exterior stock)
@@ -1249,6 +1250,33 @@ function planComponent2D(
   try {
     peelInto(comp, 0);
 
+    // For open-air plunge entries, snap entryPt onto airCandPolys right next to the first chain's
+    // actual start point so the cutter never plunges at an arbitrary bore point and flies across air.
+    if (openAirEntry && airCandPolys.length > 0 && peelSteps.length > 0 && peelSteps[0].chains.length > 0) {
+      const firstChains = peelSteps[0].chains;
+      const hasClosed = firstChains.some(ch => ch.closed);
+      if (!hasClosed) {
+        let bestStart: Pt2 | null = null;
+        let bestDist = Infinity;
+        for (const ch of firstChains) {
+          if (ch.pts.length == 0) continue;
+          const candidates: Pt2[] = mixed && ch.pts.length >= 2
+            ? [ch.pts[0], ch.pts[ch.pts.length - 1]]
+            : [ch.pts[0]];
+          for (const pt of candidates) {
+            const d = Math.hypot(pt[0] - entryPt[0], pt[1] - entryPt[1]);
+            if (d < bestDist) {
+              bestDist = d;
+              bestStart = pt;
+            }
+          }
+        }
+        if (bestStart) {
+          entryPt = closestPointOnPolys(bestStart[0], bestStart[1], airCandPolys).pt;
+        }
+      }
+    }
+
     const finalClearedPolys = crossSectionToPolys(clearedCenters);
     const finalPad = clearedCenters.offset(0.03, 'Round', 2, 16);
     const finalClearedPadPolys = crossSectionToPolys(finalPad);
@@ -1337,7 +1365,7 @@ export class AdaptiveGCodeEmitter {
     const rz = round3(z);
     if (Math.abs(rz - this.curZ) <= 1e-4) return;
     const fStr = this.feedWord(rate);
-    this.lines.push(`G1 Z${fmt(rz)}${fStr}`);
+    this.lines.push(`G1 Z${fmt(rz)}${fStr}${this.linkTag(rate)}`);
     this.curZ = rz;
   }
 
@@ -1345,7 +1373,7 @@ export class AdaptiveGCodeEmitter {
     const rx = round3(x), ry = round3(y);
     if (this.hasXY && Math.abs(rx - this.curX) <= 1e-4 && Math.abs(ry - this.curY) <= 1e-4) return;
     const fStr = this.feedWord(rate);
-    this.lines.push(`G1 X${fmt(rx)} Y${fmt(ry)}${fStr}`);
+    this.lines.push(`G1 X${fmt(rx)} Y${fmt(ry)}${fStr}${this.linkTag(rate)}`);
     this.curX = rx;
     this.curY = ry;
     this.hasXY = true;
@@ -1360,7 +1388,7 @@ export class AdaptiveGCodeEmitter {
     const parts = ['G1'];
     if (!sameXY) parts.push(`X${fmt(rx)}`, `Y${fmt(ry)}`);
     if (!sameZ) parts.push(`Z${fmt(rz)}`);
-    this.lines.push(parts.join(' ') + fStr);
+    this.lines.push(parts.join(' ') + fStr + this.linkTag(rate));
     this.curX = rx;
     this.curY = ry;
     this.curZ = rz;
@@ -1403,7 +1431,7 @@ export class AdaptiveGCodeEmitter {
     const gCode = ccw ? 'G3' : 'G2';
     const fStr = this.feedWord(rate);
     const zPart = Math.abs(rz1 - this.curZ) > 1e-4 ? ` Z${fmt(rz1)}` : '';
-    this.lines.push(`${gCode} X${fmt(rx1)} Y${fmt(ry1)}${zPart} I${fmt(ri)} J${fmt(rj)}${fStr}`);
+    this.lines.push(`${gCode} X${fmt(rx1)} Y${fmt(ry1)}${zPart} I${fmt(ri)} J${fmt(rj)}${fStr}${this.linkTag(rate)}`);
     this.curX = rx1;
     this.curY = ry1;
     this.curZ = rz1;
@@ -1551,6 +1579,11 @@ export class AdaptiveGCodeEmitter {
     if (Math.hypot(tx - leadPt[0], ty - leadPt[1]) > 0.01) {
       this.feedXY(tx, ty, this.cutFeed);
     }
+  }
+
+  /** Inline `(LINK)` marker for non-cutting stay-down links at `linkFeed` (drawn grey, [P4]). */
+  private linkTag(rate: number): string {
+    return rate === this.linkFeed ? ' (LINK)' : '';
   }
 
   private feedWord(rate: number): string {
@@ -1713,12 +1746,21 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
         return fail('No part geometry found to clear around for outside adaptive clearing.');
       }
 
+      // Keep only the filled outer silhouette(s) (UseOutline = true, [R153]) so hollow rings/tubes
+      // never create bogus interior clearing regions inside the part's bore.
+      const obstacleOuters = crossSectionToPolys(obstacleCS).filter(p => polyArea(p) > 0);
+      if (obstacleOuters.length > 0) {
+        const filledObstacle = crossSectionFromPolys(wasm, obstacleOuters, 'Positive');
+        obstacleCS.delete();
+        obstacleCS = filledObstacle;
+      }
+
       clearableCS = outerBoundCS.subtract(obstacleCS);
       obstacleCS.delete();
 
-      // Air outside the stock is already pre-cleared!
+      // Air outside the stock (and any hollow tube bore) is already pre-cleared!
       const airOuter = outerBoundCS.offset(R + 2.0, 'Round', 2, ROUND_SEGS);
-      baseAirMaterialCS = airOuter.subtract(stockOutlineCS);
+      baseAirMaterialCS = airOuter.subtract(baseStockMaterialCS);
       airOuter.delete();
       outerBoundCS.delete();
       initialClearedCenters = baseAirMaterialCS.offset(-R, 'Round', 2, ROUND_SEGS);
@@ -1798,7 +1840,7 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
 
         const plans: ComponentPlan[] = [];
         for (const comp of validComponents) {
-          if (priorCleared && levelClearedCenters) {
+          if (levelClearedCenters) {
             const uncut = comp.subtract(levelClearedCenters);
             const uncutArea = uncut.isEmpty() ? 0 : uncut.area();
             uncut.delete();

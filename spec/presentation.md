@@ -26,7 +26,9 @@
   - `Alarm`: `#d93636` background, `white` text
   - `Check`: `#b99cf0` background, `black` text
   - `Sleep`: `#c8c8c8` background, `black` text
-- [P4] **3D viewer palette:** cutting feeds `#1f5fd6`, plunges `#00a0a0`, rapids `#e8590c`, executed
+- [P4] **3D viewer palette:** cutting feeds `#1f5fd6`, plunges `#00a0a0`, rapids `#e8590c`,
+  non-cutting feed links (`G1`/`G2`/`G3` lines carrying an inline `(LINK)` comment, such as native
+  adaptive stay-down transits through cleared air) grey `#8b949e`, executed
   segments `#b0b0b0`, live tool marker translucent magenta `#d400d4` (`opacity 0.3`). Simulated
   stock mesh: uncut maple top `[0.87, 0.74, 0.56]`, sides/bottom `[0.74, 0.61, 0.45]`, machined
   walls slate `[0.36, 0.39, 0.44]`, machined floors depth-ramped from light blue

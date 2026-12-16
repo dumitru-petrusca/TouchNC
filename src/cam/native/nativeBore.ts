@@ -109,6 +109,14 @@ function fmtFixed(v: number, digits: number): string {
   return /^-0\.?0*$/.test(s) ? s.slice(1) : s;
 }
 
+/** Feed with 3 decimals rounded half to even, like FreeCAD's Python `%.3f` (`400.5625` → `400.562`). */
+function fmtFeed(v: number): string {
+  const x = v * 1000;
+  let r = Math.round(x);
+  if (Math.abs(x - Math.trunc(x)) == 0.5) r = 2 * Math.round(x / 2);
+  return fmt(r / 1000);
+}
+
 /**
  * FreeCAD `ObjectHelix.overrideArcFeed` (`OverrideArcFeedRate = true`, `Side = Inside`): feed of a
  * half-turn helix arc of toolpath radius `r` descending `dz` so the cutting edge (radius `r + D/2`)
@@ -353,7 +361,7 @@ class BoreEmitter {
   feedZ(z: number, feed: number) {
     const rz = round3(z);
     if (Math.abs(rz - this.z) > 1e-4) {
-      this.lines.push(`G1 Z${fmt(rz)} F${fmt(feed)}`);
+      this.lines.push(`G1 Z${fmt(rz)} F${fmtFeed(feed)}`);
       this.z = rz;
     }
   }
@@ -382,10 +390,10 @@ class BoreEmitter {
     const zPart = Math.abs(rz1 - this.z) > 1e-4 ? ` Z${fmt(rz1)}` : '';
     if (chord <= 1e-4 || r0 < 0.002 || Math.abs(r1 - r0) > 0.003) {
       if (chord > 1e-4 || zPart) {
-        this.lines.push(`G1 X${fmt(rx1)} Y${fmt(ry1)}${zPart} F${fmt(feed)}`);
+        this.lines.push(`G1 X${fmt(rx1)} Y${fmt(ry1)}${zPart} F${fmtFeed(feed)}`);
       }
     } else {
-      this.lines.push(`${ccw ? 'G3' : 'G2'} X${fmt(rx1)} Y${fmt(ry1)}${zPart} I${fmt(ri)} J${fmt(rj)} F${fmt(feed)}`);
+      this.lines.push(`${ccw ? 'G3' : 'G2'} X${fmt(rx1)} Y${fmt(ry1)}${zPart} I${fmt(ri)} J${fmt(rj)} F${fmtFeed(feed)}`);
     }
     this.x = rx1;
     this.y = ry1;
@@ -516,6 +524,8 @@ export async function generateNativeBore(input: NativeOpInput): Promise<NativeOp
   const addHole = (
     cx: number, cy: number, diam: number, zTop: number, zBot: number, wallIds: number[], rimSag = 0, floorFid?: number,
   ) => {
+    // Snap to 0.1 µm: removes float32 mesh-fit noise so arc feeds match FreeCAD's exact B-rep radius
+    diam = Math.round(diam * 1e4) / 1e4;
     for (const h of holes) {
       if (Math.hypot(h.cx - cx, h.cy - cy) < MATCH_TOL && Math.abs(h.diam - diam) < MATCH_TOL
         && h.zTop >= zBot - MATCH_TOL && zTop >= h.zBot - MATCH_TOL) {

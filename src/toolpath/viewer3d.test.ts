@@ -114,6 +114,7 @@ const RECT = [
 
 const color = (hex: number) => new THREE.Color(hex);
 const FEED = color(0x1f5fd6), PLUNGE = color(0x00a0a0), RAPID = color(0xe8590c), DONE = color(0xb0b0b0);
+const LINK = color(0x8b949e);
 
 function segmentColor(lines: THREE.LineSegments, i: number): THREE.Color {
   const c = lines.geometry.getAttribute('color') as THREE.BufferAttribute;
@@ -292,6 +293,21 @@ describe('Viewer3D toolpaths', () => {
     for (let i = 0; i < nRapid; i++) {
       expectColor(segmentColor(rapidLines, i), RAPID);
     }
+  });
+
+  test('[P4] feed moves marked (LINK) are drawn grey in the cutting layer', () => {
+    const m = model('G0 X0 Y0 Z5\nG1 Z-1 F100\nG1 X10 F100\nG1 Z-0.75 F1600 (LINK)\nG1 X10 Y10 (LINK)\nG3 X0 Y10 I-5 J0 (LINK)\nG1 Z-1 F100\nG1 X0 Y0\n');
+    const v = new Viewer3D(container());
+    v.setModel(m);
+    const cuts = inner(v).cuts.object as THREE.LineSegments;
+    expect(Array.from(m.kinds)).toContain(MoveKind.Link);
+    expectColor(segmentColor(cuts, 0), PLUNGE);
+    expectColor(segmentColor(cuts, 1), FEED);
+    expectColor(segmentColor(cuts, 2), LINK);
+    expectColor(segmentColor(cuts, 3), LINK);
+    expectColor(segmentColor(cuts, 4), LINK);  // first chord of the (LINK) arc
+    const n = cuts.geometry.getAttribute('position').count / 2;
+    expectColor(segmentColor(cuts, n - 1), FEED);
   });
 
   test('paths are lifted slightly above the floors they cut, and rapids start hidden', () => {

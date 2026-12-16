@@ -2811,21 +2811,22 @@ ENDSEC;
 erMm":84.8,"innerDiameterMm":65,"heightMm":27},"originXY":"centre","originZ":"stock-top"}],"operatio
 ns":[{"id":1,"name":"Clear bayonet recess (adaptive)","type":"adaptive","setup":"Setup 1","tool":{"n
 umber":1,"description":"6.35mm flat 2FL","diameterMm":6.35,"fluteLengthMm":15,"shankDiameterMm":6.35
-,"type":"FLAT","missing":false},"faceIds":[29],"edgeIds":[],"side":"inside","cutDirection":"climb","
-depthMm":10.2,"stepdownMm":5.1,"stepoverPercent":20,"stockToLeaveMm":0,"keepToolDown":true,"spindleR
-pm":12000,"feedMmPerMin":400},{"id":3,"name":"Mill bayonet undercut slots all around","type":"slot",
-"setup":"Setup 1","tool":{"number":2,"description":"15.32mm woodruff 2.35mm 10FL","diameterMm":15.32
-,"fluteLengthMm":2.35,"shankDiameterMm":5,"type":"WOODRUFF","missing":false},"faceIds":[51,54,57,60,
-11,12,52,53,55,56,58,59,61,62,13,35,40,45,50],"edgeIds":[],"cutDirection":"conventional","entryPoint
-":[0,0],"depthMm":5.2,"stepdownMm":2,"stepoverPercent":8,"keepToolDown":true,"spindleRpm":3000,"feed
-MmPerMin":200},{"id":5,"name":"Chamfer 4x bayonet entry","type":"chamfer","setup":"Setup 1","tool":{
-"number":3,"description":"12.7mm v 4FL","diameterMm":12.7,"fluteLengthMm":10,"shankDiameterMm":12.7,
-"type":"V","flutes":4,"tipAngleDeg":90,"material":"HSS","missing":false},"faceIds":[],"edgeIds":[51,
-116,117,120,121,122,123,128,129,130,131,134,135],"cutDirection":"climb","chamferWidthMm":0.5,"extraD
-epthMm":0.1,"spindleRpm":6000,"feedMmPerMin":300}],"nextId":8},"tools":[{"number":1,"name":"6.35mm f
-lat 2FL","type":"FLAT","diameterMm":6.35,"fluteLengthMm":15,"shankDiameterMm":6.35},{"number":2,"nam
-e":"15.32mm woodruff 2.35mm 10FL","type":"WOODRUFF","diameterMm":15.32,"fluteLengthMm":2.35,"shankDi
-ameterMm":5},{"number":3,"name":"12.7mm v 4FL","type":"V","diameterMm":12.7,"fluteLengthMm":10,"shan
-kDiameterMm":12.7,"flutes":4,"tipAngleDeg":90,"material":"HSS"}]}
+,"type":"FLAT","missing":false},"faceIds":[29],"edgeIds":[],"side":"inside","cutDirection":"both","d
+epthMm":10.2,"stepdownMm":5.1,"stepoverPercent":20,"stockToLeaveMm":0,"keepToolDown":true,"spindleRp
+m":12000,"feedMmPerMin":400},{"id":3,"name":"Mill bayonet undercut slots all around","type":"slot","
+setup":"Setup 1","tool":{"number":2,"description":"15.32mm woodruff 2.35mm 10FL","diameterMm":15.32,
+"fluteLengthMm":2.35,"shankDiameterMm":5,"type":"WOODRUFF","missing":false},"faceIds":[51,54,57,60,1
+1,12,52,53,55,56,58,59,61,62,13,35,40,45,50],"edgeIds":[],"cutDirection":"conventional","entryPoint"
+:[0,0],"depthMm":5.2,"stepdownMm":2,"stepoverPercent":8,"keepToolDown":true,"spindleRpm":3000,"feedM
+mPerMin":400},{"id":5,"name":"Chamfer bayonet rim all around","type":"chamfer","setup":"Setup 1","to
+ol":{"number":3,"description":"12.7mm v 4FL","diameterMm":12.7,"fluteLengthMm":10,"shankDiameterMm":
+12.7,"type":"V","flutes":4,"tipAngleDeg":90,"material":"HSS","missing":false},"faceIds":[],"edgeIds"
+:[51,84,89,95,101,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135],"
+cutDirection":"climb","chamferWidthMm":0.5,"extraDepthMm":0.1,"spindleRpm":6000,"feedMmPerMin":300}]
+,"nextId":8},"tools":[{"number":1,"name":"6.35mm flat 2FL","type":"FLAT","diameterMm":6.35,"fluteLen
+gthMm":15,"shankDiameterMm":6.35},{"number":2,"name":"15.32mm woodruff 2.35mm 10FL","type":"WOODRUFF
+","diameterMm":15.32,"fluteLengthMm":2.35,"shankDiameterMm":5},{"number":3,"name":"12.7mm v 4FL","ty
+pe":"V","diameterMm":12.7,"fluteLengthMm":10,"shankDiameterMm":12.7,"flutes":4,"tipAngleDeg":90,"mat
+erial":"HSS"}]}
 */
 END-ISO-10303-21;

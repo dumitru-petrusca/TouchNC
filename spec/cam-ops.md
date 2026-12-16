@@ -242,8 +242,10 @@
   loops with helical ramp entry `5°`, `10`–`100%` helix diameter, reusing [R121] open-sky/overhang
   helpers; on `tube` stock the open center bore is passed via `Adaptive2d`'s `clearedArea` rather
   than punching a fake inner island so the tool plunges in open air and spirals smoothly outward
-  when the bore exceeds the tool diameter); `outside` clears around a boss or perimeter
-  (`UseOutline = true`), with `OperationType = "Clearing"`, `FinishingProfile = true`,
+  when the bore exceeds the tool diameter); `outside` clears only the exterior around a boss or
+  filled outer silhouette (`UseOutline = true`, filling interior holes of hollow rings/tubes and
+  treating tube bores as pre-cleared air so the cutter never enters an internal bore), with
+  `OperationType = "Clearing"`, `FinishingProfile = true`,
   `Tolerance = 0.12`, `LiftDistance = 0.25 mm`, `StepOverPercent` (`1`–`100%`, default `20%`),
   `StockToLeave`, and `KeepToolDown` (`keepToolDown !== false`). Natively, when remaining uncut
   material splits into disconnected lobes or corners, each lobe is cleared locally (depth-first,

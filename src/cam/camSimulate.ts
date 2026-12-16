@@ -179,7 +179,7 @@ export function cutStats(moves: Move[], stockTop: number): OpStats | undefined {
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (const m of cuts) {
     const flat = Math.abs(m.z1 - m.z0) < 1e-4;
-    if ((flat && (m.arc || Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-4))
+    if ((flat && m.kind != MoveKind.Link && (m.arc || Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-4))
         || (m.kind == MoveKind.Plunge && m.z1 < stockTop - 1e-3)) {
       levels.add(r2(m.z1));
     }

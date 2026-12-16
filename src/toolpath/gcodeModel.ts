@@ -13,7 +13,12 @@ export enum MoveKind {
   Rapid = 0,
   Feed = 1,
   Plunge = 2,
+  /** Non-cutting feed link through cleared air, marked by an inline `(LINK)` comment ([P4]). */
+  Link = 3,
 }
+
+/** Inline comment marking a non-cutting feed link move (stay-down transit through cleared air). */
+const LINK_RE = /\(\s*LINK\s*\)/i;
 
 /** flat end mill, ball nose, bull nose (flat with a corner radius), V (pointed: V bit, drill, countersink) */
 export type ToolShape = 'flat' | 'ball' | 'bull' | 'v';
@@ -434,6 +439,8 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
     toolProps = props;
   };
 
+  let lineIsLink = false;  // the current line carries an inline (LINK) comment
+
   const addSegment = (kind: MoveKind, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => {
     pos.push(x0, y0, z0, x1, y1, z1);
     kinds.push(kind);
@@ -470,6 +477,8 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
     let kind = MoveKind.Feed;
     if (modal.motion == 'G0') {
       kind = MoveKind.Rapid;
+    } else if (lineIsLink) {
+      kind = MoveKind.Link;
     } else if (start.x == end.x && start.y == end.y && end.z < start.z) {
       kind = MoveKind.Plunge;
     }
@@ -514,6 +523,7 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
       sweep += (rotations - 1) * 2 * Math.PI * (cw ? -1 : 1);
     }
 
+    const arcKind = lineIsLink ? MoveKind.Link : MoveKind.Feed;
     const step = r > arcTol ? 2 * Math.acos(1 - arcTol / r) : Math.PI / 4;
     const n = Math.min(10000, Math.max(2, Math.ceil(Math.abs(sweep) / step)));
     let [px, py, pz] = unpermute(start.x, start.y, start.z);
@@ -523,10 +533,10 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
       let [qx, qy, qz] = (i == n)
           ? unpermute(end.x, end.y, end.z)
           : unpermute(center.x + r * Math.cos(a), center.y + r * Math.sin(a), start.z + (end.z - start.z) * t);
-      addSegment(MoveKind.Feed, px, py, pz, qx, qy, qz);
+      addSegment(arcKind, px, py, pz, qx, qy, qz);
       if (modal.plane != 'G17') {  // the simulation only knows XY arcs: use the chords
         recordTool();
-        const m: Move = {kind: MoveKind.Feed, line: lineNumber, tool, toolDiameter, x0: px, y0: py, z0: pz, x1: qx, y1: qy, z1: qz};
+        const m: Move = {kind: arcKind, line: lineNumber, tool, toolDiameter, x0: px, y0: py, z0: pz, x1: qx, y1: qy, z1: qz};
         model.moves.push(m);
         noteCut(m);
       }
@@ -535,7 +545,7 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
     if (modal.plane == 'G17') {
       recordTool();
       const m: Move = {
-        kind: MoveKind.Feed, line: lineNumber, tool, toolDiameter,
+        kind: arcKind, line: lineNumber, tool, toolDiameter,
         x0: start.x, y0: start.y, z0: start.z, x1: end.x, y1: end.y, z1: end.z,
         arc: {cx: center.x, cy: center.y, r, a0, sweep}
       };
@@ -683,7 +693,9 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
     }
     if (line.length != 0) {
       const first = model.moves.length;
+      lineIsLink = raw.indexOf('(') >= 0 && LINK_RE.test(raw);
       parseLine(line, toolpath);
+      lineIsLink = false;
       if (toolpath.modal.units == 'G20') {
         model.inches = true;
       }

@@ -1207,5 +1207,72 @@ describe('nativeAdaptive ([R153], [E84])', () => {
     // Final perimeter profile pass at Z = -10.2 must stay strictly climb-only (CCW, signedArea > 0)
     const fin = finalFinishLoopMetrics(gcodeModel, -10.2);
     expect(fin.signedArea).toBeGreaterThan(500);
+
+    // Stay-down links across cleared air are tagged (LINK) so the viewer draws them grey ([P4])
+    const linkLines = bothRes.gcodeLines.filter(l => l.endsWith('(LINK)'));
+    expect(linkLines.length).toBeGreaterThan(0);
+    expect(linkLines.every(l => /^G[0123]\b/.test(l) && !l.startsWith('G0'))).toBe(true);
+    expect(gcodeModel.moves.some(m => m.kind == MoveKind.Link)).toBe(true);
+
+    // Open-air plunge must land right next to the first cut (no long cross-bore link before cutting)
+    const firstPlungeIdx = gcodeModel.moves.findIndex(m => m.kind != MoveKind.Rapid && m.z1 < m.z0 - 1.0);
+    expect(firstPlungeIdx).toBeGreaterThanOrEqual(0);
+    const plungeXY: [number, number] = [gcodeModel.moves[firstPlungeIdx].x1, gcodeModel.moves[firstPlungeIdx].y1];
+    const firstCutMove = gcodeModel.moves.slice(firstPlungeIdx + 1).find(m =>
+      m.kind != MoveKind.Rapid && Math.abs(m.z0 - m.z1) < 0.05 && m.z1 < -4.9,
+    )!;
+    expect(firstCutMove).toBeDefined();
+    expect(Math.hypot(firstCutMove.x0 - plungeXY[0], firstCutMove.y0 - plungeXY[1])).toBeLessThan(3.0);
+  });
+
+  test('[R153] outside adaptive on hollow ring with tube stock clears only exterior (never enters inner bore)', async () => {
+    // Hollow ring: outer Ø72 / inner Ø56 inside Ø80/Ø56 tube stock -> cut outside down to Z-5
+    const {model} = makeTubeWithCounterbore(72, 56, 10, 58, 2);
+    const {payload: setup, stockBox} = setupFromModel(model, {
+      stock: {
+        shape: 'tube',
+        mode: 'fixed',
+        diameterMm: 80,
+        innerDiameterMm: 56,
+        heightMm: 10,
+        marginSideMm: 0,
+        marginTopMm: 0,
+        marginBottomMm: 0,
+      },
+    });
+    const tool = flatTool(6.35, 1, 'FLAT');
+    const op: CamGenerateOpPayload = {
+      id: 1,
+      name: 'Outside ring',
+      type: 'adaptive',
+      toolNumber: 1,
+      faceIds: [],
+      edgeFaces: [],
+      side: 'outside',
+      cutDirection: 'both',
+      depthMm: 5,
+      stepdownMm: 5,
+      stepoverPercent: 20,
+      stockToLeaveMm: 0,
+      keepToolDown: true,
+      spindleRpm: 12000,
+      feedMmPerMin: 900,
+    };
+
+    const res = await generateNativeAdaptive({op, tool, setup, model});
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    // Must plunge in open exterior air (0 helical moves) and NEVER enter the hollow bore (r < 36 + R)
+    expect(countHelicalMoves(res.gcodeLines)).toBe(0);
+    const {gcodeModel, errors} = runAndValidate(setup, stockBox, tool, res);
+    expect(errors).toEqual([]);
+    expect(gcodeModel.badArcs).toEqual([]);
+
+    const minCutR = gcodeModel.moves
+      .filter(m => m.kind != MoveKind.Rapid && Math.min(m.z0, m.z1) < -0.05)
+      .reduce((minR, m) => Math.min(minR, Math.hypot(m.x0, m.y0), Math.hypot(m.x1, m.y1)), Infinity);
+    // Outer ring wall is R=36 mm; tool center must stay strictly outside R=36 + 3.175 - 0.05 = 39.125 mm
+    expect(minCutR).toBeGreaterThan(39.0);
   });
 });
