@@ -332,6 +332,11 @@ describe('CAM plan tools (camTools.ts)', () => {
     const restOn = executeCamTool('update_operation', {id: added!.id, restMachining: true}, ctx);
     expect(restOn.isError).toBeFalsy();
     expect(ctx.plan.operations.find(o => o.id == added!.id)?.restMachining).toBe(true);
+
+    // [R172] the agent can turn load-based feed optimization on with a watt target
+    const fo = executeCamTool('update_operation', {id: added!.id, feedOptimize: true, feedOptTargetW: 120}, ctx);
+    expect(fo.isError).toBeFalsy();
+    expect(ctx.plan.operations.find(o => o.id == added!.id)).toMatchObject({feedOptimize: true, feedOptTargetW: 120});
   });
 
   test('[E50] [R112] get_setups, set_setup, set_origin and remove_setup edit setups and update the context summary', () => {

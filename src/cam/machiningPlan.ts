@@ -153,6 +153,16 @@ export interface PlanOperation {
   keepToolDown?: boolean
   /** Skip stock already removed by earlier operations in the same setup ([R159]); default true for adaptive, pocket, face and contour air-Z levels. */
   restMachining?: boolean
+  /** Load-based feed optimization ([R172]): keep the path, slow (or, opt-in, speed) segments to a target power; default off. */
+  feedOptimize?: boolean
+  /** Feed-optimization target: the op's time-weighted `median` or `p75` segment power (default `p75`). */
+  feedOptTarget?: 'median' | 'p75'
+  /** Feed-optimization target power in watts; overrides `feedOptTarget`. */
+  feedOptTargetW?: number
+  /** Lowest optimized feed, % of the programmed feed (5–100, default 50). */
+  feedOptMinPercent?: number
+  /** Highest optimized feed, % (100–300, default 100 = reduce only). */
+  feedOptMaxPercent?: number
   spindleRpm?: number
   feedMmPerMin?: number
   notes?: string
@@ -394,10 +404,22 @@ function buildOperation(
     surfaceAngleDeg: opType == 'surface_3d' ? pick('surfaceAngleDeg', num(args.surfaceAngleDeg, 'surfaceAngleDeg', -360, 360), base?.surfaceAngleDeg) : undefined,
     keepToolDown: pick('keepToolDown', parseBool(args.keepToolDown, 'keepToolDown'), base?.keepToolDown),
     restMachining: pick('restMachining', parseBool(args.restMachining, 'restMachining'), base?.restMachining),
+    feedOptimize: pick('feedOptimize', parseBool(args.feedOptimize, 'feedOptimize'), base?.feedOptimize),
+    feedOptTarget: pick('feedOptTarget', parseFeedOptTarget(args.feedOptTarget), base?.feedOptTarget),
+    feedOptTargetW: pick('feedOptTargetW', num(args.feedOptTargetW, 'feedOptTargetW', 0.1, 100000), base?.feedOptTargetW),
+    feedOptMinPercent: pick('feedOptMinPercent', num(args.feedOptMinPercent, 'feedOptMinPercent', 5, 100), base?.feedOptMinPercent),
+    feedOptMaxPercent: pick('feedOptMaxPercent', num(args.feedOptMaxPercent, 'feedOptMaxPercent', 100, 300), base?.feedOptMaxPercent),
     spindleRpm: pick('spindleRpm', num(args.spindleRpm, 'spindleRpm', 0, 100000), base?.spindleRpm),
     feedMmPerMin: pick('feedMmPerMin', num(args.feedMmPerMin, 'feedMmPerMin', 0, 100000), base?.feedMmPerMin),
     notes: pick('notes', text(args.notes, 'notes', 500), base?.notes),
   };
+}
+
+function parseFeedOptTarget(v: unknown): 'median' | 'p75' | undefined {
+  if (v == undefined) return undefined;
+  const s = typeof v == 'string' ? v.trim().toLowerCase() : '';
+  if (s != 'median' && s != 'p75') throw new Error('feedOptTarget must be "median" or "p75".');
+  return s;
 }
 
 function parseThreadHand(v: unknown): 'right' | 'left' | undefined {

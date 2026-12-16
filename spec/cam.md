@@ -10,7 +10,7 @@
 | [U80] | CAM simulation panel | `#step-sim-bar` | [R119], [R158], [R170], [R171] |
 | [U64] | STEP model & face inspector | `#step-setup` | [R96], [R98], [R99], [R101], [R103], [R111] |
 | [U65] | CAM Plan / Setup / Inspect sub-tabs | `#cam-tab-plan`, `#cam-tab-setup`, `#cam-tab-inspect` | [R98], [R100], [R108], [R114] |
-| [U68] | Machining plan list | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153], [R158] |
+| [U68] | Machining plan list | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153], [R158], [R172] |
 | [U69] | CAM setup editor | `#cam-setup-pane` | [R114] |
 | [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125] |
 
@@ -162,8 +162,9 @@
   via the native TS/WASM engine [R159] when missing) on row 1, `Tool` full width on row 2, then
   fixed semantic pairs in order — `Spindle` | `Feed`, `Depth` | `Stepdown` (or `Depth` | `Peck` for
   drill, `Chamfer` | `Extra depth` for chamfer), op-specific geometry (`Pitch` | `Major Ø`, `Angle`
-  | `Hand`), `Stepover` | `Leave`, `Cut` | `Side`, and optional `Tol` / `Retract` / `Rest`
-  (`Rest: Off` shown only when `restMachining === false`; default-ON cards omit it; rows with
+  | `Hand`), `Stepover` | `Leave`, `Cut` | `Side`, and optional `Tol` / `Retract` / `Rest` / `Feed opt`
+  (`Rest: Off` shown only when `restMachining === false`; default-ON cards omit it; `Feed opt`
+  shows the [R172] target and feed range, e.g. `P75 50–100%`, only when on; rows with
   neither field are omitted, and agent notes are kept in the plan but not shown, in active units).
   Cards never list face or edge IDs: tapping a card toggles it in the multi-selection without moving
   the list's scroll position, and either previews the selected operation(s)' simulated stock

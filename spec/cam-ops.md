@@ -281,7 +281,17 @@
     stepover, `Cut: Both`, tube stock) → no radial push after the bore plunge and no head-on push at
     the bayonet lobe corners: the peak move power (moves removing `≥ 0.5 mm³`) is at most `1.5 ×`
     the time-weighted median power (was `4.1 ×`, `87 W` vs `21 W`), the cycle time is no longer than
-    before (`5:34` vs `6:02`; `Climb` `5:46` vs `6:30`), and gouge is `0`.
+    before (`5:34` vs `6:02`; `Climb` `5:47` vs `6:30`), and gouge is `0`.
+- [R172] Native ops with `feedOptimize: true` (default off; `Feed opt` on [U68] cards) keep their path
+  but split cutting moves into `≤ 1 mm` segments (arcs into sub-arcs), take each segment's power `P`
+  from a height-grid simulation ([R160]) after the setup's earlier ops, and set its feed to `F ×
+  clamp(target / P, feedOptMinPercent (50 %), feedOptMaxPercent (100 %: reduce only; ≤ 300 %))`;
+  target = the op's time-weighted `p75` (default) or `median` segment power, or `feedOptTargetW` W
+  ([R161]). Equal-feed segments merge back; the op result notes target, peak and cutting time.
+  - [E108] ([R172]): `Body.STEP` embedded Op 1 with `feedOptimize: true` (`p75`, `50`–`100 %`) →
+    peak move power `40.5 W` → `33.6 W` (peak / time-weighted median `1.28` → `1.09`), cycle time
+    `5:34` → `5:35`, no feed above `400 mm/min`, gouge `0`; with `feedOptimize` off the G-code is
+    unchanged.
 - [R159] Native TypeScript + `manifold-3d` WASM CAM generators and verifiers (`src/cam/native/`)
   implement all 13 generated op types (`face`, `adaptive`, `contour`, `pocket`, `slot`, `chamfer`,
   `drill`, `spot_drill`, `bore`, `thread_mill`, `ream`, `engrave`, `surface_3d`) plus 3D gouge

@@ -130,7 +130,9 @@
     `faceIds`, `edgeFaces`, `side`, `cutDirection`, optional entry, depth, stepdown, stepover, stock
     to leave (axial for `face` [R147], radial for radial ops), `toleranceMm`, `chamferWidthMm` and
     `extraDepthMm` (`chamfer` only, [R131]), `peckDepthMm` (`drill` only, [R149]), `keepToolDown`
-    ([R132], [R153]), speed, feed and `contextOnly`), optional `gougeCheck` (default `false`,
+    ([R132], [R153]), optional `feedOptimize`, `feedOptTarget`, `feedOptTargetW`,
+    `feedOptMinPercent`, `feedOptMaxPercent` and `feedOptKc` ([R172]), speed, feed and
+    `contextOnly`), optional `gougeCheck` (default `false`,
     [R124]), optional `deviationCheck` (default `false`; implies the gouge check, [R126]) and
     optional `planCheck` (default `false`; plan-level result, [R130]).
   - Response: `ok` (context-only operations do not count), `gcode` (without context-only

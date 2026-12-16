@@ -1,7 +1,7 @@
 import type {StepModel} from '../../step/stepModel';
 import type {
-  CamGenerateOpPayload, CamGenerateOpResult, CamGenerateRequest, CamGenerateResponse, CamGougeReport,
-  TouchNcCamBridge,
+  CamGenerateOpPayload, CamGenerateOpResult, CamGenerateRequest, CamGenerateResponse, CamGenerateSetupPayload,
+  CamGenerateToolPayload, CamGougeReport, TouchNcCamBridge,
 } from '../camGenerator';
 import type {CamLeftoverReport} from '../camDeviation';
 import {
@@ -24,6 +24,28 @@ import {generateNativeSurface3d} from './nativeSurface3d';
 import {gougeCheckNativeOps} from './nativeGouge';
 import {leftoverCheckNativeOps} from './nativeLeftover';
 import type {NativeVerifyOp} from './nativeVerifyTypes';
+import {feedOptMessage, feedOptOptions, optimizeOpFeeds} from './nativeFeedOpt';
+
+/**
+ * Applies the op's load-based feed optimization ([R172]) when it is on: `prior` are the ops
+ * already cut in this setup (their removal is simulated first).
+ */
+export function applyFeedOptimization(
+  res: NativeOpSuccess, op: CamGenerateOpPayload, tool: CamGenerateToolPayload, setup: CamGenerateSetupPayload,
+  prior: Array<{ tool: CamGenerateToolPayload, lines: string[] }>,
+): NativeOpSuccess {
+  const opts = feedOptOptions(op);
+  if (!opts || op.contextOnly) return res;
+  const fo = optimizeOpFeeds(res.gcodeLines, tool, setup, prior, opts);
+  const note = feedOptMessage(fo.report, opts.target);
+  return {
+    ...res,
+    gcodeLines: fo.lines,
+    moves: countMotionMoves(fo.lines),
+    cycleTime: estimateLinesCycleTime(fo.lines),
+    message: res.message ? `${res.message} ${note}` : note,
+  };
+}
 
 /** Operation types implemented natively in TypeScript + manifold-3d WASM ([R159]). */
 export const NATIVE_CAM_OPS = new Set([
@@ -125,6 +147,7 @@ export async function generateNativeRequest(
   const okOps: NativeOpSuccess[] = [];
   const verifyOps: NativeVerifyOp[] = [];
   const ipw = new NativeIpw(await loadManifold(), req.setup.workStockBounds.max[2]);
+  const prior: Array<{ tool: CamGenerateToolPayload, lines: string[] }> = [];
 
   try {
     for (const op of req.operations) {
@@ -139,12 +162,14 @@ export async function generateNativeRequest(
         continue;
       }
       const opT0 = Date.now();
-      const res = await generateNativeOp({op, tool, setup: req.setup, model, ipw});
-      const opSec = Math.round(((Date.now() - opT0) / 1000) * 1000) / 1000;
-      if (!res.ok) {
-        opResults.push({id: op.id, name: op.name, type: op.type, status: 'error', ...ctx, message: res.error, seconds: opSec});
+      const gen = await generateNativeOp({op, tool, setup: req.setup, model, ipw});
+      if (!gen.ok) {
+        const opSec = Math.round(((Date.now() - opT0) / 1000) * 1000) / 1000;
+        opResults.push({id: op.id, name: op.name, type: op.type, status: 'error', ...ctx, message: gen.error, seconds: opSec});
         continue;
       }
+      const res = gen.moves > 0 ? applyFeedOptimization(gen, op, tool, req.setup, prior) : gen;
+      const opSec = Math.round(((Date.now() - opT0) / 1000) * 1000) / 1000;
       if (res.moves == 0) {
         opResults.push({
           id: op.id, name: op.name, type: op.type, status: 'empty', ...ctx,
@@ -153,6 +178,7 @@ export async function generateNativeRequest(
         continue;
       }
       ipw.recordOp(res.gcodeLines, tool, req.setup);
+      prior.push({tool, lines: res.gcodeLines});
       if (!op.contextOnly) okOps.push(res);
       if (needChecks) {
         verifyOps.push({
@@ -290,6 +316,7 @@ export async function generateHybridRequest(
   const nativeSlots = new Map<number, { result: CamGenerateOpResult, ok?: NativeOpSuccess }>();
   const freecadOps: CamGenerateOpPayload[] = [];
   const ipw = new NativeIpw(await loadManifold(), req.setup.workStockBounds.max[2]);
+  const prior: Array<{ tool: CamGenerateToolPayload, lines: string[] }> = [];
 
   try {
     for (const op of activeOps) {
@@ -302,7 +329,8 @@ export async function generateHybridRequest(
           continue;
         }
         const opT0 = Date.now();
-        const res = await generateNativeOp({op, tool, setup: req.setup, model, ipw});
+        const gen = await generateNativeOp({op, tool, setup: req.setup, model, ipw});
+        const res = gen.ok && gen.moves > 0 ? applyFeedOptimization(gen, op, tool, req.setup, prior) : gen;
         const opSec = Math.round(((Date.now() - opT0) / 1000) * 1000) / 1000;
         if (!res.ok) {
           nativeSlots.set(op.id, {
@@ -314,6 +342,7 @@ export async function generateHybridRequest(
           });
         } else {
           ipw.recordOp(res.gcodeLines, tool, req.setup);
+          prior.push({tool, lines: res.gcodeLines});
           nativeSlots.set(op.id, {
             ok: res,
             result: {

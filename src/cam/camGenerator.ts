@@ -86,6 +86,18 @@ export interface CamGenerateOpPayload {
   keepToolDown?: boolean
   /** `false` machines the full target ignoring earlier operations; default skips already-cleared stock ([R159]). */
   restMachining?: boolean
+  /** Load-based feed optimization of native ops ([R172]); default off. */
+  feedOptimize?: boolean
+  /** Feed-optimization target: the op's time-weighted `median` or `p75` segment power (default `p75`). */
+  feedOptTarget?: 'median' | 'p75'
+  /** Feed-optimization target power in watts; overrides `feedOptTarget`. */
+  feedOptTargetW?: number
+  /** Lowest feed as a percentage of the programmed feed (default 50). */
+  feedOptMinPercent?: number
+  /** Highest feed as a percentage (default 100: reduce only; up to 300 also speeds light cuts up). */
+  feedOptMaxPercent?: number
+  /** Specific cutting energy (W·s/mm³) of the plan material ([R161]) for watt targets and reports. */
+  feedOptKc?: number
   spindleRpm?: number
   feedMmPerMin?: number
   /** Earlier op of the setup generated only for the cumulative leftover check (not in the G-code, [R126]). */
@@ -405,6 +417,14 @@ export function buildContourRequests(
       ...(op.type == 'surface_3d' && op.surfaceAngleDeg != undefined ? {surfaceAngleDeg: op.surfaceAngleDeg} : {}),
       ...(op.keepToolDown != undefined ? {keepToolDown: op.keepToolDown} : {}),
       ...(op.restMachining != undefined ? {restMachining: op.restMachining} : {}),
+      ...(op.feedOptimize ? {
+        feedOptimize: true,
+        ...(op.feedOptTarget ? {feedOptTarget: op.feedOptTarget} : {}),
+        ...(op.feedOptTargetW != undefined ? {feedOptTargetW: op.feedOptTargetW} : {}),
+        ...(op.feedOptMinPercent != undefined ? {feedOptMinPercent: op.feedOptMinPercent} : {}),
+        ...(op.feedOptMaxPercent != undefined ? {feedOptMaxPercent: op.feedOptMaxPercent} : {}),
+        feedOptKc: materialKc(plan.material).kc,
+      } : {}),
       ...(options.contextOpIds?.has(op.id) ? {contextOnly: true} : {}),
       spindleRpm: op.spindleRpm,
       feedMmPerMin: op.feedMmPerMin,

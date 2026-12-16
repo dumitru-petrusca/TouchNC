@@ -2289,6 +2289,7 @@ export class StepPanel {
       const tol: KV | undefined = op.toleranceMm != undefined ? ['Tol', `\u00b1${len(op.toleranceMm)}`] : undefined;
       const retract: KV | undefined = op.keepToolDown === false ? ['Retract', 'Each pass'] : undefined;
       const rest: KV | undefined = op.restMachining === false ? ['Rest', 'Off'] : undefined;
+      const feedOpt: KV | undefined = op.feedOptimize ? ['Feed opt', feedOptText(op)] : undefined;
 
       // 1. Identity & estimated run time
       addRow(['Type', operationTypeLabel(op.type)], estTime ? ['Est. time', estTime] : undefined);
@@ -2313,7 +2314,7 @@ export class StepPanel {
       // 7. Cut direction & side
       addRow(cut, side);
       // 8. Tolerance, retract & rest mode
-      const extras: KV[] = [tol, retract, rest].filter((x): x is KV => x != undefined);
+      const extras: KV[] = [tol, retract, rest, feedOpt].filter((x): x is KV => x != undefined);
       for (let k = 0; k < extras.length; k += 2) addRow(extras[k], extras[k + 1]);
 
       const table = panel('', planOpTableClass, cells);
@@ -2773,6 +2774,12 @@ function readFileBytes(fileOrPromise: File | Promise<File>): Promise<Uint8Array>
     reader.onerror = () => reject(reader.error ?? new Error('Failed to read file'));
     reader.readAsArrayBuffer(file);
   });
+}
+
+/** Op card value for load-based feed optimization ([R172], [U68]), e.g. `P75 50–100%` or `30 W 50–150%`. */
+export function feedOptText(op: PlanOperation): string {
+  const target = op.feedOptTargetW != undefined ? `${Math.round(op.feedOptTargetW)} W` : op.feedOptTarget == 'median' ? 'Median' : 'P75';
+  return `${target} ${Math.round(op.feedOptMinPercent ?? 50)}\u2013${Math.round(op.feedOptMaxPercent ?? 100)}%`;
 }
 
 function kvRow(label: string, value: string): HTMLElement {

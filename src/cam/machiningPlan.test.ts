@@ -186,4 +186,20 @@ describe('machining plan (machiningPlan.ts)', () => {
     }, env());
     expect(bad).toMatchObject({ok: false, error: expect.stringContaining('restMachining')});
   });
+
+  test('[R172] feed optimization settings: off by default, parsed and range-checked, rejected when invalid', () => {
+    const def = addOperation(emptyPlan(model), {type: 'adaptive', name: 'Rough', toolNumber: 1, faceIds: [6]}, env());
+    expect(def.ok).toBe(true);
+    if (!def.ok) return;
+    expect(def.operation!.feedOptimize).toBeUndefined();
+    const on = updateOperation(def.plan, {
+      id: def.operation!.id, feedOptimize: true, feedOptTarget: 'median', feedOptMinPercent: 40, feedOptMaxPercent: 150,
+    }, env());
+    expect(on.ok).toBe(true);
+    if (!on.ok) return;
+    expect(on.plan.operations[0]).toMatchObject({feedOptimize: true, feedOptTarget: 'median', feedOptMinPercent: 40, feedOptMaxPercent: 150});
+    expect(updateOperation(on.plan, {id: def.operation!.id, feedOptTarget: 'max'}, env()))
+      .toMatchObject({ok: false, error: expect.stringContaining('feedOptTarget')});
+    expect(updateOperation(on.plan, {id: def.operation!.id, feedOptMaxPercent: 50}, env())).toMatchObject({ok: false});
+  });
 });
