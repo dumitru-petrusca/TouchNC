@@ -496,7 +496,7 @@ export function fitSafeArcs2D(pts: Pt2[], closed: boolean, compPolys: Poly2[], t
         const midAng = seg.ccw ? ak0 + 0.5 * dsw : ak0 - 0.5 * dsw;
         const mx = seg.cx + seg.r * Math.cos(midAng);
         const my = seg.cy + seg.r * Math.sin(midAng);
-        if (signedDistToPolys(mx, my, compPolys) < -0.008) {
+        if (signedDistToPolys(mx, my, compPolys) < -0.002) {
           arcOk = false;
           break;
         }
@@ -508,7 +508,7 @@ export function fitSafeArcs2D(pts: Pt2[], closed: boolean, compPolys: Poly2[], t
         const a = a0 + sw * u;
         const qx = seg.cx + seg.r * Math.cos(a);
         const qy = seg.cy + seg.r * Math.sin(a);
-        if (signedDistToPolys(qx, qy, compPolys) < -0.008) {
+        if (signedDistToPolys(qx, qy, compPolys) < -0.002) {
           arcOk = false;
           break;
         }
@@ -813,7 +813,7 @@ export function buildInsideClearableCS(
     const islandPolys: Poly2[] = [];
 
     for (const ff of floorFaces) {
-      const fcs = faceToCrossSection2D(wasm, ff, setup);
+      const fcs = faceToCrossSection2D(wasm, ff, setup, edgeById);
       const polys = crossSectionToPolys(fcs);
       fcs.delete();
       const risingEdges: WorkEdgeInfo[] = [];
@@ -925,7 +925,7 @@ export function buildInsideClearableCS(
       }
     }
   } else if (floorFaces.length > 0) {
-    const sections = floorFaces.map(f => faceToCrossSection2D(wasm, f, setup)).filter(s => {
+    const sections = floorFaces.map(f => faceToCrossSection2D(wasm, f, setup, edgeById)).filter(s => {
       if (s.isEmpty()) { s.delete(); return false; }
       return true;
     });
@@ -1676,20 +1676,21 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
   const stockOutline = stockOutlinePoly(setup, 0.02);
   const stockOutlineCS = crossSectionFromPolys(wasm, [stockOutline], 'Positive');
   const borePoly = tubeBorePoly(setup, 0.02);
-  let stockMaterialCS: CrossSection;
+  let baseStockMaterialCS: CrossSection;
   if (borePoly) {
     const boreCS = crossSectionFromPolys(wasm, [borePoly], 'Positive');
-    stockMaterialCS = stockOutlineCS.subtract(boreCS);
+    baseStockMaterialCS = stockOutlineCS.subtract(boreCS);
     boreCS.delete();
   } else {
-    stockMaterialCS = stockOutlineCS.offset(0);
+    baseStockMaterialCS = stockOutlineCS.offset(0);
   }
-  const stockPolys = crossSectionToPolys(stockMaterialCS);
-  stockMaterialCS.delete();
+  const baseStockPolys = crossSectionToPolys(baseStockMaterialCS);
 
   let clearableCS: CrossSection | null = null;
+  let baseAirMaterialCS: CrossSection | null = null;
   let initialClearedCenters: CrossSection | null = null;
   let validRegion: CrossSection | null = null;
+  const validComponents: CrossSection[] = [];
 
   try {
     if (side == 'outside') {
@@ -1717,11 +1718,10 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
 
       // Air outside the stock is already pre-cleared!
       const airOuter = outerBoundCS.offset(R + 2.0, 'Round', 2, ROUND_SEGS);
-      const airMaterial = airOuter.subtract(stockOutlineCS);
+      baseAirMaterialCS = airOuter.subtract(stockOutlineCS);
       airOuter.delete();
       outerBoundCS.delete();
-      initialClearedCenters = airMaterial.offset(-R, 'Round', 2, ROUND_SEGS);
-      airMaterial.delete();
+      initialClearedCenters = baseAirMaterialCS.offset(-R, 'Round', 2, ROUND_SEGS);
     } else {
       clearableCS = buildInsideClearableCS(
         wasm, model, setup, workEdges, faceById,
@@ -1735,40 +1735,97 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
         const boreClearable = boreCS.intersect(clearableCS);
         boreCS.delete();
         if (!boreClearable.isEmpty()) {
-          initialClearedCenters = boreClearable.offset(-R, 'Round', 2, ROUND_SEGS);
+          baseAirMaterialCS = boreClearable;
+          initialClearedCenters = baseAirMaterialCS.offset(-R, 'Round', 2, ROUND_SEGS);
+        } else {
+          boreClearable.delete();
         }
-        boreClearable.delete();
       }
     }
 
-    validRegion = clearableCS.offset(-(R + stockLeave), 'Round', 2, ROUND_SEGS);
+    const rawValid = clearableCS.offset(-(R + stockLeave), 'Round', 2, 48);
+    validRegion = rawValid.simplify(0.001);
+    rawValid.delete();
     if (validRegion.isEmpty() || validRegion.area() < 1e-4) {
       return fail(
         `Tool T${tool.number} (Ø${toolDia.toFixed(2)} mm) with ${stockLeave.toFixed(2)} mm stock to leave does not fit in the target region.`,
       );
     }
 
-    // 5. Decompose validRegion into connected components and build 2D adaptive plans once
-    const rawComponents = validRegion.decompose();
-    const plans: ComponentPlan[] = [];
-    for (const comp of rawComponents) {
+    // 5. Decompose validRegion into connected components and cache 2D plans per IPW Z-slice key
+    for (const comp of validRegion.decompose()) {
       if (!comp.isEmpty() && comp.area() >= 1e-4) {
-        const plan = planComponent2D(wasm, comp, initialClearedCenters, stockPolys, side, R, woc, mixed);
-        if (plan) plans.push(plan);
+        validComponents.push(comp);
+      } else {
+        comp.delete();
       }
-      comp.delete();
     }
-
-    if (plans.length == 0) {
+    if (validComponents.length == 0) {
       return fail('Adaptive clearing produced no valid cutting regions.');
     }
 
+    const useRest = op.restMachining !== false && input.ipw != null && !input.ipw.isEmpty();
+    const planCache = new Map<string, ComponentPlan[]>();
+
+    const getPlansForLevel = (ipwKey: string, passZ: number): ComponentPlan[] => {
+      const hit = planCache.get(ipwKey);
+      if (hit) return hit;
+
+      const priorCleared = useRest && ipwKey ? input.ipw!.clearedAtZ(passZ) : null;
+      let levelClearedCenters: CrossSection | null = initialClearedCenters;
+      let ownedCleared: CrossSection | null = null;
+      let levelStockPolys = baseStockPolys;
+
+      try {
+        if (priorCleared) {
+          // Union prior-cleared material with pre-existing air BEFORE eroding by R so no seam forms
+          const totalAir = baseAirMaterialCS
+            ? wasm.CrossSection.union([baseAirMaterialCS, priorCleared])
+            : priorCleared.translate(0, 0);
+          try {
+            const eroded = totalAir.offset(-(R - 0.02), 'Round', 2, ROUND_SEGS);
+            ownedCleared = eroded;
+            levelClearedCenters = eroded;
+          } finally {
+            totalAir.delete();
+          }
+
+          // Subtract prior-cleared stock from stockMaterialCS so engagement checks know cleared space is air
+          const remStock = baseStockMaterialCS.subtract(priorCleared);
+          levelStockPolys = crossSectionToPolys(remStock);
+          remStock.delete();
+        }
+
+        const plans: ComponentPlan[] = [];
+        for (const comp of validComponents) {
+          if (priorCleared && levelClearedCenters) {
+            const uncut = comp.subtract(levelClearedCenters);
+            const uncutArea = uncut.isEmpty() ? 0 : uncut.area();
+            uncut.delete();
+            if (uncutArea < 0.02) continue;
+          }
+          const plan = planComponent2D(wasm, comp, levelClearedCenters, levelStockPolys, side, R, woc, mixed);
+          if (plan) plans.push(plan);
+        }
+        planCache.set(ipwKey, plans);
+        return plans;
+      } finally {
+        priorCleared?.delete();
+        ownedCleared?.delete();
+      }
+    };
+
     // 6. Emit G-code across all Z levels
     const emitter = new AdaptiveGCodeEmitter(stockTop, safeZ, clearanceZ, cutFeed, plungeFeed, linkFeed);
+    let emittedLevels = 0;
+    let lastEmittedKey: string | null = null;
 
     for (let zIdx = 0; zIdx < zLevels.length; zIdx++) {
       const passZ = zLevels[zIdx];
       const prevLevelZ = zIdx == 0 ? startZ : zLevels[zIdx - 1];
+      const ipwKey = useRest ? input.ipw!.clearedKeyAtZ(passZ) : '';
+      const plans = getPlansForLevel(ipwKey, passZ);
+      if (plans.length == 0) continue;
 
       // Order components by nearest entry point from current XY
       const remaining = [...plans];
@@ -1788,7 +1845,10 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
         // --- Entry into component ---
         const levelStepSample = Math.min(0.5, R * 0.25);
         const tryLevelStayDown = (ex: number, ey: number, liftZ: number): boolean => {
-          if (!keepToolDown || zIdx == 0 || plans.length != 1 || emitter.curZ >= safeZ - 0.5) {
+          if (
+            !keepToolDown || emittedLevels == 0 || lastEmittedKey !== ipwKey
+            || plans.length != 1 || emitter.curZ >= safeZ - 0.5
+          ) {
             return false;
           }
           const easeOutPt = safeClearedPointNear(
@@ -1884,7 +1944,7 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
                 keepToolDown, maxKeepDownDist, woc, R,
                 step.clearedPolys, step.clearedPadPolys, step.routePolys, step.nextPolys, plan.compPolys,
               );
-              const segs = fitSafeArcs2D(rotated, true, plan.compPolys, ARC_TOL);
+              const segs = fitSafeArcs2D(rotated, true, plan.compPolys, 0.006);
               emitter.emitSegments2D(segs, cutFeed);
             } else {
               const pts = pickReversed ? [...ch.pts].reverse() : ch.pts;
@@ -1922,7 +1982,7 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
             keepToolDown, maxKeepDownDist, woc, R,
             plan.finalClearedPolys, plan.finalClearedPadPolys, plan.finalRoutePolys, plan.compPolys, plan.compPolys,
           );
-          const segs = fitSafeArcs2D(rotated, true, plan.compPolys, ARC_TOL);
+          const segs = fitSafeArcs2D(rotated, true, plan.compPolys, 0.006);
           emitter.emitSegments2D(segs, cutFeed);
         }
 
@@ -1930,6 +1990,23 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
           emitter.retractToSafe();
         }
       }
+      emittedLevels++;
+      lastEmittedKey = ipwKey;
+    }
+
+    if (emittedLevels == 0) {
+      return {
+        ok: true,
+        opId: op.id,
+        name: op.name,
+        type: op.type,
+        toolNumber: tool.number,
+        spindleRpm,
+        gcodeLines: [],
+        moves: 0,
+        cycleTime: '00:00:00',
+        message: 'All material was already cleared by earlier operations.',
+      };
     }
 
     emitter.retractToSafe();
@@ -1953,8 +2030,11 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
     };
   } finally {
     stockOutlineCS.delete();
+    baseStockMaterialCS.delete();
     clearableCS?.delete();
+    baseAirMaterialCS?.delete();
     initialClearedCenters?.delete();
     validRegion?.delete();
+    for (const c of validComponents) c.delete();
   }
 }

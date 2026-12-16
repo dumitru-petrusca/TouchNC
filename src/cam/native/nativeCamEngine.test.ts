@@ -22,19 +22,20 @@ jest.mock('manifold-3d', () => {
 import fs from 'fs';
 import path from 'path';
 import {Coordinate} from '../../events/eventbus';
-import {buildStepModel} from '../../step/stepModel';
+import {buildStepModel, OcctBrepFace, OcctResult, StepModel} from '../../step/stepModel';
 import {buildModel} from '../../toolpath/gcodeModel';
 import {validateProgram} from '../../toolpath/validate';
 import {
-  buildContourRequests, CamGenerateRequest, CamGenerateResponse, generateContourGCode, simulatePlanOperations,
-  stockBoxForSetup, SUPPORTED_GENERATE_TYPES, TouchNcCamBridge,
+  buildContourRequests, CamGenerateRequest, CamGenerateResponse, generateContourGCode, opContextOps, requestKey,
+  simulatePlanOperations, stockBoxForSetup, SUPPORTED_GENERATE_TYPES, TouchNcCamBridge,
 } from '../camGenerator';
+import {readEmbeddedPlan} from '../camEmbed';
 import {evaluateSetup} from '../camSetup';
 import {emptyPlan, PlanEnvironment, setPlan, setSetup} from '../machiningPlan';
 import {
-  canRunRequestNatively, extractFreeCadOpBodies, generateHybridRequest, generateNativeOp, isUndercutSlot, NATIVE_CAM_OPS,
+  canRunRequestNatively, extractFreeCadOpBodies, generateHybridRequest, generateNativeOp,
+  isUndercutSlot, NATIVE_CAM_OPS,
 } from './nativeCamEngine';
-import type {StepModel} from '../../step/stepModel';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const occtImportJs = require('occt-import-js');
@@ -334,5 +335,495 @@ describe('Native TS/WASM CAM engine router ([R159])', () => {
     const refOut = await generateContourGCode(pNative.plan, model, bytes, refBridge, {engine: 'freecad'});
     expect(refOut.ok).toBe(true);
     expect(refBridge.generateGCode).toHaveBeenCalledTimes(1);
+  }, 30_000);
+});
+
+// ------------------------------------------------------------------ Rest machining (IPW) integration tests
+
+/** Builds a watertight `L × W × H` block (Z in `[-H, 0]`) with a centered `pw × ph × depth` pocket having `R = filletR` corner fillets. */
+function makeFilletedPocketModel(
+  L: number, W: number, H: number, pw: number, ph: number, depth: number, filletR: number, cornerSegs = 12,
+): { model: StepModel, topFaceId: number, floorFaceId: number } {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const faces: OcctBrepFace[] = [];
+
+  const addFace = (tris: Array<[[number, number, number], [number, number, number], [number, number, number]]>): number => {
+    const first = indices.length / 3;
+    for (const [a, b, c] of tris) {
+      const base = positions.length / 3;
+      positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+      indices.push(base, base + 1, base + 2);
+    }
+    faces.push({first, last: indices.length / 3 - 1});
+    return faces.length;
+  };
+  const addQuad = (
+    a: [number, number, number], b: [number, number, number],
+    c: [number, number, number], d: [number, number, number],
+  ) => addFace([[a, b, c], [a, c, d]]);
+
+  const hx = L / 2, hy = W / 2;
+  const p = (x: number, y: number, z: number): [number, number, number] => [x, y, z];
+
+  // Outer bottom + 4 outer walls
+  addQuad(p(-hx, hy, -H), p(hx, hy, -H), p(hx, -hy, -H), p(-hx, -hy, -H));
+  addQuad(p(-hx, -hy, -H), p(hx, -hy, -H), p(hx, -hy, 0), p(-hx, -hy, 0));
+  addQuad(p(hx, -hy, -H), p(hx, hy, -H), p(hx, hy, 0), p(hx, -hy, 0));
+  addQuad(p(hx, hy, -H), p(-hx, hy, -H), p(-hx, hy, 0), p(hx, hy, 0));
+  addQuad(p(-hx, hy, -H), p(-hx, -hy, -H), p(-hx, -hy, 0), p(-hx, hy, 0));
+
+  // Rounded-rectangle CCW ring for pocket perimeter
+  const rx = pw / 2 - filletR, ry = ph / 2 - filletR;
+  const corners: Array<[number, number, number, number]> = [
+    [rx, -ry, -Math.PI / 2, 0],
+    [rx, ry, 0, Math.PI / 2],
+    [-rx, ry, Math.PI / 2, Math.PI],
+    [-rx, -ry, Math.PI, 1.5 * Math.PI],
+  ];
+  const ring: Array<[number, number]> = [];
+  for (const [cx, cy, a0, a1] of corners) {
+    for (let i = 0; i <= cornerSegs; i++) {
+      const a = a0 + ((a1 - a0) * i) / cornerSegs;
+      const x = cx + filletR * Math.cos(a);
+      const y = cy + filletR * Math.sin(a);
+      if (ring.length == 0 || Math.hypot(x - ring[ring.length - 1][0], y - ring[ring.length - 1][1]) > 1e-5) {
+        ring.push([x, y]);
+      }
+    }
+  }
+  if (Math.hypot(ring[0][0] - ring[ring.length - 1][0], ring[0][1] - ring[ring.length - 1][1]) < 1e-5) ring.pop();
+
+  const projectToRect = (x: number, y: number): [number, number, number] => {
+    const tx = Math.abs(x) > 1e-9 ? ((x > 0 ? hx : -hx) / x) : 1e9;
+    const ty = Math.abs(y) > 1e-9 ? ((y > 0 ? hy : -hy) / y) : 1e9;
+    const t = Math.min(tx, ty);
+    return [x * t, y * t, 0];
+  };
+
+  const topTris: Array<[[number, number, number], [number, number, number], [number, number, number]]> = [];
+  const floorTris: Array<[[number, number, number], [number, number, number], [number, number, number]]> = [];
+  const wallTris: Array<[[number, number, number], [number, number, number], [number, number, number]]> = [];
+  const n = ring.length;
+  for (let i = 0; i < n; i++) {
+    const [x0, y0] = ring[i];
+    const [x1, y1] = ring[(i + 1) % n];
+    const i0 = p(x0, y0, 0), i1 = p(x1, y1, 0);
+    const f0 = p(x0, y0, -depth), f1 = p(x1, y1, -depth);
+    const o0 = projectToRect(x0, y0), o1 = projectToRect(x1, y1);
+    topTris.push([i0, o0, o1], [i0, o1, i1]);
+    floorTris.push([p(0, 0, -depth), f0, f1]);
+    wallTris.push([f0, i0, i1], [f0, i1, f1]);
+  }
+  const topFaceId = addFace(topTris);
+  const floorFaceId = addFace(floorTris);
+  addFace(wallTris);
+
+  const res: OcctResult = {
+    success: true,
+    meshes: [{
+      name: 'filleted-pocket',
+      brep_faces: faces,
+      attributes: {position: {array: new Float32Array(positions)}},
+      index: {array: new Uint32Array(indices)},
+    }],
+  };
+  return {model: buildStepModel(res, 'filleted-pocket.step', 'local'), topFaceId, floorFaceId};
+}
+
+function parseCycleSeconds(hms: string | undefined): number {
+  if (!hms) return 0;
+  const parts = hms.split(':').map(Number);
+  return parts.length == 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : 0;
+}
+
+function extractOpBody(gcode: string, opName: string): string[] {
+  const lines = gcode.split(/\r?\n/);
+  const out: string[] = [];
+  let inOp = false;
+  for (const raw of lines) {
+    const s = raw.trim();
+    if (s.startsWith('(OP ')) {
+      inOp = s == `(OP ${opName})`;
+      continue;
+    }
+    if (!inOp) continue;
+    if (/^(T\d+\s+M0?6|M30|M5|M9)\b/.test(s)) break;
+    out.push(s);
+  }
+  return out;
+}
+
+function countHelicalMoves(lines: string[]): number {
+  return lines.filter(l => /^G0?[23]\b/.test(l) && /\bZ[+-]?\d/.test(l)).length;
+}
+
+function cuttingZLevels(lines: string[], stockTop: number): number[] {
+  const zs = new Set<number>();
+  let curZ = stockTop + 5;
+  for (const l of lines) {
+    const zm = /\bZ([+-]?\d+(?:\.\d+)?)/.exec(l);
+    if (zm) curZ = Number(zm[1]);
+    if (/^G0?[123]\b/.test(l) && (/\b[XY]/.test(l)) && curZ < stockTop - 1e-4) {
+      zs.add(Math.round(curZ * 100) / 100);
+    }
+  }
+  return [...zs].sort((a, b) => b - a);
+}
+
+describe('Same-setup IPW rest machining ([R159], [R153], [R121], [R147])', () => {
+  test('[E94] [R159] [R153] 10mm adaptive roughing + 3mm adaptive rest cleanup on R2-corner pocket skips center, plunges in air, has 0 gouge & slashes moves/time', async () => {
+    const {model, floorFaceId} = makeFilletedPocketModel(60, 50, 15, 40, 30, 6, 2);
+    const toolMap: Record<number, { name: string, type: string, params: any }> = {
+      1: {name: '10mm flat 3FL', type: 'FLAT', params: {type: 'FLAT', diameterMm: 10, fluteLengthMm: 25, flutes: 3}},
+      2: {name: '3mm flat 3FL', type: 'FLAT', params: {type: 'FLAT', diameterMm: 3, fluteLengthMm: 12, flutes: 3}},
+    };
+    const env: PlanEnvironment = {
+      model,
+      toolName: n => toolMap[n]?.name,
+      toolType: name => Object.values(toolMap).find(t => t.name == name)?.type,
+      toolParams: n => toolMap[n]?.params,
+    };
+    const s = setSetup(emptyPlan(model), {
+      name: 'Setup 1', upAxis: '+Z', stockShape: 'box', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0,
+    }, env);
+    expect(s.ok).toBe(true);
+    if (!s.ok) return;
+
+    const runPlan = async (restMachining?: boolean) => {
+      const p = setPlan(s.plan, {
+        name: 'Adaptive rest',
+        operations: [
+          {
+            type: 'adaptive', name: 'Rough 10mm', toolNumber: 1, faceIds: [floorFaceId],
+            stepdownMm: 3, stepoverPercent: 25, stockToLeaveMm: 0.2, spindleRpm: 12000, feedMmPerMin: 800,
+          },
+          {
+            type: 'adaptive', name: 'Rest 3mm', toolNumber: 2, faceIds: [floorFaceId],
+            stepdownMm: 2, stepoverPercent: 25, stockToLeaveMm: 0, spindleRpm: 16000, feedMmPerMin: 600,
+            ...(restMachining != undefined ? {restMachining} : {}),
+          },
+        ],
+      }, env);
+      expect(p.ok).toBe(true);
+      if (!p.ok) throw new Error(p.error);
+      const out = await generateContourGCode(p.plan, model, new Uint8Array(), undefined, {
+        engine: 'native', gougeCheck: true, deviationCheck: true, planCheck: true,
+      });
+      if (!out.ok) throw new Error(out.error);
+      return out;
+    };
+
+    const withRest = await runPlan();
+    const withoutRest = await runPlan(false);
+
+    const restOp2 = withRest.operations.find(o => o.name == 'Rest 3mm')!;
+    const fullOp2 = withoutRest.operations.find(o => o.name == 'Rest 3mm')!;
+    const restBody = extractOpBody(withRest.gcode, 'Rest 3mm');
+    const fullBody = extractOpBody(withoutRest.gcode, 'Rest 3mm');
+
+    const restSec = parseCycleSeconds(restOp2.cycleTime);
+    const fullSec = parseCycleSeconds(fullOp2.cycleTime);
+    console.log(
+      `[Rest benchmark adaptive 10mm->3mm R2 pocket] rest ON: ${restOp2.moves} moves (${restOp2.cycleTime}, ${restSec}s), helix=${countHelicalMoves(restBody)} | `
+      + `rest OFF: ${fullOp2.moves} moves (${fullOp2.cycleTime}, ${fullSec}s), helix=${countHelicalMoves(fullBody)} | `
+      + `inTol=${withRest.leftover?.plan?.inTolPercent?.toFixed(1)}% gouge=${withRest.gouge?.volumeMm3}mm³`,
+    );
+
+    // Rest ON plunges in open cleared air (0 helical Z-ramp moves), unlike full cut
+    expect(countHelicalMoves(restBody)).toBe(0);
+    expect(countHelicalMoves(fullBody)).toBeGreaterThan(0);
+
+    // Drastically fewer moves and shorter cycle time with rest machining ON
+    expect(restOp2.moves!).toBeLessThan(fullOp2.moves! * 0.5);
+    expect(restSec).toBeLessThan(fullSec * 0.5);
+
+    // 0 validator errors, 0 gouge, high in-tolerance % (R2 corners finished cleanly!)
+    const ev = evaluateSetup(s.plan.setups[0], model);
+    const stockBox = stockBoxForSetup(ev);
+    const gm = buildModel(withRest.gcode, new Coordinate(0, 0, stockBox.top + 5));
+    expect(validateProgram(withRest.gcode, gm, stockBox).filter(i => i.severity == 'error')).toEqual([]);
+    expect(withRest.gouge?.ok).toBe(true);
+    expect(withRest.gouge?.volumeMm3).toBe(0);
+    expect(withRest.leftover?.plan?.inTolPercent).toBeGreaterThanOrEqual(95);
+  }, 30_000);
+
+  test('[R159] [R147] top face op (Z=0..-2) lets follow-up adaptive, pocket, and contour skip already-faced upper Z levels', async () => {
+    const {model, floorFaceId} = makeFilletedPocketModel(60, 50, 15, 40, 30, 6, 2);
+    const toolMap: Record<number, { name: string, type: string, params: any }> = {
+      1: {name: '16mm face 4FL', type: 'FACE', params: {type: 'FACE', diameterMm: 16, fluteLengthMm: 20, flutes: 4}},
+      2: {name: '6mm flat 3FL', type: 'FLAT', params: {type: 'FLAT', diameterMm: 6, fluteLengthMm: 20, flutes: 3}},
+    };
+    const env: PlanEnvironment = {
+      model,
+      toolName: n => toolMap[n]?.name,
+      toolType: name => Object.values(toolMap).find(t => t.name == name)?.type,
+      toolParams: n => toolMap[n]?.params,
+    };
+    // 2 mm top stock margin with Z0 at stock top: stockTop = 0, modelTop = -2, pocketFloor = -8
+    const s = setSetup(emptyPlan(model), {
+      name: 'Setup 1', upAxis: '+Z', stockShape: 'box', originZ: 'stock-top',
+      marginSideMm: 3, marginTopMm: 2, marginBottomMm: 0,
+    }, env);
+    expect(s.ok).toBe(true);
+    if (!s.ok) return;
+
+    const runFollowUp = async (followOp: Record<string, unknown>, restMachining?: boolean) => {
+      const p = setPlan(s.plan, {
+        name: 'Face + follow',
+        operations: [
+          {
+            type: 'face', name: 'Face top', toolNumber: 1,
+            stepdownMm: 2, stepoverPercent: 60, spindleRpm: 10000, feedMmPerMin: 1000,
+          },
+          {
+            ...followOp,
+            ...(restMachining != undefined ? {restMachining} : {}),
+          },
+        ],
+      }, env);
+      expect(p.ok).toBe(true);
+      if (!p.ok) throw new Error(p.error);
+      const out = await generateContourGCode(p.plan, model, new Uint8Array(), undefined, {engine: 'native', gougeCheck: true});
+      if (!out.ok) throw new Error(out.error);
+      return out;
+    };
+
+    // 1. Face -> Adaptive (depthMm 8 from stockTop=0 -> raw levels -2, -4, -6, -8)
+    const adRest = await runFollowUp({
+      type: 'adaptive', name: 'Adaptive pocket', toolNumber: 2, faceIds: [floorFaceId],
+      depthMm: 8, stepdownMm: 2, stepoverPercent: 25, stockToLeaveMm: 0.2, spindleRpm: 12000, feedMmPerMin: 800,
+    });
+    const adFull = await runFollowUp({
+      type: 'adaptive', name: 'Adaptive pocket', toolNumber: 2, faceIds: [floorFaceId],
+      depthMm: 8, stepdownMm: 2, stepoverPercent: 25, stockToLeaveMm: 0.2, spindleRpm: 12000, feedMmPerMin: 800,
+    }, false);
+    const adRestZs = cuttingZLevels(extractOpBody(adRest.gcode, 'Adaptive pocket'), 0);
+    const adFullZs = cuttingZLevels(extractOpBody(adFull.gcode, 'Adaptive pocket'), 0);
+    expect(adFullZs).toContain(-2);
+    expect(adRestZs.every(z => z < -2.01)).toBe(true);
+    expect(adRestZs).toContain(-8);
+    expect(adRest.gouge?.ok).toBe(true);
+
+    // 2. Face -> Pocket (depthMm 8 from stockTop=0 -> raw levels -2, -4, -6, -8)
+    const pkRest = await runFollowUp({
+      type: 'pocket', name: 'Pocket cut', toolNumber: 2, faceIds: [floorFaceId],
+      depthMm: 8, stepdownMm: 2, stepoverPercent: 50, stockToLeaveMm: 0, spindleRpm: 12000, feedMmPerMin: 800,
+    });
+    const pkFull = await runFollowUp({
+      type: 'pocket', name: 'Pocket cut', toolNumber: 2, faceIds: [floorFaceId],
+      depthMm: 8, stepdownMm: 2, stepoverPercent: 50, stockToLeaveMm: 0, spindleRpm: 12000, feedMmPerMin: 800,
+    }, false);
+    const pkRestZs = cuttingZLevels(extractOpBody(pkRest.gcode, 'Pocket cut'), 0);
+    const pkFullZs = cuttingZLevels(extractOpBody(pkFull.gcode, 'Pocket cut'), 0);
+    expect(pkFullZs).toContain(-2);
+    expect(pkRestZs.every(z => z < -2.01)).toBe(true);
+    expect(pkRestZs).toContain(-8);
+    expect(pkRest.gouge?.ok).toBe(true);
+
+    // 3. Face -> Contour (outside from stockTop=0 down to -8, stepdown 2 -> raw levels -2, -4, -6, -8)
+    const ctRest = await runFollowUp({
+      type: 'contour', name: 'Outer contour', toolNumber: 2, side: 'outside',
+      depthMm: 6, stepdownMm: 2, stockToLeaveMm: 0, spindleRpm: 12000, feedMmPerMin: 600,
+    });
+    const ctFull = await runFollowUp({
+      type: 'contour', name: 'Outer contour', toolNumber: 2, side: 'outside',
+      depthMm: 6, stepdownMm: 2, stockToLeaveMm: 0, spindleRpm: 12000, feedMmPerMin: 600,
+    }, false);
+    const ctRestZs = cuttingZLevels(extractOpBody(ctRest.gcode, 'Outer contour'), 0);
+    const ctFullZs = cuttingZLevels(extractOpBody(ctFull.gcode, 'Outer contour'), 0);
+    expect(ctFullZs).toContain(-2);
+    expect(ctRestZs.every(z => z < -2.01)).toBe(true);
+    expect(ctRestZs).toContain(-8);
+    expect(ctRest.gouge?.ok).toBe(true);
+
+    // 4. Face -> Face on 4 mm top margin: Op 1 faces Z = 0..-2, Op 2 faces Z = 0..-4 -> skips Z = -2 and cuts ONLY Z = -4
+    const s4 = setSetup(emptyPlan(model), {
+      name: 'Setup 1', upAxis: '+Z', stockShape: 'box', originZ: 'stock-top',
+      marginSideMm: 3, marginTopMm: 4, marginBottomMm: 0,
+    }, env);
+    expect(s4.ok).toBe(true);
+    if (!s4.ok) return;
+    const pFace2 = (restMachining?: boolean) => setPlan(s4.plan, {
+      name: 'Face rest',
+      operations: [
+        {type: 'face', name: 'Face 1', toolNumber: 1, depthMm: 2, stepdownMm: 2, stepoverPercent: 60, spindleRpm: 10000, feedMmPerMin: 1000},
+        {
+          type: 'face', name: 'Face 2', toolNumber: 1, depthMm: 4, stepdownMm: 2, stepoverPercent: 60, spindleRpm: 10000, feedMmPerMin: 1000,
+          ...(restMachining != undefined ? {restMachining} : {}),
+        },
+      ],
+    }, env);
+    const f2pRest = pFace2();
+    const f2pFull = pFace2(false);
+    expect(f2pRest.ok && f2pFull.ok).toBe(true);
+    if (!f2pRest.ok || !f2pFull.ok) return;
+    const face2Rest = await generateContourGCode(f2pRest.plan, model, new Uint8Array(), undefined, {engine: 'native'});
+    const face2Full = await generateContourGCode(f2pFull.plan, model, new Uint8Array(), undefined, {engine: 'native'});
+    expect(face2Rest.ok && face2Full.ok).toBe(true);
+    expect(cuttingZLevels(extractOpBody(face2Rest.gcode, 'Face 2'), 0)).toEqual([-4]);
+    expect(cuttingZLevels(extractOpBody(face2Full.gcode, 'Face 2'), 0)).toEqual([-2, -4]);
+  }, 30_000);
+
+  test('[R159] [R121] pocket rest machining after 10mm adaptive skips cleared center and cleans R2 corners with 0 gouge', async () => {
+    const {model, floorFaceId} = makeFilletedPocketModel(60, 50, 15, 40, 30, 6, 2);
+    const toolMap: Record<number, { name: string, type: string, params: any }> = {
+      1: {name: '10mm flat 3FL', type: 'FLAT', params: {type: 'FLAT', diameterMm: 10, fluteLengthMm: 25, flutes: 3}},
+      2: {name: '3mm flat 3FL', type: 'FLAT', params: {type: 'FLAT', diameterMm: 3, fluteLengthMm: 12, flutes: 3}},
+    };
+    const env: PlanEnvironment = {
+      model,
+      toolName: n => toolMap[n]?.name,
+      toolType: name => Object.values(toolMap).find(t => t.name == name)?.type,
+      toolParams: n => toolMap[n]?.params,
+    };
+    const s = setSetup(emptyPlan(model), {
+      name: 'Setup 1', upAxis: '+Z', stockShape: 'box', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0,
+    }, env);
+    expect(s.ok).toBe(true);
+    if (!s.ok) return;
+
+    const runPocketRest = async (restMachining?: boolean) => {
+      const p = setPlan(s.plan, {
+        name: 'Pocket rest',
+        operations: [
+          {
+            type: 'adaptive', name: 'Rough 10mm', toolNumber: 1, faceIds: [floorFaceId],
+            stepdownMm: 3, stepoverPercent: 25, stockToLeaveMm: 0.2, spindleRpm: 12000, feedMmPerMin: 800,
+          },
+          {
+            type: 'pocket', name: 'Rest pocket 3mm', toolNumber: 2, faceIds: [floorFaceId],
+            stepdownMm: 2, stepoverPercent: 50, stockToLeaveMm: 0, spindleRpm: 16000, feedMmPerMin: 600,
+            ...(restMachining != undefined ? {restMachining} : {}),
+          },
+        ],
+      }, env);
+      expect(p.ok).toBe(true);
+      if (!p.ok) throw new Error(p.error);
+      const out = await generateContourGCode(p.plan, model, new Uint8Array(), undefined, {
+        engine: 'native', gougeCheck: true, deviationCheck: true, planCheck: true,
+      });
+      if (!out.ok) throw new Error(out.error);
+      return out;
+    };
+
+    const withRest = await runPocketRest();
+    const withoutRest = await runPocketRest(false);
+
+    const restOp2 = withRest.operations.find(o => o.name == 'Rest pocket 3mm')!;
+    const fullOp2 = withoutRest.operations.find(o => o.name == 'Rest pocket 3mm')!;
+    const restSec = parseCycleSeconds(restOp2.cycleTime);
+    const fullSec = parseCycleSeconds(fullOp2.cycleTime);
+    console.log(
+      `[Rest benchmark adaptive 10mm -> pocket 3mm R2 pocket] rest ON: ${restOp2.moves} moves (${restOp2.cycleTime}, ${restSec}s) | `
+      + `rest OFF: ${fullOp2.moves} moves (${fullOp2.cycleTime}, ${fullSec}s) | `
+      + `inTol=${withRest.leftover?.plan?.inTolPercent?.toFixed(1)}% gouge=${withRest.gouge?.volumeMm3}mm³`,
+    );
+
+    expect(restOp2.moves!).toBeLessThan(fullOp2.moves! * 0.65);
+    expect(restSec).toBeLessThan(fullSec * 0.65);
+
+    const ev = evaluateSetup(s.plan.setups[0], model);
+    const stockBox = stockBoxForSetup(ev);
+    const gm = buildModel(withRest.gcode, new Coordinate(0, 0, stockBox.top + 5));
+    expect(validateProgram(withRest.gcode, gm, stockBox).filter(i => i.severity == 'error')).toEqual([]);
+    expect(withRest.gouge?.ok).toBe(true);
+    expect(withRest.gouge?.volumeMm3).toBe(0);
+    expect(withRest.leftover?.plan?.inTolPercent).toBeGreaterThanOrEqual(95);
+  }, 30_000);
+
+  test('[R159] [R115] finish contour spring pass (leave=0 after leave=0) still runs its full continuous wall pass', async () => {
+    const {model, floorFaceId} = makeFilletedPocketModel(60, 50, 15, 40, 30, 6, 2);
+    const toolMap: Record<number, { name: string, type: string, params: any }> = {
+      1: {name: '6mm flat 3FL', type: 'FLAT', params: {type: 'FLAT', diameterMm: 6, fluteLengthMm: 20, flutes: 3}},
+    };
+    const env: PlanEnvironment = {
+      model,
+      toolName: n => toolMap[n]?.name,
+      toolType: name => Object.values(toolMap).find(t => t.name == name)?.type,
+      toolParams: n => toolMap[n]?.params,
+    };
+    const s = setSetup(emptyPlan(model), {
+      name: 'Setup 1', upAxis: '+Z', stockShape: 'box', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0,
+    }, env);
+    expect(s.ok).toBe(true);
+    if (!s.ok) return;
+
+    const p = setPlan(s.plan, {
+      name: 'Spring pass',
+      operations: [
+        {
+          type: 'contour', name: 'Finish wall', toolNumber: 1, faceIds: [floorFaceId], side: 'inside',
+          stepdownMm: 6, stockToLeaveMm: 0, spindleRpm: 12000, feedMmPerMin: 500,
+        },
+        {
+          type: 'contour', name: 'Spring pass', toolNumber: 1, faceIds: [floorFaceId], side: 'inside',
+          stepdownMm: 6, stockToLeaveMm: 0, spindleRpm: 12000, feedMmPerMin: 500,
+        },
+      ],
+    }, env);
+    expect(p.ok).toBe(true);
+    if (!p.ok) return;
+
+    const out = await generateContourGCode(p.plan, model, new Uint8Array(), undefined, {engine: 'native', gougeCheck: true});
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+
+    const op1 = out.operations.find(o => o.name == 'Finish wall')!;
+    const op2 = out.operations.find(o => o.name == 'Spring pass')!;
+    expect(op2.status).toBe('ok');
+    // Spring pass runs the full continuous wall loop at finalZ (-6), matching op1
+    expect(op2.moves).toBe(op1.moves);
+    expect(cuttingZLevels(extractOpBody(out.gcode, 'Spring pass'), 0)).toContain(-6);
+    expect(out.gouge?.ok).toBe(true);
+
+    // Editing Op 1 invalidates Op 2's rest-aware cache key, unless Op 2 sets restMachining: false
+    const kBefore = requestKey(p.plan, model, opContextOps(p.plan, p.plan.operations[1]));
+    const editedOp1 = {...p.plan, operations: [{...p.plan.operations[0], stepdownMm: 3}, p.plan.operations[1]]};
+    const kAfter = requestKey(editedOp1, model, opContextOps(editedOp1, editedOp1.operations[1]));
+    expect(kAfter).not.toBe(kBefore);
+
+    const optOutPlan = {...p.plan, operations: [p.plan.operations[0], {...p.plan.operations[1], restMachining: false}]};
+    const optOutEdited = {...optOutPlan, operations: [{...optOutPlan.operations[0], stepdownMm: 3}, optOutPlan.operations[1]]};
+    expect(requestKey(optOutEdited, model, opContextOps(optOutEdited, optOutEdited.operations[1])))
+      .toBe(requestKey(optOutPlan, model, opContextOps(optOutPlan, optOutPlan.operations[1])));
+  }, 20_000);
+
+  test('[R159] [R118] Body.STEP embedded Ops 1 (adaptive leave=0) and 2 (undercut slot) pass with zero gouge and accurate cylinder detection', async () => {
+    if (!fs.existsSync(BODY_STEP)) return;
+    const bytes = new Uint8Array(fs.readFileSync(BODY_STEP));
+    const occt = await occtImportJs();
+    const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'Body.STEP', 'local');
+
+    // Short cylindrical walls (Faces 20-23, R=34.80mm around Y axis) must not tilt/shrink due to 2-normal Float32 noise
+    for (const faceId of [20, 21, 22, 23]) {
+      const f = model.faces[faceId - 1];
+      expect(f.surfaceType).toBe('cylindrical');
+      expect(f.radius).toBeCloseTo(34.8, 2);
+      expect(Math.hypot(f.center![0], f.center![2])).toBeLessThan(0.01);
+    }
+
+    const embedded = readEmbeddedPlan(bytes, model);
+    expect(embedded.status).toBe('ok');
+    if (embedded.status != 'ok') return;
+
+    // Verify Ops 1 (adaptive, leave=0) + 2 (undercut slot) from the embedded Body.STEP plan
+    const twoOpPlan = {...embedded.plan, operations: embedded.plan.operations.slice(0, 2)};
+    const sim = await simulatePlanOperations(twoOpPlan, twoOpPlan.operations, model, bytes, {
+      gougeCheck: true, deviationCheck: true,
+    });
+    expect(sim.ok).toBe(true);
+    if (!sim.ok) return;
+
+    const op1Gouge = sim.gouge?.operations?.[0];
+    const op2Gouge = sim.gouge?.operations?.[1];
+    const op1Dev = sim.deviations?.find(d => d.opId == twoOpPlan.operations[0].id);
+    const op2Dev = sim.deviations?.find(d => d.opId == twoOpPlan.operations[1].id);
+    expect(op1Gouge?.volumeMm3).toBe(0);
+    expect(op2Gouge?.volumeMm3).toBe(0);
+    expect(op1Dev?.verdict).toBe('pass');
+    expect(op2Dev?.verdict).toBe('pass');
+    expect(op1Dev?.leftover?.inTolPercent).toBeGreaterThanOrEqual(98);
+    expect(op2Dev?.leftover?.inTolPercent).toBeGreaterThanOrEqual(98);
   }, 30_000);
 });

@@ -47,11 +47,11 @@ export interface NavBarOptions {
    */
   program?: boolean
   /**
-   * Simplified Tools-tab bar ([P1]): Menu, active tool, units, compact state/alarm unlock,
-   * optional inline DRO/jog strip (`toolsContent`), and Fullscreen in a single row.
+   * Simplified Tools-tab bar ([P1]): Menu, active tool, units, optional inline DRO/jog strip
+   * (`toolsContent`), and Fullscreen in a single row.
    */
   tools?: boolean
-  /** Inline DRO/jog strip embedded in the Tools top bar between the state badge and Fullscreen. */
+  /** Inline DRO/jog strip embedded in the Tools top bar between units and Fullscreen. */
   toolsContent?: HTMLElement
 }
 
@@ -68,10 +68,12 @@ export function navBar(options: NavBarOptions): HTMLElement {
   const plane = compact ? null : label('plane', "XY");
   const units = button('units', 'mm', 'Switch between mm and Inch modes', handleUnitsClick);
   const wcs = compact ? null : button('wpos-label', 'WPos', "Coordinate System", toggleCoordinateSystem);
-  const state = options.stateUnlocksAlarm
-      // not locked while running: it shows the state in colour; a tap only unlocks an alarm
-      ? button('active-state', "Idle", "Machine state (tap to unlock an alarm)", _ => currentState.name == 'Alarm' && unlock())
-      : label('active-state', "Idle");
+  const state = isTools
+      ? null
+      : options.stateUnlocksAlarm
+          // not locked while running: it shows the state in colour; a tap only unlocks an alarm
+          ? button('active-state', "Idle", "Machine state (tap to unlock an alarm)", _ => currentState.name == 'Alarm' && unlock())
+          : label('active-state', "Idle");
   const distance = compact ? null : button('distance', "ABS", "Distance Mode", toggleDistanceMode);
   const spindle = compact ? null : labelledButton('spindle', Icon.spindleOff, 'Spindle', "Spindle", toggleSpindleState);
   const coolant = isTools ? null : labelledButton('coolant', Icon.coolantOff, 'Coolant', "Coolant", toggleCoolantState);
@@ -95,10 +97,12 @@ export function navBar(options: NavBarOptions): HTMLElement {
       setButtonIcon(coolant, coolantIconOf(modal));
     }
 
-    const text = stateText(currentState, mm);
-    if (stateLook.changed(`${currentState.name}|${text}`)) {
-      state.textContent = text;
-      paintState(state, currentState.name);
+    if (state) {
+      const text = stateText(currentState, mm);
+      if (stateLook.changed(`${currentState.name}|${text}`)) {
+        state.textContent = text;
+        paintState(state, currentState.name);
+      }
     }
 
     // the modes can't change while a program runs (units switches display-only locally)
@@ -124,7 +128,6 @@ export function navBar(options: NavBarOptions): HTMLElement {
       menu,
       tool,
       units,
-      state,
       ...(options.toolsContent ? [options.toolsContent] : []),
       fs,
     ]);
@@ -134,7 +137,7 @@ export function navBar(options: NavBarOptions): HTMLElement {
       menu,
       tool,
       units,
-      state,
+      state!,
       coolant!,
       runButton(),
       fs,
@@ -146,7 +149,7 @@ export function navBar(options: NavBarOptions): HTMLElement {
     plane!,
     units,
     unsafeWhileRunning(wcs!),
-    state,
+    state!,
     unsafeWhileRunning(distance!),
     unsafeWhileRunning(spindle!),
     coolant!,

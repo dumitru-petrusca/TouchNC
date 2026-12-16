@@ -83,6 +83,8 @@ export interface CamGenerateOpPayload {
   surfaceAngleDeg?: number
   /** `false` retracts between every pass and Z level; default keeps the tool down ([R132]). */
   keepToolDown?: boolean
+  /** `false` machines the full target ignoring earlier operations; default skips already-cleared stock ([R159]). */
+  restMachining?: boolean
   spindleRpm?: number
   feedMmPerMin?: number
   /** Earlier op of the setup generated only for the cumulative leftover check (not in the G-code, [R126]). */
@@ -401,6 +403,7 @@ export function buildContourRequests(
       ...(op.type == 'thread_mill' && op.threadDirection != undefined ? {threadDirection: op.threadDirection} : {}),
       ...(op.type == 'surface_3d' && op.surfaceAngleDeg != undefined ? {surfaceAngleDeg: op.surfaceAngleDeg} : {}),
       ...(op.keepToolDown != undefined ? {keepToolDown: op.keepToolDown} : {}),
+      ...(op.restMachining != undefined ? {restMachining: op.restMachining} : {}),
       ...(options.contextOpIds?.has(op.id) ? {contextOnly: true} : {}),
       spindleRpm: op.spindleRpm,
       feedMmPerMin: op.feedMmPerMin,
@@ -756,6 +759,24 @@ export async function simulatePlanOperations(
       contextOpIds = new Set(context.map(o => o.id));
       sent = plan.operations.filter(o => selectedIds.has(o.id) || contextOpIds!.has(o.id));
     }
+  } else if (engine != 'freecad' && options.bridge === undefined && supported.some(o => o.restMachining !== false)) {
+    // For native rest-aware previews of later ops, include preceding same-setup ops as contextOnly
+    // so IPW reflects prior stock removal without adding those earlier ops to the preview G-code.
+    const setupOps = plan.operations.filter(o => o.setup == setupNames[0] && SUPPORTED_GENERATE_TYPES.has(o.type));
+    let lastSelIdx = -1;
+    setupOps.forEach((o, idx) => {
+      if (selectedIds.has(o.id)) lastSelIdx = idx;
+    });
+    const preceding = lastSelIdx > 0 ? setupOps.slice(0, lastSelIdx + 1).filter(o => !selectedIds.has(o.id)) : [];
+    if (preceding.length > 0) {
+      const candidateSent = setupOps.slice(0, lastSelIdx + 1);
+      const candCtx = new Set(preceding.map(o => o.id));
+      const testBuilt = buildContourRequests({...plan, operations: candidateSent}, model, new Uint8Array(0), {contextOpIds: candCtx});
+      if (testBuilt.ok && (engine == 'native' || testBuilt.requests.every(canRunRequestNatively))) {
+        contextOpIds = candCtx;
+        sent = candidateSent;
+      }
+    }
   }
   const canAllNative = engine == 'native'
       || (engine == 'auto' && options.bridge === undefined && sent.every(o => NATIVE_CAM_OPS.has(o.type)));
@@ -890,6 +911,17 @@ export function requestKey(plan: MachiningPlan, model: StepModel, ops: PlanOpera
 /** Supported operations of one setup, in plan order (the scope of its deviation analysis, [R126]). */
 export function setupOperations(plan: MachiningPlan, setupName: string): PlanOperation[] {
   return plan.operations.filter(o => o.setup == setupName && SUPPORTED_GENERATE_TYPES.has(o.type));
+}
+
+/**
+ * Operations that determine `op`'s toolpath for caching/estimation: `op` alone when
+ * `restMachining === false`, else all preceding supported operations in the same setup up through `op`.
+ */
+export function opContextOps(plan: MachiningPlan, op: PlanOperation): PlanOperation[] {
+  if (op.restMachining === false) return [op];
+  const setupOps = setupOperations(plan, op.setup);
+  const idx = setupOps.findIndex(o => o.id == op.id);
+  return idx >= 0 ? setupOps.slice(0, idx + 1) : [op];
 }
 
 /** Key of a setup's verification results: every supported operation of it ([R127], [R133]). */

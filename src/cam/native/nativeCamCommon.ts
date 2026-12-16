@@ -4,6 +4,7 @@ import {loadManifold} from '../../toolpath/stockSim';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
 import type {Vec3} from '../camSetup';
 import type {NativeVerifyMeta} from './nativeVerifyTypes';
+import type {NativeIpw} from './nativeIpw';
 
 export {loadManifold};
 
@@ -19,6 +20,8 @@ export interface NativeOpInput {
   tool: CamGenerateToolPayload
   setup: CamGenerateSetupPayload
   model: StepModel
+  /** Optional cumulative same-setup in-process stock tracker for rest machining ([R159]). */
+  ipw?: NativeIpw
 }
 
 export interface NativeOpSuccess {
@@ -380,14 +383,36 @@ export function crossSectionToPolys(cs: CrossSection): Poly2[] {
 
 /**
  * Slices all work-space part triangles at exact horizontal plane `z` and stitches intersection
- * segments into closed 2D polygon rings. Works cleanly on any STEP triangle mesh without requiring
- * manifold watertightness.
+ * segments into closed 2D polygon rings. Vertical cylindrical faces are analytically projected
+ * and subdivided onto their exact circle (chord error <= 0.002 mm) so coarse STEP tessellation
+ * never introduces ~0.03–0.05 mm chord sag on curved walls.
  */
 export function sliceWorkMeshAtZ(model: StepModel, setup: CamGenerateSetupPayload, z: number): Poly2[] {
+  interface VertCyl { cx: number, cy: number, r: number }
+  // Map (meshIndex, triIndex) -> analytical vertical cylinder when applicable
+  const cylByMesh: Array<Array<VertCyl | undefined> | undefined> = model.parts.map(() => undefined);
+  for (const f of model.faces) {
+    if (f.surfaceType != 'cylindrical' || !f.axis || !f.center || !(f.radius && f.radius > 0.1)) continue;
+    const wAxis = toWorkDir(f.axis, setup);
+    if (Math.abs(wAxis[2]) < 0.995) continue;
+    const wCenter = toWorkPoint(f.center, setup);
+    const cyl: VertCyl = {cx: wCenter[0], cy: wCenter[1], r: f.radius};
+    let arr = cylByMesh[f.meshIndex];
+    if (!arr) {
+      arr = new Array(model.parts[f.meshIndex].indexBuffer.length / 3);
+      cylByMesh[f.meshIndex] = arr;
+    }
+    for (let t = f.firstTriangle; t <= f.lastTriangle; t++) {
+      arr[t] = cyl;
+    }
+  }
+
   const segs: Array<[Pt2, Pt2]> = [];
   // Perturb z slightly if exact coplanar vertices cause degeneracies
   const eps = 1e-7;
-  for (const part of model.parts) {
+  for (let mIdx = 0; mIdx < model.parts.length; mIdx++) {
+    const part = model.parts[mIdx];
+    const cylArr = cylByMesh[mIdx];
     const pos = part.positions;
     const idx = part.indexBuffer;
     const triCount = idx.length / 3;
@@ -419,11 +444,35 @@ export function sliceWorkMeshAtZ(model: StepModel, setup: CamGenerateSetupPayloa
           const nx = (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]);
           const ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
           // Tangent for CCW outer ring (solid on left) has cross(tangent, outNormal) < 0 -> dx*ny - dy*nx < 0
-          if (dx * ny - dy * nx > 0) {
-            segs.push([hits[1], hits[0]]);
-          } else {
-            segs.push([hits[0], hits[1]]);
+          let s0: Pt2 = dx * ny - dy * nx > 0 ? hits[1] : hits[0];
+          let s1: Pt2 = dx * ny - dy * nx > 0 ? hits[0] : hits[1];
+
+          const cyl = cylArr?.[t];
+          if (cyl) {
+            const r0 = Math.hypot(s0[0] - cyl.cx, s0[1] - cyl.cy);
+            const r1 = Math.hypot(s1[0] - cyl.cx, s1[1] - cyl.cy);
+            if (r0 > 1e-4 && r1 > 1e-4 && Math.abs(r0 - cyl.r) < 0.2 && Math.abs(r1 - cyl.r) < 0.2) {
+              const a0 = Math.atan2(s0[1] - cyl.cy, s0[0] - cyl.cx);
+              const a1 = Math.atan2(s1[1] - cyl.cy, s1[0] - cyl.cx);
+              let dAng = a1 - a0;
+              while (dAng > Math.PI) dAng -= 2 * Math.PI;
+              while (dAng < -Math.PI) dAng += 2 * Math.PI;
+              s0 = [cyl.cx + cyl.r * Math.cos(a0), cyl.cy + cyl.r * Math.sin(a0)];
+              s1 = [cyl.cx + cyl.r * Math.cos(a1), cyl.cy + cyl.r * Math.sin(a1)];
+              const maxAng = cyl.r > 0.004 ? 2 * Math.acos(Math.max(-1, 1 - 0.002 / cyl.r)) : Math.PI / 4;
+              const steps = Math.max(1, Math.min(16, Math.ceil(Math.abs(dAng) / Math.max(maxAng, 0.02))));
+              let prev = s0;
+              for (let k = 1; k <= steps; k++) {
+                const next: Pt2 = k == steps
+                  ? s1
+                  : [cyl.cx + cyl.r * Math.cos(a0 + (dAng * k) / steps), cyl.cy + cyl.r * Math.sin(a0 + (dAng * k) / steps)];
+                segs.push([prev, next]);
+                prev = next;
+              }
+              continue;
+            }
           }
+          segs.push([s0, s1]);
         }
       }
     }
@@ -529,7 +578,40 @@ export function overhangShadowCrossSection(
   zVals.add(Math.round(zHi * 1000) / 1000);
   const triPolys: Poly2[] = [];
 
-  for (const part of model.parts) {
+  // Identify horizontal planar faces fully inside [zLo, zHi] (refined via faceToCrossSection2D)
+  // and vertical cylindrical walls (already captured analytically by sliceCrossSectionAtZ — their
+  // staggered triangle XY projections are pure chord-sag slivers that would jut inward by ~0.03 mm).
+  const workFaces = getWorkFaces(model, setup);
+  const workEdges = getWorkEdges(model, setup);
+  const edgeById = new Map(workEdges.map(e => [e.id, e]));
+  const skipFaceTris: Array<Uint8Array | undefined> = model.parts.map(() => undefined);
+  const markFaceTris = (wf: WorkFaceInfo) => {
+    let mask = skipFaceTris[wf.raw.meshIndex];
+    if (!mask) {
+      mask = new Uint8Array(wf.part.indexBuffer.length / 3);
+      skipFaceTris[wf.raw.meshIndex] = mask;
+    }
+    for (let t = wf.raw.firstTriangle; t <= wf.raw.lastTriangle; t++) {
+      mask[t] = 1;
+    }
+  };
+  const horizFacesInSlab: WorkFaceInfo[] = [];
+  for (const wf of workFaces) {
+    if (wf.surfaceType == 'cylindrical' && wf.axis && Math.abs(wf.axis[2]) >= 0.995) {
+      markFaceTris(wf);
+      continue;
+    }
+    if (!wf.planar || !wf.normal || Math.abs(wf.normal[2]) < 0.995) continue;
+    if (wf.bounds.max[2] <= zLo + 1e-4 || wf.bounds.min[2] >= zHi - 1e-4) continue;
+    if (wf.bounds.min[2] >= zLo - 1e-3 && wf.bounds.max[2] <= zHi + 1e-3) {
+      horizFacesInSlab.push(wf);
+      markFaceTris(wf);
+    }
+  }
+
+  for (let mIdx = 0; mIdx < model.parts.length; mIdx++) {
+    const part = model.parts[mIdx];
+    const skipMask = skipFaceTris[mIdx];
     const pos = part.positions;
     const idx = part.indexBuffer;
     const triCount = idx.length / 3;
@@ -546,8 +628,9 @@ export function overhangShadowCrossSection(
           zVals.add(Math.round(zz * 20) / 20);
         }
       }
-      // Also include XY projection of triangles fully inside the Z slab (handles thin overhangs)
-      if (tMinZ >= zLo - 1e-3 && tMaxZ <= zHi + 1e-3) {
+      // Project non-horizontal (sloped) triangles fully inside the Z slab; horizontal planar faces
+      // are added below via analytically refined faceToCrossSection2D.
+      if (!skipMask?.[t] && tMinZ >= zLo - 1e-3 && tMaxZ <= zHi + 1e-3) {
         const area2 = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
         if (Math.abs(area2) > 1e-5) {
           triPolys.push(area2 > 0 ? [[a[0], a[1]], [b[0], b[1]], [c[0], c[1]]] : [[a[0], a[1]], [c[0], c[1]], [b[0], b[1]]]);
@@ -573,8 +656,13 @@ export function overhangShadowCrossSection(
     if (!cs.isEmpty()) sections.push(cs);
     else cs.delete();
   }
+  for (const wf of horizFacesInSlab) {
+    const cs = faceToCrossSection2D(wasm, wf, setup, edgeById);
+    if (!cs.isEmpty()) sections.push(cs);
+    else cs.delete();
+  }
   if (triPolys.length > 0) {
-    // Union triangles in chunks so overhanging horizontal/sloped faces are never missed
+    // Union triangles in chunks so sloped overhanging faces are never missed
     const chunkSize = 128;
     for (let i = 0; i < triPolys.length; i += chunkSize) {
       const cs = new wasm.CrossSection(triPolys.slice(i, i + chunkSize) as SimplePolygon[], 'Positive');
@@ -592,12 +680,15 @@ export function overhangShadowCrossSection(
 
 /**
  * Extracts closed 2D loops for a planar horizontal face directly from its triangles' union in Clipper2,
- * giving exact outer boundary (CCW) and inner holes (CW).
+ * giving exact outer boundary (CCW) and inner holes (CW). When `edgeById` is provided, boundary
+ * chords belonging to circular edges of the face are analytically projected and subdivided onto
+ * their exact circles (chord error <= 0.002 mm).
  */
 export function faceToCrossSection2D(
   wasm: ManifoldToplevel,
   face: WorkFaceInfo,
   setup: CamGenerateSetupPayload,
+  edgeById?: ReadonlyMap<number, WorkEdgeInfo>,
 ): CrossSection {
   const pos = face.part.positions;
   const idx = face.part.indexBuffer;
@@ -624,7 +715,70 @@ export function faceToCrossSection2D(
   for (const c of chunks) {
     if (c !== res) c.delete();
   }
-  return res;
+  if (!edgeById) return res;
+
+  // Collect analytical circular boundary edges of this face for chord refinement
+  const circEdges: Array<{ cx: number, cy: number, r: number, pts: Pt2[] }> = [];
+  for (const eid of face.edgeIds) {
+    const e = edgeById.get(eid);
+    if (!e || e.kind != 'circular' || !e.center || !(e.radius && e.radius > 0.1)) continue;
+    circEdges.push({
+      cx: e.center[0],
+      cy: e.center[1],
+      r: e.radius,
+      pts: e.points.map(p => [p[0], p[1]]),
+    });
+  }
+  if (circEdges.length == 0) return res;
+
+  const rawPolys = crossSectionToPolys(res);
+  let refinedAny = false;
+  const refinedPolys: Poly2[] = rawPolys.map(poly => {
+    const out: Poly2 = [];
+    const n = poly.length;
+    for (let i = 0; i < n; i++) {
+      const p0 = poly[i];
+      const p1 = poly[(i + 1) % n];
+      const segLen = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+      out.push(p0);
+      if (segLen < 0.05) continue;
+      const mx = 0.5 * (p0[0] + p1[0]), my = 0.5 * (p0[1] + p1[1]);
+      for (const ce of circEdges) {
+        const r0 = Math.hypot(p0[0] - ce.cx, p0[1] - ce.cy);
+        const r1 = Math.hypot(p1[0] - ce.cx, p1[1] - ce.cy);
+        if (Math.abs(r0 - ce.r) > 0.04 || Math.abs(r1 - ce.r) > 0.04) continue;
+        // Confirm the segment midpoint lies near this specific circular edge's polyline
+        let nearEdge = false;
+        for (let k = 0; k + 1 < ce.pts.length; k++) {
+          if (distPointToSegment2D(mx, my, ce.pts[k][0], ce.pts[k][1], ce.pts[k + 1][0], ce.pts[k + 1][1]) < 0.08) {
+            nearEdge = true;
+            break;
+          }
+        }
+        if (!nearEdge) continue;
+        const a0 = Math.atan2(p0[1] - ce.cy, p0[0] - ce.cx);
+        const a1 = Math.atan2(p1[1] - ce.cy, p1[0] - ce.cx);
+        let dAng = a1 - a0;
+        while (dAng > Math.PI) dAng -= 2 * Math.PI;
+        while (dAng < -Math.PI) dAng += 2 * Math.PI;
+        const maxAng = ce.r > 0.004 ? 2 * Math.acos(Math.max(-1, 1 - 0.002 / ce.r)) : Math.PI / 4;
+        const steps = Math.max(1, Math.min(16, Math.ceil(Math.abs(dAng) / Math.max(maxAng, 0.02))));
+        if (steps > 1) {
+          refinedAny = true;
+          for (let k = 1; k < steps; k++) {
+            const ang = a0 + (dAng * k) / steps;
+            out.push([ce.cx + ce.r * Math.cos(ang), ce.cy + ce.r * Math.sin(ang)]);
+          }
+        }
+        break;
+      }
+    }
+    return out;
+  });
+
+  if (!refinedAny) return res;
+  res.delete();
+  return crossSectionFromPolys(wasm, refinedPolys, 'EvenOdd');
 }
 
 /**

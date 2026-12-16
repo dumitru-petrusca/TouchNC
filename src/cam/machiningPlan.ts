@@ -151,6 +151,8 @@ export interface PlanOperation {
   surfaceAngleDeg?: number
   /** Stay at depth between passes and Z levels when the link is collision-free ([R132]); default true. */
   keepToolDown?: boolean
+  /** Skip stock already removed by earlier operations in the same setup ([R159]); default true for adaptive, pocket, face and contour air-Z levels. */
+  restMachining?: boolean
   spindleRpm?: number
   feedMmPerMin?: number
   notes?: string
@@ -391,6 +393,7 @@ function buildOperation(
     threadDirection: opType == 'thread_mill' ? pick('threadDirection', parseThreadDirection(args.threadDirection), base?.threadDirection) : undefined,
     surfaceAngleDeg: opType == 'surface_3d' ? pick('surfaceAngleDeg', num(args.surfaceAngleDeg, 'surfaceAngleDeg', -360, 360), base?.surfaceAngleDeg) : undefined,
     keepToolDown: pick('keepToolDown', parseBool(args.keepToolDown, 'keepToolDown'), base?.keepToolDown),
+    restMachining: pick('restMachining', parseBool(args.restMachining, 'restMachining'), base?.restMachining),
     spindleRpm: pick('spindleRpm', num(args.spindleRpm, 'spindleRpm', 0, 100000), base?.spindleRpm),
     feedMmPerMin: pick('feedMmPerMin', num(args.feedMmPerMin, 'feedMmPerMin', 0, 100000), base?.feedMmPerMin),
     notes: pick('notes', text(args.notes, 'notes', 500), base?.notes),

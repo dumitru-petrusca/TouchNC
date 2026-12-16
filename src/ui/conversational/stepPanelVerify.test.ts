@@ -577,9 +577,55 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       expect(cardsAfter[0].textContent).toContain('~7:05');
       expect(cardsAfter[1].textContent).toContain('Est. time');
       expect(cardsAfter[1].textContent).toContain('~1:23');
+      // Default restMachining (omitted/true) keeps op cards clean without a Rest row
+      expect(cardsAfter[0].textContent).not.toContain('Rest');
+      expect(cardsAfter[1].textContent).not.toContain('Rest');
     } finally {
       globalThis.fetch = origFetch;
       delete (window as any).touchncCam;
+    }
+  });
+
+  test('[R108] [R159] op cards display Rest: Off only when restMachining is explicitly false', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
+    setStepParserForTests(async () => roundedOcctResult);
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      calls++;
+      const steps = calls == 1
+          ? [{type: 'function_call', id: 'r1', name: 'set_plan', arguments: {
+            name: 'Rest display',
+            operations: [
+              {type: 'adaptive', name: 'Default op', toolNumber: 1, faceIds: [6]},
+              {type: 'adaptive', name: 'Full op', toolNumber: 1, faceIds: [6], restMachining: false},
+            ],
+          }}]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Done.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `rm${calls}`, steps})};
+    }) as any;
+    try {
+      mountCam();
+      const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+      const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+      Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+      Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+      fileInput.dispatchEvent(new Event('change'));
+      for (let i = 0; i < 4; i++) await flush();
+
+      const input = document.getElementById('cam-chat-input') as HTMLTextAreaElement;
+      input.value = 'Plan rest ops';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+
+      const cards = [...document.querySelectorAll('.camPlanOp')];
+      expect(cards).toHaveLength(2);
+      expect(cards[0].textContent).not.toContain('Rest');
+      expect(cards[1].textContent).toContain('Rest');
+      expect(cards[1].textContent).toContain('Off');
+    } finally {
+      globalThis.fetch = origFetch;
     }
   });
 });

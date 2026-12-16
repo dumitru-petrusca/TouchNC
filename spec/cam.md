@@ -155,17 +155,19 @@
   tools-required box; the plan name, material and notes stay in the plan for the agent) with its
   number, name, clickable verification status badge ([R127], in place of any per-card remove button)
   and a predictable two-column label/value table (without a `Setup` row): `Type` | `Est. time`
-  (formatted estimated run time such as `~7:05`, cached per operation from
-  Verify/Simulate/Generate/cache results and estimated in the background via the native TS/WASM
-  engine [R159] when missing) on row 1, `Tool` full width on row 2, then fixed semantic pairs in
-  order — `Spindle` | `Feed`, `Depth` | `Stepdown` (or `Depth` | `Peck` for drill, `Chamfer` |
-  `Extra depth` for chamfer), op-specific geometry (`Pitch` | `Major Ø`, `Angle` | `Hand`),
-  `Stepover` | `Leave`, `Cut` | `Side`, and `Tol` | `Retract` (in active units; rows with neither
-  field are omitted, and agent notes are kept in the plan but not shown). Cards never list face or
-  edge IDs: tapping a card toggles it in the multi-selection without moving the list's scroll
-  position, and either previews the selected operation(s)' simulated stock ([R119]) or selects the
-  union of their faces and edges in [U63] and frames them. Without operations the plan area is
-  empty.
+  (formatted estimated run time such as `~7:05`, cached per operation — keyed with preceding
+  same-setup operations when rest machining is on so editing an earlier op invalidates later cards —
+  from Verify/Simulate/Generate/cache results and estimated sequentially per setup in the background
+  via the native TS/WASM engine [R159] when missing) on row 1, `Tool` full width on row 2, then
+  fixed semantic pairs in order — `Spindle` | `Feed`, `Depth` | `Stepdown` (or `Depth` | `Peck` for
+  drill, `Chamfer` | `Extra depth` for chamfer), op-specific geometry (`Pitch` | `Major Ø`, `Angle`
+  | `Hand`), `Stepover` | `Leave`, `Cut` | `Side`, and optional `Tol` / `Retract` / `Rest`
+  (`Rest: Off` shown only when `restMachining === false`; default-ON cards omit it; rows with
+  neither field are omitted, and agent notes are kept in the plan but not shown, in active units).
+  Cards never list face or edge IDs: tapping a card toggles it in the multi-selection without moving
+  the list's scroll position, and either previews the selected operation(s)' simulated stock
+  ([R119]) or selects the union of their faces and edges in [U63] and frames them. Without
+  operations the plan area is empty.
   - [E45] ([R108]): after [E44], `Plan (2)` lists `1 Facing` with `Type Face`,
     `Tool T1 · Reference endmill` and no `Face #6`, card 2 shows `Tool New · 6mm ball 2FL`; tapping
     card 2 selects face `#3` and the list stays where it was scrolled.

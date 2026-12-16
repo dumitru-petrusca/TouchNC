@@ -1763,10 +1763,14 @@ function summary<B extends SummaryBase>(
   };
 }
 
-/** Rows without the private weight, worst first (`inTolPercent`, then robust max), at most 8. */
+/** Rows without the private weight, worst first (own failing faces before left-for-later faces), at most 8. */
 function finishRows(rows: FaceRow[]): CamLeftoverFace[] {
   const out = rows.map(({_w, ...r}) => r as CamLeftoverFace);
-  out.sort((a, b) => (a.inTolPercent - b.inTolPercent) || ((b.robustMaxMm ?? 0) - (a.robustMaxMm ?? 0)));
+  out.sort((a, b) => {
+    const aFail = (a.overPercent ?? 0) + (a.underPercent ?? 0) > 0 ? 0 : 1;
+    const bFail = (b.overPercent ?? 0) + (b.underPercent ?? 0) > 0 ? 0 : 1;
+    return (aFail - bFail) || (a.inTolPercent - b.inTolPercent) || ((b.robustMaxMm ?? 0) - (a.robustMaxMm ?? 0));
+  });
   return out.slice(0, LEFTOVER_MAX_FACES);
 }
 

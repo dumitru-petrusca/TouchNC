@@ -313,16 +313,16 @@ describe('nav bar', () => {
       expect(units.textContent).toBe('mm');  // synced back to controller units
     });
 
-    test('[P1] [R20] simplified Tools nav bar embeds optional inline content between state and fullscreen', () => {
+    test('[P1] [R20] simplified Tools nav bar embeds optional inline content between units and fullscreen', () => {
       const mid = document.createElement('div');
       mid.id = 'tools-dro';
       const bar = navBar({stateUnlocksAlarm: true, tools: true, toolsContent: mid});
       document.body.appendChild(bar);
-      expect(bar.children.length).toBe(6);
-      for (const id of ['dropdown-menu-button', 'tool', 'units', 'active-state', 'tools-dro', 'fullscreen']) {
+      expect(bar.children.length).toBe(5);
+      for (const id of ['dropdown-menu-button', 'tool', 'units', 'tools-dro', 'fullscreen']) {
         expect(bar.querySelector(`#${id}`)).not.toBeNull();
       }
-      for (const omitted of ['plane', 'wpos-label', 'distance', 'spindle', 'coolant', 'btn-start']) {
+      for (const omitted of ['plane', 'wpos-label', 'active-state', 'distance', 'spindle', 'coolant', 'btn-start']) {
         expect(bar.querySelector(`#${omitted}`)).toBeNull();
       }
     });

@@ -250,8 +250,13 @@
   nearest-neighbor order) before moving on; between cuts and Z levels (when `keepToolDown` is
   enabled), the cutter eases smoothly off the wall into cleared air with a `+0.25 mm` floor lift and
   glides along a collision-free string-pulled route through the eroded cleared interior (up to
-  `max(25·D, 200 mm)`) instead of retracting to safe Z. Gouge checks ([R124]) retain bands `20 mm`
-  beyond part bounds so outside leftover ([R126]) verifies outer walls.
+  `max(25·D, 200 mm)`) instead of retracting to safe Z. When same-setup rest machining is active
+  (`restMachining !== false`, [R159]), each Z level unions prior-cleared stock into pre-cleared air
+  and subtracts it from stock material before peeling — skipping already-cleared Z levels
+  (`< 0.02 mm²` uncut), plunging directly in open cleared air (`0` helix), peeling only remaining
+  uncut corners/walls, and caching 2D plans across Z levels with identical IPW slice keys. Gouge
+  checks ([R124]) retain bands `20 mm` beyond part bounds so outside leftover ([R126]) verifies
+  outer walls.
   - [E84] ([R153]): on an `80 × 40 × 20 mm` block with a `Ø16 × 6 mm` circular pocket and a
     `30 × 20 × 8 mm` rectangular pocket, an `adaptive` op (`6mm flat 3FL`, `stepoverPercent = 20`,
     `stepdownMm = 3`, `stockToLeaveMm = 0.2`) clears the circular pocket with helical `G3` ramp
@@ -290,6 +295,21 @@
     `gougeCheck`/`deviationCheck`/`planCheck` verification natively in TS/WASM, merging any
     FreeCAD-only op type into the program in plan order with shared tool changes;
     `engine: 'freecad'` or an explicit bridge uses FreeCAD).
+  - Same-setup rest machining (in-process stock / IPW, `src/cam/native/nativeIpw.ts`): enabled by
+    default (`restMachining` omitted or `true`; opt out per operation with `restMachining: false`).
+    Within each setup, `generateNativeRequest` records every cutting move (`G1`–`G3`, `G81`–`G83`;
+    ignoring `G0` rapids and moves above `stockTop`) into cumulative per-Z-slice `manifold-3d`
+    `CrossSection` layers (`FLAT`/`FACE`/`REAMER` clear full radius `R` for `z >= zCut`,
+    `BALL`/`BULL`/pointed cutters apply effective radius at `zQuery - zCut` inside their tip height,
+    and `WOODRUFF` clears strictly within `[zCut, zCut + fluteLengthMm]` — never above the cutter
+    body), disposing all WASM objects in `finally`. `adaptive`, `pocket` and `face` skip Z levels
+    with `< 0.02 mm²` uncut target material and restrict cuts to remaining stock (with clean
+    `0.25·D` overlap for `pocket`/`face`, open-air plunges, and per-IPW-key plan caching across Z
+    levels); `contour` skips only intermediate upper Z levels strictly above `finalZ` whose entire
+    swept stock band is already cleared (never fragmenting wall loops or skipping `finalZ` / spring
+    passes); other finish/feature ops machine their full target while still recording cuts into IPW.
+    Single-op native previews include preceding setup ops as `contextOnly` so rest machining matches
+    full-setup generation.
   - [E93] ([R159]): on `Body.STEP` (`-Y` up, `Ø84.8 / Ø59.1` tube stock), an all-native plan
     combining `adaptive`, an inside finish `contour`, Woodruff `slot`, and `chamfer` generates
     FluidPost G-code with one `T1` tool change shared by the first two ops, `T2`/`T3` tool changes,
@@ -297,6 +317,14 @@
     plan-level verification without any FreeCAD bridge; an open slot cut with a flat endmill is
     generated like a pocket; hybrid routing delegates only a FreeCAD-only op type to the bridge
     while sharing tool changes.
+  - [E94] ([R159], [R153], [R121], [R147]): on a `60 × 50 × 15 mm` block with a `40 × 30 × 6 mm`
+    pocket having `R2` corner fillets, `10 mm` flat `adaptive` roughing followed by `3 mm` flat
+    `adaptive` or `pocket` rest cleanup skips the cleared center, plunges in cleared air (`0`
+    helix), finishes the `R2` corners with `0` validator errors, `0` gouge, `>= 95%` in tolerance,
+    and drastically fewer moves and shorter cycle time than `restMachining: false`; after a top
+    `face` op (`Z = 0..-2 mm`), follow-up `adaptive`, `pocket`, `contour` and deeper `face` ops skip
+    the already-faced upper Z level; a finish `contour` spring pass (`stockToLeaveMm: 0` after
+    `stockToLeaveMm: 0`) still runs its full continuous wall pass at `finalZ`.
 - [R132] `face`, `adaptive`, `pocket` and `contour` operations keep the tool down between passes and
   Z levels by default (`keepToolDown`, default `true`): `scripts/touchnc_cam.py` sets FreeCAD's
   `RetractThreshold` to `2` tool diameters, so linking moves shorter than that stay at depth (when

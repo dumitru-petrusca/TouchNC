@@ -164,4 +164,26 @@ describe('machining plan (machiningPlan.ts)', () => {
       expect(switched.plan.operations[0].cutDirection).toBeUndefined();
     }
   });
+
+  test('[R159] [R107] restMachining accepts boolean opt-out (false/true), defaults to undefined, and rejects non-boolean', () => {
+    const def = addOperation(emptyPlan(model), {
+      type: 'adaptive', name: 'Default rest', toolNumber: 1, faceIds: [6],
+    }, env());
+    expect(def.ok).toBe(true);
+    if (!def.ok) return;
+    expect(def.operation!.restMachining).toBeUndefined();
+
+    const optOut = updateOperation(def.plan, {id: def.operation!.id, restMachining: false}, env());
+    expect(optOut.ok).toBe(true);
+    if (!optOut.ok) return;
+    expect(optOut.plan.operations[0].restMachining).toBe(false);
+
+    const optIn = updateOperation(optOut.plan, {id: def.operation!.id, restMachining: true}, env());
+    expect(optIn.ok && optIn.plan.operations[0].restMachining).toBe(true);
+
+    const bad = addOperation(emptyPlan(model), {
+      type: 'pocket', name: 'Bad rest', toolNumber: 1, faceIds: [6], restMachining: 'nope',
+    }, env());
+    expect(bad).toMatchObject({ok: false, error: expect.stringContaining('restMachining')});
+  });
 });

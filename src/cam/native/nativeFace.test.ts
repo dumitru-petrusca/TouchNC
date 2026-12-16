@@ -867,10 +867,14 @@ describe('nativeFace ([R147], [E78])', () => {
     const solid = solidShadow(wasm, model, setup, -10.15, 0.05);
     const gouge = cut.intersect(solid);
     const gougeArea = gouge.isEmpty() ? 0 : gouge.area();
+    const deepGouge = gouge.offset(-0.01, 'Round', 2, 16);
+    const hasDeepGouge = !deepGouge.isEmpty();
+    deepGouge.delete();
     gouge.delete();
     solid.delete();
     cut.delete();
-    expect(gougeArea).toBeLessThan(0.05);
+    expect(hasDeepGouge).toBe(false);
+    expect(gougeArea).toBeLessThan(0.1);
     // eslint-disable-next-line no-console
     console.log(`[face Body.STEP Face 29] ${ms.toFixed(1)} ms, ${res.moves} moves, ${res.cycleTime}, levels ${levels.join(',')}, gouge ${gougeArea.toFixed(4)} mm²`);
   });

@@ -7,12 +7,13 @@
   `Settings`, `WiFi`, `Preferences` on Lathe), and the Mill messages toggle at the bottom. Mill
   `Manual` stacks an 11-column top nav bar, the DRO + jog panel row, and the tab body
   (`minmax(0, 1fr)`). Mill `Tools` stacks a single combined top bar (`Menu`, active tool, `mm`/`in`
-  units, compact machine state/alarm unlock, inline XYZ readout + jog-speed strip `#tools-dro`, and
-  `Fullscreen`) directly above the full-height tool table body (`minmax(0, 1fr)`). Mill `Program`
+  units, inline XYZ readout + jog-speed strip `#tools-dro`, and `Fullscreen`) directly above the
+  full-height tool table body (`minmax(0, 1fr)`). Mill `Program`
   stacks a simplified 7-column top nav bar (`Menu`, active tool, `mm`/`in` units, machine
   state/feed/RPM, `Coolant`, `Run`, `Fullscreen`) directly above the full-height body
-  (`minmax(0, 1fr)`), with a compact read-only stacked coordinate readout (`#compact-dro`) at the
-  top of the `242` px right sidebar above overrides and 3D viewer controls. `CAM` has only its file
+  (`minmax(0, 1fr)`), with a compact stacked coordinate card (`#compact-dro`, tapping an axis row
+  zeroes it when idle) at the top of the `242` px right sidebar above overrides and 3D viewer
+  controls. `CAM` has only its file
   bar above the body ([R96]). Reference screens (`1366×768`, Dark theme): [B10] (`Manual`), [B11]
   (`Program`), [B12] (`Tools`), [B13] (DRO numpad), [B14] (`Settings`).
 - [P2] **Themes:** `Light` and `Dark` themes controlled by `document.documentElement.dataset.theme`
@@ -32,7 +33,8 @@
   `[0.60, 0.84, 0.97]` to deep blue `[0.08, 0.24, 0.62]`.
 - [P5] **Program lock visual state:** while `body.programRunning` is set, elements with
   `data-unsafe-while-running` dim to `opacity: 0.4` with `pointer-events: none`, except DRO work
-  positions (`.btn.wpos`), which stay at full `opacity: 1` and `1.15em` as plain large readouts.
-  Numeric DRO readouts use `tabular-nums`.
+  positions (`.btn.wpos`, which stay at full `opacity: 1` and `1.15em` as plain large readouts) and
+  compact Program DRO axis rows (`.compactDroRow`, which stay at full `opacity: 1`). Numeric DRO
+  readouts use `tabular-nums`.
 - [P6] **Touch feedback:** every button press triggers the configured `Feedback` mode: `Tactile`
   calls `navigator.vibrate(200)`, `Audio` plays an embedded WAV click, and `None` is silent.

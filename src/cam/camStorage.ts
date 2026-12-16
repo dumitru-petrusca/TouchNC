@@ -206,6 +206,7 @@ function sanitizeOperation(
     ...(r.threadDirection == 'bottom_up' || r.threadDirection == 'top_down' ? {threadDirection: r.threadDirection as 'bottom_up' | 'top_down'} : {}),
     ...(optRange(r.surfaceAngleDeg, -360, 360) != undefined ? {surfaceAngleDeg: optRange(r.surfaceAngleDeg, -360, 360)} : {}),
     ...(typeof r.keepToolDown == 'boolean' ? {keepToolDown: r.keepToolDown} : {}),
+    ...(typeof r.restMachining == 'boolean' ? {restMachining: r.restMachining} : {}),
     ...(optRange(r.spindleRpm, 0, 100000) != undefined ? {spindleRpm: optRange(r.spindleRpm, 0, 100000)} : {}),
     ...(optRange(r.feedMmPerMin, 0, 100000) != undefined ? {feedMmPerMin: optRange(r.feedMmPerMin, 0, 100000)} : {}),
     ...(typeof r.notes == 'string' && r.notes.trim() ? {notes: r.notes.trim().slice(0, 500)} : {}),

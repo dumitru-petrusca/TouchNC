@@ -155,9 +155,9 @@ describe('Mill UI', () => {
       expect(tab.style.gridTemplateRows).toBe('auto minmax(0, 1fr)');
       expect(tab.children.length).toBe(2);
       const nav = tab.children[0] as HTMLElement;
-      expect(nav.children.length).toBe(6);
+      expect(nav.children.length).toBe(5);
       expect(nav.querySelector('#dropdown-menu-button')).not.toBeNull();
-      expect(nav.querySelector('#active-state')!.tagName).toBe('BUTTON');
+      expect(nav.querySelector('#active-state')).toBeNull();
       expect(nav.querySelector('#units')).not.toBeNull();
       expect(nav.querySelector('#coolant')).toBeNull();
       expect(nav.querySelector('#btn-start')).toBeNull();

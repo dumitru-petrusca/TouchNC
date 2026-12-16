@@ -181,6 +181,7 @@ function operationProperties(): Record<string, unknown> {
     threadDirection: {type: 'string', enum: ['bottom_up', 'top_down'], description: 'Thread mill operations: bottom_up (default, climb for internal RH) or top_down.'},
     surfaceAngleDeg: {type: 'number', description: '3D surface operations: parallel raster angle in degrees (-360 to 360); auto-aligned to longest axis when omitted.'},
     keepToolDown: {type: 'boolean', description: 'Face/pocket/contour/adaptive/engrave/surface_3d: stay at depth between passes and Z levels when the link move is collision-free (default true, fewer retracts). false retracts to the safe height after every pass.'},
+    restMachining: {type: 'boolean', description: 'Same-setup rest machining (in-process stock tracking): default true — adaptive, pocket and face automatically skip material and Z levels already removed by earlier operations in the same setup (and contour skips fully cleared upper Z levels while always keeping its final continuous wall pass). Set false to machine the full target ignoring prior operations.'},
     spindleRpm: {type: 'number', description: 'Suggested spindle speed.'},
     feedMmPerMin: {type: 'number', description: 'Suggested cutting feed in mm/min.'},
     notes: {type: 'string', description: 'Anything else worth knowing (strategy, cautions).'},

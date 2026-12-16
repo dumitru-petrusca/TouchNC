@@ -1,8 +1,9 @@
 import { label, panel, unsafeWhileRunning } from './ui';
 import {button, getButtonValueAsString, iconText, labelledButton} from './button';
+import {beep} from './feedback';
 import {axisNames, currentState, getAxisPosition, gotoAxisPosition, lockAxis, runningOrHeld, setAxisPosition} from '../machine/machine';
 import {Numpad, NumpadType} from './numpad';
-import {isMmMode, mmToCurrent, mmToDisplay} from '../machine/modal';
+import {mmToCurrent, mmToDisplay} from '../machine/modal';
 import {css, cssClass, droMposClass, setToggled, wposClass} from './commonStyles';
 import {Icon} from './icons';
 import {column, row} from './panel';
@@ -124,36 +125,54 @@ const btnZeroAxis = (e: Event) => setAxisPosition(getButtonValueAsString(e), 0);
 const btnGoto0 = (e: Event) => gotoAxisPosition(getButtonValueAsString(e), 0)
 
 /**
- * Compact read-only DRO card for the Program tab's right sidebar ([P1], [R21]): shows a subtle
- * Work/Mach column header (with active mm/in units) and one stacked row per axis (`#wpos-<axis>`
- * and `#mpos-<axis>`), with no manual Zero, 1/2, MPG or Go to 0 controls.
+ * Compact DRO card for the Program tab's right sidebar ([P1], [R21], [R22]): shows one stacked row
+ * per axis (`#wpos-<axis>` and `#mpos-<axis>`). Tapping an axis row zeroes that axis
+ * (`G10 L20 P0 <AXIS>0`) when idle; locked/disabled while running or held while staying full opacity.
  */
 export function compactAxesDRO(): HTMLElement {
-  const workHead = panel('', compactDroColHeadClass, 'Work (mm)');
-  const machHead = panel('', compactDroColHeadClass, 'Mach');
-  const header = panel('', compactDroHeaderClass, [panel('', undefined, ''), workHead, machHead]);
-  const rows: HTMLElement[] = [header];
+  const rows: HTMLElement[] = [];
+  const rowBtns: HTMLButtonElement[] = [];
   const wposEls: HTMLElement[] = [];
   const mposEls: HTMLElement[] = [];
 
   axisNames.forEach((axis, index) => {
-    const axisEl = panel('', compactDroAxisClass, axis.toUpperCase());
+    const axisU = axis.toUpperCase();
+    const axisEl = panel('', compactDroAxisClass, axisU);
     const wposEl = panel(`wpos-${axis}`, compactDroWposClass, '0.00');
     const mposEl = panel(`mpos-${axis}`, compactDroMposClass, '0.00');
     wposEls[index] = wposEl;
     mposEls[index] = mposEl;
-    rows.push(panel(`${axis}-dro`, compactDroRowClass, [axisEl, wposEl, mposEl]));
+
+    const rowBtn = document.createElement('button');
+    rowBtn.type = 'button';
+    rowBtn.id = `${axis}-dro`;
+    rowBtn.className = compactDroRowClass.name;
+    rowBtn.title = `Zero ${axisU}`;
+    rowBtn.value = axisU;
+    rowBtn.append(axisEl, wposEl, mposEl);
+    rowBtn.onclick = () => {
+      if (rowBtn.disabled || runningOrHeld(currentState)) return;
+      beep();
+      setAxisPosition(axisU, 0);
+    };
+    unsafeWhileRunning(rowBtn);
+    rowBtns[index] = rowBtn;
+    rows.push(rowBtn);
   });
 
+  const running = new LastShown<boolean>();
   const card = panel('compact-dro', compactDroCardClass, rows);
   followMachine(() => {
-    setText(workHead, isMmMode() ? 'Work (mm)' : 'Work (in)');
     axisNames.forEach((_, index) => {
       const wpos = currentState.wpos[index];
       if (wpos != undefined) setText(wposEls[index], mmToDisplay(wpos));
       const mpos = currentState.mpos?.[index];
       if (mpos != undefined) setText(mposEls[index], mmToDisplay(mpos));
     });
+    const busy = runningOrHeld(currentState);
+    if (running.changed(busy)) {
+      for (const b of rowBtns) b.disabled = busy;
+    }
   }, 'compact-dro');
   return card;
 }
@@ -162,30 +181,12 @@ const compactDroCardClass = cssClass("compactDroCard", css`
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 8px 10px;
+  padding: 6px 8px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
   border-radius: 6px;
   box-sizing: border-box;
   width: 100%;
-`)
-
-const compactDroHeaderClass = cssClass("compactDroHeader", css`
-  display: grid;
-  grid-template-columns: 22px 1fr auto;
-  gap: 6px;
-  align-items: center;
-  padding-bottom: 2px;
-`)
-
-const compactDroColHeadClass = cssClass("compactDroColHead", css`
-  font-size: 1.15rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-  text-align: right;
-  white-space: nowrap;
 `)
 
 const compactDroRowClass = cssClass("compactDroRow", css`
@@ -194,6 +195,30 @@ const compactDroRowClass = cssClass("compactDroRow", css`
   gap: 6px;
   align-items: baseline;
   line-height: 1.15;
+  width: 100%;
+  padding: 2px 4px;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-sizing: border-box;
+`)
+
+cssClass("compactDroRow:hover:not(:disabled)", css`
+  background: var(--btn-bg);
+`)
+
+cssClass("compactDroRow:active:not(:disabled)", css`
+  filter: brightness(0.92);
+`)
+
+cssClass("compactDroRow:disabled, .programRunning .compactDroRow", css`
+  opacity: 1;
+  cursor: default;
 `)
 
 const compactDroAxisClass = cssClass("compactDroAxis", css`

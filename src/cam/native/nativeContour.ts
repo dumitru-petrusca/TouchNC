@@ -2,12 +2,14 @@ import type {CrossSection, ManifoldToplevel, SimplePolygon} from 'manifold-3d';
 import type {StepModel} from '../../step/stepModel';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload} from '../camGenerator';
 import {
-  countMotionMoves, crossSectionFromPolys, crossSectionToPolys, distPointToPolys, distPointToSegment2D,
+  countMotionMoves, crossSectionFromPolys, crossSectionToPolys, distPointToPolys, distPointToSegment2D, ensureCcw,
   estimateLinesCycleTime, faceToCrossSection2D, fitArcs2D, fmt, getWorkEdges, getWorkFaces, isHorizontalPlane,
   isVerticalWall, loadManifold, NativeOpInput, NativeOpResult, Path2DSegment, pointInPolys, Poly2, polyArea, Pt2,
-  resolveOpEdges, segmentsForArc, sliceWorkMeshAtZ, toWorkPoint, unionCrossSections, WorkEdgeInfo, WorkFaceInfo,
+  resolveOpEdges, segmentsForArc, sliceWorkMeshAtZ, stockOutlinePoly, toWorkPoint, tubeBorePoly, unionCrossSections,
+  WorkEdgeInfo, WorkFaceInfo,
 } from './nativeCamCommon';
 import {buildInsideClearableCS, fitSafeArcs2D} from './nativeAdaptive';
+import {stadiumPoly, unionSweepPolys} from './nativeSweep';
 import type {NativeVerifyMeta} from './nativeVerifyTypes';
 
 /**
@@ -1651,6 +1653,98 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
       circles.push({cx: e.center[0], cy: e.center[1], r: e.radius, tol: Math.min(0.15, Math.max(0.02, 1.5 * sag + 0.01))});
     }
 
+    // 6b. Air-Z skip for intermediate upper Z levels already 100% cleared by prior ops (e.g. top face).
+    // Never clip contour loops or skip the final Z level so finish walls & spring passes stay continuous.
+    let emittedLevels = levels;
+    let rampTopEff = rampTopFirst;
+    if (op.restMachining !== false && input.ipw != null && !input.ipw.isEmpty() && levels.length > 1) {
+      const bandParts: CrossSection[] = [];
+      const bandSegs = circleSegments(R);
+      try {
+        for (const lp of loopPasses) {
+          const fill = crossSectionFromPolys(wasm, [ensureCcw(lp.ring)], 'Positive');
+          if (!fill.isEmpty()) {
+            const outer = fill.offset(R, 'Round', 2, bandSegs);
+            const inner = fill.offset(-R, 'Round', 2, bandSegs);
+            const band = inner.isEmpty() ? outer.translate(0, 0) : outer.subtract(inner);
+            outer.delete();
+            inner.delete();
+            if (!band.isEmpty()) bandParts.push(band);
+            else band.delete();
+          }
+          fill.delete();
+        }
+        if (openPasses.length > 0) {
+          const openPolys: Poly2[] = [];
+          for (const opPass of openPasses) {
+            for (let i = 0; i + 1 < opPass.pts.length; i++) {
+              openPolys.push(stadiumPoly(opPass.pts[i][0], opPass.pts[i][1], opPass.pts[i + 1][0], opPass.pts[i + 1][1], R));
+            }
+          }
+          if (openPolys.length > 0) {
+            const ob = unionSweepPolys(wasm, openPolys);
+            if (!ob.isEmpty()) bandParts.push(ob);
+            else ob.delete();
+          }
+        }
+        if (bandParts.length > 0) {
+          const fullBand = bandParts.length == 1 ? bandParts[0].translate(0, 0) : unionCrossSections(wasm, bandParts);
+          const stockOutline = crossSectionFromPolys(wasm, [stockOutlinePoly(setup, 0.02)], 'Positive');
+          const borePoly = tubeBorePoly(setup, 0.02);
+          let stockMat: CrossSection;
+          if (borePoly) {
+            const boreCS = crossSectionFromPolys(wasm, [borePoly], 'Positive');
+            stockMat = stockOutline.subtract(boreCS);
+            boreCS.delete();
+            stockOutline.delete();
+          } else {
+            stockMat = stockOutline;
+          }
+          const contourStockBand = fullBand.intersect(stockMat);
+          fullBand.delete();
+          stockMat.delete();
+          try {
+            if (!contourStockBand.isEmpty()) {
+              const kept: number[] = [];
+              let lastSkippedZ: number | null = null;
+              for (let i = 0; i < levels.length; i++) {
+                const z = levels[i];
+                // Always keep finalZ (never skip finish or spring passes!)
+                if (i == levels.length - 1 || z <= finalZ + 1e-4) {
+                  kept.push(z);
+                  continue;
+                }
+                const priorCleared = input.ipw.clearedAtZ(z);
+                if (!priorCleared) {
+                  kept.push(z);
+                  continue;
+                }
+                const uncut = contourStockBand.subtract(priorCleared);
+                const uncutArea = uncut.isEmpty() ? 0 : uncut.area();
+                uncut.delete();
+                priorCleared.delete();
+                if (uncutArea < 0.02) {
+                  lastSkippedZ = z;
+                } else {
+                  kept.push(z);
+                }
+              }
+              if (kept.length > 0) {
+                emittedLevels = kept;
+                if (lastSkippedZ != null && kept[0] < lastSkippedZ - 1e-4) {
+                  rampTopEff = Math.min(rampTopFirst, lastSkippedZ);
+                }
+              }
+            }
+          } finally {
+            contourStockBand.delete();
+          }
+        }
+      } finally {
+        for (const bp of bandParts) bp.delete();
+      }
+    }
+
     // 7. Emission (level by level, nearest pass first)
     const emitter = new ContourEmitter(safeZ, clearZ, cutFeed, plungeFeed);
     const cutPaths: Array<{ z: number, pts: Pt2[], closed: boolean, bb: BBox }> = [];
@@ -1811,7 +1905,7 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
         pass.lastS = 0;
       } else {
         const s0 = pass.lastS;
-        goTo(pathPoint(path, s0), pass.lastZ ?? rampTopFirst);
+        goTo(pathPoint(path, s0), pass.lastZ ?? rampTopEff);
         const zFrom = emitter.z;
         let s = s0;
         if (zFrom > z + 1e-6) {
@@ -1838,7 +1932,7 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
         goTo(p0, z);
         if (emitter.z > z + 1e-6) emitter.feedZ(z, plungeFeed);
       } else {
-        goTo(p0, pass.lastZ ?? rampTopFirst);
+        goTo(p0, pass.lastZ ?? rampTopEff);
         const zFrom = emitter.z;
         if (zFrom > z + 1e-6) {
           // Ramp back and forth along the start of the open path
@@ -1863,7 +1957,7 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
     };
 
     const allPasses: Array<LoopPass | OpenPass> = [...loopPasses, ...openPasses];
-    for (const z of levels) {
+    for (const z of emittedLevels) {
       const pending = [...allPasses];
       while (pending.length > 0) {
         let bi = 0, bd = Infinity;
@@ -1886,7 +1980,7 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
     const parts = [
       `${side == 'inside' ? 'Inside' : 'Outside'} contour: ${loopPasses.length} loop(s)`
       + (openPasses.length > 0 ? ` + ${openPasses.length} open path(s)` : '')
-      + ` × ${levels.length} level(s) to Z${fmt(finalZ)}`,
+      + ` × ${emittedLevels.length} level(s) to Z${fmt(finalZ)}`,
     ];
     if (leadIns > 0) parts.push(`${leadIns} air lead-in(s)`);
     if (ramped > 0) parts.push(`${ramped} ramped entr${ramped == 1 ? 'y' : 'ies'}`);

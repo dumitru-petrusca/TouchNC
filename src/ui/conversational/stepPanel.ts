@@ -39,10 +39,10 @@ import {
 } from '../../cam/camSetup';
 import {
   buildContourRequests, cachedSetupVerification, CamGenerateOpResult, generateContourGCode, getCamBridge,
-  mismatchedProgramTools, OpSimOutcome, ProgramToolMismatch, programToolsFromRequests, requestKey, SetupCheckResults,
-  setupOperations, setupVerifyKey, simulatePlanOperations, SUPPORTED_GENERATE_TYPES,
+  mismatchedProgramTools, opContextOps, OpSimOutcome, ProgramToolMismatch, programToolsFromRequests, requestKey,
+  SetupCheckResults, setupOperations, setupVerifyKey, simulatePlanOperations, SUPPORTED_GENERATE_TYPES,
 } from '../../cam/camGenerator';
-import {canRunRequestNatively, generateNativeOp} from '../../cam/native/nativeCamEngine';
+import {canRunRequestNatively, generateNativeRequest} from '../../cam/native/nativeCamEngine';
 import {buildDeviations, planDeviation} from '../../cam/camDeviation';
 import type {DeviationVerdict, OpDeviation, PlanDeviation} from '../../cam/camDeviation';
 import {
@@ -1043,7 +1043,7 @@ export class StepPanel {
   private opRequestKey(op: PlanOperation): string | undefined {
     if (!this.model) return undefined;
     if (!this.opKeyMemo.has(op.id)) {
-      this.opKeyMemo.set(op.id, requestKey(this.plan, this.model, [op]));
+      this.opKeyMemo.set(op.id, requestKey(this.plan, this.model, opContextOps(this.plan, op)));
     }
     return this.opKeyMemo.get(op.id);
   }
@@ -1065,7 +1065,7 @@ export class StepPanel {
       if (r.id == null || !r.cycleTime) continue;
       const op = plan.operations.find(o => o.id == r.id);
       if (!op) continue;
-      const key = requestKey(plan, model, [op]);
+      const key = requestKey(plan, model, opContextOps(plan, op));
       if (key && this.setOpCycleTime(key, r.cycleTime)) changed = true;
     }
     return changed;
@@ -1078,7 +1078,8 @@ export class StepPanel {
 
   /**
    * Computes missing per-operation estimated run times in the background using the fast native
-   * TS/WASM engine (never invokes FreeCAD) so op cards display `Est. time` right away ([R108]).
+   * TS/WASM engine (never invokes FreeCAD) sequentially per setup so rest-machined operations
+   * reflect accurate cycle times right away ([R108], [R159]).
    */
   private estimateMissingCycleTimes() {
     const token = ++this.cycleTimeToken;
@@ -1086,30 +1087,31 @@ export class StepPanel {
     const bytes = this.stepBytes;
     const plan = this.plan;
     if (!model || !bytes) return;
-    const missing: Array<{ op: PlanOperation, key: string }> = [];
+    const setupsWithMissing: string[] = [];
     for (const op of plan.operations) {
       if (!SUPPORTED_GENERATE_TYPES.has(op.type)) continue;
       const key = this.opRequestKey(op);
-      if (key && !this.opCycleTimes.has(key)) missing.push({op, key});
+      if (key && !this.opCycleTimes.has(key) && !setupsWithMissing.includes(op.setup)) {
+        setupsWithMissing.push(op.setup);
+      }
     }
-    if (missing.length == 0) return;
+    if (setupsWithMissing.length == 0) return;
 
     void (async () => {
-      for (const {op, key} of missing) {
+      for (const setupName of setupsWithMissing) {
         if (token != this.cycleTimeToken || this.model !== model) return;
-        const built = buildContourRequests({...plan, operations: [op]}, model, new Uint8Array(0));
+        const ops = setupOperations(plan, setupName);
+        if (ops.length == 0) continue;
+        const built = buildContourRequests({...plan, operations: ops}, model, new Uint8Array(0));
         if (!built.ok || built.requests.length != 1) continue;
         const req = built.requests[0];
         if (!canRunRequestNatively(req)) continue;
         await new Promise<void>(r => setTimeout(r, 0));
         if (token != this.cycleTimeToken || this.model !== model) return;
-        const opPayload = req.operations[0];
-        const tool = req.tools.find(t => t.number == opPayload?.toolNumber);
-        if (!opPayload || !tool) continue;
         try {
-          const res = await generateNativeOp({op: opPayload, tool, setup: req.setup, model});
+          const res = await generateNativeRequest(req, model);
           if (token != this.cycleTimeToken || this.model !== model) return;
-          if (res.ok && res.cycleTime && this.setOpCycleTime(key, res.cycleTime)) {
+          if (this.recordOpCycleTimes(plan, model, res.operations)) {
             this.renderPlan();
           }
         } catch {
@@ -2047,9 +2049,24 @@ export class StepPanel {
     this.simNextBtn.disabled = state.opCount == 0;
   }
 
-  /** The selection's preview cache key: its FreeCAD request payloads ([R119], [R133]). */
+  /** The selection's preview cache key: includes preceding same-setup ops for rest-aware previews ([R119], [R133], [R159]). */
   private opsSimCacheKey(ops: PlanOperation[]): string | undefined {
-    return this.model ? requestKey(this.plan, this.model, ops) : undefined;
+    if (!this.model || ops.length == 0) return undefined;
+    const setup = ops[0].setup;
+    if (ops.some(o => o.restMachining !== false) && ops.every(o => o.setup == setup)) {
+      const selectedIds = new Set(ops.map(o => o.id));
+      const setupOps = setupOperations(this.plan, setup);
+      let lastIdx = -1;
+      setupOps.forEach((o, idx) => {
+        if (selectedIds.has(o.id)) lastIdx = idx;
+      });
+      if (lastIdx > 0) {
+        const prefix = setupOps.slice(0, lastIdx + 1);
+        const base = requestKey(this.plan, this.model, prefix);
+        return base ? `${base}|sel:${ops.map(o => o.id).join(',')}` : undefined;
+      }
+    }
+    return requestKey(this.plan, this.model, ops);
   }
 
   private simCacheGet(key: string) {
@@ -2320,6 +2337,7 @@ export class StepPanel {
           : undefined;
       const tol: KV | undefined = op.toleranceMm != undefined ? ['Tol', `\u00b1${len(op.toleranceMm)}`] : undefined;
       const retract: KV | undefined = op.keepToolDown === false ? ['Retract', 'Each pass'] : undefined;
+      const rest: KV | undefined = op.restMachining === false ? ['Rest', 'Off'] : undefined;
 
       // 1. Identity & estimated run time
       addRow(['Type', operationTypeLabel(op.type)], estTime ? ['Est. time', estTime] : undefined);
@@ -2343,8 +2361,9 @@ export class StepPanel {
       addRow(stepover, leave);
       // 7. Cut direction & side
       addRow(cut, side);
-      // 8. Tolerance & retract mode
-      addRow(tol, retract);
+      // 8. Tolerance, retract & rest mode
+      const extras: KV[] = [tol, retract, rest].filter((x): x is KV => x != undefined);
+      for (let k = 0; k < extras.length; k += 2) addRow(extras[k], extras[k + 1]);
 
       const table = panel('', planOpTableClass, cells);
 

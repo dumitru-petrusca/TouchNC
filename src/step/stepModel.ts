@@ -272,6 +272,195 @@ function normalizeFaceRanges(
   return out;
 }
 
+/** Least-squares circle fit (Kåsa) in 2D; eliminates Float32 short-arc jitter vs 3-point circumcircle. */
+function fitCircleLeastSquares2D(pts: Array<{ x: number, y: number }>): { x: number, y: number, r: number } | undefined {
+  if (pts.length < 3) return undefined;
+  let mx = 0, my = 0;
+  for (const p of pts) { mx += p.x; my += p.y; }
+  mx /= pts.length;
+  my /= pts.length;
+  let suu = 0, svv = 0, suv = 0, suuu = 0, svvv = 0, suvv = 0, svuu = 0;
+  for (const p of pts) {
+    const u = p.x - mx, v = p.y - my;
+    suu += u * u; svv += v * v; suv += u * v;
+    suuu += u * u * u; svvv += v * v * v; suvv += u * v * v; svuu += v * u * u;
+  }
+  const det = suu * svv - suv * suv;
+  if (Math.abs(det) < 1e-12) return undefined;
+  const rhs1 = 0.5 * (suuu + suvv);
+  const rhs2 = 0.5 * (svvv + svuu);
+  const uc = (rhs1 * svv - rhs2 * suv) / det;
+  const vc = (suu * rhs2 - suv * rhs1) / det;
+  const cx = mx + uc, cy = my + vc;
+  let rSum = 0;
+  for (const p of pts) rSum += Math.hypot(p.x - cx, p.y - cy);
+  const r = rSum / pts.length;
+  return isFinite(r) && r > 1e-6 ? {x: cx, y: cy, r} : undefined;
+}
+
+/** Smallest-eigenvalue unit eigenvector of a 3x3 real symmetric matrix via Jacobi rotations. */
+function minEigenvectorSym3(
+    m00: number, m01: number, m02: number,
+    m11: number, m12: number, m22: number,
+): Vec3 {
+  const a = [
+    [m00, m01, m02],
+    [m01, m11, m12],
+    [m02, m12, m22],
+  ];
+  const v = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ];
+  const pairs: Array<[number, number]> = [[0, 1], [0, 2], [1, 2]];
+  for (let iter = 0; iter < 15; iter++) {
+    let maxOff = 0;
+    for (const [p, q] of pairs) {
+      const apq = a[p][q];
+      if (Math.abs(apq) > maxOff) maxOff = Math.abs(apq);
+      if (Math.abs(apq) < 1e-15) continue;
+      const tau = (a[q][q] - a[p][p]) / (2 * apq);
+      const t = tau >= 0 ? 1 / (tau + Math.sqrt(1 + tau * tau)) : -1 / (-tau + Math.sqrt(1 + tau * tau));
+      const c = 1 / Math.sqrt(1 + t * t);
+      const s = t * c;
+      const app = a[p][p], aqq = a[q][q];
+      a[p][p] = app - t * apq;
+      a[q][q] = aqq + t * apq;
+      a[p][q] = a[q][p] = 0;
+      for (let r = 0; r < 3; r++) {
+        if (r == p || r == q) continue;
+        const arp = a[r][p], arq = a[r][q];
+        a[r][p] = a[p][r] = c * arp - s * arq;
+        a[r][q] = a[q][r] = s * arp + c * arq;
+      }
+      for (let r = 0; r < 3; r++) {
+        const vrp = v[r][p], vrq = v[r][q];
+        v[r][p] = c * vrp - s * vrq;
+        v[r][q] = s * vrp + c * vrq;
+      }
+    }
+    if (maxOff < 1e-14) break;
+  }
+  let minIdx = 0;
+  if (a[1][1] < a[minIdx][minIdx]) minIdx = 1;
+  if (a[2][2] < a[minIdx][minIdx]) minIdx = 2;
+  return vNorm([v[0][minIdx], v[1][minIdx], v[2][minIdx]]) ?? [0, 0, 1];
+}
+
+/** Solves an n×n linear system A x = b via Gaussian elimination with partial pivoting. */
+function solveLinearSystem(A: number[][], b: number[]): number[] | undefined {
+  const n = b.length;
+  const M = A.map((row, i) => [...row, b[i]]);
+  for (let col = 0; col < n; col++) {
+    let piv = col;
+    let maxVal = Math.abs(M[col][col]);
+    for (let r = col + 1; r < n; r++) {
+      const v = Math.abs(M[r][col]);
+      if (v > maxVal) { maxVal = v; piv = r; }
+    }
+    if (maxVal < 1e-14) return undefined;
+    if (piv != col) [M[col], M[piv]] = [M[piv], M[col]];
+    const diag = M[col][col];
+    for (let j = col; j <= n; j++) M[col][j] /= diag;
+    for (let r = 0; r < n; r++) {
+      if (r == col) continue;
+      const f = M[r][col];
+      if (f == 0) continue;
+      for (let j = col; j <= n; j++) M[r][j] -= f * M[col][j];
+    }
+  }
+  return M.map(row => row[n]);
+}
+
+/**
+ * Geometric nonlinear least-squares (Levenberg-Marquardt) refinement of a cylinder (axis, center, radius)
+ * against its 3D vertices. Eliminates normal-tilt error from staggered/oblique triangulation on short arcs.
+ */
+function refineCylinderGeometric(
+    pts: Vec3[],
+    initAxis: Vec3,
+    initCenter: Vec3,
+    initRadius: number,
+): { axis: Vec3, center: Vec3, radius: number } {
+  if (pts.length < 6) return {axis: initAxis, center: initCenter, radius: initRadius};
+  const evalRms = (ax: Vec3, c: Vec3, rad: number): number => {
+    let sumSq = 0;
+    for (const p of pts) {
+      const qx = p[0] - c[0], qy = p[1] - c[1], qz = p[2] - c[2];
+      const z = qx * ax[0] + qy * ax[1] + qz * ax[2];
+      const dx = qx - z * ax[0], dy = qy - z * ax[1], dz = qz - z * ax[2];
+      const e = Math.hypot(dx, dy, dz) - rad;
+      sumSq += e * e;
+    }
+    return Math.sqrt(sumSq / pts.length);
+  };
+
+  let axis: Vec3 = [...initAxis];
+  let center: Vec3 = [...initCenter];
+  let radius = initRadius;
+  let rms = evalRms(axis, center, radius);
+  if (rms < 1e-7) return {axis, center, radius};
+  let lambda = 1e-6;
+
+  for (let iter = 0; iter < 12; iter++) {
+    const ref: Vec3 = Math.abs(axis[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const u = vNorm(vCross(axis, ref))!;
+    const v = vCross(axis, u);
+
+    const JTJ = Array.from({length: 5}, () => [0, 0, 0, 0, 0]);
+    const JTe = [0, 0, 0, 0, 0];
+    for (const p of pts) {
+      const q: Vec3 = [p[0] - center[0], p[1] - center[1], p[2] - center[2]];
+      const x = vDot(q, u), y = vDot(q, v), z = vDot(q, axis);
+      const r = Math.hypot(x, y);
+      if (r < 1e-9) continue;
+      const rx = x / r, ry = y / r;
+      const e = r - radius;
+      const J = [-rx, -ry, -z * rx, -z * ry, -1];
+      for (let i = 0; i < 5; i++) {
+        JTe[i] -= J[i] * e;
+        for (let j = i; j < 5; j++) JTJ[i][j] += J[i] * J[j];
+      }
+    }
+    for (let i = 0; i < 5; i++) {
+      for (let j = 0; j < i; j++) JTJ[i][j] = JTJ[j][i];
+      JTJ[i][i] += lambda * Math.max(1, JTJ[i][i]);
+    }
+    const delta = solveLinearSystem(JTJ, JTe);
+    if (!delta) break;
+    const candCenter: Vec3 = [
+      center[0] + delta[0] * u[0] + delta[1] * v[0],
+      center[1] + delta[0] * u[1] + delta[1] * v[1],
+      center[2] + delta[0] * u[2] + delta[1] * v[2],
+    ];
+    const candAxis = vNorm([
+      axis[0] + delta[2] * u[0] + delta[3] * v[0],
+      axis[1] + delta[2] * u[1] + delta[3] * v[1],
+      axis[2] + delta[2] * u[2] + delta[3] * v[2],
+    ]);
+    const candRadius = radius + delta[4];
+    if (!candAxis || !(candRadius > 1e-4) || candRadius > 1e5) {
+      lambda *= 10;
+      continue;
+    }
+    const candRms = evalRms(candAxis, candCenter, candRadius);
+    if (candRms < rms) {
+      const impr = rms - candRms;
+      axis = candAxis;
+      center = candCenter;
+      radius = candRadius;
+      rms = candRms;
+      lambda = Math.max(1e-9, lambda * 0.3);
+      if (impr < 1e-9 || rms < 1e-7) break;
+    } else {
+      lambda *= 10;
+      if (lambda > 1e6) break;
+    }
+  }
+  return {axis, center, radius};
+}
+
 /** Fits a cylinder to a non-planar face when triangle normals are orthogonal to a shared axis. */
 function detectCylinder(
     triNormals: Vec3[],
@@ -280,22 +469,27 @@ function detectCylinder(
   if (triNormals.length < 2 || uniqueVerts.length < 4) {
     return undefined;
   }
-  // Pick two normals with maximum cross product to estimate the cylinder axis.
+  // Reject planar/near-planar faces quickly before fitting the least-squares axis.
   const n0 = triNormals[0];
-  let bestCross: Vec3 | undefined;
   let bestMag = 0;
   for (let i = 1; i < triNormals.length; i++) {
-    const c = vCross(n0, triNormals[i]);
-    const m = vLen(c);
-    if (m > bestMag) {
-      bestMag = m;
-      bestCross = c;
-    }
+    const m = vLen(vCross(n0, triNormals[i]));
+    if (m > bestMag) bestMag = m;
   }
-  if (!bestCross || bestMag < 0.08) {
+  if (bestMag < 0.08) {
     return undefined;
   }
-  const axis = vNorm(bestCross)!;
+  // Initial least-squares cylinder axis from triangle normals.
+  let m00 = 0, m01 = 0, m02 = 0, m11 = 0, m12 = 0, m22 = 0;
+  for (const n of triNormals) {
+    m00 += n[0] * n[0];
+    m01 += n[0] * n[1];
+    m02 += n[0] * n[2];
+    m11 += n[1] * n[1];
+    m12 += n[1] * n[2];
+    m22 += n[2] * n[2];
+  }
+  const axis = minEigenvectorSym3(m00, m01, m02, m11, m12, m22);
   // Canonicalize axis sign so +Z/+Y/+X is preferred for readability.
   const canonicalAxis: Vec3 =
       (Math.abs(axis[2]) >= Math.abs(axis[0]) && Math.abs(axis[2]) >= Math.abs(axis[1]))
@@ -339,27 +533,30 @@ function detectCylinder(
     return undefined;
   }
 
-  // Pick a triple maximizing triangle area in 2D for a well-conditioned circumcircle.
-  const p0 = pts2d[0];
-  let p1 = pts2d[1];
-  let maxD = -1;
-  for (const p of pts2d) {
-    const d = Math.hypot(p.x - p0.x, p.y - p0.y);
-    if (d > maxD) {
-      maxD = d;
-      p1 = p;
+  // Fit least-squares circle over all unique 2D points (falls back to max-area 3-point circumcircle).
+  let circle = fitCircleLeastSquares2D(pts2d);
+  if (!circle) {
+    const p0 = pts2d[0];
+    let p1 = pts2d[1];
+    let maxD = -1;
+    for (const p of pts2d) {
+      const d = Math.hypot(p.x - p0.x, p.y - p0.y);
+      if (d > maxD) {
+        maxD = d;
+        p1 = p;
+      }
     }
-  }
-  let p2 = pts2d[2];
-  let maxArea2 = -1;
-  for (const p of pts2d) {
-    const area2 = Math.abs((p1.x - p0.x) * (p.y - p0.y) - (p1.y - p0.y) * (p.x - p0.x));
-    if (area2 > maxArea2) {
-      maxArea2 = area2;
-      p2 = p;
+    let p2 = pts2d[2];
+    let maxArea2 = -1;
+    for (const p of pts2d) {
+      const area2 = Math.abs((p1.x - p0.x) * (p.y - p0.y) - (p1.y - p0.y) * (p.x - p0.x));
+      if (area2 > maxArea2) {
+        maxArea2 = area2;
+        p2 = p;
+      }
     }
+    circle = circumcircle2D(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
   }
-  const circle = circumcircle2D(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
   if (!circle || circle.r > 1e5) {
     return undefined;
   }
@@ -372,11 +569,27 @@ function detectCylinder(
   }
 
   const midZ = 0.5 * (minZ + maxZ);
-  const center = vAdd(
+  const initCenter = vAdd(
       vAdd(vScale(u, circle.x), vScale(v, circle.y)),
       vScale(canonicalAxis, midZ),
   );
-  return {axis: canonicalAxis, center, radius: circle.r};
+  const refined = refineCylinderGeometric(uniqueVerts, canonicalAxis, initCenter, circle.r);
+  // Re-canonicalize axis sign and re-center along the refined axis's axial midpoint.
+  const rAxis: Vec3 =
+      (Math.abs(refined.axis[2]) >= Math.abs(refined.axis[0]) && Math.abs(refined.axis[2]) >= Math.abs(refined.axis[1]))
+          ? (refined.axis[2] < 0 ? vScale(refined.axis, -1) : refined.axis)
+          : (Math.abs(refined.axis[1]) >= Math.abs(refined.axis[0])
+              ? (refined.axis[1] < 0 ? vScale(refined.axis, -1) : refined.axis)
+              : (refined.axis[0] < 0 ? vScale(refined.axis, -1) : refined.axis));
+  let rMinZ = Infinity, rMaxZ = -Infinity;
+  for (const p of uniqueVerts) {
+    const z = vDot(p, rAxis);
+    if (z < rMinZ) rMinZ = z;
+    if (z > rMaxZ) rMaxZ = z;
+  }
+  const cAxial = vDot(refined.center, rAxis);
+  const rCenter = vAdd(refined.center, vScale(rAxis, 0.5 * (rMinZ + rMaxZ) - cAxial));
+  return {axis: rAxis, center: rCenter, radius: refined.radius};
 }
 
 /** Computes face bounds, centroid, area (mm²), and surface classification. */
@@ -565,10 +778,14 @@ function classifyPolyline(pts: Vec3[], closed: boolean): {
                   : (normal[0] < 0 ? vScale(normal, -1) : normal));
       const u = vNorm(vSub(p1, p0))!;
       const v = vCross(axis, u);
+      const pts2d = sample.map(p => {
+        const rel = vSub(p, p0);
+        return {x: vDot(rel, u), y: vDot(rel, v)};
+      });
       const ax = 0, ay = 0;
       const bx = vDot(vSub(p1, p0), u), by = vDot(vSub(p1, p0), v);
       const cx = vDot(vSub(p2, p0), u), cy = vDot(vSub(p2, p0), v);
-      const circle = circumcircle2D(ax, ay, bx, by, cx, cy);
+      const circle = fitCircleLeastSquares2D(pts2d) ?? circumcircle2D(ax, ay, bx, by, cx, cy);
       if (circle && circle.r < 1e5) {
         const planeTol = Math.max(0.02, circle.r * 5e-3);
         const radTol = Math.max(0.03, circle.r * 0.02);

@@ -5,9 +5,10 @@ import type {
 } from '../camGenerator';
 import type {CamLeftoverReport} from '../camDeviation';
 import {
-  assembleNativeProgram, countMotionMoves, estimateLinesCycleTime, getWorkFaces, isHorizontalPlane, NativeOpInput,
-  NativeOpResult, NativeOpSuccess,
+  assembleNativeProgram, countMotionMoves, estimateLinesCycleTime, getWorkFaces, isHorizontalPlane, loadManifold,
+  NativeOpInput, NativeOpResult, NativeOpSuccess,
 } from './nativeCamCommon';
+import {NativeIpw} from './nativeIpw';
 import {generateNativeAdaptive} from './nativeAdaptive';
 import {generateNativeSlot} from './nativeSlot';
 import {generateNativeChamfer} from './nativeChamfer';
@@ -37,7 +38,8 @@ export function isNativeOpType(type: string): boolean {
 /** True when `req` (including optional 3D gouge/leftover checks) can run entirely in TS/WASM without FreeCAD. */
 export function canRunRequestNatively(req: CamGenerateRequest): boolean {
   const needChecks = !!(req.gougeCheck || req.deviationCheck);
-  const ops = needChecks ? req.operations : req.operations.filter(o => !o.contextOnly);
+  const needContext = needChecks || req.operations.some((o, i) => i > 0 && !o.contextOnly && o.restMachining !== false);
+  const ops = needContext ? req.operations : req.operations.filter(o => !o.contextOnly);
   return ops.length > 0
       && ops.every(o => NATIVE_CAM_OPS.has(o.type))
       && req.operations.some(o => !o.contextOnly);
@@ -117,48 +119,55 @@ export async function generateNativeRequest(
 ): Promise<CamGenerateResponse> {
   const t0 = Date.now();
   const needChecks = !!(req.gougeCheck || req.deviationCheck);
+  const hasRestConsumers = req.operations.some((o, i) => i > 0 && !o.contextOnly && o.restMachining !== false);
   const toolByNum = new Map(req.tools.map(t => [t.number, t]));
   const opResults: CamGenerateOpResult[] = [];
   const okOps: NativeOpSuccess[] = [];
   const verifyOps: NativeVerifyOp[] = [];
+  const ipw = new NativeIpw(await loadManifold(), req.setup.workStockBounds.max[2]);
 
-  for (const op of req.operations) {
-    if (op.contextOnly && !needChecks) continue;
-    const ctx = op.contextOnly ? {context: true as const} : {};
-    const tool = toolByNum.get(op.toolNumber);
-    if (!tool) {
+  try {
+    for (const op of req.operations) {
+      if (op.contextOnly && !needChecks && !hasRestConsumers) continue;
+      const ctx = op.contextOnly ? {context: true as const} : {};
+      const tool = toolByNum.get(op.toolNumber);
+      if (!tool) {
+        opResults.push({
+          id: op.id, name: op.name, type: op.type, status: 'error', ...ctx,
+          message: `Tool T${op.toolNumber} is missing from the request.`,
+        });
+        continue;
+      }
+      const opT0 = Date.now();
+      const res = await generateNativeOp({op, tool, setup: req.setup, model, ipw});
+      const opSec = Math.round(((Date.now() - opT0) / 1000) * 1000) / 1000;
+      if (!res.ok) {
+        opResults.push({id: op.id, name: op.name, type: op.type, status: 'error', ...ctx, message: res.error, seconds: opSec});
+        continue;
+      }
+      if (res.moves == 0) {
+        opResults.push({
+          id: op.id, name: op.name, type: op.type, status: 'empty', ...ctx,
+          message: res.message || 'Native CAM produced no cutting moves.', seconds: opSec,
+        });
+        continue;
+      }
+      ipw.recordOp(res.gcodeLines, tool, req.setup);
+      if (!op.contextOnly) okOps.push(res);
+      if (needChecks) {
+        verifyOps.push({
+          op, tool, gcodeLines: res.gcodeLines, verify: res.verify,
+          ...(op.contextOnly ? {contextOnly: true} : {}),
+        });
+      }
       opResults.push({
-        id: op.id, name: op.name, type: op.type, status: 'error', ...ctx,
-        message: `Tool T${op.toolNumber} is missing from the request.`,
-      });
-      continue;
-    }
-    const opT0 = Date.now();
-    const res = await generateNativeOp({op, tool, setup: req.setup, model});
-    const opSec = Math.round(((Date.now() - opT0) / 1000) * 1000) / 1000;
-    if (!res.ok) {
-      opResults.push({id: op.id, name: op.name, type: op.type, status: 'error', ...ctx, message: res.error, seconds: opSec});
-      continue;
-    }
-    if (res.moves == 0) {
-      opResults.push({
-        id: op.id, name: op.name, type: op.type, status: 'empty', ...ctx,
-        message: res.message || 'Native CAM produced no cutting moves.', seconds: opSec,
-      });
-      continue;
-    }
-    if (!op.contextOnly) okOps.push(res);
-    if (needChecks) {
-      verifyOps.push({
-        op, tool, gcodeLines: res.gcodeLines, verify: res.verify,
-        ...(op.contextOnly ? {contextOnly: true} : {}),
+        id: op.id, name: op.name, type: op.type, status: 'ok', ...ctx,
+        moves: res.moves, cycleTime: res.cycleTime, seconds: opSec,
+        ...(res.message ? {message: res.message} : {}),
       });
     }
-    opResults.push({
-      id: op.id, name: op.name, type: op.type, status: 'ok', ...ctx,
-      moves: res.moves, cycleTime: res.cycleTime, seconds: opSec,
-      ...(res.message ? {message: res.message} : {}),
-    });
+  } finally {
+    ipw.dispose();
   }
 
   const failed = opResults.find(o => !o.context && (o.status == 'error' || o.status == 'empty'));
@@ -280,40 +289,46 @@ export async function generateHybridRequest(
 
   const nativeSlots = new Map<number, { result: CamGenerateOpResult, ok?: NativeOpSuccess }>();
   const freecadOps: CamGenerateOpPayload[] = [];
+  const ipw = new NativeIpw(await loadManifold(), req.setup.workStockBounds.max[2]);
 
-  for (const op of activeOps) {
-    if (NATIVE_CAM_OPS.has(op.type)) {
-      const tool = toolByNum.get(op.toolNumber);
-      if (!tool) {
-        nativeSlots.set(op.id, {
-          result: {id: op.id, name: op.name, type: op.type, status: 'error', message: `Tool T${op.toolNumber} is missing.`},
-        });
-        continue;
-      }
-      const opT0 = Date.now();
-      const res = await generateNativeOp({op, tool, setup: req.setup, model});
-      const opSec = Math.round(((Date.now() - opT0) / 1000) * 1000) / 1000;
-      if (!res.ok) {
-        nativeSlots.set(op.id, {
-          result: {id: op.id, name: op.name, type: op.type, status: 'error', message: res.error, seconds: opSec},
-        });
-      } else if (res.moves == 0) {
-        nativeSlots.set(op.id, {
-          result: {id: op.id, name: op.name, type: op.type, status: 'empty', message: res.message || 'No cutting moves.', seconds: opSec},
-        });
+  try {
+    for (const op of activeOps) {
+      if (NATIVE_CAM_OPS.has(op.type)) {
+        const tool = toolByNum.get(op.toolNumber);
+        if (!tool) {
+          nativeSlots.set(op.id, {
+            result: {id: op.id, name: op.name, type: op.type, status: 'error', message: `Tool T${op.toolNumber} is missing.`},
+          });
+          continue;
+        }
+        const opT0 = Date.now();
+        const res = await generateNativeOp({op, tool, setup: req.setup, model, ipw});
+        const opSec = Math.round(((Date.now() - opT0) / 1000) * 1000) / 1000;
+        if (!res.ok) {
+          nativeSlots.set(op.id, {
+            result: {id: op.id, name: op.name, type: op.type, status: 'error', message: res.error, seconds: opSec},
+          });
+        } else if (res.moves == 0) {
+          nativeSlots.set(op.id, {
+            result: {id: op.id, name: op.name, type: op.type, status: 'empty', message: res.message || 'No cutting moves.', seconds: opSec},
+          });
+        } else {
+          ipw.recordOp(res.gcodeLines, tool, req.setup);
+          nativeSlots.set(op.id, {
+            ok: res,
+            result: {
+              id: op.id, name: op.name, type: op.type, status: 'ok',
+              moves: res.moves, cycleTime: res.cycleTime, seconds: opSec,
+              ...(res.message ? {message: res.message} : {}),
+            },
+          });
+        }
       } else {
-        nativeSlots.set(op.id, {
-          ok: res,
-          result: {
-            id: op.id, name: op.name, type: op.type, status: 'ok',
-            moves: res.moves, cycleTime: res.cycleTime, seconds: opSec,
-            ...(res.message ? {message: res.message} : {}),
-          },
-        });
+        freecadOps.push(op);
       }
-    } else {
-      freecadOps.push(op);
     }
+  } finally {
+    ipw.dispose();
   }
 
   // Run any FreeCAD-only ops one per request only if needed (batch in one FreeCAD call)

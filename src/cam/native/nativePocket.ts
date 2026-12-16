@@ -1117,7 +1117,9 @@ export async function generateNativePocket(input: NativeOpInput): Promise<Native
       climb,
     };
     const linker = new PocketLinker(cfg);
+    const useRest = op.restMachining !== false && input.ipw != null && !input.ipw.isEmpty();
     let planned = 0;
+    let skippedByRest = 0;
 
     for (const reg of regions) {
       const stepdown = op.stepdownMm != undefined && op.stepdownMm > 0 ? op.stepdownMm : toolDia;
@@ -1134,75 +1136,165 @@ export async function generateNativePocket(input: NativeOpInput): Promise<Native
       }
       if (zLevels.length == 0) zLevels.push(reg.finalZ);
 
-      const comps: CrossSection[] = [];
-      const plans: ComponentPlan[] = [];
-      for (const comp of reg.valid.decompose()) {
-        const plan = !comp.isEmpty() && comp.area() >= 1e-4 ? planComponent(wasm, comp, reg.air, s, R, toolDia, climb) : null;
-        if (plan) {
-          comps.push(comp);
-          plans.push(plan);
+      // Group consecutive Z levels sharing the same IPW slice key so 2D ring trees are planned once per distinct stock state
+      const zGroups: Array<{ key: string, levels: Array<{ passZ: number, prevZ: number }> }> = [];
+      for (let k = 0; k < zLevels.length; k++) {
+        const passZ = zLevels[k];
+        const prevZ = k == 0 ? reg.startZ : zLevels[k - 1];
+        const key = useRest ? input.ipw!.clearedKeyAtZ(passZ) : '';
+        const last = zGroups[zGroups.length - 1];
+        if (last && last.key == key) {
+          last.levels.push({passZ, prevZ});
         } else {
-          comp.delete();
+          zGroups.push({key, levels: [{passZ, prevZ}]});
         }
       }
-      planned += plans.length;
+
+      const reachableMat = useRest ? reg.valid.offset(R, 'Round', 2, roundSegsFor(R)) : null;
+      const reachableArea = reachableMat && !reachableMat.isEmpty() ? reachableMat.area() : 0;
 
       try {
-        // 5. Emit: each connected region through all its Z levels, nearest region first
-        const pending = plans.map((_, i) => i);
-        while (pending.length > 0) {
-          let bi = 0;
-          let bd = Infinity;
-          for (let i = 0; i < pending.length; i++) {
-            const d = dist2(plans[pending[i]].firstPt, linker.pos);
-            if (d < bd) {
-              bd = d;
-              bi = i;
-            }
-          }
-          const idx = pending.splice(bi, 1)[0];
-          const basePlan = plans[idx];
-          const comp = {polys: basePlan.compPolys, bbox: basePlan.compBBox};
-          // The same plan serves every level, except that a level whose first step the tool cannot reach
-          // at depth from where the previous level ended is re-planned from there (keeping the tool down).
-          const replans = new Map<string, ComponentPlan | null>();
-          for (let k = 0; k < zLevels.length; k++) {
-            const passZ = zLevels[k];
-            const prevZ = k == 0 ? reg.startZ : zLevels[k - 1];
-            let plan = basePlan;
-            if (keepToolDown && linker.isStarted && !linker.canReach(plan.firstPt, comp)
-              && segmentInside(linker.pos, linker.pos, [comp], 1)) {
-              const at = linker.pos;
-              const key = `${at[0].toFixed(2)},${at[1].toFixed(2)}`;
-              if (!replans.has(key)) replans.set(key, planComponent(wasm, comps[idx], reg.air, s, R, toolDia, climb, at));
-              const alt = replans.get(key);
-              if (alt && linker.canReach(alt.firstPt, comp)) plan = alt;
-            }
-            const rampStartZ = Math.min(cfg.clearanceZ, prevZ + 0.2);
-            let afterEntry = false;
-            for (const st of plan.steps) {
-              if (st.kind == 'helix') {
-                linker.toRampStart([st.cx + st.r, st.cy], prevZ, comp);
-                linker.helix(st.cx, st.cy, st.r, rampStartZ, passZ);
-                afterEntry = true;
-              } else if (st.kind == 'ramp') {
-                linker.toRampStart(st.pts[0], prevZ, comp);
-                linker.ramp(st.pts, st.segs, rampStartZ, passZ);
-                afterEntry = true;
-              } else {
-                linker.toClearedPoint(st.lead, passZ, prevZ, {polys: st.cleared, bbox: st.clearedBBox}, comp, afterEntry);
-                linker.cut(st.segs, st.pts[0], st.lead);
-                afterEntry = false;
+        for (const zg of zGroups) {
+          let levelValid: CrossSection = reg.valid;
+          let ownedValid: CrossSection | null = null;
+          let levelAir: CrossSection | null = reg.air;
+          let ownedAir: CrossSection | null = null;
+          let skipGroup = false;
+
+          if (useRest && zg.key != '' && reachableMat && reachableArea > 1e-4) {
+            const priorCleared = input.ipw!.clearedAtZ(zg.levels[0].passZ);
+            if (priorCleared) {
+              try {
+                const uncut = reachableMat.subtract(priorCleared);
+                const uncutArea = uncut.isEmpty() ? 0 : uncut.area();
+                if (uncutArea < 0.02) {
+                  uncut.delete();
+                  skipGroup = true;
+                  skippedByRest += zg.levels.length;
+                } else {
+                  ownedAir = reg.air
+                    ? wasm.CrossSection.union([reg.air, priorCleared])
+                    : priorCleared.translate(0, 0);
+                  levelAir = ownedAir;
+                  if (uncutArea < reachableArea * 0.98) {
+                    // Dilate remaining uncut stock by R + 0.25*D and clip to reg.valid:
+                    // walls keep exact stockToLeaveMm, no thin slivers remain, and cleared interior is skipped.
+                    const overlap = 0.25 * toolDia;
+                    const dilated = uncut.offset(R + overlap, 'Round', 2, roundSegsFor(R + overlap));
+                    const clipped = dilated.intersect(reg.valid);
+                    dilated.delete();
+                    const simp = clipped.simplify(0.001);
+                    clipped.delete();
+                    ownedValid = simp;
+                    levelValid = simp;
+                  }
+                  uncut.delete();
+                }
+              } finally {
+                priorCleared.delete();
               }
             }
           }
+
+          if (skipGroup) {
+            ownedValid?.delete();
+            ownedAir?.delete();
+            continue;
+          }
+
+          const comps: CrossSection[] = [];
+          const plans: ComponentPlan[] = [];
+          try {
+            if (!levelValid.isEmpty() && levelValid.area() >= 1e-4) {
+              for (const comp of levelValid.decompose()) {
+                const plan = !comp.isEmpty() && comp.area() >= 1e-4
+                  ? planComponent(wasm, comp, levelAir, s, R, toolDia, climb)
+                  : null;
+                if (plan) {
+                  comps.push(comp);
+                  plans.push(plan);
+                } else {
+                  comp.delete();
+                }
+              }
+            }
+            if (plans.length == 0) {
+              if (ownedValid) skippedByRest += zg.levels.length;
+              continue;
+            }
+            planned += plans.length;
+
+            // 5. Emit: each connected region through this group's Z levels, nearest region first
+            const pending = plans.map((_, i) => i);
+            while (pending.length > 0) {
+              let bi = 0;
+              let bd = Infinity;
+              for (let i = 0; i < pending.length; i++) {
+                const d = dist2(plans[pending[i]].firstPt, linker.pos);
+                if (d < bd) {
+                  bd = d;
+                  bi = i;
+                }
+              }
+              const idx = pending.splice(bi, 1)[0];
+              const basePlan = plans[idx];
+              const comp = {polys: basePlan.compPolys, bbox: basePlan.compBBox};
+              const replans = new Map<string, ComponentPlan | null>();
+              for (const {passZ, prevZ} of zg.levels) {
+                let plan = basePlan;
+                if (keepToolDown && linker.isStarted && !linker.canReach(plan.firstPt, comp)
+                  && segmentInside(linker.pos, linker.pos, [comp], 1)) {
+                  const at = linker.pos;
+                  const key = `${at[0].toFixed(2)},${at[1].toFixed(2)}`;
+                  if (!replans.has(key)) replans.set(key, planComponent(wasm, comps[idx], levelAir, s, R, toolDia, climb, at));
+                  const alt = replans.get(key);
+                  if (alt && linker.canReach(alt.firstPt, comp)) plan = alt;
+                }
+                const rampStartZ = Math.min(cfg.clearanceZ, prevZ + 0.2);
+                let afterEntry = false;
+                for (const st of plan.steps) {
+                  if (st.kind == 'helix') {
+                    linker.toRampStart([st.cx + st.r, st.cy], prevZ, comp);
+                    linker.helix(st.cx, st.cy, st.r, rampStartZ, passZ);
+                    afterEntry = true;
+                  } else if (st.kind == 'ramp') {
+                    linker.toRampStart(st.pts[0], prevZ, comp);
+                    linker.ramp(st.pts, st.segs, rampStartZ, passZ);
+                    afterEntry = true;
+                  } else {
+                    linker.toClearedPoint(st.lead, passZ, prevZ, {polys: st.cleared, bbox: st.clearedBBox}, comp, afterEntry);
+                    linker.cut(st.segs, st.pts[0], st.lead);
+                    afterEntry = false;
+                  }
+                }
+              }
+            }
+          } finally {
+            deleteAll(comps);
+            ownedValid?.delete();
+            ownedAir?.delete();
+          }
         }
       } finally {
-        deleteAll(comps);
+        reachableMat?.delete();
       }
     }
 
     if (planned == 0) {
+      if (skippedByRest > 0) {
+        return {
+          ok: true,
+          opId: op.id,
+          name: op.name,
+          type: op.type,
+          toolNumber: tool.number,
+          spindleRpm,
+          gcodeLines: [],
+          moves: 0,
+          cycleTime: '00:00:00',
+          message: 'All material was already cleared by earlier operations.',
+        };
+      }
       return fail('Pocket produced no cutting moves: no ring fits in the target region.');
     }
     const gcodeLines = linker.finish();

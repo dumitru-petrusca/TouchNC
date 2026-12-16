@@ -321,6 +321,17 @@ describe('CAM plan tools (camTools.ts)', () => {
     }, ctx);
     expect(pocketBoth.isError).toBe(true);
     expect(String(pocketBoth.data.error)).toContain('adaptive');
+
+    // [R159] restMachining opt-out round-trips through add_operation / update_operation
+    const restOff = executeCamTool('add_operation', {
+      type: 'pocket', name: 'Full pocket', toolNumber: 1, faceIds: [6], restMachining: false,
+    }, ctx);
+    expect(restOff.isError).toBeFalsy();
+    const added = ctx.plan.operations.find(o => o.name == 'Full pocket');
+    expect(added?.restMachining).toBe(false);
+    const restOn = executeCamTool('update_operation', {id: added!.id, restMachining: true}, ctx);
+    expect(restOn.isError).toBeFalsy();
+    expect(ctx.plan.operations.find(o => o.id == added!.id)?.restMachining).toBe(true);
   });
 
   test('[E50] [R112] get_setups, set_setup, set_origin and remove_setup edit setups and update the context summary', () => {

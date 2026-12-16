@@ -544,7 +544,7 @@ function buildOffsetChainsForDist(
     }
 
     if (allMatch) {
-      let chain = fitArcs2D(poly, true, 0.015);
+      let chain = fitArcs2D(poly, true, 0.006);
       if (chain.length == 0) continue;
       chain = orientChain(chain, cavBoundaryPolys, cutDir);
       // Rotate closed loop to begin at the vertex closest to entry (ex, ey)
@@ -577,7 +577,7 @@ function buildOffsetChainsForDist(
       let runPts: Pt2[] = [];
       const flushRun = () => {
         if (runPts.length >= 2) {
-          const fitted = fitArcs2D(runPts, false, 0.015);
+          const fitted = fitArcs2D(runPts, false, 0.006);
           if (fitted.length > 0) {
             chains.push(orientChain(fitted, cavBoundaryPolys, cutDir));
           }
@@ -904,7 +904,7 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
     const rawPartCs = crossSectionFromPolys(wasm, midSlicePolys, 'EvenOdd');
     // Simplify collinear diagonal-edge midpoints produced by horizontal triangle slicing so
     // curved walls stay smooth for Clipper2 offsetting and G2/G3 arc fitting.
-    const partCs = rawPartCs.simplify(0.005);
+    const partCs = rawPartCs.simplify(0.001);
     rawPartCs.delete();
     const airCs = slabCs.subtract(partCs);
     slabCs.delete();

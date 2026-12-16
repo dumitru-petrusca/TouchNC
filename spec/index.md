@@ -52,7 +52,7 @@ Next I: 10
 Next T: 4
 Next U: 72
 Next R: 160
-Next E: 94
+Next E: 95
 Next F: 5
 Next N: 6
 Next C: 8

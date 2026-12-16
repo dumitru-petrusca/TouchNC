@@ -235,18 +235,11 @@ export const programNavRowClass = cssClass("programNavRow", css`
 
 export const toolsNavRowClass = cssClass("toolsNavRow", css`
   display: grid;
-  grid-template-columns: 50px auto 56px auto minmax(0, 1fr) 50px;
+  grid-template-columns: 50px auto 56px minmax(0, 1fr) 50px;
   gap: 8px;
   align-items: center;
   width: 100%;
   max-width: 100%;
-`)
-
-cssClass("toolsNavRow #active-state", css`
-  min-width: 96px;
-  width: auto;
-  padding: 0 12px;
-  white-space: nowrap;
 `)
 
 cssClass("navRow #tool, .navRow #plane, .programNavRow #tool, .toolsNavRow #tool", css`

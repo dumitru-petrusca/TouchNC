@@ -1290,13 +1290,13 @@ export async function generateNativeFace(input: NativeOpInput): Promise<NativeOp
     const obstacleTouchPolys = obstacleTouchCS ? crossSectionToPolys(obstacleTouchCS) : [];
     const obstacleNearPolys = raisedCS ? crossSectionToPolys(own(raisedCS.offset(R + 0.1, 'Round', 2, segs))) : [];
 
-    const makeCtx = (cCS: CrossSection): FaceContext => {
+    const makeCtx = (cCS: CrossSection, levelAirCS: CrossSection = airCS): FaceContext => {
       const cPolys = crossSectionToPolys(cCS);
       return {
         wasm, R, toolDia, climb, keepToolDown, segs, capSegs,
         cPolys,
         cBBox: polysBBox(cPolys),
-        airCS,
+        airCS: levelAirCS,
         obstaclePadCS,
         obstacleTouchCS,
         obstacleTouchPolys,
@@ -1310,9 +1310,14 @@ export async function generateNativeFace(input: NativeOpInput): Promise<NativeOp
       };
     };
 
-    // 5. Plan the passes of one level (identical at every level)
-    const planRegion = (cCS: CrossSection, offsetMode: boolean): FacePlan[] => {
-      const ctx = makeCtx(cCS);
+    // 5. Plan the passes of one level (cached per IPW Z-slice key)
+    const planRegion = (
+      cCS: CrossSection,
+      offsetMode: boolean,
+      levelAirCS: CrossSection = airCS,
+      levelMaterialCS: CrossSection = materialCS,
+    ): FacePlan[] => {
+      const ctx = makeCtx(cCS, levelAirCS);
       if (!offsetMode) {
         const rows = buildZigRows(ctx.cPolys, stepover);
         if (rows.length == 0) return [];
@@ -1321,12 +1326,12 @@ export async function generateNativeFace(input: NativeOpInput): Promise<NativeOp
         const upChains = buildZigZagChains(ctx, rows, climb ? -1 : 1);
         const downChains = upChains.map(c => [...c].reverse()).reverse();
         const reach = cCS.offset(R - 0.02, 'Round', 2, segs);
-        const target = own(reach.intersect(materialCS));
+        const target = own(reach.intersect(levelMaterialCS));
         reach.delete();
         return [planZigZag(ctx, upChains, target), planZigZag(ctx, downChains, target)]
           .filter(p => p.paths.length > 0);
       }
-      const {rings: rawRings, step} = buildOffsetRings(wasm, cCS, stepover, R, segs, materialCS);
+      const {rings: rawRings, step} = buildOffsetRings(wasm, cCS, stepover, R, segs, levelMaterialCS);
       ctx.adjDist = ADJ_STEP_FACTOR * step + 0.05;
       // Rings whose swept band stays in the air (e.g. inside a tube bore) cut nothing: skip them
       const airTracker = new ClearedTracker(ctx);
@@ -1366,6 +1371,58 @@ export async function generateNativeFace(input: NativeOpInput): Promise<NativeOp
     }
     if (plans.length == 0) return fail('Face operation produced no cutting moves above the target depth.');
 
+    const useRest = op.restMachining !== false && input.ipw != null && !input.ipw.isEmpty();
+    const baseTargetMat = useRest
+      ? own(own(region.cCS.offset(R, 'Round', 2, segs)).intersect(materialCS))
+      : null;
+    const baseTargetArea = baseTargetMat && !baseTargetMat.isEmpty() ? baseTargetMat.area() : 0;
+    const plansByKey = new Map<string, FacePlan[]>([['', plans]]);
+
+    const getPlansForZ = (z: number, ipwKey: string): FacePlan[] => {
+      const hit = plansByKey.get(ipwKey);
+      if (hit) return hit;
+      if (!useRest || !baseTargetMat || baseTargetArea <= 1e-4) return plans;
+      const priorCleared = input.ipw!.clearedAtZ(z);
+      if (!priorCleared) {
+        plansByKey.set(ipwKey, plans);
+        return plans;
+      }
+      try {
+        const uncut = baseTargetMat.subtract(priorCleared);
+        const uncutArea = uncut.isEmpty() ? 0 : uncut.area();
+        if (uncutArea < 0.02) {
+          uncut.delete();
+          plansByKey.set(ipwKey, []);
+          return [];
+        }
+        const levelAir = own(wasm.CrossSection.union([airCS, priorCleared]));
+        const levelMat = own(materialCS.subtract(priorCleared));
+        let levelPlans: FacePlan[];
+        if (uncutArea >= baseTargetArea * 0.98) {
+          levelPlans = planRegion(region.cCS, raisedTouches || region.appliedSkip, levelAir, levelMat);
+        } else {
+          // Restrict facing passes to remaining uncut material with small overlap for clean blending
+          const overlap = Math.max(REGION_EXTRA, 0.25 * toolDia);
+          const restRaw = uncut.offset(R + overlap, 'Round', 2, segs);
+          const restClip = restRaw.intersect(region.helper);
+          restRaw.delete();
+          const restHelper = own(dropTinyPieces(wasm, restClip, MIN_REGION_AREA));
+          const restC0 = restHelper.offset(-R, 'Round', 2, segs);
+          const restC1 = restC0.intersect(region.cCS);
+          restC0.delete();
+          const restCCS = own(dropTinyPieces(wasm, restC1, 1e-4));
+          levelPlans = restCCS.isEmpty()
+            ? []
+            : planRegion(restCCS, raisedTouches || region.appliedSkip, levelAir, levelMat);
+        }
+        uncut.delete();
+        plansByKey.set(ipwKey, levelPlans);
+        return levelPlans;
+      } finally {
+        priorCleared.delete();
+      }
+    };
+
     // 6. Emit every Z level
     const emitter = new AdaptiveGCodeEmitter(stockTop, safeZ, clearanceZ, cutFeed, plungeFeed, cutFeed);
     const keepDist = KEEP_TOOL_DOWN_FACTOR * toolDia;
@@ -1376,17 +1433,24 @@ export async function generateNativeFace(input: NativeOpInput): Promise<NativeOp
     };
     let prevPlan: FacePlan | null = null;
     let started = false;
+    let emittedLevels = 0;
 
     for (let li = 0; li < zLevels.length; li++) {
       const z = zLevels[li];
       const materialTop = li == 0 ? Math.max(startZ, stockTop) : zLevels[li - 1];
+      const ipwKey = useRest ? input.ipw!.clearedKeyAtZ(z) : '';
+      const levelPlans = getPlansForZ(z, ipwKey);
+      if (levelPlans.length == 0) {
+        prevPlan = null;
+        continue;
+      }
 
       // Level start: the variant whose entry is nearest (ZigZag runs up and down alternately)
-      let plan = plans[0];
-      if (plans.length > 1) {
+      let plan = levelPlans[0];
+      if (levelPlans.length > 1) {
         const ramps = (p: FacePlan) => p.entries[0].kind == 'ramp';
         let best = Infinity;
-        for (const p of plans) {
+        for (const p of levelPlans) {
           const tgt = entryTarget(p);
           const d = (started ? Math.hypot(tgt[0] - emitter.curX, tgt[1] - emitter.curY) : 0) + (ramps(p) ? 1e6 : 0);
           if (d < best - 1e-9) {
@@ -1450,6 +1514,21 @@ export async function generateNativeFace(input: NativeOpInput): Promise<NativeOp
         started = true;
       }
       prevPlan = plan;
+      emittedLevels++;
+    }
+    if (emittedLevels == 0) {
+      return {
+        ok: true,
+        opId: op.id,
+        name: op.name,
+        type: op.type,
+        toolNumber: tool.number,
+        spindleRpm,
+        gcodeLines: [],
+        moves: 0,
+        cycleTime: '00:00:00',
+        message: 'All material was already cleared by earlier operations.',
+      };
     }
     emitter.retractToSafe();
 
