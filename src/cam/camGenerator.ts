@@ -2,6 +2,7 @@ import {Coordinate} from '../events/eventbus';
 import type {StepModel} from '../step/stepModel';
 import {buildModel, GCodeModel} from '../toolpath/gcodeModel';
 import {simulateGrid} from '../toolpath/heightGrid';
+import {materialKc} from '../toolpath/cutLoad';
 import {jobStats, MAX_GRID_CELL, MAX_GRID_CELLS, MAX_LAYER_LEVELS, MAX_RISING_FRACTION} from '../toolpath/simMethod';
 import type {StockBox, StockMesh} from '../toolpath/stockBox';
 import {simulateStock} from '../toolpath/stockSim';
@@ -816,7 +817,8 @@ export async function simulatePlanOperations(
   }
 
   const method = pickOpSimMethod(gcodeModel, stockBox);
-  const simFn = options.simulate ?? ((m, s, kind) => kind == 'grid' ? simulateGrid(m, s) : simulateStock(m, s));
+  const simFn = options.simulate ?? ((m, s, kind) => kind == 'grid'
+      ? simulateGrid(m, s, {material: materialKc(plan.material)}) : simulateStock(m, s));  // loads: [R160], [R161]
   let stockMesh: StockMesh;
   try {
     const mesh = await raceAbort(simFn(gcodeModel, stockBox, method), options.signal);

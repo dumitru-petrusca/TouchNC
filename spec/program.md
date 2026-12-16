@@ -13,13 +13,17 @@
 ### 3D viewer toolbar and stock settings
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U30] | 3D canvas container | `#toolpath` | [R40], [R52], [R53], [R54], [R156] |
+| [U30] | 3D canvas container | `#toolpath` | [R40], [R52], [R53], [R54], [R156], [R163] |
 | [U31] | Camera view buttons | `Top view` | [R52] |
 | [U32] | Fit drawing button | `Centre and fit the drawing` | [R52] |
 | [U33] | Layer visibility toggles | `Show toolpaths` | [R53] |
 | [U34] | Stock simulation toggle | `Show the stock after material removal` | [R55], [R56] |
 | [U35] | Stock settings dialog | `Stock and simulation settings` | [R54], [R55], [R56], [R57] |
-| [U71] | Simulation playback bar | `#sim-bar` | [R155], [R156], [R157] |
+| [U71] | Simulation playback bar | `#sim-bar` | [R155], [R156], [R157], [R163], [R164] |
+| [U72] | Stock colour toggle | `#sim-color` | [R163], [R164] |
+| [U73] | Cutting load gauge | `#sim-load` | [R164], [R165] |
+| [U74] | Hot spots dialog | `Hot spots` | [R164], [R165] |
+| [U75] | Load legend | `#stock-legend` | [R163] |
 
 ## Behavior
 ### Loading, safety guards, running and overrides
@@ -220,6 +224,24 @@
   - [E91] ([R157], [I1]): dry-run playback running in `Idle`, controller enters `Run` → dry-run
     playback stops, `#sim-bar` hides, passive live Dexel carving tracks live machine position and SD
     progress, and returning to `Idle` restores static finished stock and `#sim-bar`.
+- [R163] Once the program's cutting loads are known ([R160]), [U72] shows in [U71] and cycles the
+  stock colouring `Depth` (default, [P4]) → `Load` → `Peak load`. In `Load` / `Peak load` the static
+  stock is the height grid (also for 2.5D programs, so without undercuts) with each cut cell in the
+  [P7] colour of its last / peak load, and live Dexel tiles ([R155]) colour each column's top cap by
+  the load of the move that last lowered it (or its peak) as playback cuts; walls keep [P4]. [U75]
+  shows in those modes.
+  - [E98] ([R163]): `Load` mode, playing [E95] → the slot's cells turn the colour of `140 W` as they
+    are cut, the plunge disc keeps `79 W`; `Depth` restores the [P4] colours.
+- [R164] [U73] (in [U71], shown with [U72]) reads `<P> W · <MRR> mm³/min` for the move being cut
+  while playback is active, on its [P7] colour, and `— W` otherwise; tapping it opens [U74].
+  - [E99] ([R164]): playing [E95] during the slot move → `140 W · 12000 mm³/min` (rounded) on
+    yellow-green; after `#sim-reset` → `— W`.
+- [R165] [U74] lists up to `5` moves with the highest `P > 0`, highest first, as
+  `Line <n> · <P> W · <MRR> mm³/min · ae <x>% · <op name>` (`ae` only for moves with an XY length,
+  op name when known), or `No cutting load`. Tapping a row closes it, pauses and jumps live playback
+  to the start of that move.
+  - [E100] ([R165]): [E95] → `Line 5 · 140 W · 12000 mm³/min · ae 100%` then `Line 4 · 79 W · …`;
+    tapping line 5 puts the cutter at `X10 Y25 Z-2` with playback paused.
 
 ## Flows
 ### [F3] Load, validate, run and override an SD card CNC program

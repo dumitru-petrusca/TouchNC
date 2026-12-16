@@ -10,7 +10,7 @@ import {buildModel, GCodeModel, Tool} from './gcodeModel';
 import {simulateStock} from './stockSim';
 import {resolveStock, SimIssue, STOCK_ORIGINS, StockBox, StockSettings, StockShape} from './stockBox';
 import {simulateGrid} from './heightGrid';
-import {chooseSimulation, SimMode} from './simMethod';
+import {chooseSimulation, MAX_GRID_CELL, MAX_GRID_CELLS, SimMode} from './simMethod';
 import {Viewer3D} from './viewer3d';
 import {PreviewController} from './previewController';
 import {btnIcon, button} from '../ui/button';
@@ -21,6 +21,11 @@ import {machineLimits} from '../machine/machine';
 import {jobBar} from './jobBar';
 import {DEFAULT_RAPID, formatDuration, RapidRates} from './jobTime';
 import {SimPlayer, SimPlayerState} from './simPlayer';
+import {
+  formatMrr, formatWatts, hotSpots, loadCss, loadLegend, Material, materialKc, programMaterial, STOCK_COLOR_LABELS,
+  STOCK_COLOR_MODES, StockColorMode, stockLoadColors,
+} from './cutLoad';
+import type {StockMesh} from './stockBox';
 
 /**
  * G-code preview: 3D toolpaths plus the simulated stock after material removal.
@@ -66,6 +71,17 @@ class ToolPathDisplay {
   private simScrub?: HTMLInputElement
   private simInfo?: HTMLElement
   private simResetBtn?: HTMLButtonElement
+  private simColorBtn?: HTMLButtonElement
+  private simLoadBtn?: HTMLButtonElement
+  private legend?: HTMLElement
+  /** Stock colouring ([R163]); kept across files. */
+  private colorMode: StockColorMode = 'depth'
+  private material: Material = materialKc()
+  /** The simulation result (layers or grid), and the height-grid result carrying the loads. */
+  private staticMesh?: StockMesh
+  private loadMesh?: StockMesh
+  private shownMesh?: StockMesh
+  private shownColors?: { mesh: StockMesh, mode: StockColorMode, colors: Float32Array }
   private simLastPlaying?: boolean
   private readonly player = new SimPlayer({
     getViewer: () => this.viewer,
@@ -119,6 +135,11 @@ class ToolPathDisplay {
 
     this.simBar = this.buildSimBar();
     root.appendChild(this.simBar);
+    this.legend = document.createElement('div');
+    this.legend.id = 'stock-legend';
+    this.legend.className = legendClass.name;
+    this.legend.style.display = 'none';
+    root.appendChild(this.legend);
     this.player.setProgramLocked(PROGRAM_LOCKED_STATES.includes(currentState.name));
     this.renderSimBar(this.player.getState());
 
@@ -363,12 +384,15 @@ class ToolPathDisplay {
     }
     if (choice.method == 'unsupported' || !stock) {
       this.stock = undefined;
+      this.staticMesh = this.loadMesh = this.shownMesh = this.shownColors = undefined;
       this.player.clear();
       viewer.setStock(undefined, undefined);
       this.setStatus('Simulation not supported', false, choice.reason);
       return;
     }
     this.stock = stock;
+    this.staticMesh = this.loadMesh = this.shownMesh = this.shownColors = undefined;
+    this.material = materialKc(programMaterial(this.gcodeFile?.content));
     this.player.load(model, stock, simRapidRates());
     viewer.setStock(stock, undefined);
     viewer.fit();
@@ -377,12 +401,24 @@ class ToolPathDisplay {
       this.player.startLiveRun();
       this.player.syncLiveRun(currentState.sdPercent, wposToXYZ(currentState));
     }
+    const gridOptions = {material: this.material, rapid: simRapidRates()};
     // let the browser paint the toolpaths before the simulation runs
-    this.preview.simulateLater(30, () => choice.method == 'grid' ? simulateGrid(model, stock) : simulateStock(model, stock), (viewer, mesh) => {
+    this.preview.simulateLater(30, () => choice.method == 'grid' ? simulateGrid(model, stock, gridOptions) : simulateStock(model, stock), (viewer, mesh) => {
       console.log(`Simulation: ${mesh.millis.toFixed(0)} ms`);
-      viewer.setStock(stock, mesh);
+      this.staticMesh = mesh;
+      this.applyStockColors();
       mesh.warnings.forEach(w => console.warn(`G-code preview: ${w}`));  // the validation reports these
       this.reportSimulationIssues(mesh.issues ?? []);
+      if (mesh.load) {
+        this.setLoadMesh(mesh);
+      } else if (choice.method != 'grid' && gridFits(stock)) {
+        // 2.5D: the cutting loads come from a height grid run in the background ([R160])
+        this.preview.simulateLater(0, () => simulateGrid(model, stock, gridOptions), (_, gridMesh) => {
+          if (gridMesh.load) {
+            this.setLoadMesh(gridMesh);
+          }
+        }, e => console.warn('Cutting load simulation failed', e));
+      }
     }, (e, current) => {
       console.error(e);
       if (current) {
@@ -440,6 +476,109 @@ class ToolPathDisplay {
   /** Problems that FluidNC would reject or that are likely to crash, for the current program. */
   validationErrors(): Issue[] {
     return this.issues.filter(i => i.severity == 'error');
+  }
+
+  /** The height-grid result with the program's cutting loads arrived ([R160]). */
+  private setLoadMesh(mesh: StockMesh) {
+    this.loadMesh = mesh;
+    this.player.setLoads(mesh.load!.moves);
+    this.applyStockColors();
+  }
+
+  /** Cycles the stock colouring Depth → Load → Peak load ([R163]). */
+  cycleColorMode() {
+    this.setColorMode(STOCK_COLOR_MODES[(STOCK_COLOR_MODES.indexOf(this.colorMode) + 1) % STOCK_COLOR_MODES.length]);
+  }
+
+  setColorMode(mode: StockColorMode) {
+    this.colorMode = mode;
+    this.applyStockColors();
+  }
+
+  /**
+   * Shows the stock in the current colouring ([R163]): live tiles re-colour in the player; the static
+   * stock is the simulation result in `Depth`, the load-coloured height grid in `Load` / `Peak load`.
+   */
+  private applyStockColors() {
+    this.player.setColorMode(this.colorMode);
+    const viewer = this.viewer;
+    if (viewer && this.stock) {
+      const load = this.loadMesh?.load;
+      let mesh = this.staticMesh;
+      if (this.colorMode != 'depth' && this.loadMesh && load) {
+        const key = this.shownColors;
+        const colors = key && key.mesh == this.loadMesh && key.mode == this.colorMode ? key.colors
+            : stockLoadColors(this.loadMesh.colors, load, this.colorMode);
+        this.shownColors = {mesh: this.loadMesh, mode: this.colorMode, colors};
+        mesh = this.shownMesh?.colors == colors ? this.shownMesh : {...this.loadMesh, colors};
+      }
+      if (mesh && mesh != this.shownMesh) {
+        this.shownMesh = mesh;
+        viewer.setStock(this.stock, mesh);
+      }
+    }
+    this.renderLegend();
+    this.renderSimBar(this.player.getState());
+  }
+
+  /** The load colour legend ([P7]) in `Load` / `Peak load` while the loads are known. */
+  private renderLegend() {
+    const legend = this.legend;
+    if (!legend) {
+      return;
+    }
+    const loads = this.player.moveLoads;
+    const show = this.colorMode != 'depth' && !!loads && !!this.stock;
+    legend.style.display = show ? '' : 'none';
+    if (!show || !loads) {
+      return;
+    }
+    const title = panel('', legendTitleClass, `${STOCK_COLOR_LABELS[this.colorMode]} (W)`);
+    const rows = loadLegend(loads.scaleMax).map(({label, color}) => {
+      const swatch = document.createElement('span');
+      swatch.className = legendSwatchClass.name;
+      swatch.style.background = `rgb(${color.map(c => Math.round(c * 255)).join(', ')})`;
+      const row = panel('', legendRowClass);
+      row.append(swatch, label);
+      return row;
+    });
+    const material = panel('', legendTitleClass, `${loads.material.name} \u00b7 kc ${loads.material.kc}`);
+    legend.replaceChildren(title, ...rows, material);
+  }
+
+  /** The worst moves by load ([R165]); tapping one jumps live playback to it. */
+  private openHotSpots() {
+    const loads = this.player.moveLoads;
+    if (!loads || !this.model) {
+      return;
+    }
+    const spots = hotSpots(this.model, loads, 5);
+    const body = panel('', hotSpotsClass);
+    const shell: DialogShell = new DialogShell({
+      title: 'Hot spots',
+      body,
+      actions: [dialogButton('', 'Close', () => shell.close())],
+    });
+    if (spots.length == 0) {
+      body.append(panel('', settingsLabelClass, 'No cutting load'));
+      return;
+    }
+    for (const s of spots) {
+      const parts = [`Line ${s.line}`, formatWatts(s.power), formatMrr(s.mrr)];
+      if (s.engagement > 0) {
+        parts.push(`ae ${Math.round(s.engagement * 100)}%`);
+      }
+      if (s.opName) {
+        parts.push(s.opName);
+      }
+      const text = parts.join(' \u00b7 ');
+      const row = button('', text, `Jump to line ${s.line}`, () => {
+        shell.close();
+        this.player.jumpToMove(s.moveIndex);
+      }, '', hotSpotRowClass);
+      row.style.borderLeft = `0.5em solid ${loadCss(s.power, loads.scaleMax)}`;
+      body.append(row);
+    }
   }
 
   redraw(dTheta: number, dPhi: number) {
@@ -554,7 +693,14 @@ class ToolPathDisplay {
     const reset = button('sim-reset', 'Done', 'Return to finished stock',
       () => this.player.stop(), '', simResetBtnClass);
 
-    bar.append(prev, play, next, speed, scrub, info, reset);
+    const color = button('sim-color', STOCK_COLOR_LABELS[this.colorMode], 'Stock colour: depth, load or peak load',
+      () => this.cycleColorMode(), '', simColorBtnClass);
+    const load = button('sim-load', '', 'Cutting load of the current move; tap for the hot spots',
+      () => this.openHotSpots(), '', simLoadBtnClass);
+
+    bar.append(prev, play, next, speed, scrub, info, color, load, reset);
+    this.simColorBtn = color;
+    this.simLoadBtn = load;
     this.simPrevBtn = prev;
     this.simPlayBtn = play;
     this.simNextBtn = next;
@@ -611,6 +757,22 @@ class ToolPathDisplay {
     if (this.simNextBtn) {
       this.simNextBtn.disabled = state.opCount == 0;
     }
+    if (this.simColorBtn) {
+      this.simColorBtn.style.display = state.hasLoads ? '' : 'none';
+      this.simColorBtn.textContent = STOCK_COLOR_LABELS[state.colorMode];
+      setToggled(this.simColorBtn, state.colorMode != 'depth');
+    }
+    if (this.simLoadBtn) {
+      this.simLoadBtn.style.display = state.hasLoads ? '' : 'none';
+      const power = state.load ? formatWatts(state.load.power) : '\u2014 W';
+      const mrr = state.load ? formatMrr(state.load.mrr) : '';
+      const text = `${power}${mrr ? ` \u00b7 ${mrr}` : ''}`;
+      if (this.simLoadBtn.textContent != text) {
+        this.simLoadBtn.textContent = text;
+      }
+      this.simLoadBtn.style.background = state.load ? loadCss(state.load.power, state.loadMax) : '';
+      this.simLoadBtn.style.color = state.load ? '#000' : '';
+    }
   }
 
   clear() {
@@ -626,9 +788,16 @@ class ToolPathDisplay {
     this.lastSimWarnings = '';
     programModelChannel.sendEvent();
     this.stock = undefined;
+    this.staticMesh = this.loadMesh = this.shownMesh = this.shownColors = undefined;
+    this.renderLegend();
     this.viewer?.setModel(undefined);
     this.setStatus('');
   }
+}
+
+/** True when the height grid can simulate this stock (for the cutting loads of 2.5D programs). */
+function gridFits(stock: StockBox): boolean {
+  return Math.sqrt((stock.x1 - stock.x0) * (stock.y1 - stock.y0) / MAX_GRID_CELLS) <= MAX_GRID_CELL;
 }
 
 /** Where the work origin is on the stock, as a settings value ('' if not the centre or a corner). */
@@ -828,4 +997,76 @@ const simInfoClass = cssClass("simInfo", css`
   text-overflow: ellipsis;
   max-width: 240px;
   flex-shrink: 1;
+`)
+
+const simColorBtnClass = cssClass("simColorBtn", css`
+  width: auto;
+  min-width: 64px;
+  height: 36px;
+  padding: 0 8px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  font-size: 1.3rem;
+  white-space: nowrap;
+`)
+
+/** The live load gauge ([R164]): current move's power and MRR, coloured by the load ramp. */
+const simLoadBtnClass = cssClass("simLoadBtn", css`
+  width: auto;
+  min-width: 88px;
+  height: 36px;
+  padding: 0 8px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  font-size: 1.3rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+`)
+
+const legendClass = cssClass("stockLegend", css`
+  position: absolute;
+  top: 0.4em;
+  right: 0.4em;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0.3em 0.5em;
+  font-size: var(--text-small);
+  color: var(--text);
+  background: var(--panel-bg);
+  opacity: 0.9;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+`)
+
+const legendTitleClass = cssClass("stockLegendTitle", css`
+  font-weight: 600;
+  white-space: nowrap;
+`)
+
+const legendRowClass = cssClass("stockLegendRow", css`
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+`)
+
+const legendSwatchClass = cssClass("stockLegendSwatch", css`
+  display: inline-block;
+  width: 1.2em;
+  height: 0.9em;
+  border-radius: 2px;
+`)
+
+const hotSpotsClass = cssClass("hotSpots", css`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: min(80vw, 40rem);
+`)
+
+const hotSpotRowClass = cssClass("hotSpotRow", css`
+  text-align: left;
+  font-variant-numeric: tabular-nums;
 `)

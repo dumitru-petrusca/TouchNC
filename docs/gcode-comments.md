@@ -17,6 +17,16 @@ case-insensitive, separated by spaces, in any order. Numbers may have a trailing
 
 Size of the stock, written once before the first move. `Z0` is the top of the stock.
 
+## Material
+
+```
+(MATERIAL <name>)
+```
+
+Optional: the workpiece material, e.g. `(MATERIAL 6061 aluminium)` or `(MATERIAL 304 stainless)`. The
+simulation uses it for the cutting load estimate: steel, stainless, brass and plastics are
+recognised by name; anything else is taken as aluminium.
+
 ## Tool
 
 ```

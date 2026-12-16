@@ -2,6 +2,7 @@ import {Coordinate} from '../events/eventbus';
 import {buildModel} from './gcodeModel';
 import {StockBox} from './stockBox';
 import {DEFAULT_SIM_SPEED, SIM_RAPID_SCALE, SIM_SPEEDS, SimPlayer, SimPlayerState, SimViewer} from './simPlayer';
+import {DEFAULT_MATERIAL, MoveLoads} from './cutLoad';
 
 const ORIGIN = new Coordinate(0, 0, 0);
 
@@ -258,5 +259,83 @@ describe('SimPlayer [R156] [R157]', () => {
     expect(player.isLiveRunning).toBe(false);
     expect(viewer.setLiveStockActive).toHaveBeenLastCalledWith(false);
     expect(player.getState().available).toBe(true);
+  });
+});
+
+describe('SimPlayer cutting load [R163] [R164] [R165]', () => {
+  /** Distinct per-move loads: power i + 1 W, MRR 10 × that. */
+  function fakeLoads(n: number): MoveLoads {
+    const power = Float32Array.from({length: n}, (_, i) => i + 1);
+    return {
+      material: DEFAULT_MATERIAL, volume: Float64Array.from(power), seconds: new Float64Array(n).fill(1),
+      mrr: power.map(p => p * 10), power, engagement: new Float32Array(n), scaleMax: n,
+    };
+  }
+
+  test('[E99] [R164] the gauge follows the move being cut during playback', () => {
+    const {player, states, tick} = makeHarness();
+    const model = buildModel(MULTI_OP, ORIGIN);
+    player.load(model, STOCK);
+    expect(player.getState().hasLoads).toBe(false);
+    // loads of another program are ignored
+    player.setLoads(fakeLoads(model.moves.length + 1));
+    expect(player.getState().hasLoads).toBe(false);
+    const loads = fakeLoads(model.moves.length);
+    player.setLoads(loads);
+    expect(player.getState()).toMatchObject({hasLoads: true, loadMax: model.moves.length});
+    expect(player.getState().load).toBeUndefined();  // not playing: `— W`
+
+    player.play();
+    states.length = 0;
+    for (let k = 0; k < 40 && player.isPlaying; k++) {
+      tick(100);
+    }
+    const seen = states.filter(s => s.load).map(s => s.load!);
+    expect(seen.length).toBeGreaterThan(5);
+    for (const l of seen) {
+      if (l.moveIndex < model.moves.length) {
+        expect(l.power).toBe(loads.power[l.moveIndex]);
+        expect(l.mrr).toBe(loads.mrr[l.moveIndex]);
+      }
+    }
+    expect(new Set(seen.map(l => l.power)).size).toBeGreaterThan(2);
+    player.stop();
+    expect(player.getState().load).toBeUndefined();
+  });
+
+  test('[E100] [R165] jumpToMove pauses and puts the cutter at the start of that move', () => {
+    const {viewer, player} = makeHarness();
+    const model = buildModel(MULTI_OP, ORIGIN);
+    player.load(model, STOCK);
+    player.setLoads(fakeLoads(model.moves.length));
+    player.play();
+    const target = model.moves.findIndex(m => m.line == 15);  // the Finish pass
+    player.jumpToMove(target);
+    expect(player.isPlaying).toBe(false);
+    expect(player.isActive).toBe(true);
+    const s = player.getState();
+    expect(s.opName).toBe('Finish');
+    expect(s.load!.moveIndex).toBe(target);
+    const m = model.moves[target];
+    expect((viewer.setToolPosition as jest.Mock).mock.calls.slice(-1)[0].slice(0, 3)).toEqual([m.x0, m.y0, m.z0]);
+    // jumping back to an earlier move works too
+    player.jumpToMove(target - 4);
+    expect(player.getState().load!.moveIndex).toBe(target - 4);
+  });
+
+  test('[R163] the colour mode re-meshes the live tiles and reaches new simulators', () => {
+    const {viewer, player} = makeHarness();
+    const model = buildModel(MULTI_OP, ORIGIN);
+    player.load(model, STOCK);
+    player.setColorMode('load');
+    expect(player.getState().colorMode).toBe('load');
+    player.setLoads(fakeLoads(model.moves.length));
+    player.nextOp();
+    expect(player.simulator!.columnLoad(20, 10)).toBeGreaterThan(0);  // X20 Y10 cut by the Rough pass
+    (viewer.updateLiveStockTile as jest.Mock).mockClear();
+    player.setColorMode('peak');
+    expect((viewer.updateLiveStockTile as jest.Mock).mock.calls.length).toBe(player.simulator!.tileCount);
+    player.setColorMode('peak');  // unchanged: nothing to do
+    expect((viewer.updateLiveStockTile as jest.Mock).mock.calls.length).toBe(player.simulator!.tileCount);
   });
 });

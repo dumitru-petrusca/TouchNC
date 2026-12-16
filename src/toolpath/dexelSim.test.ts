@@ -2,6 +2,7 @@ import {Coordinate} from '../events/eventbus';
 import {buildModel, Tool} from './gcodeModel';
 import {STOCK_COLORS, StockBox} from './stockBox';
 import {dexelCellSize, DEXEL_MAX_CELLS, DexelSimulator} from './dexelSim';
+import {loadColor} from './cutLoad';
 
 const ORIGIN = new Coordinate(0, 0, 0);
 
@@ -275,5 +276,119 @@ describe('DexelSimulator [R155]', () => {
     expect(sim.columnIntervalsAt(10, 10)).toEqual([[-10, 0]]);
     // Actual cut at (-8, -10) is carved to Z=-2
     expect(sim.columnIntervalsAt(-8, -10)[0][1]).toBeCloseTo(-2, 1);
+  });
+});
+
+describe('DexelSimulator cutting load colours [R163]', () => {
+  const STOCK: StockBox = {x0: 0, y0: 0, x1: 100, y1: 50, top: 0, bottom: -10};
+  const SLOT = [
+    '(TOOL T1 TYPE=FLAT D=10)',
+    'G21 G90',
+    'G0 X10 Y25 Z5',
+    'G1 Z-2 F300',
+    'G1 X60 F600',
+    'G0 Z5',
+    'M30',
+  ].join('\n');
+
+  /** Distinct colours of the upward top caps at height z, as strings. */
+  function capColors(tiles: { positions: Float32Array, normals: Float32Array, colors: Float32Array }[], z: number) {
+    const out = new Set<string>();
+    for (const t of tiles) {
+      for (let v = 0; v < t.positions.length / 3; v++) {
+        if (t.normals[3 * v + 2] > 0.9 && Math.abs(t.positions[3 * v + 2] - z) < 1e-3) {
+          out.add([0, 1, 2].map(k => t.colors[3 * v + k].toFixed(3)).join(','));
+        }
+      }
+    }
+    return out;
+  }
+  const key = (c: readonly number[]) => c.map(v => v.toFixed(3)).join(',');
+
+  function loadsFor(model: ReturnType<typeof buildModel>, byLine: Record<number, number>) {
+    return Float32Array.from(model.moves, m => byLine[m.line] ?? 0);
+  }
+
+  test('[E98] [R163] Load colours each cut top cap by the move that last lowered it; Depth restores [P4]', () => {
+    const model = buildModel(SLOT, ORIGIN);
+    const moveLoads = loadsFor(model, {4: 79, 5: 140});
+    const sim = new DexelSimulator(model, STOCK, {cellSize: 0.5, moveLoads, loadMax: 140, colorMode: 'load'});
+    sim.stepToTime(sim.totalTimeSec);
+    expect(sim.columnLoad(80, 50)).toBeCloseTo(140, 4);   // X40 Y25
+    expect(sim.columnLoad(20, 50)).toBeCloseTo(79, 4);    // X10 Y25: the plunge disc
+    expect(sim.columnLoad(180, 20)).toBe(-1);             // X90 Y10: never cut
+    const loaded = capColors(sim.flushDirtyTiles(), -2);
+    expect(loaded).toEqual(new Set([key(loadColor(140, 140)), key(loadColor(79, 140))]));
+
+    sim.setColorMode('depth');
+    expect(sim.dirtyTileCount()).toBe(sim.tileCount);
+    const depth = capColors(sim.flushDirtyTiles(), -2);
+    expect(depth.has(key(loadColor(140, 140)))).toBe(false);
+    expect(depth.size).toBe(1);
+    // the uncut top stays maple in every mode
+    sim.setColorMode('load');
+    expect(capColors(sim.flushDirtyTiles(), 0)).toEqual(new Set([key(STOCK_COLORS.top)]));
+  });
+
+  test('[R163] Peak load keeps the heaviest cut; stepping back restores the loads of that time', () => {
+    const gcode = [
+      '(TOOL T1 TYPE=FLAT D=10)',
+      '(OP One)',
+      'G0 X10 Y25 Z5',
+      'G1 Z-1 F3000',
+      'G1 X60 F1200',
+      'G0 Z5',
+      '(OP Two)',
+      'G0 X10 Y25',
+      'G1 Z-2 F3000',
+      'G1 X60 F300',
+      'G0 Z5',
+    ].join('\n');
+    const model = buildModel(gcode, ORIGIN);
+    const sim = new DexelSimulator(model, STOCK, {cellSize: 0.5, moveLoads: loadsFor(model, {5: 140, 10: 35}), loadMax: 140});
+    sim.stepToTime(sim.totalTimeSec);
+    expect(sim.columnLoad(80, 50)).toBeCloseTo(35, 4);
+    expect(sim.columnLoad(80, 50, true)).toBeCloseTo(140, 4);
+    sim.setColorMode('peak');
+    expect(capColors(sim.flushDirtyTiles(), -2).has(key(loadColor(140, 140)))).toBe(true);
+    // back to the start of op Two (snapshot): only the first pass has cut
+    sim.stepToMove(model.operations[1].startMove);
+    expect(sim.columnLoad(80, 50)).toBeCloseTo(140, 4);
+    sim.stepToTime(0);
+    expect(sim.columnLoad(80, 50)).toBe(-1);
+  });
+
+  test('[E97] [R162] undercuts take no load colour: only columns whose top was lowered', () => {
+    const gcode = [
+      '(STOCK L=60 W=30 H=20)',
+      'G21 G90',
+      '(TOOL T1 TYPE=FLAT D=10 FL=25 SD=10)',
+      'G0 X-10 Y15 Z5',
+      'G1 Z-4 F200',
+      'G1 X70 F600',
+      'G0 Z25',
+      '(TOOL T2 TYPE=WOODRUFF D=20 FL=3 SD=8)',
+      'G0 X-20 Y15 Z5',
+      'G1 Z-7 F200',
+      'G1 X80 F300',
+      'G0 Z25',
+      'M30',
+    ].join('\n');
+    const model = buildModel(gcode, ORIGIN);
+    const sim = new DexelSimulator(model, BOX, {cellSize: 0.5, moveLoads: loadsFor(model, {6: 50, 11: 100}), loadMax: 100});
+    sim.stepToTime(sim.totalTimeSec);
+    expect(sim.columnIntervalsAt(30, 22)).toHaveLength(2);  // the undercut shelf
+    expect(sim.columnLoad(60, 44)).toBe(-1);               // X30 Y22: undercut only, top untouched
+    expect(sim.columnLoad(60, 30)).toBeCloseTo(100, 4);    // X30 Y15: T2 lowered the slot floor
+  });
+
+  test('[R163] without loads every mode shows the depth colours', () => {
+    const model = buildModel(SLOT, ORIGIN);
+    const plain = new DexelSimulator(model, STOCK, {cellSize: 0.5});
+    plain.stepToTime(plain.totalTimeSec);
+    const depth = capColors(plain.flushDirtyTiles(), -2);
+    plain.setColorMode('load');
+    expect(capColors(plain.flushDirtyTiles(), -2)).toEqual(depth);
+    expect(plain.columnLoad(80, 50)).toBe(-1);
   });
 });

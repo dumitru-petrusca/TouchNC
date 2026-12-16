@@ -1,6 +1,7 @@
 import {GCodeModel, Move, MoveKind, Tool} from './gcodeModel';
 import {STOCK_COLORS, StockBox} from './stockBox';
 import {DEFAULT_RAPID, estimateJobTime, JobTime, RapidRates} from './jobTime';
+import {loadColor, StockColorMode} from './cutLoad';
 
 /**
  * Incremental multi-interval Dexel stock simulator for live animated playback ([R155]).
@@ -52,6 +53,11 @@ export interface DexelOptions {
   rapidRates?: RapidRates
   /** Override cell size in mm (mainly for unit tests). */
   cellSize?: number
+  /** Estimated power (W) per move ([R160]): top caps take the load colour in `load` / `peak` modes ([R163]). */
+  moveLoads?: Float32Array
+  /** Top of the load colour scale (W). */
+  loadMax?: number
+  colorMode?: StockColorMode
 }
 
 interface DexelSnapshot {
@@ -60,6 +66,8 @@ interface DexelSnapshot {
   zLo: Float32Array
   zHi: Float32Array
   extra: Map<number, number[]>
+  cellLoad?: Float32Array
+  cellPeak?: Float32Array
 }
 
 /** Picks an interactive cell size (mm) within [0.08, 1.0] capped at DEXEL_MAX_CELLS columns. */
@@ -115,6 +123,16 @@ export class DexelSimulator {
   private currentMoveIndex = 0
   private currentMoveT = 0
   private currentTimeSec = 0
+
+  // cutting load colours ([R163]): per column the power of the move that last lowered its top and
+  // the peak power; -1 = never cut
+  private moveLoads?: Float32Array
+  private loadMax = 1
+  private colorMode: StockColorMode = 'depth'
+  private cellLoad?: Float32Array
+  private cellPeak?: Float32Array
+  /** Move being carved (for the load stamp), -1 when unknown. */
+  private carving = -1
 
   constructor(model: GCodeModel, stock: StockBox, options: DexelOptions = {}) {
     this.model = model;
@@ -173,8 +191,50 @@ export class DexelSimulator {
         this.opStartMoves.add(op.startMove);
       }
     }
+    this.colorMode = options.colorMode ?? 'depth';
+    this.setMoveLoads(options.moveLoads, options.loadMax);
 
     this.reset();
+  }
+
+  /**
+   * Sets the per-move power used for load colours ([R163]). Columns cut before keep no load until cut
+   * again. Marks every tile dirty.
+   */
+  setMoveLoads(moveLoads: Float32Array | undefined, loadMax = 1) {
+    this.moveLoads = moveLoads && moveLoads.length == this.model.moves.length ? moveLoads : undefined;
+    this.loadMax = loadMax > 0 ? loadMax : 1;
+    if (this.moveLoads && !this.cellLoad) {
+      const n = this.nx * this.ny;
+      this.cellLoad = new Float32Array(n).fill(-1);
+      this.cellPeak = new Float32Array(n).fill(-1);
+    }
+    this.tileDirty.fill(1);
+  }
+
+  /** Switches the top-cap colouring between depth, last load and peak load; marks every tile dirty. */
+  setColorMode(mode: StockColorMode) {
+    if (mode != this.colorMode) {
+      this.colorMode = mode;
+      this.tileDirty.fill(1);
+    }
+  }
+
+  /** Load (W) of the move that last lowered column (i, j)'s top, or its peak; -1 when none. */
+  columnLoad(i: number, j: number, peak = false): number {
+    const a = peak ? this.cellPeak : this.cellLoad;
+    return a && i >= 0 && i < this.nx && j >= 0 && j < this.ny ? a[j * this.nx + i] : -1;
+  }
+
+  private stampLoad(idx: number) {
+    const loads = this.moveLoads;
+    if (loads && this.carving >= 0 && this.carving < loads.length) {
+      const p = loads[this.carving];
+      this.cellLoad![idx] = p;
+      if (p > this.cellPeak![idx]) {
+        this.cellPeak![idx] = p;
+      }
+    }
   }
 
   /** Resets stock to uncut raw geometry and rewinds cursor to t = 0. */
@@ -186,6 +246,8 @@ export class DexelSimulator {
       this.zHi[idx] = this.mask[idx] ? top : bottom;
     }
     this.extra.clear();
+    this.cellLoad?.fill(-1);
+    this.cellPeak?.fill(-1);
     this.tileDirty.fill(1);
     this.currentMoveIndex = 0;
     this.currentMoveT = 0;
@@ -224,39 +286,41 @@ export class DexelSimulator {
     }
   }
 
-  /** Subtracts [cutLo, cutHi] from column idx; returns true if solid material changed. */
-  private subtractInterval(idx: number, cutLo: number, cutHi: number): boolean {
+  /** Subtracts [cutLo, cutHi] from column idx; returns 0 when nothing changed, 1 when the column's
+   *  top was lowered, 2 when material changed below its top (undercut or trimmed from the bottom). */
+  private subtractInterval(idx: number, cutLo: number, cutHi: number): number {
     if (!this.mask[idx] || cutLo >= cutHi - 1e-7) {
-      return false;
+      return 0;
     }
     const multi = this.extra.get(idx);
     if (!multi) {
       const a0 = this.zLo[idx];
       const a1 = this.zHi[idx];
       if (a1 <= a0 + MIN_INTERVAL || cutHi <= a0 + 1e-7 || cutLo >= a1 - 1e-7) {
-        return false;
+        return 0;
       }
       if (cutLo <= a0 + MIN_INTERVAL && cutHi >= a1 - MIN_INTERVAL) {
         // Entire column cleared
         this.zHi[idx] = a0;
-        return true;
+        return 1;
       }
       if (cutHi >= a1 - MIN_INTERVAL) {
         // Trimmed from top (standard non-undercut cut)
         this.zHi[idx] = cutLo;
-        return true;
+        return 1;
       }
       if (cutLo <= a0 + MIN_INTERVAL) {
         // Trimmed from bottom
         this.zLo[idx] = cutHi;
-        return true;
+        return 2;
       }
       // Punched an undercut slot strictly inside [a0, a1] -> split into two intervals
       this.extra.set(idx, [a0, cutLo, cutHi, a1]);
-      return true;
+      return 2;
     }
 
     // Multi-interval column
+    const oldTop = multi[multi.length - 1];
     let changed = false;
     const next: number[] = [];
     for (let k = 0; k < multi.length; k += 2) {
@@ -274,7 +338,7 @@ export class DexelSimulator {
       }
     }
     if (!changed) {
-      return false;
+      return 0;
     }
     if (next.length == 0) {
       this.extra.delete(idx);
@@ -287,7 +351,8 @@ export class DexelSimulator {
     } else {
       this.extra.set(idx, next);
     }
-    return true;
+    const newTop = next.length ? next[next.length - 1] : this.stock.bottom;
+    return newTop < oldTop - 1e-7 ? 1 : 2;
   }
 
   /** Carves a straight tool segment from (ax, ay, az) to (bx, by, bz) with `tool`. */
@@ -380,6 +445,9 @@ export class DexelSimulator {
             continue;
           }
           zHi[idx] = cutZ <= a0 + MIN_INTERVAL ? a0 : cutZ;
+          if (this.moveLoads) {
+            this.stampLoad(idx);
+          }
           this.markCellDirty(i, j);
         }
       }
@@ -466,7 +534,12 @@ export class DexelSimulator {
         if (cutLo >= cutHi) {
           continue;
         }
-        if (this.subtractInterval(idx, cutLo, cutHi)) {
+        const changed = this.subtractInterval(idx, cutLo, cutHi);
+        if (changed) {
+          // undercuts change material below the top: they take no load colour ([R162])
+          if (changed == 1 && this.moveLoads) {
+            this.stampLoad(idx);
+          }
           this.markCellDirty(i, j);
         }
       }
@@ -475,6 +548,7 @@ export class DexelSimulator {
 
   /** Carves a move (linear or exact XY arc / helix) over fractional progress [t0, t1]. */
   carveMove(m: Move, t0 = 0, t1 = 1, moveIndex = -1) {
+    this.carving = moveIndex;
     // Never carve the initial rapid from wherever the machine happened to sit before the program
     // started (e.g. Z < 0 over stock), nor pure vertical upward rapid retracts.
     if (m.kind == MoveKind.Rapid) {
@@ -537,6 +611,7 @@ export class DexelSimulator {
       zLo: new Float32Array(this.zLo),
       zHi: new Float32Array(this.zHi),
       extra: extraCopy,
+      ...(this.cellLoad && this.cellPeak ? {cellLoad: new Float32Array(this.cellLoad), cellPeak: new Float32Array(this.cellPeak)} : {}),
     });
   }
 
@@ -557,6 +632,15 @@ export class DexelSimulator {
     this.zHi.set(best.zHi);
     this.extra.clear();
     best.extra.forEach((v, k) => this.extra.set(k, v.slice()));
+    if (this.cellLoad && this.cellPeak) {
+      if (best.cellLoad && best.cellPeak) {
+        this.cellLoad.set(best.cellLoad);
+        this.cellPeak.set(best.cellPeak);
+      } else {
+        this.cellLoad.fill(-1);
+        this.cellPeak.fill(-1);
+      }
+    }
     this.tileDirty.fill(1);
     this.currentMoveIndex = best.moveIndex;
     this.currentMoveT = 0;
@@ -888,12 +972,19 @@ export class DexelSimulator {
     };
 
     const maxSlopeStep = 2.5 * Math.max(dx, dy);
+    // load modes ([R163]): top caps of columns whose top was cut take the load colour ([P7])
+    const loadCells = this.colorMode == 'depth' || !this.moveLoads ? undefined
+        : this.colorMode == 'peak' ? this.cellPeak : this.cellLoad;
+    const loadMax = this.loadMax;
 
     const emitTopCap = (
-      xL: number, xR: number, yB: number, yT: number, z: number, ci = -1, cj = -1
+      xL: number, xR: number, yB: number, yT: number, z: number, ci = -1, cj = -1, loadIdx = -1
     ) => {
       let c: readonly [number, number, number];
-      if (top - z < 1e-3) {
+      const w = loadCells && loadIdx >= 0 ? loadCells[loadIdx] : -1;
+      if (w >= 0) {
+        c = loadColor(w, loadMax, tmpCol);
+      } else if (top - z < 1e-3) {
         c = STOCK_COLORS.top;
       } else {
         this.floorColor(top - z, tmpCol);
@@ -1039,7 +1130,7 @@ export class DexelSimulator {
         if (multi) {
           const xL = x0 + i * dx, xR = xL + dx;
           for (let k = 0; k < multi.length; k += 2) {
-            emitTopCap(xL, xR, yB, yT, multi[k + 1], i, j);
+            emitTopCap(xL, xR, yB, yT, multi[k + 1], i, j, k == multi.length - 2 ? idx : -1);
           }
           i++;
           continue;
@@ -1060,9 +1151,12 @@ export class DexelSimulator {
           if (nHi <= nLo + MIN_INTERVAL || Math.abs(nHi - hi) > EPS) {
             break;
           }
+          if (loadCells && loadCells[nIdx] != loadCells[idx]) {
+            break;
+          }
           i++;
         }
-        emitTopCap(x0 + runStart * dx, x0 + i * dx, yB, yT, hi, i - runStart == 1 ? runStart : -1, j);
+        emitTopCap(x0 + runStart * dx, x0 + i * dx, yB, yT, hi, i - runStart == 1 ? runStart : -1, j, idx);
       }
 
       // Bottom caps & undercut ceilings

@@ -2,6 +2,7 @@ import {GCodeModel, Move, Tool} from './gcodeModel';
 import {StockBox} from './stockBox';
 import {CutterPose, DexelSimulator, DexelTileMesh} from './dexelSim';
 import {DEFAULT_RAPID, estimateJobTime, JobTime, RapidRates} from './jobTime';
+import {MoveLoads, StockColorMode} from './cutLoad';
 
 /**
  * Playback controller for live animated stock-removal simulation on the Program tab ([R156], [R157]).
@@ -48,6 +49,14 @@ export interface SimPlayerState {
   opCount: number
   /** Name of the current operation. */
   opName: string
+  /** Stock colouring ([R163]). */
+  colorMode: StockColorMode
+  /** True when cutting loads are known for the program ([R160]). */
+  hasLoads: boolean
+  /** Load of the current move while playback is active ([R164]). */
+  load?: { power: number, mrr: number, moveIndex: number }
+  /** Top of the load colour scale (W). */
+  loadMax: number
 }
 
 export interface SimPlayerHooks {
@@ -82,6 +91,9 @@ export class SimPlayer {
   private currentOpIndex = 0
   private rafId?: number
   private lastFrameMs = 0
+  private loads?: MoveLoads
+  private colorMode: StockColorMode = 'depth'
+  private currentMove = 0
 
   private readonly now: () => number
   private readonly requestFrame: (cb: (ts: number) => void) => number
@@ -124,6 +136,7 @@ export class SimPlayer {
     this.exitLive(false);
     this.model = model;
     this.stock = stock;
+    this.loads = undefined;
     if (rapidRates) {
       this.rapidRates = {
         x: rapidRates.x * SIM_RAPID_SCALE,
@@ -140,6 +153,52 @@ export class SimPlayer {
   /** Clears program & stock and exits live simulation if active. */
   clear() {
     this.load(undefined, undefined);
+  }
+
+  /** Sets the program's per-move cutting loads ([R160]) for the gauge and load colours. */
+  setLoads(loads: MoveLoads | undefined) {
+    this.loads = loads && this.model && loads.power.length == this.model.moves.length ? loads : undefined;
+    if (this.sim) {
+      this.sim.setMoveLoads(this.loads?.power, this.loads?.scaleMax);
+      this.flushTiles();
+    }
+    this.emit();
+  }
+
+  get moveLoads(): MoveLoads | undefined {
+    return this.loads;
+  }
+
+  /** Switches the live stock colouring ([R163]), re-meshing the live tiles. */
+  setColorMode(mode: StockColorMode) {
+    if (mode == this.colorMode) {
+      return;
+    }
+    this.colorMode = mode;
+    if (this.sim) {
+      this.sim.setColorMode(mode);
+      this.flushTiles();
+    }
+    this.emit();
+  }
+
+  private flushTiles() {
+    const viewer = this.hooks.getViewer();
+    if (viewer && this.sim) {
+      for (const tile of this.sim.flushDirtyTiles()) {
+        viewer.updateLiveStockTile(tile);
+      }
+    }
+  }
+
+  private newSimulator(): DexelSimulator {
+    return new DexelSimulator(this.model!, this.stock!, {
+      rapidRates: this.rapidRates,
+      cellSize: this.hooks.cellSize,
+      moveLoads: this.loads?.power,
+      loadMax: this.loads?.scaleMax,
+      colorMode: this.colorMode,
+    });
   }
 
   /** Enforces [I1] / [R157]: cancels dry-run playback when locked; ends passive live carving on unlock. */
@@ -176,10 +235,7 @@ export class SimPlayer {
     if (this.active) {
       this.exitLive(true);
     }
-    this.sim = new DexelSimulator(this.model!, this.stock!, {
-      rapidRates: this.rapidRates,
-      cellSize: this.hooks.cellSize,
-    });
+    this.sim = this.newSimulator();
     this.liveRun = true;
     viewer.setLiveStockActive(true, this.sim.tileCount);
     for (const tile of this.sim.flushDirtyTiles()) {
@@ -259,6 +315,8 @@ export class SimPlayer {
   getState(): SimPlayerState {
     const ops = this.model?.operations ?? [];
     const opIdx = ops.length > 0 ? Math.max(0, Math.min(ops.length - 1, this.currentOpIndex)) : 0;
+    const loads = this.loads;
+    const mi = this.currentMove;
     return {
       available: this.canSimulate(),
       active: this.active,
@@ -270,6 +328,12 @@ export class SimPlayer {
       opIndex: opIdx,
       opCount: ops.length,
       opName: ops[opIdx]?.name ?? '',
+      colorMode: this.colorMode,
+      hasLoads: !!loads,
+      loadMax: loads?.scaleMax ?? 1,
+      ...(loads && this.active ? {
+        load: mi < loads.power.length ? {power: loads.power[mi], mrr: loads.mrr[mi], moveIndex: mi} : {power: 0, mrr: 0, moveIndex: mi},
+      } : {}),
     };
   }
 
@@ -284,10 +348,7 @@ export class SimPlayer {
     if (!viewer) {
       return false;
     }
-    this.sim = new DexelSimulator(this.model!, this.stock!, {
-      rapidRates: this.rapidRates,
-      cellSize: this.hooks.cellSize,
-    });
+    this.sim = this.newSimulator();
     this.active = true;
     viewer.setLiveStockActive(true, this.sim.tileCount);
     this.applyPoseAndTiles(this.sim.getPose());
@@ -307,6 +368,7 @@ export class SimPlayer {
     viewer.setProgress(pose.charOffset);
     this.currentTimeSec = pose.timeSec;
     this.currentOpIndex = pose.opIndex;
+    this.currentMove = pose.moveIndex;
   }
 
   play() {
@@ -360,6 +422,7 @@ export class SimPlayer {
     this.sim = undefined;
     this.currentTimeSec = 0;
     this.currentOpIndex = 0;
+    this.currentMove = 0;
     if (wasActive) {
       this.hooks.getViewer()?.setLiveStockActive(false);
       if (notifyExit) {
@@ -400,6 +463,17 @@ export class SimPlayer {
     const total = this.jobTime?.total ?? 0;
     const f = Math.max(0, Math.min(1, fraction));
     this.scrubTo(f * total);
+  }
+
+  /** Pauses and jumps live playback to the start of move `moveIndex` (a hot spot, [R165]). */
+  jumpToMove(moveIndex: number) {
+    if (!this.ensureActive() || !this.sim) {
+      return;
+    }
+    this.playing = false;
+    this.cancelScheduledFrame();
+    this.applyPoseAndTiles(this.sim.stepToMove(moveIndex));
+    this.emit();
   }
 
   /**
