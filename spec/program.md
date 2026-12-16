@@ -237,8 +237,8 @@
   to the start of that move.
   - [E100] ([R165]): [E95] → `Line 5 · 140 W · 12000 mm³/min · ae 100%` then `Line 4 · 79 W · …`;
     tapping line 5 puts the cutter at `X10 Y25 Z-2` with playback paused.
-- [R166] [U71] is one panel: [U77] on top and the controls row below, with `#load-chart-status`,
-  [U79], [U78] and `#sim-reset` at its right end. [U77] plots `P` (y, `0` to `10 %` above the peak
+- [R166] [U71] is one panel: [U77] on top and the controls row below: playback buttons, `#sim-speed`,
+  [U79], [U78], `#sim-reset`, then `#sim-info` and `#load-chart-status`. [U77] plots `P` (y, `0` to `10 %` above the peak
   or the limit) against playback time (x, [R156]): the highest `P` per pixel column as bars,
   operations as shaded bands, and a cursor at the playback time while playback is active. Tapping or
   dragging on it jumps playback to the start of the move at that time. [U77] hides when loads are not

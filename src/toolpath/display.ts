@@ -718,12 +718,15 @@ class ToolPathDisplay {
     const controls = document.createElement('div');
     controls.id = 'sim-controls';
     controls.className = simControlsClass.name;
-    controls.append(prev, play, next, speed, scrub, info);
+    controls.append(prev, play, next, speed);
     if (this.chart) {
-      controls.append(this.chart.status, this.hotSpotsBtn!, this.chart.limitButton);
+      controls.append(this.hotSpotsBtn!, this.chart.limitButton);
+    }
+    controls.append(reset, scrub, info);
+    if (this.chart) {
+      controls.append(this.chart.status);
       bar.append(this.chart.element);
     }
-    controls.append(reset);
     bar.append(controls);
     this.simPrevBtn = prev;
     this.simPlayBtn = play;
@@ -1014,7 +1017,7 @@ const simInfoClass = cssClass("simInfo", css`
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex: 1 1 auto;  /* pushes status, Hot spots, Limit and Done to the right */
+  flex: 1 1 auto;
   min-width: 0;
 `)
 

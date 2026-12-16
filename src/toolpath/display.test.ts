@@ -1027,11 +1027,12 @@ describe('cutting load chart and hot spots [R165] [R166] [R167] [R168]', () => {
     expect(root.querySelector('#sim-load-chart')).toBeNull();  // no Load button: the chart is always there
     expect(root.querySelector('#sim-load')).toBeNull();
     expect(root.querySelector('#load-chart-op')).toBeNull();
-    // one panel: chart first, then the controls row ending with status, Hot spots, Limit and Done
+    // one panel: chart first, then the controls row: playback buttons, Hot spots, Limit, Done, then op/time and status
     expect(bar.children[0]).toBe(chart);
     expect(bar.children[1]).toBe(controls);
     const ids = [...controls.children].map(e => e.id);
-    expect(ids.slice(-4)).toEqual(['load-chart-status', 'load-hot-spots', 'load-limit', 'sim-reset']);
+    expect(ids).toEqual(['sim-prev-op', 'sim-play', 'sim-next-op', 'sim-speed', 'load-hot-spots', 'load-limit', 'sim-reset',
+      'sim-scrub', 'sim-info', 'load-chart-status']);
     expect(chart.style.display).toBe('');
     expect(viewer.reservedBottom).toBeGreaterThan(54);
     expect(mockSimulateGrid).toHaveBeenCalledTimes(1);
