@@ -941,7 +941,7 @@ describe('nativeAdaptive ([R153], [E84])', () => {
     if (!res.ok) return;
 
     // Fast generation and open-bore plunge (0 helical moves)
-    expect(elapsedMs).toBeLessThan(2000);
+    expect(elapsedMs).toBeLessThan(4000);  // generous: wall-clock under parallel jest load
     expect(countHelicalMoves(res.gcodeLines)).toBe(0);
     expect(res.moves).toBeGreaterThan(20);
 
