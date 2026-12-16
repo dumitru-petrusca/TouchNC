@@ -70,11 +70,9 @@ class ToolPathDisplay {
   private simScrub?: HTMLInputElement
   private simInfo?: HTMLElement
   private simResetBtn?: HTMLButtonElement
-  private simChartBtn?: HTMLButtonElement
   private hotSpotsBtn?: HTMLButtonElement
   private chart?: LoadChart
   /** The load chart is open ([R166]); kept across files. */
-  private chartOpen = localStorage.getItem('touchnc.loadChartOpen') != '0'
   private hoverOp?: string
   private material: Material = materialKc()
   /** Cutting loads of the current program ([R160]): none yet, being computed, ready or failed. */
@@ -152,7 +150,6 @@ class ToolPathDisplay {
     this.chart.setLimit(this.limit);
     this.simBar = this.buildSimBar();
     root.appendChild(this.simBar);
-    root.appendChild(this.chart.element);
     this.player.setProgramLocked(PROGRAM_LOCKED_STATES.includes(currentState.name));
     this.renderSimBar(this.player.getState());
 
@@ -408,9 +405,7 @@ class ToolPathDisplay {
     this.player.load(model, stock, simRapidRates());
     this.resetLoads();
     this.gridPending = choice.method == 'grid';
-    if (this.chartOpen) {
-      this.startLoads();
-    }
+    this.startLoads();
     viewer.setStock(stock, undefined);
     viewer.fit();
     this.setStatus('');
@@ -431,8 +426,7 @@ class ToolPathDisplay {
         if (mesh.load) {
           this.setLoads(mesh.load);
         } else if (this.loadState == 'computing') {
-          this.loadState = 'failed';
-          this.chart?.setStatus('Load not available');
+          this.loadFailed('Load not available');
         }
       }
     }, (e, current) => {
@@ -512,18 +506,11 @@ class ToolPathDisplay {
     this.renderSimBar(this.player.getState());
   }
 
-  /** Shows or hides the load chart; the first opening computes the loads ([R166], [R167]). */
-  toggleLoadChart() {
-    this.chartOpen = !this.chartOpen;
-    localStorage.setItem('touchnc.loadChartOpen', this.chartOpen ? '1' : '0');
-    this.hoverOp = undefined;
-    if (this.chartOpen && this.loadState == 'none') {
-      this.startLoads();
-    }
+  /** No loads: the chart hides and the scrubber returns; the status says why ([R167]). */
+  private loadFailed(text: string) {
+    this.loadState = 'failed';
+    this.chart?.setStatus(text);
     this.renderSimBar(this.player.getState());
-    if (this.chartOpen) {
-      this.chart?.redraw();
-    }
   }
 
   /**
@@ -541,8 +528,7 @@ class ToolPathDisplay {
       return;
     }
     if (!gridFits(stock)) {
-      this.loadState = 'failed';
-      this.chart?.setStatus('Load not available: stock too large');
+      this.loadFailed('Load not available: stock too large');
       return;
     }
     const token = ++this.loadToken;
@@ -560,14 +546,12 @@ class ToolPathDisplay {
       if (mesh.load) {
         this.setLoads(mesh.load);
       } else {
-        this.loadState = 'failed';
-        this.chart?.setStatus('Load not available');
+        this.loadFailed('Load not available');
       }
     }, e => {
       if (token == this.loadToken) {
         console.warn('Cutting load simulation failed', e);
-        this.loadState = 'failed';
-        this.chart?.setStatus('Load not available');
+        this.loadFailed('Load not available');
       }
     });
   }
@@ -730,15 +714,17 @@ class ToolPathDisplay {
     const reset = button('sim-reset', 'Done', 'Return to finished stock',
       () => this.player.stop(), '', simResetBtnClass);
 
-    const chart = button('sim-load-chart', 'Load', 'Show the cutting load chart',
-      () => this.toggleLoadChart(), '', simChartBtnClass);
-
-    bar.append(prev, play, next, speed, scrub, info);
+    // one panel: the load chart above the controls ([R166])
+    const controls = document.createElement('div');
+    controls.id = 'sim-controls';
+    controls.className = simControlsClass.name;
+    controls.append(prev, play, next, speed, scrub, info);
     if (this.chart) {
-      bar.append(this.chart.status, this.hotSpotsBtn!, this.chart.limitButton);
+      controls.append(this.chart.status, this.hotSpotsBtn!, this.chart.limitButton);
+      bar.append(this.chart.element);
     }
-    bar.append(chart, reset);
-    this.simChartBtn = chart;
+    controls.append(reset);
+    bar.append(controls);
     this.simPrevBtn = prev;
     this.simPlayBtn = play;
     this.simNextBtn = next;
@@ -755,7 +741,7 @@ class ToolPathDisplay {
       return;
     }
     this.simBar.style.display = state.available ? '' : 'none';
-    const chartShown = state.available && this.chartOpen;
+    const chartShown = state.available && this.loadState != 'failed';
     if (this.chart) {
       this.chart.element.style.display = chartShown ? '' : 'none';
     }
@@ -803,16 +789,9 @@ class ToolPathDisplay {
     if (this.simNextBtn) {
       this.simNextBtn.disabled = state.opCount == 0;
     }
-    if (this.simChartBtn) {
-      setToggled(this.simChartBtn, this.chartOpen);
-    }
     this.chart?.setCursor(state.active ? state.currentTimeSec : undefined);
-    if (this.chart) {
-      this.chart.status.style.display = chartShown ? '' : 'none';
-      this.chart.limitButton.style.display = chartShown ? '' : 'none';
-    }
     if (this.hotSpotsBtn) {
-      this.hotSpotsBtn.style.display = chartShown && state.hasLoads ? '' : 'none';
+      this.hotSpotsBtn.style.display = state.hasLoads ? '' : 'none';
     }
   }
 
@@ -977,8 +956,8 @@ const simBarClass = cssClass("simBar", css`
   bottom: 8px;
   z-index: 2;
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-direction: column;
+  gap: 4px;
   padding: 5px 8px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
@@ -1035,23 +1014,20 @@ const simInfoClass = cssClass("simInfo", css`
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 240px;
-  flex-shrink: 1;
+  flex: 1 1 auto;  /* pushes status, Hot spots, Limit and Done to the right */
+  min-width: 0;
 `)
 
-/** Height (px) of the load chart panel above the playback bar ([R166]). */
-const CHART_HEIGHT = 92;
-
-const simChartBtnClass = cssClass("simChartBtn", css`
-  width: auto;
-  min-width: 64px;
-  height: 36px;
-  padding: 0 8px;
-  flex-shrink: 0;
-  border-radius: 4px;
-  font-size: 1.3rem;
-  white-space: nowrap;
+/** The row of playback controls under the load chart ([R156], [R166]). */
+const simControlsClass = cssClass("simControls", css`
+  display: flex;
+  align-items: center;
+  gap: 6px;
 `)
+
+/** Height (px) the load chart adds to the simulation panel ([R166]). */
+const CHART_HEIGHT = 84;
+
 
 /** The playback bar's Hot spots button ([R165]). */
 const chartHotBtnClass = cssClass("loadChartHot", css`
@@ -1065,20 +1041,11 @@ const chartHotBtnClass = cssClass("loadChartHot", css`
 `)
 
 const chartPanelClass = cssClass("loadChart", css`
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 62px;
-  height: 84px;  /* CHART_HEIGHT - 8 */
-  z-index: 2;
+  position: relative;
+  height: 80px;  /* CHART_HEIGHT - gap */
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  padding: 4px 8px;
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: 6px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
 `)
 
 const chartStatusClass = cssClass("loadChartStatus", css`
