@@ -122,8 +122,9 @@
   face, a chamfer face whose slope needs a tool angle more than `1°` off, a concave bevel under a
   rising wall, or `width + extraDepthMm · tan(angle / 2)` beyond the tool radius. The gouge check
   ([R124]) measures against the part with the planned chamfers of sharp edges cut (the widest per
-  edge); leftover ([R126]) is measured on targeted chamfer faces, so sharp-edge chamfers are
-  `unchecked`. [U68] cards show `Chamfer` and `Extra depth` in active units.
+  edge); leftover ([R126]) is measured on targeted chamfer faces, so a gouge-free chamfer of sharp
+  edges is `pass` with the reason `leftover not measured (no modelled chamfer face)`. [U68] cards
+  show `Chamfer` and `Extra depth` in active units.
   - [E68] ([R131]): on an `80 × 40 × 20 mm` block with a `30 × 20 × 8 mm` pocket and a `Ø10` through
     hole, a `12mm 90deg chamfer` chamfers the pocket rim `1 mm` wide in one CCW loop at `Z-1.100`
     `0.1 mm` inside the pocket walls (0 validator errors, a `1.1 mm` groove in the simulated stock,

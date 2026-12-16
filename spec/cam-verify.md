@@ -151,7 +151,8 @@
   least 90% of labelled over-tolerance samples are rest or undercut: corners, narrow areas or
   slopes, or under an overhang), too shallow (most excess on floors), walls, or less than stock to
   leave), `pass`, or `unchecked` (stub type, no toolpath, no target faces, a failed or timed-out
-  check, or outside Electron).
+  check, or outside Electron); a gouge-free chamfer of sharp edges (no target faces) is `pass`
+  ([R131]).
   Timing: runs after the gouge check; the leftover check stops after `60 s` (remaining operations
   `checked: false`). On the user's `Body.STEP` 4-op plan, native generation + gouge + leftover +
   plan check takes about `2.2 s` total (generation `~0.35 s`, gouge `~1.3 s`, leftover `~0.55 s`);

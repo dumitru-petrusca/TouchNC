@@ -55,6 +55,12 @@ describe('Deviation verdicts (camDeviation.ts)', () => {
   });
 
   test('[R126] unchecked: stub type, failed op, missing or failed checks', () => {
+    // [R131] a gouge-free chamfer of sharp edges (no target faces) passes; with a gouge it is a gouge
+    const noFaces = left({checked: false, error: 'No target faces to measure.'});
+    expect(deviationVerdict(op({type: 'chamfer', faceIds: []}), ok, gouge(), noFaces))
+        .toMatchObject({verdict: 'pass', reason: expect.stringContaining('no modelled chamfer face')});
+    expect(deviationVerdict(op({type: 'chamfer', faceIds: []}), ok, gouge(0.5, 0.2), noFaces).verdict).toBe('gouge');
+    expect(deviationVerdict(op(), ok, gouge(), noFaces).verdict).toBe('unchecked');
     expect(deviationVerdict(op({type: 'tap'}), undefined, gouge(), left())).toMatchObject({verdict: 'unchecked', reason: expect.stringContaining('stub')});
     expect(deviationVerdict(op(), {...ok, status: 'empty', message: 'no cutting moves'}, gouge(), left()).reason).toContain('no toolpath (empty');
     expect(deviationVerdict(op(), ok, undefined, undefined).verdict).toBe('unchecked');

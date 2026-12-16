@@ -203,6 +203,10 @@ export function deviationVerdict(
   }
   if (!leftover) return unchecked('leftover not measured', {gouge: g});
   if (!lOp) return unchecked(leftover.error ? `leftover not measured: ${leftover.error}` : 'leftover not measured', {gouge: g});
+  if (!lOp.checked && op.type == 'chamfer' && /no target faces/i.test(lOp.error ?? '')) {
+    // A chamfer of sharp edges has no modelled face to measure; gouge-free is the meaningful check ([R131])
+    return {...base, verdict: 'pass', reason: 'leftover not measured (no modelled chamfer face)', ...extra};
+  }
   if (!lOp.checked) return unchecked(`leftover not measured: ${lOp.error ?? 'no samples'}`, extra);
 
   const reason = leftoverRule(lOp, tol);
