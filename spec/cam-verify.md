@@ -38,12 +38,11 @@
     `#step-sim-bar` with live playback active, cycles `#step-sim-speed` (`10×` → `25×`), skips to Op
     2 via `#step-sim-next-op`, and returns to the STEP model with live tiles disposed on
     `#step-sim-back`.
-- [R160] Cutting load: the height grid ([R56]; run in the background for 2.5D programs, [R55])
-  records per move the removed volume `V` (mm³: drops of the cells it lowers inside the stock, times
-  the cell area) and the duration `t` from its feed (rapids at the rapid rate), giving MRR `V / t`
-  (mm³/min), power `P = V / t × kc` (W, [R161]; `0` without a duration) and engagement
-  `ae/D = V / (XY length × deepest cell drop × D)` (`0`–`1`). Each cell keeps the `P` of the move
-  that last lowered it and the peak `P`.
+- [R160] Cutting load: the height grid ([R56]) records per move the removed volume `V` (mm³: drops
+  of the cells it lowers inside the stock, times the cell area) and the duration `t` from its feed
+  (rapids at the rapid rate), giving MRR `V / t` (mm³/min), power `P = V / t × kc` (W, [R161]; `0`
+  without a duration) and engagement `ae/D = V / (XY length × deepest cell drop × D)` (`0`–`1`). It
+  costs about `5 %` of the grid simulation; when it runs is set by [R167].
   - [E95] ([R160]): `100×50×10` box, `Ø10` flat plunged from `Z5` to `Z-2` at `X10 Y25` (`F300`),
     then `G1 X60 F600` → the slot move removes `1000 mm³` (±2 %) in `5 s`: MRR `12000 mm³/min`,
     `P ≈ 140 W` in aluminium, `ae/D ≈ 1`; the plunge removes `157 mm³` in `1.4 s` (`P ≈ 79 W`).
@@ -57,10 +56,10 @@
     `0.8`; `Delrin` → `0.1`; `6061-T6` or no material → `0.7`.
 - [R162] The height grid cannot show undercuts ([R93]): where a {NarrowNeckTool} cuts under a
   surface above its flutes, each cell tracks the band removed there, and the band's new volume adds
-  to the move's `V` (so to its `P`, the gauge and the hot spots) without lowering the cell or giving
-  it a load colour. Live Dexel tiles likewise colour only columns whose top was lowered.
-  - [E97] ([R162]): the [E30] program → the Woodruff `T2` pass has `V > 0` and `P > 0`, while the
-    grid cells beside the slot stay at `Z-3` with the load of the `T1` slot or none.
+  to the move's `V` (so to its `P`, the gauge, the chart and the hot spots) without lowering the
+  cell.
+  - [E97] ([R162]): the [E30] program → the Woodruff `T2` pass has `V ≈ 2400 mm³` and `P > 0`, while
+    the grid cells beside the slot stay at `Z0`; a second identical pass adds no volume.
 - [R123] In Electron, the agent tool `simulate_operations` verifies `face`, `adaptive`, `contour`,
   `pocket`, `slot`, `chamfer`, `drill`, `spot_drill` and `bore` operations without confirmation and
   without touching the machine, the SD card, the tool table, the plan or the live [U63] view

@@ -22,10 +22,9 @@ import {jobBar} from './jobBar';
 import {DEFAULT_RAPID, formatDuration, RapidRates} from './jobTime';
 import {SimPlayer, SimPlayerState} from './simPlayer';
 import {
-  formatMrr, formatWatts, hotSpots, loadCss, loadLegend, Material, materialKc, programMaterial, STOCK_COLOR_LABELS,
-  STOCK_COLOR_MODES, StockColorMode, stockLoadColors,
+  formatMrr, formatWatts, hotSpots, loadCss, Material, materialKc, MoveLoads, programMaterial,
 } from './cutLoad';
-import type {StockMesh} from './stockBox';
+import {chartData, LoadChart, loadLimit, saveLimit} from './loadChart';
 
 /**
  * G-code preview: 3D toolpaths plus the simulated stock after material removal.
@@ -71,17 +70,19 @@ class ToolPathDisplay {
   private simScrub?: HTMLInputElement
   private simInfo?: HTMLElement
   private simResetBtn?: HTMLButtonElement
-  private simColorBtn?: HTMLButtonElement
+  private simChartBtn?: HTMLButtonElement
   private simLoadBtn?: HTMLButtonElement
-  private legend?: HTMLElement
-  /** Stock colouring ([R163]); kept across files. */
-  private colorMode: StockColorMode = 'depth'
+  private chart?: LoadChart
+  /** The load chart is open ([R166]); kept across files. */
+  private chartOpen = false
   private material: Material = materialKc()
-  /** The simulation result (layers or grid), and the height-grid result carrying the loads. */
-  private staticMesh?: StockMesh
-  private loadMesh?: StockMesh
-  private shownMesh?: StockMesh
-  private shownColors?: { mesh: StockMesh, mode: StockColorMode, colors: Float32Array }
+  /** Cutting loads of the current program ([R160]): none yet, being computed, ready or failed. */
+  private loadState: 'none' | 'computing' | 'ready' | 'failed' = 'none'
+  private loadToken = 0
+  /** True while the 3D (grid) stock simulation, which brings the loads with it, is running. */
+  private gridPending = false
+  /** The user's spindle power limit (W) ([R168]). */
+  private limit: number | undefined = loadLimit()
   private simLastPlaying?: boolean
   private readonly player = new SimPlayer({
     getViewer: () => this.viewer,
@@ -135,11 +136,13 @@ class ToolPathDisplay {
 
     this.simBar = this.buildSimBar();
     root.appendChild(this.simBar);
-    this.legend = document.createElement('div');
-    this.legend.id = 'stock-legend';
-    this.legend.className = legendClass.name;
-    this.legend.style.display = 'none';
-    root.appendChild(this.legend);
+    const limitBtn = button('load-limit', '', 'Spindle power limit: tap to change', () => this.editLimit(), '', chartLimitBtnClass);
+    this.chart = new LoadChart({seek: move => this.player.jumpToMove(move)}, limitBtn, {
+      panel: chartPanelClass.name, header: chartHeaderClass.name, op: chartOpClass.name, status: chartStatusClass.name,
+      plot: chartPlotClass.name, canvas: chartCanvasClass.name, cursor: chartCursorClass.name,
+    });
+    this.chart.setLimit(this.limit);
+    root.appendChild(this.chart.element);
     this.player.setProgramLocked(PROGRAM_LOCKED_STATES.includes(currentState.name));
     this.renderSimBar(this.player.getState());
 
@@ -384,16 +387,20 @@ class ToolPathDisplay {
     }
     if (choice.method == 'unsupported' || !stock) {
       this.stock = undefined;
-      this.staticMesh = this.loadMesh = this.shownMesh = this.shownColors = undefined;
+      this.resetLoads();
       this.player.clear();
       viewer.setStock(undefined, undefined);
       this.setStatus('Simulation not supported', false, choice.reason);
       return;
     }
     this.stock = stock;
-    this.staticMesh = this.loadMesh = this.shownMesh = this.shownColors = undefined;
     this.material = materialKc(programMaterial(this.gcodeFile?.content));
     this.player.load(model, stock, simRapidRates());
+    this.resetLoads();
+    this.gridPending = choice.method == 'grid';
+    if (this.chartOpen) {
+      this.startLoads();
+    }
     viewer.setStock(stock, undefined);
     viewer.fit();
     this.setStatus('');
@@ -405,19 +412,18 @@ class ToolPathDisplay {
     // let the browser paint the toolpaths before the simulation runs
     this.preview.simulateLater(30, () => choice.method == 'grid' ? simulateGrid(model, stock, gridOptions) : simulateStock(model, stock), (viewer, mesh) => {
       console.log(`Simulation: ${mesh.millis.toFixed(0)} ms`);
-      this.staticMesh = mesh;
-      this.applyStockColors();
+      viewer.setStock(stock, mesh);
       mesh.warnings.forEach(w => console.warn(`G-code preview: ${w}`));  // the validation reports these
       this.reportSimulationIssues(mesh.issues ?? []);
-      if (mesh.load) {
-        this.setLoadMesh(mesh);
-      } else if (choice.method != 'grid' && gridFits(stock)) {
-        // 2.5D: the cutting loads come from a height grid run in the background ([R160])
-        this.preview.simulateLater(0, () => simulateGrid(model, stock, gridOptions), (_, gridMesh) => {
-          if (gridMesh.load) {
-            this.setLoadMesh(gridMesh);
-          }
-        }, e => console.warn('Cutting load simulation failed', e));
+      if (this.gridPending) {
+        // the 3D simulation brings the cutting loads with it ([R167])
+        this.gridPending = false;
+        if (mesh.load) {
+          this.setLoads(mesh.load);
+        } else if (this.loadState == 'computing') {
+          this.loadState = 'none';
+          this.startLoads();
+        }
       }
     }, (e, current) => {
       console.error(e);
@@ -478,72 +484,91 @@ class ToolPathDisplay {
     return this.issues.filter(i => i.severity == 'error');
   }
 
-  /** The height-grid result with the program's cutting loads arrived ([R160]). */
-  private setLoadMesh(mesh: StockMesh) {
-    this.loadMesh = mesh;
-    this.player.setLoads(mesh.load!.moves);
-    this.applyStockColors();
+  /** Forgets the loads of the previous program and cancels their computation. */
+  private resetLoads() {
+    this.loadToken++;
+    this.loadState = 'none';
+    this.gridPending = false;
+    this.chart?.setData(undefined);
+    this.chart?.setStatus('');
   }
 
-  /** Cycles the stock colouring Depth → Load → Peak load ([R163]). */
-  cycleColorMode() {
-    this.setColorMode(STOCK_COLOR_MODES[(STOCK_COLOR_MODES.indexOf(this.colorMode) + 1) % STOCK_COLOR_MODES.length]);
-  }
-
-  setColorMode(mode: StockColorMode) {
-    this.colorMode = mode;
-    this.applyStockColors();
-  }
-
-  /**
-   * Shows the stock in the current colouring ([R163]): live tiles re-colour in the player; the static
-   * stock is the simulation result in `Depth`, the load-coloured height grid in `Load` / `Peak load`.
-   */
-  private applyStockColors() {
-    this.player.setColorMode(this.colorMode);
-    const viewer = this.viewer;
-    if (viewer && this.stock) {
-      const load = this.loadMesh?.load;
-      let mesh = this.staticMesh;
-      if (this.colorMode != 'depth' && this.loadMesh && load) {
-        const key = this.shownColors;
-        const colors = key && key.mesh == this.loadMesh && key.mode == this.colorMode ? key.colors
-            : stockLoadColors(this.loadMesh.colors, load, this.colorMode);
-        this.shownColors = {mesh: this.loadMesh, mode: this.colorMode, colors};
-        mesh = this.shownMesh?.colors == colors ? this.shownMesh : {...this.loadMesh, colors};
-      }
-      if (mesh && mesh != this.shownMesh) {
-        this.shownMesh = mesh;
-        viewer.setStock(this.stock, mesh);
-      }
-    }
-    this.renderLegend();
+  private setLoads(loads: MoveLoads) {
+    this.loadState = 'ready';
+    this.player.setLoads(loads);
+    const model = this.player.program, timeline = this.player.timeline;
+    this.chart?.setData(model && timeline ? chartData(model, loads, timeline) : undefined);
+    this.chart?.setStatus('');
     this.renderSimBar(this.player.getState());
   }
 
-  /** The load colour legend ([P7]) in `Load` / `Peak load` while the loads are known. */
-  private renderLegend() {
-    const legend = this.legend;
-    if (!legend) {
+  /** Shows or hides the load chart; the first opening computes the loads ([R166], [R167]). */
+  toggleLoadChart() {
+    this.chartOpen = !this.chartOpen;
+    if (this.chartOpen && this.loadState == 'none') {
+      this.startLoads();
+    }
+    this.renderSimBar(this.player.getState());
+    if (this.chartOpen) {
+      this.chart?.redraw();
+    }
+  }
+
+  /**
+   * Computes the cutting loads in the background ([R167]): a height-grid simulation with progress, or,
+   * while the 3D stock simulation is still running, its result.
+   */
+  private startLoads() {
+    const model = this.model, stock = this.stock;
+    if (!model || !stock || this.loadState == 'computing' || this.loadState == 'ready') {
       return;
     }
-    const loads = this.player.moveLoads;
-    const show = this.colorMode != 'depth' && !!loads && !!this.stock;
-    legend.style.display = show ? '' : 'none';
-    if (!show || !loads) {
+    this.loadState = 'computing';
+    this.chart?.setStatus('Computing load\u2026');
+    if (this.gridPending) {
       return;
     }
-    const title = panel('', legendTitleClass, `${STOCK_COLOR_LABELS[this.colorMode]} (W)`);
-    const rows = loadLegend(loads.scaleMax).map(({label, color}) => {
-      const swatch = document.createElement('span');
-      swatch.className = legendSwatchClass.name;
-      swatch.style.background = `rgb(${color.map(c => Math.round(c * 255)).join(', ')})`;
-      const row = panel('', legendRowClass);
-      row.append(swatch, label);
-      return row;
+    if (!gridFits(stock)) {
+      this.loadState = 'failed';
+      this.chart?.setStatus('Load not available: stock too large');
+      return;
+    }
+    const token = ++this.loadToken;
+    simulateGrid(model, stock, {
+      material: this.material, rapid: simRapidRates(),
+      onProgress: f => {
+        if (token == this.loadToken) {
+          this.chart?.setStatus(`Computing load\u2026 ${Math.round(f * 100)}%`);
+        }
+      },
+    }).then(mesh => {
+      if (token != this.loadToken) {
+        return;
+      }
+      if (mesh.load) {
+        this.setLoads(mesh.load);
+      } else {
+        this.loadState = 'failed';
+        this.chart?.setStatus('Load not available');
+      }
+    }, e => {
+      if (token == this.loadToken) {
+        console.warn('Cutting load simulation failed', e);
+        this.loadState = 'failed';
+        this.chart?.setStatus('Load not available');
+      }
     });
-    const material = panel('', legendTitleClass, `${loads.material.name} \u00b7 kc ${loads.material.kc}`);
-    legend.replaceChildren(title, ...rows, material);
+  }
+
+  /** Edits the spindle power limit with the numpad; blank or 0 clears it ([R168]). */
+  private editLimit() {
+    new Numpad(NumpadType.FLOAT, () => this.limit ? '' + this.limit : '', s => {
+      const v = Number(s);
+      this.limit = s.trim() != '' && isFinite(v) && v > 0 ? v : undefined;
+      saveLimit(this.limit);
+      this.chart?.setLimit(this.limit);
+      this.renderSimBar(this.player.getState());
+    });
   }
 
   /** The worst moves by load ([R165]); tapping one jumps live playback to it. */
@@ -576,7 +601,7 @@ class ToolPathDisplay {
         shell.close();
         this.player.jumpToMove(s.moveIndex);
       }, '', hotSpotRowClass);
-      row.style.borderLeft = `0.5em solid ${loadCss(s.power, loads.scaleMax)}`;
+      row.style.borderLeft = `0.5em solid ${loadCss(s.power, this.limit ?? loads.scaleMax)}`;
       body.append(row);
     }
   }
@@ -693,13 +718,13 @@ class ToolPathDisplay {
     const reset = button('sim-reset', 'Done', 'Return to finished stock',
       () => this.player.stop(), '', simResetBtnClass);
 
-    const color = button('sim-color', STOCK_COLOR_LABELS[this.colorMode], 'Stock colour: depth, load or peak load',
-      () => this.cycleColorMode(), '', simColorBtnClass);
+    const chart = button('sim-load-chart', 'Load', 'Show the cutting load chart',
+      () => this.toggleLoadChart(), '', simChartBtnClass);
     const load = button('sim-load', '', 'Cutting load of the current move; tap for the hot spots',
       () => this.openHotSpots(), '', simLoadBtnClass);
 
-    bar.append(prev, play, next, speed, scrub, info, color, load, reset);
-    this.simColorBtn = color;
+    bar.append(prev, play, next, speed, scrub, info, chart, load, reset);
+    this.simChartBtn = chart;
     this.simLoadBtn = load;
     this.simPrevBtn = prev;
     this.simPlayBtn = play;
@@ -717,8 +742,12 @@ class ToolPathDisplay {
       return;
     }
     this.simBar.style.display = state.available ? '' : 'none';
+    const chartShown = state.available && this.chartOpen;
+    if (this.chart) {
+      this.chart.element.style.display = chartShown ? '' : 'none';
+    }
     if (this.viewer) {
-      const targetReserved = state.available ? 54 : 0;
+      const targetReserved = state.available ? (chartShown ? 54 + CHART_HEIGHT : 54) : 0;
       if (this.viewer.reservedBottom != targetReserved) {
         this.viewer.reservedBottom = targetReserved;
       }
@@ -757,11 +786,10 @@ class ToolPathDisplay {
     if (this.simNextBtn) {
       this.simNextBtn.disabled = state.opCount == 0;
     }
-    if (this.simColorBtn) {
-      this.simColorBtn.style.display = state.hasLoads ? '' : 'none';
-      this.simColorBtn.textContent = STOCK_COLOR_LABELS[state.colorMode];
-      setToggled(this.simColorBtn, state.colorMode != 'depth');
+    if (this.simChartBtn) {
+      setToggled(this.simChartBtn, this.chartOpen);
     }
+    this.chart?.setCursor(state.active ? state.currentTimeSec : undefined);
     if (this.simLoadBtn) {
       this.simLoadBtn.style.display = state.hasLoads ? '' : 'none';
       const power = state.load ? formatWatts(state.load.power) : '\u2014 W';
@@ -770,7 +798,7 @@ class ToolPathDisplay {
       if (this.simLoadBtn.textContent != text) {
         this.simLoadBtn.textContent = text;
       }
-      this.simLoadBtn.style.background = state.load ? loadCss(state.load.power, state.loadMax) : '';
+      this.simLoadBtn.style.background = state.load ? loadCss(state.load.power, this.limit ?? state.loadMax) : '';
       this.simLoadBtn.style.color = state.load ? '#000' : '';
     }
   }
@@ -788,8 +816,7 @@ class ToolPathDisplay {
     this.lastSimWarnings = '';
     programModelChannel.sendEvent();
     this.stock = undefined;
-    this.staticMesh = this.loadMesh = this.shownMesh = this.shownColors = undefined;
-    this.renderLegend();
+    this.resetLoads();
     this.viewer?.setModel(undefined);
     this.setStatus('');
   }
@@ -999,7 +1026,10 @@ const simInfoClass = cssClass("simInfo", css`
   flex-shrink: 1;
 `)
 
-const simColorBtnClass = cssClass("simColorBtn", css`
+/** Height (px) of the load chart panel above the playback bar ([R166]). */
+const CHART_HEIGHT = 118;
+
+const simChartBtnClass = cssClass("simChartBtn", css`
   width: auto;
   min-width: 64px;
   height: 36px;
@@ -1023,40 +1053,79 @@ const simLoadBtnClass = cssClass("simLoadBtn", css`
   font-variant-numeric: tabular-nums;
 `)
 
-const legendClass = cssClass("stockLegend", css`
+const chartPanelClass = cssClass("loadChart", css`
   position: absolute;
-  top: 0.4em;
-  right: 0.4em;
-  z-index: 1;
+  left: 8px;
+  right: 8px;
+  bottom: 62px;
+  height: 110px;  /* CHART_HEIGHT - 8 */
+  z-index: 2;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 0.3em 0.5em;
-  font-size: var(--text-small);
-  color: var(--text);
-  background: var(--panel-bg);
-  opacity: 0.9;
-  border-radius: 4px;
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
 `)
 
-const legendTitleClass = cssClass("stockLegendTitle", css`
-  font-weight: 600;
-  white-space: nowrap;
-`)
-
-const legendRowClass = cssClass("stockLegendRow", css`
+const chartHeaderClass = cssClass("loadChartHeader", css`
   display: flex;
   align-items: center;
-  gap: 0.4em;
+  gap: 8px;
+  height: 28px;
+  font-size: var(--text-small);
+  color: var(--text);
 `)
 
-const legendSwatchClass = cssClass("stockLegendSwatch", css`
-  display: inline-block;
-  width: 1.2em;
-  height: 0.9em;
-  border-radius: 2px;
+const chartOpClass = cssClass("loadChartOp", css`
+  flex: 1 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+`)
+
+const chartStatusClass = cssClass("loadChartStatus", css`
+  white-space: nowrap;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+`)
+
+const chartLimitBtnClass = cssClass("loadChartLimit", css`
+  width: auto;
+  height: 26px;
+  padding: 0 8px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  font-size: var(--text-small);
+  color: #d93636;
+  font-variant-numeric: tabular-nums;
+`)
+
+const chartPlotClass = cssClass("loadChartPlot", css`
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+`)
+
+const chartCanvasClass = cssClass("loadChartCanvas", css`
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: pointer;
+`)
+
+const chartCursorClass = cssClass("loadChartCursor", css`
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #d400d4;
+  pointer-events: none;
 `)
 
 const hotSpotsClass = cssClass("hotSpots", css`

@@ -262,7 +262,7 @@ describe('SimPlayer [R156] [R157]', () => {
   });
 });
 
-describe('SimPlayer cutting load [R163] [R164] [R165]', () => {
+describe('SimPlayer cutting load [R164] [R165] [R166]', () => {
   /** Distinct per-move loads: power i + 1 W, MRR 10 × that. */
   function fakeLoads(n: number): MoveLoads {
     const power = Float32Array.from({length: n}, (_, i) => i + 1);
@@ -323,19 +323,17 @@ describe('SimPlayer cutting load [R163] [R164] [R165]', () => {
     expect(player.getState().load!.moveIndex).toBe(target - 4);
   });
 
-  test('[R163] the colour mode re-meshes the live tiles and reaches new simulators', () => {
-    const {viewer, player} = makeHarness();
+  test('[R166] the chart reads the program and the playback timeline from the player', () => {
+    const {player} = makeHarness();
     const model = buildModel(MULTI_OP, ORIGIN);
     player.load(model, STOCK);
-    player.setColorMode('load');
-    expect(player.getState().colorMode).toBe('load');
+    expect(player.program).toBe(model);
+    const timeline = player.timeline!;
+    expect(timeline.cumulative).toHaveLength(model.moves.length);
+    expect(timeline.total).toBeCloseTo(player.getState().totalTimeSec, 9);
+    // a new program drops the loads of the previous one
     player.setLoads(fakeLoads(model.moves.length));
-    player.nextOp();
-    expect(player.simulator!.columnLoad(20, 10)).toBeGreaterThan(0);  // X20 Y10 cut by the Rough pass
-    (viewer.updateLiveStockTile as jest.Mock).mockClear();
-    player.setColorMode('peak');
-    expect((viewer.updateLiveStockTile as jest.Mock).mock.calls.length).toBe(player.simulator!.tileCount);
-    player.setColorMode('peak');  // unchanged: nothing to do
-    expect((viewer.updateLiveStockTile as jest.Mock).mock.calls.length).toBe(player.simulator!.tileCount);
+    player.load(model, STOCK);
+    expect(player.getState().hasLoads).toBe(false);
   });
 });

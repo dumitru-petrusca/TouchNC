@@ -2,7 +2,7 @@ import {GCodeModel, Move, Tool} from './gcodeModel';
 import {StockBox} from './stockBox';
 import {CutterPose, DexelSimulator, DexelTileMesh} from './dexelSim';
 import {DEFAULT_RAPID, estimateJobTime, JobTime, RapidRates} from './jobTime';
-import {MoveLoads, StockColorMode} from './cutLoad';
+import {MoveLoads} from './cutLoad';
 
 /**
  * Playback controller for live animated stock-removal simulation on the Program tab ([R156], [R157]).
@@ -49,8 +49,6 @@ export interface SimPlayerState {
   opCount: number
   /** Name of the current operation. */
   opName: string
-  /** Stock colouring ([R163]). */
-  colorMode: StockColorMode
   /** True when cutting loads are known for the program ([R160]). */
   hasLoads: boolean
   /** Load of the current move while playback is active ([R164]). */
@@ -92,7 +90,6 @@ export class SimPlayer {
   private rafId?: number
   private lastFrameMs = 0
   private loads?: MoveLoads
-  private colorMode: StockColorMode = 'depth'
   private currentMove = 0
 
   private readonly now: () => number
@@ -155,13 +152,9 @@ export class SimPlayer {
     this.load(undefined, undefined);
   }
 
-  /** Sets the program's per-move cutting loads ([R160]) for the gauge and load colours. */
+  /** Sets the program's per-move cutting loads ([R160]) for the gauge, the chart and the hot spots. */
   setLoads(loads: MoveLoads | undefined) {
     this.loads = loads && this.model && loads.power.length == this.model.moves.length ? loads : undefined;
-    if (this.sim) {
-      this.sim.setMoveLoads(this.loads?.power, this.loads?.scaleMax);
-      this.flushTiles();
-    }
     this.emit();
   }
 
@@ -169,35 +162,20 @@ export class SimPlayer {
     return this.loads;
   }
 
-  /** Switches the live stock colouring ([R163]), re-meshing the live tiles. */
-  setColorMode(mode: StockColorMode) {
-    if (mode == this.colorMode) {
-      return;
-    }
-    this.colorMode = mode;
-    if (this.sim) {
-      this.sim.setColorMode(mode);
-      this.flushTiles();
-    }
-    this.emit();
+  /** The loaded program (for the load chart). */
+  get program(): GCodeModel | undefined {
+    return this.model;
   }
 
-  private flushTiles() {
-    const viewer = this.hooks.getViewer();
-    if (viewer && this.sim) {
-      for (const tile of this.sim.flushDirtyTiles()) {
-        viewer.updateLiveStockTile(tile);
-      }
-    }
+  /** The playback timeline: cumulative time (s) at the end of each move, rapids slowed ([R156]). */
+  get timeline(): JobTime | undefined {
+    return this.jobTime;
   }
 
   private newSimulator(): DexelSimulator {
     return new DexelSimulator(this.model!, this.stock!, {
       rapidRates: this.rapidRates,
       cellSize: this.hooks.cellSize,
-      moveLoads: this.loads?.power,
-      loadMax: this.loads?.scaleMax,
-      colorMode: this.colorMode,
     });
   }
 
@@ -328,7 +306,6 @@ export class SimPlayer {
       opIndex: opIdx,
       opCount: ops.length,
       opName: ops[opIdx]?.name ?? '',
-      colorMode: this.colorMode,
       hasLoads: !!loads,
       loadMax: loads?.scaleMax ?? 1,
       ...(loads && this.active ? {

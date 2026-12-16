@@ -3,13 +3,9 @@ import {GCodeModel} from './gcodeModel';
 /**
  * Cutting load estimate per move ([R160]–[R162]): removed volume from the height-grid simulation,
  * the move's duration from its feed, and from those the material removal rate (MRR) and the
- * spindle power P = MRR × kc. Also the load colour ramp and legend ([P7]) and the worst moves
- * ("hot spots", [R165]).
+ * spindle power P = MRR × kc. Also the gauge's colour ramp ([P8]) and the worst moves ("hot
+ * spots", [R165]).
  */
-
-export type StockColorMode = 'depth' | 'load' | 'peak';
-export const STOCK_COLOR_MODES: StockColorMode[] = ['depth', 'load', 'peak'];
-export const STOCK_COLOR_LABELS: Record<StockColorMode, string> = {depth: 'Depth', load: 'Load', peak: 'Peak load'};
 
 export interface Material {
   name: string
@@ -120,7 +116,7 @@ export const LOAD_COLORS = {
   high: [0.86, 0.15, 0.15] as [number, number, number],  // red
 };
 
-/** Green → yellow → red for 0 → max / 2 → max and above ([P7]). */
+/** Green → yellow → red for 0 → max / 2 → max and above ([P8]). */
 export function loadColor(watts: number, max: number, out: [number, number, number] = [0, 0, 0]): [number, number, number] {
   const t = max > 0 ? Math.max(0, Math.min(1, watts / max)) : 0;
   const [a, b, u] = t < 0.5 ? [LOAD_COLORS.low, LOAD_COLORS.mid, t * 2] : [LOAD_COLORS.mid, LOAD_COLORS.high, t * 2 - 1];
@@ -134,14 +130,6 @@ export function loadColor(watts: number, max: number, out: [number, number, numb
 export function loadCss(watts: number, max: number): string {
   const [r, g, b] = loadColor(watts, max);
   return `rgb(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)})`;
-}
-
-/** Legend for the load scale ([P7]): 0, 25 %, 50 %, 75 % and ≥ max, in whole watts. */
-export function loadLegend(max: number): { label: string, color: [number, number, number] }[] {
-  return [0, 0.25, 0.5, 0.75, 1].map(f => ({
-    label: `${f == 1 ? '\u2265' : ''}${Math.round(f * max)}`,
-    color: loadColor(f * max, max),
-  }));
 }
 
 export const formatWatts = (w: number) => `${Math.round(w)} W`;
@@ -175,37 +163,4 @@ export function hotSpots(model: GCodeModel, loads: MoveLoads, n = 5): HotSpot[] 
     engagement: loads.engagement[i],
     opName: ops.find(o => i >= o.startMove && i < o.endMove)?.name ?? '',
   }));
-}
-
-/** Per grid cell load of the height-grid stock ([R163]); -1 = never cut. */
-export interface StockLoad {
-  moves: MoveLoads
-  nx: number
-  ny: number
-  cellLoad: Float32Array
-  cellPeak: Float32Array
-}
-
-/**
- * Vertex colours of a height-grid mesh for a colour mode: the depth colours, or with the first
- * `nx × ny` vertices (the grid cells) that were cut coloured by their last or peak load ([R163]).
- */
-export function stockLoadColors(depthColors: Float32Array, load: StockLoad, mode: StockColorMode, max = load.moves.scaleMax): Float32Array {
-  if (mode == 'depth') {
-    return depthColors;
-  }
-  const out = new Float32Array(depthColors);
-  const cells = mode == 'peak' ? load.cellPeak : load.cellLoad;
-  const n = Math.min(load.nx * load.ny, cells.length, out.length / 3);
-  const c: [number, number, number] = [0, 0, 0];
-  for (let v = 0; v < n; v++) {
-    const w = cells[v];
-    if (w >= 0) {
-      loadColor(w, max, c);
-      out[3 * v] = c[0];
-      out[3 * v + 1] = c[1];
-      out[3 * v + 2] = c[2];
-    }
-  }
-  return out;
 }

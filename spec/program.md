@@ -13,17 +13,20 @@
 ### 3D viewer toolbar and stock settings
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U30] | 3D canvas container | `#toolpath` | [R40], [R52], [R53], [R54], [R156], [R163] |
+| [U30] | 3D canvas container | `#toolpath` | [R40], [R52], [R53], [R54], [R156] |
 | [U31] | Camera view buttons | `Top view` | [R52] |
 | [U32] | Fit drawing button | `Centre and fit the drawing` | [R52] |
 | [U33] | Layer visibility toggles | `Show toolpaths` | [R53] |
 | [U34] | Stock simulation toggle | `Show the stock after material removal` | [R55], [R56] |
 | [U35] | Stock settings dialog | `Stock and simulation settings` | [R54], [R55], [R56], [R57] |
-| [U71] | Simulation playback bar | `#sim-bar` | [R155], [R156], [R157], [R163], [R164] |
-| [U72] | Stock colour toggle | `#sim-color` | [R163], [R164] |
-| [U73] | Cutting load gauge | `#sim-load` | [R164], [R165] |
-| [U74] | Hot spots dialog | `Hot spots` | [R164], [R165] |
-| [U75] | Load legend | `#stock-legend` | [R163] |
+| [U71] | Simulation playback bar | `#sim-bar` | [R155], [R156], [R157], [R164], [R166] |
+| [U72] | (removed 2026-12-16: replaced by [R166]) |  |  |
+| [U73] | Cutting load gauge | `#sim-load` | [R164], [R165], [R167] |
+| [U74] | Hot spots dialog | `Hot spots` | [R164], [R165], [R167] |
+| [U75] | (removed 2026-12-16: replaced by [R166]) |  |  |
+| [U76] | Load chart button | `#sim-load-chart` | [R166], [R167] |
+| [U77] | Load chart | `#load-chart` | [R166], [R167], [R168] |
+| [U78] | Spindle limit button | `#load-limit` | [R168] |
 
 ## Behavior
 ### Loading, safety guards, running and overrides
@@ -224,24 +227,44 @@
   - [E91] ([R157], [I1]): dry-run playback running in `Idle`, controller enters `Run` → dry-run
     playback stops, `#sim-bar` hides, passive live Dexel carving tracks live machine position and SD
     progress, and returning to `Idle` restores static finished stock and `#sim-bar`.
-- [R163] Once the program's cutting loads are known ([R160]), [U72] shows in [U71] and cycles the
-  stock colouring `Depth` (default, [P4]) → `Load` → `Peak load`. In `Load` / `Peak load` the static
-  stock is the height grid (also for 2.5D programs, so without undercuts) with each cut cell in the
-  [P7] colour of its last / peak load, and live Dexel tiles ([R155]) colour each column's top cap by
-  the load of the move that last lowered it (or its peak) as playback cuts; walls keep [P4]. [U75]
-  shows in those modes.
-  - [E98] ([R163]): `Load` mode, playing [E95] → the slot's cells turn the colour of `140 W` as they
-    are cut, the plunge disc keeps `79 W`; `Depth` restores the [P4] colours.
-- [R164] [U73] (in [U71], shown with [U72]) reads `<P> W · <MRR> mm³/min` for the move being cut
-  while playback is active, on its [P7] colour, and `— W` otherwise; tapping it opens [U74].
-  - [E99] ([R164]): playing [E95] during the slot move → `140 W · 12000 mm³/min` (rounded) on
-    yellow-green; after `#sim-reset` → `— W`.
+- [R163] (removed 2026-12-16: replaced by [R166])
+- [R164] Once the program's cutting loads are known ([R160], [R167]), [U73] shows in [U71] and reads
+  `<P> W · <MRR> mm³/min` for the move being cut while playback is active, on its [P8] colour, and
+  `— W` otherwise; tapping it opens [U74].
+  - [E99] ([R164]): playing [E95] during the slot move → `140 W · 12000 mm³/min` (rounded); after
+    `#sim-reset` → `— W`.
 - [R165] [U74] lists up to `5` moves with the highest `P > 0`, highest first, as
   `Line <n> · <P> W · <MRR> mm³/min · ae <x>% · <op name>` (`ae` only for moves with an XY length,
   op name when known), or `No cutting load`. Tapping a row closes it, pauses and jumps live playback
   to the start of that move.
   - [E100] ([R165]): [E95] → `Line 5 · 140 W · 12000 mm³/min · ae 100%` then `Line 4 · 79 W · …`;
     tapping line 5 puts the cutter at `X10 Y25 Z-2` with playback paused.
+- [R166] [U76] (`Load`, in [U71]) shows or hides [U77] above [U71]: a strip chart of `P` (y, from
+  `0` to `10 %` above the peak or the limit) against playback time (x, [R156] timeline), the highest
+  `P` per pixel column drawn as bars, each operation a shaded band whose name shows in the chart's
+  header under the pointer or the last tap, and a cursor at the playback time while playback is
+  active. Tapping or dragging on it jumps playback to the start of the move at that time ([R165]).
+  - [E98] (removed 2026-12-16: replaced by [R166])
+  - [E102] ([R166]): [U77] open on a two-op program, tapping at `75 %` of its width → playback
+    pauses at the start of the move running at `75 %` of the time, the header names op 2, the cursor
+    at `75 %`.
+- [R167] Loads are computed on demand: 2.5D programs ([R55]) start a background height grid only
+  when [U77] is first opened (or a program is loaded while it is open), showing
+  `Computing load… <n>%` in its header until done; 3D programs ([R56]) take them from their stock
+  simulation (`Computing load…` until it finishes). [U73] and [U74] appear once loads are known. A
+  stock too large for the grid shows `Load not available: stock too large`.
+  Timing: asynchronous (Web Worker); progress updates at least every `2 %` of the toolpath.
+  Order: the chart, [U73] and [U74] update together when the result arrives.
+  Overlap: loading another program, or changing the stock, discards a computation in progress.
+  Failure: a failed computation shows `Load not available`; playback is unaffected.
+  - [E103] ([R167]): loading a 2.5D program runs no height grid; tapping `Load` starts it, the
+    header shows `Computing load… 0%` … and then the chart, [U73] and [U74].
+- [R168] [U78] in [U77]'s header reads `Limit <W> W` (or `Set limit`); tapping it opens the float
+  numpad ([R38]) to set the spindle power limit (blank or `0` clears it), stored in
+  `localStorage['touchnc.spindleLimitW']`. With a limit, [U77] draws it as a line and the part of
+  each bar above it red ([P8]), and the gauge ([R164]) ramps up to it.
+  - [E104] ([R168]): entering `100` → [U78] reads `Limit 100 W`, `touchnc.spindleLimitW` is `100`,
+    bars above `100 W` turn red, and a reload keeps the limit.
 
 ## Flows
 ### [F3] Load, validate, run and override an SD card CNC program

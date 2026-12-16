@@ -193,6 +193,18 @@ describe('simulateGrid in a Web Worker', () => {
     expect(worker.received.segs.length).toBe(buildGridInput(m, STOCK).input.segs.length);
   });
 
+  test('[R167] [R160] the worker reports progress and returns the per-move loads', async () => {
+    const m = model();
+    const progress: number[] = [];
+    const mesh = await simulateGrid(m, STOCK, {onProgress: f => progress.push(f)});
+    expect(progress.length).toBeGreaterThan(1);
+    expect(progress[0]).toBe(0);
+    expect(progress[progress.length - 1]).toBe(1);
+    expect([...progress].sort((a, b) => a - b)).toEqual(progress);
+    expect(mesh.load!.volume).toHaveLength(m.moves.length);
+    expect(mesh.load!.volume.reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
+  });
+
   test('round stock and warnings pass through the worker', async () => {
     const round: StockBox = {x0: -2, y0: -2, x1: 2, y1: 2, top: 0, bottom: -1, round: true};
     const m = buildModel('(TOOL T1 D=1)\nG0 X0 Y0\nG1 Z-1.5\nG0 X1\n', origin());

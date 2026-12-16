@@ -73,7 +73,8 @@ jest.mock('../ui/numpad', () => {
 });
 
 import type {GCodeFile} from '../events/eventbus';
-import {loadColor, loadCss} from './cutLoad';
+import {loadCss} from './cutLoad';
+import {LIMIT_KEY, moveAtTime} from './loadChart';
 
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
@@ -206,7 +207,7 @@ describe('ToolPathDisplay element and viewer', () => {
     expect(root.id).toBe('preview');
     expect(root.children).toHaveLength(4);
     expect((root.querySelector('#sim-bar') as HTMLElement).style.display).toBe('none');
-    expect((root.querySelector('#stock-legend') as HTMLElement).style.display).toBe('none');
+    expect((root.querySelector('#load-chart') as HTMLElement).style.display).toBe('none');
     expect(mockViewers).toHaveLength(0);
     document.body.appendChild(root);
     await jest.advanceTimersByTimeAsync(20);
@@ -971,88 +972,178 @@ describe('live simulation playback bar [U71] [R156] [R157]', () => {
   });
 });
 
-describe('cutting load colours, gauge and hot spots [R163] [R164] [R165]', () => {
-  const SLOT = [
+describe('cutting load chart, gauge and hot spots [R164] [R165] [R166] [R167] [R168]', () => {
+  const PROGRAM = (tool: string) => [
     '(STOCK L=100 W=50 H=10)',
-    '(TOOL T1 TYPE=BALL D=10)',
+    `(TOOL T1 TYPE=${tool} D=10)`,
     'G21 G90',
     'M3 S10000',
+    '(OP Plunge)',
     'G0 Z5',
     'G0 X10 Y25',
     'G1 Z-2 F300',
+    '(OP Slot)',
     'G1 X60 F600',
     'G0 Z5',
     'M5',
     'M30',
   ].join('\n');
+  const BALL_SLOT = PROGRAM('BALL');   // 3D: loads come with the stock simulation
+  const FLAT_SLOT = PROGRAM('FLAT');   // 2.5D: loads computed on demand
 
-  /** A grid mesh with loads: 70 W for line 7 (plunge), 80 W for line 8 (slot); 2 cells (last 40 W / peak 80 W, never cut). */
-  function meshWithLoads(model: any) {
+  /** Loads: 70 W for the plunge (line 8), 80 W for the slot (line 10). */
+  function fakeLoads(model: any) {
     const n = model.moves.length;
-    const power = Float32Array.from(model.moves, (m: any) => m.line == 8 ? 80 : m.line == 7 ? 70 : 0);
-    const loads = {
+    const power = Float32Array.from(model.moves, (m: any) => m.line == 10 ? 80 : m.line == 8 ? 70 : 0);
+    return {
       material: {name: '6061 aluminium', kc: 0.7}, volume: Float64Array.from(power), seconds: new Float64Array(n).fill(1),
-      mrr: power.map(p => p * 100), power, engagement: Float32Array.from(model.moves, (m: any) => m.line == 8 ? 1 : 0),
+      mrr: power.map(p => p * 100), power, engagement: Float32Array.from(model.moves, (m: any) => m.line == 10 ? 1 : 0),
       scaleMax: 80,
     };
-    return {
-      ...MESH, positions: new Float32Array(9), colors: new Float32Array(9).fill(0.5),
-      load: {moves: loads, nx: 2, ny: 1, cellLoad: Float32Array.of(40, -1), cellPeak: Float32Array.of(80, -1)},
-    };
   }
+  const gridMesh = (model: any) => ({...MESH, load: fakeLoads(model)});
 
-  test('[E98] [R163] [P7] the colour toggle cycles Depth / Load / Peak load, recolours the stock and shows the legend', async () => {
-    mockSimulateGrid.mockImplementation((model: any) => Promise.resolve(meshWithLoads(model)));
-    const {root, viewer, display} = await mounted(SLOT);
-    const color = root.querySelector('#sim-color') as HTMLButtonElement;
-    const legend = root.querySelector('#stock-legend') as HTMLElement;
-    expect(color.style.display).toBe('none');  // loads not known yet
+  beforeEach(() => localStorage.clear());
+
+  test('[E103] [R167] 2.5D: no load simulation on program load; opening the chart starts it with progress', async () => {
+    let resolve!: (m: any) => void;
+    let options: any;
+    mockSimulateGrid.mockImplementation((model: any, stock: any, opts: any) => {
+      options = opts;
+      return new Promise(r => resolve = () => r(gridMesh(model)));
+    });
+    const {root, viewer} = await mounted(FLAT_SLOT + '\n(MATERIAL 304 stainless)');
     await runSimulation();
-    expect(color.style.display).toBe('');
-    expect(color.textContent).toBe('Depth');
-    expect(legend.style.display).toBe('none');
-    const depthMesh = viewer.setStock.mock.calls.slice(-1)[0][1];
-    expect(depthMesh.colors[0]).toBe(0.5);
+    await runSimulation();
+    expect(mockSimulateStock).toHaveBeenCalledTimes(1);
+    expect(mockSimulateGrid).not.toHaveBeenCalled();
+    const chartBtn = root.querySelector('#sim-load-chart') as HTMLButtonElement;
+    const chart = root.querySelector('#load-chart') as HTMLElement;
+    const gauge = root.querySelector('#sim-load') as HTMLButtonElement;
+    const status = root.querySelector('#load-chart-status') as HTMLElement;
+    expect(chartBtn.textContent).toBe('Load');
+    expect(chart.style.display).toBe('none');
+    expect(gauge.style.display).toBe('none');
 
-    color.click();
-    expect(color.textContent).toBe('Load');
-    expect(isToggled(color)).toBe(true);
-    expect(legend.style.display).toBe('');
-    expect(legend.textContent).toContain('Load (W)');
-    expect(legend.textContent).toContain('\u226580');
-    expect(legend.textContent).toContain('6061 aluminium \u00b7 kc 0.7');
-    const loadMesh = viewer.setStock.mock.calls.slice(-1)[0][1];
-    const yellow = loadColor(40, 80);
-    expect([...loadMesh.colors.slice(0, 3)].map(v => +v.toFixed(4))).toEqual(yellow.map(v => +v.toFixed(4)));
-    expect(loadMesh.colors[3]).toBe(0.5);  // never cut: depth colour
+    chartBtn.click();
+    expect(isToggled(chartBtn)).toBe(true);
+    expect(chart.style.display).toBe('');
+    expect(viewer.reservedBottom).toBeGreaterThan(54);
+    expect(mockSimulateGrid).toHaveBeenCalledTimes(1);
+    expect(options.material.kc).toBe(2.5);
+    expect(status.textContent).toBe('Computing load\u2026');
+    options.onProgress(0.42);
+    expect(status.textContent).toBe('Computing load\u2026 42%');
+    resolve(undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(status.textContent).toBe('');
+    expect(gauge.style.display).toBe('');
+    expect(gauge.textContent).toBe('\u2014 W');
 
-    color.click();
-    expect(color.textContent).toBe('Peak load');
-    expect(legend.textContent).toContain('Peak load (W)');
-    const peakMesh = viewer.setStock.mock.calls.slice(-1)[0][1];
-    expect(peakMesh.colors[0]).toBeCloseTo(loadColor(80, 80)[0], 4);
+    // closing and reopening does not compute again
+    chartBtn.click();
+    expect(chart.style.display).toBe('none');
+    expect(viewer.reservedBottom).toBe(54);
+    chartBtn.click();
+    expect(mockSimulateGrid).toHaveBeenCalledTimes(1);
+  });
 
-    // playback takes the mode: the live tiles are coloured by load
-    (root.querySelector('#sim-next-op') as HTMLButtonElement).click();
-    expect(display.simPlayer().getState().colorMode).toBe('peak');
+  test('[R167] 3D: the loads come with the stock simulation, without a second grid run', async () => {
+    mockSimulateGrid.mockImplementation((model: any) => Promise.resolve(gridMesh(model)));
+    const {root} = await mounted(BALL_SLOT);
+    const status = root.querySelector('#load-chart-status') as HTMLElement;
+    (root.querySelector('#sim-load-chart') as HTMLButtonElement).click();
+    expect(status.textContent).toBe('Computing load\u2026');  // the 3D simulation is still running
+    await runSimulation();
+    expect(mockSimulateGrid).toHaveBeenCalledTimes(1);
+    expect(status.textContent).toBe('');
+    expect((root.querySelector('#sim-load') as HTMLElement).style.display).toBe('');
+  });
 
-    color.click();
-    expect(color.textContent).toBe('Depth');
-    expect(legend.style.display).toBe('none');
-    expect(viewer.setStock.mock.calls.slice(-1)[0][1]).toBe(depthMesh);
+  test('[R167] a stock too large for the grid says so', async () => {
+    const {root} = await mounted(FLAT_SLOT.replace('(STOCK L=100 W=50 H=10)', '(STOCK L=3000 W=3000 H=10)'));
+    await runSimulation();
+    (root.querySelector('#sim-load-chart') as HTMLButtonElement).click();
+    expect((root.querySelector('#load-chart-status') as HTMLElement).textContent).toBe('Load not available: stock too large');
+    expect(mockSimulateGrid).not.toHaveBeenCalled();
+  });
+
+  test('[E102] [R166] the cursor follows playback; tapping or dragging seeks to that move and names its op', async () => {
+    mockSimulateGrid.mockImplementation((model: any) => Promise.resolve(gridMesh(model)));
+    const {root, display} = await mounted(BALL_SLOT);
+    await runSimulation();
+    (root.querySelector('#sim-load-chart') as HTMLButtonElement).click();
+    const cursor = root.querySelector('#load-chart-cursor') as HTMLElement;
+    const canvas = root.querySelector('#load-chart-canvas') as HTMLCanvasElement;
+    const op = root.querySelector('#load-chart-op') as HTMLElement;
+    expect(cursor.style.display).toBe('none');  // playback not active
+
+    const player = display.simPlayer();
+    const timeline = player.timeline!;
+    player.play();
+    player.scrubFraction(0.5);
+    expect(cursor.style.display).toBe('');
+    expect(parseFloat(cursor.style.left)).toBeCloseTo(player.getState().currentTimeSec / timeline.total * 100, 2);
+    player.scrubFraction(0.9);
+    expect(parseFloat(cursor.style.left)).toBeCloseTo(90, 1);
+
+    canvas.getBoundingClientRect = () => ({left: 100, width: 200, top: 0, height: 80, right: 300, bottom: 80, x: 100, y: 0, toJSON() {}}) as DOMRect;
+    canvas.dispatchEvent(new MouseEvent('pointerdown', {clientX: 110}));  // 5 %: the plunge op
+    const plungeMove = moveAtTime(timeline.cumulative, 0.05 * timeline.total);
+    expect(player.isPlaying).toBe(false);
+    expect(player.getState().load!.moveIndex).toBe(plungeMove);
+    expect(op.textContent).toBe(player.program!.operations.find((o: any) => plungeMove >= o.startMove && plungeMove < o.endMove)!.name);
+    // dragging to 75 % lands in the slot
+    canvas.dispatchEvent(new MouseEvent('pointermove', {clientX: 250}));
+    const slotMove = moveAtTime(timeline.cumulative, 0.75 * timeline.total);
+    expect(player.getState().load!.moveIndex).toBe(slotMove);
+    expect(op.textContent).toBe('Slot');
+    canvas.dispatchEvent(new MouseEvent('pointerup', {clientX: 250}));
+    // hovering only names the op
+    canvas.dispatchEvent(new MouseEvent('pointermove', {clientX: 101}));
+    expect(player.getState().load!.moveIndex).toBe(slotMove);
+    expect(op.textContent).not.toBe('Slot');
+  });
+
+  test('[E104] [R168] the limit is edited with the numpad, stored in localStorage and kept after a reload', async () => {
+    mockSimulateGrid.mockImplementation((model: any) => Promise.resolve(gridMesh(model)));
+    const first = await mounted(BALL_SLOT);
+    await runSimulation();
+    const limitBtn = first.root.querySelector('#load-limit') as HTMLButtonElement;
+    expect(limitBtn.textContent).toBe('Set limit');
+    limitBtn.click();
+    expect(mockNumpad.last.get()).toBe('');
+    mockNumpad.last.set('100');
+    expect(limitBtn.textContent).toBe('Limit 100 W');
+    expect(localStorage.getItem(LIMIT_KEY)).toBe('100');
+    // the gauge ramps up to the limit: 80 W of 100 W
+    first.display.simPlayer().jumpToMove(first.display.simPlayer().program!.moves.findIndex((m: any) => m.line == 10));
+    expect((first.root.querySelector('#sim-load') as HTMLElement).style.background).toBe(loadCss(80, 100).replace(/,\s*/g, ', '));
+
+    document.body.replaceChildren();
+    const second = await mounted(BALL_SLOT);
+    const again = second.root.querySelector('#load-limit') as HTMLButtonElement;
+    expect(again.textContent).toBe('Limit 100 W');
+    again.click();
+    expect(mockNumpad.last.get()).toBe('100');
+    mockNumpad.last.set('');
+    expect(again.textContent).toBe('Set limit');
+    expect(localStorage.getItem(LIMIT_KEY)).toBeNull();
+    again.click();
+    mockNumpad.last.set('-5');
+    expect(localStorage.getItem(LIMIT_KEY)).toBeNull();
   });
 
   test('[E99] [R164] the gauge shows the current move\'s load while playing, and `\u2014 W` otherwise', async () => {
-    mockSimulateGrid.mockImplementation((model: any) => Promise.resolve(meshWithLoads(model)));
-    const {root, display} = await mounted(SLOT);
+    mockSimulateGrid.mockImplementation((model: any) => Promise.resolve(gridMesh(model)));
+    const {root, display} = await mounted(BALL_SLOT);
     const gauge = root.querySelector('#sim-load') as HTMLButtonElement;
     expect(gauge.style.display).toBe('none');
     await runSimulation();
     expect(gauge.style.display).toBe('');
     expect(gauge.textContent).toBe('\u2014 W');
-    // jump to the slot move (line 8) via the player, as the hot spots do
     const player = display.simPlayer();
-    const slot = (player as any).model.moves.findIndex((m: any) => m.line == 8);
+    const slot = player.program!.moves.findIndex((m: any) => m.line == 10);
     player.jumpToMove(slot);
     expect(gauge.textContent).toBe('80 W \u00b7 8000 mm\u00b3/min');
     expect(gauge.style.background).toBe(loadCss(80, 80).replace(/,\s*/g, ', '));
@@ -1064,16 +1155,16 @@ describe('cutting load colours, gauge and hot spots [R163] [R164] [R165]', () =>
   });
 
   test('[E100] [R165] tapping the gauge lists the hot spots; a row jumps playback to that move', async () => {
-    mockSimulateGrid.mockImplementation((model: any) => Promise.resolve(meshWithLoads(model)));
-    const {root, display} = await mounted(SLOT);
+    mockSimulateGrid.mockImplementation((model: any) => Promise.resolve(gridMesh(model)));
+    const {root, display} = await mounted(BALL_SLOT);
     await runSimulation();
     (root.querySelector('#sim-load') as HTMLButtonElement).click();
     const dialog = [...document.body.children].find(e => e.textContent?.includes('Hot spots')) as HTMLElement;
     expect(dialog).toBeDefined();
     const rows = [...dialog.querySelectorAll('button')].filter(b => b.textContent?.startsWith('Line'));
     expect(rows.map(r => r.textContent)).toEqual([
-      'Line 8 \u00b7 80 W \u00b7 8000 mm\u00b3/min \u00b7 ae 100% \u00b7 Program',
-      'Line 7 \u00b7 70 W \u00b7 7000 mm\u00b3/min \u00b7 Program',
+      'Line 10 \u00b7 80 W \u00b7 8000 mm\u00b3/min \u00b7 ae 100% \u00b7 Slot',
+      'Line 8 \u00b7 70 W \u00b7 7000 mm\u00b3/min \u00b7 Plunge',
     ]);
     display.simPlayer().play();
     rows[0].click();
@@ -1085,35 +1176,14 @@ describe('cutting load colours, gauge and hot spots [R163] [R164] [R165]', () =>
 
   test('[R165] no cutting load: the dialog says so', async () => {
     mockSimulateGrid.mockImplementation((model: any) => {
-      const mesh = meshWithLoads(model);
-      mesh.load.moves.power.fill(0);
+      const mesh = gridMesh(model);
+      mesh.load.power.fill(0);
       return Promise.resolve(mesh);
     });
-    const {root} = await mounted(SLOT);
+    const {root} = await mounted(BALL_SLOT);
     await runSimulation();
     (root.querySelector('#sim-load') as HTMLButtonElement).click();
     const dialog = [...document.body.children].find(e => e.textContent?.includes('Hot spots')) as HTMLElement;
     expect(dialog.textContent).toContain('No cutting load');
-  });
-
-  test('[R160] [R161] 2.5D programs get their loads from a background height grid with the program material', async () => {
-    mockSimulateGrid.mockImplementation((model: any) => Promise.resolve(meshWithLoads(model)));
-    const flat = SLOT.replace('TYPE=BALL', 'TYPE=FLAT').replace('G21 G90', 'G21 G90\n(MATERIAL 304 stainless)');
-    const {root, viewer} = await mounted(flat);
-    await runSimulation();
-    expect(mockSimulateStock).toHaveBeenCalledTimes(1);
-    expect(viewer.setStock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({millis: 12}));
-    await runSimulation();
-    expect(mockSimulateGrid).toHaveBeenCalledTimes(1);
-    expect(mockSimulateGrid.mock.calls[0][2].material.kc).toBe(2.5);
-    const color = root.querySelector('#sim-color') as HTMLButtonElement;
-    expect(color.style.display).toBe('');
-    // Load shows the height-grid stock; Depth goes back to the 2.5D result
-    const layers = viewer.setStock.mock.calls.slice(-1)[0][1];
-    color.click();
-    expect(viewer.setStock.mock.calls.slice(-1)[0][1].load).toBeDefined();
-    color.click();
-    color.click();
-    expect(viewer.setStock.mock.calls.slice(-1)[0][1]).toBe(layers);
   });
 });

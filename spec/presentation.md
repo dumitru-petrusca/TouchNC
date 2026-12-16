@@ -32,14 +32,15 @@
   `[0.87, 0.74, 0.56]`, sides/bottom `[0.74, 0.61, 0.45]`, machined walls slate
   `[0.36, 0.39, 0.44]`, machined floors depth-ramped from light blue `[0.60, 0.84, 0.97]` to deep
   blue `[0.08, 0.24, 0.62]`.
-- [P7] **Cutting load palette** ([R163], [R164], [R165]): green `[0.20, 0.72, 0.29]` at `0 W`,
-  yellow `[0.98, 0.82, 0.15]` at half the scale, red `[0.86, 0.15, 0.15]` at the scale's top and
-  above, linear in between. The scale's top is the 99th percentile of `P` over the moves that remove
-  material ([R160]), at least `1 W`. The legend `#stock-legend` (top right of [U30]) shows the mode
-  (`Load (W)` or `Peak load (W)`), five swatches labelled in whole watts `0`, `25 %`, `50 %`, `75 %`
-  and `≥` the top, and `<material> · kc <kc>`.
-  - [E101] ([P7]): scale top `280 W` → legend `0`, `70`, `140`, `210`, `≥280`; `140 W` is yellow and
-    `400 W` red.
+- [P7] (removed 2026-12-16: replaced by [P8])
+- [P8] **Cutting load chart and gauge** ([R164], [R166], [R168]): power bars `#2f74d0`, the part of
+  a bar above the spindle limit `#d93636`, a dashed `#d93636` limit line, operation bands shaded
+  alternately `rgba(128,128,128,0.10)` and `0.24`, and a `2` px magenta `#d400d4` cursor. The gauge
+  ramps green `[0.20, 0.72, 0.29]` at `0 W`, yellow `[0.98, 0.82, 0.15]` at half and red
+  `[0.86, 0.15, 0.15]` at the limit (without one, the 99th percentile of move power) and above.
+  - [E101] (removed 2026-12-16: replaced by [P8])
+  - [E105] ([P8]): limit `100 W`, a move at `150 W` → its bar is blue up to the limit line and red
+    from `100` to `150 W`; the gauge reads it on red.
 - [P5] **Program lock visual state:** while `body.programRunning` is set, elements with
   `data-unsafe-while-running` dim to `opacity: 0.4` with `pointer-events: none`, except DRO work
   positions (`.btn.wpos`, which stay at full `opacity: 1` and `1.15em` as plain large readouts) and

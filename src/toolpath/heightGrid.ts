@@ -1,7 +1,7 @@
 import {GCodeModel, hasNarrowNeck, MoveKind, shankDiameterOf} from './gcodeModel';
 import {SimIssue, STOCK_COLORS, StockBox, StockMesh, stockVolume} from './stockBox';
 import {MAX_GRID_CELL, MAX_GRID_CELLS} from './simMethod';
-import {buildMoveLoads, DEFAULT_MATERIAL, Material, StockLoad} from './cutLoad';
+import {buildMoveLoads, DEFAULT_MATERIAL, Material} from './cutLoad';
 import {DEFAULT_RAPID, moveTime, RapidRates} from './jobTime';
 
 /**
@@ -47,8 +47,6 @@ export interface GridInput {
   segMove?: Int32Array
   moveSec?: Float32Array
   neck?: Uint8Array
-  /** Specific cutting energy (W·s/mm³) for the per-cell loads. */
-  kc?: number
 }
 
 export interface GridOutput {
@@ -63,9 +61,6 @@ export interface GridOutput {
   /** With segMove / moveSec: per move the removed volume (mm³) and the deepest cell drop (mm). */
   moveVolume?: Float64Array
   moveDepth?: Float32Array
-  /** Per grid cell the power (W) of the move that last lowered it and the peak power; -1 = never cut. */
-  cellLoad?: Float32Array
-  cellPeak?: Float32Array
 }
 
 /** Grid cell size (mm) for a stock block: as fine as MAX_GRID_CELLS allows, but not finer than 0.05 mm. */
@@ -159,25 +154,18 @@ export function buildGridInput(model: GCodeModel, stock: StockBox, cell = gridCe
  * The simulation proper. Must stay self-contained (no references outside its body): it is also
  * run in a Web Worker created from its source text.
  */
-export function computeHeightGrid(inp: GridInput): GridOutput {
+export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number) => void): GridOutput {
   const {x0, y0, nx, ny, cell, top, bottom, segs, tools, flutes, colors: pal} = inp;
   const h = new Float32Array(nx * ny).fill(top);
   const hits = new Uint8Array(segs.length / 6);
 
-  // cutting load ([R160]): the volume each move removes (the drop of the cells it lowers), and per
-  // cell the power of the move that last lowered it and the peak power; a move's power is known
-  // once all its segments (contiguous) are done, so the cells it lowered are collected until then
-  const segMove = inp.segMove, moveSec = inp.moveSec, neck = inp.neck, kc = inp.kc || 0;
+  // cutting load ([R160]): the volume each move removes (the drop of the cells it lowers) and its
+  // deepest drop
+  const segMove = inp.segMove, moveSec = inp.moveSec, neck = inp.neck;
   const track = !!segMove && !!moveSec && segMove.length == segs.length / 6;
   const nCells = nx * ny;
   const moveVolume = track ? new Float64Array(moveSec!.length) : undefined;
   const moveDepth = track ? new Float32Array(moveSec!.length) : undefined;
-  const cellLoad = track ? new Float32Array(nCells).fill(-1) : undefined;
-  const cellPeak = track ? new Float32Array(nCells).fill(-1) : undefined;
-  const mark = track ? new Int32Array(nCells).fill(-1) : undefined;
-  let touched = new Int32Array(track ? 4096 : 0);
-  let nTouched = 0;
-  let curMove = -1;
   // round stock: only cells inside the outline count
   let inStock: Uint8Array | undefined;
   if (track && (inp.radius || 0) > 0) {
@@ -192,21 +180,7 @@ export function computeHeightGrid(inp: GridInput): GridOutput {
   }
   // narrow-neck tools: the band removed under the surface (an undercut), per cell, made on first use
   let uLo: Float32Array | undefined, uHi: Float32Array | undefined;
-  const finishMove = () => {
-    if (curMove < 0) {
-      return;
-    }
-    const sec = moveSec![curMove];
-    const p = sec > 0 ? moveVolume![curMove] / sec * kc : 0;
-    for (let k = 0; k < nTouched; k++) {
-      const q = touched[k];
-      cellLoad![q] = p;
-      if (p > cellPeak![q]) {
-        cellPeak![q] = p;
-      }
-    }
-    nTouched = 0;
-  };
+
   // height of the cutting surface above the tool tip at squared distance d2 from the axis
   // (bull nose: flat out to R - k, then a quarter circle of radius k)
   const profile = (shape: number, R: number, k: number, d2: number) => {
@@ -224,13 +198,10 @@ export function computeHeightGrid(inp: GridInput): GridOutput {
   };
 
   const nseg = segs.length / 6;
+  const progressStep = Math.max(1, Math.ceil(nseg / 50));
   for (let s = 0; s < nseg; s++) {
-    if (track) {
-      const mv = segMove![s];
-      if (mv != curMove) {
-        finishMove();
-        curMove = mv;
-      }
+    if (onProgress && s % progressStep == 0) {
+      onProgress(s / nseg);
     }
     const ax = segs[6 * s], ay = segs[6 * s + 1], az = segs[6 * s + 2];
     const bx = segs[6 * s + 3], by = segs[6 * s + 4], bz = segs[6 * s + 5];
@@ -381,29 +352,20 @@ export function computeHeightGrid(inp: GridInput): GridOutput {
             if (dh > sd) {
               sd = dh;
             }
-            if (mark![idx] != curMove) {
-              mark![idx] = curMove;
-              if (nTouched == touched.length) {
-                const grown = new Int32Array(touched.length * 2);
-                grown.set(touched);
-                touched = grown;
-              }
-              touched[nTouched++] = idx;
-            }
           }
           h[idx] = nz;
         }
       }
     }
-    if (track && curMove >= 0 && sv > 0) {
-      moveVolume![curMove] += sv * cell * cell;
-      if (sd > moveDepth![curMove]) {
-        moveDepth![curMove] = sd;
+    if (track && sv > 0) {
+      const mv = segMove![s];
+      moveVolume![mv] += sv * cell * cell;
+      if (sd > moveDepth![mv]) {
+        moveDepth![mv] = sd;
       }
     }
   }
-  finishMove();
-  const loads = track ? {moveVolume, moveDepth, cellLoad, cellPeak} : {};
+  const loads = track ? {moveVolume, moveDepth} : {};
 
   // ---- mesh: top surface (smooth normals), sides, bottom
   const rad = inp.radius || 0, rcx = inp.cx || 0, rcy = inp.cy || 0;
@@ -619,12 +581,12 @@ export function computeHeightGrid(inp: GridInput): GridOutput {
 
 let activeWorker: Worker | undefined;
 
-function runInWorker(input: GridInput): Promise<GridOutput> {
+function runInWorker(input: GridInput, onProgress?: (fraction: number) => void): Promise<GridOutput> {
   activeWorker?.terminate();  // a newer request supersedes the running one
   const src = `const computeHeightGrid = (${computeHeightGrid.toString()});
 self.onmessage = (e) => {
-  const r = computeHeightGrid(e.data);
-  const loads = r.cellLoad ? [r.moveVolume.buffer, r.moveDepth.buffer, r.cellLoad.buffer, r.cellPeak.buffer] : [];
+  const r = computeHeightGrid(e.data, p => self.postMessage({progress: p}, []));
+  const loads = r.moveVolume ? [r.moveVolume.buffer, r.moveDepth.buffer] : [];
   self.postMessage(r, [r.positions.buffer, r.normals.buffer, r.colors.buffer, r.index.buffer, r.shankHits.buffer, ...loads]);
 };`;
   const url = URL.createObjectURL(new Blob([src], {type: 'text/javascript'}));
@@ -646,6 +608,10 @@ self.onmessage = (e) => {
       }
     };
     worker.onmessage = (e) => {
+      if (typeof e.data?.progress == 'number') {
+        onProgress?.(e.data.progress);
+        return;
+      }
       done();
       resolve(e.data as GridOutput);
     };
@@ -665,6 +631,8 @@ export interface GridSimOptions {
   rapid?: RapidRates
   /** Record the cutting load ([R160]); on by default. */
   loads?: boolean
+  /** Called with the fraction (0–1) of the toolpath simulated so far. */
+  onProgress?: (fraction: number) => void
 }
 
 /** Runs the height-grid simulation, in a Web Worker when possible. */
@@ -681,7 +649,6 @@ export async function simulateGrid(model: GCodeModel, stock: StockBox, options: 
     const b = buildGridInput(model, stock);
     if (withLoads) {
       b.input.moveSec = new Float32Array(seconds);
-      b.input.kc = material.kc;
     } else {
       b.input.segMove = b.input.neck = undefined;
     }
@@ -691,19 +658,17 @@ export async function simulateGrid(model: GCodeModel, stock: StockBox, options: 
   let out: GridOutput;
   if (typeof Worker != 'undefined') {
     try {
-      out = await runInWorker(input);
+      out = await runInWorker(input, options.onProgress);
     } catch (e) {
       console.warn('Height grid worker unavailable, simulating on the main thread', e);
-      out = computeHeightGrid(build().input);  // the buffers were transferred
+      out = computeHeightGrid(build().input, options.onProgress);  // the buffers were transferred
     }
   } else {
-    out = computeHeightGrid(input);
+    out = computeHeightGrid(input, options.onProgress);
   }
+  options.onProgress?.(1);
   const blockVolume = stockVolume(stock);
-  const load: StockLoad | undefined = out.moveVolume && out.cellLoad && out.cellPeak ? {
-    moves: buildMoveLoads(model, out.moveVolume, seconds, material, out.moveDepth),
-    nx: input.nx, ny: input.ny, cellLoad: out.cellLoad, cellPeak: out.cellPeak,
-  } : undefined;
+  const load = out.moveVolume ? buildMoveLoads(model, out.moveVolume, seconds, material, out.moveDepth) : undefined;
   return {
     positions: out.positions,
     colors: out.colors,

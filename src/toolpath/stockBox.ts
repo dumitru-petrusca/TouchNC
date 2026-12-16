@@ -1,5 +1,5 @@
 import { Bounds, GCodeModel } from './gcodeModel';
-import type { StockLoad } from './cutLoad';
+import type { MoveLoads } from './cutLoad';
 
 /** Result of a stock simulation, ready for three.js. */
 export interface StockMesh {
@@ -18,8 +18,8 @@ export interface StockMesh {
   /** Problems only the simulation finds (e.g. a shank passing through the stock), for the messages panel. */
   issues?: SimIssue[]
   millis: number
-  /** Height-grid meshes: the cutting load per move and per grid cell ([R160], [R163]). */
-  load?: StockLoad
+  /** Height-grid meshes: the cutting load per move ([R160]). */
+  load?: MoveLoads
 }
 
 /** A warning found by a stock simulation, with the 1-based program lines where it happens. */
