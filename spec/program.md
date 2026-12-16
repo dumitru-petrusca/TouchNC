@@ -19,13 +19,13 @@
 | [U33] | Layer visibility toggles | `Show toolpaths` | [R53] |
 | [U34] | Stock simulation toggle | `Show the stock after material removal` | [R55], [R56] |
 | [U35] | Stock settings dialog | `Stock and simulation settings` | [R54], [R55], [R56], [R57] |
-| [U71] | Simulation playback bar | `#sim-bar` | [R155], [R156], [R157], [R165], [R166], [R167], [R168], [R169] |
+| [U71] | Simulation playback bar | `#sim-bar` | [R155], [R156], [R157], [R165], [R166], [R167], [R168], [R169], [R170], [R171] |
 | [U72] | (removed 2026-12-16: replaced by [R166]) |  |  |
 | [U73] | (removed 2026-12-16: load gauge dropped) |  |  |
 | [U74] | Hot spots dialog | `Hot spots` | [R165], [R167], [R168] |
 | [U75] | (removed 2026-12-16: replaced by [R166]) |  |  |
 | [U76] | (removed 2026-12-16: the load chart is always shown) |  |  |
-| [U77] | Load chart | `#load-chart` | [R165], [R166], [R167], [R168], [R169] |
+| [U77] | Load chart | `#load-chart` | [R165], [R166], [R167], [R168], [R169], [R170], [R171] |
 | [U78] | Spindle limit button | `#load-limit` | [R166], [R168] |
 | [U79] | Hot spots button | `#load-hot-spots` | [R165], [R166], [R167] |
 

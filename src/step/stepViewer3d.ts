@@ -238,13 +238,32 @@ export class StepViewer3D implements SimViewer {
   private updateFrustum() {
     const w = this.container.clientWidth || 400;
     const h = this.container.clientHeight || 400;
-    const half = Math.max(this.fitHalfHeight, this.fitHalfWidth * h / w, 1) * 1.15;
-    const perPixel = 2 * half / h;
+    // centre the drawing in the area above the simulation panel, which overlays the bottom ([R170])
+    const reserved = Math.min(this.reserved, h / 3);
+    const visible = h - reserved;
+    const half = Math.max(this.fitHalfHeight, this.fitHalfWidth * visible / w, 1) * 1.15;
+    const perPixel = 2 * half / visible;
     this.camera.left = -w / 2 * perPixel;
     this.camera.right = w / 2 * perPixel;
     this.camera.top = half;
-    this.camera.bottom = -half;
+    this.camera.bottom = -half - reserved * perPixel;
     this.camera.updateProjectionMatrix();
+  }
+
+  private reserved = 0
+
+  /** Height (px) at the bottom of the view covered by the simulation panel ([R170]). */
+  get reservedBottom(): number {
+    return this.reserved;
+  }
+
+  set reservedBottom(px: number) {
+    if (px == this.reserved) {
+      return;
+    }
+    this.reserved = px;
+    this.updateFrustum();
+    this.render();
   }
 
   render() {

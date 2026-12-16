@@ -10,7 +10,10 @@ import {messages} from '../../messages/messages';
 import {preferences, TAB_PREFERENCES, TAB_PROGRAM} from '../../config/preferences';
 import {machineSettings} from '../../config/machinesettings';
 import {DEFAULT_RAPID, formatDuration, RapidRates} from '../../toolpath/jobTime';
-import {SimPlayer, SimPlayerState} from '../../toolpath/simPlayer';
+import {SimPlayer} from '../../toolpath/simPlayer';
+import {SimPanel, simPanelButtonClass} from '../../toolpath/simPanel';
+import {materialKc, MoveLoads} from '../../toolpath/cutLoad';
+import type {GCodeModel} from '../../toolpath/gcodeModel';
 import {preferencesChannel} from '../../events/eventbus';
 import {selectTab} from '../tabs';
 import {loadGeneratedGCode} from '../program';
@@ -105,22 +108,14 @@ export class StepPanel {
   private readonly titleEl = panel('step-title', titleClass, 'CAM')
   private readonly alertEl = panel('step-alert', alertClass, '')
   private readonly hoverEl = panel('step-hover', hoverLabelClass, '')
+  /** The simulation panel `#step-sim-bar`: the Program tab's panel with Stock, Toolpath and Back to model ([U80], [R170]). */
+  private readonly simPanel: SimPanel
   private readonly simBarEl: HTMLElement
-  private readonly simPlaybackGroup: HTMLElement
-  private readonly simPrevBtn: HTMLButtonElement
-  private readonly simPlayBtn: HTMLButtonElement
-  private readonly simNextBtn: HTMLButtonElement
-  private readonly simSpeedBtn: HTMLButtonElement
-  private readonly simScrub: HTMLInputElement
-  private readonly simInfoEl: HTMLElement
   private readonly simStockBtn: HTMLButtonElement
   private readonly simPathsBtn: HTMLButtonElement
-  private simLastPlaying?: boolean
   private simOutcomeKey?: string
-  private readonly simPlayer = new SimPlayer({
-    getViewer: () => this.viewer,
-    onChange: state => this.renderSimPlayback(state),
-  })
+  /** Cutting loads computed for simulated programs, so a cached preview shows them at once ([R171]). */
+  private readonly simLoads = new WeakMap<GCodeModel, MoveLoads>()
   private readonly emptyEl: HTMLElement
   private readonly loadingEl = panel('step-loading', loadingClass, '')
   private readonly fileInput: HTMLInputElement
@@ -227,51 +222,28 @@ export class StepPanel {
     this.hoverEl.style.display = 'none';
     this.loadingEl.style.display = 'none';
 
-    this.simPrevBtn = button('step-sim-prev-op', svgIcon(Icon.skipPrev, '1.15em', '1.15em'), 'Previous operation',
-        () => this.simPlayer.prevOp(), '', simPlayBtnClass);
-    this.simPlayBtn = button('step-sim-play', svgIcon(Icon.play, '1.15em', '1.15em'), 'Play simulation',
-        () => this.simPlayer.togglePlay(), '', simPlayBtnClass);
-    this.simNextBtn = button('step-sim-next-op', svgIcon(Icon.skipNext, '1.15em', '1.15em'), 'Next operation',
-        () => this.simPlayer.nextOp(), '', simPlayBtnClass);
-    this.simSpeedBtn = button('step-sim-speed', '10\u00d7', 'Playback speed',
-        () => this.simPlayer.cycleSpeed(), '', simSpeedBtnClass);
-    this.simScrub = document.createElement('input');
-    this.simScrub.id = 'step-sim-scrub';
-    this.simScrub.type = 'range';
-    this.simScrub.min = '0';
-    this.simScrub.max = '1000';
-    this.simScrub.step = '1';
-    this.simScrub.value = '0';
-    this.simScrub.title = 'Scrub simulation timeline';
-    this.simScrub.className = simScrubClass.name;
-    this.simScrub.oninput = () => this.simPlayer.scrubFraction(Number(this.simScrub.value) / 1000);
-    this.simInfoEl = document.createElement('span');
-    this.simInfoEl.id = 'step-sim-info';
-    this.simInfoEl.className = simInfoClass.name;
-    const simSep = panel('', simBarSepClass);
-    this.simPlaybackGroup = panel('step-sim-playback', simPlaybackGroupClass, [
-      this.simPrevBtn, this.simPlayBtn, this.simNextBtn, this.simSpeedBtn, this.simScrub, this.simInfoEl, simSep,
-    ]);
-    this.simPlaybackGroup.style.display = 'none';
-
     this.simStockBtn = button('step-sim-stock', 'Stock', 'Show or hide the simulated stock', () => {
       this.simShowStock = !this.simShowStock;
       setToggled(this.simStockBtn, this.simShowStock);
       this.viewer?.setSimulatedStockVisible(this.simShowStock);
-    }, '', simBarBtnClass);
+    }, '', simPanelButtonClass);
     setToggled(this.simStockBtn, this.simShowStock);
     this.simPathsBtn = button('step-sim-paths', 'Toolpath', 'Show or hide cutting toolpath lines', () => {
       this.simShowPaths = !this.simShowPaths;
       setToggled(this.simPathsBtn, this.simShowPaths);
       this.viewer?.setSimulatedPathsVisible(this.simShowPaths);
-    }, '', simBarBtnClass);
+    }, '', simPanelButtonClass);
     setToggled(this.simPathsBtn, this.simShowPaths);
     const simBackBtn = button('step-sim-back', 'Back to model', 'Return to the STEP CAD model view',
-        () => this.exitOpSimulation(true), '', simBarBtnClass);
-    this.simBarEl = panel('step-sim-bar', simBarClass, [
-      this.simPlaybackGroup, this.simStockBtn, this.simPathsBtn, simBackBtn,
-    ]);
-    this.simBarEl.style.display = 'none';
+        () => this.exitOpSimulation(true), '', simPanelButtonClass);
+    this.simPanel = new SimPanel({
+      idPrefix: 'step-',
+      getViewer: () => this.viewer,
+      extraButtons: [this.simStockBtn, this.simPathsBtn, simBackBtn],
+      onLoads: (model, loads) => this.simLoads.set(model, loads),
+    });
+    this.simPanel.setShown(false);
+    this.simBarEl = this.simPanel.element;
 
     this.emptyEl = panel('step-empty', emptyClass, [
       panel('', emptyTitleClass, 'Open a .step or .stp file'),
@@ -432,7 +404,7 @@ export class StepPanel {
     if (visible && wasHidden) {
       this.activate();
     } else if (!visible) {
-      this.simPlayer.pause();
+      this.simPanel.player.pause();
     }
   }
 
@@ -2003,7 +1975,7 @@ export class StepPanel {
 
   /** Accessor for the CAM live-simulation playback controller (used by tests). */
   camSimPlayer(): SimPlayer {
-    return this.simPlayer;
+    return this.simPanel.player;
   }
 
   /** Exits simulated stock preview and returns the 3D viewport to the STEP CAD model ([R119], [R158]). */
@@ -2011,8 +1983,8 @@ export class StepPanel {
     ++this.simToken;
     this.simActive = false;
     this.simOutcomeKey = undefined;
-    this.simPlayer.clear();
-    this.simBarEl.style.display = 'none';
+    this.simPanel.clear();
+    this.simPanel.setShown(false);
     if (!this.loading) {
       this.loadingEl.style.display = 'none';
     }
@@ -2021,32 +1993,6 @@ export class StepPanel {
       this.selectedOpIds.clear();
       this.renderPlan();
     }
-  }
-
-  private renderSimPlayback(state: SimPlayerState) {
-    this.simPlaybackGroup.style.display = state.available ? 'flex' : 'none';
-    this.simBarEl.classList.toggle(simBarWideClass.name, state.available);
-    if (!state.available) {
-      return;
-    }
-    if (this.simLastPlaying !== state.playing) {
-      this.simLastPlaying = state.playing;
-      const icon = state.playing ? Icon.pause : Icon.play;
-      this.simPlayBtn.replaceChildren(svgIcon(icon, '1.15em', '1.15em'));
-      this.simPlayBtn.title = state.playing ? 'Pause simulation' : 'Play simulation';
-      setToggled(this.simPlayBtn, state.playing);
-    }
-    this.simSpeedBtn.textContent = `${state.speed}\u00d7`;
-    const frac = state.totalTimeSec > 0 ? Math.max(0, Math.min(1, state.currentTimeSec / state.totalTimeSec)) : 0;
-    this.simScrub.value = String(Math.round(frac * 1000));
-    const timeText = `${formatDuration(state.currentTimeSec)} / ${formatDuration(state.totalTimeSec)}`;
-    const opText = state.opCount > 1
-        ? `${state.opIndex + 1}/${state.opCount} ${state.opName}`
-        : (state.opName && state.opName != 'Program' ? state.opName : '');
-    this.simInfoEl.textContent = opText ? `${opText} \u00b7 ${timeText}` : timeText;
-    this.simInfoEl.title = this.simInfoEl.textContent;
-    this.simPrevBtn.disabled = state.opCount == 0;
-    this.simNextBtn.disabled = state.opCount == 0;
   }
 
   /** The selection's preview cache key: includes preceding same-setup ops for rest-aware previews ([R119], [R133], [R159]). */
@@ -2088,7 +2034,7 @@ export class StepPanel {
 
   private applyOpSimulation(outcome: Extract<OpSimOutcome, { ok: true }>, key?: string, autoPlay = false) {
     const viewer = this.ensureViewer();
-    this.simPlayer.clear();
+    this.simPanel.clear();
     this.simActive = true;
     this.simOutcomeKey = key;
     this.hoverEl.style.display = 'none';
@@ -2105,10 +2051,15 @@ export class StepPanel {
     this.simBarEl.title = outcome.warnings.length > 0 ? `${namesTitle}\n${outcome.warnings.join('\n')}` : namesTitle;
     setToggled(this.simStockBtn, this.simShowStock);
     setToggled(this.simPathsBtn, this.simShowPaths);
-    this.simBarEl.style.display = 'flex';
-    this.simPlayer.load(outcome.gcodeModel, outcome.stockBox, camSimRapidRates());
+    this.simPanel.setShown(true);
+    // the Program tab's panel: loads of the simulated G-code in the plan's material ([R171])
+    this.simPanel.load(outcome.gcodeModel, outcome.stockBox, {
+      material: materialKc(this.plan.material),
+      rapid: camSimRapidRates(),
+      loads: this.simLoads.get(outcome.gcodeModel) ?? outcome.stockMesh.load,
+    });
     if (autoPlay) {
-      this.simPlayer.play();
+      this.simPanel.player.play();
     }
   }
 
@@ -2138,8 +2089,8 @@ export class StepPanel {
 
     const key = this.opsSimCacheKey(ops);
     if (this.simActive && key && this.simOutcomeKey == key) {
-      if (!this.simPlayer.isPlaying) {
-        this.simPlayer.play();
+      if (!this.simPanel.player.isPlaying) {
+        this.simPanel.player.play();
       }
       return;
     }
@@ -2892,94 +2843,6 @@ const hoverLabelClass = cssClass("stepHoverLabel", css`
   font-variant-numeric: tabular-nums;
   pointer-events: none;
   user-select: none;
-`)
-
-const simBarClass = cssClass("stepSimBar", css`
-  position: absolute;
-  left: 8px;
-  bottom: 8px;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--viewer-bg) 92%, transparent);
-  border: 1px solid var(--border);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
-  max-width: calc(100% - 16px);
-  box-sizing: border-box;
-`)
-
-const simBarWideClass = cssClass("stepSimBarWide", css`
-  right: 8px;
-`)
-
-const simPlaybackGroupClass = cssClass("stepSimPlayback", css`
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex: 1 1 0;
-  min-width: 0;
-`)
-
-const simPlayBtnClass = cssClass("stepSimPlayBtn", css`
-  width: auto;
-  min-width: 32px;
-  height: 30px;
-  padding: 0 6px;
-  flex-shrink: 0;
-  border-radius: 4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-`)
-
-const simSpeedBtnClass = cssClass("stepSimSpeedBtn", css`
-  width: auto;
-  min-width: 44px;
-  height: 30px;
-  padding: 0 6px;
-  flex-shrink: 0;
-  border-radius: 4px;
-  font-size: 1.35rem;
-  font-variant-numeric: tabular-nums;
-`)
-
-const simScrubClass = cssClass("stepSimScrub", css`
-  flex: 1 1 60px;
-  min-width: 50px;
-  height: 24px;
-  margin: 0 2px;
-  cursor: pointer;
-  accent-color: #2f74d0;
-`)
-
-const simInfoClass = cssClass("stepSimInfo", css`
-  font-size: 1.3rem;
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 190px;
-  flex-shrink: 1;
-`)
-
-const simBarSepClass = cssClass("stepSimBarSep", css`
-  width: 1px;
-  height: 20px;
-  background: var(--border);
-  margin: 0 2px;
-  flex-shrink: 0;
-`)
-
-const simBarBtnClass = cssClass("stepSimBarBtn", css`
-  width: auto;
-  height: 30px;
-  padding: 0 9px;
-  font-size: 1.35rem;
-  flex-shrink: 0;
 `)
 
 const alertClass = cssClass("stepPreviewAlert", css`

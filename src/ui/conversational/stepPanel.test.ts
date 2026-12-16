@@ -28,6 +28,7 @@ jest.mock('../../step/stepViewer3d', () => {
     updateLiveStockTile = jest.fn();
     setToolPosition = jest.fn();
     setProgress = jest.fn();
+    reservedBottom = 0;
     isSimulatedStockActive = jest.fn(() => false);
     selectFace = jest.fn();
     selectFaces = jest.fn(() => []);
@@ -73,6 +74,13 @@ jest.mock('../program', () => ({
   loadGeneratedGCode: jest.fn(),
   runLoadedProgram: jest.fn(),
 }));
+
+/** Replaces the height grid (the CAM panel's cutting loads, [R171]) while set; the real one otherwise. */
+let mockGrid: ((...a: any[]) => Promise<any>) | undefined;
+jest.mock('../../toolpath/heightGrid', () => {
+  const actual = jest.requireActual('../../toolpath/heightGrid');
+  return {...actual, simulateGrid: (...a: any[]) => mockGrid ? mockGrid(...a) : actual.simulateGrid(...a)};
+});
 
 jest.mock('../../http/http', () => ({
   ...jest.requireActual('../../http/http'),
@@ -149,6 +157,7 @@ beforeEach(() => {
   lastViewer = undefined;
   lastSelectionCb = undefined;
   lastFSDialogArgs = undefined;
+  mockGrid = undefined;
   selectTabMock.mockClear();
   resetOcctLoaderForTests();
   processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
@@ -1185,8 +1194,8 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       for (let i = 0; i < 6; i++) await flush();
 
       expect(genMock).toHaveBeenCalledTimes(1);
-      expect(document.getElementById('step-sim-bar')!.style.display).toBe('flex');
-      expect(document.getElementById('step-sim-playback')!.style.display).toBe('flex');
+      expect(document.getElementById('step-sim-bar')!.style.display).toBe('');
+      expect(document.getElementById('step-sim-play')!.style.display).toBe('');
       expect(document.querySelectorAll('.camPlanOpSelected')).toHaveLength(2);
       expect(panel.camSimPlayer().isActive).toBe(true);
       expect(panel.camSimPlayer().isPlaying).toBe(true);
@@ -1222,6 +1231,168 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect(lastViewer.setLiveStockActive).toHaveBeenLastCalledWith(false);
       expect(document.getElementById('step-sim-bar')!.style.display).toBe('none');
       expect(document.querySelectorAll('.camPlanOpSelected')).toHaveLength(0);
+    } finally {
+      delete (window as any).touchncCam;
+      (globalThis as any).requestAnimationFrame = origRaf;
+      (globalThis as any).cancelAnimationFrame = origCancel;
+    }
+  });
+
+  test('[E106] [R170] [R171] [R165] [R166] [R168] [R169] the CAM simulation panel is the Program tab\'s panel with Stock, Toolpath and Back to model after Done', async () => {
+    setStepParserForTests(async () => roundedOcctResult);
+    localStorage.setItem('touchnc.spindleLimitW', '500');
+    const {StepPanel} = require('./stepPanel');
+    const panel = new StepPanel();
+    document.body.append(panel.fileBar, panel.previewElement, panel.setup);
+    panel.setVisible(true);
+
+    const {embedCamBlock, encodeCamJson} = require('../../cam/stepCamBlock');
+    const embeddedBytes = embedCamBlock(ROUNDED_BYTES, encodeCamJson({
+      format: 'touchnc-cam', version: 1, fileName: 'rounded-cube.step', activeSetupName: 'Setup 1',
+      plan: {
+        name: 'Load Plan', material: '304 stainless',
+        setups: [{
+          name: 'Setup 1', wcs: 'G54', up: {kind: 'axis', axis: '+Z'}, rotationDeg: 0,
+          stock: {shape: 'box', mode: 'auto', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0},
+          originXY: 'centre', originZ: 'stock-top',
+        }],
+        operations: [
+          {
+            id: 1, name: 'Rough contour', type: 'contour', setup: 'Setup 1',
+            tool: {number: 1, description: '3mm flat 2FL', diameterMm: 3, missing: false},
+            faceIds: [6], edgeIds: [], side: 'outside', cutDirection: 'climb', stepdownMm: 2,
+          },
+          {
+            id: 2, name: 'Inner pocket', type: 'pocket', setup: 'Setup 1',
+            tool: {number: 1, description: '3mm flat 2FL', diameterMm: 3, missing: false},
+            faceIds: [6], edgeIds: [], cutDirection: 'climb', stepdownMm: 2, stepoverPercent: 50,
+          },
+        ],
+        nextId: 3,
+      },
+      tools: [],
+    }));
+    (window as any).touchncCam = {
+      generateGCode: jest.fn(async (): Promise<any> => ({
+        ok: true,
+        gcode: [
+          '(STOCK L=10.000 W=10.000 H=10.000)', '(TOOL T1 TYPE=FLAT D=3.000)', 'G21 G90 G17 G54',
+          '(OP Rough contour)', 'G0 Z5.000', 'G0 X-4.000 Y-4.000', 'G1 Z-2.000 F200', 'G1 X4.000 Y-4.000 F600', 'G0 Z5.000',
+          '(OP Inner pocket)', 'G0 X-2.000 Y-2.000', 'G1 Z-3.000 F200', 'G1 X2.000 Y2.000 F600', 'G0 Z5.000',
+          'M5', 'M30', '',
+        ].join('\n'),
+        operations: [{id: 1, name: 'Rough contour', status: 'ok', moves: 4}, {id: 2, name: 'Inner pocket', status: 'ok', moves: 4}],
+        seconds: 0.2,
+      })),
+    };
+    // the panel's loads: 70 W on the contour cut (line 8), 90 W on the pocket cut (line 13)
+    const gridCalls: any[][] = [];
+    let finishGrid!: () => void;
+    mockGrid = (model: any, stock: any, opts: any) => {
+      gridCalls.push([model, stock, opts]);
+      const power = Float32Array.from(model.moves, (m: any) => m.line == 13 ? 90 : m.line == 8 ? 70 : 0);
+      const load = {
+        material: opts.material, volume: Float64Array.from(power), seconds: new Float64Array(power.length).fill(1),
+        mrr: power.map(p => p * 100), power, engagement: new Float32Array(power.length), scaleMax: 90,
+      };
+      return new Promise(r => finishGrid = () => r({positions: new Float32Array(0), warnings: [], millis: 1, load}));
+    };
+    const origRaf = (globalThis as any).requestAnimationFrame;
+    const origCancel = (globalThis as any).cancelAnimationFrame;
+    (globalThis as any).requestAnimationFrame = () => 1;  // playback frames do not run on their own
+    (globalThis as any).cancelAnimationFrame = () => undefined;
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);  // jsdom: no canvas for the chart
+
+    try {
+      const file = new File([embeddedBytes], 'rounded-cube.step');
+      Object.defineProperty(file, 'arrayBuffer', {value: async () => embeddedBytes.buffer.slice(0)});
+      await panel.loadLocalFile(file);
+      await flush();
+      (document.getElementById('cam-plan-simulate') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+
+      // one panel: the chart on top, then the Program tab's controls with the CAM buttons after Done
+      const bar = document.getElementById('step-sim-bar')!;
+      const chart = document.getElementById('step-load-chart')!;
+      const controls = document.getElementById('step-sim-controls')!;
+      expect(bar.style.display).toBe('');
+      expect(bar.children[0]).toBe(chart);
+      expect(bar.children[1]).toBe(controls);
+      expect([...controls.children].map(e => e.id)).toEqual([
+        'step-sim-prev-op', 'step-sim-play', 'step-sim-next-op', 'step-sim-speed', 'step-load-hot-spots', 'step-load-limit',
+        'step-sim-reset', 'step-sim-stock', 'step-sim-paths', 'step-sim-back', 'step-sim-scrub', 'step-sim-info',
+        'step-load-chart-status',
+      ]);
+      expect(chart.style.display).toBe('');
+      expect(lastViewer.reservedBottom).toBeGreaterThan(54);  // the view keeps clear of the taller panel
+
+      // loads of the simulated G-code, in the plan's material, with progress
+      const player = panel.camSimPlayer();
+      expect(gridCalls).toHaveLength(1);
+      const [model, stock, opts] = gridCalls[0];
+      expect(model).toBe(player.program);
+      expect(stock.x1 - stock.x0).toBeCloseTo(10, 6);
+      expect(opts.material.kc).toBe(2.5);
+      const status = document.getElementById('step-load-chart-status')!;
+      const hot = document.getElementById('step-load-hot-spots')!;
+      const scrub = document.getElementById('step-sim-scrub')!;
+      expect(status.textContent).toBe('Computing load\u2026');
+      opts.onProgress(0.5);
+      expect(status.textContent).toBe('Computing load\u2026 50%');
+      expect(hot.style.display).toBe('none');
+      expect(scrub.style.display).toBe('');
+      finishGrid();
+      await flush();
+      expect(status.textContent).toBe('');
+      expect(hot.style.display).toBe('');
+      expect(scrub.style.display).toBe('none');  // the chart replaces the scrubber
+
+      // the limit is the Program tab's: same storage key, edited with the numpad
+      const limit = document.getElementById('step-load-limit')!;
+      expect(limit.textContent).toBe('Limit 500 W');
+      limit.click();
+      for (const key of ['Backspace', 'Backspace', 'Backspace', '8', '0', 'Enter']) {
+        window.dispatchEvent(new KeyboardEvent('keydown', {key}));
+      }
+      expect(limit.textContent).toBe('Limit 80 W');
+      expect(localStorage.getItem('touchnc.spindleLimitW')).toBe('80');
+
+      // Hot spots: worst first; a row pauses and jumps playback to that move
+      hot.click();
+      const dialog = [...document.body.children].find(e => e.textContent?.startsWith('Hot spots')) as HTMLElement;
+      const rows = [...dialog.querySelectorAll('button')].filter(b => b.textContent?.startsWith('Line'));
+      expect(rows.map(r => r.textContent)).toEqual([
+        'Line 13 \u00b7 90 W \u00b7 9000 mm\u00b3/min \u00b7 Inner pocket',
+        'Line 8 \u00b7 70 W \u00b7 7000 mm\u00b3/min \u00b7 Rough contour',
+      ]);
+      rows[0].click();
+      expect(player.isPlaying).toBe(false);
+      expect(player.getState().load!.power).toBe(90);
+
+      // tapping the chart seeks and names the op under the pointer
+      const canvas = document.getElementById('step-load-chart-canvas')!;
+      canvas.getBoundingClientRect = () => ({left: 0, width: 100, top: 0, height: 80, right: 100, bottom: 80, x: 0, y: 0, toJSON() {}}) as DOMRect;
+      canvas.dispatchEvent(new MouseEvent('pointerdown', {clientX: 1}));
+      canvas.dispatchEvent(new MouseEvent('pointerup', {clientX: 1}));
+      const {moveAtTime} = require('../../toolpath/loadChart');
+      expect(player.getState().load!.moveIndex).toBe(moveAtTime(player.timeline!.cumulative, 0.01 * player.timeline!.total));
+      expect(document.getElementById('step-sim-info')!.textContent).toBe('Rough contour');
+
+      // Done returns to the finished stock; Back to model still leaves the simulation
+      (document.getElementById('step-sim-reset') as HTMLButtonElement).click();
+      expect(player.isActive).toBe(false);
+      expect(bar.style.display).toBe('');
+      (document.getElementById('step-sim-back') as HTMLButtonElement).click();
+      expect(bar.style.display).toBe('none');
+      expect(lastViewer.reservedBottom).toBe(0);
+      expect(document.querySelectorAll('.camPlanOpSelected')).toHaveLength(0);
+
+      // simulating again reuses the cached preview and its loads: no second load computation
+      (document.getElementById('cam-plan-simulate') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+      expect(gridCalls).toHaveLength(1);
+      expect(hot.style.display).toBe('');
+      expect(status.textContent).toBe('');
     } finally {
       delete (window as any).touchncCam;
       (globalThis as any).requestAnimationFrame = origRaf;

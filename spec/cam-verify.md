@@ -25,7 +25,7 @@
     the lines, and tapping `Back to model` or deselecting both cards restores the STEP model.
 - [R158] In Electron, CAM stock simulation ([R119]) supports live animated Dexel material removal
   ([R155], [R156]) in the active setup's coordinate frame on [U63]: when the previewed G-code has
-  cuts, `#step-sim-bar` adds Play/Pause (`#step-sim-play`), Prev/Next Op (`#step-sim-prev-op`,
+  cuts, [U80] ([R170]) adds Play/Pause (`#step-sim-play`), Prev/Next Op (`#step-sim-prev-op`,
   `#step-sim-next-op`), Speed (`#step-sim-speed`: `1×`–`50×`, default `10×`), scrub slider
   (`#step-sim-scrub`), and op/time readout (`#step-sim-info`), swapping static stock for live Dexel
   tiles, animating the 3D cutter with profile swaps, greying executed toolpaths, and respecting the
@@ -38,6 +38,21 @@
     `#step-sim-bar` with live playback active, cycles `#step-sim-speed` (`10×` → `25×`), skips to Op
     2 via `#step-sim-next-op`, and returns to the STEP model with live tiles disposed on
     `#step-sim-back`.
+- [R170] The CAM simulation panel [U80] is the panel of [U71] ([R165]–[R169]) with ids prefixed
+  `step-`: [U77] (`#step-load-chart`) on top, then playback buttons, `#step-sim-speed`, `Hot spots`
+  (`#step-load-hot-spots`), the limit (`#step-load-limit`), `Done` (`#step-sim-reset`), `Stock`,
+  `Toolpath`, `Back to model` ([R119]), `#step-sim-scrub`, `#step-sim-info` and
+  `#step-load-chart-status`. Without cuts only `Stock`, `Toolpath` and `Back to model` show. While
+  it is shown, the 3D view fits the model in the area above it.
+- [R171] [U80]'s loads are those of the simulated G-code on the setup's stock in the plan's
+  `material` ([R161]): from the stock simulation when it used the height grid, otherwise computed
+  in the background as in [R167]; a preview shown again from the [R133] cache keeps its loads. The
+  limit is the one of [R168] (same `localStorage` key).
+  - [E106] ([R170], [R171]): `Simulate` on a two-op plan in `304 stainless` shows
+    `#step-load-chart` above the controls with `Stock`, `Toolpath` and `Back to model` right after
+    `Done`; the loads are computed with `kc = 2.5`, showing `Computing load… 50%` until done; `Hot
+    spots` then lists the pocket cut (`90 W`) first; setting the limit to `80` stores `80`; `Back to
+    model` hides the panel; simulating again shows the loads without computing them again.
 - [R160] Cutting load: the height grid ([R56]) records per move the removed volume `V` (mm³: drops
   of the cells it lowers inside the stock, times the cell area) and the duration `t` from its feed
   (rapids at the rapid rate), giving MRR `V / t` (mm³/min), power `P = V / t × kc` (W, [R161]; `0`

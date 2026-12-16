@@ -539,7 +539,8 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#cam-plan-simulate')).toBeEnabled();
     await ui.locator('#cam-plan-simulate').click();
     await expect(ui.locator('#step-sim-bar')).toBeVisible({timeout: 10_000});
-    await expect(ui.locator('#step-sim-playback')).toBeVisible();
+    await expect(ui.locator('#step-sim-controls')).toBeVisible();
+    await expect(ui.locator('#step-sim-reset')).toBeVisible();  // the Program tab's panel ([R170])
     await expect(card0).toHaveClass(/camPlanOpSelected/);
     await expect(card1).toHaveClass(/camPlanOpSelected/);
     await expect(ui.locator('#step-sim-play')).toHaveClass(/\bbtnOn\b/);

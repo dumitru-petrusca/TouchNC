@@ -201,21 +201,23 @@ export class LoadChart {
   private limit?: number
   private dragging = false
 
-  constructor(private readonly hooks: LoadChartHooks, limitButton: HTMLButtonElement, className: Record<string, string>) {
+  /** `idPrefix` goes before the element ids (`load-chart`, …), e.g. `step-` on the CAM tab ([R170]). */
+  constructor(private readonly hooks: LoadChartHooks, limitButton: HTMLButtonElement, className: Record<string, string>,
+              idPrefix = '') {
     this.element = document.createElement('div');
-    this.element.id = 'load-chart';
+    this.element.id = `${idPrefix}load-chart`;
     this.element.className = className.panel;
     this.status = document.createElement('span');
-    this.status.id = 'load-chart-status';
+    this.status.id = `${idPrefix}load-chart-status`;
     this.status.className = className.status;
     this.limitButton = limitButton;
     const plot = document.createElement('div');
     plot.className = className.plot;
     this.canvas = document.createElement('canvas');
-    this.canvas.id = 'load-chart-canvas';
+    this.canvas.id = `${idPrefix}load-chart-canvas`;
     this.canvas.className = className.canvas;
     this.cursor = document.createElement('div');
-    this.cursor.id = 'load-chart-cursor';
+    this.cursor.id = `${idPrefix}load-chart-cursor`;
     this.cursor.className = className.cursor;
     this.cursor.style.display = 'none';
     plot.append(this.canvas, this.cursor);

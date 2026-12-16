@@ -2,7 +2,7 @@ import {currentState, wposToXYZ} from '../machine/machine';
 import {currentModal} from '../machine/modal';
 import {machineSettings} from '../config/machinesettings';
 import {btnClass, css, cssClass, setToggled} from '../ui/commonStyles';
-import {panel, unsafeWhileRunning} from '../ui/ui';
+import {panel} from '../ui/ui';
 import {Numpad, NumpadType} from '../ui/numpad';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {Coordinate, GCodeFile, modalChannel, programModelChannel, statusReportChannel} from '../events/eventbus';
@@ -10,21 +10,19 @@ import {buildModel, GCodeModel, Tool} from './gcodeModel';
 import {simulateStock} from './stockSim';
 import {resolveStock, SimIssue, STOCK_ORIGINS, StockBox, StockSettings, StockShape} from './stockBox';
 import {simulateGrid} from './heightGrid';
-import {chooseSimulation, MAX_GRID_CELL, MAX_GRID_CELLS, SimMode} from './simMethod';
+import {chooseSimulation, SimMode} from './simMethod';
 import {Viewer3D} from './viewer3d';
 import {PreviewController} from './previewController';
 import {btnIcon, button} from '../ui/button';
-import {Icon, svgIcon} from '../ui/icons';
+import {Icon} from '../ui/icons';
 import {messages} from '../messages/messages';
 import {describeLines, Issue, MachineEnvelope, validateProgram} from './validate';
 import {machineLimits} from '../machine/machine';
 import {jobBar} from './jobBar';
-import {DEFAULT_RAPID, formatDuration, RapidRates} from './jobTime';
-import {SimPlayer, SimPlayerState} from './simPlayer';
-import {
-  formatMrr, formatWatts, hotSpots, loadCss, Material, materialKc, MoveLoads, programMaterial,
-} from './cutLoad';
-import {chartData, LoadChart, loadLimit, saveLimit} from './loadChart';
+import {DEFAULT_RAPID, RapidRates} from './jobTime';
+import {SimPlayer} from './simPlayer';
+import {materialKc, programMaterial} from './cutLoad';
+import {SimPanel} from './simPanel';
 
 /**
  * G-code preview: 3D toolpaths plus the simulated stock after material removal.
@@ -62,35 +60,18 @@ class ToolPathDisplay {
   /** The viewer, the toolbar buttons and the simulation scheduling (shared with the Manual page's preview). */
   private readonly preview = new PreviewController(e => this.setStatus(`3D view unavailable: ${e}`, true))
   private status?: HTMLElement
-  private simBar?: HTMLElement
-  private simPlayBtn?: HTMLButtonElement
-  private simPrevBtn?: HTMLButtonElement
-  private simNextBtn?: HTMLButtonElement
-  private simSpeedBtn?: HTMLButtonElement
-  private simScrub?: HTMLInputElement
-  private simInfo?: HTMLElement
-  private simResetBtn?: HTMLButtonElement
-  private hotSpotsBtn?: HTMLButtonElement
-  private chart?: LoadChart
-  /** The load chart is open ([R166]); kept across files. */
-  private hoverOp?: string
-  private material: Material = materialKc()
-  /** Cutting loads of the current program ([R160]): none yet, being computed, ready or failed. */
-  private loadState: 'none' | 'computing' | 'ready' | 'failed' = 'none'
-  private loadToken = 0
-  /** True while the 3D (grid) stock simulation, which brings the loads with it, is running. */
-  private gridPending = false
-  /** The user's spindle power limit (W) ([R168]). */
-  private limit: number | undefined = loadLimit()
-  private simLastPlaying?: boolean
-  private readonly player = new SimPlayer({
+  /** The simulation panel `#sim-bar`: load chart and playback controls ([U71], [R156], [R166]). */
+  private readonly simPanel = new SimPanel({
     getViewer: () => this.viewer,
-    onChange: state => this.renderSimBar(state),
     onExit: () => {
       this.drawTool(wposToXYZ(currentState));
       this.setProgress(currentState.sdPercent);
     },
   })
+
+  private get player(): SimPlayer {
+    return this.simPanel.player;
+  }
   /** The settings dialog's rows while it is open. */
   private settingsBody?: HTMLElement
   private lastStock?: StockBox
@@ -133,25 +114,9 @@ class ToolPathDisplay {
     this.status.className = statusClass.name;
     root.appendChild(this.status);
 
-    const limitBtn = button('load-limit', '', 'Spindle power limit: tap to change', () => this.editLimit(), '', chartLimitBtnClass);
-    const hotBtn = button('load-hot-spots', 'Hot spots', 'Moves with the highest cutting load', () => this.openHotSpots(), '', chartHotBtnClass);
-    hotBtn.style.display = 'none';
-    this.hotSpotsBtn = hotBtn;
-    this.chart = new LoadChart({
-      seek: move => this.player.jumpToMove(move),
-      hover: name => {
-        this.hoverOp = name;
-        this.renderSimBar(this.player.getState());
-      },
-    }, limitBtn, {
-      panel: chartPanelClass.name, status: chartStatusClass.name,
-      plot: chartPlotClass.name, canvas: chartCanvasClass.name, cursor: chartCursorClass.name,
-    });
-    this.chart.setLimit(this.limit);
-    this.simBar = this.buildSimBar();
-    root.appendChild(this.simBar);
+    root.appendChild(this.simPanel.element);
     this.player.setProgramLocked(PROGRAM_LOCKED_STATES.includes(currentState.name));
-    this.renderSimBar(this.player.getState());
+    this.simPanel.render();
 
     this.root = root;
     // WebGL needs the element to be attached and sized: create the viewer lazily
@@ -394,18 +359,15 @@ class ToolPathDisplay {
     }
     if (choice.method == 'unsupported' || !stock) {
       this.stock = undefined;
-      this.resetLoads();
-      this.player.clear();
+      this.simPanel.clear();
       viewer.setStock(undefined, undefined);
       this.setStatus('Simulation not supported', false, choice.reason);
       return;
     }
     this.stock = stock;
-    this.material = materialKc(programMaterial(this.gcodeFile?.content));
-    this.player.load(model, stock, simRapidRates());
-    this.resetLoads();
-    this.gridPending = choice.method == 'grid';
-    this.startLoads();
+    const material = materialKc(programMaterial(this.gcodeFile?.content));
+    // a 3D simulation brings the cutting loads with it ([R167])
+    this.simPanel.load(model, stock, {material, rapid: simRapidRates(), pending: choice.method == 'grid'});
     viewer.setStock(stock, undefined);
     viewer.fit();
     this.setStatus('');
@@ -413,22 +375,14 @@ class ToolPathDisplay {
       this.player.startLiveRun();
       this.player.syncLiveRun(currentState.sdPercent, wposToXYZ(currentState));
     }
-    const gridOptions = {material: this.material, rapid: simRapidRates()};
+    const gridOptions = {material, rapid: simRapidRates()};
     // let the browser paint the toolpaths before the simulation runs
     this.preview.simulateLater(30, () => choice.method == 'grid' ? simulateGrid(model, stock, gridOptions) : simulateStock(model, stock), (viewer, mesh) => {
       console.log(`Simulation: ${mesh.millis.toFixed(0)} ms`);
       viewer.setStock(stock, mesh);
       mesh.warnings.forEach(w => console.warn(`G-code preview: ${w}`));  // the validation reports these
       this.reportSimulationIssues(mesh.issues ?? []);
-      if (this.gridPending) {
-        // the 3D simulation brings the cutting loads with it ([R167])
-        this.gridPending = false;
-        if (mesh.load) {
-          this.setLoads(mesh.load);
-        } else if (this.loadState == 'computing') {
-          this.loadFailed('Load not available');
-        }
-      }
+      this.simPanel.supplyLoads(mesh.load);
     }, (e, current) => {
       console.error(e);
       if (current) {
@@ -486,120 +440,6 @@ class ToolPathDisplay {
   /** Problems that FluidNC would reject or that are likely to crash, for the current program. */
   validationErrors(): Issue[] {
     return this.issues.filter(i => i.severity == 'error');
-  }
-
-  /** Forgets the loads of the previous program and cancels their computation. */
-  private resetLoads() {
-    this.loadToken++;
-    this.loadState = 'none';
-    this.gridPending = false;
-    this.chart?.setData(undefined);
-    this.chart?.setStatus('');
-  }
-
-  private setLoads(loads: MoveLoads) {
-    this.loadState = 'ready';
-    this.player.setLoads(loads);
-    const model = this.player.program, timeline = this.player.timeline;
-    this.chart?.setData(model && timeline ? chartData(model, loads, timeline) : undefined);
-    this.chart?.setStatus('');
-    this.renderSimBar(this.player.getState());
-  }
-
-  /** No loads: the chart hides and the scrubber returns; the status says why ([R167]). */
-  private loadFailed(text: string) {
-    this.loadState = 'failed';
-    this.chart?.setStatus(text);
-    this.renderSimBar(this.player.getState());
-  }
-
-  /**
-   * Computes the cutting loads in the background ([R167]): a height-grid simulation with progress, or,
-   * while the 3D stock simulation is still running, its result.
-   */
-  private startLoads() {
-    const model = this.model, stock = this.stock;
-    if (!model || !stock || this.loadState == 'computing' || this.loadState == 'ready') {
-      return;
-    }
-    this.loadState = 'computing';
-    this.chart?.setStatus('Computing load\u2026');
-    if (this.gridPending) {
-      return;
-    }
-    if (!gridFits(stock)) {
-      this.loadFailed('Load not available: stock too large');
-      return;
-    }
-    const token = ++this.loadToken;
-    simulateGrid(model, stock, {
-      material: this.material, rapid: simRapidRates(),
-      onProgress: f => {
-        if (token == this.loadToken) {
-          this.chart?.setStatus(`Computing load\u2026 ${Math.round(f * 100)}%`);
-        }
-      },
-    }).then(mesh => {
-      if (token != this.loadToken) {
-        return;
-      }
-      if (mesh.load) {
-        this.setLoads(mesh.load);
-      } else {
-        this.loadFailed('Load not available');
-      }
-    }, e => {
-      if (token == this.loadToken) {
-        console.warn('Cutting load simulation failed', e);
-        this.loadFailed('Load not available');
-      }
-    });
-  }
-
-  /** Edits the spindle power limit with the numpad; blank or 0 clears it ([R168]). */
-  private editLimit() {
-    new Numpad(NumpadType.FLOAT, () => this.limit ? '' + this.limit : '', s => {
-      const v = Number(s);
-      this.limit = s.trim() != '' && isFinite(v) && v > 0 ? v : undefined;
-      saveLimit(this.limit);
-      this.chart?.setLimit(this.limit);
-      this.renderSimBar(this.player.getState());
-    });
-  }
-
-  /** The worst moves by load ([R165]); tapping one jumps live playback to it. */
-  private openHotSpots() {
-    const loads = this.player.moveLoads;
-    if (!loads || !this.model) {
-      return;
-    }
-    const spots = hotSpots(this.model, loads, 5);
-    const body = panel('', hotSpotsClass);
-    const shell: DialogShell = new DialogShell({
-      title: 'Hot spots',
-      body,
-      actions: [dialogButton('', 'Close', () => shell.close())],
-    });
-    if (spots.length == 0) {
-      body.append(panel('', settingsLabelClass, 'No cutting load'));
-      return;
-    }
-    for (const s of spots) {
-      const parts = [`Line ${s.line}`, formatWatts(s.power), formatMrr(s.mrr)];
-      if (s.engagement > 0) {
-        parts.push(`ae ${Math.round(s.engagement * 100)}%`);
-      }
-      if (s.opName) {
-        parts.push(s.opName);
-      }
-      const text = parts.join(' \u00b7 ');
-      const row = button('', text, `Jump to line ${s.line}`, () => {
-        shell.close();
-        this.player.jumpToMove(s.moveIndex);
-      }, '', hotSpotRowClass);
-      row.style.borderLeft = `0.5em solid ${loadCss(s.power, this.limit ?? loads.scaleMax)}`;
-      body.append(row);
-    }
   }
 
   redraw(dTheta: number, dPhi: number) {
@@ -681,126 +521,9 @@ class ToolPathDisplay {
     return this.player;
   }
 
-  private buildSimBar(): HTMLElement {
-    const bar = unsafeWhileRunning(document.createElement('div'));
-    bar.id = 'sim-bar';
-    bar.className = simBarClass.name;
-    bar.style.display = 'none';
-
-    const prev = button('sim-prev-op', svgIcon(Icon.skipPrev, '1.15em', '1.15em'), 'Previous operation',
-      () => this.player.prevOp(), '', simBtnClass);
-    const play = button('sim-play', svgIcon(Icon.play, '1.15em', '1.15em'), 'Play simulation',
-      () => this.player.togglePlay(), '', simBtnClass);
-    const next = button('sim-next-op', svgIcon(Icon.skipNext, '1.15em', '1.15em'), 'Next operation',
-      () => this.player.nextOp(), '', simBtnClass);
-    const speed = button('sim-speed', '10\u00d7', 'Playback speed',
-      () => this.player.cycleSpeed(), '', simSpeedBtnClass);
-
-    const scrub = document.createElement('input');
-    scrub.id = 'sim-scrub';
-    scrub.type = 'range';
-    scrub.min = '0';
-    scrub.max = '1000';
-    scrub.step = '1';
-    scrub.value = '0';
-    scrub.title = 'Scrub simulation timeline';
-    scrub.className = simScrubClass.name;
-    scrub.oninput = () => this.player.scrubFraction(Number(scrub.value) / 1000);
-
-    const info = document.createElement('span');
-    info.id = 'sim-info';
-    info.className = simInfoClass.name;
-
-    const reset = button('sim-reset', 'Done', 'Return to finished stock',
-      () => this.player.stop(), '', simResetBtnClass);
-
-    // one panel: the load chart above the controls ([R166])
-    const controls = document.createElement('div');
-    controls.id = 'sim-controls';
-    controls.className = simControlsClass.name;
-    controls.append(prev, play, next, speed);
-    if (this.chart) {
-      controls.append(this.hotSpotsBtn!, this.chart.limitButton);
-    }
-    controls.append(reset, scrub, info);
-    if (this.chart) {
-      controls.append(this.chart.status);
-      bar.append(this.chart.element);
-    }
-    bar.append(controls);
-    this.simPrevBtn = prev;
-    this.simPlayBtn = play;
-    this.simNextBtn = next;
-    this.simSpeedBtn = speed;
-    this.simScrub = scrub;
-    this.simInfo = info;
-    this.simResetBtn = reset;
-    this.simLastPlaying = undefined;
-    return bar;
-  }
-
-  private renderSimBar(state: SimPlayerState) {
-    if (!this.simBar) {
-      return;
-    }
-    this.simBar.style.display = state.available ? '' : 'none';
-    const chartShown = state.available && this.loadState != 'failed';
-    if (this.chart) {
-      this.chart.element.style.display = chartShown ? '' : 'none';
-    }
-    if (this.viewer) {
-      const targetReserved = state.available ? (chartShown ? 54 + CHART_HEIGHT : 54) : 0;
-      if (this.viewer.reservedBottom != targetReserved) {
-        this.viewer.reservedBottom = targetReserved;
-      }
-    }
-    if (!state.available) {
-      return;
-    }
-    if (this.simPlayBtn && this.simLastPlaying !== state.playing) {
-      this.simLastPlaying = state.playing;
-      const icon = state.playing ? Icon.pause : Icon.play;
-      this.simPlayBtn.replaceChildren(svgIcon(icon, '1.15em', '1.15em'));
-      this.simPlayBtn.title = state.playing ? 'Pause simulation' : 'Play simulation';
-      setToggled(this.simPlayBtn, state.playing);
-    }
-    if (this.simSpeedBtn) {
-      this.simSpeedBtn.textContent = `${state.speed}\u00d7`;
-    }
-    if (this.simScrub) {
-      const frac = state.totalTimeSec > 0 ? Math.max(0, Math.min(1, state.currentTimeSec / state.totalTimeSec)) : 0;
-      this.simScrub.value = String(Math.round(frac * 1000));
-      // the load chart seeks once it has data; the scrubber is the fallback ([R166])
-      this.simScrub.style.display = chartShown && this.loadState == 'ready' ? 'none' : '';
-    }
-    if (this.simInfo) {
-      const timeText = `${formatDuration(state.currentTimeSec)} / ${formatDuration(state.totalTimeSec)}`;
-      const opText = state.opCount > 1
-        ? `${state.opIndex + 1}/${state.opCount} ${state.opName}`
-        : (state.opName && state.opName != 'Program' ? state.opName : '');
-      this.simInfo.textContent = chartShown && this.hoverOp
-        ? this.hoverOp
-        : (opText ? `${opText} \u00b7 ${timeText}` : timeText);
-      this.simInfo.title = this.simInfo.textContent;
-    }
-    if (this.simResetBtn) {
-      this.simResetBtn.disabled = !state.active;
-    }
-    if (this.simPrevBtn) {
-      this.simPrevBtn.disabled = state.opCount == 0;
-    }
-    if (this.simNextBtn) {
-      this.simNextBtn.disabled = state.opCount == 0;
-    }
-    this.chart?.setCursor(state.active ? state.currentTimeSec : undefined);
-    if (this.hotSpotsBtn) {
-      this.hotSpotsBtn.style.display = state.hasLoads ? '' : 'none';
-    }
-  }
-
   clear() {
     this.preview.cancelSimulation();
-    this.player.clear();
+    this.simPanel.clear();
     jobBar().setModel(undefined);
     this.gcodeFile = undefined;
     this.newFile = false;
@@ -811,15 +534,9 @@ class ToolPathDisplay {
     this.lastSimWarnings = '';
     programModelChannel.sendEvent();
     this.stock = undefined;
-    this.resetLoads();
     this.viewer?.setModel(undefined);
     this.setStatus('');
   }
-}
-
-/** True when the height grid can simulate this stock (for the cutting loads of 2.5D programs). */
-function gridFits(stock: StockBox): boolean {
-  return Math.sqrt((stock.x1 - stock.x0) * (stock.y1 - stock.y0) / MAX_GRID_CELLS) <= MAX_GRID_CELL;
 }
 
 /** Where the work origin is on the stock, as a settings value ('' if not the centre or a corner). */
@@ -950,158 +667,4 @@ const settingsSelectClass = cssClass("viewerSettingsSelect", css`
 /** A value the user set (not the guess). */
 const settingsEditedClass = cssClass("viewerSettingsEdited", css`
   font-weight: 700;
-`)
-
-const simBarClass = cssClass("simBar", css`
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 8px;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 5px 8px;
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: 6px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
-`)
-
-const simBtnClass = cssClass("simBtn", css`
-  width: auto;
-  min-width: 38px;
-  height: 36px;
-  padding: 0 8px;
-  flex-shrink: 0;
-  border-radius: 4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-`)
-
-const simSpeedBtnClass = cssClass("simSpeedBtn", css`
-  width: auto;
-  min-width: 52px;
-  height: 36px;
-  padding: 0 8px;
-  flex-shrink: 0;
-  border-radius: 4px;
-  font-size: 1.5rem;
-  font-variant-numeric: tabular-nums;
-`)
-
-const simResetBtnClass = cssClass("simResetBtn", css`
-  width: auto;
-  min-width: 56px;
-  height: 36px;
-  padding: 0 10px;
-  flex-shrink: 0;
-  border-radius: 4px;
-  font-size: 1.5rem;
-`)
-
-const simScrubClass = cssClass("simScrub", css`
-  flex: 1 1 80px;
-  min-width: 60px;
-  height: 28px;
-  margin: 0 4px;
-  cursor: pointer;
-  accent-color: #2f74d0;
-`)
-
-const simInfoClass = cssClass("simInfo", css`
-  font-size: 1.45rem;
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex: 1 1 auto;
-  min-width: 0;
-`)
-
-/** The row of playback controls under the load chart ([R156], [R166]). */
-const simControlsClass = cssClass("simControls", css`
-  display: flex;
-  align-items: center;
-  gap: 6px;
-`)
-
-/** Height (px) the load chart adds to the simulation panel ([R166]). */
-const CHART_HEIGHT = 84;
-
-
-/** The playback bar's Hot spots button ([R165]). */
-const chartHotBtnClass = cssClass("loadChartHot", css`
-  width: auto;
-  height: 36px;
-  padding: 0 8px;
-  flex-shrink: 0;
-  border-radius: 4px;
-  font-size: 1.3rem;
-  white-space: nowrap;
-`)
-
-const chartPanelClass = cssClass("loadChart", css`
-  position: relative;
-  height: 80px;  /* CHART_HEIGHT - gap */
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-`)
-
-const chartStatusClass = cssClass("loadChartStatus", css`
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 1.3rem;
-  font-variant-numeric: tabular-nums;
-`)
-
-const chartLimitBtnClass = cssClass("loadChartLimit", css`
-  width: auto;
-  height: 36px;
-  padding: 0 8px;
-  flex-shrink: 0;
-  border-radius: 4px;
-  font-size: 1.3rem;
-  white-space: nowrap;
-  color: #d93636;
-  font-variant-numeric: tabular-nums;
-`)
-
-const chartPlotClass = cssClass("loadChartPlot", css`
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-`)
-
-const chartCanvasClass = cssClass("loadChartCanvas", css`
-  display: block;
-  width: 100%;
-  height: 100%;
-  touch-action: none;
-  cursor: pointer;
-`)
-
-const chartCursorClass = cssClass("loadChartCursor", css`
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  margin-left: -1px;
-  background: #d400d4;
-  pointer-events: none;
-`)
-
-const hotSpotsClass = cssClass("hotSpots", css`
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: min(80vw, 40rem);
-`)
-
-const hotSpotRowClass = cssClass("hotSpotRow", css`
-  text-align: left;
-  font-variant-numeric: tabular-nums;
 `)
