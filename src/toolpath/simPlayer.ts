@@ -33,6 +33,8 @@ export interface SimPlayerState {
   available: boolean
   /** True when live Dexel stock playback mode is currently replacing the static stock mesh. */
   active: boolean
+  /** True when passive live Dexel carving is tracking a running SD job ([R157]). */
+  liveRunning: boolean
   /** True when the animation loop is actively advancing time. */
   playing: boolean
   /** True when {ProgramLocked} (`Run`, `Hold`, `Door0`, `Door1`) blocks dry-run simulation. */
@@ -215,10 +217,14 @@ export class SimPlayer {
     }
     this.sim = this.newSimulator();
     this.liveRun = true;
+    this.currentTimeSec = 0;
+    this.currentOpIndex = 0;
+    this.currentMove = 0;
     viewer.setLiveStockActive(true, this.sim.tileCount);
     for (const tile of this.sim.flushDirtyTiles()) {
       viewer.updateLiveStockTile(tile);
     }
+    this.emit();
     return true;
   }
 
@@ -278,6 +284,13 @@ export class SimPlayer {
     for (const tile of this.sim.flushDirtyTiles()) {
       viewer.updateLiveStockTile(tile);
     }
+    const pose = this.sim.getPose();
+    if (pose.timeSec != this.currentTimeSec || pose.moveIndex != this.currentMove || pose.opIndex != this.currentOpIndex) {
+      this.currentTimeSec = pose.timeSec;
+      this.currentOpIndex = pose.opIndex;
+      this.currentMove = pose.moveIndex;
+      this.emit();
+    }
   }
 
   /** Ends passive live carving and restores the static finished-stock mesh. */
@@ -287,6 +300,9 @@ export class SimPlayer {
     }
     this.liveRun = false;
     this.sim = undefined;
+    this.currentTimeSec = 0;
+    this.currentOpIndex = 0;
+    this.currentMove = 0;
     this.hooks.getViewer()?.setLiveStockActive(false);
   }
 
@@ -298,6 +314,7 @@ export class SimPlayer {
     return {
       available: this.canSimulate(),
       active: this.active,
+      liveRunning: this.liveRun,
       playing: this.playing,
       locked: this.locked,
       speed: this.speed,

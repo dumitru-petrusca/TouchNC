@@ -200,6 +200,7 @@ export class LoadChart {
   private data?: ChartData
   private limit?: number
   private dragging = false
+  private interactive = true
 
   /** `idPrefix` goes before the element ids (`load-chart`, …), e.g. `step-` on the CAM tab ([R170]). */
   constructor(private readonly hooks: LoadChartHooks, limitButton: HTMLButtonElement, className: Record<string, string>,
@@ -229,7 +230,7 @@ export class LoadChart {
       return f * (this.data?.total ?? 0);
     };
     this.canvas.addEventListener('pointerdown', e => {
-      if (!this.data) {
+      if (!this.data || !this.interactive) {
         return;
       }
       this.dragging = true;
@@ -241,7 +242,7 @@ export class LoadChart {
       this.seekTo(timeAt(e));
     });
     this.canvas.addEventListener('pointermove', e => {
-      if (!this.data) {
+      if (!this.data || !this.interactive) {
         return;
       }
       const t = timeAt(e);
@@ -290,6 +291,16 @@ export class LoadChart {
 
   setStatus(text: string) {
     this.status.textContent = text;
+  }
+
+  /** Enables or disables tap/drag seeking (read-only while a program runs, [R157], [I1]). */
+  setInteractive(interactive: boolean) {
+    this.interactive = interactive;
+    if (!interactive) {
+      this.dragging = false;
+    }
+    this.canvas.style.pointerEvents = interactive ? '' : 'none';
+    this.canvas.style.cursor = interactive ? '' : 'default';
   }
 
   /** Puts the cursor at playback time t (s), or hides it ([R166]). */

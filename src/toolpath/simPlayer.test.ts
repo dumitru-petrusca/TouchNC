@@ -247,16 +247,22 @@ describe('SimPlayer [R156] [R157]', () => {
     (viewer.updateLiveStockTile as jest.Mock).mockClear();
     player.syncLiveRun(45, {x: 25, y: 10, z: -2});
     expect(viewer.updateLiveStockTile).toHaveBeenCalled();
+    expect(player.getState().liveRunning).toBe(true);
+    const midTime = player.getState().currentTimeSec;
+    expect(midTime).toBeGreaterThan(0);
     expect(topZ(20, 10)).toBeCloseTo(-2, 1);
     expect(topZ(35, 10)).toBeCloseTo(0, 3);
 
-    // Machine finishes Op 1 at X=40 -> X=35 is now carved
+    // Machine finishes Op 1 at X=40 -> X=35 is now carved and live time advances
     player.syncLiveRun(60, {x: 40, y: 10, z: -2});
+    expect(player.getState().currentTimeSec).toBeGreaterThan(midTime);
     expect(topZ(35, 10)).toBeCloseTo(-2, 1);
 
     // Returning to Idle exits live run and restores static finished stock
     player.setProgramLocked(false);
     expect(player.isLiveRunning).toBe(false);
+    expect(player.getState().liveRunning).toBe(false);
+    expect(player.getState().currentTimeSec).toBe(0);
     expect(viewer.setLiveStockActive).toHaveBeenLastCalledWith(false);
     expect(player.getState().available).toBe(true);
   });

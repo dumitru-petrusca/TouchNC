@@ -856,7 +856,7 @@ describe('live simulation playback bar [U71] [R156] [R157]', () => {
   test('[R156] [R157] playback bar is hidden without cuts and shown for cuttable programs', async () => {
     const unloaded = await mounted();
     expect((unloaded.root.querySelector('#sim-bar') as HTMLElement).style.display).toBe('none');
-    expect((unloaded.root.querySelector('#sim-bar') as HTMLElement).hasAttribute('data-unsafe-while-running')).toBe(true);
+    expect((unloaded.root.querySelector('#sim-controls') as HTMLElement).hasAttribute('data-unsafe-while-running')).toBe(true);
 
     const noCuts = await mounted(NO_CUTS);
     expect((noCuts.root.querySelector('#sim-bar') as HTMLElement).style.display).toBe('none');
@@ -934,9 +934,34 @@ describe('live simulation playback bar [U71] [R156] [R157]', () => {
     expect(resetBtn.disabled).toBe(true);
   });
 
-  test('[E91] [R157] [I1] entering Run/Hold/Door immediately stops simulation, hides #sim-bar, and restores live tracking', async () => {
+  const withLoads = () => {
+    mockSimulateGrid.mockImplementation((model: any) => {
+      const n = model.moves.length;
+      const power = Float32Array.from({length: n}, (_, i) => (i + 1) * 10);
+      return Promise.resolve({
+        ...MESH,
+        load: {
+          material: {name: '6061 aluminium', kc: 0.7},
+          volume: Float64Array.from(power),
+          seconds: new Float64Array(n).fill(1),
+          mrr: Float32Array.from(power),
+          power,
+          engagement: new Float32Array(n).fill(0.5),
+          scaleMax: n * 10,
+        },
+      });
+    });
+  };
+
+  test('[E91] [R157] [I1] entering Run/Hold/Door stops simulation, hides #sim-controls, keeps read-only load chart with live cursor, and restores controls on Idle', async () => {
+    withLoads();
     const {root, viewer, display, bus, machine} = await mounted(TWO_OP);
+    await runSimulation();
     const bar = root.querySelector('#sim-bar') as HTMLElement;
+    const controls = root.querySelector('#sim-controls') as HTMLElement;
+    const chart = root.querySelector('#load-chart') as HTMLElement;
+    const canvas = root.querySelector('#load-chart-canvas') as HTMLCanvasElement;
+    const cursor = root.querySelector('#load-chart-cursor') as HTMLElement;
     const playBtn = root.querySelector('#sim-play') as HTMLButtonElement;
 
     // Start live playback while Idle
@@ -951,30 +976,45 @@ describe('live simulation playback bar [U71] [R156] [R157]', () => {
     bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(idleMove, idlePrev));
     expect(viewer.setToolPosition).not.toHaveBeenCalledWith(99, 88, 77, expect.anything());
 
-    // Controller enters Run -> dry-run stops, passive live carving starts from uncut stock, live tool tracks, #sim-bar hides
-    const running = Object.assign(new bus.State(), {name: 'Run', wpos: [12, 34, -2], sdPercent: 25});
+    // Controller enters Run with SD job -> dry-run stops, controls hide, load chart stays visible (read-only) with live cursor
+    const running = Object.assign(new bus.State(), {name: 'Run', wpos: [25, 10, -2], sdName: '/sd/job.nc', sdPercent: 25});
     Object.assign(machine.currentState, running);
     bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(running, idleMove));
 
     expect(display.isSimulating()).toBe(false);
     expect(display.simPlayer().isLiveRunning).toBe(true);
-    expect(bar.style.display).toBe('none');
+    expect(controls.style.display).toBe('none');
+    expect(bar.style.display).toBe('');
+    expect(chart.style.display).toBe('');
+    expect(canvas.style.pointerEvents).toBe('none');
+    expect(cursor.style.display).toBe('');
     expect(viewer.setLiveStockActive).toHaveBeenCalledWith(false);
     expect(viewer.setLiveStockActive).toHaveBeenLastCalledWith(true, expect.any(Number));
-    expect(viewer.setToolPosition).toHaveBeenCalledWith(12, 34, -2, expect.anything());
+    expect(viewer.setToolPosition).toHaveBeenCalledWith(25, 10, -2, expect.anything());
 
-    // Returning to Idle stops live carving, restores static finished stock, and shows #sim-bar again
-    const backIdle = Object.assign(new bus.State(), {name: 'Idle', wpos: [12, 34, 5], sdPercent: 0});
+    // Tapping the chart canvas while running does not start dry-run simulation ([I1])
+    canvas.dispatchEvent(new MouseEvent('pointerdown', {bubbles: true, clientX: 50}));
+    expect(display.isSimulating()).toBe(false);
+
+    // Returning to Idle stops live carving, restores static finished stock, and shows #sim-controls again
+    const backIdle = Object.assign(new bus.State(), {name: 'Idle', wpos: [25, 10, 5], sdName: '', sdPercent: 0});
     Object.assign(machine.currentState, backIdle);
     bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(backIdle, running));
     expect(display.simPlayer().isLiveRunning).toBe(false);
     expect(viewer.setLiveStockActive).toHaveBeenLastCalledWith(false);
     expect(bar.style.display).toBe('');
+    expect(controls.style.display).toBe('');
+    expect(canvas.style.pointerEvents).toBe('');
+    expect(cursor.style.display).toBe('none');
   });
 
-  test('[R157] [I1] MDI Run without SD: hides #sim-bar without starting passive live Dexel carving', async () => {
+  test('[R157] [I1] MDI Run without SD: hides #sim-controls without starting passive live Dexel carving (and hides #sim-bar when no loads)', async () => {
+    withLoads();
     const {root, viewer, display, bus, machine} = await mounted(TWO_OP);
+    await runSimulation();
     const bar = root.querySelector('#sim-bar') as HTMLElement;
+    const controls = root.querySelector('#sim-controls') as HTMLElement;
+    const cursor = root.querySelector('#load-chart-cursor') as HTMLElement;
     const playBtn = root.querySelector('#sim-play') as HTMLButtonElement;
 
     playBtn.click();
@@ -989,16 +1029,30 @@ describe('live simulation playback bar [U71] [R156] [R157]', () => {
 
     expect(display.isSimulating()).toBe(false);
     expect(display.simPlayer().isLiveRunning).toBe(false);
-    expect(bar.style.display).toBe('none');
+    expect(controls.style.display).toBe('none');
+    expect(bar.style.display).toBe('');
+    expect(cursor.style.display).toBe('none');
     expect(viewer.setLiveStockActive).toHaveBeenCalledWith(false);
     expect(viewer.setLiveStockActive).not.toHaveBeenCalledWith(true, expect.anything());
 
-    // If an SD: report arrives later while still in Run (e.g. SD:0.00,/sd/job.nc), live carving starts then
+    // If an SD: report arrives later while still in Run (e.g. SD:0.00,/sd/job.nc), live carving and cursor start then
     const sdStart = Object.assign(new bus.State(), {name: 'Run', wpos: [5, 0, 0], sdName: '/sd/job.nc', sdPercent: 0});
     Object.assign(machine.currentState, sdStart);
     bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(sdStart, mdiRun));
     expect(display.simPlayer().isLiveRunning).toBe(true);
+    expect(cursor.style.display).toBe('');
     expect(viewer.setLiveStockActive).toHaveBeenLastCalledWith(true, expect.any(Number));
+  });
+
+  test('[R157] [I1] entering Run hides #sim-bar completely when cutting loads are unavailable', async () => {
+    const {root, bus, machine} = await mounted(TWO_OP);
+    await runSimulation();
+    const bar = root.querySelector('#sim-bar') as HTMLElement;
+    const idlePrev = Object.assign(new bus.State(), {name: 'Idle', wpos: [0, 0, 0]});
+    const running = Object.assign(new bus.State(), {name: 'Run', wpos: [12, 34, -2], sdName: '/sd/job.nc', sdPercent: 25});
+    Object.assign(machine.currentState, running);
+    bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(running, idlePrev));
+    expect(bar.style.display).toBe('none');
   });
 });
 

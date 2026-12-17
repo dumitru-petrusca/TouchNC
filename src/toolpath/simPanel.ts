@@ -71,6 +71,7 @@ export class SimPanel {
   private readonly scrub: HTMLInputElement
   private readonly info: HTMLElement
   private readonly resetBtn: HTMLButtonElement
+  private readonly controls: HTMLElement
   /** The controls shown only while playback is available. */
   private readonly playbackEls: HTMLElement[]
   private readonly extras: HTMLElement[]
@@ -116,7 +117,7 @@ export class SimPanel {
       this.render();
     });
 
-    const bar = unsafeWhileRunning(document.createElement('div'));
+    const bar = document.createElement('div');
     bar.id = `${p}sim-bar`;
     bar.className = simBarClass.name;
     bar.style.display = 'none';
@@ -150,12 +151,13 @@ export class SimPanel {
       () => this.player.stop(), '', simResetBtnClass);
 
     this.extras = options.extraButtons ?? [];
-    // one panel: the load chart above the controls ([R166])
-    const controls = document.createElement('div');
+    // one panel: the load chart above the controls ([R166]); controls are locked/hidden while running ([R157])
+    const controls = unsafeWhileRunning(document.createElement('div'));
     controls.id = `${p}sim-controls`;
     controls.className = simControlsClass.name;
     controls.append(this.prevBtn, this.playBtn, this.nextBtn, this.speedBtn, this.hotSpotsBtn, limitBtn, this.resetBtn,
       ...this.extras, this.scrub, this.info, this.chart.status);
+    this.controls = controls;
     bar.append(this.chart.element, controls);
     this.playbackEls = [this.prevBtn, this.playBtn, this.nextBtn, this.speedBtn, this.hotSpotsBtn, limitBtn, this.resetBtn,
       this.scrub, this.info, this.chart.status];
@@ -330,15 +332,21 @@ export class SimPanel {
     if (!this.element) {
       return;  // still being built
     }
-    const visible = this.shown && (state.available || this.extras.length > 0);
+    const liveChart = state.locked && this.loadState == 'ready';
+    const controlsShown = state.available || this.extras.length > 0;
+    const visible = this.shown && (controlsShown || liveChart);
     this.element.style.display = visible ? '' : 'none';
     // only the host's buttons: as narrow as they are
-    this.element.classList.toggle(simBarCompactClass.name, !state.available);
-    const chartShown = visible && state.available && this.loadState != 'failed';
+    this.element.classList.toggle(simBarCompactClass.name, !state.available && !liveChart);
+    const chartShown = visible && ((state.available && this.loadState != 'failed') || liveChart);
     this.chart.element.style.display = chartShown ? '' : 'none';
+    this.chart.setInteractive(!state.locked);
+    this.controls.style.display = controlsShown ? '' : 'none';
     const viewer = this.options.getViewer();
     if (viewer) {
-      const targetReserved = visible ? (chartShown ? SIM_BAR_HEIGHT + CHART_HEIGHT : SIM_BAR_HEIGHT) : 0;
+      const targetReserved = visible
+        ? (controlsShown ? (chartShown ? SIM_BAR_HEIGHT + CHART_HEIGHT : SIM_BAR_HEIGHT) : CHART_HEIGHT + 12)
+        : 0;
       if (viewer.reservedBottom != targetReserved) {
         viewer.reservedBottom = targetReserved;
       }
@@ -347,6 +355,7 @@ export class SimPanel {
       e.style.display = state.available ? '' : 'none';
     }
     if (!state.available) {
+      this.chart.setCursor(liveChart && state.liveRunning ? state.currentTimeSec : undefined);
       return;
     }
     if (this.lastPlaying !== state.playing) {

@@ -25,7 +25,7 @@
 | [U74] | Hot spots dialog | `Hot spots` | [R165], [R167], [R168] |
 | [U75] | (removed 2026-12-16: replaced by [R166]) |  |  |
 | [U76] | (removed 2026-12-16: the load chart is always shown) |  |  |
-| [U77] | Load chart | `#load-chart` | [R165], [R166], [R167], [R168], [R169], [R170], [R171] |
+| [U77] | Load chart | `#load-chart` | [R157], [R165], [R166], [R167], [R168], [R169], [R170], [R171] |
 | [U78] | Spindle limit button | `#load-limit` | [R166], [R168] |
 | [U79] | Hot spots button | `#load-hot-spots` | [R165], [R166], [R167] |
 
@@ -220,15 +220,19 @@
   - [E90] ([R156]): tapping `#sim-prev-op` more than `0.5` s into Op 2 jumps to Op 2's start;
     tapping `#sim-prev-op` again within `0.5` s jumps to Op 1's start.
 - [R157] While {ProgramLocked} is true (`Run`, `Hold`, `Door0`, `Door1`), TouchNC immediately stops
-  any active dry-run playback, restores live tool position and SD progress, and hides/blocks [U71]
-  ([I1]). On [U25], when a cuttable program and supported stock are loaded and an SD job is running
-  (`SD:` reported — not on plain MDI moves), TouchNC automatically starts passive live Dexel carving
-  from uncut stock synced to the machine's live work position and `SD:` progress (freezing on `Hold`
-  and restoring the finished static stock mesh and [U71] once {ProgramLocked} clears). [U71] is also
-  hidden when no cuttable program is loaded.
-  - [E91] ([R157], [I1]): dry-run playback running in `Idle`, controller enters `Run` → dry-run
-    playback stops, `#sim-bar` hides, passive live Dexel carving tracks live machine position and SD
-    progress, and returning to `Idle` restores static finished stock and `#sim-bar`.
+  any active dry-run playback, restores live tool position and SD progress, and hides/blocks the
+  playback controls (`#sim-controls`) of [U71] ([I1]); when cutting loads are ready ([R167]), [U77]
+  stays visible inside [U71] (read-only, full opacity, tap/drag seeking disabled) with its cursor
+  tracking live SD-job progress, and [U71] hides otherwise. On [U25], when a cuttable program and
+  supported stock are loaded and an SD job is running (`SD:` reported — not on plain MDI moves),
+  TouchNC automatically starts passive live Dexel carving from uncut stock synced to the machine's
+  live work position and `SD:` progress (freezing on `Hold` and restoring the finished static stock
+  mesh and `#sim-controls` once {ProgramLocked} clears). [U71] is also hidden when no cuttable
+  program is loaded.
+  - [E91] ([R157], [I1]): dry-run playback running in `Idle`, controller enters `Run` with `SD:` →
+    dry-run playback stops, `#sim-controls` hides, `#load-chart` stays visible (read-only) with its
+    cursor tracking live progress, passive live Dexel carving tracks live machine position and SD
+    progress, and returning to `Idle` restores static finished stock and `#sim-controls`.
 - [R163] (removed 2026-12-16: replaced by [R166])
 - [R164] (removed 2026-12-16: the load gauge was dropped; the load chart shows the load)
 - [R165] [U79] (`Hot spots`, in [U71]) opens [U74], which lists up to `5` moves
