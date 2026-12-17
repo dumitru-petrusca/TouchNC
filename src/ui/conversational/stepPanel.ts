@@ -2289,6 +2289,7 @@ export class StepPanel {
       const tol: KV | undefined = op.toleranceMm != undefined ? ['Tol', `\u00b1${len(op.toleranceMm)}`] : undefined;
       const retract: KV | undefined = op.keepToolDown === false ? ['Retract', 'Each pass'] : undefined;
       const rest: KV | undefined = op.restMachining === false ? ['Rest', 'Off'] : undefined;
+      const cornerPeel: KV | undefined = op.type == 'slot' && op.cornerPeel ? ['Corner peel', 'On'] : undefined;
       const feedOpt: KV | undefined = op.feedOptimize ? ['Feed opt', feedOptText(op)] : undefined;
 
       // 1. Identity & estimated run time
@@ -2313,8 +2314,8 @@ export class StepPanel {
       addRow(stepover, leave);
       // 7. Cut direction & side
       addRow(cut, side);
-      // 8. Tolerance, retract & rest mode
-      const extras: KV[] = [tol, retract, rest, feedOpt].filter((x): x is KV => x != undefined);
+      // 8. Tolerance, retract, rest & load options
+      const extras: KV[] = [tol, retract, rest, cornerPeel, feedOpt].filter((x): x is KV => x != undefined);
       for (let k = 0; k < extras.length; k += 2) addRow(extras[k], extras[k + 1]);
 
       const table = panel('', planOpTableClass, cells);

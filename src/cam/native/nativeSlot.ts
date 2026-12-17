@@ -1997,7 +1997,9 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
         zLevelPlans.push(cachedPlan);
         continue;
       }
-      const {r0: cornerRollR0, cornerCoeff, opened0: zOpened0Cs} = getCornerRoll(rollScale);
+      const {r0: cornerRollR0, cornerCoeff, opened0: zOpened0Cs} = op.cornerPeel === true
+        ? getCornerRoll(rollScale)
+        : {r0: 0, cornerCoeff: 0, opened0: null};
 
       // Determine exact radial cut depth for this Z level
       let uDepthZ = geomDepth;

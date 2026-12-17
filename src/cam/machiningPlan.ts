@@ -153,6 +153,8 @@ export interface PlanOperation {
   keepToolDown?: boolean
   /** Skip stock already removed by earlier operations in the same setup ([R159]); default true for adaptive, pocket, face and contour air-Z levels. */
   restMachining?: boolean
+  /** Undercut `slot` only ([R118]): morphologically round concave corners on main passes and peel remaining corners at constant engagement; default off. */
+  cornerPeel?: boolean
   /** Load-based feed optimization ([R172]): keep the path, slow (or, opt-in, speed) segments to a target power; default off. */
   feedOptimize?: boolean
   /** Feed-optimization target: the op's time-weighted `median` or `p75` segment power (default `p75`). */
@@ -404,6 +406,7 @@ function buildOperation(
     surfaceAngleDeg: opType == 'surface_3d' ? pick('surfaceAngleDeg', num(args.surfaceAngleDeg, 'surfaceAngleDeg', -360, 360), base?.surfaceAngleDeg) : undefined,
     keepToolDown: pick('keepToolDown', parseBool(args.keepToolDown, 'keepToolDown'), base?.keepToolDown),
     restMachining: pick('restMachining', parseBool(args.restMachining, 'restMachining'), base?.restMachining),
+    cornerPeel: opType == 'slot' ? pick('cornerPeel', parseBool(args.cornerPeel, 'cornerPeel'), base?.cornerPeel) : undefined,
     feedOptimize: pick('feedOptimize', parseBool(args.feedOptimize, 'feedOptimize'), base?.feedOptimize),
     feedOptTarget: pick('feedOptTarget', parseFeedOptTarget(args.feedOptTarget), base?.feedOptTarget),
     feedOptTargetW: pick('feedOptTargetW', num(args.feedOptTargetW, 'feedOptTargetW', 0.1, 100000), base?.feedOptTargetW),

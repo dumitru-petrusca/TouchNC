@@ -86,6 +86,8 @@ export interface CamGenerateOpPayload {
   keepToolDown?: boolean
   /** `false` machines the full target ignoring earlier operations; default skips already-cleared stock ([R159]). */
   restMachining?: boolean
+  /** Undercut `slot` only ([R118]): morphological concave-corner rounding & peeling; default false. */
+  cornerPeel?: boolean
   /** Load-based feed optimization of native ops ([R172]); default off. */
   feedOptimize?: boolean
   /** Feed-optimization target: the op's time-weighted `median` or `p75` segment power (default `p75`). */
@@ -417,6 +419,7 @@ export function buildContourRequests(
       ...(op.type == 'surface_3d' && op.surfaceAngleDeg != undefined ? {surfaceAngleDeg: op.surfaceAngleDeg} : {}),
       ...(op.keepToolDown != undefined ? {keepToolDown: op.keepToolDown} : {}),
       ...(op.restMachining != undefined ? {restMachining: op.restMachining} : {}),
+      ...(op.type == 'slot' && op.cornerPeel ? {cornerPeel: true} : {}),
       ...(op.feedOptimize ? {
         feedOptimize: true,
         ...(op.feedOptTarget ? {feedOptTarget: op.feedOptTarget} : {}),

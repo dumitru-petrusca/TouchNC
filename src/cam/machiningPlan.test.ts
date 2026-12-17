@@ -202,4 +202,19 @@ describe('machining plan (machiningPlan.ts)', () => {
       .toMatchObject({ok: false, error: expect.stringContaining('feedOptTarget')});
     expect(updateOperation(on.plan, {id: def.operation!.id, feedOptMaxPercent: 50}, env())).toMatchObject({ok: false});
   });
+
+  test('[R118] slot cornerPeel option: off by default, parsed for slot, ignored on non-slot ops', () => {
+    const slotRes = addOperation(emptyPlan(model), {type: 'slot', name: 'Undercut', toolNumber: 1, faceIds: [6]}, env());
+    expect(slotRes.ok).toBe(true);
+    if (!slotRes.ok) return;
+    expect(slotRes.operation!.cornerPeel).toBeUndefined();
+    const peeled = updateOperation(slotRes.plan, {id: slotRes.operation!.id, cornerPeel: true}, env());
+    expect(peeled.ok).toBe(true);
+    if (!peeled.ok) return;
+    expect(peeled.plan.operations[0].cornerPeel).toBe(true);
+    const adaptiveRes = addOperation(emptyPlan(model), {type: 'adaptive', name: 'Rough', toolNumber: 1, faceIds: [6], cornerPeel: true}, env());
+    expect(adaptiveRes.ok).toBe(true);
+    if (!adaptiveRes.ok) return;
+    expect(adaptiveRes.operation!.cornerPeel).toBeUndefined();
+  });
 });

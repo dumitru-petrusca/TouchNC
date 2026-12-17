@@ -874,7 +874,13 @@ describe('Same-setup IPW rest machining ([R159], [R153], [R121], [R147])', () =>
     expect(embedded.status).toBe('ok');
     if (embedded.status != 'ok') return;
 
-    const twoOpPlan = {...embedded.plan, operations: embedded.plan.operations.slice(0, 2)};
+    const twoOpPlan = {
+      ...embedded.plan,
+      operations: [
+        embedded.plan.operations[0],
+        {...embedded.plan.operations[1], cornerPeel: true},
+      ],
+    };
     expect(twoOpPlan.operations[1].type).toBe('slot');
     const sim = await simulatePlanOperations(twoOpPlan, twoOpPlan.operations, model, bytes, {
       gougeCheck: true,
