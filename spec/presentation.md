@@ -46,5 +46,9 @@
   positions (`.btn.wpos`, which stay at full `opacity: 1` and `1.15em` as plain large readouts) and
   compact Program DRO axis rows (`.compactDroRow`, which stay at full `opacity: 1`). Numeric DRO
   readouts use `tabular-nums`.
-- [P6] **Touch feedback:** every button press triggers the configured `Feedback` mode: `Tactile`
-  calls `navigator.vibrate(200)`, `Audio` plays an embedded WAV click, and `None` is silent.
+- [P6] **Touch feedback:** every primary screen tap/click shows an expanding amber ripple ring
+  (`.tapRipple`, `52` px, `360` ms, `pointer-events: none` above modals) at the exact tap point and
+  briefly flashes (`.tapFlash`, `220` ms) the tapped enabled button so low-sensitivity touchscreens
+  give immediate visual confirmation. In addition, every button press triggers the configured
+  `Feedback` mode: `Tactile` calls `navigator.vibrate(200)`, `Audio` plays an embedded WAV click,
+  and `None` is silent.

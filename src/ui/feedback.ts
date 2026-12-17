@@ -1,10 +1,99 @@
 import {FeedbackMode, preferences} from '../config/preferences';
+import {css, cssClass, globalCss} from './commonStyles';
 
-// Button-press feedback (sound or vibration, as chosen in Preferences). Kept out of ui.ts so the
-// basic element helpers there do not depend on preferences (that dependency made an import cycle).
+// Button-press and visual tap feedback (sound, vibration, and on-screen tap ripple/flash).
+// Kept out of ui.ts so the basic element helpers there do not depend on preferences (that
+// dependency made an import cycle).
+
+const RIPPLE_CLEANUP_MS = 450;
+const BUTTON_FLASH_MS = 220;
+
+const tapRippleClass = cssClass('tapRipple', css`
+  position: fixed;
+  width: 52px;
+  height: 52px;
+  margin-left: -26px;
+  margin-top: -26px;
+  border-radius: 50%;
+  border: 3px solid #ffc433;
+  background: rgba(255, 196, 51, 0.25);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 0 10px rgba(255, 196, 51, 0.65);
+  pointer-events: none;
+  z-index: 2147483647;
+  animation: touchnc-tap-ripple 360ms ease-out forwards;
+`);
+
+const tapFlashClass = cssClass('tapFlash', css`
+  outline: 2px solid #ffc433 !important;
+  outline-offset: -2px;
+  filter: brightness(1.22);
+`);
+
+globalCss('@keyframes touchnc-tap-ripple', css`
+  from { transform: scale(0.35); opacity: 0.95; }
+  to { transform: scale(1.15); opacity: 0; }
+`);
 
 let audio: HTMLAudioElement | null
 let audioOk = true;
+let touchFeedbackInstalled = false;
+const flashTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
+/** Shows a brief expanding ring at `(x, y)` so low-sensitivity touchscreens confirm every tap ([P6]). */
+export function showTapRipple(x: number, y: number) {
+  if (typeof document == 'undefined' || !document.body) {
+    return;
+  }
+  const ring = document.createElement('div');
+  ring.className = tapRippleClass.name;
+  ring.style.left = `${x}px`;
+  ring.style.top = `${y}px`;
+  let removed = false;
+  const cleanup = () => {
+    if (!removed) {
+      removed = true;
+      clearTimeout(timer);
+      ring.remove();
+    }
+  };
+  const timer = setTimeout(cleanup, RIPPLE_CLEANUP_MS);
+  ring.addEventListener('animationend', cleanup, {once: true});
+  document.body.appendChild(ring);
+}
+
+/** Briefly highlights the tapped enabled button so the operator sees which control registered ([P6]). */
+export function flashTapTarget(target: EventTarget | null) {
+  const el = target instanceof Element ? target.closest<HTMLElement>('button:not(:disabled), [role="button"]') : null;
+  if (!el || el.getAttribute('aria-disabled') == 'true') {
+    return;
+  }
+  const prev = flashTimers.get(el);
+  if (prev != undefined) {
+    clearTimeout(prev);
+  }
+  el.classList.add(tapFlashClass.name);
+  flashTimers.set(el, setTimeout(() => {
+    el.classList.remove(tapFlashClass.name);
+    flashTimers.delete(el);
+  }, BUTTON_FLASH_MS));
+}
+
+/** Installs global visual tap feedback (ripple + button flash) once per document ([P6]). */
+export function initTouchFeedback() {
+  if (touchFeedbackInstalled || typeof document == 'undefined') {
+    return;
+  }
+  touchFeedbackInstalled = true;
+  const eventName = typeof PointerEvent != 'undefined' ? 'pointerdown' : 'mousedown';
+  document.addEventListener(eventName, (e: Event) => {
+    const pe = e as PointerEvent;
+    if (pe.button != undefined && pe.button != 0) {
+      return;
+    }
+    showTapRipple(pe.clientX, pe.clientY);
+    flashTapTarget(pe.target);
+  }, {capture: true, passive: true});
+}
 
 export const beep = () => {
   if (preferences.feedbackMode() == FeedbackMode.Tactile && window.navigator && window.navigator.vibrate) {

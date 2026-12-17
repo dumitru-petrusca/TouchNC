@@ -20,6 +20,7 @@ import {initSocket, setupSocketWatchdog} from './http/socket';
 import {serverUrl, setServerUrl} from './http/http';
 import {registerClasses} from './ui/commonStyles';
 import {applyTheme, savedTheme} from './ui/theme';
+import {initTouchFeedback} from './ui/feedback';
 import {InputDialog} from './dialog/inputdlg';
 
 // The application entry point (the bundle is built from this file). Startup order:
@@ -102,6 +103,7 @@ const buildUI = (container: HTMLElement) => {
  * registration order). Before this was explicit, they registered on import, in import order.
  */
 function initModules() {
+  initTouchFeedback();
   initMessages();
   initTools();
   initProgram();

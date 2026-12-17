@@ -75,4 +75,69 @@ describe('feedback', () => {
       expect(play).not.toHaveBeenCalled();
     });
   });
+
+  test('[P6] showTapRipple spawns an expanding ring at the tap point and removes it after cleanup', () => {
+    jest.useFakeTimers();
+    try {
+      feedback.showTapRipple(120, 240);
+      const ring = document.body.querySelector('.tapRipple') as HTMLElement | null;
+      expect(ring).not.toBeNull();
+      expect(ring!.style.left).toBe('120px');
+      expect(ring!.style.top).toBe('240px');
+      jest.advanceTimersByTime(500);
+      expect(document.body.querySelector('.tapRipple')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('[P6] flashTapTarget briefly flashes enabled buttons and ignores disabled ones', () => {
+    jest.useFakeTimers();
+    try {
+      const enabledBtn = document.createElement('button');
+      const inner = document.createElement('span');
+      enabledBtn.appendChild(inner);
+      const disabledBtn = document.createElement('button');
+      disabledBtn.disabled = true;
+      document.body.append(enabledBtn, disabledBtn);
+
+      feedback.flashTapTarget(inner);
+      expect(enabledBtn.classList.contains('tapFlash')).toBe(true);
+      feedback.flashTapTarget(disabledBtn);
+      expect(disabledBtn.classList.contains('tapFlash')).toBe(false);
+
+      jest.advanceTimersByTime(250);
+      expect(enabledBtn.classList.contains('tapFlash')).toBe(false);
+      enabledBtn.remove();
+      disabledBtn.remove();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('[P6] initTouchFeedback shows ripple and flashes button on primary press (idempotent)', () => {
+    jest.useFakeTimers();
+    try {
+      feedback.initTouchFeedback();
+      feedback.initTouchFeedback();
+      const btn = document.createElement('button');
+      document.body.appendChild(btn);
+
+      const evName = typeof PointerEvent != 'undefined' ? 'pointerdown' : 'mousedown';
+      btn.dispatchEvent(new MouseEvent(evName, {bubbles: true, button: 0, clientX: 80, clientY: 90}));
+      expect(document.body.querySelectorAll('.tapRipple')).toHaveLength(1);
+      expect(btn.classList.contains('tapFlash')).toBe(true);
+
+      // Right-click does not trigger tap feedback
+      btn.dispatchEvent(new MouseEvent(evName, {bubbles: true, button: 2, clientX: 10, clientY: 10}));
+      expect(document.body.querySelectorAll('.tapRipple')).toHaveLength(1);
+
+      jest.advanceTimersByTime(500);
+      expect(document.body.querySelectorAll('.tapRipple')).toHaveLength(0);
+      expect(btn.classList.contains('tapFlash')).toBe(false);
+      btn.remove();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
