@@ -250,6 +250,8 @@ export function wposToXYZ(state: State): Coordinate {
 export const processMachineState = (response: string) => {
   const state: State = structuredClone(currentState)
   state.pins = "";  // FluidNC omits |Pn: when no input pins are active
+  state.sdName = "";  // FluidNC omits |SD: when no SD job is running
+  state.sdPercent = 0;
   let mpos: number[] | undefined;
   let wpos: number[] | undefined;
   let sawOverrides = false, sawAccessories = false;

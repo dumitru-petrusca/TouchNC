@@ -971,6 +971,35 @@ describe('live simulation playback bar [U71] [R156] [R157]', () => {
     expect(viewer.setLiveStockActive).toHaveBeenLastCalledWith(false);
     expect(bar.style.display).toBe('');
   });
+
+  test('[R157] [I1] MDI Run without SD: hides #sim-bar without starting passive live Dexel carving', async () => {
+    const {root, viewer, display, bus, machine} = await mounted(TWO_OP);
+    const bar = root.querySelector('#sim-bar') as HTMLElement;
+    const playBtn = root.querySelector('#sim-play') as HTMLButtonElement;
+
+    playBtn.click();
+    expect(display.isSimulating()).toBe(true);
+    viewer.setLiveStockActive.mockClear();
+
+    // MDI move (e.g. G0 X10): controller enters Run with no SD: field
+    const idlePrev = Object.assign(new bus.State(), {name: 'Idle', wpos: [0, 0, 0], sdName: '', sdPercent: 0});
+    const mdiRun = Object.assign(new bus.State(), {name: 'Run', wpos: [5, 0, 0], sdName: '', sdPercent: 0});
+    Object.assign(machine.currentState, mdiRun);
+    bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(mdiRun, idlePrev));
+
+    expect(display.isSimulating()).toBe(false);
+    expect(display.simPlayer().isLiveRunning).toBe(false);
+    expect(bar.style.display).toBe('none');
+    expect(viewer.setLiveStockActive).toHaveBeenCalledWith(false);
+    expect(viewer.setLiveStockActive).not.toHaveBeenCalledWith(true, expect.anything());
+
+    // If an SD: report arrives later while still in Run (e.g. SD:0.00,/sd/job.nc), live carving starts then
+    const sdStart = Object.assign(new bus.State(), {name: 'Run', wpos: [5, 0, 0], sdName: '/sd/job.nc', sdPercent: 0});
+    Object.assign(machine.currentState, sdStart);
+    bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(sdStart, mdiRun));
+    expect(display.simPlayer().isLiveRunning).toBe(true);
+    expect(viewer.setLiveStockActive).toHaveBeenLastCalledWith(true, expect.any(Number));
+  });
 });
 
 describe('cutting load chart and hot spots [R165] [R166] [R167] [R168]', () => {

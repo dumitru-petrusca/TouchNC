@@ -31,7 +31,7 @@
 - [R17] Every `<...>` status report updates {machineState} (`Idle`, `Run`, `Hold`, `Jog`, `Home`,
   `Alarm`, `Door0`, `Door1`, `Check`, `Sleep`), feed rate, spindle speed, overrides, accessory flags
   (`A:`), pin flags (`Pn:`, cleared when absent), MPG bitmask (`MPG:`), lathe RPM (`RPM:`), and SD
-  progress (`SD:`). When `|SD:` is present while the state tag is `Idle`, TouchNC promotes
+  progress (`SD:`, cleared when absent). When `|SD:` is present while the state tag is `Idle`, TouchNC promotes
   {machineState} to `Run`. [U12] displays `"Manual"` for `Idle`, `"<feed> <unit> <rpm> CW|CCW|Off"`
   for `Run`, and the state name otherwise ([P3]).
   - [E6] ([R17]): `<Run|MPos:0,0,0|FS:800,12000|A:S>` in `G21` → [U12] shows `800 mm/min 12000 CW`.

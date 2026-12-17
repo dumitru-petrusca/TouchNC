@@ -289,13 +289,20 @@ describe('processMachineState fields', () => {
     expect(m.currentState.flood).toBe(false);
   });
 
-  test('SD: sets percent and name, and turns Idle into Run', () => {
+  test('[R17] SD: sets percent and name, turns Idle into Run, and clears when absent', () => {
     processMachineState('<Idle|MPos:0,0,0|SD:45.5,/sd/job.nc>');
     expect(m.currentState.sdPercent).toBe(45.5);
     expect(m.currentState.sdName).toBe('/sd/job.nc');
     expect(m.currentState.name).toBe('Run');
     processMachineState('<Hold:0|MPos:0,0,0|SD:50,/sd/job.nc>');
     expect(m.currentState.name).toBe('Hold');
+    processMachineState('<Idle|MPos:0,0,0>');
+    expect(m.currentState.sdPercent).toBe(0);
+    expect(m.currentState.sdName).toBe('');
+    processMachineState('<Run|MPos:10,0,0>');
+    expect(m.currentState.name).toBe('Run');
+    expect(m.currentState.sdPercent).toBe(0);
+    expect(m.currentState.sdName).toBe('');
   });
 
   test('Pn and MPG fields', () => {

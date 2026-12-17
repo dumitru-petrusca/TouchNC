@@ -221,10 +221,11 @@
     tapping `#sim-prev-op` again within `0.5` s jumps to Op 1's start.
 - [R157] While {ProgramLocked} is true (`Run`, `Hold`, `Door0`, `Door1`), TouchNC immediately stops
   any active dry-run playback, restores live tool position and SD progress, and hides/blocks [U71]
-  ([I1]). On [U25], when a cuttable program and supported stock are loaded, TouchNC automatically
-  starts passive live Dexel carving from uncut stock synced to the machine's live work position and
-  `SD:` progress (freezing on `Hold` and restoring the finished static stock mesh and [U71] once
-  {ProgramLocked} clears). [U71] is also hidden when no cuttable program is loaded.
+  ([I1]). On [U25], when a cuttable program and supported stock are loaded and an SD job is running
+  (`SD:` reported — not on plain MDI moves), TouchNC automatically starts passive live Dexel carving
+  from uncut stock synced to the machine's live work position and `SD:` progress (freezing on `Hold`
+  and restoring the finished static stock mesh and [U71] once {ProgramLocked} clears). [U71] is also
+  hidden when no cuttable program is loaded.
   - [E91] ([R157], [I1]): dry-run playback running in `Idle`, controller enters `Run` → dry-run
     playback stops, `#sim-bar` hides, passive live Dexel carving tracks live machine position and SD
     progress, and returning to `Idle` restores static finished stock and `#sim-bar`.

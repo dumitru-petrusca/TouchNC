@@ -371,7 +371,7 @@ class ToolPathDisplay {
     viewer.setStock(stock, undefined);
     viewer.fit();
     this.setStatus('');
-    if (PROGRAM_LOCKED_STATES.includes(currentState.name)) {
+    if (PROGRAM_LOCKED_STATES.includes(currentState.name) && isSdJobRunning(currentState)) {
       this.player.startLiveRun();
       this.player.syncLiveRun(currentState.sdPercent, wposToXYZ(currentState));
     }
@@ -501,11 +501,12 @@ class ToolPathDisplay {
 
   /**
    * Updates the {ProgramLocked} state: stops dry-run playback and hides #sim-bar while locked,
-   * and starts passive live Dexel carving synced to the running machine ([I1], [R157]).
+   * and starts passive live Dexel carving only when an SD job is actually running ([I1], [R157])
+   * so single MDI moves (e.g. G0 X10) never allocate or mesh a full Dexel stock on the UI thread.
    */
   setProgramLocked(locked: boolean) {
     this.player.setProgramLocked(locked);
-    if (locked) {
+    if (locked && isSdJobRunning(currentState)) {
       this.player.startLiveRun();
       this.player.syncLiveRun(currentState.sdPercent, wposToXYZ(currentState));
     }
@@ -513,6 +514,9 @@ class ToolPathDisplay {
 
   /** Advances passive live carving to match live controller progress and work position ([R157]). */
   syncLiveRun(sdPercent: number, tp: Coordinate) {
+    if (!this.player.isLiveRunning && PROGRAM_LOCKED_STATES.includes(currentState.name) && isSdJobRunning(currentState)) {
+      this.player.startLiveRun();
+    }
     this.player.syncLiveRun(sdPercent, tp);
   }
 
@@ -562,6 +566,11 @@ function machineEnvelope(): MachineEnvelope | undefined {
 }
 
 
+/** True when the controller status report indicates an active SD job (not an MDI move). */
+function isSdJobRunning(state: { sdName: string, sdPercent: number }): boolean {
+  return state.sdName != '' || state.sdPercent > 0;
+}
+
 export const display = new ToolPathDisplay();
 
 // the tool follows the work position, the path's colouring the SD job's progress,
@@ -576,7 +585,7 @@ statusReportChannel.register(e => {
   if (e.progressChanged()) {
     display.setProgress(e.state.sdPercent);
   }
-  if (e.positionChanged() || e.progressChanged() || e.nameChanged()) {
+  if (e.positionChanged() || e.progressChanged() || e.nameChanged() || e.state.sdName != e.previous.sdName) {
     display.syncLiveRun(e.state.sdPercent, wposToXYZ(e.state));
   }
 });
