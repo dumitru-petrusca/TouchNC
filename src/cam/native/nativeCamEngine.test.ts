@@ -878,7 +878,7 @@ describe('Same-setup IPW rest machining ([R159], [R153], [R121], [R147])', () =>
       ...embedded.plan,
       operations: [
         embedded.plan.operations[0],
-        {...embedded.plan.operations[1], cornerPeel: true},
+        {...embedded.plan.operations[1], cornerPeel: true, restMachining: true},
       ],
     };
     expect(twoOpPlan.operations[1].type).toBe('slot');

@@ -2817,16 +2817,16 @@ m":12000,"feedMmPerMin":400},{"id":3,"name":"Mill bayonet undercut slots all aro
 setup":"Setup 1","tool":{"number":2,"description":"15.32mm woodruff 2.35mm 10FL","diameterMm":15.32,
 "fluteLengthMm":2.35,"shankDiameterMm":5,"type":"WOODRUFF","missing":false},"faceIds":[51,54,57,60,1
 1,12,52,53,55,56,58,59,61,62,13,35,40,45,50],"edgeIds":[],"cutDirection":"conventional","entryPoint"
-:[0,0],"depthMm":5.2,"stepdownMm":2,"stepoverPercent":8,"keepToolDown":true,"spindleRpm":3000,"feedM
-mPerMin":400},{"id":5,"name":"Chamfer bayonet rim all around","type":"chamfer","setup":"Setup 1","to
-ol":{"number":3,"description":"12.7mm v 4FL","diameterMm":12.7,"fluteLengthMm":10,"shankDiameterMm":
-12.7,"type":"V","flutes":4,"tipAngleDeg":90,"material":"HSS","missing":false},"faceIds":[],"edgeIds"
-:[51,84,89,95,101,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135],"
-cutDirection":"climb","chamferWidthMm":0.5,"extraDepthMm":0.1,"spindleRpm":6000,"feedMmPerMin":300}]
-,"nextId":8},"tools":[{"number":1,"name":"6.35mm flat 2FL","type":"FLAT","diameterMm":6.35,"fluteLen
-gthMm":15,"shankDiameterMm":6.35},{"number":2,"name":"15.32mm woodruff 2.35mm 10FL","type":"WOODRUFF
-","diameterMm":15.32,"fluteLengthMm":2.35,"shankDiameterMm":5},{"number":3,"name":"12.7mm v 4FL","ty
-pe":"V","diameterMm":12.7,"fluteLengthMm":10,"shankDiameterMm":12.7,"flutes":4,"tipAngleDeg":90,"mat
-erial":"HSS"}]}
+:[0,0],"depthMm":5.2,"stepdownMm":2,"stepoverPercent":8,"keepToolDown":true,"restMachining":false,"s
+pindleRpm":3000,"feedMmPerMin":400},{"id":5,"name":"Chamfer bayonet rim all around","type":"chamfer"
+,"setup":"Setup 1","tool":{"number":3,"description":"12.7mm v 4FL","diameterMm":12.7,"fluteLengthMm"
+:10,"shankDiameterMm":12.7,"type":"V","flutes":4,"tipAngleDeg":90,"material":"HSS","missing":false},
+"faceIds":[],"edgeIds":[51,84,89,95,101,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,
+131,132,133,134,135],"cutDirection":"climb","chamferWidthMm":0.5,"extraDepthMm":0.1,"spindleRpm":600
+0,"feedMmPerMin":300}],"nextId":8},"tools":[{"number":1,"name":"6.35mm flat 2FL","type":"FLAT","diam
+eterMm":6.35,"fluteLengthMm":15,"shankDiameterMm":6.35},{"number":2,"name":"15.32mm woodruff 2.35mm 
+10FL","type":"WOODRUFF","diameterMm":15.32,"fluteLengthMm":2.35,"shankDiameterMm":5},{"number":3,"na
+me":"12.7mm v 4FL","type":"V","diameterMm":12.7,"fluteLengthMm":10,"shankDiameterMm":12.7,"flutes":4
+,"tipAngleDeg":90,"material":"HSS"}]}
 */
 END-ISO-10303-21;
