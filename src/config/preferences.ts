@@ -74,6 +74,7 @@ export enum FeedbackMode {
   None,
   Audio,
   Tactile,
+  Visual,
 }
 
 export enum ReportType {
@@ -175,7 +176,7 @@ function createSettings(js: any) {
   return new SettingGroup("/", SettingAttr.DEFAULT, [], [
     new SettingGroup("/basic", SettingAttr.VIRTUAL, [
       select_(DEFAULT_TAB, js[DEFAULT_TAB], [TAB_MANUAL, TAB_PROGRAM]),
-      select_(FEEDBACK, js[FEEDBACK], ["None", "Audio", "Tactile"]),
+      select_(FEEDBACK, js[FEEDBACK], ["None", "Audio", "Tactile", "Visual"]),
       select_(THEME, js[THEME], THEMES),
     ]),
     new SettingGroup("/reporting", SettingAttr.VIRTUAL, [

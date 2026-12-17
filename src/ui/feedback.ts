@@ -86,6 +86,9 @@ export function initTouchFeedback() {
   touchFeedbackInstalled = true;
   const eventName = typeof PointerEvent != 'undefined' ? 'pointerdown' : 'mousedown';
   document.addEventListener(eventName, (e: Event) => {
+    if (preferences.feedbackMode() != FeedbackMode.Visual) {
+      return;
+    }
     const pe = e as PointerEvent;
     if (pe.button != undefined && pe.button != 0) {
       return;

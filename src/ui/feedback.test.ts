@@ -115,9 +115,19 @@ describe('feedback', () => {
     }
   });
 
-  test('[P6] initTouchFeedback shows ripple and flashes button on primary press (idempotent)', () => {
+  test('[P6] visual mode: beep produces neither sound nor vibration', () => {
+    jest.spyOn(preferences, 'feedbackMode').mockReturnValue(FeedbackMode.Visual);
+    nav.vibrate = jest.fn();
+    const play = jest.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve());
+    beep();
+    expect(nav.vibrate).not.toHaveBeenCalled();
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  test('[P6] initTouchFeedback shows ripple and flashes button on primary press when Feedback is Visual (idempotent)', () => {
     jest.useFakeTimers();
     try {
+      jest.spyOn(preferences, 'feedbackMode').mockReturnValue(FeedbackMode.Visual);
       feedback.initTouchFeedback();
       feedback.initTouchFeedback();
       const btn = document.createElement('button');
@@ -133,6 +143,28 @@ describe('feedback', () => {
       expect(document.body.querySelectorAll('.tapRipple')).toHaveLength(1);
 
       jest.advanceTimersByTime(500);
+      expect(document.body.querySelectorAll('.tapRipple')).toHaveLength(0);
+      expect(btn.classList.contains('tapFlash')).toBe(false);
+      btn.remove();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test.each([
+    ['None', FeedbackMode.None],
+    ['Audio', FeedbackMode.Audio],
+    ['Tactile', FeedbackMode.Tactile],
+  ])('[P6] initTouchFeedback does not show ripple or flash button when Feedback is %s', (_label, mode) => {
+    jest.useFakeTimers();
+    try {
+      jest.spyOn(preferences, 'feedbackMode').mockReturnValue(mode);
+      feedback.initTouchFeedback();
+      const btn = document.createElement('button');
+      document.body.appendChild(btn);
+
+      const evName = typeof PointerEvent != 'undefined' ? 'pointerdown' : 'mousedown';
+      btn.dispatchEvent(new MouseEvent(evName, {bubbles: true, button: 0, clientX: 80, clientY: 90}));
       expect(document.body.querySelectorAll('.tapRipple')).toHaveLength(0);
       expect(btn.classList.contains('tapFlash')).toBe(false);
       btn.remove();

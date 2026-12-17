@@ -54,7 +54,7 @@
 
   | Key | Values / Range | Default |
   | --- | --- | --- |
-  | `Default Tab`, `Feedback`, `Theme` | `Manual`\|`Program`; `None`\|`Audio`\|`Tactile`; `Light`\|`Dark` | `Manual`, `None`, saved/`Light` |
+  | `Default Tab`, `Feedback`, `Theme` | `Manual`\|`Program`; `None`\|`Audio`\|`Tactile`\|`Visual`; `Light`\|`Dark` | `Manual`, `None`, saved/`Light` |
   | `Report Type`, `Report Interval (ms)` | `None`\|`Auto`\|`Polling`; `1`–`60000` | `Auto`, `50` |
   | `Connection Monitoring`, `Recover After` | `None`\|`Report`; `1`–`60000` | `Report`, `2000` |
   | `type`, `Offset`, `Feed`, `Travel`, `Retract` | hidden probe settings (`manual`\|`probe`, `0`–`10000`) | `probe`, `0`, `100`, `1000`, `10` |

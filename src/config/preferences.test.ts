@@ -114,6 +114,14 @@ describe('loading preferences', () => {
     expect(await preferences.reload()).not.toBe(first);
     expect(preferences.feedbackMode()).toBe(FeedbackMode.None);
   });
+
+  test('[R78] [P6] Feedback preference supports Visual mode', async () => {
+    send.mockReturnValue(Promise.resolve(JSON.stringify({[FEEDBACK]: 'Visual'})));
+    await preferences.reload();
+    expect(preferences.feedbackMode()).toBe(FeedbackMode.Visual);
+    expect(preferences.getSelect(FEEDBACK)!.options.map(o => o.value))
+        .toEqual(['None', 'Audio', 'Tactile', 'Visual']);
+  });
 });
 
 describe('saving preferences', () => {
