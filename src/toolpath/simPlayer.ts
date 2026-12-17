@@ -230,10 +230,16 @@ export class SimPlayer {
 
   /**
    * Advances passive live carving to match the machine's current work position and SD percent.
-   * Matches `pos` against upcoming moves bounded by `sdPercent` (avoiding planner-buffer lead),
-   * with a conservative SD fallback when coarse telemetry skips intermediate moves.
+   * Bounds matching strictly by `sdPercent` (FluidNC's file read pointer is always at or ahead of
+   * physical execution), enforces tight XY/Z tolerances and sequential first-cluster matching so
+   * close radial stepovers, shallow Z stepdowns, and shared retract points never jump ahead to
+   * later passes or the end of the program.
    */
-  syncLiveRun(sdPercent: number, pos?: {x: number, y: number, z: number}) {
+  syncLiveRun(
+    sdPercent: number,
+    pos?: {x: number, y: number, z: number},
+    opts?: {paused?: boolean, activeToolNumber?: number},
+  ) {
     if (!this.liveRun || !this.sim || !this.model) {
       return;
     }
@@ -251,33 +257,66 @@ export class SimPlayer {
       return;
     }
     const sdMaxIdx = sdPercent > 0 ? moveIndexForOffset(moves, (sdPercent / 100) * this.model.length) : curIdx;
+    const activeTool = opts?.activeToolNumber && opts.activeToolNumber > 0 ? opts.activeToolNumber : undefined;
     let advanced = false;
 
-    if (pos) {
-      const searchEnd = Math.min(moves.length - 1, Math.max(sdMaxIdx, curIdx) + (sdPercent > 0 ? 64 : 32));
+    const matchRange = (startIdx: number, endIdx: number, xyTol: number): {idx: number, t: number} | undefined => {
+      const tol2 = xyTol * xyTol;
       let bestIdx = -1;
       let bestT = 0;
-      let bestD2 = LIVE_MATCH_TOL_MM * LIVE_MATCH_TOL_MM;
-      for (let i = curIdx; i <= searchEnd; i++) {
+      let bestD2 = tol2;
+      let inCluster = false;
+      for (let i = startIdx; i <= endIdx; i++) {
+        const mv = moves[i];
+        if (activeTool != undefined && mv.tool.number != undefined && mv.tool.number != activeTool) {
+          if (inCluster) {
+            break;
+          }
+          continue;
+        }
         const minT = i == curIdx ? curT : 0;
-        const hit = closestPointOnMove(moves[i], pos.x, pos.y, pos.z, minT);
-        if (hit.d2 < bestD2 - 1e-6) {
-          bestD2 = hit.d2;
-          bestIdx = i;
-          bestT = hit.t;
+        const hit = closestPointOnMove(mv, pos!.x, pos!.y, pos!.z, minT);
+        const matched = hit.d2 <= tol2 && hit.dz <= LIVE_Z_TOL_MM;
+        if (matched) {
+          inCluster = true;
+          if (hit.d2 < bestD2 - 1e-6) {
+            bestD2 = hit.d2;
+            bestIdx = i;
+            bestT = hit.t;
+          }
+        } else if (inCluster) {
+          // Left the contiguous group of moves touching `pos`: never skip over gaps to a later pass/Z-level.
+          break;
         }
       }
-      if (bestIdx >= 0) {
-        this.sim.advanceToMoveFraction(bestIdx, bestT);
+      return bestIdx >= 0 ? {idx: bestIdx, t: bestT} : undefined;
+    };
+
+    if (pos) {
+      // SD file offset is an upper bound (planner buffer reads ahead), never search +64 moves past it.
+      const sdLimit = sdPercent > 0
+        ? Math.min(moves.length - 1, Math.max(curIdx, sdMaxIdx + 2))
+        : Math.min(moves.length - 1, curIdx + LIVE_NO_SD_LOOKAHEAD);
+      const nearEnd = Math.min(sdLimit, curIdx + LIVE_LOOKAHEAD_MOVES);
+      const match = matchRange(curIdx, nearEnd, LIVE_MATCH_TOL_MM)
+        ?? (sdLimit > nearEnd ? matchRange(nearEnd + 1, sdLimit, LIVE_CATCHUP_TOL_MM) : undefined);
+      if (match) {
+        this.sim.advanceToMoveFraction(match.idx, match.t);
         advanced = true;
       }
     }
 
-    if (!advanced && sdPercent > 0) {
-      if (sdPercent >= 99.9) {
-        this.sim.advanceToMoveFraction(moves.length, 0);
-      } else if (sdMaxIdx > curIdx + LIVE_BUFFER_LAG_MOVES) {
-        this.sim.advanceToMoveFraction(sdMaxIdx - LIVE_BUFFER_LAG_MOVES, 1);
+    if (!advanced && !opts?.paused && sdPercent > 0 && sdMaxIdx > curIdx + LIVE_BUFFER_LAG_MOVES) {
+      // Conservative catch-up behind FluidNC's planner buffer; never cross an active tool boundary
+      // or snap to 100% while the planner buffer may still be executing the final moves.
+      let target = sdMaxIdx - LIVE_BUFFER_LAG_MOVES;
+      if (activeTool != undefined) {
+        while (target > curIdx && moves[target].tool.number != undefined && moves[target].tool.number != activeTool) {
+          target--;
+        }
+      }
+      if (target > curIdx) {
+        this.sim.advanceToMoveFraction(target, 1);
       }
     }
 
@@ -577,9 +616,17 @@ export class SimPlayer {
 }
 
 /** Max 3D distance (mm) from reported live WPos to a toolpath move to snap live carving to it. */
-const LIVE_MATCH_TOL_MM = 2.0;
+const LIVE_MATCH_TOL_MM = 0.75;
+/** Tighter 3D distance (mm) when catching up beyond the immediate sequential window. */
+const LIVE_CATCHUP_TOL_MM = 0.5;
+/** Max vertical distance (mm) so shallow Z stepdowns never match the next Z level. */
+const LIVE_Z_TOL_MM = 0.35;
+/** Immediate forward search window (moves) for sequential live-position matching. */
+const LIVE_LOOKAHEAD_MOVES = 32;
+/** Max forward lookahead (moves) when SD percent is still 0 at job start. */
+const LIVE_NO_SD_LOOKAHEAD = 12;
 /** Conservative motion-buffer lag (moves) for the SD-percent fallback when WPos does not match. */
-const LIVE_BUFFER_LAG_MOVES = 16;
+const LIVE_BUFFER_LAG_MOVES = 32;
 
 function moveIndexForOffset(moves: Move[], charOffset: number): number {
   let lo = 0, hi = moves.length - 1;
@@ -594,7 +641,7 @@ function moveIndexForOffset(moves: Move[], charOffset: number): number {
   return lo;
 }
 
-function closestPointOnMove(m: Move, px: number, py: number, pz: number, minT: number): {t: number, d2: number} {
+function closestPointOnMove(m: Move, px: number, py: number, pz: number, minT: number): {t: number, d2: number, dz: number} {
   if (m.arc) {
     const {cx, cy, r, a0, sweep} = m.arc;
     const ang = Math.atan2(py - cy, px - cx);
@@ -606,6 +653,7 @@ function closestPointOnMove(m: Move, px: number, py: number, pz: number, minT: n
       let diff = ((ang - expected + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
       t = Math.max(minT, Math.min(1, (expected + diff - a0) / sweep));
     } else {
+      const fullCircle = Math.abs(sweep) >= 2 * Math.PI - 1e-3;
       let delta = ang - a0;
       if (sweep >= 0) {
         delta = ((delta % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
@@ -619,13 +667,17 @@ function closestPointOnMove(m: Move, px: number, py: number, pz: number, minT: n
         }
       }
       t = Math.abs(sweep) > 1e-9 ? Math.max(minT, Math.min(1, delta / sweep)) : 1;
+      // On a full 360° circle, a tiny angle behind a0 wraps to ~1.0; keep it at minT instead of completing the circle.
+      if (fullCircle && t - minT > 0.75) {
+        t = minT;
+      }
     }
     const a = a0 + sweep * t;
     const qx = cx + r * Math.cos(a);
     const qy = cy + r * Math.sin(a);
     const qz = m.z0 + (m.z1 - m.z0) * t;
     const dx = px - qx, dy = py - qy, dz = pz - qz;
-    return {t, d2: dx * dx + dy * dy + dz * dz};
+    return {t, d2: dx * dx + dy * dy + dz * dz, dz: Math.abs(dz)};
   }
   const dx = m.x1 - m.x0, dy = m.y1 - m.y0, dz = m.z1 - m.z0;
   const len2 = dx * dx + dy * dy + dz * dz;
@@ -634,5 +686,5 @@ function closestPointOnMove(m: Move, px: number, py: number, pz: number, minT: n
   const ex = px - (m.x0 + dx * t);
   const ey = py - (m.y0 + dy * t);
   const ez = pz - (m.z0 + dz * t);
-  return {t, d2: ex * ex + ey * ey + ez * ez};
+  return {t, d2: ex * ex + ey * ey + ez * ez, dz: Math.abs(ez)};
 }

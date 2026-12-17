@@ -373,7 +373,7 @@ class ToolPathDisplay {
     this.setStatus('');
     if (PROGRAM_LOCKED_STATES.includes(currentState.name) && isSdJobRunning(currentState)) {
       this.player.startLiveRun();
-      this.player.syncLiveRun(currentState.sdPercent, wposToXYZ(currentState));
+      this.player.syncLiveRun(currentState.sdPercent, wposToXYZ(currentState), liveSyncOpts());
     }
     const gridOptions = {material, rapid: simRapidRates()};
     // let the browser paint the toolpaths before the simulation runs
@@ -508,7 +508,7 @@ class ToolPathDisplay {
     this.player.setProgramLocked(locked);
     if (locked && isSdJobRunning(currentState)) {
       this.player.startLiveRun();
-      this.player.syncLiveRun(currentState.sdPercent, wposToXYZ(currentState));
+      this.player.syncLiveRun(currentState.sdPercent, wposToXYZ(currentState), liveSyncOpts());
     }
   }
 
@@ -517,7 +517,7 @@ class ToolPathDisplay {
     if (!this.player.isLiveRunning && PROGRAM_LOCKED_STATES.includes(currentState.name) && isSdJobRunning(currentState)) {
       this.player.startLiveRun();
     }
-    this.player.syncLiveRun(sdPercent, tp);
+    this.player.syncLiveRun(sdPercent, tp, liveSyncOpts());
   }
 
   /** Accessor for the playback controller (used by tests). */
@@ -569,6 +569,13 @@ function machineEnvelope(): MachineEnvelope | undefined {
 /** True when the controller status report indicates an active SD job (not an MDI move). */
 function isSdJobRunning(state: { sdName: string, sdPercent: number }): boolean {
   return state.sdName != '' || state.sdPercent > 0;
+}
+
+function liveSyncOpts() {
+  return {
+    paused: currentState.name != 'Run',
+    activeToolNumber: currentModal.tool > 0 ? currentModal.tool : undefined,
+  };
 }
 
 export const display = new ToolPathDisplay();

@@ -226,9 +226,10 @@
   tracking live SD-job progress, and [U71] hides otherwise. On [U25], when a cuttable program and
   supported stock are loaded and an SD job is running (`SD:` reported — not on plain MDI moves),
   TouchNC automatically starts passive live Dexel carving from uncut stock synced to the machine's
-  live work position and `SD:` progress (freezing on `Hold` and restoring the finished static stock
-  mesh and `#sim-controls` once {ProgramLocked} clears). [U71] is also hidden when no cuttable
-  program is loaded.
+  live work position, active tool and `SD:` upper bound (sequential contiguous matching within
+  `0.75` mm XY / `0.35` mm Z without jumping ahead of `SD:` or across passes, Z levels, or tool
+  changes, freezing on `Hold` and restoring the finished static stock mesh and `#sim-controls` once
+  {ProgramLocked} clears). [U71] is also hidden when no cuttable program is loaded.
   - [E91] ([R157], [I1]): dry-run playback running in `Idle`, controller enters `Run` with `SD:` →
     dry-run playback stops, `#sim-controls` hides, `#load-chart` stays visible (read-only) with its
     cursor tracking live progress, passive live Dexel carving tracks live machine position and SD

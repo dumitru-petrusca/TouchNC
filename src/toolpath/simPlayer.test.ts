@@ -266,6 +266,125 @@ describe('SimPlayer [R156] [R157]', () => {
     expect(viewer.setLiveStockActive).toHaveBeenLastCalledWith(false);
     expect(player.getState().available).toBe(true);
   });
+
+  test('[R157] live carving never jumps ahead across close stepovers, shallow Z stepdowns, tool changes, or 100% SD buffer lead', () => {
+    // Op 1 (T1) followed by Op 2 (T2) with 1.0 mm radial stepover and 1.4 mm Z stepdowns + shared (0,0,5) retracts
+    const gcode = [
+      '(STOCK L=60 W=40 H=15)',
+      'G21 G90',
+      '(TOOL T1 TYPE=FLAT D=6)',
+      'T1 M6',
+      'M3 S10000',
+      '(OP Op 1)',
+      'G0 Z25',
+      'G0 X0 Y0',
+      'G0 Z5',
+      'G1 Z-2 F300',
+      'G1 X20 Y0 F600',
+      'G0 Z5',
+      'G0 Z25',
+      '(TOOL T2 TYPE=FLAT D=6)',
+      'T2 M6',
+      'M3 S6000',
+      '(OP Op 2)',
+      'G0 X0 Y0',
+      'G0 Z5',
+      'G0 X10 Y10',
+      // Z level 1: Z = -4.0, two passes 1.0 mm apart
+      'G1 Z-4 F300',
+      'G1 X30 Y10 F400',
+      'G1 X30 Y11 F400',
+      'G1 X10 Y11 F400',
+      // Z level 2: Z = -5.4 (ΔZ = 1.4 mm), same XY
+      'G1 X10 Y10 F400',
+      'G1 Z-5.4 F300',
+      'G1 X30 Y10 F400',
+      'G1 X30 Y11 F400',
+      'G1 X10 Y11 F400',
+      // Z level 3: Z = -6.8 (ΔZ = 1.4 mm), same XY + shared retract
+      'G1 X10 Y10 F400',
+      'G1 Z-6.8 F300',
+      'G1 X30 Y10 F400',
+      'G1 X10 Y11 F400',
+      'G0 Z5',
+      'G0 X0 Y0',
+      'G0 Z25',
+      'M5',
+      'M30',
+    ].join('\n');
+    const stock: StockBox = {x0: -5, x1: 55, y0: -10, y1: 30, top: 0, bottom: -15};
+    const {player} = makeHarness();
+    const model = buildModel(gcode, new Coordinate(0, 0, 25));
+    player.load(model, stock);
+    player.setProgramLocked(true);
+    player.startLiveRun();
+
+    const op2Start = model.operations[1].startMove;
+
+    // During Op 1 at Z=25 retract with T1 loaded (even if SD buffer read ahead), never jump into Op 2 or program end
+    player.syncLiveRun(55, {x: 20, y: 0, z: 25}, {activeToolNumber: 1});
+    expect(player.simulator!.moveIndex).toBeLessThan(op2Start);
+
+    // Paused in Hold during T2 M6 at tool-change height: never advance via SD fallback
+    const beforeHold = player.simulator!.moveIndex;
+    player.syncLiveRun(84, {x: 0, y: 0, z: 40}, {paused: true, activeToolNumber: 1});
+    expect(player.simulator!.moveIndex).toBe(beforeHold);
+
+    // Op 2 starts with T2 at Z=5 (shared with end retract!) while SD buffer is already at 84%:
+    // must NOT jump to Op 2's final G0 Z5 or carve Z levels 1/2/3 prematurely!
+    player.syncLiveRun(84, {x: 0, y: 0, z: 5}, {activeToolNumber: 2});
+    expect(player.getState().currentTimeSec).toBeLessThan(player.getState().totalTimeSec * 0.5);
+
+    // Cutting Z level 1 pass 1 at X=15 Y=10 Z=-4.0 while SD buffer already hit 100%:
+    // must stay on Z level 1 (must NOT jump to Z=-5.4 / -6.8 or snap to 100% end of graph!)
+    player.syncLiveRun(100, {x: 15, y: 10, z: -4}, {activeToolNumber: 2});
+    const topZ = (x: number, y: number) => {
+      const ivs = player.simulator!.columnIntervalsAt(x, y);
+      return ivs.length ? ivs[ivs.length - 1][1] : stock.bottom;
+    };
+    expect(topZ(15, 10)).toBeCloseTo(-4, 0);
+    expect(topZ(28, 10)).toBeCloseTo(0, 2);  // ahead of cutter on pass 1 is still uncut!
+    expect(player.getState().currentTimeSec).toBeLessThan(player.getState().totalTimeSec * 0.65);
+
+    // Even if a single report misses the path while sdPercent is 100%, must NOT snap to moves.length
+    const beforeMiss = player.simulator!.moveIndex;
+    player.syncLiveRun(100, {x: 0, y: 25, z: -4}, {activeToolNumber: 2});
+    expect(player.simulator!.moveIndex).toBe(beforeMiss);
+  });
+
+  test('[R157] full 360-degree arc at start angle does not wrap to t=1 and pre-carve the whole circle', () => {
+    const gcode = [
+      '(STOCK L=40 W=40 H=10)',
+      'G21 G90',
+      '(TOOL T1 TYPE=FLAT D=6)',
+      'G0 Z5',
+      'G0 X10 Y0',
+      'G1 Z-2 F300',
+      'G3 X10 Y0 I-10 J0 F600',
+      'G0 Z5',
+      'M30',
+    ].join('\n');
+    const stock: StockBox = {x0: -20, x1: 20, y0: -20, y1: 20, top: 0, bottom: -10};
+    const {player} = makeHarness();
+    const model = buildModel(gcode, new Coordinate(0, 0, 5));
+    player.load(model, stock);
+    player.setProgramLocked(true);
+    player.startLiveRun();
+
+    // Slightly behind start angle (10, -0.02) on CCW 360° circle: must stay near t=0, not carve opposite side (-10, 0)
+    player.syncLiveRun(95, {x: 10, y: -0.02, z: -2});
+    const topZ = (x: number, y: number) => {
+      const ivs = player.simulator!.columnIntervalsAt(x, y);
+      return ivs.length ? ivs[ivs.length - 1][1] : stock.bottom;
+    };
+    expect(topZ(-10, 0)).toBeCloseTo(0, 2);
+    expect(player.getState().currentTimeSec).toBeLessThan(player.getState().totalTimeSec * 0.4);
+
+    // Advancing around CCW to (0, 10) carves the first quarter and advances the cursor cleanly
+    player.syncLiveRun(95, {x: 0, y: 10, z: -2});
+    expect(topZ(7, 7)).toBeCloseTo(-2, 1);
+    expect(topZ(-10, 0)).toBeCloseTo(0, 2);
+  });
 });
 
 describe('SimPlayer cutting load [R165] [R166]', () => {
