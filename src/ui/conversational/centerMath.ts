@@ -1,10 +1,14 @@
 /**
- * Pure 2D centering geometry (no DOM):
- *  - 2 points: exact midpoint & span (for 2-edge X/Y centering).
- *  - 3 points: exact circumcircle (centroid-shifted for numerical stability).
- *  - 4+ points: geometric least-squares circle fit (Kåsa algebraic seed + Gauss-Newton
- *    refinement minimizing true radial distances), returning per-point signed residuals,
- *    RMS/max error, worst outlier index, and angular arc coverage.
+ * Pure 2D centering geometry (no DOM) supporting 4 feature modes:
+ *  - `id` (Bore): 3+ points -> circumcircle (3) or geometric least-squares circle (4+);
+ *    actual bore wall sits outside the probe centers (`wallRadius = centerRadius + tipR`).
+ *  - `od` (Boss): 3+ points -> circle fit; actual boss wall sits inside the probe centers
+ *    (`wallRadius = max(0, centerRadius - tipR)`).
+ *  - `inside` (Inner walls / pocket): 2 points -> opposing parallel planes along the dominant
+ *    axis (`wallLo = lo - tipR`, `wallHi = hi + tipR`); 4 points (perpendicular second pair)
+ *    -> rectangular pocket bounded by 4 inner walls with both X and Y centers.
+ *  - `outside` (Outer walls / block): 2 points -> solid slab between two outer planes
+ *    (`wallLo = lo + tipR`, `wallHi = hi - tipR`); 4 points -> solid rectangular block.
  */
 
 export interface CenterPoint {
@@ -12,34 +16,63 @@ export interface CenterPoint {
   y: number;
 }
 
-export type FeatureSide = 'id' | 'od';
+export type CenterMode = 'id' | 'od' | 'inside' | 'outside';
+export type PlaneAxis = 'x' | 'y';
+
+/** Default edge-finder / probe tip diameter: 0.100" = 2.54 mm. */
+export const DEFAULT_TIP_DIA_MM = 2.54;
+
+export interface PlanePairFit {
+  axis: PlaneAxis;
+  center: number;
+  wallLo: number;
+  wallHi: number;
+  span: number;
+  featureWidth: number;
+  tipTooLarge: boolean;
+}
 
 export type CenterFitResult =
-  | { kind: 'need-points'; count: number }
-  | { kind: 'collinear'; count: number }
-  | {
-      kind: 'midpoint';
-      cx: number;
-      cy: number;
-      span: number;
-      featureSpan: number;
-    }
+  | { kind: 'need-points'; mode: CenterMode; count: number; needed: number }
+  | { kind: 'collinear'; mode: 'id' | 'od'; count: number }
   | {
       kind: 'circle';
+      mode: 'id' | 'od';
       cx: number;
       cy: number;
-      radius: number;
+      centerRadius: number;
+      wallRadius: number;
       featureDiameter: number;
+      tipTooLarge: boolean;
       residuals: number[];
       rmsError: number;
       maxError: number;
       worstIndex: number;
       arcSpanDeg: number;
       narrowArc: boolean;
+    }
+  | {
+      kind: 'planes';
+      mode: 'inside' | 'outside';
+      pair: PlanePairFit;
+      warning?: 'same-axis';
+    }
+  | {
+      kind: 'rect';
+      mode: 'inside' | 'outside';
+      cx: number;
+      cy: number;
+      xMin: number;
+      xMax: number;
+      yMin: number;
+      yMax: number;
+      widthX: number;
+      widthY: number;
+      tipTooLarge: boolean;
     };
 
 /** Angular arc span (degrees) covered by points around `(cx, cy)`: `360 - maxGap`. */
-function computeArcSpanDeg(points: CenterPoint[], cx: number, cy: number): number {
+function computeArcSpanDeg(points: readonly CenterPoint[], cx: number, cy: number): number {
   if (points.length < 2) return 0;
   const angles = points
     .map(p => Math.atan2(p.y - cy, p.x - cx))
@@ -53,38 +86,71 @@ function computeArcSpanDeg(points: CenterPoint[], cx: number, cy: number): numbe
   return Math.max(0, Math.min(360, (2 * Math.PI - maxGap) * (180 / Math.PI)));
 }
 
-/** Applies probe/edge-finder tip diameter to a center-to-center distance or circle diameter. */
-function applyTipDiameter(rawDiameter: number, probeDia: number, side: FeatureSide): number {
-  const d = Math.max(0, probeDia);
-  if (d == 0) return rawDiameter;
-  return side == 'id' ? rawDiameter + d : Math.max(0, rawDiameter - d);
+function fitPlanePair(a: CenterPoint, b: CenterPoint, probeDia: number, mode: 'inside' | 'outside'): PlanePairFit {
+  const dx = Math.abs(b.x - a.x);
+  const dy = Math.abs(b.y - a.y);
+  const axis: PlaneAxis = dx >= dy ? 'x' : 'y';
+  const v0 = axis == 'x' ? a.x : a.y;
+  const v1 = axis == 'x' ? b.x : b.y;
+  const lo = Math.min(v0, v1);
+  const hi = Math.max(v0, v1);
+  const span = hi - lo;
+  const tipR = Math.max(0, probeDia) / 2;
+  const wallLo = mode == 'inside' ? lo - tipR : lo + tipR;
+  const wallHi = mode == 'inside' ? hi + tipR : hi - tipR;
+  const tipTooLarge = mode == 'outside' && probeDia > 0 && wallHi < wallLo;
+  return {
+    axis,
+    center: (lo + hi) / 2,
+    wallLo: tipTooLarge ? (lo + hi) / 2 : wallLo,
+    wallHi: tipTooLarge ? (lo + hi) / 2 : wallHi,
+    span,
+    featureWidth: Math.max(0, wallHi - wallLo),
+    tipTooLarge,
+  };
 }
 
-/**
- * Fits a midpoint (2 points), exact circumcircle (3 points), or geometric least-squares circle
- * (4+ points) to `points` in mm. `probeDia` (mm) adjusts only the reported feature diameter/span
- * (`+probeDia` for `id` bore, `-probeDia` for `od` boss); the center `(cx, cy)` is unaffected.
- */
-export function fitCenter(
+function fitPlanesMode(
   points: readonly CenterPoint[],
-  probeDia = 0,
-  side: FeatureSide = 'id',
+  probeDia: number,
+  mode: 'inside' | 'outside',
+): CenterFitResult {
+  if (points.length < 2) {
+    return { kind: 'need-points', mode, count: points.length, needed: 2 };
+  }
+  const pair1 = fitPlanePair(points[0], points[1], probeDia, mode);
+  if (points.length < 4) {
+    return { kind: 'planes', mode, pair: pair1 };
+  }
+  const pair2 = fitPlanePair(points[2], points[3], probeDia, mode);
+  if (pair2.axis == pair1.axis) {
+    return { kind: 'planes', mode, pair: pair1, warning: 'same-axis' };
+  }
+  const px = pair1.axis == 'x' ? pair1 : pair2;
+  const py = pair1.axis == 'y' ? pair1 : pair2;
+  return {
+    kind: 'rect',
+    mode,
+    cx: px.center,
+    cy: py.center,
+    xMin: px.wallLo,
+    xMax: px.wallHi,
+    yMin: py.wallLo,
+    yMax: py.wallHi,
+    widthX: px.featureWidth,
+    widthY: py.featureWidth,
+    tipTooLarge: px.tipTooLarge || py.tipTooLarge,
+  };
+}
+
+function fitCircleMode(
+  points: readonly CenterPoint[],
+  probeDia: number,
+  mode: 'id' | 'od',
 ): CenterFitResult {
   const n = points.length;
-  if (n < 2) {
-    return { kind: 'need-points', count: n };
-  }
-
-  if (n == 2) {
-    const [a, b] = points;
-    const span = Math.hypot(b.x - a.x, b.y - a.y);
-    return {
-      kind: 'midpoint',
-      cx: (a.x + b.x) / 2,
-      cy: (a.y + b.y) / 2,
-      span,
-      featureSpan: applyTipDiameter(span, probeDia, side),
-    };
+  if (n < 3) {
+    return { kind: 'need-points', mode, count: n, needed: 3 };
   }
 
   // Shift to centroid to avoid catastrophic cancellation at large coordinates.
@@ -103,7 +169,7 @@ export function fitCenter(
     scaleSq = Math.max(scaleSq, u[i] * u[i] + v[i] * v[i]);
   }
   if (scaleSq < 1e-12) {
-    return { kind: 'collinear', count: n };
+    return { kind: 'collinear', mode, count: n };
   }
 
   let uc: number;
@@ -113,7 +179,7 @@ export function fitCenter(
   if (n == 3) {
     const det = 2 * (u[0] * (v[1] - v[2]) + u[1] * (v[2] - v[0]) + u[2] * (v[0] - v[1]));
     if (Math.abs(det) < 1e-6 * scaleSq) {
-      return { kind: 'collinear', count: n };
+      return { kind: 'collinear', mode, count: n };
     }
     const s0 = u[0] * u[0] + v[0] * v[0];
     const s1 = u[1] * u[1] + v[1] * v[1];
@@ -122,7 +188,7 @@ export function fitCenter(
     vc = (s0 * (u[2] - u[1]) + s1 * (u[0] - u[2]) + s2 * (u[1] - u[0])) / det;
     r = Math.hypot(u[0] - uc, v[0] - vc);
   } else {
-    // Kåsa algebraic circle fit as initial seed: solve [Suu Suv; Suv Svv] [uc; vc] = 0.5 [Suuu+Suvv; Svvv+Suuv]
+    // Kåsa algebraic seed followed by Gauss-Newton geometric refinement.
     let suu = 0, svv = 0, suv = 0, suuu = 0, svvv = 0, suvv = 0, suuv = 0;
     for (let i = 0; i < n; i++) {
       const ui = u[i], vi = v[i];
@@ -137,7 +203,7 @@ export function fitCenter(
     }
     const det = suu * svv - suv * suv;
     if (Math.abs(det) < 1e-8 * (suu + svv) * (suu + svv)) {
-      return { kind: 'collinear', count: n };
+      return { kind: 'collinear', mode, count: n };
     }
     const rhs1 = 0.5 * (suuu + suvv);
     const rhs2 = 0.5 * (svvv + suuv);
@@ -145,10 +211,7 @@ export function fitCenter(
     vc = (suu * rhs2 - suv * rhs1) / det;
     r = Math.sqrt(Math.max(0, uc * uc + vc * vc + (suu + svv) / n));
 
-    // Geometric Gauss-Newton refinement minimizing sum_i (hypot(u_i - uc, v_i - vc) - r)^2.
     for (let iter = 0; iter < 20; iter++) {
-      // Normal equations for delta = [duc, dvc, dr] using Jacobian row [-cos, -sin, -1].
-      // Eliminating dr via dr = mean(res) - mean(cos)*duc - mean(sin)*dvc leaves a 2x2 system.
       let g00 = 0, g01 = 0, g11 = 0, b0 = 0, b1 = 0;
       let sumC = 0, sumS = 0, sumRes = 0;
       const cs = new Float64Array(n);
@@ -198,7 +261,7 @@ export function fitCenter(
   }
 
   if (!Number.isFinite(uc) || !Number.isFinite(vc) || !Number.isFinite(r) || r <= 0 || r > 1e6) {
-    return { kind: 'collinear', count: n };
+    return { kind: 'collinear', mode, count: n };
   }
 
   const cx = mx + uc;
@@ -218,14 +281,20 @@ export function fitCenter(
     }
   }
   const rmsError = Math.sqrt(sumSq / n);
-  const arcSpanDeg = computeArcSpanDeg(points as CenterPoint[], cx, cy);
+  const arcSpanDeg = computeArcSpanDeg(points, cx, cy);
+  const tipR = Math.max(0, probeDia) / 2;
+  const tipTooLarge = mode == 'od' && tipR > 0 && tipR >= r;
+  const wallRadius = mode == 'id' ? r + tipR : Math.max(0, r - tipR);
 
   return {
     kind: 'circle',
+    mode,
     cx,
     cy,
-    radius: r,
-    featureDiameter: applyTipDiameter(2 * r, probeDia, side),
+    centerRadius: r,
+    wallRadius,
+    featureDiameter: 2 * wallRadius,
+    tipTooLarge,
     residuals,
     rmsError,
     maxError,
@@ -233,4 +302,16 @@ export function fitCenter(
     arcSpanDeg,
     narrowArc: arcSpanDeg < 90,
   };
+}
+
+/** Fits the active centering mode (`id`, `od`, `inside`, or `outside`) to `points` in mm. */
+export function fitCenter(
+  points: readonly CenterPoint[],
+  probeDia = DEFAULT_TIP_DIA_MM,
+  mode: CenterMode = 'id',
+): CenterFitResult {
+  if (mode == 'inside' || mode == 'outside') {
+    return fitPlanesMode(points, probeDia, mode);
+  }
+  return fitCircleMode(points, probeDia, mode);
 }

@@ -22,29 +22,33 @@
   conversational milling ops ([U45]: `Face`, `Circ Pocket`, `Rect Pocket`, `Slot`) ([X5]); a saved
   selection that no longer exists (e.g. the former `CAM` sub-tab) falls back to `MDI`. Active
   selection and per-op parameters persist in {manualPrefs} (`localStorage['touchnc.manual']`, [T3]).
-- [R173] [U81] (`Center`) records machine XY touch points (stored in mm, rejecting duplicate taps
-  within `0.005` mm) and plots them live alongside the work origin and live machine crosshair:
-  - 2 points: computes the exact midpoint and span (`+Tip Ø` for `ID Bore`, `-Tip Ø` for `OD Boss`,
-    clamped `>= 0`).
-  - 3 points: computes the exact circumcircle center `(Xc, Yc)` and diameter (`2r ± Tip Ø`),
-    flagging collinear touches and warning when arc coverage is `< 90°`.
-  - 4+ points: computes the geometric least-squares circle fit (Kåsa seed + Gauss-Newton radial
-    refinement), displaying per-point residuals, RMS and max radial error, and highlighting the
-    worst outlier when `maxError > 0.02` mm so individual points can be deleted and refit.
-  - `Set X0 Y0` (`#center-zero`, `Idle` only) sends `G10 L20 P0 X<curX - Xc> Y<curY - Yc>` in
-    active units ([C1]) so the fitted center becomes work `(0, 0)` without moving the machine.
-  - `Go Center` (`#center-go`, `Idle` only) prompts for confirmation (because XY moves at current
-    Z) and sends `G90 G0 X<Xc> Y<Yc>` ([C1]).
-  - `Tip Ø` and `ID Bore`/`OD Boss` persist in {manualPrefs} ([T3]).
+- [R173] [U81] (`Center`) provides four explicit modes (`ID`, `OD`, `Inside`, `Outside`) and a
+  configurable `Probe / Tip Ø` (default `2.54` mm / `0.100"`, persisted with the mode in
+  {manualPrefs}, [T3]). It records machine XY touch points (stored in mm, rejecting duplicate taps
+  within `0.005` mm) and renders a live 2D diagram showing shaded material walls/circles, each
+  recorded touch as a scaled probe-tip circle tangent to the walls, the live green probe-tip circle
+  tracking the machine, and an illustrative schematic before any points are recorded:
+  - `ID` (bore) / `OD` (boss): requires 3+ points (3 points = exact circumcircle; 4+ points =
+    geometric least-squares fit with per-point residuals, RMS/max error, and worst-outlier
+    highlighting when `maxError > 0.02` mm). Wall radius offsets by `±Tip Ø / 2` (`+` for `ID`,
+    `-` for `OD`); flags collinear touches and arcs `< 90°`.
+  - `Inside` (inner walls/pocket) / `Outside` (outer walls/block): 2 points fit opposing parallel
+    planes along the dominant axis (`X` or `Y`), offsetting wall positions by `±Tip Ø / 2` and
+    enabling single-axis `Set X0`/`Go X` or `Set Y0`/`Go Y`; adding a perpendicular 3rd & 4th point
+    fits all four walls of the pocket/block and enables `Set X0 Y0` and `Go Center`.
+  - `Set X0 Y0` / `Set X0` / `Set Y0` (`#center-zero`, `Idle` only) sends `G10 L20 P0` for the
+    measured axis/axes in active units ([C1]) without moving the machine.
+  - `Go Center` / `Go X` / `Go Y` (`#center-go`, `Idle` only) confirms first (moving at current Z)
+    and sends `G90 G0` for the measured axis/axes ([C1]).
   Timing: queued command (+ `?`).
-  Order: confirmation precedes `Go Center` motion; `Set X0 Y0` sends immediately.
+  Order: confirmation precedes `Go` motion; `Set` zero sends immediately.
   Overlap: actions disabled unless a valid center exists and {machineState} is `Idle`; locked while
   {ProgramLocked} ([I1]).
-  Failure: collinear points disable `Set X0 Y0` and `Go Center` with a warning; controller `error:`
-  logs to {messagesLog}.
-  - [E110] ([R173]): touches at `(10, 0)`, `(0, 10)`, `(-10, 0)`, `(0, -10.02)` with `Tip Ø = 4` mm
-    (`ID Bore`) → fits center `(0, -0.01)`, `ID Ø = 24.01` mm, `maxError ≈ 0.005` mm; tapping
-    `Set X0 Y0` while at `(0, -10.02)` sends `G10 L20 P0 X0 Y-10.01`.
+  Failure: collinear points disable `Set` and `Go` with a warning; controller `error:` logs to
+  {messagesLog}.
+  - [E110] ([R173]): in `ID` mode with `Tip Ø = 4` mm, touches at `(10, 0)`, `(0, 10)`, `(-10, 0)`,
+    `(0, -10.02)` → fits center `(0, -0.01)`, `ID Ø = 24.01` mm (`wallRadius = 12.005` mm),
+    `maxError ≈ 0.005` mm; tapping `Set X0 Y0` while at `(0, -10.02)` sends `G10 L20 P0 X0 Y-10.01`.
 - [R67] [U43] generates a 2D point pattern (`Circle`: centre X/Y, diameter, 1–360 holes, start
   angle, span; `Grid`: start X/Y, 1–100 count X/Y, spacing X/Y, angle, zig-zag order) with a shared
   `Clearance Z` (default `5`) and interactive 2D canvas preview. Tapping a point selects it; tapping

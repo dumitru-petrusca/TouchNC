@@ -8,25 +8,42 @@ import {ConfirmDialog} from '../../dialog/confirmdlg';
 import {sendCommandAndGetStatus} from '../../http/http';
 import {currentState} from '../../machine/machine';
 import {currentToMm, isMmMode, mmToCurrent, mmToDisplay} from '../../machine/modal';
-import {CenterFitResult, CenterPoint, FeatureSide, fitCenter} from './centerMath';
+import {
+  CenterFitResult,
+  CenterMode,
+  CenterPoint,
+  DEFAULT_TIP_DIA_MM,
+  fitCenter,
+} from './centerMath';
 import {decimals, numberButton} from './common';
 
 /**
- * Interactive 2-point / 3+ point Circle Centering panel for the Manual tab ([U81], [R173]):
- *  - Touch 2 opposite edges -> exact midpoint & span.
- *  - Touch 3 points on a bore or boss -> exact circumcircle center & diameter.
- *  - Touch 4+ points -> geometric least-squares circle fit with RMS / max residual readout
- *    and worst-point highlighting so a bad touch can be spotted and deleted.
- *  - Recorded touches are stored in machine mm coordinates so zeroing the WCS immediately
- *    moves the fitted center to (0, 0) in work coordinates without losing the geometry.
+ * Interactive Centering panel for the Manual tab ([U81], [R173]):
+ *  - Four explicit modes: `ID` (bore), `OD` (boss), `Inside` (inner walls / pocket), `Outside`
+ *    (outer walls / block), with a configurable edge-finder / probe `Tip Ø` (default 2.54 mm / 0.1").
+ *  - Live 2D canvas renders shaded material walls/circles, the probe tip circle at every recorded
+ *    touch tangent to the walls, the live green probe tip moving with the machine, and the center.
+ *  - Recorded points are stored in machine mm coordinates so zeroing the WCS shifts the rendered
+ *    center straight to work (0, 0) without losing the physical geometry.
  */
 
 export interface CenterStore {
   centerTipDia?: number;
-  centerSide?: FeatureSide;
+  centerMode?: CenterMode;
 }
 
+const MODES: {mode: CenterMode; label: string; title: string}[] = [
+  {mode: 'id', label: 'ID', title: 'Inside bore (3+ points around inside wall)'},
+  {mode: 'od', label: 'OD', title: 'Outside boss (3+ points around outside wall)'},
+  {mode: 'inside', label: 'Inside', title: 'Opposing inner walls / pocket (2 pts single-axis, 4 pts XY)'},
+  {mode: 'outside', label: 'Outside', title: 'Opposing outer walls / block (2 pts single-axis, 4 pts XY)'},
+];
+
 const FIT_COLOR = '#2f74d0';
+const WALL_STROKE = '#5ea4f8';
+const MATERIAL_FILL = 'rgba(92, 134, 178, 0.24)';
+const TIP_FILL = 'rgba(47, 116, 208, 0.28)';
+const LIVE_TIP_FILL = 'rgba(46, 154, 58, 0.28)';
 const CENTER_COLOR = '#e8590c';
 const MACHINE_COLOR = '#2e9a3a';
 const WARN_COLOR = '#ffb547';
@@ -85,10 +102,9 @@ export class CenterPanel {
   private visible = false;
   private hint = '';
 
+  private readonly modeButtons = new Map<CenterMode, HTMLButtonElement>();
   private readonly recordBtn: HTMLButtonElement;
   private readonly clearBtn: HTMLButtonElement;
-  private readonly idBtn: HTMLButtonElement;
-  private readonly odBtn: HTMLButtonElement;
   private readonly tipHost = panel('', centerTipHostClass);
   private readonly resultEl = panel('center-result', centerResultClass);
   private readonly listEl = panel('center-points', centerListClass);
@@ -96,35 +112,45 @@ export class CenterPanel {
   private readonly goBtn: HTMLButtonElement;
 
   constructor(private readonly stored: CenterStore, private readonly save: () => void) {
+    const modeRow = panel('center-modes', centerModeRowClass, MODES.map(m => {
+      const b = button(`center-mode-${m.mode}`, m.label, m.title, () => this.setMode(m.mode), '', centerModeBtnClass);
+      this.modeButtons.set(m.mode, b);
+      return b;
+    }));
+
     this.recordBtn = button('center-record', 'Record Point', 'Record current XY position', () => this.recordPoint(), '', centerRecordBtnClass);
     this.clearBtn = button('center-clear', 'Clear', 'Clear all recorded points', () => this.clearPoints(), '', centerClearBtnClass);
-    this.idBtn = button('center-id', 'ID Bore', 'Inside diameter (adds tip diameter)', () => this.setSide('id'), '', centerSideBtnClass);
-    this.odBtn = button('center-od', 'OD Boss', 'Outside diameter (subtracts tip diameter)', () => this.setSide('od'), '', centerSideBtnClass);
-    this.zeroBtn = button('center-zero', iconText(Icon.delete, 'Set X0 Y0'), 'Set fitted center as work X0 Y0', () => this.setCenterZero(), '', centerZeroBtnClass);
-    this.goBtn = button('center-go', iconText(Icon.gotoZero, 'Go Center'), 'Move XY to the fitted center at current Z', () => this.goToCenter(), '', centerGoBtnClass);
+    this.zeroBtn = button('center-zero', iconText(Icon.delete, 'Set X0 Y0'), 'Set fitted center as work zero', () => this.setCenterZero(), '', centerZeroBtnClass);
+    this.goBtn = button('center-go', iconText(Icon.gotoZero, 'Go Center'), 'Move to the fitted center at current Z', () => this.goToCenter(), '', centerGoBtnClass);
 
-    const captureRow = panel('', centerCaptureRowClass, [this.recordBtn, this.clearBtn]);
-    const featureRow = panel('', centerFeatureRowClass, [
-      this.idBtn,
-      this.odBtn,
-      panel('', centerTipWrapClass, [element('span', '', centerTipLabelClass, 'Tip \u00d8'), this.tipHost]),
+    const captureRow = panel('', centerCaptureRowClass, [
+      this.recordBtn,
+      this.clearBtn,
+    ]);
+    const tipRow = panel('', centerTipRowClass, [
+      element('span', '', centerTipLabelClass, 'Probe / Tip \u00d8'),
+      this.tipHost,
     ]);
     const actionsRow = panel('center-actions', centerActionsRowClass, [this.zeroBtn, this.goBtn]);
 
-    this.setup.replaceChildren(captureRow, featureRow, this.resultEl, this.listEl, actionsRow);
+    this.setup.replaceChildren(modeRow, tipRow, captureRow, this.resultEl, this.listEl, actionsRow);
     this.renderAll();
   }
 
-  private get side(): FeatureSide {
-    return this.stored.centerSide == 'od' ? 'od' : 'id';
+  private get mode(): CenterMode {
+    const m = this.stored.centerMode;
+    return m == 'id' || m == 'od' || m == 'inside' || m == 'outside' ? m : 'id';
   }
 
   private get tipDiaMm(): number {
-    return typeof this.stored.centerTipDia == 'number' && this.stored.centerTipDia >= 0 ? this.stored.centerTipDia : 0;
+    return typeof this.stored.centerTipDia == 'number' && this.stored.centerTipDia >= 0
+      ? this.stored.centerTipDia
+      : DEFAULT_TIP_DIA_MM;
   }
 
-  private setSide(side: FeatureSide) {
-    this.stored.centerSide = side;
+  private setMode(mode: CenterMode) {
+    this.stored.centerMode = mode;
+    this.hint = '';
     this.save();
     this.renderAll();
   }
@@ -152,13 +178,18 @@ export class CenterPanel {
   }
 
   private fit(): CenterFitResult {
-    return fitCenter(this.points, this.tipDiaMm, this.side);
+    return fitCenter(this.points, this.tipDiaMm, this.mode);
   }
 
   private recordPoint() {
     const pos = currentMachineXY();
     if (this.points.some(p => Math.hypot(p.x - pos.x, p.y - pos.y) < DUPLICATE_TOL_MM)) {
       this.hint = 'Same point as an existing touch — move to a new edge first.';
+      this.renderAll();
+      return;
+    }
+    if ((this.mode == 'inside' || this.mode == 'outside') && this.points.length >= 4) {
+      this.hint = '4 walls already recorded — delete a point or tap Clear to start over.';
       this.renderAll();
       return;
     }
@@ -181,48 +212,74 @@ export class CenterPanel {
 
   private setCenterZero() {
     const res = this.fit();
-    if ((res.kind != 'circle' && res.kind != 'midpoint') || currentState.name != 'Idle') {
-      return;
-    }
-    // Current position relative to the fitted center becomes the new work coordinate:
-    // G10 L20 P0 sets the current point's work coordinates to (curM - centerM), making centerM = (0, 0).
+    if (currentState.name != 'Idle') return;
     const cur = currentMachineXY();
-    const newWx = cur.x - res.cx;
-    const newWy = cur.y - res.cy;
-    sendCommandAndGetStatus(`G10 L20 P0 X${fmtGcode(newWx)} Y${fmtGcode(newWy)}`);
+    if (res.kind == 'circle' || res.kind == 'rect') {
+      const newWx = cur.x - res.cx;
+      const newWy = cur.y - res.cy;
+      sendCommandAndGetStatus(`G10 L20 P0 X${fmtGcode(newWx)} Y${fmtGcode(newWy)}`);
+    } else if (res.kind == 'planes') {
+      if (res.pair.axis == 'x') {
+        sendCommandAndGetStatus(`G10 L20 P0 X${fmtGcode(cur.x - res.pair.center)}`);
+      } else {
+        sendCommandAndGetStatus(`G10 L20 P0 Y${fmtGcode(cur.y - res.pair.center)}`);
+      }
+    }
   }
 
   private goToCenter() {
     const res = this.fit();
-    if ((res.kind != 'circle' && res.kind != 'midpoint') || currentState.name != 'Idle') {
-      return;
+    if (currentState.name != 'Idle') return;
+    const u = unitSuffix();
+    if (res.kind == 'circle' || res.kind == 'rect') {
+      const w = toWorkXY({x: res.cx, y: res.cy});
+      const label = `X${fmtCoord(w.x)} Y${fmtCoord(w.y)} ${u}`;
+      new ConfirmDialog(
+        `Move XY to center (${label}) at current Z? Make sure the tool is clear.`,
+        () => {
+          sendCommandAndGetStatus(`G90 G0 X${fmtGcode(w.x)} Y${fmtGcode(w.y)}`);
+        },
+      );
+    } else if (res.kind == 'planes') {
+      const wco = currentWcoXY();
+      const isX = res.pair.axis == 'x';
+      const targetMm = res.pair.center - (isX ? wco.x : wco.y);
+      const axisU = isX ? 'X' : 'Y';
+      const label = `${axisU}${fmtCoord(targetMm)} ${u}`;
+      new ConfirmDialog(
+        `Move ${axisU} to center (${label}) at current Z? Make sure the tool is clear.`,
+        () => {
+          sendCommandAndGetStatus(`G90 G0 ${axisU}${fmtGcode(targetMm)}`);
+        },
+      );
     }
-    const w = toWorkXY({x: res.cx, y: res.cy});
-    const label = `X${fmtCoord(w.x)} Y${fmtCoord(w.y)} ${unitSuffix()}`;
-    new ConfirmDialog(
-      `Move XY to center (${label}) at current Z? Make sure the tool is clear.`,
-      () => {
-        sendCommandAndGetStatus(`G90 G0 X${fmtGcode(w.x)} Y${fmtGcode(w.y)}`);
-      },
-    );
   }
 
   private renderAll() {
     const res = this.fit();
     const idle = currentState.name == 'Idle';
-    const hasCenter = res.kind == 'circle' || res.kind == 'midpoint';
+    const hasCenter = res.kind == 'circle' || res.kind == 'planes' || res.kind == 'rect';
 
-    setToggled(this.idBtn, this.side == 'id');
-    setToggled(this.odBtn, this.side == 'od');
+    this.modeButtons.forEach((b, m) => setToggled(b, m == this.mode));
 
-    const tipText = fmtCoord(this.tipDiaMm);
-    const tipBtn = numberButton('center-tip', tipText, NumpadType.FLOAT, () => tipText, v => {
+    const tipText = `${fmtCoord(this.tipDiaMm)} ${unitSuffix()}`;
+    const tipRaw = fmtCoord(this.tipDiaMm);
+    const tipBtn = numberButton('center-tip', tipText, NumpadType.FLOAT, () => tipRaw, v => {
       this.stored.centerTipDia = Math.max(0, currentToMm(v));
       this.save();
       this.renderAll();
     });
     tipBtn.classList.add(centerTipBtnClass.name);
     this.tipHost.replaceChildren(tipBtn);
+
+    if (res.kind == 'planes') {
+      const axisU = res.pair.axis.toUpperCase();
+      this.zeroBtn.replaceChildren(...iconText(Icon.delete, `Set ${axisU}0`));
+      this.goBtn.replaceChildren(...iconText(Icon.gotoZero, `Go ${axisU}`));
+    } else {
+      this.zeroBtn.replaceChildren(...iconText(Icon.delete, 'Set X0 Y0'));
+      this.goBtn.replaceChildren(...iconText(Icon.gotoZero, 'Go Center'));
+    }
 
     this.clearBtn.disabled = this.points.length == 0;
     this.zeroBtn.disabled = !hasCenter || !idle;
@@ -239,25 +296,50 @@ export class CenterPanel {
     const rows: HTMLElement[] = [];
     const u = unitSuffix();
     if (res.kind == 'need-points') {
-      const msg = res.count == 0
-        ? 'Touch an edge and tap Record Point (2 pts = midpoint, 3+ pts = circle).'
-        : '1 point recorded — touch 1 more edge for midpoint, or 2+ more for a circle.';
-      rows.push(element('div', '', centerHintClass, msg));
+      const remaining = res.needed - res.count;
+      const desc = res.mode == 'id'
+        ? `Touch ${remaining} more point${remaining == 1 ? '' : 's'} on the inside bore wall.`
+        : res.mode == 'od'
+        ? `Touch ${remaining} more point${remaining == 1 ? '' : 's'} around the outside boss.`
+        : res.mode == 'inside'
+        ? `Touch ${remaining} more opposing inner wall${remaining == 1 ? '' : 's'} (or 4 for XY).`
+        : `Touch ${remaining} more opposing outer wall${remaining == 1 ? '' : 's'} (or 4 for XY).`;
+      rows.push(element('div', '', centerHintClass, desc));
     } else if (res.kind == 'collinear') {
       rows.push(element('div', '', centerWarnClass, 'Points are nearly collinear — spread touches around the circle.'));
-    } else if (res.kind == 'midpoint') {
-      const w = toWorkXY({x: res.cx, y: res.cy});
+    } else if (res.kind == 'planes') {
+      const wco = currentWcoXY();
+      const isX = res.pair.axis == 'x';
+      const axisU = isX ? 'X' : 'Y';
+      const centerW = res.pair.center - (isX ? wco.x : wco.y);
+      const label = res.mode == 'inside' ? `Inside ${axisU}` : `Outside ${axisU}`;
       rows.push(
-        this.kvRow('Midpoint', `X ${fmtCoord(w.x)}   Y ${fmtCoord(w.y)}`),
-        this.kvRow(this.tipDiaMm > 0 ? (this.side == 'id' ? 'ID Span' : 'OD Span') : 'Span', `${fmtCoord(res.featureSpan)} ${u}`),
-        element('div', '', centerSubNoteClass, 'Record a 3rd point for full circle center & diameter.'),
+        this.kvRow(`${axisU} Center`, `${axisU} ${fmtCoord(centerW)} ${u}`),
+        this.kvRow(label, `${fmtCoord(res.pair.featureWidth)} ${u}`),
       );
-    } else {
+      if (res.pair.tipTooLarge) {
+        rows.push(element('div', '', centerWarnClass, 'Touch span is smaller than Tip \u00d8.'));
+      } else if (res.warning == 'same-axis') {
+        rows.push(element('div', '', centerWarnClass, `P3 & P4 are also on ${axisU} — touch the ${isX ? 'Y' : 'X'} walls for 2D center.`));
+      } else {
+        rows.push(element('div', '', centerSubNoteClass, `Optional: touch 2 ${isX ? 'Y' : 'X'} walls to also find ${isX ? 'Y' : 'X'} center.`));
+      }
+    } else if (res.kind == 'rect') {
       const w = toWorkXY({x: res.cx, y: res.cy});
-      const diaLabel = this.tipDiaMm > 0 ? (this.side == 'id' ? 'ID \u00d8' : 'OD \u00d8') : 'Circle \u00d8';
+      const label = res.mode == 'inside' ? 'Pocket' : 'Block';
       rows.push(
         this.kvRow('Center', `X ${fmtCoord(w.x)}   Y ${fmtCoord(w.y)}`),
-        this.kvRow(diaLabel, `${fmtCoord(res.featureDiameter)} ${u}  (${Math.round(res.arcSpanDeg)}\u00b0 arc)`),
+        this.kvRow(label, `${fmtCoord(res.widthX)} \u00d7 ${fmtCoord(res.widthY)} ${u}`),
+      );
+      if (res.tipTooLarge) {
+        rows.push(element('div', '', centerWarnClass, 'Touch span is smaller than Tip \u00d8.'));
+      }
+    } else {
+      const w = toWorkXY({x: res.cx, y: res.cy});
+      const diaLabel = res.mode == 'id' ? 'ID \u00d8' : 'OD \u00d8';
+      rows.push(
+        this.kvRow('Center', `X ${fmtCoord(w.x)}   Y ${fmtCoord(w.y)}`),
+        this.kvRow(diaLabel, `${fmtCoord(res.featureDiameter)} ${u}  (${Math.round(res.arcSpanDeg)}\u00b0)`),
       );
       if (this.points.length >= 4) {
         const errEl = this.kvRow('Fit Error', `max ${fmtErr(res.maxError)} · rms ${fmtErr(res.rmsError)} ${u}`);
@@ -270,10 +352,12 @@ export class CenterPanel {
         }
         rows.push(errEl);
       } else {
-        rows.push(element('div', '', centerSubNoteClass, 'Exact 3-pt circle — add a 4th point to check fit error.'));
+        rows.push(element('div', '', centerSubNoteClass, 'Exact 3-pt circle — add a 4th touch to check fit error.'));
       }
-      if (res.narrowArc) {
-        rows.push(element('div', '', centerWarnClass, `Narrow arc (${Math.round(res.arcSpanDeg)}\u00b0) — spread touches wider for accuracy.`));
+      if (res.tipTooLarge) {
+        rows.push(element('div', '', centerWarnClass, 'Fitted radius is smaller than Tip radius.'));
+      } else if (res.narrowArc) {
+        rows.push(element('div', '', centerWarnClass, `Narrow arc (${Math.round(res.arcSpanDeg)}\u00b0) — spread touches wider.`));
       }
     }
     if (this.hint) {
@@ -312,7 +396,7 @@ export class CenterPanel {
     this.listEl.replaceChildren(...items);
   }
 
-  /** Draws recorded points, fitted circle/midpoint, work origin, and live machine crosshair. */
+  /** Draws the schematic (when 0 pts) or live physical walls/circle, tangent probe tips, and live tip. */
   draw(res: CenterFitResult = this.fit()) {
     const canvas = this.canvas;
     const holder = canvas.parentElement;
@@ -333,105 +417,400 @@ export class CenterPanel {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
+    if (this.points.length == 0) {
+      this.drawSchematic(ctx, w, h, rem, text, muted);
+      return;
+    }
+
     const wPts = this.points.map(toWorkXY);
     const liveW = toWorkXY(currentMachineXY());
-    const xs: number[] = wPts.map(p => p.x);
-    const ys: number[] = wPts.map(p => p.y);
+    const tipR = this.tipDiaMm / 2;
+    const xs: number[] = [];
+    const ys: number[] = [];
+    const addCircleBounds = (cx: number, cy: number, r: number) => {
+      xs.push(cx - r, cx + r);
+      ys.push(cy - r, cy + r);
+    };
+
+    for (const p of wPts) {
+      addCircleBounds(p.x, p.y, Math.max(tipR, 0.5));
+    }
+    addCircleBounds(liveW.x, liveW.y, Math.max(tipR, 0.5));
+
+    // Provisional 3-pt circle using live tip when 2 pts are recorded in ID/OD mode
+    let previewCircle: Extract<CenterFitResult, {kind: 'circle'}> | undefined;
+    if (res.kind == 'need-points' && (this.mode == 'id' || this.mode == 'od') && this.points.length == 2) {
+      const cand = fitCenter([...this.points, currentMachineXY()], this.tipDiaMm, this.mode);
+      if (cand.kind == 'circle' && cand.wallRadius < 5000) {
+        previewCircle = cand;
+        const wc = toWorkXY({x: cand.cx, y: cand.cy});
+        const br = Math.max(cand.wallRadius, cand.centerRadius + tipR);
+        addCircleBounds(wc.x, wc.y, br);
+      }
+    }
 
     if (res.kind == 'circle') {
       const wc = toWorkXY({x: res.cx, y: res.cy});
-      xs.push(wc.x - res.radius, wc.x + res.radius);
-      ys.push(wc.y - res.radius, wc.y + res.radius);
-    } else if (res.kind == 'midpoint') {
-      const wc = toWorkXY({x: res.cx, y: res.cy});
-      xs.push(wc.x);
-      ys.push(wc.y);
-    }
-    xs.push(liveW.x);
-    ys.push(liveW.y);
-
-    if (xs.length <= 1) {
-      xs.push(liveW.x - 10, liveW.x + 10);
-      ys.push(liveW.y - 10, liveW.y + 10);
+      const br = Math.max(res.wallRadius, res.centerRadius + tipR);
+      addCircleBounds(wc.x, wc.y, br);
+    } else if (res.kind == 'planes') {
+      const wco = currentWcoXY();
+      if (res.pair.axis == 'x') {
+        xs.push(res.pair.wallLo - wco.x, res.pair.wallHi - wco.x);
+      } else {
+        ys.push(res.pair.wallLo - wco.y, res.pair.wallHi - wco.y);
+      }
+    } else if (res.kind == 'rect') {
+      const wco = currentWcoXY();
+      xs.push(res.xMin - wco.x, res.xMax - wco.x);
+      ys.push(res.yMin - wco.y, res.yMax - wco.y);
     }
 
     let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    const span = Math.max(x1 - x0, y1 - y0, 1);
-    if (Math.hypot(Math.max(x0, Math.min(0, x1)), Math.max(y0, Math.min(0, y1))) < span * 0.6) {
+    const span = Math.max(x1 - x0, y1 - y0, Math.max(this.tipDiaMm * 4, 4));
+    if (x1 - x0 < span * 0.25) {
+      const mid = (x0 + x1) / 2;
+      x0 = mid - span * 0.35;
+      x1 = mid + span * 0.35;
+    }
+    if (y1 - y0 < span * 0.25) {
+      const mid = (y0 + y1) / 2;
+      y0 = mid - span * 0.35;
+      y1 = mid + span * 0.35;
+    }
+    if (Math.hypot(Math.max(x0, Math.min(0, x1)), Math.max(y0, Math.min(0, y1))) < span * 0.5) {
       x0 = Math.min(x0, 0); x1 = Math.max(x1, 0);
       y0 = Math.min(y0, 0); y1 = Math.max(y1, 0);
     }
-    const margin = 5.5 * rem;
+
+    const margin = 4.8 * rem;
     const scale = Math.min((w - 2 * margin) / Math.max(x1 - x0, 1e-3), (h - 2 * margin) / Math.max(y1 - y0, 1e-3));
     const ox = w / 2 - (x0 + x1) / 2 * scale;
     const oy = h / 2 + (y0 + y1) / 2 * scale;
     const X = (x: number) => ox + x * scale;
     const Y = (y: number) => oy - y * scale;
+    const tipPx = tipR > 0 ? Math.max(5, tipR * scale) : 6;
 
-    // Work origin X0 Y0 marker
+    // 1. Render physical part geometry (material fill + walls)
+    if (res.kind == 'circle') {
+      const wc = toWorkXY({x: res.cx, y: res.cy});
+      const cxPx = X(wc.x), cyPx = Y(wc.y);
+      const wallPx = res.wallRadius * scale;
+      if (res.mode == 'id') {
+        this.fillMaterialWithHole(ctx, w, h, () => {
+          ctx.arc(cxPx, cyPx, wallPx, 0, 2 * Math.PI);
+        });
+      } else {
+        ctx.beginPath();
+        ctx.arc(cxPx, cyPx, wallPx, 0, 2 * Math.PI);
+        ctx.fillStyle = MATERIAL_FILL;
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(cxPx, cyPx, wallPx, 0, 2 * Math.PI);
+      ctx.strokeStyle = WALL_STROKE;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Subtle dashed probe-center circle
+      if (tipR > 0) {
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.arc(cxPx, cyPx, res.centerRadius * scale, 0, 2 * Math.PI);
+        ctx.strokeStyle = muted;
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      this.drawCenterCross(ctx, cxPx, cyPx, rem, `${res.mode.toUpperCase()} \u00d8 ${fmtCoord(res.featureDiameter)}`);
+    } else if (previewCircle) {
+      const wc = toWorkXY({x: previewCircle.cx, y: previewCircle.cy});
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.arc(X(wc.x), Y(wc.y), previewCircle.wallRadius * scale, 0, 2 * Math.PI);
+      ctx.strokeStyle = muted;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (res.kind == 'planes') {
+      const wco = currentWcoXY();
+      const isX = res.pair.axis == 'x';
+      const loW = res.pair.wallLo - (isX ? wco.x : wco.y);
+      const hiW = res.pair.wallHi - (isX ? wco.x : wco.y);
+      const cW = res.pair.center - (isX ? wco.x : wco.y);
+      if (isX) {
+        const xLo = X(loW), xHi = X(hiW), xC = X(cW);
+        ctx.fillStyle = MATERIAL_FILL;
+        if (res.mode == 'inside') {
+          ctx.fillRect(0, 0, Math.max(0, xLo), h);
+          ctx.fillRect(xHi, 0, Math.max(0, w - xHi), h);
+        } else {
+          ctx.fillRect(xLo, 0, Math.max(0, xHi - xLo), h);
+        }
+        ctx.strokeStyle = WALL_STROKE;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(xLo, 0); ctx.lineTo(xLo, h);
+        ctx.moveTo(xHi, 0); ctx.lineTo(xHi, h);
+        ctx.stroke();
+
+        ctx.setLineDash([7, 5]);
+        ctx.strokeStyle = CENTER_COLOR;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(xC, 0); ctx.lineTo(xC, h);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        this.drawDimTag(ctx, xC, 2.2 * rem, `X = ${fmtCoord(cW)}  (${fmtCoord(res.pair.featureWidth)} ${unitSuffix()})`, rem, CENTER_COLOR, bg);
+      } else {
+        const yLo = Y(loW), yHi = Y(hiW), yC = Y(cW); // note: Y is inverted (yHi < yLo in screen coords)
+        const topPx = Math.min(yLo, yHi), botPx = Math.max(yLo, yHi);
+        ctx.fillStyle = MATERIAL_FILL;
+        if (res.mode == 'inside') {
+          ctx.fillRect(0, 0, w, Math.max(0, topPx));
+          ctx.fillRect(0, botPx, w, Math.max(0, h - botPx));
+        } else {
+          ctx.fillRect(0, topPx, w, Math.max(0, botPx - topPx));
+        }
+        ctx.strokeStyle = WALL_STROKE;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(0, topPx); ctx.lineTo(w, topPx);
+        ctx.moveTo(0, botPx); ctx.lineTo(w, botPx);
+        ctx.stroke();
+
+        ctx.setLineDash([7, 5]);
+        ctx.strokeStyle = CENTER_COLOR;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, yC); ctx.lineTo(w, yC);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        this.drawDimTag(ctx, w / 2, yC - 1.4 * rem, `Y = ${fmtCoord(cW)}  (${fmtCoord(res.pair.featureWidth)} ${unitSuffix()})`, rem, CENTER_COLOR, bg);
+      }
+    } else if (res.kind == 'rect') {
+      const wco = currentWcoXY();
+      const leftPx = X(res.xMin - wco.x);
+      const rightPx = X(res.xMax - wco.x);
+      const topPx = Y(res.yMax - wco.y);
+      const botPx = Y(res.yMin - wco.y);
+      const rw = Math.max(0, rightPx - leftPx);
+      const rh = Math.max(0, botPx - topPx);
+      if (res.mode == 'inside') {
+        this.fillMaterialWithHole(ctx, w, h, () => {
+          ctx.rect(leftPx, topPx, rw, rh);
+        });
+      } else {
+        ctx.fillStyle = MATERIAL_FILL;
+        ctx.fillRect(leftPx, topPx, rw, rh);
+      }
+      ctx.strokeStyle = WALL_STROKE;
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(leftPx, topPx, rw, rh);
+
+      const wc = toWorkXY({x: res.cx, y: res.cy});
+      this.drawCenterCross(ctx, X(wc.x), Y(wc.y), rem, `${fmtCoord(res.widthX)} \u00d7 ${fmtCoord(res.widthY)}`);
+    }
+
+    // Guide line from last point to live tip while collecting touches
+    if (res.kind == 'need-points' || (res.kind == 'planes' && this.points.length == 3)) {
+      const last = wPts[wPts.length - 1];
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = muted;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(X(last.x), Y(last.y));
+      ctx.lineTo(X(liveW.x), Y(liveW.y));
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 2. Work origin X0 Y0 marker
     ctx.strokeStyle = muted;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(X(0) - 9, Y(0)); ctx.lineTo(X(0) + 9, Y(0));
-    ctx.moveTo(X(0), Y(0) - 9); ctx.lineTo(X(0), Y(0) + 9);
+    ctx.moveTo(X(0) - 8, Y(0)); ctx.lineTo(X(0) + 8, Y(0));
+    ctx.moveTo(X(0), Y(0) - 8); ctx.lineTo(X(0), Y(0) + 8);
     ctx.stroke();
     ctx.fillStyle = muted;
-    ctx.font = `${1.6 * rem}px sans-serif`;
+    ctx.font = `${1.45 * rem}px sans-serif`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText('X0 Y0', X(0) + 7, Y(0) + 5);
+    ctx.fillText('X0 Y0', X(0) + 6, Y(0) + 4);
 
-    // Fitted geometry
-    if (res.kind == 'midpoint') {
-      const wc = toWorkXY({x: res.cx, y: res.cy});
-      ctx.setLineDash([6, 6]);
-      ctx.strokeStyle = FIT_COLOR;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(X(wPts[0].x), Y(wPts[0].y));
-      ctx.lineTo(X(wPts[1].x), Y(wPts[1].y));
-      ctx.stroke();
-      ctx.setLineDash([]);
-      this.drawCenterCross(ctx, X(wc.x), Y(wc.y), rem);
-    } else if (res.kind == 'circle') {
-      const wc = toWorkXY({x: res.cx, y: res.cy});
-      ctx.strokeStyle = FIT_COLOR;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(X(wc.x), Y(wc.y), res.radius * scale, 0, 2 * Math.PI);
-      ctx.stroke();
-      this.drawCenterCross(ctx, X(wc.x), Y(wc.y), rem);
-    }
-
-    // Recorded touch points
+    // 3. Recorded touch points drawn as actual probe-tip circles
     wPts.forEach((p, i) => {
       const px = X(p.x), py = Y(p.y);
       const isWorst = res.kind == 'circle' && this.points.length >= 4 && i == res.worstIndex && res.maxError > 0.02;
-      ctx.beginPath();
-      ctx.arc(px, py, 7, 0, 2 * Math.PI);
-      ctx.fillStyle = isWorst ? ERR_COLOR : FIT_COLOR;
-      ctx.fill();
-      ctx.strokeStyle = text;
-      ctx.lineWidth = 2;
-      ctx.stroke();
+      this.drawTipCircle(ctx, px, py, tipPx, isWorst ? ERR_COLOR : FIT_COLOR, isWorst ? 'rgba(217,74,74,0.32)' : TIP_FILL);
       ctx.fillStyle = isWorst ? WARN_COLOR : text;
-      ctx.font = `bold ${1.7 * rem}px sans-serif`;
+      ctx.font = `bold ${1.55 * rem}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      ctx.fillText(`P${i + 1}`, px, py - 10);
+      ctx.fillText(`P${i + 1}`, px, py - tipPx - 4);
     });
 
-    // Live machine crosshair
+    // 4. Live probe tip circle + green crosshair
     const mx = X(liveW.x), my = Y(liveW.y);
-    ctx.strokeStyle = MACHINE_COLOR;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(mx - 13, my); ctx.lineTo(mx + 13, my);
-    ctx.moveTo(mx, my - 13); ctx.lineTo(mx, my + 13);
-    ctx.stroke();
+    this.drawTipCircle(ctx, mx, my, tipPx, MACHINE_COLOR, LIVE_TIP_FILL, true);
   }
 
-  private drawCenterCross(ctx: CanvasRenderingContext2D, cx: number, cy: number, rem: number) {
+  /** Draws an illustrative schematic when 0 points are recorded so each mode is immediately clear. */
+  private drawSchematic(ctx: CanvasRenderingContext2D, w: number, h: number, rem: number, text: string, muted: string) {
+    const cx = w / 2;
+    const cy = h / 2 - 0.8 * rem;
+    const r = Math.min(w, h) * 0.27;
+    const tipR = Math.max(8, Math.min(18, r * 0.22));
+    const mode = this.mode;
+
+    if (mode == 'id' || mode == 'od') {
+      if (mode == 'id') {
+        this.fillMaterialWithHole(ctx, w, h, () => {
+          ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+        });
+      } else {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+        ctx.fillStyle = MATERIAL_FILL;
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+      ctx.strokeStyle = WALL_STROKE;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      const touchR = mode == 'id' ? r - tipR : r + tipR;
+      const angles = [-30, 90, 210];
+      angles.forEach((deg, i) => {
+        const a = deg * Math.PI / 180;
+        const px = cx + touchR * Math.cos(a);
+        const py = cy - touchR * Math.sin(a);
+        this.drawTipCircle(ctx, px, py, tipR, i == 0 ? MACHINE_COLOR : FIT_COLOR, i == 0 ? LIVE_TIP_FILL : TIP_FILL, i == 0);
+        ctx.fillStyle = muted;
+        ctx.font = `bold ${1.4 * rem}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(`P${i + 1}`, px, py - tipR - 3);
+      });
+      this.drawCenterCross(ctx, cx, cy, rem);
+    } else if (mode == 'inside') {
+      const half = r * 0.85;
+      ctx.fillStyle = MATERIAL_FILL;
+      ctx.fillRect(0, 0, Math.max(0, cx - half), h);
+      ctx.fillRect(cx + half, 0, Math.max(0, w - (cx + half)), h);
+      ctx.strokeStyle = WALL_STROKE;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - half, 0); ctx.lineTo(cx - half, h);
+      ctx.moveTo(cx + half, 0); ctx.lineTo(cx + half, h);
+      ctx.stroke();
+
+      ctx.setLineDash([7, 5]);
+      ctx.strokeStyle = CENTER_COLOR;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, 0); ctx.lineTo(cx, h);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      this.drawTipCircle(ctx, cx - half + tipR, cy, tipR, MACHINE_COLOR, LIVE_TIP_FILL, true);
+      this.drawTipCircle(ctx, cx + half - tipR, cy, tipR, FIT_COLOR, TIP_FILL);
+      ctx.fillStyle = muted;
+      ctx.font = `bold ${1.4 * rem}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText('P1', cx - half + tipR, cy - tipR - 3);
+      ctx.fillText('P2', cx + half - tipR, cy - tipR - 3);
+    } else {
+      const half = r * 0.78;
+      ctx.fillStyle = MATERIAL_FILL;
+      ctx.fillRect(cx - half, 0, half * 2, h);
+      ctx.strokeStyle = WALL_STROKE;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - half, 0); ctx.lineTo(cx - half, h);
+      ctx.moveTo(cx + half, 0); ctx.lineTo(cx + half, h);
+      ctx.stroke();
+
+      ctx.setLineDash([7, 5]);
+      ctx.strokeStyle = CENTER_COLOR;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, 0); ctx.lineTo(cx, h);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      this.drawTipCircle(ctx, cx - half - tipR, cy, tipR, MACHINE_COLOR, LIVE_TIP_FILL, true);
+      this.drawTipCircle(ctx, cx + half + tipR, cy, tipR, FIT_COLOR, TIP_FILL);
+      ctx.fillStyle = muted;
+      ctx.font = `bold ${1.4 * rem}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText('P1', cx - half - tipR, cy - tipR - 3);
+      ctx.fillText('P2', cx + half + tipR, cy - tipR - 3);
+    }
+
+    const caption = mode == 'id'
+      ? `ID Bore · Tip \u00d8 ${fmtCoord(this.tipDiaMm)} ${unitSuffix()} · Touch 3+ points inside`
+      : mode == 'od'
+      ? `OD Boss · Tip \u00d8 ${fmtCoord(this.tipDiaMm)} ${unitSuffix()} · Touch 3+ points outside`
+      : mode == 'inside'
+      ? `Inside Walls · Tip \u00d8 ${fmtCoord(this.tipDiaMm)} ${unitSuffix()} · Touch 2 inner walls (4 for XY)`
+      : `Outside Walls · Tip \u00d8 ${fmtCoord(this.tipDiaMm)} ${unitSuffix()} · Touch 2 outer walls (4 for XY)`;
+    ctx.fillStyle = text;
+    ctx.font = `600 ${1.55 * rem}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(caption, w / 2, h - 1.0 * rem);
+  }
+
+  private fillMaterialWithHole(ctx: CanvasRenderingContext2D, w: number, h: number, drawHole: () => void) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    drawHole();
+    ctx.fillStyle = MATERIAL_FILL;
+    ctx.fill('evenodd');
+    ctx.restore();
+  }
+
+  private drawTipCircle(
+    ctx: CanvasRenderingContext2D,
+    px: number,
+    py: number,
+    radiusPx: number,
+    stroke: string,
+    fill: string,
+    crosshair = false,
+  ) {
+    ctx.beginPath();
+    ctx.arc(px, py, radiusPx, 0, 2 * Math.PI);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    if (crosshair) {
+      const arm = Math.max(8, radiusPx + 4);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(px - arm, py); ctx.lineTo(px + arm, py);
+      ctx.moveTo(px, py - arm); ctx.lineTo(px, py + arm);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(px, py, 2.5, 0, 2 * Math.PI);
+      ctx.fillStyle = stroke;
+      ctx.fill();
+    }
+  }
+
+  private drawCenterCross(ctx: CanvasRenderingContext2D, cx: number, cy: number, rem: number, label?: string) {
     ctx.strokeStyle = CENTER_COLOR;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
@@ -439,23 +818,79 @@ export class CenterPanel {
     ctx.moveTo(cx, cy - 12); ctx.lineTo(cx, cy + 12);
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(cx, cy, 4, 0, 2 * Math.PI);
+    ctx.arc(cx, cy, 3.5, 0, 2 * Math.PI);
     ctx.fillStyle = CENTER_COLOR;
     ctx.fill();
-    ctx.fillStyle = CENTER_COLOR;
-    ctx.font = `bold ${1.6 * rem}px sans-serif`;
+    if (label) {
+      ctx.fillStyle = CENTER_COLOR;
+      ctx.font = `bold ${1.55 * rem}px sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(label, cx + 8, cy - 6);
+    }
+  }
+
+  private drawDimTag(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, rem: number, color: string, bg: string) {
+    ctx.font = `bold ${1.55 * rem}px sans-serif`;
+    const tw = ctx.measureText(text).width;
+    const padX = 8, padY = 4;
+    const rx = Math.max(padX, Math.min(ctx.canvas.clientWidth - tw - padX, x - tw / 2));
+    ctx.fillStyle = bg;
+    ctx.fillRect(rx - padX, y - 1.55 * rem - padY, tw + padX * 2, 1.55 * rem + padY * 2);
+    ctx.fillStyle = color;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
-    ctx.fillText('Center', cx + 8, cy - 6);
+    ctx.fillText(text, rx, y);
   }
 }
 
 const centerSetupClass = cssClass("centerSetup", css`
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
-  gap: 8px;
+  grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
+  gap: 7px;
   min-height: 0;
   height: 100%;
+`)
+
+const centerModeRowClass = cssClass("centerModeRow", css`
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+`)
+
+const centerModeBtnClass = cssClass("centerModeBtn", css`
+  height: 40px;
+  font-size: 1.75rem;
+  font-weight: 600;
+  padding: 0 4px;
+  white-space: nowrap;
+  border-radius: 4px;
+`)
+
+const centerTipRowClass = cssClass("centerTipRow", css`
+  display: grid;
+  grid-template-columns: 1fr 1.1fr;
+  align-items: center;
+  gap: 8px;
+`)
+
+const centerTipLabelClass = cssClass("centerTipLabel", css`
+  font-size: 1.7rem;
+  color: var(--muted);
+  text-align: left;
+  white-space: nowrap;
+`)
+
+const centerTipHostClass = cssClass("centerTipHost", css`
+  min-width: 0;
+`)
+
+const centerTipBtnClass = cssClass("centerTipBtn", css`
+  height: 38px;
+  font-size: 1.85rem;
+  font-variant-numeric: tabular-nums;
+  padding: 0 8px;
+  border-radius: 4px;
 `)
 
 const centerCaptureRowClass = cssClass("centerCaptureRow", css`
@@ -478,47 +913,6 @@ const centerClearBtnClass = cssClass("centerClearBtn", css`
   width: auto;
   padding: 0 14px;
   font-size: 1.85rem;
-  border-radius: 4px;
-`)
-
-const centerFeatureRowClass = cssClass("centerFeatureRow", css`
-  display: grid;
-  grid-template-columns: 1fr 1fr 1.35fr;
-  gap: 6px;
-  align-items: center;
-`)
-
-const centerSideBtnClass = cssClass("centerSideBtn", css`
-  height: 38px;
-  font-size: 1.75rem;
-  padding: 0 6px;
-  white-space: nowrap;
-  border-radius: 4px;
-`)
-
-const centerTipWrapClass = cssClass("centerTipWrap", css`
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-`)
-
-const centerTipLabelClass = cssClass("centerTipLabel", css`
-  font-size: 1.55rem;
-  color: var(--muted);
-  white-space: nowrap;
-`)
-
-const centerTipHostClass = cssClass("centerTipHost", css`
-  flex: 1 1 auto;
-  min-width: 0;
-`)
-
-const centerTipBtnClass = cssClass("centerTipBtn", css`
-  height: 38px;
-  font-size: 1.85rem;
-  font-variant-numeric: tabular-nums;
-  padding: 0 8px;
   border-radius: 4px;
 `)
 

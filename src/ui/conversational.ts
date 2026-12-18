@@ -8,7 +8,7 @@ import {MANUAL_OPS, ManualOp, Values} from './conversational/op';
 import {MILL_OPS, MillOp, MillParamSection} from './conversational/millOps';
 import {PointPanel} from './conversational/pointPanel';
 import {CenterPanel} from './conversational/centerPanel';
-import type {FeatureSide} from './conversational/centerMath';
+import {CenterMode, DEFAULT_TIP_DIA_MM} from './conversational/centerMath';
 import {MillPanel} from './conversational/millPanel';
 import {mdiPanelClass, opBtnClass, opsClass, opsDividerClass, pageClass, previewClass, topClass} from './conversational/styles';
 
@@ -30,23 +30,25 @@ interface Stored {
   millSubTab: MillParamSection
   clearance: number
   centerTipDia?: number
-  centerSide?: FeatureSide
+  centerMode?: CenterMode
 }
 
 function loadStored(): Stored {
   try {
     const s = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
+    const cm = s.centerMode;
+    const centerMode: CenterMode = cm == 'id' || cm == 'od' || cm == 'inside' || cm == 'outside' ? cm : 'id';
     return {
       op: s.op ?? MDI,
       values: s.values ?? {},
       millValues: s.millValues ?? {},
       millSubTab: s.millSubTab == 'cutting' ? 'cutting' : 'geometry',
       clearance: typeof s.clearance == 'number' ? s.clearance : 5,
-      centerTipDia: typeof s.centerTipDia == 'number' && s.centerTipDia >= 0 ? s.centerTipDia : 0,
-      centerSide: s.centerSide == 'od' ? 'od' : 'id',
+      centerTipDia: typeof s.centerTipDia == 'number' && s.centerTipDia >= 0 ? s.centerTipDia : DEFAULT_TIP_DIA_MM,
+      centerMode,
     };
   } catch (e) {
-    return {op: MDI, values: {}, millValues: {}, millSubTab: 'geometry', clearance: 5, centerTipDia: 0, centerSide: 'id'};
+    return {op: MDI, values: {}, millValues: {}, millSubTab: 'geometry', clearance: 5, centerTipDia: DEFAULT_TIP_DIA_MM, centerMode: 'id'};
   }
 }
 
