@@ -180,13 +180,13 @@ const manualDroAxisClass = cssClass("manualDroAxis", css`
 
 const manualDroWposClass = cssClass("manualDroWpos", css`
   flex: 1 1 auto;
-  height: 44px;
+  height: 52px;
   width: auto;
   padding: 0 6px;
   border-radius: 4px;
   background: transparent;
   color: var(--text);
-  font-size: 3.4rem;
+  font-size: 4.4rem;
   font-weight: 700;
   justify-content: center;
 `)
@@ -197,7 +197,7 @@ cssClass("manualDroWpos:hover:not(:disabled)", css`
 
 cssClass("manualDroWpos:disabled, .programRunning .btn.wpos.manualDroWpos", css`
   opacity: 1;
-  font-size: 3.4rem;
+  font-size: 4.4rem;
   background: transparent;
   color: var(--text);
   box-shadow: none;
@@ -213,15 +213,15 @@ const manualDroMposClass = cssClass("manualDroMpos", css`
 
 const manualDroMpgBtnClass = cssClass("manualDroMpgBtn", css`
   flex: 0 0 auto;
-  width: 38px;
-  height: 38px;
+  width: 46px;
+  height: 46px;
   padding: 0;
   border: none;
   border-radius: 4px;
   background: transparent;
   box-shadow: none;
   color: var(--muted);
-  font-size: 2.1rem;
+  font-size: 2.9rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
