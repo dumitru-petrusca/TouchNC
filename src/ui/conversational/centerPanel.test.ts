@@ -212,10 +212,25 @@ describe('[U81] [R173] CenterPanel UI', () => {
     (document.getElementById('center-zero') as HTMLButtonElement).click();
     expect(sent()).toEqual(['G10 L20 P0 X-10']);
 
+    // After Set X0, recorded points shifted into the new origin so center is now X = 0
     (document.getElementById('center-go') as HTMLButtonElement).click();
     const okBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent == 'Yes') as HTMLButtonElement;
     okBtn.click();
-    expect(sent()).toEqual(['G10 L20 P0 X-10', 'G90 G0 X10']);
+    expect(sent()).toEqual(['G10 L20 P0 X-10', 'G90 G0 X0']);
+  });
+
+  test('[R173] recorded points stay independent when DRO work X/WCO changes', () => {
+    (document.getElementById('center-mode-inside') as HTMLButtonElement).click();
+    recordAt(10, 0, 'Idle', 0, 0);
+    // Simulate user changing X in the DRO (WCO shifts while MPos stays 10)
+    processMachineState('<Idle|MPos:10,0,0|FS:0,0|WCO:-20,0,0>');
+    panel.refreshLive();
+    // P1 must remain X 10.00 (not jump to X 30.00!)
+    expect(document.getElementById('center-points')!.children[0].textContent).toContain('X 10.00');
+    // And recording a second point at the new work X=30 succeeds as a distinct point
+    (document.getElementById('center-record') as HTMLButtonElement).click();
+    expect(document.getElementById('center-points')!.children.length).toBe(2);
+    expect(document.getElementById('center-result')!.textContent).toContain('X 20.00 mm');
   });
 
   test('[R173] rejects duplicate touch at same coordinates and allows deleting a bad point', () => {

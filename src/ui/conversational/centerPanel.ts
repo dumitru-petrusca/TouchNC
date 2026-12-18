@@ -23,8 +23,9 @@ import {decimals, numberButton} from './common';
  *    (outer walls / block), with a configurable edge-finder / probe `Tip Ø` (default 2.54 mm / 0.1").
  *  - Live 2D canvas renders shaded material walls/circles, the probe tip circle at every recorded
  *    touch tangent to the walls, the live green probe tip moving with the machine, and the center.
- *  - Recorded points are stored in machine mm coordinates so zeroing the WCS shifts the rendered
- *    center straight to work (0, 0) without losing the physical geometry.
+ *  - Recorded points are independent snapshots of work XY (stored in mm) so editing an axis
+ *    in the DRO never shifts previously recorded touches; `Set X0`/`Set X0 Y0` shifts them
+ *    into the new origin so the fitted center reads `0.00`.
  */
 
 export interface CenterStore {
@@ -50,28 +51,9 @@ const WARN_COLOR = '#ffb547';
 const ERR_COLOR = '#d94a4a';
 const DUPLICATE_TOL_MM = 0.005;
 
-function currentMachineXY(): CenterPoint {
-  const mpos = currentState.mpos;
-  if (mpos && mpos.length >= 2) {
-    return {x: mpos[0], y: mpos[1]};
-  }
+function currentWorkXY(): CenterPoint {
   const wpos = currentState.wpos ?? [0, 0, 0];
   return {x: wpos[0] ?? 0, y: wpos[1] ?? 0};
-}
-
-function currentWcoXY(): CenterPoint {
-  const wco = currentState.wco;
-  if (wco && wco.length >= 2) {
-    return {x: wco[0], y: wco[1]};
-  }
-  const mpos = currentState.mpos ?? [0, 0, 0];
-  const wpos = currentState.wpos ?? [0, 0, 0];
-  return {x: (mpos[0] ?? 0) - (wpos[0] ?? 0), y: (mpos[1] ?? 0) - (wpos[1] ?? 0)};
-}
-
-function toWorkXY(m: CenterPoint): CenterPoint {
-  const wco = currentWcoXY();
-  return {x: m.x - wco.x, y: m.y - wco.y};
 }
 
 function unitSuffix(): string {
@@ -182,7 +164,7 @@ export class CenterPanel {
   }
 
   private recordPoint() {
-    const pos = currentMachineXY();
+    const pos = currentWorkXY();
     if (this.points.some(p => Math.hypot(p.x - pos.x, p.y - pos.y) < DUPLICATE_TOL_MM)) {
       this.hint = 'Same point as an existing touch — move to a new edge first.';
       this.renderAll();
@@ -194,7 +176,7 @@ export class CenterPanel {
       return;
     }
     this.hint = '';
-    this.points.push(pos);
+    this.points.push({x: pos.x, y: pos.y});
     this.renderAll();
   }
 
@@ -213,17 +195,22 @@ export class CenterPanel {
   private setCenterZero() {
     const res = this.fit();
     if (currentState.name != 'Idle') return;
-    const cur = currentMachineXY();
+    const cur = currentWorkXY();
     if (res.kind == 'circle' || res.kind == 'rect') {
       const newWx = cur.x - res.cx;
       const newWy = cur.y - res.cy;
       sendCommandAndGetStatus(`G10 L20 P0 X${fmtGcode(newWx)} Y${fmtGcode(newWy)}`);
+      this.points = this.points.map(p => ({x: p.x - res.cx, y: p.y - res.cy}));
+      this.renderAll();
     } else if (res.kind == 'planes') {
       if (res.pair.axis == 'x') {
         sendCommandAndGetStatus(`G10 L20 P0 X${fmtGcode(cur.x - res.pair.center)}`);
+        this.points = this.points.map(p => ({x: p.x - res.pair.center, y: p.y}));
       } else {
         sendCommandAndGetStatus(`G10 L20 P0 Y${fmtGcode(cur.y - res.pair.center)}`);
+        this.points = this.points.map(p => ({x: p.x, y: p.y - res.pair.center}));
       }
+      this.renderAll();
     }
   }
 
@@ -232,18 +219,16 @@ export class CenterPanel {
     if (currentState.name != 'Idle') return;
     const u = unitSuffix();
     if (res.kind == 'circle' || res.kind == 'rect') {
-      const w = toWorkXY({x: res.cx, y: res.cy});
-      const label = `X${fmtCoord(w.x)} Y${fmtCoord(w.y)} ${u}`;
+      const label = `X${fmtCoord(res.cx)} Y${fmtCoord(res.cy)} ${u}`;
       new ConfirmDialog(
         `Move XY to center (${label}) at current Z? Make sure the tool is clear.`,
         () => {
-          sendCommandAndGetStatus(`G90 G0 X${fmtGcode(w.x)} Y${fmtGcode(w.y)}`);
+          sendCommandAndGetStatus(`G90 G0 X${fmtGcode(res.cx)} Y${fmtGcode(res.cy)}`);
         },
       );
     } else if (res.kind == 'planes') {
-      const wco = currentWcoXY();
       const isX = res.pair.axis == 'x';
-      const targetMm = res.pair.center - (isX ? wco.x : wco.y);
+      const targetMm = res.pair.center;
       const axisU = isX ? 'X' : 'Y';
       const label = `${axisU}${fmtCoord(targetMm)} ${u}`;
       new ConfirmDialog(
@@ -308,10 +293,9 @@ export class CenterPanel {
     } else if (res.kind == 'collinear') {
       rows.push(element('div', '', centerWarnClass, 'Points are nearly collinear — spread touches around the circle.'));
     } else if (res.kind == 'planes') {
-      const wco = currentWcoXY();
       const isX = res.pair.axis == 'x';
       const axisU = isX ? 'X' : 'Y';
-      const centerW = res.pair.center - (isX ? wco.x : wco.y);
+      const centerW = res.pair.center;
       const label = res.mode == 'inside' ? `Inside ${axisU}` : `Outside ${axisU}`;
       rows.push(
         this.kvRow(`${axisU} Center`, `${axisU} ${fmtCoord(centerW)} ${u}`),
@@ -325,20 +309,18 @@ export class CenterPanel {
         rows.push(element('div', '', centerSubNoteClass, `Optional: touch 2 ${isX ? 'Y' : 'X'} walls to also find ${isX ? 'Y' : 'X'} center.`));
       }
     } else if (res.kind == 'rect') {
-      const w = toWorkXY({x: res.cx, y: res.cy});
       const label = res.mode == 'inside' ? 'Pocket' : 'Block';
       rows.push(
-        this.kvRow('Center', `X ${fmtCoord(w.x)}   Y ${fmtCoord(w.y)}`),
+        this.kvRow('Center', `X ${fmtCoord(res.cx)}   Y ${fmtCoord(res.cy)}`),
         this.kvRow(label, `${fmtCoord(res.widthX)} \u00d7 ${fmtCoord(res.widthY)} ${u}`),
       );
       if (res.tipTooLarge) {
         rows.push(element('div', '', centerWarnClass, 'Touch span is smaller than Tip \u00d8.'));
       }
     } else {
-      const w = toWorkXY({x: res.cx, y: res.cy});
       const diaLabel = res.mode == 'id' ? 'ID \u00d8' : 'OD \u00d8';
       rows.push(
-        this.kvRow('Center', `X ${fmtCoord(w.x)}   Y ${fmtCoord(w.y)}`),
+        this.kvRow('Center', `X ${fmtCoord(res.cx)}   Y ${fmtCoord(res.cy)}`),
         this.kvRow(diaLabel, `${fmtCoord(res.featureDiameter)} ${u}  (${Math.round(res.arcSpanDeg)}\u00b0)`),
       );
       if (this.points.length >= 4) {
@@ -375,7 +357,6 @@ export class CenterPanel {
 
   private renderPointsList(res: CenterFitResult) {
     const items = this.points.map((pt, i) => {
-      const w = toWorkXY(pt);
       const isWorst = res.kind == 'circle' && this.points.length >= 4 && i == res.worstIndex && res.maxError > 0.02;
       const errText = res.kind == 'circle' && this.points.length >= 4
         ? `${res.residuals[i] >= 0 ? '+' : ''}${fmtErr(res.residuals[i])}`
@@ -383,8 +364,8 @@ export class CenterPanel {
       const del = button(`center-del-${i}`, '\u00d7', `Remove point P${i + 1}`, () => this.removePoint(i), '', centerDelBtnClass);
       const row = panel('', centerPointRowClass, [
         element('span', '', centerPointIdxClass, `P${i + 1}`),
-        element('span', '', centerPointCoordClass, `X ${fmtCoord(w.x)}`),
-        element('span', '', centerPointCoordClass, `Y ${fmtCoord(w.y)}`),
+        element('span', '', centerPointCoordClass, `X ${fmtCoord(pt.x)}`),
+        element('span', '', centerPointCoordClass, `Y ${fmtCoord(pt.y)}`),
         element('span', '', centerPointErrClass, errText),
         del,
       ]);
@@ -422,8 +403,8 @@ export class CenterPanel {
       return;
     }
 
-    const wPts = this.points.map(toWorkXY);
-    const liveW = toWorkXY(currentMachineXY());
+    const wPts = this.points;
+    const liveW = currentWorkXY();
     const tipR = this.tipDiaMm / 2;
     const xs: number[] = [];
     const ys: number[] = [];
@@ -440,30 +421,26 @@ export class CenterPanel {
     // Provisional 3-pt circle using live tip when 2 pts are recorded in ID/OD mode
     let previewCircle: Extract<CenterFitResult, {kind: 'circle'}> | undefined;
     if (res.kind == 'need-points' && (this.mode == 'id' || this.mode == 'od') && this.points.length == 2) {
-      const cand = fitCenter([...this.points, currentMachineXY()], this.tipDiaMm, this.mode);
+      const cand = fitCenter([...this.points, liveW], this.tipDiaMm, this.mode);
       if (cand.kind == 'circle' && cand.wallRadius < 5000) {
         previewCircle = cand;
-        const wc = toWorkXY({x: cand.cx, y: cand.cy});
         const br = Math.max(cand.wallRadius, cand.centerRadius + tipR);
-        addCircleBounds(wc.x, wc.y, br);
+        addCircleBounds(cand.cx, cand.cy, br);
       }
     }
 
     if (res.kind == 'circle') {
-      const wc = toWorkXY({x: res.cx, y: res.cy});
       const br = Math.max(res.wallRadius, res.centerRadius + tipR);
-      addCircleBounds(wc.x, wc.y, br);
+      addCircleBounds(res.cx, res.cy, br);
     } else if (res.kind == 'planes') {
-      const wco = currentWcoXY();
       if (res.pair.axis == 'x') {
-        xs.push(res.pair.wallLo - wco.x, res.pair.wallHi - wco.x);
+        xs.push(res.pair.wallLo, res.pair.wallHi);
       } else {
-        ys.push(res.pair.wallLo - wco.y, res.pair.wallHi - wco.y);
+        ys.push(res.pair.wallLo, res.pair.wallHi);
       }
     } else if (res.kind == 'rect') {
-      const wco = currentWcoXY();
-      xs.push(res.xMin - wco.x, res.xMax - wco.x);
-      ys.push(res.yMin - wco.y, res.yMax - wco.y);
+      xs.push(res.xMin, res.xMax);
+      ys.push(res.yMin, res.yMax);
     }
 
     let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
@@ -493,8 +470,7 @@ export class CenterPanel {
 
     // 1. Render physical part geometry (material fill + walls)
     if (res.kind == 'circle') {
-      const wc = toWorkXY({x: res.cx, y: res.cy});
-      const cxPx = X(wc.x), cyPx = Y(wc.y);
+      const cxPx = X(res.cx), cyPx = Y(res.cy);
       const wallPx = res.wallRadius * scale;
       if (res.mode == 'id') {
         this.fillMaterialWithHole(ctx, w, h, () => {
@@ -524,20 +500,18 @@ export class CenterPanel {
       }
       this.drawCenterCross(ctx, cxPx, cyPx, rem, `${res.mode.toUpperCase()} \u00d8 ${fmtCoord(res.featureDiameter)}`);
     } else if (previewCircle) {
-      const wc = toWorkXY({x: previewCircle.cx, y: previewCircle.cy});
       ctx.setLineDash([6, 6]);
       ctx.beginPath();
-      ctx.arc(X(wc.x), Y(wc.y), previewCircle.wallRadius * scale, 0, 2 * Math.PI);
+      ctx.arc(X(previewCircle.cx), Y(previewCircle.cy), previewCircle.wallRadius * scale, 0, 2 * Math.PI);
       ctx.strokeStyle = muted;
       ctx.lineWidth = 1.8;
       ctx.stroke();
       ctx.setLineDash([]);
     } else if (res.kind == 'planes') {
-      const wco = currentWcoXY();
       const isX = res.pair.axis == 'x';
-      const loW = res.pair.wallLo - (isX ? wco.x : wco.y);
-      const hiW = res.pair.wallHi - (isX ? wco.x : wco.y);
-      const cW = res.pair.center - (isX ? wco.x : wco.y);
+      const loW = res.pair.wallLo;
+      const hiW = res.pair.wallHi;
+      const cW = res.pair.center;
       if (isX) {
         const xLo = X(loW), xHi = X(hiW), xC = X(cW);
         ctx.fillStyle = MATERIAL_FILL;
@@ -591,11 +565,10 @@ export class CenterPanel {
         this.drawDimTag(ctx, w / 2, yC - 1.4 * rem, `Y = ${fmtCoord(cW)}  (${fmtCoord(res.pair.featureWidth)} ${unitSuffix()})`, rem, CENTER_COLOR, bg);
       }
     } else if (res.kind == 'rect') {
-      const wco = currentWcoXY();
-      const leftPx = X(res.xMin - wco.x);
-      const rightPx = X(res.xMax - wco.x);
-      const topPx = Y(res.yMax - wco.y);
-      const botPx = Y(res.yMin - wco.y);
+      const leftPx = X(res.xMin);
+      const rightPx = X(res.xMax);
+      const topPx = Y(res.yMax);
+      const botPx = Y(res.yMin);
       const rw = Math.max(0, rightPx - leftPx);
       const rh = Math.max(0, botPx - topPx);
       if (res.mode == 'inside') {
@@ -610,8 +583,7 @@ export class CenterPanel {
       ctx.lineWidth = 2.5;
       ctx.strokeRect(leftPx, topPx, rw, rh);
 
-      const wc = toWorkXY({x: res.cx, y: res.cy});
-      this.drawCenterCross(ctx, X(wc.x), Y(wc.y), rem, `${fmtCoord(res.widthX)} \u00d7 ${fmtCoord(res.widthY)}`);
+      this.drawCenterCross(ctx, X(res.cx), Y(res.cy), rem, `${fmtCoord(res.widthX)} \u00d7 ${fmtCoord(res.widthY)}`);
     }
 
     // Guide line from last point to live tip while collecting touches

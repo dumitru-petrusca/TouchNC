@@ -24,8 +24,9 @@
   selection and per-op parameters persist in {manualPrefs} (`localStorage['touchnc.manual']`, [T3]).
 - [R173] [U81] (`Center`) provides four explicit modes (`ID`, `OD`, `Inside`, `Outside`) and a
   configurable `Probe / Tip Ø` (default `2.54` mm / `0.100"`, persisted with the mode in
-  {manualPrefs}, [T3]). It records machine XY touch points (stored in mm, rejecting duplicate taps
-  within `0.005` mm) and renders a live 2D diagram showing shaded material walls/circles, each
+  {manualPrefs}, [T3]). It records independent work XY touch snapshots (stored in mm, rejecting
+  duplicate taps within `0.005` mm so changing an axis in the DRO does not alter earlier touches)
+  and renders a live 2D diagram showing shaded material walls/circles, each
   recorded touch as a scaled probe-tip circle tangent to the walls, the live green probe-tip circle
   tracking the machine, and an illustrative schematic before any points are recorded:
   - `ID` (bore) / `OD` (boss): requires 3+ points (3 points = exact circumcircle; 4+ points =
