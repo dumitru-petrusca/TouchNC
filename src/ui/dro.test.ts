@@ -170,13 +170,11 @@ describe('axes DRO', () => {
     btn('wpos-x').click();
     const wrap = document.getElementById('numWrap')!;
     expect(wrap).not.toBeNull();
+    expect(document.getElementById('numDisplay')!.textContent).toBe('12.5');
     const clickKey = (label: string) => {
       const b = Array.from(wrap.querySelectorAll('button')).find(el => el.textContent == label) as HTMLButtonElement;
       b.click();
     };
-    clickKey('Get');
-    expect(document.getElementById('numDisplay')!.textContent).toBe('12.5');
-    clickKey('C');
     clickKey('3'); clickKey('.'); clickKey('2'); clickKey('5'); clickKey('Set');
     expect(document.getElementById('numWrap')).toBeNull();
 

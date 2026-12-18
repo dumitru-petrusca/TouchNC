@@ -22,6 +22,7 @@ test.describe('DRO buttons', () => {
 
     await ui.locator('#wpos-x').click();
     await expect(ui.locator('.numpad')).toBeVisible();
+    await expect(ui.locator('#numDisplay')).toHaveText('10');
     await ui.locator('#zero-x').click();
     await expect(ui.locator('.numpad')).toBeHidden();
     await expect(ui.locator('#wpos-x')).toHaveText('0.00');

@@ -77,11 +77,12 @@
   `#compact-dro` rows stay readable at full opacity with input blocked ([I1]).
   - [E7] ([R21]): `wpos[0] = 25.4` mm → `#wpos-x` shows `25.40` in `G21` and `1.000` in `G20`.
 - [R22] DRO axis actions send work-coordinate commands ([C1]) and are locked while {ProgramLocked}:
-  tapping [U19] (or anywhere on its axis card outside the MPG lock button) opens the float numpad
-  with an axis quick-action bar ([U20]: axis badge, `Zero`, `1/2`, and red `Go to 0`) above the
-  display and `Get` (current WPos), `Set` (`G10 L20 P0 <axis><v>`), and `Go` (`G90 G0 <axis><v>`)
-  below; `Zero` sends `G10 L20 P0 <AXIS>0`, `1/2` sends `G10 L20 P0 <AXIS><wpos/2>` in current
-  units, and `Go to 0` sends `G90 G0 <AXIS>0`, each closing the dialog.
+  tapping [U19] (or anywhere on its axis card outside the MPG lock button) opens the 4-column float
+  numpad pre-loaded with the axis's current work position (axis badge in the compact display bar,
+  uniform action row [U20]: `Zero`, `1/2`, `Go to 0`, `C`, and bottom row `=`, `Go`, `Set`, red
+  `Cancel` on the right); `Zero` sends `G10 L20 P0 <AXIS>0`, `1/2` sends
+  `G10 L20 P0 <AXIS><wpos/2>` in current units, and `Go to 0` sends `G90 G0 <AXIS>0`, each closing
+  the dialog; `Set` sends `G10 L20 P0 <axis><v>` and `Go` sends `G90 G0 <axis><v>`.
   Timing: queued command (+ `?`).
   Order: FIFO via [R8].
   Overlap: disabled during {RunningOrHeld}.
@@ -195,13 +196,16 @@
   (values with `|n| < 1e-9` display `0`); division by zero, non-finite values, or `|n| >= 1e12`
   display `Error` and block committing.
   - [E12] ([R37]): `2 + 3 × 4 =` → `14`; `1` then `in→mm` → `25.4`; `5 ÷ 0 =` → `Error`.
-- [R38] Tapping [U18] opens the standalone float calculator (`Close` / `=`); tapping [U19] opens the
-  DRO numpad (top axis bar [U20]: axis badge, `Zero`, `1/2`, red `Go to 0`; bottom bar: `Cancel`,
-  `Get`, `Go`, `Set`, `=`); numeric settings open the setting numpad (`Cancel`, `Get`, `Set`, `=`);
-  IP settings open the 4-column IP numpad (digits, `.` up to 3 dots, `⌫`, `C`, `Get`, `Cancel`,
-  `Set`, see [Q7]). While open, window capture-phase keyboard handlers accept `0`–`9`, `.`,
-  `+`/`-`/`*`/`/`, `=`, `Enter`, `Backspace`/`Delete`, `c`, `g`, `q` and `Escape`, blocking keys
-  from reaching jog controls ([I8]).
+- [R38] All numpad dialogs use a uniform 4-column button grid below a compact display bar, preload
+  the current value from their getter on open (so typing replaces it while operators act on it),
+  omit `Get`, backspace, and unit-conversion buttons, and place red `Cancel` / `Close` on the right.
+  Tapping [U18] opens the standalone float calculator (`C`, `=`, `Close`); tapping [U19] opens the
+  DRO numpad (axis badge in the display bar, top action row [U20]: `Zero`, `1/2`, `Go to 0`, `C`;
+  bottom row: `=`, `Go`, `Set`, red `Cancel`); numeric settings open the setting numpad (`C`, `=`,
+  `Set`, red `Cancel`); IP settings open the 4-column IP numpad (digits, `.` up to 3 dots, `C`,
+  `Set`, red `Cancel`, see [Q7]). While open, window capture-phase keyboard handlers accept `0`–`9`,
+  `.`, `+`/`-`/`*`/`/`, `=`, `Enter`, `Backspace`/`Delete`, `c`, `g`, `q` and `Escape`, blocking
+  keys from reaching jog controls ([I8]).
   - [E13] ([R38]): DRO numpad open on `#wpos-x`, user types `12.5` and presses `Enter` → commits
     `Set`, sending `G10 L20 P0 X12.5` and closing the numpad.
 - [R39] Otherwise: pressing `Set` or `Go` when the display is `Error` keeps the numpad open and

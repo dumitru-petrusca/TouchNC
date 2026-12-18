@@ -58,16 +58,20 @@ afterEach(() => {
 });
 
 describe('numpad layouts', () => {
-  test('standalone calculator (no setter) has Close and =, no Get/Set/Go', () => {
+  test('standalone calculator (no setter) has C, = and Close on right, no Get/Set/Go/Backspace/conversions', () => {
     const n = openCalculator();
     expect(n).toBeInstanceOf(Numpad);
     expect(n.type).toBe(NumpadType.FLOAT);
     const l = labels();
-    expect(l).toEqual(expect.arrayContaining(['Close', '=', '7', '0', '.', '+/-', '\u00f7', '\u00d7', '\u2212', '+', 'C', '\u232b', 'in\u2192mm', 'mm\u2192in']));
+    expect(l).toEqual(expect.arrayContaining(['C', '=', 'Close', '7', '0', '.', '+/-', '\u00f7', '\u00d7', '\u2212', '+']));
+    expect(l.slice(-3)).toEqual(['C', '=', 'Close']);
     expect(l).not.toContain('Set');
     expect(l).not.toContain('Get');
     expect(l).not.toContain('Go');
     expect(l).not.toContain('Cancel');
+    expect(l).not.toContain('\u232b');
+    expect(l).not.toContain('in\u2192mm');
+    expect(l).not.toContain('mm\u2192in');
     expect(display()).toBe('0');
     expect(n.dialog.style.display).toBe('block');
     expect(document.body.contains(n.dialog)).toBe(true);
@@ -80,33 +84,46 @@ describe('numpad layouts', () => {
     expect(document.body.contains(n.dialog)).toBe(false);
   });
 
-  test('setting entry layout: Cancel | Get | Set | =', () => {
-    new Numpad(NumpadType.FLOAT, () => '1', jest.fn());
+  test('setting entry layout: C | = | Set | Cancel (red on right) and starts with getter value', () => {
+    new Numpad(NumpadType.FLOAT, () => '1.50', jest.fn());
     const l = labels();
-    expect(l.slice(-4)).toEqual(['Cancel', 'Get', 'Set', '=']);
+    expect(l.slice(-4)).toEqual(['C', '=', 'Set', 'Cancel']);
+    expect(btn('Cancel').className).toContain('calcCancel');
+    expect(display()).toBe('1.5');
     expect(l).not.toContain('Go');
+    expect(l).not.toContain('Get');
     expect(l).not.toContain('Close');
+    expect(l).not.toContain('\u232b');
   });
 
-  test('DRO axis layout: Cancel | Get | Go | Set | =', () => {
+  test('DRO axis layout without axis bar: C | Go | Set | Cancel', () => {
     new Numpad(NumpadType.FLOAT, () => '1', jest.fn(), jest.fn());
-    expect(labels().slice(-5)).toEqual(['Cancel', 'Get', 'Go', 'Set', '=']);
+    expect(labels().slice(-4)).toEqual(['C', 'Go', 'Set', 'Cancel']);
+    expect(display()).toBe('1');
     expect(wrap().querySelector('.calcAxisBar')).toBeNull();
   });
 
-  test('[U20] [R22] [R38] DRO axis actions bar renders above display and each button invokes its callback and closes', () => {
+  test('[U20] [R22] [R38] DRO axis numpad starts with axis value, shows axis badge in display, Zero/1/2/Go to 0/C row, and =/Go/Set/Cancel bottom row', () => {
     const onZero = jest.fn();
     const onHalf = jest.fn();
     const onGoto0 = jest.fn();
-    const open = () => new Numpad(NumpadType.FLOAT, () => '10', jest.fn(), jest.fn(), 255, {
+    const open = () => new Numpad(NumpadType.FLOAT, () => '10.25', jest.fn(), jest.fn(), 255, {
       axis: 'x', onZero, onHalf, onGoto0,
     });
 
     open();
+    expect(display()).toBe('10.25');
+    const disp = wrap().firstElementChild!;
+    expect(disp.className).toContain('calcDisplay');
+    expect(disp.querySelector('.calcAxisBadge')!.textContent).toBe('X');
     const bar = wrap().querySelector('.calcAxisBar')!;
     expect(bar).not.toBeNull();
-    expect(wrap().firstElementChild).toBe(bar);
-    expect(bar.querySelector('.calcAxisBadge')!.textContent).toBe('X');
+    expect(Array.from(bar.querySelectorAll('button')).map(b => b.textContent)).toEqual(['Zero', '1/2', 'Go to 0', 'C']);
+    expect(labels().slice(-4)).toEqual(['=', 'Go', 'Set', 'Cancel']);
+    expect(labels()).not.toContain('Get');
+    expect(labels()).not.toContain('\u232b');
+    expect(labels()).not.toContain('in\u2192mm');
+    expect(labels()).not.toContain('mm\u2192in');
     const zeroBtn = document.getElementById('zero-x') as HTMLButtonElement;
     const halfBtn = document.getElementById('half-x') as HTMLButtonElement;
     const goto0Btn = document.getElementById('goto0-x') as HTMLButtonElement;
@@ -130,10 +147,10 @@ describe('numpad layouts', () => {
     expect(isOpen()).toBe(false);
   });
 
-  test('IP layout has no operators or expression line', () => {
+  test('IP layout has no operators, Get, or backspace; Set | Cancel on bottom', () => {
     new Numpad(NumpadType.IP, () => '', jest.fn());
     const l = labels();
-    expect(l).toEqual(['7', '8', '9', '\u232b', '4', '5', '6', 'C', '1', '2', '3', 'Get', '0', '.', 'Cancel', 'Set']);
+    expect(l).toEqual(['7', '8', '9', 'C', '4', '5', '6', '.', '1', '2', '3', '0', 'Set', 'Cancel']);
     expect(expr()).toBe('');
     expect(display()).toBe('0');
   });
@@ -155,27 +172,15 @@ describe('numpad calculator buttons', () => {
     expect(display()).toBe('16');
   });
 
-  test('backspace, clear, sign and dot', () => {
+  test('clear, sign and dot', () => {
     openCalculator();
-    click('4', '5', '6', '\u232b');
-    expect(display()).toBe('45');
-    click('.', '5');
+    click('4', '5', '.', '5');
     expect(display()).toBe('45.5');
     click('+/-');
     expect(display()).toBe('-45.5');
     click('C');
     expect(display()).toBe('0');
     expect(expr()).toBe('');
-  });
-
-  test('unit conversion buttons', () => {
-    openCalculator();
-    click('2', 'in\u2192mm');
-    expect(display()).toBe('50.8');
-    expect(expr()).toBe('2 in \u2192 mm');
-    click('mm\u2192in');
-    expect(display()).toBe('2');
-    expect(expr()).toBe('50.8 mm \u2192 in');
   });
 
   test('error state toggles the error class on the display', () => {
@@ -204,22 +209,31 @@ describe('numpad calculator buttons', () => {
   });
 });
 
-describe('numpad Get / Set / Go / Cancel', () => {
-  test('Get loads the getter value', () => {
+describe('numpad initial value / Set / Go / Cancel', () => {
+  test('opens pre-populated with the getter value; typing replaces it and operators act on it', () => {
     const get = jest.fn(() => '12.50');
-    new Numpad(NumpadType.FLOAT, get, jest.fn());
-    click('Get');
-    expect(get).toHaveBeenCalled();
+    const set = jest.fn();
+    new Numpad(NumpadType.FLOAT, get, set);
+    expect(get).toHaveBeenCalledTimes(1);
     expect(display()).toBe('12.5');
+    click('+', '2', '.', '5', 'Set');
+    expect(set).toHaveBeenCalledWith('15');
+
+    const set2 = jest.fn();
+    new Numpad(NumpadType.FLOAT, () => '12.50', set2);
+    expect(display()).toBe('12.5');
+    click('4', 'Set');
+    expect(set2).toHaveBeenCalledWith('4');
   });
 
-  test('Get with a non-numeric getter value leaves the display alone', () => {
+  test('non-numeric getter value starts at 0', () => {
     new Numpad(NumpadType.FLOAT, () => 'abc', jest.fn());
-    click('3', 'Get');
+    expect(display()).toBe('0');
+    click('3');
     expect(display()).toBe('3');
   });
 
-  test('Get with no getter does nothing', () => {
+  test('getValue with no getter does nothing', () => {
     const n = new Numpad(NumpadType.FLOAT, undefined, jest.fn());
     click('3');
     n.getValue();
@@ -296,32 +310,31 @@ describe('numpad Get / Set / Go / Cancel', () => {
     const set = jest.fn();
     const go = jest.fn();
     new Numpad(NumpadType.FLOAT, () => '0', set, go);
-    click('Get');
     expect(display()).toBe('0');
     click('7', 'Set');
     expect(set).toHaveBeenCalledWith('7');
     expect(go).not.toHaveBeenCalled();
   });
 
-  test('Cancel closes without calling anything', () => {
+  test('Cancel closes without calling set or go', () => {
     const get = jest.fn(() => '1');
     const set = jest.fn();
     const go = jest.fn();
     new Numpad(NumpadType.FLOAT, get, set, go);
+    expect(display()).toBe('1');
     click('5', 'Cancel');
     expect(isOpen()).toBe(false);
-    expect(get).not.toHaveBeenCalled();
     expect(set).not.toHaveBeenCalled();
     expect(go).not.toHaveBeenCalled();
   });
 });
 
 describe('numpad IP entry', () => {
-  test('digits, dots, backspace, C', () => {
+  test('digits, dots, keyboard backspace, C', () => {
     new Numpad(NumpadType.IP, () => '', jest.fn());
     click('1', '9', '2', '.', '1', '6', '8', '.', '0', '.', '1');
     expect(display()).toBe('192.168.0.1');
-    click('\u232b');
+    key('Backspace');
     expect(display()).toBe('192.168.0.');
     click('C');
     expect(display()).toBe('0');
@@ -341,11 +354,12 @@ describe('numpad IP entry', () => {
     expect(display()).toBe('1.2.3.4');
   });
 
-  test('backspace on a single char resets to 0', () => {
+  test('keyboard backspace on a single char resets to 0', () => {
     new Numpad(NumpadType.IP, () => '', jest.fn());
-    click('7', '\u232b');
+    click('7');
+    key('Backspace');
     expect(display()).toBe('0');
-    click('\u232b');
+    key('Backspace');
     expect(display()).toBe('0');
   });
 
@@ -355,13 +369,13 @@ describe('numpad IP entry', () => {
     expect(display()).toBe('123');
   });
 
-  test('Get loads the getter value; empty getter value shows 0', () => {
-    let v = '10.0.0.7';
-    new Numpad(NumpadType.IP, () => v, jest.fn());
-    click('Get');
+  test('opens with the getter IP value and typing replaces it; empty getter shows 0', () => {
+    new Numpad(NumpadType.IP, () => '10.0.0.7', jest.fn());
     expect(display()).toBe('10.0.0.7');
-    v = '';
-    click('Get');
+    click('1', '.', '2');
+    expect(display()).toBe('1.2');
+    closeModal();
+    new Numpad(NumpadType.IP, () => '', jest.fn());
     expect(display()).toBe('0');
   });
 
@@ -513,18 +527,18 @@ describe('numpadButton', () => {
 
     b.click();
     expect(isOpen()).toBe(true);
-    expect(labels().slice(-4)).toEqual(['Cancel', 'Get', 'Set', '=']);
+    expect(display()).toBe('100');
+    expect(labels().slice(-4)).toEqual(['C', '=', 'Set', 'Cancel']);
     click('2', '5', '0', 'Set');
     expect(set).toHaveBeenCalledWith('250');
     expect(b.innerText).toBe('250');
     expect(isOpen()).toBe(false);
   });
 
-  test('Get loads the button text', () => {
+  test('opens with the current button text', () => {
     const b = numpadButton('x', 'X', '7', NumpadType.FLOAT, jest.fn());
     b.innerText = '7.5'; // jsdom has no layout-aware innerText; make sure the getter reads it
     b.click();
-    click('Get');
     expect(display()).toBe('7.5');
   });
 });

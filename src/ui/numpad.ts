@@ -31,6 +31,7 @@ export class Numpad {
   private readonly valueEl: HTMLElement;
   private readonly calc?: Calculator;
   private ipValue = '0';
+  private ipOverwrite = false;
   private readonly onKeyDown: (e: KeyboardEvent) => void;
 
   constructor(
@@ -55,12 +56,16 @@ export class Numpad {
       this.calc = new Calculator(Math.min(max, 16));
     }
 
-    const topRows: HTMLElement[] = !isIp && axisActions ? [this.buildAxisActions(axisActions)] : [];
-    const display = panel('', calcDisplayClass, isIp ? [this.valueEl] : [this.exprEl, this.valueEl]);
+    const readout = panel('', calcReadoutClass, isIp ? [this.valueEl] : [this.exprEl, this.valueEl]);
+    const displayChildren: HTMLElement[] = !isIp && axisActions
+      ? [element('div', '', axisBadgeClass, axisActions.axis.toUpperCase()), readout]
+      : [readout];
+    const display = panel('', calcDisplayClass, displayChildren);
+    const axisRows: HTMLElement[] = !isIp && axisActions ? [this.buildAxisActions(axisActions)] : [];
     const wrapClass = isIp ? ipNumpadClass : numpadClass;
-    const keys = isIp ? this.buildIpKeys() : this.buildCalcKeys();
+    const keys = isIp ? this.buildIpKeys() : this.buildCalcKeys(Boolean(axisActions));
 
-    this.dialog = panel('', modalClass, panel('numWrap', wrapClass, [...topRows, display, ...keys]));
+    this.dialog = panel('', modalClass, panel('numWrap', wrapClass, [display, ...axisRows, ...keys]));
 
     this.onKeyDown = (e: KeyboardEvent) => this.keyPress(e);
     window.addEventListener('keydown', this.onKeyDown, true);
@@ -70,13 +75,16 @@ export class Numpad {
       window.removeEventListener('keydown', this.onKeyDown, true);
       document.body.removeChild(this.dialog);
     });
-    this.refresh();
+    if (this.get) {
+      this.getValue();
+    } else {
+      this.refresh();
+    }
   }
 
   private buildAxisActions(actions: NumpadAxisActions): HTMLElement {
     const axis = actions.axis.toLowerCase();
     const axisU = axis.toUpperCase();
-    const badge = element('div', '', axisBadgeClass, axisU);
     const zeroBtn = button(`zero-${axis}`, iconText(Icon.delete, 'Zero'), `Set ${axisU} to 0`, () => {
       actions.onZero();
       closeModal();
@@ -89,49 +97,51 @@ export class Numpad {
       actions.onGoto0();
       closeModal();
     }, axisU, gotoClass.plus(axisActionBtnClass));
-    return panel('', axisActionBarClass, [badge, zeroBtn, halfBtn, goto0Btn]);
+    const clearBtn = button('', 'C', 'Clear', () => {
+      this.calc!.clear();
+      this.refresh();
+    }, '', utilClass);
+    return panel('', axisActionBarClass, [zeroBtn, halfBtn, goto0Btn, clearBtn]);
   }
 
-  private buildCalcKeys(): HTMLElement[] {
+  private buildCalcKeys(hasAxisBar: boolean): HTMLElement[] {
     const d = (n: string) => btn(n, numberClass, () => { this.calc!.digit(n); this.refresh(); });
     const op = (o: Op) => btn(OP_SYMBOL[o], opClass, () => { this.calc!.operator(o); this.refresh(); });
-    const util = (txt: string, title: string, fn: EventHandler, extra?: CssClass) =>
-      button('', txt, title, fn, '', extra ? utilClass.plus(extra) : utilClass);
+    const clearBtn = () => button('', 'C', 'Clear', () => { this.calc!.clear(); this.refresh(); }, '', utilClass);
 
     const rows: HTMLElement[] = [
-      d('7'), d('8'), d('9'), op('/'), util('\u232b', 'Backspace', () => { this.calc!.backspace(); this.refresh(); }),
-      d('4'), d('5'), d('6'), op('*'), util('C', 'Clear', () => { this.calc!.clear(); this.refresh(); }),
-      d('1'), d('2'), d('3'), op('-'), util('in\u2192mm', 'Convert inches to millimetres', () => { this.calc!.inToMm(); this.refresh(); }, unitBtnClass),
+      d('7'), d('8'), d('9'), op('/'),
+      d('4'), d('5'), d('6'), op('*'),
+      d('1'), d('2'), d('3'), op('-'),
       btn('+/-', numberClass, () => { this.calc!.toggleSign(); this.refresh(); }),
       d('0'),
       btn('.', numberClass, () => { this.calc!.dot(); this.refresh(); }),
       op('+'),
-      util('mm\u2192in', 'Convert millimetres to inches', () => { this.calc!.mmToIn(); this.refresh(); }, unitBtnClass),
     ];
 
     const eq = (cssCls: CssClass) => button('', '=', 'Evaluate', () => { this.calc!.equals(); this.refresh(); }, '', cssCls);
     if (this.set == null) {
-      // Standalone calculator (opened from the Menu)
+      // Standalone calculator (opened from the Menu): C | = (span 2) | Close
       rows.push(
-        button('', 'Close', 'Close', () => closeModal(), '', cancelClass.plus(span3Class)),
+        clearBtn(),
         eq(equalsClass.plus(span2Class)),
+        button('', 'Close', 'Close', () => closeModal(), '', cancelClass),
       );
     } else if (this.goto != null) {
-      // DRO axis entry: Cancel | Get | Go | Set | =
+      // DRO axis entry: (= or C) | Go | Set | Cancel
       rows.push(
-        button('', 'Cancel', 'Cancel', () => closeModal(), '', cancelClass),
-        util('Get', 'Load current position', () => this.getValue()),
+        hasAxisBar ? eq(equalsClass) : clearBtn(),
         button('', 'Go', 'Move axis to this value', () => this.gotoValue(), '', gotoClass),
         button('', 'Set', 'Set position to this value', () => this.setValue(), '', setClass),
-        eq(equalsClass),
+        button('', 'Cancel', 'Cancel', () => closeModal(), '', cancelClass),
       );
     } else {
-      // Setting / parameter entry: Cancel | Get | Set (span 2) | =
+      // Setting / parameter entry: C | = | Set | Cancel
       rows.push(
-        button('', 'Cancel', 'Cancel', () => closeModal(), '', cancelClass),
-        util('Get', 'Load current value', () => this.getValue()),
-        button('', 'Set', 'Set value', () => this.setValue(), '', setClass.plus(span2Class)),
+        clearBtn(),
         eq(equalsClass),
+        button('', 'Set', 'Set value', () => this.setValue(), '', setClass),
+        button('', 'Cancel', 'Cancel', () => closeModal(), '', cancelClass),
       );
     }
     return rows;
@@ -140,12 +150,11 @@ export class Numpad {
   private buildIpKeys(): HTMLElement[] {
     const d = (n: string) => btn(n, numberClass, () => this.ipDigit(n));
     return [
-      d('7'), d('8'), d('9'), btn('\u232b', utilClass, () => this.ipDelete()),
-      d('4'), d('5'), d('6'), btn('C', utilClass, () => this.ipReset()),
-      d('1'), d('2'), d('3'), btn('Get', utilClass, () => this.getValue()),
-      d('0'), btn('.', numberClass, () => this.ipDot()),
-      button('', 'Cancel', 'Cancel', () => closeModal(), '', cancelClass),
-      button('', 'Set', 'Set value', () => this.setValue(), '', setClass),
+      d('7'), d('8'), d('9'), button('', 'C', 'Clear', () => this.ipReset(), '', utilClass),
+      d('4'), d('5'), d('6'), btn('.', numberClass, () => this.ipDot()),
+      d('1'), d('2'), d('3'), d('0'),
+      button('', 'Set', 'Set value', () => this.setValue(), '', setClass.plus(span2Class)),
+      button('', 'Cancel', 'Cancel', () => closeModal(), '', cancelClass.plus(span2Class)),
     ];
   }
 
@@ -161,6 +170,12 @@ export class Numpad {
   }
 
   private ipDigit(n: string) {
+    if (this.ipOverwrite) {
+      this.ipValue = n;
+      this.ipOverwrite = false;
+      this.refresh();
+      return;
+    }
     if (this.ipValue.length < this.maxDigits) {
       this.ipValue = this.ipValue == '0' ? n : this.ipValue + n;
       this.refresh();
@@ -168,6 +183,12 @@ export class Numpad {
   }
 
   private ipDot() {
+    if (this.ipOverwrite) {
+      this.ipValue = '0.';
+      this.ipOverwrite = false;
+      this.refresh();
+      return;
+    }
     if (countCharInstances(this.ipValue, '.') < 3 && this.ipValue.length < this.maxDigits) {
       this.ipValue += '.';
       this.refresh();
@@ -175,11 +196,13 @@ export class Numpad {
   }
 
   private ipDelete() {
+    this.ipOverwrite = false;
     this.ipValue = this.ipValue.length <= 1 ? '0' : this.ipValue.slice(0, -1);
     this.refresh();
   }
 
   private ipReset() {
+    this.ipOverwrite = false;
     this.ipValue = '0';
     this.refresh();
   }
@@ -193,6 +216,7 @@ export class Numpad {
       this.calc.setFrom(raw);
     } else {
       this.ipValue = raw || '0';
+      this.ipOverwrite = raw != '';
     }
     this.refresh();
   }
@@ -318,7 +342,7 @@ export function numpadButton(id: string, title: string, value: string, type: Num
   const b = element('button', id, btnClass, value) as HTMLButtonElement;
   b.title = title;
   b.onclick = function (_: Event) {
-    new Numpad(type, () => b.innerText, v => {
+    new Numpad(type, () => b.innerText || b.textContent || '', v => {
       b.innerText = v;
       set(v);
     });
@@ -328,9 +352,9 @@ export function numpadButton(id: string, title: string, value: string, type: Num
 
 const numpadClass = cssClass("numpad", css`
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
-  width: min(600px, 92vw);
+  width: min(520px, 92vw);
   border: 2px solid var(--border);
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
@@ -345,7 +369,7 @@ const ipNumpadClass = cssClass("ipNumpad", css`
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
-  width: min(480px, 92vw);
+  width: min(520px, 92vw);
   border: 2px solid var(--border);
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
@@ -361,31 +385,45 @@ const calcDisplayClass = cssClass("calcDisplay", css`
   background: var(--input-bg);
   border: 1px solid var(--border);
   border-radius: 4px;
-  padding: 8px 14px;
-  text-align: right;
-  min-height: 92px;
+  padding: 4px 12px;
+  height: 64px;
+  box-sizing: border-box;
   display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
   overflow: hidden;
   user-select: text;
 `)
 
+const calcReadoutClass = cssClass("calcReadout", css`
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+`)
+
 const calcExprClass = cssClass("calcExpr", css`
-  font-size: var(--text-small);
+  font-size: 1.5rem;
+  line-height: 1.1;
   color: var(--muted);
-  min-height: 1.3em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
 `)
 
+cssClass("calcExpr:empty", css`
+  display: none;
+`)
+
 const calcValueClass = cssClass("calcValue", css`
-  font-size: 4.4rem;
+  font-size: 3.6rem;
   font-weight: 600;
   color: var(--text);
-  line-height: 1.15;
+  line-height: 1.05;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -403,7 +441,8 @@ const numberClass = cssClass("calcNumber", css`
   background: var(--bg);
   color: var(--text);
   font-size: var(--text-normal);
-  height: 70px;
+  height: 64px;
+  box-sizing: border-box;
 `)
 
 const opClass = cssClass("calcOp", css`
@@ -411,8 +450,9 @@ const opClass = cssClass("calcOp", css`
   border-radius: 4px;
   background: var(--btn-bg);
   color: var(--btn-text);
-  font-size: 3.4rem;
-  height: 70px;
+  font-size: 3.2rem;
+  height: 64px;
+  box-sizing: border-box;
 `)
 
 const utilClass = cssClass("calcUtil", css`
@@ -422,13 +462,10 @@ const utilClass = cssClass("calcUtil", css`
   background: var(--calc-util-bg);
   color: var(--text);
   font-size: var(--text-normal);
-  height: 70px;
+  height: 64px;
   padding: 0 4px;
   white-space: nowrap;
-`)
-
-const unitBtnClass = cssClass("calcUnitBtn", css`
-  font-size: var(--text-small);
+  box-sizing: border-box;
 `)
 
 const equalsClass = cssClass("calcEquals", css`
@@ -436,17 +473,19 @@ const equalsClass = cssClass("calcEquals", css`
   border-radius: 4px;
   background: #2f74d0;
   color: #ffffff;
-  font-size: 3.4rem;
-  height: 70px;
+  font-size: 3.2rem;
+  height: 64px;
+  box-sizing: border-box;
 `)
 
 const gotoClass = cssClass("calcGoto", css`
   text-align: center;
   border-radius: 4px;
-  background: #d94a4a;
+  background: #c86a14;
   color: #ffffff;
   font-size: var(--text-normal);
-  height: 70px;
+  height: 64px;
+  box-sizing: border-box;
 `)
 
 const setClass = cssClass("calcSet", css`
@@ -455,55 +494,47 @@ const setClass = cssClass("calcSet", css`
   background: var(--btn-on-bg);
   color: var(--text);
   font-size: var(--text-normal);
-  height: 70px;
+  height: 64px;
+  box-sizing: border-box;
 `)
 
 const cancelClass = cssClass("calcCancel", css`
   text-align: center;
-  border: 1px solid var(--border);
+  border: none;
   border-radius: 4px;
-  background: var(--menu-hover);
-  color: var(--text);
+  background: #d94a4a;
+  color: #ffffff;
   font-size: var(--text-small);
-  height: 70px;
+  height: 64px;
   padding: 0 4px;
   white-space: nowrap;
+  box-sizing: border-box;
 `)
 
 const span2Class = cssClass("calcSpan2", css`
   grid-column: span 2;
 `)
 
-const span3Class = cssClass("calcSpan3", css`
-  grid-column: span 3;
-`)
-
 const axisActionBarClass = cssClass("calcAxisBar", css`
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: 52px 1fr 1fr 1.35fr;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   align-items: center;
 `)
 
 const axisBadgeClass = cssClass("calcAxisBadge", css`
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 54px;
-  font-size: 3.2rem;
+  flex: 0 0 auto;
+  font-size: 3.0rem;
   font-weight: 700;
-  color: var(--text);
-  background: var(--card-header);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  box-sizing: border-box;
+  color: var(--muted);
+  line-height: 1;
+  padding-right: 4px;
 `)
 
 const axisActionBtnClass = cssClass("calcAxisBtn", css`
-  height: 54px;
-  font-size: var(--text-small);
-  padding: 0 8px;
+  font-size: 1.95rem;
+  padding: 0 4px;
   white-space: nowrap;
 `)
 
