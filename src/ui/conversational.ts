@@ -7,7 +7,7 @@ import type {PrimaryAction, TabPage} from './tabs';
 import {MANUAL_OPS, ManualOp, Values} from './conversational/op';
 import {MILL_OPS, MillOp, MillParamSection} from './conversational/millOps';
 import {PointPanel} from './conversational/pointPanel';
-import {CenterPanel} from './conversational/centerPanel';
+import {ALL_CENTER_MODES, CenterPanel} from './conversational/centerPanel';
 import {CenterMode, DEFAULT_TIP_DIA_MM} from './conversational/centerMath';
 import {MillPanel} from './conversational/millPanel';
 import {mdiPanelClass, opBtnClass, opsClass, opsDividerClass, pageClass, previewClass, topClass} from './conversational/styles';
@@ -37,7 +37,7 @@ function loadStored(): Stored {
   try {
     const s = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
     const cm = s.centerMode;
-    const centerMode: CenterMode = cm == 'id' || cm == 'od' || cm == 'inside' || cm == 'outside' ? cm : 'id';
+    const centerMode: CenterMode = ALL_CENTER_MODES.includes(cm) ? cm : 'id';
     return {
       op: s.op ?? MDI,
       values: s.values ?? {},
@@ -73,7 +73,7 @@ class ManualPage {
     };
 
     const ops = panel('manual-ops', opsClass, [
-      opButton(CENTER, 'Center', 'Find 2-point midpoint or 3+ point circle center', CENTER_ICON, () => this.selectCenter()),
+      opButton(MEASURE, 'Measure', 'Measure edges and find 2-wall or circle centers', MEASURE_ICON, () => this.selectMeasure()),
       opButton(MDI, 'MDI', 'Type and send G-code commands', MDI_ICON, () => this.selectMdi()),
       ...MANUAL_OPS.map(op => opButton(op.name, op.label, op.title, op.icon, () => this.selectPointOp(op))),
       panel('', opsDividerClass),
@@ -115,8 +115,8 @@ class ManualPage {
 
     const savedPoint = MANUAL_OPS.find(o => o.name == this.stored.op);
     const savedMill = MILL_OPS.find(o => o.name == this.stored.op);
-    if (this.stored.op == CENTER) {
-      this.selectCenter();
+    if (this.stored.op == MEASURE || this.stored.op == 'center') {
+      this.selectMeasure();
     } else if (savedPoint) {
       this.selectPointOp(savedPoint);
     } else if (savedMill) {
@@ -178,8 +178,8 @@ class ManualPage {
     this.setMode('mdi', MDI);
   }
 
-  private selectCenter() {
-    this.setMode('center', CENTER);
+  private selectMeasure() {
+    this.setMode('center', MEASURE);
   }
 
   private selectPointOp(op: ManualOp) {
@@ -194,8 +194,8 @@ class ManualPage {
 
 }
 
-const CENTER = 'center';
-const CENTER_ICON = '<circle cx="12" cy="12" r="7"/><path d="M12 2 V6 M12 18 V22 M2 12 H6 M18 12 H22"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>';
+const MEASURE = 'measure';
+const MEASURE_ICON = '<circle cx="12" cy="12" r="7"/><path d="M12 2 V6 M12 18 V22 M2 12 H6 M18 12 H22"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>';
 const MDI = 'mdi';
 const MDI_LINES = 8;
 const MDI_ICON = '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9 L10 12 L7 15 M12 15 H17"/>';

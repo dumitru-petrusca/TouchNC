@@ -5,7 +5,7 @@
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
 | [U42] | Manual op sidebar | `#manual-ops` | [R66], [R67.1] |
-| [U81] | Centering mode & actions | `#manual-op-center`, `#center-record`, `#center-zero`, `#center-go` | [R66], [R173] |
+| [U81] | Measure mode & actions | `#manual-op-measure`, `#center-record`, `#center-zero`, `#center-go` | [R66], [R173] |
 | [U43] | Point op buttons | `#manual-op-circle`, `#manual-op-grid` | [R66], [R67] |
 | [U44] | Point op Next button | `#manual-go` | [R67], [R67.1] |
 | [U45] | Milling op buttons | `#manual-op-face`, `#manual-op-circ-pocket`, `#manual-op-rect-pocket`, `#manual-op-slot` | [R66], [R68], [R69] |
@@ -18,17 +18,18 @@
 ## Behavior
 ### Manual operations and point positioning
 - [R66] On the Mill `Manual` tab (locked while {ProgramLocked}, [I1]), [U42] switches between
-  `Center` ([U81], [R173]), `MDI` ([R35]), two positioning ops ([U43]: `Circle`, `Grid`), and four
+  `Measure` ([U81], [R173]), `MDI` ([R35]), two positioning ops ([U43]: `Circle`, `Grid`), and four
   conversational milling ops ([U45]: `Face`, `Circ Pocket`, `Rect Pocket`, `Slot`) ([X5]); a saved
   selection that no longer exists (e.g. the former `CAM` sub-tab) falls back to `MDI`. Active
   selection and per-op parameters persist in {manualPrefs} (`localStorage['touchnc.manual']`, [T3]).
-- [R173] [U81] (`Center`) provides four explicit modes (`ID`, `OD`, `Inside`, `Outside`) and a
-  configurable `Probe / Tip Ø` (default `2.54` mm / `0.100"`, persisted with the mode in
-  {manualPrefs}, [T3]). It records independent work XY touch snapshots (stored in mm, rejecting
-  duplicate taps within `0.005` mm so changing an axis in the DRO does not alter earlier touches)
-  and renders a live 2D diagram showing shaded material walls/circles, each
-  recorded touch as a scaled probe-tip circle tangent to the walls, the live green probe-tip circle
-  tracking the machine, and an illustrative schematic before any points are recorded:
+- [R173] [U81] (`Measure`) provides eight explicit modes — four centering modes (`ID`, `OD`,
+  `Inside`, `Outside`) and four single-edge modes (`X+`, `X−`, `Y+`, `Y−`) — plus a configurable
+  `Probe / Tip Ø` (default `2.54` mm / `0.100"`, persisted with the mode in {manualPrefs}, [T3]). It
+  records independent work XY touch snapshots (stored in mm, rejecting duplicate taps within `0.005`
+  mm so changing an axis in the DRO does not alter earlier touches) and renders a live 2D diagram
+  showing shaded material walls/circles/half-planes, each recorded touch as a scaled probe-tip
+  circle tangent to the wall, the live green probe-tip circle tracking the machine, and an
+  illustrative schematic before any points are recorded:
   - `ID` (bore) / `OD` (boss): requires 3+ points (3 points = exact circumcircle; 4+ points =
     geometric least-squares fit with per-point residuals, RMS/max error, and worst-outlier
     highlighting when `maxError > 0.02` mm). Wall radius offsets by `±Tip Ø / 2` (`+` for `ID`,
@@ -37,10 +38,15 @@
     planes along the dominant axis (`X` or `Y`), offsetting wall positions by `±Tip Ø / 2` and
     enabling single-axis `Set X0`/`Go X` or `Set Y0`/`Go Y`; adding a perpendicular 3rd & 4th point
     fits all four walls of the pocket/block and enables `Set X0 Y0` and `Go Center`.
+  - `X+` / `X−` / `Y+` / `Y−` (single edge): 1+ points locate the edge along that axis (`mean ± Tip
+    Ø / 2`, matching the probe approach / material side) and render the shaded material half-plane;
+    2+ points average the edge and report parallelism spread; enables `Set X0`/`Go X Edge` or
+    `Set Y0`/`Go Y Edge`.
   - `Set X0 Y0` / `Set X0` / `Set Y0` (`#center-zero`, `Idle` only) sends `G10 L20 P0` for the
-    measured axis/axes in active units ([C1]) without moving the machine.
-  - `Go Center` / `Go X` / `Go Y` (`#center-go`, `Idle` only) confirms first (moving at current Z)
-    and sends `G90 G0` for the measured axis/axes ([C1]).
+    measured axis/axes in active units ([C1]) without moving the machine and shifts recorded points
+    into the new origin.
+  - `Go Center` / `Go X` / `Go Y` / `Go X Edge` / `Go Y Edge` (`#center-go`, `Idle` only) confirms
+    first (moving at current Z) and sends `G90 G0` for the measured axis/axes ([C1]).
   Timing: queued command (+ `?`).
   Order: confirmation precedes `Go` motion; `Set` zero sends immediately.
   Overlap: actions disabled unless a valid center exists and {machineState} is `Idle`; locked while

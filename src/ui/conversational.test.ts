@@ -299,9 +299,9 @@ describe('Manual page: MDI mode and persistence', () => {
     expect(preview3d().setVisible).toHaveBeenLastCalledWith(false);
     expect(lastOverride()).toBeUndefined();  // MDI has no run button action
     expect(stored().op).toBe('mdi');
-    // all op buttons exist (Center first in sidebar)
-    expect($('manual-ops').firstElementChild!.id).toBe('manual-op-center');
-    for (const name of ['center', 'mdi', 'circle', 'grid', 'face', 'circ-pocket', 'rect-pocket', 'slot']) {
+    // all op buttons exist (Measure first in sidebar)
+    expect($('manual-ops').firstElementChild!.id).toBe('manual-op-measure');
+    for (const name of ['measure', 'mdi', 'circle', 'grid', 'face', 'circ-pocket', 'rect-pocket', 'slot']) {
       expect($(`manual-op-${name}`)).not.toBeNull();
     }
   });

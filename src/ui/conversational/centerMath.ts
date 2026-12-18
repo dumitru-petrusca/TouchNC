@@ -1,14 +1,20 @@
 /**
- * Pure 2D centering geometry (no DOM) supporting 4 feature modes:
- *  - `id` (Bore): 3+ points -> circumcircle (3) or geometric least-squares circle (4+);
- *    actual bore wall sits outside the probe centers (`wallRadius = centerRadius + tipR`).
- *  - `od` (Boss): 3+ points -> circle fit; actual boss wall sits inside the probe centers
- *    (`wallRadius = max(0, centerRadius - tipR)`).
- *  - `inside` (Inner walls / pocket): 2 points -> opposing parallel planes along the dominant
- *    axis (`wallLo = lo - tipR`, `wallHi = hi + tipR`); 4 points (perpendicular second pair)
- *    -> rectangular pocket bounded by 4 inner walls with both X and Y centers.
- *  - `outside` (Outer walls / block): 2 points -> solid slab between two outer planes
- *    (`wallLo = lo + tipR`, `wallHi = hi - tipR`); 4 points -> solid rectangular block.
+ * Pure 2D measurement geometry (no DOM) supporting 8 modes:
+ *  - Centers:
+ *    - `id` (Bore): 3+ points -> circumcircle (3) or geometric least-squares circle (4+);
+ *      bore wall sits outside probe centers (`wallRadius = centerRadius + tipR`).
+ *    - `od` (Boss): 3+ points -> circle fit; boss wall sits inside probe centers
+ *      (`wallRadius = max(0, centerRadius - tipR)`).
+ *    - `inside` (Inner walls / pocket): 2 points -> opposing parallel planes along the dominant
+ *      axis (`wallLo = lo - tipR`, `wallHi = hi + tipR`); 4 points (perpendicular second pair)
+ *      -> rectangular pocket bounded by 4 inner walls with both X and Y centers.
+ *    - `outside` (Outer walls / block): 2 points -> solid slab between two outer planes
+ *      (`wallLo = lo + tipR`, `wallHi = hi - tipR`); 4 points -> solid rectangular block.
+ *  - Edges (1+ points; 2+ points average the edge and report parallelism spread):
+ *    - `edge-x+`: probe moves +X into wall (material on +X side) -> `edge = mean(x) + tipR`.
+ *    - `edge-x-`: probe moves -X into wall (material on -X side) -> `edge = mean(x) - tipR`.
+ *    - `edge-y+`: probe moves +Y into wall (material on +Y side) -> `edge = mean(y) + tipR`.
+ *    - `edge-y-`: probe moves -Y into wall (material on -Y side) -> `edge = mean(y) - tipR`.
  */
 
 export interface CenterPoint {
@@ -16,11 +22,16 @@ export interface CenterPoint {
   y: number;
 }
 
-export type CenterMode = 'id' | 'od' | 'inside' | 'outside';
+export type EdgeMode = 'edge-x+' | 'edge-x-' | 'edge-y+' | 'edge-y-';
+export type CenterMode = 'id' | 'od' | 'inside' | 'outside' | EdgeMode;
 export type PlaneAxis = 'x' | 'y';
 
 /** Default edge-finder / probe tip diameter: 0.100" = 2.54 mm. */
 export const DEFAULT_TIP_DIA_MM = 2.54;
+
+export function isEdgeMode(mode: CenterMode): mode is EdgeMode {
+  return mode == 'edge-x+' || mode == 'edge-x-' || mode == 'edge-y+' || mode == 'edge-y-';
+}
 
 export interface PlanePairFit {
   axis: PlaneAxis;
@@ -69,6 +80,19 @@ export type CenterFitResult =
       widthX: number;
       widthY: number;
       tipTooLarge: boolean;
+    }
+  | {
+      kind: 'edge';
+      mode: EdgeMode;
+      axis: PlaneAxis;
+      /** +1 when material sits on the positive side of the edge, -1 when on the negative side. */
+      materialSign: 1 | -1;
+      /** Edge coordinate along `axis` (probe touch average offset by `materialSign * tipR`). */
+      position: number;
+      /** Total peak-to-peak spread along `axis` when 2+ points are recorded (0 for 1 point). */
+      spread: number;
+      /** Signed per-point deviation from the mean edge coordinate along `axis`. */
+      residuals: number[];
     };
 
 /** Angular arc span (degrees) covered by points around `(cx, cy)`: `360 - maxGap`. */
@@ -84,6 +108,32 @@ function computeArcSpanDeg(points: readonly CenterPoint[], cx: number, cy: numbe
     if (gap > maxGap) maxGap = gap;
   }
   return Math.max(0, Math.min(360, (2 * Math.PI - maxGap) * (180 / Math.PI)));
+}
+
+function fitEdgeMode(
+  points: readonly CenterPoint[],
+  probeDia: number,
+  mode: EdgeMode,
+): CenterFitResult {
+  if (points.length < 1) {
+    return { kind: 'need-points', mode, count: 0, needed: 1 };
+  }
+  const axis: PlaneAxis = mode == 'edge-x+' || mode == 'edge-x-' ? 'x' : 'y';
+  const materialSign: 1 | -1 = mode == 'edge-x+' || mode == 'edge-y+' ? 1 : -1;
+  const coords = points.map(p => (axis == 'x' ? p.x : p.y));
+  const mean = coords.reduce((a, b) => a + b, 0) / coords.length;
+  const min = Math.min(...coords);
+  const max = Math.max(...coords);
+  const tipR = Math.max(0, probeDia) / 2;
+  return {
+    kind: 'edge',
+    mode,
+    axis,
+    materialSign,
+    position: mean + materialSign * tipR,
+    spread: max - min,
+    residuals: coords.map(c => c - mean),
+  };
 }
 
 function fitPlanePair(a: CenterPoint, b: CenterPoint, probeDia: number, mode: 'inside' | 'outside'): PlanePairFit {
@@ -153,7 +203,6 @@ function fitCircleMode(
     return { kind: 'need-points', mode, count: n, needed: 3 };
   }
 
-  // Shift to centroid to avoid catastrophic cancellation at large coordinates.
   let mx = 0, my = 0;
   for (const p of points) {
     mx += p.x;
@@ -188,7 +237,6 @@ function fitCircleMode(
     vc = (s0 * (u[2] - u[1]) + s1 * (u[0] - u[2]) + s2 * (u[1] - u[0])) / det;
     r = Math.hypot(u[0] - uc, v[0] - vc);
   } else {
-    // Kåsa algebraic seed followed by Gauss-Newton geometric refinement.
     let suu = 0, svv = 0, suv = 0, suuu = 0, svvv = 0, suvv = 0, suuv = 0;
     for (let i = 0; i < n; i++) {
       const ui = u[i], vi = v[i];
@@ -304,12 +352,15 @@ function fitCircleMode(
   };
 }
 
-/** Fits the active centering mode (`id`, `od`, `inside`, or `outside`) to `points` in mm. */
+/** Fits the active measurement mode (`id`, `od`, `inside`, `outside`, or `edge-x+/x-/y+/y-`) to `points` in mm. */
 export function fitCenter(
   points: readonly CenterPoint[],
   probeDia = DEFAULT_TIP_DIA_MM,
   mode: CenterMode = 'id',
 ): CenterFitResult {
+  if (isEdgeMode(mode)) {
+    return fitEdgeMode(points, probeDia, mode);
+  }
   if (mode == 'inside' || mode == 'outside') {
     return fitPlanesMode(points, probeDia, mode);
   }

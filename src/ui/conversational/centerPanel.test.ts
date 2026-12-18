@@ -28,6 +28,7 @@ function mockCanvasCtx() {
     strokeRect: noop,
     rect: noop,
     beginPath: noop,
+    closePath: noop,
     moveTo: noop,
     lineTo: noop,
     arc: noop,
@@ -41,11 +42,34 @@ function mockCanvasCtx() {
 }
 
 describe('[R173] fitCenter pure geometry', () => {
-  test('ID / OD require 3+ points; Inside / Outside require 2+ points', () => {
+  test('ID / OD require 3+ points; Inside / Outside require 2+ points; Edge modes require 1+ point', () => {
     expect(fitCenter([], 2.54, 'id')).toEqual({kind: 'need-points', mode: 'id', count: 0, needed: 3});
     expect(fitCenter([{x: 0, y: 0}, {x: 10, y: 0}], 2.54, 'od')).toEqual({kind: 'need-points', mode: 'od', count: 2, needed: 3});
     expect(fitCenter([{x: 0, y: 0}], 2.54, 'inside')).toEqual({kind: 'need-points', mode: 'inside', count: 1, needed: 2});
     expect(fitCenter([{x: 0, y: 0}], 2.54, 'outside')).toEqual({kind: 'need-points', mode: 'outside', count: 1, needed: 2});
+    expect(fitCenter([], 2.54, 'edge-x+')).toEqual({kind: 'need-points', mode: 'edge-x+', count: 0, needed: 1});
+  });
+
+  test('4 single-edge modes offset by ±Tip Ø / 2 and average multiple touches with spread', () => {
+    // 0.1" (2.54 mm) tip -> R = 1.27 mm
+    const xp = fitCenter([{x: 10, y: 5}], DEFAULT_TIP_DIA_MM, 'edge-x+');
+    expect(xp).toMatchObject({kind: 'edge', axis: 'x', materialSign: 1, spread: 0});
+    if (xp.kind == 'edge') expect(xp.position).toBeCloseTo(11.27, 5);
+
+    const xm = fitCenter([{x: 10, y: 5}], DEFAULT_TIP_DIA_MM, 'edge-x-');
+    expect(xm).toMatchObject({kind: 'edge', axis: 'x', materialSign: -1, spread: 0});
+    if (xm.kind == 'edge') expect(xm.position).toBeCloseTo(8.73, 5);
+
+    const yp = fitCenter([{x: 2, y: 20}, {x: 15, y: 20.02}], DEFAULT_TIP_DIA_MM, 'edge-y+');
+    expect(yp).toMatchObject({kind: 'edge', axis: 'y', materialSign: 1});
+    if (yp.kind == 'edge') {
+      expect(yp.position).toBeCloseTo(21.28, 5);
+      expect(yp.spread).toBeCloseTo(0.02, 5);
+    }
+
+    const ym = fitCenter([{x: 2, y: 20}], DEFAULT_TIP_DIA_MM, 'edge-y-');
+    expect(ym).toMatchObject({kind: 'edge', axis: 'y', materialSign: -1});
+    if (ym.kind == 'edge') expect(ym.position).toBeCloseTo(18.73, 5);
   });
 
   test('Inside and Outside 2-point modes compute opposing wall positions and single-axis center', () => {
@@ -231,6 +255,29 @@ describe('[U81] [R173] CenterPanel UI', () => {
     (document.getElementById('center-record') as HTMLButtonElement).click();
     expect(document.getElementById('center-points')!.children.length).toBe(2);
     expect(document.getElementById('center-result')!.textContent).toContain('X 20.00 mm');
+  });
+
+  test('[R173] Edge X+ and Edge Y- modes zero at the tip-offset edge and move only that axis', () => {
+    // Tip Ø = 4 mm (R = 2 mm)
+    (document.getElementById('center-mode-edge-x+') as HTMLButtonElement).click();
+    recordAt(10, 5);
+    // Edge X = 10 + 2 = 12.00; Set X0 at curX=10 sends G10 L20 P0 X-2 (so edge becomes X=0)
+    expect(document.getElementById('center-result')!.textContent).toContain('X 12.00 mm');
+    expect(document.getElementById('center-zero')!.textContent).toContain('Set X0');
+    expect(document.getElementById('center-go')!.textContent).toContain('Go X Edge');
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    expect(sent()).toEqual(['G10 L20 P0 X-2']);
+
+    // Switch to Edge Y-, clear, touch Y=20 -> Edge Y = 20 - 2 = 18.00
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    (document.getElementById('center-mode-edge-y-') as HTMLButtonElement).click();
+    recordAt(10, 20);
+    expect(document.getElementById('center-result')!.textContent).toContain('Y 18.00 mm');
+    expect(document.getElementById('center-zero')!.textContent).toContain('Set Y0');
+    (document.getElementById('center-go') as HTMLButtonElement).click();
+    const okBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent == 'Yes') as HTMLButtonElement;
+    okBtn.click();
+    expect(sent()).toEqual(['G10 L20 P0 X-2', 'G90 G0 Y18']);
   });
 
   test('[R173] rejects duplicate touch at same coordinates and allows deleting a bad point', () => {

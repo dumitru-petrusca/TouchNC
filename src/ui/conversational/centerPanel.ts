@@ -13,19 +13,24 @@ import {
   CenterMode,
   CenterPoint,
   DEFAULT_TIP_DIA_MM,
+  EdgeMode,
   fitCenter,
+  isEdgeMode,
 } from './centerMath';
 import {decimals, numberButton} from './common';
 
 /**
- * Interactive Centering panel for the Manual tab ([U81], [R173]):
- *  - Four explicit modes: `ID` (bore), `OD` (boss), `Inside` (inner walls / pocket), `Outside`
- *    (outer walls / block), with a configurable edge-finder / probe `Tip Ø` (default 2.54 mm / 0.1").
- *  - Live 2D canvas renders shaded material walls/circles, the probe tip circle at every recorded
- *    touch tangent to the walls, the live green probe tip moving with the machine, and the center.
+ * Interactive Measure (Edge & Center Finder) panel for the Manual tab ([U81], [R173]):
+ *  - Four center modes: `ID` (bore), `OD` (boss), `Inside` (inner walls / pocket), `Outside`
+ *    (outer walls / block).
+ *  - Four single-edge modes: `X+`, `X−`, `Y+`, `Y−` (probe moves in that axis/direction into
+ *    the wall; material sits on that side; edge position offsets by `±Tip Ø / 2`).
+ *  - Configurable edge-finder / probe `Tip Ø` (default 2.54 mm / 0.100").
+ *  - Live 2D canvas renders shaded material walls/circles, each recorded touch as a scaled
+ *    probe-tip circle tangent to the walls, the live green probe tip, and the measured edge/center.
  *  - Recorded points are independent snapshots of work XY (stored in mm) so editing an axis
- *    in the DRO never shifts previously recorded touches; `Set X0`/`Set X0 Y0` shifts them
- *    into the new origin so the fitted center reads `0.00`.
+ *    in the DRO never shifts previously recorded touches; `Set X0`/`Set Y0`/`Set X0 Y0` shifts
+ *    them into the new origin so the measured feature reads `0.00`.
  */
 
 export interface CenterStore {
@@ -33,11 +38,42 @@ export interface CenterStore {
   centerMode?: CenterMode;
 }
 
-const MODES: {mode: CenterMode; label: string; title: string}[] = [
+export const ALL_CENTER_MODES: readonly CenterMode[] = [
+  'id', 'od', 'inside', 'outside', 'edge-x+', 'edge-x-', 'edge-y+', 'edge-y-',
+];
+
+const CENTER_MODES: {mode: CenterMode; label: string; title: string}[] = [
   {mode: 'id', label: 'ID', title: 'Inside bore (3+ points around inside wall)'},
   {mode: 'od', label: 'OD', title: 'Outside boss (3+ points around outside wall)'},
   {mode: 'inside', label: 'Inside', title: 'Opposing inner walls / pocket (2 pts single-axis, 4 pts XY)'},
   {mode: 'outside', label: 'Outside', title: 'Opposing outer walls / block (2 pts single-axis, 4 pts XY)'},
+];
+
+const EDGE_MODES: {mode: EdgeMode; label: string; title: string; icon: string}[] = [
+  {
+    mode: 'edge-x+',
+    label: 'X+',
+    title: 'Touch edge moving +X (material on right, edge = X + R)',
+    icon: '<rect x="14" y="3" width="7" height="18" fill="currentColor" opacity="0.32"/><line x1="14" y1="3" x2="14" y2="21" stroke="currentColor" stroke-width="2"/><circle cx="7" cy="12" r="3" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M10 12 H13" stroke="currentColor" stroke-width="1.8"/>',
+  },
+  {
+    mode: 'edge-x-',
+    label: 'X\u2212',
+    title: 'Touch edge moving \u2212X (material on left, edge = X \u2212 R)',
+    icon: '<rect x="3" y="3" width="7" height="18" fill="currentColor" opacity="0.32"/><line x1="10" y1="3" x2="10" y2="21" stroke="currentColor" stroke-width="2"/><circle cx="17" cy="12" r="3" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M11 12 H14" stroke="currentColor" stroke-width="1.8"/>',
+  },
+  {
+    mode: 'edge-y+',
+    label: 'Y+',
+    title: 'Touch edge moving +Y (material in back, edge = Y + R)',
+    icon: '<rect x="3" y="3" width="18" height="7" fill="currentColor" opacity="0.32"/><line x1="3" y1="10" x2="21" y2="10" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="17" r="3" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M12 11 V14" stroke="currentColor" stroke-width="1.8"/>',
+  },
+  {
+    mode: 'edge-y-',
+    label: 'Y\u2212',
+    title: 'Touch edge moving \u2212Y (material in front, edge = Y \u2212 R)',
+    icon: '<rect x="3" y="14" width="18" height="7" fill="currentColor" opacity="0.32"/><line x1="3" y1="14" x2="21" y2="14" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="7" r="3" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M12 10 V13" stroke="currentColor" stroke-width="1.8"/>',
+  },
 ];
 
 const FIT_COLOR = '#2f74d0';
@@ -75,7 +111,7 @@ function fmtGcode(mm: number): string {
 }
 
 export class CenterPanel {
-  /** The 2D live centering preview canvas. */
+  /** The 2D live measurement preview canvas. */
   readonly canvas = document.createElement('canvas');
   /** The right-hand controls & recorded-points panel. */
   readonly setup = panel('center-setup', centerSetupClass);
@@ -94,34 +130,38 @@ export class CenterPanel {
   private readonly goBtn: HTMLButtonElement;
 
   constructor(private readonly stored: CenterStore, private readonly save: () => void) {
-    const modeRow = panel('center-modes', centerModeRowClass, MODES.map(m => {
+    const centerRow = panel('center-modes', centerModeRowClass, CENTER_MODES.map(m => {
       const b = button(`center-mode-${m.mode}`, m.label, m.title, () => this.setMode(m.mode), '', centerModeBtnClass);
       this.modeButtons.set(m.mode, b);
       return b;
     }));
+    const edgeRow = panel('center-edge-modes', centerModeRowClass, EDGE_MODES.map(m => {
+      const b = button(`center-mode-${m.mode}`, '', m.title, () => this.setMode(m.mode), '', centerModeBtnClass.plus(centerEdgeBtnClass));
+      b.innerHTML = `<svg viewBox="0 0 24 24" width="1.15em" height="1.15em">${m.icon}</svg><span>${m.label}</span>`;
+      this.modeButtons.set(m.mode, b);
+      return b;
+    }));
+    const modeGrid = panel('', centerModeGridClass, [centerRow, edgeRow]);
 
     this.recordBtn = button('center-record', 'Record Point', 'Record current XY position', () => this.recordPoint(), '', centerRecordBtnClass);
     this.clearBtn = button('center-clear', 'Clear', 'Clear all recorded points', () => this.clearPoints(), '', centerClearBtnClass);
-    this.zeroBtn = button('center-zero', iconText(Icon.delete, 'Set X0 Y0'), 'Set fitted center as work zero', () => this.setCenterZero(), '', centerZeroBtnClass);
-    this.goBtn = button('center-go', iconText(Icon.gotoZero, 'Go Center'), 'Move to the fitted center at current Z', () => this.goToCenter(), '', centerGoBtnClass);
+    this.zeroBtn = button('center-zero', iconText(Icon.delete, 'Set X0 Y0'), 'Set measured feature as work zero', () => this.setFeatureZero(), '', centerZeroBtnClass);
+    this.goBtn = button('center-go', iconText(Icon.gotoZero, 'Go Center'), 'Move to the measured feature at current Z', () => this.goToFeature(), '', centerGoBtnClass);
 
-    const captureRow = panel('', centerCaptureRowClass, [
-      this.recordBtn,
-      this.clearBtn,
-    ]);
+    const captureRow = panel('', centerCaptureRowClass, [this.recordBtn, this.clearBtn]);
     const tipRow = panel('', centerTipRowClass, [
       element('span', '', centerTipLabelClass, 'Probe / Tip \u00d8'),
       this.tipHost,
     ]);
     const actionsRow = panel('center-actions', centerActionsRowClass, [this.zeroBtn, this.goBtn]);
 
-    this.setup.replaceChildren(modeRow, tipRow, captureRow, this.resultEl, this.listEl, actionsRow);
+    this.setup.replaceChildren(modeGrid, tipRow, captureRow, this.resultEl, this.listEl, actionsRow);
     this.renderAll();
   }
 
   private get mode(): CenterMode {
     const m = this.stored.centerMode;
-    return m == 'id' || m == 'od' || m == 'inside' || m == 'outside' ? m : 'id';
+    return m && ALL_CENTER_MODES.includes(m) ? m : 'id';
   }
 
   private get tipDiaMm(): number {
@@ -192,14 +232,12 @@ export class CenterPanel {
     this.renderAll();
   }
 
-  private setCenterZero() {
+  private setFeatureZero() {
     const res = this.fit();
     if (currentState.name != 'Idle') return;
     const cur = currentWorkXY();
     if (res.kind == 'circle' || res.kind == 'rect') {
-      const newWx = cur.x - res.cx;
-      const newWy = cur.y - res.cy;
-      sendCommandAndGetStatus(`G10 L20 P0 X${fmtGcode(newWx)} Y${fmtGcode(newWy)}`);
+      sendCommandAndGetStatus(`G10 L20 P0 X${fmtGcode(cur.x - res.cx)} Y${fmtGcode(cur.y - res.cy)}`);
       this.points = this.points.map(p => ({x: p.x - res.cx, y: p.y - res.cy}));
       this.renderAll();
     } else if (res.kind == 'planes') {
@@ -211,10 +249,19 @@ export class CenterPanel {
         this.points = this.points.map(p => ({x: p.x, y: p.y - res.pair.center}));
       }
       this.renderAll();
+    } else if (res.kind == 'edge') {
+      if (res.axis == 'x') {
+        sendCommandAndGetStatus(`G10 L20 P0 X${fmtGcode(cur.x - res.position)}`);
+        this.points = this.points.map(p => ({x: p.x - res.position, y: p.y}));
+      } else {
+        sendCommandAndGetStatus(`G10 L20 P0 Y${fmtGcode(cur.y - res.position)}`);
+        this.points = this.points.map(p => ({x: p.x, y: p.y - res.position}));
+      }
+      this.renderAll();
     }
   }
 
-  private goToCenter() {
+  private goToFeature() {
     const res = this.fit();
     if (currentState.name != 'Idle') return;
     const u = unitSuffix();
@@ -237,13 +284,24 @@ export class CenterPanel {
           sendCommandAndGetStatus(`G90 G0 ${axisU}${fmtGcode(targetMm)}`);
         },
       );
+    } else if (res.kind == 'edge') {
+      const isX = res.axis == 'x';
+      const targetMm = res.position;
+      const axisU = isX ? 'X' : 'Y';
+      const label = `${axisU}${fmtCoord(targetMm)} ${u}`;
+      new ConfirmDialog(
+        `Move ${axisU} to edge (${label}) at current Z? Make sure the tool is clear.`,
+        () => {
+          sendCommandAndGetStatus(`G90 G0 ${axisU}${fmtGcode(targetMm)}`);
+        },
+      );
     }
   }
 
   private renderAll() {
     const res = this.fit();
     const idle = currentState.name == 'Idle';
-    const hasCenter = res.kind == 'circle' || res.kind == 'planes' || res.kind == 'rect';
+    const hasFeature = res.kind == 'circle' || res.kind == 'planes' || res.kind == 'rect' || res.kind == 'edge';
 
     this.modeButtons.forEach((b, m) => setToggled(b, m == this.mode));
 
@@ -257,18 +315,26 @@ export class CenterPanel {
     tipBtn.classList.add(centerTipBtnClass.name);
     this.tipHost.replaceChildren(tipBtn);
 
-    if (res.kind == 'planes') {
+    if (res.kind == 'edge') {
+      const axisU = res.axis.toUpperCase();
+      this.zeroBtn.replaceChildren(...iconText(Icon.delete, `Set ${axisU}0`));
+      this.goBtn.replaceChildren(...iconText(Icon.gotoZero, `Go ${axisU} Edge`));
+    } else if (res.kind == 'planes') {
       const axisU = res.pair.axis.toUpperCase();
       this.zeroBtn.replaceChildren(...iconText(Icon.delete, `Set ${axisU}0`));
       this.goBtn.replaceChildren(...iconText(Icon.gotoZero, `Go ${axisU}`));
+    } else if (isEdgeMode(this.mode)) {
+      const axisU = this.mode == 'edge-x+' || this.mode == 'edge-x-' ? 'X' : 'Y';
+      this.zeroBtn.replaceChildren(...iconText(Icon.delete, `Set ${axisU}0`));
+      this.goBtn.replaceChildren(...iconText(Icon.gotoZero, `Go ${axisU} Edge`));
     } else {
       this.zeroBtn.replaceChildren(...iconText(Icon.delete, 'Set X0 Y0'));
       this.goBtn.replaceChildren(...iconText(Icon.gotoZero, 'Go Center'));
     }
 
     this.clearBtn.disabled = this.points.length == 0;
-    this.zeroBtn.disabled = !hasCenter || !idle;
-    this.goBtn.disabled = !hasCenter || !idle;
+    this.zeroBtn.disabled = !hasFeature || !idle;
+    this.goBtn.disabled = !hasFeature || !idle;
 
     this.renderResult(res);
     this.renderPointsList(res);
@@ -288,17 +354,44 @@ export class CenterPanel {
         ? `Touch ${remaining} more point${remaining == 1 ? '' : 's'} around the outside boss.`
         : res.mode == 'inside'
         ? `Touch ${remaining} more opposing inner wall${remaining == 1 ? '' : 's'} (or 4 for XY).`
-        : `Touch ${remaining} more opposing outer wall${remaining == 1 ? '' : 's'} (or 4 for XY).`;
+        : res.mode == 'outside'
+        ? `Touch ${remaining} more opposing outer wall${remaining == 1 ? '' : 's'} (or 4 for XY).`
+        : res.mode == 'edge-x+'
+        ? 'Touch wall moving +X (material on right) and tap Record Point.'
+        : res.mode == 'edge-x-'
+        ? 'Touch wall moving \u2212X (material on left) and tap Record Point.'
+        : res.mode == 'edge-y+'
+        ? 'Touch wall moving +Y (material in back) and tap Record Point.'
+        : 'Touch wall moving \u2212Y (material in front) and tap Record Point.';
       rows.push(element('div', '', centerHintClass, desc));
     } else if (res.kind == 'collinear') {
       rows.push(element('div', '', centerWarnClass, 'Points are nearly collinear — spread touches around the circle.'));
+    } else if (res.kind == 'edge') {
+      const axisU = res.axis.toUpperCase();
+      const signStr = res.materialSign > 0 ? '+' : '\u2212';
+      rows.push(
+        this.kvRow(`Edge ${axisU}`, `${axisU} ${fmtCoord(res.position)} ${u}`),
+        this.kvRow('Tip Offset', `${signStr}${fmtCoord(this.tipDiaMm / 2)} ${u}`),
+      );
+      if (this.points.length >= 2) {
+        const spEl = this.kvRow('Spread', `${fmtErr(res.spread)} ${u} (${this.points.length} pts)`);
+        if (res.spread > 0.05) {
+          spEl.classList.add(centerErrTextClass.name);
+        } else if (res.spread > 0.02) {
+          spEl.classList.add(centerWarnTextClass.name);
+        } else {
+          spEl.classList.add(centerOkTextClass.name);
+        }
+        rows.push(spEl);
+      } else {
+        rows.push(element('div', '', centerSubNoteClass, 'Optional: record more points along the edge to average & check skew.'));
+      }
     } else if (res.kind == 'planes') {
       const isX = res.pair.axis == 'x';
       const axisU = isX ? 'X' : 'Y';
-      const centerW = res.pair.center;
       const label = res.mode == 'inside' ? `Inside ${axisU}` : `Outside ${axisU}`;
       rows.push(
-        this.kvRow(`${axisU} Center`, `${axisU} ${fmtCoord(centerW)} ${u}`),
+        this.kvRow(`${axisU} Center`, `${axisU} ${fmtCoord(res.pair.center)} ${u}`),
         this.kvRow(label, `${fmtCoord(res.pair.featureWidth)} ${u}`),
       );
       if (res.pair.tipTooLarge) {
@@ -358,9 +451,12 @@ export class CenterPanel {
   private renderPointsList(res: CenterFitResult) {
     const items = this.points.map((pt, i) => {
       const isWorst = res.kind == 'circle' && this.points.length >= 4 && i == res.worstIndex && res.maxError > 0.02;
-      const errText = res.kind == 'circle' && this.points.length >= 4
-        ? `${res.residuals[i] >= 0 ? '+' : ''}${fmtErr(res.residuals[i])}`
-        : '';
+      let errText = '';
+      if (res.kind == 'circle' && this.points.length >= 4) {
+        errText = `${res.residuals[i] >= 0 ? '+' : ''}${fmtErr(res.residuals[i])}`;
+      } else if (res.kind == 'edge' && this.points.length >= 2) {
+        errText = `${res.residuals[i] >= 0 ? '+' : ''}${fmtErr(res.residuals[i])}`;
+      }
       const del = button(`center-del-${i}`, '\u00d7', `Remove point P${i + 1}`, () => this.removePoint(i), '', centerDelBtnClass);
       const row = panel('', centerPointRowClass, [
         element('span', '', centerPointIdxClass, `P${i + 1}`),
@@ -377,7 +473,7 @@ export class CenterPanel {
     this.listEl.replaceChildren(...items);
   }
 
-  /** Draws the schematic (when 0 pts) or live physical walls/circle, tangent probe tips, and live tip. */
+  /** Draws the schematic (when 0 pts) or live physical walls/circle/edge, tangent probe tips, and live tip. */
   draw(res: CenterFitResult = this.fit()) {
     const canvas = this.canvas;
     const holder = canvas.parentElement;
@@ -418,7 +514,6 @@ export class CenterPanel {
     }
     addCircleBounds(liveW.x, liveW.y, Math.max(tipR, 0.5));
 
-    // Provisional 3-pt circle using live tip when 2 pts are recorded in ID/OD mode
     let previewCircle: Extract<CenterFitResult, {kind: 'circle'}> | undefined;
     if (res.kind == 'need-points' && (this.mode == 'id' || this.mode == 'od') && this.points.length == 2) {
       const cand = fitCenter([...this.points, liveW], this.tipDiaMm, this.mode);
@@ -441,6 +536,13 @@ export class CenterPanel {
     } else if (res.kind == 'rect') {
       xs.push(res.xMin, res.xMax);
       ys.push(res.yMin, res.yMax);
+    } else if (res.kind == 'edge') {
+      const pad = Math.max(this.tipDiaMm * 2.5, 4);
+      if (res.axis == 'x') {
+        xs.push(res.position - pad, res.position + pad);
+      } else {
+        ys.push(res.position - pad, res.position + pad);
+      }
     }
 
     let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
@@ -488,7 +590,6 @@ export class CenterPanel {
       ctx.lineWidth = 2.5;
       ctx.stroke();
 
-      // Subtle dashed probe-center circle
       if (tipR > 0) {
         ctx.setLineDash([5, 5]);
         ctx.beginPath();
@@ -507,6 +608,36 @@ export class CenterPanel {
       ctx.lineWidth = 1.8;
       ctx.stroke();
       ctx.setLineDash([]);
+    } else if (res.kind == 'edge') {
+      ctx.fillStyle = MATERIAL_FILL;
+      if (res.axis == 'x') {
+        const xEdge = X(res.position);
+        if (res.materialSign > 0) {
+          ctx.fillRect(xEdge, 0, Math.max(0, w - xEdge), h);
+        } else {
+          ctx.fillRect(0, 0, Math.max(0, xEdge), h);
+        }
+        ctx.strokeStyle = CENTER_COLOR;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(xEdge, 0); ctx.lineTo(xEdge, h);
+        ctx.stroke();
+        this.drawDimTag(ctx, xEdge, 2.2 * rem, `Edge X = ${fmtCoord(res.position)} ${unitSuffix()}`, rem, CENTER_COLOR, bg);
+      } else {
+        const yEdge = Y(res.position);
+        if (res.materialSign > 0) {
+          // +Y is UP on screen
+          ctx.fillRect(0, 0, w, Math.max(0, yEdge));
+        } else {
+          ctx.fillRect(0, yEdge, w, Math.max(0, h - yEdge));
+        }
+        ctx.strokeStyle = CENTER_COLOR;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(0, yEdge); ctx.lineTo(w, yEdge);
+        ctx.stroke();
+        this.drawDimTag(ctx, w / 2, yEdge - 1.2 * rem, `Edge Y = ${fmtCoord(res.position)} ${unitSuffix()}`, rem, CENTER_COLOR, bg);
+      }
     } else if (res.kind == 'planes') {
       const isX = res.pair.axis == 'x';
       const loW = res.pair.wallLo;
@@ -538,7 +669,7 @@ export class CenterPanel {
 
         this.drawDimTag(ctx, xC, 2.2 * rem, `X = ${fmtCoord(cW)}  (${fmtCoord(res.pair.featureWidth)} ${unitSuffix()})`, rem, CENTER_COLOR, bg);
       } else {
-        const yLo = Y(loW), yHi = Y(hiW), yC = Y(cW); // note: Y is inverted (yHi < yLo in screen coords)
+        const yLo = Y(loW), yHi = Y(hiW), yC = Y(cW);
         const topPx = Math.min(yLo, yHi), botPx = Math.max(yLo, yHi);
         ctx.fillStyle = MATERIAL_FILL;
         if (res.mode == 'inside') {
@@ -629,12 +760,12 @@ export class CenterPanel {
     this.drawTipCircle(ctx, mx, my, tipPx, MACHINE_COLOR, LIVE_TIP_FILL, true);
   }
 
-  /** Draws an illustrative schematic when 0 points are recorded so each mode is immediately clear. */
+  /** Draws an illustrative schematic when 0 points are recorded so every mode is immediately clear. */
   private drawSchematic(ctx: CanvasRenderingContext2D, w: number, h: number, rem: number, text: string, muted: string) {
     const cx = w / 2;
     const cy = h / 2 - 0.8 * rem;
     const r = Math.min(w, h) * 0.27;
-    const tipR = Math.max(8, Math.min(18, r * 0.22));
+    const tipR = Math.max(9, Math.min(18, r * 0.22));
     const mode = this.mode;
 
     if (mode == 'id' || mode == 'od') {
@@ -696,7 +827,7 @@ export class CenterPanel {
       ctx.textBaseline = 'bottom';
       ctx.fillText('P1', cx - half + tipR, cy - tipR - 3);
       ctx.fillText('P2', cx + half - tipR, cy - tipR - 3);
-    } else {
+    } else if (mode == 'outside') {
       const half = r * 0.78;
       ctx.fillStyle = MATERIAL_FILL;
       ctx.fillRect(cx - half, 0, half * 2, h);
@@ -723,20 +854,76 @@ export class CenterPanel {
       ctx.textBaseline = 'bottom';
       ctx.fillText('P1', cx - half - tipR, cy - tipR - 3);
       ctx.fillText('P2', cx + half + tipR, cy - tipR - 3);
+    } else {
+      // Single-edge schematics: material on the active side, crisp orange edge line, green probe kissing it
+      ctx.fillStyle = MATERIAL_FILL;
+      ctx.strokeStyle = CENTER_COLOR;
+      ctx.lineWidth = 3;
+      if (mode == 'edge-x+') {
+        ctx.fillRect(cx, 0, Math.max(0, w - cx), h);
+        ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.stroke();
+        this.drawTipCircle(ctx, cx - tipR, cy, tipR, MACHINE_COLOR, LIVE_TIP_FILL, true);
+        this.drawApproachArrow(ctx, cx - tipR * 3.4, cy, cx - tipR * 1.4, cy);
+      } else if (mode == 'edge-x-') {
+        ctx.fillRect(0, 0, Math.max(0, cx), h);
+        ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.stroke();
+        this.drawTipCircle(ctx, cx + tipR, cy, tipR, MACHINE_COLOR, LIVE_TIP_FILL, true);
+        this.drawApproachArrow(ctx, cx + tipR * 3.4, cy, cx + tipR * 1.4, cy);
+      } else if (mode == 'edge-y+') {
+        ctx.fillRect(0, 0, w, Math.max(0, cy));
+        ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(w, cy); ctx.stroke();
+        this.drawTipCircle(ctx, cx, cy + tipR, tipR, MACHINE_COLOR, LIVE_TIP_FILL, true);
+        this.drawApproachArrow(ctx, cx, cy + tipR * 3.4, cx, cy + tipR * 1.4);
+      } else {
+        ctx.fillRect(0, cy, w, Math.max(0, h - cy));
+        ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(w, cy); ctx.stroke();
+        this.drawTipCircle(ctx, cx, cy - tipR, tipR, MACHINE_COLOR, LIVE_TIP_FILL, true);
+        this.drawApproachArrow(ctx, cx, cy - tipR * 3.4, cx, cy - tipR * 1.4);
+      }
     }
 
+    const u = unitSuffix();
+    const tipStr = `Tip \u00d8 ${fmtCoord(this.tipDiaMm)} ${u}`;
     const caption = mode == 'id'
-      ? `ID Bore · Tip \u00d8 ${fmtCoord(this.tipDiaMm)} ${unitSuffix()} · Touch 3+ points inside`
+      ? `ID Bore · ${tipStr} · Touch 3+ points inside`
       : mode == 'od'
-      ? `OD Boss · Tip \u00d8 ${fmtCoord(this.tipDiaMm)} ${unitSuffix()} · Touch 3+ points outside`
+      ? `OD Boss · ${tipStr} · Touch 3+ points outside`
       : mode == 'inside'
-      ? `Inside Walls · Tip \u00d8 ${fmtCoord(this.tipDiaMm)} ${unitSuffix()} · Touch 2 inner walls (4 for XY)`
-      : `Outside Walls · Tip \u00d8 ${fmtCoord(this.tipDiaMm)} ${unitSuffix()} · Touch 2 outer walls (4 for XY)`;
+      ? `Inside Walls · ${tipStr} · Touch 2 inner walls (4 for XY)`
+      : mode == 'outside'
+      ? `Outside Walls · ${tipStr} · Touch 2 outer walls (4 for XY)`
+      : mode == 'edge-x+'
+      ? `Edge X+ · ${tipStr} · Touch moving +X (Edge = X + R)`
+      : mode == 'edge-x-'
+      ? `Edge X\u2212 · ${tipStr} · Touch moving \u2212X (Edge = X \u2212 R)`
+      : mode == 'edge-y+'
+      ? `Edge Y+ · ${tipStr} · Touch moving +Y (Edge = Y + R)`
+      : `Edge Y\u2212 · ${tipStr} · Touch moving \u2212Y (Edge = Y \u2212 R)`;
     ctx.fillStyle = text;
     ctx.font = `600 ${1.55 * rem}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
     ctx.fillText(caption, w / 2, h - 1.0 * rem);
+  }
+
+  private drawApproachArrow(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number) {
+    const dx = x1 - x0, dy = y1 - y0;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return;
+    const ux = dx / len, uy = dy / len;
+    ctx.strokeStyle = MACHINE_COLOR;
+    ctx.fillStyle = MACHINE_COLOR;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x1 - ux * 9 - uy * 5, y1 - uy * 9 + ux * 5);
+    ctx.lineTo(x1 - ux * 9 + uy * 5, y1 - uy * 9 - ux * 5);
+    ctx.closePath();
+    ctx.fill();
   }
 
   private fillMaterialWithHole(ctx: CanvasRenderingContext2D, w: number, h: number, drawHole: () => void) {
@@ -824,6 +1011,12 @@ const centerSetupClass = cssClass("centerSetup", css`
   height: 100%;
 `)
 
+const centerModeGridClass = cssClass("centerModeGrid", css`
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+`)
+
 const centerModeRowClass = cssClass("centerModeRow", css`
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -831,12 +1024,19 @@ const centerModeRowClass = cssClass("centerModeRow", css`
 `)
 
 const centerModeBtnClass = cssClass("centerModeBtn", css`
-  height: 40px;
-  font-size: 1.75rem;
+  height: 38px;
+  font-size: 1.7rem;
   font-weight: 600;
   padding: 0 4px;
   white-space: nowrap;
   border-radius: 4px;
+`)
+
+const centerEdgeBtnClass = cssClass("centerEdgeBtn", css`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
 `)
 
 const centerTipRowClass = cssClass("centerTipRow", css`
@@ -872,8 +1072,8 @@ const centerCaptureRowClass = cssClass("centerCaptureRow", css`
 `)
 
 const centerRecordBtnClass = cssClass("centerRecordBtn", css`
-  height: 48px;
-  font-size: 2.05rem;
+  height: 46px;
+  font-size: 2.0rem;
   font-weight: 600;
   background-color: #2f74d0;
   color: #ffffff;
@@ -881,10 +1081,10 @@ const centerRecordBtnClass = cssClass("centerRecordBtn", css`
 `)
 
 const centerClearBtnClass = cssClass("centerClearBtn", css`
-  height: 48px;
+  height: 46px;
   width: auto;
   padding: 0 14px;
-  font-size: 1.85rem;
+  font-size: 1.8rem;
   border-radius: 4px;
 `)
 
@@ -921,7 +1121,7 @@ const centerKvValClass = cssClass("centerKvVal", css`
 `)
 
 const centerHintClass = cssClass("centerHint", css`
-  font-size: 1.65rem;
+  font-size: 1.6rem;
   color: var(--muted);
   line-height: 1.3;
 `)
