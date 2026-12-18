@@ -11,6 +11,7 @@ import { machineSettings } from '../config/machinesettings';
 import { JogDebouncer } from './jogDebouncer';
 import { KEYBOARD_JOGGING_ONLY } from '../config/jogConfig';
 import { EventChannel } from '../events/eventchannel';
+import { preferencesChannel } from '../events/eventbus';
 
 /** Jogging is not allowed while a program runs; set by ui/program.ts from the machine state. */
 let joggingAllowed = true;
@@ -187,31 +188,37 @@ export class JogPanel {
     };
     joggingAllowedChannel.register(updateEnabled, 'jog-panel');
     setTimeout(updateEnabled);
-    if (KEYBOARD_JOGGING_ONLY) {
-      return panel('', inline ? inlineJogPanelClass : keyboardJogPanelClass, [
-        feedButtons[0],
-        feedButtons[1],
-        feedButtons[2],
-        feedButtons[3],
-        feedButtons[4],
-        feedButtons[5],
-      ]);
-    } else {
-      return panel('', jogPanelClass, [
-        feedButtons[0],
-        this.jogButton(yPosJog),
-        feedButtons[1],
-        this.jogButton(zPosJog),
-        this.jogButton(xPosJog),
-        panel("X/Y", undefined, "X / Y"),
-        this.jogButton(xNegJog),
-        panel("Z", undefined, "Z"),
-        feedButtons[2],
-        this.jogButton(yNegJog),
-        feedButtons[3],
-        this.jogButton(zNegJog),
-      ]);
-    }
+    const el = KEYBOARD_JOGGING_ONLY
+      ? panel('', inline ? inlineJogPanelClass : keyboardJogPanelClass, [
+          feedButtons[0],
+          feedButtons[1],
+          feedButtons[2],
+          feedButtons[3],
+          feedButtons[4],
+          feedButtons[5],
+        ])
+      : panel('', jogPanelClass, [
+          feedButtons[0],
+          this.jogButton(yPosJog),
+          feedButtons[1],
+          this.jogButton(zPosJog),
+          this.jogButton(xPosJog),
+          panel("X/Y", undefined, "X / Y"),
+          this.jogButton(xNegJog),
+          panel("Z", undefined, "Z"),
+          feedButtons[2],
+          this.jogButton(yNegJog),
+          feedButtons[3],
+          this.jogButton(zNegJog),
+        ]);
+    const updateVisible = () => {
+      const visible = Boolean(preferences.showJogBar?.());
+      el.hidden = !visible;
+      el.style.display = visible ? '' : 'none';
+    };
+    updateVisible();
+    preferencesChannel.register(updateVisible, 'jog-panel');
+    return el;
   }
 
   private jogButton = (jog: Jog) => {

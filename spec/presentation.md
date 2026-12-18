@@ -5,10 +5,11 @@
   `"TouchNC"` logo tile (`#14304d` background, white `"Touch"`, `#ffc433` `"NC"`), vertical tab
   icons (`Manual`, `Program`, `CAM`, `Tools`, `Settings`, `WiFi`, `Preferences` on Mill; `Manual`,
   `Settings`, `WiFi`, `Preferences` on Lathe), and the Mill messages toggle at the bottom. Mill
-  `Manual` stacks an 11-column top nav bar, the 2-row DRO + jog strip (`#axis-position`: horizontal
-  row of XYZ axis cards above a single horizontal row of jog-rate buttons), and the tab body
-  (`minmax(0, 1fr)`). Mill `Tools` stacks a single combined top bar (`Menu`, active tool, `mm`/`in`
-  units, inline XYZ readout + jog-speed strip `#tools-dro`, and `Fullscreen`) directly above the
+  `Manual` stacks an 11-column top nav bar, the DRO strip (`#axis-position`: horizontal row of XYZ
+  axis cards above an optional horizontal row of jog-rate buttons, hidden by default unless `Show
+  Jog Bar` is enabled in {preferences}), and the tab body (`minmax(0, 1fr)`). Mill `Tools` stacks a
+  single combined top bar (`Menu`, active tool, `mm`/`in` units, inline XYZ readout + optional
+  jog-speed strip `#tools-dro`, and `Fullscreen`) directly above the
   full-height tool table body (`minmax(0, 1fr)`). Mill `Program` stacks a simplified 7-column top
   nav bar (`Menu`, active tool, `mm`/`in` units, machine state/feed/RPM, `Coolant`, `Run`,
   `Fullscreen`) directly above the full-height body (`minmax(0, 1fr)`), with a compact stacked

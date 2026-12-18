@@ -11,6 +11,7 @@ jest.mock('../config/preferences', () => ({
   preferences: {
     jogRate: (i: number) => [0, 10, 25, 50][i],
     feedbackMode: () => 0,
+    showJogBar: () => true,
   },
 }));
 jest.mock('../config/machinesettings', () => ({

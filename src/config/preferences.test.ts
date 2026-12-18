@@ -10,7 +10,7 @@ import {themeChannel} from '../events/eventbus';
 import {
   CONNECTION_MONITORING, ConnectionMonitoring, DEFAULT_GEMINI_MODEL, DEFAULT_TAB, FEEDBACK, FeedbackMode,
   GEMINI_API_KEY, GEMINI_MODEL, GEMINI_THINKING, DEFAULT_GEMINI_THINKING, JOG_RATE_1, JOG_RATE_4,
-  preferences, PROBE_FEED, PROBE_TYPE, RECOVER_AFTER, REPORT_INTERVAL, REPORT_TYPE, ReportType, TAB_MANUAL, TAB_PROGRAM,
+  preferences, PROBE_FEED, PROBE_TYPE, RECOVER_AFTER, REPORT_INTERVAL, REPORT_TYPE, ReportType, SHOW_JOG_BAR, TAB_MANUAL, TAB_PROGRAM,
   THEME
 } from './preferences';
 
@@ -37,6 +37,7 @@ describe('preferences before loading', () => {
     localStorage.setItem('touchnc.theme', 'Dark');
     expect(preferences.theme()).toBe('Dark');
     expect(preferences.feedbackMode()).toBe(FeedbackMode.None);
+    expect(preferences.showJogBar()).toBe(false);
     expect(preferences.connectionMonitoring()).toBe(ConnectionMonitoring.None);
     expect(preferences.recoveryPeriod()).toBe(5000);
     expect(preferences.reportInterval()).toBe(50);
@@ -54,6 +55,7 @@ describe('loading preferences', () => {
     expect(preferences.defaultTab()).toBe(TAB_MANUAL);
     expect(preferences.feedbackMode()).toBe(FeedbackMode.None);
     expect(preferences.theme()).toBe('Light');
+    expect(preferences.showJogBar()).toBe(false);
     expect(preferences.connectionMonitoring()).toBe(ConnectionMonitoring.Report);
     expect(preferences.recoveryPeriod()).toBe(2000);
     expect(preferences.reportInterval()).toBe(50);
@@ -84,7 +86,7 @@ describe('loading preferences', () => {
 
   test('values from touchnc.json override the defaults', async () => {
     send.mockReturnValue(Promise.resolve(JSON.stringify({
-      [DEFAULT_TAB]: TAB_PROGRAM, [FEEDBACK]: 'Tactile', [THEME]: 'Dark', [REPORT_TYPE]: 'Polling',
+      [DEFAULT_TAB]: TAB_PROGRAM, [FEEDBACK]: 'Tactile', [THEME]: 'Dark', [SHOW_JOG_BAR]: true, [REPORT_TYPE]: 'Polling',
       [REPORT_INTERVAL]: 200, [CONNECTION_MONITORING]: 'None', [RECOVER_AFTER]: 9000, [JOG_RATE_1]: 5,
       [GEMINI_API_KEY]: '  AIzaTestKey123  ', [GEMINI_MODEL]: 'gemini-4-neon', [GEMINI_THINKING]: 'high',
     })));
@@ -93,6 +95,7 @@ describe('loading preferences', () => {
     expect(preferences.defaultTab()).toBe(TAB_PROGRAM);
     expect(preferences.feedbackMode()).toBe(FeedbackMode.Tactile);
     expect(preferences.theme()).toBe('Dark');
+    expect(preferences.showJogBar()).toBe(true);
     expect(preferences.reportType()).toBe(ReportType.POLLING);
     expect(preferences.reportInterval()).toBe(200);
     expect(preferences.connectionMonitoring()).toBe(ConnectionMonitoring.None);
@@ -113,6 +116,7 @@ describe('loading preferences', () => {
     send.mockReturnValue(Promise.resolve(JSON.stringify({[FEEDBACK]: 'None'})));
     expect(await preferences.reload()).not.toBe(first);
     expect(preferences.feedbackMode()).toBe(FeedbackMode.None);
+    expect(preferences.showJogBar()).toBe(false);
   });
 
   test('[R78] [P6] Feedback preference supports Visual mode', async () => {
@@ -142,7 +146,8 @@ describe('saving preferences', () => {
     expect(js[GEMINI_API_KEY]).toBe('');
     expect(js[GEMINI_MODEL]).toBe(DEFAULT_GEMINI_MODEL);
     expect(js[GEMINI_THINKING]).toBe(DEFAULT_GEMINI_THINKING);
-    expect(Object.keys(js)).toHaveLength(20);
+    expect(js[SHOW_JOG_BAR]).toBe(false);
+    expect(Object.keys(js)).toHaveLength(21);
     expect(json).toContain('\n  "');  // pretty-printed
   });
 

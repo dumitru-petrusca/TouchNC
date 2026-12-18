@@ -10,6 +10,7 @@ jest.mock('../config/preferences', () => ({
   preferences: {
     jogRate: (i: number) => jogRates[i],
     feedbackMode: () => 0,
+    showJogBar: () => true,
   },
 }));
 const maxRates: Record<string, number> = {

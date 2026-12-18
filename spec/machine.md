@@ -63,11 +63,12 @@
 - [R21] On `Manual`, the DRO container (`#axis-position`) stacks two horizontal rows: a top row of
   equal-width axis cards (`#<axis>-dro`, one per {Axis}) showing the axis letter, work position
   [U19], muted machine position (`#mpos-<axis>`), and optional MPG lock toggle [U21] (hidden unless
-  configured in {machineConfig}), above a single horizontal jog-rate strip [U22] ([P1]). On [U36]
+  configured in {machineConfig}), above an optional horizontal jog-rate strip [U22] (hidden by
+  default unless `Show Jog Bar` is enabled in {preferences}, [R24], [R78], [P1]). On [U36]
   (`Tools`), an inline strip (`#tools-dro`) embedded in the single top bar shows read-only
   `#wpos-<axis>` coordinates (with Z emphasized and muted `#mpos-z`), an optional Z MPG lock toggle
-  (`#lock-z`, hidden unless Z MPG is configured in {machineConfig}), and the inline jog-speed
-  buttons ([P1]). On [U25] (`Program`), a compact coordinate card (`#compact-dro`) at the top of
+  (`#lock-z`, hidden unless Z MPG is configured in {machineConfig}), and the optional inline
+  jog-speed buttons (hidden unless `Show Jog Bar` is enabled, [R24], [P1]). On [U25] (`Program`), a compact coordinate card (`#compact-dro`) at the top of
   the right sidebar displays stacked `#wpos-<axis>` / `#mpos-<axis>` axis rows (with no `WORK` /
   `MACH` header or separate `1/2`, MPG, or `Go to 0` controls, [P1]); tapping an axis row zeroes
   that axis (`G10 L20 P0 <AXIS>0`), disabled while {RunningOrHeld} and locked while {ProgramLocked}
@@ -100,9 +101,10 @@
 ### Keyboard jogging
 - [R24] [U22] presents six speed buttons in a single horizontal row (`Step` plus `Rate 1`–`Rate 5`
   percentages from {preferences}, default `10%`, `25%`, `50%`, `75%`, `100%`) below the axis cards
-  (or inline on `Tools`). Step mode jogs `0.01` mm in `G21` or `0.001` in in `G20` at
-  `F100 mm/min`; rate modes jog continuously at `maxRate * percent` (default fallback
-  `1,000 mm/min`, see [Q2]).
+  (or inline on `Tools`). [U22] is hidden by default and shown only when `Show Jog Bar` is enabled
+  in {preferences} ([R78]); toggling it updates visibility immediately without disabling keyboard
+  jogging. Step mode jogs `0.01` mm in `G21` or `0.001` in in `G20` at `F100 mm/min`; rate modes jog
+  continuously at `maxRate * percent` (default fallback `1,000 mm/min`, see [Q2]).
 - [R25] When jogging is allowed (not {ProgramLocked}, no input/textarea/select/numpad focused,
   [I8]), keyboard arrows and page keys send jog commands ([C1]): `ArrowLeft` (`X+`), `ArrowRight`
   (`X-`), `ArrowUp` (`Y-`), `ArrowDown` (`Y+`), `PageUp` (`Z+`), `PageDown` (`Z-`). Step mode sends

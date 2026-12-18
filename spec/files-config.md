@@ -54,7 +54,7 @@
 
   | Key | Values / Range | Default |
   | --- | --- | --- |
-  | `Default Tab`, `Feedback`, `Theme` | `Manual`\|`Program`; `None`\|`Audio`\|`Tactile`\|`Visual`; `Light`\|`Dark` | `Manual`, `None`, saved/`Light` |
+  | `Default Tab`, `Feedback`, `Theme`, `Show Jog Bar` | `Manual`\|`Program`; `None`\|`Audio`\|`Tactile`\|`Visual`; `Light`\|`Dark`; `true`\|`false` | `Manual`, `None`, saved/`Light`, `false` |
   | `Report Type`, `Report Interval (ms)` | `None`\|`Auto`\|`Polling`; `1`–`60000` | `Auto`, `50` |
   | `Connection Monitoring`, `Recover After` | `None`\|`Report`; `1`–`60000` | `Report`, `2000` |
   | `type`, `Offset`, `Feed`, `Travel`, `Retract` | hidden probe settings (`manual`\|`probe`, `0`–`10000`) | `probe`, `0`, `100`, `1000`, `10` |
@@ -65,7 +65,9 @@
 - [R79] On [U54] (locked while {ProgramLocked}, [I1]), editing any preference saves immediately in
   auto-save mode by writing the serialized JSON to `POST /files` (`touchnc.json`) ([C1], [T1]).
   Changing `Theme` immediately updates `document.documentElement.dataset.theme`, persists
-  `localStorage['touchnc.theme']`, and notifies themed views (including the 3D viewer background).
+  `localStorage['touchnc.theme']`, and notifies themed views (including the 3D viewer background);
+  toggling `Show Jog Bar` immediately shows or hides the jog-rate strip on `Manual` and `Tools`
+  ([R24]).
   Timing: immediate HTTP `POST /files` per field change.
   Order: value updates, writes `touchnc.json`, and reverts on failure.
   Overlap: disabled while {ProgramLocked}.

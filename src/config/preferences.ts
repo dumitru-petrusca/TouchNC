@@ -1,4 +1,5 @@
 import {
+  bool_,
   float_,
   int_,
   secretString_,
@@ -21,6 +22,7 @@ const preferencesFileName = "touchnc.json";
 export const DEFAULT_TAB = "Default Tab";
 export const FEEDBACK = "Feedback";
 export const THEME = "Theme";
+export const SHOW_JOG_BAR = "Show Jog Bar";
 
 export const REPORT_TYPE = "Report Type";
 export const REPORT_INTERVAL = "Report Interval (ms)";
@@ -134,6 +136,7 @@ class Preferences extends Settings {
   defaultTab = () => this.getOrDefault(DEFAULT_TAB, TAB_MANUAL);
   theme = () => this.getOrDefault(THEME, savedTheme());
   feedbackMode = () => this.getSelect(FEEDBACK)?.index() ?? FeedbackMode.None;
+  showJogBar = () => Boolean(this.getOrDefault(SHOW_JOG_BAR, false));
 
   connectionMonitoring = () => this.getSelect(CONNECTION_MONITORING)?.index() ?? ConnectionMonitoring.None;
   recoveryPeriod = () => this.getOrDefault(RECOVER_AFTER, 5000);
@@ -178,6 +181,7 @@ function createSettings(js: any) {
       select_(DEFAULT_TAB, js[DEFAULT_TAB], [TAB_MANUAL, TAB_PROGRAM]),
       select_(FEEDBACK, js[FEEDBACK], ["None", "Audio", "Tactile", "Visual"]),
       select_(THEME, js[THEME], THEMES),
+      bool_(SHOW_JOG_BAR, Boolean(js[SHOW_JOG_BAR])),
     ]),
     new SettingGroup("/reporting", SettingAttr.VIRTUAL, [
       select_(REPORT_TYPE, js[REPORT_TYPE], ["None", "Auto", "Polling"]),
@@ -209,6 +213,7 @@ function createSettings(js: any) {
 function applyDefaults(js: any) {
   applyDefault(FEEDBACK, "None", js)
   applyDefault(THEME, savedTheme(), js)
+  applyDefault(SHOW_JOG_BAR, false, js)
   applyDefault(CONNECTION_MONITORING, "Report", js)
   applyDefault(DEFAULT_TAB, TAB_MANUAL, js)
   applyDefault(REPORT_INTERVAL, 50, js)
