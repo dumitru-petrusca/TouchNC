@@ -214,18 +214,22 @@ describe('axes DRO', () => {
     expect(lockY.hidden).toBe(true);
     expect(lockY.disabled).toBe(true);
 
-    // config.yaml loads asynchronously with X MPG configured: X appears immediately without a tab switch.
+    // config.yaml loads asynchronously with X MPG configured: X appears immediately without a tab switch (icon-only).
     await loadConfig('axes:\n  x:\n    mpg:\n      a_pin: gpio.32\n');
     expect(lockX.hidden).toBe(false);
     expect(lockX.style.display).toBe('');
-    expect(lockX.textContent).toContain('Unlocked');
+    expect(lockX.textContent).toBe('');
+    expect(lockX.classList.contains('btnOn')).toBe(true);
+    expect(lockX.getAttribute('aria-label')).toBe('X MPG unlocked');
     expect(lockX.disabled).toBe(false);
     expect(lockY.hidden).toBe(true);
     expect(lockY.disabled).toBe(true);
 
     // locked by the controller
     processMachineState('<Idle|MPos:0,0,0|FS:0,0|MPG:0>');
-    expect(lockX.textContent).toContain('Locked');
+    expect(lockX.textContent).toBe('');
+    expect(lockX.classList.contains('btnOn')).toBe(false);
+    expect(lockX.getAttribute('aria-label')).toBe('X MPG locked');
     expect(lockX.disabled).toBe(false);
 
     // Transitioning Run -> Idle without an MPG state change keeps unconfigured axes hidden & disabled.

@@ -1,5 +1,5 @@
 import { isProgramRunning, label, panel, unsafeWhileRunning } from './ui';
-import {button, getButtonValueAsString, iconText, labelledButton} from './button';
+import {btnIcon, button, getButtonValueAsString, iconText, labelledButton} from './button';
 import {beep} from './feedback';
 import {axisNames, currentState, getAxisPosition, gotoAxisPosition, lockAxis, runningOrHeld, setAxisPosition} from '../machine/machine';
 import {Numpad, NumpadType} from './numpad';
@@ -50,8 +50,7 @@ class AxisRow {
     const axisLabel = label('', axisU, manualDroAxisClass)
     this.wpos = unsafeWhileRunning(button(`wpos-${axis}`, '0.00', `Modify ${axis} position`, showAxisNumpad, axis, wposClass.plus(manualDroWposClass)))
     this.mpos = label(`mpos-${axis}`, '0.00', droMposClass.plus(manualDroMposClass))
-    this.lock = unsafeWhileRunning(labelledButton(`lock-${axis}`, Icon.lockClosed, 'Locked', `Lock or unlock the ${axisU} handwheel (MPG)`, lockAxis, axisU))
-    this.lock.classList.add(manualDroMpgBtnClass.name)
+    this.lock = unsafeWhileRunning(button(`lock-${axis}`, btnIcon(Icon.lockClosed), `Lock or unlock the ${axisU} handwheel (MPG)`, lockAxis, axisU, manualDroMpgBtnClass))
     this.lock.hidden = true
     this.lock.style.display = 'none'
 
@@ -105,11 +104,16 @@ class AxisRow {
     b.hidden = !mpgEnabled
     b.style.display = mpgEnabled ? '' : 'none'
     if (mpgEnabled) {
+      const axisU = this.axis.toUpperCase()
       if (mpgUnlocked) {
-        b.replaceChildren(...iconText(Icon.lockOpen, 'Unlocked'))
+        b.replaceChildren(btnIcon(Icon.lockOpen))
+        b.setAttribute('aria-label', `${axisU} MPG unlocked`)
+        b.title = `${axisU} MPG unlocked (tap to lock)`
         setToggled(b, true)
       } else {
-        b.replaceChildren(...iconText(Icon.lockClosed, 'Locked'))
+        b.replaceChildren(btnIcon(Icon.lockClosed))
+        b.setAttribute('aria-label', `${axisU} MPG locked`)
+        b.title = `${axisU} MPG locked (tap to unlock)`
         setToggled(b, false)
       }
     } else {
@@ -209,12 +213,14 @@ const manualDroMposClass = cssClass("manualDroMpos", css`
 
 const manualDroMpgBtnClass = cssClass("manualDroMpgBtn", css`
   flex: 0 0 auto;
-  height: 36px;
-  width: auto;
-  padding: 0 0.55em;
+  width: 38px;
+  height: 38px;
+  padding: 0;
   border-radius: 4px;
-  font-size: 1.8rem;
-  white-space: nowrap;
+  font-size: 1.9rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 `)
 
 cssClass("manualDroMpgBtn[hidden]", css`
