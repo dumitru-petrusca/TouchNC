@@ -87,9 +87,9 @@
   Failure: controller `error:` is logged to {messagesLog}.
 - [R23] Each axis card's [U21] button toggles its MPG handwheel lock via `$TL<AXIS>` ([C2]). When
   `/axes/<axis>/mpg/a_pin` is not configured in {machineConfig}, the button stays hidden and
-  disabled. Otherwise it is shown inside the axis card as an icon-only lock button: highlighted
-  open-lock icon (`aria-label` `"<AXIS> MPG unlocked"`) when bit `1 << axisIndex` is set in `MPG:`,
-  or closed-lock icon (`aria-label` `"<AXIS> MPG locked"`) when clear.
+  disabled. Otherwise it is shown inside the axis card as a borderless transparent icon-only lock
+  button: green open-lock icon (`aria-label` `"<AXIS> MPG unlocked"`) when bit `1 << axisIndex` is
+  set in `MPG:`, or muted closed-lock icon (`aria-label` `"<AXIS> MPG locked"`) when clear.
   Timing: queued command (+ `?`).
   Order: state reflects live `MPG:` telemetry.
   Overlap: disabled during {RunningOrHeld} or when no MPG pin is configured.

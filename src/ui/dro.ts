@@ -216,11 +216,31 @@ const manualDroMpgBtnClass = cssClass("manualDroMpgBtn", css`
   width: 38px;
   height: 38px;
   padding: 0;
+  border: none;
   border-radius: 4px;
-  font-size: 1.9rem;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 2.1rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+`)
+
+cssClass("btn.manualDroMpgBtn.btnOn", css`
+  background: transparent;
+  box-shadow: none;
+  color: var(--btn-on-ring);
+`)
+
+cssClass("btn.manualDroMpgBtn:disabled", css`
+  background: transparent;
+  box-shadow: none;
+  color: var(--btn-disabled-text);
+`)
+
+cssClass("btn.manualDroMpgBtn:hover:not(:disabled)", css`
+  background: var(--row-sep);
 `)
 
 cssClass("manualDroMpgBtn[hidden]", css`
