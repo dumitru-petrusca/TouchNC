@@ -5,6 +5,7 @@
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
 | [U42] | Manual op sidebar | `#manual-ops` | [R66], [R67.1] |
+| [U81] | Centering mode & actions | `#manual-op-center`, `#center-record`, `#center-zero`, `#center-go` | [R66], [R173] |
 | [U43] | Point op buttons | `#manual-op-circle`, `#manual-op-grid` | [R66], [R67] |
 | [U44] | Point op Next button | `#manual-go` | [R67], [R67.1] |
 | [U45] | Milling op buttons | `#manual-op-face`, `#manual-op-circ-pocket`, `#manual-op-rect-pocket`, `#manual-op-slot` | [R66], [R68], [R69] |
@@ -16,11 +17,34 @@
 
 ## Behavior
 ### Manual operations and point positioning
-- [R66] On the Mill `Manual` tab (locked while {ProgramLocked}, [I1]), [U42] switches between `MDI`
-  ([R35]), two positioning ops ([U43]: `Circle`, `Grid`), and four conversational milling ops
-  ([U45]: `Face`, `Circ Pocket`, `Rect Pocket`, `Slot`) ([X5]); a saved selection that no longer
-  exists (e.g. the former `CAM` sub-tab) falls back to `MDI`. Active selection and per-op parameters
-  persist in {manualPrefs} (`localStorage['touchnc.manual']`, [T3]).
+- [R66] On the Mill `Manual` tab (locked while {ProgramLocked}, [I1]), [U42] switches between
+  `Center` ([U81], [R173]), `MDI` ([R35]), two positioning ops ([U43]: `Circle`, `Grid`), and four
+  conversational milling ops ([U45]: `Face`, `Circ Pocket`, `Rect Pocket`, `Slot`) ([X5]); a saved
+  selection that no longer exists (e.g. the former `CAM` sub-tab) falls back to `MDI`. Active
+  selection and per-op parameters persist in {manualPrefs} (`localStorage['touchnc.manual']`, [T3]).
+- [R173] [U81] (`Center`) records machine XY touch points (stored in mm, rejecting duplicate taps
+  within `0.005` mm) and plots them live alongside the work origin and live machine crosshair:
+  - 2 points: computes the exact midpoint and span (`+Tip Ø` for `ID Bore`, `-Tip Ø` for `OD Boss`,
+    clamped `>= 0`).
+  - 3 points: computes the exact circumcircle center `(Xc, Yc)` and diameter (`2r ± Tip Ø`),
+    flagging collinear touches and warning when arc coverage is `< 90°`.
+  - 4+ points: computes the geometric least-squares circle fit (Kåsa seed + Gauss-Newton radial
+    refinement), displaying per-point residuals, RMS and max radial error, and highlighting the
+    worst outlier when `maxError > 0.02` mm so individual points can be deleted and refit.
+  - `Set X0 Y0` (`#center-zero`, `Idle` only) sends `G10 L20 P0 X<curX - Xc> Y<curY - Yc>` in
+    active units ([C1]) so the fitted center becomes work `(0, 0)` without moving the machine.
+  - `Go Center` (`#center-go`, `Idle` only) prompts for confirmation (because XY moves at current
+    Z) and sends `G90 G0 X<Xc> Y<Yc>` ([C1]).
+  - `Tip Ø` and `ID Bore`/`OD Boss` persist in {manualPrefs} ([T3]).
+  Timing: queued command (+ `?`).
+  Order: confirmation precedes `Go Center` motion; `Set X0 Y0` sends immediately.
+  Overlap: actions disabled unless a valid center exists and {machineState} is `Idle`; locked while
+  {ProgramLocked} ([I1]).
+  Failure: collinear points disable `Set X0 Y0` and `Go Center` with a warning; controller `error:`
+  logs to {messagesLog}.
+  - [E110] ([R173]): touches at `(10, 0)`, `(0, 10)`, `(-10, 0)`, `(0, -10.02)` with `Tip Ø = 4` mm
+    (`ID Bore`) → fits center `(0, -0.01)`, `ID Ø = 24.01` mm, `maxError ≈ 0.005` mm; tapping
+    `Set X0 Y0` while at `(0, -10.02)` sends `G10 L20 P0 X0 Y-10.01`.
 - [R67] [U43] generates a 2D point pattern (`Circle`: centre X/Y, diameter, 1–360 holes, start
   angle, span; `Grid`: start X/Y, 1–100 count X/Y, spacing X/Y, angle, zig-zag order) with a shared
   `Clearance Z` (default `5`) and interactive 2D canvas preview. Tapping a point selects it; tapping

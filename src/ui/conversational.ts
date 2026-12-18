@@ -7,6 +7,8 @@ import type {PrimaryAction, TabPage} from './tabs';
 import {MANUAL_OPS, ManualOp, Values} from './conversational/op';
 import {MILL_OPS, MillOp, MillParamSection} from './conversational/millOps';
 import {PointPanel} from './conversational/pointPanel';
+import {CenterPanel} from './conversational/centerPanel';
+import type {FeatureSide} from './conversational/centerMath';
 import {MillPanel} from './conversational/millPanel';
 import {mdiPanelClass, opBtnClass, opsClass, opsDividerClass, pageClass, previewClass, topClass} from './conversational/styles';
 
@@ -27,6 +29,8 @@ interface Stored {
   millValues: Record<string, Values>
   millSubTab: MillParamSection
   clearance: number
+  centerTipDia?: number
+  centerSide?: FeatureSide
 }
 
 function loadStored(): Stored {
@@ -38,18 +42,21 @@ function loadStored(): Stored {
       millValues: s.millValues ?? {},
       millSubTab: s.millSubTab == 'cutting' ? 'cutting' : 'geometry',
       clearance: typeof s.clearance == 'number' ? s.clearance : 5,
+      centerTipDia: typeof s.centerTipDia == 'number' && s.centerTipDia >= 0 ? s.centerTipDia : 0,
+      centerSide: s.centerSide == 'od' ? 'od' : 'id',
     };
   } catch (e) {
-    return {op: MDI, values: {}, millValues: {}, millSubTab: 'geometry', clearance: 5};
+    return {op: MDI, values: {}, millValues: {}, millSubTab: 'geometry', clearance: 5, centerTipDia: 0, centerSide: 'id'};
   }
 }
 
-type Mode = 'mdi' | 'point' | 'mill'
+type Mode = 'mdi' | 'center' | 'point' | 'mill'
 
 class ManualPage {
   private stored = loadStored()
   private mode: Mode = 'mdi'
   private readonly point = new PointPanel(this.stored, () => this.save())
+  private readonly center = new CenterPanel(this.stored, () => this.save())
   private readonly mill = new MillPanel(this.stored, () => this.save())
   private readonly opButtons = new Map<string, HTMLButtonElement>()
   private readonly mdiPanel = mdiRows(MDI_LINES)
@@ -64,6 +71,7 @@ class ManualPage {
     };
 
     const ops = panel('manual-ops', opsClass, [
+      opButton(CENTER, 'Center', 'Find 2-point midpoint or 3+ point circle center', CENTER_ICON, () => this.selectCenter()),
       opButton(MDI, 'MDI', 'Type and send G-code commands', MDI_ICON, () => this.selectMdi()),
       ...MANUAL_OPS.map(op => opButton(op.name, op.label, op.title, op.icon, () => this.selectPointOp(op))),
       panel('', opsDividerClass),
@@ -72,12 +80,15 @@ class ManualPage {
 
     const preview = this.preview = panel('manual-preview', previewClass, [
       this.point.canvas,
+      this.center.canvas,
       this.mill.previewElement,
     ]);
     this.mdiPanel.classList.add(mdiPanelClass.name);
     new ResizeObserver(() => {
       if (this.mode == 'point') {
         this.point.draw();
+      } else if (this.mode == 'center') {
+        this.center.draw();
       }
     }).observe(preview);
 
@@ -95,12 +106,16 @@ class ManualPage {
     themeChannel.register(() => {
       if (this.mode == 'point') {
         this.point.draw();
+      } else if (this.mode == 'center') {
+        this.center.draw();
       }
     }, 'manual-page');
 
     const savedPoint = MANUAL_OPS.find(o => o.name == this.stored.op);
     const savedMill = MILL_OPS.find(o => o.name == this.stored.op);
-    if (savedPoint) {
+    if (this.stored.op == CENTER) {
+      this.selectCenter();
+    } else if (savedPoint) {
       this.selectPointOp(savedPoint);
     } else if (savedMill) {
       this.selectMillOp(savedMill);
@@ -108,7 +123,7 @@ class ManualPage {
       this.selectMdi();
     }
 
-    return panel('manual', pageClass, [panel('', topClass, [ops, preview, this.point.setup, this.mill.setup, this.mdiPanel])]);
+    return panel('manual', pageClass, [panel('', topClass, [ops, preview, this.point.setup, this.center.setup, this.mill.setup, this.mdiPanel])]);
   }
 
   /** The run button's action while Idle: only the milling ops have one (run the generated program). */
@@ -123,6 +138,8 @@ class ManualPage {
   private onUnitsOrToolsChanged() {
     if (this.mode == 'point') {
       this.point.changed();
+    } else if (this.mode == 'center') {
+      this.center.refresh();
     } else if (this.mode == 'mill') {
       this.mill.refresh();
     }
@@ -131,6 +148,8 @@ class ManualPage {
   private refreshLive() {
     if (this.mode == 'point') {
       this.point.refreshLive();
+    } else if (this.mode == 'center') {
+      this.center.refreshLive();
     } else if (this.mode == 'mill') {
       this.mill.refreshLive();
     }
@@ -149,11 +168,16 @@ class ManualPage {
       this.preview.style.display = mode == 'mdi' ? 'none' : '';
     }
     this.point.setVisible(mode == 'point');
+    this.center.setVisible(mode == 'center');
     this.mill.setVisible(mode == 'mill');
   }
 
   private selectMdi() {
     this.setMode('mdi', MDI);
+  }
+
+  private selectCenter() {
+    this.setMode('center', CENTER);
   }
 
   private selectPointOp(op: ManualOp) {
@@ -168,6 +192,8 @@ class ManualPage {
 
 }
 
+const CENTER = 'center';
+const CENTER_ICON = '<circle cx="12" cy="12" r="7"/><path d="M12 2 V6 M12 18 V22 M2 12 H6 M18 12 H22"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>';
 const MDI = 'mdi';
 const MDI_LINES = 8;
 const MDI_ICON = '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9 L10 12 L7 15 M12 15 H17"/>';

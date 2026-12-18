@@ -299,8 +299,9 @@ describe('Manual page: MDI mode and persistence', () => {
     expect(preview3d().setVisible).toHaveBeenLastCalledWith(false);
     expect(lastOverride()).toBeUndefined();  // MDI has no run button action
     expect(stored().op).toBe('mdi');
-    // all op buttons exist
-    for (const name of ['mdi', 'circle', 'grid', 'face', 'circ-pocket', 'rect-pocket', 'slot']) {
+    // all op buttons exist (Center first in sidebar)
+    expect($('manual-ops').firstElementChild!.id).toBe('manual-op-center');
+    for (const name of ['center', 'mdi', 'circle', 'grid', 'face', 'circ-pocket', 'rect-pocket', 'slot']) {
       expect($(`manual-op-${name}`)).not.toBeNull();
     }
   });
@@ -341,7 +342,9 @@ describe('Manual page: MDI mode and persistence', () => {
   test('falls back to defaults on corrupt or unknown storage', () => {
     localStorage.setItem('touchnc.manual', '{not json');
     build();
-    expect(stored()).toEqual({op: 'mdi', values: {}, millValues: {}, millSubTab: 'geometry', clearance: 5});
+    expect(stored()).toEqual({
+      op: 'mdi', values: {}, millValues: {}, millSubTab: 'geometry', clearance: 5, centerTipDia: 0, centerSide: 'id',
+    });
 
     load();
     localStorage.setItem('touchnc.manual', JSON.stringify({op: 'bogus', clearance: 'x', millSubTab: 'weird'}));
