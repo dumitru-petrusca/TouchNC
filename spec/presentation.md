@@ -5,7 +5,8 @@
   `"TouchNC"` logo tile (`#14304d` background, white `"Touch"`, `#ffc433` `"NC"`), vertical tab
   icons (`Manual`, `Program`, `CAM`, `Tools`, `Settings`, `WiFi`, `Preferences` on Mill; `Manual`,
   `Settings`, `WiFi`, `Preferences` on Lathe), and the Mill messages toggle at the bottom. Mill
-  `Manual` stacks an 11-column top nav bar, the DRO + jog panel row, and the tab body
+  `Manual` stacks an 11-column top nav bar, the 2-row DRO + jog strip (`#axis-position`: horizontal
+  row of XYZ axis cards above a single horizontal row of jog-rate buttons), and the tab body
   (`minmax(0, 1fr)`). Mill `Tools` stacks a single combined top bar (`Menu`, active tool, `mm`/`in`
   units, inline XYZ readout + jog-speed strip `#tools-dro`, and `Fullscreen`) directly above the
   full-height tool table body (`minmax(0, 1fr)`). Mill `Program` stacks a simplified 7-column top
@@ -43,9 +44,9 @@
     from `100` to `150 W`; the gauge reads it on red.
 - [P5] **Program lock visual state:** while `body.programRunning` is set, elements with
   `data-unsafe-while-running` dim to `opacity: 0.4` with `pointer-events: none`, except DRO work
-  positions (`.btn.wpos`, which stay at full `opacity: 1` and `1.15em` as plain large readouts) and
-  compact Program DRO axis rows (`.compactDroRow`, which stay at full `opacity: 1`). Numeric DRO
-  readouts use `tabular-nums`.
+  positions (`.btn.wpos`, which stay at full `opacity: 1` as plain readable values inside their axis
+  cards) and compact Program DRO axis rows (`.compactDroRow`, which stay at full `opacity: 1`).
+  Numeric DRO readouts use `tabular-nums`.
 - [P6] **Touch feedback:** controlled by the `Feedback` preference ([R78]): `Visual` shows an
   expanding amber ripple ring (`.tapRipple`, `52` px, `360` ms, `pointer-events: none` above
   modals) at the tap point on every primary screen tap/click and briefly flashes (`.tapFlash`,

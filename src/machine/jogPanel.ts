@@ -239,16 +239,15 @@ const jogPanelClass = cssClass("jogPanel", css`
 
 const keyboardJogPanelClass = cssClass("keyboardJogPanelClass", css`
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    grid-template-rows: 1fr 1fr 1fr;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 10px;
-    height: 100%;
+    width: 100%;
 `)
 
-// wider than their text, so they are easy to hit
 cssClass("keyboardJogPanelClass .btn", css`
-    min-width: 4.1em;
-    padding: 0 0.3em;
+    height: 44px;
+    padding: 0 0.4em;
+    border-radius: 6px;
 `)
 
 const inlineJogPanelClass = cssClass("inlineJogPanel", css`

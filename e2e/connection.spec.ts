@@ -22,11 +22,11 @@ test.describe('connection and status', () => {
     await expect(ui.locator('#mpos-x')).toHaveText('15.00');
   });
 
-  test('shows the MPG lock state and toggles it', async ({ui, sim}) => {
+  test('[U21] [R23] shows the MPG lock state for configured axes and hides unconfigured ones', async ({ui, sim}) => {
     // FluidNC starts MPGs unlocked; only X has an MPG in the bundled mill config
+    await expect(ui.locator('#lock-x')).toBeVisible();
     await expect(ui.locator('#lock-x')).toContainText('Unlocked');
-    await expect(ui.locator('#lock-y')).toContainText('No MPG');
-    await expect(ui.locator('#lock-y')).toBeDisabled();
+    await expect(ui.locator('#lock-y')).toBeHidden();
 
     await ui.locator('#lock-x').click();
     await expect(ui.locator('#lock-x')).toContainText('Locked');

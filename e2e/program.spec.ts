@@ -109,8 +109,8 @@ test.describe('running a program', () => {
     await expect(ui.locator('#units')).toHaveText('mm');
     // Switch to Manual while running: manual DRO and WCS/mode buttons stay locked
     await ui.locator('#Manual').click();
-    await expect(ui.locator('#zero-x')).toBeDisabled();
-    await expect(ui.locator('#goto0-x')).toBeDisabled();
+    await expect(ui.locator('#wpos-x')).toBeDisabled();
+    await expect(ui.locator('#wpos-y')).toBeDisabled();
     await expect(ui.locator('#wpos-label')).toBeDisabled();
   });
 

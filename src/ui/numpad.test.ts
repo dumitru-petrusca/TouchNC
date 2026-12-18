@@ -91,6 +91,43 @@ describe('numpad layouts', () => {
   test('DRO axis layout: Cancel | Get | Go | Set | =', () => {
     new Numpad(NumpadType.FLOAT, () => '1', jest.fn(), jest.fn());
     expect(labels().slice(-5)).toEqual(['Cancel', 'Get', 'Go', 'Set', '=']);
+    expect(wrap().querySelector('.calcAxisBar')).toBeNull();
+  });
+
+  test('[U20] [R22] [R38] DRO axis actions bar renders above display and each button invokes its callback and closes', () => {
+    const onZero = jest.fn();
+    const onHalf = jest.fn();
+    const onGoto0 = jest.fn();
+    const open = () => new Numpad(NumpadType.FLOAT, () => '10', jest.fn(), jest.fn(), 255, {
+      axis: 'x', onZero, onHalf, onGoto0,
+    });
+
+    open();
+    const bar = wrap().querySelector('.calcAxisBar')!;
+    expect(bar).not.toBeNull();
+    expect(wrap().firstElementChild).toBe(bar);
+    expect(bar.querySelector('.calcAxisBadge')!.textContent).toBe('X');
+    const zeroBtn = document.getElementById('zero-x') as HTMLButtonElement;
+    const halfBtn = document.getElementById('half-x') as HTMLButtonElement;
+    const goto0Btn = document.getElementById('goto0-x') as HTMLButtonElement;
+    expect(zeroBtn.textContent).toBe('Zero');
+    expect(halfBtn.textContent).toBe('1/2');
+    expect(goto0Btn.textContent).toBe('Go to 0');
+    expect(goto0Btn.className).toContain('calcGoto');
+
+    zeroBtn.click();
+    expect(onZero).toHaveBeenCalledTimes(1);
+    expect(isOpen()).toBe(false);
+
+    open();
+    (document.getElementById('half-x') as HTMLButtonElement).click();
+    expect(onHalf).toHaveBeenCalledTimes(1);
+    expect(isOpen()).toBe(false);
+
+    open();
+    (document.getElementById('goto0-x') as HTMLButtonElement).click();
+    expect(onGoto0).toHaveBeenCalledTimes(1);
+    expect(isOpen()).toBe(false);
   });
 
   test('IP layout has no operators or expression line', () => {

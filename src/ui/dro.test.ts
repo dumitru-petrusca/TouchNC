@@ -8,10 +8,6 @@ jest.mock('../http/http', () => ({
   sendCommand: jest.fn(() => Promise.resolve()),
   sendHttpRequest: jest.fn(() => Promise.resolve('')),
 }));
-jest.mock('./numpad', () => ({
-  ...jest.requireActual('./numpad'),
-  Numpad: jest.fn(),
-}));
 
 // the jog speed buttons need loaded preferences; not under test here
 jest.mock('../machine/jogPanel', () => ({
@@ -25,12 +21,12 @@ jest.mock('../machine/jogPanel', () => ({
 }));
 
 import {sendCommandAndGetStatus} from '../http/http';
-import {Numpad, NumpadType} from './numpad';
 import {axesDRO, axesDROPanel, compactAxesDRO, toolsDROStrip} from './dro';
 import {axisNames, processMachineState} from '../machine/machine';
 import {currentModal, processModal} from '../machine/modal';
 import {setProgramRunning} from './ui';
 import {machineSettings} from '../config/machinesettings';
+import {closeModal, getActiveModal} from '../dialog/modaldlg';
 
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
@@ -44,119 +40,187 @@ const tap = (id: string) => {
   (inner ?? b).dispatchEvent(new MouseEvent('click', {bubbles: true}));
 };
 
+const closeAllModals = () => {
+  let guard = 0;
+  while (getActiveModal() != null && guard++ < 20) {
+    closeModal();
+  }
+};
+
 describe('axes DRO', () => {
   beforeEach(() => {
+    closeAllModals();
     document.body.innerHTML = '';
     (sendCommandAndGetStatus as jest.Mock).mockClear();
-    (Numpad as unknown as jest.Mock).mockClear();
+    machineSettings.settings = undefined;
     currentModal.units = 'G21';
     processMachineState('<Idle|MPos:10,5,15|FS:0,0|WCO:0,0,0>');
     document.body.appendChild(axesDRO());
   });
 
   afterEach(() => {
+    closeAllModals();
     setProgramRunning(false);
+    machineSettings.settings = undefined;
     document.body.innerHTML = '';
   });
 
-  test('one row per axis, with its label and all controls', () => {
+  test('[P1] [R21] 2-row layout: single-row XYZ DRO cards above the jog strip, with Zero/Half/Go to 0 moved to the axis dialog', () => {
+    const container = document.getElementById('axis-position')!;
+    expect(container).not.toBeNull();
+    expect(container.children.length).toBe(2);
+    const axesRow = container.children[0] as HTMLElement;
+    expect(axesRow.style.gridTemplateColumns).toBe(`repeat(${axisNames.length}, minmax(0, 1fr))`);
+    expect(container.children[1].id).toBe('fake-jog-panel');
+
     for (const axis of axisNames) {
-      const row = document.getElementById(`${axis}-dro`)!;
-      expect(row).not.toBeNull();
-      expect(row.textContent).toContain(axis.toUpperCase());
-      for (const id of ['wpos', 'mpos', 'zero', 'lock', 'half', 'goto0']) {
-        expect(document.getElementById(`${id}-${axis}`)).not.toBeNull();
-      }
+      const card = document.getElementById(`${axis}-dro`)!;
+      expect(card).not.toBeNull();
+      expect(axesRow.contains(card)).toBe(true);
+      expect(card.textContent).toContain(axis.toUpperCase());
+      expect(document.getElementById(`wpos-${axis}`)).not.toBeNull();
+      expect(document.getElementById(`mpos-${axis}`)).not.toBeNull();
+      // Quick actions are no longer on the main DRO bar
+      expect(document.getElementById(`zero-${axis}`)).toBeNull();
+      expect(document.getElementById(`half-${axis}`)).toBeNull();
+      expect(document.getElementById(`goto0-${axis}`)).toBeNull();
+      // MPG lock stays in the DOM but hidden when no MPG is configured (no "No MPG" clutter)
+      const lock = btn(`lock-${axis}`);
+      expect(lock).not.toBeNull();
+      expect(lock.hidden).toBe(true);
+      expect(lock.style.display).toBe('none');
+      expect(card.textContent).not.toContain('No MPG');
     }
-    expect(btn('zero-x').textContent).toContain('Zero');
-    expect(btn('lock-x').textContent).toBe('No MPG');  // config.yaml has no handwheel (not loaded)
-    expect(btn('half-x').textContent).toBe('1/2');
-    expect(btn('goto0-x').textContent).toContain('Go to 0');
-    expect(btn('zero-y').title).toBe('Set Y to 0');
     expect(btn('wpos-z').title).toBe('Modify z position');
-    expect(document.getElementById('fake-jog-panel')).not.toBeNull();
   });
 
-  test('positions from the status report are shown', () => {
+  test('[R21] positions from the status report are shown with numeric-only wpos text', () => {
     processMachineState('<Idle|MPos:10,5,16.5|FS:0,0|WCO:1,2,3>');
     expect(btn('wpos-x').textContent).toBe('9.00');
     expect(btn('wpos-y').textContent).toBe('3.00');
     expect(document.getElementById('mpos-z')!.textContent).toBe('16.50');
   });
 
-  test('Zero sets the axis work position to 0', () => {
+  test('[U20] [R22] Zero in the axis dialog sets the axis work position to 0 and closes the dialog', () => {
+    btn('wpos-x').click();
+    expect(document.getElementById('numWrap')).not.toBeNull();
+    expect(btn('zero-x').textContent).toContain('Zero');
+    expect(btn('zero-x').title).toBe('Set X to 0');
     tap('zero-x');
+    expect(document.getElementById('numWrap')).toBeNull();
+
+    btn('wpos-z').click();
     tap('zero-z');
+    expect(document.getElementById('numWrap')).toBeNull();
     expect(sent()).toEqual(['G10 L20 P0 X0', 'G10 L20 P0 Z0']);
   });
 
-  test('1/2 halves the current work position', () => {
+  test('[U20] [R22] 1/2 in the axis dialog halves the current work position and closes the dialog', () => {
     processMachineState('<Idle|MPos:10,5,15|FS:0,0|WCO:0,0,0>');
+    btn('wpos-x').click();
+    expect(btn('half-x').textContent).toBe('1/2');
     tap('half-x');
+    expect(document.getElementById('numWrap')).toBeNull();
+
+    btn('wpos-y').click();
     tap('half-y');
+    expect(document.getElementById('numWrap')).toBeNull();
     expect(sent()).toEqual(['G10 L20 P0 X5', 'G10 L20 P0 Y2.5']);
   });
 
-  test('1/2 works in the current units', () => {
+  test('[U20] [R22] 1/2 works in the current units', () => {
     processMachineState('<Idle|MPos:25.4,0,0|FS:0,0|WCO:0,0,0>');
     currentModal.units = 'G20';
+    btn('wpos-x').click();
     tap('half-x');
     expect(sent()).toEqual(['G10 L20 P0 X0.5']);
   });
 
-  test('Go to 0 moves the axis to work 0 in absolute mode', () => {
+  test('[U20] [R22] Go to 0 in the axis dialog moves the axis to work 0 in absolute mode and closes', () => {
+    btn('wpos-y').click();
+    expect(btn('goto0-y').textContent).toContain('Go to 0');
     tap('goto0-y');
+    expect(document.getElementById('numWrap')).toBeNull();
     expect(sent()).toEqual(['G90 G0 Y0']);
   });
 
-  test('the lock button toggles the MPG lock of the axis', async () => {
-    await loadConfig('axes:\n  z:\n    mpg:\n      a_pin: gpio.32\n');
-    tap('lock-z');
-    expect(sent()).toEqual(['$TLZ']);
-    machineSettings.settings = undefined;
+  test('[U19] [R22] tapping the axis label or machine position also opens the axis dialog', () => {
+    document.getElementById('mpos-x')!.click();
+    expect(document.getElementById('numWrap')).not.toBeNull();
+    expect(document.getElementById('zero-x')).not.toBeNull();
+    closeAllModals();
+
+    const axisLabel = document.getElementById('y-dro')!.firstElementChild as HTMLElement;
+    axisLabel.click();
+    expect(document.getElementById('numWrap')).not.toBeNull();
+    expect(document.getElementById('zero-y')).not.toBeNull();
   });
 
-  test('tapping the position opens a numpad that reads, sets and moves to the position', () => {
+  test('[U21] [R23] the lock button toggles the MPG lock of the axis when configured', async () => {
+    await loadConfig('axes:\n  z:\n    mpg:\n      a_pin: gpio.32\n');
+    expect(btn('lock-z').hidden).toBe(false);
+    tap('lock-z');
+    expect(sent()).toEqual(['$TLZ']);
+    // Tapping lock does not open the axis dialog
+    expect(document.getElementById('numWrap')).toBeNull();
+  });
+
+  test('[U19] [R22] [R38] tapping the position opens a numpad that reads, sets and moves to the position', () => {
     processMachineState('<Idle|MPos:12.5,5,15|FS:0,0|WCO:0,0,0>');
     btn('wpos-x').click();
-    const mock = Numpad as unknown as jest.Mock;
-    expect(mock).toHaveBeenCalledTimes(1);
-    const [type, get, set, goto] = mock.mock.calls[0];
-    expect(type).toBe(NumpadType.FLOAT);
-    expect(get()).toBe('12.50');
-    set('3.25');
-    goto('7');
+    const wrap = document.getElementById('numWrap')!;
+    expect(wrap).not.toBeNull();
+    const clickKey = (label: string) => {
+      const b = Array.from(wrap.querySelectorAll('button')).find(el => el.textContent == label) as HTMLButtonElement;
+      b.click();
+    };
+    clickKey('Get');
+    expect(document.getElementById('numDisplay')!.textContent).toBe('12.5');
+    clickKey('C');
+    clickKey('3'); clickKey('.'); clickKey('2'); clickKey('5'); clickKey('Set');
+    expect(document.getElementById('numWrap')).toBeNull();
+
+    btn('wpos-x').click();
+    const wrap2 = document.getElementById('numWrap')!;
+    const clickKey2 = (label: string) => {
+      const b = Array.from(wrap2.querySelectorAll('button')).find(el => el.textContent == label) as HTMLButtonElement;
+      b.click();
+    };
+    clickKey2('7'); clickKey2('Go');
+    expect(document.getElementById('numWrap')).toBeNull();
     expect(sent()).toEqual(['G10 L20 P0 x3.25', 'G90 G0 x7']);
   });
 
-  test('the controls ignore taps while a program runs', () => {
+  test('[I1] [R23.1] the controls ignore taps while a program runs and do not open the axis dialog', async () => {
+    await loadConfig('axes:\n  x:\n    mpg:\n      a_pin: gpio.32\n');
     setProgramRunning(true);
-    btn('zero-x').click();
-    btn('half-x').click();
-    btn('goto0-x').click();
     btn('lock-x').click();
     btn('wpos-x').click();
+    document.getElementById('mpos-x')!.click();
     expect(sent()).toEqual([]);
-    expect(Numpad).not.toHaveBeenCalled();
+    expect(document.getElementById('numWrap')).toBeNull();
   });
 
-  test('refreshes the MPG buttons once machineSettings finishes loading asynchronously', async () => {
+  test('[U21] [R23] hides unconfigured MPG buttons and reveals configured ones once machineSettings loads asynchronously', async () => {
     machineSettings.settings = undefined;
     const lockX = btn('lock-x');
     const lockY = btn('lock-y');
 
-    // Status arrives before config.yaml has finished loading: buttons show "No MPG".
+    // Status arrives before config.yaml has finished loading: buttons stay hidden and disabled.
     processMachineState('<Idle|MPos:0,0,0|FS:0,0|MPG:1>');
-    expect(lockX.textContent).toBe('No MPG');
+    expect(lockX.hidden).toBe(true);
+    expect(lockX.style.display).toBe('none');
     expect(lockX.disabled).toBe(true);
-    expect(lockY.textContent).toBe('No MPG');
+    expect(lockY.hidden).toBe(true);
     expect(lockY.disabled).toBe(true);
 
-    // config.yaml loads asynchronously with X MPG configured: X updates immediately without a tab switch.
+    // config.yaml loads asynchronously with X MPG configured: X appears immediately without a tab switch.
     await loadConfig('axes:\n  x:\n    mpg:\n      a_pin: gpio.32\n');
+    expect(lockX.hidden).toBe(false);
+    expect(lockX.style.display).toBe('');
     expect(lockX.textContent).toContain('Unlocked');
     expect(lockX.disabled).toBe(false);
-    expect(lockY.textContent).toBe('No MPG');
+    expect(lockY.hidden).toBe(true);
     expect(lockY.disabled).toBe(true);
 
     // locked by the controller
@@ -164,22 +228,26 @@ describe('axes DRO', () => {
     expect(lockX.textContent).toContain('Locked');
     expect(lockX.disabled).toBe(false);
 
-    // Transitioning Run -> Idle without an MPG state change keeps unconfigured axes disabled.
+    // Transitioning Run -> Idle without an MPG state change keeps unconfigured axes hidden & disabled.
     processMachineState('<Run|MPos:0,0,0|FS:0,0|MPG:1>');
     expect(lockX.disabled).toBe(true);
+    expect(lockY.hidden).toBe(true);
     expect(lockY.disabled).toBe(true);
     processMachineState('<Idle|MPos:0,0,0|FS:0,0|MPG:1>');
+    expect(lockX.hidden).toBe(false);
     expect(lockX.disabled).toBe(false);
+    expect(lockY.hidden).toBe(true);
     expect(lockY.disabled).toBe(true);
-
-    machineSettings.settings = undefined;
   });
 
-  test('the row controls are disabled while a program runs or is paused', () => {
-    const controls = () => ['wpos-x', 'zero-x', 'half-x', 'goto0-x', 'zero-y'].map(btn);
+  test('[I1] [R23.1] the axis controls are disabled while a program runs or is paused', async () => {
+    await loadConfig('axes:\n  x:\n    mpg:\n      a_pin: gpio.32\n');
+    const controls = () => ['wpos-x', 'wpos-y', 'wpos-z', 'lock-x'].map(btn);
     expect(controls().every(b => !b.disabled)).toBe(true);
     processMachineState('<Run|MPos:0,0,0|FS:0,0>');
     expect(controls().every(b => b.disabled)).toBe(true);
+    document.getElementById('mpos-x')!.click();
+    expect(document.getElementById('numWrap')).toBeNull();
     processMachineState('<Hold:0|MPos:0,0,0|FS:0,0>');
     expect(controls().every(b => b.disabled)).toBe(true);
     processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
@@ -191,7 +259,7 @@ describe('axes DRO', () => {
     const inHidden = (id: string) => hidden.querySelector(`#${id}`) as HTMLButtonElement;
     processMachineState('<Run|MPos:25.4,5,15|FS:0,0|WCO:0,0,0>');
     expect(inHidden('wpos-x').textContent).toBe('25.40');
-    expect(inHidden('zero-x').disabled).toBe(true);
+    expect(inHidden('wpos-x').disabled).toBe(true);
     expect(btn('wpos-x').textContent).toBe('25.40');
 
     // a units change ($G report) shows the positions in the new units, in every copy
@@ -203,13 +271,15 @@ describe('axes DRO', () => {
     processMachineState('<Idle|MPos:25.4,5,15|FS:0,0|WCO:0,0,0>');
   });
 
-  test('axesDROPanel gives the DRO and its column of axis rows', () => {
+  test('axesDROPanel returns the stacked DRO + jog container as both element and positions anchor', () => {
     const dro = axesDROPanel();
     expect(dro.positions.id).toBe('axis-position');
+    expect(dro.positions).toBe(dro.element);
     expect(dro.element.contains(dro.positions)).toBe(true);
     for (const axis of axisNames) {
       expect(dro.positions.querySelector(`#${axis}-dro`)).not.toBeNull();
     }
+    expect(dro.positions.querySelector('#fake-jog-panel')).not.toBeNull();
   });
 
   test('a new copy shows the current values at once', () => {

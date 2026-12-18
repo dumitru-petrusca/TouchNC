@@ -156,9 +156,9 @@ Next Q: 14
 - [I1] While {ProgramLocked} is true (`Run`, `Hold`, `Door0`, `Door1`), every control marked unsafe
   while running is visually dimmed and blocked from pointer, keyboard, focus and change events at
   the document capture phase, and keyboard jogging is disabled ([R43]).
-  - [E1] ([I1]): program enters `Run` → clicking `#zero-x`, `#spindle`, `#open-gcode-file`, or
-    pressing `ArrowLeft` sends no command to FluidNC; `#btn-start` (Pause), `#coolant`, and
-    `#ovr-controls` stay active.
+  - [E1] ([I1]): program enters `Run` → clicking `#wpos-x`, `#spindle`, `#open-gcode-file`, or
+    pressing `ArrowLeft` sends no command to FluidNC (and does not open the axis dialog);
+    `#btn-start` (Pause), `#coolant`, and `#ovr-controls` stay active.
 - [I2] While {machineState} is `Hold`, `Run`, `Jog`, or `Home`, attempting to close or reload the
   page triggers the browser's `beforeunload` confirmation prompt ([R1]).
 - [I3] TouchNC never sends an unlock (`$X`) while any of the safety input pins `E` (E-Stop), `F`

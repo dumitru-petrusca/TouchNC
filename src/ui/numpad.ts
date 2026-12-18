@@ -3,8 +3,16 @@ import {Consumer, countCharInstances, EventHandler, Producer} from '../common/co
 import {btnClass, css, CssClass, cssClass} from './commonStyles';
 import {closeModal, pushModal} from '../dialog/modaldlg';
 import {modalClass} from '../dialog/dialogStyles';
-import {button} from './button';
+import {button, iconText} from './button';
+import {Icon} from './icons';
 import {Calculator, Op, OP_SYMBOL} from './calculator';
+
+export interface NumpadAxisActions {
+  axis: string;
+  onZero: () => void;
+  onHalf: () => void;
+  onGoto0: () => void;
+}
 
 export enum NumpadType {
   INTEGER,
@@ -25,7 +33,14 @@ export class Numpad {
   private ipValue = '0';
   private readonly onKeyDown: (e: KeyboardEvent) => void;
 
-  constructor(type: NumpadType, get?: Producer<string>, set?: Consumer<string>, goto?: Consumer<string>, max: number = 255) {
+  constructor(
+    type: NumpadType,
+    get?: Producer<string>,
+    set?: Consumer<string>,
+    goto?: Consumer<string>,
+    max: number = 255,
+    axisActions?: NumpadAxisActions,
+  ) {
     this.type = type;
     this.set = set;
     this.get = get;
@@ -40,11 +55,12 @@ export class Numpad {
       this.calc = new Calculator(Math.min(max, 16));
     }
 
+    const topRows: HTMLElement[] = !isIp && axisActions ? [this.buildAxisActions(axisActions)] : [];
     const display = panel('', calcDisplayClass, isIp ? [this.valueEl] : [this.exprEl, this.valueEl]);
     const wrapClass = isIp ? ipNumpadClass : numpadClass;
     const keys = isIp ? this.buildIpKeys() : this.buildCalcKeys();
 
-    this.dialog = panel('', modalClass, panel('numWrap', wrapClass, [display, ...keys]));
+    this.dialog = panel('', modalClass, panel('numWrap', wrapClass, [...topRows, display, ...keys]));
 
     this.onKeyDown = (e: KeyboardEvent) => this.keyPress(e);
     window.addEventListener('keydown', this.onKeyDown, true);
@@ -55,6 +71,25 @@ export class Numpad {
       document.body.removeChild(this.dialog);
     });
     this.refresh();
+  }
+
+  private buildAxisActions(actions: NumpadAxisActions): HTMLElement {
+    const axis = actions.axis.toLowerCase();
+    const axisU = axis.toUpperCase();
+    const badge = element('div', '', axisBadgeClass, axisU);
+    const zeroBtn = button(`zero-${axis}`, iconText(Icon.delete, 'Zero'), `Set ${axisU} to 0`, () => {
+      actions.onZero();
+      closeModal();
+    }, axisU, utilClass.plus(axisActionBtnClass));
+    const halfBtn = button(`half-${axis}`, '1/2', `Divide ${axisU} by 2`, () => {
+      actions.onHalf();
+      closeModal();
+    }, axisU, utilClass.plus(axisActionBtnClass));
+    const goto0Btn = button(`goto0-${axis}`, iconText(Icon.gotoZero, 'Go to 0'), `Goto 0 in ${axisU}`, () => {
+      actions.onGoto0();
+      closeModal();
+    }, axisU, gotoClass.plus(axisActionBtnClass));
+    return panel('', axisActionBarClass, [badge, zeroBtn, halfBtn, goto0Btn]);
   }
 
   private buildCalcKeys(): HTMLElement[] {
@@ -441,6 +476,35 @@ const span2Class = cssClass("calcSpan2", css`
 
 const span3Class = cssClass("calcSpan3", css`
   grid-column: span 3;
+`)
+
+const axisActionBarClass = cssClass("calcAxisBar", css`
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 52px 1fr 1fr 1.35fr;
+  gap: 6px;
+  align-items: center;
+`)
+
+const axisBadgeClass = cssClass("calcAxisBadge", css`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 54px;
+  font-size: 3.2rem;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--card-header);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-sizing: border-box;
+`)
+
+const axisActionBtnClass = cssClass("calcAxisBtn", css`
+  height: 54px;
+  font-size: var(--text-small);
+  padding: 0 8px;
+  white-space: nowrap;
 `)
 
 cssClass("numpad .btn:active, .ipNumpad .btn:active", css`

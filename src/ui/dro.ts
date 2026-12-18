@@ -1,4 +1,4 @@
-import { label, panel, unsafeWhileRunning } from './ui';
+import { isProgramRunning, label, panel, unsafeWhileRunning } from './ui';
 import {button, getButtonValueAsString, iconText, labelledButton} from './button';
 import {beep} from './feedback';
 import {axisNames, currentState, getAxisPosition, gotoAxisPosition, lockAxis, runningOrHeld, setAxisPosition} from '../machine/machine';
@@ -6,7 +6,6 @@ import {Numpad, NumpadType} from './numpad';
 import {mmToCurrent, mmToDisplay} from '../machine/modal';
 import {css, cssClass, droMposClass, setToggled, wposClass} from './commonStyles';
 import {Icon} from './icons';
-import {column, row} from './panel';
 import {JogPanel} from '../machine/jogPanel';
 import {machineSettings} from '../config/machinesettings';
 import {machineSettingsChannel} from '../events/eventbus';
@@ -16,28 +15,27 @@ export function axesDRO(): HTMLElement {
   return axesDROPanel().element
 }
 
-/** The DRO: its element (the axis rows next to the jog panel), and the axis rows alone. */
+/** The DRO: the stacked 2-row Manual DRO + jog container (`#axis-position`). */
 export interface AxesDRO {
   element: HTMLElement
-  /** The column of axis rows; the Messages drawer starts below it (see TabPage.anchor). */
+  /** The Manual DRO + jog container; the Messages drawer starts below it (see TabPage.anchor). */
   positions: HTMLElement
 }
 
 export function axesDROPanel(): AxesDRO {
-  let droRows = column('axis-position').maxWidth("100%");
-  axisNames.forEach((axis, index) => droRows.add("auto", new AxisRow(axis, index).element))
-  const positions = droRows.build()
-  const element = row()
-      .maxWidth(`100%`)
-      .add("1fr", positions)
-      .add("auto", new JogPanel().create())
-      .build()
-  return {element, positions}
+  const axesRow = panel('', manualDroRowClass, axisNames.map((axis, index) => new AxisRow(axis, index).element));
+  axesRow.style.gridTemplateColumns = `repeat(${axisNames.length}, minmax(0, 1fr))`;
+  const element = panel('axis-position', manualDroContainerClass, [
+    axesRow,
+    new JogPanel().create(),
+  ]);
+  return {element, positions: element};
 }
 
 /**
- * One axis of the DRO: its work and machine positions (in the current units), its buttons, and its
- * handwheel (MPG) lock. It follows the machine state itself: see stateView.ts.
+ * One axis card of the Manual DRO: its axis letter, work position button (opens the axis dialog
+ * with Zero / 1/2 / Go to 0 + numpad), muted machine position, and optional handwheel (MPG) lock
+ * (hidden when not configured). It follows the machine state itself: see stateView.ts.
  */
 class AxisRow {
   readonly element: HTMLElement
@@ -49,19 +47,27 @@ class AxisRow {
 
   constructor(private readonly axis: string, private readonly index: number) {
     const axisU = axis.toUpperCase()
-    this.wpos = button(`wpos-${axis}`, '0.00', `Modify ${axis} position`, showAxisNumpad, axis, wposClass)
-    this.mpos = label(`mpos-${axis}`, '0.00', droMposClass)
-    this.lock = labelledButton(`lock-${axis}`, Icon.lockClosed, 'Locked', `Lock or unlock the ${axisU} handwheel (MPG)`, lockAxis, axisU)
-    this.element = row(`${axis}-dro`)
-        .maxWidth("100%")
-        .add("0.8fr", label('', axisU))
-        .add("4.6fr", unsafeWhileRunning(this.wpos))
-        .add("2fr", this.mpos)
-        .add("2.8fr", unsafeWhileRunning(labelledButton(`zero-${axis}`, Icon.delete, 'Zero', `Set ${axisU} to 0`, btnZeroAxis, axisU)))
-        .add("3.8fr", unsafeWhileRunning(this.lock))
-        .add("2.4fr", unsafeWhileRunning(button(`half-${axis}`, '1/2', `Divide ${axisU} by 2`, btnHalfAxis, axisU)))
-        .add("3.4fr", unsafeWhileRunning(labelledButton(`goto0-${axis}`, Icon.gotoZero, 'Go to 0', `Goto 0 in ${axisU}`, btnGoto0, axisU)))
-        .build()
+    const axisLabel = label('', axisU, manualDroAxisClass)
+    this.wpos = unsafeWhileRunning(button(`wpos-${axis}`, '0.00', `Modify ${axis} position`, showAxisNumpad, axis, wposClass.plus(manualDroWposClass)))
+    this.mpos = label(`mpos-${axis}`, '0.00', droMposClass.plus(manualDroMposClass))
+    this.lock = unsafeWhileRunning(labelledButton(`lock-${axis}`, Icon.lockClosed, 'Locked', `Lock or unlock the ${axisU} handwheel (MPG)`, lockAxis, axisU))
+    this.lock.classList.add(manualDroMpgBtnClass.name)
+    this.lock.hidden = true
+    this.lock.style.display = 'none'
+
+    this.element = panel(`${axis}-dro`, manualDroCardClass, [
+      axisLabel,
+      this.wpos,
+      this.mpos,
+      this.lock,
+    ])
+    this.element.onclick = e => {
+      const t = e.target as Node | null
+      if (t && (this.wpos.contains(t) || this.lock.contains(t))) return
+      if (!this.wpos.disabled && !runningOrHeld(currentState) && !isProgramRunning()) {
+        this.wpos.click()
+      }
+    }
     followMachine(() => this.render(), `dro-${axis}`)
     // config.yaml loads asynchronously: show the handwheel as soon as it is known to be there
     machineSettingsChannel.register(() => this.render(), `dro-${axis}`)
@@ -86,8 +92,8 @@ class AxisRow {
   }
 
   /**
-   * Three clearly different looks: handwheel live (green, open lock), locked (closed lock), and no
-   * handwheel on this axis (disabled, no icon). Locked while a program runs.
+   * Hidden when no handwheel is configured on this axis; otherwise shows live (green, open lock)
+   * or locked (closed lock), and disables while a program runs or is held.
    */
   private renderLock(running: boolean) {
     const mpgEnabled = !!machineSettings.isConfigured(`/axes/${this.axis}/mpg/a_pin`)
@@ -96,14 +102,17 @@ class AxisRow {
       return
     }
     const b = this.lock
-    if (!mpgEnabled) {
-      b.replaceChildren('No MPG')
-      setToggled(b, false)
-    } else if (mpgUnlocked) {
-      b.replaceChildren(...iconText(Icon.lockOpen, 'Unlocked'))
-      setToggled(b, true)
+    b.hidden = !mpgEnabled
+    b.style.display = mpgEnabled ? '' : 'none'
+    if (mpgEnabled) {
+      if (mpgUnlocked) {
+        b.replaceChildren(...iconText(Icon.lockOpen, 'Unlocked'))
+        setToggled(b, true)
+      } else {
+        b.replaceChildren(...iconText(Icon.lockClosed, 'Locked'))
+        setToggled(b, false)
+      }
     } else {
-      b.replaceChildren(...iconText(Icon.lockClosed, 'Locked'))
       setToggled(b, false)
     }
     b.disabled = !mpgEnabled || running
@@ -111,18 +120,106 @@ class AxisRow {
 }
 
 function showAxisNumpad(e: Event) {
-  let axis = getButtonValueAsString(e);
-  new Numpad(NumpadType.FLOAT, () => mmToDisplay(getAxisPosition(axis)), v => setAxisPosition(axis, Number(v)), v => gotoAxisPosition(axis, Number(v)));
+  const axis = getButtonValueAsString(e);
+  const axisU = axis.toUpperCase();
+  new Numpad(
+    NumpadType.FLOAT,
+    () => mmToDisplay(getAxisPosition(axis)),
+    v => setAxisPosition(axis, Number(v)),
+    v => gotoAxisPosition(axis, Number(v)),
+    255,
+    {
+      axis,
+      onZero: () => setAxisPosition(axisU, 0),
+      onHalf: () => setAxisPosition(axisU, mmToCurrent(getAxisPosition(axis)) / 2),
+      onGoto0: () => gotoAxisPosition(axisU, 0),
+    },
+  );
 }
 
-const btnHalfAxis = (e: Event) => {
-  let axis = getButtonValueAsString(e)
-  setAxisPosition(axis, mmToCurrent(getAxisPosition(axis)) / 2);
-}
+const manualDroContainerClass = cssClass("manualDroContainer", css`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+`)
 
-const btnZeroAxis = (e: Event) => setAxisPosition(getButtonValueAsString(e), 0);
+const manualDroRowClass = cssClass("manualDroRow", css`
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+`)
 
-const btnGoto0 = (e: Event) => gotoAxisPosition(getButtonValueAsString(e), 0)
+const manualDroCardClass = cssClass("manualDroCard", css`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  box-sizing: border-box;
+  min-width: 0;
+  cursor: pointer;
+`)
+
+const manualDroAxisClass = cssClass("manualDroAxis", css`
+  flex: 0 0 auto;
+  font-size: 2.6rem;
+  font-weight: 700;
+  color: var(--muted);
+  line-height: 1;
+`)
+
+const manualDroWposClass = cssClass("manualDroWpos", css`
+  flex: 1 1 auto;
+  height: 44px;
+  width: auto;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-size: 3.4rem;
+  font-weight: 700;
+  justify-content: flex-end;
+`)
+
+cssClass("manualDroWpos:hover:not(:disabled)", css`
+  background: var(--row-sep);
+`)
+
+cssClass("manualDroWpos:disabled, .programRunning .btn.wpos.manualDroWpos", css`
+  opacity: 1;
+  font-size: 3.4rem;
+  background: transparent;
+  color: var(--text);
+  box-shadow: none;
+  cursor: default;
+`)
+
+const manualDroMposClass = cssClass("manualDroMpos", css`
+  flex: 0 0 auto;
+  font-size: 1.85rem;
+  text-align: right;
+  white-space: nowrap;
+`)
+
+const manualDroMpgBtnClass = cssClass("manualDroMpgBtn", css`
+  flex: 0 0 auto;
+  height: 36px;
+  width: auto;
+  padding: 0 0.55em;
+  border-radius: 4px;
+  font-size: 1.8rem;
+  white-space: nowrap;
+`)
+
+cssClass("manualDroMpgBtn[hidden]", css`
+  display: none;
+`)
 
 /**
  * Compact DRO card for the Program tab's right sidebar ([P1], [R21], [R22]): shows one stacked row

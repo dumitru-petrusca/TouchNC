@@ -19,10 +19,10 @@
 ### DRO, jogging, lathe and MDI
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U19] | Axis work position | `#wpos-x` | [R21], [R22], [R23.1], [R38] |
-| [U20] | Axis Zero / Half / Go to 0 | `#zero-x`, `#half-x`, `#goto0-x` | [R21], [R22], [R23.1] |
+| [U19] | Axis work position card | `#wpos-x` | [R21], [R22], [R23.1], [R38] |
+| [U20] | Axis Zero / Half / Go to 0 (in DRO numpad) | `#zero-x`, `#half-x`, `#goto0-x` | [R21], [R22], [R38] |
 | [U21] | MPG axis lock toggle | `#lock-x` | [R21], [R23], [R23.1] |
-| [U22] | Keyboard jog rate panel | `.keyboardJogPanelClass` | [R24], [R25], [R26], [R27] |
+| [U22] | Keyboard jog rate strip | `.keyboardJogPanelClass` | [R21], [R24], [R25], [R26], [R27] |
 | [U23] | Lathe manual controls | `#lathe_rpm` | [R34] |
 | [U24] | MDI command rows | `#manual-mdi`, `#mdi` | [R35] |
 
@@ -60,8 +60,10 @@
   ignored without corrupting {machineState}, {positions}, or {modal}.
 
 ### DRO and manual axis actions
-- [R21] On `Manual`, the DRO renders one row per {Axis} showing the axis letter, work position
-  [U19], muted machine position (`#mpos-<axis>`), and action buttons [U20] and [U21]. On [U36]
+- [R21] On `Manual`, the DRO container (`#axis-position`) stacks two horizontal rows: a top row of
+  equal-width axis cards (`#<axis>-dro`, one per {Axis}) showing the axis letter, work position
+  [U19], muted machine position (`#mpos-<axis>`), and optional MPG lock toggle [U21] (hidden unless
+  configured in {machineConfig}), above a single horizontal jog-rate strip [U22] ([P1]). On [U36]
   (`Tools`), an inline strip (`#tools-dro`) embedded in the single top bar shows read-only
   `#wpos-<axis>` coordinates (with Z emphasized and muted `#mpos-z`), an optional Z MPG lock toggle
   (`#lock-z`, hidden unless Z MPG is configured in {machineConfig}), and the inline jog-speed
@@ -74,29 +76,32 @@
   `#compact-dro` rows stay readable at full opacity with input blocked ([I1]).
   - [E7] ([R21]): `wpos[0] = 25.4` mm → `#wpos-x` shows `25.40` in `G21` and `1.000` in `G20`.
 - [R22] DRO axis actions send work-coordinate commands ([C1]) and are locked while {ProgramLocked}:
-  tapping [U19] opens the float numpad with `Get` (current WPos), `Set` (`G10 L20 P0 <axis><v>`),
-  and `Go` (`G90 G0 <axis><v>`); `Zero` sends `G10 L20 P0 <AXIS>0`; `1/2` sends
-  `G10 L20 P0 <AXIS><wpos/2>` in current units; `Go to 0` sends `G90 G0 <AXIS>0` ([U20]).
+  tapping [U19] (or anywhere on its axis card outside the MPG lock button) opens the float numpad
+  with an axis quick-action bar ([U20]: axis badge, `Zero`, `1/2`, and red `Go to 0`) above the
+  display and `Get` (current WPos), `Set` (`G10 L20 P0 <axis><v>`), and `Go` (`G90 G0 <axis><v>`)
+  below; `Zero` sends `G10 L20 P0 <AXIS>0`, `1/2` sends `G10 L20 P0 <AXIS><wpos/2>` in current
+  units, and `Go to 0` sends `G90 G0 <AXIS>0`, each closing the dialog.
   Timing: queued command (+ `?`).
   Order: FIFO via [R8].
   Overlap: disabled during {RunningOrHeld}.
   Failure: controller `error:` is logged to {messagesLog}.
-- [R23] Each axis row's [U21] button toggles its MPG handwheel lock via `$TL<AXIS>` ([C2]). When
-  `/axes/<axis>/mpg/a_pin` is not configured in {machineConfig}, the button shows `No MPG` and stays
-  disabled. Otherwise it shows `Unlocked` (highlighted) when bit `1 << axisIndex` is set in `MPG:`,
-  or `Locked` when clear.
+- [R23] Each axis card's [U21] button toggles its MPG handwheel lock via `$TL<AXIS>` ([C2]). When
+  `/axes/<axis>/mpg/a_pin` is not configured in {machineConfig}, the button stays hidden and
+  disabled. Otherwise it is shown inside the axis card as `Unlocked` (highlighted) when bit
+  `1 << axisIndex` is set in `MPG:`, or `Locked` when clear.
   Timing: queued command (+ `?`).
   Order: state reflects live `MPG:` telemetry.
   Overlap: disabled during {RunningOrHeld} or when no MPG pin is configured.
   Failure: unsupported firmware returns `error:`, logged to {messagesLog}.
-- [R23.1] Otherwise: while {RunningOrHeld}, all DRO buttons ([U19], [U20], [U21]) ignore taps and
-  send no commands ([I1]).
+- [R23.1] Otherwise: while {RunningOrHeld}, all Manual DRO controls ([U19], axis card taps, and
+  [U21]) ignore taps, do not open the axis dialog, and send no commands ([I1]).
 
 ### Keyboard jogging
-- [R24] [U22] presents six speed buttons in a 2×3 grid (`Step` plus `Rate 1`–`Rate 5` percentages
-  from {preferences}, default `10%`, `25%`, `50%`, `75%`, `100%`). Step mode jogs `0.01` mm in `G21`
-  or `0.001` in in `G20` at `F100 mm/min`; rate modes jog continuously at `maxRate * percent`
-  (default fallback `1,000 mm/min`, see [Q2]).
+- [R24] [U22] presents six speed buttons in a single horizontal row (`Step` plus `Rate 1`–`Rate 5`
+  percentages from {preferences}, default `10%`, `25%`, `50%`, `75%`, `100%`) below the axis cards
+  (or inline on `Tools`). Step mode jogs `0.01` mm in `G21` or `0.001` in in `G20` at
+  `F100 mm/min`; rate modes jog continuously at `maxRate * percent` (default fallback
+  `1,000 mm/min`, see [Q2]).
 - [R25] When jogging is allowed (not {ProgramLocked}, no input/textarea/select/numpad focused,
   [I8]), keyboard arrows and page keys send jog commands ([C1]): `ArrowLeft` (`X+`), `ArrowRight`
   (`X-`), `ArrowUp` (`Y-`), `ArrowDown` (`Y+`), `PageUp` (`Z+`), `PageDown` (`Z-`). Step mode sends
@@ -188,11 +193,12 @@
   display `Error` and block committing.
   - [E12] ([R37]): `2 + 3 × 4 =` → `14`; `1` then `in→mm` → `25.4`; `5 ÷ 0 =` → `Error`.
 - [R38] Tapping [U18] opens the standalone float calculator (`Close` / `=`); tapping [U19] opens the
-  DRO numpad (`Cancel`, `Get`, `Go`, `Set`, `=`); numeric settings open the setting numpad
-  (`Cancel`, `Get`, `Set`, `=`); IP settings open the 4-column IP numpad (digits, `.` up to 3 dots,
-  `⌫`, `C`, `Get`, `Cancel`, `Set`, see [Q7]). While open, window capture-phase keyboard handlers
-  accept `0`–`9`, `.`, `+`/`-`/`*`/`/`, `=`, `Enter`, `Backspace`/`Delete`, `c`, `g`, `q` and
-  `Escape`, blocking keys from reaching jog controls ([I8]).
+  DRO numpad (top axis bar [U20]: axis badge, `Zero`, `1/2`, red `Go to 0`; bottom bar: `Cancel`,
+  `Get`, `Go`, `Set`, `=`); numeric settings open the setting numpad (`Cancel`, `Get`, `Set`, `=`);
+  IP settings open the 4-column IP numpad (digits, `.` up to 3 dots, `⌫`, `C`, `Get`, `Cancel`,
+  `Set`, see [Q7]). While open, window capture-phase keyboard handlers accept `0`–`9`, `.`,
+  `+`/`-`/`*`/`/`, `=`, `Enter`, `Backspace`/`Delete`, `c`, `g`, `q` and `Escape`, blocking keys
+  from reaching jog controls ([I8]).
   - [E13] ([R38]): DRO numpad open on `#wpos-x`, user types `12.5` and presses `Enter` → commits
     `Set`, sending `G10 L20 P0 X12.5` and closing the numpad.
 - [R39] Otherwise: pressing `Set` or `Go` when the display is `Error` keeps the numpad open and
@@ -208,6 +214,6 @@ Start: TouchNC is connected to a Mill in `Alarm` with no safety pins active.
 | 1 | Taps `#btn-start` (`Unlock`) | Sends `$X` (with reset fallback if critical), state transitions to `Idle` | [R29], [R31] |
 | 2 | Opens Menu → `Homing` | Sends `$H`, state shows `Home` then `Idle`, DRO updates machine positions | [R17], [R18], [R28] |
 | 3 | Selects `Rate 2 (25%)` and holds `ArrowLeft` | Sends continuous `$J=G91 ... X+1000`; on release sends `0x85` | [R24], [R25], [R26] |
-| 4 | Taps `#zero-x` (`Zero`) | Sends `G10 L20 P0 X0`; `#wpos-x` reads `0.00` | [R21], [R22] |
+| 4 | Taps `#wpos-x`, then `#zero-x` (`Zero`) | Opens axis dialog, sends `G10 L20 P0 X0` and closes; `#wpos-x` reads `0.00` | [R21], [R22], [R38] |
 
 End: the mill is homed, stationary in `Idle`, and work X is zeroed.
