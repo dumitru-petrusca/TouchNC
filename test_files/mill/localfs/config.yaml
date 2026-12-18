@@ -123,9 +123,19 @@ axes:
     homing:
       mpos_mm: 0.0
       positive_direction: false
+    mpg:
+      a_pin: gpio.34
+      b_pin: gpio.35
+      reverse: false
+      pulses_per_rev: 1000
 
   z:
     steps_per_mm: 500
     max_rate_mm_per_min: 1500.0
     acceleration_mm_per_sec2: 500
     max_travel_mm: 1000
+    mpg:
+      a_pin: gpio.36
+      b_pin: gpio.39
+      reverse: false
+      pulses_per_rev: 1000

@@ -22,19 +22,22 @@ test.describe('connection and status', () => {
     await expect(ui.locator('#mpos-x')).toHaveText('15.00');
   });
 
-  test('[U21] [R23] shows the MPG lock state for configured axes and hides unconfigured ones', async ({ui, sim}) => {
-    // FluidNC starts MPGs unlocked; only X has an MPG in the bundled mill config
+  test('[U21] [R23] shows the MPG lock state for configured axes and toggles via $TL', async ({ui, sim}) => {
+    // FluidNC starts MPGs unlocked; X, Y and Z all have MPGs in the bundled mill config (0b111 = 7)
     await expect(ui.locator('#lock-x')).toBeVisible();
     await expect(ui.locator('#lock-x')).toContainText('Unlocked');
-    await expect(ui.locator('#lock-y')).toBeHidden();
+    await expect(ui.locator('#lock-y')).toBeVisible();
+    await expect(ui.locator('#lock-y')).toContainText('Unlocked');
+    await expect(ui.locator('#lock-z')).toBeVisible();
+    await expect(ui.locator('#lock-z')).toContainText('Unlocked');
 
     await ui.locator('#lock-x').click();
     await expect(ui.locator('#lock-x')).toContainText('Locked');
-    await sim.waitFor(s => expect(s.mpg_unlocked).toBe(0));
+    await sim.waitFor(s => expect(s.mpg_unlocked).toBe(0b110));
 
     await ui.locator('#lock-x').click();
     await expect(ui.locator('#lock-x')).toContainText('Unlocked');
-    await sim.waitFor(s => expect(s.mpg_unlocked).toBe(1));
+    await sim.waitFor(s => expect(s.mpg_unlocked).toBe(0b111));
   });
 
   test('reconnects after the controller restarts', async ({ui, sim}) => {

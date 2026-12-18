@@ -124,6 +124,11 @@ axes:
     homing:
       mpos_mm: 0.0
       positive_direction: false
+    mpg:
+      a_pin: gpio.34
+      b_pin: gpio.35
+      reverse: false
+      pulses_per_rev: 1000
 
   z:
     steps_per_mm: 500
@@ -141,3 +146,8 @@ axes:
       settle_ms: 250
       seek_scaler: 1.1
       feed_scaler: 1.1
+    mpg:
+      a_pin: gpio.36
+      b_pin: gpio.39
+      reverse: false
+      pulses_per_rev: 1000
