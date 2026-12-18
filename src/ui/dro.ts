@@ -188,7 +188,7 @@ const manualDroWposClass = cssClass("manualDroWpos", css`
   color: var(--text);
   font-size: 3.4rem;
   font-weight: 700;
-  justify-content: flex-end;
+  justify-content: center;
 `)
 
 cssClass("manualDroWpos:hover:not(:disabled)", css`
