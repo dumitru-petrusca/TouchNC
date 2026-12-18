@@ -22,14 +22,15 @@
   conversational milling ops ([U45]: `Face`, `Circ Pocket`, `Rect Pocket`, `Slot`) ([X5]); a saved
   selection that no longer exists (e.g. the former `CAM` sub-tab) falls back to `MDI`. Active
   selection and per-op parameters persist in {manualPrefs} (`localStorage['touchnc.manual']`, [T3]).
-- [R173] [U81] (`Measure`) provides eight explicit modes — four centering modes (`ID`, `OD`,
-  `Inside`, `Outside`) and four single-edge modes (`X+`, `X−`, `Y+`, `Y−`) — plus a configurable
-  `Probe / Tip Ø` (default `2.54` mm / `0.100"`, persisted with the mode in {manualPrefs}, [T3]). It
-  records independent work XY touch snapshots (stored in mm, rejecting duplicate taps within `0.005`
-  mm so changing an axis in the DRO does not alter earlier touches) and renders a live 2D diagram
-  showing shaded material walls/circles/half-planes, each recorded touch as a scaled probe-tip
-  circle tangent to the wall, the live green probe-tip circle tracking the machine, and an
-  illustrative schematic before any points are recorded:
+- [R173] [U81] (`Measure`) provides 15 explicit modes across four categories — **Center** (`ID`,
+  `OD`, `Inside`, `Outside`), **Edge** (`X+`, `X−`, `Y+`, `Y−`), **Corner** (`BL`, `BR`, `TL`,
+  `TR`), and **Inspect** (`Angle`, `Dist`, `Z`) — plus a configurable `Probe / Tip Ø` (default
+  `2.54` mm / `0.100"`) and `Gauge / Block Z` (default `0` mm), persisted with the active mode in
+  {manualPrefs} ([T3]). XY modes record independent work XY touch snapshots (stored in mm, rejecting
+  duplicate taps within `0.005` mm so changing an axis in the DRO does not alter earlier touches)
+  and render a live 2D diagram showing shaded material walls/circles/half-planes/corners, each
+  recorded touch as a scaled probe-tip circle tangent to the wall, the live green probe-tip circle
+  tracking the machine, and an illustrative schematic before any points are recorded:
   - `ID` (bore) / `OD` (boss): requires 3+ points (3 points = exact circumcircle; 4+ points =
     geometric least-squares fit with per-point residuals, RMS/max error, and worst-outlier
     highlighting when `maxError > 0.02` mm). Wall radius offsets by `±Tip Ø / 2` (`+` for `ID`,
@@ -42,11 +43,23 @@
     Ø / 2`, matching the probe approach / material side) and render the shaded material half-plane;
     2+ points average the edge and report parallelism spread; enables `Set X0`/`Go X Edge` or
     `Set Y0`/`Go Y Edge`.
-  - `Set X0 Y0` / `Set X0` / `Set Y0` (`#center-zero`, `Idle` only) sends `G10 L20 P0` for the
-    measured axis/axes in active units ([C1]) without moving the machine and shifts recorded points
-    into the new origin.
-  - `Go Center` / `Go X` / `Go Y` / `Go X Edge` / `Go Y Edge` (`#center-go`, `Idle` only) confirms
-    first (moving at current Z) and sends `G90 G0` for the measured axis/axes ([C1]).
+  - `BL` / `BR` / `TL` / `TR` (part corners): 2 points touching one X wall and one Y wall in any
+    order automatically identify each wall and offset by `(±Tip Ø / 2, ±Tip Ø / 2)`, rendering the
+    shaded corner quadrant and enabling `Set X0 Y0` and `Go Corner`.
+  - `Angle` (tramming): 2+ points fit the edge line and display skew angle from the nearest cardinal
+    axis, runout per `100` mm (or per `in`), span, and straightness deviation (for 3+ points);
+    read-only (`Set` and `Go` disabled).
+  - `Dist` (2-point caliper): 1 point shows live `Dist`, `ΔX`, `ΔY` and angle to the current
+    machine position; 2 points lock the measurement and also display `ID / OD` spans (`±Tip Ø`);
+    read-only (`Set` and `Go` disabled).
+  - `Z` (surface touch-off): renders an XZ side view with live `Work Z` and optional gauge-block /
+    feeler thickness presets (`0`, `0.10` mm / `0.004"`, `25.4` mm / `1.000"`); `Set Z0` (`Idle`
+    only) sends `G10 L20 P0 Z<offset>` (`Go` disabled).
+  - `Set X0 Y0` / `Set X0` / `Set Y0` / `Set Z0` (`#center-zero`, `Idle` only) sends `G10 L20 P0`
+    for the measured axis/axes in active units ([C1]) without moving the machine and shifts recorded
+    XY points into the new origin.
+  - `Go Center` / `Go X` / `Go Y` / `Go X Edge` / `Go Y Edge` / `Go Corner` (`#center-go`, `Idle`
+    only) confirms first (moving at current Z) and sends `G90 G0` for the measured axis/axes ([C1]).
   Timing: queued command (+ `?`).
   Order: confirmation precedes `Go` motion; `Set` zero sends immediately.
   Overlap: actions disabled unless a valid center exists and {machineState} is `Idle`; locked while

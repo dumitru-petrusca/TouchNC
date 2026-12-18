@@ -31,6 +31,7 @@ interface Stored {
   clearance: number
   centerTipDia?: number
   centerMode?: CenterMode
+  centerZOffset?: number
 }
 
 function loadStored(): Stored {
@@ -46,9 +47,10 @@ function loadStored(): Stored {
       clearance: typeof s.clearance == 'number' ? s.clearance : 5,
       centerTipDia: typeof s.centerTipDia == 'number' && s.centerTipDia >= 0 ? s.centerTipDia : DEFAULT_TIP_DIA_MM,
       centerMode,
+      centerZOffset: typeof s.centerZOffset == 'number' && s.centerZOffset >= 0 ? s.centerZOffset : 0,
     };
   } catch (e) {
-    return {op: MDI, values: {}, millValues: {}, millSubTab: 'geometry', clearance: 5, centerTipDia: DEFAULT_TIP_DIA_MM, centerMode: 'id'};
+    return {op: MDI, values: {}, millValues: {}, millSubTab: 'geometry', clearance: 5, centerTipDia: DEFAULT_TIP_DIA_MM, centerMode: 'id', centerZOffset: 0};
   }
 }
 

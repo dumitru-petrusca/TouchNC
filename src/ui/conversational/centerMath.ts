@@ -1,20 +1,9 @@
 /**
- * Pure 2D measurement geometry (no DOM) supporting 8 modes:
- *  - Centers:
- *    - `id` (Bore): 3+ points -> circumcircle (3) or geometric least-squares circle (4+);
- *      bore wall sits outside probe centers (`wallRadius = centerRadius + tipR`).
- *    - `od` (Boss): 3+ points -> circle fit; boss wall sits inside probe centers
- *      (`wallRadius = max(0, centerRadius - tipR)`).
- *    - `inside` (Inner walls / pocket): 2 points -> opposing parallel planes along the dominant
- *      axis (`wallLo = lo - tipR`, `wallHi = hi + tipR`); 4 points (perpendicular second pair)
- *      -> rectangular pocket bounded by 4 inner walls with both X and Y centers.
- *    - `outside` (Outer walls / block): 2 points -> solid slab between two outer planes
- *      (`wallLo = lo + tipR`, `wallHi = hi - tipR`); 4 points -> solid rectangular block.
- *  - Edges (1+ points; 2+ points average the edge and report parallelism spread):
- *    - `edge-x+`: probe moves +X into wall (material on +X side) -> `edge = mean(x) + tipR`.
- *    - `edge-x-`: probe moves -X into wall (material on -X side) -> `edge = mean(x) - tipR`.
- *    - `edge-y+`: probe moves +Y into wall (material on +Y side) -> `edge = mean(y) + tipR`.
- *    - `edge-y-`: probe moves -Y into wall (material on -Y side) -> `edge = mean(y) - tipR`.
+ * Pure 2D/Z measurement geometry (no DOM) supporting 15 modes across 4 categories:
+ *  - Center: `id`, `od`, `inside`, `outside`
+ *  - Edge: `edge-x+`, `edge-x-`, `edge-y+`, `edge-y-`
+ *  - Corner: `corner-bl`, `corner-br`, `corner-tl`, `corner-tr`
+ *  - Inspect / Z: `angle`, `distance`, `z-surface`
  */
 
 export interface CenterPoint {
@@ -23,7 +12,9 @@ export interface CenterPoint {
 }
 
 export type EdgeMode = 'edge-x+' | 'edge-x-' | 'edge-y+' | 'edge-y-';
-export type CenterMode = 'id' | 'od' | 'inside' | 'outside' | EdgeMode;
+export type CornerMode = 'corner-bl' | 'corner-br' | 'corner-tl' | 'corner-tr';
+export type InspectMode = 'angle' | 'distance' | 'z-surface';
+export type CenterMode = 'id' | 'od' | 'inside' | 'outside' | EdgeMode | CornerMode | InspectMode;
 export type PlaneAxis = 'x' | 'y';
 
 /** Default edge-finder / probe tip diameter: 0.100" = 2.54 mm. */
@@ -31,6 +22,19 @@ export const DEFAULT_TIP_DIA_MM = 2.54;
 
 export function isEdgeMode(mode: CenterMode): mode is EdgeMode {
   return mode == 'edge-x+' || mode == 'edge-x-' || mode == 'edge-y+' || mode == 'edge-y-';
+}
+
+export function isCornerMode(mode: CenterMode): mode is CornerMode {
+  return mode == 'corner-bl' || mode == 'corner-br' || mode == 'corner-tl' || mode == 'corner-tr';
+}
+
+export function cornerMaterialSigns(mode: CornerMode): {sx: 1 | -1; sy: 1 | -1} {
+  switch (mode) {
+    case 'corner-bl': return {sx: 1, sy: 1};   // material in +X, +Y
+    case 'corner-br': return {sx: -1, sy: 1};  // material in -X, +Y
+    case 'corner-tl': return {sx: 1, sy: -1};  // material in +X, -Y
+    case 'corner-tr': return {sx: -1, sy: -1}; // material in -X, -Y
+  }
 }
 
 export interface PlanePairFit {
@@ -93,6 +97,49 @@ export type CenterFitResult =
       spread: number;
       /** Signed per-point deviation from the mean edge coordinate along `axis`. */
       residuals: number[];
+    }
+  | {
+      kind: 'corner';
+      mode: CornerMode;
+      sx: 1 | -1;
+      sy: 1 | -1;
+      cornerX: number;
+      cornerY: number;
+      ambiguous: boolean;
+    }
+  | {
+      kind: 'angle';
+      /** Line anchor (centroid of points) and unit direction vector `(ux, uy)` (pointing +X or +Y). */
+      ox: number;
+      oy: number;
+      ux: number;
+      uy: number;
+      /** Dominant reference axis (`'x'` if closer to horizontal, `'y'` if closer to vertical). */
+      refAxis: PlaneAxis;
+      /** Line angle in degrees `[-90, 90]` relative to +X. */
+      angleDeg: number;
+      /** Signed skew angle in degrees `[-45, 45]` from `refAxis`. */
+      skewDeg: number;
+      /** Runout in mm per 100 mm along `refAxis`. */
+      runoutPer100: number;
+      /** Span along `refAxis` (mm). */
+      span: number;
+      /** Max perpendicular deviation from the fitted line (0 for 2 points). */
+      maxDeviation: number;
+    }
+  | {
+      kind: 'distance';
+      p0: CenterPoint;
+      p1: CenterPoint;
+      dx: number;
+      dy: number;
+      dist: number;
+      angleDeg: number;
+      idSpan: number;
+      odSpan: number;
+    }
+  | {
+      kind: 'z-surface';
     };
 
 /** Angular arc span (degrees) covered by points around `(cx, cy)`: `360 - maxGap`. */
@@ -133,6 +180,136 @@ function fitEdgeMode(
     position: mean + materialSign * tipR,
     spread: max - min,
     residuals: coords.map(c => c - mean),
+  };
+}
+
+function fitCornerMode(
+  points: readonly CenterPoint[],
+  probeDia: number,
+  mode: CornerMode,
+): CenterFitResult {
+  if (points.length < 2) {
+    return { kind: 'need-points', mode, count: points.length, needed: 2 };
+  }
+  const {sx, sy} = cornerMaterialSigns(mode);
+  const [p0, p1] = points;
+  const xIdx = sx > 0 ? (p0.x <= p1.x ? 0 : 1) : (p0.x >= p1.x ? 0 : 1);
+  const yIdx = sy > 0 ? (p0.y <= p1.y ? 0 : 1) : (p0.y >= p1.y ? 0 : 1);
+  const tipR = Math.max(0, probeDia) / 2;
+  const touchX = points[xIdx].x;
+  const touchY = points[yIdx].y;
+  const ambiguous = xIdx == yIdx || Math.abs(p0.x - p1.x) < 1e-4 || Math.abs(p0.y - p1.y) < 1e-4;
+  return {
+    kind: 'corner',
+    mode,
+    sx,
+    sy,
+    cornerX: touchX + sx * tipR,
+    cornerY: touchY + sy * tipR,
+    ambiguous,
+  };
+}
+
+function fitAngleMode(points: readonly CenterPoint[]): CenterFitResult {
+  const n = points.length;
+  if (n < 2) {
+    return { kind: 'need-points', mode: 'angle', count: n, needed: 2 };
+  }
+  let ox = 0, oy = 0;
+  for (const p of points) {
+    ox += p.x;
+    oy += p.y;
+  }
+  ox /= n;
+  oy /= n;
+
+  let ux: number, uy: number;
+  if (n == 2) {
+    const dx = points[1].x - points[0].x;
+    const dy = points[1].y - points[0].y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-9) {
+      return { kind: 'need-points', mode: 'angle', count: 1, needed: 2 };
+    }
+    ux = dx / len;
+    uy = dy / len;
+  } else {
+    // Total least-squares (principal eigenvector of 2x2 covariance matrix)
+    let sxx = 0, syy = 0, sxy = 0;
+    for (const p of points) {
+      const dx = p.x - ox, dy = p.y - oy;
+      sxx += dx * dx;
+      syy += dy * dy;
+      sxy += dx * dy;
+    }
+    const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+    ux = Math.cos(theta);
+    uy = Math.sin(theta);
+  }
+
+  const refAxis: PlaneAxis = Math.abs(ux) >= Math.abs(uy) ? 'x' : 'y';
+  if (refAxis == 'x' && ux < 0) {
+    ux = -ux;
+    uy = -uy;
+  } else if (refAxis == 'y' && uy < 0) {
+    ux = -ux;
+    uy = -uy;
+  }
+
+  let angleDeg = Math.atan2(uy, ux) * (180 / Math.PI);
+  if (angleDeg > 90) angleDeg -= 180;
+  if (angleDeg < -90) angleDeg += 180;
+
+  const skewRad = refAxis == 'x' ? Math.atan2(uy, ux) : Math.atan2(ux, uy);
+  const skewDeg = skewRad * (180 / Math.PI);
+  const runoutPer100 = Math.abs(Math.tan(skewRad)) * 100;
+
+  let minProj = Infinity, maxProj = -Infinity, maxDeviation = 0;
+  for (const p of points) {
+    const dx = p.x - ox, dy = p.y - oy;
+    const proj = dx * ux + dy * uy;
+    const perp = Math.abs(-dx * uy + dy * ux);
+    if (proj < minProj) minProj = proj;
+    if (proj > maxProj) maxProj = proj;
+    if (perp > maxDeviation) maxDeviation = perp;
+  }
+
+  return {
+    kind: 'angle',
+    ox,
+    oy,
+    ux,
+    uy,
+    refAxis,
+    angleDeg,
+    skewDeg,
+    runoutPer100,
+    span: maxProj - minProj,
+    maxDeviation,
+  };
+}
+
+function fitDistanceMode(points: readonly CenterPoint[], probeDia: number): CenterFitResult {
+  if (points.length < 2) {
+    return { kind: 'need-points', mode: 'distance', count: points.length, needed: 2 };
+  }
+  const p0 = points[0];
+  const p1 = points[points.length - 1];
+  const dx = p1.x - p0.x;
+  const dy = p1.y - p0.y;
+  const dist = Math.hypot(dx, dy);
+  const angleDeg = Math.atan2(dy, dx) * (180 / Math.PI);
+  const d = Math.max(0, probeDia);
+  return {
+    kind: 'distance',
+    p0,
+    p1,
+    dx,
+    dy,
+    dist,
+    angleDeg,
+    idSpan: dist + d,
+    odSpan: Math.max(0, dist - d),
   };
 }
 
@@ -352,12 +529,24 @@ function fitCircleMode(
   };
 }
 
-/** Fits the active measurement mode (`id`, `od`, `inside`, `outside`, or `edge-x+/x-/y+/y-`) to `points` in mm. */
+/** Fits the active measurement mode to `points` in mm. */
 export function fitCenter(
   points: readonly CenterPoint[],
   probeDia = DEFAULT_TIP_DIA_MM,
   mode: CenterMode = 'id',
 ): CenterFitResult {
+  if (mode == 'z-surface') {
+    return { kind: 'z-surface' };
+  }
+  if (mode == 'angle') {
+    return fitAngleMode(points);
+  }
+  if (mode == 'distance') {
+    return fitDistanceMode(points, probeDia);
+  }
+  if (isCornerMode(mode)) {
+    return fitCornerMode(points, probeDia, mode);
+  }
   if (isEdgeMode(mode)) {
     return fitEdgeMode(points, probeDia, mode);
   }

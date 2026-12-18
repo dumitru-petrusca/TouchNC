@@ -72,6 +72,51 @@ describe('[R173] fitCenter pure geometry', () => {
     if (ym.kind == 'edge') expect(ym.position).toBeCloseTo(18.73, 5);
   });
 
+  test('4 corner modes automatically assign X/Y walls regardless of touch order', () => {
+    // Part BL corner at (10, 20), Tip Ø = 2.54 mm (R = 1.27 mm)
+    // Left wall touch at (8.73, 28), Front wall touch at (18, 18.73) — test both orders
+    const bl1 = fitCenter([{x: 8.73, y: 28}, {x: 18, y: 18.73}], DEFAULT_TIP_DIA_MM, 'corner-bl');
+    const bl2 = fitCenter([{x: 18, y: 18.73}, {x: 8.73, y: 28}], DEFAULT_TIP_DIA_MM, 'corner-bl');
+    for (const c of [bl1, bl2]) {
+      expect(c).toMatchObject({kind: 'corner', sx: 1, sy: 1, ambiguous: false});
+      if (c.kind == 'corner') {
+        expect(c.cornerX).toBeCloseTo(10, 5);
+        expect(c.cornerY).toBeCloseTo(20, 5);
+      }
+    }
+
+    // Part TR corner at (50, 40): right wall touch at (51.27, 32), back wall touch at (42, 41.27)
+    const tr = fitCenter([{x: 51.27, y: 32}, {x: 42, y: 41.27}], DEFAULT_TIP_DIA_MM, 'corner-tr');
+    expect(tr).toMatchObject({kind: 'corner', sx: -1, sy: -1, ambiguous: false});
+    if (tr.kind == 'corner') {
+      expect(tr.cornerX).toBeCloseTo(50, 5);
+      expect(tr.cornerY).toBeCloseTo(40, 5);
+    }
+  });
+
+  test('angle mode computes skew, runout per 100 mm, and multi-point straightness', () => {
+    const a = fitCenter([{x: 0, y: 0}, {x: 100, y: 0.5}], DEFAULT_TIP_DIA_MM, 'angle');
+    expect(a.kind).toBe('angle');
+    if (a.kind == 'angle') {
+      expect(a.refAxis).toBe('x');
+      expect(a.skewDeg).toBeCloseTo(Math.atan2(0.5, 100) * 180 / Math.PI, 4);
+      expect(a.runoutPer100).toBeCloseTo(0.5, 4);
+      expect(a.maxDeviation).toBeCloseTo(0, 6);
+    }
+  });
+
+  test('distance mode computes ΔX, ΔY, distance, angle, and ID/OD spans', () => {
+    const d = fitCenter([{x: 10, y: 20}, {x: 13, y: 24}], 4, 'distance');
+    expect(d.kind).toBe('distance');
+    if (d.kind == 'distance') {
+      expect(d.dx).toBeCloseTo(3, 5);
+      expect(d.dy).toBeCloseTo(4, 5);
+      expect(d.dist).toBeCloseTo(5, 5);
+      expect(d.idSpan).toBeCloseTo(9, 5);
+      expect(d.odSpan).toBeCloseTo(1, 5);
+    }
+  });
+
   test('Inside and Outside 2-point modes compute opposing wall positions and single-axis center', () => {
     // 20 mm wide slot centered at X=50 with 2.54 mm (0.1") tip -> touches at 41.27 and 58.73
     const inside = fitCenter([{x: 41.27, y: 5}, {x: 58.73, y: 5}], DEFAULT_TIP_DIA_MM, 'inside');
@@ -278,6 +323,53 @@ describe('[U81] [R173] CenterPanel UI', () => {
     const okBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent == 'Yes') as HTMLButtonElement;
     okBtn.click();
     expect(sent()).toEqual(['G10 L20 P0 X-2', 'G90 G0 Y18']);
+  });
+
+  test('[R173] Corner BL mode zeroes X0 Y0 at the corner and Go Corner moves XY', () => {
+    // Tip Ø = 4 mm (R = 2 mm); part BL corner at (10, 20)
+    (document.getElementById('center-cat-corner') as HTMLButtonElement).click();
+    expect(store.centerMode).toBe('corner-bl');
+    recordAt(8, 28);   // left wall -> cornerX = 8 + 2 = 10
+    recordAt(18, 18);  // front wall -> cornerY = 18 + 2 = 20
+    expect(document.getElementById('center-result')!.textContent).toContain('X 10.00');
+    expect(document.getElementById('center-result')!.textContent).toContain('Y 20.00');
+
+    // Currently at (18, 18): Set X0 Y0 sends G10 L20 P0 X8 Y-2 so (10, 20) becomes (0, 0)
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    expect(sent()).toEqual(['G10 L20 P0 X8 Y-2']);
+
+    (document.getElementById('center-go') as HTMLButtonElement).click();
+    const okBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent == 'Yes') as HTMLButtonElement;
+    okBtn.click();
+    expect(sent()).toEqual(['G10 L20 P0 X8 Y-2', 'G90 G0 X0 Y0']);
+  });
+
+  test('[R173] Angle, Distance (live caliper), and Z Surface touch-off modes work end-to-end', () => {
+    // Angle mode
+    (document.getElementById('center-cat-inspect') as HTMLButtonElement).click();
+    expect(store.centerMode).toBe('angle');
+    recordAt(0, 0);
+    recordAt(100, 1);
+    expect(document.getElementById('center-result')!.textContent).toContain('1.000 mm / 100 mm');
+    expect((document.getElementById('center-zero') as HTMLButtonElement).disabled).toBe(true);
+
+    // Distance mode with live preview from P1
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    (document.getElementById('center-mode-distance') as HTMLButtonElement).click();
+    recordAt(0, 0);
+    processMachineState('<Idle|MPos:3,4,0|FS:0,0|WCO:0,0,0>');
+    panel.refreshLive();
+    expect(document.getElementById('center-result')!.textContent).toContain('5.00 mm');
+
+    // Z Surface touch-off mode with 25.4 mm (1") gauge block preset
+    (document.getElementById('center-mode-z-surface') as HTMLButtonElement).click();
+    expect((document.getElementById('center-zero') as HTMLButtonElement).disabled).toBe(false);
+    expect((document.getElementById('center-go') as HTMLButtonElement).disabled).toBe(true);
+    const blockBtn = Array.from(document.getElementById('center-z-presets')!.querySelectorAll('button'))
+      .find(b => b.textContent!.includes('25.4')) as HTMLButtonElement;
+    blockBtn.click();
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    expect(sent()).toEqual(['G10 L20 P0 Z25.4']);
   });
 
   test('[R173] rejects duplicate touch at same coordinates and allows deleting a bad point', () => {

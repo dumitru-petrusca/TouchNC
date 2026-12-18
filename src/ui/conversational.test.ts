@@ -343,7 +343,7 @@ describe('Manual page: MDI mode and persistence', () => {
     localStorage.setItem('touchnc.manual', '{not json');
     build();
     expect(stored()).toEqual({
-      op: 'mdi', values: {}, millValues: {}, millSubTab: 'geometry', clearance: 5, centerTipDia: 2.54, centerMode: 'id',
+      op: 'mdi', values: {}, millValues: {}, millSubTab: 'geometry', clearance: 5, centerTipDia: 2.54, centerMode: 'id', centerZOffset: 0,
     });
 
     load();
