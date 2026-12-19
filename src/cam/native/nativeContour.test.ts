@@ -683,6 +683,24 @@ describe('nativeContour ([R115], [R116], [R132], [R159])', () => {
 
   const bodyStepPath = path.resolve(__dirname, '../../../models/Body.STEP');
   const testBody = fs.existsSync(bodyStepPath) ? test : test.skip;
+  const topStepPath = path.resolve(__dirname, '../../../models/Top.STEP');
+  const testTop = fs.existsSync(topStepPath) ? test : test.skip;
+
+  testTop('[E116] [R115] Top.STEP curved open edge (faces 9/14): one open pass per level, entered in air, no ramps', async () => {
+    const bytes = new Uint8Array(fs.readFileSync(topStepPath));
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const occt = await require('occt-import-js')();
+    const model = buildStepModel(occt.ReadStepFile(bytes, null), 'Top.STEP', 'local');
+    const {setup} = setupFromModel(model, {
+      stock: {shape: 'box', mode: 'auto', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0},
+    });
+    const res = await generateOk({
+      op: contourOp({faceIds: [], edgeFaces: [[9, 14]], side: 'outside', depthMm: 12.7, stepdownMm: 3.175, stockToLeaveMm: 0.2}),
+      tool: flatTool(6.35), setup, model,
+    });
+    expect(res.message).toMatch(/0 loop\(s\) \+ 1 open path\(s\)/);
+    expect(res.message ?? '').not.toMatch(/ramped/);
+  });
 
   testBody('[R115] [R116] Body.STEP bayonet recess (Face 29, tube Ø84.8/Ø59.1, T1 6.35 mm): inside finish contour, 0 errors, nothing cut under the lugs', async () => {
     const occt = await occtImportJs();

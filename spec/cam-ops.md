@@ -13,11 +13,16 @@
   stock or inside a tube bore, after a lead-in of at most `2` tool diameters) and otherwise ramps
   down along the path at `5°`; an open pass (open edge chain or single wall) is extended along its
   end tangents until the whole cutter is outside the stock (at most `2 × D + 10 mm`, never into the
-  part), so it plunges in air and leaves the stock completely; invalid face or edge ids return an
-  error.
+  part), so it plunges in air and leaves the stock completely; where a curved path's chord grazes the
+  part's clearance band by a sliver, the path is kept whole when the bridge stays within `0.04 mm` of
+  the tool-radius clearance, instead of splitting into a second pass that must ramp in; invalid face
+  or edge ids return an error.
   - [E115] ([R115]): an open wall of a `40 × 30` box in `46 × 30` stock (the wall ends at the stock's
     `±Y` sides), `Ø6` flat → the pass at `X23` runs from `Y ≥ 18` to `Y ≤ −18`, plunging in air with
     no ramped entries (it ramped zig-zag at each end before).
+  - [E116] ([R115]): the user's `Top.STEP` curved open edge (faces `9`/`14`, `Ø6.35` flat, `12.7 mm`
+    deep, `3.175 mm` stepdown) → `1` open path per level with no ramped entries (it split into `2`
+    paths with `4` zig-zag ramps before), gouge `0`.
   - [E52] ([R115]): a `contour` operation using `New · 6mm flat 3FL` resolves diameter `6 mm` and
     generates; one using `custom endmill` (no diameter) returns an error naming the operation.
 - [R116] In the Electron desktop app, the CAM top bar (`#cam-file-bar`, right-aligned) shows a

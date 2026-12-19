@@ -1635,7 +1635,26 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
           if (head) off.unshift(head);
           if (tail) off.push(tail);
         }
-        for (const piece of clipPolylineOutside(off, fRings)) {
+        // Re-join pieces split by a sliver where a polyline chord grazes the clearance band: the bridge is
+        // kept when it stays within the gouge tolerance of the part (no gouge deeper than AIR_TOL).
+        const rawPieces = clipPolylineOutside(off, fRings);
+        const pieces: Pt2[][] = [];
+        const bridgeOK = (a: Pt2, b: Pt2): boolean => {
+          const L = dist2(a, b);
+          if (L > toolDia) return false;
+          const k = Math.max(2, Math.ceil(L / 0.05));
+          for (let j = 0; j <= k; j++) {
+            const x = a[0] + ((b[0] - a[0]) * j) / k, y = a[1] + ((b[1] - a[1]) * j) / k;
+            if (sRings.contains(x, y) || sRings.dist(x, y) < rOff - 2 * AIR_TOL) return false;
+          }
+          return true;
+        };
+        for (const pc of rawPieces) {
+          const prev = pieces[pieces.length - 1];
+          if (prev && bridgeOK(prev[prev.length - 1], pc[0])) prev.push(...pc);
+          else pieces.push([...pc]);
+        }
+        for (const piece of pieces) {
           if (polylineLength(piece, false) < 0.1) continue;
           const segs = mergeCollinear(fitStretch(piece, allowedOpen));
           const path = makeSegPath(segs.length > 0 ? segs : fitArcs2D(piece, false, ARC_TOL), false);
