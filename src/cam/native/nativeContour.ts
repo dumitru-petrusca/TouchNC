@@ -1611,10 +1611,30 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
         [Math.max(fb.max[0], 1e4) + M, Math.max(fb.max[1], 1e4) + M], [Math.min(fb.min[0], -1e4) - M, Math.max(fb.max[1], 1e4) + M],
       ];
       const allowedOpen = [big, ...fRings.rings];
+      // Open edges usually end where the wall meets the stock side: extend the offset path along its end
+      // tangents until the whole cutter is outside the stock, so it enters and leaves in air ([R115]).
+      const extendEnd = (a: Pt2, b: Pt2): Pt2 | null => {
+        const L = dist2(a, b);
+        if (L < 1e-9) return null;
+        const u: Pt2 = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+        const step = Math.max(0.1, Math.min(0.25, R / 4));
+        for (let t = step; t <= 2 * toolDia + 10; t += step) {
+          const q: Pt2 = [b[0] + u[0] * t, b[1] + u[1] * t];
+          if (fRings.contains(q[0], q[1])) return null;   // the part is in the way: keep the edge end
+          if (stockAir(q[0], q[1])) return t <= step + 1e-9 && stockAir(b[0], b[1]) ? null : q;
+        }
+        return null;
+      };
       for (const ch of openChains) {
         // climb: material on the right, i.e. air on the left of travel
         const pts = ch.airLeft == climb ? ch.pts : [...ch.pts].reverse();
         const off = offsetOpenPolyline(pts, rOff, climb);
+        if (off.length >= 2) {
+          const head = extendEnd(off[1], off[0]);
+          const tail = extendEnd(off[off.length - 2], off[off.length - 1]);
+          if (head) off.unshift(head);
+          if (tail) off.push(tail);
+        }
         for (const piece of clipPolylineOutside(off, fRings)) {
           if (polylineLength(piece, false) < 0.1) continue;
           const segs = mergeCollinear(fitStretch(piece, allowedOpen));

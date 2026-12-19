@@ -11,7 +11,13 @@
   material in the way, otherwise the op fails (`…covered by part material above Z…`); an inside
   contour without targets cuts only through-holes; the tool plunges only in known air (outside the
   stock or inside a tube bore, after a lead-in of at most `2` tool diameters) and otherwise ramps
-  down along the path at `5°`; invalid face or edge ids return an error.
+  down along the path at `5°`; an open pass (open edge chain or single wall) is extended along its
+  end tangents until the whole cutter is outside the stock (at most `2 × D + 10 mm`, never into the
+  part), so it plunges in air and leaves the stock completely; invalid face or edge ids return an
+  error.
+  - [E115] ([R115]): an open wall of a `40 × 30` box in `46 × 30` stock (the wall ends at the stock's
+    `±Y` sides), `Ø6` flat → the pass at `X23` runs from `Y ≥ 18` to `Y ≤ −18`, plunging in air with
+    no ramped entries (it ramped zig-zag at each end before).
   - [E52] ([R115]): a `contour` operation using `New · 6mm flat 3FL` resolves diameter `6 mm` and
     generates; one using `custom endmill` (no diameter) returns an error naming the operation.
 - [R116] In the Electron desktop app, the CAM top bar (`#cam-file-bar`, right-aligned) shows a

@@ -662,6 +662,25 @@ describe('nativeContour ([R115], [R116], [R132], [R159])', () => {
     expect(cutting.every(m => m.y1 <= m.y0 + 1e-6)).toBe(true);
   });
 
+  test('[E115] [R115] an open wall ending at the stock sides extends past both ends: plunges in air, no zig-zag ramp', async () => {
+    const model = makeBox(40, 30, 10);
+    const {setup, stockBox} = setupFromModel(model, {
+      stock: {shape: 'box', mode: 'fixed', lengthMm: 46, widthMm: 30, heightMm: 10, marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0},
+    });
+    const wall = getWorkFaces(model, setup).find(f => f.normal && f.normal[0] > 0.99)!;
+    const tool = flatTool(6);
+    const res = await generateOk({op: contourOp({faceIds: [wall.id], stepdownMm: 5}), tool, setup, model});
+    const {gm, errors} = runAndValidate(setup, stockBox, tool, res);
+    expect(errors).toEqual([]);
+    expect(res.message ?? '').not.toMatch(/ramped/);
+    expect(materialPlunges(gm, stockBox.top, (_x, y) => Math.abs(y) >= 15 + 3 - 0.02)).toEqual([]);
+    const cutting = gm.moves.filter(m => m.kind != MoveKind.Rapid && m.z1 < -0.01 && Math.abs(m.z0 - m.z1) < 1e-6);
+    for (const m of cutting) expect(m.x1).toBeCloseTo(23, 3);
+    const ys = cutting.flatMap(m => [m.y0, m.y1]);
+    expect(Math.max(...ys)).toBeGreaterThanOrEqual(18 - 0.02);  // starts with the whole cutter off the stock
+    expect(Math.min(...ys)).toBeLessThanOrEqual(-18 + 0.02);    // and leaves it completely at the far end
+  });
+
   const bodyStepPath = path.resolve(__dirname, '../../../models/Body.STEP');
   const testBody = fs.existsSync(bodyStepPath) ? test : test.skip;
 
