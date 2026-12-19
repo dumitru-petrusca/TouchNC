@@ -35,14 +35,12 @@
   `[0.36, 0.39, 0.44]`, machined floors depth-ramped from light blue `[0.60, 0.84, 0.97]` to deep
   blue `[0.08, 0.24, 0.62]`.
 - [P7] (removed 2026-12-16: replaced by [P8])
-- [P8] **Cutting load chart** ([R165], [R166], [R168]): power bars `#2f74d0`, the part of
-  a bar above the spindle limit `#d93636`, a dashed `#d93636` limit line, operation bands shaded
+- [P8] **Cutting load chart** ([R165], [R166]): power bars `#2f74d0`, operation bands shaded
   alternately `rgba(128,128,128,0.10)` and `0.24`, and a `2` px magenta `#d400d4` cursor. [U74] row
   markers ramp green `[0.20, 0.72, 0.29]` at `0 W`, yellow `[0.98, 0.82, 0.15]` at half and red
-  `[0.86, 0.15, 0.15]` at the limit (without one, the 99th percentile of move power) and above.
+  `[0.86, 0.15, 0.15]` at the 99th percentile of move power and above.
   - [E101] (removed 2026-12-16: replaced by [P8])
-  - [E105] ([P8]): limit `100 W`, a move at `150 W` → its bar is blue up to the limit line and red
-    from `100` to `150 W`; the gauge reads it on red.
+  - [E105] (removed 2026-12-19: [P8] has no spindle limit)
 - [P5] **Program lock visual state:** while `body.programRunning` is set, elements with
   `data-unsafe-while-running` dim to `opacity: 0.4` with `pointer-events: none`, except DRO work
   positions (`.btn.wpos`, which stay at full `opacity: 1` as plain readable values inside their axis

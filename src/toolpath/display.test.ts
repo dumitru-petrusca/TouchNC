@@ -74,7 +74,7 @@ jest.mock('../ui/numpad', () => {
 
 import type {GCodeFile} from '../events/eventbus';
 import {loadCss} from './cutLoad';
-import {LIMIT_KEY, moveAtTime} from './loadChart';
+import {moveAtTime} from './loadChart';
 
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
@@ -1056,7 +1056,7 @@ describe('live simulation playback bar [U71] [R156] [R157]', () => {
   });
 });
 
-describe('cutting load chart and hot spots [R165] [R166] [R167] [R168]', () => {
+describe('cutting load chart and hot spots [R165] [R166] [R167]', () => {
   const PROGRAM = (tool: string) => [
     '(STOCK L=100 W=50 H=10)',
     `(TOOL T1 TYPE=${tool} D=10)`,
@@ -1104,17 +1104,16 @@ describe('cutting load chart and hot spots [R165] [R166] [R167] [R168]', () => {
     const controls = root.querySelector('#sim-controls') as HTMLElement;
     const chart = root.querySelector('#load-chart') as HTMLElement;
     const hot = root.querySelector('#load-hot-spots') as HTMLButtonElement;
-    const limit = root.querySelector('#load-limit') as HTMLButtonElement;
     const status = root.querySelector('#load-chart-status') as HTMLElement;
     const scrub = root.querySelector('#sim-scrub') as HTMLElement;
     expect(root.querySelector('#sim-load-chart')).toBeNull();  // no Load button: the chart is always there
     expect(root.querySelector('#sim-load')).toBeNull();
     expect(root.querySelector('#load-chart-op')).toBeNull();
-    // one panel: chart first, then the controls row: playback buttons, Hot spots, Limit, Done, then op/time and status
+    // one panel: chart first, then the controls row: playback buttons, Hot spots, Done, then op/time and status
     expect(bar.children[0]).toBe(chart);
     expect(bar.children[1]).toBe(controls);
     const ids = [...controls.children].map(e => e.id);
-    expect(ids).toEqual(['sim-prev-op', 'sim-play', 'sim-next-op', 'sim-speed', 'load-hot-spots', 'load-limit', 'sim-reset',
+    expect(ids).toEqual(['sim-prev-op', 'sim-play', 'sim-next-op', 'sim-speed', 'load-hot-spots', 'sim-reset',
       'sim-scrub', 'sim-info', 'load-chart-status']);
     expect(chart.style.display).toBe('');
     expect(viewer.reservedBottom).toBeGreaterThan(54);
@@ -1123,7 +1122,6 @@ describe('cutting load chart and hot spots [R165] [R166] [R167] [R168]', () => {
     expect(status.textContent).toBe('Computing load\u2026');
     expect(scrub.style.display).toBe('');  // scrubber until the chart has data
     expect(hot.style.display).toBe('none');
-    expect(limit.style.display).toBe('');
     options.onProgress(0.42);
     expect(status.textContent).toBe('Computing load\u2026 42%');
     resolve(undefined);
@@ -1190,32 +1188,6 @@ describe('cutting load chart and hot spots [R165] [R166] [R167] [R168]', () => {
     // leaving the chart shows the playback op and time again
     canvas.dispatchEvent(new MouseEvent('pointerleave'));
     expect(info.textContent).toContain(' \u00b7 ');
-  });
-
-  test('[E104] [R168] the limit is edited with the numpad, stored in localStorage and kept after a reload', async () => {
-    mockSimulateGrid.mockImplementation((model: any) => Promise.resolve(gridMesh(model)));
-    const first = await mounted(BALL_SLOT);
-    await runSimulation();
-    const limitBtn = first.root.querySelector('#load-limit') as HTMLButtonElement;
-    expect(limitBtn.textContent).toBe('Set limit');
-    limitBtn.click();
-    expect(mockNumpad.last.get()).toBe('');
-    mockNumpad.last.set('100');
-    expect(limitBtn.textContent).toBe('Limit 100 W');
-    expect(localStorage.getItem(LIMIT_KEY)).toBe('100');
-
-    document.body.replaceChildren();
-    const second = await mounted(BALL_SLOT);
-    const again = second.root.querySelector('#load-limit') as HTMLButtonElement;
-    expect(again.textContent).toBe('Limit 100 W');
-    again.click();
-    expect(mockNumpad.last.get()).toBe('100');
-    mockNumpad.last.set('');
-    expect(again.textContent).toBe('Set limit');
-    expect(localStorage.getItem(LIMIT_KEY)).toBeNull();
-    again.click();
-    mockNumpad.last.set('-5');
-    expect(localStorage.getItem(LIMIT_KEY)).toBeNull();
   });
 
   test('[E100] [R165] the chart\'s Hot spots button lists the hot spots; a row jumps playback to that move', async () => {

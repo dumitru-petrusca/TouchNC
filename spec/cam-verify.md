@@ -40,19 +40,18 @@
     `#step-sim-back`.
 - [R170] The CAM simulation panel [U80] is the panel of [U71] ([R165]–[R169]) with ids prefixed
   `step-`: [U77] (`#step-load-chart`) on top, then playback buttons, `#step-sim-speed`, `Hot spots`
-  (`#step-load-hot-spots`), the limit (`#step-load-limit`), `Done` (`#step-sim-reset`), `Stock`,
+  (`#step-load-hot-spots`), `Done` (`#step-sim-reset`), `Stock`,
   `Toolpath`, `Back to model` ([R119]), `#step-sim-scrub`, `#step-sim-info` and
   `#step-load-chart-status`. Without cuts only `Stock`, `Toolpath` and `Back to model` show. While
   it is shown, the 3D view fits the model in the area above it.
 - [R171] [U80]'s loads are those of the simulated G-code on the setup's stock in the plan's
   `material` ([R161]): from the stock simulation when it used the height grid, otherwise computed
-  in the background as in [R167]; a preview shown again from the [R133] cache keeps its loads. The
-  limit is the one of [R168] (same `localStorage` key).
+  in the background as in [R167]; a preview shown again from the [R133] cache keeps its loads.
   - [E106] ([R170], [R171]): `Simulate` on a two-op plan in `304 stainless` shows
     `#step-load-chart` above the controls with `Stock`, `Toolpath` and `Back to model` right after
     `Done`; the loads are computed with `kc = 2.5`, showing `Computing load… 50%` until done; `Hot
-    spots` then lists the pocket cut (`90 W`) first; setting the limit to `80` stores `80`; `Back to
-    model` hides the panel; simulating again shows the loads without computing them again.
+    spots` then lists the pocket cut (`90 W`) first; `Back to model` hides the panel; simulating
+    again shows the loads without computing them again.
 - [R160] Cutting load: the height grid ([R56]) records per move the removed volume `V` (mm³: drops
   of the cells it lowers inside the stock, times the cell area) and the duration `t` from its feed
   (rapids at the rapid rate), giving MRR `V / t` (mm³/min), power `P = V / t × kc` (W, [R161]; `0`

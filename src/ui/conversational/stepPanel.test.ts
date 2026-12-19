@@ -1286,9 +1286,8 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     }
   });
 
-  test('[E106] [R170] [R171] [R165] [R166] [R168] [R169] the CAM simulation panel is the Program tab\'s panel with Stock, Toolpath and Back to model after Done', async () => {
+  test('[E106] [R170] [R171] [R165] [R166] [R169] the CAM simulation panel is the Program tab\'s panel with Stock, Toolpath and Back to model after Done', async () => {
     setStepParserForTests(async () => roundedOcctResult);
-    localStorage.setItem('touchnc.spindleLimitW', '500');
     const {StepPanel} = require('./stepPanel');
     const panel = new StepPanel();
     document.body.append(panel.fileBar, panel.previewElement, panel.setup);
@@ -1367,7 +1366,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect(bar.children[0]).toBe(chart);
       expect(bar.children[1]).toBe(controls);
       expect([...controls.children].map(e => e.id)).toEqual([
-        'step-sim-prev-op', 'step-sim-play', 'step-sim-next-op', 'step-sim-speed', 'step-load-hot-spots', 'step-load-limit',
+        'step-sim-prev-op', 'step-sim-play', 'step-sim-next-op', 'step-sim-speed', 'step-load-hot-spots',
         'step-sim-reset', 'step-sim-stock', 'step-sim-paths', 'step-sim-back', 'step-sim-scrub', 'step-sim-info',
         'step-load-chart-status',
       ]);
@@ -1394,16 +1393,6 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect(status.textContent).toBe('');
       expect(hot.style.display).toBe('');
       expect(scrub.style.display).toBe('none');  // the chart replaces the scrubber
-
-      // the limit is the Program tab's: same storage key, edited with the numpad
-      const limit = document.getElementById('step-load-limit')!;
-      expect(limit.textContent).toBe('Limit 500 W');
-      limit.click();
-      for (const key of ['Backspace', 'Backspace', 'Backspace', '8', '0', 'Enter']) {
-        window.dispatchEvent(new KeyboardEvent('keydown', {key}));
-      }
-      expect(limit.textContent).toBe('Limit 80 W');
-      expect(localStorage.getItem('touchnc.spindleLimitW')).toBe('80');
 
       // Hot spots: worst first; a row pauses and jumps playback to that move
       hot.click();

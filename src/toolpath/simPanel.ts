@@ -1,6 +1,5 @@
 import {css, cssClass, setToggled} from '../ui/commonStyles';
 import {panel, unsafeWhileRunning} from '../ui/ui';
-import {Numpad, NumpadType} from '../ui/numpad';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {button} from '../ui/button';
 import {Icon, svgIcon} from '../ui/icons';
@@ -11,11 +10,11 @@ import {MAX_GRID_CELL, MAX_GRID_CELLS} from './simMethod';
 import {DEFAULT_RAPID, formatDuration, RapidRates} from './jobTime';
 import {SimPlayer, SimPlayerState, SimViewer} from './simPlayer';
 import {formatMrr, formatWatts, hotSpots, loadCss, Material, materialKc, MoveLoads} from './cutLoad';
-import {chartData, LoadChart, loadLimit, saveLimit} from './loadChart';
+import {chartData, LoadChart} from './loadChart';
 
 /**
  * The simulation panel ([U71], [R156], [R165]–[R169]; on the CAM tab [U80], [R170], [R171]): the load chart
- * on top and the playback controls below (Prev/Play/Next, speed, Hot spots, Limit, Done, any extra
+ * on top and the playback controls below (Prev/Play/Next, speed, Hot spots, Done, any extra
  * buttons of the host, the scrubber fallback, op/time readout and load status). It owns the
  * {@link SimPlayer}, computes the cutting loads of the program it plays (or takes them from the
  * host's simulation), and opens the Hot spots dialog.
@@ -55,9 +54,6 @@ export const SIM_BAR_HEIGHT = 54;
 /** Height (px) the load chart adds to the panel ([R166]). */
 export const CHART_HEIGHT = 84;
 
-/** The limit is shared by every panel ([R168]): a change in one shows in the others. */
-const limitEvents = typeof EventTarget != 'undefined' ? new EventTarget() : undefined;
-
 export class SimPanel {
   /** The panel (`#<prefix>sim-bar`). */
   readonly element: HTMLElement
@@ -87,8 +83,6 @@ export class SimPanel {
   private loadToken = 0
   /** True while the host's 3D (grid) stock simulation, which brings the loads with it, is running. */
   private pending = false
-  /** The user's spindle power limit (W) ([R168]). */
-  private limit: number | undefined = loadLimit()
 
   constructor(private readonly options: SimPanelOptions) {
     const p = options.idPrefix ?? '';
@@ -97,7 +91,6 @@ export class SimPanel {
       onChange: state => this.render(state),
       onExit: options.onExit,
     });
-    const limitBtn = button(`${p}load-limit`, '', 'Spindle power limit: tap to change', () => this.editLimit(), '', chartLimitBtnClass);
     this.hotSpotsBtn = button(`${p}load-hot-spots`, 'Hot spots', 'Moves with the highest cutting load', () => this.openHotSpots(), '', simPanelButtonClass);
     this.hotSpotsBtn.style.display = 'none';
     this.chart = new LoadChart({
@@ -106,16 +99,10 @@ export class SimPanel {
         this.hoverOp = name;
         this.render();
       },
-    }, limitBtn, {
+    }, {
       panel: chartPanelClass.name, status: chartStatusClass.name,
       plot: chartPlotClass.name, canvas: chartCanvasClass.name, cursor: chartCursorClass.name,
     }, p);
-    this.chart.setLimit(this.limit);
-    limitEvents?.addEventListener('change', () => {
-      this.limit = loadLimit();
-      this.chart.setLimit(this.limit);
-      this.render();
-    });
 
     const bar = document.createElement('div');
     bar.id = `${p}sim-bar`;
@@ -155,11 +142,11 @@ export class SimPanel {
     const controls = unsafeWhileRunning(document.createElement('div'));
     controls.id = `${p}sim-controls`;
     controls.className = simControlsClass.name;
-    controls.append(this.prevBtn, this.playBtn, this.nextBtn, this.speedBtn, this.hotSpotsBtn, limitBtn, this.resetBtn,
+    controls.append(this.prevBtn, this.playBtn, this.nextBtn, this.speedBtn, this.hotSpotsBtn, this.resetBtn,
       ...this.extras, this.scrub, this.info, this.chart.status);
     this.controls = controls;
     bar.append(this.chart.element, controls);
-    this.playbackEls = [this.prevBtn, this.playBtn, this.nextBtn, this.speedBtn, this.hotSpotsBtn, limitBtn, this.resetBtn,
+    this.playbackEls = [this.prevBtn, this.playBtn, this.nextBtn, this.speedBtn, this.hotSpotsBtn, this.resetBtn,
       this.scrub, this.info, this.chart.status];
     this.element = bar;
   }
@@ -280,18 +267,6 @@ export class SimPanel {
     });
   }
 
-  /** Edits the spindle power limit with the numpad; blank or 0 clears it ([R168]). */
-  private editLimit() {
-    new Numpad(NumpadType.FLOAT, () => this.limit ? '' + this.limit : '', s => {
-      const v = Number(s);
-      this.limit = s.trim() != '' && isFinite(v) && v > 0 ? v : undefined;
-      saveLimit(this.limit);
-      this.chart.setLimit(this.limit);
-      this.render();
-      limitEvents?.dispatchEvent(new Event('change'));
-    });
-  }
-
   /** The worst moves by load ([R165]); tapping one jumps live playback to it. */
   private openHotSpots() {
     const loads = this.player.moveLoads, model = this.player.program;
@@ -322,7 +297,7 @@ export class SimPanel {
         shell.close();
         this.player.jumpToMove(s.moveIndex);
       }, '', hotSpotRowClass);
-      row.style.borderLeft = `0.5em solid ${loadCss(s.power, this.limit ?? loads.scaleMax)}`;
+      row.style.borderLeft = `0.5em solid ${loadCss(s.power, loads.scaleMax)}`;
       body.append(row);
     }
   }
@@ -496,18 +471,6 @@ const chartStatusClass = cssClass("loadChartStatus", css`
   white-space: nowrap;
   color: var(--muted);
   font-size: 1.3rem;
-  font-variant-numeric: tabular-nums;
-`)
-
-const chartLimitBtnClass = cssClass("loadChartLimit", css`
-  width: auto;
-  height: 36px;
-  padding: 0 8px;
-  flex-shrink: 0;
-  border-radius: 4px;
-  font-size: 1.3rem;
-  white-space: nowrap;
-  color: #d93636;
   font-variant-numeric: tabular-nums;
 `)
 

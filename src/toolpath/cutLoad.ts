@@ -91,11 +91,8 @@ export function buildMoveLoads(model: GCodeModel, volume: Float64Array, seconds:
   return {material, volume, seconds, mrr, power, engagement, scaleMax: loadScaleMax(power, volume)};
 }
 
-/** The colour scale's top (W): the 99th percentile of the power of moves removing material, or `limit`; at least 1 W. */
-export function loadScaleMax(power: ArrayLike<number>, volume?: ArrayLike<number>, limit?: number): number {
-  if (limit && limit > 0) {
-    return limit;
-  }
+/** The colour scale's top (W): the 99th percentile of the power of moves removing material; at least 1 W. */
+export function loadScaleMax(power: ArrayLike<number>, volume?: ArrayLike<number>): number {
   const values: number[] = [];
   for (let i = 0; i < power.length; i++) {
     if (power[i] > 0 && (!volume || volume[i] > 0)) {

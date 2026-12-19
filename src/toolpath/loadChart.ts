@@ -3,45 +3,16 @@ import {JobTime} from './jobTime';
 import {formatWatts, MoveLoads} from './cutLoad';
 
 /**
- * Cutting load strip chart ([R166]–[R168]): estimated spindle power over the playback timeline, with
- * shaded bands per operation, a cursor following playback, tap/drag to seek, and the user's spindle
- * power limit as a horizontal line with the peaks above it in red ([P8]).
+ * Cutting load strip chart ([R166], [R167], [P8]): estimated spindle power over the playback timeline,
+ * with shaded bands per operation, a cursor following playback and tap/drag to seek.
  */
 
 export const CHART_COLORS = {
   bar: '#2f74d0',
-  over: '#d93636',
-  limit: '#d93636',
   bandA: 'rgba(128, 128, 128, 0.10)',
   bandB: 'rgba(128, 128, 128, 0.24)',
   cursor: '#d400d4',
 };
-
-/** localStorage key of the spindle power limit (W). */
-export const LIMIT_KEY = 'touchnc.spindleLimitW';
-
-/** The saved spindle power limit (W), if any. */
-export function loadLimit(): number | undefined {
-  try {
-    const v = Number(localStorage.getItem(LIMIT_KEY));
-    return isFinite(v) && v > 0 ? v : undefined;
-  } catch (e) {
-    return undefined;
-  }
-}
-
-/** Saves the spindle power limit; undefined (or not positive) clears it. */
-export function saveLimit(watts: number | undefined) {
-  try {
-    if (watts && watts > 0 && isFinite(watts)) {
-      localStorage.setItem(LIMIT_KEY, String(watts));
-    } else {
-      localStorage.removeItem(LIMIT_KEY);
-    }
-  } catch (e) {
-    // no storage: the limit lasts until the page reloads
-  }
-}
 
 export interface OpBand {
   name: string
@@ -117,9 +88,9 @@ export function chartColumns(data: ChartData, width: number): Float32Array {
   return cols;
 }
 
-/** Top of the chart's power axis: 10 % above the peak or the limit, whichever is higher. */
-export function chartTop(data: ChartData, limit?: number): number {
-  return Math.max(1, Math.max(data.peak, limit ?? 0) * 1.1);
+/** Top of the chart's power axis: 10 % above the peak. */
+export function chartTop(data: ChartData): number {
+  return Math.max(1, data.peak * 1.1);
 }
 
 /** The subset of CanvasRenderingContext2D the chart uses (lets tests record the drawing). */
@@ -139,17 +110,17 @@ export interface ChartContext {
 }
 
 /**
- * Draws the chart into a w × h area ([R166], [R168], [P8]): alternating operation bands, one bar per
- * column of `columns` (the part above `limit` red), and the dashed limit line.
+ * Draws the chart into a w × h area ([R166], [P8]): alternating operation bands and one bar per
+ * column of `columns`.
  */
-export function drawLoadChart(ctx: ChartContext, data: ChartData, columns: Float32Array, w: number, h: number, limit?: number) {
+export function drawLoadChart(ctx: ChartContext, data: ChartData, columns: Float32Array, w: number, h: number) {
   ctx.clearRect(0, 0, w, h);
   const total = data.total || 1;
   data.bands.forEach((b, k) => {
     ctx.fillStyle = k % 2 ? CHART_COLORS.bandB : CHART_COLORS.bandA;
     ctx.fillRect(b.t0 / total * w, 0, Math.max(1, (b.t1 - b.t0) / total * w), h);
   });
-  const top = chartTop(data, limit);
+  const top = chartTop(data);
   const y = (p: number) => h - p / top * h;
   const cw = w / columns.length;
   for (let c = 0; c < columns.length; c++) {
@@ -157,23 +128,8 @@ export function drawLoadChart(ctx: ChartContext, data: ChartData, columns: Float
     if (p <= 0) {
       continue;
     }
-    const normal = limit ? Math.min(p, limit) : p;
     ctx.fillStyle = CHART_COLORS.bar;
-    ctx.fillRect(c * cw, y(normal), Math.max(1, cw), h - y(normal));
-    if (limit && p > limit) {
-      ctx.fillStyle = CHART_COLORS.over;
-      ctx.fillRect(c * cw, y(p), Math.max(1, cw), y(limit) - y(p));
-    }
-  }
-  if (limit) {
-    ctx.strokeStyle = CHART_COLORS.limit;
-    ctx.lineWidth = 1;
-    ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    ctx.moveTo(0, Math.round(y(limit)) + 0.5);
-    ctx.lineTo(w, Math.round(y(limit)) + 0.5);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.fillRect(c * cw, y(p), Math.max(1, cw), h - y(p));
   }
   ctx.fillStyle = CHART_COLORS.bar;
   ctx.font = '11px sans-serif';
@@ -188,22 +144,20 @@ export interface LoadChartHooks {
 }
 
 /**
- * The chart panel: canvas and cursor ([R166]). The host places `status` and the limit button
- * ([R168]) in the playback bar and shows the operation under the pointer via `hooks.hover`.
+ * The chart panel: canvas and cursor ([R166]). The host places `status` in the playback bar and
+ * shows the operation under the pointer via `hooks.hover`.
  */
 export class LoadChart {
   readonly element: HTMLElement
   readonly canvas: HTMLCanvasElement
   readonly cursor: HTMLElement
   readonly status: HTMLElement
-  readonly limitButton: HTMLButtonElement
   private data?: ChartData
-  private limit?: number
   private dragging = false
   private interactive = true
 
   /** `idPrefix` goes before the element ids (`load-chart`, …), e.g. `step-` on the CAM tab ([R170]). */
-  constructor(private readonly hooks: LoadChartHooks, limitButton: HTMLButtonElement, className: Record<string, string>,
+  constructor(private readonly hooks: LoadChartHooks, className: Record<string, string>,
               idPrefix = '') {
     this.element = document.createElement('div');
     this.element.id = `${idPrefix}load-chart`;
@@ -211,7 +165,6 @@ export class LoadChart {
     this.status = document.createElement('span');
     this.status.id = `${idPrefix}load-chart-status`;
     this.status.className = className.status;
-    this.limitButton = limitButton;
     const plot = document.createElement('div');
     plot.className = className.plot;
     this.canvas = document.createElement('canvas');
@@ -283,12 +236,6 @@ export class LoadChart {
     return this.data;
   }
 
-  setLimit(watts: number | undefined) {
-    this.limit = watts;
-    this.limitButton.textContent = watts ? `Limit ${formatWatts(watts)}` : 'Set limit';
-    this.redraw();
-  }
-
   setStatus(text: string) {
     this.status.textContent = text;
   }
@@ -330,6 +277,6 @@ export class LoadChart {
       ctx.clearRect(0, 0, w, h);
       return;
     }
-    drawLoadChart(ctx, this.data, chartColumns(this.data, w), w, h, this.limit);
+    drawLoadChart(ctx, this.data, chartColumns(this.data, w), w, h);
   }
 }

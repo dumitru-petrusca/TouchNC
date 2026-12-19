@@ -135,7 +135,7 @@ describe('material kc [R161]', () => {
 });
 
 describe('gauge colours [P8]', () => {
-  test('[E105] [P8] green → yellow → red ramp up to the scale top (the limit), red above it', () => {
+  test('[P8] green → yellow → red ramp up to the scale top, red above it', () => {
     expect(near(loadColor(0, 280), LOAD_COLORS.low)).toBe(true);
     expect(near(loadColor(140, 280), LOAD_COLORS.mid)).toBe(true);
     expect(near(loadColor(280, 280), LOAD_COLORS.high)).toBe(true);
@@ -145,13 +145,12 @@ describe('gauge colours [P8]', () => {
     expect(near(loadColor(-5, 280), LOAD_COLORS.low)).toBe(true);
   });
 
-  test('[P8] scale top without a limit: 99th percentile of the power of moves removing material, a limit, at least 1 W', () => {
+  test('[P8] scale top: 99th percentile of the power of moves removing material, at least 1 W', () => {
     const power = Float32Array.from({length: 200}, (_, i) => i + 1);  // 1..200 W
     expect(loadScaleMax(power)).toBe(198);
     // moves without volume are ignored
     const volume = Float64Array.from({length: 200}, (_, i) => i < 100 ? 1 : 0);
     expect(loadScaleMax(power, volume)).toBe(99);
-    expect(loadScaleMax(power, undefined, 500)).toBe(500);
     expect(loadScaleMax(new Float32Array(3))).toBe(1);
     // one outlier does not set the scale
     const spiky = Float32Array.from({length: 300}, (_, i) => i == 7 ? 10000 : 100);

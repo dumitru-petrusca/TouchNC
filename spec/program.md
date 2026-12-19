@@ -19,14 +19,14 @@
 | [U33] | Layer visibility toggles | `Show toolpaths` | [R53] |
 | [U34] | Stock simulation toggle | `Show the stock after material removal` | [R55], [R56] |
 | [U35] | Stock settings dialog | `Stock and simulation settings` | [R54], [R55], [R56], [R57] |
-| [U71] | Simulation playback bar | `#sim-bar` | [R155], [R156], [R157], [R165], [R166], [R167], [R168], [R169], [R170], [R171] |
+| [U71] | Simulation playback bar | `#sim-bar` | [R155], [R156], [R157], [R165], [R166], [R167], [R169], [R170], [R171] |
 | [U72] | (removed 2026-12-16: replaced by [R166]) |  |  |
 | [U73] | (removed 2026-12-16: load gauge dropped) |  |  |
-| [U74] | Hot spots dialog | `Hot spots` | [R165], [R167], [R168] |
+| [U74] | Hot spots dialog | `Hot spots` | [R165], [R167] |
 | [U75] | (removed 2026-12-16: replaced by [R166]) |  |  |
 | [U76] | (removed 2026-12-16: the load chart is always shown) |  |  |
-| [U77] | Load chart | `#load-chart` | [R157], [R165], [R166], [R167], [R168], [R169], [R170], [R171] |
-| [U78] | Spindle limit button | `#load-limit` | [R166], [R168] |
+| [U77] | Load chart | `#load-chart` | [R157], [R165], [R166], [R167], [R169], [R170], [R171] |
+| [U78] | (removed 2026-12-19: spindle limit dropped) |  |  |
 | [U79] | Hot spots button | `#load-hot-spots` | [R165], [R166], [R167] |
 
 ## Behavior
@@ -244,8 +244,8 @@
   - [E100] ([R165]): [E95] → `Line 5 · 140 W · 12000 mm³/min · ae 100%` then `Line 4 · 79 W · …`;
     tapping line 5 puts the cutter at `X10 Y25 Z-2` with playback paused.
 - [R166] [U71] is one panel: [U77] on top and the controls row below: playback buttons, `#sim-speed`,
-  [U79], [U78], `#sim-reset`, then `#sim-info` and `#load-chart-status`. [U77] plots `P` (y, `0` to `10 %` above the peak
-  or the limit) against playback time (x, [R156]): the highest `P` per pixel column as bars,
+  [U79], `#sim-reset`, then `#sim-info` and `#load-chart-status`. [U77] plots `P` (y, `0` to `10 %` above the peak)
+  against playback time (x, [R156]): the highest `P` per pixel column as bars,
   operations as shaded bands, and a cursor at the playback time while playback is active. Tapping or
   dragging on it jumps playback to the start of the move at that time. [U77] hides when loads are not
   available ([R167]).
@@ -267,12 +267,8 @@
   Failure: a failed computation shows `Load not available`; playback is unaffected.
   - [E103] ([R167]): loading a 2.5D program starts the height grid, [U71] shows
     `Computing load… 0%` … and then the chart replaces `#sim-scrub` and [U79] appears.
-- [R168] [U78] (in [U71]) reads `Limit <W> W` (or `Set limit`); tapping it
-  opens the float numpad ([R38]) to set the spindle power limit (blank or `0` clears it), stored in
-  `localStorage['touchnc.spindleLimitW']`. With a limit, [U77] draws it as a line and the part of
-  each bar above it red ([P8]), and [U74] rows ramp up to it.
-  - [E104] ([R168]): entering `100` → [U78] reads `Limit 100 W`, `touchnc.spindleLimitW` is `100`,
-    bars above `100 W` turn red, and a reload keeps the limit.
+- [R168] (removed 2026-12-19: spindle power limit dropped)
+- [E104] (removed 2026-12-19: spindle power limit dropped)
 
 ## Flows
 ### [F3] Load, validate, run and override an SD card CNC program

@@ -3,8 +3,7 @@ import {buildModel} from './gcodeModel';
 import {estimateJobTime} from './jobTime';
 import {buildMoveLoads} from './cutLoad';
 import {
-  CHART_COLORS, chartColumns, ChartContext, chartData, chartTop, drawLoadChart, LIMIT_KEY, LoadChart, loadLimit,
-  moveAtTime, opBands, saveLimit,
+  CHART_COLORS, chartColumns, ChartContext, chartData, chartTop, drawLoadChart, LoadChart, moveAtTime, opBands,
 } from './loadChart';
 
 const ORIGIN = new Coordinate(0, 0, 5);
@@ -105,16 +104,15 @@ describe('load chart data [R166]', () => {
     expect(Math.max(...chartColumns(setup({}).data, 10))).toBe(0);
   });
 
-  test('[R166] [R168] the power axis reaches 10 % above the peak or the limit', () => {
+  test('[R166] the power axis reaches 10 % above the peak', () => {
     const {data} = setup({5: 100});
     expect(chartTop(data)).toBeCloseTo(110, 6);
-    expect(chartTop(data, 200)).toBeCloseTo(220, 6);
     expect(chartTop(setup({}).data)).toBe(1);
   });
 });
 
-describe('load chart drawing [R166] [R168] [P8]', () => {
-  test('[R166] [P8] alternating op bands, blue bars, no limit line without a limit', () => {
+describe('load chart drawing [R166] [P8]', () => {
+  test('[R166] [P8] alternating op bands, blue bars only, no line', () => {
     const {data} = setup({5: 40, 10: 120});
     const {ctx, rects, lines} = recorder();
     drawLoadChart(ctx, data, chartColumns(data, 50), 500, 100);
@@ -123,46 +121,8 @@ describe('load chart drawing [R166] [R168] [P8]', () => {
     expect(bands[0].x).toBe(0);
     expect(bands[1].x + bands[1].w).toBeCloseTo(500, 6);
     expect(rects.some(r => r.color == CHART_COLORS.bar)).toBe(true);
-    expect(rects.some(r => r.color == CHART_COLORS.over)).toBe(false);
+    expect(rects.every(r => [CHART_COLORS.bar, CHART_COLORS.bandA, CHART_COLORS.bandB].includes(r.color as string))).toBe(true);
     expect(lines).toHaveLength(0);
-  });
-
-  test('[E105] [R168] [P8] with a limit: dashed limit line, the part of a bar above it red', () => {
-    const {data} = setup({5: 40, 10: 150});
-    const {ctx, rects, lines} = recorder();
-    drawLoadChart(ctx, data, chartColumns(data, 50), 500, 100, 100);
-    // top of the axis: 165 W over 100 px; the limit at y = 100 - 100 / 165 * 100
-    const yLimit = 100 - 100 / 165 * 100;
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({color: CHART_COLORS.limit, dashed: true});
-    expect(Math.abs(lines[0].y - yLimit)).toBeLessThan(1);
-    const red = rects.filter(r => r.color == CHART_COLORS.over);
-    expect(red.length).toBeGreaterThan(0);
-    for (const r of red) {
-      expect(r.y + r.h).toBeCloseTo(yLimit, 6);                // from the limit line …
-      expect(r.y).toBeCloseTo(100 - 150 / 165 * 100, 6);        // … up to 150 W
-    }
-    // blue never goes above the limit; the 40 W bars stay blue only
-    for (const r of rects.filter(r => r.color == CHART_COLORS.bar && r.h > 0)) {
-      expect(r.y).toBeGreaterThanOrEqual(yLimit - 1e-6);
-    }
-  });
-});
-
-describe('spindle limit storage [R168]', () => {
-  beforeEach(() => localStorage.clear());
-
-  test('[E104] [R168] the limit persists in localStorage; blank, 0 or negative clears it', () => {
-    expect(loadLimit()).toBeUndefined();
-    saveLimit(1500);
-    expect(localStorage.getItem(LIMIT_KEY)).toBe('1500');
-    expect(loadLimit()).toBe(1500);
-    saveLimit(0);
-    expect(localStorage.getItem(LIMIT_KEY)).toBeNull();
-    saveLimit(-3);
-    expect(loadLimit()).toBeUndefined();
-    localStorage.setItem(LIMIT_KEY, 'abc');
-    expect(loadLimit()).toBeUndefined();
   });
 });
 
@@ -170,13 +130,12 @@ describe('LoadChart panel [R166]', () => {
   function panel() {
     const seek = jest.fn();
     const hover = jest.fn();
-    const limit = document.createElement('button');
-    const chart = new LoadChart({seek, hover}, limit, {
+    const chart = new LoadChart({seek, hover}, {
       panel: 'p', status: 's', plot: 'pl', canvas: 'c', cursor: 'cu',
     });
     document.body.appendChild(chart.element);
     chart.canvas.getBoundingClientRect = () => ({left: 0, width: 400, top: 0, height: 80, right: 400, bottom: 80, x: 0, y: 0, toJSON() {}}) as DOMRect;
-    return {chart, seek, hover, limit};
+    return {chart, seek, hover};
   }
 
   let errorSpy: jest.SpyInstance;
@@ -185,7 +144,7 @@ describe('LoadChart panel [R166]', () => {
 
   test('[R166] cursor position, op name under the pointer, seek on tap and drag only while pressed', () => {
     const {data, timeline, model} = setup({5: 40});
-    const {chart, seek, hover, limit} = panel();
+    const {chart, seek, hover} = panel();
     chart.setCursor(1);
     expect(chart.cursor.style.display).toBe('none');  // no data yet
     chart.canvas.dispatchEvent(new MouseEvent('pointerdown', {clientX: 10}));
@@ -211,10 +170,6 @@ describe('LoadChart panel [R166]', () => {
     chart.canvas.dispatchEvent(new MouseEvent('pointerleave'));
     expect(hover).toHaveBeenLastCalledWith(undefined);
 
-    chart.setLimit(1500);
-    expect(limit.textContent).toBe('Limit 1500 W');
-    chart.setLimit(undefined);
-    expect(limit.textContent).toBe('Set limit');
     chart.setStatus('Computing load\u2026 10%');
     expect(chart.status.textContent).toBe('Computing load\u2026 10%');
   });
