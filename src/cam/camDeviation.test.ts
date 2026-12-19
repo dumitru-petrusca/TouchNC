@@ -113,6 +113,34 @@ describe('Deviation verdicts (camDeviation.ts)', () => {
     });
   });
 
+  test('[E111] [R129] residual a later op leaves after cutting into an earlier op\'s faces keeps the earlier op passing and counts against the later op', () => {
+    const ops = [op(), op({id: 3, name: 'Bayonet 1 undercut slot', type: 'slot'})];
+    const small = {id: 3, name: 'Bayonet 1 undercut slot', percent: 7, robustMaxMm: 5.2, maxMm: 5.2, residualPercent: 0.1, residualMaxMm: 0.086};
+    const reportSmall: CamLeftoverReport = {checked: true, operations: [
+      leftOp({robustMaxMm: 0.009, maxMm: 5.2, robustExcessMm: 0.009, leftForLater: [small]}),
+      leftOp({id: 3, name: 'Bayonet 1 undercut slot'}),
+    ]};
+    const [a1, a2] = buildDeviations(ops, [ok, {...ok, id: 3}], gouge(), reportSmall);
+    expect(a1).toMatchObject({verdict: 'pass', note: '5.20 mm left for op 2 (Bayonet 1 undercut slot), 0.09 mm still left after it'});
+    // 0.1% of op 1's samples is within the 1% outlier allowance: the slot is not blamed either
+    expect(a2.verdict).toBe('pass');
+    expect(a2.inherited).toBeUndefined();
+
+    const big = {...small, residualPercent: 5, residualMaxMm: 0.65};
+    const reportBig: CamLeftoverReport = {checked: true, operations: [
+      leftOp({robustMaxMm: 0.009, maxMm: 5.2, robustExcessMm: 0.009, leftForLater: [big]}),
+      leftOp({id: 3, name: 'Bayonet 1 undercut slot'}),
+    ]};
+    const [b1, b2] = buildDeviations(ops, [ok, {...ok, id: 3}], gouge(), reportBig);
+    expect(b1.verdict).toBe('pass');
+    expect(b2).toMatchObject({
+      verdict: 'leftover',
+      reason: expect.stringContaining('leaves 0.65 mm on faces of op 1'),
+      inherited: [{opId: 1, percent: 5, residualMaxMm: 0.65}],
+    });
+    expect(deviationForAgent(b2)).toMatchObject({leftOnEarlierOpsFaces: [{opId: 1, residualMaxMm: 0.65}]});
+  });
+
   test('[R130] plan-level verdict: gouge from any op, robust leftover after all operations, or unchecked', () => {
     const plan = (o: Record<string, unknown> = {}) => ({
       opIds: [1, 5], toleranceMm: 0.02, checked: true, samples: 2673, resolutionMm: 1, maxMm: 0.153, robustMaxMm: 0.145,

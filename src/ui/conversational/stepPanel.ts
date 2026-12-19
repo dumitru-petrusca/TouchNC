@@ -1203,7 +1203,12 @@ export class StepPanel {
       }
       for (const l of d.leftover?.leftForLater ?? []) {
         const pos = this.plan.operations.findIndex(o => o.id == l.id);
-        rows.push([`Left for op ${pos >= 0 ? pos + 1 : l.id}`, `\u2192 ${len(l.robustMaxMm)} (${l.name})`]);
+        const rest = (l.residualMaxMm ?? 0) > d.toleranceMm ? `, ${len(l.residualMaxMm!)} still left` : '';
+        rows.push([`Left for op ${pos >= 0 ? pos + 1 : l.id}`, `\u2192 ${len(l.robustMaxMm)} (${l.name})${rest}`]);
+      }
+      for (const inh of d.inherited ?? []) {
+        const pos = this.plan.operations.findIndex(o => o.id == inh.opId);
+        rows.push([`Left on op ${pos >= 0 ? pos + 1 : inh.opId}`, `${len(inh.residualMaxMm)} (${inh.opName})`]);
       }
       if (d.note) rows.push(['Note', d.note]);
       if (rows.length > 0) {

@@ -72,6 +72,10 @@ export interface CamLeftForLater {
   percent: number
   robustMaxMm: number
   maxMm: number
+  /** Share (% of this op's samples) still over tolerance after the later op cut into them ([R129]). */
+  residualPercent?: number
+  /** Robust max excess still left after the later op cut into them; counts against that later op. */
+  residualMaxMm?: number
 }
 
 /** Final in-process stock of all operations vs the union of their target faces ([R130]). */
@@ -98,6 +102,8 @@ export interface OpDeviation {
   leftover?: CamLeftoverOp
   /** Material left for later operations, e.g. `3.70 mm left for op 3 (Cut slots)` ([R129]). */
   note?: string
+  /** Residual this operation leaves on earlier operations' faces after cutting into them ([R129]). */
+  inherited?: Array<{ opId: number, opName: string, percent: number, residualMaxMm: number }>
 }
 
 /** Plan-level verdict of one setup after all its operations ([R130]). */
@@ -193,10 +199,15 @@ export function deviationVerdict(
   const note = later.length > 0
       ? later.map(l => {
         const pos = positionOf(l.id);
-        return `${fmt(l.robustMaxMm)} mm left for op ${pos ?? l.id} (${l.name})`;
+        const rest = (l.residualMaxMm ?? 0) > tol ? `, ${fmt(l.residualMaxMm!)} mm still left after it` : '';
+        return `${fmt(l.robustMaxMm)} mm left for op ${pos ?? l.id} (${l.name})${rest}`;
       }).join('; ')
       : undefined;
-  const extra = {gouge: g, ...(lOp ? {leftover: lOp} : {}), ...(note ? {note} : {})};
+  // residual this op leaves where it cut into earlier ops' faces ([R129])
+  const inherited = (leftover?.operations ?? []).flatMap(o => o.id == op.id ? [] : (o.leftForLater ?? [])
+      .filter(l => l.id == op.id && (l.residualPercent ?? 0) > OUTLIER_PERCENT && (l.residualMaxMm ?? 0) > tol)
+      .map(l => ({opId: o.id, opName: o.name, percent: l.residualPercent!, residualMaxMm: l.residualMaxMm!})));
+  const extra = {gouge: g, ...(lOp ? {leftover: lOp} : {}), ...(note ? {note} : {}), ...(inherited.length ? {inherited} : {})};
 
   if (volume > 1e-3 && depth > tol) {
     return {...base, verdict: 'gouge', reason: `gouges the part ${depth.toFixed(3)} mm deep (${volume.toFixed(2)} mm³)`, ...extra};
@@ -211,6 +222,14 @@ export function deviationVerdict(
 
   const reason = leftoverRule(lOp, tol);
   if (reason) return {...base, verdict: 'leftover', reason, ...extra};
+  if (inherited.length > 0) {
+    const worst = inherited.reduce((a, b) => b.residualMaxMm > a.residualMaxMm ? b : a);
+    const pos = positionOf(worst.opId);
+    return {
+      ...base, verdict: 'leftover', ...extra,
+      reason: `leaves ${fmt(worst.residualMaxMm)} mm on faces of op ${pos ?? worst.opId} (${worst.opName}) where it cuts (rest material: use a smaller or shaped tool)`,
+    };
+  }
   return {...base, verdict: 'pass', ...extra};
 }
 
@@ -285,6 +304,7 @@ export function deviationForAgent(d: OpDeviation): Record<string, unknown> {
     verdict: d.verdict,
     ...(d.reason ? {reason: d.reason} : {}),
     ...(d.note ? {note: d.note} : {}),
+    ...(d.inherited ? {leftOnEarlierOpsFaces: d.inherited} : {}),
     toleranceMm: d.toleranceMm,
     ...(d.gouge ? {gouge: {maxDepthMm: d.gouge.maxDepthMm, volumeMm3: d.gouge.volumeMm3, locations: d.gouge.locations}} : {}),
     ...(d.leftover ? {leftover: leftoverForAgent(d.leftover)} : {}),

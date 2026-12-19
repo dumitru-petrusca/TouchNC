@@ -1877,8 +1877,11 @@ export const leftoverCheckNativeOps: NativeLeftoverCheck = async (ops, bands, se
         over[i] = excess[i] > rec.tol ? 1 : 0;
         under[i] = excess[i] < -rec.tol ? 1 : 0;
       }
-      // attribution to later operations: add their bands one operation at a time ([R129])
+      // attribution to later operations ([R129]): add their bands one operation at a time. A sample
+      // is handed to the first later op that brings it within tolerance, or else to the last later op
+      // that cuts into it (removes more than the tolerance); any residual then counts against that op.
       const resolvedBy = new Int32Array(S.n).fill(-1);
+      const cutBy = new Int32Array(S.n).fill(-1);
       const st: RayState = {t: 0, shrink: 0, order: -1};
       const t2 = Float64Array.from(t), s2 = Float64Array.from(shrink), o2 = Int32Array.from(order);
       for (let j = k + 1; j < records.length; j++) {
@@ -1887,6 +1890,7 @@ export const leftoverCheckNativeOps: NativeLeftoverCheck = async (ops, bands, se
         if (!pending) break;
         for (let i = 0; i < S.n; i++) {
           if (!over[i] || resolvedBy[i] >= 0) continue;
+          const before = Math.max(0, t2[i] - s2[i]);
           st.t = t2[i];
           st.shrink = s2[i];
           st.order = o2[i];
@@ -1894,11 +1898,19 @@ export const leftoverCheckNativeOps: NativeLeftoverCheck = async (ops, bands, se
           t2[i] = st.t;
           s2[i] = st.shrink;
           o2[i] = st.order;
-          if (Math.max(0, t2[i] - s2[i]) - S.X[i] <= rec.tol) resolvedBy[i] = j;
+          const after = Math.max(0, t2[i] - s2[i]);
+          if (before - after > rec.tol) cutBy[i] = j;
+          if (after - S.X[i] <= rec.tol) resolvedBy[i] = j;
         }
       }
+      const owner = new Int32Array(S.n);
       const own = new Uint8Array(S.n);
-      for (let i = 0; i < S.n; i++) own[i] = resolvedBy[i] < 0 ? 1 : 0;
+      const residual = new Float64Array(S.n);
+      for (let i = 0; i < S.n; i++) {
+        owner[i] = resolvedBy[i] >= 0 ? resolvedBy[i] : cutBy[i];
+        own[i] = owner[i] < 0 ? 1 : 0;
+        residual[i] = resolvedBy[i] < 0 && cutBy[i] >= 0 ? Math.max(0, Math.max(0, t2[i] - s2[i]) - S.X[i]) : 0;
+      }
       const labels = new Map<number, LabelCount>();
       let resIdx: number[] = [];
       for (let i = 0; i < S.n; i++) if (over[i] && own[i]) resIdx.push(i);
@@ -1908,16 +1920,22 @@ export const leftoverCheckNativeOps: NativeLeftoverCheck = async (ops, bands, se
       const sum: CamLeftoverOp = summary(base, S, left, own, over, under, rows, excess);
       const totalW = S.W.reduce((s, w) => s + w, 0);
       const later: CamLeftForLater[] = [];
-      for (const j of [...new Set(Array.from(resolvedBy).filter(v => v >= 0))].sort((a, b) => a - b)) {
+      for (const j of [...new Set(Array.from(owner).filter(v => v >= 0))].sort((a, b) => a - b)) {
         const sel: number[] = [];
-        for (let i = 0; i < S.n; i++) if (resolvedBy[i] == j) sel.push(i);
+        for (let i = 0; i < S.n; i++) if (owner[i] == j) sel.push(i);
         const selW = sel.map(i => S.W[i]);
+        const resSel = sel.filter(i => residual[i] > rec.tol);
+        const resW = resSel.reduce((s, i) => s + S.W[i], 0);
         later.push({
           id: records[j].vop.op.id,
           name: records[j].name,
           percent: r1(100 * selW.reduce((s, w) => s + w, 0) / totalW),
           robustMaxMm: r3(weightedPercentile(sel.map(i => left[i]), selW, LEFTOVER_ROBUST_Q)),
           maxMm: r3(Math.max(...sel.map(i => left[i]))),
+          ...(resSel.length > 0 ? {
+            residualPercent: r1(100 * resW / totalW),
+            residualMaxMm: r3(weightedPercentile(sel.map(i => residual[i]), selW, LEFTOVER_ROBUST_Q)),
+          } : {}),
         });
       }
       sum.leftForLater = later;

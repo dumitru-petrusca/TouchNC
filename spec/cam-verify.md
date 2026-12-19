@@ -231,13 +231,27 @@
     `5.2 mm`, not the distance to the stock top; one outlier sample out of 200 does not make an
     operation `leftover`.
 - [R129] Attribution to later operations: when over-tolerance material on an operation's target
-  faces is removed by a LATER operation of the same setup (its swept bands are added one at a time
-  in plan order), it is reported as `leftForLater` (operation id, name, share of samples, robust and
-  raw max) and the note `<mm> mm left for op <N> (<name>)` (N = plan position), and does not count
-  against this operation: its statistics and verdict use only the samples it owns.
+  faces is removed or cut into by a LATER operation of the same setup (its swept bands are added one
+  at a time in plan order), it is handed to that later operation: to the first one that brings it
+  within tolerance, or else to the last one that removes more than the tolerance there. It is
+  reported as `leftForLater` (operation id, name, share of samples, robust and raw max, and for
+  material still over tolerance afterwards `residualPercent` / `residualMaxMm`) with the note
+  `<mm> mm left for op <N> (<name>)[, <mm> mm still left after it]` (N = plan position), and does
+  not count against this operation: its statistics and verdict use only the samples it owns, so an
+  operation that cannot reach material a later operation cuts is not blamed for what that operation
+  leaves. That residual instead counts against the later operation: when it exceeds the tolerance
+  on more than `1%` of the earlier operation's samples, the later operation is `leftover` with
+  `leaves <mm> mm on faces of op <N> (<name>) where it cuts` (shown as `Left on op <N>` in
+  `#cam-verify-dialog`, `leftOnEarlierOpsFaces` for the agent), and the plan-level result ([R130])
+  still reports it.
   - [E66] ([R129], [R130]): a flat end mill pocket that cannot reach an undercut followed by a
     Woodruff slot that clears it gives the pocket `pass` with `left for op 2`, and the plan-level
     result `pass`.
+  - [E111] ([R129]): on the user's `Body.STEP` 6-op plan, the adaptive recess (op 1) is followed by
+    four Woodruff undercut slots that cut the `5.20 mm` under the overhang but leave `0.09 mm` on
+    `0.1%` of op 1's samples: op 1 is `pass` (`5.20 mm left for op 2 (…), 0.09 mm still left after
+    it`) instead of `leftover`; a slot leaving `0.65 mm` on `5%` of op 1's samples would be
+    `leftover` with `leaves 0.65 mm on faces of op 1 (…) where it cuts`.
 - [R130] Plan-level verification ("after all operations"): with `planCheck: true` (set together with
   `deviationCheck` by `Verify` [R146] and `simulate_operations` [R123]), TouchNC compares the final
   in-process stock after every operation of the request with the union of their target faces

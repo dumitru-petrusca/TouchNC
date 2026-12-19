@@ -2293,21 +2293,28 @@ def leftover_check(op_records, op_bands, shape, faces, tool_specs, stock, stock_
         excess = left - S["X"]
         over = excess > tol
         under = excess < -tol
-        # attribution to later ops: add their bands one by one
+        # attribution to later ops ([R129]): add their bands one by one; a sample goes to the first
+        # later op that brings it within tolerance, else to the last later op that cuts into it
         resolved_by = np.full(len(left), -1)
+        cut_by = np.full(len(left), -1)
         t2, s2 = t.copy(), shrink.copy()
         for j in range(k + 1, len(op_records)):
             if not (over & (resolved_by < 0)).any():
                 break
+            before = np.maximum(0.0, t2 - s2)
             for band in op_bands[j]:
                 tb = _band_entry(S["P"], S["N"], band)
                 better = tb < t2
                 t2 = np.where(better, tb, t2)
                 s2 = np.where(better, band["shrink"], s2)
             left2 = np.maximum(0.0, t2 - s2)
-            newly = over & (resolved_by < 0) & (left2 - S["X"] <= tol)
+            pending = over & (resolved_by < 0)
+            cut_by[pending & (before - left2 > tol)] = j
+            newly = pending & (left2 - S["X"] <= tol)
             resolved_by[newly] = j
-        own = resolved_by < 0
+        owner = np.where(resolved_by >= 0, resolved_by, cut_by)
+        own = owner < 0
+        residual = np.where((resolved_by < 0) & (cut_by >= 0), np.maximum(0.0, np.maximum(0.0, t2 - s2) - S["X"]), 0.0)
         tool = tool_specs.get(int(spec["toolNumber"])) or {}
         tool_info = (float(tool.get("diameterMm") or 0.0) / 2.0, str(tool.get("type") or "FLAT").upper())
         labels = {}
@@ -2318,14 +2325,19 @@ def leftover_check(op_records, op_bands, shape, faces, tool_specs, stock, stock_
         rows = _face_rows(S, left, own, over, under, labels, meta, tol)
         summary = _summary(base, S, left, own, over, under, rows, excess)
         later = []
-        for j in sorted(set(int(v) for v in resolved_by if v >= 0)):
-            sel = resolved_by == j
-            later.append({
+        for j in sorted(set(int(v) for v in owner if v >= 0)):
+            sel = owner == j
+            entry = {
                 "id": op_records[j][0]["id"], "name": names[j],
                 "percent": round(100.0 * float(S["W"][sel].sum()) / float(S["W"].sum()), 1),
                 "robustMaxMm": round(_wpercentile(left[sel], S["W"][sel], LEFTOVER_ROBUST_Q), 3),
                 "maxMm": round(float(left[sel].max()), 3),
-            })
+            }
+            res_sel = sel & (residual > tol)
+            if res_sel.any():
+                entry["residualPercent"] = round(100.0 * float(S["W"][res_sel].sum()) / float(S["W"].sum()), 1)
+                entry["residualMaxMm"] = round(_wpercentile(residual[sel], S["W"][sel], LEFTOVER_ROBUST_Q), 3)
+            later.append(entry)
         summary["leftForLater"] = later
         for r in rows:
             r.pop("_w")
