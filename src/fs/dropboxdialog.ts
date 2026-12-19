@@ -51,7 +51,7 @@ export async function connectDropbox(client: DropboxClient = dropbox): Promise<b
 }
 
 /**
- * Picks a STEP file in Dropbox ([R175]): folders and `.step`/`.stp` files of the `Dropbox Folder`
+ * Picks a STEP file in Dropbox ([R175]): folders and `.step`/`.stp` files from the API root (the
  * and its subfolders (never above it). Not connected: a message with `Connect Dropbox`.
  */
 export class DropboxDialog {
@@ -74,7 +74,7 @@ export class DropboxDialog {
   constructor(onSelect: (entry: DropboxEntry) => void, client: DropboxClient = dropbox) {
     this.onSelect = onSelect;
     this.client = client;
-    this.root = preferences.dropboxFolder();
+    this.root = '';  // the API root: the app folder (Dropbox/Apps/<app>) of an App folder app
     this.current = this.root;
 
     this.countEl = panel('dropbox-count', subtitleClass, '');
@@ -143,9 +143,7 @@ export class DropboxDialog {
       const text = e instanceof Error ? e.message : String(e);
       this.countEl.textContent = '';
       if (/not_found/.test(text)) {
-        this.message(/^\/apps\//i.test(path)
-            ? `Folder ${path} not found in Dropbox. With App folder access, / is already your app's folder (Dropbox${path}): set Dropbox Folder in Preferences to /.`
-            : `Folder ${path || '/'} not found in Dropbox`);
+        this.message(`Folder ${path || '/'} not found in Dropbox`);
       } else {
         this.message(`Cannot list ${path || '/'}: ${text}`);
       }
@@ -166,7 +164,7 @@ export class DropboxDialog {
 
   private renderBreadcrumbs() {
     const nodes: HTMLElement[] = [];
-    const rootBtn = button('', this.root || '/', 'Go to the Dropbox Folder', () => {
+    const rootBtn = button('', this.root || '/', 'Go to the top folder', () => {
       if (this.current != this.root) this.navigate(this.root);
     }, '', crumbBtnClass);
     const rest = this.current.slice(this.root.length).split('/').filter(Boolean);

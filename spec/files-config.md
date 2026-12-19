@@ -9,7 +9,7 @@
 | [U53] | File dialog actions | `Upload`, `New folder`, `Rename`, `Delete` | [R76], [R77] |
 | [U54] | Preferences tab | `#Preferences` | [R79], [R80] |
 | [U67] | AI preferences pane | `#/ai-pane` (`Gemini API Key`, `Gemini Model`, `Gemini Thinking`) | [R78], [R79], [R100] |
-| [U83] | Dropbox preferences pane | `#/dropbox-pane` (`Dropbox App Key`, `Dropbox Folder`) | [R78], [R79], [R174], [R175] |
+| [U83] | Dropbox preferences pane | `#/dropbox-pane` (`Dropbox App Key`) | [R78], [R79], [R174] |
 | [U55] | Settings tab | `#Settings` | [R82], [R83], [R84] |
 | [U56] | Settings Save / Reload | `Save`, `Reload` | [R81], [R84] |
 | [U57] | ESP32 Pin picker dialog | `Pin` | [R85], [R86] |
@@ -63,7 +63,7 @@
   | `Gemini API Key` | masked string (`0`–`256` chars, [U67]) | `""` |
   | `Gemini Model` | `gemini-4-hydrogen`\|`gemini-4-neon`\|`gemini-4-carbon`\|`gemini-3.5-flash-lite` | `gemini-4-hydrogen` |
   | `Gemini Thinking` | `minimal`\|`low`\|`medium`\|`high` (shown `Minimal`–`High`) | `medium` |
-  | `Dropbox App Key`, `Dropbox Folder` | strings (`0`–`64`, `0`–`256` chars, [U83]) | `""`, `/` |
+  | `Dropbox App Key` | string (`0`–`64` chars, [U83]) | `""` |
   | `Dropbox Refresh Token` | hidden secret, written by [R174] (`0`–`1024` chars) | `""` |
 - [R79] On [U54] (locked while {ProgramLocked}, [I1]), editing any preference saves immediately in
   auto-save mode by writing the serialized JSON to `POST /files` (`touchnc.json`) ([C1], [T1]).

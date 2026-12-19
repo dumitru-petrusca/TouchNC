@@ -12,7 +12,6 @@ import {
   Settings,
   string_
 } from './settings';
-import { normalizeDropboxFolder } from '../fs/dropbox';
 import { sendHttpRequest, writeFile } from '../http/http';
 import { preferencesChannel } from '../events/eventbus';
 import { messages } from '../messages/messages';
@@ -74,11 +73,8 @@ export const GEMINI_THINKING_OPTIONS = [
 ]
 export const GEMINI_THINKING_LEVELS = GEMINI_THINKING_OPTIONS.map(o => o.value)
 
-/** Dropbox for the CAM tab ([R174]): the user's own Dropbox app, the STEP folder and the OAuth refresh token. */
+/** Dropbox for the CAM tab ([R174]): the user's own Dropbox app and the OAuth refresh token. */
 export const DROPBOX_APP_KEY = "Dropbox App Key"
-export const DROPBOX_FOLDER = "Dropbox Folder"
-/** The API root: the app folder (`Apps/<app>`) for App folder apps, the whole Dropbox for Full Dropbox apps. */
-export const DEFAULT_DROPBOX_FOLDER = "/"
 export const DROPBOX_REFRESH_TOKEN = "Dropbox Refresh Token"
 
 export enum FeedbackMode {
@@ -165,8 +161,6 @@ class Preferences extends Settings {
   };
 
   dropboxAppKey = () => (this.getOrDefault(DROPBOX_APP_KEY, "") as string).trim();
-  /** The Dropbox folder STEP files open from: leading `/`, no trailing `/`, `""` for the root. */
-  dropboxFolder = () => normalizeDropboxFolder(this.getOrDefault(DROPBOX_FOLDER, DEFAULT_DROPBOX_FOLDER) as string);
   dropboxRefreshToken = () => (this.getOrDefault(DROPBOX_REFRESH_TOKEN, "") as string).trim();
 
   /** Stores (or clears, with `""`) the Dropbox refresh token in touchnc.json. */
@@ -231,7 +225,6 @@ function createSettings(js: any) {
     ]),
     new SettingGroup("/dropbox", SettingAttr.VIRTUAL, [
       string_(DROPBOX_APP_KEY, js[DROPBOX_APP_KEY], 0, 64),
-      string_(DROPBOX_FOLDER, js[DROPBOX_FOLDER], 0, 256),
     ]),
     // Written by Connect / Disconnect in the Dropbox dialog; kept here (hidden) so it is saved in touchnc.json.
     new SettingGroup("/dropbox_auth", SettingAttr.VIRTUAL | SettingAttr.HIDDEN, [
@@ -261,7 +254,6 @@ function applyDefaults(js: any) {
   }
   applyDefault(GEMINI_THINKING, DEFAULT_GEMINI_THINKING, js)
   applyDefault(DROPBOX_APP_KEY, "", js)
-  applyDefault(DROPBOX_FOLDER, DEFAULT_DROPBOX_FOLDER, js)
   applyDefault(DROPBOX_REFRESH_TOKEN, "", js)
   if (!GEMINI_THINKING_LEVELS.includes(js[GEMINI_THINKING])) {
     js[GEMINI_THINKING] = DEFAULT_GEMINI_THINKING
