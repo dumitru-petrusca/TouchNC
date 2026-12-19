@@ -655,7 +655,7 @@ export function buildCamContextSummary(ctx: CamAgentContext): string {
   const dy = formatStepLength(m.size[1], inches);
   const dz = formatStepLength(m.size[2], inches);
   lines.push(
-      `Loaded STEP model: ${m.fileName} (${m.source == 'sd' ? `SD: ${m.sourcePath ?? m.fileName}` : 'Local'})`,
+      `Loaded STEP model: ${m.fileName} (${m.source == 'sd' ? `SD: ${m.sourcePath ?? m.fileName}` : m.source == 'dropbox' ? `Dropbox: ${m.sourcePath ?? m.fileName}` : 'Local'})`,
       `Size: ${dx} × ${dy} × ${dz} ${unit} (${r2(m.size[0])} × ${r2(m.size[1])} × ${r2(m.size[2])} mm)`,
       `Topology: ${m.parts.length} part(s), ${m.faces.length} face(s), ${m.edges.length} edge(s)`,
   );

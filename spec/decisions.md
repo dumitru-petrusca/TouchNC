@@ -59,6 +59,12 @@
   browsers and the SD card; ignoring the block keeps fingerprints and toolpath caches stable across
   saves ([R136], [R137]).
 
+- [D13] Dropbox is reached directly from the renderer with OAuth 2 PKCE and a pasted code (no
+  redirect URI, no app secret, no server), with uploads rev-checked and auto-renamed on conflict.
+  Why: the same code runs from `http://<esp32-ip>` (which cannot be a registered redirect URI) and
+  from Electron; each user registers their own Dropbox app, and a file edited elsewhere is never
+  overwritten ([C8], [R174], [R176]).
+
 ## Open questions
 - [Q1] (raised 2026-12-08) Unit-handling inconsistencies when the controller is in inch mode
   (`G20`): continuous jog sends `$J=G91 F<feed> <axis><dir>1000` without `G21` (1,000 inches in

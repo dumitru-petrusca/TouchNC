@@ -1,4 +1,4 @@
-import {app, BrowserWindow, ipcMain} from 'electron';
+import {app, BrowserWindow, ipcMain, shell} from 'electron';
 import fs from 'fs/promises';
 import path from 'path';
 import {fileURLToPath} from 'url';
@@ -76,6 +76,7 @@ app.whenReady().then(() => {
 
   // Persist last CAM STEP session in Electron userData so restarts restore model + plan ([R120], [R143]).
   const camSessionDir = () => path.join(app.getPath('userData'), 'cam-session');
+  const sessionSource = s => (s == 'sd' || s == 'dropbox' ? s : 'local');
   const MAX_SESSION_BYTES = 50 * 1024 * 1024;
   ipcMain.handle('cam:save-session', async (_event, session) => {
     if (!session || typeof session.fileName != 'string' || !session.bytes) return false;
@@ -83,14 +84,15 @@ app.whenReady().then(() => {
     if (buf.byteLength == 0 || buf.byteLength > MAX_SESSION_BYTES) return false;
     const dir = camSessionDir();
     await fs.mkdir(dir, {recursive: true});
-    const source = session.source == 'sd' ? 'sd' : 'local';
+    const source = sessionSource(session.source);
     // a local path is kept only when it was granted, so a session cannot unlock other files
     const keepPath = typeof session.sourcePath == 'string'
-        && (source == 'sd' || stepFiles.isAllowed(session.sourcePath));
+        && (source != 'local' || stepFiles.isAllowed(session.sourcePath));
     const meta = {
       fileName: session.fileName,
       source,
       ...(keepPath ? {sourcePath: session.sourcePath} : {}),
+      ...(source == 'dropbox' && typeof session.rev == 'string' && session.rev ? {rev: session.rev} : {}),
       ...(session.pendingSave === true ? {pendingSave: true} : {}),
     };
     const tmp = path.join(dir, 'last.step.tmp');
@@ -109,7 +111,7 @@ app.whenReady().then(() => {
       ]);
       const meta = JSON.parse(metaText);
       if (!meta || typeof meta.fileName != 'string' || stepBuf.byteLength == 0) return null;
-      const source = meta.source == 'sd' ? 'sd' : 'local';
+      const source = sessionSource(meta.source);
       if (source == 'local' && typeof meta.sourcePath == 'string') {
         stepFiles.grant(meta.sourcePath);  // the restored session saves to the original file ([R143])
       }
@@ -117,6 +119,7 @@ app.whenReady().then(() => {
         fileName: meta.fileName,
         source,
         sourcePath: typeof meta.sourcePath == 'string' ? meta.sourcePath : undefined,
+        ...(typeof meta.rev == 'string' && meta.rev ? {rev: meta.rev} : {}),
         pendingSave: meta.pendingSave === true,
         bytes: new Uint8Array(stepBuf.buffer, stepBuf.byteOffset, stepBuf.byteLength),
       };
@@ -151,6 +154,16 @@ app.whenReady().then(() => {
       allowRunningInsecureContent: false,
       preload: path.join(__dirname, 'preload.js') // Path to your preload script
     },
+  });
+
+  // Dropbox sign-in ([R174], [C3]): the authorize page opens in the system browser, never in an
+  // app window (which would get the preload bridges); other window.open calls are unchanged.
+  mainWindow.webContents.setWindowOpenHandler(({url}) => {
+    if (url.startsWith('https://www.dropbox.com/oauth2/authorize?')) {
+      void shell.openExternal(url);
+      return {action: 'deny'};
+    }
+    return {action: 'allow'};
   });
 
   // Closing first lets the CAM tab save its plan ([R143], [C3]): the renderer answers

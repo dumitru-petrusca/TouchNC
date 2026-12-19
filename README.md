@@ -36,6 +36,18 @@ $Localfs/Delete=index.html.gz
 ```
 Refreshing the page will give a default page that allows you to upload a new index.html.gz.
 
+### Dropbox (CAM tab)
+The CAM tab can open STEP files from Dropbox (`Open Dropbox…`) and saves the CAM plan back into them.
+1. At https://www.dropbox.com/developers/apps create an app: *Scoped access*, *App folder* (or
+   *Full Dropbox*).
+2. On its *Permissions* tab enable `files.metadata.read`, `files.content.read` and
+   `files.content.write`, then *Submit*. No redirect URI is needed. Copy the *App key*.
+3. In TouchNC *Preferences → dropbox* enter the App key (`Dropbox App Key`) and, optionally, the
+   folder to browse (`Dropbox Folder`, default `/`: the app folder `Dropbox/Apps/<app>`, or the
+   whole Dropbox for a Full Dropbox app; subfolders like `/Jobs` work too).
+4. On the CAM tab tap `Open Dropbox…` → `Connect Dropbox`, allow access in the page that opens, and
+   paste the code Dropbox shows.
+
 ## Issues / Questions
 You can submit issues [here](https://github.com/dumitru-petrusca/TouchNC/issues)   
 

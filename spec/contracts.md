@@ -98,6 +98,8 @@
     IPC. A registered path survives in the session metadata (`cam:save-session` keeps a local
     `sourcePath` only when registered; `cam:load-session` registers it again). On window close the
     main process sends `cam:flush-before-close` and closes on `cam:close-flushed` or after `15 s`.
+    The session metadata also keeps a `dropbox` source's path and `rev` ([R177]). `window.open` of
+    the Dropbox authorize page opens the system browser instead of an app window ([R174]).
 - [C4] Local Python FluidNC simulator and proxy (`fluidnc-web-sim.py`, `sim/` package):
   - Simulator mode emulates [C1] and [C2] (including `atc_tool_table` on `M6`: applying the
     tool-table Z offset and, during a job, stopping the spindle, emitting an install prompt, and
@@ -169,3 +171,20 @@
     JSON strings, so the comment never contains `*/`.
   - Stripping: removes from `/* TOUCHNC-CAM v` through `*/` and the line ending after it, when that
     is directly followed by the final `END-ISO-10303-21;`; nothing else in the file changes.
+- [C8] Dropbox API v2 ([R174]–[R177], [D13]), called from the renderer with `fetch`:
+  - OAuth: `https://www.dropbox.com/oauth2/authorize?client_id=<Dropbox App Key>&response_type=code`
+    `&code_challenge=<S256>&code_challenge_method=S256&token_access_type=offline` (no
+    `redirect_uri`: Dropbox shows the code); `POST https://api.dropboxapi.com/oauth2/token`
+    (form-encoded) with `grant_type=authorization_code`, `code`, `code_verifier`, `client_id`, and
+    later `grant_type=refresh_token`, `refresh_token`, `client_id`. Access tokens stay in memory and
+    are refreshed a minute before `expires_in`; a `401` refreshes once and retries the call.
+  - RPC (`POST https://api.dropboxapi.com/2/…`, JSON body): `files/list_folder` (`path`, root `""`)
+    and `files/list_folder/continue` (`cursor`) while `has_more`; `files/get_metadata` (`path`;
+    `409 path/not_found` means missing).
+  - Content (`POST https://content.dropboxapi.com/2/…`, `Dropbox-API-Arg` header JSON with every
+    non-ASCII character as `\uXXXX`): `files/download` (metadata with `rev` in
+    `Dropbox-API-Result`); `files/upload` (`application/octet-stream`, single request up to
+    `150 MB`) with `mode: {".tag": "update", "update": <rev>}`, `autorename: true`, `mute: true`,
+    `strict_conflict: true`; a returned `path_display` other than the target means a rev conflict.
+  - Every call sends `Authorization: Bearer <access token>`. The app needs scopes
+    `files.metadata.read`, `files.content.read`, `files.content.write`.

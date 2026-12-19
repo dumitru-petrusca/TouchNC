@@ -181,7 +181,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].id).toBe('cam-top-bar');
     expect(rows[0].querySelector('#cam-file-bar')).not.toBeNull();
-    expect([...rows[0].querySelectorAll('button')].map(b => b.id)).toEqual(['step-open-local', 'step-open-sd', 'step-clear', 'step-download', 'cam-plan-simulate', 'cam-plan-verify', 'cam-plan-generate', 'cam-fullscreen']);
+    expect([...rows[0].querySelectorAll('button')].map(b => b.id)).toEqual(['step-open-local', 'step-open-sd', 'step-open-dropbox', 'step-clear', 'step-download', 'cam-plan-simulate', 'cam-plan-verify', 'cam-plan-generate', 'cam-fullscreen']);
     // fullscreen stays usable while a program runs ([R16]): it is outside the locked file bar
     expect(document.getElementById('cam-fullscreen')!.closest('[data-unsafe-while-running]')).toBeNull();
     expect(rows[1].querySelector('#step-preview-3d')).not.toBeNull();

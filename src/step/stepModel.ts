@@ -111,9 +111,12 @@ export interface StepPart {
   bounds: StepBounds
 }
 
+/** Where a STEP file was opened from: this device, the controller's SD card or Dropbox ([R96], [R175]). */
+export type StepSource = 'local' | 'sd' | 'dropbox'
+
 export interface StepModel {
   fileName: string
-  source: 'local' | 'sd'
+  source: StepSource
   sourcePath?: string
   parts: StepPart[]
   /** Flat list of all faces, ordered by 1-based `id` (`faces[id - 1]`). */
@@ -1044,7 +1047,7 @@ function collectNodeMeshNames(node: OcctNode | undefined, out: Map<number, strin
 export function buildStepModel(
     result: OcctResult,
     fileName: string,
-    source: 'local' | 'sd',
+    source: StepSource,
     sourcePath?: string,
 ): StepModel {
   if (!result || !result.success) {

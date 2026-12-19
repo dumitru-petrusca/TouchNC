@@ -9,14 +9,20 @@ import {sameBytes, stripCamBlock} from './stepCamBlock';
  * - `sd` (controller SD card): written only on close and on Generate G-code, only while the machine
  *   allows it (never while a job runs or is held), with the geometry guard done here.
  * - `none` (plain browser, local file): never written (localStorage + Download instead).
+ * - `dropbox` (a file in the user's Dropbox): uploaded 2 s after the last change and on close, in
+ *   any machine state, rev-checked: a file changed elsewhere is never overwritten ([R176], [R177]).
  */
 
 export type PlanFileTarget =
     | { kind: 'local', path: string }
     | { kind: 'sd', path: string }
+    | { kind: 'dropbox', path: string, rev?: string }
     | { kind: 'none' };
 
 export type LocalWriteResult = { ok: true, path: string, diverted: boolean } | { ok: false, error: string };
+
+/** A Dropbox upload: where it was saved, its new rev, and whether the rev check failed (renamed copy). */
+export type DropboxWriteResult = { path: string, rev: string, conflict: boolean };
 
 export interface PlanFileIo {
   /** Writes a local file through Electron's main process (guard + atomic write there). */
@@ -29,6 +35,11 @@ export interface PlanFileIo {
   controllerWritable(): boolean
   /** Calls `listener` on every machine state report; returns the unsubscribe function. */
   onControllerState(listener: () => void): () => void
+  /**
+   * Uploads to Dropbox over `path` only when its rev is still `rev`; otherwise Dropbox keeps both
+   * and saves the bytes under a new name ([R176]). Throws on network or auth errors.
+   */
+  writeDropbox(path: string, bytes: Uint8Array, rev: string | undefined, signal?: AbortSignal): Promise<DropboxWriteResult>
   warn(text: string): void
   error(text: string): void
 }
@@ -37,6 +48,8 @@ export type FlushReason = 'debounce' | 'close' | 'generate' | 'quit';
 
 export const LOCAL_SAVE_DEBOUNCE_MS = 2000;
 export const QUIT_SD_DEADLINE_MS = 10_000;
+/** A failed Dropbox upload is tried again after this long (and on every change) ([R177]). */
+export const DROPBOX_RETRY_MS = 30_000;
 
 const baseName = (p: string) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1);
 
@@ -81,6 +94,7 @@ export class PlanFileSaver {
     if (opts.pending && opts.build) {
       this.build = opts.build;
       this.generation = 1;
+      if (target.kind == 'dropbox') this.schedule(this.debounceMs);
     }
   }
 
@@ -98,13 +112,17 @@ export class PlanFileSaver {
     if (this.disposed) return;
     this.build = build;
     this.generation++;
-    if (this.currentTarget.kind == 'local') {
-      clearTimeout(this.timer);
-      this.timer = setTimeout(() => {
-        this.timer = undefined;
-        void this.flush('debounce');
-      }, this.debounceMs);
+    if (this.currentTarget.kind == 'local' || this.currentTarget.kind == 'dropbox') {
+      this.schedule(this.debounceMs);
     }
+  }
+
+  private schedule(ms: number) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.flush('debounce');
+    }, ms);
   }
 
   /**
@@ -125,6 +143,9 @@ export class PlanFileSaver {
     const t = this.currentTarget;
     if (t.kind == 'local') {
       return this.run(() => this.writeLocal(t.path));
+    }
+    if (t.kind == 'dropbox') {
+      return this.run(() => this.writeDropbox(t.path, t.rev, reason == 'quit' ? QUIT_SD_DEADLINE_MS : undefined));
     }
     if (t.kind == 'sd') {
       if (reason == 'debounce') return Promise.resolve();
@@ -244,6 +265,36 @@ export class PlanFileSaver {
     } catch (e) {
       const aborted = abort?.signal.aborted;
       this.failed(aborted ? 'timed out' : e instanceof Error ? e.message : String(e));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Rev-checked Dropbox upload ([R176], [R177]): a conflict (the file changed elsewhere) leaves the
+   * original alone; Dropbox saved the plan as a renamed copy, which later saves update. A network or
+   * auth failure keeps the save pending and tries again later.
+   */
+  private async writeDropbox(path: string, rev: string | undefined, deadlineMs?: number) {
+    const {bytes, generation} = this.snapshot();
+    if (this.lastWritten && sameBytes(bytes, this.lastWritten)) {
+      this.savedGeneration = generation;
+      return;
+    }
+    const abort = typeof AbortController != 'undefined' ? new AbortController() : undefined;
+    const timer = deadlineMs != undefined ? setTimeout(() => abort?.abort(), deadlineMs) : undefined;
+    try {
+      const res = await this.io.writeDropbox(path, bytes, rev, abort?.signal);
+      if (res.conflict && !this.divertNotified) {
+        this.io.warn(`${baseName(path)} changed in Dropbox; CAM plan saved to ${baseName(res.path)}`);
+        this.divertNotified = true;
+      }
+      this.currentTarget = {kind: 'dropbox', path: res.path, rev: res.rev};
+      this.saved(bytes, generation);
+    } catch (e) {
+      const aborted = abort?.signal.aborted;
+      this.failed(aborted ? 'timed out' : e instanceof Error ? e.message : String(e));
+      if (!this.disposed && deadlineMs == undefined) this.schedule(DROPBOX_RETRY_MS);
     } finally {
       clearTimeout(timer);
     }

@@ -1,4 +1,4 @@
-import type {StepModel} from '../step/stepModel';
+import type {StepModel, StepSource} from '../step/stepModel';
 import {
   CamSetup, CamStock, isRoundStock, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, OriginXY, OriginZ,
   ROTATION_DEGS, RotationDeg, STOCK_MODES, STOCK_SHAPES, StockMode, StockShape, UP_AXES, UpAxis,
@@ -25,12 +25,16 @@ const IDB_KEY = 'last';
 
 export interface CamSessionData {
   fileName: string
-  source: 'local' | 'sd'
+  source: StepSource
   sourcePath?: string
-  /** A controller-file save of the plan is still pending ([R141], [R143]). */
+  /** The Dropbox rev the cached bytes were last downloaded or saved as ([R176]). */
+  rev?: string
+  /** A controller-file or Dropbox save of the plan is still pending ([R141], [R143], [R177]). */
   pendingSave?: boolean
   bytes: Uint8Array
 }
+
+const parseSource = (s: unknown): StepSource => (s === 'sd' || s === 'dropbox' ? s : 'local');
 
 export interface TouchNcSessionBridge {
   saveSession?: (session: CamSessionData) => Promise<boolean>
@@ -344,6 +348,7 @@ export async function saveLastCamSession(session: CamSessionData): Promise<void>
         fileName: session.fileName,
         source: session.source,
         sourcePath: session.sourcePath,
+        ...(session.rev ? {rev: session.rev} : {}),
         pendingSave: session.pendingSave === true,
         bytes: session.bytes,
       }, IDB_KEY);
@@ -369,8 +374,9 @@ export async function loadLastCamSession(): Promise<CamSessionData | undefined> 
       if (!bytes || bytes.byteLength == 0) return undefined;
       return {
         fileName: raw.fileName,
-        source: raw.source == 'sd' ? 'sd' : 'local',
+        source: parseSource(raw.source),
         sourcePath: typeof raw.sourcePath == 'string' ? raw.sourcePath : undefined,
+        ...(typeof raw.rev == 'string' && raw.rev ? {rev: raw.rev} : {}),
         pendingSave: raw.pendingSave === true,
         bytes,
       };
@@ -398,8 +404,9 @@ export async function loadLastCamSession(): Promise<CamSessionData | undefined> 
         }
         resolve({
           fileName: raw.fileName,
-          source: raw.source == 'sd' ? 'sd' : 'local',
+          source: parseSource(raw.source),
           sourcePath: typeof raw.sourcePath == 'string' ? raw.sourcePath : undefined,
+          ...(typeof raw.rev == 'string' && raw.rev ? {rev: raw.rev} : {}),
           pendingSave: raw.pendingSave === true,
           bytes,
         });

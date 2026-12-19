@@ -8,7 +8,8 @@ import {sendHttpRequest, writeFile} from '../http/http';
 import {messages} from '../messages/messages';
 import {themeChannel} from '../events/eventbus';
 import {
-  CONNECTION_MONITORING, ConnectionMonitoring, DEFAULT_GEMINI_MODEL, DEFAULT_TAB, FEEDBACK, FeedbackMode,
+  CONNECTION_MONITORING, ConnectionMonitoring, DEFAULT_GEMINI_MODEL, DROPBOX_APP_KEY, DROPBOX_FOLDER,
+  DROPBOX_REFRESH_TOKEN, DEFAULT_TAB, FEEDBACK, FeedbackMode,
   GEMINI_API_KEY, GEMINI_MODEL, GEMINI_THINKING, DEFAULT_GEMINI_THINKING, JOG_RATE_1, JOG_RATE_4,
   preferences, PROBE_FEED, PROBE_TYPE, RECOVER_AFTER, REPORT_INTERVAL, REPORT_TYPE, ReportType, SHOW_JOG_BAR, TAB_MANUAL, TAB_PROGRAM,
   THEME
@@ -67,7 +68,11 @@ describe('loading preferences', () => {
     expect(preferences.geminiModel()).toBe(DEFAULT_GEMINI_MODEL);
     expect(preferences.geminiThinkingLevel()).toBe('medium');
     expect(preferences.getDisplayGroups().map(g => g.path))
-        .toEqual(['/basic', '/reporting', '/connection/recovery', '/tool_length_offset', '/jog_rates', '/ai']);
+        .toEqual(['/basic', '/reporting', '/connection/recovery', '/tool_length_offset', '/jog_rates', '/ai', '/dropbox',
+          '/dropbox_auth']);
+    expect(preferences.dropboxAppKey()).toBe('');
+    expect(preferences.dropboxFolder()).toBe('');  // `/`: the app folder root
+    expect(preferences.dropboxRefreshToken()).toBe('');
   });
 
   test('invalid JSON also falls back to the defaults', async () => {
@@ -128,6 +133,31 @@ describe('loading preferences', () => {
   });
 });
 
+describe('Dropbox preferences', () => {
+  test('[R174] [R175] [U83] app key and folder are shown in /dropbox; the refresh token is a hidden secret saved in touchnc.json', async () => {
+    send.mockReturnValue(Promise.resolve(JSON.stringify({
+      [DROPBOX_APP_KEY]: ' abc123 ', [DROPBOX_FOLDER]: 'CAM/Jobs/', [DROPBOX_REFRESH_TOKEN]: 'RT-1',
+    })));
+    await preferences.reload();
+    expect(preferences.dropboxAppKey()).toBe('abc123');
+    expect(preferences.dropboxFolder()).toBe('/CAM/Jobs');
+    expect(preferences.dropboxRefreshToken()).toBe('RT-1');
+    const groups = preferences.getDisplayGroups();
+    const pane = groups.find(g => g.path == '/dropbox')!;
+    expect(pane.isHidden()).toBe(false);
+    expect(pane.settings.map(s => s.path)).toEqual([DROPBOX_APP_KEY, DROPBOX_FOLDER]);
+    const auth = groups.find(g => g.path == '/dropbox_auth')!;
+    expect(auth.isHidden()).toBe(true);
+    expect((auth.settings[0] as any).secret).toBe(true);
+
+    await preferences.setDropboxRefreshToken('RT-2');
+    expect(JSON.parse(write.mock.calls.at(-1)[1])[DROPBOX_REFRESH_TOKEN]).toBe('RT-2');
+    expect(preferences.dropboxRefreshToken()).toBe('RT-2');
+    await preferences.setDropboxRefreshToken('');
+    expect(JSON.parse(write.mock.calls.at(-1)[1])[DROPBOX_REFRESH_TOKEN]).toBe('');
+  });
+});
+
 describe('saving preferences', () => {
   test('saving a setting writes all preferences as JSON to touchnc.json', async () => {
     send.mockReturnValue(Promise.resolve(JSON.stringify({[REPORT_INTERVAL]: 75})));
@@ -147,7 +177,9 @@ describe('saving preferences', () => {
     expect(js[GEMINI_MODEL]).toBe(DEFAULT_GEMINI_MODEL);
     expect(js[GEMINI_THINKING]).toBe(DEFAULT_GEMINI_THINKING);
     expect(js[SHOW_JOG_BAR]).toBe(false);
-    expect(Object.keys(js)).toHaveLength(21);
+    expect(js[DROPBOX_FOLDER]).toBe('/');
+    expect(js[DROPBOX_REFRESH_TOKEN]).toBe('');
+    expect(Object.keys(js)).toHaveLength(24);
     expect(json).toContain('\n  "');  // pretty-printed
   });
 

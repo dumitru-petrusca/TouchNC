@@ -5,6 +5,8 @@ import {css, cssClass, setToggled} from '../commonStyles';
 import {isInchMode} from '../../machine/modal';
 import {encodePath, FSFile, FSType, readSdFile, replaceSdFile} from '../../fs/fs';
 import {FSDialog} from '../../fs/fsdialog';
+import {dropbox, DropboxDialog} from '../../fs/dropboxdialog';
+import {DropboxEntry} from '../../fs/dropbox';
 import {serverUrl} from '../../http/http';
 import {messages} from '../../messages/messages';
 import {preferences, TAB_PREFERENCES, TAB_PROGRAM} from '../../config/preferences';
@@ -26,7 +28,7 @@ import {statusReportChannel} from '../../events/eventbus';
 import {DialogShell, dialogButton, dialogMessage} from '../../dialog/dialogShell';
 import {
   buildStepModel, describeNormal, formatStepArea, formatStepLength, isStepFileName, StepEdge, StepFace, StepModel,
-  traceEdgeContour,
+  StepSource, traceEdgeContour,
 } from '../../step/stepModel';
 import {parseStepBytes} from '../../step/occtLoader';
 import {SelectionSnapshot, StepViewer3D, StepViewName} from '../../step/stepViewer3d';
@@ -92,14 +94,14 @@ interface ChatTurn {
  * The CAM tab's content ([U61]–[U66], [R96]–[R105]); camPage.ts lays it out:
  *  - Left/center: interactive OpenCascade STEP 3D model viewport with multi-face (cyan) and
  *    multi-edge (orange) selection highlighting.
- *  - Top bar (`fileBar`): Open Local / Open SD / Clear.
+ *  - Top bar (`fileBar`): Open Local / Open SD / Open Dropbox / Clear.
  *  - Right column: `Assistant` (Gemini AI agent with internal
  *    geometry, measurement, selection, and viewport tools) and `Inspect` (model, face/edge, parts).
  */
 export class StepPanel {
   /** Right-hand assistant & inspector column (#step-setup). */
   readonly setup = panel('step-setup', setupClass)
-  /** Open Local / Open SD / Clear, for the CAM tab's top bar (#cam-file-bar). */
+  /** Open Local / Open SD / Open Dropbox / Clear, for the CAM tab's top bar (#cam-file-bar). */
   readonly fileBar: HTMLElement
   /** Left/center 3D viewport container (#step-preview-3d). */
   readonly previewElement: HTMLElement
@@ -121,6 +123,7 @@ export class StepPanel {
   private readonly fileInput: HTMLInputElement
   private readonly openLocalBtn: HTMLButtonElement
   private readonly openSdBtn: HTMLButtonElement
+  private readonly openDropboxBtn: HTMLButtonElement
   private readonly clearBtn: HTMLButtonElement
   /** Download the STEP file with the plan embedded, when it cannot be written back ([R144]). */
   private readonly downloadBtn: HTMLButtonElement
@@ -168,7 +171,7 @@ export class StepPanel {
   private stepBytes?: Uint8Array
   /** Where the plan is saved back to ([R140]-[R144]) and its saver for the current file. */
   private fileTarget: PlanFileTarget = {kind: 'none'}
-  private fileSource?: { fileName: string, source: 'local' | 'sd', sourcePath?: string }
+  private fileSource?: { fileName: string, source: StepSource, sourcePath?: string }
   private planFile?: PlanFileSaver
   /** The current STEP file with the current plan embedded (built lazily). */
   private planBytes?: () => Uint8Array
@@ -247,7 +250,7 @@ export class StepPanel {
 
     this.emptyEl = panel('step-empty', emptyClass, [
       panel('', emptyTitleClass, 'Open a .step or .stp file'),
-      panel('', emptyHintClass, 'Choose a local file, browse the SD card, or drop a STEP file here'),
+      panel('', emptyHintClass, 'Choose a local file, browse the SD card or Dropbox, or drop a STEP file here'),
     ]);
 
     const infoOverlay = panel('', infoOverlayClass, [this.titleEl, this.alertEl]);
@@ -300,6 +303,8 @@ export class StepPanel {
         () => this.fileInput.click(), '', openPrimaryBtnClass);
     this.openSdBtn = button('step-open-sd', 'Open SD\u2026', 'Browse STEP files on the FluidNC SD card',
         () => this.openSdDialog(), '', openActionBtnClass);
+    this.openDropboxBtn = button('step-open-dropbox', 'Open Dropbox\u2026', 'Browse STEP files in your Dropbox',
+        () => this.openDropboxDialog(), '', openActionBtnClass);
     this.clearBtn = button('step-clear', 'Clear', 'Unload the current STEP model',
         () => this.clear(), '', clearBtnClass);
     this.downloadBtn = button('step-download', 'Download', 'Download the STEP file with the CAM plan embedded',
@@ -318,7 +323,7 @@ export class StepPanel {
     const rightGroup = panel('', fileBarRightClass, [this.simulateBtn, this.verifyBtn, this.generateBtn]);
 
     this.fileBar = panel('cam-file-bar', fileBarClass,
-        [this.openLocalBtn, this.openSdBtn, this.clearBtn, this.downloadBtn, rightGroup, this.fileInput]);
+        [this.openLocalBtn, this.openSdBtn, this.openDropboxBtn, this.clearBtn, this.downloadBtn, rightGroup, this.fileInput]);
     // Electron asks before closing the window so the plan is saved first ([R143], [C3]).
     getStepFileBridge()?.onFlushBeforeClose?.(() => this.flushBeforeQuit());
 
@@ -538,6 +543,22 @@ export class StepPanel {
         .catch(err => this.handleLoadFailure(token, file.path, err));
   }
 
+  /** Downloads and loads a STEP file from Dropbox, keeping its rev for the rev-checked saves ([R175], [R176]). */
+  loadFromDropbox(entry: DropboxEntry): Promise<void> {
+    if (!isStepFileName(entry.name)) {
+      this.reportError(`Unsupported file "${entry.name}" (expected .step or .stp)`);
+      return Promise.resolve();
+    }
+    this.restoredLastSession = true;
+    const token = ++this.loadToken;
+    this.startLoading(`Downloading ${entry.name}\u2026`);
+    const flushed = this.planFile?.flush('close') ?? Promise.resolve();
+    return flushed
+        .then(() => dropbox.download(entry.path))
+        .then(d => this.parseAndDisplay(token, d.bytes, d.name, 'dropbox', d.path, false, false, d.rev))
+        .catch(err => this.handleLoadFailure(token, entry.path, err));
+  }
+
   private async restoreLastSession(): Promise<void> {
     const token = this.loadToken;
     const session = await loadLastCamSession();
@@ -546,8 +567,15 @@ export class StepPanel {
     }
     this.startLoading(`Restoring ${session.fileName}\u2026`);
     try {
-      await this.parseAndDisplay(token, session.bytes, session.fileName, session.source, session.sourcePath, true,
-          session.pendingSave === true);
+      let {bytes, rev} = session;
+      if (session.source == 'dropbox' && session.sourcePath && !session.pendingSave) {
+        // a newer version in Dropbox replaces the cached copy; offline, the cached copy is used ([R177])
+        const fresh = await freshDropboxCopy(session.sourcePath, session.rev);
+        if (token != this.loadToken) return;
+        if (fresh) ({bytes, rev} = fresh);
+      }
+      await this.parseAndDisplay(token, bytes, session.fileName, session.source, session.sourcePath, true,
+          session.pendingSave === true, rev);
     } catch {
       if (token == this.loadToken) {
         this.loading = false;
@@ -563,14 +591,19 @@ export class StepPanel {
     }, f => isStepFileName(f.name));
   }
 
+  private openDropboxDialog() {
+    new DropboxDialog(entry => void this.loadFromDropbox(entry));
+  }
+
   private async parseAndDisplay(
       token: number,
       bytes: Uint8Array,
       fileName: string,
-      source: 'local' | 'sd',
+      source: StepSource,
       sourcePath?: string,
       fromRestore = false,
       pendingSave = false,
+      rev?: string,
   ) {
     if (token != this.loadToken) {
       return;
@@ -618,7 +651,7 @@ export class StepPanel {
     this.model = model;
     this.stepBytes = geometry;
     this.fileSource = {fileName, source, sourcePath};
-    this.fileTarget = planFileTargetFor(source, sourcePath);
+    this.fileTarget = planFileTargetFor(source, sourcePath, rev);
     this.planBytes = () => bytes;
     this.planFile = new PlanFileSaver(stepPlanFileIo, this.fileTarget, fileName, geometry,
         {pending: pendingSave, build: () => bytes});
@@ -648,7 +681,7 @@ export class StepPanel {
     if (renumbered) {
       this.persistPlan();  // the plan's tools were renumbered ([R139])
     } else if (!fromRestore) {
-      void saveLastCamSession({fileName, source, sourcePath, bytes});
+      void saveLastCamSession({fileName, source, sourcePath, ...(rev ? {rev} : {}), bytes});
     }
   }
 
@@ -721,7 +754,8 @@ export class StepPanel {
       fileName: this.fileSource.fileName,
       source: this.fileSource.source,
       sourcePath: t.kind == 'none' ? this.fileSource.sourcePath : t.path,
-      pendingSave: t.kind == 'sd' && !!this.planFile?.pending,
+      ...(t.kind == 'dropbox' && t.rev ? {rev: t.rev} : {}),
+      pendingSave: (t.kind == 'sd' || t.kind == 'dropbox') && !!this.planFile?.pending,
       bytes: this.planBytes(),
     });
   }
@@ -1424,7 +1458,8 @@ export class StepPanel {
 
     this.titleEl.textContent = m.fileName;
 
-    const srcText = m.source == 'sd' ? `SD: ${m.sourcePath ?? m.fileName}` : 'Local file';
+    const srcText = m.source == 'sd' ? `SD: ${m.sourcePath ?? m.fileName}`
+        : m.source == 'dropbox' ? `Dropbox: ${m.sourcePath ?? m.fileName}` : 'Local file';
     const fmtRange = (a: number, b: number) => `${formatStepLength(a, inches)} .. ${formatStepLength(b, inches)} ${unit}`;
 
     this.infoEl.replaceChildren(
@@ -2670,9 +2705,10 @@ function getStepFileBridge(): StepFileBridge | undefined {
   return g && typeof g == 'object' ? g as StepFileBridge : undefined;
 }
 
-/** Where a loaded file's plan is saved ([R140], [R141], [R144]). */
-function planFileTargetFor(source: 'local' | 'sd', sourcePath?: string): PlanFileTarget {
+/** Where a loaded file's plan is saved ([R140], [R141], [R144], [R176]). */
+function planFileTargetFor(source: StepSource, sourcePath?: string, rev?: string): PlanFileTarget {
   if (source == 'sd' && sourcePath) return {kind: 'sd', path: sourcePath};
+  if (source == 'dropbox' && sourcePath) return {kind: 'dropbox', path: sourcePath, ...(rev ? {rev} : {})};
   if (source == 'local' && sourcePath && getStepFileBridge()?.writeStep) return {kind: 'local', path: sourcePath};
   return {kind: 'none'};
 }
@@ -2694,9 +2730,33 @@ const stepPlanFileIo: PlanFileIo = {
     statusReportChannel.register(l, 'cam-plan-file');
     return () => statusReportChannel.unregister(l);
   },
+  writeDropbox: (path, bytes, rev, signal) => dropbox.upload(path, bytes, rev, signal),
   warn: text => messages.warning(text),
   error: text => messages.error(text),
 };
+
+/** How long a restored Dropbox session waits for Dropbox before using its cached copy ([R177]). */
+const DROPBOX_RESTORE_TIMEOUT_MS = 5000;
+
+/**
+ * The Dropbox file's current bytes and rev when it changed since `rev` was cached; undefined when
+ * it did not change, is gone, or Dropbox cannot be reached (the cached copy is used).
+ */
+async function freshDropboxCopy(path: string, rev?: string): Promise<{ bytes: Uint8Array, rev: string } | undefined> {
+  if (!dropbox.connected()) return undefined;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), DROPBOX_RESTORE_TIMEOUT_MS);
+  try {
+    const meta = await dropbox.getMetadata(path, abort.signal);
+    if (!meta || meta.isDir || (rev && meta.rev == rev)) return undefined;
+    const d = await dropbox.download(path, abort.signal);
+    return {bytes: d.bytes, rev: d.rev};
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** The tool table as camEmbed.ts sees it. */
 const stepToolTable: ToolTableView = {

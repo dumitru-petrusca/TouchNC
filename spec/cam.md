@@ -5,7 +5,8 @@
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
 | [U61] | CAM tab (main menu) | `#CAM` | [R96], [R158] |
-| [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144] |
+| [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-open-dropbox`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144], [R175] |
+| [U82] | Dropbox file dialog | `#dropbox-dialog` (`#dropbox-connect`, `#dropbox-disconnect`, `#dropbox-refresh`, `#dropbox-up`) | [R174], [R175] |
 | [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158] |
 | [U80] | CAM simulation panel | `#step-sim-bar` | [R119], [R158], [R170], [R171] |
 | [U64] | STEP model & face inspector | `#step-setup` | [R96], [R98], [R99], [R101], [R103], [R111] |
@@ -19,9 +20,9 @@
 - [R96] [U61] is a top-level Mill tab after `Program` (locked while {ProgramLocked}, [I1]). It has
   no nav bar, DRO or jog panel: its top bar holds only [U62], and the rest of the page is the STEP
   viewport ([U63]) beside the inspector ([U64]). [U62] loads `.step`/`.stp` files (case-insensitive)
-  via local file picker (`#step-open-local`), drag-and-drop onto [U63], or SD card (`#step-open-sd`,
-  opening [R74] filtered to folders and `.step`/`.stp` files and downloading `GET /SD<encodedPath>`,
-  [C1]), parsing to {StepModel} in millimetres via on-demand `occt-import-js` ([D9]).
+  via local file picker (`#step-open-local`), drop onto [U63], SD card (`#step-open-sd`: [R74]
+  filtered to folders and `.step`/`.stp` files, downloading `GET /SD<encodedPath>`, [C1]) or Dropbox
+  ([R175]), parsing to {StepModel} in millimetres via on-demand `occt-import-js` ([D9]).
   Timing: `occt-import-js` loads lazily on the first STEP parse (never at startup, [N1]) and parses
   in a Web Worker.
   Order: OpenCascade asset lookup tries Electron IPC ([C3]), same-origin `/occt/`, then jsDelivr
@@ -242,11 +243,12 @@
   - Last session auto-restore: loading a STEP file caches its bytes and metadata (in Electron
     `userData/cam-session/` via IPC `cam:save-session`/`cam:load-session`/`cam:clear-session`, else
     browser `IndexedDB` `touchnc-cam`), refreshed immediately with the latest plan embedded on every
-    plan save, with the original source, path and whether a controller-file save is still pending
-    ([R143]). On the first visit to the `CAM` tab after a restart (keeping OpenCascade lazy on
-    startup per [N1]), TouchNC automatically reloads the last STEP file and its embedded plan,
-    saving later edits to the original file. Tapping `Clear` (`#step-clear`) clears the cached last
-    session so a subsequent restart starts empty.
+    plan save, with the original source (`local`, `sd` or `dropbox`), path, Dropbox rev and whether
+    a controller-file or Dropbox save is still pending ([R143], [R177]). On the first visit to the
+    `CAM` tab after a restart (keeping OpenCascade lazy on startup per [N1]), TouchNC automatically
+    reloads the last STEP file and its embedded plan, saving later edits to the original file.
+    Tapping `Clear` (`#step-clear`) clears the cached last session so a subsequent restart starts
+    empty.
   - [E58] ([R120]): loading `rounded-cube.step`, switching Setup 1 to `tube` stock and adding a
     contour operation, then restarting/reloading and opening the `CAM` tab restores
     `rounded-cube.step`, `tube` stock, and `Plan (1)`. Removing the operation with `×` updates the
@@ -325,15 +327,51 @@
   - [E76] ([R142], [M21]): after `Body.STEP` is re-exported with another geometry, the next save
     writes `Body.cam.step` (loaded geometry + plan), leaves `Body.STEP` unchanged and logs
     `Body.STEP changed on disk; CAM plan saved to Body.cam.step`.
-- [R143] Closing the Electron window first asks the CAM tab to save ([C3]): a pending local save is
-  written at once and a pending SD save starts when the machine state allows it ([R141]); the window
-  closes when the renderer answers, or after `15 s`. The session copy ([R120]) always holds the
-  latest plan, the original source and path, and whether an SD save is still pending; a restored
-  session saves to the original file, and a pending SD save is written at the next close or
-  generate.
+- [R143] Closing the Electron window first asks the CAM tab to save ([C3]): a pending local or
+  Dropbox save is written at once (a Dropbox upload has at most `10 s`) and a pending SD save starts
+  when the machine state allows it ([R141]); the window closes when the renderer answers, or after
+  `15 s`. The session copy ([R120]) always holds the latest plan, the original source and path, and
+  whether an SD or Dropbox save is still pending; a restored session saves to the original file, and
+  a pending SD save is written at the next close or generate.
 - [R144] When the STEP file cannot be written back (opened from this device in a plain browser), the
   CAM top bar shows `Download` (`#step-download`), which downloads the STEP file with the current
   plan embedded under its original name; the button is hidden for every other source.
+- [R174] Dropbox access uses the user's own Dropbox app (Scoped access, App folder or Full Dropbox,
+  [C8] permissions; its App key in `Dropbox App Key`, [U83]) with OAuth 2 PKCE and no redirect URI
+  ([D13]): `Connect Dropbox` in [U82] opens the authorize page in a new
+  window (Electron: the system browser) and asks for the code Dropbox shows; the code is exchanged
+  for a refresh token stored in `Dropbox Refresh Token` ([R78]). `Disconnect` clears it.
+  Timing: access tokens are refreshed in memory a minute before they expire, never stored.
+  Order: the refresh token is stored only after the code exchange succeeds.
+  Overlap: concurrent calls share one token refresh; a `401` refreshes once and retries.
+  Failure: no app key or a rejected code logs [M25] and stays disconnected.
+  - [E113] ([R174], [C8]): verifier `dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk` gives challenge
+    `E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM` (S256, also without `crypto.subtle`).
+- [R175] `Open Dropbox…` opens [U82] at the `Dropbox Folder` ([U83]; default `/`, the API root: the
+  app folder `Apps/<app>` of an App folder app, else the whole Dropbox), listing its subfolders and `.step`/`.stp` files (folders first, natural name order); `Up` and the breadcrumbs
+  never go above that folder. Tapping a file downloads it with its rev and loads it like [R96]; the
+  inspector's `Source` reads `Dropbox: <path>`. Not connected: [U82] says so and offers
+  `Connect Dropbox`.
+  Timing: lists on open, navigation and `Refresh`.
+  Order: a pending save of the current file is written before the download starts.
+  Overlap: listings arriving after the dialog closed or navigated away are ignored.
+  Failure: a missing folder shows `Folder <path> not found in Dropbox`; download errors as [R96].
+- [R176] A STEP file opened from Dropbox is uploaded `2 s` after the last plan change, on close and
+  on `Generate G-code`, in any {machineState}, as a rev-checked update of the rev last downloaded or
+  saved. When the file changed in Dropbox meanwhile, the original is never overwritten: Dropbox
+  saves the upload as a renamed copy, [M24] is logged once, and later saves update that copy.
+  Timing: no message while uploading or after a successful upload.
+  Order: the upload follows the [R120] session refresh; `Generate G-code` does not wait for it.
+  Overlap: changes during an upload schedule one more; identical content is not uploaded again.
+  Failure: see [R177].
+  - [E114] ([R176], [M24]): `/CAM/Body.STEP` is edited on another computer after opening; the next
+    save leaves it unchanged, Dropbox stores `Body (conflicted copy).STEP`, TouchNC logs
+    `Body.STEP changed in Dropbox; CAM plan saved to Body (conflicted copy).STEP` and later saves
+    update the copy.
+- [R177] A failed Dropbox upload (offline, auth, HTTP error) logs [M22] once, keeps the save pending
+  and tries again on the next change and every `30 s` while the file is open. A restored session
+  ([R120]) with a pending save uploads it `2 s` after loading; without one, a newer rev in Dropbox
+  (checked for at most `5 s`) replaces the cached copy, else the cached copy is used.
 - [R145] Otherwise: a STEP file without a CAM block opens with the guessed `Setup 1` and `Plan (0)`
   until its plan changes; a block that does not end right before the final `END-ISO-10303-21;` is
   not a CAM block and is never changed; loading a file writes it only when [R139] renumbered its

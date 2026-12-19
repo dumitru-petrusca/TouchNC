@@ -114,6 +114,21 @@ describe('CAM plan sanitization and session persistence (camStorage.ts)', () => 
     expect(await loadLastCamSession()).toBeUndefined();
   });
 
+  test('[R177] [R120] a Dropbox session keeps its source, path, rev and pending save', async () => {
+    let saved: any = null;
+    (window as any).touchncCam = {
+      saveSession: jest.fn(async (s: any) => { saved = s; return true; }),
+      loadSession: jest.fn(async () => saved),
+      clearSession: jest.fn(async () => { saved = null; return true; }),
+    };
+    await saveLastCamSession({fileName: 'Body.STEP', source: 'dropbox', sourcePath: '/CAM/Body.STEP', rev: '015a', pendingSave: true, bytes: ROUNDED_BYTES});
+    expect(await loadLastCamSession()).toMatchObject({fileName: 'Body.STEP', source: 'dropbox', sourcePath: '/CAM/Body.STEP', rev: '015a', pendingSave: true});
+    saved = {...saved, source: 'bogus', rev: 7};
+    const other = await loadLastCamSession();
+    expect(other!.source).toBe('local');
+    expect(other!.rev).toBeUndefined();
+  });
+
   test('[R120] [R126] sanitizes operation verification tolerance', () => {
     const res = addOperation(emptyPlan(roundedModel), {type: 'pocket', name: 'P', toolNumber: 1, faceIds: [6], toleranceMm: 0.05}, env());
     expect(res.ok).toBe(true);

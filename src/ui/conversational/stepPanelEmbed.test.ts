@@ -53,6 +53,15 @@ jest.mock('../../fs/fsdialog', () => ({
     }
   },
 }));
+let lastDropboxAction: any;
+jest.mock('../../fs/dropboxdialog', () => ({
+  DropboxDialog: class {
+    constructor(action: any) {
+      lastDropboxAction = action;
+    }
+  },
+  dropbox: {connected: jest.fn(() => true), download: jest.fn(), upload: jest.fn(), getMetadata: jest.fn()},
+}));
 (globalThis as any).ResizeObserver = class {
   observe() {}
   disconnect() {}
@@ -79,7 +88,10 @@ import {State, StatusReportEvent, statusReportChannel} from '../../events/eventb
 import {emptyPlan, MachiningPlan, setPlan} from '../../cam/machiningPlan';
 import {buildCamDocument, embedCamDocument, EmbeddedTool} from '../../cam/camEmbed';
 import {embedCamBlock, stripCamBlock} from '../../cam/stepCamBlock';
-import {stepFingerprint} from '../../cam/camStorage';
+import {SESSION_FLAG_KEY, stepFingerprint} from '../../cam/camStorage';
+import {dropbox} from '../../fs/dropboxdialog';
+
+const dbx = dropbox as unknown as Record<'connected' | 'download' | 'upload' | 'getMetadata', jest.Mock>;
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const occtImportJs: () => Promise<{
@@ -104,6 +116,9 @@ beforeEach(() => {
   localStorage.clear();
   delete (window as any).touchncCam;
   lastFSDialogArgs = undefined;
+  lastDropboxAction = undefined;
+  Object.values(dbx).forEach(m => m.mockReset());
+  dbx.connected.mockReturnValue(true);
   resetOcctLoaderForTests();
   setStepParserForTests(async () => rounded);
   processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
@@ -359,5 +374,70 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     expect(latin1(bytes)).toContain('/* TOUCHNC-CAM v1');
     expect(latin1(bytes)).toContain('"shape":"tube"');
     expect(Buffer.from(stripCamBlock(bytes)).equals(Buffer.from(ROUNDED))).toBe(true);
+  });
+
+  test('[R175] [R176] [R143] [U62] a STEP file opened from Dropbox shows its source, and the plan is uploaded rev-checked when the file closes', async () => {
+    let flushBeforeClose: (() => Promise<void>) | undefined;
+    const bridge = {
+      saveSession: jest.fn(async (_s: any) => true),
+      loadSession: jest.fn(async () => null),
+      clearSession: jest.fn(async () => true),
+      onFlushBeforeClose: jest.fn((h: () => Promise<void>) => (flushBeforeClose = h)),
+    };
+    (window as any).touchncCam = bridge;
+    dbx.download.mockResolvedValue({bytes: ROUNDED, path: '/CAM/Part.step', name: 'Part.step', rev: 'r0'});
+    dbx.upload.mockImplementation(async (p: string) => ({path: p, name: 'Part.step', rev: 'r1', conflict: false}));
+    mountCam();
+    const open = document.getElementById('step-open-dropbox') as HTMLButtonElement;
+    expect(open.textContent).toBe('Open Dropbox\u2026');
+    open.click();
+    lastDropboxAction({name: 'Part.step', path: '/CAM/Part.step', isDir: false, size: ROUNDED.length, rev: 'r0'});
+    await settle();
+    expect(dbx.download).toHaveBeenCalledWith('/CAM/Part.step');
+    expect(document.getElementById('step-info')!.textContent).toContain('Dropbox: /CAM/Part.step');
+    expect((document.getElementById('step-download') as HTMLElement).style.display).toBe('none');
+    expect(bridge.saveSession.mock.calls.at(-1)![0]).toMatchObject({source: 'dropbox', sourcePath: '/CAM/Part.step', rev: 'r0'});
+    expect(dbx.upload).not.toHaveBeenCalled();  // loading never writes
+
+    currentState.name = 'Run';  // Dropbox is not the controller: no machine-state restriction
+    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+    (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
+    expect(dbx.upload).not.toHaveBeenCalled();  // 2 s debounce
+    expect(bridge.saveSession.mock.calls.at(-1)![0]).toMatchObject({source: 'dropbox', pendingSave: true, rev: 'r0'});
+    await flushBeforeClose!();
+    expect(dbx.upload).toHaveBeenCalledTimes(1);
+    const [p, bytes, rev] = dbx.upload.mock.calls[0];
+    expect([p, rev]).toEqual(['/CAM/Part.step', 'r0']);
+    expect(latin1(bytes)).toContain('"shape":"tube"');
+    expect(Buffer.from(stripCamBlock(bytes)).equals(Buffer.from(ROUNDED))).toBe(true);
+    expect(bridge.saveSession.mock.calls.at(-1)![0]).toMatchObject({source: 'dropbox', sourcePath: '/CAM/Part.step', rev: 'r1', pendingSave: false});
+  });
+
+  test('[R177] [R120] a restored Dropbox session loads a newer rev from Dropbox, else its cached copy', async () => {
+    let session: any = {fileName: 'Part.step', source: 'dropbox', sourcePath: '/CAM/Part.step', rev: 'r0', pendingSave: false, bytes: ROUNDED};
+    (window as any).touchncCam = {
+      saveSession: jest.fn(async (s: any) => { session = s; return true; }),
+      loadSession: jest.fn(async () => session),
+      clearSession: jest.fn(async () => true),
+    };
+    localStorage.setItem(SESSION_FLAG_KEY, '1');
+    dbx.getMetadata.mockResolvedValue({name: 'Part.step', path: '/CAM/Part.step', isDir: false, size: 1, rev: 'r5'});
+    dbx.download.mockResolvedValue({bytes: embedded(), path: '/CAM/Part.step', name: 'Part.step', rev: 'r5'});
+    mountCam();
+    await settle(10);
+    expect(dbx.getMetadata).toHaveBeenCalledWith('/CAM/Part.step', expect.anything());
+    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (2)');  // the newer file's plan
+    expect(document.getElementById('step-info')!.textContent).toContain('Dropbox: /CAM/Part.step');
+
+    // offline: the cached copy
+    document.body.innerHTML = '';
+    session = {fileName: 'Part.step', source: 'dropbox', sourcePath: '/CAM/Part.step', rev: 'r0', pendingSave: false, bytes: ROUNDED};
+    dbx.getMetadata.mockRejectedValue(new Error('Failed to fetch'));
+    dbx.download.mockClear();
+    mountCam();
+    await settle(10);
+    expect(dbx.download).not.toHaveBeenCalled();
+    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
+    expect(document.getElementById('step-info')!.textContent).toContain('Dropbox: /CAM/Part.step');
   });
 });
