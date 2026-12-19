@@ -31,6 +31,7 @@ import {
   StepSource, traceEdgeContour,
 } from '../../step/stepModel';
 import {parseStepBytes} from '../../step/occtLoader';
+import {buildMeasureItems, describeMeasurement, setupFrame} from '../../step/stepMeasure';
 import {SelectionSnapshot, StepViewer3D, StepViewName} from '../../step/stepViewer3d';
 import {applyCamWriteAction, CamAgentContext, CamWriteAction, CamWriteResult, machineLocked} from '../../cam/camTools';
 import {CamToolBadge, runCamAgentTurn} from '../../cam/camAgent';
@@ -1567,88 +1568,21 @@ export class StepPanel {
       return;
     }
 
-    const inches = isInchMode();
-    const unit = inches ? 'in' : 'mm';
+    // Rich measurement panel in active units and work coordinates of the active setup ([R178]).
     const ev = evaluateSetup(this.activeSetup(), this.model);
-    const fmtWork = (pt: Vec3) => {
-      const w = ev.modelToWork(pt);
-      const scale = inches ? 1 / 25.4 : 1;
-      const d = inches ? 4 : 3;
-      const fmt = (v: number) => {
-        const s = (v * scale).toFixed(d);
-        return s == `-${(0).toFixed(d)}` ? (0).toFixed(d) : s;
-      };
-      return `X${fmt(w[0])} Y${fmt(w[1])} Z${fmt(w[2])}`;
-    };
+    const items = buildMeasureItems(this.selectedFaces, this.selectedEdges, this.model,
+        setupFrame(ev.basis, ev.modelToWork));
+    const view = describeMeasurement(items, isInchMode());
     const deselectBtn = button('step-face-clear', '\u00d7', 'Clear selection',
         () => this.clearAllSelection(), '', miniBtnClass);
 
-    const rows: HTMLElement[] = [];
-
-    if (fCount == 1 && eCount == 0) {
-      const face = this.selectedFaces[0];
-      const fdx = formatStepLength(face.bounds.max[0] - face.bounds.min[0], inches);
-      const fdy = formatStepLength(face.bounds.max[1] - face.bounds.min[1], inches);
-      const fdz = formatStepLength(face.bounds.max[2] - face.bounds.min[2], inches);
-      const surfaceText = face.surfaceType == 'planar' && face.normal
-          ? `Planar (${describeNormal(face.normal)})`
-          : face.surfaceType == 'cylindrical' && face.radius != undefined && face.axis
-              ? `Cylindrical (R=${formatStepLength(face.radius, inches)} ${unit}, ${describeNormal(face.axis)})`
-              : 'Curved';
-
-      rows.push(
-          panel('', cardHeaderRowClass, [panel('', cardHeaderClass, `Face #${face.id}`), deselectBtn]),
-          kvRow('Part', face.meshName),
-          kvRow('Surface', surfaceText),
-          kvRow('Area', formatStepArea(face.area, inches)),
-          kvRow('Size', `${fdx} \u00d7 ${fdy} \u00d7 ${fdz} ${unit}`),
-      );
-      if (face.planar && face.normal && Math.abs(face.normal[2]) >= 0.9995) {
-        rows.push(kvRow('Z level', `${formatStepLength(face.bounds.min[2], inches)} ${unit}`));
+    const rows: HTMLElement[] = [panel('', cardHeaderRowClass, [panel('', cardHeaderClass, view.title), deselectBtn])];
+    for (const section of view.sections) {
+      if (section.title) {
+        rows.push(panel('', measureSubheaderClass, section.title));
       }
-      rows.push(kvRow('Work', fmtWork(face.surfaceType == 'cylindrical' && face.center ? face.center : face.centroid)));
-      if (face.edgeIds.length > 0) {
-        rows.push(kvRow('Edges', face.edgeIds.slice(0, 8).map(id => `#${id}`).join(', ')
-            + (face.edgeIds.length > 8 ? ` (+${face.edgeIds.length - 8})` : '')));
-      }
-    } else if (eCount == 1 && fCount == 0) {
-      const edge = this.selectedEdges[0];
-      const kindText = edge.kind == 'circular' && edge.radius != undefined
-          ? `${edge.closed ? 'Circle' : 'Arc'} (R=${formatStepLength(edge.radius, inches)} ${unit})`
-          : edge.kind == 'straight' && edge.direction
-              ? `Straight (${describeNormal(edge.direction)})`
-              : 'Curved';
-      rows.push(
-          panel('', cardHeaderRowClass, [panel('', cardHeaderClass, `Edge #${edge.id}`), deselectBtn]),
-          kvRow('Part', edge.meshName),
-          kvRow('Geometry', kindText),
-          kvRow('Length', `${formatStepLength(edge.length, inches)} ${unit}`),
-          ...(edge.kind == 'circular' && edge.center ? [kvRow('Work', fmtWork(edge.center))] : []),
-          kvRow('Faces', edge.faceIds.map(id => `#${id}`).join(', ') || 'none'),
-      );
-    } else {
-      const titleParts: string[] = [];
-      if (fCount > 0) titleParts.push(`${fCount} ${fCount == 1 ? 'Face' : 'Faces'}`);
-      if (eCount > 0) titleParts.push(`${eCount} ${eCount == 1 ? 'Edge' : 'Edges'}`);
-      rows.push(panel('', cardHeaderRowClass, [panel('', cardHeaderClass, titleParts.join(' & ')), deselectBtn]));
-      if (fCount > 0) {
-        const totalArea = this.selectedFaces.reduce((acc, f) => acc + f.area, 0);
-        rows.push(
-            kvRow('Faces', this.selectedFaces.slice(0, 8).map(f => `#${f.id}`).join(', ')
-                + (fCount > 8 ? ` (+${fCount - 8})` : '')),
-            kvRow('Total area', formatStepArea(totalArea, inches)),
-        );
-      }
-      if (eCount > 0) {
-        const totalLen = this.selectedEdges.reduce((acc, e) => acc + e.length, 0);
-        rows.push(
-            kvRow('Edges', this.selectedEdges.slice(0, 8).map(e => `#${e.id}`).join(', ')
-                + (eCount > 8 ? ` (+${eCount - 8})` : '')),
-            kvRow('Total len', `${formatStepLength(totalLen, inches)} ${unit}`),
-        );
-      }
+      rows.push(...section.rows.map(r => kvRow(r.label, r.value)));
     }
-
     this.faceInfoEl.replaceChildren(...rows);
   }
 
@@ -3125,6 +3059,19 @@ const cardHeaderClass = cssClass("stepCardHeader", css`
   text-align: left;
   white-space: nowrap;
   margin-bottom: 1px;
+`)
+
+const measureSubheaderClass = cssClass("stepMeasureSubheader", css`
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--text);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 4px;
+  padding-top: 3px;
+  border-top: 1px solid var(--border);
 `)
 
 const kvRowClass = cssClass("stepKvRow", css`

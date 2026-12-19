@@ -9,7 +9,7 @@
 | [U82] | Dropbox file dialog | `#dropbox-dialog` (`#dropbox-connect`, `#dropbox-disconnect`, `#dropbox-refresh`, `#dropbox-up`) | [R174], [R175] |
 | [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158] |
 | [U80] | CAM simulation panel | `#step-sim-bar` | [R119], [R158], [R170], [R171] |
-| [U64] | STEP model & face inspector | `#step-setup` | [R96], [R98], [R99], [R101], [R103], [R111] |
+| [U64] | STEP model & face inspector | `#step-setup` | [R96], [R98], [R99], [R101], [R103], [R111], [R178] |
 | [U65] | CAM Plan / Setup / Inspect sub-tabs | `#cam-tab-plan`, `#cam-tab-setup`, `#cam-tab-inspect` | [R98], [R100], [R108], [R114] |
 | [U68] | Machining plan list | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R118], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153], [R158], [R172] |
 | [U69] | CAM setup editor | `#cam-setup-pane` | [R114] |
@@ -44,17 +44,51 @@
   the selected face/edge details card, the model card (file name, source, overall dimensions and
   bounds in active units (`G21` mm / `G20` in), part/face/edge/triangle counts), and per-part
   visibility toggles.
-  Tapping a face on [U63] selects it (`Shift+click` toggles multi-select) and displays `Face #<n>`,
-  part, surface (`Planar`/normal, `Cylindrical`/radius, or `Curved`), area, and size; tapping empty
-  space clears.
+  Tapping a face on [U63] selects it (`Shift+click` toggles multi-select) and the details card
+  (`#step-face-info`, title plus `×` `#step-face-clear`) shows the measurement panel of [R178];
+  tapping empty space clears.
   - [E37] ([R98]): tapping a face on `Cube 10x10.stp` highlights that face and reports
     `Face #<1–6>`, `Planar`, area `100.00 mm²` (`0.155 in²` in `G20`), and an axis-aligned normal
     (`±X`/`±Y`/`±Z`).
+- [R178] The selection details card is a measurement panel in active units (`G21` mm / `G20` in;
+  lengths via 2/3 decimals, coordinates 3/4 decimals) with positions and directions in the work
+  coordinates of the active setup. Rows are grouped under small subheaders; id lists show at most 8
+  entries then `(+n)`.
+  - One face: part, surface and area, plus for `Planar`: normal, in-plane size (axis-labelled when
+    aligned), `Level` (`Z = …` along an aligned normal, else offset along the normal), centroid,
+    perimeter with edge count, and circles bounded by the face grouped from its circular edges
+    (`Holes`/`Bosses` from the neighbouring cylinder's convexity, `Circles`, `Arcs`; `Ø… ×n`); for
+    `Cylindrical`: `Hole`/`Boss` (full) or `Concave arc`/`Convex arc`, diameter and radius, axis
+    direction and location (`+Z at X… Y…`), height/length along the axis and its axis range, arc
+    angle (`360° (full)` or degrees); for `Curved`: bounding size and centroid. Bounding edge ids
+    follow.
+  - One edge: part, geometry and length, plus start/end and `ΔX ΔY ΔZ` (straight), diameter,
+    centre, axis, arc angle and arc length/circumference (circular), or start/end and chord (other),
+    then incident faces.
+  - Two items: a subheader and key row per item, then `Relationship`: parallel planes → opposed or
+    same facing and distance (`along X` when aligned); otherwise the angle between normals and its
+    supplement (`perpendicular` flagged); plane–cylinder/circle with axis ∥ plane → distance to the
+    axis and to the near/far surface, axis ⟂ plane → distance to the centre and the cylinder ends'
+    range, else the axis angle; parallel cylinders/circles → axis distance, `ΔX ΔY` ⟂ the axis, wall
+    gap (distance − r1 − r2) and outer span (distance + r1 + r2), coaxial → radial difference and
+    axial offset, skew → angle and minimum axis distance; edges ∥ each other/a plane/an axis →
+    distance (and to the cylinder surface), else angle and minimum line distance or the endpoints'
+    distance range from the plane. Every pair ends with the minimum distance, the centre distance
+    (cylinder/circle centres, else centroids or edge midpoints) and its `ΔX ΔY ΔZ`.
+  - Three or more items: face/edge ids, counts by type, total area/length and the selection's
+    extent with min/max corners; when all items are cylinders/circles: unique diameters with feature
+    counts (coaxial duplicates merged), and with a common axis direction the centre count, min/max
+    centre pitch and a `Bolt circle` (diameter and centre) when ≥ 3 distinct centres lie on a circle;
+    when all are parallel planar faces: the span between the outermost planes.
+  - [E118] ([R178]): on `Cube 10x10.stp`, selecting faces `#1` and `#3` shows `Parallel, opposed`
+    and `Distance 10.00 mm along X` (`0.394 in` in `G20`); on `rounded-cube.step`, face `#3` reads
+    `Convex arc`, `Ø10.00 mm (R5.00)`, arc `90.00°`, and with wall `#7` the relationship reads
+    `Axis ∥ plane`, `To axis 5.00 mm along X`, far side `10.00 mm`.
 - [R103] With a mouse or pen, the visible B-rep edge nearest the pointer within 8 px (14 px for
   touch taps) on [U63] is hover-highlighted as a 2 px blue line, shows a pointer cursor and an
   `Edge #<n>` label (geometry and length in active units); edges hidden behind faces are skipped.
   Clicking a highlighted edge selects it instead of the face under it (`Shift+click` toggles it in
-  the selection) and [U64] shows `Edge #<n>`, part, geometry, length and incident faces.
+  the selection) and [U64] shows `Edge #<n>` with the edge measurements of [R178].
   Double-clicking an edge (or tapping `Contour`, `#cam-select-contour`, in the selection bar)
   selects the full connected edge contour, preferring a closed loop in the machining plane
   perpendicular to the active setup's `+Z` axis before falling back to a tangent-continuous or

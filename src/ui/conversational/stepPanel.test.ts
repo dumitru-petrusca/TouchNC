@@ -269,6 +269,54 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(lastViewer.setModel).toHaveBeenLastCalledWith(undefined);
   });
 
+  test('[E118] [R178] [R98] measurement panel relates two parallel faces and a fillet axis to a wall', async () => {
+    setStepParserForTests(async () => cubeOcctResult);
+    mountCam();
+    (document.getElementById('cam-tab-inspect') as HTMLButtonElement).click();
+    const load = async (bytes: Uint8Array, name: string) => {
+      const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+      const file = new File([bytes], name);
+      Object.defineProperty(file, 'arrayBuffer', {value: async () => bytes.buffer.slice(0)});
+      Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+      fileInput.dispatchEvent(new Event('change'));
+      for (let i = 0; i < 3; i++) await flush();
+    };
+    await load(CUBE_BYTES, 'Cube 10x10.stp');
+    const cube = lastViewer.setModel.mock.calls[0][0];
+    const card = document.getElementById('step-face-info')!;
+
+    // Single planar face: size, level, perimeter in work coordinates.
+    lastSelectionCb!({faces: [cube.faces[0]], edges: []});
+    expect(card.textContent).toContain('SurfacePlanar \u00b7 normal -X');
+    expect(card.textContent).toContain('Size10.00 \u00d7 10.00 mm (Y \u00d7 Z)');
+    expect(card.textContent).toContain('Perimeter40.00 mm \u00b7 4 edges');
+
+    // Faces #1 (-X) and #3 (+X): parallel, opposed, 10 mm apart.
+    lastSelectionCb!({faces: [cube.faces[0], cube.faces[2]], edges: []});
+    expect(card.querySelector('#step-face-clear')).not.toBeNull();
+    expect(card.textContent).toContain('2 Faces');
+    expect(card.textContent).toContain('Face #1 \u00b7 Planar -X');
+    expect(card.textContent).toContain('Relationship');
+    expect(card.textContent).toContain('RelationParallel, opposed');
+    expect(card.textContent).toContain('Distance10.00 mm along X');
+    processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T1 F0 S0]');
+    expect(card.textContent).toContain('Distance0.394 in along X');
+    processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
+
+    // Rounded cube: fillet #3 (R5, axis +Y through X5 Z5) and wall #7 (-X at X0).
+    setStepParserForTests(async () => roundedOcctResult);
+    await load(ROUNDED_BYTES, 'rounded-cube.step');
+    const rounded = lastViewer.setModel.mock.calls[lastViewer.setModel.mock.calls.length - 1][0];
+    lastSelectionCb!({faces: [rounded.faces[2]], edges: []});
+    expect(card.textContent).toContain('SurfaceCylindrical \u00b7 Convex arc');
+    expect(card.textContent).toContain('Diameter\u00d810.00 mm (R5.00)');
+    expect(card.textContent).toContain('Arc90.00\u00b0');
+    lastSelectionCb!({faces: [rounded.faces[2], rounded.faces[6]], edges: []});
+    expect(card.textContent).toContain('RelationAxis \u2225 plane');
+    expect(card.textContent).toContain('To axis5.00 mm along X');
+    expect(card.textContent).toContain('Far side10.00 mm');
+  });
+
   test('[E38] [E39] [R100] [R101] [R102] Assistant prompts for key, then chats with tools, highlights selection, and escapes HTML', async () => {
     setStepParserForTests(async () => cubeOcctResult);
     mountCam();
@@ -501,7 +549,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(plan.textContent).toBe('Plan (0)');
   });
 
-  test('[E49] [R111] [R114] [R110] Setup sub-tab edits WCS/orientation/stock/origin, updates 3D overlay and Inspect Work row', async () => {
+  test('[E49] [R111] [R114] [R110] Setup sub-tab edits WCS/orientation/stock/origin, updates 3D overlay and Inspect Centroid row', async () => {
     setStepParserForTests(async () => roundedOcctResult);
     mountCam();
 
@@ -520,7 +568,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     const model = lastViewer.setModel.mock.calls[0][0];
     const face6 = model.faces[5];
     lastSelectionCb!({faces: [face6], edges: []});
-    expect(document.getElementById('step-face-info')!.textContent).toContain('WorkX-2.500 Y0.000 Z0.000');
+    expect(document.getElementById('step-face-info')!.textContent).toContain('CentroidX-2.500 Y0.000 Z0.000');
 
     // Open Setup sub-tab ([R114])
     (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
@@ -533,7 +581,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(setupPane.textContent).toContain('\u00d814.14 \u00d7 10.00 mm');
     expect(document.getElementById('cam-setup-zero')!.textContent).toBe('Zero at: centre, stock top');
     expect(setupPane.querySelector('[data-origin-xy="front-left"]')).toBeNull();
-    expect(document.getElementById('step-face-info')!.textContent).toContain('WorkX-2.500 Y0.000 Z0.000');
+    expect(document.getElementById('step-face-info')!.textContent).toContain('CentroidX-2.500 Y0.000 Z0.000');
 
     // Switch to Tube stock -> auto OD/ID, fixed mode exposes Outer Ø & Inner Ø, corners still gone
     (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
@@ -555,7 +603,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     // Back to Box, pick front-left corner, select bottom face #4, click Use selected face -> Z=0 fixed to Face #4
     (document.getElementById('cam-stock-box') as HTMLButtonElement).click();
     (setupPane.querySelector('[data-origin-xy="front-left"]') as HTMLButtonElement).click();
-    expect(document.getElementById('step-face-info')!.textContent).toContain('WorkX2.500 Y5.000 Z0.000');
+    expect(document.getElementById('step-face-info')!.textContent).toContain('CentroidX2.500 Y5.000 Z0.000');
     const face4 = model.faces[3];
     lastSelectionCb!({faces: [face4], edges: []});
     const useFace = document.getElementById('cam-setup-use-face') as HTMLButtonElement;
