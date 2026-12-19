@@ -44,7 +44,7 @@ function mockCanvasCtx() {
 describe('[R173] fitCenter pure geometry', () => {
   test('ID / OD require 3+ points; Inside / Outside require 2+ points; Edge modes require 1+ point', () => {
     expect(fitCenter([], 2.54, 'id')).toEqual({kind: 'need-points', mode: 'id', count: 0, needed: 3});
-    expect(fitCenter([{x: 0, y: 0}, {x: 10, y: 0}], 2.54, 'od')).toEqual({kind: 'need-points', mode: 'od', count: 2, needed: 3});
+    expect(fitCenter([{x: 0, y: 0}], 2.54, 'od')).toEqual({kind: 'need-points', mode: 'od', count: 1, needed: 3});
     expect(fitCenter([{x: 0, y: 0}], 2.54, 'inside')).toEqual({kind: 'need-points', mode: 'inside', count: 1, needed: 2});
     expect(fitCenter([{x: 0, y: 0}], 2.54, 'outside')).toEqual({kind: 'need-points', mode: 'outside', count: 1, needed: 2});
     expect(fitCenter([], 2.54, 'edge-x+')).toEqual({kind: 'need-points', mode: 'edge-x+', count: 0, needed: 1});
@@ -115,6 +115,16 @@ describe('[R173] fitCenter pure geometry', () => {
       expect(d.idSpan).toBeCloseTo(9, 5);
       expect(d.odSpan).toBeCloseTo(1, 5);
     }
+  });
+
+  test('[R173] ID / OD with 2 points give a provisional circle centered on their midpoint', () => {
+    const id = fitCenter([{x: 10, y: 3}, {x: 30, y: 3}], 4, 'id');
+    expect(id).toMatchObject({kind: 'circle', provisional: true, cx: 20, cy: 3, centerRadius: 10, wallRadius: 12, featureDiameter: 24});
+    const od = fitCenter([{x: 10, y: 3}, {x: 30, y: 3}], 4, 'od');
+    expect(od).toMatchObject({kind: 'circle', provisional: true, cx: 20, cy: 3, wallRadius: 8, featureDiameter: 16});
+    // a 3rd point replaces it with the exact circle
+    const exact = fitCenter([{x: 10, y: 3}, {x: 30, y: 3}, {x: 20, y: 13}], 4, 'id');
+    expect(exact.kind == 'circle' && exact.provisional).toBeFalsy();
   });
 
   test('Inside and Outside 2-point modes compute opposing wall positions and single-axis center', () => {
@@ -252,12 +262,21 @@ describe('[U81] [R173] CenterPanel UI', () => {
 
   test('[E110] [R173] ID mode requires 3+ points, fits circle & ID diameter, and Set X0 Y0 sends G10 L20 P0', () => {
     recordAt(10, 0);
-    recordAt(0, 10);
-    expect((document.getElementById('center-zero') as HTMLButtonElement).disabled).toBe(true);
-
     recordAt(-10, 0);
+    // 2 opposite points: provisional circle, Go Center enabled (to the midpoint), Set X0 Y0 still disabled
+    expect((document.getElementById('center-zero') as HTMLButtonElement).disabled).toBe(true);
+    expect((document.getElementById('center-go') as HTMLButtonElement).disabled).toBe(false);
+    expect(document.getElementById('center-result')!.textContent).toContain('Provisional');
+    expect(document.getElementById('center-result')!.textContent).toContain('~24.00 mm');
+    (document.getElementById('center-go') as HTMLButtonElement).click();
+    (Array.from(document.querySelectorAll('button')).find(b => b.textContent == 'Yes') as HTMLButtonElement).click();
+    expect(sent()).toEqual(['G90 G0 X0 Y0']);
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+
+    recordAt(0, 10);
     expect((document.getElementById('center-zero') as HTMLButtonElement).disabled).toBe(false);
     expect(document.getElementById('center-result')!.textContent).toContain('ID Ø');
+    expect(document.getElementById('center-result')!.textContent).not.toContain('Provisional');
 
     recordAt(0, -10.02);
     const resultText = document.getElementById('center-result')!.textContent!;

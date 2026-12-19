@@ -65,6 +65,8 @@ export type CenterFitResult =
       worstIndex: number;
       arcSpanDeg: number;
       narrowArc: boolean;
+      /** 2 points only: assumed diametrically opposite (center = midpoint); for `Go Center` before the next touches. */
+      provisional?: boolean;
     }
   | {
       kind: 'planes';
@@ -376,6 +378,20 @@ function fitCircleMode(
   mode: 'id' | 'od',
 ): CenterFitResult {
   const n = points.length;
+  if (n == 2) {
+    // Provisional circle through 2 opposite touches: center at their midpoint ([R173])
+    const [a, b] = points;
+    const r = Math.hypot(b.x - a.x, b.y - a.y) / 2;
+    if (r < 1e-6) return { kind: 'need-points', mode, count: n, needed: 3 };
+    const tipR = Math.max(0, probeDia) / 2;
+    const wallRadius = mode == 'id' ? r + tipR : Math.max(0, r - tipR);
+    return {
+      kind: 'circle', mode, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, centerRadius: r, wallRadius,
+      featureDiameter: 2 * wallRadius, tipTooLarge: mode == 'od' && tipR > 0 && tipR >= r,
+      residuals: [0, 0], rmsError: 0, maxError: 0, worstIndex: 0, arcSpanDeg: 180, narrowArc: false,
+      provisional: true,
+    };
+  }
   if (n < 3) {
     return { kind: 'need-points', mode, count: n, needed: 3 };
   }

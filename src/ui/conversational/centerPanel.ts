@@ -475,7 +475,7 @@ export class CenterPanel {
 
     const canZero =
       res.kind == 'z-surface' ||
-      res.kind == 'circle' ||
+      (res.kind == 'circle' && !res.provisional) ||
       res.kind == 'planes' ||
       res.kind == 'rect' ||
       res.kind == 'edge' ||
@@ -646,6 +646,16 @@ export class CenterPanel {
       }
     } else {
       const diaLabel = res.mode == 'id' ? 'ID \u00d8' : 'OD \u00d8';
+      if (res.provisional) {
+        rows.push(
+          this.kvRow('Provisional', `X ${fmtCoord(res.cx)}   Y ${fmtCoord(res.cy)}`),
+          this.kvRow(diaLabel, `~${fmtCoord(res.featureDiameter)} ${u}`),
+          element('div', '', centerSubNoteClass, 'Assumes P1 & P2 are opposite. Go Center, then touch 2 more points 90\u00b0 away.'),
+        );
+        if (this.hint) rows.push(element('div', '', centerWarnClass, this.hint));
+        this.resultEl.replaceChildren(...rows);
+        return;
+      }
       rows.push(
         this.kvRow('Center', `X ${fmtCoord(res.cx)}   Y ${fmtCoord(res.cy)}`),
         this.kvRow(diaLabel, `${fmtCoord(res.featureDiameter)} ${u}  (${Math.round(res.arcSpanDeg)}\u00b0)`),
@@ -758,16 +768,6 @@ export class CenterPanel {
     }
     addCircleBounds(liveW.x, liveW.y, Math.max(tipR, 0.5));
 
-    let previewCircle: Extract<CenterFitResult, {kind: 'circle'}> | undefined;
-    if (res.kind == 'need-points' && (this.mode == 'id' || this.mode == 'od') && this.points.length == 2) {
-      const cand = fitCenter([...this.points, liveW], this.tipDiaMm, this.mode);
-      if (cand.kind == 'circle' && cand.wallRadius < 5000) {
-        previewCircle = cand;
-        const br = Math.max(cand.wallRadius, cand.centerRadius + tipR);
-        addCircleBounds(cand.cx, cand.cy, br);
-      }
-    }
-
     if (res.kind == 'circle') {
       const br = Math.max(res.wallRadius, res.centerRadius + tipR);
       addCircleBounds(res.cx, res.cy, br);
@@ -836,7 +836,9 @@ export class CenterPanel {
       ctx.arc(cxPx, cyPx, wallPx, 0, 2 * Math.PI);
       ctx.strokeStyle = WALL_STROKE;
       ctx.lineWidth = 2.5;
+      if (res.provisional) ctx.setLineDash([8, 6]);
       ctx.stroke();
+      ctx.setLineDash([]);
 
       if (tipR > 0) {
         ctx.setLineDash([5, 5]);
@@ -847,15 +849,7 @@ export class CenterPanel {
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      this.drawCenterCross(ctx, cxPx, cyPx, rem, `${res.mode.toUpperCase()} \u00d8 ${fmtCoord(res.featureDiameter)}`);
-    } else if (previewCircle) {
-      ctx.setLineDash([6, 6]);
-      ctx.beginPath();
-      ctx.arc(X(previewCircle.cx), Y(previewCircle.cy), previewCircle.wallRadius * scale, 0, 2 * Math.PI);
-      ctx.strokeStyle = muted;
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-      ctx.setLineDash([]);
+      this.drawCenterCross(ctx, cxPx, cyPx, rem, `${res.provisional ? '~' : ''}${res.mode.toUpperCase()} \u00d8 ${fmtCoord(res.featureDiameter)}`);
     } else if (res.kind == 'corner') {
       const cxPx = X(res.cornerX), cyPx = Y(res.cornerY);
       const rx = res.sx > 0 ? cxPx : 0;

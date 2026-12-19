@@ -31,10 +31,12 @@
   and render a live 2D diagram showing shaded material walls/circles/half-planes/corners, each
   recorded touch as a scaled probe-tip circle tangent to the wall, the live green probe-tip circle
   tracking the machine, and an illustrative schematic before any points are recorded:
-  - `ID` (bore) / `OD` (boss): requires 3+ points (3 points = exact circumcircle; 4+ points =
-    geometric least-squares fit with per-point residuals, RMS/max error, and worst-outlier
-    highlighting when `maxError > 0.02` mm). Wall radius offsets by `±Tip Ø / 2` (`+` for `ID`,
-    `-` for `OD`); flags collinear touches and arcs `< 90°`.
+  - `ID` (bore) / `OD` (boss): 2 points give a provisional circle assuming they are diametrically
+    opposite (center = their midpoint, `~` diameter, dashed wall), enabling only `Go Center` so the
+    next 2 touches can be taken 90° away from a centered position; 3 points = exact circumcircle;
+    4+ points = geometric least-squares fit with per-point residuals, RMS/max error, and
+    worst-outlier highlighting when `maxError > 0.02` mm. Wall radius offsets by `±Tip Ø / 2` (`+`
+    for `ID`, `-` for `OD`); flags collinear touches and arcs `< 90°`.
   - `Inside` (inner walls/pocket) / `Outside` (outer walls/block): 2 points fit opposing parallel
     planes along the dominant axis (`X` or `Y`), offsetting wall positions by `±Tip Ø / 2` and
     enabling single-axis `Set X0`/`Go X` or `Set Y0`/`Go Y`; adding a perpendicular 3rd & 4th point
