@@ -44,6 +44,8 @@ interface ComponentPlan {
     chains: ActiveChain[]
   }>
   finishRings: Poly2[]
+  /** Index of the valid-region component this plan clears (same XY walls at every Z level). */
+  compIdx?: number
   finalClearedPolys: Poly2[]
   finalClearedPadPolys: Poly2[]
   finalRoutePolys: Poly2[]
@@ -2092,7 +2094,8 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
         }
 
         const plans: ComponentPlan[] = [];
-        for (const comp of validComponents) {
+        for (let ci = 0; ci < validComponents.length; ci++) {
+          const comp = validComponents[ci];
           if (levelClearedCenters) {
             const uncut = comp.subtract(levelClearedCenters);
             const uncutArea = uncut.isEmpty() ? 0 : uncut.area();
@@ -2100,7 +2103,7 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
             if (uncutArea < 0.02) continue;
           }
           const plan = planComponent2D(wasm, comp, levelClearedCenters, levelStockPolys, side, R, woc, mixed);
-          if (plan) plans.push(plan);
+          if (plan) plans.push({...plan, compIdx: ci});
         }
         planCache.set(ipwKey, plans);
         return plans;
@@ -2115,11 +2118,29 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
     let emittedLevels = 0;
     let lastEmittedKey: string | null = null;
 
+    // The finishing profile follows the same XY walls at every level, and one pass at a deeper level
+    // cleans the whole wall up to its flute length: finish each component only at its deepest level,
+    // plus at higher levels only where the wall band above would be out of the flutes' reach ([R153]).
+    const fluteLen = Number(tool.fluteLengthMm) > 0 ? Number(tool.fluteLengthMm) : Infinity;
+    const levelPlans = zLevels.map(z => getPlansForLevel(useRest ? input.ipw!.clearedKeyAtZ(z) : '', z));
+    const finishAt = new Set<string>();
+    for (let ci = 0; ci < validComponents.length; ci++) {
+      let coverTop = -Infinity;
+      for (let zIdx = zLevels.length - 1; zIdx >= 0; zIdx--) {
+        if (!levelPlans[zIdx].some(p => p.compIdx == ci)) continue;
+        const bandTop = zIdx == 0 ? startZ : zLevels[zIdx - 1];
+        if (bandTop > coverTop + 1e-3) {
+          finishAt.add(`${zIdx}:${ci}`);
+          coverTop = zLevels[zIdx] + fluteLen;
+        }
+      }
+    }
+
     for (let zIdx = 0; zIdx < zLevels.length; zIdx++) {
       const passZ = zLevels[zIdx];
       const prevLevelZ = zIdx == 0 ? startZ : zLevels[zIdx - 1];
       const ipwKey = useRest ? input.ipw!.clearedKeyAtZ(passZ) : '';
-      const plans = getPlansForLevel(ipwKey, passZ);
+      const plans = levelPlans[zIdx];
       if (plans.length == 0) continue;
 
       // Order components by nearest entry point from current XY
@@ -2266,8 +2287,8 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
           }
         }
 
-        // --- Finishing profile pass around validRegion (exact stockToLeaveMm) ---
-        const pendingFinish = [...plan.finishRings];
+        // --- Finishing profile pass around validRegion (exact stockToLeaveMm), deepest level only ---
+        const pendingFinish = finishAt.has(`${zIdx}:${plan.compIdx}`) ? [...plan.finishRings] : [];
         while (pendingFinish.length > 0) {
           let bestF = 0;
           let bestFD = Infinity;

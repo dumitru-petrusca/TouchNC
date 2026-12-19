@@ -1119,6 +1119,48 @@ describe('nativeAdaptive ([R153], [E84])', () => {
     expect(fin.signedArea).toBeGreaterThan(250); // positive = CCW climb inside pocket
   });
 
+  test('[E112] [R153] the perimeter finishing pass runs only at the deepest Z level (or where the wall above is beyond the flutes)', async () => {
+    const {model, floorFaceId} = makeBlockWithRectPocket(80, 40, 20, 30, 20, 8);
+    const {payload: setup, stockBox} = setupFromModel(model);
+    const op: CamGenerateOpPayload = {
+      id: 31, name: 'Adaptive Rect', type: 'adaptive', toolNumber: 1, faceIds: [floorFaceId], edgeFaces: [],
+      side: 'inside', cutDirection: 'climb', stepdownMm: 3, stepoverPercent: 20, stockToLeaveMm: 0.2,
+      keepToolDown: true, feedMmPerMin: 400,
+    };
+    // Cutting length (mm) at Z on the finished perimeter: the 0.2 mm wall offset, 3.2 mm in from the pocket walls
+    const onPerimeter = (gm: GCodeModel, z: number) => gm.moves
+        .filter(m => m.kind != MoveKind.Rapid && Math.abs(m.z0 - z) <= 0.02 && Math.abs(m.z1 - z) <= 0.02 && !m.arc)
+        .filter(m => {
+          const onX = (x: number) => Math.abs(Math.abs(x) - 11.8) < 0.01;
+          const onY = (y: number) => Math.abs(Math.abs(y) - 6.8) < 0.01;
+          return (onX(m.x0) && onX(m.x1) && Math.abs(m.x0 - m.x1) < 0.01) || (onY(m.y0) && onY(m.y1) && Math.abs(m.y0 - m.y1) < 0.01);
+        })
+        .reduce((s, m) => s + Math.hypot(m.x1 - m.x0, m.y1 - m.y0), 0);
+    const levels = [-3, -6, -8];
+
+    const longTool = {...flatTool(6, 1, 'FLAT'), fluteLengthMm: 20};
+    const long = await generateNativeAdaptive({op, tool: longTool, setup, model});
+    expect(long.ok).toBe(true);
+    if (!long.ok) return;
+    const gmLong = runAndValidate(setup, stockBox, longTool, long).gcodeModel;
+    const lens = levels.map(z => onPerimeter(gmLong, z));
+    // The last peel ring already runs along the straight walls; the finishing loop adds another ~70 mm
+    expect(lens[2] - lens[0]).toBeGreaterThan(40); // finishing loop only at the floor
+    expect(lens[2] - lens[1]).toBeGreaterThan(40);
+    expect(Math.abs(lens[0] - lens[1])).toBeLessThan(1);
+
+    // Flutes shorter than the 8 mm wall: the upper band (Z0..-3) is out of reach of the floor pass
+    const shortTool = {...flatTool(6, 1, 'FLAT'), fluteLengthMm: 6};
+    const short = await generateNativeAdaptive({op, tool: shortTool, setup, model});
+    expect(short.ok).toBe(true);
+    if (!short.ok) return;
+    const gmShort = runAndValidate(setup, stockBox, shortTool, short).gcodeModel;
+    const shortLens = levels.map(z => onPerimeter(gmShort, z));
+    expect(Math.abs(shortLens[2] - lens[2])).toBeLessThan(1);
+    expect(Math.abs(shortLens[1] - lens[1])).toBeLessThan(1);   // -8 + 6 = -2 already covers the -6 band
+    expect(Math.abs(shortLens[0] - lens[2])).toBeLessThan(1);   // the Z0..-3 band is above -2: finished at -3
+  });
+
   testBody('[R153] [E84] Body.STEP Setup 1 (tube Ø84.8/Ø65, stepdown 5.1, leave 0) cutDirection "both": 0 errors, 0 deep gouge, fewer G1 Z lifts & shorter cycle time than climb, climb-only finish pass', async () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const occtimportjs = require('occt-import-js');
