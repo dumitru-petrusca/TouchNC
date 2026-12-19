@@ -291,7 +291,7 @@ describe('axes DRO', () => {
     expect((late.querySelector('#mpos-z') as HTMLElement).textContent).toBe('9.00');
   });
 
-  test('[P1] [R21] [R22] compactAxesDRO shows stacked Work/Mach positions without header and clicking an axis zeroes it when idle', () => {
+  test('[P1] [R21] [R22] compactAxesDRO shows stacked Work/Mach positions without header and tapping an axis opens the axis dialog when idle', () => {
     document.body.innerHTML = '';
     const compact = compactAxesDRO();
     document.body.appendChild(compact);
@@ -309,15 +309,27 @@ describe('axes DRO', () => {
     const zRow = compact.querySelector('#z-dro') as HTMLButtonElement;
     expect(xRow.tagName).toBe('BUTTON');
     expect(xRow.hasAttribute('data-unsafe-while-running')).toBe(true);
+
+    // Tapping does not zero: it opens the Manual-tab axis dialog preloaded with the work position
     xRow.click();
+    expect(sent()).toEqual([]);
+    expect(document.getElementById('numWrap')).not.toBeNull();
+    expect(document.getElementById('numDisplay')!.textContent).toBe('20');
+    expect(document.getElementById('zero-x')).not.toBeNull();
+    tap('zero-x');
+    expect(document.getElementById('numWrap')).toBeNull();
     expect(sent()).toEqual(['G10 L20 P0 X0']);
+
     zRow.click();
-    expect(sent()).toEqual(['G10 L20 P0 X0', 'G10 L20 P0 Z0']);
+    expect(document.getElementById('goto0-z')).not.toBeNull();
+    tap('goto0-z');
+    expect(sent()).toEqual(['G10 L20 P0 X0', 'G90 G0 Z0']);
 
     processMachineState('<Run|MPos:25.4,10,5|FS:500,0|WCO:5.4,2,1>');
     expect(xRow.disabled).toBe(true);
     xRow.click();
-    expect(sent()).toEqual(['G10 L20 P0 X0', 'G10 L20 P0 Z0']);
+    expect(document.getElementById('numWrap')).toBeNull();
+    expect(sent()).toEqual(['G10 L20 P0 X0', 'G90 G0 Z0']);
 
     processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T0 F0 S0]');
     expect(compact.querySelector('#mpos-x')!.textContent).toBe('1.000');

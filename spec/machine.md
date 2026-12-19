@@ -70,8 +70,8 @@
   (`#lock-z`, hidden unless Z MPG is configured in {machineConfig}), and the optional inline
   jog-speed buttons (hidden unless `Show Jog Bar` is enabled, [R24], [P1]). On [U25] (`Program`), a compact coordinate card (`#compact-dro`) at the top of
   the right sidebar displays stacked `#wpos-<axis>` / `#mpos-<axis>` axis rows (with no `WORK` /
-  `MACH` header or separate `1/2`, MPG, or `Go to 0` controls, [P1]); tapping an axis row zeroes
-  that axis (`G10 L20 P0 <AXIS>0`), disabled while {RunningOrHeld} and locked while {ProgramLocked}
+  `MACH` header or separate `1/2`, MPG, or `Go to 0` controls, [P1]); tapping an axis row opens
+  the same axis dialog as [U19] ([R22], [U20]), disabled while {RunningOrHeld} and locked while {ProgramLocked}
   ([I1], [P5]). Coordinates convert from internal millimetres to active units and format with 2
   decimals in `G21` (mm) and 3 decimals in `G20` (in). While {ProgramLocked}, [U19] and
   `#compact-dro` rows stay readable at full opacity with input blocked ([I1]).

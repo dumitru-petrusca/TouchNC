@@ -13,7 +13,7 @@
   full-height tool table body (`minmax(0, 1fr)`). Mill `Program` stacks a simplified 7-column top
   nav bar (`Menu`, active tool, `mm`/`in` units, machine state/feed/RPM, `Coolant`, `Run`,
   `Fullscreen`) directly above the full-height body (`minmax(0, 1fr)`), with a compact stacked
-  coordinate card (`#compact-dro`, tapping an axis row zeroes it when idle) at the top of the `242`
+  coordinate card (`#compact-dro`, tapping an axis row opens the axis dialog when idle) at the top of the `242`
   px right sidebar above overrides and 3D viewer controls. `CAM` has only its file bar above the
   body ([R96]). Reference screens (`1366×768`, Dark theme): [B10] (`Manual`), [B11] (`Program`),
   [B12] (`Tools`), [B13] (DRO numpad), [B14] (`Settings`).

@@ -124,7 +124,12 @@ class AxisRow {
 }
 
 function showAxisNumpad(e: Event) {
-  const axis = getButtonValueAsString(e);
+  openAxisDialog(getButtonValueAsString(e));
+}
+
+/** Opens the axis dialog ([U20]: Zero, 1/2, Go to 0 + numpad preloaded with the work position) for `axis`. */
+function openAxisDialog(axis: string) {
+  axis = axis.toLowerCase();
   const axisU = axis.toUpperCase();
   new Numpad(
     NumpadType.FLOAT,
@@ -249,8 +254,8 @@ cssClass("manualDroMpgBtn[hidden]", css`
 
 /**
  * Compact DRO card for the Program tab's right sidebar ([P1], [R21], [R22]): shows one stacked row
- * per axis (`#wpos-<axis>` and `#mpos-<axis>`). Tapping an axis row zeroes that axis
- * (`G10 L20 P0 <AXIS>0`) when idle; locked/disabled while running or held while staying full opacity.
+ * per axis (`#wpos-<axis>` and `#mpos-<axis>`). Tapping an axis row opens the same axis dialog as the
+ * Manual tab when idle; locked/disabled while running or held while staying full opacity.
  */
 export function compactAxesDRO(): HTMLElement {
   const rows: HTMLElement[] = [];
@@ -270,13 +275,13 @@ export function compactAxesDRO(): HTMLElement {
     rowBtn.type = 'button';
     rowBtn.id = `${axis}-dro`;
     rowBtn.className = compactDroRowClass.name;
-    rowBtn.title = `Zero ${axisU}`;
+    rowBtn.title = `Modify ${axisU} position`;
     rowBtn.value = axisU;
     rowBtn.append(axisEl, wposEl, mposEl);
     rowBtn.onclick = () => {
       if (rowBtn.disabled || runningOrHeld(currentState)) return;
       beep();
-      setAxisPosition(axisU, 0);
+      openAxisDialog(axis);
     };
     unsafeWhileRunning(rowBtn);
     rowBtns[index] = rowBtn;
