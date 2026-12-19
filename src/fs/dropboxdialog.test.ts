@@ -102,6 +102,13 @@ describe('Dropbox dialog (dropboxdialog.ts)', () => {
     expect(document.getElementById('dropbox-files')!.textContent).toBe('Folder /CAM not found in Dropbox');
   });
 
+  test('[R175] a missing folder under /Apps/ explains that / is already the app folder', async () => {
+    jest.spyOn(preferences, 'dropboxFolder').mockReturnValue('/Apps/TouchNC');
+    new DropboxDialog(() => undefined, fakeClient({}));
+    await flush();
+    expect(document.getElementById('dropbox-files')!.textContent).toContain('set Dropbox Folder in Preferences to /');
+  });
+
   test('[R174] [R175] [M25] not connected: a message and Connect Dropbox, which opens the authorize page and exchanges the pasted code', async () => {
     const client = fakeClient({'/CAM': [file('a.step')]}, false);
     const open = jest.spyOn(window, 'open').mockReturnValue(null);

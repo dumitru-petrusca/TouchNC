@@ -143,7 +143,9 @@ export class DropboxDialog {
       const text = e instanceof Error ? e.message : String(e);
       this.countEl.textContent = '';
       if (/not_found/.test(text)) {
-        this.message(`Folder ${path || '/'} not found in Dropbox`);
+        this.message(/^\/apps\//i.test(path)
+            ? `Folder ${path} not found in Dropbox. With App folder access, / is already your app's folder (Dropbox${path}): set Dropbox Folder in Preferences to /.`
+            : `Folder ${path || '/'} not found in Dropbox`);
       } else {
         this.message(`Cannot list ${path || '/'}: ${text}`);
       }

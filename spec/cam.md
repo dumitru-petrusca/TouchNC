@@ -355,7 +355,9 @@
   Timing: lists on open, navigation and `Refresh`.
   Order: a pending save of the current file is written before the download starts.
   Overlap: listings arriving after the dialog closed or navigated away are ignored.
-  Failure: a missing folder shows `Folder <path> not found in Dropbox`; download errors as [R96].
+  Failure: a missing folder shows `Folder <path> not found in Dropbox` (for a path under `/Apps/`,
+  adding that with App folder access `/` is already the app's folder, so `Dropbox Folder` should be
+  `/`); download errors as [R96].
 - [R176] A STEP file opened from Dropbox is uploaded `2 s` after the last plan change, on close and
   on `Generate G-code`, in any {machineState}, as a rev-checked update of the rev last downloaded or
   saved. When the file changed in Dropbox meanwhile, the original is never overwritten: Dropbox
