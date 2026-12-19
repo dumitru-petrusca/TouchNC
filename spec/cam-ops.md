@@ -291,13 +291,18 @@
   region at its deepest Z level, after the last peel there, since it follows the same XY walls at
   every level and its flutes clean the wall above; it is added at a higher level only where the
   wall band above that level would be beyond `fluteLengthMm` of the deepest pass (no flute length:
-  deepest level only). Gouge
+  deepest level only). `finishPass: false` (`adaptive` only, default `true`; shown as
+  `Finish pass: Off` on [U68] cards; FreeCAD `FinishingProfile = False`) skips the finishing profile,
+  e.g. when a following `contour` finishes the walls or the loop would run around walls that need no
+  finishing. Gouge
   checks ([R124]) retain bands `20 mm` beyond part bounds so outside leftover ([R126]) verifies
   outer walls.
   - [E112] ([R153]): an `adaptive` op on the `30 × 20 × 8 mm` rectangular pocket (`Ø6` flat,
     `stepdownMm = 3`, levels `Z-3`, `-6`, `-8`, `stockToLeaveMm = 0.2`) runs the perimeter loop only
     at `Z-8` with `20 mm` flutes; with `6 mm` flutes it also runs at `Z-3` (the `Z0`…`Z-3` band is
     above the `Z-8` pass's reach of `Z-2`) but not at `Z-6`.
+  - [E117] ([R153]): the same op with `finishPass: false` runs no perimeter loop at any level and
+    has a shorter cycle time.
   - [E84] ([R153]): on an `80 × 40 × 20 mm` block with a `Ø16 × 6 mm` circular pocket and a
     `30 × 20 × 8 mm` rectangular pocket, an `adaptive` op (`6mm flat 3FL`, `stepoverPercent = 20`,
     `stepdownMm = 3`, `stockToLeaveMm = 0.2`) clears the circular pocket with helical `G3` ramp

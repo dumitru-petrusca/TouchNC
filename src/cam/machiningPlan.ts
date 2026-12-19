@@ -155,6 +155,8 @@ export interface PlanOperation {
   restMachining?: boolean
   /** Undercut `slot` only ([R118]): morphologically round concave corners on main passes and peel remaining corners at constant engagement; default off. */
   cornerPeel?: boolean
+  /** `adaptive` only ([R153]): run the perimeter finishing profile around the clearing region; default true. */
+  finishPass?: boolean
   /** Load-based feed optimization ([R172]): keep the path, slow (or, opt-in, speed) segments to a target power; default off. */
   feedOptimize?: boolean
   /** Feed-optimization target: the op's time-weighted `median` or `p75` segment power (default `p75`). */
@@ -407,6 +409,7 @@ function buildOperation(
     keepToolDown: pick('keepToolDown', parseBool(args.keepToolDown, 'keepToolDown'), base?.keepToolDown),
     restMachining: pick('restMachining', parseBool(args.restMachining, 'restMachining'), base?.restMachining),
     cornerPeel: opType == 'slot' ? pick('cornerPeel', parseBool(args.cornerPeel, 'cornerPeel'), base?.cornerPeel) : undefined,
+    finishPass: opType == 'adaptive' ? pick('finishPass', parseBool(args.finishPass, 'finishPass'), base?.finishPass) : undefined,
     feedOptimize: pick('feedOptimize', parseBool(args.feedOptimize, 'feedOptimize'), base?.feedOptimize),
     feedOptTarget: pick('feedOptTarget', parseFeedOptTarget(args.feedOptTarget), base?.feedOptTarget),
     feedOptTargetW: pick('feedOptTargetW', num(args.feedOptTargetW, 'feedOptTargetW', 0.1, 100000), base?.feedOptTargetW),

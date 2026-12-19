@@ -132,7 +132,7 @@
     `faceIds`, `edgeFaces`, `side`, `cutDirection`, optional entry, depth, stepdown, stepover, stock
     to leave (axial for `face` [R147], radial for radial ops), `toleranceMm`, `chamferWidthMm` and
     `extraDepthMm` (`chamfer` only, [R131]), `peckDepthMm` (`drill` only, [R149]), `keepToolDown`
-    ([R132], [R153]), `cornerPeel` (`slot` only, [R118]), optional `feedOptimize`, `feedOptTarget`,
+    ([R132], [R153]), `cornerPeel` (`slot` only, [R118]), `finishPass` (`adaptive` only, [R153]), optional `feedOptimize`, `feedOptTarget`,
     `feedOptTargetW`,
     `feedOptMinPercent`, `feedOptMaxPercent` and `feedOptKc` ([R172]), speed, feed and
     `contextOnly`), optional `gougeCheck` (default `false`,

@@ -217,4 +217,19 @@ describe('machining plan (machiningPlan.ts)', () => {
     if (!adaptiveRes.ok) return;
     expect(adaptiveRes.operation!.cornerPeel).toBeUndefined();
   });
+
+  test('[E117] [R153] adaptive finishPass option: default on, parsed for adaptive, ignored on other ops', () => {
+    const res = addOperation(emptyPlan(model), {type: 'adaptive', name: 'Rough', toolNumber: 1, faceIds: [6]}, env());
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.operation!.finishPass).toBeUndefined();
+    const off = updateOperation(res.plan, {id: res.operation!.id, finishPass: false}, env());
+    expect(off.ok).toBe(true);
+    if (!off.ok) return;
+    expect(off.plan.operations[0].finishPass).toBe(false);
+    const slotRes = addOperation(emptyPlan(model), {type: 'slot', name: 'Undercut', toolNumber: 1, faceIds: [6], finishPass: false}, env());
+    expect(slotRes.ok).toBe(true);
+    if (!slotRes.ok) return;
+    expect(slotRes.operation!.finishPass).toBeUndefined();
+  });
 });

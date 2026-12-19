@@ -3289,7 +3289,7 @@ def main():
             op.Side = side
             op.OperationType = "Clearing"
             op.UseOutline = side == "Outside"
-            op.FinishingProfile = True
+            op.FinishingProfile = spec.get("finishPass") is not False
             op.Tolerance = ADAPTIVE_TOLERANCE
             op.StepOverPercent = stepover
             op.StockToLeave = stock_leave

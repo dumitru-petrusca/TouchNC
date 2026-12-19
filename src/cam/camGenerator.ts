@@ -88,6 +88,8 @@ export interface CamGenerateOpPayload {
   restMachining?: boolean
   /** Undercut `slot` only ([R118]): morphological concave-corner rounding & peeling; default false. */
   cornerPeel?: boolean
+  /** `adaptive` only ([R153]): `false` skips the perimeter finishing profile; default true. */
+  finishPass?: boolean
   /** Load-based feed optimization of native ops ([R172]); default off. */
   feedOptimize?: boolean
   /** Feed-optimization target: the op's time-weighted `median` or `p75` segment power (default `p75`). */
@@ -420,6 +422,7 @@ export function buildContourRequests(
       ...(op.keepToolDown != undefined ? {keepToolDown: op.keepToolDown} : {}),
       ...(op.restMachining != undefined ? {restMachining: op.restMachining} : {}),
       ...(op.type == 'slot' && op.cornerPeel ? {cornerPeel: true} : {}),
+      ...(op.type == 'adaptive' && op.finishPass === false ? {finishPass: false} : {}),
       ...(op.feedOptimize ? {
         feedOptimize: true,
         ...(op.feedOptTarget ? {feedOptTarget: op.feedOptTarget} : {}),

@@ -2124,7 +2124,7 @@ export async function generateNativeAdaptive(input: NativeOpInput): Promise<Nati
     const fluteLen = Number(tool.fluteLengthMm) > 0 ? Number(tool.fluteLengthMm) : Infinity;
     const levelPlans = zLevels.map(z => getPlansForLevel(useRest ? input.ipw!.clearedKeyAtZ(z) : '', z));
     const finishAt = new Set<string>();
-    for (let ci = 0; ci < validComponents.length; ci++) {
+    for (let ci = 0; op.finishPass !== false && ci < validComponents.length; ci++) {
       let coverTop = -Infinity;
       for (let zIdx = zLevels.length - 1; zIdx >= 0; zIdx--) {
         if (!levelPlans[zIdx].some(p => p.compIdx == ci)) continue;

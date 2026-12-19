@@ -212,6 +212,7 @@ function sanitizeOperation(
     ...(typeof r.keepToolDown == 'boolean' ? {keepToolDown: r.keepToolDown} : {}),
     ...(typeof r.restMachining == 'boolean' ? {restMachining: r.restMachining} : {}),
     ...(typeof r.cornerPeel == 'boolean' ? {cornerPeel: r.cornerPeel} : {}),
+    ...(typeof r.finishPass == 'boolean' ? {finishPass: r.finishPass} : {}),
     ...(typeof r.feedOptimize == 'boolean' ? {feedOptimize: r.feedOptimize} : {}),
     ...(r.feedOptTarget == 'median' || r.feedOptTarget == 'p75' ? {feedOptTarget: r.feedOptTarget as 'median' | 'p75'} : {}),
     ...(optRange(r.feedOptTargetW, 0.1, 100000) != undefined ? {feedOptTargetW: optRange(r.feedOptTargetW, 0.1, 100000)} : {}),

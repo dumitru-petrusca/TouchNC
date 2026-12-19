@@ -1119,7 +1119,7 @@ describe('nativeAdaptive ([R153], [E84])', () => {
     expect(fin.signedArea).toBeGreaterThan(250); // positive = CCW climb inside pocket
   });
 
-  test('[E112] [R153] the perimeter finishing pass runs only at the deepest Z level (or where the wall above is beyond the flutes)', async () => {
+  test('[E112] [E117] [R153] the perimeter finishing pass runs only at the deepest Z level (or where the wall above is beyond the flutes); finishPass false skips it', async () => {
     const {model, floorFaceId} = makeBlockWithRectPocket(80, 40, 20, 30, 20, 8);
     const {payload: setup, stockBox} = setupFromModel(model);
     const op: CamGenerateOpPayload = {
@@ -1159,6 +1159,14 @@ describe('nativeAdaptive ([R153], [E84])', () => {
     expect(Math.abs(shortLens[2] - lens[2])).toBeLessThan(1);
     expect(Math.abs(shortLens[1] - lens[1])).toBeLessThan(1);   // -8 + 6 = -2 already covers the -6 band
     expect(Math.abs(shortLens[0] - lens[2])).toBeLessThan(1);   // the Z0..-3 band is above -2: finished at -3
+
+    // finishPass: false skips the perimeter finishing loop altogether ([E117])
+    const noFin = await generateNativeAdaptive({op: {...op, finishPass: false}, tool: longTool, setup, model});
+    expect(noFin.ok).toBe(true);
+    if (!noFin.ok) return;
+    const gmNoFin = runAndValidate(setup, stockBox, longTool, noFin).gcodeModel;
+    expect(Math.abs(onPerimeter(gmNoFin, -8) - lens[0])).toBeLessThan(1);
+    expect(parseCycleSeconds(noFin.cycleTime)).toBeLessThan(parseCycleSeconds(long.cycleTime));
   });
 
   testBody('[R153] [E84] Body.STEP Setup 1 (tube Ø84.8/Ø65, stepdown 5.1, leave 0) cutDirection "both": 0 errors, 0 deep gouge, fewer G1 Z lifts & shorter cycle time than climb, climb-only finish pass', async () => {
