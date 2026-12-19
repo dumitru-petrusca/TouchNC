@@ -40,9 +40,10 @@
   (`Top`, `Front`, `Right`, `Iso`, `Fit`). Selected B-rep faces get a translucent cyan tint (50%
   opacity) and selected B-rep edges a 3 px amber line; [U62] `Clear` unloads the model and restores
   the empty prompt.
-- [R98] [U64] splits via [U65] into `Plan`, `Setup` and `Inspect`. `Inspect` shows file name,
-  source, overall dimensions and bounds in active units (`G21` mm / `G20` in),
-  part/face/edge/triangle counts, per-part visibility toggles, and selected face/edge details.
+- [R98] [U64] splits via [U65] into `Plan`, `Setup` and `Inspect`. `Inspect` shows, top to bottom,
+  the selected face/edge details card, the model card (file name, source, overall dimensions and
+  bounds in active units (`G21` mm / `G20` in), part/face/edge/triangle counts), and per-part
+  visibility toggles.
   Tapping a face on [U63] selects it (`Shift+click` toggles multi-select) and displays `Face #<n>`,
   part, surface (`Planar`/normal, `Cylindrical`/radius, or `Curved`), area, and size; tapping empty
   space clears.

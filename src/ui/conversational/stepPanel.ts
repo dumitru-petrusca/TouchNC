@@ -344,7 +344,7 @@ export class StepPanel {
     setToggled(this.edgesBtn, this.showEdges);
     setToggled(this.axesBtn, this.showAxes);
     const displayRow = panel('', displayRowClass, [this.edgesBtn, this.axesBtn]);
-    this.detailsEl.replaceChildren(this.infoEl, this.faceInfoEl, this.partsEl);
+    this.detailsEl.replaceChildren(this.faceInfoEl, this.infoEl, this.partsEl);
     this.inspectPane.replaceChildren(this.detailsEl, displayRow);
 
     // Assistant dock (under the Plan list)
