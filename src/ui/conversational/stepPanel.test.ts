@@ -243,7 +243,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(hoverEl.style.display).toBe('none');
     lastSelectionCb!({faces: [], edges: [loadedModel.edges[9]]});
     expect(faceCard.textContent).toContain('Edge #10');
-    expect(faceCard.textContent).toContain('#3, #4');
+    expect(faceCard.textContent).toContain('Length10.00 mm');
     lastSelectionCb!({faces: [loadedModel.faces[0]], edges: []});
 
     // Switch to inches (G20): reformats dimensions & face area without re-parsing ([R99]).
@@ -289,7 +289,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     lastSelectionCb!({faces: [cube.faces[0]], edges: []});
     expect(card.textContent).toContain('SurfacePlanar \u00b7 normal -X');
     expect(card.textContent).toContain('Size10.00 \u00d7 10.00 mm (Y \u00d7 Z)');
-    expect(card.textContent).toContain('Perimeter40.00 mm \u00b7 4 edges');
+    expect(card.textContent).toContain('Perimeter40.00 mm');
 
     // Faces #1 (-X) and #3 (+X): parallel, opposed, 10 mm apart.
     lastSelectionCb!({faces: [cube.faces[0], cube.faces[2]], edges: []});

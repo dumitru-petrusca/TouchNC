@@ -202,7 +202,9 @@ describe('selection measurement (stepMeasure.ts)', () => {
       expect(out).toContain('Centroid: X20.000 Y10.000 Z0.000');
       expect(out).toContain('Holes: 2: \u00d86.00 \u00d72');
       expect(out).toContain('Bosses: 1: \u00d84.00');
-      expect(out).toContain('8 edges');
+      expect(out).not.toContain('Edges:');
+      expect(out.indexOf('Size:')).toBeLessThan(out.indexOf('Surface:'));
+      expect(out.indexOf('Surface:')).toBeLessThan(out.indexOf('Part:'));
     });
 
     test('[R178] tilted planar face reports offset along its normal', () => {
@@ -264,18 +266,20 @@ describe('selection measurement (stepMeasure.ts)', () => {
   });
 
   describe('single edge', () => {
-    test('[R178] straight edge: length, direction, start/end, delta (mm and in)', () => {
+    test('[R178] straight edge: length first, direction, part last; no start/end/delta/faces (mm and in)', () => {
       const it = edgeItem(lineEdge(4, [0, 0, 0], [25.4, 0, 0], [1, 2]));
       const mm = text(describeMeasurement([it], false));
       expect(mm).toContain('Edge #4');
       expect(mm).toContain('Geometry: Straight \u00b7 +X');
       expect(mm).toContain('Length: 25.40 mm');
-      expect(mm).toContain('End: X25.400 Y0.000 Z0.000');
-      expect(mm).toContain('Delta: \u0394X 25.40 \u0394Y 0.00 \u0394Z 0.00 mm');
-      expect(mm).toContain('Faces: #1, #2');
+      expect(mm).not.toContain('Start:');
+      expect(mm).not.toContain('End:');
+      expect(mm).not.toContain('Delta:');
+      expect(mm).not.toContain('Faces:');
+      expect(mm.indexOf('Length:')).toBeLessThan(mm.indexOf('Geometry:'));
+      expect(mm.indexOf('Geometry:')).toBeLessThan(mm.indexOf('Part:'));
       const inch = text(describeMeasurement([it], true));
       expect(inch).toContain('Length: 1.000 in');
-      expect(inch).toContain('End: X1.0000 Y0.0000 Z0.0000');
     });
 
     test('[R178] circular edge: diameter, centre, axis, arc angle and arc length; full circle', () => {
@@ -533,10 +537,10 @@ describe('selection measurement (stepMeasure.ts)', () => {
       expect(out).toContain('Plane span: 8.00 mm');
     });
 
-    test('[R178] long id lists are truncated', () => {
+    test('[R178] many items: totals and types, no id lists', () => {
       const edges = Array.from({length: 12}, (_, i) => lineEdge(i + 1, [i, 0, 0], [i, 1, 0]));
       const out = text(describeMeasurement(edges.map(e => edgeItem(e)), false));
-      expect(out).toContain('Edges: #1, #2, #3, #4, #5, #6, #7, #8 (+4)');
+      expect(out).not.toContain('Edges: #1');
       expect(out).toContain('Total len: 12.00 mm');
       expect(out).toContain('Types: 12 straight');
     });
@@ -550,6 +554,11 @@ describe('selection measurement (stepMeasure.ts)', () => {
     expect(it.direction).toEqual([0, -1, 0]);
     const out = text(describeMeasurement([it], false));
     expect(out).toContain('Straight \u00b7 -Y');
-    expect(out).toContain('End: X0.000 Y-5.000 Z0.000');
+    const arc = edgeItem({
+      id: 2, meshIndex: 0, meshName: 'Body', faceIds: [], kind: 'circular', closed: true, length: 2 * Math.PI * 2,
+      points: new Float32Array([7, 0, 10, 3, 0, 10]), bounds: {min: [3, -2, 10], max: [7, 2, 10]},
+      start: [7, 0, 10], end: [7, 0, 10], center: [5, 0, 10], radius: 2, axis: [0, 0, 1],
+    } as StepEdge, frame);
+    expect(text(describeMeasurement([arc], false))).toContain('Center: X0.000 Y-5.000 Z0.000');
   });
 });

@@ -52,19 +52,17 @@
     (`±X`/`±Y`/`±Z`).
 - [R178] The selection details card is a measurement panel in active units (`G21` mm / `G20` in;
   lengths via 2/3 decimals, coordinates 3/4 decimals) with positions and directions in the work
-  coordinates of the active setup. Rows are grouped under small subheaders; id lists show at most 8
-  entries then `(+n)`.
-  - One face: part, surface and area, plus for `Planar`: normal, in-plane size (axis-labelled when
-    aligned), `Level` (`Z = …` along an aligned normal, else offset along the normal), centroid,
-    perimeter with edge count, and circles bounded by the face grouped from its circular edges
-    (`Holes`/`Bosses` from the neighbouring cylinder's convexity, `Circles`, `Arcs`; `Ø… ×n`); for
-    `Cylindrical`: `Hole`/`Boss` (full) or `Concave arc`/`Convex arc`, diameter and radius, axis
-    direction and location (`+Z at X… Y…`), height/length along the axis and its axis range, arc
-    angle (`360° (full)` or degrees); for `Curved`: bounding size and centroid. Bounding edge ids
-    follow.
-  - One edge: part, geometry and length, plus start/end and `ΔX ΔY ΔZ` (straight), diameter,
-    centre, axis, arc angle and arc length/circumference (circular), or start/end and chord (other),
-    then incident faces.
+  coordinates of the active setup. Rows are grouped under small subheaders; single items list their
+  main dimension first and their part last, without id lists or start/end coordinates.
+  - One face: for `Planar`: in-plane size (axis-labelled when aligned), area, `Level` (`Z = …`
+    along an aligned normal, else offset along the normal), perimeter, surface and normal, centroid,
+    and circles bounded by the face grouped from its circular edges (`Holes`/`Bosses` from the
+    neighbouring cylinder's convexity, `Circles`, `Arcs`; `Ø… ×n`); for `Cylindrical`: diameter and
+    radius, height/length along the axis, arc angle (`360° (full)` or degrees), axis range, axis
+    direction and location (`+Z at X… Y…`), `Hole`/`Boss` (full) or `Concave arc`/`Convex arc`, and
+    area; for `Curved`: area, bounding size, surface and centroid; then the part.
+  - One edge: length then geometry (straight); diameter, arc length/circumference, geometry, centre
+    and axis (circular); or length, chord and geometry (other); then the part.
   - Two items: a subheader and key row per item, then `Relationship`: parallel planes → opposed or
     same facing and distance (`along X` when aligned); otherwise the angle between normals and its
     supplement (`perpendicular` flagged); plane–cylinder/circle with axis ∥ plane → distance to the
@@ -75,8 +73,7 @@
     distance (and to the cylinder surface), else angle and minimum line distance or the endpoints'
     distance range from the plane. Every pair ends with the minimum distance, the centre distance
     (cylinder/circle centres, else centroids or edge midpoints) and its `ΔX ΔY ΔZ`.
-  - Three or more items: face/edge ids, counts by type, total area/length and the selection's
-    extent with min/max corners; when all items are cylinders/circles: unique diameters with feature
+  - Three or more items: the selection's extent, total area/length and counts by type; when all items are cylinders/circles: unique diameters with feature
     counts (coaxial duplicates merged), and with a common axis direction the centre count, min/max
     centre pitch and a `Bolt circle` (diameter and centre) when ≥ 3 distinct centres lie on a circle;
     when all are parallel planar faces: the span between the outermost planes.

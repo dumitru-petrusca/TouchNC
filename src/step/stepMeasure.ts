@@ -1085,95 +1085,79 @@ function boundsSize(points: Vec3[], f: Fmt): string | undefined {
   return `${f.num(b.max[0] - b.min[0])} \u00d7 ${f.num(b.max[1] - b.min[1])} \u00d7 ${f.num(b.max[2] - b.min[2])} ${f.unit}`;
 }
 
-/** Full detail rows for a single face. */
+/** Full detail rows for a single face: the main dimension first, the part last. */
 function faceRows(i: MeasureItem, f: Fmt): MeasureRow[] {
-  const rows: MeasureRow[] = [{label: 'Part', value: i.part}];
+  const rows: MeasureRow[] = [];
   if (i.surface == 'planar' && i.normal) {
     const p = planeInfo(i)!;
     rows.push(
-        {label: 'Surface', value: `Planar \u00b7 normal ${f.dir(i.normal)}`},
-        {label: 'Area', value: f.area(i.area ?? 0)},
         {label: 'Size', value: sizeText(p, f)},
+        {label: 'Area', value: f.area(i.area ?? 0)},
         levelText(p, f),
+    );
+    if (i.perimeter != undefined) rows.push({label: 'Perimeter', value: f.len(i.perimeter)});
+    rows.push(
+        {label: 'Surface', value: `Planar \u00b7 normal ${f.dir(i.normal)}`},
         {label: 'Centroid', value: f.point(i.centroid)},
     );
   } else if (i.surface == 'cylindrical' && i.radius != undefined && i.axis && i.center) {
     const c = i.cylinder;
     const ai = alignedAxis(i.axis);
-    rows.push(
-        {label: 'Surface', value: `Cylindrical \u00b7 ${cylinderKind(i)}`},
-        {label: 'Diameter', value: `\u00d8${f.num(2 * i.radius)} ${f.unit} (R${f.num(i.radius)})`},
-        {label: 'Axis', value: `${f.dir(i.axis)} at ${f.axisAt(i.center, i.axis)}`},
-    );
+    rows.push({label: 'Diameter', value: `\u00d8${f.num(2 * i.radius)} ${f.unit} (R${f.num(i.radius)})`});
     if (c) {
       rows.push({label: ai == 2 ? 'Height' : 'Length', value: f.len(c.axialMax - c.axialMin)});
+      if (c.arcDeg != undefined) {
+        rows.push({label: 'Arc', value: c.arcDeg >= 359 ? '360\u00b0 (full)' : f.angle(c.arcDeg)});
+      }
       if (ai != undefined) {
         const lo = i.center[ai] + i.axis[ai] * (i.axis[ai] > 0 ? c.axialMin : c.axialMax);
         const hi = i.center[ai] + i.axis[ai] * (i.axis[ai] > 0 ? c.axialMax : c.axialMin);
         rows.push({label: `${AXES[ai]} range`, value: `${f.coord(lo)} .. ${f.coord(hi)} ${f.unit}`});
       }
-      if (c.arcDeg != undefined) {
-        rows.push({label: 'Arc', value: c.arcDeg >= 359 ? '360\u00b0 (full)' : f.angle(c.arcDeg)});
-      }
     }
-    rows.push({label: 'Area', value: f.area(i.area ?? 0)});
+    rows.push(
+        {label: 'Axis', value: `${f.dir(i.axis)} at ${f.axisAt(i.center, i.axis)}`},
+        {label: 'Surface', value: `Cylindrical \u00b7 ${cylinderKind(i)}`},
+        {label: 'Area', value: f.area(i.area ?? 0)},
+    );
   } else {
     rows.push(
-        {label: 'Surface', value: 'Curved'},
         {label: 'Area', value: f.area(i.area ?? 0)},
         {label: 'Size', value: boundsSize(i.points, f) ?? '\u2013'},
+        {label: 'Surface', value: 'Curved'},
         {label: 'Centroid', value: f.point(i.centroid)},
     );
-  }
-  if (i.perimeter != undefined) {
-    rows.push({label: 'Perimeter', value: `${f.len(i.perimeter)} \u00b7 ${i.edgeIds.length} ${i.edgeIds.length == 1 ? 'edge' : 'edges'}`});
   }
   if (i.circles && i.circles.length > 0) {
     rows.push(...circleRows(i.circles, f));
   }
-  if (i.edgeIds.length > 0) {
-    rows.push({label: 'Edges', value: idList('#', i.edgeIds)});
-  }
+  rows.push({label: 'Part', value: i.part});
   return rows;
 }
 
-/** Full detail rows for a single edge. */
+/** Full detail rows for a single edge: the main dimension first, the part last. */
 function edgeRows(i: MeasureItem, f: Fmt): MeasureRow[] {
-  const rows: MeasureRow[] = [{label: 'Part', value: i.part}];
+  const rows: MeasureRow[] = [];
   if (i.edgeKind == 'straight' && i.direction && i.start && i.end) {
     rows.push(
-        {label: 'Geometry', value: `Straight \u00b7 ${f.dir(i.direction)}`},
         {label: 'Length', value: f.len(i.length ?? 0)},
-        {label: 'Start', value: f.point(i.start)},
-        {label: 'End', value: f.point(i.end)},
-        {label: 'Delta', value: f.delta(sub(i.end, i.start))},
+        {label: 'Geometry', value: `Straight \u00b7 ${f.dir(i.direction)}`},
     );
   } else if (i.edgeKind == 'circular' && i.radius != undefined && i.center && i.axis) {
     const full = (i.arcDeg ?? 360) >= 359;
     rows.push(
-        {label: 'Geometry', value: full ? 'Circle' : `Arc \u00b7 ${f.angle(i.arcDeg ?? 0)}`},
         {label: 'Diameter', value: `\u00d8${f.num(2 * i.radius)} ${f.unit} (R${f.num(i.radius)})`},
+        {label: full ? 'Circumf.' : 'Arc length', value: f.len(i.length ?? 0)},
+        {label: 'Geometry', value: full ? 'Circle' : `Arc \u00b7 ${f.angle(i.arcDeg ?? 0)}`},
         {label: 'Center', value: f.point(i.center)},
         {label: 'Axis', value: f.dir(i.axis)},
-        {label: full ? 'Circumf.' : 'Arc length', value: f.len(i.length ?? 0)},
     );
-    if (!full && i.start && i.end) {
-      rows.push({label: 'Start', value: f.point(i.start)}, {label: 'End', value: f.point(i.end)});
-    }
   } else {
-    rows.push(
-        {label: 'Geometry', value: i.closed ? 'Curved (closed)' : 'Curved'},
-        {label: 'Length', value: f.len(i.length ?? 0)},
-    );
-    if (i.start && i.end) {
-      rows.push(
-          {label: 'Start', value: f.point(i.start)},
-          {label: 'End', value: f.point(i.end)},
-          {label: 'Chord', value: f.len(len(sub(i.end, i.start)))},
-      );
-    }
+    rows.push({label: 'Length', value: f.len(i.length ?? 0)});
+    if (i.start && i.end && !i.closed) rows.push({label: 'Chord', value: f.len(len(sub(i.end, i.start)))});
+    rows.push({label: 'Geometry', value: i.closed ? 'Curved (closed)' : 'Curved'});
   }
-  rows.push({label: 'Faces', value: i.faceIds.length > 0 ? idList('#', i.faceIds) : 'none'});
+  rows.push({label: 'Part', value: i.part});
   return rows;
 }
 
@@ -1315,25 +1299,19 @@ function summaryRows(items: MeasureItem[], s: SelectionSummary, f: Fmt): Measure
   const typeParts = (pairs: [number, string][]) => pairs.filter(([n]) => n > 0).map(([n, l]) => `${n} ${l}`).join(', ');
   if (faces.length > 0) {
     rows.push(
-        {label: 'Faces', value: idList('#', faces.map(i => i.id))},
-        {label: 'Types', value: typeParts([[s.planar, 'planar'], [s.cylindrical, 'cylindrical'], [s.curvedFaces, 'curved']])},
         {label: 'Total area', value: f.area(s.totalArea)},
+        {label: 'Types', value: typeParts([[s.planar, 'planar'], [s.cylindrical, 'cylindrical'], [s.curvedFaces, 'curved']])},
     );
   }
   if (edges.length > 0) {
     rows.push(
-        {label: 'Edges', value: idList('#', edges.map(i => i.id))},
-        {label: faces.length > 0 ? 'Edge types' : 'Types', value: typeParts([[s.straight, 'straight'], [s.circular, 'circular'], [s.curvedEdges, 'curved']])},
         {label: 'Total len', value: f.len(s.totalLength)},
+        {label: faces.length > 0 ? 'Edge types' : 'Types', value: typeParts([[s.straight, 'straight'], [s.circular, 'circular'], [s.curvedEdges, 'curved']])},
     );
   }
   if (s.bounds) {
     const b = s.bounds;
-    rows.push(
-        {label: 'Extent', value: `${f.num(b.max[0] - b.min[0])} \u00d7 ${f.num(b.max[1] - b.min[1])} \u00d7 ${f.num(b.max[2] - b.min[2])} ${f.unit}`},
-        {label: 'Min', value: f.point(b.min)},
-        {label: 'Max', value: f.point(b.max)},
-    );
+    rows.unshift({label: 'Extent', value: `${f.num(b.max[0] - b.min[0])} \u00d7 ${f.num(b.max[1] - b.min[1])} \u00d7 ${f.num(b.max[2] - b.min[2])} ${f.unit}`});
   }
   const sections: MeasureSection[] = [{rows}];
   const extra: MeasureRow[] = [];
