@@ -1372,8 +1372,8 @@ export function describeMeasurement(items: MeasureItem[], inches: boolean): Meas
     return {
       title,
       sections: [
-        ...items.map(i => ({title: `${itemName(i)} \u00b7 ${itemType(i, f)}`, rows: [briefRow(i, f)]})),
         {title: 'Relationship', rows: relationRows(r, f)},
+        ...items.map(i => ({title: `${itemName(i)} \u00b7 ${itemType(i, f)}`, rows: [briefRow(i, f)]})),
       ],
     };
   }

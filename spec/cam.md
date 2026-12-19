@@ -63,7 +63,7 @@
     area; for `Curved`: area, bounding size, surface and centroid; then the part.
   - One edge: length then geometry (straight); diameter, arc length/circumference, geometry, centre
     and axis (circular); or length, chord and geometry (other); then the part.
-  - Two items: a subheader and key row per item, then `Relationship`: parallel planes → opposed or
+  - Two items: `Relationship` first, then a subheader and key row per item; the relationship: parallel planes → opposed or
     same facing and distance (`along X` when aligned); otherwise the angle between normals and its
     supplement (`perpendicular` flagged); plane–cylinder/circle with axis ∥ plane → distance to the
     axis and to the near/far surface, axis ⟂ plane → distance to the centre and the cylinder ends'

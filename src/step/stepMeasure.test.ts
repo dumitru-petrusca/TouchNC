@@ -325,6 +325,7 @@ describe('selection measurement (stepMeasure.ts)', () => {
       const out = text(describeMeasurement([a, b], false));
       expect(out).toContain('Face #1 \u00b7 Planar -X');
       expect(out).toContain('Relationship');
+      expect(out.indexOf('Relationship')).toBeLessThan(out.indexOf('Face #1 \u00b7 Planar -X'));
       expect(out).toContain('Relation: Parallel, opposed');
       expect(out).toContain('Distance: 10.00 mm along X');
       expect(out).toContain('Center dist: 10.00 mm');
