@@ -48,6 +48,40 @@ export interface StockBox {
   round?: boolean
   /** Round stock: inner diameter of a tube (its hole goes all the way through). */
   inner?: number
+  /**
+   * In-process stock ([R190], [R198]): the top surface of the material a setup starts from, as a
+   * height field over the box (material under overhangs counts as present). Without it the
+   * material reaches `top` everywhere inside the outline.
+   */
+  startTop?: StockHeights
+}
+
+/**
+ * Heights (work Z, mm) of the material's top surface at grid points `(x0 + i·cell, y0 + j·cell)`,
+ * row-major (`z[j·nx + i]`); `-Infinity` (or anything at or below the stock bottom) where there is
+ * no material.
+ */
+export interface StockHeights {
+  x0: number, y0: number, cell: number
+  nx: number, ny: number
+  z: Float32Array
+}
+
+/**
+ * Top of the stock's material at (x, y): the nearest {@link StockHeights} sample (clamped to the
+ * stock's `bottom`…`top`) or `top` without one. Ignores a round stock's outline.
+ */
+export function stockTopAt(s: StockBox, x: number, y: number): number {
+  const h = s.startTop;
+  if (!h) {
+    return s.top;
+  }
+  const i = Math.round((x - h.x0) / h.cell), j = Math.round((y - h.y0) / h.cell);
+  if (i < 0 || j < 0 || i >= h.nx || j >= h.ny) {
+    return s.bottom;
+  }
+  const z = h.z[j * h.nx + i];
+  return !(z > s.bottom) ? s.bottom : z > s.top ? s.top : z;
 }
 
 export type StockShape = 'auto' | 'box' | 'cylinder' | 'tube';

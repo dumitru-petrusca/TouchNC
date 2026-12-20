@@ -9,6 +9,7 @@ import {
   NativeOpInput, NativeOpResult, NativeOpSuccess,
 } from './nativeCamCommon';
 import {NativeIpw} from './nativeIpw';
+import {seedIpwFromStart} from './nativeStartSolid';
 import {generateNativeAdaptive} from './nativeAdaptive';
 import {generateNativeSlot} from './nativeSlot';
 import {generateNativeChamfer} from './nativeChamfer';
@@ -146,7 +147,9 @@ export async function generateNativeRequest(
   const opResults: CamGenerateOpResult[] = [];
   const okOps: NativeOpSuccess[] = [];
   const verifyOps: NativeVerifyOp[] = [];
-  const ipw = new NativeIpw(await loadManifold(), req.setup.workStockBounds.max[2]);
+  const wasm = await loadManifold();
+  const ipw = new NativeIpw(wasm, req.setup.workStockBounds.max[2]);
+  if (req.startSolid) seedIpwFromStart(wasm, ipw, req.startSolid);  // in-process stock ([R190])
   const prior: Array<{ tool: CamGenerateToolPayload, lines: string[] }> = [];
 
   try {
@@ -217,6 +220,7 @@ export async function generateNativeRequest(
     if (req.deviationCheck) {
       leftover = await leftoverCheckNativeOps(verifyOps, gougeOut.bands, req.setup, model, {
         planCheck: !!req.planCheck,
+        ...(req.startSolid ? {startSolid: req.startSolid} : {}),
       });
     }
   }
@@ -315,7 +319,9 @@ export async function generateHybridRequest(
 
   const nativeSlots = new Map<number, { result: CamGenerateOpResult, ok?: NativeOpSuccess }>();
   const freecadOps: CamGenerateOpPayload[] = [];
-  const ipw = new NativeIpw(await loadManifold(), req.setup.workStockBounds.max[2]);
+  const wasm = await loadManifold();
+  const ipw = new NativeIpw(wasm, req.setup.workStockBounds.max[2]);
+  if (req.startSolid) seedIpwFromStart(wasm, ipw, req.startSolid);  // in-process stock ([R190])
   const prior: Array<{ tool: CamGenerateToolPayload, lines: string[] }> = [];
 
   try {

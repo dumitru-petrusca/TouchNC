@@ -412,6 +412,18 @@ export class NativeIpw {
     return res;
   }
 
+  /**
+   * Records `region` as cleared between `zLo` and `zHi` before any operation: space the setup's
+   * starting solid leaves empty (in-process stock, [R190]). The IPW takes ownership of `region`.
+   */
+  addCleared(zLo: number, zHi: number, region: CrossSection): void {
+    if (this.disposed) {
+      region.delete();
+      return;
+    }
+    this.layers.push({id: this.nextId++, zLo, zHi, region});
+  }
+
   /** Releases all owned WASM `CrossSection` objects (idempotent). */
   dispose(): void {
     if (this.disposed) return;

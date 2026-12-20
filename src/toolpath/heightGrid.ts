@@ -1,5 +1,5 @@
 import {GCodeModel, hasNarrowNeck, MoveKind, shankDiameterOf} from './gcodeModel';
-import {SimIssue, STOCK_COLORS, StockBox, StockMesh, stockVolume} from './stockBox';
+import {SimIssue, STOCK_COLORS, StockBox, StockMesh, stockTopAt, stockVolume} from './stockBox';
 import {MAX_GRID_CELL, MAX_GRID_CELLS} from './simMethod';
 import {buildMoveLoads, DEFAULT_MATERIAL, Material} from './cutLoad';
 import {DEFAULT_RAPID, moveTime, RapidRates} from './jobTime';
@@ -47,6 +47,9 @@ export interface GridInput {
   segMove?: Int32Array
   moveSec?: Float32Array
   neck?: Uint8Array
+  /** In-process stock ([R198]): the starting height of every grid point (`nx * ny`, clamped to
+   *  `bottom`…`top`); without it every point starts at `top`. */
+  start?: Float32Array
 }
 
 export interface GridOutput {
@@ -61,12 +64,23 @@ export interface GridOutput {
   /** With segMove / moveSec: per move the removed volume (mm³) and the deepest cell drop (mm). */
   moveVolume?: Float64Array
   moveDepth?: Float32Array
+  /** With `start`: the volume of the starting material (mm³, same sampling as `volume`). */
+  startVolume?: number
 }
 
 /** Grid cell size (mm) for a stock block: as fine as MAX_GRID_CELLS allows, but not finer than 0.05 mm. */
 export function gridCellSize(stock: StockBox): number {
   const area = (stock.x1 - stock.x0) * (stock.y1 - stock.y0);
   return Math.min(MAX_GRID_CELL, Math.max(0.05, Math.sqrt(area / MAX_GRID_CELLS)));
+}
+
+/** Grid points of a height grid over `stock`: `nx * ny` points `(x0 + i·cell, y0 + j·cell)`. */
+export function gridDims(stock: StockBox, cell = gridCellSize(stock)): { cell: number, nx: number, ny: number } {
+  return {
+    cell,
+    nx: Math.max(2, Math.round((stock.x1 - stock.x0) / cell) + 1),
+    ny: Math.max(2, Math.round((stock.y1 - stock.y0) / cell) + 1),
+  };
 }
 
 /** Turns the model's moves into straight segments with their tools, plus warnings. */
@@ -133,14 +147,14 @@ export function buildGridInput(model: GCodeModel, stock: StockBox, cell = gridCe
   if (minZ < stock.bottom - 1e-3) {
     warnings.push(`Cuts go ${(stock.bottom - minZ).toFixed(2)} mm below the bottom of the stock`);
   }
-  const nx = Math.max(2, Math.round((stock.x1 - stock.x0) / cell) + 1);
-  const ny = Math.max(2, Math.round((stock.y1 - stock.y0) / cell) + 1);
+  const {nx, ny} = gridDims(stock, cell);
   const input: GridInput = {
     x0: stock.x0, y0: stock.y0, nx, ny, cell, top: stock.top, bottom: stock.bottom,
     radius: stock.round ? (stock.x1 - stock.x0) / 2 : 0, cx: (stock.x0 + stock.x1) / 2, cy: (stock.y0 + stock.y1) / 2,
     innerRadius: stock.round ? (stock.inner ?? 0) / 2 : 0,
     segs: new Float32Array(segs), tools: new Float32Array(tools), flutes: new Float32Array(flutes),
     segMove: new Int32Array(segMoves), neck: new Uint8Array(neck),
+    ...(stock.startTop ? {start: startHeights(stock, nx, ny, cell)} : {}),
     colors: {
       top: STOCK_COLORS.top, side: STOCK_COLORS.side, wall: STOCK_COLORS.wall,
       floorShallow: STOCK_COLORS.floorShallow, floorDeep: STOCK_COLORS.floorDeep
@@ -150,13 +164,24 @@ export function buildGridInput(model: GCodeModel, stock: StockBox, cell = gridCe
   return {input, warnings, segMoves, issues};
 }
 
+/** The stock's starting heights ([R198]) sampled at the grid points of a grid over `stock`. */
+function startHeights(stock: StockBox, nx: number, ny: number, cell: number): Float32Array {
+  const out = new Float32Array(nx * ny);
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      out[j * nx + i] = stockTopAt(stock, stock.x0 + i * cell, stock.y0 + j * cell);
+    }
+  }
+  return out;
+}
+
 /**
  * The simulation proper. Must stay self-contained (no references outside its body): it is also
  * run in a Web Worker created from its source text.
  */
 export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number) => void): GridOutput {
   const {x0, y0, nx, ny, cell, top, bottom, segs, tools, flutes, colors: pal} = inp;
-  const h = new Float32Array(nx * ny).fill(top);
+  const h = inp.start && inp.start.length == nx * ny ? Float32Array.from(inp.start) : new Float32Array(nx * ny).fill(top);
   const hits = new Uint8Array(segs.length / 6);
 
   // cutting load ([R160]): the volume each move removes (the drop of the cells it lowers) and its
@@ -365,7 +390,7 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
       }
     }
   }
-  const loads = track ? {moveVolume, moveDepth} : {};
+  const loads: { moveVolume?: Float64Array, moveDepth?: Float32Array } = track ? {moveVolume, moveDepth} : {};
 
   // ---- mesh: top surface (smooth normals), sides, bottom
   const rad = inp.radius || 0, rcx = inp.cx || 0, rcy = inp.cy || 0;
@@ -377,17 +402,24 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
     const d = Math.hypot(x0 + i * cell - rcx, y0 + j * cell - rcy);
     return d <= rad && d >= irad;
   };
-  let maxDepth = 0, volume = 0;
+  let maxDepth = 0, volume = 0, startVolume = 0;
+  const start = inp.start && inp.start.length == nx * ny ? inp.start : undefined;
   for (let j = 0; j < ny; j++) {
     for (let i = 0; i < nx; i++) {
       if (inside(i, j)) {
         const q = j * nx + i;
         maxDepth = Math.max(maxDepth, top - h[q]);
         volume += h[q] - bottom;
+        if (start) {
+          startVolume += start[q] - bottom;
+        }
       }
     }
   }
   volume *= cell * cell;
+  if (start) {
+    (loads as { startVolume?: number }).startVolume = startVolume * cell * cell;
+  }
   // round stock: the rim is a polygon of nRim points
   const nRim = rad > 0 ? Math.max(64, Math.min(4096, Math.ceil(2 * Math.PI * rad / cell))) : 0;
   const nTop = nx * ny;
@@ -620,7 +652,7 @@ self.onmessage = (e) => {
       reject(e);
     };
     worker.postMessage(input, [input.segs.buffer, input.tools.buffer, ...(input.flutes ? [input.flutes.buffer] : []),
-      ...[input.segMove, input.moveSec, input.neck].filter(a => !!a).map(a => a!.buffer)]);
+      ...[input.segMove, input.moveSec, input.neck, input.start].filter(a => !!a).map(a => a!.buffer)]);
   });
 }
 
@@ -667,7 +699,7 @@ export async function simulateGrid(model: GCodeModel, stock: StockBox, options: 
     out = computeHeightGrid(input, options.onProgress);
   }
   options.onProgress?.(1);
-  const blockVolume = stockVolume(stock);
+  const blockVolume = out.startVolume ?? stockVolume(stock);
   const load = out.moveVolume ? buildMoveLoads(model, out.moveVolume, seconds, material, out.moveDepth) : undefined;
   return {
     positions: out.positions,

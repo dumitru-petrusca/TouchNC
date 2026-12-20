@@ -53,6 +53,7 @@ import {
   SetupCheckResults, setupOperations, setupPlan, setupVerifyKey, simulatePlanOperations, SUPPORTED_GENERATE_TYPES,
 } from '../../cam/camGenerator';
 import {canRunRequestNatively, generateNativeRequest} from '../../cam/native/nativeCamEngine';
+import {setupStart} from '../../cam/inProcessStock';
 import {buildDeviations, planDeviation} from '../../cam/camDeviation';
 import type {DeviationVerdict, OpDeviation, PlanDeviation} from '../../cam/camDeviation';
 import {
@@ -2195,11 +2196,10 @@ export class StepPanel {
     void simulatePlanOperations(plan, supported, model, this.stepBytes!, {
       gougeCheck: false,
       deviationCheck: false,
-      onStage: stage => {
+      onStage: (stage, detail) => {
         if (token != this.simToken) return;
-        this.loadingEl.textContent = stage == 'generating'
-            ? `Generating toolpath for ${desc}\u2026`
-            : `Simulating ${desc}\u2026`;
+        this.loadingEl.textContent = stage == 'starting' && detail ? detail  // earlier setups ([R190])
+            : stage == 'generating' ? `Generating toolpath for ${desc}\u2026` : `Simulating ${desc}\u2026`;
       },
     }).then(outcome => {
       if (outcome.ok && this.model === model) {
@@ -2391,6 +2391,18 @@ export class StepPanel {
     this.generateBtn.disabled = this.generating || this.verifying || !genSupported || !this.model || !this.stepBytes || machineLocked();
   }
 
+  /** Where a setup starts after the earlier setups ([R190]), warning when it falls back to the full stock. */
+  private async inProcessStart(plan: MachiningPlan, model: StepModel, bytes: Uint8Array, setupName: string) {
+    try {
+      const start = await setupStart(plan, model, bytes, setupName);
+      if (start.message) messages.warning(`CAM: ${start.message}`);
+      return start;
+    } catch (e) {
+      console.warn('In-process stock unavailable', e);
+      return undefined;
+    }
+  }
+
   /** On-demand deviation analysis (gouge + leftover) for every setup with supported operations ([R146]). */
   private async verifyPlan() {
     if (this.verifying || this.generating || !this.model || !this.stepBytes) {
@@ -2413,10 +2425,12 @@ export class StepPanel {
     try {
       for (const {name: setupName, ops} of setupsToCheck) {
         const key = setupVerifyKey(plan, model, setupName);
+        const start = await this.inProcessStart(plan, model, bytes, setupName);
         const outcome = await generateContourGCode({...plan, operations: ops}, model, bytes, undefined, {
           gougeCheck: true,
           deviationCheck: true,
           planCheck: true,
+          ...(start?.request ? {startSolid: start.request} : {}),
         });
         if (token != this.verifyToken || this.model !== model) {
           return;
@@ -2490,7 +2504,9 @@ export class StepPanel {
     void this.planFile?.flush('generate');  // SD files are saved on Generate, without waiting ([R141])
 
     const model = this.model;
-    const outcome = await generateContourGCode(plan, model, this.stepBytes);
+    const start = await this.inProcessStart(this.plan, model, this.stepBytes, setupName);
+    const outcome = await generateContourGCode(plan, model, this.stepBytes, undefined,
+        start?.request ? {startSolid: start.request} : {});
     this.generating = false;
 
     if (!outcome.ok) {

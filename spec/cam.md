@@ -383,30 +383,78 @@
   (`+X` right, `+Y` away from the operator, `+Z` up): the orientation of [R110] and [R179] (or the
   agent's), and the origin of [R110] or [R182]. It places the shared stock: the same solid turned,
   not a new box around the turned model. Stock-box origins (corners, edge centres, `centre`,
-  `stock top`, `stock bottom`) and, until in-process stock ([R190]), everything that uses stock
-  bounds (the generation request's stock bounds and both engines, simulation start, verification
-  and leftover checks, the `Size` row) use the bounding box of the placed stock in work
-  coordinates; its corners stay available. Round stock acts as round in a setup only while its axis
-  is vertical there; otherwise its bounding box is used (its XY origin stays `centre`).
+  `stock top`, `stock bottom`) and the `Size` row use the bounding box of the whole placed stock in
+  work coordinates, whatever earlier setups removed; its corners stay available. Everything else
+  that uses the stock (generation request bounds and both engines, simulation start, verification
+  and leftover checks) uses the setup's starting stock ([R190], [R200]), which is that same box when
+  a setup starts from the plain placed stock. Round stock acts as round in a setup only while its
+  axis is vertical there; otherwise its bounding box is used (its XY origin stays `centre`).
   - [E131] ([R189], [R188]): a `40 × 20 × 10 mm` block with stock `40 × 20 × 10 mm`; Setup 2 `−Z` up
     has the same stock size `40 × 20 × 10 mm` and its `stock top` is the block's bottom face; with
     tilt `Y 10°` the placed stock is the same block turned `10°` (bounding box
     `41.13 × 20 × 16.79 mm`), not a new box around the tilted model. A `Ø14.14 × 10 mm` cylinder
     along `+Z` placed with `+X` up acts as a `10 × 14.14 × 14.14 mm` box.
-- [R190] (planned) In-process stock: Setup 1 starts from the shared stock; setup `n` starts from the
-  solid (mesh, model coordinates) that setups `1`…`n−1` leave ([R198]). Simulation, verification,
-  leftover checks, rest machining and air-cut avoidance of setup `n` use it.
-  Timing: an earlier setup's result is computed on demand, with progress, and cached until its
-  operations, the stock or an earlier setup change.
-  Order: setups are computed in tab order. Overlap: an edit restarts the computation from the first
-  changed setup.
-  Failure: when an earlier setup cannot be simulated, setup `n` starts from the full stock and
-  shows `Starting from full stock: <setup> could not be simulated`.
-  - [E132] ([R190]): Setup 1 faces `1 mm` off a `40 × 20 × 11 mm` stock; Setup 2 (`−Z` up) then starts
-    from a `10 mm` thick block, and its facing at `stock top` cuts the bottom only.
-- [R198] (planned) A setup's simulation starts from its starting solid placed in its frame (a height
-  grid rasterises the top surface; material under overhangs counts as present); its result,
-  intersected with the starting solid, is the next setup's starting solid.
+- [R190] In-process stock: Setup 1 starts from the shared stock solid as placed ([R189]; a tilted
+  setup's turned block or a lying cylinder, not their bounding box); setup `n` starts from the solid
+  (a closed mesh in model coordinates) that setups `1`…`n−1` leave ([R198]). Setup `n`'s simulation
+  and preview ([R119], [R158], [R171]), verification and leftover checks ([R126]), rest machining
+  and air-cut avoidance ([R200]) use it; a setup starting from the plain placed stock box (no
+  earlier setup with operations, stock axis-aligned in it) behaves as with a single setup.
+  Timing: an earlier setup's result is computed on demand when a later setup is previewed,
+  simulated, verified or generated: its operations are generated ([R116]) from its own starting
+  solid and simulated, with progress `Simulating <setup> for the starting stock of <setup n>…` in
+  the preview's loading line. Results are cached by content (the stock and every earlier setup's
+  operation requests) until their operations, the stock or an earlier setup change ([R201]).
+  Order: setups are computed in tab order; concurrent requests share one computation.
+  Overlap: an edit recomputes from the first changed setup (earlier results stay cached; a
+  superseded computation finishes and stays cached).
+  Failure: when an earlier setup cannot be generated or simulated, setup `n` and every later setup
+  start from the full stock with [M28].
+  - [E132] ([R190], [R198]): Setup 1 faces `1 mm` off a `40 × 20 × 11 mm` stock (top margin `1`);
+    Setup 2 (`−Z` up) then starts from a `10 mm` thick block (`8000 mm³`, stock box `10 mm` high,
+    its top the part's bottom), and its facing at `stock top` cuts the bottom only (nothing deeper;
+    `8000 mm³` remain, against `8800 mm³` from the full stock).
+  - [E137] ([R190], [R198]): on a `40 × 20 × 10 mm` block with three `+Z` setups, Setup 1 cuts a
+    `Ø3 × 2 mm` slot (`134 mm³`) and Setup 2 the same slot plus a second one: Setup 2 starts from
+    `8000 − 134 mm³` and removes only the second slot; Setup 3 starts from `8000 − 268 mm³` with
+    both slots `2 mm` deep in its top surface. With a `Ø6` ball slot (height grid) Setup 2 starts
+    without it and the same slot again removes less than a tenth of it.
+  - [E138] ([R190], [R201]): asking for Setup 3's starting solid twice at once simulates Setup 1 then
+    Setup 2 once each, with progress `Simulating Setup 1 for the starting stock of Setup 3…` then
+    `Simulating Setup 2 …`; asking again (or for Setup 2) simulates nothing; editing Setup 2's
+    operation re-keys Setup 3 and re-simulates only Setup 2; a stock margin change re-simulates both.
+  - [E139] ([R190], [M28]): when Setup 1's program cannot be generated, Setups 2 and 3 start from the
+    full `8000 mm³` stock and Setup 2's preview tooltip starts with `Starting from full stock: Setup 1
+    could not be simulated`.
+- [R198] A setup's simulation starts from its starting solid placed in its frame: its stock box is
+  the solid's bounding box within the placed stock's (round stock keeps its outline); the height
+  grid ([R56]), the live Dexel playback ([R158]) and the cutting loads ([R160]) start from the
+  solid's top surface sampled at the grid points (material under overhangs counts as present; none
+  where nothing is above, points just outside the outline take their highest neighbour); the layer
+  simulation intersects its material with the solid. Its result, intersected with the starting
+  solid, is the next setup's starting solid: the layers' remaining material, or the material below
+  the height grid's final surface (coarsened to at most `512` points per side, keeping each block's
+  highest point).
+  - [E136] ([R198], [R189]): on a `40 × 20 × 10 mm` block with a tight box stock, Setup 1 tilted
+    `Y 10°` starts from the turned `8000 mm³` block: stock box `41.13 × 20 × 16.79 mm`, its top
+    surface `6 mm` or more lower at both ends than at its highest edge; a raster `1 mm` below the
+    stock top removes only the block's highest edge (under `165 mm³`, not a `1 mm` layer of the box).
+- [R200] A setup that does not start from the plain placed stock sends its generation requests
+  with `startKey` (the earlier setups' key, [R201]) and the starting solid in work coordinates, and
+  `workStockBounds` is the solid's bounding box: both engines start cutting at its top (air-cut
+  avoidance). The native engine ([R159]) records the space outside the solid as cleared before the
+  first operation, so rest machining skips it (per Z interval between the solid's vertex heights,
+  at most `160`, the region outside its cross-sections at both ends, kept `0.03 mm` inside the
+  interval so a height on a level boundary counts as material), and its leftover check ([R126])
+  ends each ray where it leaves the solid. The FreeCAD reference engine ([C6]) uses only the bounds.
+  Failure: a starting solid that is not a valid closed solid seeds nothing (rest machining then
+  sees only the bounds).
+  - [E140] ([R200]): Setup 1 faces `1 mm` off a `40 × 20 × 11 mm` stock in two `0.5 mm` passes; a
+    second `+Z` setup facing the same top starts at its faced top (stock top `−1` in its frame) and
+    makes no pass above it, where from the full stock it would repeat both passes in the air.
+- [R201] A setup's request keys ([R119], [R133]) include the key of the earlier setups it starts
+  from (none for the first setup or when no earlier setup has operations), so its cached previews,
+  verdicts and cycle times are invalidated when an earlier setup's operations or the stock change.
 - [R191] (planned) Workholding: each setup records how the part is held: `vise` with the two
   clamped model faces (or stock sides) and the jaw height (`mm`), or `other` with a note. Below the
   jaw top the clamped sides are keep-out: an operation whose toolpath enters them is refused with

@@ -42,6 +42,18 @@ export interface SimOptions {
   rampStep?: number
   /** Called with the area cut at least to each depth level (for tests and diagnostics). */
   onLevel?: (z: number, area: number) => void
+  /**
+   * In-process stock ([R198]): the solid the setup starts from, in work coordinates (owned by the
+   * caller), inside `stock`. The result is the material of the layers intersected with it.
+   */
+  start?: Manifold
+  /** With `start`: also return the resulting solid (`solid`, owned by the caller). */
+  keepSolid?: boolean
+}
+
+/** A layer simulation's mesh, plus with `keepSolid` the remaining material as a solid. */
+export interface StockSimResult extends StockMesh {
+  solid?: Manifold
 }
 
 
@@ -281,7 +293,7 @@ function unionCrossSections(CrossSection: ManifoldToplevel['CrossSection'], item
 }
 
 export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, stock: StockBox,
-                                  options: SimOptions = {}): StockMesh {
+                                  options: SimOptions = {}): StockSimResult {
   const t0 = performance.now();
   const tol = options.tolerance ?? 0.005;
   const rampStep = options.rampStep ?? 0.1;
@@ -423,6 +435,9 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
         below = top;
       }
     }
+    if (options.start) {
+      return startedResult(wasm, options.start, !!options.keepSolid, slabs, shanks, stock, floorLevels, warnings, keep, t0);
+    }
     // Only the visible faces are kept: slab walls, the stock top and bottom, the floors (material
     // below a level and none above) and the ceilings of undercuts (material above and none below),
     // so that no internal faces cause seams.
@@ -489,6 +504,51 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
       }
     }
   }
+}
+
+/**
+ * The layers' material intersected with the starting solid ([R198]): the mesh of the result (all its
+ * faces: it is one solid), its volume against the starting solid's, and shank hits only where the
+ * starting solid has material.
+ */
+function startedResult(wasm: ManifoldToplevel, start: Manifold, keepSolid: boolean,
+                       slabs: { bottom: number, top: number, area: CrossSection }[],
+                       shanks: { lo: number, polygon: SimplePolygon, line: number, tool: string, fluteLength: number }[],
+                       stock: StockBox, floorLevels: Set<number>, warnings: string[],
+                       keep: <T extends { delete(): void }>(o: T) => T, t0: number): StockSimResult {
+  const solids = slabs.filter(sl => !sl.area.isEmpty())
+      .map(sl => keep(keep(sl.area.extrude(sl.top - sl.bottom)).translate([0, 0, sl.bottom])));
+  const material = solids.length == 0 ? undefined : solids.length == 1 ? solids[0] : keep(wasm.Manifold.union(solids));
+  const solid = material ? material.intersect(start) : undefined;
+  if (solid && !keepSolid) {
+    keep(solid);
+  }
+  const tris: number[] = [];
+  if (solid) {
+    const {vertProperties: vp, triVerts: tv, numProp: np} = solid.getMesh();
+    for (let k = 0; k < tv.length; k += 3) {
+      for (let c = 0; c < 3; c++) {
+        const v = tv[k + c] * np;
+        tris.push(vp[v], vp[v + 1], vp[v + 2]);
+      }
+    }
+  }
+  const startSlabs = slabs.map(sl => ({
+    ...sl, area: keep(sl.area.intersect(keep(start.slice((sl.bottom + sl.top) / 2)))),
+  }));
+  const issues = shankHits(wasm.CrossSection, shanks, startSlabs, keep);
+  const volume = solid ? solid.volume() : 0;
+  const result = colorize(new Float32Array(tris), stock, [...floorLevels].sort((a, b) => a - b));
+  return {
+    ...result,
+    volume,
+    removedVolume: start.volume() - volume,
+    levels: floorLevels.size,
+    warnings,
+    issues,
+    millis: performance.now() - t0,
+    ...(solid && keepSolid ? {solid} : {}),
+  };
 }
 
 /**

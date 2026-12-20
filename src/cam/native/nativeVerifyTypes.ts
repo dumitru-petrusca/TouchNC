@@ -1,3 +1,4 @@
+import type {StartSolidMesh} from './nativeStartSolid';
 import type {StepModel} from '../../step/stepModel';
 import type {
   CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload, CamGougeLocation, CamGougeReport,
@@ -98,5 +99,9 @@ export type NativeLeftoverCheck = (
   bands: Map<number, SweptBand[]>,
   setup: CamGenerateSetupPayload,
   model: StepModel,
-  options?: { planCheck?: boolean, budgetSeconds?: number },
+  options?: {
+    planCheck?: boolean, budgetSeconds?: number,
+    /** In-process stock ([R190]): the setup's starting solid (work coordinates); rays end where they leave it. */
+    startSolid?: StartSolidMesh,
+  },
 ) => Promise<CamLeftoverReport>

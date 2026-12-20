@@ -1,4 +1,5 @@
 import type {StepModel} from '../../step/stepModel';
+import {SolidRayCaster, StartSolidMesh} from './nativeStartSolid';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload} from '../camGenerator';
 import type {CamLeftForLater, CamLeftoverFace, CamLeftoverOp, CamLeftoverReport, CamPlanLeftover} from '../camDeviation';
 import {
@@ -704,9 +705,11 @@ interface StockSpec {
   cy: number
   r: number
   ri: number | null
+  /** In-process stock ([R190]): the starting solid; material ends where a ray leaves it. */
+  solid?: SolidRayCaster
 }
 
-function stockSpec(setup: CamGenerateSetupPayload): StockSpec {
+function stockSpec(setup: CamGenerateSetupPayload, startSolid?: StartSolidMesh): StockSpec {
   const {min, max} = setup.workStockBounds;
   const shape = String(setup.stockShape || 'box').toLowerCase();
   return {
@@ -717,6 +720,7 @@ function stockSpec(setup: CamGenerateSetupPayload): StockSpec {
     cy: (min[1] + max[1]) / 2,
     r: (max[0] - min[0]) / 2,
     ri: setup.stockInnerDiameterMm ? setup.stockInnerDiameterMm / 2 : null,
+    ...(startSolid ? {solid: new SolidRayCaster(startSolid)} : {}),
   };
 }
 
@@ -742,6 +746,9 @@ function stockExit(px: number, py: number, pz: number, nx: number, ny: number, n
       const tr = outer ? (-b + root) / (2 * a) : (-b - root) / (2 * a);
       if (tr >= 0) t = Math.min(t, tr);
     }
+  }
+  if (s.solid) {
+    t = Math.min(t, s.solid.exit(px, py, pz, nx, ny, nz, t));
   }
   return Math.max(t, 0);
 }
@@ -1815,7 +1822,7 @@ export const leftoverCheckNativeOps: NativeLeftoverCheck = async (ops, bands, se
     const sampler = new FaceSampler(mesh, faces);
     let workEdges: WorkEdgeInfo[] | undefined;
     const modelTop = setup.workModelBounds.max[2];
-    const stock = stockSpec(setup);
+    const stock = stockSpec(setup, options.startSolid);
     const stockTop = setup.workStockBounds.max[2];
 
     let bandOrder = 0;

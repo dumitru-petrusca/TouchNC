@@ -6,7 +6,7 @@
   in Electron, selecting one or more supported operations (`face`, `adaptive`, `contour`, `pocket`,
   `slot`, `chamfer`, `drill`, `spot_drill` or `bore`, all from the same setup) generates G-code for
   the selected operations in plan order ([R116], [R118], [R121]), simulates their combined material
-  removal on the shared stock as placed in the setup ([R189]; `box`, `cylinder`, or `tube`, including `WOODRUFF` undercuts via
+  removal on the setup's starting stock ([R190], [R198]; for Setup 1 the shared stock as placed, [R189]; `box`, `cylinder`, or `tube`, including `WOODRUFF` undercuts via
   2.5D layers or 3D height-grid for non-flat tools), and switches [U63] in place to show only the
   simulated stock and the setup's XYZ axes (hiding the STEP model and raw stock outline). An overlay
   bar (`#step-sim-bar`, no text label; its tooltip reads `Stock after: <op name>` or
@@ -45,7 +45,7 @@
   `Toolpath`, `Back to model` ([R119]), `#step-sim-scrub`, `#step-sim-info` and
   `#step-load-chart-status`. Without cuts only `Stock`, `Toolpath` and `Back to model` show. While
   it is shown, the 3D view fits the model in the area above it.
-- [R171] [U80]'s loads are those of the simulated G-code on the setup's stock in the plan's
+- [R171] [U80]'s loads are those of the simulated G-code on the setup's starting stock ([R198]) in the plan's
   `material` ([R161]): from the stock simulation when it used the height grid, otherwise computed
   in the background as in [R167]; a preview shown again from the [R133] cache keeps its loads.
   - [E106] ([R170], [R171]): `Simulate` on a two-op plan in `304 stainless` shows
@@ -170,7 +170,7 @@
   and 3,000 per operation, inset `0.1 mm` from the face boundary plus the stock to leave on
   horizontal faces); a ray along the outward normal measures the material thickness until it enters
   a swept cutter band of this or an earlier operation (minus the band's cutter shrink), leaves the
-  raw stock, or re-enters the finished part (exact intersection with a `0.01 mm` tessellation of the
+  raw stock (natively, the setup's starting solid, [R200]), or re-enters the finished part (exact intersection with a `0.01 mm` tessellation of the
   part for every sample, ignoring hits closer than `0.05 mm`; capped at `20 mm`), so no value
   exceeds the true gap. Horizontal moves keep their exact Z in the swept bands (only ramp and plunge
   pieces are binned), so a bounded cutter slice such as a Woodruff disc keeps its exact top.

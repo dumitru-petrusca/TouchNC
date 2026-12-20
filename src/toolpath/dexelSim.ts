@@ -1,5 +1,5 @@
 import {GCodeModel, Move, MoveKind, Tool} from './gcodeModel';
-import {STOCK_COLORS, StockBox} from './stockBox';
+import {STOCK_COLORS, StockBox, stockTopAt} from './stockBox';
 import {DEFAULT_RAPID, estimateJobTime, JobTime, RapidRates} from './jobTime';
 
 /**
@@ -179,11 +179,19 @@ export class DexelSimulator {
 
   /** Resets stock to uncut raw geometry and rewinds cursor to t = 0. */
   reset() {
-    const {top, bottom} = this.stock;
+    const {top, bottom, startTop} = this.stock;
     const n = this.nx * this.ny;
     for (let idx = 0; idx < n; idx++) {
       this.zLo[idx] = bottom;
-      this.zHi[idx] = this.mask[idx] ? top : bottom;
+      let hi = top;
+      if (startTop) {  // in-process stock: the top surface the setup starts from ([R198])
+        const i = idx % this.nx, j = (idx - i) / this.nx;
+        hi = stockTopAt(this.stock, this.stock.x0 + (i + 0.5) * this.dx, this.stock.y0 + (j + 0.5) * this.dy);
+        if (hi <= bottom + 1e-6) {
+          this.mask[idx] = 0;  // no material in this column
+        }
+      }
+      this.zHi[idx] = this.mask[idx] ? hi : bottom;
     }
     this.extra.clear();
     this.tileDirty.fill(1);

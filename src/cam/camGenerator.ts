@@ -5,7 +5,7 @@ import {simulateGrid} from '../toolpath/heightGrid';
 import {materialKc} from '../toolpath/cutLoad';
 import {jobStats, MAX_GRID_CELL, MAX_GRID_CELLS, MAX_LAYER_LEVELS, MAX_RISING_FRACTION} from '../toolpath/simMethod';
 import type {StockBox, StockMesh} from '../toolpath/stockBox';
-import {simulateStock} from '../toolpath/stockSim';
+import {loadManifold, simulateStock, simulateStockWith} from '../toolpath/stockSim';
 import {EvaluatedSetup, evaluateSetup, isRoundStock, OrientedBounds, StockShape, Vec3} from './camSetup';
 import {ReplaceToolSpec, ToolParams} from '../machine/tools';
 import {sameToolGeometry, ToolTableView} from './camEmbed';
@@ -16,6 +16,8 @@ import {
 } from './machiningPlan';
 import {buildDeviations, CamLeftoverReport, mergeLeftoverReports, OpDeviation, planDeviation, PlanDeviation} from './camDeviation';
 import {canRunRequestNatively, generateHybridRequest, generateNativeRequest, hasNativeOpsToRun, NATIVE_CAM_OPS} from './native/nativeCamEngine';
+import type {StartSolidMesh} from './native/nativeStartSolid';
+import {inProcessKey, manifoldOfMesh, setupStart, SetupStart} from './inProcessStock';
 
 export {NATIVE_CAM_OPS};
 
@@ -40,6 +42,23 @@ export interface CamGenerateSetupPayload {
    * coordinates), its bounds in that frame and round diameters. Part of every cache key ([R133]).
    */
   stock?: CamStockSolidPayload
+  /**
+   * In-process stock ([R190]): key of the earlier setups whose result this setup starts from (absent
+   * when it starts from the shared stock). Part of every cache key ([R133]); the solid itself is the
+   * request's `startSolid`, and `workStockBounds` is then its bounding box.
+   */
+  startKey?: string
+}
+
+/** Where a setup starts when it is not the plain placed stock ([R190], [R198]). */
+export interface CamStartSolid {
+  setupName: string
+  /** Key of the earlier setups it carries ('' for the shared stock itself, e.g. a tilted setup). */
+  key: string
+  /** Bounding box of the starting solid in work coordinates (within the placed stock's). */
+  workStockBounds: OrientedBounds
+  /** The starting solid in work coordinates. */
+  mesh: StartSolidMesh
 }
 
 export interface CamStockSolidPayload {
@@ -148,6 +167,12 @@ export interface CamGenerateRequest {
   deviationCheck?: boolean
   /** Also return the plan-level result after all operations of the request ([R130], [C6]). */
   planCheck?: boolean
+  /**
+   * In-process stock ([R190]): the setup's starting solid in work coordinates. The native engine
+   * treats the space outside it as cleared (rest machining, air-cut avoidance) and ends leftover
+   * rays where they leave it; not part of cache keys (`setup.startKey` is).
+   */
+  startSolid?: StartSolidMesh
 }
 
 export interface CamGenerateOpResult {
@@ -244,6 +269,8 @@ export interface GenerateOptions {
   planCheck?: boolean
   /** Toolpath engine: `'auto'` (default), `'native'` (TS/WASM), or `'freecad'` (FreeCAD reference). */
   engine?: CamEngine
+  /** In-process stock ([R190]): where the request's setup starts, from {@link setupStart}. */
+  startSolid?: CamStartSolid
 }
 
 /** Combines the gouge reports of several per-setup requests into one. */
@@ -491,6 +518,7 @@ export function buildContourRequests(
     }
     const ev = evaluateSetup(setup, model, plan.stock);
     const groupToolNums = new Set(g.ops.map(o => o.toolNumber));
+    const start = options.startSolid?.setupName == setup.name ? options.startSolid : undefined;
     requests.push({
       stepBytes,
       setup: {
@@ -500,10 +528,12 @@ export function buildContourRequests(
         originOriented: ev.originOriented,
         stockShape: ev.stockShape,
         ...(ev.stockShape == 'tube' && ev.stockInnerDiameter != undefined ? {stockInnerDiameterMm: ev.stockInnerDiameter} : {}),
-        workStockBounds: ev.workStockBounds,
+        workStockBounds: start ? start.workStockBounds : ev.workStockBounds,
         workModelBounds: ev.workModelBounds,
         stock: stockSolidPayload(ev),
+        ...(start?.key ? {startKey: start.key} : {}),
       },
+      ...(start ? {startSolid: start.mesh} : {}),
       tools: [...toolMap.values()].filter(t => groupToolNums.has(t.number)),
       operations: g.ops,
       ...(options.gougeCheck || options.deviationCheck ? {gougeCheck: true} : {}),
@@ -738,7 +768,8 @@ export type OpSimOutcome = {
 
 export interface SimulateOpOptions {
   bridge?: TouchNcCamBridge
-  onStage?: (stage: 'generating' | 'simulating') => void
+  /** `'starting'`: earlier setups are simulated for the setup's starting stock ([R190]), with a status line. */
+  onStage?: (stage: 'starting' | 'generating' | 'simulating', detail?: string) => void
   simulate?: (gcodeModel: GCodeModel, stock: StockBox, method: 'layers' | 'grid') => Promise<StockMesh>
   /** Also run the CAD gouge check in FreeCAD ([R124]). */
   gougeCheck?: boolean
@@ -751,6 +782,8 @@ export interface SimulateOpOptions {
   signal?: AbortSignal
   /** Toolpath engine: `'auto'` (default), `'native'` (TS/WASM), or `'freecad'` (FreeCAD reference). */
   engine?: CamEngine
+  /** `false` starts from the plain placed stock box, ignoring in-process stock ([R190]); default on. */
+  inProcess?: boolean
 }
 
 /** Converts an evaluated CamSetup's stock bounds and shape into a StockBox in work coordinates. */
@@ -852,13 +885,32 @@ export async function simulatePlanOperations(
     return {ok: false, error: `Setup "${setupNames[0]}" not found.`};
   }
 
-  options.onStage?.('generating');
   const cancelled = () => !!options.signal?.aborted;
+  // in-process stock: where this setup starts after the earlier setups ([R190], [R198])
+  let start: SetupStart | undefined;
+  if (options.inProcess !== false) {
+    try {
+      start = await setupStart(plan, model, stepBytes, setup.name, {
+        bridge: options.bridge, engine: options.engine, signal: options.signal,
+        onProgress: text => {
+          if (text) options.onStage?.('starting', text);
+        },
+      });
+    } catch (e) {
+      console.warn('In-process stock unavailable', e);
+    }
+    if (cancelled()) {
+      return {ok: false, error: 'Cancelled.'};
+    }
+  }
+
+  options.onStage?.('generating');
   const gen = await raceAbort(
       generateContourGCode({...plan, operations: sent}, model, stepBytes, options.bridge, {
         gougeCheck: options.gougeCheck, deviationCheck: options.deviationCheck, contextOpIds,
         planCheck: options.deviationCheck,
         engine: options.engine,
+        ...(start?.request ? {startSolid: start.request} : {}),
       }),
       options.signal,
   );
@@ -872,7 +924,8 @@ export async function simulatePlanOperations(
 
   options.onStage?.('simulating');
   const evalSetup = evaluateSetup(setup, model, plan.stock);
-  const stockBox = stockBoxForSetup(evalSetup);
+  const startWork = start && !start.plain ? start.work : undefined;
+  const stockBox = startWork ? start!.stockBox : stockBoxForSetup(evalSetup);
   const gcodeModel = buildModel(gen.gcode, new Coordinate(0, 0, stockBox.top + 5));
   if (gcodeModel.usesRotaryAxes) {
     return {ok: false, error: 'Rotary axes (A/B/C) are not supported by stock simulation.', opResults};
@@ -880,7 +933,8 @@ export async function simulatePlanOperations(
 
   const method = pickOpSimMethod(gcodeModel, stockBox);
   const simFn = options.simulate ?? ((m, s, kind) => kind == 'grid'
-      ? simulateGrid(m, s, {material: materialKc(plan.material)}) : simulateStock(m, s));  // loads: [R160], [R161]
+      ? simulateGrid(m, s, {material: materialKc(plan.material)})  // loads: [R160], [R161]
+      : startWork ? simulateLayersFrom(m, s, startWork) : simulateStock(m, s));
   let stockMesh: StockMesh;
   try {
     const mesh = await raceAbort(simFn(gcodeModel, stockBox, method), options.signal);
@@ -892,7 +946,7 @@ export async function simulatePlanOperations(
     return {ok: false, error: `Stock simulation failed: ${e instanceof Error ? e.message : String(e)}`, opResults};
   }
 
-  const warnings = [...stockMesh.warnings];
+  const warnings = [...(start?.message ? [start.message] : []), ...stockMesh.warnings];
   if (stockMesh.issues) {
     for (const iss of stockMesh.issues) {
       warnings.push(iss.message);
@@ -927,6 +981,17 @@ export async function simulatePlanOperations(
       setupOpResults: gen.operations.filter(o => o.status != 'skipped'),
     } : {}),
   };
+}
+
+/** Layer simulation from a starting solid in work coordinates ([R198]). */
+async function simulateLayersFrom(model: GCodeModel, stock: StockBox, start: StartSolidMesh): Promise<StockMesh> {
+  const wasm = await loadManifold();
+  const solid = manifoldOfMesh(wasm, start);
+  try {
+    return simulateStockWith(wasm, model, stock, {start: solid});
+  } finally {
+    solid.delete();
+  }
 }
 
 /** Resolves with the promise's value, or undefined as soon as `signal` aborts (the late value is dropped). */
@@ -966,6 +1031,15 @@ export function simulatePlanOperation(
  * ([R119], [R133]). Undefined when the ops cannot be generated.
  */
 export function requestKey(plan: MachiningPlan, model: StepModel, ops: PlanOperation[]): string | undefined {
+  const base = baseRequestKey(plan, model, ops);
+  if (base == undefined) return undefined;
+  // in-process stock: the earlier setups each setup starts from ([R190])
+  const starts = [...new Set(ops.map(o => o.setup))].map(s => inProcessKey(plan, model, s));
+  return starts.some(k => k != '') ? `${base}|start:${starts.join(',')}` : base;
+}
+
+/** {@link requestKey} without the earlier setups (the requests as built from the plain stock). */
+export function baseRequestKey(plan: MachiningPlan, model: StepModel, ops: PlanOperation[]): string | undefined {
   if (ops.length == 0) return undefined;
   const built = buildContourRequests({...plan, operations: ops}, model, new Uint8Array(0));
   if (!built.ok) return undefined;

@@ -1,0 +1,373 @@
+jest.mock('virtual:manifold-wasm', () => ({
+  __esModule: true,
+  default: require('fs').readFileSync(require('path').join(process.cwd(), 'node_modules/manifold-3d/manifold.wasm')).toString('base64'),
+}), {virtual: true});
+
+jest.mock('manifold-3d', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const url = require('url');
+  const file = path.join(process.cwd(), 'node_modules/manifold-3d/manifold.js');
+  const src = (fs.readFileSync(file, 'utf8') as string)
+      .split('import.meta.url').join(JSON.stringify(url.pathToFileURL(file).href))
+      .replace('await import("module")', '({createRequire: () => __require})')
+      .replace(/export default Module;\s*$/, 'return Module;');
+  const Module = new Function('__require', src)(require);
+  return {__esModule: true, default: Module};
+});
+
+import {buildStepModel, OcctBrepFace, OcctResult, StepModel} from '../step/stepModel';
+import {buildModel} from '../toolpath/gcodeModel';
+import {Coordinate} from '../events/eventbus';
+import {CamGenerateRequest, requestKey, simulatePlanOperations, TouchNcCamBridge} from './camGenerator';
+import {
+  clearInProcessCache, fullStockMessage, inProcessKey, setupStart, SolidMesh, startingSolid,
+} from './inProcessStock';
+import {emptyPlan, MachiningPlan, PlanEnvironment, setPlan, setSetup, setStock} from './machiningPlan';
+import {toolTypeFromName} from './camTools';
+import {loadManifold} from '../toolpath/stockSim';
+import {NativeIpw} from './native/nativeIpw';
+import {seedIpwFromStart, SolidRayCaster} from './native/nativeStartSolid';
+
+type V3 = [number, number, number];
+
+/** A `lx × ly × lz` block from the origin as a STEP model: faces 1 top, 2 bottom, 3 front, 4 back, 5 left, 6 right. */
+function blockModel(lx: number, ly: number, lz: number): StepModel {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const faces: OcctBrepFace[] = [];
+  const quad = (a: V3, b: V3, c: V3, d: V3) => {
+    const first = indices.length / 3;
+    for (const [p, q, r] of [[a, b, c], [a, c, d]]) {
+      const base = positions.length / 3;
+      positions.push(...p, ...q, ...r);
+      indices.push(base, base + 1, base + 2);
+    }
+    faces.push({first, last: indices.length / 3 - 1});
+  };
+  quad([0, 0, lz], [lx, 0, lz], [lx, ly, lz], [0, ly, lz]);   // top (+Z)
+  quad([0, 0, 0], [0, ly, 0], [lx, ly, 0], [lx, 0, 0]);       // bottom (-Z)
+  quad([0, 0, 0], [lx, 0, 0], [lx, 0, lz], [0, 0, lz]);       // front (-Y)
+  quad([0, ly, 0], [0, ly, lz], [lx, ly, lz], [lx, ly, 0]);   // back (+Y)
+  quad([0, 0, 0], [0, 0, lz], [0, ly, lz], [0, ly, 0]);       // left (-X)
+  quad([lx, 0, 0], [lx, ly, 0], [lx, ly, lz], [lx, 0, lz]);   // right (+X)
+  const res: OcctResult = {
+    success: true,
+    meshes: [{
+      name: 'block', brep_faces: faces,
+      attributes: {position: {array: new Float32Array(positions)}},
+      index: {array: new Uint32Array(indices)},
+    }],
+  };
+  return buildStepModel(res, 'block.step', 'local');
+}
+
+const env = (model: StepModel): PlanEnvironment => ({
+  model,
+  toolName: n => n == 1 ? '10mm flat 3FL' : n == 2 ? '3mm flat 2FL' : undefined,
+  toolType: name => toolTypeFromName(name),
+});
+
+function ok<T extends { ok: boolean }>(r: T): Extract<T, { ok: true }> {
+  if (!r.ok) throw new Error((r as unknown as { error: string }).error);
+  return r as Extract<T, { ok: true }>;
+}
+
+function bboxOf(mesh: SolidMesh): { min: V3, max: V3 } {
+  const min: V3 = [Infinity, Infinity, Infinity], max: V3 = [-Infinity, -Infinity, -Infinity];
+  for (let v = 0; v < mesh.vert.length; v += 3) {
+    for (let k = 0; k < 3; k++) {
+      min[k] = Math.min(min[k], mesh.vert[v + k]);
+      max[k] = Math.max(max[k], mesh.vert[v + k]);
+    }
+  }
+  return {min, max};
+}
+
+const bytes = new Uint8Array(0);
+
+beforeEach(() => clearInProcessCache());
+
+describe('in-process stock across setups (inProcessStock.ts)', () => {
+  test('[E132] [R190] [R198] Setup 2 (-Z up) starts from the 10 mm block Setup 1 faced and its facing cuts the bottom only', async () => {
+    const model = blockModel(40, 20, 10);
+    let plan = emptyPlan(model);
+    plan = ok(setStock(plan, {shape: 'box', marginTopMm: 1}, env(model))).plan;
+    plan = ok(setSetup(plan, {name: 'Setup 2', upAxis: '-Z'}, env(model))).plan;
+    plan = ok(setPlan(plan, {name: 'Two sides', operations: [
+      {type: 'face', name: 'Face top', setup: 'Setup 1', toolNumber: 1, faceIds: [1]},
+      {type: 'face', name: 'Face bottom', setup: 'Setup 2', toolNumber: 1, faceIds: [2]},
+    ]}, env(model))).plan;
+
+    const s1 = await startingSolid(plan, model, bytes, 'Setup 1', {engine: 'native'});
+    expect(s1.fullStock).toBe(true);
+    expect(s1.volume).toBeCloseTo(40 * 20 * 11, 3);
+
+    const progress: string[] = [];
+    const s2 = await startingSolid(plan, model, bytes, 'Setup 2', {engine: 'native', onProgress: t => t && progress.push(t)});
+    expect(s2.fullStock).toBe(false);
+    expect(s2.message).toBeUndefined();
+    expect(s2.fromSetups).toEqual(['Setup 1']);
+    expect(progress).toEqual(['Simulating Setup 1 for the starting stock of Setup 2\u2026']);
+    expect(s2.volume).toBeCloseTo(40 * 20 * 10, 0);
+    const bb = bboxOf(s2.mesh);
+    expect(bb.max[2]).toBeCloseTo(10, 3);
+    expect(bb.min[2]).toBeCloseTo(0, 3);
+
+    const start = await setupStart(plan, model, bytes, 'Setup 2', {engine: 'native'});
+    expect(start.plain).toBe(false);
+    expect(start.stockBox.top - start.stockBox.bottom).toBeCloseTo(10, 3);
+    expect(start.stockBox.top).toBeCloseTo(0, 6);  // stock top: the untouched stock bottom, the part's bottom
+    expect(start.request!.workStockBounds.min[2]).toBeCloseTo(-10, 3);
+
+    const sim = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {engine: 'native'});
+    if (!sim.ok) throw new Error(sim.error);
+    expect(sim.stockBox.top - sim.stockBox.bottom).toBeCloseTo(10, 3);
+    expect(sim.stockMesh.volume).toBeCloseTo(40 * 20 * 10, 0);
+    expect(sim.stockMesh.removedVolume).toBeCloseTo(0, 0);
+    const cutZ = sim.gcodeModel.moves.filter(m => m.kind != 0).map(m => Math.min(m.z0, m.z1));
+    expect(Math.min(...cutZ)).toBeGreaterThan(-1e-3);  // never below the bottom (its stock top)
+
+    // without in-process stock Setup 2 would start from the full 11 mm stock
+    const full = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {engine: 'native', inProcess: false});
+    if (!full.ok) throw new Error(full.error);
+    expect(full.stockMesh.volume).toBeCloseTo(40 * 20 * 11, 0);
+  });
+
+  test('[E140] [R200] [R190] a second +Z setup facing the faced top makes no passes in the air above it', async () => {
+    const model = blockModel(40, 20, 10);
+    let plan = emptyPlan(model);
+    plan = ok(setStock(plan, {shape: 'box', marginTopMm: 1}, env(model))).plan;
+    plan = ok(setSetup(plan, {name: 'Setup 2', upAxis: '+Z', rotationDeg: 90}, env(model))).plan;
+    plan = ok(setPlan(plan, {name: 'Twice', operations: [
+      {type: 'face', name: 'Face 1', setup: 'Setup 1', toolNumber: 1, faceIds: [1], stepdownMm: 0.5},
+      {type: 'face', name: 'Face 2', setup: 'Setup 2', toolNumber: 1, faceIds: [1], stepdownMm: 0.5},
+    ]}, env(model))).plan;
+    const levels = (gcode: string) => {
+      const m = buildModel(gcode, new Coordinate(0, 0, 10));
+      return [...new Set(m.moves.filter(mv => mv.kind != 0 && mv.z0 == mv.z1).map(mv => Math.round(mv.z0 * 1000) / 1000))].sort((a, b) => a - b);
+    };
+    const first = await simulatePlanOperations(plan, [plan.operations[0]], model, bytes, {engine: 'native'});
+    if (!first.ok) throw new Error(first.error);
+    expect(levels(first.gcode)).toEqual([-1, -0.5]);  // 1 mm off the 11 mm stock in two passes
+    const inProcess = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {engine: 'native'});
+    const fullStock = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {engine: 'native', inProcess: false});
+    if (!inProcess.ok || !fullStock.ok) throw new Error('simulation failed');
+    expect(levels(fullStock.gcode)).toEqual([-1, -0.5]);  // the same passes again, all in the air
+    expect(inProcess.stockBox.top).toBeCloseTo(-1, 3);   // its stock top is the faced top
+    expect(Math.max(...levels(inProcess.gcode))).toBeLessThanOrEqual(-1 + 1e-3);
+    expect(inProcess.stockMesh.removedVolume).toBeCloseTo(0, 0);
+  });
+
+  test('[E136] [R190] [R198] a tilted Setup 1 starts from the turned stock block, not its bounding box', async () => {
+    const model = blockModel(40, 20, 10);
+    let plan = emptyPlan(model);
+    plan = ok(setSetup(plan, {name: 'Setup 1', tiltAxis: 'Y', tiltDeg: 10}, env(model))).plan;
+    const s1 = await startingSolid(plan, model, bytes, 'Setup 1');
+    expect(s1.fullStock).toBe(true);
+    expect(s1.volume).toBeCloseTo(8000, 3);
+    const start = await setupStart(plan, model, bytes, 'Setup 1');
+    expect(start.plain).toBe(false);
+    const b = start.stockBox;
+    expect(b.x1 - b.x0).toBeCloseTo(41.13, 2);
+    expect(b.top - b.bottom).toBeCloseTo(16.79, 2);
+    // the top surface follows the turned block: its ends are 7–10 mm below its highest edge
+    const h = b.startTop!;
+    const row = Array.from(h.z.subarray(Math.round(h.ny / 2) * h.nx, Math.round(h.ny / 2) * h.nx + h.nx));
+    expect(Math.max(...row)).toBeCloseTo(b.top, 0);
+    expect(row[0]).toBeLessThan(b.top - 6);
+    expect(row[row.length - 1]).toBeLessThan(b.top - 6);
+
+    // a face pass 1 mm below the stock top only removes the turned block's highest corner
+    plan = ok(setPlan(plan, {name: 'Tilted', operations: [
+      {type: 'contour', name: 'Skim', setup: 'Setup 1', toolDescription: '3mm flat 2FL', stepdownMm: 2},
+    ]}, env(model))).plan;
+    const bridge: TouchNcCamBridge = {
+      generateGCode: async req => ({
+        ok: true,
+        gcode: rasterGCode(req, -1),
+        operations: req.operations.map(o => ({id: o.id, name: o.name, status: 'ok' as const, moves: 10})),
+      }),
+    };
+    const sim = await simulatePlanOperations(plan, plan.operations, model, bytes, {bridge});
+    if (!sim.ok) throw new Error(sim.error);
+    expect(sim.stockMesh.volume + sim.stockMesh.removedVolume).toBeCloseTo(8000, 0);
+    expect(sim.stockMesh.removedVolume).toBeGreaterThan(0);
+    expect(sim.stockMesh.removedVolume).toBeLessThan(0.2 * 20 * 41.13 * 1);  // a sliver, not a 1 mm layer
+  });
+
+  describe('chain of setups with a scripted bridge', () => {
+    const model = blockModel(40, 20, 10);
+    /** Per setup: the slots (Y positions) its program cuts, or null to fail. */
+    let script: Record<string, number[] | null>;
+    let calls: string[];
+    const bridge: TouchNcCamBridge = {
+      generateGCode: async req => {
+        calls.push(req.setup.name);
+        const ys = script[req.setup.name];
+        if (!ys) return {ok: false, gcode: '', operations: [], error: 'scripted failure'};
+        return {
+          ok: true,
+          gcode: slotsGCode(ys),
+          operations: req.operations.map(o => ({id: o.id, name: o.name, status: 'ok' as const, moves: 4})),
+        };
+      },
+    };
+    const SLOT = (20 * 3 + Math.PI * 1.5 * 1.5) * 2;  // 20 mm slot, Ø3, 2 deep
+
+    function threeSetups(): MachiningPlan {
+      let plan = emptyPlan(model);
+      plan = ok(setSetup(plan, {name: 'Setup 2', upAxis: '+Z'}, env(model))).plan;
+      plan = ok(setSetup(plan, {name: 'Setup 3', upAxis: '+Z'}, env(model))).plan;
+      return ok(setPlan(plan, {name: 'Three', operations: ['Setup 1', 'Setup 2', 'Setup 3'].map(setup => (
+        {type: 'contour', name: `Slots ${setup}`, setup, toolDescription: '3mm flat 2FL', stepdownMm: 2}))}, env(model))).plan;
+    }
+
+    beforeEach(() => {
+      calls = [];
+      script = {'Setup 1': [-5], 'Setup 2': [-5, 5], 'Setup 3': [0]};
+    });
+
+    test('[E137] [R190] [R198] material carries over through three setups; re-cutting a slot an earlier setup made removes nothing', async () => {
+      const plan = threeSetups();
+      const s2 = await startingSolid(plan, model, bytes, 'Setup 2', {bridge});
+      expect(s2.volume).toBeCloseTo(8000 - SLOT, 0);
+      const sim2 = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {bridge});
+      if (!sim2.ok) throw new Error(sim2.error);
+      expect(sim2.stockMesh.removedVolume).toBeCloseTo(SLOT, 0);  // only the new slot at Y5
+      const s3 = await startingSolid(plan, model, bytes, 'Setup 3', {bridge});
+      expect(s3.fromSetups).toEqual(['Setup 1', 'Setup 2']);
+      expect(s3.volume).toBeCloseTo(8000 - 2 * SLOT, 0);
+      const start3 = await setupStart(plan, model, bytes, 'Setup 3', {bridge});
+      const h = start3.stockBox.startTop!;
+      const at = (x: number, y: number) => h.z[Math.round((y - h.y0) / h.cell) * h.nx + Math.round((x - h.x0) / h.cell)];
+      expect(at(0, -5)).toBeCloseTo(-2, 3);  // both slots are in Setup 3's starting top surface
+      expect(at(0, 5)).toBeCloseTo(-2, 3);
+      expect(at(0, 0)).toBeCloseTo(0, 3);
+    });
+
+    test('[E137] [R198] height-grid setups carry over too: the material below the grid, intersected with the start', async () => {
+      const plan = threeSetups();
+      const ballBridge: TouchNcCamBridge = {
+        generateGCode: async req => ({
+          ok: true,
+          gcode: slotsGCode([0], 'BALL', 6),
+          operations: req.operations.map(o => ({id: o.id, name: o.name, status: 'ok' as const, moves: 4})),
+        }),
+      };
+      // a Ø6 ball slot 2 deep and 20 long: a circular segment swept along it plus two spherical caps
+      const segment = 9 * Math.acos(1 / 3) - Math.sqrt(8);
+      const ballSlot = segment * 20 + Math.PI * 4 * 7 / 3;
+      const s2 = await startingSolid(plan, model, bytes, 'Setup 2', {bridge: ballBridge});
+      expect(8000 - s2.volume).toBeGreaterThan(0.95 * ballSlot);
+      expect(8000 - s2.volume).toBeLessThan(1.02 * ballSlot);
+      const sim2 = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {bridge: ballBridge});
+      if (!sim2.ok) throw new Error(sim2.error);
+      expect(sim2.method).toBe('grid');
+      expect(sim2.stockMesh.removedVolume).toBeLessThan(0.1 * ballSlot);  // the same slot again: (almost) all air
+      expect(Math.abs(sim2.stockMesh.volume - s2.volume)).toBeLessThan(0.01 * s2.volume);  // grid sampling
+    });
+
+    test('[E138] [R190] [R201] [R133] earlier setups run once in tab order, stay cached, and an edit recomputes from the first changed setup', async () => {
+      let plan = threeSetups();
+      const progress: string[] = [];
+      await Promise.all([
+        startingSolid(plan, model, bytes, 'Setup 3', {bridge, onProgress: t => t && progress.push(t)}),
+        startingSolid(plan, model, bytes, 'Setup 3', {bridge}),
+      ]);
+      expect(calls).toEqual(['Setup 1', 'Setup 2']);
+      expect(progress).toEqual([
+        'Simulating Setup 1 for the starting stock of Setup 3\u2026', 'Simulating Setup 2 for the starting stock of Setup 3\u2026']);
+      calls = [];
+      await startingSolid(plan, model, bytes, 'Setup 2', {bridge});
+      await startingSolid(plan, model, bytes, 'Setup 3', {bridge});
+      expect(calls).toEqual([]);
+
+      const key3 = requestKey(plan, model, [plan.operations[2]]);
+      expect(inProcessKey(plan, model, 'Setup 1')).toBe('');
+      // Setup 2 changes: Setup 1's result is kept
+      plan = {...plan, operations: plan.operations.map((o, i) => i == 1 ? {...o, stepdownMm: 1} : o)};
+      expect(requestKey(plan, model, [plan.operations[2]])).not.toBe(key3);
+      await startingSolid(plan, model, bytes, 'Setup 3', {bridge});
+      expect(calls).toEqual(['Setup 2']);
+      // the stock changes: everything again
+      calls = [];
+      plan = ok(setStock(plan, {marginTopMm: 1}, env(model))).plan;
+      await startingSolid(plan, model, bytes, 'Setup 3', {bridge});
+      expect(calls).toEqual(['Setup 1', 'Setup 2']);
+    });
+
+    test('[E139] [R190] [M28] when an earlier setup cannot be simulated, later setups start from the full stock with a message', async () => {
+      const plan = threeSetups();
+      script['Setup 1'] = null;
+      const s2 = await startingSolid(plan, model, bytes, 'Setup 2', {bridge});
+      expect(s2.fullStock).toBe(true);
+      expect(s2.message).toBe('Starting from full stock: Setup 1 could not be simulated');
+      expect(s2.message).toBe(fullStockMessage('Setup 1'));
+      const s3 = await startingSolid(plan, model, bytes, 'Setup 3', {bridge});
+      expect(s3.message).toBe(fullStockMessage('Setup 1'));
+      expect(s3.volume).toBeCloseTo(8000, 3);
+      const sim = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {bridge});
+      if (!sim.ok) throw new Error(sim.error);
+      expect(sim.warnings[0]).toBe(fullStockMessage('Setup 1'));
+      expect(sim.stockMesh.volume + sim.stockMesh.removedVolume).toBeCloseTo(8000, 0);
+    });
+  });
+
+  test('[R200] [R198] the native engine sees space outside the starting solid as cleared, and leftover rays end where they leave it', async () => {
+    const wasm = await loadManifold();
+    // an L-shaped start: a 20 × 20 × 10 block with its +X half lowered to 5 mm
+    const a = wasm.Manifold.cube([20, 20, 5]);
+    const b = wasm.Manifold.cube([10, 20, 5]).translate([0, 0, 5]);
+    const l = wasm.Manifold.union(a, b);
+    const g = l.getMesh();
+    const mesh = {vert: Float32Array.from(g.vertProperties), tri: Uint32Array.from(g.triVerts)};
+    [a, b, l].forEach(m => m.delete());
+
+    const ipw = new NativeIpw(wasm, 10);
+    expect(seedIpwFromStart(wasm, ipw, mesh)).toBeGreaterThan(0);
+    const upper = ipw.clearedAtZ(7.5);
+    expect(upper).not.toBeNull();
+    const inside = wasm.CrossSection.square([9.8, 19.8]).translate([0.1, 0.1]);
+    const airAbove = wasm.CrossSection.square([9.8, 19.8]).translate([10.1, 0.1]);
+    expect(upper!.intersect(inside).area()).toBeCloseTo(0, 3);
+    expect(upper!.intersect(airAbove).area()).toBeCloseTo(9.8 * 19.8, 1);
+    const lower = ipw.clearedAtZ(2.5);
+    expect(lower == null || lower.intersect(wasm.CrossSection.square([19.8, 19.8]).translate([0.1, 0.1])).area() < 1e-6).toBe(true);
+    expect(ipw.clearedAtZ(5)).toBeNull();  // on a level boundary: material assumed
+    [upper!, inside, airAbove, lower].forEach(c => c?.delete());
+    ipw.dispose();
+
+    const rays = new SolidRayCaster(mesh);
+    expect(rays.exit(15, 10, 1, 0, 0, 1)).toBeCloseTo(4, 6);   // up through the lowered half
+    expect(rays.exit(5, 10, 1, 0, 0, 1)).toBeCloseTo(9, 6);    // up through the full height
+    expect(rays.exit(15, 10, 7, 0, 0, 1)).toBe(0);             // starts in the air
+    expect(rays.exit(5, 10, 10, 0, 0, 1)).toBe(0);             // on the top, facing out
+    expect(rays.exit(5, 10, 1, 1, 0, 0)).toBeCloseTo(15, 6);   // sideways below the step
+    expect(rays.exit(5, 10, 1, 0, 0, 1, 3)).toBe(3);           // capped
+  });
+});
+
+/** Slots along X from X-10 to X10 at the given Y positions, 2 mm deep (Ø3 flat end mill by default). */
+function slotsGCode(ys: number[], type = 'FLAT', d = 3): string {
+  const lines = [`(TOOL T2 TYPE=${type} D=${d.toFixed(3)})`, 'G21 G90 G54', 'M3 S12000', 'G0 Z5'];
+  for (const y of ys) {
+    lines.push(`G0 X-10 Y${y}`, 'G1 Z-2 F200', 'G1 X10 F800', 'G0 Z5');
+  }
+  lines.push('M5', 'M30');
+  return lines.join('\n') + '\n';
+}
+
+/** A raster over the request's whole stock bounds at depth `z` (work coordinates) with a Ø3 flat end mill. */
+function rasterGCode(req: CamGenerateRequest, z: number): string {
+  const {min, max} = req.setup.workStockBounds;
+  const lines = ['(TOOL T2 TYPE=FLAT D=3.000)', 'G21 G90 G54', 'M3 S12000', `G0 Z${max[2] + 5}`, `G0 X${min[0] - 2} Y${min[1]}`,
+    `G1 Z${max[2] + z} F200`];
+  let dir = 1;
+  for (let y = min[1]; y <= max[1] + 1e-9; y += 2) {
+    lines.push(`G1 Y${y.toFixed(3)} F800`, `G1 X${(dir > 0 ? max[0] + 2 : min[0] - 2).toFixed(3)}`);
+    dir = -dir;
+  }
+  lines.push(`G0 Z${max[2] + 5}`, 'M5', 'M30');
+  return lines.join('\n') + '\n';
+}

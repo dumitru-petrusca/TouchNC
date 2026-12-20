@@ -349,7 +349,8 @@ function createCamService(opts) {
     }
     const flightKey = sha256(stableStringify({
       cacheOnly, step: sha256(stripCamBlock(Buffer.from(req.stepBytes))),
-      req: {...req, stepBytes: undefined, gougeCheck: req.gougeCheck === true,
+      req: {...req, stepBytes: undefined, startSolid: undefined,  // the solid is keyed by setup.startKey ([R201])
+        gougeCheck: req.gougeCheck === true,
         deviationCheck: req.deviationCheck === true, planCheck: req.planCheck === true},
     }));
     const running = inflight.get(flightKey);
