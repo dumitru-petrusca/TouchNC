@@ -36,6 +36,9 @@ import {assembleNativeProgram, loadManifold, NativeOpResult, NativeOpSuccess, to
 import {generateNativeDrill} from './nativeDrill';
 import {generateNativeBore} from './nativeBore';
 import {generateNativeReam} from './nativeReam';
+import {setupStart} from '../inProcessStock';
+import {emptyPlan} from '../machiningPlan';
+import {solidTopNear} from './nativeStartSolid';
 import {generateNativeThreadMill} from './nativeThreadMill';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -173,6 +176,63 @@ function makePlate(L: number, W: number, H: number, holes: PlateHole[], segs = 4
     b.endFace();
   }
   return {model: b.build('plate'), walls};
+}
+
+interface CounterboredHole {
+  x: number
+  y: number
+  /** Counterbore radius and depth below the top. */
+  R: number
+  depth: number
+  /** Through-hole radius. */
+  r: number
+}
+
+/**
+ * L × W × H plate (Z in [-H, 0], centred in XY) with counterbored through holes: top, bottom, 4 sides,
+ * and per hole a counterbore wall, its annular floor and the through-hole wall (all `segs`-gons).
+ */
+function makeCounterborePlate(L: number, W: number, H: number, holes: CounterboredHole[], segs = 48,
+                              xf?: (p: V3) => V3): { model: StepModel, holeWalls: number[] } {
+  const b = new MeshBuilder(xf);
+  const x0 = -L / 2, x1 = L / 2, y0 = -W / 2, y1 = W / 2;
+  const ring = (cx: number, cy: number, r: number, z: number): V3[] => Array.from({length: segs}, (_, i) => {
+    const a = (2 * Math.PI * i) / segs;
+    return [cx + r * Math.cos(a), cy + r * Math.sin(a), z];
+  });
+  const planar = (z: number, outer: Array<[number, number]>, rings: V3[][], up: boolean) => {
+    const polys: Array<Array<[number, number]>> = [outer, ...rings.map(r => r.map(p => [p[0], p[1]] as [number, number]).reverse())];
+    const pts = polys.flat();
+    for (const [i, j, k] of wasm.triangulate(polys)) {
+      const A: V3 = [pts[i][0], pts[i][1], z], B: V3 = [pts[j][0], pts[j][1], z], C: V3 = [pts[k][0], pts[k][1], z];
+      const ccw = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]) > 0;
+      if (ccw == up) b.tri(A, B, C); else b.tri(A, C, B);
+    }
+    return b.endFace();
+  };
+  const box: Array<[number, number]> = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  planar(0, box, holes.map(h => ring(h.x, h.y, h.R, 0)), true);
+  planar(-H, box, holes.map(h => ring(h.x, h.y, h.r, -H)), false);
+  b.quad([x0, y0, -H], [x1, y0, -H], [x1, y0, 0], [x0, y0, 0]);
+  b.endFace();
+  b.quad([x1, y0, -H], [x1, y1, -H], [x1, y1, 0], [x1, y0, 0]);
+  b.endFace();
+  b.quad([x1, y1, -H], [x0, y1, -H], [x0, y1, 0], [x1, y1, 0]);
+  b.endFace();
+  b.quad([x0, y1, -H], [x0, y0, -H], [x0, y0, 0], [x0, y1, 0]);
+  b.endFace();
+  const wall = (cx: number, cy: number, r: number, zTop: number, zBot: number) => {
+    const top = ring(cx, cy, r, zTop), bot = ring(cx, cy, r, zBot);
+    for (let i = 0; i < segs; i++) b.quad(bot[i], top[i], top[(i + 1) % segs], bot[(i + 1) % segs]);
+    return b.endFace();
+  };
+  const holeWalls = holes.map(h => {
+    wall(h.x, h.y, h.R, 0, -h.depth);
+    const outer = ring(h.x, h.y, h.R, -h.depth).map(p => [p[0], p[1]] as [number, number]);
+    planar(-h.depth, outer, [ring(h.x, h.y, h.r, -h.depth)], true);
+    return wall(h.x, h.y, h.r, -h.depth, -H);
+  });
+  return {model: b.build('counterbored'), holeWalls};
 }
 
 // ------------------------------------------------------------------ Setup, tools, ops
@@ -405,37 +465,36 @@ const REF_BLIND_DEPTH = ref(`
   G0 Z9.000
 `);
 
-/** MISC part: rim edge (13, 11) of the Ø5 hole on the counterbore floor, `peckDepthMm = 3`. */
+/**
+ * MISC part: rim edge (13, 11) of the Ø5 hole on the counterbore floor, `peckDepthMm = 3`. Unlike
+ * FreeCAD (pecks of 3 mm from R = Z3 over the stock top, the first two in the counterbore's air) the
+ * pecks count from R = 1 mm above the hole top Z-3 and retract there ([R230]).
+ */
 const REF_MISC_RIM_PECK = ref(`
   G0 Z5.000
   G0 X25.000 Y-10.000
   G0 Z3.000
-  G1 X25.000 Y-10.000 Z0.000 F150.000
-  G0 X25.000 Y-10.000 Z3.000
-  G0 X25.000 Y-10.000 Z0.150
-  G1 X25.000 Y-10.000 Z-3.000 F150.000
-  G0 X25.000 Y-10.000 Z3.000
-  G1 X25.000 Y-10.000 Z-2.850 F150.000
-  G1 X25.000 Y-10.000 Z-6.000 F150.000
-  G0 X25.000 Y-10.000 Z3.000
-  G1 X25.000 Y-10.000 Z-5.850 F150.000
-  G1 X25.000 Y-10.000 Z-9.000 F150.000
-  G0 X25.000 Y-10.000 Z3.000
-  G1 X25.000 Y-10.000 Z-8.850 F150.000
-  G1 X25.000 Y-10.000 Z-12.000 F150.000
-  G0 X25.000 Y-10.000 Z3.000
-  G1 X25.000 Y-10.000 Z-11.850 F150.000
-  G1 X25.000 Y-10.000 Z-15.000 F150.000
-  G0 X25.000 Y-10.000 Z3.000
-  G1 X25.000 Y-10.000 Z-14.850 F150.000
-  G1 X25.000 Y-10.000 Z-18.000 F150.000
-  G0 X25.000 Y-10.000 Z3.000
-  G1 X25.000 Y-10.000 Z-17.850 F150.000
-  G1 X25.000 Y-10.000 Z-21.000 F150.000
-  G0 X25.000 Y-10.000 Z3.000
-  G1 X25.000 Y-10.000 Z-20.850 F150.000
+  G1 X25.000 Y-10.000 Z-2.000 F150.000
+  G1 X25.000 Y-10.000 Z-5.000 F150.000
+  G0 X25.000 Y-10.000 Z-2.000
+  G1 X25.000 Y-10.000 Z-4.850 F150.000
+  G1 X25.000 Y-10.000 Z-8.000 F150.000
+  G0 X25.000 Y-10.000 Z-2.000
+  G1 X25.000 Y-10.000 Z-7.850 F150.000
+  G1 X25.000 Y-10.000 Z-11.000 F150.000
+  G0 X25.000 Y-10.000 Z-2.000
+  G1 X25.000 Y-10.000 Z-10.850 F150.000
+  G1 X25.000 Y-10.000 Z-14.000 F150.000
+  G0 X25.000 Y-10.000 Z-2.000
+  G1 X25.000 Y-10.000 Z-13.850 F150.000
+  G1 X25.000 Y-10.000 Z-17.000 F150.000
+  G0 X25.000 Y-10.000 Z-2.000
+  G1 X25.000 Y-10.000 Z-16.850 F150.000
+  G1 X25.000 Y-10.000 Z-20.000 F150.000
+  G0 X25.000 Y-10.000 Z-2.000
+  G1 X25.000 Y-10.000 Z-19.850 F150.000
   G1 X25.000 Y-10.000 Z-21.803 F150.000
-  G0 X25.000 Y-10.000 Z3.000
+  G0 X25.000 Y-10.000 Z-2.000
   G0 Z5.000
 `);
 
@@ -454,7 +513,8 @@ const REF_MISC_RIM_SPOT = ref(`
 
 /**
  * MISC part: faces 9, 8 (split Ø8 hole, top Z0) and 11 (Ø5 hole under the counterbore, top Z-3),
- * `peckDepthMm = 5`, `feedMmPerMin = 120`: two (start, final) groups.
+ * `peckDepthMm = 5`, `feedMmPerMin = 120`: two (start, final) groups; the second pecks from R = Z-2,
+ * 1 mm above its start ([R230]; FreeCAD: from Z3).
  */
 const REF_MISC_GROUPS = ref(`
   G0 Z5.000
@@ -478,19 +538,17 @@ const REF_MISC_GROUPS = ref(`
   G0 X25.000 Y-10.000
   G0 Z3.000
   G1 X25.000 Y-10.000 Z-2.000 F120.000
-  G0 X25.000 Y-10.000 Z3.000
-  G1 X25.000 Y-10.000 Z-1.750 F120.000
   G1 X25.000 Y-10.000 Z-7.000 F120.000
-  G0 X25.000 Y-10.000 Z3.000
+  G0 X25.000 Y-10.000 Z-2.000
   G1 X25.000 Y-10.000 Z-6.750 F120.000
   G1 X25.000 Y-10.000 Z-12.000 F120.000
-  G0 X25.000 Y-10.000 Z3.000
+  G0 X25.000 Y-10.000 Z-2.000
   G1 X25.000 Y-10.000 Z-11.750 F120.000
   G1 X25.000 Y-10.000 Z-17.000 F120.000
-  G0 X25.000 Y-10.000 Z3.000
+  G0 X25.000 Y-10.000 Z-2.000
   G1 X25.000 Y-10.000 Z-16.750 F120.000
   G1 X25.000 Y-10.000 Z-21.803 F120.000
-  G0 X25.000 Y-10.000 Z3.000
+  G0 X25.000 Y-10.000 Z-2.000
   G0 Z5.000
 `);
 
@@ -644,9 +702,9 @@ describe('nativeDrill ([R149], [E80])', () => {
     expect(await depth(tool(5, 'DRILL'))).toEqual([-16.502]);  // 118° default
   });
 
-  test('[R149] rim edges, split half-cylinders and coaxial counterbores resolve to one hole each (FreeCAD reference)', async () => {
+  test('[R230] [R149] rim edges, split half-cylinders and coaxial counterbores resolve to one hole each (FreeCAD reference)', async () => {
     const {setup, stock} = setupFromModel(misc);
-    // rim edge of the Ø5 hole on the counterbore floor: start Z-3, pecks from R = Z3 (re-entry above the stock top stays G0)
+    // rim edge of the Ø5 hole on the counterbore floor: start Z-3, pecks from R = Z-2 ([R230])
     const rim = ok(await gen('misc rim peck', misc, setup, drillOp('drill', [], [[13, 11]], {peckDepthMm: 3}), DRILL6));
     expect(rim.gcodeLines).toEqual(REF_MISC_RIM_PECK);
     expect(rim.message).toBe('Drill 1 hole(s), peck 3.00 mm, deepest Z-21.803; T1 Ø6.000 is wider than the hole (Ø5.000)');
@@ -668,7 +726,7 @@ describe('nativeDrill ([R149], [E80])', () => {
     expect(e.gcodeLines).toEqual(REF_E80_DRILL);
   });
 
-  test('[R149] multiple holes per op: grouped by (start, final), FreeCAD feeds and speeds, one program with a spot drill first', async () => {
+  test('[R230] [R149] multiple holes per op: grouped by (start, final), FreeCAD feeds and speeds, one program with a spot drill first', async () => {
     const {setup, stock} = setupFromModel(misc);
     const spotOp = drillOp('spot_drill', [8, 9, 11, 7], [], {id: 1, name: 'Spot'});
     const drill = drillOp('drill', [9, 8, 11], [], {id: 2, name: 'Drill', peckDepthMm: 5, feedMmPerMin: 120, spindleRpm: 3000});
@@ -896,6 +954,91 @@ describe('nativeDrill ([R149], [E80])', () => {
     // like FreeCAD an oversized drill is not refused, only pointed out
     expect(ok(await gen('oversized', e80, setup, drillOp('drill', [7, 8]), tool(8, 'DRILL'))).message)
       .toBe('Drill 2 hole(s), deepest Z-17.403; T1 Ø8.000 is wider than all 2 holes (Ø6.000)');
+  });
+
+  test('[E180] [R230] [R211] tilted counterbored holes from the turned stock: pecks start 1 mm above the counterbore floor, the rapid stops 2 mm above the material', async () => {
+    // the session's Setup 2: a 60 × 30 × 15 plate with Ø9.5 × 6 counterbores over Ø6.35 through holes,
+    // turned -10° about model Y and drilled in a setup tilted Y 10° from the turned stock block
+    const turn = (p: V3): V3 => {
+      const t = -10 * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+      return [c * p[0] + s * p[2], p[1], -s * p[0] + c * p[2]];
+    };
+    const {model, holeWalls} = makeCounterborePlate(60, 30, 15, [-15, 15].map(x => ({x, y: 0, R: 4.75, depth: 6, r: 3.175})), 48, turn);
+    let plan = emptyPlan(model);
+    plan = {...plan, setups: [{...plan.setups[0], tilt: {axis: 'Y', deg: 10}}]};
+    const start = await setupStart(plan, model, new Uint8Array(0), 'Setup 1');
+    expect(start.plain).toBe(false);
+    const solid = start.work!;
+    const ev = evaluateSetup(plan.setups[0], model, plan.stock);
+    const setup: CamGenerateSetupPayload = {
+      name: 'Setup 1', wcs: 'G54', basis: ev.basis, originOriented: ev.originOriented, stockShape: ev.stockShape,
+      workStockBounds: start.request!.workStockBounds, workModelBounds: ev.workModelBounds,
+    };
+    const stockTop = setup.workStockBounds.max[2];
+    const partTop = ev.workModelBounds.max[2], partBottom = ev.workModelBounds.min[2];
+    const holeTop = partTop - 6;  // the counterbore floor
+    expect(stockTop - holeTop).toBeGreaterThan(9);  // the turned block's top corner is far above it
+    const t = tool(6.35, 'FLAT', {name: '6.35mm flat'});
+    const op = drillOp('drill', holeWalls, [], {peckDepthMm: 1.5, feedMmPerMin: 80});
+    const drill = (extra: Partial<CamGenerateOpPayload> = {}) =>
+      generateNativeDrill({op: {...op, ...extra}, tool: t, setup, model, startSolid: solid});
+    const res = ok(await drill());
+    const R = holeTop + 1;
+    const lines = res.gcodeLines;
+    expect(visitOrder(lines)).toHaveLength(2);
+    for (const [x, y] of visitOrder(lines)) {
+      // pecks of 1.5 mm counted from R, 1 mm above the hole top (not from the turned stock top + 3)
+      const ps = plungesAt(lines, x, y);
+      expect(ps[0]).toBeCloseTo(R, 3);
+      expect(ps[1]).toBeCloseTo(R - 1.5, 3);
+      expect(ps[ps.length - 1]).toBeCloseTo(partBottom, 3);
+      const pecks = Math.ceil((R - partBottom) / 1.5 - 1e-6);
+      expect(ps).toHaveLength(1 + pecks + (pecks - 1));  // feed to R, the pecks and their re-entries
+      // every peck retracts to R
+      const retracts = lines.filter(l => new RegExp(`^G0 X${x.toFixed(3)} Y${y.toFixed(3)} Z`).test(l))
+        .map(l => Number(/Z(-?[\d.]+)/.exec(l)![1])).filter(z => Math.abs(z - R) < 1e-3);
+      expect(retracts).toHaveLength(pecks);
+      // the rapid down stops 2 mm above the turned block within the tool radius + 3 mm, below the travel plane
+      const first = lines.findIndex(l => l.startsWith(`G1 X${x.toFixed(3)} Y${y.toFixed(3)} Z`));
+      expect(lines[first - 1]).toMatch(/^G0 /);
+      const stop = Number(/Z(-?[\d.]+)/.exec(lines[first - 1])![1]);
+      const near = solidTopNear(solid, [{pts: [[x, y]], closed: false}], 3.175 + 3);
+      expect(stop).toBeGreaterThanOrEqual(near + 2 - 1e-3);
+      expect(stop).toBeLessThan(near + 2 + 1e-2);
+      expect(stop).toBeLessThan(stockTop + 3);
+    }
+    // the post keeps the rapid (2 mm above the material) and the program checks clean
+    const gcode = assembleNativeProgram(setup, [t], [res], solid);
+    const issues = validateProgram(gcode, buildModel(gcode, new Coordinate(0, 0, stockTop + 5)), start.stockBox);
+    expect(issues.filter(i => i.severity == 'error')).toEqual([]);  // [R49]: the rapids stay above the turned block
+    expect(gcode.split('\n').filter(l => /^G1 .*Z/.test(l)).length).toBe(lines.filter(l => l.startsWith('G1')).length);
+
+    // startZ overrides the start: lower (the first peck then cuts from the material top, noted) or higher
+    const low = ok(await drill({startZ: holeTop - 2}));
+    expect(plungesAt(low.gcodeLines, 15, 0)[0]).toBeCloseTo(holeTop - 1, 3);
+    expect(low.message).toContain(`; start Z${(holeTop - 2).toFixed(3)} is below the material over all 2 holes: the first peck cuts from the material top`);
+    const high = ok(await drill({startZ: holeTop + 3}));
+    expect(plungesAt(high.gcodeLines, 15, 0)[0]).toBeCloseTo(holeTop + 4, 3);
+    expect(high.message).not.toContain('below the material');
+    // validation: above the hole bottom and in range
+    expect(errorOf(await drill({startZ: partBottom - 0.5})))
+      .toMatch(new RegExp(`^startZ ${(partBottom - 0.5).toFixed(3)} is not above the bottom of the hole at X-?15\\.000 Y0\\.000 \\(Z${partBottom.toFixed(3)}\\)\\.$`));
+    expect(errorOf(await drill({startZ: 20000}))).toBe('startZ must be a number from -10000 to 10000.');
+  });
+
+  test('[R230] [R149] startZ on a plain flat stock: pecks count from 1 mm above a start below the stock top; a start above it keeps the FreeCAD travel plane', async () => {
+    const {setup} = setupFromModel(e80);
+    const res = ok(await gen('e80 startZ', e80, setup, drillOp('drill', [7], [], {peckDepthMm: 4, startZ: -2}), DRILL6));
+    // no starting solid: rapid to the travel plane Z3, feed to R = Z-1, pecks of 4 mm from there
+    expect(res.gcodeLines.slice(0, 4)).toEqual(['G0 Z5.000', 'G0 X-15.000 Y0.000', 'G0 Z3.000', 'G1 X-15.000 Y0.000 Z-1.000 F150.000']);
+    expect(plungesAt(res.gcodeLines, -15, 0)).toEqual([-1, -5, -4.8, -9, -8.8, -13, -12.8, -16.803]);
+    expect(res.message).toBe('Drill 1 hole(s), peck 4.00 mm, deepest Z-16.803; start Z-2.000 is below the material over the hole: the first peck cuts from the material top');
+    // depth stays measured from the hole top
+    const deep = ok(await gen('e80 startZ depth', e80, setup, drillOp('drill', [7], [], {depthMm: 6, startZ: -2}), DRILL6));
+    expect(plungesAt(deep.gcodeLines, -15, 0)).toEqual([-6]);
+    // a spot drill starting above the stock top: R = start + 2 (FreeCAD's SafeHeight)
+    const spot = ok(await gen('e80 spot startZ', e80, setup, drillOp('spot_drill', [7], [], {startZ: 2}), SPOT10));
+    expect(spot.gcodeLines).toEqual(['G0 Z7.000', 'G0 X-15.000 Y0.000', 'G0 Z4.000', 'G1 X-15.000 Y0.000 Z-1.500 F150.000', 'G0 X-15.000 Y0.000 Z4.000', 'G0 Z7.000']);
   });
 
   const bodyStepPath = path.resolve(__dirname, '../../../models/Body.STEP');

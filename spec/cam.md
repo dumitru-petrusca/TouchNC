@@ -179,8 +179,8 @@
   [R109]; a new operation must name it when the plan has more than one, else it defaults to the
   only one, [R196]), tool, target face and edge ids, and optional depth, stepdown, stepover
   (`1`–`100%`), stock to leave, verification tolerance (`toleranceMm`, `0.001`–`5 mm`, default
-  `0.02`, [R126]), chamfer width and extra depth (`chamfer`, [R131]), spindle speed and feed (stored
-  in mm and mm/min). The tool is either a used slot of {tools} (`T<n>`: name, diameter and type from
+  `0.02`, [R126]), chamfer width and extra depth (`chamfer`, [R131]), drill / spot drill start height
+  (`startZ`, work Z, [R230]), spindle speed and feed (stored in mm and mm/min). The tool is either a used slot of {tools} (`T<n>`: name, diameter and type from
   the table) or a tool the table lacks (a description such as `3mm drill`, flagged `missing`). Other
   operations remain stubs ([X8]); `contour`, `pocket`, `slot` and `chamfer` operations can generate
   FluidNC G-code in Electron ([R115]–[R118], [R121], [R131]).
@@ -207,7 +207,8 @@
   estimated sequentially per setup in the background via the native TS/WASM engine [R159] when
   missing) on row 1, `Tool` full width on row 2, then fixed semantic pairs in order — `Spindle` |
   `Feed`, `Depth` | `Stepdown` (or `Depth` | `Peck` for drill, `Chamfer` | `Extra depth` for
-  chamfer), op-specific geometry (`Pitch` | `Major Ø`, `Angle` | `Hand`), `Stepover` | `Leave`,
+  chamfer), `Start` full width (drill / spot drill `startZ` as `Z<z>`, e.g. `Z-5.70 mm`, only when
+  set, [R230]), op-specific geometry (`Pitch` | `Major Ø`, `Angle` | `Hand`), `Stepover` | `Leave`,
   `Cut` | `Side`, and optional `Tol` / `Retract` / `Rest` / `Feed opt` (`Rest: Off` shown only when
   `restMachining === false`; default-ON cards omit it; `Feed opt` shows the [R172] target and feed
   range, e.g. `P75 50–100%`, only when on; rows with neither field are omitted, and agent notes are

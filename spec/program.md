@@ -106,7 +106,9 @@
   for: lines `> 255` characters, unreadable text, unsupported word letters or G/M codes (including
   `G41`/`G42`, `G43`, `G64`, `G73`/`G76`/`G81`–`G89`, `G90.1`, `G95`, `G98`/`G99`), `G1`/`G2`/`G3`
   with axis words and no `F > 0` (or missing per-line `F` under `G93`), bad arcs, `G0` rapid moves
-  below stock top moving sideways or downward, and cutting below stock top with the spindle off.
+  below stock top moving sideways or downward (with a starting solid's top surface, [R198]: only
+  where the move, sampled every `0.5 mm`, dips below that surface; [R211], [R230]), and cutting below
+  stock top with the spindle off.
   - [E17] ([R49]): `G0 Z-2` followed by `G0 X20` below stock top `Z0` → validation error
     `Rapid move (G0) into the stock`.
 - [R50] Validation reports warnings (deduplicated by severity and message, logged once per file and

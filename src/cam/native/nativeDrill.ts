@@ -16,9 +16,11 @@ import {
   Pt2,
   Pt3,
   resolveOpEdges,
+  startSolidRapidFloor,
   WorkEdgeInfo,
   WorkFaceInfo,
 } from './nativeCamCommon';
+import {solidTopNear} from './nativeStartSolid';
 import type {NativeVerifyMeta} from './nativeVerifyTypes';
 
 /**
@@ -51,6 +53,10 @@ const PECK_MIN = 0.05;
 const PECK_MAX = 1000;
 /** FreeCAD's `G83` expansion re-enters this fraction of the peck above the previous depth. */
 const PECK_CLEARANCE = 0.05;
+/** Retract plane R (mm) above a start below the stock top, e.g. a counterbore floor ([R230]). */
+const SUNK_START_CLEARANCE = 1;
+/** `startZ` range (work Z, mm). */
+const START_Z_LIMIT = 10000;
 
 // ------------------------------------------------------------------ Work-space triangle mesh
 
@@ -448,6 +454,7 @@ interface Hole {
 }
 
 interface HoleGroup {
+  /** Where the cycle starts ([R230]): the hole top, the start solid's material over it, or `startZ`. */
   startZ: number
   finalZ: number
   holes: Hole[]
@@ -621,6 +628,13 @@ export async function generateNativeDrill(input: NativeOpInput): Promise<NativeO
   const explicitDepth = op.depthMm != undefined && isFinite(Number(op.depthMm)) && Number(op.depthMm) > 0
     ? Number(op.depthMm)
     : undefined;
+  let startOverride: number | undefined;
+  if (op.startZ != undefined) {
+    startOverride = Number(op.startZ);
+    if (!(Math.abs(startOverride) <= START_Z_LIMIT)) {
+      return fail(`startZ must be a number from ${-START_Z_LIMIT} to ${START_Z_LIMIT}.`);
+    }
+  }
   const feed = op.feedMmPerMin != undefined && Number(op.feedMmPerMin) > 0 ? Number(op.feedMmPerMin) : DEFAULT_DRILL_FEED;
   const spindleRpm = Math.max(100, Math.round(op.spindleRpm || 12000));
   const stockTop = setup.workStockBounds.max[2];
@@ -725,9 +739,12 @@ export async function generateNativeDrill(input: NativeOpInput): Promise<NativeO
     }
   }
 
-  // 4. Depths, grouped by (start, final) like FreeCAD's one Drilling op per group
+  // 4. Depths (from the hole top) and starts ([R230]), grouped by (start, final) like FreeCAD's one
+  // Drilling op per group
   const partZMin = mesh.minZ;
   const groups: HoleGroup[] = [];
+  const solid = input.startSolid;
+  let sunkStarts = 0;
   for (const h of holes) {
     const startZ = h.zTop;
     let finalZ: number;
@@ -752,15 +769,33 @@ export async function generateNativeDrill(input: NativeOpInput): Promise<NativeO
       const through = !h.hasConeBottom && h.zBot <= partZMin + 0.05;
       finalZ = through && tipHeight > 0 ? h.zBot - tipHeight : h.zBot;
     }
-    const g = groups.find(o => Math.abs(o.startZ - startZ) < 5e-4 && Math.abs(o.finalZ - finalZ) < 5e-4);
+    // automatic start: the hole top, or the starting solid's material over the hole when lower
+    let autoStart = startZ;
+    if (solid) {
+      const matTop = Math.ceil(solidTopNear(solid, [{pts: [[h.cx, h.cy]], closed: false}], toolR) * 1000) / 1000;
+      if (matTop < startZ - 1e-3 && matTop > finalZ + 1e-3) autoStart = matTop;
+    }
+    let start = autoStart;
+    if (startOverride != undefined) {
+      if (startOverride <= finalZ + 1e-3) {
+        return fail(`startZ ${fmt(startOverride)} is not above the bottom of the hole at X${fmt(h.cx)} Y${fmt(h.cy)} (Z${fmt(finalZ)}).`);
+      }
+      start = startOverride;
+      if (start < autoStart - 1e-3) sunkStarts++;
+    }
+    const g = groups.find(o => Math.abs(o.startZ - start) < 5e-4 && Math.abs(o.finalZ - finalZ) < 5e-4);
     if (g) {
       g.holes.push(h);
     } else {
-      groups.push({startZ, finalZ, holes: [h]});
+      groups.push({startZ: start, finalZ, holes: [h]});
     }
   }
 
-  // 5. Motion: clearance plane, retract plane R (= FreeCAD's SafeHeight), cycles per hole
+  // 5. Motion ([R230]): clearance plane, travel plane (= FreeCAD's SafeHeight) and the peck retract
+  // plane R: the travel plane for a start at or above the stock top, else just above the start. With a
+  // starting solid the rapid down from the travel plane stops 2 mm above its material near the hole
+  // ([R211]); pecking feeds from there to R (a single plunge feeds on to the bottom) and retracts to R
+  // between pecks. Without one the rapid stops at the travel plane, as FreeCAD's.
   const lines: string[] = [];
   let curZ = Math.max(stockTop + 5, groups[0].startZ + 5);
   lines.push(`G0 Z${fmt(curZ)}`);
@@ -768,15 +803,24 @@ export async function generateNativeDrill(input: NativeOpInput): Promise<NativeO
   for (const g of groups) {
     const safeZ = Math.max(stockTop + 3, g.startZ + 2);
     const clearZ = Math.max(stockTop + 5, g.startZ + 5);
+    const R = g.startZ >= stockTop - 1e-3 ? safeZ : g.startZ + SUNK_START_CLEARANCE;
+    const retract = peck ? R : safeZ;
     if (Math.abs(curZ - clearZ) > 1e-9) lines.push(`G0 Z${fmt(clearZ)}`);
     const ordered = orderHoles(g.holes, cur);
     ordered.forEach((h, i) => {
+      const X = fmt(h.cx), Y = fmt(h.cy);
+      const stop = solid
+        ? Math.min(safeZ, Math.max(R, Math.ceil(startSolidRapidFloor(solid, Number(X), Number(Y), toolR) * 1000) / 1000))
+        : safeZ;
       if (i == 0) {
-        lines.push(`G0 X${fmt(h.cx)} Y${fmt(h.cy)}`, `G0 Z${fmt(safeZ)}`);
+        lines.push(`G0 X${X} Y${Y}`, `G0 Z${fmt(stop)}`);
       } else {
-        lines.push(`G0 X${fmt(h.cx)} Y${fmt(h.cy)} Z${fmt(safeZ)}`);
+        lines.push(`G0 X${X} Y${Y} Z${fmt(safeZ)}`);
+        if (stop < safeZ - 1e-9) lines.push(`G0 X${X} Y${Y} Z${fmt(stop)}`);
       }
-      emitCycle(lines, h.cx, h.cy, safeZ, g.finalZ, peck, feed, stockTop);
+      if (peck && stop > R + 1e-9) lines.push(`G1 X${X} Y${Y} Z${fmt(R)} F${fmt(feed)}`);
+      emitCycle(lines, h.cx, h.cy, retract, g.finalZ, peck, feed, stockTop);
+      if (i < ordered.length - 1 && retract < safeZ - 1e-9) lines.push(`G0 X${X} Y${Y} Z${fmt(safeZ)}`);
     });
     lines.push(`G0 Z${fmt(clearZ)}`);
     curZ = clearZ;
@@ -797,6 +841,10 @@ export async function generateNativeDrill(input: NativeOpInput): Promise<NativeO
       const dias = [...new Set(smaller.map(h => `Ø${(2 * h.rMin).toFixed(3)}`))].join(', ');
       message += `; T${tool.number} Ø${toolD.toFixed(3)} is wider than ${which} (${dias})`;
     }
+  }
+  if (sunkStarts > 0 && startOverride != undefined) {
+    const which = sunkStarts == holes.length ? (holes.length == 1 ? 'the hole' : `all ${holes.length} holes`) : `${sunkStarts} of ${holes.length} holes`;
+    message += `; start Z${startOverride.toFixed(3)} is below the material over ${which}: the first ${peck != undefined ? 'peck' : 'plunge'} cuts from the material top`;
   }
 
   // Verification metadata like touchnc_cam.py's `_coneFineMm` / `_targets` / `_targetZMin` ([R149]):

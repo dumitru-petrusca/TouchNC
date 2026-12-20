@@ -126,6 +126,8 @@ export interface CamGenerateOpPayload {
   extraDepthMm?: number
   /** Peck drilling depth increment in mm (`drill`, [R149]). */
   peckDepthMm?: number
+  /** Work Z (mm) where a `drill` / `spot_drill` cycle starts instead of the automatic start ([R230]). */
+  startZ?: number
   /** Thread pitch in mm (`thread_mill`). */
   threadPitchMm?: number
   /** Nominal major diameter in mm (`thread_mill`; defaults to cylinder diameter when omitted). */
@@ -476,6 +478,7 @@ export function buildContourRequests(
       ...(op.type == 'chamfer' && op.chamferWidthMm != undefined ? {chamferWidthMm: op.chamferWidthMm} : {}),
       ...(op.type == 'chamfer' && op.extraDepthMm != undefined ? {extraDepthMm: op.extraDepthMm} : {}),
       ...(op.type == 'drill' && op.peckDepthMm != undefined ? {peckDepthMm: op.peckDepthMm} : {}),
+      ...((op.type == 'drill' || op.type == 'spot_drill') && op.startZ != undefined ? {startZ: op.startZ} : {}),
       ...(op.type == 'thread_mill' && op.threadPitchMm != undefined ? {threadPitchMm: op.threadPitchMm} : {}),
       ...(op.type == 'thread_mill' && op.threadMajorDiameterMm != undefined ? {threadMajorDiameterMm: op.threadMajorDiameterMm} : {}),
       ...(op.type == 'thread_mill' && op.threadHand != undefined ? {threadHand: op.threadHand} : {}),

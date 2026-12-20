@@ -24,7 +24,7 @@ import {buildStepModel, OcctResult, StepModel, traceEdgeContour} from '../step/s
 import {buildModel} from '../toolpath/gcodeModel';
 import {validateProgram} from '../toolpath/validate';
 import {buildContourRequests, generateContourGCode, mergeGougeReports, mismatchedProgramTools, requestKey, setupPlan, setupVerifyKey, simulatePlanOperation, simulatePlanOperations, stockBoxForSetup, TouchNcCamBridge} from './camGenerator';
-import {addOperation, emptyPlan, parseToolDimensions, PlanEnvironment, setPlan, setSetup, setStock} from './machiningPlan';
+import {addOperation, emptyPlan, parseToolDimensions, PlanEnvironment, setPlan, setSetup, setStock, updateOperation} from './machiningPlan';
 import {toolTypeFromName} from './camTools';
 import {setSetupWithStock} from './testSetupStock';
 
@@ -2398,6 +2398,29 @@ describe('[R147] face operation (Path.Op.MillFace)', () => {
 });
 
 describe('CAM drill and spot_drill generation ([R149])', () => {
+  test('[R230] [R106] [R107] drill and spot_drill startZ: validated, stored, cleared with null and forwarded; refused for other types', () => {
+    let p = setPlan(emptyPlan(roundedModel), {
+      name: 'Holes',
+      operations: [
+        {type: 'spot_drill', name: 'Spot', toolDescription: '10mm 90deg spot drill', faceIds: [6], startZ: 1},
+        {type: 'drill', name: 'Drill', toolDescription: '6mm drill', faceIds: [6], peckDepthMm: 2, startZ: -5.7},
+        {type: 'contour', name: 'Edge', toolDescription: '6mm flat 2FL', faceIds: [6], startZ: -5.7},
+      ],
+    }, env());
+    if (!p.ok) throw new Error(p.error);
+    expect(p.plan.operations.map(o => o.startZ)).toEqual([1, -5.7, undefined]);
+    const built = buildContourRequests(p.plan, roundedModel, roundedBytes);
+    if (!built.ok) throw new Error(built.error);
+    expect(built.requests[0].operations.map(o => o.startZ)).toEqual([1, -5.7, undefined]);
+    const bad = updateOperation(p.plan, {id: p.plan.operations[1].id, startZ: 'top'}, env());
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error).toBe('startZ must be a number from -10000 to 10000.');
+    const cleared = updateOperation(p.plan, {id: p.plan.operations[1].id, startZ: null}, env());
+    if (!cleared.ok) throw new Error(cleared.error);
+    expect(cleared.plan.operations[1].startZ).toBeUndefined();
+    expect(cleared.plan.operations[1].peckDepthMm).toBe(2);
+  });
+
   test('[R149] drill and spot_drill payloads: peckDepthMm forwarding and tool-type validation', () => {
     const p = setPlan(emptyPlan(roundedModel), {
       name: 'Holes',
@@ -2413,6 +2436,7 @@ describe('CAM drill and spot_drill generation ([R149])', () => {
     // peckDepthMm is forwarded only for drill, not spot_drill
     expect(built.requests[0].operations[0].peckDepthMm).toBeUndefined();
     expect(built.requests[0].operations[1].peckDepthMm).toBe(3.5);
+    expect(built.requests[0].operations[1].startZ).toBeUndefined();
 
     const buildWith = (type: 'drill' | 'spot_drill', toolDescription: string) => {
       const r = addOperation(emptyPlan(roundedModel), {type, name: 'Op', toolDescription, faceIds: [6]}, env());

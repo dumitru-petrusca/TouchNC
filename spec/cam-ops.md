@@ -244,6 +244,7 @@
   Natively, holes covered by part material above their top, or whose centre is solid just below the
   top, are refused (FreeCAD would drill through the part), `peckDepthMm` outside `0.05`–`1000 mm` is
   refused, and each depth group after the first continues from the previous group's last hole.
+  Start and retract heights, and the optional `startZ`: [R230].
   - [E80] ([R149], [R124], [R126]): on a `60 × 30 × 15 mm` block with two `Ø6 mm` through holes at
     `X-15 Y0` and `X15 Y0`, a `6mm drill` (`peckDepthMm = 4`) emits pure `G0`/`G1` peck plunges at
     both centres down to `Z-16.803` with zero `G81`/`G82`/`G83`/`G98`/`G99` words, `0` validator
@@ -258,6 +259,29 @@
     the setup Y 1.0°` for drill, spot drill and rim edges; `12°` about X gives `tilt the setup X
     -12.0° to bore/ream/thread-mill it`; `8°` about both axes says no single tilt makes it vertical;
     `60°` keeps `is not a vertical cylindrical hole face`.
+- [R230] A `drill` / `spot_drill` cycle ([R149]) starts at each hole's top (the highest point of its
+  targeted faces or rim), lowered to the starting solid's highest point within the tool radius of the
+  hole axis ([R200]) when that is lower and above the hole bottom; an optional `startZ` (work Z, mm)
+  replaces it for every hole of the operation (depths still count from the hole top). Holes group
+  by (start, final depth). The travel plane stays FreeCAD's `max(stock top + 3, start + 2)`; the
+  retract plane R, from which pecks count and to which every peck retracts, is the travel plane for a
+  start at or above the stock top (FreeCAD parity) and `start + 1 mm` below it (e.g. a counterbore
+  floor). Descent: without a starting solid a rapid to the travel plane; with one a rapid to `2 mm`
+  above the solid's highest point within the tool radius `+ 3 mm` of the axis (the [R211] rule, not
+  below R, at most the travel plane); then pecking feeds to R, a single plunge feeds straight to its
+  depth and retracts to the travel plane. Between holes the tool retracts to the travel plane.
+  Failure: `startZ` at or below a hole's final depth is refused with `startZ <z> is not above the
+  bottom of the hole at X<x> Y<y> (Z<final>).`, outside `±10000` with `startZ must be a number from
+  -10000 to 10000.`; a `startZ` below the automatic start appends `; start Z<z> is below the material
+  over <the hole | all n holes | k of n holes>: the first peck|plunge cuts from the material top`.
+  - [E180] ([R230], [R211]): the [E124] plate with `Ø9.5 × 6` counterbores over `Ø6.35` through
+    holes, from the turned stock block, `peckDepthMm = 1.5`: pecks count from and retract to `1 mm`
+    above the counterbore floor (over `9 mm` below the stock top), the rapid stops `2 mm` above the
+    block within `6.175 mm` of each axis, the post keeps it and the program checks clean; `startZ`
+    `2 mm` below the floor starts there (noted), `3 mm` above starts higher; `startZ` below the hole
+    bottom or `20000` is refused. On the flat [E80] plate without `startZ` the G-code is unchanged;
+    `startZ = -2` pecks from `Z-1`. (Session Setup 2: 15 pecks per hole from `Z9.304`; now a rapid to
+    `Z4.580`, a feed to `Z-4.696` and 5 pecks.)
 - [R181] Hole axes (cylindrical hole/bore walls and circular rim edges) count as vertical only within
   `0.5°` of work Z, for `drill`, `spot_drill`, `bore`, `ream` and `thread_mill` targets and for
   circle snapping and exact-circle slicing in `contour`, `engrave`, stock slicing and gouge checks.

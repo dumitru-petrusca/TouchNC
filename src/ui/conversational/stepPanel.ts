@@ -2480,6 +2480,7 @@ export class StepPanel {
       const depth: KV | undefined = op.depthMm != undefined ? ['Depth', len(op.depthMm)] : undefined;
       const stepdown: KV | undefined = op.stepdownMm != undefined ? ['Stepdown', len(op.stepdownMm)] : undefined;
       const peck: KV | undefined = op.peckDepthMm != undefined && op.type == 'drill' ? ['Peck', len(op.peckDepthMm)] : undefined;
+      const start: KV | undefined = op.startZ != undefined && (op.type == 'drill' || op.type == 'spot_drill') ? ['Start', `Z${len(op.startZ)}`] : undefined;
       const chamfer: KV | undefined = op.chamferWidthMm != undefined && op.type == 'chamfer' ? ['Chamfer', len(op.chamferWidthMm)] : undefined;
       const extraDepth: KV | undefined = op.extraDepthMm != undefined && op.type == 'chamfer' ? ['Extra depth', len(op.extraDepthMm)] : undefined;
       const pitch: KV | undefined = op.threadPitchMm != undefined && op.type == 'thread_mill' ? ['Pitch', len(op.threadPitchMm)] : undefined;
@@ -2521,6 +2522,7 @@ export class StepPanel {
       } else {
         addRow(depth, stepdown);
       }
+      addRow(start);  // drill / spot drill start height override ([R230])
       // 5. Thread / 3D surface geometry
       addRow(pitch, majorDia);
       addRow(angle, hand);

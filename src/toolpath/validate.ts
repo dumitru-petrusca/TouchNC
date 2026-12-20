@@ -1,5 +1,5 @@
 import {GCodeModel, MoveKind} from './gcodeModel';
-import {StockBox} from './stockBox';
+import {StockBox, stockTopAt} from './stockBox';
 
 /**
  * Checks a G-code program before it runs, for things FluidNC rejects (unsupported codes, invalid
@@ -65,6 +65,22 @@ class IssueList {
 }
 
 const fmtCode = (letter: string, v: number) => letter + (Number.isInteger(v) ? v : v.toFixed(1));
+
+/**
+ * A rapid below the stock top goes into material: always for the plain stock box; with a starting
+ * solid's top surface ([R198], [R211], [R230]) only where it dips below that surface (sampled every
+ * 0.5 mm along the move).
+ */
+function rapidIntoMaterial(stock: StockBox | undefined, m: { x0: number, y0: number, z0: number, x1: number, y1: number, z1: number }): boolean {
+  if (!stock?.startTop) return true;
+  const n = Math.max(1, Math.ceil(Math.hypot(m.x1 - m.x0, m.y1 - m.y0, m.z1 - m.z0) / 0.5));
+  for (let k = 0; k <= n; k++) {
+    const t = k / n;
+    const x = m.x0 + t * (m.x1 - m.x0), y = m.y0 + t * (m.y1 - m.y0), z = m.z0 + t * (m.z1 - m.z0);
+    if (z < stockTopAt(stock, x, y) - 1e-6) return true;
+  }
+  return false;
+}
 
 export function validateProgram(gcode: string, model: GCodeModel, stock?: StockBox, machine?: MachineEnvelope): Issue[] {
   const issues = new IssueList();
@@ -187,7 +203,7 @@ export function validateProgram(gcode: string, model: GCodeModel, stock?: StockB
     }
     cuts = true;
     const sideways = !!m.arc || Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-6;
-    if (m.kind == MoveKind.Rapid && (sideways || m.z1 < m.z0)) {
+    if (m.kind == MoveKind.Rapid && (sideways || m.z1 < m.z0) && rapidIntoMaterial(stock, m)) {
       issues.add('error', 'Rapid move (G0) into the stock', m.line);
     }
     if (!spindleAfterLine[m.line] && (m.kind != MoveKind.Rapid || m.z1 < m.z0 || sideways)) {

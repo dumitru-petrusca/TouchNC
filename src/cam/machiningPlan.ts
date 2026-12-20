@@ -144,6 +144,8 @@ export interface PlanOperation {
   extraDepthMm?: number
   /** Peck drilling depth increment in mm (`drill`, [R149]); omit for a single plunge. */
   peckDepthMm?: number
+  /** Work Z in mm where the `drill` / `spot_drill` cycle starts, overriding the automatic start ([R230]). */
+  startZ?: number
   /** Thread pitch in mm (`thread_mill`). */
   threadPitchMm?: number
   /** Nominal major diameter in mm (`thread_mill`; defaults to hole/boss cylinder diameter when omitted). */
@@ -414,6 +416,7 @@ function buildOperation(
     chamferWidthMm: opType == 'chamfer' ? pick('chamferWidthMm', num(args.chamferWidthMm, 'chamferWidthMm', 0.01, 100), base?.chamferWidthMm) : undefined,
     extraDepthMm: opType == 'chamfer' ? pick('extraDepthMm', num(args.extraDepthMm, 'extraDepthMm', 0, 10), base?.extraDepthMm) : undefined,
     peckDepthMm: opType == 'drill' ? pick('peckDepthMm', num(args.peckDepthMm, 'peckDepthMm', 0.05, 1000), base?.peckDepthMm) : undefined,
+    startZ: opType == 'drill' || opType == 'spot_drill' ? pick('startZ', num(args.startZ, 'startZ', -10000, 10000), base?.startZ) : undefined,
     threadPitchMm: opType == 'thread_mill' ? pick('threadPitchMm', num(args.threadPitchMm, 'threadPitchMm', 0.1, 25), base?.threadPitchMm) : undefined,
     threadMajorDiameterMm: opType == 'thread_mill' ? pick('threadMajorDiameterMm', num(args.threadMajorDiameterMm, 'threadMajorDiameterMm', 0.5, 500), base?.threadMajorDiameterMm) : undefined,
     threadHand: opType == 'thread_mill' ? pick('threadHand', parseThreadHand(args.threadHand), base?.threadHand) : undefined,

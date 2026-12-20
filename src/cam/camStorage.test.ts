@@ -225,4 +225,15 @@ describe('CAM plan sanitization and session persistence (camStorage.ts)', () => 
     raw.operations[0].peckDepthMm = 0;
     expect(sanitizeStoredPlan(raw, 'Setup 1', roundedModel)!.plan.operations[0].peckDepthMm).toBeUndefined();
   });
+
+  test('[R230] [R120] sanitizes the drill start height startZ', () => {
+    const res = addOperation(emptyPlan(roundedModel), {
+      type: 'drill', name: 'Drill', toolDescription: '6mm drill', faceIds: [6], startZ: -5.7,
+    }, env());
+    if (!res.ok) throw new Error(res.error);
+    expect(sanitizeStoredPlan(res.plan, 'Setup 1', roundedModel)!.plan.operations[0].startZ).toBe(-5.7);
+    const raw = JSON.parse(JSON.stringify(res.plan));
+    raw.operations[0].startZ = 'high';
+    expect(sanitizeStoredPlan(raw, 'Setup 1', roundedModel)!.plan.operations[0].startZ).toBeUndefined();
+  });
 });

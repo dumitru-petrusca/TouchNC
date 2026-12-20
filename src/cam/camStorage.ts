@@ -227,6 +227,7 @@ function sanitizeOperation(
     ...(optRange(r.chamferWidthMm, 0.01, 100) != undefined ? {chamferWidthMm: optRange(r.chamferWidthMm, 0.01, 100)} : {}),
     ...(optRange(r.extraDepthMm, 0, 10) != undefined ? {extraDepthMm: optRange(r.extraDepthMm, 0, 10)} : {}),
     ...(optRange(r.peckDepthMm, 0.05, 1000) != undefined ? {peckDepthMm: optRange(r.peckDepthMm, 0.05, 1000)} : {}),
+    ...(optRange(r.startZ, -10000, 10000) != undefined ? {startZ: optRange(r.startZ, -10000, 10000)} : {}),
     ...(optRange(r.threadPitchMm, 0.1, 25) != undefined ? {threadPitchMm: optRange(r.threadPitchMm, 0.1, 25)} : {}),
     ...(optRange(r.threadMajorDiameterMm, 0.5, 500) != undefined ? {threadMajorDiameterMm: optRange(r.threadMajorDiameterMm, 0.5, 500)} : {}),
     ...(r.threadHand == 'right' || r.threadHand == 'left' ? {threadHand: r.threadHand as 'right' | 'left'} : {}),

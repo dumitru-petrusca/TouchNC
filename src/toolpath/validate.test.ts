@@ -49,6 +49,23 @@ describe('G-code validation', () => {
     expect(m.some(x => x.includes('@7'))).toBe(false);  // retracting out of the stock is fine
   });
 
+  test('[R49] [R230] [R211] with a starting solid\'s top surface a rapid below the stock top is an error only where it dips below that surface', () => {
+    // a 20 × 10 box, top Z0, whose starting solid is 6 mm lower over X > 10
+    const nx = 21, ny = 11;
+    const z = new Float32Array(nx * ny);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) z[j * nx + i] = i > 10 ? -6 : 0;
+    const stock = {x0: 0, y0: 0, x1: 20, y1: 10, top: 0, bottom: -10, startTop: {x0: 0, y0: 0, cell: 1, nx, ny, z}};
+    const run = (body: string) => {
+      const gcode = OK_HEADER + body + 'M30\n';
+      return validateProgram(gcode, buildModel(gcode, new Coordinate(0, 0, 5)), stock)
+        .filter(i => i.severity == 'error').map(i => `${i.message} @${i.lines.join(',')}`);
+    };
+    expect(run('G0 X15 Y5 Z5\nG0 Z-4\nG1 Z-8 F100\nG0 Z5\n')).toEqual([]);  // 2 mm above the lower part
+    expect(run('G0 X15 Y5 Z5\nG0 Z-7\nG0 Z5\n')).toEqual(['Rapid move (G0) into the stock @5']);
+    expect(run('G0 X5 Y5 Z5\nG0 Z-1\nG0 Z5\n')).toEqual(['Rapid move (G0) into the stock @5']);
+    expect(run('G0 X15 Y5 Z5\nG0 Z-4\nG0 X5\nG0 Z5\n')).toEqual(['Rapid move (G0) into the stock @6']);  // sideways into the higher part
+  });
+
   test('invalid arcs', () => {
     const m = messages(OK_HEADER + 'G0 X0 Y0 Z5\nG1 Z-1 F100\nG2 X20 Y0 I12 J0\nM30\n');
     expect(m).toContain('error: Invalid arc: the end point is not on the circle @6');

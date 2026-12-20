@@ -1119,6 +1119,16 @@ const RAPID_CLEARANCE = 2.0;
 const RAPID_MARGIN = 3.0;
 
 /**
+ * The lowest Z a straight-down rapid at (x, y) may stop at with a starting solid ([R211], [R230]):
+ * {@link RAPID_CLEARANCE} above the solid's highest point within the tool radius + {@link RAPID_MARGIN}
+ * (-Infinity where it has no material there). The post keeps such a rapid; native ops use it to
+ * decide how far down they may rapid before feeding.
+ */
+export function startSolidRapidFloor(startSolid: StartSolidMesh, x: number, y: number, toolRadius: number): number {
+  return solidTopNear(startSolid, [{pts: [[x, y]], closed: false}], toolRadius + RAPID_MARGIN) + RAPID_CLEARANCE;
+}
+
+/**
  * Assembles one or more native operation bodies into a complete FluidNC program matching
  * `scripts/touchnc_cam_post.py`'s FluidPost layout ([R116], [R154]).
  */
@@ -1204,7 +1214,7 @@ export function assembleNativeProgram(
         const clearDescent = (): boolean => {
           if (!startSolid || !sameXY || nz >= posZ) return false;
           const r = (tool?.diameterMm ?? 0) / 2;
-          return nz >= solidTopNear(startSolid, [{pts: [[nx, ny]], closed: false}], r + RAPID_MARGIN) + RAPID_CLEARANCE - 1e-6;
+          return nz >= startSolidRapidFloor(startSolid, nx, ny, r) - 1e-6;
         };
         if (sameXY && nz >= posZ - 1e-6) {
           // pure upward retract stays rapid
