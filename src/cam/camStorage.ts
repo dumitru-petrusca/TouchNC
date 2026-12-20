@@ -2,7 +2,7 @@ import type {StepModel, StepSource} from '../step/stepModel';
 import {
   CamSetup, CamStock, isRoundStock, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, OriginXY, OriginZ,
   ROTATION_DEGS, RotationDeg, STOCK_MODES, STOCK_SHAPES, StockMode, StockShape, UP_AXES, UpAxis,
-  WCS_OPTIONS, WcsName,
+  MAX_SETUPS, wcsForIndex,
 } from './camSetup';
 import {
   CONTOUR_SIDES, ContourSide, CUT_DIRECTIONS, CutDirection, MachiningPlan, OPERATION_TYPES,
@@ -73,8 +73,8 @@ function sanitizeSetup(raw: unknown, model: StepModel): CamSetup | undefined {
   const name = typeof r.name == 'string' ? r.name.trim().slice(0, 60) : '';
   if (!name) return undefined;
 
-  const wcs: WcsName = typeof r.wcs == 'string' && (WCS_OPTIONS as readonly string[]).includes(r.wcs)
-      ? r.wcs as WcsName : 'G54';
+  // the stored work offset is ignored; restorePlan assigns it from the setup's position ([R110])
+  const wcs = wcsForIndex(0);
 
   let up: CamSetup['up'] = {kind: 'axis', axis: '+Z'};
   if (r.up && typeof r.up == 'object') {
@@ -241,9 +241,9 @@ export function sanitizeStoredPlan(
   const seenNames = new Set<string>();
   for (const s of rawPlan.setups) {
     const clean = sanitizeSetup(s, model);
-    if (clean && !seenNames.has(clean.name)) {
+    if (clean && !seenNames.has(clean.name) && setups.length < MAX_SETUPS) {
       seenNames.add(clean.name);
-      setups.push(clean);
+      setups.push({...clean, wcs: wcsForIndex(setups.length)});
     }
   }
   if (setups.length == 0) return undefined;

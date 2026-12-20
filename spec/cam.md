@@ -243,25 +243,32 @@
   middle of that stock side; the agent also accepts aliases such as `back-centre`, `centre-back`,
   `back-middle`, `back-edge`) or `centre` for box stock, and always `centre` for cylinder and tube
   stock. Z0 is the face plane, else `stock top`, `model top` or `stock bottom`.
-  The work offset is `G54`–`G59`.
+  The work offset follows the setup's position in the plan: Setup 1 `G54`, 2nd `G55` … 6th `G59`;
+  it cannot be chosen, and stored or agent-supplied values are ignored. A 7th setup is refused
+  (`G59` is the last) and removing a setup renumbers the ones after it.
   - [E48] ([R110]): [E47] with face `#4` (bottom, normal `−Z`) up puts face `#4` and the stock top
     at work `Z0`; face `#6`'s centroid is at work `X-2.5 Y0 Z-10`.
   - [E119] ([R110]): [E47] with origin `back` (or `back-centre`) puts face `#6`'s centroid at work
     `X-2.5 Y-5 Z0`; `front` at `X-2.5 Y5 Z0`; `left` at `X2.5 Y0 Z0`; `right` at `X-7.5 Y0 Z0`. The
     origin is described as e.g. `back edge centre`; `back` on cylinder stock returns `{ error }`.
+  - [E121] ([R110]): with three setups `G54`, `G55`, `G56`, removing the 2nd gives the old 3rd
+    `G55`; adding setups up to six gives the 6th `G59`; adding a 7th, by `Add setup` (disabled) or
+    `set_setup`, is refused and changes nothing.
 - [R114] [U69] the `Setup` sub-tab edits the plan's setups: a setup picker, `Add setup` (copies the
-  selected one) and `Remove`; work offset; up (`+Z`…`−Y`, or `Use selected face` with one planar
-  face selected); rotation; stock shape; `Auto` or fixed size; margins; origin XY (box stock: a 3×3
-  grid `Back-left` `Back` `Back-right` / `Left` `Centre` `Right` / `Front-left` `Front`
-  `Front-right`; round stock: centre only) and Z (fixed to the face when up is a face). It shows the stock size and
-  `Zero at: <origin>`, e.g. `Zero at: centre, stock top`.
+  selected one; disabled at six setups) and `Remove`; the picker shows each setup's work offset,
+  e.g. `Setup 2 (G55)`; up axis (`+Z`…`−Y`); rotation; stock shape; `Auto` or fixed size; margins;
+  origin XY (box stock: a 3×3 grid `Back-left` `Back` `Back-right` / `Left` `Centre` `Right` /
+  `Front-left` `Front` `Front-right`; round stock: centre only) and Z (fixed to the face, with a
+  hint, when up is a face). It has no button to set a face up; only the agent sets face-up
+  ([R112]). The `Stock` card shows the resolved stock size as its first row, `Size`; there is no
+  separate `Zero at` readout.
 - [R111] [U63] draws the selected setup: the stock as a translucent outline and a toggleable axis
   triad at the origin (`X` red, `Y` green, `Z` blue, labelled `X`, `Y`, `Z`); the view is unchanged.
   [U64] adds a `Work` row (X, Y, Z in active units) for the selected face centroid, circle centre or
   cylinder axis point, in the selected setup.
   - [E49] ([R111]): with [E47]'s setup, selecting face `#6` shows `Work X-2.500 Y0.000 Z0.000`.
 - [R112] The agent edits setups without confirmation: `get_setups`; `set_setup` (create or update by
-  name: work offset, up axis or `upFaceId`, rotation, stock shape `box`/`cylinder`/`tube`, size
+  name: up axis or `upFaceId`, rotation, stock shape `box`/`cylinder`/`tube`, size
   including `innerDiameterMm`, margins); `set_origin` (XY corner, edge centre or `centre`, and Z);
   `remove_setup`. Invalid values, unknown IDs, non-planar up faces, a corner or edge-centre origin on
   cylinder or tube stock, `innerDiameterMm >= diameterMm`, and removing the last setup or one an operation uses

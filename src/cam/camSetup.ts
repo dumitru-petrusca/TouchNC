@@ -11,6 +11,23 @@ export type Vec3 = [number, number, number];
 export const WCS_OPTIONS = ['G54', 'G55', 'G56', 'G57', 'G58', 'G59'] as const;
 export type WcsName = typeof WCS_OPTIONS[number];
 
+/** A plan has at most one setup per work offset; G59 is the last ([R110]). */
+export const MAX_SETUPS = WCS_OPTIONS.length;
+
+/** The work offset of the setup at `index` (0-based): Setup 1 → G54 … 6th → G59 ([R110]). */
+export function wcsForIndex(index: number): WcsName {
+  return WCS_OPTIONS[Math.min(Math.max(index, 0), WCS_OPTIONS.length - 1)];
+}
+
+/** Assigns each setup the work offset of its position; returns `setups` itself when already right. */
+export function withIndexWcs(setups: CamSetup[]): CamSetup[] {
+  if (setups.every((s, i) => s.wcs == wcsForIndex(i))) return setups;
+  return setups.map((s, i) => s.wcs == wcsForIndex(i) ? s : {...s, wcs: wcsForIndex(i)});
+}
+
+export const TOO_MANY_SETUPS =
+    `A plan has at most ${MAX_SETUPS} setups: work offsets are assigned by position (Setup 1 = G54) and G59 is the last.`;
+
 export const UP_AXES = ['+Z', '-Z', '+X', '-X', '+Y', '-Y'] as const;
 export type UpAxis = typeof UP_AXES[number];
 

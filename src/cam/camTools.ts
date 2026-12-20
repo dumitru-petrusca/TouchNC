@@ -13,7 +13,7 @@ import {
 import type {StepViewName} from '../step/stepViewer3d';
 import {
   describeOrigin, describeUp, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, ROTATION_DEGS, STOCK_MODES,
-  STOCK_SHAPES, UP_AXES, WCS_OPTIONS,
+  STOCK_SHAPES, UP_AXES,
 } from './camSetup';
 import {
   addOperation, CONTOUR_SIDES, CUT_DIRECTIONS, MachiningPlan, moveOperation, OPERATION_TYPES,
@@ -281,12 +281,11 @@ function setupToolDeclarations(): CamToolDeclaration[] {
     {
       type: 'function',
       name: 'set_setup',
-      description: 'Create or update a machining setup by name (no confirmation required). Specify upAxis (+Z/-Z/+X/-X/+Y/-Y) or upFaceId (a planar face whose outward normal becomes +Z and whose plane becomes Z0), rotationDeg (0/90/180/270), wcs (G54-G59), stockShape (box/cylinder/tube), stockMode (auto/fixed), margins and fixed dimensions.',
+      description: 'Create or update a machining setup by name (no confirmation required). The work offset is assigned by position (Setup 1 = G54 ... 6th = G59, at most 6 setups; removing one renumbers the later ones) and cannot be chosen. Specify upAxis (+Z/-Z/+X/-X/+Y/-Y) or upFaceId (a planar face whose outward normal becomes +Z and whose plane becomes Z0), rotationDeg (0/90/180/270), stockShape (box/cylinder/tube), stockMode (auto/fixed), margins and fixed dimensions.',
       parameters: {
         type: 'object',
         properties: {
           name: {type: 'string', description: 'Setup name, e.g. "Setup 1" or "Setup 2".'},
-          wcs: {type: 'string', enum: [...WCS_OPTIONS], description: 'Work coordinate offset (G54-G59).'},
           upAxis: {type: 'string', enum: [...UP_AXES], description: 'Model axis pointing up (+Z). Mutually exclusive with upFaceId.'},
           upFaceId: {type: 'integer', description: '1-based planar face ID whose outward normal becomes +Z and whose plane becomes Z0. Mutually exclusive with upAxis.'},
           rotationDeg: {type: 'integer', enum: [...ROTATION_DEGS], description: 'Rotation about the up axis in degrees.'},

@@ -323,3 +323,47 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
     expect(defaultSetup('Custom').name).toBe('Custom');
   });
 });
+
+describe('work offsets by setup position', () => {
+  test('[E121] [R110] [R112] work offsets follow setup order, a 7th setup is refused, removal renumbers', () => {
+    let plan = emptyPlan(roundedModel);
+    expect(plan.setups.map(s => s.wcs)).toEqual(['G54']);
+
+    // an agent-supplied wcs is ignored: Setup 2 is G55
+    const s2 = setSetup(plan, {name: 'Setup 2', wcs: 'G59'}, env());
+    expect(s2.ok).toBe(true);
+    if (!s2.ok) return;
+    expect(s2.setup!.wcs).toBe('G55');
+    plan = s2.plan;
+    const s3 = setSetup(plan, {name: 'Setup 3'}, env());
+    if (!s3.ok) throw new Error(s3.error);
+    plan = s3.plan;
+    expect(plan.setups.map(s => s.wcs)).toEqual(['G54', 'G55', 'G56']);
+
+    // updating Setup 3 with a wcs keeps G56
+    const u3 = setSetup(plan, {name: 'Setup 3', wcs: 'G54', rotationDeg: 90}, env());
+    if (!u3.ok) throw new Error(u3.error);
+    expect(u3.plan.setups[2].wcs).toBe('G56');
+
+    // removing the 2nd renumbers the old 3rd to G55
+    const rem = removeSetup(plan, {name: 'Setup 2'});
+    if (!rem.ok) throw new Error(rem.error);
+    expect(rem.plan.setups.map(s => `${s.name} ${s.wcs}`)).toEqual(['Setup 1 G54', 'Setup 3 G55']);
+
+    // up to six setups, the 6th is G59
+    for (let i = 0; i < 3; i++) {
+      const add = addSetupCopy(plan, 'Setup 1');
+      if (!add.ok) throw new Error(add.error);
+      plan = add.plan;
+    }
+    expect(plan.setups.map(s => s.wcs)).toEqual(['G54', 'G55', 'G56', 'G57', 'G58', 'G59']);
+
+    // a 7th is refused by both paths and nothing changes
+    const add7 = addSetupCopy(plan, 'Setup 1');
+    expect(add7.ok).toBe(false);
+    if (!add7.ok) expect(add7.error).toContain('G59 is the last');
+    const set7 = setSetup(plan, {name: 'Setup 7'}, env());
+    expect(set7.ok).toBe(false);
+    expect(plan.setups).toHaveLength(6);
+  });
+});

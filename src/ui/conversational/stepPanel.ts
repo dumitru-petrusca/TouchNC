@@ -41,7 +41,7 @@ import {
   removeSetup, } from '../../cam/machiningPlan';
 import {
   CamSetup, cloneSetup, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
-  UpAxis, Vec3, WCS_OPTIONS,
+  MAX_SETUPS, TOO_MANY_SETUPS, UpAxis, Vec3, withIndexWcs,
 } from '../../cam/camSetup';
 import {
   buildContourRequests, cachedSetupVerification, CamGenerateOpResult, generateContourGCode, getCamBridge,
@@ -1682,13 +1682,16 @@ export class StepPanel {
     }
     select.onchange = () => this.selectSetup(select.value);
 
-    const addBtn = button('cam-setup-add', 'Add setup', 'Copy the selected setup', () => {
+    const atMax = this.plan.setups.length >= MAX_SETUPS;
+    const addBtn = button('cam-setup-add', 'Add setup',
+        atMax ? TOO_MANY_SETUPS : 'Copy the selected setup', () => {
       const res = addSetupCopy(this.plan, setup.name);
       if (res.ok && res.setup) {
         this.activeSetupName = res.setup.name;
         this.setPlan(res.plan);
       }
     }, '', setupSmallBtnClass);
+    addBtn.disabled = atMax;
 
     const usedByOp = this.plan.operations.some(op => op.setup == setup.name);
     const removeBtn = button('cam-setup-remove', 'Remove',
@@ -1698,18 +1701,8 @@ export class StepPanel {
         }, '', setupSmallBtnClass);
     removeBtn.disabled = this.plan.setups.length <= 1 || usedByOp;
 
-    const wcsBtns = WCS_OPTIONS.map(wcs => {
-      const b = button('', wcs, `Work offset ${wcs}`, () => this.mutateActiveSetup(s => { s.wcs = wcs; }), '', setupSegBtnClass);
-      b.dataset.wcs = wcs;
-      setToggled(b, setup.wcs == wcs);
-      return b;
-    });
-
     const summaryCard = panel('cam-setup-summary', cardClass, [
       panel('', setupPickerRowClass, [select, addBtn, removeBtn]),
-      panel('', setupSeg6Class, wcsBtns),
-      kvRow('Stock', formatStockSize(ev, inches)),
-      panel('cam-setup-zero', setupZeroTextClass, `Zero at: ${ev.zeroAt}`),
     ]);
 
     // 2. Orientation (up axis or planar face + rotation)
@@ -1723,20 +1716,6 @@ export class StepPanel {
       return b;
     });
 
-    const selectedPlanar = this.selectedFaces.length == 1 && this.selectedEdges.length == 0
-        && this.selectedFaces[0].planar && this.selectedFaces[0].normal
-        ? this.selectedFaces[0] : undefined;
-    const useFaceLabel = setup.up.kind == 'face'
-        ? `Using Face #${setup.up.faceId} (Z=0)`
-        : selectedPlanar ? `Use selected face (#${selectedPlanar.id})` : 'Use selected face';
-    const useFaceBtn = button('cam-setup-use-face', useFaceLabel,
-        'Align machine +Z and Z=0 to the selected planar face', () => {
-          if (!selectedPlanar) return;
-          this.mutateActiveSetup(s => { s.up = {kind: 'face', faceId: selectedPlanar.id}; });
-        }, '', setupFullBtnClass);
-    useFaceBtn.disabled = !selectedPlanar;
-    setToggled(useFaceBtn, setup.up.kind == 'face');
-
     const rotBtns = ROTATION_DEGS.map(deg => {
       const b = button('', `${deg}\u00b0`, `Rotate ${deg} degrees about +Z`, () => this.mutateActiveSetup(s => {
         s.rotationDeg = deg;
@@ -1749,7 +1728,6 @@ export class StepPanel {
     const orientCard = panel('cam-setup-orient', cardClass, [
       panel('', cardHeaderClass, 'Orientation (Z up)'),
       panel('', setupSeg6Class, axisBtns),
-      useFaceBtn,
       panel('', setupSubLabelClass, 'Rotation about Z'),
       panel('', setupSeg4Class, rotBtns),
     ]);
@@ -1857,6 +1835,7 @@ export class StepPanel {
 
     const stockCard = panel('cam-setup-stock', cardClass, [
       panel('', cardHeaderClass, 'Stock'),
+      kvRow('Size', formatStockSize(ev, inches)),
       panel('', setupSeg3Class, [boxBtn, cylBtn, tubeBtn]),
       panel('', setupSeg2Class, [autoBtn, fixedBtn]),
       ...stockFields,
@@ -1919,6 +1898,9 @@ export class StepPanel {
   // ---- Machining plan ([R106]-[R108])
 
   private setPlan(plan: MachiningPlan, persist = true) {
+    // work offsets follow setup order ([R110])
+    const numbered = withIndexWcs(plan.setups);
+    if (numbered !== plan.setups) plan = {...plan, setups: numbered};
     this.plan = plan;
     this.planStatus = undefined;
     // previews and verdicts are keyed by content ([R133]): only those whose requests changed go stale
@@ -3808,12 +3790,6 @@ const setupSegBtnClass = cssClass("camSetupSegBtn", css`
   font-size: 1.3rem;
 `)
 
-const setupFullBtnClass = cssClass("camSetupFullBtn", css`
-  height: 32px;
-  width: 100%;
-  font-size: 1.35rem;
-`)
-
 const setupSeg1Class = cssClass("camSetupSeg1", css`
   display: grid;
   grid-template-columns: 1fr;
@@ -3857,13 +3833,6 @@ const setupSubLabelClass = cssClass("camSetupSubLabel", css`
   font-size: 1.25rem;
   color: var(--muted);
   margin-top: 2px;
-  text-align: left;
-`)
-
-const setupZeroTextClass = cssClass("camSetupZeroText", css`
-  font-size: 1.35rem;
-  font-weight: 600;
-  color: #38bdf8;
   text-align: left;
 `)
 

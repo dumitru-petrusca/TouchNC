@@ -32,7 +32,7 @@ const env = (): PlanEnvironment => ({
 });
 
 describe('CAM plan sanitization and session persistence (camStorage.ts)', () => {
-  test('[E58] [R120] fingerprints STEP bytes and sanitizes stored plans with setups, stock and operations', () => {
+  test('[E58] [E121] [R120] fingerprints STEP bytes and sanitizes stored plans with setups, stock and operations', () => {
     const fp1 = stepFingerprint(ROUNDED_BYTES);
     const fp2 = stepFingerprint(new Uint8Array(ROUNDED_BYTES));
     expect(fp1).toBe(fp2);
@@ -62,6 +62,14 @@ describe('CAM plan sanitization and session persistence (camStorage.ts)', () => 
     expect(restored!.plan.setups).toHaveLength(2);
     expect(restored!.plan.setups[0].stock).toMatchObject({shape: 'tube', diameterMm: 40, innerDiameterMm: 20, heightMm: 15});
     expect(restored!.plan.setups[1]).toMatchObject({wcs: 'G55', up: {kind: 'face', faceId: 4}});
+
+    // [E121] stored work offsets are ignored and reassigned by position; at most six setups load
+    const raw = JSON.parse(JSON.stringify(op.plan));
+    raw.setups[0].wcs = 'G58';
+    raw.setups[1].wcs = 'G54';
+    for (let n = 3; n <= 8; n++) raw.setups.push({...raw.setups[0], name: `Setup ${n}`});
+    const renumbered = sanitizeStoredPlan(raw, 'Setup 1', roundedModel)!;
+    expect(renumbered.plan.setups.map(s => s.wcs)).toEqual(['G54', 'G55', 'G56', 'G57', 'G58', 'G59']);
     expect(restored!.plan.operations).toHaveLength(1);
     expect(restored!.plan.operations[0]).toMatchObject({
       name: 'Outer contour', type: 'contour', faceIds: [6], edgeIds: [1, 2], side: 'outside', depthMm: 10,

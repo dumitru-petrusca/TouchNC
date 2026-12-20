@@ -6,7 +6,8 @@ export {parseToolDimensions};
 import {
   CamSetup, cloneSetup, defaultSetup, describeOrigin, describeUp, evaluateSetup, guessSetupForModel,
   isRoundStock, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, OriginXY, OriginZ, ROTATION_DEGS, RotationDeg,
-  STOCK_MODES, STOCK_SHAPES, StockMode, StockShape, UP_AXES, UpAxis, WCS_OPTIONS, WcsName,
+  MAX_SETUPS, STOCK_MODES, STOCK_SHAPES, StockMode, StockShape, TOO_MANY_SETUPS, UP_AXES, UpAxis,
+  withIndexWcs,
 } from './camSetup';
 
 /**
@@ -481,7 +482,7 @@ function find(plan: MachiningPlan, id: unknown): number {
 export function setPlan(plan: MachiningPlan, args: Record<string, unknown>, env: PlanEnvironment): PlanResult {
   return guard(() => {
     needModel(env);
-    const setups = plan.setups.length > 0 ? plan.setups : [defaultSetup()];
+    const setups = withIndexWcs(plan.setups.length > 0 ? plan.setups : [defaultSetup()]);
     const ops = args.operations ?? [];
     if (!Array.isArray(ops)) throw new Error('operations must be an array.');
     if (ops.length > MAX_OPERATIONS) throw new Error(`A plan has at most ${MAX_OPERATIONS} operations.`);
@@ -574,17 +575,6 @@ export function requiredTools(plan: MachiningPlan): PlanTool[] {
   return [...seen.values()];
 }
 
-const MAX_SETUPS = 20;
-
-function parseWcs(v: unknown): WcsName {
-  if (typeof v != 'string') throw new Error(`wcs must be one of: ${WCS_OPTIONS.join(', ')}.`);
-  const s = v.trim().toUpperCase();
-  if (!(WCS_OPTIONS as readonly string[]).includes(s)) {
-    throw new Error(`wcs must be one of: ${WCS_OPTIONS.join(', ')}.`);
-  }
-  return s as WcsName;
-}
-
 function parseUpAxis(v: unknown): UpAxis {
   if (typeof v != 'string') throw new Error(`upAxis must be one of: ${UP_AXES.join(', ')}.`);
   const s = v.trim().replace(/\u2212/g, '-').toUpperCase();
@@ -660,12 +650,9 @@ export function setSetup(plan: MachiningPlan, args: Record<string, unknown>, env
 
     const setups = plan.setups.length > 0 ? [...plan.setups] : [defaultSetup()];
     const existingIdx = setups.findIndex(s => s.name == name);
-    if (existingIdx < 0 && setups.length >= MAX_SETUPS) {
-      throw new Error(`A plan has at most ${MAX_SETUPS} setups.`);
-    }
+    if (existingIdx < 0 && setups.length >= MAX_SETUPS) throw new Error(TOO_MANY_SETUPS);
     const base = existingIdx >= 0 ? cloneSetup(setups[existingIdx], name) : defaultSetup(name);
-
-    if (args.wcs !== undefined) base.wcs = parseWcs(args.wcs);
+    // the work offset follows the setup's position ([R110]); a supplied wcs is ignored
 
     const hasUpAxis = args.upAxis !== undefined || args.up !== undefined;
     const hasUpFace = args.upFaceId !== undefined;
@@ -732,7 +719,8 @@ export function setSetup(plan: MachiningPlan, args: Record<string, unknown>, env
     } else {
       setups.push(base);
     }
-    return {ok: true, plan: {...plan, setups}, setup: base};
+    const numbered = withIndexWcs(setups);
+    return {ok: true, plan: {...plan, setups: numbered}, setup: numbered[existingIdx >= 0 ? existingIdx : numbered.length - 1]};
   });
 }
 
@@ -790,7 +778,8 @@ export function removeSetup(plan: MachiningPlan, args: Record<string, unknown>):
     if (plan.operations.some(op => op.setup == name)) {
       throw new Error(`Setup "${name}" is used by one or more operations.`);
     }
-    return {ok: true, plan: {...plan, setups: plan.setups.filter((_, k) => k != idx)}};
+    // later setups move up and take the freed work offsets ([R110])
+    return {ok: true, plan: {...plan, setups: withIndexWcs(plan.setups.filter((_, k) => k != idx))}};
   });
 }
 
@@ -798,13 +787,13 @@ export function removeSetup(plan: MachiningPlan, args: Record<string, unknown>):
 export function addSetupCopy(plan: MachiningPlan, sourceName: string): PlanResult {
   return guard(() => {
     const setups = plan.setups.length > 0 ? [...plan.setups] : [defaultSetup()];
-    if (setups.length >= MAX_SETUPS) throw new Error(`A plan has at most ${MAX_SETUPS} setups.`);
+    if (setups.length >= MAX_SETUPS) throw new Error(TOO_MANY_SETUPS);
     const src = setups.find(s => s.name == sourceName) ?? setups[0];
     let n = setups.length + 1;
     while (setups.some(s => s.name == `Setup ${n}`)) n++;
-    const copy = cloneSetup(src, `Setup ${n}`);
-    setups.push(copy);
-    return {ok: true, plan: {...plan, setups}, setup: copy};
+    setups.push(cloneSetup(src, `Setup ${n}`));
+    const numbered = withIndexWcs(setups);
+    return {ok: true, plan: {...plan, setups: numbered}, setup: numbered[numbered.length - 1]};
   });
 }
 

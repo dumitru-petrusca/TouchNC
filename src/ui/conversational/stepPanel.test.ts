@@ -549,7 +549,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(plan.textContent).toBe('Plan (0)');
   });
 
-  test('[E49] [R111] [R114] [R110] Setup sub-tab edits WCS/orientation/stock/origin, updates 3D overlay and Inspect Centroid row', async () => {
+  test('[E49] [E121] [R111] [R114] [R110] Setup sub-tab edits WCS/orientation/stock/origin, updates 3D overlay and Inspect Centroid row', async () => {
     setStepParserForTests(async () => roundedOcctResult);
     mountCam();
 
@@ -573,13 +573,13 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     // Open Setup sub-tab ([R114])
     (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
     const setupPane = document.getElementById('cam-setup-pane')!;
-    expect(setupPane.textContent).toContain('10.00 \u00d7 10.00 \u00d7 10.00 mm');
-    expect(document.getElementById('cam-setup-zero')!.textContent).toBe('Zero at: centre, stock top');
+    expect(document.getElementById('cam-setup-stock')!.textContent).toContain('Size10.00 \u00d7 10.00 \u00d7 10.00 mm');
+    expect(document.getElementById('cam-setup-summary')!.textContent).not.toContain('mm');
+    expect(document.getElementById('cam-setup-zero')).toBeNull();
 
     // Switch to Cylinder stock -> auto size Ø14.14 x 10.00 mm, origin at centre, corners gone
     (document.getElementById('cam-stock-cylinder') as HTMLButtonElement).click();
     expect(setupPane.textContent).toContain('\u00d814.14 \u00d7 10.00 mm');
-    expect(document.getElementById('cam-setup-zero')!.textContent).toBe('Zero at: centre, stock top');
     expect(setupPane.querySelector('[data-origin-xy="front-left"]')).toBeNull();
     expect(document.getElementById('step-face-info')!.textContent).toContain('CentroidX-2.500 Y0.000 Z0.000');
 
@@ -600,16 +600,33 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(setupPane.textContent).toContain('OD \u00d840.00 / ID \u00d820.00 \u00d7 10.00 mm');
     (document.getElementById('cam-stock-auto') as HTMLButtonElement).click();
 
-    // Back to Box, pick front-left corner, select bottom face #4, click Use selected face -> Z=0 fixed to Face #4
+    // Back to Box, pick front-left corner; there is no Use selected face button; the agent puts bottom face #4 up -> Z=0 fixed to Face #4
     (document.getElementById('cam-stock-box') as HTMLButtonElement).click();
     (setupPane.querySelector('[data-origin-xy="front-left"]') as HTMLButtonElement).click();
     expect(document.getElementById('step-face-info')!.textContent).toContain('CentroidX2.500 Y5.000 Z0.000');
     const face4 = model.faces[3];
     lastSelectionCb!({faces: [face4], edges: []});
-    const useFace = document.getElementById('cam-setup-use-face') as HTMLButtonElement;
-    expect(useFace.disabled).toBe(false);
-    useFace.click();
-    expect(document.getElementById('cam-setup-zero')!.textContent).toBe('Zero at: front-left corner, Face #4');
+    expect(document.getElementById('cam-setup-use-face')).toBeNull();
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      calls++;
+      const steps = calls == 1
+          ? [{type: 'function_call', id: 'u1', name: 'set_setup', arguments: {name: 'Setup 1', upFaceId: 4}}]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Face #4 is up.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `u${calls}`, steps})};
+    }) as any;
+    try {
+      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+      (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Put face 4 up';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+      expect(document.getElementById('cam-agent-status')!.textContent).toContain('Face #4 is up.');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
     expect(document.getElementById('cam-setup-z-locked')!.textContent).toContain('Face #4');
 
     // Add setup copies Setup 1 -> Setup 2, Remove removes it
@@ -619,6 +636,21 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(sel.value).toBe('Setup 2');
     (document.getElementById('cam-setup-remove') as HTMLButtonElement).click();
     expect((document.getElementById('cam-setup-select') as HTMLSelectElement).options).toHaveLength(1);
+
+    // [E121] [R110] work offsets follow setup order: no WCS buttons, at most six setups, removal renumbers
+    expect(document.getElementById('cam-setup-pane')!.querySelector('[data-wcs]')).toBeNull();
+    for (let i = 0; i < 5; i++) (document.getElementById('cam-setup-add') as HTMLButtonElement).click();
+    const sel6 = document.getElementById('cam-setup-select') as HTMLSelectElement;
+    expect([...sel6.options].map(o => o.textContent)).toEqual(
+        ['Setup 1 (G54)', 'Setup 2 (G55)', 'Setup 3 (G56)', 'Setup 4 (G57)', 'Setup 5 (G58)', 'Setup 6 (G59)']);
+    expect((document.getElementById('cam-setup-add') as HTMLButtonElement).disabled).toBe(true);
+    sel6.value = 'Setup 3';
+    sel6.dispatchEvent(new Event('change'));
+    (document.getElementById('cam-setup-remove') as HTMLButtonElement).click();
+    const sel5 = document.getElementById('cam-setup-select') as HTMLSelectElement;
+    expect([...sel5.options].map(o => o.textContent)).toEqual(
+        ['Setup 1 (G54)', 'Setup 2 (G55)', 'Setup 4 (G56)', 'Setup 5 (G57)', 'Setup 6 (G58)']);
+    expect((document.getElementById('cam-setup-add') as HTMLButtonElement).disabled).toBe(false);
   });
 
   test('[E119] [R114] [R110] box stock origin grid has 9 buttons: corners, edge centres and centre in 3x3 order', async () => {

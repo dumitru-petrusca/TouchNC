@@ -53,7 +53,7 @@ Next I: 10
 Next T: 4
 Next U: 84
 Next R: 179
-Next E: 121
+Next E: 122
 Next F: 5
 Next N: 6
 Next C: 9
@@ -95,7 +95,7 @@ Next Q: 14
   (plan name, material, stock, notes and {CamSetup}s; per operation: id, name, type, setup, tool,
   target faces and edges, and optional side, cut direction, depth, stepdown, stepover, stock to
   leave, spindle speed, feed and notes)
-- def {CamSetup} = a machining setup for the loaded {StepModel}: name, work offset (`G54`–`G59`),
+- def {CamSetup} = a machining setup for the loaded {StepModel}: name, work offset (`G54`–`G59`, by position),
   orientation (the model direction or planar face that points up the machine's `+Z`, and a rotation
   about it), box, cylinder, or tube stock (auto with margins, or a fixed size), and the work origin
   (`X0 Y0 Z0`)

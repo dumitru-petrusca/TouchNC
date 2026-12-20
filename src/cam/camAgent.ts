@@ -76,7 +76,7 @@ export const CAM_SYSTEM_PROMPT = `You are the CAM assistant built into TouchNC, 
 - Never ask for or output API keys or secrets.
 
 ## Setups & work coordinates
-- Use \`get_setups\`, \`set_setup\`, \`set_origin\` and \`remove_setup\` to inspect and configure machining setups (work offset G54-G59, orientation, stock shape/size/margins, and work origin X0 Y0 Z0).
+- Use \`get_setups\`, \`set_setup\`, \`set_origin\` and \`remove_setup\` to inspect and configure machining setups (orientation, stock shape/size/margins, and work origin X0 Y0 Z0). Work offsets follow setup order (Setup 1 = G54 ... 6th = G59, at most 6 setups) and cannot be chosen.
 - Selecting a planar face with \`upFaceId\` makes that face's outward normal point up (+Z) and puts Z=0 on that face's plane.
 - For box stock, \`set_origin\` supports any corner (\`front-left\`, \`front-right\`, \`back-left\`, \`back-right\`), any edge centre (\`back\`, \`front\`, \`left\`, \`right\`: the middle of that stock side) or \`centre\`. For cylinder and tube stock, the XY origin is always \`centre\`.
 - Every operation in the machining plan must name one of the plan's setups (default \`Setup 1\`).

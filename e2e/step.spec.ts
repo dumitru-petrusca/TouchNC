@@ -295,15 +295,14 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
 
     await ui.locator('#cam-tab-setup').click();
-    await expect(ui.locator('#cam-setup-summary')).toContainText('10.00 × 10.00 × 10.00 mm');
-    await expect(ui.locator('#cam-setup-zero')).toHaveText('Zero at: centre, stock top');
+    await expect(ui.locator('#cam-setup-stock')).toContainText('10.00 × 10.00 × 10.00 mm');
+    await expect(ui.locator('#cam-setup-zero')).toHaveCount(0);
 
     await ui.locator('#cam-stock-cylinder').click();
-    await expect(ui.locator('#cam-setup-summary')).toContainText('Ø14.14 × 10.00 mm');
-    await expect(ui.locator('#cam-setup-zero')).toHaveText('Zero at: centre, stock top');
+    await expect(ui.locator('#cam-setup-stock')).toContainText('Ø14.14 × 10.00 mm');
 
     await ui.locator('#cam-stock-tube').click();
-    await expect(ui.locator('#cam-setup-summary')).toContainText('OD Ø14.14 / ID Ø7.07 × 10.00 mm');
+    await expect(ui.locator('#cam-setup-stock')).toContainText('OD Ø14.14 / ID Ø7.07 × 10.00 mm');
     await ui.locator('#cam-stock-fixed').click();
     await expect(ui.locator('#cam-stock-inner-diameter')).toBeVisible();
     await ui.locator('#cam-stock-auto').click();
@@ -315,7 +314,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
       let steps;
       if (step == 1) {
         steps = [
-          {type: 'function_call', id: 's1', name: 'set_setup', arguments: {name: 'Setup 2', upFaceId: 4, wcs: 'G55'}},
+          {type: 'function_call', id: 's1', name: 'set_setup', arguments: {name: 'Setup 2', upFaceId: 4}},
           {type: 'function_call', id: 's2', name: 'set_origin', arguments: {setup: 'Setup 1', xy: 'front-left'}},
           {type: 'function_call', id: 's3', name: 'select_faces', arguments: {faceIds: [6]}},
         ];
@@ -332,7 +331,6 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
 
     await ui.locator('#cam-tab-setup').click();
     await expect(ui.locator('#cam-setup-select')).toHaveValue('Setup 1');
-    await expect(ui.locator('#cam-setup-zero')).toHaveText('Zero at: front-left corner, stock top');
     await expect(ui.locator('#cam-setup-select option')).toHaveCount(2);
 
     await ui.locator('#cam-tab-inspect').click();
@@ -799,7 +797,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     // Switch to Tube stock and create a 1-op plan
     await ui.locator('#cam-tab-setup').click();
     await ui.locator('#cam-stock-tube').click();
-    await expect(ui.locator('#cam-setup-summary')).toContainText('OD Ø14.14 / ID Ø7.07');
+    await expect(ui.locator('#cam-setup-stock')).toContainText('OD Ø14.14 / ID Ø7.07');
 
     let step = 0;
     await ui.route('https://generativelanguage.googleapis.com/v1/interactions', async route => {
@@ -828,7 +826,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (1)');
     await expect(ui.locator('#cam-plan-pane')).toContainText('Saved contour');
     await ui.locator('#cam-tab-setup').click();
-    await expect(ui.locator('#cam-setup-summary')).toContainText('OD Ø14.14 / ID Ø7.07');
+    await expect(ui.locator('#cam-setup-stock')).toContainText('OD Ø14.14 / ID Ø7.07');
 
     // Clear removes cached session so next reload starts empty, and re-opening the plain un-embedded STEP starts at Plan (0)
     await ui.locator('#step-clear').click();
