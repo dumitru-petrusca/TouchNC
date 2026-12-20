@@ -460,6 +460,14 @@
   - [E140] ([R200]): Setup 1 faces `1 mm` off a `40 × 20 × 11 mm` stock in two `0.5 mm` passes; a
     second `+Z` setup facing the same top starts at its faced top (stock top `−1` in its frame) and
     makes no pass above it, where from the full stock it would repeat both passes in the air.
+- [R210] With a starting solid ([R200]), a native contour ([R159]) with a depth reference (its
+  edges' or faces' top, with `depthMm`) steps its passes from that reference, `stepdown` apart
+  down to the depth (smaller last step), not from the solid's bounding-box top; levels at or above
+  the solid's highest point within the tool radius of its passes are dropped (sampled `0.25 mm`).
+  - [E149] ([R210]): a `40 × 20 × 10 mm` block whose end slants `10°`, tilted so it is vertical (its
+    top edge over `5 mm` below the turned stock top): a contour on that edge, depth `9`, stepdown
+    `4.5` cuts `4.5` and `9 mm` below the edge (2 passes, not 3); depth = stepdown = the face's
+    height makes 1 pass. (Setup 2 of the user's session: 3 rough passes and 2 finish passes.)
 - [R201] A setup's request keys ([R119], [R133]) include the key of the earlier setups it starts
   from (none for the first setup or when no earlier setup has operations), so its cached previews,
   verdicts and cycle times are invalidated when an earlier setup's operations or the stock change.

@@ -25,6 +25,7 @@ import {
 } from './inProcessStock';
 import {emptyPlan, MachiningPlan, PlanEnvironment, setPlan, setSetup, setStock} from './machiningPlan';
 import {toolTypeFromName} from './camTools';
+import {evaluateSetup} from './camSetup';
 import {loadManifold} from '../toolpath/stockSim';
 import {NativeIpw} from './native/nativeIpw';
 import {seedIpwFromStart, SolidRayCaster} from './native/nativeStartSolid';
@@ -35,6 +36,12 @@ type V3 = [number, number, number];
 
 /** A `lx × ly × lz` block from the origin as a STEP model: faces 1 top, 2 bottom, 3 front, 4 back, 5 left, 6 right. */
 function blockModel(lx: number, ly: number, lz: number): StepModel {
+  return slantedBlockModel(lx, ly, lz, 0);
+}
+
+/** {@link blockModel} with its left (-X) face leaning `slantDeg` inwards towards the top. */
+function slantedBlockModel(lx: number, ly: number, lz: number, slantDeg: number): StepModel {
+  const s = lz * Math.tan(slantDeg * Math.PI / 180);
   const positions: number[] = [];
   const indices: number[] = [];
   const faces: OcctBrepFace[] = [];
@@ -47,11 +54,11 @@ function blockModel(lx: number, ly: number, lz: number): StepModel {
     }
     faces.push({first, last: indices.length / 3 - 1});
   };
-  quad([0, 0, lz], [lx, 0, lz], [lx, ly, lz], [0, ly, lz]);   // top (+Z)
+  quad([s, 0, lz], [lx, 0, lz], [lx, ly, lz], [s, ly, lz]);   // top (+Z)
   quad([0, 0, 0], [0, ly, 0], [lx, ly, 0], [lx, 0, 0]);       // bottom (-Z)
-  quad([0, 0, 0], [lx, 0, 0], [lx, 0, lz], [0, 0, lz]);       // front (-Y)
-  quad([0, ly, 0], [0, ly, lz], [lx, ly, lz], [lx, ly, 0]);   // back (+Y)
-  quad([0, 0, 0], [0, 0, lz], [0, ly, lz], [0, ly, 0]);       // left (-X)
+  quad([0, 0, 0], [lx, 0, 0], [lx, 0, lz], [s, 0, lz]);       // front (-Y)
+  quad([0, ly, 0], [s, ly, lz], [lx, ly, lz], [lx, ly, 0]);   // back (+Y)
+  quad([0, 0, 0], [s, 0, lz], [s, ly, lz], [0, ly, 0]);       // left (-X)
   quad([lx, 0, 0], [lx, ly, 0], [lx, ly, lz], [lx, 0, lz]);   // right (+X)
   const res: OcctResult = {
     success: true,
@@ -229,6 +236,38 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
       if (uncut.positions[3 * v] < b.x0 + 5) lowest = Math.min(lowest, uncut.positions[3 * v + 2]);
     }
     expect(lowest).toBeGreaterThan(b.bottom + 5);
+  });
+
+  test('[E149] [R210] [R200] a contour on a turned block steps from its edge, not the turned stock top: 2 rough passes, 1 finish pass', async () => {
+    // a 40 × 20 × 10 block whose -X end slants 10° inwards towards the top; tilting it makes that end vertical
+    const model = slantedBlockModel(40, 20, 10, 10);
+    const face = model.faces[4];  // the slanted end
+    const edge = model.edges.find(e => e.faceIds.includes(1) && e.faceIds.includes(5))!;
+    let plan = emptyPlan(model);
+    for (const deg of [10, -10]) {
+      plan = ok(setSetup(plan, {name: 'Setup 1', tiltAxis: 'Y', tiltDeg: deg}, env(model))).plan;
+      const ev = evaluateSetup(plan.setups[0], model, plan.stock);
+      const n = face.normal!;
+      if (Math.abs(ev.basis[2][0] * n[0] + ev.basis[2][1] * n[1] + ev.basis[2][2] * n[2]) < 1e-6) break;
+    }
+    const height = 10 / Math.cos(10 * Math.PI / 180);
+    plan = ok(setPlan(plan, {name: 'Slant', operations: [
+      {type: 'contour', name: 'Rough', setup: 'Setup 1', toolDescription: '3mm flat 2FL', side: 'outside',
+        edgeIds: [edge.id], depthMm: 9, stepdownMm: 4.5, stockToLeaveMm: 0.2},
+      {type: 'contour', name: 'Finish', setup: 'Setup 1', toolDescription: '3mm flat 2FL', side: 'outside',
+        edgeIds: [edge.id], depthMm: height, stepdownMm: height},
+    ]}, env(model))).plan;
+    const sim = await simulatePlanOperations(plan, plan.operations, model, bytes, {engine: 'native'});
+    if (!sim.ok) throw new Error(sim.error);
+    const plunges = (op: string) => {
+      const part = sim.gcode.split(`(OP ${op})`)[1].split('(OP ')[0];
+      return part.split('\n').filter(l => /^G1 Z-?[\d.]+ F/.test(l)).map(l => Number(l.slice(4).split(' ')[0]));
+    };
+    const top = sim.evalSetup.workStockBounds.max[2];
+    const edgeTop = Math.max(...plunges('Finish')) + height;  // the finish goes the full face height
+    expect(top - edgeTop).toBeGreaterThan(5);  // the turned stock box top is far above the edge
+    expect(plunges('Rough').map(z => +(edgeTop - z).toFixed(2))).toEqual([4.5, 9]);
+    expect(plunges('Finish')).toHaveLength(1);
   });
 
   describe('chain of setups with a scripted bridge', () => {

@@ -1,5 +1,6 @@
 import type {CrossSection, ManifoldToplevel, SimplePolygon} from 'manifold-3d';
 import type {StepEdge, StepFace, StepModel, StepPart} from '../../step/stepModel';
+import type {StartSolidMesh} from './nativeStartSolid';
 import {loadManifold} from '../../toolpath/stockSim';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
 import type {Vec3} from '../camSetup';
@@ -22,6 +23,9 @@ export interface NativeOpInput {
   model: StepModel
   /** Optional cumulative same-setup in-process stock tracker for rest machining ([R159]). */
   ipw?: NativeIpw
+  /** The solid the setup starts from (in-process or turned stock, work coordinates), when it does
+   *  not start from the plain stock box ([R200]). */
+  startSolid?: StartSolidMesh
 }
 
 export interface NativeOpSuccess {

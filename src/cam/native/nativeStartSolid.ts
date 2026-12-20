@@ -233,3 +233,79 @@ export class SolidRayCaster {
     return Math.min(Math.max(0, best), tMax);
   }
 }
+
+/**
+ * The highest point of a start solid within `radius` (XY) of any of the polylines (`closed`: rings),
+ * sampled on a `step` mm grid and at the solid's vertices ([R210]); -Infinity where it has none.
+ */
+export function solidTopNear(mesh: StartSolidMesh, paths: Array<{ pts: Array<[number, number]>, closed: boolean }>,
+                             radius: number, step = 0.25): number {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of paths) {
+    for (const [x, y] of p.pts) {
+      x0 = Math.min(x0, x - radius);
+      y0 = Math.min(y0, y - radius);
+      x1 = Math.max(x1, x + radius);
+      y1 = Math.max(y1, y + radius);
+    }
+  }
+  if (!(x1 >= x0 && y1 >= y0)) return -Infinity;
+  const nx = Math.ceil((x1 - x0) / step) + 1, ny = Math.ceil((y1 - y0) / step) + 1;
+  if (nx * ny > 4e6) return Infinity;  // too large to sample: assume material up to the top
+  // the band: grid points within `radius` of a segment
+  const band = new Uint8Array(nx * ny);
+  const r2 = radius * radius;
+  for (const p of paths) {
+    const n = p.pts.length, segs = p.closed ? n : n - 1;
+    for (let s = 0; s < segs; s++) {
+      const [ax, ay] = p.pts[s], [bx, by] = p.pts[(s + 1) % n];
+      const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+      const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - radius - x0) / step));
+      const i1 = Math.min(nx - 1, Math.ceil((Math.max(ax, bx) + radius - x0) / step));
+      const j0 = Math.max(0, Math.floor((Math.min(ay, by) - radius - y0) / step));
+      const j1 = Math.min(ny - 1, Math.ceil((Math.max(ay, by) + radius - y0) / step));
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          const ex = x0 + i * step - ax, ey = y0 + j * step - ay;
+          const t = L2 < 1e-12 ? 0 : Math.max(0, Math.min(1, (ex * dx + ey * dy) / L2));
+          const qx = ex - t * dx, qy = ey - t * dy;
+          if (qx * qx + qy * qy <= r2) band[j * nx + i] = 1;
+        }
+      }
+    }
+  }
+  const inBand = (x: number, y: number) => {
+    const i = Math.round((x - x0) / step), j = Math.round((y - y0) / step);
+    return i >= 0 && j >= 0 && i < nx && j < ny && band[j * nx + i] == 1;
+  };
+  let top = -Infinity;
+  const V = mesh.vert, T = mesh.tri;
+  for (let v = 0; v < V.length; v += 3) {
+    if (V[v + 2] > top && inBand(V[v], V[v + 1])) top = V[v + 2];
+  }
+  for (let t = 0; t < T.length; t += 3) {
+    const a = 3 * T[t], b = 3 * T[t + 1], c = 3 * T[t + 2];
+    const ax = V[a], ay = V[a + 1], az = V[a + 2], bx = V[b], by = V[b + 1], bz = V[b + 2];
+    const cx = V[c], cy = V[c + 1], cz = V[c + 2];
+    if (Math.max(az, bz, cz) <= top) continue;
+    const det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+    if (Math.abs(det) < 1e-12) continue;  // vertical: its vertices count
+    const i0 = Math.max(0, Math.ceil((Math.min(ax, bx, cx) - x0) / step));
+    const i1 = Math.min(nx - 1, Math.floor((Math.max(ax, bx, cx) - x0) / step));
+    const j0 = Math.max(0, Math.ceil((Math.min(ay, by, cy) - y0) / step));
+    const j1 = Math.min(ny - 1, Math.floor((Math.max(ay, by, cy) - y0) / step));
+    for (let j = j0; j <= j1; j++) {
+      const py = y0 + j * step;
+      for (let i = i0; i <= i1; i++) {
+        if (!band[j * nx + i]) continue;
+        const px = x0 + i * step;
+        const u = ((bx - px) * (cy - py) - (cx - px) * (by - py)) / det;
+        const w = ((cx - px) * (ay - py) - (ax - px) * (cy - py)) / det;
+        if (u < -1e-7 || w < -1e-7 || u + w > 1 + 1e-7) continue;
+        const h = u * az + w * bz + (1 - u - w) * cz;
+        if (h > top) top = h;
+      }
+    }
+  }
+  return top;
+}

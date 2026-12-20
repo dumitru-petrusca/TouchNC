@@ -10,6 +10,7 @@ import {
 } from './nativeCamCommon';
 import {buildInsideClearableCS, fitSafeArcs2D} from './nativeAdaptive';
 import {stadiumPoly, unionSweepPolys} from './nativeSweep';
+import {solidTopNear} from './nativeStartSolid';
 import type {NativeVerifyMeta} from './nativeVerifyTypes';
 
 /**
@@ -629,7 +630,7 @@ function computeDepths(
   selectedFaces: WorkFaceInfo[],
   selectedEdges: WorkEdgeInfo[],
   stepdown: number,
-): { startZ: number, finalZ: number, targetZMin?: number } {
+): { startZ: number, finalZ: number, targetZMin?: number, refTop?: number } {
   const stockTop = setup.workStockBounds.max[2];
   const stockBottom = setup.workStockBounds.min[2];
   const modelTop = setup.workModelBounds.max[2];
@@ -675,7 +676,10 @@ function computeDepths(
   let startZ = defStart;
   if (target == undefined && startZ - 1e-4 <= finalZ) startZ = finalZ + stepdown;
   if (target != undefined && startZ < refTop) startZ = refTop;
-  return {startZ, finalZ, targetZMin: op.depthMm != undefined && target != undefined ? target : undefined};
+  return {
+    startZ, finalZ, targetZMin: op.depthMm != undefined && target != undefined ? target : undefined,
+    ...(target != undefined ? {refTop} : {}),
+  };
 }
 
 /** FreeCAD `depth_params` fixed steps: `start − k·stepdown` down to the final depth (smaller last step). */
@@ -684,6 +688,24 @@ function zLevels(startZ: number, finalZ: number, stepdown: number): number[] {
   const levels: number[] = [];
   for (let k = 1; k < 100000; k++) {
     const z = startZ - k * stepdown;
+    if (z <= finalZ + 0.01) break;
+    levels.push(z);
+  }
+  levels.push(finalZ);
+  return levels;
+}
+
+/**
+ * Steps of `stepdown` anchored at the depth reference `refTop` ([R210]): `refTop − k·stepdown` from
+ * below `startZ` down to the final depth (smaller last step). Levels at or above `refTop` are kept
+ * for material standing above it; the air-Z skip drops them where the stock is already clear.
+ */
+function anchoredZLevels(startZ: number, refTop: number, finalZ: number, stepdown: number): number[] {
+  if (startZ <= finalZ + 1e-6) return [finalZ];
+  const levels: number[] = [];
+  for (let k = Math.ceil((refTop - startZ) / stepdown + 1e-6); k < 100000; k++) {
+    const z = refTop - k * stepdown;
+    if (z >= startZ - 0.01) continue;
     if (z <= finalZ + 0.01) break;
     levels.push(z);
   }
@@ -1395,8 +1417,11 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
   }
 
   // 3. Depths & Z levels
-  const {startZ, finalZ, targetZMin} = computeDepths(op, setup, floor, selectedFaces, selectedEdges, stepdown);
-  const levels = zLevels(startZ, finalZ, stepdown);
+  const {startZ, finalZ, targetZMin, refTop: depthRef} = computeDepths(op, setup, floor, selectedFaces, selectedEdges, stepdown);
+  // a setup starting from a starting solid steps from the depth reference, not the (turned) stock
+  // box top, so the passes are the ones the depth and stepdown ask for ([R210])
+  const anchored = !!input.startSolid && depthRef != undefined && depthRef < startZ - 1e-6;
+  let levels = anchored ? anchoredZLevels(startZ, depthRef!, finalZ, stepdown) : zLevels(startZ, finalZ, stepdown);
   const topRef = Math.max(stockTop, modelTop);
   const startEff = Math.min(startZ, topRef);
   const safeZ = Math.max(stockTop, startEff) + 5.0;
@@ -1690,6 +1715,17 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
         sag = Math.max(sag, e.radius - Math.sqrt(Math.max(0, e.radius * e.radius - 0.25 * L * L)));
       }
       circles.push({cx: e.center[0], cy: e.center[1], r: e.radius, tol: Math.min(0.15, Math.max(0.02, 1.5 * sag + 0.01))});
+    }
+
+    // 6a. Starting solid: levels at or above its highest point within reach of the passes cut nothing ([R210])
+    if (anchored && levels.length > 1) {
+      const paths = [
+        ...loopPasses.map(lp => ({pts: lp.ring as Array<[number, number]>, closed: true})),
+        ...openPasses.map(opp => ({pts: opp.pts as Array<[number, number]>, closed: false})),
+      ];
+      const matTop = paths.length > 0 ? solidTopNear(input.startSolid!, paths, R) : Infinity;
+      const kept = levels.filter((z, i) => i == levels.length - 1 || z < matTop - 1e-4);
+      if (kept.length < levels.length) levels = kept;
     }
 
     // 6b. Air-Z skip for intermediate upper Z levels already 100% cleared by prior ops (e.g. top face).

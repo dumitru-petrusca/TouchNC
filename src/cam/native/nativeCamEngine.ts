@@ -171,7 +171,7 @@ export async function generateNativeRequest(
         continue;
       }
       const opT0 = Date.now();
-      const gen = await generateNativeOp({op, tool, setup: req.setup, model, ipw});
+      const gen = await generateNativeOp({op, tool, setup: req.setup, model, ipw, ...(req.startSolid ? {startSolid: req.startSolid} : {})});
       if (!gen.ok) {
         const opSec = Math.round(((Date.now() - opT0) / 1000) * 1000) / 1000;
         opResults.push({id: op.id, name: op.name, type: op.type, status: 'error', ...ctx, message: gen.error, seconds: opSec});
@@ -345,7 +345,7 @@ export async function generateHybridRequest(
           continue;
         }
         const opT0 = Date.now();
-        const gen = await generateNativeOp({op, tool, setup: req.setup, model, ipw});
+        const gen = await generateNativeOp({op, tool, setup: req.setup, model, ipw, ...(req.startSolid ? {startSolid: req.startSolid} : {})});
         const res = gen.ok && gen.moves > 0 ? applyFeedOptimization(gen, op, tool, req.setup, prior) : gen;
         const opSec = Math.round(((Date.now() - opT0) / 1000) * 1000) / 1000;
         if (!res.ok) {
