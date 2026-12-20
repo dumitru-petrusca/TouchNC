@@ -93,6 +93,10 @@ export function initTouchFeedback() {
     if (pe.button != undefined && pe.button != 0) {
       return;
     }
+    // controls whose own look changes at once (e.g. the bare MPG lock icon) opt out ([P6])
+    if (pe.target instanceof Element && pe.target.closest('[data-no-tap-feedback]')) {
+      return;
+    }
     showTapRipple(pe.clientX, pe.clientY);
     flashTapTarget(pe.target);
   }, {capture: true, passive: true});

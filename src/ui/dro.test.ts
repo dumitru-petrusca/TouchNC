@@ -220,6 +220,7 @@ describe('axes DRO', () => {
     expect(lockX.classList.contains('btnOn')).toBe(true);
     expect(lockX.getAttribute('aria-label')).toBe('X MPG unlocked');
     expect(lockX.disabled).toBe(false);
+    expect(lockX.dataset.noTapFeedback).toBe('');  // [P6] no amber tap flash on the bare icon
     expect(lockY.hidden).toBe(true);
     expect(lockY.disabled).toBe(true);
 

@@ -146,6 +146,17 @@ describe('feedback', () => {
       expect(document.body.querySelectorAll('.tapRipple')).toHaveLength(0);
       expect(btn.classList.contains('tapFlash')).toBe(false);
       btn.remove();
+
+      // [R23] a control marked data-no-tap-feedback (the MPG lock icon) gets neither ripple nor flash
+      const quiet = document.createElement('button');
+      quiet.dataset.noTapFeedback = '';
+      const icon = document.createElement('span');
+      quiet.appendChild(icon);
+      document.body.appendChild(quiet);
+      icon.dispatchEvent(new MouseEvent(evName, {bubbles: true, button: 0, clientX: 5, clientY: 5}));
+      expect(document.body.querySelectorAll('.tapRipple')).toHaveLength(0);
+      expect(quiet.classList.contains('tapFlash')).toBe(false);
+      quiet.remove();
     } finally {
       jest.useRealTimers();
     }

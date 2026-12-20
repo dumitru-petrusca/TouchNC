@@ -52,6 +52,7 @@ class AxisRow {
     this.mpos = label(`mpos-${axis}`, '0.00', droMposClass.plus(manualDroMposClass))
     this.lock = unsafeWhileRunning(button(`lock-${axis}`, btnIcon(Icon.lockClosed), `Lock or unlock the ${axisU} handwheel (MPG)`, lockAxis, axisU, manualDroMpgBtnClass))
     this.lock.hidden = true
+    this.lock.dataset.noTapFeedback = ''  // its icon turns red/green at once: no amber tap flash ([P6])
     this.lock.style.display = 'none'
 
     this.element = panel(`${axis}-dro`, manualDroCardClass, [
@@ -225,7 +226,7 @@ const manualDroMpgBtnClass = cssClass("manualDroMpgBtn", css`
   border-radius: 4px;
   background: transparent;
   box-shadow: none;
-  color: var(--muted);
+  color: var(--msg-error);
   font-size: 2.9rem;
   display: inline-flex;
   align-items: center;

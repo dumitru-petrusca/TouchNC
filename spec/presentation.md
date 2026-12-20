@@ -49,6 +49,7 @@
 - [P6] **Touch feedback:** controlled by the `Feedback` preference ([R78]): `Visual` shows an
   expanding amber ripple ring (`.tapRipple`, `52` px, `360` ms, `pointer-events: none` above
   modals) at the tap point on every primary screen tap/click and briefly flashes (`.tapFlash`,
-  `220` ms) the tapped enabled button for low-sensitivity touchscreens; `Tactile` calls
+  `220` ms) the tapped enabled button for low-sensitivity touchscreens (except controls marked
+  `data-no-tap-feedback`, such as the MPG lock icon of [R23]); `Tactile` calls
   `navigator.vibrate(200)` on button presses; `Audio` plays an embedded WAV click on button
   presses; and `None` (default) disables all feedback.
