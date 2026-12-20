@@ -6,6 +6,7 @@ import {
   MAX_SETUPS, wcsForIndex, evaluateSetup, computeBasis, axisVector, stockFromLegacySetupStock, Vec3,
 } from './camSetup';
 import {sanitizeStoredRefs} from './originRefs';
+import {holdingError, sanitizeStoredHolding} from './camHolding';
 import {
   CONTOUR_SIDES, ContourSide, CUT_DIRECTIONS, CutDirection, MachiningPlan, OPERATION_TYPES,
   OperationType, PlanOperation, PlanTool,
@@ -287,6 +288,13 @@ export function sanitizeStoredPlan(
   setups = setups.map((s, i) => {
     const originRefs = sanitizeStoredRefs(rawSetups[i].originRefs, model);
     return originRefs && !evaluateSetup({...s, originRefs}, model, stock).originRefError ? {...s, originRefs} : s;
+  });
+  // workholding ([R191]): absent in older plans; dropped when malformed or no longer fitting the setup
+  setups = setups.map((s, i) => {
+    const holding = sanitizeStoredHolding(rawSetups[i].holding, model);
+    if (!holding) return s;
+    const next = {...s, holding};
+    return holdingError(next, model, evaluateSetup(next, model, stock)) ? s : next;
   });
 
   const usedOpIds = new Set<number>();

@@ -10,6 +10,7 @@ import {
 } from './nativeCamCommon';
 import {NativeIpw} from './nativeIpw';
 import {seedIpwFromStart} from './nativeStartSolid';
+import {jawCollision, jawsMessage} from './nativeJaws';
 import {generateNativeAdaptive} from './nativeAdaptive';
 import {generateNativeSlot} from './nativeSlot';
 import {generateNativeChamfer} from './nativeChamfer';
@@ -46,6 +47,11 @@ export function applyFeedOptimization(
     cycleTime: estimateLinesCycleTime(fo.lines),
     message: res.message ? `${res.message} ${note}` : note,
   };
+}
+
+/** Whether an operation's toolpath enters the setup's vise keep-out ([R191]). */
+function entersJaws(lines: readonly string[], tool: CamGenerateToolPayload, setup: CamGenerateSetupPayload): boolean {
+  return !!setup.holding && !!jawCollision(lines, tool.diameterMm / 2, setup.holding);
 }
 
 /** Operation types implemented natively in TypeScript + manifold-3d WASM ([R159]). */
@@ -178,6 +184,10 @@ export async function generateNativeRequest(
           id: op.id, name: op.name, type: op.type, status: 'empty', ...ctx,
           message: res.message || 'Native CAM produced no cutting moves.', seconds: opSec,
         });
+        continue;
+      }
+      if (!op.contextOnly && entersJaws(res.gcodeLines, tool, req.setup)) {
+        opResults.push({id: op.id, name: op.name, type: op.type, status: 'error', message: jawsMessage(req.setup.name), seconds: opSec});
         continue;
       }
       ipw.recordOp(res.gcodeLines, tool, req.setup);
@@ -346,6 +356,10 @@ export async function generateHybridRequest(
           nativeSlots.set(op.id, {
             result: {id: op.id, name: op.name, type: op.type, status: 'empty', message: res.message || 'No cutting moves.', seconds: opSec},
           });
+        } else if (entersJaws(res.gcodeLines, tool, req.setup)) {
+          nativeSlots.set(op.id, {
+            result: {id: op.id, name: op.name, type: op.type, status: 'error', message: jawsMessage(req.setup.name), seconds: opSec},
+          });
         } else {
           ipw.recordOp(res.gcodeLines, tool, req.setup);
           prior.push({tool, lines: res.gcodeLines});
@@ -390,6 +404,11 @@ export async function generateHybridRequest(
       const body = fcBodies[idx] ?? [];
       const moves = r?.moves ?? countMotionMoves(body);
       const cycleTime = r?.cycleTime ?? estimateLinesCycleTime(body);
+      const fcTool = toolByNum.get(op.toolNumber);
+      if (fcTool && entersJaws(body, fcTool, req.setup)) {
+        freecadSlots.set(op.id, {result: {id: op.id, name: op.name, type: op.type, status: 'error', message: jawsMessage(req.setup.name)}});
+        return;
+      }
       freecadSlots.set(op.id, {
         result: r ?? {id: op.id, name: op.name, type: op.type, status: 'ok', moves, cycleTime},
         ok: {

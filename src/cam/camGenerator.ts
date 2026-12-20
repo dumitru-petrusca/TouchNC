@@ -18,6 +18,7 @@ import {buildDeviations, CamLeftoverReport, mergeLeftoverReports, OpDeviation, p
 import {canRunRequestNatively, generateHybridRequest, generateNativeRequest, hasNativeOpsToRun, NATIVE_CAM_OPS} from './native/nativeCamEngine';
 import type {StartSolidMesh} from './native/nativeStartSolid';
 import {inProcessKey, manifoldOfMesh, setupStart, SetupStart} from './inProcessStock';
+import {CamHoldingPayload, holdingPayload} from './camHolding';
 
 export {NATIVE_CAM_OPS};
 
@@ -48,6 +49,11 @@ export interface CamGenerateSetupPayload {
    * request's `startSolid`, and `workStockBounds` is then its bounding box.
    */
   startKey?: string
+  /**
+   * Vise keep-out ([R191]) in work coordinates: below the jaw top, the volume outside each clamped
+   * face. Part of every cache key ([R133]); native generation refuses an operation entering it.
+   */
+  holding?: CamHoldingPayload
 }
 
 /** Where a setup starts when it is not the plain placed stock ([R190], [R198]). */
@@ -519,6 +525,8 @@ export function buildContourRequests(
     const ev = evaluateSetup(setup, model, plan.stock);
     const groupToolNums = new Set(g.ops.map(o => o.toolNumber));
     const start = options.startSolid?.setupName == setup.name ? options.startSolid : undefined;
+    // the jaw top is measured from the bottom of the setup's starting stock ([R191], [R190])
+    const holding = holdingPayload(setup, model, ev, (start ? start.workStockBounds : ev.workStockBounds).min[2]);
     requests.push({
       stepBytes,
       setup: {
@@ -532,6 +540,7 @@ export function buildContourRequests(
         workModelBounds: ev.workModelBounds,
         stock: stockSolidPayload(ev),
         ...(start?.key ? {startKey: start.key} : {}),
+        ...(holding ? {holding} : {}),
       },
       ...(start ? {startSolid: start.mesh} : {}),
       tools: [...toolMap.values()].filter(t => groupToolNums.has(t.number)),

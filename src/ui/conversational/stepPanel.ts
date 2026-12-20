@@ -40,12 +40,13 @@ import {
   addSetupCopy, emptyPlan, MachiningPlan, operationTypeLabel, PlanOperation, PlanTool,
   removeSetup, withStock, } from '../../cam/machiningPlan';
 import {
-  CamSetup, CamStock, cloneSetup, describeOrientation, describeOrigin, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
+  CamSetup, CamStock, cloneSetup, describeOrientation, EvaluatedSetup, describeOrigin, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
   MAX_SETUPS, MAX_TILT_DEG, TILT_AXES, tiltDeg, TOO_MANY_SETUPS, UpAxis, Vec3, withIndexWcs,
 } from '../../cam/camSetup';
 import {numberButton} from './common';
 import {originRefOverlay, originRefsBlock, referencedAxes} from './originRefsCard';
 import {publishActiveCamSetup} from '../../cam/activeCamSetup';
+import {describeHolding, holdingError, jawBoxesModel} from '../../cam/camHolding';
 import {NumpadType} from '../numpad';
 import {
   buildContourRequests, cachedSetupVerification, CamGenerateOpResult, generateContourGCode, getCamBridge,
@@ -1767,7 +1768,10 @@ export class StepPanel {
       const setup = this.activeSetup();
       const ev = evaluateSetup(setup, this.model, this.plan.stock);
       const workView = this.subTab == 'setup' && !this.stockDialog;
-      this.viewer?.setSetupOverlay(ev, workView ? this.startingStockSolid(setup) : undefined);
+      const solid = workView ? this.startingStockSolid(setup) : undefined;
+      // the vise jaws against the clamped faces up to the jaw top, in the setup view ([R191])
+      const jaws = workView ? jawBoxesModel(setup, this.model, ev, solidBottomZ(ev, solid)) : undefined;
+      this.viewer?.setSetupOverlay(ev, solid, jaws);
       this.viewer?.setWorkFrame(workView ? ev : undefined);
       // origin reference features and touch points while a setup tab is shown ([R185])
       this.viewer?.setOriginRefOverlay(workView ? originRefOverlay(setup, this.model, ev) : undefined);
@@ -1786,6 +1790,10 @@ export class StepPanel {
     edit(copy);
     if (isRoundStock(this.plan.stock.shape)) {
       copy.originXY = 'centre';
+    }
+    // an orientation edit the vise no longer fits clears the holding ([R191])
+    if (copy.holding && this.model && holdingError(copy, this.model, evaluateSetup(copy, this.model, this.plan.stock))) {
+      delete copy.holding;
     }
     const setups = this.plan.setups.map(s => s.name == copy.name ? copy : s);
     this.setPlan({...this.plan, setups});
@@ -1827,7 +1835,7 @@ export class StepPanel {
     const inches = isInchMode();
 
     // 1. One-line summary; tapping it expands the editor
-    const summaryText = `${describeOrientation(setup)} \u00b7 ${ev.originRefError ? describeOrigin(setup, stock.shape) : ev.zeroAt} \u00b7 Holding: not set`;
+    const summaryText = `${describeOrientation(setup)} \u00b7 ${ev.originRefError ? describeOrigin(setup, stock.shape) : ev.zeroAt} \u00b7 ${describeHolding(setup.holding, inches)}`;
     const summaryLabel = panel('', setupSummaryTextClass, summaryText);
     summaryLabel.title = summaryText;
     const summary = panel('cam-setup-summary', setupSummaryClass, [
@@ -1965,7 +1973,11 @@ export class StepPanel {
     removeBtn.disabled = this.plan.setups.length <= 1 || usedByOp;
     const actionsRow = panel('cam-setup-actions', setupActionsRowClass, [addBtn, removeBtn]);
 
-    this.setupPane.replaceChildren(orientCard, originCard, actionsRow);
+    // workholding, read-only: the agent sets it ([R191], [R196])
+    const holdingText = describeHolding(setup.holding, inches);
+    const holdingLine = panel('cam-setup-holding', hintTextClass,
+        `${holdingText.startsWith('Holding:') ? holdingText : `Holding: ${holdingText}`} (set by the CAM Assistant)`);
+    this.setupPane.replaceChildren(orientCard, originCard, holdingLine, actionsRow);
     this.setupPane.style.display = this.setupExpanded ? '' : 'none';
 
     // read-only origin references and probing steps ([R185])
@@ -4236,3 +4248,16 @@ const setupNumInputClass = cssClass("camSetupNumInput", css`
   font-size: 1.35rem;
   font-variant-numeric: tabular-nums;
 `)
+
+/** Bottom (work Z) of the drawn starting stock: the in-process solid's lowest point, else the placed stock's ([R191]). */
+function solidBottomZ(ev: EvaluatedSetup, solid: StockSolidMesh | undefined): number {
+  if (!solid || solid.positions.length < 9) return ev.workStockBounds.min[2];
+  const uZ = ev.basis[2];
+  const pos = solid.positions;
+  let min = Infinity;
+  for (let i = 0; i < pos.length; i += 3) {
+    const z = pos[i] * uZ[0] + pos[i + 1] * uZ[1] + pos[i + 2] * uZ[2];
+    if (z < min) min = z;
+  }
+  return min - ev.originOriented[2];
+}

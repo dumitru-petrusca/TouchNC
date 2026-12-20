@@ -12,9 +12,9 @@
 | [U64] | STEP model & face inspector | `#step-setup` | [R96], [R98], [R99], [R101], [R103], [R111], [R178] |
 | [U65] | (removed 2026-12-20: replaced by [U86]) |  |  |
 | [U68] | Setup tab: header and operation cards | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R118], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153], [R158], [R172] |
-| [U69] | CAM setup editor (expanded setup header) | `#cam-setup-pane` | [R114], [R192], [R194] |
+| [U69] | CAM setup editor (expanded setup header) | `#cam-setup-pane`, `#cam-setup-holding` | [R114], [R191], [R192], [R194] |
 | [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125], [R192], [R204] |
-| [U86] | CAM setup tabs | `#cam-tab-setup-<n>`, `#cam-tab-inspect`, `#cam-setup-header`, `#cam-setup-summary`, `#cam-setup-start` | [R98], [R100], [R185], [R192], [R193], [R194], [R204], [R205], [R206] |
+| [U86] | CAM setup tabs | `#cam-tab-setup-<n>`, `#cam-tab-inspect`, `#cam-setup-header`, `#cam-setup-summary`, `#cam-setup-start` | [R98], [R100], [R185], [R191], [R192], [R193], [R194], [R204], [R205], [R206] |
 | [U87] | Stock button & dialog | `#step-stock`, `#cam-stock-dialog`, `#cam-stock-dialog-close` | [R114], [R188], [R195] |
 
 ## Behavior
@@ -298,12 +298,13 @@
 - [R112] The agent edits setups without confirmation: `get_setups` (the shared stock, then each
   setup with the stock as placed in it, [R189]); `set_setup` (create or update by name: up axis or
   `upFaceId`, rotation, `tiltAxis` (`X`/`Y`) and `tiltDeg` (`−45`–`45`, the tool description says
-  when to use it and that the program has no `G68`), optional origin XY/Z; no stock parameters,
-  [R196]); `set_origin` (XY corner, edge centre or `centre`, and Z, plus origin references,
+  when to use it and that the program has no `G68`), optional origin XY/Z, `holding` ([R207]); no
+  stock parameters, [R196]); `set_origin` (XY corner, edge centre or `centre`, and Z, plus origin references,
   [R184]); `remove_setup`. Invalid values, unknown IDs, non-planar up faces, a corner or edge-centre
   origin on cylinder or tube stock, a tilt outside `±45°` or a non-zero `tiltDeg` with no tilt axis,
   and removing the last setup or one an operation uses return `{ error }` and change nothing. The
-  context summary names the stock, then each setup, its orientation and its origin.
+  context summary names the stock, then each setup, its orientation, its origin and its holding
+  when set.
   - [E50] ([R112]): `set_setup {name: "Setup 2", upFaceId: 4}` adds [E48]'s setup;
     `set_origin {setup: "Setup 1", xy: "front-left"}` puts face `#6`'s centroid at work
     `X2.5 Y5 Z0`; `remove_setup "Setup 1"` while an operation uses it returns `{ error }`.
@@ -454,17 +455,58 @@
 - [R201] A setup's request keys ([R119], [R133]) include the key of the earlier setups it starts
   from (none for the first setup or when no earlier setup has operations), so its cached previews,
   verdicts and cycle times are invalidated when an earlier setup's operations or the stock change.
-- [R191] (planned) Workholding: each setup records how the part is held: `vise` with the two
-  clamped model faces (or stock sides) and the jaw height (`mm`), or `other` with a note. Below the
-  jaw top the clamped sides are keep-out: an operation whose toolpath enters them is refused with
-  `Toolpath enters the vise jaws in <setup>`. [U63] draws the jaws in the setup view.
+- [R191] Workholding: each setup may record how the part is held (absent = `Holding: not set`):
+  `vise` with two clamped faces (planar model face ids, or sides of the placed stock in the setup's
+  work frame `stock:+X`, `stock:-X`, `stock:+Y`, `stock:-Y`), the jaw height `jawHeightMm`, and
+  optional `jawWidthMm` (along the faces) and `jawDepthMm` (drawing only, default `10`); or `other`
+  with a note. The jaw top is `jawHeightMm` above the bottom of the setup's starting stock ([R190]):
+  its bounding box in work coordinates as sent with the request (the placed stock's in [U63] until
+  the starting solid is drawn). Below the jaw top, the half-space outside each clamped face (within
+  `jawWidthMm`/2 either side of the face's centroid when set) is keep-out. The setup header shows
+  the holding ([R192]); [U63] draws the jaws in the setup view (not under `Inspect`) as two
+  translucent grey blocks against the clamped faces, `jawDepthMm` thick, over the jaw width (else
+  the stock's extent plus `5 mm` each side), from the stock bottom up to the jaw top. The plan
+  stores the holding with its setup ([R120]); `Add setup` copies it ([R194]).
+  - [E145] ([R191], [R192], [U63]): on `rounded-cube.step` the agent's
+    `set_setup {name: "Setup 1", holding: {kind: "vise", clampFaces: ["<−X face>", "<+X face>"],
+    jawHeightMm: 4}}` makes the summary read `+Z · centre, stock top · Vise on faces #a/#b, jaws 4 mm`
+    and the expanded header `Holding: Vise on faces #a/#b, jaws 4 mm (set by the CAM Assistant)`;
+    [U63] draws two jaw blocks from `Z-10` to `Z-6`; `Inspect` draws none; tapping `+X` up in the
+    orientation editor clears the holding (the faces are no longer vertical).
+- [R207] `set_setup` takes `holding` (`{kind: "none"}` or `null` clears it) and validates it against
+  the setup as changed: clamp faces exist and are planar, their normals are horizontal in the setup's
+  frame and anti-parallel within `1°`, they face away from each other, and `0 < jawHeightMm <` the
+  part's height in the setup; otherwise `{ error }` and nothing changes. A `set_setup` orientation
+  change that the stored vise no longer fits is refused unless a new `holding` comes with it; the
+  same change in the orientation editor ([R114]) clears the holding. `get_setups` reports the
+  holding (with `summary`, the jaw top's work Z and the keep-out rule), `get_plan` and the context
+  summary its header text. Loading drops a malformed holding or one the setup no longer fits.
+  - [E146] ([R207], [R191]): on `cube-10x10.stp`, `clampFaces` `[−X face, +X face]` with jaws `5`
+    gives `get_setups` `jawTopWorkZ: -5`; `[+X, +Z]` (not vertical), `[+X, +Y]` or
+    `["stock:+X", "stock:+Y"]` (not opposite), an unknown face, jaws `10` (the part is `10 mm` high)
+    or `0` return `{ error }`; `upAxis: "+X"` alone then returns `The holding no longer fits…`.
+- [R208] Native generation ([R159], including the native ops of a hybrid request and the FreeCAD op
+  bodies it splits) refuses an operation whose toolpath enters the keep-out of [R191]: a move whose
+  tool (a cylinder of the tool radius from the tip up) reaches below the jaw top while overlapping
+  it by more than `0.01 mm` (arcs, helices and `G81`–`G83` included). The operation gets status
+  `error` with [M29], reported like other generation errors (op result, `Generate G-code`,
+  `Verify` and `simulate_operations`; an earlier setup refused this way makes later setups start
+  from the full stock, [M28]). The engines do not plan around the jaws: the keep-out only refuses
+  (the agent then lowers the jaw height, clamps other faces or limits the depth). A FreeCAD-only
+  request is not checked. The holding's keep-out is part of every request's cache key ([R133]).
+  - [E147] ([R208], [M29]): `cube-10x10.stp` clamped on its `±X` faces with jaws `5` (jaw top
+    `Z-5`): an outside contour of the four walls with a `6 mm` flat endmill to the bottom is refused
+    with `Outline: Toolpath enters the vise jaws in Setup 1`; the same contour with `depthMm: 4`
+    generates, and so does the full-depth one without a holding.
 - [R192] [U86] shows one tab per setup in plan order, labelled with its name and work offset
   (`Setup 2 (G55)`; from four setups `S2 G55`, the full label as tooltip; tabs that do not fit
   scroll sideways), then `Inspect`, always in view; the active setup's tab is selected by default. A
   setup tab lists that setup's operation cards ([R108]) under a header `#cam-setup-header`: a
-  one-line summary `#cam-setup-summary` (work offset, orientation, origin, `Holding: not set` until
-  [R191]), the origin references and probing steps ([R185]) and `Generate G-code` ([R116]); tapping
-  the summary expands or collapses the orientation and origin editor of [R114] (no stock controls).
+  one-line summary `#cam-setup-summary` (work offset, orientation, origin, holding: `Vise on faces
+  #3/#5, jaws 8 mm`, `Vise on stock −X/+X, …`, `Holding: <note>` or `Holding: not set`, [R191]),
+  the origin references and probing steps ([R185]) and `Generate G-code` ([R116]); tapping the
+  summary expands or collapses the orientation and origin editor of [R114] (no stock controls) with
+  a read-only holding line `#cam-setup-holding` (`Holding: … (set by the CAM Assistant)`).
 - [R204] The agent dock ([U66]) is shown under the tab content on every sub-tab of [U86], including
   `Inspect`. Tabs follow the plan: a setup the agent adds or removes adds or removes its tab, and a
   setup the agent creates or edits becomes the active one (the shown sub-tab stays).
@@ -515,8 +557,9 @@
   (1) the stock (`set_stock`: `shape`, `mode`, `axis` (`X`/`Y`/`Z` or signed), margins, fixed
   `lengthMm`/`widthMm`/`diameterMm`/`innerDiameterMm`/`heightMm`; a size implies `fixed`; fields
   left out keep their values); (2) the setups needed to reach every feature, each with
-  orientation, origin (references for second and later setups, [R184]) and the reason (holding,
-  [R191], is planned); (3) the operations of each setup. `set_setup` refuses stock parameters
+  orientation, origin (references for second and later setups, [R184]), holding ([R191], [R207]:
+  every setup, with how to clamp it in the reply: which faces go against the jaws, the jaw height
+  and the parallels needed) and the reason; (3) the operations of each setup. `set_setup` refuses stock parameters
   naming `set_stock`; `add_operation` and `set_plan` refuse a new operation without `setup` when the
   plan has more than one setup. `get_plan` and the context summary report the stock; round stock
   puts every setup's XY origin at `centre`. Any stage can be redone by asking, and later stages are

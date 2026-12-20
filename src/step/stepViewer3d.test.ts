@@ -221,6 +221,31 @@ describe('StepViewer3D (stepViewer3d.ts)', () => {
     viewer.dispose();
   });
 
+  test('[E145] [R191] [U63] the setup view draws the vise jaws as two translucent blocks', async () => {
+    const occt = await occtImportJs();
+    const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));
+    const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'cube-10x10.stp', 'local');
+    const {defaultSetup, defaultStock, evaluateSetup} = require('../cam/camSetup');
+    const {jawBoxesModel} = require('../cam/camHolding');
+    const setup = {...defaultSetup(), holding: {kind: 'vise', clampFaces: ['stock:-X', 'stock:+X'], jawHeightMm: 4}};
+    const ev = evaluateSetup(setup, model, defaultStock());
+    const container = document.createElement('div');
+    const viewer = new StepViewer3D(container);
+    viewer.setModel(model);
+    viewer.setSetupOverlay(ev, undefined, jawBoxesModel(setup, model, ev));
+    const scene = (viewer as any).scene;
+    const jaws = scene.getObjectByName('cam-setup-jaws');
+    expect(jaws).toBeDefined();
+    const blocks = jaws.children.filter((c: any) => c.name == 'cam-setup-jaw');
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].material.transparent).toBe(true);
+    expect(blocks[0].geometry.getAttribute('position').count).toBe(8);
+    // without jaws (or after clearing the overlay) there are none
+    viewer.setSetupOverlay(ev);
+    expect(scene.getObjectByName('cam-setup-jaws')).toBeUndefined();
+    viewer.dispose();
+  });
+
   test('[R101] capturePngBase64(view) renders the requested angle without moving the on-screen camera', async () => {
     const occt = await occtImportJs();
     const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));

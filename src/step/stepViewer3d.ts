@@ -439,7 +439,7 @@ export class StepViewer3D implements SimViewer {
    * view ([R111]). `stockSolid` (model coordinates) replaces the shared stock primitive, e.g. the
    * setup's in-process starting stock ([R190]).
    */
-  setSetupOverlay(ev: EvaluatedSetup | undefined, stockSolid?: StockSolidMesh) {
+  setSetupOverlay(ev: EvaluatedSetup | undefined, stockSolid?: StockSolidMesh, jaws?: Array<Array<[number, number, number]>>) {
     this.clearSetupOverlay();
     this.setupUpAxis = ev ? ev.basis[2] : [0, 0, 1];
     if (!ev) {
@@ -506,6 +506,32 @@ export class StepViewer3D implements SimViewer {
     stockGroup.visible = !this.simActive;
     this.setupStockGroup = stockGroup;
     this.setupOverlayGroup.add(stockGroup);
+
+    // Vise jaws ([R191]): translucent blocks from 8 model-space corners each (corner i: bit 2 =
+    // outward depth, bit 1 = along the face, bit 0 = up)
+    if (jaws && jaws.length > 0) {
+      const jawGroup = new THREE.Group();
+      jawGroup.name = 'cam-setup-jaws';
+      const quads = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
+      for (const corners of jaws) {
+        if (corners.length != 8) continue;
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(corners.flat()), 3));
+        geom.setIndex(quads.flatMap(([a, b, c, d]) => [a, b, c, a, c, d]));
+        geom.computeVertexNormals();
+        const mesh = new THREE.Mesh(geom, new THREE.MeshBasicMaterial({
+          color: 0x64748b, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide,
+        }));
+        mesh.name = 'cam-setup-jaw';
+        mesh.renderOrder = 2;
+        jawGroup.add(mesh);
+        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geom, 1),
+            new THREE.LineBasicMaterial({color: 0x334155, transparent: true, opacity: 0.8}));
+        edges.renderOrder = 3;
+        jawGroup.add(edges);
+      }
+      this.setupOverlayGroup.add(jawGroup);
+    }
 
     // Origin axis triad (X red, Y green, Z blue, labelled X, Y, Z)
     const triadGroup = new THREE.Group();

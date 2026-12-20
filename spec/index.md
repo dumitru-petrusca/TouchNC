@@ -52,12 +52,12 @@ yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
 Next U: 88
-Next R: 207
-Next E: 145
+Next R: 209
+Next E: 148
 Next F: 5
 Next N: 6
 Next C: 9
-Next M: 29
+Next M: 30
 Next P: 9
 Next B: 15
 Next D: 14

@@ -2,6 +2,7 @@ import {formatStepLength, StepModel} from '../step/stepModel';
 import {
   cloneOriginRefs, describeOriginOffset, describeOriginRefs, OriginRefs, solveOriginRefs,
 } from './originRefs';
+import {cloneHolding, SetupHolding} from './camHolding';
 
 /**
  * CAM setups and work coordinate systems ([R109]-[R114]).
@@ -116,6 +117,8 @@ export interface CamSetup {
   originZ: OriginZ
   /** Origin defined by model features; absent means the stock-box origin ([R182]). */
   originRefs?: OriginRefs
+  /** How the part is held (vise jaws or a note); absent means not set ([R191]). */
+  holding?: SetupHolding
 }
 
 export interface OrientedBounds {
@@ -329,6 +332,7 @@ export function cloneSetup(src: CamSetup, name: string): CamSetup {
     originXY: src.originXY,
     originZ: src.originZ,
     ...(src.originRefs ? {originRefs: cloneOriginRefs(src.originRefs)} : {}),
+    ...(src.holding ? {holding: cloneHolding(src.holding)} : {}),
   };
 }
 

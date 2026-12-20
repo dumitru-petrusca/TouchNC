@@ -780,6 +780,61 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(tabIds()).toEqual(['cam-tab-setup-1', 'cam-tab-inspect']);
   });
 
+  test('[E145] [R191] [R192] [U86] [U63] the agent sets a vise: the header shows it, the expanded header has a read-only line, the setup view draws two jaws; an orientation edit it no longer fits clears it', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    setStepParserForTests(async () => roundedOcctResult);
+    mountCam();
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 3; i++) await flush();
+    const model = lastViewer.setModel.mock.calls[0][0];
+    const fx = model.faces.find((f: any) => f.normal && f.normal[0] > 0.99).id;
+    const fmx = model.faces.find((f: any) => f.normal && f.normal[0] < -0.99).id;
+
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      calls++;
+      const out = calls == 1
+          ? [{type: 'function_call', id: 'h1', name: 'set_setup', arguments: {name: 'Setup 1', holding: {kind: 'vise', clampFaces: [String(fmx), String(fx)], jawHeightMm: 4}}}]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Done.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `t${calls}`, steps: out})};
+    }) as any;
+    try {
+      (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Clamp it';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    const summary = document.getElementById('cam-setup-summary')!;
+    expect(summary.textContent).toContain(`+Z \u00b7 centre, stock top \u00b7 Vise on faces #${fmx}/#${fx}, jaws 4 mm`);
+    expect(summary.textContent).not.toContain('Holding: not set');
+    summary.click();
+    expect(document.getElementById('cam-setup-holding')!.textContent).toBe(`Holding: Vise on faces #${fmx}/#${fx}, jaws 4 mm (set by the CAM Assistant)`);
+    // [U63]: two jaw boxes of 8 corners each, from the stock bottom (Z-10) up to the jaw top (Z-6)
+    const call = lastViewer.setSetupOverlay.mock.calls.at(-1);
+    const jaws = call[2];
+    expect(jaws).toHaveLength(2);
+    expect(jaws[0]).toHaveLength(8);
+    const zs = jaws.flat().map((c: number[]) => call[0].modelToWork(c)[2]);
+    expect(Math.min(...zs)).toBeCloseTo(-10, 6);
+    expect(Math.max(...zs)).toBeCloseTo(-6, 6);
+    // Inspect draws no jaws
+    (document.getElementById('cam-tab-inspect') as HTMLButtonElement).click();
+    expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[2]).toBeUndefined();
+    (document.getElementById('cam-tab-setup-1') as HTMLButtonElement).click();
+
+    // turning the part +X up makes the clamped faces horizontal: the holding is cleared
+    (document.querySelector('#cam-setup-orient [data-up-axis="+X"]') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('Holding: not set');
+    expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[2]).toBeUndefined();
+  });
+
   test('[E143] [R195] [U87] the Stock button opens the shared stock dialog, which shows the stock in model coordinates while open', async () => {
     setStepParserForTests(async () => roundedOcctResult);
     mountCam();

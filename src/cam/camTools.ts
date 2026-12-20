@@ -20,6 +20,7 @@ import {
   PlanEnvironment, PlanOperation, PlanResult, planForAgent, removeOperation, removeSetup, setOrigin, setPlan,
   describeStock, setSetup, setStock, setupForAgent, setupsForAgent, updateOperation, updatePlanInfo,
 } from './machiningPlan';
+import {describeHolding} from './camHolding';
 import type {OpSimOutcome} from './camGenerator';
 
 /**
@@ -296,13 +297,13 @@ function setupToolDeclarations(): CamToolDeclaration[] {
     {
       type: 'function',
       name: 'get_setups',
-      description: 'Return the shared stock and all machining setups (work offset, up axis or face, rotation, tilt, work origin, the shared stock as placed in the setup and its bounds and the model bounds in work coordinates, origin references and probing steps) and which setup is active.',
+      description: 'Return the shared stock and all machining setups (work offset, up axis or face, rotation, tilt, work origin, the shared stock as placed in the setup and its bounds and the model bounds in work coordinates, origin references and probing steps, workholding) and which setup is active.',
       parameters: {type: 'object', properties: {}},
     },
     {
       type: 'function',
       name: 'set_setup',
-      description: 'Create or update a machining setup by name (no confirmation required): how the shared stock (set_stock) is turned and zeroed on the machine. The work offset is assigned by position (Setup 1 = G54 ... 6th = G59, at most 6 setups; removing one renumbers the later ones) and cannot be chosen. Specify upAxis (+Z/-Z/+X/-X/+Y/-Y) or upFaceId (a planar face whose outward normal becomes +Z and whose plane becomes Z0), rotationDeg (0/90/180/270), optional tiltAxis/tiltDeg (part clamped at an angle, e.g. on a sine plate), and optionally originXY/originZ. Takes no stock parameters (use set_stock).',
+      description: 'Create or update a machining setup by name (no confirmation required): how the shared stock (set_stock) is turned and zeroed on the machine. The work offset is assigned by position (Setup 1 = G54 ... 6th = G59, at most 6 setups; removing one renumbers the later ones) and cannot be chosen. Specify upAxis (+Z/-Z/+X/-X/+Y/-Y) or upFaceId (a planar face whose outward normal becomes +Z and whose plane becomes Z0), rotationDeg (0/90/180/270), optional tiltAxis/tiltDeg (part clamped at an angle, e.g. on a sine plate), optionally originXY/originZ, and holding (how the part is clamped: vise jaws on two opposite faces, or another method). Takes no stock parameters (use set_stock).',
       parameters: {
         type: 'object',
         properties: {
@@ -314,6 +315,18 @@ function setupToolDeclarations(): CamToolDeclaration[] {
           tiltDeg: {type: 'number', description: `Free tilt in degrees (-${MAX_TILT_DEG} to ${MAX_TILT_DEG}, decimals allowed, 0 = no tilt): the part is turned by this angle about tiltAxis (right-hand rule), as when clamped on a sine plate or angle vise. Use it when angled faces or holes (e.g. an end face slanted 10° with holes parallel to it) should become vertical or horizontal so a normal contour/drill/bore/pocket cuts them. A direction (x, y, z) of the untilted setup frame becomes, for Y: (x·cos + z·sin, y, −x·sin + z·cos); for X: (x, y·cos − z·sin, y·sin + z·cos); e.g. a hole axis (−sin 10°, 0, cos 10°) becomes +Z with tiltAxis Y, tiltDeg 10. The shared stock is turned with the part (its bounding box sets the stock-box origins). The G-code has no G68: the tilt is in the toolpath, and the operator must clamp the part at the same angle.`},
           originXY: {type: 'string', enum: [...ORIGIN_XY_OPTIONS], description: 'Optional XY origin on the placed stock\'s bounding box (as set_origin xy).'},
           originZ: {type: 'string', enum: [...ORIGIN_Z_OPTIONS], description: 'Optional Z0 plane (as set_origin z).'},
+          holding: {
+            type: 'object',
+            description: 'How the part is held in this setup ({kind: "none"} clears it). Vise: {kind: "vise", clampFaces: [a, b], jawHeightMm, optional jawWidthMm, jawDepthMm}: two opposite planar faces the jaws grip, each a model face id or a side of the placed stock in this setup (stock:+X, stock:-X, stock:+Y, stock:-Y); their normals must be horizontal in this setup and opposite within 1 degree, facing away from each other; jawHeightMm is the gripped height above the bottom of the setup\'s stock (> 0 and below the part\'s height in this setup). Below the jaw top the volume outside each clamped face is keep-out: an operation whose toolpath enters it is refused. Other: {kind: "other", note} (e.g. "double-sided tape", "soft jaws", "fixture plate with 2 M6 screws").',
+            properties: {
+              kind: {type: 'string', enum: ['vise', 'other', 'none']},
+              clampFaces: {type: 'array', items: {type: 'string'}, description: 'Exactly two: face ids (e.g. "3") or stock sides (stock:+X, stock:-X, stock:+Y, stock:-Y).'},
+              jawHeightMm: {type: 'number', description: 'Jaw height gripping the part, mm, from the bottom of the setup\'s stock.'},
+              jawWidthMm: {type: 'number', description: 'Optional jaw width along the clamped faces, mm (omit when the jaws are wider than the part).'},
+              jawDepthMm: {type: 'number', description: 'Optional jaw thickness for drawing, mm (default 10).'},
+              note: {type: 'string', description: 'For kind "other": how the part is held.'},
+            },
+          },
         },
         required: ['name'],
       },
@@ -717,7 +730,7 @@ export function buildCamContextSummary(ctx: CamAgentContext): string {
   if (setups.length > 0) {
     const activeName = ctx.activeSetupName ?? setups[0].name;
     const summary = setups.map(s =>
-        `${s.name}${s.name == activeName ? ' [active]' : ''} (${s.wcs}, up ${describeOrientation(s)}, zero at ${ctx.model && s.originRefs ? evaluateSetup(s, ctx.model, ctx.plan.stock).zeroAt : describeOrigin(s, ctx.plan.stock.shape)})`,
+        `${s.name}${s.name == activeName ? ' [active]' : ''} (${s.wcs}, up ${describeOrientation(s)}, zero at ${ctx.model && s.originRefs ? evaluateSetup(s, ctx.model, ctx.plan.stock).zeroAt : describeOrigin(s, ctx.plan.stock.shape)}${s.holding ? `, ${describeHolding(s.holding)}` : ''})`,
     ).join('; ');
     lines.push(`Stock (shared by all setups): ${describeStock(ctx.plan.stock, ctx.model)}`);
     lines.push(`Setups: ${summary}`);

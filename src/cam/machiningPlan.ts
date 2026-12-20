@@ -11,6 +11,7 @@ import {
   withIndexWcs,
 } from './camSetup';
 import {cleanReason, parseAgentRefs, parseOffset, refLabel} from './originRefs';
+import {describeHolding, holdingError, holdingForAgent, parseAgentHolding} from './camHolding';
 import {probingStepTexts} from './originProbe';
 
 /**
@@ -803,6 +804,18 @@ export function setSetup(plan: MachiningPlan, args: Record<string, unknown>, env
         throw new Error(`The origin references no longer solve after this change: ${err} Clear them (set_origin clearRefs) or set new ones first.`);
       }
     }
+    // workholding ([R191]): validated against the setup as changed; null clears it
+    if (args.holding !== undefined) {
+      if (args.holding === null || (typeof args.holding == 'object' && (args.holding as Record<string, unknown>).kind == 'none')) delete base.holding;
+      else base.holding = parseAgentHolding(args.holding, model);
+    }
+    if (base.holding) {
+      const err = holdingError(base, model, evaluateSetup(base, model, plan.stock));
+      if (err) {
+        throw new Error(args.holding !== undefined ? err
+            : `The holding no longer fits after this change: ${err} Pass a new holding (or holding: null) with the change.`);
+      }
+    }
     if (existingIdx >= 0) {
       setups[existingIdx] = base;
     } else {
@@ -970,6 +983,7 @@ export function setupForAgent(setup: CamSetup, model: StepModel | undefined, sto
     originXY: round ? 'centre' : setup.originXY,
     originZ: setup.up.kind == 'face' ? `Face #${setup.up.faceId}` : setup.originZ,
     zeroAt: describeOrigin(setup, stock.shape),
+    holding: holdingForAgent(setup, undefined, undefined),
   };
   if (model) {
     const ev = evaluateSetup(setup, model, stock);
@@ -984,6 +998,7 @@ export function setupForAgent(setup: CamSetup, model: StepModel | undefined, sto
     base.workModelBoundsMm = {min: rVec(ev.workModelBounds.min), max: rVec(ev.workModelBounds.max)};
     base.workStockBoundsMm = {min: rVec(ev.workStockBounds.min), max: rVec(ev.workStockBounds.max)};
     base.zeroAt = ev.zeroAt;
+    base.holding = holdingForAgent(setup, model, ev);
     if (setup.originRefs) {
       base.originRefs = {
         refs: setup.originRefs.refs.map(r => ({
@@ -1027,6 +1042,7 @@ export function planForAgent(plan: MachiningPlan, model?: StepModel) {
       tiltDeg: tiltDeg(s),
       orientation: describeOrientation(s),
       zeroAt: s.originRefs ? 'origin references (see get_setups)' : describeOrigin(s, plan.stock.shape),
+      holding: describeHolding(s.holding),
     })),
     operationCount: plan.operations.length,
     operations: plan.operations.map((op, i) => ({position: i + 1, ...op})),
