@@ -27,7 +27,9 @@ export function isRoundStock(shape: StockShape): boolean {
 export const STOCK_MODES = ['auto', 'fixed'] as const;
 export type StockMode = typeof STOCK_MODES[number];
 
-export const ORIGIN_XY_OPTIONS = ['front-left', 'front-right', 'back-left', 'back-right', 'centre'] as const;
+export const ORIGIN_XY_OPTIONS = [
+  'front-left', 'front-right', 'back-left', 'back-right', 'centre', 'back', 'front', 'left', 'right',
+] as const;
 export type OriginXY = typeof ORIGIN_XY_OPTIONS[number];
 
 export const ORIGIN_Z_OPTIONS = ['stock-top', 'model-top', 'stock-bottom'] as const;
@@ -311,6 +313,10 @@ export function describeOriginXY(xy: OriginXY): string {
     case 'back-left': return 'back-left corner';
     case 'back-right': return 'back-right corner';
     case 'centre': return 'centre';
+    case 'back': return 'back edge centre';
+    case 'front': return 'front edge centre';
+    case 'left': return 'left edge centre';
+    case 'right': return 'right edge centre';
   }
 }
 
@@ -533,6 +539,10 @@ export function evaluateSetup(setup: CamSetup, model: StepModel): EvaluatedSetup
     case 'back-left': ox = sMinX; oy = sMaxY; break;
     case 'back-right': ox = sMaxX; oy = sMaxY; break;
     case 'centre': ox = (sMinX + sMaxX) / 2; oy = (sMinY + sMaxY) / 2; break;
+    case 'back': ox = (sMinX + sMaxX) / 2; oy = sMaxY; break;
+    case 'front': ox = (sMinX + sMaxX) / 2; oy = sMinY; break;
+    case 'left': ox = sMinX; oy = (sMinY + sMaxY) / 2; break;
+    case 'right': ox = sMaxX; oy = (sMinY + sMaxY) / 2; break;
   }
 
   let oz: number;

@@ -307,12 +307,12 @@ function setupToolDeclarations(): CamToolDeclaration[] {
     {
       type: 'function',
       name: 'set_origin',
-      description: 'Set the work coordinate origin (X0 Y0 Z0) of a setup. Box stock allows any corner (front-left, front-right, back-left, back-right) or centre; cylinder and tube stock allow centre only. Z0 is stock-top, model-top or stock-bottom (unless up is a face, which fixes Z0 to that face).',
+      description: 'Set the work coordinate origin (X0 Y0 Z0) of a setup. Box stock allows any corner (front-left, front-right, back-left, back-right), any edge centre (back, front, left, right: the middle of that stock side) or centre; cylinder and tube stock allow centre only. Z0 is stock-top, model-top or stock-bottom (unless up is a face, which fixes Z0 to that face).',
       parameters: {
         type: 'object',
         properties: {
           setup: {type: 'string', description: 'Setup name (default: active setup).'},
-          xy: {type: 'string', enum: [...ORIGIN_XY_OPTIONS], description: 'XY origin on the stock (corners only for box stock; centre for box, cylinder, or tube).'},
+          xy: {type: 'string', enum: [...ORIGIN_XY_OPTIONS], description: 'XY origin on the stock (corners and edge centres only for box stock; centre for box, cylinder, or tube).'},
           z: {type: 'string', enum: [...ORIGIN_Z_OPTIONS], description: 'Z0 reference plane (not allowed when up is a planar face).'},
         },
       },

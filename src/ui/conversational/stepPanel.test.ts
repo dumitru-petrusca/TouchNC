@@ -621,6 +621,40 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect((document.getElementById('cam-setup-select') as HTMLSelectElement).options).toHaveLength(1);
   });
 
+  test('[E119] [R114] [R110] box stock origin grid has 9 buttons: corners, edge centres and centre in 3x3 order', async () => {
+    setStepParserForTests(async () => roundedOcctResult);
+    mountCam();
+
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 3; i++) await flush();
+
+    (document.getElementById('cam-tab-inspect') as HTMLButtonElement).click();
+    const model = lastViewer.setModel.mock.calls[0][0];
+    lastSelectionCb!({faces: [model.faces[5]], edges: []});
+
+    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+    const setupPane = document.getElementById('cam-setup-pane')!;
+    const buttons = Array.from(setupPane.querySelectorAll<HTMLButtonElement>('[data-origin-xy]'));
+    expect(buttons.map(b => b.dataset.originXy)).toEqual([
+      'back-left', 'back', 'back-right',
+      'left', 'centre', 'right',
+      'front-left', 'front', 'front-right',
+    ]);
+    expect(buttons.map(b => b.textContent)).toEqual([
+      'Back-left', 'Back', 'Back-right',
+      'Left', 'Centre', 'Right',
+      'Front-left', 'Front', 'Front-right',
+    ]);
+
+    // Back edge centre -> face #6 centroid at work X-2.5 Y-5 Z0
+    (setupPane.querySelector('[data-origin-xy="back"]') as HTMLButtonElement).click();
+    expect(document.getElementById('step-face-info')!.textContent).toContain('CentroidX-2.500 Y-5.000 Z0.000');
+  });
+
   test('[E53] [R116] [R115] Generate G-code button shows only in Electron, sends contour plan, and opens Program tab', async () => {
     (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
     for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';

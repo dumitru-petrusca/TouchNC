@@ -1876,13 +1876,13 @@ export class StepPanel {
         ? panel('', setupSeg1Class, [xyBtn('centre', setup.stock.shape == 'tube' ? 'Centre (tube axis)' : 'Centre (cylinder axis)')])
         : panel('', setupOriginGridClass, [
           xyBtn('back-left', 'Back-left'),
-          panel('', setupGridSpacerClass),
+          xyBtn('back', 'Back'),
           xyBtn('back-right', 'Back-right'),
-          panel('', setupGridSpacerClass),
+          xyBtn('left', 'Left'),
           xyBtn('centre', 'Centre'),
-          panel('', setupGridSpacerClass),
+          xyBtn('right', 'Right'),
           xyBtn('front-left', 'Front-left'),
-          panel('', setupGridSpacerClass),
+          xyBtn('front', 'Front'),
           xyBtn('front-right', 'Front-right'),
         ]);
 
@@ -3838,10 +3838,6 @@ const setupOriginGridClass = cssClass("camSetupOriginGrid", css`
   padding: 6px;
   border: 1px dashed var(--border);
   border-radius: 5px;
-`)
-
-const setupGridSpacerClass = cssClass("camSetupGridSpacer", css`
-  min-height: 10px;
 `)
 
 const setupSubLabelClass = cssClass("camSetupSubLabel", css`

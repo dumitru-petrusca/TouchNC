@@ -623,7 +623,10 @@ function parseStockMode(v: unknown): StockMode {
 function parseOriginXY(v: unknown): OriginXY {
   if (typeof v != 'string') throw new Error(`xy must be one of: ${ORIGIN_XY_OPTIONS.join(', ')}.`);
   let s = v.trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/-corner$/, '');
-  if (s == 'center') s = 'centre';
+  if (s == 'center' || s == 'middle') s = 'centre';
+  // Edge-centre aliases: 'back-centre', 'centre-back', 'back-edge', 'back-edge-centre', ... ([R110]).
+  const edge = /^(?:(?:centre|center|middle|mid)-(?:of-)?(?:the-)?)?(back|front|left|right)(?:-edge)?(?:-(?:centre|center|middle|mid))?(?:-edge)?$/.exec(s);
+  if (edge) s = edge[1];
   if (!(ORIGIN_XY_OPTIONS as readonly string[]).includes(s)) {
     throw new Error(`xy must be one of: ${ORIGIN_XY_OPTIONS.join(', ')}.`);
   }
@@ -710,7 +713,7 @@ export function setSetup(plan: MachiningPlan, args: Record<string, unknown>, env
     if (args.originXY !== undefined || args.xy !== undefined) {
       const xy = parseOriginXY(args.originXY ?? args.xy);
       if (isRoundStock(base.stock.shape) && xy != 'centre') {
-        throw new Error(`${base.stock.shape == 'tube' ? 'Tube' : 'Cylinder'} stock origin must be "centre" (corners are only available for box stock).`);
+        throw new Error(`${base.stock.shape == 'tube' ? 'Tube' : 'Cylinder'} stock origin must be "centre" (corners and edge centres are only available for box stock).`);
       }
       base.originXY = xy;
     } else if (isRoundStock(base.stock.shape) && !isRoundStock(prevShape)) {
@@ -757,7 +760,7 @@ export function setOrigin(
     if (rawXY !== undefined) {
       const xy = parseOriginXY(rawXY);
       if (isRoundStock(next.stock.shape) && xy != 'centre') {
-        throw new Error(`${next.stock.shape == 'tube' ? 'Tube' : 'Cylinder'} stock origin must be "centre" (corners are only available for box stock).`);
+        throw new Error(`${next.stock.shape == 'tube' ? 'Tube' : 'Cylinder'} stock origin must be "centre" (corners and edge centres are only available for box stock).`);
       }
       next.originXY = xy;
     }

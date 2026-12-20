@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {buildStepModel, OcctResult, StepModel} from '../step/stepModel';
 import {
-  computeBasis, defaultSetup, evaluateSetup, formatStockSize, guessSetupForModel,
+  computeBasis, defaultSetup, describeOriginXY, evaluateSetup, formatStockSize, guessSetupForModel,
 } from './camSetup';
 import {
   addOperation, addSetupCopy, emptyPlan, PlanEnvironment, removeSetup, setOrigin, setPlan, setSetup,
@@ -227,6 +227,39 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
       expect(cross[1]).toBeCloseTo(uz[1], 6);
       expect(cross[2]).toBeCloseTo(uz[2], 6);
     }
+  });
+
+  test('[E119] [R110] [R112] box stock edge-centre origins put X0 Y0 at the middle of the back, front, left and right sides', () => {
+    const cases: Array<[string, string, [number, number, number]]> = [
+      ['back', 'back-centre', [-2.5, -5, 0]],
+      ['front', 'Front Center', [-2.5, 5, 0]],
+      ['left', 'centre-left', [2.5, 0, 0]],
+      ['right', 'right_edge', [-7.5, 0, 0]],
+    ];
+    for (const [xy, alias, expected] of cases) {
+      for (const arg of [xy, alias]) {
+        const r = setOrigin(emptyPlan(), {setup: 'Setup 1', xy: arg}, env());
+        expect(r.ok).toBe(true);
+        if (!r.ok) return;
+        expect(r.plan.setups[0].originXY).toBe(xy);
+        const w6 = evaluateSetup(r.plan.setups[0], roundedModel).modelToWork(roundedModel.faces[5].centroid);
+        expect(w6[0]).toBeCloseTo(expected[0], 2);
+        expect(w6[1]).toBeCloseTo(expected[1], 2);
+        expect(w6[2]).toBeCloseTo(expected[2], 2);
+      }
+    }
+    for (const alias of ['back-middle', 'back-edge', 'centre-back', 'back edge centre', 'BACK-CENTER']) {
+      const r = setOrigin(emptyPlan(), {setup: 'Setup 1', xy: alias}, env());
+      expect(r.ok && r.plan.setups[0].originXY).toBe('back');
+    }
+    expect(describeOriginXY('back')).toBe('back edge centre');
+    expect(describeOriginXY('right')).toBe('right edge centre');
+    expect(setOrigin(emptyPlan(), {setup: 'Setup 1', xy: 'back-top'}, env()).ok).toBe(false);
+    // Round stock stays centre-only
+    const cyl = setSetup(emptyPlan(), {name: 'Setup 1', stockShape: 'cylinder'}, env());
+    expect(cyl.ok).toBe(true);
+    if (!cyl.ok) return;
+    expect(setOrigin(cyl.plan, {setup: 'Setup 1', xy: 'back'}, env()).ok).toBe(false);
   });
 
   test('[E50] [R112] set_setup, set_origin and remove_setup validate and reject bad requests without mutating', () => {
