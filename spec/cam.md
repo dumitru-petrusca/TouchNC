@@ -399,7 +399,9 @@
   sub-tab, including `Inspect`.
 - [R193] (planned) Selecting a setup tab draws, in [U63], the model and that setup's starting stock
   ([R190]) moved into the setup's work frame, viewed as on the machine (`+Z` up), with the triad at
-  the work origin; `Simulate`, `Verify` and `Generate G-code` act on that setup only ([R116]).
+  the work origin; the camera keeps its machine-relative direction, so switching tabs turns the
+  part, and that setup's toolpaths and simulation are drawn in the same frame. `Simulate`, `Verify`
+  and `Generate G-code` act on that setup only ([R116]).
   `Inspect` draws the model and shared stock in model coordinates; its `Work` row ([R111]) uses the
   last selected setup.
 - [R194] (planned) Setups are created by the agent ([R196]); a setup tab's expanded header also has
