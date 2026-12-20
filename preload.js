@@ -21,11 +21,8 @@ ipcRenderer.on('cam:flush-before-close', async () => {
   ipcRenderer.send('cam:close-flushed');
 });
 
-// Headless FreeCAD CAM toolpath generator, session persistence and STEP file bridge ([R116],
-// [R120], [R140], [C3]).
+// CAM session persistence and STEP file bridge ([R120], [R140], [C3]).
 contextBridge.exposeInMainWorld('touchncCam', {
-  generateGCode: (req) => ipcRenderer.invoke('cam:generate-gcode', req),
-  cachedResult: (req) => ipcRenderer.invoke('cam:cached-result', req),
   saveSession: (session) => ipcRenderer.invoke('cam:save-session', session),
   loadSession: () => ipcRenderer.invoke('cam:load-session'),
   clearSession: () => ipcRenderer.invoke('cam:clear-session'),

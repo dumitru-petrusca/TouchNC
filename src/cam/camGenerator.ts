@@ -15,16 +15,14 @@ import {
   SURFACE_3D_TOOL_TYPES, THREAD_MILL_TOOL_TYPES,
 } from './machiningPlan';
 import {buildDeviations, CamLeftoverReport, mergeLeftoverReports, OpDeviation, planDeviation, PlanDeviation} from './camDeviation';
-import {canRunRequestNatively, generateHybridRequest, generateNativeRequest, hasNativeOpsToRun, NATIVE_CAM_OPS} from './native/nativeCamEngine';
+import {generateNativeRequest} from './native/nativeCamEngine';
 import type {StartSolidMesh} from './native/nativeStartSolid';
 import {inProcessKey, manifoldOfMesh, setupStart, SetupStart} from './inProcessStock';
 import {CamHoldingPayload, holdingPayload} from './camHolding';
 
-export {NATIVE_CAM_OPS};
-
 /**
- * Client for Electron's FreeCAD CAM contour toolpath generator ([R115], [R116]).
- * Pure payload builder + IPC invoker; never runs or saves G-code to the machine automatically.
+ * CAM toolpath generation ([R115], [R116], [R159]): builds per-setup requests from the plan and runs
+ * them on the native TS/WASM engine; never runs or saves G-code to the machine automatically.
  */
 
 export interface CamGenerateSetupPayload {
@@ -194,8 +192,6 @@ export interface CamGenerateOpResult {
   seconds?: number
   /** A context-only op ([R126]): generated for the leftover check, not part of the G-code. */
   context?: boolean
-  /** Served from the per-operation toolpath cache without regenerating ([R133]). */
-  cached?: boolean
 }
 
 /** One region where the cutter's swept volume penetrates the finished part ([R124]). */
@@ -227,8 +223,6 @@ export interface CamGougeReport {
   maxDepthMm?: number
   operations?: Array<{ id: number, name: string, volumeMm3: number, maxDepthMm?: number, toleranceMm?: number }>
   seconds?: number
-  /** Every operation's result came from the toolpath cache ([R133]). */
-  cached?: boolean
 }
 
 export interface CamGenerateResponse {
@@ -241,14 +235,6 @@ export interface CamGenerateResponse {
   gouge?: CamGougeReport
   /** Present when the request set `deviationCheck` ([R126]). */
   leftover?: CamLeftoverReport
-  /** Assembled from the toolpath cache without running FreeCAD ([R133]). */
-  cached?: boolean
-}
-
-export interface TouchNcCamBridge {
-  generateGCode(req: CamGenerateRequest): Promise<CamGenerateResponse>
-  /** The response only when every operation and check is cached (no FreeCAD run), else null ([R133]). */
-  cachedResult?(req: CamGenerateRequest): Promise<CamGenerateResponse | null>
 }
 
 export interface CamGenerateOutcome {
@@ -263,20 +249,15 @@ export interface CamGenerateOutcome {
   leftover?: CamLeftoverReport
 }
 
-/** CAM toolpath engine selection ([R159]): `'auto'` uses native TS/WASM (including 3D gouge & leftover verification), `'native'` forces TS/WASM, `'freecad'` forces the FreeCAD reference backend. */
-export type CamEngine = 'auto' | 'native' | 'freecad';
-
 export interface GenerateOptions {
-  /** Ask FreeCAD to run the CAD gouge check ([R124]). */
+  /** Run the CAD gouge check ([R124]). */
   gougeCheck?: boolean
-  /** Ask FreeCAD for the deviation analysis (gouge + leftover, [R126]). */
+  /** Run the deviation analysis (gouge + leftover, [R126]). */
   deviationCheck?: boolean
   /** Ops sent only as earlier context for the cumulative leftover check ([R126]). */
   contextOpIds?: Set<number>
   /** Also return the plan-level result after all operations of the request ([R130]). */
   planCheck?: boolean
-  /** Toolpath engine: `'auto'` (default), `'native'` (TS/WASM), or `'freecad'` (FreeCAD reference). */
-  engine?: CamEngine
   /** In-process stock ([R190]): where the request's setup starts, from {@link setupStart}. */
   startSolid?: CamStartSolid
 }
@@ -302,16 +283,10 @@ export function mergeGougeReports(reports: CamGougeReport[]): CamGougeReport | u
   };
 }
 
-/** Returns the Electron CAM bridge when running in the desktop app, else undefined. */
-export function getCamBridge(): TouchNcCamBridge | undefined {
-  const g = (typeof window !== 'undefined' ? (window as any).touchncCam : undefined) as TouchNcCamBridge | undefined;
-  return g && typeof g.generateGCode == 'function' ? g : undefined;
-}
-
-/** Operation types supported by the FreeCAD Electron generator ([R115]-[R118], [R121], [R131], [R153]). */
+/** Operation types G-code can be generated for ([R115]-[R118], [R121], [R131], [R153]). */
 export {SUPPORTED_GENERATE_TYPES};
 
-/** Builds validated per-setup FreeCAD request payloads for supported plan operations ([R115]-[R118], [R121], [R131], [R153]). */
+/** Builds validated per-setup generation requests for supported plan operations ([R115]-[R118], [R121], [R131], [R153]). */
 export function buildContourRequests(
     plan: MachiningPlan,
     model: StepModel,
@@ -341,7 +316,7 @@ export function buildContourRequests(
     return nextPlaceholder++;
   };
 
-  // Validate tool diameters (and Woodruff flute height) before spawning FreeCAD ([E52], [R117]).
+  // Validate tool diameters (and Woodruff flute height) before generating ([E52], [R117]).
   const toolMap = new Map<number, CamGenerateToolPayload>();
   const opPayloads = new Map<number, CamGenerateOpPayload>();
   for (const op of activeOps) {
@@ -641,16 +616,15 @@ export function mismatchedProgramTools(
 }
 
 /**
- * Generates one FluidNC program for the supported operations of ONE setup using native TS/WASM
- * ([R159]) and/or Electron's FreeCAD reference bridge ([R116], [R118], [R121]). Operations from more
- * than one setup are refused, never concatenated: each setup is a separate program with its own safe
- * start and end, so the operator can re-fixture the part between setups ([E120]).
+ * Generates one FluidNC program for the supported operations of ONE setup with the native TS/WASM
+ * engine ([R159], [R116], [R118], [R121]). Operations from more than one setup are refused, never
+ * concatenated: each setup is a separate program with its own safe start and end, so the operator
+ * can re-fixture the part between setups ([E120]).
  */
 export async function generateContourGCode(
     plan: MachiningPlan,
     model: StepModel,
     stepBytes: Uint8Array,
-    bridge?: TouchNcCamBridge,
     options: GenerateOptions = {},
 ): Promise<CamGenerateOutcome> {
   const opSetups = [...new Set(plan.operations.filter(o => SUPPORTED_GENERATE_TYPES.has(o.type)).map(o => o.setup))];
@@ -661,22 +635,9 @@ export async function generateContourGCode(
       error: `G-code is generated one setup at a time; the operations span ${opSetups.map(s => `"${s}"`).join(', ')}.`,
     };
   }
-  const explicitBridge = bridge !== undefined;
-  const resolvedBridge = bridge ?? getCamBridge();
-  const engine: CamEngine = options.engine ?? 'auto';
-
   const built = buildContourRequests(plan, model, stepBytes, options);
   if (!built.ok) {
-    if (!resolvedBridge && engine != 'native') {
-      return {ok: false, gcode: '', fileName, operations: [], tools: [], error: 'G-code generation requires the Electron desktop app.'};
-    }
     return {ok: false, gcode: '', fileName, operations: [], tools: [], error: built.error};
-  }
-
-  const allNative = engine == 'native'
-      || (engine == 'auto' && !explicitBridge && built.requests.every(canRunRequestNatively));
-  if (!resolvedBridge && !allNative) {
-    return {ok: false, gcode: '', fileName, operations: [], tools: [], error: 'G-code generation requires the Electron desktop app.'};
   }
 
   const usedTools = programToolsFromRequests(built.requests);
@@ -690,17 +651,7 @@ export async function generateContourGCode(
   for (const req of built.requests) {
     let res: CamGenerateResponse;
     try {
-      if (engine == 'native') {
-        res = await generateNativeRequest(req, model);
-      } else if (engine == 'freecad' || explicitBridge) {
-        res = await resolvedBridge!.generateGCode(req);
-      } else if (canRunRequestNatively(req)) {
-        res = await generateNativeRequest(req, model);
-      } else if (hasNativeOpsToRun(req) && resolvedBridge) {
-        res = await generateHybridRequest(req, model, resolvedBridge);
-      } else {
-        res = await resolvedBridge!.generateGCode(req);
-      }
+      res = await generateNativeRequest(req, model);
     } catch (e) {
       return {
         ok: false,
@@ -723,7 +674,7 @@ export async function generateContourGCode(
         fileName,
         operations: allOps,
         tools: usedTools,
-        error: res.error || (opErr ? `${opErr.name}: ${opErr.message}` : 'FreeCAD produced no G-code.'),
+        error: res.error || (opErr ? `${opErr.name}: ${opErr.message}` : 'CAM produced no G-code.'),
         seconds: Math.round(totalSec * 100) / 100,
       };
     }
@@ -757,7 +708,7 @@ export type OpSimOutcome = {
   stockMesh: StockMesh
   evalSetup: EvaluatedSetup
   warnings: string[]
-  /** Per-operation FreeCAD status (moves, cycle time) ([R123]). */
+  /** Per-operation generation status (moves, cycle time) ([R123]). */
   opResults?: CamGenerateOpResult[]
   /** Simulation method used. */
   method?: 'layers' | 'grid'
@@ -779,11 +730,10 @@ export type OpSimOutcome = {
 };
 
 export interface SimulateOpOptions {
-  bridge?: TouchNcCamBridge
   /** `'starting'`: earlier setups are simulated for the setup's starting stock ([R190]), with a status line. */
   onStage?: (stage: 'starting' | 'generating' | 'simulating', detail?: string) => void
   simulate?: (gcodeModel: GCodeModel, stock: StockBox, method: 'layers' | 'grid') => Promise<StockMesh>
-  /** Also run the CAD gouge check in FreeCAD ([R124]). */
+  /** Also run the CAD gouge check ([R124]). */
   gougeCheck?: boolean
   /**
    * Run the deviation analysis (gouge + leftover, [R126]). Earlier supported ops of the same setup
@@ -792,8 +742,6 @@ export interface SimulateOpOptions {
   deviationCheck?: boolean
   /** Cancels the run: resolves `{ok: false, error: 'Cancelled.'}` and discards late results. */
   signal?: AbortSignal
-  /** Toolpath engine: `'auto'` (default), `'native'` (TS/WASM), or `'freecad'` (FreeCAD reference). */
-  engine?: CamEngine
   /** `false` starts from the plain placed stock box, ignoring in-process stock ([R190]); default on. */
   inProcess?: boolean
 }
@@ -832,8 +780,8 @@ export function pickOpSimMethod(gcodeModel: GCodeModel, stock: StockBox): 'layer
 }
 
 /**
- * Generates G-code for one or more selected plan operations (in plan order, within one setup) via
- * Electron/FreeCAD and simulates their combined material removal on the setup's raw stock ([R119]).
+ * Generates G-code for one or more selected plan operations (in plan order, within one setup) and
+ * simulates their combined material removal on the setup's raw stock ([R119]).
  */
 export async function simulatePlanOperations(
     plan: MachiningPlan,
@@ -853,7 +801,6 @@ export async function simulatePlanOperations(
   if (setupNames.length > 1) {
     return {ok: false, error: 'Select operations from the same setup to preview combined stock removal.'};
   }
-  const engine: CamEngine = options.engine ?? 'auto';
   const selectedIds = new Set(supported.map(o => o.id));
   let sent = supported;
   let contextOpIds: Set<number> | undefined;
@@ -867,8 +814,8 @@ export async function simulatePlanOperations(
       contextOpIds = new Set(context.map(o => o.id));
       sent = plan.operations.filter(o => selectedIds.has(o.id) || contextOpIds!.has(o.id));
     }
-  } else if (engine != 'freecad' && options.bridge === undefined && supported.some(o => o.restMachining !== false)) {
-    // For native rest-aware previews of later ops, include preceding same-setup ops as contextOnly
+  } else if (supported.some(o => o.restMachining !== false)) {
+    // For rest-aware previews of later ops, include preceding same-setup ops as contextOnly
     // so IPW reflects prior stock removal without adding those earlier ops to the preview G-code.
     const setupOps = plan.operations.filter(o => o.setup == setupNames[0] && SUPPORTED_GENERATE_TYPES.has(o.type));
     let lastSelIdx = -1;
@@ -880,17 +827,11 @@ export async function simulatePlanOperations(
       const candidateSent = setupOps.slice(0, lastSelIdx + 1);
       const candCtx = new Set(preceding.map(o => o.id));
       const testBuilt = buildContourRequests({...plan, operations: candidateSent}, model, new Uint8Array(0), {contextOpIds: candCtx});
-      if (testBuilt.ok && (engine == 'native' || testBuilt.requests.every(canRunRequestNatively))) {
+      if (testBuilt.ok) {
         contextOpIds = candCtx;
         sent = candidateSent;
       }
     }
-  }
-  const canAllNative = engine == 'native'
-      || (engine == 'auto' && options.bridge === undefined && sent.every(o => NATIVE_CAM_OPS.has(o.type)));
-  const bridge = options.bridge ?? getCamBridge();
-  if (!bridge && !canAllNative) {
-    return {ok: false, error: 'Stock preview requires the Electron desktop app.'};
   }
   const setup = plan.setups.find(s => s.name == setupNames[0]) ?? plan.setups[0];
   if (!setup) {
@@ -903,7 +844,7 @@ export async function simulatePlanOperations(
   if (options.inProcess !== false) {
     try {
       start = await setupStart(plan, model, stepBytes, setup.name, {
-        bridge: options.bridge, engine: options.engine, signal: options.signal,
+        signal: options.signal,
         onProgress: text => {
           if (text) options.onStage?.('starting', text);
         },
@@ -918,10 +859,9 @@ export async function simulatePlanOperations(
 
   options.onStage?.('generating');
   const gen = await raceAbort(
-      generateContourGCode({...plan, operations: sent}, model, stepBytes, options.bridge, {
+      generateContourGCode({...plan, operations: sent}, model, stepBytes, {
         gougeCheck: options.gougeCheck, deviationCheck: options.deviationCheck, contextOpIds,
         planCheck: options.deviationCheck,
-        engine: options.engine,
         ...(start?.request ? {startSolid: start.request} : {}),
       }),
       options.signal,
@@ -1038,7 +978,7 @@ export function simulatePlanOperation(
 }
 
 /**
- * Identity of the FreeCAD requests for `ops` (setup, tools and operation payloads, no STEP bytes or
+ * Identity of the generation requests for `ops` (setup, tools and operation payloads, no STEP bytes or
  * check flags): equal keys mean equal toolpaths, so results stay valid across unrelated plan edits
  * ([R119], [R133]). Undefined when the ops cannot be generated.
  */
@@ -1084,29 +1024,4 @@ export interface SetupCheckResults {
   opResults: CamGenerateOpResult[]
   gouge?: CamGougeReport
   leftover?: CamLeftoverReport
-}
-
-/**
- * The setup's deviation analysis from the Electron toolpath cache only ([R133]): resolves undefined
- * unless every operation, gouge result and leftover verdict of the setup is cached (FreeCAD never runs).
- */
-export async function cachedSetupVerification(
-    plan: MachiningPlan,
-    model: StepModel,
-    stepBytes: Uint8Array,
-    setupName: string,
-    bridge = getCamBridge(),
-): Promise<SetupCheckResults | undefined> {
-  const ops = setupOperations(plan, setupName);
-  if (!bridge?.cachedResult || ops.length == 0) return undefined;
-  const built = buildContourRequests({...plan, operations: ops}, model, stepBytes, {deviationCheck: true, planCheck: true});
-  if (!built.ok || built.requests.length != 1) return undefined;
-  let res: CamGenerateResponse | null;
-  try {
-    res = await bridge.cachedResult(built.requests[0]);
-  } catch {
-    return undefined;
-  }
-  if (!res || !Array.isArray(res.operations) || !res.gouge || !res.leftover) return undefined;
-  return {opResults: res.operations.filter(o => o.status != 'skipped'), gouge: res.gouge, leftover: res.leftover};
 }

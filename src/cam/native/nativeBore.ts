@@ -27,26 +27,25 @@ import {
 import type {NativeVerifyMeta} from './nativeVerifyTypes';
 
 /**
- * Native TS port of the `bore` operation ([R151], [E82]): helical boring of circular holes, matching
- * `build_bore_ops` in `scripts/touchnc_cam.py` (the FreeCAD reference) and FreeCAD's `Path.Op.Helix`
- * + `Path.Base.Generator.helix` with the settings TouchNC uses (`Side = Inside`, `StartAt = Inside`,
+ * Native TS `bore` operation ([R151], [E82]): helical boring of circular holes with
+ * the settings TouchNC uses (`Side = Inside`, `StartAt = Inside`,
  * `FinishHelixCircle = true`, `RetractFromWall = false`, `OverrideArcFeedRate = true`, automatic
  * `RotationAngle`). Pure TypeScript: no Clipper2 / WASM objects are needed.
  */
 
 /** Tool types a `bore` can use ([R151]); untyped tools default to `FLAT` (mirrors `machiningPlan.BORE_TOOL_TYPES`). */
 const BORE_TOOL_TYPES = new Set(['FLAT', 'BULL', 'BALL']);
-/** Default `stepoverPercent` (FreeCAD Helix `StepOver`). */
+/** Default `stepoverPercent` (helix radial `StepOver`). */
 const BORE_DEFAULT_STEPOVER = 50;
-/** FreeCAD SetupSheet `SafeHeightOffset`: retract height between radial passes and holes (stock top + 3 mm). */
+/** Safe height offset: retract height between radial passes and holes (stock top + 3 mm). */
 const SAFE_HEIGHT_OFFSET = 3.0;
-/** FreeCAD SetupSheet `ClearanceHeightOffset`: clearance height at the op start/end (stock top + 5 mm). */
+/** Clearance height offset: clearance height at the op start/end (stock top + 5 mm). */
 const CLEARANCE_HEIGHT_OFFSET = 5.0;
-/** Matching tolerance of `build_bore_ops` (centres, radii, Z ranges), mm. */
+/** Hole matching tolerance (centres, radii, Z ranges), mm. */
 const MATCH_TOL = 0.05;
-/** `Path.Geom.Tolerance`. */
-const FC_TOL = 1e-6;
-/** Below this helix radius arcs are degenerate: plunge-drill like FreeCAD's zero-radius mode. */
+/** Geometric equality tolerance (mm). */
+const GEOM_TOL = 1e-6;
+/** Below this helix radius arcs are degenerate: plunge-drill instead (zero-radius mode). */
 const MIN_HELIX_RADIUS = 0.01;
 
 type CylinderSide = 'internal' | 'external' | 'unknown';
@@ -87,8 +86,8 @@ function pyRoundInt(v: number): number {
   return f % 2 == 0 ? f : f + 1;
 }
 
-/** `Path.Geom.ceil`: ceiling after rounding to 6 decimals (excludes float noise). */
-function fcCeil(v: number): number {
+/** Ceiling after rounding to 6 decimals (excludes float noise). */
+function ceilNoNoise(v: number): number {
   return Math.ceil(Math.round(v * 1e6) / 1e6);
 }
 
@@ -111,7 +110,7 @@ function fmtFixed(v: number, digits: number): string {
   return /^-0\.?0*$/.test(s) ? s.slice(1) : s;
 }
 
-/** Feed with 3 decimals rounded half to even, like FreeCAD's Python `%.3f` (`400.5625` → `400.562`). */
+/** Feed with 3 decimals rounded half to even (`400.5625` → `400.562`). */
 function fmtFeed(v: number): string {
   const x = v * 1000;
   let r = Math.round(x);
@@ -120,7 +119,7 @@ function fmtFeed(v: number): string {
 }
 
 /**
- * FreeCAD `ObjectHelix.overrideArcFeed` (`OverrideArcFeedRate = true`, `Side = Inside`): feed of a
+ * Arc feed override (`Side = Inside`): feed of a
  * half-turn helix arc of toolpath radius `r` descending `dz` so the cutting edge (radius `r + D/2`)
  * moves at the tool controller's horizontal feed and the descent stays within its vertical feed.
  */
@@ -188,7 +187,7 @@ class BoreModel {
       && f.radius != undefined && f.radius > 0 && isVerticalHoleAxis(f.axis);
   }
 
-  /** `is_internal_cylinder`: a vertical cylindrical bore wall (air inside the circle). */
+  /** Internal cylinder: a vertical cylindrical bore wall (air inside the circle). */
   isInternalCylinder(f: WorkFaceInfo): boolean {
     return this.isVerticalCylinder(f) && this.cylinderSide(f) == 'internal';
   }
@@ -196,7 +195,7 @@ class BoreModel {
   /**
    * Internal bore wall vs external boss. Primary test: in a slice at the face's mid height, points
    * just inside the wall must be air and just outside solid (and vice versa for a boss). Falls back
-   * to FreeCAD's criterion (the face's outward triangle normals point toward the axis) when the
+   * to the normal criterion (the face's outward triangle normals point toward the axis) when the
    * slice is inconclusive.
    */
   cylinderSide(f: WorkFaceInfo): CylinderSide {
@@ -257,7 +256,7 @@ class BoreModel {
       if (airInside > solidInside) return 'internal';
       if (solidInside > airInside) return 'external';
     }
-    // FreeCAD is_internal_cylinder: the face normal points toward the cylinder axis.
+    // Internal cylinder: the face normal points toward the cylinder axis.
     const normalVote = total > 1e-12 ? (-this.windingSign * vote) / total : 0;
     if (normalVote > 0.3) return 'internal';
     if (normalVote < -0.3) return 'external';
@@ -291,7 +290,7 @@ class BoreModel {
     return sag;
   }
 
-  /** `sibling_cyl_walls`: all internal vertical cylinder faces of the same bore (split STEP cylinders). */
+  /** Sibling cylinder walls: all internal vertical cylinder faces of the same bore (split STEP cylinders). */
   siblingWalls(cx: number, cy: number, rad: number, zBot: number, zTop: number): number[] {
     const out: number[] = [];
     for (const f of this.faces) {
@@ -403,9 +402,9 @@ class BoreEmitter {
   }
 }
 
-// ------------------------------------------------------------------ Helix planning (FreeCAD Helix)
+// ------------------------------------------------------------------ Helix planning
 
-/** Concentric helix radii from inside out (`Path.Base.Generator.helix`, `StartAt = Inside`). */
+/** Concentric helix radii from inside out (`StartAt = Inside`). */
 function helixRadii(boreDiam: number, toolDiam: number, stockLeave: number, stepoverPct: number): number[] {
   const toolR = toolDiam / 2;
   const outer = boreDiam / 2 - toolR - stockLeave;
@@ -413,22 +412,22 @@ function helixRadii(boreDiam: number, toolDiam: number, stockLeave: number, step
   if (inner > outer) inner = outer;
   const step = (stepoverPct * toolDiam) / 100;
   let radii: number[];
-  if (outer < inner || Math.abs(outer - inner) <= FC_TOL || !(step > 0)) {
+  if (outer < inner || Math.abs(outer - inner) <= GEOM_TOL || !(step > 0)) {
     radii = [outer];
   } else {
-    const nr = fcCeil((outer - inner) / step) + 1;
+    const nr = ceilNoNoise((outer - inner) / step) + 1;
     radii = linspace(outer, inner, nr);
   }
   return radii.reverse();
 }
 
 /**
- * FreeCAD `getDirAngle` (`RotationAngle = -1`, `StartAt = Inside`): the helix start point of each hole
+ * Helix start direction (automatic `RotationAngle`, `StartAt = Inside`): the helix start point of each hole
  * faces the next hole, the last one the previous hole, and a lone hole the work origin.
  */
 function helixDirAngle(holes: BoreHole[], i: number): number {
   const p = holes[i];
-  const coincide = (h: BoreHole) => Math.abs(h.cx - p.cx) <= FC_TOL && Math.abs(h.cy - p.cy) <= FC_TOL;
+  const coincide = (h: BoreHole) => Math.abs(h.cx - p.cx) <= GEOM_TOL && Math.abs(h.cy - p.cy) <= GEOM_TOL;
   let tx = 0, ty = 0;
   let found = false;
   for (let j = i; j < holes.length && !found; j++) {
@@ -477,8 +476,7 @@ function nearestNeighbourOrder(holes: BoreHole[], x0: number, y0: number): BoreH
 
 /**
  * Generates native helical bore G-code ([R151], [E82]) for internal vertical cylindrical bore walls,
- * circular blind-bore floors and horizontal circular hole-rim edges, with the FreeCAD `Path.Op.Helix`
- * toolpath TouchNC's FreeCAD backend produces: concentric inside-out helices (pitch `stepdownMm`,
+ * circular blind-bore floors and horizontal circular hole-rim edges: concentric inside-out helices (pitch `stepdownMm`,
  * default tool diameter), a finishing full circle at the bottom, vertical retracts and per-arc feed
  * override, holes grouped top-down by `(startZ, finalZ)` and ordered nearest-neighbour.
  */
@@ -502,7 +500,7 @@ export async function generateNativeBore(input: NativeOpInput): Promise<NativeOp
     return fail(`Bore needs a flat, bull-nose or ball endmill; T${tool.number} (${tool.name}) is ${toolType}.`);
   }
 
-  // 2. Parameters (touchnc_cam.py build_bore_ops + tc_for)
+  // 2. Parameters (op settings + tool controller feeds)
   const stockLeave = Math.max(0, Number(op.stockToLeaveMm) || 0);
   const depthOverride = op.depthMm != undefined && Number(op.depthMm) > 0 ? Number(op.depthMm) : undefined;
   const pitch = op.stepdownMm != undefined && Number(op.stepdownMm) > 0 ? Number(op.stepdownMm) : D;
@@ -526,7 +524,7 @@ export async function generateNativeBore(input: NativeOpInput): Promise<NativeOp
   const addHole = (
     cx: number, cy: number, diam: number, zTop: number, zBot: number, wallIds: number[], rimSag = 0, floorFid?: number,
   ) => {
-    // Snap to 0.1 µm: removes float32 mesh-fit noise so arc feeds match FreeCAD's exact B-rep radius
+    // Snap to 0.1 µm: removes float32 mesh-fit noise so arc feeds use the exact design radius
     diam = Math.round(diam * 1e4) / 1e4;
     for (const h of holes) {
       if (Math.hypot(h.cx - cx, h.cy - cy) < MATCH_TOL && Math.abs(h.diam - diam) < MATCH_TOL
@@ -674,7 +672,7 @@ export async function generateNativeBore(input: NativeOpInput): Promise<NativeOp
     h.startZ = startZ;
     h.finalZ = finalZ;
 
-    // Leftover targets matching touchnc_cam.py's `_targets`: bore walls plus blind floors / seats reached
+    // Leftover targets: bore walls plus blind floors / seats reached
     for (const wfid of h.wallIds) verifyTargets.add(wfid);
     if (finalZ <= h.zBot + MATCH_TOL) {
       for (const ffid of h.floorIds) verifyTargets.add(ffid);
@@ -700,7 +698,7 @@ export async function generateNativeBore(input: NativeOpInput): Promise<NativeOp
       }
     }
 
-    // Safety beyond FreeCAD: the helix sweeps the disk of radius (bore - stock to leave) over the hole
+    // Safety check: the helix sweeps the disk of radius (bore - stock to leave) over the hole
     // and plunges through the corridor above its top. Part material intruding there (lugs or a smaller
     // step inside the circle, no hole at all, an overhang or narrower neck above) would be cut or
     // crashed into. The check radius stays inside the wall's own tessellation chords.
@@ -738,12 +736,12 @@ export async function generateNativeBore(input: NativeOpInput): Promise<NativeOp
   }
   const groups = [...groupMap.values()].sort((a, b) => (b.startZ - a.startZ) || (b.finalZ - a.finalZ));
 
-  // 6. Emit helices (FreeCAD Helix + linking: clearance → XY → safe, inside-out passes, vertical retracts)
+  // 6. Emit helices (linking: clearance → XY → safe, inside-out passes, vertical retracts)
   const topRef = Math.max(stockTop, ...groups.map(g => g.startZ));
   const safeZ = topRef + SAFE_HEIGHT_OFFSET;
   const clearanceZ = topRef + CLEARANCE_HEIGHT_OFFSET;
   const em = new BoreEmitter(clearanceZ);
-  let curX = 0, curY = 0; // work origin = FreeCAD StartPoint
+  let curX = 0, curY = 0; // start point = work origin
   let holeNo = 0;
 
   for (const g of groups) {
@@ -769,17 +767,17 @@ export async function generateNativeBore(input: NativeOpInput): Promise<NativeOp
           em.rapidXY(sx, sy);
         }
         if (r < MIN_HELIX_RADIUS) {
-          // FreeCAD's zero-radius mode: peck straight down, retracting to the safe height each step
-          const steps = Math.max(1, fcCeil(height / pitch));
+          // Zero-radius mode: peck straight down, retracting to the safe height each step
+          const steps = Math.max(1, ceilNoNoise(height / pitch));
           for (let s = 1; s <= steps; s++) {
             let zd = g.startZ - pitch * s;
-            if (zd < g.finalZ || Math.abs(zd - g.finalZ) <= FC_TOL) zd = g.finalZ;
+            if (zd < g.finalZ || Math.abs(zd - g.finalZ) <= GEOM_TOL) zd = g.finalZ;
             em.rapidZ(safeZ);
             em.feedZ(zd, vertFeed);
           }
         } else {
           em.feedZ(g.startZ, vertFeed);
-          const turns = Math.max(1, fcCeil(height / pitch));
+          const turns = Math.max(1, ceilNoNoise(height / pitch));
           const zs = linspace(g.startZ, g.finalZ, 2 * turns + 1);
           for (let t = 1; t <= turns; t++) {
             em.arc(h.cx - dx, h.cy - dy, h.cx, h.cy, ccw, zs[2 * t - 1],

@@ -2,7 +2,7 @@
 /**
  * Electron main-process STEP file service ([R137], [R140], [R142], [C3], [C7]):
  * - `stripCamBlock`: the STEP bytes without TouchNC CAM blocks (same rules as src/cam/stepCamBlock.ts),
- *   used for toolpath cache keys and for the STEP file FreeCAD reads;
+ *   used to compare the geometry of a file on disk with the bytes being written;
  * - `createStepFileService`: writes plans back into STEP files the user opened. Only registered
  *   paths (picked/dropped files, read with webUtils.getPathForFile in preload.js) and their
  *   `.cam.step` siblings can be written; there is no general file-write IPC. Writes re-read the

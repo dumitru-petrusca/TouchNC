@@ -8,7 +8,7 @@ import {PlanOperation, SUPPORTED_GENERATE_TYPES} from './machiningPlan';
 
 /**
  * The CAM agent's asynchronous `simulate_operations` verification tool ([R123], [R124]): generates
- * G-code for supported operations through the Electron/FreeCAD bridge, validates it, simulates the
+ * G-code for supported operations (native TS/WASM engine), validates it, simulates the
  * stock, reports the optional CAD gouge check and returns a compact JSON summary plus a PNG of the
  * simulated stock. Read-only: never touches the machine, the plan, the tool table or the live view.
  */
@@ -22,8 +22,7 @@ const MAX_ISSUES = 8;
 const MAX_WARNINGS = 6;
 const MAX_Z_LEVELS = 16;
 
-export const NO_BRIDGE_ERROR =
-    'Simulating operations needs FreeCAD G-code generation, which is only available in the TouchNC desktop (Electron) app.';
+export const NO_SIMULATOR_ERROR = 'Simulating operations needs a loaded STEP file.';
 
 const r2 = (n: number) => Math.round(n * 100) / 100 || 0;  // no -0
 const r1 = (n: number) => Math.round(n * 10) / 10 || 0;
@@ -68,7 +67,7 @@ export async function executeSimulateOperations(
     if (typeof f == 'string') return err(f);
   }
 
-  if (!ctx.simulateOperations) return err(NO_BRIDGE_ERROR);
+  if (!ctx.simulateOperations) return err(NO_SIMULATOR_ERROR);
 
   const plan = ctx.plan;
   let ops: PlanOperation[];
@@ -201,10 +200,13 @@ export function cutStats(moves: Move[], stockTop: number): OpStats | undefined {
 }
 
 const labelKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+/** The `OP` marker of an `(OP <operation name>)` comment. */
+const OP_MARKER_RE = /^\(\s*OP(?:\s*:|\s+)/i;
 
 /**
- * Splits the program's moves per operation using the `(<operation name>)` comment FreeCAD emits at
- * the start of each operation (in plan order). Returns undefined entries when an op isn't found.
+ * Splits the program's moves per operation using the `(<operation name>)` or `(OP <operation name>)`
+ * comment at the start of each operation (in plan order). Returns undefined entries when an op isn't
+ * found.
  */
 export function movesByOperation(gcode: string, model: GCodeModel, opNames: string[]): Array<Move[] | undefined> {
   const lines = gcode.split('\n');
@@ -215,7 +217,7 @@ export function movesByOperation(gcode: string, model: GCodeModel, opNames: stri
     let found: number | undefined;
     for (let i = from; i < lines.length && key; i++) {
       const t = lines[i].trim();
-      if (t.startsWith('(') && t.endsWith(')') && labelKey(t) == key) {
+      if (t.startsWith('(') && t.endsWith(')') && (labelKey(t) == key || labelKey(t.replace(OP_MARKER_RE, '(')) == key)) {
         found = i + 1;  // 1-based line of the label
         break;
       }
@@ -256,7 +258,6 @@ export function summarizeSimulation(
       ...(r?.message ? {message: r.message} : {}),
       ...(r?.moves != undefined ? {moves: r.moves} : {}),
       ...(r?.cycleTime ? {cycleTime: r.cycleTime} : {}),
-      ...(r?.cached ? {cached: true} : {}),  // toolpath reused from the cache ([R133])
     };
   };
 

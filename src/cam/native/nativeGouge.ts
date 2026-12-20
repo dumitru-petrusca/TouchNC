@@ -13,9 +13,8 @@ import type {
 } from './nativeVerifyTypes';
 
 /**
- * Native CAD gouge check ([R124], [R126], [R131]): a port of `gouge_check_op`, `GougeState`,
- * `gouge_depth`, `chamfer_design_shape` and the main-loop assembly of `scripts/touchnc_cam.py` plus
- * `merge_gouge` of `touchnc_cam_post.py`, using manifold-3d instead of OpenCascade.
+ * Native CAD gouge check ([R124], [R126], [R131]): per-op gouge detection, penetration depth,
+ * chamfer design shapes and the merged report, using manifold-3d.
  *
  * The finished part is a `Manifold` built from the STEP triangle mesh in work coordinates. The
  * occt-import-js tessellation is coarse (chords up to ~0.05 mm off cylinders), far above the
@@ -32,7 +31,7 @@ export const GOUGE_MAX_LOCATIONS = 8;
 export const GOUGE_TIME_BUDGET = 90.0;
 /** Gouge regions (largest first) whose penetration depth is measured. */
 export const GOUGE_DEPTH_SOLIDS = 6;
-/** Boundary samples per gouge region (vertices, then triangle centroids); FreeCAD uses 60 B-rep samples. */
+/** Boundary samples per gouge region (vertices, then triangle centroids). */
 export const GOUGE_DEPTH_POINTS = 240;
 const GOUGE_MIN_VOLUME = 1e-3;
 /** Chord error (mm) up to which edges on curved faces are split onto the fitted surface. */
@@ -700,7 +699,7 @@ interface DesignSeg {
 }
 
 /**
- * The planned chamfers of sharp top edges as one solid (`chamfer_design_shape`): a triangular wedge
+ * The planned chamfers of sharp top edges as one solid: a triangular wedge
  * (horizontal width w on the top face, vertical depth d down the wall) along every edge, revolved
  * rings for circular edges, and miter fills at reflex corners. Edges chamfered by several operations
  * keep the widest chamfer.
@@ -1228,7 +1227,7 @@ function buildGougePart(
         }
       }
     } catch {
-      // as touchnc_cam.py: measure against the part without the planned chamfers
+      // measure against the part without the planned chamfers
     } finally {
       design?.delete();
     }
@@ -1266,7 +1265,7 @@ function meshMassProps(mesh: Mesh): { volume: number, c: V3, zMin: number, zMax:
 }
 
 /**
- * Max penetration of a gouge region (`gouge_depth`): the largest distance from samples on its
+ * Max penetration of a gouge region: the largest distance from samples on its
  * boundary (vertices, then triangle centroids) to the part surface, plus the cutter shrink `tol`.
  */
 function gougeDepth(mesh: Mesh, bvh: TriangleBVH, tol: number): number {
@@ -1295,7 +1294,7 @@ function gougeDepth(mesh: Mesh, bvh: TriangleBVH, tol: number): number {
   return best + tol;
 }
 
-/** The request's gouge report from per-operation results in plan order (`merge_gouge`). */
+/** The request's gouge report from per-operation results in plan order. */
 export function mergeGougeReports(reports: readonly NativeOpGougeReport[], seconds: number): CamGougeReport {
   const locations: CamGougeLocation[] = [];
   let total = 0;
@@ -1384,7 +1383,7 @@ function opReport(
 
 /**
  * Native gouge check of the given operations in plan order ([R124]): per-op gouge volume, depth and
- * locations, the merged report (`merge_gouge`) and every op's swept bands for the leftover check.
+ * locations, the merged report and every op's swept bands for the leftover check.
  * Stops after `budgetSeconds` (default 90 s) with `checked: false`; other failures also return
  * `{checked: false, error}`.
  */

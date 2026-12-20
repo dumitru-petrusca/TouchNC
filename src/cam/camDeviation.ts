@@ -2,7 +2,7 @@ import type {CamGenerateOpResult, CamGougeLocation, CamGougeReport} from './camG
 import {PlanOperation, SUPPORTED_GENERATE_TYPES} from './machiningPlan';
 
 /**
- * Per-operation deviation analysis ("stock vs model" compare, [R126]): combines the FreeCAD gouge
+ * Per-operation deviation analysis ("stock vs model" compare, [R126]): combines the gouge
  * check (whole part, [R124]) and the leftover check (the op's target faces, cumulative in plan
  * order) into a verdict per operation.
  */

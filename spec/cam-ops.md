@@ -25,8 +25,8 @@
     paths with `4` zig-zag ramps before), gouge `0`.
   - [E52] ([R115]): a `contour` operation using `New · 6mm flat 3FL` resolves diameter `6 mm` and
     generates; one using `custom endmill` (no diameter) returns an error naming the operation.
-- [R116] In the Electron desktop app, each setup tab's header ([R192]) shows a `Generate G-code`
-  button (`#cam-plan-generate`, hidden outside Electron) that generates ONE program for that setup
+- [R116] Each setup tab's header ([R192]) shows a `Generate G-code` button (`#cam-plan-generate`, in
+  the browser and in Electron alike) that generates ONE program for that setup
   (the active setup, [R109], [R193]): only that setup's supported operations, tools and work offset.
   With more than one setup its title names the target
   (`Generate G-code for Setup 2 and open in Program`) and the file name gets the setup name as
@@ -37,12 +37,8 @@
   program: each setup is a separate complete program with its own safe start and end, so the
   operator re-fixtures the part between setups; a generation request spanning setups is refused with
   an error. Tapping it generates the setup's supported operations with the native TS/WASM engine
-  ([R159]); the FreeCAD reference backend (`engine: 'freecad'`) instead sends the loaded STEP bytes,
-  active {CamSetup} transform, placed stock ([R189]), origin and WCS, and supported operations over
-  Electron IPC (`cam:generate-gcode`) to `scripts/touchnc_cam.py` run by `freecadcmd` (only
-  operations missing from the [R133] toolpath cache are generated; a fully cached plan needs no
-  FreeCAD run, [R134]). Both emit the same FluidNC program layout (`assembleNativeProgram`, or
-  FreeCAD's `grbl` post-processor with FluidNC fixups): safety reset block
+  ([R159]) from the active {CamSetup} transform, placed stock ([R189]), origin and WCS, in TouchNC's
+  FluidNC program layout (`assembleNativeProgram`): safety reset block
   `G0 <WCS> G17 G21 G40 G90 G94` after `(STOCK …)`, no `G43 Hn`, no canned drill cycles
   `G81`–`G83`/`G98`/`G99` ([R149]), safe tool-change sequence `G90 G0 Z<stockTop+25>` / `M9` / `M5`
   / `T<n> M6` / `G90 <WCS>` on each tool change for FluidNC `atc_tool_table` / `M6_macro`, `G4 P3`
@@ -60,13 +56,12 @@
   success, TouchNC loads the generated program in memory into the `Program` tab ([R40]) for 3D
   preview, stock simulation and program check — never saving to SD or running automatically ([I1]);
   pressing `Run` uploads it to the SD card first before sending `$sd/run=`.
-  Timing: native generation runs in the renderer (milliseconds to a few hundred ms per operation);
-  the FreeCAD backend uses asynchronous Electron IPC with a `300 s` timeout; the button shows
-  `Generating…` while in flight.
+  Timing: generation runs in the renderer (milliseconds to a few hundred ms per operation); the
+  button shows `Generating…` while in flight.
   Order: the active setup's operations emit in plan order, in its coordinates and work offset.
   Overlap: one generation in flight at a time; disabled while {ProgramLocked} ([I1]).
-  Failure: a missing tool diameter, a refused target, an empty toolpath, or (FreeCAD backend) a
-  missing `freecadcmd` or timeout displays an inline error on [U68] without leaving the CAM tab.
+  Failure: a missing tool diameter, a refused target or an empty toolpath displays an inline error
+  on [U68] without leaving the CAM tab.
   - [E53] ([R116]): generating a `contour` plan on `rounded-cube.step` with a `3mm flat` tool
     produces valid FluidNC G-code (0 validator errors, `(STOCK …)` and `(TOOL …)` comments, no
     `G43 H`), switches to `Program`, and displays the toolpath and simulated stock.
@@ -94,11 +89,10 @@
   plunge/retract `entryPoint` (`[x, y]` work mm) or `entryFaceId`.
   - [E54] ([R117]): `12mm woodruff 4mm` parses `type: WOODRUFF`, `diameterMm: 12`,
     `fluteLengthMm: 4`, emitting `(TOOL T<n> TYPE=WOODRUFF D=12.000 FL=4.000 SD=6.000)` ([R93]).
-- [R118] `slot` operations generate G-code natively ([R159]; FreeCAD reference alongside `contour`
-  and `pocket`, [R116], [R121]): a slot is an undercut when it uses a `WOODRUFF` cutter, names an
+- [R118] `slot` operations generate G-code natively ([R159], [R116]): a slot is an undercut when it uses a `WOODRUFF` cutter, names an
   entry point or entry face, or targets a downward-facing ceiling; other (open) slots are cut like a
   pocket ([R121]); undercut/`WOODRUFF` slots require `fluteLengthMm <= slotHeight`, offset the 2D
-  B-rep mid-slot air cavity (`makeOffset2D` with arc joins so concave fillets smaller than the
+  B-rep mid-slot air cavity (with arc joins so concave fillets smaller than the
   cutter radius trim cleanly without gouging), verify a 3D collision-free vertical entry/retract
   corridor and shank clearance against the STEP solid, plunge at the entry point, feed radially
   across Z levels (`z_floor` to `z_ceiling − fluteLengthMm`) and radial passes—natively ([R159])
@@ -125,14 +119,13 @@
     time-weighted median `≤ 2.2 ×` vs `10.1 ×`), shorten Op 2 cycle time from `272 s` to `≤ 210 s`
     (`~186 s`), and pass with `0` gouge, `≥ 99 %` leftover in tolerance (`100 %`), and `0` validator
     errors.
-- [R121] `pocket` operations generate G-code natively ([R159]; FreeCAD reference
-  `Path.Op.PocketShape`, [R116]): accepting horizontal floor faces (filtering redundant sidewalls of
+- [R121] `pocket` operations generate G-code natively ([R159], [R116]): accepting horizontal floor faces (filtering redundant sidewalls of
   selected floors), vertical walls (blind or through), or closed edge loops; using concentric
-  `Offset` clearing, `cutDirection` (`Climb`/`Conventional`), `stepoverPercent` (`1`–`100%`, default
-  `50%`), `stepdownMm`, positive `ExtraOffset` for `stockToLeaveMm`, and floor-clamped depths (never
+  offset clearing, `cutDirection` (`Climb`/`Conventional`), `stepoverPercent` (`1`–`100%`, default
+  `50%`), `stepdownMm`, `stockToLeaveMm` as a positive wall offset, and floor-clamped depths (never
   gouging below a selected horizontal floor). For coplanar floor faces with open inner bores/holes
   (adjacent walls extending only downward), solid overhangs above the floor (such as undercut lugs),
-  or `tube` stock, TouchNC builds a 2D open-sky clearing face via `Path.Area` that keeps rising
+  or `tube` stock, TouchNC builds a 2D open-sky clearing region that keeps rising
   solid islands, opens downward bores/holes so cutters wider than an annular ledge can cut freely,
   clips out any overhanging solid's XY shadow to avoid collisions, and skips redundant center
   air-cutting inside an open tube bore. A pocket targeted by a single flat closed edge loop on
@@ -149,11 +142,10 @@
     `cutDirection = climb`, and `depthMm = 8` cuts 2 Z levels (`-4`, `-8`) inset `0.5 mm` from the
     pocket walls with 0 validator errors and removes material in stock simulation; a `Ø25 mm` cutter
     larger than a `16 mm` pocket fails with no cutting moves.
-- [R131] `chamfer` operations generate G-code natively ([R159]; FreeCAD reference `Path.Op.Deburr`,
-  [R116]) with a `CHAMFER`, `V`, `SPOT_DRILL` or `COUNTER` tool of known diameter and included tip
+- [R131] `chamfer` operations generate G-code natively ([R159], [R116]) with a `CHAMFER`, `V`, `SPOT_DRILL` or `COUNTER` tool of known diameter and included tip
   angle (`tipAngleDeg` from {tools}, else from the name such as `12mm 90deg chamfer`; `CHAMFER`,
   `SPOT_DRILL` and `COUNTER` default to `90°`, a `V`-bit without one or another tool type is refused
-  before FreeCAD runs; the cutter has a sharp tip and its `(TOOL …)` comment carries `ANGLE=`).
+  before generating; the cutter has a sharp tip and its `(TOOL …)` comment carries `ANGLE=`).
   Targets: convex top edges in `edgeIds` (horizontal, between an up-facing horizontal face and a
   face hanging down from it), a horizontal face or wall in `faceIds` (its convex top edges), or a
   planar or conical chamfer face of the model (normal pointing up and sideways). Sharp edges are
@@ -185,25 +177,23 @@
     it, or a `6 mm` chamfer (needs radius `6.1 mm`), is refused. On the user's `Body.STEP` the
     counterbore floor's bore rim chamfers `0.5 mm` with a `6mm 90deg chamfer` down to `Z-14.6`
     without gouging, and the concave 45° counterbore bevel is refused.
-- [R147] `face` operations generate G-code natively ([R159]; FreeCAD reference `Path.Op.MillFace`,
-  [R116]) with a `FLAT`, `BULL`, `FACE` or untyped tool of known diameter (`diameterMm > 0`; drills,
+- [R147] `face` operations generate G-code natively ([R159], [R116]) with a `FLAT`, `BULL`, `FACE` or untyped tool of known diameter (`diameterMm > 0`; drills,
   ball endmills, Woodruff cutters, chamfer/V/spot/countersink/center tools, taps, reamers, boring
-  bars and thread mills are refused before FreeCAD runs). Targets:
-  - Explicit horizontal upward-facing planar `faceIds`: faces those surfaces from `stock_z_top` down
-    to their Z (or `stock_z_top − depthMm` when `depthMm` is set, matching step height from model
+  bars and thread mills are refused before generating). Targets:
+  - Explicit horizontal upward-facing planar `faceIds`: faces those surfaces from the stock top down
+    to their Z (or stock top `− depthMm` when `depthMm` is set, matching step height from model
     top when facing a lower shelf) plus axial `stockToLeaveMm`. Any non-horizontal or
     downward-facing face is refused. Raised solid areas of the part above final Z (bosses, walls)
-    are projected and subtracted via `Path.Area` (`ExcludeRaisedAreas = true`, `Offset` clearing
-    around islands) so the cutter clears open outer edges and corners (`+ R + 0.2 mm`) without
+    are projected and subtracted (offset clearing around islands) so the cutter clears open outer edges and corners (`+ R + 0.2 mm`) without
     gouging taller features.
   - No `faceIds` (whole stock top): faces the entire stock top (`box`, `cylinder` or `tube`,
-    skipping the hollow centre of large tube bores) from `stock_z_top` down to model top Z (or
-    `stock_z_top − depthMm`) plus axial `stockToLeaveMm`, using `ZigZag` clearing (`Angle = 0`) when
+    skipping the hollow centre of large tube bores) from the stock top down to model top Z (or
+    stock top `− depthMm`) plus axial `stockToLeaveMm`, using zigzag clearing (passes along X) when
     clear of islands. Parameters: `stepoverPercent` (`1`–`100%`, default `60%`), `stepdownMm`, axial
     `stockToLeaveMm` above final Z, `cutDirection` (`Climb`/`Conventional`), `keepToolDown` ([R132],
     default `true`), `spindleRpm` and `feedMmPerMin`; `side` is ignored (and not shown on [U68]
     cards). Verification ([R124], [R126]): swept bands at and above model top are recorded for
-    leftover analysis, `target_faces` selects the targeted `faceIds` (or all horizontal
+    leftover analysis, the leftover targets are the targeted `faceIds` (or all horizontal
     upward-facing model faces at the nominal target Z when `faceIds` is empty), and expected
     leftover on horizontal faced surfaces equals the axial `stockToLeaveMm`.
   - Native ([R159]): raised areas are also excluded when whole-stock facing goes below the model
@@ -217,11 +207,10 @@
     `0.5 mm` expected leftover; on a stepped part with a raised `20 × 20 × 10 mm` centre boss,
     facing the lower shelf clears it (`100%` in tolerance) with `0 mm³` gouge against the boss and
     honours `keepToolDown`; drill/ball/Woodruff tools and vertical wall faces are refused.
-- [R149] `drill` and `spot_drill` operations generate G-code natively ([R159]; FreeCAD reference
-  `Path.Op.Drilling`, [R116]), targeting vertical ([R181]) cylindrical hole faces in `faceIds` and/or
+- [R149] `drill` and `spot_drill` operations generate G-code natively ([R159], [R116]), targeting vertical ([R181]) cylindrical hole faces in `faceIds` and/or
   horizontal circular hole-rim edges in `edgeIds` (multiple holes share one operation, deduplicated
-  by XY centre and grouped by `(StartDepth, FinalDepth)` when tops or depths differ; outer bosses
-  and non-hole faces/edges are refused). Tool validation (before FreeCAD runs): `drill` accepts
+  by XY centre and grouped by (start, final depth) when tops or depths differ; outer bosses
+  and non-hole faces/edges are refused). Tool validation (before generating): `drill` accepts
   `DRILL` (default `118°` tip), `CENTER` (`90°`), `SPOT_DRILL` (`90°`), `FLAT` or untyped tools and
   refuses other types; `spot_drill` accepts `SPOT_DRILL`, `CENTER`, `CHAMFER`, `V` (requiring
   `tipAngleDeg`), `COUNTER` or `DRILL` and refuses `FLAT`, `BALL`, `BULL`, `FACE`, `WOODRUFF`,
@@ -230,19 +219,16 @@
   (`r / tan(tipAngle / 2)`) so the full diameter breaks cleanly through, stopping at the coaxial
   conical bottom apex when present, or stopping at a blind hole's bottom `ZMin`; explicit `depthMm`
   drills to exact tip depth `holeTop − depthMm`. `drill` supports optional `peckDepthMm`
-  (`0.05`–`1000 mm`, displayed as `Peck` on [U68] cards in active units), setting FreeCAD
-  `PeckEnabled`/`PeckDepth`. `spot_drill` plunges `depthMm` below the hole top, or
+  (`0.05`–`1000 mm`, displayed as `Peck` on [U68] cards in active units), the peck increment. `spot_drill` plunges `depthMm` below the hole top, or
   `min(1.5, toolRadius · 0.6, holeRadius · 0.8 / tan(angle / 2))` (clamped to hole depth, at least
-  `0.2 mm`) when omitted. FluidNC compatibility: FreeCAD's `grbl` post
-  (`translate_drill_cycles = True`) and `fluidnc_fixups` defensively expand all `G81`/`G82`/`G83`
-  canned cycles and strip `G80`/`G98`/`G99` into pure `G0`/`G1` (+ `G4` dwell) moves with zero
-  canned cycle words in the output. Pure vertical plunges (including `G81`–`G83` commands in
-  `op.Path.Commands`) sweep vertical cylinder/cone bands in [R124]/[R126] (with pointed tip cones
-  via `tool_profile`) and remove round holes in both 2.5D layer (`stockSim`) and 3D height grid
+  `0.2 mm`) when omitted. FluidNC compatibility: cycles are emitted as pure `G0`/`G1` (+ `G4` dwell)
+  moves with zero canned cycle words (`G80`–`G83`, `G98`, `G99`) in the output. Pure vertical
+  plunges (including `G81`–`G83` moves) sweep vertical cylinder/cone bands in [R124]/[R126] (with
+  pointed tip cones) and remove round holes in both 2.5D layer (`stockSim`) and 3D height grid
   (`heightGrid`) stock simulation; `drill` targets its hole wall faces (and coaxial cone bottom) for
   leftover, while `spot_drill` has no leftover target faces (`unchecked`, still gouge-checked).
   Natively, holes covered by part material above their top, or whose centre is solid just below the
-  top, are refused (FreeCAD would drill through the part), `peckDepthMm` outside `0.05`–`1000 mm` is
+  top, are refused, `peckDepthMm` outside `0.05`–`1000 mm` is
   refused, and each depth group after the first continues from the previous group's last hole.
   Start and retract heights, and the optional `startZ`: [R230].
   - [E80] ([R149], [R124], [R126]): on a `60 × 30 × 15 mm` block with two `Ø6 mm` through holes at
@@ -263,9 +249,9 @@
   targeted faces or rim), lowered to the starting solid's highest point within the tool radius of the
   hole axis ([R200]) when that is lower and above the hole bottom; an optional `startZ` (work Z, mm)
   replaces it for every hole of the operation (depths still count from the hole top). Holes group
-  by (start, final depth). The travel plane stays FreeCAD's `max(stock top + 3, start + 2)`; the
+  by (start, final depth). The travel plane is `max(stock top + 3, start + 2)`; the
   retract plane R, from which pecks count and to which every peck retracts, is the travel plane for a
-  start at or above the stock top (FreeCAD parity) and `start + 1 mm` below it (e.g. a counterbore
+  start at or above the stock top and `start + 1 mm` below it (e.g. a counterbore
   floor). Descent: without a starting solid a rapid to the travel plane; with one a rapid to `2 mm`
   above the solid's highest point within the tool radius `+ 3 mm` of the axis (the [R211] rule, not
   below R, at most the travel plane); then pecking feeds to R, a single plunge feeds straight to its
@@ -288,23 +274,21 @@
   A targeted hole leaning `0.5°`–`45°` is refused with `hole axis <a>° off vertical; tilt the setup
   <X|Y> <t>° to <verb> it` ([R179]; the tilt is relative to the current frame), or, when it leans in
   both X and Y, that no single tilt makes it vertical.
-- [R151] `bore` operations generate helical boring G-code natively ([R159]; FreeCAD reference
-  `Path.Op.Helix`, [R116]) using a `FLAT`, `BULL` or `BALL` endmill (or untyped, defaulting to
+- [R151] `bore` operations generate helical boring G-code natively ([R159], [R116]) using a `FLAT`, `BULL` or `BALL` endmill (or untyped, defaulting to
   `FLAT`; `DRILL`, `WOODRUFF`, `V`, `CHAMFER`, `SPOT_DRILL`, `COUNTER`, `CENTER`, `THREAD_*`, `TAP`
-  and other non-endmill types are refused before FreeCAD runs) whose diameter is strictly smaller
+  and other non-endmill types are refused before generating) whose diameter is strictly smaller
   than every targeted bore diameter (minus `2 · stockToLeaveMm`). Targets: one or more vertical
   internal cylindrical bore wall faces (deduplicating split half-cylinders and accepting circular
   blind-bore floors) and/or horizontal circular hole-rim edges in `edgeIds`; external bosses and
-  non-circular targets are refused. Parameters: `stepdownMm` sets `HelixMaxPitch` (helical descent
-  per revolution with `StepDown = StartDepth − FinalDepth`), `stepoverPercent` (`1`–`100%`, default
-  `50%`) sets concentric radial passes starting from `StartAt = Inside`
-  (`inner_radius = toolRadius`) outward to
-  `outer_radius = boreRadius − toolRadius − RadialStockToLeaveOuter`, positive `stockToLeaveMm` sets
-  `RadialStockToLeaveOuter` (leaving wall stock without overcutting), `cutDirection` (`climb` = CCW
+  non-circular targets are refused. Parameters: `stepdownMm` sets the maximum helix pitch
+  (helical descent per revolution over the whole depth), `stepoverPercent` (`1`–`100%`, default
+  `50%`) sets concentric radial passes from the inside (helix radius = tool radius) outward to
+  `boreRadius − toolRadius − stockToLeaveMm`, positive `stockToLeaveMm` leaving wall stock without
+  overcutting, `cutDirection` (`climb` = CCW
   `G3` inside hole, `conventional` = CW `G2`), `depthMm` (optional override from hole top),
-  `FinishHelixCircle = true`, and vertical retract (`RetractFromWall = false`). Holes of different
-  `(StartDepth, FinalDepth)` group top-down into separate `Helix` ops. Helical `G2`/`G3 X Y Z I J`
-  moves are preserved by `fluidnc_fixups`, split per Z slice (`GOUGE_Z_BIN`) for the gouge and
+  a full finishing circle at the bottom of each helix, and a vertical retract. Holes of different
+  (start, final depth) group top-down. Helical `G2`/`G3 X Y Z I J` moves are kept in the program,
+  split per Z slice for the gouge and
   leftover checks ([R124], [R126]; shrink-artifact center pinholes `<= 2 · tolerance` are omitted
   from leftover bands), and simulated cleanly in stock preview (`stockSim` / `heightGrid`); target
   faces include the cylindrical bore wall(s) and, when reached, any blind bore floor or counterbore
@@ -320,24 +304,22 @@
     passes clearing the center and wall (`Pass`); a `Ø10` endmill on the `Ø6` hole or a `DRILL` tool
     returns an error.
 - [R153] `adaptive` operations generate constant-engagement adaptive clearing G-code natively
-  ([R159]; FreeCAD reference `Path.Op.Adaptive`, [R116]) using a `FLAT`, `BULL`, or untyped endmill
+  ([R159], [R116]) using a `FLAT`, `BULL`, or untyped endmill
   (`diameterMm > 0`; `DRILL`, `WOODRUFF`, `V`, `CHAMFER`, `SPOT_DRILL`, `COUNTER`, `TAP`, `BALL` and
-  other types are refused before FreeCAD runs). `cutDirection` defaults to `climb`; `both` (accepted
+  other types are refused before generating). `cutDirection` defaults to `climb`; `both` (accepted
   only on `adaptive` operations — rejected on other operation types, displayed as `Cut: Both` on
   [U68] cards) enables native bidirectional/mixed roughing on open active peel chains (reversing a
   chain when its end is closer to the cutter so successive passes step directly outward at cutting
   depth with zero lift and zero return glide, while closed peel rings and the final perimeter
-  profile pass remain strictly climb-only; `conventional` still climb-mills with a notice, and the
-  FreeCAD reference backend climb-mills only). `side` defaults to `inside` (floors, walls, or edge
+  profile pass remain strictly climb-only; `conventional` still climb-mills with a notice). `side` defaults to `inside` (floors, walls, or edge
   loops with helical ramp entry `5°`, `10`–`100%` helix diameter, reusing [R121] open-sky/overhang
-  helpers; on `tube` stock the open center bore is passed via `Adaptive2d`'s `clearedArea` rather
+  helpers; on `tube` stock the open center bore is treated as already-cleared area rather
   than punching a fake inner island so the tool plunges in open air and spirals smoothly outward
   when the bore exceeds the tool diameter); `outside` clears only the exterior around a boss or
-  filled outer silhouette (`UseOutline = true`, filling interior holes of hollow rings/tubes and
+  filled outer silhouette (filling interior holes of hollow rings/tubes and
   treating tube bores as pre-cleared air so the cutter never enters an internal bore), with
-  `OperationType = "Clearing"`, `FinishingProfile = true`, `Tolerance = 0.12`,
-  `LiftDistance = 0.25 mm`, `StepOverPercent` (`1`–`100%`, default `20%`), `StockToLeave`, and
-  `KeepToolDown` (`keepToolDown !== false`). Natively, when remaining uncut material splits into
+  a finishing profile, a `0.25 mm` lift distance, `stepoverPercent` (`1`–`100%`, default `20%`),
+  `stockToLeaveMm`, and `keepToolDown` (`keepToolDown !== false`). Natively, when remaining uncut material splits into
   disconnected lobes or corners, each lobe is cleared locally (depth-first, nearest-neighbor order)
   before moving on; chain starts that push into thick stock (a radial step out of cleared air, or a
   chain running up a wall into a new band) get lead-in ramps on which the stock taken grows only as
@@ -352,12 +334,12 @@
   and subtracts it from stock material before peeling — skipping already-cleared Z levels
   (`< 0.02 mm²` uncut), plunging directly in open cleared air (`0` helix), peeling only remaining
   uncut corners/walls, and caching 2D plans across Z levels with identical IPW slice keys. The
-  native perimeter finishing profile (exact `StockToLeave` on the walls) runs once per clearing
+  native perimeter finishing profile (exact `stockToLeaveMm` on the walls) runs once per clearing
   region at its deepest Z level, after the last peel there, since it follows the same XY walls at
   every level and its flutes clean the wall above; it is added at a higher level only where the
   wall band above that level would be beyond `fluteLengthMm` of the deepest pass (no flute length:
   deepest level only). `finishPass: false` (`adaptive` only, default `true`; shown as
-  `Finish pass: Off` on [U68] cards; FreeCAD `FinishingProfile = False`) skips the finishing profile,
+  `Finish pass: Off` on [U68] cards) skips the finishing profile,
   e.g. when a following `contour` finishes the walls or the loop would run around walls that need no
   finishing. Gouge
   checks ([R124]) retain bands `20 mm` beyond part bounds so outside leftover ([R126]) verifies
@@ -379,7 +361,7 @@
     outward with gouge `0`, `0` rapid-cut warnings, and wall leftover `≈ 0.20 mm` (`Pass`);
     `cutDirection: "both"` on the rectangular pocket and `Body.STEP` completes with `0` validator
     errors, `0` deep gouge, strictly fewer `G1 Z` lifts and shorter cycle time than `climb`, and a
-    climb-only final perimeter pass; a `DRILL` or `WOODRUFF` tool is refused before FreeCAD runs.
+    climb-only final perimeter pass; a `DRILL` or `WOODRUFF` tool is refused before generating.
   - [E107] ([R153]): `Body.STEP` embedded Op 1 (`adaptive`, `T1 Ø6.35 mm` flat, `400 mm/min`, `20 %`
     stepover, `Cut: Both`, tube stock) → no radial push after the bore plunge and no head-on push at
     the bayonet lobe corners: the peak move power (moves removing `≥ 0.5 mm³`) is at most `1.5 ×`
@@ -399,7 +381,7 @@
   implement all 13 generated op types (`face`, `adaptive`, `contour`, `pocket`, `slot`, `chamfer`,
   `drill`, `spot_drill`, `bore`, `thread_mill`, `ream`, `engrave`, `surface_3d`) plus 3D gouge
   checking ([R124]) and 3D leftover/deviation analysis ([R126]–[R130]) directly from the loaded
-  {StepModel} without requiring FreeCAD, emitting FluidPost-compatible G-code ([R116]). Specifically
+  {StepModel}, emitting the [R116] FluidNC program layout. Specifically
   for the four native-only ops:
   - `thread_mill`: single- or multi-pass helical internal/external thread milling (`threadPitchMm`,
     optional `threadMajorDiameterMm`, `threadHand`, `threadDirection`) using pure `G0`–`G3` moves
@@ -414,13 +396,10 @@
     `stepoverPercent`), 3D normal `stockToLeaveMm`, and top-down multi-level `stepdownMm`.
     Generators never plunge straight into uncut material (air plunges, helical or ramped entries),
     keep the tool down only through cleared material or air ([R132]), skip passes that only cut air,
-    and refuse targets whose toolpath would cut the part. The FreeCAD Python backend
-    (`scripts/touchnc_cam.py`) is retained intact as the reference implementation.
-    `generateContourGCode` and `simulatePlanOperations` accept
-    `engine: 'auto' | 'native' | 'freecad'` (default `'auto'`: runs generation and optional
-    `gougeCheck`/`deviationCheck`/`planCheck` verification natively in TS/WASM, merging any
-    FreeCAD-only op type into the program in plan order with shared tool changes;
-    `engine: 'freecad'` or an explicit bridge uses FreeCAD).
+    and refuse targets whose toolpath would cut the part. It is TouchNC's only CAM engine
+    ([D15]): `generateContourGCode` and `simulatePlanOperations` run generation and the optional
+    `gougeCheck`/`deviationCheck`/`planCheck` verification in the renderer, in the browser and in
+    Electron alike.
   - Same-setup rest machining (in-process stock / IPW, `src/cam/native/nativeIpw.ts`): enabled by
     default (`restMachining` omitted or `true`; opt out per operation with `restMachining: false`).
     Within each setup, `generateNativeRequest` records every cutting move (`G1`–`G3`, `G81`–`G83`;
@@ -441,11 +420,9 @@
     full-setup generation.
   - [E93] ([R159]): on `Body.STEP` (`-Y` up, `Ø84.8 / Ø59.1` tube stock), an all-native plan
     combining `adaptive`, an inside finish `contour`, Woodruff `slot`, and `chamfer` generates
-    FluidPost G-code with one `T1` tool change shared by the first two ops, `T2`/`T3` tool changes,
+    G-code with one `T1` tool change shared by the first two ops, `T2`/`T3` tool changes,
     `0` validator errors, 4 parsed `(OP ...)` operations, and completes full 3D gouge + leftover +
-    plan-level verification without any FreeCAD bridge; an open slot cut with a flat endmill is
-    generated like a pocket; hybrid routing delegates only a FreeCAD-only op type to the bridge
-    while sharing tool changes.
+    plan-level verification; an open slot cut with a flat endmill is generated like a pocket.
   - [E94] ([R159], [R153], [R121], [R147]): on a `60 × 50 × 15 mm` block with a `40 × 30 × 6 mm`
     pocket having `R2` corner fillets, `10 mm` flat `adaptive` roughing followed by `3 mm` flat
     `adaptive` or `pocket` rest cleanup skips the cleared center, plunges in cleared air (`0`
@@ -455,60 +432,24 @@
     the already-faced upper Z level; a finish `contour` spring pass (`stockToLeaveMm: 0` after
     `stockToLeaveMm: 0`) still runs its full continuous wall pass at `finalZ`.
 - [R132] `face`, `adaptive`, `pocket` and `contour` operations keep the tool down between passes and
-  Z levels by default (`keepToolDown`, default `true`): `scripts/touchnc_cam.py` sets FreeCAD's
-  `RetractThreshold` to `2` tool diameters, so linking moves shorter than that stay at depth (when
-  FreeCAD finds them collision-free) and longer links still retract to the safe height (unlimited
-  links let FreeCAD clip an overhang's corner). `keepToolDown: false` keeps FreeCAD's retract to the
-  safe height after every pass and shows a `Retract: Each pass` row on the card. The native
-  generators ([R159]) apply the same `2`-diameter limit but keep a link at depth only when it runs
-  through already-cleared material or air.
+  Z levels by default (`keepToolDown`, default `true`): a linking move shorter than `2` tool
+  diameters stays at depth when it runs through already-cleared material or air ([R159]); longer
+  links retract to the safe height. `keepToolDown: false` retracts to the safe height after every
+  pass and shows a `Retract: Each pass` row on the card.
   - [E69] ([R132]): on the user's `Body.STEP` rough pocket (`Ø6.35`, stepdown `2 mm`, `6` levels)
-    the default retracts out of the stock once instead of `18` times natively (`24` with the FreeCAD
-    reference) and still reports gouge `0`; on a recess under bayonet lugs it retracts `19` instead
-    of `42` times natively (`48` with FreeCAD) with gouge `0`.
-- [R133] Electron keeps a per-operation toolpath cache in `<userData>/cam-cache` ([C6], [D11]): for
-  each `ok` operation its FreeCAD toolpath, check fields, result and `grbl` blocks posted alone
-  (`ops/`), its gouge result and swept bands (`gouge/`), and per setup the leftover verdicts
-  (`leftover/`). Keys are sha256 of all inputs: `touchnc_cam.py` and `touchnc_cam_post.py`, the
-  `freecadcmd` executable, the STEP bytes without the CAM block ([R137]), the setup payload without
-  its name, the operation's tool, and the operation payload without `contextOnly` (gouge: plus every
-  `chamfer` operation of the request; leftover: the ordered gouge keys and `planCheck`). A FreeCAD
-  run generates and checks only what is missing; operation results report `cached`.
-  Timing: cache files are read and written inside the [R116] request; only successful operations,
-  finished gouge results and leftover checks within their time budget are stored.
-  Order: operations, gouge results and leftover verdicts are reused or computed in plan order.
-  Overlap: identical requests in flight share one run; the cache keeps at most `512 MB` and `4,000`
-  files, deleting least recently used entries (never those used in the last `2 min`).
-  Failure: an unreadable or missing entry is generated again; errors and empty toolpaths are never
-  cached.
-  - [E70] ([R133], [R134]): on an `80 × 40 × 20 mm` block with a `30 × 20 × 8 mm` pocket, rough
-    pocket and outline (`T1`, `12000` RPM), rim chamfer (`T2`) and finish pocket (`T1`, `15000` RPM)
-    emit `T1 M6`, `T2 M6`, `T1 M6`; repeating the request reuses every operation (`cached: true`)
-    without FreeCAD within `3 s`; changing the outline regenerates only it; both programs equal a
-    fresh uncached generation byte for byte; a cached deviation analysis answers another selection
-    of the setup; a cache-only lookup after another operation changed returns `null`.
-- [R134] Every program is assembled from its operations' blocks by `scripts/touchnc_cam_post.py` (no
-  FreeCAD import): FreeCAD's header with one `(T<n>=…)` line per tool, a tool change only when the
-  tool number, spindle speed or direction changes, then the [R116] FluidNC fixups, so fresh, partly
-  cached and fully cached programs are byte-identical. When every operation and requested check is
-  cached, Electron runs it with a plain Python 3 (FreeCAD's own, else `python3`) instead of FreeCAD
-  (`cached: true`); `cam:cached-result` answers only such requests, else `null`.
-  Timing: a fully cached request returns within about `0.1 s`; `cam:cached-result` never starts
-  FreeCAD.
-  Order: the operations' blocks are joined in plan order, context-only operations left out.
-  Overlap: n/a (one assembly per request).
-  Failure: without a usable Python 3 or with an entry gone meanwhile, the request runs in FreeCAD.
-- [R135] The CAM tab caches stock previews ([R119]) per selection by its FreeCAD request payloads (8
-  most recent) and each setup's verification results ([R126], [R130]) in [U68] by the payloads of
-  all its supported operations: a plan edit drops only what it changes (an edited operation drops
-  its setup's rows; other and unchanged setups keep theirs), a model change drops all. After a plan
-  commit or model load (also after a restart), setups without rows ask `cam:cached-result` for their
-  deviation analysis and show its rows when cached.
-  Timing: asynchronous after the commit or load; rows appear when the cached result arrives.
-  Order: per setup in plan order; a result for a plan or model that changed meanwhile is dropped.
-  Overlap: a newer commit supersedes pending lookups.
-  Failure: a cache miss or bridge error shows no row and runs nothing.
-  - [E71] ([R135], [R127]): after `set_plan` with two pockets of one setup whose analysis is cached,
-    both cards show `Pass` without a FreeCAD call; removing one shows no row (a miss); reloading the
-    model restores the saved plan and its row from the cache; a setup action that changes nothing
-    keeps the rows, a stock shape change removes them.
+    the default retracts out of the stock once instead of `18` times and still reports gouge `0`; on
+    a recess under bayonet lugs it retracts `19` instead of `42` times with gouge `0`.
+- [R133] Every generation request has an identity key: its setup payload (placed stock [R189],
+  shared stock [R188], holding [R191] and `startKey` [R201]), tools and operation payloads, without
+  the STEP bytes or check flags. Equal keys mean equal toolpaths, so the CAM tab's in-memory results
+  keyed by it (stock previews and verdicts [R135], earlier setups [R201], run times [R108]) survive
+  unrelated plan edits and saving the plan into the STEP file ([R137]); any change of an input
+  changes the key.
+  - [E70] (removed 2026-12-20: the disk toolpath cache of [R133] was dropped with FreeCAD, [D15])
+- [R134] (removed 2026-12-20: replaced by [D15])
+- [R135] The CAM tab caches stock previews ([R119]) per selection by its request keys ([R133], 8
+  most recent) and each setup's verification results ([R126], [R130]) in [U68] by the keys of all
+  its supported operations: a plan edit drops only what it changes (an edited operation drops its
+  setup's rows; other and unchanged setups keep theirs), a model change drops all. The caches live
+  in memory only: after a reload or restart, a setup's verdicts come back by verifying it again.
+  - [E71] (removed 2026-12-20: [R135] no longer restores verdicts from a disk cache, [D15])

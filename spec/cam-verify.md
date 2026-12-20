@@ -2,8 +2,8 @@
 
 ## Behavior
 ### Stock simulation and live playback
-- [R119] Tapping operation cards in [U68] toggles them in a multi-selection (`1+` operations). While
-  in Electron, selecting one or more supported operations (`face`, `adaptive`, `contour`, `pocket`,
+- [R119] Tapping operation cards in [U68] toggles them in a multi-selection (`1+` operations).
+  Selecting one or more supported operations (`face`, `adaptive`, `contour`, `pocket`,
   `slot`, `chamfer`, `drill`, `spot_drill` or `bore`, all from the same setup) generates G-code for
   the selected operations in plan order ([R116], [R118], [R121]), simulates their combined material
   removal on the setup's starting stock ([R190], [R198]; for Setup 1 the shared stock as placed,
@@ -19,23 +19,23 @@
   the gouge check or deviation analysis (`gougeCheck: false`, `deviationCheck: false`); any
   verification rows already cached for the setup ([R127], [R135], [R146]) remain shown on the cards.
   Results are cached per selection by content ([R135]; shared with `simulate_operations`, [R123])
-  and generated through the [R133] toolpath cache; superseded requests are not shown.
+  keyed by their requests ([R133]); superseded requests are not shown.
   `Generate G-code` ([R116]) always generates the active setup's full operation list regardless of
   card selection.
-  - [E56] ([R119]): tapping card 1 (`contour`) in Electron generates its G-code, hides the STEP
+  - [E56] ([R119]): tapping card 1 (`contour`) generates its G-code, hides the STEP
     model, and displays its simulated stock with toolpath lines hidden by default; tapping card 2
     adds it to the selection and simulates both operations together; toggling `Toolpath` shows/hides
     the lines, and tapping `Back to model` or deselecting both cards restores the STEP model.
-- [R158] In Electron, CAM stock simulation ([R119]) supports live animated Dexel material removal
+- [R158] CAM stock simulation ([R119]) supports live animated Dexel material removal
   ([R155], [R156]) in the active setup's coordinate frame on [U63]: when the previewed G-code has
   cuts, [U80] ([R170]) adds Play/Pause (`#step-sim-play`), Prev/Next Op (`#step-sim-prev-op`,
   `#step-sim-next-op`), Speed (`#step-sim-speed`: `1×`–`50×`, default `10×`), scrub slider
   (`#step-sim-scrub`), and op/time readout (`#step-sim-info`), swapping static stock for live Dexel
   tiles, animating the 3D cutter with profile swaps, greying executed toolpaths, and respecting the
   `Stock` and `Toolpath` toggles. `#cam-file-bar` (beside `Verify`) also shows `Simulate`
-  (`#cam-plan-simulate`, hidden outside Electron, disabled without a model or a supported op in the
+  (`#cam-plan-simulate`, disabled without a model or a supported op in the
   active setup, or while generating/verifying), which shows the active setup's tab ([R193]), selects
-  all its supported ops in [U68], simulates them via the [R133] cache, and starts live playback
+  all its supported ops in [U68], simulates them (reusing a cached preview, [R135]), and starts live playback
   immediately; switching away from [U61] pauses playback, and exiting simulation disposes live
   tiles.
   - [E92] ([R158]): tapping `#cam-plan-simulate` on a two-op setup selects both cards, shows
@@ -78,16 +78,16 @@
   cell.
   - [E97] ([R162]): the [E30] program → the Woodruff `T2` pass has `V ≈ 2400 mm³` and `P > 0`, while
     the grid cells beside the slot stay at `Z0`; a second identical pass adds no volume.
-- [R123] In Electron, the agent tool `simulate_operations` verifies `face`, `adaptive`, `contour`,
+- [R123] The agent tool `simulate_operations` verifies `face`, `adaptive`, `contour`,
   `pocket`, `slot`, `chamfer`, `drill`, `spot_drill` and `bore` operations without confirmation and
   without touching the machine, the SD card, the tool table, the plan or the live [U63] view
   (camera, selection, [R119] preview and `#step-sim-bar` stay as they were). For `operationIds`
   (default: the supported operations of the active setup; operations of several setups are simulated
   per setup, at most `3` setups per call; stub types are listed as `skipped`) it generates G-code
-  over [C6] ([R116]), validates it against the setup stock ([R49], [R50]), simulates stock removal
+  ([R116], [R159]), validates it against the setup stock ([R49], [R50]), simulates stock removal
   ([R119]) and, unless `gougeCheck` is `false`, runs the CAD gouge check and deviation analysis
   ([R124], [R126]). It returns compact JSON: per operation `status` (`ok`, `empty`, `error` or
-  `skipped`) and message, `cached: true` when its toolpath came from the [R133] cache, moves,
+  `skipped`) and message, moves,
   descending `zLevelsMm` (at most 16, with `zLevelCount`), `deepestZMm`, `cutBoundsMm` (work mm),
   cycle time and a `deviation` block (verdict, reason, tolerance, gouge max depth/volume/up to 3
   locations with the nearest G-code `line`, leftover summary and up to 4 worst faces); a `verdicts`
@@ -100,27 +100,24 @@
   shows the stock without regenerating. Its chip reads `Simulated <n> operations`
   (`Simulated operations` for the default selection) and `#cam-agent-status` shows
   `Simulating <n> operations…` while it runs ([R100]).
-  Timing: asynchronous (FreeCAD generation, gouge check and stock simulation); it counts toward the
+  Timing: asynchronous (generation, gouge check and stock simulation); it counts toward the
   `20`-call cap ([R101]).
   Order: setups in order of their first operation, operations in plan order; per setup: generate
   (with gouge check), validate, simulate, then render the image.
-  Overlap: `Stop` or `Clear` cancels the turn and discards a late result (FreeCAD may finish in the
-  background; nothing is cached or shown).
-  Failure: outside Electron it returns `{ error }` saying G-code generation needs the desktop app;
-  unknown ids, more than `3` setups or only stub operations return `{ error }`; a failed generation
+  Overlap: `Stop` or `Clear` cancels the turn and discards a late result (nothing is cached or shown).
+  Failure: without a loaded STEP model it returns `{ error }`; unknown ids, more than `3` setups or only stub operations return `{ error }`; a failed generation
   returns `ok: false` with each operation's status and message; without WebGL capture the data is
   returned without an image.
-  - [E61] ([R123]): in Electron, after `set_plan` with `Outer contour` and `Inner pocket` on
-    `rounded-cube.step`, `simulate_operations {}` shows `Simulating operations…`, returns both
-    operations with status `ok`, their Z levels, `0` validator errors, removed volume `> 0` and a
-    PNG, leaves [U63] on the STEP model; tapping card 1 (a new selection, one FreeCAD call) then
-    card 2 shows the stock for both operations (tooltip `Stock after: 2 operations`) from the
-    agent's result without another FreeCAD call. Without the Electron bridge it returns `{ error }`
-    naming the desktop app.
+  - [E61] ([R123]): in a browser, after `set_plan` with `Outer contour` (stock to leave `0.5`) and
+    `Finish contour` on `rounded-cube.step`, `simulate_operations {}` returns both operations with
+    status `ok`, their Z levels, the gouge check, a verdict each and a PNG, and leaves [U63] on the
+    STEP model; tapping card 1 (a new selection) then card 2 shows the stock for both operations
+    (tooltip `Stock after: 2 operations`) from the agent's result. Without a loaded STEP model it
+    returns `{ error }`.
 
 ### 3D gouge and leftover verification
 - [R124] With `gougeCheck: true`, TouchNC's native TS/WASM verifier (`src/cam/native/nativeGouge.ts`
-  and `nativeSweep.ts`, [R159]; or `scripts/touchnc_cam.py` for the FreeCAD reference backend [C6])
+  and `nativeSweep.ts`, [R159])
   intersects every generated operation's cutter swept volume with the finished part solid (with
   cylindrical/conical faces analytically refined natively, and planned chamfer wedges subtracted) in
   setup work coordinates: per Z level, the moves' 2D Minkowski sum with the cutter radius (lines,
@@ -139,11 +136,10 @@
   points on each of the 6 largest gouge regions to the original part surface, plus the shrink), and
   up to 8 largest locations (operation, centre X/Y/Z, Z range, volume, depth). `Generate G-code`
   ([R116]) does not request it.
-  Timing: natively about `1.3 s` for the full 4-op `Body.STEP` plan (vs `~4 s` in FreeCAD); stopped
+  Timing: about `1.3 s` for the full 4-op `Body.STEP` plan; stopped
   after `90 s` with `checked: false`.
   Order: after all operations are generated and before the response is written.
-  Overlap: one check per FreeCAD run; operations are checked in plan order; cached per-operation
-  results are reused.
+  Overlap: one check per request; operations are checked in plan order.
   Failure: errors return `{ checked: false, error }` without failing generation.
   - [E62] ([R124]): on an `80 × 40 × 20 mm` block with a blind `30 × 20 × 8 mm` and a `Ø16 × 6 mm`
     pocket, both pockets cut with a `6mm flat 3FL` report gouge volume `0`; an `inside` contour on
@@ -158,11 +154,11 @@
   the tool cannot reach (corners, undercuts, slopes), to explain with a follow-up proposal; material
   left for a later operation ([R129]) is not a fault; the plan-level `afterAllOperations` result
   ([R130]) is the final acceptance check; then report briefly what it verified, saying that stub
-  operation types and results outside the desktop app could not be verified.
+  operation types and failed simulations could not be verified.
 - [R126] Deviation analysis ("stock vs model" compare): with `deviationCheck: true` (sent by
   `Verify` [R146] and by `simulate_operations` [R123]), TouchNC runs the gouge check ([R124],
-  measured against the whole part) and a leftover check (`src/cam/native/nativeLeftover.ts` natively
-  [R159], or `scripts/touchnc_cam.py` in FreeCAD [C6]) on each operation's target faces: its
+  measured against the whole part) and a leftover check (`src/cam/native/nativeLeftover.ts`,
+  [R159]) on each operation's target faces: its
   `faceIds` (a contour's horizontal outline face is replaced by the walls hanging from that outline
   on the cut side; a pocket or slot floor adds the walls rising from it) plus the walls hanging from
   its edges (and, for pockets, the floors at their foot). Leftover is cumulative in plan order:
@@ -173,7 +169,7 @@
   and 3,000 per operation, inset `0.1 mm` from the face boundary plus the stock to leave on
   horizontal faces); a ray along the outward normal measures the material thickness until it enters
   a swept cutter band of this or an earlier operation (minus the band's cutter shrink), leaves the
-  raw stock (natively, the setup's starting solid, [R200]), or re-enters the finished part (exact intersection with a `0.01 mm` tessellation of the
+  raw stock (the setup's starting solid, [R200]), or re-enters the finished part (exact intersection with a `0.01 mm` tessellation of the
   part for every sample, ignoring hits closer than `0.05 mm`; capped at `20 mm`), so no value
   exceeds the true gap. Horizontal moves keep their exact Z in the swept bands (only ramp and plunge
   pieces are binned), so a bounded cutter slice such as a Woodruff disc keeps its exact top.
@@ -191,14 +187,13 @@
   least 90% of labelled over-tolerance samples are rest or undercut: corners, narrow areas or
   slopes, or under an overhang), too shallow (most excess on floors), walls, or less than stock to
   leave), `pass`, or `unchecked` (stub type, no toolpath, no target faces, a failed or timed-out
-  check, or outside Electron); a gouge-free chamfer of sharp edges (no target faces) is `pass`
+  check); a gouge-free chamfer of sharp edges (no target faces) is `pass`
   ([R131]).
   Timing: runs after the gouge check; the leftover check stops after `60 s` (remaining operations
   `checked: false`). On the user's `Body.STEP` 4-op plan, native generation + gouge + leftover +
-  plan check takes about `2.2 s` total (generation `~0.35 s`, gouge `~1.3 s`, leftover `~0.55 s`);
-  the FreeCAD reference backend takes about `13 s` uncached and `~40 ms` from the [R133] cache.
+  plan check takes about `2.2 s` total (generation `~0.35 s`, gouge `~1.3 s`, leftover `~0.55 s`).
   Order: operations in plan order, each measured after its own and all earlier bands.
-  Overlap: one analysis per FreeCAD run.
+  Overlap: one analysis per request.
   Failure: a failed gouge or leftover check returns `{ checked: false, error }` and the verdict
   `unchecked`; generation is unaffected.
   - [E63] ([R126]): on [E62]'s block with a `6mm flat 3FL`: the `Ø16 × 6 mm` pocket by its floor
@@ -210,13 +205,12 @@
 - [R127] Each op card header in [U68] shows a clickable verification status badge (`.camPlanVerify`,
   `data-verdict`) on its right: `Unverified` (muted outline) before verification, or `Pass` (green),
   `Leftover` (amber), `Gouge` (red) or `Unchecked` (grey) once a deviation result exists ([R126],
-  from `Verify` [R146], `simulate_operations` [R123], or the cache [R135]). Tapping the badge
+  from `Verify` [R146], `simulate_operations` [R123]; kept per [R135]). Tapping the badge
   (without toggling the card) opens a details dialog (`#cam-verify-dialog`) showing the verdict,
   reason, gouge max depth and locations, robust and raw leftover max (with face and X/Y/Z),
   tolerance `%`, any "left for later" notes ([R129]), and out-of-tolerance faces in active units
-  (or, when `Unverified`, an explanation and a `Verify` button in Electron). Verdicts stay while the
-  setup's operations, tools and stock are unchanged and return from the [R133] cache after a restart
-  ([R135]); a model or setup change resets badges to `Unverified`.
+  (or, when `Unverified`, an explanation and a `Verify` button). Verdicts stay while the
+  setup's operations, tools and stock are unchanged ([R135]); a model or setup change resets badges to `Unverified`.
   - [E64] ([R127]): after a simulation whose `Inner pocket` deviation is `pass` with gouge `0` and
     leftover max `0.004 mm`, its header badge shows `Pass`; tapping it opens `#cam-verify-dialog`
     with `Gouge 0.00 mm`, `Leftover max 0.00 mm` and `Tolerance 100%` (in inches in `G20`); editing
@@ -272,22 +266,20 @@
     (under the lugs), the finish contour `pass` with `3.50 mm left for op 3`, the slots `leftover`
     with rest material `≈ 0.15 mm` on the `R6.5` fillets the `Ø15.32` disc cannot reach, and the
     plan-level result `leftover` (robust `≈ 0.15 mm`, `96%` in tolerance, worst the fillets).
-- [R146] In the Electron desktop app, the CAM top bar (`#cam-file-bar`, right-aligned beside
-  `Simulate`, [R158]) shows a secondary `Verify` button (`#cam-plan-verify`, hidden outside
-  Electron, disabled without a loaded model or a `face`, `adaptive`, `contour`, `pocket`, `slot`,
+- [R146] The CAM top bar (`#cam-file-bar`, right-aligned beside
+  `Simulate`, [R158]) shows a secondary `Verify` button (`#cam-plan-verify`, disabled without a loaded model or a `face`, `adaptive`, `contour`, `pocket`, `slot`,
   `chamfer`, `drill`, `spot_drill` or `bore` operation in the active setup, or while generating or
   verifying). Tapping it runs the deviation analysis (`deviationCheck: true`, `gougeCheck: true`,
   `planCheck: true`, [R126], [R130]) for the active setup ([R193]) and updates the op cards'
   verification badges ([R127]) without switching tabs, touching the machine or showing a toast on
   success.
-  Timing: asynchronous (runs natively in TS/WASM [R159] by default; the FreeCAD reference backend
-  uses Electron IPC [C6] and the [R133] toolpath cache); the button reads `Verifying…` while in
+  Timing: asynchronous (runs in TS/WASM, [R159]); the button reads `Verifying…` while in
   flight.
   Order: results for a model or setup whose payload changed meanwhile are dropped.
   Overlap: one verification in flight at a time (also prevented while generating); locked while
   {ProgramLocked} ([I1]).
   Failure: errors display inline in `#cam-plan-status` and log to {messagesLog}.
-  - [E77] ([R146], [R119]): with a two-pocket plan in Electron, tapping op card 2 generates and
+  - [E77] ([R146], [R119]): with a two-pocket plan, tapping op card 2 generates and
     simulates only op 2 without requesting `gougeCheck` or `deviationCheck` (badges stay
     `Unverified`); tapping `#cam-plan-verify` sends `deviationCheck: true`, `gougeCheck: true` and
     `planCheck: true` for the setup and updates the header badges to `Pass`/`Leftover`/`Gouge`.

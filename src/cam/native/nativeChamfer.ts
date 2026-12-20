@@ -239,7 +239,7 @@ class SliceCache {
 
 /**
  * Detects a planar or conical (constant-slope vertical-axis) chamfer face whose outward normal
- * points up and sideways, matching `chamfer_face_info` in `touchnc_cam.py`.
+ * points up and sideways.
  */
 function analyzeChamferFace(
   face: WorkFaceInfo,
@@ -1616,7 +1616,7 @@ export async function generateNativeChamfer(input: NativeOpInput): Promise<Nativ
   const message = `Chamfer ${widths.join(', ')} with a ${angle}° tool, ${emittedChains} edge chain(s)` +
     (isFinite(deepestZ) ? `, deepest Z${deepestZ.toFixed(3)}` : '');
 
-  // Verification metadata like touchnc_cam.py's `_chamferDesign` / `_targets` / `_coneFineMm` ([R131]):
+  // Verification metadata (`chamferDesign` / `targets` / `coneFineMm`, [R131]):
   // sharp edges are chamfered by design (the gouge check removes the wedges), leftover is measured
   // on the modelled chamfer faces, and the cone is sliced finely within the chamfer's own depth.
   const coneDepths = [

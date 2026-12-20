@@ -2,7 +2,6 @@ import {app, BrowserWindow, ipcMain, shell} from 'electron';
 import fs from 'fs/promises';
 import path from 'path';
 import {fileURLToPath} from 'url';
-import camCache from './camCache.cjs';
 import stepFile from './stepFile.cjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -53,18 +52,6 @@ app.whenReady().then(() => {
       wasmBinary: new Uint8Array(wasmBuf.buffer, wasmBuf.byteOffset, wasmBuf.byteLength),
     };
   });
-
-  // Generate G-code (and the optional checks) via FreeCAD headless CLI with the per-operation
-  // toolpath cache in userData/cam-cache ([R116], [R124], [R133], [C6]); camCache.cjs builds the
-  // touchnc_cam.py request and runs FreeCAD only for what is not cached.
-  const camService = camCache.createCamService({
-    cacheDir: path.join(app.getPath('userData'), 'cam-cache'),
-    scriptDir: path.join(__dirname, 'scripts'),
-    findFreeCadCmd: () => camCache.findFreeCadCmd(),
-  });
-  ipcMain.handle('cam:generate-gcode', (_event, req) => camService.generate(req));
-  // The same response only when everything is cached (no FreeCAD), else null ([R133]).
-  ipcMain.handle('cam:cached-result', (_event, req) => camService.generate(req, {cacheOnly: true}));
 
   // Plans saved back into the STEP files the user opened ([R140], [R142], [C3]): only paths read
   // from picked/dropped files in preload.js (webUtils.getPathForFile) or a restored session, and

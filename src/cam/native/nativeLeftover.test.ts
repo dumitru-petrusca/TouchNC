@@ -375,7 +375,7 @@ describe('nativeLeftover', () => {
     );
     expect(planDev.verdict).toBe('pass');
 
-    // contextOnly: Op 1 marked context: true (matching touchnc_cam.py) while its swept bands still
+    // contextOnly: Op 1 marked context: true while its swept bands still
     // contribute to Op 2 and the cumulative plan check.
     const ctxVop: NativeVerifyOp = {...roughVop, contextOnly: true};
     const repCtx = await leftoverCheckNativeOps([ctxVop, finish.vop], bands, setup, model, {planCheck: true});

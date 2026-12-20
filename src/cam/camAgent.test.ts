@@ -270,8 +270,8 @@ describe('CAM Gemini Interactions agent (camAgent.ts)', () => {
       activeSetupName: 'Setup 1',
       // a failed generation keeps the test free of the stock simulator; the loop only needs data + image
       simulateOperations: jest.fn(async () => ({
-        ok: false as const, error: 'Outer contour: FreeCAD produced no cutting moves',
-        opResults: [{id: 1, name: 'Outer contour', status: 'empty' as const, message: 'FreeCAD produced no cutting moves'}],
+        ok: false as const, error: 'Outer contour: Native CAM produced no cutting moves.',
+        opResults: [{id: 1, name: 'Outer contour', status: 'empty' as const, message: 'Native CAM produced no cutting moves.'}],
       })),
       captureSimulation: jest.fn(() => 'SIMPNG'),
     };

@@ -14,12 +14,11 @@ import {
 /**
  * Native TypeScript + manifold-3d (Clipper2) `pocket` operation ([R121], [R132], [E59], [E69]).
  *
- * Mirrors `build_pocket_op` in scripts/touchnc_cam.py (FreeCAD `Path.Op.PocketShape`, `Offset` clearing
- * pattern, `StartAt = Center`):
+ * Clearing pattern: concentric `Offset` rings, `StartAt = Center`:
  *  - targets: horizontal floor faces (redundant sidewalls of selected floors ignored), vertical walls
  *    (blind or through) or closed edge loops; region extraction reuses the adaptive op's
  *    `computeInsideDepths` / `buildInsideClearableCS` (open downward bores, keep rising islands, clip
- *    overhang shadows) plus FreeCAD's tube-bore skip disk (with its fallback); floors selected at
+ *    overhang shadows) plus the tube-bore skip disk (with its fallback); floors selected at
  *    several heights are pocketed one height at a time, top first, so none is cut below its own floor;
  *  - clearing: concentric offset rings of `validRegion = region.offset(-(R + stockToLeave))`, stepping
  *    inward by `stepoverPercent` of the tool diameter, cut from the centre (or the pre-cleared air)
@@ -36,7 +35,7 @@ import {
 
 const POCKET_TOOL_TYPES = new Set(['', 'FLAT', 'BULL', 'BALL']);
 const POCKET_DEFAULT_STEPOVER = 50;
-/** FreeCAD `RetractThreshold` = KEEP_TOOL_DOWN_FACTOR tool diameters (touchnc_cam.py, [R132]). */
+/** Retract threshold = KEEP_TOOL_DOWN_FACTOR tool diameters ([R132]). */
 const KEEP_TOOL_DOWN_FACTOR = 2.0;
 const HELIX_RAMP_ANGLE_DEG = 5.0;
 const MAX_RAMP_LAPS = 20;
@@ -44,7 +43,7 @@ const MAX_RAMP_LAPS = 20;
 const LIFT = 0.25;
 const ROUND_SEGS = 36;
 const MIN_COMPONENT_AREA = 1e-3;
-/** Region faces smaller than this are dropped, like FreeCAD's helper faces (`f.Area > 0.5`). */
+/** Region faces smaller than this are dropped (only faces with `area > 0.5` are kept). */
 const MIN_REGION_FACE_AREA = 0.5;
 /** Tool-centre slack used to turn swept (exactly 2R wide) bands into cleared centre areas (mm). */
 const CLEARED_SLACK = 0.05;
@@ -335,7 +334,7 @@ function fitRingArcs(ring: Pt2[], closed: boolean): Path2DSegment[] {
   return out;
 }
 
-/** Drops region components smaller than `minArea` (FreeCAD keeps helper faces with `Area > 0.5`). */
+/** Drops region components smaller than `minArea` (region faces are kept when `area > 0.5`). */
 function dropSmallComponents(wasm: ManifoldToplevel, cs: CrossSection, minArea: number): CrossSection {
   const parts = cs.decompose();
   const keep = parts.filter(p => !p.isEmpty() && p.area() > minArea);
@@ -364,8 +363,7 @@ interface RingLoop {
 /**
  * Builds the tree of concentric offset rings of one connected valid region: a node's children are the
  * components of the node region offset inward by the stepover `s`. With a stepover above 50 % an extra
- * ring at offset R covers cores the next ring would miss (FreeCAD reduces the stepover likewise unless
- * `ForceMaxStepOver`).
+ * ring at offset R covers cores the next ring would miss (equivalent to reducing the stepover).
  */
 function buildRingTree(
   comp: CrossSection, s: number, R: number,
@@ -738,7 +736,7 @@ function splitTargetGroups(selectedFaces: WorkFaceInfo[], selectedEdges: WorkEdg
   return clusters.map(c => ({faces: c, edges: []}));
 }
 
-/** FreeCAD `make_tube_skip_disk`: the empty bore centre, shrunk to keep a (D + 2 mm) plunge band. */
+/** Tube skip disk: the empty bore centre, shrunk to keep a (D + 2 mm) plunge band. */
 function tubeSkipDisk(setup: CamGenerateSetupPayload, toolDia: number, leave: number): Poly2 | null {
   if (String(setup.stockShape || '').toLowerCase() != 'tube' || !setup.stockInnerDiameterMm) return null;
   const innerR = setup.stockInnerDiameterMm / 2;
@@ -748,7 +746,7 @@ function tubeSkipDisk(setup: CamGenerateSetupPayload, toolDia: number, leave: nu
   return circlePoly(0.5 * (min[0] + max[0]), 0.5 * (min[1] + max[1]), skipR, 0.01, true);
 }
 
-/** FreeCAD `build_edge_loop_air_skip_faces` precondition: exactly one closed, flat edge loop. */
+/** Precondition for the edge-loop air skip: exactly one closed, flat edge loop. */
 function isSingleFlatEdgeLoop(edges: WorkEdgeInfo[]): boolean {
   if (edges.length == 0) return false;
   const zMin = Math.min(...edges.map(e => e.bounds.min[2]));
@@ -865,7 +863,7 @@ class PocketLinker {
       || (afterEntry && this.started && atDepth && dist2(this.pos, target) <= c.maxKeepDown);
     if (down) {
       if (atDepth && segmentInside(this.pos, target, [cleared, comp], step)) {
-        // through material already cut at this depth: stay on the floor (FreeCAD links at depth too)
+        // through material already cut at this depth: stay on the floor (link at depth)
         e.feedXY(target[0], target[1], c.cutFeed);
         return;
       }
@@ -991,7 +989,7 @@ export async function generateNativePocket(input: NativeOpInput): Promise<Native
   const R = toolDia / 2;
   const stockLeave = Math.max(0, Number(op.stockToLeaveMm ?? 0) || 0);
   const rawStepover = Number(op.stepoverPercent);
-  // FreeCAD: StepOver = clamp(round(stepoverPercent), 1, 100), PocketShape default 50 %
+  // StepOver = clamp(round(stepoverPercent), 1, 100), default 50 %
   const stepoverPct = op.stepoverPercent != undefined && isFinite(rawStepover)
     ? Math.max(1, Math.min(100, Math.round(rawStepover)))
     : POCKET_DEFAULT_STEPOVER;
@@ -1053,7 +1051,7 @@ export async function generateNativePocket(input: NativeOpInput): Promise<Native
         continue;
       }
 
-      // FreeCAD skips the empty centre of a tube stock's bore for coplanar floors and single edge loops.
+      // Skip the empty centre of a tube stock's bore for coplanar floors and single edge loops.
       let skipped: CrossSection | null = null;
       const useSkip = d.coplanarFloors || (group.faces.length == 0 && isSingleFlatEdgeLoop(group.edges));
       const disk = useSkip ? tubeSkipDisk(setup, toolDia, stockLeave) : null;
@@ -1080,7 +1078,7 @@ export async function generateNativePocket(input: NativeOpInput): Promise<Native
       if (skipped && !skipped.isEmpty()) {
         valid = offsetOf(skipped);
         if (valid.isEmpty() || valid.area() < 1e-4) {
-          // ring too narrow for the cutter: fall back to the full region (FreeCAD's retry without the skip)
+          // ring too narrow for the cutter: fall back to the full region (retry without the skip)
           valid.delete();
           valid = null;
         }

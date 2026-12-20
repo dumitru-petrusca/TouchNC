@@ -3,14 +3,14 @@
  * `/* TOUCHNC-CAM v1` EOL <JSON split into lines> EOL `*\/` EOL placed right before the final
  * `END-ISO-10303-21;`. Byte-level helpers only (no DOM, no plan logic), so they also run in tests.
  *
- * The same stripping is implemented in stepFile.cjs for the Electron main process (keys, FreeCAD);
+ * The same stripping is implemented in stepFile.cjs for the Electron main process (STEP writes);
  * stepCamBlock.test.ts checks both agree.
  */
 
 export const CAM_BLOCK_VERSION = 1;
 /**
- * The JSON is split into lines of at most this many characters: OpenCascade's STEP scanner (FreeCAD,
- * occt-import-js) fails on a comment line longer than its 16 KB buffer.
+ * The JSON is split into lines of at most this many characters: OpenCascade's STEP scanner
+ * (occt-import-js) fails on a comment line longer than its 16 KB buffer.
  */
 export const CAM_BLOCK_LINE_LENGTH = 100;
 const MARKER = '/* TOUCHNC-CAM v';

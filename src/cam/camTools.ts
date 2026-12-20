@@ -61,8 +61,8 @@ export interface CamAgentContext {
   activeSetupName?: string
   selectSetup?(name: string): void
   /**
-   * Generates + simulates the given supported operations of ONE setup (Electron/FreeCAD), sharing
-   * the op-card stock-preview cache ([R119], [R123]). Undefined outside the desktop app.
+   * Generates + simulates the given supported operations of ONE setup, sharing the op-card
+   * stock-preview cache ([R119], [R123]). Undefined while no STEP file is loaded.
    */
   simulateOperations?(ops: PlanOperation[], opts: { gougeCheck: boolean, deviationCheck?: boolean, signal?: AbortSignal }): Promise<OpSimOutcome>
   /**
@@ -626,7 +626,7 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
     type: 'function',
     name: 'simulate_operations',
     description:
-        'Verify machining operations: generates FreeCAD G-code for face/adaptive/contour/pocket/slot/chamfer/drill/spot_drill/bore operations (desktop app only), validates it, simulates material removal on the setup stock, optionally checks the cutter against the CAD part for gouges, and returns per-operation results (status, moves, Z levels cut, cut bounds in work mm, cycle time, and a deviation verdict pass/leftover/gouge/unchecked with max gouge depth and leftover vs stock to leave on the operation\'s target faces), validator issues, removed/remaining stock volume and a PNG of the simulated stock. Read-only: never changes the machine, the plan or the user\'s view. Call it after creating or editing face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operations.',
+        'Verify machining operations: generates G-code for face/adaptive/contour/pocket/slot/chamfer/drill/spot_drill/bore/thread_mill/ream/engrave/surface_3d operations, validates it, simulates material removal on the setup stock, optionally checks the cutter against the CAD part for gouges, and returns per-operation results (status, moves, Z levels cut, cut bounds in work mm, cycle time, and a deviation verdict pass/leftover/gouge/unchecked with max gouge depth and leftover vs stock to leave on the operation\'s target faces), validator issues, removed/remaining stock volume and a PNG of the simulated stock. Read-only: never changes the machine, the plan or the user\'s view. Call it after creating or editing face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operations.',
     parameters: {
       type: 'object',
       properties: {

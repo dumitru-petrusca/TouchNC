@@ -98,7 +98,7 @@ export type Path2DSegment =
 
 // ------------------------------------------------------------------ Coordinate transforms
 
-/** Transforms a model-space point into oriented work coordinates (mm), matching touchnc_cam.py. */
+/** Transforms a model-space point into oriented work coordinates (mm). */
 export function toWorkPoint(p: Readonly<Vec3>, setup: CamGenerateSetupPayload): Pt3 {
   const [uX, uY, uZ] = setup.basis;
   const [ox, oy, oz] = setup.originOriented;
@@ -613,8 +613,8 @@ export function sliceCrossSectionAtZ(
 
 /**
  * Exact 2D XY shadow (`CrossSection`) of all solid part material strictly overlapping `(zLo, zHi)`.
- * Uses multi-Z horizontal slicing at all unique vertex Z midpoints inside `(zLo, zHi)` (matching
- * FreeCAD's `overhang.slice(...)` approach in touchnc_cam.py) plus upward-facing triangle projections.
+ * Uses multi-Z horizontal slicing at all unique vertex Z midpoints inside `(zLo, zHi)` plus
+ * upward-facing triangle projections.
  */
 export function overhangShadowCrossSection(
   wasm: ManifoldToplevel,
@@ -1033,7 +1033,7 @@ function signedAngleStep(a0: number, a1: number, ccw: boolean): number {
   return d;
 }
 
-// ------------------------------------------------------------------ FluidPost-aligned G-code assembly
+// ------------------------------------------------------------------ G-code program assembly
 
 export function fmt(n: number): string {
   const v = Math.abs(n) < 5e-4 ? 0 : n;
@@ -1129,8 +1129,8 @@ export function startSolidRapidFloor(startSolid: StartSolidMesh, x: number, y: n
 }
 
 /**
- * Assembles one or more native operation bodies into a complete FluidNC program matching
- * `scripts/touchnc_cam_post.py`'s FluidPost layout ([R116], [R154]).
+ * Assembles one or more native operation bodies into a complete FluidNC program in TouchNC's
+ * program layout ([R116], [R154]).
  */
 export function assembleNativeProgram(
   setup: CamGenerateSetupPayload,
@@ -1205,7 +1205,7 @@ export function assembleNativeProgram(
       if (/^G0?[123]\b/.test(s) && w.F != undefined) {
         lastFeed = w.F;
       }
-      // Safety fixups matching touchnc_cam_post.py: sub-surface G0 -> G1, split diagonal retracts
+      // Safety fixups: sub-surface G0 -> G1, split diagonal retracts
       if (/^G0?0\b/.test(s)) {
         const nx = w.X ?? posX, ny = w.Y ?? posY, nz = w.Z ?? posZ;
         const sameXY = Math.abs(nx - posX) < 1e-6 && Math.abs(ny - posY) < 1e-6;

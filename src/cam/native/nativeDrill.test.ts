@@ -54,7 +54,7 @@ let wasm: ManifoldToplevel;
 const timings: Array<{ label: string, ms: number }> = [];
 
 /**
- * Loads one of the FreeCAD-made STEP parts below (gzip + base64) like the app does
+ * Loads one of the embedded STEP parts below (gzip + base64) like the app does
  * (occt-import-js -> buildStepModel), so face numbers and tessellation are the real ones.
  */
 function loadStep(gzBase64: string, name: string): StepModel {
@@ -263,8 +263,8 @@ function setupFromModel(model: StepModel, opts?: Partial<CamSetup> & {stock?: Pa
 }
 
 /**
- * Setup with work = model coordinates and the stock = the model's box, as the FreeCAD reference runs
- * were made (for BLIND the stock top is then the boss top at Z4 and the holes start at Z0).
+ * Setup with work = model coordinates and the stock = the model's box, as the reference programs
+ * assume (for BLIND the stock top is then the boss top at Z4 and the holes start at Z0).
  */
 function modelFrameSetup(model: StepModel): { setup: CamGenerateSetupPayload, stock: StockBox } {
   const min: V3 = [...model.bounds.min], max: V3 = [...model.bounds.max];
@@ -368,11 +368,11 @@ const pathLength = (start: [number, number], pts: Array<[number, number]>) =>
 /** Lines of a reference block (one G-code line per text line). */
 const ref = (text: string) => text.trim().split('\n').map(l => l.trim());
 
-// ------------------------------------------------------------------ FreeCAD references
+// ------------------------------------------------------------------ Reference programs
 //
-// Op bodies produced by `scripts/touchnc_cam.py` (FreeCAD `Path.Op.Drilling`, `grbl` post with
-// `translate_drill_cycles`, then `fluidnc_fixups`) for the same STEP parts and operations, with the
-// `(…)` comments and the repeated clearance move between two Drilling groups left out.
+// Expected op bodies (drill cycles expanded to `G0` / `G1`, safety fixups applied) for the same STEP
+// parts and operations, with the `(…)` comments and the repeated clearance move between two drilling
+// groups left out.
 
 /** [E80] `6mm drill` on faces 7 and 8. */
 const REF_E80_DRILL = ref(`
@@ -466,9 +466,9 @@ const REF_BLIND_DEPTH = ref(`
 `);
 
 /**
- * MISC part: rim edge (13, 11) of the Ø5 hole on the counterbore floor, `peckDepthMm = 3`. Unlike
- * FreeCAD (pecks of 3 mm from R = Z3 over the stock top, the first two in the counterbore's air) the
- * pecks count from R = 1 mm above the hole top Z-3 and retract there ([R230]).
+ * MISC part: rim edge (13, 11) of the Ø5 hole on the counterbore floor, `peckDepthMm = 3`. The pecks
+ * count from R = 1 mm above the hole top Z-3 and retract there ([R230]), not from R = Z3 over the
+ * stock top (which would waste the first two pecks in the counterbore's air).
  */
 const REF_MISC_RIM_PECK = ref(`
   G0 Z5.000
@@ -514,7 +514,7 @@ const REF_MISC_RIM_SPOT = ref(`
 /**
  * MISC part: faces 9, 8 (split Ø8 hole, top Z0) and 11 (Ø5 hole under the counterbore, top Z-3),
  * `peckDepthMm = 5`, `feedMmPerMin = 120`: two (start, final) groups; the second pecks from R = Z-2,
- * 1 mm above its start ([R230]; FreeCAD: from Z3).
+ * 1 mm above its start ([R230]).
  */
 const REF_MISC_GROUPS = ref(`
   G0 Z5.000
@@ -573,7 +573,7 @@ describe('nativeDrill ([R149], [E80])', () => {
       + `mean ${(total / Math.max(1, timings.length)).toFixed(2)} ms, slowest ${worst.ms.toFixed(1)} ms (${worst.label})`);
   });
 
-  test('[E80] [R149] drill: two Ø6 through holes drilled to Z-16.803 exactly as the FreeCAD reference', async () => {
+  test('[E80] [R149] drill: two Ø6 through holes drilled to Z-16.803 exactly as the reference program', async () => {
     const {setup, stock} = setupFromModel(e80);
     const res = ok(await gen('e80 drill', e80, setup, drillOp('drill', [7, 8]), DRILL6));
     expect(res.gcodeLines).toEqual(REF_E80_DRILL);
@@ -583,7 +583,7 @@ describe('nativeDrill ([R149], [E80])', () => {
     expect(res.cycleTime).toMatch(/^\d{2}:\d{2}:\d{2}$/);
     const {errors, warnings} = validate(setup, stock, [DRILL6], [res]);
     expect(errors).toEqual([]);
-    // the tip cone breaks through below the part, as with FreeCAD
+    // the tip cone breaks through below the part
     expect(warnings).toEqual(['Cuts below the bottom of the 15.00 mm stock']);
   });
 
@@ -669,7 +669,7 @@ describe('nativeDrill ([R149], [E80])', () => {
     const {errors, warnings} = validate(setup, stock, [DRILL6], [res]);
     expect(errors).toEqual([]);
     expect(warnings).toEqual([]);
-    // selecting the cone face alone drills to the same apex (FreeCAD `_vertical_cone_info`)
+    // selecting the cone face alone drills to the same apex
     const cone = ok(await gen('blind cone face', blind, setup, drillOp('drill', [11]), DRILL6));
     expect(plungesAt(cone.gcodeLines, 0, 0)).toEqual([-9.803]);
     // a FLAT tool stops at the hole bottom too (no tip extension for blind holes)
@@ -702,7 +702,7 @@ describe('nativeDrill ([R149], [E80])', () => {
     expect(await depth(tool(5, 'DRILL'))).toEqual([-16.502]);  // 118° default
   });
 
-  test('[R230] [R149] rim edges, split half-cylinders and coaxial counterbores resolve to one hole each (FreeCAD reference)', async () => {
+  test('[R230] [R149] rim edges, split half-cylinders and coaxial counterbores resolve to one hole each (reference programs)', async () => {
     const {setup, stock} = setupFromModel(misc);
     // rim edge of the Ø5 hole on the counterbore floor: start Z-3, pecks from R = Z-2 ([R230])
     const rim = ok(await gen('misc rim peck', misc, setup, drillOp('drill', [], [[13, 11]], {peckDepthMm: 3}), DRILL6));
@@ -726,7 +726,7 @@ describe('nativeDrill ([R149], [E80])', () => {
     expect(e.gcodeLines).toEqual(REF_E80_DRILL);
   });
 
-  test('[R230] [R149] multiple holes per op: grouped by (start, final), FreeCAD feeds and speeds, one program with a spot drill first', async () => {
+  test('[R230] [R149] multiple holes per op: grouped by (start, final), reference feeds and speeds, one program with a spot drill first', async () => {
     const {setup, stock} = setupFromModel(misc);
     const spotOp = drillOp('spot_drill', [8, 9, 11, 7], [], {id: 1, name: 'Spot'});
     const drill = drillOp('drill', [9, 8, 11], [], {id: 2, name: 'Drill', peckDepthMm: 5, feedMmPerMin: 120, spindleRpm: 3000});
@@ -745,7 +745,7 @@ describe('nativeDrill ([R149], [E80])', () => {
     expect(gcode.indexOf('(OP Spot)')).toBeLessThan(gcode.indexOf('(OP Drill)'));
   });
 
-  test('[R149] holes are ordered nearest-neighbour (+2-opt/or-opt) from the origin, as short as the FreeCAD TSP order, chained across depth groups', async () => {
+  test('[R149] holes are ordered nearest-neighbour (+2-opt/or-opt) from the origin, no longer than a reference TSP order, chained across depth groups', async () => {
     const pts: Array<[number, number]> = [[31, -2], [-30, 12], [-2, 1], [14, 11], [-17, -9], [-8, 15], [9, -13], [-24, -16], [26, 14]];
     const {model, walls} = makePlate(80, 50, 10, pts.map(([x, y]) => ({x, y, r: 2})));
     const {setup, stock} = setupFromModel(model);
@@ -755,10 +755,10 @@ describe('nativeDrill ([R149], [E80])', () => {
     expect(order).toHaveLength(9);
     expect(new Set(order.map(p => p.join(',')))).toEqual(new Set(pts.map(p => `${p[0].toFixed(0)},${p[1].toFixed(0)}`)));
     expect(order[0]).toEqual([-2, 1]);  // nearest to the work origin
-    // FreeCAD's TSP hole sorting (`tsp_solver.solve(points, startPoint=[0, 0])`) visits them in
+    // a reference TSP hole sorting from the origin visits them in
     // this order (158.16 mm); the exhaustive optimum is 152.93 mm and the selection order 329.3 mm
-    const freecadOrder: Array<[number, number]> = [[-2, 1], [-8, 15], [-30, 12], [-24, -16], [-17, -9], [9, -13], [14, 11], [26, 14], [31, -2]];
-    expect(pathLength([0, 0], order)).toBeLessThanOrEqual(pathLength([0, 0], freecadOrder) + 1e-6);
+    const tspOrder: Array<[number, number]> = [[-2, 1], [-8, 15], [-30, 12], [-24, -16], [-17, -9], [9, -13], [14, 11], [26, 14], [31, -2]];
+    expect(pathLength([0, 0], order)).toBeLessThanOrEqual(pathLength([0, 0], tspOrder) + 1e-6);
     let best = Infinity;
     const permute = (rest: Array<[number, number]>, cur: [number, number], acc: number) => {
       if (acc >= best) return;
@@ -951,7 +951,7 @@ describe('nativeDrill ([R149], [E80])', () => {
       expect(errorOf(await gen('bad peck', e80, setup, drillOp('drill', [7], [], {peckDepthMm}), DRILL6)))
         .toBe('peckDepthMm must be a number from 0.05 to 1000.');
     }
-    // like FreeCAD an oversized drill is not refused, only pointed out
+    // an oversized drill is not refused, only pointed out
     expect(ok(await gen('oversized', e80, setup, drillOp('drill', [7, 8]), tool(8, 'DRILL'))).message)
       .toBe('Drill 2 hole(s), deepest Z-17.403; T1 Ø8.000 is wider than all 2 holes (Ø6.000)');
   });
@@ -1026,7 +1026,7 @@ describe('nativeDrill ([R149], [E80])', () => {
     expect(errorOf(await drill({startZ: 20000}))).toBe('startZ must be a number from -10000 to 10000.');
   });
 
-  test('[R230] [R149] startZ on a plain flat stock: pecks count from 1 mm above a start below the stock top; a start above it keeps the FreeCAD travel plane', async () => {
+  test('[R230] [R149] startZ on a plain flat stock: pecks count from 1 mm above a start below the stock top; a start above it keeps the travel plane', async () => {
     const {setup} = setupFromModel(e80);
     const res = ok(await gen('e80 startZ', e80, setup, drillOp('drill', [7], [], {peckDepthMm: 4, startZ: -2}), DRILL6));
     // no starting solid: rapid to the travel plane Z3, feed to R = Z-1, pecks of 4 mm from there
@@ -1036,7 +1036,7 @@ describe('nativeDrill ([R149], [E80])', () => {
     // depth stays measured from the hole top
     const deep = ok(await gen('e80 startZ depth', e80, setup, drillOp('drill', [7], [], {depthMm: 6, startZ: -2}), DRILL6));
     expect(plungesAt(deep.gcodeLines, -15, 0)).toEqual([-6]);
-    // a spot drill starting above the stock top: R = start + 2 (FreeCAD's SafeHeight)
+    // a spot drill starting above the stock top: R = start + 2 (the travel plane)
     const spot = ok(await gen('e80 spot startZ', e80, setup, drillOp('spot_drill', [7], [], {startZ: 2}), SPOT10));
     expect(spot.gcodeLines).toEqual(['G0 Z7.000', 'G0 X-15.000 Y0.000', 'G0 Z4.000', 'G1 X-15.000 Y0.000 Z-1.500 F150.000', 'G0 X-15.000 Y0.000 Z4.000', 'G0 Z7.000']);
   });
@@ -1066,9 +1066,9 @@ describe('nativeDrill ([R149], [E80])', () => {
   });
 });
 
-// ------------------------------------------------------------------ FreeCAD-made STEP parts
+// ------------------------------------------------------------------ Embedded STEP parts
 //
-// Made with FreeCAD (`freecadcmd`) and exported with `Shape.exportStep`, then gzip -9 | base64:
+// B-rep STEP files, gzip -9 | base64:
 //   E80:   Part.makeBox(60, 30, 15, (-30, -15, -15)) minus Ø6 cylinders at (±15, 0) (through).
 //          Faces: 3 top, 5 bottom, 7 / 8 hole walls.
 //   BLIND: the same block minus a Ø6 × 8 hole at (0, 0) with a 118° cone bottom (apex Z-9.803) and a

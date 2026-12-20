@@ -182,8 +182,8 @@
   `0.02`, [R126]), chamfer width and extra depth (`chamfer`, [R131]), drill / spot drill start height
   (`startZ`, work Z, [R230]), spindle speed and feed (stored in mm and mm/min). The tool is either a used slot of {tools} (`T<n>`: name, diameter and type from
   the table) or a tool the table lacks (a description such as `3mm drill`, flagged `missing`). Other
-  operations remain stubs ([X8]); `contour`, `pocket`, `slot` and `chamfer` operations can generate
-  FluidNC G-code in Electron ([R115]–[R118], [R121], [R131]).
+  operations remain stubs ([X8]); the supported operation types generate FluidNC G-code
+  ([R115]–[R118], [R121], [R131], [R159]).
 - [R107] The plan tools edit {camPlan} without confirmation (it does not touch the machine):
   `get_plan`; `set_plan` (replaces the whole plan's operations in one call, keeping the stock and
   setups); `update_plan_info` (name, material, free-text stock note, notes; a `stock` argument is
@@ -457,12 +457,12 @@
     uncut, its mesh within `5 mm` of the block's higher end stays over `5 mm` above the box bottom.
 - [R200] A setup that does not start from the plain placed stock sends its generation requests
   with `startKey` (the earlier setups' key, [R201]) and the starting solid in work coordinates, and
-  `workStockBounds` is the solid's bounding box: both engines start cutting at its top (air-cut
+  `workStockBounds` is the solid's bounding box: generation starts cutting at its top (air-cut
   avoidance). The native engine ([R159]) records the space outside the solid as cleared before the
   first operation, so rest machining skips it (per Z interval between the solid's vertex heights,
   at most `160`, the region outside its cross-sections at both ends, kept `0.03 mm` inside the
   interval so a height on a level boundary counts as material), and its leftover check ([R126])
-  ends each ray where it leaves the solid. The FreeCAD reference engine ([C6]) uses only the bounds.
+  ends each ray where it leaves the solid.
   Failure: a starting solid that is not a valid closed solid seeds nothing (rest machining then
   sees only the bounds).
   - [E140] ([R200]): Setup 1 faces `1 mm` off a `40 × 20 × 11 mm` stock in two `0.5 mm` passes; a
@@ -481,7 +481,7 @@
   (the real blank may be bigger; at most the usual clearance, stock top `+ 1`) and feeds from there;
   the post keeps a straight-down rapid below the stock top only when it stops `2 mm` or more above
   that material. A rapid below the stock top warns as a cut ([R119]) only where it meets the solid
-  (layers) or removes material (height grid). A plain start keeps FreeCAD-parity clearance/warnings.
+  (layers) or removes material (height grid). A plain start keeps the usual clearance and warnings.
   - [E150] ([R211]): on the block of [E149] each of the 3 plunges starts below the stock top and `2 mm`
     or more above the block within `4.5 mm` of its entry, with no rapid warning in the layers or the
     height grid; on an untilted block a contour still feeds from `1 mm` above the stock top.
@@ -519,15 +519,13 @@
     gives `get_setups` `jawTopWorkZ: -5`; `[+X, +Z]` (not vertical), `[+X, +Y]` or
     `["stock:+X", "stock:+Y"]` (not opposite), an unknown face, jaws `10` (the part is `10 mm` high)
     or `0` return `{ error }`; `upAxis: "+X"` alone then returns `The holding no longer fits…`.
-- [R208] Native generation ([R159], including the native ops of a hybrid request and the FreeCAD op
-  bodies it splits) refuses an operation whose toolpath enters the keep-out of [R191]: a move whose
+- [R208] Generation ([R159]) refuses an operation whose toolpath enters the keep-out of [R191]: a move whose
   tool (a cylinder of the tool radius from the tip up) reaches below the jaw top while overlapping
   it by more than `0.01 mm` (arcs, helices and `G81`–`G83` included). The operation gets status
   `error` with [M29], reported like other generation errors (op result, `Generate G-code`,
   `Verify` and `simulate_operations`; an earlier setup refused this way makes later setups start
-  from the full stock, [M28]). The engines do not plan around the jaws: the keep-out only refuses
-  (the agent then lowers the jaw height, clamps other faces or limits the depth). A FreeCAD-only
-  request is not checked. The holding's keep-out is part of every request's cache key ([R133]).
+  from the full stock, [M28]). The engine does not plan around the jaws: the keep-out only refuses
+  (the agent then lowers the jaw height, clamps other faces or limits the depth). The holding's keep-out is part of every request's key ([R133]).
   - [E147] ([R208], [M29]): `cube-10x10.stp` clamped on its `±X` faces with jaws `5` (jaw top
     `Z-5`): an outside contour of the four walls with a `6 mm` flat endmill to the bottom is refused
     with `Outline: Toolpath enters the vise jaws in Setup 1`; the same contour with `depthMm: 4`
@@ -656,12 +654,12 @@
     (JSON lines of at most 100 characters) before `END-ISO-10303-21;` with
     `T\u00eate \u002aBody\u002a/1` escaped; embedding another plan replaces only the block, and
     stripping it gives the original file byte for byte.
-- [R137] The model identity ignores the CAM block: the [R120] fingerprint, the [R133] toolpath cache
-  keys and the STEP file FreeCAD reads ([C6]) all use the STEP bytes with every CAM block stripped,
-  so saving a plan never changes the model's identity nor invalidates cached toolpaths.
-  - [E73] ([R137], [R133]): `freecadcmd` and `occt-import-js` load a STEP file with a 100 KB CAM
-    block exactly like the file without it (same face count and volume), and both produce the same
-    fingerprint and toolpath cache keys.
+- [R137] The model identity ignores the CAM block: the [R120] fingerprint and the model that
+  toolpaths are generated from use the STEP bytes with every CAM block stripped, so saving a plan
+  never changes the model's identity, its generated programs or the [R133] request keys.
+  - [E73] ([R137]): `occt-import-js` loads a STEP file with a 100 KB CAM block exactly like the file
+    without it (same meshes, face count and size), with the same fingerprint, and a contour plan
+    generated from either file gives the same program byte for byte.
 - [R138] Loading a STEP file with a valid CAM block restores the embedded plan, validated against
   the model like [R120] (invalid setups, faces, edges and IDs dropped). A file without a block or
   with a malformed block (bad JSON, wrong format or version, no setup) opens with the guessed

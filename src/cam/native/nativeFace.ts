@@ -1,7 +1,7 @@
 /**
  * Native TypeScript + manifold-3d (Clipper2) facing operation (`face`, [R147], [E78], [R132], [R159]).
  *
- * Port of `build_face_op` in `scripts/touchnc_cam.py` (FreeCAD `Path.Op.MillFace`):
+ * Facing strategy:
  * - tools: `FLAT`, `BULL`, `FACE` or untyped tools of known diameter (everything else is refused);
  * - targets: horizontal up-facing planar `faceIds` (faced from the stock top down to their Z) or, with
  *   no `faceIds`, the whole stock top (down to the model top); `depthMm` overrides the final depth
@@ -9,8 +9,8 @@
  *   `stockToLeaveMm` raises it;
  * - region: the target faces' outer outlines (or the box / round stock outline) grown by `R + 0.2 mm`,
  *   minus the XY shadow of the part solid above the final Z (raised bosses and walls, sliced at the
- *   vertex Z bands like FreeCAD's `raised_slices`), minus the empty centre of a `tube` stock's bore
- *   (with FreeCAD's fallback when that leaves nothing to cut); the tool centre stays `R` inside it;
+ *   vertex Z bands), minus the empty centre of a `tube` stock's bore
+ *   (falling back to the full stock when that leaves nothing to cut); the tool centre stays `R` inside it;
  * - pattern: `ZigZag` rows (angle 0, `stepoverPercent` default 60 %) when clear of islands, concentric
  *   `Offset` rings when raised areas or the tube skip shape the region; `cutDirection` picks climb or
  *   conventional (ZigZag: the first row, the rows alternating after it; Offset: every ring by its
@@ -36,7 +36,7 @@ import type {NativeVerifyMeta} from './nativeVerifyTypes';
 
 /** Tool types a `face` operation accepts ([R147]); `''` is an untyped tool (treated as FLAT). */
 const FACE_TOOL_TYPES = new Set(['', 'FLAT', 'BULL', 'FACE']);
-/** Default stepover in % of the tool diameter (FreeCAD `FACE_DEFAULT_STEPOVER`). */
+/** Default stepover in % of the tool diameter. */
 export const FACE_DEFAULT_STEPOVER = 60;
 /** Links shorter than this many tool diameters may stay at depth ([R132], `KEEP_TOOL_DOWN_FACTOR`). */
 const KEEP_TOOL_DOWN_FACTOR = 2.0;
@@ -44,7 +44,7 @@ const KEEP_TOOL_DOWN_FACTOR = 2.0;
 const REGION_EXTRA = 0.2;
 /** Part solid more than this above the final Z is a raised area the cutter must avoid. */
 const RAISED_TOL = 0.05;
-/** Region pieces smaller than this (mm²) are dropped, like FreeCAD's `f.Area > 0.1` filter. */
+/** Region pieces smaller than this (mm²) are dropped (only pieces with `area > 0.1` are kept). */
 const MIN_REGION_AREA = 0.1;
 /** The tube bore skip disk is only used when its radius exceeds this (mm). */
 const TUBE_SKIP_MIN_R = 2.0;
@@ -312,7 +312,7 @@ function dropTinyPieces(wasm: ManifoldToplevel, cs: CrossSection, minArea: numbe
   return res;
 }
 
-/** Outer outline(s) of a planar face in XY (FreeCAD `Part.Face(f.OuterWire)`). */
+/** Outer outline(s) of a planar face in XY (the face bounded by its outer wire). */
 function faceOuterPolys(wasm: ManifoldToplevel, face: WorkFaceInfo, setup: CamGenerateSetupPayload): Poly2[] {
   const pos = face.part.positions;
   const idx = face.part.indexBuffer;
@@ -334,7 +334,7 @@ function faceOuterPolys(wasm: ManifoldToplevel, face: WorkFaceInfo, setup: CamGe
 
 /**
  * XY shadow of all part solid above `z0` (up to `z1`): horizontal slices at the middle of every
- * vertex Z band and just above `z0` (FreeCAD `raised_slices`), plus the projection of every surface
+ * vertex Z band and just above `z0`, plus the projection of every surface
  * triangle lying wholly above `z0` (catches thin raised areas and overhang ceilings). Null when empty.
  */
 function raisedShadowCS(
@@ -404,7 +404,7 @@ function nearestVertex(pts: Pt2[], p: Pt2 | null): { idx: number, dist: number }
   return {idx, dist: best};
 }
 
-/** Tube stock bore disk the cutter keeps away from (FreeCAD `make_tube_skip_disk`, stock leave 0). */
+/** Tube stock bore disk the cutter keeps away from (tube skip disk, stock leave 0). */
 function tubeSkipDiskPoly(setup: CamGenerateSetupPayload, toolDia: number): Poly2 | null {
   if (String(setup.stockShape || '').toLowerCase() != 'tube' || !setup.stockInnerDiameterMm || setup.stockInnerDiameterMm <= 0) {
     return null;
@@ -415,7 +415,7 @@ function tubeSkipDiskPoly(setup: CamGenerateSetupPayload, toolDia: number): Poly
   return circlePoly(0.5 * (min[0] + max[0]), 0.5 * (min[1] + max[1]), skipR, 0.01, true);
 }
 
-/** Z levels from `startZ` (excluded) down to `finalZ` (included), FreeCAD `depth_params` fixed steps. */
+/** Z levels from `startZ` (excluded) down to `finalZ` (included) in fixed steps (smaller last step). */
 export function faceZLevels(startZ: number, finalZ: number, stepdown: number): number[] {
   const total = startZ - finalZ;
   if (total <= 1e-4) return [finalZ];
@@ -841,7 +841,7 @@ function planZigZag(
 
 // ------------------------------------------------------------------ Offset pattern
 
-/** Concentric offsets of the region, step reduced (like FreeCAD) when rings would leave stock uncut. */
+/** Concentric offsets of the region, step reduced when rings would leave stock uncut. */
 function buildOffsetRings(
   wasm: ManifoldToplevel,
   cCS: CrossSection,
@@ -1145,7 +1145,7 @@ export async function generateNativeFace(input: NativeOpInput): Promise<NativeOp
   }
   const R = toolDia / 2;
 
-  // 2. Parameters (FreeCAD `tc_for` feeds, `FACE_DEFAULT_STEPOVER`, StepDown = tool diameter)
+  // 2. Parameters (tool controller feeds, `FACE_DEFAULT_STEPOVER`, StepDown = tool diameter)
   const leave = Math.max(0, Number(op.stockToLeaveMm ?? 0) || 0);
   const depth = op.depthMm != undefined && Number(op.depthMm) > 0 ? Number(op.depthMm) : undefined;
   const soRaw = op.stepoverPercent != undefined ? Number(op.stepoverPercent) : FACE_DEFAULT_STEPOVER;
@@ -1217,7 +1217,7 @@ export async function generateNativeFace(input: NativeOpInput): Promise<NativeOp
       ? own(stockOutlineCS.subtract(own(csFromPolys(wasm, [borePoly], 'Positive'))))
       : stockOutlineCS;
 
-    // Base region: target faces' outer outlines (FreeCAD `OuterWire`) or the stock outline
+    // Base region: target faces' outer outlines (outer wires) or the stock outline
     let baseCS: CrossSection;
     if (selected.length > 0) {
       const outer: Poly2[] = [];
@@ -1229,7 +1229,7 @@ export async function generateNativeFace(input: NativeOpInput): Promise<NativeOp
     if (baseCS.isEmpty()) return fail('Face operation has no clearable area above the target depth.');
     const expandedCS = own(baseCS.offset(R + REGION_EXTRA, 'Round', 2, roundSegs(R + REGION_EXTRA)));
 
-    // Raised areas: XY shadow of all part solid above finalZ + 0.05 (FreeCAD `raised_slices`).
+    // Raised areas: XY shadow of all part solid above finalZ + 0.05 (sliced per vertex Z band).
     // Also done for whole-stock facing so a `depthMm` below the model top never gouges the part.
     let raisedCS: CrossSection | null = null;
     if (modelTop > finalZ + RAISED_TOL) {
@@ -1365,7 +1365,7 @@ export async function generateNativeFace(input: NativeOpInput): Promise<NativeOp
 
     let plans = planRegion(region.cCS, raisedTouches || region.appliedSkip);
     if (plans.length == 0 && region.appliedSkip) {
-      // FreeCAD fallback: the bore skip left nothing to cut, face the full stock instead
+      // Fallback: the bore skip left nothing to cut, face the full stock instead
       region = buildRegion(false);
       if (!region.cCS.isEmpty()) plans = planRegion(region.cCS, raisedTouches);
     }
@@ -1533,7 +1533,7 @@ export async function generateNativeFace(input: NativeOpInput): Promise<NativeOp
     emitter.retractToSafe();
 
     const gcodeLines = emitter.lines;
-    // Leftover targets matching touchnc_cam.py's `_targets` (selected faces, or all upward faces at baseFinalZ)
+    // Leftover targets (selected faces, or all upward faces at baseFinalZ)
     const verifyTargets = selected.length > 0
       ? selected.map(f => f.id).sort((a, b) => a - b)
       : workFaces

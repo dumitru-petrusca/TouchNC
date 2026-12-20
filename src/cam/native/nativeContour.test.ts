@@ -408,7 +408,7 @@ describe('nativeContour ([R115], [R116], [R132], [R159])', () => {
     expect(gcode).not.toMatch(/G43\s*H/);
     expect(gcode).toContain('M3 S14000\nG4 P3');
 
-    // FreeCAD reference (Path.Op.Profile): the whole-part outline down to the stock bottom, 2 mm steps
+    // expected: the whole-part outline down to the stock bottom, 2 mm steps
     expect(cutLevels(gm, stockBox.top)).toEqual([-2, -4, -6, -8, -10]);
     // 4 exact tool-radius corner arcs per level, climb = CW (G2) around the outside
     const arcs = res.gcodeLines.filter(l => /^G[23]\b/.test(l));
@@ -503,7 +503,7 @@ describe('nativeContour ([R115], [R116], [R132], [R159])', () => {
     });
     const {gm, errors} = runAndValidate(setup, stockBox, tool, res);
     expect(errors).toEqual([]);
-    // reference top = rim Z0, final depth = the floor face (touchnc_cam.py lines 4474-4477)
+    // reference top = rim Z0, final depth = the floor face
     expect(cutLevels(gm, stockBox.top)).toEqual([-3, -6, -8]);
     const wasm = await loadManifold();
     const cut = sweptCutRegion(wasm, gm, 3, -7.9);
@@ -512,7 +512,7 @@ describe('nativeContour ([R115], [R116], [R132], [R159])', () => {
     expect(bb.max[1]).toBeCloseTo(10, 2);
     cut.delete();
 
-    // Without the face only the rim's own Z is used (FreeCAD default depth of a top edge loop: one pass at Z0)
+    // Without the face only the rim's own Z is used (default depth of a top edge loop: one pass at Z0)
     const noDepth = await generateOk({op: contourOp({side: 'inside', edgeFaces, stepdownMm: 3}), tool, setup, model});
     const nd = runAndValidate(setup, stockBox, tool, noDepth);
     expect(nd.errors).toEqual([]);
@@ -543,7 +543,7 @@ describe('nativeContour ([R115], [R116], [R132], [R159])', () => {
     boss.delete();
     cut.delete();
 
-    // depthMm through the plate: refused instead of gouging the plate (FreeCAD would cut through it)
+    // depthMm through the plate: refused instead of cutting through the plate
     const deep = await generateNativeContour({op: contourOp({faceIds: [bossTopId], depthMm: 12, stepdownMm: 6}), tool, setup, model});
     expect(deep.ok).toBe(false);
     if (!deep.ok) expect(deep.error).toMatch(/covered by part material/);
@@ -641,7 +641,7 @@ describe('nativeContour ([R115], [R116], [R132], [R159])', () => {
     expect(none.ok).toBe(false);
     if (!none.ok) expect(none.error).toMatch(/through-holes/);
 
-    // outside without targets profiles only the outer outline (FreeCAD processHoles = False)
+    // outside without targets profiles only the outer outline (inner holes are not profiled)
     const out = await generateOk({op: contourOp({stepdownMm: 12}), tool, setup, model});
     const ov = runAndValidate(setup, stockBox, tool, out);
     expect(ov.errors).toEqual([]);

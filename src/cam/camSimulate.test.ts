@@ -24,7 +24,7 @@ import {buildModel} from '../toolpath/gcodeModel';
 import type {StockMesh} from '../toolpath/stockBox';
 import {OpSimOutcome, stockBoxForSetup} from './camGenerator';
 import {evaluateSetup} from './camSetup';
-import {cutStats, executeSimulateOperations, movesByOperation, NO_BRIDGE_ERROR} from './camSimulate';
+import {cutStats, executeSimulateOperations, movesByOperation, NO_SIMULATOR_ERROR} from './camSimulate';
 import {buildDeviations, planDeviation} from './camDeviation';
 import {CamAgentContext, describeCamToolActivity, describeCamToolUsage, executeCamTool, toolTypeFromName} from './camTools';
 import {emptyPlan, MachiningPlan, PlanEnvironment, PlanOperation, setPlan, setSetup} from './machiningPlan';
@@ -134,7 +134,7 @@ function makeCtx(plan: MachiningPlan, overrides: Partial<CamAgentContext> = {}):
 }
 
 describe('CAM agent simulate_operations tool (camSimulate.ts)', () => {
-  test('[R123] validates arguments and requires a model and the Electron bridge', async () => {
+  test('[R123] validates arguments and requires a loaded model', async () => {
     const plan = makePlan();
     const run = (args: Record<string, unknown>, ctx = makeCtx(plan)) => executeSimulateOperations(args, ctx);
 
@@ -149,11 +149,10 @@ describe('CAM agent simulate_operations tool (camSimulate.ts)', () => {
     });
     expect((await run({}, makeCtx(plan, {model: undefined}))).data.error).toContain('No STEP model');
 
-    // Outside Electron the context has no simulateOperations backend
-    const noBridge = await run({}, makeCtx(plan, {simulateOperations: undefined}));
-    expect(noBridge.isError).toBe(true);
-    expect(noBridge.data.error).toBe(NO_BRIDGE_ERROR);
-    expect(NO_BRIDGE_ERROR).toContain('desktop (Electron) app');
+    // Without a loaded STEP file the context has no simulateOperations backend
+    const noSim = await run({}, makeCtx(plan, {simulateOperations: undefined}));
+    expect(noSim.isError).toBe(true);
+    expect(noSim.data.error).toBe(NO_SIMULATOR_ERROR);
 
     // the synchronous executor never runs it
     expect(executeCamTool('simulate_operations', {}, makeCtx(plan)).isError).toBe(true);
@@ -231,15 +230,15 @@ describe('CAM agent simulate_operations tool (camSimulate.ts)', () => {
     const failCtx = makeCtx(plan, {
       simulateOperations: jest.fn(async (ops: PlanOperation[]) => ({
         ok: false as const,
-        error: 'Outer contour: FreeCAD produced no cutting moves',
-        opResults: [{id: ops[0].id, name: ops[0].name, status: 'empty' as const, message: 'FreeCAD produced no cutting moves'}],
+        error: 'Outer contour: Native CAM produced no cutting moves.',
+        opResults: [{id: ops[0].id, name: ops[0].name, status: 'empty' as const, message: 'Native CAM produced no cutting moves.'}],
       })),
     });
     const failed = await executeSimulateOperations({operationIds: [1]}, failCtx);
     expect(failed.isError).toBe(true);
     expect(failed.data).toMatchObject({
       ok: false, error: expect.stringContaining('no cutting moves'),
-      operations: [{id: 1, status: 'empty', message: 'FreeCAD produced no cutting moves'}],
+      operations: [{id: 1, status: 'empty', message: 'Native CAM produced no cutting moves.'}],
     });
     expect(failCtx.captureSimulation).not.toHaveBeenCalled();
   });
@@ -274,6 +273,11 @@ describe('CAM agent simulate_operations tool (camSimulate.ts)', () => {
     expect(pocket!.every(m => m.line > 13)).toBe(true);
     expect(movesByOperation(GCODE, gm, ['Missing op', 'Inner pocket'])[0]).toBeUndefined();
     expect(movesByOperation(GCODE, gm, ['Renamed op'])[0]).toBe(gm.moves);
+    // the native engine labels operations `(OP <name>)`
+    const opGcode = GCODE.replace('(Outer contour)', '(OP Outer contour)').replace('(Inner pocket)', '(OP Inner pocket)');
+    const [opContour, opPocket] = movesByOperation(opGcode, buildModel(opGcode, new Coordinate(0, 0, 5)), ['Outer contour', 'Inner pocket']);
+    expect(opContour!.length).toBe(contour!.length);
+    expect(opPocket!.length).toBe(pocket!.length);
     expect(cutStats(gm.moves.filter(m => m.z1 > 0 && m.z0 > 0), 0)).toBeUndefined();
   });
 

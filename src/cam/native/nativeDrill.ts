@@ -24,10 +24,9 @@ import {solidTopNear} from './nativeStartSolid';
 import type {NativeVerifyMeta} from './nativeVerifyTypes';
 
 /**
- * Native TypeScript port of `build_drill_ops` in `scripts/touchnc_cam.py` (`drill` / `spot_drill`,
- * [R149], [E80]): FreeCAD `Path.Op.Drilling` with its `G81` / `G83` cycles expanded into pure
- * `G0` / `G1` moves exactly as FreeCAD's `grbl` post (`DrillCycleExpander`) followed by TouchNC's
- * `fluidnc_fixups` emit them (sub-surface rapids become feed moves). No WASM is needed: holes come
+ * Native TypeScript `drill` / `spot_drill` operation ([R149], [E80]): `G81` / `G83` cycles
+ * expanded into pure `G0` / `G1` moves, with sub-surface rapids turned into feed moves by TouchNC's
+ * safety fixups. No WASM is needed: holes come
  * from the B-rep face/edge metadata and the triangle mesh (slices for the open-centre and reach
  * checks).
  */
@@ -36,7 +35,7 @@ import type {NativeVerifyMeta} from './nativeVerifyTypes';
 export const DRILL_TOOL_TYPES: ReadonlySet<string> = new Set(['DRILL', 'CENTER', 'SPOT_DRILL', 'FLAT']);
 /** Tool types a `spot_drill` operation accepts ([R149]). */
 export const SPOT_DRILL_TOOL_TYPES: ReadonlySet<string> = new Set(['SPOT_DRILL', 'CENTER', 'CHAMFER', 'V', 'COUNTER', 'DRILL']);
-/** Default included tip angle per tool type (`touchnc_cam_post.DEFAULT_TIP_ANGLE`); `V` bits must give one. */
+/** Default included tip angle per tool type; `V` bits must give one. */
 const DEFAULT_TIP_ANGLE: { [type: string]: number } = {CHAMFER: 90, SPOT_DRILL: 90, COUNTER: 90, CENTER: 90, DRILL: 118};
 /** Tool types with a pointed tip (when their tip angle is known). */
 const POINTED_TYPES: ReadonlySet<string> = new Set(['DRILL', 'CENTER', 'SPOT_DRILL', 'CHAMFER', 'V', 'COUNTER']);
@@ -44,14 +43,14 @@ const POINTED_TYPES: ReadonlySet<string> = new Set(['DRILL', 'CENTER', 'SPOT_DRI
 const SPOT_DRILL_DEFAULT_DEPTH = 1.5;
 /** Plunge feed (mm/min) when the operation gives none (drills plunge at full feed). */
 const DEFAULT_DRILL_FEED = 150;
-/** Coaxial tolerance (mm) for rim edges, cone bottoms and cylinders (as touchnc_cam.py). */
+/** Coaxial tolerance (mm) for rim edges, cone bottoms and cylinders. */
 const COAXIAL_TOL = 0.05;
 /** Hole centres closer than this (mm) are one hole (split half-cylinders, coaxial counterbores). */
 const MERGE_TOL = 0.01;
 /** `peckDepthMm` range ([R149]). */
 const PECK_MIN = 0.05;
 const PECK_MAX = 1000;
-/** FreeCAD's `G83` expansion re-enters this fraction of the peck above the previous depth. */
+/** The expanded `G83` cycle re-enters this fraction of the peck above the previous depth. */
 const PECK_CLEARANCE = 0.05;
 /** Retract plane R (mm) above a start below the stock top, e.g. a counterbore floor ([R230]). */
 const SUNK_START_CLEARANCE = 1;
@@ -255,7 +254,7 @@ function distToSegmentSq(px: number, py: number, ax: number, ay: number, bx: num
 
 // ------------------------------------------------------------------ Hole geometry
 
-/** A vertical cylindrical face (`_vertical_cylinder_info`): centre, radius, Z range, hole or boss. */
+/** A vertical cylindrical face: centre, radius, Z range, hole or boss. */
 interface CylinderInfo {
   cx: number
   cy: number
@@ -266,7 +265,7 @@ interface CylinderInfo {
   isHole: boolean
 }
 
-/** A vertical conical face whose normals point toward the axis (`_vertical_cone_info`). */
+/** A vertical conical face whose normals point toward the axis. */
 interface ConeInfo {
   cx: number
   cy: number
@@ -326,7 +325,7 @@ class HoleGeometry {
     return this.faces[id - 1];
   }
 
-  /** `_vertical_cylinder_info`: vertical cylindrical face, hole when its normals face the axis. */
+  /** Vertical cylindrical face, hole when its normals face the axis. */
   cylinder(id: number): CylinderInfo | null {
     if (this.cylinders.has(id)) return this.cylinders.get(id)!;
     const f = this.face(id);
@@ -349,7 +348,7 @@ class HoleGeometry {
   }
 
   /**
-   * `_vertical_cone_info`: a curved face whose vertices lie on a cone around a vertical axis (rings
+   * A curved face whose vertices lie on a cone around a vertical axis (rings
    * of equal Z are circles about one centre and the radius is linear in Z) with normals toward the
    * axis; `null` for anything else (including outward bosses' cones).
    */
@@ -418,7 +417,7 @@ class HoleGeometry {
     return {cx, cy, rMax, zTop: f.bounds.max[2], zBot: f.bounds.min[2], isBottom: nzSum / areaSum > 0.05};
   }
 
-  /** `find_coaxial_cone_bottom`: an upward-facing coaxial cone below a bottom edge of the cylinder. */
+  /** An upward-facing coaxial cone below a bottom edge of the cylinder. */
   coneBottom(cylId: number, cyl: CylinderInfo): { faceId: number, zMin: number } | null {
     const f = this.face(cylId);
     if (!f) return null;
@@ -442,7 +441,7 @@ class HoleGeometry {
 interface Hole {
   cx: number
   cy: number
-  /** Largest radius of the merged features (FreeCAD's hole radius). */
+  /** Largest radius of the merged features (the hole radius). */
   r: number
   /** Smallest radius of the merged features (e.g. the hole under a counterbore). */
   rMin: number
@@ -460,7 +459,7 @@ interface HoleGroup {
   holes: Hole[]
 }
 
-/** `add_hole`: merges holes sharing a centre (split half-cylinders, coaxial steps). */
+/** Merges holes sharing a centre (split half-cylinders, coaxial steps). */
 function addHole(holes: Hole[], h: Hole): void {
   const same = holes.find(o => Math.hypot(o.cx - h.cx, o.cy - h.cy) < MERGE_TOL);
   if (!same) {
@@ -477,7 +476,7 @@ function addHole(holes: Hole[], h: Hole): void {
 
 /**
  * Visiting order: nearest neighbour from `start`, then 2-opt and or-opt (moving runs of 1–3 holes)
- * on the open path, like FreeCAD's TSP hole sorting from the start point. Ties keep the selection
+ * on the open path (TSP hole sorting from the start point). Ties keep the selection
  * order, so results are deterministic.
  */
 function orderHoles(holes: Hole[], start: Pt2): Hole[] {
@@ -551,10 +550,10 @@ function orderHoles(holes: Hole[], start: Pt2): Hole[] {
 }
 
 /**
- * One hole's cycle at (x, y), starting and ending at the retract plane `R`: FreeCAD's `G81`
+ * One hole's cycle at (x, y), starting and ending at the retract plane `R`: expanded `G81`
  * (`G1` to depth, `G0` back to R) or `G83` (pecks of `peck` measured from R, a full `G0` retract
  * to R after each, and a return to `0.05 · peck` above the previous depth before the next one,
- * a feed move when that is below the stock top as `fluidnc_fixups` makes it).
+ * a feed move when that is below the stock top, as the safety fixups make it).
  */
 function emitCycle(lines: string[], x: number, y: number, R: number, zFinal: number, peck: number | undefined,
                    feed: number, stockTop: number): void {
@@ -583,9 +582,8 @@ function emitCycle(lines: string[], x: number, y: number, R: number, zFinal: num
 // ------------------------------------------------------------------ Main entry point
 
 /**
- * Generates FluidNC-ready `drill` / `spot_drill` G-code natively ([R149], [E80]), matching
- * `build_drill_ops` in `scripts/touchnc_cam.py` posted through FreeCAD's `grbl` post and
- * `fluidnc_fixups`: same targets, tool checks, depths, heights and pure `G0`/`G1` cycles.
+ * Generates FluidNC-ready `drill` / `spot_drill` G-code natively ([R149], [E80]): targets, tool
+ * checks, depths, heights and pure `G0`/`G1` cycles.
  */
 export async function generateNativeDrill(input: NativeOpInput): Promise<NativeOpResult> {
   const {op, tool, setup, model} = input;
@@ -595,7 +593,7 @@ export async function generateNativeDrill(input: NativeOpInput): Promise<NativeO
     return fail(`The native drill generator does not handle "${op.type}" operations.`);
   }
 
-  // 1. Tool ([R149]): same accepted types, default tip angles and messages as touchnc_cam.py
+  // 1. Tool ([R149]): accepted types, default tip angles and messages
   const toolNum = tool?.number ?? op.toolNumber;
   const toolD = Number(tool?.diameterMm);
   if (!tool || !isFinite(toolD) || toolD <= 0) {
@@ -655,7 +653,7 @@ export async function generateNativeDrill(input: NativeOpInput): Promise<NativeO
 
   const verb = isSpot ? 'spot drill' : 'drill';
   for (const fid of op.faceIds ?? []) {
-    if (!Number.isInteger(fid) || fid < 1 || fid > geo.faces.length) continue;  // as touchnc_cam.py
+    if (!Number.isInteger(fid) || fid < 1 || fid > geo.faces.length) continue;  // invalid face ids are ignored
     const wf = geo.face(fid);
     const offAxis = wf?.surfaceType == 'cylindrical' && wf.axis ? offVerticalHoleReason(wf.axis, verb) : null;
     if (offAxis) return fail(`Face #${fid}: ${offAxis}.`);  // [R181]
@@ -739,8 +737,8 @@ export async function generateNativeDrill(input: NativeOpInput): Promise<NativeO
     }
   }
 
-  // 4. Depths (from the hole top) and starts ([R230]), grouped by (start, final) like FreeCAD's one
-  // Drilling op per group
+  // 4. Depths (from the hole top) and starts ([R230]), grouped by (start, final): one drilling
+  // pass per group
   const partZMin = mesh.minZ;
   const groups: HoleGroup[] = [];
   const solid = input.startSolid;
@@ -791,11 +789,11 @@ export async function generateNativeDrill(input: NativeOpInput): Promise<NativeO
     }
   }
 
-  // 5. Motion ([R230]): clearance plane, travel plane (= FreeCAD's SafeHeight) and the peck retract
+  // 5. Motion ([R230]): clearance plane, travel plane (= safe height) and the peck retract
   // plane R: the travel plane for a start at or above the stock top, else just above the start. With a
   // starting solid the rapid down from the travel plane stops 2 mm above its material near the hole
   // ([R211]); pecking feeds from there to R (a single plunge feeds on to the bottom) and retracts to R
-  // between pecks. Without one the rapid stops at the travel plane, as FreeCAD's.
+  // between pecks. Without one the rapid stops at the travel plane.
   const lines: string[] = [];
   let curZ = Math.max(stockTop + 5, groups[0].startZ + 5);
   lines.push(`G0 Z${fmt(curZ)}`);
@@ -833,7 +831,7 @@ export async function generateNativeDrill(input: NativeOpInput): Promise<NativeO
     ? `Spot drill ${holes.length} hole(s), deepest Z${deepest.toFixed(3)}`
     : `Drill ${holes.length} hole(s)${peck != undefined ? `, peck ${peck.toFixed(2)} mm` : ''}, deepest Z${deepest.toFixed(3)}`;
   if (!isSpot && (toolType == 'DRILL' || toolType == 'FLAT')) {
-    // Like touchnc_cam.py the size is not refused (the gouge check reports it), only pointed out
+    // The size is not refused (the gouge check reports it), only pointed out
     const smaller = holes.filter(h => toolD > 2 * h.rMin + 0.01);
     if (smaller.length) {
       const which = smaller.length < holes.length ? `${smaller.length} of ${holes.length} holes`
@@ -847,7 +845,7 @@ export async function generateNativeDrill(input: NativeOpInput): Promise<NativeO
     message += `; start Z${startOverride.toFixed(3)} is below the material over ${which}: the first ${peck != undefined ? 'peck' : 'plunge'} cuts from the material top`;
   }
 
-  // Verification metadata like touchnc_cam.py's `_coneFineMm` / `_targets` / `_targetZMin` ([R149]):
+  // Verification metadata (`coneFineMm` / `targets` / `targetZMin`, [R149]):
   // a spot drill leaves the hole depth for the following drill op (no leftover target faces).
   const verify: NativeVerifyMeta = {
     targets: isSpot ? [] : [...new Set(holes.flatMap(h => h.faceIds))].sort((a, b) => a - b),

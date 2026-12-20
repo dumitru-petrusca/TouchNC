@@ -8,8 +8,7 @@ import {
 import type {NativeLeftoverCheck, NativeVerifyOp, SweptBand} from './nativeVerifyTypes';
 
 /**
- * Native leftover check ([R126]-[R130]): a port of `leftover_check` in `scripts/touchnc_cam.py` (the
- * FreeCAD reference) for the native TS/WASM CAM engine.
+ * Native leftover check ([R126]-[R130]) for the native TS/WASM CAM engine.
  *
  * Remaining material on every operation's target faces after the operations simulated together up
  * to it (context-only earlier operations included), in plan order. Sample points on each target face
@@ -25,7 +24,7 @@ import type {NativeLeftoverCheck, NativeVerifyOp, SweptBand} from './nativeVerif
  * normals. All coordinates are work coordinates in mm.
  */
 
-// ------------------------------------------------------------------ Constants (touchnc_cam.py)
+// ------------------------------------------------------------------ Constants
 
 export const LEFTOVER_MAX_POINTS_FACE = 400;
 export const LEFTOVER_MAX_POINTS_OP = 3000;
@@ -67,7 +66,7 @@ const r1 = (v: number) => pyRound(v, 1);
 const r2 = (v: number) => pyRound(v, 2);
 const r3 = (v: number) => pyRound(v, 3);
 
-/** `op_tolerance`: the op's verification tolerance in mm ([R126]); default `GOUGE_TOL`. */
+/** The op's verification tolerance in mm ([R126]); default `GOUGE_TOL`. */
 export function opTolerance(op: Pick<CamGenerateOpPayload, 'toleranceMm'>): number {
   const t = Number(op.toleranceMm);
   return isFinite(t) && t > 0 && t <= 5 ? t : GOUGE_TOL;
@@ -112,8 +111,7 @@ const BVH_LEAF = 4;
 
 /**
  * The finished part's triangles in work coordinates with outward normals, a bounding volume
- * hierarchy for exact ray/part intersections (`PartMesh.first_hit`) and segment/part distances
- * (`shape.distToShape` in `_is_rest`).
+ * hierarchy for exact ray/part intersections and segment/part distances (rest-material test).
  */
 class PartMesh {
   readonly nTri: number;
@@ -503,9 +501,9 @@ function segmentTriangleDistance(p0: Pt3, p1: Pt3, t: number[]): { d2: number, q
   return {d2: bestD2, q: bestQ};
 }
 
-// ------------------------------------------------------------------ Swept bands (`_band_entry`)
+// ------------------------------------------------------------------ Swept bands
 
-/** One swept band with a y-slab index of its even-odd boundary edges for `_pip` / `_first_hit`. */
+/** One swept band with a y-slab index of its even-odd boundary edges for point-in-polygon and first-hit queries. */
 class BandIndex {
   readonly zLo: number;
   readonly zHi: number;
@@ -514,7 +512,7 @@ class BandIndex {
   readonly y0: number;
   readonly x1: number;
   readonly y1: number;
-  /** Position of the band in the request's concatenated band list (FreeCAD's tie order). */
+  /** Position of the band in the request's concatenated band list (tie order). */
   readonly order: number;
   private readonly E: Float64Array;
   private readonly nSlab: number;
@@ -590,7 +588,7 @@ class BandIndex {
     return inside;
   }
 
-  /** `_first_hit`: smallest s in [0, 1] where `a + s (b - a)` crosses an edge; `Infinity` when none. */
+  /** Smallest s in [0, 1] where `a + s (b - a)` crosses an edge; `Infinity` when none. */
   firstHit(ax: number, ay: number, bx: number, by: number): number {
     const E = this.E;
     if (E.length == 0) return Infinity;
@@ -618,7 +616,7 @@ class BandIndex {
   }
 
   /**
-   * `_band_entry` for one ray `p + t n` (t in [0, RAY_MAX]): the parameter where it first enters
+   * Band entry for one ray `p + t n` (t in [0, RAY_MAX]): the parameter where it first enters
    * the band, or `Infinity`. Entries beyond `cap` are not needed (they never improve the minimum).
    */
   entry(px: number, py: number, pz: number, nx: number, ny: number, nz: number, cap: number): number {
@@ -658,7 +656,7 @@ class BandSet {
   }
 
   /**
-   * Lowers `st.t` to the first entry into any band of this set (FreeCAD: `better = tb < t` in list
+   * Lowers `st.t` to the first entry into any band of this set (`better = tb < t` in list
    * order, so equal entries keep the earliest band). `st.order` is -1 for non-band limits.
    */
   firstEntry(px: number, py: number, pz: number, nx: number, ny: number, nz: number, st: RayState): void {
@@ -695,7 +693,7 @@ interface RayState {
   order: number
 }
 
-// ------------------------------------------------------------------ Raw stock (`_stock_exit`)
+// ------------------------------------------------------------------ Raw stock
 
 interface StockSpec {
   round: boolean
@@ -724,7 +722,7 @@ function stockSpec(setup: CamGenerateSetupPayload, startSolid?: StartSolidMesh):
   };
 }
 
-/** `_stock_exit`: ray parameter where `p + t n` leaves the raw stock (box, cylinder or tube). */
+/** Ray parameter where `p + t n` leaves the raw stock (box, cylinder or tube). */
 function stockExit(px: number, py: number, pz: number, nx: number, ny: number, nz: number, s: StockSpec): number {
   let t = Infinity;
   const P = [px, py, pz], N = [nx, ny, nz];
@@ -753,7 +751,7 @@ function stockExit(px: number, py: number, pz: number, nx: number, ny: number, n
   return Math.max(t, 0);
 }
 
-// ------------------------------------------------------------------ Face sampling (`sample_face`)
+// ------------------------------------------------------------------ Face sampling
 
 /** 2D triangles in a face chart (planar or cylindrical) with a uniform grid for point location. */
 class ChartIndex {
@@ -847,7 +845,7 @@ class ChartIndex {
   }
 }
 
-/** Fitted cylinder of a face: samples are lifted radially onto it (FreeCAD samples the exact surface). */
+/** Fitted cylinder of a face: samples are lifted radially onto it (the exact surface, not the mesh). */
 interface CylinderFit {
   C: Pt3
   ax: Pt3
@@ -1007,7 +1005,7 @@ class FaceSampler {
 
   /**
    * Cylinder chart (angle, height) around the fitted axis: a partial face is unrolled from its
-   * angular gap, a full one gets triangle copies one period to each side (FreeCAD's u wrap).
+   * angular gap, a full one gets triangle copies one period to each side (u wrap).
    */
   private cylinderChart(f: WorkFaceInfo): FaceChart | null {
     const tris = this.tris(f.id);
@@ -1132,7 +1130,7 @@ class FaceSampler {
     // the face's u range is its angular range (not the periodic copies' extent)
     return {
       index, u0, u1, v0: index.v0, v1: index.v1,
-      lu: 16 * 2 * r * Math.sin(span / 32), // FreeCAD `length()`: 16 chords along u at mid v
+      lu: 16 * 2 * r * Math.sin(span / 32), // curve length: 16 chords along u at mid v
       lv: index.v1 - index.v0,
       nMid: cleanNormal(sign * rd[0], sign * rd[1], sign * rd[2]),
       cyl: {C: [C[0], C[1], C[2]], ax, X: Xr, Y: Yr, r, sign, sag},
@@ -1168,7 +1166,7 @@ class FaceSampler {
     return out;
   }
 
-  /** `sample_face`: (point, outward normal) samples at least `inset` from the face boundary. */
+  /** (Point, outward normal) samples at least `inset` from the face boundary. */
   sample(fid: number, inset: number, maxPts: number): FaceSamples {
     const key = `${fid}|${pyRound(inset, 4)}|${maxPts}`;
     const cached = this.cache.get(key);
@@ -1179,7 +1177,7 @@ class FaceSampler {
     return out;
   }
 
-  /** UV-grid sampling of `sample_face` on a planar or cylindrical chart, lifted onto the triangles. */
+  /** UV-grid face sampling on a planar or cylindrical chart, lifted onto the triangles. */
   private sampleChart(fid: number, chart: FaceChart, inset: number, maxPts: number): FaceSamples {
     const {index, u0, u1, v0, v1} = chart;
     const lu = Math.max(chart.lu, 1e-6), lv = Math.max(chart.lv, 1e-6);
@@ -1214,7 +1212,7 @@ class FaceSampler {
     for (const k of picks) {
       const u = kept[2 * k], v = kept[2 * k + 1];
       if (cyl) {
-        // exact fitted cylinder point and radial normal (FreeCAD `valueAt` / `normalAt`)
+        // exact fitted cylinder point and radial normal
         const c = Math.cos(u), s = Math.sin(u);
         const rx = c * cyl.X[0] + s * cyl.Y[0], ry = c * cyl.X[1] + s * cyl.Y[1], rz = c * cyl.X[2] + s * cyl.Y[2];
         const n = cleanNormal(cyl.sign * rx, cyl.sign * ry, cyl.sign * rz);
@@ -1296,7 +1294,7 @@ function distanceToSegments(x: number, y: number, z: number, S: Float64Array, st
   return best;
 }
 
-// ------------------------------------------------------------------ Target faces (`target_faces`)
+// ------------------------------------------------------------------ Target faces
 
 /** Edge loops of a face: closed edges, and open edges chained end to end. */
 function faceLoops(f: WorkFaceInfo, edgeById: (id: number) => WorkEdgeInfo | undefined): number[][] {
@@ -1327,7 +1325,7 @@ function faceLoops(f: WorkFaceInfo, edgeById: (id: number) => WorkEdgeInfo | und
   return loops;
 }
 
-/** The loop enclosing the largest area in the face's plane (`face.OuterWire`). */
+/** The loop enclosing the largest area in the face's plane (the face's outer loop). */
 function outerLoop(f: WorkFaceInfo, loops: number[][], edgeById: (id: number) => WorkEdgeInfo | undefined): number[] {
   if (loops.length <= 1) return loops[0] ?? [];
   const n = f.normal ? cleanNormal(f.normal[0], f.normal[1], f.normal[2]) : [0, 0, 1] as Pt3;
@@ -1364,7 +1362,7 @@ function outerLoop(f: WorkFaceInfo, loops: number[][], edgeById: (id: number) =>
 }
 
 /**
- * `target_faces`: 1-based ids of the faces an operation finishes ([R126]) when its generator did
+ * 1-based ids of the faces an operation finishes ([R126]) when its generator did
  * not report them: its faceIds (a contour's or outside adaptive's horizontal outline face is
  * replaced by the walls hanging from that outline on the cut side; a pocket, slot or inside adaptive
  * floor adds the walls rising from it) plus the walls hanging from its edges (and, for pockets,
@@ -1473,7 +1471,7 @@ export function targetFaces(
   return [...ids].sort((a, b) => a - b);
 }
 
-// ------------------------------------------------------------------ Samples of an operation (`_sample_targets`)
+// ------------------------------------------------------------------ Samples of an operation
 
 interface Samples {
   n: number
@@ -1493,7 +1491,7 @@ interface FaceMeta {
 
 type ExpectedFor = (fid: number, kind: Kind) => [number, number];
 
-/** `_sample_targets`: samples of the target faces with expected leftover and area weights. */
+/** Samples of the target faces with expected leftover and area weights. */
 function sampleTargets(
   sampler: FaceSampler,
   targets: number[],
@@ -1585,7 +1583,7 @@ interface LabelCount {
 type ToolOf = (fid: number) => [number, string];
 
 /**
- * `_is_rest`: true when a cutter of radius `toolR` tangent to the point (its column from one radius
+ * Rest-material test: true when a cutter of radius `toolR` tangent to the point (its column from one radius
  * above the point upward) would cut into the part; floor-like points also try the column shifted
  * away from the nearest part point (a flat cutter covers them from up to one radius away).
  */
@@ -1653,7 +1651,7 @@ function label(
 
 type FaceRow = CamLeftoverFace & { _w: number };
 
-/** `_face_rows`: per-face statistics (count-based shares, robust max over owned samples). */
+/** Per-face statistics (count-based shares, robust max over owned samples). */
 function faceRows(
   S: Samples, left: Float64Array, own: Uint8Array, over: Uint8Array, under: Uint8Array,
   labels: Map<number, LabelCount>, meta: Map<number, FaceMeta>,
@@ -1781,9 +1779,9 @@ function finishRows(rows: FaceRow[]): CamLeftoverFace[] {
   return out.slice(0, LEFTOVER_MAX_FACES);
 }
 
-// ------------------------------------------------------------------ Entry point (`leftover_check` + `main`)
+// ------------------------------------------------------------------ Entry point
 
-/** `with_context`: a leftover report with the `context` flags of the current request ([R126]). */
+/** A leftover report with the `context` flags of the current request ([R126]). */
 export function withLeftoverContext(report: CamLeftoverReport, contextIds: Set<number>): CamLeftoverReport {
   return {
     ...report,
@@ -1808,8 +1806,8 @@ interface OpRecord {
 /**
  * Leftover statistics on every operation's target faces ([R126]) and, with `planCheck`, the
  * plan-level result after all operations ([R130]). `ops` are the generated operations of one setup
- * in plan order (context-only ones included) and `bands` their swept bands by op id. Same report
- * as the FreeCAD reference (`{checked, operations, seconds, plan?}`, or `{checked: false, error}`).
+ * in plan order (context-only ones included) and `bands` their swept bands by op id. Report:
+ * `{checked, operations, seconds, plan?}`, or `{checked: false, error}`.
  */
 export const leftoverCheckNativeOps: NativeLeftoverCheck = async (ops, bands, setup, model, options = {}) => {
   const t0 = Date.now() / 1000;

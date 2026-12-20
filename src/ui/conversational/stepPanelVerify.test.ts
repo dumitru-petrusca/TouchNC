@@ -2,13 +2,18 @@
  * DOM tests for the op-card verification row of the deviation analysis ([R126], [R127]).
  */
 
-// These UI tests drive generation through the mocked Electron bridge (`window.touchncCam`); the
-// native TS/WASM engine ([R159]) has its own suites under src/cam/native.
+// These UI tests stub the native TS/WASM engine ([R159], its own suites are under src/cam/native)
+// with `mockEngine.generate`; background run-time estimates (requests without STEP bytes) are not run.
+const mockEngine: { generate?: (req: any) => Promise<any> } = {};
 jest.mock('../../cam/native/nativeCamEngine', () => ({
   ...jest.requireActual('../../cam/native/nativeCamEngine'),
-  canRunRequestNatively: () => false,
-  hasNativeOpsToRun: () => false,
+  generateNativeRequest: (req: any) => req.stepBytes?.length && mockEngine.generate
+      ? mockEngine.generate(req)
+      : Promise.resolve({ok: false, gcode: '', operations: [], error: 'no engine stub'}),
 }));
+afterEach(() => {
+  mockEngine.generate = undefined;
+});
 
 let lastViewer: any;
 let lastSelectionCb: ((sel: any) => void) | undefined;
@@ -187,7 +192,7 @@ const GCODE = [
   '',
 ].join('\n');
 
-function bridgeReply(req: any, verdictKind: 'pass' | 'gouge'): any {
+function engineReply(req: any, verdictKind: 'pass' | 'gouge'): any {
   const ops = req.operations;
   const gouging = verdictKind == 'gouge';
   const leftOp = (o: any, i: number) => ({
@@ -240,9 +245,9 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
           };
         });
       }
-      return bridgeReply(req, kind);
+      return engineReply(req, kind);
     });
-    (window as any).touchncCam = {generateGCode: genMock};
+    mockEngine.generate = genMock;
 
     const origFetch = globalThis.fetch;
     let calls = 0;
@@ -299,7 +304,8 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       await flush();
       expect(document.getElementById('cam-verify-dialog')).toBeNull();
 
-      // Tapping card 2 alone previews ONLY card 2 with NO gougeCheck / deviationCheck ([R119], [E77])
+      // Tapping card 2 alone previews ONLY card 2 (card 1 is sent as context only, for rest machining)
+      // with NO gougeCheck / deviationCheck ([R119], [E77])
       cards()[1].click();
       for (let i = 0; i < 8; i++) await flush();
       expect(genMock).toHaveBeenCalledTimes(1);
@@ -308,6 +314,7 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       expect(previewReq.deviationCheck).toBeUndefined();
       expect(previewReq.planCheck).toBeUndefined();
       expect(previewReq.operations.map((o: any) => [o.name, !!o.contextOnly, o.toleranceMm])).toEqual([
+        ['Rough pocket', true, undefined],
         ['Finish pocket', false, 0.05],
       ]);
       expect(cards().map(c => (c.querySelector('.camPlanVerify') as HTMLElement).dataset.verdict)).toEqual(['unverified', 'unverified']);
@@ -423,11 +430,11 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       await flush();
 
       // Verify failure surfaces error inline and logs to messages without leaving CAM
-      genMock.mockResolvedValueOnce({ok: false, gcode: '', operations: [], error: 'FreeCAD crashed'});
+      genMock.mockResolvedValueOnce({ok: false, gcode: '', operations: [], error: 'Rough pocket: engine error'});
       verifyBtn.click();
       for (let i = 0; i < 6; i++) await flush();
-      expect(document.getElementById('cam-plan-status')!.textContent).toContain('FreeCAD crashed');
-      expect(messages.entries.some(m => m.level == 'error' && m.text.includes('FreeCAD crashed'))).toBe(true);
+      expect(document.getElementById('cam-plan-status')!.textContent).toContain('Rough pocket: engine error');
+      expect(messages.entries.some(m => m.level == 'error' && m.text.includes('Rough pocket: engine error'))).toBe(true);
 
       // Editing the setup resets badges to unverified (same lifetime as the preview cache)
       (document.getElementById('step-stock') as HTMLButtonElement).click();  // the shared stock dialog ([R195])
@@ -439,84 +446,7 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       expect(document.querySelector('.camPlanVerifyAll')).toBeNull();
     } finally {
       globalThis.fetch = origFetch;
-      delete (window as any).touchncCam;
-    }
-  });
-
-  test('[E71] [R135] [R127] [R133] verdicts come back from the Electron toolpath cache without FreeCAD after a plan commit or a reload', async () => {
-    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
-    for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
-    setStepParserForTests(async () => roundedOcctResult);
-    const genMock = jest.fn(async (req: any): Promise<any> => bridgeReply(req, 'pass'));
-    // the cache holds the box two-op setup only: changing stock to cylinder is a cache miss
-    const cacheMock = jest.fn(async (req: any): Promise<any> =>
-      req.operations.length == 2 && req.setup?.stockShape != 'cylinder' ? bridgeReply(req, 'pass') : null);
-    let savedSession: any = null;
-    (window as any).touchncCam = {
-      generateGCode: genMock,
-      cachedResult: cacheMock,
-      saveSession: jest.fn(async (s: any) => { savedSession = s; return true; }),
-      loadSession: jest.fn(async () => savedSession),
-      clearSession: jest.fn(async () => { savedSession = null; return true; }),
-    };
-    const origFetch = globalThis.fetch;
-    let calls = 0;
-    globalThis.fetch = jest.fn(async (): Promise<any> => {
-      calls++;
-      const steps = calls == 1
-          ? [{type: 'function_call', id: 'p1', name: 'set_plan', arguments: {
-            name: 'Two pockets',
-            operations: [
-              {type: 'pocket', name: 'Rough pocket', toolNumber: 1, faceIds: [6], stockToLeaveMm: 0.25},
-              {type: 'pocket', name: 'Finish pocket', toolNumber: 1, faceIds: [6], toleranceMm: 0.05},
-            ],
-          }}]
-          : [{type: 'model_output', content: [{type: 'text', text: 'Plan ready.'}]}];
-      return {ok: true, status: 200, json: async () => ({id: `v${calls}`, steps})};
-    }) as any;
-    const loadFile = async () => {
-      const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
-      const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
-      Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
-      Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
-      fileInput.dispatchEvent(new Event('change'));
-      for (let i = 0; i < 4; i++) await flush();
-    };
-    const verdicts = () => [...document.querySelectorAll('.camPlanOp')]
-        .map(c => (c.querySelector('.camPlanVerify') as HTMLElement | null)?.dataset.verdict);
-    try {
-      mountCam();
-      await loadFile();
-      const input = document.getElementById('cam-chat-input') as HTMLTextAreaElement;
-      input.value = 'Plan pockets';
-      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
-      for (let i = 0; i < 6; i++) await flush();
-
-      // set_plan committed: the setup's verdicts are looked up in the cache only (all ops, plan check)
-      expect(verdicts()).toEqual(['pass', 'pass']);
-      expect(genMock).not.toHaveBeenCalled();
-      expect(cacheMock.mock.calls.at(-1)![0]).toMatchObject({deviationCheck: true, gougeCheck: true, planCheck: true});
-      expect(cacheMock.mock.calls.at(-1)![0].operations.map((o: any) => !!o.contextOnly)).toEqual([false, false]);
-
-      // a cache miss after an edit of the setup resets badges to unverified and still runs nothing
-      (document.getElementById('step-stock') as HTMLButtonElement).click();  // the shared stock dialog ([R195])
-      (document.getElementById('cam-stock-cylinder') as HTMLButtonElement).click();
-      (document.getElementById('cam-stock-dialog-close') as HTMLButtonElement).click();
-      (document.querySelector('#cam-sub-tabs [data-active="true"]') as HTMLButtonElement).click();
-      for (let i = 0; i < 3; i++) await flush();
-      expect(verdicts()).toEqual(['unverified', 'unverified']);
-      expect(genMock).not.toHaveBeenCalled();
-
-      // reloading the app (as after a restart) restores the saved session's embedded plan and, from the cache, its verdicts
-      (window as any).touchncCam.cachedResult = jest.fn(async (req: any) => bridgeReply(req, 'pass'));
-      document.body.innerHTML = '';
-      mountCam();
-      for (let i = 0; i < 6; i++) await flush();
-      expect(verdicts()).toEqual(['pass', 'pass']);
-      expect(genMock).not.toHaveBeenCalled();
-    } finally {
-      globalThis.fetch = origFetch;
-      delete (window as any).touchncCam;
+      mockEngine.generate = undefined;
     }
   });
 
@@ -532,14 +462,14 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
     for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
     setStepParserForTests(async () => roundedOcctResult);
     const genMock = jest.fn(async (req: any): Promise<any> => {
-      const rep = bridgeReply(req, 'pass');
+      const rep = engineReply(req, 'pass');
       rep.operations = rep.operations.map((o: any, idx: number) => ({
         ...o,
         cycleTime: idx == 0 ? '00:07:05' : '00:01:23',
       }));
       return rep;
     });
-    (window as any).touchncCam = {generateGCode: genMock};
+    mockEngine.generate = genMock;
     const origFetch = globalThis.fetch;
     let calls = 0;
     globalThis.fetch = jest.fn(async (): Promise<any> => {
@@ -588,7 +518,7 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       expect(cardsAfter[1].textContent).not.toContain('Rest');
     } finally {
       globalThis.fetch = origFetch;
-      delete (window as any).touchncCam;
+      mockEngine.generate = undefined;
     }
   });
 

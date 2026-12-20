@@ -564,7 +564,7 @@ describe('nativeGouge ([R124], [R131], [E62], [E68], [E80])', () => {
     expect(d8Out.report.maxDepthMm!).toBeLessThan(1.06);
 
     // 4. Tip gouge with pointed V bit plunging 1.0 mm into the solid top face (away from the hole);
-    //    fine cone slices catch the tip gouge accurately (smallest tip slices < 1e-3 mm³ are filtered per touchnc_cam.py)
+    //    fine cone slices catch the tip gouge accurately (smallest tip slices < 1e-3 mm³ are filtered)
     const tipOp: NativeVerifyOp = {
       op: makeOp({id: 4, name: 'V tip gouge', type: 'spot_drill', toolNumber: 3}),
       tool: chamfer90,
@@ -629,7 +629,7 @@ describe('nativeGouge ([R124], [R131], [E62], [E68], [E80])', () => {
     expect(out.bands.get(10)?.length).toBeGreaterThan(0);
     expect(out.bands.get(20)?.length).toBeGreaterThan(0);
 
-    // Direct unit check of mergeGougeReports parity with touchnc_cam_post.merge_gouge
+    // Direct unit check of mergeGougeReports
     const synthetic: NativeOpGougeReport[] = [
       {
         id: 1, name: 'Ctx', volume: 0.0004, volumeMm3: 0.0004, maxDepthMm: 0, toleranceMm: 0.02,
@@ -757,14 +757,14 @@ describe('nativeGouge ([R124], [R131], [E62], [E68], [E80])', () => {
     expect(out.operations).toHaveLength(4);
     for (const o of verifyOps) expect(out.bands.get(o.op.id)?.length).toBeGreaterThan(0);
     expect(elapsedMs).toBeLessThan(15000);
-    // Adaptive, Finish contour, and Top rim chamfer all report exact 0 gouge (matching FreeCAD B-rep)
+    // Adaptive, Finish contour, and Top rim chamfer all report exact 0 gouge
     expect(out.operations[0].volumeMm3).toBe(0);
     expect(out.operations[0].maxDepthMm).toBe(0);
     expect(out.operations[1].volumeMm3).toBe(0);
     expect(out.operations[1].maxDepthMm).toBe(0);
     expect(out.operations[3].volumeMm3).toBe(0);
     expect(out.operations[3].maxDepthMm).toBe(0);
-    // Bayonet undercuts: matches FreeCAD's exact B-rep (~0.008-0.015 mm³, 0.023 mm max depth from nativeSlot's wall chord)
+    // Bayonet undercuts: near-zero residue (~0.008-0.015 mm³, 0.023 mm max depth from nativeSlot's wall chord)
     expect(out.operations[2].volumeMm3).toBeLessThanOrEqual(0.05);
     expect(out.operations[2].maxDepthMm).toBeLessThanOrEqual(0.03);
   }, 60000);

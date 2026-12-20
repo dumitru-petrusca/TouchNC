@@ -129,7 +129,7 @@ describe('nativeSweep ([R124], [R126])', () => {
       '(OP test)', 'G0 Z5.000', 'G0 X0.000 Y0.000', 'G1 Z-1.000 F100', 'G1 X10.000 Z-2.000 F300',
       'G2 X20.000 Y0.000 I5.000 J0.000', 'X30.000', 'G0 X40.000 Y0.000 Z5.000',
     ]);
-    // `X30.000` continues the modal G2 without I/J: swept as a straight line like touchnc_cam.py
+    // `X30.000` continues the modal G2 without I/J: swept as a straight line
     expect(cmds.map(c => c.g)).toEqual([0, 0, 1, 1, 2, 2, 0]);
     const pieces = toolpathPieces(cmds, 0, true, null);
     // G0 X0 Y0 at Z5 (1 piece), plunge collapsed (1), ramp of 1 mm drop in 4 pieces, arc (1), line (1),

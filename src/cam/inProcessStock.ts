@@ -6,8 +6,7 @@ import {gridDims, simulateGrid} from '../toolpath/heightGrid';
 import type {StockBox, StockHeights} from '../toolpath/stockBox';
 import {loadManifold, simulateStockWith} from '../toolpath/stockSim';
 import {
-  baseRequestKey, CamEngine, CamStartSolid, generateContourGCode, pickOpSimMethod, setupOperations, stockBoxForSetup,
-  TouchNcCamBridge,
+  baseRequestKey, CamStartSolid, generateContourGCode, pickOpSimMethod, setupOperations, stockBoxForSetup,
 } from './camGenerator';
 import {EvaluatedSetup, EvaluatedStock, evaluateSetup, evaluateStock, isRoundStock, OrientedBounds} from './camSetup';
 import type {MachiningPlan} from './machiningPlan';
@@ -64,8 +63,6 @@ export interface SetupStart {
 }
 
 export interface InProcessOptions {
-  bridge?: TouchNcCamBridge
-  engine?: CamEngine
   /** Stops waiting (the call then resolves the full stock with no message); earlier setups still
    *  being simulated finish and stay cached. */
   signal?: AbortSignal
@@ -373,8 +370,7 @@ async function simulateSetupResult(
   try {
     const workMesh = meshOfManifold(work);
     const ops = setupOperations(plan, setupName);
-    const gen = await generateContourGCode({...plan, operations: ops}, model, stepBytes, opts.bridge, {
-      engine: opts.engine,
+    const gen = await generateContourGCode({...plan, operations: ops}, model, stepBytes, {
       startSolid: {setupName, key: startKey, workStockBounds: boundsOf(box), mesh: workMesh},
     });
     if (!gen.ok) throw new Error(gen.error || 'no G-code');

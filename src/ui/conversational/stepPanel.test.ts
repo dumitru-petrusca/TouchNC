@@ -3,13 +3,18 @@
  * ([U61]–[U67], [R66], [R74], [R96]–[R102], [I8]).
  */
 
-// These UI tests drive generation through the mocked Electron bridge (`window.touchncCam`); the
-// native TS/WASM engine ([R159]) has its own suites under src/cam/native.
+// These UI tests stub the native TS/WASM engine ([R159], its own suites are under src/cam/native)
+// with `mockEngine.generate`; background run-time estimates (requests without STEP bytes) are not run.
+const mockEngine: { generate?: (req: any) => Promise<any> } = {};
 jest.mock('../../cam/native/nativeCamEngine', () => ({
   ...jest.requireActual('../../cam/native/nativeCamEngine'),
-  canRunRequestNatively: () => false,
-  hasNativeOpsToRun: () => false,
+  generateNativeRequest: (req: any) => req.stepBytes?.length && mockEngine.generate
+      ? mockEngine.generate(req)
+      : Promise.resolve({ok: false, gcode: '', operations: [], error: 'no engine stub'}),
 }));
+afterEach(() => {
+  mockEngine.generate = undefined;
+});
 
 let lastViewer: any;
 let lastSelectionCb: ((sel: any) => void) | undefined;
@@ -1035,11 +1040,10 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(document.getElementById('cam-setup-stock')!.textContent).toContain('10.00 \u00d7 10.00 \u00d7 10.00 mm');
   });
 
-  test('[E53] [R116] [R115] Generate G-code button shows only in Electron, sends contour plan, and opens Program tab', async () => {
+  test('[E53] [R116] [R115] Generate G-code button shows in the browser, sends contour plan, and opens Program tab', async () => {
     (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
     for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
     setStepParserForTests(async () => roundedOcctResult);
-    delete (window as any).touchncCam;
     (loadGeneratedGCode as jest.Mock).mockClear();
     selectTabMock.mockClear();
 
@@ -1073,23 +1077,24 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       globalThis.fetch = origFetch;
     }
 
-    // Without window.touchncCam (browser), the top-bar Verify and the setup header's Generate are hidden
+    // In the browser (no Electron bridge), the top-bar Verify and the setup header's Generate show
+    expect((window as any).touchncCam).toBeUndefined();
     showSetupTab();
-    expect(document.getElementById('cam-plan-verify')!.style.display).toBe('none');
+    expect(document.getElementById('cam-plan-verify')!.style.display).toBe('');
     expect(document.getElementById('cam-plan-verify')!.closest('#cam-file-bar')).not.toBeNull();
-    expect(document.getElementById('cam-plan-generate')!.style.display).toBe('none');
+    expect(document.getElementById('cam-plan-generate')!.style.display).toBe('');
     expect(document.getElementById('cam-plan-generate')!.closest('#cam-setup-header')).not.toBeNull();
 
-    // With window.touchncCam (Electron), clicking Generate invokes bridge and opens Program tab
+    // Clicking Generate runs the engine and opens the Program tab
     const genMock = jest.fn(async (): Promise<any> => ({
       ok: true,
       gcode: '(STOCK L=14.000 W=14.000 H=11.000)\nG21\nG54\nM5\nM30\n',
       operations: [{id: 1, name: 'Outer contour', status: 'ok', moves: 20}],
       seconds: 1.2,
     }));
-    (window as any).touchncCam = {generateGCode: genMock};
+    mockEngine.generate = genMock;
     try {
-      // a stock edit re-renders the plan with the bridge present
+      // a stock edit re-renders the plan
       openStockDialog();
       (document.getElementById('cam-stock-box') as HTMLButtonElement).click(); // triggers setPlan -> renderPlan
       closeStockDialog();
@@ -1111,14 +1116,14 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
 
       // Error case stays on CAM and shows inline error
       selectTabMock.mockClear();
-      genMock.mockResolvedValueOnce({ok: false, gcode: '', operations: [], error: 'FreeCAD not found'});
+      genMock.mockResolvedValueOnce({ok: false, gcode: '', operations: [], error: 'Outer contour: no toolpath'});
       (document.getElementById('cam-plan-generate') as HTMLButtonElement).click();
       for (let i = 0; i < 4; i++) await flush();
 
       expect(selectTabMock).not.toHaveBeenCalled();
-      expect(document.getElementById('cam-plan-status')!.textContent).toContain('FreeCAD not found');
+      expect(document.getElementById('cam-plan-status')!.textContent).toContain('Outer contour: no toolpath');
     } finally {
-      delete (window as any).touchncCam;
+      mockEngine.generate = undefined;
     }
   });
 
@@ -1135,7 +1140,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       operations: req.operations.map((o: any) => ({id: o.id, name: o.name, status: 'ok', moves: 18})),
       seconds: 0.8,
     }));
-    (window as any).touchncCam = {generateGCode: genMock};
+    mockEngine.generate = genMock;
 
     const origFetch = globalThis.fetch;
     let calls = 0;
@@ -1184,7 +1189,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect(loadGeneratedGCode).toHaveBeenCalledWith('/Pocket_demo.nc', expect.stringContaining('(STOCK L=10.000'), true);
     } finally {
       globalThis.fetch = origFetch;
-      delete (window as any).touchncCam;
+      mockEngine.generate = undefined;
     }
   });
 
@@ -1201,7 +1206,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       operations: req.operations.map((o: any) => ({id: o.id, name: o.name, status: 'ok', moves: 12})),
       seconds: 0.4,
     }));
-    (window as any).touchncCam = {generateGCode: genMock};
+    mockEngine.generate = genMock;
 
     const origFetch = globalThis.fetch;
     let calls = 0;
@@ -1266,7 +1271,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect((document.getElementById('cam-plan-generate') as HTMLButtonElement).title).toBe('Generate G-code for Setup 1 and open in Program');
     } finally {
       globalThis.fetch = origFetch;
-      delete (window as any).touchncCam;
+      mockEngine.generate = undefined;
     }
   });
 
@@ -1335,7 +1340,6 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     // Mock Electron session bridge to simulate persistent userData across restarts
     let savedSession: any = null;
     (window as any).touchncCam = {
-      generateGCode: jest.fn(),
       saveSession: jest.fn(async (s: any) => { savedSession = s; return true; }),
       loadSession: jest.fn(async () => savedSession),
       clearSession: jest.fn(async () => { savedSession = null; return true; }),
@@ -1529,7 +1533,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       operations: [{id: 1, name: 'Outer', status: 'ok', moves: 10}, {id: 2, name: 'Finish', status: 'ok', moves: 10}],
       seconds: 0.1,
     }));
-    (window as any).touchncCam = {generateGCode: genMock};
+    mockEngine.generate = genMock;
     try {
       // Refresh Generate button visibility
       openStockDialog();
@@ -1549,7 +1553,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect(tools[2].offset).toBe(-8.5);
       expect(tools[3].offset).toBe(-4.2);
 
-      // 2. Change T2 in the controller table to a different diameter -> mismatch warns BEFORE FreeCAD runs
+      // 2. Change T2 in the controller table to a different diameter -> mismatch warns BEFORE generating
       processTools('[TOOLS:1,6mm flat 2FL,0;2,8mm flat 2FL,-8.5;3,12mm 90deg chamfer,-4.2;4,--,0]');
       genMock.mockClear();
       (sendCommandAndGetStatus as jest.Mock).mockClear();
@@ -1561,7 +1565,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect(dialog!.textContent).toContain('Replace tool table?');
       expect(dialog!.textContent).toContain('T2');
       expect(dialog!.textContent).toContain('clear all measured tool length offsets');
-      expect(genMock).not.toHaveBeenCalled();  // FreeCAD not started yet
+      expect(genMock).not.toHaveBeenCalled();  // not generated yet
 
       // Cancel aborts without generating or touching offsets
       (document.getElementById('cam-tool-replace-cancel') as HTMLButtonElement).click();
@@ -1583,7 +1587,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect(sentCmds).toContain('$T3=--,0');
       expect(isMeasured(1)).toBe(false);
     } finally {
-      delete (window as any).touchncCam;
+      mockEngine.generate = undefined;
       replaceTools([]);
     }
   });
@@ -1713,9 +1717,10 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     document.body.append(panel.fileBar, panel.previewElement, panel.setup);
     panel.setVisible(true);
 
-    // Outside Electron, Simulate is hidden
+    // Simulate shows in the browser too, disabled without a model
     const simBtn = document.getElementById('cam-plan-simulate') as HTMLButtonElement;
-    expect(simBtn.style.display).toBe('none');
+    expect(simBtn.style.display).toBe('');
+    expect(simBtn.disabled).toBe(true);
 
     const {embedCamBlock, encodeCamJson} = require('../../cam/stepCamBlock');
     const embeddedBytes = embedCamBlock(ROUNDED_BYTES, encodeCamJson({
@@ -1774,7 +1779,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       ],
       seconds: 0.2,
     }));
-    (window as any).touchncCam = {generateGCode: genMock};
+    mockEngine.generate = genMock;
 
     // Use a queued rAF so SimPlayer.play() does not recurse synchronously in jsdom
     const origRaf = (globalThis as any).requestAnimationFrame;
@@ -1799,7 +1804,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect(simBtn.style.display).toBe('');
       expect(simBtn.disabled).toBe(false);
 
-      // Click Simulate -> selects both ops, runs FreeCAD once, shows #step-sim-bar, starts live playback
+      // Click Simulate -> selects both ops, generates once, shows #step-sim-bar, starts live playback
       simBtn.click();
       for (let i = 0; i < 6; i++) await flush();
 
@@ -1842,7 +1847,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect(document.getElementById('step-sim-bar')!.style.display).toBe('none');
       expect(document.querySelectorAll('.camPlanOpSelected')).toHaveLength(0);
     } finally {
-      delete (window as any).touchncCam;
+      mockEngine.generate = undefined;
       (globalThis as any).requestAnimationFrame = origRaf;
       (globalThis as any).cancelAnimationFrame = origCancel;
     }
@@ -1881,8 +1886,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       },
       tools: [],
     }));
-    (window as any).touchncCam = {
-      generateGCode: jest.fn(async (): Promise<any> => ({
+    mockEngine.generate = jest.fn(async (): Promise<any> => ({
         ok: true,
         gcode: [
           '(STOCK L=10.000 W=10.000 H=10.000)', '(TOOL T1 TYPE=FLAT D=3.000)', 'G21 G90 G17 G54',
@@ -1892,8 +1896,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
         ].join('\n'),
         operations: [{id: 1, name: 'Rough contour', status: 'ok', moves: 4}, {id: 2, name: 'Inner pocket', status: 'ok', moves: 4}],
         seconds: 0.2,
-      })),
-    };
+      }));
     // the panel's loads: 70 W on the contour cut (line 8), 90 W on the pocket cut (line 13)
     const gridCalls: any[][] = [];
     let finishGrid!: () => void;
@@ -1993,7 +1996,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect(hot.style.display).toBe('');
       expect(status.textContent).toBe('');
     } finally {
-      delete (window as any).touchncCam;
+      mockEngine.generate = undefined;
       (globalThis as any).requestAnimationFrame = origRaf;
       (globalThis as any).cancelAnimationFrame = origCancel;
     }
@@ -2109,7 +2112,7 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
       operations: [{id: 1, name: 'Outer', status: 'ok', moves: 10}, {id: 2, name: 'Finish', status: 'ok', moves: 10}],
       seconds: 0.1,
     }));
-    (window as any).touchncCam = {generateGCode: genMock};
+    mockEngine.generate = genMock;
     try {
       openStockDialog();
       (document.getElementById('cam-stock-box') as HTMLButtonElement).click();
@@ -2139,7 +2142,7 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
       expect(texts).toContain(`${fileName} is loaded in Program; run it once FluidNC is connected`);
       expect(document.getElementById('cam-plan-pane')!.textContent).toContain('is loaded in Program; run it once FluidNC is connected');
     } finally {
-      delete (window as any).touchncCam;
+      mockEngine.generate = undefined;
       setConnectionStatus(ConnectionStatus.CONNECTED);
       replaceTools([]);
     }

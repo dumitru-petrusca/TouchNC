@@ -20,7 +20,7 @@ import {probingStepTexts} from './originProbe';
  * every edit validates and returns a new plan, or an error and leaves the plan as it was.
  */
 
-/** Operation types the FreeCAD Electron generator supports ([R115]-[R118], [R121], [R131], [R147], [R149], [R151], [R153]). */
+/** Operation types the CAM generator supports ([R115]-[R118], [R121], [R131], [R147], [R149], [R151], [R153]). */
 export const SUPPORTED_GENERATE_TYPES = new Set([
   'face', 'adaptive', 'contour', 'pocket', 'slot', 'chamfer', 'drill', 'spot_drill', 'bore',
   'thread_mill', 'ream', 'engrave', 'surface_3d',

@@ -11,8 +11,7 @@ Format: 0.1
 - [Conversational](conversational.md): point positioning and conversational milling operations
 - [CAM](cam.md): STEP 3D model viewer, CAM AI assistant, machining plan, setups and STEP-embedded
   plan persistence
-- [CAM Operations](cam-ops.md): native TS/WASM and FreeCAD reference toolpath generation and
-  toolpath caching
+- [CAM Operations](cam-ops.md): native TS/WASM toolpath generation
 - [CAM Simulation and Verification](cam-verify.md): live stock simulation, agent simulation, and 3D
   gouge and leftover deviation analysis
 - [Files and Configuration](files-config.md): file manager, preferences, `config.yaml`, Wi-Fi and
@@ -42,8 +41,7 @@ Electron package (`dmg`, `nsis`, `AppImage`).
 Input: Touch screen, pointer and keyboard; FluidNC HTTP/WebSocket telemetry; SD card, LocalFS and
 Dropbox files.
 External: FluidNC controller ([C1], [C2]), browser platform APIs ([C3]), local Python simulator and
-proxy ([C4]), Google Gemini Interactions API ([C5]), FreeCAD via the Electron CAM bridge ([C6]),
-Dropbox API v2 for CAM STEP files ([C8]).
+proxy ([C4]), Google Gemini Interactions API ([C5]), Dropbox API v2 for CAM STEP files ([C8]).
 Units: Millimetres (`G21`) internally for positions, limits, preferences and toolpaths; displayed in
 millimetres (2 decimals) or inches (`G20`, 3 decimals); feed in `mm/min` or `in/min`; durations in
 milliseconds; sizes in bytes.
@@ -60,7 +58,7 @@ Next C: 9
 Next M: 35
 Next P: 10
 Next B: 15
-Next D: 15
+Next D: 16
 Next X: 9
 Next Q: 14
 
@@ -219,7 +217,7 @@ Next Q: 14
   or multi-machine simultaneous connections.
 - [X7] TouchNC does not persist Program viewer stock/simulation overrides across page reloads.
 - [X8] The CAM machining plan ([R106]) does not generate toolpaths for stub operations (`tap`,
-  `fillet`, `other`) and does not show Generate/Verify/Simulate buttons outside Electron.
+  `fillet`, `other`).
 
 ## Discretionary
 - Exact icon artwork, minor CSS spacing, and wording of non-quoted informational messages not listed

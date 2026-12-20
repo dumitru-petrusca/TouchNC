@@ -185,7 +185,7 @@ describe('[R191] workholding', () => {
         }],
       }, env());
       if (!p.ok) throw new Error(p.error);
-      return generateContourGCode(p.plan, cube, new Uint8Array(), undefined, {engine: 'native'});
+      return generateContourGCode(p.plan, cube, new Uint8Array());
     };
     const deep = await run();
     expect(deep.ok).toBe(false);
@@ -200,6 +200,6 @@ describe('[R191] workholding', () => {
     if (!free.ok) throw new Error(free.error);
     const p = setPlan(free.plan, {operations: [{type: 'contour', name: 'Outline', toolNumber: 1, side: 'outside', faceIds: walls(), stepdownMm: 2, spindleRpm: 12000, feedMmPerMin: 600}]}, env());
     if (!p.ok) throw new Error(p.error);
-    expect((await generateContourGCode(p.plan, cube, new Uint8Array(), undefined, {engine: 'native'})).ok).toBe(true);
+    expect((await generateContourGCode(p.plan, cube, new Uint8Array())).ok).toBe(true);
   }, 30_000);
 });

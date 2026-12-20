@@ -276,7 +276,7 @@ const FEED_RE = /F\s*(\d*\.?\d+)/i;
 const ROTARY_RE = /(^|[^A-Z])[ABC]\s*[-+]?\d*\.?\d/i;
 // Explicit operation markers: (OP Rough), (OP: Pocket 1), (begin operation: Contour), (Operation: Face)
 const EXPLICIT_OP_RE = /^\(\s*(?:OP(?:\s*:|\s+)|begin\s+operation\s*:|operation\s*:?)\s*([^)]+?)\s*\)$/i;
-// Standalone single comment line, e.g. FreeCAD "(Pocket)" or Fusion "(2D Adaptive1)"
+// Standalone single comment line, e.g. "(Pocket)" or Fusion "(2D Adaptive1)"
 const STANDALONE_COMMENT_RE = /^\(\s*([^()]+?)\s*\)$/;
 // Metadata / non-operation comments to exclude from standalone operation labels
 const NON_OP_COMMENT_RE = /^(?:T\d+\s*=|TOOL\b|TOOL_|STOCK\b|Machine\s*:|Document\s*:|Output\s+Time|Fixture\s*:|MSG\b|End\s+of\b|finish\s+operation|end\s+operation|Exported|Generated|Post\b|Material\b|Workpiece\b|Setup\b|WCS\b|Units\b|G\d+\b|M\d+\b)/i;

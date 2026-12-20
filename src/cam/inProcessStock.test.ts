@@ -19,7 +19,8 @@ jest.mock('manifold-3d', () => {
 import {buildStepModel, OcctBrepFace, OcctResult, StepModel} from '../step/stepModel';
 import {buildModel} from '../toolpath/gcodeModel';
 import {Coordinate} from '../events/eventbus';
-import {CamGenerateRequest, requestKey, simulatePlanOperations, TouchNcCamBridge} from './camGenerator';
+import {CamGenerateRequest, CamGenerateResponse, requestKey, simulatePlanOperations} from './camGenerator';
+import * as engine from './native/nativeCamEngine';
 import {
   clearInProcessCache, fullStockMessage, inProcessKey, setupStart, SolidMesh, startingSolid,
 } from './inProcessStock';
@@ -97,6 +98,8 @@ const bytes = new Uint8Array(0);
 
 beforeEach(() => clearInProcessCache());
 
+afterEach(() => jest.restoreAllMocks());
+
 describe('in-process stock across setups (inProcessStock.ts)', () => {
   test('[E132] [R190] [R198] Setup 2 (-Z up) starts from the 10 mm block Setup 1 faced and its facing cuts the bottom only', async () => {
     const model = blockModel(40, 20, 10);
@@ -108,12 +111,12 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
       {type: 'face', name: 'Face bottom', setup: 'Setup 2', toolNumber: 1, faceIds: [2]},
     ]}, env(model))).plan;
 
-    const s1 = await startingSolid(plan, model, bytes, 'Setup 1', {engine: 'native'});
+    const s1 = await startingSolid(plan, model, bytes, 'Setup 1');
     expect(s1.fullStock).toBe(true);
     expect(s1.volume).toBeCloseTo(40 * 20 * 11, 3);
 
     const progress: string[] = [];
-    const s2 = await startingSolid(plan, model, bytes, 'Setup 2', {engine: 'native', onProgress: t => t && progress.push(t)});
+    const s2 = await startingSolid(plan, model, bytes, 'Setup 2', {onProgress: t => t && progress.push(t)});
     expect(s2.fullStock).toBe(false);
     expect(s2.message).toBeUndefined();
     expect(s2.fromSetups).toEqual(['Setup 1']);
@@ -123,13 +126,13 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
     expect(bb.max[2]).toBeCloseTo(10, 3);
     expect(bb.min[2]).toBeCloseTo(0, 3);
 
-    const start = await setupStart(plan, model, bytes, 'Setup 2', {engine: 'native'});
+    const start = await setupStart(plan, model, bytes, 'Setup 2');
     expect(start.plain).toBe(false);
     expect(start.stockBox.top - start.stockBox.bottom).toBeCloseTo(10, 3);
     expect(start.stockBox.top).toBeCloseTo(0, 6);  // stock top: the untouched stock bottom, the part's bottom
     expect(start.request!.workStockBounds.min[2]).toBeCloseTo(-10, 3);
 
-    const sim = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {engine: 'native'});
+    const sim = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes);
     if (!sim.ok) throw new Error(sim.error);
     expect(sim.stockBox.top - sim.stockBox.bottom).toBeCloseTo(10, 3);
     expect(sim.stockMesh.volume).toBeCloseTo(40 * 20 * 10, 0);
@@ -138,7 +141,7 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
     expect(Math.min(...cutZ)).toBeGreaterThan(-1e-3);  // never below the bottom (its stock top)
 
     // without in-process stock Setup 2 would start from the full 11 mm stock
-    const full = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {engine: 'native', inProcess: false});
+    const full = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {inProcess: false});
     if (!full.ok) throw new Error(full.error);
     expect(full.stockMesh.volume).toBeCloseTo(40 * 20 * 11, 0);
   });
@@ -156,11 +159,11 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
       const m = buildModel(gcode, new Coordinate(0, 0, 10));
       return [...new Set(m.moves.filter(mv => mv.kind != 0 && mv.z0 == mv.z1).map(mv => Math.round(mv.z0 * 1000) / 1000))].sort((a, b) => a - b);
     };
-    const first = await simulatePlanOperations(plan, [plan.operations[0]], model, bytes, {engine: 'native'});
+    const first = await simulatePlanOperations(plan, [plan.operations[0]], model, bytes);
     if (!first.ok) throw new Error(first.error);
     expect(levels(first.gcode)).toEqual([-1, -0.5]);  // 1 mm off the 11 mm stock in two passes
-    const inProcess = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {engine: 'native'});
-    const fullStock = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {engine: 'native', inProcess: false});
+    const inProcess = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes);
+    const fullStock = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {inProcess: false});
     if (!inProcess.ok || !fullStock.ok) throw new Error('simulation failed');
     expect(levels(fullStock.gcode)).toEqual([-1, -0.5]);  // the same passes again, all in the air
     expect(inProcess.stockBox.top).toBeCloseTo(-1, 3);   // its stock top is the faced top
@@ -191,14 +194,13 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
     plan = ok(setPlan(plan, {name: 'Tilted', operations: [
       {type: 'contour', name: 'Skim', setup: 'Setup 1', toolDescription: '3mm flat 2FL', stepdownMm: 2},
     ]}, env(model))).plan;
-    const bridge: TouchNcCamBridge = {
-      generateGCode: async req => ({
-        ok: true,
-        gcode: rasterGCode(req, -1),
-        operations: req.operations.map(o => ({id: o.id, name: o.name, status: 'ok' as const, moves: 10})),
-      }),
-    };
-    const sim = await simulatePlanOperations(plan, plan.operations, model, bytes, {bridge});
+    // a stubbed engine: a raster 1 mm below the stock top
+    jest.spyOn(engine, 'generateNativeRequest').mockImplementation(async req => ({
+      ok: true,
+      gcode: rasterGCode(req, -1),
+      operations: req.operations.map(o => ({id: o.id, name: o.name, status: 'ok' as const, moves: 10})),
+    }));
+    const sim = await simulatePlanOperations(plan, plan.operations, model, bytes);
     if (!sim.ok) throw new Error(sim.error);
     expect(sim.stockMesh.volume + sim.stockMesh.removedVolume).toBeCloseTo(8000, 0);
     expect(sim.stockMesh.removedVolume).toBeGreaterThan(0);
@@ -243,7 +245,7 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
     const model = slantedBlockModel(40, 20, 10, 10);
     const height = 10 / Math.cos(10 * Math.PI / 180);
     const plan = slantedEndPlan(model, height);
-    const sim = await simulatePlanOperations(plan, plan.operations, model, bytes, {engine: 'native'});
+    const sim = await simulatePlanOperations(plan, plan.operations, model, bytes);
     if (!sim.ok) throw new Error(sim.error);
     const plunges = (op: string) => {
       const part = sim.gcode.split(`(OP ${op})`)[1].split('(OP ')[0];
@@ -260,7 +262,7 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
     const model = slantedBlockModel(40, 20, 10, 10);
     const height = 10 / Math.cos(10 * Math.PI / 180);
     const plan = slantedEndPlan(model, height);
-    const sim = await simulatePlanOperations(plan, plan.operations, model, bytes, {engine: 'native'});
+    const sim = await simulatePlanOperations(plan, plan.operations, model, bytes);
     if (!sim.ok) throw new Error(sim.error);
     const top = sim.evalSetup.workStockBounds.max[2];
     /** Per feed plunge (`G1 Z…` alone): the height it starts from and its depth. */
@@ -294,7 +296,7 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
     const grid = await simulateGrid(sim.gcodeModel, sim.stockBox, {loads: false});
     expect(grid.warnings.filter(w => /rapid/.test(w))).toEqual([]);
 
-    // a plain (untilted) block: the plunge still feeds from 1 mm above the stock top (FreeCAD parity)
+    // a plain (untilted) block: the plunge still feeds from 1 mm above the stock top
     const flat = blockModel(40, 20, 10);
     let flatPlan = emptyPlan(flat);
     const edge = flat.edges.find(e => e.faceIds.includes(1) && e.faceIds.includes(5))!;
@@ -302,28 +304,26 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
       {type: 'contour', name: 'Edge', setup: 'Setup 1', toolDescription: '3mm flat 2FL', side: 'outside',
         edgeIds: [edge.id], depthMm: 4, stepdownMm: 4},
     ]}, env(flat))).plan;
-    const flatSim = await simulatePlanOperations(flatPlan, flatPlan.operations, flat, bytes, {engine: 'native'});
+    const flatSim = await simulatePlanOperations(flatPlan, flatPlan.operations, flat, bytes);
     if (!flatSim.ok) throw new Error(flatSim.error);
     const flatTop = flatSim.evalSetup.workStockBounds.max[2];
     expect(plunges(flatSim.gcode).map(q => +q.from.toFixed(3))).toEqual([+(flatTop + 1).toFixed(3)]);
   });
 
-  describe('chain of setups with a scripted bridge', () => {
+  describe('chain of setups with a scripted engine', () => {
     const model = blockModel(40, 20, 10);
     /** Per setup: the slots (Y positions) its program cuts, or null to fail. */
     let script: Record<string, number[] | null>;
     let calls: string[];
-    const bridge: TouchNcCamBridge = {
-      generateGCode: async req => {
-        calls.push(req.setup.name);
-        const ys = script[req.setup.name];
-        if (!ys) return {ok: false, gcode: '', operations: [], error: 'scripted failure'};
-        return {
-          ok: true,
-          gcode: slotsGCode(ys),
-          operations: req.operations.map(o => ({id: o.id, name: o.name, status: 'ok' as const, moves: 4})),
-        };
-      },
+    const scripted = async (req: CamGenerateRequest): Promise<CamGenerateResponse> => {
+      calls.push(req.setup.name);
+      const ys = script[req.setup.name];
+      if (!ys) return {ok: false, gcode: '', operations: [], error: 'scripted failure'};
+      return {
+        ok: true,
+        gcode: slotsGCode(ys),
+        operations: req.operations.map(o => ({id: o.id, name: o.name, status: 'ok' as const, moves: 4})),
+      };
     };
     const SLOT = (20 * 3 + Math.PI * 1.5 * 1.5) * 2;  // 20 mm slot, Ø3, 2 deep
 
@@ -336,21 +336,22 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
     }
 
     beforeEach(() => {
+      jest.spyOn(engine, 'generateNativeRequest').mockImplementation(scripted);
       calls = [];
       script = {'Setup 1': [-5], 'Setup 2': [-5, 5], 'Setup 3': [0]};
     });
 
     test('[E137] [R190] [R198] material carries over through three setups; re-cutting a slot an earlier setup made removes nothing', async () => {
       const plan = threeSetups();
-      const s2 = await startingSolid(plan, model, bytes, 'Setup 2', {bridge});
+      const s2 = await startingSolid(plan, model, bytes, 'Setup 2');
       expect(s2.volume).toBeCloseTo(8000 - SLOT, 0);
-      const sim2 = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {bridge});
+      const sim2 = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes);
       if (!sim2.ok) throw new Error(sim2.error);
       expect(sim2.stockMesh.removedVolume).toBeCloseTo(SLOT, 0);  // only the new slot at Y5
-      const s3 = await startingSolid(plan, model, bytes, 'Setup 3', {bridge});
+      const s3 = await startingSolid(plan, model, bytes, 'Setup 3');
       expect(s3.fromSetups).toEqual(['Setup 1', 'Setup 2']);
       expect(s3.volume).toBeCloseTo(8000 - 2 * SLOT, 0);
-      const start3 = await setupStart(plan, model, bytes, 'Setup 3', {bridge});
+      const start3 = await setupStart(plan, model, bytes, 'Setup 3');
       const h = start3.stockBox.startTop!;
       const at = (x: number, y: number) => h.z[Math.round((y - h.y0) / h.cell) * h.nx + Math.round((x - h.x0) / h.cell)];
       expect(at(0, -5)).toBeCloseTo(-2, 3);  // both slots are in Setup 3's starting top surface
@@ -360,20 +361,18 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
 
     test('[E137] [R198] height-grid setups carry over too: the material below the grid, intersected with the start', async () => {
       const plan = threeSetups();
-      const ballBridge: TouchNcCamBridge = {
-        generateGCode: async req => ({
-          ok: true,
-          gcode: slotsGCode([0], 'BALL', 6),
-          operations: req.operations.map(o => ({id: o.id, name: o.name, status: 'ok' as const, moves: 4})),
-        }),
-      };
+      jest.spyOn(engine, 'generateNativeRequest').mockImplementation(async req => ({
+        ok: true,
+        gcode: slotsGCode([0], 'BALL', 6),
+        operations: req.operations.map(o => ({id: o.id, name: o.name, status: 'ok' as const, moves: 4})),
+      }));
       // a Ø6 ball slot 2 deep and 20 long: a circular segment swept along it plus two spherical caps
       const segment = 9 * Math.acos(1 / 3) - Math.sqrt(8);
       const ballSlot = segment * 20 + Math.PI * 4 * 7 / 3;
-      const s2 = await startingSolid(plan, model, bytes, 'Setup 2', {bridge: ballBridge});
+      const s2 = await startingSolid(plan, model, bytes, 'Setup 2');
       expect(8000 - s2.volume).toBeGreaterThan(0.95 * ballSlot);
       expect(8000 - s2.volume).toBeLessThan(1.02 * ballSlot);
-      const sim2 = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {bridge: ballBridge});
+      const sim2 = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes);
       if (!sim2.ok) throw new Error(sim2.error);
       expect(sim2.method).toBe('grid');
       expect(sim2.stockMesh.removedVolume).toBeLessThan(0.1 * ballSlot);  // the same slot again: (almost) all air
@@ -384,15 +383,15 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
       let plan = threeSetups();
       const progress: string[] = [];
       await Promise.all([
-        startingSolid(plan, model, bytes, 'Setup 3', {bridge, onProgress: t => t && progress.push(t)}),
-        startingSolid(plan, model, bytes, 'Setup 3', {bridge}),
+        startingSolid(plan, model, bytes, 'Setup 3', {onProgress: t => t && progress.push(t)}),
+        startingSolid(plan, model, bytes, 'Setup 3'),
       ]);
       expect(calls).toEqual(['Setup 1', 'Setup 2']);
       expect(progress).toEqual([
         'Simulating Setup 1 for the starting stock of Setup 3\u2026', 'Simulating Setup 2 for the starting stock of Setup 3\u2026']);
       calls = [];
-      await startingSolid(plan, model, bytes, 'Setup 2', {bridge});
-      await startingSolid(plan, model, bytes, 'Setup 3', {bridge});
+      await startingSolid(plan, model, bytes, 'Setup 2');
+      await startingSolid(plan, model, bytes, 'Setup 3');
       expect(calls).toEqual([]);
 
       const key3 = requestKey(plan, model, [plan.operations[2]]);
@@ -400,26 +399,26 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
       // Setup 2 changes: Setup 1's result is kept
       plan = {...plan, operations: plan.operations.map((o, i) => i == 1 ? {...o, stepdownMm: 1} : o)};
       expect(requestKey(plan, model, [plan.operations[2]])).not.toBe(key3);
-      await startingSolid(plan, model, bytes, 'Setup 3', {bridge});
+      await startingSolid(plan, model, bytes, 'Setup 3');
       expect(calls).toEqual(['Setup 2']);
       // the stock changes: everything again
       calls = [];
       plan = ok(setStock(plan, {marginTopMm: 1}, env(model))).plan;
-      await startingSolid(plan, model, bytes, 'Setup 3', {bridge});
+      await startingSolid(plan, model, bytes, 'Setup 3');
       expect(calls).toEqual(['Setup 1', 'Setup 2']);
     });
 
     test('[E139] [R190] [M28] when an earlier setup cannot be simulated, later setups start from the full stock with a message', async () => {
       const plan = threeSetups();
       script['Setup 1'] = null;
-      const s2 = await startingSolid(plan, model, bytes, 'Setup 2', {bridge});
+      const s2 = await startingSolid(plan, model, bytes, 'Setup 2');
       expect(s2.fullStock).toBe(true);
       expect(s2.message).toBe('Starting from full stock: Setup 1 could not be simulated');
       expect(s2.message).toBe(fullStockMessage('Setup 1'));
-      const s3 = await startingSolid(plan, model, bytes, 'Setup 3', {bridge});
+      const s3 = await startingSolid(plan, model, bytes, 'Setup 3');
       expect(s3.message).toBe(fullStockMessage('Setup 1'));
       expect(s3.volume).toBeCloseTo(8000, 3);
-      const sim = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes, {bridge});
+      const sim = await simulatePlanOperations(plan, [plan.operations[1]], model, bytes);
       if (!sim.ok) throw new Error(sim.error);
       expect(sim.warnings[0]).toBe(fullStockMessage('Setup 1'));
       expect(sim.stockMesh.volume + sim.stockMesh.removedVolume).toBeCloseTo(8000, 0);

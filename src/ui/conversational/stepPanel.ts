@@ -52,11 +52,11 @@ import {publishActiveCamSetup} from '../../cam/activeCamSetup';
 import {describeHolding, holdingError, jawBoxesModel} from '../../cam/camHolding';
 import {NumpadType} from '../numpad';
 import {
-  buildContourRequests, cachedSetupVerification, CamGenerateOpResult, generateContourGCode, getCamBridge,
+  buildContourRequests, CamGenerateOpResult, generateContourGCode,
   mismatchedProgramTools, opContextOps, OpSimOutcome, ProgramToolMismatch, programToolsFromRequests, requestKey,
   SetupCheckResults, setupOperations, setupPlan, setupVerifyKey, simulatePlanOperations, SUPPORTED_GENERATE_TYPES,
 } from '../../cam/camGenerator';
-import {canRunRequestNatively, generateNativeRequest} from '../../cam/native/nativeCamEngine';
+import {generateNativeRequest} from '../../cam/native/nativeCamEngine';
 import {inProcessKey, setupStart, startingSolid} from '../../cam/inProcessStock';
 import {buildDeviations, planDeviation} from '../../cam/camDeviation';
 import type {DeviationVerdict, OpDeviation, PlanDeviation} from '../../cam/camDeviation';
@@ -138,11 +138,11 @@ export class StepPanel {
   private readonly clearBtn: HTMLButtonElement
   /** Download the STEP file with the plan embedded, when it cannot be written back ([R144]). */
   private readonly downloadBtn: HTMLButtonElement
-  /** Run live stock-removal simulation for the active setup (Electron only), in the top bar ([R158]). */
+  /** Run live stock-removal simulation for the active setup, in the top bar ([R158]). */
   private readonly simulateBtn: HTMLButtonElement
-  /** Verify gouges & leftover material on demand (Electron only), in the top bar ([R146]). */
+  /** Verify gouges & leftover material on demand, in the top bar ([R146]). */
   private readonly verifyBtn: HTMLButtonElement
-  /** Generate G-code for the active setup (Electron only), in the setup tab's header ([R116], [R192]). */
+  /** Generate G-code for the active setup, in the setup tab's header ([R116], [R192]). */
   private readonly generateBtn: HTMLButtonElement
   /** Opens the shared stock dialog (#step-stock on the 3D toolbar, [R195]). */
   private readonly stockBtn: HTMLButtonElement
@@ -221,7 +221,7 @@ export class StepPanel {
   private simShowStock = true
   private simToken = 0
   /**
-   * Stock previews per selection ([R119]), keyed by the selection's FreeCAD request payloads so they
+   * Stock previews per selection ([R119]), keyed by the selection's generation request payloads so they
    * survive unrelated plan edits ([R133]); least recently used first, at most SIM_CACHE_MAX (meshes
    * are big). `verifyKey` is the setup's verification key when the outcome carries its verdicts.
    */
@@ -235,7 +235,6 @@ export class StepPanel {
   /** Per-plan memo of each operation's single-op requestKey. */
   private opKeyMemo = new Map<number, string | undefined>()
   private cycleTimeToken = 0
-  private checksLookupToken = 0
   private generating = false
   private verifying = false
   private verifyToken = 0
@@ -351,13 +350,10 @@ export class StepPanel {
 
     this.simulateBtn = button('cam-plan-simulate', 'Simulate', 'Animate stock removal for the active setup',
         () => this.simulateActiveSetup(), '', simulateBtnClass);
-    this.simulateBtn.style.display = 'none';
     this.verifyBtn = button('cam-plan-verify', 'Verify', 'Check gouges and leftover material for all supported operations',
         () => void this.verifyPlan(), '', verifyBtnClass);
-    this.verifyBtn.style.display = 'none';
     this.generateBtn = button('cam-plan-generate', 'Generate G-code', 'Generate G-code and open in Program',
         () => void this.generateGCode(), '', generateBtnClass);
-    this.generateBtn.style.display = 'none';
     const rightGroup = panel('', fileBarRightClass, [this.simulateBtn, this.verifyBtn]);
 
     this.fileBar = panel('cam-file-bar', fileBarClass,
@@ -690,7 +686,7 @@ export class StepPanel {
     if (bytes.byteLength == 0) {
       throw new Error('STEP file is empty');
     }
-    // the model's identity and every FreeCAD request ignore the CAM block ([R137])
+    // the model's identity and every generation request ignore the CAM block ([R137])
     const geometry = stripCamBlock(bytes);
     const raw = await parseStepBytes(geometry, status => {
       if (token == this.loadToken) {
@@ -1060,7 +1056,7 @@ export class StepPanel {
       commitPlan: plan => this.setPlan(plan),
       activeSetupName: this.activeSetup().name,
       selectSetup: name => this.selectSetup(name),
-      ...(getCamBridge() && this.model && this.stepBytes ? {
+      ...(this.model && this.stepBytes ? {
         simulateOperations: (ops, opts) => this.agentSimulateOperations(ops, opts),
         captureSimulation: (outcome, opts) => this.viewer?.captureSimulatedStockPng({
           evalSetup: outcome.evalSetup,
@@ -1163,7 +1159,7 @@ export class StepPanel {
 
   /**
    * Computes missing per-operation estimated run times in the background using the fast native
-   * TS/WASM engine (never invokes FreeCAD) sequentially per setup so rest-machined operations
+   * TS/WASM engine sequentially per setup so rest-machined operations
    * reflect accurate cycle times right away ([R108], [R159]).
    */
   private estimateMissingCycleTimes() {
@@ -1190,7 +1186,6 @@ export class StepPanel {
         const built = buildContourRequests({...plan, operations: ops}, model, new Uint8Array(0));
         if (!built.ok || built.requests.length != 1) continue;
         const req = built.requests[0];
-        if (!canRunRequestNatively(req)) continue;
         await new Promise<void>(r => setTimeout(r, 0));
         if (token != this.cycleTimeToken || this.model !== model) return;
         try {
@@ -1239,28 +1234,6 @@ export class StepPanel {
   /** Whether the setup already has verification results for the current plan. */
   private hasSetupDeviations(setup: string): boolean {
     return this.setupDeviations(setup) != undefined;
-  }
-
-  /**
-   * Restores the verdicts of setups that lack them from the Electron toolpath cache (after a restart
-   * or a plan edit back to an earlier state), without ever running FreeCAD ([R127], [R133]).
-   */
-  private lookupCachedChecks() {
-    const model = this.model;
-    const bytes = this.stepBytes;
-    const bridge = getCamBridge();
-    if (!model || !bytes || !bridge?.cachedResult) return;
-    const token = ++this.checksLookupToken;
-    const plan = this.plan;
-    for (const setup of plan.setups.map(s => s.name)) {
-      if (this.hasSetupDeviations(setup)) continue;
-      const key = this.currentVerifyKey(setup);
-      if (key == undefined) continue;
-      void cachedSetupVerification(plan, model, bytes, setup, bridge).then(res => {
-        if (!res || token != this.checksLookupToken || this.model !== model || this.currentVerifyKey(setup) != key) return;
-        this.setChecks(setup, {key, ...res});
-      });
-    }
   }
 
   /** Clickable verification status pill in an op card's header ([R127]). */
@@ -1346,16 +1319,13 @@ export class StepPanel {
         }
       }
     } else {
-      const msg = getCamBridge()
-          ? 'This operation has not been verified yet. Tap Verify to run gouge and leftover checks for this setup.'
-          : 'This operation has not been verified yet. Verification runs in the TouchNC desktop app.';
-      bodyChildren.push(dialogMessage(msg));
+      bodyChildren.push(dialogMessage('This operation has not been verified yet. Tap Verify to run gouge and leftover checks for this setup.'));
     }
 
     const body = panel('cam-verify-dialog', verifyDialogBodyClass, bodyChildren);
     const actions: HTMLButtonElement[] = [];
     let shell!: DialogShell;
-    if (!d && getCamBridge() && SUPPORTED_GENERATE_TYPES.has(op.type) && !this.verifying && !machineLocked()) {
+    if (!d && SUPPORTED_GENERATE_TYPES.has(op.type) && !this.verifying && !machineLocked()) {
       actions.push(dialogButton('cam-verify-dialog-run', 'Verify', () => {
         shell.close();
         void this.verifyPlan();
@@ -2186,7 +2156,6 @@ export class StepPanel {
     this.renderSetup();
     this.renderFaceInfo();
     this.renderPlan();
-    this.lookupCachedChecks();
     this.estimateMissingCycleTimes();
   }
 
@@ -2282,7 +2251,7 @@ export class StepPanel {
 
   /** Selects all supported operations of the active setup, simulates them, and starts live playback ([R158], [R193]). */
   private simulateActiveSetup() {
-    if (this.generating || this.verifying || !this.model || !this.stepBytes || !getCamBridge()) {
+    if (this.generating || this.verifying || !this.model || !this.stepBytes) {
       return;
     }
     const ops = setupOperations(this.plan, this.activeSetup().name);
@@ -2322,9 +2291,9 @@ export class StepPanel {
   /**
    * Tapping an operation card toggles it in the multi-selection ([R108], [R119]):
    * - If no cards remain selected, returns to the STEP CAD model.
-   * - In Electron with 1+ supported selected ops, generates & simulates their combined material
-   *   removal on the setup's raw stock (caching per combination).
-   * - Outside Electron or when only stub ops are selected, highlights the union of their targets.
+   * - With 1+ supported selected ops, generates & simulates their combined material removal on the
+   *   setup's raw stock (caching per combination).
+   * - When only stub ops are selected, highlights the union of their targets.
    */
   private toggleOperation(op: PlanOperation) {
     if (this.selectedOpIds.has(op.id)) {
@@ -2352,12 +2321,11 @@ export class StepPanel {
       this.renderSetup();
     }
 
-    const hasBridge = !!getCamBridge();
     const supported = selectedOps.filter(o => SUPPORTED_GENERATE_TYPES.has(o.type));
-    const canSim = hasBridge && supported.length > 0 && !!this.model && !!this.stepBytes;
+    const canSim = supported.length > 0 && !!this.model && !!this.stepBytes;
     if (!canSim) {
       this.exitOpSimulation(false);
-      this.planStatus = hasBridge && supported.length == 0
+      this.planStatus = supported.length == 0
           ? {kind: 'info', text: `Stock preview is available for face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill and bore operations (${selectedOps[0].type} is a stub).`}
           : undefined;
       this.highlightOperationsOnModel(selectedOps);
@@ -2565,9 +2533,8 @@ export class StepPanel {
     this.planListEl.scrollTop = scrollTop;
   }
 
-  /** Simulate, Verify & Generate G-code in the top bar: shown only in Electron, enabled with a supported operation. */
+  /** Simulate, Verify & Generate G-code in the top bar: enabled with a supported operation. */
   private updateGenerateButton() {
-    const hasBridge = !!getCamBridge();
     const hasSupported = this.plan.operations.some(o => SUPPORTED_GENERATE_TYPES.has(o.type));
     // Simulate, Verify and Generate act on the selected setup only ([R193])
     const setupName = this.activeSetup()?.name ?? '';
@@ -2575,16 +2542,13 @@ export class StepPanel {
     const noneHint = (verb: string) => hasSupported
         ? `${setupName} has no supported operations to ${verb}; select another setup`
         : `Add a face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to ${verb}`;
-    this.simulateBtn.style.display = hasBridge ? '' : 'none';
     this.simulateBtn.title = setupSupported ? `Animate live stock removal for ${setupName}` : noneHint('simulate');
     this.simulateBtn.disabled = this.verifying || this.generating || !setupSupported || !this.model || !this.stepBytes;
 
-    this.verifyBtn.style.display = hasBridge ? '' : 'none';
     this.verifyBtn.textContent = this.verifying ? 'Verifying\u2026' : 'Verify';
     this.verifyBtn.title = setupSupported ? `Check gouges and leftover material for ${setupName}` : noneHint('verify');
     this.verifyBtn.disabled = this.verifying || this.generating || !setupSupported || !this.model || !this.stepBytes;
 
-    this.generateBtn.style.display = hasBridge ? '' : 'none';
     this.generateBtn.textContent = this.generating ? 'Generating\u2026' : 'Generate G-code';
     // One program per setup: Generate targets the active setup only ([R116], [E120])
     const genSetup = this.activeSetup()?.name ?? '';
@@ -2635,7 +2599,7 @@ export class StepPanel {
       for (const {name: setupName, ops} of setupsToCheck) {
         const key = setupVerifyKey(plan, model, setupName);
         const start = await this.inProcessStart(plan, model, bytes, setupName);
-        const outcome = await generateContourGCode({...plan, operations: ops}, model, bytes, undefined, {
+        const outcome = await generateContourGCode({...plan, operations: ops}, model, bytes, {
           gougeCheck: true,
           deviationCheck: true,
           planCheck: true,
@@ -2717,7 +2681,7 @@ export class StepPanel {
 
     const model = this.model;
     const start = await this.inProcessStart(this.plan, model, this.stepBytes, setupName);
-    const outcome = await generateContourGCode(plan, model, this.stepBytes, undefined,
+    const outcome = await generateContourGCode(plan, model, this.stepBytes,
         start?.request ? {startSolid: start.request} : {});
     this.generating = false;
 

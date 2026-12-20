@@ -5,18 +5,17 @@ import {loadManifold, Poly2, polyArea, toWorkPoint} from './nativeCamCommon';
 import type {NativeVerifyOp, SweptBand} from './nativeVerifyTypes';
 
 /**
- * Native swept-volume model of a generated toolpath ([R124], [R126]): a port of the band
- * construction of `gouge_check_op` in `scripts/touchnc_cam.py` (`toolpath_pieces`,
- * `_merge_collinear`, `cluster_levels`, `tool_profile`, `_stadium` / `_arc_band`, the cap-slice
- * `seen_xy` / `swept_union` new-area logic, `_band` / `_band_edges`). Per Z level and cutter-profile
+ * Native swept-volume model of a generated toolpath ([R124], [R126]): toolpath pieces, collinear
+ * merging, Z level clustering, cutter profile slices, stadium / arc bands, the cap-slice new-area
+ * logic and band edges. Per Z level and cutter-profile
  * slice, the moves' 2D Minkowski sum with the cutter radius shrunk by the op tolerance is unioned
  * with Clipper2 (manifold `CrossSection`) and kept as a prism (`SweptBand`) over the slice's Z range.
  * All coordinates are work coordinates in mm.
  */
 
-// ------------------------------------------------------------------ Constants (touchnc_cam.py)
+// ------------------------------------------------------------------ Constants
 
-/** Default verification tolerance (mm), `touchnc_cam_post.GOUGE_TOL`. */
+/** Default verification tolerance (mm). */
 export const GOUGE_TOL = 0.02;
 /** Ramps/helices are split into pieces of at most this Z drop (mm). */
 export const GOUGE_Z_BIN = 0.25;
@@ -24,7 +23,7 @@ export const GOUGE_Z_BIN = 0.25;
 export const GOUGE_SAGITTA = 0.004;
 /** Bands are kept this far beyond the part bounds so outside leftover can verify outer walls (mm). */
 export const LEFTOVER_RAY_MAX = 20.0;
-/** Faces of a slice region at most this large (mm²) are dropped (`_faces_over`). */
+/** Faces of a slice region at most this large (mm²) are dropped. */
 export const SWEEP_MIN_FACE_AREA = 1e-3;
 
 const CONE_SLICE_MM = 0.1;
@@ -33,13 +32,13 @@ const CONE_FINE_SLICE_MM = 0.02;
 const CONE_FINE_MAX_SLICES = 100;
 const UNION_CHUNK = 16;
 
-/** Default included tip angle per tool type (`touchnc_cam_post.DEFAULT_TIP_ANGLE`). */
+/** Default included tip angle per tool type. */
 const DEFAULT_TIP_ANGLE: { [type: string]: number } = {CHAMFER: 90, SPOT_DRILL: 90, COUNTER: 90, CENTER: 90, DRILL: 118};
 const POINTED_TYPES: ReadonlySet<string> = new Set(['DRILL', 'CENTER', 'CHAMFER', 'V', 'SPOT_DRILL', 'COUNTER']);
 
 // ------------------------------------------------------------------ Types
 
-/** A move of the toolpath as a 2D piece at its lowest Z (`toolpath_pieces`). */
+/** A move of the toolpath as a 2D piece at its lowest Z. */
 export type SweepPiece =
   | { kind: 'line', z: number, x0: number, y0: number, x1: number, y1: number, flat: boolean }
   | { kind: 'arc', z: number, cx: number, cy: number, ra: number, a0: number, sweep: number, flat: boolean };
@@ -52,7 +51,7 @@ export interface VerticalCorridor {
   zHi: number
 }
 
-/** Structured tool as normalized by `touchnc_cam_post.tool_specs_from`. */
+/** Structured, normalized tool spec. */
 export interface SweepTool {
   type: string
   diameterMm: number
@@ -98,7 +97,7 @@ export interface SweepSlice {
   z1: number
   rEff: number
   tol: number
-  /** Pieces of the level that made the region (`lv_eff`); a single point piece for corridors. */
+  /** Pieces of the level that made the region; a single point piece for corridors. */
   pieces: SweepPiece[]
   /** The band recorded for this slice (null when every ring was dropped). */
   band: SweptBand | null
@@ -107,13 +106,13 @@ export interface SweepSlice {
 
 // ------------------------------------------------------------------ Tools & tolerance
 
-/** The op's verification tolerance in mm ([R126], `op_tolerance`): `toleranceMm` if 0 < t ≤ 5. */
+/** The op's verification tolerance in mm ([R126]): `toleranceMm` if 0 < t ≤ 5. */
 export function opTolerance(op: Pick<CamGenerateOpPayload, 'toleranceMm'>): number {
   const t = Number(op.toleranceMm);
   return op.toleranceMm != undefined && isFinite(t) && t > 0 && t <= 5 ? t : GOUGE_TOL;
 }
 
-/** Normalizes a request tool like `tool_specs_from` (upper-case type, default tip angles). */
+/** Normalizes a request tool (upper-case type, default tip angles). */
 export function normalizeSweepTool(t: CamGenerateToolPayload): SweepTool {
   const type = String(t.type || 'FLAT').toUpperCase();
   const num = (v: unknown): number | undefined => (v == undefined || !isFinite(Number(v)) ? undefined : Number(v));
@@ -127,7 +126,7 @@ export function normalizeSweepTool(t: CamGenerateToolPayload): SweepTool {
   };
 }
 
-/** Cutter profile as `[h0, h1, radius]` slices above the tip (`tool_profile`). */
+/** Cutter profile as `[h0, h1, radius]` slices above the tip. */
 export function toolProfile(tool: SweepTool, height: number, fineH?: number): ProfileSlice[] {
   const r = tool.diameterMm / 2;
   const type = tool.type;
@@ -190,7 +189,7 @@ export function toolProfile(tool: SweepTool, height: number, fineH?: number): Pr
 
 // ------------------------------------------------------------------ G-code → pieces
 
-/** One motion command of the op body (FreeCAD `Path.Command` equivalent). */
+/** One motion command of the op body. */
 export interface SweepCommand {
   g: 0 | 1 | 2 | 3 | 81 | 82 | 83
   p: { [word: string]: number }
@@ -235,7 +234,7 @@ export function parseSweepCommands(lines: readonly string[]): SweepCommand[] {
 }
 
 /**
- * Moves as 2D pieces at their lowest Z (`toolpath_pieces`): rapid fixups (diagonal retracts split),
+ * Moves as 2D pieces at their lowest Z: rapid fixups (diagonal retracts split),
  * ramps/helices split every `GOUGE_Z_BIN`, pure vertical moves collapsed to one point piece at their
  * lowest Z (`collapseVertical`, all cutters but Woodruff) or appended to `corridors` (Woodruff).
  */
@@ -272,7 +271,7 @@ export function toolpathPieces(
       const sameXY = Math.abs(nxt[0] - pos[0]) < 1e-9 && Math.abs(nxt[1] - pos[1]) < 1e-9;
       if (!sameXY && nxt[2] >= stockTop - 1e-6 && pos[2] < stockTop - 1e-6) {
         if (corridors) corridors.push({x: pos[0], y: pos[1], zLo: pos[2], zHi: nxt[2]});
-        pos = [pos[0], pos[1], nxt[2]];  // retract straight up first (fluidnc_fixups)
+        pos = [pos[0], pos[1], nxt[2]];  // retract straight up first (safety fixup)
       }
     }
     if ((c.g == 2 || c.g == 3) && (p.I != undefined || p.J != undefined)) {
@@ -351,7 +350,7 @@ const round4 = (v: number) => Math.round(v * 1e4) / 1e4;
 const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
 
 /**
- * Groups pieces into Z levels (`cluster_levels`): horizontal moves keep their exact Z; a ramp/plunge
+ * Groups pieces into Z levels: horizontal moves keep their exact Z; a ramp/plunge
  * piece joins the horizontal level at most `GOUGE_Z_BIN` below it, otherwise ramp pieces cluster at
  * the lowest Z of each `GOUGE_Z_BIN` window. Returns `[z, pieces]` in ascending Z.
  */
@@ -389,7 +388,7 @@ export function clusterLevels(pieces: readonly SweepPiece[]): Array<[number, Swe
   return [...levels.entries()].sort((a, b) => a[0] - b[0]);
 }
 
-/** Hashable rounded XY signature of a piece, ignoring Z (`_piece_xy_key`). */
+/** Hashable rounded XY signature of a piece, ignoring Z. */
 export function pieceXYKey(pc: SweepPiece): string {
   return pc.kind == 'line'
     ? `L${round4(pc.x0)},${round4(pc.y0)},${round4(pc.x1)},${round4(pc.y1)}`
@@ -432,7 +431,7 @@ export function stadiumPoly(x0: number, y0: number, x1: number, y1: number, r: n
   return pts;
 }
 
-/** Closed CCW polygon of a disc of radius r swept along an arc (|sweep| ≤ π, ra > r; `_arc_band`). */
+/** Closed CCW polygon of a disc of radius r swept along an arc (|sweep| ≤ π, ra > r). */
 export function arcBandPoly(cx: number, cy: number, ra: number, a0: number, sweep: number, r: number): Poly2 {
   if (sweep < 0) {  // same area traversed the other way: keep every polygon CCW for the Positive fill rule
     a0 += sweep;
@@ -447,7 +446,7 @@ export function arcBandPoly(cx: number, cy: number, ra: number, a0: number, swee
   return pts;
 }
 
-/** Swept-disc polygons of one piece with cutter radius r (`_piece_polys`). */
+/** Swept-disc polygons of one piece with cutter radius r. */
 export function piecePolys(pc: SweepPiece, r: number): Poly2[] {
   if (pc.kind == 'line') return [stadiumPoly(pc.x0, pc.y0, pc.x1, pc.y1, r)];
   const {cx, cy, ra, a0, sweep} = pc;
@@ -510,7 +509,7 @@ export function unionSweepPolys(wasm: ManifoldToplevel, polys: readonly Poly2[])
 /**
  * Splits `region` into faces (`decompose`), keeps those larger than `SWEEP_MIN_FACE_AREA` and returns
  * them as one new CrossSection plus their band rings (holes whose bbox spans ≤ `minHoleSpan` in X and
- * Y are left out of the rings: shrink-artifact pinholes covered by the unshrunk cutter, `_band_edges`).
+ * Y are left out of the rings: shrink-artifact pinholes covered by the unshrunk cutter).
  * `region` itself is not deleted.
  */
 export function keepRegionFaces(
@@ -627,7 +626,7 @@ export function makeSweepContext(
 // ------------------------------------------------------------------ Sweep
 
 /**
- * Builds the swept bands of one op, in `gouge_check_op` order (Woodruff corridors first, then
+ * Builds the swept bands of one op, in gouge check order (Woodruff corridors first, then
  * levels bottom-up and profile slices bottom-up), calling `onSlice` for every slice with its live
  * region (the gouge check intersects it with the part).
  */
@@ -817,7 +816,7 @@ export function makeYielder(intervalMs = 30): () => Promise<void> {
 
 /**
  * Swept bands of one op ([R126]): prisms of material removed per cutter slice with the cutter shrunk
- * by the op tolerance (`shrinkMm`), in `gouge_check_op` order, kept up to `LEFTOVER_RAY_MAX` beyond the
+ * by the op tolerance (`shrinkMm`), in gouge check order, kept up to `LEFTOVER_RAY_MAX` beyond the
  * part bounds. Same bands as `gougeCheckNativeOps` returns for the op.
  */
 export async function buildOpSweptBands(

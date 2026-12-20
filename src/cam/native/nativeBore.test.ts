@@ -20,9 +20,7 @@ jest.mock('manifold-3d', () => {
 });
 
 import type {ManifoldToplevel, SimplePolygon} from 'manifold-3d';
-import {spawnSync} from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import {Coordinate} from '../../events/eventbus';
 import {buildStepModel, OcctBrepFace, OcctResult, StepModel} from '../../step/stepModel';
@@ -37,13 +35,6 @@ import {assembleNativeProgram, getWorkFaces, loadManifold, NativeOpSuccess, toWo
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const occtImportJs = require('occt-import-js');
-
-function findFreeCad(): string | undefined {
-  for (const p of [process.env.FREECAD_CMD, '/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd']) {
-    if (p && fs.existsSync(p)) return p;
-  }
-  return undefined;
-}
 
 // ------------------------------------------------------------------ Synthetic B-rep mesh helpers
 
@@ -440,14 +431,14 @@ function parseMotion(lines: string[], start: [number, number, number] = [NaN, Na
 }
 
 /** Same motion (G word, end point, arc centre offset, feed) up to the 3-decimal output resolution. */
-function expectSameMotion(native: string[], freecad: string[]) {
+function expectSameMotion(native: string[], expected: string[]) {
   const norm = (m: ParsedMove) => [m.g, m.x, m.y, m.z, m.i, m.j, m.f]
     .map(v => (v == undefined ? null : Math.round(v * 1000) / 1000 + 0));
-  expect(parseMotion(native).map(norm)).toEqual(parseMotion(freecad).map(norm));
+  expect(parseMotion(native).map(norm)).toEqual(parseMotion(expected).map(norm));
 }
 
-// FreeCAD Path.Op.Helix output (scripts/touchnc_cam.py, FreeCAD 1.1, same [E82] block) for reference.
-const FREECAD_BORE12_FINISH = `G0 Z5.000
+// Expected helix toolpaths (same [E82] block), kept as reference values.
+const REF_BORE12_FINISH = `G0 Z5.000
 G0 X-12.000 Y0.000
 G0 Z3.000
 G0 X-12.000 Y0.000
@@ -467,7 +458,7 @@ G3 X-12.000 Y0.000 Z-10.000 F400.000 I3.000 J0.000
 G0 Z3.000
 G0 Z5.000`.split('\n');
 
-const FREECAD_BORE12_EDGE_CONV_DEPTH5 = `G0 Z5.000
+const REF_BORE12_EDGE_CONV_DEPTH5 = `G0 Z5.000
 G0 X-12.000 Y0.000
 G0 Z3.000
 G0 X-12.000 Y0.000
@@ -481,7 +472,7 @@ G2 X-12.000 Y0.000 Z-5.000 F400.000 I3.000 J0.000
 G0 Z3.000
 G0 Z5.000`.split('\n');
 
-const FREECAD_BORE12_DEFAULT_PITCH = `G0 Z5.000
+const REF_BORE12_DEFAULT_PITCH = `G0 Z5.000
 G0 X-12.000 Y0.000
 G0 Z3.000
 G1 Z0.000 F266.667
@@ -494,7 +485,7 @@ G3 X-12.000 Y0.000 Z-10.000 F400.000 I3.000 J0.000
 G0 Z3.000
 G0 Z5.000`.split('\n');
 
-function freecadBore20Through(): string[] {
+function refBore20Through(): string[] {
   const out = ['G0 Z5.000', 'G0 X12.000 Y0.000', 'G0 Z3.000'];
   const passes: Array<[number, string, string]> = [[3, '402.245', '400.000'], [5, '501.581', '500.000'], [7, '561.134', '560.000']];
   passes.forEach(([r, fHelix, fFinish], k) => {
@@ -634,22 +625,22 @@ describe('nativeBore ([R151], [E82])', () => {
     expect(stockWallRadius(mesh, 15, 0, 12, -20, 0)).toBeCloseTo(10, 1);
   });
 
-  test('[R151] reproduces FreeCAD Path.Op.Helix moves, depths and override feeds exactly', async () => {
+  test('[R151] reproduces the reference helix moves, depths and override feeds exactly', async () => {
     const blk = makeE82Block(wasm);
     const {payload: setup} = setupFor(blk.model);
     const fin = await bore(blk.model, setup, boreOp({faceIds: blk.bore12, stepdownMm: 2, stockToLeaveMm: 0}));
-    expectSameMotion(fin.gcodeLines, FREECAD_BORE12_FINISH);
+    expectSameMotion(fin.gcodeLines, REF_BORE12_FINISH);
 
     const rim = edgeBetween(blk.model, blk.top, blk.bore12[0]);
     const edge = await bore(blk.model, setup, boreOp({edgeFaces: [rim], depthMm: 5, stepdownMm: 2.5, cutDirection: 'conventional'}));
-    expectSameMotion(edge.gcodeLines, FREECAD_BORE12_EDGE_CONV_DEPTH5);
+    expectSameMotion(edge.gcodeLines, REF_BORE12_EDGE_CONV_DEPTH5);
 
     // no stepdownMm: HelixMaxPitch defaults to the tool diameter (6 mm → 2 turns of 5 mm)
     const dflt = await bore(blk.model, setup, boreOp({faceIds: blk.bore12}));
-    expectSameMotion(dflt.gcodeLines, FREECAD_BORE12_DEFAULT_PITCH);
+    expectSameMotion(dflt.gcodeLines, REF_BORE12_DEFAULT_PITCH);
 
     const wide = await bore(blk.model, setup, boreOp({faceIds: blk.bore20, stepdownMm: 4, stepoverPercent: 50}));
-    expectSameMotion(wide.gcodeLines, freecadBore20Through());
+    expectSameMotion(wide.gcodeLines, refBore20Through());
 
     // blind-bore floor face alone bores the same hole (stepdown 3 → 4 turns of 2.5 mm)
     const floor = await bore(blk.model, setup, boreOp({faceIds: [blk.floor12], stepdownMm: 3}));
@@ -657,7 +648,7 @@ describe('nativeBore ([R151], [E82])', () => {
     expect(helix.map(m => m.z)).toEqual([-1.25, -2.5, -3.75, -5, -6.25, -7.5, -8.75, -10, -10, -10]);
     expect(helix[0].f).toBeCloseTo(400.879, 3);
 
-    // the override formula itself (circular-toolpath feed correction like FreeCAD's overrideArcFeed)
+    // the override formula itself (circular-toolpath arc feed correction)
     expect(boreArcFeedRate(3, 6, 1, 800, 800 / 3)).toBeCloseTo(400.562, 3);
     expect(boreArcFeedRate(7, 6, 2, 800, 800 / 3)).toBeCloseTo(561.134, 3);
     expect(boreArcFeedRate(5, 6, 0, 800, 800 / 3)).toBeCloseTo(500, 6);
@@ -775,7 +766,7 @@ describe('nativeBore ([R151], [E82])', () => {
     expect(noDia.ok).toBe(false);
   });
 
-  test('[R151] a tool within 0.02 mm of the bore diameter pecks straight down (FreeCAD zero-radius mode) instead of degenerate arcs', async () => {
+  test('[R151] a tool within 0.02 mm of the bore diameter pecks straight down (zero-radius mode) instead of degenerate arcs', async () => {
     const blk = makeE82Block(wasm);
     const {payload: setup, stockBox} = setupFor(blk.model);
     const tool = endmill(5.99);
@@ -898,7 +889,7 @@ describe('nativeBore ([R151], [E82])', () => {
     expect(withDepth.ok).toBe(false);
     if (!withDepth.ok) expect(withDepth.error).toMatch(/^Bore at \(0\.00, 0\.00\) has part material inside its Ø12\.0 mm circle between Z-5\.000 and Z0\.000/);
 
-    // like FreeCAD, an explicit depthMm may go past the modelled blind floor (the floor is not checked)
+    // an explicit depthMm may go past the modelled blind floor (the floor is not checked)
     const blk = makeE82Block(wasm);
     const {payload: blkSetup, stockBox} = setupFor(blk.model);
     const deeper = await bore(blk.model, blkSetup, boreOp({faceIds: blk.bore12, depthMm: 12, stepdownMm: 3}));
@@ -947,76 +938,4 @@ describe('nativeBore ([R151], [E82])', () => {
     expect(await errorOf(groove.slice(0, 1))).toMatch(/is covered by part material above its top \(Z-5\.000\)/);
     expect(await errorOf(outer.slice(0, 1))).toMatch(/is an external cylinder \(boss\), not an internal bore\.$/);
   });
-
-  const freecad = findFreeCad();
-  (freecad ? test : test.skip)('[E82] [R151] matches scripts/touchnc_cam.py (FreeCAD Path.Op.Helix) on a real STEP for 8 bore ops', async () => {
-    const td = fs.mkdtempSync(path.join(os.tmpdir(), 'touchnc-native-bore-'));
-    try {
-      const stepPath = path.join(td, 'bore-block.step');
-      const mk = path.join(td, 'mk.py');
-      fs.writeFileSync(mk, [
-        'import Part',
-        'from FreeCAD import Vector as V',
-        'box = Part.makeBox(80, 40, 20, V(-40, -20, -20))',
-        'h12 = Part.makeCylinder(6.0, 10.0, V(-15, 0, -10))',
-        'h20 = Part.makeCylinder(10.0, 24.0, V(15, 0, -22))',
-        'h6 = Part.makeCylinder(3.0, 10.0, V(0, 12, -10))',
-        `box.cut(h12).cut(h20).cut(h6).removeSplitter().exportStep(${JSON.stringify(stepPath)})`,
-      ].join('\n'));
-      expect(spawnSync(freecad!, [mk], {timeout: 60_000}).status).toBe(0);
-      const occt = await occtImportJs();
-      const model = buildStepModel(occt.ReadStepFile(new Uint8Array(fs.readFileSync(stepPath)), {linearUnit: 'millimeter'}), 'bore-block.step', 'local');
-      const cyl = (cx: number, cy: number, r: number) => model.faces.filter(f => f.surfaceType == 'cylindrical'
-        && Math.abs(f.radius! - r) < 0.05 && Math.hypot(f.center![0] - cx, f.center![1] - cy) < 0.05).map(f => f.id);
-      const bore12 = cyl(-15, 0, 6), bore20 = cyl(15, 0, 10);
-      const top = model.faces.find(f => f.planar && f.normal![2] > 0.99 && Math.abs(f.bounds.max[2]) < 1e-3)!.id;
-      const floor12 = model.faces.find(f => f.planar && f.normal![2] > 0.99 && Math.abs(f.bounds.max[2] + 10) < 1e-3
-        && Math.abs(f.centroid[0] + 15) < 0.1)!.id;
-      expect(bore12.length).toBeGreaterThan(0);
-      expect(bore20.length).toBeGreaterThan(0);
-
-      const {payload: setup, stockBox} = setupFor(model);
-      const tool = endmill(6);
-      const ops: CamGenerateOpPayload[] = [
-        boreOp({id: 1, name: 'Bore12 finish', faceIds: bore12, stepdownMm: 2, stockToLeaveMm: 0}),
-        boreOp({id: 2, name: 'Bore12 rough', faceIds: bore12, stepdownMm: 2, stockToLeaveMm: 0.5}),
-        boreOp({id: 3, name: 'Bore12 edge conv', edgeFaces: [[top, bore12[0]]], depthMm: 5, stepdownMm: 2.5, cutDirection: 'conventional'}),
-        boreOp({id: 4, name: 'Bore20 through', faceIds: bore20, stepdownMm: 4, stepoverPercent: 50}),
-        boreOp({id: 5, name: 'Bore both', faceIds: [...bore12, ...bore20], stepdownMm: 4, stepoverPercent: 50}),
-        boreOp({id: 6, name: 'Bore12 default pitch', faceIds: bore12}),
-        boreOp({id: 7, name: 'Bore12 floor', faceIds: [floor12], stepdownMm: 3}),
-        boreOp({id: 8, name: 'Bore20 conv 30pct', faceIds: bore20, stepdownMm: 6, stepoverPercent: 30, cutDirection: 'conventional', feedMmPerMin: 1200}),
-      ];
-      const inPath = path.join(td, 'in.json'), outPath = path.join(td, 'out.json');
-      fs.writeFileSync(inPath, JSON.stringify({step: stepPath, setup, tools: [tool], operations: ops}));
-      const t0 = performance.now();
-      const run = spawnSync(freecad!, [path.join(__dirname, '../../../scripts/touchnc_cam.py')], {
-        env: {...process.env, TOUCHNC_CAM_IN: inPath, TOUCHNC_CAM_OUT: outPath},
-        timeout: 120_000,
-      });
-      const fcMs = performance.now() - t0;
-      expect(run.status).toBe(0);
-      const fc = JSON.parse(fs.readFileSync(outPath, 'utf8'));
-      expect(fc.ok).toBe(true);
-      const fcLines: string[] = fc.gcode.split('\n').map((l: string) => l.trim());
-      const starts = ops.map(o => fcLines.indexOf(`(${o.name})`));
-      expect(starts.every(i => i >= 0)).toBe(true);
-
-      let nativeMs = 0;
-      for (let k = 0; k < ops.length; k++) {
-        const end = k + 1 < ops.length ? starts[k + 1] : fcLines.findIndex((l, i) => i > starts[k] && l.startsWith('G90 G0 Z'));
-        const t1 = performance.now();
-        const res = await bore(model, setup, ops[k], tool);
-        nativeMs += performance.now() - t1;
-        expectSameMotion(res.gcodeLines, fcLines.slice(starts[k] + 1, end));
-        expect(res.message).toBe(fc.operations[k].message);
-        const {errors, gm} = runAndValidate(setup, stockBox, tool, res);
-        expect(errors).toEqual([]);
-        expect(gm.badArcs).toEqual([]);
-      }
-      console.log(`[E82] native bore x${ops.length}: ${nativeMs.toFixed(1)} ms vs FreeCAD touchnc_cam.py ${fcMs.toFixed(0)} ms`);
-    } finally {
-      fs.rmSync(td, {recursive: true, force: true});
-    }
-  }, 180_000);
 });

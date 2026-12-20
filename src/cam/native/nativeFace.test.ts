@@ -426,7 +426,7 @@ function minCutRadius(moves: ParsedMove[], stockTop: number): number {
 // ------------------------------------------------------------------ Tests
 
 describe('nativeFace ([R147], [E78])', () => {
-  test('[R147] Z levels follow FreeCAD fixed steps (stepdown, final depth, zero depth)', () => {
+  test('[R147] Z levels follow fixed steps (stepdown, final depth, zero depth)', () => {
     expect(faceZLevels(0, -2, 1)).toEqual([-1, -2]);
     expect(faceZLevels(0, -1.5, 1)).toEqual([-1, -1.5]);
     expect(faceZLevels(0, -2, 16)).toEqual([-2]);

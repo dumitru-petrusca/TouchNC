@@ -15,10 +15,10 @@ import type {NativeVerifyMeta} from './nativeVerifyTypes';
 
 /**
  * Native TypeScript + manifold-3d (Clipper2 `CrossSection`) `contour` (profile) operation ([R115], [R116],
- * [R132], [R159], [E52], [E53]): a port of the FreeCAD `Path.Op.Profile` setup in `scripts/touchnc_cam.py`.
+ * [R132], [R159], [E52], [E53]).
  *
  * The 2D geometry is planned once for all Z levels:
- *  - target regions T, filled like FreeCAD's perimeter envelopes (`processHoles = False`): the union of the targeted
+ *  - target regions T, filled perimeter envelopes (holes inside a target are not profiled): the union of the targeted
  *    faces' outlines, each closed edge loop or vertical-wall loop, the open-sky region of coplanar pocket floors with
  *    rising outer walls (downward bores opened, overhang shadows clipped), or the whole part silhouette when nothing
  *    is targeted (inside without targets: each through-hole); open edge chains and single walls give open passes on
@@ -533,7 +533,7 @@ interface FloorInfo {
   risingTop: number
 }
 
-/** Edges of a horizontal face lying on its outer projected boundary (FreeCAD `OuterWire`). */
+/** Edges of a horizontal face lying on its outer projected boundary (outer wire). */
 function outerEdgesOfFace(
   wasm: ManifoldToplevel,
   face: WorkFaceInfo,
@@ -555,8 +555,8 @@ function outerEdgesOfFace(
 }
 
 /**
- * Max Z of non-horizontal faces rising above `floorZ` within 2 topological hops of the floors' outer boundary
- * (`find_rising_outer_wall_top` in touchnc_cam.py), or null when nothing rises from the outer perimeter.
+ * Max Z of non-horizontal faces rising above `floorZ` within 2 topological hops of the floors' outer boundary,
+ * or null when nothing rises from the outer perimeter.
  */
 function findRisingOuterWallTop(
   wasm: ManifoldToplevel,
@@ -589,7 +589,7 @@ function findRisingOuterWallTop(
   return rising.length > 0 ? Math.max(...rising) : null;
 }
 
-/** Coplanar up-facing pocket floor(s) of an inside contour (touchnc_cam.py lines 4394–4417). */
+/** Coplanar up-facing pocket floor(s) of an inside contour. */
 function detectPocketFloor(
   wasm: ManifoldToplevel,
   selectedFaces: WorkFaceInfo[],
@@ -611,10 +611,10 @@ function detectPocketFloor(
   return {floorFaces: floors, floorZ, risingTop};
 }
 
-// ------------------------------------------------------------------ Depths (touchnc_cam.py lines 4418–4490)
+// ------------------------------------------------------------------ Depths
 
-/** FreeCAD `PathOp.updateDepths` default final depth contributed by one Base sub-element. */
-function freecadSubZmin(subMin: number, subMax: number, modelMin: number, modelMax: number): number {
+/** Default final depth contributed by one depth-reference sub-element (edge or face). */
+function defaultSubZmin(subMin: number, subMax: number, modelMin: number, modelMax: number): number {
   const flat = Math.abs(subMax - subMin) < 1e-3;
   const atTop = Math.abs(subMax - modelMax) < 1e-3;
   if (flat && atTop) return subMin; // top face
@@ -663,14 +663,14 @@ function computeDepths(
     if (floorZ < refTop - 0.05) target = floorZ; // faces act as a depth reference for edge loops
   }
 
-  // FreeCAD defaults: Base = the edges when given, else the faces; without Base, the stock.
+  // Default depths: referenced by the edges when given, else the faces; without either, the stock.
   const subs = selectedEdges.length > 0
     ? selectedEdges.map(e => ({min: e.bounds.min[2], max: e.bounds.max[2]}))
     : selectedFaces.map(f => ({min: f.bounds.min[2], max: f.bounds.max[2]}));
   let defFinal = stockBottom;
   let defStart = stockTop;
   if (subs.length > 0) {
-    for (const s of subs) defFinal = Math.max(defFinal, freecadSubZmin(s.min, s.max, modelBottom, modelTop));
+    for (const s of subs) defFinal = Math.max(defFinal, defaultSubZmin(s.min, s.max, modelBottom, modelTop));
     defStart = Math.max(stockTop, modelTop, ...subs.map(s => s.max));
   }
   const finalZ = target ?? defFinal;
@@ -688,7 +688,7 @@ const ENTRY_CLEARANCE = 2.0;
 /** How far (mm) beyond the tool radius the material near a plunge is looked for ([R211]). */
 const ENTRY_MARGIN = 3.0;
 
-/** FreeCAD `depth_params` fixed steps: `start − k·stepdown` down to the final depth (smaller last step). */
+/** Fixed depth steps: `start − k·stepdown` down to the final depth (smaller last step). */
 function zLevels(startZ: number, finalZ: number, stepdown: number): number[] {
   if (startZ <= finalZ + 1e-6) return [finalZ];
   const levels: number[] = [];
@@ -1462,7 +1462,7 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
   };
 
   try {
-    // 4. Target regions (filled outlines: FreeCAD profiles perimeters, `processHoles = False`) and open chains
+    // 4. Target regions (filled outlines: perimeters only, inner holes not profiled) and open chains
     const targets: Array<{ region: CrossSection, side: Side }> = [];
     let silhouette: CrossSection | null = null;
     const holesOnly = mode == 'model' && side == 'inside';
@@ -1556,7 +1556,7 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
         if (cs) targets.push({region: cs, side});
       }
       const chains = chainPolylines(lines);
-      // Each closed edge / wall loop is its own filled target region (like FreeCAD's per-wire envelopes).
+      // Each closed edge / wall loop is its own filled target region (one envelope per wire).
       for (const c of chains) {
         if (!c.closed || c.pts.length < 3) continue;
         const ring = polyArea(c.pts) > 0 ? c.pts : [...c.pts].reverse();

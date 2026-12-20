@@ -467,7 +467,7 @@ describe('nativePocket ([R121], [E59], [R132], [E69])', () => {
     expect(res.spindleRpm).toBe(12000);
     // body only: no header, tool change, spindle or program end
     expect(res.gcodeLines.some(l => /^(M[0-9]|T\d|\(STOCK)/.test(l))).toBe(false);
-    // FreeCAD tc_for feeds: cut 800, vertical 266.667 -> 267
+    // tool controller feeds: cut 800, vertical 266.667 -> 267
     expect(res.gcodeLines.some(l => /F800\b/.test(l))).toBe(true);
     expect(res.gcodeLines.some(l => /F267\b/.test(l))).toBe(true);
 
@@ -697,7 +697,7 @@ describe('nativePocket ([R121], [E59], [R132], [E69])', () => {
     const {gm, errors} = runAndValidate(setup, stockBox, tool, alone);
     expect(errors).toEqual([]);
     expect(cutLevels(gm, stockBox.top)).toEqual([-2, -4, -6, -8]);
-    // depthMm on a floor face: start depthMm above the floor (FreeCAD explicit StartDepth), never below it
+    // depthMm on a floor face: start depthMm above the floor (explicit start depth), never below it
     const partial = expectOk(await generateNativePocket({op: {...base, depthMm: 3}, tool, setup, model}));
     const pg = runAndValidate(setup, stockBox, tool, partial);
     expect(pg.errors).toEqual([]);
@@ -786,7 +786,7 @@ describe('nativePocket ([R121], [E59], [R132], [E69])', () => {
   });
 
   test('[R132] [E69] keepToolDown keeps the tool in the stock between rings and levels; false retracts after every ring', async () => {
-    // 60 x 40 x 15 block with a 40 x 24 x 6 pocket (the FreeCAD [E69] keep-tool-down fixture)
+    // 60 x 40 x 15 block with a 40 x 24 x 6 pocket (the [E69] keep-tool-down fixture)
     const {model, floorFaceId} = makeBlockWithRectPocket(60, 40, 15, 40, 24, 6);
     const {setup, stockBox} = setupFromModel(model);
     const tool = flatTool(6);
@@ -880,7 +880,7 @@ describe('nativePocket ([R121], [E59], [R132], [E69])', () => {
     expect(mesh.issues ?? []).toEqual([]);
 
     // the recess under the lugs at a 40 % stepover with 0.1 mm stock and no depth: the offsets split
-    // into four crescents between the lugs, so each level needs re-entries; FreeCAD retracts 19 vs 48 times
+    // into four crescents between the lugs, so each level needs re-entries (reference: at most 19 retracts)
     const lugOp = pocketOp({faceIds: [29], stepdownMm: 2, stepoverPercent: 40, stockToLeaveMm: 0.1});
     const lugDown = runAndValidate(setup, stockBox, tool, expectOk(await generateNativePocket({op: lugOp, tool, setup, model})));
     const lugEvery = runAndValidate(setup, stockBox, tool,
