@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {buildStepModel, OcctResult, StepModel} from '../step/stepModel';
-import {addOperation, emptyPlan, MachiningPlan, PlanEnvironment, setSetup} from './machiningPlan';
+import {addOperation, emptyPlan, MachiningPlan, PlanEnvironment, setSetup, setStock} from './machiningPlan';
 import {
   buildCamDocument, embedCamDocument, embeddedToolsFor, matchEmbeddedTools, planToolImport, readEmbeddedPlan,
   renumberPlanTools, sameToolGeometry, ToolTableView,
@@ -43,15 +43,15 @@ const env = (): PlanEnvironment => ({
 });
 
 function samplePlan(): MachiningPlan {
-  const s = setSetup(emptyPlan(model), {name: 'Setup 1', stockShape: 'tube', diameterMm: 40, innerDiameterMm: 20, heightMm: 15}, env());
+  const s = setStock(emptyPlan(model), {shape: 'tube', diameterMm: 40, innerDiameterMm: 20, heightMm: 15}, env());
   if (!s.ok) throw new Error(s.error);
   const s2 = setSetup(s.plan, {name: 'Setup 2', wcs: 'G55'}, env());
   if (!s2.ok) throw new Error(s2.error);
   let plan = s2.plan;
   for (const args of [
-    {type: 'contour', name: 'Outer contour', toolNumber: 1, faceIds: [6], edgeIds: [1, 2], depthMm: 10, stepdownMm: 2},
+    {type: 'contour', name: 'Outer contour', setup: 'Setup 1', toolNumber: 1, faceIds: [6], edgeIds: [1, 2], depthMm: 10, stepdownMm: 2},
     {type: 'pocket', name: 'Ball pocket', toolNumber: 3, faceIds: [5], setup: 'Setup 2'},
-    {type: 'contour', name: 'Again T1', toolNumber: 1, faceIds: [4]},
+    {type: 'contour', name: 'Again T1', setup: 'Setup 1', toolNumber: 1, faceIds: [4]},
   ]) {
     const r = addOperation(plan, args, env());
     if (!r.ok) throw new Error(r.error);

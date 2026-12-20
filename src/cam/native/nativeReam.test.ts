@@ -26,7 +26,7 @@ import {buildModel} from '../../toolpath/gcodeModel';
 import type {StockBox} from '../../toolpath/stockBox';
 import {validateProgram} from '../../toolpath/validate';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
-import {CamSetup, defaultSetup, evaluateSetup} from '../camSetup';
+import {CamSetup, CamStock, defaultSetup, evaluateSetup, stockAlong} from '../camSetup';
 import {assembleNativeProgram, loadManifold, NativeOpResult, NativeOpSuccess, toWorkPoint} from './nativeCamCommon';
 import {gougeCheckNativeOps} from './nativeGouge';
 import {leftoverCheckNativeOps} from './nativeLeftover';
@@ -356,16 +356,18 @@ function makeCounterboredPlate(
 
 // ------------------------------------------------------------------ Helpers
 
-function setupFromModel(model: StepModel, opts?: Partial<CamSetup>): { setup: CamGenerateSetupPayload, stock: StockBox } {
+function setupFromModel(model: StepModel, opts?: Partial<CamSetup> & {stock?: Partial<CamStock>}): { setup: CamGenerateSetupPayload, stock: StockBox } {
   const base = defaultSetup('Setup 1');
-  const s: CamSetup = {...base, ...opts, stock: {...base.stock, ...(opts?.stock ?? {})}};
-  const ev = evaluateSetup(s, model);
+  const {stock: stockOpts, ...setupOpts} = opts ?? {};
+  const s: CamSetup = {...base, ...setupOpts};
+  const camStock = stockAlong(s, {...stockOpts});
+  const ev = evaluateSetup(s, model, camStock);
   const setup: CamGenerateSetupPayload = {
     name: s.name,
     wcs: s.wcs,
     basis: ev.basis,
     originOriented: ev.originOriented,
-    stockShape: s.stock.shape,
+    stockShape: ev.stockShape,
     stockInnerDiameterMm: ev.stockInnerDiameter,
     workStockBounds: ev.workStockBounds,
     workModelBounds: ev.workModelBounds,
@@ -373,8 +375,8 @@ function setupFromModel(model: StepModel, opts?: Partial<CamSetup>): { setup: Ca
   const {min, max} = ev.workStockBounds;
   const stock: StockBox = {
     x0: min[0], y0: min[1], x1: max[0], y1: max[1], top: max[2], bottom: min[2],
-    ...(s.stock.shape == 'cylinder' || s.stock.shape == 'tube' ? {round: true} : {}),
-    ...(s.stock.shape == 'tube' && ev.stockInnerDiameter ? {inner: ev.stockInnerDiameter} : {}),
+    ...(camStock.shape == 'cylinder' || camStock.shape == 'tube' ? {round: true} : {}),
+    ...(camStock.shape == 'tube' && ev.stockInnerDiameter ? {inner: ev.stockInnerDiameter} : {}),
   };
   return {setup, stock};
 }

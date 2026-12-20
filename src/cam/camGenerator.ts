@@ -29,10 +29,39 @@ export interface CamGenerateSetupPayload {
   wcs: string
   basis: [Vec3, Vec3, Vec3]
   originOriented: Vec3
+  /** Shape the placed stock acts as in this setup (round only while upright in it, [R189]). */
   stockShape: StockShape
   stockInnerDiameterMm?: number
+  /** Bounding box of the placed shared stock in work coordinates ([R189]). */
   workStockBounds: OrientedBounds
   workModelBounds: OrientedBounds
+  /**
+   * The plan's shared stock solid in model coordinates ([R188]): stock frame axes (`basis`, model
+   * coordinates), its bounds in that frame and round diameters. Part of every cache key ([R133]).
+   */
+  stock?: CamStockSolidPayload
+}
+
+export interface CamStockSolidPayload {
+  shape: StockShape
+  basis: [Vec3, Vec3, Vec3]
+  min: Vec3
+  max: Vec3
+  diameterMm?: number
+  innerDiameterMm?: number
+}
+
+/** The shared stock of an evaluated setup as a request payload ([R188], [R133]). */
+export function stockSolidPayload(ev: EvaluatedSetup): CamStockSolidPayload {
+  const es = ev.stock;
+  return {
+    shape: es.stock.shape,
+    basis: es.basis,
+    min: es.frameBounds.min,
+    max: es.frameBounds.max,
+    ...(es.diameter != undefined ? {diameterMm: es.diameter} : {}),
+    ...(es.innerDiameter != undefined ? {innerDiameterMm: es.innerDiameter} : {}),
+  };
 }
 
 export interface CamGenerateToolPayload {
@@ -460,7 +489,7 @@ export function buildContourRequests(
     if (!setup) {
       return {ok: false, error: `Setup "${g.setupName}" not found.`};
     }
-    const ev = evaluateSetup(setup, model);
+    const ev = evaluateSetup(setup, model, plan.stock);
     const groupToolNums = new Set(g.ops.map(o => o.toolNumber));
     requests.push({
       stepBytes,
@@ -469,10 +498,11 @@ export function buildContourRequests(
         wcs: setup.wcs,
         basis: ev.basis,
         originOriented: ev.originOriented,
-        stockShape: setup.stock.shape,
-        ...(setup.stock.shape == 'tube' && ev.stockInnerDiameter != undefined ? {stockInnerDiameterMm: ev.stockInnerDiameter} : {}),
+        stockShape: ev.stockShape,
+        ...(ev.stockShape == 'tube' && ev.stockInnerDiameter != undefined ? {stockInnerDiameterMm: ev.stockInnerDiameter} : {}),
         workStockBounds: ev.workStockBounds,
         workModelBounds: ev.workModelBounds,
+        stock: stockSolidPayload(ev),
       },
       tools: [...toolMap.values()].filter(t => groupToolNums.has(t.number)),
       operations: g.ops,
@@ -726,7 +756,7 @@ export interface SimulateOpOptions {
 /** Converts an evaluated CamSetup's stock bounds and shape into a StockBox in work coordinates. */
 export function stockBoxForSetup(ev: EvaluatedSetup): StockBox {
   const b = ev.workStockBounds;
-  const round = isRoundStock(ev.setup.stock.shape);
+  const round = isRoundStock(ev.stockShape);
   return {
     x0: b.min[0],
     y0: b.min[1],
@@ -735,7 +765,7 @@ export function stockBoxForSetup(ev: EvaluatedSetup): StockBox {
     top: b.max[2],
     bottom: b.min[2],
     round,
-    ...(ev.setup.stock.shape == 'tube' && ev.stockInnerDiameter != undefined ? {inner: ev.stockInnerDiameter} : {}),
+    ...(ev.stockShape == 'tube' && ev.stockInnerDiameter != undefined ? {inner: ev.stockInnerDiameter} : {}),
   };
 }
 
@@ -841,7 +871,7 @@ export async function simulatePlanOperations(
   }
 
   options.onStage?.('simulating');
-  const evalSetup = evaluateSetup(setup, model);
+  const evalSetup = evaluateSetup(setup, model, plan.stock);
   const stockBox = stockBoxForSetup(evalSetup);
   const gcodeModel = buildModel(gen.gcode, new Coordinate(0, 0, stockBox.top + 5));
   if (gcodeModel.usesRotaryAxes) {

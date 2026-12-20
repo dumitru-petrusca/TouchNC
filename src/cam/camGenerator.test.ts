@@ -23,9 +23,10 @@ import {spawnSync} from 'child_process';
 import {buildStepModel, OcctResult, StepModel, traceEdgeContour} from '../step/stepModel';
 import {buildModel} from '../toolpath/gcodeModel';
 import {validateProgram} from '../toolpath/validate';
-import {buildContourRequests, generateContourGCode, mergeGougeReports, mismatchedProgramTools, setupPlan, simulatePlanOperation, simulatePlanOperations, stockBoxForSetup, TouchNcCamBridge} from './camGenerator';
-import {addOperation, emptyPlan, parseToolDimensions, PlanEnvironment, setPlan, setSetup} from './machiningPlan';
+import {buildContourRequests, generateContourGCode, mergeGougeReports, mismatchedProgramTools, requestKey, setupPlan, setupVerifyKey, simulatePlanOperation, simulatePlanOperations, stockBoxForSetup, TouchNcCamBridge} from './camGenerator';
+import {addOperation, emptyPlan, parseToolDimensions, PlanEnvironment, setPlan, setSetup, setStock} from './machiningPlan';
 import {toolTypeFromName} from './camTools';
+import {setSetupWithStock} from './testSetupStock';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const occtImportJs: () => Promise<{
@@ -81,6 +82,48 @@ function freecadBridge(cmd: string, td: string, stepPath: string): TouchNcCamBri
 }
 
 describe('CAM contour G-code generator (camGenerator.ts)', () => {
+  test('[E135] [R188] [R189] [R133] requests carry the placed stock bounds and the shared stock; a stock change re-keys every setup', () => {
+    let plan = emptyPlan(roundedModel);
+    const s2 = setSetup(plan, {name: 'Setup 2', upAxis: '+X'}, env());
+    if (!s2.ok) throw new Error(s2.error);
+    const withOps = setPlan(s2.plan, {name: 'Two', operations: [
+      {type: 'face', setup: 'Setup 1', toolNumber: 1},
+      {type: 'face', setup: 'Setup 2', toolNumber: 1},
+    ]}, env());
+    if (!withOps.ok) throw new Error(withOps.error);
+    plan = withOps.plan;
+    const built = buildContourRequests(plan, roundedModel, roundedBytes);
+    if (!built.ok) throw new Error(built.error);
+    expect(built.requests).toHaveLength(2);
+    const [r1, r2] = built.requests;
+    expect(r1.setup.workStockBounds).toEqual({min: [-5, -5, -10], max: [5, 5, 0]});
+    expect(r2.setup.workStockBounds).toEqual({min: [-5, -5, -10], max: [5, 5, 0]});
+    expect(r1.setup.stock).toEqual(r2.setup.stock);
+    expect(r1.setup.stock).toMatchObject({shape: 'box', min: [0, 0, 0], max: [10, 10, 10]});
+
+    const keys = (p: typeof plan) => ['Setup 1', 'Setup 2'].map(n => setupVerifyKey(p, roundedModel, n));
+    const before = keys(plan);
+    const margin = setStock(plan, {marginTopMm: 1}, env());
+    if (!margin.ok) throw new Error(margin.error);
+    const afterMargin = keys(margin.plan);
+    expect(afterMargin[0]).not.toBe(before[0]);
+    expect(afterMargin[1]).not.toBe(before[1]);
+    expect(requestKey(margin.plan, roundedModel, [margin.plan.operations[0]])).toBe(afterMargin[0]);
+
+    // a tube lying on its side in Setup 2: a new bore leaves its bounds alone but still re-keys it
+    const tube = setStock(plan, {shape: 'tube', diameterMm: 20, innerDiameterMm: 8, heightMm: 10}, env());
+    if (!tube.ok) throw new Error(tube.error);
+    const bore = setStock(tube.plan, {innerDiameterMm: 12}, env());
+    if (!bore.ok) throw new Error(bore.error);
+    const tb = buildContourRequests(tube.plan, roundedModel, roundedBytes);
+    const bb = buildContourRequests(bore.plan, roundedModel, roundedBytes);
+    if (!tb.ok || !bb.ok) throw new Error('build failed');
+    expect(tb.requests[0].setup).toMatchObject({stockShape: 'tube', stockInnerDiameterMm: 8});
+    expect(tb.requests[1].setup.stockShape).toBe('box');
+    expect(bb.requests[1].setup.workStockBounds).toEqual(tb.requests[1].setup.workStockBounds);
+    expect(keys(bore.plan)[1]).not.toBe(keys(tube.plan)[1]);
+  });
+
   test('[E52] [R115] resolves tool diameters (including New tools), rejects missing diameters, and skips unsupported stub ops', () => {
     // New tool with parseable diameter ("6mm flat 3FL") + unsupported stub op (skipped)
     const p1 = setPlan(emptyPlan(), {
@@ -401,7 +444,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
       };
 
       // Configure Setup 1 with top margin 0 so model top = Z0 (matching Z=-10.2..-5.0)
-      const s1 = setSetup(emptyPlan(bayonetModel), {name: 'Setup 1', marginTopMm: 0}, env(bayonetModel));
+      const s1 = setSetupWithStock(emptyPlan(bayonetModel), {name: 'Setup 1', marginTopMm: 0}, env(bayonetModel));
       expect(s1.ok).toBe(true);
       if (!s1.ok) return;
 
@@ -512,7 +555,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
         },
       };
 
-      const fs1 = setSetup(emptyPlan(filModel), {name: 'Setup 1', marginTopMm: 0}, env(filModel));
+      const fs1 = setSetupWithStock(emptyPlan(filModel), {name: 'Setup 1', marginTopMm: 0}, env(filModel));
       expect(fs1.ok).toBe(true);
       if (!fs1.ok) return;
       const fOp = addOperation(fs1.plan, {
@@ -675,7 +718,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     expect(multiRes.opNames).toEqual(['Outer contour', 'Second contour']);
 
     // Tube setup passes round: true + inner diameter to stock simulation (reducing raw volume vs solid cylinder)
-    const tubeSetup = setSetup(planRes.plan, {name: 'Setup 1', stockShape: 'tube', diameterMm: 20, innerDiameterMm: 8, heightMm: 10}, env());
+    const tubeSetup = setSetupWithStock(planRes.plan, {name: 'Setup 1', stockShape: 'tube', diameterMm: 20, innerDiameterMm: 8, heightMm: 10}, env());
     expect(tubeSetup.ok).toBe(true);
     if (!tubeSetup.ok) return;
     const tubeSim = await simulatePlanOperation(tubeSetup.plan, tubeSetup.plan.operations[1], roundedModel, roundedBytes, {bridge});
@@ -798,7 +841,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
           return JSON.parse(fs.readFileSync(outPath, 'utf8'));
         },
       };
-      const s1 = setSetup(emptyPlan(model), {name: 'Setup 1', marginTopMm: 0}, env(model));
+      const s1 = setSetupWithStock(emptyPlan(model), {name: 'Setup 1', marginTopMm: 0}, env(model));
       expect(s1.ok).toBe(true);
       if (!s1.ok) return;
       const p = setPlan(s1.plan, {
@@ -885,7 +928,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
           return JSON.parse(fs.readFileSync(outPath, 'utf8'));
         },
       };
-      const s1 = setSetup(emptyPlan(model), {name: 'Setup 1', marginTopMm: 0}, env(model));
+      const s1 = setSetupWithStock(emptyPlan(model), {name: 'Setup 1', marginTopMm: 0}, env(model));
       expect(s1.ok).toBe(true);
       if (!s1.ok) return;
       const tool = {toolDescription: '6mm flat 3FL', stepdownMm: 3, stepoverPercent: 40};
@@ -975,7 +1018,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
       const gCeil = gModel.faces.find(f => f.planar && f.normal && f.normal[2] < -0.95 && Math.abs(f.bounds.min[2] + 5) < 0.05)!;
       const gWall = gModel.faces.find(f => f.surfaceType == 'cylindrical' && f.radius != undefined && Math.abs(f.radius - 38.4) < 0.1)!;
       expect(gFloor && gCeil && gWall).toBeTruthy();
-      const gs = setSetup(emptyPlan(gModel), {name: 'Setup 1', marginTopMm: 0}, env(gModel));
+      const gs = setSetupWithStock(emptyPlan(gModel), {name: 'Setup 1', marginTopMm: 0}, env(gModel));
       if (!gs.ok) throw new Error(gs.error);
       const gp = setPlan(gs.plan, {name: 'Groove', operations: [
         {type: 'slot', name: 'Groove', toolDescription: '16mm woodruff 4mm', toolShankDiameterMm: 6, faceIds: [gFloor.id, gCeil.id, gWall.id], ...tool},
@@ -1015,7 +1058,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
       const ceilings = bModel.faces.filter(f => f.planar && f.normal && f.normal[2] < -0.95 && Math.abs(f.bounds.min[2] + 5) < 0.05);
       const outer = bModel.faces.filter(f => f.surfaceType == 'cylindrical' && f.radius != undefined && Math.abs(f.radius - 38.4) < 0.1);
       expect(upper && ceilings.length == 4 && outer.length > 0).toBeTruthy();
-      const bs = setSetup(emptyPlan(bModel), {name: 'Setup 1', marginTopMm: 0}, env(bModel));
+      const bs = setSetupWithStock(emptyPlan(bModel), {name: 'Setup 1', marginTopMm: 0}, env(bModel));
       if (!bs.ok) throw new Error(bs.error);
       const pocket = {type: 'pocket', name: 'Upper recess', toolDescription: '1/4in flat 2FL', faceIds: [upper.id], ...tool};
       const bBridge = freecadBridge(cmd, td, bayPath);
@@ -1078,7 +1121,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
       const s1 = setSetup(emptyPlan(model), {name: 'Setup 1', upAxis: '-Y'}, env(model));
       expect(s1.ok).toBe(true);
       if (!s1.ok) return;
-      expect(s1.plan.setups[0].stock.shape).toBe('tube');
+      expect(s1.plan.stock.shape).toBe('tube');
       const top = model.faces.find(f => f.planar && f.normal && f.normal[1] < -0.95 && Math.abs(f.bounds.min[1] + 14) < 0.05 && f.area > 500)!;
 
       // a wrong inside contour on the ring top gouges
@@ -1260,7 +1303,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
         },
       };
 
-      const s1 = setSetup(emptyPlan(pocketModel), {name: 'Setup 1', marginTopMm: 0}, env(pocketModel));
+      const s1 = setSetupWithStock(emptyPlan(pocketModel), {name: 'Setup 1', marginTopMm: 0}, env(pocketModel));
       expect(s1.ok).toBe(true);
       if (!s1.ok) return;
 
@@ -1519,7 +1562,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
         },
       };
 
-      const baseSetup = setSetup(emptyPlan(model), {
+      const baseSetup = setSetupWithStock(emptyPlan(model), {
         name: 'Setup 1', stockShape: 'tube', stockMode: 'fixed', diameterMm: 84.8, innerDiameterMm: 59.1, heightMm: 27,
       }, env(model));
       expect(baseSetup.ok).toBe(true);
@@ -1658,7 +1701,7 @@ describe('CAM chamfer generation ([R131])', () => {
       const outline = topEdges.filter(e => e.kind == 'straight' && !inPocket(e)).map(e => e.id);
       expect(rim).toHaveLength(4);
       expect(outline).toHaveLength(4);
-      const s1 = setSetup(emptyPlan(model), {name: 'Setup 1', marginTopMm: 0}, env(model));
+      const s1 = setSetupWithStock(emptyPlan(model), {name: 'Setup 1', marginTopMm: 0}, env(model));
       if (!s1.ok) throw new Error(s1.error);
       const tool = {toolDescription: '12mm 90deg chamfer', spindleRpm: 12000, feedMmPerMin: 600};
       const p = setPlan(s1.plan, {name: 'Chamfers', operations: [
@@ -1719,7 +1762,7 @@ describe('CAM chamfer generation ([R131])', () => {
       const cone = cm.faces.find(f => f.surfaceType == 'curved' && Math.abs(f.centroid[0] - 20) < 1 && f.bounds.min[2] > -1.01)!;
       const slope = cm.faces.find(f => f.planar && f.normal && f.normal[2] > 0.3 && f.normal[2] < 0.9)!;
       expect(cone && slope).toBeTruthy();
-      const c1 = setSetup(emptyPlan(cm), {name: 'Setup 1', marginTopMm: 0}, env(cm));
+      const c1 = setSetupWithStock(emptyPlan(cm), {name: 'Setup 1', marginTopMm: 0}, env(cm));
       if (!c1.ok) throw new Error(c1.error);
       const cp = setPlan(c1.plan, {name: 'Faces', operations: [
         {type: 'chamfer', name: 'Countersink', ...tool, faceIds: [cone.id]},
@@ -1826,7 +1869,7 @@ describe('[R121] edge-loop pockets on tube stock', () => {
           && Math.abs(e.bounds.min[2]) < 0.01 && Math.abs(e.bounds.max[2]) < 0.01);
       expect(rim.length).toBeGreaterThan(0);
 
-      const s1 = setSetup(emptyPlan(model), {name: 'Setup 1', stockShape: 'tube', stockMode: 'fixed', diameterMm: 80, innerDiameterMm: 40, heightMm: 20}, env(model));
+      const s1 = setSetupWithStock(emptyPlan(model), {name: 'Setup 1', stockShape: 'tube', stockMode: 'fixed', diameterMm: 80, innerDiameterMm: 40, heightMm: 20}, env(model));
       expect(s1.ok).toBe(true);
       if (!s1.ok) return;
       const p = setPlan(s1.plan, {
@@ -2008,7 +2051,7 @@ describe('[R133] per-operation toolpath cache (camCache.cjs + touchnc_cam.py)', 
       const rim = top.edgeIds.map(id => model.edges[id - 1])
           .filter(e => e.kind == 'straight' && e.bounds.min[0] > -35.1 && e.bounds.max[0] < -4.9 && Math.abs(e.bounds.max[1]) < 10.1).map(e => e.id);
       expect(floor && top && rim.length == 4).toBeTruthy();
-      const s1 = setSetup(emptyPlan(model), {name: 'Setup 1', marginTopMm: 0}, env(model));
+      const s1 = setSetupWithStock(emptyPlan(model), {name: 'Setup 1', marginTopMm: 0}, env(model));
       if (!s1.ok) throw new Error(s1.error);
       const flat = {toolDescription: '6mm flat 3FL', toolFluteLengthMm: 15};
       const ops = [
@@ -2163,7 +2206,7 @@ describe('[R147] face operation (Path.Op.MillFace)', () => {
       const sideFace = model.faces.find(f => f.planar && f.normal && Math.abs(f.normal[2]) < 0.05)!;
       expect(topFace && sideFace).toBeTruthy();
 
-      const s1 = setSetup(emptyPlan(model), {name: 'Setup 1', marginSideMm: 3, marginTopMm: 2, marginBottomMm: 0}, env(model));
+      const s1 = setSetupWithStock(emptyPlan(model), {name: 'Setup 1', marginSideMm: 3, marginTopMm: 2, marginBottomMm: 0}, env(model));
       expect(s1.ok).toBe(true);
       if (!s1.ok) return;
       const bridge = freecadBridge(cmd, td, stepPath);
@@ -2236,7 +2279,7 @@ describe('[R147] face operation (Path.Op.MillFace)', () => {
       expect(simLeave.deviations?.[0]?.verdict).toBe('pass');
 
       // 3. Cylinder & tube stock whole-top facing both pass with 0 gouge and 100% leftover in tol
-      const sCyl = setSetup(emptyPlan(model), {name: 'Setup 1', stockShape: 'cylinder', marginSideMm: 3, marginTopMm: 2, marginBottomMm: 0}, env(model));
+      const sCyl = setSetupWithStock(emptyPlan(model), {name: 'Setup 1', stockShape: 'cylinder', marginSideMm: 3, marginTopMm: 2, marginBottomMm: 0}, env(model));
       expect(sCyl.ok).toBe(true);
       if (!sCyl.ok) return;
       const pCyl = setPlan(sCyl.plan, {
@@ -2297,7 +2340,7 @@ describe('[R147] face operation (Path.Op.MillFace)', () => {
       const lowerFace = model.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95 && Math.abs(f.bounds.max[2] + 10) < 0.05)!;
       expect(lowerFace).toBeTruthy();
 
-      const s1 = setSetup(emptyPlan(model), {name: 'Setup 1', marginSideMm: 2, marginTopMm: 0, marginBottomMm: 0}, env(model));
+      const s1 = setSetupWithStock(emptyPlan(model), {name: 'Setup 1', marginSideMm: 2, marginTopMm: 0, marginBottomMm: 0}, env(model));
       expect(s1.ok).toBe(true);
       if (!s1.ok) return;
       const bridge = freecadBridge(cmd, td, stepPath);
@@ -2445,7 +2488,7 @@ describe('CAM drill and spot_drill generation ([R149])', () => {
 
       // Put Z0 on the block top face (Z=0 in model) via originZ: 'model-top' or fixed setup
       const topFace = model.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95 && Math.abs(f.bounds.max[2]) < 0.05)!;
-      const s1 = setSetup(emptyPlan(model), {name: 'Setup 1', upFaceId: topFace.id, marginTopMm: 0}, env(model));
+      const s1 = setSetupWithStock(emptyPlan(model), {name: 'Setup 1', upFaceId: topFace.id, marginTopMm: 0}, env(model));
       if (!s1.ok) throw new Error(s1.error);
       const bridge = freecadBridge(cmd, td, stepPath);
 
@@ -2627,7 +2670,7 @@ describe('[R151] helical bore (Path.Op.Helix)', () => {
           && e.center != undefined && Math.hypot(e.center[0] + 15, e.center[1]) < 0.2 && Math.abs(e.bounds.max[2]) < 0.05).map(e => e.id);
       expect(rim12.length).toBeGreaterThan(0);
 
-      const s1 = setSetup(emptyPlan(model), {name: 'Setup 1', marginTopMm: 0}, env(model));
+      const s1 = setSetupWithStock(emptyPlan(model), {name: 'Setup 1', marginTopMm: 0}, env(model));
       if (!s1.ok) throw new Error(s1.error);
       const bridge = freecadBridge(cmd, td, stepPath);
       const tool6 = {toolDescription: '6mm flat 3FL', spindleRpm: 12000, feedMmPerMin: 800};
@@ -2908,7 +2951,7 @@ describe('[R153] adaptive clearing (Path.Op.Adaptive)', () => {
       const top = model.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95 && Math.abs(f.bounds.max[2]) < 0.05)!;
       expect(top).toBeTruthy();
 
-      const s = setSetup(emptyPlan(model), {name: 'Setup 1', marginSideMm: 10, marginTopMm: 0, marginBottomMm: 0}, env(model));
+      const s = setSetupWithStock(emptyPlan(model), {name: 'Setup 1', marginSideMm: 10, marginTopMm: 0, marginBottomMm: 0}, env(model));
       if (!s.ok) throw new Error(s.error);
       const p = setPlan(s.plan, {
         name: 'Adaptive outside',
@@ -2973,7 +3016,7 @@ describe('[R153] adaptive clearing (Path.Op.Adaptive)', () => {
       const floor = model.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95 && Math.abs(f.bounds.min[2] + 6) < 0.05)!;
       expect(floor).toBeTruthy();
 
-      const s = setSetup(emptyPlan(model), {
+      const s = setSetupWithStock(emptyPlan(model), {
         name: 'Setup 1', stockShape: 'tube', stockInnerDiameterMm: 50, marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0,
       }, env(model));
       if (!s.ok) throw new Error(s.error);

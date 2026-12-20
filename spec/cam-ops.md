@@ -38,7 +38,7 @@
   between setups; a generation request spanning setups is refused with an error.
   Tapping it generates the setup's supported operations with the native TS/WASM engine ([R159]); the FreeCAD
   reference backend (`engine: 'freecad'`) instead sends the loaded STEP bytes, active {CamSetup}
-  transform/stock/origin/WCS, and supported operations over Electron IPC (`cam:generate-gcode`) to
+  transform, placed stock ([R189]), origin and WCS, and supported operations over Electron IPC (`cam:generate-gcode`) to
   `scripts/touchnc_cam.py` run by `freecadcmd` (only operations missing from the [R133] toolpath
   cache are generated; a fully cached plan needs no FreeCAD run, [R134]). Both emit the same FluidNC
   program layout (`assembleNativeProgram`, or FreeCAD's `grbl` post-processor with FluidNC fixups):
@@ -236,7 +236,7 @@
     oversized `8mm drill` on the `Ø6` holes reports `gouge.ok = false` (`maxDepthMm ≈ 1.0 mm`); a
     `10mm 90deg spot drill` spots both centres to `Z-1.500` with `gouge.ok = true`.
   - [E124] ([R149], [R179], [R180], [R181]): the same plate (`60 × 30 × 15 mm`, `Ø6` through holes at `X±15 Y0`)
-    turned `−10°` about model Y, in `Setup 2` (`G55`) with tilt `Y 10°`, drills both holes straight
+    turned `−10°` about model Y, in `Setup 2` (`G55`) with tilt `Y 10°` and Z0 at `model top`, drills both holes straight
     down along Z at `X±15 Y0` to `Z-16.803` (the untilted plate's plunges) in a `G0 G55 …` program
     with no `G68`; without the tilt the leaning holes are refused with `Face #<n>: hole axis 10.0° off
     vertical; tilt the setup Y 10.0° to drill it.` Turned `0.3°` they drill; `−1°` gives `1.0° … tilt

@@ -6,7 +6,7 @@
   in Electron, selecting one or more supported operations (`face`, `adaptive`, `contour`, `pocket`,
   `slot`, `chamfer`, `drill`, `spot_drill` or `bore`, all from the same setup) generates G-code for
   the selected operations in plan order ([R116], [R118], [R121]), simulates their combined material
-  removal on the setup's raw stock (`box`, `cylinder`, or `tube`, including `WOODRUFF` undercuts via
+  removal on the shared stock as placed in the setup ([R189]; `box`, `cylinder`, or `tube`, including `WOODRUFF` undercuts via
   2.5D layers or 3D height-grid for non-flat tools), and switches [U63] in place to show only the
   simulated stock and the setup's XYZ axes (hiding the STEP model and raw stock outline). An overlay
   bar (`#step-sim-bar`, no text label; its tooltip reads `Stock after: <op name>` or

@@ -210,10 +210,10 @@ describe('StepViewer3D (stepViewer3d.ts)', () => {
     const occt = await occtImportJs();
     const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));
     const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'cube-10x10.stp', 'local');
-    const {defaultSetup, evaluateSetup} = require('../cam/camSetup');
+    const {defaultSetup, defaultStock, evaluateSetup} = require('../cam/camSetup');
     const {buildModel} = require('../toolpath/gcodeModel');
     const {Coordinate} = require('../events/eventbus');
-    const ev = evaluateSetup(defaultSetup(), model);
+    const ev = evaluateSetup(defaultSetup(), model, defaultStock());
 
     const container = document.createElement('div');
     const viewer = new StepViewer3D(container);
@@ -289,10 +289,10 @@ describe('StepViewer3D (stepViewer3d.ts)', () => {
     const occt = await occtImportJs();
     const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));
     const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'cube-10x10.stp', 'local');
-    const {defaultSetup, evaluateSetup} = require('../cam/camSetup');
+    const {defaultSetup, defaultStock, evaluateSetup} = require('../cam/camSetup');
     const {buildModel} = require('../toolpath/gcodeModel');
     const {Coordinate} = require('../events/eventbus');
-    const ev = evaluateSetup(defaultSetup(), model);
+    const ev = evaluateSetup(defaultSetup(), model, defaultStock());
 
     const container = document.createElement('div');
     const viewer = new StepViewer3D(container);

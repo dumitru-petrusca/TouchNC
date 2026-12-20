@@ -32,7 +32,7 @@ beforeAll(async () => {
 const twoOps = {
   name: 'Rounded cube',
   material: '6061 aluminium',
-  stock: '12 x 12 x 12 mm block',
+  stockNote: '12 x 12 x 12 mm block',
   operations: [
     {type: 'face', name: 'Facing', faceIds: [6], toolNumber: 1, depthMm: 1, stepoverPercent: 60, spindleRpm: 10000, feedMmPerMin: 900},
     {type: 'fillet', name: 'Fillet R5', faceIds: [3], edgeIds: [8, 9], toolDescription: '6mm ball 2FL', stepoverPercent: 10, stockToLeaveMm: 0},

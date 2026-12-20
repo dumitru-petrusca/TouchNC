@@ -18,7 +18,7 @@ import {
 import {
   addOperation, CONTOUR_SIDES, CUT_DIRECTIONS, MachiningPlan, moveOperation, OPERATION_TYPES,
   PlanEnvironment, PlanOperation, PlanResult, planForAgent, removeOperation, removeSetup, setOrigin, setPlan,
-  setSetup, setupForAgent, setupsForAgent, updateOperation, updatePlanInfo,
+  describeStock, setSetup, setStock, setupForAgent, setupsForAgent, updateOperation, updatePlanInfo,
 } from './machiningPlan';
 import type {OpSimOutcome} from './camGenerator';
 
@@ -155,7 +155,7 @@ function operationProperties(): Record<string, unknown> {
   return {
     name: {type: 'string', description: 'Short operation name, e.g. "Face top", "Rough pocket", "Drill 4x M5 holes".'},
     type: {type: 'string', enum: OPERATION_TYPES.map(o => o.value), description: 'Operation type.'},
-    setup: {type: 'string', description: 'Name of one of the plan\'s setups (see get_setups; default the first setup, e.g. "Setup 1").'},
+    setup: {type: 'string', description: 'Name of the setup this operation is machined in (see get_setups), e.g. "Setup 2". Required for new operations when the plan has more than one setup.'},
     toolNumber: {type: 'integer', description: 'A USED tool-table slot (see get_tool_table).'},
     toolDescription: {type: 'string', description: 'A tool the table lacks, named like "6mm ball 2FL" or "3mm drill" (flagged missing). Use instead of toolNumber.'},
     toolDiameterMm: {type: 'number', description: 'Optional explicit cutter diameter in mm (> 0), if not parseable from the tool name.'},
@@ -201,7 +201,7 @@ function planToolDeclarations(): CamToolDeclaration[] {
     {
       type: 'function',
       name: 'get_plan',
-      description: 'Return the current machining plan: name, material, stock, notes, the ordered operations (id, position, type, tool, targets, parameters) and the tools required (flagging tools the table lacks).',
+      description: 'Return the current machining plan: name, material, the shared stock (settings and resolved size), notes, setups, the ordered operations (id, position, type, setup, tool, targets, parameters) and the tools required (flagging tools the table lacks).',
       parameters: {type: 'object', properties: {}},
     },
     {
@@ -213,7 +213,7 @@ function planToolDeclarations(): CamToolDeclaration[] {
         properties: {
           name: {type: 'string', description: 'Plan name, e.g. "Bracket - op 1".'},
           material: {type: 'string', description: 'Workpiece material, e.g. "6061 aluminium".'},
-          stock: {type: 'string', description: 'Stock description, e.g. "65 x 45 x 15 mm block".'},
+          stockNote: {type: 'string', description: 'Free-text stock note, e.g. "6061-T6 saw-cut bar" (shape and size are set with set_stock).'},
           notes: {type: 'string', description: 'Plan-level notes (workholding, assumptions).'},
           operations: {type: 'array', items: {type: 'object', properties: op, required: ['type']}},
         },
@@ -223,18 +223,18 @@ function planToolDeclarations(): CamToolDeclaration[] {
     {
       type: 'function',
       name: 'update_plan_info',
-      description: 'Change the plan name, material, stock or notes.',
+      description: 'Change the plan name, material, stock note or notes (the stock shape and size are set with set_stock).',
       parameters: {
         type: 'object',
         properties: {
-          name: {type: 'string'}, material: {type: 'string'}, stock: {type: 'string'}, notes: {type: 'string'},
+          name: {type: 'string'}, material: {type: 'string'}, stockNote: {type: 'string'}, notes: {type: 'string'},
         },
       },
     },
     {
       type: 'function',
       name: 'add_operation',
-      description: 'Add one operation to the plan, at an optional 1-based position (default: the end).',
+      description: 'Add one operation to the plan, at an optional 1-based position (default: the end). Name its setup (required when the plan has more than one setup).',
       parameters: {
         type: 'object',
         properties: {...op, position: {type: 'integer', description: '1-based position in the plan.'}},
@@ -274,14 +274,35 @@ function setupToolDeclarations(): CamToolDeclaration[] {
   return [
     {
       type: 'function',
+      name: 'set_stock',
+      description: 'Set the one stock all setups share (no confirmation required), in model coordinates: a box aligned with the model axes, or a cylinder/tube along a model axis. Every setup turns this same stock into its own orientation. Fields left out keep their values; giving a size switches to fixed mode. Changing the stock invalidates every setup\'s verification and simulation results.',
+      parameters: {
+        type: 'object',
+        properties: {
+          shape: {type: 'string', enum: [...STOCK_SHAPES], description: 'box, cylinder, or tube.'},
+          mode: {type: 'string', enum: [...STOCK_MODES], description: 'auto (model bounding box, or enclosing circle for round stock, plus margins) or fixed sizes.'},
+          axis: {type: 'string', enum: ['X', 'Y', 'Z', ...UP_AXES], description: 'Model direction of the stock top: height (and the axis of cylinder/tube stock) runs along it; usually Setup 1\'s up axis. Default +Z.'},
+          marginSideMm: {type: 'number', description: 'Side/radial margin in mm (>= 0).'},
+          marginTopMm: {type: 'number', description: 'Margin above the model along axis, mm (>= 0); also positions a fixed size.'},
+          marginBottomMm: {type: 'number', description: 'Margin below the model along axis, mm (>= 0, auto mode).'},
+          lengthMm: {type: 'number', description: 'Fixed box size across the axis in mm (> 0): along model X for axis Z or Y, along model Z for axis X.'},
+          widthMm: {type: 'number', description: 'Fixed box size across the axis in mm (> 0): along model Y for axis Z or X, along model Z for axis Y.'},
+          diameterMm: {type: 'number', description: 'Fixed cylinder or tube outer diameter in mm (> 0).'},
+          innerDiameterMm: {type: 'number', description: 'Fixed tube bore diameter in mm (> 0, smaller than the outer diameter).'},
+          heightMm: {type: 'number', description: 'Fixed height along axis in mm (> 0).'},
+        },
+      },
+    },
+    {
+      type: 'function',
       name: 'get_setups',
-      description: 'Return all machining setups in the plan (work offset, up axis or face, rotation, stock shape/size/margins, work origin, and computed stock & model bounds in work coordinates) and which setup is active.',
+      description: 'Return the shared stock and all machining setups (work offset, up axis or face, rotation, tilt, work origin, the shared stock as placed in the setup and its bounds and the model bounds in work coordinates, origin references and probing steps) and which setup is active.',
       parameters: {type: 'object', properties: {}},
     },
     {
       type: 'function',
       name: 'set_setup',
-      description: 'Create or update a machining setup by name (no confirmation required). The work offset is assigned by position (Setup 1 = G54 ... 6th = G59, at most 6 setups; removing one renumbers the later ones) and cannot be chosen. Specify upAxis (+Z/-Z/+X/-X/+Y/-Y) or upFaceId (a planar face whose outward normal becomes +Z and whose plane becomes Z0), rotationDeg (0/90/180/270), optional tiltAxis/tiltDeg (part clamped at an angle, e.g. on a sine plate), stockShape (box/cylinder/tube), stockMode (auto/fixed), margins and fixed dimensions.',
+      description: 'Create or update a machining setup by name (no confirmation required): how the shared stock (set_stock) is turned and zeroed on the machine. The work offset is assigned by position (Setup 1 = G54 ... 6th = G59, at most 6 setups; removing one renumbers the later ones) and cannot be chosen. Specify upAxis (+Z/-Z/+X/-X/+Y/-Y) or upFaceId (a planar face whose outward normal becomes +Z and whose plane becomes Z0), rotationDeg (0/90/180/270), optional tiltAxis/tiltDeg (part clamped at an angle, e.g. on a sine plate), and optionally originXY/originZ. Takes no stock parameters (use set_stock).',
       parameters: {
         type: 'object',
         properties: {
@@ -290,17 +311,9 @@ function setupToolDeclarations(): CamToolDeclaration[] {
           upFaceId: {type: 'integer', description: '1-based planar face ID whose outward normal becomes +Z and whose plane becomes Z0. Mutually exclusive with upAxis.'},
           rotationDeg: {type: 'integer', enum: [...ROTATION_DEGS], description: 'Rotation about the up axis in degrees.'},
           tiltAxis: {type: 'string', enum: [...TILT_AXES], description: 'Axis of the setup frame (after up and rotation) the part is tilted about in the vise: X or Y. Required with a non-zero tiltDeg unless the setup already has a tilt axis.'},
-          tiltDeg: {type: 'number', description: `Free tilt in degrees (-${MAX_TILT_DEG} to ${MAX_TILT_DEG}, decimals allowed, 0 = no tilt): the part is turned by this angle about tiltAxis (right-hand rule), as when clamped on a sine plate or angle vise. Use it when angled faces or holes (e.g. an end face slanted 10° with holes parallel to it) should become vertical or horizontal so a normal contour/drill/bore/pocket cuts them. A direction (x, y, z) of the untilted setup frame becomes, for Y: (x·cos + z·sin, y, −x·sin + z·cos); for X: (x, y·cos − z·sin, y·sin + z·cos); e.g. a hole axis (−sin 10°, 0, cos 10°) becomes +Z with tiltAxis Y, tiltDeg 10. Stock is the box/cylinder around the tilted model. The G-code has no G68: the tilt is in the toolpath, and the operator must clamp the part at the same angle.`},
-          stockShape: {type: 'string', enum: [...STOCK_SHAPES], description: 'Stock shape: box, cylinder, or tube.'},
-          stockMode: {type: 'string', enum: [...STOCK_MODES], description: 'auto (model bounds + margins) or fixed dimensions.'},
-          marginSideMm: {type: 'number', description: 'Side/radial stock margin in mm (>= 0).'},
-          marginTopMm: {type: 'number', description: 'Top stock margin in mm (>= 0).'},
-          marginBottomMm: {type: 'number', description: 'Bottom stock margin in mm (>= 0).'},
-          lengthMm: {type: 'number', description: 'Fixed box length along X in mm (> 0).'},
-          widthMm: {type: 'number', description: 'Fixed box width along Y in mm (> 0).'},
-          diameterMm: {type: 'number', description: 'Fixed cylinder or tube outer diameter in mm (> 0).'},
-          innerDiameterMm: {type: 'number', description: 'Fixed tube inner bore diameter in mm (> 0, smaller than outer diameter).'},
-          heightMm: {type: 'number', description: 'Fixed stock height along Z in mm (> 0).'},
+          tiltDeg: {type: 'number', description: `Free tilt in degrees (-${MAX_TILT_DEG} to ${MAX_TILT_DEG}, decimals allowed, 0 = no tilt): the part is turned by this angle about tiltAxis (right-hand rule), as when clamped on a sine plate or angle vise. Use it when angled faces or holes (e.g. an end face slanted 10° with holes parallel to it) should become vertical or horizontal so a normal contour/drill/bore/pocket cuts them. A direction (x, y, z) of the untilted setup frame becomes, for Y: (x·cos + z·sin, y, −x·sin + z·cos); for X: (x, y·cos − z·sin, y·sin + z·cos); e.g. a hole axis (−sin 10°, 0, cos 10°) becomes +Z with tiltAxis Y, tiltDeg 10. The shared stock is turned with the part (its bounding box sets the stock-box origins). The G-code has no G68: the tilt is in the toolpath, and the operator must clamp the part at the same angle.`},
+          originXY: {type: 'string', enum: [...ORIGIN_XY_OPTIONS], description: 'Optional XY origin on the placed stock\'s bounding box (as set_origin xy).'},
+          originZ: {type: 'string', enum: [...ORIGIN_Z_OPTIONS], description: 'Optional Z0 plane (as set_origin z).'},
         },
         required: ['name'],
       },
@@ -704,8 +717,9 @@ export function buildCamContextSummary(ctx: CamAgentContext): string {
   if (setups.length > 0) {
     const activeName = ctx.activeSetupName ?? setups[0].name;
     const summary = setups.map(s =>
-        `${s.name}${s.name == activeName ? ' [active]' : ''} (${s.wcs}, up ${describeOrientation(s)}, ${s.stock.shape}, zero at ${ctx.model && s.originRefs ? evaluateSetup(s, ctx.model).zeroAt : describeOrigin(s)})`,
+        `${s.name}${s.name == activeName ? ' [active]' : ''} (${s.wcs}, up ${describeOrientation(s)}, zero at ${ctx.model && s.originRefs ? evaluateSetup(s, ctx.model, ctx.plan.stock).zeroAt : describeOrigin(s, ctx.plan.stock.shape)})`,
     ).join('; ');
+    lines.push(`Stock (shared by all setups): ${describeStock(ctx.plan.stock, ctx.model)}`);
     lines.push(`Setups: ${summary}`);
   }
   lines.push(ctx.plan.operations.length > 0
@@ -770,6 +784,8 @@ export function describeCamToolUsage(name: string, args: Record<string, unknown>
       return `Moved operation ${args.id ?? ''}`.trim();
     case 'get_setups':
       return 'Checked setups';
+    case 'set_stock':
+      return 'Updated stock';
     case 'set_setup':
       return typeof args.name == 'string' ? `Updated setup "${args.name}"` : 'Updated setup';
     case 'set_origin':
@@ -1069,7 +1085,7 @@ export function executeCamTool(
     }
 
     case 'get_plan':
-      return {data: planForAgent(ctx.plan)};
+      return {data: planForAgent(ctx.plan, ctx.model)};
 
     case 'set_plan':
     case 'update_plan_info':
@@ -1091,13 +1107,26 @@ export function executeCamTool(
         data: {
           ok: true,
           ...(res.operation ? {operationId: res.operation.id} : {}),
-          plan: planForAgent(res.plan),
+          plan: planForAgent(res.plan, ctx.model),
         },
       };
     }
 
     case 'get_setups':
       return {data: setupsForAgent(ctx.plan, ctx.model, ctx.activeSetupName)};
+
+    case 'set_stock': {
+      const res = setStock(ctx.plan, args, planEnvironment(ctx.model));
+      if (!res.ok) return err(res.error);
+      ctx.commitPlan(res.plan);
+      return {
+        data: {
+          ok: true,
+          summary: describeStock(res.plan.stock, ctx.model),
+          ...setupsForAgent(res.plan, ctx.model, ctx.activeSetupName),
+        },
+      };
+    }
 
     case 'set_setup': {
       const res = setSetup(ctx.plan, args, planEnvironment(ctx.model));
@@ -1107,7 +1136,7 @@ export function executeCamTool(
       return {
         data: {
           ok: true,
-          setup: res.setup ? setupForAgent(res.setup, ctx.model) : null,
+          setup: res.setup ? setupForAgent(res.setup, ctx.model, res.plan.stock) : null,
           ...setupsForAgent(res.plan, ctx.model, res.setup?.name ?? ctx.activeSetupName),
         },
       };
@@ -1121,7 +1150,7 @@ export function executeCamTool(
       return {
         data: {
           ok: true,
-          setup: res.setup ? setupForAgent(res.setup, ctx.model) : null,
+          setup: res.setup ? setupForAgent(res.setup, ctx.model, res.plan.stock) : null,
           ...setupsForAgent(res.plan, ctx.model, res.setup?.name ?? ctx.activeSetupName),
         },
       };

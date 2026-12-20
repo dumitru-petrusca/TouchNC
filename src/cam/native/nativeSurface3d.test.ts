@@ -25,7 +25,7 @@ import {buildModel} from '../../toolpath/gcodeModel';
 import type {StockBox} from '../../toolpath/stockBox';
 import {validateProgram} from '../../toolpath/validate';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
-import {CamSetup, defaultSetup, evaluateSetup} from '../camSetup';
+import {CamSetup, defaultSetup, evaluateSetup, stockAlong} from '../camSetup';
 import {assembleNativeProgram, NativeOpResult, NativeOpSuccess} from './nativeCamCommon';
 import {gougeCheckNativeOps} from './nativeGouge';
 import {leftoverCheckNativeOps} from './nativeLeftover';
@@ -350,17 +350,15 @@ function makeDeepCurvedCavityModel(nSeg = 24) {
 
 function setupFromModel(model: StepModel, marginTopMm = 0, marginSideMm = 0): { payload: CamGenerateSetupPayload, stockBox: StockBox } {
   const base = defaultSetup('Setup 1');
-  const setup: CamSetup = {
-    ...base,
-    stock: {...base.stock, shape: 'box', mode: 'auto', marginSideMm, marginTopMm, marginBottomMm: 0},
-  };
-  const ev = evaluateSetup(setup, model);
+  const setup: CamSetup = {...base};
+  const stock = stockAlong(setup, {shape: 'box', mode: 'auto', marginSideMm, marginTopMm, marginBottomMm: 0});
+  const ev = evaluateSetup(setup, model, stock);
   const payload: CamGenerateSetupPayload = {
     name: setup.name,
     wcs: setup.wcs,
     basis: ev.basis,
     originOriented: ev.originOriented,
-    stockShape: setup.stock.shape,
+    stockShape: stock.shape,
     stockInnerDiameterMm: ev.stockInnerDiameter,
     workStockBounds: ev.workStockBounds,
     workModelBounds: ev.workModelBounds,

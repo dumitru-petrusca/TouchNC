@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {buildStepModel, OcctResult, StepModel} from '../step/stepModel';
-import {CamSetup, cloneSetup, defaultSetup, evaluateSetup, Vec3} from './camSetup';
+import {CamSetup, cloneSetup, defaultSetup, defaultStock, evaluateSetup, Vec3} from './camSetup';
 import {addSetupCopy, emptyPlan, MachiningPlan, PlanEnvironment, setOrigin, setSetup, setupForAgent} from './machiningPlan';
 import {sanitizeStoredPlan} from './camStorage';
 import {describeOriginRefs, OriginRefs, solveOriginRefs} from './originRefs';
@@ -41,24 +41,24 @@ describe('Setup origin references: solver ([R182])', () => {
       {axes: ['Y'], kind: 'face', id: 2},
       {axes: ['Z'], kind: 'face', id: 6},
     ]});
-    let ev = evaluateSetup(planes, rounded);
+    let ev = evaluateSetup(planes, rounded, defaultStock());
     expect(ev.originRefError).toBeUndefined();
     expectVec(ev.originModel, [0, 0, 10]);
     expectVec(ev.modelToWork(face6()), [2.5, 5, 0]);
     expect(ev.zeroAt).toBe('X0: face #7 \u00b7 Y0: face #2 \u00b7 Z0: face #6');
 
-    ev = evaluateSetup({...planes, originRefs: {...planes.originRefs!, offsetMm: [0, 0, -1]}}, rounded);
+    ev = evaluateSetup({...planes, originRefs: {...planes.originRefs!, offsetMm: [0, 0, -1]}}, rounded, defaultStock());
     expectVec(ev.modelToWork(face6()), [2.5, 5, 1]);
     expect(ev.zeroAt).toContain('offset Z-1.00 mm');
 
     const arc = withRefs({refs: [{axes: ['X', 'Z'], kind: 'face', id: 3}, {axes: ['Y'], kind: 'face', id: 2}]});
-    ev = evaluateSetup(arc, rounded);
+    ev = evaluateSetup(arc, rounded, defaultStock());
     expectVec(ev.originModel, [5, 0, 5]);
     expectVec(ev.modelToWork(face6()), [-2.5, 5, 5]);
     expect(ev.zeroAt).toBe('X0 Z0: \u00d810.00 arc (face #3) \u00b7 Y0: face #2');
 
     const mixed = withRefs({refs: [{axes: ['X', 'Z'], kind: 'face', id: 3}]});
-    ev = evaluateSetup(mixed, rounded);
+    ev = evaluateSetup(mixed, rounded, defaultStock());
     expectVec(ev.modelToWork(face6()), [-2.5, 0, 5]);
     expect(ev.zeroAt).toBe('X0 Z0: \u00d810.00 arc (face #3) \u00b7 Y0: centre');
   });
@@ -69,7 +69,7 @@ describe('Setup origin references: solver ([R182])', () => {
       {axes: ['Y'], kind: 'face', id: 2},
       {axes: ['Z'], kind: 'face', id: 6},
     ]}, x => { x.tilt = {axis: 'Y', deg: 10}; });
-    const ev = evaluateSetup(s, rounded);
+    const ev = evaluateSetup(s, rounded, defaultStock());
     expect(ev.originRefError).toBeUndefined();
     expectVec(ev.originModel, [0, 0, 10]);
     expectVec(ev.modelToWork(face6()), [2.462, 5, -0.434]);
@@ -77,15 +77,15 @@ describe('Setup origin references: solver ([R182])', () => {
 
   test('[R182] edges and vertices: a straight edge fixes 2 axes, a vertex 3', () => {
     // edge #15 (faces 6, 7) runs along Y at x=0, z=10; vertex = edge #5 start (0, 0, 10)
-    let ev = evaluateSetup(withRefs({refs: [{axes: ['X', 'Z'], kind: 'edge', id: 15}, {axes: ['Y'], kind: 'face', id: 2}]}), rounded);
+    let ev = evaluateSetup(withRefs({refs: [{axes: ['X', 'Z'], kind: 'edge', id: 15}, {axes: ['Y'], kind: 'face', id: 2}]}), rounded, defaultStock());
     expectVec(ev.originModel, [0, 0, 10]);
-    ev = evaluateSetup(withRefs({refs: [{axes: ['X', 'Y', 'Z'], kind: 'vertex', id: 5, end: 'start'}]}), rounded);
+    ev = evaluateSetup(withRefs({refs: [{axes: ['X', 'Y', 'Z'], kind: 'vertex', id: 5, end: 'start'}]}), rounded, defaultStock());
     expectVec(ev.originModel, [0, 0, 10]);
     expect(ev.zeroAt).toBe('X0 Y0 Z0: vertex (edge #5 start)');
   });
 
   test('[E126] [R182] rejects references that leave an axis free or are nearly parallel', () => {
-    const err = (refs: OriginRefs, edit?: (s: CamSetup) => void) => evaluateSetup(withRefs(refs, edit), rounded).originRefError;
+    const err = (refs: OriginRefs, edit?: (s: CamSetup) => void) => evaluateSetup(withRefs(refs, edit), rounded, defaultStock()).originRefError;
     expect(err({refs: [{axes: ['Y'], kind: 'face', id: 1}]}))
         .toBe('Y0 is not fixed: face #1 is within 20\u00b0 of parallel to the Y axis.');
     expect(err({refs: [{axes: ['X'], kind: 'face', id: 7}, {axes: ['Z'], kind: 'face', id: 1}]}, s => { s.tilt = {axis: 'Y', deg: 40}; }))
@@ -105,7 +105,7 @@ describe('Setup origin references: solver ([R182])', () => {
   });
 
   test('[R182] the fallback keeps the stock origin and reports the error', () => {
-    const ev = evaluateSetup(withRefs({refs: [{axes: ['Y'], kind: 'face', id: 1}]}), rounded);
+    const ev = evaluateSetup(withRefs({refs: [{axes: ['Y'], kind: 'face', id: 1}]}), rounded, defaultStock());
     expectVec(ev.modelToWork(face6()), [-2.5, 0, 0]);
     expect(ev.zeroAt).toBe('centre, stock top');
   });
@@ -150,7 +150,7 @@ describe('Setup origin references: persistence and agent ([R183], [R184])', () =
     expect(plan.setups[0].originRefs).toEqual({
       refs: [{axes: ['X', 'Z'], kind: 'face', id: 3}, {axes: ['Y'], kind: 'face', id: 2}], reason: 'arc and front face',
     });
-    const agent = setupForAgent(plan.setups[0], rounded) as any;
+    const agent = setupForAgent(plan.setups[0], rounded, plan.stock) as any;
     expect(agent.zeroAt).toBe('X0 Z0: \u00d810.00 arc (face #3) \u00b7 Y0: face #2');
     expect(agent.originRefs.refs).toEqual([
       {axes: 'XZ', faceId: 3, label: '\u00d810.00 arc (face #3)'}, {axes: 'Y', faceId: 2, label: 'face #2'},
@@ -169,13 +169,13 @@ describe('Setup origin references: persistence and agent ([R183], [R184])', () =
 
     const cleared = setOrigin(plan, {setup: 'Setup 1', clearRefs: true}, env());
     expect(cleared.ok && cleared.plan.setups[0].originRefs).toBeUndefined();
-    expect(cleared.ok && evaluateSetup(cleared.plan.setups[0], rounded).zeroAt).toBe('centre, stock top');
+    expect(cleared.ok && evaluateSetup(cleared.plan.setups[0], rounded, cleared.plan.stock).zeroAt).toBe('centre, stock top');
   });
 
   test('[R183] set_setup refuses a change that makes the references unsolvable', () => {
     // Z0 on the +X end face works while the part is tilted 30°, not at 10°
     const plan = planWith(withRefs({refs: [{axes: ['Z'], kind: 'face', id: 1}]}, s => { s.tilt = {axis: 'Y', deg: 30}; }));
-    expect(evaluateSetup(plan.setups[0], rounded).originRefError).toBeUndefined();
+    expect(evaluateSetup(plan.setups[0], rounded, plan.stock).originRefError).toBeUndefined();
     expect(setSetup(plan, {name: 'Setup 1', tiltDeg: 25}, env()).ok).toBe(true);
     const res = setSetup(plan, {name: 'Setup 1', tiltDeg: 10}, env());
     expect(res.ok).toBe(false);
@@ -186,26 +186,26 @@ describe('Setup origin references: persistence and agent ([R183], [R184])', () =
 describe('Setup origin probing plan ([R185], [R186])', () => {
   test('[E128] [R186] plans one step per probed feature, with stock steps for unreferenced axes', () => {
     const s = withRefs({refs: [{axes: ['X', 'Z'], kind: 'face', id: 3}, {axes: ['Y'], kind: 'face', id: 2}]});
-    expect(probingStepTexts(s, rounded)).toEqual(['1. \u00d810.00 arc (face #3): 4 touches (OD)', '2. Face #2: 1 touch']);
+    expect(probingStepTexts(s, rounded, defaultStock())).toEqual(['1. \u00d810.00 arc (face #3): 4 touches (OD)', '2. Face #2: 1 touch']);
 
     // no references: stock centre (both X walls, both Y walls) and the stock top
-    expect(probingStepTexts(defaultSetup(), rounded)).toEqual([
+    expect(probingStepTexts(defaultSetup(), rounded, defaultStock())).toEqual([
       '1. Stock left side: 1 touch', '2. Stock right side: 1 touch', '3. Stock front side: 1 touch',
       '4. Stock back side: 1 touch', '5. Stock top: 1 touch',
     ]);
     const bottom = defaultSetup();
     bottom.originZ = 'stock-bottom';
-    expect(buildProbePlan(bottom, rounded).error).toMatch(/stock bottom cannot be probed/);
+    expect(buildProbePlan(bottom, rounded, defaultStock()).error).toMatch(/stock bottom cannot be probed/);
     // a straight edge is probed through its two faces; edges are never touched
     const edge = withRefs({refs: [{axes: ['X', 'Z'], kind: 'edge', id: 15}, {axes: ['Y'], kind: 'face', id: 2}]});
-    expect(probingStepTexts(edge, rounded)).toEqual(['1. Face #6: 1 touch', '2. Face #7: 1 touch', '3. Face #2: 1 touch']);
+    expect(probingStepTexts(edge, rounded, defaultStock())).toEqual(['1. Face #6: 1 touch', '2. Face #7: 1 touch', '3. Face #2: 1 touch']);
   });
 
   test('[E129] [R186] tilted faces need 3 touches (2 minimum) and suggest points up the slope', () => {
     const s = withRefs({refs: [
       {axes: ['X'], kind: 'face', id: 7}, {axes: ['Y'], kind: 'face', id: 2}, {axes: ['Z'], kind: 'face', id: 6},
     ]}, x => { x.tilt = {axis: 'Y', deg: 10}; });
-    const plan = buildProbePlan(s, rounded);
+    const plan = buildProbePlan(s, rounded, defaultStock());
     expect(plan.error).toBeUndefined();
     expect(plan.steps.map(st => st.label)).toEqual(['Face #7', 'Face #2', 'Face #6']);
     const top = plan.steps[2];
@@ -216,7 +216,7 @@ describe('Setup origin probing plan ([R185], [R186])', () => {
       expect(top.suggested).toHaveLength(3);
       expect(Math.abs(top.suggested[0][0] - top.suggested[1][0])).toBeGreaterThan(1);
     }
-    expect(probingStepTexts(s, rounded)[0]).toBe('1. Face #7: 3 touches (tilted 10.00\u00b0)');
+    expect(probingStepTexts(s, rounded, defaultStock())[0]).toBe('1. Face #7: 3 touches (tilted 10.00\u00b0)');
   });
 
   test('[R182] description groups axes in X, Y, Z order', () => {

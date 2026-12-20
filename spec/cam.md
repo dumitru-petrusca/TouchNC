@@ -121,14 +121,14 @@
   - [E38] ([R100]): with `Gemini API Key` empty, [U66] shows the Preferences prompt; with a key set,
     sending a question calls `POST /v1/interactions` with `x-goog-api-key` and escapes `<script>` in
     rendered Markdown.
-- [R101] The CAM agent exposes 27 internal tools capped at `20` calls per question: inspection
+- [R101] The CAM agent exposes 28 internal tools capped at `20` calls per question: inspection
   (`get_model_summary`, `list_faces`, `get_face_details`, `list_edges`, `get_edge_details`,
   `measure_distance`, `get_machine_context`, `get_tool_table`), viewport/selection control
   (`select_faces`, `select_edges`, `clear_selection`, `set_view`, `capture_viewport` returning a PNG
   snapshot without changing the on-screen view), tool-table editing (`add_tool`, `update_tool`,
   [R105]), machining planning (`get_plan`, `set_plan`, `update_plan_info`, `add_operation`,
-  `update_operation`, `remove_operation`, `move_operation`, [R107]), setup editing (`get_setups`,
-  `set_setup`, `set_origin`, `remove_setup`, [R112]) and operation verification
+  `update_operation`, `remove_operation`, `move_operation`, [R107]), stock and setup editing
+  (`set_stock`, [R196]; `get_setups`, `set_setup`, `set_origin`, `remove_setup`, [R112]) and operation verification
   (`simulate_operations`, [R123]). Selection tools immediately highlight the 1-based B-rep
   faces/edges in [U63] and sync [U64].
   - [E39] ([R101]): asking the agent to select the curved face or circular edges of
@@ -168,7 +168,8 @@
 - [R106] {camPlan} is an ordered list of operations, each with a unique id, name, type (`face`,
   `adaptive`, `pocket`, `contour`, `slot`, `bore`, `drill`, `spot_drill`, `tap`, `ream`, `chamfer`,
   `fillet`, `thread_mill`, `engrave`, `surface_3d`, `other`), setup (one of the plan's setups,
-  [R109]; default the first), tool, target face and edge ids, and optional depth, stepdown, stepover
+  [R109]; a new operation must name it when the plan has more than one, else it defaults to the
+  only one, [R196]), tool, target face and edge ids, and optional depth, stepdown, stepover
   (`1`–`100%`), stock to leave, verification tolerance (`toleranceMm`, `0.001`–`5 mm`, default
   `0.02`, [R126]), chamfer width and extra depth (`chamfer`, [R131]), spindle speed and feed (stored
   in mm and mm/min). The tool is either a used slot of {tools} (`T<n>`: name, diameter and type from
@@ -176,8 +177,9 @@
   operations remain stubs ([X8]); `contour`, `pocket`, `slot` and `chamfer` operations can generate
   FluidNC G-code in Electron ([R115]–[R118], [R121], [R131]).
 - [R107] The plan tools edit {camPlan} without confirmation (it does not touch the machine):
-  `get_plan`; `set_plan` (replaces the whole plan in one call); `update_plan_info` (name, material,
-  stock, notes); `add_operation` (at an optional 1-based position, default the end);
+  `get_plan`; `set_plan` (replaces the whole plan's operations in one call, keeping the stock and
+  setups); `update_plan_info` (name, material, free-text stock note, notes; a `stock` argument is
+  refused, pointing to `set_stock`); `add_operation` (at an optional 1-based position, default the end);
   `update_operation`; `remove_operation`; `move_operation` (to a 1-based position). Before an
   operation is stored, `toolNumber` must name a used slot (the table is read first, [R104]), face
   and edge ids must exist in the loaded model, and numbers must be in range; otherwise the call
@@ -215,25 +217,28 @@
   `#cam-chat-input` or masked preference inputs never triggers keyboard jogging ([I8]).
 
 ### CAM setups and work coordinates
-- [R109] {camPlan} holds one or more {CamSetup}s with unique names; when a {StepModel} is loaded,
-  `Setup 1` is guessed from the part's shape: `tube` stock if the model has a circular cross-section
-  with a coaxial central through-bore around a principal axis, `cylinder` stock if it has a circular
-  cross-section without a through-bore (with that axis pointing up), else `box` stock (`+Z` up, or
-  `+Y`/`+X` when closed circular holes lie only along that axis); rotation `0°`, tight margins
-  (`0 mm` sides, top and bottom), origin at `centre` of the `stock top`, work offset `G54`. Each
+- [R109] {camPlan} holds the shared stock ([R188]) and one or more {CamSetup}s with unique names;
+  when a {StepModel} is loaded, the stock and `Setup 1` are guessed from the part's shape: `tube`
+  stock if the model has a circular cross-section with a coaxial central through-bore around a
+  principal axis, `cylinder` stock if it has a circular cross-section without a through-bore (stock
+  axis and Setup 1's up along that axis), else `box` stock (axis and up `+Z`, or `+Y`/`+X` when
+  closed circular holes lie only along that axis); auto size with tight margins (`0 mm` sides, top
+  and bottom); Setup 1 rotation `0°`, origin at `centre` of the `stock top`, work offset `G54`. Each
   operation's setup ([R106]) names one of them. Work coordinates are model coordinates in the
   setup's oriented frame, shifted so the origin is `X0 Y0 Z0`.
-  - [E47] ([R109]): on `rounded-cube.step` (model `X0..10 Y0..10 Z0..10`) `Setup 1` guesses `box`
-    stock `10 × 10 × 10 mm`, `+Z` up, `centre` of `stock top`; top face `#6` centroid (`2.5, 5, 10`)
-    is at work `X-2.5 Y0 Z0`. On a `Ø40 × 20 mm` cylinder along `Y`, `Setup 1` guesses `cylinder`
-    stock, `+Y` up, `centre` of `stock top`; with a coaxial `Ø24 mm` through-bore it guesses `tube`
-    stock.
-- [R113] Stock is a box, a cylinder, or a hollow tube whose axis points up. Its auto size is the
-  model's bounding box in the oriented frame (for a cylinder or tube, the smallest circle about the
-  box centre that holds the model; for a tube, an inner bore sized to the model's coaxial central
-  through-bore minus side margin when present, else half the outer diameter) plus the margins. A
-  fixed size (length × width × height, outer diameter × height, or outer Ø / inner Ø × height) is
-  centred on the model in XY with its top `top margin` above the model's top.
+  - [E47] ([R109]): on `rounded-cube.step` (model `X0..10 Y0..10 Z0..10`) the guess is `box` stock
+    along `+Z`, `10 × 10 × 10 mm`, and `Setup 1` `+Z` up, `centre` of `stock top`; top face `#6`
+    centroid (`2.5, 5, 10`) is at work `X-2.5 Y0 Z0`. On a `Ø40 × 20 mm` cylinder along `Y` it
+    guesses `cylinder` stock along `+Y` and `Setup 1` `+Y` up, `centre` of `stock top`; with a coaxial
+    `Ø24 mm` through-bore it guesses `tube` stock.
+- [R113] The stock ([R188]) is a box, a cylinder, or a hollow tube in its own frame: height along
+  its axis (a signed model axis; the stock top faces that way), length and width along the other two
+  model axes (for axis `Z`: `X` and `Y`). Its auto size is the model's bounding box in that frame
+  (for a cylinder or tube, the smallest circle about the box centre that holds the model; for a
+  tube, an inner bore sized to the model's coaxial central through-bore minus side margin when
+  present, else half the outer diameter) plus the margins. A fixed size (length × width × height,
+  outer diameter × height, or outer Ø / inner Ø × height) is centred on the model across the axis
+  with its top `top margin` above the model's top.
   - [E51] ([R113]): [E47] switched to cylinder stock gives `Ø14.14 × 10 mm` (`2 × √50`), origin at
     the centre of the stock top; face `#6`'s centroid is at work `X-2.5 Y0 Z0`. Switched to tube
     stock with fixed `OD Ø40 / ID Ø20 × 15 mm` gives `stockDiameter = 40`,
@@ -241,7 +246,8 @@
 - [R110] Orientation and origin: up is `+Z`, `−Z` (turned over about X), `+X`, `−X`, `+Y`, `−Y`, or
   a selected planar face, whose outward normal becomes `+Z` and whose plane becomes `Z0`; then a
   rotation about up of `0°`, `90°`, `180°` or `270°`; then an optional free tilt ([R179]). The XY
-  origin is a stock corner (`front-left`, `front-right`, `back-left`, `back-right`), an edge centre
+  origin is a corner (`front-left`, `front-right`, `back-left`, `back-right`) of the placed stock's
+  bounding box ([R189]), an edge centre
   (`back`, `front`, `left`, `right`: the middle of that stock side; the agent also accepts aliases such as `back-centre`, `centre-back`,
   `back-middle`, `back-edge`) or `centre` for box stock, and always `centre` for cylinder and tube
   stock. Z0 is the face plane, else `stock top`, `model top` or `stock bottom`.
@@ -259,48 +265,52 @@
 - [R179] Free tilt: after up and rotation ([R110]) a setup may turn the part by `tilt.deg` (any
   decimal, `−45°`–`45°`, `0` = none) about its X or Y axis (right-hand rule), as on a sine plate: a
   direction `(x, y, z)` of the untilted frame becomes `(x·cos + z·sin, y, −x·sin + z·cos)` for `Y`
-  and `(x, y·cos − z·sin, y·sin + z·cos)` for `X`. Stock ([R113], around the tilted model; roughing
-  may cut air), origins, the 3D view ([R111]), work coordinates, both engines' toolpaths, vertical
+  and `(x, y·cos − z·sin, y·sin + z·cos)` for `X`. The shared stock turns with the part ([R189];
+  roughing may cut air), origins, the 3D view ([R111]), work coordinates, both engines' toolpaths, vertical
   checks (a hole is drillable when its axis is vertical after tilt, [R149]), simulation and
   gouge/leftover checks all use the tilted frame.
-  - [E122] ([R179], [R113]): with tilt `Y 10°` the model direction `(−sin 10°, 0, cos 10°)` (a hole
+  - [E122] ([R179], [R189]): with tilt `Y 10°` the model direction `(−sin 10°, 0, cos 10°)` (a hole
     axis 10° off `+Z`) becomes work `+Z` and a face with normal `(cos 10°, 0, sin 10°)` (an end face
     slanted 10°) becomes vertical (work `+X`); with tilt `X 10°`, `(0, sin 10°, cos 10°)` becomes
     `+Z`. A `40 × 20 × 10 mm` block turned `−10°` about model Y gets tight auto box stock
-    `40 × 20 × 10 mm` with tilt `Y 10°`, its end face centroid at work `X20 Y0 Z-5` (`centre`,
-    `stock top`) or `X40 Y10 Z-5` (`front-left`).
+    `41.13 × 20 × 16.79 mm` in model axes; with tilt `Y 10°` that stock, turned, has the bounding box
+    `43.42 × 20 × 23.68 mm`, and the end face centroid is at work `X20 Y0 Z-11.84` (`centre`,
+    `stock top`) or `X41.71 Y10 Z-11.84` (`front-left`).
 - [R180] A tilted program has no `G68`: the tilt is in the toolpath and the operator clamps the part
   at that angle. Orientation reads e.g. `+Z · 90° · tilt Y 10°` (zero rotation and tilt omitted).
   Stored plans without a valid tilt (older plans, out of range) load untilted.
 - [R114] [U69] the `Setup` sub-tab edits the plan's setups: a setup picker, `Add setup` (copies the
   selected one; disabled at six setups) and `Remove`; the picker shows each setup's work offset,
   e.g. `Setup 2 (G55)`; up axis (`+Z`…`−Y`); rotation; tilt (`Tilt` row: an `X`/`Y` toggle and a
-  `°` value button that opens the numpad; `0` = none, values outside `±45°` are refused); stock
-  shape; `Auto` or fixed size; margins;
+  `°` value button that opens the numpad; `0` = none, values outside `±45°` are refused); the
+  `Stock` card, which edits the plan's shared stock ([R188]; the same for every setup): shape,
+  `Auto` or fixed size, margins;
   origin XY (box stock: a 3×3 grid `Back-left` `Back` `Back-right` / `Left` `Centre` `Right` /
   `Front-left` `Front` `Front-right`; round stock: centre only) and Z (fixed to the face, with a
   hint, when up is a face). It has no button to set a face up; only the agent sets face-up
-  ([R112]). The `Stock` card shows the resolved stock size as its first row, `Size`; there is no
+  ([R112]). The `Stock` card's first row, `Size`, shows the stock as placed in the selected setup
+  ([R189]: `Ø` × height while round stock stands upright in it, else its bounding box); there is no
   separate `Zero at` readout.
-- [R111] [U63] draws the selected setup: the stock as a translucent outline and a toggleable axis
+- [R111] [U63] draws the selected setup: the shared stock (in model coordinates, as the model is
+  drawn) as a translucent outline and a toggleable axis
   triad at the origin (`X` red, `Y` green, `Z` blue, labelled `X`, `Y`, `Z`); the view is unchanged.
   [U64] adds a `Work` row (X, Y, Z in active units) for the selected face centroid, circle centre or
   cylinder axis point, in the selected setup.
   - [E49] ([R111]): with [E47]'s setup, selecting face `#6` shows `Work X-2.500 Y0.000 Z0.000`.
-- [R112] The agent edits setups without confirmation: `get_setups`; `set_setup` (create or update by
-  name: up axis or `upFaceId`, rotation, `tiltAxis` (`X`/`Y`) and `tiltDeg` (`−45`–`45`, the tool
-  description says when to use it and that the program has no `G68`), stock shape `box`/`cylinder`/`tube`, size
-  including `innerDiameterMm`, margins); `set_origin` (XY corner, edge centre or `centre`, and Z,
-  plus origin references, [R184]);
-  `remove_setup`. Invalid values, unknown IDs, non-planar up faces, a corner or edge-centre origin on
-  cylinder or tube stock, `innerDiameterMm >= diameterMm`, a tilt outside `±45°` or a non-zero
-  `tiltDeg` with no tilt axis, and removing the last setup or one an operation uses
-  return `{ error }` and change nothing. The context summary names each setup, its orientation and its origin.
+- [R112] The agent edits setups without confirmation: `get_setups` (the shared stock, then each
+  setup with the stock as placed in it, [R189]); `set_setup` (create or update by name: up axis or
+  `upFaceId`, rotation, `tiltAxis` (`X`/`Y`) and `tiltDeg` (`−45`–`45`, the tool description says
+  when to use it and that the program has no `G68`), optional origin XY/Z; no stock parameters,
+  [R196]); `set_origin` (XY corner, edge centre or `centre`, and Z, plus origin references,
+  [R184]); `remove_setup`. Invalid values, unknown IDs, non-planar up faces, a corner or edge-centre
+  origin on cylinder or tube stock, a tilt outside `±45°` or a non-zero `tiltDeg` with no tilt axis,
+  and removing the last setup or one an operation uses return `{ error }` and change nothing. The
+  context summary names the stock, then each setup, its orientation and its origin.
   - [E50] ([R112]): `set_setup {name: "Setup 2", upFaceId: 4}` adds [E48]'s setup;
     `set_origin {setup: "Setup 1", xy: "front-left"}` puts face `#6`'s centroid at work
     `X2.5 Y5 Z0`; `remove_setup "Setup 1"` while an operation uses it returns `{ error }`.
   - [E123] ([R112], [R180], [R120], [R114]): `set_setup {name: "Setup 2", tiltAxis: "Y", tiltDeg: 10}` gives
-    `get_setups` `tiltAxis: "Y"`, `tiltDeg: 10` and the summary `Setup 2 (G55, up +Z · tilt Y 10°, …)`;
+    `get_setups` `tiltAxis: "Y"`, `tiltDeg: 10` and the summary `Setup 2 (G55, up +Z · tilt Y 10°, zero at …)`;
     `tiltDeg: 50` or `-46` returns `{ error }`; `tiltDeg: -12.5` alone keeps axis `Y`; `Add setup`
     copies the tilt; a stored tilt `{axis: "Y", deg: 46}` or a plan without `tilt` loads untilted.
     In the `Setup` tab ([R114]), tapping `Y` then the tilt value and typing `10` shows `10°`
@@ -359,20 +369,30 @@
     restores the stock-box origin and removes the line.
 
 ### CAM job: shared stock, setups and operations
-- [R188] (planned) A {camPlan} has one stock, in model coordinates, shared by all setups: a box
-  aligned with the model axes, or a cylinder or tube along a model axis (the [R109] guess). Its auto
-  size is the model's bounding box (or enclosing circle, [R113]) in that frame plus the margins; a
-  fixed size is centred on the model with its top `top margin` above the model. Setups no longer
-  carry stock; changing the stock invalidates every setup's cached results ([R133]).
-- [R189] (planned) A setup is a rigid transform from model to work coordinates whose axes are the
-  machine's (`+X` right, `+Y` away from the operator, `+Z` up): the orientation of [R110] and
-  [R179] (or the agent's), and the origin of [R110] or [R182]. Stock-box origins (corners, edge
-  centres, `centre`, `stock top`, `stock bottom`) refer to the bounding box of the shared stock as
-  placed in that setup.
+- [R188] A {camPlan} has one stock, in model coordinates, shared by all setups: a box aligned with
+  the model axes, or a cylinder or tube along a model axis (`axis`, a signed model axis the stock top
+  faces; the [R109] guess). Its size follows [R113]. Setups carry no stock. Every generation request
+  carries the stock solid (its frame, bounds and diameters in model coordinates), so changing the
+  stock changes every setup's cache keys and invalidates their toolpaths, verdicts, previews and
+  times ([R133]).
+  - [E135] ([R188], [R189], [R133]): on [E47] with a face op in Setup 1 (`+Z`) and one in Setup 2
+    (`+X` up), the requests' `workStockBounds` are the placed stock's bounding boxes and each carries
+    the same `stock` solid; a top margin of `1` changes both setups' keys, and so does a tube bore
+    change while the tube lies on its side in Setup 2 (its bounds unchanged).
+- [R189] A setup is a rigid transform from model to work coordinates whose axes are the machine's
+  (`+X` right, `+Y` away from the operator, `+Z` up): the orientation of [R110] and [R179] (or the
+  agent's), and the origin of [R110] or [R182]. It places the shared stock: the same solid turned,
+  not a new box around the turned model. Stock-box origins (corners, edge centres, `centre`,
+  `stock top`, `stock bottom`) and, until in-process stock ([R190]), everything that uses stock
+  bounds (the generation request's stock bounds and both engines, simulation start, verification
+  and leftover checks, the `Size` row) use the bounding box of the placed stock in work
+  coordinates; its corners stay available. Round stock acts as round in a setup only while its axis
+  is vertical there; otherwise its bounding box is used (its XY origin stays `centre`).
   - [E131] ([R189], [R188]): a `40 × 20 × 10 mm` block with stock `40 × 20 × 10 mm`; Setup 2 `−Z` up
     has the same stock size `40 × 20 × 10 mm` and its `stock top` is the block's bottom face; with
     tilt `Y 10°` the placed stock is the same block turned `10°` (bounding box
-    `41.13 × 20 × 16.79 mm`), not a new box around the tilted model.
+    `41.13 × 20 × 16.79 mm`), not a new box around the tilted model. A `Ø14.14 × 10 mm` cylinder
+    along `+Z` placed with `+X` up acts as a `10 × 14.14 × 14.14 mm` box.
 - [R190] (planned) In-process stock: Setup 1 starts from the shared stock; setup `n` starts from the
   solid (mesh, model coordinates) that setups `1`…`n−1` leave ([R198]). Simulation, verification,
   leftover checks, rest machining and air-cut avoidance of setup `n` use it.
@@ -409,14 +429,34 @@
 - [R195] (planned) [U87] `Stock` on the [U63] toolbar opens `#cam-stock-dialog` with the stock
   controls of [R114] (shape, `Auto` or fixed size, margins, `Size`), drawing the shared stock in
   model coordinates while it is open.
-- [R196] (planned) The agent plans a job in three stages and reports each in its reply: (1) the
-  stock (`set_stock`, [R188]); (2) the setups needed to reach every feature, each with orientation,
-  origin (references for second and later setups, [R184]), holding ([R191]) and the reason; (3) the
-  operations of each setup. `set_setup` no longer takes stock parameters; `add_operation` requires
-  a setup. Any stage can be redone by asking, and later stages are then re-checked.
-- [R197] (planned) Plans saved with per-setup stock load with Setup 1's stock converted to the shared
-  stock in model coordinates; other setups' stock settings are dropped and their operations, origins
-  and work offsets are kept.
+- [R196] The agent plans a job in three stages and reports each in its reply (the prompt says so):
+  (1) the stock (`set_stock`: `shape`, `mode`, `axis` (`X`/`Y`/`Z` or signed), margins, fixed
+  `lengthMm`/`widthMm`/`diameterMm`/`innerDiameterMm`/`heightMm`; a size implies `fixed`; fields
+  left out keep their values); (2) the setups needed to reach every feature, each with
+  orientation, origin (references for second and later setups, [R184]) and the reason (holding,
+  [R191], is planned); (3) the operations of each setup. `set_setup` refuses stock parameters
+  naming `set_stock`; `add_operation` and `set_plan` refuse a new operation without `setup` when the
+  plan has more than one setup. `get_plan` and the context summary report the stock; round stock
+  puts every setup's XY origin at `centre`. Any stage can be redone by asking, and later stages are
+  then re-checked.
+  - [E134] ([R196], [R188]): `set_stock {shape: "box", marginTopMm: 1}` on [E47] gives `get_plan`
+    stock `box`, axis `+Z`, `10 × 10 × 11 mm` and the context line `Stock (shared by all setups): box
+    along +Z, auto (…), 10 × 10 × 11 mm`; `{lengthMm: 30}` switches to `fixed`; `{shape: "cone"}`,
+    `{axis: "W"}` and `{shape: "tube", diameterMm: 20, innerDiameterMm: 20}` return `{ error }`;
+    `set_setup {name: "Setup 2", stockShape: "box"}` returns an error naming `set_stock`; with two
+    setups `add_operation` without `setup` returns `setup is required`.
+- [R197] Plans saved with per-setup stock load with Setup 1's stock converted to the shared stock:
+  shape, mode, margins and sizes kept with its up axis as the stock axis (length and width swap at
+  `90°`/`270°`), or, when Setup 1 is tilted or face-up, auto stock with its margins along the model
+  axis nearest its up direction. Other setups' stock settings are dropped; operations, origins,
+  references and work offsets are kept; an old free-text plan `stock` becomes the stock note.
+  - [E133] ([R197]): an old plan with Setup 1 (`+Z`, `90°`, fixed box `30 × 20 × 15`, margins side
+    `1`, top `2`) and Setup 2 (`−Z`, cylinder) loads with stock fixed box along `+Z`, length `20`,
+    width `30`, height `15`, margins kept; Setup 1 still sees `30 × 20 × 15`, Setup 2 the same stock
+    turned over (`20 × 30 × 15`); both operations and Setup 2's `back-right` origin and `G55` are
+    kept. A face-`#4`-up Setup 1 gives auto box stock along `−Z` with its margins; a tilted one auto
+    stock with its shape.
+- [R199] Otherwise: invalid `set_stock` values, `innerDiameterMm >= diameterMm`, and a stock that leaves a setup's origin references unsolvable return `{ error }` and change nothing ([E134]); a `Setup` tab stock edit that would do so is not applied.
 
 ### CAM persistence
 - [R120] CAM persistence across restarts:

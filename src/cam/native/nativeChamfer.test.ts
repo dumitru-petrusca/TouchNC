@@ -27,7 +27,7 @@ import {simulateGrid} from '../../toolpath/heightGrid';
 import type {StockBox} from '../../toolpath/stockBox';
 import {validateProgram} from '../../toolpath/validate';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
-import {defaultSetup, evaluateSetup} from '../camSetup';
+import {CamSetup, defaultSetup, evaluateSetup, stockAlong} from '../camSetup';
 import {assembleNativeProgram, distPointToPolys, loadManifold, pointInPolys, sliceWorkMeshAtZ} from './nativeCamCommon';
 import {generateNativeChamfer} from './nativeChamfer';
 
@@ -835,17 +835,14 @@ describe('Native TypeScript/WASM chamfer ([R131], [E68])', () => {
     const occt = await occtImportJs();
     const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'Body.STEP', 'local');
     const base = defaultSetup('Setup 1');
-    const evalSetup = evaluateSetup({
-      ...base,
-      up: {kind: 'axis', axis: '-Y'},
-      stock: {...base.stock, marginTopMm: 0},
-    }, model);
+    const chamferSetup: CamSetup = {...base, up: {kind: 'axis', axis: '-Y'}};
+    const evalSetup = evaluateSetup(chamferSetup, model, stockAlong(chamferSetup, {marginTopMm: 0}));
     const setup: CamGenerateSetupPayload = {
       name: 'Setup 1',
       wcs: 'G54',
       basis: evalSetup.basis,
       originOriented: evalSetup.originOriented,
-      stockShape: evalSetup.setup.stock.shape,
+      stockShape: evalSetup.stockShape,
       stockInnerDiameterMm: evalSetup.stockInnerDiameter,
       workStockBounds: evalSetup.workStockBounds,
       workModelBounds: evalSetup.workModelBounds,

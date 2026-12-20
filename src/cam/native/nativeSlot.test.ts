@@ -170,7 +170,7 @@ function setupPayloadFromModel(model: StepModel, upAxis: '+Z' | '-Y'): {
   });
   if (!s.ok) throw new Error(s.error);
   const setup = s.plan.setups[0];
-  const ev = evaluateSetup(setup, model);
+  const ev = evaluateSetup(setup, model, s.plan.stock);
   return {
     evaluated: ev,
     payload: {
@@ -178,7 +178,7 @@ function setupPayloadFromModel(model: StepModel, upAxis: '+Z' | '-Y'): {
       wcs: setup.wcs,
       basis: ev.basis,
       originOriented: ev.originOriented,
-      stockShape: setup.stock.shape,
+      stockShape: ev.stockShape,
       stockInnerDiameterMm: ev.stockInnerDiameter,
       workStockBounds: ev.workStockBounds,
       workModelBounds: ev.workModelBounds,

@@ -25,8 +25,8 @@ import {buildStepModel, OcctBrepFace, OcctResult, StepModel} from '../../step/st
 import {deviationVerdict, planDeviation} from '../camDeviation';
 import {buildContourRequests} from '../camGenerator';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
-import {CamSetup, defaultSetup, evaluateSetup} from '../camSetup';
-import {emptyPlan, PlanEnvironment, setPlan, setSetup} from '../machiningPlan';
+import {CamSetup, CamStock, defaultSetup, evaluateSetup, stockAlong} from '../camSetup';
+import {emptyPlan, PlanEnvironment, setPlan, setSetup, setStock} from '../machiningPlan';
 import {generateNativeOp} from './nativeCamEngine';
 import {leftoverCheckNativeOps, withLeftoverContext} from './nativeLeftover';
 import {buildOpSweptBands} from './nativeSweep';
@@ -185,13 +185,15 @@ function makeBlockWithRectPocket(L: number, W: number, H: number, px: number, py
   return {model: b.build('rect-pocket'), topFaceId, floorFaceId, pocketWallIds};
 }
 
-function setupFromModel(model: StepModel, opts?: Partial<CamSetup>): CamGenerateSetupPayload {
+function setupFromModel(model: StepModel, opts?: Partial<CamSetup> & {stock?: Partial<CamStock>}): CamGenerateSetupPayload {
   const base = defaultSetup('Setup 1');
-  const setup: CamSetup = {...base, ...opts, stock: {...base.stock, ...(opts?.stock ?? {})}};
-  const ev = evaluateSetup(setup, model);
+  const {stock: stockOpts, ...setupOpts} = opts ?? {};
+  const setup: CamSetup = {...base, ...setupOpts};
+  const stock = stockAlong(setup, {...stockOpts});
+  const ev = evaluateSetup(setup, model, stock);
   return {
     name: setup.name, wcs: setup.wcs, basis: ev.basis, originOriented: ev.originOriented,
-    stockShape: setup.stock.shape, stockInnerDiameterMm: ev.stockInnerDiameter,
+    stockShape: stock.shape, stockInnerDiameterMm: ev.stockInnerDiameter,
     workStockBounds: ev.workStockBounds, workModelBounds: ev.workModelBounds,
   };
 }
@@ -570,12 +572,11 @@ describe('nativeLeftover', () => {
       toolType: name => Object.values(toolMap).find(t => t.name == name)?.type,
       toolParams: n => toolMap[n]?.params,
     };
-    const s = setSetup(emptyPlan(model), {
-      name: 'Setup 1', upAxis: '-Y', stockShape: 'tube', stockInnerDiameterMm: 59.1,
-      marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0,
-    }, env);
+    const st = setStock(emptyPlan(model), {shape: 'tube', axis: '-Y', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0}, env);
+    if (!st.ok) throw new Error(st.error);
+    const s = setSetup(st.plan, {name: 'Setup 1', upAxis: '-Y'}, env);
     if (!s.ok) throw new Error(s.error);
-    const ev = evaluateSetup(s.plan.setups[0], model);
+    const ev = evaluateSetup(s.plan.setups[0], model, s.plan.stock);
     const workZ = (p: P3) => {
       const uZ = ev.basis[2];
       return uZ[0] * p[0] + uZ[1] * p[1] + uZ[2] * p[2] - ev.originOriented[2];

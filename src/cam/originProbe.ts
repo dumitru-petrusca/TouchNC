@@ -1,6 +1,6 @@
 import {formatStepLength, StepModel} from '../step/stepModel';
 import {faceItem, setupFrame} from '../step/stepMeasure';
-import {CamSetup, evaluateSetup, isRoundStock, Vec3} from './camSetup';
+import {CamSetup, CamStock, evaluateSetup, isRoundStock, Vec3} from './camSetup';
 import {capitalizeLabel, OriginRef, refLabel, SolvedRow, solveOriginRefs, WORK_AXES, WorkAxis} from './originRefs';
 
 /**
@@ -228,8 +228,8 @@ function circleSuggestions(center: Vec3, axis: Vec3, r: number, h: number, arcPo
 }
 
 /** Builds the probing plan of `setup` ([R186]). */
-export function buildProbePlan(setup: CamSetup, model: StepModel): ProbePlan {
-  const ev = evaluateSetup(setup, model);
+export function buildProbePlan(setup: CamSetup, model: StepModel, stock: CamStock): ProbePlan {
+  const ev = evaluateSetup(setup, model, stock);
   const empty = (error: string): ProbePlan => ({
     setupName: setup.name, wcs: setup.wcs, steps: [], groups: [], rows: [], error,
     modelMin: ev.workModelBounds.min, modelMax: ev.workModelBounds.max, key: `error:${error}`,
@@ -238,7 +238,7 @@ export function buildProbePlan(setup: CamSetup, model: StepModel): ProbePlan {
 
   let solvedRows: SolvedRow[];
   if (setup.originRefs && setup.originRefs.refs.length > 0) {
-    const stockEv = evaluateSetup({...setup, originRefs: undefined}, model);
+    const stockEv = evaluateSetup({...setup, originRefs: undefined}, model, stock);
     const solved = solveOriginRefs(setup.originRefs, model, ev.basis, stockEv.originOriented);
     if (!solved.ok) return empty(solved.error);
     solvedRows = solved.rows;
@@ -382,7 +382,7 @@ export function buildProbePlan(setup: CamSetup, model: StepModel): ProbePlan {
     return s;
   };
   const free = WORK_AXES.filter(a => !rowGroup.has(a));
-  const round = isRoundStock(setup.stock.shape);
+  const round = isRoundStock(ev.stockShape);
   const freeXY = free.filter(a => a != 'Z');
   if (freeXY.length > 0 && round && ev.stockDiameter != undefined) {
     const center: Vec3 = [cx, cy, 0];
@@ -396,7 +396,7 @@ export function buildProbePlan(setup: CamSetup, model: StepModel): ProbePlan {
     freeXY.forEach(a => rowGroup.set(a, groups.length - 1));
   } else {
     for (const a of freeXY) {
-      const xy = setup.originXY;
+      const xy = isRoundStock(stock.shape) ? 'centre' : setup.originXY;
       const lo = a == 'X' ? ['front-left', 'back-left', 'left'] : ['front-left', 'front-right', 'front'];
       const hi = a == 'X' ? ['front-right', 'back-right', 'right'] : ['back-left', 'back-right', 'back'];
       const loSide = a == 'X' ? '-x' : '-y', hiSide = a == 'X' ? '+x' : '+y';
@@ -454,8 +454,8 @@ export function describeProbeStep(step: ProbeStep): string {
 }
 
 /** Numbered probing steps for the Setup tab and the agent, or the reason probing is impossible. */
-export function probingStepTexts(setup: CamSetup, model: StepModel): string[] {
-  const plan = buildProbePlan(setup, model);
+export function probingStepTexts(setup: CamSetup, model: StepModel, stock: CamStock): string[] {
+  const plan = buildProbePlan(setup, model, stock);
   if (plan.error) return [plan.error];
   return plan.steps.map((s, i) => `${i + 1}. ${describeProbeStep(s)}`);
 }

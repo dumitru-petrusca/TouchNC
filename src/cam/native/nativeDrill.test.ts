@@ -31,7 +31,7 @@ import type {StockBox} from '../../toolpath/stockBox';
 import {simulateStock} from '../../toolpath/stockSim';
 import {validateProgram} from '../../toolpath/validate';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
-import {CamSetup, defaultSetup, evaluateSetup} from '../camSetup';
+import {CamSetup, CamStock, defaultSetup, evaluateSetup, stockAlong} from '../camSetup';
 import {assembleNativeProgram, loadManifold, NativeOpResult, NativeOpSuccess, toWorkPoint} from './nativeCamCommon';
 import {generateNativeDrill} from './nativeDrill';
 import {generateNativeBore} from './nativeBore';
@@ -177,16 +177,18 @@ function makePlate(L: number, W: number, H: number, holes: PlateHole[], segs = 4
 
 // ------------------------------------------------------------------ Setup, tools, ops
 
-function setupFromModel(model: StepModel, opts?: Partial<CamSetup>): { setup: CamGenerateSetupPayload, stock: StockBox } {
+function setupFromModel(model: StepModel, opts?: Partial<CamSetup> & {stock?: Partial<CamStock>}): { setup: CamGenerateSetupPayload, stock: StockBox } {
   const base = defaultSetup('Setup 1');
-  const s: CamSetup = {...base, ...opts, stock: {...base.stock, ...(opts?.stock ?? {})}};
-  const ev = evaluateSetup(s, model);
+  const {stock: stockOpts, ...setupOpts} = opts ?? {};
+  const s: CamSetup = {...base, ...setupOpts};
+  const camStock = stockAlong(s, {...stockOpts});
+  const ev = evaluateSetup(s, model, camStock);
   const setup: CamGenerateSetupPayload = {
     name: s.name,
     wcs: s.wcs,
     basis: ev.basis,
     originOriented: ev.originOriented,
-    stockShape: s.stock.shape,
+    stockShape: ev.stockShape,
     stockInnerDiameterMm: ev.stockInnerDiameter,
     workStockBounds: ev.workStockBounds,
     workModelBounds: ev.workModelBounds,
@@ -194,8 +196,8 @@ function setupFromModel(model: StepModel, opts?: Partial<CamSetup>): { setup: Ca
   const {min, max} = ev.workStockBounds;
   const stock: StockBox = {
     x0: min[0], y0: min[1], x1: max[0], y1: max[1], top: max[2], bottom: min[2],
-    ...(s.stock.shape == 'cylinder' || s.stock.shape == 'tube' ? {round: true} : {}),
-    ...(s.stock.shape == 'tube' && ev.stockInnerDiameter ? {inner: ev.stockInnerDiameter} : {}),
+    ...(camStock.shape == 'cylinder' || camStock.shape == 'tube' ? {round: true} : {}),
+    ...(camStock.shape == 'tube' && ev.stockInnerDiameter ? {inner: ev.stockInnerDiameter} : {}),
   };
   return {setup, stock};
 }
@@ -764,7 +766,8 @@ describe('nativeDrill ([R149], [E80])', () => {
     };
     const tilted = makePlate(60, 30, 15, holes, 48, turn);
     const flat = makePlate(60, 30, 15, holes);
-    const {setup, stock} = setupFromModel(tilted.model, {name: 'Setup 2', wcs: 'G55', tilt: {axis: 'Y', deg: 10}});
+    // Z0 at the model top: the shared stock is the model-axis box around the leaning plate, turned with it ([R189])
+    const {setup, stock} = setupFromModel(tilted.model, {name: 'Setup 2', wcs: 'G55', tilt: {axis: 'Y', deg: 10}, originZ: 'model-top'});
     const res = ok(await gen('tilted plate drill', tilted.model, setup, drillOp('drill', tilted.walls), DRILL6));
     for (const x of [-15, 15]) {
       expect(plungesAt(res.gcodeLines, x, 0)).toEqual([-16.803]);  // through: -15 - 3/tan(59°), straight down Z

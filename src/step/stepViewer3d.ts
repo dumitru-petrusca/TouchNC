@@ -380,21 +380,22 @@ export class StepViewer3D implements SimViewer {
       return;
     }
 
-    const vx = new THREE.Vector3(...ev.basis[0]);
-    const vy = new THREE.Vector3(...ev.basis[1]);
-    const vz = new THREE.Vector3(...ev.basis[2]);
-    const rot = new THREE.Matrix4().makeBasis(vx, vy, vz);
+    // The shared stock itself, in model coordinates (the view shows the model, [R111], [R188]):
+    // the same solid every setup turns into its frame ([R189]).
+    const es = ev.stock;
+    const rot = new THREE.Matrix4().makeBasis(
+        new THREE.Vector3(...es.basis[0]), new THREE.Vector3(...es.basis[1]), new THREE.Vector3(...es.basis[2]));
 
     // Translucent stock box, cylinder, or hollow tube + crisp outline
     const stockGroup = new THREE.Group();
     stockGroup.name = 'cam-setup-stock';
-    const isRound = ev.setup.stock.shape == 'cylinder' || ev.setup.stock.shape == 'tube';
+    const isRound = es.diameter != undefined;
     let stockGeom: THREE.BufferGeometry;
-    if (ev.setup.stock.shape == 'tube' && ev.stockDiameter != undefined && ev.stockInnerDiameter != undefined
-        && ev.stockInnerDiameter > 0 && ev.stockInnerDiameter < ev.stockDiameter) {
-      const outerR = ev.stockDiameter / 2;
-      const innerR = Math.min(ev.stockInnerDiameter / 2, outerR - 0.05);
-      const h = Math.max(ev.stockHeight, 0.01);
+    if (es.innerDiameter != undefined && es.diameter != undefined
+        && es.innerDiameter > 0 && es.innerDiameter < es.diameter) {
+      const outerR = es.diameter / 2;
+      const innerR = Math.min(es.innerDiameter / 2, outerR - 0.05);
+      const h = Math.max(es.height, 0.01);
       const shape = new THREE.Shape();
       shape.absarc(0, 0, outerR, 0, Math.PI * 2, false);
       const hole = new THREE.Path();
@@ -403,15 +404,15 @@ export class StepViewer3D implements SimViewer {
       const g = new THREE.ExtrudeGeometry(shape, {depth: h, bevelEnabled: false, curveSegments: 48});
       g.translate(0, 0, -h / 2);
       stockGeom = g;
-    } else if (isRound && ev.stockDiameter != undefined) {
-      const g = new THREE.CylinderGeometry(ev.stockDiameter / 2, ev.stockDiameter / 2, Math.max(ev.stockHeight, 0.01), 48);
+    } else if (isRound) {
+      const g = new THREE.CylinderGeometry(es.diameter! / 2, es.diameter! / 2, Math.max(es.height, 0.01), 48);
       g.rotateX(Math.PI / 2);
       stockGeom = g;
     } else {
       stockGeom = new THREE.BoxGeometry(
-          Math.max(ev.stockSize[0], 0.01),
-          Math.max(ev.stockSize[1], 0.01),
-          Math.max(ev.stockSize[2], 0.01),
+          Math.max(es.size[0], 0.01),
+          Math.max(es.size[1], 0.01),
+          Math.max(es.size[2], 0.01),
       );
     }
     const fillMat = new THREE.MeshBasicMaterial({
@@ -427,7 +428,7 @@ export class StepViewer3D implements SimViewer {
     edgesLine.renderOrder = 3;
     stockGroup.add(edgesLine);
 
-    stockGroup.position.set(...ev.stockCenterModel);
+    stockGroup.position.set(...es.centerModel);
     stockGroup.setRotationFromMatrix(rot);
     stockGroup.visible = !this.simActive;
     this.setupStockGroup = stockGroup;
@@ -460,9 +461,9 @@ export class StepViewer3D implements SimViewer {
         triadGroup.add(sprite);
       }
     };
-    addAxis(vx, 0xef4444, '#ef4444', 'X');
-    addAxis(vy, 0x22c55e, '#22c55e', 'Y');
-    addAxis(vz, 0x3b82f6, '#3b82f6', 'Z');
+    addAxis(new THREE.Vector3(...ev.basis[0]), 0xef4444, '#ef4444', 'X');
+    addAxis(new THREE.Vector3(...ev.basis[1]), 0x22c55e, '#22c55e', 'Y');
+    addAxis(new THREE.Vector3(...ev.basis[2]), 0x3b82f6, '#3b82f6', 'Z');
 
     this.setupTriadGroup = triadGroup;
     this.setupOverlayGroup.add(triadGroup);

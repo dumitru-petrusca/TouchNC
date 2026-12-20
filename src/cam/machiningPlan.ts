@@ -4,8 +4,8 @@ import type {StepModel} from '../step/stepModel';
 
 export {parseToolDimensions};
 import {
-  CamSetup, cloneSetup, defaultSetup, describeOrigin, describeUp, evaluateSetup, guessSetupForModel,
-  isRoundStock, MAX_TILT_DEG, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, OriginXY, OriginZ, ROTATION_DEGS, RotationDeg,
+  CamSetup, CamStock, cloneSetup, defaultSetup, defaultStock, describeOrigin, describeUp, evaluateSetup,
+  evaluateStock, guessSetupForModel, guessStockForModel, isRoundStock, MAX_TILT_DEG, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, OriginXY, OriginZ, ROTATION_DEGS, RotationDeg,
   MAX_SETUPS, STOCK_MODES, STOCK_SHAPES, StockMode, StockShape, TILT_AXES, TiltAxis, tiltDeg, TOO_MANY_SETUPS,
   UP_AXES, UpAxis, describeOrientation,
   withIndexWcs,
@@ -179,8 +179,11 @@ export interface PlanOperation {
 export interface MachiningPlan {
   name: string
   material?: string
-  stock?: string
+  /** Free-text note about the stock (supplier, condition); its shape and size are `stock`. */
+  stockNote?: string
   notes?: string
+  /** The one stock all setups share, in model coordinates ([R188]). */
+  stock: CamStock
   /** Machining setups ([R109]); always at least one. */
   setups: CamSetup[]
   operations: PlanOperation[]
@@ -190,6 +193,7 @@ export interface MachiningPlan {
 
 export const emptyPlan = (model?: StepModel): MachiningPlan => ({
   name: '',
+  stock: model ? guessStockForModel(model) : defaultStock(),
   setups: [model ? guessSetupForModel(model) : defaultSetup()],
   operations: [],
   nextId: 1,
@@ -372,6 +376,10 @@ function buildOperation(
     throw new Error(`type must be one of: ${OPERATION_TYPES.map(o => o.value).join(', ')}.`);
   }
   const name = text(args.name, 'name') ?? base?.name ?? operationTypeLabel(String(typeArg));
+  if (!base && args.setup == undefined && setups.length > 1) {
+    // with several setups every new operation names its setup ([R196])
+    throw new Error(`setup is required: the plan has ${setups.length} setups (${setups.map(s => s.name).join(', ')}).`);
+  }
   const setupName = text(args.setup, 'setup', 60) ?? base?.setup ?? setups[0].name;
   if (!setups.some(s => s.name == setupName)) {
     throw new Error(`Setup "${setupName}" does not exist (available: ${setups.map(s => s.name).join(', ')}). Create it with set_setup first.`);
@@ -481,10 +489,13 @@ function find(plan: MachiningPlan, id: unknown): number {
   return i;
 }
 
-/** Replaces the whole plan (all or nothing), preserving configured setups. */
+const STOCK_IS_SHARED = 'The stock (shape, size, margins) is shared by all setups: set it with set_stock; use stockNote for a free-text note.';
+
+/** Replaces the whole plan (all or nothing), preserving the stock and configured setups. */
 export function setPlan(plan: MachiningPlan, args: Record<string, unknown>, env: PlanEnvironment): PlanResult {
   return guard(() => {
     needModel(env);
+    if (args.stock !== undefined) throw new Error(STOCK_IS_SHARED);
     const setups = withIndexWcs(plan.setups.length > 0 ? plan.setups : [defaultSetup()]);
     const ops = args.operations ?? [];
     if (!Array.isArray(ops)) throw new Error('operations must be an array.');
@@ -502,8 +513,9 @@ export function setPlan(plan: MachiningPlan, args: Record<string, unknown>, env:
       plan: {
         name: text(args.name, 'name') ?? '',
         material: text(args.material, 'material'),
-        stock: text(args.stock, 'stock'),
+        stockNote: text(args.stockNote, 'stockNote'),
         notes: text(args.notes, 'notes', 500),
+        stock: plan.stock,
         setups,
         operations,
         nextId: operations.length + 1,
@@ -518,7 +530,8 @@ export function updatePlanInfo(plan: MachiningPlan, args: Record<string, unknown
     const next = {...plan};
     if (args.name !== undefined) next.name = text(args.name, 'name') ?? '';
     if (args.material !== undefined) next.material = text(args.material, 'material');
-    if (args.stock !== undefined) next.stock = text(args.stock, 'stock');
+    if (args.stock !== undefined) throw new Error(STOCK_IS_SHARED);
+    if (args.stockNote !== undefined) next.stockNote = text(args.stockNote, 'stockNote');
     if (args.notes !== undefined) next.notes = text(args.notes, 'notes', 500);
     return {ok: true, plan: next};
   });
@@ -613,21 +626,83 @@ export function parseTiltDeg(v: unknown): number {
 }
 
 function parseStockShape(v: unknown): StockShape {
-  if (typeof v != 'string') throw new Error(`stockShape must be one of: ${STOCK_SHAPES.join(', ')}.`);
+  if (typeof v != 'string') throw new Error(`shape must be one of: ${STOCK_SHAPES.join(', ')}.`);
   const s = v.trim().toLowerCase();
   if (!(STOCK_SHAPES as readonly string[]).includes(s)) {
-    throw new Error(`stockShape must be one of: ${STOCK_SHAPES.join(', ')}.`);
+    throw new Error(`shape must be one of: ${STOCK_SHAPES.join(', ')}.`);
   }
   return s as StockShape;
 }
 
 function parseStockMode(v: unknown): StockMode {
-  if (typeof v != 'string') throw new Error(`stockMode must be one of: ${STOCK_MODES.join(', ')}.`);
+  if (typeof v != 'string') throw new Error(`mode must be one of: ${STOCK_MODES.join(', ')}.`);
   const s = v.trim().toLowerCase();
   if (!(STOCK_MODES as readonly string[]).includes(s)) {
-    throw new Error(`stockMode must be one of: ${STOCK_MODES.join(', ')}.`);
+    throw new Error(`mode must be one of: ${STOCK_MODES.join(', ')}.`);
   }
   return s as StockMode;
+}
+
+/** Stock axis: a signed model axis; a bare `X`/`Y`/`Z` means `+` ([R188]). */
+function parseStockAxis(v: unknown): UpAxis {
+  const s = typeof v == 'string' ? v.trim().replace(/\u2212/g, '-').toUpperCase() : '';
+  const axis = /^[XYZ]$/.test(s) ? `+${s}` : s;
+  if (!(UP_AXES as readonly string[]).includes(axis)) {
+    throw new Error(`axis must be one of: X, Y, Z, ${UP_AXES.join(', ')}.`);
+  }
+  return axis as UpAxis;
+}
+
+/** set_setup arguments that belong to the shared stock ([R196]). */
+const SETUP_STOCK_ARGS = ['stock', 'stockShape', 'stockMode', 'marginSideMm', 'marginTopMm', 'marginBottomMm',
+  'lengthMm', 'widthMm', 'diameterMm', 'innerDiameterMm', 'heightMm'];
+
+/**
+ * Replaces the plan's stock with `stock`: round stock puts every setup's XY origin at `centre`
+ * ([R110]); refused when a setup's origin references would no longer solve ([R183]).
+ */
+export function withStock(plan: MachiningPlan, stock: CamStock, model: StepModel | undefined): MachiningPlan {
+  const round = isRoundStock(stock.shape);
+  const setups = plan.setups.map(s => round && s.originXY != 'centre' ? {...s, originXY: 'centre' as OriginXY} : s);
+  if (model) {
+    for (const s of setups) {
+      const err = s.originRefs ? evaluateSetup(s, model, stock).originRefError : undefined;
+      if (err) throw new Error(`${s.name}'s origin references no longer solve with this stock: ${err}`);
+    }
+  }
+  return {...plan, stock, setups};
+}
+
+/** Sets the plan's shared stock ([R188], [R196]): shape, axis, auto or fixed size, margins. */
+export function setStock(plan: MachiningPlan, args: Record<string, unknown>, env: PlanEnvironment): PlanResult {
+  return guard(() => {
+    needModel(env);
+    const model = env.model!;
+    const st: CamStock = {...plan.stock};
+    const shape = args.shape ?? args.stockShape;
+    const mode = args.mode ?? args.stockMode;
+    if (shape !== undefined) st.shape = parseStockShape(shape);
+    if (mode !== undefined) st.mode = parseStockMode(mode);
+    if (args.axis !== undefined) st.axis = parseStockAxis(args.axis);
+    if (args.marginSideMm !== undefined) st.marginSideMm = num(args.marginSideMm, 'marginSideMm', 0, 10000)!;
+    if (args.marginTopMm !== undefined) st.marginTopMm = num(args.marginTopMm, 'marginTopMm', 0, 10000)!;
+    if (args.marginBottomMm !== undefined) st.marginBottomMm = num(args.marginBottomMm, 'marginBottomMm', 0, 10000)!;
+    let gaveFixedDim = false;
+    for (const k of ['lengthMm', 'widthMm', 'diameterMm', 'innerDiameterMm', 'heightMm'] as const) {
+      if (args[k] !== undefined) {
+        st[k] = posNum(args[k], k);
+        gaveFixedDim = true;
+      }
+    }
+    if (gaveFixedDim && mode === undefined) st.mode = 'fixed';
+    if (st.shape == 'tube' && st.innerDiameterMm != undefined && st.mode == 'fixed') {
+      const outerDia = st.diameterMm ?? evaluateStock({...st, innerDiameterMm: undefined}, model).diameter!;
+      if (st.innerDiameterMm >= outerDia) {
+        throw new Error(`innerDiameterMm (${st.innerDiameterMm}) must be smaller than outer diameter (${Math.round(outerDia * 100) / 100} mm).`);
+      }
+    }
+    return {ok: true, plan: withStock(plan, st, model)};
+  });
 }
 
 function parseOriginXY(v: unknown): OriginXY {
@@ -667,6 +742,10 @@ export function setSetup(plan: MachiningPlan, args: Record<string, unknown>, env
     const model = env.model!;
     const name = text(args.name, 'name', 60);
     if (!name) throw new Error('Setup name is required.');
+    const stockArgs = SETUP_STOCK_ARGS.filter(k => args[k] !== undefined);
+    if (stockArgs.length > 0) {
+      throw new Error(`set_setup does not take stock parameters (${stockArgs.join(', ')}): the stock is shared by all setups; set it with set_stock.`);
+    }
 
     const setups = plan.setups.length > 0 ? [...plan.setups] : [defaultSetup()];
     const existingIdx = setups.findIndex(s => s.name == name);
@@ -702,36 +781,12 @@ export function setSetup(plan: MachiningPlan, args: Record<string, unknown>, env
       base.tilt = {axis: axis ?? 'X', deg};
     }
 
-    const prevShape = base.stock.shape;
-    if (args.stockShape !== undefined) base.stock.shape = parseStockShape(args.stockShape);
-    if (args.stockMode !== undefined) base.stock.mode = parseStockMode(args.stockMode);
-    if (args.marginSideMm !== undefined) base.stock.marginSideMm = num(args.marginSideMm, 'marginSideMm', 0, 10000)!;
-    if (args.marginTopMm !== undefined) base.stock.marginTopMm = num(args.marginTopMm, 'marginTopMm', 0, 10000)!;
-    if (args.marginBottomMm !== undefined) base.stock.marginBottomMm = num(args.marginBottomMm, 'marginBottomMm', 0, 10000)!;
-
-    let gaveFixedDim = false;
-    if (args.lengthMm !== undefined) { base.stock.lengthMm = posNum(args.lengthMm, 'lengthMm'); gaveFixedDim = true; }
-    if (args.widthMm !== undefined) { base.stock.widthMm = posNum(args.widthMm, 'widthMm'); gaveFixedDim = true; }
-    if (args.diameterMm !== undefined) { base.stock.diameterMm = posNum(args.diameterMm, 'diameterMm'); gaveFixedDim = true; }
-    if (args.innerDiameterMm !== undefined) { base.stock.innerDiameterMm = posNum(args.innerDiameterMm, 'innerDiameterMm'); gaveFixedDim = true; }
-    if (args.heightMm !== undefined) { base.stock.heightMm = posNum(args.heightMm, 'heightMm'); gaveFixedDim = true; }
-    if (gaveFixedDim && args.stockMode === undefined) base.stock.mode = 'fixed';
-
-    if (base.stock.shape == 'tube' && base.stock.innerDiameterMm != undefined && base.stock.mode == 'fixed') {
-      const outerDia = base.stock.diameterMm ?? evaluateSetup({...base, stock: {...base.stock, innerDiameterMm: undefined}}, model).stockDiameter!;
-      if (base.stock.innerDiameterMm >= outerDia) {
-        throw new Error(`innerDiameterMm (${base.stock.innerDiameterMm}) must be smaller than outer diameter (${Math.round(outerDia * 100) / 100} mm).`);
-      }
-    }
-
     if (args.originXY !== undefined || args.xy !== undefined) {
       const xy = parseOriginXY(args.originXY ?? args.xy);
-      if (isRoundStock(base.stock.shape) && xy != 'centre') {
-        throw new Error(`${base.stock.shape == 'tube' ? 'Tube' : 'Cylinder'} stock origin must be "centre" (corners and edge centres are only available for box stock).`);
+      if (isRoundStock(plan.stock.shape) && xy != 'centre') {
+        throw new Error(`${plan.stock.shape == 'tube' ? 'Tube' : 'Cylinder'} stock origin must be "centre" (corners and edge centres are only available for box stock).`);
       }
       base.originXY = xy;
-    } else if (isRoundStock(base.stock.shape) && !isRoundStock(prevShape)) {
-      base.originXY = 'centre';
     }
 
     if (args.originZ !== undefined || args.z !== undefined) {
@@ -743,7 +798,7 @@ export function setSetup(plan: MachiningPlan, args: Record<string, unknown>, env
 
     if (base.originRefs) {
       // a change must not leave the setup's origin references unsolvable ([R183])
-      const err = evaluateSetup(base, model).originRefError;
+      const err = evaluateSetup(base, model, plan.stock).originRefError;
       if (err) {
         throw new Error(`The origin references no longer solve after this change: ${err} Clear them (set_origin clearRefs) or set new ones first.`);
       }
@@ -798,8 +853,8 @@ export function setOrigin(
     }
     if (rawXY !== undefined) {
       const xy = parseOriginXY(rawXY);
-      if (isRoundStock(next.stock.shape) && xy != 'centre') {
-        throw new Error(`${next.stock.shape == 'tube' ? 'Tube' : 'Cylinder'} stock origin must be "centre" (corners and edge centres are only available for box stock).`);
+      if (isRoundStock(plan.stock.shape) && xy != 'centre') {
+        throw new Error(`${plan.stock.shape == 'tube' ? 'Tube' : 'Cylinder'} stock origin must be "centre" (corners and edge centres are only available for box stock).`);
       }
       next.originXY = xy;
     }
@@ -810,7 +865,7 @@ export function setOrigin(
       next.originZ = parseOriginZ(rawZ);
     }
     if (next.originRefs) {
-      const err = evaluateSetup(next, env.model!).originRefError;
+      const err = evaluateSetup(next, env.model!, plan.stock).originRefError;
       if (err) throw new Error(err);
     }
     setups[idx] = next;
@@ -855,7 +910,53 @@ export function addSetupCopy(plan: MachiningPlan, sourceName: string): PlanResul
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const rVec = (v: [number, number, number]) => [r3(v[0]), r3(v[1]), r3(v[2])];
 
-export function setupForAgent(setup: CamSetup, model: StepModel | undefined) {
+/** The shared stock as the agent sees it ([R188], [R196]): settings plus its resolved size. */
+export function stockForAgent(stock: CamStock, model: StepModel | undefined) {
+  const out: Record<string, unknown> = {
+    shape: stock.shape,
+    mode: stock.mode,
+    axis: stock.axis,
+    marginSideMm: stock.marginSideMm,
+    marginTopMm: stock.marginTopMm,
+    marginBottomMm: stock.marginBottomMm,
+    ...(stock.mode == 'fixed' ? {
+      ...(stock.lengthMm != undefined ? {lengthMm: stock.lengthMm} : {}),
+      ...(stock.widthMm != undefined ? {widthMm: stock.widthMm} : {}),
+      ...(stock.diameterMm != undefined ? {diameterMm: stock.diameterMm} : {}),
+      ...(stock.innerDiameterMm != undefined ? {innerDiameterMm: stock.innerDiameterMm} : {}),
+      ...(stock.heightMm != undefined ? {heightMm: stock.heightMm} : {}),
+    } : {}),
+  };
+  if (model) {
+    const es = evaluateStock(stock, model);
+    out.computedMm = stock.shape == 'tube'
+        ? {outerDiameterMm: r3(es.diameter!), innerDiameterMm: r3(es.innerDiameter!), heightMm: r3(es.height)}
+        : stock.shape == 'cylinder'
+            ? {diameterMm: r3(es.diameter!), heightMm: r3(es.height)}
+            : {lengthMm: r3(es.size[0]), widthMm: r3(es.size[1]), heightMm: r3(es.size[2])};
+    out.modelBoundsMm = {min: rVec(es.modelBounds.min), max: rVec(es.modelBounds.max)};
+  }
+  return out;
+}
+
+/** One-line stock text for summaries, e.g. `box along +Z, auto (margins side 0, top 1, bottom 0 mm), 40 × 20 × 11 mm`. */
+export function describeStock(stock: CamStock, model: StepModel | undefined): string {
+  const how = stock.mode == 'auto'
+      ? `auto (margins side ${stock.marginSideMm}, top ${stock.marginTopMm}, bottom ${stock.marginBottomMm} mm)`
+      : 'fixed';
+  let size = '';
+  if (model) {
+    const es = evaluateStock(stock, model);
+    const f = (n: number) => String(r3(n));
+    size = stock.shape == 'tube' ? `, OD \u00d8${f(es.diameter!)} / ID \u00d8${f(es.innerDiameter!)} \u00d7 ${f(es.height)} mm`
+        : stock.shape == 'cylinder' ? `, \u00d8${f(es.diameter!)} \u00d7 ${f(es.height)} mm`
+            : `, ${f(es.size[0])} \u00d7 ${f(es.size[1])} \u00d7 ${f(es.size[2])} mm`;
+  }
+  return `${stock.shape} along ${stock.axis}, ${how}${size}`;
+}
+
+export function setupForAgent(setup: CamSetup, model: StepModel | undefined, stock: CamStock) {
+  const round = isRoundStock(stock.shape);
   const base: Record<string, unknown> = {
     name: setup.name,
     wcs: setup.wcs,
@@ -866,18 +967,19 @@ export function setupForAgent(setup: CamSetup, model: StepModel | undefined) {
     tiltAxis: tiltDeg(setup) != 0 ? setup.tilt!.axis : null,
     tiltDeg: tiltDeg(setup),
     orientation: describeOrientation(setup),
-    stock: {...setup.stock},
-    originXY: isRoundStock(setup.stock.shape) ? 'centre' : setup.originXY,
+    originXY: round ? 'centre' : setup.originXY,
     originZ: setup.up.kind == 'face' ? `Face #${setup.up.faceId}` : setup.originZ,
-    zeroAt: describeOrigin(setup),
+    zeroAt: describeOrigin(setup, stock.shape),
   };
   if (model) {
-    const ev = evaluateSetup(setup, model);
-    base.computedStockMm = setup.stock.shape == 'tube'
-        ? {outerDiameterMm: r3(ev.stockDiameter!), innerDiameterMm: r3(ev.stockInnerDiameter!), heightMm: r3(ev.stockHeight)}
-        : setup.stock.shape == 'cylinder'
-            ? {diameterMm: r3(ev.stockDiameter!), heightMm: r3(ev.stockHeight)}
-            : {sizeMm: rVec(ev.stockSize)};
+    const ev = evaluateSetup(setup, model, stock);
+    // the shared stock turned into this setup: its bounding box in work coordinates ([R189])
+    base.placedStock = {
+      shapeInSetup: ev.stockShape,
+      sizeMm: rVec(ev.stockSize),
+      ...(ev.stockDiameter != undefined ? {diameterMm: r3(ev.stockDiameter)} : {}),
+      ...(ev.stockInnerDiameter != undefined ? {innerDiameterMm: r3(ev.stockInnerDiameter)} : {}),
+    };
     base.originModelMm = rVec(ev.originModel);
     base.workModelBoundsMm = {min: rVec(ev.workModelBounds.min), max: rVec(ev.workModelBounds.max)};
     base.workStockBoundsMm = {min: rVec(ev.workStockBounds.min), max: rVec(ev.workStockBounds.max)};
@@ -893,7 +995,7 @@ export function setupForAgent(setup: CamSetup, model: StepModel | undefined) {
         offsetMm: setup.originRefs.offsetMm ?? null,
         reason: setup.originRefs.reason ?? null,
         error: ev.originRefError ?? null,
-        probing: probingStepTexts(setup, model),
+        probing: probingStepTexts(setup, model, stock),
       };
     }
   }
@@ -903,17 +1005,19 @@ export function setupForAgent(setup: CamSetup, model: StepModel | undefined) {
 export function setupsForAgent(plan: MachiningPlan, model: StepModel | undefined, activeSetupName?: string) {
   return {
     activeSetup: activeSetupName ?? plan.setups[0]?.name ?? null,
-    setups: plan.setups.map(s => setupForAgent(s, model)),
+    stock: stockForAgent(plan.stock, model),
+    setups: plan.setups.map(s => setupForAgent(s, model, plan.stock)),
   };
 }
 
 /** The plan as the agent sees it (get_plan and every plan edit's result). */
-export function planForAgent(plan: MachiningPlan) {
+export function planForAgent(plan: MachiningPlan, model?: StepModel) {
   return {
     name: plan.name || null,
     material: plan.material ?? null,
-    stock: plan.stock ?? null,
+    stockNote: plan.stockNote ?? null,
     notes: plan.notes ?? null,
+    stock: stockForAgent(plan.stock, model),
     setups: plan.setups.map(s => ({
       name: s.name,
       wcs: s.wcs,
@@ -922,8 +1026,7 @@ export function planForAgent(plan: MachiningPlan) {
       tiltAxis: tiltDeg(s) != 0 ? s.tilt!.axis : null,
       tiltDeg: tiltDeg(s),
       orientation: describeOrientation(s),
-      stockShape: s.stock.shape,
-      zeroAt: s.originRefs ? 'origin references (see get_setups)' : describeOrigin(s),
+      zeroAt: s.originRefs ? 'origin references (see get_setups)' : describeOrigin(s, plan.stock.shape),
     })),
     operationCount: plan.operations.length,
     operations: plan.operations.map((op, i) => ({position: i + 1, ...op})),

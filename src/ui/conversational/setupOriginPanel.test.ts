@@ -13,7 +13,7 @@ import {sendCommandAndGetStatus} from '../../http/http';
 import {processMachineState} from '../../machine/machine';
 import {currentModal} from '../../machine/modal';
 import {closeModal, getActiveModal} from '../../dialog/modaldlg';
-import {CamSetup, defaultSetup, Vec3} from '../../cam/camSetup';
+import {CamSetup, defaultSetup, defaultStock, Vec3} from '../../cam/camSetup';
 import {publishActiveCamSetup} from '../../cam/activeCamSetup';
 import {buildProbePlan, ProbePlaneStep} from '../../cam/originProbe';
 import {fitProbeStep, originG10, solveProbedOrigin} from './setupOriginMath';
@@ -57,7 +57,7 @@ describe('[R186] [R187] Setup origin probing math', () => {
   const O: Vec3 = [100, 50, -20];
 
   test('[E129] [R186] tilted faces fitted from 2 touches give the origin and the measured slope', () => {
-    const plan = buildProbePlan(threePlanes('Setup 1', s => { s.tilt = {axis: 'Y', deg: 10}; }), rounded);
+    const plan = buildProbePlan(threePlanes('Setup 1', s => { s.tilt = {axis: 'Y', deg: 10}; }), rounded, defaultStock());
     expect(plan.error).toBeUndefined();
     const r = 1;
     const touches = plan.steps.map(st => {
@@ -90,7 +90,7 @@ describe('[R186] [R187] Setup origin probing math', () => {
   });
 
   test('[R186] 3 touches on a tilted face fit a least-squares plane', () => {
-    const plan = buildProbePlan(threePlanes('Setup 1', s => { s.tilt = {axis: 'X', deg: 15}; }), rounded);
+    const plan = buildProbePlan(threePlanes('Setup 1', s => { s.tilt = {axis: 'X', deg: 15}; }), rounded, defaultStock());
     const top = plan.steps[2] as ProbePlaneStep;
     expect(top.aligned).toBe(false);
     const fit = fitProbeStep(top, top.suggested.map(s => touchOnPlane(s, top.normal, 1.5, O)), 3);
@@ -103,7 +103,7 @@ describe('[R186] [R187] Setup origin probing math', () => {
   test('[R186] a hole or boss is fitted like ID/OD and fixes the axes across it', () => {
     const s = defaultSetup();
     s.originRefs = {refs: [{axes: ['X', 'Z'], kind: 'face', id: 3}, {axes: ['Y'], kind: 'face', id: 2}]};
-    const plan = buildProbePlan(s, rounded);
+    const plan = buildProbePlan(s, rounded, defaultStock());
     const arc = plan.steps[0];
     expect(arc.kind == 'circle' && arc.mode).toBe('od');
     if (arc.kind != 'circle') return;
@@ -123,7 +123,7 @@ describe('[R186] [R187] Setup origin probing math', () => {
   });
 
   test('[R187] the stock-box origin is probed from the stock sides and top', () => {
-    const plan = buildProbePlan(defaultSetup(), rounded);
+    const plan = buildProbePlan(defaultSetup(), rounded, defaultStock());
     const touches = plan.steps.map(st => {
       const p = st as ProbePlaneStep;
       return [touchOnPlane(p.suggested[0], p.normal, 1, O)];
@@ -185,7 +185,7 @@ describe('[U85] [R186] [R187] Setup origin mode UI', () => {
     expect(document.getElementById('setup-origin')!.textContent).toContain('Open the model in the CAM tab');
 
     const s2 = {...threePlanes('Setup 2'), wcs: 'G55' as const};
-    publishActiveCamSetup({model: rounded, setup: s2});
+    publishActiveCamSetup({model: rounded, setup: s2, stock: defaultStock()});
     const steps = document.getElementById('setup-origin-steps')!.textContent!;
     expect(steps).toContain('1. Face #7: 1 touch');
     expect(steps).toContain('3. Face #6: 1 touch');
@@ -225,21 +225,21 @@ describe('[U85] [R186] [R187] Setup origin mode UI', () => {
 
   test('[R186] touches are cleared when the setup\'s steps change; other categories leave the mode', () => {
     click('center-cat-setup');
-    publishActiveCamSetup({model: rounded, setup: threePlanes()});
+    publishActiveCamSetup({model: rounded, setup: threePlanes(), stock: defaultStock()});
     at(99, 55, -25); click('setup-origin-record');
     expect(document.getElementById('setup-origin-steps')!.textContent).toContain('1/1');
     // same steps (a new object after an unrelated edit): touches kept
-    publishActiveCamSetup({model: rounded, setup: {...threePlanes(), stock: {...defaultSetup().stock, marginTopMm: 0}}});
+    publishActiveCamSetup({model: rounded, setup: threePlanes(), stock: {...defaultStock(), marginTopMm: 1}});
     expect(document.getElementById('setup-origin-steps')!.textContent).toContain('1/1');
     // different references: cleared
     const other = defaultSetup();
-    publishActiveCamSetup({model: rounded, setup: other});
+    publishActiveCamSetup({model: rounded, setup: other, stock: defaultStock()});
     expect(document.getElementById('setup-origin-steps')!.textContent).not.toContain('1/1');
     expect(document.getElementById('setup-origin-steps')!.textContent).toContain('Stock left side');
 
     const bottom = defaultSetup();
     bottom.originZ = 'stock-bottom';
-    publishActiveCamSetup({model: rounded, setup: bottom});
+    publishActiveCamSetup({model: rounded, setup: bottom, stock: defaultStock()});
     expect(document.getElementById('setup-origin-steps')!.textContent).toMatch(/stock bottom cannot be probed/);
     expect((document.getElementById('setup-origin-record') as HTMLButtonElement).disabled).toBe(true);
 

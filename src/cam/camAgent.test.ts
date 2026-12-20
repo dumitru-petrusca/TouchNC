@@ -104,7 +104,7 @@ describe('CAM Gemini Interactions agent (camAgent.ts)', () => {
     expect(calls[0].headers['x-goog-api-key']).toBe('AIzaTestSecretKey');
     expect(calls[0].body.model).toBe('gemini-4-hydrogen');
     expect(calls[0].body.generation_config).toEqual({thinking_level: 'medium'});
-    expect(calls[0].body.tools).toHaveLength(27);
+    expect(calls[0].body.tools).toHaveLength(28);
     expect(JSON.stringify(calls[0].body)).not.toContain('AIzaTestSecretKey');
 
     // Second request chains previous_interaction_id and sends exact call_id + PNG image block

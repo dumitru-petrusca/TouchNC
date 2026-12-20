@@ -23,8 +23,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {buildStepModel, OcctBrepFace, OcctResult, StepModel} from '../../step/stepModel';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
-import {CamSetup, defaultSetup, evaluateSetup} from '../camSetup';
-import {emptyPlan, PlanEnvironment, setSetup} from '../machiningPlan';
+import {CamSetup, CamStock, defaultSetup, evaluateSetup, stockAlong} from '../camSetup';
+import {emptyPlan, PlanEnvironment, setSetup, setStock} from '../machiningPlan';
 import {generateNativeAdaptive} from './nativeAdaptive';
 import {generateNativeChamfer} from './nativeChamfer';
 import {generateNativeContour} from './nativeContour';
@@ -230,13 +230,15 @@ function makeUndercutBlock(): StepModel {
   return b.build('undercut_block');
 }
 
-function setupFor(model: StepModel, opts?: Partial<CamSetup>): CamGenerateSetupPayload {
+function setupFor(model: StepModel, opts?: Partial<CamSetup> & {stock?: Partial<CamStock>}): CamGenerateSetupPayload {
   const base = defaultSetup('Setup 1');
-  const setup: CamSetup = {...base, ...opts, stock: {...base.stock, marginTopMm: 0, ...(opts?.stock ?? {})}};
-  const ev = evaluateSetup(setup, model);
+  const {stock: stockOpts, ...setupOpts} = opts ?? {};
+  const setup: CamSetup = {...base, ...setupOpts};
+  const stock = stockAlong(setup, {marginTopMm: 0, ...stockOpts});
+  const ev = evaluateSetup(setup, model, stock);
   return {
     name: setup.name, wcs: setup.wcs, basis: ev.basis, originOriented: ev.originOriented,
-    stockShape: setup.stock.shape, stockInnerDiameterMm: ev.stockInnerDiameter,
+    stockShape: stock.shape, stockInnerDiameterMm: ev.stockInnerDiameter,
     workStockBounds: ev.workStockBounds, workModelBounds: ev.workModelBounds,
   };
 }
@@ -685,17 +687,16 @@ describe('nativeGouge ([R124], [R131], [E62], [E68], [E80])', () => {
       toolParams: n => [tool1, tool2, tool3].find(t => t.number == n) as any,
     };
 
-    const s = setSetup(emptyPlan(model), {
-      name: 'Setup 1', upAxis: '-Y', stockShape: 'tube', stockInnerDiameterMm: 59.1,
-      marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0,
-    }, env);
+    const st = setStock(emptyPlan(model), {shape: 'tube', axis: '-Y', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0}, env);
+    if (!st.ok) throw new Error(st.error);
+    const s = setSetup(st.plan, {name: 'Setup 1', upAxis: '-Y'}, env);
     expect(s.ok).toBe(true);
     if (!s.ok) return;
 
-    const ev = evaluateSetup(s.plan.setups[0], model);
+    const ev = evaluateSetup(s.plan.setups[0], model, s.plan.stock);
     const setup: CamGenerateSetupPayload = {
       name: s.plan.setups[0].name, wcs: s.plan.setups[0].wcs, basis: ev.basis, originOriented: ev.originOriented,
-      stockShape: s.plan.setups[0].stock.shape, stockInnerDiameterMm: ev.stockInnerDiameter,
+      stockShape: s.plan.stock.shape, stockInnerDiameterMm: ev.stockInnerDiameter,
       workStockBounds: ev.workStockBounds, workModelBounds: ev.workModelBounds,
     };
     const workZ = (p: [number, number, number]) => {

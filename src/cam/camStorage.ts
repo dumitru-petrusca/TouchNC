@@ -3,7 +3,7 @@ import {
   CamSetup, CamStock, isRoundStock, MAX_TILT_DEG, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, OriginXY, OriginZ,
   ROTATION_DEGS, RotationDeg, SetupTilt, STOCK_MODES, STOCK_SHAPES, StockMode, StockShape, TILT_AXES, TiltAxis,
   UP_AXES, UpAxis,
-  MAX_SETUPS, wcsForIndex, evaluateSetup,
+  MAX_SETUPS, wcsForIndex, evaluateSetup, computeBasis, axisVector, stockFromLegacySetupStock, Vec3,
 } from './camSetup';
 import {sanitizeStoredRefs} from './originRefs';
 import {
@@ -69,6 +69,37 @@ const optPos = (v: unknown): number | undefined =>
 const optRange = (v: unknown, min: number, max: number): number | undefined =>
     typeof v == 'number' && Number.isFinite(v) && v >= min && v <= max ? v : undefined;
 
+/** A stored stock object (shared, or a legacy per-setup one without `axis`), sanitised. */
+function sanitizeStock(raw: unknown): Omit<CamStock, 'axis'> & { axis?: UpAxis } {
+  const rs = (raw && typeof raw == 'object' ? raw : {}) as Record<string, unknown>;
+  const shape: StockShape = typeof rs.shape == 'string' && (STOCK_SHAPES as readonly string[]).includes(rs.shape)
+      ? rs.shape as StockShape : 'box';
+  const mode: StockMode = typeof rs.mode == 'string' && (STOCK_MODES as readonly string[]).includes(rs.mode)
+      ? rs.mode as StockMode : 'auto';
+  return {
+    shape,
+    mode,
+    ...(typeof rs.axis == 'string' && (UP_AXES as readonly string[]).includes(rs.axis) ? {axis: rs.axis as UpAxis} : {}),
+    marginSideMm: finiteNonNeg(rs.marginSideMm, 0),
+    marginTopMm: finiteNonNeg(rs.marginTopMm, 0),
+    marginBottomMm: finiteNonNeg(rs.marginBottomMm, 0),
+    ...(optPos(rs.lengthMm) != undefined ? {lengthMm: optPos(rs.lengthMm)} : {}),
+    ...(optPos(rs.widthMm) != undefined ? {widthMm: optPos(rs.widthMm)} : {}),
+    ...(optPos(rs.diameterMm) != undefined ? {diameterMm: optPos(rs.diameterMm)} : {}),
+    ...(optPos(rs.innerDiameterMm) != undefined ? {innerDiameterMm: optPos(rs.innerDiameterMm)} : {}),
+    ...(optPos(rs.heightMm) != undefined ? {heightMm: optPos(rs.heightMm)} : {}),
+  };
+}
+
+/** The model direction a setup's +Z points along (face normal or axis, after rotation and tilt). */
+function setupUpModel(setup: CamSetup, model: StepModel): Vec3 {
+  const up: Vec3 = setup.up.kind == 'face'
+      ? model.faces[setup.up.faceId - 1]?.normal ?? [0, 0, 1]
+      : axisVector(setup.up.axis);
+  return computeBasis(up, setup.rotationDeg, setup.tilt)[2];
+}
+
+/** A stored setup without stock or origin references (references need the plan stock). */
 function sanitizeSetup(raw: unknown, model: StepModel): CamSetup | undefined {
   if (!raw || typeof raw != 'object') return undefined;
   const r = raw as Record<string, unknown>;
@@ -103,39 +134,12 @@ function sanitizeSetup(raw: unknown, model: StepModel): CamSetup | undefined {
     }
   }
 
-  const rs = (r.stock && typeof r.stock == 'object' ? r.stock : {}) as Record<string, unknown>;
-  const shape: StockShape = typeof rs.shape == 'string' && (STOCK_SHAPES as readonly string[]).includes(rs.shape)
-      ? rs.shape as StockShape : 'box';
-  const mode: StockMode = typeof rs.mode == 'string' && (STOCK_MODES as readonly string[]).includes(rs.mode)
-      ? rs.mode as StockMode : 'auto';
-  const stock: CamStock = {
-    shape,
-    mode,
-    marginSideMm: finiteNonNeg(rs.marginSideMm, 0),
-    marginTopMm: finiteNonNeg(rs.marginTopMm, 0),
-    marginBottomMm: finiteNonNeg(rs.marginBottomMm, 0),
-    ...(optPos(rs.lengthMm) != undefined ? {lengthMm: optPos(rs.lengthMm)} : {}),
-    ...(optPos(rs.widthMm) != undefined ? {widthMm: optPos(rs.widthMm)} : {}),
-    ...(optPos(rs.diameterMm) != undefined ? {diameterMm: optPos(rs.diameterMm)} : {}),
-    ...(optPos(rs.innerDiameterMm) != undefined ? {innerDiameterMm: optPos(rs.innerDiameterMm)} : {}),
-    ...(optPos(rs.heightMm) != undefined ? {heightMm: optPos(rs.heightMm)} : {}),
-  };
-
   let originXY: OriginXY = typeof r.originXY == 'string' && (ORIGIN_XY_OPTIONS as readonly string[]).includes(r.originXY)
       ? r.originXY as OriginXY : 'centre';
-  if (isRoundStock(stock.shape)) {
-    originXY = 'centre';
-  }
   const originZ: OriginZ = typeof r.originZ == 'string' && (ORIGIN_Z_OPTIONS as readonly string[]).includes(r.originZ)
       ? r.originZ as OriginZ : 'stock-top';
 
-  const setup: CamSetup = {name, wcs, up, rotationDeg, ...(tilt ? {tilt} : {}), stock, originXY, originZ};
-  // origin references ([R183]): dropped when malformed, unknown or unsolvable
-  const originRefs = sanitizeStoredRefs(r.originRefs, model);
-  if (originRefs && !evaluateSetup({...setup, originRefs}, model).originRefError) {
-    setup.originRefs = originRefs;
-  }
-  return setup;
+  return {name, wcs, up, rotationDeg, ...(tilt ? {tilt} : {}), originXY, originZ};
 }
 
 function sanitizeTool(raw: unknown): PlanTool | undefined {
@@ -255,16 +259,35 @@ export function sanitizeStoredPlan(
   const rawPlan = raw as Record<string, unknown>;
   if (!Array.isArray(rawPlan.setups) || !Array.isArray(rawPlan.operations)) return undefined;
 
-  const setups: CamSetup[] = [];
+  let setups: CamSetup[] = [];
+  const rawSetups: Record<string, unknown>[] = [];
   const seenNames = new Set<string>();
   for (const s of rawPlan.setups) {
     const clean = sanitizeSetup(s, model);
     if (clean && !seenNames.has(clean.name) && setups.length < MAX_SETUPS) {
       seenNames.add(clean.name);
       setups.push({...clean, wcs: wcsForIndex(setups.length)});
+      rawSetups.push(s as Record<string, unknown>);
     }
   }
   if (setups.length == 0) return undefined;
+
+  // the shared stock ([R188]); plans saved with per-setup stock take Setup 1's, converted to model
+  // coordinates, and drop the other setups' stock ([R197])
+  let stock: CamStock;
+  if (rawPlan.stock && typeof rawPlan.stock == 'object') {
+    const st = sanitizeStock(rawPlan.stock);
+    stock = {...st, axis: st.axis ?? '+Z'};
+  } else {
+    const {axis: _ignored, ...legacy} = sanitizeStock(rawSetups[0].stock);
+    stock = stockFromLegacySetupStock(setups[0], legacy, setupUpModel(setups[0], model));
+  }
+  if (isRoundStock(stock.shape)) setups = setups.map(s => ({...s, originXY: 'centre'}));
+  // origin references ([R183]): dropped when malformed, unknown or unsolvable
+  setups = setups.map((s, i) => {
+    const originRefs = sanitizeStoredRefs(rawSetups[i].originRefs, model);
+    return originRefs && !evaluateSetup({...s, originRefs}, model, stock).originRefError ? {...s, originRefs} : s;
+  });
 
   const usedOpIds = new Set<number>();
   const operations: PlanOperation[] = [];
@@ -278,8 +301,11 @@ export function sanitizeStoredPlan(
   const plan: MachiningPlan = {
     name: typeof rawPlan.name == 'string' ? rawPlan.name.slice(0, 120) : '',
     ...(typeof rawPlan.material == 'string' && rawPlan.material ? {material: rawPlan.material.slice(0, 120)} : {}),
-    ...(typeof rawPlan.stock == 'string' && rawPlan.stock ? {stock: rawPlan.stock.slice(0, 120)} : {}),
+    ...(typeof rawPlan.stockNote == 'string' && rawPlan.stockNote ? {stockNote: rawPlan.stockNote.slice(0, 120)}
+        // plans saved before the shared stock kept a free-text `stock` description
+        : typeof rawPlan.stock == 'string' && rawPlan.stock ? {stockNote: rawPlan.stock.slice(0, 120)} : {}),
     ...(typeof rawPlan.notes == 'string' && rawPlan.notes ? {notes: rawPlan.notes.slice(0, 500)} : {}),
+    stock,
     setups,
     operations,
     nextId: Math.max(rawNext, maxId + 1, 1),

@@ -1,7 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {buildStepModel, OcctResult, StepModel} from '../step/stepModel';
-import {addOperation, emptyPlan, PlanEnvironment, setSetup} from './machiningPlan';
+import {addOperation, emptyPlan, PlanEnvironment, setSetup, setStock} from './machiningPlan';
+import {evaluateSetup} from './camSetup';
 import {
   clearLastCamSession, loadLastCamSession, sanitizeStoredPlan, saveLastCamSession, stepFingerprint,
 } from './camStorage';
@@ -41,16 +42,14 @@ describe('CAM plan sanitization and session persistence (camStorage.ts)', () => 
     expect(stepFingerprint(modified)).not.toBe(fp1);
 
     // Build a plan with a tube setup, second setup, and an operation
-    const s1 = setSetup(emptyPlan(roundedModel), {
-      name: 'Setup 1', stockShape: 'tube', diameterMm: 40, innerDiameterMm: 20, heightMm: 15,
-    }, env());
+    const s1 = setStock(emptyPlan(roundedModel), {shape: 'tube', diameterMm: 40, innerDiameterMm: 20, heightMm: 15}, env());
     expect(s1.ok).toBe(true);
     if (!s1.ok) return;
     const s2 = setSetup(s1.plan, {name: 'Setup 2', upFaceId: 4, wcs: 'G55'}, env());
     expect(s2.ok).toBe(true);
     if (!s2.ok) return;
     const op = addOperation(s2.plan, {
-      type: 'contour', name: 'Outer contour', toolNumber: 1, faceIds: [6], edgeIds: [1, 2],
+      type: 'contour', name: 'Outer contour', setup: 'Setup 1', toolNumber: 1, faceIds: [6], edgeIds: [1, 2],
       side: 'outside', cutDirection: 'climb', depthMm: 10, stepdownMm: 2,
     }, env());
     expect(op.ok).toBe(true);
@@ -60,7 +59,7 @@ describe('CAM plan sanitization and session persistence (camStorage.ts)', () => 
     expect(restored).toBeDefined();
     expect(restored!.activeSetupName).toBe('Setup 2');
     expect(restored!.plan.setups).toHaveLength(2);
-    expect(restored!.plan.setups[0].stock).toMatchObject({shape: 'tube', diameterMm: 40, innerDiameterMm: 20, heightMm: 15});
+    expect(restored!.plan.stock).toMatchObject({shape: 'tube', axis: '+Z', diameterMm: 40, innerDiameterMm: 20, heightMm: 15});
     expect(restored!.plan.setups[1]).toMatchObject({wcs: 'G55', up: {kind: 'face', faceId: 4}});
 
     // [E121] stored work offsets are ignored and reassigned by position; at most six setups load
@@ -117,6 +116,57 @@ describe('CAM plan sanitization and session persistence (camStorage.ts)', () => 
     for (const tilt of [{axis: 'Y', deg: 46}, {axis: 'Z', deg: 10}, {axis: 'Y', deg: 'ten'}, {axis: 'Y', deg: NaN}, 'Y10']) {
       expect(load({tilt}).tilt).toBeUndefined();
     }
+  });
+
+  test('[R197] [R188] plans saved with per-setup stock load with Setup 1\'s stock as the shared stock; others are dropped', () => {
+    const legacySetup = (name: string, extra: Record<string, unknown>) => ({
+      name, up: {kind: 'axis', axis: '+Z'}, rotationDeg: 0, originXY: 'front-left', originZ: 'stock-top', ...extra,
+    });
+    const load = (setups: Record<string, unknown>[], extra: Record<string, unknown> = {}) =>
+      sanitizeStoredPlan({name: 'Old', nextId: 3, setups, operations: [
+        {id: 1, name: 'Face', type: 'face', setup: 'Setup 1', tool: {number: 1, description: '3mm flat', missing: false}, faceIds: [6]},
+        {id: 2, name: 'Back', type: 'face', setup: 'Setup 2', tool: {number: 1, description: '3mm flat', missing: false}, faceIds: [4]},
+      ], ...extra}, 'Setup 2', roundedModel)!;
+
+    // two setups with different stocks: Setup 1's fixed box (rotated 90°: length and width swap into model axes)
+    const two = load([
+      legacySetup('Setup 1', {rotationDeg: 90, stock: {shape: 'box', mode: 'fixed', lengthMm: 30, widthMm: 20, heightMm: 15,
+        marginSideMm: 1, marginTopMm: 2, marginBottomMm: 0}}),
+      legacySetup('Setup 2', {up: {kind: 'axis', axis: '-Z'}, wcs: 'G55', originXY: 'back-right',
+        stock: {shape: 'cylinder', mode: 'auto', marginSideMm: 5, marginTopMm: 5, marginBottomMm: 5}}),
+    ], {stock: '6061 saw-cut bar'});
+    expect(two.plan.stock).toEqual({shape: 'box', mode: 'fixed', axis: '+Z', lengthMm: 20, widthMm: 30, heightMm: 15,
+      marginSideMm: 1, marginTopMm: 2, marginBottomMm: 0});
+    expect(two.plan.stockNote).toBe('6061 saw-cut bar');
+    expect(two.plan.setups.map(s => [s.name, s.wcs, s.originXY, s.up])).toEqual([
+      ['Setup 1', 'G54', 'front-left', {kind: 'axis', axis: '+Z'}],
+      ['Setup 2', 'G55', 'back-right', {kind: 'axis', axis: '-Z'}],
+    ]);
+    expect(two.plan.setups.some(s => 'stock' in s)).toBe(false);
+    expect(two.plan.operations.map(o => o.setup)).toEqual(['Setup 1', 'Setup 2']);
+    expect(two.activeSetupName).toBe('Setup 2');
+    // Setup 1 sees the same stock as before: 30 x 20 x 15 in its rotated frame
+    const ev1 = evaluateSetup(two.plan.setups[0], roundedModel, two.plan.stock);
+    expect(ev1.stockSize).toEqual([30, 20, 15]);
+    // Setup 2 places that same stock turned over: same size, and its stock top is the old stock bottom
+    const ev2 = evaluateSetup(two.plan.setups[1], roundedModel, two.plan.stock);
+    expect(ev2.stockSize).toEqual([20, 30, 15]);
+
+    // a face-up or tilted Setup 1 falls back to auto stock with its margins, along the nearest model axis
+    const faceUp = load([legacySetup('Setup 1', {up: {kind: 'face', faceId: 4},
+      stock: {shape: 'box', mode: 'fixed', lengthMm: 30, widthMm: 20, heightMm: 15, marginSideMm: 1, marginTopMm: 2, marginBottomMm: 3}})]);
+    expect(faceUp.plan.stock).toEqual({shape: 'box', mode: 'auto', axis: '-Z', marginSideMm: 1, marginTopMm: 2, marginBottomMm: 3});
+    const tilted = load([legacySetup('Setup 1', {tilt: {axis: 'Y', deg: 10},
+      stock: {shape: 'cylinder', mode: 'fixed', diameterMm: 30, heightMm: 15, marginSideMm: 0, marginTopMm: 1, marginBottomMm: 0}})]);
+    expect(tilted.plan.stock).toEqual({shape: 'cylinder', mode: 'auto', axis: '+Z', marginSideMm: 0, marginTopMm: 1, marginBottomMm: 0});
+    expect(tilted.plan.setups[0].originXY).toBe('centre');
+
+    // a +Y-up tube keeps its axis; a plan already saved with the shared stock loads it unchanged
+    const tube = load([legacySetup('Setup 1', {up: {kind: 'axis', axis: '+Y'},
+      stock: {shape: 'tube', mode: 'fixed', diameterMm: 40, innerDiameterMm: 20, heightMm: 15, marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0}})]);
+    expect(tube.plan.stock).toMatchObject({shape: 'tube', axis: '+Y', diameterMm: 40, innerDiameterMm: 20});
+    const saved = sanitizeStoredPlan(JSON.parse(JSON.stringify(tube.plan)), 'Setup 1', roundedModel)!;
+    expect(saved.plan.stock).toEqual(tube.plan.stock);
   });
 
   test('[R120] delegates last-session STEP storage to Electron IPC bridge when available', async () => {

@@ -38,9 +38,9 @@ import {CamToolBadge, runCamAgentTurn} from '../../cam/camAgent';
 import {renderMarkdown} from '../../cam/markdown';
 import {
   addSetupCopy, emptyPlan, MachiningPlan, operationTypeLabel, PlanOperation, PlanTool,
-  removeSetup, } from '../../cam/machiningPlan';
+  removeSetup, withStock, } from '../../cam/machiningPlan';
 import {
-  CamSetup, cloneSetup, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
+  CamSetup, CamStock, cloneSetup, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
   MAX_SETUPS, MAX_TILT_DEG, TILT_AXES, tiltDeg, TOO_MANY_SETUPS, UpAxis, Vec3, withIndexWcs,
 } from '../../cam/camSetup';
 import {numberButton} from './common';
@@ -1543,7 +1543,7 @@ export class StepPanel {
     if (!this.model || this.selectedEdges.length == 0) {
       return;
     }
-    const up = evaluateSetup(this.activeSetup(), this.model).basis[2];
+    const up = evaluateSetup(this.activeSetup(), this.model, this.plan.stock).basis[2];
     const expanded: number[] = [];
     for (const e of this.selectedEdges) {
       for (const id of traceEdgeContour(this.model, e.id, up)) {
@@ -1574,7 +1574,7 @@ export class StepPanel {
     }
 
     // Rich measurement panel in active units and work coordinates of the active setup ([R178]).
-    const ev = evaluateSetup(this.activeSetup(), this.model);
+    const ev = evaluateSetup(this.activeSetup(), this.model, this.plan.stock);
     const items = buildMeasureItems(this.selectedFaces, this.selectedEdges, this.model,
         setupFrame(ev.basis, ev.modelToWork));
     const view = describeMeasurement(items, isInchMode());
@@ -1637,7 +1637,7 @@ export class StepPanel {
 
   private syncSetupOverlay() {
     if (this.model) {
-      const ev = evaluateSetup(this.activeSetup(), this.model);
+      const ev = evaluateSetup(this.activeSetup(), this.model, this.plan.stock);
       this.viewer?.setSetupOverlay(ev);
       // origin reference features and touch points while the Setup tab is shown ([R185])
       this.viewer?.setOriginRefOverlay(this.subTab == 'setup' ? originRefOverlay(this.activeSetup(), this.model, ev) : undefined);
@@ -1646,18 +1646,30 @@ export class StepPanel {
       this.viewer?.setOriginRefOverlay(undefined);
     }
     // the Measure tab's Setup origin mode probes the active setup ([R186])
-    publishActiveCamSetup(this.model ? {model: this.model, setup: this.activeSetup()} : undefined);
+    publishActiveCamSetup(this.model ? {model: this.model, setup: this.activeSetup(), stock: this.plan.stock} : undefined);
   }
 
   private mutateActiveSetup(edit: (s: CamSetup) => void) {
     const cur = this.activeSetup();
     const copy = cloneSetup(cur, cur.name);
     edit(copy);
-    if (isRoundStock(copy.stock.shape)) {
+    if (isRoundStock(this.plan.stock.shape)) {
       copy.originXY = 'centre';
     }
     const setups = this.plan.setups.map(s => s.name == copy.name ? copy : s);
     this.setPlan({...this.plan, setups});
+  }
+
+  /** Edits the plan's shared stock ([R188]); every setup's cached results go stale ([R133]). */
+  private mutateStock(edit: (st: CamStock) => void) {
+    const next: CamStock = {...this.plan.stock};
+    edit(next);
+    try {
+      this.setPlan(withStock(this.plan, next, this.model));
+    } catch {
+      // the change would leave a setup's origin references unsolvable ([R183]): keep the stock
+      this.setPlan(this.plan);
+    }
   }
 
   private renderSetup() {
@@ -1674,7 +1686,8 @@ export class StepPanel {
     }
 
     const setup = this.activeSetup();
-    const ev = evaluateSetup(setup, this.model);
+    const stock = this.plan.stock;
+    const ev = evaluateSetup(setup, this.model, stock);
     const inches = isInchMode();
     const unit = inches ? 'in' : 'mm';
     const toDisp = (mm: number) => Number((inches ? mm / 25.4 : mm).toFixed(inches ? 4 : 2));
@@ -1766,40 +1779,39 @@ export class StepPanel {
     ]);
 
     // 3. Stock (box / cylinder / tube, auto / fixed, margins / dimensions)
-    const boxBtn = button('cam-stock-box', 'Box', 'Rectangular box stock', () => this.mutateActiveSetup(s => {
-      s.stock.shape = 'box';
+    const boxBtn = button('cam-stock-box', 'Box', 'Rectangular box stock', () => this.mutateStock(st => {
+      st.shape = 'box';
     }), '', setupSegBtnClass);
-    setToggled(boxBtn, setup.stock.shape == 'box');
-    const cylBtn = button('cam-stock-cylinder', 'Cylinder', 'Cylindrical stock', () => this.mutateActiveSetup(s => {
-      s.stock.shape = 'cylinder';
-      s.originXY = 'centre';
+    setToggled(boxBtn, stock.shape == 'box');
+    const cylBtn = button('cam-stock-cylinder', 'Cylinder', 'Cylindrical stock', () => this.mutateStock(st => {
+      st.shape = 'cylinder';
     }), '', setupSegBtnClass);
-    setToggled(cylBtn, setup.stock.shape == 'cylinder');
-    const tubeBtn = button('cam-stock-tube', 'Tube', 'Hollow tube stock', () => this.mutateActiveSetup(s => {
-      s.stock.shape = 'tube';
-      s.originXY = 'centre';
+    setToggled(cylBtn, stock.shape == 'cylinder');
+    const tubeBtn = button('cam-stock-tube', 'Tube', 'Hollow tube stock', () => this.mutateStock(st => {
+      st.shape = 'tube';
     }), '', setupSegBtnClass);
-    setToggled(tubeBtn, setup.stock.shape == 'tube');
+    setToggled(tubeBtn, stock.shape == 'tube');
 
-    const autoBtn = button('cam-stock-auto', 'Auto', 'Size from model bounds plus margins', () => this.mutateActiveSetup(s => {
-      s.stock.mode = 'auto';
+    const autoBtn = button('cam-stock-auto', 'Auto', 'Size from model bounds plus margins', () => this.mutateStock(st => {
+      st.mode = 'auto';
     }), '', setupSegBtnClass);
-    setToggled(autoBtn, setup.stock.mode == 'auto');
-    const fixedBtn = button('cam-stock-fixed', 'Fixed', 'Fixed stock dimensions', () => this.mutateActiveSetup(s => {
-      s.stock.mode = 'fixed';
-      if (s.stock.lengthMm == undefined) s.stock.lengthMm = Math.round(ev.stockSize[0] * 100) / 100;
-      if (s.stock.widthMm == undefined) s.stock.widthMm = Math.round(ev.stockSize[1] * 100) / 100;
-      if (s.stock.diameterMm == undefined) {
-        const d = ev.stockDiameter ?? Math.hypot(ev.stockSize[0], ev.stockSize[1]);
-        s.stock.diameterMm = Math.round(d * 100) / 100;
+    setToggled(autoBtn, stock.mode == 'auto');
+    const fixedBtn = button('cam-stock-fixed', 'Fixed', 'Fixed stock dimensions', () => this.mutateStock(st => {
+      st.mode = 'fixed';
+      const es = ev.stock;
+      if (st.lengthMm == undefined) st.lengthMm = Math.round(es.size[0] * 100) / 100;
+      if (st.widthMm == undefined) st.widthMm = Math.round(es.size[1] * 100) / 100;
+      if (st.diameterMm == undefined) {
+        const d = es.diameter ?? Math.hypot(es.size[0], es.size[1]);
+        st.diameterMm = Math.round(d * 100) / 100;
       }
-      if (s.stock.innerDiameterMm == undefined) {
-        const id = ev.stockInnerDiameter ?? (s.stock.diameterMm / 2);
-        s.stock.innerDiameterMm = Math.round(id * 100) / 100;
+      if (st.innerDiameterMm == undefined) {
+        const id = es.innerDiameter ?? (st.diameterMm / 2);
+        st.innerDiameterMm = Math.round(id * 100) / 100;
       }
-      if (s.stock.heightMm == undefined) s.stock.heightMm = Math.round(ev.stockHeight * 100) / 100;
+      if (st.heightMm == undefined) st.heightMm = Math.round(es.height * 100) / 100;
     }), '', setupSegBtnClass);
-    setToggled(fixedBtn, setup.stock.mode == 'fixed');
+    setToggled(fixedBtn, stock.mode == 'fixed');
 
     const numField = (id: string, label: string, mmVal: number, min: number, onCommit: (mm: number) => void, max = 10000) => {
       const inp = document.createElement('input');
@@ -1829,40 +1841,40 @@ export class StepPanel {
     };
 
     const stockFields: HTMLElement[] = [];
-    if (setup.stock.mode == 'auto') {
+    if (stock.mode == 'auto') {
       stockFields.push(panel('', setupFields3Class, [
-        numField('cam-margin-side', 'Sides', setup.stock.marginSideMm, 0, mm => this.mutateActiveSetup(s => { s.stock.marginSideMm = mm; })),
-        numField('cam-margin-top', 'Top', setup.stock.marginTopMm, 0, mm => this.mutateActiveSetup(s => { s.stock.marginTopMm = mm; })),
-        numField('cam-margin-bottom', 'Bottom', setup.stock.marginBottomMm, 0, mm => this.mutateActiveSetup(s => { s.stock.marginBottomMm = mm; })),
+        numField('cam-margin-side', 'Sides', stock.marginSideMm, 0, mm => this.mutateStock(st => { st.marginSideMm = mm; })),
+        numField('cam-margin-top', 'Top', stock.marginTopMm, 0, mm => this.mutateStock(st => { st.marginTopMm = mm; })),
+        numField('cam-margin-bottom', 'Bottom', stock.marginBottomMm, 0, mm => this.mutateStock(st => { st.marginBottomMm = mm; })),
       ]));
-    } else if (setup.stock.shape == 'tube') {
-      const outerDia = setup.stock.diameterMm ?? ev.stockDiameter ?? 10;
-      const innerDia = setup.stock.innerDiameterMm ?? ev.stockInnerDiameter ?? Math.max(0.1, outerDia / 2);
+    } else if (stock.shape == 'tube') {
+      const outerDia = stock.diameterMm ?? ev.stock.diameter ?? 10;
+      const innerDia = stock.innerDiameterMm ?? ev.stock.innerDiameter ?? Math.max(0.1, outerDia / 2);
       stockFields.push(panel('', setupFields2Class, [
-        numField('cam-stock-diameter', 'Outer \u00d8', outerDia, 0.2, mm => this.mutateActiveSetup(s => {
-          s.stock.diameterMm = mm;
-          if (s.stock.innerDiameterMm != undefined && s.stock.innerDiameterMm >= mm) {
-            s.stock.innerDiameterMm = Math.max(0.1, Math.round((mm - 0.1) * 100) / 100);
+        numField('cam-stock-diameter', 'Outer \u00d8', outerDia, 0.2, mm => this.mutateStock(st => {
+          st.diameterMm = mm;
+          if (st.innerDiameterMm != undefined && st.innerDiameterMm >= mm) {
+            st.innerDiameterMm = Math.max(0.1, Math.round((mm - 0.1) * 100) / 100);
           }
         })),
-        numField('cam-stock-inner-diameter', 'Inner \u00d8', innerDia, 0.1, mm => this.mutateActiveSetup(s => {
-          s.stock.innerDiameterMm = mm;
+        numField('cam-stock-inner-diameter', 'Inner \u00d8', innerDia, 0.1, mm => this.mutateStock(st => {
+          st.innerDiameterMm = mm;
         }), Math.max(0.1, outerDia - 0.1)),
-        numField('cam-stock-height', 'Height', setup.stock.heightMm ?? ev.stockHeight, 0.1, mm => this.mutateActiveSetup(s => { s.stock.heightMm = mm; })),
-        numField('cam-margin-top', 'Top +', setup.stock.marginTopMm, 0, mm => this.mutateActiveSetup(s => { s.stock.marginTopMm = mm; })),
+        numField('cam-stock-height', 'Height', stock.heightMm ?? ev.stock.height, 0.1, mm => this.mutateStock(st => { st.heightMm = mm; })),
+        numField('cam-margin-top', 'Top +', stock.marginTopMm, 0, mm => this.mutateStock(st => { st.marginTopMm = mm; })),
       ]));
-    } else if (setup.stock.shape == 'cylinder') {
+    } else if (stock.shape == 'cylinder') {
       stockFields.push(panel('', setupFields3Class, [
-        numField('cam-stock-diameter', 'Diameter', setup.stock.diameterMm ?? ev.stockDiameter ?? 10, 0.1, mm => this.mutateActiveSetup(s => { s.stock.diameterMm = mm; })),
-        numField('cam-stock-height', 'Height', setup.stock.heightMm ?? ev.stockHeight, 0.1, mm => this.mutateActiveSetup(s => { s.stock.heightMm = mm; })),
-        numField('cam-margin-top', 'Top +', setup.stock.marginTopMm, 0, mm => this.mutateActiveSetup(s => { s.stock.marginTopMm = mm; })),
+        numField('cam-stock-diameter', 'Diameter', stock.diameterMm ?? ev.stock.diameter ?? 10, 0.1, mm => this.mutateStock(st => { st.diameterMm = mm; })),
+        numField('cam-stock-height', 'Height', stock.heightMm ?? ev.stock.height, 0.1, mm => this.mutateStock(st => { st.heightMm = mm; })),
+        numField('cam-margin-top', 'Top +', stock.marginTopMm, 0, mm => this.mutateStock(st => { st.marginTopMm = mm; })),
       ]));
     } else {
       stockFields.push(panel('', setupFields2Class, [
-        numField('cam-stock-length', 'Length X', setup.stock.lengthMm ?? ev.stockSize[0], 0.1, mm => this.mutateActiveSetup(s => { s.stock.lengthMm = mm; })),
-        numField('cam-stock-width', 'Width Y', setup.stock.widthMm ?? ev.stockSize[1], 0.1, mm => this.mutateActiveSetup(s => { s.stock.widthMm = mm; })),
-        numField('cam-stock-height', 'Height Z', setup.stock.heightMm ?? ev.stockHeight, 0.1, mm => this.mutateActiveSetup(s => { s.stock.heightMm = mm; })),
-        numField('cam-margin-top', 'Top +', setup.stock.marginTopMm, 0, mm => this.mutateActiveSetup(s => { s.stock.marginTopMm = mm; })),
+        numField('cam-stock-length', 'Length X', stock.lengthMm ?? ev.stock.size[0], 0.1, mm => this.mutateStock(st => { st.lengthMm = mm; })),
+        numField('cam-stock-width', 'Width Y', stock.widthMm ?? ev.stock.size[1], 0.1, mm => this.mutateStock(st => { st.widthMm = mm; })),
+        numField('cam-stock-height', 'Height Z', stock.heightMm ?? ev.stock.height, 0.1, mm => this.mutateStock(st => { st.heightMm = mm; })),
+        numField('cam-margin-top', 'Top +', stock.marginTopMm, 0, mm => this.mutateStock(st => { st.marginTopMm = mm; })),
       ]));
     }
 
@@ -1875,7 +1887,7 @@ export class StepPanel {
     ]);
 
     // 4. Work origin (XY + Z)
-    const isRound = isRoundStock(setup.stock.shape);
+    const isRound = isRoundStock(stock.shape);
     const xyBtn = (xy: OriginXY, label: string) => {
       const b = button('', label, `Set X0 Y0 at ${label.toLowerCase()}`, () => this.mutateActiveSetup(s => {
         s.originXY = xy;
@@ -1886,7 +1898,7 @@ export class StepPanel {
       return b;
     };
     const xyControls = isRound
-        ? panel('', setupSeg1Class, [xyBtn('centre', setup.stock.shape == 'tube' ? 'Centre (tube axis)' : 'Centre (cylinder axis)')])
+        ? panel('', setupSeg1Class, [xyBtn('centre', stock.shape == 'tube' ? 'Centre (tube axis)' : 'Centre (cylinder axis)')])
         : panel('', setupOriginGridClass, [
           xyBtn('back-left', 'Back-left'),
           xyBtn('back', 'Back'),

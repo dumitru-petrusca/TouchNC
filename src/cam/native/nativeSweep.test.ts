@@ -21,7 +21,7 @@ jest.mock('manifold-3d', () => {
 
 import {buildStepModel, OcctBrepFace, OcctResult, StepModel} from '../../step/stepModel';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
-import {CamSetup, defaultSetup, evaluateSetup} from '../camSetup';
+import {CamSetup, CamStock, defaultSetup, evaluateSetup, stockAlong} from '../camSetup';
 import {polyArea} from './nativeCamCommon';
 import {
   buildOpSweptBands, clusterLevels, parseSweepCommands, toolpathPieces, toolProfile,
@@ -76,13 +76,15 @@ function makeBox(L: number, W: number, H: number): StepModel {
   return b.build('box');
 }
 
-function setupFor(model: StepModel, opts?: Partial<CamSetup>): CamGenerateSetupPayload {
+function setupFor(model: StepModel, opts?: Partial<CamSetup> & {stock?: Partial<CamStock>}): CamGenerateSetupPayload {
   const base = defaultSetup('Setup 1');
-  const setup: CamSetup = {...base, ...opts, stock: {...base.stock, marginTopMm: 0, ...(opts?.stock ?? {})}};
-  const ev = evaluateSetup(setup, model);
+  const {stock: stockOpts, ...setupOpts} = opts ?? {};
+  const setup: CamSetup = {...base, ...setupOpts};
+  const stock = stockAlong(setup, {marginTopMm: 0, ...stockOpts});
+  const ev = evaluateSetup(setup, model, stock);
   return {
     name: setup.name, wcs: setup.wcs, basis: ev.basis, originOriented: ev.originOriented,
-    stockShape: setup.stock.shape, stockInnerDiameterMm: ev.stockInnerDiameter,
+    stockShape: stock.shape, stockInnerDiameterMm: ev.stockInnerDiameter,
     workStockBounds: ev.workStockBounds, workModelBounds: ev.workModelBounds,
   };
 }

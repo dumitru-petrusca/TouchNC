@@ -87,7 +87,7 @@ function makePlan(): MachiningPlan {
 }
 
 function okOutcome(plan: MachiningPlan, ops: PlanOperation[], extra: Partial<Extract<OpSimOutcome, { ok: true }>> = {}): OpSimOutcome {
-  const evalSetup = evaluateSetup(plan.setups.find(s => s.name == ops[0].setup)!, model);
+  const evalSetup = evaluateSetup(plan.setups.find(s => s.name == ops[0].setup)!, model, plan.stock);
   const stockBox = stockBoxForSetup(evalSetup);
   const stockMesh: StockMesh = {
     positions: new Float32Array(0), colors: new Float32Array(0), legend: [],

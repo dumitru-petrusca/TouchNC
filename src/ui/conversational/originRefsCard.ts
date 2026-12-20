@@ -28,14 +28,14 @@ export function originRefsBlock(
   const rows: HTMLElement[] = [];
   if (ev.originRefError) {
     rows.push(panel('cam-origin-refs', refsWarnClass,
-        `Origin references do not solve: ${ev.originRefError} Using ${describeOrigin(setup)}.`));
+        `Origin references do not solve: ${ev.originRefError} Using ${describeOrigin(setup, ev.stock.stock.shape)}.`));
   } else {
-    const xy = describeOriginXY(isRoundStock(setup.stock.shape) ? 'centre' : setup.originXY);
+    const xy = describeOriginXY(isRoundStock(ev.stock.stock.shape) ? 'centre' : setup.originXY);
     rows.push(panel('cam-origin-refs', refsLineClass, describeOriginRefs(refs, model, xy, describeOriginZ(setup), inches)));
     const offset = describeOriginOffset(refs, inches);
     if (offset) rows.push(panel('', refsNoteClass, offset[0].toUpperCase() + offset.slice(1)));
     if (refs.reason) rows.push(panel('cam-origin-refs-reason', refsNoteClass, refs.reason));
-    const plan = buildProbePlan(setup, model);
+    const plan = buildProbePlan(setup, model, ev.stock.stock);
     rows.push(panel('cam-origin-refs-steps', refsStepsClass, plan.error
         ? [panel('', refsWarnClass, plan.error)]
         : plan.steps.map((s, i) => panel('', refsStepClass, `${i + 1}. ${describeProbeStep(s)}`))));
@@ -51,7 +51,7 @@ export function originRefOverlay(setup: CamSetup, model: StepModel, ev: Evaluate
   if (!refs || refs.refs.length == 0 || ev.originRefError) return undefined;
   const faceIds = refs.refs.filter(r => r.kind == 'face').map(r => r.id);
   const edgeIds = refs.refs.filter(r => r.kind != 'face').map(r => r.id);
-  const plan = buildProbePlan(setup, model);
+  const plan = buildProbePlan(setup, model, ev.stock.stock);
   const points = plan.steps.flatMap(s => s.suggested).map(p => ev.workToModel(p));
   return {faceIds, edgeIds, points};
 }

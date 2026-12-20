@@ -96,7 +96,7 @@ function makeCtx(model?: StepModel) {
 
 describe('CAM internal tools (camTools.ts)', () => {
   test('[E39] [R101] lists, inspects, and selects cylindrical faces and circular edges on rounded-cube.step', () => {
-    expect(CAM_TOOL_DECLARATIONS).toHaveLength(27);
+    expect(CAM_TOOL_DECLARATIONS).toHaveLength(28);
     const {ctx, viewCalls, captureCalls} = makeCtx(roundedModel);
 
     const summary = executeCamTool('get_model_summary', {}, ctx);
@@ -344,12 +344,13 @@ describe('CAM plan tools (camTools.ts)', () => {
     const {ctx} = makeCtx(roundedModel);
 
     // Context summary names Setup 1 and its origin
-    expect(buildCamContextSummary(ctx)).toContain('Setup 1 [active] (G54, up +Z, box, zero at centre, stock top)');
+    expect(buildCamContextSummary(ctx)).toContain('Setup 1 [active] (G54, up +Z, zero at centre, stock top)');
 
     const initial = executeCamTool('get_setups', {}, ctx);
     expect(initial.isError).toBeFalsy();
     expect((initial.data.setups as any)).toHaveLength(1);
-    expect((initial.data.setups as any)[0].computedStockMm.sizeMm).toEqual([10, 10, 10]);
+    expect((initial.data.setups as any)[0].placedStock.sizeMm).toEqual([10, 10, 10]);
+    expect((initial.data.stock as any).computedMm).toEqual({lengthMm: 10, widthMm: 10, heightMm: 10});
 
     // Add Setup 2 with planar face #4 up (bottom face -> -Z up, Z0 on face #4)
     const s2 = executeCamTool('set_setup', {name: 'Setup 2', upFaceId: 4, wcs: 'G55'}, ctx);
@@ -363,19 +364,20 @@ describe('CAM plan tools (camTools.ts)', () => {
     expect(buildCamContextSummary(ctx)).toContain('zero at front-left corner, stock top');
 
     // Cylinder and tube stock reject corner origins; tube reports outer/inner diameters
-    executeCamTool('set_setup', {name: 'Setup 2', stockShape: 'cylinder'}, ctx);
+    expect(executeCamTool('set_stock', {shape: 'cylinder'}, ctx).isError).toBeFalsy();
+    expect(ctx.plan.setups[0].originXY).toBe('centre');  // round stock: every setup's XY origin is centre
     expect(executeCamTool('set_origin', {setup: 'Setup 2', xy: 'front-right'}, ctx).isError).toBe(true);
-    const tube = executeCamTool('set_setup', {name: 'Setup 2', stockShape: 'tube', diameterMm: 50, innerDiameterMm: 30, heightMm: 15}, ctx);
+    const tube = executeCamTool('set_stock', {shape: 'tube', diameterMm: 50, innerDiameterMm: 30, heightMm: 15}, ctx);
     expect(tube.isError).toBeFalsy();
-    expect((tube.data.setup as any).computedStockMm).toEqual({outerDiameterMm: 50, innerDiameterMm: 30, heightMm: 15});
+    expect((tube.data.stock as any).computedMm).toEqual({outerDiameterMm: 50, innerDiameterMm: 30, heightMm: 15});
     expect(executeCamTool('set_origin', {setup: 'Setup 2', xy: 'front-left'}, ctx).isError).toBe(true);
-    expect(executeCamTool('set_setup', {name: 'Setup 2', stockShape: 'tube', diameterMm: 50, innerDiameterMm: 55}, ctx).isError).toBe(true);
+    expect(executeCamTool('set_stock', {shape: 'tube', diameterMm: 50, innerDiameterMm: 55}, ctx).isError).toBe(true);
 
     // Non-planar face rejected
     expect(executeCamTool('set_setup', {name: 'Setup 2', upFaceId: 3}, ctx).isError).toBe(true);
 
     // Remove Setup 1 refused when an operation uses it
-    executeCamTool('add_operation', {type: 'face', toolNumber: 1, faceIds: [6]}, ctx);
+    executeCamTool('add_operation', {type: 'face', setup: 'Setup 1', toolNumber: 1, faceIds: [6]}, ctx);
     expect(executeCamTool('remove_setup', {name: 'Setup 1'}, ctx).isError).toBe(true);
 
     // Remove unused Setup 2 succeeds
@@ -420,10 +422,56 @@ describe('CAM plan tools (camTools.ts)', () => {
     expect(res.data.setup).toMatchObject({tiltAxis: 'Y', tiltDeg: 10, orientation: '+Z \u00b7 tilt Y 10\u00b0'});
     const got = executeCamTool('get_setups', {}, ctx).data.setups as any[];
     expect(got[1]).toMatchObject({name: 'Setup 2', tiltAxis: 'Y', tiltDeg: 10});
-    expect(buildCamContextSummary(ctx)).toContain('Setup 2 (G55, up +Z \u00b7 tilt Y 10\u00b0, box');
+    expect(buildCamContextSummary(ctx)).toContain('Setup 2 (G55, up +Z \u00b7 tilt Y 10\u00b0, zero at');
 
     const bad = executeCamTool('set_setup', {name: 'Setup 2', tiltDeg: 50}, ctx);
     expect(bad.isError).toBe(true);
     expect(ctx.plan.setups[1].tilt).toEqual({axis: 'Y', deg: 10});
+  });
+
+  test('[E134] [R196] [R199] [R188] set_stock sets the shared stock; set_setup refuses stock; add_operation needs a setup when there are several', () => {
+    setTable({1: 'Reference endmill'});
+    const {ctx} = makeCtx(roundedModel);
+    const decl = CAM_TOOL_DECLARATIONS.find(d => d.name == 'set_stock') as any;
+    expect(Object.keys(decl.parameters.properties)).toEqual(expect.arrayContaining(['shape', 'mode', 'axis', 'marginTopMm', 'lengthMm', 'innerDiameterMm']));
+    const setupDecl = CAM_TOOL_DECLARATIONS.find(d => d.name == 'set_setup') as any;
+    expect(Object.keys(setupDecl.parameters.properties)).not.toContain('stockShape');
+
+    const res = executeCamTool('set_stock', {shape: 'box', marginTopMm: 1}, ctx);
+    expect(res.isError).toBeFalsy();
+    expect(describeCamToolUsage('set_stock', {})).toBe('Updated stock');
+    const plan = executeCamTool('get_plan', {}, ctx).data as any;
+    expect(plan.stock).toMatchObject({shape: 'box', mode: 'auto', axis: '+Z', marginTopMm: 1, computedMm: {lengthMm: 10, widthMm: 10, heightMm: 11}});
+    expect(buildCamContextSummary(ctx)).toContain('Stock (shared by all setups): box along +Z, auto (margins side 0, top 1, bottom 0 mm), 10 \u00d7 10 \u00d7 11 mm');
+
+    // a size implies fixed; bad values change nothing
+    expect(executeCamTool('set_stock', {lengthMm: 30}, ctx).isError).toBeFalsy();
+    expect(ctx.plan.stock).toMatchObject({mode: 'fixed', lengthMm: 30});
+    const before = ctx.plan.stock;
+    for (const args of [{shape: 'cone'}, {axis: 'W'}, {marginTopMm: -1}, {shape: 'tube', diameterMm: 20, innerDiameterMm: 20}]) {
+      expect(executeCamTool('set_stock', args, ctx).isError).toBe(true);
+    }
+    expect(ctx.plan.stock).toBe(before);
+    expect(executeCamTool('set_stock', {axis: 'y'}, ctx).isError).toBeFalsy();
+    expect(ctx.plan.stock.axis).toBe('+Y');
+
+    // set_setup takes no stock parameters
+    const stockOnSetup = executeCamTool('set_setup', {name: 'Setup 2', stockShape: 'box', marginTopMm: 2}, ctx);
+    expect(stockOnSetup.isError).toBe(true);
+    expect(String(stockOnSetup.data.error)).toContain('set_stock');
+    expect(ctx.plan.setups).toHaveLength(1);
+
+    // one setup: add_operation defaults to it; two setups: setup is required
+    expect(executeCamTool('add_operation', {type: 'face', toolNumber: 1, faceIds: [6]}, ctx).isError).toBeFalsy();
+    expect(ctx.plan.operations[0].setup).toBe('Setup 1');
+    executeCamTool('set_setup', {name: 'Setup 2', upAxis: '-Z'}, ctx);
+    const noSetup = executeCamTool('add_operation', {type: 'face', toolNumber: 1, faceIds: [4]}, ctx);
+    expect(noSetup.isError).toBe(true);
+    expect(String(noSetup.data.error)).toContain('setup is required');
+    expect(executeCamTool('add_operation', {type: 'face', setup: 'Setup 2', toolNumber: 1, faceIds: [4]}, ctx).isError).toBeFalsy();
+    // get_setups reports the shared stock and each setup's placed stock
+    const setups = executeCamTool('get_setups', {}, ctx).data as any;
+    expect(setups.stock.axis).toBe('+Y');
+    expect(setups.setups[1].placedStock.shapeInSetup).toBe('box');
   });
 });

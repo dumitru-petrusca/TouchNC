@@ -75,22 +75,34 @@ export type SetupUp =
     | { kind: 'axis', axis: UpAxis }
     | { kind: 'face', faceId: number };
 
+/**
+ * The plan's one stock, shared by all setups, in model coordinates ([R188]). Its frame is
+ * {@link stockBasis}: `axis` is the model direction of the stock top (the height; round stock: the
+ * cylinder axis), and length/width run along the frame's X/Y (model axes, e.g. X and Y for `+Z`).
+ */
 export interface CamStock {
   shape: StockShape
   mode: StockMode
+  /** Model direction of the stock top: height (and round stock's axis) runs along it ([R188]). */
+  axis: UpAxis
   marginSideMm: number
   marginTopMm: number
   marginBottomMm: number
-  /** Fixed box X size (mm) when mode == 'fixed' and shape == 'box'. */
+  /** Fixed box size along the stock frame's X (mm) when mode == 'fixed' and shape == 'box'. */
   lengthMm?: number
-  /** Fixed box Y size (mm) when mode == 'fixed' and shape == 'box'. */
+  /** Fixed box size along the stock frame's Y (mm) when mode == 'fixed' and shape == 'box'. */
   widthMm?: number
   /** Fixed cylinder or tube outer diameter (mm) when mode == 'fixed' and shape is round. */
   diameterMm?: number
   /** Fixed tube inner bore diameter (mm) when mode == 'fixed' and shape == 'tube'. */
   innerDiameterMm?: number
-  /** Fixed height along Z (mm) when mode == 'fixed'. */
+  /** Fixed height along `axis` (mm) when mode == 'fixed'. */
   heightMm?: number
+}
+
+/** Tight auto box stock with its top along model +Z. */
+export function defaultStock(): CamStock {
+  return {shape: 'box', mode: 'auto', axis: '+Z', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0};
 }
 
 export interface CamSetup {
@@ -100,7 +112,6 @@ export interface CamSetup {
   rotationDeg: RotationDeg
   /** Free tilt after up and rotation; absent means no tilt ([R179]). */
   tilt?: SetupTilt
-  stock: CamStock
   originXY: OriginXY
   originZ: OriginZ
   /** Origin defined by model features; absent means the stock-box origin ([R182]). */
@@ -112,31 +123,63 @@ export interface OrientedBounds {
   max: Vec3
 }
 
+/** The shared stock resolved against the model, in model coordinates ([R188]). */
+export interface EvaluatedStock {
+  stock: CamStock
+  /** Stock frame [sX, sY, sZ] in model coordinates; sZ is the stock axis ({@link stockBasis}). */
+  basis: [Vec3, Vec3, Vec3]
+  /** The stock (round stock: its bounding box) in stock-frame coordinates (mm). */
+  frameBounds: OrientedBounds
+  /** [length, width, height] in the stock frame; round stock: [outer Ø, outer Ø, height] (mm). */
+  size: Vec3
+  /** Outer diameter (mm) of cylinder or tube stock. */
+  diameter?: number
+  /** Inner bore diameter (mm) of tube stock. */
+  innerDiameter?: number
+  /** Height along the stock axis (mm). */
+  height: number
+  /** Stock centre in model coordinates (mm). */
+  centerModel: Vec3
+  /** The 8 corners of the stock box (round stock: of its bounding box) in model coordinates. */
+  cornersModel: Vec3[]
+  /** Axis-aligned bounding box of the stock in model coordinates (mm). */
+  modelBounds: OrientedBounds
+}
+
 export interface EvaluatedSetup {
   setup: CamSetup
+  /** The shared plan stock in model coordinates ([R188]); this setup places it by `basis` ([R189]). */
+  stock: EvaluatedStock
+  /**
+   * Shape the placed stock acts as in this setup: round stock stays round only while its axis is
+   * vertical in the setup's frame; otherwise its bounding box (`box`) is used for now ([R189]).
+   */
+  stockShape: StockShape
   /** Right-handed orthonormal basis [uX, uY, uZ] expressed in model coordinates. */
   basis: [Vec3, Vec3, Vec3]
   /** Model bounds in the oriented frame (mm). */
   modelOriented: OrientedBounds
-  /** Stock bounds in the oriented frame (mm). */
+  /** Bounding box of the placed (turned) shared stock in the oriented frame (mm, [R189]). */
   stockOriented: OrientedBounds
+  /** The 8 corners of the placed stock (round stock: of its own bounding box) in work coordinates. */
+  stockCornersWork: Vec3[]
   /** Work origin in the oriented frame (mm). */
   originOriented: Vec3
   /** Work origin in model coordinates (mm). */
   originModel: Vec3
   /** Stock centre in model coordinates (mm). */
   stockCenterModel: Vec3
-  /** Stock extents [dx, dy, dz] in oriented frame (mm). For cylinder/tube: [outerDiameter, outerDiameter, height]. */
+  /** Extents [dx, dy, dz] of the placed stock's bounding box in the oriented frame (mm). */
   stockSize: Vec3
-  /** Outer diameter (mm) when shape == 'cylinder' or 'tube'. */
+  /** Outer diameter (mm) when `stockShape` is 'cylinder' or 'tube' (axis vertical in this setup). */
   stockDiameter?: number
-  /** Inner bore diameter (mm) when shape == 'tube'. */
+  /** Inner bore diameter (mm) when `stockShape` is 'tube'. */
   stockInnerDiameter?: number
-  /** Stock height along up axis (mm). */
+  /** Height of the placed stock's bounding box along the setup's Z (mm). */
   stockHeight: number
   /** Model bounds in work coordinates (mm). */
   workModelBounds: OrientedBounds
-  /** Stock bounds in work coordinates (mm). */
+  /** Bounding box of the placed stock in work coordinates (mm, [R189]). */
   workStockBounds: OrientedBounds
   /** Human description of the origin, e.g. "front-left corner, stock top". */
   zeroAt: string
@@ -152,24 +195,28 @@ export function defaultSetup(name = 'Setup 1'): CamSetup {
     wcs: 'G54',
     up: {kind: 'axis', axis: '+Z'},
     rotationDeg: 0,
-    stock: {
-      shape: 'box',
-      mode: 'auto',
-      marginSideMm: 0,
-      marginTopMm: 0,
-      marginBottomMm: 0,
-    },
     originXY: 'centre',
     originZ: 'stock-top',
   };
 }
 
 /**
- * Guesses the most likely stock shape (cylinder vs box) and machining Z-up axis from a loaded
- * STEP model's geometry, defaulting to centre of the stock top ([R109]).
+ * Guesses Setup 1's orientation from a loaded STEP model's geometry: the axis of a round part, else
+ * `+Z` (or `+Y`/`+X` when its holes all lie along that axis), origin at the centre of the stock
+ * top ([R109]). {@link guessStockForModel} gives the matching shared stock.
  */
 export function guessSetupForModel(model: StepModel, name = 'Setup 1'): CamSetup {
-  const setup = defaultSetup(name);
+  return {...guessForModel(model).setup, name};
+}
+
+/** The guessed shared stock ([R109], [R188]): tube, cylinder or box along Setup 1's up axis, tight. */
+export function guessStockForModel(model: StepModel): CamStock {
+  return guessForModel(model).stock;
+}
+
+function guessForModel(model: StepModel): { setup: CamSetup, stock: CamStock } {
+  const setup = defaultSetup();
+  const stock = defaultStock();
   const axes: Array<{ k: 0 | 1 | 2, a: 0 | 1 | 2, b: 0 | 1 | 2, label: UpAxis }> = [
     {k: 2, a: 0, b: 1, label: '+Z'},
     {k: 1, a: 0, b: 2, label: '+Y'},
@@ -247,10 +294,9 @@ export function guessSetupForModel(model: StepModel, name = 'Setup 1'): CamSetup
 
   if (bestCyl) {
     setup.up = {kind: 'axis', axis: bestCyl.axis};
-    setup.stock.shape = bestCyl.isTube ? 'tube' : 'cylinder';
-    setup.originXY = 'centre';
-    setup.originZ = 'stock-top';
-    return setup;
+    stock.shape = bestCyl.isTube ? 'tube' : 'cylinder';
+    stock.axis = bestCyl.axis;
+    return {setup, stock};
   }
 
   // Box stock: default +Z up, unless closed circular holes lie exclusively along Y or X (e.g. Y-up CAD export).
@@ -269,10 +315,8 @@ export function guessSetupForModel(model: StepModel, name = 'Setup 1'): CamSetup
       setup.up = {kind: 'axis', axis: '+X'};
     }
   }
-  setup.stock.shape = 'box';
-  setup.originXY = 'centre';
-  setup.originZ = 'stock-top';
-  return setup;
+  if (setup.up.kind == 'axis') stock.axis = setup.up.axis;
+  return {setup, stock};
 }
 
 export function cloneSetup(src: CamSetup, name: string): CamSetup {
@@ -282,7 +326,6 @@ export function cloneSetup(src: CamSetup, name: string): CamSetup {
     up: src.up.kind == 'face' ? {kind: 'face', faceId: src.up.faceId} : {kind: 'axis', axis: src.up.axis},
     rotationDeg: src.rotationDeg,
     ...(src.tilt ? {tilt: {axis: src.tilt.axis, deg: src.tilt.deg}} : {}),
-    stock: {...src.stock},
     originXY: src.originXY,
     originZ: src.originZ,
     ...(src.originRefs ? {originRefs: cloneOriginRefs(src.originRefs)} : {}),
@@ -405,8 +448,9 @@ export function describeOriginZ(setup: CamSetup): string {
   }
 }
 
-export function describeOrigin(setup: CamSetup): string {
-  const xy: OriginXY = isRoundStock(setup.stock.shape) ? 'centre' : setup.originXY;
+/** `centre, stock top` style text of the stock-box origin; round stock always uses `centre` ([R110]). */
+export function describeOrigin(setup: CamSetup, stockShape: StockShape): string {
+  const xy: OriginXY = isRoundStock(stockShape) ? 'centre' : setup.originXY;
   return `${describeOriginXY(xy)}, ${describeOriginZ(setup)}`;
 }
 
@@ -430,12 +474,13 @@ export function describeOrientation(setup: CamSetup): string {
   return parts.join(' \u00b7 ');
 }
 
+/** The placed stock's size in a setup: Ø for round stock upright in it, else its bounding box ([R114], [R189]). */
 export function formatStockSize(ev: EvaluatedSetup, inches: boolean): string {
   const unit = inches ? 'in' : 'mm';
-  if (ev.setup.stock.shape == 'tube' && ev.stockDiameter != undefined && ev.stockInnerDiameter != undefined) {
+  if (ev.stockShape == 'tube' && ev.stockDiameter != undefined && ev.stockInnerDiameter != undefined) {
     return `OD \u00d8${formatStepLength(ev.stockDiameter, inches)} / ID \u00d8${formatStepLength(ev.stockInnerDiameter, inches)} \u00d7 ${formatStepLength(ev.stockHeight, inches)} ${unit}`;
   }
-  if (ev.setup.stock.shape == 'cylinder' && ev.stockDiameter != undefined) {
+  if (ev.stockShape == 'cylinder' && ev.stockDiameter != undefined) {
     return `\u00d8${formatStepLength(ev.stockDiameter, inches)} \u00d7 ${formatStepLength(ev.stockHeight, inches)} ${unit}`;
   }
   return `${formatStepLength(ev.stockSize[0], inches)} \u00d7 ${formatStepLength(ev.stockSize[1], inches)} \u00d7 ${formatStepLength(ev.stockSize[2], inches)} ${unit}`;
@@ -540,8 +585,135 @@ function collectModelOrientedBounds(model: StepModel, basis: [Vec3, Vec3, Vec3])
   };
 }
 
-/** Evaluates a setup against the loaded STEP model: basis, stock geometry, origin, and transforms. */
-export function evaluateSetup(setup: CamSetup, model: StepModel): EvaluatedSetup {
+/** The stock frame [sX, sY, sZ] in model coordinates for a stock whose top points along `axis` ([R188]). */
+export function stockBasis(axis: UpAxis): [Vec3, Vec3, Vec3] {
+  return computeBasis(axisVector(axis), 0);
+}
+
+/** The signed model axis closest to direction `v`. */
+export function nearestAxis(v: Vec3): UpAxis {
+  const k = [0, 1, 2].reduce((best, i) => Math.abs(v[i]) > Math.abs(v[best]) ? i : best, 2);
+  return `${v[k] < 0 ? '-' : '+'}${'XYZ'[k]}` as UpAxis;
+}
+
+const stockCache = new WeakMap<StepModel, Map<string, EvaluatedStock>>();
+
+/**
+ * Resolves the shared stock against the model in its own frame ([R188], [R113]): auto size is the
+ * model's bounding box (round stock: the smallest circle about the box centre holding the model; a
+ * tube's bore follows the model's coaxial through-bore) plus the margins; a fixed size is centred
+ * on the model across the axis with its top `marginTopMm` above the model.
+ */
+export function evaluateStock(stock: CamStock, model: StepModel): EvaluatedStock {
+  const key = JSON.stringify(stock);
+  let perModel = stockCache.get(model);
+  const hit = perModel?.get(key);
+  if (hit) return hit;
+  const basis = stockBasis(stock.axis ?? '+Z');
+  const [sX, sY, sZ] = basis;
+  const {bounds: mb, maxCylRadius, autoInnerRadius} = collectModelOrientedBounds(model, basis);
+  const mMin = mb.min, mMax = mb.max;
+  const cx = (mMin[0] + mMax[0]) / 2;
+  const cy = (mMin[1] + mMax[1]) / 2;
+  const st = stock;
+  const fixed = st.mode == 'fixed';
+  const fixedHeight = fixed && st.heightMm != undefined && st.heightMm > 0 ? st.heightMm : undefined;
+  const maxZ = mMax[2] + st.marginTopMm;
+  const minZ = fixedHeight != undefined ? maxZ - fixedHeight : mMin[2] - st.marginBottomMm;
+  let min: Vec3, max: Vec3;
+  let diameter: number | undefined;
+  let innerDiameter: number | undefined;
+  if (isRoundStock(st.shape)) {
+    const autoDia = 2 * (maxCylRadius + st.marginSideMm);
+    const dia = fixed && st.diameterMm != undefined && st.diameterMm > 0 ? st.diameterMm : autoDia;
+    diameter = dia;
+    if (st.shape == 'tube') {
+      const autoInner = autoInnerRadius != undefined ? Math.max(0.1, 2 * (autoInnerRadius - st.marginSideMm)) : dia / 2;
+      const rawInner = fixed && st.innerDiameterMm != undefined && st.innerDiameterMm > 0 ? st.innerDiameterMm : autoInner;
+      innerDiameter = Math.max(0.1, Math.min(rawInner, Math.max(0.1, dia - 0.1)));
+    }
+    min = [cx - dia / 2, cy - dia / 2, minZ];
+    max = [cx + dia / 2, cy + dia / 2, maxZ];
+  } else if (fixed) {
+    const lx = st.lengthMm != undefined && st.lengthMm > 0 ? st.lengthMm : (mMax[0] - mMin[0]) + 2 * st.marginSideMm;
+    const wy = st.widthMm != undefined && st.widthMm > 0 ? st.widthMm : (mMax[1] - mMin[1]) + 2 * st.marginSideMm;
+    min = [cx - lx / 2, cy - wy / 2, minZ];
+    max = [cx + lx / 2, cy + wy / 2, maxZ];
+  } else {
+    min = [mMin[0] - st.marginSideMm, mMin[1] - st.marginSideMm, minZ];
+    max = [mMax[0] + st.marginSideMm, mMax[1] + st.marginSideMm, maxZ];
+  }
+  min = cleanVec(min);
+  max = cleanVec(max);
+  const toModel = (q: Vec3): Vec3 => cleanVec([
+    q[0] * sX[0] + q[1] * sY[0] + q[2] * sZ[0],
+    q[0] * sX[1] + q[1] * sY[1] + q[2] * sZ[1],
+    q[0] * sX[2] + q[1] * sY[2] + q[2] * sZ[2],
+  ]);
+  const cornersModel: Vec3[] = [];
+  for (const x of [min[0], max[0]]) {
+    for (const y of [min[1], max[1]]) {
+      for (const z of [min[2], max[2]]) cornersModel.push(toModel([x, y, z]));
+    }
+  }
+  const modelBounds: OrientedBounds = {
+    min: [0, 1, 2].map(i => Math.min(...cornersModel.map(c => c[i]))) as Vec3,
+    max: [0, 1, 2].map(i => Math.max(...cornersModel.map(c => c[i]))) as Vec3,
+  };
+  const size = cleanVec([max[0] - min[0], max[1] - min[1], max[2] - min[2]]);
+  const ev: EvaluatedStock = {
+    stock,
+    basis,
+    frameBounds: {min, max},
+    size,
+    ...(diameter != undefined ? {diameter} : {}),
+    ...(innerDiameter != undefined ? {innerDiameter} : {}),
+    height: size[2],
+    centerModel: toModel([(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2]),
+    cornersModel,
+    modelBounds,
+  };
+  if (!perModel) {
+    perModel = new Map();
+    stockCache.set(model, perModel);
+  }
+  if (perModel.size > 32) perModel.clear();
+  perModel.set(key, ev);
+  return ev;
+}
+
+/**
+ * Converts a setup's legacy per-setup stock (sizes and margins in its oriented frame) into the
+ * shared model-frame stock ([R197]): an axis-up untilted setup keeps its shape, mode, margins and
+ * sizes (length and width swap at 90°/270°); a tilted or face-up setup falls back to auto stock with
+ * its margins along the model axis nearest its up direction (`upModel`).
+ */
+export function stockFromLegacySetupStock(
+    setup: CamSetup,
+    legacy: Omit<CamStock, 'axis'>,
+    upModel: Vec3,
+): CamStock {
+  const margins = {marginSideMm: legacy.marginSideMm, marginTopMm: legacy.marginTopMm, marginBottomMm: legacy.marginBottomMm};
+  if (setup.up.kind == 'axis' && tiltDeg(setup) == 0) {
+    const swap = setup.rotationDeg == 90 || setup.rotationDeg == 270;
+    const {lengthMm, widthMm, ...rest} = legacy;
+    const length = swap ? widthMm : lengthMm;
+    const width = swap ? lengthMm : widthMm;
+    return {
+      ...rest, ...margins, axis: setup.up.axis,
+      ...(length != undefined ? {lengthMm: length} : {}),
+      ...(width != undefined ? {widthMm: width} : {}),
+    };
+  }
+  return {shape: legacy.shape, mode: 'auto', axis: nearestAxis(upModel), ...margins};
+}
+
+/**
+ * Evaluates a setup against the loaded STEP model and the plan's shared stock ([R188], [R189]):
+ * basis, the stock placed in the setup's frame (the same solid turned; its bounding box drives
+ * stock-box origins and every consumer of stock bounds), origin, and transforms.
+ */
+export function evaluateSetup(setup: CamSetup, model: StepModel, stock: CamStock): EvaluatedSetup {
   let upVec: Vec3;
   let upFaceZ: number | undefined;
   if (setup.up.kind == 'face') {
@@ -557,70 +729,38 @@ export function evaluateSetup(setup: CamSetup, model: StepModel): EvaluatedSetup
 
   const basis = computeBasis(upVec, setup.rotationDeg, setup.tilt);
   const [uX, uY, uZ] = basis;
-  const {bounds: modelOriented, maxCylRadius, autoInnerRadius} = collectModelOrientedBounds(model, basis);
+  const {bounds: modelOriented} = collectModelOrientedBounds(model, basis);
   const mMin = modelOriented.min;
   const mMax = modelOriented.max;
-  const cx = (mMin[0] + mMax[0]) / 2;
-  const cy = (mMin[1] + mMax[1]) / 2;
 
-  const st = setup.stock;
-  const autoBoxX = (mMax[0] - mMin[0]) + 2 * st.marginSideMm;
-  const autoBoxY = (mMax[1] - mMin[1]) + 2 * st.marginSideMm;
-  const autoHeight = (mMax[2] - mMin[2]) + st.marginTopMm + st.marginBottomMm;
-  const autoDia = 2 * (maxCylRadius + st.marginSideMm);
-
-  let sMinX: number, sMaxX: number, sMinY: number, sMaxY: number, sMinZ: number, sMaxZ: number;
-  let stockDiameter: number | undefined;
-  let stockInnerDiameter: number | undefined;
-
-  if (isRoundStock(st.shape)) {
-    const dia = st.mode == 'fixed' && st.diameterMm != undefined && st.diameterMm > 0 ? st.diameterMm : autoDia;
-    const h = st.mode == 'fixed' && st.heightMm != undefined && st.heightMm > 0 ? st.heightMm : autoHeight;
-    const r = dia / 2;
-    stockDiameter = dia;
-    if (st.shape == 'tube') {
-      const autoInner = autoInnerRadius != undefined
-          ? Math.max(0.1, 2 * (autoInnerRadius - st.marginSideMm))
-          : dia / 2;
-      const rawInner = st.mode == 'fixed' && st.innerDiameterMm != undefined && st.innerDiameterMm > 0
-          ? st.innerDiameterMm
-          : autoInner;
-      stockInnerDiameter = Math.max(0.1, Math.min(rawInner, Math.max(0.1, dia - 0.1)));
-    }
-    sMinX = cx - r;
-    sMaxX = cx + r;
-    sMinY = cy - r;
-    sMaxY = cy + r;
-    sMaxZ = mMax[2] + st.marginTopMm;
-    sMinZ = st.mode == 'fixed' && st.heightMm != undefined && st.heightMm > 0 ? sMaxZ - h : mMin[2] - st.marginBottomMm;
+  // the shared stock, turned into this setup's frame ([R189])
+  const es = evaluateStock(stock, model);
+  const toOriented = (p: Vec3): Vec3 => [dot(p, uX), dot(p, uY), dot(p, uZ)];
+  const axisO = toOriented(es.basis[2]);
+  const round = isRoundStock(stock.shape) && es.diameter != undefined;
+  let sMin: Vec3, sMax: Vec3;
+  if (round) {
+    const c = toOriented(es.centerModel);
+    const r = es.diameter! / 2;
+    const half = axisO.map(a => Math.abs(a) * es.height / 2 + r * Math.sqrt(Math.max(0, 1 - a * a))) as Vec3;
+    sMin = [c[0] - half[0], c[1] - half[1], c[2] - half[2]];
+    sMax = [c[0] + half[0], c[1] + half[1], c[2] + half[2]];
   } else {
-    const lx = st.mode == 'fixed' && st.lengthMm != undefined && st.lengthMm > 0 ? st.lengthMm : autoBoxX;
-    const wy = st.mode == 'fixed' && st.widthMm != undefined && st.widthMm > 0 ? st.widthMm : autoBoxY;
-    const h = st.mode == 'fixed' && st.heightMm != undefined && st.heightMm > 0 ? st.heightMm : autoHeight;
-    if (st.mode == 'fixed') {
-      sMinX = cx - lx / 2;
-      sMaxX = cx + lx / 2;
-      sMinY = cy - wy / 2;
-      sMaxY = cy + wy / 2;
-      sMaxZ = mMax[2] + st.marginTopMm;
-      sMinZ = sMaxZ - h;
-    } else {
-      sMinX = mMin[0] - st.marginSideMm;
-      sMaxX = mMax[0] + st.marginSideMm;
-      sMinY = mMin[1] - st.marginSideMm;
-      sMaxY = mMax[1] + st.marginSideMm;
-      sMaxZ = mMax[2] + st.marginTopMm;
-      sMinZ = mMin[2] - st.marginBottomMm;
-    }
+    const cs = es.cornersModel.map(toOriented);
+    sMin = [0, 1, 2].map(i => Math.min(...cs.map(c => c[i]))) as Vec3;
+    sMax = [0, 1, 2].map(i => Math.max(...cs.map(c => c[i]))) as Vec3;
   }
+  sMin = cleanVec(sMin);
+  sMax = cleanVec(sMax);
+  const [sMinX, sMinY, sMinZ] = sMin;
+  const [sMaxX, sMaxY, sMaxZ] = sMax;
+  const upright = round && Math.abs(axisO[2]) >= 1 - 1e-9;
+  const stockShape: StockShape = upright ? stock.shape : 'box';
 
-  const stockOriented: OrientedBounds = {
-    min: cleanVec([sMinX, sMinY, sMinZ]),
-    max: cleanVec([sMaxX, sMaxY, sMaxZ]),
-  };
+  const stockOriented: OrientedBounds = {min: sMin, max: sMax};
   const stockSize: Vec3 = cleanVec([sMaxX - sMinX, sMaxY - sMinY, sMaxZ - sMinZ]);
 
-  const effectiveXY: OriginXY = isRoundStock(st.shape) ? 'centre' : setup.originXY;
+  const effectiveXY: OriginXY = isRoundStock(stock.shape) ? 'centre' : setup.originXY;
   let ox: number;
   let oy: number;
   switch (effectiveXY) {
@@ -648,7 +788,7 @@ export function evaluateSetup(setup: CamSetup, model: StepModel): EvaluatedSetup
 
   // Origin references override the stock-box choice for the axes they fix ([R182], [R183]).
   let originRefError: string | undefined;
-  let zeroAt = describeOrigin(setup);
+  let zeroAt = describeOrigin(setup, stock.shape);
   if (setup.originRefs && setup.originRefs.refs.length > 0) {
     const stockXY = describeOriginXY(effectiveXY);
     const stockZ = describeOriginZ(setup);
@@ -671,11 +811,6 @@ export function evaluateSetup(setup: CamSetup, model: StepModel): EvaluatedSetup
   ]);
 
   const originModel = orientedToModel(originOriented);
-  const stockCenterModel = orientedToModel([
-    (sMinX + sMaxX) / 2,
-    (sMinY + sMaxY) / 2,
-    (sMinZ + sMaxZ) / 2,
-  ]);
 
   const modelToWork = (p: Vec3): Vec3 => cleanVec([
     dot(p, uX) - originOriented[0],
@@ -690,15 +825,18 @@ export function evaluateSetup(setup: CamSetup, model: StepModel): EvaluatedSetup
 
   return {
     setup,
+    stock: es,
+    stockShape,
     basis,
     modelOriented,
     stockOriented,
+    stockCornersWork: es.cornersModel.map(modelToWork),
     originOriented,
     originModel,
-    stockCenterModel,
+    stockCenterModel: es.centerModel,
     stockSize,
-    stockDiameter,
-    stockInnerDiameter,
+    ...(upright ? {stockDiameter: es.diameter} : {}),
+    ...(upright && es.innerDiameter != undefined ? {stockInnerDiameter: es.innerDiameter} : {}),
     stockHeight: stockSize[2],
     workModelBounds: {
       min: cleanVec([mMin[0] - ox, mMin[1] - oy, mMin[2] - oz]),
@@ -713,4 +851,9 @@ export function evaluateSetup(setup: CamSetup, model: StepModel): EvaluatedSetup
     modelToWork,
     workToModel,
   };
+}
+
+/** Tight auto box stock (with `overrides`) whose top points along `setup`'s up axis (`+Z` for a face). */
+export function stockAlong(setup: CamSetup, overrides: Partial<CamStock> = {}): CamStock {
+  return {...defaultStock(), ...(setup.up.kind == 'axis' ? {axis: setup.up.axis} : {}), ...overrides};
 }

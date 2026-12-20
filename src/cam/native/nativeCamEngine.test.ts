@@ -38,6 +38,7 @@ import {
   canRunRequestNatively, extractFreeCadOpBodies, generateHybridRequest, generateNativeOp,
   isUndercutSlot, NATIVE_CAM_OPS,
 } from './nativeCamEngine';
+import {setSetupWithStock} from '../testSetupStock';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const occtImportJs = require('occt-import-js');
@@ -142,7 +143,7 @@ describe('Native TS/WASM CAM engine router ([R159])', () => {
       toolParams: n => toolMap[n]?.params,
     };
 
-    const s = setSetup(emptyPlan(model), {
+    const s = setSetupWithStock(emptyPlan(model), {
       name: 'Setup 1', upAxis: '-Y', stockShape: 'tube', stockInnerDiameterMm: 59.1,
       marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0,
     }, env);
@@ -150,7 +151,7 @@ describe('Native TS/WASM CAM engine router ([R159])', () => {
     if (!s.ok) return;
 
     // Locate bayonet recess floor (Z ≈ -10.2), undercut wall/floor faces, and top entry rim edges
-    const ev = evaluateSetup(s.plan.setups[0], model);
+    const ev = evaluateSetup(s.plan.setups[0], model, s.plan.stock);
     const workZ = (p: [number, number, number]) => {
       const uZ = ev.basis[2];
       return uZ[0] * p[0] + uZ[1] * p[1] + uZ[2] * p[2] - ev.originOriented[2];
@@ -486,7 +487,7 @@ describe('Same-setup IPW rest machining ([R159], [R153], [R121], [R147])', () =>
       toolType: name => Object.values(toolMap).find(t => t.name == name)?.type,
       toolParams: n => toolMap[n]?.params,
     };
-    const s = setSetup(emptyPlan(model), {
+    const s = setSetupWithStock(emptyPlan(model), {
       name: 'Setup 1', upAxis: '+Z', stockShape: 'box', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0,
     }, env);
     expect(s.ok).toBe(true);
@@ -541,7 +542,7 @@ describe('Same-setup IPW rest machining ([R159], [R153], [R121], [R147])', () =>
     expect(restSec).toBeLessThan(fullSec * 0.5);
 
     // 0 validator errors, 0 gouge, high in-tolerance % (R2 corners finished cleanly!)
-    const ev = evaluateSetup(s.plan.setups[0], model);
+    const ev = evaluateSetup(s.plan.setups[0], model, s.plan.stock);
     const stockBox = stockBoxForSetup(ev);
     const gm = buildModel(withRest.gcode, new Coordinate(0, 0, stockBox.top + 5));
     expect(validateProgram(withRest.gcode, gm, stockBox).filter(i => i.severity == 'error')).toEqual([]);
@@ -563,7 +564,7 @@ describe('Same-setup IPW rest machining ([R159], [R153], [R121], [R147])', () =>
       toolParams: n => toolMap[n]?.params,
     };
     // 2 mm top stock margin with Z0 at stock top: stockTop = 0, modelTop = -2, pocketFloor = -8
-    const s = setSetup(emptyPlan(model), {
+    const s = setSetupWithStock(emptyPlan(model), {
       name: 'Setup 1', upAxis: '+Z', stockShape: 'box', originZ: 'stock-top',
       marginSideMm: 3, marginTopMm: 2, marginBottomMm: 0,
     }, env);
@@ -640,7 +641,7 @@ describe('Same-setup IPW rest machining ([R159], [R153], [R121], [R147])', () =>
     expect(ctRest.gouge?.ok).toBe(true);
 
     // 4. Face -> Face on 4 mm top margin: Op 1 faces Z = 0..-2, Op 2 faces Z = 0..-4 -> skips Z = -2 and cuts ONLY Z = -4
-    const s4 = setSetup(emptyPlan(model), {
+    const s4 = setSetupWithStock(emptyPlan(model), {
       name: 'Setup 1', upAxis: '+Z', stockShape: 'box', originZ: 'stock-top',
       marginSideMm: 3, marginTopMm: 4, marginBottomMm: 0,
     }, env);
@@ -679,7 +680,7 @@ describe('Same-setup IPW rest machining ([R159], [R153], [R121], [R147])', () =>
       toolType: name => Object.values(toolMap).find(t => t.name == name)?.type,
       toolParams: n => toolMap[n]?.params,
     };
-    const s = setSetup(emptyPlan(model), {
+    const s = setSetupWithStock(emptyPlan(model), {
       name: 'Setup 1', upAxis: '+Z', stockShape: 'box', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0,
     }, env);
     expect(s.ok).toBe(true);
@@ -725,7 +726,7 @@ describe('Same-setup IPW rest machining ([R159], [R153], [R121], [R147])', () =>
     expect(restOp2.moves!).toBeLessThan(fullOp2.moves! * 0.65);
     expect(restSec).toBeLessThan(fullSec * 0.65);
 
-    const ev = evaluateSetup(s.plan.setups[0], model);
+    const ev = evaluateSetup(s.plan.setups[0], model, s.plan.stock);
     const stockBox = stockBoxForSetup(ev);
     const gm = buildModel(withRest.gcode, new Coordinate(0, 0, stockBox.top + 5));
     expect(validateProgram(withRest.gcode, gm, stockBox).filter(i => i.severity == 'error')).toEqual([]);
@@ -745,7 +746,7 @@ describe('Same-setup IPW rest machining ([R159], [R153], [R121], [R147])', () =>
       toolType: name => Object.values(toolMap).find(t => t.name == name)?.type,
       toolParams: n => toolMap[n]?.params,
     };
-    const s = setSetup(emptyPlan(model), {
+    const s = setSetupWithStock(emptyPlan(model), {
       name: 'Setup 1', upAxis: '+Z', stockShape: 'box', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0,
     }, env);
     expect(s.ok).toBe(true);

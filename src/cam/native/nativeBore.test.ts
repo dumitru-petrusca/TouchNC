@@ -31,7 +31,7 @@ import type {StockBox, StockMesh} from '../../toolpath/stockBox';
 import {simulateStock} from '../../toolpath/stockSim';
 import {validateProgram} from '../../toolpath/validate';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
-import {CamSetup, defaultSetup, evaluateSetup} from '../camSetup';
+import {CamSetup, CamStock, defaultSetup, evaluateSetup, stockAlong} from '../camSetup';
 import {boreArcFeedRate, generateNativeBore} from './nativeBore';
 import {assembleNativeProgram, getWorkFaces, loadManifold, NativeOpSuccess, toWorkPoint} from './nativeCamCommon';
 
@@ -315,16 +315,18 @@ function makeBossBlock(wasm: ManifoldToplevel, segs = 64) {
 
 // ------------------------------------------------------------------ Setup, op & verification helpers
 
-function setupFor(model: StepModel, opts?: Partial<CamSetup>): { payload: CamGenerateSetupPayload, stockBox: StockBox } {
+function setupFor(model: StepModel, opts?: Partial<CamSetup> & {stock?: Partial<CamStock>}): { payload: CamGenerateSetupPayload, stockBox: StockBox } {
   const base = defaultSetup('Setup 1');
-  const setup: CamSetup = {...base, ...opts, stock: {...base.stock, ...(opts?.stock ?? {})}};
-  const ev = evaluateSetup(setup, model);
+  const {stock: stockOpts, ...setupOpts} = opts ?? {};
+  const setup: CamSetup = {...base, ...setupOpts};
+  const stock = stockAlong(setup, {...stockOpts});
+  const ev = evaluateSetup(setup, model, stock);
   const payload: CamGenerateSetupPayload = {
     name: setup.name,
     wcs: setup.wcs,
     basis: ev.basis,
     originOriented: ev.originOriented,
-    stockShape: setup.stock.shape,
+    stockShape: stock.shape,
     stockInnerDiameterMm: ev.stockInnerDiameter,
     workStockBounds: ev.workStockBounds,
     workModelBounds: ev.workModelBounds,

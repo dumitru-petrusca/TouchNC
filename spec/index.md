@@ -52,8 +52,8 @@ yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
 Next U: 88
-Next R: 199
-Next E: 133
+Next R: 200
+Next E: 136
 Next F: 5
 Next N: 6
 Next C: 9
@@ -92,15 +92,16 @@ Next Q: 14
   optional colours, numbered B-rep faces with area/planarity/cylinder/adjacency metadata, and
   numbered B-rep edges with length/curve/incident-face metadata) plus overall axis-aligned bounds
 - def {MachiningPlan} = a named, ordered list of planned CAM operations for the loaded {StepModel}
-  (plan name, material, stock, notes and {CamSetup}s; per operation: id, name, type, setup, tool,
+  (plan name, material, stock note, notes, one shared stock ([R188]) and {CamSetup}s; per operation:
+  id, name, type, setup, tool,
   target faces and edges, and optional side, cut direction, depth, stepdown, stepover, stock to
   leave, spindle speed, feed and notes)
 - def {CamSetup} = a machining setup for the loaded {StepModel}: name, work offset (`G54`–`G59`, by position),
   orientation (the model direction or planar face that points up the machine's `+Z`, a rotation
-  about it, and an optional free tilt of `−45`–`45°` about the setup's X or Y axis), box, cylinder, or
-  tube stock (auto with margins, or a fixed size), and the work origin (`X0 Y0 Z0`): a stock-box
-  choice per axis, optionally overridden by origin references to model features plus an offset
-  ([R182])
+  about it, and an optional free tilt of `−45`–`45°` about the setup's X or Y axis), which places
+  the plan's shared stock ([R188], [R189]), and the work origin (`X0 Y0 Z0`): a stock-box choice per
+  axis, optionally overridden by origin references to model features plus an offset ([R182]); it
+  carries no stock of its own
 - def {NarrowNeckTool} = a program tool with a known flute length whose shank diameter (`TOOL_SD`)
   is smaller than its cutting diameter, e.g. a Woodruff, keyway or T-slot cutter
 - def {PinConfig} = an ESP32/FluidNC pin assignment (`NO_PIN`, `gpio.<n>`, `i2so.<n>`,
@@ -137,8 +138,9 @@ Next Q: 14
   bytes), plus in-memory per-file stock/simulation overrides; lifetime page session ([R40])
 - {manualPrefs}: active Manual tab operation, point-op parameters and conversational milling
   parameters persisted in `localStorage['touchnc.manual']` ([R66])
-- {camPlan}: {MachiningPlan} for the loaded STEP model, in memory only; emptied when the model is
-  cleared or another model is loaded ([R106])
+- {camPlan}: {MachiningPlan} for the loaded STEP model, with one stock in model coordinates shared by
+  its setups ([R188]), in memory only; emptied when the model is cleared or another model is loaded
+  ([R106])
 - {messagesLog}: ring buffer of up to 100 timestamped info, warning and error entries; lifetime page
   session ([R90])
 

@@ -2,11 +2,12 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {buildStepModel, OcctResult, StepModel} from '../step/stepModel';
 import {
-  computeBasis, defaultSetup, describeOrientation, describeOriginXY, evaluateSetup, formatStockSize, guessSetupForModel,
+  computeBasis, defaultSetup, defaultStock, describeOrientation, describeOriginXY, evaluateSetup, formatStockSize,
+  guessSetupForModel, guessStockForModel,
 } from './camSetup';
 import {
   addOperation, addSetupCopy, emptyPlan, PlanEnvironment, planForAgent, removeSetup, setOrigin, setPlan, setSetup,
-  setupForAgent,
+  setStock, setupForAgent,
 } from './machiningPlan';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -39,11 +40,11 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
     expect(s1.name).toBe('Setup 1');
     expect(s1.wcs).toBe('G54');
     expect(s1.up).toEqual({kind: 'axis', axis: '+Z'});
-    expect(s1.stock.shape).toBe('box');
+    expect(plan.stock).toEqual(defaultStock());
     expect(s1.originXY).toBe('centre');
     expect(s1.originZ).toBe('stock-top');
 
-    const ev = evaluateSetup(s1, roundedModel);
+    const ev = evaluateSetup(s1, roundedModel, plan.stock);
     expect(ev.stockSize[0]).toBeCloseTo(10, 3);
     expect(ev.stockSize[1]).toBeCloseTo(10, 3);
     expect(ev.stockSize[2]).toBeCloseTo(10, 3);
@@ -88,7 +89,7 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
       triangleCount: 0,
     };
     const guessedCyl = guessSetupForModel(cylYModel);
-    expect(guessedCyl.stock.shape).toBe('cylinder');
+    expect(guessStockForModel(cylYModel)).toMatchObject({shape: 'cylinder', axis: '+Y', mode: 'auto'});
     expect(guessedCyl.up).toEqual({kind: 'axis', axis: '+Y'});
     expect(guessedCyl.originXY).toBe('centre');
     expect(guessedCyl.originZ).toBe('stock-top');
@@ -116,10 +117,10 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
       ],
     };
     const guessedTube = guessSetupForModel(tubeYModel);
-    expect(guessedTube.stock.shape).toBe('tube');
+    expect(guessStockForModel(tubeYModel)).toMatchObject({shape: 'tube', axis: '+Y'});
     expect(guessedTube.up).toEqual({kind: 'axis', axis: '+Y'});
     expect(guessedTube.originXY).toBe('centre');
-    const evTubeAuto = evaluateSetup(guessedTube, tubeYModel);
+    const evTubeAuto = evaluateSetup(guessedTube, tubeYModel, guessStockForModel(tubeYModel));
     expect(evTubeAuto.stockDiameter).toBeCloseTo(40, 2);
     expect(evTubeAuto.stockInnerDiameter).toBeCloseTo(24, 2);
     expect(formatStockSize(evTubeAuto, false)).toBe('OD \u00d840.00 / ID \u00d824.00 \u00d7 20.00 mm');
@@ -144,17 +145,17 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
       triangleCount: 0,
     };
     const guessedBoxY = guessSetupForModel(boxYModel);
-    expect(guessedBoxY.stock.shape).toBe('box');
+    expect(guessStockForModel(boxYModel)).toMatchObject({shape: 'box', axis: '+Y'});
     expect(guessedBoxY.up).toEqual({kind: 'axis', axis: '+Y'});
     expect(guessedBoxY.originXY).toBe('centre');
   });
 
   test('[E51] [R113] cylinder stock auto-sizes to Ø14.14 x 10 mm with origin at centre of stock top', () => {
-    const r = setSetup(emptyPlan(), {name: 'Setup 1', stockShape: 'cylinder'}, env());
+    const r = setStock(emptyPlan(), {shape: 'cylinder'}, env());
     expect(r.ok).toBe(true);
     if (!r.ok) return;
 
-    const ev = evaluateSetup(r.setup!, roundedModel);
+    const ev = evaluateSetup(r.plan.setups[0], roundedModel, r.plan.stock);
     expect(ev.stockDiameter).toBeCloseTo(2 * Math.sqrt(50), 3);
     expect(ev.stockHeight).toBeCloseTo(10, 3);
     expect(formatStockSize(ev, false)).toBe('\u00d814.14 \u00d7 10.00 mm');
@@ -167,21 +168,20 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
     expect(w[2]).toBeCloseTo(0, 2);
 
     // fixed box and cylinder stock centred in XY with top = model top + marginTop
-    const fb = setSetup(emptyPlan(), {name: 'Setup 1', stockShape: 'box', lengthMm: 30, widthMm: 20, heightMm: 15, marginTopMm: 2}, env());
+    const fb = setStock(emptyPlan(), {shape: 'box', lengthMm: 30, widthMm: 20, heightMm: 15, marginTopMm: 2}, env());
     expect(fb.ok).toBe(true);
     if (!fb.ok) return;
-    const evFb = evaluateSetup(fb.setup!, roundedModel);
+    expect(fb.plan.stock.mode).toBe('fixed');
+    const evFb = evaluateSetup(fb.plan.setups[0], roundedModel, fb.plan.stock);
     expect(evFb.stockSize).toEqual([30, 20, 15]);
     // model top is at Z10, stock top at Z12 -> face #6 is at work Z-2
     expect(evFb.modelToWork(face6.centroid)[2]).toBeCloseTo(-2, 3);
 
     // fixed tube stock: OD 40 / ID 20 x 15 mm, centre origin
-    const tb = setSetup(emptyPlan(), {
-      name: 'Setup 1', stockShape: 'tube', diameterMm: 40, innerDiameterMm: 20, heightMm: 15,
-    }, env());
+    const tb = setStock(emptyPlan(), {shape: 'tube', diameterMm: 40, innerDiameterMm: 20, heightMm: 15}, env());
     expect(tb.ok).toBe(true);
     if (!tb.ok) return;
-    const evTb = evaluateSetup(tb.setup!, roundedModel);
+    const evTb = evaluateSetup(tb.plan.setups[0], roundedModel, tb.plan.stock);
     expect(evTb.stockDiameter).toBeCloseTo(40, 3);
     expect(evTb.stockInnerDiameter).toBeCloseTo(20, 3);
     expect(evTb.stockHeight).toBeCloseTo(15, 3);
@@ -189,14 +189,14 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
     expect(evTb.zeroAt).toBe('centre, stock top');
 
     // auto tube stock on a solid part without a bore defaults ID to half OD
-    const tbAuto = setSetup(emptyPlan(), {name: 'Setup 1', stockShape: 'tube'}, env());
+    const tbAuto = setStock(emptyPlan(), {shape: 'tube'}, env());
     expect(tbAuto.ok).toBe(true);
     if (!tbAuto.ok) return;
-    const evTbAuto = evaluateSetup(tbAuto.setup!, roundedModel);
+    const evTbAuto = evaluateSetup(tbAuto.plan.setups[0], roundedModel, tbAuto.plan.stock);
     expect(evTbAuto.stockInnerDiameter).toBeCloseTo(evTbAuto.stockDiameter! / 2, 3);
 
     // invalid tube stock: innerDiameterMm >= diameterMm and corner origin rejected
-    expect(setSetup(emptyPlan(), {name: 'Setup 1', stockShape: 'tube', diameterMm: 40, innerDiameterMm: 40}, env()).ok).toBe(false);
+    expect(setStock(emptyPlan(), {shape: 'tube', diameterMm: 40, innerDiameterMm: 40}, env()).ok).toBe(false);
     expect(setOrigin(tb.plan, {setup: 'Setup 1', xy: 'front-left'}, env()).ok).toBe(false);
   });
 
@@ -205,7 +205,7 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
     expect(r.ok).toBe(true);
     if (!r.ok) return;
 
-    const ev = evaluateSetup(r.setup!, roundedModel);
+    const ev = evaluateSetup(r.setup!, roundedModel, r.plan.stock);
     const face4 = roundedModel.faces[3];
     const face6 = roundedModel.faces[5];
     expect(ev.modelToWork(face4.centroid)[2]).toBeCloseTo(0, 3);
@@ -243,7 +243,7 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
         expect(r.ok).toBe(true);
         if (!r.ok) return;
         expect(r.plan.setups[0].originXY).toBe(xy);
-        const w6 = evaluateSetup(r.plan.setups[0], roundedModel).modelToWork(roundedModel.faces[5].centroid);
+        const w6 = evaluateSetup(r.plan.setups[0], roundedModel, r.plan.stock).modelToWork(roundedModel.faces[5].centroid);
         expect(w6[0]).toBeCloseTo(expected[0], 2);
         expect(w6[1]).toBeCloseTo(expected[1], 2);
         expect(w6[2]).toBeCloseTo(expected[2], 2);
@@ -257,7 +257,7 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
     expect(describeOriginXY('right')).toBe('right edge centre');
     expect(setOrigin(emptyPlan(), {setup: 'Setup 1', xy: 'back-top'}, env()).ok).toBe(false);
     // Round stock stays centre-only
-    const cyl = setSetup(emptyPlan(), {name: 'Setup 1', stockShape: 'cylinder'}, env());
+    const cyl = setStock(emptyPlan(), {shape: 'cylinder'}, env());
     expect(cyl.ok).toBe(true);
     if (!cyl.ok) return;
     expect(setOrigin(cyl.plan, {setup: 'Setup 1', xy: 'back'}, env()).ok).toBe(false);
@@ -278,7 +278,7 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
     expect(o1.ok).toBe(true);
     if (!o1.ok) return;
     plan = o1.plan;
-    const ev1 = evaluateSetup(plan.setups[0], roundedModel);
+    const ev1 = evaluateSetup(plan.setups[0], roundedModel, plan.stock);
     const w6 = ev1.modelToWork(roundedModel.faces[5].centroid);
     expect(w6[0]).toBeCloseTo(2.5, 2);
     expect(w6[1]).toBeCloseTo(5, 2);
@@ -291,13 +291,17 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
     // Setting Z origin while up is a face rejected
     expect(setOrigin(plan, {setup: 'Setup 2', z: 'stock-top'}, env()).ok).toBe(false);
     // Corner origin on cylinder stock rejected
-    const cyl = setSetup(plan, {name: 'Setup 2', stockShape: 'cylinder'}, env());
+    const cyl = setStock(plan, {shape: 'cylinder'}, env());
     expect(cyl.ok).toBe(true);
     if (!cyl.ok) return;
     expect(setOrigin(cyl.plan, {setup: 'Setup 2', xy: 'front-left'}, env()).ok).toBe(false);
 
     // Add an operation on Setup 1, then removing Setup 1 is refused
-    const withOp = addOperation(plan, {type: 'face', name: 'Top', toolNumber: 1, faceIds: [6]}, env());
+    // with two setups a new operation must name its setup ([R196])
+    const noSetup = addOperation(plan, {type: 'face', name: 'Top', toolNumber: 1, faceIds: [6]}, env());
+    expect(noSetup.ok).toBe(false);
+    if (!noSetup.ok) expect(noSetup.error).toContain('setup is required');
+    const withOp = addOperation(plan, {type: 'face', name: 'Top', setup: 'Setup 1', toolNumber: 1, faceIds: [6]}, env());
     expect(withOp.ok).toBe(true);
     if (!withOp.ok) return;
     plan = withOp.plan;
@@ -315,7 +319,8 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
     expect(copied.ok).toBe(true);
     if (!copied.ok) return;
     expect(copied.setup!.name).toBe('Setup 3');
-    const replaced = setPlan(copied.plan, {name: 'New', operations: [{type: 'face', toolNumber: 1}]}, env());
+    expect(setPlan(copied.plan, {name: 'New', operations: [{type: 'face', toolNumber: 1}]}, env()).ok).toBe(false);
+    const replaced = setPlan(copied.plan, {name: 'New', operations: [{type: 'face', setup: 'Setup 1', toolNumber: 1}]}, env());
     expect(replaced.ok).toBe(true);
     if (!replaced.ok) return;
     expect(replaced.plan.setups).toHaveLength(3);
@@ -438,29 +443,35 @@ describe('free setup tilt', () => {
     expectVec(cross, z);
   });
 
-  test('[E122] [R179] [R113] a block clamped 10\u00b0 off is square again with tilt Y 10\u00b0: tight box stock, vertical end face, axis-aligned work bounds', () => {
+  test('[E122] [R179] [R188] [R189] a block clamped 10\u00b0 off: the model-axis stock turns with it; tilt Y 10\u00b0 makes the end face vertical', () => {
     const model = blockModel(40, 20, 10, rotY(-10));
     const endFace = model.faces[3]; // +X end face, normal (cos 10\u00b0, 0, sin 10\u00b0)
     expectVec(endFace.normal as V3, [COS10, 0, SIN10]);
 
-    const untilted = evaluateSetup(defaultSetup('Setup 1'), model);
-    expect(untilted.stockSize[0]).toBeGreaterThan(40.5);
+    // tight auto box stock in model axes around the slanted block: 41.13 x 20 x 16.79 mm
+    const untilted = evaluateSetup(defaultSetup('Setup 1'), model, defaultStock());
+    expect(untilted.stock.size[0]).toBeCloseTo(40 * COS10 + 10 * SIN10, 3);
+    expect(untilted.stock.size[2]).toBeCloseTo(40 * SIN10 + 10 * COS10, 3);
+    expect(untilted.stockSize[0]).toBeCloseTo(41.13, 2);
 
     const setup = {...defaultSetup('Setup 1'), tilt: {axis: 'Y' as const, deg: 10}};
-    const ev = evaluateSetup(setup, model);
-    expect(ev.stockSize[0]).toBeCloseTo(40, 3);
+    const ev = evaluateSetup(setup, model, defaultStock());
+    // the same stock, turned 10\u00b0: its bounding box is 43.42 x 20 x 23.68 mm
+    expect(ev.stock.size).toEqual(untilted.stock.size);
+    expect(ev.stockSize[0]).toBeCloseTo(43.42, 2);
     expect(ev.stockSize[1]).toBeCloseTo(20, 3);
-    expect(ev.stockSize[2]).toBeCloseTo(10, 3);
+    expect(ev.stockSize[2]).toBeCloseTo(23.68, 2);
     expectVec(workDir(ev.basis, endFace.normal as V3), [1, 0, 0]);
-    // centre / stock top: the end face centroid is at work X20 Y0 Z-5
-    expectVec(ev.modelToWork(endFace.centroid) as V3, [20, 0, -5]);
+    // centre / stock top of the placed stock's bounding box: the end face centroid is at work X20 Y0 Z-11.84
+    expect(ev.zeroAt).toBe('centre, stock top');
+    const w = ev.modelToWork(endFace.centroid);
+    [20, 0, -11.84].forEach((x, k) => expect(w[k]).toBeCloseTo(x, 2));
+    const fl = evaluateSetup({...setup, originXY: 'front-left'}, model, defaultStock()).modelToWork(endFace.centroid);
+    [41.71, 10, -11.84].forEach((x, k) => expect(fl[k]).toBeCloseTo(x, 2));
     expectVec(ev.workToModel(ev.modelToWork(endFace.centroid)) as V3, endFace.centroid as V3);
-    // origins still pick the stock box of the tilted frame
-    const fl = evaluateSetup({...setup, originXY: 'front-left'}, model);
-    expectVec(fl.modelToWork(endFace.centroid) as V3, [40, 10, -5]);
 
     // rounded cube tilted Y 10\u00b0: the top face normal leans toward +X
-    const cubeEv = evaluateSetup({...defaultSetup('Setup 1'), tilt: {axis: 'Y', deg: 10}}, roundedModel);
+    const cubeEv = evaluateSetup({...defaultSetup('Setup 1'), tilt: {axis: 'Y', deg: 10}}, roundedModel, defaultStock());
     expectVec(workDir(cubeEv.basis, roundedModel.faces[5].normal as V3), [SIN10, 0, COS10]);
   });
 
@@ -469,7 +480,7 @@ describe('free setup tilt', () => {
     const res = setSetup(plan, {name: 'Setup 1', tiltAxis: 'Y', tiltDeg: 10}, env());
     if (!res.ok) throw new Error(res.error);
     expect(res.setup!.tilt).toEqual({axis: 'Y', deg: 10});
-    const agent = setupForAgent(res.setup!, roundedModel);
+    const agent = setupForAgent(res.setup!, roundedModel, res.plan.stock);
     expect(agent.tiltAxis).toBe('Y');
     expect(agent.tiltDeg).toBe(10);
     expect(agent.orientation).toBe('+Z \u00b7 tilt Y 10\u00b0');
@@ -495,7 +506,7 @@ describe('free setup tilt', () => {
     const zero = setSetup(dec.plan, {name: 'Setup 1', tiltDeg: 0}, env());
     if (!zero.ok) throw new Error(zero.error);
     expect(describeOrientation(zero.setup!)).toBe('+Z \u00b7 90\u00b0');
-    expect(setupForAgent(zero.setup!, roundedModel).tiltDeg).toBe(0);
+    expect(setupForAgent(zero.setup!, roundedModel, zero.plan.stock).tiltDeg).toBe(0);
 
     // Add setup copies the tilt (a deep copy)
     const added = addSetupCopy(dec.plan, 'Setup 1');
@@ -504,3 +515,61 @@ describe('free setup tilt', () => {
     expect(added.setup!.tilt).not.toBe(dec.setup!.tilt);
   });
 });
+
+describe('shared stock across setups ([R188], [R189])', () => {
+  test('[E131] [R189] [R188] every setup places the same stock: turned over it keeps its size, tilted it is the same block turned', () => {
+    const model = blockModel(40, 20, 10, p => p);  // X -20..20, Y -10..10, Z -10..0; face 1 is the bottom
+    const plan = emptyPlan(model);
+    expect(plan.stock).toMatchObject({shape: 'box', axis: '+Z'});
+    const s1 = evaluateSetup(plan.setups[0], model, plan.stock);
+    expect(s1.stockSize).toEqual([40, 20, 10]);
+
+    const s2 = setSetup(plan, {name: 'Setup 2', upAxis: '-Z'}, env(model));
+    if (!s2.ok) throw new Error(s2.error);
+    const ev2 = evaluateSetup(s2.setup!, model, s2.plan.stock);
+    expect(ev2.stockSize).toEqual([40, 20, 10]);
+    expect(formatStockSize(ev2, false)).toBe('40.00 \u00d7 20.00 \u00d7 10.00 mm');
+    // stock top of Setup 2 is the block's bottom face
+    expect(ev2.modelToWork(model.faces[0].centroid)[2]).toBeCloseTo(0, 6);
+    expect(ev2.workStockBounds.max[2]).toBeCloseTo(0, 6);
+
+    const tilted = setSetup(s2.plan, {name: 'Setup 2', tiltAxis: 'Y', tiltDeg: 10}, env(model));
+    if (!tilted.ok) throw new Error(tilted.error);
+    const evT = evaluateSetup(tilted.setup!, model, tilted.plan.stock);
+    expect(evT.stock.size).toEqual([40, 20, 10]);  // the same solid
+    expect(evT.stockSize[0]).toBeCloseTo(41.13, 2);
+    expect(evT.stockSize[1]).toBeCloseTo(20, 6);
+    expect(evT.stockSize[2]).toBeCloseTo(16.79, 2);
+    expect(evT.stockShape).toBe('box');
+    // its 8 corners in work coordinates span exactly the work bounding box
+    for (let k = 0; k < 3; k++) {
+      expect(Math.min(...evT.stockCornersWork.map(c => c[k]))).toBeCloseTo(evT.workStockBounds.min[k], 6);
+      expect(Math.max(...evT.stockCornersWork.map(c => c[k]))).toBeCloseTo(evT.workStockBounds.max[k], 6);
+    }
+  });
+
+  test('[E131] [R189] round stock stays round only while upright; lying down it acts as its bounding box with a centre origin', () => {
+    const cyl = setStock(emptyPlan(roundedModel), {shape: 'cylinder'}, env());
+    if (!cyl.ok) throw new Error(cyl.error);
+    const upright = evaluateSetup(cyl.plan.setups[0], roundedModel, cyl.plan.stock);
+    expect(upright.stockShape).toBe('cylinder');
+    expect(formatStockSize(upright, false)).toBe('\u00d814.14 \u00d7 10.00 mm');
+    const flipped = evaluateSetup({...cyl.plan.setups[0], up: {kind: 'axis', axis: '-Z'}}, roundedModel, cyl.plan.stock);
+    expect(flipped.stockShape).toBe('cylinder');
+
+    const side = setSetup(cyl.plan, {name: 'Setup 2', upAxis: '+X'}, env());
+    if (!side.ok) throw new Error(side.error);
+    const ev = evaluateSetup(side.setup!, roundedModel, side.plan.stock);
+    expect(ev.stockShape).toBe('box');
+    expect(ev.stockDiameter).toBeUndefined();
+    expect(ev.stockSize[0]).toBeCloseTo(10, 6);
+    expect(ev.stockSize[1]).toBeCloseTo(2 * Math.sqrt(50), 6);
+    expect(ev.stockSize[2]).toBeCloseTo(2 * Math.sqrt(50), 6);
+    expect(ev.zeroAt).toBe('centre, stock top');
+    // X0 Y0 at the centre of the bounding box: the cylinder axis lies along work X through it
+    const axisPoint = ev.modelToWork([5, 5, 5]);
+    expect(axisPoint[1]).toBeCloseTo(0, 6);
+    expect(setOrigin(side.plan, {setup: 'Setup 2', xy: 'front-left'}, env()).ok).toBe(false);
+  });
+});
+

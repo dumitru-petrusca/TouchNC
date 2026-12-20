@@ -29,7 +29,7 @@ import type {StockBox} from '../../toolpath/stockBox';
 import {simulateStock} from '../../toolpath/stockSim';
 import {validateProgram} from '../../toolpath/validate';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
-import {CamSetup, defaultSetup, evaluateSetup} from '../camSetup';
+import {CamSetup, CamStock, defaultSetup, evaluateSetup, stockAlong} from '../camSetup';
 import {
   assembleNativeProgram, crossSectionFromPolys, getWorkEdges, getWorkFaces, loadManifold, NativeOpSuccess,
   overhangShadowCrossSection, unionCrossSections,
@@ -204,20 +204,22 @@ function makeBossPlate() {
 
 // ------------------------------------------------------------------ Setup, tools & verification helpers
 
-function setupFromModel(model: StepModel, opts?: Partial<CamSetup>): { setup: CamGenerateSetupPayload, stockBox: StockBox } {
+function setupFromModel(model: StepModel, opts?: Partial<CamSetup> & {stock?: Partial<CamStock>}): { setup: CamGenerateSetupPayload, stockBox: StockBox } {
   const base = defaultSetup('Setup 1');
-  const s: CamSetup = {...base, ...opts, stock: {...base.stock, ...(opts?.stock ?? {})}};
-  const ev = evaluateSetup(s, model);
+  const {stock: stockOpts, ...setupOpts} = opts ?? {};
+  const s: CamSetup = {...base, ...setupOpts};
+  const stock = stockAlong(s, {...stockOpts});
+  const ev = evaluateSetup(s, model, stock);
   const setup: CamGenerateSetupPayload = {
     name: s.name, wcs: s.wcs, basis: ev.basis, originOriented: ev.originOriented,
-    stockShape: s.stock.shape, stockInnerDiameterMm: ev.stockInnerDiameter,
+    stockShape: stock.shape, stockInnerDiameterMm: ev.stockInnerDiameter,
     workStockBounds: ev.workStockBounds, workModelBounds: ev.workModelBounds,
   };
   const {min, max} = ev.workStockBounds;
   const stockBox: StockBox = {
     x0: min[0], y0: min[1], x1: max[0], y1: max[1], top: max[2], bottom: min[2],
-    ...(s.stock.shape == 'cylinder' || s.stock.shape == 'tube' ? {round: true} : {}),
-    ...(s.stock.shape == 'tube' && ev.stockInnerDiameter ? {inner: ev.stockInnerDiameter} : {}),
+    ...(stock.shape == 'cylinder' || stock.shape == 'tube' ? {round: true} : {}),
+    ...(stock.shape == 'tube' && ev.stockInnerDiameter ? {inner: ev.stockInnerDiameter} : {}),
   };
   return {setup, stockBox};
 }

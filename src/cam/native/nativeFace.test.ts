@@ -29,7 +29,7 @@ import type {StockBox, StockMesh} from '../../toolpath/stockBox';
 import {simulateStock} from '../../toolpath/stockSim';
 import {validateProgram} from '../../toolpath/validate';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
-import {CamSetup, defaultSetup, evaluateSetup} from '../camSetup';
+import {CamSetup, CamStock, defaultSetup, evaluateSetup, stockAlong} from '../camSetup';
 import {faceZLevels, generateNativeFace} from './nativeFace';
 import {
   assembleNativeProgram, crossSectionFromPolys, loadManifold, NativeOpResult, NativeOpSuccess, sliceWorkMeshAtZ,
@@ -177,16 +177,18 @@ function makeBlockWithRectPocket(L: number, W: number, H: number, pw: number, ph
 
 const MARGINS = {marginSideMm: 3, marginTopMm: 2, marginBottomMm: 0};
 
-function setupFromModel(model: StepModel, opts?: Partial<CamSetup>): { payload: CamGenerateSetupPayload, stockBox: StockBox } {
+function setupFromModel(model: StepModel, opts?: Partial<CamSetup> & {stock?: Partial<CamStock>}): { payload: CamGenerateSetupPayload, stockBox: StockBox } {
   const base = defaultSetup('Setup 1');
-  const setup: CamSetup = {...base, ...opts, stock: {...base.stock, ...(opts?.stock ?? {})}};
-  const ev = evaluateSetup(setup, model);
+  const {stock: stockOpts, ...setupOpts} = opts ?? {};
+  const setup: CamSetup = {...base, ...setupOpts};
+  const stock = stockAlong(setup, {...stockOpts});
+  const ev = evaluateSetup(setup, model, stock);
   const payload: CamGenerateSetupPayload = {
     name: setup.name,
     wcs: setup.wcs,
     basis: ev.basis,
     originOriented: ev.originOriented,
-    stockShape: setup.stock.shape,
+    stockShape: stock.shape,
     stockInnerDiameterMm: ev.stockInnerDiameter,
     workStockBounds: ev.workStockBounds,
     workModelBounds: ev.workModelBounds,
@@ -195,8 +197,8 @@ function setupFromModel(model: StepModel, opts?: Partial<CamSetup>): { payload: 
   const stockBox: StockBox = {
     x0: min[0], y0: min[1], x1: max[0], y1: max[1],
     top: max[2], bottom: min[2],
-    ...(setup.stock.shape == 'cylinder' || setup.stock.shape == 'tube' ? {round: true} : {}),
-    ...(setup.stock.shape == 'tube' && ev.stockInnerDiameter ? {inner: ev.stockInnerDiameter} : {}),
+    ...(stock.shape == 'cylinder' || stock.shape == 'tube' ? {round: true} : {}),
+    ...(stock.shape == 'tube' && ev.stockInnerDiameter ? {inner: ev.stockInnerDiameter} : {}),
   };
   return {payload, stockBox};
 }

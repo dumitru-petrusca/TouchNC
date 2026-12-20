@@ -80,8 +80,8 @@ export class SetupOriginPanel {
       this.planFor = undefined;
       return undefined;
     }
-    if (this.planFor !== a.setup || !this.plan) {
-      const plan = buildProbePlan(a.setup, a.model);
+    if (this.planFor !== a || !this.plan) {
+      const plan = buildProbePlan(a.setup, a.model, a.stock);
       if (!this.plan || plan.key != this.plan.key) {
         // the steps changed: earlier touches no longer apply ([R186])
         this.touches = plan.steps.map(() => []);
@@ -89,7 +89,7 @@ export class SetupOriginPanel {
         this.hint = '';
       }
       this.plan = plan;
-      this.planFor = a.setup;
+      this.planFor = a;
     }
     return this.plan;
   }
@@ -321,7 +321,7 @@ export class SetupOriginPanel {
 }
 
 function zeroText(a: ActiveCamSetup): string {
-  return evaluateSetup(a.setup, a.model).zeroAt;
+  return evaluateSetup(a.setup, a.model, a.stock).zeroAt;
 }
 
 function signed(v: number, digits: number): string {

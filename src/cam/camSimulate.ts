@@ -297,7 +297,7 @@ export function summarizeSimulation(
     setup,
     ok: true,
     stock: {
-      shape: outcome.evalSetup.setup.stock.shape,
+      shape: outcome.evalSetup.stockShape,
       xMm: [r2(sb.x0), r2(sb.x1)],
       yMm: [r2(sb.y0), r2(sb.y1)],
       zMm: [r2(sb.bottom), r2(sb.top)],

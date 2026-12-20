@@ -195,7 +195,7 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     download.click();
     const bytes = await readBlob(blob!);
     expect(latin1(bytes)).toContain('/* TOUCHNC-CAM v1');
-    expect(latin1(bytes)).toContain('"name":"Ball pocket"');
+    expect(latin1(bytes).replace(/\r?\n/g, '')).toContain('"name":"Ball pocket"');
     expect(Buffer.from(stripCamBlock(bytes)).equals(Buffer.from(ROUNDED))).toBe(true);
 
     (document.getElementById('step-clear') as HTMLButtonElement).click();
@@ -235,8 +235,8 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (2)');
     // the renumbered plan is embedded in the saved session copy
     expect(savedSession).toBeTruthy();
-    expect(latin1(savedSession.bytes)).toContain('"number":4');
-    expect(latin1(savedSession.bytes)).not.toContain('"number":3');
+    expect(latin1(savedSession.bytes).replace(/\r?\n/g, '')).toContain('"number":4');
+    expect(latin1(savedSession.bytes).replace(/\r?\n/g, '')).not.toContain('"number":3');
 
     // Overwrite T3
     processTools('[TOOLS:3,3mm drill,0;4,--,0]');
@@ -293,12 +293,12 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     expect(bridge.writeStep).toHaveBeenCalledTimes(1);
     const [p, bytes] = bridge.writeStep.mock.calls[0] as unknown as [string, Uint8Array];
     expect(p).toBe('/cad/rounded-cube.step');
-    expect(latin1(bytes)).toContain('"shape":"tube"');
+    expect(latin1(bytes).replace(/\r?\n/g, '')).toContain('"shape":"tube"');
     expect(Buffer.from(stripCamBlock(bytes)).equals(Buffer.from(ROUNDED))).toBe(true);
     // the session copy has the latest plan and the original path
     const session = (bridge.saveSession.mock.calls.at(-1) as any[])[0];
     expect(session).toMatchObject({fileName: 'rounded-cube.step', source: 'local', sourcePath: '/cad/rounded-cube.step', pendingSave: false});
-    expect(latin1(session.bytes)).toContain('"shape":"tube"');
+    expect(latin1(session.bytes).replace(/\r?\n/g, '')).toContain('"shape":"tube"');
   });
 
   test('[R141] [I1] an SD file is saved on close only once the machine is idle: temp upload, delete, rename', async () => {
@@ -346,7 +346,7 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
       'GET /upload?action=rename&filename=part.step.touchnc.tmp&path=%2Fjobs%2F&newname=part.step',
     ]);
     expect(uploaded!.name).toBe('/jobs/part.step.touchnc.tmp');
-    expect(latin1(sdFile)).toContain('"shape":"tube"');
+    expect(latin1(sdFile).replace(/\r?\n/g, '')).toContain('"shape":"tube"');
     expect(Buffer.from(stripCamBlock(sdFile)).equals(Buffer.from(ROUNDED))).toBe(true);
   });
 
@@ -373,7 +373,7 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     const [writtenPath, bytes] = bridge.writeStep.mock.calls[0] as unknown as [string, Uint8Array];
     expect(writtenPath).toBe('/cad/rounded-cube.step');
     expect(latin1(bytes)).toContain('/* TOUCHNC-CAM v1');
-    expect(latin1(bytes)).toContain('"shape":"tube"');
+    expect(latin1(bytes).replace(/\r?\n/g, '')).toContain('"shape":"tube"');
     expect(Buffer.from(stripCamBlock(bytes)).equals(Buffer.from(ROUNDED))).toBe(true);
   });
 
@@ -409,7 +409,7 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     expect(dbx.upload).toHaveBeenCalledTimes(1);
     const [p, bytes, rev] = dbx.upload.mock.calls[0];
     expect([p, rev]).toEqual(['/CAM/Part.step', 'r0']);
-    expect(latin1(bytes)).toContain('"shape":"tube"');
+    expect(latin1(bytes).replace(/\r?\n/g, '')).toContain('"shape":"tube"');
     expect(Buffer.from(stripCamBlock(bytes)).equals(Buffer.from(ROUNDED))).toBe(true);
     expect(bridge.saveSession.mock.calls.at(-1)![0]).toMatchObject({source: 'dropbox', sourcePath: '/CAM/Part.step', rev: 'r1', pendingSave: false});
   });
