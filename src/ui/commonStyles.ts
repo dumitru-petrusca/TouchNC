@@ -219,7 +219,7 @@ export const floatingButtonClass = cssClass("floatingButton", css`
 
 export const navRowClass = cssClass("navRow", css`
   display: grid;
-  grid-template-columns: 1fr auto auto 1.05fr 1.15fr 5.9fr 1.15fr 1.9fr 1.9fr 3.2fr 1fr;
+  grid-template-columns: 1fr auto 1.05fr 1.15fr 5.9fr 1.15fr 1.9fr 1.9fr 3.2fr 1fr;
   gap: 10px;
   width: 100%;
   max-width: 100%;
