@@ -26,9 +26,17 @@
   - [E52] ([R115]): a `contour` operation using `New · 6mm flat 3FL` resolves diameter `6 mm` and
     generates; one using `custom endmill` (no diameter) returns an error naming the operation.
 - [R116] In the Electron desktop app, the CAM top bar (`#cam-file-bar`, right-aligned) shows a
-  `Generate G-code` button (`#cam-plan-generate`, disabled with no `face`, `adaptive`, `contour`,
-  `pocket`, `slot`, `chamfer`, `drill`, `spot_drill` or `bore` operations, hidden outside Electron).
-  Tapping it generates the supported operations with the native TS/WASM engine ([R159]); the FreeCAD
+  `Generate G-code` button (`#cam-plan-generate`, hidden outside Electron) that generates ONE
+  program for the active setup (the one selected in the `Setup` sub-tab picker, [R109]): only that
+  setup's supported operations, tools and work offset. With more than one setup its title names the
+  target (`Generate G-code for Setup 2 and open in Program`) and the file name gets the setup name as
+  suffix (`/<plan>_<setup>.nc`, e.g. `/Body_Setup_2.nc`; one setup keeps `/<plan>.nc`). It is
+  disabled when the active setup has no supported operation (title `<setup> has no supported
+  operations to generate; select another setup`, or the add-an-operation hint when the plan has
+  none). Operations of several setups are never concatenated into one program: each setup is a
+  separate complete program with its own safe start and end, so the operator re-fixtures the part
+  between setups; a generation request spanning setups is refused with an error.
+  Tapping it generates the setup's supported operations with the native TS/WASM engine ([R159]); the FreeCAD
   reference backend (`engine: 'freecad'`) instead sends the loaded STEP bytes, active {CamSetup}
   transform/stock/origin/WCS, and supported operations over Electron IPC (`cam:generate-gcode`) to
   `scripts/touchnc_cam.py` run by `freecadcmd` (only operations missing from the [R133] toolpath
@@ -40,7 +48,7 @@
   `G4 P3` spindle spin-up dwell when starting a stopped spindle, sub-surface rapids converted to
   `G1`, diagonal retracts split, TouchNC `(STOCK …)`, `(tool name)` and `(TOOL …)` comments, safe
   end `G90 G0 Z<stockTop+25>` / `M9` / `M5` / `M30`. Before generating, TouchNC ensures the tool
-  table has been read and compares every tool the program uses with its slot in {tools}: when every
+  table has been read and compares every tool the program (that setup) uses with its slot in {tools}: when every
   program tool matches the tool in its slot (same geometry and material; cosmetic names ignored),
   the tool table and all measured length offsets are left untouched (unused slots are kept too);
   when at least one program tool is missing from the table or differs and any tool currently has a
@@ -54,13 +62,17 @@
   Timing: native generation runs in the renderer (milliseconds to a few hundred ms per operation);
   the FreeCAD backend uses asynchronous Electron IPC with a `300 s` timeout; the button shows
   `Generating…` while in flight.
-  Order: operations emit in plan order, using each operation's setup coordinates and work offset.
+  Order: the active setup's operations emit in plan order, in its coordinates and work offset.
   Overlap: one generation in flight at a time; disabled while {ProgramLocked} ([I1]).
   Failure: a missing tool diameter, a refused target, an empty toolpath, or (FreeCAD backend) a
   missing `freecadcmd` or timeout displays an inline error on [U68] without leaving the CAM tab.
   - [E53] ([R116]): generating a `contour` plan on `rounded-cube.step` with a `3mm flat` tool
     produces valid FluidNC G-code (0 validator errors, `(STOCK …)` and `(TOOL …)` comments, no
     `G43 H`), switches to `Program`, and displays the toolpath and simulated stock.
+  - [E120] ([R116]): plan `Body` with `Setup 1` (`G54`) and `Setup 2` (`G55`) and operations in
+    both: with `Setup 2` active, `Generate G-code` sends only Setup 2's operations and tools, loads
+    `/Body_Setup_2.nc` starting `G0 G55 …` and ending `M5` / `M30`; generating both setups' operations
+    in one request is refused (no concatenated program); a single-setup plan keeps `/<plan>.nc`.
 - [R117] `PlanTool` supports optional `fluteLengthMm` (parsed from names such as `12mm woodruff 4mm`
   or `12x4 woodruff`, or given as `toolFluteLengthMm`) and `shankDiameterMm` (`toolShankDiameterMm`,
   default `min(diameterMm / 2, 8)` for `WOODRUFF`). `slot` operations accept an optional clear

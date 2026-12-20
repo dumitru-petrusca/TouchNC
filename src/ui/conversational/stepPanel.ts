@@ -46,7 +46,7 @@ import {
 import {
   buildContourRequests, cachedSetupVerification, CamGenerateOpResult, generateContourGCode, getCamBridge,
   mismatchedProgramTools, opContextOps, OpSimOutcome, ProgramToolMismatch, programToolsFromRequests, requestKey,
-  SetupCheckResults, setupOperations, setupVerifyKey, simulatePlanOperations, SUPPORTED_GENERATE_TYPES,
+  SetupCheckResults, setupOperations, setupPlan, setupVerifyKey, simulatePlanOperations, SUPPORTED_GENERATE_TYPES,
 } from '../../cam/camGenerator';
 import {canRunRequestNatively, generateNativeRequest} from '../../cam/native/nativeCamEngine';
 import {buildDeviations, planDeviation} from '../../cam/camDeviation';
@@ -1627,6 +1627,7 @@ export class StepPanel {
     this.syncSetupOverlay();
     this.renderSetup();
     this.renderFaceInfo();
+    this.updateGenerateButton();  // Generate targets the active setup ([R116])
   }
 
   private syncSetupOverlay() {
@@ -2343,10 +2344,16 @@ export class StepPanel {
 
     this.generateBtn.style.display = hasBridge ? '' : 'none';
     this.generateBtn.textContent = this.generating ? 'Generating\u2026' : 'Generate G-code';
-    this.generateBtn.title = hasSupported
-        ? 'Generate G-code and open in Program'
-        : 'Add a face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to generate G-code';
-    this.generateBtn.disabled = this.generating || this.verifying || !hasSupported || !this.model || !this.stepBytes || machineLocked();
+    // One program per setup: Generate targets the active setup only ([R116], [E120])
+    const genSetup = this.activeSetup()?.name ?? '';
+    const multiSetup = this.plan.setups.length > 1;
+    const genSupported = setupOperations(this.plan, genSetup).length > 0;
+    this.generateBtn.title = genSupported
+        ? (multiSetup ? `Generate G-code for ${genSetup} and open in Program` : 'Generate G-code and open in Program')
+        : hasSupported
+            ? `${genSetup} has no supported operations to generate; select another setup`
+            : 'Add a face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to generate G-code';
+    this.generateBtn.disabled = this.generating || this.verifying || !genSupported || !this.model || !this.stepBytes || machineLocked();
   }
 
   /** On-demand deviation analysis (gouge + leftover) for every setup with supported operations ([R146]). */
@@ -2418,11 +2425,18 @@ export class StepPanel {
       }
     }
 
+    // One program per setup ([R116]): only the active setup's operations, tools and work offset.
+    const setupName = this.activeSetup().name;
+    const plan = setupPlan(this.plan, setupName);
+    if (setupOperations(plan, setupName).length == 0) {
+      return;
+    }
+
     // Check program tools against the controller's tool table before generating ([R116]):
     // if every program tool matches its slot's geometry and material, preserve the table and all measured offsets;
     // if any tool is missing or different, warn before replacing the table when offsets exist.
     let shouldReplaceTools = true;
-    const prebuilt = buildContourRequests(this.plan, this.model, this.stepBytes);
+    const prebuilt = buildContourRequests(plan, this.model, this.stepBytes);
     if (prebuilt.ok) {
       const plannedTools = programToolsFromRequests(prebuilt.requests);
       const mismatches = mismatchedProgramTools(plannedTools, stepToolTable);
@@ -2440,7 +2454,6 @@ export class StepPanel {
     this.renderPlan();
     void this.planFile?.flush('generate');  // SD files are saved on Generate, without waiting ([R141])
 
-    const plan = this.plan;
     const model = this.model;
     const outcome = await generateContourGCode(plan, model, this.stepBytes);
     this.generating = false;
@@ -2461,7 +2474,7 @@ export class StepPanel {
     const skippedCount = outcome.operations.filter(o => o.status == 'skipped').length;
     const secs = outcome.seconds != undefined ? ` in ${outcome.seconds.toFixed(1)} s` : '';
     const skipNote = skippedCount > 0 ? ` (${skippedCount} skipped)` : '';
-    const info = `Generated ${okCount} ${okCount == 1 ? 'op' : 'ops'}${skipNote}${secs}`;
+    const info = `Generated ${okCount} ${okCount == 1 ? 'op' : 'ops'}${plan.setups.length > 1 ? ` for ${setupName}` : ''}${skipNote}${secs}`;
     this.planStatus = {kind: 'info', text: info};
     messages.info(`CAM: ${info} \u2192 ${outcome.fileName}`);
     if (shouldReplaceTools && outcome.tools.length > 0) {

@@ -18,7 +18,8 @@
   verification rows already cached for the setup ([R127], [R135], [R146]) remain shown on the cards.
   Results are cached per selection by content ([R135]; shared with `simulate_operations`, [R123])
   and generated through the [R133] toolpath cache; superseded requests are not shown.
-  `Generate G-code` ([R116]) always generates the full plan regardless of card selection.
+  `Generate G-code` ([R116]) always generates the active setup's full operation list regardless of
+  card selection.
   - [E56] ([R119]): tapping card 1 (`contour`) in Electron generates its G-code, hides the STEP
     model, and displays its simulated stock with toolpath lines hidden by default; tapping card 2
     adds it to the selection and simulates both operations together; toggling `Toolpath` shows/hides

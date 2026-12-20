@@ -23,7 +23,7 @@ import {spawnSync} from 'child_process';
 import {buildStepModel, OcctResult, StepModel, traceEdgeContour} from '../step/stepModel';
 import {buildModel} from '../toolpath/gcodeModel';
 import {validateProgram} from '../toolpath/validate';
-import {buildContourRequests, generateContourGCode, mergeGougeReports, mismatchedProgramTools, simulatePlanOperation, simulatePlanOperations, stockBoxForSetup, TouchNcCamBridge} from './camGenerator';
+import {buildContourRequests, generateContourGCode, mergeGougeReports, mismatchedProgramTools, setupPlan, simulatePlanOperation, simulatePlanOperations, stockBoxForSetup, TouchNcCamBridge} from './camGenerator';
 import {addOperation, emptyPlan, parseToolDimensions, PlanEnvironment, setPlan, setSetup} from './machiningPlan';
 import {toolTypeFromName} from './camTools';
 
@@ -134,7 +134,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     expect(explicitBuilt.requests[0].operations[0]).toMatchObject({side: 'inside', cutDirection: 'conventional'});
   });
 
-  test('[R159] [R116] merges multi-setup contour jobs and reports bridge errors cleanly', async () => {
+  test('[E120] [R116] [R159] generates one complete program per setup and never concatenates setups', async () => {
     const s2 = setSetup(emptyPlan(), {name: 'Setup 2', upFaceId: 4, wcs: 'G55'}, env());
     expect(s2.ok).toBe(true);
     if (!s2.ok) return;
@@ -143,6 +143,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
       operations: [
         {type: 'contour', name: 'Op 1', setup: 'Setup 1', toolNumber: 1},
         {type: 'contour', name: 'Op 2', setup: 'Setup 2', toolNumber: 1},
+        {type: 'contour', name: 'Op 3', setup: 'Setup 1', toolNumber: 1},
       ],
     }, env());
     expect(p.ok).toBe(true);
@@ -154,29 +155,52 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
         calls.push(req.setup.wcs);
         return {
           ok: true,
-          gcode: `(STOCK L=14.000 W=14.000 H=11.000)\nG21\n${req.setup.wcs}\nG0 Z5.000\nM5\nM30\n`,
+          gcode: `(STOCK L=14.000 W=14.000 H=11.000)\nG0 ${req.setup.wcs} G17 G21 G40 G90 G94\nG0 Z5.000\nM9\nM5\nM30\n`,
           operations: req.operations.map(o => ({id: o.id, name: o.name, status: 'ok', moves: 10})),
           seconds: 0.5,
         };
       },
     };
-    const res = await generateContourGCode(p.plan, roundedModel, roundedBytes, mockBridge);
-    expect(res.ok).toBe(true);
-    expect(calls).toEqual(['G54', 'G55']);
-    expect(res.fileName).toBe('/Two_setups.nc');
-    expect(res.gcode.match(/\(STOCK /g)).toHaveLength(1);
-    expect(res.gcode.match(/^M30$/gm)).toHaveLength(1);
+    // Operations of several setups are refused (never one concatenated program)
+    const mixed = await generateContourGCode(p.plan, roundedModel, roundedBytes, mockBridge);
+    expect(mixed.ok).toBe(false);
+    expect(mixed.error).toContain('one setup at a time');
+    expect(mixed.gcode).toBe('');
+    expect(calls).toEqual([]);
 
-    // No bridge (plain browser): every op type is native now, so the plan generates without FreeCAD ([R159])
-    const noBridge = await generateContourGCode(p.plan, roundedModel, roundedBytes, undefined);
+    // Setup 2 alone: only its operation, its WCS, a complete program ending M5/M30, file suffixed
+    const res = await generateContourGCode(setupPlan(p.plan, 'Setup 2'), roundedModel, roundedBytes, mockBridge);
+    expect(res.ok).toBe(true);
+    expect(calls).toEqual(['G55']);
+    expect(res.operations.map(o => o.name)).toEqual(['Op 2']);
+    expect(res.fileName).toBe('/Two_setups_Setup_2.nc');
+    expect(res.gcode).toContain('G0 G55');
+    expect(res.gcode).not.toContain('G54');
+    expect(res.gcode.trim().split('\n').slice(-2)).toEqual(['M5', 'M30']);
+
+    // Setup 1's non-contiguous ops form ONE request/program
+    const built = buildContourRequests(setupPlan(p.plan, 'Setup 1'), roundedModel, roundedBytes);
+    expect(built.ok && built.requests.map(r => r.operations.map(o => o.name))).toEqual([['Op 1', 'Op 3']]);
+
+    // No bridge (plain browser): the native engine generates Setup 2 without FreeCAD ([R159])
+    const noBridge = await generateContourGCode(setupPlan(p.plan, 'Setup 2'), roundedModel, roundedBytes, undefined);
     expect(noBridge.ok).toBe(true);
     expect(noBridge.gcode.match(/\(STOCK /g)).toHaveLength(1);
-    expect(noBridge.gcode.match(/^M30$/gm)).toHaveLength(1);
-    expect(noBridge.gcode).toContain('G55');
+    expect(noBridge.gcode).toMatch(/^G0 G55 /m);
+    expect(noBridge.gcode).not.toContain('G54');
+    expect(noBridge.gcode.trim().split('\n').slice(-2)).toEqual(['M5', 'M30']);
     // ... while the FreeCAD reference engine still needs the Electron bridge
-    const noBridgeRef = await generateContourGCode(p.plan, roundedModel, roundedBytes, undefined, {engine: 'freecad'});
+    const noBridgeRef = await generateContourGCode(setupPlan(p.plan, 'Setup 2'), roundedModel, roundedBytes, undefined, {engine: 'freecad'});
     expect(noBridgeRef.ok).toBe(false);
     expect(noBridgeRef.error).toContain('Electron');
+
+    // A single-setup plan keeps the plain plan name
+    const single = setPlan(emptyPlan(), {name: 'One setup', operations: [{type: 'contour', name: 'Op 1', toolNumber: 1}]}, env());
+    expect(single.ok).toBe(true);
+    if (!single.ok) return;
+    const one = await generateContourGCode(single.plan, roundedModel, roundedBytes, mockBridge);
+    expect(one.ok).toBe(true);
+    expect(one.fileName).toBe('/One_setup.nc');
   });
 
   test('[R116] mismatchedProgramTools compares geometry and material while ignoring cosmetic name differences', () => {

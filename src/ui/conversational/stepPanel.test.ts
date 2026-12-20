@@ -807,6 +807,83 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     }
   });
 
+  test('[E120] [R116] Generate G-code generates only the active setup, suffixing the file name with the setup', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : n == 2 ? '2mm flat 2FL' : '--';
+    setStepParserForTests(async () => roundedOcctResult);
+    (loadGeneratedGCode as jest.Mock).mockClear();
+    selectTabMock.mockClear();
+
+    const genMock = jest.fn(async (req: any): Promise<any> => ({
+      ok: true,
+      gcode: `(STOCK L=10.000 W=10.000 H=10.000)\nG0 ${req.setup.wcs} G17 G21 G40 G90 G94\nM9\nM5\nM30\n`,
+      operations: req.operations.map((o: any) => ({id: o.id, name: o.name, status: 'ok', moves: 12})),
+      seconds: 0.4,
+    }));
+    (window as any).touchncCam = {generateGCode: genMock};
+
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      calls++;
+      const steps = calls == 1
+          ? [{type: 'function_call', id: 's1', name: 'set_setup', arguments: {name: 'Setup 2', upFaceId: 4, wcs: 'G55'}}]
+          : calls == 2
+              ? [{type: 'function_call', id: 's2', name: 'set_plan', arguments: {
+                name: 'Body',
+                operations: [
+                  {type: 'contour', name: 'Top contour', setup: 'Setup 1', toolNumber: 1},
+                  {type: 'pocket', name: 'Flip pocket', setup: 'Setup 2', toolNumber: 2, faceIds: [6]},
+                ],
+              }}]
+              : [{type: 'model_output', content: [{type: 'text', text: 'Two setups ready.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `ms${calls}`, steps})};
+    }) as any;
+
+    try {
+      mountCam();
+      const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+      const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+      Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+      Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+      fileInput.dispatchEvent(new Event('change'));
+      for (let i = 0; i < 3; i++) await flush();
+
+      const input = document.getElementById('cam-chat-input') as HTMLTextAreaElement;
+      input.value = 'Plan both sides';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 8; i++) await flush();
+
+      // Activate Setup 2 in the Setup sub-tab picker: Generate now targets it
+      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      const sel = document.getElementById('cam-setup-select') as HTMLSelectElement;
+      sel.value = 'Setup 2';
+      sel.dispatchEvent(new Event('change'));
+      const genBtn = document.getElementById('cam-plan-generate') as HTMLButtonElement;
+      expect(genBtn.title).toBe('Generate G-code for Setup 2 and open in Program');
+      expect(genBtn.disabled).toBe(false);
+      genBtn.click();
+      for (let i = 0; i < 4; i++) await flush();
+
+      expect(genMock).toHaveBeenCalledTimes(1);
+      const req = (genMock.mock.calls as any[][])[0][0];
+      expect(req.setup).toMatchObject({name: 'Setup 2', wcs: 'G55'});
+      expect(req.operations.map((o: any) => o.name)).toEqual(['Flip pocket']);
+      expect(req.tools.map((t: any) => t.number)).toEqual([2]);
+      expect(selectTabMock).toHaveBeenCalledWith(TAB_PROGRAM);
+      expect(loadGeneratedGCode).toHaveBeenCalledWith('/Body_Setup_2.nc', expect.stringContaining('G0 G55'), true);
+      expect(document.getElementById('cam-plan-status')!.textContent).toContain('for Setup 2');
+
+      // Setup 1 active -> its own program and file
+      sel.value = 'Setup 1';
+      sel.dispatchEvent(new Event('change'));
+      expect(genBtn.title).toBe('Generate G-code for Setup 1 and open in Program');
+    } finally {
+      globalThis.fetch = origFetch;
+      delete (window as any).touchncCam;
+    }
+  });
+
   test('[E36] [R96] rejects non-STEP local files and parse failures with an alert badge and error log', async () => {
     setStepParserForTests(async () => ({success: false, meshes: []}));
     mountCam();

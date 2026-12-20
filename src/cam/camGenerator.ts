@@ -437,7 +437,7 @@ export function buildContourRequests(
     });
   }
 
-  // Group contiguous operations by setup so each setup uses its own work coordinate transform.
+  // One request per setup (plan order within it) so each setup uses its own work coordinate transform.
   const groups: Array<{ setupName: string, ops: CamGenerateOpPayload[] }> = [];
   const skipped: CamGenerateOpResult[] = [];
   for (const op of plan.operations) {
@@ -446,9 +446,9 @@ export function buildContourRequests(
       continue;
     }
     const payload = opPayloads.get(op.id)!;
-    const last = groups[groups.length - 1];
-    if (last && last.setupName == op.setup) {
-      last.ops.push(payload);
+    const group = groups.find(g => g.setupName == op.setup);
+    if (group) {
+      group.ops.push(payload);
     } else {
       groups.push({setupName: op.setup, ops: [payload]});
     }
@@ -485,12 +485,20 @@ export function buildContourRequests(
   return {ok: true, requests, skipped};
 }
 
-export function generatedFileName(plan: MachiningPlan, model: StepModel): string {
-  const base = (plan.name || model.fileName.replace(/\.(step|stp)$/i, '') || 'cam-plan')
-      .replace(/[^a-zA-Z0-9._-]+/g, '_')
-      .replace(/^_+|_+$/g, '')
-      .slice(0, 48) || 'cam-plan';
-  return `/${base}.nc`;
+/**
+ * File name of a generated program ([R116]): the plan (or STEP) name, suffixed with the setup name
+ * when the plan has more than one setup (e.g. `/Body_Setup_2.nc`).
+ */
+export function generatedFileName(plan: MachiningPlan, model: StepModel, setupName?: string): string {
+  const clean = (s: string) => s.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
+  const base = clean(plan.name || model.fileName.replace(/\.(step|stp)$/i, '') || 'cam-plan').slice(0, 48) || 'cam-plan';
+  const suffix = setupName != undefined && plan.setups.length > 1 ? clean(setupName).slice(0, 32) : '';
+  return suffix ? `/${base}_${suffix}.nc` : `/${base}.nc`;
+}
+
+/** The plan restricted to one setup's operations: the scope of one generated program ([R116]). */
+export function setupPlan(plan: MachiningPlan, setupName: string): MachiningPlan {
+  return {...plan, operations: plan.operations.filter(o => o.setup == setupName)};
 }
 
 export type ProgramToolMismatch =
@@ -560,7 +568,12 @@ export function mismatchedProgramTools(
   return out;
 }
 
-/** Generates FluidNC G-code for the plan's supported operations using native TS/WASM ([R159]) and/or Electron's FreeCAD reference bridge ([R116], [R118], [R121]). */
+/**
+ * Generates one FluidNC program for the supported operations of ONE setup using native TS/WASM
+ * ([R159]) and/or Electron's FreeCAD reference bridge ([R116], [R118], [R121]). Operations from more
+ * than one setup are refused, never concatenated: each setup is a separate program with its own safe
+ * start and end, so the operator can re-fixture the part between setups ([E120]).
+ */
 export async function generateContourGCode(
     plan: MachiningPlan,
     model: StepModel,
@@ -568,7 +581,14 @@ export async function generateContourGCode(
     bridge?: TouchNcCamBridge,
     options: GenerateOptions = {},
 ): Promise<CamGenerateOutcome> {
-  const fileName = generatedFileName(plan, model);
+  const opSetups = [...new Set(plan.operations.filter(o => SUPPORTED_GENERATE_TYPES.has(o.type)).map(o => o.setup))];
+  const fileName = generatedFileName(plan, model, opSetups.length == 1 ? opSetups[0] : undefined);
+  if (opSetups.length > 1) {
+    return {
+      ok: false, gcode: '', fileName, operations: [], tools: [],
+      error: `G-code is generated one setup at a time; the operations span ${opSetups.map(s => `"${s}"`).join(', ')}.`,
+    };
+  }
   const explicitBridge = bridge !== undefined;
   const resolvedBridge = bridge ?? getCamBridge();
   const engine: CamEngine = options.engine ?? 'auto';
@@ -638,22 +658,8 @@ export async function generateContourGCode(
     gcodeParts.push(res.gcode.trim());
   }
 
-  // Merge multi-setup programs cleanly (strip intermediate M5/M30 only between sections)
-  let gcode = gcodeParts[0] + '\n';
-  if (gcodeParts.length > 1) {
-    const merged: string[] = [];
-    gcodeParts.forEach((part, idx) => {
-      let lines = part.split('\n');
-      if (idx < gcodeParts.length - 1) {
-        while (lines.length > 0 && /^(M5|M9|M30)\b/.test(lines[lines.length - 1].trim())) lines.pop();
-      }
-      if (idx > 0) {
-        lines = lines.filter(l => !l.trim().startsWith('(STOCK '));
-      }
-      merged.push(...lines);
-    });
-    gcode = merged.join('\n') + '\n';
-  }
+  // One setup → one request → one complete program (never merged across setups).
+  const gcode = gcodeParts.join('\n') + '\n';
 
   return {
     ok: true,
