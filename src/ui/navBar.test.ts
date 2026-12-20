@@ -78,7 +78,7 @@ describe('nav bar', () => {
       }
       expect(byId('dropdownmenu-content').children.length).toBe(7);
       expect(byId('tool').textContent).toBe('T0');
-      expect(byId('plane').textContent).toBe('XY');
+      expect(document.getElementById('plane')).toBeNull();  // [R19] no plane label
       expect(byId('units').textContent).toBe('mm');
       expect(byId('wpos-label').textContent).toBe('G54');
       expect(byId('active-state').textContent).toBe('Manual');  // Idle
@@ -223,7 +223,6 @@ describe('nav bar', () => {
       processModal('[GC:G1 G55 G18 G20 G91 G94 M3 M8 T4 F100 S1000]');
       for (const bar of [shown, hidden]) {
         expect(bar('tool').textContent).toBe('T4');
-        expect(bar('plane').textContent).toBe('XZ');
         expect(bar('units').textContent).toBe('in');
         expect(bar('wpos-label').textContent).toBe('G55');
         expect(bar('distance').textContent).toBe('INC');
@@ -234,7 +233,6 @@ describe('nav bar', () => {
       const spindleCw = icon(shown('spindle'));
       const coolantOn = icon(shown('coolant'));
       processModal('[GC:G0 G54 G19 G21 G90 G94 M4 M7 T4 F0 S0]');
-      expect(shown('plane').textContent).toBe('YZ');
       expect(icon(shown('spindle'))).not.toBe(spindleCw);  // counter-clockwise
       expect(icon(shown('coolant'))).toBe(coolantOn);       // mist is on too
       processModal(MODAL);

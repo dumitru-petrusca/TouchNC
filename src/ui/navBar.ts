@@ -56,7 +56,7 @@ export interface NavBarOptions {
 }
 
 /**
- * The bar at the top of the Manual, Program and Tools tabs: the menu, the modal state (tool, plane,
+ * The bar at the top of the Manual, Program and Tools tabs: the menu, the modal state (tool,
  * units, coordinate system, distance mode, spindle, coolant — or the simplified Program/Tools
  * subset), the machine state, the run button and full screen. Each tab has its own copy; each copy
  * follows the machine itself (see stateView.ts).
@@ -65,7 +65,6 @@ export function navBar(options: NavBarOptions): HTMLElement {
   const isTools = !!options.tools;
   const compact = !!options.program || isTools;
   const tool = label('tool', "T0");
-  const plane = compact ? null : label('plane', "XY");
   const units = button('units', 'mm', 'Switch between mm and Inch modes', handleUnitsClick);
   const wcs = compact ? null : button('wpos-label', 'WPos', "Coordinate System", toggleCoordinateSystem);
   const state = isTools
@@ -86,7 +85,6 @@ export function navBar(options: NavBarOptions): HTMLElement {
     const modal = currentModal;
     const mm = isMmMode();
     setText(tool, 'T' + modal.tool);
-    if (plane) setText(plane, planeNames.get(modal.plane) || '');
     setText(units, mm ? 'mm' : 'in');
     if (wcs) setText(wcs, modal.wcs);
     if (distance) setText(distance, modal.distance == 'G90' ? 'ABS' : 'INC');
@@ -146,7 +144,6 @@ export function navBar(options: NavBarOptions): HTMLElement {
   return panel('', navRowClass, [
     menu,
     tool,
-    plane!,
     units,
     unsafeWhileRunning(wcs!),
     state!,
@@ -162,12 +159,6 @@ const spindleIcons = new Map<string, Icon>([
   ['M3', Icon.spindleCw],
   ['M4', Icon.spindleCcw],
   ['M5', Icon.spindleOff],
-])
-
-const planeNames = new Map<string, string>([
-  ['G17', 'XY'],
-  ['G18', 'XZ'],
-  ['G19', 'YZ'],
 ])
 
 function coolantIconOf(modal: ModalType): Icon {

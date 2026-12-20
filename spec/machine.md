@@ -45,7 +45,7 @@
   Failure: failed limit queries leave that axis limit at `Infinity`.
 - [R19] Every `[GC:...]` report updates {modal} (motion, WCS, plane, units, distance, feed mode,
   program state, spindle, mist, flood, parking, tool, feed rate, spindle speed). Nav bar labels show
-  `T<tool>` and plane (`G17`→`XY`, `G18`→`XZ`, `G19`→`YZ`).
+  `T<tool>`; the plane is not shown.
 - [R20] Tapping [U9] sends `G21` (`mm`) or `G20` (`in`) followed by `$G` when not {ProgramLocked};
   while {ProgramLocked}, [U9] remains enabled and switches **UI display units only** (updating DRO
   and feed-rate formatting with zero commands sent to FluidNC, and syncing back to controller modal

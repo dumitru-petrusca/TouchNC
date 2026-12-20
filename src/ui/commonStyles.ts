@@ -242,7 +242,7 @@ export const toolsNavRowClass = cssClass("toolsNavRow", css`
   max-width: 100%;
 `)
 
-cssClass("navRow #tool, .navRow #plane, .programNavRow #tool, .toolsNavRow #tool", css`
+cssClass("navRow #tool, .programNavRow #tool, .toolsNavRow #tool", css`
   height: 50px;
   justify-content: center;
   white-space: nowrap;
