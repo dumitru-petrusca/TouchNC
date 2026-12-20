@@ -20,6 +20,7 @@ jest.mock('../../step/stepViewer3d', () => {
     setShowEdges = jest.fn();
     setShowAxes = jest.fn();
     setSetupOverlay = jest.fn();
+    setWorkFrame = jest.fn();
     setOriginRefOverlay = jest.fn();
     setSimulatedStock = jest.fn();
     setSimulatedPathsVisible = jest.fn();
@@ -388,13 +389,15 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       kind = 'gouge';
       cards()[0].click();  // deselect
       // a setup action that changes nothing keeps the verdicts: they are keyed by content ([R133])
-      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      (document.getElementById('step-stock') as HTMLButtonElement).click();  // the shared stock dialog ([R195])
       (document.getElementById('cam-stock-box') as HTMLButtonElement).click();
-      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+      (document.getElementById('cam-stock-dialog-close') as HTMLButtonElement).click();
+      (document.querySelector('#cam-sub-tabs [data-active="true"]') as HTMLButtonElement).click();
       expect(cards().map(c => (c.querySelector('.camPlanVerify') as HTMLElement | null)?.dataset.verdict)).toEqual(['pass', 'pass']);
-      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      (document.getElementById('step-stock') as HTMLButtonElement).click();  // the shared stock dialog ([R195])
       (document.getElementById('cam-stock-cylinder') as HTMLButtonElement).click();  // setup change resets badges
-      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+      (document.getElementById('cam-stock-dialog-close') as HTMLButtonElement).click();
+      (document.querySelector('#cam-sub-tabs [data-active="true"]') as HTMLButtonElement).click();
       expect(cards().map(c => (c.querySelector('.camPlanVerify') as HTMLElement).dataset.verdict)).toEqual(['unverified', 'unverified']);
       cards()[0].click();
       for (let i = 0; i < 8; i++) await flush();
@@ -427,9 +430,10 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       expect(messages.entries.some(m => m.level == 'error' && m.text.includes('FreeCAD crashed'))).toBe(true);
 
       // Editing the setup resets badges to unverified (same lifetime as the preview cache)
-      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      (document.getElementById('step-stock') as HTMLButtonElement).click();  // the shared stock dialog ([R195])
       (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
-      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+      (document.getElementById('cam-stock-dialog-close') as HTMLButtonElement).click();
+      (document.querySelector('#cam-sub-tabs [data-active="true"]') as HTMLButtonElement).click();
       await flush();
       expect(cards().map(c => (c.querySelector('.camPlanVerify') as HTMLElement).dataset.verdict)).toEqual(['unverified', 'unverified']);
       expect(document.querySelector('.camPlanVerifyAll')).toBeNull();
@@ -495,9 +499,10 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       expect(cacheMock.mock.calls.at(-1)![0].operations.map((o: any) => !!o.contextOnly)).toEqual([false, false]);
 
       // a cache miss after an edit of the setup resets badges to unverified and still runs nothing
-      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      (document.getElementById('step-stock') as HTMLButtonElement).click();  // the shared stock dialog ([R195])
       (document.getElementById('cam-stock-cylinder') as HTMLButtonElement).click();
-      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+      (document.getElementById('cam-stock-dialog-close') as HTMLButtonElement).click();
+      (document.querySelector('#cam-sub-tabs [data-active="true"]') as HTMLButtonElement).click();
       for (let i = 0; i < 3; i++) await flush();
       expect(verdicts()).toEqual(['unverified', 'unverified']);
       expect(genMock).not.toHaveBeenCalled();

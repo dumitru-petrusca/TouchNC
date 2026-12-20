@@ -37,8 +37,9 @@
 - [M24] `"<file> changed in Dropbox; CAM plan saved to <name>"` (warning log; [R176])
 - [M27] `"Set <G5x> origin for <setup> to machine X<x> Y<y> Z<z>? This overwrites the <G5x> work
   offset."` with `No` / `Yes`. (confirm dialog; [R187])
-- [M28] `"Starting from full stock: <setup> could not be simulated"` (`#step-sim-bar` tooltip and
-  `simulate_operations` warning; warning log on `Verify` and `Generate G-code`; [R190])
+- [M28] `"Starting from full stock: <setup> could not be simulated"` (`#step-sim-bar` tooltip,
+  `#cam-setup-start` in the setup tab's header and `simulate_operations` warning; warning log on
+  `Verify` and `Generate G-code`; [R190], [R206])
 - [M25] Dropbox sign-in: `"Set the Dropbox App Key in Preferences first"` (warning log),
   `"Dropbox connected"` (info log), `"Cannot connect Dropbox: <reason>"` (error log). ([R174])
 - [M23] Tool table mismatch before `Generate G-code` (`#cam-tool-replace`, [R116]): title

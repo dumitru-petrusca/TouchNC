@@ -6,14 +6,16 @@
   in Electron, selecting one or more supported operations (`face`, `adaptive`, `contour`, `pocket`,
   `slot`, `chamfer`, `drill`, `spot_drill` or `bore`, all from the same setup) generates G-code for
   the selected operations in plan order ([R116], [R118], [R121]), simulates their combined material
-  removal on the setup's starting stock ([R190], [R198]; for Setup 1 the shared stock as placed, [R189]; `box`, `cylinder`, or `tube`, including `WOODRUFF` undercuts via
-  2.5D layers or 3D height-grid for non-flat tools), and switches [U63] in place to show only the
-  simulated stock and the setup's XYZ axes (hiding the STEP model and raw stock outline). An overlay
-  bar (`#step-sim-bar`, no text label; its tooltip reads `Stock after: <op name>` or
-  `<N> operations` plus any warnings) shows a `Stock` toggle (`#step-sim-stock`, on by default; off
-  shows only the toolpath), a `Toolpath` toggle (`#step-sim-paths`, off by default), and
-  `Back to model` (`#step-sim-back`). Deselecting all cards, tapping `Back to model`, switching to
-  `Setup`/`Inspect`, or modifying the plan returns to the STEP model. Tapping op cards does not run
+  removal on the setup's starting stock ([R190], [R198]; for Setup 1 the shared stock as placed,
+  [R189]; `box`, `cylinder`, or `tube`, including `WOODRUFF` undercuts via 2.5D layers or 3D
+  height-grid for non-flat tools), and switches [U63] in place to show only the simulated stock and
+  the setup's XYZ axes (hiding the STEP model and raw stock outline). An overlay bar
+  (`#step-sim-bar`, no text label; its tooltip reads `Stock after: <op name>` or `<N> operations`
+  plus any warnings) shows a `Stock` toggle (`#step-sim-stock`, on by default; off shows only the
+  toolpath), a `Toolpath` toggle (`#step-sim-paths`, off by default), and `Back to model`
+  (`#step-sim-back`). Deselecting all cards, tapping `Back to model`, switching to another setup tab
+  or `Inspect`, opening the stock dialog ([R195]), or modifying the plan returns to the STEP model.
+  Tapping op cards does not run
   the gouge check or deviation analysis (`gougeCheck: false`, `deviationCheck: false`); any
   verification rows already cached for the setup ([R127], [R135], [R146]) remain shown on the cards.
   Results are cached per selection by content ([R135]; shared with `simulate_operations`, [R123])
@@ -30,11 +32,12 @@
   `#step-sim-next-op`), Speed (`#step-sim-speed`: `1×`–`50×`, default `10×`), scrub slider
   (`#step-sim-scrub`), and op/time readout (`#step-sim-info`), swapping static stock for live Dexel
   tiles, animating the 3D cutter with profile swaps, greying executed toolpaths, and respecting the
-  `Stock` and `Toolpath` toggles. `#cam-file-bar` (beside `Verify` and `Generate G-code`) also shows
-  `Simulate` (`#cam-plan-simulate`, hidden outside Electron, disabled without a model or supported
-  op or while generating/verifying), which selects all supported ops of the active setup in [U68],
-  simulates them via the [R133] cache, and starts live playback immediately; switching away from
-  [U61] pauses playback, and exiting simulation disposes live tiles.
+  `Stock` and `Toolpath` toggles. `#cam-file-bar` (beside `Verify`) also shows `Simulate`
+  (`#cam-plan-simulate`, hidden outside Electron, disabled without a model or a supported op in the
+  active setup, or while generating/verifying), which shows the active setup's tab ([R193]), selects
+  all its supported ops in [U68], simulates them via the [R133] cache, and starts live playback
+  immediately; switching away from [U61] pauses playback, and exiting simulation disposes live
+  tiles.
   - [E92] ([R158]): tapping `#cam-plan-simulate` on a two-op setup selects both cards, shows
     `#step-sim-bar` with live playback active, cycles `#step-sim-speed` (`10×` → `25×`), skips to Op
     2 via `#step-sim-next-op`, and returns to the STEP model with live tiles disposed on
@@ -270,18 +273,17 @@
     with rest material `≈ 0.15 mm` on the `R6.5` fillets the `Ø15.32` disc cannot reach, and the
     plan-level result `leftover` (robust `≈ 0.15 mm`, `96%` in tolerance, worst the fillets).
 - [R146] In the Electron desktop app, the CAM top bar (`#cam-file-bar`, right-aligned beside
-  `Generate G-code`, [R116]) shows a secondary `Verify` button (`#cam-plan-verify`, hidden outside
-  Electron, disabled without a loaded model or any `face`, `adaptive`, `contour`, `pocket`, `slot`,
-  `chamfer`, `drill`, `spot_drill` or `bore` operation, or while generating or verifying). Tapping
-  it runs the deviation analysis (`deviationCheck: true`, `gougeCheck: true`, `planCheck: true`,
-  [R126], [R130]) for every setup of {camPlan} that has supported operations and updates the op
-  cards' verification badges ([R127]) without switching tabs, touching the machine or showing a
-  toast on success.
+  `Simulate`, [R158]) shows a secondary `Verify` button (`#cam-plan-verify`, hidden outside
+  Electron, disabled without a loaded model or a `face`, `adaptive`, `contour`, `pocket`, `slot`,
+  `chamfer`, `drill`, `spot_drill` or `bore` operation in the active setup, or while generating or
+  verifying). Tapping it runs the deviation analysis (`deviationCheck: true`, `gougeCheck: true`,
+  `planCheck: true`, [R126], [R130]) for the active setup ([R193]) and updates the op cards'
+  verification badges ([R127]) without switching tabs, touching the machine or showing a toast on
+  success.
   Timing: asynchronous (runs natively in TS/WASM [R159] by default; the FreeCAD reference backend
   uses Electron IPC [C6] and the [R133] toolpath cache); the button reads `Verifying…` while in
   flight.
-  Order: setups with supported operations are verified in plan order; results for a model or setup
-  whose payload changed meanwhile are dropped.
+  Order: results for a model or setup whose payload changed meanwhile are dropped.
   Overlap: one verification in flight at a time (also prevented while generating); locked while
   {ProgramLocked} ([I1]).
   Failure: errors display inline in `#cam-plan-status` and log to {messagesLog}.

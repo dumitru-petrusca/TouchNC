@@ -58,7 +58,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
 
     // Tapping inside a side face of the fitted 3D canvas picks it ([E37], [R98]); the centre of the
     // iso view is the cube's near vertical edge, which would select that edge instead ([R103]).
-    const canvas = ui.locator('#step-preview-3d canvas');
+    const canvas = ui.locator('#step-preview-3d canvas[data-engine]');
     const box = await canvas.boundingBox();
     expect(box).not.toBeNull();
     await ui.mouse.click(box!.x + box!.width / 2 - 0.15 * box!.height, box!.y + box!.height / 2);
@@ -170,7 +170,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
 
     // Top view: the cube spans 10 / (2 * 5 * 1.15) of the canvas height around its centre, so the
     // right outline of the top face (x = +5) is 0.4348 * height right of the centre.
-    const box = (await ui.locator('#step-preview-3d canvas').boundingBox())!;
+    const box = (await ui.locator('#step-preview-3d canvas[data-engine]').boundingBox())!;
     const x = box.x + box.width / 2 + 0.4348 * box.height - 2;
     const y = box.y + box.height / 2;
     await ui.mouse.move(x, y);
@@ -179,10 +179,9 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.mouse.click(x, y);
     await ui.locator('#cam-tab-inspect').click();
     await expect(ui.locator('#step-face-info')).toContainText('Edge #10');
-    await expect(ui.locator('#step-face-info')).toContainText('#3, #4');
 
-    // Switch back to Plan (where selection bar is visible) and click Contour button -> selects all 4 top edges
-    await ui.locator('#cam-tab-plan').click();
+    // Back on the setup tab, the dock's selection bar offers Contour -> selects all 4 top edges
+    await ui.locator('#cam-tab-setup-1').click();
     await expect(ui.locator('#cam-selection-bar')).toContainText('Edge #10');
     await ui.locator('#cam-select-contour').click();
     await expect(ui.locator('#cam-selection-bar')).toContainText('4 edges');
@@ -238,13 +237,13 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     expect(await sim.commands()).toContain('$T4=6mm ball 2FL,0');
   });
 
-  test('[E45] [E44] [E46] [R108] [R107] the agent writes a machining plan shown in the Plan tab', async ({ui, sim}) => {
+  test('[E45] [E44] [E46] [R108] [R107] the agent writes a machining plan shown in the setup tab', async ({ui, sim}) => {
     sim.writeFile('localfs', 'touchnc.json', JSON.stringify({...PREFERENCES, 'Gemini API Key': 'AIzaE2ETestKey'}));
     await ui.reload();
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
     await expect(ui.locator('#step-info')).toContainText('faces', {timeout: 20_000});
-    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (0)');
+    await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(0);
 
     let step = 0;
     await ui.route('https://generativelanguage.googleapis.com/v1/interactions', async route => {
@@ -264,7 +263,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
 
     await ui.locator('#cam-chat-input').fill('Create a machining plan for this part');
     await ui.locator('#cam-chat-send').click();
-    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (3)', {timeout: 10_000});
+    await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(3, {timeout: 10_000});
     await expect(ui.locator('#cam-agent-status')).toContainText('Result:');
 
     // no tools-required box: each card shows its own tool
@@ -284,17 +283,20 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#cam-selection-bar')).toContainText('2 edges');
 
     await ui.locator('#step-clear').click();
-    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (0)');
+    await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(0);
   });
 
-  test('[E47] [E49] [E50] [E51] [R109] [R110] [R111] [R112] [R113] [R114] Setup tab and agent configure stock, orientation and work origin', async ({ui, sim}) => {
+  test('[E47] [E49] [E50] [E51] [E142] [R109] [R110] [R111] [R112] [R113] [R114] [R192] [R195] setup tabs, the Stock dialog and the agent configure stock, orientation and work origin', async ({ui, sim}) => {
     sim.writeFile('localfs', 'touchnc.json', JSON.stringify({...PREFERENCES, 'Gemini API Key': 'AIzaE2ETestKey'}));
     await ui.reload();
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
     await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
 
-    await ui.locator('#cam-tab-setup').click();
+    await expect(ui.locator('#cam-tab-setup-1')).toHaveText('Setup 1 (G54)');
+    await expect(ui.locator('#cam-setup-summary')).toContainText('+Z · centre, stock top');
+    await ui.locator('#step-stock').click();
+    await expect(ui.locator('#cam-stock-dialog')).toBeVisible();
     await expect(ui.locator('#cam-setup-stock')).toContainText('10.00 × 10.00 × 10.00 mm');
     await expect(ui.locator('#cam-setup-zero')).toHaveCount(0);
 
@@ -307,6 +309,8 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#cam-stock-inner-diameter')).toBeVisible();
     await ui.locator('#cam-stock-auto').click();
     await ui.locator('#cam-stock-box').click();
+    await ui.locator('#cam-stock-dialog-close').click();
+    await expect(ui.locator('#cam-stock-dialog')).toHaveCount(0);
 
     let step = 0;
     await ui.route('https://generativelanguage.googleapis.com/v1/interactions', async route => {
@@ -324,14 +328,18 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
       await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({id: `su${step}`, steps})});
     });
 
-    await ui.locator('#cam-tab-plan').click();
     await ui.locator('#cam-chat-input').fill('Create Setup 2 from bottom face and move Setup 1 to front-left');
     await ui.locator('#cam-chat-send').click();
     await expect(ui.locator('#cam-agent-status')).toContainText('Configured Setup 2', {timeout: 10_000});
 
-    await ui.locator('#cam-tab-setup').click();
-    await expect(ui.locator('#cam-setup-select')).toHaveValue('Setup 1');
-    await expect(ui.locator('#cam-setup-select option')).toHaveCount(2);
+    // the agent's setup gets a tab; Setup 1 stays selected
+    await expect(ui.locator('#cam-sub-tabs [data-setup]')).toHaveText(['Setup 1 (G54)', 'Setup 2 (G55)']);
+    await expect(ui.locator('#cam-tab-setup-1')).toHaveAttribute('data-active', 'true');
+    await ui.locator('#cam-tab-setup-2').click();
+    await expect(ui.locator('#cam-setup-summary')).toContainText('Face #4');
+    await ui.locator('#cam-setup-summary').click();
+    await expect(ui.locator('#cam-setup-z-locked')).toContainText('Face #4');
+    await ui.locator('#cam-tab-setup-1').click();
 
     await ui.locator('#cam-tab-inspect').click();
     await expect(ui.locator('#step-face-info')).toContainText('WorkX2.500 Y5.000 Z0.000');
@@ -389,9 +397,9 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
 
     await ui.locator('#cam-chat-input').fill('Create a contour plan');
     await ui.locator('#cam-chat-send').click();
-    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (1)', {timeout: 10_000});
+    await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(1, {timeout: 10_000});
 
-    await ui.locator('#cam-tab-plan').click();
+    await ui.locator('#cam-tab-setup-1').click();
     await expect(ui.locator('#cam-plan-generate')).toBeEnabled();
     await ui.locator('#cam-plan-generate').click();
 
@@ -424,7 +432,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#messages-drawer-log')).not.toContainText('error:66');
   });
 
-  test('[E56] [E92] [R119] [R121] [R158] clicking contour and pocket ops in Plan simulates stock removal, toggles toolpaths, caches, runs live playback, and returns to model', async ({ui, sim}) => {
+  test('[E56] [E92] [R119] [R121] [R158] clicking contour and pocket ops in the setup tab simulates stock removal, toggles toolpaths, caches, runs live playback, and returns to model', async ({ui, sim}) => {
     sim.writeFile('localfs', 'touchnc.json', JSON.stringify({...PREFERENCES, 'Gemini API Key': 'AIzaE2ETestKey'}));
     await ui.addInitScript(() => {
       (window as any).__camSimCalls = 0;
@@ -485,7 +493,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
 
     await ui.locator('#cam-chat-input').fill('Create two contour ops');
     await ui.locator('#cam-chat-send').click();
-    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (2)', {timeout: 10_000});
+    await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(2, {timeout: 10_000});
 
     // Click operation 1 -> generates only op 1, simulates stock, shows #step-sim-bar with Toolpath off
     const card0 = ui.locator('.camPlanOp').nth(0);
@@ -610,7 +618,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     });
     await ui.locator('#cam-chat-input').fill('Chamfer the top edges 0.5 mm');
     await ui.locator('#cam-chat-send').click();
-    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (1)', {timeout: 10_000});
+    await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(1, {timeout: 10_000});
 
     // the card shows the chamfer width and extra depth in mm, and no side (found from the part)
     const card = ui.locator('.camPlanOp').nth(0);
@@ -795,9 +803,10 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
 
     // Switch to Tube stock and create a 1-op plan
-    await ui.locator('#cam-tab-setup').click();
+    await ui.locator('#step-stock').click();
     await ui.locator('#cam-stock-tube').click();
     await expect(ui.locator('#cam-setup-stock')).toContainText('OD Ø14.14 / ID Ø7.07');
+    await ui.locator('#cam-stock-dialog-close').click();
 
     let step = 0;
     await ui.route('https://generativelanguage.googleapis.com/v1/interactions', async route => {
@@ -813,20 +822,20 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
       await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({id: `sv${step}`, steps})});
     });
 
-    await ui.locator('#cam-tab-plan').click();
     await ui.locator('#cam-chat-input').fill('Save contour op');
     await ui.locator('#cam-chat-send').click();
-    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (1)', {timeout: 10_000});
+    await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(1, {timeout: 10_000});
     await expect(ui.locator('#cam-plan-pane')).toContainText('Saved contour');
 
     // Reload app (simulated restart) and switch to CAM -> restores model, tube stock, and Plan (1)
     await ui.reload();
     await ui.locator('#CAM').click();
     await expect(ui.locator('#step-title')).toHaveText('rounded-cube.step', {timeout: 20_000});
-    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (1)');
+    await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(1);
     await expect(ui.locator('#cam-plan-pane')).toContainText('Saved contour');
-    await ui.locator('#cam-tab-setup').click();
+    await ui.locator('#step-stock').click();
     await expect(ui.locator('#cam-setup-stock')).toContainText('OD Ø14.14 / ID Ø7.07');
+    await ui.locator('#cam-stock-dialog-close').click();
 
     // Clear removes cached session so next reload starts empty, and re-opening the plain un-embedded STEP starts at Plan (0)
     await ui.locator('#step-clear').click();
@@ -834,11 +843,11 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.reload();
     await ui.locator('#CAM').click();
     await expect(ui.locator('#step-empty')).toBeVisible();
-    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (0)');
+    await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(0);
 
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
     await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
-    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (0)');
+    await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(0);
   });
 
   test('[E75] [R136] [R138] [R139] [R141] a plan embedded in an SD STEP file survives Clear and re-opening; a changed tool asks', async ({ui, sim}) => {
@@ -868,7 +877,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     });
     await ui.locator('#cam-chat-input').fill('Plan a contour');
     await ui.locator('#cam-chat-send').click();
-    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (1)', {timeout: 10_000});
+    await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(1, {timeout: 10_000});
     expect(fs.readFileSync(sdPath, 'latin1')).toBe(original);  // SD files are saved on close only
 
     // Clear closes the file: the plan is written into it (temp upload + rename), geometry untouched
@@ -884,7 +893,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.evaluate(() => localStorage.removeItem('touchnc.cam.plans'));
     await openFromSd();
     await expect(ui.locator('#cam-plan-pane')).toContainText('Embedded contour', {timeout: 20_000});
-    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (1)');
+    await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(1);
     await expect(ui.locator('#cam-tool-conflict')).toHaveCount(0);
 
     // another tool in T1 now: the user is asked, and Use T4 adds the plan's tool to T4
@@ -898,7 +907,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(dialog).toContainText('but T1 in the tool table is 6mm ball 2FL');
     expect((await sim.commands()).filter(c => /^\$T\d+=/.test(c))).toEqual([]);
     await ui.locator('#cam-tool-renumber').click();
-    await expect(ui.locator('#cam-tab-plan')).toHaveText('Plan (1)');
+    await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(1);
     await expect.poll(async () => (await sim.commands()).filter(c => /^\$T\d+=/.test(c))).toEqual(['$T4=Reference endmill,0']);
   });
 

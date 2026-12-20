@@ -32,7 +32,7 @@ import {
 } from '../../step/stepModel';
 import {parseStepBytes} from '../../step/occtLoader';
 import {buildMeasureItems, describeMeasurement, setupFrame} from '../../step/stepMeasure';
-import {SelectionSnapshot, StepViewer3D, StepViewName} from '../../step/stepViewer3d';
+import {SelectionSnapshot, StepViewer3D, StepViewName, StockSolidMesh} from '../../step/stepViewer3d';
 import {applyCamWriteAction, CamAgentContext, CamWriteAction, CamWriteResult, machineLocked} from '../../cam/camTools';
 import {CamToolBadge, runCamAgentTurn} from '../../cam/camAgent';
 import {renderMarkdown} from '../../cam/markdown';
@@ -40,7 +40,7 @@ import {
   addSetupCopy, emptyPlan, MachiningPlan, operationTypeLabel, PlanOperation, PlanTool,
   removeSetup, withStock, } from '../../cam/machiningPlan';
 import {
-  CamSetup, CamStock, cloneSetup, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
+  CamSetup, CamStock, cloneSetup, describeOrientation, describeOrigin, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
   MAX_SETUPS, MAX_TILT_DEG, TILT_AXES, tiltDeg, TOO_MANY_SETUPS, UpAxis, Vec3, withIndexWcs,
 } from '../../cam/camSetup';
 import {numberButton} from './common';
@@ -53,7 +53,7 @@ import {
   SetupCheckResults, setupOperations, setupPlan, setupVerifyKey, simulatePlanOperations, SUPPORTED_GENERATE_TYPES,
 } from '../../cam/camGenerator';
 import {canRunRequestNatively, generateNativeRequest} from '../../cam/native/nativeCamEngine';
-import {setupStart} from '../../cam/inProcessStock';
+import {inProcessKey, setupStart, startingSolid} from '../../cam/inProcessStock';
 import {buildDeviations, planDeviation} from '../../cam/camDeviation';
 import type {DeviationVerdict, OpDeviation, PlanDeviation} from '../../cam/camDeviation';
 import {
@@ -66,7 +66,8 @@ import {
 import {embedCamBlock, encodeCamJson, stripCamBlock} from '../../cam/stepCamBlock';
 import {PlanFileIo, PlanFileSaver, PlanFileTarget} from '../../cam/camPlanFile';
 
-type CamSubTab = 'plan' | 'setup' | 'inspect';
+/** A setup tab (the active setup, [R192]) or `Inspect`. */
+type CamSubTab = 'setup' | 'inspect';
 
 /** Stock previews kept per selection ([R119], [R133]); simulated stock meshes are large. */
 const SIM_CACHE_MAX = 8;
@@ -137,19 +138,36 @@ export class StepPanel {
   private readonly simulateBtn: HTMLButtonElement
   /** Verify gouges & leftover material on demand (Electron only), in the top bar ([R146]). */
   private readonly verifyBtn: HTMLButtonElement
-  /** Generate G-code (Electron only), in the top bar (#cam-file-bar). */
+  /** Generate G-code for the active setup (Electron only), in the setup tab's header ([R116], [R192]). */
   private readonly generateBtn: HTMLButtonElement
+  /** Opens the shared stock dialog (#step-stock on the 3D toolbar, [R195]). */
+  private readonly stockBtn: HTMLButtonElement
   private readonly edgesToolbarBtn: HTMLButtonElement
   private readonly edgesBtn: HTMLButtonElement
   private readonly axesBtn: HTMLButtonElement
 
-  // Right-column sub-tabs: Plan / Setup / Inspect
-  private readonly subTabsEl = panel('', subTabsClass)
-  private readonly planTabBtn: HTMLButtonElement
-  private readonly setupTabBtn: HTMLButtonElement
+  // Right-column sub-tabs: one per setup, then Inspect ([R192])
+  private readonly subTabsEl = panel('cam-sub-tabs', subTabsClass)
+  /** The setup tabs, scrolling sideways when they do not fit; `Inspect` stays in view beside them. */
+  private readonly setupTabsEl = panel('', setupTabsClass)
+  private setupTabBtns: HTMLButtonElement[] = []
   private readonly inspectTabBtn: HTMLButtonElement
+  /** The setup tab's header: summary, origin references and probing steps, editor, Generate ([R192]). */
+  private readonly setupHeaderEl = panel('cam-setup-header', setupHeaderClass)
+  /** The expanded orientation and origin editor of the active setup ([R114]). */
   private readonly setupPane = panel('cam-setup-pane', setupPaneClass)
-  private setupListEl?: HTMLElement
+  private setupExpanded = false
+  /**
+   * The active setup tab's starting solid ([R190], [R193]) for the earlier setups' content key: drawn
+   * instead of the placed shared stock once computed; `message` is [M28] when it fell back.
+   */
+  private readonly startSolids = new Map<string, { pending: boolean, mesh?: StockSolidMesh, message?: string }>()
+  /** The model the cached starting solids belong to, and the entry the shown setup tab uses. */
+  private startSolidModel?: StepModel
+  private startSolidShown?: string
+  /** The shared stock dialog's body while it is open ([R195]). */
+  private stockDialog?: { shell: DialogShell, body: HTMLElement }
+  /** The setup tab: header and the setup's operation cards. */
   private readonly planPane = panel('cam-plan-pane', planPaneClass)
   private readonly planContentEl = panel('cam-plan-content', planContentClass)
   private planListEl?: HTMLElement
@@ -159,7 +177,7 @@ export class StepPanel {
   private readonly faceInfoEl = panel('step-face-info', cardClass)
   private readonly partsEl = panel('step-parts', cardClass)
 
-  // Compact Assistant dock at the bottom of the Plan pane ([U66], [R100])
+  // Compact Assistant dock under the tabs, on every sub-tab ([U66], [R100], [R192])
   private readonly assistantDockEl = panel('cam-assistant-dock', assistantDockClass)
   private readonly noKeyEl: HTMLElement
   private readonly chatActiveEl = panel('cam-chat-active', chatActiveClass)
@@ -190,7 +208,7 @@ export class StepPanel {
   private loading = false
   private loadToken = 0
   private active = false
-  private subTab: CamSubTab = 'plan'
+  private subTab: CamSubTab = 'setup'
   private plan: MachiningPlan = emptyPlan()
   private activeSetupName = 'Setup 1'
   private selectedOpIds = new Set<number>()
@@ -269,6 +287,8 @@ export class StepPanel {
         () => this.setShowEdges(!this.showEdges), '', toolBtnClass);
     this.edgesToolbarBtn.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">${EDGES_ICON}</svg>`;
     setToggled(this.edgesToolbarBtn, this.showEdges);
+    this.stockBtn = button('step-stock', 'Stock', 'Edit the stock shared by all setups',
+        () => this.openStockDialog(), '', stockToolBtnClass);
 
     const toolbar = panel('step-toolbar', toolbarClass, [
       viewBtn('step-view-top', 'Top view', Icon.viewTop, 'top'),
@@ -277,6 +297,7 @@ export class StepPanel {
       viewBtn('step-view-iso', 'Isometric view', Icon.viewIso, 'iso'),
       fitBtn,
       this.edgesToolbarBtn,
+      this.stockBtn,
     ]);
 
     this.previewElement = panel('step-preview-3d', rootClass, [
@@ -326,21 +347,17 @@ export class StepPanel {
     this.generateBtn = button('cam-plan-generate', 'Generate G-code', 'Generate G-code and open in Program',
         () => void this.generateGCode(), '', generateBtnClass);
     this.generateBtn.style.display = 'none';
-    const rightGroup = panel('', fileBarRightClass, [this.simulateBtn, this.verifyBtn, this.generateBtn]);
+    const rightGroup = panel('', fileBarRightClass, [this.simulateBtn, this.verifyBtn]);
 
     this.fileBar = panel('cam-file-bar', fileBarClass,
         [this.openLocalBtn, this.openSdBtn, this.openDropboxBtn, this.clearBtn, this.downloadBtn, rightGroup, this.fileInput]);
     // Electron asks before closing the window so the plan is saved first ([R143], [C3]).
     getStepFileBridge()?.onFlushBeforeClose?.(() => this.flushBeforeQuit());
 
-    // Sub-tabs (Plan / Setup / Inspect)
-    this.planTabBtn = button('cam-tab-plan', 'Plan (0)', 'The machining plan and CAM assistant',
-        () => this.setSubTab('plan'), '', subTabBtnClass);
-    this.setupTabBtn = button('cam-tab-setup', 'Setup', 'Work coordinate system, orientation, and stock',
-        () => this.setSubTab('setup'), '', subTabBtnClass);
+    // Sub-tabs: one per setup (rendered with the plan), then Inspect ([R192])
     this.inspectTabBtn = button('cam-tab-inspect', 'Inspect', 'Model bounds, faces, edges, and parts',
         () => this.setSubTab('inspect'), '', subTabBtnClass);
-    this.subTabsEl.replaceChildren(this.planTabBtn, this.setupTabBtn, this.inspectTabBtn);
+    this.renderSubTabs();
 
     // Inspect pane
     this.edgesBtn = button('step-edges-btn', 'Edges', 'Show B-rep face boundary edges',
@@ -396,9 +413,9 @@ export class StepPanel {
         this.agentCardsEl, this.agentStatusEl, this.agentReplyEl, composer,
     );
     this.assistantDockEl.replaceChildren(this.selectionBarEl, this.noKeyEl, this.chatActiveEl);
-    this.planPane.replaceChildren(this.planContentEl, this.assistantDockEl);
+    this.planPane.replaceChildren(this.setupHeaderEl, this.planContentEl);
 
-    this.setup.replaceChildren(this.subTabsEl, this.planPane, this.setupPane, this.inspectPane);
+    this.setup.replaceChildren(this.subTabsEl, this.planPane, this.inspectPane, this.assistantDockEl);
     this.setup.style.display = 'none';
 
     preferencesChannel.register(() => this.renderChatPanel(), 'step-panel');
@@ -468,6 +485,8 @@ export class StepPanel {
     this.opKeyMemo.clear();
     ++this.cycleTimeToken;
     this.exitOpSimulation(true);
+    this.startSolids.clear();
+    this.startSolidShown = undefined;
     this.model = undefined;
     this.stepBytes = undefined;
     this.fileTarget = {kind: 'none'};
@@ -491,20 +510,61 @@ export class StepPanel {
 
   private setSubTab(tab: CamSubTab) {
     this.subTab = tab;
-    if (tab != 'plan' && (this.simActive || this.viewer?.isSimulatedStockActive())) {
+    if (tab != 'setup' && (this.simActive || this.viewer?.isSimulatedStockActive())) {
       this.exitOpSimulation(true);
     }
     this.syncSubTabs();
     this.syncSetupOverlay();
   }
 
+  /** Selecting a setup tab makes that setup active and shows it in its work frame ([R192], [R193]). */
+  private selectSetupTab(name: string) {
+    if (name != this.activeSetupName && (this.simActive || this.viewer?.isSimulatedStockActive())) {
+      this.exitOpSimulation(true);
+    }
+    this.subTab = 'setup';
+    if (name != this.activeSetupName) {
+      this.selectSetup(name);
+    } else {
+      this.syncSetupOverlay();
+      this.renderSetup();
+    }
+    this.syncSubTabs();
+  }
+
+  /** One tab per setup (`Setup 2 (G55)`; compact labels from four setups), then `Inspect` ([R192]). */
+  private renderSubTabs() {
+    const setups = this.plan.setups;
+    const compact = setups.length > 3;
+    this.setupTabBtns = setups.map((s, i) => {
+      const full = `${s.name} (${s.wcs})`;
+      const b = button(`cam-tab-setup-${i + 1}`, compact ? `S${i + 1} ${s.wcs}` : full,
+          `${full}: its operations, orientation and origin`, () => this.selectSetupTab(s.name), '', subTabBtnClass);
+      b.dataset.setup = s.name;
+      return b;
+    });
+    this.setupTabsEl.replaceChildren(...this.setupTabBtns);
+    this.subTabsEl.replaceChildren(this.setupTabsEl, this.inspectTabBtn);
+    this.syncSubTabs();
+  }
+
   private syncSubTabs() {
-    setToggled(this.planTabBtn, this.subTab == 'plan');
-    setToggled(this.setupTabBtn, this.subTab == 'setup');
+    const active = this.activeSetup()?.name;
+    for (const b of this.setupTabBtns) {
+      setToggled(b, this.subTab == 'setup' && b.dataset.setup == active);
+      b.dataset.active = String(b.dataset.setup == active);  // the last selected setup, also under Inspect
+    }
     setToggled(this.inspectTabBtn, this.subTab == 'inspect');
-    this.planPane.style.display = this.subTab == 'plan' ? '' : 'none';
-    this.setupPane.style.display = this.subTab == 'setup' ? '' : 'none';
+    this.planPane.style.display = this.subTab == 'setup' ? '' : 'none';
     this.inspectPane.style.display = this.subTab == 'inspect' ? '' : 'none';
+    // with many setups the bar scrolls sideways: keep the selected tab in view
+    const bar = this.setupTabsEl;
+    const selected = this.setupTabBtns.find(b => b.dataset.setup == active);
+    if (selected && bar.scrollWidth > bar.clientWidth) {
+      const left = selected.offsetLeft, right = left + selected.offsetWidth;
+      if (left < bar.scrollLeft) bar.scrollLeft = left;
+      else if (right > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = right - bar.clientWidth;
+    }
   }
 
   // ---- File loading
@@ -1441,6 +1501,7 @@ export class StepPanel {
     const hasModel = !!this.model;
 
     this.clearBtn.disabled = !hasModel && !this.loading;
+    this.stockBtn.disabled = !hasModel;
     this.downloadBtn.style.display = hasModel && this.fileTarget.kind == 'none' ? '' : 'none';
     this.loadingEl.style.display = this.loading ? 'flex' : 'none';
     this.emptyEl.style.display = !hasModel && !this.loading ? 'flex' : 'none';
@@ -1628,22 +1689,91 @@ export class StepPanel {
 
   private selectSetup(name: string) {
     if (!this.plan.setups.some(s => s.name == name)) return;
+    const changed = name != this.activeSetupName;
+    if (changed && (this.simActive || this.viewer?.isSimulatedStockActive())) {
+      this.exitOpSimulation(true);  // the preview belongs to the other setup
+    }
     this.activeSetupName = name;
     this.persistPlan();
     this.syncSetupOverlay();
+    this.syncSubTabs();
     this.renderSetup();
     this.renderFaceInfo();
-    this.updateGenerateButton();  // Generate targets the active setup ([R116])
+    this.renderPlan();  // the tab lists only this setup's operations ([R192])
   }
 
+  /**
+   * The setup's starting stock ([R190]) as a mesh in model coordinates, drawn instead of the placed
+   * shared stock; undefined while it is the shared stock itself or still being computed. A new
+   * setup or content key starts the computation (results for an older request are ignored) and
+   * redraws when it is ready ([R193]).
+   */
+  private startingStockSolid(setup: CamSetup): StockSolidMesh | undefined {
+    const model = this.model, bytes = this.stepBytes;
+    this.startSolidShown = undefined;
+    if (!model || !bytes) return undefined;
+    if (this.startSolidModel !== model) {
+      this.startSolids.clear();
+      this.startSolidModel = model;
+    }
+    let key: string;
+    try {
+      key = inProcessKey(this.plan, model, setup.name);
+    } catch {
+      return undefined;
+    }
+    if (key == '') return undefined;  // no earlier setup with operations: the shared stock as placed
+    const id = `${setup.name}\n${key}`;
+    this.startSolidShown = id;
+    const known = this.startSolids.get(id);
+    if (known) return known.mesh;
+    const entry: { pending: boolean, mesh?: StockSolidMesh, message?: string } = {pending: true};
+    this.startSolids.set(id, entry);
+    while (this.startSolids.size > 12) this.startSolids.delete(this.startSolids.keys().next().value!);
+    const redraw = () => {
+      // only while this setup and content are still shown; otherwise the result just stays cached
+      if (this.model !== model || this.startSolids.get(id) !== entry) return;
+      if (this.startSolidShown == id) this.syncSetupOverlay();
+      this.renderSetup();
+    };
+    startingSolid(this.plan, model, bytes, setup.name).then(start => {
+      entry.pending = false;
+      if (start.message) entry.message = start.message;
+      if (!start.fullStock) entry.mesh = {positions: start.mesh.vert, index: start.mesh.tri};
+      redraw();
+    }, err => {
+      console.warn('Starting stock unavailable', err);
+      entry.pending = false;
+      redraw();
+    });
+    return undefined;
+  }
+
+  /** The header line about the active setup's starting stock ([R193], [M28]), if any. */
+  private startSolidLine(setup: CamSetup): HTMLElement | undefined {
+    const id = this.startSolidShown;
+    const v = id?.startsWith(`${setup.name}\n`) && this.startSolidModel === this.model ? this.startSolids.get(id) : undefined;
+    if (!v) return undefined;
+    if (v.pending) return panel('cam-setup-start', hintTextClass, 'Computing the stock the earlier setups leave\u2026');
+    return v.message ? panel('cam-setup-start', setupStartWarnClass, v.message) : undefined;
+  }
+
+  /**
+   * The 3D view ([R193]): a setup tab shows the model and the setup's stock in its work frame;
+   * `Inspect` and the open stock dialog ([R195]) show the model and shared stock in model coordinates.
+   */
   private syncSetupOverlay() {
     if (this.model) {
-      const ev = evaluateSetup(this.activeSetup(), this.model, this.plan.stock);
-      this.viewer?.setSetupOverlay(ev);
-      // origin reference features and touch points while the Setup tab is shown ([R185])
-      this.viewer?.setOriginRefOverlay(this.subTab == 'setup' ? originRefOverlay(this.activeSetup(), this.model, ev) : undefined);
+      const setup = this.activeSetup();
+      const ev = evaluateSetup(setup, this.model, this.plan.stock);
+      const workView = this.subTab == 'setup' && !this.stockDialog;
+      this.viewer?.setSetupOverlay(ev, workView ? this.startingStockSolid(setup) : undefined);
+      this.viewer?.setWorkFrame(workView ? ev : undefined);
+      // origin reference features and touch points while a setup tab is shown ([R185])
+      this.viewer?.setOriginRefOverlay(workView ? originRefOverlay(setup, this.model, ev) : undefined);
     } else {
       this.viewer?.setSetupOverlay(undefined);
+      this.viewer?.setWorkFrame(undefined);
       this.viewer?.setOriginRefOverlay(undefined);
     }
     // the Measure tab's Setup origin mode probes the active setup ([R186])
@@ -1673,16 +1803,21 @@ export class StepPanel {
     }
   }
 
+  /**
+   * The setup tab's header ([R192]): a one-line summary (orientation, origin, holding) that expands
+   * the orientation and origin editor ([R114]) with `Add setup` and `Remove` ([R194]), the origin
+   * references and probing steps ([R185]) and `Generate G-code` for this setup ([R116]).
+   */
   private renderSetup() {
-    const scrollTop = this.setupListEl?.scrollTop ?? 0;
     if (!this.model) {
-      this.setupListEl = panel('', setupListClass, [
-        panel('cam-setup-empty', cardClass, [
-          panel('', cardHeaderClass, 'No model loaded'),
-          panel('', hintTextClass, 'Open a STEP file to configure setups, stock, and work coordinates.'),
-        ]),
-      ]);
-      this.setupPane.replaceChildren(this.setupListEl);
+      this.setupPane.replaceChildren();
+      this.setupHeaderEl.replaceChildren(
+          panel('cam-setup-empty', cardClass, [
+            panel('', cardHeaderClass, 'No model loaded'),
+            panel('', hintTextClass, 'Open a STEP file to plan setups, stock, work coordinates and operations.'),
+          ]),
+      );
+      this.renderStockDialog();
       return;
     }
 
@@ -1690,47 +1825,25 @@ export class StepPanel {
     const stock = this.plan.stock;
     const ev = evaluateSetup(setup, this.model, stock);
     const inches = isInchMode();
-    const unit = inches ? 'in' : 'mm';
-    const toDisp = (mm: number) => Number((inches ? mm / 25.4 : mm).toFixed(inches ? 4 : 2));
-    const fromDisp = (v: number) => inches ? v * 25.4 : v;
 
-    // 1. Setup selector, WCS, and summary
-    const select = document.createElement('select');
-    select.id = 'cam-setup-select';
-    select.className = setupSelectClass.name;
-    for (const s of this.plan.setups) {
-      const opt = document.createElement('option');
-      opt.value = s.name;
-      opt.textContent = `${s.name} (${s.wcs})`;
-      opt.selected = s.name == setup.name;
-      select.appendChild(opt);
-    }
-    select.onchange = () => this.selectSetup(select.value);
-
-    const atMax = this.plan.setups.length >= MAX_SETUPS;
-    const addBtn = button('cam-setup-add', 'Add setup',
-        atMax ? TOO_MANY_SETUPS : 'Copy the selected setup', () => {
-      const res = addSetupCopy(this.plan, setup.name);
-      if (res.ok && res.setup) {
-        this.activeSetupName = res.setup.name;
-        this.setPlan(res.plan);
-      }
-    }, '', setupSmallBtnClass);
-    addBtn.disabled = atMax;
-
-    const usedByOp = this.plan.operations.some(op => op.setup == setup.name);
-    const removeBtn = button('cam-setup-remove', 'Remove',
-        usedByOp ? 'Cannot remove a setup used by operations' : 'Remove this setup', () => {
-          const res = removeSetup(this.plan, {name: setup.name});
-          if (res.ok) this.setPlan(res.plan);
-        }, '', setupSmallBtnClass);
-    removeBtn.disabled = this.plan.setups.length <= 1 || usedByOp;
-
-    const summaryCard = panel('cam-setup-summary', cardClass, [
-      panel('', setupPickerRowClass, [select, addBtn, removeBtn]),
+    // 1. One-line summary; tapping it expands the editor
+    const summaryText = `${describeOrientation(setup)} \u00b7 ${ev.originRefError ? describeOrigin(setup, stock.shape) : ev.zeroAt} \u00b7 Holding: not set`;
+    const summaryLabel = panel('', setupSummaryTextClass, summaryText);
+    summaryLabel.title = summaryText;
+    const summary = panel('cam-setup-summary', setupSummaryClass, [
+      panel('', setupSummaryWcsClass, `${setup.wcs}`),
+      summaryLabel,
+      panel('', setupSummaryChevronClass, this.setupExpanded ? '\u25b4' : '\u25be'),
     ]);
+    summary.setAttribute('role', 'button');
+    summary.setAttribute('aria-expanded', String(this.setupExpanded));
+    summary.title = this.setupExpanded ? 'Hide the orientation and origin controls' : 'Edit orientation and origin';
+    summary.onclick = () => {
+      this.setupExpanded = !this.setupExpanded;
+      this.renderSetup();
+    };
 
-    // 2. Orientation (up axis or planar face + rotation)
+    // 2. Orientation (up axis or planar face + rotation + tilt)
     const axisBtns = UP_AXES.map(axis => {
       const label = axis.replace('-', '\u2212');
       const b = button('', label, `Set ${label} as machine +Z`, () => this.mutateActiveSetup(s => {
@@ -1770,7 +1883,7 @@ export class StepPanel {
         }, setupSegBtnClass);
     setToggled(tiltBtn, tiltValue != 0);
 
-    const orientCard = panel('cam-setup-orient', cardClass, [
+    const orientCard = panel('cam-setup-orient', setupSectionClass, [
       panel('', cardHeaderClass, 'Orientation (Z up)'),
       panel('', setupSeg6Class, axisBtns),
       panel('', setupSubLabelClass, 'Rotation about Z'),
@@ -1779,7 +1892,135 @@ export class StepPanel {
       panel('cam-setup-tilt', setupSeg3Class, [...tiltAxisBtns, tiltBtn]),
     ]);
 
-    // 3. Stock (box / cylinder / tube, auto / fixed, margins / dimensions)
+    // 3. Work origin (XY + Z); the shared stock is edited in the Stock dialog ([R195])
+    const isRound = isRoundStock(stock.shape);
+    const xyBtn = (xy: OriginXY, label: string) => {
+      const b = button('', label, `Set X0 Y0 at ${label.toLowerCase()}`, () => this.mutateActiveSetup(s => {
+        s.originXY = xy;
+      }), '', setupSegBtnClass);
+      b.dataset.originXy = xy;
+      b.disabled = isRound && xy != 'centre';
+      setToggled(b, (isRound ? 'centre' : setup.originXY) == xy);
+      return b;
+    };
+    const xyControls = isRound
+        ? panel('', setupSeg1Class, [xyBtn('centre', stock.shape == 'tube' ? 'Centre (tube axis)' : 'Centre (cylinder axis)')])
+        : panel('', setupOriginGridClass, [
+          xyBtn('back-left', 'Back-left'),
+          xyBtn('back', 'Back'),
+          xyBtn('back-right', 'Back-right'),
+          xyBtn('left', 'Left'),
+          xyBtn('centre', 'Centre'),
+          xyBtn('right', 'Right'),
+          xyBtn('front-left', 'Front-left'),
+          xyBtn('front', 'Front'),
+          xyBtn('front-right', 'Front-right'),
+        ]);
+
+    const zOptions: Array<[OriginZ, string]> = [
+      ['stock-top', 'Stock top'],
+      ['model-top', 'Model top'],
+      ['stock-bottom', 'Stock bottom'],
+    ];
+    const zControls = setup.up.kind == 'face'
+        ? panel('cam-setup-z-locked', hintTextClass, `Z=0 fixed to Face #${setup.up.faceId}`)
+        : panel('', setupSeg3Class, zOptions.map(([z, label]) => {
+          const b = button('', label, `Set Z0 at ${label.toLowerCase()}`, () => this.mutateActiveSetup(s => {
+            s.originZ = z;
+          }), '', setupSegBtnClass);
+          b.dataset.originZ = z;
+          setToggled(b, setup.originZ == z);
+          return b;
+        }));
+
+    // the stock-box buttons of the axes the origin references fix are disabled ([R185])
+    const fixed = referencedAxes(setup, ev);
+    if (fixed.has('X') && fixed.has('Y')) xyControls.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    if (fixed.has('Z')) zControls.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    const originCard = panel('cam-setup-origin', setupSectionClass, [
+      panel('', cardHeaderClass, 'Work origin (X0 Y0 Z0)'),
+      panel('', setupSubLabelClass, 'XY origin'),
+      xyControls,
+      panel('', setupSubLabelClass, 'Z origin'),
+      zControls,
+    ]);
+
+    // 4. Add (a copy) and Remove ([R194]); work offsets follow tab order ([R110])
+    const atMax = this.plan.setups.length >= MAX_SETUPS;
+    const addBtn = button('cam-setup-add', 'Add setup',
+        atMax ? TOO_MANY_SETUPS : 'Copy this setup into a new tab', () => {
+          const res = addSetupCopy(this.plan, setup.name);
+          if (res.ok && res.setup) {
+            this.activeSetupName = res.setup.name;
+            this.setPlan(res.plan);
+          }
+        }, '', setupSmallBtnClass);
+    addBtn.disabled = atMax;
+    const usedByOp = this.plan.operations.some(op => op.setup == setup.name);
+    const removeBtn = button('cam-setup-remove', 'Remove',
+        usedByOp ? 'Cannot remove a setup used by operations' : 'Remove this setup', () => {
+          const res = removeSetup(this.plan, {name: setup.name});
+          if (res.ok) this.setPlan(res.plan);
+        }, '', setupSmallBtnClass);
+    removeBtn.disabled = this.plan.setups.length <= 1 || usedByOp;
+    const actionsRow = panel('cam-setup-actions', setupActionsRowClass, [addBtn, removeBtn]);
+
+    this.setupPane.replaceChildren(orientCard, originCard, actionsRow);
+    this.setupPane.style.display = this.setupExpanded ? '' : 'none';
+
+    // read-only origin references and probing steps ([R185])
+    const refsBlock = originRefsBlock(setup, this.model, ev, inches, () => this.mutateActiveSetup(s => {
+      delete s.originRefs;
+    }));
+
+    const startLine = this.subTab == 'setup' ? this.startSolidLine(setup) : undefined;
+    this.setupHeaderEl.replaceChildren(summary, ...(startLine ? [startLine] : []), ...(refsBlock ? [refsBlock] : []),
+        this.setupPane, this.generateBtn);
+    this.renderStockDialog();
+  }
+
+  /** Opens the shared stock dialog ([R195]); the view shows the stock in model coordinates while it is open. */
+  private openStockDialog() {
+    if (!this.model || this.stockDialog) return;
+    if (this.simActive || this.viewer?.isSimulatedStockActive()) {
+      this.exitOpSimulation(true);
+    }
+    const body = panel('', stockDialogBodyClass);
+    let shell!: DialogShell;
+    shell = new DialogShell({
+      title: 'Stock',
+      body,
+      contentId: 'cam-stock-dialog',
+      contentCss: stockDialogClass,
+      modalCss: stockDialogModalClass,
+      actions: [dialogButton('cam-stock-dialog-close', 'Close', () => shell.close())],
+      onClosed: () => {
+        if (this.stockDialog?.shell === shell) {
+          this.stockDialog = undefined;
+          this.syncSetupOverlay();
+        }
+      },
+    });
+    this.stockDialog = {shell, body};
+    this.renderStockDialog();
+    this.syncSetupOverlay();
+  }
+
+  /** The stock controls of [R114] in the open stock dialog ([R195]): Size, shape, Auto/Fixed, sizes or margins. */
+  private renderStockDialog() {
+    const dlg = this.stockDialog;
+    if (!dlg) return;
+    if (!this.model) {
+      dlg.shell.close();
+      return;
+    }
+    const stock = this.plan.stock;
+    const ev = evaluateSetup(this.activeSetup(), this.model, stock);
+    const inches = isInchMode();
+    const unit = inches ? 'in' : 'mm';
+    const toDisp = (mm: number) => Number((inches ? mm / 25.4 : mm).toFixed(inches ? 4 : 2));
+    const fromDisp = (v: number) => inches ? v * 25.4 : v;
+
     const boxBtn = button('cam-stock-box', 'Box', 'Rectangular box stock', () => this.mutateStock(st => {
       st.shape = 'box';
     }), '', setupSegBtnClass);
@@ -1879,74 +2120,13 @@ export class StepPanel {
       ]));
     }
 
-    const stockCard = panel('cam-setup-stock', cardClass, [
-      panel('', cardHeaderClass, 'Stock'),
+    dlg.body.replaceChildren(panel('cam-setup-stock', setupSectionClass, [
+      panel('', hintTextClass, 'Shared by all setups; each setup turns and zeroes it.'),
       kvRow('Size', formatStockSize(ev, inches)),
       panel('', setupSeg3Class, [boxBtn, cylBtn, tubeBtn]),
       panel('', setupSeg2Class, [autoBtn, fixedBtn]),
       ...stockFields,
-    ]);
-
-    // 4. Work origin (XY + Z)
-    const isRound = isRoundStock(stock.shape);
-    const xyBtn = (xy: OriginXY, label: string) => {
-      const b = button('', label, `Set X0 Y0 at ${label.toLowerCase()}`, () => this.mutateActiveSetup(s => {
-        s.originXY = xy;
-      }), '', setupSegBtnClass);
-      b.dataset.originXy = xy;
-      b.disabled = isRound && xy != 'centre';
-      setToggled(b, (isRound ? 'centre' : setup.originXY) == xy);
-      return b;
-    };
-    const xyControls = isRound
-        ? panel('', setupSeg1Class, [xyBtn('centre', stock.shape == 'tube' ? 'Centre (tube axis)' : 'Centre (cylinder axis)')])
-        : panel('', setupOriginGridClass, [
-          xyBtn('back-left', 'Back-left'),
-          xyBtn('back', 'Back'),
-          xyBtn('back-right', 'Back-right'),
-          xyBtn('left', 'Left'),
-          xyBtn('centre', 'Centre'),
-          xyBtn('right', 'Right'),
-          xyBtn('front-left', 'Front-left'),
-          xyBtn('front', 'Front'),
-          xyBtn('front-right', 'Front-right'),
-        ]);
-
-    const zOptions: Array<[OriginZ, string]> = [
-      ['stock-top', 'Stock top'],
-      ['model-top', 'Model top'],
-      ['stock-bottom', 'Stock bottom'],
-    ];
-    const zControls = setup.up.kind == 'face'
-        ? panel('cam-setup-z-locked', hintTextClass, `Z=0 fixed to Face #${setup.up.faceId}`)
-        : panel('', setupSeg3Class, zOptions.map(([z, label]) => {
-          const b = button('', label, `Set Z0 at ${label.toLowerCase()}`, () => this.mutateActiveSetup(s => {
-            s.originZ = z;
-          }), '', setupSegBtnClass);
-          b.dataset.originZ = z;
-          setToggled(b, setup.originZ == z);
-          return b;
-        }));
-
-    // read-only origin references ([R185]); their axes' stock buttons are disabled
-    const refsBlock = originRefsBlock(setup, this.model, ev, inches, () => this.mutateActiveSetup(s => {
-      delete s.originRefs;
-    }));
-    const fixed = referencedAxes(setup, ev);
-    if (fixed.has('X') && fixed.has('Y')) xyControls.querySelectorAll('button').forEach(b => { b.disabled = true; });
-    if (fixed.has('Z')) zControls.querySelectorAll('button').forEach(b => { b.disabled = true; });
-    const originCard = panel('cam-setup-origin', cardClass, [
-      panel('', cardHeaderClass, 'Work origin (X0 Y0 Z0)'),
-      ...(refsBlock ? [refsBlock] : []),
-      panel('', setupSubLabelClass, 'XY origin'),
-      xyControls,
-      panel('', setupSubLabelClass, 'Z origin'),
-      zControls,
-    ]);
-
-    this.setupListEl = panel('', setupListClass, [summaryCard, orientCard, stockCard, originCard]);
-    this.setupPane.replaceChildren(this.setupListEl);
-    this.setupListEl.scrollTop = scrollTop;
+    ]));
   }
 
   // ---- Machining plan ([R106]-[R108])
@@ -2074,25 +2254,19 @@ export class StepPanel {
     }
   }
 
-  /** Selects all supported operations of the active setup, simulates them, and starts live playback ([R158]). */
+  /** Selects all supported operations of the active setup, simulates them, and starts live playback ([R158], [R193]). */
   private simulateActiveSetup() {
     if (this.generating || this.verifying || !this.model || !this.stepBytes || !getCamBridge()) {
       return;
     }
-    let ops = setupOperations(this.plan, this.activeSetupName);
+    const ops = setupOperations(this.plan, this.activeSetup().name);
     if (ops.length == 0) {
-      const found = this.plan.setups.find(s => setupOperations(this.plan, s.name).length > 0);
-      if (!found) {
-        return;
-      }
-      this.activeSetupName = found.name;
-      this.syncSetupOverlay();
-      this.renderSetup();
-      ops = setupOperations(this.plan, found.name);
+      return;
     }
-    if (this.subTab != 'plan') {
-      this.subTab = 'plan';
+    if (this.subTab != 'setup') {
+      this.subTab = 'setup';
       this.syncSubTabs();
+      this.syncSetupOverlay();
     }
     this.selectedOpIds = new Set(ops.map(o => o.id));
     this.planStatus = undefined;
@@ -2231,23 +2405,26 @@ export class StepPanel {
     return tool.number != undefined ? `T${tool.number} \u00b7 ${tool.description}` : `New \u00b7 ${tool.description}`;
   }
 
+  /** The active setup's operation cards ([R108], [R192]), numbered by their place in the plan. */
   private renderPlan() {
     const plan = this.plan;
-    const n = plan.operations.length;
-    this.planTabBtn.textContent = `Plan (${n})`;
+    this.renderSubTabs();
     this.updateGenerateButton();
     const inches = isInchMode();
     const unit = inches ? 'in' : 'mm';
     const len = (mm: number) => `${formatStepLength(mm, inches)} ${unit}`;
     const nodes: HTMLElement[] = [];
+    const setupName = this.activeSetup()?.name;
+    const shown = plan.operations.filter(op => op.setup == setupName);
 
-    if (n == 0 && !plan.name) {
+    if (shown.length == 0 && !plan.name && !this.planStatus) {
       this.planListEl = undefined;
       this.planContentEl.replaceChildren();
       return;
     }
 
     plan.operations.forEach((op, i) => {
+      if (op.setup != setupName) return;
       const badge = this.renderVerifyBadge(op, i + 1, this.opDeviation(op));
 
       // label/value table ([R108]): predictable 2-column semantic rows (no Setup row)
@@ -2364,18 +2541,20 @@ export class StepPanel {
   private updateGenerateButton() {
     const hasBridge = !!getCamBridge();
     const hasSupported = this.plan.operations.some(o => SUPPORTED_GENERATE_TYPES.has(o.type));
+    // Simulate, Verify and Generate act on the selected setup only ([R193])
+    const setupName = this.activeSetup()?.name ?? '';
+    const setupSupported = setupOperations(this.plan, setupName).length > 0;
+    const noneHint = (verb: string) => hasSupported
+        ? `${setupName} has no supported operations to ${verb}; select another setup`
+        : `Add a face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to ${verb}`;
     this.simulateBtn.style.display = hasBridge ? '' : 'none';
-    this.simulateBtn.title = hasSupported
-        ? 'Animate live stock removal for the active setup'
-        : 'Add a face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to simulate';
-    this.simulateBtn.disabled = this.verifying || this.generating || !hasSupported || !this.model || !this.stepBytes;
+    this.simulateBtn.title = setupSupported ? `Animate live stock removal for ${setupName}` : noneHint('simulate');
+    this.simulateBtn.disabled = this.verifying || this.generating || !setupSupported || !this.model || !this.stepBytes;
 
     this.verifyBtn.style.display = hasBridge ? '' : 'none';
     this.verifyBtn.textContent = this.verifying ? 'Verifying\u2026' : 'Verify';
-    this.verifyBtn.title = hasSupported
-        ? 'Check gouges and leftover material for all supported operations'
-        : 'Add a face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to verify';
-    this.verifyBtn.disabled = this.verifying || this.generating || !hasSupported || !this.model || !this.stepBytes;
+    this.verifyBtn.title = setupSupported ? `Check gouges and leftover material for ${setupName}` : noneHint('verify');
+    this.verifyBtn.disabled = this.verifying || this.generating || !setupSupported || !this.model || !this.stepBytes;
 
     this.generateBtn.style.display = hasBridge ? '' : 'none';
     this.generateBtn.textContent = this.generating ? 'Generating\u2026' : 'Generate G-code';
@@ -2403,7 +2582,7 @@ export class StepPanel {
     }
   }
 
-  /** On-demand deviation analysis (gouge + leftover) for every setup with supported operations ([R146]). */
+  /** On-demand deviation analysis (gouge + leftover) of the selected setup's supported operations ([R146], [R193]). */
   private async verifyPlan() {
     if (this.verifying || this.generating || !this.model || !this.stepBytes) {
       return;
@@ -2411,7 +2590,9 @@ export class StepPanel {
     const model = this.model;
     const bytes = this.stepBytes;
     const plan = this.plan;
+    const active = this.activeSetup().name;
     const setupsToCheck = plan.setups
+        .filter(s => s.name == active)
         .map(s => ({name: s.name, ops: setupOperations(plan, s.name)}))
         .filter(s => s.ops.length > 0);
     if (setupsToCheck.length == 0) {
@@ -2991,7 +3172,7 @@ const toolBtnClass = cssClass("stepPreviewBtn", css`
 const setupClass = cssClass("stepSetup", css`
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 6px;
   min-width: 0;
   min-height: 0;
@@ -3068,17 +3249,38 @@ cssClass("camFileBar .camGenerateBtn", css`
 `)
 
 
+/** One tab per setup then Inspect ([R192]). */
 const subTabsClass = cssClass("camSubTabs", css`
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
   gap: 6px;
+  min-width: 0;
+`)
+
+/** The setup tabs scroll sideways when they do not fit ([R192]). */
+const setupTabsClass = cssClass("camSetupTabs", css`
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+`)
+
+cssClass("camSubTabs > .camSubTabBtn", css`
+  flex: 0 0 auto;
 `)
 
 const subTabBtnClass = cssClass("camSubTabBtn", css`
+  flex: 1 0 auto;
+  width: auto;
+  min-width: 72px;
   height: 34px;
   font-size: 1.6rem;
   font-weight: 600;
-  padding: 0 6px;
+  padding: 0 8px;
+  white-space: nowrap;
 `)
 
 const inspectPaneClass = cssClass("camInspectPane", css`
@@ -3227,9 +3429,8 @@ const displayToggleBtnClass = cssClass("stepDisplayBtn", css`
 // ---- Assistant dock styles
 
 const planContentClass = cssClass("camPlanContent", css`
-  flex: 1 1 0;
+  flex: none;
   min-width: 0;
-  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -3539,6 +3740,7 @@ const writeCardErrorClass = cssClass("camWriteCardError", css`
 
 // ---- Machining plan styles
 
+/** The setup tab: header then operation cards, scrolling together ([R192]). */
 const planPaneClass = cssClass("camPlanPane", css`
   display: flex;
   flex-direction: column;
@@ -3546,12 +3748,11 @@ const planPaneClass = cssClass("camPlanPane", css`
   min-width: 0;
   min-height: 0;
   height: 100%;
+  overflow-y: auto;
 `)
 
 const planListClass = cssClass("camPlanList", css`
-  flex: 1 1 0;
-  min-height: 0;
-  overflow-y: auto;
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -3817,8 +4018,103 @@ const setupPaneClass = cssClass("camSetupPane", css`
   flex-direction: column;
   gap: 6px;
   min-width: 0;
-  min-height: 0;
-  height: 100%;
+`)
+
+/** The setup tab's header card ([R192]); it scrolls with the operation cards below it. */
+const setupHeaderClass = cssClass("camSetupHeader", css`
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 5px;
+`)
+
+cssClass("camSetupHeader .camGenerateBtn", css`
+  flex-shrink: 0;
+  height: 38px;
+  font-size: 1.6rem;
+`)
+
+const setupSummaryClass = cssClass("camSetupSummary", css`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  cursor: pointer;
+  text-align: left;
+`)
+
+const setupSummaryWcsClass = cssClass("camSetupSummaryWcs", css`
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--btn-bg);
+  font-size: 1.3rem;
+  font-weight: 700;
+`)
+
+const setupSummaryTextClass = cssClass("camSetupSummaryText", css`
+  flex: 1;
+  min-width: 0;
+  font-size: 1.4rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`)
+
+const setupSummaryChevronClass = cssClass("camSetupSummaryChevron", css`
+  flex-shrink: 0;
+  font-size: 1.6rem;
+  color: var(--muted);
+`)
+
+const setupSectionClass = cssClass("camSetupSection", css`
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 4px;
+  border-top: 1px solid var(--row-sep);
+`)
+
+const setupActionsRowClass = cssClass("camSetupActions", css`
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+`)
+
+const setupStartWarnClass = cssClass("camSetupStartWarn", css`
+  font-size: 1.4rem;
+  color: var(--msg-warning);
+  text-align: left;
+  line-height: 1.3;
+`)
+
+/** The Stock button on the 3D toolbar ([R195]). */
+const stockToolBtnClass = cssClass("stepStockBtn", css`
+  height: 38px;
+  padding: 0 10px;
+  font-size: 1.5rem;
+  font-weight: 600;
+`)
+
+const stockDialogModalClass = cssClass("camStockDialogModal", css`
+  background: rgba(0, 0, 0, 0.15);
+`)
+
+const stockDialogClass = cssClass("camStockDialog", css`
+  width: 380px;
+  max-width: 92vw;
+`)
+
+const stockDialogBodyClass = cssClass("camStockDialogBody", css`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0;
 `)
 
 const setupListClass = cssClass("camSetupList", css`

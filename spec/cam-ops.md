@@ -25,34 +25,35 @@
     paths with `4` zig-zag ramps before), gouge `0`.
   - [E52] ([R115]): a `contour` operation using `New · 6mm flat 3FL` resolves diameter `6 mm` and
     generates; one using `custom endmill` (no diameter) returns an error naming the operation.
-- [R116] In the Electron desktop app, the CAM top bar (`#cam-file-bar`, right-aligned) shows a
-  `Generate G-code` button (`#cam-plan-generate`, hidden outside Electron) that generates ONE
-  program for the active setup (the one selected in the `Setup` sub-tab picker, [R109]): only that
-  setup's supported operations, tools and work offset. With more than one setup its title names the
-  target (`Generate G-code for Setup 2 and open in Program`) and the file name gets the setup name as
+- [R116] In the Electron desktop app, each setup tab's header ([R192]) shows a `Generate G-code`
+  button (`#cam-plan-generate`, hidden outside Electron) that generates ONE program for that setup
+  (the active setup, [R109], [R193]): only that setup's supported operations, tools and work offset.
+  With more than one setup its title names the target
+  (`Generate G-code for Setup 2 and open in Program`) and the file name gets the setup name as
   suffix (`/<plan>_<setup>.nc`, e.g. `/Body_Setup_2.nc`; one setup keeps `/<plan>.nc`). It is
-  disabled when the active setup has no supported operation (title `<setup> has no supported
-  operations to generate; select another setup`, or the add-an-operation hint when the plan has
-  none). Operations of several setups are never concatenated into one program: each setup is a
-  separate complete program with its own safe start and end, so the operator re-fixtures the part
-  between setups; a generation request spanning setups is refused with an error.
-  Tapping it generates the setup's supported operations with the native TS/WASM engine ([R159]); the FreeCAD
-  reference backend (`engine: 'freecad'`) instead sends the loaded STEP bytes, active {CamSetup}
-  transform, placed stock ([R189]), origin and WCS, and supported operations over Electron IPC (`cam:generate-gcode`) to
-  `scripts/touchnc_cam.py` run by `freecadcmd` (only operations missing from the [R133] toolpath
-  cache are generated; a fully cached plan needs no FreeCAD run, [R134]). Both emit the same FluidNC
-  program layout (`assembleNativeProgram`, or FreeCAD's `grbl` post-processor with FluidNC fixups):
-  safety reset block `G0 <WCS> G17 G21 G40 G90 G94` after `(STOCK …)`, no `G43 Hn`, no canned drill
-  cycles `G81`–`G83`/`G98`/`G99` ([R149]), safe tool-change sequence `G90 G0 Z<stockTop+25>` / `M9`
-  / `M5` / `T<n> M6` / `G90 <WCS>` on each tool change for FluidNC `atc_tool_table` / `M6_macro`,
-  `G4 P3` spindle spin-up dwell when starting a stopped spindle, sub-surface rapids converted to
-  `G1`, diagonal retracts split, TouchNC `(STOCK …)`, `(tool name)` and `(TOOL …)` comments, safe
-  end `G90 G0 Z<stockTop+25>` / `M9` / `M5` / `M30`. Before generating, TouchNC ensures the tool
-  table has been read and compares every tool the program (that setup) uses with its slot in {tools}: when every
-  program tool matches the tool in its slot (same geometry and material; cosmetic names ignored),
-  the tool table and all measured length offsets are left untouched (unused slots are kept too);
-  when at least one program tool is missing from the table or differs and any tool currently has a
-  measured length or non-zero offset, TouchNC warns ([M23]) before generating (`Cancel` /
+  disabled when the active setup has no supported operation (title
+  `<setup> has no supported operations to generate; select another setup`, or the add-an-operation
+  hint when the plan has none). Operations of several setups are never concatenated into one
+  program: each setup is a separate complete program with its own safe start and end, so the
+  operator re-fixtures the part between setups; a generation request spanning setups is refused with
+  an error. Tapping it generates the setup's supported operations with the native TS/WASM engine
+  ([R159]); the FreeCAD reference backend (`engine: 'freecad'`) instead sends the loaded STEP bytes,
+  active {CamSetup} transform, placed stock ([R189]), origin and WCS, and supported operations over
+  Electron IPC (`cam:generate-gcode`) to `scripts/touchnc_cam.py` run by `freecadcmd` (only
+  operations missing from the [R133] toolpath cache are generated; a fully cached plan needs no
+  FreeCAD run, [R134]). Both emit the same FluidNC program layout (`assembleNativeProgram`, or
+  FreeCAD's `grbl` post-processor with FluidNC fixups): safety reset block
+  `G0 <WCS> G17 G21 G40 G90 G94` after `(STOCK …)`, no `G43 Hn`, no canned drill cycles
+  `G81`–`G83`/`G98`/`G99` ([R149]), safe tool-change sequence `G90 G0 Z<stockTop+25>` / `M9` / `M5`
+  / `T<n> M6` / `G90 <WCS>` on each tool change for FluidNC `atc_tool_table` / `M6_macro`, `G4 P3`
+  spindle spin-up dwell when starting a stopped spindle, sub-surface rapids converted to `G1`,
+  diagonal retracts split, TouchNC `(STOCK …)`, `(tool name)` and `(TOOL …)` comments, safe end
+  `G90 G0 Z<stockTop+25>` / `M9` / `M5` / `M30`. Before generating, TouchNC ensures the tool table
+  has been read and compares every tool the program (that setup) uses with its slot in {tools}: when
+  every program tool matches the tool in its slot (same geometry and material; cosmetic names
+  ignored), the tool table and all measured length offsets are left untouched (unused slots are kept
+  too); when at least one program tool is missing from the table or differs and any tool currently
+  has a measured length or non-zero offset, TouchNC warns ([M23]) before generating (`Cancel` /
   `Replace & Generate`), and on confirmation (or when no tool lengths are measured) replaces the
   tool table ({tools}) on success with the generated program's tools and structured parameters
   (emptying unused slots, saving `tools.json` per [R122], and clearing all length measurements). On

@@ -166,6 +166,61 @@ describe('StepViewer3D (stepViewer3d.ts)', () => {
     viewer.dispose();
   });
 
+  test('[E141] [R193] a \u2212Z setup draws the model turned over in its work frame; picking keeps model face ids; triad at the work origin', async () => {
+    const occt = await occtImportJs();
+    const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));
+    const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'cube-10x10.stp', 'local');
+    const THREE = jest.requireActual('three');
+    const {defaultSetup, defaultStock, evaluateSetup} = require('../cam/camSetup');
+    const flipped = evaluateSetup({...defaultSetup('Setup 2'), up: {kind: 'axis', axis: '-Z'}}, model, defaultStock());
+    const top = model.faces.find(f => f.normal && f.normal[2] > 0.99)!;
+    const bottom = model.faces.find(f => f.normal && f.normal[2] < -0.99)!;
+
+    const container = document.createElement('div');
+    const viewer = new StepViewer3D(container);
+    viewer.canvas.getBoundingClientRect = () => ({left: 0, top: 0, width: 400, height: 400, right: 400, bottom: 400, x: 0, y: 0, toJSON: () => ({})}) as DOMRect;
+    viewer.setModel(model);
+    viewer.setSetupOverlay(flipped);
+    viewer.setView('iso');
+    const cam = (viewer as any).camera;
+    const dirBefore = cam.getWorldDirection(new THREE.Vector3());
+
+    // the setup's frame: the model's bottom (stock top) at work Z0, its top 10 mm below
+    expect(viewer.setWorkFrame(flipped)).toBe(true);
+    expect(viewer.setWorkFrame(flipped)).toBe(false);
+    expect(viewer.modelToView(bottom.centroid).z).toBeCloseTo(0, 6);
+    expect(viewer.modelToView(top.centroid).z).toBeCloseTo(-10, 6);
+    // the camera keeps its machine-relative direction, so the part visibly turns
+    expect(cam.getWorldDirection(new THREE.Vector3()).angleTo(dirBefore)).toBeCloseTo(0, 6);
+
+    // the triad sits at the work origin along the machine axes
+    const scene = (viewer as any).scene;
+    scene.updateMatrixWorld(true);
+    const zArrow = scene.getObjectByName('axis-z');
+    const p = zArrow.getWorldPosition(new THREE.Vector3());
+    expect([p.x, p.y, p.z].map((v: number) => Math.round(v * 1e6) / 1e6 + 0)).toEqual([0, 0, 0]);
+    const zDir = new THREE.Vector3(0, 1, 0).applyQuaternion(zArrow.getWorldQuaternion(new THREE.Quaternion()));
+    expect(zDir.z).toBeCloseTo(1, 6);
+
+    // seen from the machine's top, a tap in the middle picks the model's bottom face (by its model id)
+    viewer.setView('top');
+    viewer.pickAt(200, 200);
+    expect(viewer.getSelectedFaceIds()).toEqual([bottom.id]);
+
+    // model coordinates again (Inspect): the top face is on top
+    expect(viewer.setWorkFrame(undefined)).toBe(true);
+    viewer.setView('top');
+    viewer.pickAt(200, 200);
+    expect(viewer.getSelectedFaceIds()).toEqual([top.id]);
+
+    // a setup's starting stock mesh (model coordinates) replaces the shared stock primitive ([R190])
+    const solid = {positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 0, 10]), index: new Uint32Array([0, 1, 2, 0, 1, 3])};
+    viewer.setSetupOverlay(flipped, solid);
+    const stockFill = (viewer as any).setupStockGroup.children[0];
+    expect(stockFill.geometry.getAttribute('position').count).toBe(4);
+    viewer.dispose();
+  });
+
   test('[R101] capturePngBase64(view) renders the requested angle without moving the on-screen camera', async () => {
     const occt = await occtImportJs();
     const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));

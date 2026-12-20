@@ -21,6 +21,7 @@ jest.mock('../../step/stepViewer3d', () => {
     setShowEdges = jest.fn();
     setShowAxes = jest.fn();
     setSetupOverlay = jest.fn();
+    setWorkFrame = jest.fn();
     setOriginRefOverlay = jest.fn();
     setSimulatedStock = jest.fn();
     setSimulatedPathsVisible = jest.fn();
@@ -123,6 +124,46 @@ function mountCam() {
   page.onSelect?.();
   return page;
 }
+
+/** The tab of the active setup ([R192]). */
+function activeSetupTab(): HTMLButtonElement {
+  return document.querySelector('#cam-sub-tabs [data-active="true"]') as HTMLButtonElement;
+}
+
+/** Shows the active setup's tab: its header and operation cards ([R192]). */
+function showSetupTab() {
+  activeSetupTab().click();
+}
+
+/** Shows the active setup's tab with its orientation and origin editor expanded ([R192], [R114]). */
+function openSetupEditor() {
+  showSetupTab();
+  if (document.getElementById('cam-setup-pane')!.style.display == 'none') {
+    document.getElementById('cam-setup-summary')!.click();
+  }
+}
+
+/** Opens the shared stock dialog from the 3D toolbar ([R195]). */
+function openStockDialog(): HTMLElement {
+  if (!document.getElementById('cam-stock-dialog')) {
+    (document.getElementById('step-stock') as HTMLButtonElement).click();
+  }
+  return document.getElementById('cam-stock-dialog')!;
+}
+
+function closeStockDialog() {
+  (document.getElementById('cam-stock-dialog-close') as HTMLButtonElement | null)?.click();
+}
+
+/** The setup tabs' labels. */
+function setupTabLabels(): string[] {
+  return [...document.querySelectorAll<HTMLButtonElement>('#cam-sub-tabs [data-setup]')].map(b => b.textContent ?? '');
+}
+
+/** Operation cards shown in the active setup's tab. */
+function opCards(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>('#cam-plan-pane .camPlanOp')];
+}
 import {FSFile, FSType} from '../../fs/fs';
 import {processModal} from '../../machine/modal';
 import {messages} from '../../messages/messages';
@@ -183,7 +224,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].id).toBe('cam-top-bar');
     expect(rows[0].querySelector('#cam-file-bar')).not.toBeNull();
-    expect([...rows[0].querySelectorAll('button')].map(b => b.id)).toEqual(['step-open-local', 'step-open-sd', 'step-open-dropbox', 'step-clear', 'step-download', 'cam-plan-simulate', 'cam-plan-verify', 'cam-plan-generate', 'cam-fullscreen']);
+    expect([...rows[0].querySelectorAll('button')].map(b => b.id)).toEqual(['step-open-local', 'step-open-sd', 'step-open-dropbox', 'step-clear', 'step-download', 'cam-plan-simulate', 'cam-plan-verify', 'cam-fullscreen']);
     // fullscreen stays usable while a program runs ([R16]): it is outside the locked file bar
     expect(document.getElementById('cam-fullscreen')!.closest('[data-unsafe-while-running]')).toBeNull();
     expect(rows[1].querySelector('#step-preview-3d')).not.toBeNull();
@@ -471,9 +512,9 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     setStepParserForTests(async () => roundedOcctResult);
     mountCam();
 
-    const plan = document.getElementById('cam-tab-plan') as HTMLButtonElement;
-    expect(plan.textContent).toBe('Plan (0)');
-    plan.click();
+    const tab1 = document.getElementById('cam-tab-setup-1') as HTMLButtonElement;
+    expect(tab1.textContent).toBe('Setup 1 (G54)');
+    tab1.click();
     expect(document.getElementById('cam-plan-content')!.childElementCount).toBe(0);
 
     const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
@@ -513,7 +554,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     };
     await askForPlan();
 
-    expect(plan.textContent).toBe('Plan (2)');
+    expect(opCards()).toHaveLength(2);
     expect(document.getElementById('cam-agent-status')!.textContent).toContain('Plan written: 2 operations.');
     const pane = document.getElementById('cam-plan-pane')!;
     // no plan summary or tools-required boxes: each card shows its own tool
@@ -548,10 +589,11 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
 
     // a different model empties the plan ([E46])
     await load(CUBE_BYTES, 'cube.step');
-    expect(plan.textContent).toBe('Plan (0)');
+    expect(opCards()).toHaveLength(0);
+    expect(setupTabLabels()).toEqual(['Setup 1 (G54)']);
   });
 
-  test('[E49] [E121] [R111] [R114] [R110] Setup sub-tab edits WCS/orientation/stock/origin, updates 3D overlay and Inspect Centroid row', async () => {
+  test('[E49] [E121] [R111] [R114] [R110] [R195] [R194] setup header edits orientation/origin, Stock dialog edits stock, updates 3D overlay and Inspect Centroid row', async () => {
     setStepParserForTests(async () => roundedOcctResult);
     mountCam();
 
@@ -572,22 +614,25 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     lastSelectionCb!({faces: [face6], edges: []});
     expect(document.getElementById('step-face-info')!.textContent).toContain('CentroidX-2.500 Y0.000 Z0.000');
 
-    // Open Setup sub-tab ([R114])
-    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+    // Open the setup's editor ([R114]) and the Stock dialog ([R195])
+    openSetupEditor();
     const setupPane = document.getElementById('cam-setup-pane')!;
+    const dialog = openStockDialog();
+    expect(document.getElementById('cam-setup-stock')!.closest('#cam-stock-dialog')).toBe(dialog);
     expect(document.getElementById('cam-setup-stock')!.textContent).toContain('Size10.00 \u00d7 10.00 \u00d7 10.00 mm');
     expect(document.getElementById('cam-setup-summary')!.textContent).not.toContain('mm');
+    expect(setupPane.querySelector('#cam-stock-box')).toBeNull();  // no stock controls in the setup header
     expect(document.getElementById('cam-setup-zero')).toBeNull();
 
     // Switch to Cylinder stock -> auto size Ø14.14 x 10.00 mm, origin at centre, corners gone
     (document.getElementById('cam-stock-cylinder') as HTMLButtonElement).click();
-    expect(setupPane.textContent).toContain('\u00d814.14 \u00d7 10.00 mm');
+    expect(dialog.textContent).toContain('\u00d814.14 \u00d7 10.00 mm');
     expect(setupPane.querySelector('[data-origin-xy="front-left"]')).toBeNull();
     expect(document.getElementById('step-face-info')!.textContent).toContain('CentroidX-2.500 Y0.000 Z0.000');
 
     // Switch to Tube stock -> auto OD/ID, fixed mode exposes Outer Ø & Inner Ø, corners still gone
     (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
-    expect(setupPane.textContent).toContain('OD \u00d814.14 / ID \u00d87.07 \u00d7 10.00 mm');
+    expect(dialog.textContent).toContain('OD \u00d814.14 / ID \u00d87.07 \u00d7 10.00 mm');
     expect(setupPane.querySelector('[data-origin-xy="front-left"]')).toBeNull();
     (document.getElementById('cam-stock-fixed') as HTMLButtonElement).click();
     const odInput = document.getElementById('cam-stock-diameter') as HTMLInputElement;
@@ -599,11 +644,13 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     const idInput2 = document.getElementById('cam-stock-inner-diameter') as HTMLInputElement;
     idInput2.value = '20';
     idInput2.dispatchEvent(new Event('change'));
-    expect(setupPane.textContent).toContain('OD \u00d840.00 / ID \u00d820.00 \u00d7 10.00 mm');
+    expect(dialog.textContent).toContain('OD \u00d840.00 / ID \u00d820.00 \u00d7 10.00 mm');
     (document.getElementById('cam-stock-auto') as HTMLButtonElement).click();
 
     // Back to Box, pick front-left corner; there is no Use selected face button; the agent puts bottom face #4 up -> Z=0 fixed to Face #4
     (document.getElementById('cam-stock-box') as HTMLButtonElement).click();
+    closeStockDialog();
+    expect(document.getElementById('cam-stock-dialog')).toBeNull();
     (setupPane.querySelector('[data-origin-xy="front-left"]') as HTMLButtonElement).click();
     expect(document.getElementById('step-face-info')!.textContent).toContain('CentroidX2.500 Y5.000 Z0.000');
     const face4 = model.faces[3];
@@ -620,7 +667,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       return {ok: true, status: 200, json: async () => ({id: `u${calls}`, steps})};
     }) as any;
     try {
-      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+      (document.getElementById('cam-tab-inspect') as HTMLButtonElement).click();  // the agent dock is on every tab
       (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Put face 4 up';
       (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
       for (let i = 0; i < 6; i++) await flush();
@@ -628,31 +675,216 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     } finally {
       globalThis.fetch = origFetch;
     }
-    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+    openSetupEditor();
     expect(document.getElementById('cam-setup-z-locked')!.textContent).toContain('Face #4');
 
-    // Add setup copies Setup 1 -> Setup 2, Remove removes it
+    // [R194] Add setup copies Setup 1 into a new tab Setup 2 and selects it; Remove removes it
     (document.getElementById('cam-setup-add') as HTMLButtonElement).click();
-    const sel = document.getElementById('cam-setup-select') as HTMLSelectElement;
-    expect(sel.options).toHaveLength(2);
-    expect(sel.value).toBe('Setup 2');
+    expect(setupTabLabels()).toEqual(['Setup 1 (G54)', 'Setup 2 (G55)']);
+    expect(activeSetupTab().id).toBe('cam-tab-setup-2');
     (document.getElementById('cam-setup-remove') as HTMLButtonElement).click();
-    expect((document.getElementById('cam-setup-select') as HTMLSelectElement).options).toHaveLength(1);
+    expect(setupTabLabels()).toEqual(['Setup 1 (G54)']);
 
-    // [E121] [R110] work offsets follow setup order: no WCS buttons, at most six setups, removal renumbers
+    // [E121] [R110] work offsets follow tab order: no WCS buttons, at most six setups, removal renumbers;
+    // from four setups the tab labels are compact
     expect(document.getElementById('cam-setup-pane')!.querySelector('[data-wcs]')).toBeNull();
     for (let i = 0; i < 5; i++) (document.getElementById('cam-setup-add') as HTMLButtonElement).click();
-    const sel6 = document.getElementById('cam-setup-select') as HTMLSelectElement;
-    expect([...sel6.options].map(o => o.textContent)).toEqual(
-        ['Setup 1 (G54)', 'Setup 2 (G55)', 'Setup 3 (G56)', 'Setup 4 (G57)', 'Setup 5 (G58)', 'Setup 6 (G59)']);
+    expect(setupTabLabels()).toEqual(['S1 G54', 'S2 G55', 'S3 G56', 'S4 G57', 'S5 G58', 'S6 G59']);
+    expect(document.getElementById('cam-tab-setup-3')!.title).toContain('Setup 3 (G56)');
     expect((document.getElementById('cam-setup-add') as HTMLButtonElement).disabled).toBe(true);
-    sel6.value = 'Setup 3';
-    sel6.dispatchEvent(new Event('change'));
+    (document.getElementById('cam-tab-setup-3') as HTMLButtonElement).click();
     (document.getElementById('cam-setup-remove') as HTMLButtonElement).click();
-    const sel5 = document.getElementById('cam-setup-select') as HTMLSelectElement;
-    expect([...sel5.options].map(o => o.textContent)).toEqual(
+    expect([...document.querySelectorAll<HTMLButtonElement>('#cam-sub-tabs [data-setup]')].map(b => b.title.split(':')[0])).toEqual(
         ['Setup 1 (G54)', 'Setup 2 (G55)', 'Setup 4 (G56)', 'Setup 5 (G57)', 'Setup 6 (G58)']);
     expect((document.getElementById('cam-setup-add') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  test('[E142] [R192] [R204] [R193] [R194] [U86] [U66] a tab per setup then Inspect; agent setups add and remove tabs; the header expands; the dock is on every tab; each tab draws its work frame', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    setStepParserForTests(async () => roundedOcctResult);
+    mountCam();
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 3; i++) await flush();
+
+    const tabIds = () => [...document.getElementById('cam-sub-tabs')!.querySelectorAll('button')].map(b => b.id);
+    expect(tabIds()).toEqual(['cam-tab-setup-1', 'cam-tab-inspect']);
+    expect(document.getElementById('cam-tab-plan')).toBeNull();
+    expect(activeSetupTab().classList.contains(btnOnClass.name)).toBe(true);
+    expect(document.getElementById('cam-plan-pane')!.style.display).toBe('');
+
+    // the header: a one-line summary that expands the orientation and origin editor ([R192])
+    const summary = document.getElementById('cam-setup-summary')!;
+    expect(summary.closest('#cam-setup-header')).not.toBeNull();
+    expect(summary.textContent).toContain('+Z \u00b7 centre, stock top \u00b7 Holding: not set');
+    const editor = document.getElementById('cam-setup-pane')!;
+    expect(editor.style.display).toBe('none');
+    summary.click();
+    expect(editor.style.display).toBe('');
+    expect(document.getElementById('cam-setup-summary')!.getAttribute('aria-expanded')).toBe('true');
+    expect(editor.querySelector('#cam-setup-orient')).not.toBeNull();
+    expect(editor.querySelector('#cam-setup-origin')).not.toBeNull();
+    expect(editor.querySelector('#cam-setup-add')).not.toBeNull();
+    expect(editor.querySelector('#cam-stock-box')).toBeNull();
+    document.getElementById('cam-setup-summary')!.click();
+    expect(editor.style.display).toBe('none');
+
+    // the setup tab shows its work frame; Inspect shows model coordinates ([R193])
+    expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0].setup.name).toBe('Setup 1');
+    const dock = document.getElementById('cam-assistant-dock')!;
+    const dockShown = () => dock.isConnected && dock.parentElement!.id == 'step-setup' && dock.style.display != 'none';
+    expect(dockShown()).toBe(true);
+    (document.getElementById('cam-tab-inspect') as HTMLButtonElement).click();
+    expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0]).toBeUndefined();
+    expect(document.getElementById('cam-plan-pane')!.style.display).toBe('none');
+    expect(dockShown()).toBe(true);
+    expect(document.getElementById('cam-chat-input')!.closest('#cam-assistant-dock')).toBe(dock);
+
+    // the agent adds a +X-up setup: a new tab, selected (Inspect stays shown) ([R194])
+    const ask = async (steps: any[]) => {
+      const origFetch = globalThis.fetch;
+      let calls = 0;
+      globalThis.fetch = jest.fn(async (): Promise<any> => {
+        calls++;
+        const out = calls == 1 ? steps : [{type: 'model_output', content: [{type: 'text', text: 'Done.'}]}];
+        return {ok: true, status: 200, json: async () => ({id: `t${calls}`, steps: out})};
+      }) as any;
+      try {
+        (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Setups';
+        (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+        for (let i = 0; i < 6; i++) await flush();
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    };
+    await ask([{type: 'function_call', id: 'a1', name: 'set_setup', arguments: {name: 'Setup 2', upAxis: '+X'}}]);
+    expect(setupTabLabels()).toEqual(['Setup 1 (G54)', 'Setup 2 (G55)']);
+    expect(tabIds()).toEqual(['cam-tab-setup-1', 'cam-tab-setup-2', 'cam-tab-inspect']);
+    expect(activeSetupTab().id).toBe('cam-tab-setup-2');
+    expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0]).toBeUndefined();
+
+    // tapping its tab turns the part: the frame's +Z is the model's +X
+    (document.getElementById('cam-tab-setup-2') as HTMLButtonElement).click();
+    const ev2 = lastViewer.setWorkFrame.mock.calls.at(-1)[0];
+    expect(ev2.setup.name).toBe('Setup 2');
+    expect(ev2.basis[2]).toEqual([1, 0, 0]);
+    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('+X');
+    (document.getElementById('cam-tab-setup-1') as HTMLButtonElement).click();
+    expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0].basis[2]).toEqual([0, 0, 1]);
+
+    // the agent removes it: its tab goes
+    await ask([{type: 'function_call', id: 'r1', name: 'remove_setup', arguments: {name: 'Setup 2'}}]);
+    expect(tabIds()).toEqual(['cam-tab-setup-1', 'cam-tab-inspect']);
+  });
+
+  test('[E143] [R195] [U87] the Stock button opens the shared stock dialog, which shows the stock in model coordinates while open', async () => {
+    setStepParserForTests(async () => roundedOcctResult);
+    mountCam();
+    const stockBtn = document.getElementById('step-stock') as HTMLButtonElement;
+    expect(stockBtn.closest('#step-toolbar')).not.toBeNull();
+    expect(stockBtn.disabled).toBe(true);
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 3; i++) await flush();
+    expect(stockBtn.disabled).toBe(false);
+    expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0].setup.name).toBe('Setup 1');
+
+    const dialog = openStockDialog();
+    expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0]).toBeUndefined();  // model coordinates while open
+    expect(dialog.textContent).toContain('Size10.00 \u00d7 10.00 \u00d7 10.00 mm');
+    const top = document.getElementById('cam-margin-top') as HTMLInputElement;
+    top.value = '1';
+    top.dispatchEvent(new Event('change'));
+    expect(dialog.textContent).toContain('Size10.00 \u00d7 10.00 \u00d7 11.00 mm');
+    expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[0].stock.stock.marginTopMm).toBe(1);
+    closeStockDialog();
+    expect(document.getElementById('cam-stock-dialog')).toBeNull();
+    expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0].setup.name).toBe('Setup 1');
+
+    // the same shared stock in a copied setup turned on its side
+    openSetupEditor();
+    (document.getElementById('cam-setup-add') as HTMLButtonElement).click();
+    (document.querySelector('#cam-setup-pane [data-up-axis="+X"]') as HTMLButtonElement).click();
+    expect(openStockDialog().textContent).toContain('Size11.00 \u00d7 10.00 \u00d7 10.00 mm');
+    closeStockDialog();
+  });
+
+  test('[E144] [R206] [R193] [R190] [M28] a later setup tab first draws the placed stock, then the solid the earlier setups leave; a fallback shows [M28]', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
+    setStepParserForTests(async () => roundedOcctResult);
+    const inProcess = require('../../cam/inProcessStock');
+    let resolve!: (v: any) => void;
+    const solid = jest.spyOn(inProcess, 'startingSolid').mockImplementation(() => new Promise(r => { resolve = r; }));
+    mountCam();
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 3; i++) await flush();
+
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      calls++;
+      const steps = calls == 1
+          ? [{type: 'function_call', id: 's1', name: 'set_setup', arguments: {name: 'Setup 2', upAxis: '-Z'}}]
+          : calls == 2
+              ? [{type: 'function_call', id: 's2', name: 'set_plan', arguments: {name: 'Body',
+                operations: [{type: 'contour', name: 'Top contour', setup: 'Setup 1', toolNumber: 1}]}}]
+              : [{type: 'model_output', content: [{type: 'text', text: 'Ready.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `ss${calls}`, steps})};
+    }) as any;
+    try {
+      (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Two setups';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 8; i++) await flush();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // Setup 1 starts from the shared stock: nothing to compute
+    (document.getElementById('cam-tab-setup-1') as HTMLButtonElement).click();
+    expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[1]).toBeUndefined();
+    expect(document.getElementById('cam-setup-start')).toBeNull();
+
+    // Setup 2 (whose computation started when the agent selected it): the placed stock at once,
+    // then the computed solid (model coordinates)
+    (document.getElementById('cam-tab-setup-2') as HTMLButtonElement).click();
+    expect(solid).toHaveBeenCalledTimes(1);
+    expect((solid.mock.calls[0] as any[])[3]).toBe('Setup 2');
+    expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[1]).toBeUndefined();
+    expect(document.getElementById('cam-setup-start')!.textContent).toContain('Computing');
+    const vert = new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 0, 10]);
+    const tri = new Uint32Array([0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]);
+    resolve({setupName: 'Setup 2', key: 'k', mesh: {vert, tri}, volume: 1, fromSetups: ['Setup 1'], fullStock: false});
+    await flush();
+    expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[1]).toEqual({positions: vert, index: tri});
+    expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0].setup.name).toBe('Setup 2');
+    expect(document.getElementById('cam-setup-start')).toBeNull();
+    // the same content key: no recomputation when coming back
+    (document.getElementById('cam-tab-setup-1') as HTMLButtonElement).click();
+    (document.getElementById('cam-tab-setup-2') as HTMLButtonElement).click();
+    expect(solid).toHaveBeenCalledTimes(1);
+    expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[1]).toEqual({positions: vert, index: tri});
+
+    // a stock change re-keys it; a fallback draws the placed stock and shows [M28] in the header
+    openStockDialog();
+    (document.getElementById('cam-stock-cylinder') as HTMLButtonElement).click();
+    closeStockDialog();
+    expect(solid).toHaveBeenCalledTimes(2);
+    resolve({setupName: 'Setup 2', key: '', mesh: {vert, tri}, volume: 1, fromSetups: [], fullStock: true,
+      message: 'Starting from full stock: Setup 1 could not be simulated'});
+    await flush();
+    expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[1]).toBeUndefined();
+    expect(document.getElementById('cam-setup-start')!.textContent).toBe('Starting from full stock: Setup 1 could not be simulated');
   });
 
   test('[E119] [R114] [R110] box stock origin grid has 9 buttons: corners, edge centres and centre in 3x3 order', async () => {
@@ -670,7 +902,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     const model = lastViewer.setModel.mock.calls[0][0];
     lastSelectionCb!({faces: [model.faces[5]], edges: []});
 
-    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+    openSetupEditor();
     const setupPane = document.getElementById('cam-setup-pane')!;
     const buttons = Array.from(setupPane.querySelectorAll<HTMLButtonElement>('[data-origin-xy]'));
     expect(buttons.map(b => b.dataset.originXy)).toEqual([
@@ -699,7 +931,8 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     fileInput.dispatchEvent(new Event('change'));
     for (let i = 0; i < 3; i++) await flush();
 
-    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+    openSetupEditor();
+    openStockDialog();
     const byId = (id: string) => document.getElementById(id) as HTMLButtonElement;
     const isOn = (b: HTMLElement) => b.classList.contains(btnOnClass.name);
     expect(document.getElementById('cam-setup-orient')!.textContent).toContain('Tilt');
@@ -737,7 +970,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
 
     // Add setup copies the tilt
     byId('cam-setup-add').click();
-    expect((document.getElementById('cam-setup-select') as HTMLSelectElement).value).toBe('Setup 2');
+    expect(activeSetupTab().textContent).toBe('Setup 2 (G55)');
     expect(byId('cam-setup-tilt-deg').textContent).toBe('-12.5\u00b0');
     expect(isOn(byId('cam-setup-tilt-y'))).toBe(true);
 
@@ -785,12 +1018,12 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       globalThis.fetch = origFetch;
     }
 
-    // Without window.touchncCam (browser), the top-bar Verify and Generate buttons are hidden
-    (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+    // Without window.touchncCam (browser), the top-bar Verify and the setup header's Generate are hidden
+    showSetupTab();
     expect(document.getElementById('cam-plan-verify')!.style.display).toBe('none');
     expect(document.getElementById('cam-plan-verify')!.closest('#cam-file-bar')).not.toBeNull();
     expect(document.getElementById('cam-plan-generate')!.style.display).toBe('none');
-    expect(document.getElementById('cam-plan-generate')!.closest('#cam-file-bar')).not.toBeNull();
+    expect(document.getElementById('cam-plan-generate')!.closest('#cam-setup-header')).not.toBeNull();
 
     // With window.touchncCam (Electron), clicking Generate invokes bridge and opens Program tab
     const genMock = jest.fn(async (): Promise<any> => ({
@@ -801,10 +1034,11 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     }));
     (window as any).touchncCam = {generateGCode: genMock};
     try {
-      // Trigger re-render by toggling unit refresh or re-opening plan via Clear+reload? Just click Setup -> Plan or dispatch refresh
-      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      // a stock edit re-renders the plan with the bridge present
+      openStockDialog();
       (document.getElementById('cam-stock-box') as HTMLButtonElement).click(); // triggers setPlan -> renderPlan
-      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+      closeStockDialog();
+      showSetupTab();
 
       const genBtn = document.getElementById('cam-plan-generate') as HTMLButtonElement;
       expect(genBtn).not.toBeNull();
@@ -899,7 +1133,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     }
   });
 
-  test('[E120] [R116] Generate G-code generates only the active setup, suffixing the file name with the setup', async () => {
+  test('[E120] [R205] [R116] [R192] [R193] Generate G-code generates only the selected setup tab, suffixing the file name with the setup', async () => {
     (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
     for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : n == 2 ? '2mm flat 2FL' : '--';
     setStepParserForTests(async () => roundedOcctResult);
@@ -946,13 +1180,19 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
       for (let i = 0; i < 8; i++) await flush();
 
-      // Activate Setup 2 in the Setup sub-tab picker: Generate now targets it
-      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
-      const sel = document.getElementById('cam-setup-select') as HTMLSelectElement;
-      sel.value = 'Setup 2';
-      sel.dispatchEvent(new Event('change'));
+      // the agent's new setup gets a tab; each tab lists only its setup's operations ([R192])
+      expect(setupTabLabels()).toEqual(['Setup 1 (G54)', 'Setup 2 (G55)']);
+      expect(activeSetupTab().id).toBe('cam-tab-setup-2');  // the agent selected its new setup
+      (document.getElementById('cam-tab-setup-1') as HTMLButtonElement).click();
+      expect(opCards().map(c => c.querySelector('.camPlanOpName')!.textContent)).toEqual(['Top contour']);
+      // Select the Setup 2 tab: Generate (in its header) now targets it
+      (document.getElementById('cam-tab-setup-2') as HTMLButtonElement).click();
+      expect(opCards().map(c => c.textContent!.slice(0, 12))).toEqual(['2Flip pocket']);
       const genBtn = document.getElementById('cam-plan-generate') as HTMLButtonElement;
+      expect(genBtn.closest('#cam-setup-header')).not.toBeNull();
       expect(genBtn.title).toBe('Generate G-code for Setup 2 and open in Program');
+      expect(document.getElementById('cam-plan-simulate')!.title).toBe('Animate live stock removal for Setup 2');
+      expect(document.getElementById('cam-plan-verify')!.title).toBe('Check gouges and leftover material for Setup 2');
       expect(genBtn.disabled).toBe(false);
       genBtn.click();
       for (let i = 0; i < 4; i++) await flush();
@@ -966,10 +1206,9 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect(loadGeneratedGCode).toHaveBeenCalledWith('/Body_Setup_2.nc', expect.stringContaining('G0 G55'), true);
       expect(document.getElementById('cam-plan-status')!.textContent).toContain('for Setup 2');
 
-      // Setup 1 active -> its own program and file
-      sel.value = 'Setup 1';
-      sel.dispatchEvent(new Event('change'));
-      expect(genBtn.title).toBe('Generate G-code for Setup 1 and open in Program');
+      // Setup 1 tab -> its own program and file
+      (document.getElementById('cam-tab-setup-1') as HTMLButtonElement).click();
+      expect((document.getElementById('cam-plan-generate') as HTMLButtonElement).title).toBe('Generate G-code for Setup 1 and open in Program');
     } finally {
       globalThis.fetch = origFetch;
       delete (window as any).touchncCam;
@@ -1057,10 +1296,11 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       fileInput.dispatchEvent(new Event('change'));
       for (let i = 0; i < 3; i++) await flush();
 
-      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      openStockDialog();
       (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
+      closeStockDialog();
 
-      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+      showSetupTab();
       const origFetch = globalThis.fetch;
       let step = 0;
       globalThis.fetch = jest.fn(async () => {
@@ -1082,7 +1322,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       } finally {
         globalThis.fetch = origFetch;
       }
-      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (1)');
+      expect(opCards()).toHaveLength(1);
       expect(savedSession?.fileName).toBe('rounded-cube.step');
 
       // 2. Simulate app restart: fresh StepPanel mount auto-restores model, tube stock, and Plan (1)
@@ -1090,10 +1330,10 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       mountCam();
       for (let i = 0; i < 5; i++) await flush();
       expect(document.getElementById('step-title')!.textContent).toBe('rounded-cube.step');
-      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (1)');
+      expect(opCards()).toHaveLength(1);
       expect(document.getElementById('cam-plan-pane')!.textContent).toContain('Outer cut');
-      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
-      expect(document.getElementById('cam-setup-pane')!.textContent).toContain('OD \u00d814.14 / ID \u00d87.07');
+      expect(openStockDialog().textContent).toContain('OD \u00d814.14 / ID \u00d87.07');
+      closeStockDialog();
 
       // 3. Removing the only operation via the agent updates the embedded session plan so restart restores Plan (0)
       const origFetch2 = globalThis.fetch;
@@ -1106,20 +1346,20 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
         return {ok: true, status: 200, json: async () => ({id: `rm${rmStep}`, steps})} as any;
       }) as any;
       try {
-        (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+        showSetupTab();
         (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Remove op 1';
         (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
         for (let i = 0; i < 6; i++) await flush();
       } finally {
         globalThis.fetch = origFetch2;
       }
-      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
+      expect(opCards()).toHaveLength(0);
 
       document.body.innerHTML = '';
       mountCam();
       for (let i = 0; i < 5; i++) await flush();
       expect(document.getElementById('step-title')!.textContent).toBe('rounded-cube.step');
-      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
+      expect(opCards()).toHaveLength(0);
 
       // 4. Tapping Clear empties the session (restart opens empty), and opening a plain file starts at Plan (0)
       (document.getElementById('step-clear') as HTMLButtonElement).click();
@@ -1130,7 +1370,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       mountCam();
       for (let i = 0; i < 4; i++) await flush();
       expect(document.getElementById('step-empty')!.style.display).toBe('flex');
-      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
+      expect(opCards()).toHaveLength(0);
 
       const fileInput2 = document.getElementById('step-file-input') as HTMLInputElement;
       const file2 = new File([ROUNDED_BYTES], 'rounded-cube.step');
@@ -1138,7 +1378,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       Object.defineProperty(fileInput2, 'files', {value: [file2], configurable: true});
       fileInput2.dispatchEvent(new Event('change'));
       for (let i = 0; i < 3; i++) await flush();
-      expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
+      expect(opCards()).toHaveLength(0);
       expect(localStorage.getItem('touchnc.cam.plans')).toBeNull();
     } finally {
       delete (window as any).touchncCam;
@@ -1237,9 +1477,10 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     (window as any).touchncCam = {generateGCode: genMock};
     try {
       // Refresh Generate button visibility
-      (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+      openStockDialog();
       (document.getElementById('cam-stock-box') as HTMLButtonElement).click();
-      (document.getElementById('cam-tab-plan') as HTMLButtonElement).click();
+      closeStockDialog();
+      showSetupTab();
 
       // 1. All program tools match their table slots identically -> no dialog, no $T writes, offsets preserved!
       (sendCommandAndGetStatus as jest.Mock).mockClear();
@@ -1380,7 +1621,11 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     }
     expect(activeCamSetup()?.setup.originRefs?.refs).toHaveLength(2);
 
-    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+    // the setup tab's header shows the references and probing steps without expanding ([R192])
+    showSetupTab();
+    expect(document.getElementById('cam-setup-pane')!.style.display).toBe('none');
+    expect(document.getElementById('cam-origin-refs')!.closest('#cam-setup-header')).not.toBeNull();
+    openSetupEditor();
     expect(document.getElementById('cam-origin-refs')!.textContent).toBe('X0 Z0: \u00d810.00 arc (face #3) \u00b7 Y0: face #2');
     expect(document.getElementById('cam-origin-refs-reason')!.textContent).toBe('arc and front face');
     const steps = document.getElementById('cam-origin-refs-steps')!.textContent!;

@@ -10,6 +10,7 @@ jest.mock('../../step/stepViewer3d', () => {
     setShowEdges = jest.fn();
     setShowAxes = jest.fn();
     setSetupOverlay = jest.fn();
+    setWorkFrame = jest.fn();
     setOriginRefOverlay = jest.fn();
     setSimulatedStock = jest.fn();
     setSimulatedPathsVisible = jest.fn();
@@ -180,7 +181,7 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
   test('[R138] [R144] [R120] an embedded plan loads from the STEP file; a browser-local file offers Download with the current plan embedded', async () => {
     mountCam();
     await loadLocal(embedded());
-    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (2)');
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(2);
     expect(document.getElementById('cam-plan-pane')!.textContent).toContain('Ball pocket');
     expect(localStorage.getItem('touchnc.cam.plans')).toBeNull();
 
@@ -207,7 +208,7 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     mountCam();
     await loadLocal(embedCamBlock(ROUNDED, '{"format":"touchnc-cam","version":1,"plan":{"na'), 'Body.STEP');
     expect(warn).toHaveBeenCalledWith('Body.STEP: CAM plan in the file is unreadable; ignored.');
-    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(0);
   });
 
   test('[E75] [R139] [M20] a different tool in the slot asks: Use T4 adds it there and renumbers; Overwrite T3 replaces T3; Skip plan writes nothing', async () => {
@@ -232,7 +233,7 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     await settle();
     expect(send).toHaveBeenCalledWith('$T4=6mm ball 2FL,0');
     expect(send.mock.calls.some(c => String(c[0]).startsWith('$T3='))).toBe(false);
-    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (2)');
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(2);
     // the renumbered plan is embedded in the saved session copy
     expect(savedSession).toBeTruthy();
     expect(latin1(savedSession.bytes).replace(/\r?\n/g, '')).toContain('"number":4');
@@ -245,7 +246,7 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     (document.getElementById('cam-tool-overwrite') as HTMLButtonElement).click();
     await settle();
     expect(send).toHaveBeenCalledWith('$T3=6mm ball 2FL,0');
-    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (2)');
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(2);
 
     // Skip plan
     processTools('[TOOLS:3,3mm drill,0;4,--,0]');
@@ -254,7 +255,7 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     (document.getElementById('cam-tool-skip') as HTMLButtonElement).click();
     await settle();
     expect(send.mock.calls.filter(c => /^\$T\d+=/.test(c[0]))).toEqual([]);
-    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(0);
   });
 
   test('[R139] the same tool in its slot is used as is and an empty slot gets the embedded tool, without asking', async () => {
@@ -286,8 +287,9 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     expect((document.getElementById('step-download') as HTMLElement).style.display).toBe('none');
     expect(bridge.writeStep).not.toHaveBeenCalled();  // loading never writes
 
-    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+    (document.getElementById('step-stock') as HTMLButtonElement).click();  // the shared stock dialog ([R195])
     (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
+    (document.getElementById('cam-stock-dialog-close') as HTMLButtonElement).click();
     expect(bridge.writeStep).not.toHaveBeenCalled();  // 2 s debounce
     await flushBeforeClose!();
     expect(bridge.writeStep).toHaveBeenCalledTimes(1);
@@ -323,9 +325,10 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     (document.getElementById('step-open-sd') as HTMLButtonElement).click();
     lastFSDialogArgs.action(new FSFile('part.step', '/jobs/part.step', ROUNDED.length, false));
     await settle();
-    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
-    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(0);
+    (document.getElementById('step-stock') as HTMLButtonElement).click();  // the shared stock dialog ([R195])
     (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
+    (document.getElementById('cam-stock-dialog-close') as HTMLButtonElement).click();
 
     currentState.name = 'Run';
     calls.length = 0;
@@ -364,9 +367,10 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     (window as any).touchncCam = bridge;
     mountCam();
     await loadLocal(ROUNDED);
-    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
-    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(0);
+    (document.getElementById('step-stock') as HTMLButtonElement).click();  // the shared stock dialog ([R195])
     (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
+    (document.getElementById('cam-stock-dialog-close') as HTMLButtonElement).click();
     expect(bridge.writeStep).not.toHaveBeenCalled();  // still debounced (2 s)
     await flushBeforeClose!();
     expect(bridge.writeStep).toHaveBeenCalledTimes(1);
@@ -401,8 +405,9 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     expect(dbx.upload).not.toHaveBeenCalled();  // loading never writes
 
     currentState.name = 'Run';  // Dropbox is not the controller: no machine-state restriction
-    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+    (document.getElementById('step-stock') as HTMLButtonElement).click();  // the shared stock dialog ([R195])
     (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
+    (document.getElementById('cam-stock-dialog-close') as HTMLButtonElement).click();
     expect(dbx.upload).not.toHaveBeenCalled();  // 2 s debounce
     expect(bridge.saveSession.mock.calls.at(-1)![0]).toMatchObject({source: 'dropbox', pendingSave: true, rev: 'r0'});
     await flushBeforeClose!();
@@ -427,7 +432,7 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     mountCam();
     await settle(10);
     expect(dbx.getMetadata).toHaveBeenCalledWith('/CAM/Part.step', expect.anything());
-    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (2)');  // the newer file's plan
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(2);  // the newer file's plan
     expect(document.getElementById('step-info')!.textContent).toContain('Dropbox: /CAM/Part.step');
 
     // offline: the cached copy
@@ -438,7 +443,7 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     mountCam();
     await settle(10);
     expect(dbx.download).not.toHaveBeenCalled();
-    expect(document.getElementById('cam-tab-plan')!.textContent).toBe('Plan (0)');
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(0);
     expect(document.getElementById('step-info')!.textContent).toContain('Dropbox: /CAM/Part.step');
   });
 });

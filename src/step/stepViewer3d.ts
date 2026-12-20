@@ -22,6 +22,15 @@ export interface StepSimulatedStock {
 
 export type StepViewName = 'top' | 'front' | 'left' | 'right' | 'iso';
 
+/**
+ * A setup's starting stock as a triangle mesh in model coordinates (in-process stock, [R190]); drawn
+ * instead of the shared stock primitive when given to {@link StepViewer3D.setSetupOverlay}.
+ */
+export interface StockSolidMesh {
+  positions: Float32Array
+  index?: Uint32Array
+}
+
 const DEFAULT_PART_COLOR = new THREE.Color(0x9eb2c4);
 const FACE_HIGHLIGHT_COLOR = 0x38bdf8;
 /** Setup origin reference features and suggested touch points ([R185]). */
@@ -84,6 +93,11 @@ export function pointSegmentDistance2D(
   return {dist: Math.hypot(px - cx, py - cy), t};
 }
 
+/** A matrix's identity for change detection (rounded, `-0` as `0`). */
+function matrixKey(m: THREE.Matrix4): string {
+  return m.elements.map(v => (Math.abs(v) < 1e-9 ? 0 : v).toFixed(6)).join(',');
+}
+
 /** Flat segment-pair positions of the polylines of `edges`, as LineSegmentsGeometry expects. */
 function edgeSegmentPositions(edges: StepEdge[]): number[] {
   const out: number[] = [];
@@ -110,6 +124,13 @@ export class StepViewer3D implements SimViewer {
   private readonly scene = new THREE.Scene()
   private readonly camera: THREE.OrthographicCamera
   private readonly controls: OrbitControls
+  /**
+   * Everything drawn in model coordinates (model, highlights, stock, triad, origin references and
+   * the simulation, whose own transform is work → model) hangs under this group, whose matrix is the
+   * shown setup's model → work transform (identity: model coordinates, [R193]).
+   */
+  private readonly workRoot = new THREE.Group()
+  private workFrameKey = matrixKey(new THREE.Matrix4())
   private readonly modelGroup = new THREE.Group()
   private readonly faceHighlightGroup = new THREE.Group()
   private readonly edgeHighlightGroup = new THREE.Group()
@@ -190,15 +211,18 @@ export class StepViewer3D implements SimViewer {
     this.camera.add(fill.target);
     fill.target.position.set(0, 0, -1);
 
-    this.scene.add(this.modelGroup);
-    this.scene.add(this.faceHighlightGroup);
-    this.scene.add(this.edgeHighlightGroup);
-    this.scene.add(this.edgeHoverGroup);
-    this.scene.add(this.setupOverlayGroup);
+    this.workRoot.name = 'cam-work-root';
+    this.workRoot.matrixAutoUpdate = false;
+    this.scene.add(this.workRoot);
+    this.workRoot.add(this.modelGroup);
+    this.workRoot.add(this.faceHighlightGroup);
+    this.workRoot.add(this.edgeHighlightGroup);
+    this.workRoot.add(this.edgeHoverGroup);
+    this.workRoot.add(this.setupOverlayGroup);
     this.originRefGroup.name = 'cam-origin-refs';
-    this.scene.add(this.originRefGroup);
+    this.workRoot.add(this.originRefGroup);
     this.simStockGroup.name = 'cam-sim-stock';
-    this.scene.add(this.simStockGroup);
+    this.workRoot.add(this.simStockGroup);
 
     // Screen-space (pixel width) lines: thin and even at any zoom, unlike WebGL lines (always 1 px).
     // They are drawn as triangle quads, so polygon offset pulls them in front of the two faces that
@@ -371,8 +395,51 @@ export class StepViewer3D implements SimViewer {
     }
   }
 
-  /** Draws the selected setup's translucent stock outline and WCS origin triad without changing the view ([R111]). */
-  setSetupOverlay(ev: EvaluatedSetup | undefined) {
+  /**
+   * Shows the scene in a setup's work frame (machine view: `+X` right, `+Y` away, `+Z` up, origin at
+   * the work origin) or, with `undefined`, in model coordinates ([R193]). Only the root transform
+   * changes: picking and selections keep model face/edge ids. When the frame changes and a model is
+   * shown, the view is refitted keeping the camera's direction, so the part visibly turns.
+   * Returns whether the frame changed.
+   */
+  setWorkFrame(ev: EvaluatedSetup | undefined): boolean {
+    const m = new THREE.Matrix4();
+    if (ev) {
+      const [bx, by, bz] = ev.basis.map(b => new THREE.Vector3(...b));
+      m.makeBasis(bx, by, bz).setPosition(...ev.originModel).invert();
+    }
+    const key = matrixKey(m);
+    if (key == this.workFrameKey) {
+      return false;
+    }
+    this.workFrameKey = key;
+    this.workRoot.matrix.copy(m);
+    this.workRoot.matrixWorldNeedsUpdate = true;
+    this.workRoot.updateMatrixWorld(true);
+    if (this.model) {
+      this.fit();
+    } else {
+      this.render();
+    }
+    return true;
+  }
+
+  /** The current model → view transform ([R193]): identity in model coordinates. */
+  getWorkFrame(): THREE.Matrix4 {
+    return this.workRoot.matrix.clone();
+  }
+
+  /** A model-coordinate point in view (world) coordinates. */
+  modelToView(p: [number, number, number]): THREE.Vector3 {
+    return new THREE.Vector3(...p).applyMatrix4(this.workRoot.matrix);
+  }
+
+  /**
+   * Draws the selected setup's translucent stock outline and WCS origin triad without changing the
+   * view ([R111]). `stockSolid` (model coordinates) replaces the shared stock primitive, e.g. the
+   * setup's in-process starting stock ([R190]).
+   */
+  setSetupOverlay(ev: EvaluatedSetup | undefined, stockSolid?: StockSolidMesh) {
     this.clearSetupOverlay();
     this.setupUpAxis = ev ? ev.basis[2] : [0, 0, 1];
     if (!ev) {
@@ -391,7 +458,11 @@ export class StepViewer3D implements SimViewer {
     stockGroup.name = 'cam-setup-stock';
     const isRound = es.diameter != undefined;
     let stockGeom: THREE.BufferGeometry;
-    if (es.innerDiameter != undefined && es.diameter != undefined
+    if (stockSolid && stockSolid.positions.length >= 9) {
+      stockGeom = new THREE.BufferGeometry();
+      stockGeom.setAttribute('position', new THREE.BufferAttribute(stockSolid.positions, 3));
+      if (stockSolid.index) stockGeom.setIndex(new THREE.BufferAttribute(stockSolid.index, 1));
+    } else if (es.innerDiameter != undefined && es.diameter != undefined
         && es.innerDiameter > 0 && es.innerDiameter < es.diameter) {
       const outerR = es.diameter / 2;
       const innerR = Math.min(es.innerDiameter / 2, outerR - 0.05);
@@ -422,14 +493,16 @@ export class StepViewer3D implements SimViewer {
     fillMesh.renderOrder = 2;
     stockGroup.add(fillMesh);
 
-    const edgesGeom = new THREE.EdgesGeometry(stockGeom, isRound ? 25 : 1);
+    const edgesGeom = new THREE.EdgesGeometry(stockGeom, isRound || stockSolid ? 25 : 1);
     const edgesMat = new THREE.LineBasicMaterial({color: 0xd97706, transparent: true, opacity: 0.7});
     const edgesLine = new THREE.LineSegments(edgesGeom, edgesMat);
     edgesLine.renderOrder = 3;
     stockGroup.add(edgesLine);
 
-    stockGroup.position.set(...es.centerModel);
-    stockGroup.setRotationFromMatrix(rot);
+    if (!(stockSolid && stockSolid.positions.length >= 9)) {
+      stockGroup.position.set(...es.centerModel);
+      stockGroup.setRotationFromMatrix(rot);
+    }
     stockGroup.visible = !this.simActive;
     this.setupStockGroup = stockGroup;
     this.setupOverlayGroup.add(stockGroup);
@@ -757,7 +830,7 @@ export class StepViewer3D implements SimViewer {
     let url: string | undefined;
     try {
       hidden.forEach(o => o.visible = false);
-      this.scene.add(temp);
+      this.workRoot.add(temp);
       temp.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(temp);
       const [dir] = this.viewDirAndBox(view);
@@ -769,7 +842,7 @@ export class StepViewer3D implements SimViewer {
     } catch {
       url = undefined;
     } finally {
-      this.scene.remove(temp);
+      this.workRoot.remove(temp);
       disposeObject(temp);
       hidden.forEach((o, i) => o.visible = savedVisible[i]);
       this.camera.position.copy(saved.position);
@@ -1299,10 +1372,12 @@ export class StepViewer3D implements SimViewer {
     if (rect.width <= 0 || rect.height <= 0) {
       return undefined;
     }
+    this.scene.updateMatrixWorld();  // raycasts use world matrices under the work frame ([R193])
     const px = clientX - rect.left, py = clientY - rect.top;
     const v = new THREE.Vector3();
+    const toView = this.workRoot.matrix;
     const toScreen = (pts: Float32Array, i: number): [number, number] => {
-      v.set(pts[i], pts[i + 1], pts[i + 2]).project(this.camera);
+      v.set(pts[i], pts[i + 1], pts[i + 2]).applyMatrix4(toView).project(this.camera);
       return [(v.x + 1) / 2 * rect.width, (1 - v.y) / 2 * rect.height];
     };
 
@@ -1337,7 +1412,7 @@ export class StepViewer3D implements SimViewer {
           p[s] + (p[s + 3] - p[s]) * c.t,
           p[s + 1] + (p[s + 4] - p[s + 1]) * c.t,
           p[s + 2] + (p[s + 5] - p[s + 2]) * c.t,
-      );
+      ).applyMatrix4(toView);
       return {...c, world, depth: world.clone().sub(this.camera.position).dot(viewDir)};
     });
     // nearest on screen first; edges that coincide on screen (e.g. the top and bottom outline in a
@@ -1457,6 +1532,7 @@ export class StepViewer3D implements SimViewer {
       return;
     }
 
+    this.scene.updateMatrixWorld();
     const ndc = new THREE.Vector2(
         ((clientX - rect.left) / rect.width) * 2 - 1,
         -((clientY - rect.top) / rect.height) * 2 + 1,
@@ -1522,8 +1598,9 @@ export class StepViewer3D implements SimViewer {
     }
     if (box.isEmpty()) {
       box.set(new THREE.Vector3(-50, -50, -10), new THREE.Vector3(50, 50, 10));
+      return box;
     }
-    return box;
+    return box.applyMatrix4(this.workRoot.matrix);
   }
 
   private selectionBox(): THREE.Box3 | undefined {
@@ -1545,7 +1622,7 @@ export class StepViewer3D implements SimViewer {
         box.expandByPoint(new THREE.Vector3(e.bounds.max[0], e.bounds.max[1], e.bounds.max[2]));
       }
     }
-    return box.isEmpty() ? undefined : box;
+    return box.isEmpty() ? undefined : box.applyMatrix4(this.workRoot.matrix);
   }
 
   private viewDirAndBox(view: StepViewName | 'fit' | 'selection'): [THREE.Vector3, THREE.Box3] {
