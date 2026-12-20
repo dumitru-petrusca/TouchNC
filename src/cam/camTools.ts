@@ -12,7 +12,7 @@ import {
 } from '../step/stepModel';
 import type {StepViewName} from '../step/stepViewer3d';
 import {
-  describeOrientation, describeOrigin, MAX_TILT_DEG, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, ROTATION_DEGS, STOCK_MODES,
+  describeOrientation, describeOrigin, evaluateSetup, MAX_TILT_DEG, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, ROTATION_DEGS, STOCK_MODES,
   STOCK_SHAPES, TILT_AXES, UP_AXES,
 } from './camSetup';
 import {
@@ -308,13 +308,38 @@ function setupToolDeclarations(): CamToolDeclaration[] {
     {
       type: 'function',
       name: 'set_origin',
-      description: 'Set the work coordinate origin (X0 Y0 Z0) of a setup. Box stock allows any corner (front-left, front-right, back-left, back-right), any edge centre (back, front, left, right: the middle of that stock side) or centre; cylinder and tube stock allow centre only. Z0 is stock-top, model-top or stock-bottom (unless up is a face, which fixes Z0 to that face).',
+      description: 'Set the work coordinate origin (X0 Y0 Z0) of a setup. Box stock allows any corner (front-left, front-right, back-left, back-right), any edge centre (back, front, left, right: the middle of that stock side) or centre; cylinder and tube stock allow centre only. Z0 is stock-top, model-top or stock-bottom (unless up is a face, which fixes Z0 to that face). '
+          + 'Origin references (refs) instead tie X0/Y0/Z0 to model features the operator can probe: use them for the second and later setups, referencing faces and holes an earlier setup has already machined (the raw stock is gone by then). '
+          + 'A planar face (any angle, also tilted) fixes 1 axis along its normal; a hole/boss (cylindrical faceId) or circular edge fixes the 2 axes across its axis (e.g. X0 Y0 = hole centre); a straight edge fixes 2, a vertex (edgeId + vertex) 3. Axes without a reference keep xy/z. '
+          + 'Prefer large flat faces and accurate (reamed, bored or finished) holes; avoid sharp edges and vertices (they cannot be probed directly; the operator must touch both faces instead). References must be at least 20 degrees from parallel to each other and to the axis they fix. '
+          + 'Always give a short reason and explain the choice in your reply. The result lists the probing steps.',
       parameters: {
         type: 'object',
         properties: {
           setup: {type: 'string', description: 'Setup name (default: active setup).'},
           xy: {type: 'string', enum: [...ORIGIN_XY_OPTIONS], description: 'XY origin on the stock (corners and edge centres only for box stock; centre for box, cylinder, or tube).'},
           z: {type: 'string', enum: [...ORIGIN_Z_OPTIONS], description: 'Z0 reference plane (not allowed when up is a planar face).'},
+          refs: {
+            type: 'array',
+            description: 'Origin references (replaces any previous ones). Each fixes the listed work axes, at most once per axis.',
+            items: {
+              type: 'object',
+              properties: {
+                axes: {type: 'string', description: 'Work axes this feature fixes: "X", "Y", "Z", "XY", "XZ", "YZ" or "XYZ" (a plane fixes 1, a hole/edge 2, a vertex 3).'},
+                faceId: {type: 'integer', description: '1-based planar face (fixes 1 axis) or cylindrical hole/boss face (fixes 2 axes).'},
+                edgeId: {type: 'integer', description: '1-based straight or circular edge (2 axes), or the edge whose end is the vertex.'},
+                vertex: {type: 'string', enum: ['start', 'end'], description: 'With edgeId: use that end of the edge as a vertex (3 axes).'},
+              },
+              required: ['axes'],
+            },
+          },
+          offsetMm: {
+            type: 'object',
+            description: 'Optional offset of X0 Y0 Z0 from the references\' intersection, along the work axes, in mm (e.g. {"z": -1}).',
+            properties: {x: {type: 'number'}, y: {type: 'number'}, z: {type: 'number'}},
+          },
+          reason: {type: 'string', description: 'Why these references (shown to the operator), e.g. "Ø6 H7 hole and top face finished in Setup 1".'},
+          clearRefs: {type: 'boolean', description: 'true removes the origin references (back to xy/z on the stock).'},
         },
       },
     },
@@ -679,7 +704,7 @@ export function buildCamContextSummary(ctx: CamAgentContext): string {
   if (setups.length > 0) {
     const activeName = ctx.activeSetupName ?? setups[0].name;
     const summary = setups.map(s =>
-        `${s.name}${s.name == activeName ? ' [active]' : ''} (${s.wcs}, up ${describeOrientation(s)}, ${s.stock.shape}, zero at ${describeOrigin(s)})`,
+        `${s.name}${s.name == activeName ? ' [active]' : ''} (${s.wcs}, up ${describeOrientation(s)}, ${s.stock.shape}, zero at ${ctx.model && s.originRefs ? evaluateSetup(s, ctx.model).zeroAt : describeOrigin(s)})`,
     ).join('; ');
     lines.push(`Setups: ${summary}`);
   }
@@ -748,7 +773,8 @@ export function describeCamToolUsage(name: string, args: Record<string, unknown>
     case 'set_setup':
       return typeof args.name == 'string' ? `Updated setup "${args.name}"` : 'Updated setup';
     case 'set_origin':
-      return typeof args.xy == 'string' ? `Set origin (${args.xy})` : 'Updated work origin';
+      return Array.isArray(args.refs) ? 'Set origin references' : args.clearRefs === true ? 'Cleared origin references'
+          : typeof args.xy == 'string' ? `Set origin (${args.xy})` : 'Updated work origin';
     case 'remove_setup':
       return typeof args.name == 'string' ? `Removed setup "${args.name}"` : 'Removed setup';
     case 'add_tool':

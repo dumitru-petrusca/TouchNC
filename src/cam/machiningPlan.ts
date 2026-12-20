@@ -10,6 +10,8 @@ import {
   UP_AXES, UpAxis, describeOrientation,
   withIndexWcs,
 } from './camSetup';
+import {cleanReason, parseAgentRefs, parseOffset, refLabel} from './originRefs';
+import {probingStepTexts} from './originProbe';
 
 /**
  * The CAM machining plan ([R106], [R107]): a stub, ordered list of planned operations for the
@@ -739,6 +741,13 @@ export function setSetup(plan: MachiningPlan, args: Record<string, unknown>, env
       base.originZ = parseOriginZ(args.originZ ?? args.z);
     }
 
+    if (base.originRefs) {
+      // a change must not leave the setup's origin references unsolvable ([R183])
+      const err = evaluateSetup(base, model).originRefError;
+      if (err) {
+        throw new Error(`The origin references no longer solve after this change: ${err} Clear them (set_origin clearRefs) or set new ones first.`);
+      }
+    }
     if (existingIdx >= 0) {
       setups[existingIdx] = base;
     } else {
@@ -766,10 +775,27 @@ export function setOrigin(
     }
     const rawXY = args.xy ?? args.originXY;
     const rawZ = args.z ?? args.originZ;
-    if (rawXY === undefined && rawZ === undefined) {
-      throw new Error('Specify xy and/or z.');
+    const hasRefs = args.refs !== undefined && args.refs !== null;
+    const clearRefs = args.clearRefs === true;
+    const hasOffset = args.offsetMm !== undefined && args.offsetMm !== null;
+    if (rawXY === undefined && rawZ === undefined && !hasRefs && !clearRefs && !hasOffset && args.reason === undefined) {
+      throw new Error('Specify xy and/or z, or origin refs (or clearRefs).');
     }
+    if (hasRefs && clearRefs) throw new Error('Specify refs or clearRefs, not both.');
     const next = cloneSetup(setups[idx], setups[idx].name);
+    // origin references ([R182], [R184])
+    if (clearRefs) {
+      delete next.originRefs;
+    } else if (hasRefs) {
+      const offsetMm = parseOffset(args.offsetMm);
+      const reason = cleanReason(args.reason);
+      next.originRefs = {refs: parseAgentRefs(args.refs), ...(offsetMm ? {offsetMm} : {}), ...(reason ? {reason} : {})};
+    } else if (hasOffset || args.reason !== undefined) {
+      if (!next.originRefs) throw new Error('offsetMm and reason apply to origin refs; pass refs too.');
+      const offsetMm = hasOffset ? parseOffset(args.offsetMm) : next.originRefs.offsetMm;
+      const reason = args.reason !== undefined ? cleanReason(args.reason) : next.originRefs.reason;
+      next.originRefs = {refs: next.originRefs.refs, ...(offsetMm ? {offsetMm} : {}), ...(reason ? {reason} : {})};
+    }
     if (rawXY !== undefined) {
       const xy = parseOriginXY(rawXY);
       if (isRoundStock(next.stock.shape) && xy != 'centre') {
@@ -782,6 +808,10 @@ export function setOrigin(
         throw new Error(`Z0 is fixed to Face #${next.up.faceId} while that face defines up.`);
       }
       next.originZ = parseOriginZ(rawZ);
+    }
+    if (next.originRefs) {
+      const err = evaluateSetup(next, env.model!).originRefError;
+      if (err) throw new Error(err);
     }
     setups[idx] = next;
     return {ok: true, plan: {...plan, setups}, setup: next};
@@ -851,6 +881,21 @@ export function setupForAgent(setup: CamSetup, model: StepModel | undefined) {
     base.originModelMm = rVec(ev.originModel);
     base.workModelBoundsMm = {min: rVec(ev.workModelBounds.min), max: rVec(ev.workModelBounds.max)};
     base.workStockBoundsMm = {min: rVec(ev.workStockBounds.min), max: rVec(ev.workStockBounds.max)};
+    base.zeroAt = ev.zeroAt;
+    if (setup.originRefs) {
+      base.originRefs = {
+        refs: setup.originRefs.refs.map(r => ({
+          axes: r.axes.join(''),
+          ...(r.kind == 'face' ? {faceId: r.id} : {edgeId: r.id}),
+          ...(r.kind == 'vertex' ? {vertex: r.end ?? 'start'} : {}),
+          label: refLabel(r, model),
+        })),
+        offsetMm: setup.originRefs.offsetMm ?? null,
+        reason: setup.originRefs.reason ?? null,
+        error: ev.originRefError ?? null,
+        probing: probingStepTexts(setup, model),
+      };
+    }
   }
   return base;
 }
@@ -878,7 +923,7 @@ export function planForAgent(plan: MachiningPlan) {
       tiltDeg: tiltDeg(s),
       orientation: describeOrientation(s),
       stockShape: s.stock.shape,
-      zeroAt: describeOrigin(s),
+      zeroAt: s.originRefs ? 'origin references (see get_setups)' : describeOrigin(s),
     })),
     operationCount: plan.operations.length,
     operations: plan.operations.map((op, i) => ({position: i + 1, ...op})),

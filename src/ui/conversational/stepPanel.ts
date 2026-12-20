@@ -44,6 +44,8 @@ import {
   MAX_SETUPS, MAX_TILT_DEG, TILT_AXES, tiltDeg, TOO_MANY_SETUPS, UpAxis, Vec3, withIndexWcs,
 } from '../../cam/camSetup';
 import {numberButton} from './common';
+import {originRefOverlay, originRefsBlock, referencedAxes} from './originRefsCard';
+import {publishActiveCamSetup} from '../../cam/activeCamSetup';
 import {NumpadType} from '../numpad';
 import {
   buildContourRequests, cachedSetupVerification, CamGenerateOpResult, generateContourGCode, getCamBridge,
@@ -492,6 +494,7 @@ export class StepPanel {
       this.exitOpSimulation(true);
     }
     this.syncSubTabs();
+    this.syncSetupOverlay();
   }
 
   private syncSubTabs() {
@@ -1634,10 +1637,16 @@ export class StepPanel {
 
   private syncSetupOverlay() {
     if (this.model) {
-      this.viewer?.setSetupOverlay(evaluateSetup(this.activeSetup(), this.model));
+      const ev = evaluateSetup(this.activeSetup(), this.model);
+      this.viewer?.setSetupOverlay(ev);
+      // origin reference features and touch points while the Setup tab is shown ([R185])
+      this.viewer?.setOriginRefOverlay(this.subTab == 'setup' ? originRefOverlay(this.activeSetup(), this.model, ev) : undefined);
     } else {
       this.viewer?.setSetupOverlay(undefined);
+      this.viewer?.setOriginRefOverlay(undefined);
     }
+    // the Measure tab's Setup origin mode probes the active setup ([R186])
+    publishActiveCamSetup(this.model ? {model: this.model, setup: this.activeSetup()} : undefined);
   }
 
   private mutateActiveSetup(edit: (s: CamSetup) => void) {
@@ -1906,8 +1915,16 @@ export class StepPanel {
           return b;
         }));
 
+    // read-only origin references ([R185]); their axes' stock buttons are disabled
+    const refsBlock = originRefsBlock(setup, this.model, ev, inches, () => this.mutateActiveSetup(s => {
+      delete s.originRefs;
+    }));
+    const fixed = referencedAxes(setup, ev);
+    if (fixed.has('X') && fixed.has('Y')) xyControls.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    if (fixed.has('Z')) zControls.querySelectorAll('button').forEach(b => { b.disabled = true; });
     const originCard = panel('cam-setup-origin', cardClass, [
       panel('', cardHeaderClass, 'Work origin (X0 Y0 Z0)'),
+      ...(refsBlock ? [refsBlock] : []),
       panel('', setupSubLabelClass, 'XY origin'),
       xyControls,
       panel('', setupSubLabelClass, 'Z origin'),

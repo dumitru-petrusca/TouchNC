@@ -35,6 +35,8 @@
 - [M21] `"<file> changed on disk; CAM plan saved to <name>.cam.step"` (warning log; [R142])
 - [M22] `"Cannot save CAM plan to <file>: <reason>"` (error log; [R140], [R141])
 - [M24] `"<file> changed in Dropbox; CAM plan saved to <name>"` (warning log; [R176])
+- [M27] `"Set <G5x> origin for <setup> to machine X<x> Y<y> Z<z>? This overwrites the <G5x> work
+  offset."` with `No` / `Yes`. (confirm dialog; [R187])
 - [M25] Dropbox sign-in: `"Set the Dropbox App Key in Preferences first"` (warning log),
   `"Dropbox connected"` (info log), `"Cannot connect Dropbox: <reason>"` (error log). ([R174])
 - [M23] Tool table mismatch before `Generate G-code` (`#cam-tool-replace`, [R116]): title

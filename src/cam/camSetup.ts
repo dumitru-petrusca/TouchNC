@@ -1,4 +1,7 @@
 import {formatStepLength, StepModel} from '../step/stepModel';
+import {
+  cloneOriginRefs, describeOriginOffset, describeOriginRefs, OriginRefs, solveOriginRefs,
+} from './originRefs';
 
 /**
  * CAM setups and work coordinate systems ([R109]-[R114]).
@@ -100,6 +103,8 @@ export interface CamSetup {
   stock: CamStock
   originXY: OriginXY
   originZ: OriginZ
+  /** Origin defined by model features; absent means the stock-box origin ([R182]). */
+  originRefs?: OriginRefs
 }
 
 export interface OrientedBounds {
@@ -135,6 +140,8 @@ export interface EvaluatedSetup {
   workStockBounds: OrientedBounds
   /** Human description of the origin, e.g. "front-left corner, stock top". */
   zeroAt: string
+  /** Why the setup's origin references do not solve (the stock-box origin is used instead, [R183]). */
+  originRefError?: string
   modelToWork(p: Vec3): Vec3
   workToModel(w: Vec3): Vec3
 }
@@ -278,6 +285,7 @@ export function cloneSetup(src: CamSetup, name: string): CamSetup {
     stock: {...src.stock},
     originXY: src.originXY,
     originZ: src.originZ,
+    ...(src.originRefs ? {originRefs: cloneOriginRefs(src.originRefs)} : {}),
   };
 }
 
@@ -638,6 +646,23 @@ export function evaluateSetup(setup: CamSetup, model: StepModel): EvaluatedSetup
     }
   }
 
+  // Origin references override the stock-box choice for the axes they fix ([R182], [R183]).
+  let originRefError: string | undefined;
+  let zeroAt = describeOrigin(setup);
+  if (setup.originRefs && setup.originRefs.refs.length > 0) {
+    const stockXY = describeOriginXY(effectiveXY);
+    const stockZ = describeOriginZ(setup);
+    const solved = solveOriginRefs(setup.originRefs, model, basis, [ox, oy, oz],
+        {X: `stock ${stockXY}`, Y: `stock ${stockXY}`, Z: stockZ});
+    if (solved.ok) {
+      [ox, oy, oz] = solved.origin;
+      zeroAt = [describeOriginRefs(setup.originRefs, model, stockXY, stockZ), describeOriginOffset(setup.originRefs)]
+          .filter(Boolean).join(' \u00b7 ');
+    } else {
+      originRefError = solved.error;
+    }
+  }
+
   const originOriented: Vec3 = cleanVec([ox, oy, oz]);
   const orientedToModel = (q: Vec3): Vec3 => cleanVec([
     q[0] * uX[0] + q[1] * uY[0] + q[2] * uZ[0],
@@ -683,7 +708,8 @@ export function evaluateSetup(setup: CamSetup, model: StepModel): EvaluatedSetup
       min: cleanVec([sMinX - ox, sMinY - oy, sMinZ - oz]),
       max: cleanVec([sMaxX - ox, sMaxY - oy, sMaxZ - oz]),
     },
-    zeroAt: describeOrigin(setup),
+    zeroAt,
+    ...(originRefError ? {originRefError} : {}),
     modelToWork,
     workToModel,
   };

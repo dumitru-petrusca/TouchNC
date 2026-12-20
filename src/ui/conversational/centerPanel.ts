@@ -20,6 +20,7 @@ import {
   isEdgeMode,
 } from './centerMath';
 import {decimals, numberButton} from './common';
+import {SetupOriginPanel} from './setupOriginPanel';
 
 /**
  * Interactive Measure panel for the Manual tab ([U81], [R173]):
@@ -37,6 +38,8 @@ export interface CenterStore {
   centerTipDia?: number;
   centerMode?: CenterMode;
   centerZOffset?: number;
+  /** The `Setup` category (probe a CAM setup's origin, [R186]) is shown. */
+  centerSetupOrigin?: boolean;
 }
 
 export type MeasureCategory = 'center' | 'edge' | 'corner' | 'inspect';
@@ -195,6 +198,13 @@ export class CenterPanel {
   private readonly listEl = panel('center-points', centerListClass);
   private readonly zeroBtn: HTMLButtonElement;
   private readonly goBtn: HTMLButtonElement;
+  private readonly actionsRow: HTMLElement;
+  private readonly modeRows: HTMLElement[];
+  private readonly setupCatBtn: HTMLButtonElement;
+  /** `Setup` category: probe the active CAM setup's origin ([R186], [R187]). */
+  readonly setupOrigin = new SetupOriginPanel(() => this.tipDiaMm, () => {
+    if (this.visible && this.setupMode) this.draw();
+  });
 
   constructor(private readonly stored: CenterStore, private readonly save: () => void) {
     this.lastModeByCategory.set(categoryOf(this.mode), this.mode);
@@ -206,6 +216,13 @@ export class CenterPanel {
       this.catButtons.set(c.id, b);
       return b;
     }));
+    this.setupCatBtn = button('center-cat-setup', 'Setup', 'Probe the work origin of the active CAM setup', () => {
+      this.stored.centerSetupOrigin = true;
+      this.hint = '';
+      this.save();
+      this.renderAll();
+    }, '', centerCatBtnClass);
+    catRow.appendChild(this.setupCatBtn);
 
     const centerRow = panel('center-modes', centerModeRowClass, CENTER_MODES.map(m => {
       const b = button(`center-mode-${m.mode}`, m.label, m.title, () => this.setMode(m.mode), '', centerModeBtnClass);
@@ -234,6 +251,7 @@ export class CenterPanel {
     this.catRows.set('edge', edgeRow);
     this.catRows.set('corner', cornerRow);
     this.catRows.set('inspect', inspectRow);
+    this.modeRows = [centerRow, edgeRow, cornerRow, inspectRow];
     const modeGrid = panel('', centerModeGridClass, [catRow, centerRow, edgeRow, cornerRow, inspectRow]);
 
     this.tipLabelEl = element('span', '', centerTipLabelClass, 'Probe / Tip \u00d8');
@@ -246,9 +264,9 @@ export class CenterPanel {
 
     this.zeroBtn = button('center-zero', iconText(Icon.delete, 'Set X0 Y0'), 'Set measured feature as work zero', () => this.setFeatureZero(), '', centerZeroBtnClass);
     this.goBtn = button('center-go', iconText(Icon.gotoZero, 'Go Center'), 'Move to the measured feature at current Z', () => this.goToFeature(), '', centerGoBtnClass);
-    const actionsRow = panel('center-actions', centerActionsRowClass, [this.zeroBtn, this.goBtn]);
+    this.actionsRow = panel('center-actions', centerActionsRowClass, [this.zeroBtn, this.goBtn]);
 
-    this.setup.replaceChildren(modeGrid, this.tipRow, this.zPresetsRow, this.captureRow, this.resultEl, this.listEl, actionsRow);
+    this.setup.replaceChildren(modeGrid, this.tipRow, this.zPresetsRow, this.captureRow, this.resultEl, this.listEl, this.actionsRow, this.setupOrigin.el);
     this.renderAll();
   }
 
@@ -271,6 +289,7 @@ export class CenterPanel {
 
   private setMode(mode: CenterMode) {
     this.stored.centerMode = mode;
+    this.stored.centerSetupOrigin = false;
     this.lastModeByCategory.set(categoryOf(mode), mode);
     this.hint = '';
     this.save();
@@ -418,7 +437,12 @@ export class CenterPanel {
     }
   }
 
+  private get setupMode(): boolean {
+    return this.stored.centerSetupOrigin === true;
+  }
+
   private renderAll() {
+    if (this.renderSetupMode()) return;
     const res = this.fit();
     const idle = currentState.name == 'Idle';
     const isZ = this.mode == 'z-surface';
@@ -721,6 +745,34 @@ export class CenterPanel {
     this.listEl.replaceChildren(...items);
   }
 
+  /** Shows the `Setup` category instead of the XY/Z modes; false when another category is active. */
+  private renderSetupMode(): boolean {
+    const on = this.setupMode;
+    setToggled(this.setupCatBtn, on);
+    this.setup.style.gridTemplateRows = on ? 'auto auto minmax(0, 1fr)' : '';
+    for (const el of [this.zPresetsRow, this.captureRow, this.resultEl, this.listEl, this.actionsRow]) {
+      if (on) el.style.display = 'none';
+      else if (el.style.display == 'none' && (el == this.resultEl || el == this.actionsRow)) el.style.display = '';
+    }
+    this.setupOrigin.setVisible(on && this.visible);
+    if (!on) return false;
+    this.catButtons.forEach(b => setToggled(b, false));
+    this.modeRows.forEach(r => { r.style.display = 'none'; });
+    this.tipRow.style.display = '';
+    this.tipLabelEl.textContent = 'Probe / Tip \u00d8';
+    const tipText = `${fmtCoord(this.tipDiaMm)} ${unitSuffix()}`;
+    const tipRaw = fmtCoord(this.tipDiaMm);
+    const tipBtn = numberButton('center-tip', tipText, NumpadType.FLOAT, () => tipRaw, v => {
+      this.stored.centerTipDia = Math.max(0, currentToMm(v));
+      this.save();
+      this.renderAll();
+    });
+    tipBtn.classList.add(centerTipBtnClass.name);
+    this.tipHost.replaceChildren(tipBtn);
+    this.setupOrigin.render();
+    return true;
+  }
+
   /** Draws the schematic (when 0 pts), XZ side view (Z mode), or live 2D physical geometry. */
   draw(res: CenterFitResult = this.fit()) {
     const canvas = this.canvas;
@@ -741,6 +793,11 @@ export class CenterPanel {
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
+
+    if (this.setupMode) {
+      this.setupOrigin.draw(ctx, w, h, rem, text, muted);
+      return;
+    }
 
     if (this.mode == 'z-surface') {
       this.drawZSurfaceView(ctx, w, h, rem, text, muted);
@@ -1505,7 +1562,7 @@ const centerModeGridClass = cssClass("centerModeGrid", css`
 
 const centerCatRowClass = cssClass("centerCatRow", css`
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 5px;
 `)
 

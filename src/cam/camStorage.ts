@@ -3,8 +3,9 @@ import {
   CamSetup, CamStock, isRoundStock, MAX_TILT_DEG, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, OriginXY, OriginZ,
   ROTATION_DEGS, RotationDeg, SetupTilt, STOCK_MODES, STOCK_SHAPES, StockMode, StockShape, TILT_AXES, TiltAxis,
   UP_AXES, UpAxis,
-  MAX_SETUPS, wcsForIndex,
+  MAX_SETUPS, wcsForIndex, evaluateSetup,
 } from './camSetup';
+import {sanitizeStoredRefs} from './originRefs';
 import {
   CONTOUR_SIDES, ContourSide, CUT_DIRECTIONS, CutDirection, MachiningPlan, OPERATION_TYPES,
   OperationType, PlanOperation, PlanTool,
@@ -128,7 +129,13 @@ function sanitizeSetup(raw: unknown, model: StepModel): CamSetup | undefined {
   const originZ: OriginZ = typeof r.originZ == 'string' && (ORIGIN_Z_OPTIONS as readonly string[]).includes(r.originZ)
       ? r.originZ as OriginZ : 'stock-top';
 
-  return {name, wcs, up, rotationDeg, ...(tilt ? {tilt} : {}), stock, originXY, originZ};
+  const setup: CamSetup = {name, wcs, up, rotationDeg, ...(tilt ? {tilt} : {}), stock, originXY, originZ};
+  // origin references ([R183]): dropped when malformed, unknown or unsolvable
+  const originRefs = sanitizeStoredRefs(r.originRefs, model);
+  if (originRefs && !evaluateSetup({...setup, originRefs}, model).originRefError) {
+    setup.originRefs = originRefs;
+  }
+  return setup;
 }
 
 function sanitizeTool(raw: unknown): PlanTool | undefined {

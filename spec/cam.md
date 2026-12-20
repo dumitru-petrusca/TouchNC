@@ -7,12 +7,12 @@
 | [U61] | CAM tab (main menu) | `#CAM` | [R96], [R158] |
 | [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-open-dropbox`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144], [R175] |
 | [U82] | Dropbox file dialog | `#dropbox-dialog` (`#dropbox-connect`, `#dropbox-disconnect`, `#dropbox-refresh`, `#dropbox-up`) | [R174], [R175] |
-| [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158] |
+| [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158], [R185], [R186] |
 | [U80] | CAM simulation panel | `#step-sim-bar` | [R119], [R158], [R170], [R171] |
 | [U64] | STEP model & face inspector | `#step-setup` | [R96], [R98], [R99], [R101], [R103], [R111], [R178] |
 | [U65] | CAM Plan / Setup / Inspect sub-tabs | `#cam-tab-plan`, `#cam-tab-setup`, `#cam-tab-inspect` | [R98], [R100], [R108], [R114] |
 | [U68] | Machining plan list | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R118], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153], [R158], [R172] |
-| [U69] | CAM setup editor | `#cam-setup-pane` | [R114] |
+| [U69] | CAM setup editor | `#cam-setup-pane` | [R114], [R185] |
 | [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125] |
 
 ## Behavior
@@ -288,7 +288,8 @@
 - [R112] The agent edits setups without confirmation: `get_setups`; `set_setup` (create or update by
   name: up axis or `upFaceId`, rotation, `tiltAxis` (`X`/`Y`) and `tiltDeg` (`−45`–`45`, the tool
   description says when to use it and that the program has no `G68`), stock shape `box`/`cylinder`/`tube`, size
-  including `innerDiameterMm`, margins); `set_origin` (XY corner, edge centre or `centre`, and Z);
+  including `innerDiameterMm`, margins); `set_origin` (XY corner, edge centre or `centre`, and Z,
+  plus origin references, [R184]);
   `remove_setup`. Invalid values, unknown IDs, non-planar up faces, a corner or edge-centre origin on
   cylinder or tube stock, `innerDiameterMm >= diameterMm`, a tilt outside `±45°` or a non-zero
   `tiltDeg` with no tilt axis, and removing the last setup or one an operation uses
@@ -303,6 +304,57 @@
     In the `Setup` tab ([R114]), tapping `Y` then the tilt value and typing `10` shows `10°`
     (toggled), changes the stock size and redraws the overlay tilted; `50` is refused; `12.5 +/-`
     gives `-12.5°`; `Add setup` copies it; `0` restores `10.00 × 10.00 × 10.00 mm`.
+
+### Setup origin references
+- [R182] A {CamSetup} may carry `originRefs` (absent = the stock-box origin of [R110]): references
+  to model features, each naming the work axes it fixes, plus an optional `offsetMm` (work X/Y/Z) and
+  a short `reason`. A planar face (any orientation) fixes 1 axis by a constraint along its normal; a
+  cylindrical face (hole/boss axis), a circular edge (its axis) or a straight edge (its line) fix up
+  to 2; a vertex (an edge's `start` or `end`) up to 3. Each axis is fixed at most once; axes no
+  reference fixes keep the stock-box choice (`X0 Y0` from XY, `Z0` from Z or the up face). The origin
+  is the point where all constraints meet in the setup's frame (after rotation and tilt, [R179]),
+  plus the offset; the work axes stay the setup's axes. A combination is rejected, naming the axis,
+  when a reference fixes more axes than it can, an axis is fixed twice, a reference is within `20°`
+  of parallel to an axis it fixes (`Y0 is not fixed: face #1 is within 20° of parallel to the Y
+  axis`), or a constraint is within `20°` of the directions fixed before it (checked `X`, `Y`, `Z` in
+  order: `Z0 is not fixed: face #1 is within 20° of parallel to face #7 (X0)`); unknown IDs and other
+  surfaces or edges are rejected too.
+  - [E125] ([R182], [R179]): on `rounded-cube.step` with [E47]'s setup, `X0` = face `#7`, `Y0` = face
+    `#2`, `Z0` = face `#6` puts face `#6`'s centroid at work `X2.5 Y5 Z0` (offset `Z-1`: `Z1`);
+    `X0 Z0` = face `#3` (the `R5` arc, axis along `Y`) with `Y0` = face `#2` puts it at
+    `X-2.5 Y5 Z5`, and with `Y` left to the stock (`centre`) at `X-2.5 Y0 Z5`. With tilt `Y 10°` and
+    the three faces, the origin stays at model `(0, 0, 10)` and the centroid is at work
+    `X2.462 Y5 Z-0.434`.
+  - [E126] ([R182]): `Y0` = face `#1` (normal `+X`) is rejected with `Y0 is not fixed: face #1 is
+    within 20° of parallel to the Y axis`; with tilt `Y 40°`, `X0` = face `#7` and `Z0` = face `#1`
+    with `Z0 is not fixed: face #1 is within 20° of parallel to face #7 (X0)`; `X0 Y0` = face `#6`
+    (one plane), `X0` twice, face `#99` and a curved face are rejected; nothing changes.
+- [R183] References are saved with the plan ([R136]) and copied by `Add setup`; a stored set with
+  unknown IDs or that does not solve is dropped on load ([R138]), and plans without `originRefs` load
+  unchanged. `set_setup` refuses changes that would make the setup's references unsolvable; a
+  `Setup` tab edit that does so keeps them, uses the stock-box origin and shows the error in place
+  of the description ([R185]). The solved origin drives work coordinates, toolpaths and checks like
+  any origin.
+- [R184] The agent sets references with `set_origin`: `refs` (each `{axes: "X"…"XYZ", faceId |
+  edgeId, vertex: "start" | "end"}`; replaces the previous set), `offsetMm` `{x, y, z}`, `reason`,
+  or `clearRefs: true`; validated against the model and [R182] (`{ error }`, nothing changes).
+  `get_setups` returns the references, their one-line description, the probing steps and any
+  error. The tool description and prompt tell the agent to use references for second and later
+  setups (faces and holes an earlier setup cut), to prefer large flat faces and accurate holes, to
+  avoid probing sharp edges and vertices, and to explain its choice in `reason` and its reply.
+  - [E127] ([R184]): `set_origin {setup: "Setup 1", refs: [{axes: "XZ", faceId: 3}, {axes: "Y",
+    faceId: 2}], reason: "arc and front face"}` stores both and `get_setups` reads
+    `X0 Z0: Ø10.00 arc (face #3) · Y0: face #2`; `refs: [{axes: "Y", faceId: 1}]` returns
+    `{ error }` and keeps them; `clearRefs: true` restores `centre, stock top`.
+- [R185] With references, the `Setup` tab's work origin card shows a read-only description
+  (`#cam-origin-refs`, e.g. `X0 Y0: Ø6.50 hole (face #31) · Z0: face #14`, then the offset and
+  reason), numbered probing steps ([R186]) and `Clear references` (`#cam-origin-refs-clear`); the
+  stock-box buttons of referenced axes are disabled. It has no per-axis reference editors. [U63]
+  tints the reference faces and edges magenta, marks the suggested touch points as dots, and draws
+  the triad ([R111]) at the solved origin.
+  - [E128] ([R185]): after [E127], the card reads `X0 Z0: Ø10.00 arc (face #3) · Y0: face #2`, lists
+    `1. Ø10.00 arc (face #3): 4 touches (OD)` and `2. Face #2: 1 touch`, and `Clear references`
+    restores the stock-box origin and removes the line.
 
 
 ### CAM persistence

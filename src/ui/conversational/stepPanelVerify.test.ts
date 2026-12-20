@@ -20,6 +20,7 @@ jest.mock('../../step/stepViewer3d', () => {
     setShowEdges = jest.fn();
     setShowAxes = jest.fn();
     setSetupOverlay = jest.fn();
+    setOriginRefOverlay = jest.fn();
     setSimulatedStock = jest.fn();
     setSimulatedPathsVisible = jest.fn();
     setSimulatedStockVisible = jest.fn();

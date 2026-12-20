@@ -24,6 +24,8 @@ export type StepViewName = 'top' | 'front' | 'left' | 'right' | 'iso';
 
 const DEFAULT_PART_COLOR = new THREE.Color(0x9eb2c4);
 const FACE_HIGHLIGHT_COLOR = 0x38bdf8;
+/** Setup origin reference features and suggested touch points ([R185]). */
+const ORIGIN_REF_COLOR = 0xd946ef;
 const FACE_HIGHLIGHT_OPACITY = 0.5;
 const EDGE_SELECT_COLOR = 0xf59e0b;
 const EDGE_SELECT_WIDTH_PX = 3;
@@ -113,6 +115,8 @@ export class StepViewer3D implements SimViewer {
   private readonly edgeHighlightGroup = new THREE.Group()
   private readonly edgeHoverGroup = new THREE.Group()
   private readonly setupOverlayGroup = new THREE.Group()
+  private readonly originRefGroup = new THREE.Group()
+  private originRefEdgeMaterial?: LineMaterial
   private readonly simStockGroup = new THREE.Group()
   private setupStockGroup?: THREE.Group
   private setupTriadGroup?: THREE.Group
@@ -191,6 +195,8 @@ export class StepViewer3D implements SimViewer {
     this.scene.add(this.edgeHighlightGroup);
     this.scene.add(this.edgeHoverGroup);
     this.scene.add(this.setupOverlayGroup);
+    this.originRefGroup.name = 'cam-origin-refs';
+    this.scene.add(this.originRefGroup);
     this.simStockGroup.name = 'cam-sim-stock';
     this.scene.add(this.simStockGroup);
 
@@ -231,6 +237,7 @@ export class StepViewer3D implements SimViewer {
     this.renderer.setSize(w, h, false);
     this.edgeSelectMaterial?.resolution.set(w, h);
     this.edgeHoverMaterial?.resolution.set(w, h);
+    this.originRefEdgeMaterial?.resolution.set(w, h);
     this.updateFrustum();
     this.render();
   }
@@ -531,6 +538,7 @@ export class StepViewer3D implements SimViewer {
       this.faceHighlightGroup.visible = true;
       this.edgeHighlightGroup.visible = true;
       this.edgeHoverGroup.visible = true;
+      this.originRefGroup.visible = true;
       if (this.setupStockGroup) {
         this.setupStockGroup.visible = true;
       }
@@ -553,6 +561,7 @@ export class StepViewer3D implements SimViewer {
     this.faceHighlightGroup.visible = false;
     this.edgeHighlightGroup.visible = false;
     this.edgeHoverGroup.visible = false;
+    this.originRefGroup.visible = false;
     if (this.setupStockGroup) {
       this.setupStockGroup.visible = false;
     }
@@ -1107,10 +1116,18 @@ export class StepViewer3D implements SimViewer {
     if (!this.model || this.selectedFaceIds.length == 0) {
       return;
     }
+    for (const mesh of this.faceMeshes(this.selectedFaceIds, FACE_HIGHLIGHT_COLOR, FACE_HIGHLIGHT_OPACITY)) {
+      this.faceHighlightGroup.add(mesh);
+    }
+  }
 
-    // Group selected faces by owning part so we build at most one highlight mesh per part.
+  /** Translucent meshes of the given faces of visible parts, one per part. */
+  private faceMeshes(faceIds: number[], color: number, opacity: number): THREE.Mesh[] {
+    const out: THREE.Mesh[] = [];
+    if (!this.model) return out;
+    // Group faces by owning part so we build at most one highlight mesh per part.
     const byPart = new Map<number, StepFace[]>();
-    for (const id of this.selectedFaceIds) {
+    for (const id of faceIds) {
       const face = this.model.faces[id - 1];
       const visual = face ? this.visuals[face.meshIndex] : undefined;
       if (!face || !visual || !visual.visible) {
@@ -1144,9 +1161,9 @@ export class StepViewer3D implements SimViewer {
         geom.computeVertexNormals();
       }
       const mat = new THREE.MeshStandardMaterial({
-        color: FACE_HIGHLIGHT_COLOR,
+        color,
         transparent: true,
-        opacity: FACE_HIGHLIGHT_OPACITY,
+        opacity,
         depthWrite: false,
         roughness: 0.5,
         metalness: 0,
@@ -1157,8 +1174,51 @@ export class StepViewer3D implements SimViewer {
       });
       const mesh = new THREE.Mesh(geom, mat);
       mesh.renderOrder = 2;
-      this.faceHighlightGroup.add(mesh);
+      out.push(mesh);
     }
+    return out;
+  }
+
+  /**
+   * Marks a setup's origin reference faces and edges (magenta) and the suggested touch points
+   * (dots, model coordinates), or clears them ([R185]).
+   */
+  setOriginRefOverlay(overlay: { faceIds: number[], edgeIds: number[], points: [number, number, number][] } | undefined) {
+    for (const child of [...this.originRefGroup.children]) {
+      if (child instanceof LineSegments2) child.geometry.dispose();
+      else disposeObject(child);
+    }
+    this.originRefGroup.clear();
+    if (overlay && this.model) {
+      for (const mesh of this.faceMeshes(overlay.faceIds, ORIGIN_REF_COLOR, 0.45)) {
+        this.originRefGroup.add(mesh);
+      }
+      const edges = overlay.edgeIds.map(id => this.model!.edges[id - 1]).filter(e => e && this.visuals[e.meshIndex]?.visible);
+      if (edges.length > 0) {
+        if (!this.originRefEdgeMaterial) {
+          this.originRefEdgeMaterial = new LineMaterial({
+            color: ORIGIN_REF_COLOR, linewidth: EDGE_SELECT_WIDTH_PX, transparent: true, opacity: 0.95,
+            polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8,
+          });
+          this.originRefEdgeMaterial.resolution.set(this.container.clientWidth || 400, this.container.clientHeight || 400);
+        }
+        const lines = this.makeEdgeLines(edges, this.originRefEdgeMaterial, 4);
+        if (lines) this.originRefGroup.add(lines);
+      }
+      const size = Math.max(...this.model.size, 1);
+      const r = Math.max(0.3, size * 0.012);
+      for (const p of overlay.points) {
+        const dot = new THREE.Mesh(
+            new THREE.SphereGeometry(r, 12, 8),
+            new THREE.MeshBasicMaterial({color: 0xe8a838, depthTest: false, transparent: true}),
+        );
+        dot.position.set(p[0], p[1], p[2]);
+        dot.renderOrder = 12;
+        this.originRefGroup.add(dot);
+      }
+      this.originRefGroup.visible = !this.simActive;
+    }
+    this.render();
   }
 
   private rebuildEdgeHighlights() {
@@ -1583,6 +1643,8 @@ export class StepViewer3D implements SimViewer {
     this.controls.dispose();
     this.setModel(undefined);
     this.clearSetupOverlay();
+    this.setOriginRefOverlay(undefined);
+    this.originRefEdgeMaterial?.dispose();
     this.clearLiveStock();
     disposeObject(this.simStockGroup);
     this.simStockGroup.clear();

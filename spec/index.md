@@ -51,13 +51,13 @@ Status: Implemented; specification authored retroactively from the codebase. Exi
 yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
-Next U: 84
-Next R: 182
-Next E: 125
+Next U: 86
+Next R: 188
+Next E: 131
 Next F: 5
 Next N: 6
 Next C: 9
-Next M: 26
+Next M: 28
 Next P: 9
 Next B: 15
 Next D: 14
@@ -98,7 +98,9 @@ Next Q: 14
 - def {CamSetup} = a machining setup for the loaded {StepModel}: name, work offset (`G54`–`G59`, by position),
   orientation (the model direction or planar face that points up the machine's `+Z`, a rotation
   about it, and an optional free tilt of `−45`–`45°` about the setup's X or Y axis), box, cylinder, or
-  tube stock (auto with margins, or a fixed size), and the work origin (`X0 Y0 Z0`)
+  tube stock (auto with margins, or a fixed size), and the work origin (`X0 Y0 Z0`): a stock-box
+  choice per axis, optionally overridden by origin references to model features plus an offset
+  ([R182])
 - def {NarrowNeckTool} = a program tool with a known flute length whose shank diameter (`TOOL_SD`)
   is smaller than its cutting diameter, e.g. a Woodruff, keyway or T-slot cutter
 - def {PinConfig} = an ESP32/FluidNC pin assignment (`NO_PIN`, `gpio.<n>`, `i2so.<n>`,

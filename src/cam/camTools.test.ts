@@ -384,6 +384,31 @@ describe('CAM plan tools (camTools.ts)', () => {
     expect(describeCamToolUsage('set_origin', {xy: 'centre'})).toBe('Set origin (centre)');
   });
 
+  test('[E127] [R184] set_origin refs through the agent tools: validated, described with probing steps, cleared', () => {
+    const {ctx} = makeCtx(roundedModel);
+    const decl = CAM_TOOL_DECLARATIONS.find(d => d.name == 'set_origin') as any;
+    expect(Object.keys(decl.parameters.properties)).toEqual(expect.arrayContaining(['refs', 'offsetMm', 'reason', 'clearRefs']));
+    expect(decl.description).toMatch(/second and later setups/);
+    expect(decl.description).toMatch(/avoid sharp edges/);
+
+    const res = executeCamTool('set_origin', {setup: 'Setup 1', refs: [{axes: 'XZ', faceId: 3}, {axes: 'Y', faceId: 2}], reason: 'arc and front face'}, ctx);
+    expect(res.isError).toBeFalsy();
+    const setup = res.data.setup as any;
+    expect(setup.zeroAt).toBe('X0 Z0: \u00d810.00 arc (face #3) \u00b7 Y0: face #2');
+    expect(setup.originRefs).toMatchObject({reason: 'arc and front face', error: null,
+      probing: ['1. \u00d810.00 arc (face #3): 4 touches (OD)', '2. Face #2: 1 touch']});
+    expect(buildCamContextSummary(ctx)).toContain('zero at X0 Z0: \u00d810.00 arc (face #3) \u00b7 Y0: face #2');
+    expect(describeCamToolUsage('set_origin', {refs: []})).toBe('Set origin references');
+
+    const bad = executeCamTool('set_origin', {setup: 'Setup 1', refs: [{axes: 'Y', faceId: 1}]}, ctx);
+    expect(bad.isError).toBe(true);
+    expect(bad.data.error).toBe('Y0 is not fixed: face #1 is within 20\u00b0 of parallel to the Y axis.');
+    expect(ctx.plan.setups[0].originRefs?.refs).toHaveLength(2);
+
+    expect(executeCamTool('set_origin', {setup: 'Setup 1', clearRefs: true}, ctx).isError).toBeFalsy();
+    expect(ctx.plan.setups[0].originRefs).toBeUndefined();
+  });
+
   test('[E123] [R112] [R180] set_setup tiltAxis/tiltDeg round-trip through the agent tools and context summary', () => {
     const {ctx} = makeCtx(roundedModel);
     const decl = CAM_TOOL_DECLARATIONS.find(d => d.name == 'set_setup') as any;

@@ -21,6 +21,7 @@ jest.mock('../../step/stepViewer3d', () => {
     setShowEdges = jest.fn();
     setShowAxes = jest.fn();
     setSetupOverlay = jest.fn();
+    setOriginRefOverlay = jest.fn();
     setSimulatedStock = jest.fn();
     setSimulatedPathsVisible = jest.fn();
     setSimulatedStockVisible = jest.fn();
@@ -1344,6 +1345,65 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(cardText).toContain('Contour');
     expect(cardText).toContain('Inside');
     expect(cardText).not.toContain('Stepover');
+  });
+
+  test('[E128] [R185] [R186] Setup tab shows origin references read-only, marks them in 3D and shares the setup with Measure', async () => {
+    setStepParserForTests(async () => roundedOcctResult);
+    const {StepPanel} = require('./stepPanel');
+    const {activeCamSetup} = require('../../cam/activeCamSetup');
+    const panel = new StepPanel();
+    const {embedCamBlock, encodeCamJson} = require('../../cam/stepCamBlock');
+    const embeddedBytes = embedCamBlock(ROUNDED_BYTES, encodeCamJson({
+      format: 'touchnc-cam', version: 1, fileName: 'rounded-cube.step', activeSetupName: 'Setup 1',
+      plan: {
+        name: 'Refs',
+        setups: [{
+          name: 'Setup 1', wcs: 'G54', up: {kind: 'axis', axis: '+Z'}, rotationDeg: 0,
+          stock: {shape: 'box', mode: 'auto', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0},
+          originXY: 'centre', originZ: 'stock-top',
+          originRefs: {refs: [{axes: ['X', 'Z'], kind: 'face', id: 3}, {axes: ['Y'], kind: 'face', id: 2}], reason: 'arc and front face'},
+        }],
+        operations: [], nextId: 1,
+      },
+      tools: [],
+    }));
+    const file = new File([embeddedBytes], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => embeddedBytes.buffer.slice(0)});
+    await panel.loadLocalFile(file);
+    document.body.append(panel.fileBar, panel.previewElement, panel.setup);
+    const rafOrig = window.requestAnimationFrame;
+    window.requestAnimationFrame = (cb: FrameRequestCallback) => { cb(0); return 1; };
+    try {
+      panel.activate();
+    } finally {
+      window.requestAnimationFrame = rafOrig;
+    }
+    expect(activeCamSetup()?.setup.originRefs?.refs).toHaveLength(2);
+
+    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-origin-refs')!.textContent).toBe('X0 Z0: \u00d810.00 arc (face #3) \u00b7 Y0: face #2');
+    expect(document.getElementById('cam-origin-refs-reason')!.textContent).toBe('arc and front face');
+    const steps = document.getElementById('cam-origin-refs-steps')!.textContent!;
+    expect(steps).toContain('1. \u00d810.00 arc (face #3): 4 touches (OD)');
+    expect(steps).toContain('2. Face #2: 1 touch');
+    // all axes referenced: the stock buttons are disabled; no per-axis editors
+    const originCard = document.getElementById('cam-setup-origin')!;
+    expect([...originCard.querySelectorAll('[data-origin-xy]')].every(b => (b as HTMLButtonElement).disabled)).toBe(true);
+    expect([...originCard.querySelectorAll('[data-origin-z]')].every(b => (b as HTMLButtonElement).disabled)).toBe(true);
+    // 3D: reference faces, suggested points and the triad at the solved origin (model 5, 0, 5)
+    const overlay = lastViewer.setOriginRefOverlay.mock.calls.at(-1)[0];
+    expect(overlay.faceIds).toEqual([3, 2]);
+    expect(overlay.points).toHaveLength(5);
+    const ev = lastViewer.setSetupOverlay.mock.calls.at(-1)[0];
+    expect(ev.originModel.map((v: number) => Math.round(v * 1000) / 1000)).toEqual([5, 0, 5]);
+
+    (document.getElementById('cam-origin-refs-clear') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-origin-refs')).toBeNull();
+    expect(lastViewer.setOriginRefOverlay.mock.calls.at(-1)[0]).toBeUndefined();
+    expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[0].zeroAt).toBe('centre, stock top');
+    expect(activeCamSetup()?.setup.originRefs).toBeUndefined();
+    panel.clear();
+    expect(activeCamSetup()).toBeUndefined();
   });
 
   test('[E92] [R158] [R119] Simulate button and playback bar run live Dexel simulation on CAM tab', async () => {
