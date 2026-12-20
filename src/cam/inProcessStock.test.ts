@@ -28,7 +28,7 @@ import {toolTypeFromName} from './camTools';
 import {evaluateSetup} from './camSetup';
 import {loadManifold} from '../toolpath/stockSim';
 import {NativeIpw} from './native/nativeIpw';
-import {seedIpwFromStart, SolidRayCaster} from './native/nativeStartSolid';
+import {seedIpwFromStart, SolidRayCaster, solidTopNear} from './native/nativeStartSolid';
 import {DexelSimulator} from '../toolpath/dexelSim';
 import {simulateGrid} from '../toolpath/heightGrid';
 
@@ -256,7 +256,7 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
     expect(plunges('Finish')).toHaveLength(1);
   });
 
-  test('[E150] [R211] a contour on a turned block rapids to 1 mm above the material at its entry and feeds only from there; a plain block keeps the stock-top clearance', async () => {
+  test('[E150] [R211] a contour on a turned block rapids to 2 mm above the material within tool radius + 3 mm of its entry and feeds from there; a plain block keeps the stock-top clearance', async () => {
     const model = slantedBlockModel(40, 20, 10, 10);
     const height = 10 / Math.cos(10 * Math.PI / 180);
     const plan = slantedEndPlan(model, height);
@@ -278,10 +278,18 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
     };
     const p = plunges(sim.gcode);
     expect(p).toHaveLength(3);  // 2 rough passes and 1 finish pass
-    for (const {from, to} of p) {
-      expect(from - to).toBeCloseTo(1, 3);  // fed for 1 mm only: the entry is in the air beside the block
-      expect(from).toBeLessThan(top - 1);   // the rapid went below the stock box top
-    }
+    const work = (await setupStart(plan, model, bytes, 'Setup 1')).work!;
+    const entries = sim.gcode.split('\n').filter(l => /^G0 X/.test(l)).map(l => {
+      const m = /X(-?[\d.]+) Y(-?[\d.]+)/.exec(l)!;
+      return [Number(m[1]), Number(m[2])] as [number, number];
+    });
+    p.forEach(({from, to}, k) => {
+      // 2 mm above all the material within the tool radius + 3 mm of the entry, and the plunge depth
+      const near = solidTopNear(work, [{pts: [entries[k]], closed: false}], 1.5 + 3);
+      expect(Number.isFinite(near)).toBe(true);  // the block's edge is within reach of the entry
+      expect(from).toBeGreaterThanOrEqual(Math.max(near, to) + 2 - 1e-3);
+      expect(from).toBeLessThan(top - 1);  // the rapid still went below the stock box top
+    });
     expect(sim.warnings.filter(w => /rapid/.test(w))).toEqual([]);  // rapids in the air are not cuts
     const grid = await simulateGrid(sim.gcodeModel, sim.stockBox, {loads: false});
     expect(grid.warnings.filter(w => /rapid/.test(w))).toEqual([]);

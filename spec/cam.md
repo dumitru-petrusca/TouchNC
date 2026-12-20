@@ -468,15 +468,16 @@
     top edge over `5 mm` below the turned stock top): a contour on that edge, depth `9`, stepdown
     `4.5` cuts `4.5` and `9 mm` below the edge (2 passes, not 3); depth = stepdown = the face's
     height makes 1 pass. (Setup 2 of the user's session: 3 rough passes and 2 finish passes.)
-- [R211] With a starting solid ([R200]), a native contour's plunge rapids to `1 mm` above the
-  higher of the solid's highest point within the tool radius of the entry and the plunge depth (at
-  most the usual clearance, stock top `+ 1`) and feeds only from there; the post keeps a straight-
-  down rapid below the stock top when it stops `0.5 mm` or more above that material. A rapid below
-  the stock top warns as a cut ([R119]) only where it meets the solid (layers) or removes material
-  (height grid). A plain start keeps the FreeCAD-parity clearance and warnings.
-  - [E150] ([R211]): on the block of [E149] each of the 3 plunges feeds `1 mm` from below the stock
-    top, with no rapid warning in the layers or the height grid; on an untilted block a contour
-    still feeds from `1 mm` above the stock top. (Session: fed from `Z7.30` to `−5.36`, `12.7 mm`.)
+- [R211] With a starting solid ([R200]), a native contour's plunge rapids to `2 mm` above the higher
+  of the plunge depth and the solid's highest point within the tool radius `+ 3 mm` of the entry
+  (the real blank may be bigger; at most the usual clearance, stock top `+ 1`) and feeds from there;
+  the post keeps a straight-down rapid below the stock top only when it stops `2 mm` or more above
+  that material. A rapid below the stock top warns as a cut ([R119]) only where it meets the solid
+  (layers) or removes material (height grid). A plain start keeps FreeCAD-parity clearance/warnings.
+  - [E150] ([R211]): on the block of [E149] each of the 3 plunges starts below the stock top and `2 mm`
+    or more above the block within `4.5 mm` of its entry, with no rapid warning in the layers or the
+    height grid; on an untilted block a contour still feeds from `1 mm` above the stock top.
+    (Session: fed from `Z7.30`; now from `Z2.73`, `2 mm` above the stock edge near the entry.)
 - [R201] A setup's request keys ([R119], [R133]) include the key of the earlier setups it starts
   from (none for the first setup or when no earlier setup has operations), so its cached previews,
   verdicts and cycle times are invalidated when an earlier setup's operations or the stock change.

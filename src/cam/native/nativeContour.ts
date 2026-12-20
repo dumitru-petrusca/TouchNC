@@ -683,8 +683,10 @@ function computeDepths(
   };
 }
 
-/** Height (mm) above the starting solid's material at a plunge where the feed starts ([R211]). */
-const ENTRY_CLEARANCE = 1.0;
+/** Height (mm) above the starting solid's material near a plunge where its feed starts ([R211]). */
+const ENTRY_CLEARANCE = 2.0;
+/** How far (mm) beyond the tool radius the material near a plunge is looked for ([R211]). */
+const ENTRY_MARGIN = 3.0;
 
 /** FreeCAD `depth_params` fixed steps: `start − k·stepdown` down to the final depth (smaller last step). */
 function zLevels(startZ: number, finalZ: number, stepdown: number): number[] {
@@ -1849,12 +1851,14 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
     const registerCut = (pts: Pt2[], closed: boolean, z: number) => {
       if (pts.length >= 2) cutPaths.push({z, pts, closed, bb: ringBBox(pts)});
     };
-    // With a starting solid the plunge rapids to ENTRY_CLEARANCE above the material under the tool at
-    // the entry (or above the plunge depth when there is none), not to the stock box top ([R211])
+    // With a starting solid the plunge rapids to ENTRY_CLEARANCE above the higher of the plunge depth and
+    // the solid's material within ENTRY_MARGIN beyond the tool at the entry (the real blank may be bigger
+    // than the modelled one), not to the stock box top ([R211]); the post checks the same rule
     const entryClearance = (target: Pt2, zDescend: number): number => {
       if (!input.startSolid) return clearZ;
-      const top = solidTopNear(input.startSolid, [{pts: [target as [number, number]], closed: false}], R);
-      return Math.max(zDescend, top) + ENTRY_CLEARANCE;
+      const top = solidTopNear(input.startSolid, [{pts: [[round3(target[0]), round3(target[1])]], closed: false}],
+          R + ENTRY_MARGIN);
+      return Math.ceil((Math.max(zDescend, top) + ENTRY_CLEARANCE) * 1000) / 1000;
     };
     const goTo = (target: Pt2, zDescend: number) => {
       const cur: Pt2 = [emitter.x, emitter.y];

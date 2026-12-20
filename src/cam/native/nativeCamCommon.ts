@@ -1113,8 +1113,10 @@ export function estimateLinesCycleTime(lines: string[], rapidMmPerMin = 5000): s
   return formatCycleTime(sec);
 }
 
-/** A rapid descent below the stock top stays rapid this far (mm) above a starting solid's material ([R211]). */
-const RAPID_CLEARANCE = 0.5;
+/** A rapid descent below the stock top stays rapid when it stops this far (mm) above a starting
+ *  solid's material within {@link RAPID_MARGIN} beyond the tool radius ([R211]). */
+const RAPID_CLEARANCE = 2.0;
+const RAPID_MARGIN = 3.0;
 
 /**
  * Assembles one or more native operation bodies into a complete FluidNC program matching
@@ -1197,12 +1199,12 @@ export function assembleNativeProgram(
       if (/^G0?0\b/.test(s)) {
         const nx = w.X ?? posX, ny = w.Y ?? posY, nz = w.Z ?? posZ;
         const sameXY = Math.abs(nx - posX) < 1e-6 && Math.abs(ny - posY) < 1e-6;
-        // with a starting solid, a straight-down rapid that stops clear of its material under the
-        // tool stays rapid ([R211])
+        // with a starting solid, a straight-down rapid that stops RAPID_CLEARANCE above all its material
+        // within RAPID_MARGIN beyond the tool stays rapid ([R211])
         const clearDescent = (): boolean => {
           if (!startSolid || !sameXY || nz >= posZ) return false;
           const r = (tool?.diameterMm ?? 0) / 2;
-          return nz >= solidTopNear(startSolid, [{pts: [[nx, ny]], closed: false}], Math.max(r, 0.01)) + RAPID_CLEARANCE;
+          return nz >= solidTopNear(startSolid, [{pts: [[nx, ny]], closed: false}], r + RAPID_MARGIN) + RAPID_CLEARANCE - 1e-6;
         };
         if (sameXY && nz >= posZ - 1e-6) {
           // pure upward retract stays rapid

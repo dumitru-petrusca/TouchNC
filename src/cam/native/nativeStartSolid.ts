@@ -256,7 +256,7 @@ export function solidTopNear(mesh: StartSolidMesh, paths: Array<{ pts: Array<[nu
   const band = new Uint8Array(nx * ny);
   const r2 = radius * radius;
   for (const p of paths) {
-    const n = p.pts.length, segs = p.closed ? n : n - 1;
+    const n = p.pts.length, segs = p.closed || n == 1 ? n : n - 1;  // a single point: a disc
     for (let s = 0; s < segs; s++) {
       const [ax, ay] = p.pts[s], [bx, by] = p.pts[(s + 1) % n];
       const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
