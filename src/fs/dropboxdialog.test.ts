@@ -94,7 +94,6 @@ describe('Dropbox dialog (dropboxdialog.ts)', () => {
 
     const row = dropboxAccountRow(client);
     document.body.appendChild(row);
-    expect(document.getElementById('dropbox-account-state')!.textContent).toBe('Not connected');
     expect(shown('dropbox-connect')).toBe(true);
     expect(shown('dropbox-disconnect')).toBe(false);
 
@@ -108,14 +107,12 @@ describe('Dropbox dialog (dropboxdialog.ts)', () => {
     expect(client.connect).toHaveBeenCalledWith('CODE', 'VERIFIER');
     expect(info).toHaveBeenCalledWith('Dropbox connected');
     await flush();
-    expect(document.getElementById('dropbox-account-state')!.textContent).toBe('Connected');
     expect(shown('dropbox-connect')).toBe(false);
 
     (document.getElementById('dropbox-disconnect') as HTMLButtonElement).click();
     await flush();
     expect(client.disconnect).toHaveBeenCalled();
     expect(shown('dropbox-connect')).toBe(true);
-    expect(document.getElementById('dropbox-account-state')!.textContent).toBe('Not connected');
 
     // connected: the open dialog lists the app folder
     document.body.innerHTML = '';

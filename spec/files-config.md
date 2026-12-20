@@ -9,7 +9,7 @@
 | [U53] | File dialog actions | `Upload`, `New folder`, `Rename`, `Delete` | [R76], [R77] |
 | [U54] | Preferences tab | `#Preferences` | [R79], [R80] |
 | [U67] | AI preferences pane | `#/ai-pane` (`Gemini API Key`, `Gemini Model`, `Gemini Thinking`) | [R78], [R79], [R100] |
-| [U83] | Dropbox preferences pane | `#/dropbox-pane` (`Dropbox App Key`; `Account` row `#dropbox-account`: `Connected`/`Not connected`, `#dropbox-connect`, `#dropbox-disconnect`) | [R78], [R79], [R174] |
+| [U83] | Dropbox preferences pane | `#/dropbox-pane` (`Dropbox App Key`; `Account` row `#dropbox-account`: `#dropbox-connect` when not connected, else `#dropbox-disconnect`, no status text) | [R78], [R79], [R174] |
 | [U55] | Settings tab | `#Settings` | [R82], [R83], [R84] |
 | [U56] | Settings Save / Reload | `Save`, `Reload` | [R81], [R84] |
 | [U57] | ESP32 Pin picker dialog | `Pin` | [R85], [R86] |
