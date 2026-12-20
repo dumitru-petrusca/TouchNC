@@ -200,3 +200,95 @@ describe('tabs', () => {
     expect(button('Manual').style.background).toBe('var(--bg)');
   });
 });
+
+describe('offline tab lock ([R220])', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  /** The Mill's tabs (or a lathe's: no Program, CAM or Tools), the main menu, and an app div showing the selected one. */
+  function setupMill(lathe = false) {
+    const m = load();
+    const app = document.createElement('div');
+    document.body.appendChild(app);
+    m.tabSelectChannel.register(e => app.appendChild(e.content));
+    const ids = lathe
+        ? ['Manual', 'Settings', 'WiFi', 'Preferences']
+        : ['Manual', 'Program', 'CAM', 'Tools', 'Settings', 'WiFi', 'Preferences'];
+    ids.forEach(id => m.addTab(new m.Tab(id, m.Icon.cog, `${id} title`, content(`${id}-content`))));
+    document.body.appendChild(m.createMainMenu());
+    return m;
+  }
+  const btn = (id: string) => document.getElementById(id) as HTMLButtonElement;
+  const machineTabs = ['Manual', 'Program', 'Tools', 'Settings', 'WiFi'];
+
+  test('[E167] [R220] offline at startup: CAM is shown, machine tabs are locked; on connect the Default Tab follows', () => {
+    const m = setupMill();
+    m.showFirstTab(() => 'Manual', true);
+
+    expect(m.getSelectedTab()).toBe('CAM');
+    for (const id of machineTabs) {
+      expect(btn(id).disabled).toBe(true);
+      expect(btn(id).title).toBe('Not connected to FluidNC');
+    }
+    expect(btn('CAM').disabled).toBe(false);
+    expect(btn('Preferences').disabled).toBe(false);
+    m.selectTab('Program');  // locked: nothing happens
+    expect(m.getSelectedTab()).toBe('CAM');
+
+    m.setTabsOffline(false);
+    expect(m.getSelectedTab()).toBe('Manual');
+    for (const id of machineTabs) {
+      expect(btn(id).disabled).toBe(false);
+      expect(btn(id).title).toBe(`${id} title`);
+    }
+  });
+
+  test('[E168] [R220] a shown machine tab switches to CAM on a drop and comes back on reconnect', () => {
+    const m = setupMill();
+    m.showFirstTab(() => 'Manual', false);
+    btn('Program').click();
+    expect(m.getSelectedTab()).toBe('Program');
+
+    m.setTabsOffline(true);
+    expect(m.getSelectedTab()).toBe('CAM');
+    expect(btn('Program').disabled).toBe(true);
+
+    m.setTabsOffline(false);
+    expect(m.getSelectedTab()).toBe('Program');
+  });
+
+  test('[E169] [R220] a tab the operator taps while offline is kept on reconnect', () => {
+    const m = setupMill();
+    m.showFirstTab(() => 'Manual', false);
+    m.setTabsOffline(true);
+    btn('Preferences').click();
+    m.setTabsOffline(false);
+    expect(m.getSelectedTab()).toBe('Preferences');
+
+    // tapping CAM itself also counts as a choice
+    m.setTabsOffline(true);
+    btn('Manual').click();  // locked: ignored, still the automatic CAM
+    btn('CAM').click();
+    m.setTabsOffline(false);
+    expect(m.getSelectedTab()).toBe('CAM');
+  });
+
+  test('[R220] CAM and Preferences shown at a drop stay shown', () => {
+    const m = setupMill();
+    m.showFirstTab(() => 'Manual', false);
+    btn('CAM').click();
+    m.setTabsOffline(true);
+    expect(m.getSelectedTab()).toBe('CAM');
+    m.setTabsOffline(false);
+    expect(m.getSelectedTab()).toBe('CAM');
+  });
+
+  test('[R220] a lathe (no CAM tab) falls back to Preferences', () => {
+    const m = setupMill(true);
+    m.showFirstTab(() => 'Manual', true);
+    expect(m.getSelectedTab()).toBe('Preferences');
+    m.setTabsOffline(false);
+    expect(m.getSelectedTab()).toBe('Manual');
+  });
+});

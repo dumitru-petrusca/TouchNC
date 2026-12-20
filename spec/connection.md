@@ -5,7 +5,8 @@
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
 | [U1] | Server URL dialog | `Please enter the server URL` | [R1] |
-| [U2] | Connection overlay | `Connecting to FluidNC…` | [R2], [R3], [R4], [R5], [R16.1] |
+| [U2] | (removed 2026-12-20: replaced by [U88]) |  |  |
+| [U88] | Offline state | `#active-state` (`Connecting…`), disabled `#Manual`, `#Program`, `#Tools`, `#Settings`, `#WiFi` | [R2], [R4], [R220] |
 | [U3] | Logo / Status trigger | `.logoTile` | [R13] |
 | [U4] | Status menu item | `#Status` | [R13] |
 | [U5] | Pins menu item | `#Pins` | [R14] |
@@ -22,32 +23,44 @@
   Order: listeners register before any channel emits.
   Overlap: single startup run per page load.
   Failure: dismissing [U1] leaves TouchNC unconnected until reloaded.
-- [R2] Connecting displays the blocking modal [U2] and sends `GET /command?plain=[ESP800]` ([C1]).
-  TouchNC parses the `#`-delimited `key:value` response into {firmware} (version, target, hardware,
-  WebSocket port, `axisCount`, and {MachineType} from `meta:machine=...`, defaulting to `MILL`),
-  loads {preferences} from `touchnc.json` ([R79]), applies the theme, and starts the socket
-  watchdog.
-  Timing: starts immediately after [R1].
-  Order: `[ESP800]` completes before preferences load and before the WebSocket opens.
+- [R2] After [R1], TouchNC builds the `MillUI` or `LatheUI` at once, without a modal and without
+  waiting for the controller, from the {MachineType} and `axisCount` cached in
+  `localStorage['touchnc.machine']` (`MILL`, 3 axes when absent) and the cached {preferences}
+  ([R78]), in the offline state ([R220]). It then sends `GET /command?plain=[ESP800]` ([C1]), parses
+  the `#`-delimited `key:value` response into {firmware} (version, target, hardware, WebSocket port,
+  `axisCount`, {MachineType} from `meta:machine=...`, default `MILL`) and caches machine type and
+  axis count. When either differs from the values the UI was built with, TouchNC reloads the page
+  once (only if the cache now holds the new values). Otherwise it reloads {preferences} from
+  `touchnc.json` ([R78], [R222]), applies the theme and starts the watchdog.
+  Timing: the UI is built synchronously after [R1]; `[ESP800]` starts immediately after.
+  Order: UI build → `[ESP800]` → preferences reload → WebSocket.
   Overlap: one handshake in flight at a time.
-  Failure: HTTP failure shows [M1]; unparseable response shows [M2].
+  Failure: an HTTP failure or unparseable response logs [M30] once (no alert) and retries `[ESP800]`
+  every 2,000 ms, keeping the offline state, until it succeeds.
   - [E2] ([R2]): `[ESP800]` returns
     `FW version:3.9#FW target:FluidNC#webcommunication:Sync: 81#axis:3#meta:machine=LATHE` →
     {firmware} sets `port = 81`, `axisCount = 3`, and {MachineType} = `LATHE`.
+  - [E165] ([R2]): no controller at `http://fluidnc.local` → the Mill UI shows `CAM` at once, no
+    dialog opens, [M30] is logged once, and `[ESP800]` is retried at 2 s, 4 s, 6 s…; when it
+    answers, preferences reload and the WebSocket opens.
+  - [E166] ([R2]): cache `MILL`/3 axes, `[ESP800]` reports `meta:machine=LATHE` → the cache becomes
+    `LATHE`/3 and the page reloads once, building the Lathe UI; the next `[ESP800]` matches and no
+    further reload happens.
 - [R3] TouchNC opens a WebSocket to `ws://<host>:<firmware.port>` with subprotocol `arduino` and
-  `binaryType = "arraybuffer"` ([C1]). On open, it starts machine config loading asynchronously,
-  builds the `MillUI` or `LatheUI` once (selecting `Default Tab`), sends `$G` and `?`, queries X/Y
-  axis limits once ([R18]), starts reporting ([R10]), sets {connectionStatus} to `CONNECTED`, closes
-  [U2] with [M3], and emits startup (`Welcome to TouchNC!`, [M4]).
+  `binaryType = "arraybuffer"` ([C1]). On open, it sets {connectionStatus} to `CONNECTED` (leaving
+  the offline state, [R220]), starts machine config loading asynchronously, sends `$G` and `?`,
+  queries X/Y axis limits once ([R18]), reloads `tools.json` ([R122]), starts reporting ([R10]) and
+  emits startup (`Welcome to TouchNC!`, [M4]).
   Timing: WebSocket connects within 5,000 ms ([R5]).
-  Order: UI is built before `startupChannel` emits; `$G` and `?` follow immediately.
-  Overlap: reconnections reuse the existing UI (`buildUI` runs once).
+  Order: `CONNECTED` is set before any command is sent ([R221]); `$G` and `?` follow immediately.
+  Overlap: every reconnection repeats these steps on the existing UI (it is built once, [R2]).
   Failure: timeout or socket error triggers [R4].
 - [R4] When the WebSocket closes, errors, or the watchdog detects silence, TouchNC transitions
   {connectionStatus} to `DISCONNECTED`, records the disconnect time, cancels any active probe, drops
-  all pending queued commands with `"Disconnected"`, closes the socket, and shows [U2] ([I4], [C1]).
+  all pending queued commands with `"Disconnected"`, closes the socket, and enters the offline state
+  ([R220]) instead of covering the UI ([I4], [C1]).
   Timing: immediate on close/error, or on the next 100 ms watchdog tick.
-  Order: probe cancellation and queue flush happen before showing [U2].
+  Order: probe cancellation and queue flush happen before the offline state is shown.
   Overlap: stale close/error events from superseded sockets are ignored.
   Failure: reconnect attempts repeat per [R5].
 - [R5] A 100 ms watchdog manages connection health ([C1]):
@@ -60,6 +73,36 @@
     Order: strictly sequential state transitions `DISCONNECTED` → `CONNECTING` → `CONNECTED`.
     Overlap: at most one active socket at a time.
     Failure: remains in `DISCONNECTED` and retries every 2,000 ms indefinitely ([I4]).
+- [R220] Offline state: while {connectionStatus} is not `CONNECTED` (from page load until the first
+  open, and after [R4]), the main-menu buttons `Manual`, `Program`, `Tools`, `Settings` and `WiFi`
+  are disabled (dimmed, title [M3] `Not connected to FluidNC`) and cannot be selected; `CAM` and
+  `Preferences` stay usable. A shown machine tab switches to `CAM` (`Preferences` on a lathe, which
+  has no `CAM`) and is remembered as the return tab; at startup the return tab is `Default Tab`
+  ([R78]). Every `#active-state` copy shows [M3] `Connecting…` in the disconnected colour ([P3]). On
+  `CONNECTED`, the buttons re-enable, `#active-state` shows the live state ([R17]), and the return
+  tab is selected only if the operator has tapped no main-menu tab since it was set.
+  Timing: immediate on every change of {connectionStatus} to or from `CONNECTED`.
+  Order: the tab switch happens before the disabled buttons are shown.
+  Overlap: a program running on the controller keeps running; TouchNC only stops talking to it.
+  Failure: none; the offline state ends only when the WebSocket opens ([R3]).
+  - [E167] ([R220]): startup with no controller (`Default Tab = Manual`) → `CAM` is shown, the
+    `Manual`/`Program`/`Tools`/`Settings`/`WiFi` buttons are disabled with title
+    `Not connected to FluidNC`, and every `#active-state` reads `Connecting…`; the controller
+    appears 10 s later without the operator tapping a tab → `Manual` is selected and enabled.
+  - [E168] ([R220]): the operator watches `Program` when Wi-Fi drops → `CAM` is shown and `Program`
+    is disabled; Wi-Fi returns → `Program` is shown again with the live state.
+  - [E169] ([R220]): after an automatic switch to `CAM` the operator taps `Preferences` (or `CAM`) →
+    on reconnect TouchNC stays on the tab the operator chose.
+- [R221] While {connectionStatus} is not `CONNECTED`, every line and real-time command ([R8], [I9])
+  is refused before any HTTP request: its promise rejects with `"Disconnected"` and nothing is sent.
+  Plain controller requests ([R12]: `[ESP800]`, LocalFS reads) are not affected.
+  Timing: synchronous refusal.
+  Order: checked before the queue-depth and `[ESP` checks of [R8].
+  Overlap: applies to every sender: UI controls, probing, reporting, the tool table and the CAM tab.
+  Failure: callers handle the rejection as any controller error.
+  - [E170] ([R221]): disconnected → `sendCommand('G0 X10')`, `sendCommand('?')` and
+    `sendCommand('!')` reject with `Disconnected` and `fetch` is never called; after the socket
+    opens, `G0 X10` is sent as `GET /command?commandText=G0%20X10`.
 - [R6] Otherwise: WebSocket text frames `CURRENT_ID:<id>` and `PING:<id>` update {pageId} and
   refresh the watchdog timestamp; `ERROR:` and `MSG:` text frames are logged to the console only;
   unknown text frames are ignored ([C1]).
@@ -156,7 +199,7 @@
   Order: n/a.
   Overlap: available even while {ProgramLocked}.
   Failure: browser fullscreen errors are ignored without affecting machine control.
-- [R16.1] Otherwise: tapping outside a modal dialog does not dismiss critical confirmations or [U2];
+- [R16.1] Otherwise: tapping outside a modal dialog does not dismiss critical confirmations;
   pressing `Escape` closes standard dialogs when permitted.
 
 ## Flows
@@ -166,9 +209,9 @@ Start: TouchNC loads in a browser with `window.serverUrl` set to a reachable Flu
 
 | # | Actor does | TouchNC shows / does | Rules |
 | --- | --- | --- | --- |
-| 1 | Opens TouchNC | Shows `Connecting to FluidNC…`, runs `[ESP800]`, loads `touchnc.json`, opens WebSocket | [R1], [R2], [R3] |
-| 2 | Controller streams status | Closes overlay, shows Mill or Lathe UI, starts 50 ms auto-reports | [R3], [R10] |
-| 3 | Wi-Fi drops for 3 s | Watchdog times out after `Recover After`, cancels probe, drops queue, shows `Connecting to FluidNC…` | [R4], [R5], [I4] |
-| 4 | Wi-Fi returns | Watchdog reconnects after 2,000 ms, re-queries `$G`/`?`, restarts reporting, closes overlay | [R3], [R5], [R10] |
+| 1 | Opens TouchNC | Builds the UI from the cached machine type at once on `CAM`, `Connecting…`, machine tabs disabled; runs `[ESP800]`, reloads `touchnc.json`, opens WebSocket | [R1], [R2], [R220] |
+| 2 | Controller streams status | Enables the machine tabs, selects `Default Tab`, shows the live state, starts 50 ms auto-reports | [R3], [R10], [R220] |
+| 3 | Wi-Fi drops for 3 s | Watchdog times out after `Recover After`, cancels probe, drops queue, switches to `CAM` with machine tabs disabled; sends nothing | [R4], [R5], [R220], [R221], [I4] |
+| 4 | Wi-Fi returns | Watchdog reconnects after 2,000 ms, re-queries `$G`/`?`, restarts reporting, returns to the tab shown before the drop | [R3], [R5], [R10], [R220] |
 
 End: UI reflects live controller state again without stale queued commands.

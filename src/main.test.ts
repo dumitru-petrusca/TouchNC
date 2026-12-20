@@ -1,12 +1,20 @@
 export {};
 
-// Tests for startup (start/connect), the top-level UI composition (initUI/buildUI) and the global
-// page guards in main.ts. main.ts keeps the app container in module state and builds the UI only
-// once, so each test loads a fresh copy of the module with lightweight mocks of the building blocks.
+// Tests for startup (start/handshake), the top-level UI composition (buildUI), what runs on each
+// connection (onConnected) and the global page guards in main.ts. main.ts keeps the app container in
+// module state and builds the UI only once, so each test loads a fresh copy of the module with
+// lightweight mocks of the building blocks.
 
 let mockMachineType = 'MILL';
 
-jest.mock('./dialog/connectdlg', () => ({ConnectDialog: jest.fn(), firmware: {authentication: false, target: 'esp32'}}));
+jest.mock('./http/firmware', () => ({
+  requestFirmware: jest.fn(() => new Promise(() => {})),
+  cachedMachine: jest.fn(() => ({machine: 'MILL', axes: 3})),
+  cacheMachine: jest.fn(() => true),
+}));
+jest.mock('./http/connection', () => ({isOffline: jest.fn(() => true)}));
+jest.mock('./ui/feedback', () => ({initTouchFeedback: jest.fn()}));
+jest.mock('./fs/dropboxAccount', () => ({dropboxAccountRow: jest.fn()}));
 jest.mock('./machine/machine', () => ({
   MILL: 'MILL',
   get machine() {
@@ -18,8 +26,7 @@ jest.mock('./machine/machine', () => ({
   setMachineProperties: jest.fn(),
 }));
 jest.mock('./machine/tools', () => ({requestTools: jest.fn(), initTools: jest.fn(), loadToolParams: jest.fn(() => Promise.resolve())}));
-jest.mock('./dialog/modaldlg', () => ({closeModal: jest.fn()}));
-jest.mock('./events/eventbus', () => ({tabSelectChannel: {register: jest.fn()}}));
+jest.mock('./events/eventbus', () => ({tabSelectChannel: {register: jest.fn()}, connectionChannel: {register: jest.fn()}}));
 jest.mock('./ui/tabs', () => ({
   addTab: jest.fn(),
   createMainMenu: jest.fn(() => {
@@ -27,7 +34,8 @@ jest.mock('./ui/tabs', () => ({
     menu.id = 'main-menu';
     return menu;
   }),
-  selectTab: jest.fn(),
+  showFirstTab: jest.fn(),
+  setTabsOffline: jest.fn(),
   Tab: jest.fn().mockImplementation(function (this: any, name, icon, title, content, onSelect, primaryAction) {
     Object.assign(this, {name, icon, title, content, onSelect, primaryAction});
   }),
@@ -37,7 +45,8 @@ jest.mock('./config/preferences', () => ({
   preferences: {
     defaultTab: jest.fn(() => 'Program'),
     id: 'preferences',
-    load: jest.fn(() => Promise.resolve()),
+    loadCached: jest.fn(),
+    reload: jest.fn(() => Promise.resolve()),
     theme: jest.fn(() => 'pref-theme'),
   },
   TAB_MANUAL: 'Manual',
@@ -98,7 +107,7 @@ jest.mock('./messages/messagesui', () => ({
   }),
   mountMessagesOverlay: jest.fn(),
 }));
-jest.mock('./messages/messages', () => ({initMessages: jest.fn()}));
+jest.mock('./messages/messages', () => ({initMessages: jest.fn(), messages: {warning: jest.fn()}}));
 jest.mock('./ui/program', () => ({initProgram: jest.fn()}));
 jest.mock('./machine/probe', () => ({initProbe: jest.fn()}));
 jest.mock('./http/socket', () => ({initSocket: jest.fn(), setupSocketWatchdog: jest.fn()}));
@@ -114,10 +123,11 @@ function load() {
   const main = require('./main') as Mod;
   return {
     main,
-    firmware: require('./dialog/connectdlg').firmware,
+    firmware: require('./http/firmware'),
+    connection: require('./http/connection'),
+    messages: require('./messages/messages').messages,
     machine: require('./machine/machine'),
     tools: require('./machine/tools'),
-    modaldlg: require('./dialog/modaldlg'),
     eventbus: require('./events/eventbus'),
     tabs: require('./ui/tabs'),
     machineSettings: require('./config/machinesettings').machineSettings,
@@ -128,7 +138,6 @@ function load() {
     settingsui: require('./config/settingsui'),
     ui: require('./ui/ui'),
     messagesui: require('./messages/messagesui'),
-    connectdlg: require('./dialog/connectdlg'),
     socket: require('./http/socket'),
     http: require('./http/http'),
     styles: require('./ui/commonStyles'),
@@ -165,24 +174,61 @@ describe('start', () => {
     expect(window.onload).toBe(ctx.main.start);
     ctx.inits.forEach(init => expect(init).not.toHaveBeenCalled());
     expect(ctx.eventbus.tabSelectChannel.register).not.toHaveBeenCalled();
-    expect(ctx.connectdlg.ConnectDialog).not.toHaveBeenCalled();
+    expect(ctx.firmware.requestFirmware).not.toHaveBeenCalled();
   });
 
-  test('registers every module\'s event listeners, in order, before connecting', () => {
+  test('registers every module\'s event listeners, in order, before building the UI and connecting', () => {
     const ctx = load();
     const calls: string[] = [];
     const names = ['messages', 'tools', 'program', 'probe', 'socket'];
     ctx.inits.forEach((init, i) => init.mockImplementation(() => calls.push(names[i])));
     ctx.eventbus.tabSelectChannel.register.mockImplementation(() => calls.push('main'));
-    ctx.connectdlg.ConnectDialog.mockImplementation(() => calls.push('connect'));
+    ctx.mill.MillUI.mockImplementationOnce(function (this: any) {
+      calls.push('ui');
+      this.manualTab = this.programTab = this.camTab = this.toolsTab = () => null;
+    });
+    ctx.firmware.requestFirmware.mockImplementation(() => {
+      calls.push('connect');
+      return new Promise(() => {});
+    });
 
     ctx.main.start();
 
-    expect(calls).toEqual(['messages', 'tools', 'program', 'probe', 'main', 'socket', 'connect']);
+    expect(calls).toEqual(['messages', 'tools', 'program', 'probe', 'main', 'socket', 'ui', 'connect']);
     expect(ctx.eventbus.tabSelectChannel.register).toHaveBeenCalledWith(expect.any(Function), 'main', -10);
   });
 
-  test('asks for the server URL when none is configured, then connects', () => {
+  test('[E165] [R2] [R220] builds the UI at once from the cached machine and preferences, without a dialog', () => {
+    const ctx = load();
+    ctx.firmware.cachedMachine.mockReturnValue({machine: 'MILL', axes: 4});
+
+    ctx.main.start();
+
+    expect(ctx.machine.setMachineProperties).toHaveBeenCalledWith({machine: 'MILL', axes: 4});
+    expect(ctx.preferences.loadCached).toHaveBeenCalled();
+    expect(ctx.theme.applyTheme).toHaveBeenLastCalledWith('pref-theme');
+    expect(ctx.mill.MillUI).toHaveBeenCalledTimes(1);
+    expect(document.body.querySelector('#main-menu')).not.toBeNull();
+    // offline: the first tab is chosen by the tab module, returning to the Default Tab on connect
+    expect(ctx.tabs.showFirstTab).toHaveBeenCalledWith(expect.any(Function), true);
+    expect(ctx.tabs.showFirstTab.mock.calls[0][0]()).toBe('Program');
+    expect(document.body.querySelector('.modal, dialog')).toBeNull();
+    expect(ctx.firmware.requestFirmware).toHaveBeenCalledTimes(1);
+  });
+
+  test('[R220] connection changes lock and unlock the machine tabs', () => {
+    const ctx = load();
+    ctx.main.start();
+    const [listener, name] = ctx.eventbus.connectionChannel.register.mock.calls[0];
+    expect(name).toBe('tabs');
+
+    listener(true);
+    expect(ctx.tabs.setTabsOffline).toHaveBeenLastCalledWith(false);
+    listener(false);
+    expect(ctx.tabs.setTabsOffline).toHaveBeenLastCalledWith(true);
+  });
+
+  test('asks for the server URL when none is configured (UI already built), then connects', () => {
     const ctx = load();
     ctx.http.serverUrl.mockReturnValue('');
 
@@ -190,15 +236,16 @@ describe('start', () => {
 
     expect(ctx.styles.registerClasses).toHaveBeenCalled();
     expect(ctx.theme.applyTheme).toHaveBeenCalledWith('saved-theme');
+    expect(ctx.mill.MillUI).toHaveBeenCalledTimes(1);
     expect(ctx.inputdlg.InputDialog).toHaveBeenCalledTimes(1);
     const [prompt, , placeholder, onValue] = ctx.inputdlg.InputDialog.mock.calls[0];
     expect(prompt).toBe('Please enter the server URL');
     expect(placeholder).toBe('http://fluidnc.local');
-    expect(ctx.connectdlg.ConnectDialog).not.toHaveBeenCalled();
+    expect(ctx.firmware.requestFirmware).not.toHaveBeenCalled();
 
     onValue('http://192.168.1.10');
     expect(ctx.http.setServerUrl).toHaveBeenCalledWith('http://192.168.1.10');
-    expect(ctx.connectdlg.ConnectDialog).toHaveBeenCalledTimes(1);
+    expect(ctx.firmware.requestFirmware).toHaveBeenCalledTimes(1);
     ctx.http.serverUrl.mockReturnValue('http://fluidnc.local');
   });
 
@@ -208,81 +255,114 @@ describe('start', () => {
     ctx.main.start();
 
     expect(ctx.inputdlg.InputDialog).not.toHaveBeenCalled();
-    expect(ctx.connectdlg.ConnectDialog).toHaveBeenCalledTimes(1);
+    expect(ctx.firmware.requestFirmware).toHaveBeenCalledTimes(1);
   });
 
-  test('after the firmware handshake, loads preferences, applies the theme and opens the socket, which builds the UI', async () => {
+  test('[R2] after the firmware handshake, caches the machine, reloads preferences, applies the theme and opens the socket', async () => {
     const ctx = load();
-    ctx.main.start();
-    const onConnect = ctx.connectdlg.ConnectDialog.mock.calls[0][0];
-    const fw = {target: 'esp32', machine: 'MILL'};
+    ctx.firmware.requestFirmware.mockResolvedValue({machine: 'MILL', axes: 3, port: 81});
 
-    onConnect(fw);
-    expect(ctx.machine.setMachineProperties).toHaveBeenCalledWith(fw);
-    expect(ctx.preferences.load).toHaveBeenCalled();
-    expect(ctx.socket.setupSocketWatchdog).not.toHaveBeenCalled();
+    ctx.main.start();
     await flushPromises();
+
+    expect(ctx.firmware.cacheMachine).toHaveBeenCalledWith({machine: 'MILL', axes: 3});
+    expect(ctx.preferences.reload).toHaveBeenCalled();
     expect(ctx.theme.applyTheme).toHaveBeenLastCalledWith('pref-theme');
-    expect(ctx.socket.setupSocketWatchdog).toHaveBeenCalledWith(ctx.main.initUI);
+    expect(ctx.socket.setupSocketWatchdog).toHaveBeenCalledWith(ctx.main.onConnected);
+    expect(ctx.mill.MillUI).toHaveBeenCalledTimes(1);  // the UI is not rebuilt
+  });
+
+  test('[E165] [R2] an unreachable controller logs once and is retried every 2 s, without an alert', async () => {
+    jest.useFakeTimers();
+    try {
+      const ctx = load();
+      ctx.firmware.requestFirmware.mockRejectedValue(new Error('Failed to fetch'));
+
+      ctx.main.start();
+      await flushPromises();
+      expect(ctx.messages.warning).toHaveBeenCalledWith('Cannot reach FluidNC at http://fluidnc.local; retrying every 2 s');
+
+      jest.advanceTimersByTime(1999);
+      expect(ctx.firmware.requestFirmware).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(1);
+      expect(ctx.firmware.requestFirmware).toHaveBeenCalledTimes(2);
+      await flushPromises();
+      jest.advanceTimersByTime(2000);
+      expect(ctx.firmware.requestFirmware).toHaveBeenCalledTimes(3);
+      await flushPromises();
+      expect(ctx.messages.warning).toHaveBeenCalledTimes(1);
+      expect(ctx.inputdlg.InputDialog).not.toHaveBeenCalled();
+
+      // the controller appears: preferences and socket follow
+      ctx.firmware.requestFirmware.mockResolvedValue({machine: 'MILL', axes: 3, port: 81});
+      jest.advanceTimersByTime(2000);
+      await flushPromises();
+      expect(ctx.socket.setupSocketWatchdog).toHaveBeenCalledWith(ctx.main.onConnected);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('[E166] [R2] a controller of another machine type caches it and reloads the page once', async () => {
+    const ctx = load();
+    const reload = jest.spyOn(ctx.main.page, 'reload').mockImplementation(() => {});
+    ctx.firmware.requestFirmware.mockResolvedValue({machine: 'LATHE', axes: 3, port: 81});
+
+    ctx.main.start();
+    await flushPromises();
+
+    expect(ctx.firmware.cacheMachine).toHaveBeenCalledWith({machine: 'LATHE', axes: 3});
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(ctx.preferences.reload).not.toHaveBeenCalled();
+    expect(ctx.socket.setupSocketWatchdog).not.toHaveBeenCalled();
+  });
+
+  test('[R2] another axis count reloads too; when it cannot be cached the built UI stays (no reload loop)', async () => {
+    const ctx = load();
+    const reload = jest.spyOn(ctx.main.page, 'reload').mockImplementation(() => {});
+    ctx.firmware.requestFirmware.mockResolvedValue({machine: 'MILL', axes: 4, port: 81});
+    ctx.firmware.cacheMachine.mockReturnValue(false);
+
+    ctx.main.start();
+    await flushPromises();
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(ctx.socket.setupSocketWatchdog).toHaveBeenCalledWith(ctx.main.onConnected);
   });
 });
 
-describe('initUI', () => {
-  test('closes the connect dialog, loads machine settings, builds the UI and queries the controller', () => {
+describe('onConnected', () => {
+  test('[R3] loads machine settings and queries the controller, without rebuilding the UI', () => {
     const ctx = load();
+    ctx.main.start();
 
-    ctx.main.initUI();
+    ctx.main.onConnected();
+    ctx.main.onConnected();
 
-    expect(ctx.modaldlg.closeModal).toHaveBeenCalledTimes(1);
-    expect(ctx.machineSettings.load).toHaveBeenCalledTimes(1);
-    expect(ctx.machine.requestModes).toHaveBeenCalledTimes(1);
-    expect(ctx.machine.askMachineBbox).toHaveBeenCalledTimes(1);
-    expect(ctx.tabs.addTab).toHaveBeenCalled();
+    expect(ctx.machineSettings.load).toHaveBeenCalledTimes(2);
+    expect(ctx.machine.requestModes).toHaveBeenCalledTimes(2);
+    expect(ctx.machine.askMachineBbox).toHaveBeenCalledTimes(2);
+    expect(ctx.tools.loadToolParams).toHaveBeenCalledTimes(2);
+    expect(ctx.mill.MillUI).toHaveBeenCalledTimes(1);
+    expect(ctx.tabs.createMainMenu).toHaveBeenCalledTimes(1);
+    expect(document.body.querySelectorAll('#main-menu')).toHaveLength(1);
   });
 
-  test('keeps the dialog open for unconfigured targets (???)', () => {
-    const ctx = load();
-    ctx.firmware.target = '???';
-    ctx.firmware.authentication = true;
-
-    ctx.main.initUI();
-
-    expect(ctx.modaldlg.closeModal).not.toHaveBeenCalled();
-    expect(ctx.machineSettings.load).toHaveBeenCalled();
-    expect(ctx.tabs.addTab).toHaveBeenCalled();
-  });
-
-  test('a failed machine settings load is caught: no unhandled rejection, the UI is still built', async () => {
+  test('a failed machine settings load is caught: no unhandled rejection', async () => {
     const ctx = load();
     const unhandled = jest.fn();
     process.on('unhandledRejection', unhandled);
     try {
       ctx.machineSettings.load.mockImplementationOnce(() => Promise.reject(new Error('config.yaml: 404')));
 
-      expect(() => ctx.main.initUI()).not.toThrow();
+      expect(() => ctx.main.onConnected()).not.toThrow();
       await new Promise(resolve => setTimeout(resolve, 0));  // unhandled rejections are reported by now
 
       expect(unhandled).not.toHaveBeenCalled();
-      expect(ctx.tabs.addTab).toHaveBeenCalled();
       expect(ctx.machine.requestModes).toHaveBeenCalledTimes(1);
     } finally {
       process.off('unhandledRejection', unhandled);
     }
-  });
-
-  test('builds the UI only once across reconnects but re-queries the controller each time', () => {
-    const ctx = load();
-
-    ctx.main.initUI();
-    const tabCount = ctx.tabs.addTab.mock.calls.length;
-    ctx.main.initUI();
-
-    expect(ctx.tabs.addTab).toHaveBeenCalledTimes(tabCount);
-    expect(ctx.mill.MillUI).toHaveBeenCalledTimes(1);
-    expect(ctx.tabs.createMainMenu).toHaveBeenCalledTimes(1);
-    expect(document.body.querySelectorAll('#main-menu')).toHaveLength(1);
-    expect(ctx.machine.requestModes).toHaveBeenCalledTimes(2);
-    expect(ctx.machine.askMachineBbox).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -290,7 +370,7 @@ describe('buildUI', () => {
   test('mill: adds all tabs in order with the messages sidebar and overlay, then selects the default tab', () => {
     const ctx = load();
 
-    ctx.main.initUI();
+    ctx.main.start();
 
     expect(ctx.mill.MillUI).toHaveBeenCalledTimes(1);
     expect(ctx.lathe.LatheUI).not.toHaveBeenCalled();
@@ -320,12 +400,12 @@ describe('buildUI', () => {
     expect(anchorOf('CAM')).toBeUndefined();
     expect(anchorOf('Tools')).toBeUndefined();
     expect(anchorOf('Settings')).toBeUndefined();
-    expect(ctx.tabs.selectTab).toHaveBeenCalledWith('Program');
+    expect(ctx.tabs.showFirstTab).toHaveBeenCalledWith(expect.any(Function), true);
   });
 
   test('settings, WiFi and preferences tabs are locked while running; machine tabs are not', () => {
     const ctx = load();
-    ctx.main.initUI();
+    ctx.main.start();
     const tabs = tabsAdded(ctx);
 
     expect(tabs.slice(0, 4).map((t: any) => t.content.dataset.unsafe)).toEqual([undefined, undefined, undefined, undefined]);
@@ -335,12 +415,12 @@ describe('buildUI', () => {
 
   test('wires settings UIs and tab selection callbacks', () => {
     const ctx = load();
-    ctx.main.initUI();
+    ctx.main.start();
     const tabs = tabsAdded(ctx);
     const SettingsUI = ctx.settingsui.SettingsUI;
 
     expect(SettingsUI.mock.calls).toEqual([
-      [ctx.preferences, 'preferences', {title: 'Preferences', mode: 'auto'}],
+      [ctx.preferences, 'preferences', {title: 'Preferences', mode: 'auto', paneExtras: {'/dropbox': expect.any(Function)}}],
       [ctx.machineSettings, 'machineSettings', {title: 'Machine Settings', mode: 'save', filters: true}],
     ]);
     const [preferencesUI, machineSettingsUI] = SettingsUI.mock.instances;
@@ -369,7 +449,7 @@ describe('buildUI', () => {
     mockMachineType = 'LATHE';
     const ctx = load();
 
-    ctx.main.initUI();
+    ctx.main.start();
 
     expect(ctx.lathe.LatheUI).toHaveBeenCalledTimes(1);
     expect(ctx.mill.MillUI).not.toHaveBeenCalled();
@@ -386,7 +466,7 @@ describe('buildUI', () => {
     mockTabs.tools = false;
     const ctx = load();
 
-    ctx.main.initUI();
+    ctx.main.start();
 
     expect(tabsAdded(ctx).map((t: any) => t.name)).toEqual(['Settings', 'WiFi', 'Preferences']);
   });
@@ -396,7 +476,6 @@ describe('buildUI', () => {
     ctx.main.start();
     expect(ctx.eventbus.tabSelectChannel.register).toHaveBeenCalledWith(expect.any(Function), 'main', -10);
     const listener = ctx.eventbus.tabSelectChannel.register.mock.calls[0][0];
-    ctx.main.initUI();
 
     const content = document.createElement('section');
     listener({content});

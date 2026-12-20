@@ -1,4 +1,4 @@
-import {FSFile} from '../fs/fs';
+import type {FSFile} from '../fs/fs';
 import {EventChannel} from './eventchannel';
 import {arraysEqual} from '../common/common';
 import type {ModalType} from '../machine/modal';
@@ -31,6 +31,8 @@ export let programModelChannel = new EventChannel<void>()
 export let themeChannel = new EventChannel<string>()
 /** The selected tab's primary (Run button) action changed while it stays selected (tabs.ts). */
 export let primaryActionChannel = new EventChannel<void>()
+/** The WebSocket to the controller opened (true) or was lost (false) (http/connection.ts). */
+export let connectionChannel = new EventChannel<boolean>()
 
 export class AbstractEvent {
   toString(): string {

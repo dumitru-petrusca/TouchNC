@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import {expect, test} from './fixtures';
+import {expect, reloadUI, test} from './fixtures';
 
 test.describe('settings', () => {
   test('Machine Settings shows config.yaml and saves a change back to it', async ({ui, sim}) => {
@@ -39,7 +39,7 @@ test.describe('settings', () => {
     };
     await expect.poll(savedTheme).toBe('Light');
 
-    await ui.reload();
+    await reloadUI(ui);
     await ui.locator('#Preferences').click();
     await expect(ui.locator('select[id="Theme"] option:checked')).toHaveText('Light');
   });

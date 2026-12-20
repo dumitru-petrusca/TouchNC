@@ -1,4 +1,5 @@
 import {currentState} from '../machine/machine';
+import {isOffline} from '../http/connection';
 import {currentModal, isInchMode} from '../machine/modal';
 import {
   addTool, cleanName, effectiveToolParams, hasToolParams, isEmpty, isMeasured, refreshTools,
@@ -1479,8 +1480,14 @@ export interface CamWriteResult {
   error?: string
 }
 
+/** The CAM Assistant's tool-table writes while the controller is not connected ([R223]). */
+export const OFFLINE_TOOL_TABLE = 'FluidNC is offline: the tool table is read-only.';
+
 /** Runs a confirmed write: re-checks the lock and the slot, then writes the tool table. */
 export async function applyCamWriteAction(action: CamWriteAction): Promise<CamWriteResult> {
+  if (isOffline()) {
+    return {status: 'error', error: OFFLINE_TOOL_TABLE};
+  }
   if (machineLocked()) {
     return {status: 'error', error: 'The tool table cannot be changed while a program runs or is held.'};
   }

@@ -51,22 +51,22 @@ Status: Implemented; specification authored retroactively from the codebase. Exi
 yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
-Next U: 88
-Next R: 212
-Next E: 151
+Next U: 89
+Next R: 226
+Next E: 176
 Next F: 5
 Next N: 6
 Next C: 9
-Next M: 30
+Next M: 35
 Next P: 10
 Next B: 15
-Next D: 14
+Next D: 15
 Next X: 9
 Next Q: 14
 
 ## Defs
 - def {MachineType} = `MILL` or `LATHE`, declared by FluidNC in `[ESP800]` `meta:machine=...`
-  (default `MILL`)
+  (default `MILL`) and cached with `axisCount` in `localStorage['touchnc.machine']` ([R2])
 - def {Axis} = one of `x`, `y`, `z`, `a`, `b`, `c`, taking the first `axisCount` entries reported by
   `[ESP800]` (default 3: `x`, `y`, `z`)
 - def {MachineState} = one of `Idle`, `Run`, `Hold`, `Jog`, `Home`, `Alarm`, `Door0`, `Door1`,
@@ -129,9 +129,11 @@ Next Q: 14
   `[MSG:ERR:...reset to continue...]`; cleared on reset or unlock ([R29])
 - {tools}: list of 15 {ToolSlot}s plus browser-local `T1` reference Z
   (`localStorage['touchnc.tools.referenceZ']`) and measured tool set
-  (`localStorage['touchnc.tools.measured']`) ([R58])
-- {preferences}: client settings persisted in `touchnc.json` on LocalFS, falling back to built-in
-  defaults when unreadable ([R79])
+  (`localStorage['touchnc.tools.measured']`) ([R58]), cached in
+  `localStorage['touchnc.tools.cache']` for offline use ([R223])
+- {preferences}: client settings persisted in `touchnc.json` on LocalFS and cached in
+  `localStorage['touchnc.preferences']`, falling back to built-in defaults when neither is readable
+  ([R78], [R79], [R222])
 - {machineConfig}: parsed `config.yaml` AST and dirty state loaded from LocalFS; lifetime page
   session ([R82])
 - {loadedProgram}: currently selected SD {GCodeFile} and its {GCodeModel} (if under 1,000,000
@@ -169,8 +171,9 @@ Next Q: 14
 - [I3] TouchNC never sends an unlock (`$X`) while any of the safety input pins `E` (E-Stop), `F`
   (Fault), or `R` (Reset) is active ([R29]).
 - [I4] When the WebSocket connection drops or status reports stop arriving past the configured
-  recovery period, TouchNC cancels any active probe, drops pending queued commands, and covers the
-  UI with the blocking connection dialog until reconnected ([R4], [R5]).
+  recovery period, TouchNC cancels any active probe, drops pending queued commands, sends no line or
+  real-time command, and keeps the machine tabs disabled with `Connecting…` shown until reconnected
+  ([R4], [R5], [R220], [R221]).
 - [I5] A multi-tool CNC program (referencing more than one tool number) cannot be started from `Run`
   while any of its tools is unmeasured ([R42]).
 - [I6] Failed `config.yaml` loads leave the machine configuration unset and disable saving so a

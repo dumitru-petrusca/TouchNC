@@ -27,6 +27,7 @@
   - `Alarm`: `#d93636` background, `white` text
   - `Check`: `#b99cf0` background, `black` text
   - `Sleep`: `#c8c8c8` background, `black` text
+  - not connected (`Connecting…`, [R220]): `#6c757d` background, `white` text
 - [P4] **3D viewer palette:** cutting feeds `#1f5fd6`, plunges `#00a0a0`, rapids `#e8590c`,
   non-cutting feed links (`G1`/`G2`/`G3` lines carrying an inline `(LINK)` comment, such as native
   adaptive stay-down transits through cleared air) grey `#8b949e`, executed segments `#b0b0b0`, live

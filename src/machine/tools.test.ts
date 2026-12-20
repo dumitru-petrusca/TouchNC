@@ -239,3 +239,52 @@ describe('initTools', () => {
     }
   });
 });
+
+describe('tool table cache ([R223])', () => {
+  /** A fresh tools.ts (as after a page reload), started like main.ts does. */
+  function reloadTools(): typeof import('./tools') {
+    let fresh!: typeof import('./tools');
+    jest.isolateModules(() => {
+      fresh = require('./tools');
+    });
+    fresh.initTools();
+    return fresh;
+  }
+
+  beforeEach(() => localStorage.clear());
+
+  test('[E173] [R223] the table read from the controller is cached and restored after a reload without a controller', () => {
+    processTools('[TOOLS:1,6mm flat,0;2,3mm ball,-2.5]');
+    expect(JSON.parse(localStorage.getItem('touchnc.tools.cache')!).tools[0]).toMatchObject({number: 1, name: '6mm flat'});
+
+    const fresh = reloadTools();
+    expect(fresh.tools[1].name).toBe('6mm flat');
+    expect(fresh.tools[2].name).toBe('3mm ball');
+    expect(fresh.tools[2].offset).toBe(-2.5);
+    expect(fresh.effectiveToolParams(1)).toMatchObject({type: 'FLAT', diameterMm: 6});
+    expect(fresh.toolTableReported).toBe(false);  // the cache is not a controller read
+  });
+
+  test('[R223] structured parameters from tools.json are cached too', async () => {
+    processTools('[TOOLS:3,12mm woodruff 4mm,0]');
+    (sendHttpRequest as jest.Mock).mockReturnValueOnce(Promise.resolve(JSON.stringify({
+      version: 1, tools: {3: {name: '12mm woodruff 4mm', type: 'WOODRUFF', diameterMm: 12, fluteLengthMm: 4, shankDiameterMm: 6}},
+    })));
+    await loadToolParams();
+
+    const fresh = reloadTools();
+    expect(fresh.tools[3]).toMatchObject({type: 'WOODRUFF', diameterMm: 12, fluteLengthMm: 4, shankDiameterMm: 6});
+  });
+
+  test('[R223] nothing is cached before the controller\'s table was read; no cache leaves the slots empty', async () => {
+    const fresh = reloadTools();
+    expect(fresh.tools[1].name).toBe('--');
+    await fresh.addTool(5, '3mm drill');  // a change, but no read yet
+    expect(localStorage.getItem('touchnc.tools.cache')).toBeNull();
+  });
+
+  test('[R223] an unreadable cache leaves the slots empty', () => {
+    localStorage.setItem('touchnc.tools.cache', '{broken');
+    expect(reloadTools().tools[1].name).toBe('--');
+  });
+});

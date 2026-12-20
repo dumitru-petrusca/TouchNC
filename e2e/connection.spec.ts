@@ -40,14 +40,21 @@ test.describe('connection and status', () => {
     await sim.waitFor(s => expect(s.mpg_unlocked).toBe(0b111));
   });
 
-  test('reconnects after the controller restarts', async ({ui, sim}) => {
+  test('[F1] [R220] [R4] reconnects after the controller restarts: CAM with locked machine tabs meanwhile, then back to Manual', async ({ui, sim}) => {
     await ui.locator('#dropdown-menu-button').first().click();
     await ui.locator('.menuItem', {hasText: 'Restart'}).first().click();
     await ui.getByRole('button', {name: 'Yes'}).click();
+    // no connection dialog: the machine tabs lock and the CAM tab is shown
+    await expect(ui.locator('#Manual')).toBeDisabled();
+    await expect(ui.locator('#Manual')).toHaveAttribute('title', 'Not connected to FluidNC');
+    await expect(ui.locator('#step-open-local')).toBeVisible();
+    await expect(ui.locator('#CAM')).toBeEnabled();
     await expect.poll(() => sim.log).toContain('Simulated restart');
     // the UI comes back on its own and shows live positions again
     await expect.poll(async () => (await sim.state()).clients, {timeout: 20_000}).toBeGreaterThan(0);
     await sim.set({mpos: [7, 0, 0]});
     await expect(ui.locator('#wpos-x')).toHaveText('7.00', {timeout: 20_000});
+    await expect(ui.locator('#Manual')).toBeEnabled();
+    await expect(ui.locator('#active-state')).toHaveText('Manual');
   });
 });

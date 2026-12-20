@@ -1,4 +1,4 @@
-import {expect, test} from './fixtures';
+import {expect, reloadUI, test} from './fixtures';
 
 test.describe('MDI', () => {
   test('sends a typed line with Enter and the machine moves', async ({ui, sim}) => {
@@ -24,7 +24,7 @@ test.describe('MDI', () => {
   test('keeps the lines after a reload', async ({ui, sim}) => {
     await ui.locator('#manual-mdi-1').fill('G0 X1');
     await ui.locator('#manual-mdi-1').press('Enter');
-    await ui.reload();
+    await reloadUI(ui);
     await expect(ui.locator('#manual-mdi-1')).toHaveValue('G0 X1');
   });
 

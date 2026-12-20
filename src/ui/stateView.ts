@@ -1,4 +1,4 @@
-import {modalChannel, statusReportChannel} from '../events/eventbus';
+import {connectionChannel, modalChannel, statusReportChannel} from '../events/eventbus';
 
 /**
  * Helpers for widgets that show the machine's state (DRO, nav bar, overrides, ...). machine.ts and
@@ -9,14 +9,15 @@ import {modalChannel, statusReportChannel} from '../events/eventbus';
  */
 
 /**
- * Keeps a widget in step with the machine: calls `render` now and after every status report and
- * every parser-state ($G) report. `render` should compare with what it last showed and leave the DOM
+ * Keeps a widget in step with the machine: calls `render` now and after every status report, every
+ * parser-state ($G) report and every change of the connection (offline widgets show it, [R220]). `render` should compare with what it last showed and leave the DOM
  * alone when nothing changed: status reports arrive several times a second.
  */
 export function followMachine(render: () => void, name: string = '') {
   render();
   statusReportChannel.register(() => render(), name);
   modalChannel.register(() => render(), name);
+  connectionChannel.register(() => render(), name);
 }
 
 /** Sets an element's text (as plain text), only when it differs from what is shown. */

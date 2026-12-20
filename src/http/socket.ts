@@ -1,6 +1,7 @@
 import { markCriticalAlarm, onControllerReset, processMachineState, processSettingRead } from '../machine/machine';
 import { processTool, processTools } from '../machine/tools';
-import { disableUI, enableUI, firmware } from '../dialog/connectdlg';
+import { firmware } from './firmware';
+import { ConnectionStatus, connectionStatus, setConnectionStatus, trackConnection } from './connection';
 import { dropPendingCommands, processCommandCompletion, processCommandError, serverUrl, setPageId } from './http';
 import { probe } from '../machine/probe';
 import { processModal } from '../machine/modal';
@@ -10,26 +11,21 @@ import { ConnectionMonitoring, preferences } from '../config/preferences';
 import { reporting } from './reporting';
 
 // The WebSocket to the controller: connects (and reconnects, from a watchdog), and dispatches the
-// messages it receives. Startup (asking for the server, the firmware handshake, building the UI) is
-// done by main.ts.
-
-enum ConnectionStatus {
-  CONNECTED,
-  DISCONNECTED,
-  CONNECTING
-}
+// messages it receives. It drives {connectionStatus} (connection.ts): while the socket is not open the
+// app is offline ([R220]) and sends no command ([R221]). Startup (building the UI, asking for the
+// server, the firmware handshake) is done by main.ts.
 
 const WATCHDOG_INTERVAL_MS = 100;
 
 let socket: WebSocket | null = null;
-let connectionStatus = ConnectionStatus.DISCONNECTED;
 let lastReportTime: number;
 
-/** Called each time the socket opens, before reporting starts; main.ts builds the UI from it. */
+/** Called each time the socket opens, once connected and before reporting starts; main.ts queries the controller. */
 let onSocketOpen: () => void = () => {};
 
-/** Registers the socket's event listeners. Called once, by main.ts at startup. */
+/** Registers the socket's event listeners and starts following the connection. Called once, by main.ts at startup. */
 export function initSocket() {
+  trackConnection();
   restartChannel.register(disconnect)
 }
 
@@ -39,7 +35,7 @@ export function initSocket() {
  */
 export function setupSocketWatchdog(onOpen: () => void) {
   onSocketOpen = onOpen;
-  connectionStatus = ConnectionStatus.DISCONNECTED;
+  setConnectionStatus(ConnectionStatus.DISCONNECTED);
   setInterval(watchdog, WATCHDOG_INTERVAL_MS);
 }
 
@@ -47,7 +43,7 @@ let lastDisconnectTime = 0;
 let connectStartTime = 0;
 
 function watchdog() {
-  switch (connectionStatus) {
+  switch (connectionStatus()) {
     case ConnectionStatus.CONNECTED:
       if (preferences.connectionMonitoring() == ConnectionMonitoring.Report &&
         new Date().getTime() - lastReportTime > preferences.recoveryPeriod()) {
@@ -62,7 +58,7 @@ function watchdog() {
     case ConnectionStatus.CONNECTING:
       if (Date.now() - connectStartTime > 5000) {
         socket?.close();
-        connectionStatus = ConnectionStatus.DISCONNECTED;
+        setConnectionStatus(ConnectionStatus.DISCONNECTED);
         lastDisconnectTime = Date.now();
       }
       break;
@@ -70,7 +66,7 @@ function watchdog() {
 }
 
 function startSocket() {
-  connectionStatus = ConnectionStatus.CONNECTING;
+  setConnectionStatus(ConnectionStatus.CONNECTING);
   connectStartTime = Date.now();
   try {
     // the server's host, on the WebSocket port from the [ESP800] reply
@@ -80,27 +76,27 @@ function startSocket() {
     socket = new WebSocket(url, ['arduino']);
   } catch (exception) {
     console.error(exception);
-    connectionStatus = ConnectionStatus.DISCONNECTED;
+    setConnectionStatus(ConnectionStatus.DISCONNECTED);
     lastDisconnectTime = Date.now();
     return
   }
   socket.binaryType = "arraybuffer";
   socket.onopen = function (_) {
     console.log(`WebSocket connected`);
-    onSocketOpen();
-    connectionStatus = ConnectionStatus.CONNECTED;
-    reporting.start();
+    // connected first: the commands below may only be sent while connected ([R3], [R221])
     lastReportTime = new Date().getTime();
-    enableUI();
+    setConnectionStatus(ConnectionStatus.CONNECTED);
+    onSocketOpen();
+    reporting.start();
     startupChannel.sendEvent()
   };
   socket.onclose = function (e) {
     if (e.target == socket) {
       console.log(`WebSocket closed.`);
-      if (connectionStatus == ConnectionStatus.CONNECTED) {
+      if (connectionStatus() == ConnectionStatus.CONNECTED) {
         disconnect();
       } else {
-        connectionStatus = ConnectionStatus.DISCONNECTED;
+        setConnectionStatus(ConnectionStatus.DISCONNECTED);
         lastDisconnectTime = Date.now();
       }
     }
@@ -108,10 +104,10 @@ function startSocket() {
   socket.onerror = function (e) {
     console.log(`WebSocket error`, e);
     if (e.target == socket) {
-      if (connectionStatus == ConnectionStatus.CONNECTED) {
+      if (connectionStatus() == ConnectionStatus.CONNECTED) {
         disconnect();
       } else {
-        connectionStatus = ConnectionStatus.DISCONNECTED;
+        setConnectionStatus(ConnectionStatus.DISCONNECTED);
         lastDisconnectTime = Date.now();
       }
     }
@@ -127,12 +123,13 @@ function startSocket() {
   }
 }
 
+/** The connection is lost ([R4]): cancels probing, drops the queued commands and goes offline ([R220]). */
 export function disconnect() {
-  connectionStatus = ConnectionStatus.DISCONNECTED;
+  console.log(`WebSocket unresponsive, reconnecting...`);
   lastDisconnectTime = Date.now();
   probe.cancel();
   dropPendingCommands("Disconnected");
-  disableUI();
+  setConnectionStatus(ConnectionStatus.DISCONNECTED);
   socket?.close();
 }
 

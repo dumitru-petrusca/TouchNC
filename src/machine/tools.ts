@@ -76,6 +76,7 @@ export const TOOL_COUNT = 15;
 export const EMPTY_NAME = '--';
 export const TOOLS_FILE_NAME = 'tools.json';
 const MEASURED_KEY = 'touchnc.tools.measured';
+const CACHE_KEY = 'touchnc.tools.cache';
 const REFERENCE_KEY = 'touchnc.tools.referenceZ';
 
 const TOOL_PARAM_KEYS: (keyof ToolParams)[] = [
@@ -104,9 +105,52 @@ const stored = (key: string) => typeof localStorage != 'undefined' ? localStorag
 const measured = new Set<number>(JSON.parse(stored(MEASURED_KEY) ?? '[]'));
 tools[0].offset = parseFloat(stored(REFERENCE_KEY) ?? '0') || 0;  // T1's absolute Z
 
+/** Whether the controller's tool table or tools.json has been read in this session: only then is it cached. */
+let cacheable = false;
+
 /** Tells toolTableChannel's listeners that the tool table, the measured tools or the current tool changed. */
 function changed() {
+  if (cacheable) {
+    saveCache();
+  }
   toolTableChannel.sendEvent();
+}
+
+/** Keeps the last known table (names, offsets, structured parameters) for offline use ([R223]). */
+function saveCache() {
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify({
+      tools: tools.slice(1).map(t => ({...t})),
+      saved: Object.fromEntries(savedParams),
+    }));
+  } catch (e) {
+    console.log('Cannot cache the tool table: ' + e);
+  }
+}
+
+/** Starts from the cached table ([R223]); slots stay empty without a (readable) cache. */
+function restoreCache() {
+  let js: any;
+  try {
+    js = JSON.parse(stored(CACHE_KEY) ?? 'null');
+  } catch (e) {
+    return;
+  }
+  if (!js || !Array.isArray(js.tools)) return;
+  for (const t of js.tools) {
+    const n = Number(t?.number);
+    if (!Number.isInteger(n) || n < 1 || n > TOOL_COUNT) continue;
+    tools[n].name = typeof t.name == 'string' ? t.name : EMPTY_NAME;
+    tools[n].offset = Number.isFinite(t.offset) ? t.offset : 0;
+    applyParamsToEntry(tools[n], sanitizeToolParams(t));
+  }
+  savedParams.clear();
+  for (const [key, rec] of Object.entries(js.saved ?? {})) {
+    const n = Number(key);
+    if (Number.isInteger(n) && n >= 1 && n <= TOOL_COUNT && rec && typeof (rec as any).name == 'string') {
+      savedParams.set(n, {name: (rec as any).name, ...sanitizeToolParams(rec as Record<string, unknown>)});
+    }
+  }
 }
 
 function saveMeasured() {
@@ -412,6 +456,7 @@ export function loadToolParams(): Promise<void> {
           }
           reconcileSlot(n);
         }
+        cacheable = true;
         changed();
       })
       .catch(reason => {
@@ -629,6 +674,7 @@ export let toolTableReported = false;
 
 export const processTools = (msg: string) => {
   toolTableReported = true;
+  cacheable = true;
   msg.replace('[TOOLS:', '').replace(']', '').split(';').forEach(s => setTool(s, false));
   changed();
 };
@@ -675,6 +721,7 @@ export function refreshTools(): Promise<void> {
 
 /** Registers the tool table's event listeners. Called once, by main.ts at startup. */
 export function initTools() {
+  restoreCache();
   // a unit change redraws the lengths, a tool change the current tool
   modalChannel.register(e => {
     if (e.unitsChanged() || e.toolChanged()) {

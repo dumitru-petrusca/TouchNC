@@ -475,3 +475,17 @@ describe('CAM plan tools (camTools.ts)', () => {
     expect(setups.setups[1].placedStock.shapeInSetup).toBe('box');
   });
 });
+
+describe('offline tool table ([R223])', () => {
+  const {ConnectionStatus, setConnectionStatus} = require('../http/connection') as typeof import('../http/connection');
+  afterEach(() => setConnectionStatus(ConnectionStatus.CONNECTED));
+
+  test('[R223] while FluidNC is offline the CAM Assistant cannot write the tool table and nothing is sent', async () => {
+    currentState.name = 'Idle';
+    setConnectionStatus(ConnectionStatus.DISCONNECTED);
+    sendMock.mockClear();
+    const action = {tool: 'add_tool' as const, number: 1, name: '6mm ball 2FL', description: 'Add T1: 6mm ball 2FL'};
+    expect(await applyCamWriteAction(action)).toEqual({status: 'error', error: 'FluidNC is offline: the tool table is read-only.'});
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+});

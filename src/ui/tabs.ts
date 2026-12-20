@@ -5,8 +5,9 @@ import {Icon, svgIcon} from './icons';
 import {menuItem} from './menu';
 import {css, cssClass} from './commonStyles';
 import {tabSelectChannel, TabSelectEvent} from '../events/eventbus';
-import {TAB_MANUAL} from '../config/preferences';
+import {TAB_CAM, TAB_MANUAL, TAB_PREFERENCES, TAB_PROGRAM, TAB_SETTINGS, TAB_TOOLS, TAB_WIFI} from '../config/preferences';
 import {StatusDialog} from '../dialog/statusdlg';
+import {NOT_CONNECTED} from '../http/connection';
 
 /** What the run button does while the machine is Idle, when a tab offers its own action. */
 export interface PrimaryAction {
@@ -34,6 +35,77 @@ export interface TabPage {
 
 let tabs: Map<string, Tab> = new Map()
 let selectedTab = TAB_MANUAL
+
+/** The tabs that need the controller: locked while offline ([R220]). CAM and Preferences stay usable. */
+export const MACHINE_TABS = [TAB_MANUAL, TAB_PROGRAM, TAB_TOOLS, TAB_SETTINGS, TAB_WIFI];
+let offline = false
+/**
+ * The tab to show again when the connection opens: the machine tab that was shown when it was lost,
+ * or (at startup) the Default Tab. Forgotten as soon as the operator taps a tab.
+ */
+let returnTab: (() => string) | undefined
+const tabButtons = new Map<string, HTMLButtonElement>()
+
+/** Whether the tab can't be selected now: a machine tab while offline. */
+export function isTabLocked(id: string): boolean {
+  return offline && MACHINE_TABS.includes(id);
+}
+
+/** The tab shown instead of a locked one: CAM, or Preferences on a lathe (no CAM tab). */
+function offlineTab(): string {
+  return tabs.has(TAB_CAM) ? TAB_CAM : TAB_PREFERENCES;
+}
+
+function lockButtons() {
+  tabButtons.forEach((btn, id) => {
+    if (MACHINE_TABS.includes(id)) {
+      btn.disabled = offline;
+      btn.title = offline ? NOT_CONNECTED : tabs.get(id)?.title ?? '';
+    }
+  });
+}
+
+/**
+ * Shows the first tab once the main menu exists: `initialTab()` (the Default Tab), or while offline
+ * the offline tab, returning to the Default Tab when the controller connects ([R220]).
+ */
+export function showFirstTab(initialTab: () => string, isOffline: boolean) {
+  offline = isOffline;
+  lockButtons();
+  if (offline) {
+    returnTab = initialTab;
+    selectTab(offlineTab());
+  } else {
+    returnTab = undefined;
+    selectTab(initialTab());
+  }
+}
+
+/**
+ * Locks the machine tabs while offline, moving off a shown one (remembered), and unlocks them when
+ * the connection opens, going back to the remembered tab unless the operator picked another ([R220]).
+ */
+export function setTabsOffline(value: boolean) {
+  if (value == offline) {
+    return;
+  }
+  offline = value;
+  if (offline) {
+    if (MACHINE_TABS.includes(selectedTab)) {
+      const shown = selectedTab;
+      returnTab = () => shown;
+      selectTab(offlineTab());
+    }
+    lockButtons();
+  } else {
+    lockButtons();
+    const back = returnTab;
+    returnTab = undefined;
+    if (back) {
+      selectTab(back());
+    }
+  }
+}
 
 export function getSelectedTab(): string {
   return selectedTab;
@@ -75,15 +147,16 @@ export class Tab {
 
 function clickTab(e: Event) {
   let selectedButton = getParentButton(e);
-  if (selectedButton != null) {
+  if (selectedButton != null && !isTabLocked(selectedButton.id)) {
+    returnTab = undefined;  // the operator chose: stay there when the connection comes back
     selectTab(selectedButton.id)
   }
 }
 
 export function selectTab(newTab: string) {
   const selectedButton = document.getElementById(newTab) as HTMLButtonElement | null;
-  if (selectedButton == null) {
-    return;  // unknown tab: keep the current one shown
+  if (selectedButton == null || isTabLocked(newTab)) {
+    return;  // unknown or locked tab: keep the current one shown
   }
   const oldButton = document.getElementById(selectedTab);
   if (oldButton != null) {
@@ -101,7 +174,11 @@ export function addTab(tab: Tab) {
 
 export function createMainMenu(footer?: HTMLElement) {
   let buttons = panel('', tabsClass, []);
-  tabs.forEach((tab, _) => buttons.appendChild(menuItem(tab.id, tab.icon, tab.title, clickTab)));
+  tabs.forEach((tab, _) => {
+    const btn = menuItem(tab.id, tab.icon, tab.title, clickTab);
+    tabButtons.set(tab.id, btn);
+    buttons.appendChild(btn);
+  });
   // the app name as the sidebar logo: "Touch" with "NC" below, indented
   const name = document.createElement('div');
   name.className = logoTextClass.name;
@@ -139,6 +216,12 @@ const tabsClass = cssClass("tabs", css`
   grid-template-rows: repeat(5, auto) 1fr;
   width: 60px;
   background-color: var(--btn-bg);
+`)
+
+// a machine tab while offline ([R220])
+cssClass("btnMenu:disabled", css`
+  opacity: 0.35;
+  cursor: not-allowed;
 `)
 
 const logoTextClass = cssClass("logoText", css`

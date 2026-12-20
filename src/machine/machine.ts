@@ -1,4 +1,4 @@
-import type {Firmware} from '../dialog/connectdlg';
+import type {MachineIdentity} from '../http/firmware';
 import {FEED_HOLD_CMD, FEED_RESUME_CMD, GET_PARSER_STATE_CMD, HOME_CMD, RESET_CMD, sendCommand, sendCommandAndGetStatus, sendHttpRequest, UNLOCK_CMD} from '../http/http';
 import {Coordinate, resetChannel, restartChannel, State, StatusReportEvent, statusReportChannel} from '../events/eventbus';
 import {getButtonValueAsString} from '../ui/button';
@@ -8,7 +8,8 @@ import {messages} from '../messages/messages';
 export const LATHE = "LATHE"
 export const MILL = "MILL"
 
-export let axisNames = ['x', 'y', 'z', 'a', 'b', 'c'];
+const ALL_AXES = ['x', 'y', 'z', 'a', 'b', 'c'];
+export let axisNames = [...ALL_AXES];
 export let axisCount = 3;
 export let machine = MILL;
 export let machineBboxAsked = false;
@@ -39,10 +40,11 @@ export const machineLimits: Record<string, AxisLimits> =
     Object.fromEntries(['x', 'y', 'z', 'a', 'b', 'c'].map(a => [a, new AxisLimits()]));
 export let currentState: State = new State();
 
-export function setMachineProperties(firmware: Firmware) {
-  machine = firmware.machine
-  axisCount = firmware.axes
-  axisNames = axisNames.slice(0, axisCount)
+/** The machine type and axis count: the cached ones at startup, then the controller's ([R2]). */
+export function setMachineProperties(identity: MachineIdentity) {
+  machine = identity.machine
+  axisCount = identity.axes
+  axisNames = ALL_AXES.slice(0, axisCount)
 }
 
 export function getAxisPosition(axis: string): number {

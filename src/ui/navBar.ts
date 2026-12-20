@@ -21,7 +21,8 @@ import {
 import {canStopProgram, runButton, stopProgram} from './program';
 import {openCalculator} from './numpad';
 import {Icon} from './icons';
-import {paintState} from './stateColors';
+import {CONNECTING_STATE, paintState} from './stateColors';
+import {isOffline} from '../http/connection';
 import {State} from '../events/eventbus';
 import {followMachine, LastShown, setText} from './stateView';
 
@@ -96,10 +97,12 @@ export function navBar(options: NavBarOptions): HTMLElement {
     }
 
     if (state) {
-      const text = stateText(currentState, mm);
-      if (stateLook.changed(`${currentState.name}|${text}`)) {
+      // offline: "Connecting…" in the disconnected colour instead of the last known state ([R220])
+      const look = isOffline() ? CONNECTING_STATE : currentState.name;
+      const text = isOffline() ? CONNECTING_TEXT : stateText(currentState, mm);
+      if (stateLook.changed(`${look}|${text}`)) {
         state.textContent = text;
-        paintState(state, currentState.name);
+        paintState(state, look);
       }
     }
 
@@ -154,6 +157,9 @@ export function navBar(options: NavBarOptions): HTMLElement {
     fs,
   ]);
 }
+
+/** The state button's text while the controller is not connected ([R220], [M3]). */
+export const CONNECTING_TEXT = "Connecting\u2026";
 
 const spindleIcons = new Map<string, Icon>([
   ['M3', Icon.spindleCw],

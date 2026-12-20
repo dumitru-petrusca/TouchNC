@@ -5,13 +5,13 @@
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
 | [U61] | CAM tab (main menu) | `#CAM` | [R96], [R158] |
-| [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-open-dropbox`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144], [R175] |
+| [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-open-dropbox`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144], [R175], [R224] |
 | [U82] | Dropbox file dialog | `#dropbox-dialog` (`#dropbox-refresh`, `#dropbox-up`) | [R175] |
 | [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158], [R185], [R186], [R191], [R193], [R195] |
 | [U80] | CAM simulation panel | `#step-sim-bar` | [R119], [R158], [R170], [R171] |
 | [U64] | STEP model & face inspector | `#step-setup` | [R96], [R98], [R99], [R101], [R103], [R111], [R178] |
 | [U65] | (removed 2026-12-20: replaced by [U86]) |  |  |
-| [U68] | Setup tab: header and operation cards | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R118], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153], [R158], [R172] |
+| [U68] | Setup tab: header and operation cards | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R118], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153], [R158], [R172], [R225] |
 | [U69] | CAM setup editor (expanded setup header) | `#cam-setup-pane`, `#cam-setup-holding` | [R114], [R191], [R192], [R194] |
 | [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125], [R192], [R204] |
 | [U86] | CAM setup tabs | `#cam-tab-setup-<n>`, `#cam-tab-inspect`, `#cam-setup-header`, `#cam-setup-summary`, `#cam-setup-start` | [R98], [R100], [R185], [R191], [R192], [R193], [R194], [R204], [R205], [R206] |
@@ -36,6 +36,13 @@
     builds a {StepModel} sized `10.00 × 10.00 × 10.00 mm` with `1` part and `6` B-rep faces.
   - [E36] ([R96]): selecting a `.txt` file or corrupt STEP bytes shows an error badge in [U63] and
     renders no model.
+- [R224] While {connectionStatus} is not `CONNECTED` ([R220]) the CAM tab stays fully usable from
+  local files, drop and Dropbox, with the cached {preferences} ([R222]) and tool table ([R223]);
+  `#step-open-sd` is disabled with title [M3] `Not connected to FluidNC` and re-enables on connect.
+  `Generate G-code` follows [R225].
+  - [E174] ([R224]): no controller → `#step-open-sd` is disabled with title
+    `Not connected to FluidNC` while `#step-open-local` and `#step-open-dropbox` open their
+    pickers; after the WebSocket opens, `#step-open-sd` is enabled.
 - [R97] [U63] renders {StepModel} on demand in an orthographic Z-up Three.js viewport synced to
   `--viewer-bg` ([P2]) with shaded STEP or default colours, toggleable B-rep face boundary edges
   (default on) and origin axes (default on), orbit/pan/zoom controls, and camera preset buttons

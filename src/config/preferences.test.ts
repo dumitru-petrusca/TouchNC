@@ -219,3 +219,93 @@ describe('with on-screen jogging', () => {
     jest.dontMock('./jogConfig');
   });
 });
+
+describe('preferences cache ([R222])', () => {
+  const {ConnectionStatus, setConnectionStatus} = require('../http/connection') as typeof import('../http/connection');
+  const cache = () => JSON.parse(localStorage.getItem('touchnc.preferences')!);
+  const textA = JSON.stringify({[GEMINI_MODEL]: 'gemini-4-carbon', [DEFAULT_TAB]: TAB_PROGRAM}, null, 2);
+
+  afterEach(() => setConnectionStatus(ConnectionStatus.CONNECTED));
+
+  test('[R78] [R222] a controller load fills the cache; loadCached() uses it before the controller answers', async () => {
+    send.mockResolvedValue(textA);
+    await preferences.reload();
+    expect(cache()).toEqual({json: textA, base: textA, pending: false});
+
+    preferences.settings = undefined;
+    preferences.loadCached();
+    expect(preferences.geminiModel()).toBe('gemini-4-carbon');
+    expect(preferences.defaultTab()).toBe(TAB_PROGRAM);
+  });
+
+  test('[R78] without a cache, loadCached() applies the built-in defaults', () => {
+    preferences.loadCached();
+    expect(preferences.geminiModel()).toBe(DEFAULT_GEMINI_MODEL);
+    expect(preferences.defaultTab()).toBe(TAB_MANUAL);
+  });
+
+  test('[R78] an unreadable touchnc.json keeps the cached copy and says so', async () => {
+    localStorage.setItem('touchnc.preferences', JSON.stringify({json: textA, base: textA, pending: false}));
+    send.mockReturnValue(Promise.reject('network'));
+    await preferences.reload();
+    expect(messages.warning).toHaveBeenCalledWith('Cannot load preferences from FluidNC; using the cached copy.');
+    expect(preferences.geminiModel()).toBe('gemini-4-carbon');
+  });
+
+  test('[R79] [R222] a save while offline goes to the cache only, marked pending; online saves refresh it', async () => {
+    send.mockResolvedValue(textA);
+    await preferences.reload();
+    setConnectionStatus(ConnectionStatus.DISCONNECTED);
+    const model = preferences.get<string>(GEMINI_MODEL)!;
+    model.setValue('gemini-4-neon');
+    await preferences.saveSetting(model);
+    expect(write).not.toHaveBeenCalled();
+    expect(cache().pending).toBe(true);
+    expect(cache().base).toBe(textA);
+    expect(JSON.parse(cache().json)[GEMINI_MODEL]).toBe('gemini-4-neon');
+
+    setConnectionStatus(ConnectionStatus.CONNECTED);
+    await preferences.saveSetting(model);
+    const written = write.mock.calls[0][1];
+    expect(cache()).toEqual({json: written, base: written, pending: false});
+  });
+
+  test('[E171] [R222] offline edits are written to the controller when its touchnc.json is unchanged', async () => {
+    const edited = JSON.stringify({[GEMINI_MODEL]: 'gemini-4-neon'}, null, 2);
+    localStorage.setItem('touchnc.preferences', JSON.stringify({json: edited, base: textA, pending: true}));
+    send.mockResolvedValue(textA);
+
+    await preferences.reload();
+
+    expect(write).toHaveBeenCalledWith('touchnc.json', edited);
+    expect(cache()).toEqual({json: edited, base: edited, pending: false});
+    expect(preferences.geminiModel()).toBe('gemini-4-neon');
+    expect(messages.warning).not.toHaveBeenCalled();
+  });
+
+  test('[E172] [R222] the controller wins when its touchnc.json changed since the cache was taken', async () => {
+    const edited = JSON.stringify({[GEMINI_MODEL]: 'gemini-4-neon'}, null, 2);
+    const textB = JSON.stringify({[GEMINI_MODEL]: 'gemini-3.5-flash-lite'}, null, 2);
+    localStorage.setItem('touchnc.preferences', JSON.stringify({json: edited, base: textA, pending: true}));
+    send.mockResolvedValue(textB);
+
+    await preferences.reload();
+
+    expect(write).not.toHaveBeenCalled();
+    expect(messages.warning).toHaveBeenCalledWith('Preferences changed offline were not saved: touchnc.json changed on FluidNC');
+    expect(preferences.geminiModel()).toBe('gemini-3.5-flash-lite');
+    expect(cache()).toEqual({json: textB, base: textB, pending: false});
+  });
+
+  test('[R222] a failed sync write keeps the offline edits pending for the next load', async () => {
+    const edited = JSON.stringify({[GEMINI_MODEL]: 'gemini-4-neon'}, null, 2);
+    localStorage.setItem('touchnc.preferences', JSON.stringify({json: edited, base: textA, pending: true}));
+    send.mockResolvedValue(textA);
+    write.mockReturnValueOnce(Promise.reject(new Error('Cannot write touchnc.json: 500')));
+
+    await preferences.reload();
+
+    expect(cache().pending).toBe(true);
+    expect(preferences.geminiModel()).toBe('gemini-4-neon');
+  });
+});

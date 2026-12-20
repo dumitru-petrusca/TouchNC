@@ -179,11 +179,24 @@ export async function startSimulator(options: { speed?: number, args?: string[] 
   throw new Error(`Simulator did not start:\n${sim.log}`);
 }
 
-/** Opens the UI and waits until it has connected and drawn the main screen. */
+/**
+ * Opens the UI and waits until it has connected and drawn the main screen: the UI is built at once on
+ * the CAM tab ([R220]) and switches to the Default Tab with the live state when the socket opens.
+ */
 export async function openUI(page: Page, sim: Simulator) {
   await page.goto(sim.url);
   await expect(page.locator('#active-state')).toBeVisible();
+  await expect(page.locator('#active-state')).not.toHaveText('Connecting\u2026');
   await expect.poll(async () => (await sim.state()).clients).toBeGreaterThan(0);
+}
+
+/**
+ * Reloads the page and waits until it has connected again: TouchNC starts offline on the CAM tab
+ * with the machine tabs locked ([R220]), so anything that needs the controller waits for `#Manual`.
+ */
+export async function reloadUI(page: Page) {
+  await page.reload();
+  await expect(page.locator('#Manual')).toBeEnabled({timeout: 20_000});
 }
 
 type Fixtures = {

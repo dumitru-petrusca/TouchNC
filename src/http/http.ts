@@ -1,3 +1,5 @@
+import {isOffline} from './connection';
+
 export const GET_SYSTEM_COMMANDS_CMD = '$+'; // Displays all the supported system commands
 export const GET_COMMANDS_CMD = '$CMD'; // Get system commands info
 export const GET_GCODE_PARAMS_CMD = '$#';  // Displays the values Work Coordinate Offsets, Tool Length Offsets, Probe offset
@@ -85,6 +87,9 @@ export function sendCommandAndGetStatus(cmd: string): Promise<void> {
 export function sendCommand(cmd: string): Promise<void> {
   console.log("CMD: " + cmd)
   log("sendCommand: " + cmd)
+  if (isOffline()) {
+    return Promise.reject("Disconnected");  // nothing is sent while the WebSocket is down ([R221])
+  }
   if (cmd.startsWith("[ESP")) {
     throw new Error("Pass commands starting with [ESP to SendGetHttp().")
   }

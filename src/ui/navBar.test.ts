@@ -360,3 +360,38 @@ describe('stateText', () => {
     expect(stateText(state({name: 'Run', feedRate: 254, spindleSpeed: 9000, spindleDirection: 'M5'}), false)).toBe('10.00 in/min 9000 Off');
   });
 });
+
+describe('nav bar while not connected ([R220])', () => {
+  const {ConnectionStatus, setConnectionStatus} = require('../http/connection') as typeof import('../http/connection');
+
+  afterEach(() => {
+    setConnectionStatus(ConnectionStatus.CONNECTED);
+    document.body.innerHTML = '';
+  });
+
+  test('[E167] [R220] [P3] every state button copy shows "Connecting…" in grey, then the live state on connect', () => {
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+    setConnectionStatus(ConnectionStatus.DISCONNECTED);
+    const mill = navBar({stateUnlocksAlarm: true});
+    const program = navBar({stateUnlocksAlarm: true, program: true});
+    const lathe = navBar({stateUnlocksAlarm: false});
+    const states = [mill, program, lathe].map(bar => bar.querySelector('#active-state') as HTMLElement);
+    for (const s of states) {
+      expect(s.textContent).toBe('Connecting\u2026');
+      expect(s.style.backgroundColor).toBe('rgb(108, 117, 125)');  // #6c757d
+      expect(s.style.color).toBe('white');
+    }
+
+    setConnectionStatus(ConnectionStatus.CONNECTED);
+    for (const s of states) {
+      expect(s.textContent).toBe('Manual');
+    }
+
+    // a drop mid-session: back to "Connecting…" even though the last report said Run
+    processMachineState('<Run|MPos:0,0,0|FS:500,0|WCO:0,0,0>');
+    setConnectionStatus(ConnectionStatus.DISCONNECTED);
+    for (const s of states) {
+      expect(s.textContent).toBe('Connecting\u2026');
+    }
+  });
+});

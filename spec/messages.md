@@ -1,10 +1,11 @@
 # Messages
 
 ## Messages
-- [M1] `"Firmware Identification Error"` alert with the HTTP error reason. (modal alert; [R2])
-- [M2] `"Firmware parsing error: "` alert with the raw `[ESP800]` response. (modal alert; [R2])
-- [M3] `"Connecting to FluidNC…"` on the blocking connection card; `"Connection successful"` close
-  reason. (modal overlay; [R2], [R3], [R4])
+- [M1] (removed 2026-12-20: replaced by [M30])
+- [M2] (removed 2026-12-20: replaced by [M30])
+- [M3] `"Connecting…"` on every `#active-state` copy while not connected;
+  `"Not connected to FluidNC"` title of the disabled machine tab buttons and `#step-open-sd`.
+  (status text and tooltip; [R220], [R224])
 - [M4] `"Welcome to TouchNC!"` logged on startup. (info log; [R3])
 - [M5] `"Pass commands starting with [ESP to SendGetHttp()."` (exception; [R8])
 - [M6] `"Too many http requests, maximum 20 allowed."` (exception; [R8])
@@ -48,3 +49,11 @@
   `"Replace tool table?"`, message listing each empty or differing slot and warning that continuing
   replaces the tool table and clears all measured tool length offsets; buttons `"Cancel"` and
   `"Replace & Generate"`.
+- [M30] `"Cannot reach FluidNC at <url>; retrying every 2 s"` (warning log, once until `[ESP800]`
+  succeeds; [R2])
+- [M31] `"Preferences changed offline were not saved: touchnc.json changed on FluidNC"` (warning
+  log; [R222])
+- [M32] `"Cannot load preferences from FluidNC; using the cached copy."` (warning log; [R78])
+- [M33] `"Tool table not replaced: FluidNC is offline"` (warning log; [R225])
+- [M34] `"<file> is loaded in Program; run it once FluidNC is connected"` (info log and CAM plan
+  status; [R225])

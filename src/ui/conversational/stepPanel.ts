@@ -16,7 +16,7 @@ import {SimPlayer} from '../../toolpath/simPlayer';
 import {SimPanel, simPanelButtonClass} from '../../toolpath/simPanel';
 import {materialKc, MoveLoads} from '../../toolpath/cutLoad';
 import type {GCodeModel} from '../../toolpath/gcodeModel';
-import {preferencesChannel} from '../../events/eventbus';
+import {connectionChannel, preferencesChannel} from '../../events/eventbus';
 import {selectTab} from '../tabs';
 import {loadGeneratedGCode} from '../program';
 import {
@@ -33,7 +33,10 @@ import {
 import {parseStepBytes} from '../../step/occtLoader';
 import {buildMeasureItems, describeMeasurement, setupFrame} from '../../step/stepMeasure';
 import {SelectionSnapshot, StepViewer3D, StepViewName, StockSolidMesh} from '../../step/stepViewer3d';
-import {applyCamWriteAction, CamAgentContext, CamWriteAction, CamWriteResult, machineLocked} from '../../cam/camTools';
+import {
+  applyCamWriteAction, CamAgentContext, CamWriteAction, CamWriteResult, machineLocked, OFFLINE_TOOL_TABLE,
+} from '../../cam/camTools';
+import {isOffline, NOT_CONNECTED} from '../../http/connection';
 import {CamToolBadge, runCamAgentTurn} from '../../cam/camAgent';
 import {renderMarkdown} from '../../cam/markdown';
 import {
@@ -329,8 +332,15 @@ export class StepPanel {
 
     this.openLocalBtn = button('step-open-local', 'Open Local\u2026', 'Open a STEP file from this device',
         () => this.fileInput.click(), '', openPrimaryBtnClass);
-    this.openSdBtn = button('step-open-sd', 'Open SD\u2026', 'Browse STEP files on the FluidNC SD card',
+    this.openSdBtn = button('step-open-sd', 'Open SD\u2026', OPEN_SD_TITLE,
         () => this.openSdDialog(), '', openActionBtnClass);
+    // the SD card is on the controller: unavailable offline ([R224])
+    const syncSd = () => {
+      this.openSdBtn.disabled = isOffline();
+      this.openSdBtn.title = isOffline() ? NOT_CONNECTED : OPEN_SD_TITLE;
+    };
+    syncSd();
+    connectionChannel.register(syncSd, 'cam-open-sd');
     this.openDropboxBtn = button('step-open-dropbox', 'Open Dropbox\u2026', 'Browse STEP files in your Dropbox',
         () => this.openDropboxDialog(), '', openActionBtnClass);
     this.clearBtn = button('step-clear', 'Clear', 'Unload the current STEP model',
@@ -654,6 +664,7 @@ export class StepPanel {
   }
 
   private openSdDialog() {
+    if (isOffline()) return;
     new FSDialog(FSType.SDCard, file => {
       void this.loadFromSD(file);
     }, f => isStepFileName(f.name));
@@ -1417,11 +1428,14 @@ export class StepPanel {
           turn.toolsUsed.push(badge);
           this.renderChatPanel();
         },
-        refreshToolTable: () => refreshTools(),
-        onRequestConfirmation: action => new Promise<CamWriteResult>(resolve => {
-          turn.cards.push({action, status: 'pending', resolve});
-          this.renderChatPanel();
-        }),
+        // offline the cached table is used read-only ([R223])
+        refreshToolTable: () => isOffline() ? Promise.resolve() : refreshTools(),
+        onRequestConfirmation: action => isOffline()
+            ? Promise.resolve<CamWriteResult>({status: 'error', error: OFFLINE_TOOL_TABLE})
+            : new Promise<CamWriteResult>(resolve => {
+              turn.cards.push({action, status: 'pending', resolve});
+              this.renderChatPanel();
+            }),
         signal,
       });
       this.previousInteractionId = res.interactionId || this.previousInteractionId;
@@ -2656,8 +2670,11 @@ export class StepPanel {
       return;
     }
 
+    // Offline: generate from the cached tool table, which is neither read nor replaced ([R225])
+    const offline = isOffline();
+
     // Ensure the controller tool table has been read at least once (e.g. immediate click right after startup)
-    if (!toolTableReported) {
+    if (!toolTableReported && !offline) {
       await Promise.race([
         refreshTools().catch(() => undefined),
         new Promise<void>(resolve => setTimeout(resolve, 2000)),
@@ -2683,7 +2700,7 @@ export class StepPanel {
       const plannedTools = programToolsFromRequests(prebuilt.requests);
       const mismatches = mismatchedProgramTools(plannedTools, stepToolTable);
       shouldReplaceTools = mismatches.length > 0;
-      if (shouldReplaceTools && hasMeasuredTools()) {
+      if (shouldReplaceTools && hasMeasuredTools() && !offline) {
         const confirmed = await askToolTableReplace(mismatches);
         if (!confirmed || this.generating || this.verifying || !this.model || !this.stepBytes || machineLocked()) {
           return;
@@ -2721,6 +2738,18 @@ export class StepPanel {
     const info = `Generated ${okCount} ${okCount == 1 ? 'op' : 'ops'}${plan.setups.length > 1 ? ` for ${setupName}` : ''}${skipNote}${secs}`;
     this.planStatus = {kind: 'info', text: info};
     messages.info(`CAM: ${info} \u2192 ${outcome.fileName}`);
+    if (offline || isOffline()) {
+      // Program is locked offline: load the program there, stay on CAM ([R225])
+      if (shouldReplaceTools && outcome.tools.length > 0) {
+        messages.warning('Tool table not replaced: FluidNC is offline');
+      }
+      const ready = `${outcome.fileName} is loaded in Program; run it once FluidNC is connected`;
+      this.planStatus = {kind: 'info', text: ready};
+      messages.info(ready);
+      this.renderPlan();
+      loadGeneratedGCode(outcome.fileName, outcome.gcode, true);
+      return;
+    }
     if (shouldReplaceTools && outcome.tools.length > 0) {
       replaceTools(outcome.tools);
     }
@@ -2949,6 +2978,8 @@ async function freshDropboxCopy(path: string, rev?: string): Promise<{ bytes: Ui
     clearTimeout(timer);
   }
 }
+
+const OPEN_SD_TITLE = 'Browse STEP files on the FluidNC SD card';
 
 /** The tool table as camEmbed.ts sees it. */
 const stepToolTable: ToolTableView = {

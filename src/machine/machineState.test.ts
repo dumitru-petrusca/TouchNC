@@ -4,7 +4,7 @@ import * as m from './machine';
 import {LATHE, MILL, processMachineState, processSettingRead} from './machine';
 import {currentModal} from './modal';
 import {messages} from '../messages/messages';
-import {Firmware} from '../dialog/connectdlg';
+import {Firmware} from '../http/firmware';
 import {State, StatusReportEvent, statusReportChannel} from '../events/eventbus';
 
 // jsdom doesn't provide structuredClone, which processMachineState uses.

@@ -64,6 +64,12 @@
   Why: the same code runs from `http://<esp32-ip>` (which cannot be a registered redirect URI) and
   from Electron; each user registers their own Dropbox app, and a file edited elsewhere is never
   overwritten ([C8], [R174], [R176]).
+- [D14] Offline-first startup: the UI is built at once from the machine type, axis count,
+  preferences and tool table cached in `localStorage`, and a different machine type or axis count
+  reported by `[ESP800]` reloads the page instead of rebuilding the tabs in place.
+  Why: the CAM tab works without a controller, and a reload is the simplest safe way to swap the
+  Mill and Lathe UIs (every widget follows the machine through listeners that cannot be removed)
+  ([R2], [R220], [R222], [R223]).
 
 ## Open questions
 - [Q1] (raised 2026-12-08) Unit-handling inconsistencies when the controller is in inch mode

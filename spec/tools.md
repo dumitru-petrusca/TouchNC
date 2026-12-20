@@ -77,6 +77,20 @@
     `$T2=12mm woodruff 4mm,-3.1` without altering `-3.10 mm` (showing `Woodruff · Ø12 · ↕4` in [U37]
     and the side header); if the controller later reports `[TOOLS:2,3mm drill,0]`, `T2`'s stale
     Woodruff geometry is dropped.
+- [R223] Tool table cache: once the controller's tool table (`[TOOLS:]`) or `tools.json` has been
+  read in this page session, every change to {tools} is written to
+  `localStorage['touchnc.tools.cache']` (slot names, Z offsets and structured parameters). On page
+  load {tools} starts from that cache (empty slots without one), so the CAM tab sees the last known
+  table offline ([R224]). While not connected the cached table is read-only: no `$TT` refresh is
+  attempted and the CAM Assistant's tool-table writes fail with
+  `FluidNC is offline: the tool table is read-only.`
+  Timing: synchronous cache write on every {tools} change; read once at page load.
+  Order: controller reads replace the cached values as they arrive ([R58], [R122]).
+  Overlap: n/a.
+  Failure: unreadable or missing cache leaves all slots empty.
+  - [E173] ([R223]): `[TOOLS:1,6mm flat,0;2,3mm ball,-2.5]` read, then the page reloads with no
+    controller → {tools} shows `T1 6mm flat` and `T2 3mm ball` (`-2.50`) and the CAM Assistant's
+    `get_tool_table` returns them without a controller request.
 - [R61.1] Otherwise: while {ProgramLocked}, [U37], [U39], [U40] and [U70] are disabled; clicking the
   already-loaded tool row or an inactive row while not `Idle` sends no `T<n>` command.
 

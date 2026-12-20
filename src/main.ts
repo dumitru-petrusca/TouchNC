@@ -1,10 +1,9 @@
 import {dropboxAccountRow} from './fs/dropboxAccount';
-import {ConnectDialog, firmware} from './dialog/connectdlg';
+import {cacheMachine, cachedMachine, MachineIdentity, requestFirmware} from './http/firmware';
 import {askMachineBbox, currentState, machine, MILL, requestModes, setMachineProperties} from './machine/machine';
 import {initTools, loadToolParams, requestTools} from './machine/tools';
-import {closeModal} from './dialog/modaldlg';
-import {tabSelectChannel} from './events/eventbus';
-import {addTab, createMainMenu, selectTab, Tab, TabPage} from './ui/tabs';
+import {connectionChannel, tabSelectChannel} from './events/eventbus';
+import {addTab, createMainMenu, setTabsOffline, showFirstTab, Tab, TabPage} from './ui/tabs';
 import {machineSettings} from './config/machinesettings';
 import {preferences, TAB_CAM, TAB_MANUAL, TAB_PREFERENCES, TAB_PROGRAM, TAB_SETTINGS, TAB_TOOLS, TAB_WIFI} from './config/preferences';
 import {MillUI} from './ui/mill';
@@ -14,7 +13,7 @@ import {wifiUI} from './config/wifi';
 import {SettingsUI} from './config/settingsui';
 import {unsafeWhileRunning} from './ui/ui';
 import {messagesSidebarButton, mountMessagesOverlay} from './messages/messagesui';
-import {initMessages} from './messages/messages';
+import {initMessages, messages} from './messages/messages';
 import {initProgram} from './ui/program';
 import {initProbe} from './machine/probe';
 import {initSocket, setupSocketWatchdog} from './http/socket';
@@ -23,24 +22,28 @@ import {registerClasses} from './ui/commonStyles';
 import {applyTheme, savedTheme} from './ui/theme';
 import {initTouchFeedback} from './ui/feedback';
 import {InputDialog} from './dialog/inputdlg';
+import {isOffline} from './http/connection';
 
-// The application entry point (the bundle is built from this file). Startup order:
-//   window.onload -> start(): register event listeners, apply styles and theme, ask for the server URL
-//   if needed -> connect(): firmware handshake (connect dialog), load preferences, open the socket
-//   -> each time the socket opens: initUI() builds the UI (once) and queries the controller.
+// The application entry point (the bundle is built from this file). Startup order ([R1], [R2]):
+//   window.onload -> start(): register event listeners, apply styles and theme, build the UI from the
+//   cached machine type and preferences (offline: machine tabs locked, [R220]), ask for the server URL
+//   if needed -> connect(): firmware handshake (retried every 2 s), reload preferences, open the socket
+//   -> each time the socket opens: onConnected() queries the controller.
 
 let app: HTMLElement
 
-export function initUI() {
-  // a controller that still needs setup ("???") keeps the connect dialog up
-  if (firmware.target !== "???") {
-    closeModal();
-  }
+/** How often the firmware handshake is retried while the controller does not answer ([R2]). */
+export const HANDSHAKE_RETRY_MS = 2000;
+
+/** Reloads the page: replaced in tests (jsdom can't reload). */
+export const page = {reload: () => window.location.reload()};
+
+/** Runs each time the WebSocket opens ([R3]): queries the controller. */
+export function onConnected() {
   // A failed load has already warned in the messages (MachineSettings.loadSettings) and the settings stay
   // unloaded (their readers fall back to defaults); the Settings tab tries again. Catch it, so it isn't
   // an unhandled rejection.
   machineSettings.load().catch(reason => console.log("Machine settings not loaded: " + reason));
-  buildUI(document.body);
   requestModes();
   askMachineBbox();
   void loadToolParams();
@@ -96,7 +99,8 @@ const buildUI = (container: HTMLElement) => {
     if (machine == MILL) {
       mountMessagesOverlay(app, tabId => anchors.get(tabId))
     }
-    selectTab(preferences.defaultTab())
+    showFirstTab(() => preferences.defaultTab(), isOffline())
+    connectionChannel.register(connected => setTabsOffline(!connected), 'tabs')
   }
 }
 
@@ -134,6 +138,13 @@ export function start() {
   installPageGuards();
   registerClasses();
   applyTheme(savedTheme());
+  // the UI is there at once, without the controller ([R2], [D14])
+  const builtWith = cachedMachine();
+  setMachineProperties(builtWith);
+  preferences.loadCached();
+  applyTheme(preferences.theme());
+  buildUI(document.body);
+  const connect = () => handshake(builtWith);
   if (serverUrl() == "") {
     new InputDialog("Please enter the server URL", "", "http://fluidnc.local", value => {
       setServerUrl(value);
@@ -145,14 +156,36 @@ export function start() {
   }
 }
 
-/** Firmware handshake, then preferences, then the socket (which builds the UI when it opens). */
-function connect() {
-  new ConnectDialog(firmware => {
-    setMachineProperties(firmware)
-    preferences.load().then(_ => {
+let unreachableLogged = false;
+
+/**
+ * The firmware handshake ([R2]), retried every 2 s until the controller answers; then the controller's
+ * preferences and the socket. A machine type or axis count other than the UI was built with reloads the
+ * page, which then builds the right UI from the cache.
+ */
+function handshake(builtWith: MachineIdentity) {
+  requestFirmware().then(fw => {
+    const reported = {machine: fw.machine, axes: fw.axes};
+    const cached = cacheMachine(reported);
+    if (reported.machine != builtWith.machine || reported.axes != builtWith.axes) {
+      if (cached) {
+        console.log(`Controller is a ${reported.machine} with ${reported.axes} axes: reloading`);
+        page.reload();
+        return;
+      }
+      console.log(`Controller is a ${reported.machine} with ${reported.axes} axes, but it cannot be cached: keeping the UI`);
+    }
+    preferences.reload().then(_ => {
       applyTheme(preferences.theme());
-      setupSocketWatchdog(initUI);
-    })
+      setupSocketWatchdog(onConnected);
+    });
+  }).catch(reason => {
+    console.log("Firmware handshake failed: " + reason);
+    if (!unreachableLogged) {
+      unreachableLogged = true;
+      messages.warning(`Cannot reach FluidNC at ${serverUrl()}; retrying every 2 s`);
+    }
+    setTimeout(() => handshake(builtWith), HANDSHAKE_RETRY_MS);
   });
 }
 

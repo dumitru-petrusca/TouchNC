@@ -74,6 +74,20 @@
     both: with `Setup 2` active, `Generate G-code` sends only Setup 2's operations and tools, loads
     `/Body_Setup_2.nc` starting `G0 G55 …` and ending `M5` / `M30`; generating both setups' operations
     in one request is refused (no concatenated program); a single-setup plan keeps `/<plan>.nc`.
+- [R225] While {connectionStatus} is not `CONNECTED` ([R220]), `Generate G-code` ([R116]) generates
+  from the cached tool table ([R223]) without reading or replacing the controller's tool table: no
+  [M23] prompt, and [M33] is logged when the table would have been replaced. On success the
+  program is loaded in memory into `Program` without switching tabs (`Program` is disabled
+  offline), and [M34] is shown as plan status and logged; it runs from `Program` once connected
+  (uploading to SD first, [R116]). The tool table is not replaced later on connect.
+  Timing: as [R116], without the tool-table read wait.
+  Order: generate → load into `Program` → [M33] (if needed) → [M34].
+  Overlap: as [R116].
+  Failure: as [R116].
+  - [E175] ([R225]): offline, cached table `T1 6mm flat`, plan uses `T1 6mm flat` and
+    `T2 3mm ball` → G-code `/Body.nc` is generated and loaded into `Program`, the CAM tab stays
+    shown, no `$T` command is attempted, and [M33] then
+    `/Body.nc is loaded in Program; run it once FluidNC is connected` are logged.
 - [R117] `PlanTool` supports optional `fluteLengthMm` (parsed from names such as `12mm woodruff 4mm`
   or `12x4 woodruff`, or given as `toolFluteLengthMm`) and `shankDiameterMm` (`toolShankDiameterMm`,
   default `min(diameterMm / 2, 8)` for `WOODRUFF`). `slot` operations accept an optional clear

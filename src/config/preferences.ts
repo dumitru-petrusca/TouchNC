@@ -17,8 +17,50 @@ import { preferencesChannel } from '../events/eventbus';
 import { messages } from '../messages/messages';
 import { KEYBOARD_JOGGING_ONLY } from "./jogConfig";
 import { applyTheme, savedTheme, THEMES } from "../ui/theme";
+import { isOffline } from "../http/connection";
 
 const preferencesFileName = "touchnc.json";
+const CACHE_KEY = "touchnc.preferences";
+
+/**
+ * The preferences cached in localStorage ([R222]): `json` the serialized preferences, `base` the
+ * controller's touchnc.json text they derive from (null: the file was missing or unreadable), and
+ * `pending` when they were changed offline and still have to be written to the controller.
+ */
+interface PreferencesCache {
+  json: string
+  base: string | null
+  pending: boolean
+}
+
+function readCache(): PreferencesCache | undefined {
+  try {
+    const c = JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null');
+    if (c && typeof c.json == 'string' && (typeof c.base == 'string' || c.base === null)) {
+      return {json: c.json, base: c.base, pending: c.pending === true};
+    }
+  } catch (e) {
+    // no localStorage or a broken entry: no cache
+  }
+  return undefined;
+}
+
+function writeCache(c: PreferencesCache) {
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(c));
+  } catch (e) {
+    console.log("Cannot cache preferences: " + e);
+  }
+}
+
+function parseJson(text: string): any {
+  try {
+    const js = JSON.parse(text);
+    return js && typeof js == 'object' ? js : undefined;
+  } catch (e) {
+    return undefined;
+  }
+}
 
 export const DEFAULT_TAB = "Default Tab";
 export const FEEDBACK = "Feedback";
@@ -103,26 +145,75 @@ function serialize(group: SettingGroup, js: any) {
 
 class Preferences extends Settings {
 
-  loadSettings(): Promise<SettingGroup> {
-    return sendHttpRequest(preferencesFileName)
-      .then(JSON.parse)
-      .catch(reason => {
-        console.log("Cannot load preferences; using defaults instead: " + reason)
-        messages.warning("Cannot load preferences; using defaults instead.")
-        return {};
-      })
-      .then(js => {
-        const group = createSettings(js);
-        preferencesChannel.sendEvent();
-        return group;
-      });
+  /** Fills the preferences from the local cache (built-in defaults without one), at startup ([R78]). */
+  loadCached() {
+    const cache = readCache();
+    this.publish(createSettings((cache && parseJson(cache.json)) ?? {}));
   }
 
+  /** Reads touchnc.json from the controller, keeping the current preferences until it has arrived. */
+  reload(): Promise<SettingGroup> {
+    return this.loadSettings();
+  }
+
+  /**
+   * The controller's touchnc.json ([R78]), reconciled with the cache ([R222]): preferences changed
+   * offline are written back when the controller's file is still the one they derive from;
+   * otherwise the controller wins.
+   */
+  async loadSettings(): Promise<SettingGroup> {
+    const cache = readCache();
+    let text: string | null = null;
+    try {
+      text = await sendHttpRequest(preferencesFileName);
+    } catch (reason) {
+      console.log("Cannot load preferences: " + reason);
+    }
+    const js = text == null ? undefined : parseJson(text);
+    if (cache?.pending && text === cache.base) {
+      // changed offline, and nobody changed the controller's copy since: write them to the controller
+      try {
+        await writeFile(preferencesFileName, cache.json);
+        writeCache({json: cache.json, base: cache.json, pending: false});
+      } catch (reason) {
+        console.log("Cannot save preferences changed offline: " + reason);  // still pending: next time
+      }
+      return this.publish(createSettings(parseJson(cache.json) ?? {}));
+    }
+    if (js == undefined) {
+      if (cache) {
+        messages.warning("Cannot load preferences from FluidNC; using the cached copy.");
+        return this.publish(createSettings(parseJson(cache.json) ?? {}));
+      }
+      messages.warning("Cannot load preferences; using defaults instead.");
+      return this.publish(createSettings({}));
+    }
+    if (cache?.pending) {
+      messages.warning("Preferences changed offline were not saved: touchnc.json changed on FluidNC");
+    }
+    writeCache({json: text!, base: text, pending: false});
+    return this.publish(createSettings(js));
+  }
+
+  private publish(group: SettingGroup): SettingGroup {
+    this.settings = group;
+    preferencesChannel.sendEvent();
+    return group;
+  }
+
+  /** Saves to the controller and the cache; offline to the cache only, to be written later ([R79], [R222]). */
   saveSetting(s: Setting<any, any>): Promise<any> {
     if (s.path == THEME) {
       applyTheme(s.getValue());
     }
-    return writeFile(preferencesFileName, this.serializeSettings()).then(res => {
+    const json = this.serializeSettings();
+    if (isOffline()) {
+      writeCache({json, base: readCache()?.base ?? null, pending: true});
+      preferencesChannel.sendEvent();
+      return Promise.resolve();
+    }
+    return writeFile(preferencesFileName, json).then(res => {
+      writeCache({json, base: json, pending: false});
       preferencesChannel.sendEvent();
       return res;
     });

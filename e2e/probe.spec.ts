@@ -1,4 +1,4 @@
-import {expect, test} from './fixtures';
+import {expect, reloadUI, test} from './fixtures';
 
 test.describe('tool length measurement', () => {
   test('Measure T1 probes down, sets work Z and retracts', async ({ui, sim}) => {
@@ -65,7 +65,7 @@ test.describe('tool length measurement', () => {
     await expect(ui.locator('#tools-list .toolsRow').first()).toContainText('\u00d812');
 
     // Reload the app and verify tools.json is restored from controller LocalFS
-    await ui.reload();
+    await reloadUI(ui);
     await ui.locator('#Tools').waitFor();
     await ui.locator('#Tools').click();
     await ui.locator('#tools-tab-geometry').click();

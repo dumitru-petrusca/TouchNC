@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {fileURLToPath} from 'url';
-import {expect, PREFERENCES, test} from './fixtures';
+import {PREFERENCES, expect, reloadUI, test} from './fixtures';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CUBE_STP = path.join(ROOT, 'src', 'step', 'testdata', 'cube-10x10.stp');
@@ -198,7 +198,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
 
   test('[E42] [E43] [R104] [R105] the agent reads the tool table and adds a tool after Apply', async ({ui, sim}) => {
     sim.writeFile('localfs', 'touchnc.json', JSON.stringify({...PREFERENCES, 'Gemini API Key': 'AIzaE2ETestKey'}));
-    await ui.reload();
+    await reloadUI(ui);
     await ui.locator('#CAM').click();
     await expect(ui.locator('#cam-chat-active')).toBeVisible();
 
@@ -239,7 +239,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
 
   test('[E45] [E44] [E46] [R108] [R107] the agent writes a machining plan shown in the setup tab', async ({ui, sim}) => {
     sim.writeFile('localfs', 'touchnc.json', JSON.stringify({...PREFERENCES, 'Gemini API Key': 'AIzaE2ETestKey'}));
-    await ui.reload();
+    await reloadUI(ui);
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
     await expect(ui.locator('#step-info')).toContainText('faces', {timeout: 20_000});
@@ -288,7 +288,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
 
   test('[E47] [E49] [E50] [E51] [E142] [R109] [R110] [R111] [R112] [R113] [R114] [R192] [R195] setup tabs, the Stock dialog and the agent configure stock, orientation and work origin', async ({ui, sim}) => {
     sim.writeFile('localfs', 'touchnc.json', JSON.stringify({...PREFERENCES, 'Gemini API Key': 'AIzaE2ETestKey'}));
-    await ui.reload();
+    await reloadUI(ui);
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
     await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
@@ -378,7 +378,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
         },
       };
     });
-    await ui.reload();
+    await reloadUI(ui);
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
     await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
@@ -471,7 +471,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
         },
       };
     });
-    await ui.reload();
+    await reloadUI(ui);
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
     await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
@@ -599,7 +599,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
         },
       };
     });
-    await ui.reload();
+    await reloadUI(ui);
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
     await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
@@ -701,7 +701,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
         },
       };
     });
-    await ui.reload();
+    await reloadUI(ui);
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
     await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
@@ -797,7 +797,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
 
   test('[E58] [R120] persists CAM setups and operations across page reloads and re-opening the STEP file', async ({ui, sim}) => {
     sim.writeFile('localfs', 'touchnc.json', JSON.stringify({...PREFERENCES, 'Gemini API Key': 'AIzaE2ETestKey'}));
-    await ui.reload();
+    await reloadUI(ui);
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
     await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
@@ -828,7 +828,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#cam-plan-pane')).toContainText('Saved contour');
 
     // Reload app (simulated restart) and switch to CAM -> restores model, tube stock, and Plan (1)
-    await ui.reload();
+    await reloadUI(ui);
     await ui.locator('#CAM').click();
     await expect(ui.locator('#step-title')).toHaveText('rounded-cube.step', {timeout: 20_000});
     await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(1);
@@ -840,7 +840,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     // Clear removes cached session so next reload starts empty, and re-opening the plain un-embedded STEP starts at Plan (0)
     await ui.locator('#step-clear').click();
     await expect(ui.locator('#step-empty')).toBeVisible();
-    await ui.reload();
+    await reloadUI(ui);
     await ui.locator('#CAM').click();
     await expect(ui.locator('#step-empty')).toBeVisible();
     await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(0);
@@ -856,7 +856,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     const original = fs.readFileSync(ROUNDED_STEP, 'latin1');
     sim.writeFile('sd', 'rounded.step', original);
     const sdPath = path.join(sim.files, 'sd', 'rounded.step');
-    await ui.reload();
+    await reloadUI(ui);
     await ui.locator('#CAM').click();
     const openFromSd = async () => {
       await ui.locator('#step-open-sd').click();

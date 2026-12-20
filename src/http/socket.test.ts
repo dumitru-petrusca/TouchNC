@@ -10,11 +10,7 @@ jest.mock('../machine/machine', () => ({
   processSettingRead: jest.fn(),
 }));
 jest.mock('../machine/tools', () => ({processTool: jest.fn(), processTools: jest.fn()}));
-jest.mock('../dialog/connectdlg', () => ({
-  disableUI: jest.fn(),
-  enableUI: jest.fn(),
-  firmware: {port: 81},
-}));
+jest.mock('./firmware', () => ({firmware: {port: 81}}));
 jest.mock('./http', () => ({
   dropPendingCommands: jest.fn(),
   processCommandCompletion: jest.fn(),
@@ -32,6 +28,7 @@ jest.mock('../messages/messages', () => ({
 jest.mock('../events/eventbus', () => ({
   startupChannel: {sendEvent: jest.fn()},
   restartChannel: {register: jest.fn()},
+  connectionChannel: {sendEvent: jest.fn()},
 }));
 jest.mock('../config/preferences', () => ({
   ConnectionMonitoring: {None: 0, Report: 1},
@@ -84,7 +81,8 @@ interface Ctx {
   onOpen: jest.Mock;
   machine: any;
   tools: any;
-  connectdlg: any;
+  links: {lost: () => number, opened: () => number};
+  connection: typeof import('./connection');
   http: any;
   probe: any;
   modal: any;
@@ -102,7 +100,12 @@ function load(): Ctx {
     onOpen: jest.fn(),
     machine: require('../machine/machine'),
     tools: require('../machine/tools'),
-    connectdlg: require('../dialog/connectdlg'),
+    // the connection was lost (false) or opened (true): what main.ts locks and unlocks the tabs from
+    links: {
+      lost: () => require('../events/eventbus').connectionChannel.sendEvent.mock.calls.filter((c: any[]) => c[0] === false).length,
+      opened: () => require('../events/eventbus').connectionChannel.sendEvent.mock.calls.filter((c: any[]) => c[0] === true).length,
+    },
+    connection: require('./connection'),
     http: require('./http'),
     probe: require('../machine/probe').probe,
     modal: require('../machine/modal'),
@@ -179,16 +182,17 @@ describe('setup', () => {
 });
 
 describe('connection watchdog', () => {
-  test('on open calls the open handler (main.ts builds the UI), starts reporting and announces startup', () => {
-    const {ws, onOpen, reporting, connectdlg, eventbus} = startConnected({open: false});
+  test('[R3] [R220] on open goes online first, then calls the open handler (main.ts queries the controller), starts reporting and announces startup', () => {
+    const {ws, onOpen, reporting, links, eventbus} = startConnected({open: false});
     expect(onOpen).not.toHaveBeenCalled();
-    reporting.start.mockImplementation(() => expect(onOpen).toHaveBeenCalled());  // the UI is built first
+    reporting.start.mockImplementation(() => expect(onOpen).toHaveBeenCalled());  // the controller is queried first
+    onOpen.mockImplementation(() => expect(links.opened()).toBe(1));  // commands may only go out while connected
 
     ws.open();
 
     expect(onOpen).toHaveBeenCalledTimes(1);
     expect(reporting.start).toHaveBeenCalledTimes(1);
-    expect(connectdlg.enableUI).toHaveBeenCalledTimes(1);
+    expect(links.opened()).toBe(1);
     expect(eventbus.startupChannel.sendEvent).toHaveBeenCalledTimes(1);
 
     // Connected and not monitoring: the watchdog leaves the socket alone.
@@ -212,13 +216,13 @@ describe('connection watchdog', () => {
     expect(FakeWebSocket.instances).toHaveLength(2);
   });
 
-  test('a close while connected disconnects (cancels probing, disables UI) and reconnects after 2s', () => {
-    const {ws, probe, connectdlg} = startConnected();
+  test('[R4] [R220] a close while connected disconnects (cancels probing, goes offline) and reconnects after 2s', () => {
+    const {ws, probe, links} = startConnected();
 
     ws.onclose!({target: ws});
 
     expect(probe.cancel).toHaveBeenCalledTimes(1);
-    expect(connectdlg.disableUI).toHaveBeenCalledTimes(1);
+    expect(links.lost()).toBe(1);
     expect(ws.close).toHaveBeenCalledTimes(1);
     // queued commands will get no reply on this connection (bug 15)
     expect(require('./http').dropPendingCommands).toHaveBeenCalledWith('Disconnected');
@@ -230,11 +234,11 @@ describe('connection watchdog', () => {
   });
 
   test('a close while still connecting just schedules a retry without touching the UI', () => {
-    const {ws, connectdlg, probe} = startConnected({open: false});
+    const {ws, links, probe} = startConnected({open: false});
 
     ws.onclose!({target: ws});
 
-    expect(connectdlg.disableUI).not.toHaveBeenCalled();
+    expect(links.lost()).toBe(0);
     expect(probe.cancel).not.toHaveBeenCalled();
     jest.advanceTimersByTime(1900);
     expect(FakeWebSocket.instances).toHaveLength(1);
@@ -243,48 +247,48 @@ describe('connection watchdog', () => {
   });
 
   test('ignores close events from stale sockets', () => {
-    const {ws, connectdlg} = startConnected();
+    const {ws, links} = startConnected();
 
     ws.onclose!({target: {}});
 
-    expect(connectdlg.disableUI).not.toHaveBeenCalled();
+    expect(links.lost()).toBe(0);
     jest.advanceTimersByTime(10_000);
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
   test('an error while connected disconnects', () => {
-    const {ws, connectdlg} = startConnected();
+    const {ws, links} = startConnected();
 
     ws.onerror!({target: ws});
 
-    expect(connectdlg.disableUI).toHaveBeenCalledTimes(1);
+    expect(links.lost()).toBe(1);
     expect(ws.close).toHaveBeenCalled();
     jest.advanceTimersByTime(2100);
     expect(FakeWebSocket.instances).toHaveLength(2);
   });
 
   test('an error while connecting schedules a retry', () => {
-    const {ws, connectdlg} = startConnected({open: false});
+    const {ws, links} = startConnected({open: false});
 
     ws.onerror!({target: ws});
 
-    expect(connectdlg.disableUI).not.toHaveBeenCalled();
+    expect(links.lost()).toBe(0);
     jest.advanceTimersByTime(2100);
     expect(FakeWebSocket.instances).toHaveLength(2);
   });
 
   test('ignores errors from stale sockets', () => {
-    const {ws, connectdlg} = startConnected();
+    const {ws, links} = startConnected();
 
     ws.onerror!({target: {}});
 
-    expect(connectdlg.disableUI).not.toHaveBeenCalled();
+    expect(links.lost()).toBe(0);
     jest.advanceTimersByTime(10_000);
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
   test('with report monitoring, disconnects when status reports stop for longer than the recovery period', () => {
-    const {ws, preferences, connectdlg} = startConnected({open: false});
+    const {ws, preferences, links} = startConnected({open: false});
     preferences.connectionMonitoring.mockReturnValue(1);
     preferences.recoveryPeriod.mockReturnValue(1000);
     ws.open();
@@ -294,13 +298,13 @@ describe('connection watchdog', () => {
       jest.advanceTimersByTime(500);
       ws.receiveBinary('<Idle|MPos:0,0,0>\n');
     }
-    expect(connectdlg.disableUI).not.toHaveBeenCalled();
+    expect(links.lost()).toBe(0);
 
     // Reports stop: disconnect after the recovery period.
     jest.advanceTimersByTime(1000);
-    expect(connectdlg.disableUI).not.toHaveBeenCalled();
+    expect(links.lost()).toBe(0);
     jest.advanceTimersByTime(200);
-    expect(connectdlg.disableUI).toHaveBeenCalledTimes(1);
+    expect(links.lost()).toBe(1);
     expect(ws.close).toHaveBeenCalled();
   });
 
@@ -327,18 +331,18 @@ describe('connection watchdog', () => {
     const ctx = load();
     expect(() => ctx.socket.disconnect()).not.toThrow();
     expect(ctx.probe.cancel).toHaveBeenCalled();
-    expect(ctx.connectdlg.disableUI).toHaveBeenCalled();
+    expect(ctx.connection.connectionStatus()).toBe(ctx.connection.ConnectionStatus.DISCONNECTED);
   });
 
   test('the restart channel listener closes the live socket', () => {
-    const {ws, eventbus, connectdlg, socket} = startConnected();
+    const {ws, eventbus, links, socket} = startConnected();
     socket.initSocket();
     const listener = eventbus.restartChannel.register.mock.calls[0][0];
 
     listener();
 
     expect(ws.close).toHaveBeenCalled();
-    expect(connectdlg.disableUI).toHaveBeenCalled();
+    expect(links.lost()).toBeGreaterThan(0);
     jest.advanceTimersByTime(2100);
     expect(FakeWebSocket.instances).toHaveLength(2);
   });
@@ -550,14 +554,14 @@ describe('protocol (text) message routing', () => {
   });
 
   test('text messages also count as reports for connection monitoring', () => {
-    const {ws, preferences, connectdlg} = startConnected({open: false});
+    const {ws, preferences, links} = startConnected({open: false});
     preferences.connectionMonitoring.mockReturnValue(1);
     ws.open();
     for (let i = 0; i < 5; i++) {
       jest.advanceTimersByTime(800);
       ws.receiveText('PING:1');
     }
-    expect(connectdlg.disableUI).not.toHaveBeenCalled();
+    expect(links.lost()).toBe(0);
   });
 });
 

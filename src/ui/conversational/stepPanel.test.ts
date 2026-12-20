@@ -2040,3 +2040,108 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(planText).toContain('Both');
   });
 });
+
+describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
+  const {ConnectionStatus, setConnectionStatus} = require('../../http/connection') as typeof import('../../http/connection');
+  afterEach(() => setConnectionStatus(ConnectionStatus.CONNECTED));
+
+  test('[E174] [R224] Open SD is disabled offline with a tooltip; local and Dropbox stay available', () => {
+    setConnectionStatus(ConnectionStatus.CONNECTED);
+    mountCam();
+    const sd = document.getElementById('step-open-sd') as HTMLButtonElement;
+    expect(sd.disabled).toBe(false);
+
+    setConnectionStatus(ConnectionStatus.DISCONNECTED);
+    expect(sd.disabled).toBe(true);
+    expect(sd.title).toBe('Not connected to FluidNC');
+    expect((document.getElementById('step-open-local') as HTMLButtonElement).disabled).toBe(false);
+    expect((document.getElementById('step-open-dropbox') as HTMLButtonElement).disabled).toBe(false);
+
+    setConnectionStatus(ConnectionStatus.CONNECTED);
+    expect(sd.disabled).toBe(false);
+    expect(sd.title).toBe('Browse STEP files on the FluidNC SD card');
+  });
+
+  test('[E175] [R225] [M33] [M34] Generate offline loads the program into Program, stays on CAM and never touches the tool table', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    setStepParserForTests(async () => roundedOcctResult);
+    replaceTools([]);
+    processTools('[TOOLS:1,6mm flat 2FL,0;2,3mm flat 2FL,-8.5;3,--,0]');
+    processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
+    setCurrentToolOffset(-40);  // measured tools: online, a mismatch would ask [M23]
+
+    mountCam();
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 4; i++) await flush();
+
+    const origFetch = globalThis.fetch;
+    let step = 0;
+    globalThis.fetch = jest.fn(async () => {
+      step++;
+      const steps = step == 1
+          ? [{
+            type: 'function_call', id: 'm1', name: 'set_plan', arguments: {
+              name: 'Offline',
+              operations: [
+                {type: 'contour', name: 'Outer', toolNumber: 1, faceIds: [6], side: 'outside', stepdownMm: 2},
+                {type: 'pocket', name: 'Finish', toolNumber: 2, faceIds: [6], stepdownMm: 2},
+              ],
+            },
+          }]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Done.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `off${step}`, steps})} as any;
+    }) as any;
+    try {
+      (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Plan it';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    const genMock = jest.fn(async (): Promise<any> => ({
+      ok: true,
+      gcode: '(STOCK L=10.000 W=10.000 H=10.000)\nG0 G54 G17 G21 G40 G90 G94\nM5\nM30\n',
+      operations: [{id: 1, name: 'Outer', status: 'ok', moves: 10}, {id: 2, name: 'Finish', status: 'ok', moves: 10}],
+      seconds: 0.1,
+    }));
+    (window as any).touchncCam = {generateGCode: genMock};
+    try {
+      openStockDialog();
+      (document.getElementById('cam-stock-box') as HTMLButtonElement).click();
+      closeStockDialog();
+      showSetupTab();
+
+      // T2 changed in the table since planning: online this would ask to replace the tool table
+      processTools('[TOOLS:1,6mm flat 2FL,0;2,8mm flat 2FL,-8.5;3,--,0]');
+      setConnectionStatus(ConnectionStatus.DISCONNECTED);
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      (loadGeneratedGCode as jest.Mock).mockClear();
+      selectTabMock.mockClear();
+
+      (document.getElementById('cam-plan-generate') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+
+      expect(document.getElementById('cam-tool-replace')).toBeNull();  // no [M23] prompt
+      expect(genMock).toHaveBeenCalledTimes(1);
+      expect(loadGeneratedGCode).toHaveBeenCalledWith(expect.stringMatching(/\.nc$/), expect.stringContaining('(STOCK'), true);
+      const fileName = (loadGeneratedGCode as jest.Mock).mock.calls[0][0];
+      expect(selectTabMock).not.toHaveBeenCalledWith(TAB_PROGRAM);
+      expect(sendCommandAndGetStatus).not.toHaveBeenCalled();
+      expect(tools[2].name).toBe('8mm flat 2FL');  // the table is untouched
+      expect(isMeasured(1)).toBe(true);
+      const texts = messages.entries.map(e => e.text);
+      expect(texts).toContain('Tool table not replaced: FluidNC is offline');
+      expect(texts).toContain(`${fileName} is loaded in Program; run it once FluidNC is connected`);
+      expect(document.getElementById('cam-plan-pane')!.textContent).toContain('is loaded in Program; run it once FluidNC is connected');
+    } finally {
+      delete (window as any).touchncCam;
+      setConnectionStatus(ConnectionStatus.CONNECTED);
+      replaceTools([]);
+    }
+  });
+});

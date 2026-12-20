@@ -2,6 +2,9 @@
  * Colours of the machine states, shared by the state button and the run button, so the state can
  * be read from across the shop: Idle green, moving blue, held amber, alarm red, check purple.
  */
+/** The look of the state button while the controller is not connected ([R220], [P3]). */
+export const CONNECTING_STATE = 'Connecting';
+
 export interface StateColors {
   background: string
   color: string
@@ -25,6 +28,8 @@ export function stateColors(state: string): StateColors {
       return {background: '#b99cf0', color: 'black'};
     case 'Sleep':
       return {background: '#c8c8c8', color: 'black'};
+    case CONNECTING_STATE:
+      return {background: '#6c757d', color: 'white'};
   }
   return {background: '', color: ''};
 }

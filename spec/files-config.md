@@ -47,11 +47,15 @@
   keeps the dialog open; clicking a non-directory file in LocalFS mode does nothing.
 
 ### Preferences (`touchnc.json`)
-- [R78] On startup ([R2]), TouchNC reads `GET touchnc.json` ([C1], [T1]) into {preferences}:
-  Timing: loaded once during startup handshake.
-  Order: completes before UI build and reporting start.
-  Overlap: single startup load.
-  Failure: missing or invalid JSON logs [M15] and applies built-in defaults.
+- [R78] On startup TouchNC fills {preferences} from the local cache ([R222]; built-in defaults
+  without one), and once `[ESP800]` succeeds ([R2]) reads `GET touchnc.json` ([C1], [T1]) into
+  {preferences} (the controller copy wins, [R222]):
+  Timing: the cached copy loads synchronously at startup; the controller copy once per page load,
+  after the handshake.
+  Order: cached copy before the UI build; controller copy before the WebSocket opens.
+  Overlap: single controller load per page load.
+  Failure: missing or invalid JSON logs [M32] and keeps the cached copy, or, without a cache, logs
+  [M15] and applies built-in defaults.
 
   | Key | Values / Range | Default |
   | --- | --- | --- |
@@ -66,15 +70,33 @@
   | `Dropbox App Key` | string (`0`–`64` chars, [U83]) | `""` |
   | `Dropbox Refresh Token` | hidden secret, written by [R174] (`0`–`1024` chars) | `""` |
 - [R79] On [U54] (locked while {ProgramLocked}, [I1]), editing any preference saves immediately in
-  auto-save mode by writing the serialized JSON to `POST /files` (`touchnc.json`) ([C1], [T1]).
-  Changing `Theme` immediately updates `document.documentElement.dataset.theme`, persists
+  auto-save mode: while connected by writing the serialized JSON to `POST /files` (`touchnc.json`)
+  ([C1], [T1]) and refreshing the cache, while not connected into the cache only ([R222]). Changing
+  `Theme` immediately updates `document.documentElement.dataset.theme`, persists
   `localStorage['touchnc.theme']`, and notifies themed views (including the 3D viewer background);
   toggling `Show Jog Bar` immediately shows or hides the jog-rate strip on `Manual` and `Tools`
   ([R24]).
-  Timing: immediate HTTP `POST /files` per field change.
+  Timing: immediate HTTP `POST /files` (or cache write offline) per field change.
   Order: value updates, writes `touchnc.json`, and reverts on failure.
   Overlap: disabled while {ProgramLocked}.
   Failure: write error reverts the setting and widget and displays [M16].
+- [R222] Preferences cache: `localStorage['touchnc.preferences']` holds the serialized
+  {preferences}, the controller `touchnc.json` text they are based on (none when the file was
+  missing) and a pending flag. Every successful controller load or save refreshes it (based on that
+  text, not pending); a save while not connected ([R220]) updates it and sets pending. On the next
+  controller load with pending edits: when `touchnc.json` still equals the base text, TouchNC writes
+  the cached preferences to it (`POST /files`) and clears pending; otherwise the controller copy
+  wins, the offline edits are dropped and [M31] is logged.
+  Timing: synchronous cache writes; the sync write happens during the controller load of [R78].
+  Order: compare → write (or discard) → {preferences} notify.
+  Overlap: one controller load at a time.
+  Failure: a failed sync write keeps the cached values and the pending flag for the next load;
+  unavailable `localStorage` disables the cache (controller-only behaviour).
+  - [E171] ([R222]): cache based on text `A` with `Gemini Model = gemini-4-neon` saved offline
+    (pending); FluidNC still serves `A` → TouchNC writes `touchnc.json` with `gemini-4-neon`, the
+    cache is based on the written text and no longer pending.
+  - [E172] ([R222]): same offline edit, but FluidNC now serves text `B` (edited elsewhere) →
+    {preferences} come from `B`, nothing is written, and [M31] is logged.
 - [R80] Otherwise: hidden `/tool_length_offset` preferences are omitted from [U54] (edited on the
   Tools tab, [R62]) while remaining preserved in every `touchnc.json` save; out-of-range numeric
   values are refused by field validation.
