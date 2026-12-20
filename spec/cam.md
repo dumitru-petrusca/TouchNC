@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | [U61] | CAM tab (main menu) | `#CAM` | [R96], [R158] |
 | [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-open-dropbox`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144], [R175] |
-| [U82] | Dropbox file dialog | `#dropbox-dialog` (`#dropbox-connect`, `#dropbox-disconnect`, `#dropbox-refresh`, `#dropbox-up`) | [R174], [R175] |
+| [U82] | Dropbox file dialog | `#dropbox-dialog` (`#dropbox-refresh`, `#dropbox-up`) | [R175] |
 | [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158], [R185], [R186], [R191], [R193], [R195] |
 | [U80] | CAM simulation panel | `#step-sim-bar` | [R119], [R158], [R170], [R171] |
 | [U64] | STEP model & face inspector | `#step-setup` | [R96], [R98], [R99], [R101], [R103], [R111], [R178] |
@@ -647,7 +647,7 @@
   plan embedded under its original name; the button is hidden for every other source.
 - [R174] Dropbox access uses the user's own Dropbox app (Scoped access, App folder or Full Dropbox,
   [C8] permissions; its App key in `Dropbox App Key`, [U83]) with OAuth 2 PKCE and no redirect URI
-  ([D13]): `Connect Dropbox` in [U82] opens the authorize page in a new
+  ([D13]): `Connect Dropbox` in the `Account` row of [U83] opens the authorize page in a new
   window (Electron: the system browser) and asks for the code Dropbox shows; the code is exchanged
   for a refresh token stored in `Dropbox Refresh Token` ([R78]). `Disconnect` clears it.
   Timing: access tokens are refreshed in memory a minute before they expire, never stored.
@@ -659,8 +659,8 @@
 - [R175] `Open Dropbox…` opens [U82] at the API root (the app folder `Dropbox/Apps/<app>` of an App
   folder app, else the whole Dropbox), listing its subfolders and `.step`/`.stp` files (folders first, natural name order); `Up` and the breadcrumbs
   never go above that folder. Tapping a file downloads it with its rev and loads it like [R96]; the
-  inspector's `Source` reads `Dropbox: <path>`. Not connected: [U82] says so and offers
-  `Connect Dropbox`.
+  inspector's `Source` reads `Dropbox: <path>`. Not connected: [U82] reads `Dropbox is not
+  connected. Connect it in Preferences → Dropbox.` (no app key: how to create one) and has no sign-in.
   Timing: lists on open, navigation and `Refresh`.
   Order: a pending save of the current file is written before the download starts.
   Overlap: listings arriving after the dialog closed or navigated away are ignored.

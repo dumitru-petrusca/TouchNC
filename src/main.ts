@@ -1,3 +1,4 @@
+import {dropboxAccountRow} from './fs/dropboxAccount';
 import {ConnectDialog, firmware} from './dialog/connectdlg';
 import {askMachineBbox, currentState, machine, MILL, requestModes, setMachineProperties} from './machine/machine';
 import {initTools, loadToolParams, requestTools} from './machine/tools';
@@ -82,7 +83,8 @@ const buildUI = (container: HTMLElement) => {
       addTab(new Tab(TAB_TOOLS, Icon.tools, 'Tool Table', toolsTab.content, requestTools, toolsTab.primaryAction));
     }
 
-    let preferencesUI = new SettingsUI(preferences, "preferences", {title: "Preferences", mode: "auto"});
+    let preferencesUI = new SettingsUI(preferences, "preferences", {title: "Preferences", mode: "auto",
+      paneExtras: {'/dropbox': () => dropboxAccountRow()}});
     let machineSettingsUI = new SettingsUI(machineSettings, "machineSettings", {title: "Machine Settings", mode: "save", filters: true});
 
     // settings, WiFi and preferences (reporting, saved to the controller) are locked while a program runs

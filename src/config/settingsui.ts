@@ -34,6 +34,8 @@ export interface SettingsUIOptions {
   title?: string;
   mode?: SettingsSaveMode;
   filters?: boolean;
+  /** Extra rows appended to a group's pane, by group path (e.g. the Dropbox account row, [R174]). */
+  paneExtras?: Record<string, () => HTMLElement>;
 }
 
 type SettingsFilter = 'configured' | 'all' | 'board' | 'axes' | 'io';
@@ -75,7 +77,7 @@ interface PaneView {
 }
 
 // Callers pass the options for their page (see main.ts and wifi.ts); these are only the fallbacks.
-const DEFAULT_OPTIONS: Required<SettingsUIOptions> = { title: 'Settings', mode: 'save', filters: false };
+const DEFAULT_OPTIONS: Required<SettingsUIOptions> = { title: 'Settings', mode: 'save', filters: false, paneExtras: {} };
 
 export class SettingsUI {
   readonly settings: Settings;
@@ -83,6 +85,7 @@ export class SettingsUI {
   private readonly title: string;
   private readonly mode: SettingsSaveMode;
   private readonly showFilters: boolean;
+  private readonly paneExtras: Record<string, () => HTMLElement>;
   private readonly highlightConfigured: boolean;
   private enableRules: EnableRule[];
   private activeFilter: SettingsFilter = 'configured';
@@ -110,6 +113,7 @@ export class SettingsUI {
     this.title = opts.title ?? DEFAULT_OPTIONS.title;
     this.mode = opts.mode ?? DEFAULT_OPTIONS.mode;
     this.showFilters = opts.filters ?? DEFAULT_OPTIONS.filters;
+    this.paneExtras = opts.paneExtras ?? DEFAULT_OPTIONS.paneExtras;
     this.highlightConfigured = this.showFilters;
   }
 
@@ -319,6 +323,8 @@ export class SettingsUI {
       widgets.set(s.path, {control, label: settingLabel});
       return panel("", settingsRowClass, [settingLabel, control]);
     });
+    const extra = this.paneExtras[group.path];
+    if (extra) rows.push(extra());
     let list = panel(listId, settingsListClass, rows);
     const pane: PaneView = {element: panel(paneId, settingsPaneClass, [header, list]), resetBtn, widgets};
     this.panes.set(group.path, pane);

@@ -4,6 +4,7 @@ jest.mock('./dropbox', () => ({
 }));
 
 import {connectDropbox, DropboxDialog} from './dropboxdialog';
+import {dropboxAccountRow} from './dropboxAccount';
 import {DropboxClient, DropboxEntry} from './dropbox';
 import {preferences} from '../config/preferences';
 import {messages} from '../messages/messages';
@@ -57,8 +58,7 @@ describe('Dropbox dialog (dropboxdialog.ts)', () => {
     expect(rows()).toEqual(['JobsFolder', 'a9.step10', 'a10.step10', 'b.STP10']);
     expect(document.getElementById('dropbox-count')!.textContent).toBe('4 items');
     expect((document.getElementById('dropbox-up') as HTMLButtonElement).disabled).toBe(true);
-    expect(shown('dropbox-connect')).toBe(false);
-    expect(shown('dropbox-disconnect')).toBe(true);
+    expect(document.getElementById('dropbox-connect')).toBeNull();  // sign-in lives in Preferences ([U83])
 
     (document.querySelector('#dropbox-files > div > div') as HTMLElement).click();  // Jobs
     await flush();
@@ -81,13 +81,20 @@ describe('Dropbox dialog (dropboxdialog.ts)', () => {
     expect(document.getElementById('dropbox-files')!.textContent).toBe('Folder / not found in Dropbox');
   });
 
-  test('[R174] [R175] [M25] not connected: a message and Connect Dropbox, which opens the authorize page and exchanges the pasted code', async () => {
+  test('[R174] [R175] [U83] [M25] not connected: the dialog points to Preferences; the Dropbox pane\'s Account row connects (authorize page + pasted code) and disconnects', async () => {
     const client = fakeClient({'': [file('a.step')]}, false);
     const open = jest.spyOn(window, 'open').mockReturnValue(null);
     const info = jest.spyOn(messages, 'info');
     new DropboxDialog(() => undefined, client);
-    expect(document.getElementById('dropbox-files')!.textContent).toBe('Dropbox is not connected. Tap Connect Dropbox to sign in.');
+    expect(document.getElementById('dropbox-files')!.textContent).toBe('Dropbox is not connected. Connect it in Preferences \u2192 Dropbox.');
     expect(client.listFolder).not.toHaveBeenCalled();
+    expect(document.getElementById('dropbox-connect')).toBeNull();  // no sign-in in the open dialog
+    expect(document.getElementById('dropbox-disconnect')).toBeNull();
+    document.body.innerHTML = '';
+
+    const row = dropboxAccountRow(client);
+    document.body.appendChild(row);
+    expect(document.getElementById('dropbox-account-state')!.textContent).toBe('Not connected');
     expect(shown('dropbox-connect')).toBe(true);
     expect(shown('dropbox-disconnect')).toBe(false);
 
@@ -101,12 +108,21 @@ describe('Dropbox dialog (dropboxdialog.ts)', () => {
     expect(client.connect).toHaveBeenCalledWith('CODE', 'VERIFIER');
     expect(info).toHaveBeenCalledWith('Dropbox connected');
     await flush();
-    expect(rows()).toEqual(['a.step10']);
+    expect(document.getElementById('dropbox-account-state')!.textContent).toBe('Connected');
+    expect(shown('dropbox-connect')).toBe(false);
 
     (document.getElementById('dropbox-disconnect') as HTMLButtonElement).click();
     await flush();
     expect(client.disconnect).toHaveBeenCalled();
     expect(shown('dropbox-connect')).toBe(true);
+    expect(document.getElementById('dropbox-account-state')!.textContent).toBe('Not connected');
+
+    // connected: the open dialog lists the app folder
+    document.body.innerHTML = '';
+    await client.connect('x', 'y');
+    new DropboxDialog(() => undefined, client);
+    await flush();
+    expect(rows()).toEqual(['a.step10']);
   });
 
   test('[R174] [M25] without an app key Connect asks for it in Preferences; a rejected code is reported', async () => {

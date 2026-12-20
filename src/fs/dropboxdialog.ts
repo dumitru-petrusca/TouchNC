@@ -52,7 +52,7 @@ export async function connectDropbox(client: DropboxClient = dropbox): Promise<b
 
 /**
  * Picks a STEP file in Dropbox ([R175]): folders and `.step`/`.stp` files from the API root (the
- * and its subfolders (never above it). Not connected: a message with `Connect Dropbox`.
+ * and its subfolders (never above it). Not connected: a message pointing to Preferences → Dropbox ([U83]).
  */
 export class DropboxDialog {
   readonly dialog: HTMLElement
@@ -65,8 +65,6 @@ export class DropboxDialog {
   private readonly countEl: HTMLElement
   private readonly breadcrumbsEl: HTMLElement
   private readonly upBtn: HTMLButtonElement
-  private readonly connectBtn: HTMLButtonElement
-  private readonly disconnectBtn: HTMLButtonElement
   private readonly refreshBtn: HTMLButtonElement
   private loadToken = 0
   private closed = false
@@ -81,16 +79,13 @@ export class DropboxDialog {
     this.upBtn = button('dropbox-up', btnIcon(Icon.folderUp), 'Go to parent folder', () => this.goUp(), '', toolbarIconBtnClass);
     this.breadcrumbsEl = panel('dropbox-path', breadcrumbsClass, '');
     this.listEl = panel('dropbox-files', filesListClass, []);
-    this.connectBtn = dialogButton('dropbox-connect', 'Connect Dropbox', () => void this.connect(), 'primary');
-    this.disconnectBtn = dialogButton('dropbox-disconnect', 'Disconnect', () => void this.disconnect(), 'normal',
-        'Forget the Dropbox sign-in');
     this.refreshBtn = dialogButton('dropbox-refresh', 'Refresh', () => this.reload(), 'normal', 'Reload folder');
 
     this.shell = new DialogShell({
       title: 'Dropbox',
       subtitle: this.countEl,
       body: [panel('', toolbarRowClass, [this.upBtn, this.breadcrumbsEl]), this.listEl],
-      actions: [this.disconnectBtn, this.connectBtn, this.refreshBtn,
+      actions: [this.refreshBtn,
         dialogButton('dropbox-close', 'Close', () => this.close())],
       size: 'large',
       id: 'dropbox-modal',
@@ -110,8 +105,6 @@ export class DropboxDialog {
 
   private syncButtons() {
     const connected = this.client.connected();
-    this.connectBtn.style.display = connected ? 'none' : '';
-    this.disconnectBtn.style.display = connected ? '' : 'none';
     this.refreshBtn.style.display = connected ? '' : 'none';
     this.upBtn.disabled = !connected || this.current == this.root;
   }
@@ -126,10 +119,10 @@ export class DropboxDialog {
     if (!this.client.connected()) {
       this.countEl.textContent = '';
       this.message(preferences.dropboxAppKey()
-          ? 'Dropbox is not connected. Tap Connect Dropbox to sign in.'
+          ? 'Dropbox is not connected. Connect it in Preferences \u2192 Dropbox.'
           : 'Dropbox is not connected. Create a Dropbox app (Scoped access, App folder or Full Dropbox; '
           + 'permissions files.metadata.read, files.content.read, files.content.write), set its App key as '
-          + 'Dropbox App Key in Preferences, then tap Connect Dropbox.');
+          + 'Dropbox App Key in Preferences \u2192 Dropbox, then tap Connect Dropbox there.');
       return;
     }
     const token = ++this.loadToken;
@@ -214,18 +207,4 @@ export class DropboxDialog {
     this.listEl.scrollTop = 0;
   }
 
-  private async connect() {
-    if (await connectDropbox(this.client)) {
-      if (!this.closed) this.reload();
-    }
-  }
-
-  private async disconnect() {
-    try {
-      await this.client.disconnect();
-    } catch (e) {
-      messages.error(`Cannot disconnect Dropbox: ${e instanceof Error ? e.message : String(e)}`);
-    }
-    if (!this.closed) this.reload();
-  }
 }
