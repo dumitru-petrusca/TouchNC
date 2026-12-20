@@ -513,7 +513,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     mountCam();
 
     const tab1 = document.getElementById('cam-tab-setup-1') as HTMLButtonElement;
-    expect(tab1.textContent).toBe('Setup 1 (G54)');
+    expect(tab1.textContent).toBe('Setup 1');
     tab1.click();
     expect(document.getElementById('cam-plan-content')!.childElementCount).toBe(0);
 
@@ -590,7 +590,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     // a different model empties the plan ([E46])
     await load(CUBE_BYTES, 'cube.step');
     expect(opCards()).toHaveLength(0);
-    expect(setupTabLabels()).toEqual(['Setup 1 (G54)']);
+    expect(setupTabLabels()).toEqual(['Setup 1']);
   });
 
   test('[E49] [E121] [R111] [R114] [R110] [R195] [R194] setup header edits orientation/origin, Stock dialog edits stock, updates 3D overlay and Inspect Centroid row', async () => {
@@ -680,22 +680,22 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
 
     // [R194] Add setup copies Setup 1 into a new tab Setup 2 and selects it; Remove removes it
     (document.getElementById('cam-setup-add') as HTMLButtonElement).click();
-    expect(setupTabLabels()).toEqual(['Setup 1 (G54)', 'Setup 2 (G55)']);
+    expect(setupTabLabels()).toEqual(['Setup 1', 'Setup 2']);
     expect(activeSetupTab().id).toBe('cam-tab-setup-2');
     (document.getElementById('cam-setup-remove') as HTMLButtonElement).click();
-    expect(setupTabLabels()).toEqual(['Setup 1 (G54)']);
+    expect(setupTabLabels()).toEqual(['Setup 1']);
 
     // [E121] [R110] work offsets follow tab order: no WCS buttons, at most six setups, removal renumbers;
     // from four setups the tab labels are compact
     expect(document.getElementById('cam-setup-pane')!.querySelector('[data-wcs]')).toBeNull();
     for (let i = 0; i < 5; i++) (document.getElementById('cam-setup-add') as HTMLButtonElement).click();
-    expect(setupTabLabels()).toEqual(['S1 G54', 'S2 G55', 'S3 G56', 'S4 G57', 'S5 G58', 'S6 G59']);
+    expect(setupTabLabels()).toEqual(['S1', 'S2', 'S3', 'S4', 'S5', 'S6']);
     expect(document.getElementById('cam-tab-setup-3')!.title).toContain('Setup 3 (G56)');
     expect((document.getElementById('cam-setup-add') as HTMLButtonElement).disabled).toBe(true);
     (document.getElementById('cam-tab-setup-3') as HTMLButtonElement).click();
     (document.getElementById('cam-setup-remove') as HTMLButtonElement).click();
     expect([...document.querySelectorAll<HTMLButtonElement>('#cam-sub-tabs [data-setup]')].map(b => b.title.split(':')[0])).toEqual(
-        ['Setup 1 (G54)', 'Setup 2 (G55)', 'Setup 4 (G56)', 'Setup 5 (G57)', 'Setup 6 (G58)']);
+        ['Setup 1 (G54)', 'Setup 2 (G55)', 'Setup 4 (G56)', 'Setup 5 (G57)', 'Setup 6 (G58)']);  // the tooltip keeps the renumbered offset
     expect((document.getElementById('cam-setup-add') as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -761,7 +761,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       }
     };
     await ask([{type: 'function_call', id: 'a1', name: 'set_setup', arguments: {name: 'Setup 2', upAxis: '+X'}}]);
-    expect(setupTabLabels()).toEqual(['Setup 1 (G54)', 'Setup 2 (G55)']);
+    expect(setupTabLabels()).toEqual(['Setup 1', 'Setup 2']);
     expect(tabIds()).toEqual(['cam-tab-setup-1', 'cam-tab-setup-2', 'cam-tab-inspect']);
     expect(activeSetupTab().id).toBe('cam-tab-setup-2');
     expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0]).toBeUndefined();
@@ -1025,7 +1025,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
 
     // Add setup copies the tilt
     byId('cam-setup-add').click();
-    expect(activeSetupTab().textContent).toBe('Setup 2 (G55)');
+    expect(activeSetupTab().textContent).toBe('Setup 2');
     expect(byId('cam-setup-tilt-deg').textContent).toBe('-12.5\u00b0');
     expect(isOn(byId('cam-setup-tilt-y'))).toBe(true);
 
@@ -1236,7 +1236,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       for (let i = 0; i < 8; i++) await flush();
 
       // the agent's new setup gets a tab; each tab lists only its setup's operations ([R192])
-      expect(setupTabLabels()).toEqual(['Setup 1 (G54)', 'Setup 2 (G55)']);
+      expect(setupTabLabels()).toEqual(['Setup 1', 'Setup 2']);
       expect(activeSetupTab().id).toBe('cam-tab-setup-2');  // the agent selected its new setup
       (document.getElementById('cam-tab-setup-1') as HTMLButtonElement).click();
       expect(opCards().map(c => c.querySelector('.camPlanOpName')!.textContent)).toEqual(['Top contour']);

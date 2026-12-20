@@ -533,13 +533,13 @@ export class StepPanel {
     this.syncSubTabs();
   }
 
-  /** One tab per setup (`Setup 2 (G55)`; compact labels from four setups), then `Inspect` ([R192]). */
+  /** One tab per setup (`Setup 2`; `S2` from four setups), then `Inspect` ([R192]). */
   private renderSubTabs() {
     const setups = this.plan.setups;
     const compact = setups.length > 3;
     this.setupTabBtns = setups.map((s, i) => {
       const full = `${s.name} (${s.wcs})`;
-      const b = button(`cam-tab-setup-${i + 1}`, compact ? `S${i + 1} ${s.wcs}` : full,
+      const b = button(`cam-tab-setup-${i + 1}`, compact ? `S${i + 1}` : s.name,
           `${full}: its operations, orientation and origin`, () => this.selectSetupTab(s.name), '', subTabBtnClass);
       b.dataset.setup = s.name;
       return b;

@@ -293,7 +293,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
     await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
 
-    await expect(ui.locator('#cam-tab-setup-1')).toHaveText('Setup 1 (G54)');
+    await expect(ui.locator('#cam-tab-setup-1')).toHaveText('Setup 1');
     await expect(ui.locator('#cam-setup-summary')).toContainText('+Z · centre, stock top');
     await ui.locator('#step-stock').click();
     await expect(ui.locator('#cam-stock-dialog')).toBeVisible();
@@ -333,7 +333,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#cam-agent-status')).toContainText('Configured Setup 2', {timeout: 10_000});
 
     // the agent's setup gets a tab; Setup 1 stays selected
-    await expect(ui.locator('#cam-sub-tabs [data-setup]')).toHaveText(['Setup 1 (G54)', 'Setup 2 (G55)']);
+    await expect(ui.locator('#cam-sub-tabs [data-setup]')).toHaveText(['Setup 1', 'Setup 2']);
     await expect(ui.locator('#cam-tab-setup-1')).toHaveAttribute('data-active', 'true');
     await ui.locator('#cam-tab-setup-2').click();
     await expect(ui.locator('#cam-setup-summary')).toContainText('Face #4');

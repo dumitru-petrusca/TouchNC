@@ -498,8 +498,8 @@
     `Z-5`): an outside contour of the four walls with a `6 mm` flat endmill to the bottom is refused
     with `Outline: Toolpath enters the vise jaws in Setup 1`; the same contour with `depthMm: 4`
     generates, and so does the full-depth one without a holding.
-- [R192] [U86] shows one tab per setup in plan order, labelled with its name and work offset
-  (`Setup 2 (G55)`; from four setups `S2 G55`, the full label as tooltip; tabs that do not fit
+- [R192] [U86] shows one tab per setup in plan order, labelled with its name only
+  (`Setup 2`; from four setups `S2`; the tooltip adds the work offset, `Setup 2 (G55)`; tabs that do not fit
   scroll sideways), then `Inspect`, always in view; the active setup's tab is selected by default. A
   setup tab lists that setup's operation cards ([R108]) under a header `#cam-setup-header`: a
   one-line summary `#cam-setup-summary` (work offset, orientation, origin, holding: `Vise on faces
@@ -512,7 +512,7 @@
   setup the agent creates or edits becomes the active one (the shown sub-tab stays).
   - [E142] ([R192], [R204], [R193], [R194]): on [E47] the tabs are `Setup 1 (G54)` and `Inspect`,
     the summary reads `G54 +Z · centre, stock top · Holding: not set`;
-    `set_setup {name: "Setup 2", upAxis: "+X"}` adds `Setup 2 (G55)` (selected; the view stays in
+    `set_setup {name: "Setup 2", upAxis: "+X"}` adds `Setup 2` (selected; the view stays in
     model coordinates under `Inspect`); tapping its tab draws the model with model `+X` up;
     `remove_setup "Setup 2"` removes the tab; with six setups the tabs read `S1 G54` … `S6 G59`.
 - [R193] Selecting a setup tab makes it the active setup and draws, in [U63], the model and that
@@ -535,7 +535,7 @@
   Order: earlier setups are computed in tab order ([R190]).
   Overlap: switching tabs leaves a computation running; its result is cached, not drawn.
   Failure: an error keeps the placed stock.
-  - [E144] ([R206], [M28]): with an operation in Setup 1, tapping `Setup 2 (G55)` draws the placed
+  - [E144] ([R206], [M28]): with an operation in Setup 1, tapping `Setup 2` draws the placed
     stock and `Computing…`, then the computed solid; tapping `Setup 1` and back computes nothing new;
     a stock change re-keys it, and a fallback shows
     `Starting from full stock: Setup 1 could not be simulated`.
