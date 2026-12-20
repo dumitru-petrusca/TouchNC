@@ -554,3 +554,52 @@ describe('ball and V tips in the 2.5D layers ([R55], [R93])', () => {
     expect(mesh.removedVolume).toBeLessThan(expected * 1.02);
   });
 });
+
+describe('layers from a starting solid ([R198])', () => {
+  /** Two Ø12 helical bores 8 mm deep at 0.67 mm pitch (~80 depth levels with the 0.1 mm ramp step). */
+  function deepBores(): string {
+    const lines = ['(TOOL T1 TYPE=FLAT D=6.000)', 'G0 Z5.000'];
+    for (const cx of [10, 30]) {
+      lines.push(`G0 X${cx + 3} Y10`, 'G1 Z0 F250');
+      const turns = 12;
+      for (let k = 1; k <= 2 * turns; k++) {
+        const x = k % 2 ? cx - 3 : cx + 3;
+        lines.push(`G3 X${x} Y10 Z${(-8 * k / (2 * turns)).toFixed(3)} I${k % 2 ? -3 : 3} J0 F400`);
+      }
+      lines.push(`G3 X${cx - 3} Y10 I-3 J0`, `G3 X${cx + 3} Y10 I3 J0`, 'G0 Z5.000');
+    }
+    return lines.join('\n');
+  }
+
+  test('[R198] [R151] layers from a starting solid: a deep helical bore gives the same solid as from the box, fast', async () => {
+    const wasm = await loadManifold();
+    const gm = buildModel(deepBores(), new Coordinate(0, 0, 10));
+    const plain = simulateStockWith(wasm, gm, STOCK);
+    const startBox = wasm.Manifold.cube([40, 20, 10]).translate([0, 0, -10]);
+    const inset = wasm.Manifold.cube([36, 16, 7]).translate([2, 2, -8]);  // top 1 mm below the stock top
+    try {
+      const t0 = performance.now();
+      const fromBox = simulateStockWith(wasm, gm, STOCK, {start: startBox, keepSolid: true});
+      const fromInset = simulateStockWith(wasm, gm, STOCK, {start: inset});
+      const ms = performance.now() - t0;
+      expect(fromBox.levels).toBeGreaterThan(70);
+      expect(fromBox.volume).toBeCloseTo(plain.volume, 2);
+      expect(fromBox.solid!.volume()).toBeCloseTo(plain.volume, 2);
+      expect(fromBox.removedVolume).toBeCloseTo(plain.removedVolume, 2);
+      // the inset block loses the two Ø12 bores between Z-8 and its top at Z-1
+      const bores = 2 * Math.PI * 6 * 6 * 7;
+      expect(inset.volume() - fromInset.volume).toBeGreaterThan(bores * 0.96);
+      expect(inset.volume() - fromInset.volume).toBeLessThan(bores * 1.02);
+      expect(fromInset.warnings).toEqual([]);
+      // starting solid minus one prism per level, not a 3D union of ~80 full-outline slabs: that gave
+      // ~44000 triangles each and took 4.1 s for both (now ~950 triangles, ~1.2 s)
+      expect(fromBox.positions.length / 9).toBeLessThan(5000);
+      expect(fromInset.positions.length / 9).toBeLessThan(5000);
+      expect(ms).toBeLessThan(3000);
+      fromBox.solid!.delete();
+    } finally {
+      startBox.delete();
+      inset.delete();
+    }
+  }, 60_000);
+});

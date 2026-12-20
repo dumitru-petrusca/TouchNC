@@ -413,18 +413,14 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
       lo: g.lo, hi: g.hi, cs: keep(unionPolygons(CrossSection, g.polys)),
     }));
     const removed: (CrossSection | undefined)[] = [];  // removed[i]: area cut between levels[i] and the next level
+    const levelCuts: { z: number, cs: CrossSection }[] = [];  // the unbounded footprints first reaching each level
     let region: CrossSection | undefined;
     levels.forEach((z, i) => {
       const levelPolys = unbounded.get(z);
       if (levelPolys && levelPolys.length) {
-        const levelCs = unionPolygons(CrossSection, levelPolys);
-        if (region) {
-          const merged = keep(CrossSection.union([region, levelCs]));
-          levelCs.delete();
-          region = merged;
-        } else {
-          region = keep(levelCs);
-        }
+        const levelCs = keep(unionPolygons(CrossSection, levelPolys));
+        levelCuts.push({z, cs: levelCs});
+        region = region ? keep(CrossSection.union([region, levelCs])) : levelCs;
       }
       const zNext = i + 1 < levels.length ? levels[i + 1] : stock.top;
       const covering = boundedCs.filter(b => b.lo <= z + 1e-9 && b.hi >= zNext - 1e-9).map(b => b.cs);
@@ -448,7 +444,8 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
       }
     }
     if (options.start) {
-      return startedResult(wasm, options.start, !!options.keepSolid, slabs, shanks, stock, floorLevels, warnings, keep, t0);
+      return startedResult(wasm, options.start, !!options.keepSolid, {rect, levelCuts, boundedCs, slabs},
+          shanks, stock, floorLevels, warnings, keep, t0);
     }
     // Only the visible faces are kept: slab walls, the stock top and bottom, the floors (material
     // below a level and none above) and the ceilings of undercuts (material above and none below),
@@ -522,34 +519,58 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
  * The layers' material intersected with the starting solid ([R198]): the mesh of the result (all its
  * faces: it is one solid), its volume against the starting solid's, and shank hits only where the
  * starting solid has material.
+ *
+ * The result is computed as the starting solid (within the stock outline) minus the removed volume:
+ * one prism per depth level of the unbounded footprints first reaching it (up through the stock
+ * top) and one per bounded band. That is the same solid as the stack of slabs, but far cheaper
+ * than a 3D union of the touching slabs, which each carry the whole outline (a helical bore's ~85
+ * levels took ~16 s that way and gave ~20× the triangles).
  */
 function startedResult(wasm: ManifoldToplevel, start: Manifold, keepSolid: boolean,
-                       slabs: { bottom: number, top: number, area: CrossSection }[],
+                       cut: {
+                         rect: CrossSection,
+                         levelCuts: { z: number, cs: CrossSection }[],
+                         boundedCs: { lo: number, hi: number, cs: CrossSection }[],
+                         slabs: { bottom: number, top: number, area: CrossSection }[],
+                       },
                        shanks: { lo: number, polygon: SimplePolygon, line: number, tool: string, fluteLength: number }[],
                        stock: StockBox, floorLevels: Set<number>, warnings: string[],
                        keep: <T extends { delete(): void }>(o: T) => T, t0: number): StockSimResult {
-  const solids = slabs.filter(sl => !sl.area.isEmpty())
-      .map(sl => keep(keep(sl.area.extrude(sl.top - sl.bottom)).translate([0, 0, sl.bottom])));
-  const material = solids.length == 0 ? undefined : solids.length == 1 ? solids[0] : keep(wasm.Manifold.union(solids));
-  const solid = material ? material.intersect(start) : undefined;
-  if (solid && !keepSolid) {
+  const prism = (cs: CrossSection, lo: number, hi: number) => keep(keep(cs.extrude(hi - lo)).translate([0, 0, lo]));
+  const prisms = [
+    ...cut.levelCuts.filter(c => !c.cs.isEmpty()).map(c => ({lo: c.z, m: prism(c.cs, c.z, stock.top + 1)})),
+    ...cut.boundedCs.filter(b => b.hi > b.lo + 1e-9 && !b.cs.isEmpty()).map(b => ({lo: b.lo, m: prism(b.cs, b.lo, b.hi)})),
+  ].sort((a, b) => a.lo - b.lo);
+  // the slabs span the stock outline from its bottom to its top: clip the start to it unless inside
+  const bb = start.boundingBox();
+  const inside = !stock.round && bb.min[0] >= stock.x0 && bb.max[0] <= stock.x1 && bb.min[1] >= stock.y0
+      && bb.max[1] <= stock.y1 && bb.min[2] >= stock.bottom && bb.max[2] <= stock.top;
+  const base = inside ? start : keep(start.intersect(prism(cut.rect, stock.bottom, stock.top)));
+  // folded in depth order, evaluating each step (manifold is lazy): neighbouring levels overlap
+  // most, so the running union stays simple (about twice as fast as a batch union of the prisms,
+  // with far fewer triangles)
+  let removedSolid: Manifold | undefined;
+  for (const p of prisms) {
+    removedSolid = removedSolid ? keep(removedSolid.add(p.m)) : p.m;
+    removedSolid.numTri();
+  }
+  const solid = removedSolid ? base.subtract(removedSolid) : base.translate([0, 0, 0]);  // a copy: owned below
+  if (!keepSolid) {
     keep(solid);
   }
   const tris: number[] = [];
-  if (solid) {
-    const {vertProperties: vp, triVerts: tv, numProp: np} = solid.getMesh();
-    for (let k = 0; k < tv.length; k += 3) {
-      for (let c = 0; c < 3; c++) {
-        const v = tv[k + c] * np;
-        tris.push(vp[v], vp[v + 1], vp[v + 2]);
-      }
+  const {vertProperties: vp, triVerts: tv, numProp: np} = solid.getMesh();
+  for (let k = 0; k < tv.length; k += 3) {
+    for (let c = 0; c < 3; c++) {
+      const v = tv[k + c] * np;
+      tris.push(vp[v], vp[v + 1], vp[v + 2]);
     }
   }
-  const startSlabs = slabs.map(sl => ({
+  const startSlabs = shanks.length == 0 ? [] : cut.slabs.map(sl => ({
     ...sl, area: keep(sl.area.intersect(keep(start.slice((sl.bottom + sl.top) / 2)))),
   }));
   const issues = shankHits(wasm.CrossSection, shanks, startSlabs, keep);
-  const volume = solid ? solid.volume() : 0;
+  const volume = solid.volume();
   const result = colorize(new Float32Array(tris), stock, [...floorLevels].sort((a, b) => a - b));
   return {
     ...result,
@@ -559,7 +580,7 @@ function startedResult(wasm: ManifoldToplevel, start: Manifold, keepSolid: boole
     warnings,
     issues,
     millis: performance.now() - t0,
-    ...(solid && keepSolid ? {solid} : {}),
+    ...(keepSolid ? {solid} : {}),
   };
 }
 
