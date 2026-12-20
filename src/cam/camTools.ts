@@ -12,8 +12,8 @@ import {
 } from '../step/stepModel';
 import type {StepViewName} from '../step/stepViewer3d';
 import {
-  describeOrigin, describeUp, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, ROTATION_DEGS, STOCK_MODES,
-  STOCK_SHAPES, UP_AXES,
+  describeOrientation, describeOrigin, MAX_TILT_DEG, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, ROTATION_DEGS, STOCK_MODES,
+  STOCK_SHAPES, TILT_AXES, UP_AXES,
 } from './camSetup';
 import {
   addOperation, CONTOUR_SIDES, CUT_DIRECTIONS, MachiningPlan, moveOperation, OPERATION_TYPES,
@@ -281,7 +281,7 @@ function setupToolDeclarations(): CamToolDeclaration[] {
     {
       type: 'function',
       name: 'set_setup',
-      description: 'Create or update a machining setup by name (no confirmation required). The work offset is assigned by position (Setup 1 = G54 ... 6th = G59, at most 6 setups; removing one renumbers the later ones) and cannot be chosen. Specify upAxis (+Z/-Z/+X/-X/+Y/-Y) or upFaceId (a planar face whose outward normal becomes +Z and whose plane becomes Z0), rotationDeg (0/90/180/270), stockShape (box/cylinder/tube), stockMode (auto/fixed), margins and fixed dimensions.',
+      description: 'Create or update a machining setup by name (no confirmation required). The work offset is assigned by position (Setup 1 = G54 ... 6th = G59, at most 6 setups; removing one renumbers the later ones) and cannot be chosen. Specify upAxis (+Z/-Z/+X/-X/+Y/-Y) or upFaceId (a planar face whose outward normal becomes +Z and whose plane becomes Z0), rotationDeg (0/90/180/270), optional tiltAxis/tiltDeg (part clamped at an angle, e.g. on a sine plate), stockShape (box/cylinder/tube), stockMode (auto/fixed), margins and fixed dimensions.',
       parameters: {
         type: 'object',
         properties: {
@@ -289,6 +289,8 @@ function setupToolDeclarations(): CamToolDeclaration[] {
           upAxis: {type: 'string', enum: [...UP_AXES], description: 'Model axis pointing up (+Z). Mutually exclusive with upFaceId.'},
           upFaceId: {type: 'integer', description: '1-based planar face ID whose outward normal becomes +Z and whose plane becomes Z0. Mutually exclusive with upAxis.'},
           rotationDeg: {type: 'integer', enum: [...ROTATION_DEGS], description: 'Rotation about the up axis in degrees.'},
+          tiltAxis: {type: 'string', enum: [...TILT_AXES], description: 'Axis of the setup frame (after up and rotation) the part is tilted about in the vise: X or Y. Required with a non-zero tiltDeg unless the setup already has a tilt axis.'},
+          tiltDeg: {type: 'number', description: `Free tilt in degrees (-${MAX_TILT_DEG} to ${MAX_TILT_DEG}, decimals allowed, 0 = no tilt): the part is turned by this angle about tiltAxis (right-hand rule), as when clamped on a sine plate or angle vise. Use it when angled faces or holes (e.g. an end face slanted 10° with holes parallel to it) should become vertical or horizontal so a normal contour/drill/bore/pocket cuts them. A direction (x, y, z) of the untilted setup frame becomes, for Y: (x·cos + z·sin, y, −x·sin + z·cos); for X: (x, y·cos − z·sin, y·sin + z·cos); e.g. a hole axis (−sin 10°, 0, cos 10°) becomes +Z with tiltAxis Y, tiltDeg 10. Stock is the box/cylinder around the tilted model. The G-code has no G68: the tilt is in the toolpath, and the operator must clamp the part at the same angle.`},
           stockShape: {type: 'string', enum: [...STOCK_SHAPES], description: 'Stock shape: box, cylinder, or tube.'},
           stockMode: {type: 'string', enum: [...STOCK_MODES], description: 'auto (model bounds + margins) or fixed dimensions.'},
           marginSideMm: {type: 'number', description: 'Side/radial stock margin in mm (>= 0).'},
@@ -677,7 +679,7 @@ export function buildCamContextSummary(ctx: CamAgentContext): string {
   if (setups.length > 0) {
     const activeName = ctx.activeSetupName ?? setups[0].name;
     const summary = setups.map(s =>
-        `${s.name}${s.name == activeName ? ' [active]' : ''} (${s.wcs}, up ${describeUp(s)}, ${s.stock.shape}, zero at ${describeOrigin(s)})`,
+        `${s.name}${s.name == activeName ? ' [active]' : ''} (${s.wcs}, up ${describeOrientation(s)}, ${s.stock.shape}, zero at ${describeOrigin(s)})`,
     ).join('; ');
     lines.push(`Setups: ${summary}`);
   }

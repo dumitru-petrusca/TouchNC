@@ -235,6 +235,10 @@
     errors, `gouge.ok = true` (`volumeMm3 = 0`), and `100%` hole-wall leftover in tolerance; an
     oversized `8mm drill` on the `Ø6` holes reports `gouge.ok = false` (`maxDepthMm ≈ 1.0 mm`); a
     `10mm 90deg spot drill` spots both centres to `Z-1.500` with `gouge.ok = true`.
+  - [E124] ([R149], [R179], [R180]): the same plate (`60 × 30 × 15 mm`, `Ø6` through holes at `X±15 Y0`)
+    turned `−10°` about model Y, in `Setup 2` (`G55`) with tilt `Y 10°`, drills both holes straight
+    down along Z at `X±15 Y0` to `Z-16.803` (the untilted plate's plunges) in a `G0 G55 …` program
+    with no `G68`; without the tilt the leaning holes are refused as covered.
 - [R151] `bore` operations generate helical boring G-code natively ([R159]; FreeCAD reference
   `Path.Op.Helix`, [R116]) using a `FLAT`, `BULL` or `BALL` endmill (or untyped, defaulting to
   `FLAT`; `DRILL`, `WOODRUFF`, `V`, `CHAMFER`, `SPOT_DRILL`, `COUNTER`, `CENTER`, `THREAD_*`, `TAP`

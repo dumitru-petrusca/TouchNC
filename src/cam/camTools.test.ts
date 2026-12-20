@@ -383,4 +383,22 @@ describe('CAM plan tools (camTools.ts)', () => {
     expect(ctx.plan.setups).toHaveLength(1);
     expect(describeCamToolUsage('set_origin', {xy: 'centre'})).toBe('Set origin (centre)');
   });
+
+  test('[E123] [R112] [R180] set_setup tiltAxis/tiltDeg round-trip through the agent tools and context summary', () => {
+    const {ctx} = makeCtx(roundedModel);
+    const decl = CAM_TOOL_DECLARATIONS.find(d => d.name == 'set_setup') as any;
+    expect(decl.parameters.properties.tiltAxis.enum).toEqual(['X', 'Y']);
+    expect(decl.parameters.properties.tiltDeg.description).toContain('no G68');
+
+    const res = executeCamTool('set_setup', {name: 'Setup 2', tiltAxis: 'Y', tiltDeg: 10}, ctx);
+    expect(res.isError).toBeFalsy();
+    expect(res.data.setup).toMatchObject({tiltAxis: 'Y', tiltDeg: 10, orientation: '+Z \u00b7 tilt Y 10\u00b0'});
+    const got = executeCamTool('get_setups', {}, ctx).data.setups as any[];
+    expect(got[1]).toMatchObject({name: 'Setup 2', tiltAxis: 'Y', tiltDeg: 10});
+    expect(buildCamContextSummary(ctx)).toContain('Setup 2 (G55, up +Z \u00b7 tilt Y 10\u00b0, box');
+
+    const bad = executeCamTool('set_setup', {name: 'Setup 2', tiltDeg: 50}, ctx);
+    expect(bad.isError).toBe(true);
+    expect(ctx.plan.setups[1].tilt).toEqual({axis: 'Y', deg: 10});
+  });
 });

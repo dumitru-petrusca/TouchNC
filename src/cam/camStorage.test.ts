@@ -102,6 +102,23 @@ describe('CAM plan sanitization and session persistence (camStorage.ts)', () => 
     expect(clean!.plan.nextId).toBe(6);
   });
 
+  test('[E123] [R180] [R120] stored setup tilt: kept when valid, old plans and invalid tilts load untilted', () => {
+    const setup = (extra: Record<string, unknown>) => ({
+      name: 'Setup 1', up: {kind: 'axis', axis: '+Z'}, rotationDeg: 0,
+      stock: {shape: 'box', mode: 'auto', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0},
+      originXY: 'centre', originZ: 'stock-top', ...extra,
+    });
+    const load = (extra: Record<string, unknown>) =>
+      sanitizeStoredPlan({name: 'T', nextId: 1, setups: [setup(extra)], operations: []}, 'Setup 1', roundedModel)!.plan.setups[0];
+    expect(load({tilt: {axis: 'Y', deg: 10}}).tilt).toEqual({axis: 'Y', deg: 10});
+    expect(load({tilt: {axis: 'X', deg: -45}}).tilt).toEqual({axis: 'X', deg: -45});
+    expect(load({tilt: {axis: 'X', deg: 12.25}}).tilt).toEqual({axis: 'X', deg: 12.25});
+    expect(load({}).tilt).toBeUndefined();  // plan saved before tilt existed
+    for (const tilt of [{axis: 'Y', deg: 46}, {axis: 'Z', deg: 10}, {axis: 'Y', deg: 'ten'}, {axis: 'Y', deg: NaN}, 'Y10']) {
+      expect(load({tilt}).tilt).toBeUndefined();
+    }
+  });
+
   test('[R120] delegates last-session STEP storage to Electron IPC bridge when available', async () => {
     let saved: any = null;
     (window as any).touchncCam = {

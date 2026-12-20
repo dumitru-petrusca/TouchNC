@@ -52,8 +52,8 @@ yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
 Next U: 84
-Next R: 179
-Next E: 122
+Next R: 181
+Next E: 125
 Next F: 5
 Next N: 6
 Next C: 9
@@ -96,9 +96,9 @@ Next Q: 14
   target faces and edges, and optional side, cut direction, depth, stepdown, stepover, stock to
   leave, spindle speed, feed and notes)
 - def {CamSetup} = a machining setup for the loaded {StepModel}: name, work offset (`G54`–`G59`, by position),
-  orientation (the model direction or planar face that points up the machine's `+Z`, and a rotation
-  about it), box, cylinder, or tube stock (auto with margins, or a fixed size), and the work origin
-  (`X0 Y0 Z0`)
+  orientation (the model direction or planar face that points up the machine's `+Z`, a rotation
+  about it, and an optional free tilt of `−45`–`45°` about the setup's X or Y axis), box, cylinder, or
+  tube stock (auto with margins, or a fixed size), and the work origin (`X0 Y0 Z0`)
 - def {NarrowNeckTool} = a program tool with a known flute length whose shank diameter (`TOOL_SD`)
   is smaller than its cutting diameter, e.g. a Woodruff, keyway or T-slot cutter
 - def {PinConfig} = an ESP32/FluidNC pin assignment (`NO_PIN`, `gpio.<n>`, `i2so.<n>`,

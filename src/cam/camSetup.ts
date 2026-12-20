@@ -34,6 +34,22 @@ export type UpAxis = typeof UP_AXES[number];
 export const ROTATION_DEGS = [0, 90, 180, 270] as const;
 export type RotationDeg = typeof ROTATION_DEGS[number];
 
+/** Axes of the setup's oriented frame a part can be tilted about ([R179]). */
+export const TILT_AXES = ['X', 'Y'] as const;
+export type TiltAxis = typeof TILT_AXES[number];
+
+/** Largest tilt magnitude (degrees) a setup accepts ([R179]). */
+export const MAX_TILT_DEG = 45;
+
+/**
+ * Free tilt of the part about the setup's X or Y axis, applied after up and rotation ([R179]):
+ * the part is turned by `deg` (right-hand rule) as when clamped on a sine plate. `deg == 0` is no tilt.
+ */
+export interface SetupTilt {
+  axis: TiltAxis
+  deg: number
+}
+
 export const STOCK_SHAPES = ['box', 'cylinder', 'tube'] as const;
 export type StockShape = typeof STOCK_SHAPES[number];
 
@@ -79,6 +95,8 @@ export interface CamSetup {
   wcs: WcsName
   up: SetupUp
   rotationDeg: RotationDeg
+  /** Free tilt after up and rotation; absent means no tilt ([R179]). */
+  tilt?: SetupTilt
   stock: CamStock
   originXY: OriginXY
   originZ: OriginZ
@@ -256,6 +274,7 @@ export function cloneSetup(src: CamSetup, name: string): CamSetup {
     wcs: src.wcs,
     up: src.up.kind == 'face' ? {kind: 'face', faceId: src.up.faceId} : {kind: 'axis', axis: src.up.axis},
     rotationDeg: src.rotationDeg,
+    ...(src.tilt ? {tilt: {axis: src.tilt.axis, deg: src.tilt.deg}} : {}),
     stock: {...src.stock},
     originXY: src.originXY,
     originZ: src.originZ,
@@ -288,9 +307,39 @@ export function axisVector(axis: UpAxis): Vec3 {
  * then rotates X and Y counter-clockwise about +Z by `rotationDeg`.
  *
  * Uses the shortest-arc rotation from (0,0,1) to `upVec`, except for antipodal -Z which turns the
- * part over about the X axis (uX = +X, uY = -Y, uZ = -Z) per [R110].
+ * part over about the X axis (uX = +X, uY = -Y, uZ = -Z) per [R110]. Finally applies the optional
+ * free `tilt` ({@link applyTilt}).
  */
-export function computeBasis(upVec: Vec3, rotationDeg: RotationDeg): [Vec3, Vec3, Vec3] {
+export function computeBasis(upVec: Vec3, rotationDeg: RotationDeg, tilt?: SetupTilt): [Vec3, Vec3, Vec3] {
+  return applyTilt(computeUntiltedBasis(upVec, rotationDeg), tilt);
+}
+
+/** Tilt angle of `setup` in degrees (0 when absent or not finite). */
+export function tiltDeg(setup: CamSetup): number {
+  const d = setup.tilt?.deg;
+  return typeof d == 'number' && Number.isFinite(d) ? d : 0;
+}
+
+/**
+ * Turns the part by `tilt.deg` about the frame's X or Y axis (right-hand rule, [R179]): a direction
+ * (x, y, z) of the untilted frame becomes, for `Y`, (x·cos + z·sin, y, −x·sin + z·cos) and for `X`,
+ * (x, y·cos − z·sin, y·sin + z·cos). Returns the tilted basis (still right-handed, orthonormal).
+ */
+export function applyTilt(basis: [Vec3, Vec3, Vec3], tilt?: SetupTilt): [Vec3, Vec3, Vec3] {
+  const deg = tilt && Number.isFinite(tilt.deg) ? tilt.deg : 0;
+  if (!tilt || deg == 0) return basis;
+  const t = deg * Math.PI / 180;
+  const c = Math.cos(t), s = Math.sin(t);
+  const [uX, uY, uZ] = basis;
+  const comb = (a: Vec3, ka: number, b: Vec3, kb: number): Vec3 =>
+      cleanVec(normalize([a[0] * ka + b[0] * kb, a[1] * ka + b[1] * kb, a[2] * ka + b[2] * kb]));
+  if (tilt.axis == 'Y') {
+    return [comb(uX, c, uZ, s), uY, comb(uX, -s, uZ, c)];
+  }
+  return [uX, comb(uY, c, uZ, -s), comb(uY, s, uZ, c)];
+}
+
+function computeUntiltedBasis(upVec: Vec3, rotationDeg: RotationDeg): [Vec3, Vec3, Vec3] {
   const n = normalize(upVec);
   let uX: Vec3;
   let uY: Vec3;
@@ -355,6 +404,22 @@ export function describeOrigin(setup: CamSetup): string {
 
 export function describeUp(setup: CamSetup): string {
   return setup.up.kind == 'face' ? `Face #${setup.up.faceId}` : setup.up.axis;
+}
+
+/** `tilt Y 10°` style text, or '' when the setup is not tilted ([R180]). */
+export function describeTilt(setup: CamSetup): string {
+  const deg = tiltDeg(setup);
+  if (deg == 0) return '';
+  return `tilt ${setup.tilt!.axis} ${Number(deg.toFixed(3))}\u00b0`;
+}
+
+/** Full orientation, e.g. `+Z · 90° · tilt Y 10°` (rotation and tilt omitted when zero, [R180]). */
+export function describeOrientation(setup: CamSetup): string {
+  const parts = [describeUp(setup)];
+  if (setup.rotationDeg) parts.push(`${setup.rotationDeg}\u00b0`);
+  const tilt = describeTilt(setup);
+  if (tilt) parts.push(tilt);
+  return parts.join(' \u00b7 ');
 }
 
 export function formatStockSize(ev: EvaluatedSetup, inches: boolean): string {
@@ -474,7 +539,7 @@ export function evaluateSetup(setup: CamSetup, model: StepModel): EvaluatedSetup
   if (setup.up.kind == 'face') {
     const face = model.faces[setup.up.faceId - 1];
     upVec = face?.normal ? face.normal : [0, 0, 1];
-    const basisTmp = computeBasis(upVec, setup.rotationDeg);
+    const basisTmp = computeBasis(upVec, setup.rotationDeg, setup.tilt);
     if (face) {
       upFaceZ = dot(face.centroid, basisTmp[2]);
     }
@@ -482,7 +547,7 @@ export function evaluateSetup(setup: CamSetup, model: StepModel): EvaluatedSetup
     upVec = axisVector(setup.up.axis);
   }
 
-  const basis = computeBasis(upVec, setup.rotationDeg);
+  const basis = computeBasis(upVec, setup.rotationDeg, setup.tilt);
   const [uX, uY, uZ] = basis;
   const {bounds: modelOriented, maxCylRadius, autoInnerRadius} = collectModelOrientedBounds(model, basis);
   const mMin = modelOriented.min;

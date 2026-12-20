@@ -41,8 +41,10 @@ import {
   removeSetup, } from '../../cam/machiningPlan';
 import {
   CamSetup, cloneSetup, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
-  MAX_SETUPS, TOO_MANY_SETUPS, UpAxis, Vec3, withIndexWcs,
+  MAX_SETUPS, MAX_TILT_DEG, TILT_AXES, tiltDeg, TOO_MANY_SETUPS, UpAxis, Vec3, withIndexWcs,
 } from '../../cam/camSetup';
+import {numberButton} from './common';
+import {NumpadType} from '../numpad';
 import {
   buildContourRequests, cachedSetupVerification, CamGenerateOpResult, generateContourGCode, getCamBridge,
   mismatchedProgramTools, opContextOps, OpSimOutcome, ProgramToolMismatch, programToolsFromRequests, requestKey,
@@ -1725,11 +1727,33 @@ export class StepPanel {
       return b;
     });
 
+    const tiltAxis = setup.tilt?.axis ?? 'X';
+    const tiltValue = tiltDeg(setup);
+    const tiltAxisBtns = TILT_AXES.map(axis => {
+      const b = button(`cam-setup-tilt-${axis.toLowerCase()}`, axis, `Tilt the part about the setup ${axis} axis`,
+          () => this.mutateActiveSetup(s => {
+            s.tilt = {axis, deg: tiltDeg(s)};
+          }), '', setupSegBtnClass);
+      b.dataset.tiltAxis = axis;
+      setToggled(b, tiltAxis == axis);
+      return b;
+    });
+    const tiltBtn = numberButton('cam-setup-tilt-deg', `${Number(tiltValue.toFixed(3))}\u00b0`, NumpadType.FLOAT,
+        () => String(tiltValue), v => {
+          if (Math.abs(v) > MAX_TILT_DEG) return;  // refused: -45..45 ([R179])
+          this.mutateActiveSetup(s => {
+            s.tilt = {axis: s.tilt?.axis ?? 'X', deg: v == 0 ? 0 : v};
+          });
+        }, setupSegBtnClass);
+    setToggled(tiltBtn, tiltValue != 0);
+
     const orientCard = panel('cam-setup-orient', cardClass, [
       panel('', cardHeaderClass, 'Orientation (Z up)'),
       panel('', setupSeg6Class, axisBtns),
       panel('', setupSubLabelClass, 'Rotation about Z'),
       panel('', setupSeg4Class, rotBtns),
+      panel('', setupSubLabelClass, `Tilt (\u00b1${MAX_TILT_DEG}\u00b0, 0 = none)`),
+      panel('cam-setup-tilt', setupSeg3Class, [...tiltAxisBtns, tiltBtn]),
     ]);
 
     // 3. Stock (box / cylinder / tube, auto / fixed, margins / dimensions)

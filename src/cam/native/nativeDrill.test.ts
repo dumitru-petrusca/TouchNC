@@ -64,7 +64,11 @@ class MeshBuilder {
   private vmap = new Map<string, number>();
   private first = 0;
 
+  /** `xf` maps every vertex (e.g. a rotation of the whole part). */
+  constructor(private readonly xf?: (p: V3) => V3) {}
+
   private vert(p: V3): number {
+    if (this.xf) p = this.xf(p);
     const k = `${Math.round(p[0] * 1e6)},${Math.round(p[1] * 1e6)},${Math.round(p[2] * 1e6)}`;
     let i = this.vmap.get(k);
     if (i == undefined) {
@@ -120,8 +124,9 @@ interface PlateHole {
  * bottom faces triangulated around the holes with manifold's `triangulate`, 4 sides, one inward
  * 48-segment cylindrical wall per hole and a flat floor per blind hole. Returns the wall face IDs.
  */
-function makePlate(L: number, W: number, H: number, holes: PlateHole[], segs = 48): { model: StepModel, walls: number[] } {
-  const b = new MeshBuilder();
+function makePlate(L: number, W: number, H: number, holes: PlateHole[], segs = 48,
+                   xf?: (p: V3) => V3): { model: StepModel, walls: number[] } {
+  const b = new MeshBuilder(xf);
   const x0 = -L / 2, x1 = L / 2, y0 = -W / 2, y1 = W / 2;
   const ring = (h: PlateHole, z: number): V3[] => Array.from({length: segs}, (_, i) => {
     const a = (2 * Math.PI * i) / segs;
@@ -745,6 +750,38 @@ describe('nativeDrill ([R149], [E80])', () => {
       }
       expect(validate(setup, stock, [DRILL6], [res]).errors).toEqual([]);
     }
+  });
+
+  test('[E124] [R149] [R179] [R180] holes 10° off vertical are drilled straight down along Z in a setup tilted 10° (G55, no G68)', async () => {
+    const holes: PlateHole[] = [{x: -15, y: 0, r: 3}, {x: 15, y: 0, r: 3}];
+    // the 60 × 30 × 15 plate turned -10° about model Y: hole axes (-sin 10°, 0, cos 10°)
+    const turn = (p: V3): V3 => {
+      const t = -10 * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+      return [c * p[0] + s * p[2], p[1], -s * p[0] + c * p[2]];
+    };
+    const tilted = makePlate(60, 30, 15, holes, 48, turn);
+    const flat = makePlate(60, 30, 15, holes);
+    const {setup, stock} = setupFromModel(tilted.model, {name: 'Setup 2', wcs: 'G55', tilt: {axis: 'Y', deg: 10}});
+    const res = ok(await gen('tilted plate drill', tilted.model, setup, drillOp('drill', tilted.walls), DRILL6));
+    for (const x of [-15, 15]) {
+      expect(plungesAt(res.gcodeLines, x, 0)).toEqual([-16.803]);  // through: -15 - 3/tan(59°), straight down Z
+    }
+    expect(visitOrder(res.gcodeLines)).toHaveLength(2);
+    // the same plunges as the untilted plate in an untilted setup (the visiting order may tie-break differently)
+    const plunges = (lines: string[]) => lines.filter(l => l.startsWith('G1')).sort();
+    const {setup: flatSetup} = setupFromModel(flat.model);
+    const flatRes = ok(await gen('flat plate drill', flat.model, flatSetup, drillOp('drill', flat.walls), DRILL6));
+    expect(plunges(res.gcodeLines)).toEqual(plunges(flatRes.gcodeLines));
+    expect(res.gcodeLines).toHaveLength(flatRes.gcodeLines.length);
+    const {gcode, errors} = validate(setup, stock, [DRILL6], [res]);
+    expect(errors).toEqual([]);
+    expect(gcode).toContain('G0 G55 G17 G21 G40 G90 G94');
+    expect(gcode).not.toMatch(/\bG68\b/);
+
+    // untilted, the same holes lean 10° and are refused (the tilt is what makes them drillable)
+    const {setup: plain} = setupFromModel(tilted.model);
+    const off = await gen('tilted plate untilted setup', tilted.model, plain, drillOp('drill', tilted.walls), DRILL6);
+    expect(errorOf(off)).toContain('covered by the part above it');
   });
 
   test('[R149] refuses outer bosses, solid-centre and covered holes, and non-hole faces/edges with clear errors', async () => {

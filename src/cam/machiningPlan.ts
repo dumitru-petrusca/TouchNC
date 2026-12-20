@@ -5,8 +5,9 @@ import type {StepModel} from '../step/stepModel';
 export {parseToolDimensions};
 import {
   CamSetup, cloneSetup, defaultSetup, describeOrigin, describeUp, evaluateSetup, guessSetupForModel,
-  isRoundStock, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, OriginXY, OriginZ, ROTATION_DEGS, RotationDeg,
-  MAX_SETUPS, STOCK_MODES, STOCK_SHAPES, StockMode, StockShape, TOO_MANY_SETUPS, UP_AXES, UpAxis,
+  isRoundStock, MAX_TILT_DEG, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, OriginXY, OriginZ, ROTATION_DEGS, RotationDeg,
+  MAX_SETUPS, STOCK_MODES, STOCK_SHAPES, StockMode, StockShape, TILT_AXES, TiltAxis, tiltDeg, TOO_MANY_SETUPS,
+  UP_AXES, UpAxis, describeOrientation,
   withIndexWcs,
 } from './camSetup';
 
@@ -592,6 +593,23 @@ function parseRotationDeg(v: unknown): RotationDeg {
   return n as RotationDeg;
 }
 
+function parseTiltAxis(v: unknown): TiltAxis {
+  const s = typeof v == 'string' ? v.trim().replace(/^[+]/, '').toUpperCase() : '';
+  if (!(TILT_AXES as readonly string[]).includes(s)) {
+    throw new Error(`tiltAxis must be one of: ${TILT_AXES.join(', ')}.`);
+  }
+  return s as TiltAxis;
+}
+
+/** Tilt in degrees: any finite number from −45 to 45 ([R179]). */
+export function parseTiltDeg(v: unknown): number {
+  const n = typeof v == 'number' ? v : typeof v == 'string' && v.trim() ? Number(v.replace(/\u00b0/g, '').replace(/\u2212/g, '-')) : NaN;
+  if (!Number.isFinite(n) || Math.abs(n) > MAX_TILT_DEG) {
+    throw new Error(`tiltDeg must be a number from -${MAX_TILT_DEG} to ${MAX_TILT_DEG} degrees.`);
+  }
+  return n == 0 ? 0 : n;
+}
+
 function parseStockShape(v: unknown): StockShape {
   if (typeof v != 'string') throw new Error(`stockShape must be one of: ${STOCK_SHAPES.join(', ')}.`);
   const s = v.trim().toLowerCase();
@@ -674,6 +692,13 @@ export function setSetup(plan: MachiningPlan, args: Record<string, unknown>, env
     }
 
     if (args.rotationDeg !== undefined) base.rotationDeg = parseRotationDeg(args.rotationDeg);
+
+    if (args.tiltAxis !== undefined || args.tiltDeg !== undefined) {
+      const deg = args.tiltDeg !== undefined ? parseTiltDeg(args.tiltDeg) : tiltDeg(base);
+      const axis = args.tiltAxis !== undefined ? parseTiltAxis(args.tiltAxis) : base.tilt?.axis;
+      if (axis == undefined && deg != 0) throw new Error('tiltAxis (X or Y) is required with a non-zero tiltDeg.');
+      base.tilt = {axis: axis ?? 'X', deg};
+    }
 
     const prevShape = base.stock.shape;
     if (args.stockShape !== undefined) base.stock.shape = parseStockShape(args.stockShape);
@@ -808,6 +833,9 @@ export function setupForAgent(setup: CamSetup, model: StepModel | undefined) {
     upAxis: setup.up.kind == 'axis' ? setup.up.axis : null,
     upFaceId: setup.up.kind == 'face' ? setup.up.faceId : null,
     rotationDeg: setup.rotationDeg,
+    tiltAxis: tiltDeg(setup) != 0 ? setup.tilt!.axis : null,
+    tiltDeg: tiltDeg(setup),
+    orientation: describeOrientation(setup),
     stock: {...setup.stock},
     originXY: isRoundStock(setup.stock.shape) ? 'centre' : setup.originXY,
     originZ: setup.up.kind == 'face' ? `Face #${setup.up.faceId}` : setup.originZ,
@@ -846,6 +874,9 @@ export function planForAgent(plan: MachiningPlan) {
       wcs: s.wcs,
       up: describeUp(s),
       rotationDeg: s.rotationDeg,
+      tiltAxis: tiltDeg(s) != 0 ? s.tilt!.axis : null,
+      tiltDeg: tiltDeg(s),
+      orientation: describeOrientation(s),
       stockShape: s.stock.shape,
       zeroAt: describeOrigin(s),
     })),

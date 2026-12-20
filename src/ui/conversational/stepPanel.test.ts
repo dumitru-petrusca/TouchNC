@@ -129,6 +129,7 @@ import {preferences, TAB_PREFERENCES, TAB_PROGRAM} from '../../config/preference
 import {loadGeneratedGCode} from '../program';
 import {preferencesChannel} from '../../events/eventbus';
 import {OcctResult} from '../../step/stepModel';
+import {btnOnClass} from '../commonStyles';
 import {resetOcctLoaderForTests, setStepParserForTests} from '../../step/occtLoader';
 import {sendCommandAndGetStatus} from '../../http/http';
 import {isMeasured, processTools, replaceTools, setCurrentToolOffset, tools} from '../../machine/tools';
@@ -685,6 +686,64 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     // Back edge centre -> face #6 centroid at work X-2.5 Y-5 Z0
     (setupPane.querySelector('[data-origin-xy="back"]') as HTMLButtonElement).click();
     expect(document.getElementById('step-face-info')!.textContent).toContain('CentroidX-2.500 Y-5.000 Z0.000');
+  });
+
+  test('[E123] [R114] [R179] Orientation card Tilt row: X/Y toggle and a numpad \u00b0 field (0 = none, \u00b145), copied by Add setup', async () => {
+    setStepParserForTests(async () => roundedOcctResult);
+    mountCam();
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 3; i++) await flush();
+
+    (document.getElementById('cam-tab-setup') as HTMLButtonElement).click();
+    const byId = (id: string) => document.getElementById(id) as HTMLButtonElement;
+    const isOn = (b: HTMLElement) => b.classList.contains(btnOnClass.name);
+    expect(document.getElementById('cam-setup-orient')!.textContent).toContain('Tilt');
+    expect(byId('cam-setup-tilt-deg').textContent).toBe('0\u00b0');
+    expect(isOn(byId('cam-setup-tilt-x'))).toBe(true);
+    expect(isOn(byId('cam-setup-tilt-deg'))).toBe(false);
+
+    const typeTilt = (keys: string[]) => {
+      byId('cam-setup-tilt-deg').click();
+      const wrap = document.getElementById('numWrap')!;
+      expect(wrap).not.toBeNull();
+      const key = (text: string) => [...wrap.querySelectorAll('button')].find(b => b.textContent == text)!;
+      key('C').click();
+      for (const k of keys) key(k).click();
+      key('Set').click();
+    };
+
+    byId('cam-setup-tilt-y').click();
+    expect(isOn(byId('cam-setup-tilt-y'))).toBe(true);
+    typeTilt(['1', '0']);
+    expect(document.getElementById('numWrap')).toBeNull();
+    expect(byId('cam-setup-tilt-deg').textContent).toBe('10\u00b0');
+    expect(isOn(byId('cam-setup-tilt-deg'))).toBe(true);
+    // the stock follows the tilted frame and the 3D overlay gets the tilted basis
+    expect(document.getElementById('cam-setup-stock')!.textContent).not.toContain('10.00 \u00d7 10.00 \u00d7 10.00 mm');
+    const ev = lastViewer.setSetupOverlay.mock.calls.at(-1)[0];
+    expect(ev.setup.tilt).toEqual({axis: 'Y', deg: 10});
+    expect(ev.basis[2][0]).toBeCloseTo(-Math.sin(10 * Math.PI / 180), 6);
+
+    // out of range is refused; negative decimals are fine
+    typeTilt(['5', '0']);
+    expect(byId('cam-setup-tilt-deg').textContent).toBe('10\u00b0');
+    typeTilt(['1', '2', '.', '5', '+/-']);
+    expect(byId('cam-setup-tilt-deg').textContent).toBe('-12.5\u00b0');
+
+    // Add setup copies the tilt
+    byId('cam-setup-add').click();
+    expect((document.getElementById('cam-setup-select') as HTMLSelectElement).value).toBe('Setup 2');
+    expect(byId('cam-setup-tilt-deg').textContent).toBe('-12.5\u00b0');
+    expect(isOn(byId('cam-setup-tilt-y'))).toBe(true);
+
+    // 0 = no tilt
+    typeTilt(['0']);
+    expect(byId('cam-setup-tilt-deg').textContent).toBe('0\u00b0');
+    expect(document.getElementById('cam-setup-stock')!.textContent).toContain('10.00 \u00d7 10.00 \u00d7 10.00 mm');
   });
 
   test('[E53] [R116] [R115] Generate G-code button shows only in Electron, sends contour plan, and opens Program tab', async () => {

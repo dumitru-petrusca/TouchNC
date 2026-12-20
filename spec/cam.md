@@ -238,9 +238,9 @@
     `stockInnerDiameter = 20`, and origin at `centre, stock top`.
 - [R110] Orientation and origin: up is `+Z`, `−Z` (turned over about X), `+X`, `−X`, `+Y`, `−Y`, or
   a selected planar face, whose outward normal becomes `+Z` and whose plane becomes `Z0`; then a
-  rotation about up of `0°`, `90°`, `180°` or `270°`. The XY origin is a stock corner (`front-left`,
-  `front-right`, `back-left`, `back-right`), an edge centre (`back`, `front`, `left`, `right`: the
-  middle of that stock side; the agent also accepts aliases such as `back-centre`, `centre-back`,
+  rotation about up of `0°`, `90°`, `180°` or `270°`; then an optional free tilt ([R179]). The XY
+  origin is a stock corner (`front-left`, `front-right`, `back-left`, `back-right`), an edge centre
+  (`back`, `front`, `left`, `right`: the middle of that stock side; the agent also accepts aliases such as `back-centre`, `centre-back`,
   `back-middle`, `back-edge`) or `centre` for box stock, and always `centre` for cylinder and tube
   stock. Z0 is the face plane, else `stock top`, `model top` or `stock bottom`.
   The work offset follows the setup's position in the plan: Setup 1 `G54`, 2nd `G55` … 6th `G59`;
@@ -254,9 +254,27 @@
   - [E121] ([R110]): with three setups `G54`, `G55`, `G56`, removing the 2nd gives the old 3rd
     `G55`; adding setups up to six gives the 6th `G59`; adding a 7th, by `Add setup` (disabled) or
     `set_setup`, is refused and changes nothing.
+- [R179] Free tilt: after up and rotation ([R110]) a setup may turn the part by `tilt.deg` (any
+  decimal, `−45°`–`45°`, `0` = none) about its X or Y axis (right-hand rule), as on a sine plate: a
+  direction `(x, y, z)` of the untilted frame becomes `(x·cos + z·sin, y, −x·sin + z·cos)` for `Y`
+  and `(x, y·cos − z·sin, y·sin + z·cos)` for `X`. Stock ([R113], around the tilted model; roughing
+  may cut air), origins, the 3D view ([R111]), work coordinates, both engines' toolpaths, vertical
+  checks (a hole is drillable when its axis is vertical after tilt, [R149]), simulation and
+  gouge/leftover checks all use the tilted frame.
+  - [E122] ([R179], [R113]): with tilt `Y 10°` the model direction `(−sin 10°, 0, cos 10°)` (a hole
+    axis 10° off `+Z`) becomes work `+Z` and a face with normal `(cos 10°, 0, sin 10°)` (an end face
+    slanted 10°) becomes vertical (work `+X`); with tilt `X 10°`, `(0, sin 10°, cos 10°)` becomes
+    `+Z`. A `40 × 20 × 10 mm` block turned `−10°` about model Y gets tight auto box stock
+    `40 × 20 × 10 mm` with tilt `Y 10°`, its end face centroid at work `X20 Y0 Z-5` (`centre`,
+    `stock top`) or `X40 Y10 Z-5` (`front-left`).
+- [R180] A tilted program has no `G68`: the tilt is in the toolpath and the operator clamps the part
+  at that angle. Orientation reads e.g. `+Z · 90° · tilt Y 10°` (zero rotation and tilt omitted).
+  Stored plans without a valid tilt (older plans, out of range) load untilted.
 - [R114] [U69] the `Setup` sub-tab edits the plan's setups: a setup picker, `Add setup` (copies the
   selected one; disabled at six setups) and `Remove`; the picker shows each setup's work offset,
-  e.g. `Setup 2 (G55)`; up axis (`+Z`…`−Y`); rotation; stock shape; `Auto` or fixed size; margins;
+  e.g. `Setup 2 (G55)`; up axis (`+Z`…`−Y`); rotation; tilt (`Tilt` row: an `X`/`Y` toggle and a
+  `°` value button that opens the numpad; `0` = none, values outside `±45°` are refused); stock
+  shape; `Auto` or fixed size; margins;
   origin XY (box stock: a 3×3 grid `Back-left` `Back` `Back-right` / `Left` `Centre` `Right` /
   `Front-left` `Front` `Front-right`; round stock: centre only) and Z (fixed to the face, with a
   hint, when up is a face). It has no button to set a face up; only the agent sets face-up
@@ -268,14 +286,23 @@
   cylinder axis point, in the selected setup.
   - [E49] ([R111]): with [E47]'s setup, selecting face `#6` shows `Work X-2.500 Y0.000 Z0.000`.
 - [R112] The agent edits setups without confirmation: `get_setups`; `set_setup` (create or update by
-  name: up axis or `upFaceId`, rotation, stock shape `box`/`cylinder`/`tube`, size
+  name: up axis or `upFaceId`, rotation, `tiltAxis` (`X`/`Y`) and `tiltDeg` (`−45`–`45`, the tool
+  description says when to use it and that the program has no `G68`), stock shape `box`/`cylinder`/`tube`, size
   including `innerDiameterMm`, margins); `set_origin` (XY corner, edge centre or `centre`, and Z);
   `remove_setup`. Invalid values, unknown IDs, non-planar up faces, a corner or edge-centre origin on
-  cylinder or tube stock, `innerDiameterMm >= diameterMm`, and removing the last setup or one an operation uses
-  return `{ error }` and change nothing. The context summary names each setup and its origin.
+  cylinder or tube stock, `innerDiameterMm >= diameterMm`, a tilt outside `±45°` or a non-zero
+  `tiltDeg` with no tilt axis, and removing the last setup or one an operation uses
+  return `{ error }` and change nothing. The context summary names each setup, its orientation and its origin.
   - [E50] ([R112]): `set_setup {name: "Setup 2", upFaceId: 4}` adds [E48]'s setup;
     `set_origin {setup: "Setup 1", xy: "front-left"}` puts face `#6`'s centroid at work
     `X2.5 Y5 Z0`; `remove_setup "Setup 1"` while an operation uses it returns `{ error }`.
+  - [E123] ([R112], [R180], [R120], [R114]): `set_setup {name: "Setup 2", tiltAxis: "Y", tiltDeg: 10}` gives
+    `get_setups` `tiltAxis: "Y"`, `tiltDeg: 10` and the summary `Setup 2 (G55, up +Z · tilt Y 10°, …)`;
+    `tiltDeg: 50` or `-46` returns `{ error }`; `tiltDeg: -12.5` alone keeps axis `Y`; `Add setup`
+    copies the tilt; a stored tilt `{axis: "Y", deg: 46}` or a plan without `tilt` loads untilted.
+    In the `Setup` tab ([R114]), tapping `Y` then the tilt value and typing `10` shows `10°`
+    (toggled), changes the stock size and redraws the overlay tilted; `50` is refused; `12.5 +/-`
+    gives `-12.5°`; `Add setup` copies it; `0` restores `10.00 × 10.00 × 10.00 mm`.
 
 
 ### CAM persistence

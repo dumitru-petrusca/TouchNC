@@ -2,10 +2,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {buildStepModel, OcctResult, StepModel} from '../step/stepModel';
 import {
-  computeBasis, defaultSetup, describeOriginXY, evaluateSetup, formatStockSize, guessSetupForModel,
+  computeBasis, defaultSetup, describeOrientation, describeOriginXY, evaluateSetup, formatStockSize, guessSetupForModel,
 } from './camSetup';
 import {
-  addOperation, addSetupCopy, emptyPlan, PlanEnvironment, removeSetup, setOrigin, setPlan, setSetup,
+  addOperation, addSetupCopy, emptyPlan, PlanEnvironment, planForAgent, removeSetup, setOrigin, setPlan, setSetup,
+  setupForAgent,
 } from './machiningPlan';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -365,5 +366,141 @@ describe('work offsets by setup position', () => {
     const set7 = setSetup(plan, {name: 'Setup 7'}, env());
     expect(set7.ok).toBe(false);
     expect(plan.setups).toHaveLength(6);
+  });
+});
+
+// ------------------------------------------------------------------ Free tilt ([R179], [E122], [E123])
+
+type V3 = [number, number, number];
+const SIN10 = Math.sin(10 * Math.PI / 180);
+const COS10 = Math.cos(10 * Math.PI / 180);
+const workDir = (basis: [V3, V3, V3], d: V3): V3 =>
+  basis.map(u => u[0] * d[0] + u[1] * d[1] + u[2] * d[2]) as V3;
+const expectVec = (v: V3, want: V3) => want.forEach((w, i) => expect(v[i]).toBeCloseTo(w, 6));
+
+/** L × W × H block (centred in XY, Z in [-H, 0]) with each vertex mapped by `xf`; faces: bottom, top, -Y, +X, +Y, -X. */
+function blockModel(L: number, W: number, H: number, xf: (p: V3) => V3): StepModel {
+  const x0 = -L / 2, x1 = L / 2, y0 = -W / 2, y1 = W / 2, z0 = -H, z1 = 0;
+  const quads: V3[][] = [
+    [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]],
+    [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+    [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+    [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]],
+    [[x1, y1, z0], [x0, y1, z0], [x0, y1, z1], [x1, y1, z1]],
+    [[x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1]],
+  ];
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const faces: Array<{ first: number, last: number }> = [];
+  for (const q of quads) {
+    const base = pos.length / 3;
+    for (const p of q) pos.push(...xf(p));
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    faces.push({first: faces.length * 2, last: faces.length * 2 + 1});
+  }
+  const res: OcctResult = {
+    success: true,
+    meshes: [{
+      name: 'block',
+      brep_faces: faces,
+      attributes: {position: {array: new Float32Array(pos)}},
+      index: {array: new Uint32Array(idx)},
+    }],
+  } as OcctResult;
+  return buildStepModel(res, 'block.step', 'local');
+}
+
+/** Turns a point by `deg` about model Y (right-hand rule). */
+const rotY = (deg: number) => (p: V3): V3 => {
+  const t = deg * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+  return [c * p[0] + s * p[2], p[1], -s * p[0] + c * p[2]];
+};
+
+describe('free setup tilt', () => {
+  test('[E122] [R179] tilt Y 10\u00b0 turns a hole axis 10\u00b0 off +Z to +Z and a 10\u00b0 slanted face vertical; tilt X likewise', () => {
+    const tiltY = computeBasis([0, 0, 1], 0, {axis: 'Y', deg: 10});
+    expectVec(workDir(tiltY, [-SIN10, 0, COS10]), [0, 0, 1]);
+    expectVec(workDir(tiltY, [COS10, 0, SIN10]), [1, 0, 0]);
+    expectVec(workDir(tiltY, [0, 1, 0]), [0, 1, 0]);
+    const tiltX = computeBasis([0, 0, 1], 0, {axis: 'X', deg: 10});
+    expectVec(workDir(tiltX, [0, SIN10, COS10]), [0, 0, 1]);
+    expectVec(workDir(tiltX, [1, 0, 0]), [1, 0, 0]);
+    // negative tilt reverses; 0 or absent tilt is the untilted basis
+    expectVec(workDir(computeBasis([0, 0, 1], 0, {axis: 'Y', deg: -10}), [SIN10, 0, COS10]), [0, 0, 1]);
+    expect(computeBasis([0, 0, 1], 90, {axis: 'X', deg: 0})).toEqual(computeBasis([0, 0, 1], 90));
+    // tilt applies after up and rotation: +Y up, 90\u00b0, tilt Y about the rotated frame's Y
+    const after = computeBasis([0, 1, 0], 90, {axis: 'Y', deg: 10});
+    const plain = computeBasis([0, 1, 0], 90);
+    expectVec(workDir(after, plain[1]), [0, 1, 0]);
+    // right-handed and orthonormal
+    const [x, y, z] = after;
+    const cross: V3 = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+    expectVec(cross, z);
+  });
+
+  test('[E122] [R179] [R113] a block clamped 10\u00b0 off is square again with tilt Y 10\u00b0: tight box stock, vertical end face, axis-aligned work bounds', () => {
+    const model = blockModel(40, 20, 10, rotY(-10));
+    const endFace = model.faces[3]; // +X end face, normal (cos 10\u00b0, 0, sin 10\u00b0)
+    expectVec(endFace.normal as V3, [COS10, 0, SIN10]);
+
+    const untilted = evaluateSetup(defaultSetup('Setup 1'), model);
+    expect(untilted.stockSize[0]).toBeGreaterThan(40.5);
+
+    const setup = {...defaultSetup('Setup 1'), tilt: {axis: 'Y' as const, deg: 10}};
+    const ev = evaluateSetup(setup, model);
+    expect(ev.stockSize[0]).toBeCloseTo(40, 3);
+    expect(ev.stockSize[1]).toBeCloseTo(20, 3);
+    expect(ev.stockSize[2]).toBeCloseTo(10, 3);
+    expectVec(workDir(ev.basis, endFace.normal as V3), [1, 0, 0]);
+    // centre / stock top: the end face centroid is at work X20 Y0 Z-5
+    expectVec(ev.modelToWork(endFace.centroid) as V3, [20, 0, -5]);
+    expectVec(ev.workToModel(ev.modelToWork(endFace.centroid)) as V3, endFace.centroid as V3);
+    // origins still pick the stock box of the tilted frame
+    const fl = evaluateSetup({...setup, originXY: 'front-left'}, model);
+    expectVec(fl.modelToWork(endFace.centroid) as V3, [40, 10, -5]);
+
+    // rounded cube tilted Y 10\u00b0: the top face normal leans toward +X
+    const cubeEv = evaluateSetup({...defaultSetup('Setup 1'), tilt: {axis: 'Y', deg: 10}}, roundedModel);
+    expectVec(workDir(cubeEv.basis, roundedModel.faces[5].normal as V3), [SIN10, 0, COS10]);
+  });
+
+  test('[E123] [R112] [R180] [R179] set_setup tiltAxis/tiltDeg round-trip, \u00b145\u00b0 limit, Add setup copies the tilt, orientation text', () => {
+    const plan = emptyPlan(roundedModel);
+    const res = setSetup(plan, {name: 'Setup 1', tiltAxis: 'Y', tiltDeg: 10}, env());
+    if (!res.ok) throw new Error(res.error);
+    expect(res.setup!.tilt).toEqual({axis: 'Y', deg: 10});
+    const agent = setupForAgent(res.setup!, roundedModel);
+    expect(agent.tiltAxis).toBe('Y');
+    expect(agent.tiltDeg).toBe(10);
+    expect(agent.orientation).toBe('+Z \u00b7 tilt Y 10\u00b0');
+    expect(planForAgent(res.plan).setups[0]).toMatchObject({tiltAxis: 'Y', tiltDeg: 10});
+
+    // decimals and rotation; tiltDeg alone keeps the axis
+    const dec = setSetup(res.plan, {name: 'Setup 1', tiltDeg: -12.5, rotationDeg: 90}, env());
+    if (!dec.ok) throw new Error(dec.error);
+    expect(dec.setup!.tilt).toEqual({axis: 'Y', deg: -12.5});
+    expect(describeOrientation(dec.setup!)).toBe('+Z \u00b7 90\u00b0 \u00b7 tilt Y -12.5\u00b0');
+
+    // out of range, bad axis, or a non-zero tilt without an axis are refused and change nothing
+    for (const args of [{tiltDeg: 45.5}, {tiltDeg: -46}, {tiltDeg: 'abc'}, {tiltAxis: 'Z'}]) {
+      const bad = setSetup(dec.plan, {name: 'Setup 1', ...args}, env());
+      expect(bad.ok).toBe(false);
+    }
+    const noAxis = setSetup(plan, {name: 'Setup 1', tiltDeg: 5}, env());
+    expect(noAxis.ok).toBe(false);
+    if (!noAxis.ok) expect(noAxis.error).toContain('tiltAxis');
+    expect(setSetup(plan, {name: 'Setup 1', tiltAxis: 'X', tiltDeg: 45}, env()).ok).toBe(true);
+
+    // zero tilt: no tilt text
+    const zero = setSetup(dec.plan, {name: 'Setup 1', tiltDeg: 0}, env());
+    if (!zero.ok) throw new Error(zero.error);
+    expect(describeOrientation(zero.setup!)).toBe('+Z \u00b7 90\u00b0');
+    expect(setupForAgent(zero.setup!, roundedModel).tiltDeg).toBe(0);
+
+    // Add setup copies the tilt (a deep copy)
+    const added = addSetupCopy(dec.plan, 'Setup 1');
+    if (!added.ok) throw new Error(added.error);
+    expect(added.setup!.tilt).toEqual({axis: 'Y', deg: -12.5});
+    expect(added.setup!.tilt).not.toBe(dec.setup!.tilt);
   });
 });

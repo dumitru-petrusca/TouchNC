@@ -1,7 +1,8 @@
 import type {StepModel, StepSource} from '../step/stepModel';
 import {
-  CamSetup, CamStock, isRoundStock, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, OriginXY, OriginZ,
-  ROTATION_DEGS, RotationDeg, STOCK_MODES, STOCK_SHAPES, StockMode, StockShape, UP_AXES, UpAxis,
+  CamSetup, CamStock, isRoundStock, MAX_TILT_DEG, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, OriginXY, OriginZ,
+  ROTATION_DEGS, RotationDeg, SetupTilt, STOCK_MODES, STOCK_SHAPES, StockMode, StockShape, TILT_AXES, TiltAxis,
+  UP_AXES, UpAxis,
   MAX_SETUPS, wcsForIndex,
 } from './camSetup';
 import {
@@ -91,6 +92,16 @@ function sanitizeSetup(raw: unknown, model: StepModel): CamSetup | undefined {
       && (ROTATION_DEGS as readonly number[]).includes(r.rotationDeg)
       ? r.rotationDeg as RotationDeg : 0;
 
+  // free tilt ([R180]): plans saved before tilt existed, or with an invalid tilt, load untilted
+  let tilt: SetupTilt | undefined;
+  if (r.tilt && typeof r.tilt == 'object') {
+    const t = r.tilt as Record<string, unknown>;
+    if (typeof t.axis == 'string' && (TILT_AXES as readonly string[]).includes(t.axis)
+        && typeof t.deg == 'number' && Number.isFinite(t.deg) && Math.abs(t.deg) <= MAX_TILT_DEG) {
+      tilt = {axis: t.axis as TiltAxis, deg: t.deg};
+    }
+  }
+
   const rs = (r.stock && typeof r.stock == 'object' ? r.stock : {}) as Record<string, unknown>;
   const shape: StockShape = typeof rs.shape == 'string' && (STOCK_SHAPES as readonly string[]).includes(rs.shape)
       ? rs.shape as StockShape : 'box';
@@ -117,7 +128,7 @@ function sanitizeSetup(raw: unknown, model: StepModel): CamSetup | undefined {
   const originZ: OriginZ = typeof r.originZ == 'string' && (ORIGIN_Z_OPTIONS as readonly string[]).includes(r.originZ)
       ? r.originZ as OriginZ : 'stock-top';
 
-  return {name, wcs, up, rotationDeg, stock, originXY, originZ};
+  return {name, wcs, up, rotationDeg, ...(tilt ? {tilt} : {}), stock, originXY, originZ};
 }
 
 function sanitizeTool(raw: unknown): PlanTool | undefined {
