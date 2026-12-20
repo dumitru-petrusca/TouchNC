@@ -241,22 +241,8 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
   test('[E149] [R210] [R200] a contour on a turned block steps from its edge, not the turned stock top: 2 rough passes, 1 finish pass', async () => {
     // a 40 × 20 × 10 block whose -X end slants 10° inwards towards the top; tilting it makes that end vertical
     const model = slantedBlockModel(40, 20, 10, 10);
-    const face = model.faces[4];  // the slanted end
-    const edge = model.edges.find(e => e.faceIds.includes(1) && e.faceIds.includes(5))!;
-    let plan = emptyPlan(model);
-    for (const deg of [10, -10]) {
-      plan = ok(setSetup(plan, {name: 'Setup 1', tiltAxis: 'Y', tiltDeg: deg}, env(model))).plan;
-      const ev = evaluateSetup(plan.setups[0], model, plan.stock);
-      const n = face.normal!;
-      if (Math.abs(ev.basis[2][0] * n[0] + ev.basis[2][1] * n[1] + ev.basis[2][2] * n[2]) < 1e-6) break;
-    }
     const height = 10 / Math.cos(10 * Math.PI / 180);
-    plan = ok(setPlan(plan, {name: 'Slant', operations: [
-      {type: 'contour', name: 'Rough', setup: 'Setup 1', toolDescription: '3mm flat 2FL', side: 'outside',
-        edgeIds: [edge.id], depthMm: 9, stepdownMm: 4.5, stockToLeaveMm: 0.2},
-      {type: 'contour', name: 'Finish', setup: 'Setup 1', toolDescription: '3mm flat 2FL', side: 'outside',
-        edgeIds: [edge.id], depthMm: height, stepdownMm: height},
-    ]}, env(model))).plan;
+    const plan = slantedEndPlan(model, height);
     const sim = await simulatePlanOperations(plan, plan.operations, model, bytes, {engine: 'native'});
     if (!sim.ok) throw new Error(sim.error);
     const plunges = (op: string) => {
@@ -268,6 +254,50 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
     expect(top - edgeTop).toBeGreaterThan(5);  // the turned stock box top is far above the edge
     expect(plunges('Rough').map(z => +(edgeTop - z).toFixed(2))).toEqual([4.5, 9]);
     expect(plunges('Finish')).toHaveLength(1);
+  });
+
+  test('[E150] [R211] a contour on a turned block rapids to 1 mm above the material at its entry and feeds only from there; a plain block keeps the stock-top clearance', async () => {
+    const model = slantedBlockModel(40, 20, 10, 10);
+    const height = 10 / Math.cos(10 * Math.PI / 180);
+    const plan = slantedEndPlan(model, height);
+    const sim = await simulatePlanOperations(plan, plan.operations, model, bytes, {engine: 'native'});
+    if (!sim.ok) throw new Error(sim.error);
+    const top = sim.evalSetup.workStockBounds.max[2];
+    /** Per feed plunge (`G1 Z…` alone): the height it starts from and its depth. */
+    const plunges = (gcode: string) => {
+      const out: Array<{ from: number, to: number }> = [];
+      let z = Infinity;
+      for (const l of gcode.split('\n')) {
+        const m = /^G([01]) .*Z(-?[\d.]+)/.exec(l);
+        if (!m) continue;
+        const nz = Number(m[2]);
+        if (m[1] == '1' && /^G1 Z/.test(l) && nz < z) out.push({from: z, to: nz});
+        z = nz;
+      }
+      return out;
+    };
+    const p = plunges(sim.gcode);
+    expect(p).toHaveLength(3);  // 2 rough passes and 1 finish pass
+    for (const {from, to} of p) {
+      expect(from - to).toBeCloseTo(1, 3);  // fed for 1 mm only: the entry is in the air beside the block
+      expect(from).toBeLessThan(top - 1);   // the rapid went below the stock box top
+    }
+    expect(sim.warnings.filter(w => /rapid/.test(w))).toEqual([]);  // rapids in the air are not cuts
+    const grid = await simulateGrid(sim.gcodeModel, sim.stockBox, {loads: false});
+    expect(grid.warnings.filter(w => /rapid/.test(w))).toEqual([]);
+
+    // a plain (untilted) block: the plunge still feeds from 1 mm above the stock top (FreeCAD parity)
+    const flat = blockModel(40, 20, 10);
+    let flatPlan = emptyPlan(flat);
+    const edge = flat.edges.find(e => e.faceIds.includes(1) && e.faceIds.includes(5))!;
+    flatPlan = ok(setPlan(flatPlan, {name: 'Flat', operations: [
+      {type: 'contour', name: 'Edge', setup: 'Setup 1', toolDescription: '3mm flat 2FL', side: 'outside',
+        edgeIds: [edge.id], depthMm: 4, stepdownMm: 4},
+    ]}, env(flat))).plan;
+    const flatSim = await simulatePlanOperations(flatPlan, flatPlan.operations, flat, bytes, {engine: 'native'});
+    if (!flatSim.ok) throw new Error(flatSim.error);
+    const flatTop = flatSim.evalSetup.workStockBounds.max[2];
+    expect(plunges(flatSim.gcode).map(q => +q.from.toFixed(3))).toEqual([+(flatTop + 1).toFixed(3)]);
   });
 
   describe('chain of setups with a scripted bridge', () => {
@@ -433,6 +463,26 @@ function slotsGCode(ys: number[], type = 'FLAT', d = 3): string {
 }
 
 /** A raster over the request's whole stock bounds at depth `z` (work coordinates) with a Ø3 flat end mill. */
+/** A slanted-end block tilted so its end is vertical, with a rough and a finish contour on the end's top edge ([E149]). */
+function slantedEndPlan(model: StepModel, height: number): MachiningPlan {
+  const face = model.faces[4];  // the slanted end
+  const edge = model.edges.find(e => e.faceIds.includes(1) && e.faceIds.includes(5))!;
+  let plan = emptyPlan(model);
+  for (const deg of [10, -10]) {
+    plan = ok(setSetup(plan, {name: 'Setup 1', tiltAxis: 'Y', tiltDeg: deg}, env(model))).plan;
+    const ev = evaluateSetup(plan.setups[0], model, plan.stock);
+    const n = face.normal!;
+    if (Math.abs(ev.basis[2][0] * n[0] + ev.basis[2][1] * n[1] + ev.basis[2][2] * n[2]) < 1e-6) break;
+  }
+  plan = ok(setPlan(plan, {name: 'Slant', operations: [
+    {type: 'contour', name: 'Rough', setup: 'Setup 1', toolDescription: '3mm flat 2FL', side: 'outside',
+      edgeIds: [edge.id], depthMm: 9, stepdownMm: 4.5, stockToLeaveMm: 0.2},
+    {type: 'contour', name: 'Finish', setup: 'Setup 1', toolDescription: '3mm flat 2FL', side: 'outside',
+      edgeIds: [edge.id], depthMm: height, stepdownMm: height},
+  ]}, env(model))).plan;
+  return plan;
+}
+
 function rasterGCode(req: CamGenerateRequest, z: number): string {
   const {min, max} = req.setup.workStockBounds;
   const lines = ['(TOOL T2 TYPE=FLAT D=3.000)', 'G21 G90 G54', 'M3 S12000', `G0 Z${max[2] + 5}`, `G0 X${min[0] - 2} Y${min[1]}`,

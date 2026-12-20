@@ -65,6 +65,8 @@ export interface GridOutput {
   maxDepth: number
   /** Per segment: 1 when its shank passed through stock above the flutes. */
   shankHits: Uint8Array
+  /** Per segment: 1 when it removed material. */
+  segCut?: Uint8Array
   /** With segMove / moveSec: per move the removed volume (mm³) and the deepest cell drop (mm). */
   moveVolume?: Float64Array
   moveDepth?: Float32Array
@@ -97,6 +99,7 @@ export function buildGridInput(model: GCodeModel, stock: StockBox, cell = gridCe
   const warnings: string[] = [];
   const undercut = new Set<string>();  // narrow-neck tools that cut: the grid cannot show their undercut
   let rapidCuts = 0;
+  const rapidMoves = new Set<number>();  // rapids below the stock top
   let minZ = Infinity;
   const tol = Math.min(0.01, cell / 4);
   model.moves.forEach((m, moveIndex) => {
@@ -107,6 +110,7 @@ export function buildGridInput(model: GCodeModel, stock: StockBox, cell = gridCe
     const sideways = !!m.arc || Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-6;
     if (m.kind == MoveKind.Rapid && (sideways || m.z1 < m.z0)) {
       rapidCuts++;
+      rapidMoves.add(moveIndex);
     }
     const t = m.tool;
     const shape = t.shape == 'ball' ? 1 : t.shape == 'v' ? 2 : t.shape == 'bull' ? 3 : 0;
@@ -145,8 +149,10 @@ export function buildGridInput(model: GCodeModel, stock: StockBox, cell = gridCe
       push(m.x0, m.y0, m.z0, m.x1, m.y1, m.z1);
     }
   });
-  if (rapidCuts > 0) {
-    warnings.push(`${rapidCuts} rapid move${rapidCuts > 1 ? 's' : ''} (G0) cut into the stock`);
+  // with in-process stock, a rapid below the top is a problem only where it removes material: counted
+  // after the simulation ([R211])
+  if (rapidCuts > 0 && !stock.startTop) {
+    warnings.push(rapidWarning(rapidCuts));
   }
   if (minZ < stock.bottom - 1e-3) {
     warnings.push(`Cuts go ${(stock.bottom - minZ).toFixed(2)} mm below the bottom of the stock`);
@@ -165,8 +171,10 @@ export function buildGridInput(model: GCodeModel, stock: StockBox, cell = gridCe
     },
   };
   const issues: SimIssue[] = [...undercut].map(tool => ({message: `3D simulation does not show the undercut cut by ${tool}`, lines: []}));
-  return {input, warnings, segMoves, issues};
+  return {input, warnings, segMoves, issues, rapidMoves};
 }
+
+const rapidWarning = (n: number) => `${n} rapid move${n > 1 ? 's' : ''} (G0) cut into the stock`;
 
 /** The stock's starting heights ([R198]) sampled at the grid points of a grid over `stock`. */
 function startHeights(stock: StockBox, nx: number, ny: number, cell: number): Float32Array {
@@ -232,6 +240,7 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
   // the lower surface of the material under each point: cuts stop there ([R209])
   const fl = inp.floor && inp.floor.length == nx * ny ? inp.floor : undefined;
   const hits = new Uint8Array(segs.length / 6);
+  const segCut = new Uint8Array(segs.length / 6);
 
   // cutting load ([R160]): the volume each move removes (the drop of the cells it lowers) and its
   // deepest drop
@@ -427,6 +436,9 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
             if (dh > sd) {
               sd = dh;
             }
+          }
+          if (nz < h[idx] - 1e-6) {
+            segCut[s] = 1;
           }
           h[idx] = nz;
         }
@@ -658,7 +670,7 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
         tri(t0, t1, b1);
       }
       if (fl) {  // the floor grid is the underside
-        return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, ...loads};
+        return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, segCut, ...loads};
       }
       const outer = bottomRing(rad), hole = bottomRing(irad);
       for (let k = 0; k < nRim; k++) {
@@ -666,10 +678,10 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
         tri(o0, i0, i1);
         tri(o0, i1, o1);
       }
-      return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, ...loads};
+      return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, segCut, ...loads};
     }
     if (fl) {  // the floor grid is the underside
-      return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, ...loads};
+      return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, segCut, ...loads};
     }
     const center = vNext++;
     positions.set([rcx, rcy, bottom], 3 * center);
@@ -679,7 +691,7 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
     for (let k = 0; k < nRim; k++) {
       tri(center, ring + (k + 1) % nRim, ring + k);
     }
-    return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, ...loads};
+    return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, segCut, ...loads};
   }
   const range = (n: number, f: (k: number) => number) => Array.from({length: n}, (_, k) => f(k));
   side(range(nx, i => i), 0, -1);                                  // y = y0, facing -Y
@@ -687,7 +699,7 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
   side(range(nx, i => (ny - 1) * nx + nx - 1 - i), 0, 1);          // y = y1, facing +Y
   side(range(ny, j => (ny - 1 - j) * nx), -1, 0);                  // x = x0, facing -X
   if (fl) {  // the floor grid is the underside
-    return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, ...loads};
+    return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, segCut, ...loads};
   }
   // bottom face
   const corners = [0, nx - 1, nx * ny - 1, (ny - 1) * nx];
@@ -703,7 +715,7 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
   tri(bc[0], bc[2], bc[1]);
   tri(bc[0], bc[3], bc[2]);
 
-  return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, ...loads};
+  return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, segCut, ...loads};
 }
 
 let activeWorker: Worker | undefined;
@@ -714,7 +726,7 @@ function runInWorker(input: GridInput, onProgress?: (fraction: number) => void):
 self.onmessage = (e) => {
   const r = computeHeightGrid(e.data, p => self.postMessage({progress: p}, []));
   const loads = r.moveVolume ? [r.moveVolume.buffer, r.moveDepth.buffer] : [];
-  self.postMessage(r, [r.positions.buffer, r.normals.buffer, r.colors.buffer, r.index.buffer, r.shankHits.buffer, ...loads]);
+  self.postMessage(r, [r.positions.buffer, r.normals.buffer, r.colors.buffer, r.index.buffer, r.shankHits.buffer, r.segCut.buffer, ...loads]);
 };`;
   const url = URL.createObjectURL(new Blob([src], {type: 'text/javascript'}));
   return new Promise((resolve, reject) => {
@@ -781,7 +793,7 @@ export async function simulateGrid(model: GCodeModel, stock: StockBox, options: 
     }
     return b;
   };
-  const {input, warnings, segMoves, issues} = build();
+  const {input, warnings, segMoves, issues, rapidMoves} = build();
   let out: GridOutput;
   if (typeof Worker != 'undefined') {
     try {
@@ -794,6 +806,13 @@ export async function simulateGrid(model: GCodeModel, stock: StockBox, options: 
     out = computeHeightGrid(input, options.onProgress);
   }
   options.onProgress?.(1);
+  if (stock.startTop && rapidMoves.size > 0 && out.segCut) {
+    const cut = new Set<number>();
+    out.segCut.forEach((c, k) => {
+      if (c && rapidMoves.has(segMoves[k])) cut.add(segMoves[k]);
+    });
+    if (cut.size > 0) warnings.push(rapidWarning(cut.size));
+  }
   const blockVolume = out.startVolume ?? stockVolume(stock);
   const load = out.moveVolume ? buildMoveLoads(model, out.moveVolume, seconds, material, out.moveDepth) : undefined;
   return {

@@ -1,6 +1,6 @@
 import type {CrossSection, ManifoldToplevel, SimplePolygon} from 'manifold-3d';
 import type {StepEdge, StepFace, StepModel, StepPart} from '../../step/stepModel';
-import type {StartSolidMesh} from './nativeStartSolid';
+import {solidTopNear, StartSolidMesh} from './nativeStartSolid';
 import {loadManifold} from '../../toolpath/stockSim';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
 import type {Vec3} from '../camSetup';
@@ -1113,6 +1113,9 @@ export function estimateLinesCycleTime(lines: string[], rapidMmPerMin = 5000): s
   return formatCycleTime(sec);
 }
 
+/** A rapid descent below the stock top stays rapid this far (mm) above a starting solid's material ([R211]). */
+const RAPID_CLEARANCE = 0.5;
+
 /**
  * Assembles one or more native operation bodies into a complete FluidNC program matching
  * `scripts/touchnc_cam_post.py`'s FluidPost layout ([R116], [R154]).
@@ -1121,6 +1124,7 @@ export function assembleNativeProgram(
   setup: CamGenerateSetupPayload,
   tools: CamGenerateToolPayload[],
   ops: NativeOpSuccess[],
+  startSolid?: StartSolidMesh,
 ): string {
   const toolByNum = new Map(tools.map(t => [t.number, t]));
   const stockTop = setup.workStockBounds.max[2];
@@ -1193,9 +1197,16 @@ export function assembleNativeProgram(
       if (/^G0?0\b/.test(s)) {
         const nx = w.X ?? posX, ny = w.Y ?? posY, nz = w.Z ?? posZ;
         const sameXY = Math.abs(nx - posX) < 1e-6 && Math.abs(ny - posY) < 1e-6;
+        // with a starting solid, a straight-down rapid that stops clear of its material under the
+        // tool stays rapid ([R211])
+        const clearDescent = (): boolean => {
+          if (!startSolid || !sameXY || nz >= posZ) return false;
+          const r = (tool?.diameterMm ?? 0) / 2;
+          return nz >= solidTopNear(startSolid, [{pts: [[nx, ny]], closed: false}], Math.max(r, 0.01)) + RAPID_CLEARANCE;
+        };
         if (sameXY && nz >= posZ - 1e-6) {
           // pure upward retract stays rapid
-        } else if (nz < stockTop - 1e-6 && lastFeed) {
+        } else if (nz < stockTop - 1e-6 && lastFeed && !clearDescent()) {
           s = 'G1' + s.replace(/^G0?0/, '') + (w.F == undefined ? ` F${fmt(lastFeed)}` : '');
         } else if (posZ < stockTop - 1e-6 && !sameXY && nz >= stockTop - 1e-6) {
           out.push(`G0 Z${fmt(nz)}`);

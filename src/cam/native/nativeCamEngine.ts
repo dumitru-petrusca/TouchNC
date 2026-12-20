@@ -221,7 +221,7 @@ export async function generateNativeRequest(
     };
   }
 
-  const gcode = assembleNativeProgram(req.setup, req.tools, okOps);
+  const gcode = assembleNativeProgram(req.setup, req.tools, okOps, req.startSolid);
   let gouge: CamGougeReport | undefined;
   let leftover: CamLeftoverReport | undefined;
   if (needChecks) {
@@ -447,6 +447,6 @@ export async function generateHybridRequest(
     };
   }
 
-  const gcode = assembleNativeProgram(req.setup, req.tools, orderedOk);
+  const gcode = assembleNativeProgram(req.setup, req.tools, orderedOk, req.startSolid);
   return {ok: true, gcode, operations: orderedResults, seconds};
 }

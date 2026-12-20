@@ -135,6 +135,17 @@ interface Footprint {
   polygon: SimplePolygon
 }
 
+/** Whether a footprint swept from its deepest Z up to `top` meets the solid `start`. */
+function reachesSolid(wasm: ManifoldToplevel, start: Manifold, f: Footprint, top: number): boolean {
+  if (!(top - f.z > 1e-6)) return false;
+  const cs = new wasm.CrossSection([f.polygon], 'Positive');
+  const prism = cs.extrude(top - f.z).translate([0, 0, f.z]);
+  const meet = prism.intersect(start);
+  const hit = !meet.isEmpty() && meet.volume() > 1e-6;
+  for (const o of [meet, prism, cs]) o.delete();
+  return hit;
+}
+
 /** Splits a move into footprints, each with the deepest and highest Z it reaches; `R` is the radius
  *  of the swept disc (the tool's by default). */
 export function footprints(m: Move, top: number, tol: number, rampStep: number, out: Footprint[],
@@ -341,8 +352,9 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
       }
       // a rapid is a problem when it moves sideways or down inside the stock; retracts are fine
       const sideways = Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-6 || m.arc;
-      if (m.kind == 0 && fps.length > before && (sideways || m.z1 < m.z0)) {
-        rapidCuts++;
+      if (m.kind == 0 && fps.length > before && (sideways || m.z1 < m.z0)
+          && (!options.start || fps.slice(before).some(f => reachesSolid(wasm, options.start!, f, stock.top)))) {
+        rapidCuts++;  // with a starting solid, only where it reaches the solid's material ([R211])
       }
       const fl = m.tool.fluteLength;
       let shankInStock = false;

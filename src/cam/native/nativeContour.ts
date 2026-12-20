@@ -349,8 +349,9 @@ class ContourEmitter {
     }
   }
 
-  rapidDownToClearance(): void {
-    const cz = round3(this.clearZ);
+  /** Rapids down to the clearance height, or to `z` when given (never above where the tool is). */
+  rapidDownToClearance(z = this.clearZ): void {
+    const cz = round3(Math.min(z, this.clearZ));
     if (this.z > cz + 1e-4) {
       this.lines.push(`G0 Z${fmt(cz)}`);
       this.z = cz;
@@ -681,6 +682,9 @@ function computeDepths(
     ...(target != undefined ? {refTop} : {}),
   };
 }
+
+/** Height (mm) above the starting solid's material at a plunge where the feed starts ([R211]). */
+const ENTRY_CLEARANCE = 1.0;
 
 /** FreeCAD `depth_params` fixed steps: `start − k·stepdown` down to the final depth (smaller last step). */
 function zLevels(startZ: number, finalZ: number, stepdown: number): number[] {
@@ -1845,6 +1849,13 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
     const registerCut = (pts: Pt2[], closed: boolean, z: number) => {
       if (pts.length >= 2) cutPaths.push({z, pts, closed, bb: ringBBox(pts)});
     };
+    // With a starting solid the plunge rapids to ENTRY_CLEARANCE above the material under the tool at
+    // the entry (or above the plunge depth when there is none), not to the stock box top ([R211])
+    const entryClearance = (target: Pt2, zDescend: number): number => {
+      if (!input.startSolid) return clearZ;
+      const top = solidTopNear(input.startSolid, [{pts: [target as [number, number]], closed: false}], R);
+      return Math.max(zDescend, top) + ENTRY_CLEARANCE;
+    };
     const goTo = (target: Pt2, zDescend: number) => {
       const cur: Pt2 = [emitter.x, emitter.y];
       if (
@@ -1856,7 +1867,7 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
       }
       emitter.retract();
       emitter.rapidXY(target[0], target[1]);
-      emitter.rapidDownToClearance();
+      emitter.rapidDownToClearance(entryClearance(target, zDescend));
       emitter.feedZ(zDescend, plungeFeed);
     };
     const tanRamp = Math.tan((RAMP_ANGLE_DEG * Math.PI) / 180);
