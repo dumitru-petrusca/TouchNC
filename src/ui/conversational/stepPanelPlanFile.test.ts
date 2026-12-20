@@ -1,6 +1,7 @@
 /**
- * DOM tests for the CAM plan embedded in the STEP file ([R136]-[R145]): loading, tool matching,
- * saving back to local and SD files, the Electron close handshake and the browser Download.
+ * DOM tests for the CAM plan file next to the STEP file ([R240]-[R248], [R138]-[R145], [R176],
+ * [R177]): loading (plan file, legacy block), tool matching, saving to local, SD and Dropbox plan
+ * files, re-matching a changed model, the Electron close handshake and the browser Download.
  */
 
 jest.mock('../../step/stepViewer3d', () => {
@@ -89,8 +90,10 @@ import {currentState} from '../../machine/machine';
 import {State, StatusReportEvent, statusReportChannel} from '../../events/eventbus';
 import {emptyPlan, MachiningPlan, setPlan} from '../../cam/machiningPlan';
 import {buildCamDocument, embedCamDocument, EmbeddedTool} from '../../cam/camEmbed';
-import {embedCamBlock, stripCamBlock} from '../../cam/stepCamBlock';
+import {embedCamBlock} from '../../cam/stepCamBlock';
 import {SESSION_FLAG_KEY, stepFingerprint} from '../../cam/camStorage';
+import {buildPlanFileDocument, encodePlanFile, utf8Decode} from '../../cam/camPlanDoc';
+import {contentHash} from '../../cam/camPlanFile';
 import {dropbox} from '../../fs/dropboxdialog';
 
 const dbx = dropbox as unknown as Record<'connected' | 'download' | 'upload' | 'getMetadata', jest.Mock>;
@@ -142,13 +145,52 @@ function mountCam() {
   return page;
 }
 
-async function loadLocal(bytes: Uint8Array, name = 'rounded-cube.step') {
-  const input = document.getElementById('step-file-input') as HTMLInputElement;
+function fileOf(bytes: Uint8Array, name: string): File {
   const file = new File([bytes as BlobPart], name);
   Object.defineProperty(file, 'arrayBuffer', {value: async () => bytes.slice().buffer});
-  Object.defineProperty(input, 'files', {value: [file], configurable: true});
+  return file;
+}
+
+/** Picks files in `Open Local…` (the STEP file, optionally with its plan file). */
+async function loadLocal(bytes: Uint8Array, name = 'rounded-cube.step', plan?: { bytes: Uint8Array, name: string }) {
+  const input = document.getElementById('step-file-input') as HTMLInputElement;
+  const files = [fileOf(bytes, name), ...(plan ? [fileOf(plan.bytes, plan.name)] : [])];
+  Object.defineProperty(input, 'files', {value: files, configurable: true});
   input.dispatchEvent(new Event('change'));
   await settle();
+}
+
+const roundedModel = () => buildStepModel(rounded, 'rounded-cube.step', 'local');
+/** The plan file of `p` on the rounded cube. */
+const planFileOf = (p: MachiningPlan, tools: EmbeddedTool[] = []) =>
+  encodePlanFile(buildPlanFileDocument(p, p.setups[0].name, 'rounded-cube.step', tools, roundedModel()));
+const text = (b: Uint8Array) => utf8Decode(b);
+
+/** An Electron bridge with local plan files in `files` (path -> text) and the close handler. */
+function electronBridge(files: Map<string, string>, stepPath = '/cad/rounded-cube.step') {
+  const bridge: Record<string, any> & { flushBeforeClose?: () => Promise<void> } = {
+    flushBeforeClose: undefined,
+    grantFile: jest.fn(async () => stepPath),
+    readPlan: jest.fn(async (p: string) => {
+      const planPath = p.replace(/\.[^./]+$/, '.touchnc');
+      return {ok: true, path: planPath, text: files.get(planPath) ?? null};
+    }),
+    writePlan: jest.fn(async (p: string, t: string, expected: string) => {
+      const cur = files.get(p);
+      const matches = expected == '*' || (expected == '?' ? cur == undefined
+          : (cur == undefined ? '' : contentHash(Uint8Array.from(Buffer.from(cur, 'utf8')))) == expected);
+      const dest = matches ? p : p.replace(/\.touchnc$/, ' (conflicted copy).touchnc');
+      files.set(dest, t);
+      return {ok: true, path: dest, diverted: !matches};
+    }),
+    saveSession: jest.fn(async (_s: any) => true),
+    loadSession: jest.fn(async () => null),
+    clearSession: jest.fn(async () => true),
+    onFlushBeforeClose: jest.fn((h: () => Promise<void>): void => {
+      bridge.flushBeforeClose = h;
+    }),
+  };
+  return bridge;
 }
 
 /** A plan on the rounded cube using `toolNumber` (named `toolName`) in two operations. */
@@ -177,10 +219,10 @@ function readBlob(blob: Blob): Promise<Uint8Array> {
   });
 }
 
-describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
-  test('[R138] [R144] [R120] an embedded plan loads from the STEP file; a browser-local file offers Download with the current plan embedded', async () => {
+describe('CAM plan file next to the STEP file (stepPanel.ts)', () => {
+  test('[R242] [R144] [R120] in a browser a .touchnc picked with the STEP file is its plan; Download gives <stem>.touchnc with the current plan', async () => {
     mountCam();
-    await loadLocal(embedded());
+    await loadLocal(ROUNDED, 'rounded-cube.step', {bytes: planFileOf(plan(3, BALL.name, {type: 'BALL', diameterMm: 6, flutes: 2})), name: 'rounded-cube.touchnc'});
     expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(2);
     expect(document.getElementById('cam-plan-pane')!.textContent).toContain('Ball pocket');
     expect(localStorage.getItem('touchnc.cam.plans')).toBeNull();
@@ -188,26 +230,42 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     const download = document.getElementById('step-download') as HTMLButtonElement;
     expect(download.style.display).toBe('');
     let blob: Blob | undefined;
+    let anchor: HTMLAnchorElement | undefined;
     (URL as any).createObjectURL = jest.fn((b: Blob) => {
       blob = b;
       return 'blob:x';
     });
     (URL as any).revokeObjectURL = jest.fn();
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      anchor = this;
+    });
     download.click();
-    const bytes = await readBlob(blob!);
-    expect(latin1(bytes)).toContain('/* TOUCHNC-CAM v1');
-    expect(latin1(bytes).replace(/\r?\n/g, '')).toContain('"name":"Ball pocket"');
-    expect(Buffer.from(stripCamBlock(bytes)).equals(Buffer.from(ROUNDED))).toBe(true);
+    click.mockRestore();
+    expect(anchor!.download).toBe('rounded-cube.touchnc');
+    const doc = JSON.parse(text(await readBlob(blob!)));
+    expect(doc).toMatchObject({format: 'touchnc-plan', version: 1, stepFile: 'rounded-cube.step'});
+    expect(doc.plan.operations.map((o: any) => o.name)).toEqual(['Ball pocket', 'Ball contour']);
 
     (document.getElementById('step-clear') as HTMLButtonElement).click();
     expect(download.style.display).toBe('none');
+    // the STEP file alone: no plan
+    await loadLocal(ROUNDED);
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(0);
   });
 
-  test('[E74] [R138] [M19] a malformed CAM block is ignored with a warning and opens with guessed Setup 1 and Plan (0)', async () => {
+  test('[E74] [R138] [M19] a malformed legacy CAM block is ignored with a warning and opens with guessed Setup 1 and Plan (0)', async () => {
     const warn = jest.spyOn(messages, 'warning');
     mountCam();
     await loadLocal(embedCamBlock(ROUNDED, '{"format":"touchnc-cam","version":1,"plan":{"na'), 'Body.STEP');
     expect(warn).toHaveBeenCalledWith('Body.STEP: CAM plan in the file is unreadable; ignored.');
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(0);
+  });
+
+  test('[M46] [R242] an unreadable plan file is ignored with a warning', async () => {
+    const warn = jest.spyOn(messages, 'warning');
+    mountCam();
+    await loadLocal(ROUNDED, 'Body.STEP', {bytes: Uint8Array.from(Buffer.from('{"format":"touchnc-plan","ver')), name: 'Body.touchnc'});
+    expect(warn).toHaveBeenCalledWith('Body.touchnc: CAM plan file is unreadable; ignored.');
     expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(0);
   });
 
@@ -234,10 +292,10 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     expect(send).toHaveBeenCalledWith('$T4=6mm ball 2FL,0');
     expect(send.mock.calls.some(c => String(c[0]).startsWith('$T3='))).toBe(false);
     expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(2);
-    // the renumbered plan is embedded in the saved session copy
+    // the renumbered plan is in the saved session copy's plan file
     expect(savedSession).toBeTruthy();
-    expect(latin1(savedSession.bytes).replace(/\r?\n/g, '')).toContain('"number":4');
-    expect(latin1(savedSession.bytes).replace(/\r?\n/g, '')).not.toContain('"number":3');
+    expect(savedSession.planText).toContain('"number": 4');
+    expect(savedSession.planText).not.toContain('"number": 3');
 
     // Overwrite T3
     processTools('[TOOLS:3,3mm drill,0;4,--,0]');
@@ -258,57 +316,67 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(0);
   });
 
-  test('[R139] the same tool in its slot is used as is and an empty slot gets the embedded tool, without asking', async () => {
+  test('[R139] the same tool in its slot is used as is and an empty slot gets the plan file\'s tool, without asking', async () => {
     processTools('[TOOLS:1,Reference endmill,0;2,--,0;3,6mm ball 2FL,0;4,--,0]');
     mountCam();
     const p = plan(3, BALL.name, {type: 'BALL', diameterMm: 6, flutes: 2});
     p.operations[1] = {...p.operations[1], tool: {...p.operations[1].tool, number: 2, description: '12mm 90deg chamfer'}};
-    await loadLocal(embedded(p, [BALL, {number: 2, name: '12mm 90deg chamfer', type: 'CHAMFER', diameterMm: 12, tipAngleDeg: 90}]));
+    await loadLocal(ROUNDED, 'rounded-cube.step', {bytes: planFileOf(p, [BALL, {number: 2, name: '12mm 90deg chamfer', type: 'CHAMFER', diameterMm: 12, tipAngleDeg: 90}]), name: 'rounded-cube.touchnc'});
     expect(document.getElementById('cam-tool-conflict')).toBeNull();
     expect(sendCommandAndGetStatus).toHaveBeenCalledWith('$T2=12mm 90deg chamfer,0');
     expect((sendCommandAndGetStatus as jest.Mock).mock.calls.some(c => String(c[0]).startsWith('$T3='))).toBe(false);
   });
 
-  test('[R140] [R143] [R145] [C3] in Electron a local file is saved back through the bridge (not on load), and before the window closes', async () => {
-    let flushBeforeClose: (() => Promise<void>) | undefined;
-    const bridge = {
-      grantFile: jest.fn(async () => '/cad/rounded-cube.step'),
-      writeStep: jest.fn(async (p: string) => ({ok: true, path: p, diverted: false})),
-      saveSession: jest.fn(async (_s: any) => true),
-      loadSession: jest.fn(async () => null),
-      clearSession: jest.fn(async () => true),
-      onFlushBeforeClose: jest.fn((h: () => Promise<void>) => (flushBeforeClose = h)),
-    };
+  test('[R140] [R143] [R145] [R240] [C3] in Electron the plan file next to a local STEP file is saved through the bridge (not on load), and before the window closes; the STEP file never', async () => {
+    const files = new Map<string, string>();
+    const bridge = electronBridge(files);
     (window as any).touchncCam = bridge;
     mountCam();
-    expect(flushBeforeClose).toBeDefined();
+    expect(bridge.flushBeforeClose).toBeDefined();
     await loadLocal(ROUNDED);
     expect(bridge.grantFile).toHaveBeenCalled();
+    expect(bridge.readPlan).toHaveBeenCalledWith('/cad/rounded-cube.step');
     expect((document.getElementById('step-download') as HTMLElement).style.display).toBe('none');
-    expect(bridge.writeStep).not.toHaveBeenCalled();  // loading never writes
+    expect(bridge.writePlan).not.toHaveBeenCalled();  // loading never writes
 
     (document.getElementById('step-stock') as HTMLButtonElement).click();  // the shared stock dialog ([R195])
     (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
     (document.getElementById('cam-stock-dialog-close') as HTMLButtonElement).click();
-    expect(bridge.writeStep).not.toHaveBeenCalled();  // 2 s debounce
-    await flushBeforeClose!();
-    expect(bridge.writeStep).toHaveBeenCalledTimes(1);
-    const [p, bytes] = bridge.writeStep.mock.calls[0] as unknown as [string, Uint8Array];
-    expect(p).toBe('/cad/rounded-cube.step');
-    expect(latin1(bytes).replace(/\r?\n/g, '')).toContain('"shape":"tube"');
-    expect(Buffer.from(stripCamBlock(bytes)).equals(Buffer.from(ROUNDED))).toBe(true);
-    // the session copy has the latest plan and the original path
+    expect(bridge.writePlan).not.toHaveBeenCalled();  // 2 s debounce
+    await bridge.flushBeforeClose!();
+    expect(bridge.writePlan).toHaveBeenCalledTimes(1);
+    const [p, t, expected] = bridge.writePlan.mock.calls[0] as unknown as [string, string, string];
+    expect([p, expected]).toEqual(['/cad/rounded-cube.touchnc', '']);  // the file did not exist
+    expect(JSON.parse(t)).toMatchObject({format: 'touchnc-plan', stepFile: 'rounded-cube.step', plan: {stock: {shape: 'tube'}}});
+    expect([...files.keys()]).toEqual(['/cad/rounded-cube.touchnc']);
+    // the session copy has the STEP bytes as read, the latest plan and both paths
     const session = (bridge.saveSession.mock.calls.at(-1) as any[])[0];
-    expect(session).toMatchObject({fileName: 'rounded-cube.step', source: 'local', sourcePath: '/cad/rounded-cube.step', pendingSave: false});
-    expect(latin1(session.bytes).replace(/\r?\n/g, '')).toContain('"shape":"tube"');
+    expect(session).toMatchObject({fileName: 'rounded-cube.step', source: 'local', sourcePath: '/cad/rounded-cube.step',
+      planPath: '/cad/rounded-cube.touchnc', pendingSave: false, planKnown: contentHash(Uint8Array.from(Buffer.from(t, 'utf8')))});
+    expect(Buffer.from(session.bytes).equals(Buffer.from(ROUNDED))).toBe(true);
+    expect(JSON.parse(session.planText).plan.stock.shape).toBe('tube');
   });
 
-  test('[R141] [I1] an SD file is saved on close only once the machine is idle: temp upload, delete, rename', async () => {
+  test('[E197] [R242] [R138] the plan file wins over a legacy block in the STEP file; re-opening restores the saved plan file', async () => {
+    const files = new Map<string, string>();
+    const p1 = plan(3, BALL.name, {type: 'BALL', diameterMm: 6, flutes: 2});
+    const one = {...p1, operations: [p1.operations[0]]};
+    files.set('/cad/rounded-cube.touchnc', text(planFileOf(one, [BALL])));
+    (window as any).touchncCam = electronBridge(files);
+    mountCam();
+    await loadLocal(embedded());  // the STEP file has 2 embedded operations
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(1);
+    expect(document.getElementById('cam-plan-pane')!.textContent).toContain('Ball pocket');
+  });
+
+  test('[E196] [R244] [R141] [I1] a legacy SD plan migrates: saved as <stem>.touchnc on close once the machine is idle (temp upload, delete, rename); the STEP file is never uploaded', async () => {
+    processTools('[TOOLS:1,Reference endmill,0;2,--,0;3,6mm ball 2FL,0;4,--,0]');  // the plan's tool is in T3
     const calls: string[] = [];
-    let sdFile = ROUNDED;
+    const sdFiles = new Map<string, Uint8Array>([['/jobs/part.step', embedded()]]);
     let uploaded: { name: string, bytes?: Uint8Array } | undefined;
     (globalThis as any).fetch = jest.fn(async (url: string, init?: any) => {
       const method = init?.method ?? 'GET';
+      if (url == '/tools.json') throw new Error('offline');  // the tool table is not read
       calls.push(`${method} ${url}`);
       if (method == 'POST') {
         const file = (init.body as FormData).get('myfile[]') as File;
@@ -316,19 +384,18 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
         return {ok: true, status: 200, text: async () => '{"files":[],"path":"/","status":"Ok"}'};
       }
       if (url.startsWith('/SD/')) {
-        return {ok: true, status: 200, arrayBuffer: async () => sdFile.slice().buffer};
+        const f = sdFiles.get(decodeURIComponent(url.slice(3)));
+        return f ? {ok: true, status: 200, arrayBuffer: async () => f.slice().buffer} : {ok: false, status: 404, statusText: 'Not Found'};
       }
-      if (url.includes('action=rename')) sdFile = uploaded!.bytes!;
+      if (url.includes('action=rename')) sdFiles.set('/jobs/part.touchnc', uploaded!.bytes!);
       return {ok: true, status: 200, text: async () => '{"files":[],"path":"/","status":"Ok"}'};
     });
     mountCam();
     (document.getElementById('step-open-sd') as HTMLButtonElement).click();
     lastFSDialogArgs.action(new FSFile('part.step', '/jobs/part.step', ROUNDED.length, false));
-    await settle();
-    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(0);
-    (document.getElementById('step-stock') as HTMLButtonElement).click();  // the shared stock dialog ([R195])
-    (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
-    (document.getElementById('cam-stock-dialog-close') as HTMLButtonElement).click();
+    await settle(10);
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(2);
+    expect(calls).toEqual(['GET /SD/jobs/part.step', 'GET /SD/jobs/part.touchnc']);
 
     currentState.name = 'Run';
     calls.length = 0;
@@ -343,27 +410,21 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     statusReportChannel.sendEvent(new StatusReportEvent(currentState, new State()));
     await settle(10);
     expect(calls).toEqual([
-      'GET /SD/jobs/part.step',
+      'GET /SD/jobs/part.touchnc',
       'POST /upload',
-      'GET /upload?action=delete&filename=part.step&path=%2Fjobs%2F',
-      'GET /upload?action=rename&filename=part.step.touchnc.tmp&path=%2Fjobs%2F&newname=part.step',
+      'GET /upload?action=delete&filename=part.touchnc&path=%2Fjobs%2F',
+      'GET /upload?action=rename&filename=part.touchnc.tmp&path=%2Fjobs%2F&newname=part.touchnc',
     ]);
-    expect(uploaded!.name).toBe('/jobs/part.step.touchnc.tmp');
-    expect(latin1(sdFile).replace(/\r?\n/g, '')).toContain('"shape":"tube"');
-    expect(Buffer.from(stripCamBlock(sdFile)).equals(Buffer.from(ROUNDED))).toBe(true);
+    expect(uploaded!.name).toBe('/jobs/part.touchnc.tmp');
+    const doc = JSON.parse(text(sdFiles.get('/jobs/part.touchnc')!));
+    expect(doc.plan.operations.map((o: any) => o.name)).toEqual(['Ball pocket', 'Ball contour']);
+    expect(Buffer.from(sdFiles.get('/jobs/part.step')!).equals(Buffer.from(embedded()))).toBe(true);
   });
 
-  test('[R138] [R140] [R143] opening a plain STEP file ignores any legacy localStorage plan and writes edits to the STEP file on close', async () => {
+  test('[R138] [R140] [R143] opening a plain STEP file ignores any legacy localStorage plan and writes edits to its plan file on close', async () => {
     localStorage.setItem('touchnc.cam.plans', JSON.stringify({[stepFingerprint(ROUNDED)]: {version: 1, plan: plan(1, 'Reference endmill', {type: 'FLAT', diameterMm: 10})}}));
-    let flushBeforeClose: (() => Promise<void>) | undefined;
-    const bridge = {
-      grantFile: jest.fn(async () => '/cad/rounded-cube.step'),
-      writeStep: jest.fn(async (filePath: string) => ({ok: true, path: filePath, diverted: false})),
-      saveSession: jest.fn(async (_s: any) => true),
-      loadSession: jest.fn(async () => null),
-      clearSession: jest.fn(async () => true),
-      onFlushBeforeClose: jest.fn((h: () => Promise<void>) => (flushBeforeClose = h)),
-    };
+    const files = new Map<string, string>();
+    const bridge = electronBridge(files);
     (window as any).touchncCam = bridge;
     mountCam();
     await loadLocal(ROUNDED);
@@ -371,37 +432,33 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     (document.getElementById('step-stock') as HTMLButtonElement).click();  // the shared stock dialog ([R195])
     (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
     (document.getElementById('cam-stock-dialog-close') as HTMLButtonElement).click();
-    expect(bridge.writeStep).not.toHaveBeenCalled();  // still debounced (2 s)
-    await flushBeforeClose!();
-    expect(bridge.writeStep).toHaveBeenCalledTimes(1);
-    const [writtenPath, bytes] = bridge.writeStep.mock.calls[0] as unknown as [string, Uint8Array];
-    expect(writtenPath).toBe('/cad/rounded-cube.step');
-    expect(latin1(bytes)).toContain('/* TOUCHNC-CAM v1');
-    expect(latin1(bytes).replace(/\r?\n/g, '')).toContain('"shape":"tube"');
-    expect(Buffer.from(stripCamBlock(bytes)).equals(Buffer.from(ROUNDED))).toBe(true);
+    expect(bridge.writePlan).not.toHaveBeenCalled();  // still debounced (2 s)
+    await bridge.flushBeforeClose!();
+    expect(bridge.writePlan).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(files.get('/cad/rounded-cube.touchnc')!).plan.stock.shape).toBe('tube');
   });
 
-  test('[R175] [R176] [R143] [U62] a STEP file opened from Dropbox shows its source, and the plan is uploaded rev-checked when the file closes', async () => {
-    let flushBeforeClose: (() => Promise<void>) | undefined;
-    const bridge = {
-      saveSession: jest.fn(async (_s: any) => true),
-      loadSession: jest.fn(async () => null),
-      clearSession: jest.fn(async () => true),
-      onFlushBeforeClose: jest.fn((h: () => Promise<void>) => (flushBeforeClose = h)),
-    };
+  test('[R175] [R176] [R143] [U62] a STEP file opened from Dropbox shows its source; its plan file is uploaded rev-checked when the file closes', async () => {
+    const bridge = electronBridge(new Map());
     (window as any).touchncCam = bridge;
-    dbx.download.mockResolvedValue({bytes: ROUNDED, path: '/CAM/Part.step', name: 'Part.step', rev: 'r0'});
-    dbx.upload.mockImplementation(async (p: string) => ({path: p, name: 'Part.step', rev: 'r1', conflict: false}));
+    dbx.download.mockImplementation(async (p: string) => {
+      if (p == '/CAM/Part.step') return {bytes: ROUNDED, path: '/CAM/Part.step', name: 'Part.step', rev: 'r0'};
+      return {bytes: planFileOf(plan(1, 'Reference endmill', {type: 'FLAT', diameterMm: 10})), path: '/CAM/Part.touchnc', name: 'Part.touchnc', rev: 'p0'};
+    });
+    dbx.getMetadata.mockResolvedValue({name: 'Part.touchnc', path: '/CAM/Part.touchnc', isDir: false, size: 1, rev: 'p0'});
+    dbx.upload.mockImplementation(async (p: string) => ({path: p, name: 'Part.touchnc', rev: 'p1', conflict: false}));
     mountCam();
     const open = document.getElementById('step-open-dropbox') as HTMLButtonElement;
     expect(open.textContent).toBe('Open Dropbox\u2026');
     open.click();
     lastDropboxAction({name: 'Part.step', path: '/CAM/Part.step', isDir: false, size: ROUNDED.length, rev: 'r0'});
-    await settle();
+    await settle(10);
     expect(dbx.download).toHaveBeenCalledWith('/CAM/Part.step');
+    expect(dbx.getMetadata).toHaveBeenCalledWith('/CAM/Part.touchnc', expect.anything());
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(2);  // the plan file's plan
     expect(document.getElementById('step-info')!.textContent).toContain('Dropbox: /CAM/Part.step');
     expect((document.getElementById('step-download') as HTMLElement).style.display).toBe('none');
-    expect(bridge.saveSession.mock.calls.at(-1)![0]).toMatchObject({source: 'dropbox', sourcePath: '/CAM/Part.step', rev: 'r0'});
+    expect(bridge.saveSession.mock.calls.at(-1)![0]).toMatchObject({source: 'dropbox', sourcePath: '/CAM/Part.step', rev: 'r0', planPath: '/CAM/Part.touchnc', planRev: 'p0'});
     expect(dbx.upload).not.toHaveBeenCalled();  // loading never writes
 
     currentState.name = 'Run';  // Dropbox is not the controller: no machine-state restriction
@@ -409,41 +466,76 @@ describe('CAM plan embedded in the STEP file (stepPanel.ts)', () => {
     (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
     (document.getElementById('cam-stock-dialog-close') as HTMLButtonElement).click();
     expect(dbx.upload).not.toHaveBeenCalled();  // 2 s debounce
-    expect(bridge.saveSession.mock.calls.at(-1)![0]).toMatchObject({source: 'dropbox', pendingSave: true, rev: 'r0'});
-    await flushBeforeClose!();
+    expect(bridge.saveSession.mock.calls.at(-1)![0]).toMatchObject({source: 'dropbox', pendingSave: true, planRev: 'p0'});
+    await bridge.flushBeforeClose!();
     expect(dbx.upload).toHaveBeenCalledTimes(1);
     const [p, bytes, rev] = dbx.upload.mock.calls[0];
-    expect([p, rev]).toEqual(['/CAM/Part.step', 'r0']);
-    expect(latin1(bytes).replace(/\r?\n/g, '')).toContain('"shape":"tube"');
-    expect(Buffer.from(stripCamBlock(bytes)).equals(Buffer.from(ROUNDED))).toBe(true);
-    expect(bridge.saveSession.mock.calls.at(-1)![0]).toMatchObject({source: 'dropbox', sourcePath: '/CAM/Part.step', rev: 'r1', pendingSave: false});
+    expect([p, rev]).toEqual(['/CAM/Part.touchnc', 'p0']);
+    expect(JSON.parse(text(bytes)).plan.stock.shape).toBe('tube');
+    expect(bridge.saveSession.mock.calls.at(-1)![0]).toMatchObject({source: 'dropbox', sourcePath: '/CAM/Part.step', rev: 'r0', planRev: 'p1', pendingSave: false});
   });
 
-  test('[R177] [R120] a restored Dropbox session loads a newer rev from Dropbox, else its cached copy', async () => {
-    let session: any = {fileName: 'Part.step', source: 'dropbox', sourcePath: '/CAM/Part.step', rev: 'r0', pendingSave: false, bytes: ROUNDED};
+  test('[R177] [R120] a restored Dropbox session loads a newer plan file rev from Dropbox, else its cached plan', async () => {
+    const cachedPlan = text(planFileOf({...emptyPlan(roundedModel()), name: 'cached'}));
+    let session: any = {fileName: 'Part.step', source: 'dropbox', sourcePath: '/CAM/Part.step', rev: 'r0', pendingSave: false, bytes: ROUNDED,
+      planText: cachedPlan, planPath: '/CAM/Part.touchnc', planRev: 'p0', planKnown: 'h'};
     (window as any).touchncCam = {
       saveSession: jest.fn(async (s: any) => { session = s; return true; }),
       loadSession: jest.fn(async () => session),
       clearSession: jest.fn(async () => true),
     };
     localStorage.setItem(SESSION_FLAG_KEY, '1');
-    dbx.getMetadata.mockResolvedValue({name: 'Part.step', path: '/CAM/Part.step', isDir: false, size: 1, rev: 'r5'});
-    dbx.download.mockResolvedValue({bytes: embedded(), path: '/CAM/Part.step', name: 'Part.step', rev: 'r5'});
+    dbx.getMetadata.mockImplementation(async (p: string) => (p == '/CAM/Part.step'
+        ? {name: 'Part.step', path: p, isDir: false, size: 1, rev: 'r0'}
+        : {name: 'Part.touchnc', path: p, isDir: false, size: 1, rev: 'p5'}));
+    dbx.download.mockResolvedValue({bytes: planFileOf(plan(1, 'Reference endmill', {type: 'FLAT', diameterMm: 10})), path: '/CAM/Part.touchnc', name: 'Part.touchnc', rev: 'p5'});
     mountCam();
     await settle(10);
-    expect(dbx.getMetadata).toHaveBeenCalledWith('/CAM/Part.step', expect.anything());
-    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(2);  // the newer file's plan
+    expect(dbx.download).toHaveBeenCalledWith('/CAM/Part.touchnc', expect.anything());
+    expect(dbx.download).not.toHaveBeenCalledWith('/CAM/Part.step', expect.anything());  // same STEP rev
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(2);  // the newer plan file
     expect(document.getElementById('step-info')!.textContent).toContain('Dropbox: /CAM/Part.step');
 
     // offline: the cached copy
     document.body.innerHTML = '';
-    session = {fileName: 'Part.step', source: 'dropbox', sourcePath: '/CAM/Part.step', rev: 'r0', pendingSave: false, bytes: ROUNDED};
+    session = {fileName: 'Part.step', source: 'dropbox', sourcePath: '/CAM/Part.step', rev: 'r0', pendingSave: false, bytes: embedded(),
+      planText: cachedPlan, planPath: '/CAM/Part.touchnc', planRev: 'p0'};
     dbx.getMetadata.mockRejectedValue(new Error('Failed to fetch'));
     dbx.download.mockClear();
     mountCam();
     await settle(10);
     expect(dbx.download).not.toHaveBeenCalled();
-    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(0);
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(0);  // the cached plan (not the legacy block)
     expect(document.getElementById('step-info')!.textContent).toContain('Dropbox: /CAM/Part.step');
+  });
+
+  test('[R245] [R246] [R247] [M47] [M48] [M49] a changed model re-matches the plan file: a lost face is reviewed, Generate is disabled, the plan is saved back', async () => {
+    const files = new Map<string, string>();
+    const p = plan(1, 'Reference endmill', {type: 'FLAT', diameterMm: 10});
+    const doc = buildPlanFileDocument(p, 'Setup 1', 'rounded-cube.step', [], roundedModel());
+    doc.model.hash = 'm1:before-the-edit';
+    doc.refs.faces['6'] = {...doc.refs.faces['6'], centroid: [500, 500, 500]};  // face #6 is gone from the edited model
+    files.set('/cad/rounded-cube.touchnc', text(encodePlanFile(doc)));
+    const bridge = electronBridge(files);
+    (window as any).touchncCam = bridge;
+    const warn = jest.spyOn(messages, 'warning');
+    mountCam();
+    await loadLocal(ROUNDED);
+    expect(warn).toHaveBeenCalledWith('Op 1 "Ball pocket": face #6 not found in the updated model');
+    expect(warn).toHaveBeenCalledWith('Model changed: 1 reference re-matched, 1 needs review');
+    const cards = document.querySelectorAll('#cam-plan-pane .camPlanOp');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].querySelector('.camPlanOpReview')!.textContent).toBe('Review');
+    expect(cards[0].textContent).toContain('face #6 not found in the updated model');
+    expect(cards[1].querySelector('.camPlanOpReview')).toBeNull();
+    const generate = document.getElementById('cam-plan-generate') as HTMLButtonElement;
+    expect(generate.disabled).toBe(true);
+    expect(generate.title).toBe('Setup 1 has references to review: set them again before generating');
+    // saved back with the loaded model's hash and the review entry ([R247])
+    await bridge.flushBeforeClose!();
+    const saved = JSON.parse(files.get('/cad/rounded-cube.touchnc')!);
+    expect(saved.model.hash).not.toBe('m1:before-the-edit');
+    expect(saved.plan.operations[0]).toMatchObject({faceIds: [], unresolvedRefs: ['face #6']});
+    expect(saved.refs.faces['5']).toBeDefined();
   });
 });

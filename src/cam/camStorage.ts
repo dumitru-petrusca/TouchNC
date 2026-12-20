@@ -14,10 +14,11 @@ import {
 import {stripCamBlock} from './stepCamBlock';
 
 /**
- * Persistence for the last loaded STEP session and validation of embedded CAM plans ([R120], [R136]).
- * - Per-file plans live inside the STEP file itself (`/* TOUCHNC-CAM v1 ... *\/`, camEmbed.ts).
- * - Last-session STEP bytes (with the latest plan embedded) live in Electron userData via IPC when
- *   available, else browser IndexedDB.
+ * Persistence for the last loaded STEP session and validation of stored CAM plans ([R120], [R240]).
+ * - Per-file plans live in the `<stem>.touchnc` plan file next to the STEP file (camPlanDoc.ts);
+ *   older STEP files may carry a legacy embedded block (camEmbed.ts, [R138]).
+ * - The last session (STEP bytes as read plus the latest plan file content) lives in Electron
+ *   userData via IPC when available, else browser IndexedDB.
  */
 
 export const SESSION_FLAG_KEY = 'touchnc.cam.hasSession';
@@ -34,7 +35,26 @@ export interface CamSessionData {
   rev?: string
   /** A controller-file or Dropbox save of the plan is still pending ([R141], [R143], [R177]). */
   pendingSave?: boolean
+  /** The STEP file as read (never modified by TouchNC, [R240]). */
   bytes: Uint8Array
+  /** The latest plan file content ([R120], [R240]); absent while the file has no plan. */
+  planText?: string
+  /** Where the plan is saved (`<stem>.touchnc` or its conflicted copy, [R243]). */
+  planPath?: string
+  /** The Dropbox rev of the plan file last downloaded or saved ([R176]). */
+  planRev?: string
+  /** Hash of the plan file content last read or written there; `''` = no file; absent = unknown ([R243]). */
+  planKnown?: string
+}
+
+/** The optional plan fields of a stored session, validated. */
+function sessionPlanFields(raw: any): Pick<CamSessionData, 'planText' | 'planPath' | 'planRev' | 'planKnown'> {
+  return {
+    ...(typeof raw?.planText == 'string' ? {planText: raw.planText} : {}),
+    ...(typeof raw?.planPath == 'string' && raw.planPath ? {planPath: raw.planPath} : {}),
+    ...(typeof raw?.planRev == 'string' && raw.planRev ? {planRev: raw.planRev} : {}),
+    ...(typeof raw?.planKnown == 'string' ? {planKnown: raw.planKnown} : {}),
+  };
 }
 
 const parseSource = (s: unknown): StepSource => (s === 'sd' || s === 'dropbox' ? s : 'local');
@@ -245,7 +265,16 @@ function sanitizeOperation(
     ...(optRange(r.spindleRpm, 0, 100000) != undefined ? {spindleRpm: optRange(r.spindleRpm, 0, 100000)} : {}),
     ...(optRange(r.feedMmPerMin, 0, 100000) != undefined ? {feedMmPerMin: optRange(r.feedMmPerMin, 0, 100000)} : {}),
     ...(typeof r.notes == 'string' && r.notes.trim() ? {notes: r.notes.trim().slice(0, 500)} : {}),
+    ...(sanitizeReview(r.unresolvedRefs) ? {unresolvedRefs: sanitizeReview(r.unresolvedRefs)} : {}),
   };
+}
+
+/** Stored references to review ([R246]): up to 50 short labels, or undefined. */
+function sanitizeReview(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = v.filter((x): x is string => typeof x == 'string' && x.trim().length > 0)
+      .map(x => x.trim().slice(0, 60)).slice(0, 50);
+  return out.length ? out : undefined;
 }
 
 /**
@@ -296,6 +325,11 @@ export function sanitizeStoredPlan(
     if (!holding) return s;
     const next = {...s, holding};
     return holdingError(next, model, evaluateSetup(next, model, stock)) ? s : next;
+  });
+  // references lost in a model change ([R246]); attached after the checks above, which they would fail
+  setups = setups.map((s, i) => {
+    const unresolvedRefs = sanitizeReview(rawSetups[i].unresolvedRefs);
+    return unresolvedRefs ? {...s, unresolvedRefs} : s;
   });
 
   const usedOpIds = new Set<number>();
@@ -405,6 +439,7 @@ export async function saveLastCamSession(session: CamSessionData): Promise<void>
         ...(session.rev ? {rev: session.rev} : {}),
         pendingSave: session.pendingSave === true,
         bytes: session.bytes,
+        ...sessionPlanFields(session),
       }, IDB_KEY);
       tx.oncomplete = () => { db.close(); resolve(); };
       tx.onerror = () => { db.close(); resolve(); };
@@ -433,6 +468,7 @@ export async function loadLastCamSession(): Promise<CamSessionData | undefined> 
         ...(typeof raw.rev == 'string' && raw.rev ? {rev: raw.rev} : {}),
         pendingSave: raw.pendingSave === true,
         bytes,
+        ...sessionPlanFields(raw),
       };
     } catch {
       return undefined;
@@ -463,6 +499,7 @@ export async function loadLastCamSession(): Promise<CamSessionData | undefined> 
           ...(typeof raw.rev == 'string' && raw.rev ? {rev: raw.rev} : {}),
           pendingSave: raw.pendingSave === true,
           bytes,
+          ...sessionPlanFields(raw),
         });
       };
       req.onerror = () => { db.close(); resolve(undefined); };

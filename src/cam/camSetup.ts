@@ -3,6 +3,7 @@ import {
   cloneOriginRefs, describeOriginOffset, describeOriginRefs, OriginRefs, solveOriginRefs,
 } from './originRefs';
 import {cloneHolding, SetupHolding} from './camHolding';
+import {lostOriginError} from './planRefs';
 
 /**
  * CAM setups and work coordinate systems ([R109]-[R114]).
@@ -119,6 +120,11 @@ export interface CamSetup {
   originRefs?: OriginRefs
   /** How the part is held (vise jaws or a note); absent means not set ([R191]). */
   holding?: SetupHolding
+  /**
+   * References lost when the model changed ([R246]), e.g. `origin face #12`, `clamp face #7`,
+   * `up face #3`; cleared when the reference is set again.
+   */
+  unresolvedRefs?: string[]
 }
 
 export interface OrientedBounds {
@@ -333,6 +339,7 @@ export function cloneSetup(src: CamSetup, name: string): CamSetup {
     originZ: src.originZ,
     ...(src.originRefs ? {originRefs: cloneOriginRefs(src.originRefs)} : {}),
     ...(src.holding ? {holding: cloneHolding(src.holding)} : {}),
+    ...(src.unresolvedRefs?.length ? {unresolvedRefs: [...src.unresolvedRefs]} : {}),
   };
 }
 
@@ -793,7 +800,11 @@ export function evaluateSetup(setup: CamSetup, model: StepModel, stock: CamStock
   // Origin references override the stock-box choice for the axes they fix ([R182], [R183]).
   let originRefError: string | undefined;
   let zeroAt = describeOrigin(setup, stock.shape);
-  if (setup.originRefs && setup.originRefs.refs.length > 0) {
+  const lostOrigin = lostOriginError(setup);
+  if (lostOrigin) {
+    // origin references lost when the model changed ([R246]): the stock-box origin, flagged
+    originRefError = lostOrigin;
+  } else if (setup.originRefs && setup.originRefs.refs.length > 0) {
     const stockXY = describeOriginXY(effectiveXY);
     const stockZ = describeOriginZ(setup);
     const solved = solveOriginRefs(setup.originRefs, model, basis, [ox, oy, oz],

@@ -25,7 +25,7 @@ const wrap = (json: string, eol: string) => json.match(/.{1,100}/g)!.join(eol);
 const ROUNDED = path.join(__dirname, '../step/testdata/rounded-cube.step');
 
 describe('CAM block in STEP files (stepCamBlock.ts, stepFile.cjs)', () => {
-  test('[E72] [R136] [C7] embeds one ASCII block before END-ISO with the file\'s CR CR LF line ending; replacing and stripping change no other byte', () => {
+  test('[C7] (legacy block layout, read by [R138]) embeds one ASCII block before END-ISO with the file\'s CR CR LF line ending; replacing and stripping change no other byte', () => {
     const original = enc(stepText('\r\r\n'));
     const doc = {format: 'touchnc-cam', version: 1, plan: {name: 'Tête *Body*/1'},
       tools: [{number: 1, name: '6mm flat 3FL', type: 'FLAT', diameterMm: 6, fluteLengthMm: 15}]};
@@ -55,7 +55,7 @@ describe('CAM block in STEP files (stepCamBlock.ts, stepFile.cjs)', () => {
     expect(Buffer.from(stepFile.stripCamBlock(Buffer.from(replaced))).equals(Buffer.from(original))).toBe(true);
   });
 
-  test('[R136] [C7] LF files and files without a line break before END-ISO round-trip exactly', () => {
+  test('[C7] LF files and files without a line break before END-ISO round-trip exactly', () => {
     for (const original of [enc(stepText('\n')), enc(stepText('\r\n')), enc('ISO-10303-21;\nDATA;\nENDSEC;END-ISO-10303-21;')]) {
       const withPlan = embedCamBlock(original, '{"a":1}');
       expect(findCamBlock(withPlan)).toBeDefined();

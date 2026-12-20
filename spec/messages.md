@@ -33,7 +33,7 @@
 - [M20] `"Tool conflict"` dialog:
   `"<file> uses T<n> <name> (<geometry>), but T<n> in the tool table is <name> (<geometry>)."` with
   `Skip plan`, `Use T<k>` (only when a slot is free) and `Overwrite T<n>`. (confirm dialog; [R139])
-- [M21] `"<file> changed on disk; CAM plan saved to <name>.cam.step"` (warning log; [R142])
+- [M21] (removed 2026-12-20: replaced by [M45])
 - [M22] `"Cannot save CAM plan to <file>: <reason>"` (error log; [R140], [R141])
 - [M24] `"<file> changed in Dropbox; CAM plan saved to <name>"` (warning log; [R176])
 - [M27] `"Set <G5x> origin for <setup> to machine X<x> Y<y> Z<z>? This overwrites the <G5x> work
@@ -57,3 +57,12 @@
 - [M33] `"Tool table not replaced: FluidNC is offline"` (warning log; [R225])
 - [M34] `"<file> is loaded in Program; run it once FluidNC is connected"` (info log and CAM plan
   status; [R225])
+- [M45] `"<file> changed on disk; CAM plan saved to <name>"` (warning log; [R243])
+- [M46] `"<file>: CAM plan file is unreadable; ignored."` (warning log; [R242])
+- [M47] `"Op <n> \"<name>\": <face|edge|entry face> #<id> not found in the updated model"` for an
+  operation and `"<setup>: <up face|origin face|origin edge|clamp face> #<id> not found in the
+  updated model"` for a setup. (warning log, operation `Review` row and setup editor; [R246])
+- [M48] `"Model changed: <n> references re-matched, <k> need review"` (`1 reference`, `1 needs
+  review` when singular). (info log, warning log when `<k>` is not `0`; [R247])
+- [M49] `"<setup> has references to review: set them again before generating"` (`#step-generate`
+  tooltip while disabled; [R246])

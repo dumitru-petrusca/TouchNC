@@ -204,6 +204,35 @@ describe('CAM plan sanitization and session persistence (camStorage.ts)', () => 
     expect(other!.rev).toBeUndefined();
   });
 
+  test('[R120] [R243] the session copy keeps the plan file content, target, rev and last known content hash', async () => {
+    let saved: any = null;
+    (window as any).touchncCam = {
+      saveSession: jest.fn(async (s: any) => { saved = s; return true; }),
+      loadSession: jest.fn(async () => saved),
+      clearSession: jest.fn(async () => { saved = null; return true; }),
+    };
+    const plan = {planText: '{"format":"touchnc-plan"}\n', planPath: '/CAM/Body.touchnc', planRev: 'p3', planKnown: ''};
+    await saveLastCamSession({fileName: 'Body.STEP', source: 'dropbox', sourcePath: '/CAM/Body.STEP', bytes: ROUNDED_BYTES, ...plan});
+    expect(await loadLastCamSession()).toMatchObject(plan);
+    saved = {...saved, planText: 5, planPath: '', planKnown: undefined};
+    const other = (await loadLastCamSession())!;
+    expect([other.planText, other.planPath, other.planKnown]).toEqual([undefined, undefined, undefined]);
+    expect(other.planRev).toBe('p3');
+  });
+
+  test('[R246] stored references to review survive validation on operations and setups', () => {
+    const op = addOperation(emptyPlan(roundedModel), {type: 'pocket', name: 'P', toolNumber: 1, faceIds: [6]}, env());
+    if (!op.ok) throw new Error(op.error);
+    const raw = JSON.parse(JSON.stringify(op.plan));
+    raw.operations[0].unresolvedRefs = ['face #31', 7, ''];
+    raw.setups[0].unresolvedRefs = ['origin face #12'];
+    const restored = sanitizeStoredPlan(raw, 'Setup 1', roundedModel)!;
+    expect(restored.plan.operations[0].unresolvedRefs).toEqual(['face #31']);
+    expect(restored.plan.setups[0].unresolvedRefs).toEqual(['origin face #12']);
+    expect(evaluateSetup(restored.plan.setups[0], roundedModel, restored.plan.stock).originRefError)
+        .toBe('Origin face #12 not found in the updated model; set the origin references again.');
+  });
+
   test('[R120] [R126] sanitizes operation verification tolerance', () => {
     const res = addOperation(emptyPlan(roundedModel), {type: 'pocket', name: 'P', toolNumber: 1, faceIds: [6], toleranceMm: 0.05}, env());
     expect(res.ok).toBe(true);

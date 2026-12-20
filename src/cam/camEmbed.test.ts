@@ -66,7 +66,7 @@ const TABLE = table({
 });
 
 describe('CAM plan embedded in the STEP file (camEmbed.ts)', () => {
-  test('[R136] [R138] [C7] the embedded document carries the plan, active setup and full tool geometry and restores identically', () => {
+  test('[R138] [C7] a legacy embedded document carries the plan, active setup and full tool geometry and restores identically', () => {
     const plan = samplePlan();
     const tools = embeddedToolsFor(plan, TABLE);
     expect(tools).toEqual([
@@ -84,7 +84,7 @@ describe('CAM plan embedded in the STEP file (camEmbed.ts)', () => {
     expect(readEmbeddedPlan(ROUNDED_BYTES, model)).toEqual({status: 'none'});
   });
 
-  test('[R136] a slot the table no longer holds is embedded from the plan\'s own copy of the tool', () => {
+  test('[R240] [R139] a slot the table no longer holds is saved from the plan\'s own copy of the tool', () => {
     const plan = samplePlan();
     const tools = embeddedToolsFor(plan, table({1: {name: '6mm flat 3FL', type: 'FLAT', diameterMm: 6}}));
     expect(tools[1]).toMatchObject({number: 3, name: '6mm ball 2FL', type: 'BALL', diameterMm: 6});

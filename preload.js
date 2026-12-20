@@ -21,7 +21,7 @@ ipcRenderer.on('cam:flush-before-close', async () => {
   ipcRenderer.send('cam:close-flushed');
 });
 
-// CAM session persistence and STEP file bridge ([R120], [R140], [C3]).
+// CAM session persistence and STEP/plan file bridge ([R120], [R140], [C3]).
 contextBridge.exposeInMainWorld('touchncCam', {
   saveSession: (session) => ipcRenderer.invoke('cam:save-session', session),
   loadSession: () => ipcRenderer.invoke('cam:load-session'),
@@ -36,7 +36,9 @@ contextBridge.exposeInMainWorld('touchncCam', {
     }
     return p ? ipcRenderer.invoke('cam:grant-step-file', p) : Promise.resolve('');
   },
-  writeStep: (path, bytes) => ipcRenderer.invoke('cam:write-step', {path, bytes}),
+  // The plan file next to a granted STEP file ([R240], [R243]); the STEP file is never written.
+  readPlan: (stepPath) => ipcRenderer.invoke('cam:read-plan', stepPath),
+  writePlan: (path, text, expected) => ipcRenderer.invoke('cam:write-plan', {path, text, expected}),
   onFlushBeforeClose: (handler) => {
     flushBeforeClose = typeof handler == 'function' ? handler : undefined;
   },

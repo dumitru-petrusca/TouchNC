@@ -1,16 +1,23 @@
-import {sameBytes, stripCamBlock} from './stepCamBlock';
+import {sameBytes} from './stepCamBlock';
+import {conflictedCopyPath} from './camPlanDoc';
 
 /**
- * Saving the CAM plan back into the STEP file it came from ([R140]-[R143]). One saver per opened
- * file; the file system, controller state and messages are injected (PlanFileIo) so the timing
- * rules are unit-testable.
+ * Saving the CAM plan file `<stem>.touchnc` next to the STEP file it belongs to ([R140]-[R143],
+ * [R176], [R177], [R240], [R243]). One saver per opened file; the file system, controller state
+ * and messages are injected (PlanFileIo) so the timing rules are unit-testable. The STEP file itself
+ * is never written.
  * - `local` (Electron, a file on this computer): written 2 s after the last change and on close,
- *   through the main process (atomic, geometry guard there).
+ *   through the main process (atomic, overwrite guard there).
  * - `sd` (controller SD card): written only on close and on Generate G-code, only while the machine
- *   allows it (never while a job runs or is held), with the geometry guard done here.
- * - `none` (plain browser, local file): never written (localStorage + Download instead).
+ *   allows it (never while a job runs or is held), with the overwrite guard done here.
+ * - `none` (plain browser, local file): never written (session copy + Download instead).
  * - `dropbox` (a file in the user's Dropbox): uploaded 2 s after the last change and on close, in
  *   any machine state, rev-checked: a file changed elsewhere is never overwritten ([R176], [R177]).
+ *
+ * The overwrite guard ([R243]): before replacing a local or SD plan file, its current content must
+ * still be what TouchNC last read or wrote there (`known`, a {@link contentHash}; `''` = the file
+ * did not exist; undefined = unknown, e.g. it could not be read at open). Otherwise the plan goes
+ * to `<stem> (conflicted copy).touchnc`, and later saves too.
  */
 
 export type PlanFileTarget =
@@ -24,9 +31,17 @@ export type LocalWriteResult = { ok: true, path: string, diverted: boolean } | {
 /** A Dropbox upload: where it was saved, its new rev, and whether the rev check failed (renamed copy). */
 export type DropboxWriteResult = { path: string, rev: string, conflict: boolean };
 
+/**
+ * What a local write expects on disk ([R243], [C3]): a {@link contentHash}, `''` (no file), `'?'`
+ * (unknown: divert when the file exists) or `'*'` (write unconditionally: a new conflicted copy).
+ */
+export type ExpectedContent = string;
+export const EXPECT_UNKNOWN = '?';
+export const EXPECT_ANY = '*';
+
 export interface PlanFileIo {
-  /** Writes a local file through Electron's main process (guard + atomic write there). */
-  writeLocal(path: string, bytes: Uint8Array): Promise<LocalWriteResult>
+  /** Writes a local plan file through Electron's main process (guard + atomic write there). */
+  writeLocal(path: string, bytes: Uint8Array, expected: ExpectedContent): Promise<LocalWriteResult>
   /** Reads an SD file; undefined when it does not exist. */
   readSd(path: string, signal?: AbortSignal): Promise<Uint8Array | undefined>
   /** Replaces (or creates) an SD file: temp upload, delete, rename ([R141]). */
@@ -36,8 +51,9 @@ export interface PlanFileIo {
   /** Calls `listener` on every machine state report; returns the unsubscribe function. */
   onControllerState(listener: () => void): () => void
   /**
-   * Uploads to Dropbox over `path` only when its rev is still `rev`; otherwise Dropbox keeps both
-   * and saves the bytes under a new name ([R176]). Throws on network or auth errors.
+   * Uploads to Dropbox over `path` only when its rev is still `rev` (without a rev: adds it, never
+   * overwriting); otherwise Dropbox keeps both and saves the bytes under a new name ([R176]).
+   * Throws on network or auth errors.
    */
   writeDropbox(path: string, bytes: Uint8Array, rev: string | undefined, signal?: AbortSignal): Promise<DropboxWriteResult>
   warn(text: string): void
@@ -53,12 +69,28 @@ export const DROPBOX_RETRY_MS = 30_000;
 
 const baseName = (p: string) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1);
 
-/** `<dir>/<name>.cam.step` next to `<dir>/<name>.<ext>` ([R142]). */
-export function camSiblingPath(p: string): string {
-  const slash = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
-  const dot = p.lastIndexOf('.');
-  const stem = dot > slash ? p.slice(0, dot) : p;
-  return `${stem}.cam.step`;
+/**
+ * Deterministic content hash of a file's bytes for the overwrite guard ([R243]); the same function
+ * is in planFile.cjs for the Electron main process.
+ */
+export function contentHash(bytes: Uint8Array): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    h1 ^= b;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= (b + (i & 0xff)) & 0xff;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `h1:${bytes.length}:${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+/** Whether `current` (undefined = no file) is still what the guard expects ([R243]). */
+export function matchesExpected(current: Uint8Array | undefined, expected: ExpectedContent): boolean {
+  if (expected == EXPECT_ANY) return true;
+  if (expected == EXPECT_UNKNOWN) return current == undefined;
+  return (current ? contentHash(current) : '') == expected;
 }
 
 export class PlanFileSaver {
@@ -66,7 +98,8 @@ export class PlanFileSaver {
   private readonly debounceMs: number
   private currentTarget: PlanFileTarget
   private readonly fileName: string
-  private readonly geometry: Uint8Array
+  /** What the target holds as far as TouchNC knows ([R243]). */
+  private known: ExpectedContent
   private build?: () => Uint8Array
   /** Bumped on every change; a save is clean when it wrote the latest generation. */
   private generation = 0
@@ -81,15 +114,17 @@ export class PlanFileSaver {
   private disposed = false
 
   /**
-   * @param geometry the loaded STEP bytes without a CAM block (for the overwrite guard)
-   * @param pending a save is already pending (restored session, [R143])
+   * @param target where the plan file is saved
+   * @param fileName the plan file's name, for messages
+   * @param opts.known hash of the target's content last read or written (`''` = no file; absent = unknown)
+   * @param opts.pending a save is already pending (restored session, [R143])
    */
-  constructor(io: PlanFileIo, target: PlanFileTarget, fileName: string, geometry: Uint8Array,
-              opts: { pending?: boolean, build?: () => Uint8Array, debounceMs?: number } = {}) {
+  constructor(io: PlanFileIo, target: PlanFileTarget, fileName: string,
+              opts: { known?: string, pending?: boolean, build?: () => Uint8Array, debounceMs?: number } = {}) {
     this.io = io;
     this.currentTarget = target;
     this.fileName = fileName;
-    this.geometry = geometry;
+    this.known = opts.known ?? EXPECT_UNKNOWN;
     this.debounceMs = opts.debounceMs ?? LOCAL_SAVE_DEBOUNCE_MS;
     if (opts.pending && opts.build) {
       this.build = opts.build;
@@ -102,12 +137,17 @@ export class PlanFileSaver {
     return this.currentTarget;
   }
 
+  /** The hash of the target's content last read or written; undefined when unknown ([R243]). */
+  get knownContent(): string | undefined {
+    return this.known == EXPECT_UNKNOWN || this.known == EXPECT_ANY ? undefined : this.known;
+  }
+
   /** Whether the latest plan is not yet in the file (for `none` targets: never pending). */
   get pending(): boolean {
     return this.currentTarget.kind != 'none' && this.generation != this.savedGeneration;
   }
 
-  /** The plan changed; `build` returns the full STEP bytes with the plan embedded. */
+  /** The plan changed; `build` returns the plan file's bytes. */
   changed(build: () => Uint8Array) {
     if (this.disposed) return;
     this.build = build;
@@ -199,6 +239,7 @@ export class PlanFileSaver {
   private saved(bytes: Uint8Array, generation: number) {
     this.lastWritten = bytes;
     this.savedGeneration = generation;
+    this.known = contentHash(bytes);
     this.failing = false;
   }
 
@@ -222,7 +263,7 @@ export class PlanFileSaver {
     }
     let res: LocalWriteResult;
     try {
-      res = await this.io.writeLocal(path, bytes);
+      res = await this.io.writeLocal(path, bytes, this.known);
     } catch (e) {
       res = {ok: false, error: e instanceof Error ? e.message : String(e)};
     }
@@ -246,13 +287,13 @@ export class PlanFileSaver {
     const abort = typeof AbortController != 'undefined' ? new AbortController() : undefined;
     const timer = deadlineMs != undefined ? setTimeout(() => abort?.abort(), deadlineMs) : undefined;
     try {
-      // overwrite guard ([R142]): never replace a file whose geometry changed meanwhile
+      // overwrite guard ([R243]): never replace a plan file that changed since TouchNC read or wrote it
       const current = await this.io.readSd(path, abort?.signal);
       let dest = path;
-      if (current && !sameBytes(stripCamBlock(current), this.geometry)) {
-        dest = camSiblingPath(path);
+      if (!matchesExpected(current, this.known)) {
+        dest = conflictedCopyPath(path);
         if (dest == path) {
-          this.failed('the model changed on the SD card');
+          this.failed('the plan file changed on the SD card');
           return;
         }
       }

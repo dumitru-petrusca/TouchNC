@@ -238,13 +238,13 @@ export async function readSdFile(path: string, signal?: AbortSignal): Promise<Ui
 }
 
 /**
- * Replaces (or creates) an SD card file through the [R76] upload ([R141]): uploads
- * `<name>.touchnc.tmp` next to it, deletes the original, then renames the upload over it, so an
- * interrupted upload never truncates the original.
+ * Replaces (or creates) an SD card file through the [R76] upload ([R141]): uploads `<name>.tmp`
+ * next to it (`<stem>.touchnc.tmp` for a plan file), deletes the original, then renames the upload
+ * over it, so an interrupted upload never truncates the original.
  */
 export async function replaceSdFile(path: string, bytes: Uint8Array, signal?: AbortSignal): Promise<void> {
   const {dir, name} = splitSdPath(path);
-  const tmpName = `${name}.touchnc.tmp`;
+  const tmpName = `${name}.tmp`;
   const file = new File([bytes as BlobPart], tmpName, {type: 'application/octet-stream'});
   const form = new FormData();
   form.append('path', dir);
@@ -260,7 +260,7 @@ export async function replaceSdFile(path: string, bytes: Uint8Array, signal?: Ab
     if (!res.ok) throw new Error(`${action} failed: HTTP ${res.status}`);
     return res.text();
   };
-  // a missing original (first save of a .cam.step sibling) only makes the delete report an error;
+  // a missing original (first save of a plan file) only makes the delete report an error;
   // any other delete failure makes the rename fail, which is reported
   await cmd('delete', name);
   checkFileStatus(await cmd('rename', tmpName, `&newname=${encodeURIComponent(name)}`), 'rename failed');

@@ -1,4 +1,5 @@
 import {currentState} from '../machine/machine';
+import {planReviewItems} from './planRefs';
 import {isOffline} from '../http/connection';
 import {currentModal, isInchMode} from '../machine/modal';
 import {
@@ -740,6 +741,11 @@ export function buildCamContextSummary(ctx: CamAgentContext): string {
   lines.push(ctx.plan.operations.length > 0
       ? `Machining plan: "${ctx.plan.name || 'unnamed'}", ${ctx.plan.operations.length} operation(s) (call get_plan for details)`
       : 'Machining plan: empty');
+  // references lost when the model changed, so the assistant can help set them again ([R248])
+  const review = planReviewItems(ctx.plan);
+  if (review.length > 0) {
+    lines.push(`References to review (not found in the updated model): ${review.map(r => `${r.owner}: ${r.label}`).join('; ')}`);
+  }
   if (ctx.selectedEdgeIds.length > 0) {
     const edgeList = ctx.selectedEdgeIds.slice(0, 10).map(id => `#${id}`).join(', ');
     const more = ctx.selectedEdgeIds.length > 10 ? ` (+${ctx.selectedEdgeIds.length - 10} more)` : '';

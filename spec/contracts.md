@@ -90,16 +90,20 @@
     `dist/occt/occt-import-js.{js,wasm}` without `file://` fetch errors ([D9]).
   - Electron STEP file bridge (`window.touchncCam`, [R140], [R143]): `grantFile(file)` reads the
     picked or dropped file's path with `webUtils.getPathForFile` in `preload.js` and registers it in
-    the main process (IPC `cam:grant-step-file`, returns the path or `""`); `writeStep(path, bytes)`
-    (IPC `cam:write-step`) writes only a registered path or its `.cam.step` sibling: it re-reads the
-    target, writes `<name>.cam.step` instead when the target's geometry (CAM block stripped) differs
-    from the new bytes' ([R142]), writes a temporary file in the same folder and renames it over the
-    target, and returns `{ok, path, diverted}` or `{ok: false, error}`; there is no other file-write
-    IPC. A registered path survives in the session metadata (`cam:save-session` keeps a local
-    `sourcePath` only when registered; `cam:load-session` registers it again). On window close the
-    main process sends `cam:flush-before-close` and closes on `cam:close-flushed` or after `15 s`.
-    The session metadata also keeps a `dropbox` source's path and `rev` ([R177]). `window.open` of
-    the Dropbox authorize page opens the system browser instead of an app window ([R174]).
+    the main process (IPC `cam:grant-step-file`, returns the path or `""`); `readPlan(stepPath)`
+    (IPC `cam:read-plan`) returns `{ok, path, text}` for the registered STEP file's
+    `<stem>.touchnc` (`text: null` when it does not exist) or `{ok: false, error}`;
+    `writePlan(planPath, text, expected)` (IPC `cam:write-plan`) writes only `<stem>.touchnc` or
+    `<stem> (conflicted copy).touchnc` next to a registered STEP path: it re-reads the target and,
+    unless it matches `expected` (a content hash, `""` = no file, `"?"` = unknown: no file, `"*"` =
+    any), writes the conflicted copy instead ([R243]); it writes a temporary file in the same folder,
+    renames it over the target and returns `{ok, path, diverted}` or `{ok: false, error}`. There is
+    no other file-write IPC and no STEP file write. A registered path survives in the session
+    metadata (`cam:save-session` keeps a local `sourcePath` and `planPath` only when registered;
+    `cam:load-session` registers it again). On window close the main process sends
+    `cam:flush-before-close` and closes on `cam:close-flushed` or after `15 s`. The session metadata
+    also keeps a `dropbox` source's path and `rev` ([R177]). `window.open` of the Dropbox authorize
+    page opens the system browser instead of an app window ([R174]).
 - [C4] Local Python FluidNC simulator and proxy (`fluidnc-web-sim.py`, `sim/` package):
   - Simulator mode emulates [C1] and [C2] (including `atc_tool_table` on `M6`: applying the
     tool-table Z offset and, during a job, stopping the spindle, emitting an install prompt, and
@@ -121,18 +125,21 @@
   - Errors: non-2xx JSON `{ error: { message } }` or network/abort errors are surfaced in [U66] with
     `Retry`; API keys are never sent in prompts or logged ([R100]).
 - [C6] (removed 2026-12-20: replaced by [D15])
-- [C7] TouchNC CAM block in STEP files ([R136], [D12]): one ISO 10303-21 comment placed immediately
-  before the final `END-ISO-10303-21;`:
-  - Layout: `/* TOUCHNC-CAM v1` EOL JSON EOL `*/` EOL, where EOL is the line ending just before
-    `END-ISO-10303-21;` (else the file's first line ending, else LF), and the JSON is split into
-    lines of at most 100 characters joined by that EOL (OpenCascade's STEP reader fails on comment
-    lines over 16 KB); readers remove the line breaks before parsing.
-  - JSON: `format: "touchnc-cam"`, `version: 1`, `fileName`, `activeSetupName`, `plan` (`name`,
-    optional `material`, `stock`, `notes`, `setups`, `operations`, `nextId`, as [R120]) and `tools`
-    (`number` 1–15, `name`, optional `type`, `diameterMm`, `fluteLengthMm`, `shankDiameterMm`,
-    `cornerRadiusMm`, `flutes`, `tipAngleDeg`, `taperAngleDeg`, `material`, as [R122]).
-  - Encoding: ASCII only; every character above `0x7E` and every `*` is written as `\uXXXX` inside
-    JSON strings, so the comment never contains `*/`.
+- [C7] TouchNC CAM plan file and legacy CAM block ([R240], [D16]):
+  - Plan file `<stem>.touchnc`: UTF-8 JSON (2-space indented) with `format: "touchnc-plan"`,
+    `version: 1`, `stepFile`, `model` (`hash`, `faces`, `edges`, `bounds` as [R241]),
+    `activeSetupName`, `plan` (`name`, optional `material`, `stockNote`, `notes`, `stock`, `setups`,
+    `operations`, `nextId`, as [R120]; operations and setups may carry `unresolvedRefs`, [R246]),
+    `tools` (`number` 1–15, `name`, optional `type`, `diameterMm`, `fluteLengthMm`,
+    `shankDiameterMm`, `cornerRadiusMm`, `flutes`, `tipAngleDeg`, `taperAngleDeg`, `material`, as
+    [R122]) and `refs` (`faces` and `edges`: objects keyed by ID holding the [R241] fingerprints).
+    Readers ignore unknown keys.
+  - Legacy CAM block (read only, [R138]): one ISO 10303-21 comment placed immediately before the
+    final `END-ISO-10303-21;`: `/* TOUCHNC-CAM v1` EOL JSON EOL `*/` EOL, the JSON split into lines
+    of at most 100 characters (readers remove the line breaks before parsing), ASCII only with every
+    character above `0x7E` and every `*` written as `\uXXXX`; the JSON has `format: "touchnc-cam"`,
+    `version: 1`, `fileName`, `activeSetupName`, `plan` and `tools` as above, without `model` and
+    `refs`.
   - Stripping: removes from `/* TOUCHNC-CAM v` through `*/` and the line ending after it, when that
     is directly followed by the final `END-ISO-10303-21;`; nothing else in the file changes.
 - [C8] Dropbox API v2 ([R174]–[R177], [D13]), called from the renderer with `fetch`:
@@ -148,7 +155,7 @@
   - Content (`POST https://content.dropboxapi.com/2/…`, `Dropbox-API-Arg` header JSON with every
     non-ASCII character as `\uXXXX`): `files/download` (metadata with `rev` in
     `Dropbox-API-Result`); `files/upload` (`application/octet-stream`, single request up to
-    `150 MB`) with `mode: {".tag": "update", "update": <rev>}`, `autorename: true`, `mute: true`,
+    `150 MB`) with `mode: {".tag": "update", "update": <rev>}` (`{".tag": "add"}` without a rev), `autorename: true`, `mute: true`,
     `strict_conflict: true`; a returned `path_display` other than the target means a rev conflict.
   - Every call sends `Authorization: Bearer <access token>`. The app needs scopes
     `files.metadata.read`, `files.content.read`, `files.content.write`.

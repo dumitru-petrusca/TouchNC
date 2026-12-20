@@ -13,6 +13,7 @@ import {
 import {cleanReason, parseAgentRefs, parseOffset, refLabel} from './originRefs';
 import {describeHolding, holdingError, holdingForAgent, parseAgentHolding} from './camHolding';
 import {probingStepTexts} from './originProbe';
+import {clearSetupReview} from './planRefs';
 
 /**
  * The CAM machining plan ([R106], [R107]): a stub, ordered list of planned operations for the
@@ -177,6 +178,11 @@ export interface PlanOperation {
   spindleRpm?: number
   feedMmPerMin?: number
   notes?: string
+  /**
+   * Targets lost when the model changed ([R246]), e.g. `face #31`; cleared when the targets
+   * (faces, edges or entry face) are set again.
+   */
+  unresolvedRefs?: string[]
 }
 
 export interface MachiningPlan {
@@ -434,6 +440,9 @@ function buildOperation(
     spindleRpm: pick('spindleRpm', num(args.spindleRpm, 'spindleRpm', 0, 100000), base?.spindleRpm),
     feedMmPerMin: pick('feedMmPerMin', num(args.feedMmPerMin, 'feedMmPerMin', 0, 100000), base?.feedMmPerMin),
     notes: pick('notes', text(args.notes, 'notes', 500), base?.notes),
+    // targets lost in a model change stay listed until the targets are set again ([R246])
+    unresolvedRefs: args.faceIds !== undefined || args.edgeIds !== undefined || args.entryFaceId !== undefined
+        ? undefined : base?.unresolvedRefs,
   };
 }
 
@@ -762,6 +771,8 @@ export function setSetup(plan: MachiningPlan, args: Record<string, unknown>, env
     if (hasUpAxis && hasUpFace) {
       throw new Error('Specify either upAxis or upFaceId, not both.');
     }
+    if (hasUpAxis || hasUpFace) clearSetupReview(base, 'up');  // set again ([R246])
+    if (args.holding !== undefined) clearSetupReview(base, 'clamp');
     if (hasUpAxis) {
       base.up = {kind: 'axis', axis: parseUpAxis(args.upAxis ?? args.up)};
     } else if (hasUpFace) {
@@ -855,6 +866,7 @@ export function setOrigin(
     if (hasRefs && clearRefs) throw new Error('Specify refs or clearRefs, not both.');
     const next = cloneSetup(setups[idx], setups[idx].name);
     // origin references ([R182], [R184])
+    if (clearRefs || hasRefs) clearSetupReview(next, 'origin');  // set again ([R246])
     if (clearRefs) {
       delete next.originRefs;
     } else if (hasRefs) {
@@ -1046,6 +1058,8 @@ export function planForAgent(plan: MachiningPlan, model?: StepModel) {
       orientation: describeOrientation(s),
       zeroAt: s.originRefs ? 'origin references (see get_setups)' : describeOrigin(s, plan.stock.shape),
       holding: describeHolding(s.holding),
+      // references lost when the model changed, to set again ([R248])
+      ...(s.unresolvedRefs?.length ? {unresolvedRefs: s.unresolvedRefs} : {}),
     })),
     operationCount: plan.operations.length,
     operations: plan.operations.map((op, i) => ({position: i + 1, ...op})),

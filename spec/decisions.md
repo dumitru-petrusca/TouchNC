@@ -44,13 +44,7 @@
   pattern ([C5], [R100]).
 - [D11] (removed 2026-12-20: replaced by [D15])
 
-- [D12] The CAM plan travels inside the STEP file as an ISO 10303-21 comment ([C7]) rather than in a
-  sidecar file or only in browser storage, with the tools' full geometry and a geometry identity
-  that ignores the comment.
-  Why: STEP readers skip comments (verified with `occt-import-js`), so the
-  model stays a valid STEP file for CAD tools while the plan follows the file between computers,
-  browsers and the SD card; ignoring the block keeps fingerprints and request keys stable across
-  saves ([R136], [R137]).
+- [D12] (removed 2026-12-20: replaced by [D16])
 
 - [D13] Dropbox is reached directly from the renderer with OAuth 2 PKCE and a pasted code (no
   redirect URI, no app secret, no server), with uploads rev-checked and auto-renamed on conflict.
@@ -70,6 +64,14 @@
   was a large optional install that only the desktop app could use, kept a second implementation
   of every op to maintain, and its paths were no longer exercised. Verdicts are no longer restored
   from a disk cache after a restart ([R135]).
+- [D16] The CAM plan lives in a `<stem>.touchnc` plan file next to the STEP file ([R240]), with
+  geometric fingerprints of every face and edge it references and a model hash, instead of inside
+  the STEP file as a comment.
+  Why: re-exporting the model from CAD (e.g. SolidWorks) replaces the STEP file, which lost an
+  embedded plan, and renumbers faces, which silently re-pointed references; a sidecar survives the
+  re-export, the fingerprints re-attach each reference to the edited model or flag it for review
+  ([R245], [R246]), and TouchNC never rewrites the user's CAD file. Legacy embedded plans are still
+  read and migrate on the next save ([R244]).
 
 ## Open questions
 - [Q1] (raised 2026-12-08) Unit-handling inconsistencies when the controller is in inch mode

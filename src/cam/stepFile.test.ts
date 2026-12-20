@@ -9,39 +9,51 @@ const STEP = (body: string) => `ISO-10303-21;\nDATA;\n${body}\nENDSEC;\nEND-ISO-
 const withBlock = (body: string, plan: string) =>
   STEP(body).replace('END-ISO-10303-21;', `/* TOUCHNC-CAM v1\n{"plan":"${plan}"}\n*/\nEND-ISO-10303-21;`);
 
-describe('[C3] Electron STEP file writes (stepFile.cjs)', () => {
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const planFile = require('../../planFile.cjs');
+
+describe('[C3] Electron STEP and plan files (stepFile.cjs, planFile.cjs)', () => {
   let dir: string;
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'touchnc-stepfile-'));
   });
   afterEach(() => fs.rmSync(dir, {recursive: true, force: true}));
 
-  test('[R140] [C3] only granted paths (and their .cam.step sibling) can be written', async () => {
-    const svc = stepFile.createStepFileService();
+  const services = () => {
+    const steps = stepFile.createStepFileService();
+    return {steps, plans: planFile.createPlanFileService({isGranted: steps.isGranted, granted: steps.granted})};
+  };
+
+  test('[R140] [R240] [C3] only plan files next to granted STEP paths can be read or written; STEP files never', async () => {
+    const {steps, plans} = services();
     const part = path.join(dir, 'Part.STEP');
-    const other = path.join(dir, 'other.step');
     fs.writeFileSync(part, STEP('#1=X();'));
-    fs.writeFileSync(other, STEP('#9=Z();'));
-    expect(await svc.write(part, Buffer.from(withBlock('#1=X();', 'a')))).toEqual({ok: false, error: 'not a file opened in TouchNC'});
-    expect(svc.grant('relative/Part.STEP')).toBe('');
-    expect(svc.grant(path.join(dir, 'notes.txt'))).toBe('');
-    expect(svc.grant(part)).toBe(part);
-    expect(svc.isAllowed(part)).toBe(true);
-    expect(svc.isAllowed(path.join(dir, 'Part.cam.step'))).toBe(true);
-    expect(svc.isAllowed(other)).toBe(false);
-    expect(svc.isAllowed(path.join(dir, 'sub', '..', 'Part.STEP'))).toBe(true);
-    expect((await svc.write(other, Buffer.from(withBlock('#9=Z();', 'a')))).ok).toBe(false);
-    expect(fs.readFileSync(other, 'utf8')).toBe(STEP('#9=Z();'));
-    // not a STEP file
-    expect(await svc.write(part, Buffer.from('hello'))).toEqual({ok: false, error: 'not a STEP file'});
+    const planPath = path.join(dir, 'Part.touchnc');
+    expect(await plans.read(part)).toEqual({ok: false, error: 'not a file opened in TouchNC'});
+    expect((await plans.write(planPath, '{}', '')).ok).toBe(false);
+    expect(steps.grant('relative/Part.STEP')).toBe('');
+    expect(steps.grant(path.join(dir, 'notes.txt'))).toBe('');
+    expect(steps.grant(part)).toBe(part);
+    expect(steps.isGranted(path.join(dir, 'sub', '..', 'Part.STEP'))).toBe(true);
+    expect(plans.isAllowedPlan(planPath)).toBe(true);
+    expect(plans.isAllowedPlan(path.join(dir, 'Part (conflicted copy).touchnc'))).toBe(true);
+    expect(plans.isAllowedPlan(path.join(dir, 'Other.touchnc'))).toBe(false);
+    expect(plans.isAllowedPlan(part)).toBe(false);  // never the STEP file
+    expect((await plans.write(part, '{}', '*')).ok).toBe(false);
+    expect(fs.readFileSync(part, 'utf8')).toBe(STEP('#1=X();'));
+    expect('write' in steps).toBe(false);
+    // no plan file yet: text null; then the written text
+    expect(await plans.read(part)).toEqual({ok: true, path: planPath, text: null});
+    expect(await plans.write(planPath, '{"plan":1}\n', '')).toEqual({ok: true, path: planPath, diverted: false});
+    expect(await plans.read(part)).toEqual({ok: true, path: planPath, text: '{"plan":1}\n'});
   });
 
-  test('[R140] writes are atomic: temp file in the same folder renamed over the original, mode kept, no leftovers', async () => {
-    const svc = stepFile.createStepFileService();
+  test('[R140] plan file writes are atomic: temp file in the same folder renamed over the plan file, no leftovers', async () => {
+    const {steps, plans} = services();
     const part = path.join(dir, 'Part.STEP');
     fs.writeFileSync(part, STEP('#1=X();'));
-    fs.chmodSync(part, 0o640);
-    svc.grant(part);
+    steps.grant(part);
+    const planPath = path.join(dir, 'Part.touchnc');
     const renames: string[][] = [];
     const realRename = fs.promises.rename;
     const spy = jest.spyOn(fs.promises, 'rename').mockImplementation(async (a: any, b: any) => {
@@ -49,38 +61,37 @@ describe('[C3] Electron STEP file writes (stepFile.cjs)', () => {
       return realRename(a, b);
     });
     try {
-      const res = await svc.write(part, Buffer.from(withBlock('#1=X();', 'a')));
-      expect(res).toEqual({ok: true, path: part, diverted: false});
+      expect(await plans.write(planPath, 'a', '')).toEqual({ok: true, path: planPath, diverted: false});
     } finally {
       spy.mockRestore();
     }
     expect(renames).toHaveLength(1);
     expect(path.dirname(renames[0][0])).toBe(dir);
-    expect(renames[0][1]).toBe(part);
-    expect(fs.readFileSync(part, 'utf8')).toBe(withBlock('#1=X();', 'a'));
-    expect(fs.statSync(part).mode & 0o777).toBe(0o640);
-    expect(fs.readdirSync(dir)).toEqual(['Part.STEP']);
-    // replacing the plan of a file that already has one
-    expect((await svc.write(part, Buffer.from(withBlock('#1=X();', 'b')))).ok).toBe(true);
-    expect(fs.readFileSync(part, 'utf8')).toBe(withBlock('#1=X();', 'b'));
+    expect(renames[0][1]).toBe(planPath);
+    expect(fs.readdirSync(dir).sort()).toEqual(['Part.STEP', 'Part.touchnc']);
+    // our own last write is replaced
+    expect((await plans.write(planPath, 'b', planFile.contentHash(Buffer.from('a')))).diverted).toBe(false);
+    expect(fs.readFileSync(planPath, 'utf8')).toBe('b');
   });
 
-  test('[E76] [R142] [C3] a file whose geometry changed on disk is not overwritten: the .cam.step sibling is written and becomes writable', async () => {
-    const svc = stepFile.createStepFileService();
+  test('[E198] [R243] [C3] a plan file changed on disk is not overwritten: the conflicted copy is written instead', async () => {
+    const {steps, plans} = services();
     const part = path.join(dir, 'Body.STEP');
-    fs.writeFileSync(part, STEP('#1=REEXPORTED();'));
-    svc.grant(part);
-    const res = await svc.write(part, Buffer.from(withBlock('#1=X();', 'a')));
-    const sib = path.join(dir, 'Body.cam.step');
-    expect(res).toEqual({ok: true, path: sib, diverted: true});
-    expect(fs.readFileSync(part, 'utf8')).toBe(STEP('#1=REEXPORTED();'));
-    expect(fs.readFileSync(sib, 'utf8')).toBe(withBlock('#1=X();', 'a'));
-    expect(svc.isGranted(sib)).toBe(true);
-    // later saves to the sibling are ordinary writes
-    expect(await svc.write(sib, Buffer.from(withBlock('#1=X();', 'b')))).toEqual({ok: true, path: sib, diverted: false});
-    // a missing target is written anew
-    fs.rmSync(part);
-    expect(await svc.write(part, Buffer.from(withBlock('#1=X();', 'c')))).toEqual({ok: true, path: part, diverted: false});
+    fs.writeFileSync(part, STEP('#1=X();'));
+    steps.grant(part);
+    const planPath = path.join(dir, 'Body.touchnc');
+    const copy = path.join(dir, 'Body (conflicted copy).touchnc');
+    fs.writeFileSync(planPath, 'edited elsewhere');
+    expect(await plans.write(planPath, 'mine', planFile.contentHash(Buffer.from('as read')))).toEqual({ok: true, path: copy, diverted: true});
+    expect(fs.readFileSync(planPath, 'utf8')).toBe('edited elsewhere');
+    expect(fs.readFileSync(copy, 'utf8')).toBe('mine');
+    // unknown content ('?'): an existing file is kept; '' (no file) too
+    expect((await plans.write(planPath, 'x', '?')).diverted).toBe(true);
+    expect((await plans.write(planPath, 'x', '')).diverted).toBe(true);
+    expect(fs.readFileSync(planPath, 'utf8')).toBe('edited elsewhere');
+    // a missing plan file is written anew
+    fs.rmSync(planPath);
+    expect(await plans.write(planPath, 'new', '?')).toEqual({ok: true, path: planPath, diverted: false});
   });
 
   test('[R137] stripCamBlock removes only the block before the final END-ISO-10303-21;', () => {

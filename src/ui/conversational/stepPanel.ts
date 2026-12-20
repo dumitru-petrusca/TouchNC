@@ -64,11 +64,18 @@ import {
   clearLastCamSession, loadLastCamSession, saveLastCamSession,
 } from '../../cam/camStorage';
 import {
-  buildCamDocument, ConflictChoice, describeToolGeometry, EmbeddedPlanResult, embeddedToolsFor, matchEmbeddedTools,
+  ConflictChoice, describeToolGeometry, EmbeddedTool, embeddedToolsFor, matchEmbeddedTools,
   planToolImport, readEmbeddedPlan, renumberPlanTools, ToolMatch, ToolTableView,
 } from '../../cam/camEmbed';
-import {embedCamBlock, encodeCamJson, stripCamBlock} from '../../cam/stepCamBlock';
-import {PlanFileIo, PlanFileSaver, PlanFileTarget} from '../../cam/camPlanFile';
+import {stripCamBlock} from '../../cam/stepCamBlock';
+import {contentHash, PlanFileIo, PlanFileSaver, PlanFileTarget} from '../../cam/camPlanFile';
+import {
+  buildPlanFileDocument, encodePlanFile, planFileName, planFilePath, PLAN_FILE_EXTENSION, readPlanFile, utf8Decode,
+  utf8Encode,
+} from '../../cam/camPlanDoc';
+import {
+  clearSetupReview, planReviewItems, rematchSummary, reviewMessage, setupNeedsReview,
+} from '../../cam/planRefs';
 
 /** A setup tab (the active setup, [R192]) or `Inspect`. */
 type CamSubTab = 'setup' | 'inspect';
@@ -136,7 +143,7 @@ export class StepPanel {
   private readonly openSdBtn: HTMLButtonElement
   private readonly openDropboxBtn: HTMLButtonElement
   private readonly clearBtn: HTMLButtonElement
-  /** Download the STEP file with the plan embedded, when it cannot be written back ([R144]). */
+  /** Download the plan file, when it cannot be written next to the STEP file ([R144]). */
   private readonly downloadBtn: HTMLButtonElement
   /** Run live stock-removal simulation for the active setup, in the top bar ([R158]). */
   private readonly simulateBtn: HTMLButtonElement
@@ -199,9 +206,9 @@ export class StepPanel {
   private stepBytes?: Uint8Array
   /** Where the plan is saved back to ([R140]-[R144]) and its saver for the current file. */
   private fileTarget: PlanFileTarget = {kind: 'none'}
-  private fileSource?: { fileName: string, source: StepSource, sourcePath?: string }
+  private fileSource?: { fileName: string, source: StepSource, sourcePath?: string, rev?: string, bytes: Uint8Array }
   private planFile?: PlanFileSaver
-  /** The current STEP file with the current plan embedded (built lazily). */
+  /** The current plan file's bytes (built lazily); undefined while the file has no plan ([R240]). */
   private planBytes?: () => Uint8Array
   private restoredLastSession = false
   private selectedFaces: StepFace[] = []
@@ -319,14 +326,14 @@ export class StepPanel {
     this.fileInput = document.createElement('input');
     this.fileInput.id = 'step-file-input';
     this.fileInput.type = 'file';
-    this.fileInput.accept = '.step,.stp,.STEP,.STP';
+    // a .touchnc picked with the STEP file is its plan file in a plain browser ([R242])
+    this.fileInput.accept = `.step,.stp,.STEP,.STP,${PLAN_FILE_EXTENSION}`;
+    this.fileInput.multiple = true;
     this.fileInput.style.display = 'none';
     this.fileInput.onchange = () => {
-      const file = this.fileInput.files?.[0];
+      const files = [...(this.fileInput.files ?? [])];
       this.fileInput.value = '';
-      if (file) {
-        void this.loadLocalFile(file);
-      }
+      this.loadLocalFiles(files);
     };
 
     this.openLocalBtn = button('step-open-local', 'Open Local\u2026', 'Open a STEP file from this device',
@@ -344,7 +351,7 @@ export class StepPanel {
         () => this.openDropboxDialog(), '', openActionBtnClass);
     this.clearBtn = button('step-clear', 'Clear', 'Unload the current STEP model',
         () => this.clear(), '', clearBtnClass);
-    this.downloadBtn = button('step-download', 'Download', 'Download the STEP file with the CAM plan embedded',
+    this.downloadBtn = button('step-download', 'Download', 'Download the CAM plan file (<name>.touchnc)',
         () => this.downloadWithPlan(), '', clearBtnClass);
     this.downloadBtn.style.display = 'none';
 
@@ -576,8 +583,24 @@ export class StepPanel {
 
   // ---- File loading
 
-  /** Opens a local browser `File` object (from file input or drag-and-drop). */
-  loadLocalFile(file: File): Promise<void> {
+  /**
+   * Opens files picked or dropped from this device: the first STEP file, with a `.touchnc` among
+   * them as its plan file in a plain browser ([R242]).
+   */
+  private loadLocalFiles(files: File[]) {
+    const step = files.find(f => isStepFileName(f.name));
+    if (!step) {
+      if (files[0]) this.reportError(`Unsupported file "${files[0].name}" (expected .step or .stp)`);
+      return;
+    }
+    const want = planFileName(step.name).toLowerCase();
+    const plans = files.filter(f => f.name.toLowerCase().endsWith(PLAN_FILE_EXTENSION));
+    const companion = plans.find(f => f.name.toLowerCase() == want) ?? (plans.length == 1 ? plans[0] : undefined);
+    void this.loadLocalFile(step, companion);
+  }
+
+  /** Opens a local browser `File` object (from file input or drag-and-drop), with an optional plan file. */
+  loadLocalFile(file: File, companionPlan?: File): Promise<void> {
     if (!isStepFileName(file.name)) {
       this.reportError(`Unsupported file "${file.name}" (expected .step or .stp)`);
       return Promise.resolve();
@@ -585,17 +608,21 @@ export class StepPanel {
     this.restoredLastSession = true;
     const token = ++this.loadToken;
     this.startLoading(`Reading ${file.name}\u2026`);
-    // Electron: the file's real path, so the plan can be saved back into it ([R140])
+    // Electron: the file's real path, so its plan file can be read and saved next to it ([R140], [R242])
     const bridge = getStepFileBridge();
     const pathPromise: Promise<string> = bridge?.grantFile ? bridge.grantFile(file).catch(() => '') : Promise.resolve('');
     // a pending save of the current file is written before any file is read again
     const flushed = this.planFile?.flush('close') ?? Promise.resolve();
     return Promise.all([readFileBytes(flushed.then(() => file)), pathPromise])
-        .then(([bytes, path]) => this.parseAndDisplay(token, bytes, file.name, 'local', path || undefined))
+        .then(async ([bytes, path]) => {
+          const planFile = path ? await readLocalPlanFile(path)
+              : companionPlan ? await readCompanionPlan(companionPlan) : undefined;
+          return this.parseAndDisplay(token, bytes, file.name, 'local', path || undefined, {planFile});
+        })
         .catch(err => this.handleLoadFailure(token, file.name, err));
   }
 
-  /** Downloads and loads a STEP file from the FluidNC SD card. */
+  /** Downloads and loads a STEP file from the FluidNC SD card, with its plan file ([R242]). */
   loadFromSD(file: FSFile): Promise<void> {
     if (!isStepFileName(file.name)) {
       this.reportError(`Unsupported file "${file.name}" (expected .step or .stp)`);
@@ -613,11 +640,15 @@ export class StepPanel {
           }
           return res.arrayBuffer();
         })
-        .then(buf => this.parseAndDisplay(token, new Uint8Array(buf), file.name, 'sd', file.path))
+        .then(async buf => this.parseAndDisplay(token, new Uint8Array(buf), file.name, 'sd', file.path,
+            {planFile: await readSdPlanFile(file.path)}))
         .catch(err => this.handleLoadFailure(token, file.path, err));
   }
 
-  /** Downloads and loads a STEP file from Dropbox, keeping its rev for the rev-checked saves ([R175], [R176]). */
+  /**
+   * Downloads and loads a STEP file from Dropbox with its plan file, keeping the plan file's rev for
+   * the rev-checked saves ([R175], [R176], [R242]).
+   */
   loadFromDropbox(entry: DropboxEntry): Promise<void> {
     if (!isStepFileName(entry.name)) {
       this.reportError(`Unsupported file "${entry.name}" (expected .step or .stp)`);
@@ -629,7 +660,8 @@ export class StepPanel {
     const flushed = this.planFile?.flush('close') ?? Promise.resolve();
     return flushed
         .then(() => dropbox.download(entry.path))
-        .then(d => this.parseAndDisplay(token, d.bytes, d.name, 'dropbox', d.path, false, false, d.rev))
+        .then(async d => this.parseAndDisplay(token, d.bytes, d.name, 'dropbox', d.path,
+            {rev: d.rev, planFile: await readDropboxPlanFile(d.path)}))
         .catch(err => this.handleLoadFailure(token, entry.path, err));
   }
 
@@ -642,14 +674,27 @@ export class StepPanel {
     this.startLoading(`Restoring ${session.fileName}\u2026`);
     try {
       let {bytes, rev} = session;
+      // the session copy holds the latest plan ([R120]); without one, a legacy block in the STEP bytes
+      let planFile: PlanFileSource = {
+        path: session.planPath ?? (session.sourcePath && session.source != 'local' ? planFilePath(session.sourcePath) : undefined),
+        bytes: session.planText != undefined ? utf8Encode(session.planText) : undefined,
+        rev: session.planRev,
+        known: session.planKnown,
+      };
+      if (session.source == 'local' && session.sourcePath && !session.planPath) {
+        planFile.path = planFilePath(session.sourcePath);
+      }
       if (session.source == 'dropbox' && session.sourcePath && !session.pendingSave) {
         // a newer version in Dropbox replaces the cached copy; offline, the cached copy is used ([R177])
         const fresh = await freshDropboxCopy(session.sourcePath, session.rev);
         if (token != this.loadToken) return;
         if (fresh) ({bytes, rev} = fresh);
+        const freshPlan = planFile.path ? await freshDropboxCopy(planFile.path, session.planRev) : undefined;
+        if (token != this.loadToken) return;
+        if (freshPlan) planFile = {path: planFile.path, bytes: freshPlan.bytes, rev: freshPlan.rev, known: contentHash(freshPlan.bytes)};
       }
-      await this.parseAndDisplay(token, bytes, session.fileName, session.source, session.sourcePath, true,
-          session.pendingSave === true, rev);
+      await this.parseAndDisplay(token, bytes, session.fileName, session.source, session.sourcePath,
+          {fromRestore: true, pendingSave: session.pendingSave === true, rev, planFile});
     } catch {
       if (token == this.loadToken) {
         this.loading = false;
@@ -676,9 +721,7 @@ export class StepPanel {
       fileName: string,
       source: StepSource,
       sourcePath?: string,
-      fromRestore = false,
-      pendingSave = false,
-      rev?: string,
+      opts: { fromRestore?: boolean, pendingSave?: boolean, rev?: string, planFile?: PlanFileSource } = {},
   ) {
     if (token != this.loadToken) {
       return;
@@ -686,7 +729,7 @@ export class StepPanel {
     if (bytes.byteLength == 0) {
       throw new Error('STEP file is empty');
     }
-    // the model's identity and every generation request ignore the CAM block ([R137])
+    // the model's identity and every FreeCAD request ignore a legacy CAM block ([R137])
     const geometry = stripCamBlock(bytes);
     const raw = await parseStepBytes(geometry, status => {
       if (token == this.loadToken) {
@@ -697,39 +740,67 @@ export class StepPanel {
       return;
     }
     const model = buildStepModel(raw, fileName, source, sourcePath);
-    const embedded = readEmbeddedPlan(bytes, model);
+    const planSrc = opts.planFile ?? {};
+    const planName = planFileName(planSrc.path ?? fileName);
+    // the plan file wins over a legacy block in the STEP file ([R242], [R244])
+    let loaded: LoadedPlan | undefined;
+    let migrate = false;
+    if (planSrc.bytes) {
+      const fromFile = readPlanFile(planSrc.bytes, model);
+      if (fromFile.status == 'ok') {
+        loaded = fromFile;
+      } else {
+        console.log(`Plan file ${planName} ignored: ${fromFile.reason}`);
+        messages.warning(`${planName}: CAM plan file is unreadable; ignored.`);
+      }
+    }
+    if (!loaded) {
+      const embedded = readEmbeddedPlan(bytes, model);
+      if (embedded.status == 'ok') {
+        loaded = embedded;
+        migrate = true;  // written to the plan file at the next save ([R244])
+      } else if (embedded.status == 'invalid') {
+        console.log(`CAM block of ${fileName} ignored: ${embedded.reason}`);
+        messages.warning(`${fileName}: CAM plan in the file is unreadable; ignored.`);
+      }
+    }
     let restored: { plan: MachiningPlan, activeSetupName?: string } | undefined;
     let renumbered = false;
-    if (embedded.status == 'ok') {
-      const imported = await this.importEmbeddedPlan(token, embedded, fileName);
+    if (loaded) {
+      const imported = await this.importEmbeddedPlan(token, loaded, fileName);
       if (token != this.loadToken) {
         return;
       }
       if (imported) {
-        restored = {plan: imported.plan, activeSetupName: embedded.activeSetupName};
+        restored = {plan: imported.plan, activeSetupName: loaded.activeSetupName};
         renumbered = imported.renumbered;
       }
-    } else if (embedded.status == 'invalid') {
-      console.log(`CAM block of ${fileName} ignored: ${embedded.reason}`);
-      messages.warning(`${fileName}: CAM plan in the file is unreadable; ignored.`);
     }
+    const rematch = restored ? loaded?.rematch : undefined;
     this.closePlanFile();
     this.loading = false;
     this.verifying = false;
     ++this.verifyToken;
+    // every result computed for the previous model goes ([R247])
     this.simCache.clear();
     this.setupChecks.clear();
     this.opCycleTimes.clear();
     this.opKeyMemo.clear();
+    this.startSolids.clear();
+    this.startSolidShown = undefined;
     ++this.cycleTimeToken;
     this.exitOpSimulation(true);
     this.model = model;
     this.stepBytes = geometry;
-    this.fileSource = {fileName, source, sourcePath};
-    this.fileTarget = planFileTargetFor(source, sourcePath, rev);
-    this.planBytes = () => bytes;
-    this.planFile = new PlanFileSaver(stepPlanFileIo, this.fileTarget, fileName, geometry,
-        {pending: pendingSave, build: () => bytes});
+    this.fileSource = {fileName, source, sourcePath, bytes, ...(opts.rev ? {rev: opts.rev} : {})};
+    this.fileTarget = planFileTargetFor(source, planSrc.path, planSrc.rev);
+    const initial = planSrc.bytes && loaded && !migrate ? planSrc.bytes : undefined;
+    this.planBytes = initial ? () => initial : undefined;
+    this.planFile = new PlanFileSaver(stepPlanFileIo, this.fileTarget, planName, {
+      ...(planSrc.known != undefined ? {known: planSrc.known} : {}),
+      pending: !!opts.pendingSave && !!initial,
+      ...(initial ? {build: () => initial} : {}),
+    });
     this.selectedFaces = [];
     this.selectedEdges = [];
     this.partVisible = model.parts.map(() => true);
@@ -753,22 +824,29 @@ export class StepPanel {
       this.showAlert(this.viewerError);
     }
     this.renderState();
-    if (renumbered) {
-      this.persistPlan();  // the plan's tools were renumbered ([R139])
-    } else if (!fromRestore) {
-      void saveLastCamSession({fileName, source, sourcePath, ...(rev ? {rev} : {}), bytes});
+    if (rematch) {
+      // the model changed: lost references are listed, never dropped silently ([R246], [R247])
+      for (const item of rematch.review) messages.warning(reviewMessage(item));
+      const summary = rematchSummary(rematch.remapped, rematch.review.length);
+      if (rematch.review.length) messages.warning(summary);
+      else messages.info(summary);
+    }
+    if (renumbered || (restored && migrate) || rematch) {
+      this.persistPlan();  // renumbered tools ([R139]), a legacy plan ([R244]) or re-matched references ([R247])
+    } else if (!opts.fromRestore) {
+      void this.saveSessionNow();
     }
   }
 
-  // ---- Plan embedded in the STEP file ([R136]-[R144])
+  // ---- The plan file next to the STEP file ([R240]-[R247])
 
   /**
-   * Matches the embedded plan's tools with the tool table, asking about conflicts ([R139]); the
+   * Matches the loaded plan's tools with the tool table, asking about conflicts ([R139]); the
    * plan to show, or undefined when it is skipped (or a newer load started).
    */
   private async importEmbeddedPlan(
       token: number,
-      embedded: Extract<EmbeddedPlanResult, { status: 'ok' }>,
+      embedded: { plan: MachiningPlan, tools: EmbeddedTool[] },
       fileName: string,
   ): Promise<{ plan: MachiningPlan, renumbered: boolean } | undefined> {
     const unchanged = {plan: embedded.plan, renumbered: false};
@@ -800,38 +878,43 @@ export class StepPanel {
   }
 
   /**
-   * Saves the current plan into the STEP file (through the saver's timing rules) and refreshes the
-   * last-session copy with the latest plan embedded ([R120], [R136]).
+   * Saves the current plan to the plan file (through the saver's timing rules) and refreshes the
+   * last-session copy with the latest plan ([R120], [R240]).
    */
   private persistPlan() {
-    if (!this.model || !this.stepBytes) return;
+    if (!this.model || !this.fileSource) return;
     const build = this.planBytesBuilder();
     this.planBytes = build;
     this.planFile?.changed(build);
     void this.saveSessionNow();
   }
 
-  /** Builds (lazily, once) the STEP file with the current plan embedded ([R136]). */
+  /** Builds (lazily, once) the plan file's bytes for the current plan ([R240]). */
   private planBytesBuilder(): () => Uint8Array {
-    const doc = buildCamDocument(this.plan, this.activeSetupName, this.model!.fileName,
-        embeddedToolsFor(this.plan, stepToolTable));
-    const json = encodeCamJson(doc);
-    const geometry = this.stepBytes!;
+    const doc = buildPlanFileDocument(this.plan, this.activeSetupName, this.model!.fileName,
+        embeddedToolsFor(this.plan, stepToolTable), this.model!);
     let memo: Uint8Array | undefined;
-    return () => (memo ??= embedCamBlock(geometry, json));
+    return () => (memo ??= encodePlanFile(doc));
   }
 
-  /** The last-session copy with the latest plan, its real target and pending state ([R143]). */
+  /** The last-session copy with the latest plan, its real target and pending state ([R120], [R143]). */
   private saveSessionNow(): Promise<void> {
-    if (!this.fileSource || !this.planBytes) return Promise.resolve();
+    const src = this.fileSource;
+    if (!src) return Promise.resolve();
     const t = this.planFile?.target ?? this.fileTarget;
+    const planBytes = this.planBytes?.();
+    const known = this.planFile?.knownContent;
     return saveLastCamSession({
-      fileName: this.fileSource.fileName,
-      source: this.fileSource.source,
-      sourcePath: t.kind == 'none' ? this.fileSource.sourcePath : t.path,
-      ...(t.kind == 'dropbox' && t.rev ? {rev: t.rev} : {}),
+      fileName: src.fileName,
+      source: src.source,
+      ...(src.sourcePath ? {sourcePath: src.sourcePath} : {}),
+      ...(src.source == 'dropbox' && src.rev ? {rev: src.rev} : {}),
       pendingSave: (t.kind == 'sd' || t.kind == 'dropbox') && !!this.planFile?.pending,
-      bytes: this.planBytes(),
+      bytes: src.bytes,
+      ...(planBytes ? {planText: utf8Decode(planBytes)} : {}),
+      ...(t.kind != 'none' ? {planPath: t.path} : {}),
+      ...(t.kind == 'dropbox' && t.rev ? {planRev: t.rev} : {}),
+      ...(known != undefined ? {planKnown: known} : {}),
     });
   }
 
@@ -852,14 +935,14 @@ export class StepPanel {
     }
   }
 
-  /** Downloads the STEP file with the current plan embedded ([R144]). */
+  /** Downloads the current plan as `<stem>.touchnc` ([R144]). */
   private downloadWithPlan() {
-    if (!this.model || !this.stepBytes) return;
-    const blob = new Blob([this.planBytesBuilder()() as BlobPart], {type: 'application/step'});
+    if (!this.model) return;
+    const blob = new Blob([this.planBytesBuilder()() as BlobPart], {type: 'application/json'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = this.model.fileName;
+    a.download = planFileName(this.model.fileName);
     a.style.display = 'none';
     document.body.appendChild(a);
     a.click();
@@ -942,10 +1025,7 @@ export class StepPanel {
     this.previewElement.addEventListener('drop', ev => {
       ev.preventDefault();
       this.previewElement.classList.remove(dragOverClass.name);
-      const file = ev.dataTransfer?.files?.[0];
-      if (file) {
-        void this.loadLocalFile(file);
-      }
+      this.loadLocalFiles([...(ev.dataTransfer?.files ?? [])]);
     });
   }
 
@@ -1840,6 +1920,7 @@ export class StepPanel {
       const label = axis.replace('-', '\u2212');
       const b = button('', label, `Set ${label} as machine +Z`, () => this.mutateActiveSetup(s => {
         s.up = {kind: 'axis', axis: axis as UpAxis};
+        clearSetupReview(s, 'up');  // set again ([R246])
       }), '', setupSegBtnClass);
       b.dataset.upAxis = axis;
       setToggled(b, setup.up.kind == 'axis' && setup.up.axis == axis);
@@ -1961,17 +2042,23 @@ export class StepPanel {
     const holdingText = describeHolding(setup.holding, inches);
     const holdingLine = panel('cam-setup-holding', hintTextClass,
         `${holdingText.startsWith('Holding:') ? holdingText : `Holding: ${holdingText}`} (set by the CAM Assistant)`);
+    // references lost when the model changed ([R246], [M47])
+    const reviewLine = setup.unresolvedRefs?.length
+        ? panel('cam-setup-review', setupReviewClass,
+            setup.unresolvedRefs.map(l => `${setup.name}: ${l} not found in the updated model`).join('\n'))
+        : undefined;
     this.setupPane.replaceChildren(orientCard, originCard, holdingLine, actionsRow);
     this.setupPane.style.display = this.setupExpanded ? '' : 'none';
 
     // read-only origin references and probing steps ([R185])
     const refsBlock = originRefsBlock(setup, this.model, ev, inches, () => this.mutateActiveSetup(s => {
       delete s.originRefs;
+      clearSetupReview(s, 'origin');  // cleared = set again ([R246])
     }));
 
     const startLine = this.subTab == 'setup' ? this.startSolidLine(setup) : undefined;
-    this.setupHeaderEl.replaceChildren(summary, ...(startLine ? [startLine] : []), ...(refsBlock ? [refsBlock] : []),
-        this.setupPane, this.generateBtn);
+    this.setupHeaderEl.replaceChildren(summary, ...(reviewLine ? [reviewLine] : []), ...(startLine ? [startLine] : []),
+        ...(refsBlock ? [refsBlock] : []), this.setupPane, this.generateBtn);
     this.renderStockDialog();
   }
 
@@ -2479,6 +2566,10 @@ export class StepPanel {
       addRow(['Type', operationTypeLabel(op.type)], estTime ? ['Est. time', estTime] : undefined);
       // 2. Tool (full width)
       cells.push(...cell('Tool', this.planToolText(op.tool), true, op.tool.missing ? planOpToolMissingClass : planOpToolClass));
+      // targets lost when the model changed ([R246], [M47])
+      if (op.unresolvedRefs?.length) {
+        cells.push(...cell('Review', `${op.unresolvedRefs.join(', ')} not found in the updated model`, true, planOpReviewClass));
+      }
       // 3. Speeds
       addRow(spindle, feed);
       // 4. Depth / cut size
@@ -2504,10 +2595,16 @@ export class StepPanel {
 
       const table = panel('', planOpTableClass, cells);
 
+      const reviewBadge = op.unresolvedRefs?.length ? panel('', planOpReviewBadgeClass, 'Review') : undefined;
+      if (reviewBadge) {
+        reviewBadge.classList.add('camPlanOpReview');
+        reviewBadge.title = op.unresolvedRefs!.map(l => `${l} not found in the updated model`).join('\n');
+      }
       const card = panel('', planOpClass, [
         panel('', planOpHeadClass, [
           panel('', planOpNumClass, String(i + 1)),
           panel('', planOpNameClass, op.name),
+          ...(reviewBadge ? [reviewBadge] : []),
           badge,
         ]),
         table,
@@ -2554,12 +2651,16 @@ export class StepPanel {
     const genSetup = this.activeSetup()?.name ?? '';
     const multiSetup = this.plan.setups.length > 1;
     const genSupported = setupOperations(this.plan, genSetup).length > 0;
-    this.generateBtn.title = genSupported
-        ? (multiSetup ? `Generate G-code for ${genSetup} and open in Program` : 'Generate G-code and open in Program')
-        : hasSupported
-            ? `${genSetup} has no supported operations to generate; select another setup`
-            : 'Add a face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to generate G-code';
-    this.generateBtn.disabled = this.generating || this.verifying || !genSupported || !this.model || !this.stepBytes || machineLocked();
+    // references lost in a model change block the setup's program until set again ([R246], [M49])
+    const needsReview = setupNeedsReview(this.plan, genSetup);
+    this.generateBtn.title = needsReview
+        ? `${genSetup} has references to review: set them again before generating`
+        : genSupported
+            ? (multiSetup ? `Generate G-code for ${genSetup} and open in Program` : 'Generate G-code and open in Program')
+            : hasSupported
+                ? `${genSetup} has no supported operations to generate; select another setup`
+                : 'Add a face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to generate G-code';
+    this.generateBtn.disabled = this.generating || this.verifying || !genSupported || needsReview || !this.model || !this.stepBytes || machineLocked();
   }
 
   /** Where a setup starts after the earlier setups ([R190]), warning when it falls back to the full stock. */
@@ -2653,7 +2754,7 @@ export class StepPanel {
     // One program per setup ([R116]): only the active setup's operations, tools and work offset.
     const setupName = this.activeSetup().name;
     const plan = setupPlan(this.plan, setupName);
-    if (setupOperations(plan, setupName).length == 0) {
+    if (setupOperations(plan, setupName).length == 0 || setupNeedsReview(this.plan, setupName)) {
       return;
     }
 
@@ -2883,8 +2984,104 @@ const TOOL_TABLE_READ_TIMEOUT_MS = 4000;
 /** The Electron STEP file bridge in preload.js ([C3]); absent in a plain browser. */
 interface StepFileBridge {
   grantFile?: (file: File) => Promise<string>
-  writeStep?: (path: string, bytes: Uint8Array) => Promise<{ ok: true, path: string, diverted: boolean } | { ok: false, error: string }>
+  /** The plan file next to a granted STEP file ([R242]); `text: null` when it does not exist. */
+  readPlan?: (stepPath: string) => Promise<{ ok: true, path: string, text: string | null } | { ok: false, error: string }>
+  /** Writes a plan file with the overwrite guard ([R140], [R243]). */
+  writePlan?: (path: string, text: string, expected: string) => Promise<{ ok: true, path: string, diverted: boolean } | { ok: false, error: string }>
   onFlushBeforeClose?: (handler: () => Promise<void>) => void
+}
+
+/** A plan file as read when opening a STEP file ([R242]). */
+interface PlanFileSource {
+  /** Where the plan is saved; undefined when it cannot be saved (plain browser). */
+  path?: string
+  /** Its bytes; null when the file does not exist; undefined when it could not be read. */
+  bytes?: Uint8Array | null
+  /** The plan file's Dropbox rev ([R176]). */
+  rev?: string
+  /** contentHash of the file as read (`''` = no file); undefined = unknown ([R243]). */
+  known?: string
+}
+
+/** A plan loaded from a plan file or a legacy CAM block, before tool matching ([R139]). */
+interface LoadedPlan {
+  plan: MachiningPlan
+  activeSetupName?: string
+  tools: EmbeddedTool[]
+  rematch?: { remapped: number, review: import('../../cam/planRefs').ReviewItem[] }
+}
+
+/** How long opening a STEP file waits for its plan file ([R242]). */
+const PLAN_FILE_READ_TIMEOUT_MS = 5000;
+
+function readTimeout(): { signal?: AbortSignal, done: () => void, timedOut: Promise<never> } {
+  const abort = typeof AbortController != 'undefined' ? new AbortController() : undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      abort?.abort();
+      reject(new Error('timed out'));
+    }, PLAN_FILE_READ_TIMEOUT_MS);
+  });
+  timedOut.catch(() => undefined);
+  return {signal: abort?.signal, done: () => clearTimeout(timer), timedOut};
+}
+
+/** The plan file next to a local STEP file, through Electron ([R242]). */
+async function readLocalPlanFile(stepPath: string): Promise<PlanFileSource> {
+  const path = planFilePath(stepPath);
+  const bridge = getStepFileBridge();
+  if (!bridge?.readPlan) return {path};
+  const t = readTimeout();
+  try {
+    const res = await Promise.race([bridge.readPlan(stepPath), t.timedOut]);
+    if (!res.ok) return {path};
+    const bytes = res.text == null ? null : utf8Encode(res.text);
+    return {path: res.path || path, bytes, known: bytes ? contentHash(bytes) : ''};
+  } catch {
+    return {path};
+  } finally {
+    t.done();
+  }
+}
+
+/** A `.touchnc` picked or dropped with the STEP file in a plain browser ([R242]): read only. */
+async function readCompanionPlan(file: File): Promise<PlanFileSource> {
+  try {
+    return {bytes: await readFileBytes(Promise.resolve(file))};
+  } catch {
+    return {};
+  }
+}
+
+/** The plan file next to an SD STEP file ([R242]). */
+async function readSdPlanFile(stepPath: string): Promise<PlanFileSource> {
+  const path = planFilePath(stepPath);
+  const t = readTimeout();
+  try {
+    const bytes = await Promise.race([readSdFile(path, t.signal), t.timedOut]);
+    return {path, bytes: bytes ?? null, known: bytes ? contentHash(bytes) : ''};
+  } catch {
+    return {path};
+  } finally {
+    t.done();
+  }
+}
+
+/** The plan file next to a Dropbox STEP file, with its rev ([R176], [R242]). */
+async function readDropboxPlanFile(stepPath: string): Promise<PlanFileSource> {
+  const path = planFilePath(stepPath);
+  const t = readTimeout();
+  try {
+    const meta = await Promise.race([dropbox.getMetadata(path, t.signal), t.timedOut]);
+    if (!meta || meta.isDir) return {path, bytes: null, known: ''};
+    const d = await Promise.race([dropbox.download(path, t.signal), t.timedOut]);
+    return {path: d.path || path, bytes: d.bytes, rev: d.rev, known: contentHash(d.bytes)};
+  } catch {
+    return {path};
+  } finally {
+    t.done();
+  }
 }
 
 function getStepFileBridge(): StepFileBridge | undefined {
@@ -2893,10 +3090,10 @@ function getStepFileBridge(): StepFileBridge | undefined {
 }
 
 /** Where a loaded file's plan is saved ([R140], [R141], [R144], [R176]). */
-function planFileTargetFor(source: StepSource, sourcePath?: string, rev?: string): PlanFileTarget {
-  if (source == 'sd' && sourcePath) return {kind: 'sd', path: sourcePath};
-  if (source == 'dropbox' && sourcePath) return {kind: 'dropbox', path: sourcePath, ...(rev ? {rev} : {})};
-  if (source == 'local' && sourcePath && getStepFileBridge()?.writeStep) return {kind: 'local', path: sourcePath};
+function planFileTargetFor(source: StepSource, planPath?: string, rev?: string): PlanFileTarget {
+  if (source == 'sd' && planPath) return {kind: 'sd', path: planPath};
+  if (source == 'dropbox' && planPath) return {kind: 'dropbox', path: planPath, ...(rev ? {rev} : {})};
+  if (source == 'local' && planPath && getStepFileBridge()?.writePlan) return {kind: 'local', path: planPath};
   return {kind: 'none'};
 }
 
@@ -2904,10 +3101,10 @@ function planFileTargetFor(source: StepSource, sourcePath?: string, rev?: string
 const CONTROLLER_WRITABLE_STATES = ['Idle', 'Alarm', 'Sleep'];
 
 const stepPlanFileIo: PlanFileIo = {
-  writeLocal: async (path, bytes) => {
+  writeLocal: async (path, bytes, expected) => {
     const bridge = getStepFileBridge();
-    if (!bridge?.writeStep) return {ok: false, error: 'not available'};
-    return bridge.writeStep(path, bytes);
+    if (!bridge?.writePlan) return {ok: false, error: 'not available'};
+    return bridge.writePlan(path, utf8Decode(bytes), expected);
   },
   readSd: (path, signal) => readSdFile(path, signal),
   writeSd: (path, bytes, signal) => replaceSdFile(path, bytes, signal),
@@ -4038,6 +4235,28 @@ const planOpToolClass = cssClass("camPlanOpTool", css`
 const planOpToolMissingClass = cssClass("camPlanOpToolMissing", css`
   color: #f59e0b;
   overflow-wrap: anywhere;
+`)
+
+/** A target lost when the model changed ([R246]). */
+const planOpReviewClass = cssClass("camPlanOpReviewText", css`
+  color: var(--msg-warning);
+  overflow-wrap: anywhere;
+`)
+
+const planOpReviewBadgeClass = cssClass("camPlanOpReviewBadge", css`
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: var(--msg-warning);
+  border: 1px solid var(--msg-warning);
+`)
+
+const setupReviewClass = cssClass("camSetupReview", css`
+  font-size: 1.3rem;
+  white-space: pre-line;
+  color: var(--msg-warning);
 `)
 
 const setupPaneClass = cssClass("camSetupPane", css`

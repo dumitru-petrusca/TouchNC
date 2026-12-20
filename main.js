@@ -3,6 +3,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import stepFile from './stepFile.cjs';
+import planFile from './planFile.cjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -53,15 +54,19 @@ app.whenReady().then(() => {
     };
   });
 
-  // Plans saved back into the STEP files the user opened ([R140], [R142], [C3]): only paths read
-  // from picked/dropped files in preload.js (webUtils.getPathForFile) or a restored session, and
-  // their .cam.step siblings, can be written; writes are atomic.
+  // STEP files the user opened ([R140], [C3]): only paths read from picked/dropped files in
+  // preload.js (webUtils.getPathForFile) or a restored session are registered. Their plan files
+  // <stem>.touchnc (or the conflicted copy) are the only files read or written ([R240], [R243]);
+  // writes are atomic and the STEP file is never written.
   const stepFiles = stepFile.createStepFileService();
+  const planFiles = planFile.createPlanFileService({isGranted: stepFiles.isGranted, granted: stepFiles.granted});
   ipcMain.handle('cam:grant-step-file', (_event, p) => stepFiles.grant(p));
-  ipcMain.handle('cam:write-step', (_event, req) =>
-    stepFiles.write(req && req.path, req && req.bytes ? req.bytes : new Uint8Array(0)));
+  ipcMain.handle('cam:read-plan', (_event, stepPath) => planFiles.read(stepPath));
+  ipcMain.handle('cam:write-plan', (_event, req) =>
+    planFiles.write(req && req.path, req && req.text, req && req.expected));
 
-  // Persist last CAM STEP session in Electron userData so restarts restore model + plan ([R120], [R143]).
+  // Persist last CAM STEP session (last.step, last.touchnc, last.json) in Electron userData so restarts
+  // restore model + plan ([R120], [R143]).
   const camSessionDir = () => path.join(app.getPath('userData'), 'cam-session');
   const sessionSource = s => (s == 'sd' || s == 'dropbox' ? s : 'local');
   const MAX_SESSION_BYTES = 50 * 1024 * 1024;
@@ -74,17 +79,27 @@ app.whenReady().then(() => {
     const source = sessionSource(session.source);
     // a local path is kept only when it was granted, so a session cannot unlock other files
     const keepPath = typeof session.sourcePath == 'string'
-        && (source != 'local' || stepFiles.isAllowed(session.sourcePath));
+        && (source != 'local' || stepFiles.isGranted(session.sourcePath));
     const meta = {
       fileName: session.fileName,
       source,
       ...(keepPath ? {sourcePath: session.sourcePath} : {}),
       ...(source == 'dropbox' && typeof session.rev == 'string' && session.rev ? {rev: session.rev} : {}),
       ...(session.pendingSave === true ? {pendingSave: true} : {}),
+      // the plan file's target, Dropbox rev and last known content hash ([R120], [R243])
+      ...(typeof session.planPath == 'string' && (source != 'local' || planFiles.isAllowedPlan(session.planPath))
+          ? {planPath: session.planPath} : {}),
+      ...(typeof session.planRev == 'string' && session.planRev ? {planRev: session.planRev} : {}),
+      ...(typeof session.planKnown == 'string' ? {planKnown: session.planKnown} : {}),
     };
     const tmp = path.join(dir, 'last.step.tmp');
     await fs.writeFile(tmp, buf);
     await fs.rename(tmp, path.join(dir, 'last.step'));
+    if (typeof session.planText == 'string') {
+      await fs.writeFile(path.join(dir, 'last.touchnc'), session.planText, 'utf8');
+    } else {
+      await fs.rm(path.join(dir, 'last.touchnc'), {force: true}).catch(() => {});
+    }
     await fs.writeFile(path.join(dir, 'last.json'), JSON.stringify(meta), 'utf8');
     return true;
   });
@@ -100,8 +115,9 @@ app.whenReady().then(() => {
       if (!meta || typeof meta.fileName != 'string' || stepBuf.byteLength == 0) return null;
       const source = sessionSource(meta.source);
       if (source == 'local' && typeof meta.sourcePath == 'string') {
-        stepFiles.grant(meta.sourcePath);  // the restored session saves to the original file ([R143])
+        stepFiles.grant(meta.sourcePath);  // the restored session saves to the original plan file ([R143])
       }
+      const planText = await fs.readFile(path.join(dir, 'last.touchnc'), 'utf8').catch(() => undefined);
       return {
         fileName: meta.fileName,
         source,
@@ -109,6 +125,10 @@ app.whenReady().then(() => {
         ...(typeof meta.rev == 'string' && meta.rev ? {rev: meta.rev} : {}),
         pendingSave: meta.pendingSave === true,
         bytes: new Uint8Array(stepBuf.buffer, stepBuf.byteOffset, stepBuf.byteLength),
+        ...(typeof planText == 'string' ? {planText} : {}),
+        ...(typeof meta.planPath == 'string' ? {planPath: meta.planPath} : {}),
+        ...(typeof meta.planRev == 'string' && meta.planRev ? {planRev: meta.planRev} : {}),
+        ...(typeof meta.planKnown == 'string' ? {planKnown: meta.planKnown} : {}),
       };
     } catch {
       return null;
@@ -120,6 +140,7 @@ app.whenReady().then(() => {
     await Promise.all([
       fs.rm(path.join(dir, 'last.json'), {force: true}).catch(() => {}),
       fs.rm(path.join(dir, 'last.step'), {force: true}).catch(() => {}),
+      fs.rm(path.join(dir, 'last.touchnc'), {force: true}).catch(() => {}),
     ]);
     return true;
   });

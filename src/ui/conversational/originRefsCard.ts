@@ -24,9 +24,10 @@ export function originRefsBlock(
     setup: CamSetup, model: StepModel, ev: EvaluatedSetup, inches: boolean, onClear: () => void,
 ): HTMLElement | undefined {
   const refs = setup.originRefs;
-  if (!refs || refs.refs.length == 0) return undefined;
+  // references lost in a model change show their error even when none is left ([R246])
+  if ((!refs || refs.refs.length == 0) && !ev.originRefError) return undefined;
   const rows: HTMLElement[] = [];
-  if (ev.originRefError) {
+  if (ev.originRefError || !refs) {
     rows.push(panel('cam-origin-refs', refsWarnClass,
         `Origin references do not solve: ${ev.originRefError} Using ${describeOrigin(setup, ev.stock.stock.shape)}.`));
   } else {

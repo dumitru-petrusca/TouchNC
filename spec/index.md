@@ -9,8 +9,8 @@ Format: 0.1
   simulation
 - [Tools](tools.md): 15-slot tool table and Z tool-length probing
 - [Conversational](conversational.md): point positioning and conversational milling operations
-- [CAM](cam.md): STEP 3D model viewer, CAM AI assistant, machining plan, setups and STEP-embedded
-  plan persistence
+- [CAM](cam.md): STEP 3D model viewer, CAM AI assistant, machining plan, setups and plan file
+  persistence
 - [CAM Operations](cam-ops.md): native TS/WASM toolpath generation
 - [CAM Simulation and Verification](cam-verify.md): live stock simulation, agent simulation, and 3D
   gouge and leftover deviation analysis
@@ -50,15 +50,15 @@ yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
 Next U: 89
-Next R: 231
-Next E: 181
+Next R: 250
+Next E: 200
 Next F: 5
 Next N: 6
 Next C: 9
-Next M: 35
+Next M: 50
 Next P: 10
 Next B: 15
-Next D: 16
+Next D: 17
 Next X: 9
 Next Q: 14
 

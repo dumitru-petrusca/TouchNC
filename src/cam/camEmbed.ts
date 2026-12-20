@@ -5,9 +5,10 @@ import {camBlockJson, CAM_BLOCK_VERSION, embedCamBlock, encodeCamJson} from './s
 import type {ToolParams} from '../machine/tools';
 
 /**
- * The CAM document embedded in STEP files ([R136], [R138], [R139], [C7]): building it from the plan
- * and the tool table, reading and validating it, and matching its tools with the tool table.
- * Tool-table access is passed in (ToolTableView) so this stays a pure module.
+ * The legacy CAM document embedded in STEP files by older TouchNC versions ([R138], [R139], [C7]):
+ * reading and validating it, and matching a plan's tools with the tool table (also used for plan
+ * files, [R242]). Building and embedding remain for tests and fixtures; TouchNC no longer writes
+ * STEP files ([R240]). Tool-table access is passed in (ToolTableView) so this stays a pure module.
  */
 
 export const CAM_DOC_FORMAT = 'touchnc-cam';
@@ -92,7 +93,7 @@ export function embedCamDocument(stepBytes: Uint8Array, doc: CamDocument): Uint8
   return embedCamBlock(stepBytes, encodeCamJson(doc));
 }
 
-function sanitizeEmbeddedTool(raw: unknown): EmbeddedTool | undefined {
+export function sanitizeEmbeddedTool(raw: unknown): EmbeddedTool | undefined {
   if (!raw || typeof raw != 'object') return undefined;
   const r = raw as Record<string, unknown>;
   const n = r.number;

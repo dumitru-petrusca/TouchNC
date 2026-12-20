@@ -349,7 +349,7 @@
     within 20° of parallel to the Y axis`; with tilt `Y 40°`, `X0` = face `#7` and `Z0` = face `#1`
     with `Z0 is not fixed: face #1 is within 20° of parallel to face #7 (X0)`; `X0 Y0` = face `#6`
     (one plane), `X0` twice, face `#99` and a curved face are rejected; nothing changes.
-- [R183] References are saved with the plan ([R136]) and copied by `Add setup`; a stored set with
+- [R183] References are saved with the plan ([R240]) and copied by `Add setup`; a stored set with
   unknown IDs or that does not solve is dropped on load ([R138]), and plans without `originRefs`
   load unchanged. `set_setup` refuses changes that would make the setup's references unsolvable; a
   setup editor edit that does so keeps them, uses the stock-box origin and shows the error in place
@@ -619,61 +619,135 @@
 
 ### CAM persistence
 - [R120] CAM persistence across restarts:
-  - Per-file plans: every edit to {camPlan} (setups, active setup, stock, or operations) is embedded
-    directly in the STEP file itself ([R136]–[R144]) — no separate `localStorage` plan map is kept.
-    Re-opening a STEP file validates and restores its embedded plan (sanitizing any invalid IDs); a
-    file without a CAM block opens with the guessed `Setup 1` and no operations; removing every
-    operation saves the empty plan into the file.
-  - Last session auto-restore: loading a STEP file caches its bytes and metadata (in Electron
-    `userData/cam-session/` via IPC `cam:save-session`/`cam:load-session`/`cam:clear-session`, else
-    browser `IndexedDB` `touchnc-cam`), refreshed immediately with the latest plan embedded on every
-    plan save, with the original source (`local`, `sd` or `dropbox`), path, Dropbox rev and whether
-    a controller-file or Dropbox save is still pending ([R143], [R177]). On the first visit to the
-    `CAM` tab after a restart (keeping OpenCascade lazy on startup per [N1]), TouchNC automatically
-    reloads the last STEP file and its embedded plan, saving later edits to the original file.
-    Tapping `Clear` (`#step-clear`) clears the cached last session so a subsequent restart starts
-    empty.
+  - Per-file plans: every edit to {camPlan} (setups, active setup, stock, or operations) is saved to
+    the STEP file's plan file ([R240]) — no separate `localStorage` plan map is kept. Re-opening a
+    STEP file validates and restores its plan (re-matched when the model changed, [R245]); a file
+    without a plan opens with the guessed `Setup 1` and no operations; removing every operation
+    saves the empty plan.
+  - Last session auto-restore: loading a STEP file caches its bytes (as read, never modified), the
+    plan file content and metadata (in Electron `userData/cam-session/` `last.step`, `last.touchnc`
+    and `last.json` via IPC `cam:save-session`/`cam:load-session`/`cam:clear-session`, else browser
+    `IndexedDB` `touchnc-cam`), the plan refreshed immediately on every plan save, with the original
+    source (`local`, `sd` or `dropbox`), STEP path, plan file path, Dropbox revs, the hash of the
+    plan file content last read or written ([R243]) and whether a controller-file or Dropbox save is
+    still pending ([R143], [R177]). On the first visit to the `CAM` tab after a restart (keeping
+    OpenCascade lazy on startup per [N1]), TouchNC automatically reloads the last STEP file and its
+    plan, saving later edits to the original plan file. Tapping `Clear` (`#step-clear`) clears the
+    cached last session so a subsequent restart starts empty.
   - [E58] ([R120]): loading `rounded-cube.step`, switching Setup 1 to `tube` stock and adding a
     contour operation, then restarting/reloading and opening the `CAM` tab restores
     `rounded-cube.step`, `tube` stock, and its one operation card. Removing the operation with `×`
-    updates the embedded plan so restarting restores no operations; tapping `Clear` empties the
-    session so a subsequent restart starts empty, and opening an un-embedded plain
-    `rounded-cube.step` starts fresh with no operations.
+    updates the plan so restarting restores no operations; tapping `Clear` empties the session so a
+    subsequent restart starts empty, and opening a plain `rounded-cube.step` without a plan file
+    starts fresh with no operations.
 
 
-### CAM plan embedded in the STEP file
-- [R136] Every plan save writes {camPlan} into the STEP file as one ISO 10303-21 comment block
-  ([C7]) just before the final `END-ISO-10303-21;`: the format version, the plan with its active
-  setup (including setups, stock, origin, operations) and, per tool-table slot the operations use,
-  the slot number, name and every [R122] parameter. The block is pure ASCII and never contains `*/`;
-  replacing it leaves every other byte of the file unchanged, and stripping it restores the original
-  bytes.
-  - [E72] ([R136], [C7]): embedding a plan named `Tête *Body*/1` with `T1` `6mm flat 3FL` (`FLAT`,
-    `Ø6`, `FL15`) into a CR CR LF STEP file inserts
-    `/* TOUCHNC-CAM v1<CR><CR><LF>{"format":"touchnc-cam",…<CR><CR><LF>…}<CR><CR><LF>*/<CR><CR><LF>`
-    (JSON lines of at most 100 characters) before `END-ISO-10303-21;` with
-    `T\u00eate \u002aBody\u002a/1` escaped; embedding another plan replaces only the block, and
-    stripping it gives the original file byte for byte.
+### CAM plan file
+- [R240] Every plan save writes {camPlan} to its plan file ([C7]): `<stem>.touchnc` (the STEP
+  file's name without its extension) in the STEP file's folder of the same source (this computer,
+  SD card or Dropbox), holding the format version, the STEP file name, the model hash and the
+  fingerprints of [R241], the plan with its active setup (setups, stock, origins, holding,
+  operations) and, per tool-table slot the operations use, the slot number, name and every [R122]
+  parameter. TouchNC never writes the STEP file.
+  Timing: when each source saves ([R140], [R141], [R176]).
+  Order: the [R120] session copy is refreshed first.
+  Overlap: changes during a write schedule one more; identical content is not written again.
+  Failure: [M22] ([R140], [R141], [R177]); a file changed elsewhere is never replaced ([R243], [R176]).
+  - [E190] ([R240], [C7]): a plan on `/CAM/Body.STEP` whose Op 1 targets faces `#6`, `#5` and edge
+    `#2` saves `/CAM/Body.touchnc` with `"format": "touchnc-plan"`, `"version": 1`,
+    `"stepFile": "Body.STEP"`, `refs.faces` keys `"5"` and `"6"` and `refs.edges` key `"2"`;
+    `Body.STEP` stays unchanged byte for byte.
+- [R241] Every face and edge ID the plan holds is fingerprinted: operation faces, edges and entry
+  face, face-up setups' face, origin-reference faces and edges ([R182]), and vise clamp faces
+  ([R191]). A face's fingerprint is its surface type, normal (planar) or axis (cylindrical),
+  centroid, area, radius and bounds; an edge's is its kind, closed flag, direction or axis, midpoint
+  (bounds centre), length, radius and bounds. The model hash is `m1:` with the face and edge counts,
+  the bounds (`0.01` mm) and a hash of every face's surface type and area (`0.01` mm²), sorted.
+- [R242] Opening a STEP file reads `<stem>.touchnc` from the same place (Electron: next to the
+  opened local file; the SD card; Dropbox) before the plan is shown; when it exists it is the plan,
+  even when the STEP file also has a legacy CAM block ([R138]). In a plain browser, a `.touchnc`
+  file picked or dropped together with the STEP file is its plan file.
+  Timing: the plan file is read for at most `5 s`.
+  Order: the plan file is read after the STEP file and before the tools are matched ([R139]).
+  Overlap: a newer load or `Clear` discards a plan file still being read.
+  Failure: an unreadable plan file (bad JSON, wrong format or version, no setup) logs [M46] and the
+  model opens like a file without one; a read error or timeout opens it without a plan, and later
+  saves never replace the file that could not be read ([R243], [R176]).
+  - [E197] ([R242]): `Body.STEP` with an embedded 2-operation plan next to a `Body.touchnc` with 1
+    operation opens with the plan file's 1 operation.
+- [R243] Before writing a local or SD plan file, TouchNC compares the file's current content with
+  the content it last read or wrote there (none when the file did not exist): when it differs
+  (changed by another computer, or not readable at open), the file is left alone, the plan is
+  written to `<stem> (conflicted copy).touchnc` in the same folder instead, later saves go there,
+  and [M45] is logged once.
+  - [E198] ([R243], [M45]): `Body.touchnc` is changed by another computer after `Body.STEP` was
+    opened; the next save writes `Body (conflicted copy).touchnc`, leaves `Body.touchnc` unchanged
+    and logs `Body.touchnc changed on disk; CAM plan saved to Body (conflicted copy).touchnc`.
+- [R244] A STEP file with a valid legacy CAM block ([R138]) and no plan file loads the embedded plan
+  and writes `<stem>.touchnc` at the next save it allows ([R140], [R141], [R176]), as if the plan had
+  changed; the STEP file keeps its block.
+  - [E196] ([R244], [R141]): opening SD `/jobs/part.step` with an embedded 2-operation plan and no
+    `/jobs/part.touchnc` shows both operations; `Clear` while `Idle` uploads `/jobs/part.touchnc`
+    with both and never uploads `part.step`.
+- [R245] When the plan file's model hash equals the loaded model's, the plan loads as saved.
+  Otherwise every referenced ID is re-matched to a face (edge) of the loaded model with the same
+  surface type (edge kind), normal or axis within `5°` (axes either way round), centroid (midpoint)
+  within `max(1.5, min(5, 3 % of the model's diagonal))` mm, area (length) within `35 %` and radius
+  within `max(0.5 mm, 15 %)`; the score sums each difference squared over its limit. The lowest
+  score wins when the next is at least `0.25` higher and no reference with a lower score won it.
+  - [E191] ([R245]): re-opening an unchanged `rounded-cube.step` loads its plan as saved, without
+    re-matching or a message.
+  - [E192] ([R245], [M48]): after the top face (`+Z`, `20 × 20 mm`) of a `10 mm` block moves up
+    `0.5 mm` in a re-ordered export, Op 1's top face and top edge follow to their new IDs and the
+    log reads `Model changed: 2 references re-matched, 0 need review`.
+  - [E193] ([R245]): a `Ø6.35` hole (cylindrical face and its two circular edges) widened to
+    `Ø6.6` keeps the bore on the widened hole's face and edges, and the setup's origin references
+    on their faces.
+  - [E194] ([R245]): `rounded-cube.step` exported with its faces and edges in reverse order
+    re-matches every reference to its renumbered ID, with none to review.
+- [R246] A reference without a confident match is removed from the plan and listed, never dropped
+  silently: [M47] is logged for it; its operation shows a `Review` badge and a `Review` row naming
+  it; its setup lists it in the setup editor, reports lost origin references as the origin error
+  ([R183]), drops a vise holding with a lost clamp face and turns a lost up face into the nearest
+  model axis. `Generate G-code` is disabled ([M49]) while the active setup or one of its operations
+  has references to review; setting them again (targets, origin, holding, up face) clears them.
+  - [E195] ([R246], [M47], [M48]): when the hole of Op 2 `Bore 6.35` (face `#7`, circles `#3`,
+    `#4`) is removed, the log reads `Op 2 "Bore 6.35": face #7 not found in the updated model` (and
+    the same for edges `#3`, `#4`) and `Model changed: 4 references re-matched, 3 need review`; Op 2
+    shows `Review` and Generate is disabled until `update_operation` sets its faces. A hole split
+    into two holes `0.5 mm` either side is ambiguous and reviewed the same way.
+- [R247] After a re-match, [M48] is logged, every result computed for the previous model (simulated
+  stock, verification, cycle times, toolpath keys) is dropped, and the re-matched plan is saved
+  back ([R240]) with the loaded model's hash and fingerprints; references to review stay listed in
+  the saved plan.
+- [R248] While the plan has references to review, the CAM assistant's context summary ([R112])
+  carries `References to review (not found in the updated model): …` naming each operation or
+  setup and reference, and `get_plan` returns each operation's and setup's `unresolvedRefs`.
+  - [E199] ([R248]): after [E195] the summary contains
+    `References to review (not found in the updated model): Op 2 "Bore 6.35": face #7; Op 2 "Bore 6.35": edge #3; …`.
+- [R136] (removed 2026-12-20: replaced by [R240])
+- [E72] (removed 2026-12-20: replaced by [E190])
 - [R137] The model identity ignores the CAM block: the [R120] fingerprint and the model that
   toolpaths are generated from use the STEP bytes with every CAM block stripped, so saving a plan
   never changes the model's identity, its generated programs or the [R133] request keys.
   - [E73] ([R137]): `occt-import-js` loads a STEP file with a 100 KB CAM block exactly like the file
     without it (same meshes, face count and size), with the same fingerprint, and a contour plan
     generated from either file gives the same program byte for byte.
-- [R138] Loading a STEP file with a valid CAM block restores the embedded plan, validated against
-  the model like [R120] (invalid setups, faces, edges and IDs dropped). A file without a block or
-  with a malformed block (bad JSON, wrong format or version, no setup) opens with the guessed
-  `Setup 1` and no operations (logging [M19] for a malformed block).
+- [R138] A STEP file saved by older TouchNC versions may carry its plan as a legacy CAM block
+  ([C7]). Without a plan file ([R242]), a valid block restores that plan, validated against the
+  model like [R120] (invalid setups, faces, edges and IDs dropped), then [R244]. A file without a
+  plan or with a malformed block (bad JSON, wrong format or version, no setup) opens with the
+  guessed `Setup 1` and no operations (logging [M19] for a malformed block).
   - [E74] ([R138], [M19]): a block whose JSON is cut short logs
     `Body.STEP: CAM plan in the file is unreadable; ignored.` and the model loads with the guessed
     `Setup 1` and no operations.
-- [R139] Before an embedded plan is shown, each embedded tool is matched with the tool table (read
-  again with `$TT` and `tools.json`): the same geometry in its slot (type, diameter, flute length,
-  shank, corner radius, flutes, tip and taper angles; names and material ignored) is used as is; an
-  empty slot gets the tool ([R105] `add_tool`); a different tool in the slot opens [M20] with
-  `Overwrite T<n>`, `Use T<k>` (the lowest slot that is empty and not used by the plan; its
-  operations are renumbered) and `Skip plan` (the plan is not loaded; the model opens with the
-  guessed `Setup 1` and no operations).
+- [R139] Before a loaded plan is shown, each of its tools (plan file or legacy block) is matched
+  with the tool table (read again with `$TT` and `tools.json`): the same geometry in its slot (type,
+  diameter, flute length, shank, corner radius, flutes, tip and taper angles; names and material
+  ignored) is used as is; an empty slot gets the tool ([R105] `add_tool`); a different tool in the
+  slot opens [M20] with `Overwrite T<n>`, `Use T<k>` (the lowest slot that is empty and not used by
+  the plan; its operations are renumbered) and `Skip plan` (the plan is not loaded; the model opens
+  with the guessed `Setup 1` and no operations).
   Timing: table writes happen only after every conflict is answered; the table is read for at most
   `4 s`.
   Order: tool-table writes ([R122], [C2]) precede showing the plan; a renumbered plan is saved back.
@@ -681,45 +755,41 @@
   {ProgramLocked}.
   Failure: an unreadable tool table (no controller) skips matching and writes nothing; the plan
   still loads.
-  - [E75] ([R139], [M20]): an embedded `T3` `6mm ball 2FL` (`BALL`, `Ø6`) against a table holding
+  - [E75] ([R139], [M20]): a plan's `T3` `6mm ball 2FL` (`BALL`, `Ø6`) against a table holding
     `T3` `3mm drill` and empty `T4` asks `Tool conflict`; `Use T4` sends `$T4=6mm ball 2FL,0`,
     leaves `T3` unchanged and renumbers the plan's `T3` operations to `T4`; `Overwrite T3` sends
     `$T3=6mm ball 2FL,0`; `Skip plan` writes nothing and shows no operations.
-- [R140] In Electron, a STEP file opened from this computer (picker or drop; its path read in
-  `preload.js` with `webUtils.getPathForFile`) is saved `2 s` after the last plan change and when
-  the window closes, through the main process ([C3]): written to a temporary file in the same folder
-  and renamed over the original, only to a path the user opened (or its `.cam.step` sibling).
+- [R140] In Electron, the plan file of a STEP file opened from this computer (picker or drop; its
+  path read in `preload.js` with `webUtils.getPathForFile`) is saved `2 s` after the last plan
+  change and when the window closes, through the main process ([C3]): written to a temporary file in
+  the same folder and renamed over the plan file, only next to a STEP path the user opened.
   Timing: no message while saving or after a successful save.
   Order: the save follows the [R120] session refresh.
   Overlap: changes during a write schedule one more save; identical content is not written again.
-  Failure: a write error logs [M22]; the original file stays intact and the plan remains in the
-  [R120] session copy.
-- [R141] A STEP file opened from the SD card is saved back by the [R76] upload only when the file is
-  closed (`Clear`, opening another file, quitting Electron) and on `Generate G-code`, and only while
-  {machineState} is `Idle`, `Alarm` or `Sleep` (an SD job streams while `Run`/`Hold`): it uploads
-  `<name>.touchnc.tmp` next to it, then deletes the original and renames the upload over it.
+  Failure: a write error logs [M22]; the plan file stays intact and the plan remains in the [R120]
+  session copy.
+- [R141] The plan file of a STEP file opened from the SD card is saved by the [R76] upload only when
+  the file is closed (`Clear`, opening another file, quitting Electron) and on `Generate G-code`,
+  and only while {machineState} is `Idle`, `Alarm` or `Sleep` (an SD job streams while
+  `Run`/`Hold`): it uploads `<stem>.touchnc.tmp` next to it, then deletes the plan file and
+  renames the upload over it.
   Timing: no message while saving or after a successful save; at Electron quit the upload has at
-  most `10 s` before it is abandoned (the original stays).
+  most `10 s` before it is abandoned (the plan file stays).
   Order: `Generate G-code` starts generating without waiting for the upload.
   Overlap: in any other state the save waits until the state allows it; a save is never started
   while a job runs or is held.
   Failure: an HTTP error logs [M22] and leaves the save pending for the next close or generate.
-- [R142] Before writing, TouchNC re-reads the target and compares its geometry (CAM block stripped)
-  with the loaded model's: when it differs (e.g. re-exported from CAD) the original is left alone,
-  the model and plan are written to `<name>.cam.step` in the same folder instead, later saves go
-  there, and [M21] is logged once. A missing target is written anew.
-  - [E76] ([R142], [M21]): after `Body.STEP` is re-exported with another geometry, the next save
-    writes `Body.cam.step` (loaded geometry + plan), leaves `Body.STEP` unchanged and logs
-    `Body.STEP changed on disk; CAM plan saved to Body.cam.step`.
+- [R142] (removed 2026-12-20: replaced by [R243])
+- [E76] (removed 2026-12-20: replaced by [E198])
 - [R143] Closing the Electron window first asks the CAM tab to save ([C3]): a pending local or
   Dropbox save is written at once (a Dropbox upload has at most `10 s`) and a pending SD save starts
   when the machine state allows it ([R141]); the window closes when the renderer answers, or after
-  `15 s`. The session copy ([R120]) always holds the latest plan, the original source and path, and
-  whether an SD or Dropbox save is still pending; a restored session saves to the original file, and
-  a pending SD save is written at the next close or generate.
-- [R144] When the STEP file cannot be written back (opened from this device in a plain browser), the
-  CAM top bar shows `Download` (`#step-download`), which downloads the STEP file with the current
-  plan embedded under its original name; the button is hidden for every other source.
+  `15 s`. The session copy ([R120]) always holds the latest plan, the original source and paths,
+  and whether an SD or Dropbox save is still pending; a restored session saves to the original plan
+  file, and a pending SD save is written at the next close or generate.
+- [R144] When the plan file cannot be written (a file opened from this device in a plain browser),
+  the CAM top bar shows `Download` (`#step-download`), which downloads the current plan as
+  `<stem>.touchnc`; the button is hidden for every other source.
 - [R174] Dropbox access uses the user's own Dropbox app (Scoped access, App folder or Full Dropbox,
   [C8] permissions; its App key in `Dropbox App Key`, [U83]) with OAuth 2 PKCE and no redirect URI
   ([D13]): `Connect Dropbox` in the `Account` row of [U83] opens the authorize page in a new
@@ -740,23 +810,27 @@
   Order: a pending save of the current file is written before the download starts.
   Overlap: listings arriving after the dialog closed or navigated away are ignored.
   Failure: a listing error shows `Folder <path> not found in Dropbox`; download errors as [R96].
-- [R176] A STEP file opened from Dropbox is uploaded `2 s` after the last plan change, on close and
-  on `Generate G-code`, in any {machineState}, as a rev-checked update of the rev last downloaded or
-  saved. When the file changed in Dropbox meanwhile, the original is never overwritten: Dropbox
-  saves the upload as a renamed copy, [M24] is logged once, and later saves update that copy.
+- [R176] The plan file of a STEP file opened from Dropbox is uploaded `2 s` after the last plan
+  change, on close and on `Generate G-code`, in any {machineState}, as a rev-checked update of the
+  plan file's rev last downloaded or saved (added, never overwriting, when it did not exist). When
+  the plan file changed in Dropbox meanwhile, it is never overwritten: Dropbox saves the upload as a
+  renamed copy, [M24] is logged once, and later saves update that copy.
   Timing: no message while uploading or after a successful upload.
   Order: the upload follows the [R120] session refresh; `Generate G-code` does not wait for it.
   Overlap: changes during an upload schedule one more; identical content is not uploaded again.
   Failure: see [R177].
-  - [E114] ([R176], [M24]): `/CAM/Body.STEP` is edited on another computer after opening; the next
-    save leaves it unchanged, Dropbox stores `Body (conflicted copy).STEP`, TouchNC logs
-    `Body.STEP changed in Dropbox; CAM plan saved to Body (conflicted copy).STEP` and later saves
-    update the copy.
+  - [E114] ([R176], [M24]): `/CAM/Body.touchnc` is edited on another computer after `Body.STEP`
+    was opened; the next save leaves it unchanged, Dropbox stores
+    `Body (conflicted copy).touchnc`, TouchNC logs
+    `Body.touchnc changed in Dropbox; CAM plan saved to Body (conflicted copy).touchnc` and later
+    saves update the copy; `Body.STEP` is never uploaded.
 - [R177] A failed Dropbox upload (offline, auth, HTTP error) logs [M22] once, keeps the save pending
   and tries again on the next change and every `30 s` while the file is open. A restored session
-  ([R120]) with a pending save uploads it `2 s` after loading; without one, a newer rev in Dropbox
-  (checked for at most `5 s`) replaces the cached copy, else the cached copy is used.
-- [R145] Otherwise: a STEP file without a CAM block opens with the guessed `Setup 1` and no
-  operations until its plan changes; a block that does not end right before the final
-  `END-ISO-10303-21;` is not a CAM block and is never changed; loading a file writes it only when
-  [R139] renumbered its plan.
+  ([R120]) with a pending save uploads it `2 s` after loading; without one, a newer rev of the STEP
+  file or of the plan file in Dropbox (checked for at most `5 s`) replaces the cached copy, else the
+  cached copy is used.
+- [R145] Otherwise: a STEP file without a plan file or legacy block opens with the guessed
+  `Setup 1` and no operations until its plan changes; a comment that does not end right before the
+  final `END-ISO-10303-21;` is not a CAM block; loading a file writes its plan file only when [R139]
+  renumbered its plan, [R244] migrates a legacy plan or [R247] re-matched it; plan files of other
+  STEP files in the folder are never read or written.

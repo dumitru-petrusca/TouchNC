@@ -1,14 +1,17 @@
 import {
-  camSiblingPath, DROPBOX_RETRY_MS, LocalWriteResult, PlanFileIo, PlanFileSaver, QUIT_SD_DEADLINE_MS,
+  contentHash, DROPBOX_RETRY_MS, EXPECT_ANY, EXPECT_UNKNOWN, LocalWriteResult, matchesExpected, PlanFileIo, PlanFileSaver,
+  QUIT_SD_DEADLINE_MS,
 } from './camPlanFile';
-import {embedCamBlock} from './stepCamBlock';
+import {conflictedCopyPath} from './camPlanDoc';
 
-const enc = (s: string) => Uint8Array.from(Buffer.from(s, 'latin1'));
-const GEOMETRY = enc('ISO-10303-21;\nDATA;\n#1=X();\nENDSEC;\nEND-ISO-10303-21;\n');
-const OTHER_GEOMETRY = enc('ISO-10303-21;\nDATA;\n#1=Y();\nENDSEC;\nEND-ISO-10303-21;\n');
-const withPlan = (n: number) => embedCamBlock(GEOMETRY, `{"plan":${n}}`);
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const planFileCjs = require('../../planFile.cjs');
 
-/** A fake world: local files, SD files, the machine state and the messages. */
+const enc = (s: string) => Uint8Array.from(Buffer.from(s, 'utf8'));
+const plan = (n: number) => enc(`{"format":"touchnc-plan","plan":${n}}\n`);
+const OTHER = enc('{"edited":"elsewhere"}\n');
+
+/** A fake world: local files, SD files, Dropbox, the machine state and the messages. */
 function world() {
   const local = new Map<string, Uint8Array>();
   const sd = new Map<string, Uint8Array>();
@@ -19,22 +22,21 @@ function world() {
   const sdWrites: string[] = [];
   let failLocal: string | undefined;
   let failSd: string | undefined;
-  // Dropbox: files with their revs; an update whose rev is stale is saved as a renamed copy ([R176])
+  // Dropbox: files with their revs; an update whose rev is stale, or an add over an existing file,
+  // is saved as a renamed copy ([R176])
   const dropbox = new Map<string, { bytes: Uint8Array, rev: string }>();
   const dropboxWrites: { path: string, rev?: string, signal: boolean }[] = [];
   let failDropbox: string | undefined;
   let revs = 0;
   const io: PlanFileIo = {
-    writeLocal: async (path, bytes): Promise<LocalWriteResult> => {
+    writeLocal: async (path, bytes, expected): Promise<LocalWriteResult> => {
       localWrites.push(path);
       if (failLocal) return {ok: false, error: failLocal};
-      // the main process' guard ([R142])
-      const cur = local.get(path);
-      const strip = (b: Uint8Array) => Buffer.from(b).toString('latin1').replace(/\/\* TOUCHNC-CAM v1\n.*\n\*\/\n/, '');
-      if (cur && strip(cur) != strip(bytes)) {
-        const sib = camSiblingPath(path);
-        local.set(sib, bytes);
-        return {ok: true, path: sib, diverted: true};
+      // the main process' guard ([R243], planFile.cjs)
+      if (!matchesExpected(local.get(path), expected)) {
+        const copy = conflictedCopyPath(path);
+        local.set(copy, bytes);
+        return {ok: true, path: copy, diverted: true};
       }
       local.set(path, bytes);
       return {ok: true, path, diverted: false};
@@ -85,91 +87,118 @@ const flushPromises = async () => {
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
 
-describe('saving the plan back into the STEP file (camPlanFile.ts)', () => {
-  test('[R140] a local file is written 2 s after the last change, once, and not again for identical content', async () => {
+describe('saving the plan file next to the STEP file (camPlanFile.ts)', () => {
+  test('[R140] [R240] a local plan file is written 2 s after the last change, once, and not again for identical content', async () => {
     const w = world();
-    w.local.set('/p/Body.STEP', GEOMETRY);
-    const s = new PlanFileSaver(w.io, {kind: 'local', path: '/p/Body.STEP'}, 'Body.STEP', GEOMETRY);
-    s.changed(() => withPlan(1));
+    const s = new PlanFileSaver(w.io, {kind: 'local', path: '/p/Body.touchnc'}, 'Body.touchnc', {known: ''});
+    s.changed(() => plan(1));
     jest.advanceTimersByTime(1500);
-    s.changed(() => withPlan(2));
+    s.changed(() => plan(2));
     jest.advanceTimersByTime(1999);
     await flushPromises();
     expect(w.localWrites).toEqual([]);
     expect(s.pending).toBe(true);
     jest.advanceTimersByTime(1);
     await flushPromises();
-    expect(w.localWrites).toEqual(['/p/Body.STEP']);
-    expect(w.local.get('/p/Body.STEP')).toEqual(withPlan(2));
+    expect(w.localWrites).toEqual(['/p/Body.touchnc']);
+    expect(w.local.get('/p/Body.touchnc')).toEqual(plan(2));
     expect(s.pending).toBe(false);
-    // the same content again: nothing written
-    s.changed(() => withPlan(2));
+    expect(s.knownContent).toBe(contentHash(plan(2)));
+    // the same content again: nothing written; a change is written over our own last write
+    s.changed(() => plan(2));
     await s.flush('close');
     expect(w.localWrites).toHaveLength(1);
+    s.changed(() => plan(3));
+    await s.flush('close');
+    expect(w.local.get('/p/Body.touchnc')).toEqual(plan(3));
     expect(w.log).toEqual([]);  // no message on success
   });
 
   test('[R143] [R140] closing writes a pending local save at once', async () => {
     const w = world();
-    const s = new PlanFileSaver(w.io, {kind: 'local', path: '/p/a.step'}, 'a.step', GEOMETRY);
-    s.changed(() => withPlan(1));
+    const s = new PlanFileSaver(w.io, {kind: 'local', path: '/p/a.touchnc'}, 'a.touchnc', {known: ''});
+    s.changed(() => plan(1));
     await s.flush('quit');
-    expect(w.localWrites).toEqual(['/p/a.step']);
+    expect(w.localWrites).toEqual(['/p/a.touchnc']);
     jest.advanceTimersByTime(5000);
     await flushPromises();
     expect(w.localWrites).toHaveLength(1);  // the debounce timer was cancelled
   });
 
-  test('[E76] [R142] [M21] a local file re-exported with other geometry is left alone: the plan goes to <name>.cam.step, later saves too, one message', async () => {
+  test('[E198] [R243] [M45] a local plan file changed on disk is left alone: the plan goes to the conflicted copy, later saves too, one message', async () => {
     const w = world();
-    w.local.set('/p/Body.STEP', OTHER_GEOMETRY);
-    const s = new PlanFileSaver(w.io, {kind: 'local', path: '/p/Body.STEP'}, 'Body.STEP', GEOMETRY);
-    s.changed(() => withPlan(1));
+    w.local.set('/p/Body.touchnc', plan(0));
+    const s = new PlanFileSaver(w.io, {kind: 'local', path: '/p/Body.touchnc'}, 'Body.touchnc', {known: contentHash(plan(0))});
+    w.local.set('/p/Body.touchnc', OTHER);  // changed by another computer
+    s.changed(() => plan(1));
     await s.flush('close');
-    expect(w.local.get('/p/Body.STEP')).toEqual(OTHER_GEOMETRY);
-    expect(w.local.get('/p/Body.cam.step')).toEqual(withPlan(1));
-    expect(s.target).toEqual({kind: 'local', path: '/p/Body.cam.step'});
-    s.changed(() => withPlan(2));
+    expect(w.local.get('/p/Body.touchnc')).toEqual(OTHER);
+    expect(w.local.get('/p/Body (conflicted copy).touchnc')).toEqual(plan(1));
+    expect(s.target).toEqual({kind: 'local', path: '/p/Body (conflicted copy).touchnc'});
+    s.changed(() => plan(2));
     await s.flush('close');
-    expect(w.localWrites).toEqual(['/p/Body.STEP', '/p/Body.cam.step']);
-    expect(w.local.get('/p/Body.cam.step')).toEqual(withPlan(2));
-    expect(w.log).toEqual(['warn: Body.STEP changed on disk; CAM plan saved to Body.cam.step']);
+    expect(w.localWrites).toEqual(['/p/Body.touchnc', '/p/Body (conflicted copy).touchnc']);
+    expect(w.local.get('/p/Body (conflicted copy).touchnc')).toEqual(plan(2));
+    expect(w.log).toEqual(['warn: Body.touchnc changed on disk; CAM plan saved to Body (conflicted copy).touchnc']);
+  });
+
+  test('[R243] [R242] a plan file that could not be read at open is never replaced; one created meanwhile neither', async () => {
+    const w = world();
+    w.local.set('/p/Body.touchnc', OTHER);
+    const s = new PlanFileSaver(w.io, {kind: 'local', path: '/p/Body.touchnc'}, 'Body.touchnc');  // known: unknown
+    s.changed(() => plan(1));
+    await s.flush('close');
+    expect(w.local.get('/p/Body.touchnc')).toEqual(OTHER);
+    expect(w.local.get('/p/Body (conflicted copy).touchnc')).toEqual(plan(1));
+
+    const w2 = world();
+    const s2 = new PlanFileSaver(w2.io, {kind: 'local', path: '/p/New.touchnc'}, 'New.touchnc', {known: ''});
+    w2.local.set('/p/New.touchnc', OTHER);  // created by another computer after opening
+    s2.changed(() => plan(1));
+    await s2.flush('close');
+    expect(w2.local.get('/p/New.touchnc')).toEqual(OTHER);
+    // an unknown plan file that does not exist is simply written
+    const w3 = world();
+    const s3 = new PlanFileSaver(w3.io, {kind: 'local', path: '/p/X.touchnc'}, 'X.touchnc');
+    s3.changed(() => plan(1));
+    await s3.flush('close');
+    expect(w3.local.get('/p/X.touchnc')).toEqual(plan(1));
+    expect(matchesExpected(undefined, EXPECT_UNKNOWN)).toBe(true);
+    expect(matchesExpected(OTHER, EXPECT_ANY)).toBe(true);
   });
 
   test('[R140] [M22] a failed local write logs once and stays pending', async () => {
     const w = world();
-    const s = new PlanFileSaver(w.io, {kind: 'local', path: '/p/a.step'}, 'a.step', GEOMETRY);
+    const s = new PlanFileSaver(w.io, {kind: 'local', path: '/p/a.touchnc'}, 'a.touchnc', {known: ''});
     w.failLocal('EACCES: permission denied');
-    s.changed(() => withPlan(1));
+    s.changed(() => plan(1));
     await s.flush('close');
-    s.changed(() => withPlan(2));
+    s.changed(() => plan(2));
     await s.flush('close');
-    expect(w.log).toEqual(['error: Cannot save CAM plan to a.step: EACCES: permission denied']);
+    expect(w.log).toEqual(['error: Cannot save CAM plan to a.touchnc: EACCES: permission denied']);
     expect(s.pending).toBe(true);
     w.failLocal(undefined);
     await s.flush('close');
     expect(s.pending).toBe(false);
   });
 
-  test('[R141] an SD file is written only on close or generate, never by the debounce', async () => {
+  test('[R141] an SD plan file is written only on close or generate, never by the debounce', async () => {
     const w = world();
-    w.sd.set('/Body.STEP', GEOMETRY);
-    const s = new PlanFileSaver(w.io, {kind: 'sd', path: '/Body.STEP'}, 'Body.STEP', GEOMETRY);
-    s.changed(() => withPlan(1));
+    const s = new PlanFileSaver(w.io, {kind: 'sd', path: '/Body.touchnc'}, 'Body.touchnc', {known: ''});
+    s.changed(() => plan(1));
     jest.advanceTimersByTime(10_000);
     await s.flush('debounce');
     expect(w.sdWrites).toEqual([]);
     await s.flush('generate');
-    expect(w.sdWrites).toEqual(['/Body.STEP']);
-    expect(w.sd.get('/Body.STEP')).toEqual(withPlan(1));
+    expect(w.sdWrites).toEqual(['/Body.touchnc']);
+    expect(w.sd.get('/Body.touchnc')).toEqual(plan(1));
     expect(s.pending).toBe(false);
   });
 
   test('[R141] [I1] while a job runs or is held the SD save waits, and is written once the machine is idle', async () => {
     const w = world();
-    w.sd.set('/Body.STEP', GEOMETRY);
-    const s = new PlanFileSaver(w.io, {kind: 'sd', path: '/Body.STEP'}, 'Body.STEP', GEOMETRY);
-    s.changed(() => withPlan(1));
+    const s = new PlanFileSaver(w.io, {kind: 'sd', path: '/Body.touchnc'}, 'Body.touchnc', {known: ''});
+    s.changed(() => plan(1));
     for (const busy of ['Run', 'Hold', 'Jog', 'Home', 'Door0', 'Check', '']) {
       w.setState(busy);
       await s.flush('close');
@@ -182,22 +211,22 @@ describe('saving the plan back into the STEP file (camPlanFile.ts)', () => {
     expect(w.sdWrites).toEqual([]);
     w.setState('Idle');
     await flushPromises();
-    expect(w.sdWrites).toEqual(['/Body.STEP']);
+    expect(w.sdWrites).toEqual(['/Body.touchnc']);
     expect(w.listeners.size).toBe(0);
   });
 
   test('[R143] [R141] at quit a busy machine skips the SD save (still pending); an idle one gets a 10 s deadline', async () => {
     const w = world();
-    w.sd.set('/Body.STEP', GEOMETRY);
-    const s = new PlanFileSaver(w.io, {kind: 'sd', path: '/Body.STEP'}, 'Body.STEP', GEOMETRY);
-    s.changed(() => withPlan(1));
+    w.sd.set('/Body.touchnc', plan(0));
+    const s = new PlanFileSaver(w.io, {kind: 'sd', path: '/Body.touchnc'}, 'Body.touchnc', {known: contentHash(plan(0))});
+    s.changed(() => plan(1));
     w.setState('Run');
     await s.flush('quit');
     expect(w.sdWrites).toEqual([]);
     expect(w.listeners.size).toBe(0);
     expect(s.pending).toBe(true);
 
-    // a hanging upload is abandoned after the deadline; the original stays
+    // a hanging upload is abandoned after the deadline; the plan file stays
     w.setState('Idle');
     let aborted = false;
     w.io.writeSd = (_p, _b, signal) => new Promise((_resolve, reject) => {
@@ -211,54 +240,59 @@ describe('saving the plan back into the STEP file (camPlanFile.ts)', () => {
     jest.advanceTimersByTime(QUIT_SD_DEADLINE_MS);
     await done;
     expect(aborted).toBe(true);
-    expect(w.sd.get('/Body.STEP')).toEqual(GEOMETRY);
-    expect(w.log).toEqual(['error: Cannot save CAM plan to Body.STEP: timed out']);
+    expect(w.sd.get('/Body.touchnc')).toEqual(plan(0));
+    expect(w.log).toEqual(['error: Cannot save CAM plan to Body.touchnc: timed out']);
     expect(s.pending).toBe(true);
   });
 
-  test('[R142] [R141] an SD file whose geometry changed is left alone (plan to <name>.cam.step); a missing one is written anew', async () => {
+  test('[R243] [R141] [M45] an SD plan file changed meanwhile is left alone (plan to the conflicted copy); a missing one is written anew', async () => {
     const w = world();
-    w.sd.set('/jobs/Body.STEP', OTHER_GEOMETRY);
-    const s = new PlanFileSaver(w.io, {kind: 'sd', path: '/jobs/Body.STEP'}, 'Body.STEP', GEOMETRY);
-    s.changed(() => withPlan(1));
+    w.sd.set('/jobs/Body.touchnc', plan(0));
+    const s = new PlanFileSaver(w.io, {kind: 'sd', path: '/jobs/Body.touchnc'}, 'Body.touchnc', {known: contentHash(plan(0))});
+    w.sd.set('/jobs/Body.touchnc', OTHER);
+    s.changed(() => plan(1));
     await s.flush('close');
-    expect(w.sd.get('/jobs/Body.STEP')).toEqual(OTHER_GEOMETRY);
-    expect(w.sd.get('/jobs/Body.cam.step')).toEqual(withPlan(1));
-    expect(s.target).toEqual({kind: 'sd', path: '/jobs/Body.cam.step'});
-    expect(w.log).toEqual(['warn: Body.STEP changed on disk; CAM plan saved to Body.cam.step']);
+    expect(w.sd.get('/jobs/Body.touchnc')).toEqual(OTHER);
+    expect(w.sd.get('/jobs/Body (conflicted copy).touchnc')).toEqual(plan(1));
+    expect(s.target).toEqual({kind: 'sd', path: '/jobs/Body (conflicted copy).touchnc'});
+    expect(w.log).toEqual(['warn: Body.touchnc changed on disk; CAM plan saved to Body (conflicted copy).touchnc']);
+    // later saves update the copy (our own last write)
+    s.changed(() => plan(2));
+    await s.flush('close');
+    expect(w.sd.get('/jobs/Body (conflicted copy).touchnc')).toEqual(plan(2));
 
     const w2 = world();
-    const s2 = new PlanFileSaver(w2.io, {kind: 'sd', path: '/gone.step'}, 'gone.step', GEOMETRY);
-    s2.changed(() => withPlan(1));
+    const s2 = new PlanFileSaver(w2.io, {kind: 'sd', path: '/gone.touchnc'}, 'gone.touchnc', {known: ''});
+    s2.changed(() => plan(1));
     await s2.flush('close');
-    expect(w2.sd.get('/gone.step')).toEqual(withPlan(1));
+    expect(w2.sd.get('/gone.touchnc')).toEqual(plan(1));
   });
 
   test('[R141] [M22] an SD upload error logs and leaves the save pending for the next close or generate', async () => {
     const w = world();
-    const s = new PlanFileSaver(w.io, {kind: 'sd', path: '/a.step'}, 'a.step', GEOMETRY);
+    const s = new PlanFileSaver(w.io, {kind: 'sd', path: '/a.touchnc'}, 'a.touchnc', {known: ''});
     w.failSd('upload failed: HTTP 500');
-    s.changed(() => withPlan(1));
+    s.changed(() => plan(1));
     await s.flush('generate');
-    expect(w.log).toEqual(['error: Cannot save CAM plan to a.step: upload failed: HTTP 500']);
+    expect(w.log).toEqual(['error: Cannot save CAM plan to a.touchnc: upload failed: HTTP 500']);
     expect(s.pending).toBe(true);
     w.failSd(undefined);
     await s.flush('close');
-    expect(w.sd.get('/a.step')).toEqual(withPlan(1));
+    expect(w.sd.get('/a.touchnc')).toEqual(plan(1));
   });
 
   test('[R143] a restored session with a pending SD save writes it at the next close', async () => {
     const w = world();
-    const s = new PlanFileSaver(w.io, {kind: 'sd', path: '/a.step'}, 'a.step', GEOMETRY, {pending: true, build: () => withPlan(7)});
+    const s = new PlanFileSaver(w.io, {kind: 'sd', path: '/a.touchnc'}, 'a.touchnc', {known: '', pending: true, build: () => plan(7)});
     expect(s.pending).toBe(true);
     await s.flush('close');
-    expect(w.sd.get('/a.step')).toEqual(withPlan(7));
+    expect(w.sd.get('/a.touchnc')).toEqual(plan(7));
   });
 
-  test('[R144] a file that cannot be written back is never written', async () => {
+  test('[R144] a plan that cannot be written next to its STEP file is never written', async () => {
     const w = world();
-    const s = new PlanFileSaver(w.io, {kind: 'none'}, 'a.step', GEOMETRY);
-    s.changed(() => withPlan(1));
+    const s = new PlanFileSaver(w.io, {kind: 'none'}, 'a.touchnc');
+    s.changed(() => plan(1));
     jest.advanceTimersByTime(5000);
     await s.flush('quit');
     expect(w.localWrites).toEqual([]);
@@ -266,61 +300,78 @@ describe('saving the plan back into the STEP file (camPlanFile.ts)', () => {
     expect(s.pending).toBe(false);
   });
 
-  test('[R176] a Dropbox file is uploaded 2 s after the last change in any machine state, rev-checked, and not again for identical content', async () => {
+  test('[R176] a Dropbox plan file is uploaded 2 s after the last change in any machine state, rev-checked, and not again for identical content', async () => {
     const w = world();
-    w.dropbox.set('/CAM/Body.STEP', {bytes: GEOMETRY, rev: 'r0'});
+    w.dropbox.set('/CAM/Body.touchnc', {bytes: plan(0), rev: 'r0'});
     w.setState('Run');
-    const s = new PlanFileSaver(w.io, {kind: 'dropbox', path: '/CAM/Body.STEP', rev: 'r0'}, 'Body.STEP', GEOMETRY);
-    s.changed(() => withPlan(1));
+    const s = new PlanFileSaver(w.io, {kind: 'dropbox', path: '/CAM/Body.touchnc', rev: 'r0'}, 'Body.touchnc');
+    s.changed(() => plan(1));
     jest.advanceTimersByTime(1999);
     await flushPromises();
     expect(w.dropboxWrites).toEqual([]);
     jest.advanceTimersByTime(1);
     await flushPromises();
-    expect(w.dropboxWrites).toEqual([{path: '/CAM/Body.STEP', rev: 'r0', signal: true}]);
-    expect(w.dropbox.get('/CAM/Body.STEP')).toEqual({bytes: withPlan(1), rev: 'r1'});
-    expect(s.target).toEqual({kind: 'dropbox', path: '/CAM/Body.STEP', rev: 'r1'});
+    expect(w.dropboxWrites).toEqual([{path: '/CAM/Body.touchnc', rev: 'r0', signal: true}]);
+    expect(w.dropbox.get('/CAM/Body.touchnc')).toEqual({bytes: plan(1), rev: 'r1'});
+    expect(s.target).toEqual({kind: 'dropbox', path: '/CAM/Body.touchnc', rev: 'r1'});
     expect(s.pending).toBe(false);
     // the next upload uses the new rev; identical content is not uploaded
-    s.changed(() => withPlan(2));
+    s.changed(() => plan(2));
     await s.flush('generate');
-    expect(w.dropboxWrites[1]).toMatchObject({path: '/CAM/Body.STEP', rev: 'r1'});
-    s.changed(() => withPlan(2));
+    expect(w.dropboxWrites[1]).toMatchObject({path: '/CAM/Body.touchnc', rev: 'r1'});
+    s.changed(() => plan(2));
     await s.flush('close');
     expect(w.dropboxWrites).toHaveLength(2);
     expect(w.log).toEqual([]);
   });
 
-  test('[E114] [R176] [M24] a Dropbox file changed elsewhere is never overwritten: the plan goes to the renamed copy, later saves too, one message', async () => {
+  test('[E114] [R176] [M24] a Dropbox plan file changed elsewhere is never overwritten: the plan goes to the renamed copy, later saves too, one message', async () => {
     const w = world();
-    w.dropbox.set('/CAM/Body.STEP', {bytes: GEOMETRY, rev: 'r0'});
-    const s = new PlanFileSaver(w.io, {kind: 'dropbox', path: '/CAM/Body.STEP', rev: 'r0'}, 'Body.STEP', GEOMETRY);
-    w.dropbox.set('/CAM/Body.STEP', {bytes: OTHER_GEOMETRY, rev: 'other'});  // edited on another computer
-    s.changed(() => withPlan(1));
+    w.dropbox.set('/CAM/Body.touchnc', {bytes: plan(0), rev: 'r0'});
+    const s = new PlanFileSaver(w.io, {kind: 'dropbox', path: '/CAM/Body.touchnc', rev: 'r0'}, 'Body.touchnc');
+    w.dropbox.set('/CAM/Body.touchnc', {bytes: OTHER, rev: 'other'});  // edited on another computer
+    s.changed(() => plan(1));
     await s.flush('close');
-    expect(w.dropbox.get('/CAM/Body.STEP')).toEqual({bytes: OTHER_GEOMETRY, rev: 'other'});
-    expect(w.dropbox.get('/CAM/Body (conflicted copy).STEP')!.bytes).toEqual(withPlan(1));
-    expect(w.log).toEqual(['warn: Body.STEP changed in Dropbox; CAM plan saved to Body (conflicted copy).STEP']);
-    expect(s.target).toEqual({kind: 'dropbox', path: '/CAM/Body (conflicted copy).STEP', rev: 'r1'});
-    s.changed(() => withPlan(2));
+    expect(w.dropbox.get('/CAM/Body.touchnc')).toEqual({bytes: OTHER, rev: 'other'});
+    expect(w.dropbox.get('/CAM/Body (conflicted copy).touchnc')!.bytes).toEqual(plan(1));
+    expect(w.log).toEqual(['warn: Body.touchnc changed in Dropbox; CAM plan saved to Body (conflicted copy).touchnc']);
+    expect(s.target).toEqual({kind: 'dropbox', path: '/CAM/Body (conflicted copy).touchnc', rev: 'r1'});
+    s.changed(() => plan(2));
     await s.flush('close');
-    expect(w.dropboxWrites[1]).toMatchObject({path: '/CAM/Body (conflicted copy).STEP', rev: 'r1'});
-    expect(w.dropbox.get('/CAM/Body (conflicted copy).STEP')!.bytes).toEqual(withPlan(2));
-    expect(w.dropbox.get('/CAM/Body.STEP')!.bytes).toEqual(OTHER_GEOMETRY);
+    expect(w.dropboxWrites[1]).toMatchObject({path: '/CAM/Body (conflicted copy).touchnc', rev: 'r1'});
+    expect(w.dropbox.get('/CAM/Body (conflicted copy).touchnc')!.bytes).toEqual(plan(2));
+    expect(w.dropbox.get('/CAM/Body.touchnc')!.bytes).toEqual(OTHER);
     expect(w.log).toHaveLength(1);
+  });
+
+  test('[R176] a Dropbox plan file that did not exist is added; one created elsewhere meanwhile is kept (renamed copy)', async () => {
+    const w = world();
+    const s = new PlanFileSaver(w.io, {kind: 'dropbox', path: '/CAM/New.touchnc'}, 'New.touchnc');
+    s.changed(() => plan(1));
+    await s.flush('close');
+    expect(w.dropboxWrites[0]).toMatchObject({path: '/CAM/New.touchnc', rev: undefined});
+    expect(w.dropbox.get('/CAM/New.touchnc')!.bytes).toEqual(plan(1));
+
+    const w2 = world();
+    const s2 = new PlanFileSaver(w2.io, {kind: 'dropbox', path: '/CAM/New.touchnc'}, 'New.touchnc');
+    w2.dropbox.set('/CAM/New.touchnc', {bytes: OTHER, rev: 'x'});
+    s2.changed(() => plan(1));
+    await s2.flush('close');
+    expect(w2.dropbox.get('/CAM/New.touchnc')!.bytes).toEqual(OTHER);
+    expect(w2.dropbox.get('/CAM/New (conflicted copy).touchnc')!.bytes).toEqual(plan(1));
   });
 
   test('[R177] [M22] a failed Dropbox upload logs once, stays pending and is tried again on the next change and after 30 s', async () => {
     const w = world();
-    w.dropbox.set('/CAM/a.step', {bytes: GEOMETRY, rev: 'r0'});
-    const s = new PlanFileSaver(w.io, {kind: 'dropbox', path: '/CAM/a.step', rev: 'r0'}, 'a.step', GEOMETRY);
+    w.dropbox.set('/CAM/a.touchnc', {bytes: plan(0), rev: 'r0'});
+    const s = new PlanFileSaver(w.io, {kind: 'dropbox', path: '/CAM/a.touchnc', rev: 'r0'}, 'a.touchnc');
     w.failDropbox('Failed to fetch');
-    s.changed(() => withPlan(1));
+    s.changed(() => plan(1));
     jest.advanceTimersByTime(2000);
     await flushPromises();
-    expect(w.log).toEqual(['error: Cannot save CAM plan to a.step: Failed to fetch']);
+    expect(w.log).toEqual(['error: Cannot save CAM plan to a.touchnc: Failed to fetch']);
     expect(s.pending).toBe(true);
-    s.changed(() => withPlan(2));  // the next change tries again (no second message)
+    s.changed(() => plan(2));  // the next change tries again (no second message)
     jest.advanceTimersByTime(2000);
     await flushPromises();
     expect(w.dropboxWrites).toHaveLength(2);
@@ -332,11 +383,11 @@ describe('saving the plan back into the STEP file (camPlanFile.ts)', () => {
     jest.advanceTimersByTime(1);
     await flushPromises();
     expect(w.dropboxWrites).toHaveLength(3);
-    expect(w.dropbox.get('/CAM/a.step')).toEqual({bytes: withPlan(2), rev: 'r1'});
+    expect(w.dropbox.get('/CAM/a.touchnc')).toEqual({bytes: plan(2), rev: 'r1'});
     expect(s.pending).toBe(false);
     // closed while failing: no retry after dispose
     w.failDropbox('offline');
-    s.changed(() => withPlan(3));
+    s.changed(() => plan(3));
     await s.flush('close');
     s.dispose();
     jest.advanceTimersByTime(DROPBOX_RETRY_MS * 2);
@@ -346,18 +397,20 @@ describe('saving the plan back into the STEP file (camPlanFile.ts)', () => {
 
   test('[R177] a restored session with a pending Dropbox save uploads it 2 s after loading', async () => {
     const w = world();
-    w.dropbox.set('/CAM/a.step', {bytes: GEOMETRY, rev: 'r0'});
-    const s = new PlanFileSaver(w.io, {kind: 'dropbox', path: '/CAM/a.step', rev: 'r0'}, 'a.step', GEOMETRY,
-        {pending: true, build: () => withPlan(7)});
+    w.dropbox.set('/CAM/a.touchnc', {bytes: plan(0), rev: 'r0'});
+    const s = new PlanFileSaver(w.io, {kind: 'dropbox', path: '/CAM/a.touchnc', rev: 'r0'}, 'a.touchnc',
+        {pending: true, build: () => plan(7)});
     expect(s.pending).toBe(true);
     jest.advanceTimersByTime(2000);
     await flushPromises();
-    expect(w.dropbox.get('/CAM/a.step')).toEqual({bytes: withPlan(7), rev: 'r1'});
+    expect(w.dropbox.get('/CAM/a.touchnc')).toEqual({bytes: plan(7), rev: 'r1'});
   });
 
-  test('[R142] <name>.cam.step sits next to the file', () => {
-    expect(camSiblingPath('/a/b/Body.STEP')).toBe('/a/b/Body.cam.step');
-    expect(camSiblingPath('C:\\cad\\part.stp')).toBe('C:\\cad\\part.cam.step');
-    expect(camSiblingPath('/x.y/noext')).toBe('/x.y/noext.cam.step');
+  test('[R243] the renderer and the Electron main process hash plan files the same way', () => {
+    for (const b of [plan(1), OTHER, new Uint8Array(0), enc('Tête *Body*/1 Ø6')]) {
+      expect(planFileCjs.contentHash(Buffer.from(b))).toBe(contentHash(b));
+    }
+    expect(planFileCjs.planFilePath('/a/b/Body.STEP')).toBe('/a/b/Body.touchnc');
+    expect(planFileCjs.conflictedCopyPath('/a/b/Body.touchnc')).toBe('/a/b/Body (conflicted copy).touchnc');
   });
 });
