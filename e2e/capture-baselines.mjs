@@ -126,6 +126,9 @@ async function main() {
 
     const written = [];
     const save = async (screen) => {
+      // Message toasts (e.g. program-check warnings) and tap ripples are transient: keep them out of the baselines.
+      await page.evaluate(() => document.querySelectorAll('[title="Dismiss"]').forEach((el) => el.click()));
+      await page.waitForTimeout(450);
       const dest = path.join(outDir, screen.file);
       await page.screenshot({ path: dest });
       written.push({ ...screen, path: dest });

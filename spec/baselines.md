@@ -49,6 +49,7 @@
   (#manual-ops)
   Updated: 2026-12-11: CAM moved from the Manual sidebar to a top-level tab; CAM icon added to the
   main menu
+  Updated: 2026-12-20: DRO cards with bare MPG lock icons, no plane label, Measure op
 - [B11] Reference image: Mill `Program` tab with `Portafilter.txt` 3D stock simulation (`1366×768`,
   Dark)
   Path: `spec/ref/screen-program.png`
@@ -63,6 +64,7 @@
   Updated: 2026-12-14: Restored mm/in units toggle to Program top bar (8 columns)
   Updated: 2026-12-14: Removed G54 WCS from Program top bar (7 columns: Menu, tool, units, state,
   Coolant, Run, Fullscreen)
+  Updated: 2026-12-20: compact nav bar without plane; load chart in the simulation bar
 - [B12] Reference image: Mill `Tools` tab with 15-slot tool table and probe panel (`1366×768`, Dark)
   Path: `spec/ref/screen-tools.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
@@ -70,13 +72,16 @@
   Updated: 2026-12-11: Added the CAM tab icon to the Mill main menu
   Updated: 2026-12-12: Added Measure/Geometry sub-tab bar to Tools side panel for structured T1-T15
   tool parameters in LocalFS tools.json ([R122])
+  Updated: 2026-12-20: Tools tab compact DRO row with Z MPG toggle; in-program badge
 - [B13] Reference image: DRO axis numpad overlay (`1366×768`, Dark)
   Path: `spec/ref/screen-numpad.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
   Covers: [P2], [R37], [R38].
   Updated: 2026-12-11: Added the CAM tab icon to the Mill main menu
+  Updated: 2026-12-20: redesigned axis numpad (Zero, 1/2, Go to 0; red Cancel)
 - [B14] Reference image: FluidNC `Settings` (`config.yaml`) editor tab (`1366×768`, Dark)
   Path: `spec/ref/screen-settings.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
   Covers: [P1], [P2], [R82].
   Updated: 2026-12-11: Added the CAM tab icon to the Mill main menu
+  Updated: 2026-12-20: settings screen refresh after layout changes
