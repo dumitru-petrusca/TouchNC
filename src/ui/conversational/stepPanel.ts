@@ -3383,6 +3383,24 @@ const hintTextClass = cssClass("stepHintText", css`
   line-height: 1.3;
 `)
 
+// Inspect cards are read from a distance in the shop ([P9]): larger values, wrapping instead of clipping.
+cssClass("stepDetails .stepKvRow", css`
+  grid-template-columns: 96px minmax(0, 1fr);
+  font-size: 1.65rem;
+  line-height: 1.25;
+`)
+
+cssClass("stepDetails .stepKvValue", css`
+  font-size: 2rem;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+`)
+
+cssClass("stepDetails .stepMeasureSubheader", css`
+  font-size: 1.65rem;
+`)
+
 const miniBtnClass = cssClass("stepMiniBtn", css`
   width: 28px;
   min-width: 28px;

@@ -53,3 +53,6 @@
   `data-no-tap-feedback`, such as the MPG lock icon of [R23]); `Tactile` calls
   `navigator.vibrate(200)` on button presses; `Audio` plays an embedded WAV click on button
   presses; and `None` (default) disables all feedback.
+- [P9] **Inspect readability** ([R98], [R178]): in the CAM `Inspect` cards (`#step-details`) property
+  values are `2rem` semibold (labels and section titles `1.65rem`, label column `96` px) and wrap
+  onto a second line instead of being cut off, so they can be read from a distance in the shop.

@@ -58,7 +58,7 @@ Next F: 5
 Next N: 6
 Next C: 9
 Next M: 30
-Next P: 9
+Next P: 10
 Next B: 15
 Next D: 14
 Next X: 9
