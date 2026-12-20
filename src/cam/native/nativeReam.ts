@@ -7,6 +7,8 @@ import {
   getWorkEdges,
   getWorkFaces,
   isHorizontalEdge,
+  isVerticalHoleAxis,
+  offVerticalHoleReason,
   NativeOpFailure,
   NativeOpInput,
   NativeOpResult,
@@ -270,7 +272,7 @@ class HoleGeometry {
       f.center &&
       f.radius != undefined &&
       f.radius > 0 &&
-      Math.abs(f.axis[2]) >= 0.95
+      isVerticalHoleAxis(f.axis)
     ) {
       const cx = f.center[0], cy = f.center[1];
       let vote = 0;
@@ -404,6 +406,9 @@ export async function generateNativeReam(input: NativeOpInput): Promise<NativeOp
 
   for (const fid of op.faceIds ?? []) {
     if (!Number.isInteger(fid) || fid < 1 || fid > geo.faces.length) continue;
+    const wf = geo.face(fid);
+    const offAxis = wf?.surfaceType == 'cylindrical' && wf.axis ? offVerticalHoleReason(wf.axis, 'ream') : null;
+    if (offAxis) return fail(`Face #${fid}: ${offAxis}.`);  // [R181]
     const cyl = geo.cylinder(fid);
     if (!cyl) {
       return fail(`Face #${fid} is not a vertical cylindrical hole face (select hole wall faces or circular hole-rim edges).`);
@@ -424,12 +429,14 @@ export async function generateNativeReam(input: NativeOpInput): Promise<NativeOp
   }
 
   for (const e of resolveOpEdges(geo.edges, op.edgeFaces ?? [])) {
+    const offAxis = e.kind == 'circular' && e.axis ? offVerticalHoleReason(e.axis, 'ream') : null;
+    if (offAxis) return fail(`Edge at Z${e.bounds.max[2].toFixed(3)}: ${offAxis}.`);  // [R181]
     if (
       e.kind != 'circular' ||
       !e.center ||
       !(e.radius! > 0) ||
       !e.axis ||
-      Math.abs(e.axis[2]) < 0.95 ||
+      !isVerticalHoleAxis(e.axis) ||
       !isHorizontalEdge(e)
     ) {
       return fail(`Edge at Z${e.bounds.max[2].toFixed(3)} is not a horizontal circular hole rim edge.`);

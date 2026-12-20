@@ -34,6 +34,9 @@ import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPaylo
 import {CamSetup, defaultSetup, evaluateSetup} from '../camSetup';
 import {assembleNativeProgram, loadManifold, NativeOpResult, NativeOpSuccess, toWorkPoint} from './nativeCamCommon';
 import {generateNativeDrill} from './nativeDrill';
+import {generateNativeBore} from './nativeBore';
+import {generateNativeReam} from './nativeReam';
+import {generateNativeThreadMill} from './nativeThreadMill';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const occtImportJs = require('occt-import-js');
@@ -778,10 +781,60 @@ describe('nativeDrill ([R149], [E80])', () => {
     expect(gcode).toContain('G0 G55 G17 G21 G40 G90 G94');
     expect(gcode).not.toMatch(/\bG68\b/);
 
-    // untilted, the same holes lean 10° and are refused (the tilt is what makes them drillable)
+    // untilted, the same holes lean 10° and are refused, naming the angle and the tilt that fixes it ([R181])
     const {setup: plain} = setupFromModel(tilted.model);
     const off = await gen('tilted plate untilted setup', tilted.model, plain, drillOp('drill', tilted.walls), DRILL6);
-    expect(errorOf(off)).toContain('covered by the part above it');
+    expect(errorOf(off)).toBe(`Face #${tilted.walls[0]}: hole axis 10.0° off vertical; tilt the setup Y 10.0° to drill it.`);
+  });
+
+  test('[E124] [R181] hole ops refuse axes more than 0.5° off work Z with the angle and the tilt that makes them vertical', async () => {
+    const holes: PlateHole[] = [{x: -15, y: 0, r: 3}, {x: 15, y: 0, r: 3}];
+    const turnY = (deg: number) => (p: V3): V3 => {
+      const t = deg * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+      return [c * p[0] + s * p[2], p[1], -s * p[0] + c * p[2]];
+    };
+    const turnX = (deg: number) => (p: V3): V3 => {
+      const t = deg * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+      return [p[0], c * p[1] - s * p[2], s * p[1] + c * p[2]];
+    };
+    const plate = (xf: (p: V3) => V3) => {
+      const m = makePlate(60, 30, 15, holes, 48, xf);
+      return {...m, ...setupFromModel(m.model)};
+    };
+
+    // within 0.5°: drilled as vertical
+    const nearly = plate(turnY(0.3));
+    ok(await gen('0.3° plate', nearly.model, nearly.setup, drillOp('drill', nearly.walls), DRILL6));
+
+    // 1° off about Y: refused by drill and spot drill (faces and rim edges), suggesting tilt Y 1°
+    const one = plate(turnY(-1));
+    expect(errorOf(await gen('1° drill', one.model, one.setup, drillOp('drill', one.walls), DRILL6)))
+      .toBe(`Face #${one.walls[0]}: hole axis 1.0° off vertical; tilt the setup Y 1.0° to drill it.`);
+    expect(errorOf(await gen('1° spot', one.model, one.setup, drillOp('spot_drill', one.walls), SPOT10)))
+      .toContain('hole axis 1.0° off vertical; tilt the setup Y 1.0° to spot drill it.');
+    const rim = await gen('1° rim edge', one.model, one.setup, drillOp('drill', [], [[1, one.walls[0]]]), DRILL6);
+    expect(errorOf(rim)).toMatch(/^Edge at Z-?\d+\.\d{3}: hole axis 1\.0° off vertical; tilt the setup Y 1\.0° to drill it\.$/);
+
+    // 12° about X: suggests tilt X; bore, ream and thread mill refuse the same way
+    const x12 = plate(turnX(12));
+    const why = `Face #${x12.walls[0]}: hole axis 12.0° off vertical; tilt the setup X -12.0° to`;
+    expect(errorOf(await gen('12° X drill', x12.model, x12.setup, drillOp('drill', x12.walls), DRILL6))).toBe(`${why} drill it.`);
+    const input = (type: string, t: CamGenerateToolPayload, extra: Partial<CamGenerateOpPayload> = {}) => ({
+      op: {...drillOp('drill', x12.walls), type, toolNumber: t.number, side: 'inside', ...extra} as CamGenerateOpPayload,
+      tool: t, setup: x12.setup, model: x12.model,
+    });
+    expect(errorOf(await generateNativeBore(input('bore', tool(4, 'FLAT'))))).toBe(`${why} bore it.`);
+    expect(errorOf(await generateNativeReam(input('ream', tool(6, 'REAMER'))))).toBe(`${why} ream it.`);
+    expect(errorOf(await generateNativeThreadMill(input('thread_mill', tool(4, 'THREAD_MILL'), {threadPitchMm: 1}))))
+      .toBe(`${why} thread-mill it.`);
+
+    // a compound lean has no single tilt; a 60° (sideways) axis keeps the plain error
+    const both = plate(p => turnX(8)(turnY(8)(p)));
+    expect(errorOf(await gen('compound', both.model, both.setup, drillOp('drill', both.walls), DRILL6)))
+      .toMatch(/off vertical \(leaning 8\.\d° in X and 8\.\d° in Y\); no single setup tilt makes it vertical: use a setup with the hole axis up to drill it\.$/);
+    const side = plate(turnY(60));
+    expect(errorOf(await gen('sideways', side.model, side.setup, drillOp('drill', side.walls), DRILL6)))
+      .toContain('is not a vertical cylindrical hole face');
   });
 
   test('[R149] refuses outer bosses, solid-centre and covered holes, and non-hole faces/edges with clear errors', async () => {

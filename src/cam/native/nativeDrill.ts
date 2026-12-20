@@ -7,6 +7,8 @@ import {
   getWorkEdges,
   getWorkFaces,
   isHorizontalEdge,
+  isVerticalHoleAxis,
+  offVerticalHoleReason,
   NativeOpFailure,
   NativeOpInput,
   NativeOpResult,
@@ -324,7 +326,7 @@ class HoleGeometry {
     const f = this.face(id);
     let info: CylinderInfo | null = null;
     if (f && f.surfaceType == 'cylindrical' && f.axis && f.center && f.radius != undefined && f.radius > 0
-      && Math.abs(f.axis[2]) >= 0.95) {
+      && isVerticalHoleAxis(f.axis)) {
       const cx = f.center[0], cy = f.center[1];
       let vote = 0;
       this.mesh.forFaceTriangles(f.raw, (a, b, c) => {
@@ -637,8 +639,12 @@ export async function generateNativeDrill(input: NativeOpInput): Promise<NativeO
     return null;
   };
 
+  const verb = isSpot ? 'spot drill' : 'drill';
   for (const fid of op.faceIds ?? []) {
     if (!Number.isInteger(fid) || fid < 1 || fid > geo.faces.length) continue;  // as touchnc_cam.py
+    const wf = geo.face(fid);
+    const offAxis = wf?.surfaceType == 'cylindrical' && wf.axis ? offVerticalHoleReason(wf.axis, verb) : null;
+    if (offAxis) return fail(`Face #${fid}: ${offAxis}.`);  // [R181]
     const cyl = geo.cylinder(fid);
     if (cyl) {
       if (!cyl.isHole) return fail(`Face #${fid} is an outer cylindrical boss, not a hole.`);
@@ -667,7 +673,9 @@ export async function generateNativeDrill(input: NativeOpInput): Promise<NativeO
   }
 
   for (const e of resolveOpEdges(geo.edges, op.edgeFaces ?? [])) {
-    if (e.kind != 'circular' || !e.center || !(e.radius! > 0) || !e.axis || Math.abs(e.axis[2]) < 0.95 || !isHorizontalEdge(e)) {
+    const offAxis = e.kind == 'circular' && e.axis ? offVerticalHoleReason(e.axis, verb) : null;
+    if (offAxis) return fail(`Edge at Z${e.bounds.max[2].toFixed(3)}: ${offAxis}.`);  // [R181]
+    if (e.kind != 'circular' || !e.center || !(e.radius! > 0) || !e.axis || !isVerticalHoleAxis(e.axis) || !isHorizontalEdge(e)) {
       return fail(`Edge at Z${e.bounds.max[2].toFixed(3)} is not a horizontal circular hole rim edge.`);
     }
     const ex = e.center[0], ey = e.center[1], ez = e.bounds.max[2];

@@ -203,7 +203,7 @@
     facing the lower shelf clears it (`100%` in tolerance) with `0 mm³` gouge against the boss and
     honours `keepToolDown`; drill/ball/Woodruff tools and vertical wall faces are refused.
 - [R149] `drill` and `spot_drill` operations generate G-code natively ([R159]; FreeCAD reference
-  `Path.Op.Drilling`, [R116]), targeting vertical cylindrical hole faces in `faceIds` and/or
+  `Path.Op.Drilling`, [R116]), targeting vertical ([R181]) cylindrical hole faces in `faceIds` and/or
   horizontal circular hole-rim edges in `edgeIds` (multiple holes share one operation, deduplicated
   by XY centre and grouped by `(StartDepth, FinalDepth)` when tops or depths differ; outer bosses
   and non-hole faces/edges are refused). Tool validation (before FreeCAD runs): `drill` accepts
@@ -235,10 +235,20 @@
     errors, `gouge.ok = true` (`volumeMm3 = 0`), and `100%` hole-wall leftover in tolerance; an
     oversized `8mm drill` on the `Ø6` holes reports `gouge.ok = false` (`maxDepthMm ≈ 1.0 mm`); a
     `10mm 90deg spot drill` spots both centres to `Z-1.500` with `gouge.ok = true`.
-  - [E124] ([R149], [R179], [R180]): the same plate (`60 × 30 × 15 mm`, `Ø6` through holes at `X±15 Y0`)
+  - [E124] ([R149], [R179], [R180], [R181]): the same plate (`60 × 30 × 15 mm`, `Ø6` through holes at `X±15 Y0`)
     turned `−10°` about model Y, in `Setup 2` (`G55`) with tilt `Y 10°`, drills both holes straight
     down along Z at `X±15 Y0` to `Z-16.803` (the untilted plate's plunges) in a `G0 G55 …` program
-    with no `G68`; without the tilt the leaning holes are refused as covered.
+    with no `G68`; without the tilt the leaning holes are refused with `Face #<n>: hole axis 10.0° off
+    vertical; tilt the setup Y 10.0° to drill it.` Turned `0.3°` they drill; `−1°` gives `1.0° … tilt
+    the setup Y 1.0°` for drill, spot drill and rim edges; `12°` about X gives `tilt the setup X
+    -12.0° to bore/ream/thread-mill it`; `8°` about both axes says no single tilt makes it vertical;
+    `60°` keeps `is not a vertical cylindrical hole face`.
+- [R181] Hole axes (cylindrical hole/bore walls and circular rim edges) count as vertical only within
+  `0.5°` of work Z, for `drill`, `spot_drill`, `bore`, `ream` and `thread_mill` targets and for
+  circle snapping and exact-circle slicing in `contour`, `engrave`, stock slicing and gouge checks.
+  A targeted hole leaning `0.5°`–`45°` is refused with `hole axis <a>° off vertical; tilt the setup
+  <X|Y> <t>° to <verb> it` ([R179]; the tilt is relative to the current frame), or, when it leans in
+  both X and Y, that no single tilt makes it vertical.
 - [R151] `bore` operations generate helical boring G-code natively ([R159]; FreeCAD reference
   `Path.Op.Helix`, [R116]) using a `FLAT`, `BULL` or `BALL` endmill (or untyped, defaulting to
   `FLAT`; `DRILL`, `WOODRUFF`, `V`, `CHAMFER`, `SPOT_DRILL`, `COUNTER`, `CENTER`, `THREAD_*`, `TAP`

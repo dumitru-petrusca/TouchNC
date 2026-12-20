@@ -4,7 +4,7 @@ import type {CamGenerateOpPayload, CamGenerateSetupPayload} from '../camGenerato
 import {
   countMotionMoves, crossSectionFromPolys, crossSectionToPolys, distPointToPolys, distPointToSegment2D, ensureCcw,
   estimateLinesCycleTime, faceToCrossSection2D, fitArcs2D, fmt, getWorkEdges, getWorkFaces, isHorizontalPlane,
-  isVerticalWall, loadManifold, NativeOpInput, NativeOpResult, Path2DSegment, pointInPolys, Poly2, polyArea, Pt2,
+  isVerticalHoleAxis, isVerticalWall, loadManifold, NativeOpInput, NativeOpResult, Path2DSegment, pointInPolys, Poly2, polyArea, Pt2,
   resolveOpEdges, segmentsForArc, sliceWorkMeshAtZ, stockOutlinePoly, toWorkPoint, tubeBorePoly, unionCrossSections,
   WorkEdgeInfo, WorkFaceInfo,
 } from './nativeCamCommon';
@@ -1680,7 +1680,7 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
     const circles: CircleFeature[] = [];
     const circleKeys = new Set<string>();
     for (const e of workEdges) {
-      if (e.kind != 'circular' || !e.center || !e.radius || !e.axis || Math.abs(e.axis[2]) < 0.99) continue;
+      if (e.kind != 'circular' || !e.center || !e.radius || !e.axis || !isVerticalHoleAxis(e.axis)) continue;
       const key = `${Math.round(e.center[0] * 1000)},${Math.round(e.center[1] * 1000)},${Math.round(e.radius * 1000)}`;
       if (circleKeys.has(key)) continue;
       circleKeys.add(key);

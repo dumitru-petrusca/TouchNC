@@ -9,6 +9,8 @@ import {
   getWorkFaces,
   isCylinderClearOfMesh,
   isHorizontalEdge,
+  isVerticalHoleAxis,
+  offVerticalHoleReason,
   NativeOpFailure,
   NativeOpInput,
   NativeOpResult,
@@ -39,8 +41,6 @@ const SAFE_HEIGHT_OFFSET = 3.0;
 const CLEARANCE_HEIGHT_OFFSET = 5.0;
 /** Geometric matching tolerance for centres, radii and Z ranges (mm). */
 const MATCH_TOL = 0.05;
-/** Minimum vertical axis alignment |az| for vertical cylinders and circular rims. */
-const VERT_AXIS_MIN = 0.99;
 
 type CylinderSide = 'internal' | 'external' | 'unknown';
 
@@ -140,7 +140,7 @@ class ThreadModel {
 
   isVerticalCylinder(f: WorkFaceInfo): boolean {
     return f.surfaceType == 'cylindrical' && !!f.axis && !!f.center
-      && f.radius != undefined && f.radius > 0 && Math.abs(f.axis[2]) > VERT_AXIS_MIN;
+      && f.radius != undefined && f.radius > 0 && isVerticalHoleAxis(f.axis);
   }
 
   cylinderSide(f: WorkFaceInfo): CylinderSide {
@@ -503,6 +503,8 @@ export async function generateNativeThreadMill(input: NativeOpInput): Promise<Na
 
   for (const fid of faceIds) {
     const f = tm.face(fid)!;
+    const offAxis = f.surfaceType == 'cylindrical' && f.axis ? offVerticalHoleReason(f.axis, 'thread-mill') : null;
+    if (offAxis) return fail(`Face #${fid}: ${offAxis}.`);  // [R181]
     if (!tm.isVerticalCylinder(f)) {
       return fail(`Face #${fid} is not a vertical cylindrical face.`);
     }
@@ -520,8 +522,10 @@ export async function generateNativeThreadMill(input: NativeOpInput): Promise<Na
   }
 
   for (const e of edgeObjs) {
+    const offAxis = e.kind == 'circular' && e.axis ? offVerticalHoleReason(e.axis, 'thread-mill') : null;
+    if (offAxis) return fail(`Edge at Z${fmtFixed(e.bounds.max[2], 3)}: ${offAxis}.`);  // [R181]
     if (!isHorizontalEdge(e) || e.kind != 'circular' || !e.center || !(e.radius! > 0)
-      || !e.axis || Math.abs(e.axis[2]) <= VERT_AXIS_MIN) {
+      || !e.axis || !isVerticalHoleAxis(e.axis)) {
       return fail(`Edge at Z${fmtFixed(e.bounds.max[2], 3)} is not a horizontal circular rim.`);
     }
     const cx = e.center[0], cy = e.center[1], rad = e.radius!;

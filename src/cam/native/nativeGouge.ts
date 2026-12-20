@@ -2,7 +2,7 @@ import type {CrossSection, Manifold, ManifoldToplevel, Mesh, SimplePolygon, Vec3
 import type {StepModel} from '../../step/stepModel';
 import type {CamGenerateSetupPayload, CamGougeLocation, CamGougeReport} from '../camGenerator';
 import {
-  getWorkEdges, getWorkFaces, isHorizontalPlane, loadManifold, polyArea, Pt3, sliceCrossSectionAtZ, toWorkDir,
+  getWorkEdges, getWorkFaces, isHorizontalPlane, isVerticalHoleAxis, loadManifold, polyArea, Pt3, sliceCrossSectionAtZ, toWorkDir,
   toWorkPoint, WorkEdgeInfo, WorkFaceInfo,
 } from './nativeCamCommon';
 import {
@@ -760,7 +760,7 @@ function buildChamferDesign(
       if (!top) continue;
       const zE = e.points.reduce((s, p) => s + p[2], 0) / e.points.length;
       const probe = Math.max(1e-3, Math.min(0.05, w / 2));
-      if (e.kind == 'circular' && e.center && e.radius && e.axis && Math.abs(e.axis[2]) > 0.95) {
+      if (e.kind == 'circular' && e.center && e.radius && e.axis && isVerticalHoleAxis(e.axis)) {
         const [cx, cy] = e.center;
         const r = e.radius;
         const mid = e.points[Math.floor(e.points.length / 2)];

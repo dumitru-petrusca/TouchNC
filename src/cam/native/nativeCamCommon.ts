@@ -235,6 +235,52 @@ export function isHorizontalEdge(e: WorkEdgeInfo): boolean {
   return Math.abs(e.bounds.max[2] - e.bounds.min[2]) < 0.05 && e.length > 1e-4;
 }
 
+// ------------------------------------------------------------------ Hole axis tolerance ([R181])
+
+/** A hole (cylinder or circular rim) is vertical when its axis is within this angle of work Z ([R181]). */
+export const HOLE_AXIS_TOL_DEG = 0.5;
+/** `cos(HOLE_AXIS_TOL_DEG)`: the smallest |axis · Z| of a vertical hole axis. */
+export const HOLE_AXIS_MIN_COS = Math.cos(HOLE_AXIS_TOL_DEG * Math.PI / 180);
+/** Axes leaning more than this are not reported as off-vertical holes (they are sideways features). */
+const OFF_AXIS_REPORT_MAX_DEG = 45;
+
+const toDeg = (rad: number) => rad * 180 / Math.PI;
+
+/** True when the work-space `axis` is within {@link HOLE_AXIS_TOL_DEG} of work Z (either sign, [R181]). */
+export function isVerticalHoleAxis(axis: Readonly<Pt3>): boolean {
+  const len = Math.hypot(axis[0], axis[1], axis[2]);
+  return len > 1e-12 && Math.abs(axis[2]) / len >= HOLE_AXIS_MIN_COS;
+}
+
+/**
+ * Why a hole whose work-space `axis` leans more than {@link HOLE_AXIS_TOL_DEG} (and at most 45°) from
+ * work Z cannot be cut straight down, with the setup tilt that would make it vertical ([R181], [R179]):
+ * e.g. `hole axis 10.0° off vertical; tilt the setup Y 10.0° to drill it`. The suggested tilt is
+ * relative to the current setup frame. Returns null for vertical axes and for steeper (sideways) ones.
+ */
+export function offVerticalHoleReason(axis: Readonly<Pt3>, verb: string): string | null {
+  const len = Math.hypot(axis[0], axis[1], axis[2]);
+  if (len <= 1e-12) return null;
+  const s = axis[2] < 0 ? -1 / len : 1 / len;  // the upward axis direction
+  const ax = axis[0] * s, ay = axis[1] * s, az = axis[2] * s;
+  const off = toDeg(Math.acos(Math.min(1, az)));
+  if (off <= HOLE_AXIS_TOL_DEG || off > OFF_AXIS_REPORT_MAX_DEG) return null;
+  const head = `hole axis ${off.toFixed(1)}\u00b0 off vertical`;
+  // A tilt about Y turns (x, y, z) into (x·cos + z·sin, y, −x·sin + z·cos); about X into (x, y·cos − z·sin, y·sin + z·cos).
+  // What is left of the lean after the best tilt about Y (or X):
+  const restY = toDeg(Math.atan2(Math.abs(ay), Math.hypot(ax, az)));
+  const restX = toDeg(Math.atan2(Math.abs(ax), Math.hypot(ay, az)));
+  if (restY <= HOLE_AXIS_TOL_DEG && restY <= restX) {
+    return `${head}; tilt the setup Y ${toDeg(Math.atan2(-ax, az)).toFixed(1)}\u00b0 to ${verb} it`;
+  }
+  if (restX <= HOLE_AXIS_TOL_DEG) {
+    return `${head}; tilt the setup X ${toDeg(Math.atan2(ay, az)).toFixed(1)}\u00b0 to ${verb} it`;
+  }
+  const leanX = toDeg(Math.atan2(Math.abs(ax), az)), leanY = toDeg(Math.atan2(Math.abs(ay), az));
+  return `${head} (leaning ${leanX.toFixed(1)}\u00b0 in X and ${leanY.toFixed(1)}\u00b0 in Y); no single setup tilt makes it `
+    + `vertical: use a setup with the hole axis up to ${verb} it`;
+}
+
 // ------------------------------------------------------------------ 2D polygon & Clipper2 helpers
 
 export function segmentsForArc(radius: number, sweepRad: number, tol = 0.02): number {
@@ -394,7 +440,7 @@ export function sliceWorkMeshAtZ(model: StepModel, setup: CamGenerateSetupPayloa
   for (const f of model.faces) {
     if (f.surfaceType != 'cylindrical' || !f.axis || !f.center || !(f.radius && f.radius > 0.1)) continue;
     const wAxis = toWorkDir(f.axis, setup);
-    if (Math.abs(wAxis[2]) < 0.995) continue;
+    if (!isVerticalHoleAxis(wAxis)) continue;  // only exactly vertical cylinders slice as circles ([R181])
     const wCenter = toWorkPoint(f.center, setup);
     const cyl: VertCyl = {cx: wCenter[0], cy: wCenter[1], r: f.radius};
     let arr = cylByMesh[f.meshIndex];

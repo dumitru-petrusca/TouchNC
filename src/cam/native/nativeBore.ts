@@ -9,6 +9,8 @@ import {
   getWorkFaces,
   isCylinderClearOfMesh,
   isHorizontalEdge,
+  isVerticalHoleAxis,
+  offVerticalHoleReason,
   isHorizontalPlane,
   NativeOpFailure,
   NativeOpInput,
@@ -180,10 +182,10 @@ class BoreModel {
     return this.edges[id - 1];
   }
 
-  /** Vertical cylinder (axis within ~18° of work Z) with a known centre and radius. */
+  /** Vertical cylinder (axis within 0.5° of work Z, [R181]) with a known centre and radius. */
   isVerticalCylinder(f: WorkFaceInfo): boolean {
     return f.surfaceType == 'cylindrical' && !!f.axis && !!f.center
-      && f.radius != undefined && f.radius > 0 && Math.abs(f.axis[2]) > 0.95;
+      && f.radius != undefined && f.radius > 0 && isVerticalHoleAxis(f.axis);
   }
 
   /** `is_internal_cylinder`: a vertical cylindrical bore wall (air inside the circle). */
@@ -559,6 +561,8 @@ export async function generateNativeBore(input: NativeOpInput): Promise<NativeOp
   const deferredFloors: number[] = [];
   for (const fid of faceIds) {
     const f = bm.face(fid)!;
+    const offAxis = f.surfaceType == 'cylindrical' && f.axis ? offVerticalHoleReason(f.axis, 'bore') : null;
+    if (offAxis) return fail(`Face #${fid}: ${offAxis}.`);  // [R181]
     if (bm.isVerticalCylinder(f)) {
       const side = bm.cylinderSide(f);
       if (side == 'external') {
@@ -607,7 +611,9 @@ export async function generateNativeBore(input: NativeOpInput): Promise<NativeOp
 
   // 3b. Horizontal circular hole-rim edges
   for (const e of edgeObjs) {
-    if (!isHorizontalEdge(e) || e.kind != 'circular' || !e.center || !(e.radius! > 0) || !e.axis || Math.abs(e.axis[2]) <= 0.95) {
+    const offAxis = e.kind == 'circular' && e.axis ? offVerticalHoleReason(e.axis, 'bore') : null;
+    if (offAxis) return fail(`Edge at Z${fmtFixed(e.bounds.max[2], 3)}: ${offAxis}.`);  // [R181]
+    if (!isHorizontalEdge(e) || e.kind != 'circular' || !e.center || !(e.radius! > 0) || !e.axis || !isVerticalHoleAxis(e.axis)) {
       return fail(`Edge at Z${fmtFixed(e.bounds.max[2], 3)} is not a horizontal circular hole rim.`);
     }
     const cx = e.center[0], cy = e.center[1], rad = e.radius!;

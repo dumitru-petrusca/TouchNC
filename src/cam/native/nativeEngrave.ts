@@ -8,6 +8,7 @@ import {
   getWorkEdges,
   getWorkFaces,
   isHorizontalEdge,
+  isVerticalHoleAxis,
   NativeOpFailure,
   NativeOpInput,
   NativeOpResult,
@@ -161,7 +162,7 @@ function isHorizontalCircularEdge(edge: WorkEdgeInfo): boolean {
     return false;
   }
   if (!isHorizontalEdge(edge)) return false;
-  if (edge.axis && Math.abs(edge.axis[2]) <= 0.95) return false;
+  if (edge.axis && !isVerticalHoleAxis(edge.axis)) return false;
   return true;
 }
 
