@@ -7,13 +7,15 @@
 | [U61] | CAM tab (main menu) | `#CAM` | [R96], [R158] |
 | [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-open-dropbox`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144], [R175] |
 | [U82] | Dropbox file dialog | `#dropbox-dialog` (`#dropbox-connect`, `#dropbox-disconnect`, `#dropbox-refresh`, `#dropbox-up`) | [R174], [R175] |
-| [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158], [R185], [R186] |
+| [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158], [R185], [R186], [R191], [R193], [R195] |
 | [U80] | CAM simulation panel | `#step-sim-bar` | [R119], [R158], [R170], [R171] |
 | [U64] | STEP model & face inspector | `#step-setup` | [R96], [R98], [R99], [R101], [R103], [R111], [R178] |
 | [U65] | CAM Plan / Setup / Inspect sub-tabs | `#cam-tab-plan`, `#cam-tab-setup`, `#cam-tab-inspect` | [R98], [R100], [R108], [R114] |
 | [U68] | Machining plan list | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R118], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153], [R158], [R172] |
 | [U69] | CAM setup editor | `#cam-setup-pane` | [R114], [R185] |
-| [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125] |
+| [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125], [R192] |
+| [U86] | (planned) CAM setup tabs | `#cam-tab-setup-<n>`, `#cam-tab-inspect`, `#cam-setup-header` | [R192], [R193], [R194] |
+| [U87] | (planned) Stock button & dialog | `#step-stock`, `#cam-stock-dialog` | [R188], [R195] |
 
 ## Behavior
 ### CAM (STEP 3D model viewer)
@@ -356,6 +358,63 @@
     `1. Ø10.00 arc (face #3): 4 touches (OD)` and `2. Face #2: 1 touch`, and `Clear references`
     restores the stock-box origin and removes the line.
 
+### CAM job: shared stock, setups and operations
+- [R188] (planned) A {camPlan} has one stock, in model coordinates, shared by all setups: a box
+  aligned with the model axes, or a cylinder or tube along a model axis (the [R109] guess). Its auto
+  size is the model's bounding box (or enclosing circle, [R113]) in that frame plus the margins; a
+  fixed size is centred on the model with its top `top margin` above the model. Setups no longer
+  carry stock; changing the stock invalidates every setup's cached results ([R133]).
+- [R189] (planned) A setup is a rigid transform from model to work coordinates whose axes are the
+  machine's (`+X` right, `+Y` away from the operator, `+Z` up): the orientation of [R110] and
+  [R179] (or the agent's), and the origin of [R110] or [R182]. Stock-box origins (corners, edge
+  centres, `centre`, `stock top`, `stock bottom`) refer to the bounding box of the shared stock as
+  placed in that setup.
+  - [E131] ([R189], [R188]): a `40 × 20 × 10 mm` block with stock `40 × 20 × 10 mm`; Setup 2 `−Z` up
+    has the same stock size `40 × 20 × 10 mm` and its `stock top` is the block's bottom face; with
+    tilt `Y 10°` the placed stock is the same block turned `10°` (bounding box
+    `41.13 × 20 × 16.79 mm`), not a new box around the tilted model.
+- [R190] (planned) In-process stock: Setup 1 starts from the shared stock; setup `n` starts from the
+  solid (mesh, model coordinates) that setups `1`…`n−1` leave ([R198]). Simulation, verification,
+  leftover checks, rest machining and air-cut avoidance of setup `n` use it.
+  Timing: an earlier setup's result is computed on demand, with progress, and cached until its
+  operations, the stock or an earlier setup change.
+  Order: setups are computed in tab order. Overlap: an edit restarts the computation from the first
+  changed setup.
+  Failure: when an earlier setup cannot be simulated, setup `n` starts from the full stock and
+  shows `Starting from full stock: <setup> could not be simulated`.
+  - [E132] ([R190]): Setup 1 faces `1 mm` off a `40 × 20 × 11 mm` stock; Setup 2 (`−Z` up) then starts
+    from a `10 mm` thick block, and its facing at `stock top` cuts the bottom only.
+- [R198] (planned) A setup's simulation starts from its starting solid placed in its frame (a height
+  grid rasterises the top surface; material under overhangs counts as present); its result,
+  intersected with the starting solid, is the next setup's starting solid.
+- [R191] (planned) Workholding: each setup records how the part is held: `vise` with the two
+  clamped model faces (or stock sides) and the jaw height (`mm`), or `other` with a note. Below the
+  jaw top the clamped sides are keep-out: an operation whose toolpath enters them is refused with
+  `Toolpath enters the vise jaws in <setup>`. [U63] draws the jaws in the setup view.
+- [R192] (planned) [U86] replaces the `Plan` and `Setup` sub-tabs: one tab per setup, labelled
+  `Setup <n> (G5x)`, then `Inspect`. A setup tab lists that setup's operation cards ([R108]) under a
+  header `#cam-setup-header`: a one-line summary (orientation, origin, holding), the origin
+  probing steps ([R185]) and `Generate G-code`; tapping the summary expands the orientation and
+  origin controls of [R114] (without stock). The agent dock ([U66]) is shown under the tabs on every
+  sub-tab, including `Inspect`.
+- [R193] (planned) Selecting a setup tab draws, in [U63], the model and that setup's starting stock
+  ([R190]) moved into the setup's work frame, viewed as on the machine (`+Z` up), with the triad at
+  the work origin; `Simulate`, `Verify` and `Generate G-code` act on that setup only ([R116]).
+  `Inspect` draws the model and shared stock in model coordinates; its `Work` row ([R111]) uses the
+  last selected setup.
+- [R194] (planned) Setups are created by the agent ([R196]); a setup tab's expanded header also has
+  `Add setup` (a copy) and `Remove` ([R114]), and work offsets follow tab order ([R110]).
+- [R195] (planned) [U87] `Stock` on the [U63] toolbar opens `#cam-stock-dialog` with the stock
+  controls of [R114] (shape, `Auto` or fixed size, margins, `Size`), drawing the shared stock in
+  model coordinates while it is open.
+- [R196] (planned) The agent plans a job in three stages and reports each in its reply: (1) the
+  stock (`set_stock`, [R188]); (2) the setups needed to reach every feature, each with orientation,
+  origin (references for second and later setups, [R184]), holding ([R191]) and the reason; (3) the
+  operations of each setup. `set_setup` no longer takes stock parameters; `add_operation` requires
+  a setup. Any stage can be redone by asking, and later stages are then re-checked.
+- [R197] (planned) Plans saved with per-setup stock load with Setup 1's stock converted to the shared
+  stock in model coordinates; other setups' stock settings are dropped and their operations, origins
+  and work offsets are kept.
 
 ### CAM persistence
 - [R120] CAM persistence across restarts:
