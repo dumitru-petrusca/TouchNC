@@ -50,10 +50,15 @@ export interface StockBox {
   inner?: number
   /**
    * In-process stock ([R190], [R198]): the top surface of the material a setup starts from, as a
-   * height field over the box (material under overhangs counts as present). Without it the
-   * material reaches `top` everywhere inside the outline.
+   * height field over the box. Without it the material reaches `top` everywhere inside the outline.
    */
   startTop?: StockHeights
+  /**
+   * In-process stock ([R209]): the lower surface of the material a setup starts from, on the same
+   * grid as `startTop` (the lowest point of the starting solid on each vertical line); a column holds
+   * material from it up to `startTop`. Without it the material reaches down to `bottom`.
+   */
+  startBottom?: StockHeights
 }
 
 /**
@@ -75,6 +80,23 @@ export function stockTopAt(s: StockBox, x: number, y: number): number {
   const h = s.startTop;
   if (!h) {
     return s.top;
+  }
+  const i = Math.round((x - h.x0) / h.cell), j = Math.round((y - h.y0) / h.cell);
+  if (i < 0 || j < 0 || i >= h.nx || j >= h.ny) {
+    return s.bottom;
+  }
+  const z = h.z[j * h.nx + i];
+  return !(z > s.bottom) ? s.bottom : z > s.top ? s.top : z;
+}
+
+/**
+ * Bottom of the stock's material at (x, y) ([R209]): the nearest `startBottom` sample (clamped to
+ * the stock's `bottom`…`top`) or `bottom` without one (or outside its grid).
+ */
+export function stockBottomAt(s: StockBox, x: number, y: number): number {
+  const h = s.startBottom;
+  if (!h) {
+    return s.bottom;
   }
   const i = Math.round((x - h.x0) / h.cell), j = Math.round((y - h.y0) / h.cell);
   if (i < 0 || j < 0 || i >= h.nx || j >= h.ny) {

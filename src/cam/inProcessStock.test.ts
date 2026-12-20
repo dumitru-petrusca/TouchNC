@@ -28,6 +28,8 @@ import {toolTypeFromName} from './camTools';
 import {loadManifold} from '../toolpath/stockSim';
 import {NativeIpw} from './native/nativeIpw';
 import {seedIpwFromStart, SolidRayCaster} from './native/nativeStartSolid';
+import {DexelSimulator} from '../toolpath/dexelSim';
+import {simulateGrid} from '../toolpath/heightGrid';
 
 type V3 = [number, number, number];
 
@@ -194,6 +196,39 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
     expect(sim.stockMesh.volume + sim.stockMesh.removedVolume).toBeCloseTo(8000, 0);
     expect(sim.stockMesh.removedVolume).toBeGreaterThan(0);
     expect(sim.stockMesh.removedVolume).toBeLessThan(0.2 * 20 * 41.13 * 1);  // a sliver, not a 1 mm layer
+  });
+
+  test('[E148] [R209] [R198] a tilted block\'s columns run from its tilted bottom to its top: no material under it in the grid or the Dexel playback', async () => {
+    const model = blockModel(40, 20, 10);
+    let plan = emptyPlan(model);
+    plan = ok(setSetup(plan, {name: 'Setup 1', tiltAxis: 'Y', tiltDeg: 10}, env(model))).plan;
+    const b = (await setupStart(plan, model, bytes, 'Setup 1')).stockBox;
+    // the lower surface rises with the turned block: one end at the box bottom, the other ~7 mm up
+    const lo = b.startBottom!;
+    const mid = Math.round(lo.ny / 2) * lo.nx;
+    const row = Array.from(lo.z.subarray(mid, mid + lo.nx)).filter(z => Number.isFinite(z));
+    expect(Math.min(...row)).toBeCloseTo(b.bottom, 0);
+    expect(Math.max(...row)).toBeGreaterThan(b.bottom + 6);
+    // the Dexel playback starts with the block itself (8000 mm³), not columns down to the box bottom
+    const dexel = new DexelSimulator(buildModel('G0 Z30\n', new Coordinate(0, 0, b.top + 5)), b);
+    expect(dexel.remainingVolume()).toBeCloseTo(8000, -2);
+    expect(Math.abs(dexel.remainingVolume() - 8000)).toBeLessThan(80);
+    // a raster 1 mm above the box bottom removes the whole block but a sliver at its lowest edge, and
+    // the height grid counts only the block's material as removed and shows none under it
+    const req = {setup: {workStockBounds: {min: [b.x0, b.y0, b.bottom], max: [b.x1, b.y1, b.top]}}} as unknown as CamGenerateRequest;
+    const gcode = buildModel(rasterGCode(req, b.bottom + 1 - b.top), new Coordinate(0, 0, b.top + 5));
+    const grid = await simulateGrid(gcode, b, {loads: false});
+    expect(grid.volume).toBeLessThan(100);
+    expect(grid.volume + grid.removedVolume).toBeCloseTo(8000, -2);
+    // uncut, the grid's mesh has the tilted underside: nothing near its higher end reaches the box bottom
+    const uncut = await simulateGrid(buildModel('G0 Z30\n', new Coordinate(0, 0, b.top + 5)), b, {loads: false});
+    expect(uncut.volume).toBeCloseTo(8000, -2);
+    // (the turned block's bottom rises towards -X: 5 mm in it is ~6 mm above the box bottom)
+    let lowest = Infinity;
+    for (const v of uncut.index!) {
+      if (uncut.positions[3 * v] < b.x0 + 5) lowest = Math.min(lowest, uncut.positions[3 * v + 2]);
+    }
+    expect(lowest).toBeGreaterThan(b.bottom + 5);
   });
 
   describe('chain of setups with a scripted bridge', () => {

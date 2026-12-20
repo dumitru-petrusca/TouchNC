@@ -1,5 +1,5 @@
 import {GCodeModel, Move, MoveKind, Tool} from './gcodeModel';
-import {STOCK_COLORS, StockBox, stockTopAt} from './stockBox';
+import {STOCK_COLORS, StockBox, stockBottomAt, stockTopAt} from './stockBox';
 import {DEFAULT_RAPID, estimateJobTime, JobTime, RapidRates} from './jobTime';
 
 /**
@@ -182,15 +182,17 @@ export class DexelSimulator {
     const {top, bottom, startTop} = this.stock;
     const n = this.nx * this.ny;
     for (let idx = 0; idx < n; idx++) {
-      this.zLo[idx] = bottom;
-      let hi = top;
-      if (startTop) {  // in-process stock: the top surface the setup starts from ([R198])
+      let lo = bottom, hi = top;
+      if (startTop) {  // in-process stock: the solid the setup starts from, lower to top surface ([R209])
         const i = idx % this.nx, j = (idx - i) / this.nx;
-        hi = stockTopAt(this.stock, this.stock.x0 + (i + 0.5) * this.dx, this.stock.y0 + (j + 0.5) * this.dy);
-        if (hi <= bottom + 1e-6) {
+        const x = this.stock.x0 + (i + 0.5) * this.dx, y = this.stock.y0 + (j + 0.5) * this.dy;
+        hi = stockTopAt(this.stock, x, y);
+        lo = Math.min(hi, stockBottomAt(this.stock, x, y));
+        if (hi <= lo + 1e-6) {
           this.mask[idx] = 0;  // no material in this column
         }
       }
+      this.zLo[idx] = this.mask[idx] ? lo : bottom;
       this.zHi[idx] = this.mask[idx] ? hi : bottom;
     }
     this.extra.clear();

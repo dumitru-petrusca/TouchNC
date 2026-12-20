@@ -1,5 +1,5 @@
 import {GCodeModel, hasNarrowNeck, MoveKind, shankDiameterOf} from './gcodeModel';
-import {SimIssue, STOCK_COLORS, StockBox, StockMesh, stockTopAt, stockVolume} from './stockBox';
+import {SimIssue, STOCK_COLORS, StockBox, stockBottomAt, StockMesh, stockTopAt, stockVolume} from './stockBox';
 import {MAX_GRID_CELL, MAX_GRID_CELLS} from './simMethod';
 import {buildMoveLoads, DEFAULT_MATERIAL, Material} from './cutLoad';
 import {DEFAULT_RAPID, moveTime, RapidRates} from './jobTime';
@@ -50,6 +50,10 @@ export interface GridInput {
   /** In-process stock ([R198]): the starting height of every grid point (`nx * ny`, clamped to
    *  `bottom`…`top`); without it every point starts at `top`. */
   start?: Float32Array
+  /** In-process stock ([R209]): the lower surface of the material under every grid point (`nx * ny`,
+   *  at most its `start` height); cuts stop there, and the mesh's underside and sides follow it.
+   *  Without it the material reaches down to `bottom`. */
+  floor?: Float32Array
 }
 
 export interface GridOutput {
@@ -154,7 +158,7 @@ export function buildGridInput(model: GCodeModel, stock: StockBox, cell = gridCe
     innerRadius: stock.round ? (stock.inner ?? 0) / 2 : 0,
     segs: new Float32Array(segs), tools: new Float32Array(tools), flutes: new Float32Array(flutes),
     segMove: new Int32Array(segMoves), neck: new Uint8Array(neck),
-    ...(stock.startTop ? {start: startHeights(stock, nx, ny, cell)} : {}),
+    ...(stock.startTop ? startGrid(stock, nx, ny, cell) : {}),
     colors: {
       top: STOCK_COLORS.top, side: STOCK_COLORS.side, wall: STOCK_COLORS.wall,
       floorShallow: STOCK_COLORS.floorShallow, floorDeep: STOCK_COLORS.floorDeep
@@ -176,12 +180,57 @@ function startHeights(stock: StockBox, nx: number, ny: number, cell: number): Fl
 }
 
 /**
+ * The starting heights and, with `startBottom`, the lower surface under them ([R209]). A point with no
+ * material next to one with material starts at that neighbour's lowest floor (top and floor alike),
+ * so that the mesh closes along the solid's outline instead of dropping to the stock bottom.
+ */
+function startGrid(stock: StockBox, nx: number, ny: number, cell: number): { start: Float32Array, floor?: Float32Array } {
+  const start = startHeights(stock, nx, ny, cell);
+  if (!stock.startBottom) {
+    return {start};
+  }
+  const floor = new Float32Array(nx * ny);
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const q = j * nx + i;
+      floor[q] = Math.min(stockBottomAt(stock, stock.x0 + i * cell, stock.y0 + j * cell), start[q]);
+    }
+  }
+  const has = (q: number) => start[q] > floor[q] + 1e-6;
+  const fix: [number, number][] = [];
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      if (has(j * nx + i)) {
+        continue;
+      }
+      let z = Infinity;
+      for (let jj = Math.max(0, j - 1); jj <= Math.min(ny - 1, j + 1); jj++) {
+        for (let ii = Math.max(0, i - 1); ii <= Math.min(nx - 1, i + 1); ii++) {
+          if (has(jj * nx + ii)) {
+            z = Math.min(z, floor[jj * nx + ii]);
+          }
+        }
+      }
+      if (z < Infinity) {
+        fix.push([j * nx + i, z]);
+      }
+    }
+  }
+  for (const [q, z] of fix) {
+    start[q] = floor[q] = z;
+  }
+  return {start, floor};
+}
+
+/**
  * The simulation proper. Must stay self-contained (no references outside its body): it is also
  * run in a Web Worker created from its source text.
  */
 export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number) => void): GridOutput {
   const {x0, y0, nx, ny, cell, top, bottom, segs, tools, flutes, colors: pal} = inp;
   const h = inp.start && inp.start.length == nx * ny ? Float32Array.from(inp.start) : new Float32Array(nx * ny).fill(top);
+  // the lower surface of the material under each point: cuts stop there ([R209])
+  const fl = inp.floor && inp.floor.length == nx * ny ? inp.floor : undefined;
   const hits = new Uint8Array(segs.length / 6);
 
   // cutting load ([R160]): the volume each move removes (the drop of the cells it lowers) and its
@@ -350,7 +399,7 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
           // the surface is above the flutes: only the shank reaches it, and it does not cut. A
           // narrow-neck tool cuts an undercut there: counted for the load, not shown ([R162])
           if (track && neck && neck[s] && (!inStock || inStock[idx])) {
-            const hiB = tipHigh + FL, loB = z < bottom ? bottom : z;
+            const hiB = tipHigh + FL, loB = z < (fl ? fl[idx] : bottom) ? (fl ? fl[idx] : bottom) : z;
             if (hiB > loB) {
               if (!uLo || !uHi) {
                 uLo = new Float32Array(nCells).fill(Infinity);
@@ -370,7 +419,8 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
           continue;
         }
         if (z < h[idx]) {
-          const nz = z < bottom ? bottom : z;
+          const zMin = fl ? fl[idx] : bottom;
+          const nz = z < zMin ? zMin : z;
           if (track && nz < h[idx] && (!inStock || inStock[idx])) {
             const dh = h[idx] - nz;
             sv += dh;
@@ -409,9 +459,9 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
       if (inside(i, j)) {
         const q = j * nx + i;
         maxDepth = Math.max(maxDepth, top - h[q]);
-        volume += h[q] - bottom;
+        volume += h[q] - (fl ? fl[q] : bottom);
         if (start) {
-          startVolume += start[q] - bottom;
+          startVolume += start[q] - (fl ? fl[q] : bottom);
         }
       }
     }
@@ -424,12 +474,14 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
   const nRim = rad > 0 ? Math.max(64, Math.min(4096, Math.ceil(2 * Math.PI * rad / cell))) : 0;
   const nTop = nx * ny;
   const nSide = rad > 0 ? 6 * nRim + 1 : 2 * (2 * nx + 2 * ny) + 4;
-  const nVert = nTop + nSide;
+  const nVert = nTop + nSide + (fl ? nTop : 0);  // with a floor: its own grid of vertices at the end
   const positions = new Float32Array(nVert * 3);
   const normals = new Float32Array(nVert * 3);
   const colors = new Float32Array(nVert * 3);
   const eps = 1e-4;
   const holeZ = bottom + eps;
+  // no material left over the point: at the stock bottom, or at the floor of an in-process stock
+  const empty = (q: number) => fl ? h[q] <= fl[q] + eps : h[q] <= holeZ;
 
   for (let j = 0; j < ny; j++) {
     for (let i = 0; i < nx; i++) {
@@ -476,17 +528,38 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
     }
   }
 
-  const index = new Uint32Array(6 * ((nx - 1) * (ny - 1) + 2 * (nx + ny) + 1) + 18 * nRim);
+  const index = new Uint32Array(6 * ((nx - 1) * (ny - 1) * (fl ? 2 : 1) + 2 * (nx + ny) + 1) + 18 * nRim);
   let ni = 0;
   const tri = (a: number, b: number, c: number) => {
     index[ni++] = a;
     index[ni++] = b;
     index[ni++] = c;
   };
+  // the underside of an in-process stock ([R209]): the floor as a grid facing down
+  const floorBase = nTop + nSide;
+  if (fl) {
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        const q = j * nx + i, v = floorBase + q;
+        positions[3 * v] = positions[3 * q];
+        positions[3 * v + 1] = positions[3 * q + 1];
+        positions[3 * v + 2] = fl[q];
+        const zl = fl[q - (i > 0 ? 1 : 0)], zr = fl[q + (i < nx - 1 ? 1 : 0)];
+        const zd = fl[q - (j > 0 ? nx : 0)], zu = fl[q + (j < ny - 1 ? nx : 0)];
+        const gx = (zr - zl) / (cell * ((i > 0 ? 1 : 0) + (i < nx - 1 ? 1 : 0)));
+        const gy = (zu - zd) / (cell * ((j > 0 ? 1 : 0) + (j < ny - 1 ? 1 : 0)));
+        const len = Math.hypot(gx, gy, 1);
+        normals[3 * v] = gx / len;
+        normals[3 * v + 1] = gy / len;
+        normals[3 * v + 2] = -1 / len;
+        colors.set(pal.side, 3 * v);
+      }
+    }
+  }
   for (let j = 0; j < ny - 1; j++) {
     for (let i = 0; i < nx - 1; i++) {
       const a = j * nx + i, b = a + 1, c = a + nx + 1, d = a + nx;
-      if (h[a] <= holeZ && h[b] <= holeZ && h[c] <= holeZ && h[d] <= holeZ) {
+      if (empty(a) && empty(b) && empty(c) && empty(d)) {
         continue;  // cut through: leave a hole
       }
       if (rad > 0 && !inside(i, j) && !inside(i + 1, j) && !inside(i + 1, j + 1) && !inside(i, j + 1)) {
@@ -494,6 +567,10 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
       }
       tri(a, b, c);
       tri(a, c, d);
+      if (fl) {
+        tri(floorBase + a, floorBase + c, floorBase + b);
+        tri(floorBase + a, floorBase + d, floorBase + c);
+      }
     }
   }
 
@@ -512,7 +589,7 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
     let prevTop = -1, prevBottom = -1;
     for (const src of edge) {
       const t = sideVertex(src, h[src], nxv, nyv);
-      const b = sideVertex(src, bottom, nxv, nyv);
+      const b = sideVertex(src, fl ? fl[src] : bottom, nxv, nyv);
       if (prevTop >= 0) {
         tri(prevTop, prevBottom, b);
         tri(prevTop, b, t);
@@ -523,17 +600,18 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
   };
   if (rad > 0) {
     // round stock: a wall around the rim (heights sampled from the grid) and a disc at the bottom
-    const sample = (x: number, y: number) => {
+    const sample = (x: number, y: number, f: Float32Array = h) => {
       const fi = Math.max(0, Math.min(nx - 1.001, (x - x0) / cell)), fj = Math.max(0, Math.min(ny - 1.001, (y - y0) / cell));
       const i = Math.floor(fi), j = Math.floor(fj), u = fi - i, w = fj - j, q = j * nx + i;
-      return (h[q] * (1 - u) + h[q + 1] * u) * (1 - w) + (h[q + nx] * (1 - u) + h[q + nx + 1] * u) * w;
+      return (f[q] * (1 - u) + f[q + 1] * u) * (1 - w) + (f[q + nx] * (1 - u) + f[q + nx + 1] * u) * w;
     };
-    const rim = (k: number, z: number, r = rad, sign = 1) => {
+    // z NaN: the height sampled from the grid (`f`: the top surface, or the floor)
+    const rim = (k: number, z: number, r = rad, sign = 1, f: Float32Array = h) => {
       const a = 2 * Math.PI * (k % nRim) / nRim, cos = Math.cos(a), sin = Math.sin(a);
       const x = rcx + r * cos, y = rcy + r * sin;
       positions[3 * vNext] = x;
       positions[3 * vNext + 1] = y;
-      positions[3 * vNext + 2] = isNaN(z) ? sample(x, y) : z;
+      positions[3 * vNext + 2] = isNaN(z) ? sample(x, y, f) : z;
       normals[3 * vNext] = sign * cos;
       normals[3 * vNext + 1] = sign * sin;
       colors.set(pal.side, 3 * vNext);
@@ -542,7 +620,11 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
     const first = vNext;
     for (let k = 0; k < nRim; k++) {
       rim(k, NaN);
-      rim(k, bottom);
+      if (fl) {
+        rim(k, NaN, rad, 1, fl);
+      } else {
+        rim(k, bottom);
+      }
     }
     for (let k = 0; k < nRim; k++) {  // counter-clockwise walk: outward faces
       const t0 = first + 2 * k, b0 = t0 + 1, t1 = first + 2 * ((k + 1) % nRim), b1 = t1 + 1;
@@ -564,12 +646,19 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
       const inner = vNext;
       for (let k = 0; k < nRim; k++) {
         rim(k, NaN, irad, -1);
-        rim(k, bottom, irad, -1);
+        if (fl) {
+          rim(k, NaN, irad, -1, fl);
+        } else {
+          rim(k, bottom, irad, -1);
+        }
       }
       for (let k = 0; k < nRim; k++) {
         const t0 = inner + 2 * k, b0 = t0 + 1, t1 = inner + 2 * ((k + 1) % nRim), b1 = t1 + 1;
         tri(t0, b1, b0);
         tri(t0, t1, b1);
+      }
+      if (fl) {  // the floor grid is the underside
+        return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, ...loads};
       }
       const outer = bottomRing(rad), hole = bottomRing(irad);
       for (let k = 0; k < nRim; k++) {
@@ -577,6 +666,9 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
         tri(o0, i0, i1);
         tri(o0, i1, o1);
       }
+      return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, ...loads};
+    }
+    if (fl) {  // the floor grid is the underside
       return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, ...loads};
     }
     const center = vNext++;
@@ -594,6 +686,9 @@ export function computeHeightGrid(inp: GridInput, onProgress?: (fraction: number
   side(range(ny, j => j * nx + nx - 1), 1, 0);                     // x = x1, facing +X
   side(range(nx, i => (ny - 1) * nx + nx - 1 - i), 0, 1);          // y = y1, facing +Y
   side(range(ny, j => (ny - 1 - j) * nx), -1, 0);                  // x = x0, facing -X
+  if (fl) {  // the floor grid is the underside
+    return {positions, normals, colors, index: index.slice(0, ni), volume, maxDepth, shankHits: hits, ...loads};
+  }
   // bottom face
   const corners = [0, nx - 1, nx * ny - 1, (ny - 1) * nx];
   const bc = corners.map(src => {
@@ -652,7 +747,7 @@ self.onmessage = (e) => {
       reject(e);
     };
     worker.postMessage(input, [input.segs.buffer, input.tools.buffer, ...(input.flutes ? [input.flutes.buffer] : []),
-      ...[input.segMove, input.moveSec, input.neck, input.start].filter(a => !!a).map(a => a!.buffer)]);
+      ...[input.segMove, input.moveSec, input.neck, input.start, input.floor].filter(a => !!a).map(a => a!.buffer)]);
   });
 }
 

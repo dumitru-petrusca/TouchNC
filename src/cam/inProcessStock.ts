@@ -19,7 +19,7 @@ import type {StartSolidMesh} from './native/nativeStartSolid';
  * that setups `1`…`n−1` leave, a closed mesh in model coordinates (manifold-3d). Each setup's result
  * is its simulation in its own frame intersected with its starting solid: the layers' material, or
  * for the height grid the material below its final height field (the grid starts from the starting
- * solid's top surface; material under overhangs counts as present).
+ * solid's top surface down to its lower surface on each vertical line).
  *
  * Results are content-keyed (the stock and every earlier setup's operation requests), computed on
  * demand in tab order and shared between concurrent requests, so an edit recomputes from the first
@@ -195,6 +195,22 @@ function plainPlacement(ev: EvaluatedSetup): boolean {
  * take their highest neighbour so that sampling never shaves a column off its edges.
  */
 export function topHeights(mesh: SolidMesh, box: StockBox): StockHeights {
+  return surfaceHeights(mesh, box, 1);
+}
+
+/**
+ * Lower surface of a solid (work coordinates) sampled like {@link topHeights} ([R209]): the lowest
+ * point of the solid on each grid point's vertical line (a tilted block's tilted bottom, an
+ * overhang's underside); points just outside its outline take their lowest neighbour.
+ */
+export function bottomHeights(mesh: SolidMesh, box: StockBox): StockHeights {
+  const h = surfaceHeights(mesh, box, -1);
+  for (let q = 0; q < h.z.length; q++) h.z[q] = -h.z[q];
+  return h;
+}
+
+/** `sign` 1: the highest point of the solid over each grid point; -1: minus the lowest one. */
+function surfaceHeights(mesh: SolidMesh, box: StockBox, sign: 1 | -1): StockHeights {
   const {cell, nx, ny} = gridDims(box);
   const z = new Float32Array(nx * ny).fill(-Infinity);
   const V = mesh.vert, T = mesh.tri;
@@ -219,7 +235,7 @@ export function topHeights(mesh: SolidMesh, box: StockBox): StockHeights {
         const v = ((cx - px) * (ay - py) - (ax - px) * (cy - py)) / det;
         const w = 1 - u - v;
         if (u < -eps || v < -eps || w < -eps) continue;
-        const h = u * az + v * bz + w * cz;
+        const h = sign * (u * az + v * bz + w * cz);
         const q = j * nx + i;
         if (h > z[q]) z[q] = h;
       }
@@ -366,8 +382,8 @@ async function simulateSetupResult(
     if (gcodeModel.usesRotaryAxes) throw new Error('rotary axes');
     let resultWork: Manifold;
     if (pickOpSimMethod(gcodeModel, box) == 'grid') {
-      const startTop = topHeights(workMesh, box);
-      const sim = await simulateGrid(gcodeModel, {...box, startTop}, {loads: false});
+      const startTop = topHeights(workMesh, box), startBottom = bottomHeights(workMesh, box);
+      const sim = await simulateGrid(gcodeModel, {...box, startTop, startBottom}, {loads: false});
       const {nx, ny, cell} = gridDims(box);
       const z = new Float32Array(nx * ny);
       for (let v = 0; v < nx * ny; v++) z[v] = sim.positions[3 * v + 2];
@@ -509,7 +525,7 @@ export async function startingSolid(
 
 /**
  * Where `setupName` starts, placed in its frame ([R198]): its stock box for simulation (bounded by
- * the starting solid, with its top surface as heights) and the payload of its generation requests.
+ * the starting solid, with its top and lower surfaces as heights) and the payload of its generation requests.
  * `plain` (nothing built, no manifold needed) when it starts from the plain placed stock box.
  */
 export async function setupStart(
@@ -529,7 +545,7 @@ export async function setupStart(
     const mesh = meshOfManifold(work);
     return {
       setupName, key: start.key, plain: false,
-      stockBox: {...box, startTop: topHeights(mesh, box)},
+      stockBox: {...box, startTop: topHeights(mesh, box), startBottom: bottomHeights(mesh, box)},
       work: mesh,
       request: {setupName: setup.name, key: start.key, workStockBounds: boundsOf(box), mesh},
       ...(start.message ? {message: start.message} : {}),
