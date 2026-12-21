@@ -204,12 +204,12 @@
   holder and stickout in {tools}.
   - [E212] ([R260]): `(TOOL T1 TYPE=FLAT D=6.350 FL=19.000 SD=6.350 SO=25.000 HOLDER=28-28x18:nut,32-32x25:steel)`
     round-trips into `Tool.stickout = 25` and a 2-segment holder profile.
-- [R261] (planned) In every 3D toolpath viewer (CAM simulation, Program dry-run simulation, live
+- [R261] In every 3D toolpath viewer (CAM simulation, Program dry-run simulation, live
   Program execution [R157], and conversational previews), a tool with a holder renders as a
   multi-material 3D assembly: cutting flutes at the tip, brushed-steel shank up to `stickout`, and
-  revolved holder segments (`LatheGeometry`) shaded by finish (`nut` dark-oxide with collar/slot
-  accents, `steel` turned metallic, `dark` body, `knurled` chuck sleeve). Without a holder, the
-  existing cutter/shank rendering is unchanged.
+  revolved holder segments (`LatheGeometry`) shaded by finish (`nut` dark-oxide with collar grooves
+  and spanner slots, `steel` turned metallic, `dark` matte body, `knurled` fluted chuck sleeve).
+  Without a holder, the existing single-mesh cutter/shank rendering is unchanged.
 - [R57] Otherwise: invalid or non-positive numbers entered in [U35] are ignored and do not corrupt
   the stock mesh.
 - [R155] Live incremental Dexel simulation partitions {StockBox} (`box`, `cylinder`, or `tube`) into

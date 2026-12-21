@@ -7,11 +7,11 @@ import {cssVar} from '../ui/theme';
 import {themeChannel} from '../events/eventbus';
 import {extractBrepEdgePositions, findFaceForTriangle, StepEdge, StepFace, StepModel, StepPart, traceEdgeContour} from './stepModel';
 import type {EvaluatedSetup} from '../cam/camSetup';
-import {GCodeModel, MoveKind, shankDiameterOf, Tool} from '../toolpath/gcodeModel';
+import {GCodeModel, MoveKind, Tool} from '../toolpath/gcodeModel';
 import type {StockMesh} from '../toolpath/stockBox';
 import type {DexelTileMesh} from '../toolpath/dexelSim';
 import type {SimViewer} from '../toolpath/simPlayer';
-import {toolGeometry} from '../toolpath/viewer3d';
+import {buildToolAssembly, disposeToolGroup, toolAssemblyKey} from '../toolpath/toolMesh';
 
 export interface StepSimulatedStock {
   evalSetup: EvaluatedSetup
@@ -42,7 +42,6 @@ const EDGE_HOVER_COLOR = 0x3b82f6;
 const EDGE_HOVER_WIDTH_PX = 2;
 const SIM_PATH_COLOR = new THREE.Color(0x38bdf8);
 const SIM_PATH_DONE_COLOR = new THREE.Color(0xb0b0b0);
-const SIM_TOOL_COLOR = 0xd400d4;
 /** How close (px) the pointer must be to an edge to hover/pick it: mouse/pen and touch. */
 export const EDGE_PICK_PX = 8;
 export const EDGE_PICK_TOUCH_PX = 14;
@@ -151,7 +150,7 @@ export class StepViewer3D implements SimViewer {
   private liveStockGroup?: THREE.Group
   private liveStockTiles: (THREE.Mesh | undefined)[] = []
   private liveStockMaterial?: THREE.MeshStandardMaterial
-  private simToolMesh?: THREE.Mesh
+  private simToolGroup?: THREE.Group
   private simToolKey = ''
   private simActive = false
   private setupUpAxis: [number, number, number] = [0, 0, 1]
@@ -686,11 +685,10 @@ export class StepViewer3D implements SimViewer {
       this.liveStockMaterial.dispose();
       this.liveStockMaterial = undefined;
     }
-    if (this.simToolMesh) {
-      this.simStockGroup.remove(this.simToolMesh);
-      this.simToolMesh.geometry.dispose();
-      (this.simToolMesh.material as THREE.Material).dispose();
-      this.simToolMesh = undefined;
+    if (this.simToolGroup) {
+      this.simStockGroup.remove(this.simToolGroup);
+      disposeToolGroup(this.simToolGroup);
+      this.simToolGroup = undefined;
       this.simToolKey = '';
     }
   }
@@ -759,32 +757,23 @@ export class StepViewer3D implements SimViewer {
     this.render();
   }
 
-  /** Positions and updates the 3D cutter mesh in the active setup's work coordinate frame ([R158]). */
+  /** Positions and updates the 3D cutter & holder assembly in the active setup's work coordinate frame ([R158], [R261]). */
   setToolPosition(x: number, y: number, z: number, tool: Tool) {
-    if (!this.simToolMesh) {
-      this.simToolMesh = new THREE.Mesh(
-          new THREE.CylinderGeometry(1, 1, 1, 32).rotateX(Math.PI / 2).translate(0, 0, 0.5),
-          new THREE.MeshStandardMaterial({
-            color: SIM_TOOL_COLOR,
-            transparent: true,
-            opacity: 0.3,
-            depthWrite: false,
-            side: THREE.DoubleSide,
-          }));
-      this.simToolMesh.name = 'cam-sim-tool';
-      this.simStockGroup.add(this.simToolMesh);
+    if (!this.simToolGroup) {
+      this.simToolGroup = new THREE.Group();
+      this.simToolGroup.name = 'cam-sim-tool';
+      this.simStockGroup.add(this.simToolGroup);
     }
-    this.simToolMesh.position.set(x, y, z);
+    this.simToolGroup.position.set(x, y, z);
     const b = this.simGcodeModel?.bounds;
-    const h = tool.fluteLength || (b && isFinite(b.max[2]) ? Math.max(10, (b.max[2] - b.min[2]) * 0.6) : 20);
-    const shank = tool.fluteLength && Math.abs(shankDiameterOf(tool) - tool.diameter) > 1e-6 ? shankDiameterOf(tool) : undefined;
-    const key = `${tool.shape} ${tool.diameter} ${tool.cornerRadius} ${tool.angle} ${h} ${shank} ${tool.taper}`;
+    const fallbackHeight = b && isFinite(b.max[2]) ? Math.max(10, (b.max[2] - b.min[2]) * 0.6) : 20;
+    const key = toolAssemblyKey(tool, fallbackHeight);
     if (key != this.simToolKey) {
       this.simToolKey = key;
-      this.simToolMesh.geometry.dispose();
-      this.simToolMesh.geometry = toolGeometry(tool, h, shank);
+      disposeToolGroup(this.simToolGroup);
+      buildToolAssembly(tool, fallbackHeight, this.simToolGroup);
     }
-    this.simToolMesh.visible = true;
+    this.simToolGroup.visible = true;
     this.render();
   }
 

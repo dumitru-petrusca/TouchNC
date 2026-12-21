@@ -420,15 +420,42 @@ describe('StepViewer3D (stepViewer3d.ts)', () => {
     viewer.setSimulatedStockVisible(true);
     expect(liveGroup.visible).toBe(true);
 
-    // Tool pose & geometry swap (flat -> woodruff narrow-neck)
+    // Tool pose & geometry swap (flat -> woodruff narrow-neck -> tool with ER16 holder)
     viewer.setToolPosition(2, 3, -1, {diameter: 3, shape: 'flat', angle: 90, source: 'comment'});
     const toolObj = simGroup.getObjectByName('cam-sim-tool');
     expect(toolObj).toBeDefined();
     expect(toolObj.visible).toBe(true);
     expect(toolObj.position.toArray()).toEqual([2, 3, -1]);
-    const flatGeom = toolObj.geometry;
+    expect(toolObj.children).toHaveLength(1);
+    const flatCutter = toolObj.getObjectByName('cutter');
+    const flatGeom = flatCutter.geometry;
+    // Repeating same tool reuses cached geometry
+    viewer.setToolPosition(3, 3, -1, {diameter: 3, shape: 'flat', angle: 90, source: 'comment'});
+    expect(toolObj.getObjectByName('cutter').geometry).toBe(flatGeom);
+    const flatDispose = jest.spyOn(flatGeom, 'dispose');
     viewer.setToolPosition(4, 1, -2, {diameter: 15, shape: 'flat', angle: 90, fluteLength: 2.35, shankDiameter: 5, source: 'comment'});
-    expect(toolObj.geometry).not.toBe(flatGeom);
+    expect(flatDispose).toHaveBeenCalledTimes(1);
+    expect(toolObj.getObjectByName('cutter').geometry).not.toBe(flatGeom);
+
+    // [R261] Tool with holder builds multi-child assembly in CAM simulation
+    const {getPredefinedHolder, holderTotalHeight} = require('../machine/toolHolders');
+    const er16 = getPredefinedHolder('er16');
+    viewer.setToolPosition(1, 2, -1, {
+      diameter: 6, shape: 'flat', angle: 90, fluteLength: 15, shankDiameter: 6,
+      stickout: 22, holder: er16.segments, source: 'comment',
+    });
+    expect(toolObj.children.length).toBeGreaterThan(3);
+    expect(toolObj.getObjectByName('shank')).toBeDefined();
+    expect(toolObj.getObjectByName('holder-seg-0-nut-slots')).toBeDefined();
+    const THREE = jest.requireActual('three');
+    const holderBox = new THREE.Box3();
+    toolObj.traverse((c: any) => {
+      if (c instanceof THREE.Mesh) {
+        c.geometry.computeBoundingBox();
+        if (c.geometry.boundingBox) holderBox.union(c.geometry.boundingBox);
+      }
+    });
+    expect(holderBox.max.z).toBeCloseTo(22 + holderTotalHeight(er16.segments), 3);
 
     // Progress greys out executed cutting segments and resets when exiting live mode
     const colorAttr = pathsObj.geometry.getAttribute('color');

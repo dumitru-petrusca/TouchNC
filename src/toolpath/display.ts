@@ -5,7 +5,7 @@ import {btnClass, css, cssClass, setToggled} from '../ui/commonStyles';
 import {panel} from '../ui/ui';
 import {Numpad, NumpadType} from '../ui/numpad';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
-import {Coordinate, GCodeFile, modalChannel, programModelChannel, statusReportChannel} from '../events/eventbus';
+import {Coordinate, GCodeFile, modalChannel, programModelChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
 import {buildModel, GCodeModel, Tool} from './gcodeModel';
 import {simulateStock} from './stockSim';
 import {resolveStock, SimIssue, STOCK_ORIGINS, StockBox, StockSettings, StockShape} from './stockBox';
@@ -318,17 +318,39 @@ class ToolPathDisplay {
     this.drawTool(initialPosition);
   }
 
-  /** Tool to show on the 3D cone: the loaded tool when the program uses it, else the program's first tool. */
+  /**
+   * Tool to show on the 3D assembly: the loaded modal tool when the program defines it, else the
+   * program's first tool (attaching the modal tool number when the program has no numbered tool
+   * comments so `resolveToolHolder` can fall back to `{tools}` [R260], [R261]).
+   */
   private activeTool(model?: GCodeModel): Tool {
+    const modalTool = currentModal.tool > 0 ? currentModal.tool : undefined;
     if (!model?.tools.length) {
-      return this.lastTool;
+      return modalTool != undefined && this.lastTool.number != modalTool
+          ? {...this.lastTool, number: modalTool}
+          : this.lastTool;
     }
-    return model.tools.find(t => t.number == currentModal.tool) ?? model.tools[0];
+    const matched = modalTool != undefined ? model.tools.find(t => t.number == modalTool) : undefined;
+    if (matched) {
+      return matched;
+    }
+    const first = model.tools[0];
+    if (modalTool != undefined && first.number == undefined) {
+      return {...first, number: modalTool};
+    }
+    return first;
   }
 
   onToolChanged() {
+    this.lastTool = this.activeTool(this.model);
     if (this.model?.tools.length) {
-      this.lastTool = this.activeTool(this.model);
+      this.drawTool(wposToXYZ(currentState));
+    }
+  }
+
+  /** Refreshes the 3D tool assembly when `{tools}` (e.g. a holder or stickout) changes ([R261]). */
+  onToolTableChanged() {
+    if (this.model && !this.player.isActive) {
       this.drawTool(wposToXYZ(currentState));
     }
   }
@@ -518,6 +540,13 @@ class ToolPathDisplay {
       this.player.startLiveRun();
     }
     this.player.syncLiveRun(sdPercent, tp, liveSyncOpts());
+    if (this.player.isLiveRunning && this.player.simulator) {
+      const liveTool = this.player.simulator.getPose().tool;
+      if (liveTool && liveTool !== this.lastTool && (currentModal.tool <= 0 || liveTool.number == currentModal.tool)) {
+        this.lastTool = liveTool;
+        this.drawTool(tp);
+      }
+    }
   }
 
   /** Accessor for the playback controller (used by tests). */
@@ -601,6 +630,10 @@ modalChannel.register(e => {
   if (e.toolChanged()) {
     display.onToolChanged();
   }
+});
+
+toolTableChannel.register(() => {
+  display.onToolTableChanged();
 });
 
 

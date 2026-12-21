@@ -38,7 +38,8 @@ jest.mock('three/examples/jsm/controls/OrbitControls.js', () => {
 
 import * as THREE from 'three';
 import {BoxBounds, visibleSceneBounds, Viewer3D} from './viewer3d';
-import {buildModel, GCodeModel, MoveKind, Tool} from './gcodeModel';
+import {buildModel, GCodeModel, MoveKind, setToolHolderFallback, Tool} from './gcodeModel';
+import {getPredefinedHolder, holderMaxDiameter, holderTotalHeight} from '../machine/toolHolders';
 import {Coordinate, themeChannel} from '../events/eventbus';
 import {StockBox, StockMesh} from './stockBox';
 
@@ -72,6 +73,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setToolHolderFallback(undefined);
   jest.restoreAllMocks();
 });
 
@@ -680,10 +682,16 @@ describe('Viewer3D framing', () => {
 });
 
 describe('Viewer3D tool', () => {
+  const toolMesh = (v: Viewer3D) => inner(v).tool.getObjectByName('cutter') as THREE.Mesh;
   const toolBox = (v: Viewer3D) => {
-    const g = inner(v).tool.geometry as THREE.BufferGeometry;
-    g.computeBoundingBox();
-    return g.boundingBox!;
+    const box = new THREE.Box3();
+    inner(v).tool.traverse((c: THREE.Object3D) => {
+      if (c instanceof THREE.Mesh) {
+        c.geometry.computeBoundingBox();
+        if (c.geometry.boundingBox) box.union(c.geometry.boundingBox);
+      }
+    });
+    return box;
   };
 
   test('shows the tool at the position with its tip at the origin', () => {
@@ -691,6 +699,7 @@ describe('Viewer3D tool', () => {
     v.setToolPosition(10, 20, 5, flatTool(6, 20));
     expect(inner(v).tool.visible).toBe(true);
     expect(inner(v).tool.position.toArray()).toEqual([10, 20, 5]);
+    expect(inner(v).tool.children).toHaveLength(1);
     const b = toolBox(v);
     expect(b.min.z).toBeCloseTo(0);
     expect(b.max.z).toBeCloseTo(20);       // flute length
@@ -701,11 +710,13 @@ describe('Viewer3D tool', () => {
   test('rebuilds the geometry only when the tool changes', () => {
     const v = new Viewer3D(container());
     v.setToolPosition(0, 0, 0, flatTool(6, 20));
-    const first = inner(v).tool.geometry;
+    const first = toolMesh(v).geometry;
     v.setToolPosition(5, 5, 5, flatTool(6, 20));
-    expect(inner(v).tool.geometry).toBe(first);
+    expect(toolMesh(v).geometry).toBe(first);
+    const disposeSpy = jest.spyOn(first, 'dispose');
     v.setToolPosition(5, 5, 5, flatTool(3, 20));
-    expect(inner(v).tool.geometry).not.toBe(first);
+    expect(disposeSpy).toHaveBeenCalledTimes(1);
+    expect(toolMesh(v).geometry).not.toBe(first);
     expect(toolBox(v).max.x).toBeCloseTo(1.5);
   });
 
@@ -728,7 +739,7 @@ describe('Viewer3D tool', () => {
     v.setToolPosition(0, 0, 0, {diameter: 6, shape: 'ball', angle: 90, source: 'override', cornerRadius: 3, fluteLength: 2});
     // the ball is taller than the flute length: the solid covers at least the ball
     expect(toolBox(v).max.z).toBeCloseTo(3);
-    const pos = inner(v).tool.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const pos = toolMesh(v).geometry.getAttribute('position') as THREE.BufferAttribute;
     let widthLow = 0;
     for (let i = 0; i < pos.count; i++) {
       if (pos.getZ(i) < 0.5) {
@@ -754,7 +765,7 @@ describe('Viewer3D tool', () => {
     const v = new Viewer3D(container());
     v.setToolPosition(0, 0, 0, {diameter: 6, shape: 'bull', angle: 90, source: 'override', cornerRadius: 1, fluteLength: 10});
     expect(toolBox(v).max.z).toBeCloseTo(10);
-    const pos = inner(v).tool.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const pos = toolMesh(v).geometry.getAttribute('position') as THREE.BufferAttribute;
     let widthAtTip = 0;
     for (let i = 0; i < pos.count; i++) {
       if (Math.abs(pos.getZ(i)) < 1e-6) {
@@ -774,7 +785,7 @@ describe('Viewer3D tool', () => {
   test('[R93] a Woodruff cutter is drawn with its narrow neck above the flutes', () => {
     const v = new Viewer3D(container());
     v.setToolPosition(0, 0, 0, {...flatTool(20, 3), shankDiameter: 8});
-    const pos = inner(v).tool.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const pos = toolMesh(v).geometry.getAttribute('position') as THREE.BufferAttribute;
     let widthLow = 0, widthHigh = 0;
     for (let i = 0; i < pos.count; i++) {
       const r = Math.hypot(pos.getX(i), pos.getY(i));
@@ -794,10 +805,52 @@ describe('Viewer3D tool', () => {
     v.setToolPosition(0, 0, 0, {...flatTool(6, 20), shankDiameter: 6});
     expect(toolBox(v).max.z).toBeCloseTo(20);
   });
+
   test('[R95] a tapered tool widens along its taper up to the flute length', () => {
     const v = new Viewer3D(container());
     v.setToolPosition(0, 0, 0, {...flatTool(2, 10), taper: 5});
     expect(toolBox(v).max.z).toBeCloseTo(10);
     expect(toolBox(v).max.x).toBeCloseTo(1 + 10 * Math.tan(5 * Math.PI / 180), 3);
+  });
+
+  test('[R261] renders multi-part tool holder assembly, caches by key, updates on tool-table fallback changes, and preserves camera framing', () => {
+    const er32 = getPredefinedHolder('er32')!;
+    const v = new Viewer3D(container(800, 400));
+    v.setModel(model(RECT));
+    const targetBefore = inner(v).controls.target.clone();
+    const topBefore = inner(v).camera.top;
+
+    // With explicit holder on Tool -> multi-part group matching stickout + holder bounds
+    const held: Tool = {...flatTool(10, 18), number: 1, stickout: 25, holder: er32.segments};
+    v.setToolPosition(10, 10, 0, held);
+    expect(inner(v).tool.children.length).toBeGreaterThan(3);
+    const b = toolBox(v);
+    expect(b.min.z).toBeCloseTo(0, 4);
+    expect(b.max.z).toBeCloseTo(25 + holderTotalHeight(er32.segments), 3);
+    expect(b.max.x).toBeCloseTo(holderMaxDiameter(er32.segments) / 2, 2);
+
+    // Tall holder does not blow out sceneBox() camera framing
+    v.fit();
+    expect(inner(v).controls.target.toArray()).toEqual(targetBefore.toArray());
+    expect(inner(v).camera.top).toBeCloseTo(topBefore, 4);
+
+    // Same tool at a new position reuses cached children without rebuilding
+    const cachedCutter = toolMesh(v);
+    v.setToolPosition(20, 10, -2, held);
+    expect(toolMesh(v)).toBe(cachedCutter);
+
+    // External tool without HOLDER= picks up fallback from tool table and updates when edited
+    const ext: Tool = {...flatTool(6, 15), number: 4};
+    setToolHolderFallback(n => n == 4 ? {stickoutMm: 22, segments: getPredefinedHolder('er16')!.segments} : undefined);
+    const oldDispose = jest.spyOn(cachedCutter.geometry, 'dispose');
+    v.setToolPosition(0, 0, 0, ext);
+    expect(oldDispose).toHaveBeenCalledTimes(1);
+    expect(toolBox(v).max.z).toBeCloseTo(22 + holderTotalHeight(getPredefinedHolder('er16')!.segments), 3);
+
+    // Disposing viewer releases tool assembly geometries
+    const lastGeom = toolMesh(v).geometry;
+    const finalDispose = jest.spyOn(lastGeom, 'dispose');
+    v.dispose();
+    expect(finalDispose).toHaveBeenCalledTimes(1);
   });
 });

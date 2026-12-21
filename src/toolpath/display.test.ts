@@ -638,6 +638,49 @@ describe('ToolPathDisplay public API', () => {
     expect(viewer.setToolPosition).toHaveBeenLastCalledWith(0, 0, 0, expect.objectContaining({number: 3, diameter: 20}));
   });
 
+  test('[R260] [R261] live tool carries HOLDER=/SO= comments, attaches modal T<n> for external files, and redraws on toolTableChannel edits', async () => {
+    const heldProg = [
+      'G21 G90',
+      '(TOOL T1 TYPE=FLAT D=6.350 FL=19.000 SD=6.350 SO=25.000 HOLDER=28-28x18:nut,32-32x25:steel)',
+      'G0 Z5',
+      'G1 Z-2 F300',
+      'G1 X10 F600',
+      '(TOOL T2 TYPE=BALL D=4.000 FL=12.000 SD=4.000 SO=20.000 HOLDER=19-19x14:nut)',
+      'T2 M6',
+      'G1 Z-3 F200',
+      'G1 X20 F500',
+      'M30',
+    ].join('\n');
+    const {viewer, bus, modal} = await mounted(heldProg);
+    expect(viewer.setToolPosition).toHaveBeenLastCalledWith(0, 0, 0, expect.objectContaining({
+      number: 1,
+      stickout: 25,
+      holder: expect.arrayContaining([expect.objectContaining({bottomDiameterMm: 28, finish: 'nut'})]),
+    }));
+
+    // Modal change to T2 updates lastTool with T2's holder
+    const prev = Object.assign(new modal.ModalType(), modal.currentModal);
+    modal.currentModal.tool = 2;
+    bus.modalChannel.sendEvent(new bus.ModalEvent(modal.currentModal, prev));
+    expect(viewer.setToolPosition).toHaveBeenLastCalledWith(0, 0, 0, expect.objectContaining({
+      number: 2,
+      stickout: 20,
+      holder: [expect.objectContaining({bottomDiameterMm: 19, finish: 'nut'})],
+    }));
+
+    // Editing a tool holder in Tools -> Geometry (toolTableChannel) refreshes the 3D viewer immediately
+    viewer.setToolPosition.mockClear();
+    bus.toolTableChannel.sendEvent();
+    expect(viewer.setToolPosition).toHaveBeenCalledTimes(1);
+
+    // External file with no (TOOL ...) comment still attaches active modal tool number for {tools} fallback
+    const ext = await mounted('G21 G90\nG0 Z5\nG1 Z-1 F200\nG1 X10\nM30\n');
+    const prevExt = Object.assign(new ext.modal.ModalType(), ext.modal.currentModal);
+    ext.modal.currentModal.tool = 5;
+    ext.bus.modalChannel.sendEvent(new ext.bus.ModalEvent(ext.modal.currentModal, prevExt));
+    expect(ext.viewer.setToolPosition).toHaveBeenLastCalledWith(0, 0, 0, expect.objectContaining({number: 5}));
+  });
+
   test('drawTool and redraw without a viewer do nothing', () => {
     const l = load();
     expect(() => {

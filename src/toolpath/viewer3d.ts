@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
-import {GCodeModel, MoveKind, shankDiameterOf, Tool} from './gcodeModel';
+import {GCodeModel, MoveKind, Tool} from './gcodeModel';
+import {buildToolAssembly, disposeToolGroup, toolAssemblyKey, toolGeometry} from './toolMesh';
+export {toolGeometry};
 import {StockBox, StockMesh} from './stockBox';
 import {DexelTileMesh} from './dexelSim';
 import {cssVar} from '../ui/theme';
@@ -64,7 +66,6 @@ const COLORS = {
   link: new THREE.Color(0x8b949e),
   done: new THREE.Color(0xb0b0b0),
   stockOutline: 0x999999,
-  tool: 0xd400d4,
 };
 
 /** A set of line segments drawn with one colour per segment kind, with "already executed" greying. */
@@ -178,7 +179,7 @@ export class Viewer3D {
   private readonly controls: OrbitControls
   private readonly content = new THREE.Group()
   private readonly axes: THREE.AxesHelper
-  private readonly tool: THREE.Mesh
+  private readonly tool = new THREE.Group()
   private toolKey = ''
   private cuts?: PathLines
   private rapids?: PathLines
@@ -221,9 +222,7 @@ export class Viewer3D {
     this.scene.add(this.axes);
     this.scene.add(this.content);
 
-    this.tool = new THREE.Mesh(
-        new THREE.CylinderGeometry(1, 1, 1, 32).rotateX(Math.PI / 2).translate(0, 0, 0.5),
-        new THREE.MeshStandardMaterial({color: COLORS.tool, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide}));
+    this.tool.name = 'tool-assembly';
     this.tool.visible = false;
     this.scene.add(this.tool);
 
@@ -437,14 +436,12 @@ export class Viewer3D {
   setToolPosition(x: number, y: number, z: number, tool: Tool) {
     this.tool.position.set(x, y, z);
     const b = this.model?.bounds;
-    const h = tool.fluteLength || (b && isFinite(b.max[2]) ? Math.max(10, (b.max[2] - b.min[2]) * 0.6) : 20);
-    // the shank only when it differs from the cutter (e.g. the neck of a Woodruff cutter)
-    const shank = tool.fluteLength && Math.abs(shankDiameterOf(tool) - tool.diameter) > 1e-6 ? shankDiameterOf(tool) : undefined;
-    const key = `${tool.shape} ${tool.diameter} ${tool.cornerRadius} ${tool.angle} ${h} ${shank} ${tool.taper}`;
+    const fallbackHeight = b && isFinite(b.max[2]) ? Math.max(10, (b.max[2] - b.min[2]) * 0.6) : 20;
+    const key = toolAssemblyKey(tool, fallbackHeight);
     if (key != this.toolKey) {
       this.toolKey = key;
-      this.tool.geometry.dispose();
-      this.tool.geometry = toolGeometry(tool, h, shank);
+      disposeToolGroup(this.tool);
+      buildToolAssembly(tool, fallbackHeight, this.tool);
     }
     this.tool.visible = true;
     this.render();
@@ -589,53 +586,9 @@ export class Viewer3D {
     themeChannel.unregister(this.onThemeChange);
     this.resizeObserver.disconnect();
     this.controls.dispose();
+    disposeToolGroup(this.tool);
+    this.toolKey = '';
     this.setModel(undefined);
     this.renderer.dispose();
   }
-}
-
-/**
- * The cutter as a solid of revolution with its tip at the origin, pointing down (-Z): its tip
- * shape (flat, ball, bull nose, V) and `height` (the flute length when known).
- */
-/**
- * The tool as a solid of revolution: the cutting part (tip shape, then the cutting diameter) up to
- * `height`, and with `shankDiameter` the shank above it (a narrower neck for Woodruff cutters).
- */
-export function toolGeometry(tool: Tool, height: number, shankDiameter?: number): THREE.BufferGeometry {
-  const R = tool.diameter / 2;
-  const pts: THREE.Vector2[] = [new THREE.Vector2(0, 0)];
-  const arc = (cx: number, r: number) => {  // quarter circle from the bottom (cx, 0) out to (cx + r, r)
-    for (let i = 0; i <= 12; i++) {
-      const a = i / 12 * Math.PI / 2;
-      pts.push(new THREE.Vector2(cx + r * Math.sin(a), r - r * Math.cos(a)));
-    }
-  };
-  let tip = 0;
-  if (tool.shape == 'ball') {
-    arc(0, R);
-    tip = R;
-  } else if (tool.shape == 'bull') {
-    const r = Math.min(tool.cornerRadius ?? 0, R);
-    arc(R - r, r);
-    tip = r;
-  } else if (tool.shape == 'v') {
-    tip = R / Math.tan(Math.max(1, Math.min(179, tool.angle)) * Math.PI / 360);
-    pts.push(new THREE.Vector2(R, tip));
-  } else {
-    pts.push(new THREE.Vector2(R, 0));
-  }
-  const top = Math.max(height, tip);
-  // tapered sides widen from the tip shape up to the top of the flutes
-  const taper = tool.taper ? Math.tan(tool.taper * Math.PI / 180) : 0;
-  pts.push(new THREE.Vector2(R + (top - tip) * taper, top));
-  if (shankDiameter) {
-    const shankTop = top + Math.max(10, height);
-    pts.push(new THREE.Vector2(shankDiameter / 2, top), new THREE.Vector2(shankDiameter / 2, shankTop),
-        new THREE.Vector2(0, shankTop));
-  } else {
-    pts.push(new THREE.Vector2(0, top));
-  }
-  // LatheGeometry revolves around +Y: turn +Y into +Z
-  return new THREE.LatheGeometry(pts, 32).rotateX(Math.PI / 2);
 }

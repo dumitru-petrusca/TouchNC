@@ -1,0 +1,236 @@
+import * as THREE from 'three';
+import {buildToolAssembly, disposeToolGroup, toolAssemblyKey} from './toolMesh';
+import {setToolHolderFallback, Tool} from './gcodeModel';
+import {getPredefinedHolder, holderMaxDiameter, holderTotalHeight} from '../machine/toolHolders';
+
+function groupBounds(obj: THREE.Object3D): THREE.Box3 {
+  const box = new THREE.Box3();
+  obj.updateMatrixWorld(true);
+  obj.traverse(child => {
+    if (child instanceof THREE.Mesh) {
+      child.geometry.computeBoundingBox();
+      if (child.geometry.boundingBox) {
+        box.union(child.geometry.boundingBox);
+      }
+    }
+  });
+  return box;
+}
+
+function meshBox(mesh: THREE.Mesh): THREE.Box3 {
+  mesh.geometry.computeBoundingBox();
+  return mesh.geometry.boundingBox!;
+}
+
+function maxRadius(obj: THREE.Object3D): number {
+  let maxR = 0;
+  obj.traverse(child => {
+    if (child instanceof THREE.Mesh) {
+      const pos = child.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        maxR = Math.max(maxR, Math.hypot(pos.getX(i), pos.getY(i)));
+      }
+    }
+  });
+  return maxR;
+}
+
+afterEach(() => {
+  setToolHolderFallback(undefined);
+});
+
+describe('toolMesh ([R261])', () => {
+  test('[R261] tool without a holder builds a single translucent purple cutter mesh (unchanged)', () => {
+    const tool: Tool = {diameter: 6.35, shape: 'flat', angle: 90, source: 'comment', fluteLength: 19};
+    const group = buildToolAssembly(tool, 20);
+    expect(group.children).toHaveLength(1);
+    const cutter = group.children[0] as THREE.Mesh;
+    expect(cutter.name).toBe('cutter');
+    const mat = cutter.material as THREE.MeshStandardMaterial;
+    expect(mat.transparent).toBe(true);
+    expect(mat.opacity).toBeCloseTo(0.3, 3);
+    expect(mat.color.getHex()).toBe(0xd400d4);
+    const b = meshBox(cutter);
+    expect(b.min.z).toBeCloseTo(0, 4);
+    expect(b.max.z).toBeCloseTo(19, 4);
+    expect(b.max.x).toBeCloseTo(3.175, 3);
+    disposeToolGroup(group);
+    expect(group.children).toHaveLength(0);
+  });
+
+  test('[R261] ER32 collet holder builds cutter, brushed-steel shank, and revolved nut/dark/steel segments with exact bounds', () => {
+    const er32 = getPredefinedHolder('er32')!;
+    const stickout = 28;
+    const tool: Tool = {
+      number: 1,
+      diameter: 10,
+      fluteLength: 20,
+      shankDiameter: 10,
+      shape: 'flat',
+      angle: 90,
+      source: 'comment',
+      stickout,
+      holder: er32.segments,
+    };
+
+    const group = buildToolAssembly(tool);
+    // cutter + shank + 4 ER32 segments + 1 slotted nut spanner band
+    expect(group.children.length).toBeGreaterThanOrEqual(6);
+
+    const cutter = group.getObjectByName('cutter') as THREE.Mesh;
+    const shank = group.getObjectByName('shank') as THREE.Mesh;
+    const nutCore = group.getObjectByName('holder-seg-0') as THREE.Mesh;
+    const nutSlots = group.getObjectByName('holder-seg-0-nut-slots') as THREE.Mesh;
+    const relief = group.getObjectByName('holder-seg-1') as THREE.Mesh;
+    const taper = group.getObjectByName('holder-seg-2') as THREE.Mesh;
+    const body = group.getObjectByName('holder-seg-3') as THREE.Mesh;
+
+    expect(cutter).toBeDefined();
+    expect(shank).toBeDefined();
+    expect(nutCore).toBeDefined();
+    expect(nutSlots).toBeDefined();
+    expect(relief).toBeDefined();
+    expect(taper).toBeDefined();
+    expect(body).toBeDefined();
+
+    // Flutes 0..20, shank 20..28, holder 28..(28 + totalHeight)
+    expect(meshBox(cutter).min.z).toBeCloseTo(0, 4);
+    expect(meshBox(cutter).max.z).toBeCloseTo(20, 4);
+    expect(meshBox(shank).min.z).toBeCloseTo(20, 4);
+    expect(meshBox(shank).max.z).toBeCloseTo(stickout, 4);
+    expect(meshBox(shank).max.x).toBeCloseTo(5, 3);
+
+    expect(meshBox(nutCore).min.z).toBeCloseTo(stickout, 4);
+    expect(meshBox(nutCore).max.z).toBeCloseTo(stickout + er32.segments[0].heightMm, 4);
+    expect(meshBox(nutSlots).min.z).toBeGreaterThan(stickout);
+    expect(meshBox(nutSlots).max.z).toBeLessThan(stickout + er32.segments[0].heightMm);
+
+    // Distinct realistic materials per finish
+    expect((nutCore.material as THREE.MeshPhongMaterial).color.getHex()).toBe(0x2b3038);
+    expect((relief.material as THREE.MeshPhongMaterial).color.getHex()).toBe(0x3a424d);
+    expect((body.material as THREE.MeshPhongMaterial).color.getHex()).toBe(0xb8c2cc);
+
+    // Overall assembly Z range and max diameter match stickout + holder exactly
+    const total = groupBounds(group);
+    const expectedTop = stickout + holderTotalHeight(er32.segments);
+    const expectedR = holderMaxDiameter(er32.segments) / 2;
+    expect(total.min.z).toBeCloseTo(0, 4);
+    expect(total.max.z).toBeCloseTo(expectedTop, 3);
+    expect(maxRadius(group)).toBeCloseTo(expectedR, 2);
+
+    // All vertex positions and normals are finite
+    group.traverse(child => {
+      if (child instanceof THREE.Mesh) {
+        const pos = child.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const norm = child.geometry.getAttribute('normal') as THREE.BufferAttribute;
+        for (let i = 0; i < pos.count; i++) {
+          expect(Number.isFinite(pos.getX(i))).toBe(true);
+          expect(Number.isFinite(pos.getY(i))).toBe(true);
+          expect(Number.isFinite(pos.getZ(i))).toBe(true);
+          expect(Number.isFinite(norm.getX(i))).toBe(true);
+          expect(Number.isFinite(norm.getY(i))).toBe(true);
+          expect(Number.isFinite(norm.getZ(i))).toBe(true);
+        }
+      }
+    });
+
+    disposeToolGroup(group);
+  });
+
+  test('[R261] Weldon 1/2" and Drill chuck 13mm holders match exact Z range, max diameter, and knurled grip bands', () => {
+    const weldon = getPredefinedHolder('weldon-1-2')!;
+    const weldonTool: Tool = {
+      diameter: 12.7, fluteLength: 25, shankDiameter: 12.7, shape: 'flat', angle: 90,
+      source: 'comment', stickout: 35, holder: weldon.segments,
+    };
+    const wg = buildToolAssembly(weldonTool);
+    const wb = groupBounds(wg);
+    expect(wb.min.z).toBeCloseTo(0, 4);
+    expect(wb.max.z).toBeCloseTo(35 + holderTotalHeight(weldon.segments), 3);
+    expect(maxRadius(wg)).toBeCloseTo(holderMaxDiameter(weldon.segments) / 2, 2);
+    expect(wg.getObjectByName('holder-seg-0-nut-slots')).toBeUndefined();
+    disposeToolGroup(wg);
+
+    const chuck = getPredefinedHolder('chuck-13')!;
+    const drillTool: Tool = {
+      diameter: 8, fluteLength: 32, shankDiameter: 8, shape: 'v', angle: 118,
+      source: 'comment', stickout: 45, holder: chuck.segments,
+    };
+    const cg = buildToolAssembly(drillTool);
+    const cb = groupBounds(cg);
+    expect(cb.min.z).toBeCloseTo(0, 4);
+    expect(cb.max.z).toBeCloseTo(45 + holderTotalHeight(chuck.segments), 3);
+    expect(maxRadius(cg)).toBeCloseTo(holderMaxDiameter(chuck.segments) / 2, 2);
+    // Drill chuck sleeve (segment 1) has fluted knurl bands
+    expect(cg.getObjectByName('holder-seg-1-knurl-0')).toBeDefined();
+    expect(cg.getObjectByName('holder-seg-1-knurl-1')).toBeDefined();
+    disposeToolGroup(cg);
+  });
+
+  test('[R261] Woodruff cutter with holder renders narrow shank between flutes and holder nose', () => {
+    const er16 = getPredefinedHolder('er16')!;
+    const woodruff: Tool = {
+      diameter: 20, fluteLength: 3, shankDiameter: 8, shape: 'flat', angle: 90,
+      source: 'comment', stickout: 25, holder: er16.segments,
+    };
+    const g = buildToolAssembly(woodruff);
+    const cutter = g.getObjectByName('cutter') as THREE.Mesh;
+    const shank = g.getObjectByName('shank') as THREE.Mesh;
+    expect(meshBox(cutter).max.z).toBeCloseTo(3, 4);
+    expect(meshBox(cutter).max.x).toBeCloseTo(10, 3);
+    expect(meshBox(shank).min.z).toBeCloseTo(3, 4);
+    expect(meshBox(shank).max.z).toBeCloseTo(25, 4);
+    expect(meshBox(shank).max.x).toBeCloseTo(4, 3);
+    disposeToolGroup(g);
+  });
+
+  test('[R260] [R261] resolves holder from tool-table fallback when G-code lacks HOLDER= and invalidates cache key on edits', () => {
+    const er16 = getPredefinedHolder('er16')!;
+    const er32 = getPredefinedHolder('er32')!;
+    const extTool: Tool = {number: 2, diameter: 6, fluteLength: 15, shape: 'flat', angle: 90, source: 'comment'};
+
+    // Initially no fallback -> plain key and single mesh
+    const plainKey = toolAssemblyKey(extTool);
+    expect(plainKey.startsWith('plain|')).toBe(true);
+    expect(buildToolAssembly(extTool).children).toHaveLength(1);
+
+    // User configures ER16 on T2 in Tools -> Geometry
+    setToolHolderFallback(n => n == 2 ? {stickoutMm: 26, segments: er16.segments, holderName: 'ER16'} : undefined);
+    const er16Key = toolAssemblyKey(extTool);
+    expect(er16Key.startsWith('holder|')).toBe(true);
+    expect(er16Key).not.toBe(plainKey);
+    const g1 = buildToolAssembly(extTool);
+    expect(groupBounds(g1).max.z).toBeCloseTo(26 + holderTotalHeight(er16.segments), 3);
+
+    // User edits T2 to ER32 with 32mm stickout -> key changes immediately
+    setToolHolderFallback(n => n == 2 ? {stickoutMm: 32, segments: er32.segments, holderName: 'ER32'} : undefined);
+    const er32Key = toolAssemblyKey(extTool);
+    expect(er32Key).not.toBe(er16Key);
+    const g2 = buildToolAssembly(extTool);
+    expect(groupBounds(g2).max.z).toBeCloseTo(32 + holderTotalHeight(er32.segments), 3);
+    disposeToolGroup(g1);
+    disposeToolGroup(g2);
+  });
+
+  test('[R261] disposeToolGroup disposes every child geometry and material and clears the group', () => {
+    const er16 = getPredefinedHolder('er16')!;
+    const tool: Tool = {
+      diameter: 6, fluteLength: 16, shape: 'flat', angle: 90, source: 'comment',
+      stickout: 24, holder: er16.segments,
+    };
+    const g = buildToolAssembly(tool);
+    const geomSpies: jest.SpyInstance[] = [];
+    const matSpies: jest.SpyInstance[] = [];
+    g.traverse(child => {
+      if (child instanceof THREE.Mesh) {
+        geomSpies.push(jest.spyOn(child.geometry, 'dispose'));
+        matSpies.push(jest.spyOn(child.material as THREE.Material, 'dispose'));
+      }
+    });
+    expect(geomSpies.length).toBeGreaterThan(3);
+    disposeToolGroup(g);
+    for (const s of geomSpies) expect(s).toHaveBeenCalledTimes(1);
+    for (const s of matSpies) expect(s).toHaveBeenCalledTimes(1);
+    expect(g.children).toHaveLength(0);
+  });
+});
