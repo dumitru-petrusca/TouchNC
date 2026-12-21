@@ -1154,7 +1154,6 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     for (let i = 0; i < 3; i++) await flush();
 
     openSetupEditor();
-    openStockDialog();
     const byId = (id: string) => document.getElementById(id) as HTMLButtonElement;
     const isOn = (b: HTMLElement) => b.classList.contains(btnOnClass.name);
     expect(document.getElementById('cam-setup-orient')!.textContent).toContain('Tilt');
@@ -1179,10 +1178,12 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(byId('cam-setup-tilt-deg').textContent).toBe('10\u00b0');
     expect(isOn(byId('cam-setup-tilt-deg'))).toBe(true);
     // the stock follows the tilted frame and the 3D overlay gets the tilted basis
-    expect(document.getElementById('cam-setup-stock')!.textContent).not.toContain('10.00 \u00d7 10.00 \u00d7 10.00 mm');
     const ev = lastViewer.setSetupOverlay.mock.calls.at(-1)[0];
     expect(ev.setup.tilt).toEqual({axis: 'Y', deg: 10});
     expect(ev.basis[2][0]).toBeCloseTo(-Math.sin(10 * Math.PI / 180), 6);
+    expect(openStockDialog().textContent).not.toContain('10.00 \u00d7 10.00 \u00d7 10.00 mm');
+    closeStockDialog();
+    openSetupEditor();
 
     // out of range is refused; negative decimals are fine
     typeTilt(['5', '0']);
@@ -1199,7 +1200,8 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     // 0 = no tilt
     typeTilt(['0']);
     expect(byId('cam-setup-tilt-deg').textContent).toBe('0\u00b0');
-    expect(document.getElementById('cam-setup-stock')!.textContent).toContain('10.00 \u00d7 10.00 \u00d7 10.00 mm');
+    expect(openStockDialog().textContent).toContain('10.00 \u00d7 10.00 \u00d7 10.00 mm');
+    closeStockDialog();
   });
 
   test('[E53] [R116] [R115] Generate G-code button shows in the browser, sends contour plan, and opens Program tab', async () => {
