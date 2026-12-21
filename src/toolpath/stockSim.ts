@@ -285,6 +285,28 @@ export function tipSlices(m: Move, maxStep = 0.05): { slices: { h0: number, h1: 
 
 export async function simulateStock(model: GCodeModel, stock: StockBox, options: SimOptions = {}): Promise<StockMesh> {
   const wasm = await loadManifold();
+  if (!options.start && stock.startMesh && stock.startMesh.tri.length >= 3) {
+    let startSolid: Manifold | undefined;
+    try {
+      const m = new wasm.Manifold(new wasm.Mesh({
+        numProp: 3, vertProperties: stock.startMesh.vert, triVerts: stock.startMesh.tri,
+      }));
+      if (m.status() == 'NoError' && !m.isEmpty()) {
+        startSolid = m;
+      } else {
+        m.delete();
+      }
+    } catch {
+      // fall back to plain stock box if mesh is invalid
+    }
+    if (startSolid) {
+      try {
+        return simulateStockWith(wasm, model, stock, {...options, start: startSolid});
+      } finally {
+        startSolid.delete();
+      }
+    }
+  }
   return simulateStockWith(wasm, model, stock, options);
 }
 

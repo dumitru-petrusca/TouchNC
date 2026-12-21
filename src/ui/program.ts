@@ -3,6 +3,7 @@ import {GCodeFile, primaryActionChannel, statusReportChannel, tabSelectChannel} 
 import {PrimaryAction, selectedPrimaryAction} from './tabs';
 import {label, panel, setProgramRunning, unsafeWhileRunning} from './ui';
 import {display} from '../toolpath/display';
+import type {StockBox} from '../toolpath/stockBox';
 import {jobBar} from '../toolpath/jobBar';
 import {currentState, pauseGCode, requestModes, resumeGCode, reset, runningOrHeld, unlock, wposToXYZ} from '../machine/machine';
 import {CANCEL_JOG_CMD, sendCommand, sendCommandAndGetStatus, serverUrl} from '../http/http';
@@ -40,8 +41,10 @@ function setFileName(text: string) {
  * Loads a generated G-code program straight into the Program tab without re-fetching it.
  * When `inMemoryOnly` is true (e.g. CAM preview, [R116]), nothing is written to SD until the user
  * presses Run, which uploads it to the SD card before sending `$sd/run=`.
+ * When `startStock` is supplied (multi-setup / tilted CAM setup, [R190], [R198]), Program preview
+ * and live simulation start from that in-process stock instead of a plain uncut block.
  */
-export function loadGeneratedGCode(path: string, content: string, inMemoryOnly = false) {
+export function loadGeneratedGCode(path: string, content: string, inMemoryOnly = false, startStock?: StockBox) {
   const name = path.split('/').pop() || path;
   const next = new GCodeFile(new FSFile(name, path, content.length, false));
   next.content = content;
@@ -49,7 +52,7 @@ export function loadGeneratedGCode(path: string, content: string, inMemoryOnly =
   needsSdUpload = inMemoryOnly;
   ++loadToken;
   setFileName(path);
-  showGCode();
+  showGCode(startStock);
 }
 
 export function runLoadedProgram() {
@@ -94,10 +97,14 @@ export const loadGCodeFile = (file: FSFile) => {
       });
 };
 
-const showGCode = () => {
+const showGCode = (startStock?: StockBox) => {
   // setTextArea('gcode', gcode);
   if (gCodeFile!.canDisplay()) {
-    display.setGcodeFile(gCodeFile!)
+    if (startStock) {
+      display.setGcodeFile(gCodeFile!, startStock);
+    } else {
+      display.setGcodeFile(gCodeFile!);
+    }
     display.showToolPath(wposToXYZ(currentState));
   } else {
     setFileName(gCodeFile!.path + " (too large to show)");

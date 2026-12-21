@@ -3612,6 +3612,7 @@ export class StepPanel {
     const info = `Generated ${okCount} ${okCount == 1 ? 'op' : 'ops'}${plan.setups.length > 1 ? ` for ${setupName}` : ''}${skipNote}${secs}`;
     this.planStatus = {kind: 'info', text: info};
     messages.info(`CAM: ${info} \u2192 ${outcome.fileName}`);
+    const startStock = start && !start.plain ? start.stockBox : undefined;
     if (offline || isOffline()) {
       // Program is locked offline: load the program there, stay on CAM ([R225])
       if (shouldReplaceTools && outcome.tools.length > 0) {
@@ -3621,7 +3622,11 @@ export class StepPanel {
       this.planStatus = {kind: 'info', text: ready};
       messages.info(ready);
       this.renderPlan();
-      loadGeneratedGCode(outcome.fileName, outcome.gcode, true);
+      if (startStock) {
+        loadGeneratedGCode(outcome.fileName, outcome.gcode, true, startStock);
+      } else {
+        loadGeneratedGCode(outcome.fileName, outcome.gcode, true);
+      }
       return;
     }
     if (shouldReplaceTools && outcome.tools.length > 0) {
@@ -3629,7 +3634,11 @@ export class StepPanel {
     }
     this.renderPlan();
     selectTab(TAB_PROGRAM);
-    loadGeneratedGCode(outcome.fileName, outcome.gcode, true);
+    if (startStock) {
+      loadGeneratedGCode(outcome.fileName, outcome.gcode, true, startStock);
+    } else {
+      loadGeneratedGCode(outcome.fileName, outcome.gcode, true);
+    }
   }
 
   private renderCard(card: WriteCard): HTMLElement {

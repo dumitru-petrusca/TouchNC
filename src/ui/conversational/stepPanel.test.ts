@@ -180,6 +180,7 @@ import {processModal} from '../../machine/modal';
 import {messages} from '../../messages/messages';
 import {preferences, TAB_PREFERENCES, TAB_PROGRAM} from '../../config/preferences';
 import {loadGeneratedGCode} from '../program';
+import * as inProcessStock from '../../cam/inProcessStock';
 import {preferencesChannel} from '../../events/eventbus';
 import {OcctResult} from '../../step/stepModel';
 import {btnOnClass} from '../commonStyles';
@@ -2418,6 +2419,85 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
       expect(messages.entries.some(e => e.text == 'Dictation failed: Microphone permission denied.')).toBe(true);
     } finally {
       setLiveTranscribeStarterForTests(undefined);
+    }
+  });
+
+  test('[E219] [R116] [R190] [R198] Post carries Setup 2 in-process starting StockBox into Program tab', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : n == 2 ? '2mm flat 2FL' : '--';
+    setStepParserForTests(async () => roundedOcctResult);
+    (loadGeneratedGCode as jest.Mock).mockClear();
+    selectTabMock.mockClear();
+
+    const startStockBox = {
+      x0: -5, y0: -5, x1: 5, y1: 5, top: 0, bottom: -9,
+      startTop: {x0: -5, y0: -5, cell: 5, nx: 3, ny: 3, z: new Float32Array(9).fill(0)},
+      startBottom: {x0: -5, y0: -5, cell: 5, nx: 3, ny: 3, z: new Float32Array(9).fill(-9)},
+      startMesh: {vert: new Float32Array(9), tri: new Uint32Array([0, 1, 2])},
+    };
+    const startSpy = jest.spyOn(inProcessStock, 'setupStart').mockResolvedValue({
+      setupName: 'Setup 2',
+      key: 'setup1-key',
+      plain: false,
+      stockBox: startStockBox,
+      work: startStockBox.startMesh,
+      request: {
+        setupName: 'Setup 2',
+        key: 'setup1-key',
+        workStockBounds: {min: [-5, -5, -9], max: [5, 5, 0]},
+        mesh: startStockBox.startMesh,
+      },
+    });
+    mockEngine.generate = jest.fn(async (req: any): Promise<any> => ({
+      ok: true,
+      gcode: `(STOCK L=10.000 W=10.000 H=10.000)\nG0 ${req.setup.wcs} G17 G21 G40 G90 G94\nM9\nM5\nM30\n`,
+      operations: req.operations.map((o: any) => ({id: o.id, name: o.name, status: 'ok', moves: 8})),
+      seconds: 0.2,
+    }));
+
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      calls++;
+      const steps = calls == 1
+          ? [{type: 'function_call', id: 's1', name: 'set_setup', arguments: {name: 'Setup 2', upFaceId: 4, wcs: 'G55'}}]
+          : calls == 2
+              ? [{type: 'function_call', id: 's2', name: 'set_plan', arguments: {
+                name: 'Body',
+                operations: [
+                  {type: 'contour', name: 'Top contour', setup: 'Setup 1', toolNumber: 1},
+                  {type: 'pocket', name: 'Flip pocket', setup: 'Setup 2', toolNumber: 2, faceIds: [6]},
+                ],
+              }}]
+              : [{type: 'model_output', content: [{type: 'text', text: 'Ready.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `ipw${calls}`, steps})};
+    }) as any;
+
+    try {
+      mountCam();
+      const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+      const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+      Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+      Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+      fileInput.dispatchEvent(new Event('change'));
+      for (let i = 0; i < 3; i++) await flush();
+
+      const input = document.getElementById('cam-chat-input') as HTMLTextAreaElement;
+      input.value = 'Plan both sides';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 8; i++) await flush();
+
+      (document.getElementById('cam-tab-setup-2') as HTMLButtonElement).click();
+      (document.getElementById('cam-plan-generate') as HTMLButtonElement).click();
+      for (let i = 0; i < 4; i++) await flush();
+
+      expect(selectTabMock).toHaveBeenCalledWith(TAB_PROGRAM);
+      expect(loadGeneratedGCode).toHaveBeenCalledWith(
+          '/Body_Setup_2.nc', expect.stringContaining('G0 G55'), true, startStockBox);
+    } finally {
+      startSpy.mockRestore();
+      globalThis.fetch = origFetch;
+      mockEngine.generate = undefined;
     }
   });
 });

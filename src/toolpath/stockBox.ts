@@ -36,6 +36,12 @@ export const STOCK_COLORS = {
   floorDeep: [0.08, 0.24, 0.62] as [number, number, number],
 };
 
+/** A closed triangle mesh in work coordinates (3 floats per vertex, 3 indices per triangle, CCW from outside). */
+export interface StockStartMesh {
+  vert: Float32Array
+  tri: Uint32Array
+}
+
 /**
  * The raw stock, in work coordinates (mm): a box, or with `round` a cylinder standing on the
  * XY plane, inscribed in the box (diameter = x1 - x0 = y1 - y0); a tube when it also has `inner`.
@@ -59,6 +65,12 @@ export interface StockBox {
    * material from it up to `startTop`. Without it the material reaches down to `bottom`.
    */
   startBottom?: StockHeights
+  /**
+   * In-process stock ([R190], [R198]): the starting solid as a closed triangle mesh in work
+   * coordinates. `DexelSimulator` slices it vertically per column into disjoint solid Z intervals
+   * (so side holes, horizontal bores and overhangs stay open), and 2.5D layers intersect against it.
+   */
+  startMesh?: StockStartMesh
 }
 
 /**

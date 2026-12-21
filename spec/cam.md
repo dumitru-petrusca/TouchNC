@@ -467,21 +467,25 @@
     full `8000 mm³` stock and Setup 2's preview tooltip starts with `Starting from full stock: Setup 1
     could not be simulated`.
 - [R198] A setup's simulation starts from its starting solid placed in its frame: stock box = the
-  solid's bounding box within the placed stock's (round stock keeps its outline); the height grid
-  ([R56]), Dexel playback ([R158]) and loads ([R160]) start from its columns ([R209]), the layers
-  intersect their material with it. Its result, intersected with it, is the next setup's starting
-  solid: the layers' material, or the material below the grid's final surface (coarsened to at
-  most `512` points per side, keeping each block's highest point).
+  solid's bounding box within the placed stock's (round stock keeps its outline), carrying the
+  starting solid mesh (`startMesh`) along with its top/bottom surface grids (`startTop`,
+  `startBottom`); the height grid ([R56]) and loads ([R160]) start from its single-interval columns
+  ([R209]), Dexel playback ([R155], [R156], [R158]) slices `startMesh` vertically per column into
+  disjoint solid Z intervals (preserving side holes, horizontal bores and overhangs), and the layers
+  ([R55]) intersect their material with it. Its result, intersected with it, is the next setup's
+  starting solid: the layers' material, or the material below the grid's final surface (coarsened to
+  at most `512` points per side, keeping each block's highest point).
   - [E136] ([R198], [R189]): on a `40 × 20 × 10 mm` block with a tight box stock, Setup 1 tilted
     `Y 10°` starts from the turned `8000 mm³` block: stock box `41.13 × 20 × 16.79 mm`, its top
     surface `6 mm` or more lower at both ends than at its highest edge; a raster `1 mm` below the
     stock top removes only the block's highest edge (under `165 mm³`, not a `1 mm` layer of the box).
-- [R209] Starting-solid columns ([R198]): per grid point, from the solid's lowest to its highest
-  point on that vertical line (a tilted bottom or overhang underside bounds it; gaps between, e.g.
-  a sideways hole, count as present; points just outside the outline take their neighbours'
-  highest top and lowest bottom). Cuts below a bottom remove nothing and count no load; the grid's
-  mesh draws the bottoms as its underside (sides reach down to them; a point without material
-  beside one with material closes the mesh at that neighbour's bottom).
+- [R209] Starting-solid height-grid columns ([R198]): per grid point, from the solid's lowest to
+  its highest point on that vertical line (a tilted bottom or overhang underside bounds it; gaps
+  between, e.g. a sideways hole, count as present in the single-surface height grid, whereas Dexel
+  playback slices `startMesh` into multi-interval columns per [R155]; points just outside the
+  outline take their neighbours' highest top and lowest bottom). Cuts below a bottom remove nothing
+  and count no load; the grid's mesh draws the bottoms as its underside (sides reach down to them; a
+  point without material beside one with material closes the mesh at that neighbour's bottom).
   - [E148] ([R209], [R198], [R158]): on the tilted block of [E136], the bottoms rise with the turned
     block (one end at the stock box bottom, over `6 mm` higher at the other); the Dexel playback
     starts with `8000 mm³` (not columns down to the box bottom); a raster `1 mm` above the box

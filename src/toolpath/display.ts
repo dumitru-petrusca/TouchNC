@@ -78,6 +78,8 @@ class ToolPathDisplay {
   private lastMethod = ''
   private model?: GCodeModel
   private stock?: StockBox
+  /** In-process starting stock carried over from CAM Post ([R116], [R198]); cleared on SD load or clear(). */
+  private startStock?: StockBox
   /** Settings per file path, kept in memory while the app runs. */
   private perFile = new Map<string, FileSettings>()
   private current: FileSettings = newFileSettings()
@@ -280,11 +282,13 @@ class ToolPathDisplay {
 
   // ------------------------------------------------------------------ public API (used by ui/program.ts)
 
-  setGcodeFile(gCodeFile: GCodeFile) {
+  setGcodeFile(gCodeFile: GCodeFile, startStock?: StockBox) {
     this.gcodeFile = gCodeFile;
+    this.startStock = startStock;
     this.newFile = true;
-    // each file has its own settings: the ones entered for it before, or fresh guesses
-    let settings = this.perFile.get(gCodeFile.path);
+    // each file has its own settings: the ones entered for it before, or fresh guesses;
+    // a fresh CAM Post with in-process stock clears stale manual overrides for that path
+    let settings = startStock ? undefined : this.perFile.get(gCodeFile.path);
     if (!settings) {
       settings = newFileSettings();
       this.perFile.set(gCodeFile.path, settings);
@@ -362,11 +366,24 @@ class ToolPathDisplay {
     }
   }
 
+  /** True when the user manually overrode stock shape, dimensions, thickness, or origin in [U35]. */
+  private hasStockEdits(): boolean {
+    for (const key of this.edited) {
+      if (key != 'mode') {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private simulate() {
     const model = this.model!;
     const viewer = this.viewer!;
     this.preview.cancelSimulation();
-    const stock = model.hasCuts() ? resolveStock(model, this.overrides.stock) : undefined;
+    const useStartStock = !!this.startStock && !this.hasStockEdits();
+    const hasCuts = model.hasCuts()
+      || (useStartStock && this.startStock!.top > 0 && model.moves.some(m => Math.min(m.z0, m.z1) < this.startStock!.top - 1e-6));
+    const stock = hasCuts ? (useStartStock ? this.startStock! : resolveStock(model, this.overrides.stock)) : undefined;
     this.lastStock = stock;
     this.validate(model, stock);
     const choice = chooseSimulation(model, stock, this.edited.has('mode') ? this.overrides.mode : 'auto');
@@ -559,6 +576,7 @@ class ToolPathDisplay {
     this.simPanel.clear();
     jobBar().setModel(undefined);
     this.gcodeFile = undefined;
+    this.startStock = undefined;
     this.newFile = false;
     this.model = undefined;
     this.toolsModel = undefined;

@@ -27,7 +27,7 @@ import {
 import {emptyPlan, MachiningPlan, PlanEnvironment, setPlan, setSetup, setStock} from './machiningPlan';
 import {toolTypeFromName} from './camTools';
 import {evaluateSetup} from './camSetup';
-import {loadManifold} from '../toolpath/stockSim';
+import {loadManifold, simulateStock} from '../toolpath/stockSim';
 import {NativeIpw} from './native/nativeIpw';
 import {seedIpwFromStart, SolidRayCaster, solidTopNear} from './native/nativeStartSolid';
 import {DexelSimulator} from '../toolpath/dexelSim';
@@ -456,6 +456,72 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
     expect(rays.exit(5, 10, 10, 0, 0, 1)).toBe(0);             // on the top, facing out
     expect(rays.exit(5, 10, 1, 1, 0, 0)).toBeCloseTo(15, 6);   // sideways below the step
     expect(rays.exit(5, 10, 1, 0, 0, 1, 3)).toBe(3);           // capped
+  });
+
+  test('[E218] [R198] [R155] setupStart attaches startMesh so a Setup 1 through-hole stays open horizontally in Setup 2 Dexel and 2.5D simulation', async () => {
+    const model = blockModel(20, 20, 20);
+    let plan = emptyPlan(model);
+    plan = ok(setSetup(plan, {name: 'Setup 2', upAxis: '+X'}, env(model))).plan;
+    plan = ok(setPlan(plan, {name: 'Cross hole', operations: [
+      {type: 'contour', name: 'Through hole', setup: 'Setup 1', toolNumber: 1},
+      {type: 'contour', name: 'Top skim', setup: 'Setup 2', toolNumber: 2},
+    ]}, env(model))).plan;
+
+    // Setup 1 (+Z up) drills a Ø8 through-hole centered at the block center (0, 0) all the way through Z
+    jest.spyOn(engine, 'generateNativeRequest').mockImplementation(async req => {
+      if (req.setup.name == 'Setup 1') {
+        const gcode = [
+          '(TOOL T1 TYPE=FLAT D=8.000)',
+          'G21 G90 G54',
+          'M3 S12000',
+          'G0 Z5',
+          'G0 X0 Y0',
+          'G1 Z-22 F200',
+          'G0 Z5',
+          'M5',
+          'M30',
+        ].join('\n') + '\n';
+        return {ok: true, gcode, operations: req.operations.map(o => ({id: o.id, name: o.name, status: 'ok' as const, moves: 4}))};
+      }
+      const gcode = [
+        '(TOOL T2 TYPE=FLAT D=3.000)',
+        'G21 G90 G55',
+        'M3 S12000',
+        'G0 Z5',
+        'G0 X-5 Y0',
+        'G1 Z-1 F200',
+        'G1 X5 Y0 F600',
+        'G0 Z5',
+        'M5',
+        'M30',
+      ].join('\n') + '\n';
+      return {ok: true, gcode, operations: req.operations.map(o => ({id: o.id, name: o.name, status: 'ok' as const, moves: 4}))};
+    });
+
+    // Setup 1's vertical Ø8 through-hole becomes a horizontal side bore along Setup 2's axis!
+    const start = await setupStart(plan, model, bytes, 'Setup 2');
+    expect(start.plain).toBe(false);
+    expect(start.stockBox.startMesh).toBeDefined();
+    expect(start.stockBox.startMesh!.tri.length).toBeGreaterThan(0);
+    expect(start.stockBox.startTop).toBeDefined();
+    expect(start.stockBox.startBottom).toBeDefined();
+
+    const expectedVol = 20 * 20 * 20 - Math.PI * 4 * 4 * 20;  // ~6994.7 mm^3
+    const empty = buildModel('G21 G90\nG0 Z5\n', new Coordinate(0, 0, 5));
+    const dexel = new DexelSimulator(empty, start.stockBox, {cellSize: 0.5});
+    // Center column passes straight across the horizontal Ø8 bore -> 2 disjoint intervals (floor & roof around the bore)
+    const cx = (start.stockBox.x0 + start.stockBox.x1) / 2;
+    const cy = (start.stockBox.y0 + start.stockBox.y1) / 2;
+    const centerIntervals = dexel.columnIntervalsAt(cx, cy);
+    expect(centerIntervals).toHaveLength(2);
+    expect(centerIntervals[1][0] - centerIntervals[0][1]).toBeCloseTo(8, 0);  // Ø8 bore opening
+    expect(Math.abs(dexel.remainingVolume() - expectedVol)).toBeLessThan(120);
+
+    // 2.5D simulateStock without explicit options.start also honors stockBox.startMesh automatically
+    const skim = buildModel('(TOOL T2 TYPE=FLAT D=3)\nG21 G90\nG0 Z5\nG0 X-5 Y0\nG1 Z-1 F200\nG1 X5 Y0 F600\nG0 Z5\nM30\n', new Coordinate(0, 0, 5));
+    const layers = await simulateStock(skim, start.stockBox);
+    expect(layers.volume + layers.removedVolume).toBeCloseTo(expectedVol, -1);
+    expect(layers.volume).toBeLessThan(expectedVol);
   });
 });
 

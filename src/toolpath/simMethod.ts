@@ -69,7 +69,8 @@ export function jobStats(model: GCodeModel, top = 0): JobStats {
 }
 
 export function chooseSimulation(model: GCodeModel, stock: StockBox | undefined, mode: SimMode = 'auto'): SimChoice {
-  if (!model.hasCuts() || !stock) {
+  const hasCuts = model.hasCuts() || (!!stock && stock.top > 0 && model.moves.some(m => Math.min(m.z0, m.z1) < stock.top - 1e-6));
+  if (!hasCuts || !stock) {
     return {method: 'unsupported', reason: 'no cuts below Z0 (Z0 must be the top of the stock)'};
   }
   if (model.usesRotaryAxes) {

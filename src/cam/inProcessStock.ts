@@ -541,7 +541,7 @@ export async function setupStart(
     const mesh = meshOfManifold(work);
     return {
       setupName, key: start.key, plain: false,
-      stockBox: {...box, startTop: topHeights(mesh, box), startBottom: bottomHeights(mesh, box)},
+      stockBox: {...box, startTop: topHeights(mesh, box), startBottom: bottomHeights(mesh, box), startMesh: mesh},
       work: mesh,
       request: {setupName: setup.name, key: start.key, workStockBounds: boundsOf(box), mesh},
       ...(start.message ? {message: start.message} : {}),

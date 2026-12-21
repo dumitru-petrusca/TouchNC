@@ -147,9 +147,15 @@
   magenta tool marker (`#d400d4`) tracks live work position using the program's last tool profile.
 - [R54] When no `(STOCK ...)` comment is present, TouchNC guesses a {StockBox} from cut bounds
   (checking edge-0 and symmetric-0 origins, snapping within `0.3` mm to whole mm or `1/16"` in
-  `G20`, thickness `max(depth * 1.5, depth + 3)`). [U35] lets the user override stock shape (`Box`,
-  `Cylinder`, `Tube`), dimensions, thickness, box origin, and simulation mode (`2.5D` / `3D`), or
-  `Reset` to defaults; overrides persist in memory per file path for the session ([X7]).
+  `G20`, thickness `max(depth * 1.5, depth + 3)`). When a program is loaded via CAM `Post` ([R116])
+  with a non-plain in-process starting solid ([R190], [R198]), the Program tab uses that carried
+  starting {StockBox} (including `startMesh`, `startTop` and `startBottom`) for static simulation
+  ([R55], [R56]), live Dexel playback ([R156]), passive live carving ([R157]) and validation until
+  the user edits stock shape, dimensions or origin in [U35] (toggling simulation mode `2.5D`/`3D`
+  keeps it, `Reset` restores it) or loads a regular SD file ([R40]) or clears the program. [U35]
+  lets the user override stock shape (`Box`, `Cylinder`, `Tube`), dimensions, thickness, box
+  origin, and simulation mode (`2.5D` / `3D`), or `Reset` to defaults; overrides persist in memory
+  per file path for the session ([X7]).
 - [R55] Simulation method selection chooses `unsupported` when there are no cuts below `Z0`, rotary
   axes (`A`/`B`/`C`) are used, or 3D grid cell size would exceed `1.0` mm; it chooses `layers`
   (2.5D) for any program with a {NarrowNeckTool} ([R93]); otherwise `grid` (3D) for non-flat tools
@@ -216,12 +222,22 @@
   `32×32`-column spatial tiles (capped at `500,000` columns, cell size `0.08`–`1.0` mm) of sorted
   solid Z intervals, supporting `flat`, `ball`, `bull`, `v`, tapered and {NarrowNeckTool} cutters
   across linear and exact XY arc moves, re-meshing only dirty tiles with [P4] colours and `3×3`
-  Sobel-smoothed curved wall and slope normals. Stepping backward restores the latest cached
-  operation-start snapshot (or uncut stock) and replays forward.
+  Sobel-smoothed curved wall and slope normals. When {StockBox} carries an in-process starting solid
+  mesh (`startMesh`, [R198]), the simulator slices the closed mesh vertically at each column centre
+  into `0`, `1` or multiple disjoint solid Z intervals clamped to `[bottom, top]` (caching the
+  initial columns once so `reset()` and backward scrubbing are instant), keeping side holes,
+  horizontal bores and overhangs from earlier setups open at `t = 0` and during cutting. Stepping
+  backward restores the latest cached operation-start snapshot (or initial stock) and replays
+  forward.
   - [E87] ([R155]): Woodruff `Ø20` `FL=3` `SD=8` cutting `Z-7` after a `Ø10` `Z-4` entry slot → side
     columns retain two disjoint solid Z intervals with an undercut ceiling at `Z-4`.
   - [E88] ([R155]): stepping a single short move dirties only the 1–4 spatial tiles touched by the
     cutter footprint rather than re-meshing the full grid.
+  - [E218] ([R155], [R198]): a `40 × 20 × 20 mm` starting solid mesh with a horizontal through-hole
+    spanning `Z-12` to `Z-6` initializes columns over the bore with two disjoint solid intervals
+    `[-20, -12]` and `[-6, 0]` at `t = 0`, renders internal ceiling (`-Z`) and bore wall triangles,
+    preserves the bore while cutting above it, and restores the exact multi-interval state on
+    `reset()`.
 - [R156] On [U25], when a loaded {GCodeModel} has cuts and supported stock, [U71] overlays the
   bottom of [U30] with Play/Pause (`#sim-play`), Prev/Next Op (`#sim-prev-op`, `#sim-next-op`),
   Speed (`#sim-speed`: `1×`, `2×`, `5×`, `10×`, `25×`, `50×`, default `10×`), scrub slider

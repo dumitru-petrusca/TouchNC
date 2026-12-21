@@ -54,8 +54,10 @@
   tool table ({tools}) on success with the generated program's tools and structured parameters
   (emptying unused slots, saving `tools.json` per [R122], and clearing all length measurements). On
   success, TouchNC loads the generated program in memory into the `Program` tab ([R40]) for 3D
-  preview, stock simulation and program check — never saving to SD or running automatically ([I1]);
-  pressing `Run` uploads it to the SD card first before sending `$sd/run=`.
+  preview, stock simulation and program check — passing the setup's in-process starting {StockBox}
+  ([R190], [R198], [R54]) when the setup does not start from the plain placed stock — never saving
+  to SD or running automatically ([I1]); pressing `Run` uploads it to the SD card first before
+  sending `$sd/run=`.
   Timing: generation runs in the renderer (milliseconds to a few hundred ms per operation); the
   button shows `Generating…` while in flight.
   Order: the active setup's operations emit in plan order, in its coordinates and work offset.
@@ -69,6 +71,10 @@
     both: with `Setup 2` active, `Generate G-code` sends only Setup 2's operations and tools, loads
     `/Body_Setup_2.nc` starting `G0 G55 …` and ending `M5` / `M30`; generating both setups' operations
     in one request is refused (no concatenated program); a single-setup plan keeps `/<plan>.nc`.
+  - [E219] ([R116], [R198], [R54]): posting Setup 2 with an in-process starting solid passes Setup
+    2's starting {StockBox} (with `startMesh`, `startTop`, `startBottom`) into `Program` so both
+    static stock simulation and `SimPlayer` start from the solid left by Setup 1; opening a regular
+    SD file clears the in-process stock override.
 - [R225] While {connectionStatus} is not `CONNECTED` ([R220]), `Generate G-code` ([R116]) generates
   from the cached tool table ([R223]) without reading or replacing the controller's tool table: no
   [M23] prompt, and [M33] is logged when the table would have been replaced. On success the

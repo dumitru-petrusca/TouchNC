@@ -276,4 +276,118 @@ describe('DexelSimulator [R155]', () => {
     // Actual cut at (-8, -10) is carved to Z=-2
     expect(sim.columnIntervalsAt(-8, -10)[0][1]).toBeCloseTo(-2, 1);
   });
+
+  test('[E218] [R155] [R198] startMesh slices a horizontal through-hole into multi-interval columns at t=0, renders ceilings/walls, cuts cleanly, and restores on reset', () => {
+    // Closed CCW-outward 40x20x20 block [0,40]x[0,20]x[-20,0] with a horizontal through-hole along X: y=[6,14], z=[-12,-6]
+    const vert: number[] = [];
+    const tri: number[] = [];
+    const quad = (a: [number, number, number], b: [number, number, number], c: [number, number, number], d: [number, number, number]) => {
+      const base = vert.length / 3;
+      vert.push(...a, ...b, ...c, ...d);
+      tri.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    // Outer horizontal faces
+    quad([0, 0, 0], [40, 0, 0], [40, 20, 0], [0, 20, 0]);              // top (+Z)
+    quad([0, 0, -20], [0, 20, -20], [40, 20, -20], [40, 0, -20]);      // bottom (-Z)
+    // Outer vertical walls
+    quad([0, 0, -20], [40, 0, -20], [40, 0, 0], [0, 0, 0]);            // front (-Y)
+    quad([0, 20, -20], [0, 20, 0], [40, 20, 0], [40, 20, -20]);        // back (+Y)
+    // Horizontal through-hole interior faces (normals point into the void)
+    quad([0, 6, -12], [40, 6, -12], [40, 14, -12], [0, 14, -12]);      // bore floor (+Z)
+    quad([0, 6, -6], [0, 14, -6], [40, 14, -6], [40, 6, -6]);          // bore ceiling (-Z)
+    quad([0, 6, -12], [0, 6, -6], [40, 6, -6], [40, 6, -12]);          // bore front wall (+Y)
+    quad([0, 14, -12], [40, 14, -12], [40, 14, -6], [0, 14, -6]);      // bore back wall (-Y)
+
+    const stock: StockBox = {
+      x0: 0, y0: 0, x1: 40, y1: 20, top: 0, bottom: -20,
+      startMesh: {vert: new Float32Array(vert), tri: new Uint32Array(tri)},
+    };
+    const gcode = [
+      'G21 G90',
+      '(TOOL T1 TYPE=FLAT D=6)',
+      '(OP Skim)',
+      'G0 X10 Y10 Z5',
+      'G1 Z-3 F200',
+      'G1 X30 Y10 F600',
+      'G0 Z5',
+      '(OP Breakthrough)',
+      'G0 X20 Y10 Z5',
+      'G1 Z-10 F200',
+      'G0 Z5',
+      'M30',
+    ].join('\n');
+    const model = buildModel(gcode, ORIGIN);
+    // Use cellSize=1 so column centers land at half-integers AND diagonal edges of quads are exercised
+    const sim = new DexelSimulator(model, stock, {cellSize: 1});
+
+    const expectedVol = 40 * 20 * 20 - 40 * 8 * 6;  // 14080 mm^3
+    expect(sim.remainingVolume()).toBeCloseTo(expectedVol, 0);
+
+    // At t=0: columns over the horizontal bore have TWO disjoint solid intervals; outside have ONE
+    expect(sim.columnIntervalsAt(20.5, 10.5)).toEqual([[-20, -12], [-6, 0]]);
+    expect(sim.columnIntervalsAt(20.5, 2.5)).toEqual([[-20, 0]]);
+    expect(sim.columnIntervalsAt(20.5, 17.5)).toEqual([[-20, 0]]);
+
+    // Mesh at t=0 must emit bore ceiling (-Z at z=-6, wall colour), bore floor (+Z at z=-12), and bore walls
+    const tiles = sim.flushDirtyTiles();
+    let ceilings = 0, boreFloors = 0, boreWalls = 0;
+    for (const tile of tiles) {
+      for (let v = 0; v < tile.positions.length / 3; v++) {
+        const y = tile.positions[3 * v + 1], z = tile.positions[3 * v + 2];
+        const ny = tile.normals[3 * v + 1], nz = tile.normals[3 * v + 2];
+        if (nz < -0.9 && Math.abs(z - (-6)) < 0.01) {
+          expect(tile.colors[3 * v]).toBeCloseTo(STOCK_COLORS.wall[0], 3);
+          ceilings++;
+        }
+        if (nz > 0.9 && Math.abs(z - (-12)) < 0.01) boreFloors++;
+        if (Math.abs(ny) > 0.9 && (Math.abs(y - 6) < 0.01 || Math.abs(y - 14) < 0.01) && z >= -12.01 && z <= -5.99) boreWalls++;
+      }
+    }
+    expect(ceilings).toBeGreaterThan(0);
+    expect(boreFloors).toBeGreaterThan(0);
+    expect(boreWalls).toBeGreaterThan(0);
+
+    // After Op 1 (skim to Z-3 above the bore): bore stays open and upper interval trims to [-6, -3]
+    const op2Start = sim.opStartTimeSec(1);
+    sim.stepToTime(op2Start);
+    expect(sim.columnIntervalsAt(20.5, 10.5)).toEqual([[-20, -12], [-6, -3]]);
+    expect(sim.columnIntervalsAt(15.5, 10.5)).toEqual([[-20, -12], [-6, -3]]);
+
+    // After Op 2 (plunge to Z-10 at X20 Y10): upper ceiling breaks through into the bore, leaving only [-20, -12]
+    sim.stepToTime(sim.totalTimeSec);
+    expect(sim.columnIntervalsAt(20.5, 10.5)).toEqual([[-20, -12]]);
+    expect(sim.columnIntervalsAt(10.5, 10.5)).toEqual([[-20, -12], [-6, -3]]);  // away from X20 plunge, ceiling intact
+
+    // Scrubbing back to t=0 and reset() restore the exact initial multi-interval state and volume
+    sim.stepToTime(0);
+    expect(sim.columnIntervalsAt(20.5, 10.5)).toEqual([[-20, -12], [-6, 0]]);
+    expect(sim.remainingVolume()).toBeCloseTo(expectedVol, 0);
+
+    sim.stepToTime(sim.totalTimeSec);
+    sim.reset();
+    expect(sim.columnIntervalsAt(20.5, 10.5)).toEqual([[-20, -12], [-6, 0]]);
+    expect(sim.remainingVolume()).toBeCloseTo(expectedVol, 0);
+  });
+
+  test('[R155] startMesh slicing is watertight when column centers land directly on shared triangle edges and vertices', () => {
+    // 10x10x10 cube [0,10]x[0,10]x[-10,0] with cellSize=0.5 -> column centers at 0.25, 0.75, ...
+    // Split top & bottom along diagonal y = x (which passes directly through EVERY (k+0.25, k+0.25) center!)
+    const vert = new Float32Array([
+      0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0,       // top (z=0)
+      0, 0, -10, 10, 0, -10, 10, 10, -10, 0, 10, -10, // bottom (z=-10)
+    ]);
+    const tri = new Uint32Array([
+      0, 1, 2, 0, 2, 3,  // top (+Z), shared diagonal 0->2 (y = x)
+      4, 6, 5, 4, 7, 6,  // bottom (-Z), shared diagonal 4->6 (y = x)
+    ]);
+    const stock: StockBox = {x0: 0, y0: 0, x1: 10, y1: 10, top: 0, bottom: -10, startMesh: {vert, tri}};
+    const sim = new DexelSimulator(buildModel('G21 G90\nG0 Z5\n', ORIGIN), stock, {cellSize: 0.5});
+    // Every single column (including all 20 diagonal columns directly on the shared edge!) must have [-10, 0]
+    for (let j = 0; j < sim.ny; j++) {
+      for (let i = 0; i < sim.nx; i++) {
+        expect(sim.columnIntervals(i, j)).toEqual([[-10, 0]]);
+      }
+    }
+    expect(sim.remainingVolume()).toBeCloseTo(1000, 3);
+  });
 });

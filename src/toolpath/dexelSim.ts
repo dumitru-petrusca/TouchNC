@@ -1,5 +1,5 @@
 import {GCodeModel, Move, MoveKind, Tool} from './gcodeModel';
-import {STOCK_COLORS, StockBox, stockBottomAt, stockTopAt} from './stockBox';
+import {STOCK_COLORS, StockBox, StockStartMesh, stockBottomAt, stockTopAt} from './stockBox';
 import {DEFAULT_RAPID, estimateJobTime, JobTime, RapidRates} from './jobTime';
 
 /**
@@ -107,6 +107,10 @@ export class DexelSimulator {
   private readonly zHi: Float32Array
   /** Columns with >= 2 disjoint solid intervals: sorted pairs [a0, a1, b0, b1, ...]. */
   private readonly extra = new Map<number, number[]>()
+  /** Cached initial column geometry at t = 0 so `reset()` and backward scrubbing are instant. */
+  private readonly initZLo: Float32Array
+  private readonly initZHi: Float32Array
+  private readonly initExtra = new Map<number, number[]>()
   private readonly tileDirty: Uint8Array
   private readonly maxDepth: number
   private readonly opStartMoves: Set<number>
@@ -141,8 +145,10 @@ export class DexelSimulator {
     this.mask = new Uint8Array(n);
     this.zLo = new Float32Array(n);
     this.zHi = new Float32Array(n);
+    this.initZLo = new Float32Array(n);
+    this.initZHi = new Float32Array(n);
 
-    // Precompute stock mask (box, cylinder, or hollow tube)
+    // Precompute stock mask (box, cylinder, or hollow tube) and initial Z intervals
     if (stock.round) {
       const rOuter = (stock.x1 - stock.x0) / 2;
       const rInner = Math.min((stock.inner ?? 0) / 2, rOuter * 0.999);
@@ -164,6 +170,8 @@ export class DexelSimulator {
       this.mask.fill(1);
     }
 
+    this.initStockColumns();
+
     const deepest = model.hasCuts() ? Math.max(stock.bottom, model.cutBounds.min[2]) : stock.bottom;
     this.maxDepth = Math.max(1, stock.top - deepest);
 
@@ -177,9 +185,13 @@ export class DexelSimulator {
     this.reset();
   }
 
-  /** Resets stock to uncut raw geometry and rewinds cursor to t = 0. */
-  reset() {
-    const {top, bottom, startTop} = this.stock;
+  /** Precomputes initial column intervals (from `startMesh`, `startTop`/`startBottom`, or raw box). */
+  private initStockColumns() {
+    const {top, bottom, startMesh, startTop} = this.stock;
+    if (startMesh && startMesh.tri.length >= 3) {
+      this.initFromStartMesh(startMesh);
+      return;
+    }
     const n = this.nx * this.ny;
     for (let idx = 0; idx < n; idx++) {
       let lo = bottom, hi = top;
@@ -192,10 +204,214 @@ export class DexelSimulator {
           this.mask[idx] = 0;  // no material in this column
         }
       }
-      this.zLo[idx] = this.mask[idx] ? lo : bottom;
-      this.zHi[idx] = this.mask[idx] ? hi : bottom;
+      this.initZLo[idx] = this.mask[idx] ? lo : bottom;
+      this.initZHi[idx] = this.mask[idx] ? hi : bottom;
     }
+  }
+
+  /**
+   * Slices a closed starting-solid triangle mesh vertically at every column center (x, y) into
+   * disjoint solid Z intervals clamped to [bottom, top], using canonical top-left half-open edge
+   * evaluation so shared edges and vertices never double-count or drop intersections ([R155], [R198]).
+   */
+  private initFromStartMesh(mesh: StockStartMesh) {
+    const {x0, y0, top, bottom} = this.stock;
+    const {nx, ny, dx, dy} = this;
+    const n = nx * ny;
+    const count = new Uint8Array(n);
+    const hit0 = new Float32Array(n);
+    const hit1 = new Float32Array(n);
+    const dir0 = new Int8Array(n);
+    const dir1 = new Int8Array(n);
+    const overflow = new Map<number, number[]>();
+
+    const V = mesh.vert;
+    const T = mesh.tri;
+    for (let t = 0; t < T.length; t += 3) {
+      const a = 3 * T[t], b = 3 * T[t + 1], c = 3 * T[t + 2];
+      const ax = V[a], ay = V[a + 1], az = V[a + 2];
+      const bx = V[b], by = V[b + 1], bz = V[b + 2];
+      const cx = V[c], cy = V[c + 1], cz = V[c + 2];
+      const det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+      if (Math.abs(det) <= 1e-12) {
+        continue;  // vertical or degenerate in XY
+      }
+      const dir = det > 0 ? 1 : -1;
+      let p0x = ax, p0y = ay, p0z = az;
+      let p1x = bx, p1y = by, p1z = bz;
+      let p2x = cx, p2y = cy, p2z = cz;
+      let area2 = det;
+      if (area2 < 0) {
+        p1x = cx; p1y = cy; p1z = cz;
+        p2x = bx; p2y = by; p2z = bz;
+        area2 = -det;
+      }
+      const invArea2 = 1 / area2;
+
+      const minX = Math.min(p0x, p1x, p2x), maxX = Math.max(p0x, p1x, p2x);
+      const minY = Math.min(p0y, p1y, p2y), maxY = Math.max(p0y, p1y, p2y);
+      const i0 = Math.max(0, Math.floor((minX - x0) / dx - 0.5));
+      const i1 = Math.min(nx - 1, Math.ceil((maxX - x0) / dx - 0.5));
+      const j0 = Math.max(0, Math.floor((minY - y0) / dy - 0.5));
+      const j1 = Math.min(ny - 1, Math.ceil((maxY - y0) / dy - 0.5));
+      if (i0 > i1 || j0 > j1) {
+        continue;
+      }
+
+      // Canonical endpoint order (P < Q) for each CCW edge so adjacent triangles evaluate identical floats
+      const tl0 = p0y > p1y || (p0y == p1y && p0x > p1x);
+      const e0x = tl0 ? p1x : p0x, e0y = tl0 ? p1y : p0y;
+      const e0dx = (tl0 ? p0x : p1x) - e0x, e0dy = (tl0 ? p0y : p1y) - e0y;
+
+      const tl1 = p1y > p2y || (p1y == p2y && p1x > p2x);
+      const e1x = tl1 ? p2x : p1x, e1y = tl1 ? p2y : p1y;
+      const e1dx = (tl1 ? p1x : p2x) - e1x, e1dy = (tl1 ? p1y : p2y) - e1y;
+
+      const tl2 = p2y > p0y || (p2y == p0y && p2x > p0x);
+      const e2x = tl2 ? p0x : p2x, e2y = tl2 ? p0y : p2y;
+      const e2dx = (tl2 ? p2x : p0x) - e2x, e2dy = (tl2 ? p2y : p0y) - e2y;
+
+      for (let j = j0; j <= j1; j++) {
+        const py = y0 + (j + 0.5) * dy;
+        const row = j * nx;
+        for (let i = i0; i <= i1; i++) {
+          const idx = row + i;
+          if (!this.mask[idx]) {
+            continue;
+          }
+          const px = x0 + (i + 0.5) * dx;
+          const c0 = e0dx * (py - e0y) - e0dy * (px - e0x);
+          if (tl0 ? c0 > 0 : c0 <= 0) {
+            continue;
+          }
+          const c1 = e1dx * (py - e1y) - e1dy * (px - e1x);
+          if (tl1 ? c1 > 0 : c1 <= 0) {
+            continue;
+          }
+          const c2 = e2dx * (py - e2y) - e2dy * (px - e2x);
+          if (tl2 ? c2 > 0 : c2 <= 0) {
+            continue;
+          }
+          const E0 = tl0 ? -c0 : c0;
+          const E1 = tl1 ? -c1 : c1;
+          const E2 = tl2 ? -c2 : c2;
+          const z = (E1 * p0z + E2 * p1z + E0 * p2z) * invArea2;
+
+          const cnt = count[idx];
+          if (cnt == 0) {
+            hit0[idx] = z;
+            dir0[idx] = dir;
+            count[idx] = 1;
+          } else if (cnt == 1) {
+            hit1[idx] = z;
+            dir1[idx] = dir;
+            count[idx] = 2;
+          } else if (cnt == 2) {
+            overflow.set(idx, [hit0[idx], dir0[idx], hit1[idx], dir1[idx], z, dir]);
+            count[idx] = 3;
+          } else {
+            overflow.get(idx)!.push(z, dir);
+          }
+        }
+      }
+    }
+
+    for (let idx = 0; idx < n; idx++) {
+      if (!this.mask[idx]) {
+        this.initZLo[idx] = bottom;
+        this.initZHi[idx] = bottom;
+        continue;
+      }
+      const cnt = count[idx];
+      if (cnt == 2) {
+        let a0 = hit0[idx], a1 = hit1[idx];
+        if (a0 > a1) {
+          const tmp = a0; a0 = a1; a1 = tmp;
+        }
+        a0 = Math.max(bottom, Math.min(top, a0));
+        a1 = Math.max(bottom, Math.min(top, a1));
+        if (a1 > a0 + MIN_INTERVAL) {
+          this.initZLo[idx] = a0;
+          this.initZHi[idx] = a1;
+        } else {
+          this.mask[idx] = 0;
+          this.initZLo[idx] = bottom;
+          this.initZHi[idx] = bottom;
+        }
+        continue;
+      }
+      if (cnt < 2) {
+        this.mask[idx] = 0;
+        this.initZLo[idx] = bottom;
+        this.initZHi[idx] = bottom;
+        continue;
+      }
+
+      // 3+ intersections: sort, pair (with face-normal fallback if odd), clamp and merge touching intervals
+      const raw = overflow.get(idx)!;
+      const m = raw.length >> 1;
+      const pairs: Array<[number, number]> = new Array(m);
+      for (let k = 0; k < m; k++) {
+        pairs[k] = [raw[2 * k], raw[2 * k + 1]];
+      }
+      pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+      const merged: number[] = [];
+      const pushInterval = (lo: number, hi: number) => {
+        const a = Math.max(bottom, Math.min(top, lo));
+        const b = Math.max(bottom, Math.min(top, hi));
+        if (b <= a + MIN_INTERVAL) {
+          return;
+        }
+        if (merged.length >= 2 && a <= merged[merged.length - 1] + MIN_INTERVAL) {
+          if (b > merged[merged.length - 1]) {
+            merged[merged.length - 1] = b;
+          }
+        } else {
+          merged.push(a, b);
+        }
+      };
+      if ((m & 1) == 0) {
+        for (let k = 0; k < m; k += 2) {
+          pushInterval(pairs[k][0], pairs[k + 1][0]);
+        }
+      } else {
+        let depth = 0, segStart = 0;
+        for (let k = 0; k < m; k++) {
+          if (pairs[k][1] < 0) {
+            if (depth == 0) {
+              segStart = pairs[k][0];
+            }
+            depth++;
+          } else if (depth > 0) {
+            depth--;
+            if (depth == 0) {
+              pushInterval(segStart, pairs[k][0]);
+            }
+          }
+        }
+      }
+
+      if (merged.length == 0) {
+        this.mask[idx] = 0;
+        this.initZLo[idx] = bottom;
+        this.initZHi[idx] = bottom;
+      } else if (merged.length == 2) {
+        this.initZLo[idx] = merged[0];
+        this.initZHi[idx] = merged[1];
+      } else {
+        this.initZLo[idx] = merged[0];
+        this.initZHi[idx] = merged[merged.length - 1];
+        this.initExtra.set(idx, merged);
+      }
+    }
+  }
+
+  /** Resets stock to initial geometry (raw or sliced in-process starting solid) and rewinds cursor to t = 0. */
+  reset() {
+    this.zLo.set(this.initZLo);
+    this.zHi.set(this.initZHi);
     this.extra.clear();
+    this.initExtra.forEach((v, k) => this.extra.set(k, v.slice()));
     this.tileDirty.fill(1);
     this.currentMoveIndex = 0;
     this.currentMoveT = 0;

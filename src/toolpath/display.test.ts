@@ -1266,3 +1266,66 @@ describe('cutting load chart and hot spots [R165] [R166] [R167]', () => {
     expect(dialog.textContent).toContain('No cutting load');
   });
 });
+
+describe('in-process starting stock carried over from CAM Post [R54] [R116] [R198]', () => {
+  const IN_PROCESS_STOCK = {
+    x0: 0, y0: 0, x1: 40, y1: 20, top: 0, bottom: -10,
+    startTop: {x0: 0, y0: 0, cell: 10, nx: 5, ny: 3, z: new Float32Array(15).fill(0)},
+    startBottom: {x0: 0, y0: 0, cell: 10, nx: 5, ny: 3, z: new Float32Array(15).fill(-10)},
+    startMesh: {
+      vert: new Float32Array([0, 0, 0, 40, 0, 0, 40, 20, 0, 0, 20, 0, 0, 0, -10, 40, 0, -10, 40, 20, -10, 0, 20, -10]),
+      tri: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6]),
+    },
+  };
+
+  test('[E219] [R54] [R116] [R198] setGcodeFile with startStock drives static simulation and SimPlayer, survives mode toggle, yields to stock edits, restores on Reset, and clears on SD load', async () => {
+    const l = load();
+    l.display.setGcodeFile(file('/Body_Setup_2.nc', CLEAN), IN_PROCESS_STOCK);
+    const root: HTMLElement = l.display.element('preview');
+    document.body.appendChild(root);
+    const bar: HTMLElement = l.display.toolbar();
+    document.body.appendChild(bar);
+    await jest.advanceTimersByTimeAsync(20);
+    await runSimulation();
+
+    const viewer = mockViewers[mockViewers.length - 1];
+    expect(mockSimulateStock).toHaveBeenCalledTimes(1);
+    expect(mockSimulateStock.mock.calls[0][1]).toBe(IN_PROCESS_STOCK);
+    expect(lastStock(viewer)).toBe(IN_PROCESS_STOCK);
+
+    // Live Dexel playback uses the carried-over in-process StockBox (including startMesh)
+    l.display.simPlayer().play();
+    expect(l.display.simPlayer().simulator!.stock).toBe(IN_PROCESS_STOCK);
+    l.display.simPlayer().stop();
+
+    // Toggling simulation mode (2.5D -> 3D) in Settings keeps the in-process stock (background loads used it too)
+    mockSimulateGrid.mockClear();
+    buttonByTitle(bar, 'Stock and simulation settings').click();
+    buttonByText(settingsRows().get('Simulation')!, '3D').click();
+    await runSimulation();
+    expect(mockSimulateGrid).toHaveBeenCalledTimes(1);
+    expect(mockSimulateGrid.mock.calls[0][1]).toBe(IN_PROCESS_STOCK);
+
+    // Manually editing a stock dimension (Thickness) overrides the in-process stock with a plain resolved stock
+    settingsRows().get('Thickness (Z)')!.click();
+    mockNumpad.last.set('25');
+    await runSimulation();
+    const editedStock = mockSimulateGrid.mock.calls[mockSimulateGrid.mock.calls.length - 1][1];
+    expect(editedStock).not.toBe(IN_PROCESS_STOCK);
+    expect(editedStock.startMesh).toBeUndefined();
+    expect(editedStock.top - editedStock.bottom).toBeCloseTo(25, 3);
+
+    // Clicking Reset restores the carried-over in-process stock for this posted setup
+    buttonByText(settingsDialog()!, 'Reset').click();
+    await runSimulation();
+    expect(mockSimulateStock.mock.calls[mockSimulateStock.mock.calls.length - 1][1]).toBe(IN_PROCESS_STOCK);
+
+    // Opening a regular SD file clears the in-process stock override completely
+    l.display.setGcodeFile(file('/sd-job.nc', CLEAN));
+    l.display.showToolPath(new l.bus.Coordinate(0, 0, 0));
+    await runSimulation();
+    const sdStock = mockSimulateStock.mock.calls[mockSimulateStock.mock.calls.length - 1][1];
+    expect(sdStock).not.toBe(IN_PROCESS_STOCK);
+    expect(sdStock.startMesh).toBeUndefined();
+  });
+});

@@ -122,7 +122,11 @@ export class SimPlayer {
   }
 
   private hasCuttableModel(): boolean {
-    return !!this.model && !!this.stock && this.model.moves.length > 0 && this.model.hasCuts() && !this.model.usesRotaryAxes;
+    if (!this.model || !this.stock || this.model.moves.length == 0 || this.model.usesRotaryAxes) {
+      return false;
+    }
+    return this.model.hasCuts()
+      || (this.stock.top > 0 && this.model.moves.some(m => Math.min(m.z0, m.z1) < this.stock!.top - 1e-6));
   }
 
   private canSimulate(): boolean {

@@ -713,4 +713,25 @@ describe('tool path panel', () => {
     setState('Idle');
     expect(ctx.modal.isMmMode()).toBe(true);
   });
+
+  test('[E219] [R116] [R54] loadGeneratedGCode forwards in-process startStock to display and loadGCodeFile clears it', async () => {
+    const startStock = {
+      x0: 0, y0: 0, x1: 40, y1: 20, top: 0, bottom: -10,
+      startMesh: {vert: new Float32Array(9), tri: new Uint32Array([0, 1, 2])},
+    };
+    ctx.program.loadGeneratedGCode('/Body_Setup_2.nc', 'G21\nG0 Z5\nG1 Z-2 F200\nM30\n', true, startStock);
+    expect(ctx.display.setGcodeFile).toHaveBeenLastCalledWith(expect.objectContaining({path: '/Body_Setup_2.nc'}), startStock);
+
+    // Opening a regular SD G-code file calls setGcodeFile with no startStock override
+    globalThis.fetch = jest.fn(() => Promise.resolve({
+      ok: true, status: 200, statusText: 'OK', text: () => Promise.resolve('G21\nG0 Z5\nM30\n'),
+    })) as any;
+    ctx.display.setGcodeFile.mockClear();
+    ctx.program.loadGCodeFile(new FSFile('part.nc', '/part.nc', 20, false));
+    await flush();
+    await flush();
+    expect(ctx.display.setGcodeFile).toHaveBeenCalledTimes(1);
+    expect(ctx.display.setGcodeFile.mock.calls[0]).toHaveLength(1);
+    expect(ctx.display.setGcodeFile.mock.calls[0][0].path).toBe('/part.nc');
+  });
 });
