@@ -171,6 +171,13 @@
     `Add T1: 6mm ball 2FL`; tapping `Apply` sends `$T1=6mm ball 2FL,0` (and saves any structured
     parameters to `tools.json`) and the agent receives `{ status: "applied", number: 1 }`; tapping
     `Cancel` sends nothing and returns `{ status: "cancelled" }`.
+- [R263] (planned) The CAM assistant's tool tools ([R104], [R105]) include `stickoutMm` and
+  `holderId` on `get_tool_table`, `add_tool` and `update_tool`, and expose `list_tool_holders`
+  (returning predefined and custom holder profiles from [R258]) so the assistant can inspect holder
+  clearances and resolve holder collisions ([R262]).
+  - [E214] ([R263]): `list_tool_holders` returns the predefined presets (`ER16`, `ER32`, `TG100`,
+    Weldon, drill chucks) and any custom holders; `update_tool` accepts `stickoutMm: 28` and
+    `holderId: "er16"`.
 
 ### CAM machining plan
 - [R106] {camPlan} is an ordered list of operations, each with a unique id, name, type (`face`,

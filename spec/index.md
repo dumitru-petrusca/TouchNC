@@ -49,13 +49,13 @@ Status: Implemented; specification authored retroactively from the codebase. Exi
 yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
-Next U: 89
-Next R: 258
-Next E: 210
+Next U: 90
+Next R: 264
+Next E: 215
 Next F: 5
 Next N: 6
 Next C: 9
-Next M: 55
+Next M: 57
 Next P: 10
 Next B: 15
 Next D: 18

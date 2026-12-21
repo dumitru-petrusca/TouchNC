@@ -197,6 +197,19 @@
   - [E34] ([R95]): `(TOOL T1 TYPE=TAPER_FLAT D=2 FL=10 TAPER=10)` cutting at `Z-5` → floor `Ø2 mm`
     wide, wall `0.5 mm` beyond it at `Z-5 + 0.5 / tan 10°`, reaching the top `1.88 mm` from the
     path.
+- [R260] (planned) Generated `(TOOL ...)` comments include `SO=<stickoutMm>` and `HOLDER=<segs>`
+  (compact bottom-up `d0-d1xh[:finish]` list) when the tool has a holder ([R258], [R259]); the
+  G-code parser attaches `stickout` and `holder` to `Tool`. For external G-code files lacking
+  `HOLDER=`/`SO=`, live rendering and simulation fall back to the active `T<n>` slot's configured
+  holder and stickout in {tools}.
+  - [E212] ([R260]): `(TOOL T1 TYPE=FLAT D=6.350 FL=19.000 SD=6.350 SO=25.000 HOLDER=28-28x18:nut,32-32x25:steel)`
+    round-trips into `Tool.stickout = 25` and a 2-segment holder profile.
+- [R261] (planned) In every 3D toolpath viewer (CAM simulation, Program dry-run simulation, live
+  Program execution [R157], and conversational previews), a tool with a holder renders as a
+  multi-material 3D assembly: cutting flutes at the tip, brushed-steel shank up to `stickout`, and
+  revolved holder segments (`LatheGeometry`) shaded by finish (`nut` dark-oxide with collar/slot
+  accents, `steel` turned metallic, `dark` body, `knurled` chuck sleeve). Without a holder, the
+  existing cutter/shank rendering is unchanged.
 - [R57] Otherwise: invalid or non-positive numbers entered in [U35] are ignored and do not corrupt
   the stock mesh.
 - [R155] Live incremental Dexel simulation partitions {StockBox} (`box`, `cylinder`, or `tube`) into
