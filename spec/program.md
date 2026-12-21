@@ -197,7 +197,7 @@
   - [E34] ([R95]): `(TOOL T1 TYPE=TAPER_FLAT D=2 FL=10 TAPER=10)` cutting at `Z-5` → floor `Ø2 mm`
     wide, wall `0.5 mm` beyond it at `Z-5 + 0.5 / tan 10°`, reaching the top `1.88 mm` from the
     path.
-- [R260] (planned) Generated `(TOOL ...)` comments include `SO=<stickoutMm>` and `HOLDER=<segs>`
+- [R260] Generated `(TOOL ...)` comments include `SO=<stickoutMm>` and `HOLDER=<segs>`
   (compact bottom-up `d0-d1xh[:finish]` list) when the tool has a holder ([R258], [R259]); the
   G-code parser attaches `stickout` and `holder` to `Tool`. For external G-code files lacking
   `HOLDER=`/`SO=`, live rendering and simulation fall back to the active `T<n>` slot's configured

@@ -9,13 +9,14 @@ jest.mock('../messages/messages', () => ({messages: {info: jest.fn(), warning: j
 
 import {sendCommandAndGetStatus, sendHttpRequest, writeFile} from '../http/http';
 import {
-  addTool, autoToolName, cleanName, clearTool, effectiveToolParams, formatToolSummary,
-  hasMeasuredTools, initTools, isMeasured, loadTool, loadToolParams, processTool, processTools,
-  replaceTools, setCurrentToolOffset, setToolParams, tools, TOOLS_FILE_NAME,
-  unmeasuredProgramTools, updateTool,
+  addTool, autoToolName, cleanName, clearTool, deleteCustomHolder, effectiveToolParams, formatToolSummary,
+  getCustomHolders, getToolHolder, getToolHolders, hasMeasuredTools, initTools, isMeasured, loadTool,
+  loadToolParams, processTool, processTools, replaceTools, resolveSlotHolder, sanitizeToolParams,
+  saveCustomHolder, setCurrentToolOffset, setToolParams, tools, TOOLS_FILE_NAME,
+  unmeasuredProgramTools, updateTool, validateToolStickout,
 } from './tools';
 import {currentModal, ModalType} from './modal';
-import {buildModel} from '../toolpath/gcodeModel';
+import {buildModel, resolveToolHolder} from '../toolpath/gcodeModel';
 import {Coordinate, ModalEvent, modalChannel, toolTableChannel} from '../events/eventbus';
 
 const sent = () => (sendCommandAndGetStatus as jest.Mock).mock.calls.map(c => c[0]);
@@ -286,5 +287,88 @@ describe('tool table cache ([R223])', () => {
   test('[R223] an unreadable cache leaves the slots empty', () => {
     localStorage.setItem('touchnc.tools.cache', '{broken');
     expect(reloadTools().tools[1].name).toBe('--');
+  });
+
+  test('[E210] [R258] [R223] custom holders persist in tools.json and localStorage cache, refuse overwriting predefined IDs', async () => {
+    processTools('[TOOLS:1,6.35mm flat,0]');
+    (writeFile as jest.Mock).mockClear();
+
+    const bad = await saveCustomHolder({
+      id: 'er16',
+      name: 'Fake ER16',
+      segments: [{heightMm: 20, bottomDiameterMm: 20, topDiameterMm: 20}],
+    });
+    expect(bad.ok).toBe(false);
+
+    const saved = await saveCustomHolder({
+      id: 'tts-3-8-weldon',
+      name: 'TTS 3/8" Weldon',
+      style: 'weldon',
+      segments: [
+        {heightMm: 25, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'},
+        {heightMm: 28, bottomDiameterMm: 38, topDiameterMm: 38, finish: 'dark'},
+      ],
+    });
+    expect(saved.ok).toBe(true);
+    expect(getCustomHolders().map(h => h.id)).toContain('tts-3-8-weldon');
+    expect(getToolHolders().some(h => h.id == 'er32')).toBe(true);
+    expect(getToolHolder('tts-3-8-weldon')?.name).toBe('TTS 3/8" Weldon');
+
+    const writtenJson = JSON.parse((writeFile as jest.Mock).mock.calls.at(-1)[1]);
+    expect(writtenJson.holders).toHaveLength(1);
+    expect(writtenJson.holders[0]).toMatchObject({id: 'tts-3-8-weldon', name: 'TTS 3/8" Weldon'});
+
+    // Survives reload via localStorage cache ([R223])
+    const fresh = reloadTools();
+    expect(fresh.getToolHolder('tts-3-8-weldon')?.name).toBe('TTS 3/8" Weldon');
+
+    // Survives reload via tools.json (and backwards-compatible with tools.json lacking holders)
+    (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify(writtenJson));
+    await loadToolParams();
+    expect(getToolHolder('tts-3-8-weldon')?.segments).toHaveLength(2);
+
+    (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify({version: 1, tools: {}}));
+    await loadToolParams();
+    expect(getCustomHolders()).toEqual([]);
+  });
+
+  test('[E211] [R259] [R260] stickoutMm and holderId save without changing $TT or Z offset; deleteCustomHolder clears slot references; fallback resolves external G-code', async () => {
+    processTools('[TOOLS:1,6.35mm flat,-4.25]');
+    await setToolParams(1, {type: 'FLAT', diameterMm: 6.35, fluteLengthMm: 19});
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    (writeFile as jest.Mock).mockClear();
+
+    // Setting stickout & holder does not alter firmware $TT name or measured Z offset
+    await setToolParams(1, {stickoutMm: 25, holderId: 'er16'});
+    expect(sent()).toEqual([]);
+    expect(tools[1]).toMatchObject({offset: -4.25, stickoutMm: 25, holderId: 'er16'});
+    const json = JSON.parse((writeFile as jest.Mock).mock.calls.at(-1)[1]);
+    expect(json.tools['1']).toMatchObject({stickoutMm: 25, holderId: 'er16'});
+
+    // Stickout < fluteLengthMm is rejected by validator and dropped by sanitizeToolParams
+    expect(validateToolStickout(15, 19)).toBeDefined();
+    expect(validateToolStickout(25, 19)).toBeUndefined();
+    expect(sanitizeToolParams({fluteLengthMm: 19, stickoutMm: 15}).stickoutMm).toBeUndefined();
+
+    // Fallback for external G-code without HOLDER=/SO= ([R260])
+    const ext = buildModel('(TOOL T1 TYPE=FLAT D=6.35)\nG1 Z-1 F100\n', new Coordinate(0, 0, 0));
+    expect(ext.tools[0].holder).toBeUndefined();
+    const resolved = resolveToolHolder(ext.tools[0]);
+    expect(resolved).toMatchObject({stickoutMm: 25, holderName: 'ER16'});
+    expect(resolved!.segments[0]).toMatchObject({bottomDiameterMm: 28, heightMm: 18, finish: 'nut'});
+    expect(resolveSlotHolder(1)?.holderName).toBe('ER16');
+
+    // Deleting a custom holder clears holderId on any tool slot referencing it
+    await saveCustomHolder({
+      id: 'my-holder',
+      name: 'My Holder',
+      segments: [{heightMm: 20, bottomDiameterMm: 30, topDiameterMm: 30, finish: 'steel'}],
+    });
+    await setToolParams(1, {holderId: 'my-holder'});
+    expect(tools[1].holderId).toBe('my-holder');
+    expect(await deleteCustomHolder('er16')).toBe(false);
+    expect(await deleteCustomHolder('my-holder')).toBe(true);
+    expect(tools[1].holderId).toBeUndefined();
+    expect(getToolHolder('my-holder')).toBeUndefined();
   });
 });

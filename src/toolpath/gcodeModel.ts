@@ -2,6 +2,7 @@ import {parseLine} from './parser';
 import {Toolpath} from './toolpath';
 import {Modal2} from './types';
 import {Coordinate} from '../events/eventbus';
+import {HolderSegment, parseHolderComment} from '../machine/toolHolders';
 
 /**
  * Geometry extracted from a G-code program, shared by the 3D viewer (line segments)
@@ -46,6 +47,66 @@ export interface Tool {
   kind?: string
   /** The tool's description in the file, e.g. "1/4 end mill" (the comment before its (TOOL ...) line). */
   description?: string
+  /** Tool stickout from tool tip to holder nose (mm), if specified ([R260]). */
+  stickout?: number
+  /** Revolved tool holder segments ordered bottom-up from holder nose (mm), if specified ([R260]). */
+  holder?: HolderSegment[]
+  /** Optional holder display name (when resolved from the tool table). */
+  holderName?: string
+}
+
+/** Resolved holder + stickout for 3D rendering and simulation ([R260], [R261]). */
+export interface ResolvedToolHolder {
+  stickoutMm: number
+  segments: HolderSegment[]
+  holderName?: string
+  /** True when stickout was explicitly configured (comment or tool table) vs defaulted from flute length. */
+  stickoutExplicit?: boolean
+}
+
+export type ToolHolderFallback = (toolNumber: number) => ResolvedToolHolder | undefined;
+
+let toolHolderFallback: ToolHolderFallback | undefined;
+
+/** Registers a fallback provider (the tool table) for G-code files without `HOLDER=`/`SO=` ([R260]). */
+export function setToolHolderFallback(fn: ToolHolderFallback | undefined) {
+  toolHolderFallback = fn;
+}
+
+/**
+ * Resolves a tool's holder profile and stickout: uses the G-code `(TOOL ...)` `HOLDER=`/`SO=` when
+ * present, else falls back to the configured `T<n>` slot in the tool table ([R260]).
+ */
+export function resolveToolHolder(
+    tool: Tool | undefined,
+    fallback: ToolHolderFallback | undefined = toolHolderFallback,
+): ResolvedToolHolder | undefined {
+  if (!tool) return undefined;
+  const fallbackInfo = tool.number != undefined && fallback ? fallback(tool.number) : undefined;
+  const defaultStickout = Math.max((tool.fluteLength ?? 0) + 5, tool.diameter * 2, 15);
+  if (tool.holder && tool.holder.length > 0) {
+    const hasExplicit = tool.stickout != undefined && Number.isFinite(tool.stickout) && tool.stickout > 0;
+    const stickoutMm = hasExplicit
+        ? tool.stickout!
+        : (fallbackInfo && fallbackInfo.stickoutMm > 0 ? fallbackInfo.stickoutMm : defaultStickout);
+    return {
+      stickoutMm,
+      segments: tool.holder,
+      ...(tool.holderName ? {holderName: tool.holderName} : fallbackInfo?.holderName ? {holderName: fallbackInfo.holderName} : {}),
+      stickoutExplicit: hasExplicit || Boolean(fallbackInfo?.stickoutExplicit),
+    };
+  }
+  if (fallbackInfo && fallbackInfo.segments.length > 0) {
+    const hasExplicit = tool.stickout != undefined && Number.isFinite(tool.stickout) && tool.stickout > 0;
+    const stickoutMm = hasExplicit ? tool.stickout! : fallbackInfo.stickoutMm;
+    return {
+      stickoutMm,
+      segments: fallbackInfo.segments,
+      ...(fallbackInfo.holderName ? {holderName: fallbackInfo.holderName} : {}),
+      stickoutExplicit: hasExplicit || Boolean(fallbackInfo.stickoutExplicit),
+    };
+  }
+  return undefined;
 }
 
 /** One motion command. Arcs in the XY plane (G17) keep their exact geometry for the simulation. */
@@ -174,6 +235,8 @@ const TOOL_NUMBER_RE = /\bT\s*(\d+)/i;
 const TOOL_KEY_RE = (key: string) => new RegExp(`\\b${key}\\s*=\\s*([-+]?\\d*\\.?\\d+)`, 'i');
 const TOOL_CR_RE = TOOL_KEY_RE('CR'), TOOL_FL_RE = TOOL_KEY_RE('FL'), TOOL_SD_RE = TOOL_KEY_RE('SD');
 const TOOL_ANGLE_RE = TOOL_KEY_RE('ANGLE'), TOOL_TAPER_RE = TOOL_KEY_RE('TAPER');
+const TOOL_SO_RE = TOOL_KEY_RE('SO');
+const TOOL_HOLDER_RE = /\bHOLDER\s*=\s*([^\s)]+)/i;
 // Earlier GRBL-Post versions wrote these after the (TOOL ...) line: (TOOL_CR=0) (TOOL_FL=19.)
 // (TOOL_SD=6.35) (TOOL_TYPE=201.) (TOOL_SHAPE=ENDMILL) (TOOL_ANGLE=0.)
 const TOOL_PROPERTY_RE = /\(\s*TOOL_(CR|FL|SD|TYPE|SHAPE|ANGLE)\s*=\s*([^)\s]*)\s*\)/i;
@@ -233,6 +296,8 @@ interface ToolProps {
   taper?: number
   kind?: string
   description?: string
+  stickout?: number
+  holder?: HolderSegment[]
 }
 
 /** The tool described by `p`: shape from the tool type, refined by the corner radius. */
@@ -257,6 +322,8 @@ function toolFromProps(p: ToolProps, source: ToolSource): Tool {
     number: p.number,
     kind: p.kind,
     description: p.description,
+    ...(p.stickout && p.stickout > 0 ? {stickout: p.stickout} : {}),
+    ...(p.holder && p.holder.length > 0 ? {holder: p.holder} : {}),
   };
 }
 /** Diameter of the tool's shank: the file's TOOL_SD, or the cutting diameter when it gives none. */
@@ -624,6 +691,8 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
           const k = m![0].match(re);
           return k ? parseFloat(k[1]) * scale : undefined;
         };
+        const holderMatch = m[0].match(TOOL_HOLDER_RE);
+        const holderSegs = holderMatch ? parseHolderComment(holderMatch[1], inch) : [];
         setTool({
           diameter: parseFloat(m[1]) * inch,
           kind,
@@ -633,6 +702,8 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
           fluteLength: num(TOOL_FL_RE, inch),
           shankDiameter: num(TOOL_SD_RE, inch),
           taper: num(TOOL_TAPER_RE),
+          stickout: num(TOOL_SO_RE, inch),
+          holder: holderSegs.length > 0 ? holderSegs : undefined,
           number: toolNum,
           description,
         }, 'comment');

@@ -129,9 +129,9 @@
   - [E38] ([R100]): with `Gemini API Key` empty, [U66] shows the Preferences prompt; with a key set,
     sending a question calls `POST /v1/interactions` with `x-goog-api-key` and escapes `<script>` in
     rendered Markdown.
-- [R101] The CAM agent exposes 30 internal tools capped at `20` calls per question: inspection
+- [R101] The CAM agent exposes 31 internal tools capped at `20` calls per question: inspection
   (`get_model_summary`, `list_faces`, `get_face_details`, `list_edges`, `get_edge_details`,
-  `measure_distance`, `get_machine_context`, `get_tool_table`), viewport/selection control
+  `measure_distance`, `get_machine_context`, `get_tool_table`, `list_tool_holders`), viewport/selection control
   (`select_faces`, `select_edges`, `clear_selection`, `set_view`, `capture_viewport` returning a PNG
   snapshot without changing the on-screen view), tool-table editing (`add_tool`, `update_tool`,
   [R105]), machining planning (`get_plan`, `set_plan`, `update_plan_info`, `add_operation`,
@@ -171,7 +171,7 @@
     `Add T1: 6mm ball 2FL`; tapping `Apply` sends `$T1=6mm ball 2FL,0` (and saves any structured
     parameters to `tools.json`) and the agent receives `{ status: "applied", number: 1 }`; tapping
     `Cancel` sends nothing and returns `{ status: "cancelled" }`.
-- [R263] (planned) The CAM assistant's tool tools ([R104], [R105]) include `stickoutMm` and
+- [R263] The CAM assistant's tool tools ([R104], [R105]) include `stickoutMm` and
   `holderId` on `get_tool_table`, `add_tool` and `update_tool`, and expose `list_tool_holders`
   (returning predefined and custom holder profiles from [R258]) so the assistant can inspect holder
   clearances and resolve holder collisions ([R262]).

@@ -106,6 +106,10 @@ export interface PlanTool {
   taperAngleDeg?: number
   /** Cutter material (e.g. Carbide, HSS, [R122]). */
   material?: string
+  /** Tool stickout from tool tip to holder nose in mm ([R259]). */
+  stickoutMm?: number
+  /** Assigned tool holder ID ([R258]). */
+  holderId?: string
   /** The tool table has no such tool yet. */
   missing: boolean
 }
@@ -282,6 +286,8 @@ function finalizeTool(
     ...(tipAngleDeg != undefined ? {tipAngleDeg} : {}),
     ...(stored?.taperAngleDeg != undefined ? {taperAngleDeg: stored.taperAngleDeg} : {}),
     ...(stored?.material != undefined ? {material: stored.material} : {}),
+    ...(stored?.stickoutMm != undefined ? {stickoutMm: stored.stickoutMm} : {}),
+    ...(stored?.holderId != undefined ? {holderId: stored.holderId} : {}),
   };
 }
 

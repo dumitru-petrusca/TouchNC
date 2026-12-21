@@ -3,10 +3,11 @@ import {planReviewItems} from './planRefs';
 import {isOffline} from '../http/connection';
 import {currentModal, isInchMode} from '../machine/modal';
 import {
-  addTool, cleanName, effectiveToolParams, hasToolParams, isEmpty, isMeasured, refreshTools,
-  sanitizeToolParams, TOOL_COUNT, TOOL_TYPE_OPTIONS, toolDisplayName, ToolParams, tools,
+  addTool, cleanName, effectiveToolParams, getToolHolder, getToolHolders, hasToolParams, isEmpty, isMeasured,
+  refreshTools, sanitizeToolParams, TOOL_COUNT, TOOL_TYPE_OPTIONS, toolDisplayName, ToolParams, tools,
   toolTypeFromName, updateTool,
 } from '../machine/tools';
+import {holderMaxDiameter, holderTotalHeight} from '../machine/toolHolders';
 
 export {toolTypeFromName};
 import {
@@ -521,7 +522,14 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
     type: 'function',
     name: 'get_tool_table',
     description:
-        'Return the CNC tool table (T1-T15): name (null when empty), structured CAM geometry from tools.json (falling back to name parsing: type, diameterMm, fluteLengthMm, shankDiameterMm, cornerRadiusMm, flutes, tipAngleDeg, taperAngleDeg, material), length offset relative to T1 (mm), measured flag, active flag, and emptySlots.',
+        'Return the CNC tool table (T1-T15): name (null when empty), structured CAM geometry from tools.json (falling back to name parsing: type, diameterMm, fluteLengthMm, shankDiameterMm, cornerRadiusMm, flutes, tipAngleDeg, taperAngleDeg, material, stickoutMm, holderId, holderName, holderMaxDiameterMm), length offset relative to T1 (mm), measured flag, active flag, and emptySlots.',
+    parameters: {type: 'object', properties: {}},
+  },
+  {
+    type: 'function',
+    name: 'list_tool_holders',
+    description:
+        'Return all available tool holders (predefined standard presets such as ER11–ER32, TG100, Weldon, drill chucks, plus user-defined custom holders from tools.json) with id, name, predefined flag, style, maxDiameterMm, totalHeightMm, and bottom-up revolved segments.',
     parameters: {type: 'object', properties: {}},
   },
   {
@@ -672,6 +680,8 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
         tipAngleDeg: {type: 'number', description: 'Optional included tip angle in degrees (1-179, for drills/chamfers/V-bits).'},
         taperAngleDeg: {type: 'number', description: 'Optional side taper angle per side in degrees (for tapered endmills).'},
         material: {type: 'string', description: 'Optional cutter material (e.g. Carbide, HSS, Cobalt).'},
+        stickoutMm: {type: 'number', description: 'Optional tool stickout from tool tip to holder nose in mm (> 0, must be >= fluteLengthMm when both are set).'},
+        holderId: {type: 'string', description: 'Optional tool holder ID from list_tool_holders (e.g. "er16", "er32", "weldon-3-8", or a custom holder ID).'},
       },
       required: ['name'],
     },
@@ -695,6 +705,8 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
         tipAngleDeg: {type: 'number', description: 'Optional included tip angle in degrees (1-179).'},
         taperAngleDeg: {type: 'number', description: 'Optional side taper angle per side in degrees.'},
         material: {type: 'string', description: 'Optional cutter material (e.g. Carbide, HSS, Cobalt).'},
+        stickoutMm: {type: 'number', description: 'Optional tool stickout from tool tip to holder nose in mm (> 0, must be >= fluteLengthMm when both are set).'},
+        holderId: {type: 'string', description: 'Optional tool holder ID from list_tool_holders (e.g. "er16", "er32", "weldon-3-8", or a custom holder ID).'},
       },
       required: ['number'],
     },
@@ -821,6 +833,8 @@ export function describeCamToolUsage(name: string, args: Record<string, unknown>
       return 'Checked machine & tools';
     case 'get_tool_table':
       return 'Checked tool table';
+    case 'list_tool_holders':
+      return 'Checked tool holders';
     case 'get_plan':
       return 'Read the plan';
     case 'set_plan': {
@@ -1117,6 +1131,7 @@ export function executeCamTool(
           .filter(t => t && t.number >= 1 && !isEmpty(t.number))
           .map(t => {
             const p = effectiveToolParams(t.number);
+            const holder = p.holderId ? getToolHolder(p.holderId) : undefined;
             return {
               number: t.number,
               name: toolDisplayName(t.number),
@@ -1131,6 +1146,9 @@ export function executeCamTool(
               ...(p.tipAngleDeg != undefined ? {tipAngleDeg: p.tipAngleDeg} : {}),
               ...(p.taperAngleDeg != undefined ? {taperAngleDeg: p.taperAngleDeg} : {}),
               ...(p.material != undefined ? {material: p.material} : {}),
+              ...(p.stickoutMm != undefined ? {stickoutMm: p.stickoutMm} : {}),
+              ...(p.holderId != undefined ? {holderId: p.holderId} : {}),
+              ...(holder ? {holderName: holder.name, holderMaxDiameterMm: r3(holderMaxDiameter(holder.segments))} : {}),
             };
           });
       return {
@@ -1240,6 +1258,7 @@ export function executeCamTool(
           emptySlots.push(n);
         }
         const p = empty ? {} : effectiveToolParams(n);
+        const holder = !empty && p.holderId ? getToolHolder(p.holderId) : undefined;
         slots.push({
           number: n,
           name: empty ? null : toolDisplayName(n),
@@ -1252,6 +1271,9 @@ export function executeCamTool(
           ...(p.tipAngleDeg != undefined ? {tipAngleDeg: p.tipAngleDeg} : {}),
           ...(p.taperAngleDeg != undefined ? {taperAngleDeg: p.taperAngleDeg} : {}),
           ...(p.material != undefined ? {material: p.material} : {}),
+          ...(p.stickoutMm != undefined ? {stickoutMm: p.stickoutMm} : {}),
+          ...(p.holderId != undefined ? {holderId: p.holderId} : {}),
+          ...(holder ? {holderName: holder.name, holderMaxDiameterMm: r3(holderMaxDiameter(holder.segments))} : {}),
           offsetMm: empty ? null : r3(t.offset),
           measured: !empty && isMeasured(n),
           active: currentModal.tool == n,
@@ -1265,6 +1287,19 @@ export function executeCamTool(
           emptySlots,
         },
       };
+    }
+
+    case 'list_tool_holders': {
+      const holders = getToolHolders().map(h => ({
+        id: h.id,
+        name: h.name,
+        predefined: Boolean(h.predefined),
+        ...(h.style ? {style: h.style} : {}),
+        maxDiameterMm: r3(holderMaxDiameter(h.segments)),
+        totalHeightMm: r3(holderTotalHeight(h.segments)),
+        segments: h.segments,
+      }));
+      return {data: {holders}};
     }
 
     case 'select_faces': {
@@ -1458,9 +1493,9 @@ export async function executeEditModel(args: Record<string, unknown>, ctx: CamAg
 /** Agent tools that change the machine and need the user's confirmation before they run. */
 export const CAM_WRITE_TOOLS = new Set(['add_tool', 'update_tool']);
 
-/** Tools that need the tool table freshly read from the controller first ([R104], [R105]). */
+/** Tools that need the tool table freshly read from the controller first ([R104], [R105], [R263]). */
 export const CAM_TOOL_TABLE_TOOLS = new Set([
-  'get_tool_table', 'add_tool', 'update_tool', 'set_plan', 'add_operation', 'update_operation',
+  'get_tool_table', 'list_tool_holders', 'add_tool', 'update_tool', 'set_plan', 'add_operation', 'update_operation',
 ]);
 
 /** The model and the tool table, as the plan validation needs them ([R107]). */
@@ -1501,6 +1536,8 @@ function summarizeWriteParams(p: ToolParams): string {
   if (p.tipAngleDeg != undefined) bits.push(`${p.tipAngleDeg}\u00b0`);
   if (p.taperAngleDeg != undefined) bits.push(`taper ${p.taperAngleDeg}\u00b0`);
   if (p.material) bits.push(p.material);
+  if (p.stickoutMm != undefined) bits.push(`SO${p.stickoutMm}mm`);
+  if (p.holderId) bits.push(getToolHolder(p.holderId)?.name ?? p.holderId);
   return bits.join(' ');
 }
 
@@ -1514,6 +1551,27 @@ export function prepareCamWriteTool(
   }
   if (machineLocked()) {
     return {ok: false, error: 'The tool table cannot be changed while a program runs or is held.'};
+  }
+  if (args.holderId !== undefined && args.holderId !== null && args.holderId !== '') {
+    if (typeof args.holderId != 'string' || !getToolHolder(args.holderId.trim())) {
+      return {ok: false, error: `Unknown tool holder "${String(args.holderId)}". Call list_tool_holders for valid IDs.`};
+    }
+  }
+  if (args.stickoutMm !== undefined && args.stickoutMm !== null) {
+    const so = typeof args.stickoutMm == 'number' ? args.stickoutMm : Number(args.stickoutMm);
+    if (!Number.isFinite(so) || so <= 0 || so > 1000) {
+      return {ok: false, error: 'stickoutMm must be a positive number in mm.'};
+    }
+    const existingFl = name == 'update_tool' && Number.isInteger(Number(args.number))
+        && Number(args.number) >= 1 && Number(args.number) <= TOOL_COUNT && !isEmpty(Number(args.number))
+        ? effectiveToolParams(Number(args.number)).fluteLengthMm
+        : undefined;
+    const targetFl = args.fluteLengthMm !== undefined && args.fluteLengthMm !== null
+        ? Number(args.fluteLengthMm)
+        : existingFl;
+    if (targetFl != undefined && Number.isFinite(targetFl) && so < targetFl - 1e-6) {
+      return {ok: false, error: `stickoutMm (${so} mm) must be at least fluteLengthMm (${targetFl} mm).`};
+    }
   }
   const params = sanitizeToolParams(args);
   const paramSummary = summarizeWriteParams(params);

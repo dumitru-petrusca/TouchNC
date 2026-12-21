@@ -7,7 +7,8 @@ import {jobStats, MAX_GRID_CELL, MAX_GRID_CELLS, MAX_LAYER_LEVELS, MAX_RISING_FR
 import type {StockBox, StockMesh} from '../toolpath/stockBox';
 import {loadManifold, simulateStock, simulateStockWith} from '../toolpath/stockSim';
 import {EvaluatedSetup, evaluateSetup, isRoundStock, OrientedBounds, StockShape, Vec3} from './camSetup';
-import {ReplaceToolSpec, ToolParams} from '../machine/tools';
+import {getToolHolder, ReplaceToolSpec, ToolParams} from '../machine/tools';
+import type {HolderSegment} from '../machine/toolHolders';
 import {sameToolGeometry, ToolTableView} from './camEmbed';
 import {
   ADAPTIVE_TOOL_TYPES, BORE_TOOL_TYPES, CHAMFER_TOOL_TYPES, CutDirection, DRILL_TOOL_TYPES, ENGRAVE_TOOL_TYPES,
@@ -99,6 +100,14 @@ export interface CamGenerateToolPayload {
   tipAngleDeg?: number
   taperAngleDeg?: number
   material?: string
+  /** Tool stickout from tool tip to holder nose in mm ([R259], [R260]). */
+  stickoutMm?: number
+  /** Assigned tool holder ID ([R258]). */
+  holderId?: string
+  /** Resolved holder display name. */
+  holderName?: string
+  /** Resolved bottom-up revolved holder segments in mm ([R258], [R260], [R262]). */
+  holderSegments?: HolderSegment[]
 }
 
 export interface CamGenerateOpPayload {
@@ -413,6 +422,7 @@ export function buildContourRequests(
     }
     const num = toolNumberFor(op);
     if (!toolMap.has(num)) {
+      const holder = op.tool.holderId ? getToolHolder(op.tool.holderId) : undefined;
       toolMap.set(num, {
         number: num,
         name: op.tool.description,
@@ -425,6 +435,9 @@ export function buildContourRequests(
         ...(op.tool.tipAngleDeg != undefined ? {tipAngleDeg: op.tool.tipAngleDeg} : {}),
         ...(op.tool.taperAngleDeg != undefined ? {taperAngleDeg: op.tool.taperAngleDeg} : {}),
         ...(op.tool.material != undefined ? {material: op.tool.material} : {}),
+        ...(op.tool.stickoutMm != undefined ? {stickoutMm: op.tool.stickoutMm} : {}),
+        ...(op.tool.holderId != undefined ? {holderId: op.tool.holderId} : {}),
+        ...(holder ? {holderName: holder.name, holderSegments: holder.segments} : {}),
       });
     }
     const edgeFaces: [number, number][] = [];
@@ -570,6 +583,8 @@ export function programToolsFromRequests(requests: CamGenerateRequest[]): Replac
           ...(t.tipAngleDeg != undefined ? {tipAngleDeg: t.tipAngleDeg} : {}),
           ...(t.taperAngleDeg != undefined ? {taperAngleDeg: t.taperAngleDeg} : {}),
           ...(t.material != undefined ? {material: t.material} : {}),
+          ...(t.stickoutMm != undefined ? {stickoutMm: t.stickoutMm} : {}),
+          ...(t.holderId != undefined ? {holderId: t.holderId} : {}),
         });
       }
     }

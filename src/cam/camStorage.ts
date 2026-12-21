@@ -187,6 +187,8 @@ function sanitizeTool(raw: unknown): PlanTool | undefined {
     ...(optRange(r.tipAngleDeg, 0.01, 179.99) != undefined ? {tipAngleDeg: optRange(r.tipAngleDeg, 0.01, 179.99)} : {}),
     ...(optRange(r.taperAngleDeg, 0.01, 89.99) != undefined ? {taperAngleDeg: optRange(r.taperAngleDeg, 0.01, 89.99)} : {}),
     ...(typeof r.material == 'string' && r.material.trim() ? {material: r.material.trim().slice(0, 24)} : {}),
+    ...(optPos(r.stickoutMm) != undefined ? {stickoutMm: optPos(r.stickoutMm)} : {}),
+    ...(typeof r.holderId == 'string' && r.holderId.trim() ? {holderId: r.holderId.trim().slice(0, 64)} : {}),
     missing: Boolean(r.missing),
   };
 }

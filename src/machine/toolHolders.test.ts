@@ -1,0 +1,113 @@
+import {
+  cloneHolder, formatHolderComment, getPredefinedHolder, holderMaxDiameter, holderRadiusAt,
+  holderTotalHeight, isPredefinedHolderId, parseHolderComment, PREDEFINED_HOLDERS,
+  sanitizeHolder, sanitizeHolderSegment, sanitizeHolderSegments, slugifyHolderId,
+} from './toolHolders';
+
+describe('tool holder library ([R258])', () => {
+  test('[E210] [R258] ships all 13 predefined standard holders with realistic bottom-up segments and read-only ER32 Ø50×22.5 nut nose', () => {
+    const ids = PREDEFINED_HOLDERS.map(h => h.id);
+    expect(ids).toEqual([
+      'er11', 'er16', 'er16-mini', 'er20', 'er25', 'er32', 'tg100',
+      'weldon-1-4', 'weldon-3-8', 'weldon-1-2', 'weldon-3-4',
+      'chuck-10', 'chuck-13',
+    ]);
+    for (const h of PREDEFINED_HOLDERS) {
+      expect(h.predefined).toBe(true);
+      expect(h.segments.length).toBeGreaterThanOrEqual(3);
+      expect(holderTotalHeight(h.segments)).toBeGreaterThan(0);
+      expect(holderMaxDiameter(h.segments)).toBeGreaterThan(0);
+      expect(isPredefinedHolderId(h.id)).toBe(true);
+    }
+
+    const er32 = getPredefinedHolder('er32')!;
+    expect(er32.name).toBe('ER32');
+    expect(er32.segments[0]).toEqual({heightMm: 22.5, bottomDiameterMm: 50, topDiameterMm: 50, finish: 'nut'});
+
+    const er16 = getPredefinedHolder('er16')!;
+    expect(er16.segments[0]).toEqual({heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut'});
+
+    const chuck13 = getPredefinedHolder('chuck-13')!;
+    expect(chuck13.segments[0]).toEqual({heightMm: 12, bottomDiameterMm: 22, topDiameterMm: 34, finish: 'steel'});
+    expect(chuck13.segments[1]).toEqual({heightMm: 45, bottomDiameterMm: 43, topDiameterMm: 43, finish: 'knurled'});
+
+    // Predefined holders are frozen and getters return independent clones
+    expect(Object.isFrozen(PREDEFINED_HOLDERS)).toBe(true);
+    expect(Object.isFrozen(PREDEFINED_HOLDERS[0].segments)).toBe(true);
+    er32.segments[0].heightMm = 999;
+    expect(getPredefinedHolder('er32')!.segments[0].heightMm).toBe(22.5);
+  });
+
+  test('[R258] sanitizeHolder / sanitizeHolderSegments validate dimensions and finishes', () => {
+    expect(sanitizeHolderSegment({heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'NUT'})).toEqual({
+      heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut',
+    });
+    expect(sanitizeHolderSegment({heightMm: 0, bottomDiameterMm: 20, topDiameterMm: 20})).toBeUndefined();
+    expect(sanitizeHolderSegment({heightMm: 10, bottomDiameterMm: -5, topDiameterMm: 20})).toBeUndefined();
+    expect(sanitizeHolderSegment({heightMm: NaN, bottomDiameterMm: 20, topDiameterMm: 20})).toBeUndefined();
+    expect(sanitizeHolderSegment({heightMm: 10, bottomDiameterMm: 20, topDiameterMm: 20, finish: 'gold'})).toEqual({
+      heightMm: 10, bottomDiameterMm: 20, topDiameterMm: 20,
+    });
+
+    expect(sanitizeHolderSegments([
+      {heightMm: 10, bottomDiameterMm: 20, topDiameterMm: 24, finish: 'steel'},
+      {heightMm: -1, bottomDiameterMm: 20, topDiameterMm: 20},
+    ])).toHaveLength(1);
+
+    expect(sanitizeHolder({id: 'custom-1', name: 'TTS 3/8" Weldon', style: 'weldon', segments: [{heightMm: 25, bottomDiameterMm: 25, topDiameterMm: 25}]})).toEqual({
+      id: 'custom-1',
+      name: 'TTS 3/8" Weldon',
+      style: 'weldon',
+      segments: [{heightMm: 25, bottomDiameterMm: 25, topDiameterMm: 25}],
+    });
+    expect(sanitizeHolder({id: '', name: 'x', segments: [{heightMm: 10, bottomDiameterMm: 10, topDiameterMm: 10}]})).toBeUndefined();
+    expect(sanitizeHolder({id: 'a', name: 'x', segments: []})).toBeUndefined();
+  });
+
+  test('[R258] holderTotalHeight, holderMaxDiameter, and holderRadiusAt interpolate tapered segments and boundaries', () => {
+    const segs = [
+      {heightMm: 10, bottomDiameterMm: 20, topDiameterMm: 30, finish: 'steel' as const},
+      {heightMm: 20, bottomDiameterMm: 40, topDiameterMm: 40, finish: 'dark' as const},
+    ];
+    expect(holderTotalHeight(segs)).toBe(30);
+    expect(holderMaxDiameter(segs)).toBe(40);
+
+    expect(holderRadiusAt(segs, -0.01)).toBeUndefined();
+    expect(holderRadiusAt(segs, 0)).toBeCloseTo(10, 5);
+    expect(holderRadiusAt(segs, 5)).toBeCloseTo(12.5, 5);
+    // Exact step boundary uses the larger radius conservatively
+    expect(holderRadiusAt(segs, 10)).toBeCloseTo(20, 5);
+    expect(holderRadiusAt(segs, 20)).toBeCloseTo(20, 5);
+    expect(holderRadiusAt(segs, 30)).toBeCloseTo(20, 5);
+    expect(holderRadiusAt(segs, 30.01)).toBeUndefined();
+    expect(holderRadiusAt([], 5)).toBeUndefined();
+  });
+
+  test('[R260] formatHolderComment and parseHolderComment round-trip mm and inch profiles', () => {
+    const segs = [
+      {heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut' as const},
+      {heightMm: 25, bottomDiameterMm: 32, topDiameterMm: 32, finish: 'steel' as const},
+      {heightMm: 12.5, bottomDiameterMm: 20, topDiameterMm: 36},
+    ];
+    const encoded = formatHolderComment(segs);
+    expect(encoded).toBe('28-28x18:nut,32-32x25:steel,20-36x12.5');
+    expect(parseHolderComment(encoded)).toEqual(segs);
+
+    // Inch scale (G20)
+    const inchSegs = parseHolderComment('1-1x0.5:nut', 25.4);
+    expect(inchSegs).toEqual([{heightMm: 12.7, bottomDiameterMm: 25.4, topDiameterMm: 25.4, finish: 'nut'}]);
+
+    // Garbage ignored
+    expect(parseHolderComment('not-a-holder')).toEqual([]);
+    expect(parseHolderComment('')).toEqual([]);
+  });
+
+  test('slugifyHolderId avoids predefined and existing IDs', () => {
+    expect(slugifyHolderId('TTS 3/8" Weldon')).toBe('tts-3-8-weldon');
+    expect(slugifyHolderId('ER16')).toBe('er16-2');
+    expect(slugifyHolderId('My Holder', ['my-holder', 'my-holder-2'])).toBe('my-holder-3');
+    const c = cloneHolder(PREDEFINED_HOLDERS[0]);
+    expect(c).toEqual(PREDEFINED_HOLDERS[0]);
+    expect(c).not.toBe(PREDEFINED_HOLDERS[0]);
+  });
+});

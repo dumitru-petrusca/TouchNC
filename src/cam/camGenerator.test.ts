@@ -19,6 +19,7 @@ jest.mock('manifold-3d', () => {
 import * as fs from 'fs';
 import * as path from 'path';
 import {buildStepModel, OcctResult, StepModel, traceEdgeContour} from '../step/stepModel';
+import {Coordinate} from '../events/eventbus';
 import {buildModel} from '../toolpath/gcodeModel';
 import {validateProgram} from '../toolpath/validate';
 import {buildContourRequests, generateContourGCode, mergeGougeReports, mismatchedProgramTools, requestKey, setupPlan, setupVerifyKey, simulatePlanOperation, simulatePlanOperations, stockBoxForSetup} from './camGenerator';
@@ -724,6 +725,41 @@ describe('[R153] adaptive clearing', () => {
         expect(built.error).toContain('Bad adaptive');
       }
     }
+  });
+
+  test('[R260] buildContourRequests carries stickoutMm and resolved holderSegments, and toolComment round-trips SO=/HOLDER= into GCodeModel', async () => {
+    const envWithHolder: PlanEnvironment = {
+      model: roundedModel,
+      toolName: n => n == 1 ? '6.35mm flat' : undefined,
+      toolType: () => 'FLAT',
+      toolParams: n => n == 1 ? {type: 'FLAT', diameterMm: 6.35, fluteLengthMm: 19, shankDiameterMm: 6.35, stickoutMm: 25, holderId: 'er16'} : undefined,
+    };
+    const p = setPlan(emptyPlan(roundedModel), {
+      operations: [{type: 'contour', name: 'Outer', toolNumber: 1, faceIds: [6], depthMm: 2}],
+    }, envWithHolder);
+    expect(p.ok).toBe(true);
+    if (!p.ok) return;
+    const built = buildContourRequests(p.plan, roundedModel, roundedBytes);
+    expect(built.ok).toBe(true);
+    if (!built.ok) return;
+    const toolPayload = built.requests[0].tools[0];
+    expect(toolPayload).toMatchObject({
+      number: 1,
+      stickoutMm: 25,
+      holderId: 'er16',
+      holderName: 'ER16',
+    });
+    expect(toolPayload.holderSegments).toHaveLength(4);
+    expect(toolPayload.holderSegments![0]).toMatchObject({bottomDiameterMm: 28, heightMm: 18, finish: 'nut'});
+
+    const gen = await generateContourGCode(p.plan, roundedModel, roundedBytes);
+    expect(gen.ok).toBe(true);
+    expect(gen.gcode).toContain('SO=25.000');
+    expect(gen.gcode).toContain('HOLDER=28-28x18:nut,');
+
+    const parsed = buildModel(gen.gcode, new Coordinate(0, 0, 0));
+    expect(parsed.tools[0].stickout).toBeCloseTo(25, 3);
+    expect(parsed.tools[0].holder).toEqual(toolPayload.holderSegments);
   });
 
 });

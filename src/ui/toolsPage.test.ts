@@ -37,7 +37,12 @@ import {display} from '../toolpath/display';
 import {programToolName, toolsPanel} from './toolsPage';
 import {currentModal, processModal} from '../machine/modal';
 import {processMachineState} from '../machine/machine';
-import {processTools, replaceTools, setCurrentToolOffset, tools, TOOLS_FILE_NAME} from '../machine/tools';
+import {
+  deleteCustomHolder, getCustomHolders, processTools, replaceTools, saveCustomHolder,
+  setCurrentToolOffset, setToolParams, tools, TOOLS_FILE_NAME,
+} from '../machine/tools';
+import {renderHolderProfileSvg} from './toolHolderDialog';
+import {closeModal} from '../dialog/modaldlg';
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE} from '../config/preferences';
 import {Tool} from '../toolpath/gcodeModel';
 import {programModelChannel} from '../events/eventbus';
@@ -535,6 +540,102 @@ describe('Tools page', () => {
       confirmCalls()[0][1]();
       expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"fluteLengthMm": 3'));
       expect(tools[3]).toMatchObject({type: 'WOODRUFF', diameterMm: 20, fluteLengthMm: 3, shankDiameterMm: 8});
+    });
+
+    test('[E211] [R259] Geometry sub-tab edits Stickout and Holder without changing Z offset and rejects Stickout < fluteLength', async () => {
+      reportTool(2);
+      await setToolParams(2, {type: 'FLAT', diameterMm: 6.35, fluteLengthMm: 19});
+      jest.clearAllMocks();
+      build();
+      document.getElementById('tools-tab-geometry')!.click();
+
+      // Stickout < flute length (15 < 19) is rejected with a warning
+      document.getElementById('tool-stickout')!.click();
+      numpadCalls().at(-1)![2]('15');
+      await flush();
+      expect(messages.warning).toHaveBeenCalledWith(expect.stringContaining('flute length'));
+      expect(tools[2].stickoutMm).toBeUndefined();
+
+      // Valid Stickout=25 and Holder=ER16 persist to tools.json without resending $T2= or changing Z offset
+      (messages.warning as jest.Mock).mockClear();
+      document.getElementById('tool-stickout')!.click();
+      numpadCalls().at(-1)![2]('25');
+      await flush();
+      const holderSel = document.getElementById('tool-holder') as HTMLSelectElement;
+      holderSel.value = 'er16';
+      holderSel.dispatchEvent(new Event('change'));
+      await flush();
+
+      expect(tools[2]).toMatchObject({offset: -3.1, stickoutMm: 25, holderId: 'er16'});
+      expect(sent()).toEqual([]);
+      expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"holderId": "er16"'));
+      expect(document.getElementById('tool-stickout')!.textContent).toBe('25.00');
+    });
+
+    test('[U89] [R258] [R259] Tool holder manager dialog previews predefined presets, duplicates/creates/edits/saves/deletes custom holders, and respects ProgramLocked', async () => {
+      for (const h of getCustomHolders()) await deleteCustomHolder(h.id);
+      reportTool(1);
+      build();
+      document.getElementById('tools-tab-geometry')!.click();
+      document.getElementById('tool-holders-open')!.click();
+
+      const dlg = document.getElementById('tool-holders-dialog')!;
+      expect(dlg).not.toBeNull();
+      // Live 2D SVG preview renders polygons for the selected predefined holder
+      expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBeGreaterThanOrEqual(3);
+
+      // Select ER32 and verify read-only segments + Duplicate button
+      (dlg.querySelector('button[data-holder-id="er32"]') as HTMLButtonElement).click();
+      expect(dlg.querySelector('#tool-holder-segments')!.textContent).toContain('22.5');
+      expect(dlg.querySelector('#tool-holder-segments')!.textContent).toContain('50');
+      expect(dlg.querySelector('#tool-holder-name')).toBeNull();  // read-only predefined
+
+      // Duplicate creates editable custom copy, rename, add segment, save -> updates Holder dropdown
+      (dlg.querySelector('#tool-holder-duplicate') as HTMLButtonElement).click();
+      const nameInput = dlg.querySelector('#tool-holder-name') as HTMLInputElement;
+      expect(nameInput).not.toBeNull();
+      nameInput.value = 'TTS 3/8" Weldon';
+      nameInput.dispatchEvent(new Event('input'));
+      const segsBefore = dlg.querySelectorAll('#tool-holder-segments tbody tr').length;
+      (dlg.querySelector('#tool-holder-add-segment') as HTMLButtonElement).click();
+      expect(dlg.querySelectorAll('#tool-holder-segments tbody tr').length).toBe(segsBefore + 1);
+      expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBe(segsBefore + 1);
+
+      (dlg.querySelector('#tool-holder-save') as HTMLButtonElement).click();
+      await flush();
+      const savedCustom = getCustomHolders().find(h => h.name == 'TTS 3/8" Weldon');
+      expect(savedCustom).toBeDefined();
+      const holderDropdown = document.getElementById('tool-holder') as HTMLSelectElement;
+      expect([...holderDropdown.options].some(o => o.value == savedCustom!.id)).toBe(true);
+
+      // Assign custom holder to T1, then verify ProgramLocked disables editing in dialog
+      holderDropdown.value = savedCustom!.id;
+      holderDropdown.dispatchEvent(new Event('change'));
+      await flush();
+      expect(tools[1].holderId).toBe(savedCustom!.id);
+
+      processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
+      expect((dlg.querySelector('#tool-holder-save') as HTMLButtonElement).disabled).toBe(true);
+      expect((dlg.querySelector('#tool-holder-delete') as HTMLButtonElement).disabled).toBe(true);
+      expect((dlg.querySelector('#tool-holder-new') as HTMLButtonElement).disabled).toBe(true);
+
+      // Return to Idle and Delete custom holder -> clears T1's holderId
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+      (dlg.querySelector('#tool-holder-delete') as HTMLButtonElement).click();
+      await flush();
+      expect(getCustomHolders().some(h => h.id == savedCustom!.id)).toBe(false);
+      expect(tools[1].holderId).toBeUndefined();
+
+      // Pure SVG helper renders knurled and nut finishes
+      const svg = renderHolderProfileSvg([
+        {heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut'},
+        {heightMm: 30, bottomDiameterMm: 36, topDiameterMm: 36, finish: 'knurled'},
+      ], {diameterMm: 6.35, fluteLengthMm: 19, stickoutMm: 25});
+      expect(svg).toContain('data-finish="nut"');
+      expect(svg).toContain('data-finish="knurled"');
+      expect(svg).toContain('SO 25 mm');
+
+      closeModal('');
     });
   });
 });

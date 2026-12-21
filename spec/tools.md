@@ -4,13 +4,13 @@
 ### Tool table and probing
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U36] | Tools tab | `#Tools` | [R21], [R58], [R122] |
+| [U36] | Tools tab | `#Tools` | [R21], [R58], [R122], [R258], [R259] |
 | [U37] | Tool slot list | `#tools-list` | [R58], [R59], [R60], [R61.1], [R122] |
 | [U39] | Clear tool button | `Clear` | [R60], [R61.1] |
 | [U40] | Use program tools button | `#tools-use-program` | [R61], [R61.1] |
 | [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65] |
 | [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259] |
-| [U89] | (planned) Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open` | [R258], [R259] |
+| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open` | [R61.1], [R258], [R259] |
 
 ## Behavior
 ### Tool table management
@@ -55,7 +55,8 @@
   Overlap: disabled while {ProgramLocked}; throws if queue depth exceeds 20 ([R8]).
   Failure: cancelling confirmation makes no changes.
 - [R122] Structured tool parameters for `T1`–`T15` (`type`, `diameterMm`, `fluteLengthMm`,
-  `shankDiameterMm`, `cornerRadiusMm`, `flutes`, `tipAngleDeg`, `taperAngleDeg`, `material`) are
+  `shankDiameterMm`, `cornerRadiusMm`, `flutes`, `tipAngleDeg`, `taperAngleDeg`, `material`,
+  `stickoutMm`, `holderId`) are
   stored in LocalFS `tools.json` ([C1]) alongside each slot's saved `$TT` name, while FluidNC `$TT`
   remains authoritative for slot names and measured Z offsets. On load or `[TOOLS:]`/`[TOOL:]`
   updates, TouchNC attaches `tools.json` parameters to slot `n` only when the saved name matches
@@ -92,7 +93,7 @@
   - [E173] ([R223]): `[TOOLS:1,6mm flat,0;2,3mm ball,-2.5]` read, then the page reloads with no
     controller → {tools} shows `T1 6mm flat` and `T2 3mm ball` (`-2.50`) and the CAM Assistant's
     `get_tool_table` returns them without a controller request.
-- [R258] (planned) Tool holder library: TouchNC ships predefined revolved holder profiles (`ER11`,
+- [R258] Tool holder library: TouchNC ships predefined revolved holder profiles (`ER11`,
   `ER16`, `ER16-mini`, `ER20`, `ER25`, `ER32`, `TG100`, `Weldon 1/4"`, `Weldon 3/8"`, `Weldon 1/2"`,
   `Weldon 3/4"`, `Drill chuck 10mm`, `Drill chuck 13mm`) and supports custom user holders saved in
   LocalFS `tools.json` (`holders` array, cached in `touchnc.tools.cache` per [R223]). Each holder
@@ -101,14 +102,14 @@
   holder nose; predefined holders are read-only and cloneable.
   - [E210] ([R258]): `ER32` has a `Ø50 × 22.5 mm` `nut` segment at its nose; creating a custom
     `TTS 3/8" Weldon` holder saves it to `tools.json` alongside tools and survives reload.
-- [R259] (planned) Each tool slot (`T1`–`T15`, [R122]) may specify `stickoutMm` (distance from tool
+- [R259] Each tool slot (`T1`–`T15`, [R122]) may specify `stickoutMm` (distance from tool
   tip to holder nose, `> 0` and `>= fluteLengthMm` when both are set) and `holderId` (any predefined
   or custom holder from [R258]). [U70] edits `Stickout` and `Holder` and opens [U89] to inspect
   presets, create/duplicate/rename/delete custom holders, and edit their segments with a live 2D
   side-profile preview; deleting a custom holder clears `holderId` on slots using it.
   - [E211] ([R259]): setting `T1` (`Ø6.35`, `FL=19`) to `Stickout=25`, `Holder=ER16` saves both to
     `tools.json` without changing the measured Z offset; `Stickout=15` (`< FL`) is rejected.
-- [R61.1] Otherwise: while {ProgramLocked}, [U37], [U39], [U40] and [U70] are disabled; clicking the
+- [R61.1] Otherwise: while {ProgramLocked}, [U37], [U39], [U40], [U70] and [U89] edits are disabled; clicking the
   already-loaded tool row or an inactive row while not `Idle` sends no `T<n>` command.
 
 ### Z tool-length measurement

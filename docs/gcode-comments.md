@@ -30,7 +30,7 @@ recognised by name; anything else is taken as aluminium.
 ## Tool
 
 ```
-(TOOL T<n> TYPE=<type> D=<diameter> [CR=<corner radius>] [FL=<flute length>] [SD=<shank diameter>] [ANGLE=<point angle>] [TAPER=<taper angle>])
+(TOOL T<n> TYPE=<type> D=<diameter> [CR=<corner radius>] [FL=<flute length>] [SD=<shank diameter>] [ANGLE=<point angle>] [TAPER=<taper angle>] [SO=<stickout>] [HOLDER=<segments>])
 ```
 
 Written at every tool change, before the first move with that tool. A free-text comment just before
@@ -46,6 +46,8 @@ it (e.g. `(1/4 end mill)`) is taken as the tool's description.
 | `SD` | Shank diameter, above the flutes. `0` or missing: the cutting diameter. The shank never cuts. |
 | `ANGLE` | Included point angle of pointed tools (`DRILL`, `CENTER`, `SPOT_DRILL`, `COUNTER`, `CHAMFER`, `V`). `0` or missing: the type's default. |
 | `TAPER` | Taper of the sides of tapered tools, per side (`0` = straight sides). |
+| `SO` | Tool stickout from tool tip to holder nose (active units). |
+| `HOLDER` | Revolved tool holder profile as comma-separated bottom-up segments `d0-d1xh[:finish]` (active units; finish: `nut`, `steel`, `dark`, `knurled`). |
 
 ### Tool types
 

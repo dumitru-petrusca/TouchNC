@@ -41,10 +41,10 @@ export interface ToolTableView {
 
 const PARAM_KEYS: (keyof ToolParams)[] = [
   'type', 'diameterMm', 'fluteLengthMm', 'shankDiameterMm', 'cornerRadiusMm', 'flutes',
-  'tipAngleDeg', 'taperAngleDeg', 'material',
+  'tipAngleDeg', 'taperAngleDeg', 'material', 'stickoutMm', 'holderId',
 ];
-/** The keys that make two tools the same cutter ([R139]): names and material do not count. */
-const GEOMETRY_KEYS: (keyof ToolParams)[] = PARAM_KEYS.filter(k => k != 'material');
+/** The keys that make two tools the same cutter ([R139]): names, material and holder setup do not count. */
+const GEOMETRY_KEYS: (keyof ToolParams)[] = PARAM_KEYS.filter(k => k != 'material' && k != 'stickoutMm' && k != 'holderId');
 
 function pickParams(src: Partial<ToolParams> | undefined): ToolParams {
   const out: ToolParams = {};
@@ -115,6 +115,11 @@ export function sanitizeEmbeddedTool(raw: unknown): EmbeddedTool | undefined {
   set('tipAngleDeg', typeof r.tipAngleDeg == 'number' && r.tipAngleDeg > 0 && r.tipAngleDeg < 180 ? r.tipAngleDeg : undefined);
   set('taperAngleDeg', typeof r.taperAngleDeg == 'number' && r.taperAngleDeg > 0 && r.taperAngleDeg < 90 ? r.taperAngleDeg : undefined);
   if (typeof r.material == 'string' && r.material.trim()) params.material = r.material.trim().slice(0, 24);
+  const so = pos(r.stickoutMm, 1000);
+  if (so != undefined && (params.fluteLengthMm == undefined || so >= params.fluteLengthMm - 1e-6)) {
+    params.stickoutMm = so;
+  }
+  if (typeof r.holderId == 'string' && r.holderId.trim()) params.holderId = r.holderId.trim().slice(0, 64);
   return {number: n, name, ...params};
 }
 

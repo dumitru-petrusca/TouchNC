@@ -10,10 +10,13 @@ import {programModelChannel, statusReportChannel, toolTableChannel} from '../eve
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE} from '../config/preferences';
 import {probe} from '../machine/probe';
 import {
-  clearTool, effectiveToolParams, formatToolSummary, hasCustomName, isEmpty, isMeasured,
-  loadTool, replaceTools, ReplaceToolSpec, setToolParams, TOOL_COUNT,
-  TOOL_MATERIAL_OPTIONS, TOOL_TYPE_OPTIONS, ToolParams, tools,
+  clearTool, effectiveToolParams, formatToolSummary, getCustomHolders, getToolHolder, hasCustomName, isEmpty,
+  isMeasured, loadTool, replaceTools, ReplaceToolSpec, setToolParams, TOOL_COUNT,
+  TOOL_MATERIAL_OPTIONS, TOOL_TYPE_OPTIONS, ToolParams, tools, validateToolStickout,
 } from '../machine/tools';
+import {PREDEFINED_HOLDERS} from '../machine/toolHolders';
+import {messages} from '../messages/messages';
+import {openToolHolderDialog} from './toolHolderDialog';
 import {display} from '../toolpath/display';
 import {Tool} from '../toolpath/gcodeModel';
 
@@ -55,6 +58,7 @@ function programToolToReplaceSpec(t: Tool): ReplaceToolSpec {
   if (t.shape == 'bull' && t.cornerRadius && t.cornerRadius > 0) spec.cornerRadiusMm = t.cornerRadius;
   if (t.shape == 'v' && t.angle > 0 && t.angle < 180) spec.tipAngleDeg = t.angle;
   if (t.taper && t.taper > 0 && t.taper < 90) spec.taperAngleDeg = t.taper;
+  if (t.stickout && t.stickout > 0) spec.stickoutMm = t.stickout;
   return spec;
 }
 
@@ -207,6 +211,8 @@ class ToolsPage {
     }
     items.push(label('Flutes'), this.flutesButton(n, entry.flutes));
     items.push(label('Material'), this.materialSelect(n, entry.material));
+    items.push(label('Stickout'), this.stickoutButton(n, entry.stickoutMm, entry.fluteLengthMm ?? eff.fluteLengthMm));
+    items.push(label('Holder'), this.holderRow(n, entry.holderId, eff));
   }
 
   private typeSelect(n: number, value: string | undefined): HTMLElement {
@@ -336,6 +342,90 @@ class ToolsPage {
       btn.classList.add(mutedBtnClass.name);
     }
     return btn;
+  }
+
+  private stickoutButton(n: number, storedMm: number | undefined, fluteLengthMm: number | undefined): HTMLElement {
+    const text = storedMm != undefined ? mmToDisplay(storedMm) : '\u2014';
+    const initial = storedMm != undefined ? mmToDisplay(storedMm) : '';
+    const btn = button('tool-stickout', text, 'Stickout (tip to holder nose)', () => new Numpad(NumpadType.FLOAT, () => initial, v => {
+      const trimmed = v.trim();
+      if (!trimmed) {
+        void setToolParams(n, {stickoutMm: undefined});
+        return;
+      }
+      const x = Number(trimmed);
+      if (!isFinite(x) || x <= 0) {
+        messages.warning('Stickout must be greater than 0.');
+        return;
+      }
+      const mm = currentToMm(x);
+      const err = validateToolStickout(mm, fluteLengthMm);
+      if (err) {
+        messages.warning(err);
+        return;
+      }
+      void setToolParams(n, {stickoutMm: mm});
+    }));
+    if (storedMm == undefined) {
+      btn.classList.add(mutedBtnClass.name);
+    }
+    return btn;
+  }
+
+  private holderRow(n: number, holderId: string | undefined, eff: ToolParams): HTMLElement {
+    const select = document.createElement('select');
+    select.id = 'tool-holder';
+    select.className = `btn ${methodSelectClass.name}`;
+
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = 'None';
+    select.appendChild(noneOpt);
+
+    const preGroup = document.createElement('optgroup');
+    preGroup.label = 'Predefined';
+    for (const h of PREDEFINED_HOLDERS) {
+      const o = document.createElement('option');
+      o.value = h.id;
+      o.textContent = h.name;
+      preGroup.appendChild(o);
+    }
+    select.appendChild(preGroup);
+
+    const custom = getCustomHolders();
+    if (custom.length > 0) {
+      const customGroup = document.createElement('optgroup');
+      customGroup.label = 'Custom';
+      for (const h of custom) {
+        const o = document.createElement('option');
+        o.value = h.id;
+        o.textContent = h.name;
+        customGroup.appendChild(o);
+      }
+      select.appendChild(customGroup);
+    }
+
+    if (holderId && !getToolHolder(holderId)) {
+      const unknown = document.createElement('option');
+      unknown.value = holderId;
+      unknown.textContent = holderId;
+      select.appendChild(unknown);
+    }
+    select.value = holderId ?? '';
+    select.onchange = () => {
+      void setToolParams(n, {holderId: select.value || undefined});
+    };
+
+    const manageBtn = button('tool-holders-open', 'Holders\u2026', 'Manage tool holders', () => {
+      openToolHolderDialog(tools[n].holderId, {
+        diameterMm: eff.diameterMm,
+        fluteLengthMm: eff.fluteLengthMm,
+        shankDiameterMm: eff.shankDiameterMm,
+        stickoutMm: tools[n].stickoutMm,
+      });
+    });
+    manageBtn.classList.add(holdersBtnClass.name);
+    return panel('', holderControlClass, [select, manageBtn]);
   }
 
   private probeMode(): boolean {
@@ -595,4 +685,17 @@ const measureClass = cssClass("toolsMeasure", css`
   grid-column: 1 / -1;
   background-color: #2f74d0;
   color: white;
+`)
+
+const holderControlClass = cssClass("toolsHolderControl", css`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: stretch;
+`)
+
+const holdersBtnClass = cssClass("toolsHoldersBtn", css`
+  width: auto;
+  padding: 0 0.65em;
+  white-space: nowrap;
 `)

@@ -13,7 +13,7 @@ import {
 import {ModelEdit, withEdit, withoutEdit} from '../step/modelEdits';
 import {sendCommandAndGetStatus} from '../http/http';
 import {emptyPlan} from './machiningPlan';
-import {tools} from '../machine/tools';
+import {deleteCustomHolder, saveCustomHolder, tools} from '../machine/tools';
 import {currentState} from '../machine/machine';
 
 const sendMock = sendCommandAndGetStatus as jest.Mock;
@@ -22,6 +22,17 @@ function setTable(entries: Record<number, string>) {
   for (let n = 1; n <= 15; n++) {
     tools[n].name = entries[n] ?? '--';
     tools[n].offset = 0;
+    delete tools[n].type;
+    delete tools[n].diameterMm;
+    delete tools[n].fluteLengthMm;
+    delete tools[n].shankDiameterMm;
+    delete tools[n].cornerRadiusMm;
+    delete tools[n].flutes;
+    delete tools[n].tipAngleDeg;
+    delete tools[n].taperAngleDeg;
+    delete tools[n].material;
+    delete tools[n].stickoutMm;
+    delete tools[n].holderId;
   }
 }
 
@@ -101,7 +112,7 @@ function makeCtx(model?: StepModel) {
 
 describe('CAM internal tools (camTools.ts)', () => {
   test('[E39] [R101] lists, inspects, and selects cylindrical faces and circular edges on rounded-cube.step', () => {
-    expect(CAM_TOOL_DECLARATIONS).toHaveLength(30);
+    expect(CAM_TOOL_DECLARATIONS).toHaveLength(31);
     const {ctx, viewCalls, captureCalls} = makeCtx(roundedModel);
 
     const summary = executeCamTool('get_model_summary', {}, ctx);
@@ -277,6 +288,53 @@ describe('CAM tool-table tools (camTools.ts)', () => {
     // Geometry-only update does not send $T1=
     expect(sendMock.mock.calls.map(c => c[0])).toEqual(['$TT', '$TT']);
     expect(prepareCamWriteTool('update_tool', {number: 2, diameterMm: 6})).toMatchObject({ok: false, error: expect.stringContaining('empty')});
+  });
+
+  test('[E214] [R263] list_tool_holders returns predefined and custom holders; get_tool_table/add_tool/update_tool expose stickoutMm and holderId', async () => {
+    setTable({});
+    currentState.name = 'Idle';
+    await saveCustomHolder({
+      id: 'custom-tts',
+      name: 'TTS 3/8" Weldon',
+      style: 'weldon',
+      segments: [{heightMm: 25, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'}],
+    });
+    try {
+      const holdersRes = executeCamTool('list_tool_holders', {}, makeCtx(roundedModel).ctx);
+      expect(holdersRes.isError).toBeFalsy();
+      const holders = holdersRes.data.holders as any[];
+      const ids = holders.map(h => h.id);
+      expect(ids).toEqual(expect.arrayContaining(['er16', 'er32', 'tg100', 'weldon-3-8', 'chuck-13', 'custom-tts']));
+      expect(holders.find(h => h.id == 'er16')).toMatchObject({name: 'ER16', predefined: true, maxDiameterMm: 32});
+      expect(holders.find(h => h.id == 'custom-tts')).toMatchObject({name: 'TTS 3/8" Weldon', predefined: false, maxDiameterMm: 25, totalHeightMm: 25});
+      expect(describeCamToolUsage('list_tool_holders', {})).toBe('Checked tool holders');
+
+      // add_tool rejects unknown holderId or stickout < fluteLengthMm
+      expect(prepareCamWriteTool('add_tool', {name: '6mm flat', holderId: 'no-such-holder'})).toMatchObject({ok: false});
+      expect(prepareCamWriteTool('add_tool', {name: '6mm flat', fluteLengthMm: 20, stickoutMm: 15})).toMatchObject({ok: false});
+
+      const addProp = prepareCamWriteTool('add_tool', {
+        name: '6mm flat 3FL', type: 'FLAT', diameterMm: 6, fluteLengthMm: 18, stickoutMm: 24, holderId: 'er16',
+      });
+      expect(addProp.ok).toBe(true);
+      if (!addProp.ok) return;
+      await applyCamWriteAction(addProp.action);
+
+      // update_tool updates stickoutMm & holderId and rejects stickout < existing fluteLengthMm
+      expect(prepareCamWriteTool('update_tool', {number: 1, stickoutMm: 10})).toMatchObject({ok: false});
+      const updProp = prepareCamWriteTool('update_tool', {number: 1, stickoutMm: 28, holderId: 'er16'});
+      expect(updProp.ok).toBe(true);
+      if (!updProp.ok) return;
+      await applyCamWriteAction(updProp.action);
+
+      const tableRes = executeCamTool('get_tool_table', {}, makeCtx(roundedModel).ctx);
+      const slot1 = (tableRes.data.slots as any[])[0];
+      expect(slot1).toMatchObject({
+        number: 1, stickoutMm: 28, holderId: 'er16', holderName: 'ER16', holderMaxDiameterMm: 32,
+      });
+    } finally {
+      await deleteCustomHolder('custom-tts');
+    }
   });
 });
 

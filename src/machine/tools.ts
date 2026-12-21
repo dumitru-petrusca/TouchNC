@@ -5,7 +5,11 @@ import {currentModal, isInchMode, mmToCurrent, mmToDisplay} from './modal';
 import {modalChannel, toolTableChannel} from '../events/eventbus';
 import {range} from '../common/common';
 import {messages} from '../messages/messages';
-import {diameterFromDescription, standardToolType} from '../toolpath/gcodeModel';
+import {diameterFromDescription, ResolvedToolHolder, setToolHolderFallback, standardToolType} from '../toolpath/gcodeModel';
+import {
+  cloneHolder, getPredefinedHolder, isPredefinedHolderId, PREDEFINED_HOLDERS,
+  sanitizeHolder, ToolHolder,
+} from './toolHolders';
 
 /**
  * The tool table (T1-T15):
@@ -58,6 +62,10 @@ export interface ToolParams {
   taperAngleDeg?: number;
   /** Cutter material (e.g. Carbide, HSS, Cobalt). */
   material?: string;
+  /** Tool stickout from tool tip to holder nose in mm (> 0, >= fluteLengthMm when both set, [R259]). */
+  stickoutMm?: number;
+  /** Assigned tool holder ID (predefined or custom holder from [R258]). */
+  holderId?: string;
 }
 
 export interface ToolEntry extends ToolParams {
@@ -82,6 +90,7 @@ const REFERENCE_KEY = 'touchnc.tools.referenceZ';
 const TOOL_PARAM_KEYS: (keyof ToolParams)[] = [
   'type', 'diameterMm', 'fluteLengthMm', 'shankDiameterMm',
   'cornerRadiusMm', 'flutes', 'tipAngleDeg', 'taperAngleDeg', 'material',
+  'stickoutMm', 'holderId',
 ];
 
 const TOOL_TYPE_ALIASES: Record<string, string> = {
@@ -98,6 +107,8 @@ export let tools = range(0, TOOL_COUNT + 1).map(n => ({
 }) as ToolEntry);
 
 const savedParams = new Map<number, SavedToolRecord>();
+/** User-defined custom tool holders stored in LocalFS `tools.json` ([R258]). */
+const customHolders = new Map<string, ToolHolder>();
 /** Count of in-flight firmware `$T<n>=` writes initiated by `setToolParams` per slot. */
 const pendingNameWrites = new Map<number, number>();
 
@@ -116,12 +127,14 @@ function changed() {
   toolTableChannel.sendEvent();
 }
 
-/** Keeps the last known table (names, offsets, structured parameters) for offline use ([R223]). */
+/** Keeps the last known table (names, offsets, structured parameters, custom holders) for offline use ([R223], [R258]). */
 function saveCache() {
   try {
+    const holders = [...customHolders.values()];
     localStorage.setItem(CACHE_KEY, JSON.stringify({
       tools: tools.slice(1).map(t => ({...t})),
       saved: Object.fromEntries(savedParams),
+      ...(holders.length > 0 ? {holders} : {}),
     }));
   } catch (e) {
     console.log('Cannot cache the tool table: ' + e);
@@ -149,6 +162,15 @@ function restoreCache() {
     const n = Number(key);
     if (Number.isInteger(n) && n >= 1 && n <= TOOL_COUNT && rec && typeof (rec as any).name == 'string') {
       savedParams.set(n, {name: (rec as any).name, ...sanitizeToolParams(rec as Record<string, unknown>)});
+    }
+  }
+  customHolders.clear();
+  if (Array.isArray(js.holders)) {
+    for (const raw of js.holders) {
+      const h = sanitizeHolder(raw);
+      if (h && !isPredefinedHolderId(h.id)) {
+        customHolders.set(h.id, {...h, predefined: false});
+      }
     }
   }
 }
@@ -296,8 +318,120 @@ export function sanitizeToolParams(raw: Partial<ToolParams> | Record<string, unk
   if (typeof r.material == 'string' && r.material.trim()) {
     out.material = r.material.trim().substring(0, 24);
   }
+  const so = pos(r.stickoutMm);
+  if (so != undefined && (out.fluteLengthMm == undefined || so >= out.fluteLengthMm - 1e-6)) {
+    out.stickoutMm = so;
+  }
+  if (typeof r.holderId == 'string' && r.holderId.trim()) {
+    out.holderId = r.holderId.trim().substring(0, 64);
+  }
   return out;
 }
+
+/** Validates stickout against flute length ([R259]); returns an error message or undefined when valid. */
+export function validateToolStickout(
+    stickoutMm: number | undefined,
+    fluteLengthMm: number | undefined,
+): string | undefined {
+  if (stickoutMm == undefined) return undefined;
+  if (!Number.isFinite(stickoutMm) || stickoutMm <= 0 || stickoutMm > 1000) {
+    return 'Stickout must be a positive length.';
+  }
+  if (fluteLengthMm != undefined && Number.isFinite(fluteLengthMm) && stickoutMm < fluteLengthMm - 1e-6) {
+    return `Stickout (${mmToDisplay(stickoutMm)}) must be at least flute length (${mmToDisplay(fluteLengthMm)}).`;
+  }
+  return undefined;
+}
+
+// ---- Tool holder library store ([R258], [R259])
+
+/** Returns all available tool holders: predefined standard presets followed by custom user holders. */
+export function getToolHolders(): ToolHolder[] {
+  return [
+    ...PREDEFINED_HOLDERS.map(cloneHolder),
+    ...[...customHolders.values()].map(cloneHolder),
+  ];
+}
+
+/** Returns a clone of the holder with the given ID (predefined or custom), or undefined. */
+export function getToolHolder(id: string | undefined): ToolHolder | undefined {
+  if (!id) return undefined;
+  const pre = getPredefinedHolder(id);
+  if (pre) return pre;
+  const custom = customHolders.get(id);
+  return custom ? cloneHolder(custom) : undefined;
+}
+
+/** Returns clones of all user-defined custom tool holders. */
+export function getCustomHolders(): ToolHolder[] {
+  return [...customHolders.values()].map(cloneHolder);
+}
+
+/**
+ * Adds or updates a custom tool holder and persists it to `tools.json` ([R258]).
+ * Refuses to overwrite predefined holder IDs or invalid profiles.
+ */
+export function saveCustomHolder(
+    holder: ToolHolder,
+): Promise<{ ok: true; holder: ToolHolder } | { ok: false; error: string }> {
+  const clean = sanitizeHolder(holder);
+  if (!clean) {
+    return Promise.resolve({ok: false, error: 'Holder must have a name and at least one valid segment.'});
+  }
+  if (isPredefinedHolderId(clean.id)) {
+    return Promise.resolve({ok: false, error: `Cannot overwrite predefined holder "${clean.id}".`});
+  }
+  const storedHolder: ToolHolder = {...clean, predefined: false};
+  customHolders.set(storedHolder.id, storedHolder);
+  changed();
+  return saveToolParams().then(() => ({ok: true as const, holder: cloneHolder(storedHolder)}));
+}
+
+/**
+ * Deletes a custom tool holder from `tools.json` and clears `holderId` on any tool slot referencing
+ * it ([R259]). Predefined or unknown IDs are ignored and return false.
+ */
+export function deleteCustomHolder(id: string): Promise<boolean> {
+  if (!id || isPredefinedHolderId(id) || !customHolders.has(id)) {
+    return Promise.resolve(false);
+  }
+  customHolders.delete(id);
+  for (let n = 1; n <= TOOL_COUNT; n++) {
+    if (tools[n].holderId == id) {
+      delete tools[n].holderId;
+    }
+    const rec = savedParams.get(n);
+    if (rec && rec.holderId == id) {
+      delete rec.holderId;
+      if (!hasToolParams(rec)) {
+        savedParams.delete(n);
+      }
+    }
+  }
+  changed();
+  return saveToolParams().then(() => true);
+}
+
+/** Resolves a tool table slot's configured holder and stickout for G-code fallback ([R260]). */
+export function resolveSlotHolder(n: number): ResolvedToolHolder | undefined {
+  if (!Number.isInteger(n) || n < 1 || n > TOOL_COUNT || isEmpty(n)) return undefined;
+  const p = effectiveToolParams(n);
+  if (!p.holderId) return undefined;
+  const holder = getToolHolder(p.holderId);
+  if (!holder || holder.segments.length == 0) return undefined;
+  const hasExplicit = p.stickoutMm != undefined && Number.isFinite(p.stickoutMm) && p.stickoutMm > 0;
+  const stickoutMm = hasExplicit
+      ? p.stickoutMm!
+      : Math.max((p.fluteLengthMm ?? 0) + 5, (p.diameterMm ?? 6) * 2, 15);
+  return {
+    stickoutMm,
+    segments: holder.segments,
+    holderName: holder.name,
+    stickoutExplicit: hasExplicit,
+  };
+}
+
+setToolHolderFallback(resolveSlotHolder);
 
 export function hasToolParams(p: ToolParams | undefined): boolean {
   if (!p) return false;
@@ -420,6 +554,10 @@ export function formatToolSummary(n: number): string {
       bits.push(`Shank \u00d8${formatTrimmedLength(entry.shankDiameterMm)}${unit}`);
     } else if (entry.material) {
       bits.push(entry.material);
+    } else if (entry.holderId) {
+      bits.push(getToolHolder(entry.holderId)?.name ?? entry.holderId);
+    } else if (entry.stickoutMm != undefined) {
+      bits.push(`SO ${formatTrimmedLength(entry.stickoutMm)}${unit}`);
     }
   }
   return bits.join(' \u00b7 ');
@@ -444,6 +582,15 @@ export function loadToolParams(): Promise<void> {
         const rawTools = parsed && typeof parsed == 'object' && parsed.tools && typeof parsed.tools == 'object'
             ? parsed.tools as Record<string, unknown>
             : {};
+        customHolders.clear();
+        if (parsed && typeof parsed == 'object' && Array.isArray(parsed.holders)) {
+          for (const raw of parsed.holders) {
+            const h = sanitizeHolder(raw);
+            if (h && !isPredefinedHolderId(h.id)) {
+              customHolders.set(h.id, {...h, predefined: false});
+            }
+          }
+        }
         savedParams.clear();
         for (let n = 1; n <= TOOL_COUNT; n++) {
           const item = rawTools[String(n)];
@@ -477,7 +624,17 @@ export function saveToolParams(): Promise<void> {
       out[String(n)] = rec;
     }
   }
-  const body = JSON.stringify({version: 1, tools: out}, null, 2);
+  const holdersOut = [...customHolders.values()].map(h => ({
+    id: h.id,
+    name: h.name,
+    ...(h.style ? {style: h.style} : {}),
+    segments: h.segments,
+  }));
+  const payload: Record<string, unknown> = {version: 1, tools: out};
+  if (holdersOut.length > 0) {
+    payload.holders = holdersOut;
+  }
+  const body = JSON.stringify(payload, null, 2);
   let req: Promise<unknown>;
   try {
     req = Promise.resolve(writeFile(TOOLS_FILE_NAME, body));

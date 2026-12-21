@@ -1,4 +1,4 @@
-import {buildModel, diameterFromDescription, GCodeModel, MoveKind} from './gcodeModel';
+import {buildModel, diameterFromDescription, GCodeModel, MoveKind, resolveToolHolder} from './gcodeModel';
 import {defaultStock, guessStock, parseLength, resolveStock, stockVolume} from './stockBox';
 import {Coordinate} from '../events/eventbus';
 
@@ -397,5 +397,46 @@ describe('operation boundaries [R154]', () => {
     const m = buildModel('G21 G90\nG0 X0 Y0 Z5\nG1 Z-2 F200\nG1 X10 F400\n(End of Tape)\nM30\n', new Coordinate(0, 0, 0));
     expect(m.operations).toHaveLength(1);
     expect(m.operations[0]).toMatchObject({index: 0, name: 'Program', startMove: 0, endMove: m.moves.length});
+  });
+
+  test('[E212] [R260] parses SO= and HOLDER= from (TOOL ...) comments in G21/G20 and resolves fallback for external files', () => {
+    const mm = buildModel(
+        'G21\n(TOOL T1 TYPE=FLAT D=6.350 FL=19.000 SD=6.350 SO=25.000 HOLDER=28-28x18:nut,32-32x25:steel)\nG1 Z-1 F100\n',
+        origin(),
+    );
+    expect(mm.tools[0].stickout).toBeCloseTo(25, 3);
+    expect(mm.tools[0].holder).toEqual([
+      {bottomDiameterMm: 28, topDiameterMm: 28, heightMm: 18, finish: 'nut'},
+      {bottomDiameterMm: 32, topDiameterMm: 32, heightMm: 25, finish: 'steel'},
+    ]);
+
+    // Inch mode (G20) scales SO and HOLDER dimensions to mm
+    const inch = buildModel(
+        'G20\n(TOOL T2 TYPE=FLAT D=0.25 SO=1.0 HOLDER=1-1x0.5:nut)\nG1 Z-0.1 F10\n',
+        origin(),
+    );
+    expect(inch.tools[0].stickout).toBeCloseTo(25.4, 3);
+    expect(inch.tools[0].holder).toEqual([
+      {bottomDiameterMm: 25.4, topDiameterMm: 25.4, heightMm: 12.7, finish: 'nut'},
+    ]);
+
+    // External file without HOLDER=/SO= falls back to provided tool-table lookup
+    const ext = buildModel('G21\n(TOOL T3 TYPE=FLAT D=6)\nG1 Z-1 F100\n', origin());
+    expect(ext.tools[0].holder).toBeUndefined();
+    const fallback = (n: number) => n == 3 ? {
+      stickoutMm: 30,
+      holderName: 'ER16',
+      segments: [{bottomDiameterMm: 28, topDiameterMm: 28, heightMm: 18, finish: 'nut' as const}],
+    } : undefined;
+    expect(resolveToolHolder(ext.tools[0], fallback)).toMatchObject({
+      stickoutMm: 30,
+      holderName: 'ER16',
+      segments: [{bottomDiameterMm: 28, topDiameterMm: 28, heightMm: 18, finish: 'nut'}],
+    });
+    // Comment holder takes precedence over fallback
+    expect(resolveToolHolder(mm.tools[0], fallback)).toMatchObject({
+      stickoutMm: 25,
+      segments: mm.tools[0].holder,
+    });
   });
 });
