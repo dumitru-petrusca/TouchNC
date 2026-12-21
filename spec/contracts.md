@@ -135,7 +135,7 @@
     `Retry`; API keys are never sent in prompts or logged ([R100]).
   - Live API WebSocket (`v1beta`, for CAM voice dictation, [R264]):
     `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=<Gemini API Key>`.
-    Setup sends `{ setup: { model: "models/gemini-transcribe-live-1", generationConfig: { responseModalities: ["TEXT"], speechConfig: { voiceConfig: {} } }, inputAudioTranscription: { mode: "SMART", customVocabulary: [...] } } }`.
+    Setup sends `{ setup: { model: "models/gemini-transcribe-live-1", generationConfig: { responseModalities: ["TEXT"] }, inputAudioTranscription: { mode: "SMART", customVocabulary: [...] } } }`.
     After `setupComplete`, streams `{ realtimeInput: { audio: { data: "<base64>", mimeType: "audio/pcm;rate=16000" } } }`
     (16 kHz mono 16-bit LE PCM) and flushes with `{ realtimeInput: { audioStreamEnd: true } }`.
     Reads `serverContent.interimInputTranscription.text` (live partial) and cumulative

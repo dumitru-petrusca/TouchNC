@@ -13,7 +13,7 @@ export const LIVE_TRANSCRIBE_SAMPLE_RATE = 16000;
 /** 100 ms of 16 kHz mono audio = 1,600 Int16 samples (3,200 bytes). */
 export const LIVE_TRANSCRIBE_CHUNK_SAMPLES = 1600;
 const MAX_PRE_SETUP_CHUNKS = 12;
-const CONNECT_TIMEOUT_MS = 10000;
+const CONNECT_TIMEOUT_MS = 15000;
 const STOP_FLUSH_TIMEOUT_MS = 1800;
 
 /** CNC, FluidNC, and TouchNC terms passed as `customVocabulary` biasing ([R264]). */
@@ -43,6 +43,7 @@ export interface LiveTranscriptUpdate {
 
 export interface LiveWebSocketLike {
   readonly readyState: number
+  binaryType?: string
   onopen: ((ev: any) => void) | null
   onmessage: ((ev: { data: any }) => void) | null
   onerror: ((ev: any) => void) | null
@@ -230,7 +231,6 @@ export function buildTranscribeSetupMessage(opts: {
       model: `models/${LIVE_TRANSCRIBE_MODEL}`,
       generationConfig: {
         responseModalities: ['TEXT'],
-        speechConfig: {voiceConfig: {}},
       },
       inputAudioTranscription,
     },
@@ -412,7 +412,10 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
 
   let finalText = '';
   let interimText = '';
+  let wsOpened = false;
   let setupComplete = false;
+  let sawWsError = false;
+  let rawMsgCount = 0;
   let stopping = false;
   let closed = false;
   let errored = false;
@@ -493,6 +496,9 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
   try {
     const wsUrl = `${LIVE_TRANSCRIBE_WS_BASE}?key=${encodeURIComponent(apiKey)}`;
     ws = createWs(wsUrl);
+    try {
+      ws.binaryType = 'arraybuffer';
+    } catch { /* ignore read-only stubs */ }
   } catch (err) {
     capture.stop();
     capture = undefined;
@@ -501,7 +507,11 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
 
   connectTimer = setTimeout(() => {
     if (!setupComplete && !closed) {
-      fail('Timed out connecting to Gemini Live Transcription.');
+      const detail = !wsOpened
+          ? 'Timed out opening WebSocket to Gemini Live Transcription (no response from server).'
+          : `Timed out waiting for Gemini Live Transcription setup response (msgs=${rawMsgCount}).`;
+      console.warn('Live transcribe connect timeout:', {wsOpened, readyState: ws?.readyState, rawMsgCount, sawWsError});
+      fail(detail);
     }
   }, connectTimeoutMs);
 
@@ -509,15 +519,21 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
 
   ws.onopen = () => {
     if (closed || !ws) return;
-    ws.send(JSON.stringify(buildTranscribeSetupMessage({
-      vocabulary: opts.vocabulary,
-      sourceText: opts.sourceText,
-    })));
+    wsOpened = true;
+    try {
+      ws.send(JSON.stringify(buildTranscribeSetupMessage({
+        vocabulary: opts.vocabulary,
+        sourceText: opts.sourceText,
+      })));
+    } catch (err) {
+      fail(err instanceof Error ? err.message : String(err));
+    }
   };
 
   ws.onmessage = ev => {
     msgQueue = msgQueue.then(async () => {
       if (closed) return;
+      rawMsgCount++;
       const raw = await decodeWsData(ev.data);
       if (!raw || closed) return;
       let msg: any;
@@ -560,12 +576,15 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
       if (stopping && (sc.turnComplete || sc.generationComplete)) {
         finishStop();
       }
+    }).catch(err => {
+      console.warn('Live transcribe message error:', err);
     });
   };
 
   ws.onerror = () => {
     if (closed) return;
-    fail('Connection to Gemini Live Transcription failed.');
+    // Defer failing until onclose arrives with the actual WebSocket close code/reason.
+    sawWsError = true;
   };
 
   ws.onclose = ev => {
@@ -578,7 +597,8 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
       // 120 s inactivity timeout: keep whatever was dictated and end cleanly.
       finishStop();
     } else {
-      const detail = reason || `WebSocket closed (code ${code})`;
+      const detail = reason
+          || (sawWsError ? `Connection to Gemini Live Transcription failed (code ${code}).` : `WebSocket closed (code ${code}).`);
       fail(detail);
     }
   };

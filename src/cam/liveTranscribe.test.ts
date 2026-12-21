@@ -15,6 +15,7 @@ import {
 
 class FakeWebSocket implements LiveWebSocketLike {
   readyState = 0; // CONNECTING
+  binaryType = 'blob';
   onopen: ((ev: any) => void) | null = null;
   onmessage: ((ev: { data: any }) => void) | null = null;
   onerror: ((ev: any) => void) | null = null;
@@ -140,6 +141,7 @@ describe('liveTranscribe ([R264], [C5])', () => {
     });
 
     expect(ws.url).toContain('v1beta.GenerativeService.BidiGenerateContent?key=AIzaSecretKey123');
+    expect(ws.binaryType).toBe('arraybuffer');
 
     // Open socket -> sends setup frame first.
     ws.emitOpen();
@@ -251,11 +253,40 @@ describe('liveTranscribe ([R264], [C5])', () => {
       createWebSocket: url => (ws = new FakeWebSocket(url)),
       createAudioCapture: async () => ({stop: stopCapture}),
     });
+    ws.emitError();
     ws.emitClose(1008, 'Invalid API key AIzaTopSecret');
     expect(stopCapture).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenCalledTimes(1);
     expect(onError.mock.calls[0][0]).not.toContain('AIzaTopSecret');
     expect(onError.mock.calls[0][0]).toContain('[redacted]');
+  });
+
+  test('[R264] connect timeout distinguishes WebSocket open stall from setup stall', async () => {
+    const onError1 = jest.fn();
+    await startLiveTranscribe({
+      apiKey: 'key1',
+      connectTimeoutMs: 20,
+      onTranscript: jest.fn(),
+      onError: onError1,
+      createWebSocket: url => new FakeWebSocket(url),
+      createAudioCapture: async () => ({stop: jest.fn()}),
+    });
+    await new Promise(r => setTimeout(r, 40));
+    expect(onError1).toHaveBeenCalledWith(expect.stringContaining('opening WebSocket'));
+
+    let ws2!: FakeWebSocket;
+    const onError2 = jest.fn();
+    await startLiveTranscribe({
+      apiKey: 'key1',
+      connectTimeoutMs: 20,
+      onTranscript: jest.fn(),
+      onError: onError2,
+      createWebSocket: url => (ws2 = new FakeWebSocket(url)),
+      createAudioCapture: async () => ({stop: jest.fn()}),
+    });
+    ws2.emitOpen();
+    await new Promise(r => setTimeout(r, 40));
+    expect(onError2).toHaveBeenCalledWith(expect.stringContaining('setup response'));
   });
 
   test('[R264] mic capture failure rejects without opening a WebSocket', async () => {
