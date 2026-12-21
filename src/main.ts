@@ -1,3 +1,4 @@
+import {microphoneRow} from './config/microphoneRow';
 import {dropboxAccountRow} from './fs/dropboxAccount';
 import {cacheMachine, cachedMachine, MachineIdentity, requestFirmware} from './http/firmware';
 import {askMachineBbox, currentState, machine, MILL, requestModes, setMachineProperties} from './machine/machine';
@@ -87,7 +88,7 @@ const buildUI = (container: HTMLElement) => {
     }
 
     let preferencesUI = new SettingsUI(preferences, "preferences", {title: "Preferences", mode: "auto",
-      paneExtras: {'/dropbox': () => dropboxAccountRow()}});
+      paneExtras: {'/ai': microphoneRow, '/dropbox': () => dropboxAccountRow()}});
     let machineSettingsUI = new SettingsUI(machineSettings, "machineSettings", {title: "Machine Settings", mode: "save", filters: true});
 
     // settings, WiFi and preferences (reporting, saved to the controller) are locked while a program runs

@@ -289,6 +289,53 @@ describe('liveTranscribe ([R264], [C5])', () => {
     expect(onError2).toHaveBeenCalledWith(expect.stringContaining('setup response'));
   });
 
+  test('[E220] [R264] a short prompt spoken and stopped before socket open is not lost', async () => {
+    let ws!: FakeWebSocket;
+    let audio!: (samples: Float32Array, rate: number) => void;
+    const onLevel = jest.fn();
+    const session = await startLiveTranscribe({
+      apiKey: 'key', onTranscript: jest.fn(), onLevel, onError: jest.fn(),
+      createWebSocket: url => (ws = new FakeWebSocket(url)),
+      createAudioCapture: async callback => {
+        audio = callback;
+        return {stop: () => audio(new Float32Array(480).fill(0.1), 48000)};
+      },
+    });
+    audio(new Float32Array(4800).fill(0.1), 48000);
+    expect(onLevel.mock.calls[0][0]).toBeGreaterThan(0);
+    const result = session.stop();
+    expect(ws.sent).toHaveLength(0);
+    ws.emitOpen();
+    ws.emitMessage({setupComplete: {}});
+    await flush();
+    const frames = ws.sent.map(data => JSON.parse(data));
+    expect(frames).toHaveLength(4);
+    expect(Buffer.from(frames[1].realtimeInput.audio.data, 'base64')).toHaveLength(3200);
+    expect(Buffer.from(frames[2].realtimeInput.audio.data, 'base64')).toHaveLength(320);
+    expect(frames[3].realtimeInput.audioStreamEnd).toBe(true);
+    ws.emitMessage({serverContent: {inputTranscription: {text: 'Bore.'}, generationComplete: true}});
+    expect(await result).toBe('Bore.');
+  });
+
+  test.each([[undefined, 'No audio frames'], [0, 'No microphone signal'], [0.1, 'no speech recognized']] as const)(
+      '[R264] empty draft with amplitude %s reports %s', async (amplitude, reason) => {
+        let ws!: FakeWebSocket;
+        let audio!: (samples: Float32Array, rate: number) => void;
+        const onError = jest.fn();
+        const session = await startLiveTranscribe({
+          apiKey: 'test', onTranscript: jest.fn(), onError, stopFlushTimeoutMs: 10,
+          createWebSocket: url => (ws = new FakeWebSocket(url)),
+          createAudioCapture: async callback => { audio = callback; return {stop: jest.fn()}; },
+        });
+        ws.emitOpen();
+        ws.emitMessage({setupComplete: {}});
+        await flush();
+        if (amplitude != undefined) audio(new Float32Array(1600).fill(amplitude), 16000);
+        await session.stop();
+        expect(onError).toHaveBeenCalledWith(expect.stringContaining(reason));
+        expect(ws.readyState).toBe(3);
+      });
+
   test('[R264] mic capture failure rejects without opening a WebSocket', async () => {
     const createWs = jest.fn();
     await expect(startLiveTranscribe({

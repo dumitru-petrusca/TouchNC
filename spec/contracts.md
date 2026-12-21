@@ -82,8 +82,9 @@
 - [C3] Browser and Electron platform APIs:
   - Standard Web APIs: `fetch`/`XMLHttpRequest`, `WebSocket`, `WebGL` (Three.js), `Worker` + `Blob`
     URLs (with main-thread fallback), `localStorage`, Fullscreen API, `navigator.vibrate`, `Audio`,
-    `navigator.mediaDevices.getUserMedia`, `AudioContext` (`AudioWorkletNode` with
-    `ScriptProcessorNode` fallback, [R264]), and `beforeunload`.
+    `navigator.mediaDevices.enumerateDevices` and `devicechange` for audio inputs ([R265]),
+    `getUserMedia` with `deviceId.exact` for a selected microphone, `AudioContext`
+    (`AudioWorkletNode` with `ScriptProcessorNode` fallback, [R264]), and `beforeunload`.
   - Electron desktop wrapper (`main.js`, `preload.js`): `contextIsolation: true`,
     `nodeIntegration: false`, `webSecurity: true`, default `1366×768` content size
     (`--resolution WxH` / `WINDOW_SIZE`, minimum `320×240`), exposing read-only `window.serverUrl`

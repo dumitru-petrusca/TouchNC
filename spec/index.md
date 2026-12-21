@@ -50,9 +50,9 @@ yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
 Next U: 91
-Next R: 265
-Next E: 220
-Next F: 5
+Next R: 266
+Next E: 221
+Next F: 6
 Next N: 6
 Next C: 9
 Next M: 60

@@ -9,14 +9,14 @@ import {dropbox, DropboxDialog} from '../../fs/dropboxdialog';
 import {DropboxEntry} from '../../fs/dropbox';
 import {serverUrl} from '../../http/http';
 import {messages} from '../../messages/messages';
-import {preferences, TAB_PREFERENCES, TAB_PROGRAM} from '../../config/preferences';
+import {preferences, TAB_CAM, TAB_PREFERENCES, TAB_PROGRAM} from '../../config/preferences';
 import {machineSettings} from '../../config/machinesettings';
 import {DEFAULT_RAPID, formatDuration, RapidRates} from '../../toolpath/jobTime';
 import {SimPlayer} from '../../toolpath/simPlayer';
 import {SimPanel, simPanelButtonClass} from '../../toolpath/simPanel';
 import {materialKc, MoveLoads} from '../../toolpath/cutLoad';
 import type {GCodeModel} from '../../toolpath/gcodeModel';
-import {connectionChannel, preferencesChannel} from '../../events/eventbus';
+import {connectionChannel, preferencesChannel, tabSelectChannel} from '../../events/eventbus';
 import {selectTab} from '../tabs';
 import {loadGeneratedGCode} from '../program';
 import {
@@ -299,6 +299,7 @@ export class StepPanel {
   private readonly chatPlaceholder = 'Ask the assistant to plan, edit ops, set origin, or select features\u2026'
   private dictationState: 'idle' | 'connecting' | 'listening' | 'stopping' = 'idle'
   private dictationSession?: LiveTranscribeSession
+  private micController?: AbortController
   private dictationPrefix = ''
   private dictationError?: string
   private dictationToken = 0
@@ -493,6 +494,12 @@ export class StepPanel {
     this.setup.style.display = 'none';
 
     preferencesChannel.register(() => this.renderChatPanel(), 'step-panel');
+    tabSelectChannel.register(e => {
+      if (e.tabId != TAB_CAM && this.dictationState != 'idle') this.abortDictation();
+    }, 'cam-dictation');
+    statusReportChannel.register(e => {
+      if (this.dictationState != 'idle' && machineLocked()) this.abortDictation();
+    }, 'cam-dictation-lock');
     this.syncSubTabs();
     this.renderState();
   }
@@ -1711,6 +1718,7 @@ export class StepPanel {
       return;
     }
     const token = ++this.dictationToken;
+    this.micController = new AbortController();
     this.dictationError = undefined;
     this.dictationPrefix = this.chatInput.value;
     this.dictationState = 'connecting';
@@ -1718,9 +1726,13 @@ export class StepPanel {
 
     try {
       const session = await liveTranscribeStarter({
+        signal: this.micController.signal,
+        onLevel: level => {
+          if (token == this.dictationToken) this.chatMicBtn.style.setProperty('--mic-level', `${level * 100}%`);
+        },
         apiKey: preferences.geminiApiKey(),
         onReady: () => {
-          if (token != this.dictationToken) return;
+          if (token != this.dictationToken || this.dictationState != 'connecting') return;
           this.dictationState = 'listening';
           this.renderChatPanel();
         },
@@ -1772,9 +1784,7 @@ export class StepPanel {
     this.renderChatPanel();
 
     if (!session) {
-      ++this.dictationToken;
-      this.dictationState = 'idle';
-      this.renderChatPanel();
+      this.abortDictation();
       return;
     }
 
@@ -1801,6 +1811,8 @@ export class StepPanel {
     const wasActive = this.dictationState != 'idle';
     this.dictationState = 'idle';
     session?.abort();
+    this.micController?.abort();
+    this.micController = undefined;
     if (wasActive) {
       this.renderChatPanel();
     }
@@ -1809,11 +1821,13 @@ export class StepPanel {
   // ---- AI Assistant chat execution
 
   private async submitInput(): Promise<void> {
-    if (this.chatInFlight) {
+    if (this.chatInFlight || this.dictationState == 'stopping') {
       return;
     }
     if (this.dictationState == 'connecting' || this.dictationState == 'listening') {
+      const token = this.dictationToken;
       await this.stopDictation(false);
+      if (this.dictationError || token != this.dictationToken) return;
     }
     const q = this.chatInput.value.trim();
     if (!q || this.chatInFlight) {
@@ -3673,6 +3687,8 @@ export class StepPanel {
     const dictating = this.dictationState == 'connecting' || this.dictationState == 'listening';
     this.chatMicBtn.disabled = this.chatInFlight || this.dictationState == 'stopping';
     this.chatMicBtn.dataset.state = this.dictationState;
+    if (!dictating) this.chatMicBtn.style.removeProperty('--mic-level');
+    this.chatSendBtn.disabled = this.dictationState == 'stopping';
     this.chatMicBtn.setAttribute('aria-pressed', dictating ? 'true' : 'false');
     const micTitle = this.dictationState == 'listening'
         ? 'Stop dictation'
@@ -4800,7 +4816,8 @@ const chatMicBtnClass = cssClass("camChatMicBtn", css`
 `)
 
 const chatMicActiveClass = cssClass("camChatMicActive", css`
-  background-color: #dc2626;
+  background-color: #b91c1c;
+  background-image: linear-gradient(to top, #ef4444 var(--mic-level, 0%), transparent var(--mic-level, 0%));
   color: white;
   border-color: #f87171;
 `)

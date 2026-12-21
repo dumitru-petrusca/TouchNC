@@ -1,3 +1,5 @@
+import {AudioCaptureHandle, createBrowserAudioCapture, NO_FRAMES, NO_SIGNAL, inputLevel} from './microphone';
+
 /**
  * Real-time streaming speech-to-text client for the CAM assistant ([R264], [C5]).
  *
@@ -12,7 +14,7 @@ export const LIVE_TRANSCRIBE_WS_BASE =
 export const LIVE_TRANSCRIBE_SAMPLE_RATE = 16000;
 /** 100 ms of 16 kHz mono audio = 1,600 Int16 samples (3,200 bytes). */
 export const LIVE_TRANSCRIBE_CHUNK_SAMPLES = 1600;
-const MAX_PRE_SETUP_CHUNKS = 12;
+const MAX_PRE_SETUP_CHUNKS = 150;  // up to the 15 s connection timeout
 const CONNECT_TIMEOUT_MS = 15000;
 const STOP_FLUSH_TIMEOUT_MS = 1800;
 
@@ -52,14 +54,12 @@ export interface LiveWebSocketLike {
   close(code?: number, reason?: string): void
 }
 
-export interface AudioCaptureHandle {
-  stop(): void
-}
-
 export interface LiveTranscribeOptions {
   apiKey: string
   vocabulary?: readonly string[]
   sourceText?: string
+  signal?: AbortSignal
+  onLevel?: (level: number) => void
   onReady?: () => void
   onTranscript: (update: LiveTranscriptUpdate) => void
   onEnd?: (finalText: string) => void
@@ -67,7 +67,7 @@ export interface LiveTranscribeOptions {
   /** Injectable WebSocket factory for unit tests. */
   createWebSocket?: (url: string) => LiveWebSocketLike
   /** Injectable microphone capture factory for unit tests. */
-  createAudioCapture?: (onSamples: (samples: Float32Array, sampleRate: number) => void) => Promise<AudioCaptureHandle>
+  createAudioCapture?: typeof createBrowserAudioCapture
   /** Override flush timeout on stop (ms), primarily for unit tests. */
   stopFlushTimeoutMs?: number
   /** Override setup connect timeout (ms), primarily for unit tests. */
@@ -237,142 +237,6 @@ export function buildTranscribeSetupMessage(opts: {
   };
 }
 
-/** Inline AudioWorklet processor that forwards mono Float32 frames to the main thread. */
-const WORKLET_PROCESSOR_JS = `
-class TouchNcPcmCapture extends AudioWorkletProcessor {
-  process(inputs) {
-    const ch = inputs[0] && inputs[0][0];
-    if (ch && ch.length) {
-      const copy = new Float32Array(ch.length);
-      copy.set(ch);
-      this.port.postMessage(copy, [copy.buffer]);
-    }
-    return true;
-  }
-}
-registerProcessor('touchnc-pcm-capture', TouchNcPcmCapture);
-`;
-
-function formatMicError(err: unknown): string {
-  const name = err instanceof Error ? err.name : '';
-  if (name == 'NotAllowedError' || name == 'PermissionDeniedError') {
-    return 'Microphone permission denied.';
-  }
-  if (name == 'NotFoundError' || name == 'DevicesNotFoundError') {
-    return 'No microphone found.';
-  }
-  if (name == 'NotReadableError' || name == 'TrackStartError') {
-    return 'Microphone is in use by another application.';
-  }
-  const msg = err instanceof Error ? err.message : String(err);
-  return msg || 'Could not access microphone.';
-}
-
-/** Opens the default microphone and streams mono Float32 frames via AudioWorklet (or ScriptProcessor fallback). */
-export async function createBrowserAudioCapture(
-    onSamples: (samples: Float32Array, sampleRate: number) => void,
-): Promise<AudioCaptureHandle> {
-  const mediaDevices = typeof navigator != 'undefined' ? navigator.mediaDevices : undefined;
-  if (!mediaDevices || typeof mediaDevices.getUserMedia != 'function') {
-    throw new Error('Microphone capture is not available in this browser.');
-  }
-  let stream: MediaStream;
-  try {
-    stream = await mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
-  } catch (err) {
-    throw new Error(formatMicError(err));
-  }
-
-  const AudioCtx = (typeof AudioContext != 'undefined'
-      ? AudioContext
-      : (typeof window != 'undefined' ? (window as any).webkitAudioContext : undefined)) as typeof AudioContext | undefined;
-  if (!AudioCtx) {
-    stream.getTracks().forEach(t => t.stop());
-    throw new Error('Web Audio API is not available in this browser.');
-  }
-
-  let ctx: AudioContext;
-  try {
-    ctx = new AudioCtx({sampleRate: LIVE_TRANSCRIBE_SAMPLE_RATE});
-  } catch {
-    ctx = new AudioCtx();
-  }
-  if (ctx.state == 'suspended' && typeof ctx.resume == 'function') {
-    await ctx.resume().catch(() => undefined);
-  }
-
-  const source = ctx.createMediaStreamSource(stream);
-  const mute = ctx.createGain();
-  mute.gain.value = 0;
-  mute.connect(ctx.destination);
-
-  let stopped = false;
-  let workletNode: AudioWorkletNode | undefined;
-  let scriptNode: ScriptProcessorNode | undefined;
-  let workletUrl: string | undefined;
-
-  const canWorklet = Boolean(ctx.audioWorklet && typeof AudioWorkletNode != 'undefined' && typeof URL.createObjectURL == 'function');
-  if (canWorklet) {
-    try {
-      const blob = new Blob([WORKLET_PROCESSOR_JS], {type: 'application/javascript'});
-      workletUrl = URL.createObjectURL(blob);
-      await ctx.audioWorklet.addModule(workletUrl);
-      workletNode = new AudioWorkletNode(ctx, 'touchnc-pcm-capture');
-      workletNode.port.onmessage = ev => {
-        if (!stopped && ev.data instanceof Float32Array) {
-          onSamples(ev.data, ctx.sampleRate);
-        }
-      };
-      source.connect(workletNode);
-      workletNode.connect(mute);
-    } catch {
-      if (workletUrl) {
-        URL.revokeObjectURL(workletUrl);
-        workletUrl = undefined;
-      }
-      workletNode = undefined;
-    }
-  }
-
-  if (!workletNode) {
-    scriptNode = ctx.createScriptProcessor(2048, 1, 1);
-    scriptNode.onaudioprocess = ev => {
-      if (!stopped) {
-        const ch = ev.inputBuffer.getChannelData(0);
-        onSamples(new Float32Array(ch), ctx.sampleRate);
-      }
-    };
-    source.connect(scriptNode);
-    scriptNode.connect(mute);
-  }
-
-  return {
-    stop() {
-      if (stopped) return;
-      stopped = true;
-      try { workletNode?.disconnect(); } catch { /* ignore */ }
-      try { scriptNode?.disconnect(); } catch { /* ignore */ }
-      try { source.disconnect(); } catch { /* ignore */ }
-      try { mute.disconnect(); } catch { /* ignore */ }
-      if (workletUrl) {
-        URL.revokeObjectURL(workletUrl);
-        workletUrl = undefined;
-      }
-      stream.getTracks().forEach(t => {
-        try { t.stop(); } catch { /* ignore */ }
-      });
-      void ctx.close().catch(() => undefined);
-    },
-  };
-}
-
 function decodeUtf8(bytes: Uint8Array): string {
   if (typeof TextDecoder != 'undefined') {
     return new TextDecoder().decode(bytes);
@@ -418,7 +282,9 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
   let rawMsgCount = 0;
   let stopping = false;
   let closed = false;
-  let errored = false;
+  let gotSamples = false;
+  let gotSignal = false;
+  let gotText = false;
   let ws: LiveWebSocketLike | undefined;
   let capture: AudioCaptureHandle | undefined;
   let connectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -431,12 +297,13 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
   const currentCombined = () => combineTranscript(finalText, interimText);
 
   const sendAudioChunk = (chunk: Int16Array) => {
-    if (closed || !ws || ws.readyState != WS_OPEN) return;
+    if (closed || !ws) return;
     if (!setupComplete) {
       if (pendingChunks.length >= MAX_PRE_SETUP_CHUNKS) pendingChunks.shift();
       pendingChunks.push(chunk);
       return;
     }
+    if (ws.readyState != WS_OPEN) return;
     ws.send(JSON.stringify({
       realtimeInput: {
         audio: {
@@ -458,10 +325,14 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
 
   const finishStop = () => {
     if (closed) return;
+    if (!gotText) {
+      fail(!gotSamples ? NO_FRAMES : !gotSignal ? NO_SIGNAL : 'Audio received, but no speech recognized. Try again.');
+      return;
+    }
     closed = true;
     cleanup();
     try {
-      if (ws && ws.readyState == WS_OPEN) ws.close(1000, 'done');
+      if (ws && ws.readyState <= WS_OPEN) ws.close(1000, 'done');
     } catch { /* ignore */ }
     const text = currentCombined();
     resolveStop?.(text);
@@ -470,12 +341,11 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
   };
 
   const fail = (rawMessage: string) => {
-    if (closed || errored) return;
-    errored = true;
+    if (closed) return;
     closed = true;
     cleanup();
     try {
-      if (ws && ws.readyState == WS_OPEN) ws.close(1000, 'error');
+      if (ws && ws.readyState <= WS_OPEN) ws.close(1000, 'error');
     } catch { /* ignore */ }
     const safe = sanitizeTranscribeError(rawMessage, apiKey);
     const text = currentCombined();
@@ -487,11 +357,19 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
   // Start microphone capture first so denied permissions never open a WebSocket.
   capture = await createCapture((samples, sampleRate) => {
     if (closed || stopping) return;
+    gotSamples ||= samples.length > 0;
+    const level = inputLevel(samples);
+    gotSignal ||= level > 0;
+    opts.onLevel?.(level);
     const pcm = downsampleTo16kPcm(samples, sampleRate, LIVE_TRANSCRIBE_SAMPLE_RATE);
     if (pcm.length > 0) {
       chunker.push(pcm, sendAudioChunk);
     }
-  });
+  }, {signal: opts.signal, onError: fail});
+  if (opts.signal?.aborted || closed) {
+    capture.stop();
+    throw new DOMException('Cancelled', 'AbortError');
+  }
 
   try {
     const wsUrl = `${LIVE_TRANSCRIBE_WS_BASE}?key=${encodeURIComponent(apiKey)}`;
@@ -550,12 +428,17 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
         while (pendingChunks.length > 0) {
           sendAudioChunk(pendingChunks.shift()!);
         }
-        opts.onReady?.();
+        if (!stopping) opts.onReady?.();
         if (stopping && ws && ws.readyState == WS_OPEN) {
+          stopTimer = setTimeout(finishStop, stopFlushTimeoutMs);
           ws.send(JSON.stringify({realtimeInput: {audioStreamEnd: true}}));
         }
       }
 
+      if (msg.error) {
+        fail(msg.error.message || 'Gemini could not transcribe audio.');
+        return;
+      }
       const sc = msg.serverContent;
       if (!sc) return;
 
@@ -571,14 +454,13 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
         changed = true;
       }
       if (changed) {
+        gotText ||= !!currentCombined();
         opts.onTranscript({finalText, interimText, combinedText: currentCombined()});
       }
       if (stopping && (sc.turnComplete || sc.generationComplete)) {
         finishStop();
       }
-    }).catch(err => {
-      console.warn('Live transcribe message error:', err);
-    });
+    }).catch(() => fail('Could not process the Gemini transcription response.'));
   };
 
   ws.onerror = () => {
@@ -591,7 +473,7 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
     if (closed) return;
     const code = ev?.code ?? 1000;
     const reason = ev?.reason?.trim();
-    if (stopping || (setupComplete && code == 1000)) {
+    if (setupComplete && code == 1000) {
       finishStop();
     } else if (code == 1008 && reason && /inactivity/i.test(reason)) {
       // 120 s inactivity timeout: keep whatever was dictated and end cleanly.
@@ -607,24 +489,24 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
     stop(): Promise<string> {
       if (closed) return Promise.resolve(currentCombined());
       if (stopPromise) return stopPromise;
-      stopping = true;
-      clearTimeout(connectTimer);
-      connectTimer = undefined;
+      // Capture delivers a partial final block synchronously on stop.
       capture?.stop();
       capture = undefined;
-
-      if (!ws || ws.readyState != WS_OPEN || !setupComplete) {
+      stopping = true;
+      chunker.flush(sendAudioChunk);
+      if (!gotSignal && !gotText) {
         finishStop();
         return Promise.resolve(currentCombined());
       }
-
-      chunker.flush(sendAudioChunk);
-      ws.send(JSON.stringify({realtimeInput: {audioStreamEnd: true}}));
-
       stopPromise = new Promise<string>(resolve => {
         resolveStop = resolve;
-        stopTimer = setTimeout(() => finishStop(), stopFlushTimeoutMs);
+        if (setupComplete) stopTimer = setTimeout(finishStop, stopFlushTimeoutMs);
       });
+      // A short utterance can finish before setupComplete. The setup handler drains
+      // the queued audio and sends the end marker in that case.
+      if (setupComplete && ws?.readyState == WS_OPEN) {
+        ws.send(JSON.stringify({realtimeInput: {audioStreamEnd: true}}));
+      }
       return stopPromise;
     },
 
@@ -634,7 +516,7 @@ export async function startLiveTranscribe(opts: LiveTranscribeOptions): Promise<
       closed = true;
       cleanup();
       try {
-        if (ws && ws.readyState == WS_OPEN) ws.close(1000, 'abort');
+        if (ws && ws.readyState <= WS_OPEN) ws.close(1000, 'abort');
       } catch { /* ignore */ }
       resolveStop?.(currentCombined());
       resolveStop = undefined;

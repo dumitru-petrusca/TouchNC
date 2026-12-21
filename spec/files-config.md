@@ -8,7 +8,7 @@
 | [U52] | File dialog search | `#fs-search` | [R75] |
 | [U53] | File dialog actions | `Upload`, `New folder`, `Rename`, `Delete` | [R76], [R77] |
 | [U54] | Preferences tab | `#Preferences` | [R79], [R80] |
-| [U67] | AI preferences pane | `#/ai-pane` (`Gemini API Key`, `Gemini Model`, `Gemini Thinking`) | [R78], [R79], [R100] |
+| [U67] | AI preferences pane | `#/ai-pane` (`Gemini API Key`, `Gemini Model`, `Gemini Thinking`, `#mic-input`, `#mic-test`, `#mic-level`) | [R78], [R79], [R100], [R265] |
 | [U83] | Dropbox preferences pane | `#/dropbox-pane` (`Dropbox App Key`; `Account` row `#dropbox-account`: `#dropbox-connect` when not connected, else `#dropbox-disconnect`, no status text) | [R78], [R79], [R174] |
 | [U55] | Settings tab | `#Settings` | [R82], [R83], [R84] |
 | [U56] | Settings Save / Reload | `Save`, `Reload` | [R81], [R84] |
@@ -69,10 +69,26 @@
   | `Gemini Thinking` | `minimal`\|`low`\|`medium`\|`high` (shown `Minimal`–`High`) | `medium` |
   | `Dropbox App Key` | string (`0`–`64` chars, [U83]) | `""` |
   | `Dropbox Refresh Token` | hidden secret, written by [R174] (`0`–`1024` chars) | `""` |
-- [R79] On [U54] (locked while {ProgramLocked}, [I1]), editing any preference saves immediately in
-  auto-save mode: while connected by writing the serialized JSON to `POST /files` (`touchnc.json`)
-  ([C1], [T1]) and refreshing the cache, while not connected into the cache only ([R222]). Changing
-  `Theme` immediately updates `document.documentElement.dataset.theme`, persists
+- [R265] In [U67], `Microphone` lists `System default` (initial) and available audio inputs ([C3]).
+  The selected device ID is local to this device (`localStorage['touchnc.microphone']`, session only
+  if storage is unavailable), never written to FluidNC. Both the test and CAM dictation ([R264]) use
+  that exact input, or the system input for `System default`.
+  Timing: opening Preferences does not request microphone access. Tap `Test` to grant access,
+  refresh device names and show the live input level. Testing is local, needs no API key, and
+  neither stores nor sends the audio.
+  Order: changing input stops the current test before the next capture. Refresh the list on device
+  changes.
+  Overlap: `Stop`, leaving the pane, a program lock or 15 seconds ends the test and releases the
+  mic.
+  Failure: show permission, missing input and silent input problems inline. Keep a missing selection
+  visible instead of silently using another microphone.
+  - [E220] ([R265], [R264]): select a USB microphone and tap `Test`: the level rises with sound,
+    with no Gemini connection. Leaving Preferences releases the mic. CAM dictation then captures
+    from the USB device; choosing `System default` removes the device constraint.
+- [R79] On [U54] (locked while {ProgramLocked}, [I1]), editing a controller preference saves
+  immediately in auto-save mode: while connected by writing the serialized JSON to `POST /files`
+  (`touchnc.json`) ([C1], [T1]) and refreshing the cache, while not connected into the cache only
+  ([R222]). Changing `Theme` immediately updates `document.documentElement.dataset.theme`, persists
   `localStorage['touchnc.theme']`, and notifies themed views (including the 3D viewer background);
   toggling `Show Jog Bar` immediately shows or hides the jog-rate strip on `Manual` and `Tools`
   ([R24]).
@@ -172,3 +188,16 @@
     the toast opens [U60] and clears pending toasts.
 - [R91] Otherwise: tapping `Clear` in [U60] empties {messagesLog} and resets the unread badge; when
   {messagesLog} exceeds 100 entries, the oldest entry is dropped.
+
+## Flows
+### [F5] Check the microphone and dictate a CAM prompt
+Goal: confirm the selected audio input works before dictating a prompt.
+Start: a mill with microphone access and a configured Gemini API key.
+
+| # | Actor does | TouchNC shows / does | Rules |
+| --- | --- | --- | --- |
+| 1 | Selects a microphone in Preferences → AI and taps Test | Displays the local level without contacting Gemini | [R265] |
+| 2 | Switches to CAM and taps the microphone | Stops the test and streams the chosen input for transcription | [R264], [R265] |
+| 3 | Speaks and taps the microphone again | Shows live words, stops capture and leaves the draft editable | [R264] |
+
+End: the microphone is off and the operator can review the draft before sending.

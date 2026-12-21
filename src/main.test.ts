@@ -14,6 +14,7 @@ jest.mock('./http/firmware', () => ({
 }));
 jest.mock('./http/connection', () => ({isOffline: jest.fn(() => true)}));
 jest.mock('./ui/feedback', () => ({initTouchFeedback: jest.fn()}));
+jest.mock('./config/microphoneRow', () => ({microphoneRow: jest.fn()}));
 jest.mock('./fs/dropboxAccount', () => ({dropboxAccountRow: jest.fn()}));
 jest.mock('./machine/machine', () => ({
   MILL: 'MILL',
@@ -413,14 +414,14 @@ describe('buildUI', () => {
     expect(ctx.ui.unsafeWhileRunning).toHaveBeenCalledTimes(3);
   });
 
-  test('wires settings UIs and tab selection callbacks', () => {
+  test('[R265] wires settings UIs and tab selection callbacks', () => {
     const ctx = load();
     ctx.main.start();
     const tabs = tabsAdded(ctx);
     const SettingsUI = ctx.settingsui.SettingsUI;
 
     expect(SettingsUI.mock.calls).toEqual([
-      [ctx.preferences, 'preferences', {title: 'Preferences', mode: 'auto', paneExtras: {'/dropbox': expect.any(Function)}}],
+      [ctx.preferences, 'preferences', {title: 'Preferences', mode: 'auto', paneExtras: {'/ai': expect.any(Function), '/dropbox': expect.any(Function)}}],
       [ctx.machineSettings, 'machineSettings', {title: 'Machine Settings', mode: 'save', filters: true}],
     ]);
     const [preferencesUI, machineSettingsUI] = SettingsUI.mock.instances;

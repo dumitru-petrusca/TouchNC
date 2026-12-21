@@ -181,26 +181,29 @@
     `holderId: "er16"`.
 - [R264] [U66] provides live streaming voice dictation via `#cam-chat-mic` using Gemini Transcribe
   Live 1 (`models/gemini-transcribe-live-1`, `SMART` mode, CNC `customVocabulary` biasing, [C5]).
-  Tapping `#cam-chat-mic` captures mono microphone audio ([C3]), downsamples it to 16 kHz 16-bit
+  Tapping `#cam-chat-mic` captures mono audio from the input chosen in Preferences ([R265], [C3]),
+  shows its live level on the mic button, converts native-rate samples to 16 kHz 16-bit
   little-endian PCM, and streams ~100 ms chunks over WebSockets after `setupComplete`. Speculative
   interim hypotheses (`interimInputTranscription`) update `#cam-chat-input` live as the operator
   speaks, and cumulative finalized transcripts (`inputTranscription`) replace (never append to) the
   dictated span while preserving any text already in `#cam-chat-input` as a prefix.
-  Timing: tapping `#cam-chat-mic` again stops the microphone, sends `audioStreamEnd: true`, flushes
-  the final transcript into `#cam-chat-input`, and focuses it for review (never auto-sending);
-  tapping `#cam-chat-send` or pressing `Enter` while dictating stops and flushes before sending.
-  Overlap: `#cam-chat-mic` is disabled while a turn is in flight and hidden when `Gemini API Key`
-  is unset; `Clear`, unloading the model, leaving the CAM tab, or removing the key aborts an active
+  Timing: keep the opening audio while connecting. Tapping `#cam-chat-mic` again stops the
+  microphone, sends `audioStreamEnd: true` once connected, flushes the final transcript into
+  `#cam-chat-input`, and focuses it for review (never auto-sending); tapping `#cam-chat-send` or
+  pressing `Enter` while dictating stops and flushes before sending.
+  Overlap: `#cam-chat-mic` is disabled while a turn is in flight and hidden when `Gemini API Key` is
+  unset; `Clear`, unloading the model, leaving the CAM tab, or removing the key aborts an active
   dictation session and releases the microphone.
-  Failure: missing microphone, denied permission, connection timeout, or WebSocket/API errors
-  release the microphone, show [M59] inline in `#cam-agent-status`, and log to {messagesLog}
-  without exposing the API key.
+  Failure: distinguish no microphone signal from audio with no recognized speech on stop; leave the
+  draft for review without sending on failure. Missing microphone, denied permission, no audio
+  frames, no signal or speech, connection timeout, or WebSocket/API errors release the microphone,
+  show [M59] inline in `#cam-agent-status`, and log to {messagesLog} without exposing the API key.
   - [E217] ([R264]): with `"Op 2:"` in `#cam-chat-input`, tapping `#cam-chat-mic` opens
     `BidiGenerateContent` with `models/gemini-transcribe-live-1`, `mode: "SMART"`, and CNC
     `customVocabulary`; interim `"change stepdown"` shows `"Op 2: change stepdown"`, cumulative
     final `"Change stepdown to 2 mm."` replaces it cleanly with `"Op 2: Change stepdown to 2 mm."`,
-    and tapping `#cam-chat-mic` again sends `audioStreamEnd: true`, releases the mic, and leaves
-    the text in `#cam-chat-input`.
+    and tapping `#cam-chat-mic` again sends `audioStreamEnd: true`, releases the mic, and leaves the
+    text in `#cam-chat-input`.
 
 ### CAM machining plan
 - [R106] {camPlan} is an ordered list of operations, each with a unique id, name, type (`face`,
