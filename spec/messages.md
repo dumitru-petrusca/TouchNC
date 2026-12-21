@@ -79,3 +79,7 @@
   prefixed `<op>: ` in `Generate G-code`, `Verify` and agent results; [R262])
 - [M56] `"<tool> holder hits the stock above its <stickout> mm stickout"` (stock simulation warning
   with 2-decimal stickout and offending line numbers; [R262])
+- [M57] `"Toolpath enters the chuck in <setup>"` (operation error of native generation, prefixed
+  `<op>: ` in `Generate G-code`, `Verify` and agent results; [R208])
+- [M58] `"Tool holder enters the chuck in <setup>"` (operation error of native generation, prefixed
+  `<op>: ` in `Generate G-code`, `Verify` and agent results; [R262], [R208])

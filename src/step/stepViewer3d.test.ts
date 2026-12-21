@@ -246,6 +246,49 @@ describe('StepViewer3D (stepViewer3d.ts)', () => {
     viewer.dispose();
   });
 
+  test('[E215] [R191] [U63] renders Kurt 4" vise (plates, housings, bed, parallels) and 3-jaw/4-jaw chucks without expanding sceneBox', async () => {
+    const occt = await occtImportJs();
+    const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));
+    const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'cube-10x10.stp', 'local');
+    const {defaultSetup, defaultStock, evaluateSetup} = require('../cam/camSetup');
+    const {fixtureGeometryModel, jawBoxesModel} = require('../cam/camHolding');
+    const container = document.createElement('div');
+    const viewer = new StepViewer3D(container);
+    viewer.setModel(model);
+    const boxBefore = (viewer as any).sceneBox().clone();
+
+    // Kurt 4" vise
+    const kurtSetup = {...defaultSetup(), holding: {kind: 'vise', preset: 'kurt-4', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5}};
+    const evKurt = evaluateSetup(kurtSetup, model, defaultStock());
+    viewer.setSetupOverlay(evKurt, undefined, jawBoxesModel(kurtSetup, model, evKurt), fixtureGeometryModel(kurtSetup, model, evKurt));
+    const scene = (viewer as any).scene;
+    const kurtGroup = scene.getObjectByName('cam-setup-jaws');
+    expect(kurtGroup).toBeDefined();
+    expect(kurtGroup.children.filter((c: any) => c.name == 'cam-setup-jaw')).toHaveLength(2);
+    expect(kurtGroup.children.filter((c: any) => c.name == 'cam-setup-vise-housing')).toHaveLength(2);
+    expect(kurtGroup.children.filter((c: any) => c.name == 'cam-setup-vise-bed')).toHaveLength(1);
+    expect(kurtGroup.children.filter((c: any) => c.name == 'cam-setup-vise-parallel')).toHaveLength(2);
+    expect((viewer as any).sceneBox().equals(boxBefore)).toBe(true);
+
+    // 3-jaw chuck
+    const c3Setup = {...defaultSetup(), holding: {kind: 'chuck', jawCount: 3, chuckDiameterMm: 100, jawHeightMm: 5}};
+    const ev3 = evaluateSetup(c3Setup, model, defaultStock());
+    viewer.setSetupOverlay(ev3, undefined, jawBoxesModel(c3Setup, model, ev3), fixtureGeometryModel(c3Setup, model, ev3));
+    const c3Group = scene.getObjectByName('cam-setup-jaws');
+    expect(c3Group.getObjectByName('cam-setup-chuck-body')).toBeDefined();
+    expect(c3Group.children.filter((c: any) => c.name == 'cam-setup-jaw')).toHaveLength(3);
+    expect((viewer as any).sceneBox().equals(boxBefore)).toBe(true);
+
+    // 4-jaw chuck
+    const c4Setup = {...defaultSetup(), holding: {kind: 'chuck', jawCount: 4, chuckDiameterMm: 125, jawHeightMm: 5}};
+    const ev4 = evaluateSetup(c4Setup, model, defaultStock());
+    viewer.setSetupOverlay(ev4, undefined, jawBoxesModel(c4Setup, model, ev4), fixtureGeometryModel(c4Setup, model, ev4));
+    const c4Group = scene.getObjectByName('cam-setup-jaws');
+    expect(c4Group.getObjectByName('cam-setup-chuck-body')).toBeDefined();
+    expect(c4Group.children.filter((c: any) => c.name == 'cam-setup-jaw')).toHaveLength(4);
+    viewer.dispose();
+  });
+
   test('[R101] capturePngBase64(view) renders the requested angle without moving the on-screen camera', async () => {
     const occt = await occtImportJs();
     const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));

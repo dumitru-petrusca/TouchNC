@@ -26,7 +26,9 @@ import {
   addSetupCopy, emptyPlan, MachiningPlan, PlanEnvironment, planForAgent, setPlan, setSetup, setupsForAgent,
 } from './machiningPlan';
 import {cloneSetup, evaluateSetup} from './camSetup';
-import {describeHolding, holdingPayload, jawBoxesModel, SetupHolding} from './camHolding';
+import {
+  describeHolding, fixtureGeometryModel, holdingPayload, jawBoxesModel, SetupHolding, VISE_PRESETS,
+} from './camHolding';
 import {sanitizeStoredPlan} from './camStorage';
 import {buildContourRequests, generateContourGCode} from './camGenerator';
 import {jawCollision, jawsMessage} from './native/nativeJaws';
@@ -89,7 +91,7 @@ describe('[R191] workholding', () => {
     expect(err({kind: 'vise', clampFaces: [faceMX, faceX], jawHeightMm: 0})).toMatch(/greater than 0/);
     expect(err({kind: 'vise', clampFaces: [faceMX, faceX]})).toMatch(/jawHeightMm is required/);
     expect(err({kind: 'other'})).toMatch(/needs a note/);
-    expect(err({kind: 'clamp'})).toMatch(/"vise" or "other"/);
+    expect(err({kind: 'clamp'})).toMatch(/"vise", "chuck", or "other"/);
 
     // an orientation change the vise no longer fits is refused unless a new holding comes with it
     const turned = setSetup(ok.plan, {name: 'Setup 1', upAxis: '+X'}, env());
@@ -201,5 +203,96 @@ describe('[R191] workholding', () => {
     const p = setPlan(free.plan, {operations: [{type: 'contour', name: 'Outline', toolNumber: 1, side: 'outside', faceIds: walls(), stepdownMm: 2, spindleRpm: 12000, feedMmPerMin: 600}]}, env());
     if (!p.ok) throw new Error(p.error);
     expect((await generateContourGCode(p.plan, cube, new Uint8Array())).ok).toBe(true);
+  }, 30_000);
+
+  test('[E215] [R191] [R207] [R120] Kurt 4" and Kurt 6" vise presets: specs, header text, max opening, fixture geometry, keep-out and persistence', () => {
+    expect(VISE_PRESETS['kurt-4']).toMatchObject({jawWidthMm: 101.6, jawDepthMm: 15.88, plateHeightMm: 31.75, bodyHeightMm: 73, maxOpeningMm: 115});
+    expect(VISE_PRESETS['kurt-6']).toMatchObject({jawWidthMm: 152.4, jawDepthMm: 18.4, plateHeightMm: 44.45, bodyHeightMm: 88, maxOpeningMm: 228});
+
+    const k4 = withHolding({kind: 'vise', preset: 'kurt-4', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5});
+    expect(k4.ok).toBe(true);
+    if (!k4.ok) return;
+    expect(describeHolding(k4.plan.setups[0].holding)).toBe('Kurt 4" vise on stock \u2212Y/+Y, jaws 5 mm');
+    expect(describeHolding({kind: 'vise', preset: 'kurt-6', clampFaces: [faceMX, faceX], jawHeightMm: 6})).toBe(`Kurt 6" vise on faces #${faceMX}/#${faceX}, jaws 6 mm`);
+    expect(describeHolding({kind: 'vise', preset: 'custom', clampFaces: ['stock:-X', 'stock:+X'], jawHeightMm: 4})).toBe('Vise on stock \u2212X/+X, jaws 4 mm');
+
+    // Kurt 4" payload gets preset jaw width automatically when jawWidthMm omitted
+    const ev4 = evaluateSetup(k4.plan.setups[0], cube, k4.plan.stock);
+    const p4 = holdingPayload(k4.plan.setups[0], cube, ev4, ev4.workStockBounds.min[2])!;
+    expect(p4.fixtureKind).toBe('vise');
+    expect(p4.jaws[0].halfWidthMm).toBeCloseTo(101.6 / 2, 4);
+
+    // Kurt 4" 3D fixture includes steel jaw plates, Kurt housings, vise bed, and parallel bars (5 < 31.75 mm)
+    const fig = fixtureGeometryModel(k4.plan.setups[0], cube, ev4)!;
+    expect(fig.kind).toBe('vise');
+    if (fig.kind == 'vise') {
+      expect(fig.parts.filter(p => p.role == 'jaw')).toHaveLength(2);
+      expect(fig.parts.filter(p => p.role == 'housing')).toHaveLength(2);
+      expect(fig.parts.filter(p => p.role == 'bed')).toHaveLength(1);
+      expect(fig.parts.filter(p => p.role == 'parallel')).toHaveLength(2);
+    }
+
+    // Rejects invalid preset and opening exceeding maxOpeningMm
+    const badPreset = withHolding({kind: 'vise', preset: 'kurt-8', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5});
+    expect(badPreset.ok).toBe(false);
+    const widePlan = {...emptyPlan(cube), stock: {...emptyPlan(cube).stock, mode: 'fixed' as const, lengthMm: 50, widthMm: 130, heightMm: 10}};
+    const tooWide4 = withHolding({kind: 'vise', preset: 'kurt-4', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5}, widePlan);
+    expect(tooWide4.ok ? '' : tooWide4.error).toMatch(/exceeds Kurt 4" vise max opening/);
+    const fits6 = withHolding({kind: 'vise', preset: 'kurt-6', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5}, widePlan);
+    expect(fits6.ok).toBe(true);
+
+    // Persistence round-trip keeps preset
+    const stored = JSON.parse(JSON.stringify(k4.plan));
+    expect(sanitizeStoredPlan(stored, 'Setup 1', cube)!.plan.setups[0].holding).toEqual(k4.plan.setups[0].holding);
+  });
+
+  test('[E215] [R191] [R207] [R208] [M57] 3-jaw and 4-jaw chucks: validation, header text, keep-out payload, collision and persistence', async () => {
+    const c3 = withHolding({kind: 'chuck', jawCount: 3, chuckDiameterMm: 100, jawHeightMm: 5});
+    expect(c3.ok).toBe(true);
+    if (!c3.ok) return;
+    expect(describeHolding(c3.plan.setups[0].holding)).toBe('3-jaw \u00d8100 mm chuck, jaws 5 mm');
+    expect(describeHolding({kind: 'chuck', jawCount: 4, chuckDiameterMm: 125, jawHeightMm: 8})).toBe('4-jaw \u00d8125 mm chuck, jaws 8 mm');
+
+    // Validation errors: bad jawCount, grip >= chuck diameter, jawHeight >= partHeight
+    expect(withHolding({kind: 'chuck', jawCount: 5, chuckDiameterMm: 100, jawHeightMm: 5}).ok).toBe(false);
+    const tooSmall = withHolding({kind: 'chuck', jawCount: 3, chuckDiameterMm: 12, jawHeightMm: 5});
+    expect(tooSmall.ok ? '' : tooSmall.error).toMatch(/smaller than chuck diameter/);
+    const tooTall = withHolding({kind: 'chuck', jawCount: 4, chuckDiameterMm: 100, jawHeightMm: 10});
+    expect(tooTall.ok ? '' : tooTall.error).toMatch(/less than the part's height/);
+
+    // Payload has 3 radial jaws with outerDepthMm and a cylindrical chuckBody below stockBottomZ
+    const ev3 = evaluateSetup(c3.plan.setups[0], cube, c3.plan.stock);
+    const payload = holdingPayload(c3.plan.setups[0], cube, ev3, ev3.workStockBounds.min[2])!;
+    expect(payload.fixtureKind).toBe('chuck');
+    expect(payload.jaws).toHaveLength(3);
+    expect(payload.jaws[0].outerDepthMm).toBeGreaterThan(0);
+    expect(payload.chuckBody).toEqual({center: [0, 0], radius: 50, topZ: -10});
+
+    // Cutter hitting a radial chuck jaw at 0° (+X) below jawTopZ (-5) is caught; far outside chuck OD (>50+r) clears
+    expect(jawCollision(['G0 X25 Y0 Z5', 'G1 Z-7', 'G1 X30'], 3, payload)).toMatchObject({kind: 'tool'});
+    expect(jawCollision(['G0 X60 Y0 Z5', 'G1 Z-7', 'G1 Y10'], 3, payload)).toBeUndefined();
+    // Cutter plunging into chuck body below stockBottomZ (-10) between jaws (e.g. at 60°) is caught
+    expect(jawCollision(['G0 X15 Y26 Z5', 'G1 Z-12'], 3, payload)).toMatchObject({kind: 'tool'});
+    expect(jawCollision(['G0 X15 Y26 Z5', 'G1 Z-9'], 3, payload)).toBeUndefined();
+    expect(jawsMessage('Setup 1', 'chuck')).toBe('Toolpath enters the chuck in Setup 1');
+
+    // Native generation refuses a deep contour entering the 4-jaw chuck jaws with [M57]
+    const c4 = withHolding({kind: 'chuck', jawCount: 4, chuckDiameterMm: 100, jawHeightMm: 5});
+    if (!c4.ok) throw new Error(c4.error);
+    const pDeep = setPlan(c4.plan, {
+      operations: [{
+        type: 'contour', name: 'Outline', toolNumber: 1, side: 'outside', faceIds: walls(), stepdownMm: 2,
+        spindleRpm: 12000, feedMmPerMin: 600,
+      }],
+    }, env());
+    if (!pDeep.ok) throw new Error(pDeep.error);
+    const deepRes = await generateContourGCode(pDeep.plan, cube, new Uint8Array());
+    expect(deepRes.ok).toBe(false);
+    expect(deepRes.error).toBe('Outline: Toolpath enters the chuck in Setup 1');
+
+    // Persistence round-trip keeps chuck holding
+    const stored = JSON.parse(JSON.stringify(c4.plan));
+    expect(sanitizeStoredPlan(stored, 'Setup 1', cube)!.plan.setups[0].holding).toEqual(c4.plan.setups[0].holding);
+    expect(fixtureGeometryModel(c4.plan.setups[0], cube, evaluateSetup(c4.plan.setups[0], cube, c4.plan.stock))?.kind).toBe('chuck');
   }, 30_000);
 });

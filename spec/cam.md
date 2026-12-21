@@ -12,10 +12,10 @@
 | [U64] | STEP model & face inspector | `#step-setup`, `#step-face-edit`, `#step-edits` | [R96], [R98], [R99], [R101], [R103], [R111], [R178], [R250], [R253], [R254], [R257] |
 | [U65] | (removed 2026-12-20: replaced by [U86]) |  |  |
 | [U68] | Setup tab: header and operation cards | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R118], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153], [R158], [R172], [R225] |
-| [U69] | CAM setup editor (expanded setup header) | `#cam-setup-pane`, `#cam-setup-holding` | [R114], [R191], [R192], [R194] |
+| [U69] | CAM setup editor (expanded setup header) | `#cam-setup-pane`, `#cam-setup-holding`, `#cam-setup-holding-edit` | [R114], [R191], [R192], [R194] |
 | [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125], [R192], [R204], [R256] |
 | [U86] | CAM setup tabs | `#cam-tab-setup-<n>`, `#cam-tab-inspect`, `#cam-setup-header`, `#cam-setup-summary`, `#cam-setup-start` | [R98], [R100], [R185], [R191], [R192], [R193], [R194], [R204], [R205], [R206] |
-| [U87] | Stock button & dialog | `#step-stock`, `#cam-stock-dialog`, `#cam-stock-dialog-close` | [R114], [R188], [R195] |
+| [U87] | Stock & Workholding button & dialog | `#step-stock`, `#cam-stock-dialog`, `#cam-workholding-section`, `#cam-holding-kind`, `#cam-stock-dialog-close` | [R114], [R188], [R191], [R192], [R195] |
 
 ## Behavior
 ### CAM (STEP 3D model viewer)
@@ -497,42 +497,69 @@
   from (none for the first setup or when no earlier setup has operations), so its cached previews,
   verdicts and cycle times are invalidated when an earlier setup's operations or the stock change.
 - [R191] Workholding: each setup may record how the part is held (absent = `Holding: not set`):
-  `vise` with two clamped faces (planar model face ids, or sides of the placed stock in the setup's
-  work frame `stock:+X`, `stock:-X`, `stock:+Y`, `stock:-Y`), the jaw height `jawHeightMm`, and
-  optional `jawWidthMm` (along the faces) and `jawDepthMm` (drawing only, default `10`); or `other`
-  with a note. The jaw top is `jawHeightMm` above the bottom of the setup's starting stock ([R190]):
-  its bounding box in work coordinates as sent with the request (the placed stock's in [U63] until
-  the starting solid is drawn). Below the jaw top, the half-space outside each clamped face (within
-  `jawWidthMm`/2 either side of the face's centroid when set) is keep-out. The setup header shows
-  the holding ([R192]); [U63] draws the jaws in the setup view (not under `Inspect`) as two
-  translucent grey blocks against the clamped faces, `jawDepthMm` thick, over the jaw width (else
-  the stock's extent plus `5 mm` each side), from the stock bottom up to the jaw top. The plan
-  stores the holding with its setup ([R120]); `Add setup` copies it ([R194]).
+  - `vise` with optional `preset` (`kurt-4`: Kurt 4" vise `101.6 × 15.88 mm` jaws, `31.75 mm` plate
+    height, `73 mm` body height, `115 mm` max opening; `kurt-6`: Kurt 6" vise `152.4 × 18.4 mm`
+    jaws, `44.45 mm` plate height, `88 mm` body height, `228 mm` max opening; or `custom` /
+    absent), two clamped faces (planar model face ids, or sides of the placed stock in the setup's
+    work frame `stock:+X`, `stock:-X`, `stock:+Y`, `stock:-Y`), the jaw height `jawHeightMm`, and
+    optional `jawWidthMm` (along the faces; Kurt presets default to their preset jaw width) and
+    `jawDepthMm` (drawing only, default `10` or the Kurt preset thickness);
+  - `chuck` (3-jaw for round/tube stock, or 4-jaw for round or square/rectangular stock) with
+    `jawCount` (`3` or `4`), `chuckDiameterMm` (default `100`), `jawHeightMm`, and optional
+    `jawWidthMm`, `jawDepthMm`, `gripDiameterMm` (defaults to the upright round stock's diameter,
+    or the placed stock's XY span) and `angleOffsetDeg` (default `0`);
+  - or `other` with a note.
+  The jaw top is `jawHeightMm` above the bottom of the setup's starting stock ([R190]): its
+  bounding box in work coordinates as sent with the request (the placed stock's in [U63] until the
+  starting solid is drawn). Below the jaw top, for a vise the half-space outside each clamped face
+  (within `jawWidthMm`/2 either side of the face's centroid when set) is keep-out; for a chuck, the
+  3 (0°/120°/240°) or 4 (0°/90°/180°/270°) radial jaw blocks from `gripDiameterMm`/2 out to the
+  chuck OD (below the jaw top) plus the cylindrical chuck body of radius `chuckDiameterMm`/2 below
+  the stock bottom are keep-out. The setup header shows the holding ([R192]); [U63] draws the
+  fixture in the setup view and while [U87] is open (not under `Inspect` alone) inside
+  `cam-setup-jaws` without expanding camera framing: custom vises as two translucent grey jaw
+  blocks, Kurt 4"/6" vises with steel jaw plates, Kurt blue-grey housings, vise bed and parallel
+  bars when `jawHeightMm` is below the plate height, and chucks as a metallic-grey hollow chuck
+  body below the stock bottom with 3 or 4 radial stepped jaws. The plan stores the holding with its
+  setup ([R120]); `Add setup` copies it ([R194]).
   - [E145] ([R191], [R192], [U63]): on `rounded-cube.step` the agent's
     `set_setup {name: "Setup 1", holding: {kind: "vise", clampFaces: ["<−X face>", "<+X face>"],
     jawHeightMm: 4}}` makes the summary read `+Z · centre, stock top · Vise on faces #a/#b, jaws 4 mm`
-    and the expanded header `Holding: Vise on faces #a/#b, jaws 4 mm (set by the CAM Assistant)`;
+    and the expanded header `Holding: Vise on faces #a/#b, jaws 4 mm` with `Edit…`;
     [U63] draws two jaw blocks from `Z-10` to `Z-6`; `Inspect` draws none; tapping `+X` up in the
     orientation editor clears the holding (the faces are no longer vertical).
+  - [E215] ([R191], [R195], [R207], [R208], [U87], [M57], [M58]): selecting `Kurt 4"` (`101.6 ×
+    15.88 mm`), `Kurt 6"` (`152.4 × 18.4 mm`), `3-jaw chuck` (`3-jaw Ø100 mm chuck, jaws …`) or
+    `4-jaw chuck` in `#cam-workholding-section` of [U87] updates the active setup's holding, saves
+    and round-trips through storage, draws the Kurt vise (jaw plates, housings, bed, parallels) or
+    hollow chuck body with 3/4 radial jaws in [U63], and rejects toolpaths or tool holders entering
+    the chuck jaws or chuck body with [M57] / [M58].
 - [R207] `set_setup` takes `holding` (`{kind: "none"}` or `null` clears it) and validates it against
-  the setup as changed: clamp faces exist and are planar, their normals are horizontal in the setup's
-  frame and anti-parallel within `1°`, they face away from each other, and `0 < jawHeightMm <` the
-  part's height in the setup; otherwise `{ error }` and nothing changes. A `set_setup` orientation
-  change that the stored vise no longer fits is refused unless a new `holding` comes with it; the
-  same change in the orientation editor ([R114]) clears the holding. `get_setups` reports the
-  holding (with `summary`, the jaw top's work Z and the keep-out rule), `get_plan` and the context
-  summary its header text. Loading drops a malformed holding or one the setup no longer fits.
+  the setup as changed: for a vise, clamp faces exist and are planar, their normals are horizontal
+  in the setup's frame and anti-parallel within `1°`, they face away from each other, any Kurt
+  preset's `maxOpeningMm` is not exceeded, and `0 < jawHeightMm <` the part's height in the setup;
+  for a chuck, `jawCount` is `3` or `4`, `chuckDiameterMm > 0`, `0 < gripDiameterMm <
+  chuckDiameterMm`, and `0 < jawHeightMm <` the part's height in the setup; otherwise `{ error }`
+  and nothing changes. A `set_setup` orientation change that the stored holding no longer fits is
+  refused unless a new `holding` comes with it; the same change in the orientation editor ([R114])
+  clears the holding. `get_setups` reports the holding (with `summary`, the jaw top's work Z and
+  the keep-out rule), `get_plan` and the context summary its header text. Loading drops a malformed
+  holding or one the setup no longer fits.
   - [E146] ([R207], [R191]): on `cube-10x10.stp`, `clampFaces` `[−X face, +X face]` with jaws `5`
     gives `get_setups` `jawTopWorkZ: -5`; `[+X, +Z]` (not vertical), `[+X, +Y]` or
     `["stock:+X", "stock:+Y"]` (not opposite), an unknown face, jaws `10` (the part is `10 mm` high)
     or `0` return `{ error }`; `upAxis: "+X"` alone then returns `The holding no longer fits…`.
-- [R208] Generation ([R159]) refuses an operation whose toolpath enters the keep-out of [R191]: a move whose
-  tool (a cylinder of the tool radius from the tip up) reaches below the jaw top while overlapping
-  it by more than `0.01 mm` (arcs, helices and `G81`–`G83` included). The operation gets status
-  `error` with [M29], reported like other generation errors (op result, `Generate G-code`,
-  `Verify` and `simulate_operations`; an earlier setup refused this way makes later setups start
-  from the full stock, [M28]). The engine does not plan around the jaws: the keep-out only refuses
-  (the agent then lowers the jaw height, clamps other faces or limits the depth). The holding's keep-out is part of every request's key ([R133]).
+- [R208] Generation ([R159]) refuses an operation whose toolpath or tool holder ([R262]) enters the
+  keep-out of [R191]: a move whose tool (a cylinder of the tool radius from the tip up) or tool
+  holder reaches below the jaw top while overlapping a vise jaw half-space or radial chuck jaw
+  block by more than `0.01 mm`, or reaches below the chuck top (`stockBottomZ`) while overlapping
+  the cylindrical chuck body (arcs, helices and `G81`–`G83` included). The operation gets status
+  `error` with [M29] / [M55] for a vise or [M57] / [M58] for a chuck, reported like other
+  generation errors (op result, `Generate G-code`, `Verify` and `simulate_operations`; an earlier
+  setup refused this way makes later setups start from the full stock, [M28]). The engine does not
+  plan around the fixture: the keep-out only refuses (the agent then lowers the jaw height, clamps
+  other faces, increases stickout or limits the depth). The holding's keep-out is part of every
+  request's key ([R133]).
   - [E147] ([R208], [M29]): `cube-10x10.stp` clamped on its `±X` faces with jaws `5` (jaw top
     `Z-5`): an outside contour of the four walls with a `6 mm` flat endmill to the bottom is refused
     with `Outline: Toolpath enters the vise jaws in Setup 1`; the same contour with `depthMm: 4`
@@ -541,11 +568,12 @@
   (`Setup 2`; from four setups `S2`; the tooltip adds the work offset, `Setup 2 (G55)`; tabs that do not fit
   scroll sideways), then `Inspect`, always in view; the active setup's tab is selected by default. A
   setup tab lists that setup's operation cards ([R108]) under a header `#cam-setup-header`: a
-  one-line summary `#cam-setup-summary` (work offset, orientation, origin, holding: `Vise on faces
-  #3/#5, jaws 8 mm`, `Vise on stock −X/+X, …`, `Holding: <note>` or `Holding: not set`, [R191]),
+  one-line summary `#cam-setup-summary` (work offset, orientation, origin, holding: `Kurt 4" vise
+  on stock −Y/+Y, jaws 8 mm`, `Vise on faces #3/#5, jaws 8 mm`, `3-jaw Ø100 mm chuck, jaws 8 mm`,
+  `Holding: <note>` or `Holding: not set`, [R191]),
   the origin references and probing steps ([R185]) and `Generate G-code` ([R116]); tapping the
   summary expands or collapses the orientation and origin editor of [R114] (no stock controls) with
-  a read-only holding line `#cam-setup-holding` (`Holding: … (set by the CAM Assistant)`).
+  the holding summary `#cam-setup-holding` and `Edit…` (`#cam-setup-holding-edit`) opening [U87].
 - [R204] The agent dock ([U66]) is shown under the tab content on every sub-tab of [U86], including
   `Inspect`. Tabs follow the plan: a setup the agent adds or removes adds or removes its tab, and a
   setup the agent creates or edits becomes the active one (the shown sub-tab stays).
@@ -586,9 +614,15 @@
   follow tab order ([R110]).
 - [R195] [U87] `Stock` (`#step-stock`) on the [U63] toolbar (disabled without a model) opens
   `#cam-stock-dialog` with the stock controls of [R114] (`Size`, shape, `Auto` or fixed size,
-  margins); edits apply at once to the shared stock of every setup ([R188]), and [U63] draws the
-  model and the shared stock in model coordinates until `Close` (`#cam-stock-dialog-close`), a
-  backdrop tap or Escape.
+  margins) and a `Workholding (<active setup>)` section (`#cam-workholding-section`): fixture
+  selector (`None`, `Kurt 4"`, `Kurt 6"`, `Custom vise`, `3-jaw chuck`, `4-jaw chuck`), vise
+  controls (clamp sides `±Y`/`±X`, preserving any agent-chosen model face clamps as an active option,
+  plus grip height, jaw width and jaw thickness in active units), and chuck controls (quick chuck
+  size presets `80`/`100`/`125`/`160 mm` in active units, plus chuck Ø, grip height and jaw width),
+  with inline validation (`#cam-holding-error`). Stock edits apply at once to the shared stock of
+  every setup ([R188]) and workholding edits apply at once to the active setup ([R191]); [U63] draws
+  the model, the shared stock and the active setup's fixture in model coordinates until `Close`
+  (`#cam-stock-dialog-close`), a backdrop tap or Escape.
   - [E143] ([R195]): on [E47], `Stock` shows `Size 10.00 × 10.00 × 10.00 mm`; a top margin of `1`
     gives `10.00 × 10.00 × 11.00 mm`; after `Close`, a copied setup with `+X` up shows
     `11.00 × 10.00 × 10.00 mm`.

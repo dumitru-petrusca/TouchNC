@@ -820,7 +820,8 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(summary.textContent).toContain(`+Z \u00b7 centre, stock top \u00b7 Vise on faces #${fmx}/#${fx}, jaws 4 mm`);
     expect(summary.textContent).not.toContain('Holding: not set');
     summary.click();
-    expect(document.getElementById('cam-setup-holding')!.textContent).toBe(`Holding: Vise on faces #${fmx}/#${fx}, jaws 4 mm (set by the CAM Assistant)`);
+    expect(document.getElementById('cam-setup-holding')!.textContent).toBe(`Holding: Vise on faces #${fmx}/#${fx}, jaws 4 mm`);
+    expect(document.getElementById('cam-setup-holding-edit')).not.toBeNull();
     // [U63]: two jaw boxes of 8 corners each, from the stock bottom (Z-10) up to the jaw top (Z-6)
     const call = lastViewer.setSetupOverlay.mock.calls.at(-1);
     const jaws = call[2];
@@ -872,6 +873,103 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     (document.getElementById('cam-setup-add') as HTMLButtonElement).click();
     (document.querySelector('#cam-setup-pane [data-up-axis="+X"]') as HTMLButtonElement).click();
     expect(openStockDialog().textContent).toContain('Size11.00 \u00d7 10.00 \u00d7 10.00 mm');
+    closeStockDialog();
+  });
+
+  test('[E215] [R191] [R195] [U87] Stock dialog workholding section configures Kurt 4"/6", 3/4-jaw chucks, validates inline, preserves agent model-face clamps and draws fixture live', async () => {
+    setStepParserForTests(async () => roundedOcctResult);
+    mountCam();
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 3; i++) await flush();
+
+    // Open Stock dialog via Edit… in expanded setup header
+    openSetupEditor();
+    (document.getElementById('cam-setup-holding-edit') as HTMLButtonElement).click();
+    const dialog = document.getElementById('cam-stock-dialog')!;
+    expect(dialog).not.toBeNull();
+    expect(document.getElementById('cam-workholding-section')).not.toBeNull();
+
+    // Select Kurt 4" -> updates summary, prefills 101.6 / 15.88 mm, draws Kurt fixture in 3D while Stock dialog stays in model coords
+    (document.getElementById('cam-holding-kurt-4') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('Kurt 4" vise on stock \u2212Y/+Y, jaws 5 mm');
+    expect((document.getElementById('cam-holding-jaw-width') as HTMLInputElement).value).toBe('101.6');
+    expect((document.getElementById('cam-holding-jaw-depth') as HTMLInputElement).value).toBe('15.88');
+    expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0]).toBeUndefined();
+    expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[3]).toMatchObject({kind: 'vise', preset: 'kurt-4'});
+
+    // Switch clamp sides to ±X and edit grip height
+    (document.getElementById('cam-holding-clamp-x') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('Kurt 4" vise on stock \u2212X/+X, jaws 5 mm');
+    const jh = document.getElementById('cam-holding-jaw-height') as HTMLInputElement;
+    jh.value = '4';
+    jh.dispatchEvent(new Event('change'));
+    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('jaws 4 mm');
+
+    // Invalid grip height (>= 10 mm part height) shows inline error and keeps previous valid value
+    const jhBad = document.getElementById('cam-holding-jaw-height') as HTMLInputElement;
+    jhBad.value = '12';
+    jhBad.dispatchEvent(new Event('change'));
+    expect(document.getElementById('cam-holding-error')!.textContent).toMatch(/less than the part's height/);
+    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('jaws 4 mm');
+
+    // Select Kurt 6" -> prefills 152.4 / 18.4 mm
+    (document.getElementById('cam-holding-kurt-6') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('Kurt 6" vise on stock \u2212X/+X, jaws 4 mm');
+    expect((document.getElementById('cam-holding-jaw-width') as HTMLInputElement).value).toBe('152.4');
+    expect((document.getElementById('cam-holding-jaw-depth') as HTMLInputElement).value).toBe('18.4');
+
+    // Select 3-jaw chuck, pick 125 mm preset, then switch to 4-jaw chuck and edit chuck Ø
+    (document.getElementById('cam-holding-chuck-3') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('3-jaw \u00d8100 mm chuck, jaws 4 mm');
+    expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[3]).toMatchObject({kind: 'chuck', jawCount: 3});
+    (document.getElementById('cam-holding-chuck-125') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('3-jaw \u00d8125 mm chuck, jaws 4 mm');
+    (document.getElementById('cam-holding-chuck-4') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('4-jaw \u00d8125 mm chuck, jaws 4 mm');
+    expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[3]).toMatchObject({kind: 'chuck', jawCount: 4});
+    const cdia = document.getElementById('cam-holding-chuck-dia') as HTMLInputElement;
+    cdia.value = '80';
+    cdia.dispatchEvent(new Event('change'));
+    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('4-jaw \u00d880 mm chuck, jaws 4 mm');
+
+    // Select None -> clears workholding
+    (document.getElementById('cam-holding-none') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('Holding: not set');
+    expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[3]).toBeUndefined();
+    closeStockDialog();
+
+    // Preserves agent-chosen model face clamps when opening the Stock dialog
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    const model = lastViewer.setModel.mock.calls[0][0];
+    const fx = model.faces.find((f: any) => f.normal && f.normal[0] > 0.99).id;
+    const fmx = model.faces.find((f: any) => f.normal && f.normal[0] < -0.99).id;
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      calls++;
+      const out = calls == 1
+        ? [{type: 'function_call', id: 'f1', name: 'set_setup', arguments: {name: 'Setup 1', holding: {kind: 'vise', clampFaces: [String(fmx), String(fx)], jawHeightMm: 4}}}]
+        : [{type: 'model_output', content: [{type: 'text', text: 'Done.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `f${calls}`, steps: out})};
+    }) as any;
+    try {
+      (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Clamp faces';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+    openStockDialog();
+    const faceBadge = document.getElementById('cam-holding-clamp-faces')!;
+    expect(faceBadge).not.toBeNull();
+    expect(faceBadge.textContent).toBe(`Faces #${fmx}/#${fx}`);
+    // Switching to Kurt 4" preserves the agent's model faces!
+    (document.getElementById('cam-holding-kurt-4') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-setup-summary')!.textContent).toContain(`Kurt 4" vise on faces #${fmx}/#${fx}, jaws 4 mm`);
     closeStockDialog();
   });
 

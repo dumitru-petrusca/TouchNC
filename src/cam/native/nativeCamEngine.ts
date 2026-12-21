@@ -183,7 +183,8 @@ export async function generateNativeRequest(
       }
       const jawHit = op.contextOnly ? undefined : checkJaws(res.gcodeLines, tool, req.setup);
       if (jawHit) {
-        const message = jawHit.kind == 'holder' ? holderJawsMessage(req.setup.name) : jawsMessage(req.setup.name);
+        const kind = req.setup.holding?.fixtureKind;
+        const message = jawHit.kind == 'holder' ? holderJawsMessage(req.setup.name, kind) : jawsMessage(req.setup.name, kind);
         opResults.push({id: op.id, name: op.name, type: op.type, status: 'error', message, seconds: opSec});
         continue;
       }

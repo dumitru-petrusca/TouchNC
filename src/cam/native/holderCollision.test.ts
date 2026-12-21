@@ -288,6 +288,56 @@ describe('[R262] tool holder collision detection — vise jaws ([M55])', () => {
     expect(longRes.error).toBeUndefined();
     expect(longRes.ok).toBe(true);
   }, 30_000);
+
+  test('[E215] [R262] [R208] [M58] tool holder enters 4-jaw chuck jaws or chuck body -> [M58]; longer stickout clears', async () => {
+    // 40×40×30 block with central 14×14×20 blind pocket gripped in 4-jaw Ø100 chuck with 28 mm tall jaws
+    const {model, pocketFloorId} = makePocketBlock(40, 40, 30, 14, 14, 20);
+    const run = async (stickoutMm: number) => {
+      const env: PlanEnvironment = {
+        model,
+        toolName: n => n == 1 ? '6.35mm flat 3FL' : undefined,
+        toolType: () => 'FLAT',
+        toolParams: n => n == 1 ? {
+          type: 'FLAT', diameterMm: 6.35, fluteLengthMm: 12, flutes: 3, stickoutMm, holderId: 'er32',
+        } : undefined,
+      };
+      const held = setSetup(emptyPlan(model), {
+        name: 'Setup 1',
+        holding: {kind: 'chuck', jawCount: 4, chuckDiameterMm: 100, jawHeightMm: 28},
+      }, env);
+      if (!held.ok) throw new Error(held.error);
+      const p = setPlan(held.plan, {
+        operations: [{
+          type: 'pocket', name: 'Deep pocket', toolNumber: 1, faceIds: [pocketFloorId],
+          stepdownMm: 5, spindleRpm: 12000, feedMmPerMin: 600,
+        }],
+      }, env);
+      if (!p.ok) throw new Error(p.error);
+      return generateContourGCode(p.plan, model, new Uint8Array());
+    };
+
+    const shortRes = await run(15);
+    expect(shortRes.ok).toBe(false);
+    expect(shortRes.error).toBe('Deep pocket: Tool holder enters the chuck in Setup 1');
+    expect(holderJawsMessage('Setup 1', 'chuck')).toBe('Tool holder enters the chuck in Setup 1');
+
+    const longRes = await run(30);
+    expect(longRes.error).toBeUndefined();
+    expect(longRes.ok).toBe(true);
+
+    // Direct chuckBody holder check: cutter clears chuck OD at X=60, but wide ER32 holder (R=25) dips below chuck topZ=-10
+    const chuckOnlyBody: CamHoldingPayload = {
+      fixtureKind: 'chuck',
+      jawTopZ: -5,
+      jawHeightMm: 5,
+      jaws: [],
+      chuckBody: {center: [0, 0], radius: 50, topZ: -10},
+    };
+    expect(jawCollision(['G0 X60 Y0 Z5', 'G1 Z-26 F200'], 3.175, chuckOnlyBody, {stickoutMm: 15, segments: ER32.segments}))
+      .toMatchObject({kind: 'holder'});
+    expect(jawCollision(['G0 X60 Y0 Z5', 'G1 Z-26 F200'], 3.175, chuckOnlyBody, {stickoutMm: 30, segments: ER32.segments}))
+      .toBeUndefined();
+  }, 30_000);
 });
 
 describe('[R262] tool holder collision detection — finished part solid ([R124])', () => {
