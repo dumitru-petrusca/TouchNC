@@ -1,5 +1,5 @@
 import {CAM_BLOCK_LINE_LENGTH, encodeCamJson} from '../cam/stepCamBlock';
-import {faceItem} from './stepMeasure';
+import {analyzeCylinder, faceItem, Tri, Vec3} from './stepMeasure';
 import type {StepEdge, StepFace, StepModel} from './stepModel';
 import type {EngineEdit, EngineMeshLayout} from './occtEditEngine';
 
@@ -237,23 +237,119 @@ export function conflictedStepPath(stepPath: string): string {
 
 // ---- What can be edited
 
-export type EditTarget =
-    | { kind: 'move', face: StepFace, normal: [number, number, number] }
-    | { kind: 'diameter', face: StepFace, hole: boolean, diameterMm: number };
+const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const sub3 = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const COS_HALF_DEG = Math.cos(0.5 * Math.PI / 180);
 
-/** Whether `face` can be edited ([R250]): a planar face moves, a full hole or boss gets a diameter. */
+function coaxialSameCylinder(a: StepFace, b: StepFace): boolean {
+  if (a.meshIndex != b.meshIndex || a.surfaceType != 'cylindrical' || b.surfaceType != 'cylindrical') return false;
+  if (!a.axis || !b.axis || !a.center || !b.center || a.radius == undefined || b.radius == undefined) return false;
+  if (Math.abs(a.radius - b.radius) > Math.max(0.01, a.radius * 2e-3)) return false;
+  if (Math.abs(dot3(a.axis, b.axis)) < COS_HALF_DEG) return false;
+  const d = sub3(b.center, a.center);
+  const along = dot3(d, a.axis);
+  const perp = Math.hypot(d[0] - a.axis[0] * along, d[1] - a.axis[1] * along, d[2] - a.axis[2] * along);
+  return perp <= Math.max(0.02, a.radius * 2e-3);
+}
+
+function axialSpan(points: Vec3[], origin: Vec3, axis: Vec3): [number, number] {
+  let lo = Infinity, hi = -Infinity;
+  for (const p of points) {
+    const h = dot3(sub3(p, origin), axis);
+    if (h < lo) lo = h;
+    if (h > hi) hi = h;
+  }
+  return isFinite(lo) ? [lo, hi] : [0, 0];
+}
+
+export type EditTarget =
+    | { kind: 'move', face: StepFace, faceIds: [number], normal: [number, number, number] }
+    | { kind: 'diameter', face: StepFace, /** All 1-based face IDs forming this cylinder (sorted ascending). */ faceIds: number[], hole: boolean, diameterMm: number };
+
+/** Whether `face` can be edited ([R250]): a planar face moves, a full hole or boss (single or split) gets a diameter. */
 export function editTarget(model: StepModel, faceId: number): EditTarget | { error: string } {
   const face = model.faces[faceId - 1];
   if (!face || face.id != faceId) return {error: `Face #${faceId} does not exist.`};
-  if (face.surfaceType == 'planar' && face.normal) return {kind: 'move', face, normal: face.normal};
+  if (face.surfaceType == 'planar' && face.normal) return {kind: 'move', face, faceIds: [face.id], normal: face.normal};
   if (face.surfaceType == 'cylindrical' && face.radius != undefined) {
-    const c = faceItem(face, model).cylinder;
-    if (!c || c.arcDeg == undefined || c.arcDeg < 359 || c.convex == undefined) {
+    const seedItem = faceItem(face, model);
+    const c = seedItem.cylinder;
+    if (!c || c.convex == undefined) {
       return {error: `Face #${faceId} is not a full hole or boss; only those can change their diameter.`};
     }
-    return {kind: 'diameter', face, hole: !c.convex, diameterMm: 2 * face.radius};
+    if (c.arcDeg != undefined && c.arcDeg >= 359) {
+      return {kind: 'diameter', face, faceIds: [face.id], hole: !c.convex, diameterMm: 2 * face.radius};
+    }
+    // Split full cylinder (e.g. two 180° half-cylinders exported by SolidWorks): coaxial, same radius &
+    // convexity, connected via shared edges with overlapping axial span, covering 360° together.
+    if (face.axis && face.center) {
+      const origin = face.center;
+      const axis = face.axis;
+      const visited = new Set<number>([face.id]);
+      const group: Array<{ face: StepFace, tris: Tri[], points: Vec3[], span: [number, number] }> = [
+        {face, tris: seedItem.tris, points: seedItem.points, span: axialSpan(seedItem.points, origin, axis)},
+      ];
+      for (let i = 0; i < group.length; i++) {
+        const cur = group[i];
+        for (const adjId of cur.face.adjacentFaceIds) {
+          if (visited.has(adjId)) continue;
+          const nb = model.faces[adjId - 1];
+          if (!nb || !coaxialSameCylinder(face, nb)) continue;
+          const nbItem = faceItem(nb, model);
+          const nbCyl = nbItem.cylinder;
+          if (!nbCyl || nbCyl.convex !== c.convex || (nbCyl.arcDeg != undefined && nbCyl.arcDeg >= 359)) continue;
+          const nbSpan = axialSpan(nbItem.points, origin, axis);
+          if (Math.min(cur.span[1], nbSpan[1]) - Math.max(cur.span[0], nbSpan[0]) <= 1e-3) continue;
+          visited.add(adjId);
+          group.push({face: nb, tris: nbItem.tris, points: nbItem.points, span: nbSpan});
+        }
+      }
+      if (group.length > 1) {
+        const allTris: Tri[] = [];
+        const allPoints: Vec3[] = [];
+        for (const g of group) {
+          allTris.push(...g.tris);
+          allPoints.push(...g.points);
+        }
+        const combined = analyzeCylinder(allTris, allPoints, origin, axis);
+        if (combined.arcDeg != undefined && combined.arcDeg >= 359 && combined.convex != undefined) {
+          const faceIds = group.map(g => g.face.id).sort((a, b) => a - b);
+          const canonical = model.faces[faceIds[0] - 1];
+          return {kind: 'diameter', face: canonical, faceIds, hole: !combined.convex, diameterMm: 2 * canonical.radius!};
+        }
+      }
+    }
+    return {error: `Face #${faceId} is not a full hole or boss; only those can change their diameter.`};
   }
   return {error: `Face #${faceId} is ${face.surfaceType}; only planar faces can move and full cylinders change their diameter.`};
+}
+
+/** Editable target for a selection of face IDs ([R250], [R257]): one editable face, or faces belonging to one split cylinder. */
+export function editTargetForSelection(model: StepModel, faceIds: number[]): EditTarget | undefined {
+  if (faceIds.length == 0) return undefined;
+  const first = editTarget(model, faceIds[0]);
+  if ('error' in first) return undefined;
+  if (faceIds.length == 1) return first;
+  if (first.kind == 'diameter' && faceIds.every(id => first.faceIds.includes(id))) return first;
+  return undefined;
+}
+
+/** All face IDs edited together with `faceId` (one ID for planar/single cylinders, sorted sibling IDs for split cylinders). */
+export function editFaceIds(model: StepModel | undefined, faceId: number): number[] {
+  if (!model) return [faceId];
+  const t = editTarget(model, faceId);
+  return 'error' in t ? [faceId] : t.faceIds;
+}
+
+/** Removes the edit of `faceId` (or any sibling face of its split cylinder). */
+export function withoutEdit(original: StepModel, edits: ModelEdit[], faceId: number): ModelEdit[] {
+  const ids = editFaceIds(original, faceId);
+  return edits.filter(e => !ids.includes(e.faceId));
+}
+
+/** Display label of the edited face(s): `Face #8` or `Faces #2, #24`. */
+export function formatEditFaces(faceIds: number[]): string {
+  return faceIds.length > 1 ? `Faces ${faceIds.map(id => `#${id}`).join(', ')}` : `Face #${faceIds[0]}`;
 }
 
 /** The fingerprint of the original face an edit is made on. */
@@ -287,7 +383,8 @@ export type EditRequest = { faceId: number, offsetMm: number } | { faceId: numbe
 export function withEdit(original: StepModel, edits: ModelEdit[], req: EditRequest): { edits: ModelEdit[] } | { error: string } {
   const target = editTarget(original, req.faceId);
   if ('error' in target) return target;
-  const rest = edits.filter(e => e.faceId != req.faceId);
+  const canonicalId = target.face.id;
+  const rest = edits.filter(e => !target.faceIds.includes(e.faceId));
   const face = editFaceRef(target.face);
   if ('offsetMm' in req) {
     if (target.kind != 'move') return {error: `Face #${req.faceId} is cylindrical: set its diameter instead.`};
@@ -296,7 +393,7 @@ export function withEdit(original: StepModel, edits: ModelEdit[], req: EditReque
     }
     const offsetMm = round(req.offsetMm);
     if (offsetMm == 0) return {edits: rest};
-    return {edits: replaceAt(edits, rest, {faceId: req.faceId, kind: 'move', offsetMm, face})};
+    return {edits: replaceAt(edits, rest, target.faceIds, {faceId: canonicalId, kind: 'move', offsetMm, face})};
   }
   if (target.kind != 'diameter') return {error: `Face #${req.faceId} is planar: move it instead.`};
   if (!finite(req.diameterMm) || req.diameterMm <= 0 || req.diameterMm > MAX_DIAMETER_MM) {
@@ -304,15 +401,25 @@ export function withEdit(original: StepModel, edits: ModelEdit[], req: EditReque
   }
   const diameterMm = round(req.diameterMm);
   if (Math.abs(diameterMm - target.diameterMm) < 5e-4) return {edits: rest};
-  return {edits: replaceAt(edits, rest, {faceId: req.faceId, kind: 'diameter', diameterMm, face})};
+  return {edits: replaceAt(edits, rest, target.faceIds, {faceId: canonicalId, kind: 'diameter', diameterMm, face})};
 }
 
-/** `edit` in the place of the face's previous edit, else at the end. */
-function replaceAt(all: ModelEdit[], rest: ModelEdit[], edit: ModelEdit): ModelEdit[] {
-  const idx = all.findIndex(e => e.faceId == edit.faceId);
+/** `edit` in the place of the face's (or its cylinder group's) previous edit, else at the end. */
+function replaceAt(all: ModelEdit[], rest: ModelEdit[], groupIds: number[], edit: ModelEdit): ModelEdit[] {
+  const idx = all.findIndex(e => groupIds.includes(e.faceId));
   if (idx < 0) return [...rest, edit];
-  const out = [...all];
-  out[idx] = edit;
+  const out: ModelEdit[] = [];
+  let placed = false;
+  for (let i = 0; i < all.length; i++) {
+    if (groupIds.includes(all[i].faceId)) {
+      if (!placed) {
+        out.push(edit);
+        placed = true;
+      }
+    } else {
+      out.push(all[i]);
+    }
+  }
   return out;
 }
 
@@ -324,6 +431,7 @@ export function engineEdits(original: StepModel, edits: ModelEdit[]): { engine: 
   const engine: EngineEdit[] = [];
   const used: ModelEdit[] = [];
   const failed: FailedEdit[] = [];
+  const seenCanonical = new Map<number, number>();
   for (const e of edits) {
     const face = original.faces[e.faceId - 1];
     if (!refMatches(face, e.face)) {
@@ -335,14 +443,24 @@ export function engineEdits(original: StepModel, edits: ModelEdit[]): { engine: 
       failed.push({faceId: e.faceId, reason: t.error});
       continue;
     }
+    const prev = seenCanonical.get(t.face.id);
+    if (prev != undefined) {
+      failed.push({faceId: e.faceId, reason: `face #${e.faceId} is part of the same cylinder as face #${prev}`});
+      continue;
+    }
     if (e.kind == 'move' && t.kind == 'move') {
       engine.push({kind: 'move', faceId: e.faceId, offsetMm: e.offsetMm, normal: t.normal});
     } else if (e.kind == 'diameter' && t.kind == 'diameter') {
-      engine.push({kind: 'diameter', faceId: e.faceId, diameterMm: e.diameterMm, hole: t.hole});
+      engine.push({
+        kind: 'diameter', faceId: t.face.id,
+        ...(t.faceIds.length > 1 ? {faceIds: t.faceIds} : {}),
+        diameterMm: e.diameterMm, hole: t.hole,
+      });
     } else {
       failed.push({faceId: e.faceId, reason: `face #${e.faceId} cannot take this edit`});
       continue;
     }
+    seenCanonical.set(t.face.id, e.faceId);
     used.push(e);
   }
   return {engine, used, failed};

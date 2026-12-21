@@ -1,8 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-  conflictedStepPath, describeEdit, editCountLabel, EDITS_BLOCK_VERSION, editTarget, engineEdits, ModelEdit, readModelEdits,
-  stripEditsBlock, withEdit, writeModelEdits,
+  conflictedStepPath, describeEdit, editCountLabel, EDITS_BLOCK_VERSION, editTarget, editTargetForSelection,
+  engineEdits, formatEditFaces, ModelEdit, readModelEdits, stripEditsBlock, withEdit, withoutEdit, writeModelEdits,
 } from './modelEdits';
 import {buildStepModel, OcctResult, StepModel} from './stepModel';
 import {camBlockJson, embedCamBlock, encodeCamJson, stripCamBlock} from '../cam/stepCamBlock';
@@ -95,12 +95,14 @@ const occtImportJs: () => Promise<{ ReadStepFile(bytes: Uint8Array, params: { li
 describe('What can be edited (modelEdits.ts)', () => {
   let plate: StepModel;
   let rounded: StepModel;
+  let split: StepModel;
   beforeAll(async () => {
     const occt = await occtImportJs();
     const load = (f: string) => buildStepModel(occt.ReadStepFile(new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', f))),
         {linearUnit: 'millimeter'}), f, 'local');
     plate = load('plate-hole-boss.step');
     rounded = load('rounded-cube.step');
+    split = load('split-cylinders.step');
   });
 
   test('[R250] [R257] planar faces move, full holes and bosses take a diameter; arcs and fillets cannot', () => {
@@ -133,5 +135,43 @@ describe('What can be edited (modelEdits.ts)', () => {
     expect(r.engine).toEqual([{kind: 'diameter', faceId: 8, diameterMm: 6.6, hole: true}]);
     expect(r.failed).toEqual([{faceId: 3, reason: 'face #3 is not the face the edit was made on'}]);
     expect(engineEdits(rounded, [good]).failed).toHaveLength(1);
+  });
+
+  test('[E209] [R250] [R257] split cylinders (2-half and 3-piece) group into one canonical editable target; partial arcs do not', () => {
+    // 2-half boss (#7, #8), 2-half through-hole (#9, #10), 3-piece curved-wall blind hole (#11, #12, #13)
+    expect(editTarget(split, 7)).toMatchObject({kind: 'diameter', faceIds: [7, 8], hole: false, diameterMm: expect.closeTo(8, 2)});
+    expect(editTarget(split, 8)).toMatchObject({kind: 'diameter', faceIds: [7, 8], hole: false, diameterMm: expect.closeTo(8, 2)});
+    expect(editTarget(split, 9)).toMatchObject({kind: 'diameter', faceIds: [9, 10], hole: true, diameterMm: expect.closeTo(6, 2)});
+    expect(editTarget(split, 10)).toMatchObject({kind: 'diameter', faceIds: [9, 10], hole: true, diameterMm: expect.closeTo(6, 2)});
+    expect(editTarget(split, 13)).toMatchObject({kind: 'diameter', faceIds: [11, 12, 13], hole: true, diameterMm: expect.closeTo(4, 2)});
+    // Curved R35 outer wall (#3) is a partial arc (51°): not editable
+    expect(editTarget(split, 3)).toEqual({error: expect.stringContaining('not a full hole or boss')});
+
+    // Multi-face selection helper
+    expect(editTargetForSelection(split, [10])?.faceIds).toEqual([9, 10]);
+    expect(editTargetForSelection(split, [9, 10])?.faceIds).toEqual([9, 10]);
+    expect(editTargetForSelection(split, [11, 12, 13])?.faceIds).toEqual([11, 12, 13]);
+    expect(editTargetForSelection(split, [9, 7])).toBeUndefined();
+    expect(editTargetForSelection(split, [1, 2])).toBeUndefined();
+    expect(formatEditFaces([9, 10])).toBe('Faces #9, #10');
+    expect(formatEditFaces([8])).toBe('Face #8');
+
+    // Canonicalization: editing either half updates canonical faceId #9 with no duplicates; clearing via sibling works
+    const e1 = withEdit(split, [], {faceId: 10, diameterMm: 7});
+    expect(e1).toMatchObject({edits: [{faceId: 9, kind: 'diameter', diameterMm: 7}]});
+    const e2 = withEdit(split, (e1 as any).edits, {faceId: 9, diameterMm: 5.5});
+    expect((e2 as any).edits).toHaveLength(1);
+    expect((e2 as any).edits[0]).toMatchObject({faceId: 9, diameterMm: 5.5});
+    expect(withoutEdit(split, (e2 as any).edits, 10)).toEqual([]);
+
+    // engineEdits passes faceIds and refuses duplicate sibling edits
+    const eng = engineEdits(split, (e2 as any).edits);
+    expect(eng.engine).toEqual([{kind: 'diameter', faceId: 9, faceIds: [9, 10], diameterMm: 5.5, hole: true}]);
+    const dup = engineEdits(split, [
+      (e2 as any).edits[0],
+      {faceId: 10, kind: 'diameter', diameterMm: 7, face: {type: 'cylindrical', areaMm2: split.faces[9].area, diameterMm: 6}},
+    ]);
+    expect(dup.engine).toHaveLength(1);
+    expect(dup.failed).toEqual([{faceId: 10, reason: 'face #10 is part of the same cylinder as face #9'}]);
   });
 });

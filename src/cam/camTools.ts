@@ -24,7 +24,7 @@ import {
 } from './machiningPlan';
 import {describeHolding} from './camHolding';
 import type {OpSimOutcome} from './camGenerator';
-import {describeEdit, EditRequest, FailedEdit, MAX_DIAMETER_MM, MAX_MOVE_MM, ModelEdit} from '../step/modelEdits';
+import {describeEdit, editFaceIds, EditRequest, FailedEdit, formatEditFaces, MAX_DIAMETER_MM, MAX_MOVE_MM, ModelEdit} from '../step/modelEdits';
 
 /**
  * Internal tool declarations and execution for the CAM AI assistant ([R101], [R102]).
@@ -710,14 +710,14 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
     type: 'function',
     name: 'edit_model',
     description:
-        `Edit the CAD model directly (e.g. "make this hole 6.6 mm", "raise this face 0.5 mm"): move ONE planar face along its outward normal by offsetMm (+ adds material, - removes; at most ${MAX_MOVE_MM} mm), or give ONE full cylindrical face (hole or boss) a new diameterMm. One edit per face; a new value replaces the face's edit, and clear: true (or offset 0 / the original diameter) removes it. Applied without confirmation; every face and edge keeps its id so the plan stays valid. The edit list is stored as a comment in the STEP file (the original geometry is kept, re-exporting from CAD drops the edits). Refused when the face's neighbours are not perpendicular to a moved face (or tangent to it) or the edit would cut through the part. Measure first (get_face_details) and tell the user what you changed.`,
+        `Edit the CAD model directly (e.g. "make this hole 6.6 mm", "raise this face 0.5 mm"): move ONE planar face along its outward normal by offsetMm (+ adds material, - removes; at most ${MAX_MOVE_MM} mm), or give ONE full hole or boss a new diameterMm. Split full cylinders (2+ coaxial half-cylinder faces forming a 360° hole or boss, typical of SolidWorks STEP exports) ARE directly editable — pass any face id of the split cylinder to resize the whole hole or boss together, including holes entering slanted planes or curved walls. One edit per face/cylinder; a new value replaces the edit, and clear: true (or offset 0 / the original diameter) removes it. Applied without confirmation; every face and edge keeps its id so the plan stays valid. The edit list is stored as a comment in the STEP file (the original geometry is kept, re-exporting from CAD drops the edits). Refused when a moved face's neighbours are not perpendicular (or tangent) or the edit would break through/merge into other geometry. Measure first (get_face_details) and tell the user what you changed.`,
     parameters: {
       type: 'object',
       properties: {
-        faceId: {type: 'integer', description: '1-based face id (planar for offsetMm, full cylinder for diameterMm).'},
+        faceId: {type: 'integer', description: '1-based face id (planar for offsetMm, any face of a full single or split cylinder for diameterMm).'},
         offsetMm: {type: 'number', description: 'Move a planar face along its outward normal by this many mm from its original position.'},
-        diameterMm: {type: 'number', description: `New diameter of a full hole or boss in mm (> 0, <= ${MAX_DIAMETER_MM}).`},
-        clear: {type: 'boolean', description: 'true: remove the face\'s edit.'},
+        diameterMm: {type: 'number', description: `New diameter of a full hole or boss (single or split) in mm (> 0, <= ${MAX_DIAMETER_MM}).`},
+        clear: {type: 'boolean', description: 'true: remove the face\'s (or split cylinder\'s) edit.'},
       },
       required: ['faceId'],
     },
@@ -771,7 +771,7 @@ export function buildCamContextSummary(ctx: CamAgentContext): string {
       : 'Machining plan: empty');
   // model edits ([R256])
   if (ctx.modelEdits?.edits.length) {
-    const edits = ctx.modelEdits.edits.map(e => `Face #${e.faceId} ${describeEdit(e, v => String(r3(v)), 'mm')}`
+    const edits = ctx.modelEdits.edits.map(e => `${formatEditFaces(editFaceIds(ctx.model, e.faceId))} ${describeEdit(e, v => String(r3(v)), 'mm')}`
         + (ctx.modelEdits!.failed.some(f => f.faceId == e.faceId) ? ' (not applied)' : ''));
     lines.push(`Model edits: ${edits.join('; ')}`);
   }
@@ -1410,8 +1410,10 @@ function modelEditsForAgent(ctx: CamAgentContext): Record<string, unknown> {
   return {
     edits: edits.map(e => {
       const f = failed.find(x => x.faceId == e.faceId);
+      const ids = editFaceIds(ctx.model, e.faceId);
       return {
         faceId: e.faceId,
+        ...(ids.length > 1 ? {faceIds: ids} : {}),
         kind: e.kind,
         ...(e.kind == 'move' ? {offsetMm: e.offsetMm} : {diameterMm: e.diameterMm, originalDiameterMm: e.face.diameterMm}),
         applied: !f,
@@ -1440,11 +1442,12 @@ export async function executeEditModel(args: Record<string, unknown>, ctx: CamAg
     if (!Number.isFinite(v)) return err(`${given[0]} must be a number in mm.`);
     req = given[0] == 'offsetMm' ? {faceId, offsetMm: v} : {faceId, diameterMm: v};
   }
+  const ids = editFaceIds(ctx.model, faceId);
   const res = await ctx.setModelEdit(req);
   if ('error' in res) return err(res.error);
   return {
     data: {
-      status: res.edits.some(e => e.faceId == faceId) ? 'applied' : 'removed',
+      status: res.edits.some(e => ids.includes(e.faceId)) ? 'applied' : 'removed',
       ...modelEditsForAgent({...ctx, modelEdits: {edits: res.edits, failed: ctx.modelEdits?.failed ?? []}}),
     },
   };

@@ -72,11 +72,12 @@
   re-export, the fingerprints re-attach each reference to the edited model or flag it for review
   ([R245], [R246]), and TouchNC never rewrites the user's CAD file (except its model edit block,
   [D17]). Legacy embedded plans are still read and migrate on the next save ([R244]).
-- [D17] Simple model edits (move a planar face, set a full cylinder's diameter, [R250]) are stored
-  as a list in a comment block inside the STEP file and applied on load with full OpenCascade
-  (`replicad-opencascadejs` 1.2.1, LGPL, ~23 MB WASM, ~9 MB gzipped), loaded on demand like
-  `occt-import-js` ([D9]); each edit adds or removes its swept volume with a boolean whose history
-  keeps every original face's ID ([R251]).
+- [D17] Simple model edits (move a planar face, set a full single or split cylinder's diameter,
+  [R250]) are stored as a list in a comment block inside the STEP file and applied on load with full
+  OpenCascade (`replicad-opencascadejs` 1.2.1, LGPL, ~23 MB WASM, ~9 MB gzipped), loaded on demand
+  like `occt-import-js` ([D9]); each edit adds or removes its swept volume (trimmed by half-spaces
+  of slanted or curved end faces for cylinders) with a boolean whose history keeps every original
+  face's ID, splitting multi-face cylinders back along their original seam angles ([R251]).
   Why: the edits travel with the file and vanish when the model is re-exported from CAD, which is
   when they should be redone there; the original geometry is never rewritten. Per-face offsets
   (`BRepOffset_MakeOffset::SetOffsetOnFace`) would extend non-perpendicular neighbours too, but no

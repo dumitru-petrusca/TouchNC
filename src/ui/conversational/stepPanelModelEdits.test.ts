@@ -87,6 +87,7 @@ const occtImportJs: () => Promise<{ ReadStepFile(bytes: Uint8Array, params: { li
 const OCCT_DIST = path.join(__dirname, '..', '..', '..', 'node_modules', 'replicad-opencascadejs', 'dist');
 
 const PLATE = new Uint8Array(fs.readFileSync(path.join(__dirname, '../../step/testdata/plate-hole-boss.step')));
+const SPLIT = new Uint8Array(fs.readFileSync(path.join(__dirname, '../../step/testdata/split-cylinders.step')));
 const latin1 = (b: Uint8Array) => Buffer.from(b).toString('latin1');
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 const settle = async (n = 8) => {
@@ -338,5 +339,41 @@ describe('Model edits (stepPanel.ts)', () => {
     byId('step-download')!.click();
     expect(names).toEqual(['plate-hole-boss.touchnc', 'plate-hole-boss.step']);
     expect(blobs[1].size).toBeGreaterThan(PLATE.length);
+  });
+
+  test('[E209] [R250] [R254] [R257] Inspect Edit works on a single half or both halves of a split cylinder and selects all halves from the edit row', async () => {
+    mountCam();
+    await loadLocal(SPLIT, 'split-cylinders.step');
+    byId('cam-tab-inspect')!.click();
+
+    // Selecting one half (#10) or both halves (#9, #10) of the Ø6 split hole enables Edit; unrelated pair (#9, #7) does not
+    select([10]);
+    expect(byId('step-face-edit')).not.toBeNull();
+    select([9, 10]);
+    expect(byId('step-face-edit')).not.toBeNull();
+    select([9, 7]);
+    expect(byId('step-face-edit')).toBeNull();
+    select([3]); // partial curved R35 wall
+    expect(byId('step-face-edit')).toBeNull();
+
+    // Edit via non-canonical half #10 -> stores canonical #9, resizes both #9 and #10
+    select([10]);
+    await editTo('7');
+    expect(shownModel().faces[8].radius).toBeCloseTo(3.5, 2);
+    expect(shownModel().faces[9].radius).toBeCloseTo(3.5, 2);
+    expect(byId('step-edits-badge')!.textContent).toBe('1 edit');
+    expect(document.getElementById('step-edits')!.textContent).toContain('Faces #9, #10 \u00b7 \u00d87.00 mm (was \u00d86.00)');
+
+    // Clicking the edit row selects both halves
+    lastViewer.selectFaces.mockClear();
+    byId('step-edit-9')!.click();
+    expect(lastViewer.selectFaces).toHaveBeenCalledWith([9, 10]);
+
+    // Editing via the other half (#9) replaces the same edit (no duplicate)
+    select([9]);
+    await editTo('5');
+    expect(byId('step-edits-badge')!.textContent).toBe('1 edit');
+    expect(shownModel().faces[8].radius).toBeCloseTo(2.5, 2);
+    expect(shownModel().faces[9].radius).toBeCloseTo(2.5, 2);
   });
 });

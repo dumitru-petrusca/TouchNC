@@ -10,7 +10,7 @@ import {
   applyCamWriteAction, buildCamContextSummary, CAM_TOOL_DECLARATIONS, CamAgentContext, describeCamToolUsage,
   executeCamTool, executeEditModel, prepareCamWriteTool, toolTypeFromName,
 } from './camTools';
-import {ModelEdit, withEdit} from '../step/modelEdits';
+import {ModelEdit, withEdit, withoutEdit} from '../step/modelEdits';
 import {sendCommandAndGetStatus} from '../http/http';
 import {emptyPlan} from './machiningPlan';
 import {tools} from '../machine/tools';
@@ -34,6 +34,7 @@ const TESTDATA = path.join(__dirname, '../step/testdata');
 let cubeModel: StepModel;
 let roundedModel: StepModel;
 let plateModel: StepModel;
+let splitModel: StepModel;
 
 beforeAll(async () => {
   const occt = await occtImportJs();
@@ -45,6 +46,7 @@ beforeAll(async () => {
   cubeModel = load('cube-10x10.stp');
   roundedModel = load('rounded-cube.step');
   plateModel = load('plate-hole-boss.step');
+  splitModel = load('split-cylinders.step');
 });
 
 function makeCtx(model?: StepModel) {
@@ -495,12 +497,12 @@ describe('offline tool table ([R223])', () => {
 
 describe('CAM agent model edit tools (camTools.ts)', () => {
   /** A context whose edits go through the real validation, like the CAM tab ([R256]). */
-  function editCtx() {
-    const {ctx} = makeCtx(plateModel);
+  function editCtx(model = plateModel) {
+    const {ctx} = makeCtx(model);
     let edits: ModelEdit[] = [];
     ctx.modelEdits = {edits, failed: []};
     ctx.setModelEdit = jest.fn(async req => {
-      const next = 'clear' in req ? {edits: edits.filter(e => e.faceId != req.faceId)} : withEdit(plateModel, edits, req);
+      const next = 'clear' in req ? {edits: withoutEdit(model, edits, req.faceId)} : withEdit(model, edits, req);
       if ('error' in next) return {error: `Cannot edit face #${req.faceId}: ${next.error}`};
       edits = next.edits;
       ctx.modelEdits = {edits, failed: []};
@@ -536,5 +538,26 @@ describe('CAM agent model edit tools (camTools.ts)', () => {
     expect(executeCamTool('edit_model', {faceId: 8, diameterMm: 6.6}, ctx).isError).toBe(true);  // async only
     // without a model
     expect((await executeEditModel({faceId: 8, diameterMm: 6.6}, makeCtx().ctx)).data.error).toBe('No STEP model is loaded.');
+  });
+
+  test('[E209] [R256] edit_model on either half of a split cylinder canonicalizes, reports faceIds, and clears via either half', async () => {
+    const ctx = editCtx(splitModel);
+    expect(CAM_TOOL_DECLARATIONS.find(d => d.name == 'edit_model')!.description).toContain('Split full cylinders');
+    const applied = await executeEditModel({faceId: 10, diameterMm: 7}, ctx);
+    expect(applied.isError).toBeUndefined();
+    expect(applied.data).toMatchObject({
+      status: 'applied',
+      edits: [{faceId: 9, faceIds: [9, 10], kind: 'diameter', diameterMm: 7, originalDiameterMm: 6, applied: true}],
+    });
+    expect(buildCamContextSummary(ctx)).toContain('Model edits: Faces #9, #10 \u00d87 mm (was \u00d86)');
+
+    // Updating via canonical half #9 replaces without duplicating
+    const updated = await executeEditModel({faceId: 9, diameterMm: 5.5}, ctx);
+    expect(updated.data).toMatchObject({status: 'applied', edits: [{faceId: 9, faceIds: [9, 10], diameterMm: 5.5}]});
+    expect(ctx.modelEdits!.edits).toHaveLength(1);
+
+    // Clearing via sibling half #10 removes canonical #9
+    const cleared = await executeEditModel({faceId: 10, clear: true}, ctx);
+    expect(cleared.data).toMatchObject({status: 'removed', edits: []});
   });
 });

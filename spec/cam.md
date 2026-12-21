@@ -836,27 +836,35 @@
   STEP files in the folder are never read or written.
 
 ### CAM model edits
-- [R250] In `Inspect`, when exactly one face is selected and it is planar or a full cylinder
-  (`Hole`/`Boss`, [R178]), the details card shows `Edit` (`#step-face-edit`). It opens the numpad
-  ([R38]) prefilled with the face's current offset along its outward normal (planar, `0` when not
-  edited; `+` adds material, `−` removes) or its current diameter (cylinder), in active units. `Set`
-  stores the face's edit ([R251]); the original value (offset `0`, the original diameter) removes
-  it. One edit per face; a new value replaces it. Offsets are limited to `±100 mm` and diameters to
-  more than `0` and at most `10000 mm`; other values are refused with [M50].
+- [R250] In `Inspect`, when one planar face is selected, or when one or more selected faces all
+  belong to the same full cylinder (`Hole`/`Boss`, [R178] — either a single 360° face or 2+
+  coaxial faces of the same radius, convexity and overlapping axial span whose union covers 360°,
+  as SolidWorks STEP exports produce), the details card shows `Edit` (`#step-face-edit`). It opens
+  the numpad ([R38]) prefilled with the face's current offset along its outward normal (planar, `0`
+  when not edited; `+` adds material, `−` removes) or its current diameter (cylinder), in active
+  units. `Set` stores the edit ([R251]) under the canonical (lowest) face ID of the group; the
+  original value (offset `0`, the original diameter) removes it. One edit per face or split
+  cylinder; a new value replaces it regardless of which face of the group is selected. Offsets are
+  limited to `±100 mm` and diameters to more than `0` and at most `10000 mm`; other values are
+  refused with [M50].
   Overlap: `Edit` is disabled while {ProgramLocked}, while edits are being applied or a model loads.
   - [E200] ([R250], [R254]): on `plate-hole-boss.step` selecting top face `#3`, tapping `Edit` and
     typing `0.5` makes the model `30.00 × 20.00 × 15.00 mm` with face `#3` at `Z = 10.50`, the badge
     `1 edit` and the row `Face #3 · Move +0.50 mm`; hole `#8` set to `6.6` adds
-    `Face #8 · Ø6.60 mm (was Ø6.00)` and `2 edits`; an edge, a curved face or two faces show no
-    `Edit`.
+    `Face #8 · Ø6.60 mm (was Ø6.00)` and `2 edits`; an edge, a curved face or two unrelated faces
+    show no `Edit`.
 - [R251] Edits are applied to the original geometry in list order with full OpenCascade ([D17]): a
   planar face moves by adding (outward) or removing (inward) the volume it sweeps along its normal;
-  a full cylinder takes its new diameter by adding or removing the tube between the old and new
-  radius over its axial extent. Every face and edge keeps its ID (a face an edit splits stays one
-  face), and the model is re-tessellated for [U63] and every CAM computation. An edit is refused
-  with [M50] when its result would add, remove or merge a face or edge (e.g. a neighbour not
-  perpendicular to the moved face, a fillet tangent to it), changes the volume by other than the
-  swept volume, splits the solid or is not a valid solid.
+  a full cylinder (single or split) takes its new diameter by adding or removing the tube between
+  the old and new radius over its axial extent, trimmed by half-spaces of any non-perpendicular
+  (slanted planar or curved) end faces so holes and bosses entering slanted planes or curved walls
+  stay flush and match the exact trimmed volume. For a split cylinder, the new cylindrical surface
+  is split back along the original faces' seam angles so every sibling face ID and axial seam edge
+  stays intact. Every face and edge keeps its ID (a face an edit splits stays one face), and the
+  model is re-tessellated for [U63] and every CAM computation. An edit is refused with [M50] when
+  its result would add, remove or merge a face or edge (e.g. a neighbour not perpendicular to the
+  moved face, a fillet tangent to it), changes the volume by other than the swept volume, splits the
+  solid or is not a valid solid.
   Timing: the edit engine (`replicad-opencascadejs`, ~23 MB WASM) loads only when an opened STEP
   file has edits or the first edit is made, never at startup ([N1]); it runs in a Web Worker
   (main-thread fallback) and stays loaded.
@@ -876,6 +884,12 @@
     refused (`the edit would add a face …`); moving the plate's face `#1` `−31 mm` (through the
     part) is refused; on `Cube 10x10.stp` face `#4` `+0.5 mm` gives `10.00 × 10.00 × 10.50 mm`, 6
     faces.
+  - [E209] ([R250], [R251], [R256]): on `split-cylinders.step` (a block with a curved `R35` side
+    wall, a 2-half `Ø6` through hole `#9/#10`, a 2-half `Ø8` boss `#7/#8` and a 3-piece `Ø4` blind
+    hole `#11/#12/#13` entering the curved `R35` wall), selecting `#10` alone or `[#9, #10]` shows
+    `Edit`; widening `#9/#10` to `Ø7`, shrinking `#7/#8` to `Ø7`, and growing `#11/#12/#13` to
+    `Ø6` or shrinking it to `Ø3` keep all 15 face IDs and 33 edge IDs with exact volume; growing
+    `#11/#12/#13` past the top/bottom faces (`Ø14`) is refused.
 - [R252] The edit list is stored in the STEP file as one comment block right after its last
   `ENDSEC;` ([C7]); no other byte changes and removing the last edit removes the block, so the
   original geometry stays as exported. Re-exporting the model from CAD replaces the file and its
@@ -908,24 +922,27 @@
     and keeps Generate disabled until the edit is removed.
 - [R254] With edits, the viewport title shows a badge `<n> edits` (`#step-edits-badge`, `1 edit`)
   after the file name, and the `Inspect` model card lists them under `Edits` (`#step-edits`), one
-  row per edit in list order: `Face #<n> · Move +0.50 mm` or `Face #<n> · Ø6.60 mm (was Ø6.00)` in
-  active units, plus `· not applied` ([R253]). Tapping a row selects its face; its `×`
-  (`#step-edit-remove-<n>`) removes the edit and applies the rest.
+  row per edit in list order: `Face #<n> · Move +0.50 mm`, `Face #<n> · Ø6.60 mm (was Ø6.00)` or
+  `Faces #<a>, #<b> · Ø6.60 mm (was Ø6.00)` (for a split cylinder) in active units, plus
+  `· not applied` ([R253]). Tapping a row selects its face(s); its `×` (`#step-edit-remove-<n>`)
+  removes the edit and applies the rest.
 - [R255] Every change of the edit list replaces the model in place (same IDs: selection, plan,
   setups and references stay), drops every result computed for the previous model as [R247], saves
   the plan file with the edited model's hash and fingerprints ([R240]), schedules the STEP save
   ([R252]) and refreshes the session copy ([R120]). When the STEP file cannot be written (a file of
   this device in a plain browser), `Download` ([R144]) also downloads it with its edit block.
-- [R256] The CAM agent reads edits with `get_model_edits` (each edit's face, kind, value, original
-  value and whether it is applied) and sets them with `edit_model` (`faceId` and `offsetMm`,
-  `diameterMm` or `clear: true`) like `Edit`, without confirmation; the tool description says the
-  edit is kept in the STEP file and how to undo it. Invalid calls (unknown face, wrong kind, out of
-  range, refused by [R251]) return `{ error }` and change nothing. The context summary lists
-  `Model edits: Face #8 Ø6.60 mm; …`.
+- [R256] The CAM agent reads edits with `get_model_edits` (each edit's canonical face, sibling
+  `faceIds` when split, kind, value, original value and whether it is applied) and sets them with
+  `edit_model` (`faceId` — any face of a split cylinder edits or clears the whole group — and
+  `offsetMm`, `diameterMm` or `clear: true`) like `Edit`, without confirmation; the tool description
+  says split cylinders are directly editable, the edit is kept in the STEP file and how to undo it.
+  Invalid calls (unknown face, wrong kind, out of range, refused by [R251]) return `{ error }` and
+  change nothing. The context summary lists `Model edits: Face #8 Ø6.60 mm; …` (or `Faces #2, #24`
+  for a split cylinder).
   - [E208] ([R256]): on `plate-hole-boss.step`, `edit_model {faceId: 8, diameterMm: 6.6}` returns
     `status: "applied"` with the edit list and `get_model_edits` lists it;
     `{faceId: 8, offsetMm: 1}` and `{faceId: 99, diameterMm: 5}` return `{ error }`;
     `{faceId: 8, clear: true}` removes it.
-- [R257] Otherwise: edges, curved faces, partial cylinders (arcs, fillets) and several selected
-  faces show no `Edit`; edits need a loaded model; a STEP file without edits is never written and
-  never loads the edit engine.
+- [R257] Otherwise: edges, curved faces, partial cylinders (arcs, fillets) and multiple faces not
+  forming one split cylinder show no `Edit`; edits need a loaded model; a STEP file without edits is
+  never written and never loads the edit engine.

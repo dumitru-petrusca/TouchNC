@@ -34,8 +34,9 @@ import {parseStepBytes} from '../../step/occtLoader';
 import {applyModelEdits} from '../../step/occtEditLoader';
 import type {EngineResult} from '../../step/occtEditEngine';
 import {
-  alignEdgeIds, conflictedStepPath, describeEdit, editCountLabel, EditRequest, editTarget, engineEdits, FailedEdit,
-  meshLayout, ModelEdit, readModelEdits, stripEditsBlock, withEdit, writeModelEdits,
+  alignEdgeIds, conflictedStepPath, describeEdit, editCountLabel, editFaceIds, EditRequest, editTarget,
+  editTargetForSelection, engineEdits, FailedEdit, formatEditFaces, meshLayout, ModelEdit, readModelEdits,
+  stripEditsBlock, withEdit, withoutEdit, writeModelEdits,
 } from '../../step/modelEdits';
 import {buildMeasureItems, describeMeasurement, setupFrame} from '../../step/stepMeasure';
 import {SelectionSnapshot, StepViewer3D, StepViewName, StockSolidMesh} from '../../step/stepViewer3d';
@@ -1069,7 +1070,7 @@ export class StepPanel {
     if (machineLocked()) return fail('a program is running');
     if (this.editsBusy) return fail('model edits are being applied');
     const clear = 'clear' in req;
-    const next = clear ? {edits: this.edits.filter(e => e.faceId != req.faceId)} : withEdit(this.baseModel, this.edits, req);
+    const next = clear ? {edits: withoutEdit(this.baseModel, this.edits, req.faceId)} : withEdit(this.baseModel, this.edits, req);
     if ('error' in next) return fail(next.error.replace(/\.$/, ''));
     const token = this.loadToken;
     const base = this.baseModel;
@@ -1139,9 +1140,10 @@ export class StepPanel {
     if (!this.baseModel) return;
     const target = editTarget(this.baseModel, faceId);
     if ('error' in target) return;
+    const canonicalId = target.face.id;
     const inches = isInchMode();
     const toUnits = (mm: number) => Number((inches ? mm / 25.4 : mm).toFixed(inches ? 4 : 3));
-    const current = this.edits.find(e => e.faceId == faceId);
+    const current = this.edits.find(e => target.faceIds.includes(e.faceId));
     const value = target.kind == 'move'
         ? (current?.kind == 'move' ? current.offsetMm : 0)
         : (current?.kind == 'diameter' ? current.diameterMm : target.diameterMm);
@@ -1149,7 +1151,7 @@ export class StepPanel {
       const v = Number(s);
       if (!isFinite(v)) return;
       const mm = inches ? v * 25.4 : v;
-      void this.setModelEdit(target.kind == 'move' ? {faceId, offsetMm: mm} : {faceId, diameterMm: mm});
+      void this.setModelEdit(target.kind == 'move' ? {faceId: canonicalId, offsetMm: mm} : {faceId: canonicalId, diameterMm: mm});
     });
   }
 
@@ -1160,10 +1162,12 @@ export class StepPanel {
     const unit = inches ? 'in' : 'mm';
     const rows = this.edits.map(e => {
       const failed = this.failedEdits.find(f => f.faceId == e.faceId);
-      const text = `Face #${e.faceId} \u00b7 ${describeEdit(e, mm => formatStepLength(mm, inches), unit)}${failed ? ' \u00b7 not applied' : ''}`;
-      const label = button(`step-edit-${e.faceId}`, text, failed ? failed.reason : `Select face #${e.faceId}`,
-          () => this.applyFaceSelection([e.faceId], 'replace', true), '', editRowLabelClass);
-      const remove = button(`step-edit-remove-${e.faceId}`, '\u00d7', `Remove the edit of face #${e.faceId}`,
+      const ids = editFaceIds(this.baseModel, e.faceId);
+      const faceLabel = formatEditFaces(ids);
+      const text = `${faceLabel} \u00b7 ${describeEdit(e, mm => formatStepLength(mm, inches), unit)}${failed ? ' \u00b7 not applied' : ''}`;
+      const label = button(`step-edit-${e.faceId}`, text, failed ? failed.reason : `Select ${faceLabel.toLowerCase()}`,
+          () => this.applyFaceSelection(ids, 'replace', true), '', editRowLabelClass);
+      const remove = button(`step-edit-remove-${e.faceId}`, '\u00d7', `Remove the edit of ${faceLabel.toLowerCase()}`,
           () => void this.setModelEdit({faceId: e.faceId, clear: true}), '', miniBtnClass);
       remove.disabled = this.editsBusy || machineLocked();
       return panel('', editRowClass, [label, remove]);
@@ -1938,13 +1942,16 @@ export class StepPanel {
     const deselectBtn = button('step-face-clear', '\u00d7', 'Clear selection',
         () => this.clearAllSelection(), '', miniBtnClass);
     const header: HTMLElement[] = [panel('', cardHeaderClass, view.title)];
-    // one planar face or full cylinder can be edited ([R250], [R257])
-    const editable = fCount == 1 && eCount == 0 && this.baseModel ? editTarget(this.baseModel, this.selectedFaces[0].id) : undefined;
-    if (editable && !('error' in editable)) {
-      const faceId = this.selectedFaces[0].id;
+    // one planar face, or one full cylinder (single or split) can be edited ([R250], [R257])
+    const editable = eCount == 0 && this.baseModel
+        ? editTargetForSelection(this.baseModel, this.selectedFaces.map(f => f.id))
+        : undefined;
+    if (editable) {
+      const faceId = editable.face.id;
+      const label = formatEditFaces(editable.faceIds).toLowerCase();
       const editBtn = button('step-face-edit', 'Edit', editable.kind == 'move'
-          ? `Move face #${faceId} along its normal (stored in the STEP file)`
-          : `Change the diameter of face #${faceId} (stored in the STEP file)`, () => this.openEditNumpad(faceId), '', miniBtnClass);
+          ? `Move ${label} along its normal (stored in the STEP file)`
+          : `Change the diameter of ${label} (stored in the STEP file)`, () => this.openEditNumpad(faceId), '', miniBtnClass);
       editBtn.disabled = this.editsBusy || this.loading || machineLocked();
       header.push(editBtn);
     }

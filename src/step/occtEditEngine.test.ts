@@ -140,4 +140,67 @@ describe('OpenCascade model edits (occtEditEngine.ts)', () => {
     expect(prepared).not.toContain('import.meta.url');
     expect(prepared).not.toMatch(/export\s+default/);
   });
+
+  // split-cylinders.step: 30 × 22 × 12 mm block with a concave R35 +Y wall (#3), 2-half Ø8 × 5 boss
+  // (#7, #8) on top (#2), 2-half Ø6 through-hole (#9, #10) and 3-piece Ø4 blind hole (#11, #12, #13)
+  // entering the curved R35 wall (#3). 15 faces, 33 edges.
+  const SPLIT = 'split-cylinders.step';
+  const SPLIT_VOLUME = 6713.5659;
+
+  test('[E209] [R251] split through-hole and split boss grow and shrink while keeping every face and edge ID', async () => {
+    // Grow hole (#10 -> canonical #9/#10) Ø6 -> Ø7, shrink boss (#8 -> canonical #7/#8) Ø8 -> Ø7
+    const r1 = await edit(SPLIT, [{faceId: 10, diameterMm: 7}, {faceId: 8, diameterMm: 7}]);
+    expect(r1.failures).toEqual([]);
+    expect(r1.edited!.faces).toHaveLength(15);
+    expect(r1.edited!.edges).toHaveLength(33);
+    expect(r1.edited!.faces[8].radius).toBeCloseTo(3.5, 2);
+    expect(r1.edited!.faces[9].radius).toBeCloseTo(3.5, 2);
+    expect(r1.edited!.faces[6].radius).toBeCloseTo(3.5, 2);
+    expect(r1.edited!.faces[7].radius).toBeCloseTo(3.5, 2);
+    expect(r1.volume).toBeCloseTo(SPLIT_VOLUME - Math.PI * (3.5 ** 2 - 9) * 12 - Math.PI * (16 - 3.5 ** 2) * 5, 0);
+    r1.edited!.edges.forEach((e, i) => {
+      expect(e.id).toBe(i + 1);
+      expect([...e.faceIds].sort()).toEqual([...r1.model.edges[i].faceIds].sort());
+    });
+
+    // Shrink hole Ø6 -> Ø5, grow boss Ø8 -> Ø9
+    const r2 = await edit(SPLIT, [{faceId: 9, diameterMm: 5}, {faceId: 7, diameterMm: 9}]);
+    expect(r2.failures).toEqual([]);
+    expect(r2.edited!.faces).toHaveLength(15);
+    expect(r2.edited!.edges).toHaveLength(33);
+    expect(r2.edited!.faces[8].radius).toBeCloseTo(2.5, 2);
+    expect(r2.edited!.faces[9].radius).toBeCloseTo(2.5, 2);
+    expect(r2.edited!.faces[6].radius).toBeCloseTo(4.5, 2);
+    expect(r2.edited!.faces[7].radius).toBeCloseTo(4.5, 2);
+    expect(r2.volume).toBeCloseTo(SPLIT_VOLUME + Math.PI * (9 - 6.25) * 12 + Math.PI * (4.5 ** 2 - 16) * 5, 0);
+  });
+
+  test('[E209] [R251] split blind hole entering a curved cylindrical wall grows and shrinks cleanly; breakout is refused', async () => {
+    // 3-piece Ø4 blind hole (#11, #12, #13) entering curved R35 wall (#3): grow to Ø6
+    const grow = await edit(SPLIT, [{faceId: 13, diameterMm: 6}]);
+    expect(grow.failures).toEqual([]);
+    expect(grow.edited!.faces).toHaveLength(15);
+    expect(grow.edited!.edges).toHaveLength(33);
+    for (const id of [11, 12, 13]) expect(grow.edited!.faces[id - 1].radius).toBeCloseTo(3.0, 2);
+    expect(grow.volume).toBeLessThan(SPLIT_VOLUME - 80);
+
+    // Shrink Ø4 -> Ø3
+    const shrink = await edit(SPLIT, [{faceId: 12, diameterMm: 3}]);
+    expect(shrink.failures).toEqual([]);
+    expect(shrink.edited!.faces).toHaveLength(15);
+    expect(shrink.edited!.edges).toHaveLength(33);
+    for (const id of [11, 12, 13]) expect(shrink.edited!.faces[id - 1].radius).toBeCloseTo(1.5, 2);
+    expect(shrink.volume).toBeGreaterThan(SPLIT_VOLUME + 30);
+
+    // Combine top face move +1 mm then widen split through-hole
+    const combo = await edit(SPLIT, [{faceId: 2, offsetMm: 1}, {faceId: 10, diameterMm: 7}]);
+    expect(combo.failures).toEqual([]);
+    expect(combo.edited!.faces[8].radius).toBeCloseTo(3.5, 2);
+    expect(combo.edited!.faces[9].radius).toBeCloseTo(3.5, 2);
+    expect(combo.edited!.faces[8].bounds.max[2]).toBeCloseTo(13, 3);
+
+    // Growing Ø4 -> Ø14 breaks through Z=0 and Z=12 faces: refused cleanly
+    const breakout = await edit(SPLIT, [{faceId: 11, diameterMm: 14}]);
+    expect(breakout.failures).toHaveLength(1);
+  });
 });
