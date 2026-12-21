@@ -83,3 +83,4 @@
   `<op>: ` in `Generate G-code`, `Verify` and agent results; [R208])
 - [M58] `"Tool holder enters the chuck in <setup>"` (operation error of native generation, prefixed
   `<op>: ` in `Generate G-code`, `Verify` and agent results; [R262], [R208])
+- [M59] `"Dictation failed: <reason>"` (inline alert in `#cam-agent-status` and error log; [R264])

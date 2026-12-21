@@ -13,7 +13,7 @@
 | [U65] | (removed 2026-12-20: replaced by [U86]) |  |  |
 | [U68] | Setup tab: header and operation cards | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R118], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153], [R158], [R172], [R225] |
 | [U69] | CAM setup dialog | `#cam-setup-dialog`, `#cam-setup-pane`, `#cam-setup-holding`, `#cam-setup-holding-edit`, `#cam-setup-dialog-close` | [R114], [R185], [R191], [R192], [R194] |
-| [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125], [R192], [R204], [R256] |
+| [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-mic`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125], [R192], [R204], [R256], [R264] |
 | [U86] | CAM setup tabs | `#cam-tab-setup-<n>`, `#cam-tab-inspect`, `#cam-setup-header`, `#cam-setup-summary`, `#cam-setup-start` | [R98], [R100], [R185], [R191], [R192], [R193], [R194], [R204], [R205], [R206] |
 | [U87] | Stock button & dialog | `#step-stock`, `#cam-stock-dialog`, `#cam-stock-dialog-close` | [R114], [R188], [R195] |
 | [U90] | Workholding button & dialog | `#cam-setup-workholding`, `#cam-workholding-dialog`, `#cam-workholding-section`, `#cam-holding-kind`, `#cam-holding-jaw-offset`, `#cam-workholding-dialog-close` | [R191], [R192], [R207] |
@@ -179,6 +179,28 @@
   - [E214] ([R263]): `list_tool_holders` returns the predefined presets (`ER16`, `ER32`, `TG100`,
     Weldon, drill chucks) and any custom holders; `update_tool` accepts `stickoutMm: 28` and
     `holderId: "er16"`.
+- [R264] [U66] provides live streaming voice dictation via `#cam-chat-mic` using Gemini Transcribe
+  Live 1 (`models/gemini-transcribe-live-1`, `SMART` mode, CNC `customVocabulary` biasing, [C5]).
+  Tapping `#cam-chat-mic` captures mono microphone audio ([C3]), downsamples it to 16 kHz 16-bit
+  little-endian PCM, and streams ~100 ms chunks over WebSockets after `setupComplete`. Speculative
+  interim hypotheses (`interimInputTranscription`) update `#cam-chat-input` live as the operator
+  speaks, and cumulative finalized transcripts (`inputTranscription`) replace (never append to) the
+  dictated span while preserving any text already in `#cam-chat-input` as a prefix.
+  Timing: tapping `#cam-chat-mic` again stops the microphone, sends `audioStreamEnd: true`, flushes
+  the final transcript into `#cam-chat-input`, and focuses it for review (never auto-sending);
+  tapping `#cam-chat-send` or pressing `Enter` while dictating stops and flushes before sending.
+  Overlap: `#cam-chat-mic` is disabled while a turn is in flight and hidden when `Gemini API Key`
+  is unset; `Clear`, unloading the model, leaving the CAM tab, or removing the key aborts an active
+  dictation session and releases the microphone.
+  Failure: missing microphone, denied permission, connection timeout, or WebSocket/API errors
+  release the microphone, show [M59] inline in `#cam-agent-status`, and log to {messagesLog}
+  without exposing the API key.
+  - [E217] ([R264]): with `"Op 2:"` in `#cam-chat-input`, tapping `#cam-chat-mic` opens
+    `BidiGenerateContent` with `models/gemini-transcribe-live-1`, `mode: "SMART"`, and CNC
+    `customVocabulary`; interim `"change stepdown"` shows `"Op 2: change stepdown"`, cumulative
+    final `"Change stepdown to 2 mm."` replaces it cleanly with `"Op 2: Change stepdown to 2 mm."`,
+    and tapping `#cam-chat-mic` again sends `audioStreamEnd: true`, releases the mic, and leaves
+    the text in `#cam-chat-input`.
 
 ### CAM machining plan
 - [R106] {camPlan} is an ordered list of operations, each with a unique id, name, type (`face`,

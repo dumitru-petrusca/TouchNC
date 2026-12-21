@@ -57,6 +57,7 @@ export enum Icon {
   cam,
   skipPrev,
   skipNext,
+  mic,
 }
 
 export const iconList = new Map<Icon, string>([
@@ -102,6 +103,7 @@ export const iconList = new Map<Icon, string>([
   [Icon.height, "M160-80v-60h640v60H160Zm322-100L330-332l43-43 79 79v-368l-79 79-43-43 152-152 152 152-43 43-79-79v368l79-79 43 43-152 152ZM160-820v-60h640v60H160Z"],
   [Icon.skipPrev, "M220-240v-480h80v480h-80Zm520 0L380-480l360-240v480Z"],
   [Icon.skipNext, "M660-240v-480h80v480h-80Zm-440 0v-480l360 240-360 240Z"],
+  [Icon.mic, "M480-400q-50 0-85-35t-35-85v-240q0-50 35-85t85-35q50 0 85 35t35 85v240q0 50-35 85t-85 35Zm-40 280v-123q-104-14-172-93t-68-184h80q0 83 58.5 141.5T480-320q83 0 141.5-58.5T680-520h80q0 105-68 184t-172 93v123h-80Z"],
 ]);
 
 /** Icons drawn with lines (stroke) plus optional filled parts, in the same 960-unit box as iconList. */

@@ -82,7 +82,8 @@
 - [C3] Browser and Electron platform APIs:
   - Standard Web APIs: `fetch`/`XMLHttpRequest`, `WebSocket`, `WebGL` (Three.js), `Worker` + `Blob`
     URLs (with main-thread fallback), `localStorage`, Fullscreen API, `navigator.vibrate`, `Audio`,
-    and `beforeunload`.
+    `navigator.mediaDevices.getUserMedia`, `AudioContext` (`AudioWorkletNode` with
+    `ScriptProcessorNode` fallback, [R264]), and `beforeunload`.
   - Electron desktop wrapper (`main.js`, `preload.js`): `contextIsolation: true`,
     `nodeIntegration: false`, `webSecurity: true`, default `1366×768` content size
     (`--resolution WxH` / `WINDOW_SIZE`, minimum `320×240`), exposing read-only `window.serverUrl`
@@ -108,7 +109,9 @@
     `cam:load-session` registers it again). On window close the main process sends
     `cam:flush-before-close` and closes on `cam:close-flushed` or after `15 s`. The session metadata
     also keeps a `dropbox` source's path and `rev` ([R177]). `window.open` of the Dropbox authorize
-    page opens the system browser instead of an app window ([R174]).
+    page opens the system browser instead of an app window ([R174]). The Electron session grants
+    audio-only `media` permissions (calling `systemPreferences.askForMediaAccess('microphone')` on
+    macOS) for CAM dictation ([R264]) and `fullscreen` requests, denying other permission requests.
 - [C4] Local Python FluidNC simulator and proxy (`fluidnc-web-sim.py`, `sim/` package):
   - Simulator mode emulates [C1] and [C2] (including `atc_tool_table` on `M6`: applying the
     tool-table Z offset and, during a job, stopping the spindle, emitting an install prompt, and
@@ -130,6 +133,14 @@
   - Response fields: `id`, `status`, and `steps` (`function_call`, `model_output`, `thought`).
   - Errors: non-2xx JSON `{ error: { message } }` or network/abort errors are surfaced in [U66] with
     `Retry`; API keys are never sent in prompts or logged ([R100]).
+  - Live API WebSocket (`v1beta`, for CAM voice dictation, [R264]):
+    `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=<Gemini API Key>`.
+    Setup sends `{ setup: { model: "models/gemini-transcribe-live-1", generationConfig: { responseModalities: ["TEXT"], speechConfig: { voiceConfig: {} } }, inputAudioTranscription: { mode: "SMART", customVocabulary: [...] } } }`.
+    After `setupComplete`, streams `{ realtimeInput: { audio: { data: "<base64>", mimeType: "audio/pcm;rate=16000" } } }`
+    (16 kHz mono 16-bit LE PCM) and flushes with `{ realtimeInput: { audioStreamEnd: true } }`.
+    Reads `serverContent.interimInputTranscription.text` (live partial) and cumulative
+    `serverContent.inputTranscription.text` (replaces finalized text); API key is redacted from any
+    error or log.
 - [C6] (removed 2026-12-20: replaced by [D15])
 - [C7] TouchNC CAM plan file, model edit block and legacy CAM block ([R240], [R252], [D16], [D17]):
   - Model edit block (read and written, [R252]): one ISO 10303-21 comment right after the last

@@ -1,4 +1,4 @@
-import {app, BrowserWindow, ipcMain, shell} from 'electron';
+import {app, BrowserWindow, ipcMain, shell, systemPreferences} from 'electron';
 import fs from 'fs/promises';
 import path from 'path';
 import {fileURLToPath} from 'url';
@@ -192,6 +192,25 @@ app.whenReady().then(() => {
       return {action: 'deny'};
     }
     return {action: 'allow'};
+  });
+
+  // Microphone permission for CAM assistant dictation ([R264], [C3]): audio-only, prompting macOS.
+  mainWindow.webContents.session.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+    if (permission === 'media') {
+      const types = details?.mediaTypes;
+      const audioOnly = !Array.isArray(types) || (types.includes('audio') && !types.includes('video'));
+      if (!audioOnly) {
+        callback(false);
+        return;
+      }
+      if (process.platform === 'darwin' && typeof systemPreferences?.askForMediaAccess === 'function') {
+        systemPreferences.askForMediaAccess('microphone').then(ok => callback(ok), () => callback(false));
+        return;
+      }
+      callback(true);
+      return;
+    }
+    callback(permission === 'fullscreen');
   });
 
   // Closing first lets the CAM tab save its plan ([R143], [C3]): the renderer answers

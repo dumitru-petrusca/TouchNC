@@ -45,6 +45,9 @@ import {
 } from '../../cam/camTools';
 import {isOffline, NOT_CONNECTED} from '../../http/connection';
 import {CamToolBadge, runCamAgentTurn} from '../../cam/camAgent';
+import {
+  joinDictationPrefix, LiveTranscribeSession, startLiveTranscribe,
+} from '../../cam/liveTranscribe';
 import {renderMarkdown} from '../../cam/markdown';
 import {
   addSetupCopy, emptyPlan, MachiningPlan, operationTypeLabel, PlanOperation, PlanTool,
@@ -87,6 +90,13 @@ import {
 import {
   clearSetupReview, planReviewItems, rematchSummary, reviewMessage, setupNeedsReview,
 } from '../../cam/planRefs';
+
+/** Injectable Live Transcribe starter so UI tests do not need a real microphone or socket. */
+let liveTranscribeStarter: typeof startLiveTranscribe = startLiveTranscribe;
+
+export function setLiveTranscribeStarterForTests(starter?: typeof startLiveTranscribe) {
+  liveTranscribeStarter = starter ?? startLiveTranscribe;
+}
 
 /** A setup tab (the active setup, [R192]) or `Inspect`. */
 type CamSubTab = 'setup' | 'inspect';
@@ -217,6 +227,7 @@ export class StepPanel {
   private readonly agentStatusEl = panel('cam-agent-status', agentStatusClass)
   private readonly agentReplyEl = panel('cam-agent-reply', agentReplyClass)
   private readonly chatInput: HTMLTextAreaElement
+  private readonly chatMicBtn: HTMLButtonElement
   private readonly chatSendBtn: HTMLButtonElement
   private readonly chatClearBtn: HTMLButtonElement
 
@@ -283,6 +294,14 @@ export class StepPanel {
   private previousInteractionId?: string
   private chatInFlight = false
   private chatAbort?: AbortController
+
+  // Live streaming voice dictation state ([R264])
+  private readonly chatPlaceholder = 'Ask the assistant to plan, edit ops, set origin, or select features\u2026'
+  private dictationState: 'idle' | 'connecting' | 'listening' | 'stopping' = 'idle'
+  private dictationSession?: LiveTranscribeSession
+  private dictationPrefix = ''
+  private dictationError?: string
+  private dictationToken = 0
 
   constructor() {
     this.alertEl.style.display = 'none';
@@ -429,7 +448,7 @@ export class StepPanel {
     this.chatInput = document.createElement('textarea');
     this.chatInput.id = 'cam-chat-input';
     this.chatInput.rows = 2;
-    this.chatInput.placeholder = 'Ask the assistant to plan, edit ops, set origin, or select features\u2026';
+    this.chatInput.placeholder = this.chatPlaceholder;
     this.chatInput.className = chatInputClass.name;
     this.chatInput.addEventListener('keydown', ev => {
       if (ev.key == 'Enter' && !ev.shiftKey) {
@@ -437,6 +456,12 @@ export class StepPanel {
         void this.submitInput();
       }
     });
+
+    this.chatMicBtn = button('cam-chat-mic', svgIcon(Icon.mic, '22px', '22px'), 'Dictate prompt',
+        () => void this.toggleDictation(), '', chatMicBtnClass);
+    this.chatMicBtn.setAttribute('aria-label', 'Dictate prompt');
+    this.chatMicBtn.setAttribute('aria-pressed', 'false');
+    this.chatMicBtn.dataset.state = 'idle';
 
     this.chatSendBtn = button('cam-chat-send', 'Send', 'Send message to CAM assistant', () => {
       if (this.chatInFlight) {
@@ -450,6 +475,7 @@ export class StepPanel {
 
     const composer = panel('cam-chat-composer', composerClass, [
       this.chatInput,
+      this.chatMicBtn,
       panel('', composerActionsClass, [this.chatSendBtn, this.chatClearBtn]),
     ]);
 
@@ -481,6 +507,7 @@ export class StepPanel {
       this.activate();
     } else if (!visible) {
       this.simPanel.player.pause();
+      this.abortDictation();
     }
   }
 
@@ -522,6 +549,8 @@ export class StepPanel {
   /** Clears the current model, cancels any in-flight load, and restores the empty prompt. */
   clear() {
     ++this.loadToken;
+    this.abortDictation();
+    this.dictationError = undefined;
     this.restoredLastSession = true;
     this.loading = false;
     this.verifying = false;
@@ -1667,13 +1696,130 @@ export class StepPanel {
     });
   }
 
+  // ---- AI Assistant voice dictation ([R264])
+
+  private async toggleDictation(): Promise<void> {
+    if (this.dictationState == 'connecting' || this.dictationState == 'listening') {
+      await this.stopDictation(true);
+    } else if (this.dictationState == 'idle') {
+      await this.startDictation();
+    }
+  }
+
+  private async startDictation(): Promise<void> {
+    if (this.dictationState != 'idle' || this.chatInFlight || !preferences.geminiApiKey()) {
+      return;
+    }
+    const token = ++this.dictationToken;
+    this.dictationError = undefined;
+    this.dictationPrefix = this.chatInput.value;
+    this.dictationState = 'connecting';
+    this.renderChatPanel();
+
+    try {
+      const session = await liveTranscribeStarter({
+        apiKey: preferences.geminiApiKey(),
+        onReady: () => {
+          if (token != this.dictationToken) return;
+          this.dictationState = 'listening';
+          this.renderChatPanel();
+        },
+        onTranscript: update => {
+          if (token != this.dictationToken) return;
+          this.chatInput.value = joinDictationPrefix(this.dictationPrefix, update.combinedText);
+          this.chatInput.scrollTop = this.chatInput.scrollHeight;
+        },
+        onEnd: () => {
+          if (token != this.dictationToken) return;
+          this.dictationSession = undefined;
+          this.dictationState = 'idle';
+          this.renderChatPanel();
+        },
+        onError: reason => {
+          if (token != this.dictationToken) return;
+          this.dictationSession = undefined;
+          this.dictationState = 'idle';
+          const msg = `Dictation failed: ${reason}`;
+          this.dictationError = msg;
+          messages.error(msg);
+          this.renderChatPanel();
+        },
+      });
+      if (token != this.dictationToken) {
+        session.abort();
+        return;
+      }
+      this.dictationSession = session;
+    } catch (err) {
+      if (token != this.dictationToken) return;
+      this.dictationSession = undefined;
+      this.dictationState = 'idle';
+      const reason = err instanceof Error ? err.message : String(err);
+      const msg = `Dictation failed: ${reason}`;
+      this.dictationError = msg;
+      messages.error(msg);
+      this.renderChatPanel();
+    }
+  }
+
+  private async stopDictation(focusInput: boolean): Promise<void> {
+    if (this.dictationState == 'idle' || this.dictationState == 'stopping') {
+      return;
+    }
+    const token = this.dictationToken;
+    const session = this.dictationSession;
+    this.dictationState = 'stopping';
+    this.renderChatPanel();
+
+    if (!session) {
+      ++this.dictationToken;
+      this.dictationState = 'idle';
+      this.renderChatPanel();
+      return;
+    }
+
+    const finalText = await session.stop();
+    if (token != this.dictationToken) {
+      return;
+    }
+    if (finalText) {
+      this.chatInput.value = joinDictationPrefix(this.dictationPrefix, finalText);
+      this.chatInput.scrollTop = this.chatInput.scrollHeight;
+    }
+    this.dictationSession = undefined;
+    this.dictationState = 'idle';
+    this.renderChatPanel();
+    if (focusInput) {
+      this.chatInput.focus();
+    }
+  }
+
+  private abortDictation() {
+    ++this.dictationToken;
+    const session = this.dictationSession;
+    this.dictationSession = undefined;
+    const wasActive = this.dictationState != 'idle';
+    this.dictationState = 'idle';
+    session?.abort();
+    if (wasActive) {
+      this.renderChatPanel();
+    }
+  }
+
   // ---- AI Assistant chat execution
 
-  private submitInput(): Promise<void> {
+  private async submitInput(): Promise<void> {
+    if (this.chatInFlight) {
+      return;
+    }
+    if (this.dictationState == 'connecting' || this.dictationState == 'listening') {
+      await this.stopDictation(false);
+    }
     const q = this.chatInput.value.trim();
     if (!q || this.chatInFlight) {
-      return Promise.resolve();
+      return;
     }
+    this.dictationError = undefined;
     this.chatInput.value = '';
     return this.submitQuestion(q);
   }
@@ -1793,6 +1939,8 @@ export class StepPanel {
   }
 
   private clearChat() {
+    this.abortDictation();
+    this.dictationError = undefined;
     this.cancelPendingCards();
     this.chatAbort?.abort();
     this.chatAbort = undefined;
@@ -3505,15 +3653,50 @@ export class StepPanel {
     this.noKeyEl.style.display = hasKey ? 'none' : '';
     this.chatActiveEl.style.display = hasKey ? '' : 'none';
     if (!hasKey) {
+      if (this.dictationState != 'idle') {
+        this.abortDictation();
+      }
+      this.dictationError = undefined;
       return;
     }
 
     this.renderSelectionBar();
+    const dictating = this.dictationState == 'connecting' || this.dictationState == 'listening';
+    this.chatMicBtn.disabled = this.chatInFlight || this.dictationState == 'stopping';
+    this.chatMicBtn.dataset.state = this.dictationState;
+    this.chatMicBtn.setAttribute('aria-pressed', dictating ? 'true' : 'false');
+    const micTitle = this.dictationState == 'listening'
+        ? 'Stop dictation'
+        : this.dictationState == 'connecting'
+            ? 'Connecting microphone\u2026'
+            : 'Dictate prompt';
+    this.chatMicBtn.title = micTitle;
+    this.chatMicBtn.setAttribute('aria-label', micTitle);
+    this.chatMicBtn.classList.toggle(chatMicActiveClass.name, dictating);
+    this.chatInput.classList.toggle(chatInputListeningClass.name, dictating);
+    this.chatInput.placeholder = this.dictationState == 'listening'
+        ? 'Listening\u2026'
+        : this.dictationState == 'connecting'
+            ? 'Connecting microphone\u2026'
+            : this.chatPlaceholder;
+
     this.chatSendBtn.textContent = this.chatInFlight ? 'Stop' : 'Send';
     this.chatSendBtn.title = this.chatInFlight ? 'Cancel request' : 'Send message to CAM assistant';
-    this.chatClearBtn.disabled = this.chatTurns.length == 0 && !this.chatInFlight;
+    this.chatClearBtn.disabled = this.chatTurns.length == 0 && !this.chatInFlight && !this.dictationError && !dictating;
 
     const latest = this.chatTurns[this.chatTurns.length - 1];
+    if (this.dictationError && (!latest || !latest.pending)) {
+      this.agentCardsEl.style.display = 'none';
+      this.agentCardsEl.replaceChildren();
+      this.agentStatusEl.style.display = 'flex';
+      this.agentStatusEl.className = `${agentStatusClass.name} ${agentStatusErrorClass.name}`;
+      this.agentStatusEl.setAttribute('role', 'alert');
+      this.agentStatusEl.replaceChildren(panel('', chatErrorTextClass, this.dictationError));
+      this.agentReplyEl.style.display = 'none';
+      this.agentReplyEl.replaceChildren();
+      return;
+    }
+
     if (!latest) {
       this.agentCardsEl.style.display = 'none';
       this.agentCardsEl.replaceChildren();
@@ -4575,7 +4758,7 @@ const chatRetryBtnClass = cssClass("camChatRetryBtn", css`
 const composerClass = cssClass("camComposer", css`
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 6px;
   align-items: stretch;
 `)
@@ -4591,6 +4774,26 @@ const chatInputClass = cssClass("camChatInput", css`
   font-size: 1.45rem;
   line-height: 1.25;
   min-height: 54px;
+`)
+
+const chatInputListeningClass = cssClass("camChatInputListening", css`
+  border-color: #ef4444;
+`)
+
+const chatMicBtnClass = cssClass("camChatMicBtn", css`
+  width: 44px;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+`)
+
+const chatMicActiveClass = cssClass("camChatMicActive", css`
+  background-color: #dc2626;
+  color: white;
+  border-color: #f87171;
 `)
 
 const composerActionsClass = cssClass("camComposerActions", css`

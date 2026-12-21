@@ -121,6 +121,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {manualPage} from '../conversational';
 import {camPage} from '../camPage';
+import {setLiveTranscribeStarterForTests} from './stepPanel';
 
 /** Builds the CAM tab and selects it (its content joins the page, then onSelect runs). */
 function mountCam() {
@@ -2310,6 +2311,113 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
       mockEngine.generate = undefined;
       setConnectionStatus(ConnectionStatus.CONNECTED);
       replaceTools([]);
+    }
+  });
+
+  test('[E217] [R264] CAM assistant mic button streams live dictation into input, preserves prefix, and handles stop/send/errors', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    mountCam();
+
+    const input = document.getElementById('cam-chat-input') as HTMLTextAreaElement;
+    const micBtn = document.getElementById('cam-chat-mic') as HTMLButtonElement;
+    const sendBtn = document.getElementById('cam-chat-send') as HTMLButtonElement;
+    const clearBtn = document.getElementById('cam-chat-clear') as HTMLButtonElement;
+    const statusEl = document.getElementById('cam-agent-status')!;
+
+    expect(micBtn).not.toBeNull();
+    expect(micBtn.dataset.state).toBe('idle');
+
+    let latestOpts: any;
+    const stopMock = jest.fn(async () => 'Change stepdown to 2 mm.');
+    const abortMock = jest.fn();
+    setLiveTranscribeStarterForTests(async opts => {
+      latestOpts = opts;
+      return {stop: stopMock, abort: abortMock};
+    });
+
+    try {
+      // Preserve existing prefix text while dictating ([E217]).
+      input.value = 'Op 2:';
+      micBtn.click();
+      await flush();
+      expect(micBtn.dataset.state).toBe('connecting');
+      expect(latestOpts.apiKey).toBe('AIzaLiveKey');
+
+      latestOpts.onReady();
+      expect(micBtn.dataset.state).toBe('listening');
+      expect(micBtn.getAttribute('aria-pressed')).toBe('true');
+
+      // Live interim updates show immediately after prefix.
+      latestOpts.onTranscript({finalText: '', interimText: 'change stepdown', combinedText: 'change stepdown'});
+      expect(input.value).toBe('Op 2: change stepdown');
+
+      // Cumulative SMART final replaces dictated span without duplicating.
+      latestOpts.onTranscript({
+        finalText: 'Change stepdown to 2 mm.',
+        interimText: '',
+        combinedText: 'Change stepdown to 2 mm.',
+      });
+      expect(input.value).toBe('Op 2: Change stepdown to 2 mm.');
+
+      // Clicking Mic again stops & flushes without auto-sending.
+      micBtn.click();
+      await flush();
+      expect(stopMock).toHaveBeenCalledTimes(1);
+      expect(micBtn.dataset.state).toBe('idle');
+      expect(input.value).toBe('Op 2: Change stepdown to 2 mm.');
+
+      // Clicking Send while dictating flushes and sends the combined prompt.
+      input.value = '';
+      stopMock.mockResolvedValueOnce('Add a 45 degree chamfer.');
+      micBtn.click();
+      await flush();
+      latestOpts.onReady();
+      latestOpts.onTranscript({finalText: '', interimText: 'add a 45 degree chamfer', combinedText: 'add a 45 degree chamfer'});
+
+      const origFetch = globalThis.fetch;
+      let sentPrompt = '';
+      globalThis.fetch = jest.fn(async (_url: any, init: any) => {
+        sentPrompt = JSON.parse(init.body).input;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            id: 'int_dict_1',
+            status: 'completed',
+            steps: [{type: 'model_output', content: [{type: 'text', text: 'Added chamfer.'}]}],
+          }),
+        } as any;
+      }) as any;
+      try {
+        sendBtn.click();
+        await flush();
+        await flush();
+        await flush();
+        expect(sentPrompt).toContain('Add a 45 degree chamfer.');
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+
+      // Clear aborts an active dictation session immediately.
+      micBtn.click();
+      await flush();
+      latestOpts.onReady();
+      clearBtn.click();
+      expect(abortMock).toHaveBeenCalledTimes(1);
+      expect(micBtn.dataset.state).toBe('idle');
+
+      // Mic permission failure surfaces [M59] inline and in messages log.
+      setLiveTranscribeStarterForTests(async () => {
+        throw new Error('Microphone permission denied.');
+      });
+      micBtn.click();
+      await flush();
+      expect(micBtn.dataset.state).toBe('idle');
+      expect(statusEl.style.display).toBe('flex');
+      expect(statusEl.textContent).toContain('Dictation failed: Microphone permission denied.');
+      expect(messages.entries.some(e => e.text == 'Dictation failed: Microphone permission denied.')).toBe(true);
+    } finally {
+      setLiveTranscribeStarterForTests(undefined);
     }
   });
 });
