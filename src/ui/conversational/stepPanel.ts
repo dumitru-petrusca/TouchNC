@@ -2170,22 +2170,14 @@ export class StepPanel {
     const ev = evaluateSetup(setup, this.model, stock);
     const inches = isInchMode();
 
-    // 1. One-line summary; tapping it expands the editor
-    const summaryText = `${describeOrientation(setup)} \u00b7 ${ev.originRefError ? describeOrigin(setup, stock.shape) : ev.zeroAt} \u00b7 ${describeHolding(setup.holding, inches)}`;
-    const summaryLabel = panel('', setupSummaryTextClass, summaryText);
-    summaryLabel.title = summaryText;
-    const summary = panel('cam-setup-summary', setupSummaryClass, [
-      panel('', setupSummaryWcsClass, `${setup.wcs}`),
-      summaryLabel,
-      panel('', setupSummaryChevronClass, this.setupExpanded ? '\u25b4' : '\u25be'),
-    ]);
-    summary.setAttribute('role', 'button');
-    summary.setAttribute('aria-expanded', String(this.setupExpanded));
-    summary.title = this.setupExpanded ? 'Hide the orientation and origin controls' : 'Edit orientation and origin';
-    summary.onclick = () => {
+    // 1. Setup toggle button in the header action row; full summary stays in its tooltip ([R192])
+    const summaryText = `${setup.name} (${setup.wcs}) \u00b7 ${describeOrientation(setup)} \u00b7 ${ev.originRefError ? describeOrigin(setup, stock.shape) : ev.zeroAt} \u00b7 ${describeHolding(setup.holding, inches)}`;
+    const summary = button('cam-setup-summary', 'Setup', summaryText, () => {
       this.setupExpanded = !this.setupExpanded;
       this.renderSetup();
-    };
+    }, '', workholdingBtnClass);
+    summary.setAttribute('aria-expanded', String(this.setupExpanded));
+    setToggled(summary, this.setupExpanded);
 
     // 2. Orientation (up axis or planar face + rotation + tilt)
     const axisBtns = UP_AXES.map(axis => {
@@ -2282,8 +2274,14 @@ export class StepPanel {
     const fixed = referencedAxes(setup, ev);
     if (fixed.has('X') && fixed.has('Y')) xyControls.querySelectorAll('button').forEach(b => { b.disabled = true; });
     if (fixed.has('Z')) zControls.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    // read-only origin references and probing steps inside the expanded Work origin section ([R185])
+    const refsBlock = originRefsBlock(setup, this.model, ev, inches, () => this.mutateActiveSetup(s => {
+      delete s.originRefs;
+      clearSetupReview(s, 'origin');  // cleared = set again ([R246])
+    }));
     const originCard = panel('cam-setup-origin', setupSectionClass, [
       panel('', cardHeaderClass, 'Work origin (X0 Y0 Z0)'),
+      ...(refsBlock ? [refsBlock] : []),
       panel('', setupSubLabelClass, 'XY origin'),
       xyControls,
       panel('', setupSubLabelClass, 'Z origin'),
@@ -2325,17 +2323,12 @@ export class StepPanel {
     this.setupPane.replaceChildren(orientCard, originCard, holdingLine, actionsRow);
     this.setupPane.style.display = this.setupExpanded ? '' : 'none';
 
-    // read-only origin references and probing steps ([R185])
-    const refsBlock = originRefsBlock(setup, this.model, ev, inches, () => this.mutateActiveSetup(s => {
-      delete s.originRefs;
-      clearSetupReview(s, 'origin');  // cleared = set again ([R246])
-    }));
-
     this.workholdingBtn.disabled = false;
     this.workholdingBtn.title = `Configure workholding for ${setup.name}`;
+    this.setupHeaderActionsEl.replaceChildren(summary, this.workholdingBtn, this.generateBtn);
     const startLine = this.subTab == 'setup' ? this.startSolidLine(setup) : undefined;
-    this.setupHeaderEl.replaceChildren(summary, ...(reviewLine ? [reviewLine] : []), ...(startLine ? [startLine] : []),
-        ...(refsBlock ? [refsBlock] : []), this.setupPane, this.setupHeaderActionsEl);
+    this.setupHeaderEl.replaceChildren(this.setupHeaderActionsEl,
+        ...(reviewLine ? [reviewLine] : []), ...(startLine ? [startLine] : []), this.setupPane);
     this.renderStockDialog();
     this.renderWorkholdingDialog();
   }
@@ -4960,7 +4953,7 @@ cssClass("camSetupHeader .camGenerateBtn", css`
 
 const setupHeaderActionsClass = cssClass("camSetupHeaderActions", css`
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto auto minmax(0, 1fr);
   gap: 6px;
   flex-shrink: 0;
 `)
@@ -4971,40 +4964,6 @@ const workholdingBtnClass = cssClass("camWorkholdingBtn", css`
   font-size: 1.45rem;
   font-weight: 600;
   white-space: nowrap;
-`)
-
-const setupSummaryClass = cssClass("camSetupSummary", css`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 30px;
-  cursor: pointer;
-  text-align: left;
-`)
-
-const setupSummaryWcsClass = cssClass("camSetupSummaryWcs", css`
-  flex-shrink: 0;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--btn-bg);
-  font-size: 1.3rem;
-  font-weight: 700;
-`)
-
-const setupSummaryTextClass = cssClass("camSetupSummaryText", css`
-  flex: 1;
-  min-width: 0;
-  font-size: 1.4rem;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`)
-
-const setupSummaryChevronClass = cssClass("camSetupSummaryChevron", css`
-  flex-shrink: 0;
-  font-size: 1.6rem;
-  color: var(--muted);
 `)
 
 const setupSectionClass = cssClass("camSetupSection", css`

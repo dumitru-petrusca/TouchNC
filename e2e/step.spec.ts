@@ -295,7 +295,8 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
 
     await expect(ui.locator('#cam-tab-setup-1')).toHaveText('Setup 1');
-    await expect(ui.locator('#cam-setup-summary')).toContainText('+Z · centre, stock top');
+    await expect(ui.locator('#cam-setup-summary')).toHaveText('Setup');
+    await expect(ui.locator('#cam-setup-summary')).toHaveAttribute('title', /\+Z · centre, stock top/);
     await ui.locator('#step-stock').click();
     await expect(ui.locator('#cam-stock-dialog')).toBeVisible();
     await expect(ui.locator('#cam-setup-stock')).toContainText('10.00 × 10.00 × 10.00 mm');
@@ -337,7 +338,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#cam-sub-tabs [data-setup]')).toHaveText(['Setup 1', 'Setup 2']);
     await expect(ui.locator('#cam-tab-setup-1')).toHaveAttribute('data-active', 'true');
     await ui.locator('#cam-tab-setup-2').click();
-    await expect(ui.locator('#cam-setup-summary')).toContainText('Face #4');
+    await expect(ui.locator('#cam-setup-summary')).toHaveAttribute('title', /Face #4/);
     await ui.locator('#cam-setup-summary').click();
     await expect(ui.locator('#cam-setup-z-locked')).toContainText('Face #4');
     await ui.locator('#cam-tab-setup-1').click();

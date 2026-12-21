@@ -721,10 +721,12 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(activeSetupTab().classList.contains(btnOnClass.name)).toBe(true);
     expect(document.getElementById('cam-plan-pane')!.style.display).toBe('');
 
-    // the header: a one-line summary that expands the orientation and origin editor ([R192])
-    const summary = document.getElementById('cam-setup-summary')!;
+    // the header: compact 3-button row (Setup, Workholding, Generate G-code); no G5x badge or summary text ([R192])
+    const summary = document.getElementById('cam-setup-summary') as HTMLButtonElement;
     expect(summary.closest('#cam-setup-header')).not.toBeNull();
-    expect(summary.textContent).toContain('+Z \u00b7 centre, stock top \u00b7 Holding: not set');
+    expect(summary.textContent).toBe('Setup');
+    expect(summary.title).toContain('+Z \u00b7 centre, stock top \u00b7 Holding: not set');
+    expect(summary.parentElement).toBe(document.getElementById('cam-plan-generate')!.parentElement);
     const editor = document.getElementById('cam-setup-pane')!;
     expect(editor.style.display).toBe('none');
     summary.click();
@@ -776,7 +778,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     const ev2 = lastViewer.setWorkFrame.mock.calls.at(-1)[0];
     expect(ev2.setup.name).toBe('Setup 2');
     expect(ev2.basis[2]).toEqual([1, 0, 0]);
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('+X');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('+X');
     (document.getElementById('cam-tab-setup-1') as HTMLButtonElement).click();
     expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0].basis[2]).toEqual([0, 0, 1]);
 
@@ -817,8 +819,9 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     }
 
     const summary = document.getElementById('cam-setup-summary')!;
-    expect(summary.textContent).toContain(`+Z \u00b7 centre, stock top \u00b7 Vise on faces #${fmx}/#${fx}, jaws 4 mm`);
-    expect(summary.textContent).not.toContain('Holding: not set');
+    expect(summary.textContent).toBe('Setup');
+    expect(summary.title).toContain(`+Z \u00b7 centre, stock top \u00b7 Vise on faces #${fmx}/#${fx}, jaws 4 mm`);
+    expect(summary.title).not.toContain('Holding: not set');
     summary.click();
     expect(document.getElementById('cam-setup-holding')!.textContent).toBe(`Holding: Vise on faces #${fmx}/#${fx}, jaws 4 mm`);
     expect(document.getElementById('cam-setup-holding-edit')).not.toBeNull();
@@ -837,7 +840,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
 
     // turning the part +X up makes the clamped faces horizontal: the holding is cleared
     (document.querySelector('#cam-setup-orient [data-up-axis="+X"]') as HTMLButtonElement).click();
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('Holding: not set');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('Holding: not set');
     expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[2]).toBeUndefined();
   });
 
@@ -907,9 +910,9 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(document.getElementById('cam-workholding-section')).not.toBeNull();
     expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0].setup.name).toBe('Setup 1');
 
-    // Select Kurt 4" -> updates summary, prefills 101.6 / 15.88 mm, draws Kurt fixture live in work frame
+    // Select Kurt 4" -> updates Setup tooltip & holding, prefills 101.6 / 15.88 mm, draws Kurt fixture live in work frame
     (document.getElementById('cam-holding-kurt-4') as HTMLButtonElement).click();
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('Kurt 4" vise on stock \u2212Y/+Y, jaws 5 mm');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('Kurt 4" vise on stock \u2212Y/+Y, jaws 5 mm');
     expect((document.getElementById('cam-holding-jaw-width') as HTMLInputElement).value).toBe('101.6');
     expect((document.getElementById('cam-holding-jaw-depth') as HTMLInputElement).value).toBe('15.88');
     expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0].setup.name).toBe('Setup 1');
@@ -920,67 +923,67 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(document.getElementById('cam-holding-pos-center')!.textContent).toBe('Center');
     expect(document.getElementById('cam-holding-pos-pos')!.textContent).toBe('Right');
     (document.getElementById('cam-holding-pos-pos') as HTMLButtonElement).click();
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('offset +45.8 mm');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('offset +45.8 mm');
     expect((document.getElementById('cam-holding-jaw-offset') as HTMLInputElement).value).toBe('45.8');
     (document.getElementById('cam-holding-pos-neg') as HTMLButtonElement).click();
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('offset \u221245.8 mm');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('offset \u221245.8 mm');
     expect((document.getElementById('cam-holding-jaw-offset') as HTMLInputElement).value).toBe('-45.8');
     (document.getElementById('cam-holding-pos-center') as HTMLButtonElement).click();
-    expect(document.getElementById('cam-setup-summary')!.textContent).not.toContain('offset');
+    expect(document.getElementById('cam-setup-summary')!.title).not.toContain('offset');
     expect((document.getElementById('cam-holding-jaw-offset') as HTMLInputElement).value).toBe('0');
 
     // Explicit overhang via Part offset input (+50 mm is within 50.8 mm limit; +60 mm shows inline error)
     const offsetInp = document.getElementById('cam-holding-jaw-offset') as HTMLInputElement;
     offsetInp.value = '50';
     offsetInp.dispatchEvent(new Event('change'));
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('offset +50 mm');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('offset +50 mm');
     const offsetBad = document.getElementById('cam-holding-jaw-offset') as HTMLInputElement;
     offsetBad.value = '60';
     offsetBad.dispatchEvent(new Event('change'));
     expect(document.getElementById('cam-holding-error')!.textContent).toMatch(/exceeds the jaw overlap limit/);
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('offset +50 mm');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('offset +50 mm');
 
     // Switch clamp sides to ±X -> relabels to Front / Center / Back, resets offset, and edits grip height
     (document.getElementById('cam-holding-clamp-x') as HTMLButtonElement).click();
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('Kurt 4" vise on stock \u2212X/+X, jaws 5 mm');
-    expect(document.getElementById('cam-setup-summary')!.textContent).not.toContain('offset');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('Kurt 4" vise on stock \u2212X/+X, jaws 5 mm');
+    expect(document.getElementById('cam-setup-summary')!.title).not.toContain('offset');
     expect(document.getElementById('cam-holding-pos-neg')!.textContent).toBe('Front');
     expect(document.getElementById('cam-holding-pos-pos')!.textContent).toBe('Back');
     const jh = document.getElementById('cam-holding-jaw-height') as HTMLInputElement;
     jh.value = '4';
     jh.dispatchEvent(new Event('change'));
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('jaws 4 mm');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('jaws 4 mm');
 
     // Invalid grip height (>= 10 mm part height) shows inline error and keeps previous valid value
     const jhBad = document.getElementById('cam-holding-jaw-height') as HTMLInputElement;
     jhBad.value = '12';
     jhBad.dispatchEvent(new Event('change'));
     expect(document.getElementById('cam-holding-error')!.textContent).toMatch(/less than the part's height/);
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('jaws 4 mm');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('jaws 4 mm');
 
     // Select Kurt 6" -> prefills 152.4 / 18.4 mm
     (document.getElementById('cam-holding-kurt-6') as HTMLButtonElement).click();
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('Kurt 6" vise on stock \u2212X/+X, jaws 4 mm');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('Kurt 6" vise on stock \u2212X/+X, jaws 4 mm');
     expect((document.getElementById('cam-holding-jaw-width') as HTMLInputElement).value).toBe('152.4');
     expect((document.getElementById('cam-holding-jaw-depth') as HTMLInputElement).value).toBe('18.4');
 
     // Select 3-jaw chuck, pick 125 mm preset, then switch to 4-jaw chuck and edit chuck Ø
     (document.getElementById('cam-holding-chuck-3') as HTMLButtonElement).click();
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('3-jaw \u00d8100 mm chuck, jaws 4 mm');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('3-jaw \u00d8100 mm chuck, jaws 4 mm');
     expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[3]).toMatchObject({kind: 'chuck', jawCount: 3});
     (document.getElementById('cam-holding-chuck-125') as HTMLButtonElement).click();
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('3-jaw \u00d8125 mm chuck, jaws 4 mm');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('3-jaw \u00d8125 mm chuck, jaws 4 mm');
     (document.getElementById('cam-holding-chuck-4') as HTMLButtonElement).click();
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('4-jaw \u00d8125 mm chuck, jaws 4 mm');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('4-jaw \u00d8125 mm chuck, jaws 4 mm');
     expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[3]).toMatchObject({kind: 'chuck', jawCount: 4});
     const cdia = document.getElementById('cam-holding-chuck-dia') as HTMLInputElement;
     cdia.value = '80';
     cdia.dispatchEvent(new Event('change'));
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('4-jaw \u00d880 mm chuck, jaws 4 mm');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('4-jaw \u00d880 mm chuck, jaws 4 mm');
 
     // Select None -> clears workholding
     (document.getElementById('cam-holding-none') as HTMLButtonElement).click();
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain('Holding: not set');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('Holding: not set');
     expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[3]).toBeUndefined();
     (document.getElementById('cam-workholding-dialog-close') as HTMLButtonElement).click();
     expect(document.getElementById('cam-workholding-dialog')).toBeNull();
@@ -1014,7 +1017,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(faceBadge.textContent).toBe(`Faces #${fmx}/#${fx}`);
     // Switching to Kurt 4" preserves the agent's model faces!
     (document.getElementById('cam-holding-kurt-4') as HTMLButtonElement).click();
-    expect(document.getElementById('cam-setup-summary')!.textContent).toContain(`Kurt 4" vise on faces #${fmx}/#${fx}, jaws 4 mm`);
+    expect(document.getElementById('cam-setup-summary')!.title).toContain(`Kurt 4" vise on faces #${fmx}/#${fx}, jaws 4 mm`);
     (document.getElementById('cam-workholding-dialog-close') as HTMLButtonElement).click();
   });
 
@@ -1823,10 +1826,10 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     }
     expect(activeCamSetup()?.setup.originRefs?.refs).toHaveLength(2);
 
-    // the setup tab's header shows the references and probing steps without expanding ([R192])
+    // origin references and probing steps live inside the expanded Work origin section, not cluttering the collapsed header ([R185], [R192])
     showSetupTab();
     expect(document.getElementById('cam-setup-pane')!.style.display).toBe('none');
-    expect(document.getElementById('cam-origin-refs')!.closest('#cam-setup-header')).not.toBeNull();
+    expect(document.getElementById('cam-origin-refs')!.closest('#cam-setup-pane')).not.toBeNull();
     openSetupEditor();
     expect(document.getElementById('cam-origin-refs')!.textContent).toBe('X0 Z0: \u00d810.00 arc (face #3) \u00b7 Y0: face #2');
     expect(document.getElementById('cam-origin-refs-reason')!.textContent).toBe('arc and front face');
