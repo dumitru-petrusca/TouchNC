@@ -160,11 +160,11 @@ export class StepPanel {
   private readonly simulateBtn: HTMLButtonElement
   /** Verify gouges & leftover material on demand, in the top bar ([R146]). */
   private readonly verifyBtn: HTMLButtonElement
-  /** Opens the active setup's Workholding dialog, next to Generate G-code ([U90], [R191], [R192]). */
+  /** Opens the active setup's Workholding dialog, next to Post ([U90], [R191], [R192]). */
   private readonly workholdingBtn: HTMLButtonElement
-  /** Generate G-code for the active setup, in the setup tab's header ([R116], [R192]). */
+  /** Post G-code for the active setup, in the setup tab's header ([R116], [R192]). */
   private readonly generateBtn: HTMLButtonElement
-  /** Two-button action row in the setup tab's header: Workholding + Generate G-code ([U90], [R192]). */
+  /** Three-button action row in the setup tab's header: Setup, Workholding, Post ([U69], [U90], [R192]). */
   private readonly setupHeaderActionsEl: HTMLElement
   /** Opens the shared stock dialog (#step-stock on the 3D toolbar, [R195]). */
   private readonly stockBtn: HTMLButtonElement
@@ -178,11 +178,12 @@ export class StepPanel {
   private readonly setupTabsEl = panel('', setupTabsClass)
   private setupTabBtns: HTMLButtonElement[] = []
   private readonly inspectTabBtn: HTMLButtonElement
-  /** The setup tab's header: summary, origin references and probing steps, editor, Generate ([R192]). */
+  /** The setup tab's borderless header: Setup, Workholding, Post buttons ([R192]). */
   private readonly setupHeaderEl = panel('cam-setup-header', setupHeaderClass)
-  /** The expanded orientation and origin editor of the active setup ([R114]). */
+  /** Active setup's orientation/origin/add/remove editor, shown inside `#cam-setup-dialog` ([U69], [R114]). */
   private readonly setupPane = panel('cam-setup-pane', setupPaneClass)
-  private setupExpanded = false
+  /** Open per-setup Setup dialog (`#cam-setup-dialog`), or undefined when closed ([U69], [R192]). */
+  private setupDialog?: { shell: DialogShell, body: HTMLElement }
   /**
    * The active setup tab's starting solid ([R190], [R193]) for the earlier setups' content key: drawn
    * instead of the placed shared stock once computed; `message` is [M28] when it fell back.
@@ -390,7 +391,7 @@ export class StepPanel {
         () => void this.verifyPlan(), '', verifyBtnClass);
     this.workholdingBtn = button('cam-setup-workholding', 'Workholding', 'Configure workholding for this setup',
         () => this.openWorkholdingDialog(), '', workholdingBtnClass);
-    this.generateBtn = button('cam-plan-generate', 'Generate G-code', 'Generate G-code and open in Program',
+    this.generateBtn = button('cam-plan-generate', 'Post', 'Post G-code and open in Program',
         () => void this.generateGCode(), '', generateBtnClass);
     this.setupHeaderActionsEl = panel('cam-setup-header-actions', setupHeaderActionsClass,
         [this.workholdingBtn, this.generateBtn]);
@@ -2099,7 +2100,7 @@ export class StepPanel {
     if (this.model) {
       const setup = this.activeSetup();
       const ev = evaluateSetup(setup, this.model, this.plan.stock);
-      const workView = (this.subTab == 'setup' || !!this.workholdingDialog) && !this.stockDialog;
+      const workView = (this.subTab == 'setup' || !!this.workholdingDialog || !!this.setupDialog) && !this.stockDialog;
       const showFixture = workView;
       const solid = workView ? this.startingStockSolid(setup) : undefined;
       const bottomZ = solidBottomZ(ev, solid);
@@ -2154,6 +2155,7 @@ export class StepPanel {
   private renderSetup() {
     if (!this.model) {
       this.setupPane.replaceChildren();
+      this.setupDialog?.shell.close();
       this.setupHeaderEl.replaceChildren(
           panel('cam-setup-empty', cardClass, [
             panel('', cardHeaderClass, 'No model loaded'),
@@ -2170,14 +2172,10 @@ export class StepPanel {
     const ev = evaluateSetup(setup, this.model, stock);
     const inches = isInchMode();
 
-    // 1. Setup toggle button in the header action row; full summary stays in its tooltip ([R192])
+    // 1. Setup dialog button in the header action row; full summary stays in its tooltip ([U69], [R192])
     const summaryText = `${setup.name} (${setup.wcs}) \u00b7 ${describeOrientation(setup)} \u00b7 ${ev.originRefError ? describeOrigin(setup, stock.shape) : ev.zeroAt} \u00b7 ${describeHolding(setup.holding, inches)}`;
-    const summary = button('cam-setup-summary', 'Setup', summaryText, () => {
-      this.setupExpanded = !this.setupExpanded;
-      this.renderSetup();
-    }, '', workholdingBtnClass);
-    summary.setAttribute('aria-expanded', String(this.setupExpanded));
-    setToggled(summary, this.setupExpanded);
+    const summary = button('cam-setup-summary', 'Setup', summaryText, () => this.openSetupDialog(), '', workholdingBtnClass);
+    setToggled(summary, !!this.setupDialog);
 
     // 2. Orientation (up axis or planar face + rotation + tilt)
     const axisBtns = UP_AXES.map(axis => {
@@ -2321,21 +2319,63 @@ export class StepPanel {
             setup.unresolvedRefs.map(l => `${setup.name}: ${l} not found in the updated model`).join('\n'))
         : undefined;
     this.setupPane.replaceChildren(orientCard, originCard, holdingLine, actionsRow);
-    this.setupPane.style.display = this.setupExpanded ? '' : 'none';
+    this.setupPane.style.display = '';
+    if (this.setupDialog) {
+      const titleEl = this.setupDialog.shell.element.querySelector('h2, .dialogTitle');
+      if (titleEl) titleEl.textContent = `${setup.name} (${setup.wcs})`;
+      if (this.setupPane.parentElement != this.setupDialog.body) {
+        this.setupDialog.body.replaceChildren(this.setupPane);
+      }
+    }
 
     this.workholdingBtn.disabled = false;
     this.workholdingBtn.title = `Configure workholding for ${setup.name}`;
     this.setupHeaderActionsEl.replaceChildren(summary, this.workholdingBtn, this.generateBtn);
     const startLine = this.subTab == 'setup' ? this.startSolidLine(setup) : undefined;
     this.setupHeaderEl.replaceChildren(this.setupHeaderActionsEl,
-        ...(reviewLine ? [reviewLine] : []), ...(startLine ? [startLine] : []), this.setupPane);
+        ...(reviewLine ? [reviewLine] : []), ...(startLine ? [startLine] : []));
     this.renderStockDialog();
     this.renderWorkholdingDialog();
+  }
+
+  /**
+   * Opens the per-setup Setup dialog ([U69], [R114], [R192]) with orientation, origin, origin
+   * references, holding summary, and Add/Remove setup. Keeps [U63] in the setup's work frame.
+   */
+  private openSetupDialog() {
+    if (!this.model || this.setupDialog) return;
+    if (this.stockDialog) this.stockDialog.shell.close();
+    if (this.workholdingDialog) this.workholdingDialog.shell.close();
+    if (this.simActive || this.viewer?.isSimulatedStockActive()) {
+      this.exitOpSimulation(true);
+    }
+    const setup = this.activeSetup();
+    const body = panel('', stockDialogBodyClass);
+    let shell!: DialogShell;
+    shell = new DialogShell({
+      title: `${setup.name} (${setup.wcs})`,
+      body,
+      contentId: 'cam-setup-dialog',
+      contentCss: stockDialogClass,
+      modalCss: stockDialogModalClass,
+      actions: [dialogButton('cam-setup-dialog-close', 'Close', () => shell.close())],
+      onClosed: () => {
+        if (this.setupDialog?.shell === shell) {
+          this.setupDialog = undefined;
+          this.renderSetup();
+          this.syncSetupOverlay();
+        }
+      },
+    });
+    this.setupDialog = {shell, body};
+    this.renderSetup();
+    this.syncSetupOverlay();
   }
 
   /** Opens the shared stock dialog ([U87], [R195]); the view shows the stock in model coordinates while it is open. */
   private openStockDialog() {
     if (!this.model || this.stockDialog) return;
+    if (this.setupDialog) this.setupDialog.shell.close();
     if (this.workholdingDialog) this.workholdingDialog.shell.close();
     if (this.simActive || this.viewer?.isSimulatedStockActive()) {
       this.exitOpSimulation(true);
@@ -2492,6 +2532,7 @@ export class StepPanel {
    */
   private openWorkholdingDialog() {
     if (!this.model || this.workholdingDialog) return;
+    if (this.setupDialog) this.setupDialog.shell.close();
     if (this.stockDialog) this.stockDialog.shell.close();
     if (this.simActive || this.viewer?.isSimulatedStockActive()) {
       this.exitOpSimulation(true);
@@ -3259,8 +3300,8 @@ export class StepPanel {
     this.verifyBtn.title = setupSupported ? `Check gouges and leftover material for ${setupName}` : noneHint('verify');
     this.verifyBtn.disabled = this.verifying || this.generating || !setupSupported || !this.model || !this.stepBytes;
 
-    this.generateBtn.textContent = this.generating ? 'Generating\u2026' : 'Generate G-code';
-    // One program per setup: Generate targets the active setup only ([R116], [E120])
+    this.generateBtn.textContent = this.generating ? 'Posting\u2026' : 'Post';
+    // One program per setup: Post targets the active setup only ([R116], [E120])
     const genSetup = this.activeSetup()?.name ?? '';
     const multiSetup = this.plan.setups.length > 1;
     const genSupported = setupOperations(this.plan, genSetup).length > 0;
@@ -3273,7 +3314,7 @@ export class StepPanel {
         : needsReview
         ? `${genSetup} has references to review: set them again before generating`
         : genSupported
-            ? (multiSetup ? `Generate G-code for ${genSetup} and open in Program` : 'Generate G-code and open in Program')
+            ? (multiSetup ? `Post G-code for ${genSetup} and open in Program` : 'Post G-code and open in Program')
             : hasSupported
                 ? `${genSetup} has no supported operations to generate; select another setup`
                 : 'Add a face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to generate G-code';
@@ -4939,10 +4980,6 @@ const setupHeaderClass = cssClass("camSetupHeader", css`
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 6px 8px;
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: 5px;
 `)
 
 cssClass("camSetupHeader .camGenerateBtn", css`

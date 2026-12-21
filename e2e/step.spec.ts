@@ -340,7 +340,9 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.locator('#cam-tab-setup-2').click();
     await expect(ui.locator('#cam-setup-summary')).toHaveAttribute('title', /Face #4/);
     await ui.locator('#cam-setup-summary').click();
+    await expect(ui.locator('#cam-setup-dialog')).toBeVisible();
     await expect(ui.locator('#cam-setup-z-locked')).toContainText('Face #4');
+    await ui.locator('#cam-setup-dialog-close').click();
     await ui.locator('#cam-tab-setup-1').click();
 
     await ui.locator('#cam-tab-inspect').click();

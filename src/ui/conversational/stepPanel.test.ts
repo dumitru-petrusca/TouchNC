@@ -140,12 +140,17 @@ function showSetupTab() {
   activeSetupTab().click();
 }
 
-/** Shows the active setup's tab with its orientation and origin editor expanded ([R192], [R114]). */
-function openSetupEditor() {
+/** Opens the active setup's Setup dialog ([U69], [R192], [R114]). */
+function openSetupEditor(): HTMLElement {
   showSetupTab();
-  if (document.getElementById('cam-setup-pane')!.style.display == 'none') {
+  if (!document.getElementById('cam-setup-dialog')) {
     document.getElementById('cam-setup-summary')!.click();
   }
+  return document.getElementById('cam-setup-dialog')!;
+}
+
+function closeSetupEditor() {
+  (document.getElementById('cam-setup-dialog-close') as HTMLButtonElement | null)?.click();
 }
 
 /** Opens the shared stock dialog from the 3D toolbar ([R195]). */
@@ -619,26 +624,24 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     lastSelectionCb!({faces: [face6], edges: []});
     expect(document.getElementById('step-face-info')!.textContent).toContain('CentroidX-2.500 Y0.000 Z0.000');
 
-    // Open the setup's editor ([R114]) and the Stock dialog ([R195])
+    // Open the setup's dialog ([U69], [R114]) and the Stock dialog ([R195])
     openSetupEditor();
-    const setupPane = document.getElementById('cam-setup-pane')!;
+    expect(document.getElementById('cam-setup-pane')!.querySelector('#cam-stock-box')).toBeNull();  // no stock controls in the setup dialog
     const dialog = openStockDialog();
+    expect(document.getElementById('cam-setup-dialog')).toBeNull();  // opening Stock closes Setup dialog
     expect(document.getElementById('cam-setup-stock')!.closest('#cam-stock-dialog')).toBe(dialog);
     expect(document.getElementById('cam-setup-stock')!.textContent).toContain('Size10.00 \u00d7 10.00 \u00d7 10.00 mm');
     expect(document.getElementById('cam-setup-summary')!.textContent).not.toContain('mm');
-    expect(setupPane.querySelector('#cam-stock-box')).toBeNull();  // no stock controls in the setup header
     expect(document.getElementById('cam-setup-zero')).toBeNull();
 
     // Switch to Cylinder stock -> auto size Ø14.14 x 10.00 mm, origin at centre, corners gone
     (document.getElementById('cam-stock-cylinder') as HTMLButtonElement).click();
     expect(dialog.textContent).toContain('\u00d814.14 \u00d7 10.00 mm');
-    expect(setupPane.querySelector('[data-origin-xy="front-left"]')).toBeNull();
     expect(document.getElementById('step-face-info')!.textContent).toContain('CentroidX-2.500 Y0.000 Z0.000');
 
-    // Switch to Tube stock -> auto OD/ID, fixed mode exposes Outer Ø & Inner Ø, corners still gone
+    // Switch to Tube stock -> auto OD/ID, fixed mode exposes Outer Ø & Inner Ø
     (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
     expect(dialog.textContent).toContain('OD \u00d814.14 / ID \u00d87.07 \u00d7 10.00 mm');
-    expect(setupPane.querySelector('[data-origin-xy="front-left"]')).toBeNull();
     (document.getElementById('cam-stock-fixed') as HTMLButtonElement).click();
     const odInput = document.getElementById('cam-stock-diameter') as HTMLInputElement;
     const idInput = document.getElementById('cam-stock-inner-diameter') as HTMLInputElement;
@@ -652,11 +655,17 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(dialog.textContent).toContain('OD \u00d840.00 / ID \u00d820.00 \u00d7 10.00 mm');
     (document.getElementById('cam-stock-auto') as HTMLButtonElement).click();
 
-    // Back to Box, pick front-left corner; there is no Use selected face button; the agent puts bottom face #4 up -> Z=0 fixed to Face #4
+    // Verify corners are gone in Setup dialog while round stock is active, then switch back to Box
+    openSetupEditor();
+    expect(document.getElementById('cam-setup-pane')!.querySelector('[data-origin-xy="front-left"]')).toBeNull();
+    openStockDialog();
     (document.getElementById('cam-stock-box') as HTMLButtonElement).click();
     closeStockDialog();
     expect(document.getElementById('cam-stock-dialog')).toBeNull();
+    openSetupEditor();
+    const setupPane = document.getElementById('cam-setup-pane')!;
     (setupPane.querySelector('[data-origin-xy="front-left"]') as HTMLButtonElement).click();
+    closeSetupEditor();
     expect(document.getElementById('step-face-info')!.textContent).toContain('CentroidX2.500 Y5.000 Z0.000');
     const face4 = model.faces[3];
     lastSelectionCb!({faces: [face4], edges: []});
@@ -721,23 +730,27 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(activeSetupTab().classList.contains(btnOnClass.name)).toBe(true);
     expect(document.getElementById('cam-plan-pane')!.style.display).toBe('');
 
-    // the header: compact 3-button row (Setup, Workholding, Generate G-code); no G5x badge or summary text ([R192])
+    // the header: compact borderless 3-button row (Setup, Workholding, Post); no G5x badge or summary text ([U69], [R192])
     const summary = document.getElementById('cam-setup-summary') as HTMLButtonElement;
+    const genBtn = document.getElementById('cam-plan-generate') as HTMLButtonElement;
     expect(summary.closest('#cam-setup-header')).not.toBeNull();
     expect(summary.textContent).toBe('Setup');
+    expect(genBtn.textContent).toBe('Post');
     expect(summary.title).toContain('+Z \u00b7 centre, stock top \u00b7 Holding: not set');
-    expect(summary.parentElement).toBe(document.getElementById('cam-plan-generate')!.parentElement);
-    const editor = document.getElementById('cam-setup-pane')!;
-    expect(editor.style.display).toBe('none');
+    expect(summary.parentElement).toBe(genBtn.parentElement);
+    expect(document.getElementById('cam-setup-dialog')).toBeNull();
     summary.click();
-    expect(editor.style.display).toBe('');
-    expect(document.getElementById('cam-setup-summary')!.getAttribute('aria-expanded')).toBe('true');
+    const setupDlg = document.getElementById('cam-setup-dialog')!;
+    expect(setupDlg).not.toBeNull();
+    expect(setupDlg.textContent).toContain('Setup 1 (G54)');
+    const editor = document.getElementById('cam-setup-pane')!;
+    expect(editor.closest('#cam-setup-dialog')).toBe(setupDlg);
     expect(editor.querySelector('#cam-setup-orient')).not.toBeNull();
     expect(editor.querySelector('#cam-setup-origin')).not.toBeNull();
     expect(editor.querySelector('#cam-setup-add')).not.toBeNull();
     expect(editor.querySelector('#cam-stock-box')).toBeNull();
-    document.getElementById('cam-setup-summary')!.click();
-    expect(editor.style.display).toBe('none');
+    closeSetupEditor();
+    expect(document.getElementById('cam-setup-dialog')).toBeNull();
 
     // the setup tab shows its work frame; Inspect shows model coordinates ([R193])
     expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0].setup.name).toBe('Setup 1');
@@ -834,13 +847,16 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(Math.min(...zs)).toBeCloseTo(-10, 6);
     expect(Math.max(...zs)).toBeCloseTo(-6, 6);
     // Inspect draws no jaws
+    closeSetupEditor();
     (document.getElementById('cam-tab-inspect') as HTMLButtonElement).click();
     expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[2]).toBeUndefined();
     (document.getElementById('cam-tab-setup-1') as HTMLButtonElement).click();
 
     // turning the part +X up makes the clamped faces horizontal: the holding is cleared
+    openSetupEditor();
     (document.querySelector('#cam-setup-orient [data-up-axis="+X"]') as HTMLButtonElement).click();
     expect(document.getElementById('cam-setup-summary')!.title).toContain('Holding: not set');
+    closeSetupEditor();
     expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[2]).toBeUndefined();
   });
 
@@ -1396,7 +1412,8 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect(opCards().map(c => c.textContent!.slice(0, 12))).toEqual(['2Flip pocket']);
       const genBtn = document.getElementById('cam-plan-generate') as HTMLButtonElement;
       expect(genBtn.closest('#cam-setup-header')).not.toBeNull();
-      expect(genBtn.title).toBe('Generate G-code for Setup 2 and open in Program');
+      expect(genBtn.textContent).toBe('Post');
+      expect(genBtn.title).toBe('Post G-code for Setup 2 and open in Program');
       expect(document.getElementById('cam-plan-simulate')!.title).toBe('Animate live stock removal for Setup 2');
       expect(document.getElementById('cam-plan-verify')!.title).toBe('Check gouges and leftover material for Setup 2');
       expect(genBtn.disabled).toBe(false);
@@ -1414,7 +1431,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
 
       // Setup 1 tab -> its own program and file
       (document.getElementById('cam-tab-setup-1') as HTMLButtonElement).click();
-      expect((document.getElementById('cam-plan-generate') as HTMLButtonElement).title).toBe('Generate G-code for Setup 1 and open in Program');
+      expect((document.getElementById('cam-plan-generate') as HTMLButtonElement).title).toBe('Post G-code for Setup 1 and open in Program');
     } finally {
       globalThis.fetch = origFetch;
       mockEngine.generate = undefined;
@@ -1826,11 +1843,11 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     }
     expect(activeCamSetup()?.setup.originRefs?.refs).toHaveLength(2);
 
-    // origin references and probing steps live inside the expanded Work origin section, not cluttering the collapsed header ([R185], [R192])
+    // origin references and probing steps live inside the Setup dialog, not cluttering the header ([U69], [R185], [R192])
     showSetupTab();
-    expect(document.getElementById('cam-setup-pane')!.style.display).toBe('none');
-    expect(document.getElementById('cam-origin-refs')!.closest('#cam-setup-pane')).not.toBeNull();
+    expect(document.getElementById('cam-origin-refs')).toBeNull();
     openSetupEditor();
+    expect(document.getElementById('cam-origin-refs')!.closest('#cam-setup-dialog')).not.toBeNull();
     expect(document.getElementById('cam-origin-refs')!.textContent).toBe('X0 Z0: \u00d810.00 arc (face #3) \u00b7 Y0: face #2');
     expect(document.getElementById('cam-origin-refs-reason')!.textContent).toBe('arc and front face');
     const steps = document.getElementById('cam-origin-refs-steps')!.textContent!;

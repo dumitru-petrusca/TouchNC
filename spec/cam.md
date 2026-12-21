@@ -7,12 +7,12 @@
 | [U61] | CAM tab (main menu) | `#CAM` | [R96], [R158] |
 | [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-open-dropbox`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144], [R175], [R224], [R255] |
 | [U82] | Dropbox file dialog | `#dropbox-dialog` (`#dropbox-refresh`, `#dropbox-up`) | [R175] |
-| [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158], [R185], [R186], [R191], [R193], [R195], [R251], [R254] |
+| [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158], [R185], [R186], [R191], [R192], [R193], [R195], [R251], [R254] |
 | [U80] | CAM simulation panel | `#step-sim-bar` | [R119], [R158], [R170], [R171] |
 | [U64] | STEP model & face inspector | `#step-setup`, `#step-face-edit`, `#step-edits` | [R96], [R98], [R99], [R101], [R103], [R111], [R178], [R250], [R253], [R254], [R257] |
 | [U65] | (removed 2026-12-20: replaced by [U86]) |  |  |
 | [U68] | Setup tab: header and operation cards | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R118], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153], [R158], [R172], [R225] |
-| [U69] | CAM setup editor (expanded setup header) | `#cam-setup-pane`, `#cam-setup-holding`, `#cam-setup-holding-edit` | [R114], [R185], [R191], [R192], [R194] |
+| [U69] | CAM setup dialog | `#cam-setup-dialog`, `#cam-setup-pane`, `#cam-setup-holding`, `#cam-setup-holding-edit`, `#cam-setup-dialog-close` | [R114], [R185], [R191], [R192], [R194] |
 | [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125], [R192], [R204], [R256] |
 | [U86] | CAM setup tabs | `#cam-tab-setup-<n>`, `#cam-tab-inspect`, `#cam-setup-header`, `#cam-setup-summary`, `#cam-setup-start` | [R98], [R100], [R185], [R191], [R192], [R193], [R194], [R204], [R205], [R206] |
 | [U87] | Stock button & dialog | `#step-stock`, `#cam-stock-dialog`, `#cam-stock-dialog-close` | [R114], [R188], [R195] |
@@ -374,11 +374,11 @@
     faceId: 2}], reason: "arc and front face"}` stores both and `get_setups` reads
     `X0 Z0: Ø10.00 arc (face #3) · Y0: face #2`; `refs: [{axes: "Y", faceId: 1}]` returns
     `{ error }` and keeps them; `clearRefs: true` restores `centre, stock top`.
-- [R185] With references, the expanded setup editor's Work origin section ([U69], [R192]) shows a
+- [R185] With references, the setup dialog's Work origin section ([U69], [R192]) shows a
   read-only description
   (`#cam-origin-refs`, e.g. `X0 Y0: Ø6.50 hole (face #31) · Z0: face #14`, then the offset and
   reason), numbered probing steps ([R186]) and `Clear references` (`#cam-origin-refs-clear`); it
-  does not clutter the collapsed header, and the stock-box buttons of referenced axes are disabled.
+  does not clutter the setup header, and the stock-box buttons of referenced axes are disabled.
   It has no per-axis reference editors. [U63]
   tints the reference faces and edges magenta, marks the suggested touch points as dots, and draws
   the triad ([R111]) at the solved origin.
@@ -602,21 +602,22 @@
 - [R192] [U86] shows one tab per setup in plan order, labelled with its name only
   (`Setup 2`; from four setups `S2`; the tooltip adds the work offset, `Setup 2 (G55)`; tabs that do not fit
   scroll sideways), then `Inspect`, always in view; the active setup's tab is selected by default. A
-  setup tab lists that setup's operation cards ([R108]) under a header `#cam-setup-header` showing
-  only its three-button action row when collapsed (no `G5x` badge, no inline summary text, and no
+  setup tab lists that setup's operation cards ([R108]) under a borderless header `#cam-setup-header`
+  showing only its three-button action row (no box, no `G5x` badge, no inline summary text, and no
   always-visible reference block): `Setup` (`#cam-setup-summary`, whose tooltip carries the full
   summary — work offset, orientation, origin, holding, [R191]), `Workholding`
-  (`#cam-setup-workholding`, [U90]), and `Generate G-code` ([R116]). Tapping `Setup` expands or
-  collapses the orientation and origin editor of [R114] (`#cam-setup-pane`, no stock controls),
-  including any origin references and probing steps ([R185]), the holding summary
-  `#cam-setup-holding` with `Edit…` (`#cam-setup-holding-edit`) opening [U90], and `Add setup` /
-  `Remove` ([R194]).
+  (`#cam-setup-workholding`, [U90]), and `Post` (`#cam-plan-generate`, [R116]). Tapping `Setup`
+  opens [U69] (`#cam-setup-dialog`, keeping [U63] in the active setup's work frame) with the
+  orientation and origin editor of [R114] (`#cam-setup-pane`, no stock controls), any origin
+  references and probing steps ([R185]), the holding summary `#cam-setup-holding` with `Edit…`
+  (`#cam-setup-holding-edit`) opening [U90], and `Add setup` / `Remove` ([R194]).
 - [R204] The agent dock ([U66]) is shown under the tab content on every sub-tab of [U86], including
   `Inspect`. Tabs follow the plan: a setup the agent adds or removes adds or removes its tab, and a
   setup the agent creates or edits becomes the active one (the shown sub-tab stays).
   - [E142] ([R192], [R204], [R193], [R194]): on [E47] the tabs are `Setup 1` and `Inspect`,
-    the header shows only the `Setup`, `Workholding`, and `Generate G-code` buttons (`Setup`'s
-    tooltip reads `Setup 1 (G54) · +Z · centre, stock top · Holding: not set`);
+    the borderless header shows only the `Setup`, `Workholding`, and `Post` buttons (`Setup`'s
+    tooltip reads `Setup 1 (G54) · +Z · centre, stock top · Holding: not set`, tapping `Setup` opens
+    `#cam-setup-dialog`);
     `set_setup {name: "Setup 2", upAxis: "+X"}` adds `Setup 2` (selected; the view stays in
     model coordinates under `Inspect`); tapping its tab draws the model with model `+X` up;
     `remove_setup "Setup 2"` removes the tab; with six setups the tabs read `S1` … `S6`.

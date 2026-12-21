@@ -25,11 +25,11 @@
     paths with `4` zig-zag ramps before), gouge `0`.
   - [E52] ([R115]): a `contour` operation using `New · 6mm flat 3FL` resolves diameter `6 mm` and
     generates; one using `custom endmill` (no diameter) returns an error naming the operation.
-- [R116] Each setup tab's header ([R192]) shows a `Generate G-code` button (`#cam-plan-generate`, in
+- [R116] Each setup tab's header ([R192]) shows a `Post` button (`#cam-plan-generate`, in
   the browser and in Electron alike) that generates ONE program for that setup
   (the active setup, [R109], [R193]): only that setup's supported operations, tools and work offset.
   With more than one setup its title names the target
-  (`Generate G-code for Setup 2 and open in Program`) and the file name gets the setup name as
+  (`Post G-code for Setup 2 and open in Program`) and the file name gets the setup name as
   suffix (`/<plan>_<setup>.nc`, e.g. `/Body_Setup_2.nc`; one setup keeps `/<plan>.nc`). It is
   disabled when the active setup has no supported operation (title
   `<setup> has no supported operations to generate; select another setup`, or the add-an-operation
