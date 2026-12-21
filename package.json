@@ -23,6 +23,7 @@
     "jest-environment-jsdom": "^29.7.0",
     "merge-stream": "latest",
     "occt-import-js": "^0.0.23",
+    "replicad-opencascadejs": "^1.2.1",
     "rollup": "^4.32.0",
     "sass": "^1.83.4",
     "ts-jest": "^29.2.5",

@@ -8,6 +8,8 @@ if (process.env.SERVER_URL) {
 // Lazy on-demand loader for OpenCascade WASM assets packaged in dist/occt/ ([C3], [D9]).
 contextBridge.exposeInMainWorld('touchncOcct', {
   loadAssets: () => ipcRenderer.invoke('occt:load-assets'),
+  // The model edit engine, loaded only for STEP files with model edits ([R251]).
+  loadEditAssets: () => ipcRenderer.invoke('occt:load-edit-assets'),
 });
 
 // The CAM tab's save-before-close handler ([R143]); without one, closing proceeds at once.
@@ -36,9 +38,11 @@ contextBridge.exposeInMainWorld('touchncCam', {
     }
     return p ? ipcRenderer.invoke('cam:grant-step-file', p) : Promise.resolve('');
   },
-  // The plan file next to a granted STEP file ([R240], [R243]); the STEP file is never written.
+  // The plan file next to a granted STEP file ([R240], [R243]).
   readPlan: (stepPath) => ipcRenderer.invoke('cam:read-plan', stepPath),
   writePlan: (path, text, expected) => ipcRenderer.invoke('cam:write-plan', {path, text, expected}),
+  // The granted STEP file itself, only for its model edit block ([R252]).
+  writeStep: (path, bytes, expected) => ipcRenderer.invoke('cam:write-step', {path, bytes, expected}),
   onFlushBeforeClose: (handler) => {
     flushBeforeClose = typeof handler == 'function' ? handler : undefined;
   },

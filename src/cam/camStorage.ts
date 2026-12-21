@@ -35,7 +35,7 @@ export interface CamSessionData {
   rev?: string
   /** A controller-file or Dropbox save of the plan is still pending ([R141], [R143], [R177]). */
   pendingSave?: boolean
-  /** The STEP file as read (never modified by TouchNC, [R240]). */
+  /** The STEP file as read, with the latest model edit block ([R252]). */
   bytes: Uint8Array
   /** The latest plan file content ([R120], [R240]); absent while the file has no plan. */
   planText?: string
@@ -45,11 +45,17 @@ export interface CamSessionData {
   planRev?: string
   /** Hash of the plan file content last read or written there; `''` = no file; absent = unknown ([R243]). */
   planKnown?: string
+  /** Hash of the STEP file content last read or written there; absent = unknown ([R252]). */
+  stepKnown?: string
+  /** A save of the STEP file's model edit block is still pending ([R252]). */
+  stepPending?: boolean
 }
 
 /** The optional plan fields of a stored session, validated. */
-function sessionPlanFields(raw: any): Pick<CamSessionData, 'planText' | 'planPath' | 'planRev' | 'planKnown'> {
+function sessionPlanFields(raw: any): Pick<CamSessionData, 'planText' | 'planPath' | 'planRev' | 'planKnown' | 'stepKnown' | 'stepPending'> {
   return {
+    ...(typeof raw?.stepKnown == 'string' ? {stepKnown: raw.stepKnown} : {}),
+    ...(raw?.stepPending === true ? {stepPending: true} : {}),
     ...(typeof raw?.planText == 'string' ? {planText: raw.planText} : {}),
     ...(typeof raw?.planPath == 'string' && raw.planPath ? {planPath: raw.planPath} : {}),
     ...(typeof raw?.planRev == 'string' && raw.planRev ? {planRev: raw.planRev} : {}),

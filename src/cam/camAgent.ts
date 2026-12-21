@@ -1,5 +1,6 @@
 import {
-  buildCamContextSummary, CAM_TOOL_DECLARATIONS, CAM_TOOL_TABLE_TOOLS, CAM_WRITE_TOOLS, CamAgentContext, CamToolOutput,
+  buildCamContextSummary, CAM_EDIT_TOOLS, CAM_TOOL_DECLARATIONS, CAM_TOOL_TABLE_TOOLS, CAM_WRITE_TOOLS, CamAgentContext,
+  CamToolOutput, executeEditModel,
   CamWriteAction, CamWriteResult, describeCamToolActivity, describeCamToolUsage, executeCamTool, prepareCamWriteTool,
 } from './camTools';
 import {CAM_ASYNC_TOOLS, executeSimulateOperations} from './camSimulate';
@@ -73,6 +74,7 @@ export const CAM_SYSTEM_PROMPT = `You are the CAM assistant built into TouchNC, 
 - Use \`capture_viewport\` (optionally with a preset \`view\`) whenever seeing the 3D part visually helps answer a spatial or feature question — it captures silently without changing the user's on-screen view. Only call \`set_view\` when the user explicitly asks to change the camera or display toggles.
 - Call \`get_tool_table\` to see the machine's tools (T1-T15) and their structured geometry (\`type\`, \`diameterMm\`, \`fluteLengthMm\`, \`shankDiameterMm\`, \`cornerRadiusMm\`, \`flutes\`, \`tipAngleDeg\`, \`taperAngleDeg\`, \`material\`, stored in LocalFS \`tools.json\`) before recommending tools for a feature or checking whether a suitable cutter exists.
 - To add a tool to an empty slot, call \`add_tool\` with a name like "6mm flat 3FL" and structured geometry parameters; to update an existing slot's geometry (or rename it without disturbing its measured Z offset), call \`update_tool\`. The user confirms every tool-table change on a card. You never set length offsets: tell the user to measure new tools on the Tools page.
+- To change the CAD model itself (e.g. "make this hole 6.6 mm", "raise this face 0.5 mm"), measure the face first, then call \`edit_model\` (\`offsetMm\` moves a planar face along its outward normal, \`diameterMm\` resizes a full hole or boss, \`clear: true\` undoes it); \`get_model_edits\` lists the edits. Face and edge ids stay the same, the edit is stored in the STEP file, and re-exporting the model from CAD drops it: say so when you edit.
 - Never ask for or output API keys or secrets.
 
 ## Planning a job: stock → setups → operations
@@ -273,7 +275,10 @@ export async function runCamAgentTurn(opts: RunCamAgentOptions): Promise<RunCamA
 
       onToolUsed({tool: fc.name, label: describeCamToolUsage(fc.name, args), activeLabel: describeCamToolActivity(fc.name, args)});
       let out: CamToolOutput;
-      if (CAM_ASYNC_TOOLS.has(fc.name)) {
+      if (CAM_EDIT_TOOLS.has(fc.name)) {
+        // model edits ([R256]): awaited while the edit engine applies them
+        out = await executeEditModel(args, getContext());
+      } else if (CAM_ASYNC_TOOLS.has(fc.name)) {
         // Long-running read-only tool ([R123]): awaited here; an abort throws AbortError (Stop).
         try {
           out = await executeSimulateOperations(args, getContext(), signal);

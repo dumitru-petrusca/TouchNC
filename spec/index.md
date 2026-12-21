@@ -50,15 +50,15 @@ yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
 Next U: 89
-Next R: 250
-Next E: 200
+Next R: 258
+Next E: 209
 Next F: 5
 Next N: 6
 Next C: 9
-Next M: 50
+Next M: 55
 Next P: 10
 Next B: 15
-Next D: 17
+Next D: 18
 Next X: 9
 Next Q: 14
 
@@ -189,7 +189,8 @@ Next Q: 14
   zero external runtime network fetches during startup or machine operation (all JS, CSS and
   `manifold-3d` WASM inlined; currently ~495 KB gzipped) ([D1]). The optional `occt-import-js`
   OpenCascade WASM is never inlined into `index.html.gz` and is loaded only on demand when opening a
-  STEP file ([D9]).
+  STEP file ([D9]). The model edit engine (`replicad-opencascadejs`) likewise loads only for a STEP
+  file with model edits or a first edit ([R251], [D17]).
 - [N2] Status telemetry updates the DRO, nav bar and live 3D tool position at up to 20 Hz (default
   50 ms auto-report interval) without redundant DOM writes for unchanged values ([R10], [R17]).
 - [N3] 3D height-grid stock simulation runs off the main thread in a Web Worker, capping grid

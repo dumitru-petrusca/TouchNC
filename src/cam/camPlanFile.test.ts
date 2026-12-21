@@ -406,6 +406,40 @@ describe('saving the plan file next to the STEP file (camPlanFile.ts)', () => {
     expect(w.dropbox.get('/CAM/a.touchnc')).toEqual({bytes: plan(7), rev: 'r1'});
   });
 
+  test('[E206] [R252] [M51] [M54] the STEP file saver: SD only on close/generate while idle, conflicted copy <stem> (conflicted copy).<ext>, its own messages', async () => {
+    const {conflictedStepPath} = require('../step/modelEdits');
+    const step = (n: number) => enc(`ISO-10303-21;\nDATA;\nENDSEC;\n/* TOUCHNC-EDITS v1\n[${n}]\n*/\nEND-ISO-10303-21;\n`);
+    const opts = {what: 'model edits', conflictPath: conflictedStepPath};
+    const w = world();
+    w.sd.set('/jobs/Body.STEP', step(0));
+    const s = new PlanFileSaver(w.io, {kind: 'sd', path: '/jobs/Body.STEP'}, 'Body.STEP', {known: contentHash(step(0)), ...opts});
+    s.changed(() => step(1));
+    jest.advanceTimersByTime(5000);
+    await flushPromises();
+    expect(w.sdWrites).toEqual([]);  // never by the debounce
+    w.setState('Run');
+    await s.flush('generate');
+    expect(w.sdWrites).toEqual([]);  // never while a job runs
+    w.sd.set('/jobs/Body.STEP', OTHER);  // re-exported from CAD meanwhile
+    w.setState('Idle');
+    await flushPromises();
+    expect(w.sd.get('/jobs/Body.STEP')).toEqual(OTHER);
+    expect(w.sd.get('/jobs/Body (conflicted copy).STEP')).toEqual(step(1));
+    expect(w.log).toEqual(['warn: Body.STEP changed on disk; model edits saved to Body (conflicted copy).STEP']);
+    w.failSd('HTTP 500');
+    s.changed(() => step(2));
+    await s.flush('close');
+    expect(w.log[1]).toBe('error: Cannot save model edits to Body.STEP: HTTP 500');
+    expect(s.pending).toBe(true);
+
+    const w2 = world();
+    w2.dropbox.set('/CAM/Body.STEP', {bytes: step(0), rev: 'old'});
+    const d = new PlanFileSaver(w2.io, {kind: 'dropbox', path: '/CAM/Body.STEP', rev: 'r0'}, 'Body.STEP', opts);
+    d.changed(() => step(1));
+    await d.flush('close');
+    expect(w2.log).toEqual(['warn: Body.STEP changed in Dropbox; model edits saved to Body (conflicted copy).STEP']);
+  });
+
   test('[R243] the renderer and the Electron main process hash plan files the same way', () => {
     for (const b of [plan(1), OTHER, new Uint8Array(0), enc('Tête *Body*/1 Ø6')]) {
       expect(planFileCjs.contentHash(Buffer.from(b))).toBe(contentHash(b));

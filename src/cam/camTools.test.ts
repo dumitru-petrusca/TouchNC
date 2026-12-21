@@ -8,8 +8,9 @@ import * as path from 'path';
 import {buildStepModel, OcctResult, StepModel} from '../step/stepModel';
 import {
   applyCamWriteAction, buildCamContextSummary, CAM_TOOL_DECLARATIONS, CamAgentContext, describeCamToolUsage,
-  executeCamTool, prepareCamWriteTool, toolTypeFromName,
+  executeCamTool, executeEditModel, prepareCamWriteTool, toolTypeFromName,
 } from './camTools';
+import {ModelEdit, withEdit} from '../step/modelEdits';
 import {sendCommandAndGetStatus} from '../http/http';
 import {emptyPlan} from './machiningPlan';
 import {tools} from '../machine/tools';
@@ -32,6 +33,7 @@ const occtImportJs: () => Promise<{
 const TESTDATA = path.join(__dirname, '../step/testdata');
 let cubeModel: StepModel;
 let roundedModel: StepModel;
+let plateModel: StepModel;
 
 beforeAll(async () => {
   const occt = await occtImportJs();
@@ -42,6 +44,7 @@ beforeAll(async () => {
   );
   cubeModel = load('cube-10x10.stp');
   roundedModel = load('rounded-cube.step');
+  plateModel = load('plate-hole-boss.step');
 });
 
 function makeCtx(model?: StepModel) {
@@ -96,7 +99,7 @@ function makeCtx(model?: StepModel) {
 
 describe('CAM internal tools (camTools.ts)', () => {
   test('[E39] [R101] lists, inspects, and selects cylindrical faces and circular edges on rounded-cube.step', () => {
-    expect(CAM_TOOL_DECLARATIONS).toHaveLength(28);
+    expect(CAM_TOOL_DECLARATIONS).toHaveLength(30);
     const {ctx, viewCalls, captureCalls} = makeCtx(roundedModel);
 
     const summary = executeCamTool('get_model_summary', {}, ctx);
@@ -487,5 +490,51 @@ describe('offline tool table ([R223])', () => {
     const action = {tool: 'add_tool' as const, number: 1, name: '6mm ball 2FL', description: 'Add T1: 6mm ball 2FL'};
     expect(await applyCamWriteAction(action)).toEqual({status: 'error', error: 'FluidNC is offline: the tool table is read-only.'});
     expect(sendMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('CAM agent model edit tools (camTools.ts)', () => {
+  /** A context whose edits go through the real validation, like the CAM tab ([R256]). */
+  function editCtx() {
+    const {ctx} = makeCtx(plateModel);
+    let edits: ModelEdit[] = [];
+    ctx.modelEdits = {edits, failed: []};
+    ctx.setModelEdit = jest.fn(async req => {
+      const next = 'clear' in req ? {edits: edits.filter(e => e.faceId != req.faceId)} : withEdit(plateModel, edits, req);
+      if ('error' in next) return {error: `Cannot edit face #${req.faceId}: ${next.error}`};
+      edits = next.edits;
+      ctx.modelEdits = {edits, failed: []};
+      return {edits};
+    });
+    return ctx;
+  }
+
+  test('[E208] [R256] edit_model applies, get_model_edits lists, clear removes; invalid calls change nothing', async () => {
+    const ctx = editCtx();
+    expect(CAM_TOOL_DECLARATIONS.map(d => d.name)).toEqual(expect.arrayContaining(['get_model_edits', 'edit_model']));
+    expect(CAM_TOOL_DECLARATIONS.find(d => d.name == 'edit_model')!.description).toContain('STEP file');
+    const applied = await executeEditModel({faceId: 8, diameterMm: 6.6}, ctx);
+    expect(applied.isError).toBeUndefined();
+    expect(applied.data).toMatchObject({status: 'applied', edits: [{faceId: 8, kind: 'diameter', diameterMm: 6.6, originalDiameterMm: 6, applied: true}]});
+    expect(executeCamTool('get_model_edits', {}, ctx).data).toMatchObject({edits: [{faceId: 8, diameterMm: 6.6, applied: true}]});
+    expect(buildCamContextSummary(ctx)).toContain('Model edits: Face #8 \u00d86.6 mm (was \u00d86)');
+
+    const wrongKind = await executeEditModel({faceId: 8, offsetMm: 1}, ctx);
+    expect(wrongKind.isError).toBe(true);
+    expect(String(wrongKind.data.error)).toContain('Cannot edit face #8: Face #8 is cylindrical');
+    const unknown = await executeEditModel({faceId: 99, diameterMm: 5}, ctx);
+    expect(String(unknown.data.error)).toContain('Face #99 does not exist');
+    expect((await executeEditModel({faceId: 3}, ctx)).data.error).toBe('Give exactly one of offsetMm, diameterMm or clear: true.');
+    expect((await executeEditModel({faceId: 3, offsetMm: 1, diameterMm: 2}, ctx)).isError).toBe(true);
+    expect((await executeEditModel({faceId: 0, offsetMm: 1}, ctx)).isError).toBe(true);
+    expect((await executeEditModel({faceId: 3, offsetMm: 'a'}, ctx)).isError).toBe(true);
+    expect(ctx.modelEdits!.edits).toHaveLength(1);
+
+    const cleared = await executeEditModel({faceId: 8, clear: true}, ctx);
+    expect(cleared.data).toMatchObject({status: 'removed', edits: []});
+    expect(describeCamToolUsage('edit_model', {faceId: 8, diameterMm: 6.6})).toBe('Set face #8 to \u00d86.6 mm');
+    expect(executeCamTool('edit_model', {faceId: 8, diameterMm: 6.6}, ctx).isError).toBe(true);  // async only
+    // without a model
+    expect((await executeEditModel({faceId: 8, diameterMm: 6.6}, makeCtx().ctx)).data.error).toBe('No STEP model is loaded.');
   });
 });

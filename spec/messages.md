@@ -66,3 +66,12 @@
   review` when singular). (info log, warning log when `<k>` is not `0`; [R247])
 - [M49] `"<setup> has references to review: set them again before generating"` (`#step-generate`
   tooltip while disabled; [R246])
+- [M50] `"Cannot edit face #<n>: <reason>"` (error log; the agent receives the same text as
+  `{ error }`; [R250], [R251])
+- [M51] `"<file> changed on disk; model edits saved to <name>"` (`changed in Dropbox` for a Dropbox
+  file) (warning log; [R252])
+- [M52] `"<file>: <k> model edits not applied: <reason>"` (`1 model edit`; reason of the first; a
+  malformed block: `"<file>: model edits not applied: <reason>"`) (warning log; [R253])
+- [M53] `"Model edits not applied: remove them before generating"` (`#step-generate` tooltip while
+  disabled; [R253])
+- [M54] `"Cannot save model edits to <file>: <reason>"` (error log; [R252])

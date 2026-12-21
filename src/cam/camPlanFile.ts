@@ -98,6 +98,9 @@ export class PlanFileSaver {
   private readonly debounceMs: number
   private currentTarget: PlanFileTarget
   private readonly fileName: string
+  /** What is saved, for messages (`CAM plan`, `model edits`). */
+  private readonly what: string
+  private readonly conflictPath: (path: string) => string
   /** What the target holds as far as TouchNC knows ([R243]). */
   private known: ExpectedContent
   private build?: () => Uint8Array
@@ -118,12 +121,21 @@ export class PlanFileSaver {
    * @param fileName the plan file's name, for messages
    * @param opts.known hash of the target's content last read or written (`''` = no file; absent = unknown)
    * @param opts.pending a save is already pending (restored session, [R143])
+   * @param opts.what what is saved, for messages (default `CAM plan`; the STEP file's edit block:
+   *   `model edits`, [R252])
+   * @param opts.conflictPath where a file changed elsewhere is saved instead (default the plan file's
+   *   conflicted copy)
    */
   constructor(io: PlanFileIo, target: PlanFileTarget, fileName: string,
-              opts: { known?: string, pending?: boolean, build?: () => Uint8Array, debounceMs?: number } = {}) {
+              opts: {
+                known?: string, pending?: boolean, build?: () => Uint8Array, debounceMs?: number,
+                what?: string, conflictPath?: (path: string) => string
+              } = {}) {
     this.io = io;
     this.currentTarget = target;
     this.fileName = fileName;
+    this.what = opts.what ?? 'CAM plan';
+    this.conflictPath = opts.conflictPath ?? conflictedCopyPath;
     this.known = opts.known ?? EXPECT_UNKNOWN;
     this.debounceMs = opts.debounceMs ?? LOCAL_SAVE_DEBOUNCE_MS;
     if (opts.pending && opts.build) {
@@ -244,13 +256,13 @@ export class PlanFileSaver {
   }
 
   private failed(text: string) {
-    if (!this.failing) this.io.error(`Cannot save CAM plan to ${this.fileName}: ${text}`);
+    if (!this.failing) this.io.error(`Cannot save ${this.what} to ${this.fileName}: ${text}`);
     this.failing = true;
   }
 
   private diverted(original: string, to: string) {
     if (!this.divertNotified) {
-      this.io.warn(`${baseName(original)} changed on disk; CAM plan saved to ${baseName(to)}`);
+      this.io.warn(`${baseName(original)} changed on disk; ${this.what} saved to ${baseName(to)}`);
     }
     this.divertNotified = true;
   }
@@ -291,9 +303,9 @@ export class PlanFileSaver {
       const current = await this.io.readSd(path, abort?.signal);
       let dest = path;
       if (!matchesExpected(current, this.known)) {
-        dest = conflictedCopyPath(path);
+        dest = this.conflictPath(path);
         if (dest == path) {
-          this.failed('the plan file changed on the SD card');
+          this.failed('the file changed on the SD card');
           return;
         }
       }
@@ -327,7 +339,7 @@ export class PlanFileSaver {
     try {
       const res = await this.io.writeDropbox(path, bytes, rev, abort?.signal);
       if (res.conflict && !this.divertNotified) {
-        this.io.warn(`${baseName(path)} changed in Dropbox; CAM plan saved to ${baseName(res.path)}`);
+        this.io.warn(`${baseName(path)} changed in Dropbox; ${this.what} saved to ${baseName(res.path)}`);
         this.divertNotified = true;
       }
       this.currentTarget = {kind: 'dropbox', path: res.path, rev: res.rev};

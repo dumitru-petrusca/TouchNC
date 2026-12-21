@@ -24,7 +24,7 @@ describe('[C3] Electron STEP and plan files (stepFile.cjs, planFile.cjs)', () =>
     return {steps, plans: planFile.createPlanFileService({isGranted: steps.isGranted, granted: steps.granted})};
   };
 
-  test('[R140] [R240] [C3] only plan files next to granted STEP paths can be read or written; STEP files never', async () => {
+  test('[R140] [R240] [C3] only plan files next to granted STEP paths can be read or written', async () => {
     const {steps, plans} = services();
     const part = path.join(dir, 'Part.STEP');
     fs.writeFileSync(part, STEP('#1=X();'));
@@ -41,7 +41,7 @@ describe('[C3] Electron STEP and plan files (stepFile.cjs, planFile.cjs)', () =>
     expect(plans.isAllowedPlan(part)).toBe(false);  // never the STEP file
     expect((await plans.write(part, '{}', '*')).ok).toBe(false);
     expect(fs.readFileSync(part, 'utf8')).toBe(STEP('#1=X();'));
-    expect('write' in steps).toBe(false);
+    expect((await steps.write(path.join(dir, 'Other.STEP'), Buffer.from(STEP('#1=X();')), '*')).ok).toBe(false);
     // no plan file yet: text null; then the written text
     expect(await plans.read(part)).toEqual({ok: true, path: planPath, text: null});
     expect(await plans.write(planPath, '{"plan":1}\n', '')).toEqual({ok: true, path: planPath, diverted: false});
@@ -99,5 +99,37 @@ describe('[C3] Electron STEP and plan files (stepFile.cjs, planFile.cjs)', () =>
     const kept = STEP('/* TOUCHNC-CAM v1\n{}\n*/\n#1=X();');
     expect(stepFile.stripCamBlock(Buffer.from(kept)).toString()).toBe(kept);
     expect(stepFile.stripCamBlock(new Uint8Array(Buffer.from(withBlock('#1=X();', 'a')))).toString()).toBe(STEP('#1=X();'));
+  });
+
+  test('[R252] [E206] [C3] the STEP file is written only for its edit block: atomic, guarded, else the conflicted copy', async () => {
+    const {steps} = services();
+    const part = path.join(dir, 'Body.STEP');
+    const original = STEP('#1=X();');
+    fs.writeFileSync(part, original);
+    const withEdits = original.replace('ENDSEC;\n', 'ENDSEC;\n/* TOUCHNC-EDITS v1\n[{"faceId":3}]\n*/\n');
+    // not granted: refused
+    expect((await steps.write(part, Buffer.from(withEdits), planFile.contentHash(Buffer.from(original)))).ok).toBe(false);
+    steps.grant(part);
+    expect(steps.isAllowedStep(path.join(dir, 'Body (conflicted copy).STEP'))).toBe(true);
+    expect(steps.isAllowedStep(path.join(dir, 'Other.STEP'))).toBe(false);
+    // the file as read: the edit block is written in place
+    const known = planFile.contentHash(Buffer.from(original));
+    expect(await steps.write(part, new Uint8Array(Buffer.from(withEdits)), known)).toEqual({ok: true, path: part, diverted: false});
+    expect(fs.readFileSync(part, 'utf8')).toBe(withEdits);
+    expect(stepFile.stripEditsBlock(fs.readFileSync(part)).toString()).toBe(original);
+    expect(fs.readdirSync(dir).filter(f => f.endsWith('.tmp'))).toEqual([]);
+    // bytes whose geometry differs from the file go to the conflicted copy, even with the right hash
+    const otherModel = STEP('#1=Y();');
+    const res = await steps.write(part, Buffer.from(otherModel), planFile.contentHash(Buffer.from(withEdits)));
+    expect(res).toEqual({ok: true, path: path.join(dir, 'Body (conflicted copy).STEP'), diverted: true});
+    expect(fs.readFileSync(part, 'utf8')).toBe(withEdits);
+    // re-exported from CAD meanwhile ([E206]): left alone, the edited copy goes to the conflicted copy
+    fs.writeFileSync(part, STEP('#1=Z();'));
+    const again = await steps.write(part, Buffer.from(withEdits), planFile.contentHash(Buffer.from(withEdits)));
+    expect(again).toEqual({ok: true, path: path.join(dir, 'Body (conflicted copy).STEP'), diverted: true});
+    expect(fs.readFileSync(part, 'utf8')).toBe(STEP('#1=Z();'));
+    expect(fs.readFileSync(path.join(dir, 'Body (conflicted copy).STEP'), 'utf8')).toBe(withEdits);
+    // not a STEP file
+    expect((await steps.write(part, Buffer.from('hello'), '*')).ok).toBe(false);
   });
 });

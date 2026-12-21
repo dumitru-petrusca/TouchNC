@@ -54,16 +54,31 @@ app.whenReady().then(() => {
     };
   });
 
+  // The model edit engine (full OpenCascade, replicad-opencascadejs) for STEP model edits ([R251], [D17]).
+  ipcMain.handle('occt:load-edit-assets', async () => {
+    const dir = path.join(__dirname, 'dist', 'occt');
+    const [jsText, wasmBuf] = await Promise.all([
+      fs.readFile(path.join(dir, 'replicad_single.js'), 'utf8'),
+      fs.readFile(path.join(dir, 'replicad_single.wasm')),
+    ]);
+    return {
+      jsText,
+      wasmBinary: new Uint8Array(wasmBuf.buffer, wasmBuf.byteOffset, wasmBuf.byteLength),
+    };
+  });
+
   // STEP files the user opened ([R140], [C3]): only paths read from picked/dropped files in
   // preload.js (webUtils.getPathForFile) or a restored session are registered. Their plan files
-  // <stem>.touchnc (or the conflicted copy) are the only files read or written ([R240], [R243]);
-  // writes are atomic and the STEP file is never written.
+  // <stem>.touchnc (or the conflicted copy) are read and written ([R240], [R243]), and the STEP file
+  // (or its conflicted copy) only for its model edit block ([R252]); writes are atomic.
   const stepFiles = stepFile.createStepFileService();
   const planFiles = planFile.createPlanFileService({isGranted: stepFiles.isGranted, granted: stepFiles.granted});
   ipcMain.handle('cam:grant-step-file', (_event, p) => stepFiles.grant(p));
   ipcMain.handle('cam:read-plan', (_event, stepPath) => planFiles.read(stepPath));
   ipcMain.handle('cam:write-plan', (_event, req) =>
     planFiles.write(req && req.path, req && req.text, req && req.expected));
+  ipcMain.handle('cam:write-step', (_event, req) =>
+    stepFiles.write(req && req.path, req && req.bytes, req && req.expected));
 
   // Persist last CAM STEP session (last.step, last.touchnc, last.json) in Electron userData so restarts
   // restore model + plan ([R120], [R143]).
@@ -91,6 +106,9 @@ app.whenReady().then(() => {
           ? {planPath: session.planPath} : {}),
       ...(typeof session.planRev == 'string' && session.planRev ? {planRev: session.planRev} : {}),
       ...(typeof session.planKnown == 'string' ? {planKnown: session.planKnown} : {}),
+      // the STEP file's last known content and a pending model edit save ([R252])
+      ...(typeof session.stepKnown == 'string' ? {stepKnown: session.stepKnown} : {}),
+      ...(session.stepPending === true ? {stepPending: true} : {}),
     };
     const tmp = path.join(dir, 'last.step.tmp');
     await fs.writeFile(tmp, buf);
@@ -129,6 +147,8 @@ app.whenReady().then(() => {
         ...(typeof meta.planPath == 'string' ? {planPath: meta.planPath} : {}),
         ...(typeof meta.planRev == 'string' && meta.planRev ? {planRev: meta.planRev} : {}),
         ...(typeof meta.planKnown == 'string' ? {planKnown: meta.planKnown} : {}),
+        ...(typeof meta.stepKnown == 'string' ? {stepKnown: meta.stepKnown} : {}),
+        ...(meta.stepPending === true ? {stepPending: true} : {}),
       };
     } catch {
       return null;

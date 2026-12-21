@@ -24,6 +24,7 @@ import {
 } from './machiningPlan';
 import {describeHolding} from './camHolding';
 import type {OpSimOutcome} from './camGenerator';
+import {describeEdit, EditRequest, FailedEdit, MAX_DIAMETER_MM, MAX_MOVE_MM, ModelEdit} from '../step/modelEdits';
 
 /**
  * Internal tool declarations and execution for the CAM AI assistant ([R101], [R102]).
@@ -71,6 +72,10 @@ export interface CamAgentContext {
    * returns a base64 PNG, leaving the live viewport, camera and selection unchanged ([R123]).
    */
   captureSimulation?(outcome: Extract<OpSimOutcome, { ok: true }>, opts: { view: StepViewName, showToolpath: boolean }): string | undefined
+  /** The model edit list and the edits the shown model lacks ([R254], [R256]). */
+  modelEdits?: { edits: ModelEdit[], failed: FailedEdit[] }
+  /** Sets or clears one face's model edit like the Edit button ([R250], [R256]). */
+  setModelEdit?(req: EditRequest | { faceId: number, clear: true }): Promise<{ edits: ModelEdit[] } | { error: string }>
 }
 
 export interface CamToolOutput {
@@ -694,6 +699,29 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
       required: ['number'],
     },
   },
+  {
+    type: 'function',
+    name: 'get_model_edits',
+    description:
+        'List the model edits of the loaded STEP model (planar faces moved along their normal, holes/bosses with a new diameter): face id, kind, value in mm, the original diameter, and whether the edit is applied (with the reason when not).',
+    parameters: {type: 'object', properties: {}},
+  },
+  {
+    type: 'function',
+    name: 'edit_model',
+    description:
+        `Edit the CAD model directly (e.g. "make this hole 6.6 mm", "raise this face 0.5 mm"): move ONE planar face along its outward normal by offsetMm (+ adds material, - removes; at most ${MAX_MOVE_MM} mm), or give ONE full cylindrical face (hole or boss) a new diameterMm. One edit per face; a new value replaces the face's edit, and clear: true (or offset 0 / the original diameter) removes it. Applied without confirmation; every face and edge keeps its id so the plan stays valid. The edit list is stored as a comment in the STEP file (the original geometry is kept, re-exporting from CAD drops the edits). Refused when the face's neighbours are not perpendicular to a moved face (or tangent to it) or the edit would cut through the part. Measure first (get_face_details) and tell the user what you changed.`,
+    parameters: {
+      type: 'object',
+      properties: {
+        faceId: {type: 'integer', description: '1-based face id (planar for offsetMm, full cylinder for diameterMm).'},
+        offsetMm: {type: 'number', description: 'Move a planar face along its outward normal by this many mm from its original position.'},
+        diameterMm: {type: 'number', description: `New diameter of a full hole or boss in mm (> 0, <= ${MAX_DIAMETER_MM}).`},
+        clear: {type: 'boolean', description: 'true: remove the face\'s edit.'},
+      },
+      required: ['faceId'],
+    },
+  },
 ];
 
 /** Short live summary injected with every user message (never includes API keys or secrets). */
@@ -741,6 +769,12 @@ export function buildCamContextSummary(ctx: CamAgentContext): string {
   lines.push(ctx.plan.operations.length > 0
       ? `Machining plan: "${ctx.plan.name || 'unnamed'}", ${ctx.plan.operations.length} operation(s) (call get_plan for details)`
       : 'Machining plan: empty');
+  // model edits ([R256])
+  if (ctx.modelEdits?.edits.length) {
+    const edits = ctx.modelEdits.edits.map(e => `Face #${e.faceId} ${describeEdit(e, v => String(r3(v)), 'mm')}`
+        + (ctx.modelEdits!.failed.some(f => f.faceId == e.faceId) ? ' (not applied)' : ''));
+    lines.push(`Model edits: ${edits.join('; ')}`);
+  }
   // references lost when the model changed, so the assistant can help set them again ([R248])
   const review = planReviewItems(ctx.plan);
   if (review.length > 0) {
@@ -838,6 +872,12 @@ export function describeCamToolUsage(name: string, args: Record<string, unknown>
       const n = Array.isArray(args.operationIds) ? args.operationIds.length : 0;
       return n == 0 ? 'Simulated operations' : `Simulated ${n} ${n == 1 ? 'operation' : 'operations'}`;
     }
+    case 'get_model_edits':
+      return 'Read model edits';
+    case 'edit_model':
+      return args.clear === true ? `Removed the edit of face #${args.faceId}`
+          : typeof args.diameterMm == 'number' ? `Set face #${args.faceId} to \u00d8${args.diameterMm} mm`
+              : `Moved face #${args.faceId} ${args.offsetMm} mm`;
     default:
       return `Called ${name}`;
   }
@@ -852,6 +892,7 @@ export function describeCamToolActivity(name: string, args: Record<string, unkno
     const n = Array.isArray(args.operationIds) ? args.operationIds.length : 0;
     return n == 0 ? 'Simulating operations' : `Simulating ${n} ${n == 1 ? 'operation' : 'operations'}`;
   }
+  if (name == 'edit_model') return `Editing face #${args.faceId}`;
   return undefined;
 }
 
@@ -1344,9 +1385,69 @@ export function executeCamTool(
       // Asynchronous tool: runCamAgentTurn awaits executeSimulateOperations (camSimulate.ts, [R123]).
       return err('simulate_operations runs asynchronously and is not available here.');
 
+    case 'get_model_edits': {
+      if (!requireModel()) return err('No STEP model is loaded.');
+      return {data: modelEditsForAgent(ctx)};
+    }
+
+    case 'edit_model':
+      // Asynchronous tool: runCamAgentTurn awaits executeEditModel ([R256]).
+      return err('edit_model runs asynchronously and is not available here.');
+
     default:
       return err(`Unknown tool "${name}".`);
   }
+}
+
+// ---- Model edits ([R256])
+
+/** Tools awaited by the agent loop besides simulate_operations. */
+export const CAM_EDIT_TOOLS = new Set(['edit_model']);
+
+/** The edit list as the agent sees it ([R256]). */
+function modelEditsForAgent(ctx: CamAgentContext): Record<string, unknown> {
+  const {edits, failed} = ctx.modelEdits ?? {edits: [], failed: []};
+  return {
+    edits: edits.map(e => {
+      const f = failed.find(x => x.faceId == e.faceId);
+      return {
+        faceId: e.faceId,
+        kind: e.kind,
+        ...(e.kind == 'move' ? {offsetMm: e.offsetMm} : {diameterMm: e.diameterMm, originalDiameterMm: e.face.diameterMm}),
+        applied: !f,
+        ...(f ? {reason: f.reason} : {}),
+      };
+    }),
+    storedIn: 'a comment block in the STEP file',
+  };
+}
+
+/** `edit_model` ([R256]): validates the call, then sets or clears the face's edit like the Edit button. */
+export async function executeEditModel(args: Record<string, unknown>, ctx: CamAgentContext): Promise<CamToolOutput> {
+  const err = (message: string): CamToolOutput => ({data: {error: message}, isError: true});
+  if (!ctx.model) return err('No STEP model is loaded.');
+  if (!ctx.setModelEdit) return err('Model edits are not available here.');
+  const faceId = typeof args.faceId == 'number' ? args.faceId : Number(args.faceId);
+  if (!Number.isInteger(faceId) || faceId < 1) return err(`Invalid face ID "${String(args.faceId)}". Provide a positive 1-based integer.`);
+  const given = ['offsetMm', 'diameterMm', 'clear'].filter(k => args[k] !== undefined && args[k] !== null && args[k] !== false);
+  if (given.length != 1) return err('Give exactly one of offsetMm, diameterMm or clear: true.');
+  let req: EditRequest | { faceId: number, clear: true };
+  if (given[0] == 'clear') {
+    if (args.clear !== true) return err('clear must be true.');
+    req = {faceId, clear: true};
+  } else {
+    const v = typeof args[given[0]] == 'number' ? args[given[0]] as number : NaN;
+    if (!Number.isFinite(v)) return err(`${given[0]} must be a number in mm.`);
+    req = given[0] == 'offsetMm' ? {faceId, offsetMm: v} : {faceId, diameterMm: v};
+  }
+  const res = await ctx.setModelEdit(req);
+  if ('error' in res) return err(res.error);
+  return {
+    data: {
+      status: res.edits.some(e => e.faceId == faceId) ? 'applied' : 'removed',
+      ...modelEditsForAgent({...ctx, modelEdits: {edits: res.edits, failed: ctx.modelEdits?.failed ?? []}}),
+    },
+  };
 }
 
 // ---- Tool-table write tools (confirmation required, [R105])

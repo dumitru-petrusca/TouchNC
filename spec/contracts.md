@@ -87,7 +87,9 @@
     `nodeIntegration: false`, `webSecurity: true`, default `1366×768` content size
     (`--resolution WxH` / `WINDOW_SIZE`, minimum `320×240`), exposing read-only `window.serverUrl`
     when `SERVER_URL` is set and `window.touchncOcct.loadAssets()` via IPC to read bundled
-    `dist/occt/occt-import-js.{js,wasm}` without `file://` fetch errors ([D9]).
+    `dist/occt/occt-import-js.{js,wasm}` without `file://` fetch errors ([D9]), and
+    `window.touchncOcct.loadEditAssets()` (IPC `occt:load-edit-assets`) for the edit engine's
+    `dist/occt/replicad_single.{js,wasm}` ([R251], [D17]).
   - Electron STEP file bridge (`window.touchncCam`, [R140], [R143]): `grantFile(file)` reads the
     picked or dropped file's path with `webUtils.getPathForFile` in `preload.js` and registers it in
     the main process (IPC `cam:grant-step-file`, returns the path or `""`); `readPlan(stepPath)`
@@ -97,9 +99,12 @@
     `<stem> (conflicted copy).touchnc` next to a registered STEP path: it re-reads the target and,
     unless it matches `expected` (a content hash, `""` = no file, `"?"` = unknown: no file, `"*"` =
     any), writes the conflicted copy instead ([R243]); it writes a temporary file in the same folder,
-    renames it over the target and returns `{ok, path, diverted}` or `{ok: false, error}`. There is
-    no other file-write IPC and no STEP file write. A registered path survives in the session
-    metadata (`cam:save-session` keeps a local `sourcePath` and `planPath` only when registered;
+    renames it over the target and returns `{ok, path, diverted}` or `{ok: false, error}`.
+    `writeStep(stepPath, bytes, expected)` (IPC `cam:write-step`, [R252]) writes only a registered
+    STEP path or its `<stem> (conflicted copy).<ext>`, with the same guard and atomic write, and
+    only bytes equal to the file as read apart from the edit block. There is no other file-write
+    IPC. A registered path survives in the session metadata, with the STEP file's last known
+    content hash and pending save (`stepKnown`, `stepPending`, [R252]) (`cam:save-session` keeps a local `sourcePath` and `planPath` only when registered;
     `cam:load-session` registers it again). On window close the main process sends
     `cam:flush-before-close` and closes on `cam:close-flushed` or after `15 s`. The session metadata
     also keeps a `dropbox` source's path and `rev` ([R177]). `window.open` of the Dropbox authorize
@@ -113,7 +118,8 @@
     `POST /__sim/set?speed=&probe_z=&mpos=` for Playwright E2E tests).
   - Proxy mode serves local `dist/index.html` (injecting `window.serverUrl = location.origin`) and
     forwards HTTP and WebSocket traffic to a real FluidNC host. Both simulator and proxy modes serve
-    local `dist/occt/*` assets at `GET /occt/<filename>` for offline STEP parsing ([D9]).
+    local `dist/occt/*` assets at `GET /occt/<filename>` for offline STEP parsing and model edits
+    ([D9], [D17]).
 - [C5] Google Gemini Interactions API (`v1`, [D10]):
   - Endpoint: `POST https://generativelanguage.googleapis.com/v1/interactions` with headers
     `Content-Type: application/json` and `x-goog-api-key: <Gemini API Key>`.
@@ -125,7 +131,13 @@
   - Errors: non-2xx JSON `{ error: { message } }` or network/abort errors are surfaced in [U66] with
     `Retry`; API keys are never sent in prompts or logged ([R100]).
 - [C6] (removed 2026-12-20: replaced by [D15])
-- [C7] TouchNC CAM plan file and legacy CAM block ([R240], [D16]):
+- [C7] TouchNC CAM plan file, model edit block and legacy CAM block ([R240], [R252], [D16], [D17]):
+  - Model edit block (read and written, [R252]): one ISO 10303-21 comment right after the last
+    `ENDSEC;`: `/* TOUCHNC-EDITS v1`, the file's line ending, the JSON edit list in lines of at most
+    100 characters (ASCII; `*` and non-ASCII as `\uXXXX` escapes), then `*/` and a line ending. Each
+    edit: `faceId` (1-based), `kind` (`move` with `offsetMm`, or `diameter` with `diameterMm`) and
+    `face` (`type` `planar`/`cylindrical`, `areaMm2`, `diameterMm` of a cylinder: the original face,
+    [R253]); at most one edit per face.
   - Plan file `<stem>.touchnc`: UTF-8 JSON (2-space indented) with `format: "touchnc-plan"`,
     `version: 1`, `stepFile`, `model` (`hash`, `faces`, `edges`, `bounds` as [R241]),
     `activeSetupName`, `plan` (`name`, optional `material`, `stockNote`, `notes`, `stock`, `setups`,

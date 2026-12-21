@@ -31,6 +31,12 @@ import {
   StepSource, traceEdgeContour,
 } from '../../step/stepModel';
 import {parseStepBytes} from '../../step/occtLoader';
+import {applyModelEdits} from '../../step/occtEditLoader';
+import type {EngineResult} from '../../step/occtEditEngine';
+import {
+  alignEdgeIds, conflictedStepPath, describeEdit, editCountLabel, EditRequest, editTarget, engineEdits, FailedEdit,
+  meshLayout, ModelEdit, readModelEdits, stripEditsBlock, withEdit, writeModelEdits,
+} from '../../step/modelEdits';
 import {buildMeasureItems, describeMeasurement, setupFrame} from '../../step/stepMeasure';
 import {SelectionSnapshot, StepViewer3D, StepViewName, StockSolidMesh} from '../../step/stepViewer3d';
 import {
@@ -50,7 +56,7 @@ import {numberButton} from './common';
 import {originRefOverlay, originRefsBlock, referencedAxes} from './originRefsCard';
 import {publishActiveCamSetup} from '../../cam/activeCamSetup';
 import {describeHolding, holdingError, jawBoxesModel} from '../../cam/camHolding';
-import {NumpadType} from '../numpad';
+import {Numpad, NumpadType} from '../numpad';
 import {
   buildContourRequests, CamGenerateOpResult, generateContourGCode,
   mismatchedProgramTools, opContextOps, OpSimOutcome, ProgramToolMismatch, programToolsFromRequests, requestKey,
@@ -208,6 +214,16 @@ export class StepPanel {
   private fileTarget: PlanFileTarget = {kind: 'none'}
   private fileSource?: { fileName: string, source: StepSource, sourcePath?: string, rev?: string, bytes: Uint8Array }
   private planFile?: PlanFileSaver
+  /**
+   * The model as exported, before model edits ([R251]); `model` is it with the edits applied. The
+   * edit list as stored in the STEP file ([R252]), the stored edits the shown model lacks ([R253]),
+   * and the saver of the STEP file's edit block.
+   */
+  private baseModel?: StepModel
+  private edits: ModelEdit[] = []
+  private failedEdits: FailedEdit[] = []
+  private editsBusy = false
+  private stepSaver?: PlanFileSaver
   /** The current plan file's bytes (built lazily); undefined while the file has no plan ([R240]). */
   private planBytes?: () => Uint8Array
   private restoredLastSession = false
@@ -502,6 +518,9 @@ export class StepPanel {
     this.startSolids.clear();
     this.startSolidShown = undefined;
     this.model = undefined;
+    this.baseModel = undefined;
+    this.edits = [];
+    this.failedEdits = [];
     this.stepBytes = undefined;
     this.fileTarget = {kind: 'none'};
     this.fileSource = undefined;
@@ -612,7 +631,7 @@ export class StepPanel {
     const bridge = getStepFileBridge();
     const pathPromise: Promise<string> = bridge?.grantFile ? bridge.grantFile(file).catch(() => '') : Promise.resolve('');
     // a pending save of the current file is written before any file is read again
-    const flushed = this.planFile?.flush('close') ?? Promise.resolve();
+    const flushed = Promise.all([this.planFile?.flush('close'), this.stepSaver?.flush('close')]);
     return Promise.all([readFileBytes(flushed.then(() => file)), pathPromise])
         .then(async ([bytes, path]) => {
           const planFile = path ? await readLocalPlanFile(path)
@@ -631,7 +650,7 @@ export class StepPanel {
     this.restoredLastSession = true;
     const token = ++this.loadToken;
     this.startLoading(`Downloading ${file.name}\u2026`);
-    const flushed = this.planFile?.flush('close') ?? Promise.resolve();
+    const flushed = Promise.all([this.planFile?.flush('close'), this.stepSaver?.flush('close')]);
     return flushed
         .then(() => fetch(serverUrl(`/SD${encodePath(file.path)}`), {cache: 'no-store'}))
         .then(res => {
@@ -657,7 +676,7 @@ export class StepPanel {
     this.restoredLastSession = true;
     const token = ++this.loadToken;
     this.startLoading(`Downloading ${entry.name}\u2026`);
-    const flushed = this.planFile?.flush('close') ?? Promise.resolve();
+    const flushed = Promise.all([this.planFile?.flush('close'), this.stepSaver?.flush('close')]);
     return flushed
         .then(() => dropbox.download(entry.path))
         .then(async d => this.parseAndDisplay(token, d.bytes, d.name, 'dropbox', d.path,
@@ -693,8 +712,11 @@ export class StepPanel {
         if (token != this.loadToken) return;
         if (freshPlan) planFile = {path: planFile.path, bytes: freshPlan.bytes, rev: freshPlan.rev, known: contentHash(freshPlan.bytes)};
       }
+      // the STEP file as last read or written, and whether its edit block still has to be saved ([R252])
+      const stepPending = session.stepPending === true && bytes === session.bytes;
+      const stepKnown = bytes !== session.bytes ? contentHash(bytes) : session.stepKnown ?? (stepPending ? undefined : contentHash(bytes));
       await this.parseAndDisplay(token, bytes, session.fileName, session.source, session.sourcePath,
-          {fromRestore: true, pendingSave: session.pendingSave === true, rev, planFile});
+          {fromRestore: true, pendingSave: session.pendingSave === true, rev, planFile, stepPending, stepKnown});
     } catch {
       if (token == this.loadToken) {
         this.loading = false;
@@ -721,7 +743,10 @@ export class StepPanel {
       fileName: string,
       source: StepSource,
       sourcePath?: string,
-      opts: { fromRestore?: boolean, pendingSave?: boolean, rev?: string, planFile?: PlanFileSource } = {},
+      opts: {
+        fromRestore?: boolean, pendingSave?: boolean, rev?: string, planFile?: PlanFileSource,
+        stepPending?: boolean, stepKnown?: string
+      } = {},
   ) {
     if (token != this.loadToken) {
       return;
@@ -729,17 +754,38 @@ export class StepPanel {
     if (bytes.byteLength == 0) {
       throw new Error('STEP file is empty');
     }
-    // the model's identity and every FreeCAD request ignore a legacy CAM block ([R137])
-    const geometry = stripCamBlock(bytes);
-    const raw = await parseStepBytes(geometry, status => {
+    // the model's identity ignores a legacy CAM block and the model edit block ([R137], [R252])
+    const geometry = stripCamBlock(stripEditsBlock(bytes));
+    const onStatus = (status: string) => {
       if (token == this.loadToken) {
         this.loadingEl.textContent = status;
       }
-    });
+    };
+    const raw = await parseStepBytes(geometry, onStatus);
     if (token != this.loadToken) {
       return;
     }
-    const model = buildStepModel(raw, fileName, source, sourcePath);
+    const base = buildStepModel(raw, fileName, source, sourcePath);
+    // stored model edits are applied before the plan file is read ([R253])
+    let model = base;
+    let edits: ModelEdit[] = [];
+    let failedEdits: FailedEdit[] = [];
+    const stored = readModelEdits(bytes);
+    if (stored.status == 'invalid') {
+      messages.warning(`${fileName}: model edits not applied: ${stored.reason}`);
+    } else if (stored.status == 'ok' && stored.edits.length) {
+      edits = stored.edits;
+      onStatus('Applying model edits\u2026');
+      const applied = await this.computeEdited(geometry, base, edits, onStatus);
+      if (token != this.loadToken) {
+        return;
+      }
+      model = applied.model;
+      failedEdits = applied.failed;
+      if (failedEdits.length) {
+        messages.warning(`${fileName}: ${failedEdits.length} model ${failedEdits.length == 1 ? 'edit' : 'edits'} not applied: ${failedEdits[0].reason}`);
+      }
+    }
     const planSrc = opts.planFile ?? {};
     const planName = planFileName(planSrc.path ?? fileName);
     // the plan file wins over a legacy block in the STEP file ([R242], [R244])
@@ -791,8 +837,19 @@ export class StepPanel {
     ++this.cycleTimeToken;
     this.exitOpSimulation(true);
     this.model = model;
+    this.baseModel = base;
+    this.edits = edits;
+    this.failedEdits = failedEdits;
     this.stepBytes = geometry;
     this.fileSource = {fileName, source, sourcePath, bytes, ...(opts.rev ? {rev: opts.rev} : {})};
+    // the STEP file is written only for its edit block, by the plan file's rules ([R252])
+    this.stepSaver = new PlanFileSaver(stepEditsFileIo, stepFileTargetFor(source, sourcePath, opts.rev), fileName, {
+      known: opts.fromRestore ? opts.stepKnown : contentHash(bytes),
+      pending: !!opts.stepPending,
+      build: () => bytes,
+      what: 'model edits',
+      conflictPath: conflictedStepPath,
+    });
     this.fileTarget = planFileTargetFor(source, planSrc.path, planSrc.rev);
     const initial = planSrc.bytes && loaded && !migrate ? planSrc.bytes : undefined;
     this.planBytes = initial ? () => initial : undefined;
@@ -902,14 +959,20 @@ export class StepPanel {
     const src = this.fileSource;
     if (!src) return Promise.resolve();
     const t = this.planFile?.target ?? this.fileTarget;
+    const st = this.stepSaver?.target;
+    const stepKnown = this.stepSaver?.knownContent;
+    // the STEP file's latest Dropbox rev after an edit block upload ([R177], [R252])
+    const rev = st?.kind == 'dropbox' && st.rev ? st.rev : src.rev;
     const planBytes = this.planBytes?.();
     const known = this.planFile?.knownContent;
     return saveLastCamSession({
       fileName: src.fileName,
       source: src.source,
       ...(src.sourcePath ? {sourcePath: src.sourcePath} : {}),
-      ...(src.source == 'dropbox' && src.rev ? {rev: src.rev} : {}),
+      ...(src.source == 'dropbox' && rev ? {rev} : {}),
       pendingSave: (t.kind == 'sd' || t.kind == 'dropbox') && !!this.planFile?.pending,
+      ...(stepKnown != undefined ? {stepKnown} : {}),
+      ...(this.stepSaver?.pending ? {stepPending: true} : {}),
       bytes: src.bytes,
       ...(planBytes ? {planText: utf8Decode(planBytes)} : {}),
       ...(t.kind != 'none' ? {planPath: t.path} : {}),
@@ -920,34 +983,192 @@ export class StepPanel {
 
   /** The file is closed (Clear, another file): its pending save is written now or when allowed ([R141]). */
   private closePlanFile() {
-    const saver = this.planFile;
-    if (!saver) return;
+    for (const saver of [this.planFile, this.stepSaver]) {
+      if (saver) void saver.flush('close').finally(() => saver.dispose());
+    }
     this.planFile = undefined;
-    void saver.flush('close').finally(() => saver.dispose());
+    this.stepSaver = undefined;
   }
 
   /** Electron is closing the window ([R143]): save the plan and the session copy first. */
   private async flushBeforeQuit(): Promise<void> {
     try {
-      await this.planFile?.flush('quit');
+      await Promise.all([this.planFile?.flush('quit'), this.stepSaver?.flush('quit')]);
     } finally {
       await this.saveSessionNow();
     }
   }
 
-  /** Downloads the current plan as `<stem>.touchnc` ([R144]). */
+  /**
+   * Downloads the current plan as `<stem>.touchnc` ([R144]) and, with model edits, the STEP file with
+   * its edit block ([R255]).
+   */
   private downloadWithPlan() {
     if (!this.model) return;
-    const blob = new Blob([this.planBytesBuilder()() as BlobPart], {type: 'application/json'});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = planFileName(this.model.fileName);
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const save = (bytes: Uint8Array, name: string, type: string) => {
+      const url = URL.createObjectURL(new Blob([bytes as BlobPart], {type}));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    save(this.planBytesBuilder()(), planFileName(this.model.fileName), 'application/json');
+    if (this.edits.length && this.fileSource) save(this.fileSource.bytes, this.fileSource.fileName, 'application/step');
+  }
+
+  // ---- Model edits ([R250]-[R257])
+
+  /**
+   * The base model with `edits` applied by the edit engine ([R251]), and the edits it could not apply
+   * ([R253]): every face and edge keeps its ID, else the edits count as failed.
+   */
+  private async computeEdited(geometry: Uint8Array, base: StepModel, edits: ModelEdit[],
+                              onStatus?: (status: string) => void): Promise<{ model: StepModel, failed: FailedEdit[] }> {
+    const {engine, used, failed} = engineEdits(base, edits);
+    const order = (list: FailedEdit[]) => list.sort((a, b) =>
+        edits.findIndex(e => e.faceId == a.faceId) - edits.findIndex(e => e.faceId == b.faceId));
+    if (!engine.length) return {model: base, failed};
+    const all = (reason: string) => ({model: base, failed: order([...failed, ...used.map(u => ({faceId: u.faceId, reason}))])});
+    let r: EngineResult;
+    try {
+      r = await applyModelEdits(geometry, engine, meshLayout(base), onStatus);
+    } catch (e) {
+      return all(e instanceof Error ? e.message : String(e));
+    }
+    const engineFailed = r.failures.map(f => ({faceId: used[f.index].faceId, reason: f.reason}));
+    if (engineFailed.length == used.length) return {model: base, failed: order([...failed, ...engineFailed])};
+    try {
+      const model = alignEdgeIds(base, buildStepModel(r.result, base.fileName, base.source, base.sourcePath));
+      return {model, failed: order([...failed, ...engineFailed])};
+    } catch (e) {
+      return all(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /** The model edit list and which of its edits are applied ([R254], [R256]). */
+  modelEdits(): { edits: ModelEdit[], failed: FailedEdit[] } {
+    return {edits: [...this.edits], failed: [...this.failedEdits]};
+  }
+
+  /**
+   * Sets (or with `clear` removes) one face's model edit ([R250], [R255], [R256]): validated, applied
+   * to the original geometry with the other edits, then the model is replaced in place and the STEP
+   * file's edit block saved. A new value the engine cannot apply is refused ([M50]).
+   */
+  async setModelEdit(req: EditRequest | { faceId: number, clear: true }): Promise<{ edits: ModelEdit[] } | { error: string }> {
+    const fail = (reason: string) => {
+      const text = `Cannot edit face #${req.faceId}: ${reason}`;
+      messages.error(text);
+      return {error: text};
+    };
+    if (!this.baseModel || !this.fileSource || !this.stepBytes || this.loading) return {error: 'No STEP model is loaded.'};
+    if (machineLocked()) return fail('a program is running');
+    if (this.editsBusy) return fail('model edits are being applied');
+    const clear = 'clear' in req;
+    const next = clear ? {edits: this.edits.filter(e => e.faceId != req.faceId)} : withEdit(this.baseModel, this.edits, req);
+    if ('error' in next) return fail(next.error.replace(/\.$/, ''));
+    const token = this.loadToken;
+    const base = this.baseModel;
+    this.editsBusy = true;
+    this.renderFaceInfo();
+    this.loadingEl.textContent = 'Applying model edits\u2026';
+    try {
+      const applied = await this.computeEdited(this.stepBytes, base, next.edits);
+      if (token != this.loadToken || base != this.baseModel) return {error: 'The model was closed.'};
+      // a new value must apply, and must not stop another edit from applying
+      const newlyFailed = applied.failed.filter(f => !this.failedEdits.some(o => o.faceId == f.faceId));
+      if (!clear && newlyFailed.length) return fail(newlyFailed[0].reason);
+      this.commitEdits(next.edits, applied);
+      return {edits: [...next.edits]};
+    } finally {
+      this.editsBusy = false;
+      this.renderState();
+    }
+  }
+
+  /** Stores a new edit list: the STEP bytes, the model in place, the plan and the saves ([R255]). */
+  private commitEdits(edits: ModelEdit[], applied: { model: StepModel, failed: FailedEdit[] }) {
+    if (!this.fileSource) return;
+    this.edits = edits;
+    this.failedEdits = applied.failed;
+    const bytes = writeModelEdits(this.fileSource.bytes, edits);
+    this.fileSource = {...this.fileSource, bytes};
+    this.replaceModel(applied.model);
+    this.stepSaver?.changed(() => bytes);
+    this.persistPlan();  // the plan file gets the edited model's hash and fingerprints ([R240])
+  }
+
+  /** Shows an edited model in place of the current one: same IDs, every computed result dropped ([R255], [R247]). */
+  private replaceModel(model: StepModel) {
+    this.verifying = false;
+    ++this.verifyToken;
+    this.simCache.clear();
+    this.setupChecks.clear();
+    this.opCycleTimes.clear();
+    this.opKeyMemo.clear();
+    this.verifyMemo.clear();
+    this.startSolids.clear();
+    this.startSolidShown = undefined;
+    ++this.cycleTimeToken;
+    this.exitOpSimulation(true);
+    const faceIds = this.selectedFaces.map(f => f.id);
+    const edgeIds = this.selectedEdges.map(e => e.id);
+    this.model = model;
+    this.selectedFaces = faceIds.map(id => model.faces[id - 1]).filter(f => !!f);
+    this.selectedEdges = edgeIds.map(id => model.edges[id - 1]).filter(e => !!e);
+    const viewer = this.viewer;
+    if (viewer) {
+      viewer.setModel(model, {keepView: true});
+      this.partVisible.forEach((vis, i) => {
+        if (!vis) viewer.setPartVisible(i, false);
+      });
+      viewer.selectFaces(this.selectedFaces.map(f => f.id));
+      viewer.selectEdges(this.selectedEdges.map(e => e.id));
+      this.syncSetupOverlay();
+    }
+    this.renderState();
+    this.estimateMissingCycleTimes();
+  }
+
+  /** Opens the numpad for a face's model edit: its offset or diameter in active units ([R250]). */
+  private openEditNumpad(faceId: number) {
+    if (!this.baseModel) return;
+    const target = editTarget(this.baseModel, faceId);
+    if ('error' in target) return;
+    const inches = isInchMode();
+    const toUnits = (mm: number) => Number((inches ? mm / 25.4 : mm).toFixed(inches ? 4 : 3));
+    const current = this.edits.find(e => e.faceId == faceId);
+    const value = target.kind == 'move'
+        ? (current?.kind == 'move' ? current.offsetMm : 0)
+        : (current?.kind == 'diameter' ? current.diameterMm : target.diameterMm);
+    new Numpad(NumpadType.FLOAT, () => String(toUnits(value)), s => {
+      const v = Number(s);
+      if (!isFinite(v)) return;
+      const mm = inches ? v * 25.4 : v;
+      void this.setModelEdit(target.kind == 'move' ? {faceId, offsetMm: mm} : {faceId, diameterMm: mm});
+    });
+  }
+
+  /** The `Edits` list of the model card ([R254]). */
+  private renderEditRows(): HTMLElement[] {
+    if (!this.edits.length) return [];
+    const inches = isInchMode();
+    const unit = inches ? 'in' : 'mm';
+    const rows = this.edits.map(e => {
+      const failed = this.failedEdits.find(f => f.faceId == e.faceId);
+      const text = `Face #${e.faceId} \u00b7 ${describeEdit(e, mm => formatStepLength(mm, inches), unit)}${failed ? ' \u00b7 not applied' : ''}`;
+      const label = button(`step-edit-${e.faceId}`, text, failed ? failed.reason : `Select face #${e.faceId}`,
+          () => this.applyFaceSelection([e.faceId], 'replace', true), '', editRowLabelClass);
+      const remove = button(`step-edit-remove-${e.faceId}`, '\u00d7', `Remove the edit of face #${e.faceId}`,
+          () => void this.setModelEdit({faceId: e.faceId, clear: true}), '', miniBtnClass);
+      remove.disabled = this.editsBusy || machineLocked();
+      return panel('', editRowClass, [label, remove]);
+    });
+    return [panel('', measureSubheaderClass, 'Edits'), panel('step-edits', undefined, rows)];
   }
 
   private startLoading(status: string) {
@@ -1134,6 +1355,10 @@ export class StepPanel {
       captureViewport: view => this.viewer?.capturePngBase64(view),
       plan: this.plan,
       commitPlan: plan => this.setPlan(plan),
+      ...(this.baseModel ? {
+        modelEdits: this.modelEdits(),
+        setModelEdit: req => this.setModelEdit(req),
+      } : {}),
       activeSetupName: this.activeSetup().name,
       selectSetup: name => this.selectSetup(name),
       ...(this.model && this.stepBytes ? {
@@ -1589,7 +1814,11 @@ export class StepPanel {
     const faceLabel = `${m.faces.length} ${m.faces.length == 1 ? 'face' : 'faces'}`;
     const edgeLabel = `${m.edges.length} ${m.edges.length == 1 ? 'edge' : 'edges'}`;
 
-    this.titleEl.textContent = m.fileName;
+    this.titleEl.replaceChildren(document.createTextNode(m.fileName));
+    if (this.edits.length) {
+      // the model has edits ([R254])
+      this.titleEl.append(panel('step-edits-badge', editsBadgeClass, editCountLabel(this.edits.length)));
+    }
 
     const srcText = m.source == 'sd' ? `SD: ${m.sourcePath ?? m.fileName}`
         : m.source == 'dropbox' ? `Dropbox: ${m.sourcePath ?? m.fileName}` : 'Local file';
@@ -1604,6 +1833,7 @@ export class StepPanel {
         kvRow('Y bounds', fmtRange(m.bounds.min[1], m.bounds.max[1])),
         kvRow('Z bounds', fmtRange(m.bounds.min[2], m.bounds.max[2])),
         kvRow('Topology', `${partLabel} \u00b7 ${faceLabel} \u00b7 ${edgeLabel}`),
+        ...this.renderEditRows(),
     );
 
     this.renderSelectionViews();
@@ -1707,8 +1937,20 @@ export class StepPanel {
     const view = describeMeasurement(items, isInchMode());
     const deselectBtn = button('step-face-clear', '\u00d7', 'Clear selection',
         () => this.clearAllSelection(), '', miniBtnClass);
+    const header: HTMLElement[] = [panel('', cardHeaderClass, view.title)];
+    // one planar face or full cylinder can be edited ([R250], [R257])
+    const editable = fCount == 1 && eCount == 0 && this.baseModel ? editTarget(this.baseModel, this.selectedFaces[0].id) : undefined;
+    if (editable && !('error' in editable)) {
+      const faceId = this.selectedFaces[0].id;
+      const editBtn = button('step-face-edit', 'Edit', editable.kind == 'move'
+          ? `Move face #${faceId} along its normal (stored in the STEP file)`
+          : `Change the diameter of face #${faceId} (stored in the STEP file)`, () => this.openEditNumpad(faceId), '', miniBtnClass);
+      editBtn.disabled = this.editsBusy || this.loading || machineLocked();
+      header.push(editBtn);
+    }
+    header.push(deselectBtn);
 
-    const rows: HTMLElement[] = [panel('', cardHeaderRowClass, [panel('', cardHeaderClass, view.title), deselectBtn])];
+    const rows: HTMLElement[] = [panel('', cardHeaderRowClass, header)];
     for (const section of view.sections) {
       if (section.title) {
         rows.push(panel('', measureSubheaderClass, section.title));
@@ -2653,14 +2895,18 @@ export class StepPanel {
     const genSupported = setupOperations(this.plan, genSetup).length > 0;
     // references lost in a model change block the setup's program until set again ([R246], [M49])
     const needsReview = setupNeedsReview(this.plan, genSetup);
-    this.generateBtn.title = needsReview
+    // stored model edits the model lacks block the program ([R253], [M53])
+    const editsMissing = this.failedEdits.length > 0;
+    this.generateBtn.title = editsMissing
+        ? 'Model edits not applied: remove them before generating'
+        : needsReview
         ? `${genSetup} has references to review: set them again before generating`
         : genSupported
             ? (multiSetup ? `Generate G-code for ${genSetup} and open in Program` : 'Generate G-code and open in Program')
             : hasSupported
                 ? `${genSetup} has no supported operations to generate; select another setup`
                 : 'Add a face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to generate G-code';
-    this.generateBtn.disabled = this.generating || this.verifying || !genSupported || needsReview || !this.model || !this.stepBytes || machineLocked();
+    this.generateBtn.disabled = this.generating || this.verifying || !genSupported || needsReview || editsMissing || !this.model || !this.stepBytes || machineLocked();
   }
 
   /** Where a setup starts after the earlier setups ([R190]), warning when it falls back to the full stock. */
@@ -2779,6 +3025,7 @@ export class StepPanel {
     this.planStatus = undefined;
     this.renderPlan();
     void this.planFile?.flush('generate');  // SD files are saved on Generate, without waiting ([R141])
+    void this.stepSaver?.flush('generate');  // and the STEP file's edit block ([R252])
 
     const model = this.model;
     const start = await this.inProcessStart(this.plan, model, this.stepBytes, setupName);
@@ -2988,6 +3235,8 @@ interface StepFileBridge {
   readPlan?: (stepPath: string) => Promise<{ ok: true, path: string, text: string | null } | { ok: false, error: string }>
   /** Writes a plan file with the overwrite guard ([R140], [R243]). */
   writePlan?: (path: string, text: string, expected: string) => Promise<{ ok: true, path: string, diverted: boolean } | { ok: false, error: string }>
+  /** Writes the STEP file with its new model edit block, with the overwrite guard ([R252]). */
+  writeStep?: (path: string, bytes: Uint8Array, expected: string) => Promise<{ ok: true, path: string, diverted: boolean } | { ok: false, error: string }>
   onFlushBeforeClose?: (handler: () => Promise<void>) => void
 }
 
@@ -3117,6 +3366,24 @@ const stepPlanFileIo: PlanFileIo = {
   writeDropbox: (path, bytes, rev, signal) => dropbox.upload(path, bytes, rev, signal),
   warn: text => messages.warning(text),
   error: text => messages.error(text),
+};
+
+/** Where a loaded STEP file's model edit block is saved ([R252]): the file itself, by its source. */
+function stepFileTargetFor(source: StepSource, sourcePath?: string, rev?: string): PlanFileTarget {
+  if (source == 'sd' && sourcePath) return {kind: 'sd', path: sourcePath};
+  if (source == 'dropbox' && sourcePath) return {kind: 'dropbox', path: sourcePath, ...(rev ? {rev} : {})};
+  if (source == 'local' && sourcePath && getStepFileBridge()?.writeStep) return {kind: 'local', path: sourcePath};
+  return {kind: 'none'};
+}
+
+/** The STEP file saver's I/O: as the plan file's, but writing the STEP file through Electron ([R252]). */
+const stepEditsFileIo: PlanFileIo = {
+  ...stepPlanFileIo,
+  writeLocal: async (path, bytes, expected) => {
+    const bridge = getStepFileBridge();
+    if (!bridge?.writeStep) return {ok: false, error: 'not available'};
+    return bridge.writeStep(path, bytes, expected);
+  },
 };
 
 /** How long a restored Dropbox session waits for Dropbox before using its cached copy ([R177]). */
@@ -3604,6 +3871,35 @@ const miniBtnClass = cssClass("stepMiniBtn", css`
   font-size: 1.65rem;
   line-height: 1;
 `)
+
+const editsBadgeClass = cssClass("stepEditsBadge", css`
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 0.8em;
+  background: var(--accent, #2196f3);
+  color: #fff;
+  vertical-align: middle;
+`);
+
+const editRowClass = cssClass("stepEditRow", css`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0;
+`);
+
+const editRowLabelClass = cssClass("stepEditRowLabel", css`
+  flex: 1;
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: inherit;
+  padding: 4px 2px;
+  cursor: pointer;
+  font: inherit;
+`);
 
 const partRowClass = cssClass("stepPartRow", css`
   display: grid;

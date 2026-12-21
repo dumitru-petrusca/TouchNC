@@ -5,15 +5,15 @@
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
 | [U61] | CAM tab (main menu) | `#CAM` | [R96], [R158] |
-| [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-open-dropbox`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144], [R175], [R224] |
+| [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-open-dropbox`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144], [R175], [R224], [R255] |
 | [U82] | Dropbox file dialog | `#dropbox-dialog` (`#dropbox-refresh`, `#dropbox-up`) | [R175] |
-| [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158], [R185], [R186], [R191], [R193], [R195] |
+| [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158], [R185], [R186], [R191], [R193], [R195], [R251], [R254] |
 | [U80] | CAM simulation panel | `#step-sim-bar` | [R119], [R158], [R170], [R171] |
-| [U64] | STEP model & face inspector | `#step-setup` | [R96], [R98], [R99], [R101], [R103], [R111], [R178] |
+| [U64] | STEP model & face inspector | `#step-setup`, `#step-face-edit`, `#step-edits` | [R96], [R98], [R99], [R101], [R103], [R111], [R178], [R250], [R253], [R254], [R257] |
 | [U65] | (removed 2026-12-20: replaced by [U86]) |  |  |
 | [U68] | Setup tab: header and operation cards | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R118], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153], [R158], [R172], [R225] |
 | [U69] | CAM setup editor (expanded setup header) | `#cam-setup-pane`, `#cam-setup-holding` | [R114], [R191], [R192], [R194] |
-| [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125], [R192], [R204] |
+| [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125], [R192], [R204], [R256] |
 | [U86] | CAM setup tabs | `#cam-tab-setup-<n>`, `#cam-tab-inspect`, `#cam-setup-header`, `#cam-setup-summary`, `#cam-setup-start` | [R98], [R100], [R185], [R191], [R192], [R193], [R194], [R204], [R205], [R206] |
 | [U87] | Stock button & dialog | `#step-stock`, `#cam-stock-dialog`, `#cam-stock-dialog-close` | [R114], [R188], [R195] |
 
@@ -129,15 +129,15 @@
   - [E38] ([R100]): with `Gemini API Key` empty, [U66] shows the Preferences prompt; with a key set,
     sending a question calls `POST /v1/interactions` with `x-goog-api-key` and escapes `<script>` in
     rendered Markdown.
-- [R101] The CAM agent exposes 28 internal tools capped at `20` calls per question: inspection
+- [R101] The CAM agent exposes 30 internal tools capped at `20` calls per question: inspection
   (`get_model_summary`, `list_faces`, `get_face_details`, `list_edges`, `get_edge_details`,
   `measure_distance`, `get_machine_context`, `get_tool_table`), viewport/selection control
   (`select_faces`, `select_edges`, `clear_selection`, `set_view`, `capture_viewport` returning a PNG
   snapshot without changing the on-screen view), tool-table editing (`add_tool`, `update_tool`,
   [R105]), machining planning (`get_plan`, `set_plan`, `update_plan_info`, `add_operation`,
   `update_operation`, `remove_operation`, `move_operation`, [R107]), stock and setup editing
-  (`set_stock`, [R196]; `get_setups`, `set_setup`, `set_origin`, `remove_setup`, [R112]) and operation verification
-  (`simulate_operations`, [R123]). Selection tools immediately highlight the 1-based B-rep
+  (`set_stock`, [R196]; `get_setups`, `set_setup`, `set_origin`, `remove_setup`, [R112]), operation verification
+  (`simulate_operations`, [R123]) and model edits (`get_model_edits`, `edit_model`, [R256]). Selection tools immediately highlight the 1-based B-rep
   faces/edges in [U63] and sync [U64].
   - [E39] ([R101]): asking the agent to select the curved face or circular edges of
     `rounded-cube.step` calls `list_faces`/`list_edges` then `select_faces`/`select_edges` and
@@ -648,7 +648,7 @@
   SD card or Dropbox), holding the format version, the STEP file name, the model hash and the
   fingerprints of [R241], the plan with its active setup (setups, stock, origins, holding,
   operations) and, per tool-table slot the operations use, the slot number, name and every [R122]
-  parameter. TouchNC never writes the STEP file.
+  parameter. The STEP file itself is written only for its model edit block ([R252]).
   Timing: when each source saves ([R140], [R141], [R176]).
   Order: the [R120] session copy is refreshed first.
   Overlap: changes during a write schedule one more; identical content is not written again.
@@ -728,8 +728,8 @@
 - [R136] (removed 2026-12-20: replaced by [R240])
 - [E72] (removed 2026-12-20: replaced by [E190])
 - [R137] The model identity ignores the CAM block: the [R120] fingerprint and the model that
-  toolpaths are generated from use the STEP bytes with every CAM block stripped, so saving a plan
-  never changes the model's identity, its generated programs or the [R133] request keys.
+  toolpaths are generated from use the STEP bytes with every CAM block and the model edit block
+  ([R252]) stripped (edits are applied from the block, [R253]), so saving a plan never changes the model's identity, its generated programs or the [R133] request keys.
   - [E73] ([R137]): `occt-import-js` loads a STEP file with a 100 KB CAM block exactly like the file
     without it (same meshes, face count and size), with the same fingerprint, and a contour plan
     generated from either file gives the same program byte for byte.
@@ -834,3 +834,98 @@
   final `END-ISO-10303-21;` is not a CAM block; loading a file writes its plan file only when [R139]
   renumbered its plan, [R244] migrates a legacy plan or [R247] re-matched it; plan files of other
   STEP files in the folder are never read or written.
+
+### CAM model edits
+- [R250] In `Inspect`, when exactly one face is selected and it is planar or a full cylinder
+  (`Hole`/`Boss`, [R178]), the details card shows `Edit` (`#step-face-edit`). It opens the numpad
+  ([R38]) prefilled with the face's current offset along its outward normal (planar, `0` when not
+  edited; `+` adds material, `−` removes) or its current diameter (cylinder), in active units. `Set`
+  stores the face's edit ([R251]); the original value (offset `0`, the original diameter) removes
+  it. One edit per face; a new value replaces it. Offsets are limited to `±100 mm` and diameters to
+  more than `0` and at most `10000 mm`; other values are refused with [M50].
+  Overlap: `Edit` is disabled while {ProgramLocked}, while edits are being applied or a model loads.
+  - [E200] ([R250], [R254]): on `plate-hole-boss.step` selecting top face `#3`, tapping `Edit` and
+    typing `0.5` makes the model `30.00 × 20.00 × 15.00 mm` with face `#3` at `Z = 10.50`, the badge
+    `1 edit` and the row `Face #3 · Move +0.50 mm`; hole `#8` set to `6.6` adds
+    `Face #8 · Ø6.60 mm (was Ø6.00)` and `2 edits`; an edge, a curved face or two faces show no
+    `Edit`.
+- [R251] Edits are applied to the original geometry in list order with full OpenCascade ([D17]): a
+  planar face moves by adding (outward) or removing (inward) the volume it sweeps along its normal;
+  a full cylinder takes its new diameter by adding or removing the tube between the old and new
+  radius over its axial extent. Every face and edge keeps its ID (a face an edit splits stays one
+  face), and the model is re-tessellated for [U63] and every CAM computation. An edit is refused
+  with [M50] when its result would add, remove or merge a face or edge (e.g. a neighbour not
+  perpendicular to the moved face, a fillet tangent to it), changes the volume by other than the
+  swept volume, splits the solid or is not a valid solid.
+  Timing: the edit engine (`replicad-opencascadejs`, ~23 MB WASM) loads only when an opened STEP
+  file has edits or the first edit is made, never at startup ([N1]); it runs in a Web Worker
+  (main-thread fallback) and stays loaded.
+  Order: engine asset lookup tries Electron IPC ([C3]), same-origin `/occt/`, then jsDelivr CDN.
+  Overlap: one apply at a time; a newer load or `Clear` discards a result still being computed.
+  Failure: an engine that cannot load leaves stored edits not applied ([R253]) and refuses a new
+  edit with [M50].
+  - [E201] ([R251]): `plate-hole-boss.step` is a `30 × 20 × 10 mm` block with a `Ø6` through hole
+    (face `#8`) and a `Ø8 × 5 mm` boss (face `#7`) on top face `#3`; moving `#3` `+0.5 mm` adds
+    `0.5 ×` its area to the volume and keeps its 9 faces and 18 edges under their IDs, the walls
+    `10.5 mm` high and the boss `0.5 mm` shorter.
+  - [E202] ([R251]): hole `#8` set to `Ø6.6` and boss `#7` to `Ø7` change the volume by the two
+    tubes; after a `+0.5 mm` move of `#3`, the widened hole reaches `Z10.5`.
+  - [E203] ([R251]): hole `#8` set to `Ø5` and `+X` face `#6` moved `−2 mm` add the `Ø5`–`Ø6` tube
+    and remove `400 mm³`.
+  - [E204] ([R251], [M50]): on `rounded-cube.step` moving top face `#6` (tangent to the `R5` arc) is
+    refused (`the edit would add a face …`); moving the plate's face `#1` `−31 mm` (through the
+    part) is refused; on `Cube 10x10.stp` face `#4` `+0.5 mm` gives `10.00 × 10.00 × 10.50 mm`, 6
+    faces.
+- [R252] The edit list is stored in the STEP file as one comment block right after its last
+  `ENDSEC;` ([C7]); no other byte changes and removing the last edit removes the block, so the
+  original geometry stays as exported. Re-exporting the model from CAD replaces the file and its
+  edits vanish ([D17]). The STEP file is written only for this block, by the plan file's rules: from
+  this computer (Electron) `2 s` after the last edit change and on close ([R140]); on the SD card on
+  close and on `Generate G-code`, only while `Idle`, `Alarm` or `Sleep` ([R141]); on Dropbox `2 s`
+  after the change, rev-checked ([R176], [R177]). A STEP file changed elsewhere since TouchNC read
+  or wrote it is never replaced ([R243]): the edited copy goes to `<stem> (conflicted copy).<ext>`
+  (Dropbox: its renamed copy) and [M51] is logged once.
+  Timing: no message while saving or after a successful save.
+  Order: the session copy ([R120]) holds the STEP bytes with the block before the save starts.
+  Overlap: changes during a write schedule one more; identical content is not written again.
+  Failure: [M54]; the save stays pending (SD: next close or generate; Dropbox: retried, [R177]).
+  - [E205] ([R252], [C7]): `/CAM/Body.STEP` with edits on faces `#3` and `#8` is written with
+    `/* TOUCHNC-EDITS v1` after its last `ENDSEC;` and is otherwise byte for byte the original;
+    removing both edits writes the original bytes again.
+  - [E206] ([R252], [M51]): `Body.STEP` is re-exported from CAD after it was opened; the next edit
+    save leaves it alone, writes `Body (conflicted copy).STEP` and logs
+    `Body.STEP changed on disk; model edits saved to Body (conflicted copy).STEP`.
+- [R253] Opening a STEP file with an edit block applies its edits before its plan file is read
+  ([R242]), so the plan's model hash and references match the edited model ([R245]); the model
+  identity ignores the block ([R137]). Edits that cannot be applied (the engine does not load, the
+  face under the ID is not the face the edit was made on, or [R251] refuses it) are listed as
+  `not applied` with the reason, [M52] is logged, the model shows without them, and
+  `Generate G-code` is disabled with [M53] until they are removed. A malformed block logs [M52] and
+  is ignored (no edits; the next edit replaces it).
+  - [E207] ([R253], [M52], [M53]): `plate-hole-boss.step` with a stored move of face `#3` whose
+    stored area is `999 mm²` opens unedited, lists `Face #3 · Move +0.50 mm · not applied`, logs
+    `plate-hole-boss.step: 1 model edit not applied: face #3 is not the face the edit was made on`
+    and keeps Generate disabled until the edit is removed.
+- [R254] With edits, the viewport title shows a badge `<n> edits` (`#step-edits-badge`, `1 edit`)
+  after the file name, and the `Inspect` model card lists them under `Edits` (`#step-edits`), one
+  row per edit in list order: `Face #<n> · Move +0.50 mm` or `Face #<n> · Ø6.60 mm (was Ø6.00)` in
+  active units, plus `· not applied` ([R253]). Tapping a row selects its face; its `×`
+  (`#step-edit-remove-<n>`) removes the edit and applies the rest.
+- [R255] Every change of the edit list replaces the model in place (same IDs: selection, plan,
+  setups and references stay), drops every result computed for the previous model as [R247], saves
+  the plan file with the edited model's hash and fingerprints ([R240]), schedules the STEP save
+  ([R252]) and refreshes the session copy ([R120]). When the STEP file cannot be written (a file of
+  this device in a plain browser), `Download` ([R144]) also downloads it with its edit block.
+- [R256] The CAM agent reads edits with `get_model_edits` (each edit's face, kind, value, original
+  value and whether it is applied) and sets them with `edit_model` (`faceId` and `offsetMm`,
+  `diameterMm` or `clear: true`) like `Edit`, without confirmation; the tool description says the
+  edit is kept in the STEP file and how to undo it. Invalid calls (unknown face, wrong kind, out of
+  range, refused by [R251]) return `{ error }` and change nothing. The context summary lists
+  `Model edits: Face #8 Ø6.60 mm; …`.
+  - [E208] ([R256]): on `plate-hole-boss.step`, `edit_model {faceId: 8, diameterMm: 6.6}` returns
+    `status: "applied"` with the edit list and `get_model_edits` lists it;
+    `{faceId: 8, offsetMm: 1}` and `{faceId: 99, diameterMm: 5}` return `{ error }`;
+    `{faceId: 8, clear: true}` removes it.
+- [R257] Otherwise: edges, curved faces, partial cylinders (arcs, fillets) and several selected
+  faces show no `Edit`; edits need a loaded model; a STEP file without edits is never written and
+  never loads the edit engine.

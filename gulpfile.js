@@ -131,6 +131,11 @@ function occt(cb) {
   for (const name of ['occt-import-js.js', 'occt-import-js.wasm']) {
     fs.copyFileSync(path.join(srcDir, name), path.join(dstDir, name));
   }
+  // the model edit engine (full OpenCascade), loaded only for STEP files with model edits ([R251])
+  const editDir = path.join('node_modules', 'replicad-opencascadejs', 'dist');
+  for (const name of ['replicad_single.js', 'replicad_single.wasm']) {
+    fs.copyFileSync(path.join(editDir, name), path.join(dstDir, name));
+  }
   cb();
 }
 

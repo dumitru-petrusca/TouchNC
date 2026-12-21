@@ -361,7 +361,8 @@ export class StepViewer3D implements SimViewer {
 
   // ------------------------------------------------------------------ content
 
-  setModel(model: StepModel | undefined) {
+  /** Shows `model`; `keepView` keeps the camera (an edited model in place of the same one, [R255]). */
+  setModel(model: StepModel | undefined, opts: { keepView?: boolean } = {}) {
     this.setSimulatedStock(undefined);
     this.clearHighlights();
     this.setHoveredEdge(undefined);
@@ -388,7 +389,8 @@ export class StepViewer3D implements SimViewer {
           this.modelGroup.add(visual.edges);
         }
       }
-      this.setView('iso');
+      if (opts.keepView) this.render();
+      else this.setView('iso');
     } else {
       this.clearSetupOverlay();
       this.render();
