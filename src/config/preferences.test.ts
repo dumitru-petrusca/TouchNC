@@ -7,6 +7,7 @@ jest.mock('../messages/messages', () => ({messages: {warning: jest.fn(), info: j
 import {sendHttpRequest, writeFile} from '../http/http';
 import {messages} from '../messages/messages';
 import {themeChannel} from '../events/eventbus';
+import {groupName} from './settings';
 import {
   CONNECTION_MONITORING, ConnectionMonitoring, DEFAULT_GEMINI_MODEL, DROPBOX_APP_KEY,
   DROPBOX_REFRESH_TOKEN, DEFAULT_TAB, FEEDBACK, FeedbackMode,
@@ -48,7 +49,7 @@ describe('preferences before loading', () => {
 });
 
 describe('loading preferences', () => {
-  test('when touchnc.json cannot be read: a warning and the defaults', async () => {
+  test('[R78] when touchnc.json cannot be read: a warning and the defaults', async () => {
     send.mockReturnValue(Promise.reject('404'));
     await preferences.reload();
     expect(send).toHaveBeenCalledWith('touchnc.json');
@@ -68,10 +69,21 @@ describe('loading preferences', () => {
     expect(preferences.geminiModel()).toBe(DEFAULT_GEMINI_MODEL);
     expect(preferences.geminiThinkingLevel()).toBe('medium');
     expect(preferences.getDisplayGroups().map(g => g.path))
-        .toEqual(['/basic', '/reporting', '/connection/recovery', '/tool_length_offset', '/jog_rates', '/ai', '/dropbox',
+        .toEqual(['/basic', '/reporting', '/connection/recovery', '/tool_length_offset', '/jogging', '/ai', '/dropbox',
           '/dropbox_auth']);
     expect(preferences.dropboxAppKey()).toBe('');
     expect(preferences.dropboxRefreshToken()).toBe('');
+  });
+
+  test('[R79] Jogging contains Show Jog Bar followed by all five rates, with no duplicate in Basic', async () => {
+    send.mockResolvedValue('{}');
+    await preferences.reload();
+    const groups = preferences.getDisplayGroups();
+    const jogging = groups.find(g => groupName(g.path).trim() == 'Jogging')!;
+    expect(jogging.expandSettings().map(s => s.name)).toEqual([
+      SHOW_JOG_BAR, 'Rate 1 (%)', 'Rate 2 (%)', 'Rate 3 (%)', 'Rate 4 (%)', 'Rate 5 (%)',
+    ]);
+    expect(groups.find(g => g.path == '/basic')!.expandSettings().map(s => s.name)).not.toContain(SHOW_JOG_BAR);
   });
 
   test('invalid JSON also falls back to the defaults', async () => {

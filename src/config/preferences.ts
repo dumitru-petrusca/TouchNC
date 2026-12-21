@@ -264,21 +264,12 @@ class Preferences extends Settings {
 }
 
 function createJoggingSettings(js: any): SettingGroup {
-  if (KEYBOARD_JOGGING_ONLY) {
-    return new SettingGroup("/jog_rates", SettingAttr.VIRTUAL, [
-      float_(JOG_RATE_1, js[JOG_RATE_1], 0, 100),
-      float_(JOG_RATE_2, js[JOG_RATE_2], 0, 100),
-      float_(JOG_RATE_3, js[JOG_RATE_3], 0, 100),
-      float_(JOG_RATE_4, js[JOG_RATE_4], 0, 100),
-      float_(JOG_RATE_5, js[JOG_RATE_5], 0, 100),
-    ])
-  } else {
-    return new SettingGroup("/jog_rates", SettingAttr.VIRTUAL, [
-      float_(JOG_RATE_1, js[JOG_RATE_1], 0, 100),
-      float_(JOG_RATE_2, js[JOG_RATE_2], 0, 100),
-      float_(JOG_RATE_3, js[JOG_RATE_3], 0, 100),
-    ])
-  }
+  const rates = [JOG_RATE_1, JOG_RATE_2, JOG_RATE_3];
+  if (KEYBOARD_JOGGING_ONLY) rates.push(JOG_RATE_4, JOG_RATE_5);
+  return new SettingGroup("/jogging", SettingAttr.VIRTUAL, [
+    bool_(SHOW_JOG_BAR, Boolean(js[SHOW_JOG_BAR])),
+    ...rates.map(rate => float_(rate, js[rate], 0, 100)),
+  ]);
 }
 
 function createSettings(js: any) {
@@ -288,7 +279,6 @@ function createSettings(js: any) {
       select_(DEFAULT_TAB, js[DEFAULT_TAB], [TAB_MANUAL, TAB_PROGRAM]),
       select_(FEEDBACK, js[FEEDBACK], ["None", "Audio", "Tactile", "Visual"]),
       select_(THEME, js[THEME], THEMES),
-      bool_(SHOW_JOG_BAR, Boolean(js[SHOW_JOG_BAR])),
     ]),
     new SettingGroup("/reporting", SettingAttr.VIRTUAL, [
       select_(REPORT_TYPE, js[REPORT_TYPE], ["None", "Auto", "Polling"]),

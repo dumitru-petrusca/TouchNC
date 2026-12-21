@@ -89,9 +89,9 @@
   immediately in auto-save mode: while connected by writing the serialized JSON to `POST /files`
   (`touchnc.json`) ([C1], [T1]) and refreshing the cache, while not connected into the cache only
   ([R222]). Changing `Theme` immediately updates `document.documentElement.dataset.theme`, persists
-  `localStorage['touchnc.theme']`, and notifies themed views (including the 3D viewer background);
-  toggling `Show Jog Bar` immediately shows or hides the jog-rate strip on `Manual` and `Tools`
-  ([R24]).
+  `localStorage['touchnc.theme']`, and notifies themed views (including the 3D viewer background).
+  `Jogging` groups `Show Jog Bar` above `Rate 1 (%)`–`Rate 5 (%)`. Toggling `Show Jog Bar`
+  immediately shows or hides the jog-rate strip on `Manual` and `Tools` ([R24]).
   Timing: immediate HTTP `POST /files` (or cache write offline) per field change.
   Order: value updates, writes `touchnc.json`, and reverts on failure.
   Overlap: disabled while {ProgramLocked}.
