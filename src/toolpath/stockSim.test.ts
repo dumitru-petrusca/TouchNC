@@ -23,7 +23,8 @@ jest.mock('manifold-3d', () => {
 });
 
 import {Coordinate} from '../events/eventbus';
-import {buildModel, Move, MoveKind, Tool} from './gcodeModel';
+import {formatHolderComment, getPredefinedHolder} from '../machine/toolHolders';
+import {buildModel, Move, MoveKind, setToolHolderFallback, Tool} from './gcodeModel';
 import {StockBox, stockVolume} from './stockBox';
 import {footprints, loadManifold, simulateStock, simulateStockWith, SimOptions, STOCK_COLORS, tipSlices} from './stockSim';
 
@@ -602,4 +603,131 @@ describe('layers from a starting solid ([R198])', () => {
       inset.delete();
     }
   }, 60_000);
+});
+
+describe('[R262] tool holder collision detection in stockSim ([M56])', () => {
+  const DEEP_STOCK: StockBox = {x0: -40, y0: -25, x1: 40, y1: 25, top: 0, bottom: -30};
+  const ER32 = getPredefinedHolder('er32')!;
+  const CHUCK13 = getPredefinedHolder('chuck-13')!;
+  const er32Comment = formatHolderComment(ER32.segments);
+  const chuck13Comment = formatHolderComment(CHUCK13.segments);
+
+  test('[E213] [R262] [M56] ER32 holder with 15 mm stickout cutting 18 mm deep hits remaining stock; 30 mm stickout clears', async () => {
+    const shortGcode = [
+      `(TOOL T1 TYPE=FLAT D=6.35 FL=12 SO=15 HOLDER=${er32Comment})`,
+      'G0 X-10 Y0 Z5',
+      'G1 Z-18 F200',
+      'G1 X10 F500',
+      'G0 Z5',
+    ].join('\n');
+    const shortMesh = await simulateStock(buildModel(shortGcode, new Coordinate(0, 0, 10)), DEEP_STOCK);
+    expect(shortMesh.issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        message: 'T1 holder hits the stock above its 15.00 mm stickout',
+        lines: expect.arrayContaining([3, 4]),
+      }),
+    ]));
+
+    const longGcode = shortGcode.replace('SO=15', 'SO=30');
+    const longMesh = await simulateStock(buildModel(longGcode, new Coordinate(0, 0, 10)), DEEP_STOCK);
+    const holderIssues = (longMesh.issues ?? []).filter(i => i.message.includes('holder hits'));
+    expect(holderIssues).toEqual([]);
+  });
+
+  test('[R262] [M56] rapid move (G0) whose holder dips into remaining stock is detected', async () => {
+    // Cut down to Z=-18 at X=-50 (outside stock x0=-40), then G0 rapid horizontally to X=-20 at Z=-18:
+    // cutter enters stock AND ER32 nut (R=25, bottom Z=-3) slams into stock top!
+    const gcode = [
+      `(TOOL T1 TYPE=FLAT D=6.35 SO=15 HOLDER=${er32Comment})`,
+      'G0 X-70 Y0 Z5',
+      'G0 Z-18',
+      'G0 X-20 Y0',
+      'G0 Z5',
+    ].join('\n');
+    const mesh = await simulateStock(buildModel(gcode, new Coordinate(0, 0, 10)), DEEP_STOCK);
+    expect(mesh.issues).toEqual([
+      {message: 'T1 holder hits the stock above its 15.00 mm stickout', lines: [4, 5]},
+    ]);
+  });
+
+  test('[R262] [M56] tapered Drill chuck 13mm clears pocket wall at narrow nose and hits at wider upper sleeve', async () => {
+    // T1 clears a Ø38 pocket centered at (0, 0) down to Z=-25 (wall at R=19 mm)
+    const clearPocket = [
+      '(TOOL T1 TYPE=FLAT D=38)',
+      'G0 X0 Y0 Z5',
+      'G1 Z-25 F200',
+      'G0 Z5',
+    ].join('\n');
+    // T2 with Drill chuck 13mm (SO=10: nose Ø22->34 over 12 mm -> R=11..17 < 19; sleeve Ø43 -> R=21.5 > 19)
+    const shallowT2 = [
+      clearPocket,
+      `(TOOL T2 TYPE=FLAT D=6 SO=10 HOLDER=${chuck13Comment})`,
+      'G0 X0 Y0 Z5',
+      'G1 Z-18 F200',  // nose Z=-8..+4 (<19), sleeve Z=+4..+49 (above stock) -> clears!
+      'G0 Z5',
+    ].join('\n');
+    const shallowMesh = await simulateStock(buildModel(shallowT2, new Coordinate(0, 0, 10)), DEEP_STOCK);
+    expect(shallowMesh.issues).toEqual([]);
+
+    const deepT2 = [
+      clearPocket,
+      `(TOOL T2 TYPE=FLAT D=6 SO=10 HOLDER=${chuck13Comment})`,
+      'G0 X0 Y0 Z5',
+      'G1 Z-25 F200',  // sleeve dips to Z = -25 + 22 = -3 < 0 -> hits R=19 pocket rim!
+      'G0 Z5',
+    ].join('\n');
+    const deepMesh = await simulateStock(buildModel(deepT2, new Coordinate(0, 0, 10)), DEEP_STOCK);
+    expect(deepMesh.issues).toEqual([
+      {message: 'T2 holder hits the stock above its 10.00 mm stickout', lines: [7, 8]},
+    ]);
+  });
+
+  test('[E213] [R262] [M56] starting solid (stepped/tilted in-process stock): ER32 hits raised corner at 15 mm stickout and clears at 30 mm', async () => {
+    const wasm = await loadManifold();
+    // Stepped starting solid: low base [-40..40, -25..25, -30..-18] + raised corner [10..40, -25..25, -18..0]
+    const base = wasm.Manifold.cube([80, 50, 12]).translate([-40, -25, -30]);
+    const raised = wasm.Manifold.cube([30, 50, 18]).translate([10, -25, -18]);
+    const startSolid = wasm.Manifold.union([base, raised]);
+    base.delete();
+    raised.delete();
+    try {
+      // Cut at X=-5, Z=-18 (cutter R=3.175 is 11.8 mm away from raised corner at X=10, cutting air/skimming base)
+      const shortGcode = [
+        `(TOOL T1 TYPE=FLAT D=6.35 SO=15 HOLDER=${er32Comment})`,
+        'G0 X-5 Y-10 Z5',
+        'G1 Z-18 F200',
+        'G1 Y10 F500',
+        'G0 Z5',
+      ].join('\n');
+      const shortRes = simulateStockWith(wasm, buildModel(shortGcode, new Coordinate(0, 0, 10)), DEEP_STOCK, {start: startSolid});
+      expect(shortRes.issues).toEqual([
+        {message: 'T1 holder hits the stock above its 15.00 mm stickout', lines: [3, 4, 5]},
+      ]);
+
+      const longGcode = shortGcode.replace('SO=15', 'SO=30');
+      const longRes = simulateStockWith(wasm, buildModel(longGcode, new Coordinate(0, 0, 10)), DEEP_STOCK, {start: startSolid});
+      expect(longRes.issues).toEqual([]);
+    } finally {
+      startSolid.delete();
+    }
+  });
+
+  test('[R262] [R260] [M56] resolves tool holder from tool-table fallback when G-code omits HOLDER=/SO=', async () => {
+    setToolHolderFallback(n => n == 1 ? {stickoutMm: 15, segments: ER32.segments, holderName: ER32.name, stickoutExplicit: true} : undefined);
+    try {
+      const gcode = [
+        '(TOOL T1 TYPE=FLAT D=6.35)',
+        'G0 X-10 Y0 Z5',
+        'G1 Z-18 F200',
+        'G1 X10 F500',
+        'G0 Z5',
+      ].join('\n');
+      const mesh = await simulateStock(buildModel(gcode, new Coordinate(0, 0, 10)), DEEP_STOCK);
+      expect(mesh.issues).toEqual([
+        {message: 'T1 holder hits the stock above its 15.00 mm stickout', lines: [3, 4, 5]},
+      ]);
+    } finally {
+      setToolHolderFallback(undefined);
+    }
+  });
 });

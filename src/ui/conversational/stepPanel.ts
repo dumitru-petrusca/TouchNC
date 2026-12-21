@@ -1615,8 +1615,9 @@ export class StepPanel {
       if (d.gouge && d.gouge.volumeMm3 > 0 && d.gouge.locations.length > 0) {
         bodyChildren.push(panel('', verifyDialogSubheadClass, 'Gouge locations'));
         for (const l of d.gouge.locations.slice(0, 5)) {
+          const kind = l.holder ? 'Holder collision' : 'Gouge';
           bodyChildren.push(panel('', verifyDialogLineClass,
-              `Gouge ${len(l.depthMm ?? d.gouge.maxDepthMm)} at X${formatStepLength(l.xMm, inches)} Y${formatStepLength(l.yMm, inches)} Z${formatStepLength(l.zMinMm, inches)}${l.line ? ` (line ${l.line})` : ''}`));
+              `${kind} ${len(l.depthMm ?? d.gouge.maxDepthMm)} at X${formatStepLength(l.xMm, inches)} Y${formatStepLength(l.yMm, inches)} Z${formatStepLength(l.zMinMm, inches)}${l.line ? ` (line ${l.line})` : ''}`));
         }
       }
       const badFaces = (d.leftover?.faces ?? []).filter(f => f.inTolPercent < 100).slice(0, 5);

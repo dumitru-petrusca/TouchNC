@@ -75,6 +75,7 @@
 - [M53] `"Model edits not applied: remove them before generating"` (`#step-generate` tooltip while
   disabled; [R253])
 - [M54] `"Cannot save model edits to <file>: <reason>"` (error log; [R252])
-- [M55] (planned) `"Tool holder enters the vise jaws in <setup>"` (CAM operation error; [R262])
-- [M56] (planned) `"<tool> holder hits the stock above its <stickout> mm stickout"` (stock simulation
-  warning; [R262])
+- [M55] `"Tool holder enters the vise jaws in <setup>"` (operation error of native generation,
+  prefixed `<op>: ` in `Generate G-code`, `Verify` and agent results; [R262])
+- [M56] `"<tool> holder hits the stock above its <stickout> mm stickout"` (stock simulation warning
+  with 2-decimal stickout and offending line numbers; [R262])

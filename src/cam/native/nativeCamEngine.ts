@@ -10,7 +10,8 @@ import {
 } from './nativeCamCommon';
 import {NativeIpw} from './nativeIpw';
 import {seedIpwFromStart} from './nativeStartSolid';
-import {jawCollision, jawsMessage} from './nativeJaws';
+import {getPredefinedHolder} from '../../machine/toolHolders';
+import {holderJawsMessage, jawCollision, JawHit, JawHolderProfile, jawsMessage} from './nativeJaws';
 import {generateNativeAdaptive} from './nativeAdaptive';
 import {generateNativeSlot} from './nativeSlot';
 import {generateNativeChamfer} from './nativeChamfer';
@@ -49,9 +50,29 @@ export function applyFeedOptimization(
   };
 }
 
-/** Whether an operation's toolpath enters the setup's vise keep-out ([R191]). */
-function entersJaws(lines: readonly string[], tool: CamGenerateToolPayload, setup: CamGenerateSetupPayload): boolean {
-  return !!setup.holding && !!jawCollision(lines, tool.diameterMm / 2, setup.holding);
+/** Checks whether an operation's cutter or tool holder enters the setup's vise keep-out ([R191], [R262]). */
+function checkJaws(lines: readonly string[], tool: CamGenerateToolPayload, setup: CamGenerateSetupPayload): JawHit | undefined {
+  if (!setup.holding) return undefined;
+  const segs = tool.holderSegments && tool.holderSegments.length > 0
+    ? tool.holderSegments
+    : (tool.holderId ? getPredefinedHolder(tool.holderId)?.segments : undefined);
+  let holder: JawHolderProfile | undefined;
+  if (tool.stickoutMm && tool.stickoutMm > 0 && segs && segs.length > 0) {
+    holder = {
+      stickoutMm: tool.stickoutMm,
+      segments: segs,
+      ...(tool.shankDiameterMm != undefined ? {shankDiameterMm: tool.shankDiameterMm} : {}),
+      ...(tool.fluteLengthMm != undefined ? {fluteLengthMm: tool.fluteLengthMm} : {}),
+    };
+  } else if (tool.shankDiameterMm && tool.fluteLengthMm && tool.shankDiameterMm > tool.diameterMm) {
+    holder = {
+      stickoutMm: Infinity,
+      segments: [],
+      shankDiameterMm: tool.shankDiameterMm,
+      fluteLengthMm: tool.fluteLengthMm,
+    };
+  }
+  return jawCollision(lines, tool.diameterMm / 2, setup.holding, holder);
 }
 
 /**
@@ -160,8 +181,10 @@ export async function generateNativeRequest(
         });
         continue;
       }
-      if (!op.contextOnly && entersJaws(res.gcodeLines, tool, req.setup)) {
-        opResults.push({id: op.id, name: op.name, type: op.type, status: 'error', message: jawsMessage(req.setup.name), seconds: opSec});
+      const jawHit = op.contextOnly ? undefined : checkJaws(res.gcodeLines, tool, req.setup);
+      if (jawHit) {
+        const message = jawHit.kind == 'holder' ? holderJawsMessage(req.setup.name) : jawsMessage(req.setup.name);
+        opResults.push({id: op.id, name: op.name, type: op.type, status: 'error', message, seconds: opSec});
         continue;
       }
       ipw.recordOp(res.gcodeLines, tool, req.setup);

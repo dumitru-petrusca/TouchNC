@@ -98,7 +98,7 @@ export interface OpDeviation {
   reason?: string
   toleranceMm: number
   stockToLeaveMm: number
-  gouge?: { maxDepthMm: number, volumeMm3: number, locations: CamGougeLocation[] }
+  gouge?: { maxDepthMm: number, volumeMm3: number, locations: CamGougeLocation[], holderCollision?: boolean }
   leftover?: CamLeftoverOp
   /** Material left for later operations, e.g. `3.70 mm left for op 3 (Cut slots)` ([R129]). */
   note?: string
@@ -112,7 +112,7 @@ export interface PlanDeviation {
   verdict: DeviationVerdict
   reason?: string
   toleranceMm: number
-  gouge?: { maxDepthMm: number, volumeMm3: number }
+  gouge?: { maxDepthMm: number, volumeMm3: number, holderCollision?: boolean }
   leftover?: CamPlanLeftover
 }
 
@@ -193,7 +193,8 @@ export function deviationVerdict(
   const locations = (gouge.locations ?? []).filter(l => l.opId == op.id).slice(0, 3);
   const volume = gOp?.volumeMm3 ?? 0;
   const depth = gOp?.maxDepthMm ?? (volume > 1e-3 ? Math.max(0, ...locations.map(l => l.depthMm ?? 0)) : 0);
-  const g = {maxDepthMm: r3(depth), volumeMm3: volume, locations};
+  const holderHit = !!gOp?.holderCollision || locations.some(l => l.holder);
+  const g = {maxDepthMm: r3(depth), volumeMm3: volume, locations, ...(holderHit ? {holderCollision: true} : {})};
   const lOp = leftover?.operations?.find(o => o.id == op.id);
   const later = lOp?.leftForLater ?? [];
   const note = later.length > 0
@@ -210,7 +211,13 @@ export function deviationVerdict(
   const extra = {gouge: g, ...(lOp ? {leftover: lOp} : {}), ...(note ? {note} : {}), ...(inherited.length ? {inherited} : {})};
 
   if (volume > 1e-3 && depth > tol) {
-    return {...base, verdict: 'gouge', reason: `gouges the part ${depth.toFixed(3)} mm deep (${volume.toFixed(2)} mm³)`, ...extra};
+    const cutterHit = locations.some(l => !l.holder) || (!holderHit && volume > 1e-3);
+    const reason = holderHit && !cutterHit
+        ? `tool holder collides with the part ${depth.toFixed(3)} mm deep (${volume.toFixed(2)} mm³)`
+        : holderHit
+            ? `gouges the part and tool holder collides ${depth.toFixed(3)} mm deep (${volume.toFixed(2)} mm³)`
+            : `gouges the part ${depth.toFixed(3)} mm deep (${volume.toFixed(2)} mm³)`;
+    return {...base, verdict: 'gouge', reason, ...extra};
   }
   if (!leftover) return unchecked('leftover not measured', {gouge: g});
   if (!lOp) return unchecked(leftover.error ? `leftover not measured: ${leftover.error}` : 'leftover not measured', {gouge: g});
@@ -265,12 +272,15 @@ export function planDeviation(
     return {...base, verdict: 'unchecked', reason: gouge?.error ? `gouge check failed: ${gouge.error}` : 'not checked against the part'};
   }
   const gougeOps = (gouge.operations ?? []).filter(o => (o.volumeMm3 ?? 0) > 1e-3 && (o.maxDepthMm ?? 0) > (o.toleranceMm ?? DEFAULT_TOLERANCE_MM));
+  const anyHolder = !!gouge.holderCollision || gougeOps.some(o => o.holderCollision);
   const g = {
     maxDepthMm: r3(Math.max(0, ...(gouge.operations ?? []).map(o => o.maxDepthMm ?? 0))),
     volumeMm3: gouge.volumeMm3 ?? 0,
+    ...(anyHolder ? {holderCollision: true} : {}),
   };
   if (gougeOps.length > 0) {
-    return {...base, verdict: 'gouge', reason: `${gougeOps.map(o => o.name).join(', ')} gouge the part ${g.maxDepthMm.toFixed(3)} mm deep`, gouge: g, ...(plan ? {leftover: plan} : {})};
+    const holderNote = anyHolder ? ' (includes tool holder collision)' : '';
+    return {...base, verdict: 'gouge', reason: `${gougeOps.map(o => o.name).join(', ')} gouge the part ${g.maxDepthMm.toFixed(3)} mm deep${holderNote}`, gouge: g, ...(plan ? {leftover: plan} : {})};
   }
   if (!leftover || !leftover.checked || !plan || !plan.checked) {
     return {...base, verdict: 'unchecked', reason: leftover?.error ? `leftover not measured: ${leftover.error}` : 'leftover after all operations not measured', gouge: g};
@@ -306,7 +316,14 @@ export function deviationForAgent(d: OpDeviation): Record<string, unknown> {
     ...(d.note ? {note: d.note} : {}),
     ...(d.inherited ? {leftOnEarlierOpsFaces: d.inherited} : {}),
     toleranceMm: d.toleranceMm,
-    ...(d.gouge ? {gouge: {maxDepthMm: d.gouge.maxDepthMm, volumeMm3: d.gouge.volumeMm3, locations: d.gouge.locations}} : {}),
+    ...(d.gouge ? {
+      gouge: {
+        maxDepthMm: d.gouge.maxDepthMm,
+        volumeMm3: d.gouge.volumeMm3,
+        ...(d.gouge.holderCollision ? {holderCollision: true} : {}),
+        locations: d.gouge.locations,
+      },
+    } : {}),
     ...(d.leftover ? {leftover: leftoverForAgent(d.leftover)} : {}),
   };
 }

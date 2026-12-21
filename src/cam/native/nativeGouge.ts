@@ -1298,12 +1298,19 @@ function gougeDepth(mesh: Mesh, bvh: TriangleBVH, tol: number): number {
 export function mergeGougeReports(reports: readonly NativeOpGougeReport[], seconds: number): CamGougeReport {
   const locations: CamGougeLocation[] = [];
   let total = 0;
+  let anyHolderCollision = false;
   const byOp = reports.map(r => {
     locations.push(...r.locations);
     total += r.volume || 0;
+    if (r.holderCollision) anyHolderCollision = true;
     const entry = {
       id: r.id, name: r.name, volumeMm3: round(r.volume || 0, 4), maxDepthMm: r.maxDepthMm ?? 0,
       toleranceMm: r.toleranceMm ?? GOUGE_TOL,
+      ...(r.holderCollision ? {
+        holderCollision: true,
+        ...(r.holderVolumeMm3 != undefined ? {holderVolumeMm3: r.holderVolumeMm3} : {}),
+        ...(r.holderMaxDepthMm != undefined ? {holderMaxDepthMm: r.holderMaxDepthMm} : {}),
+      } : {}),
     };
     return r.context ? {...entry, context: true} : entry;
   });
@@ -1314,6 +1321,7 @@ export function mergeGougeReports(reports: readonly NativeOpGougeReport[], secon
     ok: total <= 1e-3,
     volumeMm3: round(total, 4),
     maxDepthMm: round(Math.max(0, ...byOp.map(o => o.maxDepthMm)), 3),
+    ...(anyHolderCollision ? {holderCollision: true} : {}),
     locationCount: locations.length,
     locations: locations.slice(0, GOUGE_MAX_LOCATIONS),
     operations: byOp,
@@ -1321,16 +1329,16 @@ export function mergeGougeReports(reports: readonly NativeOpGougeReport[], secon
   };
 }
 
-/** Fuses an op's gouge pieces into regions and builds its report (largest region first). */
-function opReport(
+/** Fuses gouge pieces of one source (cutter or holder) into regions, largest volume first. */
+function fuseRegions(
   wasm: ManifoldToplevel,
-  vop: NativeVerifyOp,
   pieces: Manifold[],
+  vop: NativeVerifyOp,
+  name: string,
   part: GougePart,
   tol: number,
-  t0: number,
-): NativeOpGougeReport {
-  const name = String(vop.op.name || `Op ${vop.op.id}`);
+  holder: boolean,
+): { volume: number, maxDepth: number, locations: CamGougeLocation[] } {
   const regions: Array<{ volume: number, c: V3, zMin: number, zMax: number, mesh: Mesh }> = [];
   if (pieces.length) {
     const fused = pieces.length == 1 ? pieces[0] : wasm.Manifold.union(pieces);
@@ -1364,8 +1372,29 @@ function opReport(
       zMaxMm: round(g.zMax, 3),
       volumeMm3: round(g.volume, 4),
       ...(depth != undefined ? {depthMm: round(depth, 3)} : {}),
+      ...(holder ? {holder: true} : {}),
     };
   });
+  return {volume, maxDepth, locations};
+}
+
+/** Fuses an op's cutter and tool-holder gouge pieces into regions and builds its report (largest region first). */
+function opReport(
+  wasm: ManifoldToplevel,
+  vop: NativeVerifyOp,
+  toolPieces: Manifold[],
+  holderPieces: Manifold[],
+  part: GougePart,
+  tol: number,
+  t0: number,
+): NativeOpGougeReport {
+  const name = String(vop.op.name || `Op ${vop.op.id}`);
+  const toolRes = fuseRegions(wasm, toolPieces, vop, name, part, tol, false);
+  const holderRes = fuseRegions(wasm, holderPieces, vop, name, part, tol, true);
+  const volume = toolRes.volume + holderRes.volume;
+  const maxDepth = Math.max(toolRes.maxDepth, holderRes.maxDepth);
+  const locations = [...toolRes.locations, ...holderRes.locations].sort((a, b) => b.volumeMm3 - a.volumeMm3);
+  const hasHolderHit = holderRes.volume > GOUGE_MIN_VOLUME;
   return {
     id: vop.op.id,
     name,
@@ -1374,6 +1403,11 @@ function opReport(
     maxDepthMm: round(maxDepth, 3),
     toleranceMm: tol,
     locations,
+    ...(hasHolderHit ? {
+      holderCollision: true,
+      holderVolumeMm3: round(holderRes.volume, 4),
+      holderMaxDepthMm: round(holderRes.maxDepth, 3),
+    } : {}),
     seconds: round((Date.now() - t0) / 1000, 2),
     ...(vop.contextOnly ? {context: true} : {}),
   };
@@ -1382,10 +1416,10 @@ function opReport(
 // ------------------------------------------------------------------ Entry point
 
 /**
- * Native gouge check of the given operations in plan order ([R124]): per-op gouge volume, depth and
- * locations, the merged report and every op's swept bands for the leftover check.
- * Stops after `budgetSeconds` (default 90 s) with `checked: false`; other failures also return
- * `{checked: false, error}`.
+ * Native gouge check of the given operations in plan order ([R124], [R262]): per-op gouge volume,
+ * depth and locations (including tool holder collisions), the merged report and every op's swept
+ * bands for the leftover check. Stops after `budgetSeconds` (default 90 s) with `checked: false`;
+ * other failures also return `{checked: false, error}`.
  */
 export const gougeCheckNativeOps: NativeGougeCheck = async (ops, setup, model, options) => {
   const t0 = Date.now();
@@ -1410,21 +1444,23 @@ export const gougeCheckNativeOps: NativeGougeCheck = async (ops, setup, model, o
     for (const vop of ops) {
       const tOp = Date.now();
       const tol = opTolerance(vop.op);
-      const pieces: Manifold[] = [];
+      const toolPieces: Manifold[] = [];
+      const holderPieces: Manifold[] = [];
       try {
         const opBands = await sweepOpBands(vop, ctx, (slice: SweepSlice) => {
           if (slice.z0 >= bb.zMax) return;
           if (!gp.mayHit(slice.region, slice.z0, slice.z1)) return;
           const common = gp.intersect(slice.region, slice.z0, slice.z1);
           if (common) {
-            pieces.push(common);
+            if (slice.kind == 'holder') holderPieces.push(common);
+            else toolPieces.push(common);
             live.push(common);
           }
         });
         bands.set(vop.op.id, opBands);
-        operations.push(opReport(wasm, vop, pieces, gp, tol, tOp));
+        operations.push(opReport(wasm, vop, toolPieces, holderPieces, gp, tol, tOp));
       } finally {
-        for (const p of pieces) {
+        for (const p of [...toolPieces, ...holderPieces]) {
           p.delete();
           live.splice(live.indexOf(p), 1);
         }

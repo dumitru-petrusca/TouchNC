@@ -1,4 +1,5 @@
 import type {CrossSection, ManifoldToplevel, SimplePolygon} from 'manifold-3d';
+import {getPredefinedHolder, holderMaxDiameter, HolderSegment} from '../../machine/toolHolders';
 import type {StepModel} from '../../step/stepModel';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
 import {loadManifold, Poly2, polyArea, toWorkPoint} from './nativeCamCommon';
@@ -59,6 +60,8 @@ export interface SweepTool {
   shankDiameterMm?: number
   cornerRadiusMm?: number
   tipAngleDeg?: number
+  stickoutMm?: number
+  holderSegments?: readonly HolderSegment[]
 }
 
 /** Cutter profile slice `[h0, h1, radius]` above the tip (radius is the smallest in the slice). */
@@ -99,9 +102,9 @@ export interface SweepSlice {
   tol: number
   /** Pieces of the level that made the region; a single point piece for corridors. */
   pieces: SweepPiece[]
-  /** The band recorded for this slice (null when every ring was dropped). */
+  /** The band recorded for this slice (null when every ring was dropped or for holder slices). */
   band: SweptBand | null
-  kind: 'level' | 'corridor'
+  kind: 'level' | 'corridor' | 'holder'
 }
 
 // ------------------------------------------------------------------ Tools & tolerance
@@ -112,10 +115,14 @@ export function opTolerance(op: Pick<CamGenerateOpPayload, 'toleranceMm'>): numb
   return op.toleranceMm != undefined && isFinite(t) && t > 0 && t <= 5 ? t : GOUGE_TOL;
 }
 
-/** Normalizes a request tool (upper-case type, default tip angles). */
+/** Normalizes a request tool (upper-case type, default tip angles, resolved holder segments). */
 export function normalizeSweepTool(t: CamGenerateToolPayload): SweepTool {
   const type = String(t.type || 'FLAT').toUpperCase();
   const num = (v: unknown): number | undefined => (v == undefined || !isFinite(Number(v)) ? undefined : Number(v));
+  const holderSegments = t.holderSegments && t.holderSegments.length > 0
+    ? t.holderSegments
+    : (t.holderId ? getPredefinedHolder(t.holderId)?.segments : undefined);
+  const stickoutMm = num(t.stickoutMm);
   return {
     type,
     diameterMm: Number(t.diameterMm),
@@ -123,7 +130,49 @@ export function normalizeSweepTool(t: CamGenerateToolPayload): SweepTool {
     shankDiameterMm: num(t.shankDiameterMm),
     cornerRadiusMm: num(t.cornerRadiusMm),
     tipAngleDeg: num(t.tipAngleDeg) ?? DEFAULT_TIP_ANGLE[type],
+    ...(stickoutMm && stickoutMm > 0 ? {stickoutMm} : {}),
+    ...(holderSegments && holderSegments.length > 0 ? {holderSegments} : {}),
   };
+}
+
+/**
+ * Revolved holder profile slices `[h0, h1, radius]` above the tool tip, starting at `stickoutMm`
+ * up to `maxHeight` (mm above tip, [R262]). Cylindrical segments emit 1 slice; tapered segments
+ * emit 2–8 stepped slices at midpoint radius covering the portion within `maxHeight`.
+ */
+export function holderProfileSlices(
+  stickoutMm: number,
+  segments: readonly HolderSegment[],
+  maxHeight: number,
+): ProfileSlice[] {
+  if (!(stickoutMm > 0) || segments.length == 0 || maxHeight <= stickoutMm + 1e-6) return [];
+  const out: ProfileSlice[] = [];
+  let h = stickoutMm;
+  for (const seg of segments) {
+    if (h >= maxHeight - 1e-6) break;
+    const segH = seg.heightMm;
+    if (!(segH > 0)) continue;
+    const h0 = h;
+    const h1 = h + segH;
+    const effH1 = Math.min(h1, maxHeight);
+    h = h1;
+    if (effH1 <= h0 + 1e-6) continue;
+    const r0 = seg.bottomDiameterMm / 2;
+    const r1 = seg.topDiameterMm / 2;
+    if (Math.abs(r1 - r0) < 1e-6) {
+      out.push([h0, effH1, r0]);
+    } else {
+      const rAt = (hh: number) => r0 + (r1 - r0) * ((hh - h0) / segH);
+      const dr = Math.abs(rAt(effH1) - r0);
+      const k = Math.max(2, Math.min(8, Math.ceil(dr / 0.5)));
+      for (let i = 0; i < k; i++) {
+        const sh0 = h0 + (effH1 - h0) * i / k;
+        const sh1 = h0 + (effH1 - h0) * (i + 1) / k;
+        out.push([sh0, sh1, rAt((sh0 + sh1) / 2)]);
+      }
+    }
+  }
+  return out;
 }
 
 /** Cutter profile as `[h0, h1, radius]` slices above the tip. */
@@ -649,11 +698,17 @@ export async function sweepOpBands(
     .filter(pc => pc.z < zPieceMax);
   const minHoleSpan = 2.0 * tol + 1e-3;
 
+  const hasHolder = !!(tool.stickoutMm && tool.stickoutMm > 0 && tool.holderSegments && tool.holderSegments.length > 0);
+  const holderStickout = hasHolder ? tool.stickoutMm! : Infinity;
+  const holderSegs = hasHolder ? tool.holderSegments! : [];
+  const holderMaxR = hasHolder ? holderMaxDiameter(holderSegs) / 2 : 0;
+
   const emit = async (region: CrossSection, z0: number, z1: number, rEff: number, lv: SweepPiece[], kind: SweepSlice['kind']) => {
     const {kept, rings} = keepRegionFaces(wasm, region, minHoleSpan);
     if (!kept) return;
     try {
-      const band = makeBand(rings, z0, z1, tol);
+      // Holder slices never remove material: omit from leftover bands ([R262])
+      const band = kind == 'holder' ? null : makeBand(rings, z0, z1, tol);
       if (band) bands.push(band);
       if (onSlice) await onSlice({region: kept, z0, z1, rEff, tol, pieces: lv, band, kind});
     } finally {
@@ -692,15 +747,36 @@ export async function sweepOpBands(
           }
         }
       }
-      // Shank above the highest disc top of this plunge location up to zCap
+      // Shank above the highest disc top of this plunge location up to holder nose (or zCap)
       const rSEff = rShank - tol;
       const zShankLo = discIvs.length ? Math.max(...discIvs.map(iv => iv[1])) : zCap;
-      if (rSEff > 0.01 && zCap > zShankLo + 1e-6 && zShankLo < bb.zMax) {
+      const zMinCorr = Math.min(...items.map(c => c.zLo));
+      const zShankHi = hasHolder ? Math.min(zCap, zMinCorr + holderStickout) : zCap;
+      if (rSEff > 0.01 && zShankHi > zShankLo + 1e-6 && zShankLo < bb.zMax) {
         const shank = new CS([discPoly(x, y, rSEff)] as SimplePolygon[], 'Positive');
         try {
-          await emit(shank, zShankLo, zCap, rSEff, point, 'corridor');
+          await emit(shank, zShankLo, zShankHi, rSEff, point, 'corridor');
         } finally {
           shank.delete();
+        }
+      }
+      // Holder slices along the vertical corridor when holder dips below part top ([R262])
+      if (hasHolder && onSlice && zMinCorr + holderStickout < bb.zMax - tol) {
+        const zMaxCorr = Math.max(...items.map(c => c.zHi));
+        const hSlices = holderProfileSlices(holderStickout, holderSegs, bb.zMax - zMinCorr);
+        for (const [h0, h1, rad] of hSlices) {
+          const rHEff = rad - tol;
+          if (rHEff <= 0.01) continue;
+          if (x - rHEff > bb.xMax || x + rHEff < bb.xMin || y - rHEff > bb.yMax || y + rHEff < bb.yMin) continue;
+          const z0 = zMinCorr + h0 + (Math.abs(h0 - holderStickout) <= 1e-9 ? tol : 0);
+          const z1 = Math.min(zMaxCorr + h1, bb.zMax);
+          if (z1 <= z0 + 1e-6 || z0 >= bb.zMax || z1 <= bb.zMin) continue;
+          const disc = new CS([discPoly(x, y, rHEff)] as SimplePolygon[], 'Positive');
+          try {
+            await emit(disc, z0, z1, rHEff, point, 'holder');
+          } finally {
+            disc.delete();
+          }
         }
       }
     }
@@ -708,7 +784,7 @@ export async function sweepOpBands(
 
   if (pieces.length == 0) return bands;
   const levels = clusterLevels(pieces);
-  const rMax = tool.diameterMm / 2;
+  const rMax = Math.max(tool.diameterMm / 2, holderMaxR);
   const xyPad = LEFTOVER_RAY_MAX;
   const sweptUnion = new Map<string, CrossSection>();  // (h0, radius) of the cap slice -> union of lower levels
   const seenXY = new Map<string, Set<string>>();       // (h0, radius) -> XY keys of pieces already unioned
@@ -728,73 +804,108 @@ export async function sweepOpBands(
       });
       if (lvIn.length == 0) continue;
 
-      const prof = toolProfile(tool, zCap - z, vop.verify?.coneFineMm);
+      const cutterHeight = hasHolder ? Math.min(zCap - z, holderStickout) : zCap - z;
+      const prof = toolProfile(tool, cutterHeight, vop.verify?.coneFineMm);
       const zSliceMax = isFace ? zCap - 1e-6 : bb.zMax;
       const active: Array<{ si: number, h0: number, rad: number, rEff: number, z0: number, z1: number }> = [];
       prof.forEach(([h0, h1, rad], si) => {
         const rEff = rad - tol;
         const z0 = z + h0 + (h0 <= 1e-9 ? tol : 0.0);
-        const z1 = Math.min(z + h1, zCap);
+        const z1 = Math.min(z + h1, hasHolder ? z + holderStickout : zCap, zCap);
         if (rEff <= 0.01 || z1 <= z0 + 1e-6 || z0 >= zSliceMax || z1 <= bb.zMin) return;
         active.push({si, h0, rad, rEff, z0, z1});
       });
-      if (active.length == 0) continue;
       const capKey = (h0: number, rad: number) => `${round6(h0)}|${round6(rad)}`;
 
       // Skip cap-reaching single-slice levels whose XY pieces were already swept at a lower Z
-      if (active.length == 1) {
-        const s = active[0];
-        if (s.si == prof.length - 1 && s.z1 >= zCap - 1e-6) {
-          const prev = seenXY.get(capKey(s.h0, s.rad));
-          if (prev && lvIn.every(pc => prev.has(pieceXYKey(pc)))) continue;
+      const skipCutter = active.length == 1 && active[0].si == prof.length - 1 && active[0].z1 >= zCap - 1e-6
+        && (() => {
+          const prev = seenXY.get(capKey(active[0].h0, active[0].rad));
+          return !!prev && lvIn.every(pc => prev.has(pieceXYKey(pc)));
+        })();
+
+      if (!skipCutter) {
+        for (const s of active) {
+          ctx.checkBudget?.();
+          const isCap = s.si == prof.length - 1 && s.z1 >= zCap - 1e-6;
+          const key = capKey(s.h0, s.rad);
+          let lvEff = lvIn;
+          if (isCap) {
+            const prev = seenXY.get(key);
+            if (prev) {
+              lvEff = lvIn.filter(pc => !prev.has(pieceXYKey(pc)));
+              if (lvEff.length == 0) continue;
+            }
+          }
+          const polys: Poly2[] = [];
+          for (const pc of lvEff) for (const poly of piecePolys(pc, s.rEff)) polys.push(poly);
+          if (polys.length == 0) continue;
+          let region = unionSweepPolys(wasm, polys);
+          let stored = false;
+          try {
+            if (region.isEmpty()) continue;
+            if (isCap) {
+              let seen = seenXY.get(key);
+              if (!seen) seenXY.set(key, seen = new Set());
+              for (const pc of lvEff) seen.add(pieceXYKey(pc));
+              const prev = sweptUnion.get(key);
+              if (prev) {
+                const merged = CS.union(prev, region);
+                let fresh: CrossSection;
+                try {
+                  fresh = region.subtract(prev);
+                } catch (e) {
+                  merged.delete();
+                  throw e;
+                }
+                prev.delete();
+                region.delete();
+                sweptUnion.set(key, merged);
+                region = fresh;
+              } else {
+                sweptUnion.set(key, region);
+                stored = true;
+              }
+            }
+            await emit(region, s.z0, s.z1, s.rEff, lvEff, 'level');
+          } finally {
+            if (!stored) region.delete();
+          }
         }
       }
 
-      for (const s of active) {
-        ctx.checkBudget?.();
-        const isCap = s.si == prof.length - 1 && s.z1 >= zCap - 1e-6;
-        const key = capKey(s.h0, s.rad);
-        let lvEff = lvIn;
-        if (isCap) {
-          const prev = seenXY.get(key);
-          if (prev) {
-            lvEff = lvIn.filter(pc => !prev.has(pieceXYKey(pc)));
-            if (lvEff.length == 0) continue;
-          }
-        }
-        const polys: Poly2[] = [];
-        for (const pc of lvEff) for (const poly of piecePolys(pc, s.rEff)) polys.push(poly);
-        if (polys.length == 0) continue;
-        let region = unionSweepPolys(wasm, polys);
-        let stored = false;
-        try {
-          if (region.isEmpty()) continue;
-          if (isCap) {
-            let seen = seenXY.get(key);
-            if (!seen) seenXY.set(key, seen = new Set());
-            for (const pc of lvEff) seen.add(pieceXYKey(pc));
-            const prev = sweptUnion.get(key);
-            if (prev) {
-              const merged = CS.union(prev, region);
-              let fresh: CrossSection;
-              try {
-                fresh = region.subtract(prev);
-              } catch (e) {
-                merged.delete();
-                throw e;
-              }
-              prev.delete();
-              region.delete();
-              sweptUnion.set(key, merged);
-              region = fresh;
+      // Tool holder slices above stickoutMm ([R262]): O(1) skipped when holder nose clears bb.zMax
+      if (hasHolder && onSlice && z + holderStickout < bb.zMax - tol) {
+        const hSlices = holderProfileSlices(holderStickout, holderSegs, bb.zMax - z);
+        for (const [h0, h1, rad] of hSlices) {
+          ctx.checkBudget?.();
+          const rEff = rad - tol;
+          const z0 = z + h0 + (Math.abs(h0 - holderStickout) <= 1e-9 ? tol : 0.0);
+          const z1 = Math.min(z + h1, bb.zMax);
+          if (rEff <= 0.01 || z1 <= z0 + 1e-6 || z0 >= bb.zMax || z1 <= bb.zMin) continue;
+          const lvHolder = lvIn.filter(pc => {
+            let xa: number, xb: number, ya: number, yb: number;
+            if (pc.kind == 'line') {
+              xa = Math.min(pc.x0, pc.x1); xb = Math.max(pc.x0, pc.x1);
+              ya = Math.min(pc.y0, pc.y1); yb = Math.max(pc.y0, pc.y1);
             } else {
-              sweptUnion.set(key, region);
-              stored = true;
+              xa = pc.cx - pc.ra; xb = pc.cx + pc.ra; ya = pc.cy - pc.ra; yb = pc.cy + pc.ra;
             }
+            return !(xa - rEff > bb.xMax || xb + rEff < bb.xMin
+              || ya - rEff > bb.yMax || yb + rEff < bb.yMin);
+          });
+          if (lvHolder.length == 0) continue;
+          const polys: Poly2[] = [];
+          for (const pc of lvHolder) for (const poly of piecePolys(pc, rEff)) polys.push(poly);
+          if (polys.length == 0) continue;
+          const region = unionSweepPolys(wasm, polys);
+          try {
+            if (!region.isEmpty()) {
+              await emit(region, z0, z1, rEff, lvHolder, 'holder');
+            }
+          } finally {
+            region.delete();
           }
-          await emit(region, s.z0, s.z1, s.rEff, lvEff, 'level');
-        } finally {
-          if (!stored) region.delete();
         }
       }
     }

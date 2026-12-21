@@ -145,15 +145,17 @@
     pocket, both pockets cut with a `6mm flat 3FL` report gouge volume `0`; an `inside` contour on
     the block's top face, or an `inside` contour on the `Ø16` pocket wall `3 mm` below its floor,
     reports gouge volume `> 0` at that operation.
-- [R262] (planned) Tool holder collision detection: when a tool has `stickout` and a holder profile
+- [R262] Tool holder collision detection: when a tool has `stickout` and a holder profile
   ([R258]–[R260]), every holder segment above `tipZ + stickout` is checked against: (a) the setup's
-  vise jaws ([R191]), refusing the operation with [M55]; (b) the finished part solid during
-  verification ([R124]), reporting a gouge with a holder collision detail; and (c) the remaining /
-  in-process stock during stock simulation ([R94], [R190]), reporting [M56].
+  vise jaws ([R191], exact frustum radius on linear, arc and drill moves; [M29] wins over holder),
+  refusing the op with [M55]; (b) the finished part during verification ([R124], cylindrical/stepped
+  taper slices skipped when above `part.zMax` and omitted from leftover bands), flagging a gouge
+  (`holderCollision: true`, location `holder: true`); and (c) remaining / in-process stock during
+  2.5D and starting-solid simulation ([R94], [R190], [R198], including rapids), reporting [M56].
   - [E213] ([R262], [M55], [M56]): a `Ø6.35` endmill with `ER32` (`Ø50` nut) and `15 mm` stickout
-    cutting `18 mm` below a raised tilted corner or beside a tall vise jaw is flagged with a holder
-    collision ([M55] for jaws, [M56] / gouge for stock/part); increasing stickout to `30 mm` clears
-    the collision.
+    cutting `18 mm` below a raised tilted or stepped corner or beside a tall vise jaw is flagged
+    with a holder collision ([M55] for jaws, `holderCollision: true` gouge for the part, [M56] for
+    stock / in-process stock); increasing stickout to `30 mm` clears the collision.
 - [R125] The CAM agent's system prompt requires it, after creating or editing `face`, `adaptive`,
   `contour`, `pocket`, `slot`, `chamfer`, `drill`, `spot_drill` or `bore` operations, to call
   `simulate_operations` before answering; compare statuses, Z levels, cut bounds, gouges, validator

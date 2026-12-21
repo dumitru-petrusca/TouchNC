@@ -1,10 +1,12 @@
+import type {HolderSegment} from '../../machine/toolHolders';
 import type {CamHoldingPayload} from '../camHolding';
 import {parseSweepCommands} from './nativeSweep';
 
 /**
- * Vise keep-out check of native toolpaths ([R191]): a move enters the jaws when the tool (a
- * cylinder of the tool radius, from its tip upward) reaches below the jaw top while overlapping the
- * half-space outside a clamped face (within the jaw width when known).
+ * Vise keep-out check of native toolpaths ([R191], [R262]): a move enters the jaws when the tool
+ * (a cylinder of the tool radius, from its tip upward) or any segment of its tool holder (above
+ * `tipZ + stickoutMm`) reaches below the jaw top while overlapping the half-space outside a clamped
+ * face (within the jaw width when known).
  */
 
 /** Clearance (mm) a move may come within the keep-out without being refused (touching is allowed). */
@@ -14,11 +16,30 @@ export interface JawHit {
   x: number
   y: number
   z: number
+  /** Whether the cutter/shank (`'tool'`) or a tool holder segment (`'holder'`) entered the jaws. */
+  kind: 'tool' | 'holder'
+}
+
+/** Optional tool holder (and wider shank) profile checked alongside the cutter ([R262]). */
+export interface JawHolderProfile {
+  /** Axial distance from tool tip to holder nose (mm, > 0). */
+  stickoutMm: number
+  /** Revolved holder segments ordered bottom-up from the holder nose. */
+  segments: readonly HolderSegment[]
+  /** Optional shank diameter (mm) above `fluteLengthMm` when wider than the cutter. */
+  shankDiameterMm?: number
+  /** Optional flute length (mm) where the shank starts. */
+  fluteLengthMm?: number
 }
 
 /** `Toolpath enters the vise jaws in <setup>` ([M29]). */
 export function jawsMessage(setupName: string): string {
   return `Toolpath enters the vise jaws in ${setupName}`;
+}
+
+/** `Tool holder enters the vise jaws in <setup>` ([M55]). */
+export function holderJawsMessage(setupName: string): string {
+  return `Tool holder enters the vise jaws in ${setupName}`;
 }
 
 type P3 = [number, number, number];
@@ -33,25 +54,130 @@ function clip(range: [number, number], a: number, b: number): [number, number] |
   return t0 <= t1 ? [t0, t1] : undefined;
 }
 
-function segmentHit(p0: P3, p1: P3, radius: number, h: CamHoldingPayload): JawHit | undefined {
-  const top = h.jawTopZ - JAW_CLEARANCE_EPS_MM;
-  const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2];
-  let base: [number, number] | undefined = clip([0, 1], top - p0[2], -dz);
-  if (!base) return undefined;
+/**
+ * Checks whether a linear move `p0 -> p1` overlaps any jaw half-space over parameter range `base`
+ * with effective horizontal radius `r0 + dr * t`.
+ */
+function jawOverlap(
+  p0: P3,
+  dx: number,
+  dy: number,
+  dz: number,
+  base: [number, number],
+  r0: number,
+  dr: number,
+  h: CamHoldingPayload,
+  kind: JawHit['kind'],
+): JawHit | undefined {
   for (const j of h.jaws) {
     const [nx, ny] = j.normal;
     const rx = p0[0] - j.point[0], ry = p0[1] - j.point[1];
-    let range = clip(base, nx * rx + ny * ry + radius - JAW_CLEARANCE_EPS_MM, nx * dx + ny * dy);
+    let range = clip(base, nx * rx + ny * ry + r0 - JAW_CLEARANCE_EPS_MM, nx * dx + ny * dy + dr);
     if (range && j.halfWidthMm != undefined) {
       const tx = -ny, ty = nx;
       const s0 = tx * rx + ty * ry, ds = tx * dx + ty * dy;
-      const lim = j.halfWidthMm + radius - JAW_CLEARANCE_EPS_MM;
-      range = clip(range, lim - s0, -ds);
-      if (range) range = clip(range, lim + s0, ds);
+      const lim0 = j.halfWidthMm + r0 - JAW_CLEARANCE_EPS_MM;
+      range = clip(range, lim0 - s0, dr - ds);
+      if (range) range = clip(range, lim0 + s0, dr + ds);
     }
     if (range) {
       const t = (range[0] + range[1]) / 2;
-      return {x: p0[0] + dx * t, y: p0[1] + dy * t, z: p0[2] + dz * t};
+      return {x: p0[0] + dx * t, y: p0[1] + dy * t, z: p0[2] + dz * t, kind};
+    }
+  }
+  return undefined;
+}
+
+/** Precomputed axial segment `[h0, h1]` above the tool tip with bottom/top radii. */
+interface CompiledHolderSeg {
+  h0: number
+  h1: number
+  height: number
+  r0: number
+  r1: number
+}
+
+function compileHolderSegments(holder: JawHolderProfile | undefined): CompiledHolderSeg[] {
+  if (!holder || !(holder.stickoutMm > 0) || !holder.segments || holder.segments.length == 0) return [];
+  const out: CompiledHolderSeg[] = [];
+  let h = holder.stickoutMm;
+  for (const seg of holder.segments) {
+    if (!(seg.heightMm > 0)) continue;
+    out.push({
+      h0: h,
+      h1: h + seg.heightMm,
+      height: seg.heightMm,
+      r0: seg.bottomDiameterMm / 2,
+      r1: seg.topDiameterMm / 2,
+    });
+    h += seg.heightMm;
+  }
+  return out;
+}
+
+function segmentToolHit(
+  p0: P3,
+  p1: P3,
+  radius: number,
+  shank: { h0: number, r: number } | undefined,
+  h: CamHoldingPayload,
+): JawHit | undefined {
+  const top = h.jawTopZ - JAW_CLEARANCE_EPS_MM;
+  const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2];
+  const base = clip([0, 1], top - p0[2], -dz);
+  if (!base) return undefined;
+  const cutHit = jawOverlap(p0, dx, dy, dz, base, radius, 0, h, 'tool');
+  if (cutHit) return cutHit;
+  if (shank) {
+    const shankBase = clip(base, top - shank.h0 - p0[2], -dz);
+    if (shankBase) {
+      const sHit = jawOverlap(p0, dx, dy, dz, shankBase, shank.r, 0, h, 'tool');
+      if (sHit) return sHit;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Checks every holder frustum segment `[h0, h1]` along `p0 -> p1`: at parameter `t`, the segment
+ * dips below `jawTopZ` when `z(t) + h0 < top`. For a cylindrical or inward-tapering segment
+ * (`r1 <= r0`), its widest cross-section below `top` has radius `r0`. For an outward-flaring taper
+ * (`r1 > r0`), its widest cross-section below `top` has exact radius `r0 + k · min(height, top - h0 - z(t))`,
+ * which is constant (`r1`) while `z(t) + h1 <= top` and linear in `t` while straddling `top`.
+ */
+function segmentHolderHit(
+  p0: P3,
+  p1: P3,
+  segs: readonly CompiledHolderSeg[],
+  h: CamHoldingPayload,
+): JawHit | undefined {
+  if (segs.length == 0) return undefined;
+  const top = h.jawTopZ - JAW_CLEARANCE_EPS_MM;
+  const zMin = Math.min(p0[2], p1[2]);
+  if (zMin + segs[0].h0 >= top) return undefined;  // O(1) skip when holder nose clears jaw top
+  const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2];
+  for (const s of segs) {
+    if (zMin + s.h0 >= top) break;
+    const base = clip([0, 1], top - s.h0 - p0[2], -dz);
+    if (!base) continue;
+    if (s.r1 <= s.r0 + 1e-9) {
+      const hit = jawOverlap(p0, dx, dy, dz, base, s.r0, 0, h, 'holder');
+      if (hit) return hit;
+      continue;
+    }
+    // Outward-flaring frustum: split into fully-submerged (radius r1) and straddling (linear radius)
+    const fullBase = clip(base, top - s.h1 - p0[2] + 1e-9, -dz);
+    if (fullBase) {
+      const hit = jawOverlap(p0, dx, dy, dz, fullBase, s.r1, 0, h, 'holder');
+      if (hit) return hit;
+    }
+    const straddleBase = clip(base, (p0[2] + s.h1) - top + 1e-9, dz);
+    if (straddleBase) {
+      const k = (s.r1 - s.r0) / s.height;
+      const rAt0 = s.r0 + k * (top - s.h0 - p0[2]);
+      const dr = -k * dz;
+      const hit = jawOverlap(p0, dx, dy, dz, straddleBase, rAt0, dr, h, 'holder');
+      if (hit) return hit;
     }
   }
   return undefined;
@@ -59,15 +185,32 @@ function segmentHit(p0: P3, p1: P3, radius: number, h: CamHoldingPayload): JawHi
 
 /**
  * The first point where a toolpath (absolute-mm body G-code: `G0`–`G3` with `I`/`J`, `G81`–`G83`)
- * cut with a tool of `toolRadius` enters the vise keep-out `h`, or undefined.
+ * cut with a tool of `toolRadius` (and optional `holder` profile, [R262]) enters the vise keep-out
+ * `h`, or undefined. Any cutter/shank hit (`kind: 'tool'`) takes precedence over a holder hit
+ * (`kind: 'holder'`).
  */
-export function jawCollision(lines: readonly string[], toolRadius: number, h: CamHoldingPayload): JawHit | undefined {
+export function jawCollision(
+  lines: readonly string[],
+  toolRadius: number,
+  h: CamHoldingPayload,
+  holder?: JawHolderProfile,
+): JawHit | undefined {
   const r = Number.isFinite(toolRadius) && toolRadius > 0 ? toolRadius : 0;
+  const shank = holder?.shankDiameterMm && holder.fluteLengthMm && holder.shankDiameterMm / 2 > r + 1e-6
+    ? {h0: holder.fluteLengthMm, r: holder.shankDiameterMm / 2}
+    : undefined;
+  const holderSegs = compileHolderSegments(holder);
   let cur: P3 = [NaN, NaN, NaN];
+  let firstHolderHit: JawHit | undefined;
   const test = (from: P3, to: P3): JawHit | undefined => {
     if (!to.every(Number.isFinite)) return undefined;
     const a: P3 = [0, 1, 2].map(i => Number.isFinite(from[i]) ? from[i] : to[i]) as P3;
-    return segmentHit(a, to, r, h);
+    const toolHit = segmentToolHit(a, to, r, shank, h);
+    if (toolHit) return toolHit;
+    if (!firstHolderHit && holderSegs.length > 0) {
+      firstHolderHit = segmentHolderHit(a, to, holderSegs, h);
+    }
+    return undefined;
   };
   for (const c of parseSweepCommands(lines)) {
     const p = c.p;
@@ -105,5 +248,5 @@ export function jawCollision(lines: readonly string[], toolRadius: number, h: Ca
     }
     if (hit) return hit;
   }
-  return undefined;
+  return firstHolderHit;
 }

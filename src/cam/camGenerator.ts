@@ -203,7 +203,7 @@ export interface CamGenerateOpResult {
   context?: boolean
 }
 
-/** One region where the cutter's swept volume penetrates the finished part ([R124]). */
+/** One region where the cutter or tool holder swept volume penetrates the finished part ([R124], [R262]). */
 export interface CamGougeLocation {
   opId: number
   opName: string
@@ -217,9 +217,11 @@ export interface CamGougeLocation {
   depthMm?: number
   /** 1-based G-code line of the nearest cutting move, added by the agent tool ([R126]). */
   line?: number
+  /** True when this penetration is caused by the tool holder rather than the cutter ([R262]). */
+  holder?: boolean
 }
 
-/** Result of the CAD gouge check (work coordinates, mm) ([R124], [C6]). */
+/** Result of the CAD gouge check (work coordinates, mm) ([R124], [R262], [C6]). */
 export interface CamGougeReport {
   checked: boolean
   error?: string
@@ -230,7 +232,18 @@ export interface CamGougeReport {
   locations?: CamGougeLocation[]
   /** Deepest penetration over all operations (mm, [R126]). */
   maxDepthMm?: number
-  operations?: Array<{ id: number, name: string, volumeMm3: number, maxDepthMm?: number, toleranceMm?: number }>
+  /** True when any operation's tool holder collided with the part ([R262]). */
+  holderCollision?: boolean
+  operations?: Array<{
+    id: number
+    name: string
+    volumeMm3: number
+    maxDepthMm?: number
+    toleranceMm?: number
+    holderCollision?: boolean
+    holderVolumeMm3?: number
+    holderMaxDepthMm?: number
+  }>
   seconds?: number
 }
 
@@ -285,6 +298,7 @@ export function mergeGougeReports(reports: CamGougeReport[]): CamGougeReport | u
     ok: reports.every(r => r.ok !== false),
     volumeMm3: Math.round(volume * 10000) / 10000,
     maxDepthMm: Math.max(0, ...reports.map(r => r.maxDepthMm ?? 0)),
+    ...(reports.some(r => r.holderCollision) ? {holderCollision: true} : {}),
     locationCount: reports.reduce((s, r) => s + (r.locationCount ?? 0), 0),
     locations: locations.slice(0, 8),
     operations: reports.flatMap(r => r.operations ?? []),

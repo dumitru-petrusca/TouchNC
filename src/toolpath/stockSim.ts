@@ -1,7 +1,8 @@
 import Module from 'manifold-3d';
 import type {CrossSection, Manifold, ManifoldToplevel, SimplePolygon} from 'manifold-3d';
 import wasmBase64 from 'virtual:manifold-wasm';
-import {GCodeModel, Move, shankDiameterOf} from './gcodeModel';
+import type {HolderSegment} from '../machine/toolHolders';
+import {GCodeModel, Move, ResolvedToolHolder, resolveToolHolder, shankDiameterOf, Tool} from './gcodeModel';
 import {SimIssue, STOCK_COLORS, StockBox, StockMesh, stockContours, stockVolume} from './stockBox';
 
 export type {StockBox, StockMesh} from './stockBox';
@@ -31,8 +32,49 @@ export {STOCK_COLORS} from './stockBox';
 /** The shank's footprint is this much narrower than the shank (mm), so that a shank as wide as the
  *  cutter, following its own cut, does not touch the walls it just cut. */
 const SHANK_CLEARANCE = 0.02;
-/** Overlap between a shank footprint and the remaining material that counts as a hit (mm²). */
+/** Overlap between a shank or holder footprint and the remaining material that counts as a hit (mm²). */
 const SHANK_HIT_AREA = 1e-3;
+/** Overlap volume between a holder prism and a 3D starting solid that counts as a hit (mm³). */
+const HOLDER_SOLID_HIT_VOL = 1e-4;
+
+interface HolderEntry {
+  lo: number
+  hi: number
+  polygon: SimplePolygon
+  line: number
+  tool: string
+  stickout: number
+}
+
+/**
+ * Splits a holder segment `[segOffset, segOffset + seg.heightMm]` above the tool tip into 1 slice
+ * (cylindrical) or 2–4 slices (tapered, midpoint radius) up to `maxHeight` above the tip.
+ */
+function holderSegmentSubSlices(
+  seg: HolderSegment,
+  segOffset: number,
+  maxHeight: number,
+): Array<{ h0: number, h1: number, radius: number }> {
+  const segH = seg.heightMm;
+  if (!(segH > 0) || segOffset >= maxHeight - 1e-6) return [];
+  const effH1 = Math.min(segOffset + segH, maxHeight);
+  if (effH1 <= segOffset + 1e-6) return [];
+  const r0 = seg.bottomDiameterMm / 2;
+  const r1 = seg.topDiameterMm / 2;
+  if (Math.abs(r1 - r0) < 1e-6) {
+    return [{h0: segOffset, h1: effH1, radius: r0}];
+  }
+  const rAt = (hh: number) => r0 + (r1 - r0) * ((hh - segOffset) / segH);
+  const dr = Math.abs(rAt(effH1) - r0);
+  const k = Math.max(2, Math.min(4, Math.ceil(dr / 1.5)));
+  const out: Array<{ h0: number, h1: number, radius: number }> = [];
+  for (let i = 0; i < k; i++) {
+    const h0 = segOffset + (effH1 - segOffset) * i / k;
+    const h1 = segOffset + (effH1 - segOffset) * (i + 1) / k;
+    out.push({h0, h1, radius: rAt((h0 + h1) / 2)});
+  }
+  return out;
+}
 
 
 export interface SimOptions {
@@ -324,6 +366,8 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
     const unbounded = new Map<number, SimplePolygon[]>();  // by lo
     const bounded: { lo: number, hi: number, polygon: SimplePolygon }[] = [];
     const shanks: { lo: number, polygon: SimplePolygon, line: number, tool: string, fluteLength: number }[] = [];
+    const holders: HolderEntry[] = [];
+    const holderCache = new Map<Tool, ResolvedToolHolder | undefined>();
     const floorLevels = new Set<number>();
     const fps: Footprint[] = [];
     let rapidCuts = 0;
@@ -387,6 +431,41 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
           }
         }
       }
+      // Tool holder collision entries ([R262]): check both feed and rapid moves when holder dips below stock.top
+      let resolvedHolder: ResolvedToolHolder | undefined;
+      if (holderCache.has(m.tool)) {
+        resolvedHolder = holderCache.get(m.tool);
+      } else {
+        resolvedHolder = resolveToolHolder(m.tool);
+        holderCache.set(m.tool, resolvedHolder);
+      }
+      if (resolvedHolder && resolvedHolder.stickoutMm > 0 && resolvedHolder.segments.length > 0) {
+        const minTipZ = Math.min(m.z0, m.z1);
+        const so = resolvedHolder.stickoutMm;
+        if (minTipZ + so < stock.top - 1e-6) {
+          const tool = m.tool.number != undefined ? `T${m.tool.number}` : 'The tool';
+          let segOffset = 0;
+          for (const seg of resolvedHolder.segments) {
+            const segLoOffset = so + segOffset;
+            segOffset += seg.heightMm;
+            if (minTipZ + segLoOffset >= stock.top - 1e-6) break;
+            const subSlices = holderSegmentSubSlices(seg, segLoOffset, stock.top - minTipZ);
+            for (const sub of subSlices) {
+              const r = sub.radius - SHANK_CLEARANCE;
+              if (r <= 0) continue;
+              const hfps: Footprint[] = [];
+              footprints(m, stock.top - sub.h0, tol, rampStep, hfps, r);
+              for (const f of hfps) {
+                const lo = q(f.z + sub.h0);
+                const hi = q(f.zTip + sub.h1);
+                if (lo < stock.top - 1e-6 && hi > lo + 1e-6) {
+                  holders.push({lo, hi, polygon: f.polygon, line: m.line, tool, stickout: so});
+                }
+              }
+            }
+          }
+        }
+      }
     }
     if (rapidCuts > 0) {
       warnings.push(`${rapidCuts} rapid move${rapidCuts > 1 ? 's' : ''} (G0) cut into the stock`);
@@ -445,7 +524,7 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
     }
     if (options.start) {
       return startedResult(wasm, options.start, !!options.keepSolid, {rect, levelCuts, boundedCs, slabs},
-          shanks, stock, floorLevels, warnings, keep, t0);
+          shanks, holders, stock, floorLevels, warnings, keep, t0);
     }
     // Only the visible faces are kept: slab walls, the stock top and bottom, the floors (material
     // below a level and none above) and the ceilings of undercuts (material above and none below),
@@ -490,8 +569,11 @@ export function simulateStockWith(wasm: ManifoldToplevel, model: GCodeModel, sto
       }
     }
 
-    // 4. shanks passing through the material left at the end
-    const issues = shankHits(CrossSection, shanks, slabs, keep);
+    // 4. shanks and tool holders passing through the material left at the end ([R94], [R262])
+    const issues = [
+      ...shankHits(CrossSection, shanks, slabs, keep),
+      ...holderHits(CrossSection, holders, slabs, keep),
+    ];
     const blockVolume = stockVolume(stock);
 
     const result = colorize(new Float32Array(tris), stock, [...floorLevels].sort((a, b) => a - b));
@@ -534,6 +616,7 @@ function startedResult(wasm: ManifoldToplevel, start: Manifold, keepSolid: boole
                          slabs: { bottom: number, top: number, area: CrossSection }[],
                        },
                        shanks: { lo: number, polygon: SimplePolygon, line: number, tool: string, fluteLength: number }[],
+                       holders: HolderEntry[],
                        stock: StockBox, floorLevels: Set<number>, warnings: string[],
                        keep: <T extends { delete(): void }>(o: T) => T, t0: number): StockSimResult {
   const prism = (cs: CrossSection, lo: number, hi: number) => keep(keep(cs.extrude(hi - lo)).translate([0, 0, lo]));
@@ -569,7 +652,10 @@ function startedResult(wasm: ManifoldToplevel, start: Manifold, keepSolid: boole
   const startSlabs = shanks.length == 0 ? [] : cut.slabs.map(sl => ({
     ...sl, area: keep(sl.area.intersect(keep(start.slice((sl.bottom + sl.top) / 2)))),
   }));
-  const issues = shankHits(wasm.CrossSection, shanks, startSlabs, keep);
+  const issues = [
+    ...shankHits(wasm.CrossSection, shanks, startSlabs, keep),
+    ...holderHitsSolid(wasm, holders, solid, keep),
+  ];
   const volume = solid.volume();
   const result = colorize(new Float32Array(tris), stock, [...floorLevels].sort((a, b) => a - b));
   return {
@@ -635,6 +721,103 @@ function shankHits(CrossSection: ManifoldToplevel['CrossSection'],
     message: `${tool} shank hits the stock above its ${t.fluteLength.toFixed(2)} mm flute length`,
     lines: [...t.lines].sort((a, b) => a - b),
   }));
+}
+
+/** Formats per-tool holder collision issues ([M56]). */
+function collectHolderIssues(holders: HolderEntry[], hit: boolean[]): SimIssue[] {
+  const byTool = new Map<string, { stickout: number, lines: Set<number> }>();
+  holders.forEach((h, k) => {
+    if (!hit[k]) return;
+    let t = byTool.get(h.tool);
+    if (!t) {
+      byTool.set(h.tool, t = {stickout: h.stickout, lines: new Set()});
+    }
+    t.lines.add(h.line);
+  });
+  return [...byTool].map(([tool, t]) => ({
+    message: `${tool} holder hits the stock above its ${t.stickout.toFixed(2)} mm stickout`,
+    lines: [...t.lines].sort((a, b) => a - b),
+  }));
+}
+
+/**
+ * Moves whose tool holder segments overlap the remaining material of any slab within the segment's
+ * axial range `[lo, hi]`, one issue per tool with all offending lines ([R262], [M56]).
+ */
+function holderHits(CrossSection: ManifoldToplevel['CrossSection'],
+                    holders: HolderEntry[],
+                    slabs: { bottom: number, top: number, area: CrossSection }[],
+                    keep: <T extends { delete(): void }>(o: T) => T): SimIssue[] {
+  if (holders.length == 0) return [];
+  const cs: (CrossSection | undefined)[] = new Array(holders.length);
+  const getCs = (k: number) => cs[k] ?? (cs[k] = keep(new CrossSection([holders[k].polygon], 'Positive')));
+  const hit = new Array<boolean>(holders.length).fill(false);
+  for (const slab of slabs) {
+    if (slab.area.isEmpty()) continue;
+    const active: number[] = [];
+    for (let k = 0; k < holders.length; k++) {
+      if (holders[k].lo < slab.top - 1e-9 && holders[k].hi > slab.bottom + 1e-9) {
+        active.push(k);
+      }
+    }
+    if (active.length == 0) continue;
+    const union = active.length == 1
+        ? getCs(active[0])
+        : keep(unionCrossSections(CrossSection, active.map(getCs)));
+    if (keep(union.intersect(slab.area)).area() <= SHANK_HIT_AREA) continue;
+    for (const k of active) {
+      if (!hit[k] && keep(getCs(k).intersect(slab.area)).area() > SHANK_HIT_AREA) {
+        hit[k] = true;
+      }
+    }
+  }
+  return collectHolderIssues(holders, hit);
+}
+
+/**
+ * Exact 3D holder collision check against the remaining solid of a starting-solid simulation
+ * (handles tilted, stepped and multi-setup in-process stock accurately, [R262], [M56]).
+ */
+function holderHitsSolid(wasm: ManifoldToplevel,
+                         holders: HolderEntry[],
+                         solid: Manifold,
+                         keep: <T extends { delete(): void }>(o: T) => T): SimIssue[] {
+  if (holders.length == 0 || solid.isEmpty()) return [];
+  const bb = solid.boundingBox();
+  const zMin = bb.min[2], zMax = bb.max[2];
+  const groups = new Map<string, { lo: number, hi: number, indices: number[] }>();
+  for (let i = 0; i < holders.length; i++) {
+    const h = holders[i];
+    const lo = Math.max(h.lo, zMin);
+    const hi = Math.min(h.hi, zMax);
+    if (hi <= lo + 1e-6) continue;
+    const k = `${lo}:${hi}`;
+    let g = groups.get(k);
+    if (!g) {
+      groups.set(k, g = {lo, hi, indices: []});
+    }
+    g.indices.push(i);
+  }
+  if (groups.size == 0) return [];
+  const hit = new Array<boolean>(holders.length).fill(false);
+  const prism = (cs: CrossSection, lo: number, hi: number) =>
+      keep(keep(cs.extrude(hi - lo)).translate([0, 0, lo]));
+  for (const g of groups.values()) {
+    const u = keep(unionPolygons(wasm.CrossSection, g.indices.map(i => holders[i].polygon)));
+    const p = prism(u, g.lo, g.hi);
+    const inter = keep(p.intersect(solid));
+    if (inter.isEmpty() || inter.volume() <= HOLDER_SOLID_HIT_VOL) continue;
+    for (const i of g.indices) {
+      if (hit[i]) continue;
+      const cs = keep(new wasm.CrossSection([holders[i].polygon], 'Positive'));
+      const pi = prism(cs, g.lo, g.hi);
+      const ii = keep(pi.intersect(solid));
+      if (!ii.isEmpty() && ii.volume() > HOLDER_SOLID_HIT_VOL) {
+        hit[i] = true;
+      }
+    }
+  }
+  return collectHolderIssues(holders, hit);
 }
 
 /** Colours each triangle by what it is: stock top/sides, wall, floor by depth, or undercut ceiling (wall colour). */

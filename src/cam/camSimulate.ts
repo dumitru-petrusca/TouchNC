@@ -336,20 +336,22 @@ function compactGouge(g: CamGougeReport): Record<string, unknown> {
     ...(g.ok != undefined ? {ok: g.ok} : {}),
     ...(g.volumeMm3 != undefined ? {volumeMm3: g.volumeMm3} : {}),
     ...(g.maxDepthMm != undefined ? {maxDepthMm: g.maxDepthMm} : {}),
+    ...(g.holderCollision ? {holderCollision: true} : {}),
     ...(g.locationCount != undefined ? {locationCount: g.locationCount} : {}),
     ...(g.seconds != undefined ? {seconds: g.seconds} : {}),
   };
 }
 
-/** Adds the 1-based G-code line of the cutting move nearest to each gouge location ([R126]). */
+/** Adds the 1-based G-code line of the move nearest to each gouge location ([R126], [R262]). */
 export function withGougeLines(d: OpDeviation, moves: Move[]): OpDeviation {
   if (!d.gouge || d.gouge.locations.length == 0) return d;
   const cuts = moves.filter(m => m.kind != MoveKind.Rapid);
-  if (cuts.length == 0) return d;
+  if (cuts.length == 0 && moves.length == 0) return d;
   const locations = d.gouge.locations.map(l => {
+    const candidates = l.holder ? moves : cuts;
     let best = Infinity;
     let line: number | undefined;
-    for (const m of cuts) {
+    for (const m of candidates) {
       const dist = pointSegmentDistance([l.xMm, l.yMm, l.zMinMm], [m.x0, m.y0, m.z0], [m.x1, m.y1, m.z1]);
       if (dist < best) {
         best = dist;

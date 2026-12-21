@@ -71,6 +71,12 @@ export interface NativeOpGougeReport {
   toleranceMm: number
   /** Gouge regions, largest volume first. */
   locations: CamGougeLocation[]
+  /** True when the tool holder collided with the finished part ([R262]). */
+  holderCollision?: boolean
+  /** Gouge volume caused by tool holder collisions (mm³, [R262]). */
+  holderVolumeMm3?: number
+  /** Max penetration depth of tool holder collisions (mm, [R262]). */
+  holderMaxDepthMm?: number
   seconds: number
   context?: boolean
 }
