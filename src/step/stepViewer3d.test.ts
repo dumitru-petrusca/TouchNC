@@ -270,6 +270,22 @@ describe('StepViewer3D (stepViewer3d.ts)', () => {
     expect(kurtGroup.children.filter((c: any) => c.name == 'cam-setup-vise-parallel')).toHaveLength(2);
     expect((viewer as any).sceneBox().equals(boxBefore)).toBe(true);
 
+    // Kurt 4" vise shifted laterally by jawOffsetMm = 20 -> 3D jaw mesh shifts by -20 along +X
+    const shiftedKurt = {...defaultSetup(), holding: {kind: 'vise', preset: 'kurt-4', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5, jawOffsetMm: 20}};
+    const evShifted = evaluateSetup(shiftedKurt, model, defaultStock());
+    viewer.setSetupOverlay(evShifted, undefined, jawBoxesModel(shiftedKurt, model, evShifted), fixtureGeometryModel(shiftedKurt, model, evShifted));
+    const shiftedGroup = scene.getObjectByName('cam-setup-jaws');
+    const shiftedJaw = shiftedGroup.children.find((c: any) => c.name == 'cam-setup-jaw');
+    const shiftedPos = shiftedJaw.geometry.getAttribute('position');
+    let minX = Infinity, maxX = -Infinity;
+    for (let i = 0; i < shiftedPos.count; i++) {
+      const wx = evShifted.modelToWork([shiftedPos.getX(i), shiftedPos.getY(i), shiftedPos.getZ(i)])[0];
+      if (wx < minX) minX = wx;
+      if (wx > maxX) maxX = wx;
+    }
+    expect((minX + maxX) / 2).toBeCloseTo(-20, 3);
+    expect((viewer as any).sceneBox().equals(boxBefore)).toBe(true);
+
     // 3-jaw chuck
     const c3Setup = {...defaultSetup(), holding: {kind: 'chuck', jawCount: 3, chuckDiameterMm: 100, jawHeightMm: 5}};
     const ev3 = evaluateSetup(c3Setup, model, defaultStock());

@@ -59,7 +59,7 @@ import {publishActiveCamSetup} from '../../cam/activeCamSetup';
 import {
   CHUCK_DIAMETER_PRESETS_MM, ChuckHolding, ChuckJawCount, ClampFace, DEFAULT_JAW_DEPTH_MM, defaultChuckDiameterForStock,
   defaultChuckJawWidth, defaultJawHeight, describeHolding, fixtureGeometryModel, holdingError, jawBoxesModel,
-  SetupHolding, VISE_PRESETS, ViseHolding,
+  jawTangent, SetupHolding, stockExtentAlong, VISE_PRESETS, ViseHolding, viseJaws,
 } from '../../cam/camHolding';
 import {Numpad, NumpadType} from '../numpad';
 import {
@@ -160,8 +160,12 @@ export class StepPanel {
   private readonly simulateBtn: HTMLButtonElement
   /** Verify gouges & leftover material on demand, in the top bar ([R146]). */
   private readonly verifyBtn: HTMLButtonElement
+  /** Opens the active setup's Workholding dialog, next to Generate G-code ([U90], [R191], [R192]). */
+  private readonly workholdingBtn: HTMLButtonElement
   /** Generate G-code for the active setup, in the setup tab's header ([R116], [R192]). */
   private readonly generateBtn: HTMLButtonElement
+  /** Two-button action row in the setup tab's header: Workholding + Generate G-code ([U90], [R192]). */
+  private readonly setupHeaderActionsEl: HTMLElement
   /** Opens the shared stock dialog (#step-stock on the 3D toolbar, [R195]). */
   private readonly stockBtn: HTMLButtonElement
   private readonly edgesToolbarBtn: HTMLButtonElement
@@ -187,10 +191,12 @@ export class StepPanel {
   /** The model the cached starting solids belong to, and the entry the shown setup tab uses. */
   private startSolidModel?: StepModel
   private startSolidShown?: string
-  /** The shared stock dialog's body while it is open ([R195]). */
+  /** The shared stock dialog's body while it is open ([U87], [R195]). */
   private stockDialog?: { shell: DialogShell, body: HTMLElement }
-  /** Inline validation message for the Stock dialog's Workholding section ([R195], [R191]). */
-  private stockHoldingError?: string
+  /** The per-setup workholding dialog's body while it is open ([U90], [R191]). */
+  private workholdingDialog?: { shell: DialogShell, body: HTMLElement }
+  /** Inline validation message for the Workholding dialog ([U90], [R191]). */
+  private workholdingError?: string
   /** The setup tab: header and the setup's operation cards. */
   private readonly planPane = panel('cam-plan-pane', planPaneClass)
   private readonly planContentEl = panel('cam-plan-content', planContentClass)
@@ -382,8 +388,12 @@ export class StepPanel {
         () => this.simulateActiveSetup(), '', simulateBtnClass);
     this.verifyBtn = button('cam-plan-verify', 'Verify', 'Check gouges and leftover material for all supported operations',
         () => void this.verifyPlan(), '', verifyBtnClass);
+    this.workholdingBtn = button('cam-setup-workholding', 'Workholding', 'Configure workholding for this setup',
+        () => this.openWorkholdingDialog(), '', workholdingBtnClass);
     this.generateBtn = button('cam-plan-generate', 'Generate G-code', 'Generate G-code and open in Program',
         () => void this.generateGCode(), '', generateBtnClass);
+    this.setupHeaderActionsEl = panel('cam-setup-header-actions', setupHeaderActionsClass,
+        [this.workholdingBtn, this.generateBtn]);
     const rightGroup = panel('', fileBarRightClass, [this.simulateBtn, this.verifyBtn]);
 
     this.fileBar = panel('cam-file-bar', fileBarClass,
@@ -1803,6 +1813,7 @@ export class StepPanel {
 
     this.clearBtn.disabled = !hasModel && !this.loading;
     this.stockBtn.disabled = !hasModel;
+    this.workholdingBtn.disabled = !hasModel;
     this.downloadBtn.style.display = hasModel && this.fileTarget.kind == 'none' ? '' : 'none';
     this.loadingEl.style.display = this.loading ? 'flex' : 'none';
     this.emptyEl.style.display = !hasModel && !this.loading ? 'flex' : 'none';
@@ -2080,18 +2091,19 @@ export class StepPanel {
   }
 
   /**
-   * The 3D view ([R193]): a setup tab shows the model and the setup's stock in its work frame;
-   * `Inspect` and the open stock dialog ([R195]) show the model and shared stock in model coordinates.
+   * The 3D view ([R193]): a setup tab (or the open Workholding dialog, [U90]) shows the model,
+   * setup stock and fixture in the active setup's work frame; `Inspect` and the open Stock dialog
+   * ([R195]) show the model and shared stock in model coordinates.
    */
   private syncSetupOverlay() {
     if (this.model) {
       const setup = this.activeSetup();
       const ev = evaluateSetup(setup, this.model, this.plan.stock);
-      const workView = this.subTab == 'setup' && !this.stockDialog;
-      const showFixture = workView || !!this.stockDialog;
+      const workView = (this.subTab == 'setup' || !!this.workholdingDialog) && !this.stockDialog;
+      const showFixture = workView;
       const solid = workView ? this.startingStockSolid(setup) : undefined;
       const bottomZ = solidBottomZ(ev, solid);
-      // the workholding fixture against the clamped faces / stock up to the jaw top ([R191], [R195])
+      // the workholding fixture against the clamped faces / stock up to the jaw top ([R191], [U90])
       const jaws = showFixture ? jawBoxesModel(setup, this.model, ev, bottomZ) : undefined;
       const fixture = showFixture ? fixtureGeometryModel(setup, this.model, ev, bottomZ) : undefined;
       this.viewer?.setSetupOverlay(ev, solid, jaws, fixture);
@@ -2149,6 +2161,7 @@ export class StepPanel {
           ]),
       );
       this.renderStockDialog();
+      this.renderWorkholdingDialog();
       return;
     }
 
@@ -2297,12 +2310,12 @@ export class StepPanel {
     removeBtn.disabled = this.plan.setups.length <= 1 || usedByOp;
     const actionsRow = panel('cam-setup-actions', setupActionsRowClass, [addBtn, removeBtn]);
 
-    // workholding summary with Edit… opening the Stock & Workholding dialog ([R191], [R192], [R195])
+    // workholding summary with Edit… opening the per-setup Workholding dialog ([R191], [R192], [U90])
     const holdingText = describeHolding(setup.holding, inches);
     const holdingLabel = panel('cam-setup-holding', hintTextClass,
         holdingText.startsWith('Holding:') ? holdingText : `Holding: ${holdingText}`);
-    const holdingEditBtn = button('cam-setup-holding-edit', 'Edit\u2026', 'Configure stock and workholding',
-        () => this.openStockDialog(), '', setupSmallBtnClass);
+    const holdingEditBtn = button('cam-setup-holding-edit', 'Edit\u2026', `Configure workholding for ${setup.name}`,
+        () => this.openWorkholdingDialog(), '', setupSmallBtnClass);
     const holdingLine = panel('cam-setup-holding-row', setupHoldingRowClass, [holdingLabel, holdingEditBtn]);
     // references lost when the model changed ([R246], [M47])
     const reviewLine = setup.unresolvedRefs?.length
@@ -2318,23 +2331,26 @@ export class StepPanel {
       clearSetupReview(s, 'origin');  // cleared = set again ([R246])
     }));
 
+    this.workholdingBtn.disabled = false;
+    this.workholdingBtn.title = `Configure workholding for ${setup.name}`;
     const startLine = this.subTab == 'setup' ? this.startSolidLine(setup) : undefined;
     this.setupHeaderEl.replaceChildren(summary, ...(reviewLine ? [reviewLine] : []), ...(startLine ? [startLine] : []),
-        ...(refsBlock ? [refsBlock] : []), this.setupPane, this.generateBtn);
+        ...(refsBlock ? [refsBlock] : []), this.setupPane, this.setupHeaderActionsEl);
     this.renderStockDialog();
+    this.renderWorkholdingDialog();
   }
 
-  /** Opens the shared stock dialog ([R195]); the view shows the stock in model coordinates while it is open. */
+  /** Opens the shared stock dialog ([U87], [R195]); the view shows the stock in model coordinates while it is open. */
   private openStockDialog() {
     if (!this.model || this.stockDialog) return;
+    if (this.workholdingDialog) this.workholdingDialog.shell.close();
     if (this.simActive || this.viewer?.isSimulatedStockActive()) {
       this.exitOpSimulation(true);
     }
-    this.stockHoldingError = undefined;
     const body = panel('', stockDialogBodyClass);
     let shell!: DialogShell;
     shell = new DialogShell({
-      title: 'Stock & Workholding',
+      title: 'Stock',
       body,
       contentId: 'cam-stock-dialog',
       contentCss: stockDialogClass,
@@ -2343,7 +2359,6 @@ export class StepPanel {
       onClosed: () => {
         if (this.stockDialog?.shell === shell) {
           this.stockDialog = undefined;
-          this.stockHoldingError = undefined;
           this.syncSetupOverlay();
         }
       },
@@ -2353,7 +2368,7 @@ export class StepPanel {
     this.syncSetupOverlay();
   }
 
-  /** The stock controls of [R114] in the open stock dialog ([R195]): Size, shape, Auto/Fixed, sizes or margins. */
+  /** The stock controls of [R114] in the open stock dialog ([U87], [R195]): Size, shape, Auto/Fixed, sizes or margins. */
   private renderStockDialog() {
     const dlg = this.stockDialog;
     if (!dlg) return;
@@ -2467,8 +2482,72 @@ export class StepPanel {
       ]));
     }
 
-    // ---- Workholding section for the active setup ([R191], [R195])
+    dlg.body.replaceChildren(
+      panel('cam-setup-stock', setupSectionClass, [
+        panel('', hintTextClass, 'Shared by all setups; each setup turns and zeroes it.'),
+        kvRow('Size', formatStockSize(ev, inches)),
+        panel('', setupSeg3Class, [boxBtn, cylBtn, tubeBtn]),
+        panel('', setupSeg2Class, [autoBtn, fixedBtn]),
+        ...stockFields,
+      ]),
+    );
+  }
+
+  /**
+   * Opens the per-setup Workholding dialog ([U90], [R191]). While open, [U63] stays in the active
+   * setup's work frame with the fixture overlay drawn live.
+   */
+  private openWorkholdingDialog() {
+    if (!this.model || this.workholdingDialog) return;
+    if (this.stockDialog) this.stockDialog.shell.close();
+    if (this.simActive || this.viewer?.isSimulatedStockActive()) {
+      this.exitOpSimulation(true);
+    }
+    this.workholdingError = undefined;
     const setup = this.activeSetup();
+    const body = panel('', stockDialogBodyClass);
+    let shell!: DialogShell;
+    shell = new DialogShell({
+      title: `Workholding \u2014 ${setup.name}`,
+      body,
+      contentId: 'cam-workholding-dialog',
+      contentCss: stockDialogClass,
+      modalCss: stockDialogModalClass,
+      actions: [dialogButton('cam-workholding-dialog-close', 'Close', () => shell.close())],
+      onClosed: () => {
+        if (this.workholdingDialog?.shell === shell) {
+          this.workholdingDialog = undefined;
+          this.workholdingError = undefined;
+          this.syncSetupOverlay();
+        }
+      },
+    });
+    this.workholdingDialog = {shell, body};
+    this.renderWorkholdingDialog();
+    this.syncSetupOverlay();
+  }
+
+  /** Renders the active setup's workholding controls inside `#cam-workholding-dialog` ([U90], [R191]). */
+  private renderWorkholdingDialog() {
+    const dlg = this.workholdingDialog;
+    if (!dlg) return;
+    if (!this.model) {
+      dlg.shell.close();
+      return;
+    }
+    const setup = this.activeSetup();
+    const expectedTitle = `Workholding \u2014 ${setup.name}`;
+    const titleSpan = dlg.shell.content.firstElementChild?.querySelector('span');
+    if (titleSpan && titleSpan.textContent != expectedTitle) {
+      titleSpan.textContent = expectedTitle;
+    }
+
+    const ev = evaluateSetup(setup, this.model, this.plan.stock);
+    const inches = isInchMode();
+    const unit = inches ? 'in' : 'mm';
+    const toDisp = (mm: number) => Number((inches ? mm / 25.4 : mm).toFixed(inches ? 4 : 2));
+    const fromDisp = (v: number) => inches ? v * 25.4 : v;
+
     const curHolding = setup.holding;
     const applyHolding = (next: SetupHolding | undefined) => {
       if (!this.model) return;
@@ -2477,11 +2556,11 @@ export class StepPanel {
       else delete copy.holding;
       const err = holdingError(copy, this.model, evaluateSetup(copy, this.model, this.plan.stock));
       if (err) {
-        this.stockHoldingError = err;
-        this.renderStockDialog();
+        this.workholdingError = err;
+        this.renderWorkholdingDialog();
         return;
       }
-      this.stockHoldingError = undefined;
+      this.workholdingError = undefined;
       clearSetupReview(copy, 'clamp');
       const setups = this.plan.setups.map(s => s.name == copy.name ? copy : s);
       this.setPlan({...this.plan, setups});
@@ -2510,8 +2589,8 @@ export class StepPanel {
         }
         const raw = Number(trimmed);
         if (!Number.isFinite(raw) || raw <= 0) {
-          this.stockHoldingError = `${label} must be greater than 0.`;
-          this.renderStockDialog();
+          this.workholdingError = `${label} must be greater than 0.`;
+          this.renderWorkholdingDialog();
           return;
         }
         onCommit(fromDisp(raw));
@@ -2534,19 +2613,38 @@ export class StepPanel {
       const prevVise = curHolding?.kind == 'vise' ? curHolding : undefined;
       const clampFaces: [ClampFace, ClampFace] = prevVise ? [prevVise.clampFaces[0], prevVise.clampFaces[1]] : ['stock:-Y', 'stock:+Y'];
       const jawHeightMm = prevVise?.jawHeightMm ?? (curHolding?.kind == 'chuck' ? curHolding.jawHeightMm : defaultJawHeight(ev));
+      let next: ViseHolding;
       if (preset == 'kurt-4' || preset == 'kurt-6') {
         const spec = VISE_PRESETS[preset];
-        applyHolding({kind: 'vise', preset, clampFaces, jawHeightMm, jawWidthMm: spec.jawWidthMm, jawDepthMm: spec.jawDepthMm});
+        next = {
+          kind: 'vise',
+          preset,
+          clampFaces,
+          jawHeightMm,
+          jawWidthMm: spec.jawWidthMm,
+          jawDepthMm: spec.jawDepthMm,
+          ...(prevVise?.jawOffsetMm != undefined ? {jawOffsetMm: prevVise.jawOffsetMm} : {}),
+        };
       } else {
-        applyHolding({
+        next = {
           kind: 'vise',
           preset: 'custom',
           clampFaces,
           jawHeightMm,
           ...(prevVise?.jawWidthMm != undefined ? {jawWidthMm: prevVise.jawWidthMm} : {}),
           jawDepthMm: prevVise?.jawDepthMm ?? DEFAULT_JAW_DEPTH_MM,
-        });
+          ...(prevVise?.jawWidthMm != undefined && prevVise.jawOffsetMm != undefined ? {jawOffsetMm: prevVise.jawOffsetMm} : {}),
+        };
       }
+      // If a carried-over jawOffsetMm exceeds the new preset's overlap limit, reset to centered.
+      if (next.jawOffsetMm != undefined && this.model) {
+        const probe = cloneSetup(setup, setup.name);
+        probe.holding = next;
+        if (holdingError(probe, this.model, ev)) {
+          delete next.jawOffsetMm;
+        }
+      }
+      applyHolding(next);
     };
 
     const selectChuck = (jawCount: ChuckJawCount) => {
@@ -2592,22 +2690,27 @@ export class StepPanel {
       const hasModelFaces = !isY && !isX;
       const clampBtns: HTMLElement[] = [];
       const yBtn = button('cam-holding-clamp-y', 'Front / Back (\u00b1Y)', 'Clamp stock front and back (\u00b1Y)', () => {
-        applyHolding({...v, clampFaces: ['stock:-Y', 'stock:+Y']});
+        const next: ViseHolding = {...v, clampFaces: ['stock:-Y', 'stock:+Y']};
+        delete next.jawOffsetMm;
+        applyHolding(next);
       }, '', setupSegBtnClass);
       setToggled(yBtn, isY);
       const xBtn = button('cam-holding-clamp-x', 'Left / Right (\u00b1X)', 'Clamp stock left and right (\u00b1X)', () => {
-        applyHolding({...v, clampFaces: ['stock:-X', 'stock:+X']});
+        const next: ViseHolding = {...v, clampFaces: ['stock:-X', 'stock:+X']};
+        delete next.jawOffsetMm;
+        applyHolding(next);
       }, '', setupSegBtnClass);
       setToggled(xBtn, isX);
       clampBtns.push(yBtn, xBtn);
       if (hasModelFaces) {
         const fmtFace = (f: ClampFace) => typeof f == 'number' ? `#${f}` : `stock ${f.slice(6).replace('-', '\u2212')}`;
         const fBtn = button('cam-holding-clamp-faces', `Faces ${fmtFace(v.clampFaces[0])}/${fmtFace(v.clampFaces[1])}`,
-            'Keep clamped model faces', () => { this.stockHoldingError = undefined; this.renderStockDialog(); }, '', setupSegBtnClass);
+            'Keep clamped model faces', () => { this.workholdingError = undefined; this.renderWorkholdingDialog(); }, '', setupSegBtnClass);
         setToggled(fBtn, true);
         clampBtns.push(fBtn);
       }
       const presetSpec = v.preset == 'kurt-4' || v.preset == 'kurt-6' ? VISE_PRESETS[v.preset] : undefined;
+      const effWidth = v.jawWidthMm ?? presetSpec?.jawWidthMm;
       holdingControls.push(
         panel('', setupSubLabelClass, 'Clamp sides'),
         panel('', hasModelFaces ? setupSeg3Class : setupSeg2Class, clampBtns),
@@ -2615,10 +2718,14 @@ export class StepPanel {
           holdingNumField('cam-holding-jaw-height', 'Grip height', v.jawHeightMm, mm => {
             if (mm != undefined) applyHolding({...v, jawHeightMm: mm});
           }),
-          holdingNumField('cam-holding-jaw-width', 'Jaw width', v.jawWidthMm ?? presetSpec?.jawWidthMm, mm => {
+          holdingNumField('cam-holding-jaw-width', 'Jaw width', effWidth, mm => {
             const next: ViseHolding = {...v};
-            if (mm != undefined) next.jawWidthMm = mm;
-            else delete next.jawWidthMm;
+            if (mm != undefined) {
+              next.jawWidthMm = mm;
+            } else {
+              delete next.jawWidthMm;
+              delete next.jawOffsetMm;
+            }
             applyHolding(next);
           }, {allowEmpty: !presetSpec, placeholder: 'Auto'}),
           holdingNumField('cam-holding-jaw-depth', 'Jaw thick.', v.jawDepthMm ?? presetSpec?.jawDepthMm ?? DEFAULT_JAW_DEPTH_MM, mm => {
@@ -2626,6 +2733,66 @@ export class StepPanel {
           }),
         ]),
       );
+
+      if (effWidth != undefined) {
+        const vj = viseJaws(v, this.model, ev);
+        const tangent: [number, number] = vj.ok ? jawTangent(vj.jaws[0]) : (isX ? [0, 1] : [1, 0]);
+        const {span: stockSpan} = stockExtentAlong(ev, tangent);
+        const alongX = Math.abs(tangent[0]) >= Math.abs(tangent[1]);
+        const [negLabel, posLabel] = alongX ? ['Left', 'Right'] : ['Front', 'Back'];
+        const edgeShift = Math.round(((effWidth - stockSpan) / 2) * 100) / 100;
+        const negOffset = edgeShift == 0 ? 0 : -edgeShift;
+        const posOffset = edgeShift;
+        const curOffset = v.jawOffsetMm ?? 0;
+
+        const setOffset = (mm: number) => {
+          const next: ViseHolding = {...v};
+          if (Math.abs(mm) <= 1e-6) delete next.jawOffsetMm;
+          else next.jawOffsetMm = Math.round(mm * 1000) / 1000;
+          applyHolding(next);
+        };
+
+        const negBtn = button('cam-holding-pos-neg', negLabel,
+            `Align part flush with ${negLabel.toLowerCase()} edge of jaws`, () => setOffset(negOffset), '', setupSegBtnClass);
+        setToggled(negBtn, Math.abs(edgeShift) >= 0.05 && Math.abs(curOffset - negOffset) < 0.05);
+        const centerBtn = button('cam-holding-pos-center', 'Center',
+            'Center part in the vise jaws', () => setOffset(0), '', setupSegBtnClass);
+        setToggled(centerBtn, Math.abs(curOffset) < 0.05);
+        const posBtn = button('cam-holding-pos-pos', posLabel,
+            `Align part flush with ${posLabel.toLowerCase()} edge of jaws`, () => setOffset(posOffset), '', setupSegBtnClass);
+        setToggled(posBtn, Math.abs(edgeShift) >= 0.05 && Math.abs(curOffset - posOffset) < 0.05);
+
+        const offsetInp = document.createElement('input');
+        offsetInp.id = 'cam-holding-jaw-offset';
+        offsetInp.type = 'number';
+        offsetInp.step = inches ? '0.01' : '1';
+        offsetInp.value = String(toDisp(curOffset));
+        offsetInp.className = setupNumInputClass.name;
+        offsetInp.onchange = () => {
+          const trimmed = offsetInp.value.trim();
+          if (trimmed == '') {
+            setOffset(0);
+            return;
+          }
+          const raw = Number(trimmed);
+          if (!Number.isFinite(raw)) {
+            this.workholdingError = 'Part offset must be a number.';
+            this.renderWorkholdingDialog();
+            return;
+          }
+          setOffset(fromDisp(raw));
+        };
+        const offsetField = panel('', setupFieldClass, [
+          panel('', setupFieldLabelClass, `Part offset (${unit})`),
+          offsetInp,
+        ]);
+
+        holdingControls.push(
+          panel('', setupSubLabelClass, 'Position in jaws'),
+          panel('cam-holding-position', setupSeg3Class, [negBtn, centerBtn, posBtn]),
+          offsetField,
+        );
+      }
     } else if (curHolding?.kind == 'chuck') {
       const c: ChuckHolding = curHolding;
       const presetBtns = CHUCK_DIAMETER_PRESETS_MM.map(diaMm => {
@@ -2655,23 +2822,13 @@ export class StepPanel {
       holdingControls.push(panel('', hintTextClass, `Current: ${curHolding.note}`));
     }
 
-    const activeHoldingErr = this.stockHoldingError ?? holdingError(setup, this.model, ev);
-    const workholdingSection = panel('cam-workholding-section', setupSectionClass, [
-      panel('', cardHeaderClass, `Workholding (${setup.name})`),
-      kindGrid,
-      ...holdingControls,
-      ...(activeHoldingErr ? [panel('cam-holding-error', setupStartWarnClass, activeHoldingErr)] : []),
-    ]);
-
+    const activeHoldingErr = this.workholdingError ?? holdingError(setup, this.model, ev);
     dlg.body.replaceChildren(
-      panel('cam-setup-stock', setupSectionClass, [
-        panel('', hintTextClass, 'Shared by all setups; each setup turns and zeroes it.'),
-        kvRow('Size', formatStockSize(ev, inches)),
-        panel('', setupSeg3Class, [boxBtn, cylBtn, tubeBtn]),
-        panel('', setupSeg2Class, [autoBtn, fixedBtn]),
-        ...stockFields,
+      panel('cam-workholding-section', setupSectionClass, [
+        kindGrid,
+        ...holdingControls,
+        ...(activeHoldingErr ? [panel('cam-holding-error', setupStartWarnClass, activeHoldingErr)] : []),
       ]),
-      workholdingSection,
     );
   }
 
@@ -4798,7 +4955,22 @@ const setupHeaderClass = cssClass("camSetupHeader", css`
 cssClass("camSetupHeader .camGenerateBtn", css`
   flex-shrink: 0;
   height: 38px;
-  font-size: 1.6rem;
+  font-size: 1.55rem;
+`)
+
+const setupHeaderActionsClass = cssClass("camSetupHeaderActions", css`
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px;
+  flex-shrink: 0;
+`)
+
+const workholdingBtnClass = cssClass("camWorkholdingBtn", css`
+  height: 38px;
+  padding: 0 10px;
+  font-size: 1.45rem;
+  font-weight: 600;
+  white-space: nowrap;
 `)
 
 const setupSummaryClass = cssClass("camSetupSummary", css`

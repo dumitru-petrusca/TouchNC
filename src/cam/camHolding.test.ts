@@ -27,7 +27,7 @@ import {
 } from './machiningPlan';
 import {cloneSetup, evaluateSetup} from './camSetup';
 import {
-  describeHolding, fixtureGeometryModel, holdingPayload, jawBoxesModel, SetupHolding, VISE_PRESETS,
+  describeHolding, fixtureGeometryModel, holdingPayload, jawBoxesModel, jawTangent, SetupHolding, VISE_PRESETS,
 } from './camHolding';
 import {sanitizeStoredPlan} from './camStorage';
 import {buildContourRequests, generateContourGCode} from './camGenerator';
@@ -295,4 +295,84 @@ describe('[R191] workholding', () => {
     expect(sanitizeStoredPlan(stored, 'Setup 1', cube)!.plan.setups[0].holding).toEqual(c4.plan.setups[0].holding);
     expect(fixtureGeometryModel(c4.plan.setups[0], cube, evaluateSetup(c4.plan.setups[0], cube, c4.plan.stock))?.kind).toBe('chuck');
   }, 30_000);
+
+  test('[E216] [R191] [R207] [R120] lateral jaw placement (jawOffsetMm): tangent, validation, header text, shifted keep-out/3D geometry, storage & agent round-trip', () => {
+    // Canonical jawTangent: +X for ±Y jaws, +Y for ±X jaws
+    expect(jawTangent({normal: [0, 1]})).toEqual([1, 0]);
+    expect(jawTangent({normal: [0, -1]})).toEqual([1, 0]);
+    expect(jawTangent({normal: [1, 0]})).toEqual([0, 1]);
+    expect(jawTangent({normal: [-1, 0]})).toEqual([0, 1]);
+
+    // Requires jaw width or Kurt preset when non-zero
+    const noWidth = withHolding({kind: 'vise', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5, jawOffsetMm: 10});
+    expect(noWidth.ok ? '' : noWidth.error).toMatch(/jawOffsetMm requires a jaw width/);
+
+    // Zero offset is omitted cleanly even without a jaw width
+    const zeroOff = withHolding({kind: 'vise', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5, jawOffsetMm: 0});
+    expect(zeroOff.ok).toBe(true);
+    if (zeroOff.ok) expect((zeroOff.plan.setups[0].holding as any).jawOffsetMm).toBeUndefined();
+
+    // Non-finite offset refused
+    expect(withHolding({kind: 'vise', preset: 'kurt-4', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5, jawOffsetMm: NaN}).ok).toBe(false);
+
+    // 10 mm cube in Kurt 4" (101.6 mm jaws): minOverlap = min(5, 5) = 5 mm -> maxOffset = (101.6 + 10)/2 - 5 = 50.8 mm
+    const tooFar = withHolding({kind: 'vise', preset: 'kurt-4', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5, jawOffsetMm: 52});
+    expect(tooFar.ok ? '' : tooFar.error).toMatch(/exceeds the jaw overlap limit/);
+    const tooFarNeg = withHolding({kind: 'vise', preset: 'kurt-4', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5, jawOffsetMm: -52});
+    expect(tooFarNeg.ok ? '' : tooFarNeg.error).toMatch(/exceeds the jaw overlap limit/);
+
+    // Valid offset (+35 mm) succeeds, appears in describeHolding, get_setups, keep-out payload, 3D geometry & storage
+    const shifted = withHolding({kind: 'vise', preset: 'kurt-6', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5, jawOffsetMm: 35});
+    expect(shifted.ok).toBe(true);
+    if (!shifted.ok) return;
+    expect(describeHolding(shifted.plan.setups[0].holding)).toBe('Kurt 6" vise on stock \u2212Y/+Y, jaws 5 mm, offset +35 mm');
+    expect(describeHolding({kind: 'vise', preset: 'kurt-4', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5, jawOffsetMm: -20})).toBe(
+      'Kurt 4" vise on stock \u2212Y/+Y, jaws 5 mm, offset \u221220 mm',
+    );
+    expect(describeHolding({kind: 'vise', preset: 'kurt-6', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 25.4, jawOffsetMm: 25.4}, true)).toBe(
+      'Kurt 6" vise on stock \u2212Y/+Y, jaws 1 in, offset +1 in',
+    );
+
+    const agentSetup = setupsForAgent(shifted.plan, cube).setups[0] as any;
+    expect(agentSetup.holding).toMatchObject({jawOffsetMm: 35});
+
+    // Keep-out jaws and 3D fixture both shift by -35 mm along +X (centered at X = -35, span [-111.2, +41.2])
+    const setup = shifted.plan.setups[0];
+    const ev = evaluateSetup(setup, cube, shifted.plan.stock);
+    const payload = holdingPayload(setup, cube, ev, ev.workStockBounds.min[2])!;
+    for (const j of payload.jaws) {
+      expect(j.point[0]).toBeCloseTo(-35, 6);
+      expect(j.halfWidthMm).toBeCloseTo(152.4 / 2, 6);
+    }
+    const fig = fixtureGeometryModel(setup, cube, ev)!;
+    expect(fig.kind).toBe('vise');
+    if (fig.kind == 'vise') {
+      const jawParts = fig.parts.filter(p => p.role == 'jaw');
+      for (const p of jawParts) {
+        const xs = p.corners.map(c => ev.modelToWork(c)[0]);
+        expect(Math.min(...xs)).toBeCloseTo(-35 - 76.2, 4);
+        expect(Math.max(...xs)).toBeCloseTo(-35 + 76.2, 4);
+      }
+      const parallels = fig.parts.filter(p => p.role == 'parallel');
+      expect(parallels).toHaveLength(2);
+      for (const p of parallels) {
+        const xs = p.corners.map(c => ev.modelToWork(c)[0]);
+        expect(Math.min(...xs)).toBeGreaterThanOrEqual(-35 - 76.2 - 1e-3);
+        expect(Math.max(...xs)).toBeLessThanOrEqual(-35 + 76.2 + 1e-3);
+      }
+    }
+    const boxes = jawBoxesModel(setup, cube, ev)!;
+    for (const box of boxes) {
+      const xs = box.map(c => ev.modelToWork(c)[0]);
+      expect(Math.min(...xs)).toBeCloseTo(-35 - 76.2, 4);
+      expect(Math.max(...xs)).toBeCloseTo(-35 + 76.2, 4);
+    }
+
+    // Storage round-trip preserves jawOffsetMm (and drops 0 / non-finite)
+    const stored = JSON.parse(JSON.stringify(shifted.plan));
+    expect(sanitizeStoredPlan(stored, 'Setup 1', cube)!.plan.setups[0].holding).toEqual(setup.holding);
+    const storedZero = JSON.parse(JSON.stringify(shifted.plan));
+    storedZero.setups[0].holding.jawOffsetMm = 0;
+    expect((sanitizeStoredPlan(storedZero, 'Setup 1', cube)!.plan.setups[0].holding as any).jawOffsetMm).toBeUndefined();
+  });
 });

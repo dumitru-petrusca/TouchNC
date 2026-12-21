@@ -25,7 +25,7 @@ import {deviationVerdict} from '../camDeviation';
 import {
   CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload, generateContourGCode,
 } from '../camGenerator';
-import {CamHoldingPayload} from '../camHolding';
+import {CamHoldingPayload, holdingPayload} from '../camHolding';
 import {CamSetup, CamStock, defaultSetup, evaluateSetup, stockAlong} from '../camSetup';
 import {emptyPlan, PlanEnvironment, PlanOperation, setPlan, setSetup} from '../machiningPlan';
 import {gougeCheckNativeOps} from './nativeGouge';
@@ -337,6 +337,67 @@ describe('[R262] tool holder collision detection — vise jaws ([M55])', () => {
       .toMatchObject({kind: 'holder'});
     expect(jawCollision(['G0 X60 Y0 Z5', 'G1 Z-26 F200'], 3.175, chuckOnlyBody, {stickoutMm: 30, segments: ER32.segments}))
       .toBeUndefined();
+  }, 30_000);
+
+  test('[E216] [R191] [R208] [M29] shifting a part laterally with jawOffsetMm lets the overhanging +X end contour clear Kurt 4" jaws while clamped -X end still refuses', async () => {
+    // 80×30×20 mm block centered at XY=0 (X ∈ [-40, +40], Y ∈ [-15, +15], Z ∈ [-20, 0]) in a Kurt 4" vise (101.6 mm ±Y jaws, 10 mm grip -> jawTopZ = -10)
+    const {model, faceMX, facePX} = makePocketBlock(80, 30, 20, 10, 10, 5);
+    const makeEnv = (): PlanEnvironment => ({
+      model,
+      toolName: n => n == 1 ? '6mm flat 3FL' : undefined,
+      toolType: () => 'FLAT',
+      toolParams: n => n == 1 ? {type: 'FLAT', diameterMm: 6, fluteLengthMm: 22, flutes: 3} : undefined,
+    });
+    const runEndContour = async (faceId: number, jawOffsetMm?: number) => {
+      const env = makeEnv();
+      const held = setSetup(emptyPlan(model), {
+        name: 'Setup 1',
+        holding: {
+          kind: 'vise',
+          preset: 'kurt-4',
+          clampFaces: ['stock:-Y', 'stock:+Y'],
+          jawHeightMm: 10,
+          ...(jawOffsetMm != undefined ? {jawOffsetMm} : {}),
+        },
+      }, env);
+      if (!held.ok) throw new Error(held.error);
+      // Edge-driven contour along the top edge of the end face (runs from Y=-15 to Y=+15 outside the end wall, full depth 20 mm)
+      const endFace = model.faces[faceId - 1];
+      const topEdge = model.edges.find(e => e.faceIds.includes(faceId) && Math.abs(e.start[2]) < 1e-3 && Math.abs(e.end[2]) < 1e-3)!;
+      expect(endFace).toBeDefined();
+      expect(topEdge).toBeDefined();
+      const p = setPlan(held.plan, {
+        operations: [{
+          type: 'contour', name: 'End contour', toolNumber: 1, side: 'outside',
+          edgeIds: [topEdge.id], depthMm: 20, stepdownMm: 5, spindleRpm: 12000, feedMmPerMin: 600,
+        }],
+      }, env);
+      if (!p.ok) throw new Error(p.error);
+      return {held: held.plan, res: await generateContourGCode(p.plan, model, new Uint8Array())};
+    };
+
+    // Centered (jawOffsetMm = 0): Kurt 4" jaws span X ∈ [-50.8, +50.8], so a contour past the +X end (X = +43, Y = -18..+18) hits the jaws!
+    const centered = await runEndContour(facePX);
+    expect(centered.res.ok).toBe(false);
+    expect(centered.res.error).toBe('End contour: Toolpath enters the vise jaws in Setup 1');
+
+    // Shifted right (jawOffsetMm = +35): jaws shift to X ∈ [-85.8, +15.8]; the +X end (X = +40) overhangs past +15.8 -> clears with 0 collision!
+    const shiftedRight = await runEndContour(facePX, 35);
+    expect(shiftedRight.res.error).toBeUndefined();
+    expect(shiftedRight.res.ok).toBe(true);
+
+    // Meanwhile the clamped -X end (X = -40, inside [-85.8, +15.8]) STILL refuses with [M29]!
+    const clampedLeft = await runEndContour(faceMX, 35);
+    expect(clampedLeft.res.ok).toBe(false);
+    expect(clampedLeft.res.error).toBe('End contour: Toolpath enters the vise jaws in Setup 1');
+
+    // Verify direct payload collision on both ends for cutter + holder
+    const ev = evaluateSetup(shiftedRight.held.setups[0], model, shiftedRight.held.stock);
+    const payload = holdingPayload(shiftedRight.held.setups[0], model, ev, ev.workStockBounds.min[2])!;
+    // Tool (R=3) at X=+43, Y=+20, Z=-15 is completely clear of jaw ending at X=+15.8
+    expect(jawCollision(['G0 X43 Y-20 Z5', 'G1 Z-15', 'G1 Y20'], 3, payload)).toBeUndefined();
+    // Tool (R=3) at X=-43, Y=+20, Z=-15 is inside jaw [-85.8, +15.8] -> hit!
+    expect(jawCollision(['G0 X-43 Y-20 Z5', 'G1 Z-15', 'G1 Y20'], 3, payload)).toMatchObject({kind: 'tool'});
   }, 30_000);
 });
 

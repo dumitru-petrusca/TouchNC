@@ -65,6 +65,13 @@ export interface ViseHolding {
   jawWidthMm?: number
   /** Jaw thickness outward from the clamped faces, for drawing only (mm). */
   jawDepthMm?: number
+  /**
+   * Lateral shift of the part along {@link jawTangent} relative to the vise center (mm, default 0 =
+   * centered). Positive shifts the part toward `+X` for `±Y` jaws (or `+Y` for `±X` jaws), so the
+   * vise jaws sit `-jawOffsetMm` toward `-X`/`-Y` and the part's `+X`/`+Y` end can overhang them.
+   * Requires a known jaw width (`jawWidthMm` or a Kurt vise preset).
+   */
+  jawOffsetMm?: number
 }
 
 export const CHUCK_JAW_COUNTS = [3, 4] as const;
@@ -205,8 +212,40 @@ export function defaultJawHeight(ev: EvaluatedSetup): number {
   return Math.round(Math.min(8, partHeight * 0.5) * 100) / 100;
 }
 
+/**
+ * Canonical unit vector along a vise jaw's length (perpendicular to `j.normal` in work XY),
+ * oriented consistently so `tx > 1e-6 || (Math.abs(tx) <= 1e-6 && ty > 0)`: `+X` for `±Y` jaws,
+ * `+Y` for `±X` jaws. Both opposite jaws of a vise share the exact same tangent direction.
+ */
+export function jawTangent(j: Pick<JawPlane, 'normal'>): [number, number] {
+  const [nx, ny] = j.normal;
+  const len = Math.hypot(nx, ny) || 1;
+  let tx = -ny / len;
+  let ty = nx / len;
+  if (!(tx > 1e-6 || (Math.abs(tx) <= 1e-6 && ty > 0))) {
+    tx = -tx;
+    ty = -ty;
+  }
+  return [tx || 0, ty || 0];
+}
+
+/** Extent of the placed stock in `ev` along a unit work-XY direction `t`: center and full span (mm). */
+export function stockExtentAlong(ev: EvaluatedSetup, t: [number, number]): { center: number, span: number } {
+  const b = ev.workStockBounds;
+  const cx = (b.min[0] + b.max[0]) / 2;
+  const cy = (b.min[1] + b.max[1]) / 2;
+  return {
+    center: cx * t[0] + cy * t[1],
+    span: Math.abs(t[0]) * (b.max[0] - b.min[0]) + Math.abs(t[1]) * (b.max[1] - b.min[1]),
+  };
+}
+
 export function cloneHolding(h: SetupHolding): SetupHolding {
-  if (h.kind == 'vise') return {...h, clampFaces: [h.clampFaces[0], h.clampFaces[1]]};
+  if (h.kind == 'vise') {
+    const copy: ViseHolding = {...h, clampFaces: [h.clampFaces[0], h.clampFaces[1]]};
+    if (copy.jawOffsetMm != undefined && Math.abs(copy.jawOffsetMm) <= 1e-6) delete copy.jawOffsetMm;
+    return copy;
+  }
   if (h.kind == 'chuck') return {...h};
   return {kind: 'other', note: h.note};
 }
@@ -245,7 +284,10 @@ export function describeHolding(h: SetupHolding | undefined, inches = false): st
   else if (typeof a != 'number' && typeof b != 'number') on = `stock ${clampLabel(a)}/${clampLabel(b)}`;
   else on = [a, b].map(f => typeof f == 'number' ? `face ${clampLabel(f)}` : `stock ${clampLabel(f)}`).join('/');
   const prefix = h.preset == 'kurt-4' || h.preset == 'kurt-6' ? VISE_PRESETS[h.preset].label : 'Vise';
-  return `${prefix} on ${on}, jaws ${fmtMm(h.jawHeightMm, inches)}`;
+  const offset = h.jawOffsetMm != undefined && Math.abs(h.jawOffsetMm) > 1e-6
+    ? `, offset ${h.jawOffsetMm > 0 ? '+' : '\u2212'}${fmtMm(Math.abs(h.jawOffsetMm), inches)}`
+    : '';
+  return `${prefix} on ${on}, jaws ${fmtMm(h.jawHeightMm, inches)}${offset}`;
 }
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -314,7 +356,29 @@ export function viseJaws(h: ViseHolding, model: StepModel, ev: EvaluatedSetup):
     const len = Math.hypot(p.normal[0], p.normal[1]) || 1;
     return {face: f, point: [p.point[0], p.point[1]], normal: [p.normal[0] / len, p.normal[1] / len]};
   };
-  return {ok: true, jaws: [toJaw(h.clampFaces[0], a), toJaw(h.clampFaces[1], b)], openingMm};
+  const jaws: [JawPlane, JawPlane] = [toJaw(h.clampFaces[0], a), toJaw(h.clampFaces[1], b)];
+  if (h.jawOffsetMm !== undefined) {
+    if (!Number.isFinite(h.jawOffsetMm)) {
+      return {ok: false, error: 'jawOffsetMm must be a finite number.'};
+    }
+    if (Math.abs(h.jawOffsetMm) > 1e-6) {
+      const presetSpec = h.preset == 'kurt-4' || h.preset == 'kurt-6' ? VISE_PRESETS[h.preset] : undefined;
+      const effWidth = h.jawWidthMm ?? presetSpec?.jawWidthMm;
+      if (effWidth == undefined) {
+        return {ok: false, error: 'jawOffsetMm requires a jaw width (or Kurt vise preset).'};
+      }
+      const {span: stockSpan} = stockExtentAlong(ev, jawTangent(jaws[0]));
+      const minOverlap = Math.min(5, stockSpan / 2);
+      const maxOffset = (effWidth + stockSpan) / 2 - minOverlap;
+      if (Math.abs(h.jawOffsetMm) > maxOffset + 1e-6) {
+        return {
+          ok: false,
+          error: `Part offset (${Number(h.jawOffsetMm.toFixed(2))} mm) exceeds the jaw overlap limit (\u00b1${Number(Math.max(0, maxOffset).toFixed(2))} mm; at least ${Number(minOverlap.toFixed(2))} mm must remain clamped).`,
+        };
+      }
+    }
+  }
+  return {ok: true, jaws, openingMm};
 }
 
 export interface EvaluatedChuckJaws {
@@ -424,11 +488,24 @@ export function holdingPayload(setup: CamSetup, model: StepModel, ev: EvaluatedS
   const presetSpec = h.preset == 'kurt-4' || h.preset == 'kurt-6' ? VISE_PRESETS[h.preset] : undefined;
   const effWidth = h.jawWidthMm ?? presetSpec?.jawWidthMm;
   const half = effWidth != undefined ? effWidth / 2 : undefined;
+  const jawOffset = h.jawOffsetMm ?? 0;
   return {
     fixtureKind: 'vise',
     jawTopZ: stockBottomZ + h.jawHeightMm,
     jawHeightMm: h.jawHeightMm,
-    jaws: r.jaws.map(j => ({point: j.point, normal: j.normal, ...(half != undefined ? {halfWidthMm: half} : {})})),
+    jaws: r.jaws.map(j => {
+      if (half == undefined) return {point: j.point, normal: j.normal};
+      const [nx, ny] = j.normal;
+      const t = jawTangent(j);
+      const d0 = j.point[0] * nx + j.point[1] * ny;
+      const {center: stockCenterT} = stockExtentAlong(ev, t);
+      const viseCenterT = stockCenterT - jawOffset;
+      return {
+        point: [d0 * nx + viseCenterT * t[0], d0 * ny + viseCenterT * t[1]],
+        normal: j.normal,
+        halfWidthMm: half,
+      };
+    }),
   };
 }
 
@@ -481,14 +558,18 @@ export function jawBoxesModel(setup: CamSetup, model: StepModel, ev: EvaluatedSe
   const presetSpec = h.preset == 'kurt-4' || h.preset == 'kurt-6' ? VISE_PRESETS[h.preset] : undefined;
   const depth = h.jawDepthMm ?? presetSpec?.jawDepthMm ?? DEFAULT_JAW_DEPTH_MM;
   const jawW = h.jawWidthMm ?? presetSpec?.jawWidthMm;
+  const jawOffset = h.jawOffsetMm ?? 0;
   const b = ev.workStockBounds;
   const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2;
   return r.jaws.map(j => {
     const [nx, ny] = j.normal;
     const tx = -ny, ty = nx;
+    const [jtX, jtY] = jawTangent(j);
+    const vx = cx - jawOffset * jtX;
+    const vy = cy - jawOffset * jtY;
     let c0: number, half: number;
     if (jawW != undefined) {
-      c0 = j.point[0] * tx + j.point[1] * ty;
+      c0 = vx * tx + vy * ty;
       half = jawW / 2;
     } else {
       // the stock's extent along the face, plus 5 mm each side
@@ -578,11 +659,15 @@ export function fixtureGeometryModel(
   const [j0, j1] = r.jaws;
   const [nx, ny] = j0.normal;  // points from j1 toward j0 (outward from j0's face)
   const tx = -ny, ty = nx;
+  const [jtX, jtY] = jawTangent(j0);
+  const jawOffset = h.jawOffsetMm ?? 0;
   const d0 = j0.point[0] * nx + j0.point[1] * ny;  // j0 clamped face (+n side)
   const d1 = j1.point[0] * nx + j1.point[1] * ny;  // j1 clamped face (-n side, d1 < d0)
   const b = ev.workStockBounds;
   const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2;
-  const tCenter = cx * tx + cy * ty;
+  const vx = cx - jawOffset * jtX;
+  const vy = cy - jawOffset * jtY;
+  const tCenter = vx * tx + vy * ty;
   const halfW = (h.jawWidthMm ?? presetSpec.jawWidthMm) / 2;
   const jawD = h.jawDepthMm ?? presetSpec.jawDepthMm;
   const plateBottomZ = Math.min(stockBottomZ, top - presetSpec.plateHeightMm);
@@ -663,6 +748,9 @@ export function sanitizeStoredHolding(raw: unknown, model: StepModel): SetupHold
   const preset = isVisePreset(r.preset) ? r.preset : undefined;
   const jawWidthMm = pos(r.jawWidthMm);
   const jawDepthMm = pos(r.jawDepthMm);
+  const jawOffsetMm = typeof r.jawOffsetMm == 'number' && Number.isFinite(r.jawOffsetMm)
+    && Math.abs(r.jawOffsetMm) > 1e-6 && Math.abs(r.jawOffsetMm) <= 10000
+    ? r.jawOffsetMm : undefined;
   return {
     kind: 'vise',
     ...(preset ? {preset} : {}),
@@ -670,6 +758,7 @@ export function sanitizeStoredHolding(raw: unknown, model: StepModel): SetupHold
     jawHeightMm,
     ...(jawWidthMm != undefined ? {jawWidthMm} : {}),
     ...(jawDepthMm != undefined ? {jawDepthMm} : {}),
+    ...(jawOffsetMm != undefined ? {jawOffsetMm} : {}),
   };
 }
 
@@ -744,6 +833,14 @@ export function parseAgentHolding(raw: unknown, model: StepModel): SetupHolding 
   const jawHeightMm = num(r.jawHeightMm, 'jawHeightMm', true)!;
   const jawWidthMm = num(r.jawWidthMm, 'jawWidthMm', false);
   const jawDepthMm = num(r.jawDepthMm, 'jawDepthMm', false);
+  let jawOffsetMm: number | undefined;
+  if (r.jawOffsetMm !== undefined && r.jawOffsetMm !== null) {
+    const o = typeof r.jawOffsetMm == 'number' ? r.jawOffsetMm : Number(r.jawOffsetMm);
+    if (!Number.isFinite(o) || Math.abs(o) > 10000) {
+      throw new Error('holding.jawOffsetMm must be a finite number (mm).');
+    }
+    if (Math.abs(o) > 1e-6) jawOffsetMm = o;
+  }
   return {
     kind: 'vise',
     ...(preset ? {preset} : {}),
@@ -751,6 +848,7 @@ export function parseAgentHolding(raw: unknown, model: StepModel): SetupHolding 
     jawHeightMm,
     ...(jawWidthMm != undefined ? {jawWidthMm} : {}),
     ...(jawDepthMm != undefined ? {jawDepthMm} : {}),
+    ...(jawOffsetMm != undefined ? {jawOffsetMm} : {}),
   };
 }
 
@@ -790,6 +888,7 @@ export function holdingForAgent(setup: CamSetup, model: StepModel | undefined, e
     jawHeightMm: h.jawHeightMm,
     ...(h.jawWidthMm != undefined ? {jawWidthMm: h.jawWidthMm} : {}),
     ...(h.jawDepthMm != undefined ? {jawDepthMm: h.jawDepthMm} : {}),
+    ...(h.jawOffsetMm != undefined && Math.abs(h.jawOffsetMm) > 1e-6 ? {jawOffsetMm: h.jawOffsetMm} : {}),
     summary: describeHolding(h),
   };
   if (model && ev) {
