@@ -6,7 +6,7 @@ import {button, labelledButton} from './button';
 import {Icon} from './icons';
 import {NumpadType} from './numpad';
 import {btnPrimaryClass, css, cssClass} from './commonStyles';
-import {numFieldButton} from './controls';
+import {numFieldButton, selectField, SelectFieldItem} from './controls';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {currentState} from '../machine/machine';
 import {currentModal, currentToMm, mmToDisplay} from '../machine/modal';
@@ -208,59 +208,43 @@ class ToolsPage {
   }
 
   private typeSelect(n: number, value: string | undefined): HTMLElement {
-    const select = document.createElement('select');
-    select.id = 'tool-type';
-    select.className = `btn ${methodSelectClass.name}`;
-    const blank = document.createElement('option');
-    blank.value = '';
-    blank.textContent = '\u2014';
-    select.appendChild(blank);
-    for (const opt of TOOL_TYPE_OPTIONS) {
-      const o = document.createElement('option');
-      o.value = opt.value;
-      o.textContent = opt.label;
-      select.appendChild(o);
-    }
+    const options: SelectFieldItem[] = [
+      {value: '', label: '\u2014'},
+      ...TOOL_TYPE_OPTIONS,
+    ];
     if (value && !TOOL_TYPE_OPTIONS.some(o => o.value == value)) {
-      const custom = document.createElement('option');
-      custom.value = value;
-      custom.textContent = value;
-      select.appendChild(custom);
+      options.push({value, label: value});
     }
-    select.value = value ?? '';
-    select.onchange = () => {
-      if (toolEditingLocked()) return;
-      void setToolParams(n, {type: select.value || undefined});
-    };
-    return select;
+    return selectField({
+      id: 'tool-type',
+      options,
+      value: value ?? '',
+      css: methodSelectClass,
+      onChange: v => {
+        if (toolEditingLocked()) return;
+        void setToolParams(n, {type: v || undefined});
+      },
+    });
   }
 
   private materialSelect(n: number, value: string | undefined): HTMLElement {
-    const select = document.createElement('select');
-    select.id = 'tool-material';
-    select.className = `btn ${methodSelectClass.name}`;
-    const blank = document.createElement('option');
-    blank.value = '';
-    blank.textContent = '\u2014';
-    select.appendChild(blank);
-    for (const mat of TOOL_MATERIAL_OPTIONS) {
-      const o = document.createElement('option');
-      o.value = mat;
-      o.textContent = mat;
-      select.appendChild(o);
-    }
+    const options: SelectFieldItem[] = [
+      {value: '', label: '\u2014'},
+      ...TOOL_MATERIAL_OPTIONS.map(mat => ({value: mat, label: mat})),
+    ];
     if (value && !(TOOL_MATERIAL_OPTIONS as readonly string[]).includes(value)) {
-      const custom = document.createElement('option');
-      custom.value = value;
-      custom.textContent = value;
-      select.appendChild(custom);
+      options.push({value, label: value});
     }
-    select.value = value ?? '';
-    select.onchange = () => {
-      if (toolEditingLocked()) return;
-      void setToolParams(n, {material: select.value || undefined});
-    };
-    return select;
+    return selectField({
+      id: 'tool-material',
+      options,
+      value: value ?? '',
+      css: methodSelectClass,
+      onChange: v => {
+        if (toolEditingLocked()) return;
+        void setToolParams(n, {material: v || undefined});
+      },
+    });
   }
 
   /** Shared numeric field button wired through `numFieldButton` with edit/session guard. */
@@ -394,49 +378,27 @@ class ToolsPage {
   }
 
   private holderRow(n: number, holderId: string | undefined, eff: ToolParams): HTMLElement {
-    const select = document.createElement('select');
-    select.id = 'tool-holder';
-    select.className = `btn ${methodSelectClass.name}`;
-
-    const noneOpt = document.createElement('option');
-    noneOpt.value = '';
-    noneOpt.textContent = 'None';
-    select.appendChild(noneOpt);
-
-    const preGroup = document.createElement('optgroup');
-    preGroup.label = 'Predefined';
-    for (const h of PREDEFINED_HOLDERS) {
-      const o = document.createElement('option');
-      o.value = h.id;
-      o.textContent = h.name;
-      preGroup.appendChild(o);
-    }
-    select.appendChild(preGroup);
-
+    const options: SelectFieldItem[] = [
+      {value: '', label: 'None'},
+      {label: 'Predefined', options: PREDEFINED_HOLDERS.map(h => ({value: h.id, label: h.name}))},
+    ];
     const custom = getCustomHolders();
     if (custom.length > 0) {
-      const customGroup = document.createElement('optgroup');
-      customGroup.label = 'Custom';
-      for (const h of custom) {
-        const o = document.createElement('option');
-        o.value = h.id;
-        o.textContent = h.name;
-        customGroup.appendChild(o);
-      }
-      select.appendChild(customGroup);
+      options.push({label: 'Custom', options: custom.map(h => ({value: h.id, label: h.name}))});
     }
-
     if (holderId && !getToolHolder(holderId)) {
-      const unknown = document.createElement('option');
-      unknown.value = holderId;
-      unknown.textContent = holderId;
-      select.appendChild(unknown);
+      options.push({value: holderId, label: holderId});
     }
-    select.value = holderId ?? '';
-    select.onchange = () => {
-      if (toolEditingLocked()) return;
-      void setToolParams(n, {holderId: select.value || undefined});
-    };
+    const select = selectField({
+      id: 'tool-holder',
+      options,
+      value: holderId ?? '',
+      css: methodSelectClass,
+      onChange: v => {
+        if (toolEditingLocked()) return;
+        void setToolParams(n, {holderId: v || undefined});
+      },
+    });
 
     const manageBtn = button('tool-holders-open', 'Holders\u2026', 'Manage tool holders', () => {
       const entry = tools[n];
@@ -465,25 +427,23 @@ class ToolsPage {
   }
 
   private methodSelect(probeMode: boolean): HTMLElement {
-    const select = document.createElement('select');
-    select.className = `btn ${methodSelectClass.name}`;
-    for (const [value, text] of [['probe', 'Probe'], ['manual', 'Manual']]) {
-      const o = document.createElement('option');
-      o.value = value;
-      o.textContent = text;
-      select.appendChild(o);
-    }
-    select.value = probeMode ? 'probe' : 'manual';
-    select.onchange = () => {
-      if (!toolsLive()) return;
-      const s = preferences.getSelect(PROBE_TYPE);
-      if (s) {
-        s.setValue(select.value);
-        preferences.saveSetting(s);
-      }
-      this.refresh();
-    };
-    return select;
+    return selectField({
+      options: [
+        {value: 'probe', label: 'Probe'},
+        {value: 'manual', label: 'Manual'},
+      ],
+      value: probeMode ? 'probe' : 'manual',
+      css: methodSelectClass,
+      onChange: v => {
+        if (!toolsLive()) return;
+        const s = preferences.getSelect(PROBE_TYPE);
+        if (s) {
+          s.setValue(v);
+          preferences.saveSetting(s);
+        }
+        this.refresh();
+      },
+    });
   }
 
   /** A probe setting as a button that opens the numpad (values in the current units, kept in mm). */
@@ -686,6 +646,13 @@ const subTabActiveClass = cssClass("toolsSubTabActive", css`
 `)
 
 const methodSelectClass = cssClass("toolsMethod", css`
+  width: 100%;
+  height: var(--ctrl-lg);
+  padding: 0;
+  background-color: var(--btn-bg);
+  color: var(--btn-text);
+  border: none;
+  font-size: var(--text-small);
   text-align: center;
   text-align-last: center;
   appearance: auto;

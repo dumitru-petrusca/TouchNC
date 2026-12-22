@@ -2,7 +2,7 @@ import {css, cssClass, CssClass, setToggled} from './commonStyles';
 import {button} from './button';
 import {beep} from './feedback';
 import {Numpad, NumpadType} from './numpad';
-import {Content, element, panel} from './ui';
+import {Content, element, panel, unsafeWhileRunning} from './ui';
 
 // Shared touch-first UI primitives built on [P11] design tokens.
 // Every interactive control calls beep() on click and avoids <input type="number"> ([P10]).
@@ -179,26 +179,35 @@ export interface PopupMenuItem {
   id?: string;
   label: string;
   title?: string;
-  onClick: () => void;
+  onClick?: (e: Event) => void;
   disabled?: boolean;
   hidden?: boolean;
   dividerBefore?: boolean;
   danger?: boolean;
+  unsafe?: boolean;
+  isEnabled?: () => boolean;
   dataset?: Record<string, string>;
 }
 
 export interface PopupMenuOptions {
   id?: string;
+  /** Optional externally-owned trigger button (e.g. sidebar logo tile). */
+  trigger?: HTMLButtonElement;
   triggerId?: string;
-  triggerLabel: Content;
+  triggerLabel?: Content;
   triggerTitle?: string;
   triggerCss?: CssClass;
   caret?: boolean;
   align?: 'left' | 'right';
   menuId?: string;
   menuCss?: CssClass;
+  /** Base class for menu items (defaults to popupMenuItemClass). */
+  itemCss?: CssClass;
   items?: PopupMenuItem[];
   onOpen?: () => void;
+  onOpenChange?: (open: boolean) => void;
+  /** When true, programmatic clicks on menu items while closed are ignored. */
+  requireOpen?: boolean;
   disabled?: boolean;
 }
 
@@ -208,6 +217,7 @@ export interface PopupMenuHandle {
   menu: HTMLElement;
   open: () => void;
   close: () => void;
+  toggle: () => void;
   isOpen: () => boolean;
   setItems: (items: PopupMenuItem[]) => void;
   setDisabled: (disabled: boolean) => void;
@@ -222,9 +232,13 @@ export function popupMenu(opts: PopupMenuOptions): PopupMenuHandle {
 
   let openState = false;
   let anchor: HTMLElement;
+  const externalTrigger = opts.trigger;
+
+  const isInside = (target: Node | null) =>
+    Boolean(target && (menu.contains(target) || trigger.contains(target) || anchor.contains(target)));
 
   const outside = (e: Event) => {
-    if (!anchor.contains(e.target as Node)) close();
+    if (!isInside(e.target as Node | null)) close();
   };
 
   const onEscape = (e: KeyboardEvent) => {
@@ -244,6 +258,7 @@ export function popupMenu(opts: PopupMenuOptions): PopupMenuHandle {
     document.removeEventListener('pointerdown', outside, true);
     document.removeEventListener('click', outside, true);
     document.removeEventListener('keydown', onEscape);
+    opts.onOpenChange?.(false);
   };
 
   const open = () => {
@@ -255,40 +270,57 @@ export function popupMenu(opts: PopupMenuOptions): PopupMenuHandle {
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('click', outside, true);
     document.addEventListener('keydown', onEscape);
+    opts.onOpenChange?.(true);
   };
 
-  const triggerContent: Content = opts.caret
-    ? [...[opts.triggerLabel].flat(), createCaret()]
-    : opts.triggerLabel;
+  const toggle = () => {
+    if (trigger.disabled) return;
+    if (openState) {
+      close();
+    } else {
+      open();
+    }
+  };
 
-  const trigger = button(
-    opts.triggerId ?? '',
-    triggerContent,
-    opts.triggerTitle ?? '',
-    () => {
-      if (trigger.disabled) return;
-      if (openState) {
-        close();
-      } else {
-        open();
-      }
-    },
-    '',
-    opts.triggerCss,
-  );
-  trigger.type = 'button';
+  let trigger: HTMLButtonElement;
+  if (externalTrigger) {
+    trigger = externalTrigger;
+  } else {
+    const labelContent = opts.triggerLabel ?? '';
+    const triggerContent: Content = opts.caret
+      ? [...[labelContent].flat(), createCaret()]
+      : labelContent;
+    trigger = button(
+      opts.triggerId ?? '',
+      triggerContent,
+      opts.triggerTitle ?? '',
+      toggle,
+      '',
+      opts.triggerCss,
+    );
+    trigger.type = 'button';
+  }
   trigger.setAttribute('aria-haspopup', 'menu');
   trigger.setAttribute('aria-expanded', 'false');
   if (menu.id) trigger.setAttribute('aria-controls', menu.id);
   if (opts.disabled) trigger.disabled = true;
 
-  anchor = panel(opts.id ?? '', popupMenuAnchorClass, [trigger, menu]);
-  anchor.addEventListener('focusout', e => {
-    if (e.relatedTarget instanceof Node && !anchor.contains(e.relatedTarget)) {
+  const onFocusOut = (e: FocusEvent) => {
+    if (openState && e.relatedTarget instanceof Node && !isInside(e.relatedTarget)) {
       close();
     }
-  });
+  };
 
+  if (externalTrigger) {
+    anchor = panel(opts.id ?? '', popupMenuAnchorClass);
+    trigger.addEventListener('focusout', onFocusOut);
+    menu.addEventListener('focusout', onFocusOut);
+  } else {
+    anchor = panel(opts.id ?? '', popupMenuAnchorClass, [trigger, menu]);
+    anchor.addEventListener('focusout', onFocusOut);
+  }
+
+  const itemBaseCss = opts.itemCss ?? popupMenuItemClass;
   const setItems = (items: PopupMenuItem[]) => {
     const nodes: HTMLElement[] = [];
     for (const item of items) {
@@ -297,23 +329,24 @@ export function popupMenu(opts: PopupMenuOptions): PopupMenuHandle {
       btn.type = 'button';
       if (item.id) btn.id = item.id;
       if (item.title) btn.title = item.title;
-      btn.className = popupMenuItemClass
+      btn.className = itemBaseCss
         .plus(item.dividerBefore ? popupMenuItemDividerClass : undefined)
         .plus(item.danger ? popupMenuItemDangerClass : undefined)
         .name;
       btn.setAttribute('role', 'menuitem');
       if (item.disabled) btn.disabled = true;
+      if (item.unsafe) unsafeWhileRunning(btn);
       if (item.dataset) {
         for (const [k, v] of Object.entries(item.dataset)) {
           btn.dataset[k] = v;
         }
       }
       btn.textContent = item.label;
-      btn.onclick = () => {
+      btn.onclick = e => {
+        if ((opts.requireOpen && !openState) || btn.disabled || item.isEnabled?.() === false) return;
         beep();
-        if (btn.disabled) return;
         close();
-        item.onClick();
+        item.onClick?.(e);
       };
       nodes.push(btn);
     }
@@ -333,6 +366,7 @@ export function popupMenu(opts: PopupMenuOptions): PopupMenuHandle {
     menu,
     open,
     close,
+    toggle,
     isOpen: () => openState,
     setItems,
     setDisabled,
@@ -355,11 +389,18 @@ export interface SelectFieldOption {
   disabled?: boolean;
 }
 
+export interface SelectFieldGroup {
+  label: string;
+  options: SelectFieldOption[];
+}
+
+export type SelectFieldItem = SelectFieldOption | SelectFieldGroup;
+
 export interface SelectFieldOptions {
   id?: string;
   title?: string;
   ariaLabel?: string;
-  options: SelectFieldOption[];
+  options: SelectFieldItem[];
   value?: string;
   onChange: (value: string) => void;
   disabled?: boolean;
@@ -373,12 +414,23 @@ export function selectField(opts: SelectFieldOptions): HTMLSelectElement {
   if (opts.ariaLabel) sel.setAttribute('aria-label', opts.ariaLabel);
   if (opts.disabled) sel.disabled = true;
 
-  for (const opt of opts.options) {
+  const makeOption = (opt: SelectFieldOption) => {
     const o = document.createElement('option');
     o.value = opt.value;
     o.textContent = opt.label;
     if (opt.disabled) o.disabled = true;
-    sel.appendChild(o);
+    return o;
+  };
+
+  for (const item of opts.options) {
+    if ('options' in item) {
+      const grp = document.createElement('optgroup');
+      grp.label = item.label;
+      for (const opt of item.options) grp.appendChild(makeOption(opt));
+      sel.appendChild(grp);
+    } else {
+      sel.appendChild(makeOption(item));
+    }
   }
   if (opts.value != undefined) sel.value = opts.value;
 

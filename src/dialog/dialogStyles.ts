@@ -5,31 +5,34 @@ import {btnDangerClass, btnPrimaryClass, css, cssClass} from '../ui/commonStyles
 
 // ---- Backdrop and box
 
-/** The full-screen dimmed backdrop; the dialog box sits near the top, centred horizontally. */
+/** The full-screen dimmed backdrop; dialogs sit vertically and horizontally centered. */
 export const modalClass = cssClass("modal", css`
   position: fixed;
   z-index: 10000;
-  padding: clamp(24px, 16vh, 140px) 16px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
   left: 0;
   top: 0;
   width: 100%;
   height: 100%;
   box-sizing: border-box;
   overflow: auto;
-  background-color: rgba(0, 0, 0, 0.52);
+  background-color: rgba(0, 0, 0, 0.45);
 `)
 
-/** The dialog box: header, body and footer stacked. */
+/** The dialog box: borderless header, body and footer stacked cleanly. */
 export const contentClass = cssClass("content", css`
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto;
   gap: 14px;
-  border: 2px solid var(--accent);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
-  margin: 0 auto;
-  padding: 16px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  margin: auto;
+  padding: 18px 20px 16px;
   box-sizing: border-box;
   background-color: var(--panel-bg);
   color: var(--text);
@@ -37,18 +40,16 @@ export const contentClass = cssClass("content", css`
   width: min(92vw, 540px);
 `)
 
-/** Large dialogs (Pins, Status, Files) sit higher and pack a little tighter; each sets its own width. */
-export const modalLargeClass = cssClass("modalLarge", css`
-  padding: clamp(16px, 12vh, 96px) 16px 16px;
-`)
+/** Large dialogs (Pins, Status, Files) stay centered and pack slightly tighter; each sets its own width. */
+export const modalLargeClass = cssClass("modalLarge", css``)
 
 export const contentLargeClass = cssClass("contentLarge", css`
-  padding: 14px;
-  gap: 10px;
+  padding: 16px 18px 14px;
+  gap: 12px;
   border-radius: var(--radius-lg);
 `)
 
-/** Vertically centered modal backdrop (paired with dataset.display = 'flex' for showModal()). */
+/** Vertically centered modal backdrop (default on all DialogShells via modalClass + dataset.display = 'flex'). */
 export const modalCenteredClass = cssClass("modalCentered", css`
   display: flex;
   align-items: center;
@@ -56,28 +57,22 @@ export const modalCenteredClass = cssClass("modalCentered", css`
   padding: 16px;
 `)
 
-cssClass("modalCentered .content", css`
-  margin: auto;
-`)
-
-/** Sheet variant: light scrim, borderless header row, no footer divider. */
+/** Sheet variant: lighter scrim and narrower box so the 3D CAM viewport stays visible behind it. */
 export const modalSheetClass = cssClass("modalSheet", css`
   background-color: rgba(0, 0, 0, 0.18);
 `)
 
 export const contentSheetClass = cssClass("contentSheet", css`
   width: min(92vw, 440px);
-  margin: auto;
-  padding: 18px 20px 16px;
-  gap: 14px;
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-lg);
 `)
 
-cssClass("contentSheet .dialogFooter", css`
-  border-top: none;
-  padding-top: 2px;
-`)
+const TITLE_TYPOGRAPHY = `
+  font-size: 2.3rem;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+`;
 
 export const sheetHeaderClass = cssClass("sheetHeader", css`
   display: flex;
@@ -96,15 +91,10 @@ export const sheetTitleGroupClass = cssClass("sheetTitleGroup", css`
   min-width: 0;
 `)
 
-export const sheetTitleClass = cssClass("sheetTitle", css`
-  font-size: 2.3rem;
-  font-weight: 700;
-  color: var(--text);
-  letter-spacing: -0.01em;
-  line-height: 1.25;
+export const sheetTitleClass = cssClass("sheetTitle", {style: `${TITLE_TYPOGRAPHY}
   min-width: 0;
   overflow-wrap: anywhere;
-`)
+`})
 
 export const sheetHeaderBadgeClass = cssClass("sheetHeaderBadge", css`
   padding: 4px 11px;
@@ -130,23 +120,20 @@ export const titleRowClass = cssClass("titleRow", css`
   min-width: 0;
 `)
 
-/** The header bar: optional badge, title, optional subtitle, and optional items on the right. */
-export const titleClass = cssClass("title", css`
+/** The borderless header row: optional badge, title, optional subtitle, and optional items on the right. */
+export const titleClass = cssClass("title", {style: `
   display: flex;
   align-items: center;
   gap: 10px;
-  background: var(--card-header);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-sm);
-  padding: 8px 14px;
-  font-size: var(--text-normal);
-  font-weight: 600;
-  color: var(--text);
+  background: transparent;
+  border: none;
+  padding: 0;
+  ${TITLE_TYPOGRAPHY}
   text-align: left;
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
-`)
+`})
 
 export const titleTextClass = cssClass("titleText", css`
   min-width: 0;
@@ -235,8 +222,7 @@ export const footerClass = cssClass("dialogFooter", css`
   justify-content: flex-end;
   gap: 12px;
   width: 100%;
-  padding-top: 8px;
-  border-top: 1px solid var(--row-sep);
+  padding-top: 2px;
   box-sizing: border-box;
 `)
 

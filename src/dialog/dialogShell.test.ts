@@ -35,7 +35,8 @@ describe('DialogShell', () => {
     expect(shell.content.id).toBe('my-dialog');
     expect(shell.content.className).toBe('content shellTestWidth');
     expect(document.body.contains(shell.element)).toBe(true);
-    expect(shell.element.style.display).toBe('block');
+    expect(shell.element.dataset.display).toBe('flex');
+    expect(shell.element.style.display).toBe('flex');
     expect(shell.isActive()).toBe(true);
 
     const title = shell.content.querySelector('.title')!;
@@ -183,23 +184,20 @@ describe('DialogShell', () => {
     expect(escaped.content.querySelector('.sheetHeaderBadge')!.textContent).toBe('<img src=x>');
   });
 
-  test('[P11] centered standard dialog uses flex display via pushModal while default stays block', () => {
-    const centered = new DialogShell({
-      title: 'Centered',
-      centered: true,
-      body: [],
-    });
-    expect(centered.element.classList.contains('modalCentered')).toBe(true);
-    expect(centered.element.classList.contains('modalSheet')).toBe(false);
-    expect(centered.element.dataset.display).toBe('flex');
-    expect(centered.element.style.display).toBe('flex');
-    expect(centered.content.querySelector('.title')).not.toBeNull();
-    centered.close();
-
+  test('[P11] all DialogShell dialogs center vertically via dataset.display=flex by default', () => {
     const standard = new DialogShell({title: 'Standard', body: []});
-    expect(standard.element.classList.contains('modalCentered')).toBe(false);
-    expect(standard.element.dataset.display).toBeUndefined();
-    expect(standard.element.style.display).toBe('block');
+    expect(standard.element.classList.contains('modalCentered')).toBe(true);
+    expect(standard.element.classList.contains('modalSheet')).toBe(false);
+    expect(standard.element.dataset.display).toBe('flex');
+    expect(standard.element.style.display).toBe('flex');
+    expect(standard.content.querySelector('.title')).not.toBeNull();
+    standard.close();
+
+    const large = new DialogShell({title: 'Large', size: 'large', body: []});
+    expect(large.element.classList.contains('modalCentered')).toBe(true);
+    expect(large.element.classList.contains('modalLarge')).toBe(true);
+    expect(large.element.dataset.display).toBe('flex');
+    expect(large.element.style.display).toBe('flex');
   });
 });
 

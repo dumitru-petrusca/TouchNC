@@ -152,6 +152,19 @@ describe('createMenu (dropdown menu)', () => {
     expect(content.style.display).toBe('none');
   });
 
+  test('[R32] [P11] exposes popupMenu ARIA roles and dismisses on focusout to outside element', () => {
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    const {button, content} = setup([new MenuItem('Upload', () => {})]);
+    expect(content.getAttribute('role')).toBe('menu');
+    expect(button.getAttribute('aria-haspopup')).toBe('menu');
+    expect(content.querySelector('button')!.getAttribute('role')).toBe('menuitem');
+    button.click();
+    expect(content.style.display).toBe('block');
+    content.dispatchEvent(new FocusEvent('focusout', {relatedTarget: outside}));
+    expect(content.style.display).toBe('none');
+  });
+
   test('MenuItem defaults', () => {
     const fn = () => {};
     const item = new MenuItem('Name', fn);

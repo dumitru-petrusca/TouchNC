@@ -49,11 +49,11 @@ export interface DialogShellOptions {
   footerInfo?: Content
   /** The footer buttons, right-aligned (see dialogButton()); no buttons and no info: no footer. */
   actions?: HTMLElement[]
-  /** 'standard' (default framed header/footer) or 'sheet' (centered, borderless header, light scrim). */
+  /** 'standard' (default 540px width, standard scrim) or 'sheet' (440px width, light scrim over 3D view). */
   variant?: DialogVariant
-  /** Vertically center the dialog in the viewport (always true for 'sheet'). */
+  /** Kept for compatibility; all DialogShell dialogs are vertically centered by default. */
   centered?: boolean
-  /** 'large' for the full dialogs (Pins, Status, Files): higher up, tighter padding. */
+  /** 'large' for the full dialogs (Pins, Status, Files): slightly tighter padding. */
   size?: 'small' | 'large'
   /** Id of the backdrop element. */
   id?: string
@@ -101,7 +101,6 @@ export class DialogShell {
   constructor(options: DialogShellOptions) {
     this.options = options;
     const isSheet = options.variant == 'sheet';
-    const centered = isSheet || Boolean(options.centered);
     const large = options.size == 'large';
 
     const headerBadgeEl = options.headerBadge == undefined
@@ -147,10 +146,7 @@ export class DialogShell {
     ];
 
     let contentCss = large ? contentClass.plus(contentLargeClass) : contentClass;
-    let modalCss = large ? modalClass.plus(modalLargeClass) : modalClass;
-    if (centered) {
-      modalCss = modalCss.plus(modalCenteredClass);
-    }
+    let modalCss = (large ? modalClass.plus(modalLargeClass) : modalClass).plus(modalCenteredClass);
     if (isSheet) {
       modalCss = modalCss.plus(modalSheetClass);
       contentCss = contentCss.plus(contentSheetClass);
@@ -161,9 +157,7 @@ export class DialogShell {
       ...(footerItems.length > 0 ? [panel('', footerClass, footerItems)] : []),
     ]);
     this.element = panel(options.id ?? '', modalCss.plus(options.modalCss), this.content);
-    if (centered) {
-      this.element.dataset.display = 'flex';
-    }
+    this.element.dataset.display = 'flex';
     this.element.onclick = e => {
       if (e.target === this.element) {
         this.dismiss();

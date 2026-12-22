@@ -74,7 +74,8 @@ describe('numpad layouts', () => {
     expect(l).not.toContain('in\u2192mm');
     expect(l).not.toContain('mm\u2192in');
     expect(display()).toBe('0');
-    expect(n.dialog.style.display).toBe('block');
+    expect(n.dialog.dataset.display).toBe('flex');
+    expect(n.dialog.style.display).toBe('flex');
     expect(document.body.contains(n.dialog)).toBe(true);
   });
 

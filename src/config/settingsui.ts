@@ -1,6 +1,7 @@
 import { numpadButton, NumpadType } from '../ui/numpad';
 import { AlertDialog } from '../dialog/alertdlg';
-import { btnClass, CssClass, setToggled } from '../ui/commonStyles';
+import { CssClass, setToggled } from '../ui/commonStyles';
+import { selectField } from '../ui/controls';
 import { Consumer } from '../common/common';
 import { groupName, SelectSetting, Setting, SettingGroup, Settings } from './settings';
 import { element, label, panel, textInput, toggleFullscreen } from '../ui/ui';
@@ -407,8 +408,8 @@ export class SettingsUI {
         this.saveSetting(s);
       })),
       // choosing another group shows other settings: the pane is redrawn
-      group: s => select(s.path, btnClass.plus(settingsSelectClass), s, value => redrawCallback?.(value)),
-      select: s => select(s.path, btnClass.plus(settingsSelectClass), s, _ => this.saveSetting(s)),
+      group: s => select(s.path, settingsSelectClass, s, value => redrawCallback?.(value)),
+      select: s => select(s.path, settingsSelectClass, s, _ => this.saveSetting(s)),
       other: s => label(s.path, "N/A", settingsValueClass),
     });
   }
@@ -495,20 +496,15 @@ export class SettingsUI {
 }
 
 export function select(id: string, css: CssClass, select: SelectSetting, onChange?: Consumer<string>) {
-  let listener = (e: Event) => {
-    let index = Number((e.target as HTMLSelectElement).value);
-    let value = select.findOption(index)!.value;
-    select.setValue(value)
-    onChange?.(value)
-  }
-  const e = element("select", id, css, undefined, listener) as HTMLSelectElement;
-  select.options.forEach(o => {
-    const option = document.createElement("option") as HTMLOptionElement
-    option.value = "" + o.id;
-    option.text = o.text;
-    option.textContent = o.text;
-    e.appendChild(option);
+  return selectField({
+    id,
+    css,
+    options: select.options.map(o => ({value: '' + o.id, label: o.text})),
+    value: '' + select.index(),
+    onChange: raw => {
+      const value = select.findOption(Number(raw))!.value;
+      select.setValue(value);
+      onChange?.(value);
+    },
   });
-  e.value = "" + select.index()
-  return e
 }

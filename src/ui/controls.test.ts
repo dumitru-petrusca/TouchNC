@@ -322,6 +322,19 @@ describe('[P11] [P10] Unified UI primitives (src/ui/controls.ts)', () => {
       sel.dispatchEvent(new Event('change'));
       expect(beepSpy).toHaveBeenCalledTimes(1);
       expect(onChange).toHaveBeenCalledWith('alu');
+
+      const grouped = selectField({
+        id: 'grouped-select',
+        options: [
+          {value: '', label: 'None'},
+          {label: 'Group A', options: [{value: 'a1', label: 'A1'}]},
+        ],
+        value: 'a1',
+        onChange: jest.fn(),
+      });
+      expect(grouped.querySelectorAll('optgroup')).toHaveLength(1);
+      expect(grouped.querySelector('optgroup')!.label).toBe('Group A');
+      expect(grouped.value).toBe('a1');
     });
 
     test('[P11] sectionLabel, badge, and alertBanner render safe text with semantic tone classes', () => {

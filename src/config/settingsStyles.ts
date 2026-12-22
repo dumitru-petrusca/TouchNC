@@ -1,4 +1,6 @@
 import {btnPrimaryClass, css, cssClass} from '../ui/commonStyles';
+// Ensure .selectField registers before .settingsSelect overrides it.
+import '../ui/controls';
 
 /**
  * The CSS of the settings screens (settingsui.ts): header bar, filter pills, group panes and rows.
@@ -223,8 +225,12 @@ export const settingsControlClass = cssClass("settingsControl", css`
 `)
 
 export const settingsSelectClass = cssClass("settingsSelect", css`
+  width: 100%;
   height: 42px;
+  border: none;
   border-radius: var(--radius-sm);
+  background-color: var(--btn-bg);
+  color: var(--btn-text);
   font-size: 1.9rem;
   padding: 0 6px;
   box-sizing: border-box;

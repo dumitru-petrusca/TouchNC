@@ -67,6 +67,7 @@ export class Numpad {
     const keys = isIp ? this.buildIpKeys() : this.buildCalcKeys(Boolean(axisActions));
 
     this.dialog = panel('', modalClass, panel('numWrap', numpadClass, [display, ...axisRows, ...keys]));
+    this.dialog.dataset.display = 'flex';
 
     this.onKeyDown = (e: KeyboardEvent) => this.keyPress(e);
     window.addEventListener('keydown', this.onKeyDown, true);

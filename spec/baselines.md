@@ -94,6 +94,7 @@
   Updated: 2026-12-22: The sidebar logo now toggles the menu; the top bar has no separate menu button.
   Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
   Updated: 2026-12-22: Uniform design tokens ([P11]): 14px numpad modal, 6px keys, 8-col manual nav
+  Updated: 2026-12-22: Numpad now uses unified vertically centered modal backdrop (display: flex) and 0.45 scrim
 - [B14] Reference image: FluidNC `Settings` (`config.yaml`) editor tab (`1366×768`, Dark)
   Path: `spec/ref/screen-settings.png`
   Compare: at most 1% of pixels differ (threshold 0.1)

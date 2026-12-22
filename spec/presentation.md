@@ -94,5 +94,7 @@
     with shared button variant/size classes (`btnPrimary`, `btnDanger`, `btnGhost`, `btnSm`,
     `btnMd`) in `src/ui/commonStyles.ts`.
   - Shared touch-first UI primitives in `src/ui/controls.ts` (`numFieldButton`, `segmentedControl`,
-    `popupMenu`, `selectField`, `sectionLabel`, `badge`, `alertBanner`) and the centered borderless
-    `DialogShell` `sheet` variant (`src/dialog/dialogShell.ts`) build on these tokens.
+    `popupMenu`, `selectField`, `sectionLabel`, `badge`, `alertBanner`) build on these tokens. All
+    `DialogShell` dialogs (`src/dialog/dialogShell.ts`) use the unified borderless, vertically
+    centered chrome (1 px `--card-border`, `--radius-lg`, no boxed title bar or footer divider),
+    with `variant: 'sheet'` providing a narrower overlay width and lighter scrim over the 3D view.

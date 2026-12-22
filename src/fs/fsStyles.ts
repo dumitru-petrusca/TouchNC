@@ -5,9 +5,8 @@ import {css, cssClass} from '../ui/commonStyles';
  * The classes register (in this order) when this module is first imported.
  */
 
-// the Files dialog is tall: closer to the top, and its list scrolls instead of the backdrop
+// the Files dialog scrolls its list internally instead of the backdrop
 export const fsModalClass = cssClass("fsModal", css`
-  padding: clamp(14px, 6vh, 48px) 16px 16px;
   overflow: hidden;
 `)
 

@@ -1,5 +1,6 @@
-import {Content, element, panel, unsafeWhileRunning} from './ui';
+import {Content, element} from './ui';
 import {css, cssClass} from './commonStyles';
+import {popupMenu, popupMenuItemClass} from './controls';
 import {beep} from './feedback';
 import {EventHandler} from '../common/common';
 import {connectionChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
@@ -22,21 +23,29 @@ export class MenuItem {
 
 /** A single dropdown, anchored to the sidebar trigger rather than a tab's top row. */
 export function createMenu(trigger: HTMLButtonElement, items: MenuItem[]) {
-  const buttons = items.map(item => {
-    const btn = element('button', item.text, menuItemClass, item.text) as HTMLButtonElement;
-    if (item.unsafe) unsafeWhileRunning(btn);
-    btn.onclick = e => {
-      if (!isOpen() || item.isEnabled?.() === false) return;
-      beep();
-      close();
-      item.onClick?.(e);
-    };
-    return btn;
+  const handle = popupMenu({
+    trigger,
+    menuId: 'dropdownmenu-content',
+    menuCss: menuClass,
+    itemCss: menuItemClass,
+    requireOpen: true,
+    items: items.map(item => ({
+      id: item.text,
+      label: item.text,
+      unsafe: item.unsafe,
+      isEnabled: item.isEnabled,
+      onClick: e => item.onClick?.(e),
+    })),
+    onOpenChange: open => {
+      content.style.display = open ? 'block' : 'none';
+      if (open) refresh();
+    },
   });
-  const content = panel('dropdownmenu-content', menuClass, buttons);
-  const isOpen = () => content.style.display === 'block';
+  const content = handle.menu;
+  const buttons = Array.from(content.children) as HTMLButtonElement[];
+
   const refresh = () => {
-    if (!isOpen()) return;
+    if (!handle.isOpen()) return;
     items.forEach((item, i) => {
       const disabled = item.isEnabled?.() === false;
       buttons[i].disabled = disabled;
@@ -49,28 +58,15 @@ export function createMenu(trigger: HTMLButtonElement, items: MenuItem[]) {
   statusReportChannel.register(e => { if (e.nameChanged()) refresh(); }, 'menu');
 
   function close() {
+    handle.close();
     content.style.display = 'none';
     trigger.setAttribute('aria-expanded', 'false');
   }
   function toggle() {
     beep();
-    if (isOpen()) return close();
-    content.style.display = 'block';
-    trigger.setAttribute('aria-expanded', 'true');
-    refresh();
+    if (handle.isOpen()) return close();
+    handle.open();
   }
-  const dismissOutside = (e: Event) => {
-    const target = e.target as Node;
-    if (isOpen() && !content.contains(target) && !trigger.contains(target)) close();
-  };
-  document.addEventListener('pointerdown', dismissOutside, true);
-  document.addEventListener('click', dismissOutside, true);
-  document.addEventListener('keydown', e => {
-    if (isOpen() && e.key === 'Escape') {
-      close();
-      trigger.focus();
-    }
-  });
   return {content, toggle, close};
 }
 
@@ -101,13 +97,6 @@ const btnMenuClass = cssClass("btnMenu", css`
 const menuClass = cssClass("menu", css`
   display: none;
   animation: slide-down .15s ease 1;
-  overflow: hidden auto;
-  position: absolute;
-  background-color: var(--menu-bg);
-  color: var(--text);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
   user-select: none;
   max-height: 50vh;
   min-width: 160px;
@@ -116,25 +105,17 @@ const menuClass = cssClass("menu", css`
   top: 0;
 `)
 
-const menuItemClass = cssClass("menuItem", css`
-  display: block;
-  width: 100%;
-  border: none;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  font-size: var(--text-small);
+const menuItemClass = cssClass("menuItem", {style: `${popupMenuItemClass.style}
   padding: 10px 16px;
-  white-space: nowrap;
-  cursor: pointer;
+`})
+
+cssClass("menuItem:hover:not(:disabled), .menuItem:focus-visible", css`
+  background: var(--menu-hover);
+  outline: none;
 `)
 
-cssClass("menuItem:hover", css`
-  background: var(--menu-hover)
-`)
-
-cssClass("menuItem:active", css`
-  background: var(--btn-on-bg)
+cssClass("menuItem:active:not(:disabled)", css`
+  background: var(--btn-on-bg);
 `)
 
 const menuItemDisabledClass = cssClass("menuItemDisabled", css`
