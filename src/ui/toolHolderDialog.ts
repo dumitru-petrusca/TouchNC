@@ -855,7 +855,6 @@ class ToolHolderDialog {
   }
 
   private renderInspector(locked: boolean) {
-    const unit = unitLabel();
     const isCustom = this.draft != null;
     const h = isCustom ? undefined : getToolHolder(this.selectedId);
     if (!isCustom && !h) {
@@ -917,23 +916,12 @@ class ToolHolderDialog {
       pill.onclick = () => this.selectSegment(i);
       pillsRow.appendChild(pill);
     }
-    children.push(panel('', pillsSectionClass, [
-      panel('', inspectorLabelClass, 'Body segments'),
-      pillsRow,
-    ]));
+    children.push(pillsRow);
 
-    // 3. Selected segment heading + properties
+    // 3. Selected segment properties
     if (bodyCount > 0) {
       const idx = this.selectedSegIdx;
-      const headChildren: HTMLElement[] = [
-        panel('', segHeadingTextClass, `Segment ${idx + 1} of ${bodyCount} (${unit})`),
-      ];
-      if (idx == 0) {
-        headChildren.push(panel('', noseBadgeClass, 'Nose'));
-      }
-      const fieldsCard = panel('', segCardClass, [
-        panel('', segHeadingClass, headChildren),
-      ]);
+      const fieldsCard = panel('', segCardClass);
 
       const form = panel('', segFormClass);
 
@@ -1364,12 +1352,6 @@ cssClass("toolHoldersCat40Toggle:disabled", css`
   opacity: 0.72;
 `)
 
-const pillsSectionClass = cssClass("toolHoldersPillsSection", css`
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-`)
-
 const segPillsClass = cssClass("toolHoldersSegPills", css`
   display: flex;
   flex-wrap: wrap;
@@ -1402,28 +1384,6 @@ const segCardClass = cssClass("toolHoldersSegCard", css`
   gap: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--row-sep);
-`)
-
-const segHeadingClass = cssClass("toolHoldersSegHeading", css`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-`)
-
-const segHeadingTextClass = cssClass("toolHoldersSegHeadingText", css`
-  font-size: var(--text-small);
-  font-weight: 700;
-  color: var(--text);
-`)
-
-const noseBadgeClass = cssClass("toolHoldersNoseBadge", css`
-  font-size: 0.74em;
-  font-weight: 600;
-  padding: 1px 7px;
-  border-radius: 10px;
-  background: rgba(56, 189, 248, 0.16);
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  color: #38bdf8;
 `)
 
 const segFormClass = cssClass("toolHoldersSegForm", css`

@@ -714,14 +714,14 @@ describe('Tools page', () => {
       // Click segment 2 directly in the SVG preview -> updates inspector and SVG highlight
       const seg2Poly = dlg.querySelector('#tool-holder-preview svg polygon[data-segment="1"]')!;
       seg2Poly.dispatchEvent(new MouseEvent('click', {bubbles: true}));
-      expect(dlg.querySelector('#tool-holder-inspector')!.textContent).toContain('Segment 2 of 4');
+      expect(dlg.querySelector('#tool-holder-seg-pills button[data-seg-pill="1"]')?.getAttribute('aria-pressed')).toBe('true');
       expect(dlg.querySelector('#tool-holder-seg-height')!.textContent).toBe('7');
       expect(dlg.querySelector('#tool-holder-seg-bottom')!.textContent).toBe('44');
       expect(dlg.querySelector('#tool-holder-preview svg polygon[data-segment="1"]')?.getAttribute('data-selected')).toBe('true');
 
       // Click segment pill 3 -> updates inspector and highlight
       (dlg.querySelector('#tool-holder-seg-pills button[data-seg-pill="2"]') as HTMLButtonElement).click();
-      expect(dlg.querySelector('#tool-holder-inspector')!.textContent).toContain('Segment 3 of 4');
+      expect(dlg.querySelector('#tool-holder-seg-pills button[data-seg-pill="2"]')?.getAttribute('aria-pressed')).toBe('true');
       expect(dlg.querySelector('#tool-holder-seg-height')!.textContent).toBe('6');
       expect(dlg.querySelector('#tool-holder-preview svg polygon[data-segment="2"]')?.getAttribute('data-selected')).toBe('true');
 
@@ -757,7 +757,7 @@ describe('Tools page', () => {
       (dlg.querySelector('#tool-holder-add-segment') as HTMLButtonElement).click();
       expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(5);
       expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBe(polysBeforeAdd + 1);
-      expect(dlg.querySelector('#tool-holder-inspector')!.textContent).toContain('Segment 2 of 5');
+      expect(dlg.querySelector('#tool-holder-seg-pills button[data-seg-pill="1"]')?.getAttribute('aria-pressed')).toBe('true');
       expect((dlg.querySelector('#tool-holder-seg-bottom') as HTMLInputElement).value).toBe('34');
       expect((dlg.querySelector('#tool-holder-seg-top') as HTMLInputElement).value).toBe('34');
 
