@@ -950,12 +950,16 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(document.getElementById('cam-workholding-section')).toBeNull();
     closeStockDialog();
 
-    // Clicking Workholding opens #cam-workholding-dialog titled "Workholding — Setup 1" and keeps [U63] in active setup's work frame!
+    // Clicking Workholding opens borderless #cam-workholding-dialog with Setup 1 badge and keeps [U63] in active setup's work frame!
     workholdingBtn.click();
     const dialog = document.getElementById('cam-workholding-dialog')!;
     expect(dialog).not.toBeNull();
-    expect(dialog.textContent).toContain('Workholding \u2014 Setup 1');
+    expect(dialog.querySelector('.titleRow')).toBeNull();
+    expect(dialog.textContent).toContain('Workholding');
+    expect(document.getElementById('cam-workholding-badge')!.textContent).toBe('Setup 1 \u00b7 None');
     expect(document.getElementById('cam-workholding-section')).not.toBeNull();
+    expect(document.querySelectorAll('#cam-holding-kind [data-kind]')).toHaveLength(4);
+    expect(document.querySelectorAll('#cam-holding-kind svg')).toHaveLength(4);
     expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0].setup.name).toBe('Setup 1');
 
     const enterNum = (id: string, value: string) => {
@@ -970,11 +974,12 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       key('Set').click();
     };
 
-    // Select Kurt 4" -> updates Setup tooltip & holding, prefills 101.6 / 15.88 mm, draws Kurt fixture live in work frame
-    (document.getElementById('cam-holding-kurt-4') as HTMLButtonElement).click();
+    // Select Vise tile -> defaults to Kurt 4" (101.6 / 15.88 mm), draws Kurt fixture live in work frame
+    (document.getElementById('cam-holding-kind-vise') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-workholding-badge')!.textContent).toBe('Setup 1 \u00b7 Kurt 4" \u00b1Y');
     expect(document.getElementById('cam-setup-summary')!.title).toContain('Kurt 4" vise on stock \u2212Y/+Y, jaws 5 mm');
-    expect(document.getElementById('cam-holding-jaw-width')!.textContent).toBe('101.6');
-    expect(document.getElementById('cam-holding-jaw-depth')!.textContent).toBe('15.88');
+    expect(document.getElementById('cam-holding-jaw-width')!.textContent).toContain('101.6 mm');
+    expect(document.getElementById('cam-holding-jaw-depth')!.textContent).toContain('15.88 mm');
     expect(dialog.querySelector('input[type="number"]')).toBeNull();
     expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0].setup.name).toBe('Setup 1');
     expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[3]).toMatchObject({kind: 'vise', preset: 'kurt-4'});
@@ -985,13 +990,13 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(document.getElementById('cam-holding-pos-pos')!.textContent).toBe('Right');
     (document.getElementById('cam-holding-pos-pos') as HTMLButtonElement).click();
     expect(document.getElementById('cam-setup-summary')!.title).toContain('offset +45.8 mm');
-    expect(document.getElementById('cam-holding-jaw-offset')!.textContent).toBe('45.8');
+    expect(document.getElementById('cam-holding-jaw-offset')!.textContent).toContain('45.8 mm');
     (document.getElementById('cam-holding-pos-neg') as HTMLButtonElement).click();
     expect(document.getElementById('cam-setup-summary')!.title).toContain('offset \u221245.8 mm');
-    expect(document.getElementById('cam-holding-jaw-offset')!.textContent).toBe('-45.8');
+    expect(document.getElementById('cam-holding-jaw-offset')!.textContent).toContain('-45.8 mm');
     (document.getElementById('cam-holding-pos-center') as HTMLButtonElement).click();
     expect(document.getElementById('cam-setup-summary')!.title).not.toContain('offset');
-    expect(document.getElementById('cam-holding-jaw-offset')!.textContent).toBe('0');
+    expect(document.getElementById('cam-holding-jaw-offset')!.textContent).toContain('0 mm');
 
     // Explicit overhang via Part offset Numpad (+50 mm is within 50.8 mm limit; +60 mm shows inline error)
     enterNum('cam-holding-jaw-offset', '50');
@@ -1002,6 +1007,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
 
     // Switch clamp sides to ±X -> relabels to Front / Center / Back, resets offset, and edits grip height
     (document.getElementById('cam-holding-clamp-x') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-workholding-badge')!.textContent).toBe('Setup 1 \u00b7 Kurt 4" \u00b1X');
     expect(document.getElementById('cam-setup-summary')!.title).toContain('Kurt 4" vise on stock \u2212X/+X, jaws 5 mm');
     expect(document.getElementById('cam-setup-summary')!.title).not.toContain('offset');
     expect(document.getElementById('cam-holding-pos-neg')!.textContent).toBe('Front');
@@ -1017,11 +1023,12 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     // Select Kurt 6" -> prefills 152.4 / 18.4 mm
     (document.getElementById('cam-holding-kurt-6') as HTMLButtonElement).click();
     expect(document.getElementById('cam-setup-summary')!.title).toContain('Kurt 6" vise on stock \u2212X/+X, jaws 4 mm');
-    expect(document.getElementById('cam-holding-jaw-width')!.textContent).toBe('152.4');
-    expect(document.getElementById('cam-holding-jaw-depth')!.textContent).toBe('18.4');
+    expect(document.getElementById('cam-holding-jaw-width')!.textContent).toContain('152.4 mm');
+    expect(document.getElementById('cam-holding-jaw-depth')!.textContent).toContain('18.4 mm');
 
-    // Select 3-jaw chuck, pick 125 mm preset, then switch to 4-jaw chuck and edit chuck Ø
-    (document.getElementById('cam-holding-chuck-3') as HTMLButtonElement).click();
+    // Select Chuck tile -> defaults to 3-jaw chuck, pick 125 mm preset, then switch to 4-jaw chuck and edit chuck Ø
+    (document.getElementById('cam-holding-kind-chuck') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-workholding-badge')!.textContent).toBe('Setup 1 \u00b7 3-jaw \u00d8100 mm');
     expect(document.getElementById('cam-setup-summary')!.title).toContain('3-jaw \u00d8100 mm chuck, jaws 4 mm');
     expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[3]).toMatchObject({kind: 'chuck', jawCount: 3});
     (document.getElementById('cam-holding-chuck-125') as HTMLButtonElement).click();
@@ -1032,8 +1039,17 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     enterNum('cam-holding-chuck-dia', '80');
     expect(document.getElementById('cam-setup-summary')!.title).toContain('4-jaw \u00d880 mm chuck, jaws 4 mm');
 
-    // Select None -> clears workholding
-    (document.getElementById('cam-holding-none') as HTMLButtonElement).click();
+    // Select Other tile -> sets fixture note and updates badge & summary
+    (document.getElementById('cam-holding-kind-other') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-workholding-badge')!.textContent).toBe('Setup 1 \u00b7 Toe clamps');
+    const noteInput = document.getElementById('cam-holding-other-note') as HTMLInputElement;
+    expect(noteInput).not.toBeNull();
+    noteInput.value = 'Fixture plate';
+    noteInput.dispatchEvent(new Event('change'));
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('Holding: Fixture plate');
+
+    // Select None tile -> clears workholding
+    (document.getElementById('cam-holding-kind-none') as HTMLButtonElement).click();
     expect(document.getElementById('cam-setup-summary')!.title).toContain('Holding: not set');
     expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[3]).toBeUndefined();
     (document.getElementById('cam-workholding-dialog-close') as HTMLButtonElement).click();

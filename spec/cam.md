@@ -571,9 +571,10 @@
   from (none for the first setup or when no earlier setup has operations), so its cached previews,
   verdicts and cycle times are invalidated when an earlier setup's operations or the stock change.
 - [R191] Workholding: each setup may record how the part is held (absent = `Holding: not set`),
-  configured per setup in [U90] (`#cam-workholding-dialog`, titled `Workholding — <Setup name>`,
-  opened by `Workholding` `#cam-setup-workholding` next to `Generate G-code` in `#cam-setup-header`
-  or by `Edit…` `#cam-setup-holding-edit` in [U69]):
+  configured per setup in [U90] (`#cam-workholding-dialog`, borderless sheet with a single-line
+  `Workholding` header and live `<Setup name> · <fixture>` pill, opened by `Workholding`
+  `#cam-setup-workholding` next to `Generate G-code` in `#cam-setup-header` or by `Edit…`
+  `#cam-setup-holding-edit` in [U69]):
   - `vise` with optional `preset` (`kurt-4`: Kurt 4" vise `101.6 × 15.88 mm` jaws, `31.75 mm` plate
     height, `73 mm` body height, `115 mm` max opening; `kurt-6`: Kurt 6" vise `152.4 × 18.4 mm`
     jaws, `44.45 mm` plate height, `88 mm` body height, `228 mm` max opening; or `custom` / absent),
@@ -597,15 +598,16 @@
     end clears the keep-out while the clamped portion stays protected) is keep-out; for a chuck, the
     3 (0°/120°/240°) or 4 (0°/90°/180°/270°) radial jaw blocks from `gripDiameterMm`/2 out to the
     chuck OD (below the jaw top) plus the cylindrical chuck body of radius `chuckDiameterMm`/2 below
-    the stock bottom are keep-out. [U90] provides fixture selection (`None`, `Kurt 4"`, `Kurt 6"`,
-    `Custom vise`, `3-jaw chuck`, `4-jaw chuck`), vise controls (clamp sides `±Y`/`±X`, preserving
-    agent-chosen model-face clamps as an active option; grip height, jaw width and jaw thickness in
-    active units; and, when jaw width is known, a `Position in jaws` row with
-    `Left`/`Center`/`Right` for `±Y` jaws or `Front`/`Center`/`Back` for `±X` jaws aligning the part
-    flush with either jaw edge `±(jawW − stockSpan)/2` or centered `0`, plus a unit-aware
-    `Part offset` `#cam-holding-jaw-offset` input that also allows overhanging past the jaw edge),
-    chuck controls (`80`/`100`/`125`/`160 mm` presets in active units, chuck Ø, grip height and jaw
-    width), and inline validation (`#cam-holding-error`). The setup header shows the holding
+    the stock bottom are keep-out. [U90] provides 4 visual SVG fixture-type tiles in
+    `#cam-holding-kind` (`None`, `Vise`, `Chuck`, `Other`), segmented pill switches for vise presets
+    (`Kurt 4"`, `Kurt 6"`, `Custom`), vise clamp sides (`±Y`/`±X`, preserving agent-chosen
+    model-face clamps as an active option), lateral `Position in jaws` (`Left`/`Center`/`Right` for
+    `±Y` jaws or `Front`/`Center`/`Back` for `±X` jaws aligning the part flush with either jaw edge
+    `±(jawW − stockSpan)/2` or centered `0`), chuck jaw count (`3-Jaw`/`4-Jaw`) and diameter presets
+    (`80`/`100`/`125`/`160 mm` in active units), tactile `Numpad` dimension tiles ([P10]) for vise
+    grip height, jaw width, jaw thickness and unit-aware `Part offset` (`#cam-holding-jaw-offset`,
+    allowing overhang past the jaw edge) and chuck Ø, grip height and jaw width, an editable note
+    input for `Other`, and inline validation (`#cam-holding-error`). The setup header shows the holding
     ([R192]); [U63] keeps the active setup's work frame while [U90] is open (not model coordinates)
     and draws the fixture live in the setup view and while [U90] is open (not under `Inspect` or the
     Stock dialog) inside `cam-setup-jaws` without expanding camera framing: custom vises as two
@@ -622,12 +624,13 @@
     in the orientation editor clears the holding (the faces are no longer vertical).
   - [E215] ([R191], [R192], [R207], [R208], [U90], [M57], [M58]): clicking `#cam-setup-workholding`
     (next to `#cam-plan-generate`) or `#cam-setup-holding-edit` opens `#cam-workholding-dialog`
-    (`Workholding — Setup 1`) while keeping [U63] in the active setup's work frame; selecting
-    `Kurt 4"` (`101.6 × 15.88 mm`), `Kurt 6"` (`152.4 × 18.4 mm`), `3-jaw chuck`
-    (`3-jaw Ø100 mm chuck, jaws …`) or `4-jaw chuck` updates the active setup's holding, saves and
-    round-trips through storage, draws the Kurt vise (jaw plates, housings, bed, parallels) or
-    hollow chuck body with 3/4 radial jaws live in [U63], and rejects toolpaths or tool holders
-    entering the chuck jaws or chuck body with [M57] / [M58].
+    (borderless `Workholding` header with `Setup 1` live badge and 4 SVG fixture tiles) while
+    keeping [U63] in the active setup's work frame; selecting `Vise` (`Kurt 4"` `101.6 × 15.88 mm`,
+    `Kurt 6"` `152.4 × 18.4 mm`), `Chuck` (`3-Jaw` `3-jaw Ø100 mm chuck, jaws …` or `4-Jaw`), or
+    `Other` updates the active setup's holding, saves and round-trips through storage, draws the
+    Kurt vise (jaw plates, housings, bed, parallels) or hollow chuck body with 3/4 radial jaws live
+    in [U63], and rejects toolpaths or tool holders entering the chuck jaws or chuck body with [M57]
+    / [M58].
   - [E216] ([R191], [R207], [R208], [U90], [M29]): an `80 × 30 × 20 mm` block centered in a Kurt 4"
     vise (`±Y` jaws, width `101.6 mm`, grip `10 mm`) refuses a full-depth contour along its `+X` end
     with [M29]; shifting the part laterally with `jawOffsetMm: 35` (so the `+X` end overhangs past

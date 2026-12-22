@@ -3029,16 +3029,14 @@ export class StepPanel {
       this.exitOpSimulation(true);
     }
     this.workholdingError = undefined;
-    const setup = this.activeSetup();
-    const body = panel('', stockDialogBodyClass);
+    const body = panel('', stockSheetBodyClass);
     let shell!: DialogShell;
     shell = new DialogShell({
-      title: `Workholding \u2014 ${setup.name}`,
       body,
       contentId: 'cam-workholding-dialog',
-      contentCss: stockDialogClass,
+      contentCss: stockSheetDialogClass,
       modalCss: stockDialogModalClass,
-      actions: [dialogButton('cam-workholding-dialog-close', 'Close', () => shell.close())],
+      actions: [dialogButton('cam-workholding-dialog-close', 'Close', () => shell.close(), 'primary', 'Close')],
       onClosed: () => {
         if (this.workholdingDialog?.shell === shell) {
           this.workholdingDialog = undefined;
@@ -3061,12 +3059,6 @@ export class StepPanel {
       return;
     }
     const setup = this.activeSetup();
-    const expectedTitle = `Workholding \u2014 ${setup.name}`;
-    const titleSpan = dlg.shell.content.firstElementChild?.querySelector('span');
-    if (titleSpan && titleSpan.textContent != expectedTitle) {
-      titleSpan.textContent = expectedTitle;
-    }
-
     const ev = evaluateSetup(setup, this.model, this.plan.stock);
     const inches = isInchMode();
     const unit = inches ? 'in' : 'mm';
@@ -3091,23 +3083,85 @@ export class StepPanel {
       this.setPlan({...this.plan, setups});
     };
 
-    const holdingNumField = (
+    const kindTile = (
       id: string,
+      kind: 'none' | 'vise' | 'chuck' | 'other',
       label: string,
-      mmVal: number | undefined,
-      onCommit: (mm: number | undefined) => void,
-      opts: { allowEmpty?: boolean, placeholder?: string } = {},
+      tip: string,
+      svgBody: string,
+      active: boolean,
+      onClick: () => void,
     ) => {
       const btn = document.createElement('button');
       btn.id = id;
       btn.type = 'button';
-      btn.className = setupNumInputClass.name;
-      btn.textContent = mmVal != undefined ? String(toDisp(mmVal)) : (opts.placeholder ?? '\u2014');
+      btn.title = tip;
+      btn.dataset.kind = kind;
+      btn.className = active ? `${stockShapeTileClass.name} ${stockShapeTileActiveClass.name}` : stockShapeTileClass.name;
+      btn.setAttribute('aria-pressed', String(active));
+      setToggled(btn, active);
+      const iconWrap = document.createElement('span');
+      iconWrap.className = stockShapeIconClass.name;
+      iconWrap.innerHTML = `<svg viewBox="0 0 44 36" width="40" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${svgBody}</svg>`;
+      const lbl = document.createElement('span');
+      lbl.className = stockShapeLabelClass.name;
+      lbl.textContent = label;
+      btn.append(iconWrap, lbl);
+      btn.onclick = onClick;
+      return btn;
+    };
+
+    const pillBtn = (id: string, label: string, tip: string, active: boolean, onClick: () => void) => {
+      const b = document.createElement('button');
+      b.id = id;
+      b.type = 'button';
+      b.title = tip;
+      b.textContent = label;
+      b.className = active ? `${stockSegPillClass.name} ${stockSegPillActiveClass.name}` : stockSegPillClass.name;
+      b.setAttribute('aria-pressed', String(active));
+      setToggled(b, active);
+      b.onclick = onClick;
+      return b;
+    };
+
+    const dimTile = (
+      id: string,
+      label: string,
+      mmVal: number | undefined,
+      onCommit: (mm: number | undefined) => void,
+      opts: { allowEmpty?: boolean, placeholder?: string, allowNonPositive?: boolean } = {},
+    ) => {
+      const btn = document.createElement('button');
+      btn.id = id;
+      btn.type = 'button';
+      btn.className = stockDimTileClass.name;
+      btn.title = `Set ${label} (${unit})`;
+      const lblEl = document.createElement('span');
+      lblEl.className = stockDimLabelClass.name;
+      lblEl.textContent = label;
+      const valEl = document.createElement('span');
+      valEl.className = stockDimValueClass.name;
+      valEl.textContent = mmVal != undefined ? `${toDisp(mmVal)} ${unit}` : (opts.placeholder ?? '\u2014');
+      btn.append(lblEl, valEl);
       btn.onclick = () => {
         new Numpad(NumpadType.FLOAT, () => mmVal != undefined ? String(toDisp(mmVal)) : '', v => {
           const trimmed = v.trim();
           if (opts.allowEmpty && (trimmed == '' || Number(trimmed) === 0)) {
             onCommit(undefined);
+            return;
+          }
+          if (opts.allowNonPositive) {
+            if (trimmed == '') {
+              onCommit(0);
+              return;
+            }
+            const raw = Number(trimmed);
+            if (!Number.isFinite(raw)) {
+              this.workholdingError = `${label} must be a number.`;
+              this.renderWorkholdingDialog();
+              return;
+            }
+            onCommit(fromDisp(raw));
             return;
           }
           const raw = Number(trimmed);
@@ -3119,19 +3173,10 @@ export class StepPanel {
           onCommit(fromDisp(raw));
         });
       };
-      return panel('', setupFieldClass, [
-        panel('', setupFieldLabelClass, `${label} (${unit})`),
-        btn,
-      ]);
+      return btn;
     };
 
-    const activeKind = !curHolding
-      ? 'none'
-      : curHolding.kind == 'vise'
-        ? (curHolding.preset == 'kurt-4' ? 'kurt-4' : curHolding.preset == 'kurt-6' ? 'kurt-6' : 'custom')
-        : curHolding.kind == 'chuck'
-          ? (curHolding.jawCount == 3 ? 'chuck-3' : 'chuck-4')
-          : 'other';
+    const activeKind: 'none' | 'vise' | 'chuck' | 'other' = !curHolding ? 'none' : curHolding.kind;
 
     const selectVise = (preset: 'kurt-4' | 'kurt-6' | 'custom') => {
       const prevVise = curHolding?.kind == 'vise' ? curHolding : undefined;
@@ -3171,6 +3216,17 @@ export class StepPanel {
       applyHolding(next);
     };
 
+    const selectDefaultVise = () => {
+      if (curHolding?.kind == 'vise') return;
+      const ySpan = ev.workStockBounds.max[1] - ev.workStockBounds.min[1];
+      const preset: 'kurt-4' | 'kurt-6' | 'custom' = ySpan <= VISE_PRESETS['kurt-4'].maxOpeningMm
+        ? 'kurt-4'
+        : ySpan <= VISE_PRESETS['kurt-6'].maxOpeningMm
+          ? 'kurt-6'
+          : 'custom';
+      selectVise(preset);
+    };
+
     const selectChuck = (jawCount: ChuckJawCount) => {
       const prevChuck = curHolding?.kind == 'chuck' ? curHolding : undefined;
       const chuckDiameterMm = prevChuck?.chuckDiameterMm ?? defaultChuckDiameterForStock(ev, jawCount);
@@ -3189,19 +3245,43 @@ export class StepPanel {
       applyHolding(next);
     };
 
-    const kindBtn = (id: string, kind: string, label: string, tip: string, onClick: () => void) => {
-      const b = button(id, label, tip, onClick, '', setupSegBtnClass);
-      b.dataset.holdingKind = kind;
-      setToggled(b, activeKind == kind);
-      return b;
-    };
-    const kindGrid = panel('cam-holding-kind', setupSeg3Class, [
-      kindBtn('cam-holding-none', 'none', 'None', 'No workholding fixture', () => applyHolding(undefined)),
-      kindBtn('cam-holding-kurt-4', 'kurt-4', 'Kurt 4"', 'Kurt 4" machinist vise (101.6 mm jaws)', () => selectVise('kurt-4')),
-      kindBtn('cam-holding-kurt-6', 'kurt-6', 'Kurt 6"', 'Kurt 6" machinist vise (152.4 mm jaws)', () => selectVise('kurt-6')),
-      kindBtn('cam-holding-custom', 'custom', 'Custom vise', 'Custom vise jaw dimensions', () => selectVise('custom')),
-      kindBtn('cam-holding-chuck-3', 'chuck-3', '3-jaw chuck', '3-jaw self-centering chuck', () => selectChuck(3)),
-      kindBtn('cam-holding-chuck-4', 'chuck-4', '4-jaw chuck', '4-jaw chuck for round or square stock', () => selectChuck(4)),
+    const kindGrid = panel('cam-holding-kind', holdingKindGridClass, [
+      kindTile(
+        'cam-holding-kind-none',
+        'none',
+        'None',
+        'No workholding fixture',
+        '<rect x="9" y="6" width="26" height="24" rx="5" stroke-dasharray="3.5 3.5" fill="currentColor" fill-opacity="0.05"/><line x1="15" y1="24" x2="29" y2="12" stroke-opacity="0.7"/>',
+        activeKind == 'none',
+        () => applyHolding(undefined),
+      ),
+      kindTile(
+        'cam-holding-kind-vise',
+        'vise',
+        'Vise',
+        'Machinist vise (Kurt 4", Kurt 6", or custom)',
+        '<rect x="4" y="25" width="36" height="5" rx="1.5" fill="currentColor" fill-opacity="0.16"/><rect x="6" y="10" width="8" height="15" rx="1.5" fill="currentColor" fill-opacity="0.22"/><rect x="30" y="10" width="8" height="15" rx="1.5" fill="currentColor" fill-opacity="0.22"/><rect x="14" y="6" width="16" height="15" rx="1" fill="currentColor" fill-opacity="0.10"/>',
+        activeKind == 'vise',
+        () => selectDefaultVise(),
+      ),
+      kindTile(
+        'cam-holding-kind-chuck',
+        'chuck',
+        'Chuck',
+        '3-jaw or 4-jaw chuck',
+        '<circle cx="22" cy="18" r="13.5" fill="currentColor" fill-opacity="0.08"/><circle cx="22" cy="18" r="4.8" fill="currentColor" fill-opacity="0.14"/><rect x="19.5" y="4.8" width="5" height="8" rx="1" fill="currentColor" fill-opacity="0.28"/><rect x="19.5" y="4.8" width="5" height="8" rx="1" fill="currentColor" fill-opacity="0.28" transform="rotate(-120 22 18)"/><rect x="19.5" y="4.8" width="5" height="8" rx="1" fill="currentColor" fill-opacity="0.28" transform="rotate(120 22 18)"/>',
+        activeKind == 'chuck',
+        () => { if (curHolding?.kind != 'chuck') selectChuck(3); },
+      ),
+      kindTile(
+        'cam-holding-kind-other',
+        'other',
+        'Other',
+        'Toe clamps, fixture plate, or custom holding note',
+        '<line x1="5" y1="29" x2="39" y2="29"/><rect x="23" y="17" width="14" height="12" rx="1" fill="currentColor" fill-opacity="0.10"/><rect x="7" y="17" width="5" height="12" rx="0.8" fill="currentColor" fill-opacity="0.18"/><rect x="8" y="12.5" width="20" height="4.5" rx="1.2" fill="currentColor" fill-opacity="0.26"/><line x1="17" y1="7" x2="17" y2="29"/><rect x="14.5" y="7" width="5" height="3" rx="0.8" fill="currentColor" fill-opacity="0.24"/>',
+        activeKind == 'other',
+        () => { if (curHolding?.kind != 'other') applyHolding({kind: 'other', note: 'Toe clamps'}); },
+      ),
     ]);
 
     const holdingControls: HTMLElement[] = [];
@@ -3212,37 +3292,46 @@ export class StepPanel {
       const isX = (v.clampFaces[0] == 'stock:-X' && v.clampFaces[1] == 'stock:+X')
         || (v.clampFaces[0] == 'stock:+X' && v.clampFaces[1] == 'stock:-X');
       const hasModelFaces = !isY && !isX;
-      const clampBtns: HTMLElement[] = [];
-      const yBtn = button('cam-holding-clamp-y', 'Front / Back (\u00b1Y)', 'Clamp stock front and back (\u00b1Y)', () => {
-        const next: ViseHolding = {...v, clampFaces: ['stock:-Y', 'stock:+Y']};
-        delete next.jawOffsetMm;
-        applyHolding(next);
-      }, '', setupSegBtnClass);
-      setToggled(yBtn, isY);
-      const xBtn = button('cam-holding-clamp-x', 'Left / Right (\u00b1X)', 'Clamp stock left and right (\u00b1X)', () => {
-        const next: ViseHolding = {...v, clampFaces: ['stock:-X', 'stock:+X']};
-        delete next.jawOffsetMm;
-        applyHolding(next);
-      }, '', setupSegBtnClass);
-      setToggled(xBtn, isX);
-      clampBtns.push(yBtn, xBtn);
+
+      const presetTrack = panel('', stockSegTrack3Class, [
+        pillBtn('cam-holding-kurt-4', 'Kurt 4"', 'Kurt 4" machinist vise (101.6 mm jaws)', v.preset == 'kurt-4', () => selectVise('kurt-4')),
+        pillBtn('cam-holding-kurt-6', 'Kurt 6"', 'Kurt 6" machinist vise (152.4 mm jaws)', v.preset == 'kurt-6', () => selectVise('kurt-6')),
+        pillBtn('cam-holding-custom', 'Custom', 'Custom vise jaw dimensions', v.preset != 'kurt-4' && v.preset != 'kurt-6', () => selectVise('custom')),
+      ]);
+
+      const clampBtns: HTMLElement[] = [
+        pillBtn('cam-holding-clamp-y', hasModelFaces ? '\u00b1Y' : 'Front / Back (\u00b1Y)', 'Clamp stock front and back (\u00b1Y)', isY, () => {
+          const next: ViseHolding = {...v, clampFaces: ['stock:-Y', 'stock:+Y']};
+          delete next.jawOffsetMm;
+          applyHolding(next);
+        }),
+        pillBtn('cam-holding-clamp-x', hasModelFaces ? '\u00b1X' : 'Left / Right (\u00b1X)', 'Clamp stock left and right (\u00b1X)', isX, () => {
+          const next: ViseHolding = {...v, clampFaces: ['stock:-X', 'stock:+X']};
+          delete next.jawOffsetMm;
+          applyHolding(next);
+        }),
+      ];
       if (hasModelFaces) {
         const fmtFace = (f: ClampFace) => typeof f == 'number' ? `#${f}` : `stock ${f.slice(6).replace('-', '\u2212')}`;
-        const fBtn = button('cam-holding-clamp-faces', `Faces ${fmtFace(v.clampFaces[0])}/${fmtFace(v.clampFaces[1])}`,
-            'Keep clamped model faces', () => { this.workholdingError = undefined; this.renderWorkholdingDialog(); }, '', setupSegBtnClass);
-        setToggled(fBtn, true);
-        clampBtns.push(fBtn);
+        clampBtns.push(pillBtn(
+          'cam-holding-clamp-faces',
+          `Faces ${fmtFace(v.clampFaces[0])}/${fmtFace(v.clampFaces[1])}`,
+          'Keep clamped model faces',
+          true,
+          () => { this.workholdingError = undefined; this.renderWorkholdingDialog(); },
+        ));
       }
+
       const presetSpec = v.preset == 'kurt-4' || v.preset == 'kurt-6' ? VISE_PRESETS[v.preset] : undefined;
       const effWidth = v.jawWidthMm ?? presetSpec?.jawWidthMm;
       holdingControls.push(
-        panel('', setupSubLabelClass, 'Clamp sides'),
-        panel('', hasModelFaces ? setupSeg3Class : setupSeg2Class, clampBtns),
-        panel('', setupFields3Class, [
-          holdingNumField('cam-holding-jaw-height', 'Grip height', v.jawHeightMm, mm => {
+        presetTrack,
+        panel('', hasModelFaces ? stockSegTrack3Class : stockSegTrackClass, clampBtns),
+        panel('', stockDimGrid3Class, [
+          dimTile('cam-holding-jaw-height', 'Grip height', v.jawHeightMm, mm => {
             if (mm != undefined) applyHolding({...v, jawHeightMm: mm});
           }),
-          holdingNumField('cam-holding-jaw-width', 'Jaw width', effWidth, mm => {
+          dimTile('cam-holding-jaw-width', 'Jaw width', effWidth, mm => {
             const next: ViseHolding = {...v};
             if (mm != undefined) {
               next.jawWidthMm = mm;
@@ -3252,7 +3341,7 @@ export class StepPanel {
             }
             applyHolding(next);
           }, {allowEmpty: !presetSpec, placeholder: 'Auto'}),
-          holdingNumField('cam-holding-jaw-depth', 'Jaw thick.', v.jawDepthMm ?? presetSpec?.jawDepthMm ?? DEFAULT_JAW_DEPTH_MM, mm => {
+          dimTile('cam-holding-jaw-depth', 'Jaw thick.', v.jawDepthMm ?? presetSpec?.jawDepthMm ?? DEFAULT_JAW_DEPTH_MM, mm => {
             if (mm != undefined) applyHolding({...v, jawDepthMm: mm});
           }),
         ]),
@@ -3276,80 +3365,115 @@ export class StepPanel {
           applyHolding(next);
         };
 
-        const negBtn = button('cam-holding-pos-neg', negLabel,
-            `Align part flush with ${negLabel.toLowerCase()} edge of jaws`, () => setOffset(negOffset), '', setupSegBtnClass);
-        setToggled(negBtn, Math.abs(edgeShift) >= 0.05 && Math.abs(curOffset - negOffset) < 0.05);
-        const centerBtn = button('cam-holding-pos-center', 'Center',
-            'Center part in the vise jaws', () => setOffset(0), '', setupSegBtnClass);
-        setToggled(centerBtn, Math.abs(curOffset) < 0.05);
-        const posBtn = button('cam-holding-pos-pos', posLabel,
-            `Align part flush with ${posLabel.toLowerCase()} edge of jaws`, () => setOffset(posOffset), '', setupSegBtnClass);
-        setToggled(posBtn, Math.abs(edgeShift) >= 0.05 && Math.abs(curOffset - posOffset) < 0.05);
+        const negBtn = pillBtn(
+          'cam-holding-pos-neg',
+          negLabel,
+          `Align part flush with ${negLabel.toLowerCase()} edge of jaws`,
+          Math.abs(edgeShift) >= 0.05 && Math.abs(curOffset - negOffset) < 0.05,
+          () => setOffset(negOffset),
+        );
+        const centerBtn = pillBtn(
+          'cam-holding-pos-center',
+          'Center',
+          'Center part in the vise jaws',
+          Math.abs(curOffset) < 0.05,
+          () => setOffset(0),
+        );
+        const posBtn = pillBtn(
+          'cam-holding-pos-pos',
+          posLabel,
+          `Align part flush with ${posLabel.toLowerCase()} edge of jaws`,
+          Math.abs(edgeShift) >= 0.05 && Math.abs(curOffset - posOffset) < 0.05,
+          () => setOffset(posOffset),
+        );
 
-        const offsetBtn = document.createElement('button');
-        offsetBtn.id = 'cam-holding-jaw-offset';
-        offsetBtn.type = 'button';
-        offsetBtn.textContent = String(toDisp(curOffset));
-        offsetBtn.className = setupNumInputClass.name;
-        offsetBtn.onclick = () => {
-          new Numpad(NumpadType.FLOAT, () => String(toDisp(curOffset)), v => {
-            const trimmed = v.trim();
-            if (trimmed == '') {
-              setOffset(0);
-              return;
-            }
-            const raw = Number(trimmed);
-            if (!Number.isFinite(raw)) {
-              this.workholdingError = 'Part offset must be a number.';
-              this.renderWorkholdingDialog();
-              return;
-            }
-            setOffset(fromDisp(raw));
-          });
-        };
-        const offsetField = panel('', setupFieldClass, [
-          panel('', setupFieldLabelClass, `Part offset (${unit})`),
-          offsetBtn,
-        ]);
+        const offsetTile = dimTile(
+          'cam-holding-jaw-offset',
+          'Part offset',
+          curOffset,
+          mm => setOffset(mm ?? 0),
+          {allowNonPositive: true},
+        );
 
         holdingControls.push(
-          panel('', setupSubLabelClass, 'Position in jaws'),
-          panel('cam-holding-position', setupSeg3Class, [negBtn, centerBtn, posBtn]),
-          offsetField,
+          panel('', holdingGroupClass, [
+            panel('', stockDimLabelClass, 'Position in jaws'),
+            panel('cam-holding-position', stockSegTrack3Class, [negBtn, centerBtn, posBtn]),
+            offsetTile,
+          ]),
         );
       }
     } else if (curHolding?.kind == 'chuck') {
       const c: ChuckHolding = curHolding;
+      const jawCountTrack = panel('', stockSegTrackClass, [
+        pillBtn('cam-holding-chuck-3', '3-Jaw', '3-jaw self-centering chuck', c.jawCount == 3, () => selectChuck(3)),
+        pillBtn('cam-holding-chuck-4', '4-Jaw', '4-jaw chuck for round or square stock', c.jawCount == 4, () => selectChuck(4)),
+      ]);
       const presetBtns = CHUCK_DIAMETER_PRESETS_MM.map(diaMm => {
         const label = inches ? `${Number((diaMm / 25.4).toFixed(2))}"` : `${diaMm} mm`;
-        const b = button(`cam-holding-chuck-${diaMm}`, label, `Set chuck diameter to ${label}`, () => {
-          applyHolding({...c, chuckDiameterMm: diaMm, jawWidthMm: defaultChuckJawWidth(diaMm)});
-        }, '', setupSegBtnClass);
-        setToggled(b, Math.abs(c.chuckDiameterMm - diaMm) < 0.05);
-        return b;
+        return pillBtn(
+          `cam-holding-chuck-${diaMm}`,
+          label,
+          `Set chuck diameter to ${label}`,
+          Math.abs(c.chuckDiameterMm - diaMm) < 0.05,
+          () => applyHolding({...c, chuckDiameterMm: diaMm, jawWidthMm: defaultChuckJawWidth(diaMm)}),
+        );
       });
       holdingControls.push(
-        panel('', setupSubLabelClass, 'Chuck size'),
-        panel('', setupSeg4Class, presetBtns),
-        panel('', setupFields3Class, [
-          holdingNumField('cam-holding-chuck-dia', 'Chuck \u00d8', c.chuckDiameterMm, mm => {
+        jawCountTrack,
+        panel('', stockSegTrack4Class, presetBtns),
+        panel('', stockDimGrid3Class, [
+          dimTile('cam-holding-chuck-dia', 'Chuck \u00d8', c.chuckDiameterMm, mm => {
             if (mm != undefined) applyHolding({...c, chuckDiameterMm: mm});
           }),
-          holdingNumField('cam-holding-jaw-height', 'Grip height', c.jawHeightMm, mm => {
+          dimTile('cam-holding-jaw-height', 'Grip height', c.jawHeightMm, mm => {
             if (mm != undefined) applyHolding({...c, jawHeightMm: mm});
           }),
-          holdingNumField('cam-holding-jaw-width', 'Jaw width', c.jawWidthMm ?? defaultChuckJawWidth(c.chuckDiameterMm), mm => {
+          dimTile('cam-holding-jaw-width', 'Jaw width', c.jawWidthMm ?? defaultChuckJawWidth(c.chuckDiameterMm), mm => {
             if (mm != undefined) applyHolding({...c, jawWidthMm: mm});
           }),
         ]),
       );
     } else if (curHolding?.kind == 'other') {
-      holdingControls.push(panel('', hintTextClass, `Current: ${curHolding.note}`));
+      const noteInput = document.createElement('input');
+      noteInput.id = 'cam-holding-other-note';
+      noteInput.type = 'text';
+      noteInput.maxLength = 200;
+      noteInput.className = holdingNoteInputClass.name;
+      noteInput.placeholder = 'Fixture note (e.g. toe clamps, fixture plate)';
+      noteInput.value = curHolding.note;
+      noteInput.onchange = () => {
+        const note = noteInput.value.trim().slice(0, 200);
+        if (!note) {
+          noteInput.value = curHolding.note;
+          return;
+        }
+        applyHolding({kind: 'other', note});
+      };
+      holdingControls.push(
+        panel('', holdingGroupClass, [
+          panel('', stockDimLabelClass, 'Fixture note'),
+          noteInput,
+        ]),
+      );
     }
+
+    const badgeSummary = !curHolding
+      ? 'None'
+      : curHolding.kind == 'vise'
+        ? `${curHolding.preset == 'kurt-4' ? 'Kurt 4"' : curHolding.preset == 'kurt-6' ? 'Kurt 6"' : 'Custom vise'} ${(curHolding.clampFaces[0] == 'stock:-Y' || curHolding.clampFaces[0] == 'stock:+Y') ? '\u00b1Y' : (curHolding.clampFaces[0] == 'stock:-X' || curHolding.clampFaces[0] == 'stock:+X') ? '\u00b1X' : 'Faces'}`
+        : curHolding.kind == 'chuck'
+          ? `${curHolding.jawCount}-jaw \u00d8${toDisp(curHolding.chuckDiameterMm)} ${unit}`
+          : curHolding.note;
+    const headerRow = panel('', stockHeaderRowClass, [
+      panel('', stockHeaderTitleClass, 'Workholding'),
+      panel('cam-workholding-badge', stockSizeBadgeClass, `${setup.name} \u00b7 ${badgeSummary}`),
+    ]);
 
     const activeHoldingErr = this.workholdingError ?? holdingError(setup, this.model, ev);
     dlg.body.replaceChildren(
-      panel('cam-workholding-section', setupSectionClass, [
+      panel('cam-workholding-section', stockSheetSectionClass, [
+        headerRow,
         kindGrid,
         ...holdingControls,
         ...(activeHoldingErr ? [panel('cam-holding-error', setupStartWarnClass, activeHoldingErr)] : []),
@@ -5848,6 +5972,9 @@ const stockSizeBadgeClass = cssClass("camStockSizeBadge", css`
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 `)
 
 const stockFieldLabelClass = cssClass("camStockFieldLabel", css`
@@ -5882,6 +6009,31 @@ const stockShapeGridClass = cssClass("camStockShapeGrid", css`
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
+`)
+
+const holdingKindGridClass = cssClass("camHoldingKindGrid", css`
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+`)
+
+const holdingGroupClass = cssClass("camHoldingGroup", css`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+`)
+
+const holdingNoteInputClass = cssClass("camHoldingNoteInput", css`
+  width: 100%;
+  height: 44px;
+  padding: 0 12px;
+  background: var(--card-bg);
+  color: var(--text);
+  border: none;
+  border-radius: 10px;
+  font-size: 1.55rem;
+  font-weight: 500;
+  box-sizing: border-box;
 `)
 
 const stockShapeTileClass = cssClass("camStockShapeTile", css`
@@ -5929,16 +6081,38 @@ const stockSegTrackClass = cssClass("camStockSegTrack", css`
   background: var(--card-bg);
 `)
 
+const stockSegTrack3Class = cssClass("camStockSegTrack3", css`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--card-bg);
+`)
+
+const stockSegTrack4Class = cssClass("camStockSegTrack4", css`
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--card-bg);
+`)
+
 const stockSegPillClass = cssClass("camStockSegPill", css`
   height: 38px;
+  padding: 0 6px;
   border: none;
   border-radius: 7px;
   background: transparent;
   color: var(--muted);
-  font-size: 1.5rem;
+  font-size: 1.45rem;
   font-weight: 600;
   cursor: pointer;
   touch-action: manipulation;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 `)
 
 const stockSegPillActiveClass = cssClass("camStockSegPillActive", css`
