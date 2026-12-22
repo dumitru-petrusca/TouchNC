@@ -1,6 +1,5 @@
-import {panel, toggleFullscreen, unsafeWhileRunning} from './ui';
-import {btnIcon, button} from './button';
-import {Icon} from './icons';
+import {panel, unsafeWhileRunning} from './ui';
+import {fullscreenButton} from './button';
 import {css, cssClass, tabletTabClass} from './commonStyles';
 import {modalChannel} from '../events/eventbus';
 import {StepPanel} from './conversational/stepPanel';
@@ -18,8 +17,7 @@ export function camPage(): TabPage {
   const viewport = panel('cam-viewport', viewportClass, [step.previewElement]);
   const body = panel('cam-body', bodyClass, [viewport, step.setup]);
   // Fullscreen stays usable while a program runs ([R16]), so it sits outside the locked file bar
-  const fullscreen = button('cam-fullscreen', btnIcon(Icon.fullscreen), 'Toggle Fullscreen', toggleFullscreen,
-      '', fullscreenBtnClass);
+  const fullscreen = fullscreenButton('cam-fullscreen');
   const topBar = panel('cam-top-bar', topBarClass, [unsafeWhileRunning(step.fileBar), fullscreen]);
   const tab = panel('tablettab', tabletTabClass, [
     topBar,
@@ -53,16 +51,7 @@ const viewportClass = cssClass("camViewport", css`
 
 const topBarClass = cssClass("camTopBar", css`
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) var(--ctrl-lg);
   gap: 10px;
-  align-items: stretch;
-`)
-
-const fullscreenBtnClass = cssClass("camFullscreenBtn", css`
-  width: 60px;
-  height: 48px;
-  padding: 0;
-  display: flex;
   align-items: center;
-  justify-content: center;
 `)

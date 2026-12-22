@@ -257,6 +257,17 @@ export const btnMdClass = cssClass("btnMd", css`
   padding: 0 16px;
 `)
 
+export const fullscreenBtnClass = cssClass("fullscreenBtn", css`
+  width: var(--ctrl-lg);
+  height: var(--ctrl-lg);
+  min-width: var(--ctrl-lg);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+`)
+
 /** A toggle that is on (or a button being held): a darker fill with a ring, clearly pressed. */
 export const btnOnClass = cssClass("btnOn", css`
   background-color: var(--btn-on-bg);
@@ -293,7 +304,7 @@ export const floatingButtonClass = cssClass("floatingButton", css`
 
 export const navRowClass = cssClass("navRow", css`
   display: grid;
-  grid-template-columns: auto 1.05fr 1.15fr 5.9fr 1.15fr 1.9fr 1.9fr 3.2fr 1fr;
+  grid-template-columns: auto 1.05fr 1.15fr 5.9fr 1.15fr 1.9fr 1.9fr 3.2fr var(--ctrl-lg);
   gap: 10px;
   width: 100%;
   max-width: 100%;
@@ -301,7 +312,7 @@ export const navRowClass = cssClass("navRow", css`
 
 export const manualNavRowClass = cssClass("manualNavRow", css`
   display: grid;
-  grid-template-columns: auto 1.05fr 1.15fr 5.9fr 1.15fr 1.9fr 1.9fr 1fr;
+  grid-template-columns: auto 1.05fr 1.15fr 5.9fr 1.15fr 1.9fr 1.9fr var(--ctrl-lg);
   gap: 10px;
   width: 100%;
   max-width: 100%;
@@ -309,7 +320,7 @@ export const manualNavRowClass = cssClass("manualNavRow", css`
 
 export const programNavRowClass = cssClass("programNavRow", css`
   display: grid;
-  grid-template-columns: auto minmax(56px, 1.05fr) minmax(0, 8fr) minmax(105px, 1.9fr) minmax(160px, 3.2fr) minmax(50px, 1fr);
+  grid-template-columns: auto minmax(56px, 1.05fr) minmax(0, 8fr) minmax(105px, 1.9fr) minmax(160px, 3.2fr) var(--ctrl-lg);
   gap: 10px;
   width: 100%;
   max-width: 100%;
@@ -317,7 +328,7 @@ export const programNavRowClass = cssClass("programNavRow", css`
 
 export const toolsNavRowClass = cssClass("toolsNavRow", css`
   display: grid;
-  grid-template-columns: auto 56px minmax(0, 1fr) 50px;
+  grid-template-columns: auto 56px minmax(0, 1fr) var(--ctrl-lg);
   gap: 8px;
   align-items: center;
   width: 100%;

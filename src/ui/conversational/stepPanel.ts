@@ -4666,7 +4666,7 @@ const fileBarClass = cssClass("camFileBar", css`
 
 cssClass("camFileBar .btn", css`
   width: 170px;
-  height: 48px;
+  height: var(--ctrl-lg);
   font-size: 2rem;
 `)
 

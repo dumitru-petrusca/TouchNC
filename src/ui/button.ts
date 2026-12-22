@@ -8,10 +8,11 @@ import {
   btnSmClass,
   css,
   cssClass,
-  CssClass
+  CssClass,
+  fullscreenBtnClass,
 } from './commonStyles';
 import {Icon, svgIcon} from './icons';
-import {Content, ContentElement, element, getElement} from './ui';
+import {Content, ContentElement, element, getElement, toggleFullscreen} from './ui';
 import {beep} from './feedback';
 
 export {btnPrimaryClass, btnDangerClass, btnGhostClass, btnSmClass, btnMdClass};
@@ -26,6 +27,11 @@ export function button(id: string, content: Content, title: string,
     click?.(e)
   }
   return btn
+}
+
+/** Uniform 50×50 px Fullscreen toggle button ([U7], [R16], [P11]). */
+export function fullscreenButton(id: string): HTMLButtonElement {
+  return button(id, btnIcon(Icon.fullscreen), 'Toggle Fullscreen', toggleFullscreen, '', fullscreenBtnClass)
 }
 
 /** Changes a button's icon; a labelled button (see labelledButton()) keeps its label. */

@@ -4,9 +4,8 @@ import { CssClass, setToggled } from '../ui/commonStyles';
 import { selectField } from '../ui/controls';
 import { Consumer } from '../common/common';
 import { groupName, SelectSetting, Setting, SettingGroup, Settings } from './settings';
-import { element, label, panel, textInput, toggleFullscreen } from '../ui/ui';
-import { btnIcon, button } from '../ui/button';
-import { Icon } from '../ui/icons';
+import { element, label, panel, textInput } from '../ui/ui';
+import { button, fullscreenButton } from '../ui/button';
 import { ConfirmDialog } from '../dialog/confirmdlg';
 import { restartChannel } from '../events/eventbus';
 import { sendHttpRequest } from '../http/http';
@@ -14,7 +13,7 @@ import { pinButton } from './pindialog';
 import {
   configuredDotClass, configuredPaneClass, defaultPaneClass, disabledLabelClass, filterCountClass, filterGroupClass,
   filterPillClass, resetBtnClass, saveDirtyClass, settingsActionClass, settingsActionsClass, settingsControlClass,
-  settingsHeaderBarClass, settingsIconActionClass, settingsInputClass, settingsLabelClass, settingsListClass,
+  settingsHeaderBarClass, settingsHeaderMainClass, settingsInputClass, settingsLabelClass, settingsListClass,
   settingsPageTitleClass, settingsPaneClass, settingsPaneHeaderClass, settingsPaneTitleClass, settingsPanelClass,
   settingsRowClass, settingsSelectClass, settingsToggleClass, settingsValueClass, topPanelClass,
 } from './settingsStyles';
@@ -218,10 +217,14 @@ export class SettingsUI {
       actions.push(button(`${this.id}-restart`, 'Restart FluidNC', 'Restart FluidNC to apply WiFi changes',
         () => this.restartFluidNC(), '', settingsActionClass));
     }
-    actions.push(button(`${this.id}-fullscreen`, btnIcon(Icon.fullscreen), 'Toggle Fullscreen', toggleFullscreen, '', settingsIconActionClass));
-    items.push(panel('', settingsActionsClass, actions));
+    if (actions.length > 0) {
+      items.push(panel('', settingsActionsClass, actions));
+    }
 
-    return panel('', settingsHeaderBarClass, items);
+    return panel('', settingsHeaderBarClass, [
+      panel('', settingsHeaderMainClass, items),
+      fullscreenButton(`${this.id}-fullscreen`),
+    ]);
   }
 
   create(): HTMLElement {

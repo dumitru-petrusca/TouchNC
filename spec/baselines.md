@@ -54,6 +54,7 @@
   Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
   Updated: 2026-12-22: Remove Run button from Mill Manual tab nav bar
   Updated: 2026-12-22: Uniform design tokens ([P11]): 6px buttons/inputs, 10px cards
+  Updated: 2026-12-22: Uniform 50x50px Fullscreen button at 10px top/right inset ([R16], [P11])
 - [B11] Reference image: Mill `Program` tab with `Portafilter.txt` 3D stock simulation (`1366×768`,
   Dark)
   Path: `spec/ref/screen-program.png`
@@ -72,6 +73,7 @@
   Updated: 2026-12-22: The sidebar logo now toggles the menu; the top bar has no separate menu button.
   Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
   Updated: 2026-12-22: Uniform design tokens ([P11]): 6px buttons, 10px cards/sim bar
+  Updated: 2026-12-22: Uniform 50x50px Fullscreen button at 10px top/right inset ([R16], [P11])
 - [B12] Reference image: Mill `Tools` tab with 15-slot tool table and probe panel (`1366×768`, Dark)
   Path: `spec/ref/screen-tools.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
@@ -95,6 +97,7 @@
   Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
   Updated: 2026-12-22: Uniform design tokens ([P11]): 14px numpad modal, 6px keys, 8-col manual nav
   Updated: 2026-12-22: Numpad now uses unified vertically centered modal backdrop (display: flex) and 0.45 scrim
+  Updated: 2026-12-22: Uniform 50x50px Fullscreen button on Manual top bar behind DRO numpad ([R16], [P11])
 - [B14] Reference image: FluidNC `Settings` (`config.yaml`) editor tab (`1366×768`, Dark)
   Path: `spec/ref/screen-settings.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
@@ -103,3 +106,4 @@
   Updated: 2026-12-20: settings screen refresh after layout changes
   Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
   Updated: 2026-12-22: Uniform design tokens ([P11]): 10px cards, 6px buttons/inputs
+  Updated: 2026-12-22: Uniform 50x50px Fullscreen button and 10px top/right inset on Settings ([R16], [P11])

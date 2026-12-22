@@ -13,7 +13,7 @@ export const topPanelClass = cssClass("topPanel", css`
   gap: 10px;
   height: 100%;
   overflow: hidden;
-  padding: 10px 10px 0 10px;
+  padding: 10px 0 0 0;
   box-sizing: border-box;
 
   text-align: center;
@@ -29,11 +29,20 @@ export const topPanelClass = cssClass("topPanel", css`
 `)
 
 export const settingsHeaderBarClass = cssClass("settingsHeaderBar", css`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--ctrl-lg);
+  align-items: start;
+  gap: 8px;
+  width: 100%;
+`)
+
+export const settingsHeaderMainClass = cssClass("settingsHeaderMain", css`
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  width: 100%;
+  min-width: 0;
+  min-height: var(--ctrl-lg);
 `)
 
 export const settingsPageTitleClass = cssClass("settingsPageTitle", css`
@@ -96,15 +105,6 @@ export const settingsActionClass = cssClass("settingsAction", css`
 `)
 
 export const saveDirtyClass = cssClass("settingsSaveDirty", {style: btnPrimaryClass.style})
-
-export const settingsIconActionClass = cssClass("settingsIconAction", css`
-  width: 48px;
-  height: var(--ctrl-md);
-  border-radius: var(--radius-sm);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-`)
 
 export const settingsPanelClass = cssClass("settingsPanel", css`
   display: grid;

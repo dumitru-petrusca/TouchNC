@@ -92,7 +92,8 @@
     `rgba(34, 197, 94, 0.18)`).
   - Base `.btn` (height `--ctrl-lg`) and `.textInput` inherit `border-radius: var(--radius-sm)`,
     with shared button variant/size classes (`btnPrimary`, `btnDanger`, `btnGhost`, `btnSm`,
-    `btnMd`) in `src/ui/commonStyles.ts`.
+    `btnMd`, and `fullscreenBtn` at `50 × 50` px / `--ctrl-lg` via `fullscreenButton()`) in
+    `src/ui/commonStyles.ts` and `src/ui/button.ts`.
   - Shared touch-first UI primitives in `src/ui/controls.ts` (`numFieldButton`, `segmentedControl`,
     `popupMenu`, `selectField`, `sectionLabel`, `badge`, `alertBanner`) build on these tokens. All
     `DialogShell` dialogs (`src/dialog/dialogShell.ts`) use the unified borderless, vertically

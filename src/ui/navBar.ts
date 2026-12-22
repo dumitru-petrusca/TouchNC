@@ -1,5 +1,5 @@
-import {label, panel, toggleFullscreen, unsafeWhileRunning} from './ui';
-import {btnIcon, button, labelledButton, setButtonIcon} from './button';
+import {label, panel, unsafeWhileRunning} from './ui';
+import {button, fullscreenButton, labelledButton, setButtonIcon} from './button';
 import {manualNavRowClass, navRowClass, programNavRowClass, toolsNavRowClass} from './commonStyles';
 import {MenuItem} from './menu';
 import {getSelectedTab} from './tabs';
@@ -143,7 +143,7 @@ export function navBar(options: NavBarOptions): HTMLElement {
   followMachine(render, 'nav-bar');
   if (isTools) toolTableChannel.register(render, 'tools-nav');
 
-  const fs = button('fullscreen', btnIcon(Icon.fullscreen), 'Toggle Fullscreen', toggleFullscreen);
+  const fs = fullscreenButton('fullscreen');
   if (isTools) {
     return panel('', toolsNavRowClass, [
       tool,

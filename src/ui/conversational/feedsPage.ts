@@ -1,13 +1,12 @@
-import {element, panel, toggleFullscreen} from '../ui';
-import {btnIcon, button} from '../button';
+import {element, panel} from '../ui';
+import {button, fullscreenButton} from '../button';
 import {beep} from '../feedback';
-import {Icon} from '../icons';
 import {btnDangerClass, btnMdClass, btnPrimaryClass, css, CssClass, cssClass} from '../commonStyles';
 import {
   numFieldButton, popupMenu, PopupMenuHandle, PopupMenuItem, segmentedControl, selectField,
 } from '../controls';
 import {
-  settingsActionsClass, settingsHeaderBarClass, settingsIconActionClass, settingsPageTitleClass,
+  settingsHeaderBarClass, settingsHeaderMainClass, settingsPageTitleClass,
 } from '../../config/settingsStyles';
 import {NumpadType} from '../numpad';
 import {InputDialog} from '../../dialog/inputdlg';
@@ -57,10 +56,10 @@ function feedsLocked(): boolean {
 class FeedsPage {
   readonly element: HTMLElement;
   private readonly headerEl = panel('', settingsHeaderBarClass, [
-    element('div', '', settingsPageTitleClass, 'Feeds & Speeds'),
-    panel('', settingsActionsClass, [
-      button('feeds-fullscreen', btnIcon(Icon.fullscreen), 'Toggle Fullscreen', toggleFullscreen, '', settingsIconActionClass),
+    panel('', settingsHeaderMainClass, [
+      element('div', '', settingsPageTitleClass, 'Feeds & Speeds'),
     ]),
+    fullscreenButton('feeds-fullscreen'),
   ]);
   private readonly toolbarEl = panel('feeds-toolbar', toolbarClass);
   private materialsEl: HTMLElement = panel('cam-machine-materials', materialsBarClass);
@@ -424,7 +423,6 @@ const pageClass = cssClass("feedsPage", css`
   gap: 10px;
   min-height: 0;
   height: 100%;
-  padding: 0 10px;
   box-sizing: border-box;
   text-align: left;
 `)
