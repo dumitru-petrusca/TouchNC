@@ -398,7 +398,7 @@ export class StepPanel {
     this.openSdBtn = button('step-open-sd', 'SD Card', OPEN_SD_TITLE, () => this.openSdDialog());
     const openDropboxBtn = button('step-open-dropbox', 'Dropbox', 'Browse STEP files in your Dropbox',
         () => this.openDropboxDialog());
-    this.clearBtn = button('step-clear', 'Clear', 'Unload the current STEP model', () => this.clear());
+    this.clearBtn = button('step-clear', 'Close', 'Close the current STEP model', () => this.clear());
     this.downloadBtn = button('step-download', 'Download', 'Download the CAM plan file (<name>.touchnc)',
         () => this.downloadWithPlan());
     this.openMenu = camFileMenu('step-open', 'Open',

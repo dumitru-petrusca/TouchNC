@@ -243,7 +243,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     open.click();
     expect(open.getAttribute('aria-expanded')).toBe('true');
     expect([...document.querySelectorAll('#step-open-menu button')].filter(b => (b as HTMLElement).style.display != 'none')
-        .map(b => b.textContent)).toEqual(['Dropbox', 'SD Card', 'Local', 'Clear']);
+        .map(b => b.textContent)).toEqual(['Dropbox', 'SD Card', 'Local', 'Close']);
     open.click();
     expect(open.getAttribute('aria-expanded')).toBe('false');
     // fullscreen stays usable while a program runs ([R16]): it is outside the locked file bar

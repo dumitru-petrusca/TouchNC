@@ -38,8 +38,8 @@
   - [E36] ([R96]): selecting a `.txt` file or corrupt STEP bytes shows an error badge in [U63] and
     renders no model.
 - [R267] On the CAM file bar [U62], `Open` and `Move` each offer `Dropbox`, `SD Card`, `Local` in
-  that order. `Open` also offers `Clear` below a divider. These menus replace the three open buttons
-  and standalone Clear. `Move` requires a loaded job and a writable destination. Choose a folder in
+  that order. `Open` also offers `Close` (`#step-clear`) below a divider. These menus replace the
+  three open buttons and standalone Clear. `Move` requires a loaded job and a writable destination. Choose a folder in
   [U82] or [U53] and tap `Move here`, or use the native local folder picker. The menus close on a
   second tap, outside tap, selection, tab change or `Escape`.
   Timing: after choosing a destination folder, transfer the current STEP including model edits
@@ -73,7 +73,8 @@
   `--viewer-bg` ([P2]) with shaded STEP or default colours, toggleable B-rep face boundary edges
   (default on) and origin axes (default on), orbit/pan/zoom controls, and camera preset buttons
   (`Top`, `Front`, `Right`, `Iso`, `Fit`). Selected B-rep faces get a translucent cyan tint (50%
-  opacity) and selected B-rep edges a 3 px amber line; [U62] `Clear` unloads the model and restores
+  opacity) and selected B-rep edges a 3 px amber line; [U62] `Close` (`#step-clear`) unloads the
+  model and restores
   the empty prompt.
 - [R98] [U64] splits via [U86] into one tab per setup ([R192]) and `Inspect`. `Inspect` shows, top
   to bottom, the selected face/edge details card, the model card (file name, source, overall
@@ -774,7 +775,7 @@
     plan file content last read or written ([R243]) and whether a controller-file or Dropbox save is
     still pending ([R143], [R177]). On the first visit to the `CAM` tab after a restart (keeping
     OpenCascade lazy on startup per [N1]), TouchNC automatically reloads the last STEP file and its
-    plan, saving later edits to the original plan file. Tapping `Clear` (`#step-clear`) clears the
+    plan, saving later edits to the original plan file. Tapping `Close` (`#step-clear`) clears the
     cached last session so a subsequent restart starts empty.
   - [E58] ([R120]): loading `rounded-cube.step`, switching Setup 1 to `tube` stock and adding a
     contour operation, then restarting/reloading and opening the `CAM` tab restores

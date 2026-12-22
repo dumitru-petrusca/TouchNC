@@ -95,12 +95,13 @@ const btnMenuClass = cssClass("btnMenu", css`
 const menuClass = cssClass("menu", css`
   display: none;
   animation: slide-down .15s ease 1;
-  overflow-y: auto;
+  overflow: hidden auto;
   position: absolute;
   background-color: var(--menu-bg);
   color: var(--text);
-  box-shadow: 0 8px 16px 0 rgba(0, 0, 0, 0.2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
   border: 1px solid var(--border);
+  border-radius: 6px;
   user-select: none;
   max-height: 50vh;
   min-width: 160px;
