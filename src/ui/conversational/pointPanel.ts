@@ -2,7 +2,7 @@ import {panel} from '../ui';
 import {button, labelledButton} from '../button';
 import {Icon} from '../icons';
 import {NumpadType} from '../numpad';
-import {setToggled} from '../commonStyles';
+import {btnPrimaryClass, setToggled} from '../commonStyles';
 import {cssVar} from '../theme';
 import {sendCommandAndGetStatus} from '../../http/http';
 import {currentState} from '../../machine/machine';
@@ -50,7 +50,7 @@ export class PointPanel {
   /** @param save stores `stored` (it is part of the page's stored state) */
   constructor(private readonly stored: PointStore, private readonly save: () => void) {
     this.canvas.onpointerup = e => this.tap(e);
-    this.goBtn.classList.add(goClass.name);
+    this.goBtn.classList.add(btnPrimaryClass.name, goClass.name);
   }
 
   setVisible(visible: boolean) {

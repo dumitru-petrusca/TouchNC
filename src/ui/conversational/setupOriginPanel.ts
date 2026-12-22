@@ -1,7 +1,7 @@
 import {element, panel} from '../ui';
 import {button, iconText} from '../button';
 import {Icon} from '../icons';
-import {css, cssClass, setToggled} from '../commonStyles';
+import {btnPrimaryClass, css, cssClass, setToggled} from '../commonStyles';
 import {ConfirmDialog} from '../../dialog/confirmdlg';
 import {sendCommandAndGetStatus} from '../../http/http';
 import {currentState} from '../../machine/machine';
@@ -11,6 +11,11 @@ import {ActiveCamSetup, activeCamSetup, onActiveCamSetupChange} from '../../cam/
 import {buildProbePlan, describeProbeStep, ProbePlan} from '../../cam/originProbe';
 import {originG10, ProbeResult, solveProbedOrigin} from './setupOriginMath';
 import {decimals} from './common';
+import {
+  measureActionsRowClass, measureCaptureRowClass, measureClearBtnClass, measureHintClass,
+  measureKvKeyClass, measureKvRowClass, measureKvValClass, measureOkTextClass,
+  measureRecordBtnClass, measureResultClass, measureWarnClass, measureZeroBtnClass,
+} from './styles';
 
 /**
  * Measure tab "Setup origin" mode ([U85], [R186], [R187]): walks the operator through probing the
@@ -45,21 +50,21 @@ export class SetupOriginPanel {
   private visible = false;
   private readonly headerEl = panel('setup-origin-header', soHeaderClass);
   private readonly stepsEl = panel('setup-origin-steps', soStepsClass);
-  private readonly resultEl = panel('setup-origin-result', soResultClass);
+  private readonly resultEl = panel('setup-origin-result', measureResultClass);
   private readonly recordBtn: HTMLButtonElement;
   private readonly clearBtn: HTMLButtonElement;
   private readonly writeBtn: HTMLButtonElement;
 
   constructor(private readonly tipDiaMm: () => number, private readonly onChange: () => void = () => undefined) {
-    this.recordBtn = button('setup-origin-record', 'Record', 'Record the machine position in the active step', () => this.record(), '', soRecordBtnClass);
-    this.clearBtn = button('setup-origin-clear', 'Clear', 'Clear the touches of the active step', () => this.clearStep(), '', soClearBtnClass);
-    this.writeBtn = button('setup-origin-write', iconText(Icon.delete, 'Set G54'), 'Write the measured origin to the setup\'s work offset', () => this.write(), '', soWriteBtnClass);
+    this.recordBtn = button('setup-origin-record', 'Record', 'Record the machine position in the active step', () => this.record(), '', btnPrimaryClass.plus(measureRecordBtnClass));
+    this.clearBtn = button('setup-origin-clear', 'Clear', 'Clear the touches of the active step', () => this.clearStep(), '', measureClearBtnClass);
+    this.writeBtn = button('setup-origin-write', iconText(Icon.delete, 'Set G54'), 'Write the measured origin to the setup\'s work offset', () => this.write(), '', measureZeroBtnClass);
     this.el.replaceChildren(
         this.headerEl,
         this.stepsEl,
-        panel('', soCaptureRowClass, [this.recordBtn, this.clearBtn]),
+        panel('', measureCaptureRowClass, [this.recordBtn, this.clearBtn]),
         this.resultEl,
-        panel('', soActionsRowClass, [this.writeBtn]),
+        panel('', measureActionsRowClass, [this.writeBtn]),
     );
     onActiveCamSetupChange(() => {
       if (this.visible) this.render();
@@ -152,7 +157,7 @@ export class SetupOriginPanel {
     const a = activeCamSetup();
     const idle = currentState.name == 'Idle';
     if (!plan || !a) {
-      this.headerEl.replaceChildren(element('div', '', soHintClass, 'Open the model in the CAM tab to probe a setup origin.'));
+      this.headerEl.replaceChildren(element('div', '', measureHintClass, 'Open the model in the CAM tab to probe a setup origin.'));
       this.stepsEl.replaceChildren();
       this.resultEl.replaceChildren();
       this.recordBtn.disabled = this.clearBtn.disabled = this.writeBtn.disabled = true;
@@ -162,11 +167,11 @@ export class SetupOriginPanel {
     }
     this.headerEl.replaceChildren(
         element('div', '', soTitleClass, `${plan.setupName} (${plan.wcs}) \u00b7 ${a.model.fileName}`),
-        element('div', 'setup-origin-desc', soHintClass, `Zero: ${zeroText(a)}`),
+        element('div', 'setup-origin-desc', measureHintClass, `Zero: ${zeroText(a)}`),
     );
     this.writeBtn.replaceChildren(...iconText(Icon.delete, `Set ${plan.wcs}`));
     if (plan.error) {
-      this.stepsEl.replaceChildren(element('div', '', soWarnClass, plan.error));
+      this.stepsEl.replaceChildren(element('div', '', measureWarnClass, plan.error));
       this.resultEl.replaceChildren();
       this.recordBtn.disabled = this.clearBtn.disabled = this.writeBtn.disabled = true;
       this.onChange();
@@ -180,7 +185,7 @@ export class SetupOriginPanel {
       const b = button(`setup-origin-step-${i}`, '', 'Probe this step', () => this.selectStep(i), '', soStepBtnClass);
       b.replaceChildren(
           element('span', '', soStepTextClass, `${i + 1}. ${describeProbeStep(s)}`),
-          element('span', '', done ? soOkTextClass : soMutedClass, `${n}/${s.touches}${done ? ' \u2713' : ''}`),
+          element('span', '', done ? measureOkTextClass : soMutedClass, `${n}/${s.touches}${done ? ' \u2713' : ''}`),
       );
       setToggled(b, i == this.active);
       return b;
@@ -205,10 +210,10 @@ export class SetupOriginPanel {
     } else {
       const step = plan.steps[this.active];
       const fit = res.fits[this.active];
-      rows.unshift(element('div', '', soHintClass, fit && !fit.ok && fit.error ? fit.error : `Touch ${step.label}.`));
+      rows.unshift(element('div', '', measureHintClass, fit && !fit.ok && fit.error ? fit.error : `Touch ${step.label}.`));
     }
-    for (const f of res.fits) for (const w of f.warnings) rows.push(element('div', '', soWarnClass, w));
-    if (this.hint) rows.push(element('div', '', soWarnClass, this.hint));
+    for (const f of res.fits) for (const w of f.warnings) rows.push(element('div', '', measureWarnClass, w));
+    if (this.hint) rows.push(element('div', '', measureWarnClass, this.hint));
     this.resultEl.replaceChildren(...rows);
 
     this.recordBtn.disabled = false;
@@ -329,7 +334,7 @@ function signed(v: number, digits: number): string {
 }
 
 function kv(key: string, val: string): HTMLElement {
-  return panel('', soKvRowClass, [element('span', '', soKvKeyClass, key), element('span', '', soKvValClass, val)]);
+  return panel('', measureKvRowClass, [element('span', '', measureKvKeyClass, key), element('span', '', measureKvValClass, val)]);
 }
 
 const soRootClass = cssClass('soRoot', css`
@@ -348,16 +353,6 @@ const soHeaderClass = cssClass('soHeader', css`
 const soTitleClass = cssClass('soTitle', css`
   font-size: 1.7rem;
   font-weight: 700;
-`);
-const soHintClass = cssClass('soHint', css`
-  font-size: 1.5rem;
-  color: var(--muted);
-  line-height: 1.3;
-`);
-const soWarnClass = cssClass('soWarn', css`
-  font-size: 1.5rem;
-  color: var(--msg-warning);
-  line-height: 1.25;
 `);
 const soStepsClass = cssClass('soSteps', css`
   display: flex;
@@ -382,69 +377,4 @@ const soStepTextClass = cssClass('soStepText', css`
 const soMutedClass = cssClass('soMuted', css`
   color: var(--muted);
   white-space: nowrap;
-`);
-const soOkTextClass = cssClass('soOkText', css`
-  color: var(--msg-info);
-  white-space: nowrap;
-`);
-const soCaptureRowClass = cssClass('soCaptureRow', css`
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 7px;
-`);
-const soRecordBtnClass = cssClass('soRecordBtn', css`
-  height: 46px;
-  font-size: 2.0rem;
-  font-weight: 600;
-  background-color: var(--accent);
-  color: #ffffff;
-  border-radius: var(--radius-sm);
-`);
-const soClearBtnClass = cssClass('soClearBtn', css`
-  height: 46px;
-  width: auto;
-  padding: 0 14px;
-  font-size: 1.8rem;
-  border-radius: var(--radius-sm);
-`);
-const soResultClass = cssClass('soResult', css`
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-md);
-  text-align: left;
-`);
-const soKvRowClass = cssClass('soKvRow', css`
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 1.5rem;
-  line-height: 1.25;
-`);
-const soKvKeyClass = cssClass('soKvKey', css`
-  color: var(--muted);
-  white-space: nowrap;
-`);
-const soKvValClass = cssClass('soKvVal', css`
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-`);
-const soActionsRowClass = cssClass('soActionsRow', css`
-  display: grid;
-  grid-template-columns: 1fr;
-  padding-top: 4px;
-  border-top: 1px solid var(--row-sep);
-`);
-const soWriteBtnClass = cssClass('soWriteBtn', css`
-  height: 46px;
-  font-size: 1.9rem;
-  font-weight: 600;
-  background-color: var(--btn-on-bg);
-  color: var(--text);
-  border-radius: var(--radius-sm);
 `);

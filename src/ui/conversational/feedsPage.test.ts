@@ -79,7 +79,7 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     expect(delMatBtn.textContent).toBe('- Material');
     expect(addCutBtn.textContent).toBe('+ Cut');
     expect(addMatBtn.className).toBe(addCutBtn.className);
-    expect(addMatBtn.closest('.feedsAddMatAnchor')?.nextElementSibling).toBe(delMatBtn);
+    expect(addMatBtn.closest('.popupMenuAnchor')?.nextElementSibling).toBe(delMatBtn);
     expect(delMatBtn.nextElementSibling).toBe(addCutBtn);
     expect(page.querySelector('#cam-machine-reset')).toBeNull();
 

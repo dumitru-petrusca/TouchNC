@@ -2,7 +2,7 @@ import {element, panel} from '../ui';
 import {button, labelledButton} from '../button';
 import {Icon} from '../icons';
 import {NumpadType} from '../numpad';
-import {setToggled} from '../commonStyles';
+import {btnPrimaryClass, setToggled} from '../commonStyles';
 import {currentState, wposToXYZ} from '../../machine/machine';
 import {currentModal, currentToMm, isInchMode, mmToCurrent} from '../../machine/modal';
 import {tools} from '../../machine/tools';
@@ -73,7 +73,7 @@ export class MillPanel {
 
   /** @param save stores `stored` (it is part of the page's stored state) */
   constructor(private readonly stored: MillStore, private readonly save: () => void) {
-    this.runBtn.classList.add(runBtnClass.name);
+    this.runBtn.classList.add(btnPrimaryClass.name, runBtnClass.name);
     this.actions.replaceChildren(this.runBtn, this.sendBtn, this.saveBtn);
     this.setup.replaceChildren(this.subTabs, this.fields, this.actions);
   }

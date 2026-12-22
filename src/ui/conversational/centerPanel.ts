@@ -2,7 +2,7 @@ import {element, panel} from '../ui';
 import {button, iconText} from '../button';
 import {Icon} from '../icons';
 import {NumpadType} from '../numpad';
-import {css, cssClass, setToggled} from '../commonStyles';
+import {btnPrimaryClass, css, cssClass, setToggled} from '../commonStyles';
 import {cssVar} from '../theme';
 import {ConfirmDialog} from '../../dialog/confirmdlg';
 import {sendCommandAndGetStatus} from '../../http/http';
@@ -21,6 +21,11 @@ import {
 } from './centerMath';
 import {decimals, numberButton} from './common';
 import {SetupOriginPanel} from './setupOriginPanel';
+import {
+  measureActionsRowClass, measureCaptureRowClass, measureClearBtnClass, measureHintClass,
+  measureKvKeyClass, measureKvRowClass, measureKvValClass, measureOkTextClass,
+  measureRecordBtnClass, measureResultClass, measureWarnClass, measureZeroBtnClass,
+} from './styles';
 
 /**
  * Interactive Measure panel for the Manual tab ([U81], [R173]):
@@ -194,7 +199,7 @@ export class CenterPanel {
   private readonly captureRow: HTMLElement;
   private readonly recordBtn: HTMLButtonElement;
   private readonly clearBtn: HTMLButtonElement;
-  private readonly resultEl = panel('center-result', centerResultClass);
+  private readonly resultEl = panel('center-result', measureResultClass);
   private readonly listEl = panel('center-points', centerListClass);
   private readonly zeroBtn: HTMLButtonElement;
   private readonly goBtn: HTMLButtonElement;
@@ -258,13 +263,13 @@ export class CenterPanel {
     this.tipRow = panel('', centerTipRowClass, [this.tipLabelEl, this.tipHost]);
     this.zPresetsRow = panel('center-z-presets', centerZPresetsClass, []);
 
-    this.recordBtn = button('center-record', 'Record Point', 'Record current XY position', () => this.recordPoint(), '', centerRecordBtnClass);
-    this.clearBtn = button('center-clear', 'Clear', 'Clear all recorded points', () => this.clearPoints(), '', centerClearBtnClass);
-    this.captureRow = panel('', centerCaptureRowClass, [this.recordBtn, this.clearBtn]);
+    this.recordBtn = button('center-record', 'Record Point', 'Record current XY position', () => this.recordPoint(), '', btnPrimaryClass.plus(measureRecordBtnClass));
+    this.clearBtn = button('center-clear', 'Clear', 'Clear all recorded points', () => this.clearPoints(), '', measureClearBtnClass);
+    this.captureRow = panel('', measureCaptureRowClass, [this.recordBtn, this.clearBtn]);
 
-    this.zeroBtn = button('center-zero', iconText(Icon.delete, 'Set X0 Y0'), 'Set measured feature as work zero', () => this.setFeatureZero(), '', centerZeroBtnClass);
+    this.zeroBtn = button('center-zero', iconText(Icon.delete, 'Set X0 Y0'), 'Set measured feature as work zero', () => this.setFeatureZero(), '', measureZeroBtnClass);
     this.goBtn = button('center-go', iconText(Icon.gotoZero, 'Go Center'), 'Move to the measured feature at current Z', () => this.goToFeature(), '', centerGoBtnClass);
-    this.actionsRow = panel('center-actions', centerActionsRowClass, [this.zeroBtn, this.goBtn]);
+    this.actionsRow = panel('center-actions', measureActionsRowClass, [this.zeroBtn, this.goBtn]);
 
     this.setup.replaceChildren(modeGrid, this.tipRow, this.zPresetsRow, this.captureRow, this.resultEl, this.listEl, this.actionsRow, this.setupOrigin.el);
     this.renderAll();
@@ -468,8 +473,7 @@ export class CenterPanel {
         this.stored.centerZOffset = Math.max(0, currentToMm(v));
         this.save();
         this.renderAll();
-      });
-      zBtn.classList.add(centerTipBtnClass.name);
+      }, centerTipBtnClass);
       this.tipHost.replaceChildren(zBtn);
 
       const presets: {label: string; mm: number}[] = isMmMode()
@@ -485,16 +489,7 @@ export class CenterPanel {
         return b;
       }));
     } else {
-      this.tipLabelEl.textContent = 'Probe / Tip \u00d8';
-      const tipText = `${fmtCoord(this.tipDiaMm)} ${unitSuffix()}`;
-      const tipRaw = fmtCoord(this.tipDiaMm);
-      const tipBtn = numberButton('center-tip', tipText, NumpadType.FLOAT, () => tipRaw, v => {
-        this.stored.centerTipDia = Math.max(0, currentToMm(v));
-        this.save();
-        this.renderAll();
-      });
-      tipBtn.classList.add(centerTipBtnClass.name);
-      this.tipHost.replaceChildren(tipBtn);
+      this.renderTipDiameterButton();
     }
 
     const canZero =
@@ -590,17 +585,17 @@ export class CenterPanel {
           : res.mode == 'angle'
           ? `Touch ${remaining} more point${remaining == 1 ? '' : 's'} along the edge or vise jaw.`
           : 'Touch P1 and tap Record Point (live caliper updates as you move).';
-        rows.push(element('div', '', centerHintClass, desc));
+        rows.push(element('div', '', measureHintClass, desc));
       }
     } else if (res.kind == 'collinear') {
-      rows.push(element('div', '', centerWarnClass, 'Points are nearly collinear — spread touches around the circle.'));
+      rows.push(element('div', '', measureWarnClass, 'Points are nearly collinear — spread touches around the circle.'));
     } else if (res.kind == 'corner') {
       rows.push(
         this.kvRow('Corner', `X ${fmtCoord(res.cornerX)}   Y ${fmtCoord(res.cornerY)}`),
         this.kvRow('Tip Offset', `${res.sx > 0 ? '+' : '\u2212'}X  ${res.sy > 0 ? '+' : '\u2212'}Y  (${fmtCoord(this.tipDiaMm / 2)} ${u})`),
       );
       if (res.ambiguous) {
-        rows.push(element('div', '', centerWarnClass, 'Touches look on the same side — make sure P1 & P2 touch one X wall and one Y wall.'));
+        rows.push(element('div', '', measureWarnClass, 'Touches look on the same side — make sure P1 & P2 touch one X wall and one Y wall.'));
       }
     } else if (res.kind == 'angle') {
       const refU = res.refAxis.toUpperCase();
@@ -638,7 +633,7 @@ export class CenterPanel {
         } else if (res.spread > 0.02) {
           spEl.classList.add(centerWarnTextClass.name);
         } else {
-          spEl.classList.add(centerOkTextClass.name);
+          spEl.classList.add(measureOkTextClass.name);
         }
         rows.push(spEl);
       } else {
@@ -653,9 +648,9 @@ export class CenterPanel {
         this.kvRow(label, `${fmtCoord(res.pair.featureWidth)} ${u}`),
       );
       if (res.pair.tipTooLarge) {
-        rows.push(element('div', '', centerWarnClass, 'Touch span is smaller than Tip \u00d8.'));
+        rows.push(element('div', '', measureWarnClass, 'Touch span is smaller than Tip \u00d8.'));
       } else if (res.warning == 'same-axis') {
-        rows.push(element('div', '', centerWarnClass, `P3 & P4 are also on ${axisU} — touch the ${isX ? 'Y' : 'X'} walls for 2D center.`));
+        rows.push(element('div', '', measureWarnClass, `P3 & P4 are also on ${axisU} — touch the ${isX ? 'Y' : 'X'} walls for 2D center.`));
       } else {
         rows.push(element('div', '', centerSubNoteClass, `Optional: touch 2 ${isX ? 'Y' : 'X'} walls to also find ${isX ? 'Y' : 'X'} center.`));
       }
@@ -666,7 +661,7 @@ export class CenterPanel {
         this.kvRow(label, `${fmtCoord(res.widthX)} \u00d7 ${fmtCoord(res.widthY)} ${u}`),
       );
       if (res.tipTooLarge) {
-        rows.push(element('div', '', centerWarnClass, 'Touch span is smaller than Tip \u00d8.'));
+        rows.push(element('div', '', measureWarnClass, 'Touch span is smaller than Tip \u00d8.'));
       }
     } else {
       const diaLabel = res.mode == 'id' ? 'ID \u00d8' : 'OD \u00d8';
@@ -676,7 +671,7 @@ export class CenterPanel {
           this.kvRow(diaLabel, `~${fmtCoord(res.featureDiameter)} ${u}`),
           element('div', '', centerSubNoteClass, 'Assumes P1 & P2 are opposite. Go Center, then touch 2 more points 90\u00b0 away.'),
         );
-        if (this.hint) rows.push(element('div', '', centerWarnClass, this.hint));
+        if (this.hint) rows.push(element('div', '', measureWarnClass, this.hint));
         this.resultEl.replaceChildren(...rows);
         return;
       }
@@ -691,28 +686,28 @@ export class CenterPanel {
         } else if (res.maxError > 0.02) {
           errEl.classList.add(centerWarnTextClass.name);
         } else {
-          errEl.classList.add(centerOkTextClass.name);
+          errEl.classList.add(measureOkTextClass.name);
         }
         rows.push(errEl);
       } else {
         rows.push(element('div', '', centerSubNoteClass, 'Exact 3-pt circle — add a 4th touch to check fit error.'));
       }
       if (res.tipTooLarge) {
-        rows.push(element('div', '', centerWarnClass, 'Fitted radius is smaller than Tip radius.'));
+        rows.push(element('div', '', measureWarnClass, 'Fitted radius is smaller than Tip radius.'));
       } else if (res.narrowArc) {
-        rows.push(element('div', '', centerWarnClass, `Narrow arc (${Math.round(res.arcSpanDeg)}\u00b0) — spread touches wider.`));
+        rows.push(element('div', '', measureWarnClass, `Narrow arc (${Math.round(res.arcSpanDeg)}\u00b0) — spread touches wider.`));
       }
     }
     if (this.hint) {
-      rows.push(element('div', '', centerWarnClass, this.hint));
+      rows.push(element('div', '', measureWarnClass, this.hint));
     }
     this.resultEl.replaceChildren(...rows);
   }
 
   private kvRow(key: string, val: string): HTMLElement {
-    return panel('', centerKvRowClass, [
-      element('span', '', centerKvKeyClass, key),
-      element('span', '', centerKvValClass, val),
+    return panel('', measureKvRowClass, [
+      element('span', '', measureKvKeyClass, key),
+      element('span', '', measureKvValClass, val),
     ]);
   }
 
@@ -745,6 +740,18 @@ export class CenterPanel {
     this.listEl.replaceChildren(...items);
   }
 
+  private renderTipDiameterButton() {
+    this.tipLabelEl.textContent = 'Probe / Tip \u00d8';
+    const tipText = `${fmtCoord(this.tipDiaMm)} ${unitSuffix()}`;
+    const tipRaw = fmtCoord(this.tipDiaMm);
+    const tipBtn = numberButton('center-tip', tipText, NumpadType.FLOAT, () => tipRaw, v => {
+      this.stored.centerTipDia = Math.max(0, currentToMm(v));
+      this.save();
+      this.renderAll();
+    }, centerTipBtnClass);
+    this.tipHost.replaceChildren(tipBtn);
+  }
+
   /** Shows the `Setup` category instead of the XY/Z modes; false when another category is active. */
   private renderSetupMode(): boolean {
     const on = this.setupMode;
@@ -759,16 +766,7 @@ export class CenterPanel {
     this.catButtons.forEach(b => setToggled(b, false));
     this.modeRows.forEach(r => { r.style.display = 'none'; });
     this.tipRow.style.display = '';
-    this.tipLabelEl.textContent = 'Probe / Tip \u00d8';
-    const tipText = `${fmtCoord(this.tipDiaMm)} ${unitSuffix()}`;
-    const tipRaw = fmtCoord(this.tipDiaMm);
-    const tipBtn = numberButton('center-tip', tipText, NumpadType.FLOAT, () => tipRaw, v => {
-      this.stored.centerTipDia = Math.max(0, currentToMm(v));
-      this.save();
-      this.renderAll();
-    });
-    tipBtn.classList.add(centerTipBtnClass.name);
-    this.tipHost.replaceChildren(tipBtn);
+    this.renderTipDiameterButton();
     this.setupOrigin.render();
     return true;
   }
@@ -1643,81 +1641,10 @@ const centerPresetBtnClass = cssClass("centerPresetBtn", css`
   border-radius: var(--radius-sm);
 `)
 
-const centerCaptureRowClass = cssClass("centerCaptureRow", css`
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 7px;
-`)
-
-const centerRecordBtnClass = cssClass("centerRecordBtn", css`
-  height: 46px;
-  font-size: 2.0rem;
-  font-weight: 600;
-  background-color: var(--accent);
-  color: #ffffff;
-  border-radius: var(--radius-sm);
-`)
-
-const centerClearBtnClass = cssClass("centerClearBtn", css`
-  height: 46px;
-  width: auto;
-  padding: 0 14px;
-  font-size: 1.8rem;
-  border-radius: var(--radius-sm);
-`)
-
-const centerResultClass = cssClass("centerResult", css`
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-md);
-  text-align: left;
-`)
-
-const centerKvRowClass = cssClass("centerKvRow", css`
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 1.8rem;
-  line-height: 1.25;
-`)
-
-const centerKvKeyClass = cssClass("centerKvKey", css`
-  font-size: 1.55rem;
-  color: var(--muted);
-  white-space: nowrap;
-`)
-
-const centerKvValClass = cssClass("centerKvVal", css`
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-`)
-
-const centerHintClass = cssClass("centerHint", css`
-  font-size: 1.6rem;
-  color: var(--muted);
-  line-height: 1.3;
-`)
-
 const centerSubNoteClass = cssClass("centerSubNote", css`
   font-size: 1.45rem;
   color: var(--muted);
   line-height: 1.25;
-`)
-
-const centerWarnClass = cssClass("centerWarn", css`
-  font-size: 1.55rem;
-  color: var(--msg-warning);
-  line-height: 1.25;
-`)
-
-const centerOkTextClass = cssClass("centerOkText", css`
-  color: var(--msg-info);
 `)
 
 const centerWarnTextClass = cssClass("centerWarnText", css`
@@ -1779,23 +1706,6 @@ const centerDelBtnClass = cssClass("centerDelBtn", css`
   line-height: 1;
   background: transparent;
   color: var(--muted);
-  border-radius: var(--radius-sm);
-`)
-
-const centerActionsRowClass = cssClass("centerActionsRow", css`
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 7px;
-  padding-top: 4px;
-  border-top: 1px solid var(--row-sep);
-`)
-
-const centerZeroBtnClass = cssClass("centerZeroBtn", css`
-  height: 46px;
-  font-size: 1.9rem;
-  font-weight: 600;
-  background-color: var(--btn-on-bg);
-  color: var(--text);
   border-radius: var(--radius-sm);
 `)
 

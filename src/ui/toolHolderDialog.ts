@@ -1,8 +1,9 @@
 import {panel, trackInputFocus} from './ui';
 import {button} from './button';
 import {beep} from './feedback';
-import {css, cssClass} from './commonStyles';
-import {Numpad, NumpadType} from './numpad';
+import {btnDangerClass, btnPrimaryClass, css, cssClass} from './commonStyles';
+import {numFieldButton, segmentedControl, selectField} from './controls';
+import {NumpadType} from './numpad';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {toolEditingLocked} from './toolAccess';
 import {preferences} from '../config/preferences';
@@ -839,8 +840,7 @@ class ToolHolderDialog {
 
       const dupBtn = button('tool-holder-duplicate', 'Duplicate', 'Duplicate this holder', () => this.duplicateSelected());
       dupBtn.disabled = locked;
-      const delBtn = button('tool-holder-delete', 'Delete', 'Delete this custom holder', () => { void this.deleteDraft(); });
-      delBtn.classList.add(dangerBtnClass.name);
+      const delBtn = button('tool-holder-delete', 'Delete', 'Delete this custom holder', () => { void this.deleteDraft(); }, '', btnDangerClass);
       delBtn.disabled = locked;
 
       this.headerEl.replaceChildren(nameInput, dupBtn, delBtn);
@@ -852,8 +852,7 @@ class ToolHolderDialog {
       }
       const titleEl = panel('', detailTitleClass, h.name);
       const badge = panel('', readonlyBadgeClass, 'Predefined');
-      const dupBtn = button('tool-holder-duplicate', 'Duplicate', 'Create an editable custom copy', () => this.duplicateSelected());
-      dupBtn.classList.add(primaryBtnClass.name);
+      const dupBtn = button('tool-holder-duplicate', 'Duplicate', 'Create an editable custom copy', () => this.duplicateSelected(), '', btnPrimaryClass);
       dupBtn.disabled = locked;
       this.headerEl.replaceChildren(titleEl, badge, dupBtn);
     }
@@ -909,22 +908,20 @@ class ToolHolderDialog {
     children.push(mountRow);
 
     // 2. Body segment pills (bottom-up from nose)
-    const pillsRow = panel('tool-holder-seg-pills', segPillsClass);
-    for (let i = 0; i < bodyCount; i++) {
-      const pill = document.createElement('button');
-      pill.type = 'button';
-      pill.className = segPillClass.name;
-      if (i == this.selectedSegIdx) pill.classList.add(segPillSelectedClass.name);
-      pill.dataset.segPill = String(i);
-      pill.setAttribute('aria-pressed', String(i == this.selectedSegIdx));
-      pill.textContent = String(i + 1);
-      pill.title = i == 0 ? 'Segment 1 (Nose)' : `Segment ${i + 1}`;
-      pill.onclick = () => {
-        beep();
-        this.selectSegment(i);
-      };
-      pillsRow.appendChild(pill);
-    }
+    const pillsRow = segmentedControl({
+      id: 'tool-holder-seg-pills',
+      variant: 'pills',
+      css: segPillsClass,
+      ariaLabel: 'Holder segments',
+      options: Array.from({length: bodyCount}, (_, i) => ({
+        value: String(i),
+        label: String(i + 1),
+        title: i == 0 ? 'Segment 1 (Nose)' : `Segment ${i + 1}`,
+        dataset: {segPill: String(i)},
+      })),
+      value: String(this.selectedSegIdx),
+      onSelect: val => this.selectSegment(Number(val)),
+    });
     children.push(pillsRow);
 
     // 3. Selected segment properties
@@ -941,16 +938,17 @@ class ToolHolderDialog {
           lbl.className = fieldLabelClass.name;
           lbl.htmlFor = id;
           lbl.textContent = label;
-          const btn = document.createElement('button');
-          btn.id = id;
-          btn.type = 'button';
-          btn.className = fieldInputClass.name;
-          btn.textContent = seg[field];
-          btn.disabled = locked;
-          btn.onclick = () => {
-            if (toolEditingLocked() || !this.draft) return;
-            beep();
-            new Numpad(NumpadType.FLOAT, () => seg[field], raw => {
+          const btn = numFieldButton({
+            id,
+            valueText: seg[field],
+            getNumpadValue: () => seg[field],
+            type: NumpadType.FLOAT,
+            variant: 'inline',
+            align: 'right',
+            disabled: locked,
+            css: fieldInputClass,
+            onBeforeOpen: () => !toolEditingLocked() && this.draft != null,
+            onCommit: raw => {
               if (toolEditingLocked() || !this.draft) return;
               const trimmed = raw.trim();
               const x = Number(trimmed);
@@ -961,8 +959,8 @@ class ToolHolderDialog {
               this.renderList();
               this.updateLivePreviewAndError();
               this.flushAutoSave();
-            });
-          };
+            },
+          });
           form.append(lbl, btn);
         };
 
@@ -974,22 +972,18 @@ class ToolHolderDialog {
         finLbl.className = fieldLabelClass.name;
         finLbl.htmlFor = 'tool-holder-seg-finish';
         finLbl.textContent = 'Finish';
-        const finSel = document.createElement('select');
-        finSel.id = 'tool-holder-seg-finish';
-        finSel.className = fieldSelectClass.name;
-        finSel.disabled = locked;
-        for (const f of HOLDER_FINISHES) {
-          const o = document.createElement('option');
-          o.value = f;
-          o.textContent = FINISH_LABELS[f];
-          finSel.appendChild(o);
-        }
-        finSel.value = seg.finish;
-        finSel.onchange = () => {
-          seg.finish = finSel.value as HolderFinish;
-          this.updateLivePreviewAndError();
-          this.flushAutoSave();
-        };
+        const finSel = selectField({
+          id: 'tool-holder-seg-finish',
+          options: HOLDER_FINISHES.map(f => ({value: f, label: FINISH_LABELS[f]})),
+          value: seg.finish,
+          disabled: locked,
+          css: fieldSelectClass,
+          onChange: val => {
+            seg.finish = val as HolderFinish;
+            this.updateLivePreviewAndError();
+            this.flushAutoSave();
+          },
+        });
         form.append(finLbl, finSel);
       } else {
         const seg = predefinedSplit!.body[idx];
@@ -1238,17 +1232,6 @@ const nameInputClass = cssClass("toolHoldersNameInput", css`
   box-sizing: border-box;
 `)
 
-const primaryBtnClass = cssClass("toolHoldersPrimaryBtn", css`
-  background-color: var(--accent);
-  color: white;
-  font-weight: 600;
-`)
-
-const dangerBtnClass = cssClass("toolHoldersDangerBtn", css`
-  background-color: var(--danger);
-  color: white;
-`)
-
 const errorClass = cssClass("toolHoldersError", css`
   display: none;
   padding: 6px 10px;
@@ -1367,26 +1350,20 @@ cssClass("toolHoldersCat40Toggle:disabled", css`
 `)
 
 const segPillsClass = cssClass("toolHoldersSegPills", css`
-  display: flex;
-  flex-wrap: wrap;
   gap: 5px;
 `)
 
-const segPillClass = cssClass("toolHoldersSegPill", css`
+cssClass("toolHoldersSegPills .segPillBtn", css`
   min-width: 30px;
   height: 28px;
   padding: 0 9px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--card-border);
   background: var(--menu-bg);
-  color: var(--text);
-  font-size: var(--text-small);
-  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  cursor: pointer;
 `)
 
-const segPillSelectedClass = cssClass("toolHoldersSegPillSelected", css`
+cssClass("toolHoldersSegPills .segPillBtn.btnOn", css`
   border-color: #38bdf8;
   background: rgba(56, 189, 248, 0.18);
   color: #38bdf8;
@@ -1417,18 +1394,8 @@ const fieldLabelClass = cssClass("toolHoldersFieldLabel", css`
 const fieldInputClass = cssClass("toolHoldersFieldInput", css`
   width: 100%;
   height: 40px;
-  padding: 0 10px;
   background: var(--menu-bg);
-  color: var(--text);
-  border: none;
-  border-radius: var(--radius-sm);
   font-size: inherit;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  cursor: pointer;
-  touch-action: manipulation;
-  box-sizing: border-box;
 `)
 
 const fieldSelectClass = cssClass("toolHoldersFieldSelect", css`
@@ -1436,11 +1403,8 @@ const fieldSelectClass = cssClass("toolHoldersFieldSelect", css`
   height: 40px;
   padding: 0 8px;
   background: var(--menu-bg);
-  color: var(--text);
   border: none;
-  border-radius: var(--radius-sm);
   font-size: inherit;
-  box-sizing: border-box;
 `)
 
 const fieldReadonlyClass = cssClass("toolHoldersFieldReadonly", css`

@@ -4,8 +4,9 @@ import {toolsLive, toolEditingLocked} from './toolAccess';
 import {isOffline} from '../http/connection';
 import {button, labelledButton} from './button';
 import {Icon} from './icons';
-import {Numpad, NumpadType} from './numpad';
-import {css, cssClass} from './commonStyles';
+import {NumpadType} from './numpad';
+import {btnPrimaryClass, css, cssClass} from './commonStyles';
+import {numFieldButton} from './controls';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {currentState} from '../machine/machine';
 import {currentModal, currentToMm, mmToDisplay} from '../machine/modal';
@@ -172,7 +173,7 @@ class ToolsPage {
         && (n == 1 || !toolReferenceRequired());
     const measure = labelledButton('tools-measure', Icon.alightBottom, `Measure T${n}`,
         `Measure the length of T${n}`, () => { if (canMeasure()) probe.measure(); });
-    measure.classList.add(measureClass.name);
+    measure.classList.add(btnPrimaryClass.name, measureClass.name);
     measure.disabled = !canMeasure();
     if (n != 1 && toolReferenceRequired()) {
       measure.textContent = 'Measure T1 first';
@@ -262,6 +263,28 @@ class ToolsPage {
     return select;
   }
 
+  /** Shared numeric field button wired through `numFieldButton` with edit/session guard. */
+  private numButton(opts: {
+    id?: string;
+    title: string;
+    text: string;
+    initial: string;
+    type?: NumpadType;
+    muted?: boolean;
+    onCommit: (raw: string) => void;
+  }): HTMLButtonElement {
+    return numFieldButton({
+      id: opts.id,
+      title: opts.title,
+      valueText: opts.text,
+      getNumpadValue: () => opts.initial,
+      type: opts.type ?? NumpadType.FLOAT,
+      css: toolNumBtnClass.plus(opts.muted ? mutedBtnClass : undefined),
+      onBeforeOpen: () => !toolEditingLocked(),
+      onCommit: this.guardEdit(opts.onCommit),
+    });
+  }
+
   private lengthParamButton(
       n: number,
       id: string,
@@ -271,23 +294,24 @@ class ToolsPage {
       hintMm: number | undefined,
       allowZero: boolean,
   ): HTMLElement {
-    const text = storedMm != undefined ? mmToDisplay(storedMm) : '\u2014';
-    const initial = storedMm != undefined ? mmToDisplay(storedMm) : (hintMm != undefined ? mmToDisplay(hintMm) : '');
-    const btn = button(id, text, title, () => new Numpad(NumpadType.FLOAT, () => initial, this.guardEdit<string>(v => {
-      const trimmed = v.trim();
-      if (!trimmed) {
-        void setToolParams(n, {[field]: undefined} as Partial<ToolParams>);
-        return;
-      }
-      const x = Number(trimmed);
-      if (isFinite(x) && (allowZero ? x >= 0 : x > 0)) {
-        void setToolParams(n, {[field]: currentToMm(x)} as Partial<ToolParams>);
-      }
-    })));
-    if (storedMm == undefined) {
-      btn.classList.add(mutedBtnClass.name);
-    }
-    return btn;
+    return this.numButton({
+      id,
+      title,
+      text: storedMm != undefined ? mmToDisplay(storedMm) : '\u2014',
+      initial: storedMm != undefined ? mmToDisplay(storedMm) : (hintMm != undefined ? mmToDisplay(hintMm) : ''),
+      muted: storedMm == undefined,
+      onCommit: v => {
+        const trimmed = v.trim();
+        if (!trimmed) {
+          void setToolParams(n, {[field]: undefined} as Partial<ToolParams>);
+          return;
+        }
+        const x = Number(trimmed);
+        if (isFinite(x) && (allowZero ? x >= 0 : x > 0)) {
+          void setToolParams(n, {[field]: currentToMm(x)} as Partial<ToolParams>);
+        }
+      },
+    });
   }
 
   private angleParamButton(
@@ -298,71 +322,75 @@ class ToolsPage {
       storedDeg: number | undefined,
       maxExclusive: number,
   ): HTMLElement {
-    const text = storedDeg != undefined ? `${+storedDeg.toFixed(2)}\u00b0` : '\u2014';
-    const initial = storedDeg != undefined ? String(+storedDeg.toFixed(2)) : '';
-    const btn = button(id, text, title, () => new Numpad(NumpadType.FLOAT, () => initial, this.guardEdit<string>(v => {
-      const trimmed = v.trim();
-      if (!trimmed) {
-        void setToolParams(n, {[field]: undefined} as Partial<ToolParams>);
-        return;
-      }
-      const x = Number(trimmed);
-      if (isFinite(x) && x > 0 && x < maxExclusive) {
-        void setToolParams(n, {[field]: x} as Partial<ToolParams>);
-      }
-    })));
-    if (storedDeg == undefined) {
-      btn.classList.add(mutedBtnClass.name);
-    }
-    return btn;
+    return this.numButton({
+      id,
+      title,
+      text: storedDeg != undefined ? `${+storedDeg.toFixed(2)}\u00b0` : '\u2014',
+      initial: storedDeg != undefined ? String(+storedDeg.toFixed(2)) : '',
+      muted: storedDeg == undefined,
+      onCommit: v => {
+        const trimmed = v.trim();
+        if (!trimmed) {
+          void setToolParams(n, {[field]: undefined} as Partial<ToolParams>);
+          return;
+        }
+        const x = Number(trimmed);
+        if (isFinite(x) && x > 0 && x < maxExclusive) {
+          void setToolParams(n, {[field]: x} as Partial<ToolParams>);
+        }
+      },
+    });
   }
 
   private flutesButton(n: number, storedFlutes: number | undefined): HTMLElement {
-    const text = storedFlutes != undefined ? String(storedFlutes) : '\u2014';
-    const initial = storedFlutes != undefined ? String(storedFlutes) : '';
-    const btn = button('tool-flutes', text, 'Flutes', () => new Numpad(NumpadType.INTEGER, () => initial, this.guardEdit<string>(v => {
-      const trimmed = v.trim();
-      if (!trimmed) {
-        void setToolParams(n, {flutes: undefined});
-        return;
-      }
-      const x = Number(trimmed);
-      if (Number.isInteger(x) && x >= 1 && x <= 32) {
-        void setToolParams(n, {flutes: x});
-      }
-    })));
-    if (storedFlutes == undefined) {
-      btn.classList.add(mutedBtnClass.name);
-    }
-    return btn;
+    return this.numButton({
+      id: 'tool-flutes',
+      title: 'Flutes',
+      text: storedFlutes != undefined ? String(storedFlutes) : '\u2014',
+      initial: storedFlutes != undefined ? String(storedFlutes) : '',
+      type: NumpadType.INTEGER,
+      muted: storedFlutes == undefined,
+      onCommit: v => {
+        const trimmed = v.trim();
+        if (!trimmed) {
+          void setToolParams(n, {flutes: undefined});
+          return;
+        }
+        const x = Number(trimmed);
+        if (Number.isInteger(x) && x >= 1 && x <= 32) {
+          void setToolParams(n, {flutes: x});
+        }
+      },
+    });
   }
 
   private stickoutButton(n: number, storedMm: number | undefined, fluteLengthMm: number | undefined): HTMLElement {
-    const text = storedMm != undefined ? mmToDisplay(storedMm) : '\u2014';
-    const initial = storedMm != undefined ? mmToDisplay(storedMm) : '';
-    const btn = button('tool-stickout', text, 'Stickout (tip to holder nose)', () => new Numpad(NumpadType.FLOAT, () => initial, this.guardEdit<string>(v => {
-      const trimmed = v.trim();
-      if (!trimmed) {
-        void setToolParams(n, {stickoutMm: undefined});
-        return;
-      }
-      const x = Number(trimmed);
-      if (!isFinite(x) || x <= 0) {
-        messages.warning('Stickout must be greater than 0.');
-        return;
-      }
-      const mm = currentToMm(x);
-      const err = validateToolStickout(mm, fluteLengthMm);
-      if (err) {
-        messages.warning(err);
-        return;
-      }
-      void setToolParams(n, {stickoutMm: mm});
-    })));
-    if (storedMm == undefined) {
-      btn.classList.add(mutedBtnClass.name);
-    }
-    return btn;
+    return this.numButton({
+      id: 'tool-stickout',
+      title: 'Stickout (tip to holder nose)',
+      text: storedMm != undefined ? mmToDisplay(storedMm) : '\u2014',
+      initial: storedMm != undefined ? mmToDisplay(storedMm) : '',
+      muted: storedMm == undefined,
+      onCommit: v => {
+        const trimmed = v.trim();
+        if (!trimmed) {
+          void setToolParams(n, {stickoutMm: undefined});
+          return;
+        }
+        const x = Number(trimmed);
+        if (!isFinite(x) || x <= 0) {
+          messages.warning('Stickout must be greater than 0.');
+          return;
+        }
+        const mm = currentToMm(x);
+        const err = validateToolStickout(mm, fluteLengthMm);
+        if (err) {
+          messages.warning(err);
+          return;
+        }
+        void setToolParams(n, {stickoutMm: mm});
+      },
+    });
   }
 
   private holderRow(n: number, holderId: string | undefined, eff: ToolParams): HTMLElement {
@@ -468,15 +496,20 @@ class ToolsPage {
     }
     const isFeed = name == PROBE_FEED;
     const text = isFeed ? '' + Math.round(+mmToDisplay(value)) : mmToDisplay(value);
-    return button('', text, name, () => new Numpad(NumpadType.FLOAT, () => mmToDisplay(value), this.guardEdit<string>(v => {
-      const x = Number(v);
-      if (isFinite(x) && x >= 0) {
-        const s = preferences.floatSetting(name);
-        s.setValue(currentToMm(x));
-        preferences.saveSetting(s);
-        this.refresh();
-      }
-    })));
+    return this.numButton({
+      title: name,
+      text,
+      initial: mmToDisplay(value),
+      onCommit: v => {
+        const x = Number(v);
+        if (isFinite(x) && x >= 0) {
+          const s = preferences.floatSetting(name);
+          s.setValue(currentToMm(x));
+          preferences.saveSetting(s);
+          this.refresh();
+        }
+      },
+    });
   }
 }
 
@@ -556,6 +589,16 @@ const lengthClass = cssClass("toolsLength", css`
 
 const mutedClass = cssClass("toolsMuted", css`
   color: var(--muted);
+`)
+
+const toolNumBtnClass = cssClass("toolsNumBtn", css`
+  width: 100%;
+  height: var(--ctrl-lg);
+  padding: 0;
+  background-color: var(--btn-bg);
+  color: var(--btn-text);
+  font-size: var(--text-small);
+  font-weight: 400;
 `)
 
 const mutedBtnClass = cssClass("toolsMutedBtn", css`
@@ -656,8 +699,6 @@ const labelClass = cssClass("toolsLabel", css`
 
 const measureClass = cssClass("toolsMeasure", css`
   grid-column: 1 / -1;
-  background-color: var(--accent);
-  color: white;
 `)
 
 const holderControlClass = cssClass("toolsHolderControl", css`

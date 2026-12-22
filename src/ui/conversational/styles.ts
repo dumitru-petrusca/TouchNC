@@ -74,7 +74,7 @@ export const setupClass = cssClass("manualSetup", css`
   font-size: var(--text-small);
 `)
 
-cssClass("manualSetup .btn", css`
+cssClass("manualSetup .btn, .manualSetup .manualNumBtn", css`
   font-size: var(--text-small);
   height: 46px;
 `)
@@ -93,8 +93,6 @@ export const mdiPanelClass = cssClass("manualMdi", css`
 
 export const goClass = cssClass("manualGo", css`
   grid-column: 1 / -1;
-  background-color: var(--accent);
-  color: white;
 `)
 
 cssClass("manualSetup .manualGo", css`
@@ -245,19 +243,99 @@ export const millActionsClass = cssClass("convActions", css`
 export const runBtnClass = cssClass("convRunBtn", css`
   height: 46px;
   font-size: 1.95rem;
-  font-weight: 600;
-  background-color: var(--accent);
-  color: white;
-`)
-
-cssClass("convRunBtn:disabled", css`
-  background-color: var(--btn-bg);
-  color: var(--muted);
-  opacity: 0.5;
 `)
 
 export const actionBtnClass = cssClass("convActionBtn", css`
   height: 46px;
   font-size: 1.8rem;
   padding: 0 8px;
+`)
+
+// ---- Shared Measure panel styles (centerPanel.ts & setupOriginPanel.ts)
+
+export const measureHintClass = cssClass("measureHint", css`
+  font-size: 1.55rem;
+  color: var(--muted);
+  line-height: 1.3;
+`)
+
+export const measureWarnClass = cssClass("measureWarn", css`
+  font-size: 1.55rem;
+  color: var(--msg-warning);
+  line-height: 1.25;
+`)
+
+export const measureOkTextClass = cssClass("measureOkText", css`
+  color: var(--msg-info);
+  white-space: nowrap;
+`)
+
+export const measureCaptureRowClass = cssClass("measureCaptureRow", css`
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 7px;
+`)
+
+export const measureRecordBtnClass = cssClass("measureRecordBtn", css`
+  height: 46px;
+  font-size: 2.0rem;
+  border-radius: var(--radius-sm);
+`)
+
+export const measureClearBtnClass = cssClass("measureClearBtn", css`
+  height: 46px;
+  width: auto;
+  padding: 0 14px;
+  font-size: 1.8rem;
+  border-radius: var(--radius-sm);
+`)
+
+export const measureResultClass = cssClass("measureResult", css`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-md);
+  text-align: left;
+`)
+
+export const measureKvRowClass = cssClass("measureKvRow", css`
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 1.65rem;
+  line-height: 1.25;
+`)
+
+export const measureKvKeyClass = cssClass("measureKvKey", css`
+  font-size: 1.5rem;
+  color: var(--muted);
+  white-space: nowrap;
+`)
+
+export const measureKvValClass = cssClass("measureKvVal", css`
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+`)
+
+export const measureActionsRowClass = cssClass("measureActionsRow", css`
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding-top: 4px;
+  border-top: 1px solid var(--row-sep);
+`)
+
+export const measureZeroBtnClass = cssClass("measureZeroBtn", css`
+  height: 46px;
+  font-size: 1.9rem;
+  font-weight: 600;
+  background-color: var(--btn-on-bg);
+  color: var(--text);
+  border-radius: var(--radius-sm);
 `)
