@@ -69,14 +69,19 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     expect(pills[1].textContent).toBe('Mild Steel (1018)');
     expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr').length).toBe(6);
 
-    // "+ Add material" is a button placed right next to "+ Add cut" in #feeds-actions
+    // "+ Material", "- Material", "+ Cut" in #feeds-actions (no Reset button)
     const actionsEl = page.querySelector('#feeds-actions') as HTMLElement;
     const addMatBtn = actionsEl.querySelector('#cam-machine-add-material') as HTMLButtonElement;
+    const delMatBtn = actionsEl.querySelector('#cam-machine-delete-material') as HTMLButtonElement;
     const addCutBtn = actionsEl.querySelector('#cam-machine-add-cut') as HTMLButtonElement;
     expect(addMatBtn.tagName).toBe('BUTTON');
-    expect(addMatBtn.textContent).toBe('+ Add material');
+    expect(addMatBtn.textContent).toBe('+ Material');
+    expect(delMatBtn.textContent).toBe('- Material');
+    expect(addCutBtn.textContent).toBe('+ Cut');
     expect(addMatBtn.className).toBe(addCutBtn.className);
-    expect(addMatBtn.closest('.feedsAddMatAnchor')?.nextElementSibling).toBe(addCutBtn);
+    expect(addMatBtn.closest('.feedsAddMatAnchor')?.nextElementSibling).toBe(delMatBtn);
+    expect(delMatBtn.nextElementSibling).toBe(addCutBtn);
+    expect(page.querySelector('#cam-machine-reset')).toBeNull();
 
     // Clicking "+ Add material" opens dropdown; Escape & outside click close it
     const menu = page.querySelector('#cam-machine-add-material-menu') as HTMLElement;
@@ -158,12 +163,5 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     connectionChannel.sendEvent(false);
     expect((page.querySelector('#cam-machine-add-material') as HTMLButtonElement).disabled).toBe(false);
     expect((page.querySelector('#cam-machine-add-cut') as HTMLButtonElement).disabled).toBe(false);
-
-    // Reset restores starter materials
-    (isOffline as jest.Mock).mockReturnValue(false);
-    processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
-    (page.querySelector('#cam-machine-reset') as HTMLButtonElement).click();
-    await flush();
-    expect(page.querySelectorAll('#cam-machine-materials button[data-material-id]').length).toBe(2);
   });
 });

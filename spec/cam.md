@@ -952,10 +952,10 @@
   [R220]; locked while {ProgramLocked} when connected, [I1]). Its full-page body (`#feeds-page`)
   stacks a Settings-style top title bar (`Feeds & Speeds` on the left and fullscreen toggle
   `#feeds-fullscreen` on the right), a toolbar row with workpiece material pills
-  (`#cam-machine-materials`) on the left and `+ Add material` (`#cam-machine-add-material`,
+  (`#cam-machine-materials`) on the left and `+ Material` (`#cam-machine-add-material`,
   opening a dropdown menu of unadded built-in scaled templates plus `Custom…` via `InputDialog`),
-  `+ Add cut` (`#cam-machine-add-cut`), `Delete` material (`#cam-machine-delete-material`,
-  disabled when `<= 1` material remains), and `Reset` (`#cam-machine-reset`) on the right, above a
+  `- Material` (`#cam-machine-delete-material`, disabled when `<= 1` material remains), and
+  `+ Cut` (`#cam-machine-add-cut`) on the right, above a
   borderless full-width reference cuts table (`#cam-machine-cuts-table`: `Tool` category
   `Endmill`/`Face mill`/`Drill`/`Chamfer / V`/`Thread mill`, `Ø`, `FL`, `Cutter`
   `Carbide`/`HSS`/`Cobalt`, `RPM`, `Feed`, `Plunge`, `Stepdown`, `Stepover %`, and per-row
@@ -969,7 +969,7 @@
   Failure: unreadable `machine.json` falls back to cache or defaults without blocking CAM.
   - [E230] ([R270]): opening [U91] shows the `Feeds & Speeds` header with `#feeds-fullscreen`,
     `Aluminum (6061)` and `Mild Steel (1018)` with tabular reference cuts (`1/8"`, `1/4"`, `1/2"`
-    endmills, face mill, drill, chamfer); clicking `+ Add material` and picking `Brass (360)`
+    endmills, face mill, drill, chamfer); clicking `+ Material` and picking `Brass (360)`
     populates scaled reference cuts, and editing a numeric cell via `Numpad` persists to
     `machine.json` automatically.
 - [R271] Automatic feeds & speeds interpolation: for any tool (`type`, `diameterMm`, `flutes`,

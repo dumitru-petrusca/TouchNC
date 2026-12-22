@@ -15,14 +15,14 @@ import {
   buildMaterialFromTemplate, MachineCuttingProfile, MATERIAL_TEMPLATES, MaterialPreset, nextCutId,
   REFERENCE_TOOL_CATEGORIES, ReferenceCut, ReferenceToolCategory,
 } from '../../cam/feedsSpeeds';
-import {getMachineProfile, resetMachineProfile, saveMachineProfile} from '../../cam/machineProfile';
+import {getMachineProfile, saveMachineProfile} from '../../cam/machineProfile';
 import {connectionChannel, machineProfileChannel, modalChannel, statusReportChannel} from '../../events/eventbus';
 
 /**
  * Full-page Feeds & Speeds tab (`#feeds-page`, [U91], [R270], [P10]):
  * - Settings-style top title bar ("Feeds & Speeds" + fullscreen icon button).
- * - Clean single-row toolbar: material pills on the left; "+ Add material" dropdown, "+ Add cut",
- *   "Delete", and "Reset" on the right.
+ * - Clean single-row toolbar: material pills on the left; "+ Material" dropdown, "- Material",
+ *   and "+ Cut" on the right.
  * - Full-width borderless reference-cuts table with subtle horizontal row separators.
  * - Every numeric cell is a touch-sized button opening `Numpad` (`FLOAT` or `INTEGER`) that
  *   auto-saves immediately to `machine.json` and localStorage cache.
@@ -152,7 +152,7 @@ class FeedsPage {
 
     let close = () => {};
 
-    const trigger = button('cam-machine-add-material', '+ Add material', 'Add a workpiece material preset', () => {
+    const trigger = button('cam-machine-add-material', '+ Material', 'Add a workpiece material preset', () => {
       if (feedsLocked()) return;
       if (!popup.hidden) return close();
       popup.hidden = false;
@@ -245,7 +245,7 @@ class FeedsPage {
     const mat = this.currentMaterial();
     const addMaterialControl = this.buildAddMaterialControl(locked);
 
-    const addCutBtn = button('cam-machine-add-cut', '+ Add cut', 'Add a reference cut row to this material', () => {
+    const addCutBtn = button('cam-machine-add-cut', '+ Cut', 'Add a reference cut row to this material', () => {
       if (feedsLocked() || !mat) return;
       const last = mat.cuts[mat.cuts.length - 1];
       const next: ReferenceCut = {
@@ -266,7 +266,7 @@ class FeedsPage {
     }, '', addCutBtnClass);
     addCutBtn.disabled = locked || !mat;
 
-    const delBtn = button('cam-machine-delete-material', 'Delete', 'Delete active material', () => {
+    const delBtn = button('cam-machine-delete-material', '- Material', 'Delete active material', () => {
       if (feedsLocked() || !mat || this.profile.materials.length <= 1) return;
       const idx = this.profile.materials.findIndex(m => m.id == mat.id);
       if (idx < 0) return;
@@ -277,20 +277,7 @@ class FeedsPage {
     }, '', dangerBtnClass);
     delBtn.disabled = locked || !mat || this.profile.materials.length <= 1;
 
-    const resetBtn = button('cam-machine-reset', 'Reset', 'Restore built-in starter materials and reference cuts', async () => {
-      if (feedsLocked()) return;
-      this.savingOwn = true;
-      try {
-        this.profile = await resetMachineProfile();
-        this.selectedMaterialId = this.profile.materials[0]?.id ?? '';
-        this.render();
-      } finally {
-        this.savingOwn = false;
-      }
-    }, '', resetBtnClass);
-    resetBtn.disabled = locked;
-
-    this.actionsEl.replaceChildren(addMaterialControl, addCutBtn, delBtn, resetBtn);
+    this.actionsEl.replaceChildren(addMaterialControl, delBtn, addCutBtn);
   }
 
   private renderCutsTable(locked: boolean) {
@@ -596,15 +583,6 @@ const dangerBtnClass = cssClass("feedsDangerBtn", css`
   font-weight: 600;
   background-color: #b53434;
   color: #ffffff;
-  white-space: nowrap;
-`)
-
-const resetBtnClass = cssClass("feedsResetBtn", css`
-  width: auto;
-  height: 44px;
-  padding: 0 14px;
-  border-radius: 8px;
-  font-size: var(--text-small);
   white-space: nowrap;
 `)
 
