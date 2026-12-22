@@ -52,9 +52,9 @@ function freezeHolder(holder: ToolHolder): ToolHolder {
  */
 export const CAT40_FLANGE_SEGMENTS: readonly HolderSegment[] = Object.freeze([
   Object.freeze({heightMm: 3.6, bottomDiameterMm: 63.5, topDiameterMm: 63.5, finish: 'steel' as const}),
-  Object.freeze({heightMm: 3.6, bottomDiameterMm: 63.5, topDiameterMm: 56.25, finish: 'dark' as const}),
-  Object.freeze({heightMm: 2.0, bottomDiameterMm: 56.25, topDiameterMm: 56.25, finish: 'dark' as const}),
-  Object.freeze({heightMm: 3.6, bottomDiameterMm: 56.25, topDiameterMm: 63.5, finish: 'dark' as const}),
+  Object.freeze({heightMm: 3.6, bottomDiameterMm: 63.5, topDiameterMm: 56.25, finish: 'steel' as const}),
+  Object.freeze({heightMm: 2.0, bottomDiameterMm: 56.25, topDiameterMm: 56.25, finish: 'steel' as const}),
+  Object.freeze({heightMm: 3.6, bottomDiameterMm: 56.25, topDiameterMm: 63.5, finish: 'steel' as const}),
   Object.freeze({heightMm: 3.1, bottomDiameterMm: 63.5, topDiameterMm: 63.5, finish: 'steel' as const}),
   Object.freeze({heightMm: 3.2, bottomDiameterMm: 44.45, topDiameterMm: 44.45, finish: 'steel' as const}),
 ]);

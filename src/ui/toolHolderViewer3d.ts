@@ -237,7 +237,7 @@ export class ToolHolderViewer3D {
       if (!(child instanceof THREE.Mesh)) return;
       if (parseHolderSegmentMeshIndex(child.name) === undefined) return;
       const mat = child.material;
-      if (mat instanceof THREE.MeshPhongMaterial || mat instanceof THREE.MeshStandardMaterial) {
+      if (mat instanceof THREE.MeshLambertMaterial || mat instanceof THREE.MeshPhongMaterial || mat instanceof THREE.MeshStandardMaterial) {
         child.userData.baseColor = mat.color.clone();
         child.userData.baseEmissive = mat.emissive.clone();
       }
@@ -251,7 +251,7 @@ export class ToolHolderViewer3D {
       const idx = parseHolderSegmentMeshIndex(child.name);
       if (idx === undefined) return;
       const mat = child.material;
-      if (!(mat instanceof THREE.MeshPhongMaterial || mat instanceof THREE.MeshStandardMaterial)) return;
+      if (!(mat instanceof THREE.MeshLambertMaterial || mat instanceof THREE.MeshPhongMaterial || mat instanceof THREE.MeshStandardMaterial)) return;
       const baseColor = child.userData.baseColor as THREE.Color | undefined;
       const baseEmissive = child.userData.baseEmissive as THREE.Color | undefined;
       if (!baseColor || !baseEmissive) return;

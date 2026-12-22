@@ -179,33 +179,25 @@ function plainCutterMaterial(): THREE.MeshStandardMaterial {
   });
 }
 
-function carbideCutterMaterial(): THREE.MeshPhongMaterial {
-  return new THREE.MeshPhongMaterial({
-    color: 0xc69be6,
-    specular: 0xf6ecff,
-    shininess: 85,
-  });
+function carbideCutterMaterial(): THREE.MeshLambertMaterial {
+  return new THREE.MeshLambertMaterial({color: 0xc69be6});
 }
 
-function brushedSteelShankMaterial(): THREE.MeshPhongMaterial {
-  return new THREE.MeshPhongMaterial({
-    color: 0xc8d0da,
-    specular: 0xf0f6fc,
-    shininess: 70,
-  });
+function brushedSteelShankMaterial(): THREE.MeshLambertMaterial {
+  return new THREE.MeshLambertMaterial({color: 0xc8d0da});
 }
 
-function holderMaterial(finish: HolderFinish): THREE.MeshPhongMaterial {
+function holderMaterial(finish: HolderFinish): THREE.MeshLambertMaterial {
   switch (finish) {
     case 'nut':
-      return new THREE.MeshPhongMaterial({color: 0x2b3038, specular: 0x6e7b8c, shininess: 55});
+      return new THREE.MeshLambertMaterial({color: 0x2b3038});
     case 'dark':
-      return new THREE.MeshPhongMaterial({color: 0x3a424d, specular: 0x748294, shininess: 40});
+      return new THREE.MeshLambertMaterial({color: 0x3a424d});
     case 'knurled':
-      return new THREE.MeshPhongMaterial({color: 0x252a30, specular: 0x525d6b, shininess: 35});
+      return new THREE.MeshLambertMaterial({color: 0x252a30});
     case 'steel':
     default:
-      return new THREE.MeshPhongMaterial({color: 0xb8c2cc, specular: 0xf4f8fc, shininess: 90});
+      return new THREE.MeshLambertMaterial({color: 0xb8c2cc});
   }
 }
 
@@ -249,7 +241,7 @@ function addHolderSegment(
     // Slotted spanner band wrapping the middle of the collet nut
     const band = new THREE.Mesh(
         nutSpannerBandGeometry(r, d * 0.92, z0 + h * 0.30, z0 + h * 0.82),
-        new THREE.MeshPhongMaterial({color: 0x242931, specular: 0x7c8a9c, shininess: 65}),
+        new THREE.MeshLambertMaterial({color: 0x242931}),
     );
     band.name = `holder-seg-${index}-nut-slots`;
     group.add(band);
@@ -288,7 +280,7 @@ function addHolderSegment(
       const bz1 = bz0 + bandH;
       const grip = new THREE.Mesh(
           knurledBandGeometry(r, d * 0.9, bz0, bz1),
-          new THREE.MeshPhongMaterial({color: 0x2d333b, specular: 0x626e7d, shininess: 42}),
+          new THREE.MeshLambertMaterial({color: 0x2d333b}),
       );
       grip.name = `holder-seg-${index}-knurl-${k}`;
       group.add(grip);
