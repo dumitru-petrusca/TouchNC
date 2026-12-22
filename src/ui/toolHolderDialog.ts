@@ -9,23 +9,21 @@ import {
   deleteCustomHolder, getCustomHolders, getToolHolder, getToolHolders, saveCustomHolder,
 } from '../machine/tools';
 import {
-  CAT40_FLANGE_SEGMENTS, HOLDER_FINISHES, HolderFinish, holderMaxDiameter, HolderSegment, holderTotalHeight,
-  PREDEFINED_HOLDERS, sanitizeHolderSegment, slugifyHolderId, ToolHolder,
+  HOLDER_FINISHES, HolderFinish, holderMaxDiameter, HolderSegment, holderTotalHeight,
+  PREDEFINED_HOLDERS, sanitizeHolderSegment, slugifyHolderId, splitCat40Flange, ToolHolder,
+  withCat40Flange,
 } from '../machine/toolHolders';
+import {HolderPreviewTool, ToolHolderViewer3D} from './toolHolderViewer3d';
+
+export type {HolderPreviewTool};
 
 /**
  * Tool holder manager dialog (`#tool-holders-dialog`, [U89], [R258], [R259]):
  * - Browse predefined standard holders (read-only, cloneable via Duplicate) and custom holders.
- * - Live 2D SVG side-profile preview showing tool + stickout + revolved holder segments shaded by finish.
- * - Create, duplicate, rename, edit segments, delete, and save custom holders in active units (mm/in).
+ * - Interactive 3D revolved preview (falling back to clickable 2D SVG when WebGL is unavailable)
+ *   showing tool + stickout + revolved holder segments shaded by finish, with tap-to-select segments.
+ * - Separate CAT40 V-flange mount toggle and focused single-segment inspector in active units (mm/in).
  */
-
-export interface HolderPreviewTool {
-  diameterMm?: number;
-  fluteLengthMm?: number;
-  shankDiameterMm?: number;
-  stickoutMm?: number;
-}
 
 interface DraftSegment {
   heightStr: string;
@@ -39,7 +37,8 @@ interface HolderDraft {
   name: string;
   style?: ToolHolder['style'];
   isNew: boolean;
-  segments: DraftSegment[];
+  cat40: boolean;
+  body: DraftSegment[];
 }
 
 const FINISH_LABELS: Record<HolderFinish, string> = {
@@ -105,18 +104,20 @@ function parseDraftSegments(draftSegs: DraftSegment[]): { segments: HolderSegmen
 
 /**
  * Pure helper generating the 2D SVG side-profile preview of a holder mounted on a tool ([U89]).
- * Exported for unit testing.
+ * Highlights `selectedSegmentIndex` with a bright cyan stroke and `data-selected="true"`.
+ * Used both as the clickable WebGL fallback and in unit tests.
  */
 export function renderHolderProfileSvg(
     segments: readonly HolderSegment[],
     previewTool?: HolderPreviewTool,
+    selectedSegmentIndex?: number,
 ): string {
   const W = 280;
-  const H = 210;
+  const H = 260;
   const cx = W / 2;
-  const padTop = 26;
+  const padTop = 28;
   const padBottom = 18;
-  const padSides = 58;
+  const padSides = 56;
 
   if (segments.length == 0) {
     return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Tool holder profile preview">`
@@ -182,7 +183,6 @@ export function renderHolderProfileSvg(
         + `width="${(cutHalfW * 2).toFixed(2)}" height="${flH.toFixed(2)}" `
         + `fill="url(#th-grad-flute)" stroke="#3d5a80" stroke-width="0.9"/>`,
     );
-    // Subtle diagonal helical flute lines
     const step = Math.max(5, Math.min(10, cutHalfW * 1.4));
     for (let fy = yFluteTop + step * 0.6; fy < yTip - 1.5; fy += step) {
       const fy2 = Math.min(yTip - 0.5, fy + step * 0.55);
@@ -196,6 +196,7 @@ export function renderHolderProfileSvg(
 
   // Holder segments (ordered bottom-up from yNose upward to yTop)
   let zAccum = 0;
+  let selectedOverlay = '';
   for (let i = 0; i < segments.length; i++) {
     const s = segments[i];
     const yBot = yNose - zAccum * scale;
@@ -208,12 +209,16 @@ export function renderHolderProfileSvg(
       `${(cx + rTop).toFixed(2)},${ySegTop.toFixed(2)}`,
       `${(cx - rTop).toFixed(2)},${ySegTop.toFixed(2)}`,
     ].join(' ');
+    const isSelected = selectedSegmentIndex !== undefined && i == selectedSegmentIndex;
+    const stroke = isSelected ? '#38bdf8' : finishStroke(s.finish);
+    const strokeWidth = isSelected ? '2' : '1';
+    const selAttr = isSelected ? ' data-selected="true"' : '';
     parts.push(
-        `<polygon data-segment="${i}" data-finish="${s.finish ?? 'steel'}" points="${pts}" `
-        + `fill="${finishFill(s.finish)}" stroke="${finishStroke(s.finish)}" stroke-width="1"/>`,
+        `<polygon data-segment="${i}" data-finish="${s.finish ?? 'steel'}"${selAttr} points="${pts}" `
+        + `fill="${finishFill(s.finish)}" stroke="${stroke}" stroke-width="${strokeWidth}"/>`,
     );
     if (s.finish == 'knurled') {
-      parts.push(`<polygon points="${pts}" fill="url(#th-pattern-knurl)" opacity="0.45"/>`);
+      parts.push(`<polygon points="${pts}" fill="url(#th-pattern-knurl)" opacity="0.45" pointer-events="none"/>`);
     } else if (s.finish == 'nut') {
       const segH = yBot - ySegTop;
       if (segH >= 8) {
@@ -221,18 +226,24 @@ export function renderHolderProfileSvg(
         const slotH = Math.max(2.5, segH * 0.25);
         const slotW = Math.max(2, Math.min(rBot, rTop) * 0.22);
         parts.push(
-            `<rect x="${(cx - rBot + 2).toFixed(2)}" y="${slotY.toFixed(2)}" width="${slotW.toFixed(2)}" height="${slotH.toFixed(2)}" fill="#11161c" rx="1"/>`,
-            `<rect x="${(cx + rBot - 2 - slotW).toFixed(2)}" y="${slotY.toFixed(2)}" width="${slotW.toFixed(2)}" height="${slotH.toFixed(2)}" fill="#11161c" rx="1"/>`,
+            `<rect x="${(cx - rBot + 2).toFixed(2)}" y="${slotY.toFixed(2)}" width="${slotW.toFixed(2)}" height="${slotH.toFixed(2)}" fill="#11161c" rx="1" pointer-events="none"/>`,
+            `<rect x="${(cx + rBot - 2 - slotW).toFixed(2)}" y="${slotY.toFixed(2)}" width="${slotW.toFixed(2)}" height="${slotH.toFixed(2)}" fill="#11161c" rx="1" pointer-events="none"/>`,
         );
       }
     }
+    if (isSelected) {
+      selectedOverlay = `<polygon points="${pts}" fill="#38bdf8" fill-opacity="0.16" stroke="#38bdf8" stroke-width="2" pointer-events="none"/>`;
+    }
     zAccum += s.heightMm;
+  }
+  if (selectedOverlay) {
+    parts.push(selectedOverlay);
   }
 
   // Centerline
   parts.push(
       `<line x1="${cx}" y1="${(yTop - 6).toFixed(2)}" x2="${cx}" y2="${(yTip + 6).toFixed(2)}" `
-      + `stroke="#8899aa" stroke-width="0.7" stroke-dasharray="4 3" opacity="0.65"/>`,
+      + `stroke="#8899aa" stroke-width="0.7" stroke-dasharray="4 3" opacity="0.65" pointer-events="none"/>`,
   );
 
   // Dimension annotations: max Ø (top), holder height (right), stickout (left)
@@ -242,19 +253,16 @@ export function renderHolderProfileSvg(
   const dimLeftX = Math.max(44, cx - Math.max(maxHalfW, shankHalfW) - 12);
 
   parts.push(
-      // Max diameter callout (top)
-      `<line x1="${(cx - maxHalfW).toFixed(2)}" y1="${dimTopY.toFixed(2)}" x2="${(cx + maxHalfW).toFixed(2)}" y2="${dimTopY.toFixed(2)}" stroke="#5c9ce6" stroke-width="0.9"/>`,
-      `<text x="${cx}" y="${(dimTopY - 3).toFixed(2)}" text-anchor="middle" fill="var(--text, #ddd)" font-size="10.5" font-weight="600">\u00d8${escapeXml(formatCompactDim(holderMaxDiameter(segments)))}</text>`,
-      // Holder total height callout (right)
-      `<line x1="${dimRightX.toFixed(2)}" y1="${yTop.toFixed(2)}" x2="${dimRightX.toFixed(2)}" y2="${yNose.toFixed(2)}" stroke="#5c9ce6" stroke-width="0.9"/>`,
-      `<line x1="${(dimRightX - 3).toFixed(2)}" y1="${yTop.toFixed(2)}" x2="${(dimRightX + 3).toFixed(2)}" y2="${yTop.toFixed(2)}" stroke="#5c9ce6" stroke-width="0.9"/>`,
-      `<line x1="${(dimRightX - 3).toFixed(2)}" y1="${yNose.toFixed(2)}" x2="${(dimRightX + 3).toFixed(2)}" y2="${yNose.toFixed(2)}" stroke="#5c9ce6" stroke-width="0.9"/>`,
-      `<text x="${(dimRightX + 5).toFixed(2)}" y="${((yTop + yNose) / 2 + 3.5).toFixed(2)}" text-anchor="start" fill="var(--text, #ddd)" font-size="10">${escapeXml(formatCompactDim(holderH))}</text>`,
-      // Stickout callout (left)
-      `<line x1="${dimLeftX.toFixed(2)}" y1="${yNose.toFixed(2)}" x2="${dimLeftX.toFixed(2)}" y2="${yTip.toFixed(2)}" stroke="#e59a38" stroke-width="0.9"/>`,
-      `<line x1="${(dimLeftX - 3).toFixed(2)}" y1="${yNose.toFixed(2)}" x2="${(dimLeftX + 3).toFixed(2)}" y2="${yNose.toFixed(2)}" stroke="#e59a38" stroke-width="0.9"/>`,
-      `<line x1="${(dimLeftX - 3).toFixed(2)}" y1="${yTip.toFixed(2)}" x2="${(dimLeftX + 3).toFixed(2)}" y2="${yTip.toFixed(2)}" stroke="#e59a38" stroke-width="0.9"/>`,
-      `<text x="${(dimLeftX - 5).toFixed(2)}" y="${((yNose + yTip) / 2 + 3.5).toFixed(2)}" text-anchor="end" fill="#e59a38" font-size="10">SO ${escapeXml(formatCompactDim(stickout))}</text>`,
+      `<line x1="${(cx - maxHalfW).toFixed(2)}" y1="${dimTopY.toFixed(2)}" x2="${(cx + maxHalfW).toFixed(2)}" y2="${dimTopY.toFixed(2)}" stroke="#5c9ce6" stroke-width="0.9" pointer-events="none"/>`,
+      `<text x="${cx}" y="${(dimTopY - 3).toFixed(2)}" text-anchor="middle" fill="var(--text, #ddd)" font-size="10.5" font-weight="600" pointer-events="none">\u00d8${escapeXml(formatCompactDim(holderMaxDiameter(segments)))}</text>`,
+      `<line x1="${dimRightX.toFixed(2)}" y1="${yTop.toFixed(2)}" x2="${dimRightX.toFixed(2)}" y2="${yNose.toFixed(2)}" stroke="#5c9ce6" stroke-width="0.9" pointer-events="none"/>`,
+      `<line x1="${(dimRightX - 3).toFixed(2)}" y1="${yTop.toFixed(2)}" x2="${(dimRightX + 3).toFixed(2)}" y2="${yTop.toFixed(2)}" stroke="#5c9ce6" stroke-width="0.9" pointer-events="none"/>`,
+      `<line x1="${(dimRightX - 3).toFixed(2)}" y1="${yNose.toFixed(2)}" x2="${(dimRightX + 3).toFixed(2)}" y2="${yNose.toFixed(2)}" stroke="#5c9ce6" stroke-width="0.9" pointer-events="none"/>`,
+      `<text x="${(dimRightX + 5).toFixed(2)}" y="${((yTop + yNose) / 2 + 3.5).toFixed(2)}" text-anchor="start" fill="var(--text, #ddd)" font-size="10" pointer-events="none">${escapeXml(formatCompactDim(holderH))}</text>`,
+      `<line x1="${dimLeftX.toFixed(2)}" y1="${yNose.toFixed(2)}" x2="${dimLeftX.toFixed(2)}" y2="${yTip.toFixed(2)}" stroke="#e59a38" stroke-width="0.9" pointer-events="none"/>`,
+      `<line x1="${(dimLeftX - 3).toFixed(2)}" y1="${yNose.toFixed(2)}" x2="${(dimLeftX + 3).toFixed(2)}" y2="${yNose.toFixed(2)}" stroke="#e59a38" stroke-width="0.9" pointer-events="none"/>`,
+      `<line x1="${(dimLeftX - 3).toFixed(2)}" y1="${yTip.toFixed(2)}" x2="${(dimLeftX + 3).toFixed(2)}" y2="${yTip.toFixed(2)}" stroke="#e59a38" stroke-width="0.9" pointer-events="none"/>`,
+      `<text x="${(dimLeftX - 5).toFixed(2)}" y="${((yNose + yTip) / 2 + 3.5).toFixed(2)}" text-anchor="end" fill="#e59a38" font-size="10" pointer-events="none">SO ${escapeXml(formatCompactDim(stickout))}</text>`,
   );
 
   return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Tool holder profile preview">`
@@ -275,10 +283,22 @@ class ToolHolderDialog {
   private readonly shell: DialogShell;
   private readonly listPane = panel('tool-holders-list', listClass);
   private readonly detailPane = panel('tool-holder-detail', detailClass);
+  private readonly headerEl = panel('', detailHeaderClass);
+  private readonly errorEl = panel('tool-holder-error', errorClass);
+  private readonly previewWrap = panel('tool-holder-preview', previewWrapClass);
+  private readonly previewStage = panel('', previewStageClass);
+  private readonly previewHintEl = panel('', previewHintClass, 'Drag to orbit \u00b7 Tap a segment to select');
+  private readonly previewDimEl = panel('', previewDimClass);
+  private readonly inspectorEl = panel('tool-holder-inspector', inspectorClass);
   private readonly previewTool?: HolderPreviewTool;
+
   private selectedId: string;
+  private selectedSegIdx = 0;
   private draft: HolderDraft | null = null;
   private errorMsg = '';
+  private viewer3d: ToolHolderViewer3D | null = null;
+  private viewer3dUnavailable = false;
+  private pendingCameraReset = true;
 
   constructor(initialHolderId?: string, previewTool?: HolderPreviewTool) {
     this.previewTool = previewTool;
@@ -287,6 +307,14 @@ class ToolHolderDialog {
         ? initialHolderId
         : (PREDEFINED_HOLDERS.find(h => h.id == 'er16')?.id ?? PREDEFINED_HOLDERS[0].id);
     this.loadDraftForSelection();
+
+    // Persistent workspace containers so 3D camera orbit/zoom survives live segment edits
+    const captionBar = panel('', previewCaptionClass, [this.previewHintEl, this.previewDimEl]);
+    this.previewWrap.append(this.previewStage, captionBar);
+    this.previewStage.addEventListener('click', this.onSvgClick);
+
+    const workspace = panel('', workspaceClass, [this.previewWrap, this.inspectorEl]);
+    this.detailPane.append(this.headerEl, this.errorEl, workspace);
 
     const newBtn = button('tool-holder-new', '+ New', 'Create a new custom holder', () => this.createNew());
     const listWrap = panel('tool-holders-list-pane', listPaneClass, [
@@ -299,7 +327,7 @@ class ToolHolderDialog {
     const onModal = (e: { unitsChanged(): boolean }) => {
       if (e.unitsChanged()) {
         if (this.draft && !this.draft.isNew) {
-          this.loadDraftForSelection();
+          this.loadDraftForSelection(true);
         }
         this.render();
       }
@@ -324,31 +352,92 @@ class ToolHolderDialog {
         toolTableChannel.unregister(onUpdate);
         modalChannel.unregister(onModal);
         statusReportChannel.unregister(onStatus);
+        this.previewStage.removeEventListener('click', this.onSvgClick);
+        this.viewer3d?.dispose();
+        this.viewer3d = null;
       },
     });
+    this.initViewer3D();
     this.render();
   }
 
-  private loadDraftForSelection() {
+  private initViewer3D() {
+    if (this.viewer3d || this.viewer3dUnavailable) return;
+    try {
+      this.viewer3d = new ToolHolderViewer3D(this.previewStage, {
+        onSelectSegment: (idx) => this.selectSegment(idx),
+      });
+    } catch {
+      this.viewer3d = null;
+      this.viewer3dUnavailable = true;
+    }
+  }
+
+  private readonly onSvgClick = (e: MouseEvent) => {
+    if (this.viewer3d) return;
+    const poly = (e.target as Element | null)?.closest('polygon[data-segment]');
+    if (!poly) return;
+    const idx = Number(poly.getAttribute('data-segment'));
+    if (!Number.isInteger(idx)) return;
+    const {bodyCount} = this.currentBodyInfo();
+    if (idx >= 0 && idx < bodyCount) {
+      this.selectSegment(idx);
+    }
+  };
+
+  private loadDraftForSelection(preserveSegmentIndex = false) {
     this.errorMsg = '';
     const h = getToolHolder(this.selectedId);
     if (h && !h.predefined) {
+      const {body, cat40} = splitCat40Flange(h.segments);
       this.draft = {
         id: h.id,
         name: h.name,
         style: h.style ?? 'custom',
         isNew: false,
-        segments: h.segments.map(toDraftSegment),
+        cat40,
+        body: body.map(toDraftSegment),
       };
+      this.selectedSegIdx = preserveSegmentIndex ? Math.max(0, Math.min(this.selectedSegIdx, Math.max(0, body.length - 1))) : 0;
     } else {
       this.draft = null;
+      const bodyLen = h ? splitCat40Flange(h.segments).body.length : 0;
+      this.selectedSegIdx = preserveSegmentIndex ? Math.max(0, Math.min(this.selectedSegIdx, Math.max(0, bodyLen - 1))) : 0;
     }
+  }
+
+  private currentBodyInfo(): { bodyCount: number; cat40: boolean; fullSegments: HolderSegment[] } {
+    if (this.draft) {
+      const parsed = parseDraftSegments(this.draft.body);
+      const fullSegments = parsed.segments.length > 0
+          ? withCat40Flange(parsed.segments, this.draft.cat40)
+          : [];
+      return {bodyCount: this.draft.body.length, cat40: this.draft.cat40, fullSegments};
+    }
+    const h = getToolHolder(this.selectedId);
+    if (!h) return {bodyCount: 0, cat40: false, fullSegments: []};
+    const {body, cat40} = splitCat40Flange(h.segments);
+    return {bodyCount: body.length, cat40, fullSegments: h.segments};
   }
 
   private selectHolder(id: string) {
     this.selectedId = id;
+    this.pendingCameraReset = true;
     this.loadDraftForSelection();
     this.render();
+  }
+
+  private selectSegment(idx: number) {
+    const {bodyCount} = this.currentBodyInfo();
+    if (idx < 0 || idx >= bodyCount) return;
+    if (this.selectedSegIdx == idx) return;
+    this.selectedSegIdx = idx;
+    this.renderInspector(toolEditingLocked());
+    if (this.viewer3d) {
+      this.viewer3d.setSelection(this.selectedSegIdx);
+    } else {
+      this.updateLivePreviewAndError();
+    }
   }
 
   private createNew() {
@@ -359,16 +448,18 @@ class ToolHolderDialog {
     for (let i = 2; customNames.has(name); i++) name = `Custom holder ${i}`;
     const id = slugifyHolderId(name, existingIds);
     this.selectedId = id;
+    this.selectedSegIdx = 0;
+    this.pendingCameraReset = true;
     this.errorMsg = '';
     this.draft = {
       id,
       name,
       style: 'custom',
       isNew: true,
-      segments: [
+      cat40: true,
+      body: [
         toDraftSegment({heightMm: 20, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'}),
         toDraftSegment({heightMm: 25, bottomDiameterMm: 38, topDiameterMm: 44.45, finish: 'dark'}),
-        ...CAT40_FLANGE_SEGMENTS.map(toDraftSegment),
       ],
     };
     this.render();
@@ -378,32 +469,41 @@ class ToolHolderDialog {
     if (toolEditingLocked()) return;
     let sourceName = 'Custom holder';
     let sourceStyle: ToolHolder['style'] = 'custom';
-    let sourceSegs: HolderSegment[] = [];
+    let sourceBody: HolderSegment[] = [];
+    let sourceCat40 = true;
     if (this.draft) {
       sourceName = this.draft.name.trim() || 'Custom holder';
       sourceStyle = this.draft.style ?? 'custom';
-      const parsed = parseDraftSegments(this.draft.segments);
-      sourceSegs = parsed.segments.length > 0
-          ? parsed.segments
-          : [{heightMm: 20, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'}];
+      const parsed = parseDraftSegments(this.draft.body);
+      const rawFull = parsed.segments.length > 0
+          ? withCat40Flange(parsed.segments, this.draft.cat40)
+          : withCat40Flange([{heightMm: 20, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'}], this.draft.cat40);
+      const split = splitCat40Flange(rawFull);
+      sourceBody = split.body;
+      sourceCat40 = split.cat40;
     } else {
       const h = getToolHolder(this.selectedId);
       if (!h) return;
       sourceName = h.name;
       sourceStyle = h.style ?? 'custom';
-      sourceSegs = h.segments;
+      const split = splitCat40Flange(h.segments);
+      sourceBody = split.body;
+      sourceCat40 = split.cat40;
     }
     const existingIds = getToolHolders().map(h => h.id);
     const copyName = `${sourceName} copy`;
     const id = slugifyHolderId(copyName, existingIds);
     this.selectedId = id;
+    this.selectedSegIdx = 0;
+    this.pendingCameraReset = true;
     this.errorMsg = '';
     this.draft = {
       id,
       name: copyName,
       style: sourceStyle,
       isNew: true,
-      segments: sourceSegs.map(toDraftSegment),
+      cat40: sourceCat40,
+      body: sourceBody.map(toDraftSegment),
     };
     this.render();
   }
@@ -416,17 +516,18 @@ class ToolHolderDialog {
       this.updateLivePreviewAndError();
       return;
     }
-    const parsed = parseDraftSegments(this.draft.segments);
+    const parsed = parseDraftSegments(this.draft.body);
     if (parsed.error) {
       this.errorMsg = parsed.error;
       this.updateLivePreviewAndError();
       return;
     }
+    const fullSegments = withCat40Flange(parsed.segments, this.draft.cat40);
     const res = await saveCustomHolder({
       id: this.draft.id,
       name,
       style: this.draft.style ?? 'custom',
-      segments: parsed.segments,
+      segments: fullSegments,
     });
     if (!res.ok) {
       this.errorMsg = res.error;
@@ -451,6 +552,7 @@ class ToolHolderDialog {
     }
     const remaining = getCustomHolders();
     this.selectedId = remaining[0]?.id ?? PREDEFINED_HOLDERS[0].id;
+    this.pendingCameraReset = true;
     this.loadDraftForSelection();
     this.render();
   }
@@ -460,7 +562,9 @@ class ToolHolderDialog {
     const newBtn = document.getElementById('tool-holder-new') as HTMLButtonElement | null;
     if (newBtn) newBtn.disabled = locked;
     this.renderList();
-    this.renderDetail(locked);
+    this.renderHeader(locked);
+    this.renderInspector(locked);
+    this.updateLivePreviewAndError();
   }
 
   private renderList() {
@@ -474,9 +578,10 @@ class ToolHolderDialog {
 
     items.push(panel('', sectionLabelClass, 'Custom'));
     if (this.draft && this.draft.isNew) {
-      const parsed = parseDraftSegments(this.draft.segments);
-      const meta = parsed.segments.length > 0
-          ? `${formatCompactDim(holderMaxDiameter(parsed.segments))} \u00d7 ${formatCompactDim(holderTotalHeight(parsed.segments))} (unsaved)`
+      const parsed = parseDraftSegments(this.draft.body);
+      const full = parsed.segments.length > 0 ? withCat40Flange(parsed.segments, this.draft.cat40) : [];
+      const meta = full.length > 0
+          ? `${formatCompactDim(holderMaxDiameter(full))} \u00d7 ${formatCompactDim(holderTotalHeight(full))} (unsaved)`
           : 'unsaved';
       items.push(this.listRow(this.draft.id, this.draft.name.trim() || 'Untitled holder', meta));
     }
@@ -509,9 +614,7 @@ class ToolHolderDialog {
     return row;
   }
 
-  private renderDetail(locked: boolean) {
-    const children: HTMLElement[] = [];
-
+  private renderHeader(locked: boolean) {
     if (this.draft) {
       const draft = this.draft;
       const nameInput = document.createElement('input');
@@ -525,7 +628,8 @@ class ToolHolderDialog {
       nameInput.oninput = () => {
         draft.name = nameInput.value;
         this.errorMsg = '';
-        this.updateLivePreviewAndError();
+        this.renderList();
+        this.updateErrorBanner();
       };
 
       const dupBtn = button('tool-holder-duplicate', 'Duplicate', 'Duplicate this holder', () => this.duplicateSelected());
@@ -537,11 +641,11 @@ class ToolHolderDialog {
       saveBtn.classList.add(primaryBtnClass.name);
       saveBtn.disabled = locked;
 
-      children.push(panel('', detailHeaderClass, [nameInput, dupBtn, delBtn, saveBtn]));
+      this.headerEl.replaceChildren(nameInput, dupBtn, delBtn, saveBtn);
     } else {
       const h = getToolHolder(this.selectedId);
       if (!h) {
-        this.detailPane.replaceChildren(panel('', emptyHintClass, 'Select a holder'));
+        this.headerEl.replaceChildren(panel('', emptyHintClass, 'Select a holder'));
         return;
       }
       const titleEl = panel('', detailTitleClass, h.name);
@@ -549,170 +653,225 @@ class ToolHolderDialog {
       const dupBtn = button('tool-holder-duplicate', 'Duplicate', 'Create an editable custom copy', () => this.duplicateSelected());
       dupBtn.classList.add(primaryBtnClass.name);
       dupBtn.disabled = locked;
-      children.push(panel('', detailHeaderClass, [titleEl, badge, dupBtn]));
+      this.headerEl.replaceChildren(titleEl, badge, dupBtn);
     }
-
-    // Live 2D SVG preview container
-    const previewWrap = panel('tool-holder-preview', previewWrapClass);
-    children.push(previewWrap);
-
-    // Error banner (hidden when empty)
-    const errEl = panel('tool-holder-error', errorClass);
-    children.push(errEl);
-
-    // Segment table
-    const unit = unitLabel();
-    const tableWrap = panel('', segSectionClass, [
-      panel('', segCaptionClass, `Segments bottom-up from holder nose (${unit})`),
-      this.buildSegmentTable(locked),
-    ]);
-    if (this.draft) {
-      const addSegBtn = button('tool-holder-add-segment', '+ Add segment', 'Append segment on top', () => {
-        if (toolEditingLocked() || !this.draft) return;
-        const last = this.draft.segments[this.draft.segments.length - 1];
-        const refDia = last ? last.topDiaStr : formatInputNum(32);
-        this.draft.segments.push({
-          heightStr: formatInputNum(15),
-          bottomDiaStr: refDia,
-          topDiaStr: refDia,
-          finish: 'steel',
-        });
-        this.renderDetail(toolEditingLocked());
-      });
-      addSegBtn.disabled = locked;
-      tableWrap.appendChild(panel('', addSegWrapClass, [addSegBtn]));
-    }
-    children.push(tableWrap);
-
-    this.detailPane.replaceChildren(...children);
-    this.updateLivePreviewAndError();
   }
 
-  private buildSegmentTable(locked: boolean): HTMLElement {
+  private renderInspector(locked: boolean) {
     const unit = unitLabel();
-    const table = document.createElement('table');
-    table.id = 'tool-holder-segments';
-    table.className = segTableClass.name;
-
-    const thead = document.createElement('thead');
-    const headRow = document.createElement('tr');
-    for (const h of ['#', `Height (${unit})`, `Bottom \u00d8`, `Top \u00d8`, 'Finish', ...(this.draft ? [''] : [])]) {
-      const th = document.createElement('th');
-      th.textContent = h;
-      headRow.appendChild(th);
+    const isCustom = this.draft != null;
+    const h = isCustom ? undefined : getToolHolder(this.selectedId);
+    if (!isCustom && !h) {
+      this.inspectorEl.replaceChildren(panel('', emptyHintClass, 'Select a holder'));
+      return;
     }
-    thead.appendChild(headRow);
-    table.appendChild(thead);
 
-    const tbody = document.createElement('tbody');
-    if (this.draft) {
-      const draft = this.draft;
-      draft.segments.forEach((seg, idx) => {
-        const tr = document.createElement('tr');
-        const tdIdx = document.createElement('td');
-        tdIdx.textContent = String(idx + 1);
-        tr.appendChild(tdIdx);
+    const predefinedSplit = h ? splitCat40Flange(h.segments) : undefined;
+    const bodyCount = isCustom ? this.draft!.body.length : predefinedSplit!.body.length;
+    const cat40 = isCustom ? this.draft!.cat40 : predefinedSplit!.cat40;
+    if (bodyCount > 0) {
+      this.selectedSegIdx = Math.max(0, Math.min(this.selectedSegIdx, bodyCount - 1));
+    } else {
+      this.selectedSegIdx = 0;
+    }
 
-        const makeNumCell = (val: string, field: 'heightStr' | 'bottomDiaStr' | 'topDiaStr', aria: string) => {
-          const td = document.createElement('td');
+    const children: HTMLElement[] = [];
+
+    // 1. Spindle mount row (CAT40 toggle)
+    const cat40Btn = document.createElement('button');
+    cat40Btn.id = 'tool-holder-cat40';
+    cat40Btn.type = 'button';
+    cat40Btn.className = cat40ToggleClass.name;
+    if (cat40) cat40Btn.classList.add(cat40ToggleOnClass.name);
+    cat40Btn.setAttribute('aria-pressed', String(cat40));
+    cat40Btn.textContent = cat40 ? 'CAT40' : 'None';
+    cat40Btn.title = isCustom
+        ? 'Toggle ASME B5.50 CAT40 V-flange and gauge neck'
+        : 'Spindle mount (duplicate holder to customize)';
+    cat40Btn.disabled = !isCustom || locked;
+    if (isCustom) {
+      cat40Btn.onclick = () => {
+        if (toolEditingLocked() || !this.draft) return;
+        this.draft.cat40 = !this.draft.cat40;
+        this.errorMsg = '';
+        this.renderInspector(toolEditingLocked());
+        this.renderList();
+        this.updateLivePreviewAndError();
+      };
+    }
+    const mountRow = panel('', inspectorRowClass, [
+      panel('', inspectorLabelClass, 'Spindle mount'),
+      cat40Btn,
+    ]);
+    children.push(mountRow);
+
+    // 2. Body segment pills (bottom-up from nose)
+    const pillsRow = panel('tool-holder-seg-pills', segPillsClass);
+    for (let i = 0; i < bodyCount; i++) {
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = segPillClass.name;
+      if (i == this.selectedSegIdx) pill.classList.add(segPillSelectedClass.name);
+      pill.dataset.segPill = String(i);
+      pill.setAttribute('aria-pressed', String(i == this.selectedSegIdx));
+      pill.textContent = String(i + 1);
+      pill.title = i == 0 ? 'Segment 1 (Nose)' : `Segment ${i + 1}`;
+      pill.onclick = () => this.selectSegment(i);
+      pillsRow.appendChild(pill);
+    }
+    children.push(panel('', pillsSectionClass, [
+      panel('', inspectorLabelClass, 'Body segments'),
+      pillsRow,
+    ]));
+
+    // 3. Selected segment heading + properties
+    if (bodyCount > 0) {
+      const idx = this.selectedSegIdx;
+      const headChildren: HTMLElement[] = [
+        panel('', segHeadingTextClass, `Segment ${idx + 1} of ${bodyCount}`),
+      ];
+      if (idx == 0) {
+        headChildren.push(panel('', noseBadgeClass, 'Nose'));
+      }
+      const fieldsCard = panel('', segCardClass, [
+        panel('', segHeadingClass, headChildren),
+      ]);
+
+      const form = panel('', segFormClass);
+
+      if (isCustom) {
+        const seg = this.draft!.body[idx];
+        const addNumField = (id: string, label: string, field: 'heightStr' | 'bottomDiaStr' | 'topDiaStr') => {
+          const lbl = document.createElement('label');
+          lbl.className = fieldLabelClass.name;
+          lbl.htmlFor = id;
+          lbl.textContent = label;
           const inp = document.createElement('input');
+          inp.id = id;
           inp.type = 'number';
           inp.step = 'any';
           inp.min = '0.01';
-          inp.className = segInputClass.name;
-          inp.value = val;
-          inp.setAttribute('aria-label', `${aria} segment ${idx + 1}`);
-          inp.dataset.segIndex = String(idx);
-          inp.dataset.segField = field;
+          inp.className = fieldInputClass.name;
+          inp.value = seg[field];
           inp.disabled = locked;
           inp.oninput = () => {
             seg[field] = inp.value;
             this.errorMsg = '';
+            this.renderList();
             this.updateLivePreviewAndError();
           };
-          td.appendChild(inp);
-          return td;
+          form.append(lbl, inp);
         };
 
-        tr.appendChild(makeNumCell(seg.heightStr, 'heightStr', 'Height'));
-        tr.appendChild(makeNumCell(seg.bottomDiaStr, 'bottomDiaStr', 'Bottom diameter'));
-        tr.appendChild(makeNumCell(seg.topDiaStr, 'topDiaStr', 'Top diameter'));
+        addNumField('tool-holder-seg-height', `Height (${unit})`, 'heightStr');
+        addNumField('tool-holder-seg-bottom', `Bottom \u00d8 (${unit})`, 'bottomDiaStr');
+        addNumField('tool-holder-seg-top', `Top \u00d8 (${unit})`, 'topDiaStr');
 
-        const tdFin = document.createElement('td');
-        const sel = document.createElement('select');
-        sel.className = segSelectClass.name;
-        sel.setAttribute('aria-label', `Finish segment ${idx + 1}`);
-        sel.dataset.segIndex = String(idx);
-        sel.disabled = locked;
+        const finLbl = document.createElement('label');
+        finLbl.className = fieldLabelClass.name;
+        finLbl.htmlFor = 'tool-holder-seg-finish';
+        finLbl.textContent = 'Finish';
+        const finSel = document.createElement('select');
+        finSel.id = 'tool-holder-seg-finish';
+        finSel.className = fieldSelectClass.name;
+        finSel.disabled = locked;
         for (const f of HOLDER_FINISHES) {
           const o = document.createElement('option');
           o.value = f;
           o.textContent = FINISH_LABELS[f];
-          sel.appendChild(o);
+          finSel.appendChild(o);
         }
-        sel.value = seg.finish;
-        sel.onchange = () => {
-          seg.finish = sel.value as HolderFinish;
+        finSel.value = seg.finish;
+        finSel.onchange = () => {
+          seg.finish = finSel.value as HolderFinish;
           this.updateLivePreviewAndError();
         };
-        tdFin.appendChild(sel);
-        tr.appendChild(tdFin);
+        form.append(finLbl, finSel);
+      } else {
+        const seg = predefinedSplit!.body[idx];
+        const addReadonlyField = (id: string, label: string, val: string) => {
+          const lbl = panel('', fieldLabelClass, label);
+          const v = panel(id, fieldReadonlyClass, val);
+          form.append(lbl, v);
+        };
+        addReadonlyField('tool-holder-seg-height', `Height (${unit})`, formatInputNum(seg.heightMm));
+        addReadonlyField('tool-holder-seg-bottom', `Bottom \u00d8 (${unit})`, formatInputNum(seg.bottomDiameterMm));
+        addReadonlyField('tool-holder-seg-top', `Top \u00d8 (${unit})`, formatInputNum(seg.topDiameterMm));
+        addReadonlyField('tool-holder-seg-finish', 'Finish', FINISH_LABELS[seg.finish ?? 'steel']);
+      }
 
-        const tdDel = document.createElement('td');
-        const rm = button('', '\u00d7', 'Remove segment', () => {
-          if (toolEditingLocked() || draft.segments.length <= 1) return;
-          draft.segments.splice(idx, 1);
-          this.renderDetail(toolEditingLocked());
+      fieldsCard.appendChild(form);
+
+      // 4. Segment actions (custom holders only)
+      if (isCustom) {
+        const draft = this.draft!;
+        const addBtn = button('tool-holder-add-segment', '+ Add above', 'Insert a new segment directly above this segment', () => {
+          if (toolEditingLocked() || !this.draft) return;
+          const cur = this.draft.body[this.selectedSegIdx];
+          const refDia = cur ? cur.topDiaStr : formatInputNum(32);
+          const insertAt = this.selectedSegIdx + 1;
+          this.draft.body.splice(insertAt, 0, {
+            heightStr: formatInputNum(15),
+            bottomDiaStr: refDia,
+            topDiaStr: refDia,
+            finish: 'steel',
+          });
+          this.selectedSegIdx = insertAt;
+          this.errorMsg = '';
+          this.renderInspector(toolEditingLocked());
+          this.renderList();
+          this.updateLivePreviewAndError();
         });
-        rm.classList.add(segRemoveClass.name);
-        rm.disabled = locked || draft.segments.length <= 1;
-        tdDel.appendChild(rm);
-        tr.appendChild(tdDel);
+        addBtn.disabled = locked;
 
-        tbody.appendChild(tr);
-      });
-    } else {
-      const h = getToolHolder(this.selectedId);
-      const segs = h?.segments ?? [];
-      segs.forEach((seg, idx) => {
-        const tr = document.createElement('tr');
-        const cells = [
-          String(idx + 1),
-          formatInputNum(seg.heightMm),
-          formatInputNum(seg.bottomDiameterMm),
-          formatInputNum(seg.topDiameterMm),
-          FINISH_LABELS[seg.finish ?? 'steel'],
-        ];
-        for (const text of cells) {
-          const td = document.createElement('td');
-          td.textContent = text;
-          tr.appendChild(td);
-        }
-        tbody.appendChild(tr);
-      });
+        const rmBtn = button('tool-holder-remove-segment', 'Remove', 'Remove the selected segment', () => {
+          if (toolEditingLocked() || !this.draft || this.draft.body.length <= 1) return;
+          this.draft.body.splice(this.selectedSegIdx, 1);
+          this.selectedSegIdx = Math.min(this.selectedSegIdx, this.draft.body.length - 1);
+          this.errorMsg = '';
+          this.renderInspector(toolEditingLocked());
+          this.renderList();
+          this.updateLivePreviewAndError();
+        });
+        rmBtn.classList.add(segRemoveBtnClass.name);
+        rmBtn.disabled = locked || draft.body.length <= 1;
+
+        fieldsCard.appendChild(panel('', segActionsClass, [addBtn, rmBtn]));
+      }
+
+      children.push(fieldsCard);
     }
 
-    table.appendChild(tbody);
-    return table;
+    this.inspectorEl.replaceChildren(...children);
+  }
+
+  private updateErrorBanner() {
+    this.errorEl.textContent = this.errorMsg;
+    this.errorEl.style.display = this.errorMsg ? 'block' : 'none';
   }
 
   private updateLivePreviewAndError() {
-    const previewWrap = this.detailPane.querySelector('#tool-holder-preview');
-    const errEl = this.detailPane.querySelector('#tool-holder-error') as HTMLElement | null;
-    let segments: HolderSegment[] = [];
-    if (this.draft) {
-      const parsed = parseDraftSegments(this.draft.segments);
-      segments = parsed.segments;
+    const {bodyCount, fullSegments} = this.currentBodyInfo();
+    const clampedSel = bodyCount > 0 ? Math.max(0, Math.min(this.selectedSegIdx, bodyCount - 1)) : -1;
+
+    if (this.viewer3d) {
+      this.viewer3d.setHolder(fullSegments, {
+        previewTool: this.previewTool,
+        bodyCount,
+        selectedSegmentIndex: clampedSel,
+        resetCamera: this.pendingCameraReset,
+      });
+      this.pendingCameraReset = false;
     } else {
-      segments = getToolHolder(this.selectedId)?.segments ?? [];
+      this.previewStage.innerHTML = renderHolderProfileSvg(fullSegments, this.previewTool, clampedSel >= 0 ? clampedSel : undefined);
+      this.pendingCameraReset = false;
     }
-    if (previewWrap) {
-      previewWrap.innerHTML = renderHolderProfileSvg(segments, this.previewTool);
-    }
-    if (errEl) {
-      errEl.textContent = this.errorMsg;
-      errEl.style.display = this.errorMsg ? 'block' : 'none';
-    }
+
+    this.previewDimEl.textContent = fullSegments.length > 0
+        ? `\u00d8${formatCompactDim(holderMaxDiameter(fullSegments))} \u00d7 ${formatCompactDim(holderTotalHeight(fullSegments))}`
+        : '';
+
+    this.updateErrorBanner();
   }
 }
 
@@ -724,15 +883,15 @@ export function openToolHolderDialog(initialHolderId?: string, previewTool?: Hol
 // ---- Styles
 
 const dialogBoxClass = cssClass("toolHoldersDialogBox", css`
-  width: min(94vw, 840px);
+  width: min(94vw, 900px);
 `)
 
 const bodyClass = cssClass("toolHoldersBody", css`
   display: grid;
-  grid-template-columns: 230px minmax(0, 1fr);
+  grid-template-columns: 215px minmax(0, 1fr);
   gap: 12px;
-  min-height: 380px;
-  max-height: 68vh;
+  min-height: 430px;
+  max-height: 74vh;
 `)
 
 const listPaneClass = cssClass("toolHoldersListPane", css`
@@ -824,7 +983,6 @@ const detailClass = cssClass("toolHoldersDetail", css`
   gap: 10px;
   min-width: 0;
   min-height: 0;
-  overflow-y: auto;
 `)
 
 const detailHeaderClass = cssClass("toolHoldersDetailHeader", css`
@@ -880,17 +1038,6 @@ const dangerBtnClass = cssClass("toolHoldersDangerBtn", css`
   color: white;
 `)
 
-const previewWrapClass = cssClass("toolHoldersPreview", css`
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: 5px;
-  padding: 4px;
-  min-height: 214px;
-`)
-
 const errorClass = cssClass("toolHoldersError", css`
   display: none;
   padding: 6px 10px;
@@ -902,42 +1049,210 @@ const errorClass = cssClass("toolHoldersError", css`
   text-align: left;
 `)
 
-const segSectionClass = cssClass("toolHoldersSegSection", css`
+const workspaceClass = cssClass("toolHoldersWorkspace", css`
+  display: grid;
+  grid-template-columns: minmax(240px, 1.15fr) minmax(240px, 1fr);
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+`)
+
+const previewWrapClass = cssClass("toolHoldersPreview", css`
+  display: flex;
+  flex-direction: column;
+  background: #161c24;
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  min-height: 320px;
+  min-width: 0;
+  overflow: hidden;
+`)
+
+const previewStageClass = cssClass("toolHoldersPreviewStage", css`
+  position: relative;
+  flex: 1;
+  min-height: 275px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+`)
+
+cssClass("toolHoldersPreviewStage svg polygon[data-segment]", css`
+  cursor: pointer;
+`)
+
+const previewCaptionClass = cssClass("toolHoldersPreviewCaption", css`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.28);
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 0.78em;
+  color: #9aa7b8;
+`)
+
+const previewHintClass = cssClass("toolHoldersPreviewHint", css`
+  text-align: left;
+`)
+
+const previewDimClass = cssClass("toolHoldersPreviewDim", css`
+  font-weight: 600;
+  color: #d6e1ed;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+`)
+
+const inspectorClass = cssClass("toolHoldersInspector", css`
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  padding: 12px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+`)
+
+const inspectorRowClass = cssClass("toolHoldersInspectorRow", css`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--row-sep);
+`)
+
+const inspectorLabelClass = cssClass("toolHoldersInspectorLabel", css`
+  font-size: 0.82em;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  text-align: left;
+`)
+
+const cat40ToggleClass = cssClass("toolHoldersCat40Toggle", css`
+  min-width: 78px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 14px;
+  border: 1px solid var(--card-border);
+  background: var(--menu-bg);
+  color: var(--muted);
+  font-size: var(--text-small);
+  font-weight: 600;
+  cursor: pointer;
+`)
+
+const cat40ToggleOnClass = cssClass("toolHoldersCat40ToggleOn", css`
+  border-color: #2f74d0;
+  background: rgba(47, 116, 208, 0.22);
+  color: #5ca7ff;
+`)
+
+cssClass("toolHoldersCat40Toggle:disabled", css`
+  cursor: default;
+  opacity: 0.72;
+`)
+
+const pillsSectionClass = cssClass("toolHoldersPillsSection", css`
   display: flex;
   flex-direction: column;
   gap: 6px;
 `)
 
-const segCaptionClass = cssClass("toolHoldersSegCaption", css`
-  font-size: 0.82em;
-  color: var(--muted);
-  text-align: left;
+const segPillsClass = cssClass("toolHoldersSegPills", css`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
 `)
 
-const segTableClass = cssClass("toolHoldersSegTable", css`
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.9em;
-  font-variant-numeric: tabular-nums;
-`)
-
-cssClass("toolHoldersSegTable th, .toolHoldersSegTable td", css`
-  padding: 4px 5px;
-  border-bottom: 1px solid var(--row-sep);
-  text-align: left;
-`)
-
-cssClass("toolHoldersSegTable th", css`
-  font-size: 0.85em;
-  color: var(--muted);
+const segPillClass = cssClass("toolHoldersSegPill", css`
+  min-width: 30px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 4px;
+  border: 1px solid var(--card-border);
+  background: var(--menu-bg);
+  color: var(--text);
+  font-size: var(--text-small);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
 `)
 
-const segInputClass = cssClass("toolHoldersSegInput", css`
-  width: 68px;
-  height: 1.85em;
-  padding: 0 5px;
-  background: var(--card-bg);
+const segPillSelectedClass = cssClass("toolHoldersSegPillSelected", css`
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.18);
+  color: #38bdf8;
+`)
+
+const segCardClass = cssClass("toolHoldersSegCard", css`
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--row-sep);
+`)
+
+const segHeadingClass = cssClass("toolHoldersSegHeading", css`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`)
+
+const segHeadingTextClass = cssClass("toolHoldersSegHeadingText", css`
+  font-size: var(--text-small);
+  font-weight: 700;
+  color: var(--text);
+`)
+
+const noseBadgeClass = cssClass("toolHoldersNoseBadge", css`
+  font-size: 0.74em;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #38bdf8;
+`)
+
+const segFormClass = cssClass("toolHoldersSegForm", css`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 118px;
+  align-items: center;
+  gap: 8px 10px;
+  font-size: var(--text-small);
+`)
+
+const fieldLabelClass = cssClass("toolHoldersFieldLabel", css`
+  color: var(--muted);
+  text-align: left;
+`)
+
+const fieldInputClass = cssClass("toolHoldersFieldInput", css`
+  width: 100%;
+  height: 2.05em;
+  padding: 0 7px;
+  background: var(--menu-bg);
+  color: var(--text);
+  border: 1px solid var(--card-border);
+  border-radius: 4px;
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
+`)
+
+const fieldSelectClass = cssClass("toolHoldersFieldSelect", css`
+  width: 100%;
+  height: 2.05em;
+  padding: 0 6px;
+  background: var(--menu-bg);
   color: var(--text);
   border: 1px solid var(--card-border);
   border-radius: 4px;
@@ -945,33 +1260,30 @@ const segInputClass = cssClass("toolHoldersSegInput", css`
   box-sizing: border-box;
 `)
 
-const segSelectClass = cssClass("toolHoldersSegSelect", css`
-  height: 1.85em;
-  padding: 0 4px;
-  background: var(--card-bg);
+const fieldReadonlyClass = cssClass("toolHoldersFieldReadonly", css`
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--text);
-  border: 1px solid var(--card-border);
-  border-radius: 4px;
-  font-size: inherit;
+  padding: 3px 4px;
 `)
 
-const segRemoveClass = cssClass("toolHoldersSegRemove", css`
-  width: 1.8em;
-  height: 1.8em;
-  padding: 0;
-  font-size: inherit;
-`)
-
-const addSegWrapClass = cssClass("toolHoldersAddSegWrap", css`
+const segActionsClass = cssClass("toolHoldersSegActions", css`
   display: flex;
-  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
 `)
 
-cssClass("toolHoldersAddSegWrap .btn", css`
+cssClass("toolHoldersSegActions .btn", css`
   width: auto;
-  height: 1.85em;
-  padding: 0 0.7em;
-  font-size: 0.9em;
+  height: 2em;
+  padding: 0 0.8em;
+  font-size: var(--text-small);
+`)
+
+const segRemoveBtnClass = cssClass("toolHoldersSegRemoveBtn", css`
+  margin-left: auto;
 `)
 
 const emptyHintClass = cssClass("toolHoldersEmptyHint", css`

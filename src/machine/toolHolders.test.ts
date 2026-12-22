@@ -1,7 +1,8 @@
 import {
-  CAT40_FLANGE_SEGMENTS, cloneHolder, formatHolderComment, getPredefinedHolder, holderMaxDiameter, holderRadiusAt,
-  holderTotalHeight, isPredefinedHolderId, parseHolderComment, PREDEFINED_HOLDERS,
-  sanitizeHolder, sanitizeHolderSegment, sanitizeHolderSegments, slugifyHolderId,
+  CAT40_FLANGE_SEGMENTS, cloneHolder, formatHolderComment, getPredefinedHolder, hasCat40Flange,
+  holderMaxDiameter, holderRadiusAt, holderTotalHeight, isPredefinedHolderId, parseHolderComment,
+  PREDEFINED_HOLDERS, sanitizeHolder, sanitizeHolderSegment, sanitizeHolderSegments, slugifyHolderId,
+  splitCat40Flange, withCat40Flange,
 } from './toolHolders';
 
 describe('tool holder library ([R258])', () => {
@@ -111,5 +112,47 @@ describe('tool holder library ([R258])', () => {
     const c = cloneHolder(PREDEFINED_HOLDERS[0]);
     expect(c).toEqual(PREDEFINED_HOLDERS[0]);
     expect(c).not.toBe(PREDEFINED_HOLDERS[0]);
+  });
+
+  test('[R258] hasCat40Flange, splitCat40Flange, and withCat40Flange detect, split, and recombine CAT40 mount cleanly', () => {
+    // Every predefined holder ends with the CAT40 V-flange after >= 3 body segments
+    for (const h of PREDEFINED_HOLDERS) {
+      expect(hasCat40Flange(h.segments)).toBe(true);
+      const split = splitCat40Flange(h.segments);
+      expect(split.cat40).toBe(true);
+      expect(split.body.length).toBe(h.segments.length - CAT40_FLANGE_SEGMENTS.length);
+      expect(withCat40Flange(split.body, true)).toEqual(h.segments);
+      expect(withCat40Flange(split.body, false)).toEqual(split.body);
+    }
+
+    // Bare flange with no body segment is not treated as a mounted CAT40 holder
+    expect(hasCat40Flange(CAT40_FLANGE_SEGMENTS)).toBe(false);
+    expect(splitCat40Flange(CAT40_FLANGE_SEGMENTS)).toEqual({body: [...CAT40_FLANGE_SEGMENTS], cat40: false});
+
+    // Dimensions within 1e-3 mm tolerance still match; > 1e-3 mm or different finish do not
+    const body = [{heightMm: 20, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut' as const}];
+    const withinTol = [
+      ...body,
+      ...CAT40_FLANGE_SEGMENTS.map((s, i) => i == 0 ? {...s, heightMm: s.heightMm + 0.0005} : {...s}),
+    ];
+    expect(hasCat40Flange(withinTol)).toBe(true);
+
+    const outOfTol = [
+      ...body,
+      ...CAT40_FLANGE_SEGMENTS.map((s, i) => i == 0 ? {...s, bottomDiameterMm: s.bottomDiameterMm + 0.01} : {...s}),
+    ];
+    expect(hasCat40Flange(outOfTol)).toBe(false);
+
+    const wrongFinish = [
+      ...body,
+      ...CAT40_FLANGE_SEGMENTS.map((s, i) => i == 1 ? {...s, finish: 'nut' as const} : {...s}),
+    ];
+    expect(hasCat40Flange(wrongFinish)).toBe(false);
+
+    // Split & recombine return fresh copies (no shared mutation)
+    const plain = splitCat40Flange(body);
+    expect(plain).toEqual({body, cat40: false});
+    plain.body[0].heightMm = 99;
+    expect(body[0].heightMm).toBe(20);
   });
 });

@@ -59,6 +59,59 @@ export const CAT40_FLANGE_SEGMENTS: readonly HolderSegment[] = Object.freeze([
   Object.freeze({heightMm: 3.2, bottomDiameterMm: 44.45, topDiameterMm: 44.45, finish: 'steel' as const}),
 ]);
 
+const CAT40_MATCH_TOL_MM = 1e-3;
+
+function cloneSegment(s: HolderSegment): HolderSegment {
+  return {
+    heightMm: s.heightMm,
+    bottomDiameterMm: s.bottomDiameterMm,
+    topDiameterMm: s.topDiameterMm,
+    ...(s.finish ? {finish: s.finish} : {}),
+  };
+}
+
+/**
+ * Returns true when `segments` has at least one body segment followed by the 6 standard
+ * `CAT40_FLANGE_SEGMENTS` (dimensions within `1e-3` mm and matching finish).
+ */
+export function hasCat40Flange(segments: readonly HolderSegment[]): boolean {
+  const n = CAT40_FLANGE_SEGMENTS.length;
+  if (segments.length < n + 1) return false;
+  const start = segments.length - n;
+  for (let i = 0; i < n; i++) {
+    const seg = segments[start + i];
+    const ref = CAT40_FLANGE_SEGMENTS[i];
+    if (Math.abs(seg.heightMm - ref.heightMm) > CAT40_MATCH_TOL_MM) return false;
+    if (Math.abs(seg.bottomDiameterMm - ref.bottomDiameterMm) > CAT40_MATCH_TOL_MM) return false;
+    if (Math.abs(seg.topDiameterMm - ref.topDiameterMm) > CAT40_MATCH_TOL_MM) return false;
+    if ((seg.finish ?? 'steel') != (ref.finish ?? 'steel')) return false;
+  }
+  return true;
+}
+
+/**
+ * Splits a holder's segment list into editable `body` segments and a `cat40` mount flag.
+ * When `hasCat40Flange(segments)` is true, the trailing 6 CAT40 flange segments are stripped.
+ */
+export function splitCat40Flange(segments: readonly HolderSegment[]): { body: HolderSegment[]; cat40: boolean } {
+  if (hasCat40Flange(segments)) {
+    return {
+      body: segments.slice(0, -CAT40_FLANGE_SEGMENTS.length).map(cloneSegment),
+      cat40: true,
+    };
+  }
+  return {body: segments.map(cloneSegment), cat40: false};
+}
+
+/** Recombines editable `body` segments with the trailing CAT40 V-flange when `cat40` is enabled. */
+export function withCat40Flange(body: readonly HolderSegment[], cat40: boolean): HolderSegment[] {
+  const out = body.map(cloneSegment);
+  if (cat40) {
+    for (const seg of CAT40_FLANGE_SEGMENTS) out.push(cloneSegment(seg));
+  }
+  return out;
+}
+
 /**
  * Standard read-only predefined CAT40 tool holders ([R258]), ordered bottom-up from the holder nose
  * to the CAT40 V-flange and spindle gauge line:

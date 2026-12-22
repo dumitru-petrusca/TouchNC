@@ -27,6 +27,9 @@ jest.mock('../toolpath/display', () => ({
     programName: jest.fn(() => undefined),
   },
 }));
+jest.mock('three/examples/jsm/controls/OrbitControls.js', () => ({
+  OrbitControls: jest.fn(),
+}));
 
 import {sendCommandAndGetStatus, writeFile} from '../http/http';
 import {Numpad, NumpadType} from './numpad';
@@ -41,6 +44,7 @@ import {
   deleteCustomHolder, getCustomHolders, processTools, replaceTools, saveCustomHolder,
   setCurrentToolOffset, setToolParams, tools, TOOLS_FILE_NAME,
 } from '../machine/tools';
+import {CAT40_FLANGE_SEGMENTS, hasCat40Flange} from '../machine/toolHolders';
 import {renderHolderProfileSvg} from './toolHolderDialog';
 import {closeModal} from '../dialog/modaldlg';
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE} from '../config/preferences';
@@ -678,7 +682,7 @@ describe('Tools page', () => {
       expect(document.getElementById('tool-stickout')!.textContent).toBe('25.00');
     });
 
-    test('[U89] [R258] [R259] Tool holder manager dialog previews predefined presets, duplicates/creates/edits/saves/deletes custom holders, and respects ProgramLocked', async () => {
+    test('[U89] [R258] [R259] Tool holder manager dialog supports segment picking, CAT40 mount toggle, live segment editing, add/remove, scroll preservation, and ProgramLocked', async () => {
       for (const h of getCustomHolders()) await deleteCustomHolder(h.id);
       reportTool(1);
       build();
@@ -687,43 +691,117 @@ describe('Tools page', () => {
 
       const dlg = document.getElementById('tool-holders-dialog')!;
       expect(dlg).not.toBeNull();
-      // Live 2D SVG preview renders polygons for the selected predefined holder
+      // In jsdom (no WebGL), falls back to clickable 2D SVG with selected segment highlighted
       expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBeGreaterThanOrEqual(3);
+      expect(dlg.querySelector('#tool-holder-preview svg polygon[data-segment="0"]')?.getAttribute('data-selected')).toBe('true');
 
-      // Select ER32 and verify read-only segments + Duplicate button
+      // Select ER32 (4 body segments + CAT40 flange) and verify read-only inspector + segment picking
       (dlg.querySelector('button[data-holder-id="er32"]') as HTMLButtonElement).click();
-      expect(dlg.querySelector('#tool-holder-segments')!.textContent).toContain('22.5');
-      expect(dlg.querySelector('#tool-holder-segments')!.textContent).toContain('50');
       expect(dlg.querySelector('#tool-holder-name')).toBeNull();  // read-only predefined
+      const cat40Pre = dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement;
+      expect(cat40Pre.textContent).toBe('CAT40');
+      expect(cat40Pre.disabled).toBe(true);
+      expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(4);
+      expect(dlg.querySelector('#tool-holder-seg-height')!.textContent).toBe('22.5');
+      expect(dlg.querySelector('#tool-holder-seg-bottom')!.textContent).toBe('50');
 
-      // Duplicate creates editable custom copy, rename, add segment, save -> updates Holder dropdown
+      // Click segment 2 directly in the SVG preview -> updates inspector and SVG highlight
+      const seg2Poly = dlg.querySelector('#tool-holder-preview svg polygon[data-segment="1"]')!;
+      seg2Poly.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+      expect(dlg.querySelector('#tool-holder-inspector')!.textContent).toContain('Segment 2 of 4');
+      expect(dlg.querySelector('#tool-holder-seg-height')!.textContent).toBe('7');
+      expect(dlg.querySelector('#tool-holder-seg-bottom')!.textContent).toBe('44');
+      expect(dlg.querySelector('#tool-holder-preview svg polygon[data-segment="1"]')?.getAttribute('data-selected')).toBe('true');
+
+      // Click segment pill 3 -> updates inspector and highlight
+      (dlg.querySelector('#tool-holder-seg-pills button[data-seg-pill="2"]') as HTMLButtonElement).click();
+      expect(dlg.querySelector('#tool-holder-inspector')!.textContent).toContain('Segment 3 of 4');
+      expect(dlg.querySelector('#tool-holder-seg-height')!.textContent).toBe('6');
+      expect(dlg.querySelector('#tool-holder-preview svg polygon[data-segment="2"]')?.getAttribute('data-selected')).toBe('true');
+
+      // Duplicate splits CAT40 cleanly into 4 body segments + cat40=true; edit fields live & add/remove segments
       (dlg.querySelector('#tool-holder-duplicate') as HTMLButtonElement).click();
       const nameInput = dlg.querySelector('#tool-holder-name') as HTMLInputElement;
       expect(nameInput).not.toBeNull();
       nameInput.value = 'TTS 3/8" Weldon';
       nameInput.dispatchEvent(new Event('input'));
-      const segsBefore = dlg.querySelectorAll('#tool-holder-segments tbody tr').length;
+      expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(4);
+      expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).disabled).toBe(false);
+      expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).textContent).toBe('CAT40');
+
+      // Edit Height, Bottom Ø, Top Ø, Finish on segment 1 (live updates SVG preview without rebuilding inputs)
+      const hInp = dlg.querySelector('#tool-holder-seg-height') as HTMLInputElement;
+      const bInp = dlg.querySelector('#tool-holder-seg-bottom') as HTMLInputElement;
+      const tInp = dlg.querySelector('#tool-holder-seg-top') as HTMLInputElement;
+      const fSel = dlg.querySelector('#tool-holder-seg-finish') as HTMLSelectElement;
+      hInp.value = '24';
+      hInp.dispatchEvent(new Event('input'));
+      bInp.value = '30';
+      bInp.dispatchEvent(new Event('input'));
+      tInp.value = '34';
+      tInp.dispatchEvent(new Event('input'));
+      fSel.value = 'knurled';
+      fSel.dispatchEvent(new Event('change'));
+      // Same input elements remain mounted (no focus loss during live editing)
+      expect(dlg.querySelector('#tool-holder-seg-height')).toBe(hInp);
+      expect(dlg.querySelector('#tool-holder-preview svg polygon[data-segment="0"]')?.getAttribute('data-finish')).toBe('knurled');
+
+      // + Add above inserts directly above selected segment (matching top Ø=34) and selects it
+      const polysBeforeAdd = dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length;
       (dlg.querySelector('#tool-holder-add-segment') as HTMLButtonElement).click();
-      expect(dlg.querySelectorAll('#tool-holder-segments tbody tr').length).toBe(segsBefore + 1);
-      expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBe(segsBefore + 1);
+      expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(5);
+      expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBe(polysBeforeAdd + 1);
+      expect(dlg.querySelector('#tool-holder-inspector')!.textContent).toContain('Segment 2 of 5');
+      expect((dlg.querySelector('#tool-holder-seg-bottom') as HTMLInputElement).value).toBe('34');
+      expect((dlg.querySelector('#tool-holder-seg-top') as HTMLInputElement).value).toBe('34');
+
+      // Remove deletes selected segment
+      (dlg.querySelector('#tool-holder-remove-segment') as HTMLButtonElement).click();
+      expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(4);
+      expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBe(polysBeforeAdd);
+
+      // Toggling CAT40 off removes the 6 CAT40 flange segments from preview and saved holder
+      const cat40Btn = dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement;
+      cat40Btn.click();
+      expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).textContent).toBe('None');
+      expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBe(4);
 
       (dlg.querySelector('#tool-holder-save') as HTMLButtonElement).click();
       await flush();
-      const savedCustom = getCustomHolders().find(h => h.name == 'TTS 3/8" Weldon');
+      let savedCustom = getCustomHolders().find(h => h.name == 'TTS 3/8" Weldon');
       expect(savedCustom).toBeDefined();
+      expect(hasCat40Flange(savedCustom!.segments)).toBe(false);
+      expect(savedCustom!.segments).toHaveLength(4);
+      expect(savedCustom!.segments[0]).toEqual({heightMm: 24, bottomDiameterMm: 30, topDiameterMm: 34, finish: 'knurled'});
+      expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"TTS 3/8\\" Weldon"'));
+
+      // Toggle CAT40 back on and save -> appends CAT40_FLANGE_SEGMENTS
+      (dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).click();
+      expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).textContent).toBe('CAT40');
+      expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBe(4 + CAT40_FLANGE_SEGMENTS.length);
+      (dlg.querySelector('#tool-holder-save') as HTMLButtonElement).click();
+      await flush();
+      savedCustom = getCustomHolders().find(h => h.name == 'TTS 3/8" Weldon');
+      expect(hasCat40Flange(savedCustom!.segments)).toBe(true);
+      expect(savedCustom!.segments).toHaveLength(4 + CAT40_FLANGE_SEGMENTS.length);
+
       const holderDropdown = document.getElementById('tool-holder') as HTMLSelectElement;
       expect([...holderDropdown.options].some(o => o.value == savedCustom!.id)).toBe(true);
 
-      // Assign custom holder to T1, then verify ProgramLocked disables editing in dialog
+      // Assign custom holder to T1, then verify ProgramLocked disables all editor controls in dialog
       holderDropdown.value = savedCustom!.id;
       holderDropdown.dispatchEvent(new Event('change'));
       await flush();
       expect(tools[1].holderId).toBe(savedCustom!.id);
 
       processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
-      expect((dlg.querySelector('#tool-holder-save') as HTMLButtonElement).disabled).toBe(true);
-      expect((dlg.querySelector('#tool-holder-delete') as HTMLButtonElement).disabled).toBe(true);
-      expect((dlg.querySelector('#tool-holder-new') as HTMLButtonElement).disabled).toBe(true);
+      for (const id of [
+        '#tool-holder-new', '#tool-holder-name', '#tool-holder-duplicate', '#tool-holder-delete',
+        '#tool-holder-save', '#tool-holder-cat40', '#tool-holder-seg-height', '#tool-holder-seg-bottom',
+        '#tool-holder-seg-top', '#tool-holder-seg-finish', '#tool-holder-add-segment', '#tool-holder-remove-segment',
+      ]) {
+        expect((dlg.querySelector(id) as HTMLButtonElement | HTMLInputElement | HTMLSelectElement).disabled).toBe(true);
+      }
 
       // Return to Idle and Delete custom holder -> clears T1's holderId
       processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
@@ -732,14 +810,25 @@ describe('Tools page', () => {
       expect(getCustomHolders().some(h => h.id == savedCustom!.id)).toBe(false);
       expect(tools[1].holderId).toBeUndefined();
 
-      // Pure SVG helper renders knurled and nut finishes
+      // + New creates 2 body segments + CAT40 enabled; Remove disables when down to 1 segment
+      (dlg.querySelector('#tool-holder-new') as HTMLButtonElement).click();
+      expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(2);
+      expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).textContent).toBe('CAT40');
+      expect((dlg.querySelector('#tool-holder-remove-segment') as HTMLButtonElement).disabled).toBe(false);
+      (dlg.querySelector('#tool-holder-remove-segment') as HTMLButtonElement).click();
+      expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(1);
+      expect((dlg.querySelector('#tool-holder-remove-segment') as HTMLButtonElement).disabled).toBe(true);
+
+      // Pure SVG helper renders knurled, nut finishes, and selected cyan highlight
       const svg = renderHolderProfileSvg([
         {heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut'},
         {heightMm: 30, bottomDiameterMm: 36, topDiameterMm: 36, finish: 'knurled'},
-      ], {diameterMm: 6.35, fluteLengthMm: 19, stickoutMm: 25});
+      ], {diameterMm: 6.35, fluteLengthMm: 19, stickoutMm: 25}, 1);
       expect(svg).toContain('data-finish="nut"');
       expect(svg).toContain('data-finish="knurled"');
       expect(svg).toContain('SO 25 mm');
+      expect(svg).toContain('data-segment="1" data-finish="knurled" data-selected="true"');
+      expect(svg).toContain('stroke="#38bdf8" stroke-width="2"');
 
       // Clicking another holder in the library preserves the library's scroll position ([R259])
       const list = dlg.querySelector('#tool-holders-list') as HTMLElement;

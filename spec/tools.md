@@ -128,18 +128,25 @@
   `Weldon 3/4"`, `Drill chuck 10mm`, `Drill chuck 13mm`, each topped with the ASME B5.50 CAT40
   Ø63.5 mm V-flange, 45° ATC groove at Ø56.25 mm and Ø44.45 mm gauge neck) and supports custom user
   holders saved in LocalFS `tools.json` (`holders` array, cached in `touchnc.tools.cache` per
-  [R223]). Each holder is a non-empty stack of axisymmetric segments (`heightMm`,
+  [R223]). Each holder is stored as a flat, non-empty stack of axisymmetric segments (`heightMm`,
   `bottomDiameterMm`, `topDiameterMm`, optional visual `finish`: `nut` | `steel` | `dark` |
   `knurled`), ordered bottom-up from the holder nose; predefined holders are read-only and
-  cloneable, and new custom holders start with the CAT40 V-flange.
+  cloneable. When a holder ends with the 6 standard CAT40 flange segments after at least one body
+  segment, [U89] splits out the CAT40 V-flange into a dedicated `Spindle mount` toggle (`CAT40` /
+  `None`) and recombines it on save; new custom holders start with two body segments and `CAT40`
+  enabled.
   - [E210] ([R258]): `ER32` has a `Ø50 × 22.5 mm` `nut` segment at its nose and ends with the
     Ø63.5 mm CAT40 V-flange and Ø44.45 mm gauge neck; creating a custom `TTS 3/8" Weldon` holder
     saves it to `tools.json` alongside tools and survives reload.
 - [R259] Each tool slot (`T1`–`T15`, [R122]) may specify `stickoutMm` (distance from tool
   tip to holder nose, `> 0` and `>= fluteLengthMm` when both are set) and `holderId` (any predefined
   or custom holder from [R258]). [U70] edits `Stickout` and `Holder` and opens [U89] to inspect
-  presets, create/duplicate/rename/delete custom holders, and edit their segments with a live 2D
-  side-profile preview; deleting a custom holder clears `holderId` on slots using it.
+  presets, create/duplicate/rename/delete custom holders, toggle the `CAT40` spindle mount, and edit
+  body segments via a side-by-side interactive 3D revolved preview (with orbit/zoom, click-to-select
+  segments, cyan highlight, preserved camera during edits, and a clickable 2D SVG fallback when
+  WebGL is unavailable) paired with a single-segment inspector (`Height`, `Bottom Ø`, `Top Ø`,
+  `Finish`, `+ Add above`, `Remove`, and numbered body-segment pills synced with preview selection);
+  deleting a custom holder clears `holderId` on slots using it.
   - [E211] ([R259]): setting `T1` (`Ø6.35`, `FL=19`) to `Stickout=25`, `Holder=ER16` saves both to
     `tools.json` without changing the measured Z offset; `Stickout=15` (`< FL`) is rejected.
 - [R61.1] Otherwise: while {ProgramLocked}, [U37], [U39], [U40], [U70] and [U89] edits are disabled; clicking the
