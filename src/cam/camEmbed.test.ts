@@ -4,8 +4,8 @@ import {buildStepModel, OcctResult, StepModel} from '../step/stepModel';
 import {addOperation, emptyPlan, MachiningPlan, PlanEnvironment, setSetup, setStock} from './machiningPlan';
 import {
   bindPlanToToolTable, buildCamDocument, describeToolDiffs, effectiveShapeFamily, embedCamDocument,
-  matchModelTools, matchToolGeometry, ModelTool, modelToolsFor, readEmbeddedPlan, sameToolGeometry,
-  stripPlanForStorage, ToolTableView,
+  findClosestTableTool, matchModelTools, matchToolGeometry, ModelTool, modelToolsFor, readEmbeddedPlan,
+  replaceModelToolWithTableSlot, sameToolGeometry, stripPlanForStorage, ToolTableView,
 } from './camEmbed';
 import {embedCamBlock, stripCamBlock} from './stepCamBlock';
 import type {ToolParams} from '../machine/tools';
@@ -256,5 +256,45 @@ describe('Model-local tools and geometric matching (camEmbed.ts)', () => {
     expect(sameToolGeometry(a, {...a, cornerRadiusMm: 1})).toBe(false);
     expect(sameToolGeometry(a, {...a, flutes: undefined})).toBe(false);
     expect(sameToolGeometry(a, {...a, type: 'FLAT'})).toBe(false);
+  });
+
+  test('[R139] [M62] findClosestTableTool picks nearest compatible tool and replaceModelToolWithTableSlot rebinds cleanly', () => {
+    const t = table({
+      1: {name: '6.35mm flat 2FL', type: 'FLAT', diameterMm: 6.35, fluteLengthMm: 19, flutes: 2, holderId: 'er16', stickoutMm: 30},
+      2: {name: '3.175mm flat 3FL', type: 'FLAT', diameterMm: 3.175, fluteLengthMm: 12.7, flutes: 3},
+      3: {name: '6mm ball 2FL', type: 'BALL', diameterMm: 6, fluteLengthMm: 15, flutes: 2},
+      4: {name: '6.7mm v 90deg', type: 'V', diameterMm: 6.7, tipAngleDeg: 90},
+    });
+    // Missing 6mm flat picks 6.35mm flat (T1), never 6mm ball (T3)
+    const mFlat: ModelTool = {number: 1, name: '6mm flat 3FL', type: 'FLAT', diameterMm: 6, fluteLengthMm: 15, flutes: 3};
+    expect(findClosestTableTool(mFlat, t)).toMatchObject({slot: 1, tableName: '6.35mm flat 2FL'});
+
+    // Missing 4mm flat picks 3.175mm flat (T2, diff 0.825) over 6.35mm flat (T1, diff 2.35)
+    const mSmallFlat: ModelTool = {number: 2, name: '4mm flat', type: 'FLAT', diameterMm: 4};
+    expect(findClosestTableTool(mSmallFlat, t)).toMatchObject({slot: 2, tableName: '3.175mm flat 3FL'});
+
+    // Missing 10mm 90deg chamfer matches compatible pointed V 90deg (T4)
+    const mChamfer: ModelTool = {number: 3, name: '10mm chamfer', type: 'CHAMFER', diameterMm: 10, tipAngleDeg: 90};
+    expect(findClosestTableTool(mChamfer, t)).toMatchObject({slot: 4, tableName: '6.7mm v 90deg'});
+
+    // Missing 5mm drill has no compatible drill in the table
+    const mDrill: ModelTool = {number: 4, name: '5mm drill', type: 'DRILL', diameterMm: 5};
+    expect(findClosestTableTool(mDrill, t)).toBeUndefined();
+
+    // Replacing model tool in a plan copies cutting geometry (never holderId/stickoutMm) and re-binds exact to T1
+    const plan = samplePlan();
+    const initial = bindPlanToToolTable(plan, t);
+    expect(initial.matches[0]).toMatchObject({status: 'missing', closest: {slot: 1, tableName: '6.35mm flat 2FL'}});
+    const replaced = replaceModelToolWithTableSlot(initial.plan, 1, '6.35mm flat 2FL', t.params(1));
+    expect(replaced.operations[0].tool.holderId).toBeUndefined();
+    expect(replaced.operations[0].tool.stickoutMm).toBeUndefined();
+    const rebound = bindPlanToToolTable(replaced, t);
+    expect(rebound.plan.operations[0].tool).toMatchObject({
+      number: 1,
+      matchStatus: 'exact',
+      diameterMm: 6.35,
+      holderId: 'er16',
+      stickoutMm: 30,
+    });
   });
 });

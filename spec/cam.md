@@ -902,15 +902,21 @@
   by the model) produce a partial match. Among matching slots, ranking prefers exact over partial,
   fewer differences, global `fluteLengthMm ≥` model flute length over shorter, measured over
   unmeasured, and the lowest slot number. When any model tool is partially matched or unmatched
-  (`missing`), TouchNC shows [M62] listing partial differences and unmatched tools (with
-  `Create in T<k>` into free slots, adding the tool unmeasured with cutting geometry only via [R105]
-  without touching any other slot, `Tools`, and `Continue`).
+  (`missing`), TouchNC shows [M62] listing partial differences and unmatched tools (offering both
+  `Replace with T<c> (<table name>)` when a compatible tool exists in the table — same effective
+  shape family or compatible pointed `CHAMFER`/`V`/`SPOT_DRILL`/`COUNTER` family, ranked by family
+  match, closest angle, closest diameter preferring smaller on tie, adequate flute length, measured,
+  and lowest slot — which updates those plan operations' model cutting geometry to `T<c>`, re-binds
+  and persists the plan without modifying {tools}, and `Create in T<k>` into free slots, adding the
+  tool unmeasured with cutting geometry only via [R105] without touching any other slot, plus
+  `Tools` and `Continue`).
   Timing: when connected, the table is read for at most `4 s`; [M62] appears only when at least one
   tool is partial or missing.
-  Order: the plan file is read and matched before showing the plan; clicking `Create in T<k>` adds
-  to the free slot and re-binds immediately.
-  Overlap: a newer load or `Clear` discards pending reads/dialogs; `Create in T<k>` is disabled
-  while {ProgramLocked}.
+  Order: the plan file is read and matched before showing the plan; clicking `Replace with T<c>
+  (<table name>)` updates and persists the plan immediately; clicking `Create in T<k>` adds to the
+  free slot and re-binds immediately.
+  Overlap: a newer load or `Clear` discards pending reads/dialogs; `Replace with T<c> (<table name>)`
+  and `Create in T<k>` are disabled while {ProgramLocked}.
   Failure: an unreadable controller table falls back to the cached/offline table; a plan with
   missing tools still loads and can be simulated using its model geometry.
   - [E75] ([R139], [M62]): a plan's model `T1` (`FLAT Ø6 FL15 3FL`) and model `T2` (`DRILL Ø3`)

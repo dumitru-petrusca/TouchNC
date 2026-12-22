@@ -81,7 +81,7 @@ import {
 } from '../../cam/camStorage';
 import {
   bindPlanToToolTable, describeToolDiffs, describeToolGeometry, matchModelTools, ModelTool, ModelToolMatch,
-  modelToolsFor, pickModelToolParams, readEmbeddedPlan, ToolTableView,
+  modelToolsFor, pickModelToolParams, readEmbeddedPlan, replaceModelToolWithTableSlot, ToolTableView,
 } from '../../cam/camEmbed';
 import {stripCamBlock} from '../../cam/stepCamBlock';
 import {contentHash, PlanFileIo, PlanFileSaver, PlanFileTarget} from '../../cam/camPlanFile';
@@ -1042,9 +1042,41 @@ export class StepPanel {
         const locked = machineLocked();
         for (const m of missing) {
           const text = `Model T${m.tool.number} (${m.tool.name} \u2014 ${describeToolGeometry(m.tool)}): no matching tool in the tool table`;
-          const row = panel('', toolMatchMissingRowClass, [
-            panel('', toolMatchRowTextClass, text),
-          ]);
+          const actions = panel('', toolMatchActionsClass);
+          if (m.closest) {
+            const closest = m.closest;
+            const replaceBtn = button(
+                `cam-tool-replace-${m.tool.number}`,
+                `Replace with T${closest.slot} (${closest.tableName})`,
+                locked
+                    ? 'Locked while running'
+                    : `Replace Model T${m.tool.number} in this plan with closest tool T${closest.slot} (${closest.tableName} \u2014 ${describeToolGeometry(closest.tableParams)})`,
+                () => {
+                  if (busy || machineLocked()) return;
+                  const replaced = replaceModelToolWithTableSlot(
+                      this.plan, m.tool.number, closest.tableName, closest.tableParams,
+                  );
+                  const {plan: bound} = bindPlanToToolTable(replaced, stepToolTable);
+                  this.plan = bound;
+                  this.verifyMemo.clear();
+                  this.opKeyMemo.clear();
+                  for (const setup of [...this.setupChecks.keys()]) {
+                    if (this.setupChecks.get(setup)!.key != this.currentVerifyKey(setup)) {
+                      this.setupChecks.delete(setup);
+                    }
+                  }
+                  this.renderPlan();
+                  this.estimateMissingCycleTimes();
+                  this.persistPlan();
+                  messages.info(`Replaced Model T${m.tool.number} (${m.tool.name}) with T${closest.slot} (${closest.tableName}).`);
+                  rebuild();
+                },
+                '',
+                toolMatchReplaceBtnClass,
+            );
+            replaceBtn.disabled = busy || locked;
+            actions.appendChild(replaceBtn);
+          }
           if (m.freeSlot != undefined) {
             const slot = m.freeSlot;
             const createBtn = button(
@@ -1070,11 +1102,14 @@ export class StepPanel {
                 toolMatchCreateBtnClass,
             );
             createBtn.disabled = busy || locked;
-            row.appendChild(createBtn);
+            actions.appendChild(createBtn);
           } else {
-            row.appendChild(panel('', toolMatchFullBadgeClass, 'Tool table full'));
+            actions.appendChild(panel('', toolMatchFullBadgeClass, 'Tool table full'));
           }
-          items.push(row);
+          items.push(panel('', toolMatchMissingRowClass, [
+            panel('', toolMatchRowTextClass, text),
+            actions,
+          ]));
         }
       }
 
@@ -5396,10 +5431,10 @@ const toolMatchWarnRowClass = cssClass("camToolMatchWarnRow", css`
 
 const toolMatchMissingRowClass = cssClass("camToolMatchMissingRow", css`
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 6px 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 8px 10px;
   border-radius: 5px;
   background: rgba(185, 28, 28, 0.18);
   border: 1px solid rgba(239, 68, 68, 0.45);
@@ -5408,17 +5443,37 @@ const toolMatchMissingRowClass = cssClass("camToolMatchMissingRow", css`
 const toolMatchRowTextClass = cssClass("camToolMatchRowText", css`
   font-size: 1.35rem;
   color: #fecaca;
-  flex: 1 1 auto;
+`)
+
+const toolMatchActionsClass = cssClass("camToolMatchActions", css`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+`)
+
+const toolMatchReplaceBtnClass = cssClass("camToolMatchReplaceBtn", css`
+  width: auto;
+  height: 30px;
+  padding: 0 12px;
+  font-size: 1.3rem;
+  font-weight: 600;
+  background-color: #2c6e49;
+  color: white;
+  white-space: nowrap;
+  flex-shrink: 0;
 `)
 
 const toolMatchCreateBtnClass = cssClass("camToolMatchCreateBtn", css`
   width: auto;
   height: 30px;
   padding: 0 12px;
-  font-size: 1.35rem;
+  font-size: 1.3rem;
   font-weight: 600;
   background-color: #2f74d0;
   color: white;
+  white-space: nowrap;
   flex-shrink: 0;
 `)
 

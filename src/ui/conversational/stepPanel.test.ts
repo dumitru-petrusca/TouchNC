@@ -1734,11 +1734,35 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect(genBtn.title).toContain('Create missing tools in the tool table before posting: 3mm flat 2FL');
       expect(document.getElementById('cam-missing-tools')).not.toBeNull();
 
+      // 2b. [M62] offers BOTH Replace with closest tool (T1 6mm flat 2FL) and Create in T4
+      (document.getElementById('cam-missing-tools-create') as HTMLButtonElement).click();
+      const matchDlg = document.getElementById('cam-tool-match-dialog')!;
+      expect(matchDlg).not.toBeNull();
+      const replaceBtn = matchDlg.querySelector('#cam-tool-replace-2') as HTMLButtonElement;
+      const createBtn = matchDlg.querySelector('#cam-tool-create-2') as HTMLButtonElement;
+      expect(replaceBtn).not.toBeNull();
+      expect(replaceBtn.textContent).toBe('Replace with T1 (6mm flat 2FL)');
+      expect(createBtn).not.toBeNull();
+      expect(createBtn.textContent).toBe('Create in T4');
+      (matchDlg.querySelector('#cam-tool-match-close') as HTMLButtonElement).click();
+
       // 3. Add 3mm flat in T4 -> live re-binding assigns T4, enables Post, and posts T1 + T4 without overwriting T2/T3 or offsets!
       processTools('[TOOLS:1,6mm flat 2FL,0;2,8mm flat 2FL,-8.5;3,12mm 90deg chamfer,-4.2;4,3mm flat 2FL,0]');
       expect(genBtn.disabled).toBe(false);
       expect(document.getElementById('cam-missing-tools')).toBeNull();
       expect(document.getElementById('cam-plan-pane')!.textContent).toContain('T4 \u00b7 3mm flat 2FL');
+
+      // 4. Remove T4 again and click Replace with T1 (6mm flat 2FL) -> re-binds op 2 to T1 without modifying {tools}
+      processTools('[TOOLS:1,6mm flat 2FL,0;2,8mm flat 2FL,-8.5;3,12mm 90deg chamfer,-4.2;4,--,0]');
+      expect(genBtn.disabled).toBe(true);
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      (document.getElementById('cam-missing-tools-create') as HTMLButtonElement).click();
+      (document.getElementById('cam-tool-replace-2') as HTMLButtonElement).click();
+      expect(document.getElementById('cam-tool-match-dialog')!.textContent).toContain('match the global tool table');
+      (document.getElementById('cam-tool-match-close') as HTMLButtonElement).click();
+      expect(genBtn.disabled).toBe(false);
+      expect(document.getElementById('cam-missing-tools')).toBeNull();
+      expect((sendCommandAndGetStatus as jest.Mock).mock.calls.filter(c => /^\$T\d+=/.test(c[0]))).toEqual([]);
 
       genMock.mockClear();
       (sendCommandAndGetStatus as jest.Mock).mockClear();
@@ -1746,7 +1770,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       for (let i = 0; i < 4; i++) await flush();
 
       expect(genMock).toHaveBeenCalledTimes(1);
-      expect(genMock.mock.calls[0][0].operations.map((o: any) => o.toolNumber)).toEqual([1, 4]);
+      expect(genMock.mock.calls[0][0].operations.map((o: any) => o.toolNumber)).toEqual([1, 1]);
       expect((sendCommandAndGetStatus as jest.Mock).mock.calls.filter(c => /^\$T\d+=/.test(c[0]))).toEqual([]);
       expect(isMeasured(1)).toBe(true);
       expect(tools[2].offset).toBe(-8.5);

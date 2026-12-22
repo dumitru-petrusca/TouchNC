@@ -347,6 +347,12 @@ export function matchToolGeometry(
   return diffs;
 }
 
+export interface ClosestTableTool {
+  slot: number
+  tableName: string
+  tableParams: ToolParams
+}
+
 export type ModelToolMatch =
     | {
         status: 'exact'
@@ -370,7 +376,112 @@ export type ModelToolMatch =
         diffs: ToolGeometryDiff[]
         /** Lowest free global slot (1..15) not already assigned to an earlier missing tool. */
         freeSlot?: number
+        /** Closest compatible global tool in `T1`–`T15` (same shape family, nearest angle/diameter). */
+        closest?: ClosestTableTool
       };
+
+const POINTED_FAMILIES = new Set(['CHAMFER', 'V', 'SPOT_DRILL', 'COUNTER']);
+
+/**
+ * Finds the closest compatible tool in the global tool table for an unmatched model tool ([R139]).
+ * Requires the same effective shape family (or both in the pointed chamfer/V/spot/countersink set,
+ * penalized below exact family) and ranks by: family match, smallest taper/tip angle diff, closest
+ * diameter (preferring smaller on tie), adequate flute length, measured status, lowest slot.
+ */
+export function findClosestTableTool(model: ModelTool, table: ToolTableView): ClosestTableTool | undefined {
+  const mFamily = effectiveShapeFamily(model);
+  const mTaper = model.taperAngleDeg ?? 0;
+  const mRawType = (model.type ?? 'FLAT').trim().toUpperCase();
+  const mTip = model.tipAngleDeg ?? (mRawType == 'CHAMFER' ? 90 : undefined);
+
+  let best: {
+    slot: number
+    tableName: string
+    tableParams: ToolParams
+    familyPenalty: number
+    angleDiff: number
+    missingDia: number
+    diaDiff: number
+    largerDia: number
+    shortFlute: number
+    unmeasured: number
+  } | undefined;
+
+  for (let slot = 1; slot <= TOOL_SLOTS; slot++) {
+    if (table.isEmpty(slot)) continue;
+    const tableName = table.name(slot);
+    const tableParams = table.params(slot);
+    const tFamily = effectiveShapeFamily(tableParams);
+    let familyPenalty: number;
+    if (mFamily == tFamily) {
+      familyPenalty = 0;
+    } else if (POINTED_FAMILIES.has(mFamily) && POINTED_FAMILIES.has(tFamily)) {
+      familyPenalty = 1;
+    } else {
+      continue;
+    }
+
+    const tTaper = tableParams.taperAngleDeg ?? 0;
+    const tRawType = (tableParams.type ?? 'FLAT').trim().toUpperCase();
+    const tTip = tableParams.tipAngleDeg ?? (tRawType == 'CHAMFER' ? 90 : undefined);
+    const tipDiff = (mTip != undefined && tTip != undefined) ? Math.abs(tTip - mTip) : 0;
+    const angleDiff = Math.abs(tTaper - mTaper) + tipDiff;
+
+    const missingDia = (model.diameterMm != undefined && tableParams.diameterMm == undefined) ? 1 : 0;
+    const diaDiff = (model.diameterMm != undefined && tableParams.diameterMm != undefined)
+        ? Math.abs(tableParams.diameterMm - model.diameterMm)
+        : 0;
+    const largerDia = (model.diameterMm != undefined && tableParams.diameterMm != undefined
+        && tableParams.diameterMm > model.diameterMm + DIA_TOL_MM) ? 1 : 0;
+    const shortFlute = (model.fluteLengthMm != undefined && tableParams.fluteLengthMm != undefined
+        && tableParams.fluteLengthMm < model.fluteLengthMm - DIA_TOL_MM) ? 1 : 0;
+    const unmeasured = table.isMeasured?.(slot) ? 0 : 1;
+
+    const better = !best
+        || familyPenalty < best.familyPenalty
+        || (familyPenalty == best.familyPenalty && Math.abs(angleDiff - best.angleDiff) > 1e-4 && angleDiff < best.angleDiff)
+        || (familyPenalty == best.familyPenalty && Math.abs(angleDiff - best.angleDiff) <= 1e-4 && (
+            missingDia < best.missingDia
+            || (missingDia == best.missingDia && Math.abs(diaDiff - best.diaDiff) > 1e-4 && diaDiff < best.diaDiff)
+            || (missingDia == best.missingDia && Math.abs(diaDiff - best.diaDiff) <= 1e-4 && (
+                largerDia < best.largerDia
+                || (largerDia == best.largerDia && shortFlute < best.shortFlute)
+                || (largerDia == best.largerDia && shortFlute == best.shortFlute && unmeasured < best.unmeasured)
+                || (largerDia == best.largerDia && shortFlute == best.shortFlute && unmeasured == best.unmeasured && slot < best.slot)
+            ))
+        ));
+    if (better) {
+      best = {slot, tableName, tableParams, familyPenalty, angleDiff, missingDia, diaDiff, largerDia, shortFlute, unmeasured};
+    }
+  }
+
+  return best ? {slot: best.slot, tableName: best.tableName, tableParams: best.tableParams} : undefined;
+}
+
+/**
+ * Replaces every operation using `modelNumber` in `plan` with the cutting geometry of a chosen
+ * global tool table slot (never copying holder/stickout into the model tool, [R139], [R268]).
+ */
+export function replaceModelToolWithTableSlot(
+    plan: MachiningPlan,
+    modelNumber: number,
+    tableName: string,
+    tableParams: ToolParams,
+): MachiningPlan {
+  const cleanParams = pickModelToolParams(tableParams);
+  const nextName = tableName.trim().slice(0, 31) || 'Tool';
+  const operations = plan.operations.map(op => {
+    const id = op.tool.modelNumber ?? op.tool.number;
+    if (id != modelNumber) return op;
+    const nextTool: PlanTool = {
+      description: nextName,
+      ...cleanParams,
+      missing: false,
+    };
+    return {...op, tool: nextTool};
+  });
+  return {...plan, operations};
+}
 
 /**
  * Matches every model tool geometrically against all non-empty slots of the global tool table
@@ -427,11 +538,13 @@ export function matchModelTools(modelTools: ModelTool[], table: ToolTableView): 
         break;
       }
     }
+    const closest = findClosestTableTool(tool, table);
     return {
       status: 'missing',
       tool,
       diffs: [],
       ...(freeSlot != undefined ? {freeSlot} : {}),
+      ...(closest ? {closest} : {}),
     };
   });
 }

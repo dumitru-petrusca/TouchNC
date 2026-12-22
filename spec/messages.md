@@ -87,6 +87,7 @@
 - [M62] `"Tool matching"` dialog (`#cam-tool-match-dialog`, [R139], [R268]): lists any partial-match
   geometry differences (`Model T<m> (<name>) → T<n> (<table name>): <diffs>`) and any unmatched
   model tools (`Model T<m> (<name> — <geometry>): no matching tool in the tool table`) with
+  `Replace with T<c> (<table name>)` (when a compatible closest tool exists and not {ProgramLocked}),
   `Create in T<k>` (when a free slot exists and not {ProgramLocked}), `Tools`, and `Continue`.
 - [M63] `"Create missing tools in the tool table before posting: <tools>"` (`#cam-plan-generate`
   tooltip while disabled due to unmatched tools; [R116], [R268])
