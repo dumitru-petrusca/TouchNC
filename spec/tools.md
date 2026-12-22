@@ -4,7 +4,7 @@
 ### Tool table and probing
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U36] | Tools tab | `#Tools` | [R21], [R58], [R122], [R258], [R259] |
+| [U36] | Tools tab | `#Tools` | [R21], [R58], [R122], [R258], [R259], [R266] |
 | [U37] | Tool slot list | `#tools-list` | [R58], [R59], [R60], [R61.1], [R122] |
 | [U39] | Clear tool button | `Clear` | [R60], [R61.1] |
 | [U40] | Use program tools button | `#tools-use-program` | [R61], [R61.1] |
@@ -93,6 +93,24 @@
   - [E173] ([R223]): `[TOOLS:1,6mm flat,0;2,3mm ball,-2.5]` read, then the page reloads with no
     controller → {tools} shows `T1 6mm flat` and `T2 3mm ball` (`-2.50`) and the CAM Assistant's
     `get_tool_table` returns them without a controller request.
+- [R266] (planned) Offline on a mill, [U36] stays available alongside CAM and Preferences, including
+  when the connection drops on Tools ([R220]). Open `Geometry`; selecting a row only selects it for
+  editing, never loads a tool. Hide stale live positions and loaded-tool indicators. Disable
+  probing, manual measurement, zeroing, jogging, offset changes and all machine commands, including
+  shortcuts.
+  Timing: immediately on disconnect; restore machine actions only after fresh controller state and
+  tool data arrive, subject to the normal locks ([I1], [I4]).
+  Order: use the last known table ([R223]) or empty slots. Save offline tool and holder edits,
+  including confirmed `Clear` and `Use program tools`, as a separate local draft used by offline
+  CAM. Do not change measured offsets, the reference Z or the controller snapshot. On reconnect,
+  read the live table first and keep the draft separate pending review ([Q14]).
+  Overlap: no tool refresh or controller write from offline actions; never queue or replay machine
+  commands. The CAM assistant retains its read-only offline access ([R223]).
+  Failure: warn if local saving fails. Never silently overwrite a changed controller table or
+  discard a saved draft.
+  - [E221] ([R266]): offline, select `T3`, set a 6 mm end mill and assign an ER32 holder. After an
+    offline reload CAM sees the edit. No `T3`, `$TT`, `$T3=`, probe, zero or file write goes to
+    FluidNC. Reconnecting alone neither loads `T3` nor applies its draft.
 - [R258] Tool holder library: TouchNC ships predefined revolved holder profiles (`ER11`,
   `ER16`, `ER16-mini`, `ER20`, `ER25`, `ER32`, `TG100`, `Weldon 1/4"`, `Weldon 3/8"`, `Weldon 1/2"`,
   `Weldon 3/4"`, `Drill chuck 10mm`, `Drill chuck 13mm`) and supports custom user holders saved in
