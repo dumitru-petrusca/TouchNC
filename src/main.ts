@@ -7,7 +7,7 @@ import {loadMachineProfile} from './cam/machineProfile';
 import {connectionChannel, tabSelectChannel} from './events/eventbus';
 import {addTab, createMainMenu, setTabsOffline, showFirstTab, Tab, TabPage} from './ui/tabs';
 import {machineSettings} from './config/machinesettings';
-import {preferences, TAB_CAM, TAB_MANUAL, TAB_PREFERENCES, TAB_PROGRAM, TAB_SETTINGS, TAB_TOOLS, TAB_WIFI} from './config/preferences';
+import {preferences, TAB_CAM, TAB_FEEDS, TAB_MANUAL, TAB_PREFERENCES, TAB_PROGRAM, TAB_SETTINGS, TAB_TOOLS, TAB_WIFI} from './config/preferences';
 import {MillUI} from './ui/mill';
 import {navMenuItems} from './ui/navBar';
 import {LatheUI} from './ui/lathe';
@@ -92,6 +92,12 @@ const buildUI = (container: HTMLElement) => {
     if (toolsTab != null) {
       remember(TAB_TOOLS, toolsTab)
       addTab(new Tab(TAB_TOOLS, Icon.tools, 'Tool Table', toolsTab.content, requestTools, toolsTab.primaryAction));
+    }
+
+    let feedsTab = ui.feedsTab();
+    if (feedsTab != null) {
+      remember(TAB_FEEDS, feedsTab)
+      addTab(new Tab(TAB_FEEDS, Icon.feeds, 'Feeds & Speeds', feedsTab.content, () => void loadMachineProfile(), feedsTab.primaryAction));
     }
 
     let preferencesUI = new SettingsUI(preferences, "preferences", {title: "Preferences", mode: "auto",

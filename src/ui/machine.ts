@@ -6,4 +6,5 @@ export interface MachineUI {
   programTab(): TabPage | null;
   camTab(): TabPage | null;
   toolsTab(): TabPage | null;
+  feedsTab(): TabPage | null;
 }

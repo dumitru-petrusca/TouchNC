@@ -27,6 +27,7 @@ jest.mock('./machine/machine', () => ({
   setMachineProperties: jest.fn(),
 }));
 jest.mock('./machine/tools', () => ({requestTools: jest.fn(), initTools: jest.fn(), loadToolParams: jest.fn(() => Promise.resolve())}));
+jest.mock('./cam/machineProfile', () => ({loadMachineProfile: jest.fn(() => Promise.resolve())}));
 jest.mock('./events/eventbus', () => ({tabSelectChannel: {register: jest.fn()}, connectionChannel: {register: jest.fn()}}));
 jest.mock('./ui/navBar', () => ({navMenuItems: () => ['menu-items']}));
 jest.mock('./ui/tabs', () => ({
@@ -55,32 +56,34 @@ jest.mock('./config/preferences', () => ({
   TAB_PROGRAM: 'Program',
   TAB_CAM: 'CAM',
   TAB_TOOLS: 'Tools',
+  TAB_FEEDS: 'FS',
   TAB_WIFI: 'WiFi',
   TAB_SETTINGS: 'Settings',
   TAB_PREFERENCES: 'Preferences',
 }));
 jest.mock('./ui/icons', () => ({
-  Icon: {person: 'person', playCircle: 'playCircle', cam: 'cam', tools: 'tools', cog: 'cog', wifi: 'wifi', prefs: 'prefs'},
+  Icon: {person: 'person', playCircle: 'playCircle', cam: 'cam', tools: 'tools', feeds: 'feeds', cog: 'cog', wifi: 'wifi', prefs: 'prefs'},
 }));
 
-const mockTabs = {manual: true, program: true, cam: true, tools: true};
+const mockTabs = {manual: true, program: true, cam: true, tools: true, feeds: true};
 const mockCamSelect = jest.fn();
 // the tab pages' primary (run button) actions: only the manual page has one
 const mockPrimaryActions: Record<string, (() => undefined) | undefined> = {manual: () => undefined};
 function mockMachineUI(kind: string) {
   return jest.fn().mockImplementation(function (this: any) {
     this.kind = kind;
-    // the manual and program pages have an overlay anchor (their DRO), the tools page none
+    // the manual and program pages have an overlay anchor (their DRO), the tools/cam/feeds pages none
     const page = (id: string) => ({
       content: Object.assign(document.createElement('div'), {id: `${kind}-${id}`}),
       primaryAction: mockPrimaryActions[id],
-      anchor: id == 'tools' || id == 'cam' ? undefined : Object.assign(document.createElement('div'), {id: `${kind}-${id}-dro`}),
+      anchor: id == 'tools' || id == 'cam' || id == 'feeds' ? undefined : Object.assign(document.createElement('div'), {id: `${kind}-${id}-dro`}),
       onSelect: id == 'cam' ? mockCamSelect : undefined,
     });
     this.manualTab = () => (mockTabs.manual ? page('manual') : null);
     this.programTab = () => (mockTabs.program ? page('program') : null);
     this.camTab = () => (mockTabs.cam ? page('cam') : null);
     this.toolsTab = () => (mockTabs.tools ? page('tools') : null);
+    this.feedsTab = () => (mockTabs.feeds ? page('feeds') : null);
   });
 }
 jest.mock('./ui/mill', () => ({MillUI: mockMachineUI('mill')}));
@@ -130,6 +133,7 @@ function load() {
     messages: require('./messages/messages').messages,
     machine: require('./machine/machine'),
     tools: require('./machine/tools'),
+    machineProfile: require('./cam/machineProfile'),
     eventbus: require('./events/eventbus'),
     tabs: require('./ui/tabs'),
     machineSettings: require('./config/machinesettings').machineSettings,
@@ -166,7 +170,7 @@ const tabsAdded = (ctx: Ctx) => ctx.tabs.addTab.mock.calls.map((c: any[]) => c[0
 
 beforeEach(() => {
   mockMachineType = 'MILL';
-  mockTabs.manual = mockTabs.program = mockTabs.cam = mockTabs.tools = true;
+  mockTabs.manual = mockTabs.program = mockTabs.cam = mockTabs.tools = mockTabs.feeds = true;
   document.body.innerHTML = '';
 });
 
@@ -187,7 +191,7 @@ describe('start', () => {
     ctx.eventbus.tabSelectChannel.register.mockImplementation(() => calls.push('main'));
     ctx.mill.MillUI.mockImplementationOnce(function (this: any) {
       calls.push('ui');
-      this.manualTab = this.programTab = this.camTab = this.toolsTab = () => null;
+      this.manualTab = this.programTab = this.camTab = this.toolsTab = this.feedsTab = () => null;
     });
     ctx.firmware.requestFirmware.mockImplementation(() => {
       calls.push('connect');
@@ -382,6 +386,7 @@ describe('buildUI', () => {
       ['Program', 'playCircle', 'CNC Program'],
       ['CAM', 'cam', 'CAM'],
       ['Tools', 'tools', 'Tool Table'],
+      ['FS', 'feeds', 'Feeds & Speeds'],
       ['Settings', 'cog', 'Settings'],
       ['WiFi', 'wifi', 'WiFi'],
       ['Preferences', 'prefs', 'Preferences'],
@@ -390,6 +395,7 @@ describe('buildUI', () => {
     expect(tabs[1].content.id).toBe('mill-program');
     expect(tabs[2].content.id).toBe('mill-cam');
     expect(tabs[3].content.id).toBe('mill-tools');
+    expect(tabs[4].content.id).toBe('mill-feeds');
 
     const button = ctx.messagesui.messagesSidebarButton.mock.results[0].value;
     expect(ctx.tabs.createMainMenu).toHaveBeenCalledWith(['menu-items'], button);
@@ -401,6 +407,7 @@ describe('buildUI', () => {
     expect(anchorOf('Program').id).toBe('mill-program-dro');
     expect(anchorOf('CAM')).toBeUndefined();
     expect(anchorOf('Tools')).toBeUndefined();
+    expect(anchorOf('FS')).toBeUndefined();
     expect(anchorOf('Settings')).toBeUndefined();
     expect(ctx.tabs.showFirstTab).toHaveBeenCalledWith(expect.any(Function), true);
   });
@@ -410,8 +417,8 @@ describe('buildUI', () => {
     ctx.main.start();
     const tabs = tabsAdded(ctx);
 
-    expect(tabs.slice(0, 4).map((t: any) => t.content.dataset.unsafe)).toEqual([undefined, undefined, undefined, undefined]);
-    expect(tabs.slice(4).map((t: any) => t.content.dataset.unsafe)).toEqual(['true', 'true', 'true']);
+    expect(tabs.slice(0, 5).map((t: any) => t.content.dataset.unsafe)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    expect(tabs.slice(5).map((t: any) => t.content.dataset.unsafe)).toEqual(['true', 'true', 'true']);
     expect(ctx.ui.unsafeWhileRunning).toHaveBeenCalledTimes(3);
   });
 
@@ -426,8 +433,8 @@ describe('buildUI', () => {
       [ctx.machineSettings, 'machineSettings', {title: 'Machine Settings', mode: 'save', filters: true}],
     ]);
     const [preferencesUI, machineSettingsUI] = SettingsUI.mock.instances;
-    expect(tabs[4].content.id).toBe('machineSettings-ui');
-    expect(tabs[6].content.id).toBe('preferences-ui');
+    expect(tabs[5].content.id).toBe('machineSettings-ui');
+    expect(tabs[7].content.id).toBe('preferences-ui');
 
     expect(tabs[0].onSelect).toBeUndefined();
     expect(tabs[1].onSelect).toBeUndefined();
@@ -438,12 +445,15 @@ describe('buildUI', () => {
     expect(tabs[1].primaryAction).toBeUndefined();
     expect(tabs[2].primaryAction).toBeUndefined();
     expect(tabs[3].primaryAction).toBeUndefined();
+    expect(tabs[4].primaryAction).toBeUndefined();
 
     tabs[4].onSelect();
-    expect(machineSettingsUI.loadAndDisplay).toHaveBeenCalledTimes(1);
+    expect(ctx.machineProfile.loadMachineProfile).toHaveBeenCalledTimes(1);
     tabs[5].onSelect();
-    expect(ctx.wifi.loadAndDisplay).toHaveBeenCalledTimes(1);
+    expect(machineSettingsUI.loadAndDisplay).toHaveBeenCalledTimes(1);
     tabs[6].onSelect();
+    expect(ctx.wifi.loadAndDisplay).toHaveBeenCalledTimes(1);
+    tabs[7].onSelect();
     expect(preferencesUI.loadAndDisplay).toHaveBeenCalledTimes(1);
   });
 
@@ -466,6 +476,7 @@ describe('buildUI', () => {
     mockTabs.program = false;
     mockTabs.cam = false;
     mockTabs.tools = false;
+    mockTabs.feeds = false;
     const ctx = load();
 
     ctx.main.start();

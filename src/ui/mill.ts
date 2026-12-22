@@ -14,6 +14,7 @@ import { navBar } from './navBar';
 
 import {manualPage} from './conversational';
 import {camPage} from './camPage';
+import {feedsPanel} from './conversational/feedsPage';
 
 /** The mill's nav bar: tapping the machine state unlocks an alarm. */
 const millNavBar = () => navBar({stateUnlocksAlarm: true});
@@ -67,5 +68,14 @@ export class MillUI implements MachineUI {
     const tab = panel('tablettab', tabletTabClass, [nav, body])
     tab.style.gridTemplateRows = 'auto minmax(0, 1fr)'
     return {content: tab, anchor: nav}
+  }
+
+  feedsTab(): TabPage | null {
+    // Full-height Feeds & Speeds table; usable offline, locked while running when connected.
+    const body = unsafeWhileRunning(feedsPanel(), !isOffline());
+    connectionChannel.register(connected => unsafeWhileRunning(body, connected), 'feeds-lock');
+    const tab = panel('tablettab', tabletTabClass, [body]);
+    tab.style.gridTemplateRows = 'minmax(0, 1fr)';
+    return {content: tab};
   }
 }

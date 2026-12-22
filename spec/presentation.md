@@ -3,8 +3,8 @@
 ## Presentation
 - [P1] **Top-level layout:** a fixed `60` px vertical left sidebar (`.mainMenu`) with the
   `"TouchNC"` logo tile (`#14304d` background, white `"Touch"`, `#ffc433` `"NC"`), vertical tab
-  icons (`Manual`, `Program`, `CAM`, `Tools`, `Settings`, `WiFi`, `Preferences` on Mill; `Manual`,
-  `Settings`, `WiFi`, `Preferences` on Lathe), and the Mill messages toggle at the bottom. Mill
+  icons (`Manual`, `Program`, `CAM`, `Tools`, `FS`, `Settings`, `WiFi`, `Preferences` on Mill;
+  `Manual`, `Settings`, `WiFi`, `Preferences` on Lathe), and the Mill messages toggle at the bottom. Mill
   `Manual` stacks a nine-column top nav bar, the DRO strip (`#axis-position`: horizontal row of XYZ
   axis cards above an optional horizontal row of jog-rate buttons, hidden by default unless
   `Show Jog Bar` is enabled in {preferences}), and the tab body (`minmax(0, 1fr)`). Mill `Tools`
@@ -15,7 +15,9 @@
   state/feed/RPM, `Coolant`, `Run`, `Fullscreen`) directly above the full-height body
   (`minmax(0, 1fr)`), with a compact stacked coordinate card (`#compact-dro`, tapping an axis row
   opens the axis dialog when idle) at the top of the `242` px right sidebar above overrides and 3D
-  viewer controls. `CAM` has only its file bar above the body ([R96]). Reference screens
+  viewer controls. `CAM` has only its file bar above the body ([R96]). Mill `FS` (`Feeds & Speeds`,
+  [U91]) is a full-page tab with no nav bar or DRO: a clean top toolbar above the full-width
+  borderless reference-cuts table ([R270]). Reference screens
   (`1366×768`, Dark theme): [B10] (`Manual`), [B11] (`Program`), [B12] (`Tools`), [B13] (DRO
   numpad), [B14] (`Settings`).
 - [P2] **Themes:** `Light` and `Dark` themes controlled by `document.documentElement.dataset.theme`
@@ -58,3 +60,14 @@
 - [P9] **Inspect readability** ([R98], [R178]): in the CAM `Inspect` cards (`#step-details`) property
   values are `2rem` semibold (labels and section titles `1.65rem`, label column `96` px) and wrap
   onto a second line instead of being cut off, so they can be read from a distance in the shop.
+- [P10] **Touchscreen UI guidelines:**
+  - Never use `<input type="number">` with desktop spin buttons; numeric fields must be touch-sized
+    buttons that open TouchNC's `Numpad` popup (`FLOAT` or `INTEGER`).
+  - Avoid excessive boxing (no nested bordered cards around every group or table cell); rely on
+    clean spacing, typography, and subtle horizontal row dividers.
+  - Keep the UI simple and never repeat information (e.g. do not repeat the active material name in
+    a separate editable row beneath its pill; omit obvious explanatory helper prose and low-value
+    clutter).
+  - Design for small shop-floor touchscreens (`1024–1366` px): generous tap targets, zero horizontal
+    clipping of values or headers, and a full-page top-level tab instead of a cramped modal dialog
+    for multi-column tables.

@@ -657,21 +657,24 @@ describe('Tools page', () => {
       expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).disabled).toBe(false);
       expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).textContent).toBe('CAT40');
 
-      // Edit Height, Bottom Ø, Top Ø, Finish on segment 1 (live updates SVG preview without rebuilding inputs)
-      const hInp = dlg.querySelector('#tool-holder-seg-height') as HTMLInputElement;
-      const bInp = dlg.querySelector('#tool-holder-seg-bottom') as HTMLInputElement;
-      const tInp = dlg.querySelector('#tool-holder-seg-top') as HTMLInputElement;
+      // Edit Height, Bottom Ø, Top Ø via Numpad, and Finish on segment 1 (live updates SVG preview without rebuilding controls)
+      const hBtn = dlg.querySelector('#tool-holder-seg-height') as HTMLButtonElement;
+      const bBtn = dlg.querySelector('#tool-holder-seg-bottom') as HTMLButtonElement;
+      const tBtn = dlg.querySelector('#tool-holder-seg-top') as HTMLButtonElement;
       const fSel = dlg.querySelector('#tool-holder-seg-finish') as HTMLSelectElement;
-      hInp.value = '24';
-      hInp.dispatchEvent(new Event('input'));
-      bInp.value = '30';
-      bInp.dispatchEvent(new Event('input'));
-      tInp.value = '34';
-      tInp.dispatchEvent(new Event('input'));
+      expect(dlg.querySelector('input[type="number"]')).toBeNull();
+      hBtn.click();
+      expect(numpadCalls().at(-1)![0]).toBe(NumpadType.FLOAT);
+      numpadCalls().at(-1)![2]('24');
+      bBtn.click();
+      numpadCalls().at(-1)![2]('30');
+      tBtn.click();
+      numpadCalls().at(-1)![2]('34');
       fSel.value = 'knurled';
       fSel.dispatchEvent(new Event('change'));
-      // Same input elements remain mounted (no focus loss during live editing)
-      expect(dlg.querySelector('#tool-holder-seg-height')).toBe(hInp);
+      // Same button elements remain mounted and updated
+      expect(dlg.querySelector('#tool-holder-seg-height')).toBe(hBtn);
+      expect(hBtn.textContent).toBe('24');
       expect(dlg.querySelector('#tool-holder-preview svg polygon[data-segment="0"]')?.getAttribute('data-finish')).toBe('knurled');
 
       // + Add above inserts directly above selected segment (matching top Ø=34) and selects it
@@ -680,8 +683,8 @@ describe('Tools page', () => {
       expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(5);
       expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBe(polysBeforeAdd + 1);
       expect(dlg.querySelector('#tool-holder-seg-pills button[data-seg-pill="1"]')?.getAttribute('aria-pressed')).toBe('true');
-      expect((dlg.querySelector('#tool-holder-seg-bottom') as HTMLInputElement).value).toBe('34');
-      expect((dlg.querySelector('#tool-holder-seg-top') as HTMLInputElement).value).toBe('34');
+      expect(dlg.querySelector('#tool-holder-seg-bottom')!.textContent).toBe('34');
+      expect(dlg.querySelector('#tool-holder-seg-top')!.textContent).toBe('34');
 
       // Remove deletes selected segment
       (dlg.querySelector('#tool-holder-remove-segment') as HTMLButtonElement).click();
@@ -845,8 +848,8 @@ describe('Tools page', () => {
         expect((dlg.querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('CAT40 ER16A');
         expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).textContent).toBe('CAT40');
         expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(3);
-        expect((dlg.querySelector('#tool-holder-seg-height') as HTMLInputElement).value).toBe('18');
-        expect((dlg.querySelector('#tool-holder-seg-bottom') as HTMLInputElement).value).toBe('28');
+        expect(dlg.querySelector('#tool-holder-seg-height')!.textContent).toBe('18');
+        expect(dlg.querySelector('#tool-holder-seg-bottom')!.textContent).toBe('28');
         expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length)
             .toBe(3 + CAT40_FLANGE_SEGMENTS.length);
         // Auto-saved immediately to tools.json with CAT40 flange (no Save button)

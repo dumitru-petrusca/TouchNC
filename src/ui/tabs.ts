@@ -35,7 +35,7 @@ export interface TabPage {
 let tabs: Map<string, Tab> = new Map()
 let selectedTab = TAB_MANUAL
 
-/** The tabs that need the controller: locked while offline ([R220]). Tools, CAM and Preferences stay usable. */
+/** The tabs that need the controller: locked while offline ([R220]). Tools, FS, CAM and Preferences stay usable. */
 export const MACHINE_TABS = [TAB_MANUAL, TAB_PROGRAM, TAB_SETTINGS, TAB_WIFI];
 let offline = false
 /**

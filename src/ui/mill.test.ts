@@ -36,6 +36,7 @@ jest.mock('./conversational', () => ({
   manualPage: jest.fn(() => ({content: fakeEl('fake-manual'), primaryAction: mockManualAction})),
 }));
 jest.mock('./toolsPage', () => ({toolsPanel: jest.fn(() => fakeEl('fake-tools'))}));
+jest.mock('./conversational/feedsPage', () => ({feedsPanel: jest.fn(() => fakeEl('fake-feeds'))}));
 const mockCamSelect = jest.fn();
 jest.mock('./camPage', () => ({camPage: jest.fn(() => ({content: fakeEl('fake-cam'), onSelect: mockCamSelect}))}));
 jest.mock('../fs/fsdialog', () => ({FSDialog: jest.fn()}));
@@ -242,6 +243,35 @@ describe('Mill UI', () => {
       expect(page.onSelect).toBe(mockCamSelect);
       expect(page.primaryAction).toBeUndefined();
       expect(page.anchor).toBeUndefined();
+    });
+
+    test('[R270] [P1] the FS tab: full-height feeds page, locked while running when connected and editable offline', () => {
+      const offline = jest.spyOn(connection, 'isOffline').mockReturnValue(false);
+      try {
+        const page = new MillUI().feedsTab()!;
+        expect(page.primaryAction).toBeUndefined();
+        expect(page.anchor).toBeUndefined();
+        const tab = page.content;
+        document.body.appendChild(tab);
+        expect(tab.id).toBe('tablettab');
+        expect(tab.style.gridTemplateRows).toBe('minmax(0, 1fr)');
+        expect(tab.children.length).toBe(1);
+        const body = tab.children[0] as HTMLElement;
+        expect(body.id).toBe('fake-feeds');
+        const inner = document.createElement('button');
+        let clicks = 0;
+        inner.onclick = () => clicks++;
+        body.appendChild(inner);
+        setProgramRunning(true);
+        inner.click();
+        expect(clicks).toBe(0);
+        offline.mockReturnValue(true);
+        connectionChannel.sendEvent(false);
+        inner.click();
+        expect(clicks).toBe(1);
+      } finally {
+        offline.mockRestore();
+      }
     });
   });
 });

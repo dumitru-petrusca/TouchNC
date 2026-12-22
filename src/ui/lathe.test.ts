@@ -84,9 +84,10 @@ describe('Lathe UI', () => {
       expect(byId('messages')).not.toBeNull();
     });
 
-    test('the lathe has no program or tools tab', () => {
+    test('the lathe has no program, tools, or feeds tab', () => {
       expect(new LatheUI().programTab()).toBeNull();
       expect(new LatheUI().toolsTab()).toBeNull();
+      expect(new LatheUI().feedsTab()).toBeNull();
     });
 
     test('lathe controls and MDI are locked while a program runs', () => {

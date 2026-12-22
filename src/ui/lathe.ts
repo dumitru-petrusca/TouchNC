@@ -39,6 +39,10 @@ export class LatheUI implements MachineUI {
   toolsTab(): TabPage | null {
     return null;
   }
+
+  feedsTab(): TabPage | null {
+    return null;
+  }
 }
 
 export function latheControls() {

@@ -1,6 +1,7 @@
 import {panel} from './ui';
 import {button} from './button';
 import {css, cssClass} from './commonStyles';
+import {Numpad, NumpadType} from './numpad';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {toolEditingLocked} from './toolAccess';
 import {preferences} from '../config/preferences';
@@ -932,24 +933,28 @@ class ToolHolderDialog {
           lbl.className = fieldLabelClass.name;
           lbl.htmlFor = id;
           lbl.textContent = label;
-          const inp = document.createElement('input');
-          inp.id = id;
-          inp.type = 'number';
-          inp.step = 'any';
-          inp.min = '0.01';
-          inp.className = fieldInputClass.name;
-          inp.value = seg[field];
-          inp.disabled = locked;
-          inp.oninput = () => {
-            seg[field] = inp.value;
-            this.errorMsg = '';
-            this.renderList();
-            this.updateLivePreviewAndError();
-            this.scheduleAutoSave();
+          const btn = document.createElement('button');
+          btn.id = id;
+          btn.type = 'button';
+          btn.className = fieldInputClass.name;
+          btn.textContent = seg[field];
+          btn.disabled = locked;
+          btn.onclick = () => {
+            if (toolEditingLocked() || !this.draft) return;
+            new Numpad(NumpadType.FLOAT, () => seg[field], raw => {
+              if (toolEditingLocked() || !this.draft) return;
+              const trimmed = raw.trim();
+              const x = Number(trimmed);
+              if (!Number.isFinite(x) || x <= 0) return;
+              seg[field] = trimmed;
+              btn.textContent = trimmed;
+              this.errorMsg = '';
+              this.renderList();
+              this.updateLivePreviewAndError();
+              this.flushAutoSave();
+            });
           };
-          inp.onchange = () => this.flushAutoSave();
-          inp.onblur = () => this.flushAutoSave();
-          form.append(lbl, inp);
+          form.append(lbl, btn);
         };
 
         addNumField('tool-holder-seg-height', 'Height', 'heightStr');
@@ -1402,25 +1407,29 @@ const fieldLabelClass = cssClass("toolHoldersFieldLabel", css`
 
 const fieldInputClass = cssClass("toolHoldersFieldInput", css`
   width: 100%;
-  height: 1.9em;
-  padding: 0 7px;
+  height: 40px;
+  padding: 0 10px;
   background: var(--menu-bg);
   color: var(--text);
-  border: 1px solid var(--card-border);
-  border-radius: 4px;
+  border: none;
+  border-radius: 6px;
   font-size: inherit;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  text-align: right;
+  cursor: pointer;
+  touch-action: manipulation;
   box-sizing: border-box;
 `)
 
 const fieldSelectClass = cssClass("toolHoldersFieldSelect", css`
   width: 100%;
-  height: 1.9em;
-  padding: 0 6px;
+  height: 40px;
+  padding: 0 8px;
   background: var(--menu-bg);
   color: var(--text);
-  border: 1px solid var(--card-border);
-  border-radius: 4px;
+  border: none;
+  border-radius: 6px;
   font-size: inherit;
   box-sizing: border-box;
 `)

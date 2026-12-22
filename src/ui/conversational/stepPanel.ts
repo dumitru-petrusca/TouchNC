@@ -55,7 +55,6 @@ import {
   addSetupCopy, applyMachineFeedsToPlan, emptyPlan, MachiningPlan, operationTypeLabel, PlanOperation, PlanTool,
   removeSetup, withStock, } from '../../cam/machiningPlan';
 import {getMachineProfile} from '../../cam/machineProfile';
-import {openMachineDialog} from './machineDialog';
 import {
   CamSetup, CamStock, cloneSetup, describeOrientation, EvaluatedSetup, describeOrigin, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
   MAX_SETUPS, MAX_TILT_DEG, TILT_AXES, tiltDeg, TOO_MANY_SETUPS, UpAxis, Vec3, withIndexWcs,
@@ -166,7 +165,6 @@ export class StepPanel {
   private readonly fileInput: HTMLInputElement
   private readonly openMenu: ReturnType<typeof camFileMenu>
   private readonly moveMenu: ReturnType<typeof camFileMenu>
-  private readonly machineBtn: HTMLButtonElement
   private readonly moveSdBtn: HTMLButtonElement
   private readonly moveLocalBtn: HTMLButtonElement
   private moveTask?: Promise<void>
@@ -412,8 +410,6 @@ export class StepPanel {
     this.moveLocalBtn = move('local', 'Local');
     this.moveMenu = camFileMenu('step-move', 'Move',
         [move('dropbox', 'Dropbox'), this.moveSdBtn, this.moveLocalBtn], openActionBtnClass);
-    this.machineBtn = button('cam-machine-open', 'Machine', 'Configure machine materials and reference feeds & speeds',
-        () => openMachineDialog(this.plan.material), '', openActionBtnClass);
     connectionChannel.register(() => this.syncFileMenus(), 'cam-files');
     toolTableChannel.register(() => this.rebindPlanTools(), 'cam-tool-table');
     machineProfileChannel.register(() => {
@@ -433,7 +429,7 @@ export class StepPanel {
     const rightGroup = panel('', fileBarRightClass, [this.simulateBtn, this.verifyBtn]);
 
     this.fileBar = panel('cam-file-bar', fileBarClass,
-        [this.openMenu.element, this.moveMenu.element, this.machineBtn, rightGroup, this.fileInput]);
+        [this.openMenu.element, this.moveMenu.element, rightGroup, this.fileInput]);
     // Electron asks before closing the window so the plan is saved first ([R143], [C3]).
     getStepFileBridge()?.onFlushBeforeClose?.(() => this.flushBeforeQuit());
 
@@ -2790,15 +2786,14 @@ export class StepPanel {
     if (this.simActive || this.viewer?.isSimulatedStockActive()) {
       this.exitOpSimulation(true);
     }
-    const body = panel('', stockDialogBodyClass);
+    const body = panel('', stockSheetBodyClass);
     let shell!: DialogShell;
     shell = new DialogShell({
-      title: 'Stock',
       body,
       contentId: 'cam-stock-dialog',
-      contentCss: stockDialogClass,
+      contentCss: stockSheetDialogClass,
       modalCss: stockDialogModalClass,
-      actions: [dialogButton('cam-stock-dialog-close', 'Close', () => shell.close())],
+      actions: [dialogButton('cam-stock-dialog-close', 'Done', () => shell.close(), 'primary', 'Close')],
       onClosed: () => {
         if (this.stockDialog?.shell === shell) {
           this.stockDialog = undefined;
@@ -2826,24 +2821,67 @@ export class StepPanel {
     const toDisp = (mm: number) => Number((inches ? mm / 25.4 : mm).toFixed(inches ? 4 : 2));
     const fromDisp = (v: number) => inches ? v * 25.4 : v;
 
-    const boxBtn = button('cam-stock-box', 'Box', 'Rectangular box stock', () => this.mutateStock(st => {
-      st.shape = 'box';
-    }), '', setupSegBtnClass);
-    setToggled(boxBtn, stock.shape == 'box');
-    const cylBtn = button('cam-stock-cylinder', 'Cylinder', 'Cylindrical stock', () => this.mutateStock(st => {
-      st.shape = 'cylinder';
-    }), '', setupSegBtnClass);
-    setToggled(cylBtn, stock.shape == 'cylinder');
-    const tubeBtn = button('cam-stock-tube', 'Tube', 'Hollow tube stock', () => this.mutateStock(st => {
-      st.shape = 'tube';
-    }), '', setupSegBtnClass);
-    setToggled(tubeBtn, stock.shape == 'tube');
+    const shapeTile = (id: string, label: string, tip: string, svgBody: string, active: boolean, onClick: () => void) => {
+      const btn = document.createElement('button');
+      btn.id = id;
+      btn.type = 'button';
+      btn.title = tip;
+      btn.className = active ? `${stockShapeTileClass.name} ${stockShapeTileActiveClass.name}` : stockShapeTileClass.name;
+      btn.setAttribute('aria-pressed', String(active));
+      setToggled(btn, active);
+      const iconWrap = document.createElement('span');
+      iconWrap.className = stockShapeIconClass.name;
+      iconWrap.innerHTML = `<svg viewBox="0 0 44 36" width="40" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${svgBody}</svg>`;
+      const lbl = document.createElement('span');
+      lbl.className = stockShapeLabelClass.name;
+      lbl.textContent = label;
+      btn.append(iconWrap, lbl);
+      btn.onclick = onClick;
+      return btn;
+    };
 
-    const autoBtn = button('cam-stock-auto', 'Auto', 'Size from model bounds plus margins', () => this.mutateStock(st => {
+    const boxBtn = shapeTile(
+      'cam-stock-box',
+      'Box',
+      'Rectangular box stock',
+      '<polygon points="22,4 38,11 22,18 6,11" fill="currentColor" fill-opacity="0.14"/><polygon points="6,11 22,18 22,32 6,25" fill="currentColor" fill-opacity="0.06"/><polygon points="38,11 22,18 22,32 38,25" fill="currentColor" fill-opacity="0.22"/>',
+      stock.shape == 'box',
+      () => this.mutateStock(st => { st.shape = 'box'; }),
+    );
+    const cylBtn = shapeTile(
+      'cam-stock-cylinder',
+      'Cylinder',
+      'Cylindrical stock',
+      '<ellipse cx="22" cy="10" rx="14" ry="5.5" fill="currentColor" fill-opacity="0.18"/><path d="M8,10 V26 A14,5.5 0 0,0 36,26 V10" fill="currentColor" fill-opacity="0.09"/>',
+      stock.shape == 'cylinder',
+      () => this.mutateStock(st => { st.shape = 'cylinder'; }),
+    );
+    const tubeBtn = shapeTile(
+      'cam-stock-tube',
+      'Tube',
+      'Hollow tube stock',
+      '<path d="M8,10 V26 A14,5.5 0 0,0 36,26 V10" fill="currentColor" fill-opacity="0.09"/><ellipse cx="22" cy="10" rx="14" ry="5.5" fill="currentColor" fill-opacity="0.18"/><ellipse cx="22" cy="10" rx="6.5" ry="2.6" fill="var(--panel-bg)"/>',
+      stock.shape == 'tube',
+      () => this.mutateStock(st => { st.shape = 'tube'; }),
+    );
+
+    const pillBtn = (id: string, label: string, tip: string, active: boolean, onClick: () => void) => {
+      const b = document.createElement('button');
+      b.id = id;
+      b.type = 'button';
+      b.title = tip;
+      b.textContent = label;
+      b.className = active ? `${stockSegPillClass.name} ${stockSegPillActiveClass.name}` : stockSegPillClass.name;
+      b.setAttribute('aria-pressed', String(active));
+      setToggled(b, active);
+      b.onclick = onClick;
+      return b;
+    };
+
+    const autoBtn = pillBtn('cam-stock-auto', 'Auto', 'Size from model bounds plus margins', stock.mode == 'auto', () => this.mutateStock(st => {
       st.mode = 'auto';
-    }), '', setupSegBtnClass);
-    setToggled(autoBtn, stock.mode == 'auto');
-    const fixedBtn = button('cam-stock-fixed', 'Fixed', 'Fixed stock dimensions', () => this.mutateStock(st => {
+    }));
+    const fixedBtn = pillBtn('cam-stock-fixed', 'Fixed', 'Fixed stock dimensions', stock.mode == 'fixed', () => this.mutateStock(st => {
       st.mode = 'fixed';
       const es = ev.stock;
       if (st.lengthMm == undefined) st.lengthMm = Math.round(es.size[0] * 100) / 100;
@@ -2857,39 +2895,36 @@ export class StepPanel {
         st.innerDiameterMm = Math.round(id * 100) / 100;
       }
       if (st.heightMm == undefined) st.heightMm = Math.round(es.height * 100) / 100;
-    }), '', setupSegBtnClass);
-    setToggled(fixedBtn, stock.mode == 'fixed');
+    }));
 
     const numField = (id: string, label: string, mmVal: number, min: number, onCommit: (mm: number) => void, max = 10000) => {
-      const inp = document.createElement('input');
-      inp.id = id;
-      inp.type = 'number';
-      inp.step = inches ? '0.01' : '0.5';
-      inp.min = String(min);
-      inp.value = String(toDisp(mmVal));
-      inp.className = setupNumInputClass.name;
-      inp.onchange = () => {
-        const raw = Number(inp.value);
-        if (!Number.isFinite(raw)) {
-          inp.value = String(toDisp(mmVal));
-          return;
-        }
-        const mm = fromDisp(raw);
-        if (mm < min || mm > max) {
-          inp.value = String(toDisp(mmVal));
-          return;
-        }
-        onCommit(mm);
+      const btn = document.createElement('button');
+      btn.id = id;
+      btn.type = 'button';
+      btn.className = stockDimTileClass.name;
+      btn.title = `Set ${label} (${unit})`;
+      const lblEl = document.createElement('span');
+      lblEl.className = stockDimLabelClass.name;
+      lblEl.textContent = label;
+      const valEl = document.createElement('span');
+      valEl.className = stockDimValueClass.name;
+      valEl.textContent = `${toDisp(mmVal)} ${unit}`;
+      btn.append(lblEl, valEl);
+      btn.onclick = () => {
+        new Numpad(NumpadType.FLOAT, () => String(toDisp(mmVal)), v => {
+          const raw = Number(v.trim());
+          if (!Number.isFinite(raw)) return;
+          const mm = fromDisp(raw);
+          if (mm < min || mm > max) return;
+          onCommit(mm);
+        });
       };
-      return panel('', setupFieldClass, [
-        panel('', setupFieldLabelClass, `${label} (${unit})`),
-        inp,
-      ]);
+      return btn;
     };
 
     const stockFields: HTMLElement[] = [];
     if (stock.mode == 'auto') {
-      stockFields.push(panel('', setupFields3Class, [
+      stockFields.push(panel('', stockDimGrid3Class, [
         numField('cam-margin-side', 'Sides', stock.marginSideMm, 0, mm => this.mutateStock(st => { st.marginSideMm = mm; })),
         numField('cam-margin-top', 'Top', stock.marginTopMm, 0, mm => this.mutateStock(st => { st.marginTopMm = mm; })),
         numField('cam-margin-bottom', 'Bottom', stock.marginBottomMm, 0, mm => this.mutateStock(st => { st.marginBottomMm = mm; })),
@@ -2897,7 +2932,7 @@ export class StepPanel {
     } else if (stock.shape == 'tube') {
       const outerDia = stock.diameterMm ?? ev.stock.diameter ?? 10;
       const innerDia = stock.innerDiameterMm ?? ev.stock.innerDiameter ?? Math.max(0.1, outerDia / 2);
-      stockFields.push(panel('', setupFields2Class, [
+      stockFields.push(panel('', stockDimGrid2Class, [
         numField('cam-stock-diameter', 'Outer \u00d8', outerDia, 0.2, mm => this.mutateStock(st => {
           st.diameterMm = mm;
           if (st.innerDiameterMm != undefined && st.innerDiameterMm >= mm) {
@@ -2911,13 +2946,13 @@ export class StepPanel {
         numField('cam-margin-top', 'Top +', stock.marginTopMm, 0, mm => this.mutateStock(st => { st.marginTopMm = mm; })),
       ]));
     } else if (stock.shape == 'cylinder') {
-      stockFields.push(panel('', setupFields3Class, [
+      stockFields.push(panel('', stockDimGrid3Class, [
         numField('cam-stock-diameter', 'Diameter', stock.diameterMm ?? ev.stock.diameter ?? 10, 0.1, mm => this.mutateStock(st => { st.diameterMm = mm; })),
         numField('cam-stock-height', 'Height', stock.heightMm ?? ev.stock.height, 0.1, mm => this.mutateStock(st => { st.heightMm = mm; })),
         numField('cam-margin-top', 'Top +', stock.marginTopMm, 0, mm => this.mutateStock(st => { st.marginTopMm = mm; })),
       ]));
     } else {
-      stockFields.push(panel('', setupFields2Class, [
+      stockFields.push(panel('', stockDimGrid2Class, [
         numField('cam-stock-length', 'Length X', stock.lengthMm ?? ev.stock.size[0], 0.1, mm => this.mutateStock(st => { st.lengthMm = mm; })),
         numField('cam-stock-width', 'Width Y', stock.widthMm ?? ev.stock.size[1], 0.1, mm => this.mutateStock(st => { st.widthMm = mm; })),
         numField('cam-stock-height', 'Height Z', stock.heightMm ?? ev.stock.height, 0.1, mm => this.mutateStock(st => { st.heightMm = mm; })),
@@ -2925,7 +2960,7 @@ export class StepPanel {
       ]));
     }
 
-    // Material selector bound to plan.material ([R195], [R271])
+    // Material selector bound to plan.material ([R195], [R271]) — full width, auto-recalculates feeds
     const profile = getMachineProfile();
     const matSelect = document.createElement('select');
     matSelect.id = 'cam-stock-material';
@@ -2955,36 +2990,28 @@ export class StepPanel {
     matSelect.value = matchedOpt ? matchedOpt.value : '';
     matSelect.onchange = () => {
       const nextMat = matSelect.value || undefined;
-      this.setPlan({...this.plan, material: nextMat});
+      let nextPlan: MachiningPlan = {...this.plan, material: nextMat};
+      if (nextPlan.operations.length > 0) {
+        nextPlan = applyMachineFeedsToPlan(nextPlan, getMachineProfile());
+      }
+      this.setPlan(nextPlan);
       this.renderStockDialog();
     };
-    const matRowChildren: HTMLElement[] = [
-      panel('', setupFieldLabelClass, 'Material'),
-      matSelect,
-    ];
-    if (this.plan.operations.length > 0) {
-      const applyFeedsBtn = button(
-          'cam-stock-apply-feeds',
-          'Apply feeds',
-          'Recalculate RPM, feed, stepdown and stepover for all operations using the selected material',
-          () => {
-            const updated = applyMachineFeedsToPlan(this.plan, getMachineProfile());
-            this.setPlan(updated);
-            messages.info(`Updated feeds & speeds for ${this.plan.operations.length} operation(s) (${updated.material ?? profile.materials[0]?.name ?? 'default'}).`);
-          },
-          '',
-          setupSmallBtnClass,
-      );
-      matRowChildren.push(applyFeedsBtn);
-    }
+
+    const headerRow = panel('', stockHeaderRowClass, [
+      panel('', stockHeaderTitleClass, 'Stock'),
+      panel('', stockSizeBadgeClass, formatStockSize(ev, inches)),
+    ]);
 
     dlg.body.replaceChildren(
-      panel('cam-setup-stock', setupSectionClass, [
-        panel('', stockMaterialRowClass, matRowChildren),
-        panel('', hintTextClass, 'Shared by all setups; each setup turns and zeroes it.'),
-        kvRow('Size', formatStockSize(ev, inches)),
-        panel('', setupSeg3Class, [boxBtn, cylBtn, tubeBtn]),
-        panel('', setupSeg2Class, [autoBtn, fixedBtn]),
+      panel('cam-setup-stock', stockSheetSectionClass, [
+        headerRow,
+        panel('', stockMaterialRowClass, [
+          panel('', stockFieldLabelClass, 'Material'),
+          matSelect,
+        ]),
+        panel('', stockShapeGridClass, [boxBtn, cylBtn, tubeBtn]),
+        panel('', stockSegTrackClass, [autoBtn, fixedBtn]),
         ...stockFields,
       ]),
     );
@@ -3071,31 +3098,30 @@ export class StepPanel {
       onCommit: (mm: number | undefined) => void,
       opts: { allowEmpty?: boolean, placeholder?: string } = {},
     ) => {
-      const inp = document.createElement('input');
-      inp.id = id;
-      inp.type = 'number';
-      inp.step = inches ? '0.01' : '0.5';
-      inp.min = '0';
-      if (opts.placeholder) inp.placeholder = opts.placeholder;
-      inp.value = mmVal != undefined ? String(toDisp(mmVal)) : '';
-      inp.className = setupNumInputClass.name;
-      inp.onchange = () => {
-        const trimmed = inp.value.trim();
-        if (trimmed == '' && opts.allowEmpty) {
-          onCommit(undefined);
-          return;
-        }
-        const raw = Number(trimmed);
-        if (!Number.isFinite(raw) || raw <= 0) {
-          this.workholdingError = `${label} must be greater than 0.`;
-          this.renderWorkholdingDialog();
-          return;
-        }
-        onCommit(fromDisp(raw));
+      const btn = document.createElement('button');
+      btn.id = id;
+      btn.type = 'button';
+      btn.className = setupNumInputClass.name;
+      btn.textContent = mmVal != undefined ? String(toDisp(mmVal)) : (opts.placeholder ?? '\u2014');
+      btn.onclick = () => {
+        new Numpad(NumpadType.FLOAT, () => mmVal != undefined ? String(toDisp(mmVal)) : '', v => {
+          const trimmed = v.trim();
+          if (opts.allowEmpty && (trimmed == '' || Number(trimmed) === 0)) {
+            onCommit(undefined);
+            return;
+          }
+          const raw = Number(trimmed);
+          if (!Number.isFinite(raw) || raw <= 0) {
+            this.workholdingError = `${label} must be greater than 0.`;
+            this.renderWorkholdingDialog();
+            return;
+          }
+          onCommit(fromDisp(raw));
+        });
       };
       return panel('', setupFieldClass, [
         panel('', setupFieldLabelClass, `${label} (${unit})`),
-        inp,
+        btn,
       ]);
     };
 
@@ -3260,29 +3286,30 @@ export class StepPanel {
             `Align part flush with ${posLabel.toLowerCase()} edge of jaws`, () => setOffset(posOffset), '', setupSegBtnClass);
         setToggled(posBtn, Math.abs(edgeShift) >= 0.05 && Math.abs(curOffset - posOffset) < 0.05);
 
-        const offsetInp = document.createElement('input');
-        offsetInp.id = 'cam-holding-jaw-offset';
-        offsetInp.type = 'number';
-        offsetInp.step = inches ? '0.01' : '1';
-        offsetInp.value = String(toDisp(curOffset));
-        offsetInp.className = setupNumInputClass.name;
-        offsetInp.onchange = () => {
-          const trimmed = offsetInp.value.trim();
-          if (trimmed == '') {
-            setOffset(0);
-            return;
-          }
-          const raw = Number(trimmed);
-          if (!Number.isFinite(raw)) {
-            this.workholdingError = 'Part offset must be a number.';
-            this.renderWorkholdingDialog();
-            return;
-          }
-          setOffset(fromDisp(raw));
+        const offsetBtn = document.createElement('button');
+        offsetBtn.id = 'cam-holding-jaw-offset';
+        offsetBtn.type = 'button';
+        offsetBtn.textContent = String(toDisp(curOffset));
+        offsetBtn.className = setupNumInputClass.name;
+        offsetBtn.onclick = () => {
+          new Numpad(NumpadType.FLOAT, () => String(toDisp(curOffset)), v => {
+            const trimmed = v.trim();
+            if (trimmed == '') {
+              setOffset(0);
+              return;
+            }
+            const raw = Number(trimmed);
+            if (!Number.isFinite(raw)) {
+              this.workholdingError = 'Part offset must be a number.';
+              this.renderWorkholdingDialog();
+              return;
+            }
+            setOffset(fromDisp(raw));
+          });
         };
         const offsetField = panel('', setupFieldClass, [
           panel('', setupFieldLabelClass, `Part offset (${unit})`),
-          offsetInp,
+          offsetBtn,
         ]);
 
         holdingControls.push(
@@ -5764,36 +5791,228 @@ const setupFieldLabelClass = cssClass("camSetupFieldLabel", css`
   color: var(--muted);
 `)
 
+const stockSheetDialogClass = cssClass("camStockSheetDialog", css`
+  width: min(92vw, 440px);
+  padding: 18px 20px 16px;
+  gap: 14px;
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+`)
+
+cssClass("camStockSheetDialog .dialogFooter", css`
+  border-top: none;
+  padding-top: 2px;
+`)
+
+cssClass("camStockSheetDialog .dialogPrimaryBtn", css`
+  border-radius: 8px;
+  min-width: 96px;
+  height: 42px;
+`)
+
+const stockSheetBodyClass = cssClass("camStockSheetBody", css`
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  max-height: 78vh;
+  overflow-y: auto;
+`)
+
+const stockSheetSectionClass = cssClass("camStockSheetSection", css`
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+`)
+
+const stockHeaderRowClass = cssClass("camStockHeaderRow", css`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+`)
+
+const stockHeaderTitleClass = cssClass("camStockHeaderTitle", css`
+  font-size: 2.3rem;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -0.01em;
+`)
+
+const stockSizeBadgeClass = cssClass("camStockSizeBadge", css`
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(47, 116, 208, 0.16);
+  color: #6db3ff;
+  font-size: 1.45rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+`)
+
+const stockFieldLabelClass = cssClass("camStockFieldLabel", css`
+  font-size: 1.35rem;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+`)
+
 const stockMaterialRowClass = cssClass("camStockMaterialRow", css`
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 `)
 
 const stockMaterialSelectClass = cssClass("camStockMaterialSelect", css`
   flex: 1;
-  min-width: 120px;
-  height: 2em;
-  padding: 0 8px;
-  background: var(--menu-bg);
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  background: var(--card-bg);
   color: var(--text);
-  border: 1px solid var(--card-border);
-  border-radius: 4px;
-  font-size: var(--text-small);
+  border: none;
+  border-radius: 10px;
+  font-size: 1.65rem;
+  font-weight: 600;
   box-sizing: border-box;
+  cursor: pointer;
+`)
+
+const stockShapeGridClass = cssClass("camStockShapeGrid", css`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+`)
+
+const stockShapeTileClass = cssClass("camStockShapeTile", css`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 8px 10px;
+  border-radius: 12px;
+  border: 2px solid transparent;
+  background: var(--card-bg);
+  color: var(--muted);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+`)
+
+const stockShapeTileActiveClass = cssClass("camStockShapeTileActive", css`
+  border-color: #2f74d0;
+  background: rgba(47, 116, 208, 0.16);
+  color: var(--text);
+  box-shadow: 0 0 0 1px rgba(47, 116, 208, 0.25);
+`)
+
+const stockShapeIconClass = cssClass("camStockShapeIcon", css`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+`)
+
+const stockShapeLabelClass = cssClass("camStockShapeLabel", css`
+  font-size: 1.45rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+`)
+
+const stockSegTrackClass = cssClass("camStockSegTrack", css`
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--card-bg);
+`)
+
+const stockSegPillClass = cssClass("camStockSegPill", css`
+  height: 38px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.5rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+`)
+
+const stockSegPillActiveClass = cssClass("camStockSegPillActive", css`
+  background: #2f74d0;
+  color: #ffffff;
+  box-shadow: none;
+`)
+
+const stockDimGrid2Class = cssClass("camStockDimGrid2", css`
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+`)
+
+const stockDimGrid3Class = cssClass("camStockDimGrid3", css`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+`)
+
+const stockDimTileClass = cssClass("camStockDimTile", css`
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  min-height: 62px;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 10px;
+  background: var(--card-bg);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-sizing: border-box;
+`)
+
+cssClass("camStockDimTile:hover", css`
+  background: var(--menu-hover);
+`)
+
+const stockDimLabelClass = cssClass("camStockDimLabel", css`
+  font-size: 1.1rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  white-space: nowrap;
+`)
+
+const stockDimValueClass = cssClass("camStockDimValue", css`
+  font-size: 1.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  white-space: nowrap;
 `)
 
 const setupNumInputClass = cssClass("camSetupNumInput", css`
   width: 100%;
   box-sizing: border-box;
-  height: 30px;
-  padding: 0 6px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  background: var(--input-bg, var(--card-bg));
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: none;
+  background: var(--card-bg);
   color: var(--text);
-  font-size: 1.35rem;
+  font-size: 1.55rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  text-align: right;
+  cursor: pointer;
+  touch-action: manipulation;
 `)
 
 /** Bottom (work Z) of the drawn starting stock: the in-process solid's lowest point, else the placed stock's ([R191]). */
