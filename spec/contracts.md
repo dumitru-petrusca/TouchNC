@@ -43,6 +43,9 @@
       ```json
       {"files":[{"name":"jobs","size":"-1"},{"name":"part.nc","size":"7823"}],"path":"/","total":"3.72 GB","used":"1.10 MB","status":"Ok"}
       ```
+  - SD job moves ([R267]) check listings and uncached contents before mutations and reread both
+    destination files. The SD API offers no atomic no-overwrite or conditional delete; concurrent
+    external changes between requests cannot be excluded.
   - WebSocket: `ws://<host>:<port>` with subprotocol `arduino`.
     - UTF-8 text frames: `CURRENT_ID:<id>` and `PING:<id>` (refresh watchdog and update {pageId}).
     - Binary `ArrayBuffer` lines (`\n`-delimited):
@@ -104,12 +107,16 @@
     renames it over the target and returns `{ok, path, diverted}` or `{ok: false, error}`.
     `writeStep(stepPath, bytes, expected)` (IPC `cam:write-step`, [R252]) writes only a registered
     STEP path or its `<stem> (conflicted copy).<ext>`, with the same guard and atomic write, and
-    only bytes equal to the file as read apart from the edit block. There is no other file-write
-    IPC. A registered path survives in the session metadata, with the STEP file's last known
+    only bytes equal to the file as read apart from the edit block. For [R267], `createLocalJob`
+    (`cam:create-local-job`) uses a native folder picker, exclusively creates and verifies the STEP
+    and plan, then grants the new STEP. `removeLocalJob` (`cam:remove-local-job`) requires native
+    confirmation and checks granted source paths and original content before deletion. No general
+    file-write or delete IPC is exposed. A registered path survives in the session metadata, with the STEP file's last known
     content hash and pending save (`stepKnown`, `stepPending`, [R252]) (`cam:save-session` keeps a local `sourcePath` and `planPath` only when registered;
     `cam:load-session` registers it again). On window close the main process sends
     `cam:flush-before-close` and closes on `cam:close-flushed` or after `15 s`. The session metadata
-    also keeps a `dropbox` source's path and `rev` ([R177]). `window.open` of the Dropbox authorize
+    also keeps a `dropbox` source's path and `rev` ([R177]) and an SD source's `sdOrigin` to guard
+    cleanup after restoration ([R267]). `window.open` of the Dropbox authorize
     page opens the system browser instead of an app window ([R174]). The Electron session grants
     audio-only `media` permissions (calling `systemPreferences.askForMediaAccess('microphone')` on
     macOS) for CAM dictation ([R264]) and `fullscreen` requests, denying other permission requests.
@@ -181,5 +188,8 @@
     `Dropbox-API-Result`); `files/upload` (`application/octet-stream`, single request up to
     `150 MB`) with `mode: {".tag": "update", "update": <rev>}` (`{".tag": "add"}` without a rev), `autorename: true`, `mute: true`,
     `strict_conflict: true`; a returned `path_display` other than the target means a rev conflict.
+  - Job moves ([R267]) use `add` with `autorename: false` and `strict_conflict: true`, verify
+    downloaded bytes and revisions, and remove unchanged originals via `files/delete_v2` with
+    `path` and `parent_rev`.
   - Every call sends `Authorization: Bearer <access token>`. The app needs scopes
     `files.metadata.read`, `files.content.read`, `files.content.write`.

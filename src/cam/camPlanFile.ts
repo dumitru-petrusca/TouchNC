@@ -115,6 +115,7 @@ export class PlanFileSaver {
   private divertNotified = false
   private failing = false
   private disposed = false
+  private paused = false
 
   /**
    * @param target where the plan file is saved
@@ -169,7 +170,27 @@ export class PlanFileSaver {
     }
   }
 
+  /** Freeze an original during Move. Finish any write already sent, but never start a queued
+   * write after a successful handoff (it could recreate a just-deleted file). [R267] */
+  async pauseForMove(): Promise<void> {
+    this.paused = true;
+    clearTimeout(this.timer);
+    await this.inFlight;
+  }
+
+  finishMove(switched: boolean) {
+    if (switched) {
+      this.stopWaiting();
+      this.dispose();
+      return;
+    }
+    this.paused = false;
+    if (this.waitingReason) void this.flush(this.waitingReason);
+    else if (this.pending && this.currentTarget.kind != 'sd') this.schedule(this.debounceMs);
+  }
+
   private schedule(ms: number) {
+    if (this.paused) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = undefined;
@@ -183,6 +204,7 @@ export class PlanFileSaver {
    * written (else, except at quit, it waits for a state that allows it).
    */
   flush(reason: FlushReason): Promise<void> {
+    if (this.paused) return Promise.resolve();
     if (reason != 'debounce') {
       clearTimeout(this.timer);
       this.timer = undefined;
@@ -230,7 +252,7 @@ export class PlanFileSaver {
     this.waitingReason = reason;
     if (this.unsubscribe) return;
     this.unsubscribe = this.io.onControllerState(() => {
-      if (this.waitingReason && this.io.controllerWritable() && !this.inFlight) {
+      if (!this.paused && this.waitingReason && this.io.controllerWritable() && !this.inFlight) {
         const r = this.waitingReason;
         this.stopWaiting();
         void this.flush(r);

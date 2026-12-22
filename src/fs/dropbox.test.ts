@@ -193,6 +193,36 @@ describe('Dropbox client (dropbox.ts)', () => {
         .toEqual({path: '/CAM/Body (conflicted copy).STEP', name: 'Body (conflicted copy).STEP', rev: '0003', conflict: true});
   });
 
+  test('[E224] [R267] [C8] Move creates without renaming and deletes only by revision', async () => {
+    const path = '/CAM/Body.STEP';
+    const f = fakeFetch(token(), () => json({path_display: path, rev: '002'}),
+        () => json({error_summary: 'path/conflict/file/'}, 409), () => json({metadata: {path_display: path}}));
+    const c = new DropboxClient(config(), f.fn);
+    const bytes = new Uint8Array([1, 2]);
+    const allowed = () => true;
+    expect(await c.createFile(path, bytes, allowed)).toBe('002');
+    expect(JSON.parse(f.calls[1].init.headers!['Dropbox-API-Arg'])).toEqual({
+      path, mode: {'.tag': 'add'}, autorename: false, mute: true, strict_conflict: true,
+    });
+    await expect(c.createFile(path, bytes, allowed)).rejects.toMatchObject({status: 409});
+    await expect(c.deleteFile(path, '', allowed)).rejects.toThrow();
+    await c.deleteFile(path, '002', allowed);
+    expect(f.calls[3].url).toBe('https://api.dropboxapi.com/2/files/delete_v2');
+    expect(JSON.parse(String(f.calls[3].init.body))).toEqual({path, parent_rev: '002'});
+  });
+
+  test('[R267] [I1] [C8] Move rechecks the lock after token refresh and before each mutation', async () => {
+    let allowed = true;
+    const f = fakeFetch(token(), () => json({}, 401), () => {
+      allowed = false;
+      return json({access_token: 'new'});
+    });
+    const c = new DropboxClient(config(), f.fn);
+    await expect(c.deleteFile('/Body.STEP', '002', () => allowed)).rejects.toThrow('no longer allowed');
+    await expect(c.createFile('/Body.STEP', new Uint8Array([1]), () => allowed)).rejects.toThrow('no longer allowed');
+    expect(f.calls).toHaveLength(3);
+  });
+
   test('[R177] [C8] get_metadata: not_found is undefined; other HTTP errors are thrown with their summary', async () => {
     const f = fakeFetch(
         token(),

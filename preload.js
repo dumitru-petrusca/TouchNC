@@ -43,6 +43,9 @@ contextBridge.exposeInMainWorld('touchncCam', {
   writePlan: (path, text, expected) => ipcRenderer.invoke('cam:write-plan', {path, text, expected}),
   // The granted STEP file itself, only for its model edit block ([R252]).
   writeStep: (path, bytes, expected) => ipcRenderer.invoke('cam:write-step', {path, bytes, expected}),
+  // Move a verified STEP/plan pair ([R267]); the main process owns both native dialogs.
+  createLocalJob: (req) => ipcRenderer.invoke('cam:create-local-job', req),
+  removeLocalJob: (req) => ipcRenderer.invoke('cam:remove-local-job', req),
   onFlushBeforeClose: (handler) => {
     flushBeforeClose = typeof handler == 'function' ? handler : undefined;
   },

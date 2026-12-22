@@ -1,8 +1,8 @@
 /**
  * Dropbox API v2 client ([R174]–[R177], [C8]) with plain `fetch`: OAuth 2 PKCE without a redirect
  * URI (works from Electron and from `http://<esp32-ip>`), list_folder, get_metadata, download and
- * rev-checked upload. The refresh token is kept in the preferences; access tokens live only in
- * memory and are refreshed on demand (and once more after a 401).
+ * rev-checked upload and deletion. The refresh token is kept in the preferences; access tokens
+ * live only in memory and are refreshed on demand (and once more after a 401).
  */
 
 export const DROPBOX_AUTHORIZE_URL = 'https://www.dropbox.com/oauth2/authorize';
@@ -288,10 +288,32 @@ export class DropboxClient {
    * conflict ([R176]). Without a rev the file is added (never overwritten).
    */
   async upload(path: string, bytes: Uint8Array, rev?: string, signal?: AbortSignal): Promise<DropboxUploadResult> {
+    const e = await this.write(path, bytes, {autorename: true, rev, signal});
+    const savedPath = e.path || path;
+    return {path: savedPath, name: e.name || dropboxBaseName(savedPath), rev: e.rev ?? '', conflict: savedPath.toLowerCase() != path.toLowerCase()};
+  }
+
+  /** Move never accepts a renamed copy, even if a competing write wins the race ([R267]). */
+  async createFile(path: string, bytes: Uint8Array, allowed: () => boolean): Promise<string> {
+    const saved = await this.write(path, bytes, {autorename: false, allowed});
+    if (saved.path !== path || !saved.rev) throw new DropboxError(`Cannot verify Dropbox upload: ${path}`);
+    return saved.rev;
+  }
+
+  /** Never send an unconditional delete, including when a revision was unavailable ([R267]). */
+  async deleteFile(path: string, rev: string, allowed: () => boolean): Promise<void> {
+    if (!rev) throw new DropboxError(`Unknown Dropbox revision: ${path}`);
+    await this.rpc('files/delete_v2', {path, parent_rev: rev}, undefined, allowed);
+  }
+
+  private async write(path: string, bytes: Uint8Array, options: {
+    autorename: boolean, rev?: string, signal?: AbortSignal, allowed?: () => boolean
+  }): Promise<DropboxEntry> {
+    const {rev, autorename, signal, allowed} = options;
     const arg = {
       path,
       mode: rev ? {'.tag': 'update', update: rev} : {'.tag': 'add'},
-      autorename: true,
+      autorename,
       mute: true,
       strict_conflict: true,
     };
@@ -300,25 +322,25 @@ export class DropboxClient {
       headers: {'Dropbox-API-Arg': headerJson(arg), 'Content-Type': 'application/octet-stream'},
       body: bytes as BodyInit,
       signal,
-    }));
-    const e = toEntry({...(await res.json()), '.tag': 'file'});
-    const savedPath = e.path || path;
-    return {path: savedPath, name: e.name || dropboxBaseName(savedPath), rev: e.rev ?? '', conflict: savedPath.toLowerCase() != path.toLowerCase()};
+    }), allowed);
+    return toEntry({...(await res.json()), '.tag': 'file'});
   }
 
-  private rpc(endpoint: string, body: unknown, signal?: AbortSignal): Promise<any> {
+  private rpc(endpoint: string, body: unknown, signal?: AbortSignal, allowed?: () => boolean): Promise<any> {
     return this.call(`${DROPBOX_API_URL}/${endpoint}`, () => ({
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(body),
       signal,
-    })).then(res => res.json());
+    }), allowed).then(res => res.json());
   }
 
   /** One authorized request; on a 401 the access token is refreshed and the request sent once more. */
-  private async call(url: string, init: () => RequestInit): Promise<Response> {
+  private async call(url: string, init: () => RequestInit, allowed?: () => boolean): Promise<Response> {
     for (let attempt = 0; ; attempt++) {
       const token = await this.token(attempt > 0);
+      // A lock may have engaged during token refresh, including on retry.
+      if (allowed && !allowed()) throw new DropboxError('Move no longer allowed');
       const req = init();
       const res = await this.fetchFn(url, {...req, headers: {...(req.headers as Record<string, string>), Authorization: `Bearer ${token}`}});
       if (res.ok) return res;

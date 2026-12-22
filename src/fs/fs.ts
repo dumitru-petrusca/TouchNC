@@ -245,23 +245,32 @@ export async function readSdFile(path: string, signal?: AbortSignal): Promise<Ui
 export async function replaceSdFile(path: string, bytes: Uint8Array, signal?: AbortSignal): Promise<void> {
   const {dir, name} = splitSdPath(path);
   const tmpName = `${name}.tmp`;
-  const file = new File([bytes as BlobPart], tmpName, {type: 'application/octet-stream'});
+  await uploadSdFile(dir + tmpName, bytes, signal);
+  if (signal?.aborted) throw new Error('aborted');
+  // A missing original (first save) only makes the delete report an error;
+  // any other delete failure makes the rename fail, which is reported.
+  await sdFileCommand(dir, 'delete', name);
+  checkFileStatus(await sdFileCommand(dir, 'rename', tmpName, name), 'rename failed');
+}
+
+/** Single binary multipart upload ([R76]); the caller must guard against overwrites. */
+export async function uploadSdFile(path: string, bytes: Uint8Array, signal?: AbortSignal): Promise<void> {
+  const {dir, name} = splitSdPath(path);
+  const file = new File([bytes as BlobPart], name, {type: 'application/octet-stream'});
   const form = new FormData();
   form.append('path', dir);
-  form.append(dir + tmpName + 'S', String(file.size));
-  form.append('myfile[]', file, dir + tmpName);
+  form.append(dir + name + 'S', String(file.size));
+  form.append('myfile[]', file, dir + name);
   const up = await fetch(serverUrl('/upload'), {method: 'POST', body: form, signal});
   if (!up.ok) throw new Error(`upload failed: HTTP ${up.status}`);
   checkFileStatus(await up.text(), 'upload failed');
-  if (signal?.aborted) throw new Error('aborted');
-  const cmd = async (action: string, filename: string, extra = '') => {
-    const url = `/upload?action=${action}&filename=${encodeURIComponent(filename)}&path=${encodeURIComponent(dir)}${extra}`;
-    const res = await fetch(serverUrl(url), {cache: 'no-store'});
-    if (!res.ok) throw new Error(`${action} failed: HTTP ${res.status}`);
-    return res.text();
-  };
-  // a missing original (first save of a plan file) only makes the delete report an error;
-  // any other delete failure makes the rename fail, which is reported
-  await cmd('delete', name);
-  checkFileStatus(await cmd('rename', tmpName, `&newname=${encodeURIComponent(name)}`), 'rename failed');
+}
+
+/** Uncached ESP3D file command. Status handling depends on the operation ([C1]). */
+export async function sdFileCommand(dir: string, action: 'list' | 'delete' | 'rename', filename: string, newName?: string) {
+  const extra = newName ? `&newname=${encodeURIComponent(newName)}` : '';
+  const url = `/upload?action=${action}&filename=${encodeURIComponent(filename)}&path=${encodeURIComponent(dir)}${extra}`;
+  const res = await fetch(serverUrl(url), {cache: 'no-store'});
+  if (!res.ok) throw new Error(`${action} failed: HTTP ${res.status}`);
+  return res.text();
 }

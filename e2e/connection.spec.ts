@@ -4,7 +4,7 @@ test.describe('connection and status', () => {
   test('[F1] [E223] [R32] [R13] the sidebar logo toggles the active tab menu and Status opens diagnostics', async ({ui, sim}) => {
     const logo = ui.locator('.logoTile');
     const menu = ui.locator('#dropdownmenu-content');
-    for (const tab of ['Manual', 'Program', 'Tools']) {
+    for (const tab of ['Manual', 'Program', 'Tools', 'CAM', 'Settings', 'WiFi', 'Preferences']) {
       await ui.locator(`#${tab}`).click();
       await expect(ui.locator('#dropdown-menu-button')).toHaveCount(0);
       await expect(menu).toBeHidden();
@@ -39,6 +39,9 @@ test.describe('connection and status', () => {
     await ui.locator('#status-close').click();
     await ui.locator('#CAM').click();
     await logo.click();
+    await expect(menu).toBeVisible();
+    await expect(ui.locator('#status-dialog')).toHaveCount(0);
+    await menu.locator('#Status').click();
     await expect(ui.locator('#status-dialog')).toBeVisible();
     await expect(menu).toBeHidden();
   });
@@ -109,7 +112,11 @@ test.describe('connection and status', () => {
     // no connection dialog: the machine tabs lock and the CAM tab is shown
     await expect(ui.locator('#Manual')).toBeDisabled();
     await expect(ui.locator('#Manual')).toHaveAttribute('title', 'Not connected to FluidNC');
-    await expect(ui.locator('#step-open-local')).toBeVisible();
+    await expect(ui.locator('#step-open')).toBeVisible();
+    await ui.locator('.logoTile').click();
+    await expect(ui.locator('#dropdownmenu-content #Homing')).toBeDisabled();
+    await expect(ui.locator('#dropdownmenu-content #Calculator')).toBeEnabled();
+    await ui.locator('.logoTile').click();
     await expect(ui.locator('#CAM')).toBeEnabled();
     await expect.poll(() => sim.log).toContain('Simulated restart');
     // the UI comes back on its own and shows live positions again

@@ -3,7 +3,8 @@ jest.mock('./dropbox', () => ({
   createPkcePair: jest.fn(async () => ({verifier: 'VERIFIER', challenge: 'CHALLENGE'})),
 }));
 
-import {connectDropbox, DropboxDialog} from './dropboxdialog';
+import {connectDropbox, dropbox, DropboxDialog} from './dropboxdialog';
+import {pickDropboxFolder} from './dropboxJob';
 import {dropboxAccountRow} from './dropboxAccount';
 import {DropboxClient, DropboxEntry} from './dropbox';
 import {preferences} from '../config/preferences';
@@ -73,6 +74,43 @@ describe('Dropbox dialog (dropboxdialog.ts)', () => {
     b.click();
     expect(picked).toEqual([file('b.STP')]);
     expect(document.getElementById('dropbox-dialog')).toBeNull();
+  });
+
+  test('[E224] [R267] [U82] Move shows only folders and confirms the current folder explicitly, including root', async () => {
+    jest.spyOn(dropbox, 'connected').mockReturnValue(true);
+    jest.spyOn(dropbox, 'listFolder').mockImplementation(async path => path ? [] : [file('a.step'), folder('CAM')]);
+    const move = () => document.querySelector<HTMLButtonElement>('#dropbox-move-here')!;
+    const picked = pickDropboxFolder();
+    expect(move().disabled).toBe(true);
+    await flush();
+    expect(rows()).toEqual(['CAMFolder']);
+    document.querySelector<HTMLElement>('#dropbox-files > div > div')!.click();
+    expect(move().disabled).toBe(true);
+    await flush();
+    expect(move().textContent).toBe('Move here');
+    move().click();
+    expect(await picked).toBe('/CAM');
+    expect(document.getElementById('dropbox-dialog')).toBeNull();
+
+    const root = pickDropboxFolder();
+    await flush();
+    move().click();
+    expect(await root).toBe('');
+  });
+
+  test('[R267] [U82] failed listings and disconnection disable Move; dismissal is not a root selection', async () => {
+    const connected = jest.spyOn(dropbox, 'connected').mockReturnValue(true);
+    jest.spyOn(dropbox, 'listFolder').mockRejectedValue(new Error('offline'));
+    const failed = pickDropboxFolder();
+    await flush();
+    expect(document.querySelector<HTMLButtonElement>('#dropbox-move-here')!.disabled).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+    expect(await failed).toBeUndefined();
+    connected.mockReturnValue(false);
+    const offline = pickDropboxFolder();
+    expect(document.querySelector<HTMLButtonElement>('#dropbox-move-here')!.disabled).toBe(true);
+    document.getElementById('dropbox-close')!.click();
+    expect(await offline).toBeUndefined();
   });
 
   test('[R175] a listing error says so', async () => {

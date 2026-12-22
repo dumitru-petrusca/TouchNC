@@ -122,35 +122,6 @@ describe('tabs', () => {
     expect(menu.children.length).toBe(3);
   });
 
-  test('[E223] [R32] [R13] the logo toggles one menu, closed on tab selection and absent on Settings', () => {
-    const {m, menu} = setup();
-    m.StatusDialog.mockClear();
-    const logo = menu.querySelector<HTMLButtonElement>('.logoTile')!;
-    const dropdown = menu.querySelector<HTMLElement>('#dropdownmenu-content')!;
-    for (const tab of ['Manual', 'Program', 'Manual']) {
-      m.selectTab(tab);
-      expect(menu.querySelectorAll('.menu')).toHaveLength(1);
-      expect(dropdown.style.display).toBe('none');
-      expect(logo.getAttribute('aria-expanded')).toBe('false');
-      logo.querySelector('span')!.click();
-      expect(dropdown.style.display).toBe('block');
-      expect(logo.getAttribute('aria-expanded')).toBe('true');
-      logo.click();
-      expect(dropdown.style.display).toBe('none');
-      expect(logo.getAttribute('aria-expanded')).toBe('false');
-      logo.click();
-    }
-    expect(m.StatusDialog).not.toHaveBeenCalled();
-    m.selectTab('Settings');
-    expect(menu.querySelector('.menu')).toBeNull();
-    expect(logo.hasAttribute('aria-expanded')).toBe(false);
-    logo.click();
-    expect(m.StatusDialog).toHaveBeenCalledTimes(1);
-    m.selectTab('Manual');
-    expect(menu.querySelector('.menu')).toBe(dropdown);
-    expect(dropdown.style.display).toBe('none');
-  });
-
   test('selectTab swaps the displayed content, highlights the selected button and fires events', () => {
     const {m, app, events, onProgram} = setup();
     expect(m.getSelectedTab()).toBe('Manual');
@@ -224,7 +195,7 @@ describe('tabs', () => {
   });
 });
 
-describe('offline tab lock ([R220])', () => {
+describe('mill and lathe sidebar', () => {
   afterEach(() => {
     document.body.innerHTML = '';
   });
@@ -244,6 +215,28 @@ describe('offline tab lock ([R220])', () => {
   }
   const btn = (id: string) => document.getElementById(id) as HTMLButtonElement;
   const machineTabs = ['Manual', 'Program', 'Settings', 'WiFi'];
+
+  test.each(['mill', 'lathe'])('[E223] [R32] [R13] on every %s tab the same logo toggles one menu, never Status directly', machine => {
+    const m = setupMill(machine === 'lathe');
+    m.StatusDialog.mockClear();
+    const logo = document.querySelector<HTMLButtonElement>('.logoTile')!;
+    const dropdown = document.getElementById('dropdownmenu-content')!;
+    for (const tab of Array.from(document.querySelectorAll('.tabs > button'))) {
+      m.selectTab(tab.id);
+      expect(m.getSelectedTab()).toBe(tab.id);
+      expect(document.querySelectorAll('.menu')).toHaveLength(1);
+      expect(dropdown.style.display).toBe('none');
+      expect(logo.getAttribute('aria-expanded')).toBe('false');
+      logo.querySelector('span')!.click();
+      expect(dropdown.style.display).toBe('block');
+      expect(logo.getAttribute('aria-expanded')).toBe('true');
+      logo.click();
+      expect(dropdown.style.display).toBe('none');
+      expect(logo.getAttribute('aria-expanded')).toBe('false');
+      logo.click(); // leave it open to check that switching tabs dismisses it
+    }
+    expect(m.StatusDialog).not.toHaveBeenCalled();
+  });
 
   test('[E167] [R220] offline at startup: CAM is shown, machine tabs are locked; on connect the Default Tab follows', () => {
     const m = setupMill();

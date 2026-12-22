@@ -448,3 +448,22 @@ describe('saving the plan file next to the STEP file (camPlanFile.ts)', () => {
     expect(planFileCjs.conflictedCopyPath('/a/b/Body.touchnc')).toBe('/a/b/Body (conflicted copy).touchnc');
   });
 });
+
+test('[E224] [R267] moving pauses pending saves and never recreates the old file after switching', async () => {
+  const w = world();
+  const saver = new PlanFileSaver(w.io, {kind: 'local', path: '/Body.touchnc'}, 'Body.touchnc', {known: ''});
+  saver.changed(() => plan(1));
+  await saver.pauseForMove();
+  jest.advanceTimersByTime(3000);
+  await saver.flush('close');
+  expect(w.localWrites).toHaveLength(0);
+  saver.finishMove(false);
+  jest.advanceTimersByTime(2000);
+  await flushPromises();
+  expect(w.localWrites).toHaveLength(1);
+  saver.changed(() => plan(2));
+  await saver.pauseForMove();
+  saver.finishMove(true);
+  await saver.flush('quit');
+  expect(w.localWrites).toHaveLength(1);
+});

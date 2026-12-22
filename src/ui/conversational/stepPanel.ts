@@ -1,3 +1,5 @@
+import {camFileMenu} from './camFileMenu';
+import {createJob, LocalJobBridge, removeOriginalJob} from './camJobMove';
 import {panel} from '../ui';
 import {button} from '../button';
 import {Icon, svgIcon} from '../icons';
@@ -133,14 +135,14 @@ interface ChatTurn {
  * The CAM tab's content ([U61]–[U66], [R96]–[R105]); camPage.ts lays it out:
  *  - Left/center: interactive OpenCascade STEP 3D model viewport with multi-face (cyan) and
  *    multi-edge (orange) selection highlighting.
- *  - Top bar (`fileBar`): Open Local / Open SD / Open Dropbox / Clear.
+ *  - Top bar (`fileBar`): Open and Move menus.
  *  - Right column: `Assistant` (Gemini AI agent with internal
  *    geometry, measurement, selection, and viewport tools) and `Inspect` (model, face/edge, parts).
  */
 export class StepPanel {
   /** Right-hand assistant & inspector column (#step-setup). */
   readonly setup = panel('step-setup', setupClass)
-  /** Open Local / Open SD / Open Dropbox / Clear, for the CAM tab's top bar (#cam-file-bar). */
+  /** Open and Move menus, for the CAM tab's top bar (#cam-file-bar). */
   readonly fileBar: HTMLElement
   /** Left/center 3D viewport container (#step-preview-3d). */
   readonly previewElement: HTMLElement
@@ -160,9 +162,16 @@ export class StepPanel {
   private readonly emptyEl: HTMLElement
   private readonly loadingEl = panel('step-loading', loadingClass, '')
   private readonly fileInput: HTMLInputElement
-  private readonly openLocalBtn: HTMLButtonElement
+  private readonly openMenu: ReturnType<typeof camFileMenu>
+  private readonly moveMenu: ReturnType<typeof camFileMenu>
+  private readonly moveSdBtn: HTMLButtonElement
+  private readonly moveLocalBtn: HTMLButtonElement
+  private moveTask?: Promise<void>
+  private moving = false
+  private moveInterrupted = false
+  private moveUsesSd = false
+  private readonly sessionWrites = new Set<Promise<boolean>>()
   private readonly openSdBtn: HTMLButtonElement
-  private readonly openDropboxBtn: HTMLButtonElement
   private readonly clearBtn: HTMLButtonElement
   /** Download the plan file, when it cannot be written next to the STEP file ([R144]). */
   private readonly downloadBtn: HTMLButtonElement
@@ -237,7 +246,7 @@ export class StepPanel {
   private stepBytes?: Uint8Array
   /** Where the plan is saved back to ([R140]-[R144]) and its saver for the current file. */
   private fileTarget: PlanFileTarget = {kind: 'none'}
-  private fileSource?: { fileName: string, source: StepSource, sourcePath?: string, rev?: string, bytes: Uint8Array }
+  private fileSource?: { fileName: string, source: StepSource, sourcePath?: string, rev?: string, bytes: Uint8Array, sdOrigin?: string, protectPlan?: boolean }
   private planFile?: PlanFileSaver
   /**
    * The model as exported, before model edits ([R251]); `model` is it with the edits applied. The
@@ -385,24 +394,22 @@ export class StepPanel {
       this.loadLocalFiles(files);
     };
 
-    this.openLocalBtn = button('step-open-local', 'Open Local\u2026', 'Open a STEP file from this device',
-        () => this.fileInput.click(), '', openPrimaryBtnClass);
-    this.openSdBtn = button('step-open-sd', 'Open SD\u2026', OPEN_SD_TITLE,
-        () => this.openSdDialog(), '', openActionBtnClass);
-    // the SD card is on the controller: unavailable offline ([R224])
-    const syncSd = () => {
-      this.openSdBtn.disabled = isOffline();
-      this.openSdBtn.title = isOffline() ? NOT_CONNECTED : OPEN_SD_TITLE;
-    };
-    syncSd();
-    connectionChannel.register(syncSd, 'cam-open-sd');
-    this.openDropboxBtn = button('step-open-dropbox', 'Open Dropbox\u2026', 'Browse STEP files in your Dropbox',
-        () => this.openDropboxDialog(), '', openActionBtnClass);
-    this.clearBtn = button('step-clear', 'Clear', 'Unload the current STEP model',
-        () => this.clear(), '', clearBtnClass);
+    const openLocalBtn = button('step-open-local', 'Local', 'Open a STEP file from this device', () => this.fileInput.click());
+    this.openSdBtn = button('step-open-sd', 'SD Card', OPEN_SD_TITLE, () => this.openSdDialog());
+    const openDropboxBtn = button('step-open-dropbox', 'Dropbox', 'Browse STEP files in your Dropbox',
+        () => this.openDropboxDialog());
+    this.clearBtn = button('step-clear', 'Clear', 'Unload the current STEP model', () => this.clear());
     this.downloadBtn = button('step-download', 'Download', 'Download the CAM plan file (<name>.touchnc)',
-        () => this.downloadWithPlan(), '', clearBtnClass);
-    this.downloadBtn.style.display = 'none';
+        () => this.downloadWithPlan());
+    this.openMenu = camFileMenu('step-open', 'Open',
+        [openDropboxBtn, this.openSdBtn, openLocalBtn, this.downloadBtn, this.clearBtn], openPrimaryBtnClass);
+    const move = (dest: StepSource, text: string) => button(`step-move-${dest}`, text,
+        `Move the STEP and CAM plan to ${text}`, () => this.beginMove(dest));
+    this.moveSdBtn = move('sd', 'SD Card');
+    this.moveLocalBtn = move('local', 'Local');
+    this.moveMenu = camFileMenu('step-move', 'Move',
+        [move('dropbox', 'Dropbox'), this.moveSdBtn, this.moveLocalBtn], openActionBtnClass);
+    connectionChannel.register(() => this.syncFileMenus(), 'cam-files');
 
     this.simulateBtn = button('cam-plan-simulate', 'Simulate', 'Animate stock removal for the active setup',
         () => this.simulateActiveSetup(), '', simulateBtnClass);
@@ -417,7 +424,7 @@ export class StepPanel {
     const rightGroup = panel('', fileBarRightClass, [this.simulateBtn, this.verifyBtn]);
 
     this.fileBar = panel('cam-file-bar', fileBarClass,
-        [this.openLocalBtn, this.openSdBtn, this.openDropboxBtn, this.clearBtn, this.downloadBtn, rightGroup, this.fileInput]);
+        [this.openMenu.element, this.moveMenu.element, rightGroup, this.fileInput]);
     // Electron asks before closing the window so the plan is saved first ([R143], [C3]).
     getStepFileBridge()?.onFlushBeforeClose?.(() => this.flushBeforeQuit());
 
@@ -494,9 +501,12 @@ export class StepPanel {
 
     preferencesChannel.register(() => this.renderChatPanel(), 'step-panel');
     tabSelectChannel.register(e => {
+      this.openMenu.close();
+      this.moveMenu.close();
       if (e.tabId != TAB_CAM && this.dictationState != 'idle') this.abortDictation();
     }, 'cam-dictation');
     statusReportChannel.register(e => {
+      if (e.nameChanged()) this.syncFileMenus();
       if (this.dictationState != 'idle' && machineLocked()) this.abortDictation();
     }, 'cam-dictation-lock');
     this.syncSubTabs();
@@ -554,6 +564,7 @@ export class StepPanel {
 
   /** Clears the current model, cancels any in-flight load, and restores the empty prompt. */
   clear() {
+    if (this.moving) return;
     ++this.loadToken;
     this.abortDictation();
     this.restoredLastSession = true;
@@ -672,6 +683,7 @@ export class StepPanel {
 
   /** Opens a local browser `File` object (from file input or drag-and-drop), with an optional plan file. */
   loadLocalFile(file: File, companionPlan?: File): Promise<void> {
+    if (this.moving) return Promise.resolve();
     if (!isStepFileName(file.name)) {
       this.reportError(`Unsupported file "${file.name}" (expected .step or .stp)`);
       return Promise.resolve();
@@ -695,24 +707,26 @@ export class StepPanel {
 
   /** Downloads and loads a STEP file from the FluidNC SD card, with its plan file ([R242]). */
   loadFromSD(file: FSFile): Promise<void> {
+    if (this.moving) return Promise.resolve();
     if (!isStepFileName(file.name)) {
       this.reportError(`Unsupported file "${file.name}" (expected .step or .stp)`);
       return Promise.resolve();
     }
     this.restoredLastSession = true;
     const token = ++this.loadToken;
+    const stepPath = file.path.replace(/\/{2,}/g, '/');
     this.startLoading(`Downloading ${file.name}\u2026`);
     const flushed = Promise.all([this.planFile?.flush('close'), this.stepSaver?.flush('close')]);
     return flushed
-        .then(() => fetch(serverUrl(`/SD${encodePath(file.path)}`), {cache: 'no-store'}))
+        .then(() => fetch(serverUrl(`/SD${encodePath(stepPath)}`), {cache: 'no-store'}))
         .then(res => {
           if (!res.ok) {
             throw new Error(`HTTP ${res.status} ${res.statusText}`.trim());
           }
           return res.arrayBuffer();
         })
-        .then(async buf => this.parseAndDisplay(token, new Uint8Array(buf), file.name, 'sd', file.path,
-            {planFile: await readSdPlanFile(file.path)}))
+        .then(async buf => this.parseAndDisplay(token, new Uint8Array(buf), file.name, 'sd', stepPath,
+            {planFile: await readSdPlanFile(stepPath)}))
         .catch(err => this.handleLoadFailure(token, file.path, err));
   }
 
@@ -721,6 +735,7 @@ export class StepPanel {
    * the rev-checked saves ([R175], [R176], [R242]).
    */
   loadFromDropbox(entry: DropboxEntry): Promise<void> {
+    if (this.moving) return Promise.resolve();
     if (!isStepFileName(entry.name)) {
       this.reportError(`Unsupported file "${entry.name}" (expected .step or .stp)`);
       return Promise.resolve();
@@ -768,7 +783,7 @@ export class StepPanel {
       const stepPending = session.stepPending === true && bytes === session.bytes;
       const stepKnown = bytes !== session.bytes ? contentHash(bytes) : session.stepKnown ?? (stepPending ? undefined : contentHash(bytes));
       await this.parseAndDisplay(token, bytes, session.fileName, session.source, session.sourcePath,
-          {fromRestore: true, pendingSave: session.pendingSave === true, rev, planFile, stepPending, stepKnown});
+          {fromRestore: true, pendingSave: session.pendingSave === true, rev, planFile, stepPending, stepKnown, sdOrigin: session.sdOrigin});
     } catch {
       if (token == this.loadToken) {
         this.loading = false;
@@ -797,7 +812,7 @@ export class StepPanel {
       sourcePath?: string,
       opts: {
         fromRestore?: boolean, pendingSave?: boolean, rev?: string, planFile?: PlanFileSource,
-        stepPending?: boolean, stepKnown?: string
+        stepPending?: boolean, stepKnown?: string, sdOrigin?: string
       } = {},
   ) {
     if (token != this.loadToken) {
@@ -893,7 +908,10 @@ export class StepPanel {
     this.edits = edits;
     this.failedEdits = failedEdits;
     this.stepBytes = geometry;
-    this.fileSource = {fileName, source, sourcePath, bytes, ...(opts.rev ? {rev: opts.rev} : {})};
+    this.fileSource = {fileName, source, sourcePath, bytes, rev: opts.rev,
+      sdOrigin: source == 'sd' ? (opts.fromRestore ? opts.sdOrigin : serverUrl()) : undefined,
+      protectPlan: (!!loaded && !restored) || (!!planSrc.bytes && (!loaded || migrate)),
+    };
     // the STEP file is written only for its edit block, by the plan file's rules ([R252])
     this.stepSaver = new PlanFileSaver(stepEditsFileIo, stepFileTargetFor(source, sourcePath, opts.rev), fileName, {
       known: opts.fromRestore ? opts.stepKnown : contentHash(bytes),
@@ -1007,9 +1025,9 @@ export class StepPanel {
   }
 
   /** The last-session copy with the latest plan, its real target and pending state ([R120], [R143]). */
-  private saveSessionNow(): Promise<void> {
+  private saveSessionNow(): Promise<boolean> {
     const src = this.fileSource;
-    if (!src) return Promise.resolve();
+    if (!src) return Promise.resolve(false);
     const t = this.planFile?.target ?? this.fileTarget;
     const st = this.stepSaver?.target;
     const stepKnown = this.stepSaver?.knownContent;
@@ -1017,9 +1035,10 @@ export class StepPanel {
     const rev = st?.kind == 'dropbox' && st.rev ? st.rev : src.rev;
     const planBytes = this.planBytes?.();
     const known = this.planFile?.knownContent;
-    return saveLastCamSession({
+    const write = saveLastCamSession({
       fileName: src.fileName,
       source: src.source,
+      ...(src.sdOrigin ? {sdOrigin: src.sdOrigin} : {}),
       ...(src.sourcePath ? {sourcePath: src.sourcePath} : {}),
       ...(src.source == 'dropbox' && rev ? {rev} : {}),
       pendingSave: (t.kind == 'sd' || t.kind == 'dropbox') && !!this.planFile?.pending,
@@ -1029,8 +1048,112 @@ export class StepPanel {
       ...(planBytes ? {planText: utf8Decode(planBytes)} : {}),
       ...(t.kind != 'none' ? {planPath: t.path} : {}),
       ...(t.kind == 'dropbox' && t.rev ? {planRev: t.rev} : {}),
-      ...(known != undefined ? {planKnown: known} : {}),
+      ...(known != undefined && !src.protectPlan ? {planKnown: known} : {}),
     });
+    this.sessionWrites.add(write);
+    return write.finally(() => this.sessionWrites.delete(write));
+  }
+
+  // ---- Paired STEP and plan transfers ([R267])
+
+  private sdWritable() {
+    return !isOffline() && CONTROLLER_WRITABLE_STATES.includes(currentState.name);
+  }
+
+  private syncFileMenus() {
+    const offline = isOffline();
+    const sdReady = this.sdWritable();
+    if (this.moving && (machineLocked() || (this.moveUsesSd && !sdReady))) this.moveInterrupted = true;
+    this.openSdBtn.disabled = offline;
+    this.openSdBtn.title = offline ? NOT_CONNECTED : OPEN_SD_TITLE;
+    this.moveSdBtn.disabled = !sdReady;
+    this.moveSdBtn.title = offline ? NOT_CONNECTED : sdReady ? 'Move to the SD card' : 'SD card is busy';
+    const local = getStepFileBridge();
+    this.moveLocalBtn.disabled = !local?.createLocalJob || !local.writePlan || !local.writeStep;
+    this.moveLocalBtn.title = !this.moveLocalBtn.disabled ? 'Choose a local folder' : 'Moving to a local folder requires Electron';
+    this.openMenu.trigger.disabled = this.moving;
+    this.moveMenu.trigger.disabled = this.moving || this.loading || !this.model || machineLocked()
+        || (this.fileSource?.source == 'sd' && !sdReady);
+    if (machineLocked() || this.moveMenu.trigger.disabled) this.moveMenu.close();
+    if (machineLocked()) this.openMenu.close();
+  }
+
+  private beginMove(destination: StepSource) {
+    if (this.moving || this.loading || !this.model || !this.fileSource || !this.stepSaver || !this.planFile
+        || machineLocked() || ((destination == 'sd' || this.fileSource.source == 'sd') && !this.sdWritable())) return;
+    if (this.editsBusy || this.chatInFlight || this.generating || this.verifying) {
+      messages.warning('Wait for the current CAM operation to finish before moving.');
+      return;
+    }
+    this.abortDictation();
+    this.moving = true;
+    this.moveInterrupted = this.moveUsesSd = false;
+    this.setup.inert = this.previewElement.inert = this.fileBar.inert = true;
+    this.moveMenu.trigger.textContent = 'Moving…';
+    this.syncFileMenus();
+    this.moveTask = this.moveJob(destination, this.stepSaver, this.planFile).finally(() => {
+      this.moving = false;
+      this.setup.inert = this.previewElement.inert = this.fileBar.inert = false;
+      this.moveMenu.trigger.textContent = 'Move';
+      this.syncFileMenus();
+      this.moveTask = undefined;
+    });
+  }
+
+  private async moveJob(destination: StepSource, step: PlanFileSaver, plan: PlanFileSaver) {
+    const src = this.fileSource!;
+    const originalPlan = this.planBytes;
+    const bridge = getStepFileBridge();
+    const usesSd = src.source == 'sd' || destination == 'sd';
+    this.moveUsesSd = usesSd;
+    const controller = usesSd ? serverUrl() : '';
+    const allowed = () => !this.moveInterrupted && !machineLocked()
+        && (!usesSd || (this.sdWritable() && controller == serverUrl()));
+    let switched = false;
+    let label = '';
+    try {
+      // Drain active writes, not the pending edits: these belong at the new destination.
+      await Promise.all([step.pauseForMove(), plan.pauseForMove(), ...this.sessionWrites]);
+      const bytes = this.planBytesBuilder()();
+      const target = await createJob(destination, bridge, src.fileName, src.bytes, bytes, allowed);
+      if (!target) return;
+      if (!allowed() || this.fileSource !== src || this.planFile !== plan || this.planBytes !== originalPlan) {
+        throw new Error('Move interrupted; check the destination.');
+      }
+      const {stepPath, planPath, rev, planRev} = target;
+      const nextStep = stepFileTargetFor(destination, stepPath, rev);
+      const nextPlan = planFileTargetFor(destination, planPath, planRev);
+      if (nextStep.kind == 'none' || nextPlan.kind == 'none' || planFilePath(stepPath) != planPath) {
+        throw new Error('Destination does not support saving this job.');
+      }
+      label = `${destination == 'sd' ? 'SD Card' : destination == 'local' ? 'Local' : 'Dropbox'}: ${stepPath}`;
+      // Rebind in place, without re-importing tools, regenerating setups or changing the view.
+      this.fileSource = {fileName: src.fileName, source: destination, sourcePath: stepPath, rev,
+        bytes: src.bytes, sdOrigin: destination == 'sd' ? controller : undefined};
+      this.fileTarget = nextPlan;
+      this.stepSaver = new PlanFileSaver(stepEditsFileIo, nextStep, src.fileName, {
+        known: contentHash(src.bytes), what: 'model edits', conflictPath: conflictedStepPath,
+      });
+      this.planBytes = () => bytes;
+      this.planFile = new PlanFileSaver(stepPlanFileIo, nextPlan, planFileName(src.fileName), {known: contentHash(bytes)});
+      for (const model of [this.model, this.baseModel]) {
+        if (model) { model.source = destination; model.sourcePath = stepPath; }
+      }
+      switched = true;
+      this.renderState();
+      if (!await this.saveSessionNow()) throw new Error('Could not save the new session. Original files kept.');
+      if (src.protectPlan) throw new Error('The original plan was not loaded. Original files kept.');
+      if (src.source == 'sd' && src.sdOrigin !== controller) throw new Error('Cannot verify the original SD controller.');
+      await removeOriginalJob(src.source, src.sourcePath, step, plan, bridge, allowed);
+      messages.info(`Moved to ${label}`);
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      if (switched) messages.warning(`Now using ${label}. Original cleanup incomplete: ${reason}`);
+      else messages.error(`Move failed: ${reason} Original files kept.`);
+    } finally {
+      step.finishMove(switched);
+      plan.finishMove(switched);
+    }
   }
 
   /** The file is closed (Clear, another file): its pending save is written now or when allowed ([R141]). */
@@ -1044,6 +1167,7 @@ export class StepPanel {
 
   /** Electron is closing the window ([R143]): save the plan and the session copy first. */
   private async flushBeforeQuit(): Promise<void> {
+    await this.moveTask;
     try {
       await Promise.all([this.planFile?.flush('quit'), this.stepSaver?.flush('quit')]);
     } finally {
@@ -1954,6 +2078,7 @@ export class StepPanel {
   // ---- Rendering
 
   private renderState() {
+    this.syncFileMenus();
     this.renderSetup();
     this.renderPlan();  // lengths follow the display units
     const inches = isInchMode();
@@ -1992,7 +2117,8 @@ export class StepPanel {
     }
 
     const srcText = m.source == 'sd' ? `SD: ${m.sourcePath ?? m.fileName}`
-        : m.source == 'dropbox' ? `Dropbox: ${m.sourcePath ?? m.fileName}` : 'Local file';
+        : m.source == 'dropbox' ? `Dropbox: ${m.sourcePath ?? m.fileName}`
+        : m.sourcePath ? `Local file: ${m.sourcePath}` : 'Local file';
     const fmtRange = (a: number, b: number) => `${formatStepLength(a, inches)} .. ${formatStepLength(b, inches)} ${unit}`;
 
     this.infoEl.replaceChildren(
@@ -3822,7 +3948,7 @@ function cardStatusText(card: WriteCard): string {
 const TOOL_TABLE_READ_TIMEOUT_MS = 4000;
 
 /** The Electron STEP file bridge in preload.js ([C3]); absent in a plain browser. */
-interface StepFileBridge {
+interface StepFileBridge extends LocalJobBridge {
   grantFile?: (file: File) => Promise<string>
   /** The plan file next to a granted STEP file ([R242]); `text: null` when it does not exist. */
   readPlan?: (stepPath: string) => Promise<{ ok: true, path: string, text: string | null } | { ok: false, error: string }>
@@ -4270,12 +4396,6 @@ const openActionBtnClass = cssClass("stepOpenAction", css`
   height: 38px;
   font-size: 1.65rem;
   padding: 0 8px;
-`)
-
-const clearBtnClass = cssClass("stepClearBtn", css`
-  height: 38px;
-  font-size: 1.6rem;
-  padding: 0 6px;
 `)
 
 const simulateBtnClass = cssClass("camSimulateBtn", css`

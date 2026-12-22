@@ -5,8 +5,8 @@
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
 | [U61] | CAM tab (main menu) | `#CAM` | [R96], [R158] |
-| [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-open-dropbox`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144], [R175], [R224], [R255], [R267] |
-| [U82] | Dropbox file dialog | `#dropbox-dialog` (`#dropbox-refresh`, `#dropbox-up`) | [R175] |
+| [U62] | CAM Open and Move menus | `#step-open`, `#step-move`, `#step-move-dropbox`, `#step-move-sd`, `#step-move-local`, `#step-open-local`, `#step-open-sd`, `#step-open-dropbox`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144], [R175], [R224], [R255], [R267] |
+| [U82] | Dropbox file dialog | `#dropbox-dialog` (`#dropbox-refresh`, `#dropbox-up`, `#dropbox-move-here`) | [R175], [R267] |
 | [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158], [R185], [R186], [R191], [R192], [R193], [R195], [R251], [R254] |
 | [U80] | CAM simulation panel | `#step-sim-bar` | [R119], [R158], [R170], [R171] |
 | [U64] | STEP model & face inspector | `#step-setup`, `#step-face-edit`, `#step-edits` | [R96], [R98], [R99], [R101], [R103], [R111], [R178], [R250], [R253], [R254], [R257] |
@@ -37,28 +37,38 @@
     builds a {StepModel} sized `10.00 × 10.00 × 10.00 mm` with `1` part and `6` B-rep faces.
   - [E36] ([R96]): selecting a `.txt` file or corrupt STEP bytes shows an error badge in [U63] and
     renders no model.
-- [R267] (planned) On the CAM file bar [U62], `Open` and `Move` each offer `Dropbox`, `SD Card`,
-  `Local` in that order. `Open` also offers `Clear` below a divider. These menus replace the three
-  open buttons and standalone Clear. `Move` requires a loaded job and a writable destination.
+- [R267] On the CAM file bar [U62], `Open` and `Move` each offer `Dropbox`, `SD Card`, `Local` in
+  that order. `Open` also offers `Clear` below a divider. These menus replace the three open buttons
+  and standalone Clear. `Move` requires a loaded job and a writable destination. Choose a folder in
+  [U82] or [U53] and tap `Move here`, or use the native local folder picker. The menus close on a
+  second tap, outside tap, selection, tab change or `Escape`.
   Timing: after choosing a destination folder, transfer the current STEP including model edits
   ([R252]) and its matching plan ([R240]), including unsaved changes.
   Order: verify both destination files before switching the open job, source display, session
-  restore and future saves to the target. Keep the active setup and operations. Source cleanup
-  follows [Q15]. Never silently overwrite existing files or delete changes made elsewhere.
+  restore and future saves to the target. Keep the active setup and operations. Never overwrite
+  existing destinations. Only after verified handoff, delete the unchanged original STEP and its
+  matching plan, if present, checking both before removal. Use exact paths, content guards and
+  Dropbox revisions. In Electron confirm local removal using the original paths ([C3]).
   Overlap: one transfer at a time; respect {ProgramLocked} and SD write restrictions ([R141]);
   disable SD access offline ([R224]). A browser download alone does not establish a save target.
   Failure: cancellation or failed verification keeps the original job active and its files intact;
-  report incomplete transfers without claiming success.
+  warn on an incomplete transfer. If deletion is unsafe, denied or incomplete, keep the target
+  active and warn [M61]. In a plain browser Local files have no write/delete grant: disable Local as
+  a destination, leave browser-picked sources untouched and report that the originals remain. Block
+  deletion if the plan was unreadable, skipped or diverted to a conflict copy.
   - [E224] ([R267]): move a local `Body.STEP` with `Setup 2` selected to Dropbox `/CAM` → after
     verifying `Body.STEP` and `Body.touchnc` there, the same setup stays active. Editing an
     operation saves to `/CAM/Body.touchnc` and reopening the session uses the Dropbox job.
+  - [E225] ([R267]): if either destination file already exists, keep both sources, stay on the
+    original job and overwrite nothing. If the original plan changed outside TouchNC after opening,
+    keep both originals and show [M61] after switching to the verified destination.
 - [R224] While {connectionStatus} is not `CONNECTED` ([R220]) the CAM tab stays fully usable from
   local files, drop and Dropbox, with the cached {preferences} ([R222]) and tool table ([R223]);
-  `#step-open-sd` is disabled with title [M3] `Not connected to FluidNC` and re-enables on connect.
-  `Generate G-code` follows [R225].
+  both `SD Card` items are disabled with title [M3] `Not connected to FluidNC`. `Generate G-code`
+  follows [R225].
   - [E174] ([R224]): no controller → `#step-open-sd` is disabled with title
-    `Not connected to FluidNC` while `#step-open-local` and `#step-open-dropbox` open their
-    pickers; after the WebSocket opens, `#step-open-sd` is enabled.
+    `Not connected to FluidNC` while `#step-open-local` and `#step-open-dropbox` open their pickers;
+    after the WebSocket opens, `#step-open-sd` is enabled.
 - [R97] [U63] renders {StepModel} on demand in an orthographic Z-up Three.js viewport synced to
   `--viewer-bg` ([P2]) with shaded STEP or default colours, toggleable B-rep face boundary edges
   (default on) and origin axes (default on), orbit/pan/zoom controls, and camera preset buttons
@@ -907,7 +917,7 @@
   and whether an SD or Dropbox save is still pending; a restored session saves to the original plan
   file, and a pending SD save is written at the next close or generate.
 - [R144] When the plan file cannot be written (a file opened from this device in a plain browser),
-  the CAM top bar shows `Download` (`#step-download`), which downloads the current plan as
+  the `Open` menu shows `Download` (`#step-download`), which downloads the current plan as
   `<stem>.touchnc`; the button is hidden for every other source.
 - [R174] Dropbox access uses the user's own Dropbox app (Scoped access, App folder or Full Dropbox,
   [C8] permissions; its App key in `Dropbox App Key`, [U83]) with OAuth 2 PKCE and no redirect URI
@@ -920,11 +930,13 @@
   Failure: no app key or a rejected code logs [M25] and stays disconnected.
   - [E113] ([R174], [C8]): verifier `dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk` gives challenge
     `E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM` (S256, also without `crypto.subtle`).
-- [R175] `Open Dropbox…` opens [U82] at the API root (the app folder `Dropbox/Apps/<app>` of an App
-  folder app, else the whole Dropbox), listing its subfolders and `.step`/`.stp` files (folders first, natural name order); `Up` and the breadcrumbs
-  never go above that folder. Tapping a file downloads it with its rev and loads it like [R96]; the
-  inspector's `Source` reads `Dropbox: <path>`. Not connected: [U82] reads `Dropbox is not
-  connected. Connect it in Preferences → Dropbox.` (no app key: how to create one) and has no sign-in.
+- [R175] `Open` → `Dropbox` opens [U82] at the API root (the app folder `Dropbox/Apps/<app>` of an
+  App folder app, else the whole Dropbox), listing its subfolders and `.step`/`.stp` files (folders
+  first, natural name order); `Up` and the breadcrumbs never go above that folder. Tapping a file
+  downloads it with its rev and loads it like [R96]; the inspector's `Source` reads
+  `Dropbox: <path>`. Not connected: [U82] reads
+  `Dropbox is not connected. Connect it in Preferences → Dropbox.` (no app key: how to create one)
+  and has no sign-in.
   Timing: lists on open, navigation and `Refresh`.
   Order: a pending save of the current file is written before the download starts.
   Overlap: listings arriving after the dialog closed or navigated away are ignored.
@@ -1065,3 +1077,16 @@
 - [R257] Otherwise: edges, curved faces, partial cylinders (arcs, fillets) and multiple faces not
   forming one split cylinder show no `Edit`; edits need a loaded model; a STEP file without edits is
   never written and never loads the edit engine.
+
+## Flows
+### [F6] Move the active CAM job
+Goal: continue working at the destination without leaving an outdated original.
+Start: an open STEP job and a writable destination folder.
+
+| # | Actor does | TouchNC shows / does | Rules |
+| --- | --- | --- | --- |
+| 1 | Chooses `Move` and a destination | Offers Dropbox, SD Card and Local with unavailable destinations disabled | [R267], [R224] |
+| 2 | Chooses the destination folder | Writes and verifies the current STEP and matching CAM plan, then switches the active source and save targets | [R267], [R240], [R252] |
+| 3 | Confirms local cleanup when prompted | Deletes only unchanged originals; otherwise warns and keeps the target active | [R267], [M61] |
+
+End: future edits and session restore use the destination.

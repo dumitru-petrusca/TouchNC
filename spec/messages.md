@@ -4,8 +4,8 @@
 - [M1] (removed 2026-12-20: replaced by [M30])
 - [M2] (removed 2026-12-20: replaced by [M30])
 - [M3] `"Connecting…"` on every `#active-state` copy while not connected;
-  `"Not connected to FluidNC"` title of the disabled machine tab buttons and `#step-open-sd`.
-  (status text and tooltip; [R220], [R224])
+  `"Not connected to FluidNC"` title of the disabled machine tab buttons and the offline `SD Card`
+  menu items. (status text and tooltip; [R220], [R224])
 - [M4] `"Welcome to TouchNC!"` logged on startup. (info log; [R3])
 - [M5] `"Pass commands starting with [ESP to SendGetHttp()."` (exception; [R8])
 - [M6] `"Too many http requests, maximum 20 allowed."` (exception; [R8])
@@ -86,3 +86,4 @@
 - [M59] `"Dictation failed: <reason>"` (error log, not an inline assistant alert; [R264])
 - [M60] `"Tool lengths may have changed. Remeasure: <tools>."` (warning log listing affected
   measured slots, `T1` first when the reference changed; [R266])
+- [M61] `"Now using <destination>. Original cleanup incomplete: <reason>"` (warning log; [R267])

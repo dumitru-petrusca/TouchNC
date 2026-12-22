@@ -50,15 +50,15 @@ export async function connectDropbox(client: DropboxClient = dropbox): Promise<b
   }
 }
 
-/**
- * Picks a STEP file in Dropbox ([R175]): folders and `.step`/`.stp` files from the API root (the
- * and its subfolders (never above it). Not connected: a message pointing to Preferences → Dropbox ([U83]).
- */
+type DropboxSelection = ((entry: DropboxEntry) => void) | {onFolder: (path: string | undefined) => void};
+
+/** Picks a STEP file ([R175]) or a Move destination folder ([R267]) from the API root. */
 export class DropboxDialog {
   readonly dialog: HTMLElement
   private readonly shell: DialogShell
   private readonly client: DropboxClient
-  private readonly onSelect: (entry: DropboxEntry) => void
+  private readonly moveBtn?: HTMLButtonElement
+  private destination?: string
   private readonly root: string
   private current: string
   private readonly listEl: HTMLElement
@@ -69,8 +69,7 @@ export class DropboxDialog {
   private loadToken = 0
   private closed = false
 
-  constructor(onSelect: (entry: DropboxEntry) => void, client: DropboxClient = dropbox) {
-    this.onSelect = onSelect;
+  constructor(private readonly selection: DropboxSelection, client: DropboxClient = dropbox) {
     this.client = client;
     this.root = '';  // the API root: the app folder (Dropbox/Apps/<app>) of an App folder app
     this.current = this.root;
@@ -81,19 +80,30 @@ export class DropboxDialog {
     this.listEl = panel('dropbox-files', filesListClass, []);
     this.refreshBtn = dialogButton('dropbox-refresh', 'Refresh', () => this.reload(), 'normal', 'Reload folder');
 
+    if (typeof selection !== 'function') {
+      this.moveBtn = dialogButton('dropbox-move-here', 'Move here', () => {
+        this.destination = this.current;
+        this.close();
+      }, 'primary');
+    }
+
     this.shell = new DialogShell({
       title: 'Dropbox',
       subtitle: this.countEl,
       body: [panel('', toolbarRowClass, [this.upBtn, this.breadcrumbsEl]), this.listEl],
       actions: [this.refreshBtn,
-        dialogButton('dropbox-close', 'Close', () => this.close())],
+        dialogButton('dropbox-close', 'Close', () => this.close()),
+        ...(this.moveBtn ? [this.moveBtn] : [])],
       size: 'large',
       id: 'dropbox-modal',
       contentId: 'dropbox-dialog',
       modalCss: fsModalClass,
       contentCss: filesContentClass,
       onDismiss: () => this.close(),
-      onClosed: () => this.closed = true,
+      onClosed: () => {
+        this.closed = true;
+        if (typeof selection !== 'function') selection.onFolder(this.destination);
+      },
     });
     this.dialog = this.shell.element;
     this.reload();
@@ -114,6 +124,8 @@ export class DropboxDialog {
   }
 
   private reload() {
+    const token = ++this.loadToken;
+    if (this.moveBtn) this.moveBtn.disabled = true;
     this.syncButtons();
     this.renderBreadcrumbs();
     if (!this.client.connected()) {
@@ -125,12 +137,12 @@ export class DropboxDialog {
           + 'Dropbox App Key in Preferences \u2192 Dropbox, then tap Connect Dropbox there.');
       return;
     }
-    const token = ++this.loadToken;
     const path = this.current;
     this.message('Loading files\u2026');
     this.client.listFolder(path).then(entries => {
       if (this.closed || token != this.loadToken) return;
       this.renderList(entries);
+      if (this.moveBtn) this.moveBtn.disabled = !this.client.connected();
     }).catch(e => {
       if (this.closed || token != this.loadToken) return;
       const text = e instanceof Error ? e.message : String(e);
@@ -179,12 +191,12 @@ export class DropboxDialog {
   }
 
   private renderList(entries: DropboxEntry[]) {
-    const shown = entries.filter(e => e.isDir || isStepName(e.name));
+    const shown = entries.filter(e => e.isDir || (!this.moveBtn && isStepName(e.name)));
     const byPath = new Map(shown.map(e => [e.path, e]));
     const sorted = sortFiles(shown.map(e => new FSFile(e.name, e.path, e.size, e.isDir)), 'name');
     this.countEl.textContent = `${sorted.length} ${sorted.length == 1 ? 'item' : 'items'}`;
     if (sorted.length == 0) {
-      this.message(entries.length > 0 ? 'No matching files in this folder' : 'Folder is empty');
+      this.message(this.moveBtn ? 'No subfolders' : entries.length > 0 ? 'No matching files in this folder' : 'Folder is empty');
       return;
     }
     this.listEl.replaceChildren(...sorted.map(f => {
@@ -197,9 +209,9 @@ export class DropboxDialog {
       main.onclick = () => {
         if (f.isDir) {
           this.navigate(normalizeDropboxFolder(`${this.current}/${f.name}`));
-        } else {
+        } else if (typeof this.selection === 'function') {
           this.close();
-          this.onSelect(byPath.get(f.path)!);
+          this.selection(byPath.get(f.path)!);
         }
       };
       return panel('', fileRowClass, [main]);

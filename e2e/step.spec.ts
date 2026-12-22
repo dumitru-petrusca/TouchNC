@@ -38,6 +38,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     // Camera presets and Clear button work cleanly ([R97]).
     await ui.locator('#step-view-top').click();
     await ui.locator('#step-view-iso').click();
+    await ui.locator('#step-open').click();
     await ui.locator('#step-clear').click();
     await expect(ui.locator('#step-empty')).toBeVisible();
     await expect(ui.locator('#step-clear')).toBeDisabled();
@@ -48,6 +49,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
 
     await ui.locator('#CAM').click();
     await ui.locator('#cam-tab-inspect').click();
+    await ui.locator('#step-open').click();
     await ui.locator('#step-open-sd').click();
     await expect(ui.locator('#fs-modal')).toBeVisible();
     await expect(ui.locator('.fsFileName', {hasText: 'bracket.stp'})).toBeVisible();
@@ -283,6 +285,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#cam-selection-bar')).toContainText('Face #3');
     await expect(ui.locator('#cam-selection-bar')).toContainText('2 edges');
 
+    await ui.locator('#step-open').click();
     await ui.locator('#step-clear').click();
     await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(0);
   });
@@ -656,6 +659,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.locator('#cam-stock-dialog-close').click();
 
     // Clear removes cached session so next reload starts empty, and re-opening the plain un-embedded STEP starts at Plan (0)
+    await ui.locator('#step-open').click();
     await ui.locator('#step-clear').click();
     await expect(ui.locator('#step-empty')).toBeVisible();
     await reloadUI(ui);
@@ -677,6 +681,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await reloadUI(ui);
     await ui.locator('#CAM').click();
     const openFromSd = async () => {
+      await ui.locator('#step-open').click();
       await ui.locator('#step-open-sd').click();
       await ui.locator('.fsFileName', {hasText: 'rounded.step'}).click();
     };
@@ -699,6 +704,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     expect(fs.readFileSync(sdPath, 'latin1')).toBe(original);  // SD files are saved on close only
 
     // Clear closes the file: the plan is written to rounded.touchnc (temp upload + rename); the STEP file is untouched
+    await ui.locator('#step-open').click();
     await ui.locator('#step-clear').click();
     const planPath = path.join(sim.files, 'sd', 'rounded.touchnc');
     await expect.poll(() => fs.existsSync(planPath), {timeout: 10_000}).toBe(true);
@@ -719,6 +725,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
 
     // another tool in T1 now: the user is asked, and Use T4 adds the plan's tool to T4
     await sim.command('$T1=6mm ball 2FL,0');
+    await ui.locator('#step-open').click();
     await ui.locator('#step-clear').click();
     await sim.clearCommands();
     await openFromSd();
@@ -737,6 +744,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#step-download')).toBeHidden();
     await ui.locator('#step-file-input').setInputFiles(ROUNDED_STEP);
     await expect(ui.locator('#step-info')).toContainText('7 faces', {timeout: 20_000});
+    await ui.locator('#step-open').click();
     const [download] = await Promise.all([ui.waitForEvent('download'), ui.locator('#step-download').click()]);
     expect(download.suggestedFilename()).toBe('rounded-cube.touchnc');
     const doc = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
@@ -745,6 +753,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     doc.plan.name = 'Downloaded plan';
     doc.plan.operations = [{id: 1, name: 'Plan file contour', type: 'contour', setup: doc.plan.setups[0].name,
       tool: {number: 1, description: 'Reference endmill', missing: false}, faceIds: [6], edgeIds: []}];
+    await ui.locator('#step-open').click();
     await ui.locator('#step-clear').click();
     await ui.locator('#step-file-input').setInputFiles([
       {name: 'rounded-cube.step', mimeType: 'application/step', buffer: fs.readFileSync(ROUNDED_STEP)},

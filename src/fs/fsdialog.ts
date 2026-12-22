@@ -51,6 +51,7 @@ export class FSDialog {
   private readonly storageTextEl: HTMLElement
   private readonly storageBarEl: HTMLElement
   private readonly refreshBtn: HTMLButtonElement
+  private readonly moveHereBtn?: HTMLButtonElement
 
   private lastResponse?: FSResponse
   private sortMode: SortMode = 'name'
@@ -58,7 +59,8 @@ export class FSDialog {
   private closed = false
   private readonly fileFilter?: (file: FSFile) => boolean
 
-  constructor(type: FSType, action?: Consumer<FSFile>, fileFilter?: (file: FSFile) => boolean) {
+  constructor(type: FSType, action?: Consumer<FSFile>, fileFilter?: (file: FSFile) => boolean,
+              pickFolder?: Consumer<string | undefined>) {
     this.action = action;
     this.fileFilter = fileFilter;
     this.fs = new FS(type);
@@ -74,7 +76,7 @@ export class FSDialog {
     this.searchInput = document.createElement('input');
     this.searchInput.id = 'fs-search';
     this.searchInput.type = 'text';
-    this.searchInput.placeholder = 'Filter files\u2026';
+    this.searchInput.placeholder = pickFolder ? 'Filter folders\u2026' : 'Filter files\u2026';
     this.searchInput.className = searchInputClass.name;
     this.searchInput.oninput = () => {
       this.filterText = this.searchInput.value;
@@ -100,8 +102,7 @@ export class FSDialog {
       this.upBtn,
       this.breadcrumbsEl,
       searchWrap,
-      uploadBtn,
-      newDirBtn,
+      ...(pickFolder ? [] : [uploadBtn, newDirBtn]),
     ]);
 
     this.listEl = panel('files', filesListClass, [
@@ -112,20 +113,33 @@ export class FSDialog {
     this.storageBarEl = storageBar();
     this.refreshBtn = dialogButton('fs-refresh', 'Refresh', () => this.reload(), 'normal', 'Reload folder');
 
+    let folder: string | undefined;
+    const actions = [this.refreshBtn, dialogButton('fs-close', pickFolder ? 'Cancel' : 'Close', () => this.close())];
+    if (pickFolder) {
+      this.moveHereBtn = dialogButton('fs-move-here', 'Move here', () => {
+        if (!this.shell.isActive() || !this.lastResponse) return;
+        folder = this.fs.getCurrentPath();
+        this.close();
+      }, 'primary');
+      actions.push(this.moveHereBtn);
+    }
     this.shell = new DialogShell({
       title: this.fs.name,
       subtitle: this.countEl,
-      headerRight: [panel('', sortLabelClass, 'Sort'), this.sortNameBtn, this.sortSizeBtn],
+      headerRight: pickFolder ? [] : [panel('', sortLabelClass, 'Sort'), this.sortNameBtn, this.sortSizeBtn],
       body: [toolbar, this.listEl],
       footerInfo: panel('', storageWrapClass, [this.storageTextEl, this.storageBarEl]),
-      actions: [this.refreshBtn, dialogButton('fs-close', 'Close', () => this.close())],
+      actions,
       size: 'large',
       id: 'fs-modal',
       contentId: 'fs-dialog',
       modalCss: fsModalClass,
       contentCss: filesContentClass,
       onDismiss: () => this.close(),
-      onClosed: () => this.closed = true,
+      onClosed: () => {
+        this.closed = true;
+        pickFolder?.(folder);
+      },
     });
     this.dialog = this.shell.element;
 
@@ -145,6 +159,7 @@ export class FSDialog {
   }
 
   private reload() {
+    if (this.moveHereBtn) return this.navigate(this.fs.loadFiles());
     this.refreshBtn.disabled = true;
     this.fs.loadFiles()
         .then(res => {
@@ -163,6 +178,13 @@ export class FSDialog {
   }
 
   private navigate(promise: Promise<FSResponse>) {
+    // cd() changes the current path synchronously. Don't allow selecting an unlisted
+    // destination or re-opening a stale row while its listing is in flight ([R267]).
+    if (this.moveHereBtn) {
+      this.moveHereBtn.disabled = this.upBtn.disabled = this.refreshBtn.disabled = true;
+      this.lastResponse = undefined;
+      this.breadcrumbsEl.replaceChildren();
+    }
     this.listEl.replaceChildren(panel('', emptyStateClass, 'Loading\u2026'));
     promise.then(res => {
       if (!this.closed) {
@@ -173,6 +195,7 @@ export class FSDialog {
       }
     }).catch(reason => {
       if (!this.closed) {
+        if (this.moveHereBtn && this.shell.isActive()) this.close();
         new AlertDialog('Error', String(reason));
         this.renderList(false);
       }
@@ -186,6 +209,7 @@ export class FSDialog {
   }
 
   updateFiles(response: FSResponse) {
+    if (this.moveHereBtn) this.moveHereBtn.disabled = this.refreshBtn.disabled = false;
     this.lastResponse = response;
     this.renderBreadcrumbs();
     this.upBtn.disabled = this.fs.getCurrentPath() == '/';
@@ -238,7 +262,8 @@ export class FSDialog {
       return;
     }
     const sorted = sortFiles(this.lastResponse.files, this.sortMode);
-    const all = this.fileFilter ? sorted.filter(f => f.isDir || this.fileFilter!(f)) : sorted;
+    const all = this.moveHereBtn ? sorted.filter(f => f.isDir)
+        : this.fileFilter ? sorted.filter(f => f.isDir || this.fileFilter!(f)) : sorted;
     const q = this.filterText.trim().toLowerCase();
     const shown = q ? all.filter(f => f.name.toLowerCase().includes(q)) : all;
 
@@ -247,7 +272,7 @@ export class FSDialog {
         : `${all.length} ${all.length == 1 ? 'item' : 'items'}`;
 
     if (shown.length == 0) {
-      const emptyMsg = q
+      const emptyMsg = this.moveHereBtn ? (q ? 'No matching folders' : 'No subfolders') : q
           ? `No files matching "${this.filterText.trim()}"`
           : (this.fileFilter && sorted.length > 0 ? 'No matching files in this folder' : 'Folder is empty');
       this.listEl.replaceChildren(panel('', emptyStateClass, emptyMsg));
@@ -282,6 +307,7 @@ export class FSDialog {
       };
     }
 
+    if (this.moveHereBtn) return panel('', fileRowClass, [main]);
     const actions: HTMLElement[] = [];
     if (!file.isDir) {
       actions.push(button('', btnIcon(Icon.download), `Download ${file.name}`, () => this.download(file), '', rowActionBtnClass));

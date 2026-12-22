@@ -43,6 +43,7 @@ import {clearDisplayUnitsOverride, currentModal, processModal} from '../machine/
 import {processMachineState} from '../machine/machine';
 import {setProgramRunning} from './ui';
 import {State} from '../events/eventbus';
+import {ConnectionStatus, setConnectionStatus} from '../http/connection';
 
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
@@ -91,6 +92,33 @@ describe('nav bar', () => {
       expect(byId('coolant').textContent).toContain('Coolant');
       expect(byId('btn-start').title).toBe('Run, Pause or Resume the Program');
       expect(byId('fullscreen').title).toBe('Toggle Fullscreen');
+    });
+
+    test('[R32] [R220] only Calculator remains available offline, including when the connection drops with the menu open', () => {
+      setConnectionStatus(ConnectionStatus.CONNECTED);
+      (canStopProgram as jest.Mock).mockReturnValue(true);
+      try {
+        toggleMenu();
+        setConnectionStatus(ConnectionStatus.DISCONNECTED);
+        for (const action of ['Stop program', 'Status', 'Pins', 'Files', 'Homing', 'Restart']) {
+          const button = menuItem(action) as HTMLButtonElement;
+          expect(button.disabled).toBe(true);
+          button.click();
+        }
+        expect(StatusDialog).not.toHaveBeenCalled();
+        expect(stopProgram).not.toHaveBeenCalled();
+        expect(sentWithStatus()).toEqual([]);
+        menuItem('Calculator').click();
+        expect(openCalculator).toHaveBeenCalledTimes(1);
+        toggleMenu();
+        expect((menuItem('Status') as HTMLButtonElement).disabled).toBe(true);
+        setConnectionStatus(ConnectionStatus.CONNECTED);
+        menuItem('Status').click();
+        expect(StatusDialog).toHaveBeenCalledTimes(1);
+      } finally {
+        setConnectionStatus(ConnectionStatus.CONNECTED);
+        (canStopProgram as jest.Mock).mockReturnValue(false);
+      }
     });
 
     test('[R31] [R32] Stop program is greyed out and inert unless a program can be stopped', () => {

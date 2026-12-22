@@ -41,7 +41,7 @@ function handleUnitsClick() {
 
 /** The shared sidebar menu follows the selected tab, including Tools' live-data gate. */
 export function navMenuItems(): MenuItem[] {
-  const available = () => getSelectedTab() !== TAB_TOOLS || toolsLive();
+  const available = () => getSelectedTab() === TAB_TOOLS ? toolsLive() : !isOffline();
   return [
     new MenuItem("Stop program", stopProgram, false, () => available() && canStopProgram()),
     new MenuItem("Calculator", () => openCalculator()),

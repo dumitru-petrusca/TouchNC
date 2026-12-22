@@ -8,7 +8,7 @@ import type {TabPage} from './tabs';
 
 /**
  * The CAM tab ([U61], [R96]): no nav bar, DRO or jog panel, so the model gets the space. A top
- * bar with Open Local / Open SD / Clear, Generate G-code and Fullscreen, then the STEP viewport beside the Assistant / Inspect
+ * bar with Open and Move menus, simulation controls and Fullscreen, then the STEP viewport beside the Assistant / Inspect
  * column. Locked while a program runs ([I1]).
  */
 export function camPage(): TabPage {

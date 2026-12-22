@@ -31,6 +31,7 @@ export interface CamSessionData {
   fileName: string
   source: StepSource
   sourcePath?: string
+  sdOrigin?: string
   /** The Dropbox rev the cached bytes were last downloaded or saved as ([R176]). */
   rev?: string
   /** A controller-file or Dropbox save of the plan is still pending ([R141], [R143], [R177]). */
@@ -52,8 +53,9 @@ export interface CamSessionData {
 }
 
 /** The optional plan fields of a stored session, validated. */
-function sessionPlanFields(raw: any): Pick<CamSessionData, 'planText' | 'planPath' | 'planRev' | 'planKnown' | 'stepKnown' | 'stepPending'> {
+function sessionPlanFields(raw: any): Pick<CamSessionData, 'sdOrigin' | 'planText' | 'planPath' | 'planRev' | 'planKnown' | 'stepKnown' | 'stepPending'> {
   return {
+    ...(typeof raw?.sdOrigin == 'string' ? {sdOrigin: raw.sdOrigin} : {}),
     ...(typeof raw?.stepKnown == 'string' ? {stepKnown: raw.stepKnown} : {}),
     ...(raw?.stepPending === true ? {stepPending: true} : {}),
     ...(typeof raw?.planText == 'string' ? {planText: raw.planText} : {}),
@@ -422,22 +424,21 @@ function hasSessionFlag(): boolean {
 }
 
 /** Saves the last opened STEP file so TouchNC can restore it on the next restart. */
-export async function saveLastCamSession(session: CamSessionData): Promise<void> {
+export async function saveLastCamSession(session: CamSessionData): Promise<boolean> {
   const bridge = getSessionBridge();
   if (bridge?.saveSession) {
     setSessionFlag(true);
     try {
-      await bridge.saveSession(session);
+      return await bridge.saveSession(session);
     } catch {
-      // ignore disk errors
+      return false;
     }
-    return;
   }
-  if (session.bytes.byteLength > MAX_BROWSER_SESSION_BYTES) return;
+  if (session.bytes.byteLength > MAX_BROWSER_SESSION_BYTES) return false;
   setSessionFlag(true);
   const db = await openSessionDb();
-  if (!db) return;
-  await new Promise<void>(resolve => {
+  if (!db) return false;
+  return new Promise<boolean>(resolve => {
     try {
       const tx = db.transaction(IDB_STORE, 'readwrite');
       tx.objectStore(IDB_STORE).put({
@@ -449,12 +450,12 @@ export async function saveLastCamSession(session: CamSessionData): Promise<void>
         bytes: session.bytes,
         ...sessionPlanFields(session),
       }, IDB_KEY);
-      tx.oncomplete = () => { db.close(); resolve(); };
-      tx.onerror = () => { db.close(); resolve(); };
-      tx.onabort = () => { db.close(); resolve(); };
+      tx.oncomplete = () => { db.close(); resolve(true); };
+      tx.onerror = () => { db.close(); resolve(false); };
+      tx.onabort = () => { db.close(); resolve(false); };
     } catch {
       db.close();
-      resolve();
+      resolve(false);
     }
   });
 }

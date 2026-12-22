@@ -95,6 +95,7 @@ import {SESSION_FLAG_KEY, stepFingerprint} from '../../cam/camStorage';
 import {buildPlanFileDocument, encodePlanFile, utf8Decode} from '../../cam/camPlanDoc';
 import {contentHash} from '../../cam/camPlanFile';
 import {dropbox} from '../../fs/dropboxdialog';
+import * as cloud from '../../fs/dropboxJob';
 
 const dbx = dropbox as unknown as Record<'connected' | 'download' | 'upload' | 'getMetadata', jest.Mock>;
 
@@ -171,6 +172,7 @@ function electronBridge(files: Map<string, string>, stepPath = '/cad/rounded-cub
   const bridge: Record<string, any> & { flushBeforeClose?: () => Promise<void> } = {
     flushBeforeClose: undefined,
     grantFile: jest.fn(async () => stepPath),
+    writeStep: jest.fn(),
     readPlan: jest.fn(async (p: string) => {
       const planPath = p.replace(/\.[^./]+$/, '.touchnc');
       return {ok: true, path: planPath, text: files.get(planPath) ?? null};
@@ -449,7 +451,7 @@ describe('CAM plan file next to the STEP file (stepPanel.ts)', () => {
     dbx.upload.mockImplementation(async (p: string) => ({path: p, name: 'Part.touchnc', rev: 'p1', conflict: false}));
     mountCam();
     const open = document.getElementById('step-open-dropbox') as HTMLButtonElement;
-    expect(open.textContent).toBe('Open Dropbox\u2026');
+    expect(open.textContent).toBe('Dropbox');
     open.click();
     lastDropboxAction({name: 'Part.step', path: '/CAM/Part.step', isDir: false, size: ROUNDED.length, rev: 'r0'});
     await settle(10);
@@ -538,4 +540,118 @@ describe('CAM plan file next to the STEP file (stepPanel.ts)', () => {
     expect(saved.plan.operations[0]).toMatchObject({faceIds: [], unresolvedRefs: ['face #6']});
     expect(saved.refs.faces['5']).toBeDefined();
   });
+});
+
+
+describe('[R267] paired file moves', () => {
+  const tap = (id: string) => (document.getElementById(id) as HTMLButtonElement).click();
+  const move = async (where: string) => {
+    tap('step-move');
+    tap('step-move-' + where);
+    await settle();
+  };
+  const destination = {stepPath: '/CAM/rounded-cube.step', planPath: '/CAM/rounded-cube.touchnc', rev: 'step2', planRev: 'plan2'};
+  const setup = async () => {
+    const original = text(planFileOf(emptyPlan(roundedModel())));
+    const bridge = electronBridge(new Map([['/cad/rounded-cube.touchnc', original]]));
+    bridge.removeLocalJob = jest.fn().mockResolvedValue({ok: true});
+    bridge.createLocalJob = jest.fn();
+    (window as any).touchncCam = bridge;
+    mountCam();
+    await loadLocal(ROUNDED);
+    tap('cam-setup-summary');
+    tap('cam-setup-add');
+    tap('cam-setup-dialog-close');
+    jest.spyOn(cloud, 'pickDropboxFolder').mockResolvedValue('/CAM');
+    return {bridge, original};
+  };
+
+  test('[E224] [R267] handoff keeps the active setup, commits the target session first and retires the old savers', async () => {
+    const {bridge, original} = await setup();
+    const create = jest.spyOn(cloud, 'createDropboxJob').mockResolvedValue(destination);
+    bridge.removeLocalJob.mockImplementation(async () => {
+      expect(bridge.saveSession.mock.calls.at(-1)[0]).toMatchObject({source: 'dropbox', sourcePath: destination.stepPath,
+        rev: 'step2', planPath: destination.planPath, planRev: 'plan2', pendingSave: false});
+      return {ok: true};
+    });
+    await move('dropbox');
+    const [folder, name, step, plan] = create.mock.calls[0];
+    expect([folder, name]).toEqual(['/CAM', 'rounded-cube.step']);
+    expect(step).toEqual(ROUNDED);
+    expect(JSON.parse(text(plan)).activeSetupName).toBe('Setup 2');
+    expect(bridge.removeLocalJob).toHaveBeenCalledWith({stepPath: '/cad/rounded-cube.step',
+      planPath: '/cad/rounded-cube.touchnc', stepKnown: contentHash(ROUNDED), planKnown: contentHash(Uint8Array.from(Buffer.from(original)))});
+    expect(document.getElementById('step-info')!.textContent).toContain('Dropbox: /CAM/rounded-cube.step');
+    expect(document.getElementById('cam-tab-setup-2')!.dataset.active).toBe('true');
+    dbx.upload.mockResolvedValue({path: destination.planPath, rev: 'plan3', conflict: false});
+    tap('cam-tab-setup-1');
+    await bridge.flushBeforeClose!();
+    expect(dbx.upload).toHaveBeenCalledWith(destination.planPath, expect.any(Uint8Array), 'plan2', expect.anything());
+    expect(bridge.writePlan).not.toHaveBeenCalled();
+    expect(bridge.writeStep).not.toHaveBeenCalled();
+  });
+
+  test('[E225] [R267] picker cancellation and failed verification retain both original files and resume saving', async () => {
+    const {bridge} = await setup();
+    bridge.createLocalJob.mockResolvedValue({ok: false, cancelled: true});
+    await move('local');
+    expect(bridge.removeLocalJob).not.toHaveBeenCalled();
+    jest.spyOn(cloud, 'createDropboxJob').mockRejectedValue(new Error('Verification failed'));
+    await move('dropbox');
+    expect(bridge.removeLocalJob).not.toHaveBeenCalled();
+    expect(messages.entries.some(e => e.text.includes('Move failed: Verification failed'))).toBe(true);
+    await bridge.flushBeforeClose!();
+    expect(bridge.writePlan.mock.calls.at(-1)[0]).toBe('/cad/rounded-cube.touchnc');
+  });
+
+  test('[E225] [R267] changed originals remain protected after a successful destination switch', async () => {
+    const {bridge} = await setup();
+    bridge.removeLocalJob.mockResolvedValue({ok: false, error: 'File changed'});
+    jest.spyOn(cloud, 'createDropboxJob').mockResolvedValue(destination);
+    await move('dropbox');
+    expect(messages.entries.some(e => e.text.includes('Original cleanup incomplete: File changed'))).toBe(true);
+    expect(document.getElementById('step-info')!.textContent).toContain(destination.stepPath);
+  });
+
+  test('[E225] [R267] failure to persist the new active target never authorizes deletion', async () => {
+    const {bridge} = await setup();
+    bridge.saveSession.mockResolvedValue(false);
+    jest.spyOn(cloud, 'createDropboxJob').mockResolvedValue(destination);
+    await move('dropbox');
+    expect(bridge.removeLocalJob).not.toHaveBeenCalled();
+    expect(messages.entries.some(e => e.text.includes('Could not save the new session'))).toBe(true);
+  });
+});
+
+test('[E224] [R267] moving Dropbox to Local switches both savers and checks the downloaded revisions before removal', async () => {
+  const bridge = electronBridge(new Map());
+  bridge.createLocalJob = jest.fn(async () => ({ok: true, stepPath: '/shop/Part.step', planPath: '/shop/Part.touchnc'}));
+  bridge.writePlan.mockResolvedValue({ok: true, path: '/shop/Part.touchnc', diverted: false});
+  (window as any).touchncCam = bridge;
+  const planData = planFileOf(emptyPlan(roundedModel()));
+  dbx.getMetadata.mockResolvedValue({name: 'Part.touchnc', path: '/Part.touchnc', isDir: false, rev: 'p1'});
+  dbx.download.mockImplementation(async (p: string) => p == '/Part.step'
+      ? {bytes: ROUNDED, path: p, name: 'Part.step', rev: 's1'}
+      : {bytes: planData, path: p, name: 'Part.touchnc', rev: 'p1'});
+  const remove = jest.spyOn(cloud, 'removeDropboxJob').mockResolvedValue();
+  mountCam();
+  const tap = (id: string) => document.getElementById(id)!.click();
+  tap('step-open');
+  tap('step-open-dropbox');
+  lastDropboxAction({name: 'Part.step', path: '/Part.step', isDir: false, rev: 's1'});
+  await settle();
+  tap('step-move');
+  tap('step-move-local');
+  await settle();
+  expect(remove).toHaveBeenCalledWith({stepPath: '/Part.step', planPath: '/Part.touchnc',
+    rev: 's1', planRev: 'p1', stepKnown: contentHash(ROUNDED), planKnown: contentHash(planData)}, expect.any(Function));
+  expect(bridge.saveSession.mock.calls.at(-1)[0]).toMatchObject({source: 'local', sourcePath: '/shop/Part.step', planPath: '/shop/Part.touchnc'});
+  const written = bridge.createLocalJob.mock.calls[0][0];
+  expect(written.step).toEqual(ROUNDED);
+  tap('cam-setup-summary');
+  tap('cam-setup-add');
+  tap('cam-setup-dialog-close');
+  await bridge.flushBeforeClose!();
+  expect(bridge.writePlan).toHaveBeenCalledWith('/shop/Part.touchnc', expect.any(String), contentHash(written.plan));
+  expect(dbx.upload).not.toHaveBeenCalled();
 });

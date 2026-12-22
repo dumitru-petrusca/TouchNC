@@ -5,8 +5,7 @@ import {Icon, svgIcon} from './icons';
 import {createMenu, menuItem, MenuItem} from './menu';
 import {css, cssClass} from './commonStyles';
 import {tabSelectChannel, TabSelectEvent} from '../events/eventbus';
-import {TAB_CAM, TAB_MANUAL, TAB_PREFERENCES, TAB_PROGRAM, TAB_SETTINGS, TAB_TOOLS, TAB_WIFI} from '../config/preferences';
-import {StatusDialog} from '../dialog/statusdlg';
+import {TAB_CAM, TAB_MANUAL, TAB_PREFERENCES, TAB_PROGRAM, TAB_SETTINGS, TAB_WIFI} from '../config/preferences';
 import {NOT_CONNECTED} from '../http/connection';
 
 /** What the run button does while the machine is Idle, when a tab offers its own action. */
@@ -183,33 +182,17 @@ export function createMainMenu(items: MenuItem[], footer?: HTMLElement) {
   const name = document.createElement('div');
   name.className = logoTextClass.name;
   name.innerHTML = '<span>Touch</span><span>NC</span>';
-  const logo = menuItem('', name, 'TouchNC');
+  const logo = menuItem('', name, 'TouchNC menu');
   logo.style.padding = '0';
   logo.classList.add(logoTileClass.name);
-  const children: HTMLElement[] = [logo, buttons];
-  if (footer) {
-    children.push(footer);
-  }
-  const sidebar = panel('', mainMenuClass, children);
   const menu = createMenu(logo, items);
-  const updateLogo = (id: string) => {
-    menu.close();
-    if ([TAB_MANUAL, TAB_PROGRAM, TAB_TOOLS].includes(id)) {
-      logo.after(menu.content);
-      logo.title = 'TouchNC menu';
-      logo.setAttribute('aria-controls', menu.content.id);
-      logo.onclick = menu.toggle;
-    } else {
-      menu.content.remove();
-      logo.title = 'TouchNC';
-      logo.removeAttribute('aria-controls');
-      logo.removeAttribute('aria-expanded');
-      logo.onclick = () => new StatusDialog();
-    }
-  };
-  updateLogo(selectedTab);
-  tabSelectChannel.register(e => updateLogo(e.tabId), 'logo');
-  return sidebar;
+  logo.setAttribute('aria-controls', menu.content.id);
+  logo.onclick = menu.toggle;
+  menu.close();
+  tabSelectChannel.register(menu.close, 'logo');
+  const children: HTMLElement[] = [logo, menu.content, buttons];
+  if (footer) children.push(footer);
+  return panel('', mainMenuClass, children);
 }
 
 function menuIcon(icon: Icon): SVGSVGElement {

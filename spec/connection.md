@@ -167,9 +167,9 @@
   Failure: HTTP errors reject the caller's promise.
 
 ### System diagnostics and global controls
-- [R13] Tapping [U4] in the logo menu ([R32]), or [U3] directly on tabs without a navigation bar,
-  opens the `System Properties` dialog, which fetches `[ESP420]plain` ([C1]) and displays four
-  cards: `Machine & Firmware` (TouchNC `0.1`, firmware version, machine type and axis count),
+- [R13] On any tab, tapping [U3] toggles the menu ([R32]); selecting [U4] there opens the
+  `System Properties` dialog, which fetches `[ESP420]plain` ([C1]) and displays four cards:
+  `Machine & Firmware` (TouchNC `0.1`, firmware version, machine type and axis count),
   `Hardware & Memory` (CPU, free memory, temperature with amber `>= 65°C` and red `>= 80°C`),
   `Network` (mode, SSID, status, IP, MAC), and `Storage` (LocalFS and SD usage). A `Refresh` button
   re-fetches and stamps `Updated HH:MM:SS`.

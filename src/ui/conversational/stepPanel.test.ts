@@ -227,7 +227,7 @@ afterEach(() => {
 });
 
 describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
-  test('[R96] [R99] [R66] the CAM tab has only the file bar above the viewport and inspector; Manual no longer has CAM', () => {
+  test('[R267] [R96] [R99] [R66] the CAM tab has only the file bar above the viewport and inspector; Manual no longer has CAM', () => {
     const page = mountCam();
 
     expect(page.primaryAction).toBeUndefined();
@@ -236,7 +236,16 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].id).toBe('cam-top-bar');
     expect(rows[0].querySelector('#cam-file-bar')).not.toBeNull();
-    expect([...rows[0].querySelectorAll('button')].map(b => b.id)).toEqual(['step-open-local', 'step-open-sd', 'step-open-dropbox', 'step-clear', 'step-download', 'cam-plan-simulate', 'cam-plan-verify', 'cam-fullscreen']);
+    expect([...rows[0].querySelectorAll('button')].filter(b => !b.closest('[hidden]')).map(b => b.id))
+        .toEqual(['step-open', 'step-move', 'cam-plan-simulate', 'cam-plan-verify', 'cam-fullscreen']);
+    expect((document.getElementById('step-move') as HTMLButtonElement).disabled).toBe(true);
+    const open = document.getElementById('step-open')!;
+    open.click();
+    expect(open.getAttribute('aria-expanded')).toBe('true');
+    expect([...document.querySelectorAll('#step-open-menu button')].filter(b => (b as HTMLElement).style.display != 'none')
+        .map(b => b.textContent)).toEqual(['Dropbox', 'SD Card', 'Local', 'Clear']);
+    open.click();
+    expect(open.getAttribute('aria-expanded')).toBe('false');
     // fullscreen stays usable while a program runs ([R16]): it is outside the locked file bar
     expect(document.getElementById('cam-fullscreen')!.closest('[data-unsafe-while-running]')).toBeNull();
     expect(rows[1].querySelector('#step-preview-3d')).not.toBeNull();
@@ -2224,6 +2233,7 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
     setConnectionStatus(ConnectionStatus.DISCONNECTED);
     expect(sd.disabled).toBe(true);
     expect(sd.title).toBe('Not connected to FluidNC');
+    expect((document.getElementById('step-move-sd') as HTMLButtonElement).disabled).toBe(true);
     expect((document.getElementById('step-open-local') as HTMLButtonElement).disabled).toBe(false);
     expect((document.getElementById('step-open-dropbox') as HTMLButtonElement).disabled).toBe(false);
 

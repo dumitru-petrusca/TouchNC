@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | [U51] | LocalFS menu item | `#Files` | [R74] |
 | [U52] | File dialog search | `#fs-search` | [R75] |
-| [U53] | File dialog actions | `Upload`, `New folder`, `Rename`, `Delete` | [R76], [R77] |
+| [U53] | File dialog actions | `Upload`, `New folder`, `Rename`, `Delete`, `#fs-move-here` (folder picker) | [R76], [R77], [R267] |
 | [U54] | Preferences tab | `#Preferences` | [R79], [R80] |
 | [U67] | AI preferences pane | `#/ai-pane` (`Gemini API Key`, `Gemini Model`, `Gemini Thinking`, `#mic-input`, `#mic-test`, `#mic-level`) | [R78], [R79], [R100], [R265] |
 | [U83] | Dropbox preferences pane | `#/dropbox-pane` (`Dropbox App Key`; `Account` row `#dropbox-account`: `#dropbox-connect` when not connected, else `#dropbox-disconnect`, no status text) | [R78], [R79], [R174] |
