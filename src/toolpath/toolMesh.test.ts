@@ -106,7 +106,7 @@ describe('toolMesh ([R261])', () => {
     expect(meshBox(nutSlots).max.z).toBeLessThan(stickout + er32.segments[0].heightMm);
 
     // Distinct realistic materials per finish
-    expect((nutCore.material as THREE.MeshPhongMaterial).color.getHex()).toBe(0x2b3038);
+    expect((nutCore.material as THREE.MeshPhongMaterial).color.getHex()).toBe(0x111418);
     expect((relief.material as THREE.MeshPhongMaterial).color.getHex()).toBe(0x3a424d);
     expect((body.material as THREE.MeshPhongMaterial).color.getHex()).toBe(0xb8c2cc);
 
