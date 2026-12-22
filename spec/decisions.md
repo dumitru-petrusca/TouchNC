@@ -148,9 +148,7 @@
 - [Q11] (removed 2026-12-11: replaced by [R110])
 - [Q12] (removed 2026-12-11: replaced by [R114])
 - [Q13] (removed 2026-12-11: replaced by [R110])
-- [Q14] (raised 2026-12-22) How should offline Tools edits reach FluidNC ([R266])? Currently Tools
-  is disabled offline ([R220]) and controller reads replace the read-only cache ([R223]). Options:
-  keep edits local to offline CAM; or offer explicit review and apply after reconnect.
-  Recommendation: review changed slots and holders against fresh controller data, apply only
-  confirmed changes while idle, and require remeasurement of replaced tools. Never send cached
-  offsets or replay selections.
+- [Q14] (raised 2026-12-22) When an offline edit may invalidate a measured tool length ([R266]),
+  should the warning alone suffice, or must the tool be measured again? Currently the table is
+  read-only offline ([R223]). Recommendation: sync nonconflicting edits when idle without a prompt;
+  warn only for at-risk lengths and mark them unmeasured for the existing multi-tool guard ([I5]).

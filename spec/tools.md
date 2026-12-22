@@ -103,14 +103,20 @@
   Order: use the last known table ([R223]) or empty slots. Save offline tool and holder edits,
   including confirmed `Clear` and `Use program tools`, as a separate local draft used by offline
   CAM. Do not change measured offsets, the reference Z or the controller snapshot. On reconnect,
-  read the live table first and keep the draft separate pending review ([Q14]).
+  read the live table first. Automatically sync nonconflicting edits to the same controller only
+  when idle, without a confirmation prompt. Never send cached offsets or re-zero the machine. Warn
+  once for affected measured tools if the cutter is replaced, cleared or its geometry changes, or if
+  stickout, holder assignment or the mounted holder's dimensions change. For reference tool `T1`,
+  include all dependent offsets ([R64]). Material, flute count, holder name or finish alone do not
+  trigger a Z warning. Handling suspect measurements is pending [Q14].
   Overlap: no tool refresh or controller write from offline actions; never queue or replay machine
   commands. The CAM assistant retains its read-only offline access ([R223]).
-  Failure: warn if local saving fails. Never silently overwrite a changed controller table or
-  discard a saved draft.
+  Failure: warn if local saving fails. Keep conflicts and failed writes pending, including when the
+  controller or original table cannot be verified. Never overwrite a conflicting live edit.
   - [E221] ([R266]): offline, select `T3`, set a 6 mm end mill and assign an ER32 holder. After an
     offline reload CAM sees the edit. No `T3`, `$TT`, `$T3=`, probe, zero or file write goes to
-    FluidNC. Reconnecting alone neither loads `T3` nor applies its draft.
+    FluidNC. Reconnecting to the unchanged, idle controller syncs the edit without loading `T3`.
+    Changing measured `T3`'s stickout warns to recheck its Z; editing only its material does not.
 - [R258] Tool holder library: TouchNC ships predefined revolved holder profiles (`ER11`,
   `ER16`, `ER16-mini`, `ER20`, `ER25`, `ER32`, `TG100`, `Weldon 1/4"`, `Weldon 3/8"`, `Weldon 1/2"`,
   `Weldon 3/4"`, `Drill chuck 10mm`, `Drill chuck 13mm`) and supports custom user holders saved in
