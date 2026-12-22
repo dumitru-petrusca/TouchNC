@@ -149,3 +149,8 @@
 - [Q12] (removed 2026-12-11: replaced by [R114])
 - [Q13] (removed 2026-12-11: replaced by [R110])
 - [Q14] (removed 2026-12-22: replaced by [R266])
+- [Q15] (raised 2026-12-22) After `Move` verifies the destination and switches the active CAM job
+  ([R267]), delete the original STEP and matching plan, or keep them as `Save As` would? Currently
+  TouchNC saves to the opened location. Recommendation: for a true move, delete only unchanged,
+  verified source files after both destination files are safe. If removal is denied or unsafe,
+  retain the originals and report that they remain.

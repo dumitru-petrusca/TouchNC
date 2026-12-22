@@ -5,7 +5,7 @@
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
 | [U61] | CAM tab (main menu) | `#CAM` | [R96], [R158] |
-| [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-open-dropbox`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144], [R175], [R224], [R255] |
+| [U62] | STEP file loaders | `#step-open-local`, `#step-open-sd`, `#step-open-dropbox`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144], [R175], [R224], [R255], [R267] |
 | [U82] | Dropbox file dialog | `#dropbox-dialog` (`#dropbox-refresh`, `#dropbox-up`) | [R175] |
 | [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158], [R185], [R186], [R191], [R192], [R193], [R195], [R251], [R254] |
 | [U80] | CAM simulation panel | `#step-sim-bar` | [R119], [R158], [R170], [R171] |
@@ -37,6 +37,21 @@
     builds a {StepModel} sized `10.00 × 10.00 × 10.00 mm` with `1` part and `6` B-rep faces.
   - [E36] ([R96]): selecting a `.txt` file or corrupt STEP bytes shows an error badge in [U63] and
     renders no model.
+- [R267] (planned) On the CAM file bar [U62], `Open` and `Move` each offer `Dropbox`, `SD Card`,
+  `Local` in that order. `Open` also offers `Clear` below a divider. These menus replace the three
+  open buttons and standalone Clear. `Move` requires a loaded job and a writable destination.
+  Timing: after choosing a destination folder, transfer the current STEP including model edits
+  ([R252]) and its matching plan ([R240]), including unsaved changes.
+  Order: verify both destination files before switching the open job, source display, session
+  restore and future saves to the target. Keep the active setup and operations. Source cleanup
+  follows [Q15]. Never silently overwrite existing files or delete changes made elsewhere.
+  Overlap: one transfer at a time; respect {ProgramLocked} and SD write restrictions ([R141]);
+  disable SD access offline ([R224]). A browser download alone does not establish a save target.
+  Failure: cancellation or failed verification keeps the original job active and its files intact;
+  report incomplete transfers without claiming success.
+  - [E224] ([R267]): move a local `Body.STEP` with `Setup 2` selected to Dropbox `/CAM` → after
+    verifying `Body.STEP` and `Body.touchnc` there, the same setup stays active. Editing an
+    operation saves to `/CAM/Body.touchnc` and reopening the session uses the Dropbox job.
 - [R224] While {connectionStatus} is not `CONNECTED` ([R220]) the CAM tab stays fully usable from
   local files, drop and Dropbox, with the cached {preferences} ([R222]) and tool table ([R223]);
   `#step-open-sd` is disabled with title [M3] `Not connected to FluidNC` and re-enables on connect.
