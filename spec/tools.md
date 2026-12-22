@@ -123,15 +123,18 @@
   - [E222] ([R266], [I5]): after an offline `T1` holder change, measured `T1` and `T2` both need
     measurement even if FluidNC still reports a nonzero `T2` offset. Measuring `T1` restores only
     `T1`; a program using both cannot start until `T2` is measured again.
-- [R258] Tool holder library: TouchNC ships predefined revolved holder profiles (`ER11`,
+- [R258] Tool holder library: TouchNC ships predefined CAT40 revolved holder profiles (`ER11`,
   `ER16`, `ER16-mini`, `ER20`, `ER25`, `ER32`, `TG100`, `Weldon 1/4"`, `Weldon 3/8"`, `Weldon 1/2"`,
-  `Weldon 3/4"`, `Drill chuck 10mm`, `Drill chuck 13mm`) and supports custom user holders saved in
-  LocalFS `tools.json` (`holders` array, cached in `touchnc.tools.cache` per [R223]). Each holder
-  is a non-empty stack of axisymmetric segments (`heightMm`, `bottomDiameterMm`, `topDiameterMm`,
-  optional visual `finish`: `nut` | `steel` | `dark` | `knurled`), ordered bottom-up from the
-  holder nose; predefined holders are read-only and cloneable.
-  - [E210] ([R258]): `ER32` has a `Ø50 × 22.5 mm` `nut` segment at its nose; creating a custom
-    `TTS 3/8" Weldon` holder saves it to `tools.json` alongside tools and survives reload.
+  `Weldon 3/4"`, `Drill chuck 10mm`, `Drill chuck 13mm`, each topped with the ASME B5.50 CAT40
+  Ø63.5 mm V-flange, 45° ATC groove at Ø56.25 mm and Ø44.45 mm gauge neck) and supports custom user
+  holders saved in LocalFS `tools.json` (`holders` array, cached in `touchnc.tools.cache` per
+  [R223]). Each holder is a non-empty stack of axisymmetric segments (`heightMm`,
+  `bottomDiameterMm`, `topDiameterMm`, optional visual `finish`: `nut` | `steel` | `dark` |
+  `knurled`), ordered bottom-up from the holder nose; predefined holders are read-only and
+  cloneable, and new custom holders start with the CAT40 V-flange.
+  - [E210] ([R258]): `ER32` has a `Ø50 × 22.5 mm` `nut` segment at its nose and ends with the
+    Ø63.5 mm CAT40 V-flange and Ø44.45 mm gauge neck; creating a custom `TTS 3/8" Weldon` holder
+    saves it to `tools.json` alongside tools and survives reload.
 - [R259] Each tool slot (`T1`–`T15`, [R122]) may specify `stickoutMm` (distance from tool
   tip to holder nose, `> 0` and `>= fluteLengthMm` when both are set) and `holderId` (any predefined
   or custom holder from [R258]). [U70] edits `Stickout` and `Holder` and opens [U89] to inspect

@@ -1,5 +1,5 @@
 import {
-  cloneHolder, formatHolderComment, getPredefinedHolder, holderMaxDiameter, holderRadiusAt,
+  CAT40_FLANGE_SEGMENTS, cloneHolder, formatHolderComment, getPredefinedHolder, holderMaxDiameter, holderRadiusAt,
   holderTotalHeight, isPredefinedHolderId, parseHolderComment, PREDEFINED_HOLDERS,
   sanitizeHolder, sanitizeHolderSegment, sanitizeHolderSegments, slugifyHolderId,
 } from './toolHolders';
@@ -14,9 +14,11 @@ describe('tool holder library ([R258])', () => {
     ]);
     for (const h of PREDEFINED_HOLDERS) {
       expect(h.predefined).toBe(true);
-      expect(h.segments.length).toBeGreaterThanOrEqual(3);
-      expect(holderTotalHeight(h.segments)).toBeGreaterThan(0);
-      expect(holderMaxDiameter(h.segments)).toBeGreaterThan(0);
+      expect(h.segments.length).toBeGreaterThanOrEqual(3 + CAT40_FLANGE_SEGMENTS.length);
+      expect(holderTotalHeight(h.segments)).toBeGreaterThan(60);
+      expect(holderMaxDiameter(h.segments)).toBe(63.5);
+      // Every predefined holder ends with the ASME B5.50 CAT40 V-flange + Ø44.45 mm gauge neck
+      expect(h.segments.slice(-CAT40_FLANGE_SEGMENTS.length)).toEqual(CAT40_FLANGE_SEGMENTS);
       expect(isPredefinedHolderId(h.id)).toBe(true);
     }
 

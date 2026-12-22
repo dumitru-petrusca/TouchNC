@@ -754,8 +754,9 @@ describe('[R153] adaptive clearing', () => {
       holderId: 'er16',
       holderName: 'ER16',
     });
-    expect(toolPayload.holderSegments).toHaveLength(4);
+    expect(toolPayload.holderSegments).toHaveLength(10);
     expect(toolPayload.holderSegments![0]).toMatchObject({bottomDiameterMm: 28, heightMm: 18, finish: 'nut'});
+    expect(toolPayload.holderSegments!.at(-1)).toMatchObject({bottomDiameterMm: 44.45, topDiameterMm: 44.45, heightMm: 3.2});
 
     const gen = await generateContourGCode(p.plan, roundedModel, roundedBytes);
     expect(gen.ok).toBe(true);

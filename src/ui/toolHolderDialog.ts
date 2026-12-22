@@ -9,7 +9,7 @@ import {
   deleteCustomHolder, getCustomHolders, getToolHolder, getToolHolders, saveCustomHolder,
 } from '../machine/tools';
 import {
-  HOLDER_FINISHES, HolderFinish, holderMaxDiameter, HolderSegment, holderTotalHeight,
+  CAT40_FLANGE_SEGMENTS, HOLDER_FINISHES, HolderFinish, holderMaxDiameter, HolderSegment, holderTotalHeight,
   PREDEFINED_HOLDERS, sanitizeHolderSegment, slugifyHolderId, ToolHolder,
 } from '../machine/toolHolders';
 
@@ -367,7 +367,8 @@ class ToolHolderDialog {
       isNew: true,
       segments: [
         toDraftSegment({heightMm: 20, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'}),
-        toDraftSegment({heightMm: 25, bottomDiameterMm: 38, topDiameterMm: 38, finish: 'dark'}),
+        toDraftSegment({heightMm: 25, bottomDiameterMm: 38, topDiameterMm: 44.45, finish: 'dark'}),
+        ...CAT40_FLANGE_SEGMENTS.map(toDraftSegment),
       ],
     };
     this.render();

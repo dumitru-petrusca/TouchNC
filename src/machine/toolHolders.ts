@@ -47,11 +47,25 @@ function freezeHolder(holder: ToolHolder): ToolHolder {
 }
 
 /**
- * Standard read-only predefined tool holders ([R258]), ordered bottom-up from the holder nose:
- * - ER11–ER32 (DIN 6499 collet nut, relief groove, tapered transition, upper body)
- * - TG100 (heavy collet chuck)
- * - Weldon 1/4"–3/4" (straight nose, tapered shoulder, body)
- * - Drill chuck 10mm / 13mm (tapered nose, knurled sleeve, upper body)
+ * Standard ASME B5.50 CAT40 V-flange + spindle-gauge neck (19.1 mm total height, Ø63.5 mm OD,
+ * 45° ATC V-groove down to Ø56.25 mm, Ø44.45 mm gauge neck up to the spindle face).
+ */
+export const CAT40_FLANGE_SEGMENTS: readonly HolderSegment[] = Object.freeze([
+  Object.freeze({heightMm: 3.6, bottomDiameterMm: 63.5, topDiameterMm: 63.5, finish: 'steel' as const}),
+  Object.freeze({heightMm: 3.6, bottomDiameterMm: 63.5, topDiameterMm: 56.25, finish: 'dark' as const}),
+  Object.freeze({heightMm: 2.0, bottomDiameterMm: 56.25, topDiameterMm: 56.25, finish: 'dark' as const}),
+  Object.freeze({heightMm: 3.6, bottomDiameterMm: 56.25, topDiameterMm: 63.5, finish: 'dark' as const}),
+  Object.freeze({heightMm: 3.1, bottomDiameterMm: 63.5, topDiameterMm: 63.5, finish: 'steel' as const}),
+  Object.freeze({heightMm: 3.2, bottomDiameterMm: 44.45, topDiameterMm: 44.45, finish: 'steel' as const}),
+]);
+
+/**
+ * Standard read-only predefined CAT40 tool holders ([R258]), ordered bottom-up from the holder nose
+ * to the CAT40 V-flange and spindle gauge line:
+ * - ER11–ER32 (DIN 6499 collet nut, relief groove, tapered body, CAT40 V-flange)
+ * - TG100 (heavy collet chuck with CAT40 V-flange)
+ * - Weldon 1/4"–3/4" (straight nose, tapered shoulder, body, CAT40 V-flange)
+ * - Drill chuck 10mm / 13mm (tapered nose, knurled sleeve, collar, CAT40 V-flange)
  */
 export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
   freezeHolder({
@@ -61,9 +75,10 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
     style: 'collet',
     segments: [
       {heightMm: 14, bottomDiameterMm: 19, topDiameterMm: 19, finish: 'nut'},
-      {heightMm: 6, bottomDiameterMm: 16, topDiameterMm: 16, finish: 'dark'},
+      {heightMm: 5, bottomDiameterMm: 16, topDiameterMm: 16, finish: 'dark'},
       {heightMm: 4, bottomDiameterMm: 16, topDiameterMm: 22, finish: 'steel'},
-      {heightMm: 22, bottomDiameterMm: 22, topDiameterMm: 22, finish: 'steel'},
+      {heightMm: 28, bottomDiameterMm: 22, topDiameterMm: 44.45, finish: 'steel'},
+      ...CAT40_FLANGE_SEGMENTS,
     ],
   }),
   freezeHolder({
@@ -73,9 +88,10 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
     style: 'collet',
     segments: [
       {heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut'},
-      {heightMm: 6, bottomDiameterMm: 24, topDiameterMm: 24, finish: 'dark'},
-      {heightMm: 6, bottomDiameterMm: 24, topDiameterMm: 32, finish: 'steel'},
-      {heightMm: 24, bottomDiameterMm: 32, topDiameterMm: 32, finish: 'steel'},
+      {heightMm: 5, bottomDiameterMm: 24, topDiameterMm: 24, finish: 'dark'},
+      {heightMm: 5, bottomDiameterMm: 24, topDiameterMm: 32, finish: 'steel'},
+      {heightMm: 23, bottomDiameterMm: 32, topDiameterMm: 44.45, finish: 'steel'},
+      ...CAT40_FLANGE_SEGMENTS,
     ],
   }),
   freezeHolder({
@@ -85,9 +101,10 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
     style: 'collet',
     segments: [
       {heightMm: 18, bottomDiameterMm: 22, topDiameterMm: 22, finish: 'nut'},
-      {heightMm: 6, bottomDiameterMm: 19, topDiameterMm: 19, finish: 'dark'},
+      {heightMm: 5, bottomDiameterMm: 19, topDiameterMm: 19, finish: 'dark'},
       {heightMm: 5, bottomDiameterMm: 19, topDiameterMm: 25, finish: 'steel'},
-      {heightMm: 25, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'},
+      {heightMm: 23, bottomDiameterMm: 25, topDiameterMm: 44.45, finish: 'steel'},
+      ...CAT40_FLANGE_SEGMENTS,
     ],
   }),
   freezeHolder({
@@ -97,9 +114,10 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
     style: 'collet',
     segments: [
       {heightMm: 19, bottomDiameterMm: 34, topDiameterMm: 34, finish: 'nut'},
-      {heightMm: 7, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'dark'},
-      {heightMm: 6, bottomDiameterMm: 28, topDiameterMm: 38, finish: 'steel'},
-      {heightMm: 26, bottomDiameterMm: 38, topDiameterMm: 38, finish: 'steel'},
+      {heightMm: 6, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'dark'},
+      {heightMm: 5, bottomDiameterMm: 28, topDiameterMm: 38, finish: 'steel'},
+      {heightMm: 21, bottomDiameterMm: 38, topDiameterMm: 44.45, finish: 'steel'},
+      ...CAT40_FLANGE_SEGMENTS,
     ],
   }),
   freezeHolder({
@@ -109,9 +127,10 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
     style: 'collet',
     segments: [
       {heightMm: 20, bottomDiameterMm: 42, topDiameterMm: 42, finish: 'nut'},
-      {heightMm: 7, bottomDiameterMm: 36, topDiameterMm: 36, finish: 'dark'},
+      {heightMm: 6, bottomDiameterMm: 36, topDiameterMm: 36, finish: 'dark'},
       {heightMm: 6, bottomDiameterMm: 36, topDiameterMm: 46, finish: 'steel'},
-      {heightMm: 28, bottomDiameterMm: 46, topDiameterMm: 46, finish: 'steel'},
+      {heightMm: 25, bottomDiameterMm: 46, topDiameterMm: 46, finish: 'steel'},
+      ...CAT40_FLANGE_SEGMENTS,
     ],
   }),
   freezeHolder({
@@ -121,9 +140,10 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
     style: 'collet',
     segments: [
       {heightMm: 22.5, bottomDiameterMm: 50, topDiameterMm: 50, finish: 'nut'},
-      {heightMm: 8, bottomDiameterMm: 44, topDiameterMm: 44, finish: 'dark'},
-      {heightMm: 7, bottomDiameterMm: 44, topDiameterMm: 54, finish: 'steel'},
-      {heightMm: 30, bottomDiameterMm: 54, topDiameterMm: 54, finish: 'steel'},
+      {heightMm: 7, bottomDiameterMm: 44, topDiameterMm: 44, finish: 'dark'},
+      {heightMm: 6, bottomDiameterMm: 44, topDiameterMm: 54, finish: 'steel'},
+      {heightMm: 25, bottomDiameterMm: 54, topDiameterMm: 54, finish: 'steel'},
+      ...CAT40_FLANGE_SEGMENTS,
     ],
   }),
   freezeHolder({
@@ -134,8 +154,9 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
     segments: [
       {heightMm: 30, bottomDiameterMm: 60, topDiameterMm: 60, finish: 'nut'},
       {heightMm: 8, bottomDiameterMm: 56, topDiameterMm: 56, finish: 'dark'},
-      {heightMm: 7, bottomDiameterMm: 56, topDiameterMm: 63.5, finish: 'steel'},
-      {heightMm: 35, bottomDiameterMm: 63.5, topDiameterMm: 63.5, finish: 'steel'},
+      {heightMm: 6, bottomDiameterMm: 56, topDiameterMm: 60, finish: 'steel'},
+      {heightMm: 26, bottomDiameterMm: 60, topDiameterMm: 60, finish: 'steel'},
+      ...CAT40_FLANGE_SEGMENTS,
     ],
   }),
   freezeHolder({
@@ -144,9 +165,10 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
     predefined: true,
     style: 'weldon',
     segments: [
-      {heightMm: 20, bottomDiameterMm: 19, topDiameterMm: 19, finish: 'steel'},
+      {heightMm: 18, bottomDiameterMm: 19, topDiameterMm: 19, finish: 'steel'},
       {heightMm: 8, bottomDiameterMm: 19, topDiameterMm: 38, finish: 'steel'},
-      {heightMm: 26, bottomDiameterMm: 38, topDiameterMm: 38, finish: 'dark'},
+      {heightMm: 19, bottomDiameterMm: 38, topDiameterMm: 44.45, finish: 'dark'},
+      ...CAT40_FLANGE_SEGMENTS,
     ],
   }),
   freezeHolder({
@@ -155,9 +177,10 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
     predefined: true,
     style: 'weldon',
     segments: [
-      {heightMm: 25, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'},
-      {heightMm: 8, bottomDiameterMm: 25, topDiameterMm: 38, finish: 'steel'},
-      {heightMm: 26, bottomDiameterMm: 38, topDiameterMm: 38, finish: 'dark'},
+      {heightMm: 20, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'},
+      {heightMm: 7, bottomDiameterMm: 25, topDiameterMm: 38, finish: 'steel'},
+      {heightMm: 18, bottomDiameterMm: 38, topDiameterMm: 44.45, finish: 'dark'},
+      ...CAT40_FLANGE_SEGMENTS,
     ],
   }),
   freezeHolder({
@@ -166,9 +189,10 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
     predefined: true,
     style: 'weldon',
     segments: [
-      {heightMm: 28, bottomDiameterMm: 32, topDiameterMm: 32, finish: 'steel'},
-      {heightMm: 8, bottomDiameterMm: 32, topDiameterMm: 42, finish: 'steel'},
-      {heightMm: 28, bottomDiameterMm: 42, topDiameterMm: 42, finish: 'dark'},
+      {heightMm: 24, bottomDiameterMm: 32, topDiameterMm: 32, finish: 'steel'},
+      {heightMm: 7, bottomDiameterMm: 32, topDiameterMm: 42, finish: 'steel'},
+      {heightMm: 20, bottomDiameterMm: 42, topDiameterMm: 44.45, finish: 'dark'},
+      ...CAT40_FLANGE_SEGMENTS,
     ],
   }),
   freezeHolder({
@@ -177,9 +201,10 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
     predefined: true,
     style: 'weldon',
     segments: [
-      {heightMm: 35, bottomDiameterMm: 44, topDiameterMm: 44, finish: 'steel'},
-      {heightMm: 8, bottomDiameterMm: 44, topDiameterMm: 50, finish: 'steel'},
-      {heightMm: 30, bottomDiameterMm: 50, topDiameterMm: 50, finish: 'dark'},
+      {heightMm: 28, bottomDiameterMm: 44, topDiameterMm: 44, finish: 'steel'},
+      {heightMm: 7, bottomDiameterMm: 44, topDiameterMm: 50, finish: 'steel'},
+      {heightMm: 22, bottomDiameterMm: 50, topDiameterMm: 50, finish: 'dark'},
+      ...CAT40_FLANGE_SEGMENTS,
     ],
   }),
   freezeHolder({
@@ -190,7 +215,8 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
     segments: [
       {heightMm: 10, bottomDiameterMm: 18, topDiameterMm: 28, finish: 'steel'},
       {heightMm: 38, bottomDiameterMm: 36, topDiameterMm: 36, finish: 'knurled'},
-      {heightMm: 18, bottomDiameterMm: 30, topDiameterMm: 30, finish: 'dark'},
+      {heightMm: 18, bottomDiameterMm: 30, topDiameterMm: 44.45, finish: 'dark'},
+      ...CAT40_FLANGE_SEGMENTS,
     ],
   }),
   freezeHolder({
@@ -201,7 +227,8 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
     segments: [
       {heightMm: 12, bottomDiameterMm: 22, topDiameterMm: 34, finish: 'steel'},
       {heightMm: 45, bottomDiameterMm: 43, topDiameterMm: 43, finish: 'knurled'},
-      {heightMm: 20, bottomDiameterMm: 36, topDiameterMm: 36, finish: 'dark'},
+      {heightMm: 20, bottomDiameterMm: 36, topDiameterMm: 44.45, finish: 'dark'},
+      ...CAT40_FLANGE_SEGMENTS,
     ],
   }),
 ]);
