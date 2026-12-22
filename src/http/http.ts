@@ -44,6 +44,7 @@ const maxCommandCount = 20;
 
 interface Cmd {
   cmd: string,
+  allowed?: () => boolean;
   resolve: (value: void) => void;
   reject: (reason?: any) => void;
   timer?: ReturnType<typeof setTimeout>;
@@ -74,9 +75,9 @@ function log(s: string) {
   // console.log(s)
 }
 
-export function sendCommandAndGetStatus(cmd: string): Promise<void> {
+export function sendCommandAndGetStatus(cmd: string, allowed?: () => boolean): Promise<void> {
   log("sendCommandAndGetStatus: " + cmd)
-  return sendCommand(cmd)
+  return sendCommand(cmd, allowed)
       .then(_ => {
         if (cmd != GET_STATUS_CMD) {
           sendCommand(GET_STATUS_CMD).catch(() => {})  // a missed poll is harmless; the next report updates
@@ -84,7 +85,7 @@ export function sendCommandAndGetStatus(cmd: string): Promise<void> {
       });
 }
 
-export function sendCommand(cmd: string): Promise<void> {
+export function sendCommand(cmd: string, allowed?: () => boolean): Promise<void> {
   console.log("CMD: " + cmd)
   log("sendCommand: " + cmd)
   if (isOffline()) {
@@ -105,7 +106,7 @@ export function sendCommand(cmd: string): Promise<void> {
   let promise = new Promise<void>((resolve, reject) => {
     log("In Promose")
     commandList.push({
-      cmd: cmd,
+      cmd: cmd, allowed,
       resolve: resolve,
       reject: reject
     });
@@ -130,6 +131,11 @@ function processNextCommand() {
     return; // nothing to do
   }
   let command = commandList[0];
+  // Offline tool sync must still be safe when the command reaches the head of the queue ([R266]).
+  if (command.allowed && !command.allowed()) {
+    processCommandError('Tool synchronization interrupted.');
+    return;
+  }
   log("Sending Command: " + command.cmd)
   log("http: " + command.cmd)
   // without a page id the controller can't route the reply to our WebSocket, so the HTTP response has to do
@@ -179,7 +185,7 @@ export function sendHttpRequest(url: string): Promise<string> {
   return fetch(serverUrl(url))
       .then(response => {
         if (!response.ok) {
-          throw new Error(`Response: ${JSON.stringify(response)}`);
+          throw Object.assign(new Error(`Response: ${JSON.stringify(response)}`), {status: response.status});
         }
         return response.text();
       })

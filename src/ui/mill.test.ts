@@ -44,6 +44,9 @@ jest.mock('../dialog/pinsdlg', () => ({PinsDialog: jest.fn()}));
 jest.mock('../dialog/confirmdlg', () => ({ConfirmDialog: jest.fn()}));
 
 import {MillUI} from './mill';
+import {connectionChannel, toolTableChannel} from '../events/eventbus';
+import * as connection from '../http/connection';
+import * as toolTable from '../machine/tools';
 import {currentModal} from '../machine/modal';
 import {processMachineState} from '../machine/machine';
 import {setProgramRunning} from './ui';
@@ -175,6 +178,52 @@ describe('Mill UI', () => {
       setProgramRunning(true);
       inner.click();
       expect(clicks).toBe(1);
+    });
+
+    test('[R266] [I1] Tools hides stale DRO and loaded tool; only local edits escape stale Run lock', () => {
+      const offline = jest.spyOn(connection, 'isOffline').mockReturnValue(false);
+      const ready = jest.spyOn(toolTable, 'toolsReady').mockReturnValue(true);
+      try {
+        currentModal.tool = 4;
+        const tab = new MillUI().toolsTab()!.content;
+        document.body.appendChild(tab);
+        const byId = (id: string) => tab.querySelector<HTMLButtonElement>(`[id="${id}"]`)!;
+        const edit = document.createElement('button');
+        edit.onclick = jest.fn();
+        byId('fake-tools').appendChild(edit);
+        setProgramRunning(true);
+        expect(byId('tool').textContent).toBe('T4');
+        byId('dropdown-menu-button').click();
+        offline.mockReturnValue(true);
+        connectionChannel.sendEvent(false);
+        expect(byId('tool').textContent).toBe('Connecting…');
+        expect(byId('wpos-x').textContent).toBe('—');
+        expect(byId('mpos-z').textContent).toBe('—');
+        expect(byId('lock-z').disabled).toBe(true);
+        expect(byId('units').disabled).toBe(true);
+        for (const action of ['Homing', 'Restart', 'Files', 'Pins', 'Stop program']) {
+          expect(byId(action).classList.contains('menuItemDisabled')).toBe(true);
+        }
+        edit.click();
+        ready.mockReturnValue(false);
+        offline.mockReturnValue(false);
+        connectionChannel.sendEvent(true);
+        edit.click();
+        expect(edit.onclick).toHaveBeenCalledTimes(1);
+        expect(byId('units').disabled).toBe(true);
+        expect(byId('wpos-x').textContent).toBe('—');
+        currentModal.tool = 2;
+        processMachineState('<Idle|MPos:5,2,1|FS:0,0|WCO:0,0,0>');
+        ready.mockReturnValue(true);
+        toolTableChannel.sendEvent();
+        expect(byId('tool').textContent).toBe('T2');
+        expect(byId('Homing').classList.contains('menuItemDisabled')).toBe(false);
+        expect(byId('wpos-x').textContent).toBe('5.00');
+        expect(byId('units').disabled).toBe(false);
+      } finally {
+        offline.mockRestore();
+        ready.mockRestore();
+      }
     });
 
     test('[R96] the CAM tab: the CAM page as is, with no nav bar, DRO or run action', () => {

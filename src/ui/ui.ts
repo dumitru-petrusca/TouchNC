@@ -161,8 +161,8 @@ const UNSAFE_ATTR = 'data-unsafe-while-running';
 let programRunning = false;
 
 /** Marks an element (and everything inside it) as unusable while a program runs. */
-export function unsafeWhileRunning<T extends HTMLElement>(e: T): T {
-  e.setAttribute(UNSAFE_ATTR, '');
+export function unsafeWhileRunning<T extends HTMLElement>(e: T, unsafe = true): T {
+  e.toggleAttribute(UNSAFE_ATTR, unsafe);
   return e;
 }
 

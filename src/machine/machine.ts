@@ -1,3 +1,4 @@
+import {isOffline} from '../http/connection';
 import type {MachineIdentity} from '../http/firmware';
 import {FEED_HOLD_CMD, FEED_RESUME_CMD, GET_PARSER_STATE_CMD, HOME_CMD, RESET_CMD, sendCommand, sendCommandAndGetStatus, sendHttpRequest, UNLOCK_CMD} from '../http/http';
 import {Coordinate, resetChannel, restartChannel, State, StatusReportEvent, statusReportChannel} from '../events/eventbus';
@@ -82,7 +83,9 @@ export function lockAxis(e: Event) {
 }
 
 export function restart() {
+  if (isOffline()) return;
   new ConfirmDialog("Restart FluidNC", () => {
+    if (isOffline()) return;
     restartChannel.sendEvent()
     sendHttpRequest("/command?plain=" + encodeURIComponent("[ESP444]RESTART"));
   });

@@ -1,5 +1,6 @@
 import '../ui/ui';
 import * as http from '../http/http';
+import * as connection from '../http/connection';
 import * as m from './machine';
 import {LATHE, MILL, processMachineState, processSettingRead} from './machine';
 import {currentModal} from './modal';
@@ -82,7 +83,15 @@ describe('commands', () => {
     expect(sent).toEqual([http.HOME_CMD, http.GET_PARSER_STATE_CMD]);
   });
 
-  test('restart asks for confirmation and sends [ESP444]RESTART only on Yes', () => {
+  test('[R266] [R15] an open restart confirmation cannot issue a command after disconnect', () => {
+    const req = jest.spyOn(http, 'sendHttpRequest').mockResolvedValue('');
+    m.restart();
+    jest.spyOn(connection, 'isOffline').mockReturnValue(true);
+    Array.from(document.querySelectorAll('button')).find(b => b.textContent?.includes('Yes'))!.click();
+    expect(req).not.toHaveBeenCalled();
+  });
+
+  test('[R15] restart asks for confirmation and sends [ESP444]RESTART only on Yes', () => {
     const req = jest.spyOn(http, 'sendHttpRequest').mockResolvedValue('');
     m.restart();
     let buttons = Array.from(document.querySelectorAll('button'));

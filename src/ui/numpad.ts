@@ -1,7 +1,8 @@
 import {element, panel} from './ui';
 import {Consumer, countCharInstances, EventHandler, Producer} from '../common/common';
 import {btnClass, css, CssClass, cssClass} from './commonStyles';
-import {closeModal, pushModal} from '../dialog/modaldlg';
+import {connectionChannel} from '../events/eventbus';
+import {closeModal, getActiveModal, pushModal} from '../dialog/modaldlg';
 import {modalClass} from '../dialog/dialogStyles';
 import {button, iconText} from './button';
 import {Icon} from './icons';
@@ -71,7 +72,13 @@ export class Numpad {
     window.addEventListener('keydown', this.onKeyDown, true);
 
     document.body.appendChild(this.dialog);
+    // Never leave a live position or a Zero / Go to command open across a disconnect.
+    const onConnection = (connected: boolean) => {
+      if (!connected && getActiveModal()?.element === this.dialog) closeModal();
+    };
+    if (axisActions) connectionChannel.register(onConnection, 'axis-numpad');
     pushModal(this.dialog, () => {
+      if (axisActions) connectionChannel.unregister(onConnection);
       window.removeEventListener('keydown', this.onKeyDown, true);
       document.body.removeChild(this.dialog);
     });

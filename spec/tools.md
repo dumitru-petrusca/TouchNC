@@ -14,22 +14,22 @@
 
 ## Behavior
 ### Tool table management
-- [R58] Opening [U36] (Mill only, locked while {ProgramLocked}, [I1]) sends `$TT` (+ `?`) ([C2]) and
-  loads LocalFS `tools.json` ([C1], [R122]) to refresh {tools}. [U37] renders 15 fixed slots
-  (`T1`–`T15`) showing tool number, structured geometry properties when set (type, diameter, corner
-  radius, tip/taper angle, flute length, flutes in active units — falling back to `$TT` text only
-  for legacy slots without `tools.json` geometry, or muted `empty`), badges (`reference` on `T1`,
-  `loaded` on `{modal}.tool`, `in program` or warning `in program · not measured` when
-  {loadedProgram} uses `> 1` tool and the slot is unmeasured), and Z offset (`—` if unmeasured,
-  `0.00`/`0.000` on `T1`, signed `+/-` in active units on `T2`–`T15`).
-  Timing: fetched on every Tools tab selection.
+- [R58] Opening [U36] while connected (Mill only, locked while {ProgramLocked}, [I1]) sends `$TT` (+
+  `?`) ([C2]) and loads LocalFS `tools.json` ([C1], [R122]) to refresh {tools}. [U37] renders 15
+  fixed slots (`T1`–`T15`) showing tool number, structured geometry properties when set (type,
+  diameter, corner radius, tip/taper angle, flute length, flutes in active units — falling back to
+  `$TT` text only for legacy slots without `tools.json` geometry, or muted `empty`), badges
+  (`reference` on `T1`, `loaded` on `{modal}.tool`, `in program` or warning
+  `in program · not measured` when {loadedProgram} uses `> 1` tool and the slot is unmeasured), and
+  Z offset (`—` if unmeasured, `0.00`/`0.000` on `T1`, signed `+/-` in active units on `T2`–`T15`).
+  Timing: fetched on connection and every connected Tools tab selection; offline see [R266].
   Order: `[TOOLS:...]` and `[TOOL:...]` WebSocket lines update {tools} in order and reconcile
   against `tools.json` ([R122]).
   Overlap: disabled while {ProgramLocked}.
   Failure: controller `error:` is logged; missing `tools.json` (404) is silently ignored; existing
   in-memory slots stay visible.
-- [R59] Clicking an inactive row in [U37] while {machineState} is `Idle` selects that slot and sends
-  `T<n>` (+ `?`) followed by `$G` (+ `?`) ([C1]); no `M6` is sent.
+- [R59] Clicking an inactive row in [U37] while connected and {machineState} is `Idle` selects that
+  slot and sends `T<n>` (+ `?`) followed by `$G` (+ `?`) ([C1]); no `M6` is sent.
   Timing: two queued commands (`T<n>`, `$G`).
   Order: `T<n>` completes before `$G`.
   Overlap: ignored while not `Idle` or when clicking the already-loaded tool.
@@ -83,21 +83,21 @@
   read in this page session, every change to {tools} is written to
   `localStorage['touchnc.tools.cache']` (slot names, Z offsets and structured parameters). On page
   load {tools} starts from that cache (empty slots without one), so the CAM tab sees the last known
-  table offline ([R224]). While not connected the cached table is read-only: no `$TT` refresh is
-  attempted and the CAM Assistant's tool-table writes fail with
+  table offline ([R224]). While not connected [R266] overlays local edits on this read-only
+  snapshot: no `$TT` refresh is attempted and the CAM Assistant's tool-table writes fail with
   `FluidNC is offline: the tool table is read-only.`
   Timing: synchronous cache write on every {tools} change; read once at page load.
-  Order: controller reads replace the cached values as they arrive ([R58], [R122]).
+  Order: controller reads replace the cached values as they arrive ([R58], [R122]); a draft sync
+  requires a verified baseline, matching controller URL and fresh table, parameters and status.
   Overlap: n/a.
   Failure: unreadable or missing cache leaves all slots empty.
   - [E173] ([R223]): `[TOOLS:1,6mm flat,0;2,3mm ball,-2.5]` read, then the page reloads with no
     controller → {tools} shows `T1 6mm flat` and `T2 3mm ball` (`-2.50`) and the CAM Assistant's
     `get_tool_table` returns them without a controller request.
-- [R266] (planned) Offline on a mill, [U36] stays available alongside CAM and Preferences, including
-  when the connection drops on Tools ([R220]). Open `Geometry`; selecting a row only selects it for
-  editing, never loads a tool. Hide stale live positions and loaded-tool indicators. Disable
-  probing, manual measurement, zeroing, jogging, offset changes and all machine commands, including
-  shortcuts.
+- [R266] Offline on a mill, [U36] stays available alongside CAM and Preferences, including when the
+  connection drops on Tools ([R220]). Open `Geometry`; selecting a row only selects it for editing,
+  never loads a tool. Hide stale live positions and loaded-tool indicators. Disable probing, manual
+  measurement, zeroing, jogging, offset changes and all machine commands, including shortcuts.
   Timing: immediately on disconnect; restore machine actions only after fresh controller state and
   tool data arrive, subject to the normal locks ([I1], [I4]).
   Order: use the last known table ([R223]) or empty slots. Save offline tool and holder edits,
@@ -108,7 +108,10 @@
   once for affected measured tools if the cutter is replaced, cleared or its geometry changes, or if
   stickout, holder assignment or the mounted holder's dimensions change. For reference tool `T1`,
   include all dependent offsets ([R64]). Material, flute count, holder name or finish alone do not
-  trigger a Z warning. Handling suspect measurements is pending [Q14].
+  trigger a Z warning. On sync, mark affected lengths unmeasured and warn once ([M60]); stale
+  nonzero offsets cannot restore measured status, including after a refresh or reload. Re-measure an
+  invalidated `T1` before measuring dependent tools (`Measure T1 first` on the disabled button).
+  [I5] applies until remeasurement succeeds.
   Overlap: no tool refresh or controller write from offline actions; never queue or replay machine
   commands. The CAM assistant retains its read-only offline access ([R223]).
   Failure: warn if local saving fails. Keep conflicts and failed writes pending, including when the
@@ -117,6 +120,9 @@
     offline reload CAM sees the edit. No `T3`, `$TT`, `$T3=`, probe, zero or file write goes to
     FluidNC. Reconnecting to the unchanged, idle controller syncs the edit without loading `T3`.
     Changing measured `T3`'s stickout warns to recheck its Z; editing only its material does not.
+  - [E222] ([R266], [I5]): after an offline `T1` holder change, measured `T1` and `T2` both need
+    measurement even if FluidNC still reports a nonzero `T2` offset. Measuring `T1` restores only
+    `T1`; a program using both cannot start until `T2` is measured again.
 - [R258] Tool holder library: TouchNC ships predefined revolved holder profiles (`ER11`,
   `ER16`, `ER16-mini`, `ER20`, `ER25`, `ER32`, `TG100`, `Weldon 1/4"`, `Weldon 3/8"`, `Weldon 1/2"`,
   `Weldon 3/4"`, `Drill chuck 10mm`, `Drill chuck 13mm`) and supports custom user holders saved in
@@ -141,7 +147,8 @@
   `type`) and edits mm-backed probe settings via the float numpad (requiring finite values `>= 0`):
   `Plate thickness` (`Offset`), and in `Probe` mode also `Probe feed` (`Feed`), `Max travel`
   (`Travel`) and `Retract` (`Retract`). [U41] (`Measure T<n>`) is enabled only when slot `n` is the
-  currently loaded tool and {machineState} is `Idle` ([X1]).
+  currently loaded tool, connected and ready, with a valid reference when required by [R266], and
+  {machineState} is `Idle` ([X1]).
 - [R63] In `Probe` mode, tapping [U41] sends `G38.6 Z-<travel> F<feed> P<plate>` ([C2], see [Q1])
   with a client timeout of `clamp((|travel| / feed) * 60,000 + 15,000, 30,000, 300,000)` ms. On
   `[PRB:x,y,z:1]`, TouchNC records `z` via [R64], retracts with `$J=G91 G21 F1000 Z<retract>`, and

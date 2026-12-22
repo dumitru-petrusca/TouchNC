@@ -8,7 +8,8 @@ import {css, cssClass, droMposClass, setToggled, wposClass} from './commonStyles
 import {Icon} from './icons';
 import {JogPanel} from '../machine/jogPanel';
 import {machineSettings} from '../config/machinesettings';
-import {machineSettingsChannel} from '../events/eventbus';
+import {machineSettingsChannel, toolTableChannel} from '../events/eventbus';
+import {toolsLive} from './toolAccess';
 import {followMachine, LastShown, setControlsEnabled, setText} from './stateView';
 
 export function axesDRO(): HTMLElement {
@@ -403,7 +404,7 @@ export function toolsDROStrip(): HTMLElement {
 
   const zIndex = axisNames.indexOf('z');
   const zLock = unsafeWhileRunning(labelledButton('lock-z', Icon.lockClosed, 'Z MPG',
-      'Lock or unlock the Z handwheel (MPG)', lockAxis, 'Z'));
+      'Lock or unlock the Z handwheel (MPG)', e => { if (toolsLive()) lockAxis(e); }, 'Z'));
   zLock.classList.add(toolsDroMpgBtnClass.name);
   zLock.hidden = true;
   zLock.style.display = 'none';
@@ -411,16 +412,17 @@ export function toolsDROStrip(): HTMLElement {
   const lockLook = new LastShown<string>();
   const render = () => {
     const state = currentState;
+    const live = toolsLive();
     axisNames.forEach((_, index) => {
       const wpos = state.wpos[index];
-      if (wpos != undefined) setText(wposEls[index], mmToDisplay(wpos));
+      setText(wposEls[index], live && wpos != undefined ? mmToDisplay(wpos) : '—');
     });
     if (mposZEl && zIndex >= 0) {
       const mposZ = state.mpos?.[zIndex];
-      if (mposZ != undefined) setText(mposZEl, mmToDisplay(mposZ));
+      setText(mposZEl, live && mposZ != undefined ? mmToDisplay(mposZ) : '—');
     }
     const running = runningOrHeld(state);
-    const mpgEnabled = zIndex >= 0 && !!machineSettings.isConfigured('/axes/z/mpg/a_pin');
+    const mpgEnabled = live && zIndex >= 0 && !!machineSettings.isConfigured('/axes/z/mpg/a_pin');
     const mpgUnlocked = zIndex >= 0 && !!(state.mpgs & (1 << zIndex));
     if (lockLook.changed(`${mpgEnabled} ${mpgUnlocked} ${running}`)) {
       zLock.hidden = !mpgEnabled;
@@ -434,6 +436,7 @@ export function toolsDROStrip(): HTMLElement {
   };
   followMachine(render, 'tools-dro');
   machineSettingsChannel.register(render, 'tools-dro');
+  toolTableChannel.register(render, 'tools-dro');
 
   const coords = panel('', toolsDroCoordsClass, coordItems);
   const actions = panel('', toolsDroActionsClass, [zLock, new JogPanel().create(true)]);

@@ -102,6 +102,20 @@ describe('command queue', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  test('[R266] a tool write that loses Idle while queued is skipped without blocking the queue', async () => {
+    const first = sendCommand('$G');
+    let idle = true;
+    const guarded = sendCommandAndGetStatus('$T2=flat,0', () => idle).catch(e => String(e));
+    const last = sendCommand('$TT');
+    idle = false;
+    await answer();
+    await first;
+    expect(await guarded).toContain('interrupted');
+    expect(sentCommands()).toEqual(['$G', '$TT']);
+    await answer();
+    await last;
+  });
+
   test('a failing command rejects and the queue continues with the next one', async () => {
     const a = sendCommand('BAD');
     const b = sendCommand('GOOD');

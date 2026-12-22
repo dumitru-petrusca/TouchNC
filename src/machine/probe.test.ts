@@ -3,6 +3,7 @@ jest.mock('../http/http', () => ({
 }));
 jest.mock('./tools', () => ({
   setCurrentToolOffset: jest.fn(),
+  toolsReady: jest.fn(() => true), toolSyncBusy: () => false, toolReferenceRequired: () => false,
 }));
 jest.mock('./machine', () => ({
   getAxisMachinePosition: jest.fn(() => -25),
@@ -29,7 +30,7 @@ jest.mock('../config/preferences', () => ({
 }));
 
 import {sendCommand} from '../http/http';
-import {setCurrentToolOffset} from './tools';
+import {setCurrentToolOffset, toolsReady} from './tools';
 import {setAxisPosition} from './machine';
 import {initProbe, probe} from './probe';
 import {resetChannel} from '../events/eventbus';
@@ -40,6 +41,15 @@ describe('Probe', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     probe.cancel();
+  });
+
+  test('[R266] measurement cannot start while offline or awaiting fresh reports', () => {
+    jest.mocked(toolsReady).mockReturnValueOnce(false);
+    probe.measure();
+    expect(probe.isCurrentlyProbing()).toBe(false);
+    expect(sendCommand).not.toHaveBeenCalled();
+    expect(setCurrentToolOffset).not.toHaveBeenCalled();
+    expect(setAxisPosition).not.toHaveBeenCalled();
   });
 
   test('probe mode keeps G38.6 P offset and retracts incrementally', () => {

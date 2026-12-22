@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | [U1] | Server URL dialog | `Please enter the server URL` | [R1] |
 | [U2] | (removed 2026-12-20: replaced by [U88]) |  |  |
-| [U88] | Offline state | `#active-state` (`Connecting…`), disabled `#Manual`, `#Program`, `#Tools`, `#Settings`, `#WiFi` | [R2], [R4], [R220] |
+| [U88] | Offline state | `#active-state` (`Connecting…`), disabled `#Manual`, `#Program`, `#Settings`, `#WiFi` | [R2], [R4], [R220] |
 | [U3] | Logo / Status trigger | `.logoTile` | [R13] |
 | [U4] | Status menu item | `#Status` | [R13] |
 | [U5] | Pins menu item | `#Pins` | [R14] |
@@ -49,8 +49,8 @@
 - [R3] TouchNC opens a WebSocket to `ws://<host>:<firmware.port>` with subprotocol `arduino` and
   `binaryType = "arraybuffer"` ([C1]). On open, it sets {connectionStatus} to `CONNECTED` (leaving
   the offline state, [R220]), starts machine config loading asynchronously, sends `$G` and `?`,
-  queries X/Y axis limits once ([R18]), reloads `tools.json` ([R122]), starts reporting ([R10]) and
-  emits startup (`Welcome to TouchNC!`, [M4]).
+  queries X/Y axis limits once ([R18]), reloads `tools.json` ([R122]) and on a mill reads `$TT`
+  ([R266]), starts reporting ([R10]) and emits startup (`Welcome to TouchNC!`, [M4]).
   Timing: WebSocket connects within 5,000 ms ([R5]).
   Order: `CONNECTED` is set before any command is sent ([R221]); `$G` and `?` follow immediately.
   Overlap: every reconnection repeats these steps on the existing UI (it is built once, [R2]).
@@ -74,21 +74,23 @@
     Overlap: at most one active socket at a time.
     Failure: remains in `DISCONNECTED` and retries every 2,000 ms indefinitely ([I4]).
 - [R220] Offline state: while {connectionStatus} is not `CONNECTED` (from page load until the first
-  open, and after [R4]), the main-menu buttons `Manual`, `Program`, `Tools`, `Settings` and `WiFi`
-  are disabled (dimmed, title [M3] `Not connected to FluidNC`) and cannot be selected; `CAM` and
-  `Preferences` stay usable. A shown machine tab switches to `CAM` (`Preferences` on a lathe, which
-  has no `CAM`) and is remembered as the return tab; at startup the return tab is `Default Tab`
-  ([R78]). Every `#active-state` copy shows [M3] `Connecting…` in the disconnected colour ([P3]). On
-  `CONNECTED`, the buttons re-enable, `#active-state` shows the live state ([R17]), and the return
-  tab is selected only if the operator has tapped no main-menu tab since it was set.
+  open, and after [R4]), the main-menu buttons `Manual`, `Program`, `Settings` and `WiFi` are
+  disabled (dimmed, title [M3] `Not connected to FluidNC`) and cannot be selected; `Tools` ([R266]),
+  `CAM` and `Preferences` stay usable. A shown disabled tab switches to `CAM` (`Preferences` on a
+  lathe, which has no `CAM`) and is remembered as the return tab; at startup the return tab is
+  `Default Tab` ([R78]). Every `#active-state` copy shows [M3] `Connecting…` in the disconnected
+  colour ([P3]). On `CONNECTED`, the buttons re-enable, `#active-state` shows the live state
+  ([R17]), and the return tab is selected only if the operator has tapped no main-menu tab since it
+  was set.
   Timing: immediate on every change of {connectionStatus} to or from `CONNECTED`.
-  Order: the tab switch happens before the disabled buttons are shown.
+  Order: the tab switch happens before the disabled buttons are shown. A disconnect on `Tools`
+  leaves it selected in offline mode ([R266]).
   Overlap: a program running on the controller keeps running; TouchNC only stops talking to it.
   Failure: none; the offline state ends only when the WebSocket opens ([R3]).
   - [E167] ([R220]): startup with no controller (`Default Tab = Manual`) → `CAM` is shown, the
-    `Manual`/`Program`/`Tools`/`Settings`/`WiFi` buttons are disabled with title
-    `Not connected to FluidNC`, and every `#active-state` reads `Connecting…`; the controller
-    appears 10 s later without the operator tapping a tab → `Manual` is selected and enabled.
+    `Manual`/`Program`/`Settings`/`WiFi` buttons are disabled with title `Not connected to FluidNC`,
+    `Tools` is available, and every `#active-state` reads `Connecting…`; the controller appears 10 s
+    later without the operator tapping a tab → `Manual` is selected and enabled.
   - [E168] ([R220]): the operator watches `Program` when Wi-Fi drops → `CAM` is shown and `Program`
     is disabled; Wi-Fi returns → `Program` is shown again with the live state.
   - [E169] ([R220]): after an automatic switch to `CAM` the operator taps `Preferences` (or `CAM`) →
@@ -190,7 +192,7 @@
   Timing: immediate after confirmation.
   Order: confirmation → disconnect → restart command.
   Overlap: disabled while {ProgramLocked} ([I1]).
-  Failure: cancelling the confirmation sends nothing.
+  Failure: cancelling the confirmation or confirming while offline sends nothing.
 - [R16] Every top-level tab shows [U7]: the nav bar (`#fullscreen`) on `Manual`, `Program` and
   `Tools`, the CAM top bar (`#cam-fullscreen`, right end) on `CAM`, and the settings header
   (`#<settings-id>-fullscreen`) on `Settings`, `WiFi` and `Preferences`. Tapping it toggles browser
@@ -209,9 +211,9 @@ Start: TouchNC loads in a browser with `window.serverUrl` set to a reachable Flu
 
 | # | Actor does | TouchNC shows / does | Rules |
 | --- | --- | --- | --- |
-| 1 | Opens TouchNC | Builds the UI from the cached machine type at once on `CAM`, `Connecting…`, machine tabs disabled; runs `[ESP800]`, reloads `touchnc.json`, opens WebSocket | [R1], [R2], [R220] |
+| 1 | Opens TouchNC | Builds the UI from the cached machine type at once on `CAM`, `Connecting…`, machine-only tabs disabled, Tools editable locally; runs `[ESP800]`, reloads `touchnc.json`, opens WebSocket | [R1], [R2], [R220] |
 | 2 | Controller streams status | Enables the machine tabs, selects `Default Tab`, shows the live state, starts 50 ms auto-reports | [R3], [R10], [R220] |
-| 3 | Wi-Fi drops for 3 s | Watchdog times out after `Recover After`, cancels probe, drops queue, switches to `CAM` with machine tabs disabled; sends nothing | [R4], [R5], [R220], [R221], [I4] |
+| 3 | Wi-Fi drops for 3 s | Watchdog times out after `Recover After`, cancels probe, drops queue, switches from a machine-only tab to `CAM` or stays on `Tools` with machine actions disabled; sends nothing | [R4], [R5], [R220], [R221], [I4] |
 | 4 | Wi-Fi returns | Watchdog reconnects after 2,000 ms, re-queries `$G`/`?`, restarts reporting, returns to the tab shown before the drop | [R3], [R5], [R10], [R220] |
 
 End: UI reflects live controller state again without stale queued commands.

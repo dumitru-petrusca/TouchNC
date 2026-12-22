@@ -51,11 +51,11 @@ Next I: 10
 Next T: 4
 Next U: 91
 Next R: 267
-Next E: 222
+Next E: 223
 Next F: 6
 Next N: 6
 Next C: 9
-Next M: 60
+Next M: 61
 Next P: 10
 Next B: 15
 Next D: 18
@@ -155,7 +155,8 @@ Next Q: 15
 - [T3] Browser `localStorage` keys: `touchnc.theme` (`Light`/`Dark`), `touchnc.manual` (JSON
   conversational state), `touchnc.mdi.0`–`touchnc.mdi.7` (Mill MDI lines),
   `touchnc.tools.referenceZ` (T1 machine Z), and `touchnc.tools.measured` (JSON list of measured
-  tool numbers).
+  tool numbers), `touchnc.tools.draft` (offline edits, source and baseline) and
+  `touchnc.tools.unmeasured` (invalidated lengths that override cached measurements, [R266]).
 
 ## Invariants
 - [I1] While {ProgramLocked} is true (`Run`, `Hold`, `Door0`, `Door1`), every control marked unsafe
@@ -170,8 +171,8 @@ Next Q: 15
   (Fault), or `R` (Reset) is active ([R29]).
 - [I4] When the WebSocket connection drops or status reports stop arriving past the configured
   recovery period, TouchNC cancels any active probe, drops pending queued commands, sends no line or
-  real-time command, and keeps the machine tabs disabled with `Connecting…` shown until reconnected
-  ([R4], [R5], [R220], [R221]).
+  real-time command, and keeps machine-only tabs and live Tools controls disabled with `Connecting…`
+  shown until reconnected ([R4], [R5], [R220], [R221]).
 - [I5] A multi-tool CNC program (referencing more than one tool number) cannot be started from `Run`
   while any of its tools is unmeasured ([R42]).
 - [I6] Failed `config.yaml` loads leave the machine configuration unset and disable saving so a

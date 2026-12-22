@@ -47,7 +47,8 @@ export function onConnected() {
   machineSettings.load().catch(reason => console.log("Machine settings not loaded: " + reason));
   requestModes();
   askMachineBbox();
-  void loadToolParams();
+  if (machine == MILL) requestTools();  // fresh slot names and offsets before offline edits sync
+  else void loadToolParams();
 }
 
 const buildUI = (container: HTMLElement) => {

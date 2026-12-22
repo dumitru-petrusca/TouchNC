@@ -6,7 +6,7 @@ jest.mock('../http/http', () => ({
   ...jest.requireActual('../http/http'),
   sendCommandAndGetStatus: jest.fn(() => Promise.resolve()),
   sendCommand: jest.fn(() => Promise.resolve()),
-  sendHttpRequest: jest.fn(() => Promise.resolve('{}')),
+  sendHttpRequest: jest.fn(() => Promise.resolve('{"tools":{}}')),
   writeFile: jest.fn(() => Promise.resolve({ok: true})),
 }));
 jest.mock('./numpad', () => ({
@@ -45,7 +45,9 @@ import {renderHolderProfileSvg} from './toolHolderDialog';
 import {closeModal} from '../dialog/modaldlg';
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE} from '../config/preferences';
 import {Tool} from '../toolpath/gcodeModel';
-import {programModelChannel} from '../events/eventbus';
+import {connectionChannel, programModelChannel, toolTableChannel} from '../events/eventbus';
+import * as connection from '../http/connection';
+import * as toolTable from '../machine/tools';
 import {initTools} from '../machine/tools';
 
 // the event listeners main.ts registers at startup
@@ -119,6 +121,110 @@ describe('Tools page', () => {
   afterEach(() => {
     document.body.innerHTML = '';
     preferences.settings = undefined;
+  });
+
+  describe('offline editing', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    async function freshReports() {
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+      reportTool(2);
+      processTools('[TOOLS:1,1/4 end mill,0;2,6mm endmill,-3.1]');
+      await toolTable.loadToolParams();
+    }
+
+    test('[E221] [R266] drops to Geometry, selects empty slots locally and guards stale controls', async () => {
+      const offline = jest.spyOn(connection, 'isOffline').mockReturnValue(false);
+      const edit = jest.spyOn(toolTable, 'setToolParams').mockResolvedValue(undefined);
+      reportTool(2);
+      build();
+      const measure = measureBtn();
+      expect(measure.disabled).toBe(false);
+      offline.mockReturnValue(true);
+      connectionChannel.sendEvent(false);
+      expect(list().querySelector('.toolsTagLoaded, .toolsRowLoaded')).toBeNull();
+      expect((document.getElementById('tools-tab-measure') as HTMLButtonElement).disabled).toBe(true);
+      expect(measureBtn()).toBeNull();
+      measure.click();
+      expect(probe.measure).not.toHaveBeenCalled();
+      row(3).click();
+      expect(side().textContent).toContain('T3');
+      expect(currentModal.tool).toBe(2);
+      document.getElementById('tool-diameter')!.click();
+      numpadCalls().at(-1)![2]('6');
+      const holder = document.getElementById('tool-holder') as HTMLSelectElement;
+      holder.value = 'er32';
+      holder.dispatchEvent(new Event('change'));
+      expect(edit).toHaveBeenCalledWith(3, {diameterMm: 6});
+      expect(edit).toHaveBeenCalledWith(3, {holderId: 'er32'});
+      expect(sent()).toEqual([]);
+      expect(writeFile).not.toHaveBeenCalled();
+
+      // An offline numpad may still be open when the socket reconnects.
+      document.getElementById('tool-diameter')!.click();
+      offline.mockReturnValue(false);
+      connectionChannel.sendEvent(true);
+      row(4).click();
+      expect(sent()).toEqual([]);
+      expect((document.getElementById('tool-diameter') as HTMLButtonElement).disabled).toBe(true);
+      expect(list().querySelector('.toolsTagLoaded')).toBeNull();
+      await freshReports();
+      numpadCalls().at(-1)![2]('9');
+      expect(edit).toHaveBeenCalledTimes(2);
+      expect(row(2).querySelector('.toolsTagLoaded')).not.toBeNull();
+      expect(measureBtn().disabled).toBe(false);
+    });
+
+    test('[R266] [R60] [R61] Clear and Use program tools remain confirmed local edits', () => {
+      jest.spyOn(connection, 'isOffline').mockReturnValue(true);
+      const clear = jest.spyOn(toolTable, 'clearTool').mockImplementation(jest.fn());
+      const replace = jest.spyOn(toolTable, 'replaceTools').mockImplementation(jest.fn());
+      programTools.mockReturnValue([tool({number: 3})]);
+      build();
+      clearBtn().click();
+      expect(clear).not.toHaveBeenCalled();
+      confirmCalls()[0][1]();
+      expect(clear).toHaveBeenCalledWith(1);
+      useProgramBtn().click();
+      expect(replace).not.toHaveBeenCalled();
+      confirmCalls()[1][1]();
+      expect(replace).toHaveBeenCalledWith([expect.objectContaining({number: 3})]);
+      expect(sent()).toEqual([]);
+    });
+
+    test('[R266] [R258] an open holder editor follows connection and sync while ignoring a stale Run offline', async () => {
+      const offline = jest.spyOn(connection, 'isOffline').mockReturnValue(true);
+      const busy = jest.spyOn(toolTable, 'toolSyncBusy').mockReturnValue(false);
+      processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
+      build();
+      document.getElementById('tool-holders-open')!.click();
+      try {
+        const newHolder = () => document.getElementById('tool-holder-new') as HTMLButtonElement;
+        expect(newHolder().disabled).toBe(false);
+        offline.mockReturnValue(false);
+        busy.mockReturnValue(true);
+        connectionChannel.sendEvent(true);
+        await freshReports();
+        expect(newHolder().disabled).toBe(true);
+        busy.mockReturnValue(false);
+        toolTableChannel.sendEvent();
+        expect(newHolder().disabled).toBe(false);
+      } finally {
+        closeModal('');
+      }
+    });
+
+    test('[E222] [R266] dependent tools wait for a new T1 reference', () => {
+      const required = jest.spyOn(toolTable, 'toolReferenceRequired').mockReturnValue(true);
+      reportTool(2);
+      build();
+      expect(measureBtn().disabled).toBe(true);
+      reportTool(1);
+      expect(measureBtn().disabled).toBe(false);
+      required.mockReturnValue(false);
+      reportTool(2);
+      expect(measureBtn().disabled).toBe(false);
+    });
   });
 
   describe('the table', () => {

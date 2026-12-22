@@ -246,6 +246,16 @@ describe('connection watchdog', () => {
     expect(FakeWebSocket.instances).toHaveLength(2);
   });
 
+  test('[R266] stale socket reports cannot authorize writes on a new connection', () => {
+    const {ws, machine, tools} = startConnected();
+    ws.onclose!({target: ws});
+    jest.advanceTimersByTime(2200);
+    FakeWebSocket.instances[1].open();
+    ws.receiveBinary('<Idle|MPos:0,0,0>\n[TOOLS:1,old,0]\n');
+    expect(machine.processMachineState).not.toHaveBeenCalled();
+    expect(tools.processTools).not.toHaveBeenCalled();
+  });
+
   test('ignores close events from stale sockets', () => {
     const {ws, links} = startConnected();
 

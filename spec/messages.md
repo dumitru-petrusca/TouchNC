@@ -84,3 +84,5 @@
 - [M58] `"Tool holder enters the chuck in <setup>"` (operation error of native generation, prefixed
   `<op>: ` in `Generate G-code`, `Verify` and agent results; [R262], [R208])
 - [M59] `"Dictation failed: <reason>"` (error log, not an inline assistant alert; [R264])
+- [M60] `"Tool lengths may have changed. Remeasure: <tools>."` (warning log listing affected
+  measured slots, `T1` first when the reference changed; [R266])

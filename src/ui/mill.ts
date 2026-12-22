@@ -1,3 +1,5 @@
+import {connectionChannel} from '../events/eventbus';
+import {isOffline} from '../http/connection';
 import { axesDROPanel, compactAxesDRO, toolsDROStrip } from './dro';
 import { createOverridesPanel } from '../machine/override';
 import { panel, unsafeWhileRunning } from './ui';
@@ -59,10 +61,10 @@ export class MillUI implements MachineUI {
     // Single combined Tools top bar (menu, tool, units, compact state, XYZ + inline jog, fullscreen)
     // directly above the full-height tool table body.
     const nav = navBar({stateUnlocksAlarm: true, tools: true, toolsContent: toolsDROStrip()});
-    const tab = panel('tablettab', tabletTabClass, [
-      nav,
-      unsafeWhileRunning(toolsPanel()),
-    ])
+    // A stale Run/Hold must not lock the local draft. Reapply the normal lock on reconnect.
+    const body = unsafeWhileRunning(toolsPanel(), !isOffline());
+    connectionChannel.register(connected => unsafeWhileRunning(body, connected), 'tools-lock');
+    const tab = panel('tablettab', tabletTabClass, [nav, body])
     tab.style.gridTemplateRows = 'auto minmax(0, 1fr)'
     return {content: tab, anchor: nav}
   }

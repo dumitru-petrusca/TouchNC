@@ -2,7 +2,10 @@ import {
   GET_PARSER_STATE_CMD, GET_TOOL_TABLE_CMD, sendCommandAndGetStatus, sendHttpRequest, writeFile,
 } from '../http/http';
 import {currentModal, isInchMode, mmToCurrent, mmToDisplay} from './modal';
-import {modalChannel, toolTableChannel} from '../events/eventbus';
+import {isOffline} from '../http/connection';
+import {controllerAddress, OfflineTools} from './offlineTools';
+import type {ToolSnapshot} from './toolDraft';
+import {connectionChannel, modalChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
 import {range} from '../common/common';
 import {messages} from '../messages/messages';
 import {diameterFromDescription, ResolvedToolHolder, setToolHolderFallback, standardToolType} from '../toolpath/gcodeModel';
@@ -85,6 +88,7 @@ export const EMPTY_NAME = '--';
 export const TOOLS_FILE_NAME = 'tools.json';
 const MEASURED_KEY = 'touchnc.tools.measured';
 const CACHE_KEY = 'touchnc.tools.cache';
+const UNMEASURED_KEY = 'touchnc.tools.unmeasured';
 const REFERENCE_KEY = 'touchnc.tools.referenceZ';
 
 const TOOL_PARAM_KEYS: (keyof ToolParams)[] = [
@@ -100,7 +104,7 @@ const TOOL_TYPE_ALIASES: Record<string, string> = {
   ENGRAVER: 'ENGRAVER', ENGRAVE: 'ENGRAVER', REAM: 'REAMER',
 };
 
-export let tools = range(0, TOOL_COUNT + 1).map(n => ({
+export let tools = range(0, TOOL_COUNT).map(n => ({
   number: n,
   name: EMPTY_NAME,
   offset: 0.0,
@@ -112,67 +116,132 @@ const customHolders = new Map<string, ToolHolder>();
 /** Count of in-flight firmware `$T<n>=` writes initiated by `setToolParams` per slot. */
 const pendingNameWrites = new Map<number, number>();
 
-const stored = (key: string) => typeof localStorage != 'undefined' ? localStorage.getItem(key) : null;
-const measured = new Set<number>(JSON.parse(stored(MEASURED_KEY) ?? '[]'));
+function stored(key: string) {
+  try { return typeof localStorage != 'undefined' ? localStorage.getItem(key) : null; }
+  catch { return null; }
+}
+
+function slotSet(key: string) {
+  try {
+    const ids = JSON.parse(stored(key) ?? '[]');
+    if (Array.isArray(ids) && ids.every(n => Number.isInteger(n) && n >= 0 && n <= TOOL_COUNT)) {
+      return new Set<number>(ids);
+    }
+  } catch { /* never trust a malformed measurement record */ }
+  return new Set<number>(key == UNMEASURED_KEY ? range(1, TOOL_COUNT) : []);
+}
+const measured = slotSet(MEASURED_KEY);
 tools[0].offset = parseFloat(stored(REFERENCE_KEY) ?? '0') || 0;  // T1's absolute Z
 
 /** Whether the controller's tool table or tools.json has been read in this session: only then is it cached. */
 let cacheable = false;
 
-/** Tells toolTableChannel's listeners that the tool table, the measured tools or the current tool changed. */
+const offline = new OfflineTools();
+const unmeasured = slotSet(UNMEASURED_KEY);
+let baseline: ToolSnapshot | undefined;
+let cacheSource = '';
+let generation = 0;
+let freshState = '', freshModal = false, freshFile = false, fullTable = false;
+let syncBusy = false, syncAttempted = false;
+let fileRequest = 0;
+
+/** Without a tracked connection (isolated module use), keep the normal online behaviour. */
+export function toolsReady(): boolean {
+  return !isOffline() && (!generation || !!freshState && freshModal && toolTableReported && freshFile);
+}
+export const toolSyncBusy = () => syncBusy;
+export const toolReferenceRequired = () => unmeasured.has(1);
+
+function snapshot(): ToolSnapshot {
+  return {
+    tools: tools.slice(1).map(t => ({...t})),
+    saved: Object.fromEntries([...savedParams].map(([n, rec]) => [n, {...rec}])),
+    holders: getCustomHolders(),
+  };
+}
+
+function install(table: ToolSnapshot) {
+  for (const t of table.tools) {
+    const slot = tools[t.number];
+    slot.name = t.name;
+    slot.offset = t.offset;
+    applyParamsToEntry(slot, t);
+  }
+  savedParams.clear();
+  for (const [n, rec] of Object.entries(table.saved)) savedParams.set(Number(n), {...rec});
+  customHolders.clear();
+  for (const h of table.holders) customHolders.set(h.id, cloneHolder(h));
+}
+
+/** Validate both snapshots before treating stored data as a candidate for a firmware write. */
+function decodeSnapshot(raw: ToolSnapshot): ToolSnapshot {
+  if (raw.tools.length != TOOL_COUNT) throw new Error('Incomplete tool table');
+  const saved: ToolSnapshot['saved'] = {};
+  const slots = raw.tools.map((t, i) => {
+    if (t.number != i + 1 || typeof t.name != 'string' || !Number.isFinite(t.offset)
+        || /[\r\n]/.test(t.name)) throw new Error('Invalid tool');
+    const rec = raw.saved?.[i + 1];
+    if (rec) saved[i + 1] = {name: cleanName(rec.name), ...sanitizeToolParams(rec)};
+    return {number: i + 1, name: t.name, offset: t.offset, ...sanitizeToolParams(t)};
+  });
+  const holders = (raw.holders ?? []).map(h => {
+    const valid = sanitizeHolder(h);
+    if (!valid || isPredefinedHolderId(valid.id)) throw new Error('Invalid holder');
+    return cloneHolder({...valid, predefined: false});
+  });
+  return {tools: slots, saved, holders};
+}
+
 function changed() {
-  if (cacheable) {
-    saveCache();
+  if (cacheable && !isOffline() && !syncBusy && (!generation || fullTable && freshFile)) {
+    cacheSource = controllerAddress();
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({...snapshot(), source: cacheSource}));
+    } catch (e) {
+      console.log('Cannot cache the tool table: ' + e);
+    }
   }
   toolTableChannel.sendEvent();
 }
 
-/** Keeps the last known table (names, offsets, structured parameters, custom holders) for offline use ([R223], [R258]). */
-function saveCache() {
+function restoreCache() {
   try {
-    const holders = [...customHolders.values()];
-    localStorage.setItem(CACHE_KEY, JSON.stringify({
-      tools: tools.slice(1).map(t => ({...t})),
-      saved: Object.fromEntries(savedParams),
-      ...(holders.length > 0 ? {holders} : {}),
-    }));
-  } catch (e) {
-    console.log('Cannot cache the tool table: ' + e);
-  }
+    const raw = JSON.parse(stored(CACHE_KEY) ?? 'null');
+    if (raw) {
+      // Earlier caches used an inclusive range ending at 16; only T1–T15 are slots.
+      install(decodeSnapshot({...raw, tools: raw.tools.slice(0, TOOL_COUNT)}));
+      cacheSource = typeof raw.source == 'string' ? raw.source : '';
+    }
+  } catch { /* no readable cache */ }
+  baseline = snapshot();
+  offline.restore(decodeSnapshot);
+  if (offline.edited) install(offline.edited);
 }
 
-/** Starts from the cached table ([R223]); slots stay empty without a (readable) cache. */
-function restoreCache() {
-  let js: any;
-  try {
-    js = JSON.parse(stored(CACHE_KEY) ?? 'null');
-  } catch (e) {
-    return;
+function beginEdit() {
+  if (isOffline() && !baseline) baseline = snapshot();
+}
+
+function saveDraft(replaced: number[] = []) {
+  offline.edit(cacheSource, baseline!, snapshot(), replaced);
+  toolTableChannel.sendEvent();
+}
+
+/** A stale, nonzero firmware offset is not evidence of a new measurement ([E222]). */
+function invalidateLengths(risk: number[]) {
+  if (!risk.length) return;
+  const affected = tools.slice(1).filter(t => risk.includes(t.number) || risk.includes(1))
+      .filter(t => !unmeasured.has(t.number) && previouslyMeasured(t.number)).map(t => t.number);
+  if (risk.includes(1) && (stored(REFERENCE_KEY) != null || affected.length > 0) && !unmeasured.has(1)
+      && !affected.includes(1)) affected.unshift(1);
+  if (!affected.length) return;
+  for (const n of affected) {
+    unmeasured.add(n);
+    measured.delete(n);
   }
-  if (!js || !Array.isArray(js.tools)) return;
-  for (const t of js.tools) {
-    const n = Number(t?.number);
-    if (!Number.isInteger(n) || n < 1 || n > TOOL_COUNT) continue;
-    tools[n].name = typeof t.name == 'string' ? t.name : EMPTY_NAME;
-    tools[n].offset = Number.isFinite(t.offset) ? t.offset : 0;
-    applyParamsToEntry(tools[n], sanitizeToolParams(t));
-  }
-  savedParams.clear();
-  for (const [key, rec] of Object.entries(js.saved ?? {})) {
-    const n = Number(key);
-    if (Number.isInteger(n) && n >= 1 && n <= TOOL_COUNT && rec && typeof (rec as any).name == 'string') {
-      savedParams.set(n, {name: (rec as any).name, ...sanitizeToolParams(rec as Record<string, unknown>)});
-    }
-  }
-  customHolders.clear();
-  if (Array.isArray(js.holders)) {
-    for (const raw of js.holders) {
-      const h = sanitizeHolder(raw);
-      if (h && !isPredefinedHolderId(h.id)) {
-        customHolders.set(h.id, {...h, predefined: false});
-      }
-    }
-  }
+  localStorage.setItem(UNMEASURED_KEY, JSON.stringify([...unmeasured]));
+  saveMeasured();
+  messages.warning(`Tool lengths may have changed. Remeasure: ${affected.map(n => `T${n}`).join(', ')}.`);
 }
 
 function saveMeasured() {
@@ -193,6 +262,11 @@ export function toolDisplayName(n: number): string {
 
 /** A tool's length is known: measured here, or (from before this was tracked) a non-zero offset. */
 export function isMeasured(n: number): boolean {
+  if (unmeasured.has(n) || ((isOffline() || !syncAttempted) && offline.needsMeasurement(n))) return false;
+  return previouslyMeasured(n);
+}
+
+function previouslyMeasured(n: number): boolean {
   if (measured.has(n)) {
     return true;
   }
@@ -381,9 +455,12 @@ export function saveCustomHolder(
   if (isPredefinedHolderId(clean.id)) {
     return Promise.resolve({ok: false, error: `Cannot overwrite predefined holder "${clean.id}".`});
   }
+  if (!isOffline() && (!toolsReady() || syncBusy)) return Promise.resolve({ok: false, error: 'Refreshing tools.'});
+  beginEdit();
   const storedHolder: ToolHolder = {...clean, predefined: false};
   customHolders.set(storedHolder.id, storedHolder);
-  changed();
+  if (isOffline()) saveDraft();
+  else changed();
   return saveToolParams().then(() => ({ok: true as const, holder: cloneHolder(storedHolder)}));
 }
 
@@ -395,6 +472,8 @@ export function deleteCustomHolder(id: string): Promise<boolean> {
   if (!id || isPredefinedHolderId(id) || !customHolders.has(id)) {
     return Promise.resolve(false);
   }
+  if (!isOffline() && (!toolsReady() || syncBusy)) return Promise.resolve(false);
+  beginEdit();
   customHolders.delete(id);
   for (let n = 1; n <= TOOL_COUNT; n++) {
     if (tools[n].holderId == id) {
@@ -408,7 +487,8 @@ export function deleteCustomHolder(id: string): Promise<boolean> {
       }
     }
   }
-  changed();
+  if (isOffline()) saveDraft();
+  else changed();
   return saveToolParams().then(() => true);
 }
 
@@ -563,78 +643,56 @@ export function formatToolSummary(n: number): string {
   return bits.join(' \u00b7 ');
 }
 
-/** Loads structured T1-T15 tool parameters from LocalFS `tools.json` ([R122]). */
-export function loadToolParams(): Promise<void> {
-  if (typeof sendHttpRequest != 'function') {
-    return Promise.resolve();
-  }
-  let req: Promise<string>;
+/** Ignore reads completed after a disconnect or a newer refresh. Only 404 means an empty file. */
+export async function loadToolParams(): Promise<void> {
+  if (isOffline() || syncBusy || typeof sendHttpRequest != 'function') return;
+  const request = ++fileRequest;
   try {
-    req = Promise.resolve(sendHttpRequest(TOOLS_FILE_NAME));
+    const text = await sendHttpRequest(TOOLS_FILE_NAME).catch(reason => {
+      if (reason?.status == 404) return '{"tools":{}}';
+      throw reason;
+    });
+    if (request != fileRequest || isOffline() || syncBusy) return;
+    const parsed = JSON.parse(text);
+    if (!parsed?.tools || typeof parsed.tools != 'object' || Array.isArray(parsed.tools)
+        || (parsed.holders != null && !Array.isArray(parsed.holders))) throw new Error('Invalid tools.json');
+    const records = new Map<number, SavedToolRecord>();
+    const holders = new Map<string, ToolHolder>();
+    for (const raw of parsed.holders ?? []) {
+      const h = sanitizeHolder(raw);
+      if (!h || isPredefinedHolderId(h.id)) throw new Error('Invalid custom holder');
+      holders.set(h.id, {...h, predefined: false});
+    }
+    for (let n = 1; n <= TOOL_COUNT; n++) {
+      const item = parsed.tools[n];
+      if (!item) continue;
+      const params = sanitizeToolParams(item);
+      if (hasToolParams(params)) records.set(n, {name: cleanName(item.name ?? EMPTY_NAME), ...params});
+    }
+    customHolders.clear();
+    holders.forEach((h, id) => customHolders.set(id, h));
+    savedParams.clear();
+    records.forEach((rec, n) => savedParams.set(n, rec));
+    for (let n = 1; n <= TOOL_COUNT; n++) reconcileSlot(n);
+    freshFile = cacheable = true;
+    changed();
+    trySync();
   } catch (reason) {
+    if (request != fileRequest || isOffline()) return;
     console.log('Tool parameters not loaded: ' + reason);
-    return Promise.resolve();
+    if (offline.pending) messages.warning('Offline tool edits pending: cannot read tools.json.');
   }
-  return req
-      .then(text => {
-        if (typeof text != 'string') return;
-        const parsed = JSON.parse(text);
-        const rawTools = parsed && typeof parsed == 'object' && parsed.tools && typeof parsed.tools == 'object'
-            ? parsed.tools as Record<string, unknown>
-            : {};
-        customHolders.clear();
-        if (parsed && typeof parsed == 'object' && Array.isArray(parsed.holders)) {
-          for (const raw of parsed.holders) {
-            const h = sanitizeHolder(raw);
-            if (h && !isPredefinedHolderId(h.id)) {
-              customHolders.set(h.id, {...h, predefined: false});
-            }
-          }
-        }
-        savedParams.clear();
-        for (let n = 1; n <= TOOL_COUNT; n++) {
-          const item = rawTools[String(n)];
-          if (item && typeof item == 'object') {
-            const name = typeof (item as any).name == 'string' ? cleanName((item as any).name) : EMPTY_NAME;
-            const params = sanitizeToolParams(item as Record<string, unknown>);
-            if (hasToolParams(params)) {
-              savedParams.set(n, {name, ...params});
-            }
-          }
-          reconcileSlot(n);
-        }
-        cacheable = true;
-        changed();
-      })
-      .catch(reason => {
-        // Missing tools.json (404) on a fresh controller is normal; stay silent.
-        console.log('Tool parameters not loaded: ' + reason);
-      });
 }
 
-/** Persists all slots with structured parameters to LocalFS `tools.json` ([R122]). */
+function toolFile(table: ToolSnapshot) {
+  const holders = table.holders.map(({id, name, style, segments}) => ({id, name, style, segments}));
+  return JSON.stringify({version: 1, tools: table.saved, ...(holders.length ? {holders} : {})}, null, 2);
+}
+
+/** Persists the online tool parameters. Offline callers have already saved their draft. */
 export function saveToolParams(): Promise<void> {
-  if (typeof writeFile != 'function') {
-    return Promise.resolve();
-  }
-  const out: Record<string, SavedToolRecord> = {};
-  for (let n = 1; n <= TOOL_COUNT; n++) {
-    const rec = savedParams.get(n);
-    if (rec && hasToolParams(rec)) {
-      out[String(n)] = rec;
-    }
-  }
-  const holdersOut = [...customHolders.values()].map(h => ({
-    id: h.id,
-    name: h.name,
-    ...(h.style ? {style: h.style} : {}),
-    segments: h.segments,
-  }));
-  const payload: Record<string, unknown> = {version: 1, tools: out};
-  if (holdersOut.length > 0) {
-    payload.holders = holdersOut;
-  }
-  const body = JSON.stringify(payload, null, 2);
+  if (isOffline() || syncBusy || typeof writeFile != 'function') return Promise.resolve();
+  const body = toolFile(snapshot());
   let req: Promise<unknown>;
   try {
     req = Promise.resolve(writeFile(TOOLS_FILE_NAME, body));
@@ -657,7 +715,9 @@ export function saveToolParams(): Promise<void> {
  */
 export function setToolParams(n: number, patch: Partial<ToolParams>): Promise<unknown> {
   if (n < 1 || n > TOOL_COUNT) return Promise.resolve();
-  const base = savedParams.get(n) ? extractToolParams(savedParams.get(n)) : extractToolParams(tools[n]);
+  if (!isOffline() && (!toolsReady() || syncBusy)) return Promise.resolve();
+  beginEdit();
+  const base = extractToolParams(tools[n]);
   const mergedRaw: Record<string, unknown> = {...base};
   for (const k of TOOL_PARAM_KEYS) {
     if (k in patch) {
@@ -671,13 +731,19 @@ export function setToolParams(n: number, patch: Partial<ToolParams>): Promise<un
   }
   const prevName = tools[n].name || EMPTY_NAME;
   const had = savedParams.has(n);
-  const nextName = hasToolParams(merged) ? autoToolName(merged) : (had ? EMPTY_NAME : prevName);
+  const legacyMetadata = isOffline() && !wasEmpty && !tools[n].type && !tools[n].diameterMm
+      && Object.keys(patch).every(k => ['flutes', 'material', 'holderId', 'stickoutMm'].includes(k));
+  const nextName = legacyMetadata ? prevName : hasToolParams(merged) ? autoToolName(merged) : (had ? EMPTY_NAME : prevName);
   tools[n].name = nextName;
   applyParamsToEntry(tools[n], merged);
   if (hasToolParams(merged)) {
     savedParams.set(n, {name: nextName, ...merged});
   } else {
     savedParams.delete(n);
+  }
+  if (isOffline()) {
+    saveDraft();
+    return Promise.resolve();
   }
   const tasks: Promise<unknown>[] = [];
   if (nextName != prevName) {
@@ -700,6 +766,7 @@ export function setToolParams(n: number, patch: Partial<ToolParams>): Promise<un
 
 /** Names an empty slot (with optional structured geometry): a new tool with no length yet. */
 export function addTool(n: number, name: string, params?: ToolParams): Promise<unknown> {
+  if (!toolsReady() || syncBusy) return Promise.reject(new Error('Tool table is not ready.'));
   const cleanParams = sanitizeToolParams(params);
   let cleaned = cleanName(name);
   if (cleaned == EMPTY_NAME && hasToolParams(cleanParams)) {
@@ -728,6 +795,7 @@ export function addTool(n: number, name: string, params?: ToolParams): Promise<u
  * length offset ([R105], [R122]).
  */
 export function updateTool(n: number, opts: { name?: string; params?: Partial<ToolParams> }): Promise<unknown> {
+  if (!toolsReady() || syncBusy) return Promise.reject(new Error('Tool table is not ready.'));
   if (n < 1 || n > TOOL_COUNT || isEmpty(n)) return Promise.resolve();
   const tasks: Promise<unknown>[] = [];
   const nextName = opts.name != undefined ? cleanName(opts.name) : tools[n].name;
@@ -763,10 +831,23 @@ export function updateTool(n: number, opts: { name?: string; params?: Partial<To
 
 /** Selects the tool, then asks for the parser state ($G): the current tool is only reported there. */
 export function loadTool(n: number) {
-  sendCommandAndGetStatus(`T${n}`).then(() => sendCommandAndGetStatus(GET_PARSER_STATE_CMD));
+  if (!toolsReady() || syncBusy) return;
+  const session = generation;
+  sendCommandAndGetStatus(`T${n}`).then(() => {
+    if (session == generation && toolsReady()) return sendCommandAndGetStatus(GET_PARSER_STATE_CMD);
+  }).catch(reason => { if (!isOffline()) messages.warning(String(reason)); });
 }
 
 export function clearTool(n: number) {
+  if (isOffline()) {
+    beginEdit();
+    tools[n].name = EMPTY_NAME;
+    applyParamsToEntry(tools[n], undefined);
+    savedParams.delete(n);
+    saveDraft([n]);
+    return;
+  }
+  if (!toolsReady() || syncBusy) return;
   measured.delete(n);
   saveMeasured();
   applyParamsToEntry(tools[n], undefined);
@@ -783,8 +864,13 @@ export function clearTool(n: number) {
  * the other slots are emptied and every length has to be measured again.
  */
 export function replaceTools(newTools: ReplaceToolSpec[]) {
-  measured.clear();
-  saveMeasured();
+  const local = isOffline();
+  if (!local && (!toolsReady() || syncBusy)) return;
+  beginEdit();
+  if (!local) {
+    measured.clear();
+    saveMeasured();
+  }
   const hadAny = savedParams.size > 0;
   savedParams.clear();
   let anyParams = false;
@@ -797,7 +883,13 @@ export function replaceTools(newTools: ReplaceToolSpec[]) {
       savedParams.set(n, {name: cleaned, ...cleanParams});
       anyParams = true;
     }
-    sendCommandAndGetStatus(`$T${n}=${cleaned},0`);
+    if (local) tools[n].name = cleaned;
+    else sendCommandAndGetStatus(`$T${n}=${cleaned},0`);
+  }
+  if (local) {
+    saveDraft(tools.slice(1).filter(t => !isEmpty(t.number) || previouslyMeasured(t.number)
+        || baseline!.tools[t.number - 1].name != EMPTY_NAME).map(t => t.number));
+    return;
   }
   if (anyParams || hadAny) {
     void saveToolParams();
@@ -811,32 +903,53 @@ export function replaceTools(newTools: ReplaceToolSpec[]) {
  * The absolute Z position of tool 1 is stored in tool 0 and the offset of tool 1 is 0.
  */
 export const setCurrentToolOffset = (zMPos: number) => {
-  let n = currentModal.tool;
-  let offset = 0;
-  if (n == 1) {
-    tools[0].offset = zMPos;
-    localStorage.setItem(REFERENCE_KEY, '' + zMPos);
+  const n = currentModal.tool;
+  if (!toolsReady() || syncBusy || (toolReferenceRequired() && n != 1)) return;
+  const offset = n == 1 ? 0 : zMPos - tools[0].offset;
+  const session = generation;
+  const record = () => {
+    if (session != generation || isOffline()) return;
+    if (n == 1) {
+      tools[0].offset = zMPos;
+      localStorage.setItem(REFERENCE_KEY, String(zMPos));
+    }
+    measured.add(n);
+    saveMeasured();
+    if (unmeasured.delete(n)) localStorage.setItem(UNMEASURED_KEY, JSON.stringify([...unmeasured]));
+    messages.info(n == 1 ? 'T1 measured: reference set' : `T${n} measured: ${offset >= 0 ? '+' : ''}${mmToDisplay(offset)}`);
+    changed();
+  };
+  const ack = sendCommandAndGetStatus(`$T${n}=${cleanName(tools[n].name)},${formatFirmwareOffset(offset)}`);
+  if (unmeasured.has(n)) {
+    // An unsuccessful write must not make a stale length or T1 reference valid again.
+    void ack.then(record).catch(reason => messages.warning(`T${n} remains unmeasured: ${reason}`));
   } else {
-    offset = zMPos - tools[0].offset;
+    record();
   }
-  measured.add(n);
-  saveMeasured();
-  sendCommandAndGetStatus(`$T${n}=${cleanName(tools[n].name)},${formatFirmwareOffset(offset)}`);
-  messages.info(n == 1 ? `T1 measured: reference set` : `T${n} measured: ${offset >= 0 ? '+' : ''}${mmToDisplay(offset)}`);
-  changed();
 };
 
 /** Whether the controller has reported its tool table (`[TOOLS:]`) at least once. */
 export let toolTableReported = false;
 
 export const processTools = (msg: string) => {
-  toolTableReported = true;
-  cacheable = true;
-  msg.replace('[TOOLS:', '').replace(']', '').split(';').forEach(s => setTool(s, false));
+  if (isOffline()) return;
+  const rows = msg.slice(7, -1).split(';').filter(Boolean);
+  const seen = new Set<number>();
+  for (const row of rows) {
+    const [slot, name, offset] = row.split(',');
+    const n = Number(slot);
+    if (!Number.isInteger(n) || n < 1 || n > TOOL_COUNT || seen.has(n) || name == null || !offset || !Number.isFinite(Number(offset))) return;
+    seen.add(n);
+  }
+  fullTable = seen.size == TOOL_COUNT;
+  toolTableReported = cacheable = true;
+  rows.forEach(row => setTool(row, false));
   changed();
+  trySync();
 };
 
 export const processTool = (msg: string) => {
+  if (isOffline()) return;
   setTool(msg.replace('[TOOL:', '').replace(']', ''), true);
   changed();
 };
@@ -864,25 +977,82 @@ function setTool(toolStr: string, fromSingleUpdate = false) {
 }
 
 export function requestTools() {
-  sendCommandAndGetStatus(GET_TOOL_TABLE_CMD);
-  void loadToolParams();
+  if (isOffline() || syncBusy) return;
+  void refreshTools().catch(reason => {
+    if (!isOffline()) messages.warning(`Cannot refresh tools: ${reason}`);
+  });
 }
 
-/** Reads the tool table (`$TT`) and `tools.json` from the controller; resolves once both finish. */
-export function refreshTools(): Promise<void> {
-  return Promise.all([
-    sendCommandAndGetStatus(GET_TOOL_TABLE_CMD),
-    loadToolParams(),
-  ]).then(() => undefined);
+/** Reads the tool table and its matching geometry. */
+export async function refreshTools(): Promise<void> {
+  if (isOffline() || syncBusy) return;
+  await Promise.all([sendCommandAndGetStatus(GET_TOOL_TABLE_CMD), loadToolParams()]);
+}
+
+/** Readiness is per connection. Cached Idle, units and measurements never authorize writes. */
+function connectionChanged(connected: boolean) {
+  ++generation;
+  ++fileRequest;
+  syncBusy = syncAttempted = freshModal = freshFile = fullTable = toolTableReported = false;
+  freshState = '';
+  if (!connected) {
+    baseline = snapshot();
+    if (offline.edited) install(offline.edited);
+  } else {
+    if (baseline) install(baseline);
+    baseline = undefined;
+    cacheSource = '';
+  }
+  toolTableChannel.sendEvent();
+}
+
+function trySync() {
+  if (!offline.pending || !generation || syncAttempted || !toolsReady() || freshState != 'Idle') return;
+  syncAttempted = true;
+  if (!fullTable) {
+    messages.warning('Offline tool edits pending: incomplete controller table.');
+    return;
+  }
+  const session = generation;
+  const units = currentModal.units;
+  syncBusy = true;
+  toolTableChannel.sendEvent();
+  void offline.sync(snapshot(), {
+    idle: () => generation == session && toolsReady() && freshState == 'Idle' && currentModal.units == units,
+    invalidate: invalidateLengths,
+    writeSlot: (n, name, mm, allowed) => {
+      if (name != cleanName(name) || /[\r\n]/.test(name)) throw new Error('Invalid tool name');
+      const offset = units == 'G20' ? +(mm / 25.4).toFixed(5) : +mm.toFixed(3);
+      return sendCommandAndGetStatus(`$T${n}=${name},${offset}`, allowed);
+    },
+    writeFile: async table => { await writeFile(TOOLS_FILE_NAME, toolFile(table)); },
+    commit: install,
+  }).catch(reason => messages.warning(`Offline tool edits pending: ${reason}`)).finally(() => {
+    if (session != generation) return;
+    syncBusy = false;
+    changed();
+  });
 }
 
 /** Registers the tool table's event listeners. Called once, by main.ts at startup. */
 export function initTools() {
   restoreCache();
-  // a unit change redraws the lengths, a tool change the current tool
-  modalChannel.register(e => {
-    if (e.unitsChanged() || e.toolChanged()) {
-      changed();
+  connectionChannel.register(connectionChanged, 'tools-connection', -1);
+  statusReportChannel.register(e => {
+    if (!generation || isOffline() || freshState == e.state.name) return;
+    const previous = freshState;
+    freshState = e.state.name;
+    if (previous && freshState == 'Idle' && offline.pending && !syncAttempted) {
+      fullTable = freshFile = toolTableReported = false;
+      requestTools();  // the machine may have changed tools or offsets while busy
     }
+    toolTableChannel.sendEvent();
+    trySync();
+  }, 'tools-state');
+  modalChannel.register(e => {
+    const first = !freshModal && e.modal === currentModal;
+    if (first) freshModal = true;
+    if (first || e.unitsChanged() || e.toolChanged()) changed();
+    trySync();
   });
 }

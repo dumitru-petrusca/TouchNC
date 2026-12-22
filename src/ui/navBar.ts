@@ -23,7 +23,8 @@ import {openCalculator} from './numpad';
 import {Icon} from './icons';
 import {CONNECTING_STATE, paintState} from './stateColors';
 import {isOffline} from '../http/connection';
-import {State} from '../events/eventbus';
+import {State, toolTableChannel} from '../events/eventbus';
+import {toolsLive} from './toolAccess';
 import {followMachine, LastShown, setText} from './stateView';
 
 const PROGRAM_LOCKED_STATES = ['Run', 'Hold', 'Door0', 'Door1'];
@@ -66,7 +67,10 @@ export function navBar(options: NavBarOptions): HTMLElement {
   const isTools = !!options.tools;
   const compact = !!options.program || isTools;
   const tool = label('tool', "T0");
-  const units = button('units', 'mm', 'Switch between mm and Inch modes', handleUnitsClick);
+  const available = () => !isTools || toolsLive();
+  const units = button('units', 'mm', 'Switch between mm and Inch modes', () => {
+    if (available()) handleUnitsClick();
+  });
   const wcs = compact ? null : button('wpos-label', 'WPos', "Coordinate System", toggleCoordinateSystem);
   const state = isTools
       ? null
@@ -82,10 +86,12 @@ export function navBar(options: NavBarOptions): HTMLElement {
   const coolantIcon = new LastShown<Icon>();
   const stateLook = new LastShown<string>();
   const running = new LastShown<boolean>();
-  followMachine(() => {
+  const render = () => {
     const modal = currentModal;
     const mm = isMmMode();
-    setText(tool, 'T' + modal.tool);
+    const live = available();
+    setText(tool, live ? 'T' + modal.tool : CONNECTING_TEXT);
+    if (isTools && units.disabled == live) units.disabled = !live;
     setText(units, mm ? 'mm' : 'in');
     if (wcs) setText(wcs, modal.wcs);
     if (distance) setText(distance, modal.distance == 'G90' ? 'ABS' : 'INC');
@@ -112,16 +118,18 @@ export function navBar(options: NavBarOptions): HTMLElement {
         if (b) b.disabled = runningOrHeld(currentState);
       }
     }
-  }, 'nav-bar');
+  };
+  followMachine(render, 'nav-bar');
+  if (isTools) toolTableChannel.register(render, 'tools-nav');
 
   const menu = createMenu('dropdown', "Menu", "left", [
-    new MenuItem("Stop program", stopProgram, false, canStopProgram),
+    new MenuItem("Stop program", stopProgram, false, () => available() && canStopProgram()),
     new MenuItem("Calculator", () => openCalculator()),
-    new MenuItem("Status", () => new StatusDialog()),
-    new MenuItem("Pins", () => new PinsDialog()),
-    new MenuItem("Files", () => new FSDialog(FSType.Local), true),
-    new MenuItem("Homing", homeAll, true),
-    new MenuItem("Restart", restart, true),
+    new MenuItem("Status", () => new StatusDialog(), false, available),
+    new MenuItem("Pins", () => new PinsDialog(), false, available),
+    new MenuItem("Files", () => new FSDialog(FSType.Local), true, available),
+    new MenuItem("Homing", homeAll, true, available),
+    new MenuItem("Restart", restart, true, available),
   ]);
   const fs = button('fullscreen', btnIcon(Icon.fullscreen), 'Toggle Fullscreen', toggleFullscreen);
   if (isTools) {

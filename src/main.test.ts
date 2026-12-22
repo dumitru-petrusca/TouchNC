@@ -343,7 +343,7 @@ describe('onConnected', () => {
     expect(ctx.machineSettings.load).toHaveBeenCalledTimes(2);
     expect(ctx.machine.requestModes).toHaveBeenCalledTimes(2);
     expect(ctx.machine.askMachineBbox).toHaveBeenCalledTimes(2);
-    expect(ctx.tools.loadToolParams).toHaveBeenCalledTimes(2);
+    expect(ctx.tools.requestTools).toHaveBeenCalledTimes(2);
     expect(ctx.mill.MillUI).toHaveBeenCalledTimes(1);
     expect(ctx.tabs.createMainMenu).toHaveBeenCalledTimes(1);
     expect(document.body.querySelectorAll('#main-menu')).toHaveLength(1);

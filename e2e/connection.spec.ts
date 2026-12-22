@@ -40,6 +40,26 @@ test.describe('connection and status', () => {
     await sim.waitFor(s => expect(s.mpg_unlocked).toBe(0b111));
   });
 
+  test('[F1] [R266] a restart keeps Tools open with local Geometry until fresh reports arrive', async ({ui, sim}) => {
+    await sim.command('T2 M6');
+    await ui.locator('#Tools').click();
+    await expect(ui.locator('#tools-measure')).toBeEnabled();
+    await expect(ui.locator('#tool')).toHaveText('T2');
+    await ui.locator('#dropdown-menu-button').click();
+    await ui.locator('.menuItem', {hasText: 'Restart'}).click();
+    await ui.getByRole('button', {name: 'Yes'}).click();
+    await expect(ui.locator('#Manual')).toBeDisabled();
+    await expect(ui.locator('#Tools')).toBeEnabled();
+    await expect(ui.locator('#tools-tab-measure')).toBeDisabled();
+    await expect(ui.locator('#tool-diameter')).toBeEnabled();
+    await expect(ui.locator('#tools-list .toolsTagLoaded')).toHaveCount(0);
+    await expect(ui.locator('#wpos-x')).toHaveText('—');
+    await expect(ui.locator('#units')).toBeDisabled();
+    await expect(ui.locator('#tools-tab-measure')).toBeEnabled({timeout: 20_000});
+    await expect(ui.locator('#units')).toBeEnabled();
+    await expect(ui.locator('#wpos-x')).not.toHaveText('—');
+  });
+
   test('[F1] [R220] [R4] reconnects after the controller restarts: CAM with locked machine tabs meanwhile, then back to Manual', async ({ui, sim}) => {
     await ui.locator('#dropdown-menu-button').first().click();
     await ui.locator('.menuItem', {hasText: 'Restart'}).first().click();

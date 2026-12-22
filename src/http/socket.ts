@@ -81,7 +81,8 @@ function startSocket() {
     return
   }
   socket.binaryType = "arraybuffer";
-  socket.onopen = function (_) {
+  socket.onopen = function (e) {
+    if (e.target !== socket || connectionStatus() != ConnectionStatus.CONNECTING) return;
     console.log(`WebSocket connected`);
     // connected first: the commands below may only be sent while connected ([R3], [R221])
     lastReportTime = new Date().getTime();
@@ -113,7 +114,8 @@ function startSocket() {
     }
   };
   socket.onmessage = function (e) {
-    // console.log("Report");
+    // A late Idle/table report from a replaced socket cannot authorize draft writes ([R266]).
+    if (e.target !== socket || connectionStatus() != ConnectionStatus.CONNECTED) return;
     lastReportTime = (new Date()).getTime();
     if (e.data instanceof ArrayBuffer) {
       parseControllerFrame(e.data).forEach(processControllerMessage);

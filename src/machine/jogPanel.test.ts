@@ -5,12 +5,15 @@ jest.mock('../http/http', () => ({
 }));
 let jogBarVisible = false;
 jest.mock('../config/preferences', () => ({
+  TAB_TOOLS: 'Tools',
   FeedbackMode: { None: 0, Audio: 1, Tactile: 2 },
   preferences: { jogRate: () => 10, feedbackMode: () => 0, showJogBar: () => jogBarVisible },
 }));
 
-import { sendCommandAndGetStatus } from '../http/http';
-import { preferencesChannel } from '../events/eventbus';
+import * as connection from '../http/connection';
+import * as toolTable from './tools';
+import { sendCommand, sendCommandAndGetStatus } from '../http/http';
+import { connectionChannel, preferencesChannel, tabSelectChannel, TabSelectEvent, toolTableChannel } from '../events/eventbus';
 import { JogPanel } from './jogPanel';
 
 test('one key press starts one jog, however many jog panels exist', () => {
@@ -60,4 +63,34 @@ test('[R24] [R78] jog bar is hidden by default and toggles live when Show Jog Ba
   preferencesChannel.sendEvent();
   expect(manualJog.hidden).toBe(true);
   expect(manualJog.style.display).toBe('none');
+});
+
+test('[R266] [R25] keyboard and Tools jog controls wait for fresh reports after a drop', () => {
+  const offline = jest.spyOn(connection, 'isOffline').mockReturnValue(true);
+  const ready = jest.spyOn(toolTable, 'toolsReady').mockReturnValue(false);
+  const panel = new JogPanel().create(true);
+  const press = () => window.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft'}));
+  try {
+    jest.clearAllMocks();
+    connectionChannel.sendEvent(false);
+    press();
+    window.dispatchEvent(new Event('blur'));
+    expect(sendCommand).not.toHaveBeenCalled();
+    tabSelectChannel.sendEvent(new TabSelectEvent('Tools', panel));
+    expect(panel.querySelector('button')!.disabled).toBe(true);
+    offline.mockReturnValue(false);
+    connectionChannel.sendEvent(true);
+    press();
+    expect(sendCommandAndGetStatus).not.toHaveBeenCalled();
+    expect(panel.querySelector('button')!.disabled).toBe(true);
+    ready.mockReturnValue(true);
+    toolTableChannel.sendEvent();
+    expect(panel.querySelector('button')!.disabled).toBe(false);
+    press();
+    expect(sendCommandAndGetStatus).toHaveBeenCalledTimes(1);
+  } finally {
+    window.dispatchEvent(new Event('blur'));
+    offline.mockRestore();
+    ready.mockRestore();
+  }
 });

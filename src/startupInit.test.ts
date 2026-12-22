@@ -50,7 +50,7 @@ test('initMessages: the welcome message on startup', () => {
   expect(messages.messagesText).toContain('Welcome to TouchNC!');
 });
 
-test('initTools, initProgram, initProbe, initSocket each register their listeners', () => {
+test('[R266] initTools, initProgram, initProbe, initSocket each register their listeners', () => {
   const counts: Record<string, number> = {};
   const count = (name: string, init: () => void) => {
     const before = registered();
@@ -61,7 +61,7 @@ test('initTools, initProgram, initProbe, initSocket each register their listener
   count('program', require('./ui/program').initProgram);
   count('probe', require('./machine/probe').initProbe);
   count('socket', require('./http/socket').initSocket);
-  expect(counts).toEqual({tools: 1, program: 3, probe: 1, socket: 1});
+  expect(counts).toEqual({tools: 2, program: 3, probe: 1, socket: 1});
 });
 
 test('initProbe: a controller reset cancels probing', () => {

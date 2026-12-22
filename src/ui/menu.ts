@@ -3,6 +3,7 @@ import {css, cssClass} from './commonStyles';
 import {EventHandler} from '../common/common';
 import {button} from './button';
 import {Icon, svgIcon} from './icons';
+import {connectionChannel, toolTableChannel} from '../events/eventbus';
 
 export class MenuItem {
   text: string
@@ -25,9 +26,16 @@ export const createMenu = (id: string, title: string, position: string, items: M
   let menuId = id + 'menu-content';
   let menuItems = items.map(item => mi(menuId, item))
   const content = panel(menuId, menuClass, menuItems);
-  const button = menuButton(buttonId, svgIcon(Icon.menu), () => {
+  const refresh = () => {
+    if (content.style.display != 'block') return;
     items.forEach((item, i) => menuItems[i].classList.toggle(menuItemDisabledClass.name, item.isEnabled?.() === false));
+  };
+  // A reconnect or a draft sync can change which commands are available in an open dropdown.
+  connectionChannel.register(refresh, 'menu');
+  toolTableChannel.register(refresh, 'menu');
+  const button = menuButton(buttonId, svgIcon(Icon.menu), () => {
     content.style.display = "block";
+    refresh();
   });
   // close the menu when clicking or touching anywhere else (the menu button opens it itself)
   document.addEventListener('pointerdown', e => {

@@ -220,7 +220,7 @@ describe('offline tab lock ([R220])', () => {
     return m;
   }
   const btn = (id: string) => document.getElementById(id) as HTMLButtonElement;
-  const machineTabs = ['Manual', 'Program', 'Tools', 'Settings', 'WiFi'];
+  const machineTabs = ['Manual', 'Program', 'Settings', 'WiFi'];
 
   test('[E167] [R220] offline at startup: CAM is shown, machine tabs are locked; on connect the Default Tab follows', () => {
     const m = setupMill();
@@ -242,6 +242,19 @@ describe('offline tab lock ([R220])', () => {
       expect(btn(id).disabled).toBe(false);
       expect(btn(id).title).toBe(`${id} title`);
     }
+  });
+
+  test('[R266] [R220] Tools stays selectable, including across drops and reconnects', () => {
+    const m = setupMill();
+    m.showFirstTab(() => 'Manual', true);
+    expect(btn('Tools').disabled).toBe(false);
+    btn('Tools').click();
+    expect(m.getSelectedTab()).toBe('Tools');
+    m.setTabsOffline(false);
+    expect(m.getSelectedTab()).toBe('Tools');
+    m.setTabsOffline(true);
+    expect(m.getSelectedTab()).toBe('Tools');
+    expect(btn('Manual').disabled).toBe(true);
   });
 
   test('[E168] [R220] a shown machine tab switches to CAM on a drop and comes back on reconnect', () => {

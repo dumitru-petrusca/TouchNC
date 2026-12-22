@@ -2,9 +2,9 @@ import {panel} from './ui';
 import {button} from './button';
 import {css, cssClass} from './commonStyles';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
-import {currentState} from '../machine/machine';
+import {toolEditingLocked} from './toolAccess';
 import {currentToMm, isInchMode, mmToCurrent, mmToDisplay} from '../machine/modal';
-import {modalChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
+import {connectionChannel, modalChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
 import {
   deleteCustomHolder, getCustomHolders, getToolHolder, getToolHolders, saveCustomHolder,
 } from '../machine/tools';
@@ -41,9 +41,6 @@ interface HolderDraft {
   isNew: boolean;
   segments: DraftSegment[];
 }
-
-const LOCKED_STATES = new Set(['Run', 'Hold', 'Door0', 'Door1']);
-const isProgramLocked = () => LOCKED_STATES.has(currentState.name);
 
 const FINISH_LABELS: Record<HolderFinish, string> = {
   nut: 'Nut (dark)',
@@ -310,6 +307,7 @@ class ToolHolderDialog {
     const onStatus = (e: { nameChanged(): boolean }) => {
       if (e.nameChanged()) this.render();
     };
+    connectionChannel.register(onUpdate, 'tool-holder-dialog');
     toolTableChannel.register(onUpdate, 'tool-holder-dialog');
     modalChannel.register(onModal, 'tool-holder-dialog');
     statusReportChannel.register(onStatus, 'tool-holder-dialog');
@@ -322,6 +320,7 @@ class ToolHolderDialog {
       body,
       actions: [dialogButton('tool-holders-close', 'Close', () => this.shell.close())],
       onClosed: () => {
+        connectionChannel.unregister(onUpdate);
         toolTableChannel.unregister(onUpdate);
         modalChannel.unregister(onModal);
         statusReportChannel.unregister(onStatus);
@@ -353,7 +352,7 @@ class ToolHolderDialog {
   }
 
   private createNew() {
-    if (isProgramLocked()) return;
+    if (toolEditingLocked()) return;
     const existingIds = getToolHolders().map(h => h.id);
     const customNames = new Set(getCustomHolders().map(h => h.name));
     let name = 'Custom holder';
@@ -375,7 +374,7 @@ class ToolHolderDialog {
   }
 
   private duplicateSelected() {
-    if (isProgramLocked()) return;
+    if (toolEditingLocked()) return;
     let sourceName = 'Custom holder';
     let sourceStyle: ToolHolder['style'] = 'custom';
     let sourceSegs: HolderSegment[] = [];
@@ -409,7 +408,7 @@ class ToolHolderDialog {
   }
 
   private async saveDraft() {
-    if (isProgramLocked() || !this.draft) return;
+    if (toolEditingLocked() || !this.draft) return;
     const name = this.draft.name.trim();
     if (!name) {
       this.errorMsg = 'Enter a holder name.';
@@ -441,7 +440,7 @@ class ToolHolderDialog {
   }
 
   private async deleteDraft() {
-    if (isProgramLocked() || !this.draft) return;
+    if (toolEditingLocked() || !this.draft) return;
     const id = this.draft.id;
     const wasNew = this.draft.isNew;
     this.draft = null;
@@ -456,7 +455,7 @@ class ToolHolderDialog {
   }
 
   private render() {
-    const locked = isProgramLocked();
+    const locked = toolEditingLocked();
     const newBtn = document.getElementById('tool-holder-new') as HTMLButtonElement | null;
     if (newBtn) newBtn.disabled = locked;
     this.renderList();
@@ -566,7 +565,7 @@ class ToolHolderDialog {
     ]);
     if (this.draft) {
       const addSegBtn = button('tool-holder-add-segment', '+ Add segment', 'Append segment on top', () => {
-        if (isProgramLocked() || !this.draft) return;
+        if (toolEditingLocked() || !this.draft) return;
         const last = this.draft.segments[this.draft.segments.length - 1];
         const refDia = last ? last.topDiaStr : formatInputNum(32);
         this.draft.segments.push({
@@ -575,7 +574,7 @@ class ToolHolderDialog {
           topDiaStr: refDia,
           finish: 'steel',
         });
-        this.renderDetail(isProgramLocked());
+        this.renderDetail(toolEditingLocked());
       });
       addSegBtn.disabled = locked;
       tableWrap.appendChild(panel('', addSegWrapClass, [addSegBtn]));
@@ -658,9 +657,9 @@ class ToolHolderDialog {
 
         const tdDel = document.createElement('td');
         const rm = button('', '\u00d7', 'Remove segment', () => {
-          if (isProgramLocked() || draft.segments.length <= 1) return;
+          if (toolEditingLocked() || draft.segments.length <= 1) return;
           draft.segments.splice(idx, 1);
-          this.renderDetail(isProgramLocked());
+          this.renderDetail(toolEditingLocked());
         });
         rm.classList.add(segRemoveClass.name);
         rm.disabled = locked || draft.segments.length <= 1;

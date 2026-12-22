@@ -26,6 +26,7 @@ import {axisNames, processMachineState} from '../machine/machine';
 import {currentModal, processModal} from '../machine/modal';
 import {setProgramRunning} from './ui';
 import {machineSettings} from '../config/machinesettings';
+import {connectionChannel} from '../events/eventbus';
 import {closeModal, getActiveModal} from '../dialog/modaldlg';
 
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
@@ -63,6 +64,14 @@ describe('axes DRO', () => {
     setProgramRunning(false);
     machineSettings.settings = undefined;
     document.body.innerHTML = '';
+  });
+
+  test('[R266] [R22] disconnect closes an open axis keypad without changing the offset', () => {
+    tap('wpos-z');
+    expect(btn('zero-z')).not.toBeNull();
+    connectionChannel.sendEvent(false);
+    expect(getActiveModal()).toBeNull();
+    expect(sent()).toEqual([]);
   });
 
   test('[P1] [R21] 2-row layout: single-row XYZ DRO cards above the jog strip, with Zero/Half/Go to 0 moved to the axis dialog', () => {

@@ -5,7 +5,7 @@ import {Icon, svgIcon} from './icons';
 import {menuItem} from './menu';
 import {css, cssClass} from './commonStyles';
 import {tabSelectChannel, TabSelectEvent} from '../events/eventbus';
-import {TAB_CAM, TAB_MANUAL, TAB_PREFERENCES, TAB_PROGRAM, TAB_SETTINGS, TAB_TOOLS, TAB_WIFI} from '../config/preferences';
+import {TAB_CAM, TAB_MANUAL, TAB_PREFERENCES, TAB_PROGRAM, TAB_SETTINGS, TAB_WIFI} from '../config/preferences';
 import {StatusDialog} from '../dialog/statusdlg';
 import {NOT_CONNECTED} from '../http/connection';
 
@@ -36,8 +36,8 @@ export interface TabPage {
 let tabs: Map<string, Tab> = new Map()
 let selectedTab = TAB_MANUAL
 
-/** The tabs that need the controller: locked while offline ([R220]). CAM and Preferences stay usable. */
-export const MACHINE_TABS = [TAB_MANUAL, TAB_PROGRAM, TAB_TOOLS, TAB_SETTINGS, TAB_WIFI];
+/** The tabs that need the controller: locked while offline ([R220]). Tools, CAM and Preferences stay usable. */
+export const MACHINE_TABS = [TAB_MANUAL, TAB_PROGRAM, TAB_SETTINGS, TAB_WIFI];
 let offline = false
 /**
  * The tab to show again when the connection opens: the machine tab that was shown when it was lost,

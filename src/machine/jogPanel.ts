@@ -6,12 +6,14 @@ import { css, cssClass, setToggled } from '../ui/commonStyles';
 import { Icon } from '../ui/icons';
 import { SelectOption, SelectSetting } from '../config/settings';
 import { SettingButtonGroup } from '../ui/toggleButton';
-import { preferences } from '../config/preferences';
+import { preferences, TAB_TOOLS } from '../config/preferences';
+import { isOffline } from '../http/connection';
+import { toolsLive } from '../ui/toolAccess';
 import { machineSettings } from '../config/machinesettings';
 import { JogDebouncer } from './jogDebouncer';
 import { KEYBOARD_JOGGING_ONLY } from '../config/jogConfig';
 import { EventChannel } from '../events/eventchannel';
-import { preferencesChannel } from '../events/eventbus';
+import { connectionChannel, preferencesChannel, tabSelectChannel, toolTableChannel } from '../events/eventbus';
 
 /** Jogging is not allowed while a program runs; set by ui/program.ts from the machine state. */
 let joggingAllowed = true;
@@ -87,6 +89,7 @@ function createJogSetting(): SelectSetting {
  * panels exist.
  */
 class JogController {
+  private onTools = false
   readonly setting: SelectSetting = createJogSetting()
   private readonly keyDebouncers: Map<string, JogDebouncer> = new Map()
 
@@ -97,12 +100,21 @@ class JogController {
         () => this.cancelJog()
       ));
     })
+    tabSelectChannel.register(e => this.onTools = e.tabId == TAB_TOOLS, 'jog');
+    connectionChannel.register(connected => {
+      if (!connected) this.keyDebouncers.forEach(d => d.reset());
+    }, 'jog');
     window.addEventListener("keydown", this.handleKeyDown)
     window.addEventListener("keyup", this.handleKeyUp)
     window.addEventListener("blur", this.handleBlur)
   }
 
+  private allowed() {
+    return joggingAllowed && !isOffline() && (!this.onTools || toolsLive());
+  }
+
   startJog(jog: Jog) {
+    if (!this.allowed()) return;
     if (this.setting.getValue() == STEP) {
       let step = isMmMode() ? "0.01" : "0.001"
       let feed = mmToDisplay(100);
@@ -120,19 +132,19 @@ class JogController {
   cancelJog(btn?: HTMLButtonElement) {
     if (btn) setToggled(btn, false)
     console.log("Cancel Jog")
-    sendCommand(CANCEL_JOG_CMD);
+    if (!isOffline()) sendCommand(CANCEL_JOG_CMD);
   }
 
   private handleBlur = () => {
     // Stop machine and reset all debouncers so keys never stay stuck after focus returns.
     this.keyDebouncers.forEach(d => d.reset());
-    sendCommand(CANCEL_JOG_CMD);
+    if (!isOffline()) sendCommand(CANCEL_JOG_CMD);
   }
 
   private handleKeyDown = (event: KeyboardEvent) => {
     const activeTag = document.activeElement?.tagName;
     const editableFocused = activeTag == 'INPUT' || activeTag == 'TEXTAREA' || activeTag == 'SELECT';
-    if (event.repeat || isInputFocused || editableFocused || !joggingAllowed) return;
+    if (event.repeat || isInputFocused || editableFocused || !this.allowed()) return;
     const jog = keyboardJogs.get(event.key);
     if (jog == undefined) return;
     if (this.setting.getValue() == STEP) {
@@ -180,14 +192,15 @@ export class JogPanel {
   create(inline = false) {
     let feedButtons = this.feedGroup.build();
     const updateEnabled = () => {
-      const enabled = joggingAllowed;
+      const enabled = joggingAllowed && !isOffline() && (!inline || toolsLive());
       for (const b of [...feedButtons, ...this.jogButtons]) {
         b.disabled = !enabled;
         b.style.opacity = enabled ? '' : '0.4';  // the selected speed has an inline colour: dim instead
       }
     };
     joggingAllowedChannel.register(updateEnabled, 'jog-panel');
-    setTimeout(updateEnabled);
+    connectionChannel.register(updateEnabled, 'jog-panel');
+    if (inline) toolTableChannel.register(updateEnabled, 'jog-panel');
     const el = KEYBOARD_JOGGING_ONLY
       ? panel('', inline ? inlineJogPanelClass : keyboardJogPanelClass, [
           feedButtons[0],
@@ -216,6 +229,7 @@ export class JogPanel {
       el.hidden = !visible;
       el.style.display = visible ? '' : 'none';
     };
+    updateEnabled();
     updateVisible();
     preferencesChannel.register(updateVisible, 'jog-panel');
     return el;

@@ -1,4 +1,7 @@
 import {panel} from './ui';
+import {setControlsEnabled} from './stateView';
+import {toolsLive, toolEditingLocked} from './toolAccess';
+import {isOffline} from '../http/connection';
 import {button, labelledButton} from './button';
 import {Icon} from './icons';
 import {Numpad, NumpadType} from './numpad';
@@ -6,13 +9,13 @@ import {css, cssClass} from './commonStyles';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {currentState} from '../machine/machine';
 import {currentModal, currentToMm, mmToDisplay} from '../machine/modal';
-import {programModelChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
+import {connectionChannel, programModelChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE} from '../config/preferences';
 import {probe} from '../machine/probe';
 import {
   clearTool, effectiveToolParams, formatToolSummary, getCustomHolders, getToolHolder, hasCustomName, isEmpty,
   isMeasured, loadTool, replaceTools, ReplaceToolSpec, setToolParams, TOOL_COUNT,
-  TOOL_MATERIAL_OPTIONS, TOOL_TYPE_OPTIONS, ToolParams, tools, validateToolStickout,
+  TOOL_MATERIAL_OPTIONS, TOOL_TYPE_OPTIONS, ToolParams, tools, toolReferenceRequired, validateToolStickout,
 } from '../machine/tools';
 import {PREDEFINED_HOLDERS} from '../machine/toolHolders';
 import {messages} from '../messages/messages';
@@ -63,9 +66,9 @@ function programToolToReplaceSpec(t: Tool): ReplaceToolSpec {
 }
 
 class ToolsPage {
-  /** The tool shown on the right: the loaded one (or the one just tapped, until the controller confirms it). */
-  private selected = Math.max(1, Math.min(TOOL_COUNT, currentModal.tool || 1))
-  private lastLoaded = currentModal.tool
+  private selected = 1
+  private lastLoaded?: number
+  private session = 0
   private sideTab: SideTab = 'measure'
   private readonly list = panel('tools-list', listClass)
   private readonly side = panel('tools-side', sideClass)
@@ -74,6 +77,10 @@ class ToolsPage {
 
   build(): HTMLElement {
     const footer = panel('', footerClass, [this.useProgramBtn]);
+    connectionChannel.register(() => {
+      this.session++;
+      this.refresh();
+    }, 'tools-page');
     toolTableChannel.register(() => this.refresh(), 'tools-page');
     programModelChannel.register(() => this.refresh(), 'tools-page');
     statusReportChannel.register(e => {
@@ -85,16 +92,25 @@ class ToolsPage {
     return panel('tools-page', pageClass, [this.list, panel('', rightClass, [this.side, footer])]);
   }
 
+  /** Never apply a pending confirmation or numpad entry to a different controller/draft. */
+  private guardEdit<T>(apply: (value: T) => void) {
+    const session = this.session;
+    return (value: T) => {
+      if (session === this.session && !toolEditingLocked()) apply(value);
+    };
+  }
+
   private refresh() {
-    if (currentModal.tool != this.lastLoaded) {
+    const loaded = toolsLive() ? currentModal.tool : undefined;
+    if (loaded != this.lastLoaded) {
       // the controller reports a new current tool: select it in the table
-      this.lastLoaded = currentModal.tool;
-      if (currentModal.tool >= 1 && currentModal.tool <= TOOL_COUNT) {
-        this.selected = currentModal.tool;
+      this.lastLoaded = loaded;
+      if (loaded != undefined && loaded >= 1 && loaded <= TOOL_COUNT) {
+        this.selected = loaded;
       }
     }
     const program = new Map(display.programTools().map(t => [t.number!, t]));
-    this.useProgramBtn.disabled = program.size == 0;
+    this.useProgramBtn.disabled = program.size == 0 || toolEditingLocked();
 
     // the table
     const rows: HTMLElement[] = [];
@@ -104,7 +120,7 @@ class ToolsPage {
       if (n == 1) {
         tags.push(tag('reference', refTagClass.name));
       }
-      if (n == currentModal.tool) {
+      if (n == loaded) {
         tags.push(tag('loaded', loadedTagClass.name));
       }
       if (program.has(n)) {
@@ -116,17 +132,18 @@ class ToolsPage {
           : escapeHtml(summaryText);
       const row = document.createElement('div');
       row.className = rowClass.name;
-      row.classList.toggle(loadedRowClass.name, n == currentModal.tool);
+      row.classList.toggle(loadedRowClass.name, n == loaded);
       row.classList.toggle(selectedRowClass.name, n == this.selected);
       row.innerHTML = `<span class="${numClass.name}">${n}</span><span class="${nameClass.name}">${labelHtml} ${tags.join(' ')}</span>`
           + `<span class="${lengthClass.name}">${lengthText(n)}</span>`;
       row.onclick = () => {
-        // tapping a tool loads it (T<n>: no motion, it switches the tool length offset); idle only
-        if (currentState.name != 'Idle' || n == currentModal.tool) {
-          return;
+        if (toolEditingLocked()) return;
+        // Offline selection never changes the loaded tool or the active offset.
+        if (!isOffline()) {
+          if (currentState.name != 'Idle' || n == currentModal.tool) return;
+          loadTool(n);
         }
         this.selected = n;
-        loadTool(n);
         this.refresh();
       };
       rows.push(row);
@@ -139,11 +156,11 @@ class ToolsPage {
 
   private buildSide() {
     const n = this.selected;
-    const loaded = n == currentModal.tool;
-    const idle = currentState.name == 'Idle';
+    const live = toolsLive();
+    const measuring = live && this.sideTab == 'measure';
     const labelText = slotLabel(n);
     const clear = labelledButton('', Icon.x, 'Clear', `Empty T${n}`, () =>
-        new ConfirmDialog(`Clear T${n}${labelText ? ` (${labelText})` : ''}?`, () => clearTool(n)));
+        new ConfirmDialog(`Clear T${n}${labelText ? ` (${labelText})` : ''}?`, this.guardEdit(() => clearTool(n))));
     clear.disabled = isEmpty(n) && !isMeasured(n);
     const summary = panel('', titleSummaryClass, labelText || 'empty');
     if (labelText) {
@@ -161,20 +178,22 @@ class ToolsPage {
       this.sideTab = 'geometry';
       this.buildSide();
     });
-    measureTab.classList.toggle(subTabActiveClass.name, this.sideTab == 'measure');
-    geomTab.classList.toggle(subTabActiveClass.name, this.sideTab == 'geometry');
+    measureTab.disabled = !live;
+    measureTab.classList.toggle(subTabActiveClass.name, measuring);
+    geomTab.classList.toggle(subTabActiveClass.name, !measuring);
     const subTabs = panel('tools-side-tabs', subTabsClass, [measureTab, geomTab]);
 
     const items: HTMLElement[] = [title, subTabs];
-    if (this.sideTab == 'measure') {
-      this.appendMeasureControls(items, n, loaded, idle);
+    if (measuring) {
+      this.appendMeasureControls(items, n);
     } else {
       this.appendGeometryControls(items, n);
     }
     this.side.replaceChildren(...items);
+    if (toolEditingLocked()) setControlsEnabled(this.side, false);
   }
 
-  private appendMeasureControls(items: HTMLElement[], n: number, loaded: boolean, idle: boolean) {
+  private appendMeasureControls(items: HTMLElement[], n: number) {
     const probeMode = this.probeMode();
     items.push(label('Method'), this.methodSelect(probeMode));
     items.push(label('Plate thickness'), this.settingButton(PROBE_OFFSET));
@@ -183,10 +202,16 @@ class ToolsPage {
       items.push(label('Max travel'), this.settingButton(PROBE_MAX_TRAVEL));
       items.push(label('Retract'), this.settingButton(PROBE_RETRACT));
     }
+    const canMeasure = () => toolsLive() && n == currentModal.tool && currentState.name == 'Idle'
+        && (n == 1 || !toolReferenceRequired());
     const measure = labelledButton('tools-measure', Icon.alightBottom, `Measure T${n}`,
-        `Measure the length of T${n}`, () => probe.measure());
+        `Measure the length of T${n}`, () => { if (canMeasure()) probe.measure(); });
     measure.classList.add(measureClass.name);
-    measure.disabled = !loaded || !idle;  // until the controller confirms the tool change
+    measure.disabled = !canMeasure();
+    if (n != 1 && toolReferenceRequired()) {
+      measure.textContent = 'Measure T1 first';
+      measure.title = 'The reference tool length needs remeasurement';
+    }
     items.push(measure);
   }
 
@@ -237,6 +262,7 @@ class ToolsPage {
     }
     select.value = value ?? '';
     select.onchange = () => {
+      if (toolEditingLocked()) return;
       void setToolParams(n, {type: select.value || undefined});
     };
     return select;
@@ -264,6 +290,7 @@ class ToolsPage {
     }
     select.value = value ?? '';
     select.onchange = () => {
+      if (toolEditingLocked()) return;
       void setToolParams(n, {material: select.value || undefined});
     };
     return select;
@@ -280,7 +307,7 @@ class ToolsPage {
   ): HTMLElement {
     const text = storedMm != undefined ? mmToDisplay(storedMm) : '\u2014';
     const initial = storedMm != undefined ? mmToDisplay(storedMm) : (hintMm != undefined ? mmToDisplay(hintMm) : '');
-    const btn = button(id, text, title, () => new Numpad(NumpadType.FLOAT, () => initial, v => {
+    const btn = button(id, text, title, () => new Numpad(NumpadType.FLOAT, () => initial, this.guardEdit<string>(v => {
       const trimmed = v.trim();
       if (!trimmed) {
         void setToolParams(n, {[field]: undefined} as Partial<ToolParams>);
@@ -290,7 +317,7 @@ class ToolsPage {
       if (isFinite(x) && (allowZero ? x >= 0 : x > 0)) {
         void setToolParams(n, {[field]: currentToMm(x)} as Partial<ToolParams>);
       }
-    }));
+    })));
     if (storedMm == undefined) {
       btn.classList.add(mutedBtnClass.name);
     }
@@ -307,7 +334,7 @@ class ToolsPage {
   ): HTMLElement {
     const text = storedDeg != undefined ? `${+storedDeg.toFixed(2)}\u00b0` : '\u2014';
     const initial = storedDeg != undefined ? String(+storedDeg.toFixed(2)) : '';
-    const btn = button(id, text, title, () => new Numpad(NumpadType.FLOAT, () => initial, v => {
+    const btn = button(id, text, title, () => new Numpad(NumpadType.FLOAT, () => initial, this.guardEdit<string>(v => {
       const trimmed = v.trim();
       if (!trimmed) {
         void setToolParams(n, {[field]: undefined} as Partial<ToolParams>);
@@ -317,7 +344,7 @@ class ToolsPage {
       if (isFinite(x) && x > 0 && x < maxExclusive) {
         void setToolParams(n, {[field]: x} as Partial<ToolParams>);
       }
-    }));
+    })));
     if (storedDeg == undefined) {
       btn.classList.add(mutedBtnClass.name);
     }
@@ -327,7 +354,7 @@ class ToolsPage {
   private flutesButton(n: number, storedFlutes: number | undefined): HTMLElement {
     const text = storedFlutes != undefined ? String(storedFlutes) : '\u2014';
     const initial = storedFlutes != undefined ? String(storedFlutes) : '';
-    const btn = button('tool-flutes', text, 'Flutes', () => new Numpad(NumpadType.INTEGER, () => initial, v => {
+    const btn = button('tool-flutes', text, 'Flutes', () => new Numpad(NumpadType.INTEGER, () => initial, this.guardEdit<string>(v => {
       const trimmed = v.trim();
       if (!trimmed) {
         void setToolParams(n, {flutes: undefined});
@@ -337,7 +364,7 @@ class ToolsPage {
       if (Number.isInteger(x) && x >= 1 && x <= 32) {
         void setToolParams(n, {flutes: x});
       }
-    }));
+    })));
     if (storedFlutes == undefined) {
       btn.classList.add(mutedBtnClass.name);
     }
@@ -347,7 +374,7 @@ class ToolsPage {
   private stickoutButton(n: number, storedMm: number | undefined, fluteLengthMm: number | undefined): HTMLElement {
     const text = storedMm != undefined ? mmToDisplay(storedMm) : '\u2014';
     const initial = storedMm != undefined ? mmToDisplay(storedMm) : '';
-    const btn = button('tool-stickout', text, 'Stickout (tip to holder nose)', () => new Numpad(NumpadType.FLOAT, () => initial, v => {
+    const btn = button('tool-stickout', text, 'Stickout (tip to holder nose)', () => new Numpad(NumpadType.FLOAT, () => initial, this.guardEdit<string>(v => {
       const trimmed = v.trim();
       if (!trimmed) {
         void setToolParams(n, {stickoutMm: undefined});
@@ -365,7 +392,7 @@ class ToolsPage {
         return;
       }
       void setToolParams(n, {stickoutMm: mm});
-    }));
+    })));
     if (storedMm == undefined) {
       btn.classList.add(mutedBtnClass.name);
     }
@@ -413,6 +440,7 @@ class ToolsPage {
     }
     select.value = holderId ?? '';
     select.onchange = () => {
+      if (toolEditingLocked()) return;
       void setToolParams(n, {holderId: select.value || undefined});
     };
 
@@ -447,6 +475,7 @@ class ToolsPage {
     }
     select.value = probeMode ? 'probe' : 'manual';
     select.onchange = () => {
+      if (!toolsLive()) return;
       const s = preferences.getSelect(PROBE_TYPE);
       if (s) {
         s.setValue(select.value);
@@ -467,7 +496,7 @@ class ToolsPage {
     }
     const isFeed = name == PROBE_FEED;
     const text = isFeed ? '' + Math.round(+mmToDisplay(value)) : mmToDisplay(value);
-    return button('', text, name, () => new Numpad(NumpadType.FLOAT, () => mmToDisplay(value), v => {
+    return button('', text, name, () => new Numpad(NumpadType.FLOAT, () => mmToDisplay(value), this.guardEdit<string>(v => {
       const x = Number(v);
       if (isFinite(x) && x >= 0) {
         const s = preferences.floatSetting(name);
@@ -475,7 +504,7 @@ class ToolsPage {
         preferences.saveSetting(s);
         this.refresh();
       }
-    }));
+    })));
   }
 
   private useProgramTools() {
@@ -486,7 +515,7 @@ class ToolsPage {
     // plain text: the dialog shows it as text and keeps the line breaks
     const names = programTools.map(t => `T${t.number} ${programToolName(t)}`).join('\n');
     new ConfirmDialog(`Replace the tool table with the tools of ${display.programName() ?? 'the program'}?\n${names}\n`
-        + `All lengths will need measuring.`, () => replaceTools(programTools.map(programToolToReplaceSpec)));
+        + `All lengths will need measuring.`, this.guardEdit(() => replaceTools(programTools.map(programToolToReplaceSpec))));
   }
 }
 
