@@ -1,5 +1,5 @@
 import { isProgramRunning, label, panel, unsafeWhileRunning } from './ui';
-import {btnIcon, button, getButtonValueAsString, iconText, labelledButton} from './button';
+import {btnIcon, button, getButtonValueAsString} from './button';
 import {beep} from './feedback';
 import {axisNames, currentState, getAxisPosition, gotoAxisPosition, lockAxis, runningOrHeld, setAxisPosition} from '../machine/machine';
 import {Numpad, NumpadType} from './numpad';
@@ -403,10 +403,11 @@ export function toolsDROStrip(): HTMLElement {
   });
 
   const zIndex = axisNames.indexOf('z');
-  const zLock = unsafeWhileRunning(labelledButton('lock-z', Icon.lockClosed, 'Z MPG',
-      'Lock or unlock the Z handwheel (MPG)', e => { if (toolsLive()) lockAxis(e); }, 'Z'));
-  zLock.classList.add(toolsDroMpgBtnClass.name);
+  const zLock = unsafeWhileRunning(button('lock-z', btnIcon(Icon.lockClosed),
+      'Lock or unlock the Z handwheel (MPG)', e => { if (toolsLive()) lockAxis(e); }, 'Z',
+      manualDroMpgBtnClass.plus(toolsDroMpgBtnClass)));
   zLock.hidden = true;
+  zLock.dataset.noTapFeedback = '';  // same red/green lock icon with no amber tap flash as Manual ([R23], [P6])
   zLock.style.display = 'none';
 
   const lockLook = new LastShown<string>();
@@ -428,8 +429,19 @@ export function toolsDROStrip(): HTMLElement {
       zLock.hidden = !mpgEnabled;
       zLock.style.display = mpgEnabled ? '' : 'none';
       if (mpgEnabled) {
-        zLock.replaceChildren(...iconText(mpgUnlocked ? Icon.lockOpen : Icon.lockClosed, mpgUnlocked ? 'Z Unlocked' : 'Z Locked'));
-        setToggled(zLock, mpgUnlocked);
+        if (mpgUnlocked) {
+          zLock.replaceChildren(btnIcon(Icon.lockOpen));
+          zLock.setAttribute('aria-label', 'Z MPG unlocked');
+          zLock.title = 'Z MPG unlocked (tap to lock)';
+          setToggled(zLock, true);
+        } else {
+          zLock.replaceChildren(btnIcon(Icon.lockClosed));
+          zLock.setAttribute('aria-label', 'Z MPG locked');
+          zLock.title = 'Z MPG locked (tap to unlock)';
+          setToggled(zLock, false);
+        }
+      } else {
+        setToggled(zLock, false);
       }
       zLock.disabled = !mpgEnabled || running;
     }
@@ -516,11 +528,9 @@ const toolsDroActionsClass = cssClass("toolsDroActions", css`
 `)
 
 const toolsDroMpgBtnClass = cssClass("toolsDroMpgBtn", css`
-  height: 38px;
-  width: auto;
-  padding: 0 0.6em;
-  font-size: 1.85rem;
-  white-space: nowrap;
+  width: 42px;
+  height: 42px;
+  font-size: 2.7rem;
 `)
 
 cssClass("toolsDroMpgBtn[hidden]", css`

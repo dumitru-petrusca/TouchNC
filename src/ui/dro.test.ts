@@ -368,9 +368,13 @@ describe('axes DRO', () => {
     await loadConfig('axes:\n  z:\n    mpg:\n      a_pin: gpio.22\n');
     expect(zLock.hidden).toBe(false);
     expect(zLock.disabled).toBe(false);
-    expect(zLock.textContent).toContain('Z Locked');
+    expect(zLock.dataset.noTapFeedback).toBe('');
+    expect(zLock.textContent).toBe('');
+    expect(zLock.getAttribute('aria-label')).toBe('Z MPG locked');
+    expect(zLock.classList.contains('btnOn')).toBe(false);
     processMachineState('<Idle|MPos:25.4,10,15|FS:0,0|WCO:5.4,2,5|MPG:4>');
-    expect(zLock.textContent).toContain('Z Unlocked');
+    expect(zLock.getAttribute('aria-label')).toBe('Z MPG unlocked');
+    expect(zLock.classList.contains('btnOn')).toBe(true);
     processMachineState('<Run|MPos:25.4,10,15|FS:500,0|WCO:5.4,2,5|MPG:4>');
     expect(zLock.disabled).toBe(true);
     processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');

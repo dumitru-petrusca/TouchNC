@@ -76,6 +76,7 @@
   tool parameters in LocalFS tools.json ([R122])
   Updated: 2026-12-20: Tools tab compact DRO row with Z MPG toggle; in-program badge
   Updated: 2026-12-22: The sidebar logo now toggles the menu; the top bar has no separate menu button.
+  Updated: 2026-12-22: Match Tools tab Z MPG lock button to Manual tab borderless red/green icon-only lock button ([R23])
 - [B13] Reference image: DRO axis numpad overlay (`1366×768`, Dark)
   Path: `spec/ref/screen-numpad.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
