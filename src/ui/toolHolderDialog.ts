@@ -487,7 +487,9 @@ class ToolHolderDialog {
         items.push(this.listRow(h.id, h.name, `${formatCompactDim(holderMaxDiameter(h.segments))} \u00d7 ${formatCompactDim(holderTotalHeight(h.segments))}`));
       }
     }
+    const scrollTop = this.listPane.scrollTop;
     this.listPane.replaceChildren(...items);
+    this.listPane.scrollTop = scrollTop;
   }
 
   private listRow(id: string, name: string, meta: string): HTMLElement {

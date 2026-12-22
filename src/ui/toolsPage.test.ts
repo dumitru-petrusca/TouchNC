@@ -741,6 +741,12 @@ describe('Tools page', () => {
       expect(svg).toContain('data-finish="knurled"');
       expect(svg).toContain('SO 25 mm');
 
+      // Clicking another holder in the library preserves the library's scroll position ([R259])
+      const list = dlg.querySelector('#tool-holders-list') as HTMLElement;
+      list.scrollTop = 180;
+      (list.querySelector('[data-holder-id="tg100"]') as HTMLButtonElement).click();
+      expect(list.scrollTop).toBe(180);
+
       closeModal('');
     });
   });
