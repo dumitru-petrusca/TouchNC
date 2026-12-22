@@ -324,7 +324,7 @@ function brushedSteelShankMaterial(): THREE.MeshPhongMaterial {
 function holderMaterial(finish: HolderFinish): THREE.MeshPhongMaterial {
   switch (finish) {
     case 'nut':
-      return new THREE.MeshPhongMaterial({color: 0x111418, specular: 0x4a5564, shininess: 50});
+      return new THREE.MeshPhongMaterial({color: 0x090b0d, specular: 0x303844, shininess: 40});
     case 'dark':
       return new THREE.MeshPhongMaterial({color: 0x3a424d, specular: 0x748294, shininess: 40});
     case 'knurled':
@@ -375,7 +375,7 @@ function addHolderSegment(
     // Slotted spanner band wrapping the middle of the collet nut
     const band = new THREE.Mesh(
         nutSpannerBandGeometry(r, d * 0.92, z0 + h * 0.30, z0 + h * 0.82),
-        new THREE.MeshPhongMaterial({color: 0x0c0e12, specular: 0x556272, shininess: 55}),
+        new THREE.MeshPhongMaterial({color: 0x050608, specular: 0x38414e, shininess: 45}),
     );
     band.name = `holder-seg-${index}-nut-slots`;
     group.add(band);
@@ -450,7 +450,7 @@ export function toolAssemblyKey(tool: Tool, fallbackHeight = 20): string {
 /** Disposes all geometries and materials inside a tool assembly group and removes all children. */
 export function disposeToolGroup(group: THREE.Group): void {
   group.traverse(child => {
-    if (child instanceof THREE.Mesh) {
+    if (child instanceof THREE.Mesh || child instanceof THREE.Line) {
       child.geometry.dispose();
       if (Array.isArray(child.material)) {
         child.material.forEach(m => m.dispose());

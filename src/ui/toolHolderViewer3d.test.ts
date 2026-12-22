@@ -89,17 +89,21 @@ describe('ToolHolderViewer3D ([U89], [R259])', () => {
 
     viewer.setHolder(er32.segments, {bodyCount: body.length, selectedSegmentIndex: 0, resetCamera: true});
 
-    // Selected segment (0, including nut-slots) receives cyan emissive highlight; others remain unhighlighted
+    // Selected segment (0, including nut-slots) receives subtle cyan emissive + outline rings while preserving black nut color
     const scene = (viewer as any).scene as THREE.Scene;
     const findMesh = (name: string) => scene.getObjectByName(name) as THREE.Mesh;
-    expect((findMesh('holder-seg-0').material as THREE.MeshPhongMaterial).emissive.getHex()).toBe(0x1a6ea8);
-    expect((findMesh('holder-seg-0-nut-slots').material as THREE.MeshPhongMaterial).emissive.getHex()).toBe(0x1a6ea8);
+    const seg0Mat = findMesh('holder-seg-0').material as THREE.MeshPhongMaterial;
+    expect(seg0Mat.emissive.getHex()).toBe(0x061b2e);
+    expect(seg0Mat.color.getHex()).toBe(0x090b0d);
+    expect((findMesh('holder-seg-0-nut-slots').material as THREE.MeshPhongMaterial).emissive.getHex()).toBe(0x061b2e);
     expect((findMesh('holder-seg-1').material as THREE.MeshPhongMaterial).emissive.getHex()).toBe(0x000000);
+    expect(scene.getObjectByName('holder-selection-ring-bottom')).toBeTruthy();
+    expect(scene.getObjectByName('holder-selection-ring-top')).toBeTruthy();
 
     // Switching selection moves highlight cleanly
     viewer.setSelection(1);
     expect((findMesh('holder-seg-0').material as THREE.MeshPhongMaterial).emissive.getHex()).toBe(0x000000);
-    expect((findMesh('holder-seg-1').material as THREE.MeshPhongMaterial).emissive.getHex()).toBe(0x1a6ea8);
+    expect((findMesh('holder-seg-1').material as THREE.MeshPhongMaterial).emissive.getHex()).toBe(0x061b2e);
 
     // Simulate user orbiting camera, then editing a segment (resetCamera: false) -> camera preserved
     const camera = (viewer as any).camera as THREE.PerspectiveCamera;

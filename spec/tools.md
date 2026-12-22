@@ -145,7 +145,7 @@
   body segments via a side-by-side interactive 3D revolved preview (with orbit/zoom, click-to-select
   segments, cyan highlight, preserved camera during edits, and a clickable 2D SVG fallback when
   WebGL is unavailable) paired with a single-segment inspector (`Height`, `Bottom Ø`, `Top Ø`,
-  `Finish`, `+ Add above`, `Remove`, and numbered body-segment pills synced with preview selection);
+  `Finish`, `+ Add`, `Remove`, and numbered body-segment pills synced with preview selection);
   deleting a custom holder clears `holderId` on slots using it.
   - [E211] ([R259]): setting `T1` (`Ø6.35`, `FL=19`) to `Stickout=25`, `Holder=ER16` saves both to
     `tools.json` without changing the measured Z offset; `Stickout=15` (`< FL`) is rejected.

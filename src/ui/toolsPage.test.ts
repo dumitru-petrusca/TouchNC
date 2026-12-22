@@ -66,6 +66,12 @@ const programName = display.programName as jest.Mock;
 const confirmCalls = () => (ConfirmDialog as jest.Mock).mock.calls;
 const numpadCalls = () => (Numpad as unknown as jest.Mock).mock.calls;
 const flush = () => new Promise(r => setTimeout(r, 0));
+const waitFor = async (pred: () => boolean, timeoutMs = 500): Promise<void> => {
+  const deadline = Date.now() + timeoutMs;
+  while (!pred() && Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 5));
+  }
+};
 
 const tool = (t: Partial<Tool>): Tool => ({diameter: 6, shape: 'flat', angle: 0, source: 'comment', ...t} as Tool);
 
@@ -878,7 +884,7 @@ describe('Tools page', () => {
         const photoFile = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], 'er16A.jpg', {type: 'image/jpeg'});
         Object.defineProperty(photoInput, 'files', {configurable: true, value: [photoFile]});
         photoInput.dispatchEvent(new Event('change'));
-        await flush();
+        await waitFor(() => (globalThis.fetch as jest.Mock).mock.calls.length > 0);
 
         expect(photoBtn.disabled).toBe(true);
         expect(photoBtn.textContent).toBe('Analyzing\u2026');
@@ -948,8 +954,7 @@ describe('Tools page', () => {
         })) as any;
         Object.defineProperty(photoInput, 'files', {configurable: true, value: [photoFile]});
         photoInput.dispatchEvent(new Event('change'));
-        await flush();
-        await flush();
+        await waitFor(() => !photoBtn.disabled && errorEl.textContent !== '');
         expect(photoBtn.disabled).toBe(false);
         expect(photoBtn.textContent).toBe('Photo');
         expect(errorEl.textContent).toBe('Backend failure for [REDACTED]');

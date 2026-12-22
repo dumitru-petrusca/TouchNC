@@ -26,9 +26,8 @@ export interface ToolHolderSceneOptions {
 }
 
 const CANVAS_BG_COLOR = 0x161c24;
-const SELECT_EMISSIVE = new THREE.Color(0x1a6ea8);
-const SELECT_TINT = new THREE.Color(0x5cc8ff);
-const SELECT_TINT_MIX = 0.34;
+const SELECT_EMISSIVE = new THREE.Color(0x061b2e);
+const SELECT_OUTLINE_COLOR = 0x4dc3ff;
 const PICK_DRAG_THRESHOLD_PX = 5;
 const HOLDER_SEG_NAME_RE = /^holder-seg-(\d+)(?:$|-)/;
 
@@ -52,11 +51,14 @@ export class ToolHolderViewer3D {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly controls: OrbitControls;
   private readonly toolGroup = new THREE.Group();
+  private readonly selectionOutlineGroup = new THREE.Group();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
   private readonly resizeObserver?: ResizeObserver;
   private readonly onSelectSegment?: (index: number) => void;
 
+  private segments: HolderSegment[] = [];
+  private stickoutMm = 25;
   private bodyCount = 0;
   private selectedIndex = -1;
   private hasFramed = false;
@@ -87,8 +89,8 @@ export class ToolHolderViewer3D {
     this.camera.up.set(0, 0, 1);
     this.scene.add(this.camera);
 
-    // Workshop studio lighting: HemisphereLight + camera-attached key & subtle rim light.
-    this.scene.add(new THREE.HemisphereLight(0xf2f7ff, 0x2c3645, 1.55));
+    // Workshop studio lighting: balanced HemisphereLight (keeps black nuts rich black) + key & subtle rim light.
+    this.scene.add(new THREE.HemisphereLight(0xf2f7ff, 0x1c222c, 1.15));
     const key = new THREE.DirectionalLight(0xffffff, 1.55);
     key.position.set(0.65, 1.0, 1.0);
     this.camera.add(key);
@@ -103,6 +105,8 @@ export class ToolHolderViewer3D {
 
     this.toolGroup.name = 'holder-preview-assembly';
     this.scene.add(this.toolGroup);
+    this.selectionOutlineGroup.name = 'holder-selection-outline';
+    this.scene.add(this.selectionOutlineGroup);
 
     this.controls = new OrbitControls(this.camera, this.canvas);
     this.controls.enableDamping = false;
@@ -128,10 +132,12 @@ export class ToolHolderViewer3D {
   /** Updates the displayed holder + mounted cutter mesh; preserves camera unless `resetCamera` is true. */
   setHolder(segments: readonly HolderSegment[], options: ToolHolderSceneOptions): void {
     if (this.disposed) return;
+    this.segments = [...segments];
     this.bodyCount = Math.max(0, Math.min(options.bodyCount, segments.length));
     this.selectedIndex = options.selectedSegmentIndex ?? -1;
 
     disposeToolGroup(this.toolGroup);
+    disposeToolGroup(this.selectionOutlineGroup);
     if (segments.length > 0) {
       const preview = options.previewTool;
       const cutD = preview?.diameterMm && preview.diameterMm > 0 ? preview.diameterMm : 6.35;
@@ -140,6 +146,7 @@ export class ToolHolderViewer3D {
       const stickout = preview?.stickoutMm && preview.stickoutMm > 0
           ? preview.stickoutMm
           : Math.max(fluteL + 7, 25);
+      this.stickoutMm = stickout;
       const tool: Tool = {
         diameter: cutD,
         shape: 'flat',
@@ -228,6 +235,7 @@ export class ToolHolderViewer3D {
     this.resizeObserver?.disconnect();
     this.controls.dispose();
     disposeToolGroup(this.toolGroup);
+    disposeToolGroup(this.selectionOutlineGroup);
     this.renderer.dispose();
     this.canvas.remove();
   }
@@ -255,14 +263,38 @@ export class ToolHolderViewer3D {
       const baseColor = child.userData.baseColor as THREE.Color | undefined;
       const baseEmissive = child.userData.baseEmissive as THREE.Color | undefined;
       if (!baseColor || !baseEmissive) return;
-      if (idx === active) {
-        mat.emissive.copy(SELECT_EMISSIVE);
-        mat.color.copy(baseColor).lerp(SELECT_TINT, SELECT_TINT_MIX);
-      } else {
-        mat.emissive.copy(baseEmissive);
-        mat.color.copy(baseColor);
-      }
+      // Preserve the segment's real finish color (so black nuts stay black) and use a subtle emissive + crisp cyan rings.
+      mat.color.copy(baseColor);
+      mat.emissive.copy(idx === active ? SELECT_EMISSIVE : baseEmissive);
     });
+    this.rebuildSelectionOutline(active);
+  }
+
+  private rebuildSelectionOutline(active: number): void {
+    disposeToolGroup(this.selectionOutlineGroup);
+    if (active < 0 || active >= this.segments.length) return;
+    let z0 = this.stickoutMm;
+    for (let i = 0; i < active; i++) {
+      z0 += this.segments[i].heightMm;
+    }
+    const seg = this.segments[active];
+    const z1 = z0 + seg.heightMm;
+    const mat = new THREE.LineBasicMaterial({color: SELECT_OUTLINE_COLOR});
+    const addRing = (radius: number, z: number, name: string) => {
+      const pts: THREE.Vector3[] = [];
+      const steps = 48;
+      const r = radius + 0.3;
+      for (let i = 0; i < steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        pts.push(new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, z));
+      }
+      const geom = new THREE.BufferGeometry().setFromPoints(pts);
+      const ring = new THREE.LineLoop(geom, mat);
+      ring.name = name;
+      this.selectionOutlineGroup.add(ring);
+    };
+    addRing(seg.bottomDiameterMm / 2, z0, 'holder-selection-ring-bottom');
+    addRing(seg.topDiameterMm / 2, z1, 'holder-selection-ring-top');
   }
 
   private pickSegmentAt(clientX: number, clientY: number): number | undefined {
