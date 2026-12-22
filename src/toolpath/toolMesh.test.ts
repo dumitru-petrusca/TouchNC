@@ -134,6 +134,23 @@ describe('toolMesh ([R261])', () => {
       }
     });
 
+    // CAT40 V-flange segments carve two opposing ±Y drive-dog cutouts (flat walls at x = ±8.05, floor at y = ±22.5)
+    const flangeSeg = group.getObjectByName('holder-seg-4') as THREE.Mesh;
+    expect(flangeSeg).toBeDefined();
+    const fPos = flangeSeg.geometry.getAttribute('position') as THREE.BufferAttribute;
+    let hasPosDogFloor = false;
+    let hasNegDogFloor = false;
+    let hasOuterRimAtDogAxis = false;
+    for (let i = 0; i < fPos.count; i++) {
+      const x = fPos.getX(i), y = fPos.getY(i);
+      if (Math.abs(y - 22.5) < 0.05 && Math.abs(x) <= 8.1) hasPosDogFloor = true;
+      if (Math.abs(y + 22.5) < 0.05 && Math.abs(x) <= 8.1) hasNegDogFloor = true;
+      if (Math.abs(x) < 1 && Math.abs(y) > 30) hasOuterRimAtDogAxis = true;
+    }
+    expect(hasPosDogFloor).toBe(true);
+    expect(hasNegDogFloor).toBe(true);
+    expect(hasOuterRimAtDogAxis).toBe(false);
+
     disposeToolGroup(group);
   });
 

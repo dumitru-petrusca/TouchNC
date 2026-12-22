@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {formatHolderComment, HolderFinish, HolderSegment} from '../machine/toolHolders';
+import {CAT40_FLANGE_SEGMENTS, formatHolderComment, hasCat40Flange, HolderFinish, HolderSegment} from '../machine/toolHolders';
 import {resolveToolHolder, shankDiameterOf, Tool} from './gcodeModel';
 
 const PLAIN_TOOL_COLOR = 0xd400d4;
@@ -99,6 +99,132 @@ function frustumGeometry(
   }
   pts.push(new THREE.Vector2(0, z1));
   return latheZ(pts);
+}
+
+// ASME B5.50 CAT40 drive-dog key slots: two opposing 16.1 mm wide cutouts milled radially to Ø45 mm.
+const CAT40_DOG_HALF_W = 8.05;
+const CAT40_DOG_FLOOR_X = 22.5;
+const CAT40_ARC_STEPS = 20;
+
+/** Returns the CCW 2D perimeter points of a circle of radius `r` with two opposing CAT40 drive-dog slots on ±Y. */
+function cat40NotchedRingPoints(r: number): [number, number][] {
+  const w = Math.min(CAT40_DOG_HALF_W, r * 0.85);
+  const floorY = Math.min(CAT40_DOG_FLOOR_X, Math.sqrt(Math.max(0, r * r - w * w)) - 0.5);
+  const alpha = Math.asin(w / r);
+  const pts: [number, number][] = [];
+  // Left arc: +pi/2 + alpha .. 3*pi/2 - alpha (includes -X outer rim)
+  for (let i = 0; i <= CAT40_ARC_STEPS; i++) {
+    const a = Math.PI / 2 + alpha + ((Math.PI - 2 * alpha) * i) / CAT40_ARC_STEPS;
+    pts.push([r * Math.cos(a), r * Math.sin(a)]);
+  }
+  // -Y drive-dog slot interior corners (facing front camera)
+  pts.push([-w, -floorY], [w, -floorY]);
+  // Right arc: -pi/2 + alpha .. +pi/2 - alpha (includes +X outer rim)
+  for (let i = 0; i <= CAT40_ARC_STEPS; i++) {
+    const a = -Math.PI / 2 + alpha + ((Math.PI - 2 * alpha) * i) / CAT40_ARC_STEPS;
+    pts.push([r * Math.cos(a), r * Math.sin(a)]);
+  }
+  // +Y drive-dog slot interior corners
+  pts.push([w, floorY], [-w, floorY]);
+  return pts;
+}
+
+/**
+ * Builds one segment of the CAT40 V-flange (`z0..z1`, radii `r0..r1`) with two milled opposing
+ * drive-dog key slots (`±X`, 16.1 mm wide down to Ø45 mm), with crisp flat slot walls and optional
+ * bottom/top end caps.
+ */
+function cat40FlangeSegmentGeometry(
+    r0: number, r1: number, z0: number, z1: number,
+    capBottom: boolean, capTop: boolean,
+): THREE.BufferGeometry {
+  const ring0 = cat40NotchedRingPoints(r0);
+  const ring1 = cat40NotchedRingPoints(r1);
+  const positions: number[] = [];
+  const normals: number[] = [];
+
+  const pushVert = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => {
+    positions.push(x, y, z);
+    normals.push(nx, ny, nz);
+  };
+  const pushFlatQuad = (
+      a0: [number, number], b0: [number, number], b1: [number, number], a1: [number, number],
+  ) => {
+    const ux = b0[0] - a0[0], uy = b0[1] - a0[1], uz = 0;
+    const vx = a1[0] - a0[0], vy = a1[1] - a0[1], vz = z1 - z0;
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len; ny /= len; nz /= len;
+    pushVert(a0[0], a0[1], z0, nx, ny, nz);
+    pushVert(b0[0], b0[1], z0, nx, ny, nz);
+    pushVert(b1[0], b1[1], z1, nx, ny, nz);
+    pushVert(a0[0], a0[1], z0, nx, ny, nz);
+    pushVert(b1[0], b1[1], z1, nx, ny, nz);
+    pushVert(a1[0], a1[1], z1, nx, ny, nz);
+  };
+
+  // Slope normal components for the circular outer arcs
+  const dz = z1 - z0;
+  const dr = r1 - r0;
+  const slopeLen = Math.hypot(dz, dr) || 1;
+  const nr = dz / slopeLen;
+  const nzSlope = -dr / slopeLen;
+  const pushArcQuad = (i0: number, i1: number) => {
+    const a0 = ring0[i0], b0 = ring0[i1], b1 = ring1[i1], a1 = ring1[i0];
+    const lenA = Math.hypot(a0[0], a0[1]) || 1;
+    const lenB = Math.hypot(b0[0], b0[1]) || 1;
+    const nAx = (a0[0] / lenA) * nr, nAy = (a0[1] / lenA) * nr;
+    const nBx = (b0[0] / lenB) * nr, nBy = (b0[1] / lenB) * nr;
+    pushVert(a0[0], a0[1], z0, nAx, nAy, nzSlope);
+    pushVert(b0[0], b0[1], z0, nBx, nBy, nzSlope);
+    pushVert(b1[0], b1[1], z1, nBx, nBy, nzSlope);
+    pushVert(a0[0], a0[1], z0, nAx, nAy, nzSlope);
+    pushVert(b1[0], b1[1], z1, nBx, nBy, nzSlope);
+    pushVert(a1[0], a1[1], z1, nAx, nAy, nzSlope);
+  };
+
+  const n = ring0.length;
+  const topArcEnd = CAT40_ARC_STEPS;                  // 0..20
+  const botArcStart = topArcEnd + 3;                  // 23
+  const botArcEnd = botArcStart + CAT40_ARC_STEPS;    // 43
+  for (let i = 0; i < n; i++) {
+    const next = (i + 1) % n;
+    const isArc = (i < topArcEnd) || (i >= botArcStart && i < botArcEnd);
+    if (isArc) {
+      pushArcQuad(i, next);
+    } else {
+      pushFlatQuad(ring0[i], ring0[next], ring1[next], ring1[i]);
+    }
+  }
+
+  const appendCap = (ring: [number, number][], z: number, flip: boolean) => {
+    const shape = new THREE.Shape();
+    ring.forEach(([x, y], idx) => (idx == 0 ? shape.moveTo(x, y) : shape.lineTo(x, y)));
+    shape.closePath();
+    const cap = new THREE.ShapeGeometry(shape, 1);
+    const pos = cap.getAttribute('position') as THREE.BufferAttribute;
+    const idx = cap.getIndex();
+    const nz = flip ? -1 : 1;
+    const emit = (ia: number, ib: number, ic: number) => {
+      const order = flip ? [ia, ic, ib] : [ia, ib, ic];
+      for (const k of order) pushVert(pos.getX(k), pos.getY(k), z, 0, 0, nz);
+    };
+    if (idx) {
+      for (let t = 0; t < idx.count; t += 3) emit(idx.getX(t), idx.getX(t + 1), idx.getX(t + 2));
+    } else {
+      for (let t = 0; t < pos.count; t += 3) emit(t, t + 1, t + 2);
+    }
+    cap.dispose();
+  };
+  if (capBottom) appendCap(ring0, z0, true);
+  if (capTop) appendCap(ring1, z1, false);
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  return g;
 }
 
 /**
@@ -386,12 +512,26 @@ export function buildToolAssembly(tool: Tool, fallbackHeight = 20, target?: THRE
   // 3. Revolved holder segments stacked bottom-up starting at z = stickout
   let z = stickout;
   const segs = resolved.segments;
+  const cat40Start = hasCat40Flange(segs) ? segs.length - CAT40_FLANGE_SEGMENTS.length : -1;
+  const cat40FlangeEnd = cat40Start >= 0 ? segs.length - 2 : -1;  // 5 V-flange segments; last segment is the Ø44.45 gauge neck
   for (let i = 0; i < segs.length; i++) {
     const seg = segs[i];
     const z1 = z + seg.heightMm;
-    const stepBottom = i == 0 || Math.abs(segs[i - 1].topDiameterMm - seg.bottomDiameterMm) > 1e-4;
-    const stepTop = i == segs.length - 1 || Math.abs(segs[i + 1].bottomDiameterMm - seg.topDiameterMm) > 1e-4;
-    addHolderSegment(group, seg, i, z, z1, stepBottom, stepTop);
+    if (cat40Start >= 0 && i >= cat40Start && i <= cat40FlangeEnd) {
+      const mesh = new THREE.Mesh(
+          cat40FlangeSegmentGeometry(
+              seg.bottomDiameterMm / 2, seg.topDiameterMm / 2, z, z1,
+              i == cat40Start, i == cat40FlangeEnd,
+          ),
+          holderMaterial(seg.finish ?? 'steel'),
+      );
+      mesh.name = `holder-seg-${i}`;
+      group.add(mesh);
+    } else {
+      const stepBottom = i == 0 || Math.abs(segs[i - 1].topDiameterMm - seg.bottomDiameterMm) > 1e-4;
+      const stepTop = i == segs.length - 1 || Math.abs(segs[i + 1].bottomDiameterMm - seg.topDiameterMm) > 1e-4;
+      addHolderSegment(group, seg, i, z, z1, stepBottom, stepTop);
+    }
     z = z1;
   }
 
