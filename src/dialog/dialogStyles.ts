@@ -1,4 +1,4 @@
-import {css, cssClass} from '../ui/commonStyles';
+import {btnDangerClass, btnPrimaryClass, css, cssClass} from '../ui/commonStyles';
 
 // Styles shared by all dialogs. Dialogs get them through DialogShell (dialogShell.ts); only the
 // numpad (a keypad, not a dialog with header and footer) uses the backdrop class directly.
@@ -46,6 +46,78 @@ export const contentLargeClass = cssClass("contentLarge", css`
   padding: 14px;
   gap: 10px;
   border-radius: var(--radius-lg);
+`)
+
+/** Vertically centered modal backdrop (paired with dataset.display = 'flex' for showModal()). */
+export const modalCenteredClass = cssClass("modalCentered", css`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+`)
+
+cssClass("modalCentered .content", css`
+  margin: auto;
+`)
+
+/** Sheet variant: light scrim, borderless header row, no footer divider. */
+export const modalSheetClass = cssClass("modalSheet", css`
+  background-color: rgba(0, 0, 0, 0.18);
+`)
+
+export const contentSheetClass = cssClass("contentSheet", css`
+  width: min(92vw, 440px);
+  margin: auto;
+  padding: 18px 20px 16px;
+  gap: 14px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-lg);
+`)
+
+cssClass("contentSheet .dialogFooter", css`
+  border-top: none;
+  padding-top: 2px;
+`)
+
+export const sheetHeaderClass = cssClass("sheetHeader", css`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  text-align: left;
+  min-width: 0;
+`)
+
+export const sheetTitleGroupClass = cssClass("sheetTitleGroup", css`
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+`)
+
+export const sheetTitleClass = cssClass("sheetTitle", css`
+  font-size: 2.3rem;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  min-width: 0;
+  overflow-wrap: anywhere;
+`)
+
+export const sheetHeaderBadgeClass = cssClass("sheetHeaderBadge", css`
+  padding: 4px 11px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 1.45rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 `)
 
 // ---- Header
@@ -186,15 +258,12 @@ export const footerButtonsClass = cssClass("dialogFooterBtns", css`
 // ---- Buttons. The three kinds share their size (one rule for all three classes).
 
 export const dialogBtnClass = cssClass("dialogBtn", css``)
-export const dialogPrimaryBtnClass = cssClass("dialogPrimaryBtn", css`
-  font-weight: 600;
-  background-color: var(--accent);
-  color: white;
-`)
-export const dialogDangerBtnClass = cssClass("dialogDangerBtn", css`
-  font-weight: 600;
-  background-color: var(--danger);
-  color: white;
+export const dialogPrimaryBtnClass = cssClass("dialogPrimaryBtn", {style: btnPrimaryClass.style})
+export const dialogDangerBtnClass = cssClass("dialogDangerBtn", {style: btnDangerClass.style})
+
+cssClass("dialogPrimaryBtn:disabled, .dialogDangerBtn:disabled", css`
+  background-color: var(--btn-disabled-bg);
+  color: var(--btn-disabled-text);
 `)
 
 cssClass("dialogBtn, .dialogPrimaryBtn, .dialogDangerBtn", css`

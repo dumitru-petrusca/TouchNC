@@ -90,4 +90,9 @@
     `#f59e0b`), `--warning-soft` (`rgba(217, 119, 6, 0.14)` / `rgba(245, 158, 11, 0.18)`),
     `--success` (`#2c6e49` / `#22c55e`), `--success-soft` (`rgba(44, 110, 73, 0.14)` /
     `rgba(34, 197, 94, 0.18)`).
-  - Base `.btn` (height `--ctrl-lg`) and `.textInput` inherit `border-radius: var(--radius-sm)`.
+  - Base `.btn` (height `--ctrl-lg`) and `.textInput` inherit `border-radius: var(--radius-sm)`,
+    with shared button variant/size classes (`btnPrimary`, `btnDanger`, `btnGhost`, `btnSm`,
+    `btnMd`) in `src/ui/commonStyles.ts`.
+  - Shared touch-first UI primitives in `src/ui/controls.ts` (`numFieldButton`, `segmentedControl`,
+    `popupMenu`, `selectField`, `sectionLabel`, `badge`, `alertBanner`) and the centered borderless
+    `DialogShell` `sheet` variant (`src/dialog/dialogShell.ts`) build on these tokens.

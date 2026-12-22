@@ -6,6 +6,7 @@ import {
   BadgeKind,
   contentClass,
   contentLargeClass,
+  contentSheetClass,
   dialogBadge,
   dialogBtnClass,
   dialogDangerBtnClass,
@@ -16,13 +17,21 @@ import {
   headerRightClass,
   messageClass,
   messageTextClass,
+  modalCenteredClass,
   modalClass,
   modalLargeClass,
+  modalSheetClass,
+  sheetHeaderBadgeClass,
+  sheetHeaderClass,
+  sheetTitleClass,
+  sheetTitleGroupClass,
   textRowClass,
   titleClass,
   titleRowClass,
   titleTextClass
 } from './dialogStyles';
+
+export type DialogVariant = 'standard' | 'sheet';
 
 export interface DialogShellOptions {
   /** The header text; without a title (and badge, subtitle, right items) there is no header bar. */
@@ -31,6 +40,8 @@ export interface DialogShellOptions {
   badge?: BadgeKind
   /** Muted text right after the title (keep a reference to update it). */
   subtitle?: HTMLElement
+  /** Optional pill badge at the right of the header (string rendered as pill, or custom element). */
+  headerBadge?: string | HTMLElement
   /** Items at the right end of the header. */
   headerRight?: Content
   body: Content
@@ -38,6 +49,10 @@ export interface DialogShellOptions {
   footerInfo?: Content
   /** The footer buttons, right-aligned (see dialogButton()); no buttons and no info: no footer. */
   actions?: HTMLElement[]
+  /** 'standard' (default framed header/footer) or 'sheet' (centered, borderless header, light scrim). */
+  variant?: DialogVariant
+  /** Vertically center the dialog in the viewport (always true for 'sheet'). */
+  centered?: boolean
   /** 'large' for the full dialogs (Pins, Status, Files): higher up, tighter padding. */
   size?: 'small' | 'large'
   /** Id of the backdrop element. */
@@ -55,6 +70,8 @@ export interface DialogShellOptions {
   /** Called once the dialog is closed and removed (unsubscribe listeners here). */
   onClosed?: () => void
 }
+
+export type DialogOptions = DialogShellOptions;
 
 /**
  * The frame every dialog shares: a dimmed backdrop, a box with a header bar (badge, title,
@@ -83,28 +100,70 @@ export class DialogShell {
 
   constructor(options: DialogShellOptions) {
     this.options = options;
+    const isSheet = options.variant == 'sheet';
+    const centered = isSheet || Boolean(options.centered);
     const large = options.size == 'large';
 
-    const headerItems = [
-      ...(options.badge ? [dialogBadge(options.badge)] : []),
-      ...(options.title != undefined ? [element('span', '', titleTextClass, options.title)] : []),
-      ...(options.subtitle ? [options.subtitle] : []),
-      ...(options.headerRight != undefined ? [panel('', headerRightClass, options.headerRight)] : []),
+    const headerBadgeEl = options.headerBadge == undefined
+      ? undefined
+      : typeof options.headerBadge == 'string'
+        ? element('span', '', sheetHeaderBadgeClass, options.headerBadge)
+        : options.headerBadge;
+
+    const headerRightNodes = [
+      ...(headerBadgeEl ? [headerBadgeEl] : []),
+      ...(options.headerRight != undefined ? [options.headerRight].flat() : []),
     ];
+
+    let header: HTMLElement | undefined;
+    if (isSheet) {
+      const leftItems = [
+        ...(options.badge ? [dialogBadge(options.badge)] : []),
+        ...(options.title != undefined ? [element('span', '', sheetTitleClass, options.title)] : []),
+        ...(options.subtitle ? [options.subtitle] : []),
+      ];
+      if (leftItems.length > 0 || headerRightNodes.length > 0) {
+        header = panel('', sheetHeaderClass, [
+          ...(leftItems.length > 0 ? [panel('', sheetTitleGroupClass, leftItems)] : []),
+          ...(headerRightNodes.length > 0 ? [panel('', headerRightClass, headerRightNodes)] : []),
+        ]);
+      }
+    } else {
+      const headerItems = [
+        ...(options.badge ? [dialogBadge(options.badge)] : []),
+        ...(options.title != undefined ? [element('span', '', titleTextClass, options.title)] : []),
+        ...(options.subtitle ? [options.subtitle] : []),
+        ...(headerRightNodes.length > 0 ? [panel('', headerRightClass, headerRightNodes)] : []),
+      ];
+      if (headerItems.length > 0) {
+        header = panel('', titleRowClass, panel('', titleClass, headerItems));
+      }
+    }
+
     const actions = options.actions ?? [];
     const footerItems = [
       ...(options.footerInfo != undefined ? [panel('', footerInfoClass, options.footerInfo)] : []),
       ...(actions.length > 0 ? [panel('', footerButtonsClass, actions)] : []),
     ];
 
-    const contentCss = large ? contentClass.plus(contentLargeClass) : contentClass;
-    const modalCss = large ? modalClass.plus(modalLargeClass) : modalClass;
+    let contentCss = large ? contentClass.plus(contentLargeClass) : contentClass;
+    let modalCss = large ? modalClass.plus(modalLargeClass) : modalClass;
+    if (centered) {
+      modalCss = modalCss.plus(modalCenteredClass);
+    }
+    if (isSheet) {
+      modalCss = modalCss.plus(modalSheetClass);
+      contentCss = contentCss.plus(contentSheetClass);
+    }
     this.content = panel(options.contentId ?? '', contentCss.plus(options.contentCss), [
-      ...(headerItems.length > 0 ? [panel('', titleRowClass, panel('', titleClass, headerItems))] : []),
+      ...(header ? [header] : []),
       ...[options.body].flat(),
       ...(footerItems.length > 0 ? [panel('', footerClass, footerItems)] : []),
     ]);
     this.element = panel(options.id ?? '', modalCss.plus(options.modalCss), this.content);
+    if (centered) {
+      this.element.dataset.display = 'flex';
+    }
     this.element.onclick = e => {
       if (e.target === this.element) {
         this.dismiss();

@@ -207,6 +207,56 @@ cssClass("btn:disabled", css`
   color: var(--btn-disabled-text);
 `)
 
+export const btnPrimaryClass = cssClass("btnPrimary", css`
+  background-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+`)
+
+cssClass("btnPrimary:disabled", css`
+  background-color: var(--btn-disabled-bg);
+  color: var(--btn-disabled-text);
+`)
+
+export const btnDangerClass = cssClass("btnDanger", css`
+  background-color: var(--danger);
+  color: #ffffff;
+  font-weight: 600;
+`)
+
+cssClass("btnDanger:disabled", css`
+  background-color: var(--btn-disabled-bg);
+  color: var(--btn-disabled-text);
+`)
+
+export const btnGhostClass = cssClass("btnGhost", css`
+  background-color: transparent;
+  color: var(--text);
+`)
+
+cssClass("btnGhost:hover:not(:disabled)", css`
+  background-color: var(--menu-hover);
+`)
+
+cssClass("btnGhost:disabled", css`
+  background-color: transparent;
+  color: var(--btn-disabled-text);
+`)
+
+export const btnSmClass = cssClass("btnSm", css`
+  height: var(--ctrl-sm);
+  font-size: var(--text-xs);
+  width: auto;
+  padding: 0 12px;
+`)
+
+export const btnMdClass = cssClass("btnMd", css`
+  height: var(--ctrl-md);
+  font-size: var(--text-sm);
+  width: auto;
+  padding: 0 16px;
+`)
+
 /** A toggle that is on (or a button being held): a darker fill with a ring, clearly pressed. */
 export const btnOnClass = cssClass("btnOn", css`
   background-color: var(--btn-on-bg);

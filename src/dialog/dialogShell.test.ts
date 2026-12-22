@@ -133,6 +133,74 @@ describe('DialogShell', () => {
     expect(click).toHaveBeenCalledTimes(1);
     expect(dialogButton('', 'No', () => {}).className).toBe('btn dialogBtn');
   });
+
+  test('[P11] sheet variant centers via dataset.display=flex with borderless header and pill headerBadge', () => {
+    const customCss = cssClass('customSheetWidth', css`width: 520px;`);
+    const shell = new DialogShell({
+      variant: 'sheet',
+      title: 'Stock',
+      headerBadge: '100 × 60 × 25 mm',
+      body: dialogMessage('body'),
+      actions: [dialogButton('sheet-done', 'Done', () => {}, 'primary')],
+      contentCss: customCss,
+    });
+
+    expect(shell.element.classList.contains('modalCentered')).toBe(true);
+    expect(shell.element.classList.contains('modalSheet')).toBe(true);
+    expect(shell.element.dataset.display).toBe('flex');
+    expect(shell.element.style.display).toBe('flex');
+    expect(shell.content.classList.contains('contentSheet')).toBe(true);
+    expect(shell.content.classList.contains('customSheetWidth')).toBe(true);
+
+    // Borderless sheet header: no boxed .title bar
+    expect(shell.content.querySelector('.title')).toBeNull();
+    const header = shell.content.querySelector('.sheetHeader')!;
+    expect(header.querySelector('.sheetTitle')!.textContent).toBe('Stock');
+    expect(header.querySelector('.sheetHeaderBadge')!.textContent).toBe('100 × 60 × 25 mm');
+    shell.close();
+
+    // headerBadge also accepts a custom HTMLElement, and string badges escape markup
+    const customBadge = document.createElement('span');
+    customBadge.id = 'custom-badge';
+    customBadge.textContent = 'Custom';
+    const withEl = new DialogShell({
+      variant: 'sheet',
+      title: 'Setup',
+      headerBadge: customBadge,
+      body: [],
+    });
+    expect(withEl.content.querySelector('#custom-badge')).toBe(customBadge);
+    withEl.close();
+
+    const escaped = new DialogShell({
+      variant: 'sheet',
+      title: '<b>T</b>',
+      headerBadge: '<img src=x>',
+      body: [],
+    });
+    expect(escaped.content.querySelector('b, img')).toBeNull();
+    expect(escaped.content.querySelector('.sheetTitle')!.textContent).toBe('<b>T</b>');
+    expect(escaped.content.querySelector('.sheetHeaderBadge')!.textContent).toBe('<img src=x>');
+  });
+
+  test('[P11] centered standard dialog uses flex display via pushModal while default stays block', () => {
+    const centered = new DialogShell({
+      title: 'Centered',
+      centered: true,
+      body: [],
+    });
+    expect(centered.element.classList.contains('modalCentered')).toBe(true);
+    expect(centered.element.classList.contains('modalSheet')).toBe(false);
+    expect(centered.element.dataset.display).toBe('flex');
+    expect(centered.element.style.display).toBe('flex');
+    expect(centered.content.querySelector('.title')).not.toBeNull();
+    centered.close();
+
+    const standard = new DialogShell({title: 'Standard', body: []});
+    expect(standard.element.classList.contains('modalCentered')).toBe(false);
+    expect(standard.element.dataset.display).toBeUndefined();
+    expect(standard.element.style.display).toBe('block');
+  });
 });
 
 describe('storageBar', () => {

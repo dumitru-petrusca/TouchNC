@@ -22,7 +22,7 @@ export function getActiveModal(): Modal | null {
 export function showModal() {
   const modal = getActiveModal();
   if (modal != null) {
-    modal.element.style.display = "block";
+    modal.element.style.display = modal.element.dataset.display || "block";
   }
 }
 

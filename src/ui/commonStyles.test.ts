@@ -46,6 +46,13 @@ describe('registerClasses', () => {
     expect(text).toMatch(/\.textInput \{[^}]*border-radius:\s*var\(--radius-sm\);/);
     expect(text).toMatch(/\.btn \{[^}]*border-radius:\s*var\(--radius-sm\);/);
     expect(text).toMatch(/\.btn \{[^}]*height:\s*var\(--ctrl-lg\);/);
+    expect(text).toMatch(/\.btnPrimary \{[^}]*background-color:\s*var\(--accent\);/);
+    expect(text).toMatch(/\.btnPrimary:disabled \{[^}]*var\(--btn-disabled-bg\)/);
+    expect(text).toMatch(/\.btnDanger \{[^}]*background-color:\s*var\(--danger\);/);
+    expect(text).toMatch(/\.btnDanger:disabled \{[^}]*var\(--btn-disabled-bg\)/);
+    expect(text).toMatch(/\.btnGhost \{[^}]*background-color:\s*transparent;/);
+    expect(text).toMatch(/\.btnSm \{[^}]*height:\s*var\(--ctrl-sm\);/);
+    expect(text).toMatch(/\.btnMd \{[^}]*height:\s*var\(--ctrl-md\);/);
     expect(text).toContain(`.${late.name} {`);
     // global rules first, then classes in the order they were defined
     expect(text.indexOf('.lateGlobalTest')).toBeLessThan(text.indexOf('.textInput {'));
