@@ -316,15 +316,16 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(document.getElementById('step-info')!.textContent).toContain('0.394 \u00d7 0.394 \u00d7 0.394 in');
     expect(faceCard.textContent).toContain('0.155 in\u00b2');
 
-    // Toggle part visibility, edges, axes, and camera views ([R97], [R98]).
+    // Toggle part visibility, edges, and camera views ([R97], [R98]).
     (document.getElementById('step-part-0') as HTMLButtonElement).click();
     expect(lastViewer.setPartVisible).toHaveBeenCalledWith(0, false);
     (document.getElementById('step-view-top') as HTMLButtonElement).click();
     expect(lastViewer.setView).toHaveBeenCalledWith('top');
     (document.getElementById('step-toggle-edges') as HTMLButtonElement).click();
     expect(lastViewer.setShowEdges).toHaveBeenCalledWith(false);
-    (document.getElementById('step-axes-btn') as HTMLButtonElement).click();
-    expect(lastViewer.setShowAxes).toHaveBeenCalledWith(false);
+    expect(document.getElementById('step-edges-btn')).toBeNull();
+    expect(document.getElementById('step-axes-btn')).toBeNull();
+    expect(lastViewer.setShowAxes).toHaveBeenCalledWith(true);
 
     // Clear resets to empty state ([R97], [R99]).
     (document.getElementById('step-clear') as HTMLButtonElement).click();
@@ -454,8 +455,8 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
 
       expect(lastViewer.selectFaces).toHaveBeenCalledWith([4]);
       expect(lastViewer.selectEdges).toHaveBeenCalledWith([2, 10]);
-      expect(document.getElementById('cam-selection-bar')!.textContent).toContain('Face #4');
-      expect(document.getElementById('cam-selection-bar')!.textContent).toContain('2 edges');
+      expect(document.getElementById('cam-selection-bar')).toBeNull();
+      expect(document.getElementById('step-face-info')!.textContent).toContain('1 Face & 2 Edges');
 
       const statusEl = document.getElementById('cam-agent-status')!;
       expect(statusEl.textContent).toContain('Highlighted Face #4');
@@ -1947,20 +1948,15 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     }
     expect(activeCamSetup()?.setup.originRefs?.refs).toHaveLength(2);
 
-    // origin references and probing steps live inside the Setup dialog, not cluttering the header ([U69], [R185], [R192])
+    // Setup dialog omits the origin-references block and keeps XY/Z stock-box buttons enabled ([U69], [R185], [R192])
     showSetupTab();
     expect(document.getElementById('cam-origin-refs')).toBeNull();
     openSetupEditor();
-    expect(document.getElementById('cam-origin-refs')!.closest('#cam-setup-dialog')).not.toBeNull();
-    expect(document.getElementById('cam-origin-refs')!.textContent).toBe('X0 Z0: \u00d810.00 arc (face #3) \u00b7 Y0: face #2');
-    expect(document.getElementById('cam-origin-refs-reason')!.textContent).toBe('arc and front face');
-    const steps = document.getElementById('cam-origin-refs-steps')!.textContent!;
-    expect(steps).toContain('1. \u00d810.00 arc (face #3): 4 touches (OD)');
-    expect(steps).toContain('2. Face #2: 1 touch');
-    // all axes referenced: the stock buttons are disabled; no per-axis editors
+    expect(document.getElementById('cam-origin-refs')).toBeNull();
+    expect(document.getElementById('cam-origin-refs-clear')).toBeNull();
     const originCard = document.getElementById('cam-setup-origin')!;
-    expect([...originCard.querySelectorAll('[data-origin-xy]')].every(b => (b as HTMLButtonElement).disabled)).toBe(true);
-    expect([...originCard.querySelectorAll('[data-origin-z]')].every(b => (b as HTMLButtonElement).disabled)).toBe(true);
+    expect([...originCard.querySelectorAll('[data-origin-xy]')].every(b => !(b as HTMLButtonElement).disabled)).toBe(true);
+    expect([...originCard.querySelectorAll('[data-origin-z]')].every(b => !(b as HTMLButtonElement).disabled)).toBe(true);
     // 3D: reference faces, suggested points and the triad at the solved origin (model 5, 0, 5)
     const overlay = lastViewer.setOriginRefOverlay.mock.calls.at(-1)[0];
     expect(overlay.faceIds).toEqual([3, 2]);
@@ -1968,8 +1964,8 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     const ev = lastViewer.setSetupOverlay.mock.calls.at(-1)[0];
     expect(ev.originModel.map((v: number) => Math.round(v * 1000) / 1000)).toEqual([5, 0, 5]);
 
-    (document.getElementById('cam-origin-refs-clear') as HTMLButtonElement).click();
-    expect(document.getElementById('cam-origin-refs')).toBeNull();
+    // Clicking a stock-box XY or Z option clears originRefs and restores the stock-box origin
+    (originCard.querySelector('[data-origin-xy="centre"]') as HTMLButtonElement).click();
     expect(lastViewer.setOriginRefOverlay.mock.calls.at(-1)[0]).toBeUndefined();
     expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[0].zeroAt).toBe('centre, stock top');
     expect(activeCamSetup()?.setup.originRefs).toBeUndefined();

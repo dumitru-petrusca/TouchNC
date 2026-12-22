@@ -30,7 +30,7 @@ import {statusReportChannel} from '../../events/eventbus';
 import {DialogShell, dialogButton, dialogMessage} from '../../dialog/dialogShell';
 import {
   buildStepModel, describeNormal, formatStepArea, formatStepLength, isStepFileName, StepEdge, StepFace, StepModel,
-  StepSource, traceEdgeContour,
+  StepSource,
 } from '../../step/stepModel';
 import {parseStepBytes} from '../../step/occtLoader';
 import {applyModelEdits} from '../../step/occtEditLoader';
@@ -59,7 +59,7 @@ import {
   CamSetup, CamStock, cloneSetup, describeOrientation, EvaluatedSetup, describeOrigin, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
   MAX_TILT_DEG, TILT_AXES, tiltDeg, UpAxis, Vec3, withIndexWcs,
 } from '../../cam/camSetup';
-import {originRefOverlay, originRefsBlock, referencedAxes} from './originRefsCard';
+import {originRefOverlay} from './originRefsCard';
 import {publishActiveCamSetup} from '../../cam/activeCamSetup';
 import {
   CHUCK_DIAMETER_PRESETS_MM, ChuckHolding, ChuckJawCount, ClampFace, DEFAULT_JAW_DEPTH_MM, defaultChuckDiameterForStock,
@@ -188,8 +188,6 @@ export class StepPanel {
   /** Opens the shared stock dialog (#step-stock on the 3D toolbar, [R195]). */
   private readonly stockBtn: HTMLButtonElement
   private readonly edgesToolbarBtn: HTMLButtonElement
-  private readonly edgesBtn: HTMLButtonElement
-  private readonly axesBtn: HTMLButtonElement
 
   // Right-column sub-tabs: one per setup, then Inspect ([R192])
   private readonly subTabsEl = panel('cam-sub-tabs', subTabsClass)
@@ -231,7 +229,6 @@ export class StepPanel {
   private readonly assistantDockEl = panel('cam-assistant-dock', assistantDockClass)
   private readonly noKeyEl: HTMLElement
   private readonly chatActiveEl = panel('cam-chat-active', chatActiveClass)
-  private readonly selectionBarEl = panel('cam-selection-bar', selectionBarClass)
   private readonly agentCardsEl = panel('cam-agent-cards', agentCardsClass)
   private readonly agentStatusEl = panel('cam-agent-status', agentStatusClass)
   private readonly agentReplyEl = panel('cam-agent-reply', agentReplyClass)
@@ -438,15 +435,8 @@ export class StepPanel {
     this.renderSubTabs();
 
     // Inspect pane
-    this.edgesBtn = button('step-edges-btn', 'Edges', 'Show B-rep face boundary edges',
-        () => this.setShowEdges(!this.showEdges), '', displayToggleBtnClass);
-    this.axesBtn = button('step-axes-btn', 'Axes', 'Show origin XYZ axes',
-        () => this.setShowAxes(!this.showAxes), '', displayToggleBtnClass);
-    setToggled(this.edgesBtn, this.showEdges);
-    setToggled(this.axesBtn, this.showAxes);
-    const displayRow = panel('', displayRowClass, [this.edgesBtn, this.axesBtn]);
     this.detailsEl.replaceChildren(this.faceInfoEl, this.infoEl, this.partsEl);
-    this.inspectPane.replaceChildren(this.detailsEl, displayRow);
+    this.inspectPane.replaceChildren(this.detailsEl);
 
     // Assistant dock (under the Plan list)
     const openPrefsBtn = button('cam-open-prefs', 'Open Preferences', 'Open Preferences to enter your Gemini API key',
@@ -497,7 +487,7 @@ export class StepPanel {
     this.chatActiveEl.replaceChildren(
         this.agentCardsEl, this.agentStatusEl, this.agentReplyEl, composer,
     );
-    this.assistantDockEl.replaceChildren(this.selectionBarEl, this.noKeyEl, this.chatActiveEl);
+    this.assistantDockEl.replaceChildren(this.noKeyEl, this.chatActiveEl);
     this.planPane.replaceChildren(this.setupHeaderEl, this.planContentEl);
 
     this.setup.replaceChildren(this.subTabsEl, this.planPane, this.inspectPane, this.assistantDockEl);
@@ -1535,13 +1525,11 @@ export class StepPanel {
   private setShowEdges(show: boolean) {
     this.showEdges = show;
     setToggled(this.edgesToolbarBtn, show);
-    setToggled(this.edgesBtn, show);
     this.viewer?.setShowEdges(show);
   }
 
   private setShowAxes(show: boolean) {
     this.showAxes = show;
-    setToggled(this.axesBtn, show);
     this.viewer?.setShowAxes(show);
   }
 
@@ -2271,7 +2259,6 @@ export class StepPanel {
 
   private renderSelectionViews() {
     this.renderFaceInfo();
-    this.renderSelectionBar();
     this.renderSetup();
   }
 
@@ -2289,57 +2276,6 @@ export class StepPanel {
         : edge.kind == 'straight' ? 'Straight' : 'Curved';
     this.hoverEl.textContent = `Edge #${edge.id} \u00b7 ${geometry} \u00b7 ${formatStepLength(edge.length, inches)} ${unit}`;
     this.hoverEl.style.display = '';
-  }
-
-  private renderSelectionBar() {
-    const fCount = this.selectedFaces.length;
-    const eCount = this.selectedEdges.length;
-    if (!this.model || (fCount == 0 && eCount == 0)) {
-      this.selectionBarEl.style.display = 'none';
-      this.selectionBarEl.replaceChildren();
-      return;
-    }
-    const parts: string[] = [];
-    if (fCount == 1) {
-      parts.push(`Face #${this.selectedFaces[0].id}`);
-    } else if (fCount > 1) {
-      parts.push(`${fCount} faces`);
-    }
-    if (eCount == 1) {
-      parts.push(`Edge #${this.selectedEdges[0].id}`);
-    } else if (eCount > 1) {
-      parts.push(`${eCount} edges`);
-    }
-    const labelEl = panel('', selectionBarTextClass, `Selected: ${parts.join(' \u00b7 ')}`);
-    const barBtns: HTMLElement[] = [labelEl];
-    if (eCount > 0) {
-      barBtns.push(button('cam-select-contour', 'Contour', 'Select the full connected edge contour (or double-click an edge)',
-          () => this.selectEdgeContour(), '', selectionBarBtnClass));
-    }
-    const inspectBtn = button('', 'Inspect', 'Show selection details', () => this.setSubTab('inspect'), '', selectionBarBtnClass);
-    const clearBtn = button('', '\u00d7', 'Clear selection', () => this.clearAllSelection(), '', miniBtnClass);
-    barBtns.push(inspectBtn, clearBtn);
-    this.selectionBarEl.style.display = 'flex';
-    this.selectionBarEl.replaceChildren(...barBtns);
-  }
-
-  /** Expands the currently selected edge(s) to their full connected contour(s) ([R103]). */
-  private selectEdgeContour() {
-    if (!this.model || this.selectedEdges.length == 0) {
-      return;
-    }
-    const up = evaluateSetup(this.activeSetup(), this.model, this.plan.stock).basis[2];
-    const expanded: number[] = [];
-    for (const e of this.selectedEdges) {
-      for (const id of traceEdgeContour(this.model, e.id, up)) {
-        if (!expanded.includes(id)) {
-          expanded.push(id);
-        }
-      }
-    }
-    if (expanded.length > 0) {
-      this.applyEdgeSelection(expanded, 'replace', false);
-    }
   }
 
   private renderFaceInfo() {
@@ -2554,8 +2490,7 @@ export class StepPanel {
 
   /**
    * The setup tab's header ([R192]): a borderless action row (`Setup`, `Workholding`, `Post`) whose
-   * `Setup` button opens [U69] with the orientation and origin editor ([R114]) and any origin
-   * references and probing steps ([R185]).
+   * `Setup` button opens [U69] with the orientation and origin editor ([R114]).
    */
   private renderSetup() {
     if (!this.model) {
@@ -2718,6 +2653,8 @@ export class StepPanel {
       b.append(sr, dot);
       b.onclick = () => this.mutateActiveSetup(s => {
         s.originXY = xy;
+        delete s.originRefs;
+        clearSetupReview(s, 'origin');
       });
       return b;
     };
@@ -2751,27 +2688,18 @@ export class StepPanel {
               setup.originZ == z,
               () => this.mutateActiveSetup(s => {
                 s.originZ = z;
+                delete s.originRefs;
+                clearSetupReview(s, 'origin');
               }));
           b.dataset.originZ = z;
           return b;
         }));
 
-    // the stock-box buttons of the axes the origin references fix are disabled ([R185])
-    const fixed = referencedAxes(setup, ev);
-    const xyFixed = fixed.has('X') && fixed.has('Y');
-    if (xyFixed) xyControls.querySelectorAll('button').forEach(b => { b.disabled = true; });
-    if (fixed.has('Z')) zControls.querySelectorAll('button').forEach(b => { b.disabled = true; });
-    // read-only origin references and probing steps inside the Work origin group ([R185])
-    const refsBlock = originRefsBlock(setup, this.model, ev, inches, () => this.mutateActiveSetup(s => {
-      delete s.originRefs;
-      clearSetupReview(s, 'origin');  // cleared = set again ([R246])
-    }));
     const originCard = panel('cam-setup-origin', setupGroupStackClass, [
-      ...(refsBlock ? [refsBlock] : []),
       panel('', holdingGroupClass, [
         panel('', setupOriginHeaderClass, [
           panel('', stockDimLabelClass, 'XY origin'),
-          panel('cam-setup-origin-xy-label', xyFixed ? setupOriginActiveLabelMutedClass : setupOriginActiveLabelClass, activeXyLabel),
+          panel('cam-setup-origin-xy-label', setupOriginActiveLabelClass, activeXyLabel),
         ]),
         xyControls,
       ]),
@@ -4206,7 +4134,6 @@ export class StepPanel {
       return;
     }
 
-    this.renderSelectionBar();
     const dictating = this.dictationState == 'connecting' || this.dictationState == 'listening';
     this.chatMicBtn.disabled = this.chatInFlight || this.dictationState == 'stopping';
     this.chatMicBtn.dataset.state = this.dictationState;
@@ -4988,13 +4915,20 @@ const editRowClass = cssClass("stepEditRow", css`
 
 const editRowLabelClass = cssClass("stepEditRowLabel", css`
   flex: 1;
+  height: auto;
+  width: auto;
+  min-width: 0;
+  font-size: 1.45rem;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: normal;
+  word-break: break-word;
   text-align: left;
   background: transparent;
   border: none;
   color: inherit;
   padding: 4px 2px;
   cursor: pointer;
-  font: inherit;
 `);
 
 const partRowClass = cssClass("stepPartRow", css`
@@ -5027,19 +4961,6 @@ const partToggleBtnClass = cssClass("stepPartToggle", css`
   height: 26px;
   padding: 0 8px;
   font-size: 1.35rem;
-`)
-
-const displayRowClass = cssClass("stepDisplayRow", css`
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  padding-top: 4px;
-  border-top: 1px solid var(--row-sep);
-`)
-
-const displayToggleBtnClass = cssClass("stepDisplayBtn", css`
-  height: 34px;
-  font-size: 1.6rem;
 `)
 
 // ---- Assistant dock styles
@@ -5158,36 +5079,6 @@ const agentReplyClass = cssClass("camAgentReply", css`
   line-height: 1.35;
   text-align: left;
   word-break: break-word;
-`)
-
-const selectionBarClass = cssClass("camSelectionBar", css`
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: 5px;
-`)
-
-const selectionBarTextClass = cssClass("camSelectionBarText", css`
-  flex: 1;
-  min-width: 0;
-  font-size: 1.35rem;
-  color: var(--text);
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`)
-
-const selectionBarBtnClass = cssClass("camSelectionBarBtn", css`
-  width: auto;
-  height: 24px;
-  padding: 0 8px;
-  font-size: 1.3rem;
-  flex-shrink: 0;
 `)
 
 const chatMdClass = cssClass("camMd", css`
@@ -5928,13 +5819,6 @@ const setupOriginActiveLabelClass = cssClass("camSetupOriginActiveLabel", css`
   font-size: 1.35rem;
   font-weight: 700;
   color: #22c55e;
-  white-space: nowrap;
-`)
-
-const setupOriginActiveLabelMutedClass = cssClass("camSetupOriginActiveLabelMuted", css`
-  font-size: 1.35rem;
-  font-weight: 600;
-  color: var(--muted);
   white-space: nowrap;
 `)
 

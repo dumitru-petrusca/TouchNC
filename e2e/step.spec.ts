@@ -161,11 +161,11 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
 
     await ui.locator('#cam-chat-send').click();
     await expect(ui.locator('#cam-agent-status')).toContainText('R = 5.00 mm fillet', {timeout: 10_000});
-    await expect(ui.locator('#cam-selection-bar')).toContainText('Face #3');
-    await expect(ui.locator('#cam-selection-bar')).toContainText('2 edges');
+    await ui.locator('#cam-tab-inspect').click();
+    await expect(ui.locator('#step-face-info')).toContainText('1 Face & 2 Edges');
   });
 
-  test('[E41] [E57] [R103] hovering an edge highlights it, clicking selects it, and double-click or Contour selects the whole loop', async ({ui}) => {
+  test('[E41] [E57] [R103] hovering an edge highlights it, clicking selects it, and double-click selects the whole loop', async ({ui}) => {
     await ui.locator('#CAM').click();
     await ui.locator('#step-file-input').setInputFiles(CUBE_STP);
     await expect(ui.locator('#step-info')).toContainText('6 faces', {timeout: 20_000});
@@ -183,17 +183,13 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.locator('#cam-tab-inspect').click();
     await expect(ui.locator('#step-face-info')).toContainText('Edge #10');
 
-    // Back on the setup tab, the dock's selection bar offers Contour -> selects all 4 top edges
-    await ui.locator('#cam-tab-setup-1').click();
-    await expect(ui.locator('#cam-selection-bar')).toContainText('Edge #10');
-    await ui.locator('#cam-select-contour').click();
-    await expect(ui.locator('#cam-selection-bar')).toContainText('4 edges');
-
     // Clear selection, then double-click the same edge directly -> selects all 4 top edges
-    await ui.locator('#cam-selection-bar button[title="Clear selection"]').click();
-    await expect(ui.locator('#cam-selection-bar')).toBeHidden();
+    await ui.locator('#step-face-clear').click();
+    await expect(ui.locator('#step-face-info')).toContainText('Selection');
+    await ui.locator('#cam-tab-setup-1').click();
     await ui.mouse.dblclick(x, y);
-    await expect(ui.locator('#cam-selection-bar')).toContainText('4 edges');
+    await ui.locator('#cam-tab-inspect').click();
+    await expect(ui.locator('#step-face-info')).toContainText('4 Edges');
 
     await ui.mouse.move(box.x + 5, box.y + box.height - 5);
     await expect(ui.locator('#step-hover')).toBeHidden();
@@ -282,8 +278,8 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(cards.nth(0)).not.toContainText('Face #');
 
     await cards.nth(2).click();
-    await expect(ui.locator('#cam-selection-bar')).toContainText('Face #3');
-    await expect(ui.locator('#cam-selection-bar')).toContainText('2 edges');
+    await ui.locator('#cam-tab-inspect').click();
+    await expect(ui.locator('#step-face-info')).toContainText('1 Face & 2 Edges');
 
     await ui.locator('#step-open').click();
     await ui.locator('#step-clear').click();

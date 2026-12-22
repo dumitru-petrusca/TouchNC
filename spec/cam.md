@@ -124,16 +124,16 @@
   `Edge #<n>` label (geometry and length in active units); edges hidden behind faces are skipped.
   Clicking a highlighted edge selects it instead of the face under it (`Shift+click` toggles it in
   the selection) and [U64] shows `Edge #<n>` with the edge measurements of [R178]. Double-clicking
-  an edge (or tapping `Contour`, `#cam-select-contour`, in the selection bar) selects the full
+  an edge selects the full
   connected edge contour, preferring a closed loop in the machining plane perpendicular to the
   active setup's `+Z` axis before falling back to a tangent-continuous or planar face chain
   (`Shift+double-click` adds the contour). Hover clears while orbiting or when the pointer leaves
   [U63].
   - [E41] ([R103]): in `Top` view of `Cube 10x10.stp`, moving the pointer onto the right outline of
     the top face highlights `Edge #10` (faces `#3`, `#4`, straight, `10.00 mm`); clicking selects it
-    and the selection bar reads `Selected: Edge #10`.
-  - [E57] ([R103]): double-clicking `Edge #10` (or clicking `#cam-select-contour` after selecting
-    it) on `Cube 10x10.stp` selects all 4 top-face perimeter edges (`Selected: 4 edges`).
+    and [U64] (`#step-face-info`) shows `Edge #10` (`10.00 mm`).
+  - [E57] ([R103]): double-clicking `Edge #10` on `Cube 10x10.stp` selects all 4 top-face perimeter
+    edges (`4 Edges` in [U64] `#step-face-info`).
 - [R99] Otherwise: while no STEP model is loaded, [U63] shows an open/drop prompt, `Inspect` hides
   model details, and `#step-clear` is disabled; switching between `G21` and `G20` reformats
   dimensions, bounds, lengths and face areas in [U63] and [U64] without re-parsing the STEP file.
@@ -366,8 +366,8 @@
   and centre target nodes (`Back-left` `Back` `Back-right` / `Left` `Centre` `Right` / `Front-left`
   `Front` `Front-right`) for box stock or a single centered node for round stock, with the active
   origin name shown beside the `XY origin` label; a 3-way segmented pill switch for `Z origin`
-  (`Stock top`, `Model top`, `Stock bottom`, or fixed to the face with a hint when up is a face),
-  plus any origin references and probing steps ([R185]). It has no workholding controls ([R191]),
+  (`Stock top`, `Model top`, `Stock bottom`, or fixed to the face with a hint when up is a face);
+  clicking any XY or Z stock-box option clears any origin references ([R185]). It has no workholding controls ([R191]),
   no `Add setup` / `Remove` buttons (setups are added and removed via the CAM agent, [R112],
   [R194]), and no button to set a face up; only the agent sets face-up ([R112]). The stock
   dialog ([R195]) edits the plan's shared stock ([R188]; the same for every setup): shape, `Auto` or
@@ -430,8 +430,8 @@
 - [R183] References are saved with the plan ([R240]) and preserved when a setup is copied; a stored set with
   unknown IDs or that does not solve is dropped on load ([R138]), and plans without `originRefs`
   load unchanged. `set_setup` refuses changes that would make the setup's references unsolvable; a
-  setup editor edit that does so keeps them, uses the stock-box origin and shows the error in place
-  of the description ([R185]). The solved origin drives work coordinates, toolpaths and checks like
+  setup editor edit that does so keeps them, falls back to the stock-box origin, hides the 3D
+  reference overlay ([R185]), and reports the error in `get_setups` ([R184]). The solved origin drives work coordinates, toolpaths and checks like
   any origin.
 - [R184] The agent sets references with `set_origin`: `refs` (each
   `{axes: "X"…"XYZ", faceId | edgeId, vertex: "start" | "end"}`; replaces the previous set),
@@ -446,16 +446,16 @@
     stores both and `get_setups` reads `X0 Z0: Ø10.00 arc (face #3) · Y0: face #2`;
     `refs: [{axes: "Y", faceId: 1}]` returns `{ error }` and keeps them; `clearRefs: true` restores
     `centre, stock top`.
-- [R185] With references, the setup dialog's Work origin section ([U69], [R192]) shows a read-only
-  description (`#cam-origin-refs`, e.g. `X0 Y0: Ø6.50 hole (face #31) · Z0: face #14`, then the
-  offset and reason), numbered probing steps ([R186]) and `Clear references`
-  (`#cam-origin-refs-clear`); it does not clutter the setup header, and the stock-box buttons of
-  referenced axes are disabled. It has no per-axis reference editors. [U63] tints the reference
-  faces and edges magenta, marks the suggested touch points as dots, and draws the triad ([R111]) at
-  the solved origin.
-  - [E128] ([R185]): after [E127], the card reads `X0 Z0: Ø10.00 arc (face #3) · Y0: face #2`, lists
-    `1. Ø10.00 arc (face #3): 4 touches (OD)` and `2. Face #2: 1 touch`, and `Clear references`
-    restores the stock-box origin and removes the line.
+- [R185] With references, [U63] tints the reference faces and edges magenta, marks the suggested
+  touch points as dots, and draws the triad ([R111]) at the solved origin; probing steps live on
+  the `Measure` tab ([R186]) and `get_setups` ([R184]). The setup dialog's Work origin
+  section ([U69], [R192]) has no origin-references block or per-axis reference editors; its XY and
+  Z stock-box controls remain enabled, and choosing any XY or Z stock-box option clears `originRefs`
+  and restores the stock-box origin.
+  - [E128] ([R185]): after [E127], [U63] tints faces `#3` and `#2` magenta with `5` suggested touch
+    points and draws the triad at model `(5, 0, 5)`, while `#cam-setup-dialog` shows no
+    `#cam-origin-refs` block and keeps all XY/Z stock-box buttons enabled; clicking a stock-box XY
+    or Z option clears `originRefs`, removes the 3D overlay and restores the stock-box origin.
 
 ### CAM job: shared stock, setups and operations
 - [R188] A {camPlan} has one stock, in model coordinates, shared by all setups: a box aligned with
@@ -687,8 +687,8 @@
   summary — work offset, orientation, origin, holding, [R191]), `Workholding`
   (`#cam-setup-workholding`, [U90]), and `Post` (`#cam-plan-generate`, [R116]). Tapping `Setup`
   opens [U69] (`#cam-setup-dialog`, keeping [U63] in the active setup's work frame) with only the
-  orientation and origin editor of [R114] (`#cam-setup-pane`, no stock, workholding, or add/remove
-  controls) and any origin references and probing steps ([R185]).
+  orientation and origin editor of [R114] (`#cam-setup-pane`, no stock, workholding,
+  origin-references block, or add/remove controls).
 - [R204] The agent dock ([U66]) is shown under the tab content on every sub-tab of [U86], including
   `Inspect`. Tabs follow the plan: a setup the agent adds or removes adds or removes its tab, and a
   setup the agent creates or edits becomes the active one (the shown sub-tab stays).
