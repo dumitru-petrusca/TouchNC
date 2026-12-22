@@ -358,11 +358,16 @@
 - [R180] A tilted program has no `G68`: the tilt is in the toolpath and the operator clamps the part
   at that angle. Orientation reads e.g. `+Z · 90° · tilt Y 10°` (zero rotation and tilt omitted).
   Stored plans without a valid tilt (older plans, out of range) load untilted.
-- [R114] [U69], a setup tab's expanded header ([R192]), edits that setup: up axis (`+Z`…`−Y`);
-  rotation; tilt (`Tilt` row: an `X`/`Y` toggle and a `°` value button that opens the numpad; `0` =
-  none, values outside `±45°` are refused); origin XY (box stock: a 3×3 grid `Back-left` `Back`
-  `Back-right` / `Left` `Centre` `Right` / `Front-left` `Front` `Front-right`; round stock: centre
-  only) and Z (fixed to the face, with a hint, when up is a face); then `Add setup` and `Remove`
+- [R114] [U69] (`#cam-setup-dialog`, borderless tactile sheet with a single-line `<Setup name>`
+  header and live `<WCS> · <orientation>` pill, [R192], [P10]) edits that setup: segmented pill
+  switches for `Z up` (`+Z`…`−Y`), `Rotate Z` (`0°`/`90°`/`180°`/`270°`), and `Tilt` (`X`/`Y`
+  segmented switch plus a tactile `Numpad` `°` tile; `0` = none, values outside `±45°` are refused);
+  a visual top-down XY origin pad (`#cam-setup-origin-pad`) with 9 clickable corner, edge-midpoint
+  and centre target nodes (`Back-left` `Back` `Back-right` / `Left` `Centre` `Right` / `Front-left`
+  `Front` `Front-right`) for box stock or a single centered node for round stock, with the active
+  origin name shown beside the `XY origin` label; a 3-way segmented pill switch for `Z origin`
+  (`Stock top`, `Model top`, `Stock bottom`, or fixed to the face with a hint when up is a face);
+  a compact 1-line holding strip (`#cam-setup-holding` with `Edit…`); then `Add setup` and `Remove`
   ([R194]). It has no button to set a face up; only the agent sets face-up ([R112]). The stock
   dialog ([R195]) edits the plan's shared stock ([R188]; the same for every setup): shape, `Auto` or
   fixed size, margins; its first row, `Size`, shows the stock as placed in the selected setup

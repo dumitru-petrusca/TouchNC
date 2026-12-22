@@ -59,7 +59,6 @@ import {
   CamSetup, CamStock, cloneSetup, describeOrientation, EvaluatedSetup, describeOrigin, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
   MAX_SETUPS, MAX_TILT_DEG, TILT_AXES, tiltDeg, TOO_MANY_SETUPS, UpAxis, Vec3, withIndexWcs,
 } from '../../cam/camSetup';
-import {numberButton} from './common';
 import {originRefOverlay, originRefsBlock, referencedAxes} from './originRefsCard';
 import {publishActiveCamSetup} from '../../cam/activeCamSetup';
 import {
@@ -2583,80 +2582,162 @@ export class StepPanel {
     const summary = button('cam-setup-summary', 'Setup', summaryText, () => this.openSetupDialog(), '', workholdingBtnClass);
     setToggled(summary, !!this.setupDialog);
 
-    // 2. Orientation (up axis or planar face + rotation + tilt)
+    const pillBtn = (id: string, label: string, tip: string, active: boolean, onClick: () => void) => {
+      const b = document.createElement('button');
+      if (id) b.id = id;
+      b.type = 'button';
+      b.title = tip;
+      b.textContent = label;
+      b.className = active ? `${stockSegPillClass.name} ${stockSegPillActiveClass.name}` : stockSegPillClass.name;
+      b.setAttribute('aria-pressed', String(active));
+      setToggled(b, active);
+      b.onclick = onClick;
+      return b;
+    };
+
+    // 2. Borderless sheet header: setup name + live WCS/orientation pill badge ([U69], [R114], [P10])
+    const setupHeaderRow = panel('', stockHeaderRowClass, [
+      panel('cam-setup-title', stockHeaderTitleClass, setup.name),
+      panel('cam-setup-badge', stockSizeBadgeClass, `${setup.wcs} \u00b7 ${describeOrientation(setup)}`),
+    ]);
+
+    // 3. Orientation (Z up + Rotate Z + Tilt)
     const axisBtns = UP_AXES.map(axis => {
       const label = axis.replace('-', '\u2212');
-      const b = button('', label, `Set ${label} as machine +Z`, () => this.mutateActiveSetup(s => {
-        s.up = {kind: 'axis', axis: axis as UpAxis};
-        clearSetupReview(s, 'up');  // set again ([R246])
-      }), '', setupSegBtnClass);
+      const b = pillBtn('', label, `Set ${label} as machine +Z`,
+          setup.up.kind == 'axis' && setup.up.axis == axis,
+          () => this.mutateActiveSetup(s => {
+            s.up = {kind: 'axis', axis: axis as UpAxis};
+            clearSetupReview(s, 'up');  // set again ([R246])
+          }));
       b.dataset.upAxis = axis;
-      setToggled(b, setup.up.kind == 'axis' && setup.up.axis == axis);
       return b;
     });
 
     const rotBtns = ROTATION_DEGS.map(deg => {
-      const b = button('', `${deg}\u00b0`, `Rotate ${deg} degrees about +Z`, () => this.mutateActiveSetup(s => {
-        s.rotationDeg = deg;
-      }), '', setupSegBtnClass);
+      const b = pillBtn('', `${deg}\u00b0`, `Rotate ${deg} degrees about +Z`,
+          setup.rotationDeg == deg,
+          () => this.mutateActiveSetup(s => {
+            s.rotationDeg = deg;
+          }));
       b.dataset.rot = String(deg);
-      setToggled(b, setup.rotationDeg == deg);
       return b;
     });
 
     const tiltAxis = setup.tilt?.axis ?? 'X';
     const tiltValue = tiltDeg(setup);
     const tiltAxisBtns = TILT_AXES.map(axis => {
-      const b = button(`cam-setup-tilt-${axis.toLowerCase()}`, axis, `Tilt the part about the setup ${axis} axis`,
+      const b = pillBtn(`cam-setup-tilt-${axis.toLowerCase()}`, axis,
+          `Tilt the part about the setup ${axis} axis`,
+          tiltAxis == axis,
           () => this.mutateActiveSetup(s => {
             s.tilt = {axis, deg: tiltDeg(s)};
-          }), '', setupSegBtnClass);
+          }));
       b.dataset.tiltAxis = axis;
-      setToggled(b, tiltAxis == axis);
       return b;
     });
-    const tiltBtn = numberButton('cam-setup-tilt-deg', `${Number(tiltValue.toFixed(3))}\u00b0`, NumpadType.FLOAT,
-        () => String(tiltValue), v => {
-          if (Math.abs(v) > MAX_TILT_DEG) return;  // refused: -45..45 ([R179])
-          this.mutateActiveSetup(s => {
-            s.tilt = {axis: s.tilt?.axis ?? 'X', deg: v == 0 ? 0 : v};
-          });
-        }, setupSegBtnClass);
+    const tiltBtn = document.createElement('button');
+    tiltBtn.id = 'cam-setup-tilt-deg';
+    tiltBtn.type = 'button';
+    tiltBtn.title = `Tilt angle (\u00b1${MAX_TILT_DEG}\u00b0, 0 = none)`;
+    tiltBtn.textContent = `${Number(tiltValue.toFixed(3))}\u00b0`;
+    tiltBtn.className = tiltValue != 0
+        ? `${setupTiltTileClass.name} ${setupTiltTileActiveClass.name}`
+        : setupTiltTileClass.name;
+    tiltBtn.setAttribute('aria-pressed', String(tiltValue != 0));
     setToggled(tiltBtn, tiltValue != 0);
+    tiltBtn.onclick = () => {
+      new Numpad(NumpadType.FLOAT, () => String(tiltValue), s => {
+        const v = Number(s);
+        if (!Number.isFinite(v) || Math.abs(v) > MAX_TILT_DEG) return;  // refused: -45..45 ([R179])
+        this.mutateActiveSetup(st => {
+          st.tilt = {axis: st.tilt?.axis ?? 'X', deg: v == 0 ? 0 : v};
+        });
+      });
+    };
 
-    const orientCard = panel('cam-setup-orient', setupSectionClass, [
-      panel('', cardHeaderClass, 'Orientation (Z up)'),
-      panel('', setupSeg6Class, axisBtns),
-      panel('', setupSubLabelClass, 'Rotation about Z'),
-      panel('', setupSeg4Class, rotBtns),
-      panel('', setupSubLabelClass, `Tilt (\u00b1${MAX_TILT_DEG}\u00b0, 0 = none)`),
-      panel('cam-setup-tilt', setupSeg3Class, [...tiltAxisBtns, tiltBtn]),
+    const orientCard = panel('cam-setup-orient', setupGroupStackClass, [
+      panel('', holdingGroupClass, [
+        panel('', stockDimLabelClass, 'Z up'),
+        panel('', setupSegTrack6Class, axisBtns),
+      ]),
+      panel('', holdingGroupClass, [
+        panel('', stockDimLabelClass, 'Rotate Z'),
+        panel('', stockSegTrack4Class, rotBtns),
+      ]),
+      panel('', holdingGroupClass, [
+        panel('', stockDimLabelClass, 'Tilt'),
+        panel('cam-setup-tilt', setupTiltRowClass, [
+          panel('', stockSegTrackClass, tiltAxisBtns),
+          tiltBtn,
+        ]),
+      ]),
     ]);
 
-    // 3. Work origin (XY + Z); the shared stock is edited in the Stock dialog ([R195])
+    // 4. Work origin (Visual top-down XY Origin Pad + Z origin); shared stock is edited in the Stock dialog ([R195])
     const isRound = isRoundStock(stock.shape);
-    const xyBtn = (xy: OriginXY, label: string) => {
-      const b = button('', label, `Set X0 Y0 at ${label.toLowerCase()}`, () => this.mutateActiveSetup(s => {
-        s.originXY = xy;
-      }), '', setupSegBtnClass);
+    const activeXy: OriginXY = isRound ? 'centre' : setup.originXY;
+    const xyAnchors: Array<{ xy: OriginXY, label: string, x: number, y: number }> = [
+      {xy: 'back-left', label: 'Back-left', x: 0, y: 0},
+      {xy: 'back', label: 'Back', x: 50, y: 0},
+      {xy: 'back-right', label: 'Back-right', x: 100, y: 0},
+      {xy: 'left', label: 'Left', x: 0, y: 50},
+      {xy: 'centre', label: 'Centre', x: 50, y: 50},
+      {xy: 'right', label: 'Right', x: 100, y: 50},
+      {xy: 'front-left', label: 'Front-left', x: 0, y: 100},
+      {xy: 'front', label: 'Front', x: 50, y: 100},
+      {xy: 'front-right', label: 'Front-right', x: 100, y: 100},
+    ];
+    const activeXyLabel = isRound
+        ? (stock.shape == 'tube' ? 'Centre (tube axis)' : 'Centre (cylinder axis)')
+        : (xyAnchors.find(a => a.xy == activeXy)?.label ?? 'Centre');
+
+    const xyAnchorBtn = (xy: OriginXY, label: string, xPct: number, yPct: number) => {
+      const active = activeXy == xy;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.title = `Set X0 Y0 at ${label.toLowerCase()}`;
+      b.setAttribute('aria-label', label);
+      b.setAttribute('aria-pressed', String(active));
       b.dataset.originXy = xy;
       b.disabled = isRound && xy != 'centre';
-      setToggled(b, (isRound ? 'centre' : setup.originXY) == xy);
+      b.className = active ? `${setupOriginNodeBtnClass.name} ${setupOriginNodeBtnActiveClass.name}` : setupOriginNodeBtnClass.name;
+      b.style.left = `${xPct}%`;
+      b.style.top = `${yPct}%`;
+      setToggled(b, active);
+
+      const sr = document.createElement('span');
+      sr.className = srOnlyClass.name;
+      sr.textContent = label;
+      const dot = document.createElement('span');
+      dot.className = active ? `${setupOriginNodeDotClass.name} ${setupOriginNodeDotActiveClass.name}` : setupOriginNodeDotClass.name;
+      dot.setAttribute('aria-hidden', 'true');
+      if (active) {
+        dot.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="8" y1="2.5" x2="8" y2="13.5"/><line x1="2.5" y1="8" x2="13.5" y2="8"/></svg>';
+      }
+      b.append(sr, dot);
+      b.onclick = () => this.mutateActiveSetup(s => {
+        s.originXY = xy;
+      });
       return b;
     };
-    const xyControls = isRound
-        ? panel('', setupSeg1Class, [xyBtn('centre', stock.shape == 'tube' ? 'Centre (tube axis)' : 'Centre (cylinder axis)')])
-        : panel('', setupOriginGridClass, [
-          xyBtn('back-left', 'Back-left'),
-          xyBtn('back', 'Back'),
-          xyBtn('back-right', 'Back-right'),
-          xyBtn('left', 'Left'),
-          xyBtn('centre', 'Centre'),
-          xyBtn('right', 'Right'),
-          xyBtn('front-left', 'Front-left'),
-          xyBtn('front', 'Front'),
-          xyBtn('front-right', 'Front-right'),
-        ]);
+
+    const padSvg = document.createElement('div');
+    padSvg.className = setupOriginStockSvgClass.name;
+    padSvg.setAttribute('aria-hidden', 'true');
+    if (isRound) {
+      const bore = stock.shape == 'tube'
+          ? '<circle cx="52" cy="52" r="22" fill="var(--card-bg)" stroke="var(--card-border)" stroke-width="1.6"/>'
+          : '';
+      padSvg.innerHTML = `<svg viewBox="0 0 104 104" width="100%" height="100%" fill="none"><line x1="52" y1="10" x2="52" y2="94" stroke="var(--card-border)" stroke-width="1.2" stroke-dasharray="3 3" stroke-opacity="0.75"/><line x1="10" y1="52" x2="94" y2="52" stroke="var(--card-border)" stroke-width="1.2" stroke-dasharray="3 3" stroke-opacity="0.75"/>${bore}</svg>`;
+    } else {
+      padSvg.innerHTML = '<svg viewBox="0 0 224 104" width="100%" height="100%" fill="none"><line x1="112" y1="10" x2="112" y2="94" stroke="var(--card-border)" stroke-width="1.2" stroke-dasharray="3 3" stroke-opacity="0.75"/><line x1="10" y1="52" x2="214" y2="52" stroke="var(--card-border)" stroke-width="1.2" stroke-dasharray="3 3" stroke-opacity="0.75"/></svg>';
+    }
+
+    const stockPadShape = isRound
+        ? panel('', setupOriginStockRoundClass, [padSvg, xyAnchorBtn('centre', activeXyLabel, 50, 50)])
+        : panel('', setupOriginStockRectClass, [padSvg, ...xyAnchors.map(a => xyAnchorBtn(a.xy, a.label, a.x, a.y))]);
+    const xyControls = panel('cam-setup-origin-pad', setupOriginPadWrapClass, [stockPadShape]);
 
     const zOptions: Array<[OriginZ, string]> = [
       ['stock-top', 'Stock top'],
@@ -2664,71 +2745,93 @@ export class StepPanel {
       ['stock-bottom', 'Stock bottom'],
     ];
     const zControls = setup.up.kind == 'face'
-        ? panel('cam-setup-z-locked', hintTextClass, `Z=0 fixed to Face #${setup.up.faceId}`)
-        : panel('', setupSeg3Class, zOptions.map(([z, label]) => {
-          const b = button('', label, `Set Z0 at ${label.toLowerCase()}`, () => this.mutateActiveSetup(s => {
-            s.originZ = z;
-          }), '', setupSegBtnClass);
+        ? panel('cam-setup-z-locked', setupZLockedClass, `Z=0 fixed to Face #${setup.up.faceId}`)
+        : panel('', stockSegTrack3Class, zOptions.map(([z, label]) => {
+          const b = pillBtn('', label, `Set Z0 at ${label.toLowerCase()}`,
+              setup.originZ == z,
+              () => this.mutateActiveSetup(s => {
+                s.originZ = z;
+              }));
           b.dataset.originZ = z;
-          setToggled(b, setup.originZ == z);
           return b;
         }));
 
     // the stock-box buttons of the axes the origin references fix are disabled ([R185])
     const fixed = referencedAxes(setup, ev);
-    if (fixed.has('X') && fixed.has('Y')) xyControls.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    const xyFixed = fixed.has('X') && fixed.has('Y');
+    if (xyFixed) xyControls.querySelectorAll('button').forEach(b => { b.disabled = true; });
     if (fixed.has('Z')) zControls.querySelectorAll('button').forEach(b => { b.disabled = true; });
-    // read-only origin references and probing steps inside the expanded Work origin section ([R185])
+    // read-only origin references and probing steps inside the Work origin group ([R185])
     const refsBlock = originRefsBlock(setup, this.model, ev, inches, () => this.mutateActiveSetup(s => {
       delete s.originRefs;
       clearSetupReview(s, 'origin');  // cleared = set again ([R246])
     }));
-    const originCard = panel('cam-setup-origin', setupSectionClass, [
-      panel('', cardHeaderClass, 'Work origin (X0 Y0 Z0)'),
+    const originCard = panel('cam-setup-origin', setupGroupStackClass, [
       ...(refsBlock ? [refsBlock] : []),
-      panel('', setupSubLabelClass, 'XY origin'),
-      xyControls,
-      panel('', setupSubLabelClass, 'Z origin'),
-      zControls,
+      panel('', holdingGroupClass, [
+        panel('', setupOriginHeaderClass, [
+          panel('', stockDimLabelClass, 'XY origin'),
+          panel('cam-setup-origin-xy-label', xyFixed ? setupOriginActiveLabelMutedClass : setupOriginActiveLabelClass, activeXyLabel),
+        ]),
+        xyControls,
+      ]),
+      panel('', holdingGroupClass, [
+        panel('', stockDimLabelClass, 'Z origin'),
+        zControls,
+      ]),
     ]);
 
-    // 4. Add (a copy) and Remove ([R194]); work offsets follow tab order ([R110])
+    // 5. Add (a copy) and Remove ([R194]); work offsets follow tab order ([R110])
     const atMax = this.plan.setups.length >= MAX_SETUPS;
-    const addBtn = button('cam-setup-add', 'Add setup',
-        atMax ? TOO_MANY_SETUPS : 'Copy this setup into a new tab', () => {
-          const res = addSetupCopy(this.plan, setup.name);
-          if (res.ok && res.setup) {
-            this.activeSetupName = res.setup.name;
-            this.setPlan(res.plan);
-          }
-        }, '', setupSmallBtnClass);
+    const addBtn = document.createElement('button');
+    addBtn.id = 'cam-setup-add';
+    addBtn.type = 'button';
+    addBtn.textContent = 'Add setup';
+    addBtn.title = atMax ? TOO_MANY_SETUPS : 'Copy this setup into a new tab';
+    addBtn.className = setupActionPillBtnClass.name;
     addBtn.disabled = atMax;
+    addBtn.onclick = () => {
+      const res = addSetupCopy(this.plan, setup.name);
+      if (res.ok && res.setup) {
+        this.activeSetupName = res.setup.name;
+        this.setPlan(res.plan);
+      }
+    };
     const usedByOp = this.plan.operations.some(op => op.setup == setup.name);
-    const removeBtn = button('cam-setup-remove', 'Remove',
-        usedByOp ? 'Cannot remove a setup used by operations' : 'Remove this setup', () => {
-          const res = removeSetup(this.plan, {name: setup.name});
-          if (res.ok) this.setPlan(res.plan);
-        }, '', setupSmallBtnClass);
+    const removeBtn = document.createElement('button');
+    removeBtn.id = 'cam-setup-remove';
+    removeBtn.type = 'button';
+    removeBtn.textContent = 'Remove';
+    removeBtn.title = usedByOp ? 'Cannot remove a setup used by operations' : 'Remove this setup';
+    removeBtn.className = setupActionDangerBtnClass.name;
     removeBtn.disabled = this.plan.setups.length <= 1 || usedByOp;
+    removeBtn.onclick = () => {
+      const res = removeSetup(this.plan, {name: setup.name});
+      if (res.ok) this.setPlan(res.plan);
+    };
     const actionsRow = panel('cam-setup-actions', setupActionsRowClass, [addBtn, removeBtn]);
 
     // workholding summary with Edit… opening the per-setup Workholding dialog ([R191], [R192], [U90])
     const holdingText = describeHolding(setup.holding, inches);
-    const holdingLabel = panel('cam-setup-holding', hintTextClass,
-        holdingText.startsWith('Holding:') ? holdingText : `Holding: ${holdingText}`);
-    const holdingEditBtn = button('cam-setup-holding-edit', 'Edit\u2026', `Configure workholding for ${setup.name}`,
-        () => this.openWorkholdingDialog(), '', setupSmallBtnClass);
-    const holdingLine = panel('cam-setup-holding-row', setupHoldingRowClass, [holdingLabel, holdingEditBtn]);
+    const fullHoldingText = holdingText.startsWith('Holding:') ? holdingText : `Holding: ${holdingText}`;
+    const holdingLabel = panel('cam-setup-holding', setupHoldingTextClass, fullHoldingText);
+    holdingLabel.title = fullHoldingText;
+    const holdingEditBtn = document.createElement('button');
+    holdingEditBtn.id = 'cam-setup-holding-edit';
+    holdingEditBtn.type = 'button';
+    holdingEditBtn.textContent = 'Edit\u2026';
+    holdingEditBtn.title = `Configure workholding for ${setup.name}`;
+    holdingEditBtn.className = setupHoldingEditBtnClass.name;
+    holdingEditBtn.onclick = () => this.openWorkholdingDialog();
+    const holdingLine = panel('cam-setup-holding-row', setupHoldingStripClass, [holdingLabel, holdingEditBtn]);
     // references lost when the model changed ([R246], [M47])
     const reviewLine = setup.unresolvedRefs?.length
         ? panel('cam-setup-review', setupReviewClass,
             setup.unresolvedRefs.map(l => `${setup.name}: ${l} not found in the updated model`).join('\n'))
         : undefined;
-    this.setupPane.replaceChildren(orientCard, originCard, holdingLine, actionsRow);
+    this.setupPane.replaceChildren(setupHeaderRow, orientCard, originCard, holdingLine, actionsRow);
     this.setupPane.style.display = '';
     if (this.setupDialog) {
-      const titleEl = this.setupDialog.shell.element.querySelector('h2, .dialogTitle');
-      if (titleEl) titleEl.textContent = `${setup.name} (${setup.wcs})`;
       if (this.setupPane.parentElement != this.setupDialog.body) {
         this.setupDialog.body.replaceChildren(this.setupPane);
       }
@@ -2755,16 +2858,14 @@ export class StepPanel {
     if (this.simActive || this.viewer?.isSimulatedStockActive()) {
       this.exitOpSimulation(true);
     }
-    const setup = this.activeSetup();
-    const body = panel('', stockDialogBodyClass);
+    const body = panel('', stockSheetBodyClass);
     let shell!: DialogShell;
     shell = new DialogShell({
-      title: `${setup.name} (${setup.wcs})`,
       body,
       contentId: 'cam-setup-dialog',
-      contentCss: stockDialogClass,
+      contentCss: stockSheetDialogClass,
       modalCss: stockDialogModalClass,
-      actions: [dialogButton('cam-setup-dialog-close', 'Close', () => shell.close())],
+      actions: [dialogButton('cam-setup-dialog-close', 'Close', () => shell.close(), 'primary', 'Close')],
       onClosed: () => {
         if (this.setupDialog?.shell === shell) {
           this.setupDialog = undefined;
@@ -5721,7 +5822,7 @@ const setupReviewClass = cssClass("camSetupReview", css`
 const setupPaneClass = cssClass("camSetupPane", css`
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 14px;
   min-width: 0;
 `)
 
@@ -5754,25 +5855,101 @@ const workholdingBtnClass = cssClass("camWorkholdingBtn", css`
   white-space: nowrap;
 `)
 
-const setupSectionClass = cssClass("camSetupSection", css`
+const setupGroupStackClass = cssClass("camSetupGroupStack", css`
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding-top: 4px;
-  border-top: 1px solid var(--row-sep);
+  gap: 10px;
 `)
 
 const setupActionsRowClass = cssClass("camSetupActions", css`
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  gap: 10px;
 `)
 
-const setupHoldingRowClass = cssClass("camSetupHoldingRow", css`
+const setupActionPillBtnClass = cssClass("camSetupActionPillBtn", css`
+  height: 38px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 9px;
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: 1.4rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+`)
+
+cssClass("camSetupActionPillBtn:hover:not(:disabled)", css`
+  background: var(--menu-hover);
+`)
+
+cssClass("camSetupActionPillBtn:disabled", css`
+  opacity: 0.4;
+  cursor: not-allowed;
+`)
+
+const setupActionDangerBtnClass = cssClass("camSetupActionDangerBtn", css`
+  height: 38px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 9px;
+  background: var(--card-bg);
+  color: var(--msg-error);
+  font-size: 1.4rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+`)
+
+cssClass("camSetupActionDangerBtn:hover:not(:disabled)", css`
+  background: var(--menu-hover);
+`)
+
+cssClass("camSetupActionDangerBtn:disabled", css`
+  opacity: 0.4;
+  cursor: not-allowed;
+`)
+
+const setupHoldingStripClass = cssClass("camSetupHoldingStrip", css`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 10px;
+  padding: 8px 8px 8px 12px;
+  border-radius: 10px;
+  background: var(--card-bg);
+  min-width: 0;
+`)
+
+const setupHoldingTextClass = cssClass("camSetupHoldingText", css`
+  flex: 1;
+  min-width: 0;
+  font-size: 1.4rem;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+`)
+
+const setupHoldingEditBtnClass = cssClass("camSetupHoldingEditBtn", css`
+  height: 34px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 8px;
+  background: var(--card-header);
+  color: var(--text);
+  font-size: 1.35rem;
+  font-weight: 600;
+  flex-shrink: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+`)
+
+cssClass("camSetupHoldingEditBtn:hover", css`
+  background: var(--menu-hover);
 `)
 
 const setupStartWarnClass = cssClass("camSetupStartWarn", css`
@@ -5792,20 +5969,6 @@ const stockToolBtnClass = cssClass("stepStockBtn", css`
 
 const stockDialogModalClass = cssClass("camStockDialogModal", css`
   background: rgba(0, 0, 0, 0.15);
-`)
-
-const stockDialogClass = cssClass("camStockDialog", css`
-  width: 380px;
-  max-width: 92vw;
-`)
-
-const stockDialogBodyClass = cssClass("camStockDialogBody", css`
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 4px 0;
-  max-height: 75vh;
-  overflow-y: auto;
 `)
 
 const setupListClass = cssClass("camSetupList", css`
@@ -5840,55 +6003,180 @@ const setupSmallBtnClass = cssClass("camSetupSmallBtn", css`
   font-size: 1.35rem;
 `)
 
-const setupSegBtnClass = cssClass("camSetupSegBtn", css`
-  height: 30px;
-  padding: 0 4px;
-  font-size: 1.3rem;
-`)
-
-const setupSeg1Class = cssClass("camSetupSeg1", css`
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 4px;
-`)
-
-const setupSeg2Class = cssClass("camSetupSeg2", css`
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-`)
-
-const setupSeg3Class = cssClass("camSetupSeg3", css`
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
-`)
-
-const setupSeg4Class = cssClass("camSetupSeg4", css`
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-`)
-
-const setupSeg6Class = cssClass("camSetupSeg6", css`
+const setupSegTrack6Class = cssClass("camSetupSegTrack6", css`
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--card-bg);
 `)
 
-const setupOriginGridClass = cssClass("camSetupOriginGrid", css`
+const setupTiltRowClass = cssClass("camSetupTiltRow", css`
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
-  padding: 6px;
-  border: 1px dashed var(--border);
-  border-radius: 5px;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  align-items: stretch;
 `)
 
-const setupSubLabelClass = cssClass("camSetupSubLabel", css`
-  font-size: 1.25rem;
+const setupTiltTileClass = cssClass("camSetupTiltTile", css`
+  height: 46px;
+  padding: 0 12px;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: 1.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-sizing: border-box;
+`)
+
+cssClass("camSetupTiltTile:hover", css`
+  background: var(--menu-hover);
+`)
+
+const setupTiltTileActiveClass = cssClass("camSetupTiltTileActive", css`
+  border-color: #2f74d0;
+  background: rgba(47, 116, 208, 0.16);
+  color: var(--text);
+  box-shadow: none;
+`)
+
+const setupOriginHeaderClass = cssClass("camSetupOriginHeader", css`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+`)
+
+const setupOriginActiveLabelClass = cssClass("camSetupOriginActiveLabel", css`
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: #22c55e;
+  white-space: nowrap;
+`)
+
+const setupOriginActiveLabelMutedClass = cssClass("camSetupOriginActiveLabelMuted", css`
+  font-size: 1.35rem;
+  font-weight: 600;
   color: var(--muted);
-  margin-top: 2px;
+  white-space: nowrap;
+`)
+
+const setupOriginPadWrapClass = cssClass("camSetupOriginPadWrap", css`
+  padding: 20px 26px;
+  border-radius: 12px;
+  background: var(--card-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+`)
+
+const setupOriginStockRectClass = cssClass("camSetupOriginStockRect", css`
+  position: relative;
+  width: 224px;
+  max-width: 100%;
+  height: 104px;
+  border-radius: 6px;
+  border: 2px solid var(--card-border);
+  background: rgba(47, 116, 208, 0.08);
+  box-sizing: border-box;
+`)
+
+const setupOriginStockRoundClass = cssClass("camSetupOriginStockRound", css`
+  position: relative;
+  width: 104px;
+  height: 104px;
+  border-radius: 50%;
+  border: 2px solid var(--card-border);
+  background: rgba(47, 116, 208, 0.08);
+  box-sizing: border-box;
+`)
+
+const setupOriginStockSvgClass = cssClass("camSetupOriginStockSvg", css`
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+`)
+
+const setupOriginNodeBtnClass = cssClass("camOriginNodeBtn", css`
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+`)
+
+const setupOriginNodeBtnActiveClass = cssClass("camOriginNodeBtnActive", css`
+  background: transparent;
+  box-shadow: none;
+`)
+
+cssClass("camOriginNodeBtn:disabled", css`
+  opacity: 0.35;
+  cursor: not-allowed;
+`)
+
+const setupOriginNodeDotClass = cssClass("camOriginNodeDot", css`
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--panel-bg);
+  border: 2px solid var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  box-sizing: border-box;
+  transition: transform 120ms ease, border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+`)
+
+cssClass("camOriginNodeBtn:hover:not(:disabled) .camOriginNodeDot", css`
+  transform: scale(1.2);
+  border-color: var(--text);
+`)
+
+const setupOriginNodeDotActiveClass = cssClass("camOriginNodeDotActive", css`
+  width: 22px;
+  height: 22px;
+  background: #22c55e;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.28), 0 0 12px rgba(34, 197, 94, 0.55);
+`)
+
+const srOnlyClass = cssClass("camSrOnly", css`
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+`)
+
+const setupZLockedClass = cssClass("camSetupZLocked", css`
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--card-bg);
+  color: var(--muted);
+  font-size: 1.4rem;
+  font-weight: 600;
   text-align: left;
 `)
 
@@ -6119,6 +6407,11 @@ const stockSegPillActiveClass = cssClass("camStockSegPillActive", css`
   background: #2f74d0;
   color: #ffffff;
   box-shadow: none;
+`)
+
+cssClass("camStockSegPill:disabled", css`
+  opacity: 0.4;
+  cursor: not-allowed;
 `)
 
 const stockDimGrid2Class = cssClass("camStockDimGrid2", css`

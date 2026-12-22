@@ -771,7 +771,10 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     summary.click();
     const setupDlg = document.getElementById('cam-setup-dialog')!;
     expect(setupDlg).not.toBeNull();
-    expect(setupDlg.textContent).toContain('Setup 1 (G54)');
+    expect(setupDlg.querySelector('.titleRow')).toBeNull();
+    expect(document.getElementById('cam-setup-title')!.textContent).toBe('Setup 1');
+    expect(document.getElementById('cam-setup-badge')!.textContent).toBe('G54 \u00b7 +Z');
+    expect(setupDlg.querySelector('input[type="number"]')).toBeNull();
     const editor = document.getElementById('cam-setup-pane')!;
     expect(editor.closest('#cam-setup-dialog')).toBe(setupDlg);
     expect(editor.querySelector('#cam-setup-orient')).not.toBeNull();
@@ -1177,6 +1180,8 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
 
     openSetupEditor();
     const setupPane = document.getElementById('cam-setup-pane')!;
+    expect(document.getElementById('cam-setup-origin-pad')).not.toBeNull();
+    expect(document.getElementById('cam-setup-origin-xy-label')!.textContent).toBe('Centre');
     const buttons = Array.from(setupPane.querySelectorAll<HTMLButtonElement>('[data-origin-xy]'));
     expect(buttons.map(b => b.dataset.originXy)).toEqual([
       'back-left', 'back', 'back-right',
@@ -1189,8 +1194,9 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       'Front-left', 'Front', 'Front-right',
     ]);
 
-    // Back edge centre -> face #6 centroid at work X-2.5 Y-5 Z0
+    // Back edge centre -> face #6 centroid at work X-2.5 Y-5 Z0 and active XY label updates to Back
     (setupPane.querySelector('[data-origin-xy="back"]') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-setup-origin-xy-label')!.textContent).toBe('Back');
     expect(document.getElementById('step-face-info')!.textContent).toContain('CentroidX-2.500 Y-5.000 Z0.000');
   });
 

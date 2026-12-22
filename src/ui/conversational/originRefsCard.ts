@@ -60,24 +60,25 @@ export function originRefOverlay(setup: CamSetup, model: StepModel, ev: Evaluate
 const refsBlockClass = cssClass('camOriginRefs', css`
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px;
-  border: 1px solid #d946ef;
-  border-radius: 6px;
+  gap: 5px;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 10px;
+  background: rgba(217, 70, 239, 0.12);
   text-align: left;
 `);
 const refsLineClass = cssClass('camOriginRefsLine', css`
   font-weight: 700;
-  font-size: 1.5rem;
+  font-size: 1.45rem;
   line-height: 1.3;
 `);
 const refsNoteClass = cssClass('camOriginRefsNote', css`
-  font-size: 1.35rem;
+  font-size: 1.3rem;
   color: var(--muted);
   line-height: 1.3;
 `);
 const refsWarnClass = cssClass('camOriginRefsWarn', css`
-  font-size: 1.4rem;
+  font-size: 1.35rem;
   color: var(--msg-warning);
   line-height: 1.3;
 `);
@@ -87,13 +88,18 @@ const refsStepsClass = cssClass('camOriginRefsSteps', css`
   gap: 2px;
 `);
 const refsStepClass = cssClass('camOriginRefsStep', css`
-  font-size: 1.35rem;
+  font-size: 1.3rem;
   line-height: 1.3;
 `);
 const refsClearBtnClass = cssClass('camOriginRefsClear', css`
   align-self: flex-start;
-  height: 30px;
-  padding: 0 10px;
+  height: 34px;
+  padding: 0 12px;
+  margin-top: 2px;
   font-size: 1.35rem;
-  border-radius: 4px;
+  font-weight: 600;
+  border: none;
+  border-radius: 8px;
+  background: var(--card-bg);
+  color: var(--text);
 `);
