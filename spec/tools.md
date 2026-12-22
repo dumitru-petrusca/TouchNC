@@ -7,7 +7,7 @@
 | [U36] | Tools tab | `#Tools` | [R21], [R58], [R122], [R258], [R259], [R266] |
 | [U37] | Tool slot list | `#tools-list` | [R58], [R59], [R60], [R61.1], [R122] |
 | [U39] | Clear tool button | `Clear` | [R60], [R61.1] |
-| [U40] | Use program tools button | `#tools-use-program` | [R61], [R61.1] |
+| [U40] | (removed 2026-12-22: tool table is global) |  |  |
 | [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65] |
 | [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259] |
 | [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo` | [R61.1], [R258], [R259], [R269] |
@@ -44,16 +44,7 @@
   Order: confirmation before `$T<n>=--,0`.
   Overlap: disabled while {ProgramLocked}.
   Failure: cancelling [U39] sends nothing; controller `error:` is logged.
-- [R61] [U40] is enabled when {loadedProgram} defines at least one tool. Tapping it prompts with a
-  confirmation dialog; confirming clears `localStorage['touchnc.tools.measured']`, writes all 15
-  slots (`$T1=...` through `$T15=...`) with program tool descriptions (or `<diameter> mm <shape>`)
-  and offset `0` ([C2]), and saves each program tool's structured geometry (`type`, `diameterMm`,
-  `fluteLengthMm`, `shankDiameterMm`, `cornerRadiusMm`, `tipAngleDeg`, `taperAngleDeg`) into
-  `tools.json` ([R122]).
-  Timing: queues 15 `$T<n>=` commands sequentially ([R8]) and writes `tools.json` once.
-  Order: confirmation → clear measured set → write slots `1`..`15` and `tools.json`.
-  Overlap: disabled while {ProgramLocked}; throws if queue depth exceeds 20 ([R8]).
-  Failure: cancelling confirmation makes no changes.
+- [R61] (removed 2026-12-22: tool table is global)
 - [R122] Structured tool parameters for `T1`–`T15` (`type`, `diameterMm`, `fluteLengthMm`,
   `shankDiameterMm`, `cornerRadiusMm`, `flutes`, `tipAngleDeg`, `taperAngleDeg`, `material`,
   `stickoutMm`, `holderId`) are
@@ -101,7 +92,7 @@
   Timing: immediately on disconnect; restore machine actions only after fresh controller state and
   tool data arrive, subject to the normal locks ([I1], [I4]).
   Order: use the last known table ([R223]) or empty slots. Save offline tool and holder edits,
-  including confirmed `Clear` and `Use program tools`, as a separate local draft used by offline
+  including confirmed `Clear`, as a separate local draft used by offline
   CAM. Do not change measured offsets, the reference Z or the controller snapshot. On reconnect,
   read the live table first. Automatically sync nonconflicting edits to the same controller only
   when idle, without a confirmation prompt. Never send cached offsets or re-zero the machine. Warn
@@ -164,7 +155,7 @@
     without opening the file picker; with a key set, picking a side photo of a CAT40 ER16A holder
     sends the photo to `v1/interactions`, opens the new custom holder with `CAT40` enabled and its
     body segments loaded in the preview and inspector, and automatically persists it to `tools.json`.
-- [R61.1] Otherwise: while {ProgramLocked}, [U37], [U39], [U40], [U70] and [U89] edits are disabled; clicking the
+- [R61.1] Otherwise: while {ProgramLocked}, [U37], [U39], [U70] and [U89] edits are disabled; clicking the
   already-loaded tool row or an inactive row while not `Idle` sends no `T<n>` command.
 
 ### Z tool-length measurement
@@ -201,14 +192,15 @@
   [U41] when the selected tool is not loaded or the machine is not `Idle` does nothing.
 
 ## Flows
-### [F4] Load and measure two tools before running a multi-tool program
-Goal: the operator imports tools from a two-tool program and measures `T1` (reference) and `T2` so
-the program can run.
-Start: TouchNC is in `Idle` with a two-tool program (`T1`, `T2`) loaded and `Probe` mode selected.
+### [F4] Measure two tools before running a multi-tool program
+Goal: the operator measures `T1` (reference) and `T2` in the global tool table so a two-tool
+program can run.
+Start: TouchNC is in `Idle` with a two-tool program (`T1`, `T2`) loaded, `T1` and `T2` defined in
+{tools}, and `Probe` mode selected.
 
 | # | Actor does | TouchNC shows / does | Rules |
 | --- | --- | --- | --- |
-| 1 | Opens `Tools` tab and taps `Use program tools` | Confirms, writes all 15 slots (`T1`, `T2` populated), marks both unmeasured | [R58], [R61] |
+| 1 | Opens `Tools` tab | Refreshes {tools}; flags `T1`, `T2` as `in program · not measured` | [R58] |
 | 2 | Loads `T1` and taps `Measure T1` | Runs `G38.6`, stores `T1` reference Z, retracts, marks `T1` measured | [R59], [R63], [R64] |
 | 3 | Loads `T2` and taps `Measure T2` | Runs `G38.6`, computes `T2` offset relative to `T1`, sends `$T2=`, retracts | [R59], [R63], [R64] |
 | 4 | Switches to `Program` and taps `Run` | Multi-tool guard passes; sends `$sd/run=` | [R41], [R42], [I5] |

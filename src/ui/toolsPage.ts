@@ -14,14 +14,13 @@ import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, 
 import {probe} from '../machine/probe';
 import {
   clearTool, effectiveToolParams, formatToolSummary, getCustomHolders, getToolHolder, hasCustomName, isEmpty,
-  isMeasured, loadTool, replaceTools, ReplaceToolSpec, setToolParams, TOOL_COUNT,
+  isMeasured, loadTool, setToolParams, TOOL_COUNT,
   TOOL_MATERIAL_OPTIONS, TOOL_TYPE_OPTIONS, ToolParams, tools, toolReferenceRequired, validateToolStickout,
 } from '../machine/tools';
 import {PREDEFINED_HOLDERS} from '../machine/toolHolders';
 import {messages} from '../messages/messages';
 import {openToolHolderDialog} from './toolHolderDialog';
 import {display} from '../toolpath/display';
-import {Tool} from '../toolpath/gcodeModel';
 
 /**
  * The Tools page: the tool table (T1-T15) on the left (tags for the reference tool, the loaded
@@ -36,35 +35,6 @@ const CORNER_RADIUS_TYPES = new Set(['BULL', 'TAPER_BULL']);
 const TIP_ANGLE_TYPES = new Set(['DRILL', 'SPOT_DRILL', 'CENTER', 'COUNTER', 'CHAMFER', 'V', 'ENGRAVER']);
 const TAPER_ANGLE_TYPES = new Set(['TAPER_FLAT', 'TAPER_BALL', 'TAPER_BULL']);
 
-/** A name for a program tool in the table: its description in the file, or its type and size. */
-export function programToolName(t: Tool): string {
-  if (t.description) {
-    return t.description;
-  }
-  const kind = (t.kind ?? t.shape).toLowerCase().replace(/_/g, ' ');
-  return `${+t.diameter.toFixed(3)} mm ${kind}`;
-}
-
-function programToolToReplaceSpec(t: Tool): ReplaceToolSpec {
-  const spec: ReplaceToolSpec = {
-    number: t.number!,
-    name: programToolName(t),
-  };
-  if (t.kind) spec.type = t.kind;
-  else if (t.shape == 'ball') spec.type = 'BALL';
-  else if (t.shape == 'bull') spec.type = 'BULL';
-  else if (t.shape == 'v') spec.type = 'V';
-  else spec.type = 'FLAT';
-  if (t.diameter > 0) spec.diameterMm = t.diameter;
-  if (t.fluteLength && t.fluteLength > 0) spec.fluteLengthMm = t.fluteLength;
-  if (t.shankDiameter && t.shankDiameter > 0) spec.shankDiameterMm = t.shankDiameter;
-  if (t.shape == 'bull' && t.cornerRadius && t.cornerRadius > 0) spec.cornerRadiusMm = t.cornerRadius;
-  if (t.shape == 'v' && t.angle > 0 && t.angle < 180) spec.tipAngleDeg = t.angle;
-  if (t.taper && t.taper > 0 && t.taper < 90) spec.taperAngleDeg = t.taper;
-  if (t.stickout && t.stickout > 0) spec.stickoutMm = t.stickout;
-  return spec;
-}
-
 class ToolsPage {
   private selected = 1
   private lastLoaded?: number
@@ -72,11 +42,8 @@ class ToolsPage {
   private sideTab: SideTab = 'measure'
   private readonly list = panel('tools-list', listClass)
   private readonly side = panel('tools-side', sideClass)
-  private readonly useProgramBtn = button('tools-use-program', 'Use program tools',
-      'Replace the tool table with the tools of the loaded program', () => this.useProgramTools())
 
   build(): HTMLElement {
-    const footer = panel('', footerClass, [this.useProgramBtn]);
     connectionChannel.register(() => {
       this.session++;
       this.refresh();
@@ -89,7 +56,7 @@ class ToolsPage {
       }
     }, 'tools-page');
     this.refresh();
-    return panel('tools-page', pageClass, [this.list, panel('', rightClass, [this.side, footer])]);
+    return panel('tools-page', pageClass, [this.list, this.side]);
   }
 
   /** Never apply a pending confirmation or numpad entry to a different controller/draft. */
@@ -110,7 +77,6 @@ class ToolsPage {
       }
     }
     const program = new Map(display.programTools().map(t => [t.number!, t]));
-    this.useProgramBtn.disabled = program.size == 0 || toolEditingLocked();
 
     // the table
     const rows: HTMLElement[] = [];
@@ -512,17 +478,6 @@ class ToolsPage {
       }
     })));
   }
-
-  private useProgramTools() {
-    const programTools = display.programTools();
-    if (programTools.length == 0) {
-      return;
-    }
-    // plain text: the dialog shows it as text and keeps the line breaks
-    const names = programTools.map(t => `T${t.number} ${programToolName(t)}`).join('\n');
-    new ConfirmDialog(`Replace the tool table with the tools of ${display.programName() ?? 'the program'}?\n${names}\n`
-        + `All lengths will need measuring.`, this.guardEdit(() => replaceTools(programTools.map(programToolToReplaceSpec))));
-  }
 }
 
 function slotLabel(n: number): string {
@@ -551,23 +506,6 @@ const pageClass = cssClass("toolsPage", css`
   gap: 10px;
   min-height: 0;
   height: 100%;
-`)
-
-const rightClass = cssClass("toolsRight", css`
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  gap: 10px;
-  min-height: 0;
-`)
-
-const footerClass = cssClass("toolsFooter", css`
-  border-top: 2px solid var(--btn-bg);
-  padding-top: 8px;
-`)
-
-cssClass("toolsFooter .btn", css`
-  font-size: var(--text-small);
-  height: 2em;
 `)
 
 const listClass = cssClass("toolsList", css`

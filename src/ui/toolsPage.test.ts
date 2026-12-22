@@ -37,7 +37,7 @@ import {ConfirmDialog} from '../dialog/confirmdlg';
 import {messages} from '../messages/messages';
 import {probe} from '../machine/probe';
 import {display} from '../toolpath/display';
-import {programToolName, toolsPanel} from './toolsPage';
+import {toolsPanel} from './toolsPage';
 import {currentModal, processModal} from '../machine/modal';
 import {processMachineState} from '../machine/machine';
 import {
@@ -79,7 +79,6 @@ const page = () => document.getElementById('tools-page')!;
 const list = () => document.getElementById('tools-list')!;
 const side = () => document.getElementById('tools-side')!;
 const row = (n: number) => list().children[n - 1] as HTMLElement;
-const useProgramBtn = () => document.getElementById('tools-use-program') as HTMLButtonElement;
 const measureBtn = () => document.getElementById('tools-measure') as HTMLButtonElement;
 const clearBtn = () => side().querySelector('button[title^="Empty T"]') as HTMLButtonElement;
 const settingBtn = (name: string) => side().querySelector(`button[title="${name}"]`) as HTMLButtonElement;
@@ -94,21 +93,6 @@ function build(): HTMLElement {
   document.body.appendChild(e);
   return e;
 }
-
-describe('programToolName', () => {
-  test('uses the description when the file gives one', () => {
-    expect(programToolName(tool({description: '1/4 end mill', kind: 'ENDMILL'}))).toBe('1/4 end mill');
-  });
-
-  test('otherwise the diameter (rounded to 3 decimals) and the CAM kind, readable', () => {
-    expect(programToolName(tool({diameter: 6.35, kind: 'FLAT_END_MILL'}))).toBe('6.35 mm flat end mill');
-    expect(programToolName(tool({diameter: 3.1752, kind: 'BALLNOSE'}))).toBe('3.175 mm ballnose');
-  });
-
-  test('or the shape when there is no kind', () => {
-    expect(programToolName(tool({diameter: 2, shape: 'ball'}))).toBe('2 mm ball');
-  });
-});
 
 describe('Tools page', () => {
   beforeEach(async () => {
@@ -185,20 +169,14 @@ describe('Tools page', () => {
       expect(measureBtn().disabled).toBe(false);
     });
 
-    test('[R266] [R60] [R61] Clear and Use program tools remain confirmed local edits', () => {
+    test('[R266] [R60] Clear remains a confirmed local edit offline', () => {
       jest.spyOn(connection, 'isOffline').mockReturnValue(true);
       const clear = jest.spyOn(toolTable, 'clearTool').mockImplementation(jest.fn());
-      const replace = jest.spyOn(toolTable, 'replaceTools').mockImplementation(jest.fn());
-      programTools.mockReturnValue([tool({number: 3})]);
       build();
       clearBtn().click();
       expect(clear).not.toHaveBeenCalled();
       confirmCalls()[0][1]();
       expect(clear).toHaveBeenCalledWith(1);
-      useProgramBtn().click();
-      expect(replace).not.toHaveBeenCalled();
-      confirmCalls()[1][1]();
-      expect(replace).toHaveBeenCalledWith([expect.objectContaining({number: 3})]);
       expect(sent()).toEqual([]);
     });
 
@@ -360,7 +338,6 @@ describe('Tools page', () => {
       expect(row(1).querySelector('.toolsTagWarn')!.textContent).toBe('in program \u00b7 not measured');
       expect(row(3).querySelector('.toolsTagWarn')).not.toBeNull();
       expect(row(4).querySelector('.toolsTag.toolsTagProgram, .toolsTagWarn')).toBeNull();
-      expect(useProgramBtn().disabled).toBe(false);
     });
 
     test('a single-tool program needs no measuring', () => {
@@ -370,56 +347,13 @@ describe('Tools page', () => {
       expect(row(3).querySelector('.toolsTagWarn')).toBeNull();
     });
 
-    test('"Use program tools" is disabled without a program, and the page follows a newly loaded program', () => {
+    test('the page follows a newly loaded program and does not show Use program tools', () => {
       build();
       expect(page().querySelector('.toolsHeader')).toBeNull();
-      expect(page().querySelector('.toolsFooter #tools-use-program')).toBe(useProgramBtn());
-      expect(useProgramBtn().disabled).toBe(true);
-      expect(useProgramBtn().textContent).toBe('Use program tools');
+      expect(document.getElementById('tools-use-program')).toBeNull();
       programTools.mockReturnValue([tool({number: 2})]);
       programModelChannel.sendEvent();
-      expect(useProgramBtn().disabled).toBe(false);
       expect(row(2).querySelector('.toolsTagProgram')).not.toBeNull();
-    });
-
-    test('"Use program tools" asks, then replaces the table with the program\'s tools', () => {
-      programTools.mockReturnValue([
-        tool({number: 1, description: '1/4 <flat>'}),
-        tool({number: 3, diameter: 3, kind: 'DRILL'}),
-      ]);
-      programName.mockReturnValue('part&1.nc');
-      build();
-      useProgramBtn().click();
-      expect(confirmCalls().length).toBe(1);
-      const [text, action] = confirmCalls()[0];
-      // plain text (the dialog renders it as text, BUG.md #31), one tool per line
-      expect(text).toContain('Replace the tool table with the tools of part&1.nc?\n');
-      expect(text).toContain('T1 1/4 <flat>\n');
-      expect(text).toContain('T3 3 mm drill');
-      expect(text).toContain('All lengths will need measuring.');
-      expect(sent()).toEqual([]);
-
-      action();
-      const s = sent();
-      expect(s.length).toBe(15);
-      expect(s).toContain('$T1=1/4 <flat>,0');
-      expect(s).toContain('$T2=--,0');
-      expect(s).toContain('$T3=3 mm drill,0');
-    });
-
-    test('without a program name it says "the program"', () => {
-      programTools.mockReturnValue([tool({number: 2, description: 'x'})]);
-      build();
-      useProgramBtn().click();
-      expect(confirmCalls()[0][0]).toContain('the tools of the program?');
-    });
-
-    test('nothing happens when the program has no tools by the time it is tapped', () => {
-      programTools.mockReturnValue([tool({number: 2})]);
-      build();
-      programTools.mockReturnValue([]);
-      useProgramBtn().onclick!(new MouseEvent('click'));
-      expect(ConfirmDialog).not.toHaveBeenCalled();
     });
   });
 
@@ -644,18 +578,6 @@ describe('Tools page', () => {
       await flush();
       expect(tools[2].diameterMm).toBeCloseTo(6.35, 3);
       expect(side().querySelector('.toolsTitleSummary')!.textContent).toContain('\u00d80.25"');
-    });
-
-    test('[R61] [R122] Use program tools stores parsed program geometry in tools.json', () => {
-      programTools.mockReturnValue([
-        tool({number: 1, description: '1/4 flat', diameter: 6.35, kind: 'FLAT', fluteLength: 19, shankDiameter: 6.35}),
-        tool({number: 3, description: '20mm woodruff', diameter: 20, kind: 'WOODRUFF', fluteLength: 3, shankDiameter: 8}),
-      ]);
-      build();
-      useProgramBtn().click();
-      confirmCalls()[0][1]();
-      expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"fluteLengthMm": 3'));
-      expect(tools[3]).toMatchObject({type: 'WOODRUFF', diameterMm: 20, fluteLengthMm: 3, shankDiameterMm: 8});
     });
 
     test('[E211] [R259] Geometry sub-tab edits Stickout and Holder without changing Z offset and rejects Stickout < fluteLength', async () => {
