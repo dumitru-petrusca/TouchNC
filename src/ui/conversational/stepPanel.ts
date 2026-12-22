@@ -2967,7 +2967,7 @@ export class StepPanel {
     matSelect.className = stockMaterialSelectClass.name;
     const noneOpt = document.createElement('option');
     noneOpt.value = '';
-    noneOpt.textContent = `Default (${profile.materials[0]?.name ?? 'Aluminum 6061'})`;
+    noneOpt.textContent = `Default (${profile.materials[0]?.name ?? 'Aluminum (6061)'})`;
     matSelect.appendChild(noneOpt);
     const currentMat = (this.plan.material ?? '').trim();
     let foundCurrent = !currentMat;

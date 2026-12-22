@@ -63,15 +63,15 @@ export interface MaterialTemplate {
   id: string;
   name: string;
   keywords: string[];
-  /** Scale factors relative to Aluminum 6061 baseline. */
+  /** Scale factors relative to Aluminum (6061) baseline. */
   rpmScale: number;
   feedScale: number;
   stepdownScale: number;
 }
 
 export const MATERIAL_TEMPLATES: readonly MaterialTemplate[] = [
-  {id: 'aluminum-6061', name: 'Aluminum 6061', keywords: ['6061', 'aluminum', 'aluminium', 'alu'], rpmScale: 1.0, feedScale: 1.0, stepdownScale: 1.0},
-  {id: 'aluminum-7075', name: 'Aluminum 7075', keywords: ['7075'], rpmScale: 0.9, feedScale: 0.9, stepdownScale: 0.85},
+  {id: 'aluminum-6061', name: 'Aluminum (6061)', keywords: ['6061', 'aluminum', 'aluminium', 'alu'], rpmScale: 1.0, feedScale: 1.0, stepdownScale: 1.0},
+  {id: 'aluminum-7075', name: 'Aluminum (7075)', keywords: ['7075'], rpmScale: 0.9, feedScale: 0.9, stepdownScale: 0.85},
   {id: 'mild-steel', name: 'Mild Steel (1018)', keywords: ['1018', 'mild steel', 'a36', 'steel', 'crs', 'hrs'], rpmScale: 0.48, feedScale: 0.34, stepdownScale: 0.38},
   {id: 'alloy-steel', name: 'Alloy Steel (4140)', keywords: ['4140', '4340', 'alloy steel', 'tool steel', 'o1', 'a2', 'd2'], rpmScale: 0.38, feedScale: 0.25, stepdownScale: 0.30},
   {id: 'stainless-304', name: 'Stainless Steel (304)', keywords: ['304', '316', 'stainless', 'ss'], rpmScale: 0.28, feedScale: 0.20, stepdownScale: 0.25},
@@ -240,11 +240,11 @@ export function buildMaterialFromTemplate(
   };
 }
 
-/** Built-in starter machine profile with Aluminum 6061 and Mild Steel (1018) reference-cut tables. */
+/** Built-in starter machine profile with Aluminum (6061) and Mild Steel (1018) reference-cut tables. */
 export function defaultMachineCuttingProfile(): MachineCuttingProfile {
   const alu: MaterialPreset = {
     id: 'aluminum-6061',
-    name: 'Aluminum 6061',
+    name: 'Aluminum (6061)',
     rpmScale: 1.0,
     feedScale: 1.0,
     stepdownScale: 1.0,
@@ -356,12 +356,19 @@ export function sanitizeMachineProfile(raw: unknown): MachineCuttingProfile {
   };
 }
 
+const BROAD_FAMILY_KEYWORDS = new Set(['aluminum', 'aluminium', 'alu', 'steel', 'wood']);
+
 function matchMaterialTemplate(name: string): MaterialTemplate | undefined {
   const q = name.trim().toLowerCase();
   if (!q) return undefined;
-  return MATERIAL_TEMPLATES.find(t =>
-      t.id == q || t.name.toLowerCase() == q || t.keywords.some(kw => q.includes(kw)),
+  const exact = MATERIAL_TEMPLATES.find(t => t.id == q || t.name.toLowerCase() == q);
+  if (exact) return exact;
+  // Prefer specific grade/alloy keywords (e.g. "7075", "4140", "304") over broad family words ("aluminum", "steel").
+  const specific = MATERIAL_TEMPLATES.find(t =>
+      t.keywords.some(kw => !BROAD_FAMILY_KEYWORDS.has(kw) && q.includes(kw)),
   );
+  if (specific) return specific;
+  return MATERIAL_TEMPLATES.find(t => t.keywords.some(kw => q.includes(kw)));
 }
 
 /** Finds the best matching MaterialPreset in `profile` (plus optional relative scaling if unconfigured). */
@@ -377,7 +384,7 @@ export function resolveMaterialPreset(
   // 1. Exact ID or name match
   const exact = materials.find(m => m.id.toLowerCase() == q || m.name.toLowerCase() == q);
   if (exact) return {preset: exact, label: exact.name, scale: {rpm: 1, feed: 1, doc: 1}};
-  // 2. Substring match on configured material names (e.g. "6061" -> "Aluminum 6061")
+  // 2. Substring match on configured material names (e.g. "6061" -> "Aluminum (6061)")
   const sub = materials.find(m => m.name.toLowerCase().includes(q) || q.includes(m.name.toLowerCase()));
   if (sub) return {preset: sub, label: sub.name, scale: {rpm: 1, feed: 1, doc: 1}};
   // 3. Template keyword match -> check if a configured material matches the same template

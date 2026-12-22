@@ -7,17 +7,40 @@ describe('feedsSpeeds ([R270], [R271])', () => {
   test('[E231] [R271] exact reference cut returns exact values; intermediate diameter interpolates smoothly and scales by flutes', () => {
     const profile = defaultMachineCuttingProfile();
 
-    // Exact match: 1/4" (6.35mm) 3FL Carbide endmill in Aluminum 6061
+    // Exact match: 1/4" (6.35mm) 3FL Carbide endmill in Aluminum (6061)
     const exact = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum 6061',
+      materialName: 'Aluminum (6061)',
       tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
     });
     expect(exact.interpolated).toBe(false);
+    expect(exact.matchedMaterial).toBe('Aluminum (6061)');
     expect(exact.spindleRpm).toBe(5000);
     expect(exact.feedMmPerMin).toBe(900);
     expect(exact.plungeFeedMmPerMin).toBe(250);
     expect(exact.stepdownMm).toBe(4);
     expect(exact.stepoverPct).toBe(40);
+
+    // Legacy material strings ("Aluminum 6061", "6061 aluminum", "Aluminum 7075") resolve cleanly
+    const legacy6061 = suggestFeedsSpeeds(profile, {
+      materialName: 'Aluminum 6061',
+      tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
+    });
+    expect(legacy6061.matchedMaterial).toBe('Aluminum (6061)');
+    expect(legacy6061.spindleRpm).toBe(5000);
+
+    const legacy6061Alt = suggestFeedsSpeeds(profile, {
+      materialName: '6061 aluminum',
+      tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
+    });
+    expect(legacy6061Alt.matchedMaterial).toBe('Aluminum (6061)');
+    expect(legacy6061Alt.spindleRpm).toBe(5000);
+
+    const legacy7075 = suggestFeedsSpeeds(profile, {
+      materialName: 'Aluminum 7075',
+      tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
+    });
+    expect(legacy7075.matchedMaterial).toBe('Aluminum (7075)');
+    expect(legacy7075.spindleRpm).toBeLessThan(5000);
 
     // Intermediate Ø8 mm 2FL Carbide endmill sits between Ø6.35 (5000 RPM) and Ø12.7 (3000 RPM)
     const interp2fl = suggestFeedsSpeeds(profile, {
@@ -43,11 +66,11 @@ describe('feedsSpeeds ([R270], [R271])', () => {
 
     // HSS runs slower than Carbide for the same tool
     const carbide = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum 6061',
+      materialName: 'Aluminum (6061)',
       tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
     });
     const hss = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum 6061',
+      materialName: 'Aluminum (6061)',
       tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'HSS'},
     });
     expect(hss.spindleRpm).toBeLessThan(carbide.spindleRpm * 0.6);
@@ -55,17 +78,17 @@ describe('feedsSpeeds ([R270], [R271])', () => {
 
     // Adaptive increases stepdown and narrows stepover; slot reduces stepdown and feed
     const pocket = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum 6061',
+      materialName: 'Aluminum (6061)',
       tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
       opType: 'pocket',
     });
     const adaptive = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum 6061',
+      materialName: 'Aluminum (6061)',
       tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
       opType: 'adaptive',
     });
     const slot = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum 6061',
+      materialName: 'Aluminum (6061)',
       tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
       opType: 'slot',
     });
@@ -84,7 +107,7 @@ describe('feedsSpeeds ([R270], [R271])', () => {
 
     // Tiny Ø1.5 mm endmill clamps RPM to machine maxRpm (6000)
     const tiny = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum 6061',
+      materialName: 'Aluminum (6061)',
       tool: {type: 'FLAT', diameterMm: 1.5, flutes: 2, material: 'Carbide'},
     });
     expect(tiny.spindleRpm).toBeLessThanOrEqual(6000);
@@ -92,7 +115,7 @@ describe('feedsSpeeds ([R270], [R271])', () => {
 
     // Drill uses drill category and returns peckDepthMm
     const drill = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum 6061',
+      materialName: 'Aluminum (6061)',
       tool: {type: 'DRILL', diameterMm: 5, flutes: 2, material: 'HSS'},
       opType: 'drill',
     });

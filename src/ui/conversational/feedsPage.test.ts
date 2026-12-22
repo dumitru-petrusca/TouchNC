@@ -48,22 +48,53 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     document.body.appendChild(page);
     expect(page.id).toBe('feeds-page');
 
+    // Settings-style top title bar with "Feeds & Speeds" and fullscreen toggle
+    const header = page.querySelector('.settingsHeaderBar') as HTMLElement;
+    expect(header).not.toBeNull();
+    expect(header.querySelector('.settingsPageTitle')?.textContent).toBe('Feeds & Speeds');
+    const fsBtn = page.querySelector('#feeds-fullscreen') as HTMLButtonElement;
+    expect(fsBtn).not.toBeNull();
+    expect(fsBtn.title).toBe('Toggle Fullscreen');
+
     // No limits bar, no duplicate material-name input, no <input type="number">
     expect(page.querySelector('#cam-machine-limits')).toBeNull();
     expect(page.querySelector('#cam-machine-material-name')).toBeNull();
     expect(page.querySelector('input[type="number"]')).toBeNull();
 
-    // Starter materials: Aluminum 6061 and Mild Steel (1018)
+    // Starter materials: Aluminum (6061) and Mild Steel (1018) (no <select> pill beside them)
+    expect(page.querySelector('#cam-machine-materials select')).toBeNull();
     const pills = page.querySelectorAll('#cam-machine-materials button[data-material-id]');
     expect(pills.length).toBe(2);
-    expect(pills[0].textContent).toBe('Aluminum 6061');
+    expect(pills[0].textContent).toBe('Aluminum (6061)');
     expect(pills[1].textContent).toBe('Mild Steel (1018)');
     expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr').length).toBe(6);
 
-    // Add Brass (360) from template -> auto-populates scaled cuts and auto-saves to machine.json
-    const addSel = page.querySelector('#cam-machine-add-material') as HTMLSelectElement;
-    addSel.value = 'brass-360';
-    addSel.dispatchEvent(new Event('change'));
+    // "+ Add material" is a button placed right next to "+ Add cut" in #feeds-actions
+    const actionsEl = page.querySelector('#feeds-actions') as HTMLElement;
+    const addMatBtn = actionsEl.querySelector('#cam-machine-add-material') as HTMLButtonElement;
+    const addCutBtn = actionsEl.querySelector('#cam-machine-add-cut') as HTMLButtonElement;
+    expect(addMatBtn.tagName).toBe('BUTTON');
+    expect(addMatBtn.textContent).toBe('+ Add material');
+    expect(addMatBtn.className).toBe(addCutBtn.className);
+    expect(addMatBtn.closest('.feedsAddMatAnchor')?.nextElementSibling).toBe(addCutBtn);
+
+    // Clicking "+ Add material" opens dropdown; Escape & outside click close it
+    const menu = page.querySelector('#cam-machine-add-material-menu') as HTMLElement;
+    expect(menu.hidden).toBe(true);
+    addMatBtn.click();
+    expect(menu.hidden).toBe(false);
+    expect(addMatBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(menu.querySelector('[data-template-id="aluminum-7075"]')?.textContent).toBe('Aluminum (7075)');
+    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+    expect(menu.hidden).toBe(true);
+    addMatBtn.click();
+    expect(menu.hidden).toBe(false);
+    document.body.click();
+    expect(menu.hidden).toBe(true);
+
+    // Add Brass (360) from dropdown -> auto-populates scaled cuts and auto-saves to machine.json
+    addMatBtn.click();
+    (menu.querySelector('[data-template-id="brass-360"]') as HTMLButtonElement).click();
     await flush();
     const pillsAfterBrass = page.querySelectorAll('#cam-machine-materials button[data-material-id]');
     expect(pillsAfterBrass.length).toBe(3);
@@ -93,10 +124,9 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     expect(diaBtn.textContent).toBe('8');
     expect(getMachineProfile().materials.find(m => m.name == 'Brass (360)')!.cuts[0].diameterMm).toBe(8);
 
-    // Add Custom material via InputDialog
-    const addSel2 = page.querySelector('#cam-machine-add-material') as HTMLSelectElement;
-    addSel2.value = '__custom__';
-    addSel2.dispatchEvent(new Event('change'));
+    // Add Custom material via dropdown -> InputDialog
+    (page.querySelector('#cam-machine-add-material') as HTMLButtonElement).click();
+    (page.querySelector('#cam-machine-add-material-menu [data-template-id="__custom__"]') as HTMLButtonElement).click();
     expect(InputDialog).toHaveBeenCalledTimes(1);
     const onName = (InputDialog as unknown as jest.Mock).mock.calls[0][3] as (v: string) => void;
     onName('6061-T6 Plate');
@@ -120,11 +150,13 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
 
     // ProgramLocked disables controls while connected, but stays editable offline
     processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
+    expect((page.querySelector('#cam-machine-add-material') as HTMLButtonElement).disabled).toBe(true);
     expect((page.querySelector('#cam-machine-add-cut') as HTMLButtonElement).disabled).toBe(true);
     expect((page.querySelector('#cam-machine-cuts-table tbody tr button[data-field="rpm"]') as HTMLButtonElement).disabled).toBe(true);
 
     (isOffline as jest.Mock).mockReturnValue(true);
     connectionChannel.sendEvent(false);
+    expect((page.querySelector('#cam-machine-add-material') as HTMLButtonElement).disabled).toBe(false);
     expect((page.querySelector('#cam-machine-add-cut') as HTMLButtonElement).disabled).toBe(false);
 
     // Reset restores starter materials

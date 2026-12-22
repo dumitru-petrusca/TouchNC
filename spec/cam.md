@@ -17,7 +17,7 @@
 | [U86] | CAM setup tabs | `#cam-tab-setup-<n>`, `#cam-tab-inspect`, `#cam-setup-header`, `#cam-setup-summary`, `#cam-setup-start` | [R98], [R100], [R185], [R191], [R192], [R193], [R194], [R204], [R205], [R206] |
 | [U87] | Stock button & dialog | `#step-stock`, `#cam-stock-dialog`, `#cam-stock-material`, `#cam-stock-dialog-close` | [R114], [R188], [R195], [R271] |
 | [U90] | Workholding button & dialog | `#cam-setup-workholding`, `#cam-workholding-dialog`, `#cam-workholding-section`, `#cam-holding-kind`, `#cam-holding-jaw-offset`, `#cam-workholding-dialog-close` | [R191], [R192], [R207] |
-| [U91] | Feeds & Speeds tab | `#FS`, `#feeds-page`, `#cam-machine-materials`, `#cam-machine-cuts-table` | [R270], [R271] |
+| [U91] | Feeds & Speeds tab | `#FS`, `#feeds-page`, `#feeds-fullscreen`, `#cam-machine-materials`, `#cam-machine-cuts-table` | [R270], [R271] |
 
 ## Behavior
 ### CAM (STEP 3D model viewer)
@@ -950,23 +950,26 @@
 - [R270] Machine cutting profile ([U91]): `FS` (`#FS`, `Feeds & Speeds`) is a top-level Mill
   sidebar tab right after `Tools` (stays usable offline alongside `CAM`, `Tools` and `Preferences`,
   [R220]; locked while {ProgramLocked} when connected, [I1]). Its full-page body (`#feeds-page`)
-  has a clean top toolbar with workpiece material pills (`#cam-machine-materials`) and
-  `+ Add material…` (`#cam-machine-add-material`, built-in scaled templates plus `Custom…` via
-  `InputDialog`) on the left, and `+ Add cut` (`#cam-machine-add-cut`), `Delete` material
-  (`#cam-machine-delete-material`, disabled when `<= 1` material remains), and `Reset`
-  (`#cam-machine-reset`) on the right, above a borderless full-width reference cuts table
-  (`#cam-machine-cuts-table`: `Tool` category `Endmill`/`Face mill`/`Drill`/`Chamfer / V`/
-  `Thread mill`, `Ø`, `FL`, `Cutter` `Carbide`/`HSS`/`Cobalt`, `RPM`, `Feed`, `Plunge`, `Stepdown`,
-  `Stepover %`, and per-row remove). Every numeric cell is a touch-sized button opening `Numpad`
-  ([P10]). Changes auto-save immediately to LocalFS `machine.json` ([C1]) and
-  `localStorage['touchnc.machine.profile']` for offline use.
+  stacks a Settings-style top title bar (`Feeds & Speeds` on the left and fullscreen toggle
+  `#feeds-fullscreen` on the right), a toolbar row with workpiece material pills
+  (`#cam-machine-materials`) on the left and `+ Add material` (`#cam-machine-add-material`,
+  opening a dropdown menu of unadded built-in scaled templates plus `Custom…` via `InputDialog`),
+  `+ Add cut` (`#cam-machine-add-cut`), `Delete` material (`#cam-machine-delete-material`,
+  disabled when `<= 1` material remains), and `Reset` (`#cam-machine-reset`) on the right, above a
+  borderless full-width reference cuts table (`#cam-machine-cuts-table`: `Tool` category
+  `Endmill`/`Face mill`/`Drill`/`Chamfer / V`/`Thread mill`, `Ø`, `FL`, `Cutter`
+  `Carbide`/`HSS`/`Cobalt`, `RPM`, `Feed`, `Plunge`, `Stepdown`, `Stepover %`, and per-row
+  remove). Every numeric cell is a touch-sized button opening `Numpad` ([P10]). Changes auto-save
+  immediately to LocalFS `machine.json` ([C1]) and `localStorage['touchnc.machine.profile']` for
+  offline use.
   Timing: loads on startup/reconnect and tab selection; edits auto-save without a `Save` button.
-  Order: built-in starter materials (`Aluminum 6061`, `Mild Steel (1018)`) load when `machine.json`
-  and cache are absent.
+  Order: built-in starter materials (`Aluminum (6061)`, `Mild Steel (1018)`) load when
+  `machine.json` and cache are absent.
   Overlap: editing is disabled while {ProgramLocked} when connected.
   Failure: unreadable `machine.json` falls back to cache or defaults without blocking CAM.
-  - [E230] ([R270]): opening [U91] shows `Aluminum 6061` and `Mild Steel (1018)` with tabular
-    reference cuts (`1/8"`, `1/4"`, `1/2"` endmills, face mill, drill, chamfer); adding `Brass (360)`
+  - [E230] ([R270]): opening [U91] shows the `Feeds & Speeds` header with `#feeds-fullscreen`,
+    `Aluminum (6061)` and `Mild Steel (1018)` with tabular reference cuts (`1/8"`, `1/4"`, `1/2"`
+    endmills, face mill, drill, chamfer); clicking `+ Add material` and picking `Brass (360)`
     populates scaled reference cuts, and editing a numeric cell via `Numpad` persists to
     `machine.json` automatically.
 - [R271] Automatic feeds & speeds interpolation: for any tool (`type`, `diameterMm`, `flutes`,

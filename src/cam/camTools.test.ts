@@ -119,7 +119,7 @@ describe('CAM internal tools (camTools.ts)', () => {
     expect(summary.data.totalFaces).toBe(7);
 
     // [R271] suggest_feeds_speeds interpolates from machine reference cuts
-    const fs = executeCamTool('suggest_feeds_speeds', {type: 'FLAT', diameterMm: 8, flutes: 2, material: 'Aluminum 6061'}, ctx);
+    const fs = executeCamTool('suggest_feeds_speeds', {type: 'FLAT', diameterMm: 8, flutes: 2, material: 'Aluminum (6061)'}, ctx);
     expect(fs.isError).toBeFalsy();
     expect(fs.data.spindleRpm).toBeGreaterThan(3000);
     expect(fs.data.spindleRpm).toBeLessThan(5000);

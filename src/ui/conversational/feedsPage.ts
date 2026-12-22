@@ -1,6 +1,10 @@
-import {panel} from '../ui';
-import {button} from '../button';
+import {element, panel, toggleFullscreen} from '../ui';
+import {btnIcon, button} from '../button';
+import {Icon} from '../icons';
 import {css, CssClass, cssClass} from '../commonStyles';
+import {
+  settingsActionsClass, settingsHeaderBarClass, settingsIconActionClass, settingsPageTitleClass,
+} from '../../config/settingsStyles';
 import {Numpad, NumpadType} from '../numpad';
 import {InputDialog} from '../../dialog/inputdlg';
 import {currentToMm, isInchMode, mmToCurrent} from '../../machine/modal';
@@ -16,7 +20,8 @@ import {connectionChannel, machineProfileChannel, modalChannel, statusReportChan
 
 /**
  * Full-page Feeds & Speeds tab (`#feeds-page`, [U91], [R270], [P10]):
- * - Clean single-row toolbar: material pills + "+ Add material…" on the left; "+ Add cut",
+ * - Settings-style top title bar ("Feeds & Speeds" + fullscreen icon button).
+ * - Clean single-row toolbar: material pills on the left; "+ Add material" dropdown, "+ Add cut",
  *   "Delete", and "Reset" on the right.
  * - Full-width borderless reference-cuts table with subtle horizontal row separators.
  * - Every numeric cell is a touch-sized button opening `Numpad` (`FLOAT` or `INTEGER`) that
@@ -47,6 +52,12 @@ function feedsLocked(): boolean {
 
 class FeedsPage {
   readonly element: HTMLElement;
+  private readonly headerEl = panel('', settingsHeaderBarClass, [
+    element('div', '', settingsPageTitleClass, 'Feeds & Speeds'),
+    panel('', settingsActionsClass, [
+      button('feeds-fullscreen', btnIcon(Icon.fullscreen), 'Toggle Fullscreen', toggleFullscreen, '', settingsIconActionClass),
+    ]),
+  ]);
   private readonly toolbarEl = panel('feeds-toolbar', toolbarClass);
   private readonly materialsEl = panel('cam-machine-materials', materialsBarClass);
   private readonly actionsEl = panel('feeds-actions', toolbarActionsClass);
@@ -55,13 +66,14 @@ class FeedsPage {
   private profile: MachineCuttingProfile;
   private selectedMaterialId: string;
   private savingOwn = false;
+  private closeAddMenu?: () => void;
 
   constructor() {
     this.profile = getMachineProfile();
     this.selectedMaterialId = this.profile.materials[0]?.id ?? '';
 
     this.toolbarEl.append(this.materialsEl, this.actionsEl);
-    this.element = panel('feeds-page', pageClass, [this.toolbarEl, this.tableWrapEl]);
+    this.element = panel('feeds-page', pageClass, [this.headerEl, this.toolbarEl, this.tableWrapEl]);
 
     machineProfileChannel.register(() => {
       if (this.savingOwn) return;
@@ -103,12 +115,12 @@ class FeedsPage {
 
   private render() {
     const locked = feedsLocked();
-    this.renderMaterials(locked);
+    this.renderMaterials();
     this.renderActions(locked);
     this.renderCutsTable(locked);
   }
 
-  private renderMaterials(locked: boolean) {
+  private renderMaterials() {
     const pills: HTMLElement[] = [];
     for (const m of this.profile.materials) {
       const pill = document.createElement('button');
@@ -126,62 +138,112 @@ class FeedsPage {
       pills.push(pill);
     }
 
-    const addSelect = document.createElement('select');
-    addSelect.id = 'cam-machine-add-material';
-    addSelect.className = addMatSelectClass.name;
-    addSelect.disabled = locked;
-    const placeholder = document.createElement('option');
-    placeholder.value = '';
-    placeholder.textContent = '+ Add material\u2026';
-    addSelect.appendChild(placeholder);
+    this.materialsEl.replaceChildren(...pills);
+  }
 
+  private buildAddMaterialControl(locked: boolean): HTMLElement {
     const existingNames = new Set(this.profile.materials.map(m => m.name.toLowerCase()));
-    for (const tmpl of MATERIAL_TEMPLATES) {
-      if (existingNames.has(tmpl.name.toLowerCase())) continue;
-      const opt = document.createElement('option');
-      opt.value = tmpl.id;
-      opt.textContent = tmpl.name;
-      addSelect.appendChild(opt);
-    }
-    const customOpt = document.createElement('option');
-    customOpt.value = '__custom__';
-    customOpt.textContent = 'Custom\u2026';
-    addSelect.appendChild(customOpt);
+    const existingIds = new Set(this.profile.materials.map(m => m.id));
+    const items: HTMLButtonElement[] = [];
 
-    addSelect.onchange = () => {
-      const val = addSelect.value;
-      addSelect.value = '';
-      if (!val || feedsLocked()) return;
-      if (val == '__custom__') {
-        new InputDialog('New material', 'Material name', '', rawName => {
-          const name = rawName.trim();
-          if (!name || feedsLocked()) return;
-          const created = buildMaterialFromTemplate(
-              {name, rpmScale: 1, feedScale: 1, stepdownScale: 1},
-              this.profile.materials,
-              this.profile,
-          );
-          this.profile.materials.push(created);
-          this.selectedMaterialId = created.id;
-          this.render();
-          void this.persistNow();
-        });
-        return;
+    const popup = panel('cam-machine-add-material-menu', addMatMenuClass);
+    popup.setAttribute('role', 'menu');
+    popup.hidden = true;
+
+    let close = () => {};
+
+    const trigger = button('cam-machine-add-material', '+ Add material', 'Add a workpiece material preset', () => {
+      if (feedsLocked()) return;
+      if (!popup.hidden) return close();
+      popup.hidden = false;
+      trigger.setAttribute('aria-expanded', 'true');
+      document.addEventListener('pointerdown', outside, true);
+      document.addEventListener('click', outside, true);
+      document.addEventListener('keydown', escape);
+      this.closeAddMenu = close;
+    }, '', addCutBtnClass);
+    trigger.disabled = locked;
+    trigger.setAttribute('aria-haspopup', 'menu');
+    trigger.setAttribute('aria-controls', popup.id);
+    trigger.setAttribute('aria-expanded', 'false');
+
+    const anchor = panel('', addMatAnchorClass, [trigger, popup]);
+
+    const outside = (e: Event) => {
+      if (!anchor.contains(e.target as Node)) close();
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key == 'Escape') {
+        close();
+        trigger.focus();
       }
-      const tmpl = MATERIAL_TEMPLATES.find(t => t.id == val);
-      if (!tmpl) return;
-      const created = buildMaterialFromTemplate(tmpl, this.profile.materials, this.profile);
-      this.profile.materials.push(created);
-      this.selectedMaterialId = created.id;
-      this.render();
-      void this.persistNow();
+    };
+    close = () => {
+      popup.hidden = true;
+      trigger.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('click', outside, true);
+      document.removeEventListener('keydown', escape);
+      if (this.closeAddMenu == close) this.closeAddMenu = undefined;
     };
 
-    this.materialsEl.replaceChildren(...pills, addSelect);
+    anchor.addEventListener('focusout', e => {
+      if (e.relatedTarget instanceof Node && !anchor.contains(e.relatedTarget)) close();
+    });
+
+    for (const tmpl of MATERIAL_TEMPLATES) {
+      if (existingNames.has(tmpl.name.toLowerCase()) || existingIds.has(tmpl.id)) continue;
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = addMatItemClass.name;
+      item.setAttribute('role', 'menuitem');
+      item.dataset.templateId = tmpl.id;
+      item.textContent = tmpl.name;
+      item.onclick = () => {
+        close();
+        if (feedsLocked()) return;
+        const created = buildMaterialFromTemplate(tmpl, this.profile.materials, this.profile);
+        this.profile.materials.push(created);
+        this.selectedMaterialId = created.id;
+        this.render();
+        void this.persistNow();
+      };
+      items.push(item);
+    }
+
+    const customItem = document.createElement('button');
+    customItem.type = 'button';
+    customItem.className = `${addMatItemClass.name} ${addMatCustomItemClass.name}`;
+    customItem.setAttribute('role', 'menuitem');
+    customItem.dataset.templateId = '__custom__';
+    customItem.textContent = 'Custom\u2026';
+    customItem.onclick = () => {
+      close();
+      if (feedsLocked()) return;
+      new InputDialog('New material', 'Material name', '', rawName => {
+        const name = rawName.trim();
+        if (!name || feedsLocked()) return;
+        const created = buildMaterialFromTemplate(
+            {name, rpmScale: 1, feedScale: 1, stepdownScale: 1},
+            this.profile.materials,
+            this.profile,
+        );
+        this.profile.materials.push(created);
+        this.selectedMaterialId = created.id;
+        this.render();
+        void this.persistNow();
+      });
+    };
+    items.push(customItem);
+
+    popup.replaceChildren(...items);
+    return anchor;
   }
 
   private renderActions(locked: boolean) {
+    this.closeAddMenu?.();
     const mat = this.currentMaterial();
+    const addMaterialControl = this.buildAddMaterialControl(locked);
 
     const addCutBtn = button('cam-machine-add-cut', '+ Add cut', 'Add a reference cut row to this material', () => {
       if (feedsLocked() || !mat) return;
@@ -228,7 +290,7 @@ class FeedsPage {
     }, '', resetBtnClass);
     resetBtn.disabled = locked;
 
-    this.actionsEl.replaceChildren(addCutBtn, delBtn, resetBtn);
+    this.actionsEl.replaceChildren(addMaterialControl, addCutBtn, delBtn, resetBtn);
   }
 
   private renderCutsTable(locked: boolean) {
@@ -415,12 +477,12 @@ export function feedsPanel(): HTMLElement {
 // ---- Styles
 
 const pageClass = cssClass("feedsPage", css`
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 10px;
   min-height: 0;
   height: 100%;
-  padding: 6px 14px 10px;
+  padding: 0 10px;
   box-sizing: border-box;
   text-align: left;
 `)
@@ -430,7 +492,6 @@ const toolbarClass = cssClass("feedsToolbar", css`
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 16px;
-  flex-shrink: 0;
 `)
 
 const materialsBarClass = cssClass("feedsMaterialsBar", css`
@@ -469,15 +530,49 @@ const matPillActiveClass = cssClass("feedsMatPillActive", css`
   color: #ffffff;
 `)
 
-const addMatSelectClass = cssClass("feedsAddMatSelect", css`
-  height: 44px;
-  padding: 0 14px;
-  border-radius: 22px;
-  border: 1px dashed var(--card-border);
+const addMatAnchorClass = cssClass("feedsAddMatAnchor", css`
+  position: relative;
+  display: inline-flex;
+`)
+
+const addMatMenuClass = cssClass("feedsAddMatMenu", css`
+  position: absolute;
+  z-index: 35;
+  top: calc(100% + 5px);
+  left: 0;
+  min-width: 220px;
+  max-height: min(60vh, 420px);
+  overflow: hidden auto;
+  background: var(--menu-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+`)
+
+const addMatItemClass = cssClass("feedsAddMatItem", css`
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: none;
   background: transparent;
   color: var(--text);
   font-size: var(--text-small);
+  text-align: left;
+  white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
+  box-sizing: border-box;
+`)
+
+cssClass("feedsAddMatItem:hover, .feedsAddMatItem:focus-visible", css`
+  background: var(--menu-hover);
+  outline: none;
+`)
+
+const addMatCustomItemClass = cssClass("feedsAddMatCustomItem", css`
+  border-top: 1px solid var(--row-sep);
+  font-weight: 600;
 `)
 
 const addCutBtnClass = cssClass("feedsAddCutBtn", css`
