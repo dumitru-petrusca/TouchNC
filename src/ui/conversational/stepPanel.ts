@@ -301,7 +301,6 @@ export class StepPanel {
   private dictationSession?: LiveTranscribeSession
   private micController?: AbortController
   private dictationPrefix = ''
-  private dictationError?: string
   private dictationToken = 0
 
   constructor() {
@@ -557,7 +556,6 @@ export class StepPanel {
   clear() {
     ++this.loadToken;
     this.abortDictation();
-    this.dictationError = undefined;
     this.restoredLastSession = true;
     this.loading = false;
     this.verifying = false;
@@ -1719,7 +1717,6 @@ export class StepPanel {
     }
     const token = ++this.dictationToken;
     this.micController = new AbortController();
-    this.dictationError = undefined;
     this.dictationPrefix = this.chatInput.value;
     this.dictationState = 'connecting';
     this.renderChatPanel();
@@ -1747,15 +1744,7 @@ export class StepPanel {
           this.dictationState = 'idle';
           this.renderChatPanel();
         },
-        onError: reason => {
-          if (token != this.dictationToken) return;
-          this.dictationSession = undefined;
-          this.dictationState = 'idle';
-          const msg = `Dictation failed: ${reason}`;
-          this.dictationError = msg;
-          messages.error(msg);
-          this.renderChatPanel();
-        },
+        onError: reason => this.dictationFailed(token, reason),
       });
       if (token != this.dictationToken) {
         session.abort();
@@ -1763,15 +1752,14 @@ export class StepPanel {
       }
       this.dictationSession = session;
     } catch (err) {
-      if (token != this.dictationToken) return;
-      this.dictationSession = undefined;
-      this.dictationState = 'idle';
-      const reason = err instanceof Error ? err.message : String(err);
-      const msg = `Dictation failed: ${reason}`;
-      this.dictationError = msg;
-      messages.error(msg);
-      this.renderChatPanel();
+      this.dictationFailed(token, err instanceof Error ? err.message : String(err));
     }
+  }
+
+  private dictationFailed(token: number, reason: string) {
+    if (token != this.dictationToken) return;
+    this.abortDictation();  // invalidates any Send waiting on the final transcript
+    messages.error(`Dictation failed: ${reason}`);
   }
 
   private async stopDictation(focusInput: boolean): Promise<void> {
@@ -1827,13 +1815,12 @@ export class StepPanel {
     if (this.dictationState == 'connecting' || this.dictationState == 'listening') {
       const token = this.dictationToken;
       await this.stopDictation(false);
-      if (this.dictationError || token != this.dictationToken) return;
+      if (token != this.dictationToken) return;
     }
     const q = this.chatInput.value.trim();
     if (!q || this.chatInFlight) {
       return;
     }
-    this.dictationError = undefined;
     this.chatInput.value = '';
     return this.submitQuestion(q);
   }
@@ -1954,7 +1941,6 @@ export class StepPanel {
 
   private clearChat() {
     this.abortDictation();
-    this.dictationError = undefined;
     this.cancelPendingCards();
     this.chatAbort?.abort();
     this.chatAbort = undefined;
@@ -3679,7 +3665,6 @@ export class StepPanel {
       if (this.dictationState != 'idle') {
         this.abortDictation();
       }
-      this.dictationError = undefined;
       return;
     }
 
@@ -3707,21 +3692,9 @@ export class StepPanel {
 
     this.chatSendBtn.textContent = this.chatInFlight ? 'Stop' : 'Send';
     this.chatSendBtn.title = this.chatInFlight ? 'Cancel request' : 'Send message to CAM assistant';
-    this.chatClearBtn.disabled = this.chatTurns.length == 0 && !this.chatInFlight && !this.dictationError && !dictating;
+    this.chatClearBtn.disabled = this.chatTurns.length == 0 && !this.chatInFlight && !dictating;
 
     const latest = this.chatTurns[this.chatTurns.length - 1];
-    if (this.dictationError && (!latest || !latest.pending)) {
-      this.agentCardsEl.style.display = 'none';
-      this.agentCardsEl.replaceChildren();
-      this.agentStatusEl.style.display = 'flex';
-      this.agentStatusEl.className = `${agentStatusClass.name} ${agentStatusErrorClass.name}`;
-      this.agentStatusEl.setAttribute('role', 'alert');
-      this.agentStatusEl.replaceChildren(panel('', chatErrorTextClass, this.dictationError));
-      this.agentReplyEl.style.display = 'none';
-      this.agentReplyEl.replaceChildren();
-      return;
-    }
-
     if (!latest) {
       this.agentCardsEl.style.display = 'none';
       this.agentCardsEl.replaceChildren();

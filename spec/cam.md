@@ -196,8 +196,9 @@
   dictation session and releases the microphone.
   Failure: distinguish no microphone signal from audio with no recognized speech on stop; leave the
   draft for review without sending on failure. Missing microphone, denied permission, no audio
-  frames, no signal or speech, connection timeout, or WebSocket/API errors release the microphone,
-  show [M59] inline in `#cam-agent-status`, and log to {messagesLog} without exposing the API key.
+  frames, no signal or speech, connection timeout, or WebSocket/API errors release the microphone
+  and log [M59] to {messagesLog} without exposing the API key. No dictation alert appears in the
+  assistant dock; the previous reply stays visible.
   - [E217] ([R264]): with `"Op 2:"` in `#cam-chat-input`, tapping `#cam-chat-mic` opens
     `BidiGenerateContent` with `models/gemini-transcribe-live-1`, `mode: "SMART"`, and CNC
     `customVocabulary`; interim `"change stepdown"` shows `"Op 2: change stepdown"`, cumulative

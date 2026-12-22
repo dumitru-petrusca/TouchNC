@@ -2399,6 +2399,24 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
         globalThis.fetch = origFetch;
       }
 
+      // A failed flush must neither send the prefix nor replace the last assistant reply ([M59]).
+      input.value = 'Op 2:';
+      micBtn.click();
+      await flush();
+      latestOpts.onReady();
+      const reason = 'Audio received, but no speech recognized. Try again.';
+      stopMock.mockImplementationOnce(async () => {
+        latestOpts.onError(reason);
+        return '';
+      });
+      sendBtn.click();
+      await flush();
+      expect(input.value).toBe('Op 2:');
+      expect(statusEl.textContent).toContain('Added chamfer.');
+      expect(statusEl.getAttribute('role')).not.toBe('alert');
+      expect(messages.entries.some(e => e.text == `Dictation failed: ${reason}`)).toBe(true);
+      abortMock.mockClear();
+
       // Clear aborts an active dictation session immediately.
       micBtn.click();
       await flush();
@@ -2407,15 +2425,16 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
       expect(abortMock).toHaveBeenCalledTimes(1);
       expect(micBtn.dataset.state).toBe('idle');
 
-      // Mic permission failure surfaces [M59] inline and in messages log.
+      // Without a previous reply, permission errors still leave the status strip hidden ([M59]).
       setLiveTranscribeStarterForTests(async () => {
         throw new Error('Microphone permission denied.');
       });
       micBtn.click();
       await flush();
       expect(micBtn.dataset.state).toBe('idle');
-      expect(statusEl.style.display).toBe('flex');
-      expect(statusEl.textContent).toContain('Dictation failed: Microphone permission denied.');
+      expect(statusEl.style.display).toBe('none');
+      expect(statusEl.textContent).toBe('');
+      expect(clearBtn.disabled).toBe(true);
       expect(messages.entries.some(e => e.text == 'Dictation failed: Microphone permission denied.')).toBe(true);
     } finally {
       setLiveTranscribeStarterForTests(undefined);
