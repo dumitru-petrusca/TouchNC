@@ -1,5 +1,6 @@
 import {element, panel} from '../ui/ui';
 import {btnClass, css, cssClass} from '../ui/commonStyles';
+import {selectField} from '../ui/controls';
 import {beep} from '../ui/feedback';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {PinSetting, SelectOption} from './settings';
@@ -10,12 +11,27 @@ import {List} from '../common/list';
 
 export class PinDialog {
   pin: Pin;
-  pinElement = element("select", "pin_name", btnClass, undefined, _ => {
-    this.pin = this.value().pin
-    this.updateBiasOptions()
-  }) as HTMLSelectElement;
-  biasElement = element("select", "pin_bias", btnClass, undefined, undefined) as HTMLSelectElement;
-  activeElement = element("select", "pin_active", btnClass, undefined, undefined) as HTMLSelectElement;
+  pinElement = selectField({
+    id: 'pin_name',
+    options: [],
+    css: pinSelectClass,
+    onChange: () => {
+      this.pin = this.value().pin;
+      this.updateBiasOptions();
+    },
+  });
+  biasElement = selectField({
+    id: 'pin_bias',
+    options: [],
+    css: pinSelectClass,
+    onChange: () => {},
+  });
+  activeElement = selectField({
+    id: 'pin_active',
+    options: [],
+    css: pinSelectClass,
+    onChange: () => {},
+  });
   private caps: PinCap;
   private active: PinActive;
   private bias: PinBias;
@@ -128,4 +144,9 @@ export const controlRowClass = cssClass("controlRow", css`
   gap: 10px;
   width: 100%;
   max-width: 100%;
+`)
+
+const pinSelectClass = cssClass("pinSelect", css`
+  width: 100%;
+  min-width: 0;
 `)

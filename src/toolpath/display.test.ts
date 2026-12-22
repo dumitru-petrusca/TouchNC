@@ -706,11 +706,13 @@ describe('ToolPathDisplay settings dialog', () => {
     expect(isToggled(buttonByText(rows.get('Stock')!, 'Box'))).toBe(true);
     expect(isToggled(buttonByText(rows.get('Stock')!, 'Cylinder'))).toBe(false);
     expect(rows.get('X')!.textContent).toBe(`${+(stock.x1 - stock.x0).toFixed(2)} mm`);
+    expect(rows.get('X')!.classList.contains('numFieldInline')).toBe(true);
     expect(rows.get('Y')!.textContent).toBe(`${+(stock.y1 - stock.y0).toFixed(2)} mm`);
     expect(rows.get('Thickness (Z)')!.textContent).toBe(`${+(stock.top - stock.bottom).toFixed(2)} mm`);
     expect(isToggled(buttonByText(rows.get('Simulation')!, '2.5D'))).toBe(true);
     expect(isToggled(buttonByText(rows.get('Simulation')!, '3D'))).toBe(false);
     const origin = rows.get('Origin') as HTMLSelectElement;
+    expect(origin.classList.contains('selectField')).toBe(true);
     expect([...origin.options].map(o => o.value)).toEqual(['center', 'lower-left', 'lower-right', 'upper-left', 'upper-right']);
   });
 

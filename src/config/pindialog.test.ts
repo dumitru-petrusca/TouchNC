@@ -88,7 +88,9 @@ describe('the dialog', () => {
     new PinDialog("X limit", new PinSetting("foo", parsePinConfig("gpio.26"), PinCap.DAC), set);
     const modal = getActiveModal()!.element;
     expect(modal.querySelector('.titleText')!.textContent).toBe("X limit");
-    expect([...modal.querySelectorAll('select')].map(e => e.id)).toEqual(["pin_name", "pin_bias", "pin_active"]);
+    const selects = [...modal.querySelectorAll('select')];
+    expect(selects.map(e => e.id)).toEqual(["pin_name", "pin_bias", "pin_active"]);
+    expect(selects.every(e => e.classList.contains('selectField'))).toBe(true);
     buttonByText("Ok").click();
     expect(set).toHaveBeenCalledWith(parsePinConfig("gpio.26"));
     expect(getActiveModal()).toBeNull();

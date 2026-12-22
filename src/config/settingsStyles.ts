@@ -1,4 +1,4 @@
-import {css, cssClass} from '../ui/commonStyles';
+import {btnPrimaryClass, css, cssClass} from '../ui/commonStyles';
 
 /**
  * The CSS of the settings screens (settingsui.ts): header bar, filter pills, group panes and rows.
@@ -93,10 +93,7 @@ export const settingsActionClass = cssClass("settingsAction", css`
   white-space: nowrap;
 `)
 
-export const saveDirtyClass = cssClass("settingsSaveDirty", css`
-  background-color: var(--accent);
-  color: #ffffff;
-`)
+export const saveDirtyClass = cssClass("settingsSaveDirty", {style: btnPrimaryClass.style})
 
 export const settingsIconActionClass = cssClass("settingsIconAction", css`
   width: 48px;

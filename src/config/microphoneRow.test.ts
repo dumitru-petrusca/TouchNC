@@ -30,6 +30,9 @@ test('[E220] [R265] a missing selected device stays selected until explicitly ch
   document.body.append(row);
   await Promise.resolve();
   const select = row.querySelector('select')!;
+  expect(select.classList.contains('selectField')).toBe(true);
+  expect(select.classList.contains('settingsSelect')).toBe(true);
+  expect(select.classList.contains('settingsInput')).toBe(false);
   expect(select.value).toBe('usb');
   expect(select.selectedOptions[0].text).toBe('USB microphone');
   devices.enumerateDevices.mockResolvedValue([]);

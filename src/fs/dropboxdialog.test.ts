@@ -88,6 +88,7 @@ describe('Dropbox dialog (dropboxdialog.ts)', () => {
     expect(move().disabled).toBe(true);
     await flush();
     expect(move().textContent).toBe('Move here');
+    expect(document.getElementById('dropbox-close')!.textContent).toBe('Cancel');
     move().click();
     expect(await picked).toBe('/CAM');
     expect(document.getElementById('dropbox-dialog')).toBeNull();

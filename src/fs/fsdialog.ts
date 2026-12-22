@@ -1,6 +1,6 @@
 import {panel, trackInputFocus} from '../ui/ui';
 import {btnIcon, button, labelledButton} from '../ui/button';
-import {Icon, svgIcon} from '../ui/icons';
+import {Icon} from '../ui/icons';
 import {setToggled} from '../ui/commonStyles';
 import {Consumer} from '../common/common';
 import {serverUrl} from '../http/http';
@@ -11,12 +11,12 @@ import {InputDialog} from '../dialog/inputdlg';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {emptyStateClass, subtitleClass} from '../dialog/dialogStyles';
 import {setStorageBar, storageBar} from '../dialog/storageBar';
+import {formatItemCount, renderBreadcrumbs, renderFileRow} from './fileListUi';
 import {
-  breadcrumbsClass, crumbBtnClass, crumbCurrentClass, crumbSepClass, fileIconClass, fileNameClass, fileRowClass,
-  fileSizeClass, filesContentClass, filesListClass, folderIconClass, fsModalClass, rowActionBtnClass,
-  rowActionSpacerClass, rowActionsClass, rowClickableClass, rowMainClass, searchClearClass, searchInputClass,
-  searchWrapClass, sortBtnClass, sortLabelClass, storageTextClass, storageWrapClass, toolbarBtnClass,
-  toolbarIconBtnClass, toolbarRowClass,
+  breadcrumbsClass, filesContentClass, filesListClass, fsModalClass, rowActionBtnClass,
+  rowActionSpacerClass, searchClearClass, searchInputClass, searchWrapClass, sortBtnClass,
+  sortLabelClass, storageTextClass, storageWrapClass, toolbarBtnClass, toolbarIconBtnClass,
+  toolbarRowClass,
 } from './fsStyles';
 
 export type SortMode = 'name' | 'size';
@@ -218,38 +218,13 @@ export class FSDialog {
   }
 
   private renderBreadcrumbs() {
-    const path = this.fs.getCurrentPath();
-    const parts = path.split('/').filter(Boolean);
-    const nodes: HTMLElement[] = [];
-
-    const rootBtn = button('', '/', 'Go to root folder', () => {
-      if (path != '/') {
-        this.navigate(this.fs.cd('/'));
-      }
-    }, '', crumbBtnClass);
-    if (parts.length == 0) {
-      rootBtn.classList.add(crumbCurrentClass.name);
-    }
-    nodes.push(rootBtn);
-
-    let acc = '/';
-    parts.forEach((part, idx) => {
-      acc += part + '/';
-      const target = acc;
-      const isLast = idx == parts.length - 1;
-      nodes.push(panel('', crumbSepClass, '\u203a'));
-      const b = button('', part, target, () => {
-        if (!isLast) {
-          this.navigate(this.fs.cd(target));
-        }
-      }, '', crumbBtnClass);
-      if (isLast) {
-        b.classList.add(crumbCurrentClass.name);
-      }
-      nodes.push(b);
+    renderBreadcrumbs(this.breadcrumbsEl, {
+      rootPath: '/',
+      currentPath: this.fs.getCurrentPath(),
+      rootTitle: 'Go to root folder',
+      trailingSlash: true,
+      onNavigate: target => this.navigate(this.fs.cd(target)),
     });
-
-    this.breadcrumbsEl.replaceChildren(...nodes);
   }
 
   private renderStorage(response: FSResponse) {
@@ -267,9 +242,7 @@ export class FSDialog {
     const q = this.filterText.trim().toLowerCase();
     const shown = q ? all.filter(f => f.name.toLowerCase().includes(q)) : all;
 
-    this.countEl.textContent = q
-        ? `${shown.length} of ${all.length}`
-        : `${all.length} ${all.length == 1 ? 'item' : 'items'}`;
+    this.countEl.textContent = formatItemCount(shown.length, q ? all.length : undefined);
 
     if (shown.length == 0) {
       const emptyMsg = this.moveHereBtn ? (q ? 'No matching folders' : 'No subfolders') : q
@@ -287,39 +260,20 @@ export class FSDialog {
   }
 
   private makeRow(file: FSFile): HTMLElement {
-    const clickable = file.isDir || this.action != null;
-    const icon = svgIcon(file.isDir ? Icon.folder : Icon.file, '22px', '22px', 'currentColor',
-        file.isDir ? folderIconClass : fileIconClass);
-
-    const nameEl = panel('', fileNameClass, file.name);
-    nameEl.title = file.name;
-    const sizeEl = panel('', fileSizeClass, file.isDir ? 'Folder' : toSizeString(file.size));
-
-    // Entire left side (icon + name + size) is a single generous touch target to open/select.
-    const main = panel('', clickable ? rowMainClass.plus(rowClickableClass) : rowMainClass, [icon, nameEl, sizeEl]);
-    if (clickable) {
-      main.onclick = () => {
-        if (file.isDir) {
-          this.navigate(this.fs.cdChild(file));
-        } else {
-          this.fileSelected(file);
-        }
-      };
+    const onClick = file.isDir
+        ? () => this.navigate(this.fs.cdChild(file))
+        : this.action != null ? () => this.fileSelected(file) : undefined;
+    if (this.moveHereBtn) {
+      return renderFileRow(file, {onClick});
     }
-
-    if (this.moveHereBtn) return panel('', fileRowClass, [main]);
-    const actions: HTMLElement[] = [];
-    if (!file.isDir) {
-      actions.push(button('', btnIcon(Icon.download), `Download ${file.name}`, () => this.download(file), '', rowActionBtnClass));
-    } else {
-      actions.push(panel('', rowActionSpacerClass));
-    }
-    actions.push(
-        button('', btnIcon(Icon.edit), `Rename ${file.name}`, () => this.rename(file), '', rowActionBtnClass),
-        button('', btnIcon(Icon.delete), `Delete ${file.name}`, () => this.delete(file), '', rowActionBtnClass),
-    );
-
-    return panel('', fileRowClass, [main, panel('', rowActionsClass, actions)]);
+    const actions: HTMLElement[] = [
+      file.isDir
+          ? panel('', rowActionSpacerClass)
+          : button('', btnIcon(Icon.download), `Download ${file.name}`, () => this.download(file), '', rowActionBtnClass),
+      button('', btnIcon(Icon.edit), `Rename ${file.name}`, () => this.rename(file), '', rowActionBtnClass),
+      button('', btnIcon(Icon.delete), `Delete ${file.name}`, () => this.delete(file), '', rowActionBtnClass),
+    ];
+    return renderFileRow(file, {onClick, actions});
   }
 
   close() {

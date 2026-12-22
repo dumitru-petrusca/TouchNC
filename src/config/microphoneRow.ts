@@ -2,13 +2,23 @@ import {createBrowserAudioCapture, microphoneId, NO_SIGNAL, selectMicrophone} fr
 import {statusReportChannel} from '../events/eventbus';
 import {button} from '../ui/button';
 import {css, cssClass} from '../ui/commonStyles';
+import {selectField} from '../ui/controls';
 import {panel} from '../ui/ui';
-import {settingsControlClass, settingsInputClass, settingsLabelClass, settingsRowClass} from './settingsStyles';
+import {settingsControlClass, settingsLabelClass, settingsRowClass, settingsSelectClass} from './settingsStyles';
 
 /** The pane can be replaced on any preferences edit. Bind device listeners and mic ownership
  * to the actual DOM lifetime, including while the OS permission prompt is open ([R265]). */
 class MicrophoneControls extends HTMLElement {
-  private readonly select = document.createElement('select');
+  private readonly select = selectField({
+    id: 'mic-input',
+    options: [],
+    css: settingsSelectClass,
+    onChange: value => {
+      this.stop();
+      selectMicrophone(value);
+      void this.refresh();
+    },
+  });
   private readonly meter = document.createElement('meter');
   private readonly status = panel('mic-status', micStatusClass);
   private readonly test = button('mic-test', 'Test', 'Test microphone locally', () => {
@@ -21,14 +31,7 @@ class MicrophoneControls extends HTMLElement {
 
   constructor() {
     super();
-    this.select.id = 'mic-input';
-    this.select.className = settingsInputClass.name;
     this.select.style.minWidth = '0';
-    this.select.onchange = () => {
-      this.stop();
-      selectMicrophone(this.select.value);
-      void this.refresh();
-    };
     this.meter.id = 'mic-level';
     this.meter.setAttribute('aria-label', 'Microphone input level');
     this.meter.style.width = '100%';

@@ -1,20 +1,19 @@
 import {panel} from '../ui/ui';
 import {btnIcon, button} from '../ui/button';
-import {Icon, svgIcon} from '../ui/icons';
+import {Icon} from '../ui/icons';
 import {preferences} from '../config/preferences';
 import {messages} from '../messages/messages';
 import {InputDialog} from '../dialog/inputdlg';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {emptyStateClass, subtitleClass} from '../dialog/dialogStyles';
 import {sortFiles} from './fsdialog';
-import {FSFile, toSizeString} from './fs';
+import {FSFile} from './fs';
 import {
   authorizeUrl, createPkcePair, DropboxAuthError, DropboxClient, DropboxEntry, isStepName, normalizeDropboxFolder,
 } from './dropbox';
+import {formatItemCount, renderBreadcrumbs, renderFileRow} from './fileListUi';
 import {
-  breadcrumbsClass, crumbBtnClass, crumbCurrentClass, crumbSepClass, fileIconClass, fileNameClass, fileRowClass,
-  fileSizeClass, filesContentClass, filesListClass, folderIconClass, fsModalClass, rowClickableClass, rowMainClass,
-  toolbarIconBtnClass, toolbarRowClass,
+  breadcrumbsClass, filesContentClass, filesListClass, fsModalClass, toolbarIconBtnClass, toolbarRowClass,
 } from './fsStyles';
 
 /** The Dropbox account of the preferences ([R174]): app key, refresh token in touchnc.json. */
@@ -92,7 +91,7 @@ export class DropboxDialog {
       subtitle: this.countEl,
       body: [panel('', toolbarRowClass, [this.upBtn, this.breadcrumbsEl]), this.listEl],
       actions: [this.refreshBtn,
-        dialogButton('dropbox-close', 'Close', () => this.close()),
+        dialogButton('dropbox-close', this.moveBtn ? 'Cancel' : 'Close', () => this.close()),
         ...(this.moveBtn ? [this.moveBtn] : [])],
       size: 'large',
       id: 'dropbox-modal',
@@ -168,54 +167,34 @@ export class DropboxDialog {
   }
 
   private renderBreadcrumbs() {
-    const nodes: HTMLElement[] = [];
-    const rootBtn = button('', this.root || '/', 'Go to the top folder', () => {
-      if (this.current != this.root) this.navigate(this.root);
-    }, '', crumbBtnClass);
-    const rest = this.current.slice(this.root.length).split('/').filter(Boolean);
-    if (rest.length == 0) rootBtn.classList.add(crumbCurrentClass.name);
-    nodes.push(rootBtn);
-    let acc = this.root;
-    rest.forEach((part, i) => {
-      acc += `/${part}`;
-      const target = acc;
-      const last = i == rest.length - 1;
-      nodes.push(panel('', crumbSepClass, '\u203a'));
-      const b = button('', part, target, () => {
-        if (!last) this.navigate(target);
-      }, '', crumbBtnClass);
-      if (last) b.classList.add(crumbCurrentClass.name);
-      nodes.push(b);
+    renderBreadcrumbs(this.breadcrumbsEl, {
+      rootPath: this.root,
+      currentPath: this.current,
+      rootLabel: this.root || '/',
+      rootTitle: 'Go to the top folder',
+      onNavigate: target => this.navigate(target),
     });
-    this.breadcrumbsEl.replaceChildren(...nodes);
   }
 
   private renderList(entries: DropboxEntry[]) {
     const shown = entries.filter(e => e.isDir || (!this.moveBtn && isStepName(e.name)));
     const byPath = new Map(shown.map(e => [e.path, e]));
     const sorted = sortFiles(shown.map(e => new FSFile(e.name, e.path, e.size, e.isDir)), 'name');
-    this.countEl.textContent = `${sorted.length} ${sorted.length == 1 ? 'item' : 'items'}`;
+    this.countEl.textContent = formatItemCount(sorted.length);
     if (sorted.length == 0) {
       this.message(this.moveBtn ? 'No subfolders' : entries.length > 0 ? 'No matching files in this folder' : 'Folder is empty');
       return;
     }
-    this.listEl.replaceChildren(...sorted.map(f => {
-      const icon = svgIcon(f.isDir ? Icon.folder : Icon.file, '22px', '22px', 'currentColor',
-          f.isDir ? folderIconClass : fileIconClass);
-      const nameEl = panel('', fileNameClass, f.name);
-      nameEl.title = f.name;
-      const main = panel('', rowMainClass.plus(rowClickableClass),
-          [icon, nameEl, panel('', fileSizeClass, f.isDir ? 'Folder' : toSizeString(f.size))]);
-      main.onclick = () => {
+    this.listEl.replaceChildren(...sorted.map(f => renderFileRow(f, {
+      onClick: () => {
         if (f.isDir) {
           this.navigate(normalizeDropboxFolder(`${this.current}/${f.name}`));
         } else if (typeof this.selection === 'function') {
           this.close();
           this.selection(byPath.get(f.path)!);
         }
-      };
-      return panel('', fileRowClass, [main]);
-    }));
+      },
+    })));
     this.listEl.scrollTop = 0;
   }
 

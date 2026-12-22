@@ -1,9 +1,10 @@
 import {currentState, wposToXYZ} from '../machine/machine';
 import {currentModal} from '../machine/modal';
 import {machineSettings} from '../config/machinesettings';
-import {btnClass, css, cssClass, setToggled} from '../ui/commonStyles';
+import {css, cssClass, setToggled} from '../ui/commonStyles';
+import {numFieldButton, selectField} from '../ui/controls';
 import {panel} from '../ui/ui';
-import {Numpad, NumpadType} from '../ui/numpad';
+import {NumpadType} from '../ui/numpad';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {Coordinate, GCodeFile, modalChannel, programModelChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
 import {buildModel, GCodeModel, Tool} from './gcodeModel';
@@ -215,29 +216,30 @@ class ToolPathDisplay {
 
   /** A length (mm) as a button that opens the numpad; values the user set are bold. */
   private lengthButton(key: string, value: number | undefined, set: (v: number) => void): HTMLElement {
-    const text = value != undefined ? `${+value.toFixed(2)} mm` : '\u2014';
-    const b = button('', text, 'Change', () => new Numpad(NumpadType.FLOAT, () => value != undefined ? '' + +value.toFixed(2) : '', s => {
-      const v = Number(s);
-      if (isFinite(v) && v > 0) {
-        this.changeSetting(key, () => set(v));
-      }
-    }));
+    const b = numFieldButton({
+      title: 'Change',
+      valueText: value != undefined ? `${+value.toFixed(2)} mm` : '\u2014',
+      getNumpadValue: () => value != undefined ? '' + +value.toFixed(2) : '',
+      type: NumpadType.FLOAT,
+      css: settingsNumFieldClass,
+      onCommit: s => {
+        const v = Number(s);
+        if (isFinite(v) && v > 0) {
+          this.changeSetting(key, () => set(v));
+        }
+      },
+    });
     b.classList.toggle(settingsEditedClass.name, this.edited.has(key));
     return b;
   }
 
   private originSelect(current: string): HTMLElement {
-    const select = document.createElement('select');
-    select.className = `${btnClass.name} ${settingsSelectClass.name}`;
-    for (const [value, text] of STOCK_ORIGINS.filter(([v]) => v != 'auto')) {
-      const o = document.createElement('option');
-      o.value = value;
-      o.textContent = text;
-      select.appendChild(o);
-    }
-    select.value = current;
-    select.onchange = () => this.changeSetting('origin', () => this.overrides.stock.origin = select.value as StockSettings['origin']);
-    return select;
+    return selectField({
+      options: STOCK_ORIGINS.filter(([v]) => v != 'auto').map(([value, label]) => ({value, label})),
+      value: current,
+      css: settingsSelectClass,
+      onChange: value => this.changeSetting('origin', () => this.overrides.stock.origin = value as StockSettings['origin']),
+    });
   }
 
   private changeSetting(key: string, change: () => void) {
@@ -726,7 +728,13 @@ const settingsGroupClass = cssClass("viewerSettingsGroup", css`
   gap: 10px;
 `)
 
+const settingsNumFieldClass = cssClass("viewerSettingsNumField", css`
+  width: 100%;
+  font-weight: 400;
+`)
+
 const settingsSelectClass = cssClass("viewerSettingsSelect", css`
+  width: 100%;
   text-align: center;
   text-align-last: center;
 `)
