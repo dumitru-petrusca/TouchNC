@@ -237,7 +237,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(rows[0].id).toBe('cam-top-bar');
     expect(rows[0].querySelector('#cam-file-bar')).not.toBeNull();
     expect([...rows[0].querySelectorAll('button')].filter(b => !b.closest('[hidden]')).map(b => b.id))
-        .toEqual(['step-open', 'step-move', 'cam-plan-simulate', 'cam-plan-verify', 'cam-fullscreen']);
+        .toEqual(['step-open', 'step-move', 'cam-machine-open', 'cam-plan-simulate', 'cam-plan-verify', 'cam-fullscreen']);
     expect((document.getElementById('step-move') as HTMLButtonElement).disabled).toBe(true);
     const open = document.getElementById('step-open')!;
     open.click();
@@ -601,6 +601,18 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(lastViewer.selectFaces).toHaveBeenLastCalledWith([3]);
     expect(lastViewer.selectEdges).toHaveBeenLastCalledWith([8, 9]);
     expect(lastViewer.focusSelection).toHaveBeenCalled();
+
+    // [R195] [R271] Stock dialog selects plan material and applies machine feeds to operations
+    openStockDialog();
+    const matSel = document.getElementById('cam-stock-material') as HTMLSelectElement;
+    expect(matSel).not.toBeNull();
+    matSel.value = 'Mild Steel (1018)';
+    matSel.dispatchEvent(new Event('change'));
+    const applyFeedsBtn = document.getElementById('cam-stock-apply-feeds') as HTMLButtonElement;
+    expect(applyFeedsBtn).not.toBeNull();
+    applyFeedsBtn.click();
+    closeStockDialog();
+    expect(document.getElementById('cam-plan-pane')!.textContent).toContain('2500 RPM');
 
     // cards have no X remove button (replaced by the Unverified/verdict badge), no Clear plan button, and no agent notes
     expect(document.getElementById('cam-plan-clear')).toBeNull();

@@ -3,6 +3,7 @@ import {dropboxAccountRow} from './fs/dropboxAccount';
 import {cacheMachine, cachedMachine, MachineIdentity, requestFirmware} from './http/firmware';
 import {askMachineBbox, currentState, machine, MILL, requestModes, setMachineProperties} from './machine/machine';
 import {initTools, loadToolParams, requestTools} from './machine/tools';
+import {loadMachineProfile} from './cam/machineProfile';
 import {connectionChannel, tabSelectChannel} from './events/eventbus';
 import {addTab, createMainMenu, setTabsOffline, showFirstTab, Tab, TabPage} from './ui/tabs';
 import {machineSettings} from './config/machinesettings';
@@ -48,8 +49,12 @@ export function onConnected() {
   machineSettings.load().catch(reason => console.log("Machine settings not loaded: " + reason));
   requestModes();
   askMachineBbox();
-  if (machine == MILL) requestTools();  // fresh slot names and offsets before offline edits sync
-  else void loadToolParams();
+  if (machine == MILL) {
+    requestTools();  // fresh slot names and offsets before offline edits sync
+    void loadMachineProfile();
+  } else {
+    void loadToolParams();
+  }
 }
 
 const buildUI = (container: HTMLElement) => {

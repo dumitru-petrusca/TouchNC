@@ -18,7 +18,7 @@ import {SimPlayer} from '../../toolpath/simPlayer';
 import {SimPanel, simPanelButtonClass} from '../../toolpath/simPanel';
 import {materialKc, MoveLoads} from '../../toolpath/cutLoad';
 import type {GCodeModel} from '../../toolpath/gcodeModel';
-import {connectionChannel, preferencesChannel, tabSelectChannel, toolTableChannel} from '../../events/eventbus';
+import {connectionChannel, machineProfileChannel, preferencesChannel, tabSelectChannel, toolTableChannel} from '../../events/eventbus';
 import {selectTab} from '../tabs';
 import {loadGeneratedGCode} from '../program';
 import {
@@ -52,8 +52,10 @@ import {
 } from '../../cam/liveTranscribe';
 import {renderMarkdown} from '../../cam/markdown';
 import {
-  addSetupCopy, emptyPlan, MachiningPlan, operationTypeLabel, PlanOperation, PlanTool,
+  addSetupCopy, applyMachineFeedsToPlan, emptyPlan, MachiningPlan, operationTypeLabel, PlanOperation, PlanTool,
   removeSetup, withStock, } from '../../cam/machiningPlan';
+import {getMachineProfile} from '../../cam/machineProfile';
+import {openMachineDialog} from './machineDialog';
 import {
   CamSetup, CamStock, cloneSetup, describeOrientation, EvaluatedSetup, describeOrigin, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
   MAX_SETUPS, MAX_TILT_DEG, TILT_AXES, tiltDeg, TOO_MANY_SETUPS, UpAxis, Vec3, withIndexWcs,
@@ -164,6 +166,7 @@ export class StepPanel {
   private readonly fileInput: HTMLInputElement
   private readonly openMenu: ReturnType<typeof camFileMenu>
   private readonly moveMenu: ReturnType<typeof camFileMenu>
+  private readonly machineBtn: HTMLButtonElement
   private readonly moveSdBtn: HTMLButtonElement
   private readonly moveLocalBtn: HTMLButtonElement
   private moveTask?: Promise<void>
@@ -409,8 +412,13 @@ export class StepPanel {
     this.moveLocalBtn = move('local', 'Local');
     this.moveMenu = camFileMenu('step-move', 'Move',
         [move('dropbox', 'Dropbox'), this.moveSdBtn, this.moveLocalBtn], openActionBtnClass);
+    this.machineBtn = button('cam-machine-open', 'Machine', 'Configure machine materials and reference feeds & speeds',
+        () => openMachineDialog(this.plan.material), '', openActionBtnClass);
     connectionChannel.register(() => this.syncFileMenus(), 'cam-files');
     toolTableChannel.register(() => this.rebindPlanTools(), 'cam-tool-table');
+    machineProfileChannel.register(() => {
+      if (this.stockDialog) this.renderStockDialog();
+    }, 'cam-machine-profile');
 
     this.simulateBtn = button('cam-plan-simulate', 'Simulate', 'Animate stock removal for the active setup',
         () => this.simulateActiveSetup(), '', simulateBtnClass);
@@ -425,7 +433,7 @@ export class StepPanel {
     const rightGroup = panel('', fileBarRightClass, [this.simulateBtn, this.verifyBtn]);
 
     this.fileBar = panel('cam-file-bar', fileBarClass,
-        [this.openMenu.element, this.moveMenu.element, rightGroup, this.fileInput]);
+        [this.openMenu.element, this.moveMenu.element, this.machineBtn, rightGroup, this.fileInput]);
     // Electron asks before closing the window so the plan is saved first ([R143], [C3]).
     getStepFileBridge()?.onFlushBeforeClose?.(() => this.flushBeforeQuit());
 
@@ -2917,8 +2925,62 @@ export class StepPanel {
       ]));
     }
 
+    // Material selector bound to plan.material ([R195], [R271])
+    const profile = getMachineProfile();
+    const matSelect = document.createElement('select');
+    matSelect.id = 'cam-stock-material';
+    matSelect.className = stockMaterialSelectClass.name;
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = `Default (${profile.materials[0]?.name ?? 'Aluminum 6061'})`;
+    matSelect.appendChild(noneOpt);
+    const currentMat = (this.plan.material ?? '').trim();
+    let foundCurrent = !currentMat;
+    for (const m of profile.materials) {
+      const opt = document.createElement('option');
+      opt.value = m.name;
+      opt.textContent = m.name;
+      if (m.name.toLowerCase() == currentMat.toLowerCase()) {
+        foundCurrent = true;
+      }
+      matSelect.appendChild(opt);
+    }
+    if (!foundCurrent && currentMat) {
+      const customOpt = document.createElement('option');
+      customOpt.value = currentMat;
+      customOpt.textContent = currentMat;
+      matSelect.appendChild(customOpt);
+    }
+    const matchedOpt = [...matSelect.options].find(o => o.value.toLowerCase() == currentMat.toLowerCase());
+    matSelect.value = matchedOpt ? matchedOpt.value : '';
+    matSelect.onchange = () => {
+      const nextMat = matSelect.value || undefined;
+      this.setPlan({...this.plan, material: nextMat});
+      this.renderStockDialog();
+    };
+    const matRowChildren: HTMLElement[] = [
+      panel('', setupFieldLabelClass, 'Material'),
+      matSelect,
+    ];
+    if (this.plan.operations.length > 0) {
+      const applyFeedsBtn = button(
+          'cam-stock-apply-feeds',
+          'Apply feeds',
+          'Recalculate RPM, feed, stepdown and stepover for all operations using the selected material',
+          () => {
+            const updated = applyMachineFeedsToPlan(this.plan, getMachineProfile());
+            this.setPlan(updated);
+            messages.info(`Updated feeds & speeds for ${this.plan.operations.length} operation(s) (${updated.material ?? profile.materials[0]?.name ?? 'default'}).`);
+          },
+          '',
+          setupSmallBtnClass,
+      );
+      matRowChildren.push(applyFeedsBtn);
+    }
+
     dlg.body.replaceChildren(
       panel('cam-setup-stock', setupSectionClass, [
+        panel('', stockMaterialRowClass, matRowChildren),
         panel('', hintTextClass, 'Shared by all setups; each setup turns and zeroes it.'),
         kvRow('Size', formatStockSize(ev, inches)),
         panel('', setupSeg3Class, [boxBtn, cylBtn, tubeBtn]),
@@ -5700,6 +5762,25 @@ const setupFieldClass = cssClass("camSetupField", css`
 const setupFieldLabelClass = cssClass("camSetupFieldLabel", css`
   font-size: 1.2rem;
   color: var(--muted);
+`)
+
+const stockMaterialRowClass = cssClass("camStockMaterialRow", css`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`)
+
+const stockMaterialSelectClass = cssClass("camStockMaterialSelect", css`
+  flex: 1;
+  min-width: 120px;
+  height: 2em;
+  padding: 0 8px;
+  background: var(--menu-bg);
+  color: var(--text);
+  border: 1px solid var(--card-border);
+  border-radius: 4px;
+  font-size: var(--text-small);
+  box-sizing: border-box;
 `)
 
 const setupNumInputClass = cssClass("camSetupNumInput", css`

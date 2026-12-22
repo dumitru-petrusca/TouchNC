@@ -112,11 +112,18 @@ function makeCtx(model?: StepModel) {
 
 describe('CAM internal tools (camTools.ts)', () => {
   test('[E39] [R101] lists, inspects, and selects cylindrical faces and circular edges on rounded-cube.step', () => {
-    expect(CAM_TOOL_DECLARATIONS).toHaveLength(31);
+    expect(CAM_TOOL_DECLARATIONS).toHaveLength(32);
     const {ctx, viewCalls, captureCalls} = makeCtx(roundedModel);
 
     const summary = executeCamTool('get_model_summary', {}, ctx);
     expect(summary.data.totalFaces).toBe(7);
+
+    // [R271] suggest_feeds_speeds interpolates from machine reference cuts
+    const fs = executeCamTool('suggest_feeds_speeds', {type: 'FLAT', diameterMm: 8, flutes: 2, material: 'Aluminum 6061'}, ctx);
+    expect(fs.isError).toBeFalsy();
+    expect(fs.data.spindleRpm).toBeGreaterThan(3000);
+    expect(fs.data.spindleRpm).toBeLessThan(5000);
+    expect(fs.data.feedMmPerMin).toBeGreaterThan(0);
     expect(summary.data.totalEdges).toBe(15);
 
     const cylFaces = executeCamTool('list_faces', {surfaceType: 'cylindrical'}, ctx);
@@ -305,7 +312,7 @@ describe('CAM tool-table tools (camTools.ts)', () => {
       const holders = holdersRes.data.holders as any[];
       const ids = holders.map(h => h.id);
       expect(ids).toEqual(expect.arrayContaining(['er16', 'er32', 'tg100', 'weldon-3-8', 'chuck-13', 'custom-tts']));
-      expect(holders.find(h => h.id == 'er16')).toMatchObject({name: 'ER16', predefined: true, maxDiameterMm: 32});
+      expect(holders.find(h => h.id == 'er16')).toMatchObject({name: 'ER16', predefined: true, maxDiameterMm: 63.5});
       expect(holders.find(h => h.id == 'custom-tts')).toMatchObject({name: 'TTS 3/8" Weldon', predefined: false, maxDiameterMm: 25, totalHeightMm: 25});
       expect(describeCamToolUsage('list_tool_holders', {})).toBe('Checked tool holders');
 
@@ -330,7 +337,7 @@ describe('CAM tool-table tools (camTools.ts)', () => {
       const tableRes = executeCamTool('get_tool_table', {}, makeCtx(roundedModel).ctx);
       const slot1 = (tableRes.data.slots as any[])[0];
       expect(slot1).toMatchObject({
-        number: 1, stickoutMm: 28, holderId: 'er16', holderName: 'ER16', holderMaxDiameterMm: 32,
+        number: 1, stickoutMm: 28, holderId: 'er16', holderName: 'ER16', holderMaxDiameterMm: 63.5,
       });
     } finally {
       await deleteCustomHolder('custom-tts');

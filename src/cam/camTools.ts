@@ -8,6 +8,8 @@ import {
   toolTypeFromName, updateTool,
 } from '../machine/tools';
 import {holderMaxDiameter, holderTotalHeight} from '../machine/toolHolders';
+import {suggestFeedsSpeeds} from './feedsSpeeds';
+import {getMachineProfile} from './machineProfile';
 
 export {toolTypeFromName};
 import {
@@ -545,6 +547,25 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
   },
   {
     type: 'function',
+    name: 'suggest_feeds_speeds',
+    description:
+        'Interpolate spindle RPM, cut feed, plunge feed, stepdown, stepover %, and drill peck depth for a tool and operation from the machine\'s reference-cut table (Machine dialog / machine.json) for the plan\'s workpiece material (or an explicit material override).',
+    parameters: {
+      type: 'object',
+      properties: {
+        toolNumber: {type: 'integer', description: 'Optional 1–15 slot in the global tool table.'},
+        type: {type: 'string', description: 'Optional tool type (FLAT, BALL, BULL, FACE, DRILL, CHAMFER, V, WOODRUFF, THREAD_MILL, ...).'},
+        diameterMm: {type: 'number', description: 'Tool diameter in mm (inferred from toolNumber when omitted).'},
+        flutes: {type: 'integer', description: 'Flute count (inferred from toolNumber when omitted).'},
+        fluteLengthMm: {type: 'number', description: 'Flute length in mm (caps axial stepdown).'},
+        cutterMaterial: {type: 'string', description: 'Cutter material (Carbide, HSS, Cobalt).'},
+        opType: {type: 'string', description: 'Operation type (adaptive, pocket, contour, face, slot, drill, spot_drill, chamfer, bore, thread_mill, surface_3d).'},
+        material: {type: 'string', description: 'Workpiece material name (defaults to plan.material, or the first configured material).'},
+      },
+    },
+  },
+  {
+    type: 'function',
     name: 'select_faces',
     description:
         'Select and highlight 1-based B-rep faces in cyan on the 3D viewport so the user can see them clearly.',
@@ -846,6 +867,8 @@ export function describeCamToolUsage(name: string, args: Record<string, unknown>
       return 'Checked tool table';
     case 'list_tool_holders':
       return 'Checked tool holders';
+    case 'suggest_feeds_speeds':
+      return 'Calculated feeds & speeds';
     case 'get_plan':
       return 'Read the plan';
     case 'set_plan': {
@@ -1171,6 +1194,7 @@ export function executeCamTool(
           mposMm: currentState.mpos ? currentState.mpos.slice(0, 3).map(r3) : null,
           activeTool: currentModal.tool,
           configuredTools,
+          machineMaterials: getMachineProfile().materials.map(m => m.name),
         },
       };
     }
@@ -1311,6 +1335,35 @@ export function executeCamTool(
         segments: h.segments,
       }));
       return {data: {holders}};
+    }
+
+    case 'suggest_feeds_speeds': {
+      const profile = getMachineProfile();
+      const slot = typeof args.toolNumber == 'number' ? args.toolNumber : Number(args.toolNumber);
+      const slotParams = Number.isInteger(slot) && slot >= 1 && slot <= TOOL_COUNT && !isEmpty(slot)
+          ? effectiveToolParams(slot)
+          : undefined;
+      const numOr = (v: unknown, fb: number | undefined) =>
+          (typeof v == 'number' && Number.isFinite(v) && v > 0 ? v : fb);
+      const strOr = (v: unknown, fb: string | undefined) =>
+          (typeof v == 'string' && v.trim() ? v.trim() : fb);
+      const res = suggestFeedsSpeeds(profile, {
+        materialName: strOr(args.material, ctx.plan.material),
+        opType: strOr(args.opType, undefined),
+        tool: {
+          type: strOr(args.type, slotParams?.type),
+          diameterMm: numOr(args.diameterMm, slotParams?.diameterMm),
+          flutes: numOr(args.flutes, slotParams?.flutes),
+          fluteLengthMm: numOr(args.fluteLengthMm, slotParams?.fluteLengthMm),
+          material: strOr(args.cutterMaterial, slotParams?.material),
+        },
+      });
+      return {
+        data: {
+          ...res,
+          configuredMaterials: profile.materials.map(m => m.name),
+        },
+      };
     }
 
     case 'select_faces': {
@@ -1516,6 +1569,7 @@ export function planEnvironment(model: StepModel | undefined): PlanEnvironment {
     toolName: n => Number.isInteger(n) && n >= 1 && n <= TOOL_COUNT && !isEmpty(n) ? toolDisplayName(n) : undefined,
     toolType: name => toolTypeFromName(name),
     toolParams: n => Number.isInteger(n) && n >= 1 && n <= TOOL_COUNT && !isEmpty(n) ? effectiveToolParams(n) : undefined,
+    machineProfile: getMachineProfile(),
   };
 }
 

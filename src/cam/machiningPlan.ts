@@ -14,6 +14,7 @@ import {cleanReason, parseAgentRefs, parseOffset, refLabel} from './originRefs';
 import {describeHolding, holdingError, holdingForAgent, parseAgentHolding} from './camHolding';
 import {probingStepTexts} from './originProbe';
 import {clearSetupReview} from './planRefs';
+import {MachineCuttingProfile, suggestFeedsSpeeds} from './feedsSpeeds';
 
 /**
  * The CAM machining plan ([R106], [R107]): a stub, ordered list of planned operations for the
@@ -243,6 +244,8 @@ export interface PlanEnvironment {
   toolType(name: string): string | undefined
   /** Optional structured parameters for a used tool-table slot ([R122]). */
   toolParams?(n: number): ToolParams | undefined
+  /** Optional machine cutting profile for automatic feeds & speeds defaults ([R271]). */
+  machineProfile?: MachineCuttingProfile
 }
 
 export type PlanResult = { ok: true, plan: MachiningPlan, operation?: PlanOperation, setup?: CamSetup } | { ok: false, error: string };
@@ -427,6 +430,7 @@ function buildOperation(
     id: number,
     setups: CamSetup[],
     base?: PlanOperation,
+    planMaterial?: string,
 ): PlanOperation {
   const model = env.model!;
   const typeArg = args.type ?? base?.type;
@@ -447,30 +451,49 @@ function buildOperation(
       args[key] !== undefined ? parsed : prev;
   const usesStepover = opType != 'contour' && opType != 'chamfer' && opType != 'drill' && opType != 'spot_drill'
       && opType != 'ream' && opType != 'engrave';
+  const usesStepdown = opType != 'drill' && opType != 'spot_drill' && opType != 'chamfer' && opType != 'ream'
+      && opType != 'tap';
   const usesSide = opType != 'chamfer' && opType != 'face' && opType != 'drill' && opType != 'spot_drill'
       && opType != 'bore' && opType != 'ream' && opType != 'engrave' && opType != 'surface_3d';
   const usesCutDir = opType != 'drill' && opType != 'spot_drill' && opType != 'ream' && opType != 'engrave';
   const prevCutDir = base?.cutDirection == 'both' && opType != 'adaptive' ? undefined : base?.cutDirection;
+  const tool = resolveTool(args, env, base?.tool);
+  const autoFeeds = !base && env.machineProfile
+      ? suggestFeedsSpeeds(env.machineProfile, {
+          materialName: planMaterial,
+          tool: {
+            type: tool.type,
+            diameterMm: tool.diameterMm,
+            fluteLengthMm: tool.fluteLengthMm,
+            flutes: tool.flutes,
+            material: tool.material,
+          },
+          opType,
+        })
+      : undefined;
+  const parsedDepth = pick('depthMm', num(args.depthMm, 'depthMm', 0, 10000), base?.depthMm);
+  const autoStepdown = usesStepdown && autoFeeds && (parsedDepth == undefined || parsedDepth > autoFeeds.stepdownMm)
+      ? autoFeeds.stepdownMm : undefined;
   return {
     id,
     name,
     type: opType,
     setup: setupName,
-    tool: resolveTool(args, env, base?.tool),
+    tool,
     faceIds: args.faceIds !== undefined ? ids(args.faceIds, 'faceIds', model.faces.length, 'Face') : base?.faceIds ?? [],
     edgeIds: args.edgeIds !== undefined ? ids(args.edgeIds, 'edgeIds', model.edges.length, 'Edge') : base?.edgeIds ?? [],
     side: usesSide ? pick('side', parseContourSide(args.side), base?.side) : undefined,
     cutDirection: usesCutDir ? pick('cutDirection', parseCutDirection(args.cutDirection, opType), prevCutDir) : undefined,
     entryPoint: pick('entryPoint', parseEntryPoint(args.entryPoint), base?.entryPoint),
     entryFaceId: pick('entryFaceId', parseEntryFaceId(args.entryFaceId, model.faces.length), base?.entryFaceId),
-    depthMm: pick('depthMm', num(args.depthMm, 'depthMm', 0, 10000), base?.depthMm),
-    stepdownMm: pick('stepdownMm', num(args.stepdownMm, 'stepdownMm', 0, 1000), base?.stepdownMm),
-    stepoverPercent: usesStepover ? pick('stepoverPercent', num(args.stepoverPercent, 'stepoverPercent', 1, 100), base?.stepoverPercent) : undefined,
+    depthMm: parsedDepth,
+    stepdownMm: pick('stepdownMm', num(args.stepdownMm, 'stepdownMm', 0, 1000), base?.stepdownMm ?? autoStepdown),
+    stepoverPercent: usesStepover ? pick('stepoverPercent', num(args.stepoverPercent, 'stepoverPercent', 1, 100), base?.stepoverPercent ?? autoFeeds?.stepoverPct) : undefined,
     stockToLeaveMm: pick('stockToLeaveMm', num(args.stockToLeaveMm, 'stockToLeaveMm', 0, 100), base?.stockToLeaveMm),
     toleranceMm: pick('toleranceMm', num(args.toleranceMm, 'toleranceMm', 0.001, 5), base?.toleranceMm),
     chamferWidthMm: opType == 'chamfer' ? pick('chamferWidthMm', num(args.chamferWidthMm, 'chamferWidthMm', 0.01, 100), base?.chamferWidthMm) : undefined,
     extraDepthMm: opType == 'chamfer' ? pick('extraDepthMm', num(args.extraDepthMm, 'extraDepthMm', 0, 10), base?.extraDepthMm) : undefined,
-    peckDepthMm: opType == 'drill' ? pick('peckDepthMm', num(args.peckDepthMm, 'peckDepthMm', 0.05, 1000), base?.peckDepthMm) : undefined,
+    peckDepthMm: opType == 'drill' ? pick('peckDepthMm', num(args.peckDepthMm, 'peckDepthMm', 0.05, 1000), base?.peckDepthMm ?? autoFeeds?.peckDepthMm) : undefined,
     startZ: opType == 'drill' || opType == 'spot_drill' ? pick('startZ', num(args.startZ, 'startZ', -10000, 10000), base?.startZ) : undefined,
     threadPitchMm: opType == 'thread_mill' ? pick('threadPitchMm', num(args.threadPitchMm, 'threadPitchMm', 0.1, 25), base?.threadPitchMm) : undefined,
     threadMajorDiameterMm: opType == 'thread_mill' ? pick('threadMajorDiameterMm', num(args.threadMajorDiameterMm, 'threadMajorDiameterMm', 0.5, 500), base?.threadMajorDiameterMm) : undefined,
@@ -486,8 +509,8 @@ function buildOperation(
     feedOptTargetW: pick('feedOptTargetW', num(args.feedOptTargetW, 'feedOptTargetW', 0.1, 100000), base?.feedOptTargetW),
     feedOptMinPercent: pick('feedOptMinPercent', num(args.feedOptMinPercent, 'feedOptMinPercent', 5, 100), base?.feedOptMinPercent),
     feedOptMaxPercent: pick('feedOptMaxPercent', num(args.feedOptMaxPercent, 'feedOptMaxPercent', 100, 300), base?.feedOptMaxPercent),
-    spindleRpm: pick('spindleRpm', num(args.spindleRpm, 'spindleRpm', 0, 100000), base?.spindleRpm),
-    feedMmPerMin: pick('feedMmPerMin', num(args.feedMmPerMin, 'feedMmPerMin', 0, 100000), base?.feedMmPerMin),
+    spindleRpm: pick('spindleRpm', num(args.spindleRpm, 'spindleRpm', 0, 100000), base?.spindleRpm ?? autoFeeds?.spindleRpm),
+    feedMmPerMin: pick('feedMmPerMin', num(args.feedMmPerMin, 'feedMmPerMin', 0, 100000), base?.feedMmPerMin ?? autoFeeds?.feedMmPerMin),
     notes: pick('notes', text(args.notes, 'notes', 500), base?.notes),
     // targets lost in a model change stay listed until the targets are set again ([R246])
     unresolvedRefs: args.faceIds !== undefined || args.edgeIds !== undefined || args.entryFaceId !== undefined
@@ -562,10 +585,11 @@ export function setPlan(plan: MachiningPlan, args: Record<string, unknown>, env:
     const ops = args.operations ?? [];
     if (!Array.isArray(ops)) throw new Error('operations must be an array.');
     if (ops.length > MAX_OPERATIONS) throw new Error(`A plan has at most ${MAX_OPERATIONS} operations.`);
+    const planMaterial = text(args.material, 'material') ?? plan.material;
     const operations = ops.map((o, i) => {
       if (!o || typeof o != 'object') throw new Error(`Operation ${i + 1} must be an object.`);
       try {
-        return buildOperation(o as Record<string, unknown>, env, i + 1, setups);
+        return buildOperation(o as Record<string, unknown>, env, i + 1, setups, undefined, planMaterial);
       } catch (e) {
         throw new Error(`Operation ${i + 1}: ${e instanceof Error ? e.message : e}`);
       }
@@ -605,11 +629,42 @@ export function addOperation(plan: MachiningPlan, args: Record<string, unknown>,
     if (plan.operations.length >= MAX_OPERATIONS) throw new Error(`A plan has at most ${MAX_OPERATIONS} operations.`);
     const setups = plan.setups.length > 0 ? plan.setups : [defaultSetup()];
     const at = position(args.position, plan.operations.length);
-    const op = buildOperation(args, env, plan.nextId, setups);
+    const op = buildOperation(args, env, plan.nextId, setups, undefined, plan.material);
     const operations = [...plan.operations];
     operations.splice(at, 0, op);
     return {ok: true, plan: {...plan, setups, operations, nextId: plan.nextId + 1}, operation: op};
   });
+}
+
+/** Recomputes RPM, feed, stepdown, stepover/peck for every operation from the machine profile ([R271]). */
+export function applyMachineFeedsToPlan(plan: MachiningPlan, profile: MachineCuttingProfile): MachiningPlan {
+  const operations = plan.operations.map(op => {
+    const bp = op.tool.boundParams;
+    const s = suggestFeedsSpeeds(profile, {
+      materialName: plan.material,
+      tool: {
+        type: bp?.type ?? op.tool.type,
+        diameterMm: bp?.diameterMm ?? op.tool.diameterMm,
+        fluteLengthMm: bp?.fluteLengthMm ?? op.tool.fluteLengthMm,
+        flutes: bp?.flutes ?? op.tool.flutes,
+        material: bp?.material ?? op.tool.material,
+      },
+      opType: op.type,
+    });
+    const usesStepover = op.type != 'contour' && op.type != 'chamfer' && op.type != 'drill'
+        && op.type != 'spot_drill' && op.type != 'ream' && op.type != 'engrave';
+    const usesStepdown = op.type != 'drill' && op.type != 'spot_drill' && op.type != 'chamfer'
+        && op.type != 'ream' && op.type != 'tap';
+    return {
+      ...op,
+      spindleRpm: s.spindleRpm,
+      feedMmPerMin: s.feedMmPerMin,
+      ...(usesStepdown ? {stepdownMm: s.stepdownMm} : {}),
+      ...(usesStepover ? {stepoverPercent: s.stepoverPct} : {}),
+      ...(op.type == 'drill' && s.peckDepthMm != undefined ? {peckDepthMm: s.peckDepthMm} : {}),
+    };
+  });
+  return {...plan, operations};
 }
 
 export function updateOperation(plan: MachiningPlan, args: Record<string, unknown>, env: PlanEnvironment): PlanResult {

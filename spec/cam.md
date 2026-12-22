@@ -15,14 +15,15 @@
 | [U69] | CAM setup dialog | `#cam-setup-dialog`, `#cam-setup-pane`, `#cam-setup-holding`, `#cam-setup-holding-edit`, `#cam-setup-dialog-close` | [R114], [R185], [R191], [R192], [R194] |
 | [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-mic`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125], [R192], [R204], [R256], [R264] |
 | [U86] | CAM setup tabs | `#cam-tab-setup-<n>`, `#cam-tab-inspect`, `#cam-setup-header`, `#cam-setup-summary`, `#cam-setup-start` | [R98], [R100], [R185], [R191], [R192], [R193], [R194], [R204], [R205], [R206] |
-| [U87] | Stock button & dialog | `#step-stock`, `#cam-stock-dialog`, `#cam-stock-dialog-close` | [R114], [R188], [R195] |
+| [U87] | Stock button & dialog | `#step-stock`, `#cam-stock-dialog`, `#cam-stock-material`, `#cam-stock-dialog-close` | [R114], [R188], [R195], [R271] |
 | [U90] | Workholding button & dialog | `#cam-setup-workholding`, `#cam-workholding-dialog`, `#cam-workholding-section`, `#cam-holding-kind`, `#cam-holding-jaw-offset`, `#cam-workholding-dialog-close` | [R191], [R192], [R207] |
+| [U91] | Machine feeds & speeds button & dialog | `#cam-machine-open`, `#cam-machine-dialog`, `#cam-machine-materials`, `#cam-machine-cuts-table` | [R96], [R270], [R271] |
 
 ## Behavior
 ### CAM (STEP 3D model viewer)
 - [R96] [U61] is a top-level Mill tab after `Program` (locked while {ProgramLocked}, [I1]). It has
-  no nav bar, DRO or jog panel: its top bar holds only [U62], and the rest of the page is the STEP
-  viewport ([U63]) beside the inspector ([U64]). [U62] loads `.step`/`.stp` files (case-insensitive)
+  no nav bar, DRO or jog panel: its top bar holds [U62], [U91], and the simulation/verification
+  buttons, and the rest of the page is the STEP viewport ([U63]) beside the inspector ([U64]). [U62] loads `.step`/`.stp` files (case-insensitive)
   via local file picker (`#step-open-local`), drop onto [U63], SD card (`#step-open-sd`: [R74]
   filtered to folders and `.step`/`.stp` files, downloading `GET /SD<encodedPath>`, [C1]) or Dropbox
   ([R175]), parsing to {StepModel} in millimetres via on-demand `occt-import-js` ([D9]).
@@ -156,9 +157,10 @@
   - [E38] ([R100]): with `Gemini API Key` empty, [U66] shows the Preferences prompt; with a key set,
     sending a question calls `POST /v1/interactions` with `x-goog-api-key` and escapes `<script>` in
     rendered Markdown.
-- [R101] The CAM agent exposes 31 internal tools capped at `20` calls per question: inspection
+- [R101] The CAM agent exposes 32 internal tools capped at `20` calls per question: inspection
   (`get_model_summary`, `list_faces`, `get_face_details`, `list_edges`, `get_edge_details`,
-  `measure_distance`, `get_machine_context`, `get_tool_table`, `list_tool_holders`),
+  `measure_distance`, `get_machine_context`, `get_tool_table`, `list_tool_holders`,
+  `suggest_feeds_speeds`),
   viewport/selection control (`select_faces`, `select_edges`, `clear_selection`, `set_view`,
   `capture_viewport` returning a PNG snapshot without changing the on-screen view), tool-table
   editing (`add_tool`, `update_tool`, [R105]), machining planning (`get_plan`, `set_plan`,
@@ -720,7 +722,8 @@
   (`#cam-setup-remove`: disabled for the last setup or one an operation uses), and work offsets
   follow tab order ([R110]).
 - [R195] [U87] `Stock` (`#step-stock`) on the [U63] toolbar (disabled without a model) opens
-  `#cam-stock-dialog` with the shared stock controls of [R114] only (`Size`, shape, `Auto` or fixed
+  `#cam-stock-dialog` with the workpiece `Material` selector (`#cam-stock-material`, bound to
+  `plan.material`, [R271]) and the shared stock controls of [R114] (`Size`, shape, `Auto` or fixed
   size, margins; no workholding controls, which are configured per setup in [R191]). Edits apply at
   once to the shared stock of every setup ([R188]); [U63] draws the model and shared stock in model
   coordinates until `Close` (`#cam-stock-dialog-close`), a backdrop tap or Escape.
@@ -942,6 +945,41 @@
     `ER16`, stickout `30 mm`) on `Tools` immediately re-binds the op card to `T5 · 3mm drill`,
     clears `#cam-missing-tools`, pulls `ER16` + `30 mm` into simulation/collision checks, and
     enables `Post` without modifying `<stem>.touchnc`.
+
+### Machine cutting data & automatic feeds and speeds
+- [R270] Machine cutting profile ([U91]): `#cam-machine-open` (`Machine`) in the CAM top bar opens
+  `#cam-machine-dialog` to configure machine spindle/feed limits (`Min RPM`, `Max RPM`, `Max feed`)
+  and one or more workpiece materials (`#cam-machine-materials`), each with a tabular list of
+  reference cuts (`#cam-machine-cuts-table`: tool category `Endmill`/`Face mill`/`Drill`/`Chamfer`/
+  `Thread`, diameter, flutes, cutter material `Carbide`/`HSS`/`Cobalt`, `RPM`, `Feed`, `Plunge`,
+  `Stepdown`, `Stepover %`, inline-editable with `+ Add cut` and per-row remove). Users can add
+  materials (from built-in templates scaled from the baseline material or custom), rename, delete
+  (while >1 material remains), or reset defaults. Changes auto-save immediately to LocalFS
+  `machine.json` ([C1]) and `localStorage['touchnc.machine.profile']` for offline use.
+  Timing: loads on startup/reconnect; edits auto-save without a `Save` button.
+  Order: built-in starter materials (`Aluminum 6061`, `Mild Steel (1018)`) load when `machine.json`
+  and cache are absent.
+  Overlap: editing is disabled while {ProgramLocked}.
+  Failure: unreadable `machine.json` falls back to cache or defaults without blocking CAM.
+  - [E230] ([R270]): opening [U91] shows `Aluminum 6061` and `Mild Steel (1018)` with tabular
+    reference cuts (`1/8"`, `1/4"`, `1/2"` endmills, face mill, drill, chamfer); adding `Brass (360)`
+    populates scaled reference cuts and persists to `machine.json` automatically.
+- [R271] Automatic feeds & speeds interpolation: for any tool (`type`, `diameterMm`, `flutes`,
+  `material`, `fluteLengthMm`), workpiece material (`plan.material`, selected via `#cam-stock-material`
+  in [U87] or `set_plan`/`update_plan_info`) and operation type, TouchNC interpolates cutting
+  parameters from the machine profile's reference cuts ([R270]) in the matching tool category by
+  bracketing the tool's diameter in log-diameter space (interpolating surface speed `Vc`, chipload
+  per tooth `fz`, plunge ratio, stepdown/D ratio and stepover %; exact reference matches return
+  their exact values; feed scales linearly by flute count; cutter-material ratios adjust `HSS`/
+  `Cobalt` vs `Carbide`; op-type refinements adjust `adaptive`, `slot`, `contour`, `drill`,
+  `woodruff`, `surface_3d`; outputs clamp to machine RPM/feed limits). New operations omitting
+  cutting parameters auto-fill from this interpolation; changing `#cam-stock-material` in [U87]
+  updates `plan.material` and offers `Apply feeds to ops` when operations exist; the CAM agent
+  exposes `suggest_feeds_speeds` ([R101]).
+  - [E231] ([R271]): with Aluminum reference cuts for `Ø6.35 mm` (3FL Carbide, `5000 RPM`,
+    `900 mm/min`) and `Ø12.7 mm` (3FL Carbide, `3000 RPM`, `800 mm/min`), an `Ø8 mm` 2FL Carbide
+    endmill interpolates RPM between `3000` and `5000` and scales feed by `2/3` for 2 flutes; an
+    exact `Ø6.35 mm` 3FL Carbide endmill returns `5000 RPM` and `900 mm/min`.
 - [R140] In Electron, the plan file of a STEP file opened from this computer (picker or drop; its
   path read in `preload.js` with `webUtils.getPathForFile`) is saved `2 s` after the last plan
   change and when the window closes, through the main process ([C3]): written to a temporary file in
