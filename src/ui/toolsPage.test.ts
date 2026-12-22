@@ -766,13 +766,13 @@ describe('Tools page', () => {
       expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(4);
       expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBe(polysBeforeAdd);
 
-      // Toggling CAT40 off removes the 6 CAT40 flange segments from preview and saved holder
+      // Toggling CAT40 off removes the 6 CAT40 flange segments from preview and auto-saves immediately (no Save button)
+      expect(dlg.querySelector('#tool-holder-save')).toBeNull();
       const cat40Btn = dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement;
       cat40Btn.click();
       expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).textContent).toBe('None');
       expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBe(4);
 
-      (dlg.querySelector('#tool-holder-save') as HTMLButtonElement).click();
       await flush();
       let savedCustom = getCustomHolders().find(h => h.name == 'TTS 3/8" Weldon');
       expect(savedCustom).toBeDefined();
@@ -781,11 +781,10 @@ describe('Tools page', () => {
       expect(savedCustom!.segments[0]).toEqual({heightMm: 24, bottomDiameterMm: 30, topDiameterMm: 34, finish: 'knurled'});
       expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"TTS 3/8\\" Weldon"'));
 
-      // Toggle CAT40 back on and save -> appends CAT40_FLANGE_SEGMENTS
+      // Toggle CAT40 back on -> auto-saves with CAT40_FLANGE_SEGMENTS appended
       (dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).click();
       expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).textContent).toBe('CAT40');
       expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBe(4 + CAT40_FLANGE_SEGMENTS.length);
-      (dlg.querySelector('#tool-holder-save') as HTMLButtonElement).click();
       await flush();
       savedCustom = getCustomHolders().find(h => h.name == 'TTS 3/8" Weldon');
       expect(hasCat40Flange(savedCustom!.segments)).toBe(true);
@@ -803,7 +802,7 @@ describe('Tools page', () => {
       processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
       for (const id of [
         '#tool-holder-new', '#tool-holder-from-photo', '#tool-holder-name', '#tool-holder-duplicate', '#tool-holder-delete',
-        '#tool-holder-save', '#tool-holder-cat40', '#tool-holder-seg-height', '#tool-holder-seg-bottom',
+        '#tool-holder-cat40', '#tool-holder-seg-height', '#tool-holder-seg-bottom',
         '#tool-holder-seg-top', '#tool-holder-seg-finish', '#tool-holder-add-segment', '#tool-holder-remove-segment',
       ]) {
         expect((dlg.querySelector(id) as HTMLButtonElement | HTMLInputElement | HTMLSelectElement).disabled).toBe(true);
@@ -928,11 +927,8 @@ describe('Tools page', () => {
         expect((dlg.querySelector('#tool-holder-seg-bottom') as HTMLInputElement).value).toBe('28');
         expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length)
             .toBe(3 + CAT40_FLANGE_SEGMENTS.length);
-        // Not persisted yet until Save
-        expect(getCustomHolders().some(h => h.name == 'CAT40 ER16A')).toBe(false);
-
-        // Save persists to tools.json with CAT40 flange
-        (dlg.querySelector('#tool-holder-save') as HTMLButtonElement).click();
+        // Auto-saved immediately to tools.json with CAT40 flange (no Save button)
+        expect(dlg.querySelector('#tool-holder-save')).toBeNull();
         await flush();
         const saved = getCustomHolders().find(h => h.name == 'CAT40 ER16A');
         expect(saved).toBeDefined();

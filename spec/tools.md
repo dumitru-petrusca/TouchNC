@@ -147,7 +147,8 @@
   click-to-select segments, cyan highlight, preserved camera during edits, and a clickable 2D SVG
   fallback when WebGL is unavailable) paired with a single-segment inspector (`Height`, `Bottom Ø`,
   `Top Ø`, `Finish`, `+ Add`, `Remove`, and numbered body-segment pills synced with preview
-  selection); deleting a custom holder clears `holderId` on slots using it.
+  selection); custom holder edits save automatically to `tools.json` (no `Save` button), and
+  deleting a custom holder clears `holderId` on slots using it.
   - [E211] ([R259]): setting `T1` (`Ø6.35`, `FL=19`) to `Stickout=25`, `Holder=ER16` saves both to
     `tools.json` without changing the measured Z offset; `Stickout=15` (`< FL`) is rejected.
 - [R269] Import holder from photo: `#tool-holder-from-photo` (`Photo`) in [U89] accepts a side
@@ -155,14 +156,14 @@
   HEIC-to-JPEG ≤1536 px via [C3] or browser ≤1536 px JPEG downscale, falling back to raw bytes),
   calls Gemini `v1/interactions` ([C5]) with `Gemini API Key` and `Gemini Model`, calibrates
   against the ASME B5.50 CAT40 V-flange (`Ø63.55 × 15.88 mm`) when visible, strips any returned
-  CAT40 flange into `cat40: true` + body-only segments, and opens an unsaved custom draft in [U89].
+  CAT40 flange into `cat40: true` + body-only segments, and opens and auto-saves the new custom
+  holder in [U89].
   Disabled while {ProgramLocked} ([R61.1]) or in flight (`Analyzing…`); closing [U89] aborts the
   request; missing API key or errors (key redacted per [R100]) show in `#tool-holder-error`.
   - [E229] ([R269]): in [U89], tapping `Photo` with no Gemini API key shows the preferences error
     without opening the file picker; with a key set, picking a side photo of a CAT40 ER16A holder
-    sends the photo to `v1/interactions`, opens an unsaved custom draft with `CAT40` enabled and its
-    body segments loaded in the preview and inspector, and tapping `Save` persists it to
-    `tools.json`.
+    sends the photo to `v1/interactions`, opens the new custom holder with `CAT40` enabled and its
+    body segments loaded in the preview and inspector, and automatically persists it to `tools.json`.
 - [R61.1] Otherwise: while {ProgramLocked}, [U37], [U39], [U40], [U70] and [U89] edits are disabled; clicking the
   already-loaded tool row or an inactive row while not `Idle` sends no `T<n>` command.
 

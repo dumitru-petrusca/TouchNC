@@ -355,6 +355,10 @@ class ToolHolderDialog {
   private viewer3d: ToolHolderViewer3D | null = null;
   private viewer3dUnavailable = false;
   private pendingCameraReset = true;
+  private autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  private savingOwnDraft = false;
+  private saveInFlight = false;
+  private saveQueued = false;
 
   constructor(initialHolderId?: string, previewTool?: HolderPreviewTool) {
     this.previewTool = previewTool;
@@ -393,7 +397,10 @@ class ToolHolderDialog {
     ]);
     const body = panel('tool-holders-body', bodyClass, [listWrap, this.detailPane]);
 
-    const onUpdate = () => this.render();
+    const onUpdate = () => {
+      if (this.savingOwnDraft) return;
+      this.render();
+    };
     const onModal = (e: { unitsChanged(): boolean }) => {
       if (e.unitsChanged()) {
         if (this.draft && !this.draft.isNew) {
@@ -418,6 +425,7 @@ class ToolHolderDialog {
       body,
       actions: [dialogButton('tool-holders-close', 'Close', () => this.shell.close())],
       onClosed: () => {
+        this.flushAutoSave();
         this.photoAbort?.abort();
         this.photoAbort = null;
         this.photoBusy = false;
@@ -494,6 +502,9 @@ class ToolHolderDialog {
   }
 
   private selectHolder(id: string) {
+    if (id != this.selectedId) {
+      this.flushAutoSave();
+    }
     this.selectedId = id;
     this.pendingCameraReset = true;
     this.loadDraftForSelection();
@@ -515,6 +526,7 @@ class ToolHolderDialog {
 
   private createNew() {
     if (toolEditingLocked()) return;
+    this.flushAutoSave();
     const existingIds = getToolHolders().map(h => h.id);
     const customNames = new Set(getCustomHolders().map(h => h.name));
     let name = 'Custom holder';
@@ -536,6 +548,7 @@ class ToolHolderDialog {
       ],
     };
     this.render();
+    this.flushAutoSave();
   }
 
   private requestPhotoImport() {
@@ -577,6 +590,7 @@ class ToolHolderDialog {
       if (controller.signal.aborted) return;
       const existingIds = getToolHolders().map(h => h.id);
       const id = slugifyHolderId(extracted.name, existingIds);
+      this.flushAutoSave();
       this.selectedId = id;
       this.selectedSegIdx = 0;
       this.pendingCameraReset = true;
@@ -589,6 +603,7 @@ class ToolHolderDialog {
         cat40: extracted.cat40,
         body: extracted.segments.map(toDraftSegment),
       };
+      this.flushAutoSave();
     } catch (err) {
       if (controller.signal.aborted || (err instanceof Error && err.name == 'AbortError')) {
         return;
@@ -607,6 +622,7 @@ class ToolHolderDialog {
 
   private duplicateSelected() {
     if (toolEditingLocked()) return;
+    this.flushAutoSave();
     let sourceName = 'Custom holder';
     let sourceStyle: ToolHolder['style'] = 'custom';
     let sourceBody: HolderSegment[] = [];
@@ -646,48 +662,91 @@ class ToolHolderDialog {
       body: sourceBody.map(toDraftSegment),
     };
     this.render();
+    this.flushAutoSave();
   }
 
-  private async saveDraft() {
+  private clearAutoSaveTimer() {
+    if (this.autoSaveTimer !== null) {
+      clearTimeout(this.autoSaveTimer);
+      this.autoSaveTimer = null;
+    }
+  }
+
+  private scheduleAutoSave() {
+    this.clearAutoSaveTimer();
+    this.autoSaveTimer = setTimeout(() => {
+      this.autoSaveTimer = null;
+      void this.persistDraft();
+    }, 250);
+  }
+
+  private flushAutoSave() {
+    this.clearAutoSaveTimer();
+    void this.persistDraft();
+  }
+
+  private async persistDraft() {
     if (toolEditingLocked() || !this.draft) return;
-    const name = this.draft.name.trim();
+    if (this.saveInFlight) {
+      this.saveQueued = true;
+      return;
+    }
+    const draft = this.draft;
+    const name = draft.name.trim();
     if (!name) {
       this.errorMsg = 'Enter a holder name.';
-      this.updateLivePreviewAndError();
+      this.updateErrorBanner();
       return;
     }
-    const parsed = parseDraftSegments(this.draft.body);
+    const parsed = parseDraftSegments(draft.body);
     if (parsed.error) {
       this.errorMsg = parsed.error;
-      this.updateLivePreviewAndError();
+      this.updateErrorBanner();
       return;
     }
-    const fullSegments = withCat40Flange(parsed.segments, this.draft.cat40);
-    const res = await saveCustomHolder({
-      id: this.draft.id,
-      name,
-      style: this.draft.style ?? 'custom',
-      segments: fullSegments,
-    });
-    if (!res.ok) {
-      this.errorMsg = res.error;
-      this.updateLivePreviewAndError();
-      return;
+    const fullSegments = withCat40Flange(parsed.segments, draft.cat40);
+    this.saveInFlight = true;
+    this.savingOwnDraft = true;
+    try {
+      const res = await saveCustomHolder({
+        id: draft.id,
+        name,
+        style: draft.style ?? 'custom',
+        segments: fullSegments,
+      });
+      if (!res.ok) {
+        if (this.draft === draft) {
+          this.errorMsg = res.error;
+          this.updateErrorBanner();
+        }
+        return;
+      }
+      if (this.draft === draft) {
+        this.errorMsg = '';
+        draft.isNew = false;
+        this.selectedId = res.holder.id;
+        this.updateErrorBanner();
+        this.renderList();
+      }
+    } finally {
+      this.savingOwnDraft = false;
+      this.saveInFlight = false;
+      if (this.saveQueued) {
+        this.saveQueued = false;
+        void this.persistDraft();
+      }
     }
-    this.errorMsg = '';
-    this.draft.isNew = false;
-    this.draft.name = res.holder.name;
-    this.selectedId = res.holder.id;
-    this.render();
   }
 
   private async deleteDraft() {
     if (toolEditingLocked() || !this.draft) return;
+    this.clearAutoSaveTimer();
+    this.saveQueued = false;
     const id = this.draft.id;
     const wasNew = this.draft.isNew;
     this.draft = null;
     this.errorMsg = '';
-    if (!wasNew) {
+    if (!wasNew || getCustomHolders().some(h => h.id == id)) {
       await deleteCustomHolder(id);
     }
     const remaining = getCustomHolders();
@@ -718,15 +777,19 @@ class ToolHolderDialog {
     }
 
     items.push(panel('', sectionLabelClass, 'Custom'));
-    if (this.draft && this.draft.isNew) {
+    const hasSavedDraft = this.draft != null && custom.some(h => h.id == this.draft!.id);
+    if (this.draft && !hasSavedDraft) {
       const label = this.draft.name.trim() || 'Untitled holder';
-      items.push(this.listRow(this.draft.id, `${label} *`));
+      items.push(this.listRow(this.draft.id, label));
     }
-    if (custom.length == 0 && !(this.draft && this.draft.isNew)) {
+    if (custom.length == 0 && !this.draft) {
       items.push(panel('', emptyHintClass, 'No custom holders yet'));
     } else {
       for (const h of custom) {
-        items.push(this.listRow(h.id, h.name));
+        const displayName = (this.draft && this.draft.id == h.id)
+            ? (this.draft.name.trim() || h.name)
+            : h.name;
+        items.push(this.listRow(h.id, displayName));
       }
     }
     const scrollTop = this.listPane.scrollTop;
@@ -764,18 +827,18 @@ class ToolHolderDialog {
         this.errorMsg = '';
         this.renderList();
         this.updateErrorBanner();
+        this.scheduleAutoSave();
       };
+      nameInput.onchange = () => this.flushAutoSave();
+      nameInput.onblur = () => this.flushAutoSave();
 
       const dupBtn = button('tool-holder-duplicate', 'Duplicate', 'Duplicate this holder', () => this.duplicateSelected());
       dupBtn.disabled = locked;
       const delBtn = button('tool-holder-delete', 'Delete', 'Delete this custom holder', () => { void this.deleteDraft(); });
       delBtn.classList.add(dangerBtnClass.name);
       delBtn.disabled = locked;
-      const saveBtn = button('tool-holder-save', 'Save', 'Save custom holder to tools.json', () => { void this.saveDraft(); });
-      saveBtn.classList.add(primaryBtnClass.name);
-      saveBtn.disabled = locked;
 
-      this.headerEl.replaceChildren(nameInput, dupBtn, delBtn, saveBtn);
+      this.headerEl.replaceChildren(nameInput, dupBtn, delBtn);
     } else {
       const h = getToolHolder(this.selectedId);
       if (!h) {
@@ -831,6 +894,7 @@ class ToolHolderDialog {
         this.renderInspector(toolEditingLocked());
         this.renderList();
         this.updateLivePreviewAndError();
+        this.flushAutoSave();
       };
     }
     const mountRow = panel('', inspectorRowClass, [
@@ -893,7 +957,10 @@ class ToolHolderDialog {
             this.errorMsg = '';
             this.renderList();
             this.updateLivePreviewAndError();
+            this.scheduleAutoSave();
           };
+          inp.onchange = () => this.flushAutoSave();
+          inp.onblur = () => this.flushAutoSave();
           form.append(lbl, inp);
         };
 
@@ -919,6 +986,7 @@ class ToolHolderDialog {
         finSel.onchange = () => {
           seg.finish = finSel.value as HolderFinish;
           this.updateLivePreviewAndError();
+          this.flushAutoSave();
         };
         form.append(finLbl, finSel);
       } else {
@@ -955,6 +1023,7 @@ class ToolHolderDialog {
           this.renderInspector(toolEditingLocked());
           this.renderList();
           this.updateLivePreviewAndError();
+          this.flushAutoSave();
         });
         addBtn.disabled = locked;
 
@@ -966,6 +1035,7 @@ class ToolHolderDialog {
           this.renderInspector(toolEditingLocked());
           this.renderList();
           this.updateLivePreviewAndError();
+          this.flushAutoSave();
         });
         rmBtn.classList.add(segRemoveBtnClass.name);
         rmBtn.disabled = locked || draft.body.length <= 1;
@@ -1242,11 +1312,11 @@ const previewDimClass = cssClass("toolHoldersPreviewDim", css`
 const inspectorClass = cssClass("toolHoldersInspector", css`
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
   border-radius: 6px;
-  padding: 12px;
+  padding: 10px;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
@@ -1257,7 +1327,7 @@ const inspectorRowClass = cssClass("toolHoldersInspectorRow", css`
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 10px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--row-sep);
 `)
 
@@ -1329,8 +1399,8 @@ const segPillSelectedClass = cssClass("toolHoldersSegPillSelected", css`
 const segCardClass = cssClass("toolHoldersSegCard", css`
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding-top: 10px;
+  gap: 8px;
+  padding-top: 8px;
   border-top: 1px solid var(--row-sep);
 `)
 
@@ -1360,7 +1430,7 @@ const segFormClass = cssClass("toolHoldersSegForm", css`
   display: grid;
   grid-template-columns: auto minmax(90px, 1fr);
   align-items: center;
-  gap: 7px 12px;
+  gap: 6px 12px;
   font-size: var(--text-small);
 `)
 
@@ -1372,7 +1442,7 @@ const fieldLabelClass = cssClass("toolHoldersFieldLabel", css`
 
 const fieldInputClass = cssClass("toolHoldersFieldInput", css`
   width: 100%;
-  height: 2.05em;
+  height: 1.9em;
   padding: 0 7px;
   background: var(--menu-bg);
   color: var(--text);
@@ -1385,7 +1455,7 @@ const fieldInputClass = cssClass("toolHoldersFieldInput", css`
 
 const fieldSelectClass = cssClass("toolHoldersFieldSelect", css`
   width: 100%;
-  height: 2.05em;
+  height: 1.9em;
   padding: 0 6px;
   background: var(--menu-bg);
   color: var(--text);
@@ -1407,7 +1477,7 @@ const segActionsClass = cssClass("toolHoldersSegActions", css`
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-top: 6px;
+  padding-top: 4px;
 `)
 
 cssClass("toolHoldersSegActions .btn", css`
