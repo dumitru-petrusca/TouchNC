@@ -325,7 +325,10 @@ export function sanitizeMachineProfile(raw: unknown): MachineCuttingProfile {
       const m = r.materials[i];
       if (!m || typeof m != 'object') continue;
       const mr = m as Record<string, unknown>;
-      const name = typeof mr.name == 'string' ? mr.name.trim().slice(0, 48) : '';
+      const rawName = typeof mr.name == 'string' ? mr.name.trim().slice(0, 48) : '';
+      const name = rawName == 'Aluminum 6061' ? 'Aluminum (6061)'
+          : rawName == 'Aluminum 7075' ? 'Aluminum (7075)'
+          : rawName;
       if (!name) continue;
       const rawId = typeof mr.id == 'string' && mr.id.trim() ? mr.id.trim().slice(0, 48) : slugifyMaterialId(name, [...seenIds]);
       const id = seenIds.has(rawId) ? slugifyMaterialId(name, [...seenIds]) : rawId;
