@@ -46,6 +46,8 @@ contextBridge.exposeInMainWorld('touchncCam', {
   // Move a verified STEP/plan pair ([R267]); the main process owns both native dialogs.
   createLocalJob: (req) => ipcRenderer.invoke('cam:create-local-job', req),
   removeLocalJob: (req) => ipcRenderer.invoke('cam:remove-local-job', req),
+  // Convert HEIC/HEIF photos to JPEG via macOS sips for holder photo import ([R269]).
+  convertImageToJpeg: (req) => ipcRenderer.invoke('cam:convert-image-jpeg', req),
   onFlushBeforeClose: (handler) => {
     flushBeforeClose = typeof handler == 'function' ? handler : undefined;
   },

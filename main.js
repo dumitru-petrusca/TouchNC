@@ -1,5 +1,8 @@
 import {app, BrowserWindow, dialog, ipcMain, shell, systemPreferences} from 'electron';
+import {execFile} from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs/promises';
+import os from 'os';
 import path from 'path';
 import {fileURLToPath, pathToFileURL} from 'url';
 import stepFile from './stepFile.cjs';
@@ -106,6 +109,40 @@ app.whenReady().then(() => {
   });
   handleFile('cam:create-local-job', moves.createLocalJob);
   handleFile('cam:remove-local-job', moves.removeLocalJob);
+
+  // Convert HEIC/HEIF photos to JPEG on macOS using /usr/bin/sips for tool holder photo import ([R269], [C3]).
+  const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
+  ipcMain.handle('cam:convert-image-jpeg', async (event, req) => {
+    if (!isCamFrame(event) || process.platform !== 'darwin' || !req || !req.bytes) {
+      return {ok: false};
+    }
+    const buf = Buffer.from(req.bytes);
+    if (buf.byteLength === 0 || buf.byteLength > MAX_IMAGE_BYTES) {
+      return {ok: false};
+    }
+    const extMatch = typeof req.ext === 'string' ? /^\.?([a-z0-9]{1,8})$/i.exec(req.ext.trim()) : null;
+    const ext = extMatch ? extMatch[1].toLowerCase() : 'heic';
+    const token = crypto.randomBytes(12).toString('hex');
+    const inPath = path.join(os.tmpdir(), `touchnc-photo-${token}.${ext}`);
+    const outPath = path.join(os.tmpdir(), `touchnc-photo-${token}.jpg`);
+    try {
+      await fs.writeFile(inPath, buf);
+      await new Promise((resolve, reject) => {
+        execFile('/usr/bin/sips', ['-s', 'format', 'jpeg', '-Z', '1536', inPath, '--out', outPath], {timeout: 15_000},
+            err => (err ? reject(err) : resolve(undefined)));
+      });
+      const outBuf = await fs.readFile(outPath);
+      if (outBuf.byteLength === 0) return {ok: false};
+      return {ok: true, base64: outBuf.toString('base64'), mimeType: 'image/jpeg'};
+    } catch {
+      return {ok: false};
+    } finally {
+      await Promise.all([
+        fs.rm(inPath, {force: true}).catch(() => {}),
+        fs.rm(outPath, {force: true}).catch(() => {}),
+      ]);
+    }
+  });
 
   // Persist last CAM STEP session (last.step, last.touchnc, last.json) in Electron userData so restarts
   // restore model + plan ([R120], [R143]).

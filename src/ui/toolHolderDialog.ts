@@ -3,6 +3,7 @@ import {button} from './button';
 import {css, cssClass} from './commonStyles';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {toolEditingLocked} from './toolAccess';
+import {preferences} from '../config/preferences';
 import {currentToMm, isInchMode, mmToCurrent, mmToDisplay} from '../machine/modal';
 import {connectionChannel, modalChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
 import {
@@ -13,6 +14,7 @@ import {
   PREDEFINED_HOLDERS, sanitizeHolderSegment, slugifyHolderId, splitCat40Flange, ToolHolder,
   withCat40Flange,
 } from '../machine/toolHolders';
+import {extractHolderFromPhoto, preparePhotoForGemini} from '../machine/holderFromPhoto';
 import {HolderPreviewTool, ToolHolderViewer3D} from './toolHolderViewer3d';
 
 export type {HolderPreviewTool};
@@ -291,11 +293,16 @@ class ToolHolderDialog {
   private readonly previewDimEl = panel('', previewDimClass);
   private readonly inspectorEl = panel('tool-holder-inspector', inspectorClass);
   private readonly previewTool?: HolderPreviewTool;
+  private readonly newBtn: HTMLButtonElement;
+  private readonly photoBtn: HTMLButtonElement;
+  private readonly photoInput: HTMLInputElement;
 
   private selectedId: string;
   private selectedSegIdx = 0;
   private draft: HolderDraft | null = null;
   private errorMsg = '';
+  private photoBusy = false;
+  private photoAbort: AbortController | null = null;
   private viewer3d: ToolHolderViewer3D | null = null;
   private viewer3dUnavailable = false;
   private pendingCameraReset = true;
@@ -316,9 +323,23 @@ class ToolHolderDialog {
     const workspace = panel('', workspaceClass, [this.previewWrap, this.inspectorEl]);
     this.detailPane.append(this.headerEl, this.errorEl, workspace);
 
-    const newBtn = button('tool-holder-new', '+ New', 'Create a new custom holder', () => this.createNew());
+    this.newBtn = button('tool-holder-new', '+ New', 'Create a new custom holder', () => this.createNew());
+    this.photoBtn = button('tool-holder-from-photo', 'Photo', 'Import custom holder from a side photo', () => this.requestPhotoImport());
+    this.photoInput = document.createElement('input');
+    this.photoInput.id = 'tool-holder-photo-input';
+    this.photoInput.type = 'file';
+    this.photoInput.accept = 'image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif';
+    this.photoInput.style.display = 'none';
+    this.photoInput.onchange = () => {
+      const file = this.photoInput.files?.[0];
+      this.photoInput.value = '';
+      if (file) {
+        void this.importFromPhoto(file);
+      }
+    };
+    const headerActions = panel('', listHeaderActionsClass, [this.photoBtn, this.newBtn, this.photoInput]);
     const listWrap = panel('tool-holders-list-pane', listPaneClass, [
-      panel('', listHeaderClass, [panel('', listTitleClass, 'Library'), newBtn]),
+      panel('', listHeaderClass, [panel('', listTitleClass, 'Library'), headerActions]),
       this.listPane,
     ]);
     const body = panel('tool-holders-body', bodyClass, [listWrap, this.detailPane]);
@@ -348,6 +369,9 @@ class ToolHolderDialog {
       body,
       actions: [dialogButton('tool-holders-close', 'Close', () => this.shell.close())],
       onClosed: () => {
+        this.photoAbort?.abort();
+        this.photoAbort = null;
+        this.photoBusy = false;
         connectionChannel.unregister(onUpdate);
         toolTableChannel.unregister(onUpdate);
         modalChannel.unregister(onModal);
@@ -465,6 +489,73 @@ class ToolHolderDialog {
     this.render();
   }
 
+  private requestPhotoImport() {
+    if (toolEditingLocked() || this.photoBusy) return;
+    if (!preferences.geminiApiKey()) {
+      this.errorMsg = 'Add a Gemini API key in Preferences to import a holder from a photo.';
+      this.updateErrorBanner();
+      return;
+    }
+    this.errorMsg = '';
+    this.updateErrorBanner();
+    this.photoInput.click();
+  }
+
+  private async importFromPhoto(file: File) {
+    if (toolEditingLocked() || this.photoBusy) return;
+    const apiKey = preferences.geminiApiKey();
+    if (!apiKey) {
+      this.errorMsg = 'Add a Gemini API key in Preferences to import a holder from a photo.';
+      this.updateErrorBanner();
+      return;
+    }
+    this.photoBusy = true;
+    this.errorMsg = '';
+    this.photoAbort?.abort();
+    const controller = new AbortController();
+    this.photoAbort = controller;
+    this.render();
+    try {
+      const {base64, mimeType} = await preparePhotoForGemini(file);
+      if (controller.signal.aborted) return;
+      const extracted = await extractHolderFromPhoto({
+        base64,
+        mimeType,
+        apiKey,
+        model: preferences.geminiModel(),
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      const existingIds = getToolHolders().map(h => h.id);
+      const id = slugifyHolderId(extracted.name, existingIds);
+      this.selectedId = id;
+      this.selectedSegIdx = 0;
+      this.pendingCameraReset = true;
+      this.errorMsg = '';
+      this.draft = {
+        id,
+        name: extracted.name,
+        style: extracted.style ?? 'custom',
+        isNew: true,
+        cat40: extracted.cat40,
+        body: extracted.segments.map(toDraftSegment),
+      };
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof Error && err.name == 'AbortError')) {
+        return;
+      }
+      this.errorMsg = err instanceof Error ? err.message : String(err);
+    } finally {
+      if (this.photoAbort === controller) {
+        this.photoAbort = null;
+        this.photoBusy = false;
+        if (!controller.signal.aborted) {
+          this.render();
+        }
+      }
+    }
+  }
+
   private duplicateSelected() {
     if (toolEditingLocked()) return;
     let sourceName = 'Custom holder';
@@ -559,8 +650,9 @@ class ToolHolderDialog {
 
   private render() {
     const locked = toolEditingLocked();
-    const newBtn = document.getElementById('tool-holder-new') as HTMLButtonElement | null;
-    if (newBtn) newBtn.disabled = locked;
+    this.newBtn.disabled = locked;
+    this.photoBtn.disabled = locked || this.photoBusy;
+    this.photoBtn.textContent = this.photoBusy ? 'Analyzing\u2026' : 'Photo';
     this.renderList();
     this.renderHeader(locked);
     this.renderInspector(locked);
@@ -908,6 +1000,12 @@ const listHeaderClass = cssClass("toolHoldersListHeader", css`
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+`)
+
+const listHeaderActionsClass = cssClass("toolHoldersListHeaderActions", css`
+  display: flex;
+  align-items: center;
+  gap: 4px;
 `)
 
 const listTitleClass = cssClass("toolHoldersListTitle", css`

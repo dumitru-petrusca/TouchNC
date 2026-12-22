@@ -796,7 +796,7 @@ describe('Tools page', () => {
 
       processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
       for (const id of [
-        '#tool-holder-new', '#tool-holder-name', '#tool-holder-duplicate', '#tool-holder-delete',
+        '#tool-holder-new', '#tool-holder-from-photo', '#tool-holder-name', '#tool-holder-duplicate', '#tool-holder-delete',
         '#tool-holder-save', '#tool-holder-cat40', '#tool-holder-seg-height', '#tool-holder-seg-bottom',
         '#tool-holder-seg-top', '#tool-holder-seg-finish', '#tool-holder-add-segment', '#tool-holder-remove-segment',
       ]) {
@@ -837,6 +837,129 @@ describe('Tools page', () => {
       expect(list.scrollTop).toBe(180);
 
       closeModal('');
+    });
+
+    test('[E229] [R269] Import from photo checks API key, loads editable CAT40 draft from Gemini response, saves to tools.json, and disables on ProgramLocked', async () => {
+      for (const h of getCustomHolders()) await deleteCustomHolder(h.id);
+      const apiKeySpy = jest.spyOn(preferences, 'geminiApiKey').mockReturnValue('');
+      const modelSpy = jest.spyOn(preferences, 'geminiModel').mockReturnValue('gemini-4-hydrogen');
+      const origFetch = globalThis.fetch;
+
+      reportTool(1);
+      build();
+      document.getElementById('tools-tab-geometry')!.click();
+      document.getElementById('tool-holders-open')!.click();
+
+      try {
+        const dlg = document.getElementById('tool-holders-dialog')!;
+        const photoBtn = dlg.querySelector('#tool-holder-from-photo') as HTMLButtonElement;
+        const photoInput = dlg.querySelector('#tool-holder-photo-input') as HTMLInputElement;
+        const errorEl = dlg.querySelector('#tool-holder-error') as HTMLElement;
+        expect(photoBtn).not.toBeNull();
+        expect(photoInput).not.toBeNull();
+
+        // Missing API key shows error in #tool-holder-error without opening file picker
+        const clickSpy = jest.spyOn(photoInput, 'click');
+        photoBtn.click();
+        expect(clickSpy).not.toHaveBeenCalled();
+        expect(errorEl.textContent).toBe('Add a Gemini API key in Preferences to import a holder from a photo.');
+        expect(errorEl.style.display).toBe('block');
+
+        // Configure API key -> clicking Photo opens file picker
+        apiKeySpy.mockReturnValue('AIzaPhotoKey123');
+        clickSpy.mockImplementation(() => {});
+        photoBtn.click();
+        expect(clickSpy).toHaveBeenCalledTimes(1);
+
+        // Choose a photo file -> deferred mocked Gemini response shows Analyzing… then populates unsaved draft
+        let resolveFetch!: (val: any) => void;
+        globalThis.fetch = jest.fn(() => new Promise(res => { resolveFetch = res; })) as any;
+
+        const photoFile = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], 'er16A.jpg', {type: 'image/jpeg'});
+        Object.defineProperty(photoInput, 'files', {configurable: true, value: [photoFile]});
+        photoInput.dispatchEvent(new Event('change'));
+        await flush();
+
+        expect(photoBtn.disabled).toBe(true);
+        expect(photoBtn.textContent).toBe('Analyzing\u2026');
+        expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+
+        resolveFetch({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            id: 'int_photo_1',
+            status: 'completed',
+            steps: [{
+              type: 'model_output',
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  name: 'CAT40 ER16A',
+                  cat40: true,
+                  style: 'collet',
+                  segments: [
+                    {heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut'},
+                    {heightMm: 6, bottomDiameterMm: 24, topDiameterMm: 24, finish: 'dark'},
+                    {heightMm: 28, bottomDiameterMm: 32, topDiameterMm: 44.45, finish: 'steel'},
+                  ],
+                }),
+              }],
+            }],
+          }),
+        });
+        await flush();
+        await flush();
+
+        // Draft opened directly into interactive editor with CAT40 enabled & 3 body segments
+        expect(photoBtn.disabled).toBe(false);
+        expect(photoBtn.textContent).toBe('Photo');
+        expect(errorEl.textContent).toBe('');
+        expect((dlg.querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('CAT40 ER16A');
+        expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).textContent).toBe('CAT40');
+        expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(3);
+        expect((dlg.querySelector('#tool-holder-seg-height') as HTMLInputElement).value).toBe('18');
+        expect((dlg.querySelector('#tool-holder-seg-bottom') as HTMLInputElement).value).toBe('28');
+        expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length)
+            .toBe(3 + CAT40_FLANGE_SEGMENTS.length);
+        // Not persisted yet until Save
+        expect(getCustomHolders().some(h => h.name == 'CAT40 ER16A')).toBe(false);
+
+        // Save persists to tools.json with CAT40 flange
+        (dlg.querySelector('#tool-holder-save') as HTMLButtonElement).click();
+        await flush();
+        const saved = getCustomHolders().find(h => h.name == 'CAT40 ER16A');
+        expect(saved).toBeDefined();
+        expect(hasCat40Flange(saved!.segments)).toBe(true);
+        expect(saved!.segments).toHaveLength(3 + CAT40_FLANGE_SEGMENTS.length);
+        expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"CAT40 ER16A"'));
+
+        // ProgramLocked disables #tool-holder-from-photo
+        processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
+        expect(photoBtn.disabled).toBe(true);
+        processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+        expect(photoBtn.disabled).toBe(false);
+
+        // Gemini error displays redacted error in #tool-holder-error and restores button state
+        globalThis.fetch = jest.fn(async () => ({
+          ok: false,
+          status: 500,
+          json: async () => ({error: {message: 'Backend failure for AIzaPhotoKey123'}}),
+        })) as any;
+        Object.defineProperty(photoInput, 'files', {configurable: true, value: [photoFile]});
+        photoInput.dispatchEvent(new Event('change'));
+        await flush();
+        await flush();
+        expect(photoBtn.disabled).toBe(false);
+        expect(photoBtn.textContent).toBe('Photo');
+        expect(errorEl.textContent).toBe('Backend failure for [REDACTED]');
+        expect(errorEl.style.display).toBe('block');
+      } finally {
+        globalThis.fetch = origFetch;
+        apiKeySpy.mockRestore();
+        modelSpy.mockRestore();
+        closeModal('');
+      }
     });
   });
 });

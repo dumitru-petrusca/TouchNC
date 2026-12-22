@@ -110,7 +110,10 @@
     only bytes equal to the file as read apart from the edit block. For [R267], `createLocalJob`
     (`cam:create-local-job`) uses a native folder picker, exclusively creates and verifies the STEP
     and plan, then grants the new STEP. `removeLocalJob` (`cam:remove-local-job`) requires native
-    confirmation and checks granted source paths and original content before deletion. No general
+    confirmation and checks granted source paths and original content before deletion.
+    `convertImageToJpeg` (`cam:convert-image-jpeg`, [R269]) converts HEIC/HEIF photo bytes to
+    ≤1536 px JPEG via macOS `/usr/bin/sips` using temporary files in `os.tmpdir()` cleaned up in
+    `finally` (returning `{ok: false}` on non-macOS or error). No general
     file-write or delete IPC is exposed. A registered path survives in the session metadata, with
     the STEP file's last known content hash and pending save (`stepKnown`, `stepPending`, [R252])
     (`cam:save-session` keeps a local `sourcePath` and `planPath` only when registered;
@@ -137,7 +140,8 @@
     `Content-Type: application/json` and `x-goog-api-key: <Gemini API Key>`.
   - Request fields: `model`, `system_instruction`, `tools` (`type: "function"` declarations),
     `generation_config` (`thinking_level` from `Gemini Thinking`, default `"medium"`), optional
-    `previous_interaction_id`, and `input` (user text or array of `function_result` steps matching
+    `previous_interaction_id`, and `input` (user text, `[text, image]` content blocks for holder
+    photo import [R269], or array of `function_result` steps matching
     `call_id` and `name`, supporting `text` and PNG `image` content blocks).
   - Response fields: `id`, `status`, and `steps` (`function_call`, `model_output`, `thought`).
   - Errors: non-2xx JSON `{ error: { message } }` or network/abort errors are surfaced in [U66] with
