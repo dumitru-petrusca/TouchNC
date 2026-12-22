@@ -54,7 +54,6 @@ export interface ToolHolderSceneOptions {
   resetCamera?: boolean;
 }
 
-const CANVAS_BG_COLOR = 0x161c24;
 const SELECT_EMISSIVE = new THREE.Color(0x061b2e);
 const SELECT_OUTLINE_COLOR = 0x4dc3ff;
 const PICK_DRAG_THRESHOLD_PX = 5;
@@ -100,7 +99,8 @@ export class ToolHolderViewer3D {
     this.onSelectSegment = options.onSelectSegment;
 
     // Throws cleanly when WebGL is unavailable (e.g. jsdom or software-disabled environments).
-    this.renderer = new THREE.WebGLRenderer({antialias: true, alpha: false});
+    // Transparent canvas so `.toolHoldersPreview`'s `var(--viewer-bg)` shines through in Light and Dark themes.
+    this.renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.canvas = this.renderer.domElement;
     this.canvas.style.display = 'block';
@@ -109,8 +109,6 @@ export class ToolHolderViewer3D {
     this.canvas.style.touchAction = 'none';
     this.canvas.style.cursor = 'grab';
     container.appendChild(this.canvas);
-
-    this.scene.background = new THREE.Color(CANVAS_BG_COLOR);
 
     const w = container.clientWidth || 300;
     const h = container.clientHeight || 300;

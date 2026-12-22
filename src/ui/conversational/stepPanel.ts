@@ -1,7 +1,8 @@
 import {camFileMenu} from './camFileMenu';
 import {createJob, LocalJobBridge, removeOriginalJob} from './camJobMove';
-import {panel} from '../ui';
+import {panel, trackInputFocus} from '../ui';
 import {button} from '../button';
+import {beep} from '../feedback';
 import {Icon, svgIcon} from '../icons';
 import {css, cssClass, setToggled} from '../commonStyles';
 import {isInchMode} from '../../machine/modal';
@@ -446,7 +447,7 @@ export class StepPanel {
       openPrefsBtn,
     ]);
 
-    this.chatInput = document.createElement('textarea');
+    this.chatInput = trackInputFocus(document.createElement('textarea'));
     this.chatInput.id = 'cam-chat-input';
     this.chatInput.rows = 2;
     this.chatInput.placeholder = this.chatPlaceholder;
@@ -1852,6 +1853,7 @@ export class StepPanel {
         ? ([d.reason, d.note].filter(Boolean).join(' \u00b7 ') || 'Click for verification details')
         : 'Not verified yet \u2014 click for details';
     badge.onclick = ev => {
+      beep();
       ev.stopPropagation();
       this.openVerifyDialog(op, num, d);
     };
@@ -2311,7 +2313,7 @@ export class StepPanel {
       const label = formatEditFaces(editable.faceIds).toLowerCase();
       const editBtn = button('step-face-edit', 'Edit', editable.kind == 'move'
           ? `Move ${label} along its normal (stored in the STEP file)`
-          : `Change the diameter of ${label} (stored in the STEP file)`, () => this.openEditNumpad(faceId), '', miniBtnClass);
+          : `Change the diameter of ${label} (stored in the STEP file)`, () => this.openEditNumpad(faceId), '', miniBtnClass.plus(miniTextBtnClass));
       editBtn.disabled = this.editsBusy || this.loading || machineLocked();
       header.push(editBtn);
     }
@@ -2526,7 +2528,10 @@ export class StepPanel {
       b.className = active ? `${stockSegPillClass.name} ${stockSegPillActiveClass.name}` : stockSegPillClass.name;
       b.setAttribute('aria-pressed', String(active));
       setToggled(b, active);
-      b.onclick = onClick;
+      b.onclick = () => {
+        beep();
+        onClick();
+      };
       return b;
     };
 
@@ -2582,6 +2587,7 @@ export class StepPanel {
     tiltBtn.setAttribute('aria-pressed', String(tiltValue != 0));
     setToggled(tiltBtn, tiltValue != 0);
     tiltBtn.onclick = () => {
+      beep();
       new Numpad(NumpadType.FLOAT, () => String(tiltValue), s => {
         const v = Number(s);
         if (!Number.isFinite(v) || Math.abs(v) > MAX_TILT_DEG) return;  // refused: -45..45 ([R179])
@@ -2651,11 +2657,14 @@ export class StepPanel {
         dot.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="8" y1="2.5" x2="8" y2="13.5"/><line x1="2.5" y1="8" x2="13.5" y2="8"/></svg>';
       }
       b.append(sr, dot);
-      b.onclick = () => this.mutateActiveSetup(s => {
-        s.originXY = xy;
-        delete s.originRefs;
-        clearSetupReview(s, 'origin');
-      });
+      b.onclick = () => {
+        beep();
+        this.mutateActiveSetup(s => {
+          s.originXY = xy;
+          delete s.originRefs;
+          clearSetupReview(s, 'origin');
+        });
+      };
       return b;
     };
 
@@ -2822,7 +2831,10 @@ export class StepPanel {
       lbl.className = stockShapeLabelClass.name;
       lbl.textContent = label;
       btn.append(iconWrap, lbl);
-      btn.onclick = onClick;
+      btn.onclick = () => {
+        beep();
+        onClick();
+      };
       return btn;
     };
 
@@ -2860,7 +2872,10 @@ export class StepPanel {
       b.className = active ? `${stockSegPillClass.name} ${stockSegPillActiveClass.name}` : stockSegPillClass.name;
       b.setAttribute('aria-pressed', String(active));
       setToggled(b, active);
-      b.onclick = onClick;
+      b.onclick = () => {
+        beep();
+        onClick();
+      };
       return b;
     };
 
@@ -2897,6 +2912,7 @@ export class StepPanel {
       valEl.textContent = `${toDisp(mmVal)} ${unit}`;
       btn.append(lblEl, valEl);
       btn.onclick = () => {
+        beep();
         new Numpad(NumpadType.FLOAT, () => String(toDisp(mmVal)), v => {
           const raw = Number(v.trim());
           if (!Number.isFinite(raw)) return;
@@ -3093,7 +3109,10 @@ export class StepPanel {
       lbl.className = stockShapeLabelClass.name;
       lbl.textContent = label;
       btn.append(iconWrap, lbl);
-      btn.onclick = onClick;
+      btn.onclick = () => {
+        beep();
+        onClick();
+      };
       return btn;
     };
 
@@ -3106,7 +3125,10 @@ export class StepPanel {
       b.className = active ? `${stockSegPillClass.name} ${stockSegPillActiveClass.name}` : stockSegPillClass.name;
       b.setAttribute('aria-pressed', String(active));
       setToggled(b, active);
-      b.onclick = onClick;
+      b.onclick = () => {
+        beep();
+        onClick();
+      };
       return b;
     };
 
@@ -3130,6 +3152,7 @@ export class StepPanel {
       valEl.textContent = mmVal != undefined ? `${toDisp(mmVal)} ${unit}` : (opts.placeholder ?? '\u2014');
       btn.append(lblEl, valEl);
       btn.onclick = () => {
+        beep();
         new Numpad(NumpadType.FLOAT, () => mmVal != undefined ? String(toDisp(mmVal)) : '', v => {
           const trimmed = v.trim();
           if (opts.allowEmpty && (trimmed == '' || Number(trimmed) === 0)) {
@@ -3421,7 +3444,7 @@ export class StepPanel {
         ]),
       );
     } else if (curHolding?.kind == 'other') {
-      const noteInput = document.createElement('input');
+      const noteInput = trackInputFocus(document.createElement('input'));
       noteInput.id = 'cam-holding-other-note';
       noteInput.type = 'text';
       noteInput.maxLength = 200;
@@ -4694,8 +4717,6 @@ cssClass("camFileBar .btn", css`
 `)
 
 const openPrimaryBtnClass = cssClass("stepOpenPrimary", css`
-  height: 38px;
-  font-size: 1.65rem;
   font-weight: 600;
   background-color: #2f74d0;
   color: white;
@@ -4703,8 +4724,6 @@ const openPrimaryBtnClass = cssClass("stepOpenPrimary", css`
 `)
 
 const openActionBtnClass = cssClass("stepOpenAction", css`
-  height: 38px;
-  font-size: 1.65rem;
   padding: 0 8px;
 `)
 
@@ -4738,10 +4757,6 @@ cssClass("camFileBar .camSimulateBtn", css`
 
 cssClass("camFileBar .camVerifyBtn", css`
   width: 125px;
-`)
-
-cssClass("camFileBar .camGenerateBtn", css`
-  width: 225px;
 `)
 
 
@@ -4895,13 +4910,20 @@ const miniBtnClass = cssClass("stepMiniBtn", css`
   line-height: 1;
 `)
 
+const miniTextBtnClass = cssClass("stepMiniTextBtn", css`
+  width: auto;
+  padding: 0 8px;
+  font-size: 1.45rem;
+  white-space: nowrap;
+`)
+
 const editsBadgeClass = cssClass("stepEditsBadge", css`
   display: inline-block;
   margin-left: 8px;
   padding: 1px 8px;
   border-radius: 10px;
   font-size: 0.8em;
-  background: var(--accent, #2196f3);
+  background: var(--accent);
   color: #fff;
   vertical-align: middle;
 `);
@@ -5130,7 +5152,7 @@ cssClass("camMd th, .camMd td", css`
 `)
 
 cssClass("camMd a", css`
-  color: #5ba4f5;
+  color: var(--accent-text);
 `)
 
 const chatErrorTextClass = cssClass("camChatErrorText", css`
@@ -5286,32 +5308,14 @@ const planListClass = cssClass("camPlanList", css`
   gap: 6px;
 `)
 
-const planFooterClass = cssClass("camPlanFooter", css`
-  flex-shrink: 0;
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 6px;
-  padding-top: 4px;
-  border-top: 1px solid var(--row-sep);
-`)
-
-const planFooterTwoClass = cssClass("camPlanFooterTwo", css`
-  flex-shrink: 0;
-  display: grid;
-  grid-template-columns: 1.4fr 1fr;
-  gap: 6px;
-  padding-top: 4px;
-  border-top: 1px solid var(--row-sep);
-`)
-
 const planStatusErrorClass = cssClass("camPlanStatusError", css`
   flex-shrink: 0;
   padding: 6px 8px;
   border-radius: 5px;
   font-size: 1.3rem;
-  color: #fecaca;
-  background: rgba(185, 28, 28, 0.25);
-  border: 1px solid rgba(239, 68, 68, 0.55);
+  color: var(--msg-error);
+  background: rgba(185, 28, 28, 0.14);
+  border: 1px solid rgba(220, 38, 38, 0.45);
 `)
 
 const planStatusInfoClass = cssClass("camPlanStatusInfo", css`
@@ -5319,8 +5323,8 @@ const planStatusInfoClass = cssClass("camPlanStatusInfo", css`
   padding: 6px 8px;
   border-radius: 5px;
   font-size: 1.3rem;
-  color: #bbf7d0;
-  background: rgba(21, 128, 61, 0.2);
+  color: var(--msg-info);
+  background: rgba(21, 128, 61, 0.14);
   border: 1px solid rgba(34, 197, 94, 0.45);
 `)
 
@@ -5424,7 +5428,7 @@ const verifyDialogHeadClass = cssClass("camVerifyDialogHead", css`
 `)
 
 const verifyDialogReasonClass = cssClass("camVerifyDialogReason", css`
-  color: var(--fg);
+  color: var(--text);
   font-weight: 600;
 `)
 
@@ -5436,7 +5440,7 @@ const verifyDialogGridClass = cssClass("camVerifyDialogGrid", css`
 `)
 
 const verifyDialogValueClass = cssClass("camVerifyDialogValue", css`
-  color: var(--fg);
+  color: var(--text);
   word-break: break-word;
 `)
 
@@ -5450,7 +5454,7 @@ const verifyDialogSubheadClass = cssClass("camVerifyDialogSubhead", css`
 `)
 
 const verifyDialogLineClass = cssClass("camVerifyDialogLine", css`
-  color: var(--fg);
+  color: var(--text);
   font-size: 1.25rem;
   font-variant-numeric: tabular-nums;
 `)
@@ -5556,13 +5560,13 @@ const missingToolsBarClass = cssClass("camMissingToolsBar", css`
   gap: 8px;
   padding: 6px 10px;
   border-radius: 5px;
-  background: rgba(185, 28, 28, 0.2);
-  border: 1px solid rgba(239, 68, 68, 0.5);
+  background: rgba(185, 28, 28, 0.14);
+  border: 1px solid rgba(220, 38, 38, 0.45);
 `)
 
 const missingToolsTextClass = cssClass("camMissingToolsText", css`
   font-size: 1.3rem;
-  color: #fecaca;
+  color: var(--msg-error);
   text-align: left;
   flex: 1 1 auto;
 `)
@@ -5587,7 +5591,7 @@ const toolMatchWarnRowClass = cssClass("camToolMatchWarnRow", css`
   border-radius: 5px;
   background: rgba(245, 158, 11, 0.14);
   border: 1px solid rgba(245, 158, 11, 0.45);
-  color: #fde68a;
+  color: var(--msg-warning);
   font-size: 1.35rem;
 `)
 
@@ -5598,13 +5602,13 @@ const toolMatchMissingRowClass = cssClass("camToolMatchMissingRow", css`
   gap: 8px;
   padding: 8px 10px;
   border-radius: 5px;
-  background: rgba(185, 28, 28, 0.18);
-  border: 1px solid rgba(239, 68, 68, 0.45);
+  background: rgba(185, 28, 28, 0.14);
+  border: 1px solid rgba(220, 38, 38, 0.45);
 `)
 
 const toolMatchRowTextClass = cssClass("camToolMatchRowText", css`
   font-size: 1.35rem;
-  color: #fecaca;
+  color: var(--msg-error);
 `)
 
 const toolMatchActionsClass = cssClass("camToolMatchActions", css`
@@ -5732,32 +5736,6 @@ const stockDialogModalClass = cssClass("camStockDialogModal", css`
 cssClass("camStockDialogModal[style*='block']", css`
   display: flex !important;
   flex-direction: column;
-`)
-
-const setupListClass = cssClass("camSetupList", css`
-  flex: 1 1 0;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-`)
-
-const setupPickerRowClass = cssClass("camSetupPickerRow", css`
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 5px;
-  align-items: center;
-`)
-
-const setupSelectClass = cssClass("camSetupSelect", css`
-  height: 32px;
-  padding: 0 8px;
-  border-radius: 5px;
-  border: 1px solid var(--border);
-  background: var(--input-bg, var(--card-bg));
-  color: var(--text);
-  font-size: 1.4rem;
 `)
 
 const setupSmallBtnClass = cssClass("camSetupSmallBtn", css`
@@ -5936,29 +5914,6 @@ const setupZLockedClass = cssClass("camSetupZLocked", css`
   text-align: left;
 `)
 
-const setupFields2Class = cssClass("camSetupFields2", css`
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-`)
-
-const setupFields3Class = cssClass("camSetupFields3", css`
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-`)
-
-const setupFieldClass = cssClass("camSetupField", css`
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-`)
-
-const setupFieldLabelClass = cssClass("camSetupFieldLabel", css`
-  font-size: 1.2rem;
-  color: var(--muted);
-`)
-
 const stockSheetDialogClass = cssClass("camStockSheetDialog", css`
   width: min(92vw, 440px);
   margin: auto;
@@ -6011,8 +5966,8 @@ const stockHeaderTitleClass = cssClass("camStockHeaderTitle", css`
 const stockSizeBadgeClass = cssClass("camStockSizeBadge", css`
   padding: 5px 11px;
   border-radius: 999px;
-  background: rgba(47, 116, 208, 0.16);
-  color: #6db3ff;
+  background: rgba(47, 116, 208, 0.14);
+  color: var(--accent-text);
   font-size: 1.45rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -6220,23 +6175,6 @@ const stockDimValueClass = cssClass("camStockDimValue", css`
   font-variant-numeric: tabular-nums;
   color: var(--text);
   white-space: nowrap;
-`)
-
-const setupNumInputClass = cssClass("camSetupNumInput", css`
-  width: 100%;
-  box-sizing: border-box;
-  height: 40px;
-  padding: 0 10px;
-  border-radius: 6px;
-  border: none;
-  background: var(--card-bg);
-  color: var(--text);
-  font-size: 1.55rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  cursor: pointer;
-  touch-action: manipulation;
 `)
 
 /** Bottom (work Z) of the drawn starting stock: the in-process solid's lowest point, else the placed stock's ([R191]). */

@@ -912,5 +912,17 @@ describe('Tools page', () => {
       expect(previewSvg.querySelector('polygon[fill="url(#th-grad-flute)"]')).not.toBeNull();
       closeModal('');
     });
+
+    test('uses theme-aware CSS variables for active sub-tabs and holder preview box', () => {
+      const {registerClasses} = require('./commonStyles');
+      registerClasses();
+      const cssText = document.getElementById('touchnc-styles')!.textContent!;
+      expect(cssText).not.toContain('--btn-on-fg');
+      expect(cssText).toContain('.toolsSubTabActive {');
+      expect(cssText).toContain('color: var(--btn-text);');
+      expect(cssText).not.toContain('#161c24');
+      expect(cssText).not.toContain('#9aa7b8');
+      expect(cssText).not.toContain('#d6e1ed');
+    });
   });
 });

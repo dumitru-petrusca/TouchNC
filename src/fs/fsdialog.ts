@@ -1,4 +1,4 @@
-import {panel} from '../ui/ui';
+import {panel, trackInputFocus} from '../ui/ui';
 import {btnIcon, button, labelledButton} from '../ui/button';
 import {Icon, svgIcon} from '../ui/icons';
 import {setToggled} from '../ui/commonStyles';
@@ -73,7 +73,7 @@ export class FSDialog {
     this.upBtn.disabled = true;
     this.breadcrumbsEl = panel('file-path', breadcrumbsClass, '/');
 
-    this.searchInput = document.createElement('input');
+    this.searchInput = trackInputFocus(document.createElement('input'));
     this.searchInput.id = 'fs-search';
     this.searchInput.type = 'text';
     this.searchInput.placeholder = pickFolder ? 'Filter folders\u2026' : 'Filter files\u2026';

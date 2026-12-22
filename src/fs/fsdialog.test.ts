@@ -1,6 +1,7 @@
 import {FSFile, FSType} from './fs';
 import {FSDialog, sortFiles} from './fsdialog';
 import {closeModal} from '../dialog/modaldlg';
+import * as ui from '../ui/ui';
 
 describe('FSDialog', () => {
   const origFetch = globalThis.fetch;
@@ -56,12 +57,16 @@ describe('FSDialog', () => {
     expect(document.querySelectorAll('.fsFileRow').length).toBe(26);
     expect(document.getElementById('fs-count')!.textContent).toBe('26 items');
 
-    // Filter down to part-2*
+    // Filter down to part-2* and verify search input tracks focus for keyboard jog guard
     const search = document.getElementById('fs-search') as HTMLInputElement;
+    search.focus();
+    expect(ui.isInputFocused).toBe(true);
     search.value = 'part-20';
     search.dispatchEvent(new Event('input'));
     expect(document.querySelectorAll('.fsFileRow').length).toBe(1);
     expect(document.getElementById('fs-count')!.textContent).toBe('1 of 26');
+    search.blur();
+    expect(ui.isInputFocused).toBe(false);
 
     // Clear filter
     document.getElementById('fs-search-clear')!.click();

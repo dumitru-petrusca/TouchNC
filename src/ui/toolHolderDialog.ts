@@ -1,5 +1,6 @@
-import {panel} from './ui';
+import {panel, trackInputFocus} from './ui';
 import {button} from './button';
+import {beep} from './feedback';
 import {css, cssClass} from './commonStyles';
 import {Numpad, NumpadType} from './numpad';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
@@ -808,14 +809,17 @@ class ToolHolderDialog {
     nameEl.className = listRowNameClass.name;
     nameEl.textContent = name;
     row.append(nameEl);
-    row.onclick = () => this.selectHolder(id);
+    row.onclick = () => {
+      beep();
+      this.selectHolder(id);
+    };
     return row;
   }
 
   private renderHeader(locked: boolean) {
     if (this.draft) {
       const draft = this.draft;
-      const nameInput = document.createElement('input');
+      const nameInput = trackInputFocus(document.createElement('input'));
       nameInput.id = 'tool-holder-name';
       nameInput.type = 'text';
       nameInput.className = nameInputClass.name;
@@ -889,6 +893,7 @@ class ToolHolderDialog {
     if (isCustom) {
       cat40Btn.onclick = () => {
         if (toolEditingLocked() || !this.draft) return;
+        beep();
         this.draft.cat40 = !this.draft.cat40;
         this.errorMsg = '';
         this.renderInspector(toolEditingLocked());
@@ -914,7 +919,10 @@ class ToolHolderDialog {
       pill.setAttribute('aria-pressed', String(i == this.selectedSegIdx));
       pill.textContent = String(i + 1);
       pill.title = i == 0 ? 'Segment 1 (Nose)' : `Segment ${i + 1}`;
-      pill.onclick = () => this.selectSegment(i);
+      pill.onclick = () => {
+        beep();
+        this.selectSegment(i);
+      };
       pillsRow.appendChild(pill);
     }
     children.push(pillsRow);
@@ -941,6 +949,7 @@ class ToolHolderDialog {
           btn.disabled = locked;
           btn.onclick = () => {
             if (toolEditingLocked() || !this.draft) return;
+            beep();
             new Numpad(NumpadType.FLOAT, () => seg[field], raw => {
               if (toolEditingLocked() || !this.draft) return;
               const trimmed = raw.trim();
@@ -1244,9 +1253,9 @@ const errorClass = cssClass("toolHoldersError", css`
   display: none;
   padding: 6px 10px;
   border-radius: 4px;
-  background: rgba(201, 55, 55, 0.16);
+  background: rgba(201, 55, 55, 0.14);
   border: 1px solid #c93737;
-  color: #e05a5a;
+  color: var(--msg-error);
   font-size: 0.9em;
   text-align: left;
 `)
@@ -1262,7 +1271,7 @@ const workspaceClass = cssClass("toolHoldersWorkspace", css`
 const previewWrapClass = cssClass("toolHoldersPreview", css`
   display: flex;
   flex-direction: column;
-  background: #161c24;
+  background: var(--viewer-bg);
   border: 1px solid var(--card-border);
   border-radius: 6px;
   min-height: 0;
@@ -1289,15 +1298,15 @@ const previewCaptionClass = cssClass("toolHoldersPreviewCaption", css`
   align-items: center;
   justify-content: center;
   padding: 5px 10px;
-  background: rgba(0, 0, 0, 0.28);
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  background: var(--card-header);
+  border-top: 1px solid var(--row-sep);
   font-size: 0.82em;
-  color: #9aa7b8;
+  color: var(--muted);
 `)
 
 const previewDimClass = cssClass("toolHoldersPreviewDim", css`
   font-weight: 600;
-  color: #d6e1ed;
+  color: var(--text);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 `)
@@ -1347,9 +1356,9 @@ const cat40ToggleClass = cssClass("toolHoldersCat40Toggle", css`
 `)
 
 const cat40ToggleOnClass = cssClass("toolHoldersCat40ToggleOn", css`
-  border-color: #2f74d0;
-  background: rgba(47, 116, 208, 0.22);
-  color: #5ca7ff;
+  border-color: var(--accent);
+  background: rgba(47, 116, 208, 0.18);
+  color: var(--accent-text);
 `)
 
 cssClass("toolHoldersCat40Toggle:disabled", css`

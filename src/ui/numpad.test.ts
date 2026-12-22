@@ -4,6 +4,7 @@ import './button';
 
 import {numpadButton, Numpad, NumpadType, openCalculator} from './numpad';
 import {closeModal, getActiveModal} from '../dialog/modaldlg';
+import * as feedback from './feedback';
 
 function wrap(): HTMLElement {
   const w = document.getElementById('numWrap');
@@ -540,5 +541,18 @@ describe('numpadButton', () => {
     b.innerText = '7.5'; // jsdom has no layout-aware innerText; make sure the getter reads it
     b.click();
     expect(display()).toBe('7.5');
+  });
+
+  test('[P6] plays feedback beep on click and supports explicit value getter', () => {
+    const beepSpy = jest.spyOn(feedback, 'beep').mockImplementation(() => {});
+    const set = jest.fn();
+    const b = numpadButton('min', 'Min', 'Min 4.25', NumpadType.FLOAT, set, () => '4.25');
+    b.click();
+    expect(beepSpy).toHaveBeenCalledTimes(1);
+    expect(display()).toBe('4.25');
+    click('9', 'Set');
+    expect(set).toHaveBeenCalledWith('9');
+    expect(b.textContent).toBe('Min 4.25');
+    beepSpy.mockRestore();
   });
 });

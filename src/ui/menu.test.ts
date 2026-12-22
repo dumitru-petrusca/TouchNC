@@ -2,6 +2,7 @@ import './ui';
 import './icons';
 import {setProgramRunning} from './ui';
 import {createMenu, menuItem, MenuItem} from './menu';
+import * as feedback from './feedback';
 
 function pointerDown(target: Element) {
   target.dispatchEvent(new Event('pointerdown', {bubbles: true}));
@@ -182,5 +183,24 @@ describe('menuItem (sidebar menu button)', () => {
     expect(btn.onclick).toBeNull();
     expect(btn.value).toBe('');
     expect(btn.innerHTML).toBe('Text');
+  });
+
+  test('[P6] menuItem and createMenu items play feedback beep on click', () => {
+    const beepSpy = jest.spyOn(feedback, 'beep').mockImplementation(() => {});
+    const click = jest.fn();
+    const btn = menuItem('tab1', 'Tab', 'Tab', click);
+    btn.click();
+    expect(beepSpy).toHaveBeenCalledTimes(1);
+
+    const trigger = document.createElement('button');
+    const action = jest.fn();
+    const menu = createMenu(trigger, [new MenuItem('Action', action)]);
+    trigger.onclick = menu.toggle;
+    document.body.append(trigger, menu.content);
+    trigger.click();
+    (menu.content.children[0] as HTMLElement).click();
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(beepSpy).toHaveBeenCalledTimes(3); // menuItem + toggle + menu action
+    beepSpy.mockRestore();
   });
 });

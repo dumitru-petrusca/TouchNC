@@ -2,6 +2,7 @@ import {ConfirmDialog} from './confirmdlg';
 import {AlertDialog} from './alertdlg';
 import {InputDialog} from './inputdlg';
 import {closeModal} from './modaldlg';
+import * as ui from '../ui/ui';
 
 describe('Shared dialogs (ConfirmDialog, AlertDialog, InputDialog)', () => {
   beforeEach(() => {
@@ -49,16 +50,19 @@ describe('Shared dialogs (ConfirmDialog, AlertDialog, InputDialog)', () => {
     expect(document.querySelector('.modal')).toBeNull();
   });
 
-  test('InputDialog renders label, submits edited value on Enter, and cancels cleanly', () => {
+  test('InputDialog renders label, tracks input focus, submits edited value on Enter, and cancels cleanly', () => {
     const submitted: string[] = [];
     new InputDialog('New File Name', 'Name:', '_conv.nc', v => submitted.push(v));
     expect(document.querySelector('.dialogInputLabel')!.textContent).toBe('Name:');
     const input = document.querySelector('input.dialogInput') as HTMLInputElement;
     expect(input.value).toBe('_conv.nc');
 
+    input.focus();
+    expect(ui.isInputFocused).toBe(true);
     input.value = 'pocket_30.nc';
     window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
     expect(submitted).toEqual(['pocket_30.nc']);
+    expect(ui.isInputFocused).toBe(false);
     expect(document.querySelector('.modal')).toBeNull();
   });
 });

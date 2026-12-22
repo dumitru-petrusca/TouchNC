@@ -128,12 +128,12 @@
   reconnecting calls `closeModal()` closing whichever user dialog was open ([R3], [R38]). Current
   behaviour: open bugs in `BUG.md`. Options: validate 4 octets `0`–`255` on IP commit and track the
   connect modal handle separately; leave as-is. Recommendation: fix both.
-- [Q8] (raised 2026-12-08) ESP32 pin metadata defects: `esp32.ts` lists nonexistent `gpio.29`,
+- [Q8] (raised 2026-12-08) ESP32 pin metadata defects: `esp32.ts` lists nonexistent `gpio.29` and
   `machinetemplate.ts` declares several output pins (stepper disable/reset, spindle enable/dir,
-  `spi.miso_pin`/`mosi_pin`) with inverted `PinCap.Input`/`Output`, and `pindialog.ts` swaps DOM IDs
-  `pin_bias` and `pin_name` ([R85]). Current behaviour: defects present in source. Options: fix pin
-  capability table, template caps and swapped IDs; leave as-is. Recommendation: fix all three with
-  unit tests.
+  `spi.miso_pin`/`mosi_pin`) with inverted `PinCap.Input`/`Output` ([R85]). (The swapped DOM IDs
+  `pin_name`/`pin_bias` in `pindialog.ts` have been fixed.) Current behaviour: pin table and
+  template defects remain in source. Options: fix pin capability table and template caps; leave
+  as-is. Recommendation: fix both with unit tests.
 - [Q9] (raised 2026-12-08) Lathe with `Default Tab = Program` (`BUG.md` #29): `LatheUI` has no
   `Program` tab, so a Lathe configured with `Default Tab: Program` starts with an empty main area
   ([R3], [R33]). Current behaviour: open bug in `BUG.md`. Options: fall back to `Manual` when the

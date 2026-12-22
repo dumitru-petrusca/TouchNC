@@ -5,6 +5,7 @@ import {connectionChannel} from '../events/eventbus';
 import {closeModal, getActiveModal, pushModal} from '../dialog/modaldlg';
 import {modalClass} from '../dialog/dialogStyles';
 import {button, iconText} from './button';
+import {beep} from './feedback';
 import {Icon} from './icons';
 import {Calculator, Op, OP_SYMBOL} from './calculator';
 
@@ -63,10 +64,9 @@ export class Numpad {
       : [readout];
     const display = panel('', calcDisplayClass, displayChildren);
     const axisRows: HTMLElement[] = !isIp && axisActions ? [this.buildAxisActions(axisActions)] : [];
-    const wrapClass = isIp ? ipNumpadClass : numpadClass;
     const keys = isIp ? this.buildIpKeys() : this.buildCalcKeys(Boolean(axisActions));
 
-    this.dialog = panel('', modalClass, panel('numWrap', wrapClass, [display, ...axisRows, ...keys]));
+    this.dialog = panel('', modalClass, panel('numWrap', numpadClass, [display, ...axisRows, ...keys]));
 
     this.onKeyDown = (e: KeyboardEvent) => this.keyPress(e);
     window.addEventListener('keydown', this.onKeyDown, true);
@@ -345,12 +345,22 @@ const btn = (txt: string, cssCls: CssClass, fn?: EventHandler) => {
   return button('', txt, '', fn, '', cssCls);
 };
 
-export function numpadButton(id: string, title: string, value: string, type: NumpadType, set: Consumer<string>): HTMLButtonElement {
+export function numpadButton(
+  id: string,
+  title: string,
+  value: string,
+  type: NumpadType,
+  set: Consumer<string>,
+  get?: Producer<string>,
+): HTMLButtonElement {
   const b = element('button', id, btnClass, value) as HTMLButtonElement;
   b.title = title;
   b.onclick = function (_: Event) {
-    new Numpad(type, () => b.innerText || b.textContent || '', v => {
-      b.innerText = v;
+    beep();
+    new Numpad(type, get ?? (() => b.innerText || b.textContent || ''), v => {
+      if (!get) {
+        b.innerText = v;
+      }
       set(v);
     });
   };
@@ -358,21 +368,6 @@ export function numpadButton(id: string, title: string, value: string, type: Num
 }
 
 const numpadClass = cssClass("numpad", css`
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-  width: min(520px, 92vw);
-  border: 2px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-  margin: auto;
-  padding: 12px;
-  background-color: var(--panel-bg);
-  color: var(--text);
-  font-family: sans-serif;
-`)
-
-const ipNumpadClass = cssClass("ipNumpad", css`
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
@@ -545,6 +540,6 @@ const axisActionBtnClass = cssClass("calcAxisBtn", css`
   white-space: nowrap;
 `)
 
-cssClass("numpad .btn:active, .ipNumpad .btn:active", css`
+cssClass("numpad .btn:active", css`
   filter: brightness(0.9);
 `)

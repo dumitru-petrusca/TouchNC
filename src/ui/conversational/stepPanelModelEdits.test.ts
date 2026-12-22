@@ -215,6 +215,7 @@ describe('Model edits (stepPanel.ts)', () => {
 
     select([3]);
     expect(byId('step-face-edit')).not.toBeNull();
+    expect(byId('step-face-edit')!.classList.contains('stepMiniTextBtn')).toBe(true);
     await editTo('0.5');
     expect(applier).toHaveBeenCalledTimes(1);
     const moved = shownModel();
@@ -375,5 +376,19 @@ describe('Model edits (stepPanel.ts)', () => {
     expect(byId('step-edits-badge')!.textContent).toBe('1 edit');
     expect(shownModel().faces[8].radius).toBeCloseTo(2.5, 2);
     expect(shownModel().faces[9].radius).toBeCloseTo(2.5, 2);
+  });
+
+  test('stepPanel styles use theme-aware variables and auto-width styling for #step-face-edit', () => {
+    const {registerClasses} = require('../commonStyles');
+    registerClasses();
+    const cssText = document.getElementById('touchnc-styles')!.textContent!;
+    expect(cssText).not.toContain('var(--fg)');
+    expect(cssText).not.toContain('#fecaca');
+    expect(cssText).not.toContain('#bbf7d0');
+    expect(cssText).not.toContain('#fde68a');
+    expect(cssText).not.toContain('#5ba4f5');
+    expect(cssText).toContain('.stepMiniTextBtn {');
+    expect(cssText).toContain('width: auto;');
+    expect(cssText).toContain('background: var(--accent);');
   });
 });

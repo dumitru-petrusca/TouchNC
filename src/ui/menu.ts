@@ -1,5 +1,6 @@
 import {Content, element, panel, unsafeWhileRunning} from './ui';
 import {css, cssClass} from './commonStyles';
+import {beep} from './feedback';
 import {EventHandler} from '../common/common';
 import {connectionChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
 
@@ -26,6 +27,7 @@ export function createMenu(trigger: HTMLButtonElement, items: MenuItem[]) {
     if (item.unsafe) unsafeWhileRunning(btn);
     btn.onclick = e => {
       if (!isOpen() || item.isEnabled?.() === false) return;
+      beep();
       close();
       item.onClick?.(e);
     };
@@ -51,6 +53,7 @@ export function createMenu(trigger: HTMLButtonElement, items: MenuItem[]) {
     trigger.setAttribute('aria-expanded', 'false');
   }
   function toggle() {
+    beep();
     if (isOpen()) return close();
     content.style.display = 'block';
     trigger.setAttribute('aria-expanded', 'true');
@@ -76,7 +79,10 @@ export function menuItem(id: string, content: Content, title: string, click?: Ev
   btn.title = title
   btn.value = value
   if (click != undefined) {
-    btn.onclick = click
+    btn.onclick = e => {
+      beep()
+      click(e)
+    }
   }
   return btn
 }

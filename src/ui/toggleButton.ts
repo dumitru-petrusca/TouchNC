@@ -1,60 +1,8 @@
 import {setToggled} from './commonStyles';
-import {Consumer, Producer, randomString} from '../common/common';
-import {BooleanSetting, SelectOption, SelectSetting} from '../config/settings';
+import {Consumer} from '../common/common';
+import {SelectOption, SelectSetting} from '../config/settings';
 import {btnIcon, button, iconText} from './button';
 import {tabSelectChannel} from "../events/eventbus";
-import {currentState} from "../machine/machine";
-
-export class ToggleButton {
-  private readonly id: string
-  private readonly name: string;
-  private enabled: Producer<boolean>;
-  private e?: HTMLButtonElement;
-  private setting: BooleanSetting;
-  private consumer: Consumer<boolean>;
-
-  constructor(setting: BooleanSetting, consumer: Consumer<boolean>) {
-    this.setting = setting;
-    this.consumer = consumer;
-    this.name = setting.name;
-    this.id = setting.path + "-" + randomString(5);
-    this.enabled = () => true;
-  }
-
-  setEnabled(enabled: Producer<boolean>) {
-    this.enabled = enabled;
-    return this;
-  }
-
-  getValue(): boolean {
-    return this.setting.getValue();
-  }
-
-  setValue(value: boolean) {
-    this.setting.setValue(value);
-    this.update();
-  }
-
-  update() {
-    console.log("Value: " + this.getValue())
-    setToggled(this.e!, !!this.getValue());
-    console.log("Color: " + this.e!.style.background)
-  }
-
-  build(): HTMLButtonElement {
-    this.e = button(this.id, "", "", _ => {
-      let value = !this.getValue();
-      this.setValue(value)
-      this.consumer(value)
-    })
-    this.update()
-    return this.e
-  }
-}
-
-export function toggleButton(setting: BooleanSetting, consumer: Consumer<boolean>): ToggleButton {
-  return new ToggleButton(setting, consumer);
-}
 
 export class SettingButtonGroup {
   private setting: SelectSetting;

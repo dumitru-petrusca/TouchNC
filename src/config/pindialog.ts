@@ -1,5 +1,6 @@
 import {element, panel} from '../ui/ui';
 import {btnClass, css, cssClass} from '../ui/commonStyles';
+import {beep} from '../ui/feedback';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {PinSetting, SelectOption} from './settings';
 import {Consumer} from '../common/common';
@@ -9,11 +10,11 @@ import {List} from '../common/list';
 
 export class PinDialog {
   pin: Pin;
-  pinElement = element("select", "pin_bias", btnClass, undefined, _ => {
+  pinElement = element("select", "pin_name", btnClass, undefined, _ => {
     this.pin = this.value().pin
     this.updateBiasOptions()
   }) as HTMLSelectElement;
-  biasElement = element("select", "pin_name", btnClass, undefined, undefined) as HTMLSelectElement;
+  biasElement = element("select", "pin_bias", btnClass, undefined, undefined) as HTMLSelectElement;
   activeElement = element("select", "pin_active", btnClass, undefined, undefined) as HTMLSelectElement;
   private caps: PinCap;
   private active: PinActive;
@@ -112,6 +113,7 @@ function optionElement(value: string, text: string) {
 export function pinButton(id: string, title: string, pinSetting: PinSetting, set: Consumer<PinConfig>): HTMLButtonElement {
   const btn = element('button', id, btnClass, pinSetting.stringValue()) as HTMLButtonElement
   btn.onclick = function (_: Event) {
+    beep()
     new PinDialog(title, pinSetting, value => {
       btn.innerText = value.toString()
       set(value)

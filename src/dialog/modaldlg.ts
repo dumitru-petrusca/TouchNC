@@ -1,4 +1,3 @@
-import {getElement} from '../ui/ui';
 import {Consumer} from '../common/common';
 
 let modalStack: Modal[] = [];
@@ -6,17 +5,6 @@ let modalStack: Modal[] = [];
 interface Modal {
   element: HTMLElement;
   closeFn?: Consumer<any>
-}
-
-export function setActiveModal(htmlTemplate: string, closeFn?: Consumer<any>) {
-  if (htmlTemplate == null) {
-    return null;
-  }
-  modalStack.push({
-    element: getElement(htmlTemplate),
-    closeFn: closeFn
-  })
-  return getActiveModal();
 }
 
 export function pushModal(element: HTMLElement, closeFn: Consumer<any>): void {

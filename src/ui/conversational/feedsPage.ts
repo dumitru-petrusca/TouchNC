@@ -1,5 +1,6 @@
 import {element, panel, toggleFullscreen} from '../ui';
 import {btnIcon, button} from '../button';
+import {beep} from '../feedback';
 import {Icon} from '../icons';
 import {css, CssClass, cssClass} from '../commonStyles';
 import {
@@ -132,6 +133,7 @@ class FeedsPage {
       pill.setAttribute('aria-pressed', String(active));
       pill.textContent = m.name;
       pill.onclick = () => {
+        beep();
         this.selectedMaterialId = m.id;
         this.render();
       };
@@ -200,6 +202,7 @@ class FeedsPage {
       item.dataset.templateId = tmpl.id;
       item.textContent = tmpl.name;
       item.onclick = () => {
+        beep();
         close();
         if (feedsLocked()) return;
         const created = buildMaterialFromTemplate(tmpl, this.profile.materials, this.profile);
@@ -218,6 +221,7 @@ class FeedsPage {
     customItem.dataset.templateId = '__custom__';
     customItem.textContent = 'Custom\u2026';
     customItem.onclick = () => {
+      beep();
       close();
       if (feedsLocked()) return;
       new InputDialog('New material', 'Material name', '', rawName => {
@@ -400,6 +404,7 @@ class FeedsPage {
       b.disabled = locked;
       b.onclick = () => {
         if (feedsLocked()) return;
+        beep();
         new Numpad(type, () => getValueText(), raw => {
           if (feedsLocked()) return;
           const x = Number(raw.trim());
@@ -421,6 +426,7 @@ class FeedsPage {
     delBtn.disabled = locked;
     delBtn.onclick = () => {
       if (feedsLocked()) return;
+      beep();
       mat.cuts.splice(rowIdx, 1);
       this.renderCutsTable(feedsLocked());
       void this.persistNow();

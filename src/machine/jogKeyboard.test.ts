@@ -249,7 +249,7 @@ describe('focused text input', () => {
   test('keys are ignored while an input has focus and work again after it blurs', () => {
     const input = element('input', 'kbd-test-input') as HTMLInputElement;
     document.body.appendChild(input);
-    (input.onfocus as any)(new FocusEvent('focus'));
+    input.focus();
     const e = keyDown('ArrowLeft');
     expect(jogCmd).not.toHaveBeenCalled();
     expect(e.defaultPrevented).toBe(false);
@@ -258,7 +258,7 @@ describe('focused text input', () => {
     keyDown('ArrowLeft');
     expect(jogCmd).not.toHaveBeenCalled();
 
-    (input.onblur as any)(new FocusEvent('blur'));
+    input.blur();
     keyDown('ArrowLeft');
     expect(jogs()).toEqual(['$J=G91 F200.00 X+1000']);
     input.remove();

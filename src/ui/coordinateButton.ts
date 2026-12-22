@@ -33,7 +33,14 @@ export class CoordinateButton {
   }
 
   build(): HTMLButtonElement {
-    this.e = numpadButton(this.id, this.name, "", NumpadType.FLOAT, v => this.setValue(parseFloat(v)));
+    this.e = numpadButton(
+      this.id,
+      this.name,
+      "",
+      NumpadType.FLOAT,
+      v => this.setValue(parseFloat(v)),
+      () => mmToDisplay(this.setting.getValue()),
+    );
     this.update()
     // never unregistered: these buttons are built once, with the UI, and live as long as the page
     modalChannel.register(e => {

@@ -2,8 +2,8 @@ import './ui';
 import './icons';
 import './button';
 
-import {SettingButtonGroup, ToggleButton, toggleButton} from './toggleButton';
-import {bool_, SelectOption, SelectSetting} from '../config/settings';
+import {SettingButtonGroup} from './toggleButton';
+import {SelectOption, SelectSetting} from '../config/settings';
 import {btnOnClass} from './commonStyles';
 import {TabSelectEvent, tabSelectChannel} from '../events/eventbus';
 import {Icon} from './icons';
@@ -18,75 +18,6 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
-});
-
-describe('ToggleButton', () => {
-  test('toggleButton() builds a button reflecting the setting', () => {
-    const setting = bool_('spindle/enabled', true);
-    const consumer = jest.fn();
-    const t = toggleButton(setting, consumer);
-    expect(t).toBeInstanceOf(ToggleButton);
-    const b = t.build();
-    expect(b.tagName).toBe('BUTTON');
-    expect(b.id.startsWith('spindle/enabled-')).toBe(true);
-    expect(isOn(b)).toBe(true);
-    expect(t.getValue()).toBe(true);
-    expect(consumer).not.toHaveBeenCalled();
-  });
-
-  test('ids are unique per instance', () => {
-    const setting = bool_('a', false);
-    const b1 = new ToggleButton(setting, jest.fn()).build();
-    const b2 = new ToggleButton(setting, jest.fn()).build();
-    expect(b1.id).not.toBe(b2.id);
-  });
-
-  test('clicking flips the setting, the toggled class and notifies the consumer', () => {
-    const setting = bool_('flood', false);
-    const consumer = jest.fn();
-    const t = new ToggleButton(setting, consumer);
-    const b = t.build();
-    expect(isOn(b)).toBe(false);
-
-    b.click();
-    expect(setting.getValue()).toBe(true);
-    expect(isOn(b)).toBe(true);
-    expect(consumer).toHaveBeenLastCalledWith(true);
-
-    b.click();
-    expect(setting.getValue()).toBe(false);
-    expect(isOn(b)).toBe(false);
-    expect(consumer).toHaveBeenLastCalledWith(false);
-    expect(consumer).toHaveBeenCalledTimes(2);
-  });
-
-  test('setValue updates the setting and the button without notifying', () => {
-    const setting = bool_('mist', false);
-    const consumer = jest.fn();
-    const t = new ToggleButton(setting, consumer);
-    const b = t.build();
-    t.setValue(true);
-    expect(setting.getValue()).toBe(true);
-    expect(isOn(b)).toBe(true);
-    t.setValue(false);
-    expect(isOn(b)).toBe(false);
-    expect(consumer).not.toHaveBeenCalled();
-  });
-
-  test('update reflects external setting changes', () => {
-    const setting = bool_('x', false);
-    const t = new ToggleButton(setting, jest.fn());
-    const b = t.build();
-    setting.setValue(true);
-    expect(isOn(b)).toBe(false);
-    t.update();
-    expect(isOn(b)).toBe(true);
-  });
-
-  test('setEnabled is chainable', () => {
-    const t = new ToggleButton(bool_('y', false), jest.fn());
-    expect(t.setEnabled(() => false)).toBe(t);
-  });
 });
 
 describe('SettingButtonGroup', () => {

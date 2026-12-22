@@ -1,7 +1,8 @@
 import {NO_PIN_CONFIG, NO_PIN_TEXT, parsePinConfig, PinCap} from './esp32';
-import {PinDialog} from './pindialog';
+import {pinButton, PinDialog} from './pindialog';
 import {PinSetting} from './settings';
 import {closeModal, getActiveModal} from '../dialog/modaldlg';
+import * as feedback from '../ui/feedback';
 
 afterEach(() => {
   while (getActiveModal()) {
@@ -82,16 +83,26 @@ describe('the dialog', () => {
   const buttonByText = (text: string) =>
       [...document.querySelectorAll('button')].find(b => b.textContent == text) as HTMLButtonElement;
 
-  test('shows the title and the three selects; Ok sets the value and closes', () => {
+  test('[R85] shows the title and the three selects with correct IDs; Ok sets the value and closes', () => {
     const set = jest.fn();
     new PinDialog("X limit", new PinSetting("foo", parsePinConfig("gpio.26"), PinCap.DAC), set);
     const modal = getActiveModal()!.element;
     expect(modal.querySelector('.titleText')!.textContent).toBe("X limit");
-    expect([...modal.querySelectorAll('select')].map(e => e.id)).toEqual(["pin_bias", "pin_name", "pin_active"]);
+    expect([...modal.querySelectorAll('select')].map(e => e.id)).toEqual(["pin_name", "pin_bias", "pin_active"]);
     buttonByText("Ok").click();
     expect(set).toHaveBeenCalledWith(parsePinConfig("gpio.26"));
     expect(getActiveModal()).toBeNull();
     expect(document.body.contains(modal)).toBe(false);
+  });
+
+  test('[P6] [R85] pinButton plays feedback beep and opens PinDialog on click', () => {
+    const beepSpy = jest.spyOn(feedback, 'beep').mockImplementation(() => {});
+    const setting = new PinSetting("foo", parsePinConfig("gpio.26"), PinCap.DAC);
+    const btn = pinButton('x_pin', 'X limit', setting, jest.fn());
+    btn.click();
+    expect(beepSpy).toHaveBeenCalledTimes(1);
+    expect(getActiveModal()).not.toBeNull();
+    beepSpy.mockRestore();
   });
 
   test('Cancel, Escape and a tap outside close it without setting anything', () => {

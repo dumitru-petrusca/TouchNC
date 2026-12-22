@@ -1,7 +1,7 @@
 import * as ui from './ui';
 import {
   appendContent, checkbox, element, getElement, getTextInput, ifPresent, isProgramRunning, label, panel,
-  setEnabled, setProgramRunning, setTextInput, spacer, textInput, toggleFullscreen, unsafeWhileRunning
+  setEnabled, setProgramRunning, setTextInput, spacer, textInput, toggleFullscreen, trackInputFocus, unsafeWhileRunning
 } from './ui';
 import {cssClass, css} from './commonStyles';
 import {setText} from './stateView';
@@ -55,6 +55,27 @@ describe('elements', () => {
     box.focus();  // a non-text input: blurring the text input clears the flag, focusing the box does not set it
     expect(ui.isInputFocused).toBe(false);
     box.blur();
+    expect(ui.isInputFocused).toBe(false);
+  });
+
+  test('trackInputFocus tracks raw inputs and textareas without clobbering existing blur handlers', () => {
+    const rawInput = trackInputFocus(document.createElement('input'));
+    rawInput.type = 'text';
+    const onBlur = jest.fn();
+    rawInput.onblur = onBlur;
+    const rawArea = trackInputFocus(document.createElement('textarea'));
+    document.body.append(rawInput, rawArea);
+
+    expect(ui.isInputFocused).toBe(false);
+    rawInput.focus();
+    expect(ui.isInputFocused).toBe(true);
+    rawInput.blur();
+    expect(ui.isInputFocused).toBe(false);
+    expect(onBlur).toHaveBeenCalledTimes(1);
+
+    rawArea.focus();
+    expect(ui.isInputFocused).toBe(true);
+    rawArea.blur();
     expect(ui.isInputFocused).toBe(false);
   });
 

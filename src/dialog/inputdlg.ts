@@ -1,4 +1,4 @@
-import {panel} from '../ui/ui';
+import {panel, trackInputFocus} from '../ui/ui';
 import {Consumer} from '../common/common';
 import {DialogShell, dialogButton} from './dialogShell';
 import {dialogInputClass, dialogInputLabelClass, textRowClass} from './dialogStyles';
@@ -12,7 +12,7 @@ export class InputDialog {
 
   constructor(title: string, text: string, value: string, action?: Consumer<string>) {
     this.action = action;
-    this.input = document.createElement('input');
+    this.input = trackInputFocus(document.createElement('input'));
     this.input.id = 'input-text';
     this.input.type = 'text';
     this.input.value = value ?? '';
@@ -46,6 +46,7 @@ export class InputDialog {
 
   close(answer: string) {
     const text = this.input.value;
+    this.input.blur();
     this.shell.close();
     if (answer == 'ok') {
       this.action?.(text);

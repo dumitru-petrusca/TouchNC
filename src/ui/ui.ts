@@ -12,6 +12,26 @@ export function setEnabled(id: string, enabled: boolean) {
   ifPresent(id, e => (e as any).disabled = !enabled);
 }
 
+/** Tracks focus on a text input or textarea so keyboard jogging pauses while typing. */
+export function trackInputFocus<T extends HTMLElement>(el: T): T {
+  const isTextControl = () => {
+    const tag = el.tagName.toLowerCase();
+    return tag == "textarea" ||
+      (tag == "input" && ["text", "password", "search"].includes((el as unknown as HTMLInputElement).type));
+  };
+  el.addEventListener('focus', () => {
+    if (isTextControl()) {
+      isInputFocused = true;
+    }
+  });
+  el.addEventListener('blur', () => {
+    if (isTextControl()) {
+      isInputFocused = false;
+    }
+  });
+  return el;
+}
+
 // Element
 
 export function element(type: string, id: string, css?: CssClass, content?: Content, onChange?: EventHandler): HTMLElement {
@@ -25,19 +45,7 @@ export function element(type: string, id: string, css?: CssClass, content?: Cont
   if (onChange != undefined) {
     e.onchange = onChange
   }
-  const isTextControl = () =>
-      type == "textarea" ||
-      (type == "input" && ["text", "password", "search"].includes((e as HTMLInputElement).type));
-  e.onfocus = () => {
-    if (isTextControl()) {
-      isInputFocused = true;
-    }
-  }
-  e.onblur = () => {
-    if (isTextControl()) {
-      isInputFocused = false;
-    }
-  }
+  trackInputFocus(e);
   appendContent(e, content)
   return e
 }

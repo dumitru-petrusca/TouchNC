@@ -91,6 +91,8 @@ globalCss(':root', css`
   --menu-bg: #f9f9f9;
   --menu-hover: #e0e0e0;
   --viewer-bg: #ffffff;
+  --accent: #2f74d0;
+  --accent-text: #1d5cb8;
   --msg-error: #c00000;
   --msg-warning: #9a4d00;
   --msg-info: #1d6b1d;
@@ -120,6 +122,8 @@ globalCss(':root[data-theme="dark"]', css`
   --menu-bg: #1e2227;
   --menu-hover: #2c333b;
   --viewer-bg: #1e2227;
+  --accent: #2f74d0;
+  --accent-text: #6db3ff;
   --msg-error: #ff6b6b;
   --msg-warning: #ffb547;
   --msg-info: #7bd88f;
@@ -187,16 +191,6 @@ export function setToggled(e: HTMLElement, on: boolean) {
 // labels on the main screens (T0, XY, the axis letters) use the normal text size, like the buttons
 cssClass("tablettab .label", css`
   font-size: var(--text-normal);
-`)
-
-cssClass("btn:active", css`
-  //background: #d0f0d0
-`)
-
-cssClass("btn:hover", css`
-`)
-
-cssClass("btn:focus", css`
 `)
 
 export const floatingButtonClass = cssClass("floatingButton", css`
@@ -267,11 +261,6 @@ cssClass("navRow #spindle, .navRow #coolant, .manualNavRow #spindle, .manualNavR
   font-size: var(--text-small);
 `)
 
-export const transparentClass = cssClass("transparent", css`
-  background-color: transparent;
-  text-align: left;
-`)
-
 export const tabletTabClass = cssClass("tablettab", css`
   display: grid;
   grid-template-rows: auto auto auto 1fr;
@@ -290,13 +279,6 @@ export const tabletTabClass = cssClass("tablettab", css`
   max-width: 100%;
   max-height: 100%;
   overflow: auto;
-`)
-
-export const mposClass = cssClass("mpos", css`
-  padding-top: 0.1em;
-  font-size: 0.9em;
-  color: #606060;
-  justify-self: right;
 `)
 
 /** The machine position next to the work position: small and grey. */

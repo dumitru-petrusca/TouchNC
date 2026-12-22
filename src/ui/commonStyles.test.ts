@@ -16,6 +16,9 @@ describe('registerClasses', () => {
     // theme variables (both themes) and the classes are all there
     expect(text).toContain(':root {');
     expect(text).toContain(':root[data-theme="dark"] {');
+    expect(text).toContain('--accent: #2f74d0;');
+    expect(text).toContain('--accent-text: #1d5cb8;');
+    expect(text).toContain('--accent-text: #6db3ff;');
     expect(text).toContain('.btn {');
     expect(text).toContain(`.${late.name} {`);
     // global rules first, then classes in the order they were defined

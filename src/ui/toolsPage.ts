@@ -639,7 +639,7 @@ cssClass("toolsSubTabs .btn", css`
 
 const subTabActiveClass = cssClass("toolsSubTabActive", css`
   background: var(--btn-on-bg);
-  color: var(--btn-on-fg, white);
+  color: var(--btn-text);
 `)
 
 const methodSelectClass = cssClass("toolsMethod", css`

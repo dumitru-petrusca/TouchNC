@@ -1,5 +1,6 @@
 import {panel} from '../ui/ui';
 import {button} from '../ui/button';
+import {beep} from '../ui/feedback';
 import {messageChannel, tabSelectChannel} from '../events/eventbus';
 import {MessageEntry, MessageLevel, messages} from './messages';
 import {Icon, svgIcon} from '../ui/icons';
@@ -75,7 +76,10 @@ class MessagesOverlay {
     badge.style.display = 'none';
     btn.appendChild(badge);
 
-    btn.onclick = () => this.setOpen(!this.drawerOpen);
+    btn.onclick = () => {
+      beep();
+      this.setOpen(!this.drawerOpen);
+    };
     this.toggleBtn = btn;
     this.badge = badge;
     this.ensureRegistered();
@@ -313,6 +317,7 @@ class MessagesOverlay {
     dismiss.title = 'Dismiss';
     dismiss.textContent = '\u00d7';
     dismiss.onclick = e => {
+      beep();
       e.stopPropagation();
       clearTimeout(timer);
       toast.remove();
