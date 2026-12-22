@@ -41,7 +41,7 @@ jest.mock('three/examples/jsm/controls/OrbitControls.js', () => {
 
 import * as THREE from 'three';
 import {getPredefinedHolder, splitCat40Flange} from '../machine/toolHolders';
-import {parseHolderSegmentMeshIndex, ToolHolderViewer3D} from './toolHolderViewer3d';
+import {buildPreviewToolModel, parseHolderSegmentMeshIndex, ToolHolderViewer3D} from './toolHolderViewer3d';
 
 const disconnectSpy = jest.fn();
 
@@ -146,6 +146,64 @@ describe('ToolHolderViewer3D ([U89], [R259])', () => {
     viewer.dispose();
     expect(container.contains(viewer.canvas)).toBe(false);
     expect(disconnectSpy).toHaveBeenCalled();
+    container.remove();
+  });
+
+  test('[R259] renders the selected tool cutter shape, dimensions, and exact stickout in the holder', () => {
+    const er16 = getPredefinedHolder('er16')!;
+    const {body} = splitCat40Flange(er16.segments);
+
+    // 90° V-bit with explicit 18.85 mm stickout
+    const vTool = buildPreviewToolModel({
+      type: 'V',
+      diameterMm: 6.7,
+      fluteLengthMm: 3,
+      shankDiameterMm: 6.7,
+      tipAngleDeg: 90,
+      stickoutMm: 18.85,
+    }, er16.segments);
+    expect(vTool.shape).toBe('v');
+    expect(vTool.angle).toBe(90);
+    expect(vTool.diameter).toBe(6.7);
+    expect(vTool.stickout).toBe(18.85);
+
+    // Tapered bullnose with corner radius and side taper
+    const bull = buildPreviewToolModel({
+      type: 'TAPER_BULL',
+      diameterMm: 8,
+      cornerRadiusMm: 1.5,
+      taperAngleDeg: 5,
+      stickoutMm: 42,
+    }, er16.segments);
+    expect(bull.shape).toBe('bull');
+    expect(bull.cornerRadius).toBe(1.5);
+    expect(bull.taper).toBe(5);
+    expect(bull.stickout).toBe(42);
+
+    // Holder nose starts at exact stickoutMm in the 3D scene
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const viewer = new ToolHolderViewer3D(container);
+    viewer.setHolder(er16.segments, {
+      bodyCount: body.length,
+      selectedSegmentIndex: 0,
+      resetCamera: true,
+      previewTool: {
+        type: 'V',
+        diameterMm: 6.7,
+        fluteLengthMm: 3,
+        shankDiameterMm: 6.7,
+        tipAngleDeg: 90,
+        stickoutMm: 18.85,
+      },
+    });
+    const scene = (viewer as any).scene as THREE.Scene;
+    const nutBox = new THREE.Box3().setFromObject(scene.getObjectByName('holder-seg-0')!);
+    expect(nutBox.min.z).toBeCloseTo(18.85, 2);
+    const cutterBox = new THREE.Box3().setFromObject(scene.getObjectByName('cutter')!);
+    expect(cutterBox.min.z).toBeCloseTo(0, 2);
+    expect(cutterBox.max.x - cutterBox.min.x).toBeCloseTo(6.7, 1);
+    viewer.dispose();
     container.remove();
   });
 });

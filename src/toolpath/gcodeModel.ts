@@ -285,7 +285,7 @@ export function standardToolType(value: string): string | undefined {
 }
 
 /** What the file says about a tool; turned into a Tool by toolFromProps. */
-interface ToolProps {
+export interface ToolProps {
   diameter: number
   number?: number
   shape?: ToolShape
@@ -301,7 +301,7 @@ interface ToolProps {
 }
 
 /** The tool described by `p`: shape from the tool type, refined by the corner radius. */
-function toolFromProps(p: ToolProps, source: ToolSource): Tool {
+export function toolFromProps(p: ToolProps, source: ToolSource): Tool {
   const byKind = p.kind ? TOOL_TYPES[p.kind] : undefined;
   let shape: ToolShape = byKind?.shape ?? p.shape ?? 'flat';
   const r = p.diameter / 2;

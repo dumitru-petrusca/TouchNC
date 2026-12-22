@@ -15,7 +15,8 @@ import {
   withCat40Flange,
 } from '../machine/toolHolders';
 import {extractHolderFromPhoto, preparePhotoForGemini} from '../machine/holderFromPhoto';
-import {HolderPreviewTool, ToolHolderViewer3D} from './toolHolderViewer3d';
+import {buildPreviewToolModel, HolderPreviewTool, ToolHolderViewer3D} from './toolHolderViewer3d';
+import {shankDiameterOf} from '../toolpath/gcodeModel';
 
 export type {HolderPreviewTool};
 
@@ -126,13 +127,21 @@ export function renderHolderProfileSvg(
         + `<text x="${cx}" y="${H / 2}" text-anchor="middle" fill="var(--muted, #888)" font-size="12">Enter valid segment dimensions</text></svg>`;
   }
 
-  const cutD = previewTool?.diameterMm && previewTool.diameterMm > 0 ? previewTool.diameterMm : 6.35;
-  const shankD = previewTool?.shankDiameterMm && previewTool.shankDiameterMm > 0 ? previewTool.shankDiameterMm : cutD;
-  const fluteL = previewTool?.fluteLengthMm && previewTool.fluteLengthMm > 0 ? previewTool.fluteLengthMm : 18;
-  const stickout = previewTool?.stickoutMm && previewTool.stickoutMm > 0
-      ? previewTool.stickoutMm
-      : Math.max(fluteL + 7, 25);
-  const clampedFlute = Math.min(fluteL, stickout);
+  const tool = buildPreviewToolModel(previewTool, segments);
+  const cutD = tool.diameter;
+  const shankD = shankDiameterOf(tool);
+  const stickout = tool.stickout!;
+  const tipH = tool.shape == 'ball'
+      ? cutD / 2
+      : tool.shape == 'bull'
+          ? Math.min(tool.cornerRadius ?? 0, cutD / 2)
+          : tool.shape == 'v'
+              ? (cutD / 2) / Math.tan(Math.max(1, Math.min(179, tool.angle)) * Math.PI / 360)
+              : 0;
+  const rawFlute = tool.fluteLength && tool.fluteLength > 0
+      ? tool.fluteLength
+      : Math.min(stickout * 0.65, Math.max(cutD * 2.5, tipH));
+  const clampedFlute = Math.max(tipH, Math.min(stickout, rawFlute));
 
   const holderH = holderTotalHeight(segments);
   const maxD = Math.max(holderMaxDiameter(segments), cutD, shankD, 10);
@@ -177,17 +186,58 @@ export function renderHolderProfileSvg(
         + `fill="url(#th-grad-shank)" stroke="#5b6775" stroke-width="0.9"/>`,
     );
   }
-  // Tool flutes (from top of flutes down to tool tip)
+  // Tool flutes (from top of flutes down to tool tip, matching cutter shape)
   if (yTip > yFluteTop + 0.5) {
     const flH = yTip - yFluteTop;
-    parts.push(
-        `<rect x="${(cx - cutHalfW).toFixed(2)}" y="${yFluteTop.toFixed(2)}" `
-        + `width="${(cutHalfW * 2).toFixed(2)}" height="${flH.toFixed(2)}" `
-        + `fill="url(#th-grad-flute)" stroke="#3d5a80" stroke-width="0.9"/>`,
-    );
+    const taper = tool.taper ? Math.tan(tool.taper * Math.PI / 180) : 0;
+    const topHalfW = Math.max(1.5, ((cutD / 2) + Math.max(0, clampedFlute - tipH) * taper) * scale);
+    if (tool.shape == 'v') {
+      const yShoulder = Math.max(yFluteTop, yTip - tipH * scale);
+      const poly = [
+        `${(cx - topHalfW).toFixed(2)},${yFluteTop.toFixed(2)}`,
+        `${(cx + topHalfW).toFixed(2)},${yFluteTop.toFixed(2)}`,
+        `${(cx + cutHalfW).toFixed(2)},${yShoulder.toFixed(2)}`,
+        `${cx.toFixed(2)},${yTip.toFixed(2)}`,
+        `${(cx - cutHalfW).toFixed(2)},${yShoulder.toFixed(2)}`,
+      ].join(' ');
+      parts.push(`<polygon points="${poly}" fill="url(#th-grad-flute)" stroke="#3d5a80" stroke-width="0.9"/>`);
+    } else if (tool.shape == 'ball') {
+      const rPx = Math.min(cutHalfW, flH);
+      const yArc = yTip - rPx;
+      const d = `M ${(cx - topHalfW).toFixed(2)},${yFluteTop.toFixed(2)} `
+          + `L ${(cx + topHalfW).toFixed(2)},${yFluteTop.toFixed(2)} `
+          + `L ${(cx + cutHalfW).toFixed(2)},${yArc.toFixed(2)} `
+          + `A ${rPx.toFixed(2)},${rPx.toFixed(2)} 0 0 1 ${(cx - cutHalfW).toFixed(2)},${yArc.toFixed(2)} Z`;
+      parts.push(`<path d="${d}" fill="url(#th-grad-flute)" stroke="#3d5a80" stroke-width="0.9"/>`);
+    } else if (tool.shape == 'bull' && tipH > 0) {
+      const rPx = Math.min(cutHalfW, flH, tipH * scale);
+      const yArc = yTip - rPx;
+      const d = `M ${(cx - topHalfW).toFixed(2)},${yFluteTop.toFixed(2)} `
+          + `L ${(cx + topHalfW).toFixed(2)},${yFluteTop.toFixed(2)} `
+          + `L ${(cx + cutHalfW).toFixed(2)},${yArc.toFixed(2)} `
+          + `A ${rPx.toFixed(2)},${rPx.toFixed(2)} 0 0 1 ${(cx + cutHalfW - rPx).toFixed(2)},${yTip.toFixed(2)} `
+          + `L ${(cx - cutHalfW + rPx).toFixed(2)},${yTip.toFixed(2)} `
+          + `A ${rPx.toFixed(2)},${rPx.toFixed(2)} 0 0 1 ${(cx - cutHalfW).toFixed(2)},${yArc.toFixed(2)} Z`;
+      parts.push(`<path d="${d}" fill="url(#th-grad-flute)" stroke="#3d5a80" stroke-width="0.9"/>`);
+    } else if (taper > 0) {
+      const poly = [
+        `${(cx - topHalfW).toFixed(2)},${yFluteTop.toFixed(2)}`,
+        `${(cx + topHalfW).toFixed(2)},${yFluteTop.toFixed(2)}`,
+        `${(cx + cutHalfW).toFixed(2)},${yTip.toFixed(2)}`,
+        `${(cx - cutHalfW).toFixed(2)},${yTip.toFixed(2)}`,
+      ].join(' ');
+      parts.push(`<polygon points="${poly}" fill="url(#th-grad-flute)" stroke="#3d5a80" stroke-width="0.9"/>`);
+    } else {
+      parts.push(
+          `<rect x="${(cx - cutHalfW).toFixed(2)}" y="${yFluteTop.toFixed(2)}" `
+          + `width="${(cutHalfW * 2).toFixed(2)}" height="${flH.toFixed(2)}" `
+          + `fill="url(#th-grad-flute)" stroke="#3d5a80" stroke-width="0.9"/>`,
+      );
+    }
     const step = Math.max(5, Math.min(10, cutHalfW * 1.4));
-    for (let fy = yFluteTop + step * 0.6; fy < yTip - 1.5; fy += step) {
-      const fy2 = Math.min(yTip - 0.5, fy + step * 0.55);
+    const yFluteEnd = tool.shape == 'v' ? Math.max(yFluteTop, yTip - tipH * scale) : yTip - 1.5;
+    for (let fy = yFluteTop + step * 0.6; fy < yFluteEnd; fy += step) {
+      const fy2 = Math.min(yFluteEnd, fy + step * 0.55);
       parts.push(
           `<line x1="${(cx - cutHalfW + 0.8).toFixed(2)}" y1="${fy.toFixed(2)}" `
           + `x2="${(cx + cutHalfW - 0.8).toFixed(2)}" y2="${fy2.toFixed(2)}" `

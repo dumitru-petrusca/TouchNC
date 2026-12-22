@@ -142,11 +142,12 @@
   tip to holder nose, `> 0` and `>= fluteLengthMm` when both are set) and `holderId` (any predefined
   or custom holder from [R258]). [U70] edits `Stickout` and `Holder` and opens [U89] to inspect
   presets, create/duplicate/rename/delete custom holders, toggle the `CAT40` spindle mount, and edit
-  body segments via a side-by-side interactive 3D revolved preview (with orbit/zoom, click-to-select
-  segments, cyan highlight, preserved camera during edits, and a clickable 2D SVG fallback when
-  WebGL is unavailable) paired with a single-segment inspector (`Height`, `Bottom Ø`, `Top Ø`,
-  `Finish`, `+ Add`, `Remove`, and numbered body-segment pills synced with preview selection);
-  deleting a custom holder clears `holderId` on slots using it.
+  body segments via a side-by-side interactive 3D revolved preview (rendering the selected tool's
+  actual cutter shape, dimensions and stickout mounted in the holder, with orbit/zoom,
+  click-to-select segments, cyan highlight, preserved camera during edits, and a clickable 2D SVG
+  fallback when WebGL is unavailable) paired with a single-segment inspector (`Height`, `Bottom Ø`,
+  `Top Ø`, `Finish`, `+ Add`, `Remove`, and numbered body-segment pills synced with preview
+  selection); deleting a custom holder clears `holderId` on slots using it.
   - [E211] ([R259]): setting `T1` (`Ø6.35`, `FL=19`) to `Stickout=25`, `Holder=ER16` saves both to
     `tools.json` without changing the measured Z offset; `Stickout=15` (`< FL`) is rejected.
 - [R269] Import holder from photo: `#tool-holder-from-photo` (`Photo`) in [U89] accepts a side

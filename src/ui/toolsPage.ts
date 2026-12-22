@@ -445,11 +445,17 @@ class ToolsPage {
     };
 
     const manageBtn = button('tool-holders-open', 'Holders\u2026', 'Manage tool holders', () => {
-      openToolHolderDialog(tools[n].holderId, {
-        diameterMm: eff.diameterMm,
-        fluteLengthMm: eff.fluteLengthMm,
-        shankDiameterMm: eff.shankDiameterMm,
-        stickoutMm: tools[n].stickoutMm,
+      const entry = tools[n];
+      const liveEff = effectiveToolParams(n);
+      openToolHolderDialog(entry.holderId ?? liveEff.holderId, {
+        type: entry.type ?? liveEff.type,
+        diameterMm: entry.diameterMm ?? liveEff.diameterMm,
+        fluteLengthMm: entry.fluteLengthMm ?? liveEff.fluteLengthMm,
+        shankDiameterMm: entry.shankDiameterMm ?? liveEff.shankDiameterMm,
+        cornerRadiusMm: entry.cornerRadiusMm ?? liveEff.cornerRadiusMm,
+        tipAngleDeg: entry.tipAngleDeg ?? liveEff.tipAngleDeg,
+        taperAngleDeg: entry.taperAngleDeg ?? liveEff.taperAngleDeg,
+        stickoutMm: entry.stickoutMm ?? liveEff.stickoutMm,
       });
     });
     manageBtn.classList.add(holdersBtnClass.name);

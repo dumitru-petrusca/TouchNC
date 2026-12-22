@@ -966,5 +966,30 @@ describe('Tools page', () => {
         closeModal('');
       }
     });
+
+    test('[R259] opening Holders… from a specific tool renders that tool shape and stickout in the preview', async () => {
+      processTools('[TOOLS:1,6mm flat,0;4,6.7mm v 90deg,0]');
+      await setToolParams(4, {
+        type: 'V',
+        diameterMm: 6.7,
+        fluteLengthMm: 3,
+        shankDiameterMm: 6.7,
+        tipAngleDeg: 90,
+        stickoutMm: 18.85,
+        holderId: 'er16',
+      });
+      reportTool(1);
+      build();
+      row(4).click();
+      document.getElementById('tools-tab-geometry')!.click();
+      document.getElementById('tool-holders-open')!.click();
+
+      const dlg = document.getElementById('tool-holders-dialog')!;
+      const previewSvg = dlg.querySelector('#tool-holder-preview svg')!;
+      expect(previewSvg.textContent).toContain('SO 18.85 mm');
+      // V-bit renders a pointed polygon (not a plain flat rect)
+      expect(previewSvg.querySelector('polygon[fill="url(#th-grad-flute)"]')).not.toBeNull();
+      closeModal('');
+    });
   });
 });

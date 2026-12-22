@@ -502,7 +502,7 @@ export function buildToolAssembly(tool: Tool, fallbackHeight = 20, target?: THRE
   if (stickout - fluteTop > 1e-4) {
     const shankR = shankDiameterOf(tool) / 2;
     const shank = new THREE.Mesh(
-        frustumGeometry(shankR, shankR, fluteTop, stickout, false, false),
+        frustumGeometry(shankR, shankR, fluteTop, stickout, true, false),
         brushedSteelShankMaterial(),
     );
     shank.name = 'shank';

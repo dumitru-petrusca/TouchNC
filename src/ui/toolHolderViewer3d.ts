@@ -1,15 +1,44 @@
 import * as THREE from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {HolderSegment} from '../machine/toolHolders';
-import {Tool} from '../toolpath/gcodeModel';
+import {standardToolType, Tool, toolFromProps} from '../toolpath/gcodeModel';
 import {buildToolAssembly, disposeToolGroup} from '../toolpath/toolMesh';
 
 /** Optional preview cutter parameters mounted inside the holder preview. */
 export interface HolderPreviewTool {
+  type?: string;
   diameterMm?: number;
   fluteLengthMm?: number;
   shankDiameterMm?: number;
+  cornerRadiusMm?: number;
+  tipAngleDeg?: number;
+  taperAngleDeg?: number;
   stickoutMm?: number;
+}
+
+/** Resolves a `HolderPreviewTool` + holder segments into the exact `Tool` geometry rendered in the preview. */
+export function buildPreviewToolModel(
+    preview: HolderPreviewTool | undefined,
+    segments: readonly HolderSegment[],
+): Tool {
+  const cutD = preview?.diameterMm && preview.diameterMm > 0 ? preview.diameterMm : 6.35;
+  const fluteL = preview?.fluteLengthMm && preview.fluteLengthMm > 0 ? preview.fluteLengthMm : undefined;
+  const shankD = preview?.shankDiameterMm && preview.shankDiameterMm > 0 ? preview.shankDiameterMm : undefined;
+  const stickout = preview?.stickoutMm && preview.stickoutMm > 0
+      ? preview.stickoutMm
+      : Math.max((fluteL ?? 0) + 5, cutD * 2, 15);
+  const kind = preview?.type ? standardToolType(preview.type) : undefined;
+  return toolFromProps({
+    diameter: cutD,
+    kind,
+    angle: preview?.tipAngleDeg && preview.tipAngleDeg > 0 ? preview.tipAngleDeg : undefined,
+    cornerRadius: preview?.cornerRadiusMm != undefined && preview.cornerRadiusMm >= 0 ? preview.cornerRadiusMm : undefined,
+    fluteLength: fluteL != undefined ? Math.min(fluteL, stickout) : undefined,
+    shankDiameter: shankD,
+    taper: preview?.taperAngleDeg && preview.taperAngleDeg > 0 ? preview.taperAngleDeg : undefined,
+    stickout,
+    holder: [...segments],
+  }, 'comment');
 }
 
 export interface ToolHolderViewerOptions {
@@ -139,24 +168,8 @@ export class ToolHolderViewer3D {
     disposeToolGroup(this.toolGroup);
     disposeToolGroup(this.selectionOutlineGroup);
     if (segments.length > 0) {
-      const preview = options.previewTool;
-      const cutD = preview?.diameterMm && preview.diameterMm > 0 ? preview.diameterMm : 6.35;
-      const shankD = preview?.shankDiameterMm && preview.shankDiameterMm > 0 ? preview.shankDiameterMm : cutD;
-      const fluteL = preview?.fluteLengthMm && preview.fluteLengthMm > 0 ? preview.fluteLengthMm : 18;
-      const stickout = preview?.stickoutMm && preview.stickoutMm > 0
-          ? preview.stickoutMm
-          : Math.max(fluteL + 7, 25);
-      this.stickoutMm = stickout;
-      const tool: Tool = {
-        diameter: cutD,
-        shape: 'flat',
-        angle: 0,
-        source: 'comment',
-        fluteLength: Math.min(fluteL, stickout),
-        shankDiameter: shankD,
-        stickout,
-        holder: [...segments],
-      };
+      const tool = buildPreviewToolModel(options.previewTool, segments);
+      this.stickoutMm = tool.stickout!;
       buildToolAssembly(tool, 20, this.toolGroup);
       this.captureBaseMaterials();
       this.applySelectionHighlight();
