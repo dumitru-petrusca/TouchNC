@@ -51,6 +51,7 @@
   main menu
   Updated: 2026-12-20: DRO cards with bare MPG lock icons, no plane label, Measure op
   Updated: 2026-12-22: The sidebar logo now toggles the menu; the top bar has no separate menu button.
+  Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
 - [B11] Reference image: Mill `Program` tab with `Portafilter.txt` 3D stock simulation (`1366×768`,
   Dark)
   Path: `spec/ref/screen-program.png`
@@ -67,6 +68,7 @@
   Coolant, Run, Fullscreen)
   Updated: 2026-12-20: compact nav bar without plane; load chart in the simulation bar
   Updated: 2026-12-22: The sidebar logo now toggles the menu; the top bar has no separate menu button.
+  Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
 - [B12] Reference image: Mill `Tools` tab with 15-slot tool table and probe panel (`1366×768`, Dark)
   Path: `spec/ref/screen-tools.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
@@ -78,6 +80,7 @@
   Updated: 2026-12-22: The sidebar logo now toggles the menu; the top bar has no separate menu button.
   Updated: 2026-12-22: Match Tools tab Z MPG lock button to Manual tab borderless red/green icon-only lock button ([R23])
   Updated: 2026-12-22: Removed Use program tools button from Tools page
+  Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
 - [B13] Reference image: DRO axis numpad overlay (`1366×768`, Dark)
   Path: `spec/ref/screen-numpad.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
@@ -85,9 +88,11 @@
   Updated: 2026-12-11: Added the CAM tab icon to the Mill main menu
   Updated: 2026-12-20: redesigned axis numpad (Zero, 1/2, Go to 0; red Cancel)
   Updated: 2026-12-22: The sidebar logo now toggles the menu; the top bar has no separate menu button.
+  Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
 - [B14] Reference image: FluidNC `Settings` (`config.yaml`) editor tab (`1366×768`, Dark)
   Path: `spec/ref/screen-settings.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
   Covers: [P1], [P2], [R82].
   Updated: 2026-12-11: Added the CAM tab icon to the Mill main menu
   Updated: 2026-12-20: settings screen refresh after layout changes
+  Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
