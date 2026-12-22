@@ -25,18 +25,18 @@ test('[F6] [E224] [E225] [R267] move a job between simulator SD folders, preserv
     await ui.locator('#fs-dialog .fsFileName', {hasText: 'part.stp'}).click();
     await expect(ui.locator('#step-move')).toBeEnabled({timeout: 20000});
   };
-  const addSetup = async () => {
+  const setUpAxis = async (axis: string) => {
     await ui.locator('#cam-setup-summary').click();
-    await ui.locator('#cam-setup-add').click();
+    await ui.locator(`#cam-setup-pane [data-up-axis="${axis}"]`).click();
     await ui.locator('#cam-setup-dialog-close').click();
   };
   await open();
-  await addSetup();
+  await setUpAxis('+X');
   await ui.locator('#step-open').click();
   await ui.locator('#step-clear').click();
   await expect.poll(() => sim.fileExists('sd', 'part.touchnc')).toBe(true);
   await open();
-  await addSetup(); // unsaved third setup, not yet on SD
+  await setUpAxis('+Y'); // unsaved orientation edit, not yet on SD
   const move = async () => {
     await ui.locator('#step-move').click();
     await expect(ui.locator('#step-move-menu button')).toHaveText(['Dropbox', 'SD Card', 'Local']);
@@ -56,16 +56,16 @@ test('[F6] [E224] [E225] [R267] move a job between simulator SD folders, preserv
   await move();
   await expect(ui.locator('#step-info')).toContainText('SD: /New folder/part.stp');
   expect(fs.readFileSync(path.join(dest, 'part.stp')).equals(cube)).toBe(true);
-  expect(JSON.parse(fs.readFileSync(target, 'utf8')).activeSetupName).toBe('Setup 3');
+  expect(JSON.parse(fs.readFileSync(target, 'utf8')).plan.setups[0].up).toEqual({kind: 'axis', axis: '+Y'});
   expect(sim.fileExists('sd', 'part.stp')).toBe(false);
   expect(sim.fileExists('sd', 'part.touchnc')).toBe(false);
   await reloadUI(ui);
   await ui.locator('#CAM').click();
   await expect(ui.locator('#step-info')).toContainText('SD: /New folder/part.stp', {timeout: 20000});
-  await expect(ui.locator('#cam-tab-setup-3')).toHaveAttribute('data-active', 'true');
-  await addSetup();
+  await expect(ui.locator('#cam-setup-summary')).toHaveAttribute('title', /\+Y/);
+  await setUpAxis('-Z');
   await ui.locator('#step-open').click();
   await ui.locator('#step-clear').click();
-  await expect.poll(() => fs.existsSync(target) && JSON.parse(fs.readFileSync(target, 'utf8')).activeSetupName).toBe('Setup 4');
+  await expect.poll(() => fs.existsSync(target) && JSON.parse(fs.readFileSync(target, 'utf8')).plan.setups[0].up?.axis).toBe('-Z');
   expect(sim.fileExists('sd', 'part.touchnc')).toBe(false);
 });

@@ -52,12 +52,12 @@ import {
 } from '../../cam/liveTranscribe';
 import {renderMarkdown} from '../../cam/markdown';
 import {
-  addSetupCopy, applyMachineFeedsToPlan, emptyPlan, MachiningPlan, operationTypeLabel, PlanOperation, PlanTool,
-  removeSetup, withStock, } from '../../cam/machiningPlan';
+  applyMachineFeedsToPlan, emptyPlan, MachiningPlan, operationTypeLabel, PlanOperation, PlanTool,
+  withStock, } from '../../cam/machiningPlan';
 import {getMachineProfile} from '../../cam/machineProfile';
 import {
   CamSetup, CamStock, cloneSetup, describeOrientation, EvaluatedSetup, describeOrigin, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
-  MAX_SETUPS, MAX_TILT_DEG, TILT_AXES, tiltDeg, TOO_MANY_SETUPS, UpAxis, Vec3, withIndexWcs,
+  MAX_TILT_DEG, TILT_AXES, tiltDeg, UpAxis, Vec3, withIndexWcs,
 } from '../../cam/camSetup';
 import {originRefOverlay, originRefsBlock, referencedAxes} from './originRefsCard';
 import {publishActiveCamSetup} from '../../cam/activeCamSetup';
@@ -199,7 +199,7 @@ export class StepPanel {
   private readonly inspectTabBtn: HTMLButtonElement
   /** The setup tab's borderless header: Setup, Workholding, Post buttons ([R192]). */
   private readonly setupHeaderEl = panel('cam-setup-header', setupHeaderClass)
-  /** Active setup's orientation/origin/add/remove editor, shown inside `#cam-setup-dialog` ([U69], [R114]). */
+  /** Active setup's orientation and origin editor, shown inside `#cam-setup-dialog` ([U69], [R114]). */
   private readonly setupPane = panel('cam-setup-pane', setupPaneClass)
   /** Open per-setup Setup dialog (`#cam-setup-dialog`), or undefined when closed ([U69], [R192]). */
   private setupDialog?: { shell: DialogShell, body: HTMLElement }
@@ -2553,9 +2553,9 @@ export class StepPanel {
   }
 
   /**
-   * The setup tab's header ([R192]): a one-line summary (orientation, origin, holding) that expands
-   * the orientation and origin editor ([R114]) with `Add setup` and `Remove` ([R194]), the origin
-   * references and probing steps ([R185]) and `Generate G-code` for this setup ([R116]).
+   * The setup tab's header ([R192]): a borderless action row (`Setup`, `Workholding`, `Post`) whose
+   * `Setup` button opens [U69] with the orientation and origin editor ([R114]) and any origin
+   * references and probing steps ([R185]).
    */
   private renderSetup() {
     if (!this.model) {
@@ -2781,55 +2781,12 @@ export class StepPanel {
       ]),
     ]);
 
-    // 5. Add (a copy) and Remove ([R194]); work offsets follow tab order ([R110])
-    const atMax = this.plan.setups.length >= MAX_SETUPS;
-    const addBtn = document.createElement('button');
-    addBtn.id = 'cam-setup-add';
-    addBtn.type = 'button';
-    addBtn.textContent = 'Add setup';
-    addBtn.title = atMax ? TOO_MANY_SETUPS : 'Copy this setup into a new tab';
-    addBtn.className = setupActionPillBtnClass.name;
-    addBtn.disabled = atMax;
-    addBtn.onclick = () => {
-      const res = addSetupCopy(this.plan, setup.name);
-      if (res.ok && res.setup) {
-        this.activeSetupName = res.setup.name;
-        this.setPlan(res.plan);
-      }
-    };
-    const usedByOp = this.plan.operations.some(op => op.setup == setup.name);
-    const removeBtn = document.createElement('button');
-    removeBtn.id = 'cam-setup-remove';
-    removeBtn.type = 'button';
-    removeBtn.textContent = 'Remove';
-    removeBtn.title = usedByOp ? 'Cannot remove a setup used by operations' : 'Remove this setup';
-    removeBtn.className = setupActionDangerBtnClass.name;
-    removeBtn.disabled = this.plan.setups.length <= 1 || usedByOp;
-    removeBtn.onclick = () => {
-      const res = removeSetup(this.plan, {name: setup.name});
-      if (res.ok) this.setPlan(res.plan);
-    };
-    const actionsRow = panel('cam-setup-actions', setupActionsRowClass, [addBtn, removeBtn]);
-
-    // workholding summary with Edit… opening the per-setup Workholding dialog ([R191], [R192], [U90])
-    const holdingText = describeHolding(setup.holding, inches);
-    const fullHoldingText = holdingText.startsWith('Holding:') ? holdingText : `Holding: ${holdingText}`;
-    const holdingLabel = panel('cam-setup-holding', setupHoldingTextClass, fullHoldingText);
-    holdingLabel.title = fullHoldingText;
-    const holdingEditBtn = document.createElement('button');
-    holdingEditBtn.id = 'cam-setup-holding-edit';
-    holdingEditBtn.type = 'button';
-    holdingEditBtn.textContent = 'Edit\u2026';
-    holdingEditBtn.title = `Configure workholding for ${setup.name}`;
-    holdingEditBtn.className = setupHoldingEditBtnClass.name;
-    holdingEditBtn.onclick = () => this.openWorkholdingDialog();
-    const holdingLine = panel('cam-setup-holding-row', setupHoldingStripClass, [holdingLabel, holdingEditBtn]);
     // references lost when the model changed ([R246], [M47])
     const reviewLine = setup.unresolvedRefs?.length
         ? panel('cam-setup-review', setupReviewClass,
             setup.unresolvedRefs.map(l => `${setup.name}: ${l} not found in the updated model`).join('\n'))
         : undefined;
-    this.setupPane.replaceChildren(setupHeaderRow, orientCard, originCard, holdingLine, actionsRow);
+    this.setupPane.replaceChildren(setupHeaderRow, orientCard, originCard);
     this.setupPane.style.display = '';
     if (this.setupDialog) {
       if (this.setupPane.parentElement != this.setupDialog.body) {
@@ -2848,8 +2805,8 @@ export class StepPanel {
   }
 
   /**
-   * Opens the per-setup Setup dialog ([U69], [R114], [R192]) with orientation, origin, origin
-   * references, holding summary, and Add/Remove setup. Keeps [U63] in the setup's work frame.
+   * Opens the per-setup Setup dialog ([U69], [R114], [R192]) with orientation, origin, and origin
+   * references. Keeps [U63] in the setup's work frame.
    */
   private openSetupDialog() {
     if (!this.model || this.setupDialog) return;
@@ -5859,97 +5816,6 @@ const setupGroupStackClass = cssClass("camSetupGroupStack", css`
   display: flex;
   flex-direction: column;
   gap: 10px;
-`)
-
-const setupActionsRowClass = cssClass("camSetupActions", css`
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-`)
-
-const setupActionPillBtnClass = cssClass("camSetupActionPillBtn", css`
-  height: 38px;
-  padding: 0 12px;
-  border: none;
-  border-radius: 9px;
-  background: var(--card-bg);
-  color: var(--text);
-  font-size: 1.4rem;
-  font-weight: 600;
-  cursor: pointer;
-  touch-action: manipulation;
-`)
-
-cssClass("camSetupActionPillBtn:hover:not(:disabled)", css`
-  background: var(--menu-hover);
-`)
-
-cssClass("camSetupActionPillBtn:disabled", css`
-  opacity: 0.4;
-  cursor: not-allowed;
-`)
-
-const setupActionDangerBtnClass = cssClass("camSetupActionDangerBtn", css`
-  height: 38px;
-  padding: 0 12px;
-  border: none;
-  border-radius: 9px;
-  background: var(--card-bg);
-  color: var(--msg-error);
-  font-size: 1.4rem;
-  font-weight: 600;
-  cursor: pointer;
-  touch-action: manipulation;
-`)
-
-cssClass("camSetupActionDangerBtn:hover:not(:disabled)", css`
-  background: var(--menu-hover);
-`)
-
-cssClass("camSetupActionDangerBtn:disabled", css`
-  opacity: 0.4;
-  cursor: not-allowed;
-`)
-
-const setupHoldingStripClass = cssClass("camSetupHoldingStrip", css`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 8px 8px 12px;
-  border-radius: 10px;
-  background: var(--card-bg);
-  min-width: 0;
-`)
-
-const setupHoldingTextClass = cssClass("camSetupHoldingText", css`
-  flex: 1;
-  min-width: 0;
-  font-size: 1.4rem;
-  font-weight: 500;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-align: left;
-`)
-
-const setupHoldingEditBtnClass = cssClass("camSetupHoldingEditBtn", css`
-  height: 34px;
-  padding: 0 12px;
-  border: none;
-  border-radius: 8px;
-  background: var(--card-header);
-  color: var(--text);
-  font-size: 1.35rem;
-  font-weight: 600;
-  flex-shrink: 0;
-  cursor: pointer;
-  touch-action: manipulation;
-`)
-
-cssClass("camSetupHoldingEditBtn:hover", css`
-  background: var(--menu-hover);
 `)
 
 const setupStartWarnClass = cssClass("camSetupStartWarn", css`

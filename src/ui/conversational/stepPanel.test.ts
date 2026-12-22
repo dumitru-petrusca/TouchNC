@@ -721,25 +721,38 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     openSetupEditor();
     expect(document.getElementById('cam-setup-z-locked')!.textContent).toContain('Face #4');
 
-    // [R194] Add setup copies Setup 1 into a new tab Setup 2 and selects it; Remove removes it
-    (document.getElementById('cam-setup-add') as HTMLButtonElement).click();
-    expect(setupTabLabels()).toEqual(['Setup 1', 'Setup 2']);
-    expect(activeSetupTab().id).toBe('cam-tab-setup-2');
-    (document.getElementById('cam-setup-remove') as HTMLButtonElement).click();
-    expect(setupTabLabels()).toEqual(['Setup 1']);
-
-    // [E121] [R110] work offsets follow tab order: no WCS buttons, at most six setups, removal renumbers;
-    // from four setups the tab labels are compact
+    // [U69] [R114] [R194] Setup dialog has orientation/origin only: no WCS, holding, or Add/Remove buttons
     expect(document.getElementById('cam-setup-pane')!.querySelector('[data-wcs]')).toBeNull();
-    for (let i = 0; i < 5; i++) (document.getElementById('cam-setup-add') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-setup-holding')).toBeNull();
+    expect(document.getElementById('cam-setup-holding-edit')).toBeNull();
+    expect(document.getElementById('cam-setup-add')).toBeNull();
+    expect(document.getElementById('cam-setup-remove')).toBeNull();
+    closeSetupEditor();
+
+    // [E121] [R110] [R194] work offsets follow tab order via agent set_setup / remove_setup;
+    // from four setups the tab labels are compact and removal renumbers offsets
+    const askSetups = async (steps: any[]) => {
+      const savedFetch = globalThis.fetch;
+      let n = 0;
+      globalThis.fetch = jest.fn(async (): Promise<any> => {
+        n++;
+        const out = n == 1 ? steps : [{type: 'model_output', content: [{type: 'text', text: 'Done.'}]}];
+        return {ok: true, status: 200, json: async () => ({id: `s${n}`, steps: out})};
+      }) as any;
+      try {
+        (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Setups';
+        (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+        for (let i = 0; i < 8; i++) await flush();
+      } finally {
+        globalThis.fetch = savedFetch;
+      }
+    };
+    await askSetups([2, 3, 4, 5, 6].map(i => ({type: 'function_call', id: `add${i}`, name: 'set_setup', arguments: {name: `Setup ${i}`, upAxis: '+Z'}})));
     expect(setupTabLabels()).toEqual(['S1', 'S2', 'S3', 'S4', 'S5', 'S6']);
     expect(document.getElementById('cam-tab-setup-3')!.title).toContain('Setup 3 (G56)');
-    expect((document.getElementById('cam-setup-add') as HTMLButtonElement).disabled).toBe(true);
-    (document.getElementById('cam-tab-setup-3') as HTMLButtonElement).click();
-    (document.getElementById('cam-setup-remove') as HTMLButtonElement).click();
+    await askSetups([{type: 'function_call', id: 'rem3', name: 'remove_setup', arguments: {name: 'Setup 3'}}]);
     expect([...document.querySelectorAll<HTMLButtonElement>('#cam-sub-tabs [data-setup]')].map(b => b.title.split(':')[0])).toEqual(
         ['Setup 1 (G54)', 'Setup 2 (G55)', 'Setup 4 (G56)', 'Setup 5 (G57)', 'Setup 6 (G58)']);  // the tooltip keeps the renumbered offset
-    expect((document.getElementById('cam-setup-add') as HTMLButtonElement).disabled).toBe(false);
   });
 
   test('[E142] [R192] [R204] [R193] [R194] [U86] [U66] a tab per setup then Inspect; agent setups add and remove tabs; the header expands; the dock is on every tab; each tab draws its work frame', async () => {
@@ -779,7 +792,12 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(editor.closest('#cam-setup-dialog')).toBe(setupDlg);
     expect(editor.querySelector('#cam-setup-orient')).not.toBeNull();
     expect(editor.querySelector('#cam-setup-origin')).not.toBeNull();
-    expect(editor.querySelector('#cam-setup-add')).not.toBeNull();
+    expect(editor.querySelector('#cam-setup-holding')).toBeNull();
+    expect(editor.querySelector('#cam-setup-holding-edit')).toBeNull();
+    expect(editor.querySelector('#cam-setup-holding-row')).toBeNull();
+    expect(editor.querySelector('#cam-setup-add')).toBeNull();
+    expect(editor.querySelector('#cam-setup-remove')).toBeNull();
+    expect(editor.querySelector('#cam-setup-actions')).toBeNull();
     expect(editor.querySelector('#cam-stock-box')).toBeNull();
     closeSetupEditor();
     expect(document.getElementById('cam-setup-dialog')).toBeNull();
@@ -832,7 +850,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(tabIds()).toEqual(['cam-tab-setup-1', 'cam-tab-inspect']);
   });
 
-  test('[E145] [R191] [R192] [U86] [U63] the agent sets a vise: the header shows it, the expanded header has a read-only line, the setup view draws two jaws; an orientation edit it no longer fits clears it', async () => {
+  test('[E145] [R191] [R192] [U86] [U63] the agent sets a vise: the Setup tooltip shows it (not Setup dialog), the setup view draws two jaws; an orientation edit it no longer fits clears it', async () => {
     (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
     setStepParserForTests(async () => roundedOcctResult);
     mountCam();
@@ -868,8 +886,8 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(summary.title).toContain(`+Z \u00b7 centre, stock top \u00b7 Vise on faces #${fmx}/#${fx}, jaws 4 mm`);
     expect(summary.title).not.toContain('Holding: not set');
     summary.click();
-    expect(document.getElementById('cam-setup-holding')!.textContent).toBe(`Holding: Vise on faces #${fmx}/#${fx}, jaws 4 mm`);
-    expect(document.getElementById('cam-setup-holding-edit')).not.toBeNull();
+    expect(document.getElementById('cam-setup-holding')).toBeNull();
+    expect(document.getElementById('cam-setup-holding-edit')).toBeNull();
     // [U63]: two jaw boxes of 8 corners each, from the stock bottom (Z-10) up to the jaw top (Z-6)
     const call = lastViewer.setSetupOverlay.mock.calls.at(-1);
     const jaws = call[2];
@@ -923,10 +941,24 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(document.getElementById('cam-stock-dialog')).toBeNull();
     expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0].setup.name).toBe('Setup 1');
 
-    // the same shared stock in a copied setup turned on its side
-    openSetupEditor();
-    (document.getElementById('cam-setup-add') as HTMLButtonElement).click();
-    (document.querySelector('#cam-setup-pane [data-up-axis="+X"]') as HTMLButtonElement).click();
+    // the same shared stock in a second setup turned on its side
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      calls++;
+      const out = calls == 1
+          ? [{type: 'function_call', id: 's2', name: 'set_setup', arguments: {name: 'Setup 2', upAxis: '+X'}}]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Done.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `st${calls}`, steps: out})};
+    }) as any;
+    try {
+      (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Add Setup 2';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
     expect(openStockDialog().textContent).toContain('11.00 \u00d7 10.00 \u00d7 10.00 mm');
     closeStockDialog();
   });
@@ -1079,8 +1111,14 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+    // Setup dialog has no holding or add/remove rows; Workholding is opened via #cam-setup-workholding
     openSetupEditor();
-    (document.getElementById('cam-setup-holding-edit') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-setup-holding')).toBeNull();
+    expect(document.getElementById('cam-setup-holding-edit')).toBeNull();
+    expect(document.getElementById('cam-setup-add')).toBeNull();
+    expect(document.getElementById('cam-setup-remove')).toBeNull();
+    closeSetupEditor();
+    (document.getElementById('cam-setup-workholding') as HTMLButtonElement).click();
     expect(document.getElementById('cam-workholding-dialog')).not.toBeNull();
     const faceBadge = document.getElementById('cam-holding-clamp-faces')!;
     expect(faceBadge).not.toBeNull();
@@ -1200,7 +1238,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(document.getElementById('step-face-info')!.textContent).toContain('CentroidX-2.500 Y-5.000 Z0.000');
   });
 
-  test('[E123] [R114] [R179] Orientation card Tilt row: X/Y toggle and a numpad \u00b0 field (0 = none, \u00b145), copied by Add setup', async () => {
+  test('[E123] [R114] [R179] Orientation card Tilt row: X/Y toggle and a numpad \u00b0 field (0 = none, \u00b145)', async () => {
     setStepParserForTests(async () => roundedOcctResult);
     mountCam();
     const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
@@ -1247,12 +1285,6 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(byId('cam-setup-tilt-deg').textContent).toBe('10\u00b0');
     typeTilt(['1', '2', '.', '5', '+/-']);
     expect(byId('cam-setup-tilt-deg').textContent).toBe('-12.5\u00b0');
-
-    // Add setup copies the tilt
-    byId('cam-setup-add').click();
-    expect(activeSetupTab().textContent).toBe('Setup 2');
-    expect(byId('cam-setup-tilt-deg').textContent).toBe('-12.5\u00b0');
-    expect(isOn(byId('cam-setup-tilt-y'))).toBe(true);
 
     // 0 = no tilt
     typeTilt(['0']);

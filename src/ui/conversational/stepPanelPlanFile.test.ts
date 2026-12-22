@@ -88,7 +88,7 @@ import {sendCommandAndGetStatus} from '../../http/http';
 import {processTools} from '../../machine/tools';
 import {currentState} from '../../machine/machine';
 import {State, StatusReportEvent, statusReportChannel} from '../../events/eventbus';
-import {emptyPlan, MachiningPlan, setPlan} from '../../cam/machiningPlan';
+import {addSetupCopy, emptyPlan, MachiningPlan, setPlan} from '../../cam/machiningPlan';
 import {buildCamDocument, embedCamDocument, EmbeddedTool} from '../../cam/camEmbed';
 import {embedCamBlock} from '../../cam/stepCamBlock';
 import {SESSION_FLAG_KEY, stepFingerprint} from '../../cam/camStorage';
@@ -561,16 +561,16 @@ describe('[R267] paired file moves', () => {
   };
   const destination = {stepPath: '/CAM/rounded-cube.step', planPath: '/CAM/rounded-cube.touchnc', rev: 'step2', planRev: 'plan2'};
   const setup = async () => {
-    const original = text(planFileOf(emptyPlan(roundedModel())));
+    const copied = addSetupCopy(emptyPlan(roundedModel()), 'Setup 1');
+    if (!copied.ok) throw new Error(copied.error);
+    const original = text(planFileOf(copied.plan));
     const bridge = electronBridge(new Map([['/cad/rounded-cube.touchnc', original]]));
     bridge.removeLocalJob = jest.fn().mockResolvedValue({ok: true});
     bridge.createLocalJob = jest.fn();
     (window as any).touchncCam = bridge;
     mountCam();
     await loadLocal(ROUNDED);
-    tap('cam-setup-summary');
-    tap('cam-setup-add');
-    tap('cam-setup-dialog-close');
+    tap('cam-tab-setup-2');
     jest.spyOn(cloud, 'pickDropboxFolder').mockResolvedValue('/CAM');
     return {bridge, original};
   };
@@ -658,7 +658,7 @@ test('[E224] [R267] moving Dropbox to Local switches both savers and checks the 
   const written = bridge.createLocalJob.mock.calls[0][0];
   expect(written.step).toEqual(ROUNDED);
   tap('cam-setup-summary');
-  tap('cam-setup-add');
+  (document.querySelector('#cam-setup-pane [data-up-axis="+X"]') as HTMLButtonElement).click();
   tap('cam-setup-dialog-close');
   await bridge.flushBeforeClose!();
   expect(bridge.writePlan).toHaveBeenCalledWith('/shop/Part.touchnc', expect.any(String), contentHash(written.plan));

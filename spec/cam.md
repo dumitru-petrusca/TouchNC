@@ -12,7 +12,7 @@
 | [U64] | STEP model & face inspector | `#step-setup`, `#step-face-edit`, `#step-edits` | [R96], [R98], [R99], [R101], [R103], [R111], [R178], [R250], [R253], [R254], [R257] |
 | [U65] | (removed 2026-12-20: replaced by [U86]) |  |  |
 | [U68] | Setup tab: header and operation cards | `#cam-plan-pane`, `#cam-missing-tools` | [R100], [R106], [R108], [R116], [R118], [R119], [R126], [R127], [R130], [R131], [R135], [R139], [R146], [R147], [R149], [R151], [R153], [R158], [R172], [R225], [R268] |
-| [U69] | CAM setup dialog | `#cam-setup-dialog`, `#cam-setup-pane`, `#cam-setup-holding`, `#cam-setup-holding-edit`, `#cam-setup-dialog-close` | [R114], [R185], [R191], [R192], [R194] |
+| [U69] | CAM setup dialog | `#cam-setup-dialog`, `#cam-setup-pane`, `#cam-setup-dialog-close` | [R114], [R185], [R192] |
 | [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-mic`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125], [R192], [R204], [R256], [R264] |
 | [U86] | CAM setup tabs | `#cam-tab-setup-<n>`, `#cam-tab-inspect`, `#cam-setup-header`, `#cam-setup-summary`, `#cam-setup-start` | [R98], [R100], [R185], [R191], [R192], [R193], [R194], [R204], [R205], [R206] |
 | [U87] | Stock button & dialog | `#step-stock`, `#cam-stock-dialog`, `#cam-stock-material`, `#cam-stock-dialog-close` | [R114], [R188], [R195], [R271] |
@@ -339,8 +339,8 @@
     `X-2.5 Y-5 Z0`; `front` at `X-2.5 Y5 Z0`; `left` at `X2.5 Y0 Z0`; `right` at `X-7.5 Y0 Z0`. The
     origin is described as e.g. `back edge centre`; `back` on cylinder stock returns `{ error }`.
   - [E121] ([R110]): with three setups `G54`, `G55`, `G56`, removing the 2nd gives the old 3rd
-    `G55`; adding setups up to six gives the 6th `G59`; adding a 7th, by `Add setup` (disabled) or
-    `set_setup`, is refused and changes nothing.
+    `G55`; adding setups up to six gives the 6th `G59`; adding a 7th via `set_setup` (or copying)
+    is refused and changes nothing.
 - [R179] Free tilt: after up and rotation ([R110]) a setup may turn the part by `tilt.deg` (any
   decimal, `−45°`–`45°`, `0` = none) about its X or Y axis (right-hand rule), as on a sine plate: a
   direction `(x, y, z)` of the untilted frame becomes `(x·cos + z·sin, y, −x·sin + z·cos)` for `Y`
@@ -366,9 +366,10 @@
   and centre target nodes (`Back-left` `Back` `Back-right` / `Left` `Centre` `Right` / `Front-left`
   `Front` `Front-right`) for box stock or a single centered node for round stock, with the active
   origin name shown beside the `XY origin` label; a 3-way segmented pill switch for `Z origin`
-  (`Stock top`, `Model top`, `Stock bottom`, or fixed to the face with a hint when up is a face);
-  a compact 1-line holding strip (`#cam-setup-holding` with `Edit…`); then `Add setup` and `Remove`
-  ([R194]). It has no button to set a face up; only the agent sets face-up ([R112]). The stock
+  (`Stock top`, `Model top`, `Stock bottom`, or fixed to the face with a hint when up is a face),
+  plus any origin references and probing steps ([R185]). It has no workholding controls ([R191]),
+  no `Add setup` / `Remove` buttons (setups are added and removed via the CAM agent, [R112],
+  [R194]), and no button to set a face up; only the agent sets face-up ([R112]). The stock
   dialog ([R195]) edits the plan's shared stock ([R188]; the same for every setup): shape, `Auto` or
   fixed size, margins; its first row, `Size`, shows the stock as placed in the selected setup
   ([R189]: `Ø` × height while round stock stands upright in it, else its bounding box); there is no
@@ -394,11 +395,11 @@
   - [E123] ([R112], [R180], [R120], [R114]):
     `set_setup {name: "Setup 2", tiltAxis: "Y", tiltDeg: 10}` gives `get_setups` `tiltAxis: "Y"`,
     `tiltDeg: 10` and the summary `Setup 2 (G55, up +Z · tilt Y 10°, zero at …)`; `tiltDeg: 50` or
-    `-46` returns `{ error }`; `tiltDeg: -12.5` alone keeps axis `Y`; `Add setup` copies the tilt; a
-    stored tilt `{axis: "Y", deg: 46}` or a plan without `tilt` loads untilted. In the setup editor
-    ([R114]), tapping `Y` then the tilt value and typing `10` shows `10°` (toggled), changes the
-    stock size and redraws the overlay tilted; `50` is refused; `12.5 +/-` gives `-12.5°`;
-    `Add setup` copies it; `0` restores `10.00 × 10.00 × 10.00 mm`.
+    `-46` returns `{ error }`; `tiltDeg: -12.5` alone keeps axis `Y`; copying a setup copies the
+    tilt; a stored tilt `{axis: "Y", deg: 46}` or a plan without `tilt` loads untilted. In the
+    setup editor ([R114]), tapping `Y` then the tilt value and typing `10` shows `10°` (toggled),
+    changes the stock size and redraws the overlay tilted; `50` is refused; `12.5 +/-` gives
+    `-12.5°`; `0` restores `10.00 × 10.00 × 10.00 mm`.
 
 ### Setup origin references
 - [R182] A {CamSetup} may carry `originRefs` (absent = the stock-box origin of [R110]): references
@@ -426,7 +427,7 @@
     face `#7` and `Z0` = face `#1` with
     `Z0 is not fixed: face #1 is within 20° of parallel to face #7 (X0)`; `X0 Y0` = face `#6` (one
     plane), `X0` twice, face `#99` and a curved face are rejected; nothing changes.
-- [R183] References are saved with the plan ([R240]) and copied by `Add setup`; a stored set with
+- [R183] References are saved with the plan ([R240]) and preserved when a setup is copied; a stored set with
   unknown IDs or that does not solve is dropped on load ([R138]), and plans without `originRefs`
   load unchanged. `set_setup` refuses changes that would make the setup's references unsolvable; a
   setup editor edit that does so keeps them, uses the stock-box origin and shows the error in place
@@ -578,8 +579,7 @@
 - [R191] Workholding: each setup may record how the part is held (absent = `Holding: not set`),
   configured per setup in [U90] (`#cam-workholding-dialog`, borderless sheet with a single-line
   `Workholding` header and live `<Setup name> · <fixture>` pill, opened by `Workholding`
-  `#cam-setup-workholding` next to `Generate G-code` in `#cam-setup-header` or by `Edit…`
-  `#cam-setup-holding-edit` in [U69]):
+  `#cam-setup-workholding` next to `Post` in `#cam-setup-header`):
   - `vise` with optional `preset` (`kurt-4`: Kurt 4" vise `101.6 × 15.88 mm` jaws, `31.75 mm` plate
     height, `73 mm` body height, `115 mm` max opening; `kurt-6`: Kurt 6" vise `152.4 × 18.4 mm`
     jaws, `44.45 mm` plate height, `88 mm` body height, `228 mm` max opening; or `custom` / absent),
@@ -620,15 +620,15 @@
     vise bed and parallel bars when `jawHeightMm` is below the plate height (all shifted by
     `−jawOffsetMm` along the jaw tangent to match the keep-out), and chucks as a metallic-grey
     hollow chuck body below the stock bottom with 3 or 4 radial stepped jaws. The plan stores the
-    holding with its setup ([R120]); `Add setup` copies it ([R194]).
+    holding with its setup ([R120]).
   - [E145] ([R191], [R192], [U63], [U90]): on `rounded-cube.step` the agent's
     `set_setup {name: "Setup 1", holding: {kind: "vise", clampFaces: ["<−X face>", "<+X face>"], jawHeightMm: 4}}`
     updates the `Setup` button's tooltip (`+Z · centre, stock top · Vise on faces #a/#b, jaws 4 mm`)
-    and the expanded editor's `Holding: Vise on faces #a/#b, jaws 4 mm` with `Edit…` (opening
-    [U90]); [U63] draws two jaw blocks from `Z-10` to `Z-6`; `Inspect` draws none; tapping `+X` up
-    in the orientation editor clears the holding (the faces are no longer vertical).
+    (no holding row inside [U69]; workholding is edited via [U90]); [U63] draws two jaw blocks from
+    `Z-10` to `Z-6`; `Inspect` draws none; tapping `+X` up in the orientation editor clears the
+    holding (the faces are no longer vertical).
   - [E215] ([R191], [R192], [R207], [R208], [U90], [M57], [M58]): clicking `#cam-setup-workholding`
-    (next to `#cam-plan-generate`) or `#cam-setup-holding-edit` opens `#cam-workholding-dialog`
+    (next to `#cam-plan-generate`) opens `#cam-workholding-dialog`
     (borderless `Workholding` header with `Setup 1` live badge and 4 SVG fixture tiles) while
     keeping [U63] in the active setup's work frame; selecting `Vise` (`Kurt 4"` `101.6 × 15.88 mm`,
     `Kurt 6"` `152.4 × 18.4 mm`), `Chuck` (`3-Jaw` `3-jaw Ø100 mm chuck, jaws …` or `4-Jaw`), or
@@ -686,17 +686,17 @@
   always-visible reference block): `Setup` (`#cam-setup-summary`, whose tooltip carries the full
   summary — work offset, orientation, origin, holding, [R191]), `Workholding`
   (`#cam-setup-workholding`, [U90]), and `Post` (`#cam-plan-generate`, [R116]). Tapping `Setup`
-  opens [U69] (`#cam-setup-dialog`, keeping [U63] in the active setup's work frame) with the
-  orientation and origin editor of [R114] (`#cam-setup-pane`, no stock controls), any origin
-  references and probing steps ([R185]), the holding summary `#cam-setup-holding` with `Edit…`
-  (`#cam-setup-holding-edit`) opening [U90], and `Add setup` / `Remove` ([R194]).
+  opens [U69] (`#cam-setup-dialog`, keeping [U63] in the active setup's work frame) with only the
+  orientation and origin editor of [R114] (`#cam-setup-pane`, no stock, workholding, or add/remove
+  controls) and any origin references and probing steps ([R185]).
 - [R204] The agent dock ([U66]) is shown under the tab content on every sub-tab of [U86], including
   `Inspect`. Tabs follow the plan: a setup the agent adds or removes adds or removes its tab, and a
   setup the agent creates or edits becomes the active one (the shown sub-tab stays).
   - [E142] ([R192], [R204], [R193], [R194]): on [E47] the tabs are `Setup 1` and `Inspect`, the
     borderless header shows only the `Setup`, `Workholding`, and `Post` buttons (`Setup`'s tooltip
     reads `Setup 1 (G54) · +Z · centre, stock top · Holding: not set`, tapping `Setup` opens
-    `#cam-setup-dialog`); `set_setup {name: "Setup 2", upAxis: "+X"}` adds `Setup 2` (selected; the
+    `#cam-setup-dialog` with orientation and origin only, no holding or add/remove controls);
+    `set_setup {name: "Setup 2", upAxis: "+X"}` adds `Setup 2` (selected; the
     view stays in model coordinates under `Inspect`); tapping its tab draws the model with model
     `+X` up; `remove_setup "Setup 2"` removes the tab; with six setups the tabs read `S1` … `S6`.
 - [R193] Selecting a setup tab makes it the active setup and draws, in [U63], the model and that
@@ -725,9 +725,8 @@
     `Starting from full stock: Setup 1 could not be simulated`.
 - [R205] `Simulate`, `Verify` and `Generate G-code` act on the selected setup only ([R116], [R146],
   [R158]); switching to another setup tab or `Inspect` ends a stock preview ([R119]).
-- [R194] Setups are created by the agent ([R196]); a setup tab's expanded header also has
-  `Add setup` (`#cam-setup-add`: a copy in a new, selected tab; disabled at six setups) and `Remove`
-  (`#cam-setup-remove`: disabled for the last setup or one an operation uses), and work offsets
+- [R194] Setups are created and removed by the CAM agent (`set_setup` / `remove_setup`, [R112],
+  [R196]); the setup dialog ([R114]) has no `Add setup` or `Remove` controls, and work offsets
   follow tab order ([R110]).
 - [R195] [U87] `Stock` (`#step-stock`) on the [U63] toolbar (disabled without a model) opens
   `#cam-stock-dialog` with the workpiece `Material` selector (`#cam-stock-material`, bound to
@@ -736,7 +735,7 @@
   once to the shared stock of every setup ([R188]); [U63] draws the model and shared stock in model
   coordinates until `Close` (`#cam-stock-dialog-close`), a backdrop tap or Escape.
   - [E143] ([R195]): on [E47], `Stock` shows `Size 10.00 × 10.00 × 10.00 mm`; a top margin of `1`
-    gives `10.00 × 10.00 × 11.00 mm`; after `Close`, a copied setup with `+X` up shows
+    gives `10.00 × 10.00 × 11.00 mm`; after `Close`, a second setup with `+X` up shows
     `11.00 × 10.00 × 10.00 mm`.
 - [R196] The agent plans a job in three stages and reports each in its reply (the prompt says so):
   (1) the stock (`set_stock`: `shape`, `mode`, `axis` (`X`/`Y`/`Z` or signed), margins, fixed
