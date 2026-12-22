@@ -58,7 +58,7 @@ export class MillUI implements MachineUI {
   }
 
   toolsTab(): TabPage | null {
-    // Single combined Tools top bar (menu, tool, units, compact state, XYZ + inline jog, fullscreen)
+    // Single combined Tools top bar (tool, units, XYZ + inline jog, fullscreen)
     // directly above the full-height tool table body.
     const nav = navBar({stateUnlocksAlarm: true, tools: true, toolsContent: toolsDROStrip()});
     // A stale Run/Hold must not lock the local draft. Reapply the normal lock on reconnect.

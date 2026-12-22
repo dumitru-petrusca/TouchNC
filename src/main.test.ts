@@ -28,6 +28,7 @@ jest.mock('./machine/machine', () => ({
 }));
 jest.mock('./machine/tools', () => ({requestTools: jest.fn(), initTools: jest.fn(), loadToolParams: jest.fn(() => Promise.resolve())}));
 jest.mock('./events/eventbus', () => ({tabSelectChannel: {register: jest.fn()}, connectionChannel: {register: jest.fn()}}));
+jest.mock('./ui/navBar', () => ({navMenuItems: () => ['menu-items']}));
 jest.mock('./ui/tabs', () => ({
   addTab: jest.fn(),
   createMainMenu: jest.fn(() => {
@@ -368,7 +369,7 @@ describe('onConnected', () => {
 });
 
 describe('buildUI', () => {
-  test('mill: adds all tabs in order with the messages sidebar and overlay, then selects the default tab', () => {
+  test('[P1] [R32] mill: adds all tabs in order with the messages sidebar and overlay, then selects the default tab', () => {
     const ctx = load();
 
     ctx.main.start();
@@ -391,7 +392,7 @@ describe('buildUI', () => {
     expect(tabs[3].content.id).toBe('mill-tools');
 
     const button = ctx.messagesui.messagesSidebarButton.mock.results[0].value;
-    expect(ctx.tabs.createMainMenu).toHaveBeenCalledWith(button);
+    expect(ctx.tabs.createMainMenu).toHaveBeenCalledWith(['menu-items'], button);
     expect(document.body.querySelector('#main-menu')).not.toBeNull();
     expect(ctx.messagesui.mountMessagesOverlay).toHaveBeenCalledWith(document.body, expect.any(Function));
     // the overlay gets each tab's anchor by tab id
@@ -446,7 +447,7 @@ describe('buildUI', () => {
     expect(preferencesUI.loadAndDisplay).toHaveBeenCalledTimes(1);
   });
 
-  test('lathe: uses LatheUI, no messages sidebar button or overlay', () => {
+  test('[P1] [R32] lathe: uses LatheUI, no messages sidebar button or overlay', () => {
     mockMachineType = 'LATHE';
     const ctx = load();
 
@@ -455,7 +456,7 @@ describe('buildUI', () => {
     expect(ctx.lathe.LatheUI).toHaveBeenCalledTimes(1);
     expect(ctx.mill.MillUI).not.toHaveBeenCalled();
     expect(tabsAdded(ctx)[0].content.id).toBe('lathe-manual');
-    expect(ctx.tabs.createMainMenu).toHaveBeenCalledWith(undefined);
+    expect(ctx.tabs.createMainMenu).toHaveBeenCalledWith(['menu-items'], undefined);
     expect(ctx.messagesui.messagesSidebarButton).not.toHaveBeenCalled();
     expect(ctx.messagesui.mountMessagesOverlay).not.toHaveBeenCalled();
   });

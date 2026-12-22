@@ -66,7 +66,7 @@ describe('Lathe UI', () => {
   });
 
   describe('LatheUI', () => {
-    test('the manual tab has the nav bar, DRO, lathe controls, MDI and messages', () => {
+    test('[P1] [R33] the manual tab has the nav bar, DRO, lathe controls, MDI and messages', () => {
       const page = new LatheUI().manualTab()!;
       expect(page.primaryAction).toBeUndefined();
       const tab = page.content;
@@ -74,7 +74,8 @@ describe('Lathe UI', () => {
       expect(tab.id).toBe('tablettab');
       expect(tab.className).toBe(latheTabClass.name);
       expect(tab.children.length).toBe(5);
-      expect(byId('dropdown-menu-button')).not.toBeNull();
+      expect(byId('dropdown-menu-button')).toBeNull();
+      expect(tab.children[0].children).toHaveLength(9);
       expect(byId('active-state').tagName).toBe('DIV');  // the lathe's machine state is a plain label
       expect(byId('btn-start')).not.toBeNull();
       expect(byId('x-dro')).not.toBeNull();

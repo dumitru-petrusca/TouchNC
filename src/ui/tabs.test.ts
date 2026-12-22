@@ -58,7 +58,7 @@ describe('tabs', () => {
     m.addTab(manual);
     m.addTab(program);
     m.addTab(settings);
-    const menu = m.createMainMenu(footer);
+    const menu = m.createMainMenu([], footer);
     document.body.appendChild(menu);
     menu.querySelectorAll<HTMLElement>('.tabs > button').forEach(observeBackground);
     return {m, app, events, onProgram, menu, manual, program, settings};
@@ -93,16 +93,17 @@ describe('tabs', () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
-  test('the main menu has the logo tile, then one button per tab in insertion order, then the footer', () => {
+  test('[P1] [R32] the main menu has the logo tile and dropdown, then one button per tab in insertion order, then the footer', () => {
     const footer = content('footer');
     const {menu} = setup(footer);
     expect(menu.className).toBe('mainMenu');
-    expect(menu.children.length).toBe(3);
-    const [logo, tabsPanel, last] = Array.from(menu.children) as HTMLElement[];
+    expect(menu.children.length).toBe(4);
+    const [logo, dropdown, tabsPanel, last] = Array.from(menu.children) as HTMLElement[];
 
     expect(logo.tagName).toBe('BUTTON');
     expect(logo.classList.contains('logoTile')).toBe(true);
-    expect(logo.title).toBe('TouchNC');
+    expect(logo.title).toBe('TouchNC menu');
+    expect(logo.getAttribute('aria-controls')).toBe(dropdown.id);
     expect(logo.style.padding).toBe('0px');
     expect(logo.textContent).toBe('TouchNC');
     expect(logo.querySelector('.logoText')!.children.length).toBe(2);
@@ -116,16 +117,38 @@ describe('tabs', () => {
     expect(last).toBe(footer);
   });
 
-  test('without a footer the main menu has only the logo and the tab buttons', () => {
+  test('[P1] without a footer the main menu has only the logo, dropdown and tab buttons', () => {
     const {menu} = setup();
-    expect(menu.children.length).toBe(2);
+    expect(menu.children.length).toBe(3);
   });
 
-  test('clicking the logo opens the status dialog', () => {
+  test('[E223] [R32] [R13] the logo toggles one menu, closed on tab selection and absent on Settings', () => {
     const {m, menu} = setup();
+    m.StatusDialog.mockClear();
+    const logo = menu.querySelector<HTMLButtonElement>('.logoTile')!;
+    const dropdown = menu.querySelector<HTMLElement>('#dropdownmenu-content')!;
+    for (const tab of ['Manual', 'Program', 'Manual']) {
+      m.selectTab(tab);
+      expect(menu.querySelectorAll('.menu')).toHaveLength(1);
+      expect(dropdown.style.display).toBe('none');
+      expect(logo.getAttribute('aria-expanded')).toBe('false');
+      logo.querySelector('span')!.click();
+      expect(dropdown.style.display).toBe('block');
+      expect(logo.getAttribute('aria-expanded')).toBe('true');
+      logo.click();
+      expect(dropdown.style.display).toBe('none');
+      expect(logo.getAttribute('aria-expanded')).toBe('false');
+      logo.click();
+    }
     expect(m.StatusDialog).not.toHaveBeenCalled();
-    (menu.querySelector('.logoTile') as HTMLElement).click();
+    m.selectTab('Settings');
+    expect(menu.querySelector('.menu')).toBeNull();
+    expect(logo.hasAttribute('aria-expanded')).toBe(false);
+    logo.click();
     expect(m.StatusDialog).toHaveBeenCalledTimes(1);
+    m.selectTab('Manual');
+    expect(menu.querySelector('.menu')).toBe(dropdown);
+    expect(dropdown.style.display).toBe('none');
   });
 
   test('selectTab swaps the displayed content, highlights the selected button and fires events', () => {
@@ -216,7 +239,7 @@ describe('offline tab lock ([R220])', () => {
         ? ['Manual', 'Settings', 'WiFi', 'Preferences']
         : ['Manual', 'Program', 'CAM', 'Tools', 'Settings', 'WiFi', 'Preferences'];
     ids.forEach(id => m.addTab(new m.Tab(id, m.Icon.cog, `${id} title`, content(`${id}-content`))));
-    document.body.appendChild(m.createMainMenu());
+    document.body.appendChild(m.createMainMenu([]));
     return m;
   }
   const btn = (id: string) => document.getElementById(id) as HTMLButtonElement;

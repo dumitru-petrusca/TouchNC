@@ -4,7 +4,7 @@
 ### Navigation bar and machine controls
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U8] | Nav menu | `#dropdown-menu-button` | [R31], [R32] |
+| [U8] | Navigation menu | `#dropdownmenu-content` | [R31], [R32] |
 | [U9] | Units toggle | `#units` | [R20] |
 | [U10] | WCS selector | `#wpos-label` | [R20] |
 | [U11] | Distance toggle | `#distance` | [R20] |
@@ -164,8 +164,15 @@
   Failure: if `Hold:1` does not settle within 10,000 ms, reset is sent anyway.
   - [E11] ([R31]): program is in `Run` → user opens [U8] and taps [U16] → sends `!`, waits until
     `Hold:0` (not `Hold:1`), then sends `0x18`, `$G`, and `?`.
-- [R32] Otherwise: tapping [U8] opens the navigation menu (`Stop program`, `Calculator`, `Status`,
-  `Pins`, `Files`, `Homing`, `Restart`); disabled items ignore taps.
+- [R32] Otherwise: on `Manual` (mill and lathe), `Program` and `Tools`, tapping the sidebar logo
+  [U3] toggles [U8] beside it. There is no separate menu button. Tapping outside the menu, choosing
+  an enabled item or switching tabs closes it. `Stop program`, `Calculator`, `Status`, `Pins`,
+  `Files`, `Homing` and `Restart` retain their machine and connection locks; disabled items ignore
+  taps. The logo stays available for a second tap. The logo and items are keyboard buttons;
+  `Escape` closes the menu and returns focus to the logo. Stop availability tracks the live state.
+  - [E223] ([R32], [R13]): on `Manual`, `Program` and `Tools`, tap the logo once → one menu opens;
+    tap again → the menu closes without opening `System Properties` or issuing a command. Open the
+    menu and choose `Status` → `System Properties` opens.
 
 ### Lathe controls and MDI
 - [R33] When {MachineType} is `LATHE`, TouchNC displays only `Manual`, `Settings`, `WiFi` and

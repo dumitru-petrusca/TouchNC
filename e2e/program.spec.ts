@@ -77,14 +77,14 @@ test.describe('running a program', () => {
     await expect(ui.locator('#btn-start')).toHaveText('Pause');
   });
 
-  test('Stop program halts the job and keeps the position', async ({ui, sim}) => {
+  test('[F3] [E11] [R31] [R32] Stop program halts the job and keeps the position', async ({ui, sim}) => {
     sim.writeFile('sd', 'square.nc', SQUARE);
     await slow(sim);
     await openProgram(ui, 'square.nc');
     await startProgram(ui);
     await sim.waitFor(s => expect(s.state).toBe('Run'));
 
-    await ui.locator('#dropdown-menu-button').first().click();
+    await ui.locator('.logoTile').click();
     await ui.locator('.menuItem', {hasText: 'Stop program'}).first().click();
     await sim.waitFor(s => {
       expect(s.job).toBeNull();

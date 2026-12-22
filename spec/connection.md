@@ -7,7 +7,7 @@
 | [U1] | Server URL dialog | `Please enter the server URL` | [R1] |
 | [U2] | (removed 2026-12-20: replaced by [U88]) |  |  |
 | [U88] | Offline state | `#active-state` (`Connecting…`), disabled `#Manual`, `#Program`, `#Settings`, `#WiFi` | [R2], [R4], [R220] |
-| [U3] | Logo / Status trigger | `.logoTile` | [R13] |
+| [U3] | TouchNC logo | `.logoTile` | [R13], [R32] |
 | [U4] | Status menu item | `#Status` | [R13] |
 | [U5] | Pins menu item | `#Pins` | [R14] |
 | [U6] | Restart menu item | `#Restart` | [R15] |
@@ -167,11 +167,12 @@
   Failure: HTTP errors reject the caller's promise.
 
 ### System diagnostics and global controls
-- [R13] Tapping [U3] or [U4] opens the `System Properties` dialog, which fetches `[ESP420]plain`
-  ([C1]) and displays four cards: `Machine & Firmware` (TouchNC `0.1`, firmware version, machine
-  type and axis count), `Hardware & Memory` (CPU, free memory, temperature with amber `>= 65°C` and
-  red `>= 80°C`), `Network` (mode, SSID, status, IP, MAC), and `Storage` (LocalFS and SD usage). A
-  `Refresh` button re-fetches and stamps `Updated HH:MM:SS`.
+- [R13] Tapping [U4] in the logo menu ([R32]), or [U3] directly on tabs without a navigation bar,
+  opens the `System Properties` dialog, which fetches `[ESP420]plain` ([C1]) and displays four
+  cards: `Machine & Firmware` (TouchNC `0.1`, firmware version, machine type and axis count),
+  `Hardware & Memory` (CPU, free memory, temperature with amber `>= 65°C` and red `>= 80°C`),
+  `Network` (mode, SSID, status, IP, MAC), and `Storage` (LocalFS and SD usage). A `Refresh` button
+  re-fetches and stamps `Updated HH:MM:SS`.
   Timing: fetches immediately on open and on `Refresh`.
   Order: shows `Loading system information…` until the response arrives.
   Overlap: closing the dialog ignores late responses.

@@ -1,7 +1,9 @@
 import {label, panel, toggleFullscreen, unsafeWhileRunning} from './ui';
 import {btnIcon, button, labelledButton, setButtonIcon} from './button';
 import {navRowClass, programNavRowClass, toolsNavRowClass} from './commonStyles';
-import {createMenu, MenuItem} from './menu';
+import {MenuItem} from './menu';
+import {getSelectedTab} from './tabs';
+import {TAB_TOOLS} from '../config/preferences';
 import {StatusDialog} from '../dialog/statusdlg';
 import {PinsDialog} from '../dialog/pinsdlg';
 import {FSDialog} from '../fs/fsdialog';
@@ -37,6 +39,20 @@ function handleUnitsClick() {
   }
 }
 
+/** The shared sidebar menu follows the selected tab, including Tools' live-data gate. */
+export function navMenuItems(): MenuItem[] {
+  const available = () => getSelectedTab() !== TAB_TOOLS || toolsLive();
+  return [
+    new MenuItem("Stop program", stopProgram, false, () => available() && canStopProgram()),
+    new MenuItem("Calculator", () => openCalculator()),
+    new MenuItem("Status", () => new StatusDialog(), false, available),
+    new MenuItem("Pins", () => new PinsDialog(), false, available),
+    new MenuItem("Files", () => new FSDialog(FSType.Local), true, available),
+    new MenuItem("Homing", homeAll, true, available),
+    new MenuItem("Restart", restart, true, available),
+  ];
+}
+
 export interface NavBarOptions {
   /**
    * The machine state is a button: tapping it unlocks an alarm (the mill). Otherwise (the lathe)
@@ -45,11 +61,11 @@ export interface NavBarOptions {
   stateUnlocksAlarm: boolean
   /**
    * Simplified Program-tab bar ([P1]): omits manual/MDI mode toggles (plane, WCS, distance,
-   * spindle) so only Menu, active tool, units, state/feed/RPM, Coolant, Run and Fullscreen remain.
+   * spindle) so only active tool, units, state/feed/RPM, Coolant, Run and Fullscreen remain.
    */
   program?: boolean
   /**
-   * Simplified Tools-tab bar ([P1]): Menu, active tool, units, optional inline DRO/jog strip
+   * Simplified Tools-tab bar ([P1]): active tool, units, optional inline DRO/jog strip
    * (`toolsContent`), and Fullscreen in a single row.
    */
   tools?: boolean
@@ -58,7 +74,7 @@ export interface NavBarOptions {
 }
 
 /**
- * The bar at the top of the Manual, Program and Tools tabs: the menu, the modal state (tool,
+ * The bar at the top of the Manual, Program and Tools tabs: the modal state (tool,
  * units, coordinate system, distance mode, spindle, coolant — or the simplified Program/Tools
  * subset), the machine state, the run button and full screen. Each tab has its own copy; each copy
  * follows the machine itself (see stateView.ts).
@@ -122,19 +138,9 @@ export function navBar(options: NavBarOptions): HTMLElement {
   followMachine(render, 'nav-bar');
   if (isTools) toolTableChannel.register(render, 'tools-nav');
 
-  const menu = createMenu('dropdown', "Menu", "left", [
-    new MenuItem("Stop program", stopProgram, false, () => available() && canStopProgram()),
-    new MenuItem("Calculator", () => openCalculator()),
-    new MenuItem("Status", () => new StatusDialog(), false, available),
-    new MenuItem("Pins", () => new PinsDialog(), false, available),
-    new MenuItem("Files", () => new FSDialog(FSType.Local), true, available),
-    new MenuItem("Homing", homeAll, true, available),
-    new MenuItem("Restart", restart, true, available),
-  ]);
   const fs = button('fullscreen', btnIcon(Icon.fullscreen), 'Toggle Fullscreen', toggleFullscreen);
   if (isTools) {
     return panel('', toolsNavRowClass, [
-      menu,
       tool,
       units,
       ...(options.toolsContent ? [options.toolsContent] : []),
@@ -143,7 +149,6 @@ export function navBar(options: NavBarOptions): HTMLElement {
   }
   if (compact) {
     return panel('', programNavRowClass, [
-      menu,
       tool,
       units,
       state!,
@@ -153,7 +158,6 @@ export function navBar(options: NavBarOptions): HTMLElement {
     ]);
   }
   return panel('', navRowClass, [
-    menu,
     tool,
     units,
     unsafeWhileRunning(wcs!),

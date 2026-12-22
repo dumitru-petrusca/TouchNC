@@ -37,7 +37,8 @@ import {FSType} from '../fs/fs';
 import {StatusDialog} from '../dialog/statusdlg';
 import {PinsDialog} from '../dialog/pinsdlg';
 import {ConfirmDialog} from '../dialog/confirmdlg';
-import {navBar, stateText} from './navBar';
+import {navBar, navMenuItems, stateText} from './navBar';
+import {createMainMenu} from './tabs';
 import {clearDisplayUnitsOverride, currentModal, processModal} from '../machine/modal';
 import {processMachineState} from '../machine/machine';
 import {setProgramRunning} from './ui';
@@ -66,13 +67,15 @@ describe('nav bar', () => {
 
   describe('controls (mill options)', () => {
     beforeEach(() => {
-      document.body.appendChild(navBar({stateUnlocksAlarm: true}));
+      document.body.append(createMainMenu(navMenuItems()), navBar({stateUnlocksAlarm: true}));
     });
 
     const menuItem = (text: string) => byId(text);
-    const openMenu = () => byId('dropdown-menu-button').click();
+    const toggleMenu = () => document.querySelector<HTMLButtonElement>('.logoTile')!.click();
 
-    test('has the menu with all items and the status/mode buttons', () => {
+    test('[R32] [P1] has the sidebar menu with all items and the status/mode buttons', () => {
+      expect(byId('dropdown-menu-button')).toBeNull();
+      expect(document.querySelector('.navRow')!.children).toHaveLength(9);
       for (const t of ['Stop program', 'Calculator', 'Status', 'Pins', 'Files', 'Homing', 'Restart']) {
         expect(menuItem(t)).not.toBeNull();
       }
@@ -90,15 +93,15 @@ describe('nav bar', () => {
       expect(byId('fullscreen').title).toBe('Toggle Fullscreen');
     });
 
-    test('Stop program is greyed out and inert unless a program can be stopped', () => {
-      openMenu();
+    test('[R31] [R32] Stop program is greyed out and inert unless a program can be stopped', () => {
+      toggleMenu();
       expect(byId('dropdownmenu-content').style.display).toBe('block');
       expect(menuItem('Stop program').classList.contains('menuItemDisabled')).toBe(true);
       menuItem('Stop program').click();
       expect(stopProgram).not.toHaveBeenCalled();
 
       (canStopProgram as jest.Mock).mockReturnValue(true);
-      openMenu();
+      processMachineState('<Run|MPos:0,0,0|FS:400,12000|A:S>');
       expect(menuItem('Stop program').classList.contains('menuItemDisabled')).toBe(false);
       menuItem('Stop program').click();
       expect(stopProgram).toHaveBeenCalledTimes(1);
@@ -106,28 +109,40 @@ describe('nav bar', () => {
       (canStopProgram as jest.Mock).mockReturnValue(false);
     });
 
-    test('Stop program stays available while a program runs', () => {
+    test('[R31] [R32] Stop program stays available while a program runs', () => {
       (canStopProgram as jest.Mock).mockReturnValue(true);
       setProgramRunning(true);
+      toggleMenu();
       menuItem('Stop program').click();
       expect(stopProgram).toHaveBeenCalledTimes(1);
       (canStopProgram as jest.Mock).mockReturnValue(false);
     });
 
-    test('menu items open their dialogs or run their commands', () => {
+    test('[E223] [R32] [R13] menu items open their dialogs or run their commands', () => {
+      toggleMenu();
+      toggleMenu();
+      expect(StatusDialog).not.toHaveBeenCalled();
+      expect(sentWithStatus()).toEqual([]);
+      toggleMenu();
       menuItem('Calculator').click();
       expect(openCalculator).toHaveBeenCalledTimes(1);
+      toggleMenu();
       menuItem('Status').click();
+      expect(byId('dropdownmenu-content').style.display).toBe('none');
       expect(StatusDialog).toHaveBeenCalledTimes(1);
+      toggleMenu();
       menuItem('Pins').click();
       expect(PinsDialog).toHaveBeenCalledTimes(1);
+      toggleMenu();
       menuItem('Files').click();
       expect(FSDialog).toHaveBeenCalledWith(FSType.Local);
+      toggleMenu();
       menuItem('Homing').click();
       expect(sentWithStatus()).toEqual(['$H']);
     });
 
-    test('Restart asks first, then restarts FluidNC', () => {
+    test('[R15] [R32] Restart asks first, then restarts FluidNC', () => {
+      toggleMenu();
       menuItem('Restart').click();
       expect(ConfirmDialog).toHaveBeenCalledTimes(1);
       const [text, action] = (ConfirmDialog as jest.Mock).mock.calls[0];
@@ -137,8 +152,9 @@ describe('nav bar', () => {
       expect(sendHttpRequest).toHaveBeenCalledWith('/command?plain=' + encodeURIComponent('[ESP444]RESTART'));
     });
 
-    test('Files, Homing and Restart are locked while a program runs; Calculator, Status and Pins are not', () => {
+    test('[I1] [R32] Files, Homing and Restart are locked while a program runs; Calculator, Status and Pins are not', () => {
       setProgramRunning(true);
+      toggleMenu();
       menuItem('Files').click();
       menuItem('Homing').click();
       menuItem('Restart').click();
@@ -146,7 +162,9 @@ describe('nav bar', () => {
       expect(ConfirmDialog).not.toHaveBeenCalled();
       expect(sentWithStatus()).toEqual([]);
       menuItem('Calculator').click();
+      toggleMenu();
       menuItem('Status').click();
+      toggleMenu();
       menuItem('Pins').click();
       expect(openCalculator).toHaveBeenCalledTimes(1);
       expect(StatusDialog).toHaveBeenCalledTimes(1);
@@ -286,14 +304,14 @@ describe('nav bar', () => {
   });
 
   describe('program options', () => {
-    test('[P1] [R20] simplified Program nav bar has 7 controls (no WCS/plane/distance/spindle) and keeps units enabled display-only while running', () => {
+    test('[P1] [R20] simplified Program nav bar has 6 controls (no WCS/plane/distance/spindle) and keeps units enabled display-only while running', () => {
       const bar = navBar({stateUnlocksAlarm: true, program: true});
       document.body.appendChild(bar);
-      expect(bar.children.length).toBe(7);
-      for (const id of ['dropdown-menu-button', 'tool', 'units', 'active-state', 'coolant', 'btn-start', 'fullscreen']) {
+      expect(bar.children.length).toBe(6);
+      for (const id of ['tool', 'units', 'active-state', 'coolant', 'btn-start', 'fullscreen']) {
         expect(bar.querySelector(`#${id}`)).not.toBeNull();
       }
-      for (const omitted of ['plane', 'wpos-label', 'distance', 'spindle']) {
+      for (const omitted of ['dropdown-menu-button', 'plane', 'wpos-label', 'distance', 'spindle']) {
         expect(bar.querySelector(`#${omitted}`)).toBeNull();
       }
       const units = bar.querySelector('#units') as HTMLButtonElement;
@@ -316,11 +334,11 @@ describe('nav bar', () => {
       mid.id = 'tools-dro';
       const bar = navBar({stateUnlocksAlarm: true, tools: true, toolsContent: mid});
       document.body.appendChild(bar);
-      expect(bar.children.length).toBe(5);
-      for (const id of ['dropdown-menu-button', 'tool', 'units', 'tools-dro', 'fullscreen']) {
+      expect(bar.children.length).toBe(4);
+      for (const id of ['tool', 'units', 'tools-dro', 'fullscreen']) {
         expect(bar.querySelector(`#${id}`)).not.toBeNull();
       }
-      for (const omitted of ['plane', 'wpos-label', 'active-state', 'distance', 'spindle', 'coolant', 'btn-start']) {
+      for (const omitted of ['dropdown-menu-button', 'plane', 'wpos-label', 'active-state', 'distance', 'spindle', 'coolant', 'btn-start']) {
         expect(bar.querySelector(`#${omitted}`)).toBeNull();
       }
     });

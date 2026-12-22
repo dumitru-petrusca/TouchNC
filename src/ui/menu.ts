@@ -1,9 +1,7 @@
-import {Content, element, getElement, panel, unsafeWhileRunning} from './ui';
+import {Content, element, panel, unsafeWhileRunning} from './ui';
 import {css, cssClass} from './commonStyles';
 import {EventHandler} from '../common/common';
-import {button} from './button';
-import {Icon, svgIcon} from './icons';
-import {connectionChannel, toolTableChannel} from '../events/eventbus';
+import {connectionChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
 
 export class MenuItem {
   text: string
@@ -21,53 +19,56 @@ export class MenuItem {
   }
 }
 
-export const createMenu = (id: string, title: string, position: string, items: MenuItem[]) => {
-  let buttonId = id + '-menu-button';
-  let menuId = id + 'menu-content';
-  let menuItems = items.map(item => mi(menuId, item))
-  const content = panel(menuId, menuClass, menuItems);
+/** A single dropdown, anchored to the sidebar trigger rather than a tab's top row. */
+export function createMenu(trigger: HTMLButtonElement, items: MenuItem[]) {
+  const buttons = items.map(item => {
+    const btn = element('button', item.text, menuItemClass, item.text) as HTMLButtonElement;
+    if (item.unsafe) unsafeWhileRunning(btn);
+    btn.onclick = e => {
+      if (!isOpen() || item.isEnabled?.() === false) return;
+      close();
+      item.onClick?.(e);
+    };
+    return btn;
+  });
+  const content = panel('dropdownmenu-content', menuClass, buttons);
+  const isOpen = () => content.style.display === 'block';
   const refresh = () => {
-    if (content.style.display != 'block') return;
-    items.forEach((item, i) => menuItems[i].classList.toggle(menuItemDisabledClass.name, item.isEnabled?.() === false));
+    if (!isOpen()) return;
+    items.forEach((item, i) => {
+      const disabled = item.isEnabled?.() === false;
+      buttons[i].disabled = disabled;
+      buttons[i].classList.toggle(menuItemDisabledClass.name, disabled);
+    });
   };
-  // A reconnect or a draft sync can change which commands are available in an open dropdown.
+  // Reconnect, draft sync and running state can change command availability while open.
   connectionChannel.register(refresh, 'menu');
   toolTableChannel.register(refresh, 'menu');
-  const button = menuButton(buttonId, svgIcon(Icon.menu), () => {
-    content.style.display = "block";
+  statusReportChannel.register(e => { if (e.nameChanged()) refresh(); }, 'menu');
+
+  function close() {
+    content.style.display = 'none';
+    trigger.setAttribute('aria-expanded', 'false');
+  }
+  function toggle() {
+    if (isOpen()) return close();
+    content.style.display = 'block';
+    trigger.setAttribute('aria-expanded', 'true');
     refresh();
-  });
-  // close the menu when clicking or touching anywhere else (the menu button opens it itself)
-  document.addEventListener('pointerdown', e => {
+  }
+  const dismissOutside = (e: Event) => {
     const target = e.target as Node;
-    if (content.style.display == "block" && !content.contains(target) && !button.contains(target)) {
-      content.style.display = "none";
+    if (isOpen() && !content.contains(target) && !trigger.contains(target)) close();
+  };
+  document.addEventListener('pointerdown', dismissOutside, true);
+  document.addEventListener('click', dismissOutside, true);
+  document.addEventListener('keydown', e => {
+    if (isOpen() && e.key === 'Escape') {
+      close();
+      trigger.focus();
     }
-  }, true);
-  return panel(id, undefined, [button, content])
-}
-
-const mi = (id: string, item: MenuItem, show = true) => {
-  const anchor = element('div', item.text, menuItemClass, item.text)
-  if (item.unsafe) {
-    unsafeWhileRunning(anchor);
-  }
-  if (show) {
-    anchor.onclick = (e) => {
-      if (item.isEnabled?.() === false) {
-        return;
-      }
-      item.onClick?.(e)
-      getElement(id).style.display = "none";
-    };
-  } else {
-    anchor.hidden = true;
-  }
-  return anchor;
-}
-
-const menuButton = (id: string, content: Content, onclick: EventHandler) => {
-  return button(id, content, "", onclick)
+  });
+  return {content, toggle, close};
 }
 
 export function menuItem(id: string, content: Content, title: string, click?: EventHandler, value: string = ""): HTMLButtonElement {
@@ -104,11 +105,16 @@ const menuClass = cssClass("menu", css`
   max-height: 50vh;
   min-width: 160px;
   z-index: 100;
-  left: inherit;
-  right: inherit;
+  left: 100%;
+  top: 0;
 `)
 
 const menuItemClass = cssClass("menuItem", css`
+  display: block;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
   text-align: left;
   font-size: var(--text-small);
   padding: 10px 16px;

@@ -44,6 +44,9 @@ jest.mock('../dialog/pinsdlg', () => ({PinsDialog: jest.fn()}));
 jest.mock('../dialog/confirmdlg', () => ({ConfirmDialog: jest.fn()}));
 
 import {MillUI} from './mill';
+import {addTab, createMainMenu, selectTab, Tab} from './tabs';
+import {navMenuItems} from './navBar';
+import {Icon} from './icons';
 import {connectionChannel, toolTableChannel} from '../events/eventbus';
 import * as connection from '../http/connection';
 import * as toolTable from '../machine/tools';
@@ -75,7 +78,7 @@ describe('Mill UI', () => {
       expect(tab.className).toBe(tabletTabClass.name);
       expect(tab.style.gridTemplateRows).toBe('auto auto minmax(0, 1fr)');
       expect(tab.children.length).toBe(3);
-      expect(tab.children[0].querySelector('#dropdown-menu-button')).not.toBeNull();
+      expect(tab.children[0].querySelector('#dropdown-menu-button')).toBeNull();
       // the mill's nav bar: tapping the machine state unlocks an alarm
       expect(tab.children[0].querySelector('#active-state')!.tagName).toBe('BUTTON');
       expect(tab.children[1].querySelector('#x-dro')).not.toBeNull();
@@ -97,7 +100,7 @@ describe('Mill UI', () => {
       expect(prog.anchor).toBe(prog.content.children[0]);
     });
 
-    test('the manual tab: nav bar, DRO, then the manual page (locked while running)', () => {
+    test('[P1] [I1] the manual tab: nav bar, DRO, then the manual page (locked while running)', () => {
       const page = new MillUI().manualTab()!;
       // the manual page's milling ops offer the run button's action
       expect(page.primaryAction).toBe(mockManualAction);
@@ -122,7 +125,7 @@ describe('Mill UI', () => {
       expect(tab.style.gridTemplateRows).toBe('auto minmax(0, 1fr)');
       expect(tab.children.length).toBe(2);
       const nav = tab.children[0] as HTMLElement;
-      expect(nav.querySelector('#dropdown-menu-button')).not.toBeNull();
+      expect(nav.querySelector('#dropdown-menu-button')).toBeNull();
       expect(nav.querySelector('#active-state')!.tagName).toBe('BUTTON');
       expect(nav.querySelector('#tool')).not.toBeNull();
       expect(nav.querySelector('#units')).not.toBeNull();
@@ -158,8 +161,8 @@ describe('Mill UI', () => {
       expect(tab.style.gridTemplateRows).toBe('auto minmax(0, 1fr)');
       expect(tab.children.length).toBe(2);
       const nav = tab.children[0] as HTMLElement;
-      expect(nav.children.length).toBe(5);
-      expect(nav.querySelector('#dropdown-menu-button')).not.toBeNull();
+      expect(nav.children.length).toBe(4);
+      expect(nav.querySelector('#dropdown-menu-button')).toBeNull();
       expect(nav.querySelector('#active-state')).toBeNull();
       expect(nav.querySelector('#units')).not.toBeNull();
       expect(nav.querySelector('#coolant')).toBeNull();
@@ -180,20 +183,23 @@ describe('Mill UI', () => {
       expect(clicks).toBe(1);
     });
 
-    test('[R266] [I1] Tools hides stale DRO and loaded tool; only local edits escape stale Run lock', () => {
+    test('[R266] [I1] [R32] Tools hides stale DRO and loaded tool; only local edits escape stale Run lock', () => {
       const offline = jest.spyOn(connection, 'isOffline').mockReturnValue(false);
       const ready = jest.spyOn(toolTable, 'toolsReady').mockReturnValue(true);
       try {
         currentModal.tool = 4;
         const tab = new MillUI().toolsTab()!.content;
-        document.body.appendChild(tab);
-        const byId = (id: string) => tab.querySelector<HTMLButtonElement>(`[id="${id}"]`)!;
+        addTab(new Tab('Tools', Icon.tools, 'Tools', tab));
+        document.body.append(createMainMenu(navMenuItems()), tab);
+        selectTab('Tools');
+        const byId = (id: string) => document.getElementById(id) as HTMLButtonElement;
         const edit = document.createElement('button');
         edit.onclick = jest.fn();
         byId('fake-tools').appendChild(edit);
         setProgramRunning(true);
         expect(byId('tool').textContent).toBe('T4');
-        byId('dropdown-menu-button').click();
+        const logo = document.querySelector<HTMLButtonElement>('.logoTile')!;
+        logo.click();
         offline.mockReturnValue(true);
         connectionChannel.sendEvent(false);
         expect(byId('tool').textContent).toBe('Connecting…');
@@ -201,10 +207,12 @@ describe('Mill UI', () => {
         expect(byId('mpos-z').textContent).toBe('—');
         expect(byId('lock-z').disabled).toBe(true);
         expect(byId('units').disabled).toBe(true);
-        for (const action of ['Homing', 'Restart', 'Files', 'Pins', 'Stop program']) {
+        for (const action of ['Homing', 'Restart', 'Files', 'Pins', 'Status', 'Stop program']) {
           expect(byId(action).classList.contains('menuItemDisabled')).toBe(true);
         }
+        expect(byId('Calculator').disabled).toBe(false);
         edit.click();
+        expect(logo.getAttribute('aria-expanded')).toBe('false');
         ready.mockReturnValue(false);
         offline.mockReturnValue(false);
         connectionChannel.sendEvent(true);
@@ -212,6 +220,8 @@ describe('Mill UI', () => {
         expect(edit.onclick).toHaveBeenCalledTimes(1);
         expect(byId('units').disabled).toBe(true);
         expect(byId('wpos-x').textContent).toBe('—');
+        logo.click();
+        expect(byId('Homing').disabled).toBe(true);
         currentModal.tool = 2;
         processMachineState('<Idle|MPos:5,2,1|FS:0,0|WCO:0,0,0>');
         ready.mockReturnValue(true);

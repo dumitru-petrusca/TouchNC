@@ -8,6 +8,7 @@ import {addTab, createMainMenu, setTabsOffline, showFirstTab, Tab, TabPage} from
 import {machineSettings} from './config/machinesettings';
 import {preferences, TAB_CAM, TAB_MANUAL, TAB_PREFERENCES, TAB_PROGRAM, TAB_SETTINGS, TAB_TOOLS, TAB_WIFI} from './config/preferences';
 import {MillUI} from './ui/mill';
+import {navMenuItems} from './ui/navBar';
 import {LatheUI} from './ui/lathe';
 import {Icon} from './ui/icons';
 import {wifiUI} from './config/wifi';
@@ -97,7 +98,7 @@ const buildUI = (container: HTMLElement) => {
     addTab(new Tab(TAB_WIFI, Icon.wifi, 'WiFi', unsafeWhileRunning(wifiUI.create()), () => wifiUI.loadAndDisplay()));
     addTab(new Tab(TAB_PREFERENCES, Icon.prefs, 'Preferences', unsafeWhileRunning(preferencesUI.create()), () => preferencesUI.loadAndDisplay()));
 
-    app.appendChild(createMainMenu(machine == MILL ? messagesSidebarButton() : undefined))
+    app.appendChild(createMainMenu(navMenuItems(), machine == MILL ? messagesSidebarButton() : undefined))
     if (machine == MILL) {
       mountMessagesOverlay(app, tabId => anchors.get(tabId))
     }

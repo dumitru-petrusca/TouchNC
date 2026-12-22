@@ -5,18 +5,19 @@
   `"TouchNC"` logo tile (`#14304d` background, white `"Touch"`, `#ffc433` `"NC"`), vertical tab
   icons (`Manual`, `Program`, `CAM`, `Tools`, `Settings`, `WiFi`, `Preferences` on Mill; `Manual`,
   `Settings`, `WiFi`, `Preferences` on Lathe), and the Mill messages toggle at the bottom. Mill
-  `Manual` stacks an 11-column top nav bar, the DRO strip (`#axis-position`: horizontal row of XYZ
-  axis cards above an optional horizontal row of jog-rate buttons, hidden by default unless `Show
-  Jog Bar` is enabled in {preferences}), and the tab body (`minmax(0, 1fr)`). Mill `Tools` stacks a
-  single combined top bar (`Menu`, active tool, `mm`/`in` units, inline XYZ readout + optional
-  jog-speed strip `#tools-dro`, and `Fullscreen`) directly above the
-  full-height tool table body (`minmax(0, 1fr)`). Mill `Program` stacks a simplified 7-column top
-  nav bar (`Menu`, active tool, `mm`/`in` units, machine state/feed/RPM, `Coolant`, `Run`,
-  `Fullscreen`) directly above the full-height body (`minmax(0, 1fr)`), with a compact stacked
-  coordinate card (`#compact-dro`, tapping an axis row opens the axis dialog when idle) at the top of the `242`
-  px right sidebar above overrides and 3D viewer controls. `CAM` has only its file bar above the
-  body ([R96]). Reference screens (`1366×768`, Dark theme): [B10] (`Manual`), [B11] (`Program`),
-  [B12] (`Tools`), [B13] (DRO numpad), [B14] (`Settings`).
+  `Manual` stacks a nine-column top nav bar, the DRO strip (`#axis-position`: horizontal row of XYZ
+  axis cards above an optional horizontal row of jog-rate buttons, hidden by default unless
+  `Show Jog Bar` is enabled in {preferences}), and the tab body (`minmax(0, 1fr)`). Mill `Tools`
+  stacks a single combined top bar (active tool, `mm`/`in` units, inline XYZ readout + optional
+  jog-speed strip `#tools-dro`, and `Fullscreen`) directly above the full-height tool table body
+  (`minmax(0, 1fr)`). The logo toggles the navigation menu ([R32]); no top bar reserves space for a
+  menu button. Mill `Program` stacks a six-column top nav bar (active tool, `mm`/`in` units, machine
+  state/feed/RPM, `Coolant`, `Run`, `Fullscreen`) directly above the full-height body
+  (`minmax(0, 1fr)`), with a compact stacked coordinate card (`#compact-dro`, tapping an axis row
+  opens the axis dialog when idle) at the top of the `242` px right sidebar above overrides and 3D
+  viewer controls. `CAM` has only its file bar above the body ([R96]). Reference screens
+  (`1366×768`, Dark theme): [B10] (`Manual`), [B11] (`Program`), [B12] (`Tools`), [B13] (DRO
+  numpad), [B14] (`Settings`).
 - [P2] **Themes:** `Light` and `Dark` themes controlled by `document.documentElement.dataset.theme`
   (`light` | `dark`) and CSS custom properties, persisted in `localStorage['touchnc.theme']` and
   `touchnc.json`. The 3D viewer canvas background syncs to `--viewer-bg` (`#ffffff` fallback).

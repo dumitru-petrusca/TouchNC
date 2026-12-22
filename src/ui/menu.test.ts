@@ -14,29 +14,27 @@ describe('createMenu (dropdown menu)', () => {
   });
 
   function setup(items: MenuItem[]) {
-    const menu = createMenu('files', 'Files', 'right', items);
-    document.body.appendChild(menu);
-    const button = document.getElementById('files-menu-button') as HTMLButtonElement;
-    const content = document.getElementById('filesmenu-content') as HTMLElement;
-    return {menu, button, content};
+    const button = document.createElement('button');
+    button.appendChild(document.createElement('span'));
+    const menu = createMenu(button, items);
+    button.onclick = menu.toggle;
+    document.body.append(button, menu.content);
+    return {button, content: menu.content};
   }
 
-  test('builds a container with the menu button and a hidden list of items', () => {
-    const {menu, button, content} = setup([
+  test('[R32] uses the supplied trigger and builds a hidden list of keyboard-accessible actions', () => {
+    const {content} = setup([
       new MenuItem('Upload', () => {}),
       new MenuItem('Refresh', () => {}),
     ]);
-    expect(menu.id).toBe('files');
-    expect(menu.children[0]).toBe(button);
-    expect(menu.children[1]).toBe(content);
-    expect(button.tagName).toBe('BUTTON');
-    expect(button.querySelector('svg')).not.toBeNull();
+    expect(document.querySelectorAll('button').length).toBe(3);
+    expect(content.querySelectorAll('button').length).toBe(2);
     expect(content.style.display).toBe('');
     expect(Array.from(content.children).map(c => c.textContent)).toEqual(['Upload', 'Refresh']);
     expect(Array.from(content.children).map(c => c.className)).toEqual(['menuItem', 'menuItem']);
   });
 
-  test('clicking the button opens the menu; clicking an item runs its action and closes it', () => {
+  test('[R32] clicking the button opens the menu; clicking an item runs its action and closes it', () => {
     const upload = jest.fn();
     const refresh = jest.fn();
     const {button, content} = setup([new MenuItem('Upload', upload), new MenuItem('Refresh', refresh)]);
@@ -51,7 +49,7 @@ describe('createMenu (dropdown menu)', () => {
     expect(content.style.display).toBe('none');
   });
 
-  test('pointerdown outside the menu closes it; inside the menu or on the button it stays open', () => {
+  test('[R32] pointerdown outside the menu closes it; inside the menu or on the button it stays open', () => {
     const outside = document.createElement('div');
     document.body.appendChild(outside);
     const {button, content} = setup([new MenuItem('Upload', () => {})]);
@@ -65,7 +63,7 @@ describe('createMenu (dropdown menu)', () => {
     expect(content.style.display).toBe('block');
     pointerDown(button);
     expect(content.style.display).toBe('block');
-    const icon = button.querySelector('svg')!;
+    const icon = button.querySelector('span')!;
     pointerDown(icon);
     expect(content.style.display).toBe('block');
 
@@ -73,7 +71,18 @@ describe('createMenu (dropdown menu)', () => {
     expect(content.style.display).toBe('none');
   });
 
-  test('items whose predicate returns false are greyed out on open and do nothing when clicked', () => {
+  test('[R32] Escape dismisses the dropdown and returns focus to the trigger', () => {
+    const {button, content} = setup([new MenuItem('Upload', () => {})]);
+    button.click();
+    const item = content.querySelector('button')!;
+    item.focus();
+    item.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+    expect(content.style.display).toBe('none');
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  test('[R32] items whose predicate returns false are greyed out on open and do nothing when clicked', () => {
     let canDelete = false;
     const del = jest.fn();
     const always = jest.fn();
@@ -103,10 +112,13 @@ describe('createMenu (dropdown menu)', () => {
     expect(content.style.display).toBe('none');
 
     alwaysItem.click();
+    expect(always).not.toHaveBeenCalled();
+    button.click();
+    alwaysItem.click();
     expect(always).toHaveBeenCalledTimes(1);
   });
 
-  test('unsafe items are marked and blocked while a program runs; safe items still work', () => {
+  test('[I1] [R32] unsafe items are marked and blocked while a program runs; safe items still work', () => {
     const format = jest.fn();
     const show = jest.fn();
     const {button, content} = setup([
@@ -131,7 +143,7 @@ describe('createMenu (dropdown menu)', () => {
     expect(format).toHaveBeenCalledTimes(1);
   });
 
-  test('an item without an action still closes the menu', () => {
+  test('[R32] an item without an action still closes the menu', () => {
     const item = new MenuItem('Nothing', undefined as any);
     const {button, content} = setup([item]);
     button.click();
