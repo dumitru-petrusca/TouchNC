@@ -1567,12 +1567,12 @@ const centerCatRowClass = cssClass("centerCatRow", css`
 `)
 
 const centerCatBtnClass = cssClass("centerCatBtn", css`
-  height: 36px;
+  height: var(--ctrl-sm);
   font-size: 1.65rem;
   font-weight: 700;
   padding: 0 4px;
   white-space: nowrap;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `)
 
 const centerModeRowClass = cssClass("centerModeRow", css`
@@ -1593,7 +1593,7 @@ const centerModeBtnClass = cssClass("centerModeBtn", css`
   font-weight: 600;
   padding: 0 4px;
   white-space: nowrap;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `)
 
 const centerIconBtnClass = cssClass("centerIconBtn", css`
@@ -1626,7 +1626,7 @@ const centerTipBtnClass = cssClass("centerTipBtn", css`
   font-size: 1.85rem;
   font-variant-numeric: tabular-nums;
   padding: 0 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `)
 
 const centerZPresetsClass = cssClass("centerZPresets", css`
@@ -1640,7 +1640,7 @@ const centerPresetBtnClass = cssClass("centerPresetBtn", css`
   font-size: 1.55rem;
   padding: 0 4px;
   white-space: nowrap;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `)
 
 const centerCaptureRowClass = cssClass("centerCaptureRow", css`
@@ -1653,9 +1653,9 @@ const centerRecordBtnClass = cssClass("centerRecordBtn", css`
   height: 46px;
   font-size: 2.0rem;
   font-weight: 600;
-  background-color: #2f74d0;
+  background-color: var(--accent);
   color: #ffffff;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `)
 
 const centerClearBtnClass = cssClass("centerClearBtn", css`
@@ -1663,7 +1663,7 @@ const centerClearBtnClass = cssClass("centerClearBtn", css`
   width: auto;
   padding: 0 14px;
   font-size: 1.8rem;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `)
 
 const centerResultClass = cssClass("centerResult", css`
@@ -1673,7 +1673,7 @@ const centerResultClass = cssClass("centerResult", css`
   padding: 8px 10px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   text-align: left;
 `)
 
@@ -1744,7 +1744,7 @@ const centerPointRowClass = cssClass("centerPointRow", css`
   padding: 3px 6px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 1.65rem;
   font-variant-numeric: tabular-nums;
 `)
@@ -1779,7 +1779,7 @@ const centerDelBtnClass = cssClass("centerDelBtn", css`
   line-height: 1;
   background: transparent;
   color: var(--muted);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `)
 
 const centerActionsRowClass = cssClass("centerActionsRow", css`
@@ -1796,7 +1796,7 @@ const centerZeroBtnClass = cssClass("centerZeroBtn", css`
   font-weight: 600;
   background-color: var(--btn-on-bg);
   color: var(--text);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `)
 
 const centerGoBtnClass = cssClass("centerGoBtn", css`
@@ -1805,5 +1805,5 @@ const centerGoBtnClass = cssClass("centerGoBtn", css`
   font-weight: 600;
   background-color: #c86a14;
   color: #ffffff;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `)

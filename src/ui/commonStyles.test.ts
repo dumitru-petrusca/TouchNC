@@ -16,10 +16,36 @@ describe('registerClasses', () => {
     // theme variables (both themes) and the classes are all there
     expect(text).toContain(':root {');
     expect(text).toContain(':root[data-theme="dark"] {');
+    expect(text).toContain('--radius-sm: 6px;');
+    expect(text).toContain('--radius-md: 10px;');
+    expect(text).toContain('--radius-lg: 14px;');
+    expect(text).toContain('--radius-pill: 999px;');
+    expect(text).toContain('--ctrl-sm: 36px;');
+    expect(text).toContain('--ctrl-md: 44px;');
+    expect(text).toContain('--ctrl-lg: 50px;');
+    expect(text).toContain('--text-xs: 1.35rem;');
+    expect(text).toContain('--text-sm: 1.65rem;');
+    expect(text).toContain('--text-md: 2.0rem;');
+    expect(text).toContain('--text-lg: 2.4rem;');
+    expect(text).toContain('--text-xl: 2.72rem;');
+    expect(text).toContain('--text-normal: 2.72rem;');
+    expect(text).toContain('--text-small: 2.08rem;');
     expect(text).toContain('--accent: #2f74d0;');
+    expect(text).toContain('--accent-soft: rgba(47, 116, 208, 0.14);');
+    expect(text).toContain('--accent-soft: rgba(47, 116, 208, 0.22);');
     expect(text).toContain('--accent-text: #1d5cb8;');
     expect(text).toContain('--accent-text: #6db3ff;');
+    expect(text).toContain('--danger: #c93737;');
+    expect(text).toContain('--danger-soft: rgba(201, 55, 55, 0.14);');
+    expect(text).toContain('--danger-soft: rgba(201, 55, 55, 0.22);');
+    expect(text).toContain('--warning: #d97706;');
+    expect(text).toContain('--warning: #f59e0b;');
+    expect(text).toContain('--success: #2c6e49;');
+    expect(text).toContain('--success: #22c55e;');
     expect(text).toContain('.btn {');
+    expect(text).toMatch(/\.textInput \{[^}]*border-radius:\s*var\(--radius-sm\);/);
+    expect(text).toMatch(/\.btn \{[^}]*border-radius:\s*var\(--radius-sm\);/);
+    expect(text).toMatch(/\.btn \{[^}]*height:\s*var\(--ctrl-lg\);/);
     expect(text).toContain(`.${late.name} {`);
     // global rules first, then classes in the order they were defined
     expect(text.indexOf('.lateGlobalTest')).toBeLessThan(text.indexOf('.textInput {'));

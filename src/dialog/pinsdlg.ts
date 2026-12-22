@@ -285,7 +285,7 @@ const pinCardClass = cssClass("pinCard", css`
   padding: 7px 10px;
   background: var(--card-bg);
   border: 2px solid var(--card-border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   text-align: left;
   min-width: 0;
   box-sizing: border-box;
@@ -298,20 +298,20 @@ const unconfiguredClass = cssClass("pinCardUnconfigured", css`
 
 const activeAlertClass = cssClass("pinCardAlert", css`
   opacity: 1;
-  border-color: #e03e3e;
-  background: rgba(224, 62, 62, 0.22);
+  border-color: var(--danger);
+  background: var(--danger-soft);
 `)
 
 const activeOkClass = cssClass("pinCardOk", css`
   opacity: 1;
-  border-color: #3fa84f;
-  background: rgba(63, 168, 79, 0.22);
+  border-color: var(--success);
+  background: var(--success-soft);
 `)
 
 const seenClass = cssClass("pinCardSeen", css`
   opacity: 1;
-  border-color: #e5a000;
-  background: rgba(229, 160, 0, 0.14);
+  border-color: var(--warning);
+  background: var(--warning-soft);
 `)
 
 const cardTopClass = cssClass("pinCardTop", css`

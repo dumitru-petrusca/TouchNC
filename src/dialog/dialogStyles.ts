@@ -25,8 +25,8 @@ export const contentClass = cssClass("content", css`
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto;
   gap: 14px;
-  border: 2px solid #337AB7;
-  border-radius: 8px;
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-lg);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
   margin: 0 auto;
   padding: 16px;
@@ -45,7 +45,7 @@ export const modalLargeClass = cssClass("modalLarge", css`
 export const contentLargeClass = cssClass("contentLarge", css`
   padding: 14px;
   gap: 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-lg);
 `)
 
 // ---- Header
@@ -65,7 +65,7 @@ export const titleClass = cssClass("title", css`
   gap: 10px;
   background: var(--card-header);
   border: 1px solid var(--card-border);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   padding: 8px 14px;
   font-size: var(--text-normal);
   font-weight: 600;
@@ -188,19 +188,19 @@ export const footerButtonsClass = cssClass("dialogFooterBtns", css`
 export const dialogBtnClass = cssClass("dialogBtn", css``)
 export const dialogPrimaryBtnClass = cssClass("dialogPrimaryBtn", css`
   font-weight: 600;
-  background-color: #2f74d0;
+  background-color: var(--accent);
   color: white;
 `)
 export const dialogDangerBtnClass = cssClass("dialogDangerBtn", css`
   font-weight: 600;
-  background-color: #c93737;
+  background-color: var(--danger);
   color: white;
 `)
 
 cssClass("dialogBtn, .dialogPrimaryBtn, .dialogDangerBtn", css`
   width: auto;
   min-width: 108px;
-  height: 44px;
+  height: var(--ctrl-md);
   padding: 0 20px;
   font-size: var(--text-small);
 `)
@@ -221,14 +221,14 @@ export const dialogInputClass = cssClass("dialogInput", css`
   background: var(--card-bg);
   color: var(--text);
   border: 1px solid var(--card-border);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   box-sizing: border-box;
   outline: none;
 `)
 
 cssClass("dialogInput:focus", css`
-  border-color: #337AB7;
-  box-shadow: 0 0 0 2px rgba(51, 122, 183, 0.28);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 `)
 
 // ---- Storage bar (storageBar.ts): blue, amber from 75 % used, red from 90 %
@@ -236,7 +236,7 @@ cssClass("dialogInput:focus", css`
 export const storageTrackClass = cssClass("storageTrack", css`
   width: 100%;
   height: 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-pill);
   background: var(--row-sep);
   overflow: hidden;
 `)
@@ -244,17 +244,17 @@ export const storageTrackClass = cssClass("storageTrack", css`
 export const storageFillClass = cssClass("storageFill", css`
   height: 100%;
   min-width: 2px;
-  border-radius: 4px;
-  background: #337AB7;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
   transition: width 160ms ease;
 `)
 
 export const storageWarnClass = cssClass("storageWarn", css`
-  background: #e5a000;
+  background: var(--warning);
 `)
 
 export const storageDangerClass = cssClass("storageDanger", css`
-  background: #e03e3e;
+  background: var(--danger);
 `)
 
 // ---- Header badge
@@ -272,10 +272,10 @@ export type BadgeKind = 'info' | 'warning' | 'danger' | 'question';
 /** Small inline SVG badge for dialog headers (info / warning / error / question). */
 export function dialogBadge(kind: BadgeKind): HTMLElement {
   const colors = {
-    info: '#337AB7',
-    warning: '#e5a000',
-    danger: '#e03e3e',
-    question: '#337AB7',
+    info: 'var(--accent)',
+    warning: 'var(--warning)',
+    danger: 'var(--danger)',
+    question: 'var(--accent)',
   };
   const paths = {
     info: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><circle cx="12" cy="8" r="0.8" fill="currentColor"/>',

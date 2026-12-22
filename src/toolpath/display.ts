@@ -692,7 +692,7 @@ const statusClass = cssClass("viewerStatus", css`
   background: var(--panel-bg);
   opacity: 0.9;
   padding: 0.15em 0.4em;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `)
 
 cssClass("viewerStatus:empty", css`

@@ -55,9 +55,9 @@ export const filterPillClass = cssClass("settingsFilterPill", css`
   justify-content: center;
   gap: 6px;
   width: auto;
-  height: 44px;
+  height: var(--ctrl-md);
   padding: 0 14px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: 1.8rem;
   white-space: nowrap;
   background-color: var(--calc-util-bg);
@@ -86,22 +86,22 @@ export const settingsActionsClass = cssClass("settingsActions", css`
 
 export const settingsActionClass = cssClass("settingsAction", css`
   width: auto;
-  height: 44px;
+  height: var(--ctrl-md);
   padding: 0 16px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: 1.9rem;
   white-space: nowrap;
 `)
 
 export const saveDirtyClass = cssClass("settingsSaveDirty", css`
-  background-color: #2f74d0;
+  background-color: var(--accent);
   color: #ffffff;
 `)
 
 export const settingsIconActionClass = cssClass("settingsIconAction", css`
   width: 48px;
-  height: 44px;
-  border-radius: 6px;
+  height: var(--ctrl-md);
+  border-radius: var(--radius-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -126,7 +126,7 @@ export const settingsPaneClass = cssClass("settingsPane", css`
   background-color: var(--card-bg);
   color: var(--text);
   border: 1px solid var(--card-border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   text-align: left;
 `)
 
@@ -139,7 +139,7 @@ export const settingsPaneHeaderClass = cssClass("settingsPaneHeader", css`
   color: var(--text);
   padding: 8px 12px;
   border-bottom: 1px solid var(--card-border);
-  border-radius: 7px 7px 0 0;
+  border-radius: calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px) 0 0;
   min-height: 44px;
   box-sizing: border-box;
 `)
@@ -168,7 +168,7 @@ export const resetBtnClass = cssClass("settingsResetBtn", css`
   height: 32px;
   padding: 0 12px;
   font-size: 1.6rem;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background-color: var(--calc-util-bg);
   color: var(--text);
   border: 1px solid var(--card-border);
@@ -216,7 +216,7 @@ export const settingsValueClass = cssClass("settingsValue", css`
 
 export const settingsControlClass = cssClass("settingsControl", css`
   height: 42px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 1.9rem;
   padding: 0 6px;
   box-sizing: border-box;
@@ -227,7 +227,7 @@ export const settingsControlClass = cssClass("settingsControl", css`
 
 export const settingsSelectClass = cssClass("settingsSelect", css`
   height: 42px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 1.9rem;
   padding: 0 6px;
   box-sizing: border-box;
@@ -237,7 +237,7 @@ export const settingsSelectClass = cssClass("settingsSelect", css`
 
 export const settingsInputClass = cssClass("settingsInput", css`
   height: 42px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 1.9rem;
   padding: 0 8px;
   border: 1px solid var(--card-border);
@@ -248,7 +248,7 @@ export const settingsInputClass = cssClass("settingsInput", css`
 
 export const settingsToggleClass = cssClass("settingsToggle", css`
   height: 42px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 1.9rem;
   background-color: var(--calc-util-bg);
   color: var(--muted);

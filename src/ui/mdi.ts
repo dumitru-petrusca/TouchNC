@@ -102,11 +102,11 @@ function flashButton(btn: HTMLElement | null) {
 }
 
 const mdiInputClass = cssClass("mdiInput", css`
-  height: 44px;
+  height: var(--ctrl-md);
   box-sizing: border-box;
   padding: 0 14px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: 0.8em;
   letter-spacing: 0.02em;
@@ -115,8 +115,8 @@ const mdiInputClass = cssClass("mdiInput", css`
 `)
 
 cssClass("mdiInput:focus", css`
-  border-color: #2f74d0;
-  box-shadow: 0 0 0 3px rgba(47, 116, 208, 0.35);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 `)
 
 cssClass("mdiInput::placeholder", css`
@@ -129,14 +129,14 @@ cssClass("mdiInput:disabled", css`
 `)
 
 const mdiBtnClass = cssClass("mdiBtn", css`
-  height: 44px;
+  height: var(--ctrl-md);
   width: 56px;
   padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
-  background-color: #2f74d0;
+  border-radius: var(--radius-sm);
+  background-color: var(--accent);
   color: white;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 3px rgba(0, 0, 0, 0.35);
   transition: background-color 0.2s, filter 0.15s, transform 0.05s;

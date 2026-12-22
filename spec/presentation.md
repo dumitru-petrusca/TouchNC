@@ -73,3 +73,21 @@
   - Design for small shop-floor touchscreens (`1024–1366` px): generous tap targets, zero horizontal
     clipping of values or headers, and a full-page top-level tab instead of a cramped modal dialog
     for multi-column tables.
+- [P11] **Design token system:** shared CSS custom properties defined in `src/ui/commonStyles.ts`
+  on `:root` (Light) and `:root[data-theme="dark"]` (Dark) keep corner radii, control heights,
+  typography, and semantic colours uniform across all tabs and dialogs:
+  - **Radius scale:** `--radius-sm: 6px` (buttons, inputs, selects, compact rows/chips),
+    `--radius-md: 10px` (cards, menus, tiles, segmented tracks, list containers, DRO/sim cards),
+    `--radius-lg: 14px` (dialogs, sheets, numpad modal), `--radius-pill: 999px` (pill badges and
+    round pills); true circles keep `50%` and edge-to-edge sidebar items keep `0`.
+  - **Control heights:** `--ctrl-sm: 36px`, `--ctrl-md: 44px`, `--ctrl-lg: 50px`.
+  - **Type scale:** `--text-xs: 1.35rem`, `--text-sm: 1.65rem`, `--text-md: 2.0rem`,
+    `--text-lg: 2.4rem`, `--text-xl: 2.72rem` (alongside existing `--text-normal: 2.72rem` and
+    `--text-small: 2.08rem`).
+  - **Semantic colours (Light / Dark):** `--accent` (`#2f74d0`), `--accent-soft`
+    (`rgba(47, 116, 208, 0.14)` / `0.22`), `--accent-text` (`#1d5cb8` / `#6db3ff`), `--danger`
+    (`#c93737`), `--danger-soft` (`rgba(201, 55, 55, 0.14)` / `0.22`), `--warning` (`#d97706` /
+    `#f59e0b`), `--warning-soft` (`rgba(217, 119, 6, 0.14)` / `rgba(245, 158, 11, 0.18)`),
+    `--success` (`#2c6e49` / `#22c55e`), `--success-soft` (`rgba(44, 110, 73, 0.14)` /
+    `rgba(34, 197, 94, 0.18)`).
+  - Base `.btn` (height `--ctrl-lg`) and `.textInput` inherit `border-radius: var(--radius-sm)`.

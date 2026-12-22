@@ -107,7 +107,7 @@ const menuClass = cssClass("menu", css`
   color: var(--text);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   user-select: none;
   max-height: 50vh;
   min-width: 160px;

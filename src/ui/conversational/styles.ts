@@ -93,7 +93,7 @@ export const mdiPanelClass = cssClass("manualMdi", css`
 
 export const goClass = cssClass("manualGo", css`
   grid-column: 1 / -1;
-  background-color: #2f74d0;
+  background-color: var(--accent);
   color: white;
 `)
 
@@ -224,7 +224,7 @@ export const summaryChipClass = cssClass("convSummaryChip", css`
   background: var(--card-bg);
   color: var(--text);
   border: 1px solid var(--card-border);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `)
 
 cssClass("convChipArrow", css`
@@ -246,7 +246,7 @@ export const runBtnClass = cssClass("convRunBtn", css`
   height: 46px;
   font-size: 1.95rem;
   font-weight: 600;
-  background-color: #2f74d0;
+  background-color: var(--accent);
   color: white;
 `)
 

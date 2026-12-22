@@ -210,7 +210,7 @@ const infoOverlayClass = cssClass("convPreviewInfo", css`
   align-items: flex-start;
   gap: 2px;
   padding: 4px 8px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--viewer-bg) 80%, transparent);
   pointer-events: none;
   user-select: none;
@@ -234,21 +234,21 @@ const metaClass = cssClass("convPreviewMeta", css`
 const alertClass = cssClass("convPreviewAlert", css`
   margin-top: 3px;
   padding: 3px 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 1.45rem;
   font-weight: 600;
   line-height: 1.25;
 `)
 
 const alertErrorClass = cssClass("convPreviewAlertErr", css`
-  background: rgba(224, 62, 62, 0.18);
-  border: 1px solid #e03e3e;
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
   color: var(--msg-error);
 `)
 
 const alertWarnClass = cssClass("convPreviewAlertWarn", css`
-  background: rgba(229, 160, 0, 0.18);
-  border: 1px solid #e5a000;
+  background: var(--warning-soft);
+  border: 1px solid var(--warning);
   color: var(--msg-warning);
 `)
 

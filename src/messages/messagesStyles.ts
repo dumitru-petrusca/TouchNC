@@ -41,7 +41,7 @@ export const messageClearClass = cssClass("messageClear", css`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `)
 
 export const messagesClass = cssClass("messages", css`
@@ -83,7 +83,7 @@ export const sidebarBtnClass = cssClass("msgSidebarBtn", css`
 `)
 
 export const sidebarBtnOpenClass = cssClass("msgSidebarBtnOpen", css`
-  background: #2f74d0;
+  background: var(--accent);
   color: #ffffff;
 `)
 
@@ -95,7 +95,7 @@ export const badgeClass = cssClass("msgBadge", css`
   height: 22px;
   padding: 0 5px;
   box-sizing: border-box;
-  border-radius: 11px;
+  border-radius: var(--radius-pill);
   font-size: 13px;
   font-weight: 700;
   align-items: center;
@@ -106,7 +106,7 @@ export const badgeClass = cssClass("msgBadge", css`
 `)
 
 export const badgeInfoClass = cssClass("msgBadgeInfo", css`
-  background: #2f74d0;
+  background: var(--accent);
   color: #ffffff;
 `)
 
@@ -116,7 +116,7 @@ export const badgeWarnClass = cssClass("msgBadgeWarn", css`
 `)
 
 export const badgeErrClass = cssClass("msgBadgeErr", css`
-  background: #e53935;
+  background: var(--danger);
   color: #ffffff;
   animation: msgBadgePulse 1.4s ease-in-out infinite;
 `)
@@ -202,21 +202,21 @@ export const drawerActionsClass = cssClass("msgDrawerActions", css`
 
 export const drawerClearBtnClass = cssClass("msgDrawerClear", css`
   width: auto;
-  height: 36px;
+  height: var(--ctrl-sm);
   padding: 0 14px;
   font-size: 1.7rem;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `)
 
 export const drawerCloseBtnClass = cssClass("msgDrawerClose", css`
-  width: 36px;
-  height: 36px;
+  width: var(--ctrl-sm);
+  height: var(--ctrl-sm);
   padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: var(--text-small);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `)
 
 export const drawerLogClass = cssClass("msgDrawerLog", css`
@@ -283,7 +283,7 @@ export const toastClass = cssClass("msgToast", css`
   color: var(--text);
   border: 1px solid var(--border);
   border-left: 5px solid var(--msg-info);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   overflow: hidden;
   cursor: pointer;

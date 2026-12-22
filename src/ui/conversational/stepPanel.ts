@@ -4572,7 +4572,7 @@ const rootClass = cssClass("stepPreview3d", css`
 `)
 
 const dragOverClass = cssClass("stepDragOver", css`
-  outline: 2px dashed #2f74d0;
+  outline: 2px dashed var(--accent);
   outline-offset: -4px;
 `)
 
@@ -4593,7 +4593,7 @@ const infoOverlayClass = cssClass("stepPreviewInfo", css`
   align-items: flex-start;
   gap: 2px;
   padding: 4px 8px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--viewer-bg) 80%, transparent);
   pointer-events: none;
   user-select: none;
@@ -4613,7 +4613,7 @@ const hoverLabelClass = cssClass("stepHoverLabel", css`
   bottom: 8px;
   z-index: 2;
   padding: 3px 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--viewer-bg) 82%, transparent);
   border: 1px solid var(--border);
   color: var(--text);
@@ -4626,12 +4626,12 @@ const hoverLabelClass = cssClass("stepHoverLabel", css`
 const alertClass = cssClass("stepPreviewAlert", css`
   margin-top: 3px;
   padding: 3px 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 1.45rem;
   font-weight: 600;
   line-height: 1.25;
-  background: rgba(224, 62, 62, 0.18);
-  border: 1px solid #e03e3e;
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
   color: var(--msg-error);
 `)
 
@@ -4718,7 +4718,7 @@ cssClass("camFileBar .btn", css`
 
 const openPrimaryBtnClass = cssClass("stepOpenPrimary", css`
   font-weight: 600;
-  background-color: #2f74d0;
+  background-color: var(--accent);
   color: white;
   padding: 0 8px;
 `)
@@ -4739,7 +4739,7 @@ const verifyBtnClass = cssClass("camVerifyBtn", css`
 
 const generateBtnClass = cssClass("camGenerateBtn", css`
   font-weight: 600;
-  background-color: #2f74d0;
+  background-color: var(--accent);
   color: white;
   padding: 0 8px;
 `)
@@ -4819,7 +4819,7 @@ const cardClass = cssClass("stepCard", css`
   padding: 6px 10px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
-  border-radius: 5px;
+  border-radius: var(--radius-md);
 `)
 
 const cardHeaderRowClass = cssClass("stepCardHeaderRow", css`
@@ -4921,7 +4921,7 @@ const editsBadgeClass = cssClass("stepEditsBadge", css`
   display: inline-block;
   margin-left: 8px;
   padding: 1px 8px;
-  border-radius: 10px;
+  border-radius: var(--radius-pill);
   font-size: 0.8em;
   background: var(--accent);
   color: #fff;
@@ -4964,7 +4964,7 @@ const partRowClass = cssClass("stepPartRow", css`
 const swatchClass = cssClass("stepPartSwatch", css`
   width: 12px;
   height: 12px;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   background: #9eb2c4;
   border: 1px solid var(--border);
 `)
@@ -5013,7 +5013,7 @@ const noKeyBarClass = cssClass("camNoKeyBar", css`
   padding: 6px 8px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
-  border-radius: 5px;
+  border-radius: var(--radius-md);
 `)
 
 const noKeyTextClass = cssClass("camNoKeyText", css`
@@ -5043,14 +5043,14 @@ const agentStatusClass = cssClass("camAgentStatus", css`
   min-width: 0;
   min-height: 26px;
   padding: 3px 8px;
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   background: var(--card-bg);
   border: 1px solid var(--card-border);
 `)
 
 const agentStatusErrorClass = cssClass("camAgentStatusError", css`
-  background: rgba(224, 62, 62, 0.16);
-  border-color: #e03e3e;
+  background: var(--danger-soft);
+  border-color: var(--danger);
 `)
 
 const agentDotActiveClass = cssClass("camAgentDotActive", css`
@@ -5065,7 +5065,7 @@ const agentDotDoneClass = cssClass("camAgentDotDone", css`
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #22c55e;
+  background: var(--success);
   flex-shrink: 0;
 `)
 
@@ -5093,7 +5093,7 @@ const agentReplyClass = cssClass("camAgentReply", css`
   max-height: 150px;
   overflow-y: auto;
   padding: 6px 8px;
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   background: var(--viewer-bg);
   border: 1px solid var(--border);
   color: var(--text);
@@ -5122,14 +5122,14 @@ cssClass("camMd code", css`
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.92em;
   padding: 1px 4px;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   background: var(--card-bg);
 `)
 
 cssClass("camMd pre", css`
   margin: 0;
   padding: 6px 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--card-bg);
   overflow-x: auto;
 `)
@@ -5180,7 +5180,7 @@ const composerClass = cssClass("camComposer", css`
 const chatInputClass = cssClass("camChatInput", css`
   resize: none;
   padding: 6px 8px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--viewer-bg);
   color: var(--text);
@@ -5225,7 +5225,7 @@ const chatSendBtnClass = cssClass("camChatSendBtn", css`
   padding: 0 8px;
   font-size: 1.45rem;
   font-weight: 600;
-  background-color: #2f74d0;
+  background-color: var(--accent);
   color: white;
 `)
 
@@ -5242,9 +5242,9 @@ const writeCardClass = cssClass("camWriteCard", css`
   flex-direction: column;
   gap: 6px;
   padding: 7px 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--card-bg);
-  border: 1px solid #f59e0b;
+  border: 1px solid var(--warning);
 `)
 
 const writeCardTextClass = cssClass("camWriteCardText", css`
@@ -5272,7 +5272,7 @@ const writeCardApplyClass = cssClass("camWriteCardApply", css`
   padding: 0 14px;
   font-size: 1.4rem;
   font-weight: 600;
-  background-color: #2f74d0;
+  background-color: var(--accent);
   color: white;
 `)
 
@@ -5311,20 +5311,20 @@ const planListClass = cssClass("camPlanList", css`
 const planStatusErrorClass = cssClass("camPlanStatusError", css`
   flex-shrink: 0;
   padding: 6px 8px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   font-size: 1.3rem;
   color: var(--msg-error);
-  background: rgba(185, 28, 28, 0.14);
+  background: var(--danger-soft);
   border: 1px solid rgba(220, 38, 38, 0.45);
 `)
 
 const planStatusInfoClass = cssClass("camPlanStatusInfo", css`
   flex-shrink: 0;
   padding: 6px 8px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   font-size: 1.3rem;
   color: var(--msg-info);
-  background: rgba(21, 128, 61, 0.14);
+  background: var(--success-soft);
   border: 1px solid rgba(34, 197, 94, 0.45);
 `)
 
@@ -5335,7 +5335,7 @@ const VERDICT_LABELS: Record<DeviationVerdict, string> = {
 const verifyBadgeClasses: Record<DeviationVerdict | 'unverified', ReturnType<typeof cssClass>> = {
   pass: cssClass("camVerifyPass", css`
     padding: 2px 9px;
-    border-radius: 10px;
+    border-radius: var(--radius-pill);
     border: none;
     font-family: inherit;
     font-size: 1.15rem;
@@ -5349,7 +5349,7 @@ const verifyBadgeClasses: Record<DeviationVerdict | 'unverified', ReturnType<typ
   `),
   leftover: cssClass("camVerifyLeftover", css`
     padding: 2px 9px;
-    border-radius: 10px;
+    border-radius: var(--radius-pill);
     border: none;
     font-family: inherit;
     font-size: 1.15rem;
@@ -5363,7 +5363,7 @@ const verifyBadgeClasses: Record<DeviationVerdict | 'unverified', ReturnType<typ
   `),
   gouge: cssClass("camVerifyGouge", css`
     padding: 2px 9px;
-    border-radius: 10px;
+    border-radius: var(--radius-pill);
     border: none;
     font-family: inherit;
     font-size: 1.15rem;
@@ -5377,7 +5377,7 @@ const verifyBadgeClasses: Record<DeviationVerdict | 'unverified', ReturnType<typ
   `),
   unchecked: cssClass("camVerifyUnchecked", css`
     padding: 2px 9px;
-    border-radius: 10px;
+    border-radius: var(--radius-pill);
     border: none;
     font-family: inherit;
     font-size: 1.15rem;
@@ -5391,7 +5391,7 @@ const verifyBadgeClasses: Record<DeviationVerdict | 'unverified', ReturnType<typ
   `),
   unverified: cssClass("camVerifyUnverified", css`
     padding: 2px 9px;
-    border-radius: 10px;
+    border-radius: var(--radius-pill);
     border: 1px solid var(--card-border);
     font-family: inherit;
     font-size: 1.15rem;
@@ -5468,7 +5468,7 @@ const planOpClass = cssClass("camPlanOpCard", css`
   flex-direction: column;
   gap: 2px;
   padding: 6px 10px;
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   background: var(--card-bg);
   border: 1px solid var(--card-border);
   cursor: pointer;
@@ -5489,7 +5489,7 @@ const planOpHeadClass = cssClass("camPlanOpHead", css`
 const planOpNumClass = cssClass("camPlanOpNum", css`
   min-width: 22px;
   height: 22px;
-  border-radius: 11px;
+  border-radius: var(--radius-pill);
   background: var(--btn-bg);
   color: var(--text);
   font-size: 1.25rem;
@@ -5559,8 +5559,8 @@ const missingToolsBarClass = cssClass("camMissingToolsBar", css`
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
-  border-radius: 5px;
-  background: rgba(185, 28, 28, 0.14);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
   border: 1px solid rgba(220, 38, 38, 0.45);
 `)
 
@@ -5588,8 +5588,8 @@ const toolMatchBodyClass = cssClass("camToolMatchBody", css`
 
 const toolMatchWarnRowClass = cssClass("camToolMatchWarnRow", css`
   padding: 6px 8px;
-  border-radius: 5px;
-  background: rgba(245, 158, 11, 0.14);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
   border: 1px solid rgba(245, 158, 11, 0.45);
   color: var(--msg-warning);
   font-size: 1.35rem;
@@ -5601,8 +5601,8 @@ const toolMatchMissingRowClass = cssClass("camToolMatchMissingRow", css`
   align-items: stretch;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: 5px;
-  background: rgba(185, 28, 28, 0.14);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
   border: 1px solid rgba(220, 38, 38, 0.45);
 `)
 
@@ -5625,7 +5625,7 @@ const toolMatchReplaceBtnClass = cssClass("camToolMatchReplaceBtn", css`
   padding: 0 12px;
   font-size: 1.3rem;
   font-weight: 600;
-  background-color: #2c6e49;
+  background-color: var(--success);
   color: white;
   white-space: nowrap;
   flex-shrink: 0;
@@ -5637,7 +5637,7 @@ const toolMatchCreateBtnClass = cssClass("camToolMatchCreateBtn", css`
   padding: 0 12px;
   font-size: 1.3rem;
   font-weight: 600;
-  background-color: #2f74d0;
+  background-color: var(--accent);
   color: white;
   white-space: nowrap;
   flex-shrink: 0;
@@ -5658,7 +5658,7 @@ const planOpReviewClass = cssClass("camPlanOpReviewText", css`
 const planOpReviewBadgeClass = cssClass("camPlanOpReviewBadge", css`
   flex-shrink: 0;
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 1.2rem;
   font-weight: 600;
   color: var(--msg-warning);
@@ -5749,7 +5749,7 @@ const setupSegTrack6Class = cssClass("camSetupSegTrack6", css`
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--card-bg);
 `)
 
@@ -5764,7 +5764,7 @@ const setupTiltTileClass = cssClass("camSetupTiltTile", css`
   height: 46px;
   padding: 0 12px;
   border: 2px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--card-bg);
   color: var(--text);
   font-size: 1.7rem;
@@ -5780,8 +5780,8 @@ cssClass("camSetupTiltTile:hover", css`
 `)
 
 const setupTiltTileActiveClass = cssClass("camSetupTiltTileActive", css`
-  border-color: #2f74d0;
-  background: rgba(47, 116, 208, 0.16);
+  border-color: var(--accent);
+  background: var(--accent-soft);
   color: var(--text);
   box-shadow: none;
 `)
@@ -5796,13 +5796,13 @@ const setupOriginHeaderClass = cssClass("camSetupOriginHeader", css`
 const setupOriginActiveLabelClass = cssClass("camSetupOriginActiveLabel", css`
   font-size: 1.35rem;
   font-weight: 700;
-  color: #22c55e;
+  color: var(--success);
   white-space: nowrap;
 `)
 
 const setupOriginPadWrapClass = cssClass("camSetupOriginPadWrap", css`
   padding: 20px 26px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--card-bg);
   display: flex;
   align-items: center;
@@ -5814,9 +5814,9 @@ const setupOriginStockRectClass = cssClass("camSetupOriginStockRect", css`
   width: 224px;
   max-width: 100%;
   height: 104px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 2px solid var(--card-border);
-  background: rgba(47, 116, 208, 0.08);
+  background: var(--accent-soft);
   box-sizing: border-box;
 `)
 
@@ -5826,7 +5826,7 @@ const setupOriginStockRoundClass = cssClass("camSetupOriginStockRound", css`
   height: 104px;
   border-radius: 50%;
   border: 2px solid var(--card-border);
-  background: rgba(47, 116, 208, 0.08);
+  background: var(--accent-soft);
   box-sizing: border-box;
 `)
 
@@ -5906,7 +5906,7 @@ const srOnlyClass = cssClass("camSrOnly", css`
 
 const setupZLockedClass = cssClass("camSetupZLocked", css`
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--card-bg);
   color: var(--muted);
   font-size: 1.4rem;
@@ -5920,7 +5920,7 @@ const stockSheetDialogClass = cssClass("camStockSheetDialog", css`
   padding: 18px 20px 16px;
   gap: 14px;
   border: 1px solid var(--card-border);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
 `)
 
 cssClass("camStockSheetDialog .dialogFooter", css`
@@ -5929,7 +5929,7 @@ cssClass("camStockSheetDialog .dialogFooter", css`
 `)
 
 cssClass("camStockSheetDialog .dialogPrimaryBtn", css`
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   min-width: 96px;
   height: 42px;
 `)
@@ -5965,8 +5965,8 @@ const stockHeaderTitleClass = cssClass("camStockHeaderTitle", css`
 
 const stockSizeBadgeClass = cssClass("camStockSizeBadge", css`
   padding: 5px 11px;
-  border-radius: 999px;
-  background: rgba(47, 116, 208, 0.14);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
   color: var(--accent-text);
   font-size: 1.45rem;
   font-weight: 600;
@@ -5993,12 +5993,12 @@ const stockMaterialRowClass = cssClass("camStockMaterialRow", css`
 const stockMaterialSelectClass = cssClass("camStockMaterialSelect", css`
   flex: 1;
   min-width: 0;
-  height: 44px;
+  height: var(--ctrl-md);
   padding: 0 12px;
   background: var(--card-bg);
   color: var(--text);
   border: none;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   font-size: 1.65rem;
   font-weight: 600;
   box-sizing: border-box;
@@ -6025,12 +6025,12 @@ const holdingGroupClass = cssClass("camHoldingGroup", css`
 
 const holdingNoteInputClass = cssClass("camHoldingNoteInput", css`
   width: 100%;
-  height: 44px;
+  height: var(--ctrl-md);
   padding: 0 12px;
   background: var(--card-bg);
   color: var(--text);
   border: none;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   font-size: 1.55rem;
   font-weight: 500;
   box-sizing: border-box;
@@ -6043,7 +6043,7 @@ const stockShapeTileClass = cssClass("camStockShapeTile", css`
   justify-content: center;
   gap: 6px;
   padding: 12px 8px 10px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   border: 2px solid transparent;
   background: var(--card-bg);
   color: var(--muted);
@@ -6053,10 +6053,10 @@ const stockShapeTileClass = cssClass("camStockShapeTile", css`
 `)
 
 const stockShapeTileActiveClass = cssClass("camStockShapeTileActive", css`
-  border-color: #2f74d0;
-  background: rgba(47, 116, 208, 0.16);
+  border-color: var(--accent);
+  background: var(--accent-soft);
   color: var(--text);
-  box-shadow: 0 0 0 1px rgba(47, 116, 208, 0.25);
+  box-shadow: 0 0 0 1px var(--accent-soft);
 `)
 
 const stockShapeIconClass = cssClass("camStockShapeIcon", css`
@@ -6077,7 +6077,7 @@ const stockSegTrackClass = cssClass("camStockSegTrack", css`
   grid-template-columns: 1fr 1fr;
   gap: 4px;
   padding: 4px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--card-bg);
 `)
 
@@ -6086,7 +6086,7 @@ const stockSegTrack3Class = cssClass("camStockSegTrack3", css`
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--card-bg);
 `)
 
@@ -6095,7 +6095,7 @@ const stockSegTrack4Class = cssClass("camStockSegTrack4", css`
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--card-bg);
 `)
 
@@ -6103,7 +6103,7 @@ const stockSegPillClass = cssClass("camStockSegPill", css`
   height: 38px;
   padding: 0 6px;
   border: none;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-size: 1.45rem;
@@ -6116,7 +6116,7 @@ const stockSegPillClass = cssClass("camStockSegPill", css`
 `)
 
 const stockSegPillActiveClass = cssClass("camStockSegPillActive", css`
-  background: #2f74d0;
+  background: var(--accent);
   color: #ffffff;
   box-shadow: none;
 `)
@@ -6147,7 +6147,7 @@ const stockDimTileClass = cssClass("camStockDimTile", css`
   min-height: 62px;
   padding: 10px 12px;
   border: none;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--card-bg);
   color: var(--text);
   text-align: left;

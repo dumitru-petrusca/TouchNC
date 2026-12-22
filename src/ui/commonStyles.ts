@@ -62,10 +62,24 @@ export function globalCss(selector: string, css: Css) {
   globalRules.push(`${selector} { ${css.style} }`)
 }
 
-// ---- Theme: colours and the two text sizes. Light is the default; Dark is chosen in Preferences.
+// ---- Theme: design tokens, colours and text sizes. Light is the default; Dark is chosen in Preferences.
 // Text sizes are in rem (the root font is 10px), so they don't compound when nested.
 globalCss(':root', css`
   color-scheme: light;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  --ctrl-sm: 36px;
+  --ctrl-md: 44px;
+  --ctrl-lg: 50px;
+
+  --text-xs: 1.35rem;
+  --text-sm: 1.65rem;
+  --text-md: 2.0rem;
+  --text-lg: 2.4rem;
+  --text-xl: 2.72rem;
   --text-normal: 2.72rem;
   --text-small: 2.08rem;
 
@@ -92,7 +106,14 @@ globalCss(':root', css`
   --menu-hover: #e0e0e0;
   --viewer-bg: #ffffff;
   --accent: #2f74d0;
+  --accent-soft: rgba(47, 116, 208, 0.14);
   --accent-text: #1d5cb8;
+  --danger: #c93737;
+  --danger-soft: rgba(201, 55, 55, 0.14);
+  --warning: #d97706;
+  --warning-soft: rgba(217, 119, 6, 0.14);
+  --success: #2c6e49;
+  --success-soft: rgba(44, 110, 73, 0.14);
   --msg-error: #c00000;
   --msg-warning: #9a4d00;
   --msg-info: #1d6b1d;
@@ -123,7 +144,14 @@ globalCss(':root[data-theme="dark"]', css`
   --menu-hover: #2c333b;
   --viewer-bg: #1e2227;
   --accent: #2f74d0;
+  --accent-soft: rgba(47, 116, 208, 0.22);
   --accent-text: #6db3ff;
+  --danger: #c93737;
+  --danger-soft: rgba(201, 55, 55, 0.22);
+  --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.18);
+  --success: #22c55e;
+  --success-soft: rgba(34, 197, 94, 0.18);
   --msg-error: #ff6b6b;
   --msg-warning: #ffb547;
   --msg-info: #7bd88f;
@@ -142,6 +170,7 @@ export const textInputClass = cssClass("textInput", css`
   outline: none;
   cursor: pointer;
   border: none;
+  border-radius: var(--radius-sm);
   background: var(--input-bg);
   color: var(--text);
   padding: 0;
@@ -163,9 +192,10 @@ export const btnClass = cssClass("btn", css`
   background-color: var(--btn-bg);
   color: var(--btn-text);
   border: none;
+  border-radius: var(--radius-sm);
   padding: 0;
   width: 100%;
-  height: 50px;
+  height: var(--ctrl-lg);
   vertical-align: middle;
   user-select: none;           /* Disable text selection (standard) */
   touch-action: manipulation;

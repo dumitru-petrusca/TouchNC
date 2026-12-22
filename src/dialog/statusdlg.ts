@@ -265,7 +265,7 @@ const statusDialogClass = cssClass("statusDialog", css`
 
 const statePillClass = cssClass("statusStatePill", css`
   padding: 2px 10px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 1.55rem;
   font-weight: 700;
   line-height: 1.4;
@@ -294,7 +294,7 @@ const cardClass = cssClass("statusCard", css`
   padding: 10px 12px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   min-width: 0;
   box-sizing: border-box;
 `)

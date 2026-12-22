@@ -53,6 +53,7 @@
   Updated: 2026-12-22: The sidebar logo now toggles the menu; the top bar has no separate menu button.
   Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
   Updated: 2026-12-22: Remove Run button from Mill Manual tab nav bar
+  Updated: 2026-12-22: Uniform design tokens ([P11]): 6px buttons/inputs, 10px cards
 - [B11] Reference image: Mill `Program` tab with `Portafilter.txt` 3D stock simulation (`1366×768`,
   Dark)
   Path: `spec/ref/screen-program.png`
@@ -70,6 +71,7 @@
   Updated: 2026-12-20: compact nav bar without plane; load chart in the simulation bar
   Updated: 2026-12-22: The sidebar logo now toggles the menu; the top bar has no separate menu button.
   Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
+  Updated: 2026-12-22: Uniform design tokens ([P11]): 6px buttons, 10px cards/sim bar
 - [B12] Reference image: Mill `Tools` tab with 15-slot tool table and probe panel (`1366×768`, Dark)
   Path: `spec/ref/screen-tools.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
@@ -82,6 +84,7 @@
   Updated: 2026-12-22: Match Tools tab Z MPG lock button to Manual tab borderless red/green icon-only lock button ([R23])
   Updated: 2026-12-22: Removed Use program tools button from Tools page
   Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
+  Updated: 2026-12-22: Uniform design tokens ([P11]): 6px buttons/selects, 10px DRO strip
 - [B13] Reference image: DRO axis numpad overlay (`1366×768`, Dark)
   Path: `spec/ref/screen-numpad.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
@@ -90,6 +93,7 @@
   Updated: 2026-12-20: redesigned axis numpad (Zero, 1/2, Go to 0; red Cancel)
   Updated: 2026-12-22: The sidebar logo now toggles the menu; the top bar has no separate menu button.
   Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
+  Updated: 2026-12-22: Uniform design tokens ([P11]): 14px numpad modal, 6px keys, 8-col manual nav
 - [B14] Reference image: FluidNC `Settings` (`config.yaml`) editor tab (`1366×768`, Dark)
   Path: `spec/ref/screen-settings.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
@@ -97,3 +101,4 @@
   Updated: 2026-12-11: Added the CAM tab icon to the Mill main menu
   Updated: 2026-12-20: settings screen refresh after layout changes
   Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
+  Updated: 2026-12-22: Uniform design tokens ([P11]): 10px cards, 6px buttons/inputs

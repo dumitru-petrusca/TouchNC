@@ -1164,7 +1164,7 @@ const listRowClass = cssClass("toolHoldersListRow", css`
   width: 100%;
   padding: 5px 8px;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--menu-bg);
   color: var(--text);
   font-size: var(--text-small);
@@ -1174,7 +1174,7 @@ const listRowClass = cssClass("toolHoldersListRow", css`
 `)
 
 const listRowSelectedClass = cssClass("toolHoldersListRowSelected", css`
-  border-color: #2f74d0;
+  border-color: var(--accent);
   background: var(--btn-on-bg);
 `)
 
@@ -1219,7 +1219,7 @@ const detailTitleClass = cssClass("toolHoldersDetailTitle", css`
 const readonlyBadgeClass = cssClass("toolHoldersReadonlyBadge", css`
   font-size: 0.78em;
   padding: 0.15em 0.55em;
-  border-radius: 0.8em;
+  border-radius: var(--radius-pill);
   background: var(--card-header);
   border: 1px solid var(--card-border);
   color: var(--muted);
@@ -1234,27 +1234,27 @@ const nameInputClass = cssClass("toolHoldersNameInput", css`
   background: var(--card-bg);
   color: var(--text);
   border: 1px solid var(--card-border);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   box-sizing: border-box;
 `)
 
 const primaryBtnClass = cssClass("toolHoldersPrimaryBtn", css`
-  background-color: #2f74d0;
+  background-color: var(--accent);
   color: white;
   font-weight: 600;
 `)
 
 const dangerBtnClass = cssClass("toolHoldersDangerBtn", css`
-  background-color: #c93737;
+  background-color: var(--danger);
   color: white;
 `)
 
 const errorClass = cssClass("toolHoldersError", css`
   display: none;
   padding: 6px 10px;
-  border-radius: 4px;
-  background: rgba(201, 55, 55, 0.14);
-  border: 1px solid #c93737;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
   color: var(--msg-error);
   font-size: 0.9em;
   text-align: left;
@@ -1273,7 +1273,7 @@ const previewWrapClass = cssClass("toolHoldersPreview", css`
   flex-direction: column;
   background: var(--viewer-bg);
   border: 1px solid var(--card-border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   min-height: 0;
   min-width: 0;
   overflow: hidden;
@@ -1317,7 +1317,7 @@ const inspectorClass = cssClass("toolHoldersInspector", css`
   gap: 8px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: 10px;
   min-width: 0;
   min-height: 0;
@@ -1346,7 +1346,7 @@ const cat40ToggleClass = cssClass("toolHoldersCat40Toggle", css`
   min-width: 78px;
   height: 28px;
   padding: 0 12px;
-  border-radius: 14px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--card-border);
   background: var(--menu-bg);
   color: var(--muted);
@@ -1357,7 +1357,7 @@ const cat40ToggleClass = cssClass("toolHoldersCat40Toggle", css`
 
 const cat40ToggleOnClass = cssClass("toolHoldersCat40ToggleOn", css`
   border-color: var(--accent);
-  background: rgba(47, 116, 208, 0.18);
+  background: var(--accent-soft);
   color: var(--accent-text);
 `)
 
@@ -1376,7 +1376,7 @@ const segPillClass = cssClass("toolHoldersSegPill", css`
   min-width: 30px;
   height: 28px;
   padding: 0 9px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--card-border);
   background: var(--menu-bg);
   color: var(--text);
@@ -1421,7 +1421,7 @@ const fieldInputClass = cssClass("toolHoldersFieldInput", css`
   background: var(--menu-bg);
   color: var(--text);
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: inherit;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1438,7 +1438,7 @@ const fieldSelectClass = cssClass("toolHoldersFieldSelect", css`
   background: var(--menu-bg);
   color: var(--text);
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: inherit;
   box-sizing: border-box;
 `)

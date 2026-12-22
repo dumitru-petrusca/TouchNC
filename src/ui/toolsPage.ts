@@ -536,7 +536,7 @@ const loadedRowClass = cssClass("toolsRowLoaded", css`
 `)
 
 const selectedRowClass = cssClass("toolsRowSelected", css`
-  box-shadow: inset 0 0 0 2px #2f74d0;
+  box-shadow: inset 0 0 0 2px var(--accent);
 `)
 
 const numClass = cssClass("toolsNum", css`
@@ -567,14 +567,14 @@ const tagClass = cssClass("toolsTag", css`
   font-size: 0.78em;
   padding: 0.02em 0.45em;
   margin-left: 0.3em;
-  border-radius: 0.8em;
+  border-radius: var(--radius-pill);
   color: white;
   vertical-align: middle;
 `)
 
 const refTagClass = cssClass("toolsTagRef", css`background: #8a8a8a;`)
 const loadedTagClass = cssClass("toolsTagLoaded", css`background: #3f9a3f;`)
-const programTagClass = cssClass("toolsTagProgram", css`background: #2f74d0;`)
+const programTagClass = cssClass("toolsTagProgram", css`background: var(--accent);`)
 const warnTagClass = cssClass("toolsTagWarn", css`background: #ffc433; color: black;`)
 
 const sideClass = cssClass("toolsSide", css`
@@ -656,7 +656,7 @@ const labelClass = cssClass("toolsLabel", css`
 
 const measureClass = cssClass("toolsMeasure", css`
   grid-column: 1 / -1;
-  background-color: #2f74d0;
+  background-color: var(--accent);
   color: white;
 `)
 

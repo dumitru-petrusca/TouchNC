@@ -49,7 +49,7 @@ const menuClass = cssClass('camFileMenu', css`
   left: 0;
   background: var(--menu-bg);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   box-shadow: 0 6px 18px rgba(0,0,0,.32);
   overflow: hidden auto;
   max-height: calc(100vh - 78px);
@@ -66,7 +66,7 @@ cssClass('camFileTrigger::after', css`
 cssClass('camFileBar .camFileMenu .btn', css`
   display: block;
   text-align: left;
-  border-radius: 0;
+  border-radius: var(--radius-sm);
   padding: 0 16px;
   font-size: 1.8rem;
   color: var(--text);

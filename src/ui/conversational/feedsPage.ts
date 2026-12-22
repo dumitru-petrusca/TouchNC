@@ -505,9 +505,9 @@ const toolbarActionsClass = cssClass("feedsToolbarActions", css`
 `)
 
 const matPillClass = cssClass("feedsMatPill", css`
-  height: 44px;
+  height: var(--ctrl-md);
   padding: 0 18px;
-  border-radius: 22px;
+  border-radius: var(--radius-pill);
   border: none;
   background: var(--card-bg);
   color: var(--text);
@@ -519,7 +519,7 @@ const matPillClass = cssClass("feedsMatPill", css`
 `)
 
 const matPillActiveClass = cssClass("feedsMatPillActive", css`
-  background: #2f74d0;
+  background: var(--accent);
   color: #ffffff;
 `)
 
@@ -538,7 +538,7 @@ const addMatMenuClass = cssClass("feedsAddMatMenu", css`
   overflow: hidden auto;
   background: var(--menu-bg);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
 `)
 
@@ -570,24 +570,24 @@ const addMatCustomItemClass = cssClass("feedsAddMatCustomItem", css`
 
 const addCutBtnClass = cssClass("feedsAddCutBtn", css`
   width: auto;
-  height: 44px;
+  height: var(--ctrl-md);
   padding: 0 16px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-small);
   font-weight: 600;
-  background-color: #2f74d0;
+  background-color: var(--accent);
   color: #ffffff;
   white-space: nowrap;
 `)
 
 const dangerBtnClass = cssClass("feedsDangerBtn", css`
   width: auto;
-  height: 44px;
+  height: var(--ctrl-md);
   padding: 0 14px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-small);
   font-weight: 600;
-  background-color: #b53434;
+  background-color: var(--danger);
   color: #ffffff;
   white-space: nowrap;
 `)
@@ -639,12 +639,12 @@ const emptyRowClass = cssClass("feedsEmptyRow", css`
 const cellSelectClass = cssClass("feedsCellSelect", css`
   width: 100%;
   min-width: 112px;
-  height: 44px;
+  height: var(--ctrl-md);
   padding: 0 10px;
   background: var(--card-bg);
   color: var(--text);
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   font-size: inherit;
   box-sizing: border-box;
   cursor: pointer;
@@ -658,10 +658,10 @@ const cellNumTdClass = cssClass("feedsCellNumTd", css`
 const cellNumBtnClass = cssClass("feedsCellNumBtn", css`
   width: 100%;
   min-width: 72px;
-  height: 44px;
+  height: var(--ctrl-md);
   padding: 0 12px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--card-bg);
   color: var(--text);
   font-size: inherit;
@@ -692,7 +692,7 @@ const rowDelBtnClass = cssClass("feedsRowDelBtn", css`
   width: 40px;
   height: 40px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-size: 1.25em;
@@ -702,6 +702,6 @@ const rowDelBtnClass = cssClass("feedsRowDelBtn", css`
 `)
 
 cssClass("feedsRowDelBtn:hover:not(:disabled)", css`
-  background: rgba(181, 52, 52, 0.22);
+  background: var(--danger-soft);
   color: #f87171;
 `)

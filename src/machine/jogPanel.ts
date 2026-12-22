@@ -266,9 +266,9 @@ const keyboardJogPanelClass = cssClass("keyboardJogPanelClass", css`
 `)
 
 cssClass("keyboardJogPanelClass .btn", css`
-    height: 44px;
+    height: var(--ctrl-md);
     padding: 0 0.4em;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
 `)
 
 const inlineJogPanelClass = cssClass("inlineJogPanel", css`

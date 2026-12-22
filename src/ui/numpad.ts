@@ -373,7 +373,7 @@ const numpadClass = cssClass("numpad", css`
   gap: 6px;
   width: min(520px, 92vw);
   border: 2px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
   margin: auto;
   padding: 12px;
@@ -386,7 +386,7 @@ const calcDisplayClass = cssClass("calcDisplay", css`
   grid-column: 1 / -1;
   background: var(--input-bg);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   padding: 4px 12px;
   height: 64px;
   box-sizing: border-box;
@@ -439,7 +439,7 @@ const calcErrorClass = cssClass("calcError", css`
 const numberClass = cssClass("calcNumber", css`
   text-align: center;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--bg);
   color: var(--text);
   font-size: var(--text-normal);
@@ -449,7 +449,7 @@ const numberClass = cssClass("calcNumber", css`
 
 const opClass = cssClass("calcOp", css`
   text-align: center;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--btn-bg);
   color: var(--btn-text);
   font-size: 3.2rem;
@@ -460,7 +460,7 @@ const opClass = cssClass("calcOp", css`
 const utilClass = cssClass("calcUtil", css`
   text-align: center;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--calc-util-bg);
   color: var(--text);
   font-size: var(--text-normal);
@@ -472,8 +472,8 @@ const utilClass = cssClass("calcUtil", css`
 
 const equalsClass = cssClass("calcEquals", css`
   text-align: center;
-  border-radius: 4px;
-  background: #2f74d0;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
   color: #ffffff;
   font-size: 3.2rem;
   height: 64px;
@@ -482,7 +482,7 @@ const equalsClass = cssClass("calcEquals", css`
 
 const gotoClass = cssClass("calcGoto", css`
   text-align: center;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: #c86a14;
   color: #ffffff;
   font-size: var(--text-normal);
@@ -492,7 +492,7 @@ const gotoClass = cssClass("calcGoto", css`
 
 const setClass = cssClass("calcSet", css`
   text-align: center;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--btn-on-bg);
   color: var(--text);
   font-size: var(--text-normal);
@@ -503,8 +503,8 @@ const setClass = cssClass("calcSet", css`
 const cancelClass = cssClass("calcCancel", css`
   text-align: center;
   border: none;
-  border-radius: 4px;
-  background: #d94a4a;
+  border-radius: var(--radius-sm);
+  background: var(--danger);
   color: #ffffff;
   font-size: var(--text-small);
   height: 64px;

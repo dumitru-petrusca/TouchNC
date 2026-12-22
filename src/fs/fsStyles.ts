@@ -68,7 +68,7 @@ export const breadcrumbsClass = cssClass("fsBreadcrumbs", css`
   padding: 0 8px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   overflow-x: auto;
   white-space: nowrap;
   box-sizing: border-box;
@@ -82,7 +82,7 @@ export const crumbBtnClass = cssClass("fsCrumbBtn", css`
   background: transparent;
   color: var(--text);
   border: none;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
 `)
 
 export const crumbCurrentClass = cssClass("fsCrumbCurrent", css`
@@ -112,7 +112,7 @@ export const searchInputClass = cssClass("fsSearchInput", css`
   background: var(--card-bg);
   color: var(--text);
   border: 1px solid var(--card-border);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   box-sizing: border-box;
   outline: none;
 `)
@@ -141,7 +141,7 @@ export const filesListClass = cssClass("files", css`
   -webkit-overflow-scrolling: touch;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: 4px;
   gap: 2px;
   box-sizing: border-box;
@@ -157,7 +157,7 @@ cssClass("files::-webkit-scrollbar-track", css`
 
 cssClass("files::-webkit-scrollbar-thumb", css`
   background: var(--card-border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 2px solid transparent;
   background-clip: content-box;
 `)
@@ -168,7 +168,7 @@ export const fileRowClass = cssClass("fsFileRow", css`
   gap: 8px;
   min-height: 54px;
   padding: 4px 8px 4px 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   border-bottom: 1px solid var(--row-sep);
   box-sizing: border-box;
   flex-shrink: 0;
@@ -190,7 +190,7 @@ export const rowMainClass = cssClass("fsRowMain", css`
   align-items: center;
   gap: 10px;
   padding: 0 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   box-sizing: border-box;
 `)
 

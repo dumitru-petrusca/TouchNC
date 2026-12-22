@@ -171,7 +171,7 @@ const manualDroCardClass = cssClass("manualDroCard", css`
   padding: 6px 10px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   box-sizing: border-box;
   min-width: 0;
   cursor: pointer;
@@ -190,7 +190,7 @@ const manualDroWposClass = cssClass("manualDroWpos", css`
   height: 52px;
   width: auto;
   padding: 0 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text);
   font-size: 4.4rem;
@@ -224,7 +224,7 @@ const manualDroMpgBtnClass = cssClass("manualDroMpgBtn", css`
   height: 46px;
   padding: 0;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   box-shadow: none;
   color: var(--msg-error);
@@ -314,7 +314,7 @@ const compactDroCardClass = cssClass("compactDroCard", css`
   padding: 6px 8px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   box-sizing: border-box;
   width: 100%;
 `)
@@ -329,7 +329,7 @@ const compactDroRowClass = cssClass("compactDroRow", css`
   padding: 2px 4px;
   margin: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   font: inherit;
   color: inherit;
@@ -464,7 +464,7 @@ const toolsDroStripClass = cssClass("toolsDroStrip", css`
   padding: 0 12px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   box-sizing: border-box;
   width: 100%;
   min-width: 0;

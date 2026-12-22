@@ -369,11 +369,11 @@ const soStepBtnClass = cssClass('soStepBtn', css`
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
+  min-height: var(--ctrl-sm);
   padding: 2px 8px;
   font-size: 1.5rem;
   text-align: left;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `);
 const soStepTextClass = cssClass('soStepText', css`
   overflow: hidden;
@@ -396,16 +396,16 @@ const soRecordBtnClass = cssClass('soRecordBtn', css`
   height: 46px;
   font-size: 2.0rem;
   font-weight: 600;
-  background-color: #2f74d0;
+  background-color: var(--accent);
   color: #ffffff;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `);
 const soClearBtnClass = cssClass('soClearBtn', css`
   height: 46px;
   width: auto;
   padding: 0 14px;
   font-size: 1.8rem;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `);
 const soResultClass = cssClass('soResult', css`
   display: flex;
@@ -414,7 +414,7 @@ const soResultClass = cssClass('soResult', css`
   padding: 8px 10px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   text-align: left;
 `);
 const soKvRowClass = cssClass('soKvRow', css`
@@ -446,5 +446,5 @@ const soWriteBtnClass = cssClass('soWriteBtn', css`
   font-weight: 600;
   background-color: var(--btn-on-bg);
   color: var(--text);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 `);

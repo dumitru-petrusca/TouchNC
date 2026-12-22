@@ -378,7 +378,7 @@ const simBarClass = cssClass("simBar", css`
   padding: 5px 8px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
 `)
 
@@ -391,10 +391,10 @@ const simBarCompactClass = cssClass("simBarCompact", css`
 const simBtnClass = cssClass("simBtn", css`
   width: auto;
   min-width: 38px;
-  height: 36px;
+  height: var(--ctrl-sm);
   padding: 0 8px;
   flex-shrink: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -403,10 +403,10 @@ const simBtnClass = cssClass("simBtn", css`
 const simSpeedBtnClass = cssClass("simSpeedBtn", css`
   width: auto;
   min-width: 52px;
-  height: 36px;
+  height: var(--ctrl-sm);
   padding: 0 8px;
   flex-shrink: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 1.5rem;
   font-variant-numeric: tabular-nums;
 `)
@@ -414,10 +414,10 @@ const simSpeedBtnClass = cssClass("simSpeedBtn", css`
 const simResetBtnClass = cssClass("simResetBtn", css`
   width: auto;
   min-width: 56px;
-  height: 36px;
+  height: var(--ctrl-sm);
   padding: 0 10px;
   flex-shrink: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 1.5rem;
 `)
 
@@ -427,7 +427,7 @@ const simScrubClass = cssClass("simScrub", css`
   height: 28px;
   margin: 0 4px;
   cursor: pointer;
-  accent-color: #2f74d0;
+  accent-color: var(--accent);
 `)
 
 const simInfoClass = cssClass("simInfo", css`
@@ -451,10 +451,10 @@ const simControlsClass = cssClass("simControls", css`
 /** A text button of the panel: Hot spots ([R165]) and the host's extra buttons. */
 export const simPanelButtonClass = cssClass("loadChartHot", css`
   width: auto;
-  height: 36px;
+  height: var(--ctrl-sm);
   padding: 0 8px;
   flex-shrink: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 1.3rem;
   white-space: nowrap;
 `)
