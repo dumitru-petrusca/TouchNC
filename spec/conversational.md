@@ -155,7 +155,7 @@
   footer (`G0 Z<safeZ>`, `M5`, `M30`). Default mm outputs match [B6], [B7], [B8], and [B9].
 - [R72] When the active milling op is valid, {machineState} is `Idle`, and no upload is in flight,
   tapping [U49] `Program` uploads `/_conv.nc` to SD root ([C1]), switches to [U25] (`Program`), and
-  loads the generated G-code for inspection; tapping [U49] `Run` (or [U15] in `Idle`) confirms
+  loads the generated G-code for inspection; tapping [U49] `Run` confirms
   first, then uploads `/_conv.nc`, switches to [U25], loads it, and starts `$sd/run=/_conv.nc`
   ([R41]).
   Timing: SD upload completes before switching tabs or starting execution.

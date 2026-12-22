@@ -1,6 +1,6 @@
 import {label, panel, toggleFullscreen, unsafeWhileRunning} from './ui';
 import {btnIcon, button, labelledButton, setButtonIcon} from './button';
-import {navRowClass, programNavRowClass, toolsNavRowClass} from './commonStyles';
+import {manualNavRowClass, navRowClass, programNavRowClass, toolsNavRowClass} from './commonStyles';
 import {MenuItem} from './menu';
 import {getSelectedTab} from './tabs';
 import {TAB_TOOLS} from '../config/preferences';
@@ -71,6 +71,11 @@ export interface NavBarOptions {
   tools?: boolean
   /** Inline DRO/jog strip embedded in the Tools top bar between units and Fullscreen. */
   toolsContent?: HTMLElement
+  /**
+   * Omit the Run (`#btn-start`) button from the non-compact bar (Mill `Manual`, [P1]).
+   * Mill `Manual` unlocks alarms via `#active-state` and runs conversational ops via `#conv-run`.
+   */
+  hideRun?: boolean
 }
 
 /**
@@ -154,6 +159,18 @@ export function navBar(options: NavBarOptions): HTMLElement {
       state!,
       coolant!,
       runButton(),
+      fs,
+    ]);
+  }
+  if (options.hideRun) {
+    return panel('', manualNavRowClass, [
+      tool,
+      units,
+      unsafeWhileRunning(wcs!),
+      state!,
+      unsafeWhileRunning(distance!),
+      unsafeWhileRunning(spindle!),
+      coolant!,
       fs,
     ]);
   }

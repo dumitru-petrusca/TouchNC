@@ -225,6 +225,14 @@ export const navRowClass = cssClass("navRow", css`
   max-width: 100%;
 `)
 
+export const manualNavRowClass = cssClass("manualNavRow", css`
+  display: grid;
+  grid-template-columns: auto 1.05fr 1.15fr 5.9fr 1.15fr 1.9fr 1.9fr 1fr;
+  gap: 10px;
+  width: 100%;
+  max-width: 100%;
+`)
+
 export const programNavRowClass = cssClass("programNavRow", css`
   display: grid;
   grid-template-columns: auto minmax(56px, 1.05fr) minmax(0, 8fr) minmax(105px, 1.9fr) minmax(160px, 3.2fr) minmax(50px, 1fr);
@@ -242,20 +250,20 @@ export const toolsNavRowClass = cssClass("toolsNavRow", css`
   max-width: 100%;
 `)
 
-cssClass("navRow #tool, .programNavRow #tool, .toolsNavRow #tool", css`
+cssClass("navRow #tool, .manualNavRow #tool, .programNavRow #tool, .toolsNavRow #tool", css`
   height: 50px;
   justify-content: center;
   white-space: nowrap;
 `)
 
-cssClass("navRow #active-state, .programNavRow #active-state", css`
+cssClass("navRow #active-state, .manualNavRow #active-state, .programNavRow #active-state", css`
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   padding: 0 0.25em;
 `)
 
-cssClass("navRow #spindle, .navRow #coolant, .programNavRow #coolant", css`
+cssClass("navRow #spindle, .navRow #coolant, .manualNavRow #spindle, .manualNavRow #coolant, .programNavRow #coolant", css`
   font-size: var(--text-small);
 `)
 

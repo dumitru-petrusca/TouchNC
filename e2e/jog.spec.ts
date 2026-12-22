@@ -56,7 +56,7 @@ test.describe('keyboard jogging', () => {
     sim.writeFile('sd', 'slow.nc', 'G21 G90 G94\nG1 X50 F300\nM2\n');
     await sim.command('$SD/Run=/slow.nc');
     await sim.waitFor(s => expect(s.state).toBe('Run'));
-    await expect(ui.locator('#btn-start')).toHaveText('Pause');
+    await expect(ui.locator('#active-state')).toContainText('mm/min');
     await ui.locator('body').click({position: {x: 700, y: 740}});
     await sim.clearCommands();
     await ui.keyboard.press('ArrowUp');

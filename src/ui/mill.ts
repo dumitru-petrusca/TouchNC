@@ -16,8 +16,8 @@ import {manualPage} from './conversational';
 import {camPage} from './camPage';
 import {feedsPanel} from './conversational/feedsPage';
 
-/** The mill's nav bar: tapping the machine state unlocks an alarm. */
-const millNavBar = () => navBar({stateUnlocksAlarm: true});
+/** The mill Manual tab's nav bar: tapping the machine state unlocks an alarm; no Run button ([P1]). */
+const millNavBar = () => navBar({stateUnlocksAlarm: true, hideRun: true});
 
 export class MillUI implements MachineUI {
 

@@ -52,6 +52,7 @@
   Updated: 2026-12-20: DRO cards with bare MPG lock icons, no plane label, Measure op
   Updated: 2026-12-22: The sidebar logo now toggles the menu; the top bar has no separate menu button.
   Updated: 2026-12-22: Added FS Feeds & Speeds sidebar tab icon
+  Updated: 2026-12-22: Remove Run button from Mill Manual tab nav bar
 - [B11] Reference image: Mill `Program` tab with `Portafilter.txt` 3D stock simulation (`1366×768`,
   Dark)
   Path: `spec/ref/screen-program.png`

@@ -370,6 +370,17 @@ describe('nav bar', () => {
         expect(bar.querySelector(`#${omitted}`)).toBeNull();
       }
     });
+
+    test('[P1] hideRun omits #btn-start and uses the 8-column manualNavRow layout', () => {
+      const bar = navBar({stateUnlocksAlarm: true, hideRun: true});
+      document.body.appendChild(bar);
+      expect(bar.className).toBe('manualNavRow');
+      expect(bar.children).toHaveLength(8);
+      for (const id of ['tool', 'units', 'wpos-label', 'active-state', 'distance', 'spindle', 'coolant', 'fullscreen']) {
+        expect(bar.querySelector(`#${id}`)).not.toBeNull();
+      }
+      expect(bar.querySelector('#btn-start')).toBeNull();
+    });
   });
 
   describe('lathe options', () => {
@@ -418,7 +429,7 @@ describe('nav bar while not connected ([R220])', () => {
   test('[E167] [R220] [P3] every state button copy shows "Connecting…" in grey, then the live state on connect', () => {
     processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
     setConnectionStatus(ConnectionStatus.DISCONNECTED);
-    const mill = navBar({stateUnlocksAlarm: true});
+    const mill = navBar({stateUnlocksAlarm: true, hideRun: true});
     const program = navBar({stateUnlocksAlarm: true, program: true});
     const lathe = navBar({stateUnlocksAlarm: false});
     const states = [mill, program, lathe].map(bar => bar.querySelector('#active-state') as HTMLElement);

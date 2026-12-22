@@ -11,7 +11,7 @@
 | [U12] | State badge / Unlock | `#active-state` | [R17], [R29], [R33] |
 | [U13] | Spindle toggle | `#spindle` | [R30] |
 | [U14] | Coolant toggle | `#coolant` | [R30] |
-| [U15] | Primary action button | `#btn-start` | [R29], [R31], [R41], [R72] |
+| [U15] | Primary action button | `#btn-start` | [R29], [R31], [R41] |
 | [U16] | Stop program menu item | `#Stop program` | [R31] |
 | [U17] | Homing menu item | `#Homing` | [R28] |
 | [U18] | Calculator menu item | `#Calculator` | [R38] |
@@ -134,7 +134,7 @@
   Order: queued FIFO.
   Overlap: disabled during {RunningOrHeld}.
   Failure: homing alarm or timeout is logged as an error.
-- [R29] Tapping [U15] in `Alarm` (or [U12] in Mill mode) runs unlock ([C1]): if `Pn:` contains `E`,
+- [R29] Tapping [U15] in `Alarm` (on Mill `Program` or Lathe `Manual`) or [U12] in Mill mode runs unlock ([C1]): if `Pn:` contains `E`,
   `F`, or `R`, TouchNC refuses and logs [M9] ([I3]). Otherwise, if {criticalAlarm} is set, it sends
   soft reset (`0x18`, waits up to 350 ms for `Grbl `), then `$X` and `$G`; otherwise it sends `$X`
   and falls back to reset + `$X` + `$G` if the controller is still in `Alarm` after 300 ms.
@@ -153,7 +153,7 @@
   Order: FIFO via [R8].
   Overlap: [U13] is disabled during {RunningOrHeld}; [U14] remains usable.
   Failure: controller `error:` is logged to {messagesLog}.
-- [R31] [U15] acts by {machineState} ([C1]): `Idle` runs the active tab's primary action or loaded
+- [R31] [U15] (shown on Mill `Program` and Lathe `Manual`; omitted on Mill `Manual`, [P1]) acts by {machineState} ([C1]): `Idle` runs the active tab's primary action or loaded
   program; `Run`/`Jog`/`Home` sends `!` (`Pause`); `Hold`/`Door0` sends `~` (`Resume`); `Sleep`
   resets (`Wake up`); `Alarm` runs [R29]; `Door1` and `Check` disable it. [U16] (enabled on `Run`/
   `Hold`/`Door0`/`Door1`/`Home`/`Check`) sends `0x85` on `Jog`, reset on `Home`, or `!`, polls every
@@ -227,7 +227,7 @@ Start: TouchNC is connected to a Mill in `Alarm` with no safety pins active.
 
 | # | Actor does | TouchNC shows / does | Rules |
 | --- | --- | --- | --- |
-| 1 | Taps `#btn-start` (`Unlock`) | Sends `$X` (with reset fallback if critical), state transitions to `Idle` | [R29], [R31] |
+| 1 | Taps `#active-state` (or `#btn-start` on `Program`) | Sends `$X` (with reset fallback if critical), state transitions to `Idle` | [R29], [R31] |
 | 2 | Opens Menu → `Homing` | Sends `$H`, state shows `Home` then `Idle`, DRO updates machine positions | [R17], [R18], [R28] |
 | 3 | Selects `Rate 2 (25%)` and holds `ArrowLeft` | Sends continuous `$J=G91 ... X+1000`; on release sends `0x85` | [R24], [R25], [R26] |
 | 4 | Taps `#wpos-x`, then `#zero-x` (`Zero`) | Opens axis dialog, sends `G10 L20 P0 X0` and closes; `#wpos-x` reads `0.00` | [R21], [R22], [R38] |

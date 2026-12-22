@@ -2,6 +2,7 @@ import {expect, test} from './fixtures';
 
 test.describe('alarms and homing', () => {
   test('a hard limit alarm is shown and Unlock clears it', async ({ui, sim}) => {
+    await ui.locator('#Program').click();
     await sim.alarm(1);  // hard limit: FluidNC needs a reset before $X
     await expect(ui.locator('#active-state')).toHaveText('Alarm');
     await expect(ui.locator('#btn-start')).toHaveText('Unlock');
