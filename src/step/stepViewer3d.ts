@@ -239,6 +239,7 @@ export class StepViewer3D implements SimViewer {
     this.controls = new OrbitControls(this.camera, this.canvas);
     this.controls.enableDamping = false;
     this.controls.zoomToCursor = true;
+    this.controls.zoomSpeed = 3.5;
     this.controls.screenSpacePanning = true;
     this.controls.touches = {ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN};
     this.controls.addEventListener('change', () => this.render());

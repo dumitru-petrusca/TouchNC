@@ -113,7 +113,7 @@ export class ToolHolderViewer3D {
     this.controls.enablePan = true;
     this.controls.screenSpacePanning = true;
     this.controls.rotateSpeed = 0.85;
-    this.controls.zoomSpeed = 1.1;
+    this.controls.zoomSpeed = 3.5;
     this.controls.touches = {ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN};
     this.controls.addEventListener('change', this.onControlsChange);
 
