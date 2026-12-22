@@ -1,10 +1,13 @@
-import {camFileMenu} from './camFileMenu';
+import {CamFileMenu, camFileMenu, CamFileMenuItem} from './camFileMenu';
 import {createJob, LocalJobBridge, removeOriginalJob} from './camJobMove';
-import {panel, trackInputFocus} from '../ui';
+import {element, panel, trackInputFocus} from '../ui';
 import {button} from '../button';
 import {beep} from '../feedback';
 import {Icon, svgIcon} from '../icons';
-import {css, cssClass, setToggled} from '../commonStyles';
+import {btnPrimaryClass, css, cssClass, setToggled} from '../commonStyles';
+import {
+  alertBanner, numFieldButton, sectionLabel, segmentedControl, selectField, SelectFieldOption,
+} from '../controls';
 import {isInchMode} from '../../machine/modal';
 import {encodePath, FSFile, FSType, readSdFile, replaceSdFile} from '../../fs/fs';
 import {FSDialog} from '../../fs/fsdialog';
@@ -29,6 +32,7 @@ import {
 import {currentState} from '../../machine/machine';
 import {statusReportChannel} from '../../events/eventbus';
 import {DialogShell, dialogButton, dialogMessage} from '../../dialog/dialogShell';
+import {sheetHeaderBadgeClass, sheetHeaderClass, sheetTitleClass} from '../../dialog/dialogStyles';
 import {
   buildStepModel, describeNormal, formatStepArea, formatStepLength, isStepFileName, StepEdge, StepFace, StepModel,
   StepSource,
@@ -163,8 +167,8 @@ export class StepPanel {
   private readonly emptyEl: HTMLElement
   private readonly loadingEl = panel('step-loading', loadingClass, '')
   private readonly fileInput: HTMLInputElement
-  private readonly openMenu: ReturnType<typeof camFileMenu>
-  private readonly moveMenu: ReturnType<typeof camFileMenu>
+  private readonly openMenu: CamFileMenu
+  private readonly moveMenu: CamFileMenu
   private readonly moveSdBtn: HTMLButtonElement
   private readonly moveLocalBtn: HTMLButtonElement
   private moveTask?: Promise<void>
@@ -201,7 +205,7 @@ export class StepPanel {
   /** Active setup's orientation and origin editor, shown inside `#cam-setup-dialog` ([U69], [R114]). */
   private readonly setupPane = panel('cam-setup-pane', setupPaneClass)
   /** Open per-setup Setup dialog (`#cam-setup-dialog`), or undefined when closed ([U69], [R192]). */
-  private setupDialog?: { shell: DialogShell, body: HTMLElement }
+  private setupDialog?: { shell: DialogShell, body: HTMLElement, titleEl: HTMLElement, badgeEl: HTMLElement }
   /**
    * The active setup tab's starting solid ([R190], [R193]) for the earlier setups' content key: drawn
    * instead of the placed shared stock once computed; `message` is [M28] when it fell back.
@@ -213,7 +217,7 @@ export class StepPanel {
   /** The shared stock dialog's body while it is open ([U87], [R195]). */
   private stockDialog?: { shell: DialogShell, body: HTMLElement }
   /** The per-setup workholding dialog's body while it is open ([U90], [R191]). */
-  private workholdingDialog?: { shell: DialogShell, body: HTMLElement }
+  private workholdingDialog?: { shell: DialogShell, body: HTMLElement, badgeEl: HTMLElement }
   /** Inline validation message for the Workholding dialog ([U90], [R191]). */
   private workholdingError?: string
   /** The setup tab: header and the setup's operation cards. */
@@ -392,21 +396,29 @@ export class StepPanel {
       this.loadLocalFiles(files);
     };
 
-    const openLocalBtn = button('step-open-local', 'Local', 'Open a STEP file from this device', () => this.fileInput.click());
-    this.openSdBtn = button('step-open-sd', 'SD Card', OPEN_SD_TITLE, () => this.openSdDialog());
-    const openDropboxBtn = button('step-open-dropbox', 'Dropbox', 'Browse STEP files in your Dropbox',
-        () => this.openDropboxDialog());
-    this.clearBtn = button('step-clear', 'Close', 'Close the current STEP model', () => this.clear());
-    this.downloadBtn = button('step-download', 'Download', 'Download the CAM plan file (<name>.touchnc)',
-        () => this.downloadWithPlan());
-    this.openMenu = camFileMenu('step-open', 'Open',
-        [openDropboxBtn, this.openSdBtn, openLocalBtn, this.downloadBtn, this.clearBtn], openPrimaryBtnClass);
-    const move = (dest: StepSource, text: string) => button(`step-move-${dest}`, text,
-        `Move the STEP and CAM plan to ${text}`, () => this.beginMove(dest));
-    this.moveSdBtn = move('sd', 'SD Card');
-    this.moveLocalBtn = move('local', 'Local');
-    this.moveMenu = camFileMenu('step-move', 'Move',
-        [move('dropbox', 'Dropbox'), this.moveSdBtn, this.moveLocalBtn], openActionBtnClass);
+    this.openMenu = camFileMenu('step-open', 'Open', [
+      {id: 'step-open-dropbox', label: 'Dropbox', title: 'Browse STEP files in your Dropbox', onClick: () => this.openDropboxDialog()},
+      {id: 'step-open-sd', label: 'SD Card', title: OPEN_SD_TITLE, onClick: () => this.openSdDialog()},
+      {id: 'step-open-local', label: 'Local', title: 'Open a STEP file from this device', onClick: () => this.fileInput.click()},
+      {id: 'step-download', label: 'Download', title: 'Download the CAM plan file (<name>.touchnc)', onClick: () => this.downloadWithPlan()},
+      {id: 'step-clear', label: 'Close', title: 'Close the current STEP model', dividerBefore: true, onClick: () => this.clear()},
+    ], btnPrimaryClass.plus(openActionBtnClass));
+    this.openSdBtn = this.openMenu.item('step-open-sd');
+    this.downloadBtn = this.openMenu.item('step-download');
+    this.clearBtn = this.openMenu.item('step-clear');
+    const moveItem = (dest: StepSource, text: string): CamFileMenuItem => ({
+      id: `step-move-${dest}`,
+      label: text,
+      title: `Move the STEP and CAM plan to ${text}`,
+      onClick: () => this.beginMove(dest),
+    });
+    this.moveMenu = camFileMenu('step-move', 'Move', [
+      moveItem('dropbox', 'Dropbox'),
+      moveItem('sd', 'SD Card'),
+      moveItem('local', 'Local'),
+    ], openActionBtnClass);
+    this.moveSdBtn = this.moveMenu.item('step-move-sd');
+    this.moveLocalBtn = this.moveMenu.item('step-move-local');
     connectionChannel.register(() => this.syncFileMenus(), 'cam-files');
     toolTableChannel.register(() => this.rebindPlanTools(), 'cam-tool-table');
     machineProfileChannel.register(() => {
@@ -420,7 +432,7 @@ export class StepPanel {
     this.workholdingBtn = button('cam-setup-workholding', 'Workholding', 'Configure workholding for this setup',
         () => this.openWorkholdingDialog(), '', workholdingBtnClass);
     this.generateBtn = button('cam-plan-generate', 'Post', 'Post G-code and open in Program',
-        () => void this.generateGCode(), '', generateBtnClass);
+        () => void this.generateGCode(), '', btnPrimaryClass.plus(generateBtnClass));
     this.setupHeaderActionsEl = panel('cam-setup-header-actions', setupHeaderActionsClass,
         [this.workholdingBtn, this.generateBtn]);
     const rightGroup = panel('', fileBarRightClass, [this.simulateBtn, this.verifyBtn]);
@@ -471,7 +483,7 @@ export class StepPanel {
       } else {
         void this.submitInput();
       }
-    }, '', chatSendBtnClass);
+    }, '', btnPrimaryClass.plus(chatSendBtnClass));
     this.chatClearBtn = button('cam-chat-clear', 'Clear', 'Reset assistant session',
         () => this.clearChat(), '', chatClearBtnClass);
 
@@ -1024,7 +1036,7 @@ export class StepPanel {
       }
 
       if (partials.length > 0) {
-        items.push(panel('', verifyDialogSubheadClass, 'Partial geometry matches'));
+        items.push(sectionLabel('Partial geometry matches'));
         for (const m of partials) {
           const text = `Model T${m.tool.number} (${m.tool.name}) \u2192 T${m.slot} (${m.tableName}): ${describeToolDiffs(m.diffs, inches)}`;
           items.push(panel('', toolMatchWarnRowClass, text));
@@ -1032,7 +1044,7 @@ export class StepPanel {
       }
 
       if (missing.length > 0) {
-        items.push(panel('', verifyDialogSubheadClass, 'Missing from tool table'));
+        items.push(sectionLabel('Missing from tool table'));
         const locked = machineLocked();
         for (const m of missing) {
           const text = `Model T${m.tool.number} (${m.tool.name} \u2014 ${describeToolGeometry(m.tool)}): no matching tool in the tool table`;
@@ -1093,7 +1105,7 @@ export class StepPanel {
                   }
                 },
                 '',
-                toolMatchCreateBtnClass,
+                btnPrimaryClass.plus(toolMatchCreateBtnClass),
             );
             createBtn.disabled = busy || locked;
             actions.appendChild(createBtn);
@@ -1193,10 +1205,9 @@ export class StepPanel {
     const local = getStepFileBridge();
     this.moveLocalBtn.disabled = !local?.createLocalJob || !local.writePlan || !local.writeStep;
     this.moveLocalBtn.title = !this.moveLocalBtn.disabled ? 'Choose a local folder' : 'Moving to a local folder requires Electron';
-    this.openMenu.trigger.disabled = this.moving;
-    this.moveMenu.trigger.disabled = this.moving || this.loading || !this.model || machineLocked()
-        || (this.fileSource?.source == 'sd' && !sdReady);
-    if (machineLocked() || this.moveMenu.trigger.disabled) this.moveMenu.close();
+    this.openMenu.setDisabled(this.moving);
+    this.moveMenu.setDisabled(this.moving || this.loading || !this.model || machineLocked()
+        || (this.fileSource?.source == 'sd' && !sdReady));
     if (machineLocked()) this.openMenu.close();
   }
 
@@ -1211,12 +1222,12 @@ export class StepPanel {
     this.moving = true;
     this.moveInterrupted = this.moveUsesSd = false;
     this.setup.inert = this.previewElement.inert = this.fileBar.inert = true;
-    this.moveMenu.trigger.textContent = 'Moving…';
+    this.moveMenu.setLabel('Moving…');
     this.syncFileMenus();
     this.moveTask = this.moveJob(destination, this.stepSaver, this.planFile).finally(() => {
       this.moving = false;
       this.setup.inert = this.previewElement.inert = this.fileBar.inert = false;
-      this.moveMenu.trigger.textContent = 'Move';
+      this.moveMenu.setLabel('Move');
       this.syncFileMenus();
       this.moveTask = undefined;
     });
@@ -1909,7 +1920,7 @@ export class StepPanel {
         ])));
       }
       if (d.gouge && d.gouge.volumeMm3 > 0 && d.gouge.locations.length > 0) {
-        bodyChildren.push(panel('', verifyDialogSubheadClass, 'Gouge locations'));
+        bodyChildren.push(sectionLabel('Gouge locations'));
         for (const l of d.gouge.locations.slice(0, 5)) {
           const kind = l.holder ? 'Holder collision' : 'Gouge';
           bodyChildren.push(panel('', verifyDialogLineClass,
@@ -1918,7 +1929,7 @@ export class StepPanel {
       }
       const badFaces = (d.leftover?.faces ?? []).filter(f => f.inTolPercent < 100).slice(0, 5);
       if (badFaces.length > 0) {
-        bodyChildren.push(panel('', verifyDialogSubheadClass, 'Out-of-tolerance faces'));
+        bodyChildren.push(sectionLabel('Out-of-tolerance faces'));
         for (const f of badFaces) {
           bodyChildren.push(panel('', verifyDialogLineClass,
               `Face #${f.faceId} (${f.kind}): max ${len(f.robustMaxMm ?? f.maxMm)}, ${Math.round(f.inTolPercent)}% in tol${f.restPercent + f.undercutPercent >= 50 ? ' \u00b7 rest material' : ''}`));
@@ -2519,97 +2530,86 @@ export class StepPanel {
     const summary = button('cam-setup-summary', 'Setup', summaryText, () => this.openSetupDialog(), '', workholdingBtnClass);
     setToggled(summary, !!this.setupDialog);
 
-    const pillBtn = (id: string, label: string, tip: string, active: boolean, onClick: () => void) => {
-      const b = document.createElement('button');
-      if (id) b.id = id;
-      b.type = 'button';
-      b.title = tip;
-      b.textContent = label;
-      b.className = active ? `${stockSegPillClass.name} ${stockSegPillActiveClass.name}` : stockSegPillClass.name;
-      b.setAttribute('aria-pressed', String(active));
-      setToggled(b, active);
-      b.onclick = () => {
-        beep();
-        onClick();
-      };
-      return b;
-    };
-
-    // 2. Borderless sheet header: setup name + live WCS/orientation pill badge ([U69], [R114], [P10])
-    const setupHeaderRow = panel('', stockHeaderRowClass, [
-      panel('cam-setup-title', stockHeaderTitleClass, setup.name),
-      panel('cam-setup-badge', stockSizeBadgeClass, `${setup.wcs} \u00b7 ${describeOrientation(setup)}`),
-    ]);
-
-    // 3. Orientation (Z up + Rotate Z + Tilt)
-    const axisBtns = UP_AXES.map(axis => {
-      const label = axis.replace('-', '\u2212');
-      const b = pillBtn('', label, `Set ${label} as machine +Z`,
-          setup.up.kind == 'axis' && setup.up.axis == axis,
-          () => this.mutateActiveSetup(s => {
-            s.up = {kind: 'axis', axis: axis as UpAxis};
-            clearSetupReview(s, 'up');  // set again ([R246])
-          }));
-      b.dataset.upAxis = axis;
-      return b;
+    // 2. Orientation (Z up + Rotate Z + Tilt)
+    const axisTrack = segmentedControl<UpAxis>({
+      variant: 'track',
+      columns: 6,
+      ariaLabel: 'Z up',
+      value: setup.up.kind == 'axis' ? setup.up.axis : null,
+      options: UP_AXES.map(axis => {
+        const label = axis.replace('-', '\u2212');
+        return {value: axis, label, title: `Set ${label} as machine +Z`, dataset: {upAxis: axis}};
+      }),
+      onSelect: axis => this.mutateActiveSetup(s => {
+        s.up = {kind: 'axis', axis};
+        clearSetupReview(s, 'up');  // set again ([R246])
+      }),
     });
 
-    const rotBtns = ROTATION_DEGS.map(deg => {
-      const b = pillBtn('', `${deg}\u00b0`, `Rotate ${deg} degrees about +Z`,
-          setup.rotationDeg == deg,
-          () => this.mutateActiveSetup(s => {
-            s.rotationDeg = deg;
-          }));
-      b.dataset.rot = String(deg);
-      return b;
+    const rotTrack = segmentedControl<string>({
+      variant: 'track',
+      columns: 4,
+      ariaLabel: 'Rotate Z',
+      value: String(setup.rotationDeg),
+      options: ROTATION_DEGS.map(deg => ({
+        value: String(deg),
+        label: `${deg}\u00b0`,
+        title: `Rotate ${deg} degrees about +Z`,
+        dataset: {rot: String(deg)},
+      })),
+      onSelect: v => this.mutateActiveSetup(s => {
+        s.rotationDeg = Number(v) as (typeof ROTATION_DEGS)[number];
+      }),
     });
 
     const tiltAxis = setup.tilt?.axis ?? 'X';
     const tiltValue = tiltDeg(setup);
-    const tiltAxisBtns = TILT_AXES.map(axis => {
-      const b = pillBtn(`cam-setup-tilt-${axis.toLowerCase()}`, axis,
-          `Tilt the part about the setup ${axis} axis`,
-          tiltAxis == axis,
-          () => this.mutateActiveSetup(s => {
-            s.tilt = {axis, deg: tiltDeg(s)};
-          }));
-      b.dataset.tiltAxis = axis;
-      return b;
+    const tiltAxisTrack = segmentedControl<'X' | 'Y'>({
+      variant: 'track',
+      columns: 2,
+      ariaLabel: 'Tilt axis',
+      value: tiltAxis,
+      options: TILT_AXES.map(axis => ({
+        value: axis,
+        id: `cam-setup-tilt-${axis.toLowerCase()}`,
+        label: axis,
+        title: `Tilt the part about the setup ${axis} axis`,
+        dataset: {tiltAxis: axis},
+      })),
+      onSelect: axis => this.mutateActiveSetup(s => {
+        s.tilt = {axis, deg: tiltDeg(s)};
+      }),
     });
-    const tiltBtn = document.createElement('button');
-    tiltBtn.id = 'cam-setup-tilt-deg';
-    tiltBtn.type = 'button';
-    tiltBtn.title = `Tilt angle (\u00b1${MAX_TILT_DEG}\u00b0, 0 = none)`;
-    tiltBtn.textContent = `${Number(tiltValue.toFixed(3))}\u00b0`;
-    tiltBtn.className = tiltValue != 0
-        ? `${setupTiltTileClass.name} ${setupTiltTileActiveClass.name}`
-        : setupTiltTileClass.name;
-    tiltBtn.setAttribute('aria-pressed', String(tiltValue != 0));
-    setToggled(tiltBtn, tiltValue != 0);
-    tiltBtn.onclick = () => {
-      beep();
-      new Numpad(NumpadType.FLOAT, () => String(tiltValue), s => {
+    const tiltBtn = numFieldButton({
+      id: 'cam-setup-tilt-deg',
+      title: `Tilt angle (\u00b1${MAX_TILT_DEG}\u00b0, 0 = none)`,
+      valueText: `${Number(tiltValue.toFixed(3))}\u00b0`,
+      getNumpadValue: () => String(tiltValue),
+      css: tiltValue != 0 ? setupTiltTileClass.plus(setupTiltTileActiveClass) : setupTiltTileClass,
+      onCommit: s => {
         const v = Number(s);
         if (!Number.isFinite(v) || Math.abs(v) > MAX_TILT_DEG) return;  // refused: -45..45 ([R179])
         this.mutateActiveSetup(st => {
           st.tilt = {axis: st.tilt?.axis ?? 'X', deg: v == 0 ? 0 : v};
         });
-      });
-    };
+      },
+    });
+    tiltBtn.setAttribute('aria-pressed', String(tiltValue != 0));
+    setToggled(tiltBtn, tiltValue != 0);
 
     const orientCard = panel('cam-setup-orient', setupGroupStackClass, [
       panel('', holdingGroupClass, [
-        panel('', stockDimLabelClass, 'Z up'),
-        panel('', setupSegTrack6Class, axisBtns),
+        sectionLabel('Z up'),
+        axisTrack,
       ]),
       panel('', holdingGroupClass, [
-        panel('', stockDimLabelClass, 'Rotate Z'),
-        panel('', stockSegTrack4Class, rotBtns),
+        sectionLabel('Rotate Z'),
+        rotTrack,
       ]),
       panel('', holdingGroupClass, [
-        panel('', stockDimLabelClass, 'Tilt'),
+        sectionLabel('Tilt'),
         panel('cam-setup-tilt', setupTiltRowClass, [
-          panel('', stockSegTrackClass, tiltAxisBtns),
+          tiltAxisTrack,
           tiltBtn,
         ]),
       ]),
@@ -2692,28 +2692,34 @@ export class StepPanel {
     ];
     const zControls = setup.up.kind == 'face'
         ? panel('cam-setup-z-locked', setupZLockedClass, `Z=0 fixed to Face #${setup.up.faceId}`)
-        : panel('', stockSegTrack3Class, zOptions.map(([z, label]) => {
-          const b = pillBtn('', label, `Set Z0 at ${label.toLowerCase()}`,
-              setup.originZ == z,
-              () => this.mutateActiveSetup(s => {
-                s.originZ = z;
-                delete s.originRefs;
-                clearSetupReview(s, 'origin');
-              }));
-          b.dataset.originZ = z;
-          return b;
-        }));
+        : segmentedControl<OriginZ>({
+          variant: 'track',
+          columns: 3,
+          ariaLabel: 'Z origin',
+          value: setup.originZ,
+          options: zOptions.map(([z, label]) => ({
+            value: z,
+            label,
+            title: `Set Z0 at ${label.toLowerCase()}`,
+            dataset: {originZ: z},
+          })),
+          onSelect: z => this.mutateActiveSetup(s => {
+            s.originZ = z;
+            delete s.originRefs;
+            clearSetupReview(s, 'origin');
+          }),
+        });
 
     const originCard = panel('cam-setup-origin', setupGroupStackClass, [
       panel('', holdingGroupClass, [
         panel('', setupOriginHeaderClass, [
-          panel('', stockDimLabelClass, 'XY origin'),
+          sectionLabel('XY origin'),
           panel('cam-setup-origin-xy-label', setupOriginActiveLabelClass, activeXyLabel),
         ]),
         xyControls,
       ]),
       panel('', holdingGroupClass, [
-        panel('', stockDimLabelClass, 'Z origin'),
+        sectionLabel('Z origin'),
         zControls,
       ]),
     ]);
@@ -2723,9 +2729,11 @@ export class StepPanel {
         ? panel('cam-setup-review', setupReviewClass,
             setup.unresolvedRefs.map(l => `${setup.name}: ${l} not found in the updated model`).join('\n'))
         : undefined;
-    this.setupPane.replaceChildren(setupHeaderRow, orientCard, originCard);
+    this.setupPane.replaceChildren(orientCard, originCard);
     this.setupPane.style.display = '';
     if (this.setupDialog) {
+      this.setupDialog.titleEl.textContent = setup.name;
+      this.setupDialog.badgeEl.textContent = `${setup.wcs} \u00b7 ${describeOrientation(setup)}`;
       if (this.setupPane.parentElement != this.setupDialog.body) {
         this.setupDialog.body.replaceChildren(this.setupPane);
       }
@@ -2753,12 +2761,14 @@ export class StepPanel {
       this.exitOpSimulation(true);
     }
     const body = panel('', stockSheetBodyClass);
+    const badgeEl = element('span', 'cam-setup-badge', sheetHeaderBadgeClass);
     let shell!: DialogShell;
     shell = new DialogShell({
+      variant: 'sheet',
+      title: this.activeSetup().name,
+      headerBadge: badgeEl,
       body,
       contentId: 'cam-setup-dialog',
-      contentCss: stockSheetDialogClass,
-      modalCss: stockDialogModalClass,
       actions: [dialogButton('cam-setup-dialog-close', 'Close', () => shell.close(), 'primary', 'Close')],
       onClosed: () => {
         if (this.setupDialog?.shell === shell) {
@@ -2768,7 +2778,9 @@ export class StepPanel {
         }
       },
     });
-    this.setupDialog = {shell, body};
+    const titleEl = shell.content.querySelector<HTMLElement>(`.${sheetTitleClass.name}`)!;
+    titleEl.id = 'cam-setup-title';
+    this.setupDialog = {shell, body, titleEl, badgeEl};
     this.renderSetup();
     this.syncSetupOverlay();
   }
@@ -2784,11 +2796,10 @@ export class StepPanel {
     const body = panel('', stockSheetBodyClass);
     let shell!: DialogShell;
     shell = new DialogShell({
+      variant: 'sheet',
       body,
       contentId: 'cam-stock-dialog',
-      contentCss: stockSheetDialogClass,
-      modalCss: stockDialogModalClass,
-      actions: [dialogButton('cam-stock-dialog-close', 'Done', () => shell.close(), 'primary', 'Close')],
+      actions: [dialogButton('cam-stock-dialog-close', 'Close', () => shell.close(), 'primary', 'Close')],
       onClosed: () => {
         if (this.stockDialog?.shell === shell) {
           this.stockDialog = undefined;
@@ -2816,113 +2827,81 @@ export class StepPanel {
     const toDisp = (mm: number) => Number((inches ? mm / 25.4 : mm).toFixed(inches ? 4 : 2));
     const fromDisp = (v: number) => inches ? v * 25.4 : v;
 
-    const shapeTile = (id: string, label: string, tip: string, svgBody: string, active: boolean, onClick: () => void) => {
-      const btn = document.createElement('button');
-      btn.id = id;
-      btn.type = 'button';
-      btn.title = tip;
-      btn.className = active ? `${stockShapeTileClass.name} ${stockShapeTileActiveClass.name}` : stockShapeTileClass.name;
-      btn.setAttribute('aria-pressed', String(active));
-      setToggled(btn, active);
-      const iconWrap = document.createElement('span');
-      iconWrap.className = stockShapeIconClass.name;
-      iconWrap.innerHTML = `<svg viewBox="0 0 44 36" width="40" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${svgBody}</svg>`;
-      const lbl = document.createElement('span');
-      lbl.className = stockShapeLabelClass.name;
-      lbl.textContent = label;
-      btn.append(iconWrap, lbl);
-      btn.onclick = () => {
-        beep();
-        onClick();
-      };
-      return btn;
-    };
+    const shapeGrid = segmentedControl<CamStock['shape']>({
+      variant: 'tiles',
+      columns: 3,
+      ariaLabel: 'Stock shape',
+      value: stock.shape,
+      options: [
+        {
+          value: 'box',
+          id: 'cam-stock-box',
+          label: 'Box',
+          title: 'Rectangular box stock',
+          iconSvg: '<polygon points="22,4 38,11 22,18 6,11" fill="currentColor" fill-opacity="0.14"/><polygon points="6,11 22,18 22,32 6,25" fill="currentColor" fill-opacity="0.06"/><polygon points="38,11 22,18 22,32 38,25" fill="currentColor" fill-opacity="0.22"/>',
+        },
+        {
+          value: 'cylinder',
+          id: 'cam-stock-cylinder',
+          label: 'Cylinder',
+          title: 'Cylindrical stock',
+          iconSvg: '<ellipse cx="22" cy="10" rx="14" ry="5.5" fill="currentColor" fill-opacity="0.18"/><path d="M8,10 V26 A14,5.5 0 0,0 36,26 V10" fill="currentColor" fill-opacity="0.09"/>',
+        },
+        {
+          value: 'tube',
+          id: 'cam-stock-tube',
+          label: 'Tube',
+          title: 'Hollow tube stock',
+          iconSvg: '<path d="M8,10 V26 A14,5.5 0 0,0 36,26 V10" fill="currentColor" fill-opacity="0.09"/><ellipse cx="22" cy="10" rx="14" ry="5.5" fill="currentColor" fill-opacity="0.18"/><ellipse cx="22" cy="10" rx="6.5" ry="2.6" fill="var(--panel-bg)"/>',
+        },
+      ],
+      onSelect: shape => this.mutateStock(st => { st.shape = shape; }),
+    });
 
-    const boxBtn = shapeTile(
-      'cam-stock-box',
-      'Box',
-      'Rectangular box stock',
-      '<polygon points="22,4 38,11 22,18 6,11" fill="currentColor" fill-opacity="0.14"/><polygon points="6,11 22,18 22,32 6,25" fill="currentColor" fill-opacity="0.06"/><polygon points="38,11 22,18 22,32 38,25" fill="currentColor" fill-opacity="0.22"/>',
-      stock.shape == 'box',
-      () => this.mutateStock(st => { st.shape = 'box'; }),
-    );
-    const cylBtn = shapeTile(
-      'cam-stock-cylinder',
-      'Cylinder',
-      'Cylindrical stock',
-      '<ellipse cx="22" cy="10" rx="14" ry="5.5" fill="currentColor" fill-opacity="0.18"/><path d="M8,10 V26 A14,5.5 0 0,0 36,26 V10" fill="currentColor" fill-opacity="0.09"/>',
-      stock.shape == 'cylinder',
-      () => this.mutateStock(st => { st.shape = 'cylinder'; }),
-    );
-    const tubeBtn = shapeTile(
-      'cam-stock-tube',
-      'Tube',
-      'Hollow tube stock',
-      '<path d="M8,10 V26 A14,5.5 0 0,0 36,26 V10" fill="currentColor" fill-opacity="0.09"/><ellipse cx="22" cy="10" rx="14" ry="5.5" fill="currentColor" fill-opacity="0.18"/><ellipse cx="22" cy="10" rx="6.5" ry="2.6" fill="var(--panel-bg)"/>',
-      stock.shape == 'tube',
-      () => this.mutateStock(st => { st.shape = 'tube'; }),
-    );
+    const modeTrack = segmentedControl<'auto' | 'fixed'>({
+      variant: 'track',
+      columns: 2,
+      ariaLabel: 'Stock sizing mode',
+      value: stock.mode,
+      options: [
+        {value: 'auto', id: 'cam-stock-auto', label: 'Auto', title: 'Size from model bounds plus margins'},
+        {value: 'fixed', id: 'cam-stock-fixed', label: 'Fixed', title: 'Fixed stock dimensions'},
+      ],
+      onSelect: mode => this.mutateStock(st => {
+        st.mode = mode;
+        if (mode == 'fixed') {
+          const es = ev.stock;
+          if (st.lengthMm == undefined) st.lengthMm = Math.round(es.size[0] * 100) / 100;
+          if (st.widthMm == undefined) st.widthMm = Math.round(es.size[1] * 100) / 100;
+          if (st.diameterMm == undefined) {
+            const d = es.diameter ?? Math.hypot(es.size[0], es.size[1]);
+            st.diameterMm = Math.round(d * 100) / 100;
+          }
+          if (st.innerDiameterMm == undefined) {
+            const id = es.innerDiameter ?? (st.diameterMm / 2);
+            st.innerDiameterMm = Math.round(id * 100) / 100;
+          }
+          if (st.heightMm == undefined) st.heightMm = Math.round(es.height * 100) / 100;
+        }
+      }),
+    });
 
-    const pillBtn = (id: string, label: string, tip: string, active: boolean, onClick: () => void) => {
-      const b = document.createElement('button');
-      b.id = id;
-      b.type = 'button';
-      b.title = tip;
-      b.textContent = label;
-      b.className = active ? `${stockSegPillClass.name} ${stockSegPillActiveClass.name}` : stockSegPillClass.name;
-      b.setAttribute('aria-pressed', String(active));
-      setToggled(b, active);
-      b.onclick = () => {
-        beep();
-        onClick();
-      };
-      return b;
-    };
-
-    const autoBtn = pillBtn('cam-stock-auto', 'Auto', 'Size from model bounds plus margins', stock.mode == 'auto', () => this.mutateStock(st => {
-      st.mode = 'auto';
-    }));
-    const fixedBtn = pillBtn('cam-stock-fixed', 'Fixed', 'Fixed stock dimensions', stock.mode == 'fixed', () => this.mutateStock(st => {
-      st.mode = 'fixed';
-      const es = ev.stock;
-      if (st.lengthMm == undefined) st.lengthMm = Math.round(es.size[0] * 100) / 100;
-      if (st.widthMm == undefined) st.widthMm = Math.round(es.size[1] * 100) / 100;
-      if (st.diameterMm == undefined) {
-        const d = es.diameter ?? Math.hypot(es.size[0], es.size[1]);
-        st.diameterMm = Math.round(d * 100) / 100;
-      }
-      if (st.innerDiameterMm == undefined) {
-        const id = es.innerDiameter ?? (st.diameterMm / 2);
-        st.innerDiameterMm = Math.round(id * 100) / 100;
-      }
-      if (st.heightMm == undefined) st.heightMm = Math.round(es.height * 100) / 100;
-    }));
-
-    const numField = (id: string, label: string, mmVal: number, min: number, onCommit: (mm: number) => void, max = 10000) => {
-      const btn = document.createElement('button');
-      btn.id = id;
-      btn.type = 'button';
-      btn.className = stockDimTileClass.name;
-      btn.title = `Set ${label} (${unit})`;
-      const lblEl = document.createElement('span');
-      lblEl.className = stockDimLabelClass.name;
-      lblEl.textContent = label;
-      const valEl = document.createElement('span');
-      valEl.className = stockDimValueClass.name;
-      valEl.textContent = `${toDisp(mmVal)} ${unit}`;
-      btn.append(lblEl, valEl);
-      btn.onclick = () => {
-        beep();
-        new Numpad(NumpadType.FLOAT, () => String(toDisp(mmVal)), v => {
+    const numField = (id: string, label: string, mmVal: number, min: number, onCommit: (mm: number) => void, max = 10000) =>
+      numFieldButton({
+        id,
+        variant: 'tile',
+        label,
+        title: `Set ${label} (${unit})`,
+        valueText: `${toDisp(mmVal)} ${unit}`,
+        getNumpadValue: () => String(toDisp(mmVal)),
+        onCommit: v => {
           const raw = Number(v.trim());
           if (!Number.isFinite(raw)) return;
           const mm = fromDisp(raw);
           if (mm < min || mm > max) return;
           onCommit(mm);
-        });
-      };
-      return btn;
-    };
+        },
+      });
 
     const stockFields: HTMLElement[] = [];
     if (stock.mode == 'auto') {
@@ -2964,45 +2943,35 @@ export class StepPanel {
 
     // Material selector bound to plan.material ([R195], [R271]) — full width, auto-recalculates feeds
     const profile = getMachineProfile();
-    const matSelect = document.createElement('select');
-    matSelect.id = 'cam-stock-material';
-    matSelect.className = stockMaterialSelectClass.name;
-    const noneOpt = document.createElement('option');
-    noneOpt.value = '';
-    noneOpt.textContent = `Default (${profile.materials[0]?.name ?? 'Aluminum (6061)'})`;
-    matSelect.appendChild(noneOpt);
     const currentMat = (this.plan.material ?? '').trim();
-    let foundCurrent = !currentMat;
-    for (const m of profile.materials) {
-      const opt = document.createElement('option');
-      opt.value = m.name;
-      opt.textContent = m.name;
-      if (m.name.toLowerCase() == currentMat.toLowerCase()) {
-        foundCurrent = true;
-      }
-      matSelect.appendChild(opt);
+    const matOptions: SelectFieldOption[] = [
+      {value: '', label: `Default (${profile.materials[0]?.name ?? 'Aluminum (6061)'})`},
+      ...profile.materials.map(m => ({value: m.name, label: m.name})),
+    ];
+    const matchedOpt = matOptions.find(o => o.value.toLowerCase() == currentMat.toLowerCase());
+    if (currentMat && !matchedOpt) {
+      matOptions.push({value: currentMat, label: currentMat});
     }
-    if (!foundCurrent && currentMat) {
-      const customOpt = document.createElement('option');
-      customOpt.value = currentMat;
-      customOpt.textContent = currentMat;
-      matSelect.appendChild(customOpt);
-    }
-    const matchedOpt = [...matSelect.options].find(o => o.value.toLowerCase() == currentMat.toLowerCase());
-    matSelect.value = matchedOpt ? matchedOpt.value : '';
-    matSelect.onchange = () => {
-      const nextMat = matSelect.value || undefined;
-      let nextPlan: MachiningPlan = {...this.plan, material: nextMat};
-      if (nextPlan.operations.length > 0) {
-        nextPlan = applyMachineFeedsToPlan(nextPlan, getMachineProfile());
-      }
-      this.setPlan(nextPlan);
-      this.renderStockDialog();
-    };
+    const matSelect = selectField({
+      id: 'cam-stock-material',
+      ariaLabel: 'Material',
+      options: matOptions,
+      value: matchedOpt ? matchedOpt.value : currentMat,
+      css: stockMaterialSelectClass,
+      onChange: value => {
+        const nextMat = value || undefined;
+        let nextPlan: MachiningPlan = {...this.plan, material: nextMat};
+        if (nextPlan.operations.length > 0) {
+          nextPlan = applyMachineFeedsToPlan(nextPlan, getMachineProfile());
+        }
+        this.setPlan(nextPlan);
+        this.renderStockDialog();
+      },
+    });
 
-    const headerRow = panel('', stockHeaderRowClass, [
-      panel('', stockHeaderTitleClass, 'Stock'),
-      panel('', stockSizeBadgeClass, formatStockSize(ev, inches)),
+    const headerRow = panel('', sheetHeaderClass, [
+      element('span', '', sheetTitleClass, 'Stock'),
+      element('span', 'cam-stock-size-badge', sheetHeaderBadgeClass, formatStockSize(ev, inches)),
     ]);
 
     dlg.body.replaceChildren(
@@ -3012,8 +2981,8 @@ export class StepPanel {
           panel('', stockFieldLabelClass, 'Material'),
           matSelect,
         ]),
-        panel('', stockShapeGridClass, [boxBtn, cylBtn, tubeBtn]),
-        panel('', stockSegTrackClass, [autoBtn, fixedBtn]),
+        shapeGrid,
+        modeTrack,
         ...stockFields,
       ]),
     );
@@ -3032,12 +3001,14 @@ export class StepPanel {
     }
     this.workholdingError = undefined;
     const body = panel('', stockSheetBodyClass);
+    const badgeEl = element('span', 'cam-workholding-badge', sheetHeaderBadgeClass);
     let shell!: DialogShell;
     shell = new DialogShell({
+      variant: 'sheet',
+      title: 'Workholding',
+      headerBadge: badgeEl,
       body,
       contentId: 'cam-workholding-dialog',
-      contentCss: stockSheetDialogClass,
-      modalCss: stockDialogModalClass,
       actions: [dialogButton('cam-workholding-dialog-close', 'Close', () => shell.close(), 'primary', 'Close')],
       onClosed: () => {
         if (this.workholdingDialog?.shell === shell) {
@@ -3047,7 +3018,7 @@ export class StepPanel {
         }
       },
     });
-    this.workholdingDialog = {shell, body};
+    this.workholdingDialog = {shell, body, badgeEl};
     this.renderWorkholdingDialog();
     this.syncSetupOverlay();
   }
@@ -3085,105 +3056,48 @@ export class StepPanel {
       this.setPlan({...this.plan, setups});
     };
 
-    const kindTile = (
-      id: string,
-      kind: 'none' | 'vise' | 'chuck' | 'other',
-      label: string,
-      tip: string,
-      svgBody: string,
-      active: boolean,
-      onClick: () => void,
-    ) => {
-      const btn = document.createElement('button');
-      btn.id = id;
-      btn.type = 'button';
-      btn.title = tip;
-      btn.dataset.kind = kind;
-      btn.className = active ? `${stockShapeTileClass.name} ${stockShapeTileActiveClass.name}` : stockShapeTileClass.name;
-      btn.setAttribute('aria-pressed', String(active));
-      setToggled(btn, active);
-      const iconWrap = document.createElement('span');
-      iconWrap.className = stockShapeIconClass.name;
-      iconWrap.innerHTML = `<svg viewBox="0 0 44 36" width="40" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${svgBody}</svg>`;
-      const lbl = document.createElement('span');
-      lbl.className = stockShapeLabelClass.name;
-      lbl.textContent = label;
-      btn.append(iconWrap, lbl);
-      btn.onclick = () => {
-        beep();
-        onClick();
-      };
-      return btn;
-    };
-
-    const pillBtn = (id: string, label: string, tip: string, active: boolean, onClick: () => void) => {
-      const b = document.createElement('button');
-      b.id = id;
-      b.type = 'button';
-      b.title = tip;
-      b.textContent = label;
-      b.className = active ? `${stockSegPillClass.name} ${stockSegPillActiveClass.name}` : stockSegPillClass.name;
-      b.setAttribute('aria-pressed', String(active));
-      setToggled(b, active);
-      b.onclick = () => {
-        beep();
-        onClick();
-      };
-      return b;
-    };
-
     const dimTile = (
       id: string,
       label: string,
       mmVal: number | undefined,
       onCommit: (mm: number | undefined) => void,
       opts: { allowEmpty?: boolean, placeholder?: string, allowNonPositive?: boolean } = {},
-    ) => {
-      const btn = document.createElement('button');
-      btn.id = id;
-      btn.type = 'button';
-      btn.className = stockDimTileClass.name;
-      btn.title = `Set ${label} (${unit})`;
-      const lblEl = document.createElement('span');
-      lblEl.className = stockDimLabelClass.name;
-      lblEl.textContent = label;
-      const valEl = document.createElement('span');
-      valEl.className = stockDimValueClass.name;
-      valEl.textContent = mmVal != undefined ? `${toDisp(mmVal)} ${unit}` : (opts.placeholder ?? '\u2014');
-      btn.append(lblEl, valEl);
-      btn.onclick = () => {
-        beep();
-        new Numpad(NumpadType.FLOAT, () => mmVal != undefined ? String(toDisp(mmVal)) : '', v => {
-          const trimmed = v.trim();
-          if (opts.allowEmpty && (trimmed == '' || Number(trimmed) === 0)) {
-            onCommit(undefined);
-            return;
-          }
-          if (opts.allowNonPositive) {
-            if (trimmed == '') {
-              onCommit(0);
-              return;
-            }
-            const raw = Number(trimmed);
-            if (!Number.isFinite(raw)) {
-              this.workholdingError = `${label} must be a number.`;
-              this.renderWorkholdingDialog();
-              return;
-            }
-            onCommit(fromDisp(raw));
+    ) => numFieldButton({
+      id,
+      variant: 'tile',
+      label,
+      title: `Set ${label} (${unit})`,
+      valueText: mmVal != undefined ? `${toDisp(mmVal)} ${unit}` : (opts.placeholder ?? '\u2014'),
+      getNumpadValue: () => mmVal != undefined ? String(toDisp(mmVal)) : '',
+      onCommit: v => {
+        const trimmed = v.trim();
+        if (opts.allowEmpty && (trimmed == '' || Number(trimmed) === 0)) {
+          onCommit(undefined);
+          return;
+        }
+        if (opts.allowNonPositive) {
+          if (trimmed == '') {
+            onCommit(0);
             return;
           }
           const raw = Number(trimmed);
-          if (!Number.isFinite(raw) || raw <= 0) {
-            this.workholdingError = `${label} must be greater than 0.`;
+          if (!Number.isFinite(raw)) {
+            this.workholdingError = `${label} must be a number.`;
             this.renderWorkholdingDialog();
             return;
           }
           onCommit(fromDisp(raw));
-        });
-      };
-      return btn;
-    };
+          return;
+        }
+        const raw = Number(trimmed);
+        if (!Number.isFinite(raw) || raw <= 0) {
+          this.workholdingError = `${label} must be greater than 0.`;
+          this.renderWorkholdingDialog();
+          return;
+        }
+        onCommit(fromDisp(raw));
+      },
+    });
 
     const activeKind: 'none' | 'vise' | 'chuck' | 'other' = !curHolding ? 'none' : curHolding.kind;
 
@@ -3254,44 +3168,53 @@ export class StepPanel {
       applyHolding(next);
     };
 
-    const kindGrid = panel('cam-holding-kind', holdingKindGridClass, [
-      kindTile(
-        'cam-holding-kind-none',
-        'none',
-        'None',
-        'No workholding fixture',
-        '<rect x="9" y="6" width="26" height="24" rx="5" stroke-dasharray="3.5 3.5" fill="currentColor" fill-opacity="0.05"/><line x1="15" y1="24" x2="29" y2="12" stroke-opacity="0.7"/>',
-        activeKind == 'none',
-        () => applyHolding(undefined),
-      ),
-      kindTile(
-        'cam-holding-kind-vise',
-        'vise',
-        'Vise',
-        'Machinist vise (Kurt 4", Kurt 6", or custom)',
-        '<rect x="4" y="25" width="36" height="5" rx="1.5" fill="currentColor" fill-opacity="0.16"/><rect x="6" y="10" width="8" height="15" rx="1.5" fill="currentColor" fill-opacity="0.22"/><rect x="30" y="10" width="8" height="15" rx="1.5" fill="currentColor" fill-opacity="0.22"/><rect x="14" y="6" width="16" height="15" rx="1" fill="currentColor" fill-opacity="0.10"/>',
-        activeKind == 'vise',
-        () => selectDefaultVise(),
-      ),
-      kindTile(
-        'cam-holding-kind-chuck',
-        'chuck',
-        'Chuck',
-        '3-jaw or 4-jaw chuck',
-        '<circle cx="22" cy="18" r="13.5" fill="currentColor" fill-opacity="0.08"/><circle cx="22" cy="18" r="4.8" fill="currentColor" fill-opacity="0.14"/><rect x="19.5" y="4.8" width="5" height="8" rx="1" fill="currentColor" fill-opacity="0.28"/><rect x="19.5" y="4.8" width="5" height="8" rx="1" fill="currentColor" fill-opacity="0.28" transform="rotate(-120 22 18)"/><rect x="19.5" y="4.8" width="5" height="8" rx="1" fill="currentColor" fill-opacity="0.28" transform="rotate(120 22 18)"/>',
-        activeKind == 'chuck',
-        () => { if (curHolding?.kind != 'chuck') selectChuck(3); },
-      ),
-      kindTile(
-        'cam-holding-kind-other',
-        'other',
-        'Other',
-        'Toe clamps, fixture plate, or custom holding note',
-        '<line x1="5" y1="29" x2="39" y2="29"/><rect x="23" y="17" width="14" height="12" rx="1" fill="currentColor" fill-opacity="0.10"/><rect x="7" y="17" width="5" height="12" rx="0.8" fill="currentColor" fill-opacity="0.18"/><rect x="8" y="12.5" width="20" height="4.5" rx="1.2" fill="currentColor" fill-opacity="0.26"/><line x1="17" y1="7" x2="17" y2="29"/><rect x="14.5" y="7" width="5" height="3" rx="0.8" fill="currentColor" fill-opacity="0.24"/>',
-        activeKind == 'other',
-        () => { if (curHolding?.kind != 'other') applyHolding({kind: 'other', note: 'Toe clamps'}); },
-      ),
-    ]);
+    const kindGrid = segmentedControl<'none' | 'vise' | 'chuck' | 'other'>({
+      id: 'cam-holding-kind',
+      variant: 'tiles',
+      columns: 4,
+      ariaLabel: 'Workholding type',
+      value: activeKind,
+      options: [
+        {
+          value: 'none',
+          id: 'cam-holding-kind-none',
+          label: 'None',
+          title: 'No workholding fixture',
+          dataset: {kind: 'none'},
+          iconSvg: '<rect x="9" y="6" width="26" height="24" rx="5" stroke-dasharray="3.5 3.5" fill="currentColor" fill-opacity="0.05"/><line x1="15" y1="24" x2="29" y2="12" stroke-opacity="0.7"/>',
+        },
+        {
+          value: 'vise',
+          id: 'cam-holding-kind-vise',
+          label: 'Vise',
+          title: 'Machinist vise (Kurt 4", Kurt 6", or custom)',
+          dataset: {kind: 'vise'},
+          iconSvg: '<rect x="4" y="25" width="36" height="5" rx="1.5" fill="currentColor" fill-opacity="0.16"/><rect x="6" y="10" width="8" height="15" rx="1.5" fill="currentColor" fill-opacity="0.22"/><rect x="30" y="10" width="8" height="15" rx="1.5" fill="currentColor" fill-opacity="0.22"/><rect x="14" y="6" width="16" height="15" rx="1" fill="currentColor" fill-opacity="0.10"/>',
+        },
+        {
+          value: 'chuck',
+          id: 'cam-holding-kind-chuck',
+          label: 'Chuck',
+          title: '3-jaw or 4-jaw chuck',
+          dataset: {kind: 'chuck'},
+          iconSvg: '<circle cx="22" cy="18" r="13.5" fill="currentColor" fill-opacity="0.08"/><circle cx="22" cy="18" r="4.8" fill="currentColor" fill-opacity="0.14"/><rect x="19.5" y="4.8" width="5" height="8" rx="1" fill="currentColor" fill-opacity="0.28"/><rect x="19.5" y="4.8" width="5" height="8" rx="1" fill="currentColor" fill-opacity="0.28" transform="rotate(-120 22 18)"/><rect x="19.5" y="4.8" width="5" height="8" rx="1" fill="currentColor" fill-opacity="0.28" transform="rotate(120 22 18)"/>',
+        },
+        {
+          value: 'other',
+          id: 'cam-holding-kind-other',
+          label: 'Other',
+          title: 'Toe clamps, fixture plate, or custom holding note',
+          dataset: {kind: 'other'},
+          iconSvg: '<line x1="5" y1="29" x2="39" y2="29"/><rect x="23" y="17" width="14" height="12" rx="1" fill="currentColor" fill-opacity="0.10"/><rect x="7" y="17" width="5" height="12" rx="0.8" fill="currentColor" fill-opacity="0.18"/><rect x="8" y="12.5" width="20" height="4.5" rx="1.2" fill="currentColor" fill-opacity="0.26"/><line x1="17" y1="7" x2="17" y2="29"/><rect x="14.5" y="7" width="5" height="3" rx="0.8" fill="currentColor" fill-opacity="0.24"/>',
+        },
+      ],
+      onSelect: kind => {
+        if (kind == 'none') applyHolding(undefined);
+        else if (kind == 'vise') selectDefaultVise();
+        else if (kind == 'chuck') { if (curHolding?.kind != 'chuck') selectChuck(3); }
+        else { if (curHolding?.kind != 'other') applyHolding({kind: 'other', note: 'Toe clamps'}); }
+      },
+    });
 
     const holdingControls: HTMLElement[] = [];
     if (curHolding?.kind == 'vise') {
@@ -3302,40 +3225,55 @@ export class StepPanel {
         || (v.clampFaces[0] == 'stock:+X' && v.clampFaces[1] == 'stock:-X');
       const hasModelFaces = !isY && !isX;
 
-      const presetTrack = panel('', stockSegTrack3Class, [
-        pillBtn('cam-holding-kurt-4', 'Kurt 4"', 'Kurt 4" machinist vise (101.6 mm jaws)', v.preset == 'kurt-4', () => selectVise('kurt-4')),
-        pillBtn('cam-holding-kurt-6', 'Kurt 6"', 'Kurt 6" machinist vise (152.4 mm jaws)', v.preset == 'kurt-6', () => selectVise('kurt-6')),
-        pillBtn('cam-holding-custom', 'Custom', 'Custom vise jaw dimensions', v.preset != 'kurt-4' && v.preset != 'kurt-6', () => selectVise('custom')),
-      ]);
+      const presetTrack = segmentedControl<'kurt-4' | 'kurt-6' | 'custom'>({
+        variant: 'track',
+        columns: 3,
+        ariaLabel: 'Vise preset',
+        value: v.preset == 'kurt-4' || v.preset == 'kurt-6' ? v.preset : 'custom',
+        options: [
+          {value: 'kurt-4', id: 'cam-holding-kurt-4', label: 'Kurt 4"', title: 'Kurt 4" machinist vise (101.6 mm jaws)'},
+          {value: 'kurt-6', id: 'cam-holding-kurt-6', label: 'Kurt 6"', title: 'Kurt 6" machinist vise (152.4 mm jaws)'},
+          {value: 'custom', id: 'cam-holding-custom', label: 'Custom', title: 'Custom vise jaw dimensions'},
+        ],
+        onSelect: preset => selectVise(preset),
+      });
 
-      const clampBtns: HTMLElement[] = [
-        pillBtn('cam-holding-clamp-y', hasModelFaces ? '\u00b1Y' : 'Front / Back (\u00b1Y)', 'Clamp stock front and back (\u00b1Y)', isY, () => {
-          const next: ViseHolding = {...v, clampFaces: ['stock:-Y', 'stock:+Y']};
+      const fmtFace = (f: ClampFace) => typeof f == 'number' ? `#${f}` : `stock ${f.slice(6).replace('-', '\u2212')}`;
+      const clampTrack = segmentedControl<'y' | 'x' | 'faces'>({
+        variant: 'track',
+        columns: hasModelFaces ? 3 : 2,
+        ariaLabel: 'Clamped faces',
+        value: isY ? 'y' : isX ? 'x' : 'faces',
+        options: [
+          {value: 'y', id: 'cam-holding-clamp-y', label: hasModelFaces ? '\u00b1Y' : 'Front / Back (\u00b1Y)', title: 'Clamp stock front and back (\u00b1Y)'},
+          {value: 'x', id: 'cam-holding-clamp-x', label: hasModelFaces ? '\u00b1X' : 'Left / Right (\u00b1X)', title: 'Clamp stock left and right (\u00b1X)'},
+          ...(hasModelFaces ? [{
+            value: 'faces' as const,
+            id: 'cam-holding-clamp-faces',
+            label: `Faces ${fmtFace(v.clampFaces[0])}/${fmtFace(v.clampFaces[1])}`,
+            title: 'Keep clamped model faces',
+          }] : []),
+        ],
+        onSelect: side => {
+          if (side == 'faces') {
+            this.workholdingError = undefined;
+            this.renderWorkholdingDialog();
+            return;
+          }
+          const next: ViseHolding = {
+            ...v,
+            clampFaces: side == 'y' ? ['stock:-Y', 'stock:+Y'] : ['stock:-X', 'stock:+X'],
+          };
           delete next.jawOffsetMm;
           applyHolding(next);
-        }),
-        pillBtn('cam-holding-clamp-x', hasModelFaces ? '\u00b1X' : 'Left / Right (\u00b1X)', 'Clamp stock left and right (\u00b1X)', isX, () => {
-          const next: ViseHolding = {...v, clampFaces: ['stock:-X', 'stock:+X']};
-          delete next.jawOffsetMm;
-          applyHolding(next);
-        }),
-      ];
-      if (hasModelFaces) {
-        const fmtFace = (f: ClampFace) => typeof f == 'number' ? `#${f}` : `stock ${f.slice(6).replace('-', '\u2212')}`;
-        clampBtns.push(pillBtn(
-          'cam-holding-clamp-faces',
-          `Faces ${fmtFace(v.clampFaces[0])}/${fmtFace(v.clampFaces[1])}`,
-          'Keep clamped model faces',
-          true,
-          () => { this.workholdingError = undefined; this.renderWorkholdingDialog(); },
-        ));
-      }
+        },
+      });
 
       const presetSpec = v.preset == 'kurt-4' || v.preset == 'kurt-6' ? VISE_PRESETS[v.preset] : undefined;
       const effWidth = v.jawWidthMm ?? presetSpec?.jawWidthMm;
       holdingControls.push(
         presetTrack,
-        panel('', hasModelFaces ? stockSegTrack3Class : stockSegTrackClass, clampBtns),
+        clampTrack,
         panel('', stockDimGrid3Class, [
           dimTile('cam-holding-jaw-height', 'Grip height', v.jawHeightMm, mm => {
             if (mm != undefined) applyHolding({...v, jawHeightMm: mm});
@@ -3374,27 +3312,28 @@ export class StepPanel {
           applyHolding(next);
         };
 
-        const negBtn = pillBtn(
-          'cam-holding-pos-neg',
-          negLabel,
-          `Align part flush with ${negLabel.toLowerCase()} edge of jaws`,
-          Math.abs(edgeShift) >= 0.05 && Math.abs(curOffset - negOffset) < 0.05,
-          () => setOffset(negOffset),
-        );
-        const centerBtn = pillBtn(
-          'cam-holding-pos-center',
-          'Center',
-          'Center part in the vise jaws',
-          Math.abs(curOffset) < 0.05,
-          () => setOffset(0),
-        );
-        const posBtn = pillBtn(
-          'cam-holding-pos-pos',
-          posLabel,
-          `Align part flush with ${posLabel.toLowerCase()} edge of jaws`,
-          Math.abs(edgeShift) >= 0.05 && Math.abs(curOffset - posOffset) < 0.05,
-          () => setOffset(posOffset),
-        );
+        const activePos: 'neg' | 'center' | 'pos' | null =
+          Math.abs(curOffset) < 0.05
+            ? 'center'
+            : Math.abs(edgeShift) >= 0.05 && Math.abs(curOffset - negOffset) < 0.05
+              ? 'neg'
+              : Math.abs(edgeShift) >= 0.05 && Math.abs(curOffset - posOffset) < 0.05
+                ? 'pos'
+                : null;
+
+        const posTrack = segmentedControl<'neg' | 'center' | 'pos'>({
+          id: 'cam-holding-position',
+          variant: 'track',
+          columns: 3,
+          ariaLabel: 'Position in jaws',
+          value: activePos,
+          options: [
+            {value: 'neg', id: 'cam-holding-pos-neg', label: negLabel, title: `Align part flush with ${negLabel.toLowerCase()} edge of jaws`},
+            {value: 'center', id: 'cam-holding-pos-center', label: 'Center', title: 'Center part in the vise jaws'},
+            {value: 'pos', id: 'cam-holding-pos-pos', label: posLabel, title: `Align part flush with ${posLabel.toLowerCase()} edge of jaws`},
+          ],
+          onSelect: pos => setOffset(pos == 'neg' ? negOffset : pos == 'pos' ? posOffset : 0),
+        });
 
         const offsetTile = dimTile(
           'cam-holding-jaw-offset',
@@ -3406,31 +3345,48 @@ export class StepPanel {
 
         holdingControls.push(
           panel('', holdingGroupClass, [
-            panel('', stockDimLabelClass, 'Position in jaws'),
-            panel('cam-holding-position', stockSegTrack3Class, [negBtn, centerBtn, posBtn]),
+            sectionLabel('Position in jaws'),
+            posTrack,
             offsetTile,
           ]),
         );
       }
     } else if (curHolding?.kind == 'chuck') {
       const c: ChuckHolding = curHolding;
-      const jawCountTrack = panel('', stockSegTrackClass, [
-        pillBtn('cam-holding-chuck-3', '3-Jaw', '3-jaw self-centering chuck', c.jawCount == 3, () => selectChuck(3)),
-        pillBtn('cam-holding-chuck-4', '4-Jaw', '4-jaw chuck for round or square stock', c.jawCount == 4, () => selectChuck(4)),
-      ]);
-      const presetBtns = CHUCK_DIAMETER_PRESETS_MM.map(diaMm => {
-        const label = inches ? `${Number((diaMm / 25.4).toFixed(2))}"` : `${diaMm} mm`;
-        return pillBtn(
-          `cam-holding-chuck-${diaMm}`,
-          label,
-          `Set chuck diameter to ${label}`,
-          Math.abs(c.chuckDiameterMm - diaMm) < 0.05,
-          () => applyHolding({...c, chuckDiameterMm: diaMm, jawWidthMm: defaultChuckJawWidth(diaMm)}),
-        );
+      const jawCountTrack = segmentedControl<'3' | '4'>({
+        variant: 'track',
+        columns: 2,
+        ariaLabel: 'Chuck jaws',
+        value: String(c.jawCount) as '3' | '4',
+        options: [
+          {value: '3', id: 'cam-holding-chuck-3', label: '3-Jaw', title: '3-jaw self-centering chuck'},
+          {value: '4', id: 'cam-holding-chuck-4', label: '4-Jaw', title: '4-jaw chuck for round or square stock'},
+        ],
+        onSelect: jc => selectChuck(Number(jc) as ChuckJawCount),
+      });
+      const matchedDia = CHUCK_DIAMETER_PRESETS_MM.find(d => Math.abs(c.chuckDiameterMm - d) < 0.05);
+      const diaTrack = segmentedControl<string>({
+        variant: 'track',
+        columns: 4,
+        ariaLabel: 'Chuck diameter preset',
+        value: matchedDia != undefined ? String(matchedDia) : null,
+        options: CHUCK_DIAMETER_PRESETS_MM.map(diaMm => {
+          const label = inches ? `${Number((diaMm / 25.4).toFixed(2))}"` : `${diaMm} mm`;
+          return {
+            value: String(diaMm),
+            id: `cam-holding-chuck-${diaMm}`,
+            label,
+            title: `Set chuck diameter to ${label}`,
+          };
+        }),
+        onSelect: v => {
+          const diaMm = Number(v);
+          applyHolding({...c, chuckDiameterMm: diaMm, jawWidthMm: defaultChuckJawWidth(diaMm)});
+        },
       });
       holdingControls.push(
         jawCountTrack,
-        panel('', stockSegTrack4Class, presetBtns),
+        diaTrack,
         panel('', stockDimGrid3Class, [
           dimTile('cam-holding-chuck-dia', 'Chuck \u00d8', c.chuckDiameterMm, mm => {
             if (mm != undefined) applyHolding({...c, chuckDiameterMm: mm});
@@ -3461,7 +3417,7 @@ export class StepPanel {
       };
       holdingControls.push(
         panel('', holdingGroupClass, [
-          panel('', stockDimLabelClass, 'Fixture note'),
+          sectionLabel('Fixture note'),
           noteInput,
         ]),
       );
@@ -3474,18 +3430,14 @@ export class StepPanel {
         : curHolding.kind == 'chuck'
           ? `${curHolding.jawCount}-jaw \u00d8${toDisp(curHolding.chuckDiameterMm)} ${unit}`
           : curHolding.note;
-    const headerRow = panel('', stockHeaderRowClass, [
-      panel('', stockHeaderTitleClass, 'Workholding'),
-      panel('cam-workholding-badge', stockSizeBadgeClass, `${setup.name} \u00b7 ${badgeSummary}`),
-    ]);
+    dlg.badgeEl.textContent = `${setup.name} \u00b7 ${badgeSummary}`;
 
     const activeHoldingErr = this.workholdingError ?? holdingError(setup, this.model, ev);
     dlg.body.replaceChildren(
       panel('cam-workholding-section', stockSheetSectionClass, [
-        headerRow,
         kindGrid,
         ...holdingControls,
-        ...(activeHoldingErr ? [panel('cam-holding-error', setupStartWarnClass, activeHoldingErr)] : []),
+        ...(activeHoldingErr ? [alertBanner(activeHoldingErr, 'warning', 'cam-holding-error')] : []),
       ]),
     );
   }
@@ -3928,9 +3880,11 @@ export class StepPanel {
     this.planListEl = panel('', planListClass, nodes);
     children.push(this.planListEl);
     if (this.planStatus) {
-      children.push(panel('cam-plan-status',
-          this.planStatus.kind == 'error' ? planStatusErrorClass : planStatusInfoClass,
-          this.planStatus.text));
+      children.push(alertBanner(
+          this.planStatus.text,
+          this.planStatus.kind == 'error' ? 'danger' : 'info',
+          'cam-plan-status',
+          planStatusClass));
     }
     this.planContentEl.replaceChildren(...children);
     this.planListEl.scrollTop = scrollTop;
@@ -4134,7 +4088,7 @@ export class StepPanel {
     const el = panel('', writeCardClass);
     el.appendChild(panel('', writeCardTextClass, card.action.description));
     if (card.status == 'pending') {
-      const apply = button('', 'Apply', `Apply: ${card.action.description}`, () => void this.applyCard(card), '', writeCardApplyClass);
+      const apply = button('', 'Apply', `Apply: ${card.action.description}`, () => void this.applyCard(card), '', btnPrimaryClass.plus(writeCardBtnClass));
       const cancel = button('', 'Cancel', 'Cancel this change', () => this.cancelCard(card), '', writeCardBtnClass);
       apply.classList.add('camCardApply');
       cancel.classList.add('camCardCancel');
@@ -4716,13 +4670,6 @@ cssClass("camFileBar .btn", css`
   font-size: 2rem;
 `)
 
-const openPrimaryBtnClass = cssClass("stepOpenPrimary", css`
-  font-weight: 600;
-  background-color: var(--accent);
-  color: white;
-  padding: 0 8px;
-`)
-
 const openActionBtnClass = cssClass("stepOpenAction", css`
   padding: 0 8px;
 `)
@@ -4738,9 +4685,6 @@ const verifyBtnClass = cssClass("camVerifyBtn", css`
 `)
 
 const generateBtnClass = cssClass("camGenerateBtn", css`
-  font-weight: 600;
-  background-color: var(--accent);
-  color: white;
   padding: 0 8px;
 `)
 
@@ -5224,9 +5168,6 @@ const chatSendBtnClass = cssClass("camChatSendBtn", css`
   min-height: 0;
   padding: 0 8px;
   font-size: 1.45rem;
-  font-weight: 600;
-  background-color: var(--accent);
-  color: white;
 `)
 
 const chatClearBtnClass = cssClass("camChatClearBtn", css`
@@ -5266,16 +5207,6 @@ const writeCardBtnClass = cssClass("camWriteCardBtn", css`
   font-size: 1.4rem;
 `)
 
-const writeCardApplyClass = cssClass("camWriteCardApply", css`
-  width: auto;
-  height: 30px;
-  padding: 0 14px;
-  font-size: 1.4rem;
-  font-weight: 600;
-  background-color: var(--accent);
-  color: white;
-`)
-
 const writeCardStatusClass = cssClass("camWriteCardStatus", css`
   font-size: 1.3rem;
   color: var(--muted);
@@ -5308,24 +5239,8 @@ const planListClass = cssClass("camPlanList", css`
   gap: 6px;
 `)
 
-const planStatusErrorClass = cssClass("camPlanStatusError", css`
+const planStatusClass = cssClass("camPlanStatus", css`
   flex-shrink: 0;
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  font-size: 1.3rem;
-  color: var(--msg-error);
-  background: var(--danger-soft);
-  border: 1px solid rgba(220, 38, 38, 0.45);
-`)
-
-const planStatusInfoClass = cssClass("camPlanStatusInfo", css`
-  flex-shrink: 0;
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  font-size: 1.3rem;
-  color: var(--msg-info);
-  background: var(--success-soft);
-  border: 1px solid rgba(34, 197, 94, 0.45);
 `)
 
 const VERDICT_LABELS: Record<DeviationVerdict, string> = {
@@ -5442,15 +5357,6 @@ const verifyDialogGridClass = cssClass("camVerifyDialogGrid", css`
 const verifyDialogValueClass = cssClass("camVerifyDialogValue", css`
   color: var(--text);
   word-break: break-word;
-`)
-
-const verifyDialogSubheadClass = cssClass("camVerifyDialogSubhead", css`
-  margin-top: 4px;
-  font-size: 1.2rem;
-  font-weight: 700;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
 `)
 
 const verifyDialogLineClass = cssClass("camVerifyDialogLine", css`
@@ -5636,9 +5542,6 @@ const toolMatchCreateBtnClass = cssClass("camToolMatchCreateBtn", css`
   height: 30px;
   padding: 0 12px;
   font-size: 1.3rem;
-  font-weight: 600;
-  background-color: var(--accent);
-  color: white;
   white-space: nowrap;
   flex-shrink: 0;
 `)
@@ -5728,29 +5631,10 @@ const stockToolBtnClass = cssClass("stepStockBtn", css`
   font-weight: 600;
 `)
 
-const stockDialogModalClass = cssClass("camStockDialogModal", css`
-  padding: 16px;
-  background: rgba(0, 0, 0, 0.15);
-`)
-
-cssClass("camStockDialogModal[style*='block']", css`
-  display: flex !important;
-  flex-direction: column;
-`)
-
 const setupSmallBtnClass = cssClass("camSetupSmallBtn", css`
   height: 32px;
   padding: 0 9px;
   font-size: 1.35rem;
-`)
-
-const setupSegTrack6Class = cssClass("camSetupSegTrack6", css`
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 4px;
-  padding: 4px;
-  border-radius: var(--radius-md);
-  background: var(--card-bg);
 `)
 
 const setupTiltRowClass = cssClass("camSetupTiltRow", css`
@@ -5914,26 +5798,6 @@ const setupZLockedClass = cssClass("camSetupZLocked", css`
   text-align: left;
 `)
 
-const stockSheetDialogClass = cssClass("camStockSheetDialog", css`
-  width: min(92vw, 440px);
-  margin: auto;
-  padding: 18px 20px 16px;
-  gap: 14px;
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-lg);
-`)
-
-cssClass("camStockSheetDialog .dialogFooter", css`
-  border-top: none;
-  padding-top: 2px;
-`)
-
-cssClass("camStockSheetDialog .dialogPrimaryBtn", css`
-  border-radius: var(--radius-sm);
-  min-width: 96px;
-  height: 42px;
-`)
-
 const stockSheetBodyClass = cssClass("camStockSheetBody", css`
   display: flex;
   flex-direction: column;
@@ -5946,35 +5810,6 @@ const stockSheetSectionClass = cssClass("camStockSheetSection", css`
   display: flex;
   flex-direction: column;
   gap: 14px;
-`)
-
-const stockHeaderRowClass = cssClass("camStockHeaderRow", css`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-`)
-
-const stockHeaderTitleClass = cssClass("camStockHeaderTitle", css`
-  font-size: 2.3rem;
-  font-weight: 700;
-  color: var(--text);
-  letter-spacing: -0.01em;
-`)
-
-const stockSizeBadgeClass = cssClass("camStockSizeBadge", css`
-  padding: 5px 11px;
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-size: 1.45rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
 `)
 
 const stockFieldLabelClass = cssClass("camStockFieldLabel", css`
@@ -5993,28 +5828,7 @@ const stockMaterialRowClass = cssClass("camStockMaterialRow", css`
 const stockMaterialSelectClass = cssClass("camStockMaterialSelect", css`
   flex: 1;
   min-width: 0;
-  height: var(--ctrl-md);
-  padding: 0 12px;
-  background: var(--card-bg);
-  color: var(--text);
-  border: none;
-  border-radius: var(--radius-md);
-  font-size: 1.65rem;
   font-weight: 600;
-  box-sizing: border-box;
-  cursor: pointer;
-`)
-
-const stockShapeGridClass = cssClass("camStockShapeGrid", css`
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-`)
-
-const holdingKindGridClass = cssClass("camHoldingKindGrid", css`
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
 `)
 
 const holdingGroupClass = cssClass("camHoldingGroup", css`
@@ -6036,96 +5850,6 @@ const holdingNoteInputClass = cssClass("camHoldingNoteInput", css`
   box-sizing: border-box;
 `)
 
-const stockShapeTileClass = cssClass("camStockShapeTile", css`
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 12px 8px 10px;
-  border-radius: var(--radius-md);
-  border: 2px solid transparent;
-  background: var(--card-bg);
-  color: var(--muted);
-  cursor: pointer;
-  touch-action: manipulation;
-  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
-`)
-
-const stockShapeTileActiveClass = cssClass("camStockShapeTileActive", css`
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--text);
-  box-shadow: 0 0 0 1px var(--accent-soft);
-`)
-
-const stockShapeIconClass = cssClass("camStockShapeIcon", css`
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: inherit;
-`)
-
-const stockShapeLabelClass = cssClass("camStockShapeLabel", css`
-  font-size: 1.45rem;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-`)
-
-const stockSegTrackClass = cssClass("camStockSegTrack", css`
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  padding: 4px;
-  border-radius: var(--radius-md);
-  background: var(--card-bg);
-`)
-
-const stockSegTrack3Class = cssClass("camStockSegTrack3", css`
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
-  padding: 4px;
-  border-radius: var(--radius-md);
-  background: var(--card-bg);
-`)
-
-const stockSegTrack4Class = cssClass("camStockSegTrack4", css`
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-  padding: 4px;
-  border-radius: var(--radius-md);
-  background: var(--card-bg);
-`)
-
-const stockSegPillClass = cssClass("camStockSegPill", css`
-  height: 38px;
-  padding: 0 6px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--muted);
-  font-size: 1.45rem;
-  font-weight: 600;
-  cursor: pointer;
-  touch-action: manipulation;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-`)
-
-const stockSegPillActiveClass = cssClass("camStockSegPillActive", css`
-  background: var(--accent);
-  color: #ffffff;
-  box-shadow: none;
-`)
-
-cssClass("camStockSegPill:disabled", css`
-  opacity: 0.4;
-  cursor: not-allowed;
-`)
-
 const stockDimGrid2Class = cssClass("camStockDimGrid2", css`
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -6136,45 +5860,6 @@ const stockDimGrid3Class = cssClass("camStockDimGrid3", css`
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
-`)
-
-const stockDimTileClass = cssClass("camStockDimTile", css`
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 3px;
-  min-height: 62px;
-  padding: 10px 12px;
-  border: none;
-  border-radius: var(--radius-md);
-  background: var(--card-bg);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  touch-action: manipulation;
-  box-sizing: border-box;
-`)
-
-cssClass("camStockDimTile:hover", css`
-  background: var(--menu-hover);
-`)
-
-const stockDimLabelClass = cssClass("camStockDimLabel", css`
-  font-size: 1.1rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--muted);
-  white-space: nowrap;
-`)
-
-const stockDimValueClass = cssClass("camStockDimValue", css`
-  font-size: 1.85rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--text);
-  white-space: nowrap;
 `)
 
 /** Bottom (work Z) of the drawn starting stock: the in-process solid's lowest point, else the placed stock's ([R191]). */
