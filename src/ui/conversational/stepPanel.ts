@@ -5834,7 +5834,13 @@ const stockToolBtnClass = cssClass("stepStockBtn", css`
 `)
 
 const stockDialogModalClass = cssClass("camStockDialogModal", css`
+  padding: 16px;
   background: rgba(0, 0, 0, 0.15);
+`)
+
+cssClass("camStockDialogModal[style*='block']", css`
+  display: flex !important;
+  flex-direction: column;
 `)
 
 const setupListClass = cssClass("camSetupList", css`
@@ -6071,6 +6077,7 @@ const setupFieldLabelClass = cssClass("camSetupFieldLabel", css`
 
 const stockSheetDialogClass = cssClass("camStockSheetDialog", css`
   width: min(92vw, 440px);
+  margin: auto;
   padding: 18px 20px 16px;
   gap: 14px;
   border: 1px solid var(--card-border);
