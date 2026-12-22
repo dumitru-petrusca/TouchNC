@@ -22,7 +22,8 @@ import {buildStepModel, OcctResult, StepModel, traceEdgeContour} from '../step/s
 import {Coordinate} from '../events/eventbus';
 import {buildModel} from '../toolpath/gcodeModel';
 import {validateProgram} from '../toolpath/validate';
-import {buildContourRequests, generateContourGCode, mergeGougeReports, mismatchedProgramTools, requestKey, setupPlan, setupVerifyKey, simulatePlanOperation, simulatePlanOperations, stockBoxForSetup} from './camGenerator';
+import {buildContourRequests, generateContourGCode, mergeGougeReports, requestKey, setupPlan, setupVerifyKey, simulatePlanOperation, simulatePlanOperations, stockBoxForSetup} from './camGenerator';
+import {bindPlanToToolTable} from './camEmbed';
 import type {CamGenerateRequest, CamGenerateResponse} from './camGenerator';
 import * as engine from './native/nativeCamEngine';
 import {addOperation, emptyPlan, parseToolDimensions, PlanEnvironment, setPlan, setSetup, setStock, updateOperation} from './machiningPlan';
@@ -197,32 +198,36 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     expect(one.fileName).toBe('/One_setup.nc');
   });
 
-  test('[R116] mismatchedProgramTools compares geometry and material while ignoring cosmetic name differences', () => {
-    const slots: Record<number, { name: string, params: Record<string, unknown> }> = {
-      1: {name: '6.35mm flat', params: {type: 'FLAT', diameterMm: 6.35, fluteLengthMm: 15, shankDiameterMm: 6.35}},
-      2: {name: '15.32mm woodruff 2.35mm', params: {type: 'WOODRUFF', diameterMm: 15.32, fluteLengthMm: 2.35, shankDiameterMm: 5}},
-      3: {name: '12.7mm v 4FL', params: {type: 'V', diameterMm: 12.7, fluteLengthMm: 10, shankDiameterMm: 12.7, flutes: 4, tipAngleDeg: 90, material: 'HSS'}},
-    };
-    const table = {
-      isEmpty: (n: number) => !(n in slots),
-      name: (n: number) => slots[n]?.name ?? '--',
-      params: (n: number) => (slots[n]?.params ?? {}) as any,
-    };
-    const t1 = {number: 1, name: '6.35mm flat 2FL', type: 'FLAT', diameterMm: 6.35, fluteLengthMm: 15, shankDiameterMm: 6.35};
-    const t2 = {number: 2, name: '15.32mm woodruff 2.35mm 10FL', type: 'WOODRUFF', diameterMm: 15.32, fluteLengthMm: 2.35, shankDiameterMm: 5};
-    const t3 = {number: 3, name: '12.7mm v 4FL', type: 'V', diameterMm: 12.7, fluteLengthMm: 10, shankDiameterMm: 12.7, flutes: 4, tipAngleDeg: 90, material: 'HSS'};
+  test('[R116] [R268] buildContourRequests uses matched global slot number, physical geometry, holder and stickout from boundParams', () => {
+    const single = setPlan(emptyPlan(roundedModel), {
+      name: 'Bound holder test',
+      operations: [{type: 'contour', name: 'Outer', toolDescription: '6mm flat 3FL', toolFluteLengthMm: 15, toolFlutes: 3}],
+    }, env());
+    expect(single.ok).toBe(true);
+    if (!single.ok) return;
 
-    // Same geometry & material (even when auto-generated slot name omits "2FL"/"10FL") -> no mismatches
-    expect(mismatchedProgramTools([t1, t2, t3], table)).toEqual([]);
-    expect(mismatchedProgramTools([t1, t2], table)).toEqual([]);
-    expect(mismatchedProgramTools([{...t1, name: '1/4 roughing flat'}], table)).toEqual([]);
-    // Empty slot -> mismatch
-    expect(mismatchedProgramTools([t1, {number: 4, name: '4mm drill', type: 'DRILL', diameterMm: 4}], table))
-        .toEqual([expect.objectContaining({kind: 'empty', tool: expect.objectContaining({number: 4})})]);
-    // Different diameter, flute length, or material -> mismatch
-    expect(mismatchedProgramTools([{...t1, diameterMm: 6}], table)[0]?.kind).toBe('different');
-    expect(mismatchedProgramTools([{...t1, fluteLengthMm: 20}], table)[0]?.kind).toBe('different');
-    expect(mismatchedProgramTools([{...t3, material: 'CARBIDE'}], table)[0]?.kind).toBe('different');
+    const {plan: bound} = bindPlanToToolTable(single.plan, {
+      isEmpty: n => n != 4,
+      name: () => 'Shop 6mm flat 4FL',
+      params: () => ({type: 'FLAT', diameterMm: 6, fluteLengthMm: 22, flutes: 4, holderId: 'er16', stickoutMm: 34}),
+    });
+    const built = buildContourRequests(bound, roundedModel, roundedBytes);
+    expect(built.ok).toBe(true);
+    if (!built.ok) return;
+    expect(built.requests[0].operations[0].toolNumber).toBe(4);
+    expect(built.requests[0].tools[0]).toMatchObject({
+      number: 4,
+      name: 'Shop 6mm flat 4FL',
+      type: 'FLAT',
+      diameterMm: 6,
+      fluteLengthMm: 22,
+      flutes: 4,
+      holderId: 'er16',
+      stickoutMm: 34,
+    });
+    // Model tool keeps its own original cutting geometry
+    expect(bound.operations[0].tool.fluteLengthMm).toBe(15);
+    expect(bound.operations[0].tool.flutes).toBe(3);
   });
 
   test('[E54] [R117] parses Woodruff flute thickness and default shank diameter from tool names and builds slot payloads', () => {

@@ -274,7 +274,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     const pane = ui.locator('#cam-plan-pane');
     await expect(pane).toContainText('T1 · Reference endmill');
     await expect(pane).toContainText('T2 · 3mm drill');
-    await expect(pane).toContainText('New · 6mm ball 2FL');
+    await expect(pane).toContainText('Missing · 6mm ball 2FL');
     const cards = ui.locator('.camPlanOp');
     await expect(cards).toHaveCount(3);
     await expect(cards.nth(0)).toContainText('Facing');
@@ -376,22 +376,21 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(1, {timeout: 10_000});
 
     await ui.locator('#cam-tab-setup-1').click();
+    // 3mm flat 2FL is not in the simulator's global tool table -> Post is disabled until created ([R116], [M63])
+    await expect(ui.locator('#cam-missing-tools')).toBeVisible();
+    await expect(ui.locator('#cam-plan-generate')).toBeDisabled();
+    await ui.locator('#cam-missing-tools-create').click();
+    await expect(ui.locator('#cam-tool-match-dialog')).toBeVisible();
+    await ui.locator('#cam-tool-create-1').click();
+    await ui.locator('#cam-tool-match-close').click();
+    await expect(ui.locator('#cam-missing-tools')).toHaveCount(0);
     await expect(ui.locator('#cam-plan-generate')).toBeEnabled();
+
+    // Post generates using the matched global slot (T4) without overwriting T1–T3 ([R116], [R139])
+    await sim.clearCommands();
     await ui.locator('#cam-plan-generate').click();
-
-    // Simulator fixture has non-zero tool offsets and T1 is "Reference endmill" != "3mm flat 2FL":
-    // TouchNC warns before replacing the tool table and clearing offsets ([R116], [M23]).
-    await expect(ui.locator('#cam-tool-replace')).toBeVisible();
-    await expect(ui.locator('#cam-tool-replace')).toContainText('Replace tool table?');
-    await ui.locator('#cam-tool-replace-confirm').click();
-
     await expect(ui.locator('#filename')).toContainText('/Cube_Contour.nc', {timeout: 20_000});
-    // Generate G-code replaces the tool table with the program's tools (T1 set, T2 emptied)
-    await sim.waitFor(async () => {
-      const cmds = await sim.commands();
-      expect(cmds).toContain('$T1=3mm flat 2FL,0');
-      expect(cmds).toContain('$T2=--,0');
-    }, 10_000);
+    expect((await sim.commands()).filter(c => /^\$T\d+=/.test(c))).toEqual([]);
 
     // Pressing Run uploads the in-memory generated G-code to SD before sending $sd/run= (no error:66)
     await sim.clearCommands();
@@ -525,14 +524,19 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(value('Chamfer')).toHaveText('0.50 mm');
     await expect(value('Extra depth')).toHaveText('0.20 mm');
     await expect(card.locator('.camPlanOpLabel', {hasText: /^Side$/})).toHaveCount(0);
-    await expect(ui.locator('#cam-plan-generate')).toBeEnabled();
-
-    // tapping the card generates the chamfer and previews the V-tool stock
+    // tapping the card generates the chamfer and previews the V-tool stock even before creating the global tool
     await card.click();
     await expect(ui.locator('#step-sim-bar')).toBeVisible({timeout: 20_000});
     await expect(ui.locator('#step-sim-bar')).toHaveAttribute('data-label', 'Stock after: Edge chamfer');
     await ui.locator('#step-sim-back').click();
     await expect(ui.locator('#step-sim-bar')).toBeHidden();
+
+    // Post stays disabled until the chamfer tool exists in the global tool table ([R116], [R139])
+    await expect(ui.locator('#cam-plan-generate')).toBeDisabled();
+    await ui.locator('#cam-missing-tools-create').click();
+    await ui.locator('#cam-tool-create-1').click();
+    await ui.locator('#cam-tool-match-close').click();
+    await expect(ui.locator('#cam-plan-generate')).toBeEnabled();
   });
 
   test('[E61] [E64] [R123] [R125] [R126] [R127] the agent verifies operations with simulate_operations, op cards show the verdicts and reuse the result', async ({ui, sim}) => {
@@ -672,7 +676,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(0);
   });
 
-  test('[E75] [R240] [R242] [R139] [R141] a plan saved to the SD plan file survives Clear and re-opening; a changed tool asks', async ({ui, sim}) => {
+  test('[E75] [R240] [R242] [R139] [R141] [M62] a plan saved to the SD plan file survives Clear and re-opening; an unmatched tool prompts to create in a free slot', async ({ui, sim}) => {
     sim.writeFile('localfs', 'touchnc.json', JSON.stringify({...PREFERENCES, 'Gemini API Key': 'AIzaE2ETestKey'}));
     sim.writeFile('localfs', 'tools.json', JSON.stringify({version: 1, tools: {}}));
     const original = fs.readFileSync(ROUNDED_STEP, 'latin1');
@@ -721,20 +725,20 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await openFromSd();
     await expect(ui.locator('#cam-plan-pane')).toContainText('Embedded contour', {timeout: 20_000});
     await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(1);
-    await expect(ui.locator('#cam-tool-conflict')).toHaveCount(0);
+    await expect(ui.locator('#cam-tool-match-dialog')).toHaveCount(0);
 
-    // another tool in T1 now: the user is asked, and Use T4 adds the plan's tool to T4
+    // Replace T1 in global table: Reference endmill is now missing -> Tool matching dialog offers Create in T4
     await sim.command('$T1=6mm ball 2FL,0');
     await ui.locator('#step-open').click();
     await ui.locator('#step-clear').click();
     await sim.clearCommands();
     await openFromSd();
-    const dialog = ui.locator('#cam-tool-conflict');
-    await expect(dialog).toContainText('Tool conflict', {timeout: 20_000});
-    await expect(dialog).toContainText('rounded.step uses T1 Reference endmill');
-    await expect(dialog).toContainText('but T1 in the tool table is 6mm ball 2FL');
+    const dialog = ui.locator('#cam-tool-match-dialog');
+    await expect(dialog).toContainText('Tool matching', {timeout: 20_000});
+    await expect(dialog).toContainText('Reference endmill');
     expect((await sim.commands()).filter(c => /^\$T\d+=/.test(c))).toEqual([]);
-    await ui.locator('#cam-tool-renumber').click();
+    await ui.locator('#cam-tool-create-1').click();
+    await ui.locator('#cam-tool-match-close').click();
     await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(1);
     await expect.poll(async () => (await sim.commands()).filter(c => /^\$T\d+=/.test(c))).toEqual(['$T4=Reference endmill,0']);
   });

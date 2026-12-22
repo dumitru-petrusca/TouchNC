@@ -11,7 +11,7 @@
 | [U80] | CAM simulation panel | `#step-sim-bar` | [R119], [R158], [R170], [R171] |
 | [U64] | STEP model & face inspector | `#step-setup`, `#step-face-edit`, `#step-edits` | [R96], [R98], [R99], [R101], [R103], [R111], [R178], [R250], [R253], [R254], [R257] |
 | [U65] | (removed 2026-12-20: replaced by [U86]) |  |  |
-| [U68] | Setup tab: header and operation cards | `#cam-plan-pane` | [R100], [R106], [R108], [R116], [R118], [R119], [R126], [R127], [R130], [R131], [R135], [R146], [R147], [R149], [R151], [R153], [R158], [R172], [R225] |
+| [U68] | Setup tab: header and operation cards | `#cam-plan-pane`, `#cam-missing-tools` | [R100], [R106], [R108], [R116], [R118], [R119], [R126], [R127], [R130], [R131], [R135], [R139], [R146], [R147], [R149], [R151], [R153], [R158], [R172], [R225], [R268] |
 | [U69] | CAM setup dialog | `#cam-setup-dialog`, `#cam-setup-pane`, `#cam-setup-holding`, `#cam-setup-holding-edit`, `#cam-setup-dialog-close` | [R114], [R185], [R191], [R192], [R194] |
 | [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-mic`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125], [R192], [R204], [R256], [R264] |
 | [U86] | CAM setup tabs | `#cam-tab-setup-<n>`, `#cam-tab-inspect`, `#cam-setup-header`, `#cam-setup-summary`, `#cam-setup-start` | [R98], [R100], [R185], [R191], [R192], [R193], [R194], [R204], [R205], [R206] |
@@ -121,12 +121,12 @@
   touch taps) on [U63] is hover-highlighted as a 2 px blue line, shows a pointer cursor and an
   `Edge #<n>` label (geometry and length in active units); edges hidden behind faces are skipped.
   Clicking a highlighted edge selects it instead of the face under it (`Shift+click` toggles it in
-  the selection) and [U64] shows `Edge #<n>` with the edge measurements of [R178].
-  Double-clicking an edge (or tapping `Contour`, `#cam-select-contour`, in the selection bar)
-  selects the full connected edge contour, preferring a closed loop in the machining plane
-  perpendicular to the active setup's `+Z` axis before falling back to a tangent-continuous or
-  planar face chain (`Shift+double-click` adds the contour). Hover clears while orbiting or when the
-  pointer leaves [U63].
+  the selection) and [U64] shows `Edge #<n>` with the edge measurements of [R178]. Double-clicking
+  an edge (or tapping `Contour`, `#cam-select-contour`, in the selection bar) selects the full
+  connected edge contour, preferring a closed loop in the machining plane perpendicular to the
+  active setup's `+Z` axis before falling back to a tangent-continuous or planar face chain
+  (`Shift+double-click` adds the contour). Hover clears while orbiting or when the pointer leaves
+  [U63].
   - [E41] ([R103]): in `Top` view of `Cube 10x10.stp`, moving the pointer onto the right outline of
     the top face highlights `Edge #10` (faces `#3`, `#4`, straight, `10.00 mm`); clicking selects it
     and the selection bar reads `Selected: Edge #10`.
@@ -157,13 +157,14 @@
     rendered Markdown.
 - [R101] The CAM agent exposes 31 internal tools capped at `20` calls per question: inspection
   (`get_model_summary`, `list_faces`, `get_face_details`, `list_edges`, `get_edge_details`,
-  `measure_distance`, `get_machine_context`, `get_tool_table`, `list_tool_holders`), viewport/selection control
-  (`select_faces`, `select_edges`, `clear_selection`, `set_view`, `capture_viewport` returning a PNG
-  snapshot without changing the on-screen view), tool-table editing (`add_tool`, `update_tool`,
-  [R105]), machining planning (`get_plan`, `set_plan`, `update_plan_info`, `add_operation`,
-  `update_operation`, `remove_operation`, `move_operation`, [R107]), stock and setup editing
-  (`set_stock`, [R196]; `get_setups`, `set_setup`, `set_origin`, `remove_setup`, [R112]), operation verification
-  (`simulate_operations`, [R123]) and model edits (`get_model_edits`, `edit_model`, [R256]). Selection tools immediately highlight the 1-based B-rep
+  `measure_distance`, `get_machine_context`, `get_tool_table`, `list_tool_holders`),
+  viewport/selection control (`select_faces`, `select_edges`, `clear_selection`, `set_view`,
+  `capture_viewport` returning a PNG snapshot without changing the on-screen view), tool-table
+  editing (`add_tool`, `update_tool`, [R105]), machining planning (`get_plan`, `set_plan`,
+  `update_plan_info`, `add_operation`, `update_operation`, `remove_operation`, `move_operation`,
+  [R107]), stock and setup editing (`set_stock`, [R196]; `get_setups`, `set_setup`, `set_origin`,
+  `remove_setup`, [R112]), operation verification (`simulate_operations`, [R123]) and model edits
+  (`get_model_edits`, `edit_model`, [R256]). Selection tools immediately highlight the 1-based B-rep
   faces/edges in [U63] and sync [U64].
   - [E39] ([R101]): asking the agent to select the curved face or circular edges of
     `rounded-cube.step` calls `list_faces`/`list_edges` then `select_faces`/`select_edges` and
@@ -197,10 +198,10 @@
     `Add T1: 6mm ball 2FL`; tapping `Apply` sends `$T1=6mm ball 2FL,0` (and saves any structured
     parameters to `tools.json`) and the agent receives `{ status: "applied", number: 1 }`; tapping
     `Cancel` sends nothing and returns `{ status: "cancelled" }`.
-- [R263] The CAM assistant's tool tools ([R104], [R105]) include `stickoutMm` and
-  `holderId` on `get_tool_table`, `add_tool` and `update_tool`, and expose `list_tool_holders`
-  (returning predefined and custom holder profiles from [R258]) so the assistant can inspect holder
-  clearances and resolve holder collisions ([R262]).
+- [R263] The CAM assistant's tool tools ([R104], [R105]) include `stickoutMm` and `holderId` on
+  `get_tool_table`, `add_tool` and `update_tool`, and expose `list_tool_holders` (returning
+  predefined and custom holder profiles from [R258]) so the assistant can inspect holder clearances
+  and resolve holder collisions ([R262]).
   - [E214] ([R263]): `list_tool_holders` returns the predefined presets (`ER16`, `ER32`, `TG100`,
     Weldon, drill chucks) and any custom holders; `update_tool` accepts `stickoutMm: 28` and
     `holderId: "er16"`.
@@ -235,19 +236,22 @@
 - [R106] {camPlan} is an ordered list of operations, each with a unique id, name, type (`face`,
   `adaptive`, `pocket`, `contour`, `slot`, `bore`, `drill`, `spot_drill`, `tap`, `ream`, `chamfer`,
   `fillet`, `thread_mill`, `engrave`, `surface_3d`, `other`), setup (one of the plan's setups,
-  [R109]; a new operation must name it when the plan has more than one, else it defaults to the
-  only one, [R196]), tool, target face and edge ids, and optional depth, stepdown, stepover
-  (`1`–`100%`), stock to leave, verification tolerance (`toleranceMm`, `0.001`–`5 mm`, default
-  `0.02`, [R126]), chamfer width and extra depth (`chamfer`, [R131]), drill / spot drill start height
-  (`startZ`, work Z, [R230]), spindle speed and feed (stored in mm and mm/min). The tool is either a used slot of {tools} (`T<n>`: name, diameter and type from
-  the table) or a tool the table lacks (a description such as `3mm drill`, flagged `missing`). Other
-  operations remain stubs ([X8]); the supported operation types generate FluidNC G-code
-  ([R115]–[R118], [R121], [R131], [R159]).
+  [R109]; a new operation must name it when the plan has more than one, else it defaults to the only
+  one, [R196]), tool, target face and edge ids, and optional depth, stepdown, stepover (`1`–`100%`),
+  stock to leave, verification tolerance (`toleranceMm`, `0.001`–`5 mm`, default `0.02`, [R126]),
+  chamfer width and extra depth (`chamfer`, [R131]), drill / spot drill start height (`startZ`, work
+  Z, [R230]), spindle speed and feed (stored in mm and mm/min). Each operation's tool is a
+  model-local cutter defined by cutting geometry only (name, `type`, `diameterMm`, optional
+  `fluteLengthMm`, `shankDiameterMm`, `cornerRadiusMm`, `flutes`, `tipAngleDeg`, `taperAngleDeg`,
+  `material`; no holder, stickout, or zeroing), dynamically bound to a matching slot of {tools}
+  (`T<n>`) or flagged `missing` when no global slot matches ([R139], [R268]). Other operations
+  remain stubs ([X8]); the supported operation types generate FluidNC G-code ([R115]–[R118], [R121],
+  [R131], [R159]).
 - [R107] The plan tools edit {camPlan} without confirmation (it does not touch the machine):
   `get_plan`; `set_plan` (replaces the whole plan's operations in one call, keeping the stock and
   setups); `update_plan_info` (name, material, free-text stock note, notes; a `stock` argument is
-  refused, pointing to `set_stock`); `add_operation` (at an optional 1-based position, default the end);
-  `update_operation`; `remove_operation`; `move_operation` (to a 1-based position). Before an
+  refused, pointing to `set_stock`); `add_operation` (at an optional 1-based position, default the
+  end); `update_operation`; `remove_operation`; `move_operation` (to a 1-based position). Before an
   operation is stored, `toolNumber` must name a used slot (the table is read first, [R104]), face
   and edge ids must exist in the loaded model, and numbers must be in range; otherwise the call
   returns `{ error }` and the plan is unchanged (`set_plan` is all or nothing). A plan needs a
@@ -264,20 +268,24 @@
   cached per operation — keyed with preceding same-setup operations when rest machining is on so
   editing an earlier op invalidates later cards — from Verify/Simulate/Generate/cache results and
   estimated sequentially per setup in the background via the native TS/WASM engine [R159] when
-  missing) on row 1, `Tool` full width on row 2, then fixed semantic pairs in order — `Spindle` |
-  `Feed`, `Depth` | `Stepdown` (or `Depth` | `Peck` for drill, `Chamfer` | `Extra depth` for
-  chamfer), `Start` full width (drill / spot drill `startZ` as `Z<z>`, e.g. `Z-5.70 mm`, only when
-  set, [R230]), op-specific geometry (`Pitch` | `Major Ø`, `Angle` | `Hand`), `Stepover` | `Leave`,
-  `Cut` | `Side`, and optional `Tol` / `Retract` / `Rest` / `Feed opt` (`Rest: Off` shown only when
-  `restMachining === false`; default-ON cards omit it; `Feed opt` shows the [R172] target and feed
-  range, e.g. `P75 50–100%`, only when on; rows with neither field are omitted, and agent notes are
-  kept in the plan but not shown, in active units). Cards never list face or edge IDs: tapping a
-  card toggles it in the multi-selection without moving the list's scroll position, and either
-  previews the selected operation(s)' simulated stock ([R119]) or selects the union of their faces
-  and edges in [U63] and frames them. Without operations the list is empty.
+  missing) on row 1, `Tool` full width on row 2 (`T<n> · <table name>` on exact match,
+  `T<n> · <table name> (partial)` in warning style with a diff tooltip on partial match, or
+  `Missing · <description>` when unmatched; when any tool is missing, [U68] shows a compact
+  `#cam-missing-tools` banner with a `Create…` button opening [M62]), then fixed semantic pairs in
+  order — `Spindle` | `Feed`, `Depth` | `Stepdown` (or `Depth` | `Peck` for drill, `Chamfer` |
+  `Extra depth` for chamfer), `Start` full width (drill / spot drill `startZ` as `Z<z>`, e.g.
+  `Z-5.70 mm`, only when set, [R230]), op-specific geometry (`Pitch` | `Major Ø`, `Angle` | `Hand`),
+  `Stepover` | `Leave`, `Cut` | `Side`, and optional `Tol` / `Retract` / `Rest` / `Feed opt`
+  (`Rest: Off` shown only when `restMachining === false`; default-ON cards omit it; `Feed opt` shows
+  the [R172] target and feed range, e.g. `P75 50–100%`, only when on; rows with neither field are
+  omitted, and agent notes are kept in the plan but not shown, in active units). Cards never list
+  face or edge IDs: tapping a card toggles it in the multi-selection without moving the list's
+  scroll position, and either previews the selected operation(s)' simulated stock ([R119]) or
+  selects the union of their faces and edges in [U63] and frames them. Without operations the list
+  is empty.
   - [E45] ([R108]): after [E44], the `Setup 1 (G54)` tab lists `1 Facing` with `Type Face`,
-    `Tool T1 · Reference endmill` and no `Face #6`, card 2 shows `Tool New · 6mm ball 2FL`; tapping
-    card 2 selects face `#3` and the list stays where it was scrolled.
+    `Tool T1 · Reference endmill` and no `Face #6`, card 2 shows `Tool Missing · 6mm ball 2FL`;
+    tapping card 2 selects face `#3` and the list stays where it was scrolled.
   - [E46] ([R108], [R106]): loading another STEP file or tapping `Clear` empties the in-memory plan
     (no operation cards); re-opening the same STEP file restores its saved plan ([R120]).
 - [R102] Otherwise: blank prompts and submissions while a turn is in flight are ignored; calling any
@@ -297,8 +305,8 @@
   - [E47] ([R109]): on `rounded-cube.step` (model `X0..10 Y0..10 Z0..10`) the guess is `box` stock
     along `+Z`, `10 × 10 × 10 mm`, and `Setup 1` `+Z` up, `centre` of `stock top`; top face `#6`
     centroid (`2.5, 5, 10`) is at work `X-2.5 Y0 Z0`. On a `Ø40 × 20 mm` cylinder along `Y` it
-    guesses `cylinder` stock along `+Y` and `Setup 1` `+Y` up, `centre` of `stock top`; with a coaxial
-    `Ø24 mm` through-bore it guesses `tube` stock.
+    guesses `cylinder` stock along `+Y` and `Setup 1` `+Y` up, `centre` of `stock top`; with a
+    coaxial `Ø24 mm` through-bore it guesses `tube` stock.
 - [R113] The stock ([R188]) is a box, a cylinder, or a hollow tube in its own frame: height along
   its axis (a signed model axis; the stock top faces that way), length and width along the other two
   model axes (for axis `Z`: `X` and `Y`). Its auto size is the model's bounding box in that frame
@@ -315,13 +323,13 @@
   a selected planar face, whose outward normal becomes `+Z` and whose plane becomes `Z0`; then a
   rotation about up of `0°`, `90°`, `180°` or `270°`; then an optional free tilt ([R179]). The XY
   origin is a corner (`front-left`, `front-right`, `back-left`, `back-right`) of the placed stock's
-  bounding box ([R189]), an edge centre
-  (`back`, `front`, `left`, `right`: the middle of that stock side; the agent also accepts aliases such as `back-centre`, `centre-back`,
-  `back-middle`, `back-edge`) or `centre` for box stock, and always `centre` for cylinder and tube
-  stock. Z0 is the face plane, else `stock top`, `model top` or `stock bottom`.
-  The work offset follows the setup's position in the plan: Setup 1 `G54`, 2nd `G55` … 6th `G59`;
-  it cannot be chosen, and stored or agent-supplied values are ignored. A 7th setup is refused
-  (`G59` is the last) and removing a setup renumbers the ones after it.
+  bounding box ([R189]), an edge centre (`back`, `front`, `left`, `right`: the middle of that stock
+  side; the agent also accepts aliases such as `back-centre`, `centre-back`, `back-middle`,
+  `back-edge`) or `centre` for box stock, and always `centre` for cylinder and tube stock. Z0 is the
+  face plane, else `stock top`, `model top` or `stock bottom`. The work offset follows the setup's
+  position in the plan: Setup 1 `G54`, 2nd `G55` … 6th `G59`; it cannot be chosen, and stored or
+  agent-supplied values are ignored. A 7th setup is refused (`G59` is the last) and removing a setup
+  renumbers the ones after it.
   - [E48] ([R110]): [E47] with face `#4` (bottom, normal `−Z`) up puts face `#4` and the stock top
     at work `Z0`; face `#6`'s centroid is at work `X-2.5 Y0 Z-10`.
   - [E119] ([R110]): [E47] with origin `back` (or `back-centre`) puts face `#6`'s centroid at work
@@ -334,15 +342,15 @@
   decimal, `−45°`–`45°`, `0` = none) about its X or Y axis (right-hand rule), as on a sine plate: a
   direction `(x, y, z)` of the untilted frame becomes `(x·cos + z·sin, y, −x·sin + z·cos)` for `Y`
   and `(x, y·cos − z·sin, y·sin + z·cos)` for `X`. The shared stock turns with the part ([R189];
-  roughing may cut air), origins, the 3D view ([R111]), work coordinates, both engines' toolpaths, vertical
-  checks (a hole is drillable when its axis is vertical after tilt, [R149]), simulation and
+  roughing may cut air), origins, the 3D view ([R111]), work coordinates, both engines' toolpaths,
+  vertical checks (a hole is drillable when its axis is vertical after tilt, [R149]), simulation and
   gouge/leftover checks all use the tilted frame.
   - [E122] ([R179], [R189]): with tilt `Y 10°` the model direction `(−sin 10°, 0, cos 10°)` (a hole
     axis 10° off `+Z`) becomes work `+Z` and a face with normal `(cos 10°, 0, sin 10°)` (an end face
     slanted 10°) becomes vertical (work `+X`); with tilt `X 10°`, `(0, sin 10°, cos 10°)` becomes
     `+Z`. A `40 × 20 × 10 mm` block turned `−10°` about model Y gets tight auto box stock
-    `41.13 × 20 × 16.79 mm` in model axes; with tilt `Y 10°` that stock, turned, has the bounding box
-    `43.42 × 20 × 23.68 mm`, and the end face centroid is at work `X20 Y0 Z-11.84` (`centre`,
+    `41.13 × 20 × 16.79 mm` in model axes; with tilt `Y 10°` that stock, turned, has the bounding
+    box `43.42 × 20 × 23.68 mm`, and the end face centroid is at work `X20 Y0 Z-11.84` (`centre`,
     `stock top`) or `X41.71 Y10 Z-11.84` (`front-left`).
 - [R180] A tilted program has no `G68`: the tilt is in the toolpath and the operator clamps the part
   at that angle. Orientation reads e.g. `+Z · 90° · tilt Y 10°` (zero rotation and tilt omitted).
@@ -366,12 +374,12 @@
   setup with the stock as placed in it, [R189]); `set_setup` (create or update by name: up axis or
   `upFaceId`, rotation, `tiltAxis` (`X`/`Y`) and `tiltDeg` (`−45`–`45`, the tool description says
   when to use it and that the program has no `G68`), optional origin XY/Z, `holding` ([R207]); no
-  stock parameters, [R196]); `set_origin` (XY corner, edge centre or `centre`, and Z, plus origin references,
-  [R184]); `remove_setup`. Invalid values, unknown IDs, non-planar up faces, a corner or edge-centre
-  origin on cylinder or tube stock, a tilt outside `±45°` or a non-zero `tiltDeg` with no tilt axis,
-  and removing the last setup or one an operation uses return `{ error }` and change nothing. The
-  context summary names the stock, then each setup, its orientation, its origin and its holding
-  when set.
+  stock parameters, [R196]); `set_origin` (XY corner, edge centre or `centre`, and Z, plus origin
+  references, [R184]); `remove_setup`. Invalid values, unknown IDs, non-planar up faces, a corner or
+  edge-centre origin on cylinder or tube stock, a tilt outside `±45°` or a non-zero `tiltDeg` with
+  no tilt axis, and removing the last setup or one an operation uses return `{ error }` and change
+  nothing. The context summary names the stock, then each setup, its orientation, its origin and its
+  holding when set.
   - [E50] ([R112]): `set_setup {name: "Setup 2", upFaceId: 4}` adds [E48]'s setup;
     `set_origin {setup: "Setup 1", xy: "front-left"}` puts face `#6`'s centroid at work
     `X2.5 Y5 Z0`; `remove_setup "Setup 1"` while an operation uses it returns `{ error }`.
@@ -386,68 +394,71 @@
 
 ### Setup origin references
 - [R182] A {CamSetup} may carry `originRefs` (absent = the stock-box origin of [R110]): references
-  to model features, each naming the work axes it fixes, plus an optional `offsetMm` (work X/Y/Z) and
-  a short `reason`. A planar face (any orientation) fixes 1 axis by a constraint along its normal; a
-  cylindrical face (hole/boss axis), a circular edge (its axis) or a straight edge (its line) fix up
-  to 2; a vertex (an edge's `start` or `end`) up to 3. Each axis is fixed at most once; axes no
-  reference fixes keep the stock-box choice (`X0 Y0` from XY, `Z0` from Z or the up face). The origin
-  is the point where all constraints meet in the setup's frame (after rotation and tilt, [R179]),
-  plus the offset; the work axes stay the setup's axes. A combination is rejected, naming the axis,
-  when a reference fixes more axes than it can, an axis is fixed twice, a reference is within `20°`
-  of parallel to an axis it fixes (`Y0 is not fixed: face #1 is within 20° of parallel to the Y
-  axis`), or a constraint is within `20°` of the directions fixed before it (checked `X`, `Y`, `Z` in
-  order: `Z0 is not fixed: face #1 is within 20° of parallel to face #7 (X0)`); unknown IDs and other
+  to model features, each naming the work axes it fixes, plus an optional `offsetMm` (work X/Y/Z)
+  and a short `reason`. A planar face (any orientation) fixes 1 axis by a constraint along its
+  normal; a cylindrical face (hole/boss axis), a circular edge (its axis) or a straight edge (its
+  line) fix up to 2; a vertex (an edge's `start` or `end`) up to 3. Each axis is fixed at most once;
+  axes no reference fixes keep the stock-box choice (`X0 Y0` from XY, `Z0` from Z or the up face).
+  The origin is the point where all constraints meet in the setup's frame (after rotation and tilt,
+  [R179]), plus the offset; the work axes stay the setup's axes. A combination is rejected, naming
+  the axis, when a reference fixes more axes than it can, an axis is fixed twice, a reference is
+  within `20°` of parallel to an axis it fixes
+  (`Y0 is not fixed: face #1 is within 20° of parallel to the Y axis`), or a constraint is within
+  `20°` of the directions fixed before it (checked `X`, `Y`, `Z` in order:
+  `Z0 is not fixed: face #1 is within 20° of parallel to face #7 (X0)`); unknown IDs and other
   surfaces or edges are rejected too.
-  - [E125] ([R182], [R179]): on `rounded-cube.step` with [E47]'s setup, `X0` = face `#7`, `Y0` = face
-    `#2`, `Z0` = face `#6` puts face `#6`'s centroid at work `X2.5 Y5 Z0` (offset `Z-1`: `Z1`);
+  - [E125] ([R182], [R179]): on `rounded-cube.step` with [E47]'s setup, `X0` = face `#7`, `Y0` =
+    face `#2`, `Z0` = face `#6` puts face `#6`'s centroid at work `X2.5 Y5 Z0` (offset `Z-1`: `Z1`);
     `X0 Z0` = face `#3` (the `R5` arc, axis along `Y`) with `Y0` = face `#2` puts it at
     `X-2.5 Y5 Z5`, and with `Y` left to the stock (`centre`) at `X-2.5 Y0 Z5`. With tilt `Y 10°` and
     the three faces, the origin stays at model `(0, 0, 10)` and the centroid is at work
     `X2.462 Y5 Z-0.434`.
-  - [E126] ([R182]): `Y0` = face `#1` (normal `+X`) is rejected with `Y0 is not fixed: face #1 is
-    within 20° of parallel to the Y axis`; with tilt `Y 40°`, `X0` = face `#7` and `Z0` = face `#1`
-    with `Z0 is not fixed: face #1 is within 20° of parallel to face #7 (X0)`; `X0 Y0` = face `#6`
-    (one plane), `X0` twice, face `#99` and a curved face are rejected; nothing changes.
+  - [E126] ([R182]): `Y0` = face `#1` (normal `+X`) is rejected with
+    `Y0 is not fixed: face #1 is within 20° of parallel to the Y axis`; with tilt `Y 40°`, `X0` =
+    face `#7` and `Z0` = face `#1` with
+    `Z0 is not fixed: face #1 is within 20° of parallel to face #7 (X0)`; `X0 Y0` = face `#6` (one
+    plane), `X0` twice, face `#99` and a curved face are rejected; nothing changes.
 - [R183] References are saved with the plan ([R240]) and copied by `Add setup`; a stored set with
   unknown IDs or that does not solve is dropped on load ([R138]), and plans without `originRefs`
   load unchanged. `set_setup` refuses changes that would make the setup's references unsolvable; a
   setup editor edit that does so keeps them, uses the stock-box origin and shows the error in place
   of the description ([R185]). The solved origin drives work coordinates, toolpaths and checks like
   any origin.
-- [R184] The agent sets references with `set_origin`: `refs` (each `{axes: "X"…"XYZ", faceId |
-  edgeId, vertex: "start" | "end"}`; replaces the previous set), `offsetMm` `{x, y, z}`, `reason`,
-  or `clearRefs: true`; validated against the model and [R182] (`{ error }`, nothing changes).
-  `get_setups` returns the references, their one-line description, the probing steps and any
-  error. The tool description and prompt tell the agent to use references for second and later
-  setups (faces and holes an earlier setup cut), to prefer large flat faces and accurate holes, to
-  avoid probing sharp edges and vertices, and to explain its choice in `reason` and its reply.
-  - [E127] ([R184]): `set_origin {setup: "Setup 1", refs: [{axes: "XZ", faceId: 3}, {axes: "Y",
-    faceId: 2}], reason: "arc and front face"}` stores both and `get_setups` reads
-    `X0 Z0: Ø10.00 arc (face #3) · Y0: face #2`; `refs: [{axes: "Y", faceId: 1}]` returns
-    `{ error }` and keeps them; `clearRefs: true` restores `centre, stock top`.
-- [R185] With references, the setup dialog's Work origin section ([U69], [R192]) shows a
-  read-only description
-  (`#cam-origin-refs`, e.g. `X0 Y0: Ø6.50 hole (face #31) · Z0: face #14`, then the offset and
-  reason), numbered probing steps ([R186]) and `Clear references` (`#cam-origin-refs-clear`); it
-  does not clutter the setup header, and the stock-box buttons of referenced axes are disabled.
-  It has no per-axis reference editors. [U63]
-  tints the reference faces and edges magenta, marks the suggested touch points as dots, and draws
-  the triad ([R111]) at the solved origin.
+- [R184] The agent sets references with `set_origin`: `refs` (each
+  `{axes: "X"…"XYZ", faceId | edgeId, vertex: "start" | "end"}`; replaces the previous set),
+  `offsetMm` `{x, y, z}`, `reason`, or `clearRefs: true`; validated against the model and [R182]
+  (`{ error }`, nothing changes). `get_setups` returns the references, their one-line description,
+  the probing steps and any error. The tool description and prompt tell the agent to use references
+  for second and later setups (faces and holes an earlier setup cut), to prefer large flat faces and
+  accurate holes, to avoid probing sharp edges and vertices, and to explain its choice in `reason`
+  and its reply.
+  - [E127] ([R184]):
+    `set_origin {setup: "Setup 1", refs: [{axes: "XZ", faceId: 3}, {axes: "Y", faceId: 2}], reason: "arc and front face"}`
+    stores both and `get_setups` reads `X0 Z0: Ø10.00 arc (face #3) · Y0: face #2`;
+    `refs: [{axes: "Y", faceId: 1}]` returns `{ error }` and keeps them; `clearRefs: true` restores
+    `centre, stock top`.
+- [R185] With references, the setup dialog's Work origin section ([U69], [R192]) shows a read-only
+  description (`#cam-origin-refs`, e.g. `X0 Y0: Ø6.50 hole (face #31) · Z0: face #14`, then the
+  offset and reason), numbered probing steps ([R186]) and `Clear references`
+  (`#cam-origin-refs-clear`); it does not clutter the setup header, and the stock-box buttons of
+  referenced axes are disabled. It has no per-axis reference editors. [U63] tints the reference
+  faces and edges magenta, marks the suggested touch points as dots, and draws the triad ([R111]) at
+  the solved origin.
   - [E128] ([R185]): after [E127], the card reads `X0 Z0: Ø10.00 arc (face #3) · Y0: face #2`, lists
     `1. Ø10.00 arc (face #3): 4 touches (OD)` and `2. Face #2: 1 touch`, and `Clear references`
     restores the stock-box origin and removes the line.
 
 ### CAM job: shared stock, setups and operations
 - [R188] A {camPlan} has one stock, in model coordinates, shared by all setups: a box aligned with
-  the model axes, or a cylinder or tube along a model axis (`axis`, a signed model axis the stock top
-  faces; the [R109] guess). Its size follows [R113]. Setups carry no stock. Every generation request
-  carries the stock solid (its frame, bounds and diameters in model coordinates), so changing the
-  stock changes every setup's cache keys and invalidates their toolpaths, verdicts, previews and
-  times ([R133]).
+  the model axes, or a cylinder or tube along a model axis (`axis`, a signed model axis the stock
+  top faces; the [R109] guess). Its size follows [R113]. Setups carry no stock. Every generation
+  request carries the stock solid (its frame, bounds and diameters in model coordinates), so
+  changing the stock changes every setup's cache keys and invalidates their toolpaths, verdicts,
+  previews and times ([R133]).
   - [E135] ([R188], [R189], [R133]): on [E47] with a face op in Setup 1 (`+Z`) and one in Setup 2
-    (`+X` up), the requests' `workStockBounds` are the placed stock's bounding boxes and each carries
-    the same `stock` solid; a top margin of `1` changes both setups' keys, and so does a tube bore
-    change while the tube lies on its side in Setup 2 (its bounds unchanged).
+    (`+X` up), the requests' `workStockBounds` are the placed stock's bounding boxes and each
+    carries the same `stock` solid; a top margin of `1` changes both setups' keys, and so does a
+    tube bore change while the tube lies on its side in Setup 2 (its bounds unchanged).
 - [R189] A setup is a rigid transform from model to work coordinates whose axes are the machine's
   (`+X` right, `+Y` away from the operator, `+Z` up): the orientation of [R110] and [R179] (or the
   agent's), and the origin of [R110] or [R182]. It places the shared stock: the same solid turned,
@@ -488,13 +499,14 @@
     `8000 − 134 mm³` and removes only the second slot; Setup 3 starts from `8000 − 268 mm³` with
     both slots `2 mm` deep in its top surface. With a `Ø6` ball slot (height grid) Setup 2 starts
     without it and the same slot again removes less than a tenth of it.
-  - [E138] ([R190], [R201]): asking for Setup 3's starting solid twice at once simulates Setup 1 then
-    Setup 2 once each, with progress `Simulating Setup 1 for the starting stock of Setup 3…` then
-    `Simulating Setup 2 …`; asking again (or for Setup 2) simulates nothing; editing Setup 2's
-    operation re-keys Setup 3 and re-simulates only Setup 2; a stock margin change re-simulates both.
-  - [E139] ([R190], [M28]): when Setup 1's program cannot be generated, Setups 2 and 3 start from the
-    full `8000 mm³` stock and Setup 2's preview tooltip starts with `Starting from full stock: Setup 1
-    could not be simulated`.
+  - [E138] ([R190], [R201]): asking for Setup 3's starting solid twice at once simulates Setup 1
+    then Setup 2 once each, with progress `Simulating Setup 1 for the starting stock of Setup 3…`
+    then `Simulating Setup 2 …`; asking again (or for Setup 2) simulates nothing; editing Setup 2's
+    operation re-keys Setup 3 and re-simulates only Setup 2; a stock margin change re-simulates
+    both.
+  - [E139] ([R190], [M28]): when Setup 1's program cannot be generated, Setups 2 and 3 start from
+    the full `8000 mm³` stock and Setup 2's preview tooltip starts with
+    `Starting from full stock: Setup 1 could not be simulated`.
 - [R198] A setup's simulation starts from its starting solid placed in its frame: stock box = the
   solid's bounding box within the placed stock's (round stock keeps its outline), carrying the
   starting solid mesh (`startMesh`) along with its top/bottom surface grids (`startTop`,
@@ -507,9 +519,10 @@
   - [E136] ([R198], [R189]): on a `40 × 20 × 10 mm` block with a tight box stock, Setup 1 tilted
     `Y 10°` starts from the turned `8000 mm³` block: stock box `41.13 × 20 × 16.79 mm`, its top
     surface `6 mm` or more lower at both ends than at its highest edge; a raster `1 mm` below the
-    stock top removes only the block's highest edge (under `165 mm³`, not a `1 mm` layer of the box).
-- [R209] Starting-solid height-grid columns ([R198]): per grid point, from the solid's lowest to
-  its highest point on that vertical line (a tilted bottom or overhang underside bounds it; gaps
+    stock top removes only the block's highest edge (under `165 mm³`, not a `1 mm` layer of the
+    box).
+- [R209] Starting-solid height-grid columns ([R198]): per grid point, from the solid's lowest to its
+  highest point on that vertical line (a tilted bottom or overhang underside bounds it; gaps
   between, e.g. a sideways hole, count as present in the single-surface height grid, whereas Dexel
   playback slices `startMesh` into multi-interval columns per [R155]; points just outside the
   outline take their neighbours' highest top and lowest bottom). Cuts below a bottom remove nothing
@@ -518,25 +531,25 @@
   - [E148] ([R209], [R198], [R158]): on the tilted block of [E136], the bottoms rise with the turned
     block (one end at the stock box bottom, over `6 mm` higher at the other); the Dexel playback
     starts with `8000 mm³` (not columns down to the box bottom); a raster `1 mm` above the box
-    bottom leaves under `100 mm³` in the height grid, which counts `8000 mm³` start material;
-    uncut, its mesh within `5 mm` of the block's higher end stays over `5 mm` above the box bottom.
-- [R200] A setup that does not start from the plain placed stock sends its generation requests
-  with `startKey` (the earlier setups' key, [R201]) and the starting solid in work coordinates, and
+    bottom leaves under `100 mm³` in the height grid, which counts `8000 mm³` start material; uncut,
+    its mesh within `5 mm` of the block's higher end stays over `5 mm` above the box bottom.
+- [R200] A setup that does not start from the plain placed stock sends its generation requests with
+  `startKey` (the earlier setups' key, [R201]) and the starting solid in work coordinates, and
   `workStockBounds` is the solid's bounding box: generation starts cutting at its top (air-cut
   avoidance). The native engine ([R159]) records the space outside the solid as cleared before the
-  first operation, so rest machining skips it (per Z interval between the solid's vertex heights,
-  at most `160`, the region outside its cross-sections at both ends, kept `0.03 mm` inside the
-  interval so a height on a level boundary counts as material), and its leftover check ([R126])
-  ends each ray where it leaves the solid.
-  Failure: a starting solid that is not a valid closed solid seeds nothing (rest machining then
-  sees only the bounds).
+  first operation, so rest machining skips it (per Z interval between the solid's vertex heights, at
+  most `160`, the region outside its cross-sections at both ends, kept `0.03 mm` inside the interval
+  so a height on a level boundary counts as material), and its leftover check ([R126]) ends each ray
+  where it leaves the solid.
+  Failure: a starting solid that is not a valid closed solid seeds nothing (rest machining then sees
+  only the bounds).
   - [E140] ([R200]): Setup 1 faces `1 mm` off a `40 × 20 × 11 mm` stock in two `0.5 mm` passes; a
     second `+Z` setup facing the same top starts at its faced top (stock top `−1` in its frame) and
     makes no pass above it, where from the full stock it would repeat both passes in the air.
 - [R210] With a starting solid ([R200]), a native contour ([R159]) with a depth reference (its
-  edges' or faces' top, with `depthMm`) steps its passes from that reference, `stepdown` apart
-  down to the depth (smaller last step), not from the solid's bounding-box top; levels at or above
-  the solid's highest point within the tool radius of its passes are dropped (sampled `0.25 mm`).
+  edges' or faces' top, with `depthMm`) steps its passes from that reference, `stepdown` apart down
+  to the depth (smaller last step), not from the solid's bounding-box top; levels at or above the
+  solid's highest point within the tool radius of its passes are dropped (sampled `0.25 mm`).
   - [E149] ([R210]): a `40 × 20 × 10 mm` block whose end slants `10°`, tilted so it is vertical (its
     top edge over `5 mm` below the turned stock top): a contour on that edge, depth `9`, stepdown
     `4.5` cuts `4.5` and `9 mm` below the edge (2 passes, not 3); depth = stepdown = the face's
@@ -547,9 +560,9 @@
   the post keeps a straight-down rapid below the stock top only when it stops `2 mm` or more above
   that material. A rapid below the stock top warns as a cut ([R119]) only where it meets the solid
   (layers) or removes material (height grid). A plain start keeps the usual clearance and warnings.
-  - [E150] ([R211]): on the block of [E149] each of the 3 plunges starts below the stock top and `2 mm`
-    or more above the block within `4.5 mm` of its entry, with no rapid warning in the layers or the
-    height grid; on an untilted block a contour still feeds from `1 mm` above the stock top.
+  - [E150] ([R211]): on the block of [E149] each of the 3 plunges starts below the stock top and
+    `2 mm` or more above the block within `4.5 mm` of its entry, with no rapid warning in the layers
+    or the height grid; on an untilted block a contour still feeds from `1 mm` above the stock top.
     (Session: fed from `Z7.30`; now from `Z2.73`, `2 mm` above the stock edge near the entry.)
 - [R201] A setup's request keys ([R119], [R133]) include the key of the earlier setups it starts
   from (none for the first setup or when no earlier setup has operations), so its cached previews,
@@ -560,66 +573,66 @@
   or by `Edit…` `#cam-setup-holding-edit` in [U69]):
   - `vise` with optional `preset` (`kurt-4`: Kurt 4" vise `101.6 × 15.88 mm` jaws, `31.75 mm` plate
     height, `73 mm` body height, `115 mm` max opening; `kurt-6`: Kurt 6" vise `152.4 × 18.4 mm`
-    jaws, `44.45 mm` plate height, `88 mm` body height, `228 mm` max opening; or `custom` /
-    absent), two clamped faces (planar model face ids, or sides of the placed stock in the setup's
-    work frame `stock:+X`, `stock:-X`, `stock:+Y`, `stock:-Y`), the jaw height `jawHeightMm`, and
-    optional `jawWidthMm` (along the faces; Kurt presets default to their preset jaw width),
-    `jawDepthMm` (drawing only, default `10` or the Kurt preset thickness), and `jawOffsetMm`
-    (lateral shift of the part along the canonical jaw-tangent axis — `+X` for `±Y` jaws, `+Y` for
-    `±X` jaws — relative to the vise center, default `0` = centered; positive shifts the part
-    toward `+X`/`+Y` so the jaws sit `−jawOffsetMm` toward `−X`/`−Y` and the `+X`/`+Y` end can
-    overhang the jaws; requires a known jaw width or Kurt preset);
+    jaws, `44.45 mm` plate height, `88 mm` body height, `228 mm` max opening; or `custom` / absent),
+    two clamped faces (planar model face ids, or sides of the placed stock in the setup's work frame
+    `stock:+X`, `stock:-X`, `stock:+Y`, `stock:-Y`), the jaw height `jawHeightMm`, and optional
+    `jawWidthMm` (along the faces; Kurt presets default to their preset jaw width), `jawDepthMm`
+    (drawing only, default `10` or the Kurt preset thickness), and `jawOffsetMm` (lateral shift of
+    the part along the canonical jaw-tangent axis — `+X` for `±Y` jaws, `+Y` for `±X` jaws —
+    relative to the vise center, default `0` = centered; positive shifts the part toward `+X`/`+Y`
+    so the jaws sit `−jawOffsetMm` toward `−X`/`−Y` and the `+X`/`+Y` end can overhang the jaws;
+    requires a known jaw width or Kurt preset);
   - `chuck` (3-jaw for round/tube stock, or 4-jaw for round or square/rectangular stock) with
     `jawCount` (`3` or `4`), `chuckDiameterMm` (default `100`), `jawHeightMm`, and optional
-    `jawWidthMm`, `jawDepthMm`, `gripDiameterMm` (defaults to the upright round stock's diameter,
-    or the placed stock's XY span) and `angleOffsetDeg` (default `0`);
-  - or `other` with a note.
-  The jaw top is `jawHeightMm` above the bottom of the setup's starting stock ([R190]): its
-  bounding box in work coordinates as sent with the request (the placed stock's in [U63] until the
-  starting solid is drawn). Below the jaw top, for a vise the half-space outside each clamped face
-  (within `jawWidthMm`/2 either side of the vise center `stockCenterT − jawOffsetMm` along the jaw
-  tangent when a jaw width is known, so an overhanging end clears the keep-out while the clamped
-  portion stays protected) is keep-out; for a chuck, the 3 (0°/120°/240°) or 4 (0°/90°/180°/270°)
-  radial jaw blocks from `gripDiameterMm`/2 out to the chuck OD (below the jaw top) plus the
-  cylindrical chuck body of radius `chuckDiameterMm`/2 below the stock bottom are keep-out.
-  [U90] provides fixture selection (`None`, `Kurt 4"`, `Kurt 6"`, `Custom vise`, `3-jaw chuck`,
-  `4-jaw chuck`), vise controls (clamp sides `±Y`/`±X`, preserving agent-chosen model-face clamps
-  as an active option; grip height, jaw width and jaw thickness in active units; and, when jaw
-  width is known, a `Position in jaws` row with `Left`/`Center`/`Right` for `±Y` jaws or
-  `Front`/`Center`/`Back` for `±X` jaws aligning the part flush with either jaw edge `±(jawW −
-  stockSpan)/2` or centered `0`, plus a unit-aware `Part offset` `#cam-holding-jaw-offset` input
-  that also allows overhanging past the jaw edge), chuck controls (`80`/`100`/`125`/`160 mm`
-  presets in active units, chuck Ø, grip height and jaw width), and inline validation
-  (`#cam-holding-error`). The setup header shows the holding ([R192]); [U63] keeps the active
-  setup's work frame while [U90] is open (not model coordinates) and draws the fixture live in the
-  setup view and while [U90] is open (not under `Inspect` or the Stock dialog) inside `cam-setup-jaws` without
-  expanding camera framing: custom vises as two translucent grey jaw blocks, Kurt 4"/6" vises with
-  steel jaw plates, Kurt blue-grey housings, vise bed and parallel bars when `jawHeightMm` is below
-  the plate height (all shifted by `−jawOffsetMm` along the jaw tangent to match the keep-out), and
-  chucks as a metallic-grey hollow chuck body below the stock bottom with 3 or 4 radial stepped
-  jaws. The plan stores the holding with its setup ([R120]); `Add setup` copies it ([R194]).
+    `jawWidthMm`, `jawDepthMm`, `gripDiameterMm` (defaults to the upright round stock's diameter, or
+    the placed stock's XY span) and `angleOffsetDeg` (default `0`);
+  - or `other` with a note. The jaw top is `jawHeightMm` above the bottom of the setup's starting
+    stock ([R190]): its bounding box in work coordinates as sent with the request (the placed
+    stock's in [U63] until the starting solid is drawn). Below the jaw top, for a vise the
+    half-space outside each clamped face (within `jawWidthMm`/2 either side of the vise center
+    `stockCenterT − jawOffsetMm` along the jaw tangent when a jaw width is known, so an overhanging
+    end clears the keep-out while the clamped portion stays protected) is keep-out; for a chuck, the
+    3 (0°/120°/240°) or 4 (0°/90°/180°/270°) radial jaw blocks from `gripDiameterMm`/2 out to the
+    chuck OD (below the jaw top) plus the cylindrical chuck body of radius `chuckDiameterMm`/2 below
+    the stock bottom are keep-out. [U90] provides fixture selection (`None`, `Kurt 4"`, `Kurt 6"`,
+    `Custom vise`, `3-jaw chuck`, `4-jaw chuck`), vise controls (clamp sides `±Y`/`±X`, preserving
+    agent-chosen model-face clamps as an active option; grip height, jaw width and jaw thickness in
+    active units; and, when jaw width is known, a `Position in jaws` row with
+    `Left`/`Center`/`Right` for `±Y` jaws or `Front`/`Center`/`Back` for `±X` jaws aligning the part
+    flush with either jaw edge `±(jawW − stockSpan)/2` or centered `0`, plus a unit-aware
+    `Part offset` `#cam-holding-jaw-offset` input that also allows overhanging past the jaw edge),
+    chuck controls (`80`/`100`/`125`/`160 mm` presets in active units, chuck Ø, grip height and jaw
+    width), and inline validation (`#cam-holding-error`). The setup header shows the holding
+    ([R192]); [U63] keeps the active setup's work frame while [U90] is open (not model coordinates)
+    and draws the fixture live in the setup view and while [U90] is open (not under `Inspect` or the
+    Stock dialog) inside `cam-setup-jaws` without expanding camera framing: custom vises as two
+    translucent grey jaw blocks, Kurt 4"/6" vises with steel jaw plates, Kurt blue-grey housings,
+    vise bed and parallel bars when `jawHeightMm` is below the plate height (all shifted by
+    `−jawOffsetMm` along the jaw tangent to match the keep-out), and chucks as a metallic-grey
+    hollow chuck body below the stock bottom with 3 or 4 radial stepped jaws. The plan stores the
+    holding with its setup ([R120]); `Add setup` copies it ([R194]).
   - [E145] ([R191], [R192], [U63], [U90]): on `rounded-cube.step` the agent's
-    `set_setup {name: "Setup 1", holding: {kind: "vise", clampFaces: ["<−X face>", "<+X face>"],
-    jawHeightMm: 4}}` updates the `Setup` button's tooltip (`+Z · centre, stock top · Vise on faces
-    #a/#b, jaws 4 mm`) and the expanded editor's `Holding: Vise on faces #a/#b, jaws 4 mm` with
-    `Edit…` (opening [U90]);
-    [U63] draws two jaw blocks from `Z-10` to `Z-6`; `Inspect` draws none; tapping `+X` up in the
-    orientation editor clears the holding (the faces are no longer vertical).
+    `set_setup {name: "Setup 1", holding: {kind: "vise", clampFaces: ["<−X face>", "<+X face>"], jawHeightMm: 4}}`
+    updates the `Setup` button's tooltip (`+Z · centre, stock top · Vise on faces #a/#b, jaws 4 mm`)
+    and the expanded editor's `Holding: Vise on faces #a/#b, jaws 4 mm` with `Edit…` (opening
+    [U90]); [U63] draws two jaw blocks from `Z-10` to `Z-6`; `Inspect` draws none; tapping `+X` up
+    in the orientation editor clears the holding (the faces are no longer vertical).
   - [E215] ([R191], [R192], [R207], [R208], [U90], [M57], [M58]): clicking `#cam-setup-workholding`
     (next to `#cam-plan-generate`) or `#cam-setup-holding-edit` opens `#cam-workholding-dialog`
     (`Workholding — Setup 1`) while keeping [U63] in the active setup's work frame; selecting
-    `Kurt 4"` (`101.6 × 15.88 mm`), `Kurt 6"` (`152.4 × 18.4 mm`), `3-jaw chuck` (`3-jaw Ø100 mm
-    chuck, jaws …`) or `4-jaw chuck` updates the active setup's holding, saves and round-trips
-    through storage, draws the Kurt vise (jaw plates, housings, bed, parallels) or hollow chuck body
-    with 3/4 radial jaws live in [U63], and rejects toolpaths or tool holders entering the chuck
-    jaws or chuck body with [M57] / [M58].
+    `Kurt 4"` (`101.6 × 15.88 mm`), `Kurt 6"` (`152.4 × 18.4 mm`), `3-jaw chuck`
+    (`3-jaw Ø100 mm chuck, jaws …`) or `4-jaw chuck` updates the active setup's holding, saves and
+    round-trips through storage, draws the Kurt vise (jaw plates, housings, bed, parallels) or
+    hollow chuck body with 3/4 radial jaws live in [U63], and rejects toolpaths or tool holders
+    entering the chuck jaws or chuck body with [M57] / [M58].
   - [E216] ([R191], [R207], [R208], [U90], [M29]): an `80 × 30 × 20 mm` block centered in a Kurt 4"
     vise (`±Y` jaws, width `101.6 mm`, grip `10 mm`) refuses a full-depth contour along its `+X` end
     with [M29]; shifting the part laterally with `jawOffsetMm: 35` (so the `+X` end overhangs past
-    the right jaw edge at `X = +15.8 mm`, header reads `Kurt 4" vise on stock −Y/+Y, jaws 10 mm,
-    offset +35 mm`) lets the `+X` end contour clear with 0 collision while a contour on the still-
-    clamped `−X` end continues to refuse with [M29]; an offset exceeding `(jawW + stockSpan)/2 −
-    min(5, stockSpan/2)` or without a jaw width is rejected.
+    the right jaw edge at `X = +15.8 mm`, header reads
+    `Kurt 4" vise on stock −Y/+Y, jaws 10 mm, offset +35 mm`) lets the `+X` end contour clear with 0
+    collision while a contour on the still- clamped `−X` end continues to refuse with [M29]; an
+    offset exceeding `(jawW + stockSpan)/2 − min(5, stockSpan/2)` or without a jaw width is
+    rejected.
 - [R207] `set_setup` takes `holding` (`{kind: "none"}` or `null` clears it) and validates it against
   the setup as changed: for a vise, clamp faces exist and are planar, their normals are horizontal
   in the setup's frame and anti-parallel within `1°`, they face away from each other, any Kurt
@@ -629,8 +642,8 @@
   (`|jawOffsetMm| <= (effWidth + stockSpan) / 2 − minOverlap`); for a chuck, `jawCount` is `3` or
   `4`, `chuckDiameterMm > 0`, `0 < gripDiameterMm < chuckDiameterMm`, and `0 < jawHeightMm <` the
   part's height in the setup; otherwise `{ error }` and nothing changes. A `set_setup` orientation
-  change that the stored holding no longer fits is refused unless a new `holding` comes with it;
-  the same change in the orientation editor ([R114]) clears the holding. `get_setups` reports the
+  change that the stored holding no longer fits is refused unless a new `holding` comes with it; the
+  same change in the orientation editor ([R114]) clears the holding. `get_setups` reports the
   holding (including `jawOffsetMm` when non-zero, `summary`, the jaw top's work Z and the keep-out
   rule), `get_plan` and the context summary its header text. Loading drops a malformed holding or
   one the setup no longer fits.
@@ -654,10 +667,10 @@
     `Z-5`): an outside contour of the four walls with a `6 mm` flat endmill to the bottom is refused
     with `Outline: Toolpath enters the vise jaws in Setup 1`; the same contour with `depthMm: 4`
     generates, and so does the full-depth one without a holding.
-- [R192] [U86] shows one tab per setup in plan order, labelled with its name only
-  (`Setup 2`; from four setups `S2`; the tooltip adds the work offset, `Setup 2 (G55)`; tabs that do not fit
-  scroll sideways), then `Inspect`, always in view; the active setup's tab is selected by default. A
-  setup tab lists that setup's operation cards ([R108]) under a borderless header `#cam-setup-header`
+- [R192] [U86] shows one tab per setup in plan order, labelled with its name only (`Setup 2`; from
+  four setups `S2`; the tooltip adds the work offset, `Setup 2 (G55)`; tabs that do not fit scroll
+  sideways), then `Inspect`, always in view; the active setup's tab is selected by default. A setup
+  tab lists that setup's operation cards ([R108]) under a borderless header `#cam-setup-header`
   showing only its three-button action row (no box, no `G5x` badge, no inline summary text, and no
   always-visible reference block): `Setup` (`#cam-setup-summary`, whose tooltip carries the full
   summary — work offset, orientation, origin, holding, [R191]), `Workholding`
@@ -669,13 +682,12 @@
 - [R204] The agent dock ([U66]) is shown under the tab content on every sub-tab of [U86], including
   `Inspect`. Tabs follow the plan: a setup the agent adds or removes adds or removes its tab, and a
   setup the agent creates or edits becomes the active one (the shown sub-tab stays).
-  - [E142] ([R192], [R204], [R193], [R194]): on [E47] the tabs are `Setup 1` and `Inspect`,
-    the borderless header shows only the `Setup`, `Workholding`, and `Post` buttons (`Setup`'s
-    tooltip reads `Setup 1 (G54) · +Z · centre, stock top · Holding: not set`, tapping `Setup` opens
-    `#cam-setup-dialog`);
-    `set_setup {name: "Setup 2", upAxis: "+X"}` adds `Setup 2` (selected; the view stays in
-    model coordinates under `Inspect`); tapping its tab draws the model with model `+X` up;
-    `remove_setup "Setup 2"` removes the tab; with six setups the tabs read `S1` … `S6`.
+  - [E142] ([R192], [R204], [R193], [R194]): on [E47] the tabs are `Setup 1` and `Inspect`, the
+    borderless header shows only the `Setup`, `Workholding`, and `Post` buttons (`Setup`'s tooltip
+    reads `Setup 1 (G54) · +Z · centre, stock top · Holding: not set`, tapping `Setup` opens
+    `#cam-setup-dialog`); `set_setup {name: "Setup 2", upAxis: "+X"}` adds `Setup 2` (selected; the
+    view stays in model coordinates under `Inspect`); tapping its tab draws the model with model
+    `+X` up; `remove_setup "Setup 2"` removes the tab; with six setups the tabs read `S1` … `S6`.
 - [R193] Selecting a setup tab makes it the active setup and draws, in [U63], the model and that
   setup's starting stock ([R206]) moved into the setup's work frame, viewed as on the machine (`+X`
   right, `+Y` away, `+Z` up), with the triad at the work origin; the camera keeps its
@@ -690,15 +702,15 @@
 - [R206] A setup tab draws the shared stock as placed at once; when earlier setups have operations
   ([R190]) its starting solid is computed in the background, `#cam-setup-start` reads
   `Computing the stock the earlier setups leave…` meanwhile, and the solid replaces the placed stock
-  when ready. A fallback keeps the placed stock and shows [M28] there. Results are kept per setup and
-  content key; one that arrives after the tab, plan or model changed is not drawn.
+  when ready. A fallback keeps the placed stock and shows [M28] there. Results are kept per setup
+  and content key; one that arrives after the tab, plan or model changed is not drawn.
   Timing: asynchronous, from the [R201] cache when known.
   Order: earlier setups are computed in tab order ([R190]).
   Overlap: switching tabs leaves a computation running; its result is cached, not drawn.
   Failure: an error keeps the placed stock.
-  - [E144] ([R206], [M28]): with an operation in Setup 1, tapping `Setup 2` draws the placed
-    stock and `Computing…`, then the computed solid; tapping `Setup 1` and back computes nothing new;
-    a stock change re-keys it, and a fallback shows
+  - [E144] ([R206], [M28]): with an operation in Setup 1, tapping `Setup 2` draws the placed stock
+    and `Computing…`, then the computed solid; tapping `Setup 1` and back computes nothing new; a
+    stock change re-keys it, and a fallback shows
     `Starting from full stock: Setup 1 could not be simulated`.
 - [R205] `Simulate`, `Verify` and `Generate G-code` act on the selected setup only ([R116], [R146],
   [R158]); switching to another setup tab or `Inspect` ends a stock preview ([R119]).
@@ -708,8 +720,8 @@
   follow tab order ([R110]).
 - [R195] [U87] `Stock` (`#step-stock`) on the [U63] toolbar (disabled without a model) opens
   `#cam-stock-dialog` with the shared stock controls of [R114] only (`Size`, shape, `Auto` or fixed
-  size, margins; no workholding controls, which are configured per setup in [R191]). Edits apply at once to
-  the shared stock of every setup ([R188]); [U63] draws the model and shared stock in model
+  size, margins; no workholding controls, which are configured per setup in [R191]). Edits apply at
+  once to the shared stock of every setup ([R188]); [U63] draws the model and shared stock in model
   coordinates until `Close` (`#cam-stock-dialog-close`), a backdrop tap or Escape.
   - [E143] ([R195]): on [E47], `Stock` shows `Size 10.00 × 10.00 × 10.00 mm`; a top margin of `1`
     gives `10.00 × 10.00 × 11.00 mm`; after `Close`, a copied setup with `+X` up shows
@@ -717,18 +729,19 @@
 - [R196] The agent plans a job in three stages and reports each in its reply (the prompt says so):
   (1) the stock (`set_stock`: `shape`, `mode`, `axis` (`X`/`Y`/`Z` or signed), margins, fixed
   `lengthMm`/`widthMm`/`diameterMm`/`innerDiameterMm`/`heightMm`; a size implies `fixed`; fields
-  left out keep their values); (2) the setups needed to reach every feature, each with
-  orientation, origin (references for second and later setups, [R184]), holding ([R191], [R207]:
-  every setup, with how to clamp it in the reply: which faces go against the jaws, the jaw height
-  and the parallels needed) and the reason; (3) the operations of each setup. `set_setup` refuses stock parameters
-  naming `set_stock`; `add_operation` and `set_plan` refuse a new operation without `setup` when the
-  plan has more than one setup. `get_plan` and the context summary report the stock; round stock
-  puts every setup's XY origin at `centre`. Any stage can be redone by asking, and later stages are
-  then re-checked.
+  left out keep their values); (2) the setups needed to reach every feature, each with orientation,
+  origin (references for second and later setups, [R184]), holding ([R191], [R207]: every setup,
+  with how to clamp it in the reply: which faces go against the jaws, the jaw height and the
+  parallels needed) and the reason; (3) the operations of each setup. `set_setup` refuses stock
+  parameters naming `set_stock`; `add_operation` and `set_plan` refuse a new operation without
+  `setup` when the plan has more than one setup. `get_plan` and the context summary report the
+  stock; round stock puts every setup's XY origin at `centre`. Any stage can be redone by asking,
+  and later stages are then re-checked.
   - [E134] ([R196], [R188]): `set_stock {shape: "box", marginTopMm: 1}` on [E47] gives `get_plan`
-    stock `box`, axis `+Z`, `10 × 10 × 11 mm` and the context line `Stock (shared by all setups): box
-    along +Z, auto (…), 10 × 10 × 11 mm`; `{lengthMm: 30}` switches to `fixed`; `{shape: "cone"}`,
-    `{axis: "W"}` and `{shape: "tube", diameterMm: 20, innerDiameterMm: 20}` return `{ error }`;
+    stock `box`, axis `+Z`, `10 × 10 × 11 mm` and the context line
+    `Stock (shared by all setups): box along +Z, auto (…), 10 × 10 × 11 mm`; `{lengthMm: 30}`
+    switches to `fixed`; `{shape: "cone"}`, `{axis: "W"}` and
+    `{shape: "tube", diameterMm: 20, innerDiameterMm: 20}` return `{ error }`;
     `set_setup {name: "Setup 2", stockShape: "box"}` returns an error naming `set_stock`; with two
     setups `add_operation` without `setup` returns `setup is required`.
 - [R197] Plans saved with per-setup stock load with Setup 1's stock converted to the shared stock:
@@ -772,16 +785,20 @@
 
 
 ### CAM plan file
-- [R240] Every plan save writes {camPlan} to its plan file ([C7]): `<stem>.touchnc` (the STEP
-  file's name without its extension) in the STEP file's folder of the same source (this computer,
-  SD card or Dropbox), holding the format version, the STEP file name, the model hash and the
-  fingerprints of [R241], the plan with its active setup (setups, stock, origins, holding,
-  operations) and, per tool-table slot the operations use, the slot number, name and every [R122]
-  parameter. The STEP file itself is written only for its model edit block ([R252]).
+- [R240] Every plan save writes {camPlan} to its plan file ([C7]): `<stem>.touchnc` (the STEP file's
+  name without its extension) in the STEP file's folder of the same source (this computer, SD card
+  or Dropbox), holding the format version, the STEP file name, the model hash and the fingerprints
+  of [R241], the plan with its active setup (setups, stock, origins, holding, operations) and, per
+  distinct model tool the operations use, its model-local number (`1`, `2`, …), name and cutting
+  geometry only (`type`, `diameterMm`, `fluteLengthMm`, `shankDiameterMm`, `cornerRadiusMm`,
+  `flutes`, `tipAngleDeg`, `taperAngleDeg`, `material`; never global slot assignments, `holderId`,
+  `stickoutMm`, or Z offsets). The STEP file itself is written only for its model edit block
+  ([R252]).
   Timing: when each source saves ([R140], [R141], [R176]).
   Order: the [R120] session copy is refreshed first.
   Overlap: changes during a write schedule one more; identical content is not written again.
-  Failure: [M22] ([R140], [R141], [R177]); a file changed elsewhere is never replaced ([R243], [R176]).
+  Failure: [M22] ([R140], [R141], [R177]); a file changed elsewhere is never replaced ([R243],
+  [R176]).
   - [E190] ([R240], [C7]): a plan on `/CAM/Body.STEP` whose Op 1 targets faces `#6`, `#5` and edge
     `#2` saves `/CAM/Body.touchnc` with `"format": "touchnc-plan"`, `"version": 1`,
     `"stepFile": "Body.STEP"`, `refs.faces` keys `"5"` and `"6"` and `refs.edges` key `"2"`;
@@ -813,8 +830,8 @@
     opened; the next save writes `Body (conflicted copy).touchnc`, leaves `Body.touchnc` unchanged
     and logs `Body.touchnc changed on disk; CAM plan saved to Body (conflicted copy).touchnc`.
 - [R244] A STEP file with a valid legacy CAM block ([R138]) and no plan file loads the embedded plan
-  and writes `<stem>.touchnc` at the next save it allows ([R140], [R141], [R176]), as if the plan had
-  changed; the STEP file keeps its block.
+  and writes `<stem>.touchnc` at the next save it allows ([R140], [R141], [R176]), as if the plan
+  had changed; the STEP file keeps its block.
   - [E196] ([R244], [R141]): opening SD `/jobs/part.step` with an embedded 2-operation plan and no
     `/jobs/part.touchnc` shows both operations; `Clear` while `Idle` uploads `/jobs/part.touchnc`
     with both and never uploads `part.step`.
@@ -829,9 +846,9 @@
   - [E192] ([R245], [M48]): after the top face (`+Z`, `20 × 20 mm`) of a `10 mm` block moves up
     `0.5 mm` in a re-ordered export, Op 1's top face and top edge follow to their new IDs and the
     log reads `Model changed: 2 references re-matched, 0 need review`.
-  - [E193] ([R245]): a `Ø6.35` hole (cylindrical face and its two circular edges) widened to
-    `Ø6.6` keeps the bore on the widened hole's face and edges, and the setup's origin references
-    on their faces.
+  - [E193] ([R245]): a `Ø6.35` hole (cylindrical face and its two circular edges) widened to `Ø6.6`
+    keeps the bore on the widened hole's face and edges, and the setup's origin references on their
+    faces.
   - [E194] ([R245]): `rounded-cube.step` exported with its faces and edges in reverse order
     re-matches every reference to its renumbered ID, with none to review.
 - [R246] A reference without a confident match is removed from the plan and listed, never dropped
@@ -840,25 +857,26 @@
   ([R183]), drops a vise holding with a lost clamp face and turns a lost up face into the nearest
   model axis. `Generate G-code` is disabled ([M49]) while the active setup or one of its operations
   has references to review; setting them again (targets, origin, holding, up face) clears them.
-  - [E195] ([R246], [M47], [M48]): when the hole of Op 2 `Bore 6.35` (face `#7`, circles `#3`,
-    `#4`) is removed, the log reads `Op 2 "Bore 6.35": face #7 not found in the updated model` (and
-    the same for edges `#3`, `#4`) and `Model changed: 4 references re-matched, 3 need review`; Op 2
+  - [E195] ([R246], [M47], [M48]): when the hole of Op 2 `Bore 6.35` (face `#7`, circles `#3`, `#4`)
+    is removed, the log reads `Op 2 "Bore 6.35": face #7 not found in the updated model` (and the
+    same for edges `#3`, `#4`) and `Model changed: 4 references re-matched, 3 need review`; Op 2
     shows `Review` and Generate is disabled until `update_operation` sets its faces. A hole split
     into two holes `0.5 mm` either side is ambiguous and reviewed the same way.
 - [R247] After a re-match, [M48] is logged, every result computed for the previous model (simulated
-  stock, verification, cycle times, toolpath keys) is dropped, and the re-matched plan is saved
-  back ([R240]) with the loaded model's hash and fingerprints; references to review stay listed in
-  the saved plan.
+  stock, verification, cycle times, toolpath keys) is dropped, and the re-matched plan is saved back
+  ([R240]) with the loaded model's hash and fingerprints; references to review stay listed in the
+  saved plan.
 - [R248] While the plan has references to review, the CAM assistant's context summary ([R112])
-  carries `References to review (not found in the updated model): …` naming each operation or
-  setup and reference, and `get_plan` returns each operation's and setup's `unresolvedRefs`.
+  carries `References to review (not found in the updated model): …` naming each operation or setup
+  and reference, and `get_plan` returns each operation's and setup's `unresolvedRefs`.
   - [E199] ([R248]): after [E195] the summary contains
     `References to review (not found in the updated model): Op 2 "Bore 6.35": face #7; Op 2 "Bore 6.35": edge #3; …`.
 - [R136] (removed 2026-12-20: replaced by [R240])
 - [E72] (removed 2026-12-20: replaced by [E190])
 - [R137] The model identity ignores the CAM block: the [R120] fingerprint and the model that
   toolpaths are generated from use the STEP bytes with every CAM block and the model edit block
-  ([R252]) stripped (edits are applied from the block, [R253]), so saving a plan never changes the model's identity, its generated programs or the [R133] request keys.
+  ([R252]) stripped (edits are applied from the block, [R253]), so saving a plan never changes the
+  model's identity, its generated programs or the [R133] request keys.
   - [E73] ([R137]): `occt-import-js` loads a STEP file with a 100 KB CAM block exactly like the file
     without it (same meshes, face count and size), with the same fingerprint, and a contour plan
     generated from either file gives the same program byte for byte.
@@ -870,24 +888,53 @@
   - [E74] ([R138], [M19]): a block whose JSON is cut short logs
     `Body.STEP: CAM plan in the file is unreadable; ignored.` and the model loads with the guessed
     `Setup 1` and no operations.
-- [R139] Before a loaded plan is shown, each of its tools (plan file or legacy block) is matched
-  with the tool table (read again with `$TT` and `tools.json`): the same geometry in its slot (type,
-  diameter, flute length, shank, corner radius, flutes, tip and taper angles; names and material
-  ignored) is used as is; an empty slot gets the tool ([R105] `add_tool`); a different tool in the
-  slot opens [M20] with `Overwrite T<n>`, `Use T<k>` (the lowest slot that is empty and not used by
-  the plan; its operations are renumbered) and `Skip plan` (the plan is not loaded; the model opens
-  with the guessed `Setup 1` and no operations).
-  Timing: table writes happen only after every conflict is answered; the table is read for at most
-  `4 s`.
-  Order: tool-table writes ([R122], [C2]) precede showing the plan; a renumbered plan is saved back.
-  Overlap: a newer load or `Clear` discards the pending answers; nothing is written while
-  {ProgramLocked}.
-  Failure: an unreadable tool table (no controller) skips matching and writes nothing; the plan
-  still loads.
-  - [E75] ([R139], [M20]): a plan's `T3` `6mm ball 2FL` (`BALL`, `Ø6`) against a table holding
-    `T3` `3mm drill` and empty `T4` asks `Tool conflict`; `Use T4` sends `$T4=6mm ball 2FL,0`,
-    leaves `T3` unchanged and renumbers the plan's `T3` operations to `T4`; `Overwrite T3` sends
-    `$T3=6mm ball 2FL,0`; `Skip plan` writes nothing and shows no operations.
+- [R139] Loading a plan (plan file or legacy block) never modifies, overwrites, or clears the global
+  tool table {tools}. Instead, each model tool is matched geometrically against all non-empty slots
+  `T1`–`T15` of {tools} (refreshed with `$TT` and `tools.json` when connected and not locked, else
+  the cached/offline table): `type` (normalized shape family), `diameterMm` (`±0.001 mm`),
+  `taperAngleDeg` (`±0.01°`) and `tipAngleDeg` (`±0.1°` when both specify it) must match exactly.
+  `FLAT` and `BULL` with `cornerRadiusMm < diameterMm / 2 − 0.001 mm` share the flat-bottom family
+  (a corner-radius difference is a partial match), whereas any tool with
+  `cornerRadiusMm ≥ diameterMm / 2 − 0.001 mm` is treated as `BALL` (and `TAPER_FLAT`/`TAPER_BULL`
+  vs `TAPER_BALL` analogously) and never matches a flat or partial-radius bullnose cutter.
+  Differences in `fluteLengthMm`, `shankDiameterMm`, `cornerRadiusMm`, or `flutes` (when specified
+  by the model) produce a partial match. Among matching slots, ranking prefers exact over partial,
+  fewer differences, global `fluteLengthMm ≥` model flute length over shorter, measured over
+  unmeasured, and the lowest slot number. When any model tool is partially matched or unmatched
+  (`missing`), TouchNC shows [M62] listing partial differences and unmatched tools (with
+  `Create in T<k>` into free slots, adding the tool unmeasured with cutting geometry only via [R105]
+  without touching any other slot, `Tools`, and `Continue`).
+  Timing: when connected, the table is read for at most `4 s`; [M62] appears only when at least one
+  tool is partial or missing.
+  Order: the plan file is read and matched before showing the plan; clicking `Create in T<k>` adds
+  to the free slot and re-binds immediately.
+  Overlap: a newer load or `Clear` discards pending reads/dialogs; `Create in T<k>` is disabled
+  while {ProgramLocked}.
+  Failure: an unreadable controller table falls back to the cached/offline table; a plan with
+  missing tools still loads and can be simulated using its model geometry.
+  - [E75] ([R139], [M62]): a plan's model `T1` (`FLAT Ø6 FL15 3FL`) and model `T2` (`DRILL Ø3`)
+    against a global table holding `T3` (`FLAT Ø6 FL20 4FL`, holder `ER16`) and empty `T1`, `T2`,
+    `T4`: model `T1` partially matches `T3` (diff `flute length 15 vs 20 mm`, `flutes 3 vs 4`) and
+    model `T2` is missing; [M62] opens without writing any `$T` command; clicking `Create in T1`
+    sends `$T1=3mm drill,0` (leaving `T3` and all measured offsets untouched) and re-binds model
+    `T2 → T1`.
+  - [E226] ([R139]): a model `FLAT Ø6` (`R0`) partially matches a global `BULL Ø6 R0.5` (warning on
+    corner radius `0 vs 0.5 mm`), and `BULL Ø6 R0.5` partially matches `BULL Ø6 R1.0`, whereas
+    neither `FLAT Ø6` nor `BULL Ø6 R0.5` matches `BALL Ø6` or `BULL Ø6 R3.0` (`R = D/2` is treated
+    as `BALL`, leaving the model tool `missing`); a `TAPER_FLAT Ø6 5°` does not match
+    `TAPER_FLAT Ø6 3°`.
+- [R268] Model tool bindings stay live: whenever {tools} changes (editing or creating tools on
+  `Tools` online or offline, `Create in T<k>` in [M62], or reconnecting to FluidNC), TouchNC
+  immediately re-matches the loaded plan's immutable model cutting geometry against {tools} without
+  rewriting `<stem>.touchnc`. Bound operations pull their matched global slot's `T<n>`, physical
+  cutting geometry (falling back to the model's unset fields), `holderId` and `stickoutMm` into
+  simulation, verification, holder collision checks ([R262]) and `Post` ([R116]), and update the op
+  cards and `#cam-missing-tools` banner.
+  - [E227] ([R268], [R139]): after loading a plan whose `DRILL Ø3` is `missing` and dismissing
+    [M62], `#cam-missing-tools` appears and `Post` is disabled; adding `T5` (`DRILL Ø3`, holder
+    `ER16`, stickout `30 mm`) on `Tools` immediately re-binds the op card to `T5 · 3mm drill`,
+    clears `#cam-missing-tools`, pulls `ER16` + `30 mm` into simulation/collision checks, and
+    enables `Post` without modifying `<stem>.touchnc`.
 - [R140] In Electron, the plan file of a STEP file opened from this computer (picker or drop; its
   path read in `preload.js` with `webUtils.getPathForFile`) is saved `2 s` after the last plan
   change and when the window closes, through the main process ([C3]): written to a temporary file in
@@ -900,8 +947,8 @@
 - [R141] The plan file of a STEP file opened from the SD card is saved by the [R76] upload only when
   the file is closed (`Clear`, opening another file, quitting Electron) and on `Generate G-code`,
   and only while {machineState} is `Idle`, `Alarm` or `Sleep` (an SD job streams while
-  `Run`/`Hold`): it uploads `<stem>.touchnc.tmp` next to it, then deletes the plan file and
-  renames the upload over it.
+  `Run`/`Hold`): it uploads `<stem>.touchnc.tmp` next to it, then deletes the plan file and renames
+  the upload over it.
   Timing: no message while saving or after a successful save; at Electron quit the upload has at
   most `10 s` before it is abandoned (the plan file stays).
   Order: `Generate G-code` starts generating without waiting for the upload.
@@ -913,17 +960,17 @@
 - [R143] Closing the Electron window first asks the CAM tab to save ([C3]): a pending local or
   Dropbox save is written at once (a Dropbox upload has at most `10 s`) and a pending SD save starts
   when the machine state allows it ([R141]); the window closes when the renderer answers, or after
-  `15 s`. The session copy ([R120]) always holds the latest plan, the original source and paths,
-  and whether an SD or Dropbox save is still pending; a restored session saves to the original plan
+  `15 s`. The session copy ([R120]) always holds the latest plan, the original source and paths, and
+  whether an SD or Dropbox save is still pending; a restored session saves to the original plan
   file, and a pending SD save is written at the next close or generate.
 - [R144] When the plan file cannot be written (a file opened from this device in a plain browser),
   the `Open` menu shows `Download` (`#step-download`), which downloads the current plan as
   `<stem>.touchnc`; the button is hidden for every other source.
 - [R174] Dropbox access uses the user's own Dropbox app (Scoped access, App folder or Full Dropbox,
   [C8] permissions; its App key in `Dropbox App Key`, [U83]) with OAuth 2 PKCE and no redirect URI
-  ([D13]): `Connect Dropbox` in the `Account` row of [U83] opens the authorize page in a new
-  window (Electron: the system browser) and asks for the code Dropbox shows; the code is exchanged
-  for a refresh token stored in `Dropbox Refresh Token` ([R78]). `Disconnect` clears it.
+  ([D13]): `Connect Dropbox` in the `Account` row of [U83] opens the authorize page in a new window
+  (Electron: the system browser) and asks for the code Dropbox shows; the code is exchanged for a
+  refresh token stored in `Dropbox Refresh Token` ([R78]). `Disconnect` clears it.
   Timing: access tokens are refreshed in memory a minute before they expire, never stored.
   Order: the refresh token is stored only after the code exchange succeeds.
   Overlap: concurrent calls share one token refresh; a `401` refreshes once and retries.
@@ -950,34 +997,33 @@
   Order: the upload follows the [R120] session refresh; `Generate G-code` does not wait for it.
   Overlap: changes during an upload schedule one more; identical content is not uploaded again.
   Failure: see [R177].
-  - [E114] ([R176], [M24]): `/CAM/Body.touchnc` is edited on another computer after `Body.STEP`
-    was opened; the next save leaves it unchanged, Dropbox stores
-    `Body (conflicted copy).touchnc`, TouchNC logs
-    `Body.touchnc changed in Dropbox; CAM plan saved to Body (conflicted copy).touchnc` and later
-    saves update the copy; `Body.STEP` is never uploaded.
+  - [E114] ([R176], [M24]): `/CAM/Body.touchnc` is edited on another computer after `Body.STEP` was
+    opened; the next save leaves it unchanged, Dropbox stores `Body (conflicted copy).touchnc`,
+    TouchNC logs `Body.touchnc changed in Dropbox; CAM plan saved to Body (conflicted copy).touchnc`
+    and later saves update the copy; `Body.STEP` is never uploaded.
 - [R177] A failed Dropbox upload (offline, auth, HTTP error) logs [M22] once, keeps the save pending
   and tries again on the next change and every `30 s` while the file is open. A restored session
   ([R120]) with a pending save uploads it `2 s` after loading; without one, a newer rev of the STEP
   file or of the plan file in Dropbox (checked for at most `5 s`) replaces the cached copy, else the
   cached copy is used.
-- [R145] Otherwise: a STEP file without a plan file or legacy block opens with the guessed
-  `Setup 1` and no operations until its plan changes; a comment that does not end right before the
-  final `END-ISO-10303-21;` is not a CAM block; loading a file writes its plan file only when [R139]
-  renumbered its plan, [R244] migrates a legacy plan or [R247] re-matched it; plan files of other
-  STEP files in the folder are never read or written.
+- [R145] Otherwise: a STEP file without a plan file or legacy block opens with the guessed `Setup 1`
+  and no operations until its plan changes; a comment that does not end right before the final
+  `END-ISO-10303-21;` is not a CAM block; loading a file writes its plan file only when [R244]
+  migrates a legacy plan or [R247] re-matched it; plan files of other STEP files in the folder are
+  never read or written.
 
 ### CAM model edits
 - [R250] In `Inspect`, when one planar face is selected, or when one or more selected faces all
-  belong to the same full cylinder (`Hole`/`Boss`, [R178] — either a single 360° face or 2+
-  coaxial faces of the same radius, convexity and overlapping axial span whose union covers 360°,
-  as SolidWorks STEP exports produce), the details card shows `Edit` (`#step-face-edit`). It opens
-  the numpad ([R38]) prefilled with the face's current offset along its outward normal (planar, `0`
-  when not edited; `+` adds material, `−` removes) or its current diameter (cylinder), in active
-  units. `Set` stores the edit ([R251]) under the canonical (lowest) face ID of the group; the
-  original value (offset `0`, the original diameter) removes it. One edit per face or split
-  cylinder; a new value replaces it regardless of which face of the group is selected. Offsets are
-  limited to `±100 mm` and diameters to more than `0` and at most `10000 mm`; other values are
-  refused with [M50].
+  belong to the same full cylinder (`Hole`/`Boss`, [R178] — either a single 360° face or 2+ coaxial
+  faces of the same radius, convexity and overlapping axial span whose union covers 360°, as
+  SolidWorks STEP exports produce), the details card shows `Edit` (`#step-face-edit`). It opens the
+  numpad ([R38]) prefilled with the face's current offset along its outward normal (planar, `0` when
+  not edited; `+` adds material, `−` removes) or its current diameter (cylinder), in active units.
+  `Set` stores the edit ([R251]) under the canonical (lowest) face ID of the group; the original
+  value (offset `0`, the original diameter) removes it. One edit per face or split cylinder; a new
+  value replaces it regardless of which face of the group is selected. Offsets are limited to
+  `±100 mm` and diameters to more than `0` and at most `10000 mm`; other values are refused with
+  [M50].
   Overlap: `Edit` is disabled while {ProgramLocked}, while edits are being applied or a model loads.
   - [E200] ([R250], [R254]): on `plate-hole-boss.step` selecting top face `#3`, tapping `Edit` and
     typing `0.5` makes the model `30.00 × 20.00 × 15.00 mm` with face `#3` at `Z = 10.50`, the badge
@@ -1018,8 +1064,8 @@
   - [E209] ([R250], [R251], [R256]): on `split-cylinders.step` (a block with a curved `R35` side
     wall, a 2-half `Ø6` through hole `#9/#10`, a 2-half `Ø8` boss `#7/#8` and a 3-piece `Ø4` blind
     hole `#11/#12/#13` entering the curved `R35` wall), selecting `#10` alone or `[#9, #10]` shows
-    `Edit`; widening `#9/#10` to `Ø7`, shrinking `#7/#8` to `Ø7`, and growing `#11/#12/#13` to
-    `Ø6` or shrinking it to `Ø3` keep all 15 face IDs and 33 edge IDs with exact volume; growing
+    `Edit`; widening `#9/#10` to `Ø7`, shrinking `#7/#8` to `Ø7`, and growing `#11/#12/#13` to `Ø6`
+    or shrinking it to `Ø3` keep all 15 face IDs and 33 edge IDs with exact volume; growing
     `#11/#12/#13` past the top/bottom faces (`Ø14`) is refused.
 - [R252] The edit list is stored in the STEP file as one comment block right after its last
   `ENDSEC;` ([C7]); no other byte changes and removing the last edit removes the block, so the

@@ -83,11 +83,25 @@ export type OperationType = typeof OPERATION_TYPES[number]['value'];
 
 export const operationTypeLabel = (t: string) => OPERATION_TYPES.find(o => o.value == t)?.label ?? t;
 
-/** The tool an operation uses: a slot of the tool table, or one the table lacks. */
+/** One non-exact geometry difference on a partial global tool match ([R139]). */
+export type ToolDiffField = 'fluteLengthMm' | 'shankDiameterMm' | 'cornerRadiusMm' | 'flutes' | 'tipAngleDeg';
+
+export interface ToolGeometryDiff {
+  field: ToolDiffField
+  modelValue?: number
+  tableValue?: number
+}
+
+/**
+ * The tool an operation uses ([R106], [R139], [R268]): its immutable model-local cutting geometry
+ * plus its live runtime binding to a global tool-table slot (`T1`–`T15`) when matched.
+ */
 export interface PlanTool {
-  /** Tool table slot (1-15), when the tool is in the table. */
+  /** Model-local tool ID (1, 2, ...), independent of the global tool table. */
+  modelNumber?: number
+  /** Global tool-table slot (1-15) currently matched geometrically, when available. */
   number?: number
-  /** The table name, or the description of a missing tool (e.g. "3mm drill"). */
+  /** The model tool's name/description (e.g. "3mm drill"). */
   description: string
   diameterMm?: number
   /** Cutter flute height / thickness in mm (e.g. 4 mm on a "12mm woodruff 4mm" cutter, [R117]). */
@@ -106,12 +120,20 @@ export interface PlanTool {
   taperAngleDeg?: number
   /** Cutter material (e.g. Carbide, HSS, [R122]). */
   material?: string
-  /** Tool stickout from tool tip to holder nose in mm ([R259]). */
+  /** Runtime tool stickout pulled from the matched global slot (never saved in the model, [R259], [R268]). */
   stickoutMm?: number
-  /** Assigned tool holder ID ([R258]). */
+  /** Runtime tool holder ID pulled from the matched global slot (never saved in the model, [R258], [R268]). */
   holderId?: string
-  /** The tool table has no such tool yet. */
+  /** True when no global tool-table slot matches this model tool geometrically ([R139]). */
   missing: boolean
+  /** Live geometric match status against the global tool table ([R139], [R268]). */
+  matchStatus?: 'exact' | 'partial' | 'missing'
+  /** Partial-match geometry differences (flute length, shank, corner radius, flutes; [R139]). */
+  matchDiffs?: ToolGeometryDiff[]
+  /** Matched global tool-table display name (runtime only, [R268]). */
+  boundName?: string
+  /** Matched global tool-table physical parameters (runtime only, [R268]). */
+  boundParams?: ToolParams
 }
 
 export const CONTOUR_SIDES = ['outside', 'inside'] as const;
@@ -260,31 +282,33 @@ function ids(v: unknown, field: string, count: number, kind: string): number[] {
 /** Parses diameter/flute height from names like "12mm woodruff 4mm" or "12x4 woodruff" ([R117]). */
 function finalizeTool(
     base: Omit<PlanTool, 'fluteLengthMm' | 'shankDiameterMm'>,
-    explicitDia: number | undefined,
-    explicitFl: number | undefined,
-    explicitSd: number | undefined,
+    explicit: Partial<ToolParams>,
     stored?: ToolParams,
 ): PlanTool {
   const parsed = parseToolDimensions(base.description);
-  const type = base.type ?? stored?.type;
-  const diameterMm = explicitDia ?? stored?.diameterMm ?? base.diameterMm ?? parsed.diameterMm;
-  const fluteLengthMm = explicitFl ?? stored?.fluteLengthMm ?? parsed.fluteLengthMm;
-  const shankDiameterMm = explicitSd
+  const type = explicit.type ?? base.type ?? stored?.type;
+  const diameterMm = explicit.diameterMm ?? stored?.diameterMm ?? base.diameterMm ?? parsed.diameterMm;
+  const fluteLengthMm = explicit.fluteLengthMm ?? stored?.fluteLengthMm ?? parsed.fluteLengthMm;
+  const shankDiameterMm = explicit.shankDiameterMm
       ?? stored?.shankDiameterMm
       ?? (type == 'WOODRUFF' && diameterMm != undefined ? Math.min(diameterMm / 2, 8) : undefined);
-  // pointed tools: tip angle from the table, else from the name ("12mm 90deg chamfer", "6mm 135deg drill", [R131], [R149])
+  const cornerRadiusMm = explicit.cornerRadiusMm ?? stored?.cornerRadiusMm;
+  const flutes = explicit.flutes ?? stored?.flutes;
+  // pointed tools: tip angle from explicit/table, else from the name ("12mm 90deg chamfer", "6mm 135deg drill", [R131], [R149])
   const namedAngle = type != undefined && POINTED_TOOL_TYPES.includes(type) ? angleFromText(base.description) : undefined;
-  const tipAngleDeg = stored?.tipAngleDeg ?? (namedAngle != undefined && namedAngle >= 1 && namedAngle < 180 ? namedAngle : undefined);
+  const tipAngleDeg = explicit.tipAngleDeg ?? stored?.tipAngleDeg
+      ?? (namedAngle != undefined && namedAngle >= 1 && namedAngle < 180 ? namedAngle : undefined);
+  const taperAngleDeg = explicit.taperAngleDeg ?? stored?.taperAngleDeg;
   return {
     ...base,
     ...(type != undefined ? {type} : {}),
     diameterMm,
     ...(fluteLengthMm != undefined ? {fluteLengthMm} : {}),
     ...(shankDiameterMm != undefined ? {shankDiameterMm} : {}),
-    ...(stored?.cornerRadiusMm != undefined ? {cornerRadiusMm: stored.cornerRadiusMm} : {}),
-    ...(stored?.flutes != undefined ? {flutes: stored.flutes} : {}),
+    ...(cornerRadiusMm != undefined ? {cornerRadiusMm} : {}),
+    ...(flutes != undefined ? {flutes} : {}),
     ...(tipAngleDeg != undefined ? {tipAngleDeg} : {}),
-    ...(stored?.taperAngleDeg != undefined ? {taperAngleDeg: stored.taperAngleDeg} : {}),
+    ...(taperAngleDeg != undefined ? {taperAngleDeg} : {}),
     ...(stored?.material != undefined ? {material: stored.material} : {}),
     ...(stored?.stickoutMm != undefined ? {stickoutMm: stored.stickoutMm} : {}),
     ...(stored?.holderId != undefined ? {holderId: stored.holderId} : {}),
@@ -294,9 +318,23 @@ function finalizeTool(
 function resolveTool(args: Record<string, unknown>, env: PlanEnvironment, previous?: PlanTool): PlanTool {
   const hasNumber = args.toolNumber != undefined;
   const description = text(args.toolDescription, 'toolDescription', 31);
-  const explicitDia = args.toolDiameterMm !== undefined ? posNum(args.toolDiameterMm, 'toolDiameterMm') : undefined;
-  const explicitFl = args.toolFluteLengthMm !== undefined ? posNum(args.toolFluteLengthMm, 'toolFluteLengthMm') : undefined;
-  const explicitSd = args.toolShankDiameterMm !== undefined ? posNum(args.toolShankDiameterMm, 'toolShankDiameterMm') : undefined;
+  const explicit: Partial<ToolParams> = {};
+  if (args.toolType !== undefined) {
+    const t = text(args.toolType, 'toolType', 24);
+    if (t) explicit.type = t.toUpperCase();
+  }
+  if (args.toolDiameterMm !== undefined) explicit.diameterMm = posNum(args.toolDiameterMm, 'toolDiameterMm');
+  if (args.toolFluteLengthMm !== undefined) explicit.fluteLengthMm = posNum(args.toolFluteLengthMm, 'toolFluteLengthMm');
+  if (args.toolShankDiameterMm !== undefined) explicit.shankDiameterMm = posNum(args.toolShankDiameterMm, 'toolShankDiameterMm');
+  if (args.toolCornerRadiusMm !== undefined) explicit.cornerRadiusMm = num(args.toolCornerRadiusMm, 'toolCornerRadiusMm', 0, 500);
+  if (args.toolFlutes !== undefined) {
+    const f = num(args.toolFlutes, 'toolFlutes', 1, 32);
+    if (f != undefined && !Number.isInteger(f)) throw new Error('toolFlutes must be an integer.');
+    explicit.flutes = f;
+  }
+  if (args.toolTipAngleDeg !== undefined) explicit.tipAngleDeg = num(args.toolTipAngleDeg, 'toolTipAngleDeg', 1, 179);
+  if (args.toolTaperAngleDeg !== undefined) explicit.taperAngleDeg = num(args.toolTaperAngleDeg, 'toolTaperAngleDeg', 0.01, 89);
+
   if (hasNumber) {
     const n = typeof args.toolNumber == 'number' ? args.toolNumber : Number(args.toolNumber);
     if (!Number.isInteger(n)) throw new Error('toolNumber must be an integer.');
@@ -313,21 +351,26 @@ function resolveTool(args: Record<string, unknown>, env: PlanEnvironment, previo
           type: stored?.type ?? env.toolType(name),
           missing: false,
         },
-        explicitDia, explicitFl, explicitSd, stored,
+        explicit, stored,
     );
   }
   if (description) {
     return finalizeTool(
         {description, diameterMm: diameterFromDescription(description), type: env.toolType(description), missing: true},
-        explicitDia, explicitFl, explicitSd,
+        explicit,
     );
   }
   if (previous) {
     return {
       ...previous,
-      ...(explicitDia !== undefined ? {diameterMm: explicitDia} : {}),
-      ...(explicitFl !== undefined ? {fluteLengthMm: explicitFl} : {}),
-      ...(explicitSd !== undefined ? {shankDiameterMm: explicitSd} : {}),
+      ...(explicit.type !== undefined ? {type: explicit.type} : {}),
+      ...(explicit.diameterMm !== undefined ? {diameterMm: explicit.diameterMm} : {}),
+      ...(explicit.fluteLengthMm !== undefined ? {fluteLengthMm: explicit.fluteLengthMm} : {}),
+      ...(explicit.shankDiameterMm !== undefined ? {shankDiameterMm: explicit.shankDiameterMm} : {}),
+      ...(explicit.cornerRadiusMm !== undefined ? {cornerRadiusMm: explicit.cornerRadiusMm} : {}),
+      ...(explicit.flutes !== undefined ? {flutes: explicit.flutes} : {}),
+      ...(explicit.tipAngleDeg !== undefined ? {tipAngleDeg: explicit.tipAngleDeg} : {}),
+      ...(explicit.taperAngleDeg !== undefined ? {taperAngleDeg: explicit.taperAngleDeg} : {}),
     };
   }
   throw new Error('Each operation needs a tool: toolNumber (a used tool-table slot) or toolDescription (a tool the table lacks).');
@@ -1070,9 +1113,16 @@ export function planForAgent(plan: MachiningPlan, model?: StepModel) {
     operationCount: plan.operations.length,
     operations: plan.operations.map((op, i) => ({position: i + 1, ...op})),
     toolsRequired: requiredTools(plan).map(t => ({
-      toolNumber: t.number ?? null, description: t.description, diameterMm: t.diameterMm ?? null,
-      fluteLengthMm: t.fluteLengthMm ?? null, shankDiameterMm: t.shankDiameterMm ?? null,
-      type: t.type ?? null, missing: t.missing,
+      ...(t.modelNumber != undefined ? {modelToolNumber: t.modelNumber} : {}),
+      toolNumber: t.number ?? null,
+      description: t.boundName ?? t.description,
+      diameterMm: t.diameterMm ?? null,
+      fluteLengthMm: t.fluteLengthMm ?? null,
+      shankDiameterMm: t.shankDiameterMm ?? null,
+      type: t.type ?? null,
+      missing: t.missing,
+      ...(t.matchStatus ? {matchStatus: t.matchStatus} : {}),
+      ...(t.matchDiffs?.length ? {matchDiffs: t.matchDiffs} : {}),
     })),
   };
 }

@@ -176,9 +176,12 @@ function sanitizeTool(raw: unknown): PlanTool | undefined {
   const r = raw as Record<string, unknown>;
   const description = typeof r.description == 'string' ? r.description.trim() : '';
   if (!description) return undefined;
-  const num = typeof r.number == 'number' && Number.isInteger(r.number) && r.number >= 1 ? r.number : undefined;
+  // Model-local tool ID (`modelNumber`, or legacy `number` migrated on read); holder/stickout are stripped ([R139], [R240]).
+  const modelNum = typeof r.modelNumber == 'number' && Number.isInteger(r.modelNumber) && r.modelNumber >= 1
+      ? r.modelNumber
+      : (typeof r.number == 'number' && Number.isInteger(r.number) && r.number >= 1 ? r.number : undefined);
   return {
-    ...(num != undefined ? {number: num} : {}),
+    ...(modelNum != undefined ? {modelNumber: modelNum} : {}),
     description,
     ...(optPos(r.diameterMm) != undefined ? {diameterMm: optPos(r.diameterMm)} : {}),
     ...(optPos(r.fluteLengthMm) != undefined ? {fluteLengthMm: optPos(r.fluteLengthMm)} : {}),
@@ -189,8 +192,6 @@ function sanitizeTool(raw: unknown): PlanTool | undefined {
     ...(optRange(r.tipAngleDeg, 0.01, 179.99) != undefined ? {tipAngleDeg: optRange(r.tipAngleDeg, 0.01, 179.99)} : {}),
     ...(optRange(r.taperAngleDeg, 0.01, 89.99) != undefined ? {taperAngleDeg: optRange(r.taperAngleDeg, 0.01, 89.99)} : {}),
     ...(typeof r.material == 'string' && r.material.trim() ? {material: r.material.trim().slice(0, 24)} : {}),
-    ...(optPos(r.stickoutMm) != undefined ? {stickoutMm: optPos(r.stickoutMm)} : {}),
-    ...(typeof r.holderId == 'string' && r.holderId.trim() ? {holderId: r.holderId.trim().slice(0, 64)} : {}),
     missing: Boolean(r.missing),
   };
 }

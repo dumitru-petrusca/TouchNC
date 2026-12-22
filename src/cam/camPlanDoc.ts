@@ -1,7 +1,7 @@
 import type {StepModel} from '../step/stepModel';
 import type {MachiningPlan} from './machiningPlan';
 import {sanitizeStoredPlan} from './camStorage';
-import {EmbeddedTool, sanitizeEmbeddedTool} from './camEmbed';
+import {ModelTool, pickModelToolParams, sanitizeEmbeddedTool, stripPlanForStorage} from './camEmbed';
 import {
   matchRefs, modelSignature, ModelSignature, PlanFingerprints, planFingerprints, remapStoredPlan, ReviewItem,
 } from './planRefs';
@@ -23,7 +23,7 @@ export interface PlanFileDocument {
   model: ModelSignature
   activeSetupName?: string
   plan: MachiningPlan
-  tools: EmbeddedTool[]
+  tools: ModelTool[]
   refs: PlanFingerprints
 }
 
@@ -65,18 +65,22 @@ export function buildPlanFileDocument(
     plan: MachiningPlan,
     activeSetupName: string | undefined,
     stepFileName: string,
-    tools: EmbeddedTool[],
+    tools: ModelTool[],
     model: StepModel,
 ): PlanFileDocument {
+  const stripped = stripPlanForStorage(plan, tools);
+  const storedTools = stripped.tools.length > 0
+      ? stripped.tools
+      : tools.map(t => ({number: t.number, name: t.name, ...pickModelToolParams(t)}));
   return {
     format: PLAN_FILE_FORMAT,
     version: PLAN_FILE_VERSION,
     stepFile: baseName(stepFileName),
     model: modelSignature(model),
     ...(activeSetupName ? {activeSetupName} : {}),
-    plan,
-    tools,
-    refs: planFingerprints(plan, model),
+    plan: stripped.plan,
+    tools: storedTools,
+    refs: planFingerprints(stripped.plan, model),
   };
 }
 
@@ -91,7 +95,7 @@ export type PlanFileResult =
   status: 'ok'
   plan: MachiningPlan
   activeSetupName?: string
-  tools: EmbeddedTool[]
+  tools: ModelTool[]
   /** Present when the model changed and the references were re-matched ([R245], [R246]). */
   rematch?: { remapped: number, review: ReviewItem[] }
 };
@@ -127,7 +131,7 @@ export function readPlanFile(bytes: Uint8Array, model: StepModel): PlanFileResul
   }
   const restored = sanitizeStoredPlan(rawPlan, d.activeSetupName, model);
   if (!restored) return {status: 'invalid', reason: 'no valid setup'};
-  const tools: EmbeddedTool[] = [];
+  const tools: ModelTool[] = [];
   const seen = new Set<number>();
   for (const raw of Array.isArray(d.tools) ? d.tools : []) {
     const t = sanitizeEmbeddedTool(raw);

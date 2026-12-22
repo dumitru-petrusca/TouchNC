@@ -11,18 +11,18 @@ import {dropbox, DropboxDialog} from '../../fs/dropboxdialog';
 import {DropboxEntry} from '../../fs/dropbox';
 import {serverUrl} from '../../http/http';
 import {messages} from '../../messages/messages';
-import {preferences, TAB_CAM, TAB_PREFERENCES, TAB_PROGRAM} from '../../config/preferences';
+import {preferences, TAB_CAM, TAB_PREFERENCES, TAB_PROGRAM, TAB_TOOLS} from '../../config/preferences';
 import {machineSettings} from '../../config/machinesettings';
 import {DEFAULT_RAPID, formatDuration, RapidRates} from '../../toolpath/jobTime';
 import {SimPlayer} from '../../toolpath/simPlayer';
 import {SimPanel, simPanelButtonClass} from '../../toolpath/simPanel';
 import {materialKc, MoveLoads} from '../../toolpath/cutLoad';
 import type {GCodeModel} from '../../toolpath/gcodeModel';
-import {connectionChannel, preferencesChannel, tabSelectChannel} from '../../events/eventbus';
+import {connectionChannel, preferencesChannel, tabSelectChannel, toolTableChannel} from '../../events/eventbus';
 import {selectTab} from '../tabs';
 import {loadGeneratedGCode} from '../program';
 import {
-  addTool, effectiveToolParams, hasMeasuredTools, isEmpty as isToolSlotEmpty, refreshTools, replaceTools,
+  addTool, effectiveToolParams, isEmpty as isToolSlotEmpty, isMeasured as isToolSlotMeasured, refreshTools,
   toolDisplayName, toolTableReported,
 } from '../../machine/tools';
 import {currentState} from '../../machine/machine';
@@ -69,7 +69,7 @@ import {
 import {Numpad, NumpadType} from '../numpad';
 import {
   buildContourRequests, CamGenerateOpResult, generateContourGCode,
-  mismatchedProgramTools, opContextOps, OpSimOutcome, ProgramToolMismatch, programToolsFromRequests, requestKey,
+  opContextOps, OpSimOutcome, requestKey,
   SetupCheckResults, setupOperations, setupPlan, setupVerifyKey, simulatePlanOperations, SUPPORTED_GENERATE_TYPES,
 } from '../../cam/camGenerator';
 import {generateNativeRequest} from '../../cam/native/nativeCamEngine';
@@ -80,8 +80,8 @@ import {
   clearLastCamSession, loadLastCamSession, saveLastCamSession,
 } from '../../cam/camStorage';
 import {
-  ConflictChoice, describeToolGeometry, EmbeddedTool, embeddedToolsFor, matchEmbeddedTools,
-  planToolImport, readEmbeddedPlan, renumberPlanTools, ToolMatch, ToolTableView,
+  bindPlanToToolTable, describeToolDiffs, describeToolGeometry, matchModelTools, ModelTool, ModelToolMatch,
+  modelToolsFor, pickModelToolParams, readEmbeddedPlan, ToolTableView,
 } from '../../cam/camEmbed';
 import {stripCamBlock} from '../../cam/stepCamBlock';
 import {contentHash, PlanFileIo, PlanFileSaver, PlanFileTarget} from '../../cam/camPlanFile';
@@ -410,6 +410,7 @@ export class StepPanel {
     this.moveMenu = camFileMenu('step-move', 'Move',
         [move('dropbox', 'Dropbox'), this.moveSdBtn, this.moveLocalBtn], openActionBtnClass);
     connectionChannel.register(() => this.syncFileMenus(), 'cam-files');
+    toolTableChannel.register(() => this.rebindPlanTools(), 'cam-tool-table');
 
     this.simulateBtn = button('cam-plan-simulate', 'Simulate', 'Animate stock removal for the active setup',
         () => this.simulateActiveSetup(), '', simulateBtnClass);
@@ -878,16 +879,14 @@ export class StepPanel {
       }
     }
     let restored: { plan: MachiningPlan, activeSetupName?: string } | undefined;
-    let renumbered = false;
+    let loadMatches: ModelToolMatch[] = [];
     if (loaded) {
-      const imported = await this.importEmbeddedPlan(token, loaded, fileName);
+      const imported = await this.importModelPlan(token, loaded);
       if (token != this.loadToken) {
         return;
       }
-      if (imported) {
-        restored = {plan: imported.plan, activeSetupName: loaded.activeSetupName};
-        renumbered = imported.renumbered;
-      }
+      restored = {plan: imported.plan, activeSetupName: loaded.activeSetupName};
+      loadMatches = imported.matches;
     }
     const rematch = restored ? loaded?.rematch : undefined;
     this.closePlanFile();
@@ -958,50 +957,144 @@ export class StepPanel {
       if (rematch.review.length) messages.warning(summary);
       else messages.info(summary);
     }
-    if (renumbered || (restored && migrate) || rematch) {
-      this.persistPlan();  // renumbered tools ([R139]), a legacy plan ([R244]) or re-matched references ([R247])
+    if ((restored && migrate) || rematch) {
+      this.persistPlan();  // a legacy plan ([R244]) or re-matched references ([R247])
     } else if (!opts.fromRestore) {
       void this.saveSessionNow();
+    }
+    if (loadMatches.some(m => m.status == 'partial' || m.status == 'missing')) {
+      this.openToolMatchDialog(fileName);
     }
   }
 
   // ---- The plan file next to the STEP file ([R240]-[R247])
 
   /**
-   * Matches the loaded plan's tools with the tool table, asking about conflicts ([R139]); the
-   * plan to show, or undefined when it is skipped (or a newer load started).
+   * Matches the loaded plan's model-local tools geometrically against the global tool table
+   * ([R139]). Never modifies, overwrites, or clears the global tool table on load.
    */
-  private async importEmbeddedPlan(
+  private async importModelPlan(
       token: number,
-      embedded: { plan: MachiningPlan, tools: EmbeddedTool[] },
-      fileName: string,
-  ): Promise<{ plan: MachiningPlan, renumbered: boolean } | undefined> {
-    const unchanged = {plan: embedded.plan, renumbered: false};
-    if (embedded.tools.length == 0 || !toolTableReported || machineLocked()) {
-      return unchanged;  // no controller (or locked): the tool table is neither checked nor written
+      loaded: { plan: MachiningPlan, tools: ModelTool[] },
+  ): Promise<{ plan: MachiningPlan, matches: ModelToolMatch[] }> {
+    if (loaded.plan.operations.length == 0) {
+      return {plan: loaded.plan, matches: []};
     }
-    this.loadingEl.textContent = 'Checking tools\u2026';
-    const read = await Promise.race([
-      refreshTools().then(() => true, () => false),
-      new Promise<boolean>(resolve => setTimeout(() => resolve(false), TOOL_TABLE_READ_TIMEOUT_MS)),
-    ]);
-    if (token != this.loadToken) return undefined;
-    if (!read || machineLocked()) return unchanged;
-    const matches = matchEmbeddedTools(embedded.tools, stepToolTable);
-    const choices = new Map<number, ConflictChoice>();
-    for (const m of matches) {
-      if (m.kind != 'conflict') continue;
-      const choice = await askToolConflict(fileName, m);
-      if (token != this.loadToken) return undefined;
-      if (choice == 'skip') return undefined;
-      choices.set(m.tool.number, choice);
+    if (!isOffline() && toolTableReported && !machineLocked()) {
+      this.loadingEl.textContent = 'Checking tools\u2026';
+      await Promise.race([
+        refreshTools().then(() => true, () => false),
+        new Promise<boolean>(resolve => setTimeout(() => resolve(false), TOOL_TABLE_READ_TIMEOUT_MS)),
+      ]);
+      if (token != this.loadToken) return {plan: loaded.plan, matches: []};
     }
-    const imp = planToolImport(matches, choices);
-    if (!imp) return undefined;
-    for (const w of imp.writes) {
-      await addTool(w.slot, w.name, w.params);
+    const bound = bindPlanToToolTable(loaded.plan, stepToolTable, loaded.tools);
+    return {plan: bound.plan, matches: bound.matches};
+  }
+
+  /**
+   * Re-matches the loaded plan's immutable model cutting geometry whenever the global tool table
+   * changes ([R268]), without modifying or rewriting the saved `.touchnc` plan file.
+   */
+  private rebindPlanTools() {
+    if (!this.model || this.plan.operations.length == 0) return;
+    const {plan: bound} = bindPlanToToolTable(this.plan, stepToolTable);
+    if (!toolBindingsChanged(this.plan, bound)) return;
+    this.plan = bound;
+    this.verifyMemo.clear();
+    this.opKeyMemo.clear();
+    for (const setup of [...this.setupChecks.keys()]) {
+      if (this.setupChecks.get(setup)!.key != this.currentVerifyKey(setup)) this.setupChecks.delete(setup);
     }
-    return {plan: renumberPlanTools(embedded.plan, imp.renumber), renumbered: imp.renumber.size > 0};
+    this.renderPlan();
+    this.estimateMissingCycleTimes();
+  }
+
+  /** Opens the Tool matching dialog ([M62], [R139], [R268]) for partial matches and missing tools. */
+  private openToolMatchDialog(contextName: string) {
+    const bodyEl = panel('', toolMatchBodyClass);
+    const inches = isInchMode();
+    let busy = false;
+    let shell: DialogShell | undefined;
+
+    const rebuild = () => {
+      const {matches} = bindPlanToToolTable(this.plan, stepToolTable);
+      const partials = matches.filter((m): m is Extract<ModelToolMatch, { status: 'partial' }> => m.status == 'partial');
+      const missing = matches.filter((m): m is Extract<ModelToolMatch, { status: 'missing' }> => m.status == 'missing');
+      const items: HTMLElement[] = [];
+
+      if (partials.length == 0 && missing.length == 0) {
+        items.push(dialogMessage(`All tools for ${contextName} match the global tool table.`));
+        bodyEl.replaceChildren(...items);
+        return;
+      }
+
+      if (partials.length > 0) {
+        items.push(panel('', verifyDialogSubheadClass, 'Partial geometry matches'));
+        for (const m of partials) {
+          const text = `Model T${m.tool.number} (${m.tool.name}) \u2192 T${m.slot} (${m.tableName}): ${describeToolDiffs(m.diffs, inches)}`;
+          items.push(panel('', toolMatchWarnRowClass, text));
+        }
+      }
+
+      if (missing.length > 0) {
+        items.push(panel('', verifyDialogSubheadClass, 'Missing from tool table'));
+        const locked = machineLocked();
+        for (const m of missing) {
+          const text = `Model T${m.tool.number} (${m.tool.name} \u2014 ${describeToolGeometry(m.tool)}): no matching tool in the tool table`;
+          const row = panel('', toolMatchMissingRowClass, [
+            panel('', toolMatchRowTextClass, text),
+          ]);
+          if (m.freeSlot != undefined) {
+            const slot = m.freeSlot;
+            const createBtn = button(
+                `cam-tool-create-${m.tool.number}`,
+                `Create in T${slot}`,
+                locked ? 'Locked while running' : `Add ${m.tool.name} to global T${slot} (unmeasured)`,
+                async () => {
+                  if (busy || machineLocked()) return;
+                  busy = true;
+                  createBtn.disabled = true;
+                  try {
+                    await addTool(slot, m.tool.name, pickModelToolParams(m.tool));
+                    messages.info(`Added T${slot} (${m.tool.name}) to the tool table; set holder and measure Z on Tools.`);
+                    this.rebindPlanTools();
+                  } catch (e) {
+                    messages.error(`Could not add T${slot}: ${e instanceof Error ? e.message : e}`);
+                  } finally {
+                    busy = false;
+                    rebuild();
+                  }
+                },
+                '',
+                toolMatchCreateBtnClass,
+            );
+            createBtn.disabled = busy || locked;
+            row.appendChild(createBtn);
+          } else {
+            row.appendChild(panel('', toolMatchFullBadgeClass, 'Tool table full'));
+          }
+          items.push(row);
+        }
+      }
+
+      bodyEl.replaceChildren(...items);
+    };
+
+    rebuild();
+    shell = new DialogShell({
+      title: 'Tool matching',
+      badge: 'warning',
+      body: bodyEl,
+      actions: [
+        dialogButton('cam-tool-match-tools', 'Tools', () => {
+          shell?.close();
+          selectTab(TAB_TOOLS);
+        }),
+        dialogButton('cam-tool-match-close', 'Continue', () => shell?.close(), 'primary'),
+      ],
+      contentId: 'cam-tool-match-dialog',
+    });
   }
 
   /**
@@ -1019,7 +1112,7 @@ export class StepPanel {
   /** Builds (lazily, once) the plan file's bytes for the current plan ([R240]). */
   private planBytesBuilder(): () => Uint8Array {
     const doc = buildPlanFileDocument(this.plan, this.activeSetupName, this.model!.fileName,
-        embeddedToolsFor(this.plan, stepToolTable), this.model!);
+        modelToolsFor(this.plan), this.model!);
     let memo: Uint8Array | undefined;
     return () => (memo ??= encodePlanFile(doc));
   }
@@ -3146,6 +3239,9 @@ export class StepPanel {
     // work offsets follow setup order ([R110])
     const numbered = withIndexWcs(plan.setups);
     if (numbered !== plan.setups) plan = {...plan, setups: numbered};
+    if (plan.operations.length > 0) {
+      plan = bindPlanToToolTable(plan, stepToolTable).plan;
+    }
     this.plan = plan;
     this.planStatus = undefined;
     // previews and verdicts are keyed by content ([R133]): only those whose requests changed go stale
@@ -3411,7 +3507,11 @@ export class StepPanel {
   }
 
   private planToolText(tool: PlanTool): string {
-    return tool.number != undefined ? `T${tool.number} \u00b7 ${tool.description}` : `New \u00b7 ${tool.description}`;
+    if (tool.number != undefined && !tool.missing) {
+      const label = `T${tool.number} \u00b7 ${tool.boundName ?? tool.description}`;
+      return tool.matchStatus == 'partial' ? `${label} (partial)` : label;
+    }
+    return `Missing \u00b7 ${tool.description}`;
   }
 
   /** The active setup's operation cards ([R108], [R192]), numbered by their place in the plan. */
@@ -3492,8 +3592,17 @@ export class StepPanel {
 
       // 1. Identity & estimated run time
       addRow(['Type', operationTypeLabel(op.type)], estTime ? ['Est. time', estTime] : undefined);
-      // 2. Tool (full width)
-      cells.push(...cell('Tool', this.planToolText(op.tool), true, op.tool.missing ? planOpToolMissingClass : planOpToolClass));
+      // 2. Tool (full width; [R108], [R139], [R268])
+      const toolClass = op.tool.missing
+          ? planOpToolMissingClass
+          : op.tool.matchStatus == 'partial' ? planOpToolPartialClass : planOpToolClass;
+      const toolCells = cell('Tool', this.planToolText(op.tool), true, toolClass);
+      if (op.tool.missing) {
+        toolCells[1].title = 'No matching tool in the global tool table';
+      } else if (op.tool.matchStatus == 'partial' && op.tool.matchDiffs?.length) {
+        toolCells[1].title = `Partial match: ${describeToolDiffs(op.tool.matchDiffs, inches)}`;
+      }
+      cells.push(...toolCells);
       // targets lost when the model changed ([R246], [M47])
       if (op.unresolvedRefs?.length) {
         cells.push(...cell('Review', `${op.unresolvedRefs.join(', ')} not found in the updated model`, true, planOpReviewClass));
@@ -3545,6 +3654,18 @@ export class StepPanel {
     });
 
     const children: HTMLElement[] = [];
+    const missingInSetup = uniqueMissingTools(plan, setupName, false);
+    if (missingInSetup.length > 0) {
+      const createBtn = button('cam-missing-tools-create', 'Create\u2026', 'Create missing tools in the global tool table',
+          () => this.openToolMatchDialog(this.model?.fileName ?? 'Plan'), '', setupSmallBtnClass);
+      const toolsBtn = button('cam-missing-tools-open', 'Tools', 'Open the global Tools tab',
+          () => selectTab(TAB_TOOLS), '', setupSmallBtnClass);
+      children.push(panel('cam-missing-tools', missingToolsBarClass, [
+        panel('', missingToolsTextClass,
+            `Missing ${missingInSetup.length == 1 ? 'tool' : 'tools'}: ${missingInSetup.map(t => t.description).join(', ')}`),
+        panel('', missingToolsActionsClass, [createBtn, toolsBtn]),
+      ]));
+    }
     // re-rendering (e.g. after tapping a card) keeps the list where the user scrolled it
     const scrollTop = this.planListEl?.scrollTop ?? 0;
     this.planListEl = panel('', planListClass, nodes);
@@ -3583,16 +3704,21 @@ export class StepPanel {
     const needsReview = setupNeedsReview(this.plan, genSetup);
     // stored model edits the model lacks block the program ([R253], [M53])
     const editsMissing = this.failedEdits.length > 0;
+    // unmatched model tools block posting until created in the global tool table ([R116], [R268], [M63])
+    const missingTools = uniqueMissingTools(this.plan, genSetup, true);
+    const hasMissingTools = missingTools.length > 0;
     this.generateBtn.title = editsMissing
         ? 'Model edits not applied: remove them before generating'
         : needsReview
         ? `${genSetup} has references to review: set them again before generating`
+        : hasMissingTools
+        ? `Create missing tools in the tool table before posting: ${missingTools.map(t => t.description).join(', ')}`
         : genSupported
             ? (multiSetup ? `Post G-code for ${genSetup} and open in Program` : 'Post G-code and open in Program')
             : hasSupported
                 ? `${genSetup} has no supported operations to generate; select another setup`
                 : 'Add a face, adaptive, contour, pocket, slot, chamfer, drill, spot_drill or bore operation to generate G-code';
-    this.generateBtn.disabled = this.generating || this.verifying || !genSupported || needsReview || editsMissing || !this.model || !this.stepBytes || machineLocked();
+    this.generateBtn.disabled = this.generating || this.verifying || !genSupported || needsReview || editsMissing || hasMissingTools || !this.model || !this.stepBytes || machineLocked();
   }
 
   /** Where a setup starts after the earlier setups ([R190]), warning when it falls back to the full stock. */
@@ -3684,27 +3810,13 @@ export class StepPanel {
     }
 
     // One program per setup ([R116]): only the active setup's operations, tools and work offset.
+    // Post never modifies or replaces the global tool table ([R116], [R139]); unmatched tools block posting.
     const setupName = this.activeSetup().name;
     const plan = setupPlan(this.plan, setupName);
-    if (setupOperations(plan, setupName).length == 0 || setupNeedsReview(this.plan, setupName)) {
+    if (setupOperations(plan, setupName).length == 0
+        || setupNeedsReview(this.plan, setupName)
+        || uniqueMissingTools(this.plan, setupName, true).length > 0) {
       return;
-    }
-
-    // Check program tools against the controller's tool table before generating ([R116]):
-    // if every program tool matches its slot's geometry and material, preserve the table and all measured offsets;
-    // if any tool is missing or different, warn before replacing the table when offsets exist.
-    let shouldReplaceTools = true;
-    const prebuilt = buildContourRequests(plan, this.model, this.stepBytes);
-    if (prebuilt.ok) {
-      const plannedTools = programToolsFromRequests(prebuilt.requests);
-      const mismatches = mismatchedProgramTools(plannedTools, stepToolTable);
-      shouldReplaceTools = mismatches.length > 0;
-      if (shouldReplaceTools && hasMeasuredTools() && !offline) {
-        const confirmed = await askToolTableReplace(mismatches);
-        if (!confirmed || this.generating || this.verifying || !this.model || !this.stepBytes || machineLocked()) {
-          return;
-        }
-      }
     }
 
     this.generating = true;
@@ -3741,9 +3853,6 @@ export class StepPanel {
     const startStock = start && !start.plain ? start.stockBox : undefined;
     if (offline || isOffline()) {
       // Program is locked offline: load the program there, stay on CAM ([R225])
-      if (shouldReplaceTools && outcome.tools.length > 0) {
-        messages.warning('Tool table not replaced: FluidNC is offline');
-      }
       const ready = `${outcome.fileName} is loaded in Program; run it once FluidNC is connected`;
       this.planStatus = {kind: 'info', text: ready};
       messages.info(ready);
@@ -3754,9 +3863,6 @@ export class StepPanel {
         loadGeneratedGCode(outcome.fileName, outcome.gcode, true);
       }
       return;
-    }
-    if (shouldReplaceTools && outcome.tools.length > 0) {
-      replaceTools(outcome.tools);
     }
     this.renderPlan();
     selectTab(TAB_PROGRAM);
@@ -3975,7 +4081,7 @@ interface PlanFileSource {
 interface LoadedPlan {
   plan: MachiningPlan
   activeSetupName?: string
-  tools: EmbeddedTool[]
+  tools: ModelTool[]
   rematch?: { remapped: number, review: import('../../cam/planRefs').ReviewItem[] }
 }
 
@@ -4135,69 +4241,40 @@ const stepToolTable: ToolTableView = {
   isEmpty: n => isToolSlotEmpty(n),
   name: n => toolDisplayName(n),
   params: n => effectiveToolParams(n),
+  isMeasured: n => isToolSlotMeasured(n),
 };
 
-/** Asks what to do with an embedded tool whose slot holds another tool ([R139], [M20]). */
-function askToolConflict(fileName: string, m: Extract<ToolMatch, { kind: 'conflict' }>): Promise<ConflictChoice> {
-  return new Promise(resolve => {
-    let answered = false;
-    const answer = (c: ConflictChoice) => {
-      if (answered) return;
-      answered = true;
-      shell.close();
-      resolve(c);
-    };
-    const n = m.tool.number;
-    const text = `${fileName} uses T${n} ${m.tool.name} (${describeToolGeometry(m.tool)}), `
-        + `but T${n} in the tool table is ${m.currentName} (${describeToolGeometry(m.currentParams)}).`;
-    const actions = [
-      dialogButton('cam-tool-skip', 'Skip plan', () => answer('skip')),
-      ...(m.freeSlot != undefined
-          ? [dialogButton('cam-tool-renumber', `Use T${m.freeSlot}`, () => answer('renumber'), 'primary')]
-          : []),
-      dialogButton('cam-tool-overwrite', `Overwrite T${n}`, () => answer('overwrite'), 'danger'),
-    ];
-    const shell = new DialogShell({
-      title: 'Tool conflict',
-      badge: 'warning',
-      body: dialogMessage(text),
-      actions,
-      contentId: 'cam-tool-conflict',
-      onDismiss: () => answer('skip'),
-    });
-  });
+/** Distinct unmatched model tools in `setupName` (optionally restricted to supported ops). */
+function uniqueMissingTools(plan: MachiningPlan, setupName: string | undefined, supportedOnly: boolean): PlanTool[] {
+  const seen = new Set<string>();
+  const out: PlanTool[] = [];
+  for (const op of plan.operations) {
+    if (setupName != undefined && op.setup != setupName) continue;
+    if (supportedOnly && !SUPPORTED_GENERATE_TYPES.has(op.type)) continue;
+    if (!op.tool.missing) continue;
+    const key = op.tool.modelNumber != undefined ? `m:${op.tool.modelNumber}` : `d:${op.tool.description.toLowerCase()}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(op.tool);
+    }
+  }
+  return out;
 }
 
-/** Warns before Generate G-code replaces the tool table and clears measured length offsets ([R116], [M23]). */
-function askToolTableReplace(mismatches: ProgramToolMismatch[]): Promise<boolean> {
-  return new Promise(resolve => {
-    let answered = false;
-    const answer = (ok: boolean) => {
-      if (answered) return;
-      answered = true;
-      shell.close();
-      resolve(ok);
-    };
-    const details = mismatches.map(m => {
-      const n = m.tool.number;
-      const want = `${m.tool.name} (${describeToolGeometry(m.tool)})`;
-      if (m.kind == 'empty') return `T${n} is empty (program uses ${want})`;
-      return `T${n} is ${m.currentName} (${describeToolGeometry(m.currentParams)}), program uses ${want}`;
-    }).join('; ');
-    const text = `The program's tools do not match the tool table: ${details}. `
-        + `Continuing will replace the tool table and clear all measured tool length offsets. All tools will need to be measured again.`;
-    const shell = new DialogShell({
-      title: 'Replace tool table?',
-      badge: 'warning',
-      body: dialogMessage(text),
-      actions: [
-        dialogButton('cam-tool-replace-cancel', 'Cancel', () => answer(false)),
-        dialogButton('cam-tool-replace-confirm', 'Replace & Generate', () => answer(true), 'danger'),
-      ],
-      contentId: 'cam-tool-replace',
-      onDismiss: () => answer(false),
-    });
-  });
+/** Whether live global tool-table bindings changed between two plans ([R268]). */
+function toolBindingsChanged(a: MachiningPlan, b: MachiningPlan): boolean {
+  if (a.operations.length != b.operations.length) return true;
+  for (let i = 0; i < a.operations.length; i++) {
+    const ta = a.operations[i].tool;
+    const tb = b.operations[i].tool;
+    if (ta.number !== tb.number || ta.missing !== tb.missing || ta.matchStatus !== tb.matchStatus
+        || ta.boundName !== tb.boundName || ta.holderId !== tb.holderId || ta.stickoutMm !== tb.stickoutMm) {
+      return true;
+    }
+    if (JSON.stringify(ta.matchDiffs ?? null) != JSON.stringify(tb.matchDiffs ?? null)) return true;
+    if (JSON.stringify(ta.boundParams ?? null) != JSON.stringify(tb.boundParams ?? null)) return true;
+  }
+  return false;
 }
 
 function readFileBytes(fileOrPromise: File | Promise<File>): Promise<Uint8Array> {
@@ -5262,9 +5339,93 @@ const planOpToolClass = cssClass("camPlanOpTool", css`
   overflow-wrap: anywhere;
 `)
 
-const planOpToolMissingClass = cssClass("camPlanOpToolMissing", css`
+const planOpToolPartialClass = cssClass("camPlanOpToolPartial", css`
   color: #f59e0b;
   overflow-wrap: anywhere;
+`)
+
+const planOpToolMissingClass = cssClass("camPlanOpToolMissing", css`
+  color: #f87171;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+`)
+
+const missingToolsBarClass = cssClass("camMissingToolsBar", css`
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  background: rgba(185, 28, 28, 0.2);
+  border: 1px solid rgba(239, 68, 68, 0.5);
+`)
+
+const missingToolsTextClass = cssClass("camMissingToolsText", css`
+  font-size: 1.3rem;
+  color: #fecaca;
+  text-align: left;
+  flex: 1 1 auto;
+`)
+
+const missingToolsActionsClass = cssClass("camMissingToolsActions", css`
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+`)
+
+const toolMatchBodyClass = cssClass("camToolMatchBody", css`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 340px;
+  max-width: 560px;
+  text-align: left;
+`)
+
+const toolMatchWarnRowClass = cssClass("camToolMatchWarnRow", css`
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+  font-size: 1.35rem;
+`)
+
+const toolMatchMissingRowClass = cssClass("camToolMatchMissingRow", css`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: rgba(185, 28, 28, 0.18);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+`)
+
+const toolMatchRowTextClass = cssClass("camToolMatchRowText", css`
+  font-size: 1.35rem;
+  color: #fecaca;
+  flex: 1 1 auto;
+`)
+
+const toolMatchCreateBtnClass = cssClass("camToolMatchCreateBtn", css`
+  width: auto;
+  height: 30px;
+  padding: 0 12px;
+  font-size: 1.35rem;
+  font-weight: 600;
+  background-color: #2f74d0;
+  color: white;
+  flex-shrink: 0;
+`)
+
+const toolMatchFullBadgeClass = cssClass("camToolMatchFullBadge", css`
+  font-size: 1.25rem;
+  color: var(--muted);
+  flex-shrink: 0;
 `)
 
 /** A target lost when the model changed ([R246]). */

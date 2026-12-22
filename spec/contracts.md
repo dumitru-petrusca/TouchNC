@@ -98,28 +98,29 @@
   - Electron STEP file bridge (`window.touchncCam`, [R140], [R143]): `grantFile(file)` reads the
     picked or dropped file's path with `webUtils.getPathForFile` in `preload.js` and registers it in
     the main process (IPC `cam:grant-step-file`, returns the path or `""`); `readPlan(stepPath)`
-    (IPC `cam:read-plan`) returns `{ok, path, text}` for the registered STEP file's
-    `<stem>.touchnc` (`text: null` when it does not exist) or `{ok: false, error}`;
+    (IPC `cam:read-plan`) returns `{ok, path, text}` for the registered STEP file's `<stem>.touchnc`
+    (`text: null` when it does not exist) or `{ok: false, error}`;
     `writePlan(planPath, text, expected)` (IPC `cam:write-plan`) writes only `<stem>.touchnc` or
     `<stem> (conflicted copy).touchnc` next to a registered STEP path: it re-reads the target and,
     unless it matches `expected` (a content hash, `""` = no file, `"?"` = unknown: no file, `"*"` =
-    any), writes the conflicted copy instead ([R243]); it writes a temporary file in the same folder,
-    renames it over the target and returns `{ok, path, diverted}` or `{ok: false, error}`.
+    any), writes the conflicted copy instead ([R243]); it writes a temporary file in the same
+    folder, renames it over the target and returns `{ok, path, diverted}` or `{ok: false, error}`.
     `writeStep(stepPath, bytes, expected)` (IPC `cam:write-step`, [R252]) writes only a registered
     STEP path or its `<stem> (conflicted copy).<ext>`, with the same guard and atomic write, and
     only bytes equal to the file as read apart from the edit block. For [R267], `createLocalJob`
     (`cam:create-local-job`) uses a native folder picker, exclusively creates and verifies the STEP
     and plan, then grants the new STEP. `removeLocalJob` (`cam:remove-local-job`) requires native
     confirmation and checks granted source paths and original content before deletion. No general
-    file-write or delete IPC is exposed. A registered path survives in the session metadata, with the STEP file's last known
-    content hash and pending save (`stepKnown`, `stepPending`, [R252]) (`cam:save-session` keeps a local `sourcePath` and `planPath` only when registered;
+    file-write or delete IPC is exposed. A registered path survives in the session metadata, with
+    the STEP file's last known content hash and pending save (`stepKnown`, `stepPending`, [R252])
+    (`cam:save-session` keeps a local `sourcePath` and `planPath` only when registered;
     `cam:load-session` registers it again). On window close the main process sends
     `cam:flush-before-close` and closes on `cam:close-flushed` or after `15 s`. The session metadata
     also keeps a `dropbox` source's path and `rev` ([R177]) and an SD source's `sdOrigin` to guard
-    cleanup after restoration ([R267]). `window.open` of the Dropbox authorize
-    page opens the system browser instead of an app window ([R174]). The Electron session grants
-    audio-only `media` permissions (calling `systemPreferences.askForMediaAccess('microphone')` on
-    macOS) for CAM dictation ([R264]) and `fullscreen` requests, denying other permission requests.
+    cleanup after restoration ([R267]). `window.open` of the Dropbox authorize page opens the system
+    browser instead of an app window ([R174]). The Electron session grants audio-only `media`
+    permissions (calling `systemPreferences.askForMediaAccess('microphone')` on macOS) for CAM
+    dictation ([R264]) and `fullscreen` requests, denying other permission requests.
 - [C4] Local Python FluidNC simulator and proxy (`fluidnc-web-sim.py`, `sim/` package):
   - Simulator mode emulates [C1] and [C2] (including `atc_tool_table` on `M6`: applying the
     tool-table Z offset and, during a job, stopping the spindle, emitting an install prompt, and
@@ -143,10 +144,12 @@
     `Retry`; API keys are never sent in prompts or logged ([R100]).
   - Live API WebSocket (`v1beta`, for CAM voice dictation, [R264]):
     `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=<Gemini API Key>`.
-    Setup sends `{ setup: { model: "models/gemini-transcribe-live-1", generationConfig: { responseModalities: ["TEXT"] }, inputAudioTranscription: { mode: "SMART", customVocabulary: [...] } } }`.
-    After `setupComplete`, streams `{ realtimeInput: { audio: { data: "<base64>", mimeType: "audio/pcm;rate=16000" } } }`
-    (16 kHz mono 16-bit LE PCM) and flushes with `{ realtimeInput: { audioStreamEnd: true } }`.
-    Reads `serverContent.interimInputTranscription.text` (live partial) and cumulative
+    Setup sends
+    `{ setup: { model: "models/gemini-transcribe-live-1", generationConfig: { responseModalities: ["TEXT"] }, inputAudioTranscription: { mode: "SMART", customVocabulary: [...] } } }`.
+    After `setupComplete`, streams
+    `{ realtimeInput: { audio: { data: "<base64>", mimeType: "audio/pcm;rate=16000" } } }` (16 kHz
+    mono 16-bit LE PCM) and flushes with `{ realtimeInput: { audioStreamEnd: true } }`. Reads
+    `serverContent.interimInputTranscription.text` (live partial) and cumulative
     `serverContent.inputTranscription.text` (replaces finalized text); API key is redacted from any
     error or log.
 - [C6] (removed 2026-12-20: replaced by [D15])
@@ -161,10 +164,12 @@
     `version: 1`, `stepFile`, `model` (`hash`, `faces`, `edges`, `bounds` as [R241]),
     `activeSetupName`, `plan` (`name`, optional `material`, `stockNote`, `notes`, `stock`, `setups`,
     `operations`, `nextId`, as [R120]; operations and setups may carry `unresolvedRefs`, [R246]),
-    `tools` (`number` 1–15, `name`, optional `type`, `diameterMm`, `fluteLengthMm`,
-    `shankDiameterMm`, `cornerRadiusMm`, `flutes`, `tipAngleDeg`, `taperAngleDeg`, `material`, as
-    [R122]) and `refs` (`faces` and `edges`: objects keyed by ID holding the [R241] fingerprints).
-    Readers ignore unknown keys.
+    `tools` (model-local tools: sequential `number` `1`, `2`, …, `name`, and cutting geometry only:
+    optional `type`, `diameterMm`, `fluteLengthMm`, `shankDiameterMm`, `cornerRadiusMm`, `flutes`,
+    `tipAngleDeg`, `taperAngleDeg`, `material`; never `holderId`, `stickoutMm`, or zeroing — legacy
+    files carrying global slot numbers or holder/stickout are migrated on read by stripping holder
+    and stickout and matching geometrically, [R139]) and `refs` (`faces` and `edges`: objects keyed
+    by ID holding the [R241] fingerprints). Readers ignore unknown keys.
   - Legacy CAM block (read only, [R138]): one ISO 10303-21 comment placed immediately before the
     final `END-ISO-10303-21;`: `/* TOUCHNC-CAM v1` EOL JSON EOL `*/` EOL, the JSON split into lines
     of at most 100 characters (readers remove the line breaks before parsing), ASCII only with every
@@ -186,10 +191,11 @@
   - Content (`POST https://content.dropboxapi.com/2/…`, `Dropbox-API-Arg` header JSON with every
     non-ASCII character as `\uXXXX`): `files/download` (metadata with `rev` in
     `Dropbox-API-Result`); `files/upload` (`application/octet-stream`, single request up to
-    `150 MB`) with `mode: {".tag": "update", "update": <rev>}` (`{".tag": "add"}` without a rev), `autorename: true`, `mute: true`,
-    `strict_conflict: true`; a returned `path_display` other than the target means a rev conflict.
+    `150 MB`) with `mode: {".tag": "update", "update": <rev>}` (`{".tag": "add"}` without a rev),
+    `autorename: true`, `mute: true`, `strict_conflict: true`; a returned `path_display` other than
+    the target means a rev conflict.
   - Job moves ([R267]) use `add` with `autorename: false` and `strict_conflict: true`, verify
-    downloaded bytes and revisions, and remove unchanged originals via `files/delete_v2` with
-    `path` and `parent_rev`.
+    downloaded bytes and revisions, and remove unchanged originals via `files/delete_v2` with `path`
+    and `parent_rev`.
   - Every call sends `Authorization: Bearer <access token>`. The app needs scopes
     `files.metadata.read`, `files.content.read`, `files.content.write`.

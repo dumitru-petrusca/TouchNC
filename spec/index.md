@@ -50,12 +50,12 @@ yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
 Next U: 91
-Next R: 268
-Next E: 226
+Next R: 269
+Next E: 229
 Next F: 7
 Next N: 6
 Next C: 9
-Next M: 62
+Next M: 64
 Next P: 10
 Next B: 15
 Next D: 18
@@ -91,15 +91,14 @@ Next Q: 16
   numbered B-rep edges with length/curve/incident-face metadata) plus overall axis-aligned bounds
 - def {MachiningPlan} = a named, ordered list of planned CAM operations for the loaded {StepModel}
   (plan name, material, stock note, notes, one shared stock ([R188]) and {CamSetup}s; per operation:
-  id, name, type, setup, tool,
-  target faces and edges, and optional side, cut direction, depth, stepdown, stepover, stock to
-  leave, spindle speed, feed and notes)
-- def {CamSetup} = a machining setup for the loaded {StepModel}: name, work offset (`G54`–`G59`, by position),
-  orientation (the model direction or planar face that points up the machine's `+Z`, a rotation
-  about it, and an optional free tilt of `−45`–`45°` about the setup's X or Y axis), which places
-  the plan's shared stock ([R188], [R189]), and the work origin (`X0 Y0 Z0`): a stock-box choice per
-  axis, optionally overridden by origin references to model features plus an offset ([R182]); it
-  carries no stock of its own
+  id, name, type, setup, tool, target faces and edges, and optional side, cut direction, depth,
+  stepdown, stepover, stock to leave, spindle speed, feed and notes)
+- def {CamSetup} = a machining setup for the loaded {StepModel}: name, work offset (`G54`–`G59`, by
+  position), orientation (the model direction or planar face that points up the machine's `+Z`, a
+  rotation about it, and an optional free tilt of `−45`–`45°` about the setup's X or Y axis), which
+  places the plan's shared stock ([R188], [R189]), and the work origin (`X0 Y0 Z0`): a stock-box
+  choice per axis, optionally overridden by origin references to model features plus an offset
+  ([R182]); it carries no stock of its own
 - def {NarrowNeckTool} = a program tool with a known flute length whose shank diameter (`TOOL_SD`)
   is smaller than its cutting diameter, e.g. a Woodruff, keyway or T-slot cutter
 - def {PinConfig} = an ESP32/FluidNC pin assignment (`NO_PIN`, `gpio.<n>`, `i2so.<n>`,
@@ -138,9 +137,9 @@ Next Q: 16
   bytes), plus in-memory per-file stock/simulation overrides; lifetime page session ([R40])
 - {manualPrefs}: active Manual tab operation, point-op parameters and conversational milling
   parameters persisted in `localStorage['touchnc.manual']` ([R66])
-- {camPlan}: {MachiningPlan} for the loaded STEP model, with one stock in model coordinates shared by
-  its setups ([R188]), in memory only; emptied when the model is cleared or another model is loaded
-  ([R106])
+- {camPlan}: {MachiningPlan} for the loaded STEP model, with one stock in model coordinates shared
+  by its setups ([R188]), in memory only; emptied when the model is cleared or another model is
+  loaded ([R106])
 - {messagesLog}: ring buffer of up to 100 timestamped info, warning and error entries; lifetime page
   session ([R90])
 

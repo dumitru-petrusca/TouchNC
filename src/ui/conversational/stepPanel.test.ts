@@ -582,7 +582,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(document.getElementById('cam-plan-info')).toBeNull();
     expect(document.getElementById('cam-plan-tools')).toBeNull();
     expect(pane.textContent).toContain('T1 \u00b7 Reference endmill');
-    expect(pane.textContent).toContain('New \u00b7 6mm ball 2FL');
+    expect(pane.textContent).toContain('Missing \u00b7 6mm ball 2FL');
     const cards = [...pane.querySelectorAll('.camPlanOp')] as HTMLElement[];
     expect(cards).toHaveLength(2);
     expect(cards[0].textContent).toContain('1Facing');
@@ -1661,7 +1661,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(planText).toContain('3.00 mm');
   });
 
-  test('[R116] [M23] Generate G-code preserves measured offsets when program tools are identical, and warns before replacing on mismatch', async () => {
+  test('[E228] [R116] [R139] [R268] [M63] Post never overwrites the global tool table, disables with [M63] when a tool is missing, and emits the matched global slot once created', async () => {
     (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
     setStepParserForTests(async () => roundedOcctResult);
     replaceTools([]);
@@ -1677,7 +1677,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     fileInput.dispatchEvent(new Event('change'));
     for (let i = 0; i < 4; i++) await flush();
 
-    // Create a plan using identical T1 and T2 (leaving T3 unused in the table)
+    // Create a plan using matching 6mm flat and 3mm flat (leaving T3 unused in the table)
     const origFetch = globalThis.fetch;
     let step = 0;
     globalThis.fetch = jest.fn(async () => {
@@ -1703,7 +1703,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       globalThis.fetch = origFetch;
     }
 
-    const genMock = jest.fn(async (): Promise<any> => ({
+    const genMock = jest.fn(async (_req: any): Promise<any> => ({
       ok: true,
       gcode: '(STOCK L=10.000 W=10.000 H=10.000)\nG0 G54 G17 G21 G40 G90 G94\nM5\nM30\n',
       operations: [{id: 1, name: 'Outer', status: 'ok', moves: 10}, {id: 2, name: 'Finish', status: 'ok', moves: 10}],
@@ -1711,57 +1711,46 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     }));
     mockEngine.generate = genMock;
     try {
-      // Refresh Generate button visibility
       openStockDialog();
       (document.getElementById('cam-stock-box') as HTMLButtonElement).click();
       closeStockDialog();
       showSetupTab();
 
-      // 1. All program tools match their table slots identically -> no dialog, no $T writes, offsets preserved!
+      // 1. All model tools match global slots -> Post emits directly, never touches $T or offsets
       (sendCommandAndGetStatus as jest.Mock).mockClear();
       (document.getElementById('cam-plan-generate') as HTMLButtonElement).click();
       for (let i = 0; i < 4; i++) await flush();
 
-      expect(document.getElementById('cam-tool-replace')).toBeNull();
       expect(genMock).toHaveBeenCalledTimes(1);
       expect((sendCommandAndGetStatus as jest.Mock).mock.calls.filter(c => /^\$T\d+=/.test(c[0]))).toEqual([]);
       expect(isMeasured(1)).toBe(true);
       expect(tools[2].offset).toBe(-8.5);
       expect(tools[3].offset).toBe(-4.2);
 
-      // 2. Change T2 in the controller table to a different diameter -> mismatch warns BEFORE generating
+      // 2. Replace T2 in the global table with an 8mm flat -> model's 3mm flat becomes missing and Post disables with [M63]
       processTools('[TOOLS:1,6mm flat 2FL,0;2,8mm flat 2FL,-8.5;3,12mm 90deg chamfer,-4.2;4,--,0]');
+      const genBtn = document.getElementById('cam-plan-generate') as HTMLButtonElement;
+      expect(genBtn.disabled).toBe(true);
+      expect(genBtn.title).toContain('Create missing tools in the tool table before posting: 3mm flat 2FL');
+      expect(document.getElementById('cam-missing-tools')).not.toBeNull();
+
+      // 3. Add 3mm flat in T4 -> live re-binding assigns T4, enables Post, and posts T1 + T4 without overwriting T2/T3 or offsets!
+      processTools('[TOOLS:1,6mm flat 2FL,0;2,8mm flat 2FL,-8.5;3,12mm 90deg chamfer,-4.2;4,3mm flat 2FL,0]');
+      expect(genBtn.disabled).toBe(false);
+      expect(document.getElementById('cam-missing-tools')).toBeNull();
+      expect(document.getElementById('cam-plan-pane')!.textContent).toContain('T4 \u00b7 3mm flat 2FL');
+
       genMock.mockClear();
       (sendCommandAndGetStatus as jest.Mock).mockClear();
-      (document.getElementById('cam-plan-generate') as HTMLButtonElement).click();
-      await flush();
-
-      const dialog = document.getElementById('cam-tool-replace');
-      expect(dialog).not.toBeNull();
-      expect(dialog!.textContent).toContain('Replace tool table?');
-      expect(dialog!.textContent).toContain('T2');
-      expect(dialog!.textContent).toContain('clear all measured tool length offsets');
-      expect(genMock).not.toHaveBeenCalled();  // not generated yet
-
-      // Cancel aborts without generating or touching offsets
-      (document.getElementById('cam-tool-replace-cancel') as HTMLButtonElement).click();
-      for (let i = 0; i < 3; i++) await flush();
-      expect(genMock).not.toHaveBeenCalled();
-      expect((sendCommandAndGetStatus as jest.Mock).mock.calls.filter(c => /^\$T\d+=/.test(c[0]))).toEqual([]);
-      expect(isMeasured(1)).toBe(true);
-
-      // Confirming "Replace & Generate" generates and replaces the whole tool table (clearing offsets)
-      (document.getElementById('cam-plan-generate') as HTMLButtonElement).click();
-      await flush();
-      (document.getElementById('cam-tool-replace-confirm') as HTMLButtonElement).click();
+      genBtn.click();
       for (let i = 0; i < 4; i++) await flush();
 
       expect(genMock).toHaveBeenCalledTimes(1);
-      const sentCmds = (sendCommandAndGetStatus as jest.Mock).mock.calls.map(c => c[0]);
-      expect(sentCmds).toContain('$T1=6mm flat 2FL,0');
-      expect(sentCmds).toContain('$T2=3mm flat 2FL,0');
-      expect(sentCmds).toContain('$T3=--,0');
-      expect(isMeasured(1)).toBe(false);
+      expect(genMock.mock.calls[0][0].operations.map((o: any) => o.toolNumber)).toEqual([1, 4]);
+      expect((sendCommandAndGetStatus as jest.Mock).mock.calls.filter(c => /^\$T\d+=/.test(c[0]))).toEqual([]);
+      expect(isMeasured(1)).toBe(true);
+      expect(tools[2].offset).toBe(-8.5);
+      expect(tools[3].offset).toBe(-4.2);
     } finally {
       mockEngine.generate = undefined;
       replaceTools([]);
@@ -2242,13 +2231,13 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
     expect(sd.title).toBe('Browse STEP files on the FluidNC SD card');
   });
 
-  test('[E175] [R225] [M33] [M34] Generate offline loads the program into Program, stays on CAM and never touches the tool table', async () => {
+  test('[E175] [R225] [M34] Generate offline loads the program into Program using matched global slots, stays on CAM and never touches the tool table', async () => {
     (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
     setStepParserForTests(async () => roundedOcctResult);
     replaceTools([]);
-    processTools('[TOOLS:1,6mm flat 2FL,0;2,3mm flat 2FL,-8.5;3,--,0]');
+    processTools('[TOOLS:1,6mm flat 2FL,0;2,--,0;3,--,0;4,3mm flat 2FL,-8.5]');
     processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
-    setCurrentToolOffset(-40);  // measured tools: online, a mismatch would ask [M23]
+    setCurrentToolOffset(-40);
 
     mountCam();
     const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
@@ -2267,8 +2256,8 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
             type: 'function_call', id: 'm1', name: 'set_plan', arguments: {
               name: 'Offline',
               operations: [
-                {type: 'contour', name: 'Outer', toolNumber: 1, faceIds: [6], side: 'outside', stepdownMm: 2},
-                {type: 'pocket', name: 'Finish', toolNumber: 2, faceIds: [6], stepdownMm: 2},
+                {type: 'contour', name: 'Outer', toolDescription: '6mm flat 2FL', faceIds: [6], side: 'outside', stepdownMm: 2},
+                {type: 'pocket', name: 'Finish', toolDescription: '3mm flat 2FL', faceIds: [6], stepdownMm: 2},
               ],
             },
           }]
@@ -2283,7 +2272,7 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
       globalThis.fetch = origFetch;
     }
 
-    const genMock = jest.fn(async (): Promise<any> => ({
+    const genMock = jest.fn(async (_req: any): Promise<any> => ({
       ok: true,
       gcode: '(STOCK L=10.000 W=10.000 H=10.000)\nG0 G54 G17 G21 G40 G90 G94\nM5\nM30\n',
       operations: [{id: 1, name: 'Outer', status: 'ok', moves: 10}, {id: 2, name: 'Finish', status: 'ok', moves: 10}],
@@ -2296,8 +2285,6 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
       closeStockDialog();
       showSetupTab();
 
-      // T2 changed in the table since planning: online this would ask to replace the tool table
-      processTools('[TOOLS:1,6mm flat 2FL,0;2,8mm flat 2FL,-8.5;3,--,0]');
       setConnectionStatus(ConnectionStatus.DISCONNECTED);
       (sendCommandAndGetStatus as jest.Mock).mockClear();
       (loadGeneratedGCode as jest.Mock).mockClear();
@@ -2306,16 +2293,15 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
       (document.getElementById('cam-plan-generate') as HTMLButtonElement).click();
       for (let i = 0; i < 6; i++) await flush();
 
-      expect(document.getElementById('cam-tool-replace')).toBeNull();  // no [M23] prompt
       expect(genMock).toHaveBeenCalledTimes(1);
+      expect(genMock.mock.calls[0][0].operations.map((o: any) => o.toolNumber)).toEqual([1, 4]);
       expect(loadGeneratedGCode).toHaveBeenCalledWith(expect.stringMatching(/\.nc$/), expect.stringContaining('(STOCK'), true);
       const fileName = (loadGeneratedGCode as jest.Mock).mock.calls[0][0];
       expect(selectTabMock).not.toHaveBeenCalledWith(TAB_PROGRAM);
       expect(sendCommandAndGetStatus).not.toHaveBeenCalled();
-      expect(tools[2].name).toBe('8mm flat 2FL');  // the table is untouched
+      expect(tools[4].name).toBe('3mm flat 2FL');
       expect(isMeasured(1)).toBe(true);
       const texts = messages.entries.map(e => e.text);
-      expect(texts).toContain('Tool table not replaced: FluidNC is offline');
       expect(texts).toContain(`${fileName} is loaded in Program; run it once FluidNC is connected`);
       expect(document.getElementById('cam-plan-pane')!.textContent).toContain('is loaded in Program; run it once FluidNC is connected');
     } finally {

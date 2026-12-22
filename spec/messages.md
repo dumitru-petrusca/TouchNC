@@ -30,14 +30,13 @@
 - [M17] `"T<n> shank hits the stock above its <FL> mm flute length"` (warning log; [R94])
 - [M18] `"3D simulation does not show the undercut cut by T<n>"` (warning log; [R93])
 - [M19] `"<file>: CAM plan in the file is unreadable; ignored."` (warning log; [R138])
-- [M20] `"Tool conflict"` dialog:
-  `"<file> uses T<n> <name> (<geometry>), but T<n> in the tool table is <name> (<geometry>)."` with
-  `Skip plan`, `Use T<k>` (only when a slot is free) and `Overwrite T<n>`. (confirm dialog; [R139])
+- [M20] (removed 2026-12-22: replaced by [M62])
 - [M21] (removed 2026-12-20: replaced by [M45])
 - [M22] `"Cannot save CAM plan to <file>: <reason>"` (error log; [R140], [R141])
 - [M24] `"<file> changed in Dropbox; CAM plan saved to <name>"` (warning log; [R176])
-- [M27] `"Set <G5x> origin for <setup> to machine X<x> Y<y> Z<z>? This overwrites the <G5x> work
-  offset."` with `No` / `Yes`. (confirm dialog; [R187])
+- [M27]
+  `"Set <G5x> origin for <setup> to machine X<x> Y<y> Z<z>? This overwrites the <G5x> work offset."`
+  with `No` / `Yes`. (confirm dialog; [R187])
 - [M28] `"Starting from full stock: <setup> could not be simulated"` (`#step-sim-bar` tooltip,
   `#cam-setup-start` in the setup tab's header and `simulate_operations` warning; warning log on
   `Verify` and `Generate G-code`; [R190], [R206])
@@ -45,25 +44,23 @@
   `<op>: ` in `Generate G-code`, `Verify` and agent results; [R208])
 - [M25] Dropbox sign-in: `"Set the Dropbox App Key in Preferences first"` (warning log),
   `"Dropbox connected"` (info log), `"Cannot connect Dropbox: <reason>"` (error log). ([R174])
-- [M23] Tool table mismatch before `Generate G-code` (`#cam-tool-replace`, [R116]): title
-  `"Replace tool table?"`, message listing each empty or differing slot and warning that continuing
-  replaces the tool table and clears all measured tool length offsets; buttons `"Cancel"` and
-  `"Replace & Generate"`.
+- [M23] (removed 2026-12-22: replaced by [M63])
 - [M30] `"Cannot reach FluidNC at <url>; retrying every 2 s"` (warning log, once until `[ESP800]`
   succeeds; [R2])
 - [M31] `"Preferences changed offline were not saved: touchnc.json changed on FluidNC"` (warning
   log; [R222])
 - [M32] `"Cannot load preferences from FluidNC; using the cached copy."` (warning log; [R78])
-- [M33] `"Tool table not replaced: FluidNC is offline"` (warning log; [R225])
+- [M33] (removed 2026-12-22: replaced by [R116])
 - [M34] `"<file> is loaded in Program; run it once FluidNC is connected"` (info log and CAM plan
   status; [R225])
 - [M45] `"<file> changed on disk; CAM plan saved to <name>"` (warning log; [R243])
 - [M46] `"<file>: CAM plan file is unreadable; ignored."` (warning log; [R242])
 - [M47] `"Op <n> \"<name>\": <face|edge|entry face> #<id> not found in the updated model"` for an
-  operation and `"<setup>: <up face|origin face|origin edge|clamp face> #<id> not found in the
-  updated model"` for a setup. (warning log, operation `Review` row and setup editor; [R246])
-- [M48] `"Model changed: <n> references re-matched, <k> need review"` (`1 reference`, `1 needs
-  review` when singular). (info log, warning log when `<k>` is not `0`; [R247])
+  operation and
+  `"<setup>: <up face|origin face|origin edge|clamp face> #<id> not found in the updated model"` for
+  a setup. (warning log, operation `Review` row and setup editor; [R246])
+- [M48] `"Model changed: <n> references re-matched, <k> need review"` (`1 reference`,
+  `1 needs review` when singular). (info log, warning log when `<k>` is not `0`; [R247])
 - [M49] `"<setup> has references to review: set them again before generating"` (`#step-generate`
   tooltip while disabled; [R246])
 - [M50] `"Cannot edit face #<n>: <reason>"` (error log; the agent receives the same text as
@@ -87,3 +84,9 @@
 - [M60] `"Tool lengths may have changed. Remeasure: <tools>."` (warning log listing affected
   measured slots, `T1` first when the reference changed; [R266])
 - [M61] `"Now using <destination>. Original cleanup incomplete: <reason>"` (warning log; [R267])
+- [M62] `"Tool matching"` dialog (`#cam-tool-match-dialog`, [R139], [R268]): lists any partial-match
+  geometry differences (`Model T<m> (<name>) → T<n> (<table name>): <diffs>`) and any unmatched
+  model tools (`Model T<m> (<name> — <geometry>): no matching tool in the tool table`) with
+  `Create in T<k>` (when a free slot exists and not {ProgramLocked}), `Tools`, and `Continue`.
+- [M63] `"Create missing tools in the tool table before posting: <tools>"` (`#cam-plan-generate`
+  tooltip while disabled due to unmatched tools; [R116], [R268])

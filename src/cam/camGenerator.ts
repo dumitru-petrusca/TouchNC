@@ -7,9 +7,8 @@ import {jobStats, MAX_GRID_CELL, MAX_GRID_CELLS, MAX_LAYER_LEVELS, MAX_RISING_FR
 import type {StockBox, StockMesh} from '../toolpath/stockBox';
 import {loadManifold, simulateStock, simulateStockWith} from '../toolpath/stockSim';
 import {EvaluatedSetup, evaluateSetup, isRoundStock, OrientedBounds, StockShape, Vec3} from './camSetup';
-import {getToolHolder, ReplaceToolSpec, ToolParams} from '../machine/tools';
+import {getToolHolder, ReplaceToolSpec} from '../machine/tools';
 import type {HolderSegment} from '../machine/toolHolders';
-import {sameToolGeometry, ToolTableView} from './camEmbed';
 import {
   ADAPTIVE_TOOL_TYPES, BORE_TOOL_TYPES, CHAMFER_TOOL_TYPES, CutDirection, DRILL_TOOL_TYPES, ENGRAVE_TOOL_TYPES,
   FACE_TOOL_TYPES, MachiningPlan, PlanOperation, REAM_TOOL_TYPES, SPOT_DRILL_TOOL_TYPES, SUPPORTED_GENERATE_TYPES,
@@ -339,75 +338,89 @@ export function buildContourRequests(
     return nextPlaceholder++;
   };
 
-  // Validate tool diameters (and Woodruff flute height) before generating ([E52], [R117]).
+  // Validate tool diameters (and Woodruff flute height) before generating ([E52], [R117], [R268]).
+  // Bound operations use the matched global tool's physical geometry, holder and stickout, falling
+  // back to the model tool's cutting geometry for any unset field or for unmatched preview runs.
   const toolMap = new Map<number, CamGenerateToolPayload>();
   const opPayloads = new Map<number, CamGenerateOpPayload>();
   for (const op of activeOps) {
-    const dia = op.tool.diameterMm;
+    const bp = op.tool.boundParams;
+    const effType = bp?.type ?? op.tool.type;
+    const dia = bp?.diameterMm ?? op.tool.diameterMm;
+    const effFluteLength = bp?.fluteLengthMm ?? op.tool.fluteLengthMm;
+    const effShankDia = bp?.shankDiameterMm ?? op.tool.shankDiameterMm;
+    const effCornerRadius = bp?.cornerRadiusMm ?? op.tool.cornerRadiusMm;
+    const effFlutes = bp?.flutes ?? op.tool.flutes;
+    const effTipAngle = bp?.tipAngleDeg ?? op.tool.tipAngleDeg;
+    const effTaperAngle = bp?.taperAngleDeg ?? op.tool.taperAngleDeg;
+    const effMaterial = bp?.material ?? op.tool.material;
+    const effStickout = bp?.stickoutMm ?? op.tool.stickoutMm;
+    const effHolderId = bp?.holderId ?? op.tool.holderId;
+
     if (dia == undefined || !Number.isFinite(dia) || dia <= 0) {
       return {
         ok: false,
         error: `Operation "${op.name}" has no tool diameter (name the tool like "6mm flat 3FL" or set toolDiameterMm).`,
       };
     }
-    if (op.type == 'face' && op.tool.type != undefined && !FACE_TOOL_TYPES.includes(op.tool.type)) {
+    if (op.type == 'face' && effType != undefined && !FACE_TOOL_TYPES.includes(effType)) {
       return {
         ok: false,
-        error: `Operation "${op.name}" needs a flat, bullnose or face mill tool (it uses ${op.tool.type}).`,
+        error: `Operation "${op.name}" needs a flat, bullnose or face mill tool (it uses ${effType}).`,
       };
     }
-    if (op.type == 'slot' && op.tool.type == 'WOODRUFF' && (op.tool.fluteLengthMm == undefined || op.tool.fluteLengthMm <= 0)) {
+    if (op.type == 'slot' && effType == 'WOODRUFF' && (effFluteLength == undefined || effFluteLength <= 0)) {
       return {
         ok: false,
         error: `Operation "${op.name}" uses a Woodruff cutter without flute thickness (name it like "12mm woodruff 4mm" or set toolFluteLengthMm).`,
       };
     }
-    if (op.type == 'chamfer' && !CHAMFER_TOOL_TYPES.includes(op.tool.type ?? '')) {
+    if (op.type == 'chamfer' && !CHAMFER_TOOL_TYPES.includes(effType ?? '')) {
       return {
         ok: false,
-        error: `Operation "${op.name}" needs a chamfer, V-bit, spot drill or countersink tool (it uses ${op.tool.type ?? 'an untyped tool'}).`,
+        error: `Operation "${op.name}" needs a chamfer, V-bit, spot drill or countersink tool (it uses ${effType ?? 'an untyped tool'}).`,
       };
     }
-    if (op.type == 'chamfer' && op.tool.type == 'V' && op.tool.tipAngleDeg == undefined) {
+    if (op.type == 'chamfer' && effType == 'V' && effTipAngle == undefined) {
       return {
         ok: false,
         error: `Operation "${op.name}" uses a V-bit without a tip angle (set tipAngleDeg in the tool table or name it like "6mm 60deg v-bit").`,
       };
     }
-    if (op.type == 'drill' && op.tool.type != undefined && !DRILL_TOOL_TYPES.includes(op.tool.type)) {
+    if (op.type == 'drill' && effType != undefined && !DRILL_TOOL_TYPES.includes(effType)) {
       return {
         ok: false,
-        error: `Operation "${op.name}" needs a drill, center drill, spot drill or flat tool (it uses ${op.tool.type}).`,
+        error: `Operation "${op.name}" needs a drill, center drill, spot drill or flat tool (it uses ${effType}).`,
       };
     }
-    if (op.type == 'spot_drill' && !SPOT_DRILL_TOOL_TYPES.includes(op.tool.type ?? '')) {
+    if (op.type == 'spot_drill' && !SPOT_DRILL_TOOL_TYPES.includes(effType ?? '')) {
       return {
         ok: false,
-        error: `Operation "${op.name}" needs a spot drill, center drill, chamfer, V-bit, countersink or drill tool (it uses ${op.tool.type ?? 'an untyped tool'}).`,
+        error: `Operation "${op.name}" needs a spot drill, center drill, chamfer, V-bit, countersink or drill tool (it uses ${effType ?? 'an untyped tool'}).`,
       };
     }
-    if (op.type == 'spot_drill' && op.tool.type == 'V' && op.tool.tipAngleDeg == undefined) {
+    if (op.type == 'spot_drill' && effType == 'V' && effTipAngle == undefined) {
       return {
         ok: false,
         error: `Operation "${op.name}" uses a V-bit without a tip angle (set tipAngleDeg in the tool table or name it like "6mm 60deg v-bit").`,
       };
     }
-    if (op.type == 'bore' && op.tool.type != undefined && !BORE_TOOL_TYPES.includes(op.tool.type)) {
+    if (op.type == 'bore' && effType != undefined && !BORE_TOOL_TYPES.includes(effType)) {
       return {
         ok: false,
-        error: `Operation "${op.name}" needs a flat, bull-nose or ball endmill (it uses ${op.tool.type}).`,
+        error: `Operation "${op.name}" needs a flat, bull-nose or ball endmill (it uses ${effType}).`,
       };
     }
-    if (op.type == 'adaptive' && op.tool.type != undefined && !ADAPTIVE_TOOL_TYPES.includes(op.tool.type)) {
+    if (op.type == 'adaptive' && effType != undefined && !ADAPTIVE_TOOL_TYPES.includes(effType)) {
       return {
         ok: false,
-        error: `Operation "${op.name}" needs a flat or bullnose endmill for adaptive clearing (it uses ${op.tool.type}).`,
+        error: `Operation "${op.name}" needs a flat or bullnose endmill for adaptive clearing (it uses ${effType}).`,
       };
     }
-    if (op.type == 'thread_mill' && op.tool.type != undefined && !THREAD_MILL_TOOL_TYPES.includes(op.tool.type)) {
+    if (op.type == 'thread_mill' && effType != undefined && !THREAD_MILL_TOOL_TYPES.includes(effType)) {
       return {
         ok: false,
-        error: `Operation "${op.name}" needs a thread mill, chamfer, V-bit or flat tool (it uses ${op.tool.type}).`,
+        error: `Operation "${op.name}" needs a thread mill, chamfer, V-bit or flat tool (it uses ${effType}).`,
       };
     }
     if (op.type == 'thread_mill' && (op.threadPitchMm == undefined || !(op.threadPitchMm > 0))) {
@@ -416,41 +429,41 @@ export function buildContourRequests(
         error: `Operation "${op.name}" needs threadPitchMm (> 0) for thread milling.`,
       };
     }
-    if (op.type == 'ream' && op.tool.type != undefined && !REAM_TOOL_TYPES.includes(op.tool.type)) {
+    if (op.type == 'ream' && effType != undefined && !REAM_TOOL_TYPES.includes(effType)) {
       return {
         ok: false,
-        error: `Operation "${op.name}" needs a reamer or flat tool (it uses ${op.tool.type}).`,
+        error: `Operation "${op.name}" needs a reamer or flat tool (it uses ${effType}).`,
       };
     }
-    if (op.type == 'engrave' && op.tool.type != undefined && !ENGRAVE_TOOL_TYPES.includes(op.tool.type)) {
+    if (op.type == 'engrave' && effType != undefined && !ENGRAVE_TOOL_TYPES.includes(effType)) {
       return {
         ok: false,
-        error: `Operation "${op.name}" needs an engraver, V-bit, chamfer, ball or flat tool (it uses ${op.tool.type}).`,
+        error: `Operation "${op.name}" needs an engraver, V-bit, chamfer, ball or flat tool (it uses ${effType}).`,
       };
     }
-    if (op.type == 'surface_3d' && op.tool.type != undefined && !SURFACE_3D_TOOL_TYPES.includes(op.tool.type)) {
+    if (op.type == 'surface_3d' && effType != undefined && !SURFACE_3D_TOOL_TYPES.includes(effType)) {
       return {
         ok: false,
-        error: `Operation "${op.name}" needs a ball, bullnose or flat endmill for 3D surfacing (it uses ${op.tool.type}).`,
+        error: `Operation "${op.name}" needs a ball, bullnose or flat endmill for 3D surfacing (it uses ${effType}).`,
       };
     }
     const num = toolNumberFor(op);
     if (!toolMap.has(num)) {
-      const holder = op.tool.holderId ? getToolHolder(op.tool.holderId) : undefined;
+      const holder = effHolderId ? getToolHolder(effHolderId) : undefined;
       toolMap.set(num, {
         number: num,
-        name: op.tool.description,
-        type: op.tool.type ?? 'FLAT',
+        name: op.tool.boundName ?? op.tool.description,
+        type: effType ?? 'FLAT',
         diameterMm: dia,
-        ...(op.tool.fluteLengthMm != undefined ? {fluteLengthMm: op.tool.fluteLengthMm} : {}),
-        ...(op.tool.shankDiameterMm != undefined ? {shankDiameterMm: op.tool.shankDiameterMm} : {}),
-        ...(op.tool.cornerRadiusMm != undefined ? {cornerRadiusMm: op.tool.cornerRadiusMm} : {}),
-        ...(op.tool.flutes != undefined ? {flutes: op.tool.flutes} : {}),
-        ...(op.tool.tipAngleDeg != undefined ? {tipAngleDeg: op.tool.tipAngleDeg} : {}),
-        ...(op.tool.taperAngleDeg != undefined ? {taperAngleDeg: op.tool.taperAngleDeg} : {}),
-        ...(op.tool.material != undefined ? {material: op.tool.material} : {}),
-        ...(op.tool.stickoutMm != undefined ? {stickoutMm: op.tool.stickoutMm} : {}),
-        ...(op.tool.holderId != undefined ? {holderId: op.tool.holderId} : {}),
+        ...(effFluteLength != undefined ? {fluteLengthMm: effFluteLength} : {}),
+        ...(effShankDia != undefined ? {shankDiameterMm: effShankDia} : {}),
+        ...(effCornerRadius != undefined ? {cornerRadiusMm: effCornerRadius} : {}),
+        ...(effFlutes != undefined ? {flutes: effFlutes} : {}),
+        ...(effTipAngle != undefined ? {tipAngleDeg: effTipAngle} : {}),
+        ...(effTaperAngle != undefined ? {taperAngleDeg: effTaperAngle} : {}),
+        ...(effMaterial != undefined ? {material: effMaterial} : {}),
+        ...(effStickout != undefined ? {stickoutMm: effStickout} : {}),
+        ...(effHolderId != undefined ? {holderId: effHolderId} : {}),
         ...(holder ? {holderName: holder.name, holderSegments: holder.segments} : {}),
       });
     }
@@ -575,10 +588,6 @@ export function setupPlan(plan: MachiningPlan, setupName: string): MachiningPlan
   return {...plan, operations: plan.operations.filter(o => o.setup == setupName)};
 }
 
-export type ProgramToolMismatch =
-    | { kind: 'empty', tool: ReplaceToolSpec }
-    | { kind: 'different', tool: ReplaceToolSpec, currentName: string, currentParams: ToolParams };
-
 /** Extracts the deduplicated, slot-sorted tool specs used by a list of built CAM requests. */
 export function programToolsFromRequests(requests: CamGenerateRequest[]): ReplaceToolSpec[] {
   const allToolsMap = new Map<number, ReplaceToolSpec>();
@@ -606,42 +615,6 @@ export function programToolsFromRequests(requests: CamGenerateRequest[]): Replac
   return [...allToolsMap.entries()]
       .sort((a, b) => a[0] - b[0])
       .map(([, spec]) => spec);
-}
-
-/**
- * Compares the tools a CAM program needs against the controller's tool table ([R116]).
- * Returns every slot where the table is empty or does not hold an identical tool (same name,
- * geometry and material). An empty array means every program tool is already identical in its slot
- * and all measured length offsets can be preserved.
- */
-export function mismatchedProgramTools(
-    programTools: ReplaceToolSpec[],
-    table: ToolTableView,
-): ProgramToolMismatch[] {
-  const out: ProgramToolMismatch[] = [];
-  for (const tool of programTools) {
-    const n = tool.number;
-    if (table.isEmpty(n)) {
-      out.push({kind: 'empty', tool});
-      continue;
-    }
-    const currentName = table.name(n);
-    const currentParams = table.params(n);
-    const normalizedCur: ToolParams = {
-      ...currentParams,
-      type: currentParams.type ?? (currentParams.diameterMm != undefined ? 'FLAT' : undefined),
-    };
-    const normalizedProg: ToolParams = {
-      ...tool,
-      type: tool.type ?? 'FLAT',
-    };
-    const identical = sameToolGeometry(normalizedProg, normalizedCur)
-        && (tool.material ?? undefined) === (currentParams.material ?? undefined);
-    if (!identical) {
-      out.push({kind: 'different', tool, currentName, currentParams});
-    }
-  }
-  return out;
 }
 
 /**

@@ -551,6 +551,13 @@ function reconcileSlot(n: number) {
   }
 }
 
+function flutesFromName(name: string): number | undefined {
+  const m = /\b(\d+)\s*fl(?:utes?)?\b/i.exec(name);
+  if (!m) return undefined;
+  const n = parseInt(m[1], 10);
+  return Number.isInteger(n) && n >= 1 && n <= 32 ? n : undefined;
+}
+
 /**
  * Effective structured tool parameters for slot n: explicit `tools.json` fields win, falling back
  * to values parsed from the tool's `$TT` name when no structured value is stored.
@@ -565,12 +572,14 @@ export function effectiveToolParams(n: number): ToolParams {
   const fluteLengthMm = explicit.fluteLengthMm ?? parsed.fluteLengthMm;
   const shankDiameterMm = explicit.shankDiameterMm
       ?? (type == 'WOODRUFF' && diameterMm != undefined ? Math.min(diameterMm / 2, 8) : undefined);
+  const flutes = explicit.flutes ?? (hasCustomName(n) ? flutesFromName(entry.name) : undefined);
   return {
     ...explicit,
     ...(type != undefined ? {type} : {}),
     ...(diameterMm != undefined ? {diameterMm} : {}),
     ...(fluteLengthMm != undefined ? {fluteLengthMm} : {}),
     ...(shankDiameterMm != undefined ? {shankDiameterMm} : {}),
+    ...(flutes != undefined ? {flutes} : {}),
   };
 }
 

@@ -271,7 +271,7 @@ describe('CAM plan file next to the STEP file (stepPanel.ts)', () => {
     expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(0);
   });
 
-  test('[E75] [R139] [M20] a different tool in the slot asks: Use T4 adds it there and renumbers; Overwrite T3 replaces T3; Skip plan writes nothing', async () => {
+  test('[E75] [E227] [R139] [R268] [M62] loading matches tools geometrically without touching the global table, warns on partial/missing, and Create in T<k> adds and re-binds live', async () => {
     processTools('[TOOLS:1,Reference endmill,0;2,3mm flat,0;3,3mm drill,0;4,--,0;5,--,0]');
     let savedSession: any = null;
     (window as any).touchncCam = {
@@ -281,52 +281,61 @@ describe('CAM plan file next to the STEP file (stepPanel.ts)', () => {
     };
     mountCam();
     const send = sendCommandAndGetStatus as jest.Mock;
+    send.mockClear();
 
-    // Use T4
+    // Embedded plan uses a 6mm ball 2FL (not in global table) -> never auto-writes, shows Tool matching dialog
     await loadLocal(embedded());
-    const dialog = document.getElementById('cam-tool-conflict')!;
-    expect(dialog.textContent).toContain('Tool conflict');
-    expect(dialog.textContent).toContain('rounded-cube.step uses T3 6mm ball 2FL (BALL Ø6 2FL), but T3 in the tool table is 3mm drill');
-    expect([...dialog.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Skip plan', 'Use T4', 'Overwrite T3']);
-    expect(send.mock.calls.filter(c => /^\$T\d+=/.test(c[0]))).toEqual([]);  // nothing written before the answer
-    (document.getElementById('cam-tool-renumber') as HTMLButtonElement).click();
+    expect(send.mock.calls.filter(c => /^\$T\d+=/.test(c[0]))).toEqual([]);
+    const dialog = document.getElementById('cam-tool-match-dialog')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.textContent).toContain('Tool matching');
+    expect(dialog.textContent).toContain('6mm ball 2FL');
+    expect(dialog.textContent).toContain('Create in T4');
+    // Plan still loads, showing Missing on cards and the #cam-missing-tools banner
+    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(2);
+    expect(document.getElementById('cam-missing-tools')).not.toBeNull();
+    expect((document.getElementById('cam-plan-generate') as HTMLButtonElement).disabled).toBe(true);
+
+    // Clicking "Create in T4" adds the missing tool to global T4 (never overwriting T3) and re-binds immediately
+    (document.getElementById('cam-tool-create-1') as HTMLButtonElement).click();
     await settle();
     expect(send).toHaveBeenCalledWith('$T4=6mm ball 2FL,0');
     expect(send.mock.calls.some(c => String(c[0]).startsWith('$T3='))).toBe(false);
-    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(2);
-    // the renumbered plan is in the saved session copy's plan file
-    expect(savedSession).toBeTruthy();
-    expect(savedSession.planText).toContain('"number": 4');
-    expect(savedSession.planText).not.toContain('"number": 3');
+    expect(document.getElementById('cam-missing-tools')).toBeNull();
+    expect(document.getElementById('cam-plan-pane')!.textContent).toContain('T4 \u00b7 6mm ball 2FL');
+    expect((document.getElementById('cam-plan-generate') as HTMLButtonElement).disabled).toBe(false);
+    (document.getElementById('cam-tool-match-close') as HTMLButtonElement).click();
 
-    // Overwrite T3
-    processTools('[TOOLS:3,3mm drill,0;4,--,0]');
-    send.mockClear();
-    await loadLocal(embedded());
-    (document.getElementById('cam-tool-overwrite') as HTMLButtonElement).click();
-    await settle();
-    expect(send).toHaveBeenCalledWith('$T3=6mm ball 2FL,0');
-    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(2);
-
-    // Skip plan
-    processTools('[TOOLS:3,3mm drill,0;4,--,0]');
-    send.mockClear();
-    await loadLocal(embedded());
-    (document.getElementById('cam-tool-skip') as HTMLButtonElement).click();
-    await settle();
-    expect(send.mock.calls.filter(c => /^\$T\d+=/.test(c[0]))).toEqual([]);
-    expect(document.querySelectorAll('#cam-plan-pane .camPlanOp')).toHaveLength(0);
+    // Live re-binding when the global tool table changes later (e.g. user adds/moves a tool on Tools tab)
+    const beforeSessionCalls = (window as any).touchncCam.saveSession.mock.calls.length;
+    processTools('[TOOLS:1,Reference endmill,0;2,3mm flat,0;3,3mm drill,0;4,--,0;5,6mm ball 2FL,0]');
+    expect(document.getElementById('cam-plan-pane')!.textContent).toContain('T5 \u00b7 6mm ball 2FL');
+    // Re-binding never rewrites the plan file or session
+    expect((window as any).touchncCam.saveSession.mock.calls.length).toBe(beforeSessionCalls);
   });
 
-  test('[R139] the same tool in its slot is used as is and an empty slot gets the plan file\'s tool, without asking', async () => {
-    processTools('[TOOLS:1,Reference endmill,0;2,--,0;3,6mm ball 2FL,0;4,--,0]');
+  test('[R139] an exact geometric match in any global slot binds silently without a dialog or table write; a partial match warns without writing', async () => {
+    // Global T5 holds the 6mm ball 2FL (plan's legacy slot was 3) -> exact geometric match to T5, no dialog!
+    processTools('[TOOLS:1,Reference endmill,0;2,--,0;3,--,0;4,--,0;5,6mm ball 2FL,0]');
     mountCam();
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
     const p = plan(3, BALL.name, {type: 'BALL', diameterMm: 6, flutes: 2});
-    p.operations[1] = {...p.operations[1], tool: {...p.operations[1].tool, number: 2, description: '12mm 90deg chamfer'}};
-    await loadLocal(ROUNDED, 'rounded-cube.step', {bytes: planFileOf(p, [BALL, {number: 2, name: '12mm 90deg chamfer', type: 'CHAMFER', diameterMm: 12, tipAngleDeg: 90}]), name: 'rounded-cube.touchnc'});
-    expect(document.getElementById('cam-tool-conflict')).toBeNull();
-    expect(sendCommandAndGetStatus).toHaveBeenCalledWith('$T2=12mm 90deg chamfer,0');
-    expect((sendCommandAndGetStatus as jest.Mock).mock.calls.some(c => String(c[0]).startsWith('$T3='))).toBe(false);
+    await loadLocal(ROUNDED, 'rounded-cube.step', {bytes: planFileOf(p, [BALL]), name: 'rounded-cube.touchnc'});
+    expect(document.getElementById('cam-tool-match-dialog')).toBeNull();
+    expect((sendCommandAndGetStatus as jest.Mock).mock.calls.filter(c => /^\$T\d+=/.test(c[0]))).toEqual([]);
+    expect(document.getElementById('cam-plan-pane')!.textContent).toContain('T5 \u00b7 6mm ball 2FL');
+
+    // Global T5 has 4 flutes instead of 2 -> binds to T5 as partial match and warns in dialog without writing
+    processTools('[TOOLS:1,Reference endmill,0;2,--,0;3,--,0;4,--,0;5,6mm ball 4FL,0]');
+    await loadLocal(ROUNDED, 'rounded-cube.step', {bytes: planFileOf(p, [BALL]), name: 'rounded-cube.touchnc'});
+    const dlg = document.getElementById('cam-tool-match-dialog')!;
+    expect(dlg).not.toBeNull();
+    expect(dlg.textContent).toContain('Partial geometry matches');
+    expect(dlg.textContent).toContain('T5');
+    expect(dlg.textContent).toContain('flutes 2 vs 4');
+    expect(document.getElementById('cam-plan-pane')!.textContent).toContain('T5 \u00b7 6mm ball 4FL (partial)');
+    expect((sendCommandAndGetStatus as jest.Mock).mock.calls.filter(c => /^\$T\d+=/.test(c[0]))).toEqual([]);
+    (document.getElementById('cam-tool-match-close') as HTMLButtonElement).click();
   });
 
   test('[R140] [R143] [R145] [R240] [C3] in Electron the plan file next to a local STEP file is saved through the bridge (not on load), and before the window closes; the STEP file never', async () => {
