@@ -151,8 +151,13 @@ function python(): string {
 export async function startSimulator(options: { speed?: number, args?: string[] } = {}): Promise<Simulator> {
   const files = fs.mkdtempSync(path.join(os.tmpdir(), 'touchnc-e2e-'));
   fs.cpSync(path.join(ROOT, 'test_files'), files, {recursive: true});
-  // a known UI configuration, whatever the developer's local test_files say
+  // a known UI configuration & clean default tool table, whatever the developer's local test_files say
   fs.writeFileSync(path.join(files, 'mill', 'localfs', 'touchnc.json'), JSON.stringify(PREFERENCES, null, 2));
+  for (const m of ['mill', 'lathe']) {
+    for (const f of ['tools.json', '.sim-tools.json']) {
+      fs.rmSync(path.join(files, m, 'localfs', f), {force: true});
+    }
+  }
 
   const [httpPort, wsPort] = [await freePort(), await freePort()];
   const proc = spawn(python(), [path.join(ROOT, 'fluidnc-web-sim.py'), '--test-api',

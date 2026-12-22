@@ -97,6 +97,11 @@ async function main() {
   const wsPort = await freePort();
   const tmpFiles = fs.mkdtempSync(path.join(os.tmpdir(), 'touchnc-baselines-'));
   fs.cpSync(path.join(ROOT, 'test_files'), tmpFiles, { recursive: true });
+  for (const m of ['mill', 'lathe']) {
+    for (const f of ['tools.json', '.sim-tools.json']) {
+      fs.rmSync(path.join(tmpFiles, m, 'localfs', f), { force: true });
+    }
+  }
   fs.mkdirSync(outDir, { recursive: true });
 
   const python = fs.existsSync(path.join(ROOT, '.venv/bin/python'))

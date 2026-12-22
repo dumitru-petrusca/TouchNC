@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 import unittest
 
 from tests.sim.helpers import BASE_CONFIG, SimTestCase
@@ -153,6 +154,27 @@ class SettingsTest(SimTestCase):
         self.assertTrue(reply[0].startswith('[TOOLS:1,Reference endmill,0.000;2,3mm drill,-12.500;'))
         self.assertEqual(self.cmd('$T4=probe,1.5'), ['[TOOL:4,probe,1.500]', 'ok'])
         self.assertEqual(self.cmd('$T16=x,1')[0], 'error:81')
+
+    def test_tool_table_seeds_from_tools_json_and_persists_nvs(self):
+        from sim.machine import Simulator
+        localfs = os.path.join(self.files, 'mill', 'localfs')
+        with open(os.path.join(localfs, 'tools.json'), 'w') as f:
+            json.dump({
+                'version': 1,
+                'tools': {
+                    '1': {'name': '6.35mm flat 2FL'},
+                    '4': {'name': '6.7mm v 90deg 6FL'},
+                },
+            }, f)
+        sim1 = Simulator('MILL', self.files, clock=self.clock)
+        self.assertEqual(sim1.tools[1], ['6.35mm flat 2FL', 0.0])
+        self.assertEqual(sim1.tools[2], ['--', 0.0])
+        self.assertEqual(sim1.tools[4], ['6.7mm v 90deg 6FL', 0.0])
+        # Writing an offset persists to .sim-tools.json and survives simulator restart
+        sim1.websocket_command('$T4=6.7mm v 90deg 6FL,-8.25', None)
+        sim2 = Simulator('MILL', self.files, clock=self.clock)
+        self.assertEqual(sim2.tools[1], ['6.35mm flat 2FL', 0.0])
+        self.assertEqual(sim2.tools[4], ['6.7mm v 90deg 6FL', -8.25])
 
     def test_work_offsets_report(self):
         self.ok('G10 L2 P2 X1')

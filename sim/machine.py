@@ -110,9 +110,7 @@ class Simulator:
         self.sd = os.path.join(files_dir, 'sd')
         self.lock = threading.RLock()
         self.cfg = self.load_config()
-        self.tools = [['--', 0.0] for _ in range(MAX_TOOLS)]
-        for n, name, offset in [(1, 'Reference endmill', 0.0), (2, '3mm drill', -12.5), (3, '90deg chamfer', 4.2)]:
-            self.tools[n] = [name, offset]
+        self.tools = self.load_tools()
         # Per-WebSocket-client automatic reports: client id -> [interval ms, next report time,
         # modal state last reported with [GC:] (None until the first report)].
         # FluidNC's WSChannel starts every client at 200 ms (WSChannel.cpp).
@@ -137,6 +135,53 @@ class Simulator:
         except (OSError, yaml.YAMLError) as e:
             log(f'Cannot read {path}: {e}; using an empty configuration')
             return {}
+
+    def load_tools(self):
+        """Loads simulated NVS tool table ($TT): prefers .sim-tools.json (persisted names + offsets),
+        else seeds names from localfs/tools.json when present, else uses the 3 built-in fixture defaults."""
+        table = [['--', 0.0] for _ in range(MAX_TOOLS)]
+        nvs_path = os.path.join(self.localfs, '.sim-tools.json')
+        try:
+            with open(nvs_path) as f:
+                saved = json.load(f)
+            if isinstance(saved, dict):
+                for k, v in saved.items():
+                    n = int(k) if str(k).isdigit() else 0
+                    if 0 < n < MAX_TOOLS and isinstance(v, list) and len(v) >= 2:
+                        name = str(v[0]).strip()[:32] or '--'
+                        table[n] = [name, float(v[1])]
+                return table
+        except (OSError, ValueError, TypeError):
+            pass
+
+        tools_json_path = os.path.join(self.localfs, 'tools.json')
+        try:
+            with open(tools_json_path) as f:
+                data = json.load(f)
+            raw_tools = data.get('tools') if isinstance(data, dict) else None
+            if isinstance(raw_tools, dict):
+                for k, entry in raw_tools.items():
+                    n = int(k) if str(k).isdigit() else 0
+                    if 0 < n < MAX_TOOLS and isinstance(entry, dict) and entry.get('name'):
+                        name = str(entry['name']).strip()[:32] or '--'
+                        table[n] = [name, 0.0]
+                return table
+        except (OSError, ValueError, TypeError):
+            pass
+
+        for n, name, offset in [(1, 'Reference endmill', 0.0), (2, '3mm drill', -12.5), (3, '90deg chamfer', 4.2)]:
+            table[n] = [name, offset]
+        return table
+
+    def save_tools(self):
+        """Persists simulated NVS tool table ($TT names + offsets) next to localfs."""
+        nvs_path = os.path.join(self.localfs, '.sim-tools.json')
+        payload = {str(n): self.tools[n] for n in range(1, MAX_TOOLS) if self.tools[n] != ['--', 0.0]}
+        try:
+            with open(nvs_path, 'w') as f:
+                json.dump(payload, f, indent=2)
+        except OSError:
+            pass
 
     def axis_cfg(self, axis):
         return ((self.cfg.get('axes') or {}).get(axis.lower()) or {})
@@ -449,6 +494,7 @@ class Simulator:
             if self.modal['units'] == 'G20':
                 offset *= 25.4
             self.tools[n] = [name.strip()[:32] or '--', offset]
+            self.save_tools()
         return [f'[TOOL:{self.tool_string(n)}]', 'ok']
 
     def home(self, only_axis):
