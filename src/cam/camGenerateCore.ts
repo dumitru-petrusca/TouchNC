@@ -1,0 +1,754 @@
+import type {StepModel} from '../step/stepModel';
+import type {GCodeModel} from '../toolpath/gcodeModel';
+import {materialKc} from '../toolpath/cutLoad';
+import {jobStats, MAX_GRID_CELL, MAX_GRID_CELLS, MAX_LAYER_LEVELS, MAX_RISING_FRACTION} from '../toolpath/simMethod';
+import type {StockBox} from '../toolpath/stockBox';
+import {EvaluatedSetup, evaluateSetup, isRoundStock, OrientedBounds, StockShape, Vec3} from './camSetup';
+import {getToolHolder, ReplaceToolSpec} from '../machine/tools';
+import type {HolderSegment} from '../machine/toolHolders';
+import {
+  ADAPTIVE_TOOL_TYPES, BORE_TOOL_TYPES, CHAMFER_TOOL_TYPES, CutDirection, DRILL_TOOL_TYPES, ENGRAVE_TOOL_TYPES,
+  FACE_TOOL_TYPES, MachiningPlan, PlanOperation, REAM_TOOL_TYPES, SPOT_DRILL_TOOL_TYPES, SUPPORTED_GENERATE_TYPES,
+  SURFACE_3D_TOOL_TYPES, THREAD_MILL_TOOL_TYPES,
+} from './machiningPlan';
+import {CamLeftoverReport, mergeLeftoverReports} from './camDeviation';
+import {generateNativeRequest} from './native/nativeCamEngine';
+import type {StartSolidMesh} from './native/nativeStartSolid';
+import {CamHoldingPayload, holdingPayload} from './camHolding';
+
+/**
+ * Core single-setup CAM toolpath generation ([R115], [R116], [R159]): request payloads, request
+ * building, native TS/WASM G-code generation, stock-box/sim-method selection and plain-stock cache
+ * keys. Kept free of `inProcessStock.ts` so `inProcessStock` and `camGenerator` form an acyclic
+ * dependency graph (`camGenerateCore` <- `inProcessStock` <- `camGenerator`).
+ */
+
+export interface CamGenerateSetupPayload {
+  name: string
+  wcs: string
+  basis: [Vec3, Vec3, Vec3]
+  originOriented: Vec3
+  /** Shape the placed stock acts as in this setup (round only while upright in it, [R189]). */
+  stockShape: StockShape
+  stockInnerDiameterMm?: number
+  /** Bounding box of the placed shared stock in work coordinates ([R189]). */
+  workStockBounds: OrientedBounds
+  workModelBounds: OrientedBounds
+  /**
+   * The plan's shared stock solid in model coordinates ([R188]): stock frame axes (`basis`, model
+   * coordinates), its bounds in that frame and round diameters. Part of every cache key ([R133]).
+   */
+  stock?: CamStockSolidPayload
+  /**
+   * In-process stock ([R190]): key of the earlier setups whose result this setup starts from (absent
+   * when it starts from the shared stock). Part of every cache key ([R133]); the solid itself is the
+   * request's `startSolid`, and `workStockBounds` is then its bounding box.
+   */
+  startKey?: string
+  /**
+   * Vise keep-out ([R191]) in work coordinates: below the jaw top, the volume outside each clamped
+   * face. Part of every cache key ([R133]); native generation refuses an operation entering it.
+   */
+  holding?: CamHoldingPayload
+}
+
+/** Where a setup starts when it is not the plain placed stock ([R190], [R198]). */
+export interface CamStartSolid {
+  setupName: string
+  /** Key of the earlier setups it carries ('' for the shared stock itself, e.g. a tilted setup). */
+  key: string
+  /** Bounding box of the starting solid in work coordinates (within the placed stock's). */
+  workStockBounds: OrientedBounds
+  /** The starting solid in work coordinates. */
+  mesh: StartSolidMesh
+}
+
+export interface CamStockSolidPayload {
+  shape: StockShape
+  basis: [Vec3, Vec3, Vec3]
+  min: Vec3
+  max: Vec3
+  diameterMm?: number
+  innerDiameterMm?: number
+}
+
+/** The shared stock of an evaluated setup as a request payload ([R188], [R133]). */
+export function stockSolidPayload(ev: EvaluatedSetup): CamStockSolidPayload {
+  const es = ev.stock;
+  return {
+    shape: es.stock.shape,
+    basis: es.basis,
+    min: es.frameBounds.min,
+    max: es.frameBounds.max,
+    ...(es.diameter != undefined ? {diameterMm: es.diameter} : {}),
+    ...(es.innerDiameter != undefined ? {innerDiameterMm: es.innerDiameter} : {}),
+  };
+}
+
+export interface CamGenerateToolPayload {
+  number: number
+  name: string
+  type: string
+  diameterMm: number
+  fluteLengthMm?: number
+  shankDiameterMm?: number
+  cornerRadiusMm?: number
+  flutes?: number
+  tipAngleDeg?: number
+  taperAngleDeg?: number
+  material?: string
+  /** Tool stickout from tool tip to holder nose in mm ([R259], [R260]). */
+  stickoutMm?: number
+  /** Assigned tool holder ID ([R258]). */
+  holderId?: string
+  /** Resolved holder display name. */
+  holderName?: string
+  /** Resolved bottom-up revolved holder segments in mm ([R258], [R260], [R262]). */
+  holderSegments?: HolderSegment[]
+}
+
+export interface CamGenerateOpPayload {
+  id: number
+  name: string
+  type: string
+  toolNumber: number
+  faceIds: number[]
+  edgeFaces: [number, number][]
+  side: 'outside' | 'inside'
+  cutDirection: CutDirection
+  entryPoint?: [number, number]
+  entryFaceId?: number
+  depthMm?: number
+  stepdownMm?: number
+  stepoverPercent?: number
+  stockToLeaveMm?: number
+  /** Verification tolerance (mm) for the gouge and leftover checks ([R126]). */
+  toleranceMm?: number
+  /** Chamfer width from the (virtual) sharp edge, mm (`chamfer`, [R131]). */
+  chamferWidthMm?: number
+  /** Chamfer tool tip depth below the chamfer, mm (`chamfer`, default 0.1, [R131]). */
+  extraDepthMm?: number
+  /** Peck drilling depth increment in mm (`drill`, [R149]). */
+  peckDepthMm?: number
+  /** Work Z (mm) where a `drill` / `spot_drill` cycle starts instead of the automatic start ([R230]). */
+  startZ?: number
+  /** Thread pitch in mm (`thread_mill`). */
+  threadPitchMm?: number
+  /** Nominal major diameter in mm (`thread_mill`; defaults to cylinder diameter when omitted). */
+  threadMajorDiameterMm?: number
+  /** Thread handedness (`thread_mill`, default `'right'`). */
+  threadHand?: 'right' | 'left'
+  /** Thread milling axial travel (`thread_mill`, default `'bottom_up'`). */
+  threadDirection?: 'bottom_up' | 'top_down'
+  /** Parallel raster pass angle in degrees (`surface_3d`, optional; auto-aligned when omitted). */
+  surfaceAngleDeg?: number
+  /** `false` retracts between every pass and Z level; default keeps the tool down ([R132]). */
+  keepToolDown?: boolean
+  /** `false` machines the full target ignoring earlier operations; default skips already-cleared stock ([R159]). */
+  restMachining?: boolean
+  /** Undercut `slot` only ([R118]): morphological concave-corner rounding & peeling; default false. */
+  cornerPeel?: boolean
+  /** `adaptive` only ([R153]): `false` skips the perimeter finishing profile; default true. */
+  finishPass?: boolean
+  /** Load-based feed optimization of native ops ([R172]); default off. */
+  feedOptimize?: boolean
+  /** Feed-optimization target: the op's time-weighted `median` or `p75` segment power (default `p75`). */
+  feedOptTarget?: 'median' | 'p75'
+  /** Feed-optimization target power in watts; overrides `feedOptTarget`. */
+  feedOptTargetW?: number
+  /** Lowest feed as a percentage of the programmed feed (default 50). */
+  feedOptMinPercent?: number
+  /** Highest feed as a percentage (default 100: reduce only; up to 300 also speeds light cuts up). */
+  feedOptMaxPercent?: number
+  /** Specific cutting energy (W·s/mm³) of the plan material ([R161]) for watt targets and reports. */
+  feedOptKc?: number
+  spindleRpm?: number
+  feedMmPerMin?: number
+  /** Earlier op of the setup generated only for the cumulative leftover check (not in the G-code, [R126]). */
+  contextOnly?: boolean
+}
+
+export interface CamGenerateRequest {
+  stepBytes: Uint8Array
+  setup: CamGenerateSetupPayload
+  tools: CamGenerateToolPayload[]
+  operations: CamGenerateOpPayload[]
+  /** Opt-in CAD gouge check of the generated toolpaths against the part solid ([R124], [C6]). */
+  gougeCheck?: boolean
+  /** Opt-in deviation analysis: gouge check plus leftover on target faces ([R126], [C6]). */
+  deviationCheck?: boolean
+  /** Also return the plan-level result after all operations of the request ([R130], [C6]). */
+  planCheck?: boolean
+  /**
+   * In-process stock ([R190]): the setup's starting solid in work coordinates. The native engine
+   * treats the space outside it as cleared (rest machining, air-cut avoidance) and ends leftover
+   * rays where they leave it; not part of cache keys (`setup.startKey` is).
+   */
+  startSolid?: StartSolidMesh
+}
+
+export interface CamGenerateOpResult {
+  id: number | null
+  name: string
+  type?: string
+  status: 'ok' | 'skipped' | 'empty' | 'error'
+  message?: string
+  moves?: number
+  cycleTime?: string
+  seconds?: number
+  /** A context-only op ([R126]): generated for the leftover check, not part of the G-code. */
+  context?: boolean
+}
+
+/** One region where the cutter or tool holder swept volume penetrates the finished part ([R124], [R262]). */
+export interface CamGougeLocation {
+  opId: number
+  opName: string
+  xMm: number
+  yMm: number
+  zMm: number
+  zMinMm: number
+  zMaxMm: number
+  volumeMm3: number
+  /** Estimated max penetration depth into the part (mm, [R126]). */
+  depthMm?: number
+  /** 1-based G-code line of the nearest cutting move, added by the agent tool ([R126]). */
+  line?: number
+  /** True when this penetration is caused by the tool holder rather than the cutter ([R262]). */
+  holder?: boolean
+}
+
+/** Result of the CAD gouge check (work coordinates, mm) ([R124], [R262], [C6]). */
+export interface CamGougeReport {
+  checked: boolean
+  error?: string
+  toleranceMm?: number
+  ok?: boolean
+  volumeMm3?: number
+  locationCount?: number
+  locations?: CamGougeLocation[]
+  /** Deepest penetration over all operations (mm, [R126]). */
+  maxDepthMm?: number
+  /** True when any operation's tool holder collided with the part ([R262]). */
+  holderCollision?: boolean
+  operations?: Array<{
+    id: number
+    name: string
+    volumeMm3: number
+    maxDepthMm?: number
+    toleranceMm?: number
+    holderCollision?: boolean
+    holderVolumeMm3?: number
+    holderMaxDepthMm?: number
+  }>
+  seconds?: number
+}
+
+export interface CamGenerateResponse {
+  ok: boolean
+  gcode: string
+  operations: CamGenerateOpResult[]
+  error?: string
+  seconds?: number
+  /** Present when the request set `gougeCheck` or `deviationCheck` ([R124]). */
+  gouge?: CamGougeReport
+  /** Present when the request set `deviationCheck` ([R126]). */
+  leftover?: CamLeftoverReport
+}
+
+export interface CamGenerateOutcome {
+  ok: boolean
+  gcode: string
+  fileName: string
+  operations: CamGenerateOpResult[]
+  tools: ReplaceToolSpec[]
+  error?: string
+  seconds?: number
+  gouge?: CamGougeReport
+  leftover?: CamLeftoverReport
+}
+
+export interface GenerateOptions {
+  /** Run the CAD gouge check ([R124]). */
+  gougeCheck?: boolean
+  /** Run the deviation analysis (gouge + leftover, [R126]). */
+  deviationCheck?: boolean
+  /** Ops sent only as earlier context for the cumulative leftover check ([R126]). */
+  contextOpIds?: Set<number>
+  /** Also return the plan-level result after all operations of the request ([R130]). */
+  planCheck?: boolean
+  /** In-process stock ([R190]): where the request's setup starts, from `setupStart`. */
+  startSolid?: CamStartSolid
+}
+
+/** Combines the gouge reports of several per-setup requests into one. */
+export function mergeGougeReports(reports: CamGougeReport[]): CamGougeReport | undefined {
+  if (reports.length == 0) return undefined;
+  if (reports.length == 1) return reports[0];
+  const failed = reports.find(r => !r.checked);
+  if (failed) return failed;
+  const locations = reports.flatMap(r => r.locations ?? []).sort((a, b) => b.volumeMm3 - a.volumeMm3);
+  const volume = reports.reduce((s, r) => s + (r.volumeMm3 ?? 0), 0);
+  return {
+    checked: true,
+    toleranceMm: reports[0].toleranceMm,
+    ok: reports.every(r => r.ok !== false),
+    volumeMm3: Math.round(volume * 10000) / 10000,
+    maxDepthMm: Math.max(0, ...reports.map(r => r.maxDepthMm ?? 0)),
+    ...(reports.some(r => r.holderCollision) ? {holderCollision: true} : {}),
+    locationCount: reports.reduce((s, r) => s + (r.locationCount ?? 0), 0),
+    locations: locations.slice(0, 8),
+    operations: reports.flatMap(r => r.operations ?? []),
+    seconds: Math.round(reports.reduce((s, r) => s + (r.seconds ?? 0), 0) * 100) / 100,
+  };
+}
+
+/** Operation types G-code can be generated for ([R115]-[R118], [R121], [R131], [R153]). */
+export {SUPPORTED_GENERATE_TYPES};
+
+/** Builds validated per-setup generation requests for supported plan operations ([R115]-[R118], [R121], [R131], [R153]). */
+export function buildContourRequests(
+    plan: MachiningPlan,
+    model: StepModel,
+    stepBytes: Uint8Array,
+    options: GenerateOptions = {},
+): { ok: true, requests: CamGenerateRequest[], skipped: CamGenerateOpResult[] } | { ok: false, error: string } {
+  const activeOps = plan.operations.filter(op => SUPPORTED_GENERATE_TYPES.has(op.type));
+  if (activeOps.length == 0) {
+    return {ok: false, error: 'The plan has no supported operations to generate.'};
+  }
+
+  // Assign stable tool numbers: real tool-table slot when present, else lowest free placeholder >= 1.
+  const usedNumbers = new Set<number>();
+  for (const op of activeOps) {
+    if (op.tool.number != undefined) usedNumbers.add(op.tool.number);
+  }
+  const placeholderByKey = new Map<string, number>();
+  let nextPlaceholder = 1;
+  const toolNumberFor = (op: PlanOperation): number => {
+    if (op.tool.number != undefined) return op.tool.number;
+    const key = `${op.tool.description.toLowerCase()}|${op.tool.diameterMm ?? ''}|${op.tool.fluteLengthMm ?? ''}|${op.tool.shankDiameterMm ?? ''}`;
+    const existing = placeholderByKey.get(key);
+    if (existing != undefined) return existing;
+    while (usedNumbers.has(nextPlaceholder)) nextPlaceholder++;
+    usedNumbers.add(nextPlaceholder);
+    placeholderByKey.set(key, nextPlaceholder);
+    return nextPlaceholder++;
+  };
+
+  // Validate tool diameters (and Woodruff flute height) before generating ([E52], [R117], [R268]).
+  // Bound operations use the matched global tool's physical geometry, holder and stickout, falling
+  // back to the model tool's cutting geometry for any unset field or for unmatched preview runs.
+  const toolMap = new Map<number, CamGenerateToolPayload>();
+  const opPayloads = new Map<number, CamGenerateOpPayload>();
+  for (const op of activeOps) {
+    const bp = op.tool.boundParams;
+    const effType = bp?.type ?? op.tool.type;
+    const dia = bp?.diameterMm ?? op.tool.diameterMm;
+    const effFluteLength = bp?.fluteLengthMm ?? op.tool.fluteLengthMm;
+    const effShankDia = bp?.shankDiameterMm ?? op.tool.shankDiameterMm;
+    const effCornerRadius = bp?.cornerRadiusMm ?? op.tool.cornerRadiusMm;
+    const effFlutes = bp?.flutes ?? op.tool.flutes;
+    const effTipAngle = bp?.tipAngleDeg ?? op.tool.tipAngleDeg;
+    const effTaperAngle = bp?.taperAngleDeg ?? op.tool.taperAngleDeg;
+    const effMaterial = bp?.material ?? op.tool.material;
+    const effStickout = bp?.stickoutMm ?? op.tool.stickoutMm;
+    const effHolderId = bp?.holderId ?? op.tool.holderId;
+
+    if (dia == undefined || !Number.isFinite(dia) || dia <= 0) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" has no tool diameter (name the tool like "6mm flat 3FL" or set toolDiameterMm).`,
+      };
+    }
+    if (op.type == 'face' && effType != undefined && !FACE_TOOL_TYPES.includes(effType)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a flat, bullnose or face mill tool (it uses ${effType}).`,
+      };
+    }
+    if (op.type == 'slot' && effType == 'WOODRUFF' && (effFluteLength == undefined || effFluteLength <= 0)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" uses a Woodruff cutter without flute thickness (name it like "12mm woodruff 4mm" or set toolFluteLengthMm).`,
+      };
+    }
+    if (op.type == 'chamfer' && !CHAMFER_TOOL_TYPES.includes(effType ?? '')) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a chamfer, V-bit, spot drill or countersink tool (it uses ${effType ?? 'an untyped tool'}).`,
+      };
+    }
+    if (op.type == 'chamfer' && effType == 'V' && effTipAngle == undefined) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" uses a V-bit without a tip angle (set tipAngleDeg in the tool table or name it like "6mm 60deg v-bit").`,
+      };
+    }
+    if (op.type == 'drill' && effType != undefined && !DRILL_TOOL_TYPES.includes(effType)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a drill, center drill, spot drill or flat tool (it uses ${effType}).`,
+      };
+    }
+    if (op.type == 'spot_drill' && !SPOT_DRILL_TOOL_TYPES.includes(effType ?? '')) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a spot drill, center drill, chamfer, V-bit, countersink or drill tool (it uses ${effType ?? 'an untyped tool'}).`,
+      };
+    }
+    if (op.type == 'spot_drill' && effType == 'V' && effTipAngle == undefined) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" uses a V-bit without a tip angle (set tipAngleDeg in the tool table or name it like "6mm 60deg v-bit").`,
+      };
+    }
+    if (op.type == 'bore' && effType != undefined && !BORE_TOOL_TYPES.includes(effType)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a flat, bull-nose or ball endmill (it uses ${effType}).`,
+      };
+    }
+    if (op.type == 'adaptive' && effType != undefined && !ADAPTIVE_TOOL_TYPES.includes(effType)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a flat or bullnose endmill for adaptive clearing (it uses ${effType}).`,
+      };
+    }
+    if (op.type == 'thread_mill' && effType != undefined && !THREAD_MILL_TOOL_TYPES.includes(effType)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a thread mill, chamfer, V-bit or flat tool (it uses ${effType}).`,
+      };
+    }
+    if (op.type == 'thread_mill' && (op.threadPitchMm == undefined || !(op.threadPitchMm > 0))) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs threadPitchMm (> 0) for thread milling.`,
+      };
+    }
+    if (op.type == 'ream' && effType != undefined && !REAM_TOOL_TYPES.includes(effType)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a reamer or flat tool (it uses ${effType}).`,
+      };
+    }
+    if (op.type == 'engrave' && effType != undefined && !ENGRAVE_TOOL_TYPES.includes(effType)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs an engraver, V-bit, chamfer, ball or flat tool (it uses ${effType}).`,
+      };
+    }
+    if (op.type == 'surface_3d' && effType != undefined && !SURFACE_3D_TOOL_TYPES.includes(effType)) {
+      return {
+        ok: false,
+        error: `Operation "${op.name}" needs a ball, bullnose or flat endmill for 3D surfacing (it uses ${effType}).`,
+      };
+    }
+    const num = toolNumberFor(op);
+    if (!toolMap.has(num)) {
+      const holder = effHolderId ? getToolHolder(effHolderId) : undefined;
+      toolMap.set(num, {
+        number: num,
+        name: op.tool.boundName ?? op.tool.description,
+        type: effType ?? 'FLAT',
+        diameterMm: dia,
+        ...(effFluteLength != undefined ? {fluteLengthMm: effFluteLength} : {}),
+        ...(effShankDia != undefined ? {shankDiameterMm: effShankDia} : {}),
+        ...(effCornerRadius != undefined ? {cornerRadiusMm: effCornerRadius} : {}),
+        ...(effFlutes != undefined ? {flutes: effFlutes} : {}),
+        ...(effTipAngle != undefined ? {tipAngleDeg: effTipAngle} : {}),
+        ...(effTaperAngle != undefined ? {taperAngleDeg: effTaperAngle} : {}),
+        ...(effMaterial != undefined ? {material: effMaterial} : {}),
+        ...(effStickout != undefined ? {stickoutMm: effStickout} : {}),
+        ...(effHolderId != undefined ? {holderId: effHolderId} : {}),
+        ...(holder ? {holderName: holder.name, holderSegments: holder.segments} : {}),
+      });
+    }
+    const edgeFaces: [number, number][] = [];
+    for (const eid of op.edgeIds) {
+      const edge = model.edges[eid - 1];
+      if (edge && edge.faceIds.length >= 2) {
+        edgeFaces.push([edge.faceIds[0], edge.faceIds[1]]);
+      }
+    }
+    opPayloads.set(op.id, {
+      id: op.id,
+      name: op.name,
+      type: op.type,
+      toolNumber: num,
+      faceIds: [...op.faceIds],
+      edgeFaces,
+      side: op.side ?? (op.type == 'adaptive' || op.type == 'thread_mill' ? 'inside' : 'outside'),
+      cutDirection: op.cutDirection ?? 'climb',
+      ...(op.entryPoint ? {entryPoint: [...op.entryPoint] as [number, number]} : {}),
+      ...(op.entryFaceId != undefined ? {entryFaceId: op.entryFaceId} : {}),
+      depthMm: op.depthMm,
+      stepdownMm: op.stepdownMm,
+      stepoverPercent: op.stepoverPercent,
+      stockToLeaveMm: op.stockToLeaveMm,
+      ...(op.toleranceMm != undefined ? {toleranceMm: op.toleranceMm} : {}),
+      ...(op.type == 'chamfer' && op.chamferWidthMm != undefined ? {chamferWidthMm: op.chamferWidthMm} : {}),
+      ...(op.type == 'chamfer' && op.extraDepthMm != undefined ? {extraDepthMm: op.extraDepthMm} : {}),
+      ...(op.type == 'drill' && op.peckDepthMm != undefined ? {peckDepthMm: op.peckDepthMm} : {}),
+      ...((op.type == 'drill' || op.type == 'spot_drill') && op.startZ != undefined ? {startZ: op.startZ} : {}),
+      ...(op.type == 'thread_mill' && op.threadPitchMm != undefined ? {threadPitchMm: op.threadPitchMm} : {}),
+      ...(op.type == 'thread_mill' && op.threadMajorDiameterMm != undefined ? {threadMajorDiameterMm: op.threadMajorDiameterMm} : {}),
+      ...(op.type == 'thread_mill' && op.threadHand != undefined ? {threadHand: op.threadHand} : {}),
+      ...(op.type == 'thread_mill' && op.threadDirection != undefined ? {threadDirection: op.threadDirection} : {}),
+      ...(op.type == 'surface_3d' && op.surfaceAngleDeg != undefined ? {surfaceAngleDeg: op.surfaceAngleDeg} : {}),
+      ...(op.keepToolDown != undefined ? {keepToolDown: op.keepToolDown} : {}),
+      ...(op.restMachining != undefined ? {restMachining: op.restMachining} : {}),
+      ...(op.type == 'slot' && op.cornerPeel ? {cornerPeel: true} : {}),
+      ...(op.type == 'adaptive' && op.finishPass === false ? {finishPass: false} : {}),
+      ...(op.feedOptimize ? {
+        feedOptimize: true,
+        ...(op.feedOptTarget ? {feedOptTarget: op.feedOptTarget} : {}),
+        ...(op.feedOptTargetW != undefined ? {feedOptTargetW: op.feedOptTargetW} : {}),
+        ...(op.feedOptMinPercent != undefined ? {feedOptMinPercent: op.feedOptMinPercent} : {}),
+        ...(op.feedOptMaxPercent != undefined ? {feedOptMaxPercent: op.feedOptMaxPercent} : {}),
+        feedOptKc: materialKc(plan.material).kc,
+      } : {}),
+      ...(options.contextOpIds?.has(op.id) ? {contextOnly: true} : {}),
+      spindleRpm: op.spindleRpm,
+      feedMmPerMin: op.feedMmPerMin,
+    });
+  }
+
+  // One request per setup (plan order within it) so each setup uses its own work coordinate transform.
+  const groups: Array<{ setupName: string, ops: CamGenerateOpPayload[] }> = [];
+  const skipped: CamGenerateOpResult[] = [];
+  for (const op of plan.operations) {
+    if (!SUPPORTED_GENERATE_TYPES.has(op.type)) {
+      skipped.push({id: op.id, name: op.name, type: op.type, status: 'skipped', message: `Skipped ("${op.type}" is not supported for G-code generation)`});
+      continue;
+    }
+    const payload = opPayloads.get(op.id)!;
+    const group = groups.find(g => g.setupName == op.setup);
+    if (group) {
+      group.ops.push(payload);
+    } else {
+      groups.push({setupName: op.setup, ops: [payload]});
+    }
+  }
+
+  const requests: CamGenerateRequest[] = [];
+  for (const g of groups) {
+    const setup = plan.setups.find(s => s.name == g.setupName) ?? plan.setups[0];
+    if (!setup) {
+      return {ok: false, error: `Setup "${g.setupName}" not found.`};
+    }
+    const ev = evaluateSetup(setup, model, plan.stock);
+    const groupToolNums = new Set(g.ops.map(o => o.toolNumber));
+    const start = options.startSolid?.setupName == setup.name ? options.startSolid : undefined;
+    // the jaw top is measured from the bottom of the setup's starting stock ([R191], [R190])
+    const holding = holdingPayload(setup, model, ev, (start ? start.workStockBounds : ev.workStockBounds).min[2]);
+    requests.push({
+      stepBytes,
+      setup: {
+        name: setup.name,
+        wcs: setup.wcs,
+        basis: ev.basis,
+        originOriented: ev.originOriented,
+        stockShape: ev.stockShape,
+        ...(ev.stockShape == 'tube' && ev.stockInnerDiameter != undefined ? {stockInnerDiameterMm: ev.stockInnerDiameter} : {}),
+        workStockBounds: start ? start.workStockBounds : ev.workStockBounds,
+        workModelBounds: ev.workModelBounds,
+        stock: stockSolidPayload(ev),
+        ...(start?.key ? {startKey: start.key} : {}),
+        ...(holding ? {holding} : {}),
+      },
+      ...(start ? {startSolid: start.mesh} : {}),
+      tools: [...toolMap.values()].filter(t => groupToolNums.has(t.number)),
+      operations: g.ops,
+      ...(options.gougeCheck || options.deviationCheck ? {gougeCheck: true} : {}),
+      ...(options.deviationCheck ? {deviationCheck: true} : {}),
+      ...(options.planCheck ? {planCheck: true} : {}),
+    });
+  }
+
+  return {ok: true, requests, skipped};
+}
+
+/**
+ * File name of a generated program ([R116]): the plan (or STEP) name, suffixed with the setup name
+ * when the plan has more than one setup (e.g. `/Body_Setup_2.nc`).
+ */
+export function generatedFileName(plan: MachiningPlan, model: StepModel, setupName?: string): string {
+  const clean = (s: string) => s.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
+  const base = clean(plan.name || model.fileName.replace(/\.(step|stp)$/i, '') || 'cam-plan').slice(0, 48) || 'cam-plan';
+  const suffix = setupName != undefined && plan.setups.length > 1 ? clean(setupName).slice(0, 32) : '';
+  return suffix ? `/${base}_${suffix}.nc` : `/${base}.nc`;
+}
+
+/** The plan restricted to one setup's operations: the scope of one generated program ([R116]). */
+export function setupPlan(plan: MachiningPlan, setupName: string): MachiningPlan {
+  return {...plan, operations: plan.operations.filter(o => o.setup == setupName)};
+}
+
+/** Extracts the deduplicated, slot-sorted tool specs used by a list of built CAM requests. */
+export function programToolsFromRequests(requests: CamGenerateRequest[]): ReplaceToolSpec[] {
+  const allToolsMap = new Map<number, ReplaceToolSpec>();
+  for (const req of requests) {
+    for (const t of req.tools) {
+      if (!allToolsMap.has(t.number)) {
+        allToolsMap.set(t.number, {
+          number: t.number,
+          name: t.name,
+          type: t.type,
+          diameterMm: t.diameterMm,
+          ...(t.fluteLengthMm != undefined ? {fluteLengthMm: t.fluteLengthMm} : {}),
+          ...(t.shankDiameterMm != undefined ? {shankDiameterMm: t.shankDiameterMm} : {}),
+          ...(t.cornerRadiusMm != undefined ? {cornerRadiusMm: t.cornerRadiusMm} : {}),
+          ...(t.flutes != undefined ? {flutes: t.flutes} : {}),
+          ...(t.tipAngleDeg != undefined ? {tipAngleDeg: t.tipAngleDeg} : {}),
+          ...(t.taperAngleDeg != undefined ? {taperAngleDeg: t.taperAngleDeg} : {}),
+          ...(t.material != undefined ? {material: t.material} : {}),
+          ...(t.stickoutMm != undefined ? {stickoutMm: t.stickoutMm} : {}),
+          ...(t.holderId != undefined ? {holderId: t.holderId} : {}),
+        });
+      }
+    }
+  }
+  return [...allToolsMap.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([, spec]) => spec);
+}
+
+/**
+ * Generates one FluidNC program for the supported operations of ONE setup with the native TS/WASM
+ * engine ([R159], [R116], [R118], [R121]). Operations from more than one setup are refused, never
+ * concatenated: each setup is a separate program with its own safe start and end, so the operator
+ * can re-fixture the part between setups ([E120]).
+ */
+export async function generateContourGCode(
+    plan: MachiningPlan,
+    model: StepModel,
+    stepBytes: Uint8Array,
+    options: GenerateOptions = {},
+): Promise<CamGenerateOutcome> {
+  const opSetups = [...new Set(plan.operations.filter(o => SUPPORTED_GENERATE_TYPES.has(o.type)).map(o => o.setup))];
+  const fileName = generatedFileName(plan, model, opSetups.length == 1 ? opSetups[0] : undefined);
+  if (opSetups.length > 1) {
+    return {
+      ok: false, gcode: '', fileName, operations: [], tools: [],
+      error: `G-code is generated one setup at a time; the operations span ${opSetups.map(s => `"${s}"`).join(', ')}.`,
+    };
+  }
+  const built = buildContourRequests(plan, model, stepBytes, options);
+  if (!built.ok) {
+    return {ok: false, gcode: '', fileName, operations: [], tools: [], error: built.error};
+  }
+
+  const usedTools = programToolsFromRequests(built.requests);
+
+  const allOps: CamGenerateOpResult[] = [...built.skipped];
+  const gcodeParts: string[] = [];
+  const gougeReports: CamGougeReport[] = [];
+  const leftoverReports: CamLeftoverReport[] = [];
+  let totalSec = 0;
+
+  for (const req of built.requests) {
+    let res: CamGenerateResponse;
+    try {
+      res = await generateNativeRequest(req, model);
+    } catch (e) {
+      return {
+        ok: false,
+        gcode: '',
+        fileName,
+        operations: allOps,
+        tools: usedTools,
+        error: e instanceof Error ? e.message : String(e),
+      };
+    }
+    if (res.seconds) totalSec += res.seconds;
+    if (Array.isArray(res.operations)) allOps.push(...res.operations);
+    if (res.gouge) gougeReports.push(res.gouge);
+    if (res.leftover) leftoverReports.push(res.leftover);
+    if (!res.ok || !res.gcode.trim()) {
+      const opErr = (res.operations ?? []).find(o => !o.context && (o.status == 'error' || o.status == 'empty'));
+      return {
+        ok: false,
+        gcode: '',
+        fileName,
+        operations: allOps,
+        tools: usedTools,
+        error: res.error || (opErr ? `${opErr.name}: ${opErr.message}` : 'CAM produced no G-code.'),
+        seconds: Math.round(totalSec * 100) / 100,
+      };
+    }
+    gcodeParts.push(res.gcode.trim());
+  }
+
+  // One setup → one request → one complete program (never merged across setups).
+  const gcode = gcodeParts.join('\n') + '\n';
+
+  return {
+    ok: true,
+    gcode,
+    fileName,
+    operations: allOps,
+    tools: usedTools,
+    seconds: Math.round(totalSec * 100) / 100,
+    ...(gougeReports.length > 0 ? {gouge: mergeGougeReports(gougeReports)} : {}),
+    ...(leftoverReports.length > 0 ? {leftover: mergeLeftoverReports(leftoverReports)} : {}),
+  };
+}
+
+/** Converts an evaluated CamSetup's stock bounds and shape into a StockBox in work coordinates. */
+export function stockBoxForSetup(ev: EvaluatedSetup): StockBox {
+  const b = ev.workStockBounds;
+  const round = isRoundStock(ev.stockShape);
+  return {
+    x0: b.min[0],
+    y0: b.min[1],
+    x1: b.max[0],
+    y1: b.max[1],
+    top: b.max[2],
+    bottom: b.min[2],
+    round,
+    ...(ev.stockShape == 'tube' && ev.stockInnerDiameter != undefined ? {inner: ev.stockInnerDiameter} : {}),
+  };
+}
+
+/** Picks 'layers' vs 'grid' simulation for a work-coordinate GCodeModel and explicit StockBox. */
+export function pickOpSimMethod(gcodeModel: GCodeModel, stock: StockBox): 'layers' | 'grid' {
+  const s = jobStats(gcodeModel, stock.top);
+  // undercuts (Woodruff) only show in the layers, which draw ball / V tips as fine steps
+  const wantGrid = !s.narrowNeckTool && (s.nonFlatTool || (
+      s.levels > MAX_LAYER_LEVELS
+      || (s.cutLength > 0 && s.risingLength / s.cutLength > MAX_RISING_FRACTION)
+  ));
+  if (wantGrid) {
+    const area = (stock.x1 - stock.x0) * (stock.y1 - stock.y0);
+    if (Math.sqrt(area / MAX_GRID_CELLS) <= MAX_GRID_CELL) {
+      return 'grid';
+    }
+  }
+  return 'layers';
+}
+
+/** Request key without earlier setups (the requests as built from the plain stock). */
+export function baseRequestKey(plan: MachiningPlan, model: StepModel, ops: PlanOperation[]): string | undefined {
+  if (ops.length == 0) return undefined;
+  const built = buildContourRequests({...plan, operations: ops}, model, new Uint8Array(0));
+  if (!built.ok) return undefined;
+  return JSON.stringify(built.requests.map(r => ({setup: r.setup, tools: r.tools, operations: r.operations})));
+}
+
+/** Supported operations of one setup, in plan order (the scope of its deviation analysis, [R126]). */
+export function setupOperations(plan: MachiningPlan, setupName: string): PlanOperation[] {
+  return plan.operations.filter(o => o.setup == setupName && SUPPORTED_GENERATE_TYPES.has(o.type));
+}
+
+/**
+ * Operations that determine `op`'s toolpath for caching/estimation: `op` alone when
+ * `restMachining === false`, else all preceding supported operations in the same setup up through `op`.
+ */
+export function opContextOps(plan: MachiningPlan, op: PlanOperation): PlanOperation[] {
+  if (op.restMachining === false) return [op];
+  const setupOps = setupOperations(plan, op.setup);
+  const idx = setupOps.findIndex(o => o.id == op.id);
+  return idx >= 0 ? setupOps.slice(0, idx + 1) : [op];
+}

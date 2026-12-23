@@ -7,7 +7,7 @@ import type {StockBox, StockHeights} from '../toolpath/stockBox';
 import {loadManifold, simulateStockWith} from '../toolpath/stockSim';
 import {
   baseRequestKey, CamStartSolid, generateContourGCode, pickOpSimMethod, setupOperations, stockBoxForSetup,
-} from './camGenerator';
+} from './camGenerateCore';
 import {EvaluatedSetup, EvaluatedStock, evaluateSetup, evaluateStock, isRoundStock, OrientedBounds} from './camSetup';
 import type {MachiningPlan} from './machiningPlan';
 import type {StartSolidMesh} from './native/nativeStartSolid';
