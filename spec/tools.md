@@ -10,7 +10,7 @@
 | [U40] | (removed 2026-12-22: tool table is global) |  |  |
 | [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65], [R283] |
 | [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283] |
-| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo` | [R61.1], [R258], [R259], [R269] |
+| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel` | [R61.1], [R258], [R259], [R269], [R285] |
 
 ## Behavior
 ### Tool table management
@@ -161,6 +161,33 @@
     sends the photo to `v1/interactions`, opens the new custom holder with `CAT40` enabled and its
     body segments loaded in the preview and inspector, and automatically persists it to
     `tools.json`.
+- [R285] Holder photo from a phone: in the Electron app only (absent in a browser),
+  `#tool-holder-from-phone` (`Phone`, next to `Photo`) in [U89] starts the LAN receiver [C9] and
+  shows `#tool-holder-phone-panel`, a borderless overlay over the dialog body ([P10]) with the
+  receiver URL as a QR code (byte mode, EC level `M`, versions 1–10, black on white with a 4-module
+  quiet zone), the URL in small text, the hint and status of [M67] and `Done`. Each photo the phone
+  uploads becomes a `File` imported exactly as [R269]; the panel shows
+  `Photo received — recognizing…` and closes when that import ends. `Phone` requires a Gemini API
+  key like `Photo` ([M66]) and is disabled while {ProgramLocked} ([R61.1]) or a photo import is in
+  flight.
+  Timing: the receiver starts on the first `Phone` tap and lives until [U89] closes, tool editing
+  locks, or [C9]'s 10 min idle timeout; `Done` only hides the panel.
+  Order: photos are imported in arrival order through [R269]; the phone talks only to TouchNC, never
+  to FluidNC.
+  Overlap: `Phone` while a session runs reopens the same QR code; a photo arriving while an import
+  is in flight is ignored.
+  Failure: no LAN IPv4 address or a failed start shows [M66] in `#tool-holder-error` and no panel;
+  import errors behave as [R269]; after an idle stop the next `Phone` tap shows a new URL.
+  - [E252] ([R285]): on a Mac at `192.168.1.23`, tapping `Phone` shows a version 4 QR code for
+    `http://192.168.1.23:<port>/c/<32 hex>` and `Waiting for photo…`; the iPhone camera opens the
+    page, `Take photo` uploads a JPEG, and TouchNC shows `Photo received — recognizing…`, closes the
+    panel and opens the recognized custom holder as in [E229].
+  - [E253] ([R285]): in a browser (no Electron bridge) [U89] shows `Photo` and `+ New` only; in
+    Electron, `Phone` is disabled while the machine is in `Run`, and entering `Run` with the panel
+    open hides it and stops the receiver.
+  - [E254] ([R285], [C9]): `GET /c/<other token>` → `404`; posting `text/plain` → `415`; a `25 MB`
+    JPEG → `413` and nothing reaches TouchNC; after 10 min without requests the URL answers nothing
+    and `Phone` shows a new QR code.
 - [R283] Master 3D Touch Probe tool type (`PROBE`) and dynamic master reference tool: any single
   slot `T1`–`T15` may be configured as `type: PROBE` (`Probe` in [U70]); setting `PROBE` on another
   slot clears `PROBE` from the previous slot, and changing the reference tool invalidates previously

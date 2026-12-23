@@ -18,6 +18,8 @@ import {
   withCat40Flange,
 } from '../machine/toolHolders';
 import {extractHolderFromPhoto, preparePhotoForGemini} from '../machine/holderFromPhoto';
+import {PhoneCaptureStart, PhonePhoto, phoneCaptureBridge, phonePhotoToFile} from './phoneCapture';
+import {encodeQr, qrToSvg} from './qrCode';
 import {buildPreviewToolModel, HolderPreviewTool, ToolHolderViewer3D} from './toolHolderViewer3d';
 import {shankDiameterOf} from '../toolpath/gcodeModel';
 
@@ -344,6 +346,17 @@ class ToolHolderDialog {
   private readonly newBtn: HTMLButtonElement;
   private readonly photoBtn: HTMLButtonElement;
   private readonly photoInput: HTMLInputElement;
+  // Phone capture ([R285]): only with the Electron bridge
+  private readonly phone = phoneCaptureBridge();
+  private readonly phoneBtn: HTMLButtonElement | null = null;
+  private readonly phonePanel = panel('tool-holder-phone-panel', phonePanelClass);
+  private readonly phoneQr = panel('tool-holder-phone-qr', phoneQrClass);
+  private readonly phoneUrl = panel('tool-holder-phone-url', phoneUrlClass);
+  private readonly phoneStatus = panel('tool-holder-phone-status', phoneStatusClass);
+  private phoneUnsubscribe: (() => void) | null = null;
+  private phoneSessionUrl = '';
+  private phoneStarting = false;
+  private dialogClosed = false;
 
   private selectedId: string;
   private selectedSegIdx = 0;
@@ -389,12 +402,28 @@ class ToolHolderDialog {
         void this.importFromPhoto(file);
       }
     };
-    const headerActions = panel('', listHeaderActionsClass, [this.photoBtn, this.newBtn, this.photoInput]);
+    if (this.phone) {
+      this.phoneBtn = button('tool-holder-from-phone', 'Phone', 'Take the holder photo with your phone',
+          () => void this.requestPhoneCapture());
+      this.newBtn.classList.add(newWideClass.name);
+      this.phonePanel.append(
+          this.phoneQr,
+          this.phoneUrl,
+          panel('', phoneHintClass,
+              'Scan with your iPhone camera \u2014 phone and this computer must be on the same Wi-Fi'),
+          this.phoneStatus,
+          dialogButton('tool-holder-phone-done', 'Done', () => this.closePhonePanel()),
+      );
+      this.phonePanel.style.display = 'none';
+    }
+    const headerActions = panel('', listHeaderActionsClass,
+        [this.photoBtn, ...(this.phoneBtn ? [this.phoneBtn] : []), this.newBtn, this.photoInput]);
     const listWrap = panel('tool-holders-list-pane', listPaneClass, [
       panel('', listHeaderClass, [panel('', listTitleClass, 'Library'), headerActions]),
       this.listPane,
     ]);
     const body = panel('tool-holders-body', bodyClass, [listWrap, this.detailPane]);
+    if (this.phone) body.append(this.phonePanel);
 
     const onUpdate = () => {
       if (this.savingOwnDraft) return;
@@ -424,6 +453,8 @@ class ToolHolderDialog {
       body,
       actions: [dialogButton('tool-holders-close', 'Close', () => this.shell.close())],
       onClosed: () => {
+        this.dialogClosed = true;
+        this.stopPhoneSession();
         this.flushAutoSave();
         this.photoAbort?.abort();
         this.photoAbort = null;
@@ -619,6 +650,71 @@ class ToolHolderDialog {
     }
   }
 
+  /** Opens the phone QR panel, starting (or reusing) the LAN receiver session ([R285]). */
+  private async requestPhoneCapture() {
+    if (!this.phone || toolEditingLocked() || this.photoBusy || this.phoneStarting) return;
+    if (!preferences.geminiApiKey()) {
+      this.errorMsg = 'Add a Gemini API key in Preferences to import a holder from a photo.';
+      this.updateErrorBanner();
+      return;
+    }
+    this.errorMsg = '';
+    this.updateErrorBanner();
+    if (!this.phoneUnsubscribe) {
+      this.phoneUnsubscribe = this.phone.onPhoto(photo => this.onPhonePhoto(photo));
+    }
+    this.phoneStarting = true;
+    this.render();
+    let res: PhoneCaptureStart;
+    try {
+      res = await this.phone.start();
+    } catch (err) {
+      res = {ok: false, error: `Cannot start the phone receiver: ${err instanceof Error ? err.message : String(err)}`};
+    } finally {
+      this.phoneStarting = false;
+    }
+    if (this.dialogClosed || toolEditingLocked()) {
+      this.stopPhoneSession();
+      return;
+    }
+    if (!res || !res.ok) {
+      this.errorMsg = (res && !res.ok && res.error) || 'Cannot start the phone receiver: no response';
+      this.render();
+      return;
+    }
+    if (res.url != this.phoneSessionUrl) {
+      this.phoneSessionUrl = res.url;
+      this.phoneQr.innerHTML = qrToSvg(encodeQr(res.url, {ecLevel: 'M'}), {label: 'Phone upload link'});
+      this.phoneUrl.textContent = res.url;
+    }
+    this.phoneStatus.textContent = 'Waiting for photo\u2026';
+    this.phonePanel.style.display = 'flex';
+    this.render();
+  }
+
+  private onPhonePhoto(photo: PhonePhoto) {
+    if (this.dialogClosed || !photo) return;
+    const panelOpen = this.phonePanel.style.display != 'none';
+    if (panelOpen) this.phoneStatus.textContent = 'Photo received \u2014 recognizing\u2026';
+    void this.importFromPhoto(phonePhotoToFile(photo)).finally(() => {
+      if (panelOpen) this.closePhonePanel();
+    });
+  }
+
+  private closePhonePanel() {
+    this.phonePanel.style.display = 'none';
+  }
+
+  /** Closes the panel and stops the receiver; the next `Phone` tap starts a new session. */
+  private stopPhoneSession() {
+    if (!this.phone) return;
+    this.closePhonePanel();
+    this.phoneUnsubscribe?.();
+    this.phoneUnsubscribe = null;
+    this.phoneSessionUrl = '';
+    void this.phone.stop().catch(() => undefined);
+  }
+
   private duplicateSelected() {
     if (toolEditingLocked()) return;
     this.flushAutoSave();
@@ -760,6 +856,10 @@ class ToolHolderDialog {
     this.newBtn.disabled = locked;
     this.photoBtn.disabled = locked || this.photoBusy;
     this.photoBtn.textContent = this.photoBusy ? 'Analyzing\u2026' : 'Photo';
+    if (this.phoneBtn) {
+      this.phoneBtn.disabled = locked || this.photoBusy || this.phoneStarting;
+      if (locked && (this.phoneUnsubscribe || this.phoneSessionUrl)) this.stopPhoneSession();
+    }
     this.renderList();
     this.renderHeader(locked);
     this.renderInspector(locked);
@@ -1091,6 +1191,53 @@ const bodyClass = cssClass("toolHoldersBody", css`
   height: min(460px, calc(100vh - 155px));
   max-height: calc(100vh - 155px);
   overflow: hidden;
+  position: relative;
+`)
+
+// Phone capture panel ([R285], [P10]): borderless overlay over the dialog body.
+const phonePanelClass = cssClass("toolHoldersPhonePanel", css`
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--panel-bg);
+  text-align: center;
+`)
+
+const phoneQrClass = cssClass("toolHoldersPhoneQr", css`
+  width: min(260px, 60vh);
+  height: min(260px, 60vh);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+`)
+
+cssClass("toolHoldersPhoneQr svg", css`
+  display: block;
+  width: 100%;
+  height: 100%;
+`)
+
+const phoneUrlClass = cssClass("toolHoldersPhoneUrl", css`
+  font-size: 0.75em;
+  color: var(--muted);
+  font-family: ui-monospace, Menlo, monospace;
+  word-break: break-all;
+  user-select: text;
+`)
+
+const phoneHintClass = cssClass("toolHoldersPhoneHint", css`
+  font-size: var(--text-small);
+  max-width: 34em;
+`)
+
+const phoneStatusClass = cssClass("toolHoldersPhoneStatus", css`
+  font-size: var(--text-small);
+  font-weight: 600;
+  color: var(--accent-text);
+  min-height: 1.4em;
 `)
 
 const listPaneClass = cssClass("toolHoldersListPane", css`
@@ -1113,6 +1260,10 @@ const listHeaderActionsClass = cssClass("toolHoldersListHeaderActions", css`
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
+`)
+
+const newWideClass = cssClass("toolHoldersNewWide", css`
+  grid-column: 1 / -1;
 `)
 
 const listTitleClass = cssClass("toolHoldersListTitle", css`

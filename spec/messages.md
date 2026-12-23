@@ -99,3 +99,10 @@
 - [M65] `"Cannot run"` alert
   (`"Cannot run: program commands spindle on (M<3|4>, line <line>) while touch probe T<n> is active."`)
   when `$sd/run=` is blocked by a probe spindle conflict. (modal alert and error log; [R42], [I10])
+- [M66] Phone capture errors in `#tool-holder-error`:
+  `"Add a Gemini API key in Preferences to import a holder from a photo."` (also for `Photo`),
+  `"No Wi-Fi or LAN connection found. Connect this computer to the same Wi-Fi as your phone."`, or
+  `"Cannot start the phone receiver: <reason>"`. (error banner; [R285], [R269], [C9])
+- [M67] Phone capture panel texts: hint
+  `"Scan with your iPhone camera — phone and this computer must be on the same Wi-Fi"`; status
+  `"Waiting for photo…"`, then `"Photo received — recognizing…"`. (panel text; [R285])

@@ -8,6 +8,7 @@ import {fileURLToPath, pathToFileURL} from 'url';
 import stepFile from './stepFile.cjs';
 import planFile from './planFile.cjs';
 import moveFile from './moveFile.cjs';
+import phoneCaptureServer from './phoneCapture.cjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -304,6 +305,18 @@ app.whenReady().then(() => {
     closeTimer = setTimeout(finishClose, CLOSE_FLUSH_TIMEOUT_MS);
     mainWindow.webContents.send('cam:flush-before-close');
   });
+
+  // Phone holder photo receiver ([R285], [C9]): a LAN-only, one-time-token upload page. Photos go to
+  // the renderer, never to disk. It stops on request, after 10 min idle, and when the window closes.
+  const phoneCapture = phoneCaptureServer.createPhoneCaptureService({
+    onPhoto: photo => {
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.send('phone-capture:photo', photo);
+    },
+  });
+  handleFile('phone-capture:start', () => phoneCapture.start());
+  handleFile('phone-capture:stop', () => phoneCapture.stop());
+  mainWindow.on('closed', () => void phoneCapture.stop());
+  app.on('before-quit', () => void phoneCapture.stop());
 
   // const isDev = process.env.NODE_ENV === 'development';
   // if (isDev) {

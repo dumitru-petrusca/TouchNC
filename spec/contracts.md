@@ -111,19 +111,20 @@
     (`cam:create-local-job`) uses a native folder picker, exclusively creates and verifies the STEP
     and plan, then grants the new STEP. `removeLocalJob` (`cam:remove-local-job`) requires native
     confirmation and checks granted source paths and original content before deletion.
-    `convertImageToJpeg` (`cam:convert-image-jpeg`, [R269]) converts HEIC/HEIF photo bytes to
-    ≤1536 px JPEG via macOS `/usr/bin/sips` using temporary files in `os.tmpdir()` cleaned up in
-    `finally` (returning `{ok: false}` on non-macOS or error). No general
-    file-write or delete IPC is exposed. A registered path survives in the session metadata, with
-    the STEP file's last known content hash and pending save (`stepKnown`, `stepPending`, [R252])
-    (`cam:save-session` keeps a local `sourcePath` and `planPath` only when registered;
-    `cam:load-session` registers it again). On window close the main process sends
-    `cam:flush-before-close` and closes on `cam:close-flushed` or after `15 s`. The session metadata
-    also keeps a `dropbox` source's path and `rev` ([R177]) and an SD source's `sdOrigin` to guard
-    cleanup after restoration ([R267]). `window.open` of the Dropbox authorize page opens the system
-    browser instead of an app window ([R174]). The Electron session grants audio-only `media`
-    permissions (calling `systemPreferences.askForMediaAccess('microphone')` on macOS) for CAM
-    dictation ([R264]) and `fullscreen` requests, denying other permission requests.
+    `convertImageToJpeg` (`cam:convert-image-jpeg`, [R269]) converts HEIC/HEIF photo bytes to ≤1536
+    px JPEG via macOS `/usr/bin/sips` using temporary files in `os.tmpdir()` cleaned up in `finally`
+    (returning `{ok: false}` on non-macOS or error). The phone capture receiver and its
+    `window.touchncPhoneCapture` bridge are [C9]. No general file-write or delete IPC is exposed. A
+    registered path survives in the session metadata, with the STEP file's last known content hash
+    and pending save (`stepKnown`, `stepPending`, [R252]) (`cam:save-session` keeps a local
+    `sourcePath` and `planPath` only when registered; `cam:load-session` registers it again). On
+    window close the main process sends `cam:flush-before-close` and closes on `cam:close-flushed`
+    or after `15 s`. The session metadata also keeps a `dropbox` source's path and `rev` ([R177])
+    and an SD source's `sdOrigin` to guard cleanup after restoration ([R267]). `window.open` of the
+    Dropbox authorize page opens the system browser instead of an app window ([R174]). The Electron
+    session grants audio-only `media` permissions (calling
+    `systemPreferences.askForMediaAccess('microphone')` on macOS) for CAM dictation ([R264]) and
+    `fullscreen` requests, denying other permission requests.
 - [C4] Local Python FluidNC simulator and proxy (`fluidnc-web-sim.py`, `sim/` package):
   - Simulator mode emulates [C1] and [C2] (including `atc_tool_table` on `M6`: applying the
     tool-table Z offset and, during a job, stopping the spindle, emitting an install prompt, and
@@ -203,3 +204,24 @@
     and `parent_rev`.
   - Every call sends `Authorization: Bearer <access token>`. The app needs scopes
     `files.metadata.read`, `files.content.read`, `files.content.write`.
+- [C9] Phone capture receiver (`phoneCapture.cjs` in the Electron main process, [R285]): an HTTP
+  server TouchNC itself exposes to a phone on the same network:
+  - Session: IPC `phone-capture:start` (bundled UI main frame only) listens on `0.0.0.0` at a random
+    free port with a one-time 128-bit token (32 hex, `crypto.randomBytes`) and returns
+    `{ok, url, addresses}`; `url` uses the best LAN IPv4 (private `10/8`, `172.16/12`, `192.168/16`
+    first, then `en0`/Wi-Fi/Ethernet before VPN or virtual adapters; internal and `169.254/16`
+    skipped) or `{ok: false, error}` ([M66]). One session at a time: `start` while running returns
+    the same URL. It stops on IPC `phone-capture:stop`, 10 min after the last valid request, on
+    window close and on app quit; a new session gets a new token.
+  - `GET /c/<token>`: a self-contained mobile page (inline CSS/JS, dark theme, `viewport` and
+    `apple-mobile-web-app-capable` meta, CSP `default-src 'none'`), title `TouchNC · Holder photo`,
+    hint `Shoot the holder from the side, filling the frame, on a plain background`, a `Take photo`
+    file input (`accept="image/*" capture="environment"`), a thumbnail, and status
+    `Sent ✓ — check TouchNC` after each upload (another photo may follow).
+  - `POST /c/<token>/photo`: raw image body with `Content-Type` `image/jpeg`, `image/png`,
+    `image/webp`, `image/heic` or `image/heif`, at most `20 MB`; replies `200 {"ok":true}` and sends
+    `{name: "phone-<yyyymmdd-hhmmss>.<ext>", mime, bytes}` to the renderer as `phone-capture:photo`.
+    Wrong token, other paths or methods → `404`; other types → `415`; larger bodies → `413`; empty →
+    `400`. Responses carry `Cache-Control: no-store`; nothing is read from or written to disk.
+  - Preload bridge `window.touchncPhoneCapture`: `start()`, `stop()`, `onPhoto(callback)` returning
+    an unsubscribe function.

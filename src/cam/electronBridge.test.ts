@@ -26,7 +26,8 @@ test('[C3] [R140] [R143] [R240] [R252] [R267] [R269] Electron exposes only plan 
   const handlers = [...main.matchAll(/(?:ipcMain\.(?:handle|on)|handleFile)\('([^']+)'/g)].map(m => m[1]).sort();
   expect(handlers).toEqual(['cam:clear-session', 'cam:close-flushed', 'cam:convert-image-jpeg', 'cam:create-local-job',
     'cam:grant-step-file', 'cam:load-session', 'cam:read-plan', 'cam:remove-local-job', 'cam:save-session',
-    'cam:write-plan', 'cam:write-step', 'occt:load-assets', 'occt:load-edit-assets']);
+    'cam:write-plan', 'cam:write-step', 'occt:load-assets', 'occt:load-edit-assets', 'phone-capture:start',
+    'phone-capture:stop']);
   // close handshake: ask the renderer, close on its answer or after 15 s
   expect(main).toMatch(/mainWindow\.on\('close', event => \{[\s\S]*?event\.preventDefault\(\);[\s\S]*?send\('cam:flush-before-close'\)/);
   expect(main).toMatch(/CLOSE_FLUSH_TIMEOUT_MS = 15_000/);
@@ -43,4 +44,23 @@ test('[C3] [R140] [R143] [R240] [R252] [R267] [R269] Electron exposes only plan 
   expect(main).not.toMatch(/\bspawn\(|\bfork\(|require\('child_process'\)/);
   expect([...main.matchAll(/execFile\('([^']+)'/g)].map(m => m[1])).toEqual(['/usr/bin/sips']);
   expect(preload).not.toMatch(/generateGCode|cachedResult/);
+});
+
+test('[C9] [R285] Electron runs the phone capture receiver only for the TouchNC window and stops it with the window and app', () => {
+  const main = fs.readFileSync(path.join(__dirname, '../../main.js'), 'utf8');
+  const preload = fs.readFileSync(path.join(__dirname, '../../preload.js'), 'utf8');
+  expect(main).toContain("import phoneCaptureServer from './phoneCapture.cjs';");
+  // start/stop go through handleFile, which answers only the bundled UI's main frame
+  expect(main).toMatch(/handleFile\('phone-capture:start', \(\) => phoneCapture\.start\(\)\)/);
+  expect(main).toMatch(/handleFile\('phone-capture:stop', \(\) => phoneCapture\.stop\(\)\)/);
+  expect(main).toMatch(/mainWindow\.webContents\.send\('phone-capture:photo', photo\)/);
+  expect(main).toMatch(/mainWindow\.on\('closed', \(\) => void phoneCapture\.stop\(\)\)/);
+  expect(main).toMatch(/app\.on\('before-quit', \(\) => void phoneCapture\.stop\(\)\)/);
+  expect(preload).toContain("contextBridge.exposeInMainWorld('touchncPhoneCapture', {");
+  expect(preload).toContain("start: () => ipcRenderer.invoke('phone-capture:start')");
+  expect(preload).toContain("stop: () => ipcRenderer.invoke('phone-capture:stop')");
+  expect(preload).toMatch(/ipcRenderer\.on\('phone-capture:photo', listener\);\s*return \(\) => ipcRenderer\.removeListener\('phone-capture:photo', listener\);/);
+  // the receiver itself touches no files and spawns nothing
+  const receiver = fs.readFileSync(path.join(__dirname, '../../phoneCapture.cjs'), 'utf8');
+  expect(receiver).not.toMatch(/require\('(fs|fs\/promises|child_process|path)'\)/);
 });

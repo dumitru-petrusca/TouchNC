@@ -373,4 +373,154 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect(capturedSignal?.aborted).toBe(true);
     await flush();
   });
+
+  describe('[R285] phone capture', () => {
+    const URL1 = 'http://192.168.1.23:51234/c/0123456789abcdef0123456789abcdef';
+    let photoCb: ((p: any) => void) | undefined;
+    let bridge: { start: jest.Mock, stop: jest.Mock, onPhoto: jest.Mock, unsubscribe: jest.Mock };
+    const phoneBtn = () => dlg().querySelector('#tool-holder-from-phone') as HTMLButtonElement | null;
+    const phonePanel = () => dlg().querySelector('#tool-holder-phone-panel') as HTMLElement;
+    const phoneStatus = () => dlg().querySelector('#tool-holder-phone-status')!.textContent;
+
+    beforeEach(() => {
+      photoCb = undefined;
+      const unsubscribe = jest.fn();
+      bridge = {
+        start: jest.fn(async () => ({ok: true, url: URL1, addresses: [URL1]})),
+        stop: jest.fn(async () => true),
+        onPhoto: jest.fn((cb: (p: any) => void) => {
+          photoCb = cb;
+          return unsubscribe;
+        }),
+        unsubscribe,
+      };
+      (window as any).touchncPhoneCapture = bridge;
+    });
+
+    afterEach(() => {
+      delete (window as any).touchncPhoneCapture;
+    });
+
+    test('[E253] [R285] the Phone button is absent without the Electron bridge', () => {
+      delete (window as any).touchncPhoneCapture;
+      openToolHolderDialog();
+      expect(phoneBtn()).toBeNull();
+      expect(dlg().querySelector('#tool-holder-phone-panel')).toBeNull();
+      expect(dlg().querySelector('#tool-holder-from-photo')).not.toBeNull();
+      expect(dlg().querySelector('#tool-holder-new')!.classList.contains('toolHoldersNewWide')).toBe(false);
+    });
+
+    test('[E252] [R285] [M67] shows the QR panel and imports a received photo through the Photo path', async () => {
+      const keySpy = jest.spyOn(preferences, 'geminiApiKey').mockReturnValue('');
+      jest.spyOn(preferences, 'geminiModel').mockReturnValue('gemini-4-hydrogen');
+      openToolHolderDialog();
+      expect(phoneBtn()!.textContent).toBe('Phone');
+      expect(dlg().querySelector('#tool-holder-new')!.classList.contains('toolHoldersNewWide')).toBe(true);
+
+      // [M66] no key: error, no session
+      phoneBtn()!.click();
+      await flush();
+      expect(bridge.start).not.toHaveBeenCalled();
+      expect(errorBanner().textContent).toBe('Add a Gemini API key in Preferences to import a holder from a photo.');
+      expect(phonePanel().style.display).toBe('none');
+
+      keySpy.mockReturnValue('AIzaTestKey');
+      phoneBtn()!.click();
+      await flush();
+      expect(bridge.start).toHaveBeenCalledTimes(1);
+      expect(bridge.onPhoto).toHaveBeenCalledTimes(1);
+      expect(phonePanel().style.display).toBe('flex');
+      expect(dlg().querySelector('#tool-holder-phone-qr svg')!.getAttribute('viewBox')).toBe('0 0 41 41');  // version 4
+      expect(dlg().querySelector('#tool-holder-phone-url')!.textContent).toBe(URL1);
+      expect(phonePanel().textContent).toContain('Scan with your iPhone camera \u2014 phone and this computer must be on the same Wi-Fi');
+      expect(phoneStatus()).toBe('Waiting for photo\u2026');
+      expect(errorBanner().style.display).not.toBe('block');
+
+      // a photo arrives: the regular import runs with a File
+      let finishExtract: (v: unknown) => void = () => {};
+      (preparePhotoForGemini as jest.Mock).mockResolvedValueOnce({base64: 'AAA', mimeType: 'image/jpeg'});
+      (extractHolderFromPhoto as jest.Mock).mockImplementationOnce(() => new Promise(r => {
+        finishExtract = r;
+      }));
+      photoCb!({name: 'phone-20261223-182431.jpg', mime: 'image/jpeg', bytes: new Uint8Array([0xFF, 0xD8, 0xFF, 0xD9])});
+      expect(phoneStatus()).toBe('Photo received \u2014 recognizing\u2026');
+      await flush();
+      const file = (preparePhotoForGemini as jest.Mock).mock.calls[0][0] as File;
+      expect(file).toBeInstanceOf(File);
+      expect(file.name).toBe('phone-20261223-182431.jpg');
+      expect(file.type).toBe('image/jpeg');
+      expect(file.size).toBe(4);
+      expect(phonePanel().style.display).toBe('flex');
+      expect(phoneBtn()!.disabled).toBe(true);
+      expect((dlg().querySelector('#tool-holder-from-photo') as HTMLButtonElement).textContent).toBe('Analyzing\u2026');
+      finishExtract({
+        name: 'Phone ER25', cat40: true, style: 'collet',
+        segments: [{heightMm: 30, bottomDiameterMm: 42, topDiameterMm: 42, finish: 'nut'}],
+      });
+      await flush();
+      await flush();
+      expect(phonePanel().style.display).toBe('none');
+      expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('Phone ER25');
+      expect(getCustomHolders().some(h => h.name == 'Phone ER25')).toBe(true);
+
+      // reopening shows the same session; Done only hides the panel
+      phoneBtn()!.click();
+      await flush();
+      expect(bridge.start).toHaveBeenCalledTimes(2);
+      expect(bridge.onPhoto).toHaveBeenCalledTimes(1);
+      expect(phonePanel().style.display).toBe('flex');
+      expect(phoneStatus()).toBe('Waiting for photo\u2026');
+      (dlg().querySelector('#tool-holder-phone-done') as HTMLButtonElement).click();
+      expect(phonePanel().style.display).toBe('none');
+      expect(bridge.stop).not.toHaveBeenCalled();
+
+      // closing the dialog stops the receiver
+      closeModal('');
+      expect(bridge.unsubscribe).toHaveBeenCalledTimes(1);
+      expect(bridge.stop).toHaveBeenCalledTimes(1);
+    });
+
+    test('[R285] [M66] a failed start shows the error and no panel', async () => {
+      jest.spyOn(preferences, 'geminiApiKey').mockReturnValue('AIzaTestKey');
+      bridge.start.mockResolvedValueOnce({
+        ok: false, error: 'No Wi-Fi or LAN connection found. Connect this computer to the same Wi-Fi as your phone.',
+      });
+      openToolHolderDialog();
+      phoneBtn()!.click();
+      await flush();
+      expect(errorBanner().textContent).toBe('No Wi-Fi or LAN connection found. Connect this computer to the same Wi-Fi as your phone.');
+      expect(phonePanel().style.display).toBe('none');
+      bridge.start.mockRejectedValueOnce(new Error('boom'));
+      phoneBtn()!.click();
+      await flush();
+      expect(errorBanner().textContent).toBe('Cannot start the phone receiver: boom');
+      expect(phonePanel().style.display).toBe('none');
+    });
+
+    test('[E253] [R285] [R61.1] ProgramLocked disables Phone, hides the panel and stops the receiver', async () => {
+      jest.spyOn(preferences, 'geminiApiKey').mockReturnValue('AIzaTestKey');
+      openToolHolderDialog();
+      phoneBtn()!.click();
+      await flush();
+      expect(phonePanel().style.display).toBe('flex');
+
+      processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
+      expect(phoneBtn()!.disabled).toBe(true);
+      expect(phonePanel().style.display).toBe('none');
+      expect(bridge.stop).toHaveBeenCalledTimes(1);
+      expect(bridge.unsubscribe).toHaveBeenCalledTimes(1);
+      phoneBtn()!.click();
+      await flush();
+      expect(bridge.start).toHaveBeenCalledTimes(1);
+
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+      expect(phoneBtn()!.disabled).toBe(false);
+      phoneBtn()!.click();
+      await flush();
+      expect(bridge.start).toHaveBeenCalledTimes(2);
+      expect(bridge.onPhoto).toHaveBeenCalledTimes(2);
+      expect(phonePanel().style.display).toBe('flex');
+    });
+  });
 });
+

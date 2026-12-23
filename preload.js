@@ -53,6 +53,18 @@ contextBridge.exposeInMainWorld('touchncCam', {
   },
 });
 
+// Phone holder photo receiver ([R285], [C9]): start/stop the LAN upload page and receive photos.
+contextBridge.exposeInMainWorld('touchncPhoneCapture', {
+  start: () => ipcRenderer.invoke('phone-capture:start'),
+  stop: () => ipcRenderer.invoke('phone-capture:stop'),
+  onPhoto: (callback) => {
+    if (typeof callback != 'function') return () => {};
+    const listener = (_event, photo) => callback(photo);
+    ipcRenderer.on('phone-capture:photo', listener);
+    return () => ipcRenderer.removeListener('phone-capture:photo', listener);
+  },
+});
+
 // contextBridge.exposeInMainWorld('electron', {
 //   downloadFile: (url) => ipcRenderer.invoke('download-file', url),
 // });
