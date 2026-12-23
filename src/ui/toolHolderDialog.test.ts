@@ -24,8 +24,8 @@ import {preferences} from '../config/preferences';
 import {processMachineState} from '../machine/machine';
 import {processModal} from '../machine/modal';
 import * as toolsMod from '../machine/tools';
-import {deleteCustomHolder, getCustomHolders, saveCustomHolder} from '../machine/tools';
-import {CAT40_FLANGE_SEGMENTS, hasCat40Flange, HolderSegment} from '../machine/toolHolders';
+import {deleteToolHolder, getToolHolder, getToolHolders, loadToolParams, saveToolHolder} from '../machine/tools';
+import {CAT40_FLANGE_SEGMENTS, DEFAULT_HOLDERS, hasCat40Flange, HolderSegment} from '../machine/toolHolders';
 import {extractHolderFromPhoto, preparePhotoForGemini} from '../machine/holderFromPhoto';
 import * as viewer3dMod from './toolHolderViewer3d';
 import {closeModal, getActiveModal} from '../dialog/modaldlg';
@@ -46,7 +46,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     document.body.innerHTML = '';
     processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
     processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
-    for (const h of getCustomHolders()) await deleteCustomHolder(h.id);
+    await loadToolParams();  // [R286] reseed the default holder library
     jest.clearAllMocks();
   });
 
@@ -54,7 +54,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     while (getActiveModal() != null) closeModal('');
     jest.useRealTimers();
     jest.restoreAllMocks();
-    for (const h of getCustomHolders()) await deleteCustomHolder(h.id);
+    await loadToolParams();  // [R286] reseed the default holder library
     document.body.innerHTML = '';
   });
 
@@ -101,12 +101,40 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     });
   });
 
-  test('defaults to ER16 on unknown initial id, shows readonly predefined inspector, and duplicates into custom holder', async () => {
+  test('[E258] [U89] [R286] one flat list where every holder, including defaults, is editable and deletable', async () => {
+    await saveToolHolder({id: 'mine', name: 'Mine', segments: [{heightMm: 20, bottomDiameterMm: 30, topDiameterMm: 30}]});
+    openToolHolderDialog('er16');
+    const rows = () => [...dlg().querySelectorAll<HTMLButtonElement>('#tool-holders-list button[data-holder-id]')];
+    expect(rows().map(r => r.dataset.holderId)).toEqual([...DEFAULT_HOLDERS.map(h => h.id), 'mine']);
+    expect(dlg().querySelector('#tool-holders-list')!.textContent).not.toMatch(/Predefined|Custom|Standard/);
+    for (const row of rows()) {
+      row.click();
+      expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).toBe(row.textContent);
+      for (const id of ['#tool-holder-name', '#tool-holder-duplicate', '#tool-holder-delete', '#tool-holder-cat40',
+        '#tool-holder-seg-height', '#tool-holder-add-segment']) {
+        expect((dlg().querySelector(id) as HTMLButtonElement).disabled).toBe(false);
+      }
+    }
+
+    // Editing the former default ER16 saves it in place under the same ID
+    (dlg().querySelector('button[data-holder-id="er16"]') as HTMLButtonElement).click();
+    (dlg().querySelector('#tool-holder-seg-height') as HTMLButtonElement).click();
+    (numpadCalls().at(-1)![2] as (v: string) => void)('30');
+    await flush();
+    expect(getToolHolder('er16')!.segments[0].heightMm).toBe(30);
+    expect(hasCat40Flange(getToolHolder('er16')!.segments)).toBe(true);
+
+    // Deleting it removes it from the library and the list
+    (dlg().querySelector('#tool-holder-delete') as HTMLButtonElement).click();
+    await flush();
+    expect(getToolHolder('er16')).toBeUndefined();
+    expect(rows().some(r => r.dataset.holderId == 'er16')).toBe(false);
+  });
+
+  test('[U89] [R286] defaults to ER16 on unknown initial id, supports SVG segment picking, and duplicates', async () => {
     openToolHolderDialog('nonexistent-id');
     expect(dlg()).not.toBeNull();
-    expect(dlg().querySelector('.toolHoldersDetailTitle')!.textContent).toContain('ER16');
-    expect((dlg().querySelector('#tool-holder-cat40') as HTMLButtonElement).disabled).toBe(true);
-    expect(dlg().querySelector('#tool-holder-add-segment')).toBeNull();
+    expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('ER16');
 
     // Clicking an SVG polygon selects that segment in fallback 2D mode
     const polys = dlg().querySelectorAll('#tool-holder-preview svg polygon[data-segment]');
@@ -122,7 +150,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     await flush();
     const nameInput = dlg().querySelector('#tool-holder-name') as HTMLInputElement;
     expect(nameInput.value).toContain('copy');
-    expect(getCustomHolders().some(h => h.name == nameInput.value)).toBe(true);
+    expect(getToolHolders().some(h => h.name == nameInput.value)).toBe(true);
 
     // Close button closes dialog
     (dlg().querySelector('#tool-holders-close') as HTMLButtonElement).click();
@@ -169,14 +197,14 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     cat40Btn().click();
     await flush();
     expect(cat40Btn().textContent).toBe('None');
-    const savedNoCat = getCustomHolders().find(h => h.name == 'Custom holder 2')!;
+    const savedNoCat = getToolHolders().find(h => h.name == 'Custom holder 2')!;
     expect(hasCat40Flange(savedNoCat.segments)).toBe(false);
     expect(savedNoCat.segments).toHaveLength(3);
 
     cat40Btn().click();
     await flush();
     expect(cat40Btn().textContent).toBe('CAT40');
-    const savedWithCat = getCustomHolders().find(h => h.name == 'Custom holder 2')!;
+    const savedWithCat = getToolHolders().find(h => h.name == 'Custom holder 2')!;
     expect(savedWithCat.segments).toHaveLength(3 + CAT40_FLANGE_SEGMENTS.length);
 
     // Remove down to 1 segment -> Remove button disables
@@ -201,7 +229,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     jest.useRealTimers();
     await flush();
     expect(errorBanner().textContent).toBe('');
-    expect(getCustomHolders().some(h => h.name == 'My Shrink Fit')).toBe(true);
+    expect(getToolHolders().some(h => h.name == 'My Shrink Fit')).toBe(true);
 
     // Duplicate custom holder itself
     (dlg().querySelector('#tool-holder-duplicate') as HTMLButtonElement).click();
@@ -211,12 +239,12 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     // Delete removes it and falls back to another custom holder
     (dlg().querySelector('#tool-holder-delete') as HTMLButtonElement).click();
     await flush();
-    expect(getCustomHolders().some(h => h.name == 'My Shrink Fit copy')).toBe(false);
+    expect(getToolHolders().some(h => h.name == 'My Shrink Fit copy')).toBe(false);
     expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).not.toBe('My Shrink Fit copy');
   });
 
   test('unit switch (G21 <-> G20) reformats saved custom holder inputs while keeping selected segment', async () => {
-    const res = await saveCustomHolder({
+    const res = await saveToolHolder({
       id: 'inch-test',
       name: 'Inch Test',
       style: 'custom',
@@ -265,10 +293,10 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect(dispose).toHaveBeenCalledTimes(1);
   });
 
-  test('queues overlapping auto-saves and surfaces saveCustomHolder failures', async () => {
+  test('queues overlapping auto-saves and surfaces saveToolHolder failures', async () => {
     let resolveFirst!: (v: any) => void;
-    const realSave = toolsMod.saveCustomHolder;
-    const saveSpy = jest.spyOn(toolsMod, 'saveCustomHolder')
+    const realSave = toolsMod.saveToolHolder;
+    const saveSpy = jest.spyOn(toolsMod, 'saveToolHolder')
         .mockImplementationOnce(() => new Promise(r => { resolveFirst = r; }))
         .mockImplementationOnce(async () => ({ok: false as const, error: 'Storage full'}))
         .mockImplementation(realSave);
@@ -354,7 +382,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     await flush();
     await flush();
     expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('Photo ER20');
-    expect(getCustomHolders().some(h => h.name == 'Photo ER20')).toBe(true);
+    expect(getToolHolders().some(h => h.name == 'Photo ER20')).toBe(true);
 
     // Closing dialog while photo extraction is in flight aborts cleanly
     let capturedSignal: AbortSignal | undefined;
@@ -461,7 +489,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
       await flush();
       expect(phonePanel().style.display).toBe('none');
       expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('Phone ER25');
-      expect(getCustomHolders().some(h => h.name == 'Phone ER25')).toBe(true);
+      expect(getToolHolders().some(h => h.name == 'Phone ER25')).toBe(true);
 
       // reopening shows the same session; Done only hides the panel
       phoneBtn()!.click();

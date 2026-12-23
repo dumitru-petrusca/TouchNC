@@ -1,6 +1,6 @@
 /**
- * Revolved tool holder library ([R258]): predefined standard holder profiles (DIN 6499 ER collet
- * chucks, TG100, Weldon endmill holders, keyless drill chucks) and pure helpers for sanitizing,
+ * Revolved tool holder library ([R258]): default holder profiles seeding the editable library
+ * (DIN 6499 ER collet chucks, TG100, Weldon endmill holders, keyless drill chucks) and pure helpers for sanitizing,
  * formatting/parsing G-code `HOLDER=` comments ([R260]), and evaluating radial profiles for 2D/3D
  * rendering and collision checking.
  *
@@ -28,7 +28,6 @@ export interface HolderSegment {
 export interface ToolHolder {
   id: string;
   name: string;
-  predefined?: boolean;
   style?: HolderStyle;
   /** Non-empty stack of bottom-up segments starting at z = 0 (holder nose). */
   segments: HolderSegment[];
@@ -113,18 +112,18 @@ export function withCat40Flange(body: readonly HolderSegment[], cat40: boolean):
 }
 
 /**
- * Standard read-only predefined CAT40 tool holders ([R258]), ordered bottom-up from the holder nose
+ * Default CAT40 tool holders seeding the editable holder library on first use ([R258], [R286]),
+ * ordered bottom-up from the holder nose
  * to the CAT40 V-flange and spindle gauge line:
  * - ER11–ER32 (DIN 6499 collet nut, relief groove, tapered body, CAT40 V-flange)
  * - TG100 (heavy collet chuck with CAT40 V-flange)
  * - Weldon 1/4"–3/4" (straight nose, tapered shoulder, body, CAT40 V-flange)
  * - Drill chuck 10mm / 13mm (tapered nose, knurled sleeve, collar, CAT40 V-flange)
  */
-export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
+export const DEFAULT_HOLDERS: readonly ToolHolder[] = Object.freeze([
   freezeHolder({
     id: 'er11',
     name: 'ER11',
-    predefined: true,
     style: 'collet',
     segments: [
       {heightMm: 14, bottomDiameterMm: 19, topDiameterMm: 19, finish: 'nut'},
@@ -137,7 +136,6 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
   freezeHolder({
     id: 'er16',
     name: 'ER16',
-    predefined: true,
     style: 'collet',
     segments: [
       {heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut'},
@@ -150,7 +148,6 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
   freezeHolder({
     id: 'er16-mini',
     name: 'ER16-mini',
-    predefined: true,
     style: 'collet',
     segments: [
       {heightMm: 18, bottomDiameterMm: 22, topDiameterMm: 22, finish: 'nut'},
@@ -163,7 +160,6 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
   freezeHolder({
     id: 'er20',
     name: 'ER20',
-    predefined: true,
     style: 'collet',
     segments: [
       {heightMm: 19, bottomDiameterMm: 34, topDiameterMm: 34, finish: 'nut'},
@@ -176,7 +172,6 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
   freezeHolder({
     id: 'er25',
     name: 'ER25',
-    predefined: true,
     style: 'collet',
     segments: [
       {heightMm: 20, bottomDiameterMm: 42, topDiameterMm: 42, finish: 'nut'},
@@ -189,7 +184,6 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
   freezeHolder({
     id: 'er32',
     name: 'ER32',
-    predefined: true,
     style: 'collet',
     segments: [
       {heightMm: 22.5, bottomDiameterMm: 50, topDiameterMm: 50, finish: 'nut'},
@@ -202,7 +196,6 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
   freezeHolder({
     id: 'tg100',
     name: 'TG100',
-    predefined: true,
     style: 'collet',
     segments: [
       {heightMm: 30, bottomDiameterMm: 60, topDiameterMm: 60, finish: 'nut'},
@@ -215,7 +208,6 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
   freezeHolder({
     id: 'weldon-1-4',
     name: 'Weldon 1/4"',
-    predefined: true,
     style: 'weldon',
     segments: [
       {heightMm: 18, bottomDiameterMm: 19, topDiameterMm: 19, finish: 'steel'},
@@ -227,7 +219,6 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
   freezeHolder({
     id: 'weldon-3-8',
     name: 'Weldon 3/8"',
-    predefined: true,
     style: 'weldon',
     segments: [
       {heightMm: 20, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'},
@@ -239,7 +230,6 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
   freezeHolder({
     id: 'weldon-1-2',
     name: 'Weldon 1/2"',
-    predefined: true,
     style: 'weldon',
     segments: [
       {heightMm: 24, bottomDiameterMm: 32, topDiameterMm: 32, finish: 'steel'},
@@ -251,7 +241,6 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
   freezeHolder({
     id: 'weldon-3-4',
     name: 'Weldon 3/4"',
-    predefined: true,
     style: 'weldon',
     segments: [
       {heightMm: 28, bottomDiameterMm: 44, topDiameterMm: 44, finish: 'steel'},
@@ -263,7 +252,6 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
   freezeHolder({
     id: 'chuck-10',
     name: 'Drill chuck 10mm',
-    predefined: true,
     style: 'chuck',
     segments: [
       {heightMm: 10, bottomDiameterMm: 18, topDiameterMm: 28, finish: 'steel'},
@@ -275,7 +263,6 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
   freezeHolder({
     id: 'chuck-13',
     name: 'Drill chuck 13mm',
-    predefined: true,
     style: 'chuck',
     segments: [
       {heightMm: 12, bottomDiameterMm: 22, topDiameterMm: 34, finish: 'steel'},
@@ -286,20 +273,11 @@ export const PREDEFINED_HOLDERS: readonly ToolHolder[] = Object.freeze([
   }),
 ]);
 
-const PREDEFINED_BY_ID = new Map<string, ToolHolder>(PREDEFINED_HOLDERS.map(h => [h.id, h]));
-
-export const PREDEFINED_HOLDER_IDS: ReadonlySet<string> = new Set(PREDEFINED_BY_ID.keys());
-
-export function isPredefinedHolderId(id: string): boolean {
-  return PREDEFINED_BY_ID.has(id);
-}
-
-/** Deep-clones a holder so callers cannot mutate stored or predefined profiles. */
+/** Deep-clones a holder so callers cannot mutate stored or default profiles. */
 export function cloneHolder(h: ToolHolder): ToolHolder {
   return {
     id: h.id,
     name: h.name,
-    ...(h.predefined ? {predefined: true} : {}),
     ...(h.style ? {style: h.style} : {}),
     segments: h.segments.map(s => ({
       heightMm: s.heightMm,
@@ -310,9 +288,26 @@ export function cloneHolder(h: ToolHolder): ToolHolder {
   };
 }
 
-export function getPredefinedHolder(id: string): ToolHolder | undefined {
-  const h = PREDEFINED_BY_ID.get(id);
+/** Returns a clone of the default (seed) holder with the given ID, or undefined. */
+export function getDefaultHolder(id: string): ToolHolder | undefined {
+  const h = DEFAULT_HOLDERS.find(d => d.id == id);
   return h ? cloneHolder(h) : undefined;
+}
+
+/**
+ * Seeds a never-initialized holder library ([R286]): clones of `DEFAULT_HOLDERS` followed by the
+ * previously saved holders (no duplicate IDs; a saved holder replaces a default with the same ID).
+ */
+export function seedHolderLibrary(saved: readonly ToolHolder[]): ToolHolder[] {
+  const savedIds = new Set(saved.map(h => h.id));
+  const out = DEFAULT_HOLDERS.filter(h => !savedIds.has(h.id)).map(cloneHolder);
+  const seen = new Set(out.map(h => h.id));
+  for (const h of saved) {
+    if (seen.has(h.id)) continue;
+    seen.add(h.id);
+    out.push(cloneHolder(h));
+  }
+  return out;
 }
 
 function posDim(v: unknown): number | undefined {
@@ -370,18 +365,14 @@ export function sanitizeHolder(raw: unknown): ToolHolder | undefined {
   return {
     id,
     name,
-    ...(r.predefined === true ? {predefined: true} : {}),
     ...(style ? {style} : {}),
     segments,
   };
 }
 
-/** Generates a clean, unique custom holder ID from a display name, avoiding collisions. */
+/** Generates a clean, unique holder ID from a display name, avoiding collisions with `existingIds`. */
 export function slugifyHolderId(name: string, existingIds?: Iterable<string>): string {
-  const taken = new Set<string>(PREDEFINED_HOLDER_IDS);
-  if (existingIds) {
-    for (const id of existingIds) taken.add(id);
-  }
+  const taken = new Set<string>(existingIds ?? []);
   const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'custom-holder';
   if (!taken.has(base)) return base;
   for (let i = 2; i < 10000; i++) {

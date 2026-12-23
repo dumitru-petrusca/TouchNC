@@ -1,7 +1,7 @@
 import {panel, trackInputFocus} from './ui';
 import {button} from './button';
 import {beep} from './feedback';
-import {btnDangerClass, btnPrimaryClass, css, cssClass} from './commonStyles';
+import {btnDangerClass, css, cssClass} from './commonStyles';
 import {numFieldButton, segmentedControl, selectField} from './controls';
 import {NumpadType} from './numpad';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
@@ -10,11 +10,11 @@ import {preferences} from '../config/preferences';
 import {currentToMm, isInchMode, mmToCurrent, mmToDisplay} from '../machine/modal';
 import {connectionChannel, modalChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
 import {
-  deleteCustomHolder, getCustomHolders, getToolHolder, getToolHolders, saveCustomHolder,
+  deleteToolHolder, getToolHolder, getToolHolders, saveToolHolder,
 } from '../machine/tools';
 import {
   HOLDER_FINISHES, HolderFinish, holderMaxDiameter, HolderSegment, holderTotalHeight,
-  PREDEFINED_HOLDERS, sanitizeHolderSegment, slugifyHolderId, splitCat40Flange, ToolHolder,
+  sanitizeHolderSegment, slugifyHolderId, splitCat40Flange, ToolHolder,
   withCat40Flange,
 } from '../machine/toolHolders';
 import {extractHolderFromPhoto, preparePhotoForGemini} from '../machine/holderFromPhoto';
@@ -27,7 +27,8 @@ export type {HolderPreviewTool};
 
 /**
  * Tool holder manager dialog (`#tool-holders-dialog`, [U89], [R258], [R259]):
- * - Browse predefined standard holders (read-only, cloneable via Duplicate) and custom holders.
+ * - Browse one flat, editable holder library ([R286]): every holder can be renamed, edited,
+ *   duplicated and deleted.
  * - Interactive 3D revolved preview (falling back to clickable 2D SVG when WebGL is unavailable)
  *   showing tool + stickout + revolved holder segments shaded by finish, with tap-to-select segments.
  * - Separate CAT40 V-flange mount toggle and focused single-segment inspector in active units (mm/in).
@@ -377,7 +378,7 @@ class ToolHolderDialog {
     const all = getToolHolders();
     this.selectedId = (initialHolderId && all.some(h => h.id == initialHolderId))
         ? initialHolderId
-        : (PREDEFINED_HOLDERS.find(h => h.id == 'er16')?.id ?? PREDEFINED_HOLDERS[0].id);
+        : (all.find(h => h.id == 'er16')?.id ?? all[0]?.id ?? '');
     this.loadDraftForSelection();
 
     // Persistent workspace containers so 3D camera orbit/zoom survives live segment edits
@@ -388,8 +389,8 @@ class ToolHolderDialog {
     const workspace = panel('', workspaceClass, [this.previewWrap, this.inspectorEl]);
     this.detailPane.append(this.headerEl, this.errorEl, workspace);
 
-    this.newBtn = button('tool-holder-new', '+ New', 'Create a new custom holder', () => this.createNew());
-    this.photoBtn = button('tool-holder-from-photo', 'Photo', 'Import custom holder from a side photo', () => this.requestPhotoImport());
+    this.newBtn = button('tool-holder-new', '+ New', 'Create a new holder', () => this.createNew());
+    this.photoBtn = button('tool-holder-from-photo', 'Photo', 'Import a holder from a side photo', () => this.requestPhotoImport());
     this.photoInput = document.createElement('input');
     this.photoInput.id = 'tool-holder-photo-input';
     this.photoInput.type = 'file';
@@ -499,7 +500,7 @@ class ToolHolderDialog {
   private loadDraftForSelection(preserveSegmentIndex = false) {
     this.errorMsg = '';
     const h = getToolHolder(this.selectedId);
-    if (h && !h.predefined) {
+    if (h) {
       const {body, cat40} = splitCat40Flange(h.segments);
       this.draft = {
         id: h.id,
@@ -512,8 +513,7 @@ class ToolHolderDialog {
       this.selectedSegIdx = preserveSegmentIndex ? Math.max(0, Math.min(this.selectedSegIdx, Math.max(0, body.length - 1))) : 0;
     } else {
       this.draft = null;
-      const bodyLen = h ? splitCat40Flange(h.segments).body.length : 0;
-      this.selectedSegIdx = preserveSegmentIndex ? Math.max(0, Math.min(this.selectedSegIdx, Math.max(0, bodyLen - 1))) : 0;
+      this.selectedSegIdx = 0;
     }
   }
 
@@ -525,10 +525,7 @@ class ToolHolderDialog {
           : [];
       return {bodyCount: this.draft.body.length, cat40: this.draft.cat40, fullSegments};
     }
-    const h = getToolHolder(this.selectedId);
-    if (!h) return {bodyCount: 0, cat40: false, fullSegments: []};
-    const {body, cat40} = splitCat40Flange(h.segments);
-    return {bodyCount: body.length, cat40, fullSegments: h.segments};
+    return {bodyCount: 0, cat40: false, fullSegments: []};
   }
 
   private selectHolder(id: string) {
@@ -558,9 +555,9 @@ class ToolHolderDialog {
     if (toolEditingLocked()) return;
     this.flushAutoSave();
     const existingIds = getToolHolders().map(h => h.id);
-    const customNames = new Set(getCustomHolders().map(h => h.name));
+    const names = new Set(getToolHolders().map(h => h.name));
     let name = 'Custom holder';
-    for (let i = 2; customNames.has(name); i++) name = `Custom holder ${i}`;
+    for (let i = 2; names.has(name); i++) name = `Custom holder ${i}`;
     const id = slugifyHolderId(name, existingIds);
     this.selectedId = id;
     this.selectedSegIdx = 0;
@@ -803,7 +800,7 @@ class ToolHolderDialog {
     this.saveInFlight = true;
     this.savingOwnDraft = true;
     try {
-      const res = await saveCustomHolder({
+      const res = await saveToolHolder({
         id: draft.id,
         name,
         style: draft.style ?? 'custom',
@@ -841,11 +838,11 @@ class ToolHolderDialog {
     const wasNew = this.draft.isNew;
     this.draft = null;
     this.errorMsg = '';
-    if (!wasNew || getCustomHolders().some(h => h.id == id)) {
-      await deleteCustomHolder(id);
+    // [R286] Any holder can be deleted; tool slots using it fall back to no holder.
+    if (!wasNew || getToolHolder(id)) {
+      await deleteToolHolder(id);
     }
-    const remaining = getCustomHolders();
-    this.selectedId = remaining[0]?.id ?? PREDEFINED_HOLDERS[0].id;
+    this.selectedId = getToolHolders()[0]?.id ?? '';
     this.pendingCameraReset = true;
     this.loadDraftForSelection();
     this.render();
@@ -867,29 +864,21 @@ class ToolHolderDialog {
   }
 
   private renderList() {
+    // [R286] One flat library list: no predefined/custom sections, every row is editable.
     const items: HTMLElement[] = [];
-    const custom = getCustomHolders();
-
-    items.push(panel('', sectionLabelClass, 'Predefined'));
-    for (const h of PREDEFINED_HOLDERS) {
-      items.push(this.listRow(h.id, h.name));
+    const holders = getToolHolders();
+    const hasSavedDraft = this.draft != null && holders.some(h => h.id == this.draft!.id);
+    for (const h of holders) {
+      const displayName = (this.draft && this.draft.id == h.id)
+          ? (this.draft.name.trim() || h.name)
+          : h.name;
+      items.push(this.listRow(h.id, displayName));
     }
-
-    items.push(panel('', sectionLabelClass, 'Custom'));
-    const hasSavedDraft = this.draft != null && custom.some(h => h.id == this.draft!.id);
     if (this.draft && !hasSavedDraft) {
-      const label = this.draft.name.trim() || 'Untitled holder';
-      items.push(this.listRow(this.draft.id, label));
+      items.push(this.listRow(this.draft.id, this.draft.name.trim() || 'Untitled holder'));
     }
-    if (custom.length == 0 && !this.draft) {
-      items.push(panel('', emptyHintClass, 'No custom holders yet'));
-    } else {
-      for (const h of custom) {
-        const displayName = (this.draft && this.draft.id == h.id)
-            ? (this.draft.name.trim() || h.name)
-            : h.name;
-        items.push(this.listRow(h.id, displayName));
-      }
+    if (items.length == 0) {
+      items.push(panel('', emptyHintClass, 'No holders yet'));
     }
     const scrollTop = this.listPane.scrollTop;
     this.listPane.replaceChildren(...items);
@@ -922,7 +911,7 @@ class ToolHolderDialog {
       nameInput.className = nameInputClass.name;
       nameInput.value = draft.name;
       nameInput.placeholder = 'Holder name';
-      nameInput.title = 'Rename custom holder';
+      nameInput.title = 'Rename holder';
       nameInput.disabled = locked;
       nameInput.oninput = () => {
         draft.name = nameInput.value;
@@ -936,35 +925,23 @@ class ToolHolderDialog {
 
       const dupBtn = button('tool-holder-duplicate', 'Duplicate', 'Duplicate this holder', () => this.duplicateSelected());
       dupBtn.disabled = locked;
-      const delBtn = button('tool-holder-delete', 'Delete', 'Delete this custom holder', () => { void this.deleteDraft(); }, '', btnDangerClass);
+      const delBtn = button('tool-holder-delete', 'Delete', 'Delete this holder', () => { void this.deleteDraft(); }, '', btnDangerClass);
       delBtn.disabled = locked;
 
       this.headerEl.replaceChildren(nameInput, dupBtn, delBtn);
     } else {
-      const h = getToolHolder(this.selectedId);
-      if (!h) {
-        this.headerEl.replaceChildren(panel('', emptyHintClass, 'Select a holder'));
-        return;
-      }
-      const titleEl = panel('', detailTitleClass, h.name);
-      const badge = panel('', readonlyBadgeClass, 'Predefined');
-      const dupBtn = button('tool-holder-duplicate', 'Duplicate', 'Create an editable custom copy', () => this.duplicateSelected(), '', btnPrimaryClass);
-      dupBtn.disabled = locked;
-      this.headerEl.replaceChildren(titleEl, badge, dupBtn);
+      this.headerEl.replaceChildren(panel('', emptyHintClass, 'Select a holder'));
     }
   }
 
   private renderInspector(locked: boolean) {
-    const isCustom = this.draft != null;
-    const h = isCustom ? undefined : getToolHolder(this.selectedId);
-    if (!isCustom && !h) {
+    if (!this.draft) {
       this.inspectorEl.replaceChildren(panel('', emptyHintClass, 'Select a holder'));
       return;
     }
-
-    const predefinedSplit = h ? splitCat40Flange(h.segments) : undefined;
-    const bodyCount = isCustom ? this.draft!.body.length : predefinedSplit!.body.length;
-    const cat40 = isCustom ? this.draft!.cat40 : predefinedSplit!.cat40;
+    const draft = this.draft;
+    const bodyCount = draft.body.length;
+    const cat40 = draft.cat40;
     if (bodyCount > 0) {
       this.selectedSegIdx = Math.max(0, Math.min(this.selectedSegIdx, bodyCount - 1));
     } else {
@@ -981,22 +958,18 @@ class ToolHolderDialog {
     if (cat40) cat40Btn.classList.add(cat40ToggleOnClass.name);
     cat40Btn.setAttribute('aria-pressed', String(cat40));
     cat40Btn.textContent = cat40 ? 'CAT40' : 'None';
-    cat40Btn.title = isCustom
-        ? 'Toggle ASME B5.50 CAT40 V-flange and gauge neck'
-        : 'Spindle mount (duplicate holder to customize)';
-    cat40Btn.disabled = !isCustom || locked;
-    if (isCustom) {
-      cat40Btn.onclick = () => {
-        if (toolEditingLocked() || !this.draft) return;
-        beep();
-        this.draft.cat40 = !this.draft.cat40;
-        this.errorMsg = '';
-        this.renderInspector(toolEditingLocked());
-        this.renderList();
-        this.updateLivePreviewAndError();
-        this.flushAutoSave();
-      };
-    }
+    cat40Btn.title = 'Toggle ASME B5.50 CAT40 V-flange and gauge neck';
+    cat40Btn.disabled = locked;
+    cat40Btn.onclick = () => {
+      if (toolEditingLocked() || !this.draft) return;
+      beep();
+      this.draft.cat40 = !this.draft.cat40;
+      this.errorMsg = '';
+      this.renderInspector(toolEditingLocked());
+      this.renderList();
+      this.updateLivePreviewAndError();
+      this.flushAutoSave();
+    };
     const mountRow = panel('', inspectorRowClass, [
       panel('', inspectorLabelClass, 'Spindle mount'),
       cat40Btn,
@@ -1027,8 +1000,8 @@ class ToolHolderDialog {
 
       const form = panel('', segFormClass);
 
-      if (isCustom) {
-        const seg = this.draft!.body[idx];
+      {
+        const seg = draft.body[idx];
         const addNumField = (id: string, label: string, field: 'heightStr' | 'bottomDiaStr' | 'topDiaStr') => {
           const lbl = document.createElement('label');
           lbl.className = fieldLabelClass.name;
@@ -1081,24 +1054,12 @@ class ToolHolderDialog {
           },
         });
         form.append(finLbl, finSel);
-      } else {
-        const seg = predefinedSplit!.body[idx];
-        const addReadonlyField = (id: string, label: string, val: string) => {
-          const lbl = panel('', fieldLabelClass, label);
-          const v = panel(id, fieldReadonlyClass, val);
-          form.append(lbl, v);
-        };
-        addReadonlyField('tool-holder-seg-height', 'Height', formatInputNum(seg.heightMm));
-        addReadonlyField('tool-holder-seg-bottom', 'Bottom \u00d8', formatInputNum(seg.bottomDiameterMm));
-        addReadonlyField('tool-holder-seg-top', 'Top \u00d8', formatInputNum(seg.topDiameterMm));
-        addReadonlyField('tool-holder-seg-finish', 'Finish', FINISH_LABELS[seg.finish ?? 'steel']);
       }
 
       fieldsCard.appendChild(form);
 
-      // 4. Segment actions (custom holders only)
-      if (isCustom) {
-        const draft = this.draft!;
+      // 4. Segment actions
+      {
         const addBtn = button('tool-holder-add-segment', '+ Add', 'Insert a new segment directly above this segment', () => {
           if (toolEditingLocked() || !this.draft) return;
           const cur = this.draft.body[this.selectedSegIdx];
@@ -1289,16 +1250,6 @@ const listClass = cssClass("toolHoldersList", css`
   flex: 1;
 `)
 
-const sectionLabelClass = cssClass("toolHoldersSectionLabel", css`
-  font-size: 0.78em;
-  font-weight: 700;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  text-align: left;
-  padding: 5px 4px 2px;
-`)
-
 const listRowClass = cssClass("toolHoldersListRow", css`
   display: flex;
   align-items: center;
@@ -1349,21 +1300,6 @@ cssClass("toolHoldersDetailHeader .btn", css`
   width: auto;
   white-space: nowrap;
   flex-shrink: 0;
-`)
-
-const detailTitleClass = cssClass("toolHoldersDetailTitle", css`
-  font-size: var(--text-normal);
-  font-weight: 600;
-  margin-right: auto;
-`)
-
-const readonlyBadgeClass = cssClass("toolHoldersReadonlyBadge", css`
-  font-size: 0.78em;
-  padding: 0.15em 0.55em;
-  border-radius: var(--radius-pill);
-  background: var(--card-header);
-  border: 1px solid var(--card-border);
-  color: var(--muted);
 `)
 
 const nameInputClass = cssClass("toolHoldersNameInput", css`
@@ -1552,14 +1488,6 @@ const fieldSelectClass = cssClass("toolHoldersFieldSelect", css`
   background: var(--menu-bg);
   border: none;
   font-size: inherit;
-`)
-
-const fieldReadonlyClass = cssClass("toolHoldersFieldReadonly", css`
-  text-align: right;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--text);
-  padding: 3px 4px;
 `)
 
 const segActionsClass = cssClass("toolHoldersSegActions", css`

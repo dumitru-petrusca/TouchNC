@@ -9,14 +9,15 @@ jest.mock('../messages/messages', () => ({messages: {info: jest.fn(), warning: j
 
 import {sendCommandAndGetStatus, sendHttpRequest, writeFile} from '../http/http';
 import {
-  addTool, autoToolName, cleanName, clearTool, deleteCustomHolder, effectiveToolParams, formatToolSummary,
-  getCustomHolders, getProbeTool, getToolHolder, getToolHolders, hasMeasuredTools, hasProbeTool, initTools,
+  addTool, autoToolName, cleanName, clearTool, deleteToolHolder, effectiveToolParams, formatToolSummary,
+  getProbeTool, getToolHolder, getToolHolders, hasMeasuredTools, hasProbeTool, initTools,
   isMeasured, isProbeTool, loadTool, loadToolParams, mdiSpindleBlockReason, processTool, processTools,
   programProbeSpindleBlockReason, referenceToolNumber, replaceTools, resolveSlotHolder, sanitizeToolParams,
-  saveCustomHolder, setCurrentToolOffset, setToolParams, toolReferenceRequired, tools, TOOLS_FILE_NAME,
+  saveToolHolder, setCurrentToolOffset, setToolParams, toolReferenceRequired, tools, TOOLS_FILE_NAME,
   unmeasuredProgramTools, updateTool, validateToolStickout,
 } from './tools';
 import {currentModal, ModalType} from './modal';
+import {DEFAULT_HOLDERS, getDefaultHolder} from './toolHolders';
 import {buildModel, resolveToolHolder} from '../toolpath/gcodeModel';
 import {Coordinate, ModalEvent, modalChannel, toolTableChannel} from '../events/eventbus';
 
@@ -290,18 +291,14 @@ describe('tool table cache ([R223])', () => {
     expect(reloadTools().tools[1].name).toBe('--');
   });
 
-  test('[E210] [R258] [R223] custom holders persist in tools.json and localStorage cache, refuse overwriting predefined IDs', async () => {
+  test('[E210] [R258] [R223] holders persist in tools.json and localStorage cache', async () => {
     processTools('[TOOLS:1,6.35mm flat,0]');
     (writeFile as jest.Mock).mockClear();
 
-    const bad = await saveCustomHolder({
-      id: 'er16',
-      name: 'Fake ER16',
-      segments: [{heightMm: 20, bottomDiameterMm: 20, topDiameterMm: 20}],
-    });
+    const bad = await saveToolHolder({id: 'bad', name: 'No segments', segments: []});
     expect(bad.ok).toBe(false);
 
-    const saved = await saveCustomHolder({
+    const saved = await saveToolHolder({
       id: 'tts-3-8-weldon',
       name: 'TTS 3/8" Weldon',
       style: 'weldon',
@@ -311,13 +308,14 @@ describe('tool table cache ([R223])', () => {
       ],
     });
     expect(saved.ok).toBe(true);
-    expect(getCustomHolders().map(h => h.id)).toContain('tts-3-8-weldon');
+    expect(getToolHolders().map(h => h.id)).toContain('tts-3-8-weldon');
     expect(getToolHolders().some(h => h.id == 'er32')).toBe(true);
     expect(getToolHolder('tts-3-8-weldon')?.name).toBe('TTS 3/8" Weldon');
 
     const writtenJson = JSON.parse((writeFile as jest.Mock).mock.calls.at(-1)[1]);
-    expect(writtenJson.holders).toHaveLength(1);
-    expect(writtenJson.holders[0]).toMatchObject({id: 'tts-3-8-weldon', name: 'TTS 3/8" Weldon'});
+    expect(writtenJson.version).toBe(2);
+    expect(writtenJson.holders.map((h: {id: string}) => h.id)).toEqual([...DEFAULT_HOLDERS.map(h => h.id), 'tts-3-8-weldon']);
+    expect(writtenJson.holders.at(-1)).toMatchObject({id: 'tts-3-8-weldon', name: 'TTS 3/8" Weldon'});
 
     // Survives reload via localStorage cache ([R223])
     const fresh = reloadTools();
@@ -330,10 +328,83 @@ describe('tool table cache ([R223])', () => {
 
     (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify({version: 1, tools: {}}));
     await loadToolParams();
-    expect(getCustomHolders()).toEqual([]);
+    expect(getToolHolders().map(h => h.id)).toEqual(DEFAULT_HOLDERS.map(h => h.id));
   });
 
-  test('[E211] [R259] [R260] stickoutMm and holderId save without changing $TT or Z offset; deleteCustomHolder clears slot references; fallback resolves external G-code', async () => {
+  test('[E256] [R286] a never-saved library is seeded with the defaults; legacy custom holders follow them', async () => {
+    const tts = {id: 'tts', name: 'TTS', segments: [{heightMm: 25, bottomDiameterMm: 25, topDiameterMm: 25}]};
+    (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify({version: 1, tools: {}, holders: [tts]}));
+    await loadToolParams();
+    expect(getToolHolders().map(h => h.id)).toEqual([...DEFAULT_HOLDERS.map(h => h.id), 'tts']);
+    expect(getToolHolder('er16')).toEqual(getDefaultHolder('er16'));
+
+    // A missing tools.json (404) seeds the defaults too
+    (sendHttpRequest as jest.Mock).mockRejectedValueOnce({status: 404});
+    await loadToolParams();
+    expect(getToolHolders().map(h => h.id)).toEqual(DEFAULT_HOLDERS.map(h => h.id));
+
+    // A cache written before [R286] (custom holders only, no holderLibrary flag) is seeded on restore
+    localStorage.setItem('touchnc.tools.cache', JSON.stringify({
+      tools: tools.slice(1).map(t => ({number: t.number, name: t.name, offset: t.offset})), saved: {}, holders: [tts],
+    }));
+    expect(reloadTools().getToolHolders().map(h => h.id)).toEqual([...DEFAULT_HOLDERS.map(h => h.id), 'tts']);
+  });
+
+  test('[E256] [R286] deleted defaults never return; an edited default persists', async () => {
+    processTools('[TOOLS:1,6.35mm flat,0]');
+    (writeFile as jest.Mock).mockClear();
+    expect(await deleteToolHolder('er11')).toBe(true);
+    const edited = await saveToolHolder({...getToolHolder('er16')!, name: 'ER16 long', segments: [
+      {heightMm: 40, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut'},
+    ]});
+    expect(edited.ok).toBe(true);
+    const json = JSON.parse((writeFile as jest.Mock).mock.calls.at(-1)[1]);
+    expect(json.version).toBe(2);
+    expect(json.holders.some((h: {id: string}) => h.id == 'er11')).toBe(false);
+    expect(json.holders.find((h: {id: string}) => h.id == 'er16')).toMatchObject({name: 'ER16 long'});
+
+    // Reload from the localStorage cache and from tools.json: er11 stays deleted, er16 stays edited
+    const fresh = reloadTools();
+    expect(fresh.getToolHolder('er11')).toBeUndefined();
+    expect(fresh.getToolHolder('er16')?.name).toBe('ER16 long');
+    (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify(json));
+    await loadToolParams();
+    expect(getToolHolder('er11')).toBeUndefined();
+    expect(getToolHolder('er16')?.segments).toEqual([{heightMm: 40, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut'}]);
+
+    // Even an empty saved library stays empty
+    for (const h of getToolHolders()) await deleteToolHolder(h.id);
+    const empty = JSON.parse((writeFile as jest.Mock).mock.calls.at(-1)[1]);
+    expect(empty).toMatchObject({version: 2, holders: []});
+    (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify(empty));
+    await loadToolParams();
+    expect(getToolHolders()).toEqual([]);
+
+    (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify({version: 1, tools: {}}));
+    await loadToolParams();
+  });
+
+  test('[E257] [R286] [R259] deleting a holder used by tools clears their holderId; unknown IDs resolve to no holder', async () => {
+    processTools('[TOOLS:1,6.35mm flat,0;2,3mm ball,0]');
+    await setToolParams(1, {type: 'FLAT', diameterMm: 6.35, stickoutMm: 25, holderId: 'er32'});
+    await setToolParams(2, {type: 'BALL', diameterMm: 3, holderId: 'er32'});
+    expect(resolveSlotHolder(1)?.holderName).toBe('ER32');
+    expect(await deleteToolHolder('er32')).toBe(true);
+    expect(tools[1].holderId).toBeUndefined();
+    expect(tools[2].holderId).toBeUndefined();
+    expect(resolveSlotHolder(1)).toBeUndefined();
+
+    // A dangling ID (e.g. from an older tools.json) means no holder
+    await setToolParams(1, {holderId: 'gone'});
+    expect(getToolHolder('gone')).toBeUndefined();
+    expect(resolveSlotHolder(1)).toBeUndefined();
+    expect(await deleteToolHolder('gone')).toBe(false);
+
+    (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify({version: 1, tools: {}}));
+    await loadToolParams();
+  });
+
+  test('[E211] [R259] [R260] stickoutMm and holderId save without changing $TT or Z offset; deleteToolHolder clears slot references; fallback resolves external G-code', async () => {
     processTools('[TOOLS:1,6.35mm flat,-4.25]');
     await setToolParams(1, {type: 'FLAT', diameterMm: 6.35, fluteLengthMm: 19});
     (sendCommandAndGetStatus as jest.Mock).mockClear();
@@ -359,16 +430,16 @@ describe('tool table cache ([R223])', () => {
     expect(resolved!.segments[0]).toMatchObject({bottomDiameterMm: 28, heightMm: 18, finish: 'nut'});
     expect(resolveSlotHolder(1)?.holderName).toBe('ER16');
 
-    // Deleting a custom holder clears holderId on any tool slot referencing it
-    await saveCustomHolder({
+    // Deleting a holder clears holderId on any tool slot referencing it
+    await saveToolHolder({
       id: 'my-holder',
       name: 'My Holder',
       segments: [{heightMm: 20, bottomDiameterMm: 30, topDiameterMm: 30, finish: 'steel'}],
     });
     await setToolParams(1, {holderId: 'my-holder'});
     expect(tools[1].holderId).toBe('my-holder');
-    expect(await deleteCustomHolder('er16')).toBe(false);
-    expect(await deleteCustomHolder('my-holder')).toBe(true);
+    expect(await deleteToolHolder('unknown')).toBe(false);
+    expect(await deleteToolHolder('my-holder')).toBe(true);
     expect(tools[1].holderId).toBeUndefined();
     expect(getToolHolder('my-holder')).toBeUndefined();
   });

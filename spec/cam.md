@@ -202,12 +202,12 @@
     parameters to `tools.json`) and the agent receives `{ status: "applied", number: 1 }`; tapping
     `Cancel` sends nothing and returns `{ status: "cancelled" }`.
 - [R263] The CAM assistant's tool tools ([R104], [R105]) include `stickoutMm` and `holderId` on
-  `get_tool_table`, `add_tool` and `update_tool`, and expose `list_tool_holders` (returning
-  predefined and custom holder profiles from [R258]) so the assistant can inspect holder clearances
-  and resolve holder collisions ([R262]).
-  - [E214] ([R263]): `list_tool_holders` returns the predefined presets (`ER16`, `ER32`, `TG100`,
-    Weldon, drill chucks) and any custom holders; `update_tool` accepts `stickoutMm: 28` and
-    `holderId: "er16"`.
+  `get_tool_table`, `add_tool` and `update_tool`, and expose `list_tool_holders` (returning every
+  holder of the editable [R258] library) so the assistant can inspect holder clearances and resolve
+  holder collisions ([R262]).
+  - [E214] ([R263]): `list_tool_holders` returns the seeded defaults (`ER16`, `ER32`, `TG100`,
+    Weldon, drill chucks) and any user holders, without a `predefined` flag; `update_tool` accepts
+    `stickoutMm: 28` and `holderId: "er16"`.
 - [R264] [U66] provides live streaming voice dictation via `#cam-chat-mic` using Gemini Transcribe
   Live 1 (`models/gemini-transcribe-live-1`, `SMART` mode, CNC `customVocabulary` biasing, [C5]).
   Tapping `#cam-chat-mic` captures mono audio from the input chosen in Preferences ([R265], [C3]),

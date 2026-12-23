@@ -507,8 +507,8 @@ describe('StepViewer3D (stepViewer3d.ts)', () => {
     expect(toolObj.getObjectByName('cutter').geometry).not.toBe(flatGeom);
 
     // [R261] Tool with holder builds multi-child assembly in CAM simulation
-    const {getPredefinedHolder, holderTotalHeight} = require('../machine/toolHolders');
-    const er16 = getPredefinedHolder('er16');
+    const {getDefaultHolder, holderTotalHeight} = require('../machine/toolHolders');
+    const er16 = getDefaultHolder('er16');
     viewer.setToolPosition(1, 2, -1, {
       diameter: 6, shape: 'flat', angle: 90, fluteLength: 15, shankDiameter: 6,
       stickout: 22, holder: er16.segments, source: 'comment',

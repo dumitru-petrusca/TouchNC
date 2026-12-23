@@ -544,7 +544,7 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
     type: 'function',
     name: 'list_tool_holders',
     description:
-        'Return all available tool holders (predefined standard presets such as ER11–ER32, TG100, Weldon, drill chucks, plus user-defined custom holders from tools.json) with id, name, predefined flag, style, maxDiameterMm, totalHeightMm, and bottom-up revolved segments.',
+        'Return every tool holder in the user\'s editable holder library from tools.json (seeded with defaults such as ER11–ER32, TG100, Weldon and drill chucks, which the user may have edited or deleted) with id, name, style, maxDiameterMm, totalHeightMm, and bottom-up revolved segments.',
     parameters: {type: 'object', properties: {}},
   },
   {
@@ -715,7 +715,7 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
         taperAngleDeg: {type: 'number', description: 'Optional side taper angle per side in degrees (for tapered endmills).'},
         material: {type: 'string', description: 'Optional cutter material (e.g. Carbide, HSS, Cobalt).'},
         stickoutMm: {type: 'number', description: 'Optional tool stickout from tool tip to holder nose in mm (> 0, must be >= fluteLengthMm when both are set).'},
-        holderId: {type: 'string', description: 'Optional tool holder ID from list_tool_holders (e.g. "er16", "er32", "weldon-3-8", or a custom holder ID).'},
+        holderId: {type: 'string', description: 'Optional tool holder ID from list_tool_holders (e.g. "er16", "er32", "weldon-3-8").'},
       },
       required: ['name'],
     },
@@ -740,7 +740,7 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
         taperAngleDeg: {type: 'number', description: 'Optional side taper angle per side in degrees.'},
         material: {type: 'string', description: 'Optional cutter material (e.g. Carbide, HSS, Cobalt).'},
         stickoutMm: {type: 'number', description: 'Optional tool stickout from tool tip to holder nose in mm (> 0, must be >= fluteLengthMm when both are set).'},
-        holderId: {type: 'string', description: 'Optional tool holder ID from list_tool_holders (e.g. "er16", "er32", "weldon-3-8", or a custom holder ID).'},
+        holderId: {type: 'string', description: 'Optional tool holder ID from list_tool_holders (e.g. "er16", "er32", "weldon-3-8").'},
       },
       required: ['number'],
     },
@@ -1330,7 +1330,6 @@ export function executeCamTool(
       const holders = getToolHolders().map(h => ({
         id: h.id,
         name: h.name,
-        predefined: Boolean(h.predefined),
         ...(h.style ? {style: h.style} : {}),
         maxDiameterMm: r3(holderMaxDiameter(h.segments)),
         totalHeightMm: r3(holderTotalHeight(h.segments)),

@@ -23,7 +23,7 @@ jest.mock('manifold-3d', () => {
 });
 
 import {Coordinate} from '../events/eventbus';
-import {formatHolderComment, getPredefinedHolder} from '../machine/toolHolders';
+import {formatHolderComment, getDefaultHolder} from '../machine/toolHolders';
 import {buildModel, Move, MoveKind, setToolHolderFallback, Tool} from './gcodeModel';
 import {StockBox, stockVolume} from './stockBox';
 import {footprints, loadManifold, simulateStock, simulateStockWith, SimOptions, STOCK_COLORS, tipSlices} from './stockSim';
@@ -607,8 +607,8 @@ describe('layers from a starting solid ([R198])', () => {
 
 describe('[R262] tool holder collision detection in stockSim ([M56])', () => {
   const DEEP_STOCK: StockBox = {x0: -40, y0: -25, x1: 40, y1: 25, top: 0, bottom: -30};
-  const ER32 = getPredefinedHolder('er32')!;
-  const CHUCK13 = getPredefinedHolder('chuck-13')!;
+  const ER32 = getDefaultHolder('er32')!;
+  const CHUCK13 = getDefaultHolder('chuck-13')!;
   const er32Comment = formatHolderComment(ER32.segments);
   const chuck13Comment = formatHolderComment(CHUCK13.segments);
 

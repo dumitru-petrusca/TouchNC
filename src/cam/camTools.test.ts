@@ -13,7 +13,7 @@ import {
 import {ModelEdit, withEdit, withoutEdit} from '../step/modelEdits';
 import {sendCommandAndGetStatus} from '../http/http';
 import {emptyPlan} from './machiningPlan';
-import {deleteCustomHolder, saveCustomHolder, tools} from '../machine/tools';
+import {deleteToolHolder, saveToolHolder, tools} from '../machine/tools';
 import {currentState} from '../machine/machine';
 import {currentModal} from '../machine/modal';
 import {CAM_SYSTEM_PROMPT} from './camAgent';
@@ -320,10 +320,10 @@ describe('CAM tool-table tools (camTools.ts)', () => {
     expect(prepareCamWriteTool('update_tool', {number: 2, diameterMm: 6})).toMatchObject({ok: false, error: expect.stringContaining('empty')});
   });
 
-  test('[E214] [R263] list_tool_holders returns predefined and custom holders; get_tool_table/add_tool/update_tool expose stickoutMm and holderId', async () => {
+  test('[E214] [R263] list_tool_holders returns the whole editable holder library; get_tool_table/add_tool/update_tool expose stickoutMm and holderId', async () => {
     setTable({});
     currentState.name = 'Idle';
-    await saveCustomHolder({
+    await saveToolHolder({
       id: 'custom-tts',
       name: 'TTS 3/8" Weldon',
       style: 'weldon',
@@ -335,8 +335,9 @@ describe('CAM tool-table tools (camTools.ts)', () => {
       const holders = holdersRes.data.holders as any[];
       const ids = holders.map(h => h.id);
       expect(ids).toEqual(expect.arrayContaining(['er16', 'er32', 'tg100', 'weldon-3-8', 'chuck-13', 'custom-tts']));
-      expect(holders.find(h => h.id == 'er16')).toMatchObject({name: 'ER16', predefined: true, maxDiameterMm: 63.5});
-      expect(holders.find(h => h.id == 'custom-tts')).toMatchObject({name: 'TTS 3/8" Weldon', predefined: false, maxDiameterMm: 25, totalHeightMm: 25});
+      expect(holders.find(h => h.id == 'er16')).toMatchObject({name: 'ER16', maxDiameterMm: 63.5});
+      expect(holders.every(h => !('predefined' in h))).toBe(true);
+      expect(holders.find(h => h.id == 'custom-tts')).toMatchObject({name: 'TTS 3/8" Weldon', maxDiameterMm: 25, totalHeightMm: 25});
       expect(describeCamToolUsage('list_tool_holders', {})).toBe('Checked tool holders');
 
       // add_tool rejects unknown holderId or stickout < fluteLengthMm
@@ -363,7 +364,7 @@ describe('CAM tool-table tools (camTools.ts)', () => {
         number: 1, stickoutMm: 28, holderId: 'er16', holderName: 'ER16', holderMaxDiameterMm: 63.5,
       });
     } finally {
-      await deleteCustomHolder('custom-tts');
+      await deleteToolHolder('custom-tts');
     }
   });
 });

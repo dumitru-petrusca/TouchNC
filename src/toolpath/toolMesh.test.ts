@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {buildToolAssembly, disposeToolGroup, toolAssemblyKey} from './toolMesh';
 import {setToolHolderFallback, Tool} from './gcodeModel';
-import {getPredefinedHolder, holderMaxDiameter, holderTotalHeight} from '../machine/toolHolders';
+import {getDefaultHolder, holderMaxDiameter, holderTotalHeight} from '../machine/toolHolders';
 
 function groupBounds(obj: THREE.Object3D): THREE.Box3 {
   const box = new THREE.Box3();
@@ -59,7 +59,7 @@ describe('toolMesh ([R261])', () => {
   });
 
   test('[R261] ER32 collet holder builds cutter, brushed-steel shank, and revolved nut/dark/steel segments with exact bounds', () => {
-    const er32 = getPredefinedHolder('er32')!;
+    const er32 = getDefaultHolder('er32')!;
     const stickout = 28;
     const tool: Tool = {
       number: 1,
@@ -155,7 +155,7 @@ describe('toolMesh ([R261])', () => {
   });
 
   test('[R261] Weldon 1/2" and Drill chuck 13mm holders match exact Z range, max diameter, and knurled grip bands', () => {
-    const weldon = getPredefinedHolder('weldon-1-2')!;
+    const weldon = getDefaultHolder('weldon-1-2')!;
     const weldonTool: Tool = {
       diameter: 12.7, fluteLength: 25, shankDiameter: 12.7, shape: 'flat', angle: 90,
       source: 'comment', stickout: 35, holder: weldon.segments,
@@ -168,7 +168,7 @@ describe('toolMesh ([R261])', () => {
     expect(wg.getObjectByName('holder-seg-0-nut-slots')).toBeUndefined();
     disposeToolGroup(wg);
 
-    const chuck = getPredefinedHolder('chuck-13')!;
+    const chuck = getDefaultHolder('chuck-13')!;
     const drillTool: Tool = {
       diameter: 8, fluteLength: 32, shankDiameter: 8, shape: 'v', angle: 118,
       source: 'comment', stickout: 45, holder: chuck.segments,
@@ -185,7 +185,7 @@ describe('toolMesh ([R261])', () => {
   });
 
   test('[R261] Woodruff cutter with holder renders narrow shank between flutes and holder nose', () => {
-    const er16 = getPredefinedHolder('er16')!;
+    const er16 = getDefaultHolder('er16')!;
     const woodruff: Tool = {
       diameter: 20, fluteLength: 3, shankDiameter: 8, shape: 'flat', angle: 90,
       source: 'comment', stickout: 25, holder: er16.segments,
@@ -202,8 +202,8 @@ describe('toolMesh ([R261])', () => {
   });
 
   test('[R260] [R261] resolves holder from tool-table fallback when G-code lacks HOLDER= and invalidates cache key on edits', () => {
-    const er16 = getPredefinedHolder('er16')!;
-    const er32 = getPredefinedHolder('er32')!;
+    const er16 = getDefaultHolder('er16')!;
+    const er32 = getDefaultHolder('er32')!;
     const extTool: Tool = {number: 2, diameter: 6, fluteLength: 15, shape: 'flat', angle: 90, source: 'comment'};
 
     // Initially no fallback -> plain key and single mesh
@@ -230,7 +230,7 @@ describe('toolMesh ([R261])', () => {
   });
 
   test('[R261] disposeToolGroup disposes every child geometry and material and clears the group', () => {
-    const er16 = getPredefinedHolder('er16')!;
+    const er16 = getDefaultHolder('er16')!;
     const tool: Tool = {
       diameter: 6, fluteLength: 16, shape: 'flat', angle: 90, source: 'comment',
       stickout: 24, holder: er16.segments,
@@ -252,7 +252,7 @@ describe('toolMesh ([R261])', () => {
   });
 
   test('[R261] [R283] PROBE tool builds ruby ball tip, tapered stylus, dark+silver body, shank, and optional holder', () => {
-    const er16 = getPredefinedHolder('er16')!;
+    const er16 = getDefaultHolder('er16')!;
     const probeTool: Tool = {
       number: 15,
       kind: 'PROBE',

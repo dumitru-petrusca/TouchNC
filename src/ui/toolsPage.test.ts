@@ -41,10 +41,10 @@ import {toolsPanel} from './toolsPage';
 import {currentModal, processModal} from '../machine/modal';
 import {processMachineState} from '../machine/machine';
 import {
-  deleteCustomHolder, getCustomHolders, processTools, replaceTools, saveCustomHolder,
+  deleteToolHolder, getToolHolders, loadToolParams, processTools, replaceTools, saveToolHolder,
   setCurrentToolOffset, setToolParams, tools, TOOLS_FILE_NAME,
 } from '../machine/tools';
-import {CAT40_FLANGE_SEGMENTS, getPredefinedHolder, hasCat40Flange} from '../machine/toolHolders';
+import {CAT40_FLANGE_SEGMENTS, getDefaultHolder, hasCat40Flange} from '../machine/toolHolders';
 import {renderHolderProfileSvg} from './toolHolderDialog';
 import * as toolHolderViewer3d from './toolHolderViewer3d';
 import {closeModal} from '../dialog/modaldlg';
@@ -616,8 +616,8 @@ describe('Tools page', () => {
       expect(document.getElementById('tool-stickout')!.querySelector('.numFieldInlineValue')!.textContent).toBe('25.00');
     });
 
-    test('[U89] [R258] [R259] Tool holder manager dialog supports segment picking, CAT40 mount toggle, live segment editing, add/remove, scroll preservation, and ProgramLocked', async () => {
-      for (const h of getCustomHolders()) await deleteCustomHolder(h.id);
+    test('[U89] [R286] [R258] [R259] Tool holder manager dialog supports editing defaults, segment picking, CAT40 mount toggle, live segment editing, add/remove, scroll preservation, and ProgramLocked', async () => {
+      await loadToolParams();  // [R286] reseed the default holder library
       reportTool(1);
       build();
       document.getElementById('tools-tab-geometry')!.click();
@@ -629,12 +629,13 @@ describe('Tools page', () => {
       expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBeGreaterThanOrEqual(3);
       expect(dlg.querySelector('#tool-holder-preview svg polygon[data-segment="0"]')?.getAttribute('data-selected')).toBe('true');
 
-      // Select ER32 (4 body segments + CAT40 flange) and verify read-only inspector + segment picking
+      // Select default ER32 (4 body segments + CAT40 flange): editable like any holder ([R286])
       (dlg.querySelector('button[data-holder-id="er32"]') as HTMLButtonElement).click();
-      expect(dlg.querySelector('#tool-holder-name')).toBeNull();  // read-only predefined
+      expect((dlg.querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('ER32');
       const cat40Pre = dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement;
       expect(cat40Pre.textContent).toBe('CAT40');
-      expect(cat40Pre.disabled).toBe(true);
+      expect(cat40Pre.disabled).toBe(false);
+      expect((dlg.querySelector('#tool-holder-delete') as HTMLButtonElement).disabled).toBe(false);
       expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(4);
       expect(dlg.querySelector('#tool-holder-seg-height')!.textContent).toBe('22.5');
       expect(dlg.querySelector('#tool-holder-seg-bottom')!.textContent).toBe('50');
@@ -705,7 +706,7 @@ describe('Tools page', () => {
       expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBe(4);
 
       await flush();
-      let savedCustom = getCustomHolders().find(h => h.name == 'TTS 3/8" Weldon');
+      let savedCustom = getToolHolders().find(h => h.name == 'TTS 3/8" Weldon');
       expect(savedCustom).toBeDefined();
       expect(hasCat40Flange(savedCustom!.segments)).toBe(false);
       expect(savedCustom!.segments).toHaveLength(4);
@@ -717,7 +718,7 @@ describe('Tools page', () => {
       expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).textContent).toBe('CAT40');
       expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBe(4 + CAT40_FLANGE_SEGMENTS.length);
       await flush();
-      savedCustom = getCustomHolders().find(h => h.name == 'TTS 3/8" Weldon');
+      savedCustom = getToolHolders().find(h => h.name == 'TTS 3/8" Weldon');
       expect(hasCat40Flange(savedCustom!.segments)).toBe(true);
       expect(savedCustom!.segments).toHaveLength(4 + CAT40_FLANGE_SEGMENTS.length);
 
@@ -743,7 +744,7 @@ describe('Tools page', () => {
       processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
       (dlg.querySelector('#tool-holder-delete') as HTMLButtonElement).click();
       await flush();
-      expect(getCustomHolders().some(h => h.id == savedCustom!.id)).toBe(false);
+      expect(getToolHolders().some(h => h.id == savedCustom!.id)).toBe(false);
       expect(tools[1].holderId).toBeUndefined();
 
       // + New creates 2 body segments + CAT40 enabled; Remove disables when down to 1 segment
@@ -776,7 +777,7 @@ describe('Tools page', () => {
     });
 
     test('[E229] [R269] Import from photo checks API key, loads editable CAT40 draft from Gemini response, saves to tools.json, and disables on ProgramLocked', async () => {
-      for (const h of getCustomHolders()) await deleteCustomHolder(h.id);
+      await loadToolParams();  // [R286] reseed the default holder library
       const apiKeySpy = jest.spyOn(preferences, 'geminiApiKey').mockReturnValue('');
       const modelSpy = jest.spyOn(preferences, 'geminiModel').mockReturnValue('gemini-4-hydrogen');
       const origFetch = globalThis.fetch;
@@ -861,7 +862,7 @@ describe('Tools page', () => {
         // Auto-saved immediately to tools.json with CAT40 flange (no Save button)
         expect(dlg.querySelector('#tool-holder-save')).toBeNull();
         await flush();
-        const saved = getCustomHolders().find(h => h.name == 'CAT40 ER16A');
+        const saved = getToolHolders().find(h => h.name == 'CAT40 ER16A');
         expect(saved).toBeDefined();
         expect(hasCat40Flange(saved!.segments)).toBe(true);
         expect(saved!.segments).toHaveLength(3 + CAT40_FLANGE_SEGMENTS.length);
@@ -1003,7 +1004,7 @@ describe('Tools page', () => {
         });
 
         // Assigning ER32 holder passes full ER32 segments (including CAT40 flange) and re-frames camera
-        const er32 = getPredefinedHolder('er32')!;
+        const er32 = getDefaultHolder('er32')!;
         setHolder.mockClear();
         await setToolParams(2, {holderId: 'er32'});
         expect(setHolder).toHaveBeenLastCalledWith(er32.segments, {
@@ -1014,7 +1015,7 @@ describe('Tools page', () => {
         });
 
         // Editing a custom holder updates the live preview immediately while preserving orbit
-        const saved = await saveCustomHolder({
+        const saved = await saveToolHolder({
           id: 'custom-preview-h',
           name: 'Custom Preview',
           style: 'custom',
@@ -1023,7 +1024,7 @@ describe('Tools page', () => {
         expect(saved.ok).toBe(true);
         await setToolParams(2, {holderId: 'custom-preview-h'});
         setHolder.mockClear();
-        await saveCustomHolder({
+        await saveToolHolder({
           id: 'custom-preview-h',
           name: 'Custom Preview',
           style: 'custom',
@@ -1055,7 +1056,7 @@ describe('Tools page', () => {
         expect(resize).toHaveBeenCalledTimes(1);
         expect(fitCamera).not.toHaveBeenCalled();
 
-        await deleteCustomHolder('custom-preview-h');
+        await deleteToolHolder('custom-preview-h');
       } finally {
         (globalThis as any).requestAnimationFrame = origRaf;
       }

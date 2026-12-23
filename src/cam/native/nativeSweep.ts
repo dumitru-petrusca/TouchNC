@@ -1,5 +1,5 @@
 import type {CrossSection, ManifoldToplevel, SimplePolygon} from 'manifold-3d';
-import {getPredefinedHolder, holderMaxDiameter, HolderSegment} from '../../machine/toolHolders';
+import {holderMaxDiameter, HolderSegment} from '../../machine/toolHolders';
 import type {StepModel} from '../../step/stepModel';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
 import {loadManifold, Poly2, polyArea, toWorkPoint} from './nativeCamCommon';
@@ -119,9 +119,8 @@ export function opTolerance(op: Pick<CamGenerateOpPayload, 'toleranceMm'>): numb
 export function normalizeSweepTool(t: CamGenerateToolPayload): SweepTool {
   const type = String(t.type || 'FLAT').toUpperCase();
   const num = (v: unknown): number | undefined => (v == undefined || !isFinite(Number(v)) ? undefined : Number(v));
-  const holderSegments = t.holderSegments && t.holderSegments.length > 0
-    ? t.holderSegments
-    : (t.holderId ? getPredefinedHolder(t.holderId)?.segments : undefined);
+  // The caller resolves holderId against the editable library ([R286]); an unresolved ID is no holder.
+  const holderSegments = t.holderSegments && t.holderSegments.length > 0 ? t.holderSegments : undefined;
   const stickoutMm = num(t.stickoutMm);
   return {
     type,

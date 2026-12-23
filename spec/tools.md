@@ -10,7 +10,7 @@
 | [U40] | (removed 2026-12-22: tool table is global) |  |  |
 | [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65], [R283] |
 | [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283] |
-| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel` | [R61.1], [R258], [R259], [R269], [R285] |
+| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel` | [R61.1], [R258], [R259], [R269], [R285], [R286] |
 
 ## Behavior
 ### Tool table management
@@ -115,39 +115,57 @@
   - [E222] ([R266], [I5]): after an offline `T1` holder change, measured `T1` and `T2` both need
     measurement even if FluidNC still reports a nonzero `T2` offset. Measuring `T1` restores only
     `T1`; a program using both cannot start until `T2` is measured again.
-- [R258] Tool holder library: TouchNC ships predefined CAT40 revolved holder profiles (`ER11`,
-  `ER16`, `ER16-mini`, `ER20`, `ER25`, `ER32`, `TG100`, `Weldon 1/4"`, `Weldon 3/8"`, `Weldon 1/2"`,
-  `Weldon 3/4"`, `Drill chuck 10mm`, `Drill chuck 13mm`, each topped with the ASME B5.50 CAT40 Ø63.5
-  mm V-flange, 45° ATC groove at Ø56.25 mm and Ø44.45 mm gauge neck) and supports custom user
-  holders saved in LocalFS `tools.json` (`holders` array, cached in `touchnc.tools.cache` per
-  [R223]). Each holder is stored as a flat, non-empty stack of axisymmetric segments (`heightMm`,
+- [R258] Tool holder library: one editable list of revolved holder profiles in LocalFS `tools.json`
+  (`holders` array, cached in `touchnc.tools.cache` per [R223]), seeded ([R286]) with default CAT40
+  profiles (`ER11`, `ER16`, `ER16-mini`, `ER20`, `ER25`, `ER32`, `TG100`, `Weldon 1/4"`,
+  `Weldon 3/8"`, `Weldon 1/2"`, `Weldon 3/4"`, `Drill chuck 10mm`, `Drill chuck 13mm`, each topped
+  with the ASME B5.50 CAT40 Ø63.5 mm V-flange, 45° ATC groove at Ø56.25 mm and Ø44.45 mm gauge
+  neck). Every holder, defaults included, can be renamed, edited, duplicated and deleted. Each
+  holder is stored as a flat, non-empty stack of axisymmetric segments (`heightMm`,
   `bottomDiameterMm`, `topDiameterMm`, optional visual `finish`: `nut` | `steel` | `dark` |
-  `knurled`), ordered bottom-up from the holder nose; predefined holders are read-only and
-  cloneable. When a holder ends with the 6 standard CAT40 flange segments after at least one body
-  segment, [U89] splits out the CAT40 V-flange into a dedicated `Spindle mount` toggle (`CAT40` /
-  `None`) and recombines it on save; new custom holders start with two body segments and `CAT40`
-  enabled.
+  `knurled`), ordered bottom-up from the holder nose. When a holder ends with the 6 standard CAT40
+  flange segments after at least one body segment, [U89] splits out the CAT40 V-flange into a
+  dedicated `Spindle mount` toggle (`CAT40` / `None`) and recombines it on save; new holders start
+  with two body segments and `CAT40` enabled.
   - [E210] ([R258]): `ER32` has a `Ø50 × 22.5 mm` `nut` segment at its nose and ends with the Ø63.5
-    mm CAT40 V-flange and Ø44.45 mm gauge neck; creating a custom `TTS 3/8" Weldon` holder saves it
-    to `tools.json` alongside tools and survives reload.
+    mm CAT40 V-flange and Ø44.45 mm gauge neck; creating a `TTS 3/8" Weldon` holder saves it to
+    `tools.json` alongside tools and survives reload.
 - [R259] Each tool slot (`T1`–`T15`, [R122]) may specify `stickoutMm` (distance from tool tip to
-  holder nose, `> 0` and `>= fluteLengthMm` when both are set) and `holderId` (any predefined or
-  custom holder from [R258]). On [U36], `#tools-preview` renders a live, full-height interactive 3D
-  preview (orbit/zoom, no segment selection) of the selected tool's cutter geometry and assigned
-  holder (including its CAT40 flange when present) at exact `stickoutMm`, rendering the standalone
-  cutter when no holder is assigned, showing a muted `Empty slot` placeholder for empty slots,
-  updating immediately on tool selection, geometry, or holder edits, and degrading cleanly without
-  WebGL. [U70] edits `Stickout` and `Holder` and opens [U89] to inspect presets,
-  create/duplicate/rename/delete custom holders, toggle the `CAT40` spindle mount, and edit body
-  segments via a side-by-side interactive 3D revolved preview (rendering the selected tool's actual
-  cutter shape, dimensions and stickout mounted in the holder, with orbit/zoom, click-to-select
-  segments, cyan highlight, preserved camera during edits, and a clickable 2D SVG fallback when
-  WebGL is unavailable) paired with a single-segment inspector (`Height`, `Bottom Ø`, `Top Ø`,
-  `Finish`, `+ Add`, `Remove`, and numbered body-segment pills synced with preview selection);
-  custom holder edits save automatically to `tools.json` (no `Save` button), and deleting a custom
-  holder clears `holderId` on slots using it.
+  holder nose, `> 0` and `>= fluteLengthMm` when both are set) and `holderId` (any holder of the
+  [R258] library; an ID not in the library means no holder). On [U36], `#tools-preview` renders a
+  live, full-height interactive 3D preview (orbit/zoom, no segment selection) of the selected tool's
+  cutter geometry and assigned holder (including its CAT40 flange when present) at exact
+  `stickoutMm`, rendering the standalone cutter when no holder is assigned, showing a muted
+  `Empty slot` placeholder for empty slots, updating immediately on tool selection, geometry, or
+  holder edits, and degrading cleanly without WebGL. [U70] edits `Stickout` and `Holder` (one flat
+  list of library holders) and opens [U89]: one flat holder list (no predefined/custom sections or
+  read-only holders) to create, duplicate, rename and delete any holder, toggle the `CAT40` spindle
+  mount, and edit body segments via a side-by-side interactive 3D revolved preview (rendering the
+  selected tool's actual cutter shape, dimensions and stickout mounted in the holder, with
+  orbit/zoom, click-to-select segments, cyan highlight, preserved camera during edits, and a
+  clickable 2D SVG fallback when WebGL is unavailable) paired with a single-segment inspector
+  (`Height`, `Bottom Ø`, `Top Ø`, `Finish`, `+ Add`, `Remove`, and numbered body-segment pills
+  synced with preview selection); holder edits save automatically to `tools.json` (no `Save`
+  button), and deleting a holder clears `holderId` on slots using it ([R286]).
   - [E211] ([R259]): setting `T1` (`Ø6.35`, `FL=19`) to `Stickout=25`, `Holder=ER16` saves both to
     `tools.json` without changing the measured Z offset; `Stickout=15` (`< FL`) is rejected.
+- [R286] Holder library seeding: while `tools.json` has never saved a library (no file, or `version`
+  < 2, also for older caches and offline drafts), the library is the [R258] defaults (same IDs,
+  names and segments) followed by older custom holders (a saved holder replaces a default with its
+  ID). Every save writes `version: 2` with the full `holders` array, even when empty, so deleted
+  defaults never return. Deleting a holder clears `holderId` on slots using it; an unknown
+  `holderId` means no holder in previews, simulation, CAM and G-code fallback.
+  - [E255] ([R286]): seeding with saved `TTS` and `My ER16` (ID `er16`) gives the 12 other defaults
+    in order, then `TTS`, then `My ER16`.
+  - [E256] ([R286]): a `version: 1` `tools.json` with custom `TTS` loads as the 13 defaults then
+    `TTS`; after deleting `ER11` and editing `ER16`, reloading from `tools.json` or the cache shows
+    no `ER11` and the edited `ER16`; deleting every holder saves `holders: []` and reloads empty.
+  - [E257] ([R286], [R259]): deleting `ER32` while `T1` and `T2` use it clears both `holderId`s; a
+    pocket whose tool references deleted holder `deleted-holder` at `15 mm` stickout generates as if
+    no holder were assigned.
+  - [E258] ([R286], [U89]): [U89] lists the 13 defaults then user holders in one list without
+    section headers; selecting any holder shows an editable name, `Duplicate`, `Delete`, `CAT40` and
+    editable segment fields; editing `ER16` saves it under ID `er16`.
 - [R269] Import holder from photo: `#tool-holder-from-photo` (`Photo`) in [U89] accepts a side photo
   (`.jpg`/`.jpeg`/`.png`/`.webp`/`.heic`/`.heif`), prepares it (macOS Electron `sips` HEIC-to-JPEG
   ≤1536 px via [C3] or browser ≤1536 px JPEG downscale, falling back to raw bytes), calls Gemini

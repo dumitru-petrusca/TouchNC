@@ -14,11 +14,10 @@ import {connectionChannel, programModelChannel, statusReportChannel, tabSelectCh
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE, TAB_TOOLS} from '../config/preferences';
 import {probe} from '../machine/probe';
 import {
-  clearTool, effectiveToolParams, formatToolSummary, getCustomHolders, getToolHolder, hasCustomName, hasProbeTool,
+  clearTool, effectiveToolParams, formatToolSummary, getToolHolder, getToolHolders, hasCustomName, hasProbeTool,
   isEmpty, isMeasured, isProbeTool, loadTool, referenceToolNumber, setToolParams, TOOL_COUNT,
   TOOL_MATERIAL_OPTIONS, TOOL_TYPE_OPTIONS, ToolParams, tools, toolReferenceRequired, validateToolStickout,
 } from '../machine/tools';
-import {PREDEFINED_HOLDERS} from '../machine/toolHolders';
 import {messages} from '../messages/messages';
 import {openToolHolderDialog} from './toolHolderDialog';
 import {HolderPreviewTool, ToolHolderViewer3D} from './toolHolderViewer3d';
@@ -516,12 +515,8 @@ class ToolsPage {
   private holderRow(n: number, holderId: string | undefined): HTMLElement {
     const options: SelectFieldItem[] = [
       {value: '', label: 'None'},
-      {label: 'Predefined', options: PREDEFINED_HOLDERS.map(h => ({value: h.id, label: h.name}))},
+      ...getToolHolders().map(h => ({value: h.id, label: h.name})),
     ];
-    const custom = getCustomHolders();
-    if (custom.length > 0) {
-      options.push({label: 'Custom', options: custom.map(h => ({value: h.id, label: h.name}))});
-    }
     if (holderId && !getToolHolder(holderId)) {
       options.push({value: holderId, label: holderId});
     }

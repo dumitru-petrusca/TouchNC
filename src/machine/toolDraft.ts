@@ -1,10 +1,12 @@
-import {cloneHolder, isPredefinedHolderId, type ToolHolder} from './toolHolders';
+import {cloneHolder, type ToolHolder} from './toolHolders';
 import type {ToolEntry, ToolParams} from './tools';
 
 export interface ToolSnapshot {
   tools: ToolEntry[]; // T1 at index 0; no reference Z
   saved: Record<number, ToolParams & {name: string}>;
-  holders: ToolHolder[]; // custom profiles only
+  holders: ToolHolder[]; // the complete holder library ([R286])
+  /** Set on snapshots whose `holders` is the complete library; older caches hold custom holders only. */
+  holderLibrary?: boolean;
 }
 
 // Snapshots contain plain records and ordered segment arrays. Ignore key order and omitted undefineds.
@@ -56,8 +58,9 @@ export function mergeToolDraft(base: ToolSnapshot, edited: ToolSnapshot, live: T
     // Even an unnamed slot can have a measured length. The caller omits empty, unmeasured slots.
     const replace = replaced.includes(n);
     if (!replace && sameSlot(base, edited, n)) continue;
+    // An ID missing from the draft library means "no holder" ([R286]), not a stale holder.
     const staleHolder = [tool.holderId, edited.saved[n]?.holderId].some(id =>
-      id && !isPredefinedHolderId(id) && (!draft.has(id) || !same(draft.get(id), holders.get(id))));
+      id && draft.has(id) && !same(draft.get(id), holders.get(id)));
     const matches = sameSlot(edited, live, n);
     if (prior.offset !== fresh.offset || staleHolder || (!matches && !sameSlot(base, live, n))) {
       conflicts.push(`T${n}`);
@@ -87,6 +90,6 @@ export function mergeToolDraft(base: ToolSnapshot, edited: ToolSnapshot, live: T
     const holderChanged = id && !same(dimensions(current.get(id)), dimensions(holders.get(id)));
     if (cutterChanged || holderChanged) risk.push(n);
   }
-  const merged: ToolSnapshot = {tools, saved, holders: Array.from(holders.values(), cloneHolder)};
+  const merged: ToolSnapshot = {tools, saved, holders: Array.from(holders.values(), cloneHolder), holderLibrary: true};
   return {merged, conflicts, changed, risk, holdersChanged};
 }

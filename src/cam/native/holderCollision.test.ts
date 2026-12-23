@@ -19,7 +19,7 @@ jest.mock('manifold-3d', () => {
   return {__esModule: true, default: Module};
 });
 
-import {getPredefinedHolder} from '../../machine/toolHolders';
+import {getDefaultHolder} from '../../machine/toolHolders';
 import {buildStepModel, OcctBrepFace, OcctResult, StepModel} from '../../step/stepModel';
 import {deviationVerdict} from '../camDeviation';
 import {
@@ -181,8 +181,8 @@ function setupFor(model: StepModel, opts?: Partial<CamSetup> & { stock?: Partial
   };
 }
 
-const ER32 = getPredefinedHolder('er32')!;
-const CHUCK13 = getPredefinedHolder('chuck-13')!;
+const ER32 = getDefaultHolder('er32')!;
+const CHUCK13 = getDefaultHolder('chuck-13')!;
 
 describe('[R262] tool holder collision detection — vise jaws ([M55])', () => {
   const tallJaws: CamHoldingPayload = {
@@ -287,6 +287,33 @@ describe('[R262] tool holder collision detection — vise jaws ([M55])', () => {
     const longRes = await run(30);
     expect(longRes.error).toBeUndefined();
     expect(longRes.ok).toBe(true);
+  }, 30_000);
+
+  test('[E257] [R286] [R262] an unknown holderId (deleted holder) generates as if no holder were assigned', async () => {
+    const {model, pocketFloorId, faceMX, facePX} = makePocketBlock(40, 40, 30, 14, 14, 20);
+    const env: PlanEnvironment = {
+      model,
+      toolName: n => n == 1 ? '6.35mm flat 3FL' : undefined,
+      toolType: () => 'FLAT',
+      toolParams: n => n == 1 ? {
+        type: 'FLAT', diameterMm: 6.35, fluteLengthMm: 12, flutes: 3, stickoutMm: 15, holderId: 'deleted-holder',
+      } : undefined,
+    };
+    const held = setSetup(emptyPlan(model), {
+      name: 'Setup 1',
+      holding: {kind: 'vise', clampFaces: [faceMX, facePX], jawHeightMm: 28},
+    }, env);
+    if (!held.ok) throw new Error(held.error);
+    const p = setPlan(held.plan, {
+      operations: [{
+        type: 'pocket', name: 'Deep pocket', toolNumber: 1, faceIds: [pocketFloorId],
+        stepdownMm: 5, spindleRpm: 12000, feedMmPerMin: 600,
+      }],
+    }, env);
+    if (!p.ok) throw new Error(p.error);
+    const res = await generateContourGCode(p.plan, model, new Uint8Array());
+    expect(res.error).toBeUndefined();
+    expect(res.ok).toBe(true);
   }, 30_000);
 
   test('[E215] [R262] [R208] [M58] tool holder enters 4-jaw chuck jaws or chuck body -> [M58]; longer stickout clears', async () => {

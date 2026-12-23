@@ -1,44 +1,54 @@
 import {
-  CAT40_FLANGE_SEGMENTS, cloneHolder, formatHolderComment, getPredefinedHolder, hasCat40Flange,
-  holderMaxDiameter, holderRadiusAt, holderTotalHeight, isPredefinedHolderId, parseHolderComment,
-  PREDEFINED_HOLDERS, sanitizeHolder, sanitizeHolderSegment, sanitizeHolderSegments, slugifyHolderId,
+  CAT40_FLANGE_SEGMENTS, cloneHolder, formatHolderComment, getDefaultHolder, hasCat40Flange,
+  holderMaxDiameter, holderRadiusAt, holderTotalHeight, parseHolderComment,
+  DEFAULT_HOLDERS, sanitizeHolder, sanitizeHolderSegment, sanitizeHolderSegments, seedHolderLibrary, slugifyHolderId,
   splitCat40Flange, withCat40Flange,
 } from './toolHolders';
 
 describe('tool holder library ([R258])', () => {
-  test('[E210] [R258] ships all 13 predefined standard holders with realistic bottom-up segments and read-only ER32 Ø50×22.5 nut nose', () => {
-    const ids = PREDEFINED_HOLDERS.map(h => h.id);
+  test('[E210] [R258] ships all 13 default holders with realistic bottom-up segments and ER32 Ø50×22.5 nut nose', () => {
+    const ids = DEFAULT_HOLDERS.map(h => h.id);
     expect(ids).toEqual([
       'er11', 'er16', 'er16-mini', 'er20', 'er25', 'er32', 'tg100',
       'weldon-1-4', 'weldon-3-8', 'weldon-1-2', 'weldon-3-4',
       'chuck-10', 'chuck-13',
     ]);
-    for (const h of PREDEFINED_HOLDERS) {
-      expect(h.predefined).toBe(true);
+    for (const h of DEFAULT_HOLDERS) {
       expect(h.segments.length).toBeGreaterThanOrEqual(3 + CAT40_FLANGE_SEGMENTS.length);
       expect(holderTotalHeight(h.segments)).toBeGreaterThan(60);
       expect(holderMaxDiameter(h.segments)).toBe(63.5);
-      // Every predefined holder ends with the ASME B5.50 CAT40 V-flange + Ø44.45 mm gauge neck
+      // Every default holder ends with the ASME B5.50 CAT40 V-flange + Ø44.45 mm gauge neck
       expect(h.segments.slice(-CAT40_FLANGE_SEGMENTS.length)).toEqual(CAT40_FLANGE_SEGMENTS);
-      expect(isPredefinedHolderId(h.id)).toBe(true);
     }
 
-    const er32 = getPredefinedHolder('er32')!;
+    const er32 = getDefaultHolder('er32')!;
     expect(er32.name).toBe('ER32');
     expect(er32.segments[0]).toEqual({heightMm: 22.5, bottomDiameterMm: 50, topDiameterMm: 50, finish: 'nut'});
 
-    const er16 = getPredefinedHolder('er16')!;
+    const er16 = getDefaultHolder('er16')!;
     expect(er16.segments[0]).toEqual({heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut'});
 
-    const chuck13 = getPredefinedHolder('chuck-13')!;
+    const chuck13 = getDefaultHolder('chuck-13')!;
     expect(chuck13.segments[0]).toEqual({heightMm: 12, bottomDiameterMm: 22, topDiameterMm: 34, finish: 'steel'});
     expect(chuck13.segments[1]).toEqual({heightMm: 45, bottomDiameterMm: 43, topDiameterMm: 43, finish: 'knurled'});
 
-    // Predefined holders are frozen and getters return independent clones
-    expect(Object.isFrozen(PREDEFINED_HOLDERS)).toBe(true);
-    expect(Object.isFrozen(PREDEFINED_HOLDERS[0].segments)).toBe(true);
+    // Default seed holders are frozen and getters return independent clones
+    expect(Object.isFrozen(DEFAULT_HOLDERS)).toBe(true);
+    expect(Object.isFrozen(DEFAULT_HOLDERS[0].segments)).toBe(true);
     er32.segments[0].heightMm = 999;
-    expect(getPredefinedHolder('er32')!.segments[0].heightMm).toBe(22.5);
+    expect(getDefaultHolder('er32')!.segments[0].heightMm).toBe(22.5);
+  });
+
+  test('[E255] [R286] seedHolderLibrary puts the defaults first, then saved holders; saved wins on ID clash', () => {
+    const tts = {id: 'tts', name: 'TTS', segments: [{heightMm: 25, bottomDiameterMm: 25, topDiameterMm: 25}]};
+    const myEr16 = {id: 'er16', name: 'My ER16', segments: [{heightMm: 30, bottomDiameterMm: 30, topDiameterMm: 30}]};
+    const seeded = seedHolderLibrary([tts, myEr16, {...tts, name: 'dup'}]);
+    expect(seeded.map(h => h.id)).toEqual([...DEFAULT_HOLDERS.map(h => h.id).filter(id => id != 'er16'), 'tts', 'er16']);
+    expect(seeded.find(h => h.id == 'er16')!.name).toBe('My ER16');
+    expect(seeded.find(h => h.id == 'tts')!.name).toBe('TTS');
+    expect(seedHolderLibrary([]).map(h => h.id)).toEqual(DEFAULT_HOLDERS.map(h => h.id));
+    seeded[0].segments[0].heightMm = 999;
+    expect(DEFAULT_HOLDERS[0].segments[0].heightMm).not.toBe(999);
   });
 
   test('[R258] sanitizeHolder / sanitizeHolderSegments validate dimensions and finishes', () => {
@@ -105,18 +115,19 @@ describe('tool holder library ([R258])', () => {
     expect(parseHolderComment('')).toEqual([]);
   });
 
-  test('slugifyHolderId avoids predefined and existing IDs', () => {
+  test('[R286] slugifyHolderId avoids existing library IDs only', () => {
     expect(slugifyHolderId('TTS 3/8" Weldon')).toBe('tts-3-8-weldon');
-    expect(slugifyHolderId('ER16')).toBe('er16-2');
+    expect(slugifyHolderId('ER16')).toBe('er16');
+    expect(slugifyHolderId('ER16', DEFAULT_HOLDERS.map(h => h.id))).toBe('er16-2');
     expect(slugifyHolderId('My Holder', ['my-holder', 'my-holder-2'])).toBe('my-holder-3');
-    const c = cloneHolder(PREDEFINED_HOLDERS[0]);
-    expect(c).toEqual(PREDEFINED_HOLDERS[0]);
-    expect(c).not.toBe(PREDEFINED_HOLDERS[0]);
+    const c = cloneHolder(DEFAULT_HOLDERS[0]);
+    expect(c).toEqual(DEFAULT_HOLDERS[0]);
+    expect(c).not.toBe(DEFAULT_HOLDERS[0]);
   });
 
   test('[R258] hasCat40Flange, splitCat40Flange, and withCat40Flange detect, split, and recombine CAT40 mount cleanly', () => {
-    // Every predefined holder ends with the CAT40 V-flange after >= 3 body segments
-    for (const h of PREDEFINED_HOLDERS) {
+    // Every default holder ends with the CAT40 V-flange after >= 3 body segments
+    for (const h of DEFAULT_HOLDERS) {
       expect(hasCat40Flange(h.segments)).toBe(true);
       const split = splitCat40Flange(h.segments);
       expect(split.cat40).toBe(true);

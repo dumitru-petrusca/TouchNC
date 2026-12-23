@@ -203,7 +203,7 @@ test('[E221] [R266] a custom holder edit survives offline reload and invalidates
   await a.read();
   a.offline();
   holder.segments[0].heightMm = 24;
-  await a.tools.saveCustomHolder(holder);
+  await a.tools.saveToolHolder(holder);
   expect(a.tools.isMeasured(2)).toBe(false);
   expect(a.http.writeFile).not.toHaveBeenCalled();
   const b = start();

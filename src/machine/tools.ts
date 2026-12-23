@@ -10,8 +10,7 @@ import {range} from '../common/common';
 import {messages} from '../messages/messages';
 import {diameterFromDescription, ResolvedToolHolder, setToolHolderFallback, standardToolType} from '../toolpath/gcodeModel';
 import {
-  cloneHolder, getPredefinedHolder, isPredefinedHolderId, PREDEFINED_HOLDERS,
-  sanitizeHolder, ToolHolder,
+  cloneHolder, DEFAULT_HOLDERS, sanitizeHolder, seedHolderLibrary, ToolHolder,
 } from './toolHolders';
 
 /**
@@ -70,7 +69,7 @@ export interface ToolParams {
   material?: string;
   /** Tool stickout from tool tip to holder nose in mm (> 0, >= fluteLengthMm when both set, [R259]). */
   stickoutMm?: number;
-  /** Assigned tool holder ID (predefined or custom holder from [R258]). */
+  /** Assigned tool holder ID from the holder library ([R258]); an unknown ID means no holder. */
   holderId?: string;
 }
 
@@ -115,8 +114,13 @@ export let tools = range(0, TOOL_COUNT).map(n => ({
 }) as ToolEntry);
 
 const savedParams = new Map<number, SavedToolRecord>();
-/** User-defined custom tool holders stored in LocalFS `tools.json` ([R258]). */
-const customHolders = new Map<string, ToolHolder>();
+/**
+ * The single editable tool holder library stored in LocalFS `tools.json` ([R258], [R286]); seeded
+ * with `DEFAULT_HOLDERS` until a saved library is read.
+ */
+const holderLibrary = new Map<string, ToolHolder>(DEFAULT_HOLDERS.map(h => [h.id, cloneHolder(h)]));
+/** `tools.json` version whose `holders` array is the complete library ([R286]). */
+const HOLDER_LIBRARY_VERSION = 2;
 /** Count of in-flight firmware `$T<n>=` writes initiated by `setToolParams` per slot. */
 const pendingNameWrites = new Map<number, number>();
 
@@ -289,7 +293,8 @@ function snapshot(): ToolSnapshot {
   return {
     tools: tools.slice(1).map(t => ({...t})),
     saved: Object.fromEntries([...savedParams].map(([n, rec]) => [n, {...rec}])),
-    holders: getCustomHolders(),
+    holders: getToolHolders(),
+    holderLibrary: true,
   };
 }
 
@@ -302,8 +307,8 @@ function install(table: ToolSnapshot) {
   }
   savedParams.clear();
   for (const [n, rec] of Object.entries(table.saved)) savedParams.set(Number(n), {...rec});
-  customHolders.clear();
-  for (const h of table.holders) customHolders.set(h.id, cloneHolder(h));
+  holderLibrary.clear();
+  for (const h of table.holders) holderLibrary.set(h.id, cloneHolder(h));
 }
 
 /** Validate both snapshots before treating stored data as a candidate for a firmware write. */
@@ -319,10 +324,11 @@ function decodeSnapshot(raw: ToolSnapshot): ToolSnapshot {
   });
   const holders = (raw.holders ?? []).map(h => {
     const valid = sanitizeHolder(h);
-    if (!valid || isPredefinedHolderId(valid.id)) throw new Error('Invalid holder');
-    return cloneHolder({...valid, predefined: false});
+    if (!valid) throw new Error('Invalid holder');
+    return valid;
   });
-  return {tools: slots, saved, holders};
+  // Snapshots cached before [R286] held only custom holders: seed them like a legacy tools.json.
+  return {tools: slots, saved, holders: raw.holderLibrary ? holders : seedHolderLibrary(holders), holderLibrary: true};
 }
 
 function changed() {
@@ -596,62 +602,45 @@ export function validateToolStickout(
 
 // ---- Tool holder library store ([R258], [R259])
 
-/** Returns all available tool holders: predefined standard presets followed by custom user holders. */
+/** Returns clones of every holder in the library, in library order ([R258], [R286]). */
 export function getToolHolders(): ToolHolder[] {
-  return [
-    ...PREDEFINED_HOLDERS.map(cloneHolder),
-    ...[...customHolders.values()].map(cloneHolder),
-  ];
+  return [...holderLibrary.values()].map(cloneHolder);
 }
 
-/** Returns a clone of the holder with the given ID (predefined or custom), or undefined. */
+/** Returns a clone of the library holder with the given ID, or undefined (treated as no holder). */
 export function getToolHolder(id: string | undefined): ToolHolder | undefined {
   if (!id) return undefined;
-  const pre = getPredefinedHolder(id);
-  if (pre) return pre;
-  const custom = customHolders.get(id);
-  return custom ? cloneHolder(custom) : undefined;
+  const h = holderLibrary.get(id);
+  return h ? cloneHolder(h) : undefined;
 }
 
-/** Returns clones of all user-defined custom tool holders. */
-export function getCustomHolders(): ToolHolder[] {
-  return [...customHolders.values()].map(cloneHolder);
-}
-
-/**
- * Adds or updates a custom tool holder and persists it to `tools.json` ([R258]).
- * Refuses to overwrite predefined holder IDs or invalid profiles.
- */
-export function saveCustomHolder(
+/** Adds or updates a library holder (any ID, including seeded defaults) and persists it to `tools.json` ([R258]). */
+export function saveToolHolder(
     holder: ToolHolder,
 ): Promise<{ ok: true; holder: ToolHolder } | { ok: false; error: string }> {
   const clean = sanitizeHolder(holder);
   if (!clean) {
     return Promise.resolve({ok: false, error: 'Holder must have a name and at least one valid segment.'});
   }
-  if (isPredefinedHolderId(clean.id)) {
-    return Promise.resolve({ok: false, error: `Cannot overwrite predefined holder "${clean.id}".`});
-  }
   if (!isOffline() && (!toolsReady() || syncBusy)) return Promise.resolve({ok: false, error: 'Refreshing tools.'});
   beginEdit();
-  const storedHolder: ToolHolder = {...clean, predefined: false};
-  customHolders.set(storedHolder.id, storedHolder);
+  holderLibrary.set(clean.id, clean);
   if (isOffline()) saveDraft();
   else changed();
-  return saveToolParams().then(() => ({ok: true as const, holder: cloneHolder(storedHolder)}));
+  return saveToolParams().then(() => ({ok: true as const, holder: cloneHolder(clean)}));
 }
 
 /**
- * Deletes a custom tool holder from `tools.json` and clears `holderId` on any tool slot referencing
- * it ([R259]). Predefined or unknown IDs are ignored and return false.
+ * Deletes a library holder from `tools.json` and clears `holderId` on any tool slot referencing it
+ * ([R259], [R286]). Unknown IDs are ignored and return false.
  */
-export function deleteCustomHolder(id: string): Promise<boolean> {
-  if (!id || isPredefinedHolderId(id) || !customHolders.has(id)) {
+export function deleteToolHolder(id: string): Promise<boolean> {
+  if (!id || !holderLibrary.has(id)) {
     return Promise.resolve(false);
   }
   if (!isOffline() && (!toolsReady() || syncBusy)) return Promise.resolve(false);
   beginEdit();
-  customHolders.delete(id);
+  holderLibrary.delete(id);
   for (let n = 1; n <= TOOL_COUNT; n++) {
     if (tools[n].holderId == id) {
       delete tools[n].holderId;
@@ -852,20 +841,22 @@ export async function loadToolParams(): Promise<void> {
     if (!parsed?.tools || typeof parsed.tools != 'object' || Array.isArray(parsed.tools)
         || (parsed.holders != null && !Array.isArray(parsed.holders))) throw new Error('Invalid tools.json');
     const records = new Map<number, SavedToolRecord>();
-    const holders = new Map<string, ToolHolder>();
+    const saved: ToolHolder[] = [];
     for (const raw of parsed.holders ?? []) {
       const h = sanitizeHolder(raw);
-      if (!h || isPredefinedHolderId(h.id)) throw new Error('Invalid custom holder');
-      holders.set(h.id, {...h, predefined: false});
+      if (!h) throw new Error('Invalid holder');
+      saved.push(h);
     }
+    // [R286] Until a library has been saved (tools.json version < 2), seed it with the defaults.
+    const library = Number(parsed.version) >= HOLDER_LIBRARY_VERSION ? saved : seedHolderLibrary(saved);
     for (let n = 1; n <= TOOL_COUNT; n++) {
       const item = parsed.tools[n];
       if (!item) continue;
       const params = sanitizeToolParams(item);
       if (hasToolParams(params)) records.set(n, {name: cleanName(item.name ?? EMPTY_NAME), ...params});
     }
-    customHolders.clear();
-    holders.forEach((h, id) => customHolders.set(id, h));
+    holderLibrary.clear();
+    for (const h of library) holderLibrary.set(h.id, h);
     savedParams.clear();
     records.forEach((rec, n) => savedParams.set(n, rec));
     for (let n = 1; n <= TOOL_COUNT; n++) reconcileSlot(n);
@@ -880,8 +871,9 @@ export async function loadToolParams(): Promise<void> {
 }
 
 function toolFile(table: ToolSnapshot) {
+  // [R286] Always write the full library (even when empty) so deleted defaults never return.
   const holders = table.holders.map(({id, name, style, segments}) => ({id, name, style, segments}));
-  return JSON.stringify({version: 1, tools: table.saved, ...(holders.length ? {holders} : {})}, null, 2);
+  return JSON.stringify({version: HOLDER_LIBRARY_VERSION, tools: table.saved, holders}, null, 2);
 }
 
 /** Persists the online tool parameters. Offline callers have already saved their draft. */

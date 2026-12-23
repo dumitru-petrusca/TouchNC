@@ -39,7 +39,7 @@ jest.mock('three/examples/jsm/controls/OrbitControls.js', () => {
 import * as THREE from 'three';
 import {BoxBounds, visibleSceneBounds, Viewer3D} from './viewer3d';
 import {buildModel, GCodeModel, MoveKind, setToolHolderFallback, Tool} from './gcodeModel';
-import {getPredefinedHolder, holderMaxDiameter, holderTotalHeight} from '../machine/toolHolders';
+import {getDefaultHolder, holderMaxDiameter, holderTotalHeight} from '../machine/toolHolders';
 import {Coordinate, themeChannel} from '../events/eventbus';
 import {StockBox, StockMesh} from './stockBox';
 
@@ -814,7 +814,7 @@ describe('Viewer3D tool', () => {
   });
 
   test('[R261] renders multi-part tool holder assembly, caches by key, updates on tool-table fallback changes, and preserves camera framing', () => {
-    const er32 = getPredefinedHolder('er32')!;
+    const er32 = getDefaultHolder('er32')!;
     const v = new Viewer3D(container(800, 400));
     v.setModel(model(RECT));
     const targetBefore = inner(v).controls.target.clone();
@@ -841,11 +841,11 @@ describe('Viewer3D tool', () => {
 
     // External tool without HOLDER= picks up fallback from tool table and updates when edited
     const ext: Tool = {...flatTool(6, 15), number: 4};
-    setToolHolderFallback(n => n == 4 ? {stickoutMm: 22, segments: getPredefinedHolder('er16')!.segments} : undefined);
+    setToolHolderFallback(n => n == 4 ? {stickoutMm: 22, segments: getDefaultHolder('er16')!.segments} : undefined);
     const oldDispose = jest.spyOn(cachedCutter.geometry, 'dispose');
     v.setToolPosition(0, 0, 0, ext);
     expect(oldDispose).toHaveBeenCalledTimes(1);
-    expect(toolBox(v).max.z).toBeCloseTo(22 + holderTotalHeight(getPredefinedHolder('er16')!.segments), 3);
+    expect(toolBox(v).max.z).toBeCloseTo(22 + holderTotalHeight(getDefaultHolder('er16')!.segments), 3);
 
     // Disposing viewer releases tool assembly geometries
     const lastGeom = toolMesh(v).geometry;

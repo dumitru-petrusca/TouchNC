@@ -10,7 +10,6 @@ import {
 } from './nativeCamCommon';
 import {NativeIpw} from './nativeIpw';
 import {seedIpwFromStart} from './nativeStartSolid';
-import {getPredefinedHolder} from '../../machine/toolHolders';
 import {holderJawsMessage, jawCollision, JawHit, JawHolderProfile, jawsMessage} from './nativeJaws';
 import {generateNativeAdaptive} from './nativeAdaptive';
 import {generateNativeSlot} from './nativeSlot';
@@ -53,9 +52,8 @@ export function applyFeedOptimization(
 /** Checks whether an operation's cutter or tool holder enters the setup's vise keep-out ([R191], [R262]). */
 function checkJaws(lines: readonly string[], tool: CamGenerateToolPayload, setup: CamGenerateSetupPayload): JawHit | undefined {
   if (!setup.holding) return undefined;
-  const segs = tool.holderSegments && tool.holderSegments.length > 0
-    ? tool.holderSegments
-    : (tool.holderId ? getPredefinedHolder(tool.holderId)?.segments : undefined);
+  // The caller resolves holderId against the editable library ([R286]); an unresolved ID is no holder.
+  const segs = tool.holderSegments && tool.holderSegments.length > 0 ? tool.holderSegments : undefined;
   let holder: JawHolderProfile | undefined;
   if (tool.stickoutMm && tool.stickoutMm > 0 && segs && segs.length > 0) {
     holder = {
