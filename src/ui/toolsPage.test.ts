@@ -44,12 +44,13 @@ import {
   deleteCustomHolder, getCustomHolders, processTools, replaceTools, saveCustomHolder,
   setCurrentToolOffset, setToolParams, tools, TOOLS_FILE_NAME,
 } from '../machine/tools';
-import {CAT40_FLANGE_SEGMENTS, hasCat40Flange} from '../machine/toolHolders';
+import {CAT40_FLANGE_SEGMENTS, getPredefinedHolder, hasCat40Flange} from '../machine/toolHolders';
 import {renderHolderProfileSvg} from './toolHolderDialog';
+import * as toolHolderViewer3d from './toolHolderViewer3d';
 import {closeModal} from '../dialog/modaldlg';
-import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE} from '../config/preferences';
+import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE, TAB_TOOLS} from '../config/preferences';
 import {Tool} from '../toolpath/gcodeModel';
-import {connectionChannel, programModelChannel, toolTableChannel} from '../events/eventbus';
+import {connectionChannel, programModelChannel, tabSelectChannel, TabSelectEvent, toolTableChannel} from '../events/eventbus';
 import * as connection from '../http/connection';
 import * as toolTable from '../machine/tools';
 import {initTools} from '../machine/tools';
@@ -920,9 +921,138 @@ describe('Tools page', () => {
       expect(cssText).not.toContain('--btn-on-fg');
       expect(cssText).toContain('.toolsSubTabActive {');
       expect(cssText).toContain('color: var(--btn-text);');
+      expect(cssText).toContain('.toolsPreview {');
+      expect(cssText).toContain('background: var(--viewer-bg);');
       expect(cssText).not.toContain('#161c24');
       expect(cssText).not.toContain('#9aa7b8');
       expect(cssText).not.toContain('#d6e1ed');
+    });
+  });
+
+  describe('live 3D tool + holder preview ([P1], [R259])', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    test('[P1] [R259] renders 3-column layout, degrades cleanly without WebGL, and toggles Empty slot placeholder', async () => {
+      reportTool(2);
+      build();
+      expect([...page().children].map(c => c.id)).toEqual(['tools-list', 'tools-preview', 'tools-side']);
+      const preview = document.getElementById('tools-preview')!;
+      const emptyEl = document.getElementById('tools-preview-empty')!;
+      expect(preview).not.toBeNull();
+      expect(emptyEl.textContent).toBe('Empty slot');
+      // T2 ("6mm endmill") is populated -> placeholder hidden
+      expect(emptyEl.style.display).toBe('none');
+
+      // Select empty slot T3 -> shows Empty slot placeholder
+      row(3).click();
+      await flush();
+      expect(emptyEl.style.display).toBe('flex');
+
+      // Select T1 ("1/4 end mill") -> hides placeholder
+      row(1).click();
+      await flush();
+      expect(emptyEl.style.display).toBe('none');
+    });
+
+    test('[R259] drives ToolHolderViewer3D live for standalone cutters, assigned/edited holders, empty slots, and tab activation resize', async () => {
+      const setHolder = jest.fn();
+      const resize = jest.fn();
+      const fitCamera = jest.fn();
+      const viewerSpy = jest.spyOn(toolHolderViewer3d, 'ToolHolderViewer3D').mockImplementation((() => ({
+        setHolder,
+        resize,
+        fitCamera,
+        render: jest.fn(),
+        dispose: jest.fn(),
+      })) as any);
+      const origRaf = globalThis.requestAnimationFrame;
+      (globalThis as any).requestAnimationFrame = (cb: FrameRequestCallback) => {
+        cb(0);
+        return 1;
+      };
+
+      try {
+        reportTool(2);
+        build();
+        // Instantiated without onSelectSegment so clicking/dragging never highlights segments
+        expect(viewerSpy).toHaveBeenCalledTimes(1);
+        expect(viewerSpy.mock.calls[0][1]).toBeUndefined();
+
+        // Initial render of T2 ("6mm endmill", no holder) -> standalone cutter with resetCamera: true
+        expect(setHolder).toHaveBeenLastCalledWith([], {
+          previewTool: expect.objectContaining({type: 'FLAT', diameterMm: 6}),
+          bodyCount: 0,
+          selectedSegmentIndex: -1,
+          resetCamera: true,
+        });
+
+        // Editing geometry on the same tool updates preview while preserving camera orbit (resetCamera: false)
+        setHolder.mockClear();
+        await setToolParams(2, {type: 'BALL', diameterMm: 8, fluteLengthMm: 20, stickoutMm: 30});
+        expect(setHolder).toHaveBeenLastCalledWith([], {
+          previewTool: expect.objectContaining({type: 'BALL', diameterMm: 8, fluteLengthMm: 20, stickoutMm: 30}),
+          bodyCount: 0,
+          selectedSegmentIndex: -1,
+          resetCamera: false,
+        });
+
+        // Assigning ER32 holder passes full ER32 segments (including CAT40 flange) and re-frames camera
+        const er32 = getPredefinedHolder('er32')!;
+        setHolder.mockClear();
+        await setToolParams(2, {holderId: 'er32'});
+        expect(setHolder).toHaveBeenLastCalledWith(er32.segments, {
+          previewTool: expect.objectContaining({type: 'BALL', diameterMm: 8, stickoutMm: 30}),
+          bodyCount: 0,
+          selectedSegmentIndex: -1,
+          resetCamera: true,
+        });
+
+        // Editing a custom holder updates the live preview immediately while preserving orbit
+        const saved = await saveCustomHolder({
+          id: 'custom-preview-h',
+          name: 'Custom Preview',
+          style: 'custom',
+          segments: [{heightMm: 25, bottomDiameterMm: 32, topDiameterMm: 32, finish: 'steel'}],
+        });
+        expect(saved.ok).toBe(true);
+        await setToolParams(2, {holderId: 'custom-preview-h'});
+        setHolder.mockClear();
+        await saveCustomHolder({
+          id: 'custom-preview-h',
+          name: 'Custom Preview',
+          style: 'custom',
+          segments: [{heightMm: 40, bottomDiameterMm: 36, topDiameterMm: 42, finish: 'dark'}],
+        });
+        expect(setHolder).toHaveBeenLastCalledWith(
+            [{heightMm: 40, bottomDiameterMm: 36, topDiameterMm: 42, finish: 'dark'}],
+            expect.objectContaining({bodyCount: 0, selectedSegmentIndex: -1, resetCamera: false}),
+        );
+
+        // Switching to Tools tab triggers resize + fitCamera on rAF
+        resize.mockClear();
+        fitCamera.mockClear();
+        tabSelectChannel.sendEvent(new TabSelectEvent(TAB_TOOLS, page()));
+        expect(resize).toHaveBeenCalledTimes(1);
+        expect(fitCamera).toHaveBeenCalledTimes(1);
+
+        // Selecting an empty slot (T5) clears the 3D scene and shows Empty slot
+        setHolder.mockClear();
+        row(5).click();
+        await flush();
+        expect(setHolder).toHaveBeenLastCalledWith([], {bodyCount: 0, selectedSegmentIndex: -1});
+        expect(document.getElementById('tools-preview-empty')!.style.display).toBe('flex');
+
+        // Tab activation on an empty slot resizes without fitting an empty scene
+        resize.mockClear();
+        fitCamera.mockClear();
+        tabSelectChannel.sendEvent(new TabSelectEvent(TAB_TOOLS, page()));
+        expect(resize).toHaveBeenCalledTimes(1);
+        expect(fitCamera).not.toHaveBeenCalled();
+
+        await deleteCustomHolder('custom-preview-h');
+      } finally {
+        (globalThis as any).requestAnimationFrame = origRaf;
+      }
     });
   });
 });

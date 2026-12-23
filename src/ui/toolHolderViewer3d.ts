@@ -26,7 +26,9 @@ export function buildPreviewToolModel(
   const shankD = preview?.shankDiameterMm && preview.shankDiameterMm > 0 ? preview.shankDiameterMm : undefined;
   const stickout = preview?.stickoutMm && preview.stickoutMm > 0
       ? preview.stickoutMm
-      : Math.max((fluteL ?? 0) + 5, cutD * 2, 15);
+      : (segments.length > 0
+          ? Math.max((fluteL ?? 0) + 5, cutD * 2, 15)
+          : Math.max((fluteL ?? 0) + cutD * 2.5, cutD * 5, 38));
   const kind = preview?.type ? standardToolType(preview.type) : undefined;
   return toolFromProps({
     diameter: cutD,
@@ -156,7 +158,7 @@ export class ToolHolderViewer3D {
     this.resize();
   }
 
-  /** Updates the displayed holder + mounted cutter mesh; preserves camera unless `resetCamera` is true. */
+  /** Updates the displayed holder + mounted cutter mesh (or standalone cutter when `segments` is empty and `previewTool` is set). */
   setHolder(segments: readonly HolderSegment[], options: ToolHolderSceneOptions): void {
     if (this.disposed) return;
     this.segments = [...segments];
@@ -165,16 +167,20 @@ export class ToolHolderViewer3D {
 
     disposeToolGroup(this.toolGroup);
     disposeToolGroup(this.selectionOutlineGroup);
-    if (segments.length > 0) {
+    if (segments.length > 0 || options.previewTool != undefined) {
       const tool = buildPreviewToolModel(options.previewTool, segments);
       this.stickoutMm = tool.stickout!;
-      buildToolAssembly(tool, 20, this.toolGroup);
+      buildToolAssembly(tool, 20, this.toolGroup, {solidCutter: true});
       this.captureBaseMaterials();
       this.applySelectionHighlight();
       if (options.resetCamera || !this.hasFramed) {
         this.fitCamera();
-        this.hasFramed = true;
+        if (this.container.clientWidth > 0 && this.container.clientHeight > 0) {
+          this.hasFramed = true;
+        }
       }
+    } else {
+      this.hasFramed = false;
     }
     this.render();
   }
@@ -340,17 +346,21 @@ export class ToolHolderViewer3D {
   private readonly onPointerUp = (e: PointerEvent) => {
     const down = this.pointerDown;
     this.pointerDown = null;
-    if (!down || down.pointerId !== e.pointerId) return;
+    if (!this.onSelectSegment || !down || down.pointerId !== e.pointerId) return;
     if (Math.hypot(e.clientX - down.x, e.clientY - down.y) >= PICK_DRAG_THRESHOLD_PX) return;
     const idx = this.pickSegmentAt(e.clientX, e.clientY);
     if (idx !== undefined) {
-      this.onSelectSegment?.(idx);
+      this.onSelectSegment(idx);
     }
   };
 
   private readonly onPointerMove = (e: PointerEvent) => {
     if (e.buttons !== 0) {
       this.canvas.style.cursor = 'grabbing';
+      return;
+    }
+    if (!this.onSelectSegment) {
+      this.canvas.style.cursor = 'grab';
       return;
     }
     const idx = this.pickSegmentAt(e.clientX, e.clientY);

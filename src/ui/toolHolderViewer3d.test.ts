@@ -206,4 +206,42 @@ describe('ToolHolderViewer3D ([U89], [R259])', () => {
     viewer.dispose();
     container.remove();
   });
+
+  test('[R259] renders standalone metallic cutter when segments is empty, clears cleanly without previewTool, and keeps grab cursor without onSelectSegment', () => {
+    const container = document.createElement('div');
+    Object.defineProperty(container, 'clientWidth', {value: 280, configurable: true});
+    Object.defineProperty(container, 'clientHeight', {value: 600, configurable: true});
+    document.body.appendChild(container);
+
+    const viewer = new ToolHolderViewer3D(container);
+    viewer.setHolder([], {
+      bodyCount: 0,
+      selectedSegmentIndex: -1,
+      resetCamera: true,
+      previewTool: {type: 'DRILL', diameterMm: 5, fluteLengthMm: 18, stickoutMm: 30, tipAngleDeg: 118},
+    });
+
+    const scene = (viewer as any).scene as THREE.Scene;
+    const cutter = scene.getObjectByName('cutter') as THREE.Mesh;
+    const shank = scene.getObjectByName('shank') as THREE.Mesh;
+    expect(cutter).toBeDefined();
+    expect(shank).toBeDefined();
+    expect(scene.getObjectByName('holder-seg-0')).toBeUndefined();
+    expect((cutter.material as THREE.MeshPhongMaterial).transparent).toBe(false);
+    expect(new THREE.Box3().setFromObject(shank).max.z).toBeCloseTo(30, 2);
+
+    // Without onSelectSegment, pointer move stays grab and click does not throw
+    viewer.canvas.dispatchEvent(new PointerEvent('pointermove', {clientX: 140, clientY: 300, buttons: 0}));
+    expect(viewer.canvas.style.cursor).toBe('grab');
+    viewer.canvas.dispatchEvent(new PointerEvent('pointerdown', {clientX: 140, clientY: 300, button: 0, pointerId: 1}));
+    viewer.canvas.dispatchEvent(new PointerEvent('pointerup', {clientX: 140, clientY: 300, button: 0, pointerId: 1}));
+
+    // Clearing scene for an empty slot removes cutter and shank
+    viewer.setHolder([], {bodyCount: 0, selectedSegmentIndex: -1});
+    expect(scene.getObjectByName('cutter')).toBeUndefined();
+    expect(scene.getObjectByName('shank')).toBeUndefined();
+
+    viewer.dispose();
+    container.remove();
+  });
 });

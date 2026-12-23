@@ -462,18 +462,28 @@ export function disposeToolGroup(group: THREE.Group): void {
   group.clear();
 }
 
+export interface ToolAssemblyOptions {
+  /** Render a solid metallic carbide + brushed-steel cutter even when no holder is mounted. */
+  solidCutter?: boolean;
+}
+
 /**
  * Builds (or populates `target` with) the 3D tool assembly with its tip at `(0, 0, 0)` pointing
  * down (`-Z`) and extending upward along `+Z` ([R261]):
- * - Without a holder: single translucent purple cutter/shank mesh (identical to legacy look).
- * - With a holder: bright metallic carbide flutes, brushed-steel shank up to `stickout`, and
- *   revolved holder segments shaded by finish (`nut`, `steel`, `dark`, `knurled`).
+ * - Without a holder (unless `options.solidCutter`): single translucent purple cutter/shank mesh.
+ * - With a holder (or `options.solidCutter`): bright metallic carbide flutes, brushed-steel shank
+ *   up to `stickout`, and revolved holder segments shaded by finish (`nut`, `steel`, `dark`, `knurled`).
  */
-export function buildToolAssembly(tool: Tool, fallbackHeight = 20, target?: THREE.Group): THREE.Group {
+export function buildToolAssembly(
+    tool: Tool,
+    fallbackHeight = 20,
+    target?: THREE.Group,
+    options?: ToolAssemblyOptions,
+): THREE.Group {
   const group = target ?? new THREE.Group();
   const resolved = resolveToolHolder(tool);
 
-  if (!resolved) {
+  if (!resolved && !options?.solidCutter) {
     const h = tool.fluteLength || fallbackHeight;
     const shank = tool.fluteLength && Math.abs(shankDiameterOf(tool) - tool.diameter) > 1e-6
         ? shankDiameterOf(tool)
@@ -484,7 +494,11 @@ export function buildToolAssembly(tool: Tool, fallbackHeight = 20, target?: THRE
     return group;
   }
 
-  const stickout = resolved.stickoutMm;
+  const stickout = resolved
+      ? resolved.stickoutMm
+      : (tool.stickout && tool.stickout > 0
+          ? tool.stickout
+          : Math.max((tool.fluteLength ?? 0) + 5, tool.diameter * 2, 15));
   const tipH = toolTipHeight(tool);
   const rawFluteTop = tool.fluteLength && tool.fluteLength > 0
       ? tool.fluteLength
@@ -502,11 +516,15 @@ export function buildToolAssembly(tool: Tool, fallbackHeight = 20, target?: THRE
   if (stickout - fluteTop > 1e-4) {
     const shankR = shankDiameterOf(tool) / 2;
     const shank = new THREE.Mesh(
-        frustumGeometry(shankR, shankR, fluteTop, stickout, true, false),
+        frustumGeometry(shankR, shankR, fluteTop, stickout, true, !resolved),
         brushedSteelShankMaterial(),
     );
     shank.name = 'shank';
     group.add(shank);
+  }
+
+  if (!resolved) {
+    return group;
   }
 
   // 3. Revolved holder segments stacked bottom-up starting at z = stickout

@@ -10,8 +10,8 @@ import {numFieldButton, selectField, SelectFieldItem} from './controls';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {currentState} from '../machine/machine';
 import {currentModal, currentToMm, mmToDisplay} from '../machine/modal';
-import {connectionChannel, programModelChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
-import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE} from '../config/preferences';
+import {connectionChannel, programModelChannel, statusReportChannel, tabSelectChannel, toolTableChannel} from '../events/eventbus';
+import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE, TAB_TOOLS} from '../config/preferences';
 import {probe} from '../machine/probe';
 import {
   clearTool, effectiveToolParams, formatToolSummary, getCustomHolders, getToolHolder, hasCustomName, isEmpty,
@@ -21,13 +21,15 @@ import {
 import {PREDEFINED_HOLDERS} from '../machine/toolHolders';
 import {messages} from '../messages/messages';
 import {openToolHolderDialog} from './toolHolderDialog';
+import {HolderPreviewTool, ToolHolderViewer3D} from './toolHolderViewer3d';
 import {display} from '../toolpath/display';
 
 /**
- * The Tools page: the tool table (T1-T15) on the left (tags for the reference tool, the loaded
- * tool, and the tools the loaded program uses, flagged when not measured), the selected tool on
- * the right with `Measure` (length probing) and `Geometry` (structured CAM parameters stored in
- * LocalFS `tools.json`, [R122]) sub-tabs. Lengths are only set by measuring.
+ * The Tools page: 3-column layout with the tool table (T1-T15) on the left (tags for the reference
+ * tool, the loaded tool, and the tools the loaded program uses, flagged when not measured), a live
+ * full-height 3D tool + holder assembly preview (`#tools-preview`) in the middle, and the selected
+ * tool on the right with `Measure` (length probing) and `Geometry` (structured CAM parameters
+ * stored in LocalFS `tools.json`, [R122]) sub-tabs. Lengths are only set by measuring.
  */
 
 type SideTab = 'measure' | 'geometry';
@@ -41,10 +43,23 @@ class ToolsPage {
   private lastLoaded?: number
   private session = 0
   private sideTab: SideTab = 'measure'
+  private viewer: ToolHolderViewer3D | null = null
+  private previewSlot?: number
+  private previewHolderKey = ''
+  private previewHadContent = false
+  private lastPreviewSig = ''
   private readonly list = panel('tools-list', listClass)
+  private readonly previewStage = panel('', previewStageClass)
+  private readonly previewEmpty = panel('tools-preview-empty', previewEmptyClass, 'Empty slot')
+  private readonly preview = panel('tools-preview', previewClass, [this.previewStage, this.previewEmpty])
   private readonly side = panel('tools-side', sideClass)
 
   build(): HTMLElement {
+    try {
+      this.viewer = new ToolHolderViewer3D(this.previewStage);
+    } catch {
+      this.viewer = null;
+    }
     connectionChannel.register(() => {
       this.session++;
       this.refresh();
@@ -56,8 +71,16 @@ class ToolsPage {
         this.refresh();
       }
     }, 'tools-page');
+    tabSelectChannel.register(e => {
+      if (e.tabId == TAB_TOOLS && this.viewer) {
+        requestAnimationFrame(() => {
+          this.viewer?.resize();
+          if (this.previewHadContent) this.viewer?.fitCamera();
+        });
+      }
+    }, 'tools-page');
     this.refresh();
-    return panel('tools-page', pageClass, [this.list, this.side]);
+    return panel('tools-page', pageClass, [this.list, this.preview, this.side]);
   }
 
   /** Never apply a pending confirmation or numpad entry to a different controller/draft. */
@@ -158,6 +181,69 @@ class ToolsPage {
     }
     this.side.replaceChildren(...items);
     if (toolEditingLocked()) setControlsEnabled(this.side, false);
+    this.updatePreview();
+  }
+
+  private previewToolFor(n: number): HolderPreviewTool {
+    const entry = tools[n];
+    const eff = effectiveToolParams(n);
+    return {
+      type: entry.type ?? eff.type,
+      diameterMm: entry.diameterMm ?? eff.diameterMm,
+      fluteLengthMm: entry.fluteLengthMm ?? eff.fluteLengthMm,
+      shankDiameterMm: entry.shankDiameterMm ?? eff.shankDiameterMm,
+      cornerRadiusMm: entry.cornerRadiusMm ?? eff.cornerRadiusMm,
+      tipAngleDeg: entry.tipAngleDeg ?? eff.tipAngleDeg,
+      taperAngleDeg: entry.taperAngleDeg ?? eff.taperAngleDeg,
+      stickoutMm: entry.stickoutMm ?? eff.stickoutMm,
+    };
+  }
+
+  private updatePreview() {
+    const n = this.selected;
+    const entry = tools[n];
+    const eff = effectiveToolParams(n);
+    const holderId = entry.holderId ?? eff.holderId;
+    const holder = getToolHolder(holderId);
+    const segments = holder?.segments ?? [];
+    const diameterMm = entry.diameterMm ?? eff.diameterMm;
+    const hasGeometry = !isEmpty(n) || (diameterMm != undefined && diameterMm > 0) || segments.length > 0;
+
+    if (!hasGeometry) {
+      this.previewStage.style.display = 'none';
+      this.previewEmpty.style.display = 'flex';
+      if (this.previewHadContent || this.lastPreviewSig !== '') {
+        this.viewer?.setHolder([], {bodyCount: 0, selectedSegmentIndex: -1});
+      }
+      this.previewSlot = n;
+      this.previewHolderKey = '';
+      this.previewHadContent = false;
+      this.lastPreviewSig = '';
+      return;
+    }
+
+    this.previewStage.style.display = '';
+    this.previewEmpty.style.display = 'none';
+
+    const previewTool = this.previewToolFor(n);
+    const holderKey = segments.length > 0 ? (holderId ?? 'custom') : '';
+    const sig = JSON.stringify({previewTool, segments});
+    if (sig === this.lastPreviewSig && this.previewSlot === n) {
+      return;
+    }
+
+    const resetCamera = !this.previewHadContent || this.previewSlot !== n || this.previewHolderKey !== holderKey;
+    this.previewSlot = n;
+    this.previewHolderKey = holderKey;
+    this.previewHadContent = true;
+    this.lastPreviewSig = sig;
+
+    this.viewer?.setHolder(segments, {
+      previewTool,
+      bodyCount: 0,
+      selectedSegmentIndex: -1,
+      resetCamera,
+    });
   }
 
   private appendMeasureControls(items: HTMLElement[], n: number) {
@@ -403,16 +489,7 @@ class ToolsPage {
     const manageBtn = button('tool-holders-open', 'Holders\u2026', 'Manage tool holders', () => {
       const entry = tools[n];
       const liveEff = effectiveToolParams(n);
-      openToolHolderDialog(entry.holderId ?? liveEff.holderId, {
-        type: entry.type ?? liveEff.type,
-        diameterMm: entry.diameterMm ?? liveEff.diameterMm,
-        fluteLengthMm: entry.fluteLengthMm ?? liveEff.fluteLengthMm,
-        shankDiameterMm: entry.shankDiameterMm ?? liveEff.shankDiameterMm,
-        cornerRadiusMm: entry.cornerRadiusMm ?? liveEff.cornerRadiusMm,
-        tipAngleDeg: entry.tipAngleDeg ?? liveEff.tipAngleDeg,
-        taperAngleDeg: entry.taperAngleDeg ?? liveEff.taperAngleDeg,
-        stickoutMm: entry.stickoutMm ?? liveEff.stickoutMm,
-      });
+      openToolHolderDialog(entry.holderId ?? liveEff.holderId, this.previewToolFor(n));
     });
     manageBtn.classList.add(holdersBtnClass.name);
     return panel('', holderControlClass, [select, manageBtn]);
@@ -495,10 +572,36 @@ export function toolsPanel(): HTMLElement {
 
 const pageClass = cssClass("toolsPage", css`
   display: grid;
-  grid-template-columns: 3fr 2fr;
+  grid-template-columns: minmax(300px, 1.1fr) minmax(240px, 1fr) minmax(360px, 1.35fr);
   gap: 10px;
   min-height: 0;
   height: 100%;
+`)
+
+const previewClass = cssClass("toolsPreview", css`
+  position: relative;
+  background: var(--viewer-bg);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  min-height: 0;
+  height: 100%;
+`)
+
+const previewStageClass = cssClass("toolsPreviewStage", css`
+  width: 100%;
+  height: 100%;
+`)
+
+const previewEmptyClass = cssClass("toolsPreviewEmpty", css`
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: var(--text-small);
+  pointer-events: none;
+  user-select: none;
 `)
 
 const listClass = cssClass("toolsList", css`
@@ -512,7 +615,7 @@ const listClass = cssClass("toolsList", css`
 
 const rowClass = cssClass("toolsRow", css`
   display: grid;
-  grid-template-columns: 2.1em 1fr auto;
+  grid-template-columns: 1.6em minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.45em;
   padding: 0 0.5em;
@@ -543,7 +646,7 @@ const nameClass = cssClass("toolsName", css`
 
 const lengthClass = cssClass("toolsLength", css`
   font-variant-numeric: tabular-nums;
-  min-width: 4.5em;
+  min-width: 3.4em;
   text-align: right;
 `)
 
@@ -582,7 +685,7 @@ const warnTagClass = cssClass("toolsTagWarn", css`background: #ffc433; color: bl
 
 const sideClass = cssClass("toolsSide", css`
   display: grid;
-  grid-template-columns: 1fr 1.2fr;
+  grid-template-columns: minmax(115px, 0.85fr) minmax(0, 1.35fr);
   grid-auto-rows: max-content;
   gap: 10px;
   align-content: start;

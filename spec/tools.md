@@ -4,7 +4,7 @@
 ### Tool table and probing
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U36] | Tools tab | `#Tools` | [R21], [R58], [R122], [R258], [R259], [R266] |
+| [U36] | Tools tab | `#Tools`, `#tools-preview` | [R21], [R58], [R122], [R258], [R259], [R266] |
 | [U37] | Tool slot list | `#tools-list` | [R58], [R59], [R60], [R61.1], [R122] |
 | [U39] | Clear tool button | `Clear` | [R60], [R61.1] |
 | [U40] | (removed 2026-12-22: tool table is global) |  |  |
@@ -131,7 +131,12 @@
     saves it to `tools.json` alongside tools and survives reload.
 - [R259] Each tool slot (`T1`–`T15`, [R122]) may specify `stickoutMm` (distance from tool
   tip to holder nose, `> 0` and `>= fluteLengthMm` when both are set) and `holderId` (any predefined
-  or custom holder from [R258]). [U70] edits `Stickout` and `Holder` and opens [U89] to inspect
+  or custom holder from [R258]). On [U36], `#tools-preview` renders a live, full-height interactive
+  3D preview (orbit/zoom, no segment selection) of the selected tool's cutter geometry and assigned
+  holder (including its CAT40 flange when present) at exact `stickoutMm`, rendering the standalone
+  cutter when no holder is assigned, showing a muted `Empty slot` placeholder for empty slots,
+  updating immediately on tool selection, geometry, or holder edits, and degrading cleanly without
+  WebGL. [U70] edits `Stickout` and `Holder` and opens [U89] to inspect
   presets, create/duplicate/rename/delete custom holders, toggle the `CAT40` spindle mount, and edit
   body segments via a side-by-side interactive 3D revolved preview (rendering the selected tool's
   actual cutter shape, dimensions and stickout mounted in the holder, with orbit/zoom,
