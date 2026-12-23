@@ -27,6 +27,7 @@ import {connectionChannel} from '../../events/eventbus';
 import {processMachineState} from '../../machine/machine';
 import {processModal} from '../../machine/modal';
 import {getMachineProfile, MACHINE_PROFILE_FILE_NAME, setMachineProfileForTests} from '../../cam/machineProfile';
+import {MachineCuttingProfile} from '../../cam/feedsSpeeds';
 import {feedsPanel} from './feedsPage';
 
 const flush = () => new Promise(r => setTimeout(r, 0));
@@ -163,5 +164,121 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     connectionChannel.sendEvent(false);
     expect((page.querySelector('#cam-machine-add-material') as HTMLButtonElement).disabled).toBe(false);
     expect((page.querySelector('#cam-machine-add-cut') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  const row = (page: HTMLElement, id: string) =>
+    page.querySelector(`#cam-machine-cuts-table tr[data-cut-id="${id}"]`) as HTMLTableRowElement;
+  const cell = (page: HTMLElement, id: string, field: string) =>
+    row(page, id).querySelector(`[data-field="${field}"]`) as HTMLButtonElement;
+  const lastNumpad = () =>
+    (Numpad as unknown as jest.Mock).mock.calls.at(-1) as [NumpadType, () => string, (v: string) => void];
+  const setCategory = (page: HTMLElement, id: string, category: string) => {
+    const sel = row(page, id).querySelector('select[data-field="category"]') as HTMLSelectElement;
+    sel.value = category;
+    sel.dispatchEvent(new Event('change'));
+  };
+
+  test('[E230] [R270] [P10] Plunge % column edits the stored % of feed; drill rows show a Z feed, a disabled \u2014 for Plunge % and Stepover, and a Peck stepdown', async () => {
+    const page = feedsPanel();
+    document.body.appendChild(page);
+    const heads = [...page.querySelectorAll('#cam-machine-cuts-table thead th')].map(th => th.textContent);
+    expect(heads).toEqual(['Tool', '\u00d8 (mm)', 'FL', 'Cutter', 'RPM', 'Feed (mm/min)', 'Plunge %', 'Stepdown (mm)', 'Stepover %', '']);
+
+    // Plunge % of an endmill row: integer Numpad 1..100, saved as plungePct
+    const plunge = cell(page, 'alu-em-14', 'plungePct');
+    expect(plunge.textContent).toBe('28');
+    expect(plunge.title).toBe('Plunge (% of feed)');
+    expect(plunge.disabled).toBe(false);
+    plunge.click();
+    expect(lastNumpad()[0]).toBe(NumpadType.INTEGER);
+    lastNumpad()[2]('35');
+    await flush();
+    expect(plunge.textContent).toBe('35');
+    expect(getMachineProfile().materials[0].cuts[1].plungePct).toBe(35);
+    expect(writeFile).toHaveBeenLastCalledWith(MACHINE_PROFILE_FILE_NAME, expect.stringContaining('"plungePct": 35'));
+    plunge.click();
+    lastNumpad()[2]('150');
+    lastNumpad()[2]('0');
+    await flush();
+    expect(plunge.textContent).toBe('35');
+    expect(getMachineProfile().materials[0].cuts[1].plungePct).toBe(35);
+
+    // Drill row: Feed is the editable Z feed; Plunge % and Stepover are a disabled muted dash in a value-sized cell
+    expect(row(page, 'alu-drill-14').dataset.category).toBe('drill');
+    const zFeed = cell(page, 'alu-drill-14', 'feed');
+    expect(zFeed.textContent).toBe('180');
+    expect(zFeed.title).toBe('Z feed (mm/min)');
+    expect(zFeed.disabled).toBe(false);
+    const numpadCalls = (Numpad as unknown as jest.Mock).mock.calls.length;
+    for (const field of ['plungePct', 'stepover']) {
+      const b = cell(page, 'alu-drill-14', field);
+      expect(b.textContent).toBe('\u2014');
+      expect(b.disabled).toBe(true);
+      expect(b.title).toBe('Not used by drills');
+      expect(b.classList.contains('feedsCellNumBtn')).toBe(true);
+      expect(b.classList.contains('feedsCellUnusedBtn')).toBe(true);
+      b.click();
+    }
+    expect((Numpad as unknown as jest.Mock).mock.calls.length).toBe(numpadCalls);
+
+    // Stepdown is the peck depth: `Peck <n>`, Numpad edits the bare number
+    const peck = cell(page, 'alu-drill-14', 'stepdown');
+    expect(peck.textContent).toBe('Peck 3');
+    expect(peck.title).toBe('Peck depth (mm)');
+    expect(peck.querySelector('.feedsCellPrefix')?.textContent).toBe('Peck');
+    peck.click();
+    expect(lastNumpad()[0]).toBe(NumpadType.FLOAT);
+    expect(lastNumpad()[1]()).toBe('3');
+    lastNumpad()[2]('2.5');
+    await flush();
+    expect(peck.textContent).toBe('Peck 2.5');
+    zFeed.click();
+    lastNumpad()[2]('150');
+    await flush();
+    expect(zFeed.textContent).toBe('150');
+    const drill = getMachineProfile().materials[0].cuts[4];
+    expect([drill.stepdownMm, drill.feedMmPerMin]).toEqual([2.5, 150]);
+
+    // Switching a row to Drill sets Plunge % and Stepover % to 100 and redraws it; switching back restores defaults
+    setCategory(page, 'alu-em-14', 'drill');
+    await flush();
+    expect(cell(page, 'alu-em-14', 'plungePct').textContent).toBe('\u2014');
+    expect(cell(page, 'alu-em-14', 'stepover').disabled).toBe(true);
+    expect(cell(page, 'alu-em-14', 'stepdown').textContent).toBe('Peck 4');
+    expect(cell(page, 'alu-em-14', 'feed').textContent).toBe('900');
+    let em14 = getMachineProfile().materials[0].cuts[1];
+    expect([em14.category, em14.plungePct, em14.stepoverPct]).toEqual(['drill', 100, 100]);
+    setCategory(page, 'alu-em-14', 'endmill');
+    await flush();
+    expect(cell(page, 'alu-em-14', 'plungePct').textContent).toBe('30');
+    expect(cell(page, 'alu-em-14', 'plungePct').disabled).toBe(false);
+    expect(cell(page, 'alu-em-14', 'stepover').textContent).toBe('40');
+    expect(cell(page, 'alu-em-14', 'stepdown').textContent).toBe('4');
+    em14 = getMachineProfile().materials[0].cuts[1];
+    expect([em14.category, em14.plungePct, em14.stepoverPct]).toEqual(['endmill', 30, 40]);
+
+    // Inch mode: the drill's tooltips and peck depth follow the active units
+    processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T1 F0 S0]');
+    expect(cell(page, 'alu-drill-14', 'stepdown').title).toBe('Peck depth (in)');
+    expect(cell(page, 'alu-drill-14', 'stepdown').textContent).toBe(`Peck ${+(2.5 / 25.4).toFixed(4)}`);
+    expect(cell(page, 'alu-drill-14', 'feed').title).toBe('Z feed (ipm)');
+
+    // Unused drill cells stay disabled when the page is unlocked offline
+    (isOffline as jest.Mock).mockReturnValue(true);
+    connectionChannel.sendEvent(false);
+    expect(cell(page, 'alu-drill-14', 'plungePct').disabled).toBe(true);
+    expect(cell(page, 'alu-drill-14', 'feed').disabled).toBe(false);
+  });
+
+  test('[E230] [R270] legacy machine.json cuts with an absolute plunge show their Plunge % of feed; a legacy drill shows its plunge as Feed', () => {
+    setMachineProfileForTests({version: 1, materials: [{id: 'alu', name: 'Aluminum (6061)', cuts: [
+      {id: 'em', category: 'endmill', diameterMm: 6.35, flutes: 3, cutterMaterial: 'Carbide', spindleRpm: 5000, feedMmPerMin: 900, plungeFeedMmPerMin: 250, stepdownMm: 4, stepoverPct: 40},
+      {id: 'dr', category: 'drill', diameterMm: 6.35, flutes: 2, cutterMaterial: 'HSS', spindleRpm: 2500, feedMmPerMin: 900, plungeFeedMmPerMin: 180, stepdownMm: 3, stepoverPct: 100},
+    ]}]} as unknown as MachineCuttingProfile);
+    const page = feedsPanel();
+    document.body.appendChild(page);
+    expect(cell(page, 'em', 'plungePct').textContent).toBe('28');
+    expect(cell(page, 'dr', 'feed').textContent).toBe('180');
+    expect(cell(page, 'dr', 'plungePct').textContent).toBe('\u2014');
   });
 });

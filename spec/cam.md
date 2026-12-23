@@ -973,21 +973,29 @@
     enables `Post` without modifying `<stem>.touchnc`.
 
 ### Machine cutting data & automatic feeds and speeds
-- [R270] Machine cutting profile ([U91]): `FS` (`#FS`, `Feeds & Speeds`) is a top-level Mill
-  sidebar tab right after `Tools` (stays usable offline alongside `CAM`, `Tools` and `Preferences`,
-  [R220]; locked while {ProgramLocked} when connected, [I1]). Its full-page body (`#feeds-page`)
-  stacks a Settings-style top title bar (`Feeds & Speeds` on the left and fullscreen toggle
+- [R270] Machine cutting profile ([U91]): `FS` (`#FS`, `Feeds & Speeds`) is a top-level Mill sidebar
+  tab right after `Tools` (stays usable offline alongside `CAM`, `Tools` and `Preferences`, [R220];
+  locked while {ProgramLocked} when connected, [I1]). Its full-page body (`#feeds-page`) stacks a
+  Settings-style top title bar (`Feeds & Speeds` on the left and fullscreen toggle
   `#feeds-fullscreen` on the right), a toolbar row with workpiece material pills
-  (`#cam-machine-materials`) on the left and `+ Material` (`#cam-machine-add-material`,
-  opening a dropdown menu of unadded built-in scaled templates plus `Custom…` via `InputDialog`),
-  `- Material` (`#cam-machine-delete-material`, disabled when `<= 1` material remains), and
-  `+ Cut` (`#cam-machine-add-cut`) on the right, above a
-  borderless full-width reference cuts table (`#cam-machine-cuts-table`: `Tool` category
+  (`#cam-machine-materials`) on the left and `+ Material` (`#cam-machine-add-material`, opening a
+  dropdown menu of unadded built-in scaled templates plus `Custom…` via `InputDialog`), `- Material`
+  (`#cam-machine-delete-material`, disabled when `<= 1` material remains), and `+ Cut`
+  (`#cam-machine-add-cut`) on the right, above a borderless full-width reference cuts table
+  (`#cam-machine-cuts-table`: `Tool` category
   `Endmill`/`Face mill`/`Drill`/`Chamfer / V`/`Thread mill`, `Ø`, `FL`, `Cutter`
-  `Carbide`/`HSS`/`Cobalt`, `RPM`, `Feed`, `Plunge`, `Stepdown`, `Stepover %`, and per-row
-  remove). Every numeric cell is a touch-sized button opening `Numpad` ([P10]). Changes auto-save
-  immediately to LocalFS `machine.json` ([C1]) and `localStorage['touchnc.machine.profile']` for
-  offline use.
+  `Carbide`/`HSS`/`Cobalt`, `RPM`, `Feed`, `Plunge %` (the plunge feed as an integer `1`–`100` % of
+  `Feed`, tooltip `Plunge (% of feed)`; templates keep it), `Stepdown`, `Stepover %`, and per-row
+  remove). Every numeric cell is a touch-sized button opening `Numpad` ([P10]). A drill feeds only
+  in Z: on `Drill` rows `Feed` is the Z feed (tooltip `Z feed (mm/min)`), `Plunge %` and
+  `Stepover %` show a disabled muted `—` (tooltip `Not used by drills`) the size of a value cell,
+  and `Stepdown` shows the peck depth as `Peck <n>` (tooltip `Peck depth (mm)`; `in`/`ipm` in inch
+  mode). Switching a row to `Drill` sets its `Plunge %` and `Stepover %` to `100`; switching it from
+  `Drill` to another category restores `Plunge %` `30` and that category's default `Stepover %`
+  (`65` face mill, else `40`). Saved cuts with a legacy absolute `plungeFeedMmPerMin` load as
+  `round(plunge / feed × 100)` % (clamped to `1`–`100`); a legacy drill cut takes that plunge as its
+  `Feed`. Changes auto-save immediately to LocalFS `machine.json` ([C1]) and
+  `localStorage['touchnc.machine.profile']` for offline use.
   Timing: loads on startup/reconnect and tab selection; edits auto-save without a `Save` button.
   Order: built-in starter materials (`Aluminum (6061)`, `Mild Steel (1018)`) load when
   `machine.json` and cache are absent.
@@ -995,25 +1003,36 @@
   Failure: unreadable `machine.json` falls back to cache or defaults without blocking CAM.
   - [E230] ([R270]): opening [U91] shows the `Feeds & Speeds` header with `#feeds-fullscreen`,
     `Aluminum (6061)` and `Mild Steel (1018)` with tabular reference cuts (`1/8"`, `1/4"`, `1/2"`
-    endmills, face mill, drill, chamfer); clicking `+ Material` and picking `Brass (360)`
-    populates scaled reference cuts, and editing a numeric cell via `Numpad` persists to
-    `machine.json` automatically.
+    endmills, face mill, drill, chamfer); clicking `+ Material` and picking `Brass (360)` populates
+    scaled reference cuts, and editing a numeric cell via `Numpad` persists to `machine.json`
+    automatically. The Aluminum `1/4"` endmill (`Feed 900`) shows `Plunge %` `28` (as does a legacy
+    cut with `plungeFeedMmPerMin 250`); the drill row (`Feed 180`, `Stepdown 3`) shows `180`, `—`,
+    `Peck 3`, `—` under `Feed`, `Plunge %`, `Stepdown`, `Stepover %`; switching the endmill to
+    `Drill` stores `Plunge %` and `Stepover %` `100`, and back to `Endmill` restores `30` and `40`.
 - [R271] Automatic feeds & speeds interpolation: for any tool (`type`, `diameterMm`, `flutes`,
-  `material`, `fluteLengthMm`), workpiece material (`plan.material`, selected via `#cam-stock-material`
-  in [U87] or `set_plan`/`update_plan_info`) and operation type, TouchNC interpolates cutting
-  parameters from the machine profile's reference cuts ([R270]) in the matching tool category by
-  bracketing the tool's diameter in log-diameter space (interpolating surface speed `Vc`, chipload
-  per tooth `fz`, plunge ratio, stepdown/D ratio and stepover %; exact reference matches return
-  their exact values; feed scales linearly by flute count; cutter-material ratios adjust `HSS`/
-  `Cobalt` vs `Carbide`; op-type refinements adjust `adaptive`, `slot`, `contour`, `drill`,
-  `woodruff`, `surface_3d`; outputs clamp to machine RPM/feed limits). New operations omitting
-  cutting parameters auto-fill from this interpolation; changing `#cam-stock-material` in [U87]
-  updates `plan.material` and automatically recalculates existing operations' feeds & speeds; the
-  CAM agent exposes `suggest_feeds_speeds` ([R101]).
+  `material`, `fluteLengthMm`), workpiece material (`plan.material`, selected via
+  `#cam-stock-material` in [U87] or `set_plan`/`update_plan_info`) and operation type, TouchNC
+  interpolates cutting parameters from the machine profile's reference cuts ([R270]) in the matching
+  tool category by bracketing the tool's diameter in log-diameter space (interpolating surface speed
+  `Vc`, chipload per tooth `fz`, plunge ratio (each cut's `Plunge %` / 100), stepdown/D ratio and
+  stepover %; exact reference matches return their exact values, with plunge `Feed × Plunge % / 100`
+  mm/min; feed scales linearly by flute count; cutter-material ratios adjust `HSS`/`Cobalt` vs
+  `Carbide`; op-type refinements adjust `adaptive`, `slot`, `contour`, `drill`, `woodruff`,
+  `surface_3d`; outputs clamp to machine RPM/feed limits). A drill feeds only in Z: drill-category
+  tools (with or without an operation type) and `drill`/`spot_drill`/`ream` operations return feed =
+  plunge = the interpolated Z feed (from the drill cuts' `Feed` with plunge ratio `1`, or another
+  tool's plunge feed) and stepover `100` %; drill tools and `drill`/`spot_drill` operations also
+  return the stepdown as peck depth. New operations omitting cutting parameters auto-fill from this
+  interpolation; changing `#cam-stock-material` in [U87] updates `plan.material` and automatically
+  recalculates existing operations' feeds & speeds; the CAM agent exposes `suggest_feeds_speeds`
+  ([R101]).
   - [E231] ([R271]): with Aluminum reference cuts for `Ø6.35 mm` (3FL Carbide, `5000 RPM`,
-    `900 mm/min`) and `Ø12.7 mm` (3FL Carbide, `3000 RPM`, `800 mm/min`), an `Ø8 mm` 2FL Carbide
-    endmill interpolates RPM between `3000` and `5000` and scales feed by `2/3` for 2 flutes; an
-    exact `Ø6.35 mm` 3FL Carbide endmill returns `5000 RPM` and `900 mm/min`.
+    `900 mm/min`, `Plunge %` `28`) and `Ø12.7 mm` (3FL Carbide, `3000 RPM`, `800 mm/min`), an
+    `Ø8 mm` 2FL Carbide endmill interpolates RPM between `3000` and `5000` and scales feed by `2/3`
+    for 2 flutes; an exact `Ø6.35 mm` 3FL Carbide endmill returns `5000 RPM`, `900 mm/min` and
+    plunge `252 mm/min`. With the `Ø6.35 mm` 2FL HSS drill cut (`Feed 180`), a `Ø5 mm` 2FL HSS
+    `DRILL` returns feed and plunge `180 mm/min`, stepover `100` and peck depth = stepdown, with or
+    without op type `drill`; the drill cut's `Plunge %` and `Stepover %` are ignored.
 - [R140] In Electron, the plan file of a STEP file opened from this computer (picker or drop; its
   path read in `preload.js` with `webUtils.getPathForFile`) is saved `2 s` after the last plan
   change and when the window closes, through the main process ([C3]): written to a temporary file in

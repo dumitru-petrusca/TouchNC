@@ -15,8 +15,8 @@ import {isOffline} from '../../http/connection';
 import {machineLocked} from '../../cam/camTools';
 import {TOOL_MATERIAL_OPTIONS} from '../../machine/tools';
 import {
-  buildMaterialFromTemplate, MachineCuttingProfile, MATERIAL_TEMPLATES, MaterialPreset, nextCutId,
-  REFERENCE_TOOL_CATEGORIES, ReferenceCut, ReferenceToolCategory,
+  buildMaterialFromTemplate, defaultPlungePct, MachineCuttingProfile, MATERIAL_TEMPLATES, MaterialPreset,
+  nextCutId, REFERENCE_TOOL_CATEGORIES, ReferenceCut, ReferenceToolCategory, setReferenceCutCategory,
 } from '../../cam/feedsSpeeds';
 import {getMachineProfile, saveMachineProfile} from '../../cam/machineProfile';
 import {connectionChannel, machineProfileChannel, modalChannel, statusReportChannel} from '../../events/eventbus';
@@ -29,6 +29,8 @@ import {connectionChannel, machineProfileChannel, modalChannel, statusReportChan
  * - Full-width borderless reference-cuts table with subtle horizontal row separators.
  * - Every numeric cell is a touch-sized button opening `Numpad` (`FLOAT` or `INTEGER`) that
  *   auto-saves immediately to `machine.json` and localStorage cache.
+ * - Plunge is a % of the row's feed. A drill feeds only in Z: its Feed is the Z feed, Plunge % and
+ *   Stepover show a disabled `—`, and Stepdown shows the peck depth (`Peck 3`).
  */
 
 function lengthUnit(): string {
@@ -207,15 +209,16 @@ class FeedsPage {
     const addCutBtn = button('cam-machine-add-cut', '+ Cut', 'Add a reference cut row to this material', () => {
       if (feedsLocked() || !mat) return;
       const last = mat.cuts[mat.cuts.length - 1];
+      const category = last?.category ?? 'endmill';
       const next: ReferenceCut = {
         id: nextCutId(mat.cuts.map(c => c.id)),
-        category: last?.category ?? 'endmill',
+        category,
         diameterMm: 6.35,
         flutes: last?.flutes ?? 3,
         cutterMaterial: last?.cutterMaterial ?? 'Carbide',
         spindleRpm: last?.spindleRpm ?? 5000,
         feedMmPerMin: last?.feedMmPerMin ?? 800,
-        plungeFeedMmPerMin: last?.plungeFeedMmPerMin ?? 200,
+        plungePct: last?.plungePct ?? defaultPlungePct(category),
         stepdownMm: last?.stepdownMm ?? 3,
         stepoverPct: last?.stepoverPct ?? 40,
       };
@@ -260,7 +263,7 @@ class FeedsPage {
       {label: 'Cutter'},
       {label: 'RPM', numeric: true},
       {label: `Feed (${fu})`, numeric: true},
-      {label: 'Plunge', numeric: true},
+      {label: 'Plunge %', numeric: true},
       {label: `Stepdown (${lu})`, numeric: true},
       {label: 'Stepover %', numeric: true},
       {label: ''},
@@ -295,6 +298,9 @@ class FeedsPage {
   private renderCutRow(mat: MaterialPreset, cut: ReferenceCut, rowIdx: number, locked: boolean): HTMLTableRowElement {
     const tr = document.createElement('tr');
     tr.dataset.cutId = cut.id;
+    // A drill feeds only in Z: Feed is its Z feed, Plunge % and Stepover don't apply, Stepdown is the peck.
+    const isDrill = cut.category == 'drill';
+    tr.dataset.category = cut.category;
 
     const tdWrap = (el: HTMLElement, cls?: CssClass) => {
       const td = document.createElement('td');
@@ -311,7 +317,9 @@ class FeedsPage {
       css: cellSelectClass,
       onChange: val => {
         if (feedsLocked()) return;
-        cut.category = val as ReferenceToolCategory;
+        setReferenceCutCategory(cut, val as ReferenceToolCategory);
+        // The drill layout (Plunge %, Stepdown, Stepover) differs: redraw this row.
+        tr.replaceWith(this.renderCutRow(mat, cut, rowIdx, feedsLocked()));
         void this.persistNow();
       },
     });
@@ -341,7 +349,18 @@ class FeedsPage {
       min: number,
       max: number,
       onCommit: (v: number) => void,
+      prefix?: string,
     ) => {
+      // An optional muted prefix labels the value, e.g. `Peck 3`; Numpad edits the bare number.
+      const show = (btn: HTMLButtonElement) => {
+        if (!prefix) {
+          btn.textContent = getValueText();
+          return;
+        }
+        const text = document.createElement('span');
+        text.append(element('span', '', cellPrefixClass, prefix), ` ${getValueText()}`);
+        btn.replaceChildren(text);
+      };
       const b = numFieldButton({
         title,
         valueText: getValueText(),
@@ -357,9 +376,27 @@ class FeedsPage {
           const x = Number(raw.trim());
           if (!Number.isFinite(x) || x < min || x > max) return;
           onCommit(x);
-          b.textContent = getValueText();
+          show(b);
           void this.persistNow();
         },
+      });
+      show(b);
+      b.dataset.field = field;
+      return tdWrap(b, cellNumTdClass);
+    };
+
+    // A value a drill doesn't use: a disabled muted dash the size of a value cell, so columns stay aligned.
+    const unusedCell = (field: string) => {
+      const b = numFieldButton({
+        title: 'Not used by drills',
+        valueText: '\u2014',
+        getNumpadValue: () => '',
+        onCommit: () => {},
+        variant: 'inline',
+        align: 'right',
+        disabled: true,
+        css: cellNumBtnClass.plus(cellUnusedBtnClass),
+        onBeforeOpen: () => false,
       });
       b.dataset.field = field;
       return tdWrap(b, cellNumTdClass);
@@ -392,18 +429,26 @@ class FeedsPage {
       numCell('rpm', 'Spindle RPM', () => String(Math.round(cut.spindleRpm)), NumpadType.INTEGER, 50, 100000, v => {
         cut.spindleRpm = Math.round(v);
       }),
-      numCell('feed', `Feed (${feedUnit()})`, () => fmtFeed(cut.feedMmPerMin), feedNumpadType, 0.1, 50000, v => {
+      numCell('feed', `${isDrill ? 'Z feed' : 'Feed'} (${feedUnit()})`, () => fmtFeed(cut.feedMmPerMin), feedNumpadType, 0.1, 50000, v => {
         cut.feedMmPerMin = Math.round(currentToMm(v));
       }),
-      numCell('plunge', `Plunge (${feedUnit()})`, () => fmtFeed(cut.plungeFeedMmPerMin), feedNumpadType, 0.1, 50000, v => {
-        cut.plungeFeedMmPerMin = Math.round(currentToMm(v));
-      }),
-      numCell('stepdown', `Stepdown (${lengthUnit()})`, () => fmtLength(cut.stepdownMm), NumpadType.FLOAT, 0.01, 500, v => {
-        cut.stepdownMm = currentToMm(v);
-      }),
-      numCell('stepover', 'Stepover (%)', () => String(Math.round(cut.stepoverPct)), NumpadType.INTEGER, 1, 100, v => {
-        cut.stepoverPct = Math.round(v);
-      }),
+      isDrill
+        ? unusedCell('plungePct')
+        : numCell('plungePct', 'Plunge (% of feed)', () => String(Math.round(cut.plungePct)), NumpadType.INTEGER, 1, 100, v => {
+          cut.plungePct = Math.round(v);
+        }),
+      isDrill
+        ? numCell('stepdown', `Peck depth (${lengthUnit()})`, () => fmtLength(cut.stepdownMm), NumpadType.FLOAT, 0.01, 500, v => {
+          cut.stepdownMm = currentToMm(v);
+        }, 'Peck')
+        : numCell('stepdown', `Stepdown (${lengthUnit()})`, () => fmtLength(cut.stepdownMm), NumpadType.FLOAT, 0.01, 500, v => {
+          cut.stepdownMm = currentToMm(v);
+        }),
+      isDrill
+        ? unusedCell('stepover')
+        : numCell('stepover', 'Stepover (%)', () => String(Math.round(cut.stepoverPct)), NumpadType.INTEGER, 1, 100, v => {
+          cut.stepoverPct = Math.round(v);
+        }),
       tdWrap(delBtn, cellDelTdClass),
     );
     return tr;
@@ -515,6 +560,26 @@ const cellNumBtnClass = cssClass("feedsCellNumBtn", css`
   min-width: 72px;
   padding: 0 12px;
   font-size: inherit;
+`)
+
+// Muted label before a value, e.g. `Peck` in a drill's Stepdown cell.
+const cellPrefixClass = cssClass("feedsCellPrefix", css`
+  margin-right: 0.15em;
+  color: var(--muted);
+  font-size: 0.8em;
+  font-weight: 600;
+`)
+
+// A drill's unused Plunge % / Stepover cell: same box as a value cell, flat with a muted dash.
+const cellUnusedBtnClass = cssClass("feedsCellUnusedBtn", css`
+  cursor: default;
+`)
+
+cssClass("feedsCellUnusedBtn.numFieldInline:disabled", css`
+  background: transparent;
+  color: var(--muted);
+  font-weight: 400;
+  cursor: default;
 `)
 
 const cellDelTdClass = cssClass("feedsCellDelTd", css`

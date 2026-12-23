@@ -8,6 +8,8 @@ import type {ToolParams} from '../machine/tools';
  *   and chipload), scaled linearly by flute count, adjusted for cutter material (Carbide/Cobalt/HSS)
  *   and operation type (adaptive, slot, contour, drill, woodruff, surface_3d), and clamped to
  *   machine spindle/feed limits.
+ * - Each cut stores its plunge as a % of its feed. A drill feeds only in Z: its feed is the down
+ *   feed (plunge = feed), stepover does not apply and its stepdown is the peck depth.
  */
 
 export type ReferenceToolCategory = 'endmill' | 'facemill' | 'drill' | 'chamfer' | 'thread';
@@ -31,13 +33,13 @@ export interface ReferenceCut {
   cutterMaterial: string;
   /** Spindle speed in RPM (> 0). */
   spindleRpm: number;
-  /** Cutting feed rate in mm/min (> 0). */
+  /** Cutting feed rate in mm/min (> 0); for drills, the Z (down) feed. */
   feedMmPerMin: number;
-  /** Plunge / ramp feed rate in mm/min (> 0). */
-  plungeFeedMmPerMin: number;
+  /** Plunge / ramp feed as an integer % of `feedMmPerMin` (1..100); drills plunge at their feed. */
+  plungePct: number;
   /** Axial stepdown (or peck depth for drills) in mm (> 0). */
   stepdownMm: number;
-  /** Radial stepover % of diameter (1..100). */
+  /** Radial stepover % of diameter (1..100); not used by drills. */
   stepoverPct: number;
 }
 
@@ -161,6 +163,33 @@ export function categoryForTool(type?: string, opType?: string): ReferenceToolCa
   return 'endmill';
 }
 
+/** Plunge % of a new cut, or of a cut switched to `cat`: drills plunge at their feed ([R270]). */
+export function defaultPlungePct(cat: ReferenceToolCategory): number {
+  return cat == 'drill' ? 100 : 30;
+}
+
+/** Stepover % of a cut without one, or of a cut switched from `drill` to `cat` ([R270]). */
+export function defaultStepoverPct(cat: ReferenceToolCategory): number {
+  return cat == 'facemill' ? 65 : cat == 'drill' ? 100 : 40;
+}
+
+/**
+ * Changes a reference cut's category ([R270]): a drill feeds only in Z, so switching to `drill` sets
+ * plunge and stepover to 100 %; switching from `drill` to another category restores that
+ * category's default plunge and stepover.
+ */
+export function setReferenceCutCategory(cut: ReferenceCut, category: ReferenceToolCategory): void {
+  const wasDrill = cut.category == 'drill';
+  cut.category = category;
+  if (category == 'drill') {
+    cut.plungePct = 100;
+    cut.stepoverPct = 100;
+  } else if (wasDrill) {
+    cut.plungePct = defaultPlungePct(category);
+    cut.stepoverPct = defaultStepoverPct(category);
+  }
+}
+
 function defaultFlutesForCategory(cat: ReferenceToolCategory): number {
   switch (cat) {
     case 'facemill': return 4;
@@ -173,12 +202,12 @@ function defaultFlutesForCategory(cat: ReferenceToolCategory): number {
 
 function aluminumBaselineCuts(): ReferenceCut[] {
   return [
-    {id: 'alu-em-18', category: 'endmill', diameterMm: 3.175, flutes: 3, cutterMaterial: 'Carbide', spindleRpm: 6000, feedMmPerMin: 600, plungeFeedMmPerMin: 180, stepdownMm: 2.5, stepoverPct: 40},
-    {id: 'alu-em-14', category: 'endmill', diameterMm: 6.35, flutes: 3, cutterMaterial: 'Carbide', spindleRpm: 5000, feedMmPerMin: 900, plungeFeedMmPerMin: 250, stepdownMm: 4.0, stepoverPct: 40},
-    {id: 'alu-em-12', category: 'endmill', diameterMm: 12.7, flutes: 3, cutterMaterial: 'Carbide', spindleRpm: 3000, feedMmPerMin: 800, plungeFeedMmPerMin: 200, stepdownMm: 5.0, stepoverPct: 40},
-    {id: 'alu-face-50', category: 'facemill', diameterMm: 50, flutes: 4, cutterMaterial: 'Carbide', spindleRpm: 1500, feedMmPerMin: 600, plungeFeedMmPerMin: 150, stepdownMm: 1.5, stepoverPct: 65},
-    {id: 'alu-drill-14', category: 'drill', diameterMm: 6.35, flutes: 2, cutterMaterial: 'HSS', spindleRpm: 2500, feedMmPerMin: 180, plungeFeedMmPerMin: 180, stepdownMm: 3.0, stepoverPct: 100},
-    {id: 'alu-ch-14', category: 'chamfer', diameterMm: 6.35, flutes: 2, cutterMaterial: 'Carbide', spindleRpm: 5000, feedMmPerMin: 500, plungeFeedMmPerMin: 200, stepdownMm: 1.5, stepoverPct: 50},
+    {id: 'alu-em-18', category: 'endmill', diameterMm: 3.175, flutes: 3, cutterMaterial: 'Carbide', spindleRpm: 6000, feedMmPerMin: 600, plungePct: 30, stepdownMm: 2.5, stepoverPct: 40},
+    {id: 'alu-em-14', category: 'endmill', diameterMm: 6.35, flutes: 3, cutterMaterial: 'Carbide', spindleRpm: 5000, feedMmPerMin: 900, plungePct: 28, stepdownMm: 4.0, stepoverPct: 40},
+    {id: 'alu-em-12', category: 'endmill', diameterMm: 12.7, flutes: 3, cutterMaterial: 'Carbide', spindleRpm: 3000, feedMmPerMin: 800, plungePct: 25, stepdownMm: 5.0, stepoverPct: 40},
+    {id: 'alu-face-50', category: 'facemill', diameterMm: 50, flutes: 4, cutterMaterial: 'Carbide', spindleRpm: 1500, feedMmPerMin: 600, plungePct: 25, stepdownMm: 1.5, stepoverPct: 65},
+    {id: 'alu-drill-14', category: 'drill', diameterMm: 6.35, flutes: 2, cutterMaterial: 'HSS', spindleRpm: 2500, feedMmPerMin: 180, plungePct: 100, stepdownMm: 3.0, stepoverPct: 100},
+    {id: 'alu-ch-14', category: 'chamfer', diameterMm: 6.35, flutes: 2, cutterMaterial: 'Carbide', spindleRpm: 5000, feedMmPerMin: 500, plungePct: 40, stepdownMm: 1.5, stepoverPct: 50},
   ];
 }
 
@@ -192,17 +221,16 @@ export function scaleReferenceCuts(
   const minRpm = limits?.minRpm ?? 100;
   const maxRpm = limits?.maxRpm ?? 24000;
   const maxFeed = limits?.maxFeedMmPerMin ?? 10000;
+  // The plunge % of feed carries over unchanged, so the plunge feed scales with the feed.
   return sourceCuts.map((c, idx) => {
     const rpm = clamp(Math.max(100, roundTo(c.spindleRpm * scales.rpmScale, 50)), minRpm, maxRpm);
     const feed = clamp(Math.max(10, roundTo(c.feedMmPerMin * scales.feedScale, 10)), 10, maxFeed);
-    const plunge = clamp(Math.max(10, roundTo(c.plungeFeedMmPerMin * scales.feedScale, 10)), 10, feed);
     const stepdown = Math.max(0.1, roundDecimals(c.stepdownMm * scales.stepdownScale, 2));
     return {
       ...c,
       id: `${idPrefix}-${idx + 1}`,
       spindleRpm: rpm,
       feedMmPerMin: feed,
-      plungeFeedMmPerMin: plunge,
       stepdownMm: stepdown,
     };
   });
@@ -257,12 +285,12 @@ export function defaultMachineCuttingProfile(): MachineCuttingProfile {
     feedScale: 0.34,
     stepdownScale: 0.38,
     cuts: [
-      {id: 'stl-em-18', category: 'endmill', diameterMm: 3.175, flutes: 4, cutterMaterial: 'Carbide', spindleRpm: 3500, feedMmPerMin: 220, plungeFeedMmPerMin: 70, stepdownMm: 1.0, stepoverPct: 35},
-      {id: 'stl-em-14', category: 'endmill', diameterMm: 6.35, flutes: 4, cutterMaterial: 'Carbide', spindleRpm: 2500, feedMmPerMin: 300, plungeFeedMmPerMin: 90, stepdownMm: 1.5, stepoverPct: 35},
-      {id: 'stl-em-12', category: 'endmill', diameterMm: 12.7, flutes: 4, cutterMaterial: 'Carbide', spindleRpm: 1400, feedMmPerMin: 280, plungeFeedMmPerMin: 80, stepdownMm: 2.0, stepoverPct: 35},
-      {id: 'stl-face-50', category: 'facemill', diameterMm: 50, flutes: 4, cutterMaterial: 'Carbide', spindleRpm: 700, feedMmPerMin: 240, plungeFeedMmPerMin: 60, stepdownMm: 0.8, stepoverPct: 65},
-      {id: 'stl-drill-14', category: 'drill', diameterMm: 6.35, flutes: 2, cutterMaterial: 'HSS', spindleRpm: 1100, feedMmPerMin: 75, plungeFeedMmPerMin: 75, stepdownMm: 2.0, stepoverPct: 100},
-      {id: 'stl-ch-14', category: 'chamfer', diameterMm: 6.35, flutes: 2, cutterMaterial: 'Carbide', spindleRpm: 2500, feedMmPerMin: 220, plungeFeedMmPerMin: 80, stepdownMm: 1.0, stepoverPct: 50},
+      {id: 'stl-em-18', category: 'endmill', diameterMm: 3.175, flutes: 4, cutterMaterial: 'Carbide', spindleRpm: 3500, feedMmPerMin: 220, plungePct: 32, stepdownMm: 1.0, stepoverPct: 35},
+      {id: 'stl-em-14', category: 'endmill', diameterMm: 6.35, flutes: 4, cutterMaterial: 'Carbide', spindleRpm: 2500, feedMmPerMin: 300, plungePct: 30, stepdownMm: 1.5, stepoverPct: 35},
+      {id: 'stl-em-12', category: 'endmill', diameterMm: 12.7, flutes: 4, cutterMaterial: 'Carbide', spindleRpm: 1400, feedMmPerMin: 280, plungePct: 29, stepdownMm: 2.0, stepoverPct: 35},
+      {id: 'stl-face-50', category: 'facemill', diameterMm: 50, flutes: 4, cutterMaterial: 'Carbide', spindleRpm: 700, feedMmPerMin: 240, plungePct: 25, stepdownMm: 0.8, stepoverPct: 65},
+      {id: 'stl-drill-14', category: 'drill', diameterMm: 6.35, flutes: 2, cutterMaterial: 'HSS', spindleRpm: 1100, feedMmPerMin: 75, plungePct: 100, stepdownMm: 2.0, stepoverPct: 100},
+      {id: 'stl-ch-14', category: 'chamfer', diameterMm: 6.35, flutes: 2, cutterMaterial: 'Carbide', spindleRpm: 2500, feedMmPerMin: 220, plungePct: 36, stepdownMm: 1.0, stepoverPct: 50},
     ],
   };
   return {
@@ -282,16 +310,23 @@ export function sanitizeReferenceCut(raw: unknown, fallbackId: string): Referenc
   const pos = (v: unknown, max: number) => (typeof v == 'number' && Number.isFinite(v) && v > 0 && v <= max ? v : undefined);
   const diameterMm = pos(r.diameterMm, 500);
   const spindleRpm = pos(r.spindleRpm, 100000);
-  const feedMmPerMin = pos(r.feedMmPerMin, 50000);
+  let feedMmPerMin = pos(r.feedMmPerMin, 50000);
   const stepdownMm = pos(r.stepdownMm, 500);
   if (diameterMm == undefined || spindleRpm == undefined || feedMmPerMin == undefined || stepdownMm == undefined) {
     return undefined;
   }
-  const plungeFeedMmPerMin = pos(r.plungeFeedMmPerMin, 50000) ?? Math.max(10, Math.round(feedMmPerMin * 0.35));
+  // Plunge is stored as an integer % of feed. Legacy cuts store an absolute `plungeFeedMmPerMin`
+  // instead; a legacy drill plunged (drilled) at that plunge feed, so it becomes the drill's feed.
+  let plungePct = pos(r.plungePct, 100) != undefined ? clamp(Math.round(r.plungePct as number), 1, 100) : undefined;
+  const legacyPlunge = pos(r.plungeFeedMmPerMin, 50000);
+  if (plungePct == undefined && legacyPlunge != undefined) {
+    if (category == 'drill') feedMmPerMin = legacyPlunge;
+    plungePct = clamp(Math.round((legacyPlunge / feedMmPerMin) * 100), 1, 100);
+  }
   const flutes = typeof r.flutes == 'number' && Number.isInteger(r.flutes) && r.flutes >= 1 && r.flutes <= 32
       ? r.flutes
       : defaultFlutesForCategory(category);
-  const stepoverPct = pos(r.stepoverPct, 100) ?? (category == 'facemill' ? 65 : category == 'drill' ? 100 : 40);
+  const stepoverPct = pos(r.stepoverPct, 100) ?? defaultStepoverPct(category);
   const cutterMaterial = typeof r.cutterMaterial == 'string' && r.cutterMaterial.trim()
       ? r.cutterMaterial.trim().slice(0, 24)
       : 'Carbide';
@@ -304,7 +339,7 @@ export function sanitizeReferenceCut(raw: unknown, fallbackId: string): Referenc
     cutterMaterial,
     spindleRpm,
     feedMmPerMin,
-    plungeFeedMmPerMin,
+    plungePct: plungePct ?? defaultPlungePct(category),
     stepdownMm,
     stepoverPct,
   };
@@ -414,10 +449,15 @@ export function resolveMaterialPreset(
   return {preset: materials[0], label: materials[0].name, scale: {rpm: 1, feed: 1, doc: 1}};
 }
 
+/** Plunge feed / feed of a reference cut: its plunge %, or 1 for a drill (its feed is its Z feed). */
+function refPlungeRatio(ref: ReferenceCut): number {
+  return ref.category == 'drill' ? 1 : clamp(ref.plungePct, 1, 100) / 100;
+}
+
 function refInvariants(ref: ReferenceCut) {
   const vc = (Math.PI * ref.diameterMm * ref.spindleRpm) / 1000;
   const fz = ref.feedMmPerMin / Math.max(1, ref.spindleRpm * ref.flutes);
-  const plungeRatio = ref.plungeFeedMmPerMin / Math.max(1, ref.feedMmPerMin);
+  const plungeRatio = refPlungeRatio(ref);
   const docRatio = ref.stepdownMm / Math.max(0.1, ref.diameterMm);
   const cf = cutterFactor(ref.cutterMaterial);
   return {vc, fz, plungeRatio, docRatio, stepoverPct: ref.stepoverPct, cf};
@@ -491,7 +531,7 @@ export function suggestFeedsSpeeds(profile: MachineCuttingProfile, req: FeedsSpe
     if (sameParams) {
       baseRpm = exactRef.spindleRpm;
       baseFeed = exactRef.feedMmPerMin;
-      basePlunge = exactRef.plungeFeedMmPerMin;
+      basePlunge = baseFeed * refPlungeRatio(exactRef);
       baseStepdown = exactRef.stepdownMm;
       baseStepover = exactRef.stepoverPct;
       interpolated = false;
@@ -499,7 +539,7 @@ export function suggestFeedsSpeeds(profile: MachineCuttingProfile, req: FeedsSpe
       baseRpm = exactRef.spindleRpm * extraScale.rpm * vcMul;
       const rpmRatio = clamp(baseRpm, minRpm, maxRpm) / Math.max(1, exactRef.spindleRpm);
       baseFeed = exactRef.feedMmPerMin * rpmRatio * (flutes / exactRef.flutes) * fzMul * (extraScale.feed / Math.max(0.05, extraScale.rpm));
-      basePlunge = baseFeed * (exactRef.plungeFeedMmPerMin / Math.max(1, exactRef.feedMmPerMin));
+      basePlunge = baseFeed * refPlungeRatio(exactRef);
       baseStepdown = exactRef.stepdownMm * extraScale.doc;
       baseStepover = exactRef.stepoverPct;
     }
@@ -558,6 +598,8 @@ export function suggestFeedsSpeeds(profile: MachineCuttingProfile, req: FeedsSpe
 
   // Operation-type refinements (only when an explicit opType is requested)
   const isWoodruff = (req.tool.type ?? '').trim().toUpperCase() == 'WOODRUFF';
+  // A drill feeds only in Z (any drill-category tool, or a drilling op with another tool).
+  const feedsOnlyInZ = category == 'drill' || op == 'drill' || op == 'spot_drill' || op == 'ream';
   if (op == 'adaptive') {
     baseStepdown = Math.min(baseStepdown * 1.5, dia * 2);
     baseStepover = Math.min(baseStepover, 18);
@@ -571,8 +613,6 @@ export function suggestFeedsSpeeds(profile: MachineCuttingProfile, req: FeedsSpe
     baseStepdown *= 1.2;
   } else if (op == 'surface_3d') {
     baseStepover = Math.min(baseStepover, 15);
-  } else if (op == 'drill' || op == 'spot_drill' || op == 'ream') {
-    baseFeed = basePlunge;
   }
   if (isWoodruff) {
     baseFeed *= 0.7;
@@ -586,13 +626,15 @@ export function suggestFeedsSpeeds(profile: MachineCuttingProfile, req: FeedsSpe
     baseStepdown = Math.min(baseStepdown, req.tool.fluteLengthMm * (op == 'adaptive' ? 0.9 : 1.0));
   }
 
-  const spindleRpm = interpolated || op ? clamp(Math.max(100, roundTo(baseRpm, 50)), minRpm, maxRpm) : clamp(Math.round(baseRpm), minRpm, maxRpm);
-  const feedMmPerMin = interpolated || op ? clamp(Math.max(10, roundTo(baseFeed, 10)), 10, maxFeed) : clamp(Math.round(baseFeed), 10, maxFeed);
-  const plungeFeedMmPerMin = interpolated || op
-      ? clamp(Math.max(10, roundTo(basePlunge, 10)), 10, feedMmPerMin)
-      : clamp(Math.round(basePlunge), 10, feedMmPerMin);
+  const coarse = interpolated || op != '';
+  const roundFeed = (v: number) => (coarse ? Math.max(10, roundTo(v, 10)) : Math.round(v));
+  const spindleRpm = coarse ? clamp(Math.max(100, roundTo(baseRpm, 50)), minRpm, maxRpm) : clamp(Math.round(baseRpm), minRpm, maxRpm);
+  const cutFeed = clamp(roundFeed(baseFeed), 10, maxFeed);
+  // A drill's feed is its plunge (Z) feed: the drill cuts' feed (plunge ratio 1), or another tool's plunge.
+  const plungeFeedMmPerMin = clamp(roundFeed(basePlunge), 10, feedsOnlyInZ ? maxFeed : cutFeed);
+  const feedMmPerMin = feedsOnlyInZ ? plungeFeedMmPerMin : cutFeed;
   const stepdownMm = Math.max(0.1, roundDecimals(baseStepdown, 2));
-  const stepoverPct = clamp(Math.round(baseStepover), 1, 100);
+  const stepoverPct = feedsOnlyInZ ? 100 : clamp(Math.round(baseStepover), 1, 100);
   const isDrillOp = op == 'drill' || op == 'spot_drill' || category == 'drill';
 
   return {
