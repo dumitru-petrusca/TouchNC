@@ -293,7 +293,8 @@ function snapshot(): ToolSnapshot {
   return {
     tools: tools.slice(1).map(t => ({...t})),
     saved: Object.fromEntries([...savedParams].map(([n, rec]) => [n, {...rec}])),
-    holders: getToolHolders(),
+    // Library (insertion) order is what gets persisted; only the UI-facing list is sorted.
+    holders: [...holderLibrary.values()].map(cloneHolder),
     holderLibrary: true,
   };
 }
@@ -603,8 +604,11 @@ export function validateToolStickout(
 // ---- Tool holder library store ([R258], [R259])
 
 /** Returns clones of every holder in the library, in library order ([R258], [R286]). */
+/** All library holders, sorted alphabetically by name (natural, case-insensitive), as clones. */
 export function getToolHolders(): ToolHolder[] {
-  return [...holderLibrary.values()].map(cloneHolder);
+  return [...holderLibrary.values()]
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true, sensitivity: 'base'}))
+    .map(cloneHolder);
 }
 
 /** Returns a clone of the library holder with the given ID, or undefined (treated as no holder). */

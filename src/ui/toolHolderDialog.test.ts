@@ -105,7 +105,8 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     await saveToolHolder({id: 'mine', name: 'Mine', segments: [{heightMm: 20, bottomDiameterMm: 30, topDiameterMm: 30}]});
     openToolHolderDialog('er16');
     const rows = () => [...dlg().querySelectorAll<HTMLButtonElement>('#tool-holders-list button[data-holder-id]')];
-    expect(rows().map(r => r.dataset.holderId)).toEqual([...DEFAULT_HOLDERS.map(h => h.id), 'mine']);
+    expect(rows().map(r => r.dataset.holderId)).toEqual(getToolHolders().map(h => h.id));
+    expect([...rows().map(r => r.dataset.holderId)].sort()).toEqual([...DEFAULT_HOLDERS.map(h => h.id), 'mine'].sort());
     expect(dlg().querySelector('#tool-holders-list')!.textContent).not.toMatch(/Predefined|Custom|Standard/);
     for (const row of rows()) {
       row.click();

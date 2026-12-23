@@ -291,6 +291,19 @@ describe('tool table cache ([R223])', () => {
     expect(reloadTools().tools[1].name).toBe('--');
   });
 
+  test('[R259] [U89] getToolHolders lists holders alphabetically by name (natural, case-insensitive)', async () => {
+    processTools('[TOOLS:1,6.35mm flat,0]');
+    const seg = [{heightMm: 20, bottomDiameterMm: 20, topDiameterMm: 20, finish: 'steel' as const}];
+    await saveToolHolder({id: 'zz', name: 'aa holder 10', segments: seg});
+    await saveToolHolder({id: 'yy', name: 'AA holder 9', segments: seg});
+    const names = getToolHolders().map(h => h.name);
+    const sorted = [...names].sort((a, b) => a.localeCompare(b, undefined, {numeric: true, sensitivity: 'base'}));
+    expect(names).toEqual(sorted);
+    expect(names.indexOf('AA holder 9')).toBeLessThan(names.indexOf('aa holder 10'));
+    await deleteToolHolder('zz');
+    await deleteToolHolder('yy');
+  });
+
   test('[E210] [R258] [R223] holders persist in tools.json and localStorage cache', async () => {
     processTools('[TOOLS:1,6.35mm flat,0]');
     (writeFile as jest.Mock).mockClear();
@@ -328,26 +341,26 @@ describe('tool table cache ([R223])', () => {
 
     (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify({version: 1, tools: {}}));
     await loadToolParams();
-    expect(getToolHolders().map(h => h.id)).toEqual(DEFAULT_HOLDERS.map(h => h.id));
+    expect(getToolHolders().map(h => h.id).sort()).toEqual(DEFAULT_HOLDERS.map(h => h.id).sort());
   });
 
   test('[E256] [R286] a never-saved library is seeded with the defaults; legacy custom holders follow them', async () => {
     const tts = {id: 'tts', name: 'TTS', segments: [{heightMm: 25, bottomDiameterMm: 25, topDiameterMm: 25}]};
     (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify({version: 1, tools: {}, holders: [tts]}));
     await loadToolParams();
-    expect(getToolHolders().map(h => h.id)).toEqual([...DEFAULT_HOLDERS.map(h => h.id), 'tts']);
+    expect(getToolHolders().map(h => h.id).sort()).toEqual([...DEFAULT_HOLDERS.map(h => h.id), 'tts'].sort());
     expect(getToolHolder('er16')).toEqual(getDefaultHolder('er16'));
 
     // A missing tools.json (404) seeds the defaults too
     (sendHttpRequest as jest.Mock).mockRejectedValueOnce({status: 404});
     await loadToolParams();
-    expect(getToolHolders().map(h => h.id)).toEqual(DEFAULT_HOLDERS.map(h => h.id));
+    expect(getToolHolders().map(h => h.id).sort()).toEqual(DEFAULT_HOLDERS.map(h => h.id).sort());
 
     // A cache written before [R286] (custom holders only, no holderLibrary flag) is seeded on restore
     localStorage.setItem('touchnc.tools.cache', JSON.stringify({
       tools: tools.slice(1).map(t => ({number: t.number, name: t.name, offset: t.offset})), saved: {}, holders: [tts],
     }));
-    expect(reloadTools().getToolHolders().map(h => h.id)).toEqual([...DEFAULT_HOLDERS.map(h => h.id), 'tts']);
+    expect(reloadTools().getToolHolders().map(h => h.id).sort()).toEqual([...DEFAULT_HOLDERS.map(h => h.id), 'tts'].sort());
   });
 
   test('[E256] [R286] deleted defaults never return; an edited default persists', async () => {

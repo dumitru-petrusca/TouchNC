@@ -140,7 +140,8 @@
   placeholder for empty slots, updating immediately on tool selection, geometry, or holder edits,
   and degrading cleanly without WebGL. [U70] edits `Stickout` and `Holder` (one flat list of library
   holders) and opens [U89]: one flat holder list (no predefined/custom sections or read-only
-  holders) to create, duplicate, rename and delete any holder, choose its spindle flange ([R287]),
+  holders; both lists sorted alphabetically by name, natural and case-insensitive) to create,
+  duplicate, rename and delete any holder, choose its spindle flange ([R287]),
   and edit body segments via a side-by-side interactive 3D revolved preview (rendering the selected
   tool's actual cutter shape, dimensions and stickout mounted in the holder, with orbit/zoom,
   click-to-select segments, cyan highlight, preserved camera during edits, and a clickable 2D SVG
