@@ -72,6 +72,6 @@ test('[C9] [R285] [R289] Electron runs the persistent phone receiver only for th
   expect(receiver).not.toMatch(/require\('fs'\)/);
   const fsCalls = [...receiver.matchAll(/fsp\.(\w+)\(([^,)]*)/g)].map(m => `${m[1]}:${m[2]}`);
   expect(fsCalls).toEqual(['readFile:statePath', 'mkdir:dir', 'writeFile:tmp', 'rename:tmp', 'rm:tmp']);
-  expect([...receiver.matchAll(/run\('([^']+)'/g)].map(m => m[1])).toEqual(['/usr/sbin/scutil']);
+  expect([...receiver.matchAll(/run\('([^']+)'/g)].map(m => m[1])).toEqual(['/usr/bin/defaults', '/usr/sbin/scutil']);
   expect([...receiver.matchAll(/execFile\(/g)]).toHaveLength(1);
 });

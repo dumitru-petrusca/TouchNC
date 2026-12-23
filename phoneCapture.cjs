@@ -60,6 +60,8 @@ function normalizeLocalName(raw) {
 /**
  * The Mac's Bonjour name (`scutil --get LocalHostName` + `.local`) so the link survives DHCP
  * address changes; elsewhere, or if scutil fails, `os.hostname()` normalized to `.local`.
+ * '' when macOS doesn't advertise it (managed Macs with mDNSResponder
+ * `NoMulticastAdvertisements = 1`): other devices can't resolve the name, so the LAN IP is used.
  */
 async function resolveLocalHostName({
   platform = process.platform,
@@ -69,6 +71,13 @@ async function resolveLocalHostName({
   hostname = () => os.hostname(),
 } = {}) {
   if (platform === 'darwin') {
+    try {
+      const flag = await run('/usr/bin/defaults',
+          ['read', '/Library/Preferences/com.apple.mDNSResponder', 'NoMulticastAdvertisements']);
+      if (String(flag).trim() === '1') return '';
+    } catch {
+      // key absent: Bonjour advertisements are on
+    }
     try {
       const name = normalizeLocalName(await run('/usr/sbin/scutil', ['--get', 'LocalHostName']));
       if (name) return name;

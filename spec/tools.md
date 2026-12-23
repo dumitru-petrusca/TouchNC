@@ -248,7 +248,9 @@
 - [R285] Holder photo from a phone: in the Electron app only (absent in a browser),
   `#tool-holder-from-phone` (`Phone`, next to `Photo`) in [U89] starts the persistent LAN receiver
   [C9] and toggles `#tool-holder-phone-panel`, a borderless overlay over the dialog body ([P10])
-  with the primary receiver URL (`http://<Bonjour name>.local:<port>/c/<token>`) as a QR code (byte
+  with the primary receiver URL (`http://<Bonjour name>.local:<port>/c/<token>`, or the LAN IP URL
+  when macOS doesn't advertise the name, i.e. mDNSResponder `NoMulticastAdvertisements = 1` on
+  managed Macs) as a QR code (byte
   mode, EC level `M`, versions 1–10, black on white with a 4-module quiet zone), that URL and the LAN
   IP fallback URL (`#tool-holder-phone-ip`, hidden when none) in small text, the hint and status of
   [M67], and two plain buttons: `New link` (`#tool-holder-phone-new-link`, a new token; the old URL

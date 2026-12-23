@@ -103,7 +103,10 @@ describe('[C9] [R285] phone capture receiver (phoneCapture.cjs)', () => {
   });
 
   test('[E262] [R289] [C9] the Bonjour name comes from scutil LocalHostName, else os.hostname() normalized to .local', async () => {
-    const run = jest.fn(async () => 'Petrus-Mac\n');
+    const run = jest.fn(async (cmd: string) => {
+      if (cmd == '/usr/bin/defaults') throw new Error('key absent');
+      return 'Petrus-Mac\n';
+    });
     expect(await resolveLocalHostName({platform: 'darwin', run, hostname: () => 'ignored'})).toBe('Petrus-Mac.local');
     expect(run).toHaveBeenCalledWith('/usr/sbin/scutil', ['--get', 'LocalHostName']);
     const failing = jest.fn(async () => {
@@ -111,9 +114,19 @@ describe('[C9] [R285] phone capture receiver (phoneCapture.cjs)', () => {
     });
     expect(await resolveLocalHostName({platform: 'darwin', run: failing, hostname: () => 'petrus-mac.lan'})).toBe('petrus-mac.local');
     expect(await resolveLocalHostName({platform: 'linux', run, hostname: () => 'box.example.com'})).toBe('box.local');
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledTimes(2);
     expect(normalizeLocalName('My Mac.local.')).toBe('My-Mac.local');
     expect(normalizeLocalName('  ')).toBe('');
+  });
+
+  test('[R289] [C9] no Bonjour name when macOS NoMulticastAdvertisements is set, so the QR uses the LAN IP', async () => {
+    const run = jest.fn(async (cmd: string) => (cmd == '/usr/bin/defaults' ? '1\n' : 'Petrus-Mac\n'));
+    expect(await resolveLocalHostName({platform: 'darwin', run, hostname: () => 'petrus-mac'})).toBe('');
+    expect(run).not.toHaveBeenCalledWith('/usr/sbin/scutil', expect.anything());
+    const {service} = setup({localHostName: async () => ''});
+    const {res, port, path} = await started(service);
+    expect(res.url).toBe(`http://192.168.1.23:${port}${path}`);
+    await service.shutdown?.();
   });
 
   test('[E252] [E262] [R289] [C9] start serves the mobile page at http://<name>.local:<port>/c/<token> with the LAN IP URLs as fallback', async () => {
