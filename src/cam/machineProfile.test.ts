@@ -85,4 +85,17 @@ describe('machineProfile ([R270])', () => {
     expect(getMachineProfile().spindlePowerW).toBe(1500);
     expect(getMachineProfile().maxFeedMmPerMin).toBe(2000);
   });
+
+  test('[R270] machine-wide tool set edits save to machine.json and localStorage and reload; absent toolSet stays absent', async () => {
+    expect(getMachineProfile().toolSet).toBeUndefined();
+    const p = getMachineProfile();
+    p.toolSet = [{presetId: 'endmill-1-4', category: 'endmill', diameterMm: 6, flutes: 2, cutterMaterial: 'HSS'}];
+    await saveMachineProfile(p);
+    expect(writeFile).toHaveBeenCalledWith(MACHINE_PROFILE_FILE_NAME, expect.stringContaining('"presetId": "endmill-1-4"'));
+    expect(localStorage.getItem('touchnc.machine.profile')).toContain('"toolSet"');
+    expect(getMachineProfile().toolSet).toEqual(p.toolSet);
+
+    (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify({...p, toolSet: undefined}));
+    expect((await loadMachineProfile()).toolSet).toBeUndefined();
+  });
 });

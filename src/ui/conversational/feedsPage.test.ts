@@ -101,14 +101,14 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     expect(initialRows.every(r => r.dataset.rowMode == 'auto')).toBe(true);
     expect(getMachineProfile().materials[0].cuts).toEqual([]);
 
-    // Every cell on an auto row is read-only/disabled and has an Override button
+    // On auto rows the tool definition cells are editable (machine-wide tool set); computed cells stay read-only
     for (const preset of DEFAULT_TOOL_PRESETS) {
       const tr = presetRow(page, preset.id);
       const expected = autoComputeCut(getMachineProfile(), 'Aluminum (6061)', preset);
-      expect((tr.querySelector('[data-field="category"]') as HTMLSelectElement).disabled).toBe(true);
-      expect((tr.querySelector('[data-field="cutterMaterial"]') as HTMLSelectElement).disabled).toBe(true);
-      expect(presetCell(page, preset.id, 'diameter').disabled).toBe(true);
-      expect(presetCell(page, preset.id, 'flutes').disabled).toBe(true);
+      expect((tr.querySelector('[data-field="category"]') as HTMLSelectElement).disabled).toBe(false);
+      expect((tr.querySelector('[data-field="cutterMaterial"]') as HTMLSelectElement).disabled).toBe(false);
+      expect(presetCell(page, preset.id, 'diameter').disabled).toBe(false);
+      expect(presetCell(page, preset.id, 'flutes').disabled).toBe(false);
       expect(presetCell(page, preset.id, 'feed').disabled).toBe(true);
       expect(presetCell(page, preset.id, 'rpm').disabled).toBe(true);
       expect(presetCell(page, preset.id, 'rpm').textContent).toBe(String(expected.spindleRpm));
@@ -311,6 +311,8 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     expect((page.querySelector('#cam-machine-add-material') as HTMLButtonElement).disabled).toBe(true);
     expect((page.querySelector('#cam-machine-add-cut') as HTMLButtonElement).disabled).toBe(true);
     expect((presetRow(page, 'endmill-1-4').querySelector('button[data-action="override"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(presetCell(page, 'endmill-1-4', 'diameter').disabled).toBe(true);
+    expect((presetRow(page, 'endmill-1-4').querySelector('[data-field="category"]') as HTMLSelectElement).disabled).toBe(true);
 
     (isOffline as jest.Mock).mockReturnValue(true);
     connectionChannel.sendEvent(false);
@@ -385,6 +387,117 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     expect(cell(page, 'cut-1', 'plungePct').disabled).toBe(false);
     expect(cell(page, 'cut-1', 'plungePct').textContent).toBe('30');
     expect(cell(page, 'cut-1', 'stepover').disabled).toBe(false);
+  });
+
+  test('[E230] [R270] [P10] editing Tool/Ø/FL/Cutter on an auto row updates the machine-wide tool set, stays auto, recomputes live, shows in every material; Override snapshots it, Auto reverts to it', async () => {
+    const page = feedsPanel();
+    document.body.appendChild(page);
+    const sel = (presetId: string, field: string) =>
+      presetRow(page, presetId).querySelector(`select[data-field="${field}"]`) as HTMLSelectElement;
+    const choose = (presetId: string, field: string, value: string) => {
+      const s = sel(presetId, field);
+      s.value = value;
+      s.dispatchEvent(new Event('change'));
+    };
+    const toolOf = (presetId: string) => getMachineProfile().toolSet?.find(e => e.presetId == presetId);
+
+    // Ø via Numpad (FLOAT) -> persisted machine-wide, row stays auto, computed cells recomputed
+    presetCell(page, 'endmill-1-4', 'diameter').click();
+    expect(lastNumpad()[0]).toBe(NumpadType.FLOAT);
+    expect(lastNumpad()[1]()).toBe('6.35');
+    lastNumpad()[2]('8');
+    await flush();
+    expect(toolOf('endmill-1-4')).toEqual({presetId: 'endmill-1-4', category: 'endmill', diameterMm: 8, flutes: 3, cutterMaterial: 'Carbide'});
+    expect(getMachineProfile().materials.every(m => m.cuts.length == 0)).toBe(true);
+    expect(presetRow(page, 'endmill-1-4').dataset.rowMode).toBe('auto');
+    expect(presetCell(page, 'endmill-1-4', 'diameter').textContent).toBe('8');
+    let expected = autoComputeCut(getMachineProfile(), 'Aluminum (6061)', {category: 'endmill', diameterMm: 8, flutes: 3, cutterMaterial: 'Carbide'});
+    expect(presetCell(page, 'endmill-1-4', 'rpm').textContent).toBe(String(expected.spindleRpm));
+    expect(presetCell(page, 'endmill-1-4', 'feed').textContent).toBe(String(expected.feedMmPerMin));
+    expect(presetCell(page, 'endmill-1-4', 'rpm').disabled).toBe(true);
+    expect(writeFile).toHaveBeenCalledWith(MACHINE_PROFILE_FILE_NAME, expect.stringContaining('"toolSet"'));
+
+    // Out-of-range Ø / FL are rejected
+    presetCell(page, 'endmill-1-4', 'diameter').click();
+    lastNumpad()[2]('0');
+    presetCell(page, 'endmill-1-4', 'flutes').click();
+    lastNumpad()[2]('40');
+    await flush();
+    expect(toolOf('endmill-1-4')!.diameterMm).toBe(8);
+    expect(toolOf('endmill-1-4')!.flutes).toBe(3);
+
+    // FL (INTEGER) and Cutter -> recomputed
+    presetCell(page, 'endmill-1-4', 'flutes').click();
+    expect(lastNumpad()[0]).toBe(NumpadType.INTEGER);
+    lastNumpad()[2]('2');
+    choose('endmill-1-4', 'cutterMaterial', 'HSS');
+    await flush();
+    expect(toolOf('endmill-1-4')).toEqual({presetId: 'endmill-1-4', category: 'endmill', diameterMm: 8, flutes: 2, cutterMaterial: 'HSS'});
+    expected = autoComputeCut(getMachineProfile(), 'Aluminum (6061)', {category: 'endmill', diameterMm: 8, flutes: 2, cutterMaterial: 'HSS'});
+    expect(presetCell(page, 'endmill-1-4', 'rpm').textContent).toBe(String(expected.spindleRpm));
+    expect(presetCell(page, 'endmill-1-4', 'feed').textContent).toBe(String(expected.feedMmPerMin));
+
+    // Category: suitable geometry is kept (8 mm 2FL endmill -> chamfer), unsuitable gets defaults (-> face mill)
+    choose('endmill-1-4', 'category', 'chamfer');
+    await flush();
+    expect(toolOf('endmill-1-4')).toEqual({presetId: 'endmill-1-4', category: 'chamfer', diameterMm: 8, flutes: 2, cutterMaterial: 'HSS'});
+    expect(presetRow(page, 'endmill-1-4').dataset.rowMode).toBe('auto');
+    choose('endmill-1-8', 'category', 'facemill');
+    await flush();
+    expect(toolOf('endmill-1-8')).toEqual({presetId: 'endmill-1-8', category: 'facemill', diameterMm: 50, flutes: 4, cutterMaterial: 'Carbide'});
+    expect(presetRow(page, 'endmill-1-8').dataset.category).toBe('facemill');
+    // Switching a row to Drill shows drill layout while staying auto
+    choose('endmill-3-8', 'category', 'drill');
+    await flush();
+    expect(presetRow(page, 'endmill-3-8').dataset.rowMode).toBe('auto');
+    expect(presetCell(page, 'endmill-3-8', 'plungePct').textContent).toBe('\u2014');
+    expect(presetCell(page, 'endmill-3-8', 'stepdown').textContent).toMatch(/^Peck /);
+    expect(getMachineProfile().materials.every(m => m.cuts.length == 0)).toBe(true);
+
+    // The edit shows in every material (machine-wide)
+    (page.querySelector('#cam-machine-materials button[data-material-id="mild-steel"]') as HTMLButtonElement).click();
+    expect(presetCell(page, 'endmill-1-4', 'diameter').textContent).toBe('8');
+    expect(sel('endmill-1-4', 'category').value).toBe('chamfer');
+    expect(sel('endmill-1-4', 'cutterMaterial').value).toBe('HSS');
+    const steel = autoComputeCut(getMachineProfile(), 'Mild Steel (1018)', {category: 'chamfer', diameterMm: 8, flutes: 2, cutterMaterial: 'HSS'});
+    expect(presetCell(page, 'endmill-1-4', 'rpm').textContent).toBe(String(steel.spindleRpm));
+
+    // Inch mode shows Ø in inches and Numpad commits inches
+    processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T1 F0 S0]');
+    expect(presetCell(page, 'endmill-1-4', 'diameter').textContent).toBe(String(+(8 / 25.4).toFixed(4)));
+    presetCell(page, 'endmill-1-2', 'diameter').click();
+    lastNumpad()[2]('0.75');
+    await flush();
+    expect(toolOf('endmill-1-2')!.diameterMm).toBeCloseTo(19.05, 6);
+    presetCell(page, 'endmill-1-2', 'diameter').click();
+    lastNumpad()[2]('0.5');
+    await flush();
+    expect(toolOf('endmill-1-2')).toBeUndefined(); // 0.5" == built-in 12.7 mm: no edit stored
+    processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
+
+    // Override snapshots the edited tool + current computed values; editing it changes only the override
+    (presetRow(page, 'endmill-1-4').querySelector('button[data-action="override"]') as HTMLButtonElement).click();
+    await flush();
+    const steelCuts = () => getMachineProfile().materials.find(m => m.id == 'mild-steel')!.cuts;
+    expect(steelCuts()).toHaveLength(1);
+    expect(steelCuts()[0]).toMatchObject({
+      presetId: 'endmill-1-4', category: 'chamfer', diameterMm: 8, flutes: 2, cutterMaterial: 'HSS',
+      spindleRpm: steel.spindleRpm, feedMmPerMin: steel.feedMmPerMin,
+    });
+    expect(presetRow(page, 'endmill-1-4').dataset.rowMode).toBe('override');
+    presetCell(page, 'endmill-1-4', 'diameter').click();
+    lastNumpad()[2]('9');
+    await flush();
+    expect(steelCuts()[0].diameterMm).toBe(9);
+    expect(toolOf('endmill-1-4')!.diameterMm).toBe(8);
+
+    // Auto removes the override and shows the machine-wide tool again
+    (presetRow(page, 'endmill-1-4').querySelector('button[data-action="revert"]') as HTMLButtonElement).click();
+    await flush();
+    expect(steelCuts()).toEqual([]);
+    expect(presetRow(page, 'endmill-1-4').dataset.rowMode).toBe('auto');
+    expect(presetCell(page, 'endmill-1-4', 'diameter').textContent).toBe('8');
+    expect(presetCell(page, 'endmill-1-4', 'rpm').textContent).toBe(String(steel.spindleRpm));
   });
 
   test('[E230] [R270] legacy machine.json cuts with an absolute plunge show their Plunge % of feed; a legacy drill shows its plunge as Feed', () => {

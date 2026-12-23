@@ -10,9 +10,10 @@ import type {ToolParams} from '../machine/tools';
  *   power law, flute count, cutter material (Carbide/Cobalt/HSS), tool category, and operation
  *   type, and capped to usable spindle power (75% of spindlePowerW) and machine RPM/feed limits.
  * - When the matched material has override cuts in the tool's category, those overrides combine
- *   with the live auto-computed default tool presets (`DEFAULT_TOOL_PRESETS`) for that category
- *   (overridden presets use the user's cut; un-overridden presets use live `autoComputeCut`), plus
- *   any custom overrides, and interpolate/scale from that effective table for WYSIWYG consistency.
+ *   with the live auto-computed machine-wide tool set (`effectiveToolSet`: `DEFAULT_TOOL_PRESETS`
+ *   with the user's `profile.toolSet` edits) for that category (overridden rows use the user's cut;
+ *   un-overridden rows use live `autoComputeCut`), plus any custom overrides, and interpolate/scale
+ *   from that effective table for WYSIWYG consistency.
  * - Each cut stores its plunge as a % of its feed. A drill feeds only in Z: its feed is the down
  *   feed (plunge = feed), stepover does not apply and its stepdown is the peck depth.
  */
@@ -49,6 +50,18 @@ export const DEFAULT_TOOL_PRESETS: readonly DefaultToolPreset[] = [
   {id: 'woodruff-1-2', category: 'woodruff', diameterMm: 12.7, flutes: 4, cutterMaterial: 'Carbide'},
   {id: 'thread-6', category: 'thread', diameterMm: 6, flutes: 3, cutterMaterial: 'Carbide'},
 ];
+
+/**
+ * A machine-wide edit of one `DEFAULT_TOOL_PRESETS` tool definition ([R270]): the user's own tool
+ * replacing that default row's category, diameter, flutes and cutter material for every material.
+ */
+export interface ToolSetEntry {
+  presetId: string;
+  category: ReferenceToolCategory;
+  diameterMm: number;
+  flutes: number;
+  cutterMaterial: string;
+}
 
 export interface ReferenceCut {
   id: string;
@@ -96,6 +109,11 @@ export interface MachineCuttingProfile {
   maxRpm: number;
   /** Maximum cutting feed rate in mm/min. */
   maxFeedMmPerMin: number;
+  /**
+   * Optional machine-wide edits of the default tool rows (shared by all materials, [R270]); absent
+   * or missing entries fall back to `DEFAULT_TOOL_PRESETS`. See `effectiveToolSet()`.
+   */
+  toolSet?: ToolSetEntry[];
   materials: MaterialPreset[];
 }
 
@@ -311,6 +329,129 @@ function defaultFlutesForCategory(cat: ReferenceToolCategory): number {
   return defaultToolSpecForCategory(cat).flutes;
 }
 
+/** Diameter (mm) and flute ranges a tool of each category plausibly has ([R270]). */
+const CATEGORY_TOOL_RANGES: Record<ReferenceToolCategory, { minDia: number; maxDia: number; minFl: number; maxFl: number }> = {
+  endmill: {minDia: 0.2, maxDia: 40, minFl: 1, maxFl: 8},
+  facemill: {minDia: 16, maxDia: 315, minFl: 2, maxFl: 20},
+  drill: {minDia: 0.2, maxDia: 40, minFl: 1, maxFl: 4},
+  chamfer: {minDia: 1, maxDia: 50, minFl: 1, maxFl: 8},
+  woodruff: {minDia: 6, maxDia: 100, minFl: 2, maxFl: 16},
+  thread: {minDia: 1, maxDia: 40, minFl: 1, maxFl: 8},
+};
+
+/** Whether a tool's diameter and flute count suit `category` (see `CATEGORY_TOOL_RANGES`). */
+export function toolGeometrySuitsCategory(
+    category: ReferenceToolCategory,
+    diameterMm: number,
+    flutes: number,
+): boolean {
+  const r = CATEGORY_TOOL_RANGES[category];
+  return diameterMm >= r.minDia && diameterMm <= r.maxDia && flutes >= r.minFl && flutes <= r.maxFl;
+}
+
+const TOOL_SET_MAX_DIA_MM = 500;
+const TOOL_SET_MAX_FLUTES = 32;
+
+/**
+ * The machine-wide tool set ([R270]): every `DEFAULT_TOOL_PRESETS` row in order, with the user's
+ * `profile.toolSet` edits merged over its category, diameter, flutes and cutter material.
+ */
+export function effectiveToolSet(profile: Pick<MachineCuttingProfile, 'toolSet'>): DefaultToolPreset[] {
+  const edits = new Map((profile.toolSet ?? []).map(e => [e.presetId, e]));
+  return DEFAULT_TOOL_PRESETS.map(p => {
+    const e = edits.get(p.id);
+    if (!e) return {...p};
+    return {
+      id: p.id,
+      category: e.category,
+      diameterMm: e.diameterMm,
+      flutes: e.flutes,
+      cutterMaterial: e.cutterMaterial,
+    };
+  });
+}
+
+/**
+ * Sets the machine-wide definition of default tool row `presetId` ([R270]); an entry equal to the
+ * built-in preset is removed so `profile.toolSet` only holds real edits. Unknown ids are ignored.
+ */
+export function setToolSetEntry(
+    profile: MachineCuttingProfile,
+    presetId: string,
+    tool: Pick<ToolSetEntry, 'category' | 'diameterMm' | 'flutes' | 'cutterMaterial'>,
+): void {
+  const preset = DEFAULT_TOOL_PRESETS.find(p => p.id == presetId);
+  if (!preset) return;
+  const rest = (profile.toolSet ?? []).filter(e => e.presetId != presetId);
+  const isDefault = tool.category == preset.category
+      && Math.abs(tool.diameterMm - preset.diameterMm) < 1e-9
+      && tool.flutes == preset.flutes
+      && tool.cutterMaterial == preset.cutterMaterial;
+  if (!isDefault) {
+    rest.push({
+      presetId,
+      category: tool.category,
+      diameterMm: tool.diameterMm,
+      flutes: tool.flutes,
+      cutterMaterial: tool.cutterMaterial,
+    });
+  }
+  // Keep `DEFAULT_TOOL_PRESETS` order for a stable machine.json.
+  const order = new Map(DEFAULT_TOOL_PRESETS.map((p, i) => [p.id, i]));
+  rest.sort((a, b) => (order.get(a.presetId) ?? 0) - (order.get(b.presetId) ?? 0));
+  if (rest.length > 0) {
+    profile.toolSet = rest;
+  } else {
+    delete profile.toolSet;
+  }
+}
+
+/**
+ * Switches a tool definition to `category` ([R270]): keeps its diameter, flutes and cutter material
+ * when they suit the new category, otherwise applies that category's default Ø/FL/Cutter (the
+ * `setReferenceCutCategory` defaults).
+ */
+export function withToolCategory<T extends { category: ReferenceToolCategory; diameterMm: number; flutes: number; cutterMaterial: string }>(
+    tool: T,
+    category: ReferenceToolCategory,
+): T {
+  if (toolGeometrySuitsCategory(category, tool.diameterMm, tool.flutes)) {
+    return {...tool, category};
+  }
+  return {...tool, category, ...defaultToolSpecForCategory(category)};
+}
+
+function sanitizeToolSet(raw: unknown): ToolSetEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ToolSetEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item != 'object') continue;
+    const r = item as Record<string, unknown>;
+    const preset = DEFAULT_TOOL_PRESETS.find(p => p.id == r.presetId);
+    if (!preset || seen.has(preset.id)) continue;
+    seen.add(preset.id);
+    const category = VALID_CATEGORIES.has(r.category as ReferenceToolCategory)
+        ? (r.category as ReferenceToolCategory)
+        : preset.category;
+    const diameterMm = typeof r.diameterMm == 'number' && Number.isFinite(r.diameterMm) && r.diameterMm > 0
+        ? Math.min(r.diameterMm, TOOL_SET_MAX_DIA_MM)
+        : preset.diameterMm;
+    const flutes = typeof r.flutes == 'number' && Number.isFinite(r.flutes) && r.flutes >= 1
+        ? clamp(Math.round(r.flutes), 1, TOOL_SET_MAX_FLUTES)
+        : preset.flutes;
+    const cutterMaterial = typeof r.cutterMaterial == 'string' && r.cutterMaterial.trim()
+        ? r.cutterMaterial.trim().slice(0, 24)
+        : preset.cutterMaterial;
+    const unchanged = category == preset.category && diameterMm == preset.diameterMm
+        && flutes == preset.flutes && cutterMaterial == preset.cutterMaterial;
+    if (unchanged) continue;
+    out.push({presetId: preset.id, category, diameterMm, flutes, cutterMaterial});
+  }
+  const order = new Map(DEFAULT_TOOL_PRESETS.map((p, i) => [p.id, i]));
+  return out.sort((a, b) => (order.get(a.presetId) ?? 0) - (order.get(b.presetId) ?? 0));
+}
+
 /**
  * Changes an override cut's category ([R270]).
  * When `profile` is provided, pre-fills sensible default diameter, flutes, cutter material, and
@@ -487,6 +628,7 @@ export function sanitizeMachineProfile(raw: unknown): MachineCuttingProfile {
   const minRpmRaw = pos(r.minRpm, 100000);
   const minRpm = minRpmRaw != undefined ? Math.min(minRpmRaw, maxRpm) : undefined;
   const maxFeedMmPerMin = pos(r.maxFeedMmPerMin, 100000) ?? def.maxFeedMmPerMin;
+  const toolSet = sanitizeToolSet(r.toolSet);
   const materials: MaterialPreset[] = [];
   const seenIds = new Set<string>();
   if (Array.isArray(r.materials)) {
@@ -526,6 +668,7 @@ export function sanitizeMachineProfile(raw: unknown): MachineCuttingProfile {
     ...(minRpm != undefined ? {minRpm} : {}),
     maxRpm,
     maxFeedMmPerMin,
+    ...(toolSet.length > 0 ? {toolSet} : {}),
     materials: materials.length > 0 ? materials : def.materials,
   };
 }
@@ -882,9 +1025,10 @@ function refInvariants(ref: ReferenceCut) {
 
 /**
  * Builds the effective reference cuts for a category when a material has at least one override in
- * that category: each `DEFAULT_TOOL_PRESETS` entry uses the matching user override (by `presetId`,
- * or a legacy cut matching same category + diameter within 0.05 mm) or its live `autoComputeCut`,
- * plus any additional custom overrides in that category ([R271]).
+ * that category: each machine-wide tool set entry (`effectiveToolSet`, the displayed default rows)
+ * uses the matching user override (by `presetId`, or a legacy cut matching same category + the
+ * effective diameter within 0.05 mm) or its live `autoComputeCut`, plus any additional custom
+ * overrides in that category ([R271]).
  */
 function buildEffectiveCategoryCuts(
     profile: MachineCuttingProfile,
@@ -893,7 +1037,7 @@ function buildEffectiveCategoryCuts(
     categoryOverrides: readonly ReferenceCut[],
 ): ReferenceCut[] {
   const effective: ReferenceCut[] = [...categoryOverrides];
-  for (const preset of DEFAULT_TOOL_PRESETS) {
+  for (const preset of effectiveToolSet(profile)) {
     if (preset.category != category) continue;
     const overridden = categoryOverrides.some(
         c => c.presetId == preset.id || Math.abs(c.diameterMm - preset.diameterMm) <= 0.05,

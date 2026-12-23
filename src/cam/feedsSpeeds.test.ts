@@ -2,7 +2,8 @@ import {
   autoComputeCut, buildMaterialFromTemplate, categoryForTool, DEFAULT_TOOL_PRESETS,
   defaultMachineCuttingProfile, MachineCuttingProfile, MATERIAL_TEMPLATES,
   REFERENCE_TOOL_CATEGORIES, ReferenceCut, sanitizeMachineProfile, sanitizeReferenceCut,
-  setReferenceCutCategory, suggestFeedsSpeeds,
+  setReferenceCutCategory, suggestFeedsSpeeds, effectiveToolSet, setToolSetEntry, withToolCategory,
+  toolGeometrySuitsCategory,
 } from './feedsSpeeds';
 
 function profileWithAluOverrides(): MachineCuttingProfile {
@@ -461,5 +462,101 @@ describe('feedsSpeeds ([R270], [R271])', () => {
     expect([fallback.rigidity, fallback.spindlePowerW, fallback.maxRpm, fallback.maxFeedMmPerMin]).toEqual([5, 1500, 6000, 2000]);
     expect(fallback.materials).toHaveLength(2);
     expect(fallback.materials.every(m => m.cuts.length == 0)).toBe(true);
+    expect(fallback.toolSet).toBeUndefined();
+  });
+
+  test('[E230] [R270] machine-wide tool set: effectiveToolSet merges edits, setToolSetEntry drops defaults, sanitize clamps/drops and stays backward compatible', () => {
+    const profile = defaultMachineCuttingProfile();
+    expect(profile.toolSet).toBeUndefined();
+    expect(effectiveToolSet(profile)).toEqual(DEFAULT_TOOL_PRESETS.map(p => ({...p})));
+
+    setToolSetEntry(profile, 'endmill-1-4', {category: 'endmill', diameterMm: 6, flutes: 2, cutterMaterial: 'HSS'});
+    setToolSetEntry(profile, 'unknown-tool', {category: 'endmill', diameterMm: 6, flutes: 2, cutterMaterial: 'HSS'});
+    expect(profile.toolSet).toEqual([{presetId: 'endmill-1-4', category: 'endmill', diameterMm: 6, flutes: 2, cutterMaterial: 'HSS'}]);
+    const eff = effectiveToolSet(profile);
+    expect(eff.map(p => p.id)).toEqual(DEFAULT_TOOL_PRESETS.map(p => p.id));
+    expect(eff[1]).toEqual({id: 'endmill-1-4', category: 'endmill', diameterMm: 6, flutes: 2, cutterMaterial: 'HSS'});
+    expect(eff[0]).toEqual(DEFAULT_TOOL_PRESETS[0]);
+
+    // Setting a row back to its built-in definition removes the edit
+    setToolSetEntry(profile, 'endmill-1-4', DEFAULT_TOOL_PRESETS[1]);
+    expect(profile.toolSet).toBeUndefined();
+
+    // Sanitize: unknown/duplicate ids dropped, invalid values fall back to the preset or clamp, unchanged entries omitted
+    const s = sanitizeMachineProfile({
+      version: 1,
+      toolSet: [
+        {presetId: 'thread-6', category: 'bogus', diameterMm: -1, flutes: 99.4, cutterMaterial: '  Cobalt  '},
+        {presetId: 'nope', category: 'endmill', diameterMm: 5, flutes: 2, cutterMaterial: 'HSS'},
+        {presetId: 'endmill-1-8', category: 'drill', diameterMm: 9999, flutes: 0, cutterMaterial: ''},
+        {presetId: 'endmill-1-8', category: 'endmill', diameterMm: 4, flutes: 4, cutterMaterial: 'HSS'},
+        {presetId: 'facemill-50', category: 'facemill', diameterMm: 50, flutes: 4, cutterMaterial: 'Carbide'},
+        'junk',
+      ],
+      materials: [{id: 'a', name: 'Aluminum (6061)', cuts: []}],
+    });
+    expect(s.toolSet).toEqual([
+      {presetId: 'endmill-1-8', category: 'drill', diameterMm: 500, flutes: 3, cutterMaterial: 'Carbide'},
+      {presetId: 'thread-6', category: 'thread', diameterMm: 6, flutes: 32, cutterMaterial: 'Cobalt'},
+    ]);
+    expect(sanitizeMachineProfile({version: 1, toolSet: 'x'}).toolSet).toBeUndefined();
+  });
+
+  test('[E230] [R270] withToolCategory keeps suitable geometry and applies category defaults otherwise', () => {
+    const em = {category: 'endmill' as const, diameterMm: 6.35, flutes: 3, cutterMaterial: 'Carbide'};
+    expect(withToolCategory(em, 'drill')).toEqual({...em, category: 'drill'});
+    expect(withToolCategory(em, 'chamfer')).toEqual({...em, category: 'chamfer'});
+    expect(withToolCategory(em, 'facemill')).toEqual({category: 'facemill', diameterMm: 50, flutes: 4, cutterMaterial: 'Carbide'});
+    const face = {category: 'facemill' as const, diameterMm: 50, flutes: 4, cutterMaterial: 'Carbide'};
+    expect(withToolCategory(face, 'endmill')).toEqual({category: 'endmill', diameterMm: 6.35, flutes: 3, cutterMaterial: 'Carbide'});
+    expect(withToolCategory({...em, diameterMm: 3.175}, 'woodruff')).toEqual({category: 'woodruff', diameterMm: 12, flutes: 6, cutterMaterial: 'Carbide'});
+    expect(toolGeometrySuitsCategory('drill', 6.35, 5)).toBe(false);
+  });
+
+  test('[E231] [R271] interpolation uses the edited machine-wide tool set (WYSIWYG with the displayed Auto rows)', () => {
+    const profile = defaultMachineCuttingProfile();
+    // Edit the 3/8" endmill row to a 10 mm 2FL HSS endmill and override only the 1/2" row
+    setToolSetEntry(profile, 'endmill-3-8', {category: 'endmill', diameterMm: 10, flutes: 2, cutterMaterial: 'HSS'});
+    const edited = effectiveToolSet(profile)[2];
+    const autoEdited = autoComputeCut(profile, 'Aluminum (6061)', edited);
+    profile.materials[0].cuts = [{
+      id: 'cut-1', presetId: 'endmill-1-2', category: 'endmill', diameterMm: 12.7, flutes: 3,
+      cutterMaterial: 'Carbide', spindleRpm: 2200, feedMmPerMin: 550, plungePct: 25, stepdownMm: 2, stepoverPct: 30,
+    }];
+    // Exact edited tool returns its displayed Auto row values
+    const res10 = suggestFeedsSpeeds(profile, {
+      materialName: 'Aluminum (6061)',
+      tool: {type: 'FLAT', diameterMm: 10, flutes: 2, material: 'HSS'},
+    });
+    expect(res10.interpolated).toBe(false);
+    expect(res10.spindleRpm).toBe(autoEdited.spindleRpm);
+    expect(res10.feedMmPerMin).toBe(autoEdited.feedMmPerMin);
+    expect(res10.stepdownMm).toBe(autoEdited.stepdownMm);
+    // 11 mm interpolates between the edited 10 mm row and the overridden 12.7 mm row (not 9.525 mm)
+    const res11 = suggestFeedsSpeeds(profile, {
+      materialName: 'Aluminum (6061)',
+      tool: {type: 'FLAT', diameterMm: 11, flutes: 3, material: 'Carbide'},
+    });
+    expect(res11.sourceRefDiametersMm).toEqual([10, 12.7]);
+
+    // A row switched to another category joins that category's table
+    setToolSetEntry(profile, 'endmill-1-8', {category: 'drill', diameterMm: 5, flutes: 2, cutterMaterial: 'Carbide'});
+    profile.materials[0].cuts.push({
+      id: 'cut-2', presetId: 'drill-1-4', category: 'drill', diameterMm: 6.35, flutes: 2,
+      cutterMaterial: 'HSS', spindleRpm: 1500, feedMmPerMin: 150, plungePct: 100, stepdownMm: 3, stepoverPct: 100,
+    });
+    const dr = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: {type: 'DRILL', diameterMm: 5.5, flutes: 2}});
+    expect(dr.sourceRefDiametersMm).toEqual([5, 6.35]);
+
+    // Legacy diameter-matched cut (no presetId) matches the effective diameter of the edited row
+    profile.materials[0].cuts = [{
+      id: 'legacy', category: 'endmill', diameterMm: 10.02, flutes: 2,
+      cutterMaterial: 'HSS', spindleRpm: 3000, feedMmPerMin: 400, plungePct: 30, stepdownMm: 2, stepoverPct: 30,
+    }];
+    const leg = suggestFeedsSpeeds(profile, {
+      materialName: 'Aluminum (6061)',
+      tool: {type: 'FLAT', diameterMm: 9.8, flutes: 2, material: 'HSS'},
+    });
+    expect(leg.sourceRefDiametersMm).toEqual([6.35, 10.02]);
   });
 });

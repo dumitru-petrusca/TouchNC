@@ -15,9 +15,9 @@ import {isOffline} from '../../http/connection';
 import {machineLocked} from '../../cam/camTools';
 import {TOOL_MATERIAL_OPTIONS} from '../../machine/tools';
 import {
-  autoComputeCut, buildMaterialFromTemplate, DEFAULT_TOOL_PRESETS, DefaultToolPreset,
+  autoComputeCut, buildMaterialFromTemplate, DefaultToolPreset, effectiveToolSet,
   MachineCuttingProfile, MATERIAL_TEMPLATES, MaterialPreset, nextCutId, REFERENCE_TOOL_CATEGORIES,
-  ReferenceCut, ReferenceToolCategory, setReferenceCutCategory,
+  ReferenceCut, ReferenceToolCategory, setReferenceCutCategory, setToolSetEntry, withToolCategory,
 } from '../../cam/feedsSpeeds';
 import {getMachineProfile, saveMachineProfile} from '../../cam/machineProfile';
 import {connectionChannel, machineProfileChannel, modalChannel, statusReportChannel} from '../../events/eventbus';
@@ -29,10 +29,12 @@ import {connectionChannel, machineProfileChannel, modalChannel, statusReportChan
  *   using inline-labelled `numFieldButton`s matching Tools/Settings `--card-bg` style.
  * - Clean single-row toolbar: material pills on the left; "+ Material" dropdown, "- Material",
  *   and "+ Override" on the right.
- * - Full-width borderless per-material tool table showing all 10 `DEFAULT_TOOL_PRESETS` live
- *   (read-only, auto-computed from physics) with per-row `Override` / `Auto` toggle, followed by
- *   any custom overrides added via `+ Override` (removable with `×`). Editing any machine strip
- *   parameter updates all read-only Auto rows live while leaving overridden rows untouched.
+ * - Full-width borderless per-material tool table showing the 10-row machine-wide tool set
+ *   (`effectiveToolSet`: `DEFAULT_TOOL_PRESETS` with the user's edits) live. On Auto rows the tool
+ *   definition (`Tool`, `Ø`, `FL`, `Cutter`) is editable and shared by all materials, while the
+ *   computed cells stay read-only physics; per-row `Override` / `Auto` toggle, followed by any
+ *   custom overrides added via `+ Override` (removable with `×`). Editing any machine strip
+ *   parameter or tool definition updates the Auto rows live while leaving overridden rows untouched.
  * - Every numeric control opens `Numpad` (`FLOAT` or `INTEGER`) and auto-saves immediately to
  *   `machine.json` and localStorage cache.
  */
@@ -378,8 +380,8 @@ class FeedsPage {
     const tbody = document.createElement('tbody');
     const matchedOverrides = new Set<ReferenceCut>();
 
-    // 1. All 10 default tool presets in order (read-only live physics unless overridden by presetId)
-    for (const preset of DEFAULT_TOOL_PRESETS) {
+    // 1. The 10 machine-wide tool set rows in order (live physics unless overridden by presetId)
+    for (const preset of effectiveToolSet(this.profile)) {
       const override = mat.cuts.find(c => !matchedOverrides.has(c) && c.presetId == preset.id);
       if (override) {
         matchedOverrides.add(override);
@@ -415,23 +417,72 @@ class FeedsPage {
       return td;
     };
 
+    // The tool definition is the machine-wide tool set (shared by all materials): editing it keeps
+    // the row Auto, saves, and redraws this row with live physics for the edited tool.
+    const tool = {
+      category: preset.category,
+      diameterMm: preset.diameterMm,
+      flutes: preset.flutes,
+      cutterMaterial: preset.cutterMaterial,
+    };
+    const updateTool = (next: typeof tool) => {
+      if (feedsLocked()) return;
+      setToolSetEntry(this.profile, preset.id, next);
+      const edited = effectiveToolSet(this.profile).find(p => p.id == preset.id) ?? preset;
+      tr.replaceWith(this.renderAutoPresetRow(mat, edited, feedsLocked()));
+      void this.persistNow();
+    };
+    const toolSetHint = ' \u2014 machine-wide tool, all materials';
+
     const catSel = selectField({
+      title: `Tool category${toolSetHint}`,
       options: REFERENCE_TOOL_CATEGORIES.map(opt => ({value: opt.value, label: opt.label})),
-      value: autoCut.category,
-      disabled: true,
-      css: cellSelectClass.plus(cellAutoSelectClass),
-      onChange: () => {},
+      value: tool.category,
+      disabled: locked,
+      css: cellSelectClass,
+      onChange: val => updateTool(withToolCategory(tool, val as ReferenceToolCategory)),
     });
     catSel.dataset.field = 'category';
 
     const cmatSel = selectField({
+      title: `Cutter material${toolSetHint}`,
       options: TOOL_MATERIAL_OPTIONS.map(m => ({value: m, label: m})),
-      value: autoCut.cutterMaterial,
-      disabled: true,
-      css: cellSelectClass.plus(cellAutoSelectClass),
-      onChange: () => {},
+      value: tool.cutterMaterial,
+      disabled: locked,
+      css: cellSelectClass,
+      onChange: val => updateTool({...tool, cutterMaterial: val}),
     });
     cmatSel.dataset.field = 'cutterMaterial';
+
+    const toolNumCell = (
+      field: string,
+      title: string,
+      valueText: string,
+      type: NumpadType,
+      min: number,
+      max: number,
+      apply: (v: number) => typeof tool,
+    ) => {
+      const b = numFieldButton({
+        title: `${title}${toolSetHint}`,
+        valueText,
+        getNumpadValue: () => valueText,
+        type,
+        variant: 'inline',
+        align: 'right',
+        disabled: locked,
+        css: cellNumBtnClass,
+        onBeforeOpen: () => !feedsLocked(),
+        onCommit: raw => {
+          if (feedsLocked()) return;
+          const x = Number(raw.trim());
+          if (!Number.isFinite(x) || x < min || x > max) return;
+          updateTool(apply(x));
+        },
+      });
+      b.dataset.field = field;
+      return tdWrap(b, cellNumTdClass);
+    };
 
     const autoNumCell = (field: string, title: string, valueText: string, prefix?: string) => {
       const b = numFieldButton({
@@ -492,8 +543,10 @@ class FeedsPage {
 
     tr.append(
       tdWrap(catSel),
-      autoNumCell('diameter', `Diameter (${lengthUnit()})`, fmtLength(autoCut.diameterMm)),
-      autoNumCell('flutes', 'Flutes', String(autoCut.flutes)),
+      toolNumCell('diameter', `Diameter (${lengthUnit()})`, fmtLength(tool.diameterMm), NumpadType.FLOAT, 0.01, 500, v =>
+        ({...tool, diameterMm: currentToMm(v)})),
+      toolNumCell('flutes', 'Flutes', String(tool.flutes), NumpadType.INTEGER, 1, 32, v =>
+        ({...tool, flutes: Math.max(1, Math.round(v))})),
       tdWrap(cmatSel),
       autoNumCell('feed', `${isDrill ? 'Z feed' : 'Feed'} (${feedUnit()})`, fmtFeed(autoCut.feedMmPerMin)),
       isDrill
@@ -796,21 +849,6 @@ const cellSelectClass = cssClass("feedsCellSelect", css`
   padding: 0 10px;
   border: none;
   font-size: inherit;
-`)
-
-const cellAutoSelectClass = cssClass("feedsCellAutoSelect", css`
-  cursor: default;
-`)
-
-cssClass("feedsCellAutoSelect.selectField:disabled", css`
-  background: transparent;
-  border-color: transparent;
-  color: var(--muted);
-  font-weight: 500;
-  cursor: default;
-  appearance: none;
-  -webkit-appearance: none;
-  opacity: 1;
 `)
 
 const cellNumTdClass = cssClass("feedsCellNumTd", css`
