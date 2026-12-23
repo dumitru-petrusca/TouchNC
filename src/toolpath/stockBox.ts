@@ -260,9 +260,12 @@ function cutRadius(model: GCodeModel, cx: number, cy: number): number {
   return r || 10;
 }
 
-/** Places a stock of the given size so that the work origin is at `origin`, or where the cuts fit. */
-function place(model: GCodeModel, L: number, W: number, H: number, origin: StockOrigin): StockBox {
-  const at = (x0: number, y0: number): StockBox => ({ x0, y0, x1: x0 + L, y1: y0 + W, top: 0, bottom: -H });
+/**
+ * Places a stock of the given size so that the work origin is at `origin`, or where the cuts fit, with
+ * its top at `top` (Z0 unless the (STOCK ...) comment places it).
+ */
+function place(model: GCodeModel, L: number, W: number, H: number, origin: StockOrigin, top = 0): StockBox {
+  const at = (x0: number, y0: number): StockBox => ({ x0, y0, x1: x0 + L, y1: y0 + W, top, bottom: top - H });
   switch (origin) {
     case 'center':
       return at(-L / 2, -W / 2);
@@ -292,7 +295,11 @@ function place(model: GCodeModel, L: number, W: number, H: number, origin: Stock
   return at(mx - L / 2, my - W / 2);
 }
 
-/** The stock to simulate: the settings, completed with the (STOCK ...) comment and the guess. */
+/**
+ * The stock to simulate: the settings, completed with the (STOCK ...) comment and the guess. A comment
+ * with the stock's lowest corner ([R48]) places it exactly (top at its `Z + H`) while the origin is
+ * `auto` and no size is typed; otherwise Z0 is the top of the stock.
+ */
 export function resolveStock(model: GCodeModel, settings: StockSettings): StockBox {
   const shape: StockShape = settings.shape == 'auto' ? (model.stock?.shape ?? 'auto') : settings.shape;
   if (shape == 'tube') {
@@ -304,6 +311,8 @@ export function resolveStock(model: GCodeModel, settings: StockSettings): StockB
   }
   const guess = guessStock(model);
   const H = settings.height || model.stock?.height || (guess.top - guess.bottom);
+  const corner = model.stock?.min;
+  const top = corner ? corner[2] + model.stock!.height : 0;
   if (shape == 'cylinder') {
     // a box size from the settings or the (STOCK ...) comment: the cylinder inscribed in that box
     const boxL = settings.length || model.stock?.length, boxW = settings.width || model.stock?.width;
@@ -311,7 +320,7 @@ export function resolveStock(model: GCodeModel, settings: StockSettings): StockB
       const box = resolveStock(model, { ...settings, shape: 'box' });
       const D = Math.min(box.x1 - box.x0, box.y1 - box.y0);
       const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2;
-      return { x0: cx - D / 2, y0: cy - D / 2, x1: cx + D / 2, y1: cy + D / 2, top: 0, bottom: -H, round: true };
+      return { x0: cx - D / 2, y0: cy - D / 2, x1: cx + D / 2, y1: cy + D / 2, top: box.top, bottom: box.bottom, round: true };
     }
     // axis at the origin, unless the cuts are clearly elsewhere (then centred on them)
     const cb = model.cutBounds;
@@ -329,7 +338,7 @@ export function resolveStock(model: GCodeModel, settings: StockSettings): StockB
       const reach = cutRadius(model, cx, cy);
       D = snap(2 * (reach + Math.max(2, 0.03 * reach)), model.inches);
     }
-    return { x0: cx - D / 2, y0: cy - D / 2, x1: cx + D / 2, y1: cy + D / 2, top: 0, bottom: -H, round: true };
+    return { x0: cx - D / 2, y0: cy - D / 2, x1: cx + D / 2, y1: cy + D / 2, top, bottom: top - H, round: true };
   }
   const L = settings.length || model.stock?.length;
   const W = settings.width || model.stock?.width;
@@ -340,6 +349,10 @@ export function resolveStock(model: GCodeModel, settings: StockSettings): StockB
   }
   if (!L && !W && settings.origin == 'auto') {
     return { ...guess, bottom: guess.top - H };
+  }
+  if (corner && settings.origin == 'auto' && !settings.length && !settings.width) {
+    // CAM-posted stock: exactly where the comment's lowest corner puts it ([R54])
+    return { x0: corner[0], y0: corner[1], x1: corner[0] + model.stock!.length, y1: corner[1] + model.stock!.width, top, bottom: top - H };
   }
   if (settings.origin == 'auto' && !model.stock) {
     // a size typed in the settings: keep the guessed origin (an edge at 0, the centre) per axis
@@ -357,7 +370,7 @@ export function resolveStock(model: GCodeModel, settings: StockSettings): StockB
     const x0 = anchor(guess.x0, guess.x1, l), y0 = anchor(guess.y0, guess.y1, w);
     return { x0, y0, x1: x0 + l, y1: y0 + w, top: 0, bottom: -H };
   }
-  return place(model, L || guess.x1 - guess.x0, W || guess.y1 - guess.y0, H, settings.origin);
+  return place(model, L || guess.x1 - guess.x0, W || guess.y1 - guess.y0, H, settings.origin, top);
 }
 
 /** Box stock with optional size overrides (kept for compatibility). */

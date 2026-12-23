@@ -854,3 +854,104 @@ describe('Viewer3D tool', () => {
     expect(finalDispose).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('[R281] Viewer3D workholding fixture', () => {
+  // A Kurt 4" vise gripping the ±Y sides of a stock whose bottom is at Z-20, jaws 10 high ([E242])
+  const KURT = [
+    '(FIXTURE VISE Z=-20.000 H=10.000 PRESET=KURT-4)',
+    '(FIXTURE JAW X=0.000 Y=-15.000 A=270.000 W=101.600 T=15.880)',
+    '(FIXTURE JAW X=0.000 Y=15.000 A=90.000 W=101.600 T=15.880)',
+  ].join('\n') + '\n';
+  const CHUCK = [
+    '(FIXTURE CHUCK X=0.000 Y=0.000 D=100.000 Z=-20.000 H=8.000)',
+    '(FIXTURE JAW X=25.000 Y=0.000 A=0.000 W=16.000 T=25.000)',
+    '(FIXTURE JAW X=-12.500 Y=21.651 A=120.000 W=16.000 T=25.000)',
+    '(FIXTURE JAW X=-12.500 Y=-21.651 A=240.000 W=16.000 T=25.000)',
+  ].join('\n') + '\n';
+  const named = (group: THREE.Object3D, name: string) => group.children.filter(c => c.name == name);
+  const fill = (o: THREE.Object3D) => ((o as THREE.Mesh).material as THREE.MeshBasicMaterial).color.getHex();
+  const edgesOf = (group: THREE.Object3D) => group.children.filter(c => c.userData.fixtureEdge) as THREE.LineSegments[];
+
+  afterEach(() => {
+    delete document.documentElement.dataset.theme;
+  });
+
+  test('[E244] [R281] [R280] draws the program\'s vise in work coordinates with the stock layer, without changing the framing', () => {
+    const v = new Viewer3D(container());
+    const scene = inner(v).scene as THREE.Scene;
+    v.setModel(model(RECT));
+    expect(scene.getObjectByName('program-fixture')).toBeUndefined();
+    const framed = inner(v).sceneBox().clone();
+
+    v.setModel(model(KURT + RECT));
+    const fixture = scene.getObjectByName('program-fixture')!;
+    expect(fixture).toBeDefined();
+    expect(named(fixture, 'cam-setup-jaw')).toHaveLength(2);
+    expect(named(fixture, 'cam-setup-vise-housing')).toHaveLength(2);
+    expect(named(fixture, 'cam-setup-vise-bed')).toHaveLength(1);
+    expect(named(fixture, 'cam-setup-vise-parallel')).toHaveLength(2);
+    // the -Y jaw plate: 15.88 thick out from Y-15, 101.6 wide around X0, up to the jaw top Z-10
+    const plate = new THREE.Box3().setFromObject(named(fixture, 'cam-setup-jaw')[0]);
+    expect(plate.min.y).toBeCloseTo(-15 - 15.88, 3);
+    expect(plate.max.y).toBeCloseTo(-15, 3);
+    expect(plate.min.x).toBeCloseTo(-50.8, 3);
+    expect(plate.max.x).toBeCloseTo(50.8, 3);
+    expect(plate.max.z).toBeCloseTo(-10, 3);
+    expect((named(fixture, 'cam-setup-jaw')[0] as THREE.Mesh).material).toMatchObject({transparent: true, depthWrite: false});
+    // not part of the framing
+    expect(inner(v).sceneBox().equals(framed)).toBe(true);
+
+    // shown and hidden with the stock, also while live carving replaces the static stock
+    v.setVisibility({stock: false});
+    expect(fixture.visible).toBe(false);
+    v.setVisibility({stock: true});
+    expect(fixture.visible).toBe(true);
+    v.setLiveStockActive(true, 4);
+    expect(fixture.visible).toBe(true);
+    v.setLiveStockActive(false);
+    expect(fixture.visible).toBe(true);
+
+    // a program without a fixture draws none, and the old meshes are freed
+    const dispose = jest.spyOn((named(fixture, 'cam-setup-jaw')[0] as THREE.Mesh).geometry, 'dispose');
+    v.setModel(model(RECT));
+    expect(scene.getObjectByName('program-fixture')).toBeUndefined();
+    expect(dispose).toHaveBeenCalled();
+  });
+
+  test('[E244] [R281] the CAM look in the light theme, lighter edges in the dark theme', () => {
+    const v = new Viewer3D(container());
+    v.setModel(model(KURT + RECT));
+    const fixture = inner(v).scene.getObjectByName('program-fixture') as THREE.Object3D;
+    const jaw = named(fixture, 'cam-setup-jaw')[0];
+    expect(fill(jaw)).toBe(0x64748b);
+    expect(edgesOf(fixture).map(fill)).toContain(0x334155);
+    document.documentElement.dataset.theme = 'dark';
+    themeChannel.sendEvent('Dark');
+    expect(fill(jaw)).toBe(0x94a3b8);
+    expect(edgesOf(fixture).map(fill)).toContain(0xcbd5e1);
+    expect(edgesOf(fixture).map(fill)).not.toContain(0x334155);
+    // a fixture built while dark starts dark
+    v.setModel(model(KURT + RECT));
+    const again = inner(v).scene.getObjectByName('program-fixture') as THREE.Object3D;
+    expect(fill(named(again, 'cam-setup-jaw')[0])).toBe(0x94a3b8);
+  });
+
+  test('[E244] [R281] a chuck: hollow body below the stock bottom and stepped radial jaws', () => {
+    const v = new Viewer3D(container());
+    v.setModel(model(CHUCK + RECT));
+    const fixture = inner(v).scene.getObjectByName('program-fixture') as THREE.Object3D;
+    const body = fixture.getObjectByName('cam-setup-chuck-body-group')!;
+    expect(body.position.toArray()).toEqual([0, 0, -20]);
+    fixture.updateMatrixWorld(true);
+    const bodyBox = new THREE.Box3().setFromObject(fixture.getObjectByName('cam-setup-chuck-body')!);
+    expect(bodyBox.max.z).toBeCloseTo(-20, 3);
+    expect(bodyBox.max.x).toBeCloseTo(50, 1);
+    expect(named(fixture, 'cam-setup-jaw')).toHaveLength(3);
+    expect(named(fixture, 'cam-setup-jaw-step')).toHaveLength(3);
+    // the 0° jaw grips at X25 and stands from Z-20 to the jaw top Z-12
+    const jaw = new THREE.Box3().setFromObject(named(fixture, 'cam-setup-jaw')[0]);
+    expect(jaw.min.x).toBeCloseTo(25, 3);
+    expect(jaw.min.z).toBeCloseTo(-20, 3);
+    expect(jaw.max.z).toBeCloseTo(-12, 3);
+  });
+});

@@ -246,7 +246,7 @@ describe('StepViewer3D (stepViewer3d.ts)', () => {
     viewer.dispose();
   });
 
-  test('[E215] [R191] [U63] renders Kurt 4" vise (plates, housings, bed, parallels) and 3-jaw/4-jaw chucks without expanding sceneBox', async () => {
+  test('[E215] [R191] [R281] [U63] renders Kurt 4" vise (plates, housings, bed, parallels) and 3-jaw/4-jaw chucks without expanding sceneBox', async () => {
     const occt = await occtImportJs();
     const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));
     const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'cube-10x10.stp', 'local');
@@ -269,6 +269,16 @@ describe('StepViewer3D (stepViewer3d.ts)', () => {
     expect(kurtGroup.children.filter((c: any) => c.name == 'cam-setup-vise-bed')).toHaveLength(1);
     expect(kurtGroup.children.filter((c: any) => c.name == 'cam-setup-vise-parallel')).toHaveLength(2);
     expect((viewer as any).sceneBox().equals(boxBefore)).toBe(true);
+
+    // the same theme-aware look as the Program tab's fixture ([R281]): lighter in the dark theme
+    const plate = kurtGroup.children.find((c: any) => c.name == 'cam-setup-jaw');
+    expect(plate.material.color.getHex()).toBe(0x64748b);
+    document.documentElement.dataset.theme = 'dark';
+    require('../events/eventbus').themeChannel.sendEvent('Dark');
+    expect(plate.material.color.getHex()).toBe(0x94a3b8);
+    delete document.documentElement.dataset.theme;
+    require('../events/eventbus').themeChannel.sendEvent('Light');
+    expect(plate.material.color.getHex()).toBe(0x64748b);
 
     // Kurt 4" vise shifted laterally by jawOffsetMm = 20 -> 3D jaw mesh shifts by -20 along +X
     const shiftedKurt = {...defaultSetup(), holding: {kind: 'vise', preset: 'kurt-4', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5, jawOffsetMm: 20}};

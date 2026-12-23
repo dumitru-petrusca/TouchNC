@@ -383,9 +383,11 @@ class ToolPathDisplay {
     const viewer = this.viewer!;
     this.preview.cancelSimulation();
     const useStartStock = !!this.startStock && !this.hasStockEdits();
+    // a carried starting solid ([R54]) or a (STOCK ...) comment's lowest corner ([R48]) can put the top above Z0
+    const candidate = useStartStock ? this.startStock! : resolveStock(model, this.overrides.stock);
     const hasCuts = model.hasCuts()
-      || (useStartStock && this.startStock!.top > 0 && model.moves.some(m => Math.min(m.z0, m.z1) < this.startStock!.top - 1e-6));
-    const stock = hasCuts ? (useStartStock ? this.startStock! : resolveStock(model, this.overrides.stock)) : undefined;
+      || (candidate.top > 0 && model.moves.some(m => Math.min(m.z0, m.z1) < candidate.top - 1e-6));
+    const stock = hasCuts ? candidate : undefined;
     this.lastStock = stock;
     this.validate(model, stock);
     const choice = chooseSimulation(model, stock, this.edited.has('mode') ? this.overrides.mode : 'auto');

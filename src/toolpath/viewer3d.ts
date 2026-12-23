@@ -7,6 +7,8 @@ import {StockBox, StockMesh} from './stockBox';
 import {DexelTileMesh} from './dexelSim';
 import {cssVar} from '../ui/theme';
 import {themeChannel} from '../events/eventbus';
+import {fixtureGeometryWork} from '../cam/camHolding';
+import {buildFixtureGroup, disposeFixtureGroup, setFixtureTheme} from './fixtureMesh';
 
 export type ViewName = 'top' | 'front' | 'left' | 'right' | 'iso';
 
@@ -67,6 +69,8 @@ const COLORS = {
   done: new THREE.Color(0xb0b0b0),
   stockOutline: 0x999999,
 };
+
+const isDarkTheme = () => document.documentElement.dataset.theme == 'dark';
 
 /** A set of line segments drawn with one colour per segment kind, with "already executed" greying. */
 class PathLines {
@@ -166,9 +170,10 @@ function splitSegments(model: GCodeModel, rapid: boolean) {
 }
 
 /**
- * three.js view of a G-code program: toolpaths, the stock (raw outline or simulated result),
- * the current tool position. Orthographic camera, Z up; drag to orbit, right-drag/two fingers
- * to pan, wheel/pinch to zoom. Renders on demand only.
+ * three.js view of a G-code program: toolpaths, the stock (raw outline or simulated result), the
+ * workholding fixture of its `(FIXTURE …)` comments ([R281]), the current tool position.
+ * Orthographic camera, Z up; drag to orbit, right-drag/two fingers to pan, wheel/pinch to zoom.
+ * Renders on demand only.
  */
 export class Viewer3D {
   readonly canvas: HTMLCanvasElement
@@ -188,6 +193,8 @@ export class Viewer3D {
   private liveStockGroup?: THREE.Group
   private liveStockTiles: (THREE.Mesh | undefined)[] = []
   private liveStockMaterial?: THREE.MeshStandardMaterial
+  /** The program's vise or chuck ([R281]), shown with the stock layer. */
+  private fixture?: THREE.Group
   private model?: GCodeModel
   private stock?: StockBox
   private renderQueued = false
@@ -291,6 +298,7 @@ export class Viewer3D {
     this.content.clear();
     this.model = model;
     this.setStock(undefined, undefined);
+    this.setFixture(model);
     if (model) {
       this.cuts = splitSegments(model, false);
       this.rapids = splitSegments(model, true);
@@ -303,6 +311,24 @@ export class Viewer3D {
     }
     this.applyVisibility();
     this.fit();
+  }
+
+  /**
+   * Draws the program's workholding fixture ([R280], [R281]) in work coordinates, in the CAM
+   * viewport's look for the current theme; it does not change the camera framing.
+   */
+  private setFixture(model: GCodeModel | undefined) {
+    if (this.fixture) {
+      this.scene.remove(this.fixture);
+      disposeFixtureGroup(this.fixture);
+      this.fixture = undefined;
+    }
+    const geometry = model?.fixture && fixtureGeometryWork(model.fixture);
+    if (geometry) {
+      this.fixture = buildFixtureGroup(geometry, isDarkTheme());
+      this.fixture.name = 'program-fixture';
+      this.scene.add(this.fixture);
+    }
   }
 
   /** Shows the raw stock outline and, if given, the simulated result. */
@@ -473,6 +499,9 @@ export class Viewer3D {
     if (this.rapids) {
       this.rapids.object.visible = this.visibility.rapids;
     }
+    if (this.fixture) {
+      this.fixture.visible = this.visibility.stock;
+    }
     if (this.liveStockGroup) {
       this.liveStockGroup.visible = this.visibility.stock;
       if (this.stockMesh) {
@@ -575,11 +604,14 @@ export class Viewer3D {
     this.render();
   }
 
-  /** The background follows the theme (--viewer-bg). */
+  /** The background (--viewer-bg) and the fixture's colours follow the theme. */
   private applyTheme() {
     const bg = cssVar('--viewer-bg');
     if (bg) {
       (this.scene.background as THREE.Color).set(bg);
+    }
+    if (this.fixture) {
+      setFixtureTheme(this.fixture, isDarkTheme());
     }
   }
 

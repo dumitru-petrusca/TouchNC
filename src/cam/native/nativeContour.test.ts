@@ -383,7 +383,7 @@ describe('nativeContour ([R115], [R116], [R132], [R159])', () => {
     expect(missing.ok).toBe(false);
   });
 
-  test('[E53] [R116] outside contour of rounded-cube.step with a 3 mm flat: valid FluidNC G-code with corner arcs', async () => {
+  test('[E53] [R116] [R282] outside contour of rounded-cube.step with a 3 mm flat: valid FluidNC G-code with corner arcs', async () => {
     const occt = await occtImportJs();
     const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, '../../step/testdata/rounded-cube.step')));
     const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'rounded-cube.step', 'local');
@@ -403,7 +403,7 @@ describe('nativeContour ([R115], [R116], [R132], [R159])', () => {
     const {gcode, gm, errors} = runAndValidate(setup, stockBox, tool, res);
     expect(errors).toEqual([]);
     expect(gm.badArcs).toEqual([]);
-    expect(gcode).toContain('(STOCK L=10.000 W=10.000 H=10.000)\nG0 G54 G17 G21 G40 G90 G94');
+    expect(gcode).toContain('(STOCK L=10.000 W=10.000 H=10.000 X=-5.000 Y=-5.000 Z=-10.000)\nG0 G54 G17 G21 G40 G90 G94');
     expect(gcode).toContain('(TOOL T1 TYPE=FLAT D=3.000)');
     expect(gcode).not.toMatch(/G43\s*H/);
     expect(gcode).toContain('M3 S14000\nG4 P3');

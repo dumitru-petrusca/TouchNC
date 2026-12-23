@@ -14,7 +14,7 @@ import {
 import {CamLeftoverReport, mergeLeftoverReports} from './camDeviation';
 import {generateNativeRequest} from './native/nativeCamEngine';
 import type {StartSolidMesh} from './native/nativeStartSolid';
-import {CamHoldingPayload, holdingPayload} from './camHolding';
+import {CamHoldingPayload, FixtureSpec, fixtureSpec, holdingPayload} from './camHolding';
 
 /**
  * Core single-setup CAM toolpath generation ([R115], [R116], [R159]): request payloads, request
@@ -49,6 +49,11 @@ export interface CamGenerateSetupPayload {
    * face. Part of every cache key ([R133]); native generation refuses an operation entering it.
    */
   holding?: CamHoldingPayload
+  /**
+   * The vise or chuck as [U63] draws it ([R191]), in work coordinates: posted with the program as
+   * `(FIXTURE …)` comments ([R282]). Part of every cache key ([R133]).
+   */
+  fixture?: FixtureSpec
 }
 
 /** Where a setup starts when it is not the plain placed stock ([R190], [R198]). */
@@ -542,6 +547,7 @@ export function buildContourRequests(
     const start = options.startSolid?.setupName == setup.name ? options.startSolid : undefined;
     // the jaw top is measured from the bottom of the setup's starting stock ([R191], [R190])
     const holding = holdingPayload(setup, model, ev, (start ? start.workStockBounds : ev.workStockBounds).min[2]);
+    const fixture = fixtureSpec(setup, model, ev, (start ? start.workStockBounds : ev.workStockBounds).min[2]);
     requests.push({
       stepBytes,
       setup: {
@@ -555,6 +561,7 @@ export function buildContourRequests(
         stock: stockSolidPayload(ev),
         ...(start?.key ? {startKey: start.key} : {}),
         ...(holding ? {holding} : {}),
+        ...(fixture ? {fixture} : {}),
       },
       ...(start ? {startSolid: start.mesh} : {}),
       tools: [...toolMap.values()].filter(t => groupToolNums.has(t.number)),

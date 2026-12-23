@@ -3,6 +3,7 @@ import {Toolpath} from './toolpath';
 import {Modal2} from './types';
 import {Coordinate} from '../events/eventbus';
 import {HolderSegment, parseHolderComment} from '../machine/toolHolders';
+import type {FixtureSpec} from '../cam/camHolding';
 
 /**
  * Geometry extracted from a G-code program, shared by the 3D viewer (line segments)
@@ -133,6 +134,8 @@ export interface StockComment {
   height: number
   shape?: 'box' | 'cylinder' | 'tube'
   innerDiameter?: number
+  /** The stock's lowest corner in work coordinates (`X= Y= Z=`, all three), when the file gives it. */
+  min?: [number, number, number]
 }
 
 export interface Bounds {
@@ -194,6 +197,8 @@ export class GCodeModel {
   /** The program uses inches (G20). */
   inches = false
   stock?: StockComment
+  /** The workholding vise or chuck of `(FIXTURE …)` comments, in work coordinates ([R280]). */
+  fixture?: FixtureSpec
   /** Tools used by the moves, in order of appearance. */
   tools: Tool[] = []
   /** Contiguous logical operations partitioning `moves`, in program order. */
@@ -231,7 +236,7 @@ function extend(b: Bounds, x: number, y: number, z: number, r = 0) {
 const TOOL_RE = /\(\s*TOOL\b[^)]*?\bD\s*=\s*([-+]?\d*\.?\d+)[^)]*\)/i;
 const TOOL_TYPE_RE = /\bTYPE\s*=\s*([A-Z0-9_.-]+)/i;
 const TOOL_NUMBER_RE = /\bT\s*(\d+)/i;
-/** Numeric keys of the tool comment: lengths (converted from inches in G20) and angles. */
+/** Numeric keys of the tool, stock and fixture comments: lengths (converted from inches in G20) and angles. */
 const TOOL_KEY_RE = (key: string) => new RegExp(`\\b${key}\\s*=\\s*([-+]?\\d*\\.?\\d+)`, 'i');
 const TOOL_CR_RE = TOOL_KEY_RE('CR'), TOOL_FL_RE = TOOL_KEY_RE('FL'), TOOL_SD_RE = TOOL_KEY_RE('SD');
 const TOOL_ANGLE_RE = TOOL_KEY_RE('ANGLE'), TOOL_TAPER_RE = TOOL_KEY_RE('TAPER');
@@ -346,7 +351,7 @@ const EXPLICIT_OP_RE = /^\(\s*(?:OP(?:\s*:|\s+)|begin\s+operation\s*:|operation\
 // Standalone single comment line, e.g. "(Pocket)" or Fusion "(2D Adaptive1)"
 const STANDALONE_COMMENT_RE = /^\(\s*([^()]+?)\s*\)$/;
 // Metadata / non-operation comments to exclude from standalone operation labels
-const NON_OP_COMMENT_RE = /^(?:T\d+\s*=|TOOL\b|TOOL_|STOCK\b|Machine\s*:|Document\s*:|Output\s+Time|Fixture\s*:|MSG\b|End\s+of\b|finish\s+operation|end\s+operation|Exported|Generated|Post\b|Material\b|Workpiece\b|Setup\b|WCS\b|Units\b|G\d+\b|M\d+\b)/i;
+const NON_OP_COMMENT_RE = /^(?:T\d+\s*=|TOOL\b|TOOL_|STOCK\b|FIXTURE\s+(?:VISE|CHUCK|JAW)\s+\S*=|Machine\s*:|Document\s*:|Output\s+Time|Fixture\s*:|MSG\b|End\s+of\b|finish\s+operation|end\s+operation|Exported|Generated|Post\b|Material\b|Workpiece\b|Setup\b|WCS\b|Units\b|G\d+\b|M\d+\b)/i;
 const TOOL_CHANGE_RE = /\b(?:T(\d+)\s+M0?6|M0?6\s+T(\d+))\b/i;
 const DEFAULT_RAPID_MM_MIN = 5000;
 
@@ -362,10 +367,17 @@ function estimateMoveSec(m: Move): number {
   const len = m.arc ? Math.hypot(Math.abs(m.arc.sweep) * m.arc.r, dz) : Math.hypot(m.x1 - m.x0, m.y1 - m.y0, dz);
   return len / f * 60;
 }
-// (STOCK L=100 W=80 H=25.4) or (STOCK L=84.8 W=84.8 H=27 SHAPE=TUBE ID=69.8)
+// (STOCK L=100 W=80 H=25.4) or (STOCK L=84.8 W=84.8 H=27 SHAPE=TUBE ID=69.8), optionally with the
+// lowest corner in work coordinates: (STOCK L=80 W=30 H=20 X=-40 Y=-15 Z=-20)
 const STOCK_RE = /\(\s*STOCK\b[^)]*?\bL\s*=\s*([\d.]+)[^)]*?\bW\s*=\s*([\d.]+)[^)]*?\bH\s*=\s*([\d.]+)[^)]*\)/i;
 const STOCK_SHAPE_RE = /\bSHAPE\s*=\s*(BOX|CYLINDER|TUBE)\b/i;
 const STOCK_ID_RE = /\bID\s*=\s*([\d.]+)/i;
+const KEY_X_RE = TOOL_KEY_RE('X'), KEY_Y_RE = TOOL_KEY_RE('Y'), KEY_Z_RE = TOOL_KEY_RE('Z'), KEY_H_RE = TOOL_KEY_RE('H');
+const KEY_D_RE = TOOL_KEY_RE('D'), KEY_A_RE = TOOL_KEY_RE('A'), KEY_W_RE = TOOL_KEY_RE('W'), KEY_T_RE = TOOL_KEY_RE('T');
+// Workholding in work coordinates (docs/gcode-comments.md): (FIXTURE VISE Z=-20 H=10 [PRESET=KURT-4]) or
+// (FIXTURE CHUCK X=0 Y=0 D=100 Z=-20 H=8), then one (FIXTURE JAW X=40 Y=0 A=0 W=101.6 T=15.88) per jaw
+const FIXTURE_RE = /\(\s*FIXTURE\s+(VISE|CHUCK|JAW)\s+(\S*=[^)]*)\)/i;
+const FIXTURE_PRESET_RE = /\bPRESET\s*=\s*(KURT-4|KURT-6)\b/i;
 // Free-text tool descriptions such as (1/4 end mill), (6mm flat endmill), (20mm woodruff 3mm)
 const DESCRIPTION_RE = /\(([^)]*\b(?:end\s*-?\s*mill|endmill|flat|ball|bull|bit|cutter|router|drill|em|v-?bit|vee|engrav\w*|chamfer|woodruff|keyway|t-?slot|dovetail|lollipop|reamer|tap|bore|counterbore|countersink|face\s*-?\s*mill|facemill)\b[^)]*)\)/i;
 
@@ -404,6 +416,52 @@ export function diameterFromDescription(text: string): number | undefined {
     return parseFloat(m[1]) * 25.4;
   }
   return undefined;
+}
+
+/** A fixture being read ([R280]): the last `(FIXTURE VISE|CHUCK …)` line and the JAW lines after it. */
+interface FixtureDraft {
+  spec?: FixtureSpec
+  /** False once a line of the current fixture misses a key or has a non-positive size. */
+  valid: boolean
+}
+
+/** Reads one `(FIXTURE …)` line (`kind`, `body` after it) into `draft`; lengths × `inch` give mm. */
+function readFixtureLine(draft: FixtureDraft, kind: string, body: string, inch: number) {
+  const num = (re: RegExp, scale = inch): number | undefined => {
+    const k = body.match(re);
+    const v = k ? parseFloat(k[1]) * scale : NaN;
+    return isFinite(v) ? v : undefined;
+  };
+  const x = num(KEY_X_RE), y = num(KEY_Y_RE), z = num(KEY_Z_RE), h = num(KEY_H_RE);
+  const kindUpper = kind.toUpperCase();
+  if (kindUpper == 'VISE') {
+    const preset = body.match(FIXTURE_PRESET_RE)?.[1].toLowerCase() as 'kurt-4' | 'kurt-6' | undefined;
+    draft.spec = {kind: 'vise', ...(preset ? {preset} : {}), bottomZ: z ?? 0, jawHeightMm: h ?? 0, jaws: []};
+    draft.valid = z != undefined && h != undefined && h > 0;
+  } else if (kindUpper == 'CHUCK') {
+    const d = num(KEY_D_RE);
+    draft.spec = {kind: 'chuck', bottomZ: z ?? 0, jawHeightMm: h ?? 0, jaws: [], chuck: {center: [x ?? 0, y ?? 0], diameterMm: d ?? 0}};
+    draft.valid = x != undefined && y != undefined && z != undefined && h != undefined && h > 0 && d != undefined && d > 0;
+  } else if (draft.spec) {  // JAW: ignored before any VISE or CHUCK line
+    const a = num(KEY_A_RE, 1), w = num(KEY_W_RE), t = num(KEY_T_RE);
+    if (x == undefined || y == undefined || a == undefined || w == undefined || t == undefined || !(w > 0) || !(t > 0)) {
+      draft.valid = false;
+      return;
+    }
+    const c = Math.cos(a * Math.PI / 180), s = Math.sin(a * Math.PI / 180);
+    draft.spec.jaws.push({
+      point: [x, y], normal: [Math.abs(c) < 1e-12 ? 0 : c, Math.abs(s) < 1e-12 ? 0 : s], widthMm: w, thicknessMm: t,
+    });
+  }
+}
+
+/** The fixture read from the file when complete ([R280]): a vise with 2 jaws, a chuck with at least 2. */
+function finishFixture(draft: FixtureDraft): FixtureSpec | undefined {
+  const f = draft.spec;
+  if (!f || !draft.valid) {
+    return undefined;
+  }
+  return (f.kind == 'vise' ? f.jaws.length == 2 : f.jaws.length >= 2) ? f : undefined;
 }
 
 /**
@@ -637,6 +695,7 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
   }
   const rawOps: RawOp[] = [];
   let pendingLabel: string | undefined;
+  const fixtureDraft: FixtureDraft = {valid: false};
 
   const openOp = (startMove: number, name: string | undefined, toolNum: number | undefined, isExplicitOp: boolean) => {
     if (rawOps.length == 0) {
@@ -716,16 +775,23 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
         const shapeMatch = m[0].match(STOCK_SHAPE_RE);
         const idMatch = m[0].match(STOCK_ID_RE);
         const inner = idMatch ? parseFloat(idMatch[1]) * inch : undefined;
+        const corner = [KEY_X_RE, KEY_Y_RE, KEY_Z_RE].map(re => {
+          const k = m![0].match(re);
+          return k ? parseFloat(k[1]) * inch : NaN;
+        });
         const s: StockComment = {
           length: parseFloat(m[1]) * inch,
           width: parseFloat(m[2]) * inch,
           height: parseFloat(m[3]) * inch,
           ...(shapeMatch ? {shape: shapeMatch[1].toLowerCase() as 'box' | 'cylinder' | 'tube'} : {}),
           ...(inner && inner > 0 ? {innerDiameter: inner} : {}),
+          ...(corner.every(v => isFinite(v)) ? {min: corner as [number, number, number]} : {}),
         };
         if (s.length > 0 && s.width > 0) {
           model.stock = s;
         }
+      } else if ((m = raw.match(FIXTURE_RE))) {
+        readFixtureLine(fixtureDraft, m[1], m[2], inch);
       } else if ((m = trimmed.match(EXPLICIT_OP_RE))) {
         pendingLabel = undefined;
         openOp(model.moves.length, m[1].trim(), undefined, true);
@@ -798,6 +864,10 @@ export function buildModel(gcode: string, initialPosition: Coordinate, options: 
   model.positions = new Float32Array(pos);
   model.kinds = new Uint8Array(kinds);
   model.offsets = new Uint32Array(offsets);
+  const fixture = finishFixture(fixtureDraft);
+  if (fixture) {
+    model.fixture = fixture;
+  }
 
   // Finalize contiguous operations partitioning [0, model.moves.length)
   if (model.moves.length > 0) {

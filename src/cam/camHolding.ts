@@ -149,10 +149,43 @@ export interface CamHoldingPayload {
   chuckBody?: CamChuckBody
 }
 
-/** One oriented 8-corner box component of a 3D fixture in model coordinates. */
+/**
+ * One jaw of a fixture in work coordinates ([R191]), as a posted `(FIXTURE JAW …)` comment carries
+ * it ([R282]).
+ */
+export interface FixtureJawSpec {
+  /** Centre of the jaw's gripping face in work XY (mm): on the clamped face or the grip circle. */
+  point: [number, number]
+  /** Unit direction in work XY from the gripping face into the jaw (away from the part). */
+  normal: [number, number]
+  /** Jaw width along the gripping face (mm). */
+  widthMm: number
+  /** Jaw thickness (vise) or radial depth (chuck) along `normal` (mm). */
+  thicknessMm: number
+}
+
+/**
+ * A setup's vise or chuck in work coordinates, as [U63] draws it ([R191]): what the posted
+ * `(FIXTURE …)` comments carry ([R282]) so the Program tab draws the same fixture ([R280], [R281]).
+ */
+export interface FixtureSpec {
+  kind: 'vise' | 'chuck'
+  /** Kurt vise preset (drawn with housings, bed and parallels); absent = plain jaw blocks. */
+  preset?: 'kurt-4' | 'kurt-6'
+  /** Work Z the jaws stand on (the bottom of the setup's starting stock), also the chuck body's top. */
+  bottomZ: number
+  /** Jaw (grip) height above `bottomZ` (mm). */
+  jawHeightMm: number
+  /** The 2 vise jaws (the first one sets a Kurt vise's direction) or the chuck's radial jaws. */
+  jaws: FixtureJawSpec[]
+  /** Chuck body: axis in work XY and outer diameter (mm). */
+  chuck?: { center: [number, number], diameterMm: number }
+}
+
+/** One oriented 8-corner box component of a 3D fixture, in its geometry's frame (model or work). */
 export interface FixtureBoxPart {
   role: 'jaw' | 'housing' | 'bed' | 'parallel' | 'jaw-step'
-  /** 8 corners in model coordinates (bit 2 = depth, bit 1 = width, bit 0 = height). */
+  /** 8 corners (bit 2 = depth, bit 1 = width, bit 0 = height). */
   corners: Vec3[]
 }
 
@@ -164,10 +197,10 @@ export interface ViseFixtureGeometry {
 
 export interface ChuckFixtureGeometry {
   kind: 'chuck'
-  jawCount: ChuckJawCount
-  /** Center of the chuck top face (at `stockBottomZ`) in model coordinates. */
-  topCenterModel: Vec3
-  /** Orthonormal work-frame basis `[uX, uY, uZ]` in model coordinates (chuck axis = `uZ`). */
+  jawCount: number
+  /** Center of the chuck top face (at `stockBottomZ`), in the geometry's frame. */
+  topCenter: Vec3
+  /** Orthonormal work-frame basis `[uX, uY, uZ]` in the geometry's frame (chuck axis = `uZ`). */
   basis: [Vec3, Vec3, Vec3]
   chuckRadiusMm: number
   bodyHeightMm: number
@@ -509,9 +542,8 @@ export function holdingPayload(setup: CamSetup, model: StepModel, ev: EvaluatedS
   };
 }
 
-/** Builds an 8-corner model-space box from work-frame local `(d, t, z)` intervals along `(nx, ny)` and `(-ny, nx)`. */
-function orientedWorkBox(
-  ev: EvaluatedSetup,
+/** An 8-corner work-frame box from local `(d, t, z)` intervals along `(nx, ny)` and `(-ny, nx)`. */
+function orientedBox(
   nx: number,
   ny: number,
   dRange: [number, number],
@@ -523,11 +555,69 @@ function orientedWorkBox(
   for (const d of dRange) {
     for (const t of tRange) {
       for (const z of zRange) {
-        corners.push(ev.workToModel([d * nx + t * tx, d * ny + t * ty, z]));
+        corners.push([d * nx + t * tx, d * ny + t * ty, z]);
       }
     }
   }
   return corners;
+}
+
+/** Builds an 8-corner model-space box from work-frame local `(d, t, z)` intervals along `(nx, ny)` and `(-ny, nx)`. */
+function orientedWorkBox(
+  ev: EvaluatedSetup,
+  nx: number,
+  ny: number,
+  dRange: [number, number],
+  tRange: [number, number],
+  zRange: [number, number],
+): Vec3[] {
+  return orientedBox(nx, ny, dRange, tRange, zRange).map(c => ev.workToModel(c));
+}
+
+/** The Kurt preset of a vise, if any. */
+function kurtSpec(h: ViseHolding): VisePresetSpec | undefined {
+  return h.preset == 'kurt-4' || h.preset == 'kurt-6' ? VISE_PRESETS[h.preset] : undefined;
+}
+
+/** A vise jaw block in the work frame: `depth` out from its clamped plane `d0` along its outward normal `n`, `half` either side of `c0` along `(-n[1], n[0])`. */
+interface ViseJawBlock {
+  n: [number, number]
+  d0: number
+  c0: number
+  half: number
+  depth: number
+}
+
+/**
+ * The jaw blocks of a vise as drawn for a custom vise ([R191]): each jaw's thickness out from its
+ * clamped face, its width centred on the vise centre (or the stock's extent plus 5 mm each side).
+ */
+function viseJawBlocks(h: ViseHolding, jaws: [JawPlane, JawPlane], ev: EvaluatedSetup): ViseJawBlock[] {
+  const presetSpec = kurtSpec(h);
+  const depth = h.jawDepthMm ?? presetSpec?.jawDepthMm ?? DEFAULT_JAW_DEPTH_MM;
+  const jawW = h.jawWidthMm ?? presetSpec?.jawWidthMm;
+  const jawOffset = h.jawOffsetMm ?? 0;
+  const b = ev.workStockBounds;
+  const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2;
+  return jaws.map(j => {
+    const [nx, ny] = j.normal;
+    const tx = -ny, ty = nx;
+    const [jtX, jtY] = jawTangent(j);
+    const vx = cx - jawOffset * jtX;
+    const vy = cy - jawOffset * jtY;
+    let c0: number, half: number;
+    if (jawW != undefined) {
+      c0 = vx * tx + vy * ty;
+      half = jawW / 2;
+    } else {
+      // the stock's extent along the face, plus 5 mm each side
+      const ext = Math.abs(tx) * (b.max[0] - b.min[0]) + Math.abs(ty) * (b.max[1] - b.min[1]);
+      c0 = cx * tx + cy * ty;
+      half = ext / 2 + 5;
+    }
+    const d0 = j.point[0] * nx + j.point[1] * ny;
+    return {n: [nx, ny], d0, c0, half, depth};
+  });
 }
 
 /**
@@ -555,137 +645,163 @@ export function jawBoxesModel(setup: CamSetup, model: StepModel, ev: EvaluatedSe
   }
   const r = viseJaws(h, model, ev);
   if (!r.ok) return undefined;
-  const presetSpec = h.preset == 'kurt-4' || h.preset == 'kurt-6' ? VISE_PRESETS[h.preset] : undefined;
-  const depth = h.jawDepthMm ?? presetSpec?.jawDepthMm ?? DEFAULT_JAW_DEPTH_MM;
-  const jawW = h.jawWidthMm ?? presetSpec?.jawWidthMm;
-  const jawOffset = h.jawOffsetMm ?? 0;
-  const b = ev.workStockBounds;
-  const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2;
-  return r.jaws.map(j => {
-    const [nx, ny] = j.normal;
-    const tx = -ny, ty = nx;
-    const [jtX, jtY] = jawTangent(j);
-    const vx = cx - jawOffset * jtX;
-    const vy = cy - jawOffset * jtY;
-    let c0: number, half: number;
-    if (jawW != undefined) {
-      c0 = vx * tx + vy * ty;
-      half = jawW / 2;
-    } else {
-      // the stock's extent along the face, plus 5 mm each side
-      const ext = Math.abs(tx) * (b.max[0] - b.min[0]) + Math.abs(ty) * (b.max[1] - b.min[1]);
-      c0 = cx * tx + cy * ty;
-      half = ext / 2 + 5;
-    }
-    const d0 = j.point[0] * nx + j.point[1] * ny;
-    return orientedWorkBox(ev, nx, ny, [d0, d0 + depth], [c0 - half, c0 + half], [stockBottomZ, top]);
-  });
+  return viseJawBlocks(h, r.jaws, ev).map(({n, d0, c0, half, depth}) =>
+    orientedWorkBox(ev, n[0], n[1], [d0, d0 + depth], [c0 - half, c0 + half], [stockBottomZ, top]));
 }
 
 /**
- * Structured 3D fixture geometry in model coordinates for [U63] ([R191]):
- * - Kurt 4" / Kurt 6" vise: steel jaw plates, fixed & movable Kurt housings, vise bed/base, and
- *   parallel bars when `jawHeightMm < plateHeightMm`.
- * - Generic / custom vise: two translucent jaw blocks.
- * - 3-jaw / 4-jaw chuck: cylindrical chuck body (with center bore) below `stockBottomZ` + 3 or 4
- *   radial stepped jaws from `stockBottomZ` up to `jawTopZ`.
+ * A setup's vise or chuck in work coordinates as [U63] draws it ([R191]), the jaws standing on
+ * `stockBottomZ` (the bottom of the setup's starting stock); undefined without a vise or chuck or
+ * when it does not fit. Posted with the setup's program as `(FIXTURE …)` comments ([R282]).
  */
-export function fixtureGeometryModel(
-  setup: CamSetup,
-  model: StepModel,
-  ev: EvaluatedSetup,
-  stockBottomZ = ev.workStockBounds.min[2],
-): FixtureGeometry | undefined {
+export function fixtureSpec(setup: CamSetup, model: StepModel, ev: EvaluatedSetup, stockBottomZ = ev.workStockBounds.min[2]):
+    FixtureSpec | undefined {
   const h = setup.holding;
   if (!h || h.kind == 'other') return undefined;
-  const top = stockBottomZ + h.jawHeightMm;
-
   if (h.kind == 'chuck') {
     const r = chuckJaws(h, ev);
     if (!r.ok) return undefined;
     const d = r.data;
-    const bodyHeightMm = Math.max(15, h.chuckDiameterMm * 0.45);
-    const boreRadiusMm = Math.min(d.chuckRadiusMm * 0.28, d.gripRadiusMm * 0.7);
-    const jawParts: FixtureBoxPart[] = [];
-    for (const j of d.jaws) {
+    return {
+      kind: 'chuck',
+      bottomZ: stockBottomZ,
+      jawHeightMm: h.jawHeightMm,
+      jaws: d.jaws.map(j => ({
+        point: j.point,
+        normal: j.normal,
+        widthMm: 2 * (j.halfWidthMm ?? d.jawWidthMm / 2),
+        thicknessMm: j.outerDepthMm ?? Math.max(1, d.chuckRadiusMm - d.gripRadiusMm),
+      })),
+      chuck: {center: d.center, diameterMm: h.chuckDiameterMm},
+    };
+  }
+  const r = viseJaws(h, model, ev);
+  if (!r.ok) return undefined;
+  const presetSpec = kurtSpec(h);
+  if (!presetSpec) {
+    // custom vise: each jaw block on its own clamped face
+    return {
+      kind: 'vise',
+      bottomZ: stockBottomZ,
+      jawHeightMm: h.jawHeightMm,
+      jaws: viseJawBlocks(h, r.jaws, ev).map(({n, d0, c0, half, depth}) => ({
+        point: [d0 * n[0] - c0 * n[1], d0 * n[1] + c0 * n[0]],
+        normal: n,
+        widthMm: 2 * half,
+        thicknessMm: depth,
+      })),
+    };
+  }
+  // Kurt vise: both plates square to the first jaw's clamped face, centred on the vise centre
+  const [j0, j1] = r.jaws;
+  const [nx, ny] = j0.normal;
+  const tx = -ny, ty = nx;
+  const [jtX, jtY] = jawTangent(j0);
+  const jawOffset = h.jawOffsetMm ?? 0;
+  const b = ev.workStockBounds;
+  const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2;
+  const tCenter = (cx - jawOffset * jtX) * tx + (cy - jawOffset * jtY) * ty;
+  const at = (d: number): [number, number] => [d * nx + tCenter * tx, d * ny + tCenter * ty];
+  const widthMm = h.jawWidthMm ?? presetSpec.jawWidthMm;
+  const thicknessMm = h.jawDepthMm ?? presetSpec.jawDepthMm;
+  return {
+    kind: 'vise',
+    preset: presetSpec.id,
+    bottomZ: stockBottomZ,
+    jawHeightMm: h.jawHeightMm,
+    jaws: [
+      {point: at(j0.point[0] * nx + j0.point[1] * ny), normal: [nx, ny], widthMm, thicknessMm},
+      {point: at(j1.point[0] * nx + j1.point[1] * ny), normal: [-nx || 0, -ny || 0], widthMm, thicknessMm},
+    ],
+  };
+}
+
+/**
+ * The 3D fixture of a {@link FixtureSpec} in work coordinates, drawn by [U63] ([R191], in model
+ * coordinates by {@link fixtureGeometryModel}) and the Program tab ([R281]):
+ * - Kurt 4" / Kurt 6" vise: steel jaw plates, fixed & movable Kurt housings, vise bed/base, and
+ *   parallel bars when the jaws are lower than the plate height.
+ * - Custom vise: two translucent jaw blocks.
+ * - Chuck: cylindrical chuck body (with center bore) below `bottomZ` and radial stepped jaws from
+ *   `bottomZ` up to the jaw top.
+ * Undefined for a chuck without its body or jaws, or a Kurt vise without two jaws.
+ */
+export function fixtureGeometryWork(spec: FixtureSpec): FixtureGeometry | undefined {
+  const z0 = spec.bottomZ;
+  const top = z0 + spec.jawHeightMm;
+  // a gripping face centre as (d, t) along the normal n and along (-n[1], n[0])
+  const local = (p: [number, number], n: [number, number]) => ({d: p[0] * n[0] + p[1] * n[1], t: p[1] * n[0] - p[0] * n[1]});
+
+  if (spec.kind == 'chuck') {
+    const c = spec.chuck;
+    if (!c || spec.jaws.length == 0) return undefined;
+    const chuckRadiusMm = c.diameterMm / 2;
+    const gripRadiusMm = Math.min(...spec.jaws.map(j =>
+      (j.point[0] - c.center[0]) * j.normal[0] + (j.point[1] - c.center[1]) * j.normal[1]));
+    const jaws: FixtureBoxPart[] = [];
+    for (const j of spec.jaws) {
       const [nx, ny] = j.normal;
-      const tx = -ny, ty = nx;
-      const d0 = j.point[0] * nx + j.point[1] * ny;
-      const t0 = j.point[0] * tx + j.point[1] * ty;
-      const half = j.halfWidthMm ?? d.jawWidthMm / 2;
-      const depth = j.outerDepthMm ?? Math.max(1, d.chuckRadiusMm - d.gripRadiusMm);
+      const {d: d0, t: t0} = local(j.point, j.normal);
+      const half = j.widthMm / 2;
+      const depth = j.thicknessMm;
       const innerDepth = Math.max(1, depth * 0.55);
       // Inner gripping jaw step (full grip height)
-      jawParts.push({
-        role: 'jaw',
-        corners: orientedWorkBox(ev, nx, ny, [d0, d0 + innerDepth], [t0 - half, t0 + half], [stockBottomZ, top]),
-      });
+      jaws.push({role: 'jaw', corners: orientedBox(nx, ny, [d0, d0 + innerDepth], [t0 - half, t0 + half], [z0, top])});
       // Outer lower step of the chuck jaw extending to the chuck OD
       if (depth > innerDepth + 0.5) {
-        const stepTop = stockBottomZ + Math.max(1, h.jawHeightMm * 0.65);
-        jawParts.push({
-          role: 'jaw-step',
-          corners: orientedWorkBox(ev, nx, ny, [d0 + innerDepth, d0 + depth], [t0 - half, t0 + half], [stockBottomZ, stepTop]),
-        });
+        const stepTop = z0 + Math.max(1, spec.jawHeightMm * 0.65);
+        jaws.push({role: 'jaw-step', corners: orientedBox(nx, ny, [d0 + innerDepth, d0 + depth], [t0 - half, t0 + half], [z0, stepTop])});
       }
     }
     return {
       kind: 'chuck',
-      jawCount: h.jawCount,
-      topCenterModel: ev.workToModel([d.center[0], d.center[1], stockBottomZ]),
-      basis: ev.basis,
-      chuckRadiusMm: d.chuckRadiusMm,
-      bodyHeightMm,
-      boreRadiusMm,
-      jaws: jawParts,
+      jawCount: spec.jaws.length,
+      topCenter: [c.center[0], c.center[1], z0],
+      basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+      chuckRadiusMm,
+      bodyHeightMm: Math.max(15, c.diameterMm * 0.45),
+      boreRadiusMm: Math.min(chuckRadiusMm * 0.28, gripRadiusMm * 0.7),
+      jaws,
     };
   }
 
-  // Vise
-  const r = viseJaws(h, model, ev);
-  if (!r.ok) return undefined;
-  const presetSpec = h.preset == 'kurt-4' || h.preset == 'kurt-6' ? VISE_PRESETS[h.preset] : undefined;
-  if (!presetSpec) {
-    const boxes = jawBoxesModel(setup, model, ev, stockBottomZ);
-    if (!boxes) return undefined;
+  if (!spec.preset) {
     return {
       kind: 'vise',
-      ...(h.preset ? {preset: h.preset} : {}),
-      parts: boxes.map(corners => ({role: 'jaw', corners})),
+      parts: spec.jaws.map(j => {
+        const {d, t} = local(j.point, j.normal);
+        const half = j.widthMm / 2;
+        return {role: 'jaw', corners: orientedBox(j.normal[0], j.normal[1], [d, d + j.thicknessMm], [t - half, t + half], [z0, top])};
+      }),
     };
   }
 
   // Kurt 4" / Kurt 6" vise with realistic jaw plates, housings, vise bed and parallels
-  const [j0, j1] = r.jaws;
+  const presetSpec = VISE_PRESETS[spec.preset];
+  const [j0, j1] = spec.jaws;
+  if (!j0 || !j1) return undefined;
   const [nx, ny] = j0.normal;  // points from j1 toward j0 (outward from j0's face)
-  const tx = -ny, ty = nx;
-  const [jtX, jtY] = jawTangent(j0);
-  const jawOffset = h.jawOffsetMm ?? 0;
-  const d0 = j0.point[0] * nx + j0.point[1] * ny;  // j0 clamped face (+n side)
-  const d1 = j1.point[0] * nx + j1.point[1] * ny;  // j1 clamped face (-n side, d1 < d0)
-  const b = ev.workStockBounds;
-  const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2;
-  const vx = cx - jawOffset * jtX;
-  const vy = cy - jawOffset * jtY;
-  const tCenter = vx * tx + vy * ty;
-  const halfW = (h.jawWidthMm ?? presetSpec.jawWidthMm) / 2;
-  const jawD = h.jawDepthMm ?? presetSpec.jawDepthMm;
-  const plateBottomZ = Math.min(stockBottomZ, top - presetSpec.plateHeightMm);
+  const {d: d0, t: tCenter} = local(j0.point, j0.normal);  // j0 clamped face (+n side)
+  const d1 = local(j1.point, j0.normal).d;  // j1 clamped face (-n side, d1 < d0)
+  const halfW = j0.widthMm / 2;
+  const jawD = j0.thicknessMm;
+  const plateBottomZ = Math.min(z0, top - presetSpec.plateHeightMm);
   const housingDepth = presetSpec.id == 'kurt-6' ? 50 : 38;
   const bedHeight = Math.max(20, presetSpec.bodyHeightMm - presetSpec.plateHeightMm);
+  const box = (dRange: [number, number], tRange: [number, number], zRange: [number, number]) =>
+    orientedBox(nx, ny, dRange, tRange, zRange);
 
   const parts: FixtureBoxPart[] = [
     // Two steel jaw plates against the clamped faces
-    {role: 'jaw', corners: orientedWorkBox(ev, nx, ny, [d0, d0 + jawD], [tCenter - halfW, tCenter + halfW], [plateBottomZ, top])},
-    {role: 'jaw', corners: orientedWorkBox(ev, nx, ny, [d1 - jawD, d1], [tCenter - halfW, tCenter + halfW], [plateBottomZ, top])},
+    {role: 'jaw', corners: box([d0, d0 + jawD], [tCenter - halfW, tCenter + halfW], [plateBottomZ, top])},
+    {role: 'jaw', corners: box([d1 - jawD, d1], [tCenter - halfW, tCenter + halfW], [plateBottomZ, top])},
     // Fixed & movable Kurt jaw housings behind the plates
-    {role: 'housing', corners: orientedWorkBox(ev, nx, ny, [d0 + jawD, d0 + jawD + housingDepth], [tCenter - halfW, tCenter + halfW], [plateBottomZ, top])},
-    {role: 'housing', corners: orientedWorkBox(ev, nx, ny, [d1 - jawD - housingDepth, d1 - jawD], [tCenter - halfW, tCenter + halfW], [plateBottomZ, top])},
+    {role: 'housing', corners: box([d0 + jawD, d0 + jawD + housingDepth], [tCenter - halfW, tCenter + halfW], [plateBottomZ, top])},
+    {role: 'housing', corners: box([d1 - jawD - housingDepth, d1 - jawD], [tCenter - halfW, tCenter + halfW], [plateBottomZ, top])},
     // Vise bed spanning underneath both jaws and housings
     {
       role: 'bed',
-      corners: orientedWorkBox(
-        ev, nx, ny,
+      corners: box(
         [d1 - jawD - housingDepth - 12, d0 + jawD + housingDepth + 18],
         [tCenter - halfW - 4, tCenter + halfW + 4],
         [plateBottomZ - bedHeight, plateBottomZ],
@@ -694,16 +810,36 @@ export function fixtureGeometryModel(
   ];
 
   // Subtle parallel bars when the workpiece is raised above the jaw plate bottom
-  if (stockBottomZ - plateBottomZ > 0.5) {
+  if (z0 - plateBottomZ > 0.5) {
     const barThick = Math.min(3.175, Math.max(0.5, (d0 - d1) * 0.25));
     const pHalfW = halfW * 0.95;
     parts.push(
-      {role: 'parallel', corners: orientedWorkBox(ev, nx, ny, [d0 - barThick, d0], [tCenter - pHalfW, tCenter + pHalfW], [plateBottomZ, stockBottomZ])},
-      {role: 'parallel', corners: orientedWorkBox(ev, nx, ny, [d1, d1 + barThick], [tCenter - pHalfW, tCenter + pHalfW], [plateBottomZ, stockBottomZ])},
+      {role: 'parallel', corners: box([d0 - barThick, d0], [tCenter - pHalfW, tCenter + pHalfW], [plateBottomZ, z0])},
+      {role: 'parallel', corners: box([d1, d1 + barThick], [tCenter - pHalfW, tCenter + pHalfW], [plateBottomZ, z0])},
     );
   }
 
-  return {kind: 'vise', preset: h.preset, parts};
+  return {kind: 'vise', preset: spec.preset, parts};
+}
+
+/**
+ * Structured 3D fixture geometry in model coordinates for [U63] ([R191]): the
+ * {@link fixtureGeometryWork} of the setup's {@link fixtureSpec}, moved into model coordinates.
+ */
+export function fixtureGeometryModel(
+  setup: CamSetup,
+  model: StepModel,
+  ev: EvaluatedSetup,
+  stockBottomZ = ev.workStockBounds.min[2],
+): FixtureGeometry | undefined {
+  const spec = fixtureSpec(setup, model, ev, stockBottomZ);
+  const g = spec && fixtureGeometryWork(spec);
+  if (!g) return undefined;
+  const toModel = (p: FixtureBoxPart): FixtureBoxPart => ({role: p.role, corners: p.corners.map(c => ev.workToModel(c))});
+  if (g.kind == 'chuck') {
+    return {...g, topCenter: ev.workToModel(g.topCenter), basis: ev.basis, jaws: g.jaws.map(toModel)};
+  }
+  return {...g, parts: g.parts.map(toModel)};
 }
 
 /** Parses a stored holding ([R120]); undefined when absent or malformed (faces must exist and be planar). */

@@ -27,11 +27,13 @@ import {
 } from './machiningPlan';
 import {cloneSetup, evaluateSetup} from './camSetup';
 import {
-  describeHolding, fixtureGeometryModel, holdingPayload, jawBoxesModel, jawTangent, SetupHolding, VISE_PRESETS,
+  describeHolding, fixtureGeometryModel, fixtureGeometryWork, holdingPayload, jawBoxesModel, jawTangent, SetupHolding, VISE_PRESETS,
 } from './camHolding';
 import {sanitizeStoredPlan} from './camStorage';
 import {buildContourRequests, generateContourGCode} from './camGenerator';
 import {jawCollision, jawsMessage} from './native/nativeJaws';
+import {buildModel} from '../toolpath/gcodeModel';
+import {Coordinate} from '../events/eventbus';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const occtImportJs = require('occt-import-js');
@@ -294,6 +296,67 @@ describe('[R191] workholding', () => {
     const stored = JSON.parse(JSON.stringify(c4.plan));
     expect(sanitizeStoredPlan(stored, 'Setup 1', cube)!.plan.setups[0].holding).toEqual(c4.plan.setups[0].holding);
     expect(fixtureGeometryModel(c4.plan.setups[0], cube, evaluateSetup(c4.plan.setups[0], cube, c4.plan.stock))?.kind).toBe('chuck');
+  }, 30_000);
+
+  test('[E240] [E241] [R282] [R191] the posted program gives the stock corner and the vise or chuck as (FIXTURE …) comments', async () => {
+    const post = async (holding: unknown) => {
+      const held = withHolding(holding);
+      if (!held.ok) throw new Error(held.error);
+      const p = setPlan(held.plan, {
+        operations: [{
+          type: 'contour', name: 'Outline', toolNumber: 1, side: 'outside', faceIds: walls(), stepdownMm: 2, depthMm: 4,
+          spindleRpm: 12000, feedMmPerMin: 600,
+        }],
+      }, env());
+      if (!p.ok) throw new Error(p.error);
+      const out = await generateContourGCode(p.plan, cube, new Uint8Array());
+      expect(out.error).toBeUndefined();
+      const lines = out.gcode.split('\n');
+      const first = lines.findIndex(l => !l.startsWith('('));
+      // the request's fixture is what CAM draws: redrawn from the comments within the posted 0.001 mm
+      const setup = buildContourRequests(p.plan, cube, new Uint8Array());
+      return {head: lines.slice(0, first), next: lines[first], fixture: setup.ok ? setup.requests[0].setup.fixture : undefined, gcode: out.gcode};
+    };
+    const STOCK = '(STOCK L=10.000 W=10.000 H=10.000 X=-5.000 Y=-5.000 Z=-10.000)';
+
+    const kurt = await post({kind: 'vise', preset: 'kurt-4', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5});
+    expect(kurt.head).toEqual([
+      STOCK,
+      '(FIXTURE VISE Z=-10.000 H=5.000 PRESET=KURT-4)',
+      '(FIXTURE JAW X=0.000 Y=-5.000 A=270.000 W=101.600 T=15.880)',
+      '(FIXTURE JAW X=0.000 Y=5.000 A=90.000 W=101.600 T=15.880)',
+    ]);
+    expect(kurt.next).toMatch(/^G0 G5\d G17 G21 G40 G90 G94$/);
+
+    const chuck = await post({kind: 'chuck', jawCount: 3, chuckDiameterMm: 100, jawHeightMm: 5});
+    expect(chuck.head).toEqual([
+      STOCK,
+      '(FIXTURE CHUCK X=0.000 Y=0.000 D=100.000 Z=-10.000 H=5.000)',
+      '(FIXTURE JAW X=7.071 Y=0.000 A=0.000 W=16.000 T=42.929)',
+      '(FIXTURE JAW X=-3.536 Y=6.124 A=120.000 W=16.000 T=42.929)',
+      '(FIXTURE JAW X=-3.536 Y=-6.124 A=240.000 W=16.000 T=42.929)',
+    ]);
+
+    // a custom vise without a jaw width: blocks 10 mm wider than the stock, default 10 mm thick
+    const custom = await post({kind: 'vise', clampFaces: [faceMX, faceX], jawHeightMm: 5});
+    expect(custom.head.slice(1)).toEqual([
+      '(FIXTURE VISE Z=-10.000 H=5.000)',
+      '(FIXTURE JAW X=-5.000 Y=0.000 A=180.000 W=20.000 T=10.000)',
+      '(FIXTURE JAW X=5.000 Y=0.000 A=0.000 W=20.000 T=10.000)',
+    ]);
+    // no vise or chuck: no fixture comment
+    expect((await post({kind: 'other', note: 'double-sided tape'})).head).toEqual([STOCK]);
+
+    // the Program tab reads back what CAM draws ([R280], [R281])
+    for (const p of [kurt, chuck, custom]) {
+      const parsed = buildModel(p.gcode, new Coordinate(0, 0, 0)).fixture!;
+      const drawn = fixtureGeometryWork(p.fixture!)!, redrawn = fixtureGeometryWork(parsed)!;
+      const corners = (g: any) => (g.kind == 'chuck' ? g.jaws : g.parts).flatMap((q: any) => q.corners).flat() as number[];
+      expect(redrawn.kind).toBe(drawn.kind);
+      const a = corners(redrawn), b = corners(drawn);
+      expect(a).toHaveLength(b.length);
+      a.forEach((v, i) => expect(Math.abs(v - b[i])).toBeLessThan(2e-3));
+    }
   }, 30_000);
 
   test('[E216] [R191] [R207] [R120] lateral jaw placement (jawOffsetMm): tangent, validation, header text, shifted keep-out/3D geometry, storage & agent round-trip', () => {

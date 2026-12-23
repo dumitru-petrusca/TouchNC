@@ -7,12 +7,13 @@ import {cssVar} from '../ui/theme';
 import {themeChannel} from '../events/eventbus';
 import {extractBrepEdgePositions, findFaceForTriangle, StepEdge, StepFace, StepModel, StepPart, traceEdgeContour} from './stepModel';
 import type {EvaluatedSetup} from '../cam/camSetup';
-import type {FixtureBoxPart, FixtureGeometry} from '../cam/camHolding';
+import type {FixtureGeometry} from '../cam/camHolding';
 import {GCodeModel, MoveKind, Tool} from '../toolpath/gcodeModel';
 import type {StockMesh} from '../toolpath/stockBox';
 import type {DexelTileMesh} from '../toolpath/dexelSim';
 import type {SimViewer} from '../toolpath/simPlayer';
 import {buildToolAssembly, disposeToolGroup, toolAssemblyKey} from '../toolpath/toolMesh';
+import {buildFixtureGroup, setFixtureTheme} from '../toolpath/fixtureMesh';
 
 export interface StepSimulatedStock {
   evalSetup: EvaluatedSetup
@@ -516,77 +517,11 @@ export class StepViewer3D implements SimViewer {
     this.setupOverlayGroup.add(stockGroup);
 
     // Workholding fixture ([R191]): realistic Kurt vise / custom vise / 3-jaw or 4-jaw chuck,
-    // or fallback to raw 8-corner jaw boxes. Drawn inside `cam-setup-jaws` without expanding `sceneBox()`.
+    // or fallback to raw 8-corner jaw boxes. Drawn inside `cam-setup-jaws` without expanding `sceneBox()`,
+    // in the same theme-aware look as the Program tab's fixture ([R281]).
     if (fixture || (jaws && jaws.length > 0)) {
-      const jawGroup = new THREE.Group();
-      jawGroup.name = 'cam-setup-jaws';
-      const quads = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
-      const boxStyle: Record<FixtureBoxPart['role'], { name: string, fill: number, opacity: number, edge: number, edgeOpacity: number }> = {
-        jaw: {name: 'cam-setup-jaw', fill: 0x64748b, opacity: 0.38, edge: 0x334155, edgeOpacity: 0.85},
-        'jaw-step': {name: 'cam-setup-jaw-step', fill: 0x64748b, opacity: 0.34, edge: 0x334155, edgeOpacity: 0.8},
-        housing: {name: 'cam-setup-vise-housing', fill: 0x2c5282, opacity: 0.28, edge: 0x1e3a5f, edgeOpacity: 0.72},
-        bed: {name: 'cam-setup-vise-bed', fill: 0x1e3a5f, opacity: 0.22, edge: 0x1e293b, edgeOpacity: 0.62},
-        parallel: {name: 'cam-setup-vise-parallel', fill: 0x94a3b8, opacity: 0.35, edge: 0x475569, edgeOpacity: 0.75},
-      };
-      const addBoxPart = (corners: Array<[number, number, number]>, role: FixtureBoxPart['role']) => {
-        if (corners.length != 8) return;
-        const st = boxStyle[role];
-        const geom = new THREE.BufferGeometry();
-        geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(corners.flat()), 3));
-        geom.setIndex(quads.flatMap(([a, b, c, d]) => [a, b, c, a, c, d]));
-        geom.computeVertexNormals();
-        const mesh = new THREE.Mesh(geom, new THREE.MeshBasicMaterial({
-          color: st.fill, transparent: true, opacity: st.opacity, depthWrite: false, side: THREE.DoubleSide,
-        }));
-        mesh.name = st.name;
-        mesh.renderOrder = 2;
-        jawGroup.add(mesh);
-        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geom, 1),
-            new THREE.LineBasicMaterial({color: st.edge, transparent: true, opacity: st.edgeOpacity}));
-        edges.renderOrder = 3;
-        jawGroup.add(edges);
-      };
-
-      if (fixture?.kind == 'chuck') {
-        // Metallic-grey cylindrical chuck body with center bore below stockBottomZ
-        const outerR = Math.max(fixture.chuckRadiusMm, 1);
-        const boreR = Math.max(0, Math.min(fixture.boreRadiusMm, outerR - 0.5));
-        const bodyH = Math.max(fixture.bodyHeightMm, 1);
-        const bodyShape = new THREE.Shape();
-        bodyShape.absarc(0, 0, outerR, 0, Math.PI * 2, false);
-        if (boreR >= 0.5) {
-          const bore = new THREE.Path();
-          bore.absarc(0, 0, boreR, 0, Math.PI * 2, true);
-          bodyShape.holes.push(bore);
-        }
-        const bodyGeom = new THREE.ExtrudeGeometry(bodyShape, {depth: bodyH, bevelEnabled: false, curveSegments: 48});
-        bodyGeom.translate(0, 0, -bodyH);
-        const bodyMesh = new THREE.Mesh(bodyGeom, new THREE.MeshBasicMaterial({
-          color: 0x475569, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide,
-        }));
-        bodyMesh.name = 'cam-setup-chuck-body';
-        bodyMesh.renderOrder = 2;
-        const bodyEdges = new THREE.LineSegments(new THREE.EdgesGeometry(bodyGeom, 25),
-            new THREE.LineBasicMaterial({color: 0x334155, transparent: true, opacity: 0.78}));
-        bodyEdges.renderOrder = 3;
-        const bodyGroup = new THREE.Group();
-        bodyGroup.name = 'cam-setup-chuck-body-group';
-        bodyGroup.add(bodyMesh, bodyEdges);
-        bodyGroup.position.set(...fixture.topCenterModel);
-        const fRot = new THREE.Matrix4().makeBasis(
-            new THREE.Vector3(...fixture.basis[0]),
-            new THREE.Vector3(...fixture.basis[1]),
-            new THREE.Vector3(...fixture.basis[2]),
-        );
-        bodyGroup.setRotationFromMatrix(fRot);
-        jawGroup.add(bodyGroup);
-        for (const p of fixture.jaws) addBoxPart(p.corners, p.role);
-      } else if (fixture?.kind == 'vise') {
-        for (const p of fixture.parts) addBoxPart(p.corners, p.role);
-      } else if (jaws) {
-        for (const corners of jaws) addBoxPart(corners, 'jaw');
-      }
-      this.setupOverlayGroup.add(jawGroup);
+      const shown: FixtureGeometry = fixture ?? {kind: 'vise', parts: jaws!.map(corners => ({role: 'jaw', corners}))};
+      this.setupOverlayGroup.add(buildFixtureGroup(shown, document.documentElement.dataset.theme == 'dark'));
     }
 
     // Origin axis triad (X red, Y green, Z blue, labelled X, Y, Z)
@@ -1780,6 +1715,10 @@ export class StepViewer3D implements SimViewer {
     }
     const isDark = document.documentElement.dataset.theme == 'dark';
     this.edgeMaterial.color.setHex(isDark ? 0x0f172a : 0x1e293b);
+    const fixture = this.setupOverlayGroup.getObjectByName('cam-setup-jaws');
+    if (fixture) {
+      setFixtureTheme(fixture, isDark);
+    }
   }
 
   dispose() {

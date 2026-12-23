@@ -50,8 +50,8 @@ yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
 Next U: 92
-Next R: 273
-Next E: 233
+Next R: 283
+Next E: 246
 Next F: 7
 Next N: 6
 Next C: 9
@@ -82,10 +82,12 @@ Next Q: 16
 - def {GCodeFile} = a file entry on SD card or LocalFS with `name`, `path`, `size` (bytes, `-1` for
   a directory), and `isDir`
 - def {GCodeModel} = parsed mill toolpath in work millimetres containing moves (`Rapid`, `Feed`,
-  `Plunge`), exact `G17` arcs, bounds, tools, operations, optional stock dimensions, character
-  offsets for progress tracking, and parser warnings
+  `Plunge`), exact `G17` arcs, bounds, tools, operations, optional stock dimensions (and lowest
+  corner), an optional workholding fixture ([R280]), character offsets for progress tracking, and
+  parser warnings
 - def {StockBox} = workpiece geometry (`box`, `cylinder`, or `tube`) with origin (`center` or one of
-  the four corners), dimensions in millimetres, and `top` (`0`) to `bottom` (`-thickness`)
+  the four corners), dimensions in millimetres, and `top` (`0`, or where CAM places it, [R54]) to
+  `bottom` (`top` minus the thickness)
 - def {StepModel} = a parsed STEP CAD model in millimetres containing named parts (triangle meshes,
   optional colours, numbered B-rep faces with area/planarity/cylinder/adjacency metadata, and
   numbered B-rep edges with length/curve/incident-face metadata) plus overall axis-aligned bounds

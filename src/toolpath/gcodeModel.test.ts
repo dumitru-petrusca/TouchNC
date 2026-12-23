@@ -440,3 +440,94 @@ describe('operation boundaries [R154]', () => {
     });
   });
 });
+
+describe('[R280] workholding fixture comments', () => {
+  // what CAM posts for a Kurt 4" vise on the ±Y sides of an 80 x 30 x 20 block ([E240], [E242])
+  const KURT = [
+    '(STOCK L=80.000 W=30.000 H=20.000 X=-40.000 Y=-15.000 Z=-20.000)',
+    '(FIXTURE VISE Z=-20.000 H=10.000 PRESET=KURT-4)',
+    '(FIXTURE JAW X=0.000 Y=-15.000 A=270.000 W=101.600 T=15.880)',
+    '(FIXTURE JAW X=0.000 Y=15.000 A=90.000 W=101.600 T=15.880)',
+  ];
+  const BODY = [
+    'G0 G54 G17 G21 G40 G90 G94', '(6mm flat)', '(TOOL T1 TYPE=FLAT D=6.000)', 'T1 M6', 'M3 S12000',
+    '(OP Outline)', 'G0 X-50 Y-20 Z5', 'G1 Z-4 F300', 'X50', 'G0 Z5', 'M30',
+  ];
+  const parse = (lines: string[]) => buildModel(lines.join('\n') + '\n', origin());
+
+  test('[E242] [R280] a Kurt vise and its two jaws, in work coordinates', () => {
+    const m = parse([...KURT, ...BODY]);
+    expect(m.fixture).toEqual({
+      kind: 'vise', preset: 'kurt-4', bottomZ: -20, jawHeightMm: 10,
+      jaws: [
+        {point: [0, -15], normal: [0, -1], widthMm: 101.6, thicknessMm: 15.88},
+        {point: [0, 15], normal: [0, 1], widthMm: 101.6, thicknessMm: 15.88},
+      ],
+    });
+    expect(m.operations.map(o => o.name)).toEqual(parse(BODY).operations.map(o => o.name));
+  });
+
+  test('[E242] [R280] a chuck in a G20 program: lengths in inches, angles in degrees', () => {
+    const m = parse([
+      'G20', '(FIXTURE CHUCK X=0 Y=0 D=4 Z=-1 H=0.25)', '(FIXTURE JAW X=0.5 Y=0 A=0 W=0.5 T=1)',
+      '(FIXTURE JAW X=-0.25 Y=0.433 A=120 W=0.5 T=1)', '(FIXTURE JAW X=-0.25 Y=-0.433 A=240 W=0.5 T=1)', 'G0 X0 Y0',
+    ]);
+    const f = m.fixture!;
+    expect(f.kind).toBe('chuck');
+    expect(f.chuck).toEqual({center: [0, 0], diameterMm: 101.6});
+    expect(f.bottomZ).toBeCloseTo(-25.4, 6);
+    expect(f.jawHeightMm).toBeCloseTo(6.35, 6);
+    expect(f.jaws).toHaveLength(3);
+    close(f.jaws[1].point, [-6.35, 10.998]);
+    close(f.jaws[1].normal, [-0.5, Math.sqrt(3) / 2], 1e-9);
+    expect(f.jaws[2].thicknessMm).toBeCloseTo(25.4, 6);
+  });
+
+  test('[E243] [R280] [R154] fixture comments are never operation names', () => {
+    const cut = ['G0 X0 Y0 Z5', 'G1 Z-1 F100', 'X10', 'M30'];
+    expect(parse(['(FIXTURE VISE Z=-10 H=5)', ...cut]).operations.map(o => o.name)).toEqual(['Program']);
+    // a label that only starts like one stays an operation name
+    expect(parse(['(Fixture vise setup)', ...cut]).operations.map(o => o.name)).toEqual(['Fixture vise setup']);
+    expect(parse(['(Fixture vise setup)', ...cut]).fixture).toBeUndefined();
+  });
+
+  test('[E243] [R280] files without a complete fixture parse as before', () => {
+    const plain = parse(BODY);
+    const variants: string[][] = [
+      [],
+      [KURT[1], KURT[2]],  // a vise with one jaw
+      [KURT[1], KURT[2], KURT[3].replace(' T=15.880', '')],  // a jaw without its thickness
+      [KURT[2], KURT[3]],  // jaws without a VISE line
+      [KURT[1].replace('H=10.000', 'H=0'), KURT[2], KURT[3]],  // no jaw height
+      ['(FIXTURE CHUCK X=0 Y=0 Z=-20 H=8)', KURT[2], KURT[3]],  // a chuck without its diameter
+      ['(FIXTURE CHUCK X=0 Y=0 D=100 Z=-20 H=8)', KURT[2]],  // a chuck with one jaw
+    ];
+    for (const extra of variants) {
+      const m = parse([...extra, ...BODY]);
+      expect(m.fixture).toBeUndefined();
+      expect(points(m)).toEqual(points(plain));
+      expect(m.operations.map(o => o.name)).toEqual(plain.operations.map(o => o.name));
+      expect(m.tools).toEqual(plain.tools);
+    }
+    // only the last VISE or CHUCK line counts
+    const twice = parse(['(FIXTURE CHUCK X=0 Y=0 D=100 Z=-20 H=8)', ...KURT.slice(1), ...BODY]);
+    expect(twice.fixture?.kind).toBe('vise');
+  });
+
+  test('[E245] [R48] [R54] the STOCK comment\'s lowest corner places the stock exactly, its top may be above Z0', () => {
+    const cut = '(TOOL T1 D=6)\nG0 X-20 Y0 Z5\nG1 Z-2 F100\nX20\n';
+    const m = buildModel('(STOCK L=80 W=30 H=20 X=-30 Y=-10 Z=-18)\n' + cut, origin());
+    expect(m.stock).toEqual({length: 80, width: 30, height: 20, min: [-30, -10, -18]});
+    expect(resolveStock(m, {shape: 'auto', origin: 'auto'})).toEqual({x0: -30, y0: -10, x1: 50, y1: 20, top: 2, bottom: -18});
+    // a typed thickness keeps the top; a typed origin places X and Y, the top stays
+    expect(resolveStock(m, {shape: 'auto', origin: 'auto', height: 10})).toEqual({x0: -30, y0: -10, x1: 50, y1: 20, top: 2, bottom: -8});
+    expect(resolveStock(m, {shape: 'box', origin: 'center'})).toEqual({x0: -40, y0: -15, x1: 40, y1: 15, top: 2, bottom: -18});
+    // round stock: the cylinder inscribed in the placed box
+    const c = buildModel('(STOCK L=40 W=40 H=10 SHAPE=CYLINDER X=0 Y=0 Z=0)\n(TOOL T1 D=6)\nG0 X20 Y20 Z15\nG1 Z8 F100\nX25\n', origin());
+    expect(resolveStock(c, {shape: 'auto', origin: 'auto'})).toEqual({x0: 0, y0: 0, x1: 40, y1: 40, top: 10, bottom: 0, round: true});
+    // without the whole corner: around the cuts with the top at Z0, as before
+    const partial = buildModel('(STOCK L=80 W=30 H=20 X=-30)\n' + cut, origin());
+    expect(partial.stock).toEqual({length: 80, width: 30, height: 20});
+    expect(resolveStock(partial, {shape: 'auto', origin: 'auto'})).toEqual({x0: -40, y0: -15, x1: 40, y1: 15, top: 0, bottom: -20});
+  });
+});

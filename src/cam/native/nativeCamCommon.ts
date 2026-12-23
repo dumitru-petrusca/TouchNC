@@ -1063,7 +1063,27 @@ export function stockComment(setup: CamGenerateSetupPayload): string {
   } else if (shape == 'cylinder') {
     s += ' SHAPE=CYLINDER';
   }
-  return s + ')';
+  // the stock's lowest corner in work coordinates, so the Program tab places it exactly ([R282], [R54])
+  return s + ` X=${fmt(min[0])} Y=${fmt(min[1])} Z=${fmt(min[2])})`;
+}
+
+/**
+ * The setup's vise or chuck ([R191]) as `(FIXTURE …)` comments in work coordinates ([R282],
+ * docs/gcode-comments.md): a `VISE` or `CHUCK` line, then one `JAW` line per jaw; none without one.
+ */
+export function fixtureComment(setup: CamGenerateSetupPayload): string[] {
+  const f = setup.fixture;
+  if (!f || f.jaws.length == 0) return [];
+  const head = f.kind == 'chuck' && f.chuck
+    ? `(FIXTURE CHUCK X=${fmt(f.chuck.center[0])} Y=${fmt(f.chuck.center[1])} D=${fmt(f.chuck.diameterMm)} Z=${fmt(f.bottomZ)} H=${fmt(f.jawHeightMm)})`
+    : `(FIXTURE VISE Z=${fmt(f.bottomZ)} H=${fmt(f.jawHeightMm)}${f.preset ? ` PRESET=${f.preset.toUpperCase()}` : ''})`;
+  return [head, ...f.jaws.map(j => {
+    // direction from the gripping face into the jaw, degrees counterclockwise from +X in [0, 360)
+    let a = Math.round(Math.atan2(j.normal[1], j.normal[0]) * 180 / Math.PI * 1000) / 1000;
+    if (a < 0) a += 360;
+    if (a >= 360) a -= 360;
+    return `(FIXTURE JAW X=${fmt(j.point[0])} Y=${fmt(j.point[1])} A=${fmt(a)} W=${fmt(j.widthMm)} T=${fmt(j.thicknessMm)})`;
+  })];
 }
 
 export function countMotionMoves(lines: string[]): number {
@@ -1151,6 +1171,7 @@ export function assembleNativeProgram(
     // every setup's program runs in G54, the only work offset TouchNC uses ([R116], [D18])
     `G0 ${WORK_OFFSET} G17 G21 G40 G90 G94`,
   ];
+  out.splice(1, 0, ...fixtureComment(setup));  // right after (STOCK …) ([R282])
 
   let currentTool: number | null = null;
   let currentRpm: number | null = null;

@@ -12,10 +12,52 @@ case-insensitive, separated by spaces, in any order. Numbers may have a trailing
 ## Stock
 
 ```
-(STOCK L=<length> W=<width> H=<height>)
+(STOCK L=<length> W=<width> H=<height> [SHAPE=BOX|CYLINDER|TUBE] [ID=<inner diameter>] [X=<x> Y=<y> Z=<z>])
 ```
 
-Size of the stock, written once before the first move. `Z0` is the top of the stock.
+Size of the stock, written once before the first move. `SHAPE=CYLINDER` is the cylinder inscribed in
+the `L × W` box, `SHAPE=TUBE` the same with a bore of diameter `ID`. `X`, `Y`, `Z` (all three) are the
+stock's lowest corner in work coordinates: TouchNC then draws the stock exactly there, with its top at
+`Z + H`. Without them, `Z0` is the top of the stock and TouchNC places it around the cuts.
+
+## Fixture
+
+```
+(FIXTURE VISE Z=<z> H=<height> [PRESET=KURT-4|KURT-6])
+(FIXTURE CHUCK X=<x> Y=<y> D=<diameter> Z=<z> H=<height>)
+(FIXTURE JAW X=<x> Y=<y> A=<angle> W=<width> T=<thickness>)
+```
+
+Optional: how the part is held, in work coordinates, written once right after `(STOCK ...)`: a `VISE`
+or `CHUCK` line followed by one `JAW` line per jaw (2 for a vise, 3 or 4 for a chuck). TouchNC draws
+it in the Program tab's 3D view as the CAM tab shows it; it is not checked against the toolpath.
+
+| Key | Meaning |
+|---|---|
+| `Z` | Work Z the jaws stand on: the bottom of the stock, and the top of the chuck body. |
+| `H` | Jaw (grip) height above `Z`. |
+| `PRESET` | Kurt vise model, drawn with its housings, bed and parallels. Missing: two plain jaw blocks. |
+| `X`, `Y` (`CHUCK`) | Chuck axis. |
+| `D` (`CHUCK`) | Chuck body diameter. The body is drawn below `Z`. |
+| `X`, `Y` (`JAW`) | Middle of the jaw's gripping face (where it touches the part). |
+| `A` (`JAW`) | Direction from the gripping face into the jaw, away from the part: degrees counterclockwise from `+X`. A Kurt vise is square to its first jaw. |
+| `W` (`JAW`) | Jaw width along the gripping face. |
+| `T` (`JAW`) | Jaw thickness (vise) or radial depth (chuck) in direction `A`. |
+
+Only the last `VISE` or `CHUCK` line counts, with the `JAW` lines after it. TouchNC ignores a fixture
+with a missing key, a size that is not positive, or the wrong number of jaws.
+
+### Example
+
+A `80 × 30 × 20` block, origin at the centre of its top, in a Kurt 4" vise gripping its `±Y` sides
+`10` high:
+
+```
+(STOCK L=80.000 W=30.000 H=20.000 X=-40.000 Y=-15.000 Z=-20.000)
+(FIXTURE VISE Z=-20.000 H=10.000 PRESET=KURT-4)
+(FIXTURE JAW X=0.000 Y=-15.000 A=270.000 W=101.600 T=15.880)
+(FIXTURE JAW X=0.000 Y=15.000 A=90.000 W=101.600 T=15.880)
+```
 
 ## Material
 

@@ -620,8 +620,9 @@
     translucent grey jaw blocks, Kurt 4"/6" vises with steel jaw plates, Kurt blue-grey housings,
     vise bed and parallel bars when `jawHeightMm` is below the plate height (all shifted by
     `−jawOffsetMm` along the jaw tangent to match the keep-out), and chucks as a metallic-grey
-    hollow chuck body below the stock bottom with 3 or 4 radial stepped jaws. The plan stores the
-    holding with its setup ([R120]).
+    hollow chuck body below the stock bottom with 3 or 4 radial stepped jaws, in theme-aware
+    colours shared with the Program tab ([R281]). The plan stores the holding with its setup
+    ([R120]).
   - [E145] ([R191], [R192], [U63], [U90]): on `rounded-cube.step` the agent's
     `set_setup {name: "Setup 1", holding: {kind: "vise", clampFaces: ["<−X face>", "<+X face>"], jawHeightMm: 4}}`
     updates the `Setup` button's tooltip (`+Z · centre, stock top · Vise on faces #a/#b, jaws 4 mm`)
@@ -679,6 +680,23 @@
     `Z-5`): an outside contour of the four walls with a `6 mm` flat endmill to the bottom is refused
     with `Outline: Toolpath enters the vise jaws in Setup 1`; the same contour with `depthMm: 4`
     generates, and so does the full-depth one without a holding.
+- [R282] A setup's posted program ([R116]) gives the stock's lowest corner in work coordinates in
+  `(STOCK … X=<x> Y=<y> Z=<z>)` and, with a vise or chuck that fits, its fixture as drawn ([R191])
+  right after: `(FIXTURE VISE Z=<z> H=<h> [PRESET=KURT-4|KURT-6])` or
+  `(FIXTURE CHUCK X=<x> Y=<y> D=<Ø> Z=<z> H=<h>)` (`Z` the starting stock's bottom, [R190]; `H` the
+  jaw height), then per jaw `(FIXTURE JAW X=<x> Y=<y> A=<deg> W=<w> T=<t>)`: gripping-face centre,
+  direction into the jaw from `+X`, width, thickness (radial depth). Other holdings post none.
+  - [E240] ([R282], [R191]): `cube-10x10.stp` in a Kurt 4" vise on `stock:-Y`/`stock:+Y`, jaws `5` →
+    the program starts `(STOCK L=10.000 W=10.000 H=10.000 X=-5.000 Y=-5.000 Z=-10.000)`,
+    `(FIXTURE VISE Z=-10.000 H=5.000 PRESET=KURT-4)`,
+    `(FIXTURE JAW X=0.000 Y=-5.000 A=270.000 W=101.600 T=15.880)`,
+    `(FIXTURE JAW X=0.000 Y=5.000 A=90.000 W=101.600 T=15.880)`, then `G0 …`; a custom vise on the
+    `±X` faces posts jaws `X=∓5.000 Y=0.000` with `W=20.000 T=10.000`; `Other` posts no
+    `(FIXTURE …)`.
+  - [E241] ([R282]): the same cube in a 3-jaw `Ø100` chuck, jaws `5` →
+    `(FIXTURE CHUCK X=0.000 Y=0.000 D=100.000 Z=-10.000 H=5.000)`, then jaws at `A=0.000`,
+    `A=120.000` and `A=240.000` on the `Ø14.142` grip circle (`X=7.071 Y=0.000`, `X=-3.536 Y=6.124`,
+    `X=-3.536 Y=-6.124`), each `W=16.000 T=42.929`.
 - [R192] [U86] shows one tab per setup in plan order, labelled with its name only (`Setup 2`; from
   four setups `S2`, named in its tooltip; no tab names a work offset, [D18]; tabs that do not fit
   scroll sideways), then `Inspect`, always in view; the active setup's tab is selected by default.

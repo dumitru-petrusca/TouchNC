@@ -1330,4 +1330,21 @@ describe('in-process starting stock carried over from CAM Post [R54] [R116] [R19
     expect(sdStock).not.toBe(IN_PROCESS_STOCK);
     expect(sdStock.startMesh).toBeUndefined();
   });
+
+  test('[E245] [R54] [R48] a posted (STOCK …) corner places the stock exactly and simulates cuts above Z0', async () => {
+    // origin at the stock's lower left bottom corner: every cut is above Z0
+    const posted = '(STOCK L=40.000 W=20.000 H=10.000 X=0.000 Y=0.000 Z=0.000)\n(TOOL T1 D=6)\nG21 G90\nM3 S10000\n' +
+        'G0 X10 Y10 Z15\nG1 Z8 F300\nG1 X30\nG0 Z15\nM5\nM30\n';
+    const {viewer, root} = await mounted(posted);
+    await runSimulation();
+    expect(lastStock(viewer)).toEqual({x0: 0, y0: 0, x1: 40, y1: 20, top: 10, bottom: 0});
+    expect(mockSimulateStock).toHaveBeenCalledTimes(1);
+    expect(status(root).textContent).toBe('');
+    // without the corner Z0 is the stock top: nothing is cut, as before
+    mockSimulateStock.mockClear();
+    const legacy = await mounted(posted.replace(' X=0.000 Y=0.000 Z=0.000', ''), 'legacy.nc');
+    await runSimulation();
+    expect(lastStock(legacy.viewer)).toBeUndefined();
+    expect(mockSimulateStock).not.toHaveBeenCalled();
+  });
 });

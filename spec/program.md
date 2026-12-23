@@ -13,11 +13,11 @@
 ### 3D viewer toolbar and stock settings
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U30] | 3D canvas container | `#toolpath` | [R40], [R52], [R53], [R54], [R156] |
+| [U30] | 3D canvas container | `#toolpath` | [R40], [R52], [R53], [R54], [R156], [R281] |
 | [U31] | Camera view buttons | `Top view` | [R52] |
 | [U32] | Fit drawing button | `Centre and fit the drawing` | [R52] |
 | [U33] | Layer visibility toggles | `Show toolpaths` | [R53] |
-| [U34] | Stock simulation toggle | `Show the stock after material removal` | [R55], [R56] |
+| [U34] | Stock simulation toggle | `Show the stock after material removal` | [R55], [R56], [R281] |
 | [U35] | Stock settings dialog | `Stock and simulation settings` | [R54], [R55], [R56], [R57] |
 | [U71] | Simulation playback bar | `#sim-bar` | [R155], [R156], [R157], [R165], [R166], [R167], [R169], [R170], [R171] |
 | [U72] | (removed 2026-12-16: replaced by [R166]) |  |  |
@@ -98,8 +98,9 @@
   - Free-text tool descriptions (when no explicit `(TOOL ... D=)` has appeared) parse mm, fractional
     inch, or decimal inch diameters and shapes. If no tool is found, TouchNC assumes a `Ø6.35 mm`
     flat end mill and emits a warning when cutting below `Z0`.
-  - `(STOCK L=<len> W=<wid> H=<ht> [SHAPE=BOX|CYLINDER|TUBE] [ID=<inner>])` sets explicit stock
-    dimensions (and optional shape / tube inner diameter) when `L > 0` and `W > 0`.
+  - `(STOCK L=<len> W=<wid> H=<ht> [SHAPE=BOX|CYLINDER|TUBE] [ID=<inner>] [X=<x> Y=<y> Z=<z>])` sets
+    explicit stock dimensions (and optional shape / tube inner diameter) when `L > 0` and `W > 0`;
+    `X`, `Y` and `Z` (all three) give the stock's lowest corner in work coordinates ([R54]).
   - [E16] ([R48]): `(TOOL T1 D=6.35 TYPE=FLAT)` and `(STOCK L=100 W=80 H=25.4)` in `G21` →
     {GCodeModel} records tool `T1` (`Ø6.35 mm` flat) and stock `100 × 80 × 25.4` mm.
 - [R49] Validation checks every program against FluidNC / GRBL 1.1 rules ([B1]) and reports errors
@@ -122,14 +123,30 @@
   uses binary search over move end character offsets at `sdPercent / 100 * model.length`.
   - [E18] ([R51]): single `G1 X100 F600` (100 mm at 600 mm/min) → estimated time `10 s`.
 - [R154] Operation boundaries on {GCodeModel} are parsed from `(OP ...)`, `(begin operation: ...)`,
-  standalone operation label comments (excluding tool, stock and machine metadata), and tool changes
-  (`T<n> M6`, `M6 T<n>`, or mid-program `(TOOL ...)` comments). Moves are partitioned into
-  contiguous `operations` with index, name, move range, estimated time range and primary tool,
-  falling back to one operation covering the whole program when no boundaries exist.
+  standalone operation label comments (excluding tool, stock, fixture ([R280]) and machine
+  metadata), and tool changes (`T<n> M6`, `M6 T<n>`, or mid-program `(TOOL ...)` comments). Moves
+  are partitioned into contiguous `operations` with index, name, move range, estimated time range
+  and primary tool, falling back to one operation covering the whole program when no boundaries
+  exist.
   - [E85] ([R154]): program with `(OP Rough)` and `(OP Finish)` on `T1` → two contiguous operations
     covering all moves in order.
   - [E86] ([R154]): multi-tool program (`T1 M6` then `T2 M6`) without operation comments → two
     operations named `T1` and `T2`.
+- [R280] `(FIXTURE …)` comments (`docs/gcode-comments.md`, [R282]) give {GCodeModel} its workholding
+  in work coordinates, read in active units: `(FIXTURE VISE Z=<z> H=<h> [PRESET=KURT-4|KURT-6])` or
+  `(FIXTURE CHUCK X=<x> Y=<y> D=<dia> Z=<z> H=<h>)`, then one
+  `(FIXTURE JAW X=<x> Y=<y> A=<deg> W=<w> T=<t>)` per jaw. The last `VISE`/`CHUCK` line counts, with
+  the `JAW` lines after it; it is dropped when a key is missing, a size is not positive, or a vise
+  does not have 2 jaws (a chuck at least 2). They are never operation names ([R154]).
+  - [E242] ([R280]): `(FIXTURE VISE Z=-20.000 H=10.000 PRESET=KURT-4)`,
+    `(FIXTURE JAW X=0.000 Y=-15.000 A=270.000 W=101.600 T=15.880)` and
+    `(FIXTURE JAW X=0.000 Y=15.000 A=90.000 W=101.600 T=15.880)` in `G21` → a `kurt-4` vise on
+    `Z-20`, jaws `10 mm` high facing `−Y` and `+Y`, the operations named as without them; in `G20` a
+    chuck's `D=4` is `Ø101.6 mm`.
+  - [E243] ([R280], [R154]): a vise with one `JAW` line, a `JAW` without `T`, `JAW` lines without a
+    `VISE` line, `H=0`, or a chuck without `D` → no fixture, and the same moves, tools and
+    operations as without these lines; `(FIXTURE VISE Z=-10 H=5)` before the first move names no
+    operation (`Program`), while `(Fixture vise setup)` still does.
 
 ### 3D toolpath viewer and stock simulation
 - [R52] [U30] renders the {GCodeModel} with Three.js WebGL using an orthographic Z-up camera and
@@ -147,15 +164,22 @@
   magenta tool marker (`#d400d4`) tracks live work position using the program's last tool profile.
 - [R54] When no `(STOCK ...)` comment is present, TouchNC guesses a {StockBox} from cut bounds
   (checking edge-0 and symmetric-0 origins, snapping within `0.3` mm to whole mm or `1/16"` in
-  `G20`, thickness `max(depth * 1.5, depth + 3)`). When a program is loaded via CAM `Post` ([R116])
-  with a non-plain in-process starting solid ([R190], [R198]), the Program tab uses that carried
-  starting {StockBox} (including `startMesh`, `startTop` and `startBottom`) for static simulation
-  ([R55], [R56]), live Dexel playback ([R156]), passive live carving ([R157]) and validation until
-  the user edits stock shape, dimensions or origin in [U35] (toggling simulation mode `2.5D`/`3D`
-  keeps it, `Reset` restores it) or loads a regular SD file ([R40]) or clears the program. [U35]
-  lets the user override stock shape (`Box`, `Cylinder`, `Tube`), dimensions, thickness, box
-  origin, and simulation mode (`2.5D` / `3D`), or `Reset` to defaults; overrides persist in memory
-  per file path for the session ([X7]).
+  `G20`, thickness `max(depth * 1.5, depth + 3)`). A comment's size is placed with its top at `Z0`
+  and the centre or a corner at the origin (the first that holds the cuts), or, when it gives the
+  lowest corner ([R48]), there with its top at `Z + H`, possibly above `Z0` (a typed thickness keeps
+  that top; a typed length, width or origin places X and Y as without it). When a program is loaded
+  via CAM `Post` ([R116]) with a non-plain in-process starting solid ([R190], [R198]), the Program
+  tab uses that carried starting {StockBox} (including `startMesh`, `startTop` and `startBottom`)
+  for static simulation ([R55], [R56]), live Dexel playback ([R156]), passive live carving ([R157])
+  and validation until the user edits stock shape, dimensions or origin in [U35] (toggling
+  simulation mode `2.5D`/`3D` keeps it, `Reset` restores it) or loads a regular SD file ([R40]) or
+  clears the program. [U35] lets the user override stock shape (`Box`, `Cylinder`, `Tube`),
+  dimensions, thickness, box origin, and simulation mode (`2.5D` / `3D`), or `Reset` to defaults;
+  overrides persist in memory per file path for the session ([X7]).
+  - [E245] ([R54], [R48]): `(STOCK L=80 W=30 H=20 X=-30 Y=-10 Z=-18)` → stock `X-30` to `X50`,
+    `Y-10` to `Y20`, `Z-18` to `Z2`; a typed thickness `10` gives `Z-8` to `Z2`; origin `centre`
+    gives `X±40 Y±15` with the same top; `(STOCK L=40 W=20 H=10 X=0 Y=0 Z=0)` with cuts from `Z8` is
+    simulated; without `X Y Z` the stock is centred on the cuts with its top at `Z0`.
 - [R55] Simulation method selection chooses `unsupported` when there are no cuts below `Z0`, rotary
   axes (`A`/`B`/`C`) are used, or 3D grid cell size would exceed `1.0` mm; it chooses `layers`
   (2.5D) for any program with a {NarrowNeckTool} ([R93]); otherwise `grid` (3D) for non-flat tools
@@ -216,6 +240,17 @@
   revolved holder segments (`LatheGeometry`) shaded by finish (`nut` dark-oxide with collar grooves
   and spanner slots, `steel` turned metallic, `dark` matte body, `knurled` fluted chuck sleeve).
   Without a holder, the existing single-mesh cutter/shank rendering is unchanged.
+- [R281] [U30] draws the {GCodeModel}'s fixture ([R280]) as the CAM viewport draws it ([R191]): Kurt
+  jaw plates, housings, bed and parallels, custom jaw blocks, or the hollow chuck body under stepped
+  radial jaws, translucent with edges in the light or dark theme's colours. It shows in the static
+  preview, dry-run playback ([R156]) and live run ([R157]), shows and hides with the stock ([U34]),
+  and leaves the camera framing to the toolpaths and stock ([R52]). A program without one shows
+  none.
+  - [E244] ([R281], [R280]): the program of [E242] → `program-fixture` with 2 jaw plates (the `−Y`
+    one from `Y-30.88` to `Y-15`, `X-50.8` to `X50.8`, top `Z-10`), 2 housings, a bed and 2
+    parallels, framing unchanged; turning [U34] off hides it; the dark theme turns the plate fill
+    `#64748b` into `#94a3b8`; a 3-jaw `Ø100` chuck draws its body below `Z-20`; a program without
+    `(FIXTURE …)` shows none.
 - [R57] Otherwise: invalid or non-positive numbers entered in [U35] are ignored and do not corrupt
   the stock mesh.
 - [R155] Live incremental Dexel simulation partitions {StockBox} (`box`, `cylinder`, or `tube`) into
