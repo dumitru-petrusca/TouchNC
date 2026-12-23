@@ -1064,7 +1064,7 @@ class ToolHolderDialog {
         'Remove the selected segment; the segment below grows up to fill its place', () => this.removeSegment(),
         '', segIconBtnClass);
     rmBtn.disabled = locked || draft.body.length <= 1;
-    children.push(panel('', segRowClass, [pillsRow, panel('', segActionsClass, [addBtn, rmBtn])]));
+    children.push(panel('', segRowClass, [pillsRow, addBtn, rmBtn]));
 
     // 3. Selected segment: bottom distance from the flange face, diameters, finish ([R290])
     if (bodyCount > 0) {
@@ -1521,25 +1521,16 @@ cssClass("toolHoldersSide .numFieldInline:hover:not(:disabled), "
   background: var(--menu-hover);
 `)
 
+// One wrapping flow: the numbered pills, then + / trash right after the last pill
 const segRowClass = cssClass("toolHoldersSegRow", css`
   display: flex;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
 `)
 
 const segPillsClass = cssClass("toolHoldersSegPills", css`
-  flex: 1 1 auto;
-  min-width: 0;
-  gap: 6px;
-  flex-wrap: wrap;
-`)
-
-// + / trash stay at the right end of the row; only the pills wrap
-const segActionsClass = cssClass("toolHoldersSegActions", css`
-  display: flex;
-  gap: 6px;
-  flex: 0 0 auto;
-  margin-left: auto;
+  display: contents;
 `)
 
 const segIconBtnClass = cssClass("toolHoldersSegIconBtn", css`

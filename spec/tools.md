@@ -196,8 +196,8 @@
     more than 0 mm.` and nothing changes.
   - [E270] ([R290]): on `ER32`, setting pill `2`'s bottom to 40 mm removes the 38 mm ring (pill `3`)
     and the nut keeps its 60.5 mm bottom, now 20.5 mm long; pills are 25, 40, 60.5 mm.
-- [R291] Segment add/remove: two icon buttons at the right end of the segment pills row (larger,
-  touch-sized; only the pills wrap): `+ Add` (plus icon) appends a 10 mm `steel` segment below the nose segment (both
+- [R291] Segment add/remove: two icon buttons flowing right after the last segment pill (larger,
+  touch-sized; pills and buttons wrap together): `+ Add` (plus icon) appends a 10 mm `steel` segment below the nose segment (both
   Ø = the nose's bottom Ø) and selects it. `Remove` (trash icon) deletes the selected segment; every other segment
   keeps its `Bottom (from flange)`, so the segment below grows up to the bottom of the one above and the total
   height is unchanged, unless the nose segment is removed. The last segment cannot be removed.
