@@ -1087,10 +1087,11 @@ class ToolHolderDialog {
           numField('tool-holder-seg-at', 'Bottom at', `Distance from the ${faceName} to this segment's bottom end`,
               () => seg.bottomAtMm, raw => this.commitBottomAt(idx, raw)),
           hintEl,
-          numField('tool-holder-seg-bottom', 'Bottom \u00d8', 'Diameter at the end nearer the nose',
-              () => seg.bottomDiaMm, raw => this.commitDiameter(idx, 'bottomDiaMm', raw)),
+          // Top Ø (nearer the flange face) first, matching the flange-down reading order ([R290])
           numField('tool-holder-seg-top', 'Top \u00d8', `Diameter at the end nearer the ${faceName}`,
               () => seg.topDiaMm, raw => this.commitDiameter(idx, 'topDiaMm', raw)),
+          numField('tool-holder-seg-bottom', 'Bottom \u00d8', 'Diameter at the end nearer the nose',
+              () => seg.bottomDiaMm, raw => this.commitDiameter(idx, 'bottomDiaMm', raw)),
       );
 
       const finSel = selectField({

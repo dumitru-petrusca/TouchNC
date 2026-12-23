@@ -157,7 +157,7 @@
     `tools.json` without changing the measured Z offset; `Stickout=15` (`< FL`) is rejected.
 - [R290] Holder segment editor: [U89] lists body segments flange-down (pill `1` under the flange,
   or at the holder top with `None`; the last pill is the nose; the preview highlights the selected
-  one) with `Bottom at` (flange face to bottom end, active units), `Bottom Ø`, `Top Ø` (flange end),
+  one) with `Bottom at` (flange face to bottom end, active units), `Top Ø` (flange end), `Bottom Ø`,
   `Finish` and a muted `from flange face · <length> long` hint. Changing one `Bottom at` keeps all
   other distances (only it and the segment below change length); storage stays [R258].
   Failure: a `Bottom at` not more than the segment above's (first: `0`) or not less than the segment
