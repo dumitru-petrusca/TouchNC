@@ -111,6 +111,6 @@
   `"Close the open dialog in TouchNC and try again"`, or
   `"Set the Gemini API key in TouchNC Preferences"`; `"TouchNC did not answer — try again"` (`503`).
   (phone page status; [R289], [C9])
-- [M69] `"Segment <n>: Bottom at must be more than <min> and less than <max>."` (` and less than
+- [M69] `"Segment <n>: Bottom must be more than <min> and less than <max>."` (` and less than
   <max>` omitted for the nose segment; distances in active units, e.g. `25 mm`) when a holder
-  segment's `Bottom at` would not stack. (error banner `#tool-holder-error`; [R290])
+  segment's `Bottom (from flange)` would not stack. (error banner `#tool-holder-error`; [R290])

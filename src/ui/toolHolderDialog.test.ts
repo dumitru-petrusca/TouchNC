@@ -179,7 +179,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect(segPills()).toHaveLength(2);
     expect(segPills().map(p => p.title)).toEqual(['Segment 1 (below the flange)', 'Segment 2 (nose)']);
     expect(fieldValue('#tool-holder-seg-at')).toBe('25');
-    expect(dlg().querySelector('#tool-holder-seg-length')!.textContent).toBe('from flange face \u00b7 25 mm long');
+    expect(dlg().querySelector('#tool-holder-seg-length')!.textContent).toBe('25 mm long');
 
     // [E267] [R291] + Add appends a 10 mm segment below the nose (continuing its Ø25) and selects it
     (dlg().querySelector('#tool-holder-add-segment') as HTMLButtonElement).click();
@@ -192,7 +192,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     // [E266] [R290] [M69] Bottom at must stay between the neighbours; NaN is ignored, rejects keep the value
     const atBtn = dlg().querySelector('#tool-holder-seg-at') as HTMLButtonElement;
     commitField('#tool-holder-seg-at', '45');
-    expect(errorBanner().textContent).toBe('Segment 3: Bottom at must be more than 45 mm.');
+    expect(errorBanner().textContent).toBe('Segment 3: Bottom must be more than 45 mm.');
     commitField('#tool-holder-seg-at', 'abc');
     expect(fieldValue('#tool-holder-seg-at')).toBe('55');
     commitField('#tool-holder-seg-at', '67.5');
@@ -200,13 +200,13 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect(errorBanner().textContent).toBe('');
     expect(dlg().querySelector('#tool-holder-seg-at')).toBe(atBtn);  // updated in place
     expect(fieldValue('#tool-holder-seg-at')).toBe('67.5');
-    expect(dlg().querySelector('#tool-holder-seg-length')!.textContent).toBe('from flange face \u00b7 22.5 mm long');
+    expect(dlg().querySelector('#tool-holder-seg-length')!.textContent).toBe('22.5 mm long');
 
     segPills()[1].click();
     commitField('#tool-holder-seg-at', '20');
-    expect(errorBanner().textContent).toBe('Segment 2: Bottom at must be more than 25 mm and less than 67.5 mm.');
+    expect(errorBanner().textContent).toBe('Segment 2: Bottom must be more than 25 mm and less than 67.5 mm.');
     commitField('#tool-holder-seg-at', '67.5');
-    expect(errorBanner().textContent).toBe('Segment 2: Bottom at must be more than 25 mm and less than 67.5 mm.');
+    expect(errorBanner().textContent).toBe('Segment 2: Bottom must be more than 25 mm and less than 67.5 mm.');
     commitField('#tool-holder-seg-at', '30');
     await flush();
     // Only segment 2 and the one below changed length; every other bottom distance stayed put

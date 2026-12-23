@@ -109,7 +109,7 @@ function bottomAtError(rows: readonly DraftSegment[], idx: number, bottomAtMm: n
   const max = idx + 1 < rows.length ? rows[idx + 1].bottomAtMm : undefined;
   if (roundMm(bottomAtMm - min) > 0 && (max == undefined || roundMm(max - bottomAtMm) > 0)) return undefined;
   const upper = max != undefined ? ` and less than ${formatCompactDim(max)}` : '';
-  return `Segment ${idx + 1}: Bottom at must be more than ${formatCompactDim(min)}${upper}.`;
+  return `Segment ${idx + 1}: Bottom must be more than ${formatCompactDim(min)}${upper}.`;
 }
 
 /** Flange-down editor rows → stored bottom-up body segments ([R290]), validated. */
@@ -1052,7 +1052,7 @@ class ToolHolderDialog {
       const seg = draft.body[idx];
       const faceName = draft.flange ? 'flange face' : 'holder top';
       const lengthHint = () =>
-        `from ${faceName} \u00b7 ${formatCompactDim(roundMm(seg.bottomAtMm - (idx > 0 ? draft.body[idx - 1].bottomAtMm : 0)))} long`;
+        `${formatCompactDim(roundMm(seg.bottomAtMm - (idx > 0 ? draft.body[idx - 1].bottomAtMm : 0)))} long`;
       const hintEl = panel('tool-holder-seg-length', segHintClass, lengthHint());
       const numField = (id: string, label: string, title: string, get: () => number,
           commit: (raw: string) => boolean) => {
@@ -1084,7 +1084,8 @@ class ToolHolderDialog {
       };
 
       children.push(
-          numField('tool-holder-seg-at', 'Bottom at', `Distance from the ${faceName} to this segment's bottom end`,
+          numField('tool-holder-seg-at', draft.flange ? 'Bottom (from flange)' : 'Bottom (from top)',
+              `Distance from the ${faceName} to this segment's bottom end`,
               () => seg.bottomAtMm, raw => this.commitBottomAt(idx, raw)),
           hintEl,
           // Top Ø (nearer the flange face) first, matching the flange-down reading order ([R290])
@@ -1124,7 +1125,7 @@ class ToolHolderDialog {
   }
 
   /**
-   * Applies a segment's `Bottom at` ([R290]); every other segment keeps its distance. Shows [M69]
+   * Applies a segment's `Bottom (from flange)` ([R290]); every other segment keeps its distance. Shows [M69]
    * and returns false when it is not between the neighbours' distances.
    */
   private commitBottomAt(idx: number, raw: string): boolean {

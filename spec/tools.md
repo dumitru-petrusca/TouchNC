@@ -157,24 +157,24 @@
     `tools.json` without changing the measured Z offset; `Stickout=15` (`< FL`) is rejected.
 - [R290] Holder segment editor: [U89] lists body segments flange-down (pill `1` under the flange,
   or at the holder top with `None`; the last pill is the nose; the preview highlights the selected
-  one) with `Bottom at` (flange face to bottom end, active units), `Top Ø` (flange end), `Bottom Ø`,
-  `Finish` and a muted `from flange face · <length> long` hint. Changing one `Bottom at` keeps all
+  one) with `Bottom (from flange)` (flange face to bottom end, active units; `Bottom (from top)` with flange `None`), `Top Ø` (flange end), `Bottom Ø`,
+  `Finish` and a muted `<length> long` hint. Changing one `Bottom (from flange)` keeps all
   other distances (only it and the segment below change length); storage stays [R258].
-  Failure: a `Bottom at` not more than the segment above's (first: `0`) or not less than the segment
+  Failure: a `Bottom (from flange)` not more than the segment above's (first: `0`) or not less than the segment
   below's is rejected with [M69] in `#tool-holder-error`, keeping the old value.
-  - [E265] ([R290]): `ER32` (CAT40) shows pills `1`–`4` with `Bottom at` 25, 31, 38, 60.5 mm;
+  - [E265] ([R290]): `ER32` (CAT40) shows pills `1`–`4` with `Bottom (from flange)` 25, 31, 38, 60.5 mm;
     pill `1` is the Ø54 × 25 mm steel body under the flange, pill `4` the Ø50 × 22.5 mm nut, and
     selecting pill `4` highlights the nose segment in the preview.
-  - [E266] ([R290], [M69]): on `ER32`, setting pill `2`'s `Bottom at` to 35 mm gives lengths 25 /
-    10 / 3 / 22.5 mm with the others still at 25, 38, 60.5 mm; 25 or 38 shows `Segment 2: Bottom at
+  - [E266] ([R290], [M69]): on `ER32`, setting pill `2`'s `Bottom (from flange)` to 35 mm gives lengths 25 /
+    10 / 3 / 22.5 mm with the others still at 25, 38, 60.5 mm; 25 or 38 shows `Segment 2: Bottom
     must be more than 25 mm and less than 38 mm.` and nothing changes.
 - [R291] Segment add/remove: `+ Add` appends a 10 mm `steel` segment below the nose segment (both
   Ø = the nose's bottom Ø) and selects it. `Remove` deletes the selected segment; every other segment
-  keeps its `Bottom at`, so the segment below grows up to the bottom of the one above and the total
+  keeps its `Bottom (from flange)`, so the segment below grows up to the bottom of the one above and the total
   height is unchanged, unless the nose segment is removed. The last segment cannot be removed.
-  - [E267] ([R291]): on `ER32`, removing pill `2` leaves `Bottom at` 25, 38, 60.5 mm (the relief
+  - [E267] ([R291]): on `ER32`, removing pill `2` leaves `Bottom (from flange)` 25, 38, 60.5 mm (the relief
     groove now 13 mm long); removing the nose then leaves 25, 38 mm; `+ Add` then appends a Ø44 ×
-    10 mm segment with `Bottom at` 48 mm.
+    10 mm segment with `Bottom (from flange)` 48 mm.
 - [R286] Holder library seeding: while `tools.json` has never saved a library (no file, or `version`
   < 2, also for older caches and offline drafts), the library is the [R258] defaults (same IDs,
   names and segments) followed by older custom holders (a saved holder replaces a default with its
