@@ -479,7 +479,6 @@ cssClass("feedsCutsTable th", css`
   letter-spacing: 0.03em;
   text-align: left;
   padding: 10px 8px;
-  border-bottom: 1px solid var(--row-sep);
   white-space: nowrap;
 `)
 
@@ -489,7 +488,6 @@ const colNumHeadClass = cssClass("feedsColNumHead", css`
 
 cssClass("feedsCutsTable td", css`
   padding: 7px 6px;
-  border-bottom: 1px solid var(--row-sep);
   vertical-align: middle;
 `)
 

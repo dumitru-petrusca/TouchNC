@@ -555,21 +555,36 @@ export const numFieldTileValueClass = cssClass("numFieldTileValue", css`
 `)
 
 const numFieldAlignLeftClass = cssClass("numFieldAlignLeft", css`
-  justify-content: flex-start;
-  align-items: flex-start;
   text-align: left;
 `)
 
 const numFieldAlignCenterClass = cssClass("numFieldAlignCenter", css`
-  justify-content: center;
-  align-items: center;
   text-align: center;
 `)
 
 const numFieldAlignRightClass = cssClass("numFieldAlignRight", css`
-  justify-content: flex-end;
-  align-items: flex-end;
   text-align: right;
+`)
+
+// An inline field lays its value out in a row, so the alignment is horizontal (justify-content) and the
+// value stays vertically centred; a tile stacks label and value in a column, so it is align-items.
+cssClass("numFieldInline.numFieldAlignLeft", css`
+  justify-content: flex-start;
+`)
+cssClass("numFieldInline.numFieldAlignCenter", css`
+  justify-content: center;
+`)
+cssClass("numFieldInline.numFieldAlignRight", css`
+  justify-content: flex-end;
+`)
+cssClass("numFieldTile.numFieldAlignLeft", css`
+  align-items: flex-start;
+`)
+cssClass("numFieldTile.numFieldAlignCenter", css`
+  align-items: center;
+`)
+cssClass("numFieldTile.numFieldAlignRight", css`
+  align-items: flex-end;
 `)
 
 export const segTrackClass = cssClass("segTrack", css`
