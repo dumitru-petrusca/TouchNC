@@ -3,7 +3,7 @@ import {
   holderMaxDiameter, holderRadiusAt, holderTotalHeight, parseHolderComment,
   DEFAULT_HOLDERS, sanitizeHolder, sanitizeHolderSegment, sanitizeHolderSegments, seedHolderLibrary, slugifyHolderId,
   detectFlange, FLANGE_SPECS, HOLDER_FLANGES, HolderSegment, LEGACY_FLANGE_SEGMENTS, matchFlange, migrateLegacyFlange,
-  parseFlange, splitFlange, withFlange,
+  parseFlange, splitFlange, withFlange, bodyToFaceDistances, faceDistancesToBody,
 } from './toolHolders';
 
 describe('tool holder library ([R258])', () => {
@@ -243,5 +243,50 @@ describe('tool holder library ([R258])', () => {
       {heightMm: 3.1, bottomDiameterMm: 63.5, topDiameterMm: 63.5, finish: 'steel' as const},
       {heightMm: 3.2, bottomDiameterMm: 44.45, topDiameterMm: 44.45, finish: 'steel' as const}];
     expect(sanitizeHolder({id: 'er16', name: 'ER16', segments: oldEr16})!.segments).toEqual(getDefaultHolder('er16')!.segments);
+  });
+});
+
+describe('flange-down face distances ([R290])', () => {
+  test('[E265] [R290] ER32 body converts to flange-down rows with cumulative bottom distances and back exactly', () => {
+    const {body} = splitFlange(getDefaultHolder('er32')!.segments);
+    const rows = bodyToFaceDistances(body);
+    expect(rows.map(r => r.bottomFromFaceMm)).toEqual([25, 31, 38, 60.5]);
+    // Row 1 sits under the flange (Ø54 steel), the last row is the Ø50 nut at the nose; top Ø stays the flange-side end
+    expect(rows[0]).toEqual({bottomFromFaceMm: 25, bottomDiameterMm: 54, topDiameterMm: 54, finish: 'steel'});
+    expect(rows[1]).toEqual({bottomFromFaceMm: 31, bottomDiameterMm: 44, topDiameterMm: 54, finish: 'steel'});
+    expect(rows[3]).toEqual({bottomFromFaceMm: 60.5, bottomDiameterMm: 50, topDiameterMm: 50, finish: 'nut'});
+    expect(faceDistancesToBody(rows)).toEqual(body);
+  });
+
+  test('[R290] round trips every default body and fractional 4-decimal heights without drift', () => {
+    for (const h of DEFAULT_HOLDERS) {
+      const {body} = splitFlange(h.segments);
+      expect(faceDistancesToBody(bodyToFaceDistances(body))).toEqual(body);
+    }
+    const odd: HolderSegment[] = [0.1, 0.2, 0.3, 12.3457, 7.0001].map(heightMm => ({heightMm, bottomDiameterMm: 20, topDiameterMm: 20}));
+    const rows = bodyToFaceDistances(odd);
+    expect(rows.map(r => r.bottomFromFaceMm)).toEqual([7.0001, 19.3458, 19.6458, 19.8458, 19.9458]);
+    expect(faceDistancesToBody(rows)).toEqual(odd);
+  });
+
+  test('[E266] [R290] moving one bottom distance changes only that segment and the one below', () => {
+    const {body} = splitFlange(getDefaultHolder('er32')!.segments);
+    const rows = bodyToFaceDistances(body);
+    rows[1] = {...rows[1], bottomFromFaceMm: 35};
+    const edited = faceDistancesToBody(rows)!;
+    expect(edited.map(s => s.heightMm)).toEqual([22.5, 3, 10, 25]);
+    expect(bodyToFaceDistances(edited).map(r => r.bottomFromFaceMm)).toEqual([25, 35, 38, 60.5]);
+    expect(holderTotalHeight(edited)).toBe(holderTotalHeight(body));
+  });
+
+  test('[R290] rejects distances that do not strictly increase from the face', () => {
+    const row = (d: number) => ({bottomFromFaceMm: d, bottomDiameterMm: 20, topDiameterMm: 20});
+    expect(faceDistancesToBody([row(0)])).toBeUndefined();
+    expect(faceDistancesToBody([row(-1)])).toBeUndefined();
+    expect(faceDistancesToBody([row(10), row(10)])).toBeUndefined();
+    expect(faceDistancesToBody([row(10), row(9)])).toBeUndefined();
+    expect(faceDistancesToBody([row(10), row(NaN)])).toBeUndefined();
+    expect(faceDistancesToBody([])).toEqual([]);
+    expect(faceDistancesToBody([row(10), row(10.0001)])!.map(s => s.heightMm)).toEqual([0.0001, 10]);
   });
 });

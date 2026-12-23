@@ -227,6 +227,68 @@ describe('holderFromPhoto ([R269])', () => {
     });
   });
 
+  describe('flange-down response format ([R269], [R290])', () => {
+    // The same CAT40 ER16 body as bottom-up `heightMm` segments and as flange-down bottom distances
+    const body = [
+      {heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut'},
+      {heightMm: 5, bottomDiameterMm: 24, topDiameterMm: 24, finish: 'dark'},
+      {heightMm: 24, bottomDiameterMm: 32, topDiameterMm: 44.45, finish: 'steel'},
+    ];
+    const flangeDown = [
+      {bottomFromFlangeMm: 24, topDiameterMm: 44.45, bottomDiameterMm: 32, finish: 'steel'},
+      {bottomFromFlangeMm: 29, topDiameterMm: 24, bottomDiameterMm: 24, finish: 'dark'},
+      {bottomFromFlangeMm: 47, topDiameterMm: 28, bottomDiameterMm: 28, finish: 'nut'},
+    ];
+
+    test('[E268] [R269] [R290] converts flange-down bottom distances to stored bottom-up segments; legacy heights still parse', () => {
+      const current = parseHolderPhotoResponse(JSON.stringify({
+        name: 'CAT40 ER16A', flange: 'CAT40', style: 'collet', segmentOrder: 'flange-down', segments: flangeDown,
+      }));
+      expect(current).toEqual({name: 'CAT40 ER16A', flange: 'CAT40', style: 'collet', segments: body});
+      // Detected from the field name alone, too
+      expect(parseHolderPhotoResponse(JSON.stringify({name: 'A', flange: 'CAT40', segments: flangeDown})).segments).toEqual(body);
+      // Older bottom-up `heightMm` responses
+      expect(parseHolderPhotoResponse(JSON.stringify({name: 'A', flange: 'CAT40', segments: body})).segments).toEqual(body);
+      expect(HOLDER_PHOTO_PROMPT).toContain('"segmentOrder": "flange-down"');
+      expect(HOLDER_PHOTO_PROMPT).toContain('"bottomFromFlangeMm"');
+      expect(HOLDER_PHOTO_PROMPT).toMatch(/from the flange face downward/);
+    });
+
+    test('[R269] [R290] flange-down rows are sorted by distance; invalid and repeated distances are dropped', () => {
+      const res = parseHolderPhotoResponse(JSON.stringify({name: 'A', segmentOrder: 'flange-down', segments: [
+        flangeDown[2], flangeDown[0],
+        {bottomFromFlangeMm: 29, topDiameterMm: 24, bottomDiameterMm: 24, finish: 'dark'},
+        {...flangeDown[1], bottomDiameterMm: 99},  // repeated 29 mm: the first one wins
+        {bottomFromFlangeMm: -3, topDiameterMm: 20, bottomDiameterMm: 20},
+        {bottomFromFlangeMm: 'x', topDiameterMm: 20, bottomDiameterMm: 20},
+        null,
+      ]}));
+      expect(res.segments).toEqual(body);
+      expect(() => parseHolderPhotoResponse(JSON.stringify({name: 'A', segmentOrder: 'flange-down', segments: [
+        {bottomFromFlangeMm: 0, topDiameterMm: 20, bottomDiameterMm: 20}]}))).toThrow(/valid holder body segments/i);
+    });
+
+    test('[E268] [E260] [R269] [R287] a BT40 flange returned flange-down from the gauge line is still stripped', () => {
+      // The field BT40 reproduction, listed top-down: gauge neck, flange lands and groove, then the body
+      const bt40TopDown = [
+        {bottomFromFlangeMm: 2, topDiameterMm: 44.45, bottomDiameterMm: 44.45, finish: 'steel'},
+        {bottomFromFlangeMm: 10, topDiameterMm: 63, bottomDiameterMm: 63, finish: 'steel'},
+        {bottomFromFlangeMm: 13, topDiameterMm: 63, bottomDiameterMm: 56, finish: 'steel'},
+        {bottomFromFlangeMm: 16, topDiameterMm: 56, bottomDiameterMm: 56, finish: 'steel'},
+        {bottomFromFlangeMm: 19, topDiameterMm: 56, bottomDiameterMm: 63, finish: 'steel'},
+        {bottomFromFlangeMm: 27, topDiameterMm: 63, bottomDiameterMm: 63, finish: 'steel'},
+        ...flangeDown.map(r => ({...r, bottomFromFlangeMm: r.bottomFromFlangeMm + 27})),
+      ];
+      for (const extra of [{}, {flange: 'none'}, {cat40: false}]) {
+        const res = parseHolderPhotoResponse(JSON.stringify({
+          name: 'ER16 collet chuck', style: 'collet', segmentOrder: 'flange-down', ...extra, segments: bt40TopDown,
+        }));
+        expect(res.flange).toBe('BT40');
+        expect(res.segments).toEqual(body);
+      }
+    });
+  });
+
   describe('preparePhotoForGemini', () => {
     const origCreateImageBitmap = (globalThis as any).createImageBitmap;
     const origImage = (globalThis as any).Image;

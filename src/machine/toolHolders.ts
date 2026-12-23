@@ -579,6 +579,61 @@ export function slugifyHolderId(name: string, existingIds?: Iterable<string>): s
   return `${base}-${Date.now()}`;
 }
 
+/**
+ * One body segment as edited in [U89] ([R290]): rows are listed from the flange face (the top of
+ * the body, below any flange stack) down to the nose, each with the distance from that face to the
+ * row's bottom end. `topDiameterMm` is the end nearer the flange, as in {@link HolderSegment}.
+ */
+export interface FaceDistanceRow {
+  /** Distance (mm) from the flange face to this segment's bottom end; strictly increasing, > 0. */
+  bottomFromFaceMm: number;
+  bottomDiameterMm: number;
+  topDiameterMm: number;
+  finish?: HolderFinish;
+}
+
+/**
+ * Converts bottom-up body segments (nose first, no flange stack) to flange-down rows with
+ * cumulative bottom distances from the flange face ([R290]); exact for 4-decimal mm heights.
+ */
+export function bodyToFaceDistances(body: readonly HolderSegment[]): FaceDistanceRow[] {
+  const out: FaceDistanceRow[] = [];
+  let acc = 0;
+  for (let i = body.length - 1; i >= 0; i--) {
+    const s = body[i];
+    acc = round4(acc + s.heightMm);
+    out.push({
+      bottomFromFaceMm: acc,
+      bottomDiameterMm: s.bottomDiameterMm,
+      topDiameterMm: s.topDiameterMm,
+      ...(s.finish ? {finish: s.finish} : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * Converts flange-down rows back to bottom-up body segments with per-segment `heightMm` ([R290]).
+ * Returns undefined when a distance is not finite or not strictly greater than the row above's
+ * (the first row's must be > 0).
+ */
+export function faceDistancesToBody(rows: readonly FaceDistanceRow[]): HolderSegment[] | undefined {
+  const out: HolderSegment[] = [];
+  let prev = 0;
+  for (const r of rows) {
+    const d = r.bottomFromFaceMm;
+    if (!Number.isFinite(d) || round4(d - prev) <= 0) return undefined;
+    out.push({
+      heightMm: round4(d - prev),
+      bottomDiameterMm: r.bottomDiameterMm,
+      topDiameterMm: r.topDiameterMm,
+      ...(r.finish ? {finish: r.finish} : {}),
+    });
+    prev = d;
+  }
+  return out.reverse();
+}
+
 /** Total axial height of a holder's segments in mm. */
 export function holderTotalHeight(segments: readonly HolderSegment[]): number {
   let sum = 0;

@@ -10,7 +10,7 @@
 | [U40] | (removed 2026-12-22: tool table is global) |  |  |
 | [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65], [R283] |
 | [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283] |
-| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel`, `#tool-holder-phone-qr`, `#tool-holder-phone-url`, `#tool-holder-phone-ip`, `#tool-holder-phone-status`, `#tool-holder-phone-new-link`, `#tool-holder-phone-off` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288], [R289] |
+| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel`, `#tool-holder-phone-qr`, `#tool-holder-phone-url`, `#tool-holder-phone-ip`, `#tool-holder-phone-status`, `#tool-holder-phone-new-link`, `#tool-holder-phone-off` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288], [R289], [R290], [R291] |
 | [U92] | Tools top-bar Holders button | `#tools-holders-btn` | [R61.1], [R288] |
 
 ## Behavior
@@ -124,7 +124,8 @@
   neck). Every holder, defaults included, can be renamed, edited, duplicated and deleted. Each
   holder is stored as a flat, non-empty stack of axisymmetric segments (`heightMm`,
   `bottomDiameterMm`, `topDiameterMm`, optional visual `finish`: `nut` | `steel` | `dark` |
-  `knurled`), ordered bottom-up from the holder nose. When a holder ends with a standard flange
+  `knurled`), ordered bottom-up from the holder nose ([U89] edits them flange-down, [R290]). When a
+  holder ends with a standard flange
   ([R287]) after at least one body segment, [U89] splits it out into the `Spindle mount` selector
   (`#tool-holder-flange`: `None`, `CAT40`, `BT40`, `CAT30`, `BT30`) and recombines it on save; new
   holders start with two body segments and `CAT40`.
@@ -146,12 +147,34 @@
   and edit body segments via a side-by-side interactive 3D revolved preview (rendering the selected
   tool's actual cutter shape, dimensions and stickout mounted in the holder, with orbit/zoom,
   click-to-select segments, cyan highlight, preserved camera during edits, and a clickable 2D SVG
-  fallback when WebGL is unavailable) paired with a single-segment inspector (`Height`, `Bottom Ø`,
-  `Top Ø`, `Finish`, `+ Add`, `Remove`, and numbered body-segment pills synced with preview
-  selection); holder edits save automatically to `tools.json` (no `Save` button), and deleting a
-  holder clears `holderId` on slots using it ([R286]).
+  fallback when WebGL is unavailable; full height, no dimensions caption, no border) beside a right
+  column of inline-labelled rows like the Settings tab: `Name`, `Duplicate` / `Delete`, `Spindle
+  mount`, numbered body-segment pills synced with preview selection and the segment inspector
+  ([R290], [R291]); no divider line between the holder list and the detail area. Holder edits save
+  automatically to `tools.json` (no `Save` button), and deleting a holder clears `holderId` on
+  slots using it ([R286]).
   - [E211] ([R259]): setting `T1` (`Ø6.35`, `FL=19`) to `Stickout=25`, `Holder=ER16` saves both to
     `tools.json` without changing the measured Z offset; `Stickout=15` (`< FL`) is rejected.
+- [R290] Holder segment editor: [U89] lists body segments flange-down (pill `1` under the flange,
+  or at the holder top with `None`; the last pill is the nose; the preview highlights the selected
+  one) with `Bottom at` (flange face to bottom end, active units), `Bottom Ø`, `Top Ø` (flange end),
+  `Finish` and a muted `from flange face · <length> long` hint. Changing one `Bottom at` keeps all
+  other distances (only it and the segment below change length); storage stays [R258].
+  Failure: a `Bottom at` not more than the segment above's (first: `0`) or not less than the segment
+  below's is rejected with [M69] in `#tool-holder-error`, keeping the old value.
+  - [E265] ([R290]): `ER32` (CAT40) shows pills `1`–`4` with `Bottom at` 25, 31, 38, 60.5 mm;
+    pill `1` is the Ø54 × 25 mm steel body under the flange, pill `4` the Ø50 × 22.5 mm nut, and
+    selecting pill `4` highlights the nose segment in the preview.
+  - [E266] ([R290], [M69]): on `ER32`, setting pill `2`'s `Bottom at` to 35 mm gives lengths 25 /
+    10 / 3 / 22.5 mm with the others still at 25, 38, 60.5 mm; 25 or 38 shows `Segment 2: Bottom at
+    must be more than 25 mm and less than 38 mm.` and nothing changes.
+- [R291] Segment add/remove: `+ Add` appends a 10 mm `steel` segment below the nose segment (both
+  Ø = the nose's bottom Ø) and selects it. `Remove` deletes the selected segment; every other segment
+  keeps its `Bottom at`, so the segment below grows up to the bottom of the one above and the total
+  height is unchanged, unless the nose segment is removed. The last segment cannot be removed.
+  - [E267] ([R291]): on `ER32`, removing pill `2` leaves `Bottom at` 25, 38, 60.5 mm (the relief
+    groove now 13 mm long); removing the nose then leaves 25, 38 mm; `+ Add` then appends a Ø44 ×
+    10 mm segment with `Bottom at` 48 mm.
 - [R286] Holder library seeding: while `tools.json` has never saved a library (no file, or `version`
   < 2, also for older caches and offline drafts), the library is the [R258] defaults (same IDs,
   names and segments) followed by older custom holders (a saved holder replaces a default with its
@@ -207,9 +230,11 @@
   ≤1536 px via [C3] or browser ≤1536 px JPEG downscale, falling back to raw bytes), calls Gemini
   `v1/interactions` ([C5]) with `Gemini API Key` and `Gemini Model`, asks for the `flange` type
   ([R287]: markings, CAT slot-floor orientation notch and asymmetric slots vs symmetric thicker BT
-  flange) and body segments below
-  it only, calibrates against the flange, strips any returned flange segments (exact, or a stack
-  near the flange Ø) into `flange` + body-only segments, and opens and auto-saves the new holder.
+  flange) and the body segments below it only, listed from the flange face down with each
+  segment's `bottomFromFlangeMm` (`segmentOrder: "flange-down"`; older bottom-up `heightMm` answers
+  are still accepted), converts them to stored order, calibrates against the flange, strips any
+  returned flange segments (exact, or a stack near the flange Ø) into `flange` + body-only
+  segments, and opens and auto-saves the new holder.
   Disabled while {ProgramLocked} ([R61.1]) or in flight (`Analyzing…`); closing [U89] aborts the
   request; missing API key or errors (key redacted per [R100]) show in `#tool-holder-error`.
   - [E229] ([R269]): in [U89], tapping `Photo` with no Gemini API key shows the preferences error
@@ -217,6 +242,9 @@
     sends the photo to `v1/interactions`, opens the new holder with `Spindle mount` `CAT40` and its
     body segments loaded in the preview and inspector, and automatically persists it to
     `tools.json`.
+  - [E268] ([R269], [R290]): a flange-down answer with `bottomFromFlangeMm` 24 (Ø44.45→32), 29 (Ø24)
+    and 47 mm (Ø28 nut) stores the same body as the bottom-up `heightMm` answer 18 / 5 / 24 mm; the
+    [E260] BT40 stack listed top-down from the gauge line before those rows still yields `BT40`.
 - [R285] Holder photo from a phone: in the Electron app only (absent in a browser),
   `#tool-holder-from-phone` (`Phone`, next to `Photo`) in [U89] starts the persistent LAN receiver
   [C9] and toggles `#tool-holder-phone-panel`, a borderless overlay over the dialog body ([P10])

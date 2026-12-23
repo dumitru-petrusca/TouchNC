@@ -917,3 +917,82 @@ const alertToneClasses: Record<AlertBannerTone, CssClass> = {
     color: var(--msg-error);
   `),
 };
+
+// ---- Labelled select row
+
+/**
+ * Full-row `--card-bg` select row like the Tools page and Settings fields: muted label on the left,
+ * bold value on the right; pass a `selectField` styled with {@link selectInlineClass}.
+ */
+export function selectRow(labelText: string, sel: HTMLSelectElement, css?: CssClass): HTMLElement {
+  return panel('', selectRowClass.plus(css), [
+    panel('', selectRowLabelClass, labelText),
+    sel,
+  ]);
+}
+
+const selectRowClass = cssClass("selectRow", css`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ctrl-md);
+  padding: 0 10px 0 12px;
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  box-sizing: border-box;
+  min-width: 0;
+`)
+
+cssClass("selectRow:hover:not(:has(select:disabled))", css`
+  background: var(--menu-hover);
+`)
+
+cssClass("selectRow:has(select:focus-visible)", css`
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+`)
+
+cssClass("selectRow:has(select:disabled)", css`
+  background: var(--btn-disabled-bg);
+`)
+
+cssClass("selectRow:has(select:disabled) .selectRowLabel", css`
+  color: var(--btn-disabled-text);
+`)
+
+const selectRowLabelClass = cssClass("selectRowLabel", css`
+  color: var(--muted);
+  font-size: 1.45rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+`)
+
+export const selectInlineClass = cssClass("selectInline", css`
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  border: none;
+  border-radius: 0;
+  font-size: 1.75rem;
+  font-weight: 600;
+  text-align: right;
+  text-align-last: right;
+  appearance: auto;
+`)
+
+cssClass("selectInline:focus-visible", css`
+  outline: none;
+`)
+
+cssClass("selectInline:disabled", css`
+  background: transparent;
+  color: var(--btn-disabled-text);
+`)
+
+cssClass("selectInline option, .selectInline optgroup", css`
+  background: var(--card-bg);
+  color: var(--text);
+`)

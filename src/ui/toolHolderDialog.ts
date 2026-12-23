@@ -2,7 +2,10 @@ import {panel, trackInputFocus} from './ui';
 import {button} from './button';
 import {beep} from './feedback';
 import {btnDangerClass, css, cssClass} from './commonStyles';
-import {numFieldButton, segmentedControl, selectField} from './controls';
+import {
+  numFieldButton, numFieldInlineValueClass, segmentedControl, selectField, selectInlineClass, selectRow,
+} from './controls';
+import {settingsInputClass, settingsInputRowClass, settingsLabelClass} from '../config/settingsStyles';
 import {NumpadType} from './numpad';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {toolEditingLocked} from './toolAccess';
@@ -13,9 +16,9 @@ import {
   deleteToolHolder, getToolHolder, getToolHolders, saveToolHolder,
 } from '../machine/tools';
 import {
-  HOLDER_FINISHES, HolderFinish, holderMaxDiameter, HolderSegment, holderTotalHeight,
-  HOLDER_FLANGES, HolderFlange, parseFlange, sanitizeHolderSegment, slugifyHolderId, splitFlange, ToolHolder,
-  withFlange,
+  bodyToFaceDistances, faceDistancesToBody, HOLDER_FINISHES, HolderFinish, holderMaxDiameter, HolderSegment,
+  holderTotalHeight, HOLDER_FLANGES, HolderFlange, parseFlange, sanitizeHolderSegment, slugifyHolderId, splitFlange,
+  ToolHolder, withFlange,
 } from '../machine/toolHolders';
 import {extractHolderFromPhoto, preparePhotoForGemini} from '../machine/holderFromPhoto';
 import {PhoneCaptureStart, PhonePhoto, PhonePhotoVerdict, phoneCaptureBridge, phonePhotoToFile} from './phoneCapture';
@@ -33,13 +36,21 @@ export type {HolderPreviewTool};
  * - Interactive 3D revolved preview (falling back to clickable 2D SVG when WebGL is unavailable)
  *   showing tool + stickout + revolved holder segments shaded by finish, with tap-to-select segments.
  * - Spindle flange selector (`None`, `CAT40`, `BT40`, `CAT30`, `BT30`, [R287]) and focused
- *   single-segment inspector in active units (mm/in).
+ *   single-segment inspector in active units (mm/in), listing body segments from the flange face
+ *   down with each segment's bottom distance from that face ([R290], [R291]).
  */
 
+/**
+ * One body segment in the flange-down editor ([R290]): index 0 sits directly under the flange (or
+ * at the holder top), the last one is the nose. Values are exact mm, formatted in active units on
+ * render, so unedited values never drift through unit rounding.
+ */
 interface DraftSegment {
-  heightStr: string;
-  bottomDiaStr: string;
-  topDiaStr: string;
+  /** Distance from the flange face to the segment's bottom end (mm), strictly increasing. */
+  bottomAtMm: number;
+  bottomDiaMm: number;
+  /** Diameter at the end nearer the flange (mm). */
+  topDiaMm: number;
   finish: HolderFinish;
 }
 
@@ -49,8 +60,12 @@ interface HolderDraft {
   style?: ToolHolder['style'];
   isNew: boolean;
   flange?: HolderFlange;
+  /** Body segments, flange-down ([R290]). */
   body: DraftSegment[];
 }
+
+/** Length of a new segment appended below the nose by `+ Add` ([R291]). */
+const ADD_SEGMENT_LENGTH_MM = 10;
 
 const FINISH_LABELS: Record<HolderFinish, string> = {
   nut: 'Nut',
@@ -73,36 +88,50 @@ function escapeXml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function toDraftSegment(s: HolderSegment): DraftSegment {
-  return {
-    heightStr: formatInputNum(s.heightMm),
-    bottomDiaStr: formatInputNum(s.bottomDiameterMm),
-    topDiaStr: formatInputNum(s.topDiameterMm),
-    finish: s.finish ?? 'steel',
-  };
+const roundMm = (mm: number) => Math.round(mm * 10000) / 10000;
+
+/** Stored bottom-up body segments → flange-down editor rows ([R290]). */
+function toDraftRows(body: readonly HolderSegment[]): DraftSegment[] {
+  return bodyToFaceDistances(body).map(r => ({
+    bottomAtMm: r.bottomFromFaceMm,
+    bottomDiaMm: r.bottomDiameterMm,
+    topDiaMm: r.topDiameterMm,
+    finish: r.finish ?? 'steel',
+  }));
 }
 
-function parseDraftSegments(draftSegs: DraftSegment[]): { segments: HolderSegment[]; error?: string } {
-  if (draftSegs.length == 0) {
+/**
+ * [M69] when `bottomAtMm` for row `idx` is not between the row above's bottom (first row: `0`)
+ * and the row below's ([R290]); undefined when it fits.
+ */
+function bottomAtError(rows: readonly DraftSegment[], idx: number, bottomAtMm: number): string | undefined {
+  const min = idx > 0 ? rows[idx - 1].bottomAtMm : 0;
+  const max = idx + 1 < rows.length ? rows[idx + 1].bottomAtMm : undefined;
+  if (roundMm(bottomAtMm - min) > 0 && (max == undefined || roundMm(max - bottomAtMm) > 0)) return undefined;
+  const upper = max != undefined ? ` and less than ${formatCompactDim(max)}` : '';
+  return `Segment ${idx + 1}: Bottom at must be more than ${formatCompactDim(min)}${upper}.`;
+}
+
+/** Flange-down editor rows → stored bottom-up body segments ([R290]), validated. */
+function parseDraftSegments(rows: DraftSegment[]): { segments: HolderSegment[]; error?: string } {
+  if (rows.length == 0) {
     return {segments: [], error: 'Add at least one holder segment.'};
   }
+  for (let i = 0; i < rows.length; i++) {
+    const err = bottomAtError(rows.slice(0, i + 1), i, rows[i].bottomAtMm);
+    if (err) return {segments: [], error: err};
+  }
+  const body = faceDistancesToBody(rows.map(r => ({
+    bottomFromFaceMm: r.bottomAtMm,
+    bottomDiameterMm: r.bottomDiaMm,
+    topDiameterMm: r.topDiaMm,
+    finish: r.finish,
+  }))) ?? [];
   const out: HolderSegment[] = [];
-  for (let i = 0; i < draftSegs.length; i++) {
-    const d = draftSegs[i];
-    const h = Number(d.heightStr.trim());
-    const b = Number(d.bottomDiaStr.trim());
-    const t = Number(d.topDiaStr.trim());
-    if (!Number.isFinite(h) || h <= 0 || !Number.isFinite(b) || b <= 0 || !Number.isFinite(t) || t <= 0) {
-      return {segments: [], error: `Segment ${i + 1}: height and diameters must be greater than 0.`};
-    }
-    const seg = sanitizeHolderSegment({
-      heightMm: currentToMm(h),
-      bottomDiameterMm: currentToMm(b),
-      topDiameterMm: currentToMm(t),
-      finish: d.finish,
-    });
+  for (let j = 0; j < body.length; j++) {
+    const seg = sanitizeHolderSegment(body[j]);
     if (!seg) {
-      return {segments: [], error: `Segment ${i + 1}: dimensions out of range.`};
+      return {segments: [], error: `Segment ${body.length - j}: dimensions out of range.`};
     }
     out.push(seg);
   }
@@ -343,7 +372,6 @@ class ToolHolderDialog {
   private readonly errorEl = panel('tool-holder-error', errorClass);
   private readonly previewWrap = panel('tool-holder-preview', previewWrapClass);
   private readonly previewStage = panel('', previewStageClass);
-  private readonly previewDimEl = panel('', previewDimClass);
   private readonly inspectorEl = panel('tool-holder-inspector', inspectorClass);
   private readonly previewTool?: HolderPreviewTool;
   private readonly newBtn: HTMLButtonElement;
@@ -384,12 +412,13 @@ class ToolHolderDialog {
     this.loadDraftForSelection();
 
     // Persistent workspace containers so 3D camera orbit/zoom survives live segment edits
-    const captionBar = panel('', previewCaptionClass, [this.previewDimEl]);
-    this.previewWrap.append(this.previewStage, captionBar);
+    this.previewWrap.append(this.previewStage);
     this.previewStage.addEventListener('click', this.onSvgClick);
 
-    const workspace = panel('', workspaceClass, [this.previewWrap, this.inspectorEl]);
-    this.detailPane.append(this.headerEl, this.errorEl, workspace);
+    // Right column: holder name + actions above the segment inspector; the preview takes the full height.
+    const side = panel('tool-holder-side', sideClass, [this.headerEl, this.inspectorEl]);
+    const workspace = panel('', workspaceClass, [this.previewWrap, side]);
+    this.detailPane.append(this.errorEl, workspace);
 
     this.newBtn = button('tool-holder-new', '+ New', 'Create a new holder', () => this.createNew());
     this.photoBtn = button('tool-holder-from-photo', 'Photo', 'Import a holder from a side photo', () => this.requestPhotoImport());
@@ -435,12 +464,8 @@ class ToolHolderDialog {
       this.render();
     };
     const onModal = (e: { unitsChanged(): boolean }) => {
-      if (e.unitsChanged()) {
-        if (this.draft && !this.draft.isNew) {
-          this.loadDraftForSelection(true);
-        }
-        this.render();
-      }
+      // Draft values are exact mm; a unit switch only reformats them.
+      if (e.unitsChanged()) this.render();
     };
     const onStatus = (e: { nameChanged(): boolean }) => {
       if (e.nameChanged()) this.render();
@@ -493,7 +518,7 @@ class ToolHolderDialog {
     if (this.viewer3d || this.viewer3dUnavailable) return;
     try {
       this.viewer3d = new ToolHolderViewer3D(this.previewStage, {
-        onSelectSegment: (idx) => this.selectSegment(idx),
+        onSelectSegment: (idx) => this.selectSegment(this.flipSegmentIndex(idx)),
       });
     } catch {
       this.viewer3d = null;
@@ -509,11 +534,19 @@ class ToolHolderDialog {
     if (!Number.isInteger(idx)) return;
     const {bodyCount} = this.currentBodyInfo();
     if (idx >= 0 && idx < bodyCount) {
-      this.selectSegment(idx);
+      this.selectSegment(this.flipSegmentIndex(idx));
     }
   };
 
-  private loadDraftForSelection(preserveSegmentIndex = false) {
+  /**
+   * Maps between editor row indices (flange-down, [R290]) and stored body segment indices
+   * (bottom-up from the nose, used by the previews); the mapping is its own inverse.
+   */
+  private flipSegmentIndex(idx: number): number {
+    return (this.draft?.body.length ?? 0) - 1 - idx;
+  }
+
+  private loadDraftForSelection() {
     this.errorMsg = '';
     const h = getToolHolder(this.selectedId);
     if (h) {
@@ -524,9 +557,9 @@ class ToolHolderDialog {
         style: h.style ?? 'custom',
         isNew: false,
         flange,
-        body: body.map(toDraftSegment),
+        body: toDraftRows(body),
       };
-      this.selectedSegIdx = preserveSegmentIndex ? Math.max(0, Math.min(this.selectedSegIdx, Math.max(0, body.length - 1))) : 0;
+      this.selectedSegIdx = 0;
     } else {
       this.draft = null;
       this.selectedSegIdx = 0;
@@ -561,7 +594,7 @@ class ToolHolderDialog {
     this.selectedSegIdx = idx;
     this.renderInspector(toolEditingLocked());
     if (this.viewer3d) {
-      this.viewer3d.setSelection(this.selectedSegIdx);
+      this.viewer3d.setSelection(this.flipSegmentIndex(this.selectedSegIdx));
     } else {
       this.updateLivePreviewAndError();
     }
@@ -585,10 +618,10 @@ class ToolHolderDialog {
       style: 'custom',
       isNew: true,
       flange: 'CAT40',
-      body: [
-        toDraftSegment({heightMm: 20, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'}),
-        toDraftSegment({heightMm: 25, bottomDiameterMm: 38, topDiameterMm: 44.45, finish: 'dark'}),
-      ],
+      body: toDraftRows([
+        {heightMm: 20, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'},
+        {heightMm: 25, bottomDiameterMm: 38, topDiameterMm: 44.45, finish: 'dark'},
+      ]),
     };
     this.render();
     this.flushAutoSave();
@@ -644,7 +677,7 @@ class ToolHolderDialog {
         style: extracted.style ?? 'custom',
         isNew: true,
         flange: extracted.flange,
-        body: extracted.segments.map(toDraftSegment),
+        body: toDraftRows(extracted.segments),
       };
       this.flushAutoSave();
     } catch (err) {
@@ -801,7 +834,7 @@ class ToolHolderDialog {
       style: sourceStyle,
       isNew: true,
       flange: sourceFlange,
-      body: sourceBody.map(toDraftSegment),
+      body: toDraftRows(sourceBody),
     };
     this.render();
     this.flushAutoSave();
@@ -958,7 +991,7 @@ class ToolHolderDialog {
       const nameInput = trackInputFocus(document.createElement('input'));
       nameInput.id = 'tool-holder-name';
       nameInput.type = 'text';
-      nameInput.className = nameInputClass.name;
+      nameInput.className = settingsInputClass.name;
       nameInput.value = draft.name;
       nameInput.placeholder = 'Holder name';
       nameInput.title = 'Rename holder';
@@ -978,7 +1011,14 @@ class ToolHolderDialog {
       const delBtn = button('tool-holder-delete', 'Delete', 'Delete this holder', () => { void this.deleteDraft(); }, '', btnDangerClass);
       delBtn.disabled = locked;
 
-      this.headerEl.replaceChildren(nameInput, dupBtn, delBtn);
+      const nameLbl = document.createElement('label');
+      nameLbl.className = settingsLabelClass.name;
+      nameLbl.htmlFor = nameInput.id;
+      nameLbl.textContent = 'Name';
+      this.headerEl.replaceChildren(
+          panel('', settingsInputRowClass, [nameLbl, nameInput]),
+          panel('', actionPairClass, [dupBtn, delBtn]),
+      );
     } else {
       this.headerEl.replaceChildren(panel('', emptyHintClass, 'Select a holder'));
     }
@@ -1007,23 +1047,21 @@ class ToolHolderDialog {
       disabled: locked,
       title: 'Spindle taper flange (CAT: ASME B5.50, BT: MAS 403)',
       ariaLabel: 'Spindle mount',
-      css: flangeSelectClass,
+      css: selectInlineClass,
       onChange: val => {
         if (toolEditingLocked() || !this.draft) return;
         this.draft.flange = parseFlange(val);
         this.errorMsg = '';
+        this.renderInspector(toolEditingLocked());
         this.renderList();
         this.updateLivePreviewAndError();
         this.flushAutoSave();
       },
     });
-    const mountRow = panel('', inspectorRowClass, [
-      panel('', inspectorLabelClass, 'Spindle mount'),
-      flangeSel,
-    ]);
-    children.push(mountRow);
+    children.push(selectRow('Spindle mount', flangeSel));
 
-    // 2. Body segment pills (bottom-up from nose)
+    // 2. Body segment pills, numbered from the flange face down to the nose ([R290])
+    const topName = draft.flange ? 'below the flange' : 'top';
     const pillsRow = segmentedControl({
       id: 'tool-holder-seg-pills',
       variant: 'pills',
@@ -1032,7 +1070,7 @@ class ToolHolderDialog {
       options: Array.from({length: bodyCount}, (_, i) => ({
         value: String(i),
         label: String(i + 1),
-        title: i == 0 ? 'Segment 1 (Nose)' : `Segment ${i + 1}`,
+        title: i == bodyCount - 1 ? `Segment ${i + 1} (nose)` : i == 0 ? `Segment 1 (${topName})` : `Segment ${i + 1}`,
         dataset: {segPill: String(i)},
       })),
       value: String(this.selectedSegIdx),
@@ -1040,113 +1078,142 @@ class ToolHolderDialog {
     });
     children.push(pillsRow);
 
-    // 3. Selected segment properties
+    // 3. Selected segment: bottom distance from the flange face, diameters, finish ([R290])
     if (bodyCount > 0) {
       const idx = this.selectedSegIdx;
-      const fieldsCard = panel('', segCardClass);
-
-      const form = panel('', segFormClass);
-
-      {
-        const seg = draft.body[idx];
-        const addNumField = (id: string, label: string, field: 'heightStr' | 'bottomDiaStr' | 'topDiaStr') => {
-          const lbl = document.createElement('label');
-          lbl.className = fieldLabelClass.name;
-          lbl.htmlFor = id;
-          lbl.textContent = label;
-          const btn = numFieldButton({
-            id,
-            valueText: seg[field],
-            getNumpadValue: () => seg[field],
-            type: NumpadType.FLOAT,
-            variant: 'inline',
-            align: 'right',
-            disabled: locked,
-            css: fieldInputClass,
-            onBeforeOpen: () => !toolEditingLocked() && this.draft != null,
-            onCommit: raw => {
-              if (toolEditingLocked() || !this.draft) return;
-              const trimmed = raw.trim();
-              const x = Number(trimmed);
-              if (!Number.isFinite(x) || x <= 0) return;
-              seg[field] = trimmed;
-              btn.textContent = trimmed;
-              this.errorMsg = '';
-              this.renderList();
-              this.updateLivePreviewAndError();
-              this.flushAutoSave();
-            },
-          });
-          form.append(lbl, btn);
-        };
-
-        addNumField('tool-holder-seg-height', 'Height', 'heightStr');
-        addNumField('tool-holder-seg-bottom', 'Bottom \u00d8', 'bottomDiaStr');
-        addNumField('tool-holder-seg-top', 'Top \u00d8', 'topDiaStr');
-
-        const finLbl = document.createElement('label');
-        finLbl.className = fieldLabelClass.name;
-        finLbl.htmlFor = 'tool-holder-seg-finish';
-        finLbl.textContent = 'Finish';
-        const finSel = selectField({
-          id: 'tool-holder-seg-finish',
-          options: HOLDER_FINISHES.map(f => ({value: f, label: FINISH_LABELS[f]})),
-          value: seg.finish,
+      const seg = draft.body[idx];
+      const faceName = draft.flange ? 'flange face' : 'holder top';
+      const lengthHint = () =>
+        `from ${faceName} \u00b7 ${formatCompactDim(roundMm(seg.bottomAtMm - (idx > 0 ? draft.body[idx - 1].bottomAtMm : 0)))} long`;
+      const hintEl = panel('tool-holder-seg-length', segHintClass, lengthHint());
+      const numField = (id: string, label: string, title: string, get: () => number,
+          commit: (raw: string) => boolean) => {
+        const btn = numFieldButton({
+          id,
+          label,
+          title,
+          valueText: formatInputNum(get()),
+          getNumpadValue: () => formatInputNum(get()),
+          type: NumpadType.FLOAT,
+          variant: 'inline',
           disabled: locked,
-          css: fieldSelectClass,
-          onChange: val => {
-            seg.finish = val as HolderFinish;
+          onBeforeOpen: () => !toolEditingLocked() && this.draft != null,
+          onCommit: raw => {
+            if (toolEditingLocked() || this.draft !== draft) return;
+            const trimmed = raw.trim();
+            // Re-entering the shown value keeps the exact mm value (no unit rounding drift).
+            if (trimmed == formatInputNum(get()) || !commit(trimmed)) return;
+            // Update in place so the controls stay mounted during live edits.
+            btn.querySelector('.' + numFieldInlineValueClass.name)!.textContent = formatInputNum(get());
+            hintEl.textContent = lengthHint();
+            this.errorMsg = '';
+            this.renderList();
             this.updateLivePreviewAndError();
             this.flushAutoSave();
           },
         });
-        form.append(finLbl, finSel);
-      }
+        return btn;
+      };
 
-      fieldsCard.appendChild(form);
+      children.push(
+          numField('tool-holder-seg-at', 'Bottom at', `Distance from the ${faceName} to this segment's bottom end`,
+              () => seg.bottomAtMm, raw => this.commitBottomAt(idx, raw)),
+          hintEl,
+          numField('tool-holder-seg-bottom', 'Bottom \u00d8', 'Diameter at the end nearer the nose',
+              () => seg.bottomDiaMm, raw => this.commitDiameter(idx, 'bottomDiaMm', raw)),
+          numField('tool-holder-seg-top', 'Top \u00d8', `Diameter at the end nearer the ${faceName}`,
+              () => seg.topDiaMm, raw => this.commitDiameter(idx, 'topDiaMm', raw)),
+      );
 
-      // 4. Segment actions
-      {
-        const addBtn = button('tool-holder-add-segment', '+ Add', 'Insert a new segment directly above this segment', () => {
-          if (toolEditingLocked() || !this.draft) return;
-          const cur = this.draft.body[this.selectedSegIdx];
-          const refDia = cur ? cur.topDiaStr : formatInputNum(32);
-          const insertAt = this.selectedSegIdx + 1;
-          this.draft.body.splice(insertAt, 0, {
-            heightStr: formatInputNum(15),
-            bottomDiaStr: refDia,
-            topDiaStr: refDia,
-            finish: 'steel',
-          });
-          this.selectedSegIdx = insertAt;
-          this.errorMsg = '';
-          this.renderInspector(toolEditingLocked());
-          this.renderList();
+      const finSel = selectField({
+        id: 'tool-holder-seg-finish',
+        options: HOLDER_FINISHES.map(f => ({value: f, label: FINISH_LABELS[f]})),
+        value: seg.finish,
+        disabled: locked,
+        ariaLabel: 'Finish',
+        css: selectInlineClass,
+        onChange: val => {
+          if (toolEditingLocked()) return;
+          seg.finish = val as HolderFinish;
           this.updateLivePreviewAndError();
           this.flushAutoSave();
-        });
-        addBtn.disabled = locked;
+        },
+      });
+      children.push(selectRow('Finish', finSel));
 
-        const rmBtn = button('tool-holder-remove-segment', 'Remove', 'Remove the selected segment', () => {
-          if (toolEditingLocked() || !this.draft || this.draft.body.length <= 1) return;
-          this.draft.body.splice(this.selectedSegIdx, 1);
-          this.selectedSegIdx = Math.min(this.selectedSegIdx, this.draft.body.length - 1);
-          this.errorMsg = '';
-          this.renderInspector(toolEditingLocked());
-          this.renderList();
-          this.updateLivePreviewAndError();
-          this.flushAutoSave();
-        });
-        rmBtn.classList.add(segRemoveBtnClass.name);
-        rmBtn.disabled = locked || draft.body.length <= 1;
-
-        fieldsCard.appendChild(panel('', segActionsClass, [addBtn, rmBtn]));
-      }
-
-      children.push(fieldsCard);
+      // 4. Segment actions ([R291])
+      const addBtn = button('tool-holder-add-segment', '+ Add', 'Add a segment below the nose segment',
+          () => this.addSegment());
+      addBtn.disabled = locked;
+      const rmBtn = button('tool-holder-remove-segment', 'Remove',
+          'Remove the selected segment; the segment below grows up to fill its place', () => this.removeSegment());
+      rmBtn.disabled = locked || draft.body.length <= 1;
+      children.push(panel('', actionPairClass, [addBtn, rmBtn]));
     }
 
     this.inspectorEl.replaceChildren(...children);
+  }
+
+  /**
+   * Applies a segment's `Bottom at` ([R290]); every other segment keeps its distance. Shows [M69]
+   * and returns false when it is not between the neighbours' distances.
+   */
+  private commitBottomAt(idx: number, raw: string): boolean {
+    const rows = this.draft?.body;
+    const x = Number(raw);
+    if (!rows?.[idx] || raw == '' || !Number.isFinite(x)) return false;
+    const mm = roundMm(currentToMm(x));
+    const err = bottomAtError(rows, idx, mm);
+    if (err) {
+      this.errorMsg = err;
+      this.updateErrorBanner();
+      return false;
+    }
+    rows[idx].bottomAtMm = mm;
+    return true;
+  }
+
+  private commitDiameter(idx: number, field: 'bottomDiaMm' | 'topDiaMm', raw: string): boolean {
+    const seg = this.draft?.body[idx];
+    const x = Number(raw);
+    if (!seg || raw == '' || !Number.isFinite(x) || x <= 0) return false;
+    seg[field] = roundMm(currentToMm(x));
+    return true;
+  }
+
+  /** `+ Add` ([R291]): a 10 mm segment below the nose segment, continuing its bottom Ø. */
+  private addSegment() {
+    if (toolEditingLocked() || !this.draft) return;
+    const rows = this.draft.body;
+    const last = rows[rows.length - 1];
+    const dia = last ? last.bottomDiaMm : 32;
+    rows.push({
+      bottomAtMm: roundMm((last ? last.bottomAtMm : 0) + ADD_SEGMENT_LENGTH_MM),
+      bottomDiaMm: dia,
+      topDiaMm: dia,
+      finish: 'steel',
+    });
+    this.selectedSegIdx = rows.length - 1;
+    this.afterSegmentEdit();
+  }
+
+  /**
+   * `Remove` ([R291]): deletes the selected segment; every other segment keeps its bottom distance,
+   * so the segment below grows up to the bottom of the one above (the nose segment just goes).
+   */
+  private removeSegment() {
+    if (toolEditingLocked() || !this.draft || this.draft.body.length <= 1) return;
+    this.draft.body.splice(this.selectedSegIdx, 1);
+    this.selectedSegIdx = Math.min(this.selectedSegIdx, this.draft.body.length - 1);
+    this.afterSegmentEdit();
+  }
+
+  private afterSegmentEdit() {
+    this.errorMsg = '';
+    this.renderInspector(toolEditingLocked());
+    this.renderList();
+    this.updateLivePreviewAndError();
+    this.flushAutoSave();
   }
 
   private updateErrorBanner() {
@@ -1156,7 +1223,8 @@ class ToolHolderDialog {
 
   private updateLivePreviewAndError() {
     const {bodyCount, fullSegments} = this.currentBodyInfo();
-    const clampedSel = bodyCount > 0 ? Math.max(0, Math.min(this.selectedSegIdx, bodyCount - 1)) : -1;
+    // Previews index stored segments bottom-up from the nose; the editor lists them flange-down.
+    const clampedSel = bodyCount > 0 ? bodyCount - 1 - Math.max(0, Math.min(this.selectedSegIdx, bodyCount - 1)) : -1;
 
     if (this.viewer3d) {
       this.viewer3d.setHolder(fullSegments, {
@@ -1170,10 +1238,6 @@ class ToolHolderDialog {
       this.previewStage.innerHTML = renderHolderProfileSvg(fullSegments, this.previewTool, clampedSel >= 0 ? clampedSel : undefined);
       this.pendingCameraReset = false;
     }
-
-    this.previewDimEl.textContent = fullSegments.length > 0
-        ? `\u00d8${formatCompactDim(holderMaxDiameter(fullSegments))} \u00d7 ${formatCompactDim(holderTotalHeight(fullSegments))}`
-        : '';
 
     this.updateErrorBanner();
   }
@@ -1240,7 +1304,7 @@ const dialogBoxClass = cssClass("toolHoldersDialogBox", css`
 const bodyClass = cssClass("toolHoldersBody", css`
   display: grid;
   grid-template-columns: 190px minmax(0, 1fr);
-  gap: 10px;
+  gap: 16px;
   min-height: 0;
   height: min(460px, calc(100vh - 155px));
   max-height: calc(100vh - 155px);
@@ -1304,8 +1368,6 @@ const listPaneClass = cssClass("toolHoldersListPane", css`
   flex-direction: column;
   gap: 6px;
   min-height: 0;
-  border-right: 1px solid var(--row-sep);
-  padding-right: 10px;
 `)
 
 const listHeaderActionsClass = cssClass("toolHoldersListHeaderActions", css`
@@ -1369,31 +1431,8 @@ const detailClass = cssClass("toolHoldersDetail", css`
 
 const detailHeaderClass = cssClass("toolHoldersDetailHeader", css`
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 6px;
-  flex-wrap: nowrap;
-`)
-
-cssClass("toolHoldersDetailHeader .btn", css`
-  height: 2em;
-  padding: 0 12px;
-  font-size: var(--text-small);
-  width: auto;
-  white-space: nowrap;
-  flex-shrink: 0;
-`)
-
-const nameInputClass = cssClass("toolHoldersNameInput", css`
-  flex: 1;
-  min-width: 140px;
-  height: 2em;
-  padding: 0 8px;
-  font-size: var(--text-small);
-  background: var(--card-bg);
-  color: var(--text);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-sm);
-  box-sizing: border-box;
 `)
 
 const errorClass = cssClass("toolHoldersError", css`
@@ -1409,8 +1448,8 @@ const errorClass = cssClass("toolHoldersError", css`
 
 const workspaceClass = cssClass("toolHoldersWorkspace", css`
   display: grid;
-  grid-template-columns: minmax(220px, 1.1fr) minmax(240px, 1fr);
-  gap: 10px;
+  grid-template-columns: minmax(220px, 1fr) minmax(260px, 1fr);
+  gap: 12px;
   flex: 1;
   min-height: 0;
 `)
@@ -1419,7 +1458,6 @@ const previewWrapClass = cssClass("toolHoldersPreview", css`
   display: flex;
   flex-direction: column;
   background: var(--viewer-bg);
-  border: 1px solid var(--card-border);
   border-radius: var(--radius-md);
   min-height: 0;
   min-width: 0;
@@ -1440,62 +1478,59 @@ cssClass("toolHoldersPreviewStage svg polygon[data-segment]", css`
   cursor: pointer;
 `)
 
-const previewCaptionClass = cssClass("toolHoldersPreviewCaption", css`
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 5px 10px;
-  background: var(--card-header);
-  border-top: 1px solid var(--row-sep);
-  font-size: 0.82em;
-  color: var(--muted);
-`)
-
-const previewDimClass = cssClass("toolHoldersPreviewDim", css`
-  font-weight: 600;
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-`)
-
 const inspectorClass = cssClass("toolHoldersInspector", css`
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-md);
-  padding: 10px;
+  gap: 6px;
+  min-width: 0;
+`)
+
+// Right column ([U89]): name row, holder actions, then the segment inspector, without boxes ([P10]).
+const sideClass = cssClass("toolHoldersSide", css`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
 `)
 
-const inspectorRowClass = cssClass("toolHoldersInspectorRow", css`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--row-sep);
+// Inline-labelled rows like the Settings / Tools page fields; `--card-header` because the dialog
+// surface already is `--card-bg`.
+cssClass("toolHoldersSide .numFieldInline:not(:disabled), .toolHoldersSide .selectRow:not(:has(select:disabled)), "
+    + ".toolHoldersSide .settingsInputRow:not(:has(input:disabled))", css`
+  background: var(--card-header);
 `)
 
-const inspectorLabelClass = cssClass("toolHoldersInspectorLabel", css`
-  font-size: 0.82em;
-  font-weight: 600;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  text-align: left;
+cssClass("toolHoldersSide .numFieldInline:hover:not(:disabled), "
+    + ".toolHoldersSide .selectRow:hover:not(:has(select:disabled)), "
+    + ".toolHoldersSide .settingsInputRow:hover:not(:has(input:disabled))", css`
+  background: var(--menu-hover);
 `)
 
-const flangeSelectClass = cssClass("toolHoldersFlangeSelect", css`
-  width: 116px;
-  height: 36px;
-  padding: 0 8px;
-  background: var(--menu-bg);
+const actionPairClass = cssClass("toolHoldersActionPair", css`
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+`)
+
+cssClass("toolHoldersActionPair .btn", css`
+  width: 100%;
+  height: var(--ctrl-sm);
+  padding: 0 12px;
   font-size: var(--text-small);
   font-weight: 600;
+  white-space: nowrap;
+`)
+
+const segHintClass = cssClass("toolHoldersSegHint", css`
+  margin: -2px 12px 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 `)
 
 const segPillsClass = cssClass("toolHoldersSegPills", css`
@@ -1516,63 +1551,6 @@ cssClass("toolHoldersSegPills .segPillBtn.btnOn", css`
   border-color: #38bdf8;
   background: rgba(56, 189, 248, 0.18);
   color: #38bdf8;
-`)
-
-const segCardClass = cssClass("toolHoldersSegCard", css`
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--row-sep);
-`)
-
-const segFormClass = cssClass("toolHoldersSegForm", css`
-  display: grid;
-  grid-template-columns: auto minmax(90px, 1fr);
-  align-items: center;
-  gap: 6px 12px;
-  font-size: var(--text-small);
-`)
-
-const fieldLabelClass = cssClass("toolHoldersFieldLabel", css`
-  color: var(--muted);
-  text-align: left;
-  white-space: nowrap;
-`)
-
-const fieldInputClass = cssClass("toolHoldersFieldInput", css`
-  width: 100%;
-  height: 40px;
-  background: var(--menu-bg);
-  font-size: inherit;
-`)
-
-const fieldSelectClass = cssClass("toolHoldersFieldSelect", css`
-  width: 100%;
-  height: 40px;
-  padding: 0 8px;
-  background: var(--menu-bg);
-  border: none;
-  font-size: inherit;
-`)
-
-const segActionsClass = cssClass("toolHoldersSegActions", css`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-top: 4px;
-`)
-
-cssClass("toolHoldersSegActions .btn", css`
-  width: auto;
-  height: 2em;
-  padding: 0 12px;
-  font-size: var(--text-small);
-  white-space: nowrap;
-`)
-
-const segRemoveBtnClass = cssClass("toolHoldersSegRemoveBtn", css`
-  margin-left: auto;
 `)
 
 const emptyHintClass = cssClass("toolHoldersEmptyHint", css`

@@ -1,6 +1,6 @@
 import {
-  FLANGE_SPECS, HolderFlange, HOLDER_STYLES, HolderSegment, HolderStyle, parseFlange, sanitizeHolderSegments,
-  splitFlange,
+  faceDistancesToBody, FaceDistanceRow, FLANGE_SPECS, HolderFlange, HOLDER_STYLES, HolderSegment, HolderStyle,
+  parseFlange, sanitizeHolderSegment, sanitizeHolderSegments, splitFlange,
 } from './toolHolders';
 
 /**
@@ -56,14 +56,14 @@ interface InteractionResponse {
   error?: { message?: string; code?: number };
 }
 
-export const HOLDER_PHOTO_PROMPT = `Analyze this side photo of a CNC toolholder and measure its revolved outer profile in millimetres, ordered bottom-up from the holder nose toward the spindle.
+export const HOLDER_PHOTO_PROMPT = `Analyze this side photo of a CNC toolholder and measure its revolved outer profile in millimetres, listing segments from the spindle flange face downward to the holder nose.
 
 Rules:
 1. Exclude any cutting tool (endmill, drill, collet bore) protruding below the holder nose, and exclude the spindle taper and pull stud above the flange.
 2. Identify the spindle flange type and return it in "flange" as exactly one of "CAT40", "BT40", "CAT30", "BT30" or "none". Cues: text markings on the holder ("BT40", "CAT40", "MAS403", "BT-30", "CT40") win; a CAT flange (ASME B5.50, inch sizing, 5/8"-11 or 1/2"-13 UNC pull stud) has a thin 15.9 mm flange with a centred V-groove and two through drive slots of different depth, the shallower one carrying the orientation notch: a small round 3/8" spot-face in its floor (no notch in the rim); a BT flange (MAS 403 / JIS, metric M16/M12 pull stud) is symmetric with no orientation notch, a thicker flange (25 mm on BT40, 20 mm on BT30), a V-groove nearer the tool side and drive slots that stop short of the tool-side face with a rounded end. 40-taper flanges are about Ø63 mm, 30-taper flanges about Ø46 mm.
 3. Use the flange as the scale calibration reference: CAT40 Ø63.5 × 15.9 mm, BT40 Ø63 × 25 mm, CAT30 Ø46 × 15.9 mm, BT30 Ø46 × 20 mm.
-4. Return ONLY the body segments BELOW the flange (bottom-up from the holder nose to the underside of the flange). Never describe the flange, its V-groove, drive slots or gauge neck as segments.
-5. If no flange is visible, set "flange": "none" and estimate dimensions from standard collet/chuck geometry (e.g. ER16 nut Ø28×18 mm, ER20 nut Ø34×19 mm, ER25 nut Ø42×20 mm, ER32 nut Ø50×22.5 mm, Weldon/drill chuck proportions).
+4. Return ONLY the body segments BELOW the flange, ordered from the flange face downward: segment 1 starts at the tool-side face of the flange and the last segment ends at the holder nose. For each segment give "bottomFromFlangeMm": the distance from the flange face to that segment's bottom end, like caliper readings all taken from the flange face (cumulative and strictly increasing; the last value is the body length from the flange face to the nose). "topDiameterMm" is the diameter at the segment's upper end (nearer the flange), "bottomDiameterMm" at its lower end (nearer the nose). Never describe the flange, its V-groove, drive slots or gauge neck as segments.
+5. If no flange is visible, set "flange": "none", measure the distances from the top end of the holder body, and estimate dimensions from standard collet/chuck geometry (e.g. ER16 nut Ø28×18 mm, ER20 nut Ø34×19 mm, ER25 nut Ø42×20 mm, ER32 nut Ø50×22.5 mm, Weldon/drill chuck proportions).
 6. Model every distinct cylindrical step, taper, chamfer, groove, and nut as clean axisymmetric frustum segments (typically 2 to 8 body segments).
 7. Choose a realistic surface finish for each segment from: "nut", "steel", "dark", "knurled".
 8. Choose a concise, descriptive holder name including the flange type (e.g. "CAT40 ER16A", "BT40 Weldon 12", "ER32 Collet Chuck").
@@ -73,11 +73,18 @@ Return ONLY raw JSON matching this exact schema (no markdown, no explanation):
   "name": "string",
   "flange": "CAT40" | "BT40" | "CAT30" | "BT30" | "none",
   "style": "collet" | "weldon" | "chuck" | "custom",
+  "segmentOrder": "flange-down",
   "segments": [
     {
-      "heightMm": 18,
-      "bottomDiameterMm": 28,
+      "bottomFromFlangeMm": 25,
+      "topDiameterMm": 44.45,
+      "bottomDiameterMm": 32,
+      "finish": "steel"
+    },
+    {
+      "bottomFromFlangeMm": 43,
       "topDiameterMm": 28,
+      "bottomDiameterMm": 28,
       "finish": "nut"
     }
   ]
@@ -349,6 +356,44 @@ function findApproximateFlange(segments: HolderSegment[], declared?: HolderFlang
   return undefined;
 }
 
+const MAX_FACE_ROWS = 32;
+
+/**
+ * True when Gemini answered in the flange-down format ([R269]): `segmentOrder: "flange-down"` or
+ * any segment carrying `bottomFromFlangeMm`. Otherwise segments are the older bottom-up
+ * `heightMm` list.
+ */
+function isFlangeDownFormat(obj: Record<string, unknown>): boolean {
+  if (typeof obj.segmentOrder == 'string' && obj.segmentOrder.trim().toLowerCase() == 'flange-down') return true;
+  return Array.isArray(obj.segments) && obj.segments.some(s =>
+    !!s && typeof s == 'object' && (s as Record<string, unknown>).bottomFromFlangeMm !== undefined);
+}
+
+/**
+ * Converts flange-down rows (`bottomFromFlangeMm`, diameters, finish) to bottom-up segments
+ * ([R269], [R290]). Invalid rows are dropped; rows are ordered by distance and a repeated distance
+ * is dropped, so the segments always stack.
+ */
+function flangeDownRowsToSegments(raw: unknown): HolderSegment[] {
+  if (!Array.isArray(raw)) return [];
+  const rows: FaceDistanceRow[] = [];
+  for (const item of raw) {
+    if (rows.length >= MAX_FACE_ROWS) break;
+    if (!item || typeof item != 'object') continue;
+    const r = item as Record<string, unknown>;
+    // Reuse the segment sanitizer for the distance (> 0, ≤ 1000 mm), diameters and finish.
+    const seg = sanitizeHolderSegment({...r, heightMm: r.bottomFromFlangeMm});
+    if (!seg) continue;
+    rows.push({
+      bottomFromFaceMm: seg.heightMm, bottomDiameterMm: seg.bottomDiameterMm, topDiameterMm: seg.topDiameterMm,
+      ...(seg.finish ? {finish: seg.finish} : {}),
+    });
+  }
+  rows.sort((a, b) => a.bottomFromFaceMm - b.bottomFromFaceMm);
+  const stacked = rows.filter((r, i) => i == 0 || r.bottomFromFaceMm > rows[i - 1].bottomFromFaceMm);
+  return faceDistancesToBody(stacked) ?? [];
+}
+
 /** Flange type named in a holder name such as `BT40 ER16` or `CAT-30 Weldon`. */
 function flangeFromName(name: string): HolderFlange | undefined {
   const m = name.toUpperCase().match(/\b(CAT|CT|BT)[\s-]?(30|40)\b/);
@@ -358,7 +403,8 @@ function flangeFromName(name: string): HolderFlange | undefined {
 
 /**
  * Parses and sanitizes the JSON returned by Gemini for a toolholder photo.
- * Extracts JSON even when wrapped in markdown fences, strips exact or approximate flange segments
+ * Extracts JSON even when wrapped in markdown fences, accepts flange-down `bottomFromFlangeMm` rows
+ * or legacy bottom-up `heightMm` segments, strips exact or approximate flange segments
  * into `flange` + body-only `segments` ([R287]), and throws a clear error when no valid body segment
  * exists.
  */
@@ -381,7 +427,8 @@ export function parseHolderPhotoResponse(rawText: string): ExtractedHolder {
 
   const obj = parsed as Record<string, unknown>;
   const rawName = typeof obj.name == 'string' ? obj.name.trim().slice(0, 60) : '';
-  const sanitized = sanitizeHolderSegments(obj.segments);
+  // Flange-down rows (current prompt) or bottom-up `heightMm` segments (older responses).
+  const sanitized = sanitizeHolderSegments(isFlangeDownFormat(obj) ? flangeDownRowsToSegments(obj.segments) : obj.segments);
   // Declared flange: the "flange" enum, the legacy "cat40" flag, or a type named in the holder name.
   const declaredRaw = typeof obj.flange == 'string' ? obj.flange.trim().toLowerCase() : '';
   const declared = parseFlange(obj.flange)

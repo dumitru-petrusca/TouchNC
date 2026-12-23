@@ -39,6 +39,11 @@ const flush = () => new Promise(r => setTimeout(r, 0));
 const dlg = () => document.getElementById('tool-holders-dialog')!;
 const segPills = () => [...dlg().querySelectorAll<HTMLButtonElement>('#tool-holder-seg-pills button[data-seg-pill]')];
 const errorBanner = () => dlg().querySelector('#tool-holder-error') as HTMLElement;
+const fieldValue = (id: string) => dlg().querySelector(`${id} .numFieldInlineValue`)!.textContent;
+const commitField = (id: string, value: string) => {
+  (dlg().querySelector(id) as HTMLButtonElement).click();
+  (numpadCalls().at(-1)![2] as (v: string) => void)(value);
+};
 
 describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
   beforeEach(async () => {
@@ -112,17 +117,17 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
       row.click();
       expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).toBe(row.textContent);
       for (const id of ['#tool-holder-name', '#tool-holder-duplicate', '#tool-holder-delete', '#tool-holder-flange',
-        '#tool-holder-seg-height', '#tool-holder-add-segment']) {
+        '#tool-holder-seg-at', '#tool-holder-add-segment']) {
         expect((dlg().querySelector(id) as HTMLButtonElement).disabled).toBe(false);
       }
     }
 
-    // Editing the former default ER16 saves it in place under the same ID
+    // Editing the former default ER16 saves it in place under the same ID ([R290]: segment 1 is under the flange)
     (dlg().querySelector('button[data-holder-id="er16"]') as HTMLButtonElement).click();
-    (dlg().querySelector('#tool-holder-seg-height') as HTMLButtonElement).click();
-    (numpadCalls().at(-1)![2] as (v: string) => void)('30');
+    expect(fieldValue('#tool-holder-seg-at')).toBe('23');
+    commitField('#tool-holder-seg-at', '20');
     await flush();
-    expect(getToolHolder('er16')!.segments[0].heightMm).toBe(30);
+    expect(getToolHolder('er16')!.segments.slice(0, 4).map(s => s.heightMm)).toEqual([18, 5, 8, 20]);
     expect(hasCat40Flange(getToolHolder('er16')!.segments)).toBe(true);
 
     // Deleting it removes it from the library and the list
@@ -132,7 +137,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect(rows().some(r => r.dataset.holderId == 'er16')).toBe(false);
   });
 
-  test('[U89] [R286] defaults to ER16 on unknown initial id, supports SVG segment picking, and duplicates', async () => {
+  test('[R290] [U89] [R286] defaults to ER16 on unknown initial id, supports SVG segment picking, and duplicates', async () => {
     openToolHolderDialog('nonexistent-id');
     expect(dlg()).not.toBeNull();
     expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('ER16');
@@ -140,11 +145,13 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     // Clicking an SVG polygon selects that segment in fallback 2D mode
     const polys = dlg().querySelectorAll('#tool-holder-preview svg polygon[data-segment]');
     expect(polys.length).toBeGreaterThan(2);
+    // [R290] stored segment 1 (second from the nose) is pill 3 of 4 counted from the flange
     polys[1].dispatchEvent(new MouseEvent('click', {bubbles: true}));
-    expect(segPills()[1].classList.contains('btnOn')).toBe(true);
+    expect(segPills()[2].classList.contains('btnOn')).toBe(true);
+    expect(dlg().querySelector('#tool-holder-preview svg polygon[data-selected="true"]')!.getAttribute('data-segment')).toBe('1');
     // Clicking a CAT40 flange segment (beyond bodyCount) is ignored
     polys[polys.length - 1].dispatchEvent(new MouseEvent('click', {bubbles: true}));
-    expect(segPills()[1].classList.contains('btnOn')).toBe(true);
+    expect(segPills()[2].classList.contains('btnOn')).toBe(true);
 
     // Duplicate creates editable custom copy and auto-saves
     (dlg().querySelector('#tool-holder-duplicate') as HTMLButtonElement).click();
@@ -158,7 +165,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect(document.getElementById('tool-holders-dialog')).toBeNull();
   });
 
-  test('[E259] [R287] new holder: segment add/remove/select/edit, finish, flange selector, rename auto-save, duplicate, delete', async () => {
+  test('[E266] [E267] [R290] [R291] [M69] [E259] [R287] new holder: flange-down segment add/remove/select/edit, finish, flange selector, rename auto-save, duplicate, delete', async () => {
     openToolHolderDialog();
     (dlg().querySelector('#tool-holder-new') as HTMLButtonElement).click();
     await flush();
@@ -168,22 +175,43 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     await flush();
     expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('Custom holder 2');
 
-    // Add a segment directly above segment 1
+    // [R290] rows run flange-down: 25 mm Ø38→44.45 under the flange, then the Ø25 nose down to 45 mm
     expect(segPills()).toHaveLength(2);
+    expect(segPills().map(p => p.title)).toEqual(['Segment 1 (below the flange)', 'Segment 2 (nose)']);
+    expect(fieldValue('#tool-holder-seg-at')).toBe('25');
+    expect(dlg().querySelector('#tool-holder-seg-length')!.textContent).toBe('from flange face \u00b7 25 mm long');
+
+    // [E267] [R291] + Add appends a 10 mm segment below the nose (continuing its Ø25) and selects it
     (dlg().querySelector('#tool-holder-add-segment') as HTMLButtonElement).click();
     await flush();
     expect(segPills()).toHaveLength(3);
-    expect(segPills()[1].classList.contains('btnOn')).toBe(true);
+    expect(segPills()[2].classList.contains('btnOn')).toBe(true);
+    expect([fieldValue('#tool-holder-seg-at'), fieldValue('#tool-holder-seg-bottom'), fieldValue('#tool-holder-seg-top')])
+        .toEqual(['55', '25', '25']);
 
-    // Edit height via numpad (rejects <= 0 / NaN, accepts positive)
-    (dlg().querySelector('#tool-holder-seg-height') as HTMLButtonElement).click();
-    const commitHeight = numpadCalls().at(-1)![2] as (v: string) => void;
-    commitHeight('0');
-    commitHeight('abc');
-    expect(dlg().querySelector('#tool-holder-seg-height')!.textContent).toBe('15');
-    commitHeight('22.5');
+    // [E266] [R290] [M69] Bottom at must stay between the neighbours; NaN is ignored, rejects keep the value
+    const atBtn = dlg().querySelector('#tool-holder-seg-at') as HTMLButtonElement;
+    commitField('#tool-holder-seg-at', '45');
+    expect(errorBanner().textContent).toBe('Segment 3: Bottom at must be more than 45 mm.');
+    commitField('#tool-holder-seg-at', 'abc');
+    expect(fieldValue('#tool-holder-seg-at')).toBe('55');
+    commitField('#tool-holder-seg-at', '67.5');
     await flush();
-    expect(dlg().querySelector('#tool-holder-seg-height')!.textContent).toBe('22.5');
+    expect(errorBanner().textContent).toBe('');
+    expect(dlg().querySelector('#tool-holder-seg-at')).toBe(atBtn);  // updated in place
+    expect(fieldValue('#tool-holder-seg-at')).toBe('67.5');
+    expect(dlg().querySelector('#tool-holder-seg-length')!.textContent).toBe('from flange face \u00b7 22.5 mm long');
+
+    segPills()[1].click();
+    commitField('#tool-holder-seg-at', '20');
+    expect(errorBanner().textContent).toBe('Segment 2: Bottom at must be more than 25 mm and less than 67.5 mm.');
+    commitField('#tool-holder-seg-at', '67.5');
+    expect(errorBanner().textContent).toBe('Segment 2: Bottom at must be more than 25 mm and less than 67.5 mm.');
+    commitField('#tool-holder-seg-at', '30');
+    await flush();
+    // Only segment 2 and the one below changed length; every other bottom distance stayed put
+    const saved = () => splitFlange(getToolHolders().find(h => h.name == 'Custom holder 2')!.segments).body;
+    expect(saved().map(s => s.heightMm)).toEqual([37.5, 5, 25]);
 
     // Change finish select
     const finishSel = dlg().querySelector('#tool-holder-seg-finish') as HTMLSelectElement;
@@ -220,10 +248,17 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     const savedWithCat = getToolHolders().find(h => h.name == 'Custom holder 2')!;
     expect(savedWithCat.segments).toHaveLength(3 + CAT40_FLANGE_SEGMENTS.length);
 
-    // Remove down to 1 segment -> Remove button disables
-    (dlg().querySelector('#tool-holder-remove-segment') as HTMLButtonElement).click();
+    // [E267] [R291] Remove: the segment below grows up to the one above, total height unchanged
+    expect(segPills()[1].classList.contains('btnOn')).toBe(true);
     (dlg().querySelector('#tool-holder-remove-segment') as HTMLButtonElement).click();
     await flush();
+    expect(saved().map(s => s.heightMm)).toEqual([42.5, 25]);
+    expect(segPills()[1].classList.contains('btnOn')).toBe(true);
+    expect(fieldValue('#tool-holder-seg-at')).toBe('67.5');
+    // Removing the nose segment shortens the body; down to 1 segment -> Remove button disables
+    (dlg().querySelector('#tool-holder-remove-segment') as HTMLButtonElement).click();
+    await flush();
+    expect(saved().map(s => s.heightMm)).toEqual([25]);
     expect(segPills()).toHaveLength(1);
     expect((dlg().querySelector('#tool-holder-remove-segment') as HTMLButtonElement).disabled).toBe(true);
 
@@ -256,28 +291,40 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).not.toBe('My Shrink Fit copy');
   });
 
-  test('unit switch (G21 <-> G20) reformats saved custom holder inputs while keeping selected segment', async () => {
+  test('[R290] unit switch (G21 <-> G20) reformats exact mm drafts without drift while keeping the selected segment', async () => {
     const res = await saveToolHolder({
       id: 'inch-test',
       name: 'Inch Test',
       style: 'custom',
       segments: [
-        {heightMm: 25.4, bottomDiameterMm: 25.4, topDiameterMm: 25.4, finish: 'steel'},
-        {heightMm: 50.8, bottomDiameterMm: 50.8, topDiameterMm: 50.8, finish: 'dark'},
+        {heightMm: 22.5, bottomDiameterMm: 25.4, topDiameterMm: 25.4, finish: 'steel'},
+        {heightMm: 31, bottomDiameterMm: 50.8, topDiameterMm: 50.8, finish: 'dark'},
       ],
     });
     expect(res.ok).toBe(true);
 
     openToolHolderDialog('inch-test');
     segPills()[1].click();
-    expect(dlg().querySelector('#tool-holder-seg-height')!.textContent).toBe('50.8');
+    expect(fieldValue('#tool-holder-seg-at')).toBe('53.5');
 
     processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T1 F0 S0]');
     expect(segPills()[1].classList.contains('btnOn')).toBe(true);
-    expect(dlg().querySelector('#tool-holder-seg-height')!.textContent).toBe('2');
+    expect(fieldValue('#tool-holder-seg-at')).toBe('2.1063');
+    expect(fieldValue('#tool-holder-seg-bottom')).toBe('1');
+
+    // Re-entering the shown inch value changes nothing; editing a diameter keeps the exact mm lengths
+    const saveSpy = jest.spyOn(toolsMod, 'saveToolHolder');
+    commitField('#tool-holder-seg-at', '2.1063');
+    expect(saveSpy).not.toHaveBeenCalled();
+    commitField('#tool-holder-seg-bottom', '1.5');
+    await flush();
+    expect(getToolHolder('inch-test')!.segments).toEqual([
+      {heightMm: 22.5, bottomDiameterMm: 38.1, topDiameterMm: 25.4, finish: 'steel'},
+      {heightMm: 31, bottomDiameterMm: 50.8, topDiameterMm: 50.8, finish: 'dark'},
+    ]);
   });
 
-  test('drives ToolHolderViewer3D when WebGL is available and disposes it on close', async () => {
+  test('[R290] drives ToolHolderViewer3D when WebGL is available, maps the selected pill to its stored segment, and disposes it on close', async () => {
     const setHolder = jest.fn();
     const setSelection = jest.fn();
     const dispose = jest.fn();
@@ -289,11 +336,16 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
 
     openToolHolderDialog('er16');
     expect(setHolder).toHaveBeenCalledTimes(1);
+    // [R290] pill 1 (under the flange) is stored body segment 3 of ER16's 4 (bottom-up from the nose)
+    expect(setHolder.mock.calls[0][1]).toMatchObject({bodyCount: 4, selectedSegmentIndex: 3});
 
-    // Selecting a segment from 3D viewport updates pills and calls setSelection
+    // Selecting a segment from 3D viewport updates pills and calls setSelection with the stored index
     onSelectSegment!(1);
-    expect(segPills()[1].classList.contains('btnOn')).toBe(true);
+    expect(segPills()[2].classList.contains('btnOn')).toBe(true);
     expect(setSelection).toHaveBeenCalledWith(1);
+    segPills()[3].click();
+    expect(setSelection).toHaveBeenLastCalledWith(0);
+    segPills()[2].click();
 
     // Re-selecting same segment or out-of-range segment is a no-op
     setSelection.mockClear();
@@ -345,7 +397,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect((dlg().querySelector('#tool-holder-flange') as HTMLButtonElement).disabled).toBe(true);
     expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).disabled).toBe(true);
     expect((dlg().querySelector('#tool-holder-add-segment') as HTMLButtonElement).disabled).toBe(true);
-    expect((dlg().querySelector('#tool-holder-seg-height') as HTMLButtonElement).disabled).toBe(true);
+    expect((dlg().querySelector('#tool-holder-seg-at') as HTMLButtonElement).disabled).toBe(true);
     expect((dlg().querySelector('#tool-holder-seg-finish') as HTMLSelectElement).disabled).toBe(true);
 
     processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
@@ -353,7 +405,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect((dlg().querySelector('#tool-holder-flange') as HTMLButtonElement).disabled).toBe(false);
   });
 
-  test('[R269] photo import handles missing key, success, error, and abort on dialog close', async () => {
+  test('[R269] [R290] photo import handles missing key, success, error, and abort on dialog close', async () => {
     const keySpy = jest.spyOn(preferences, 'geminiApiKey').mockReturnValue('');
     jest.spyOn(preferences, 'geminiModel').mockReturnValue('gemini-4-hydrogen');
 
@@ -387,13 +439,21 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     (extractHolderFromPhoto as jest.Mock).mockResolvedValueOnce({
       name: 'Photo ER20',
       style: 'collet',
-      segments: [{heightMm: 30, bottomDiameterMm: 34, topDiameterMm: 34, finish: 'nut'}],
+      segments: [
+        {heightMm: 30, bottomDiameterMm: 34, topDiameterMm: 34, finish: 'nut'},
+        {heightMm: 12, bottomDiameterMm: 30, topDiameterMm: 44.45, finish: 'steel'},
+      ],
     });
     Object.defineProperty(photoInput, 'files', {configurable: true, value: [file]});
     photoInput.dispatchEvent(new Event('change'));
     await flush();
     await flush();
     expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('Photo ER20');
+    // [R290] the imported body is listed from the flange face down: pill 1 is the Ø30→44.45 body, pill 2 the nut
+    expect([dlg().querySelector('#tool-holder-seg-at .numFieldInlineValue')!.textContent,
+      dlg().querySelector('#tool-holder-seg-bottom .numFieldInlineValue')!.textContent]).toEqual(['12', '30']);
+    segPills()[1].click();
+    expect(dlg().querySelector('#tool-holder-seg-at .numFieldInlineValue')!.textContent).toBe('42');
     expect(getToolHolders().some(h => h.name == 'Photo ER20')).toBe(true);
 
     // Closing dialog while photo extraction is in flight aborts cleanly
