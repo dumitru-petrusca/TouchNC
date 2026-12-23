@@ -103,12 +103,12 @@ describe('toolMesh ([R261])', () => {
     expect(meshBox(shank).max.z).toBeCloseTo(stickout, 4);
     expect(meshBox(shank).max.x).toBeCloseTo(5, 3);
 
-    // Ø50 × 22.5 mm nut: solid nose ring 3.5 mm tall, then the slotted part up to the nut top
+    // Ø50 × 22.5 mm nut: slotted part from the nose face up 19 mm, then a solid ring to the nut top
     expect(er32.segments[0]).toEqual({heightMm: 22.5, bottomDiameterMm: 50, topDiameterMm: 50, finish: 'nut'});
     expect(meshBox(nutCore).min.z).toBeCloseTo(stickout, 4);
-    expect(meshBox(nutCore).max.z).toBeCloseTo(stickout + 3.5, 4);
-    expect(meshBox(nutSlots).min.z).toBeCloseTo(stickout + 3.5, 4);
-    expect(meshBox(nutSlots).max.z).toBeCloseTo(stickout + 22.5, 4);
+    expect(meshBox(nutCore).max.z).toBeCloseTo(stickout + 22.5, 4);
+    expect(meshBox(nutSlots).min.z).toBeCloseTo(stickout, 4);
+    expect(meshBox(nutSlots).max.z).toBeCloseTo(stickout + 19, 4);
     expect(maxRadius(nutSlots)).toBeCloseTo(25, 3);
 
     // Distinct realistic materials per finish
@@ -229,7 +229,7 @@ describe('toolMesh ([R261])', () => {
     }
   });
 
-  test('[R261] ER32 nut renders 6 hook-spanner slots 5.2 mm wide, 2.75 mm deep, 19 mm long, open at the top; other nuts scale', () => {
+  test('[R261] ER32 nut renders 6 hook-spanner slots 5.2 mm wide, 2.75 mm deep, 19 mm long, open at the nose (bottom); other nuts scale', () => {
     expect(nutSlotParams(50, 22.5)).toEqual({count: 6, widthMm: 5.2, depthMm: 2.75, lengthMm: 19});
     const er11 = nutSlotParams(19, 14);
     expect(er11.count).toBe(4);
@@ -243,8 +243,8 @@ describe('toolMesh ([R261])', () => {
       source: 'comment', stickout, holder: getDefaultHolder('er32')!.segments});
     const faces = group.getObjectByName('holder-seg-0-nut-slot-faces') as THREE.Mesh;
     const fb = meshBox(faces);
-    expect(fb.min.z).toBeCloseTo(stickout + 3.5, 4);
-    expect(fb.max.z).toBeCloseTo(stickout + 22.5, 4);
+    expect(fb.min.z).toBeCloseTo(stickout, 4);
+    expect(fb.max.z).toBeCloseTo(stickout + 19, 4);
     const pos = faces.geometry.getAttribute('position') as THREE.BufferAttribute;
     // Each slot: parallel walls 5.2 mm apart and a flat floor 2.75 mm below the Ø50 rim, at 60° steps
     const floorAngles = new Set<number>();

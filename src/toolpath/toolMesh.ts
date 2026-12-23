@@ -426,9 +426,9 @@ export function nutSlotParams(dia: number, h: number): { count: number; widthMm:
 }
 
 /**
- * Upper part of a collet nut from `z0` to `z1` (radius `r`) with `count` equally spaced
+ * Lower part of a collet nut from `z0` to `z1` (radius `r`) with `count` equally spaced
  * hook-spanner slots: parallel walls `width` apart, flat floor `depth` below the rim, open at the
- * top face (`z1`): the `rim` (smooth rim normals, flat top cap) and the machined slot `faces`.
+ * nose face (`z0`): the `rim` (smooth rim normals, flat nose cap) and the machined slot `faces`.
  */
 function nutSlottedGeometry(r: number, count: number, width: number, depth: number, z0: number, z1: number):
     { rim: THREE.BufferGeometry; faces: THREE.BufferGeometry } {
@@ -471,7 +471,7 @@ function nutSlottedGeometry(r: number, count: number, width: number, depth: numb
       pushFlatQuad(faces, pts[i], pts[j], pts[j], pts[i], z0, z1);
     }
   }
-  pushCap(out, pts, z1, false);
+  pushCap(out, pts, z0, true);
   return {rim: bufferGeometry(out), faces: bufferGeometry(faces)};
 }
 
@@ -560,19 +560,23 @@ function addHolderSegment(
     const r = r0;
     const b = Math.min(0.6, h * 0.08, r * 0.08);
     const slot = nutSlotParams(2 * r, h);
-    const zs = Math.max(z0 + b + 0.5, z1 - slot.lengthMm);
-    // Solid nose ring (with nose bevel) below the hook-spanner slots; its top face closes the slot ends
+    const ze = Math.min(z1 - b - 0.5, z0 + slot.lengthMm);
+    // Slotted lower part, slots open at the nose face (where the hook spanner engages)
+    const {rim, faces} = nutSlottedGeometry(r, slot.count, slot.widthMm, slot.depthMm, z0, ze);
+    // Nut core spanning the whole segment: inside the slot floors from the nose face up, then the
+    // solid ring above the slots (small top bevel) whose bottom face closes the slot ends
+    const rIn = Math.max(0.5, r - slot.depthMm - 0.05);
     const core = new THREE.Mesh(latheZ([
       new THREE.Vector2(0, z0),
-      new THREE.Vector2(r - b, z0),
-      new THREE.Vector2(r, z0 + b),
-      new THREE.Vector2(r, zs),
-      new THREE.Vector2(0, zs),
+      new THREE.Vector2(rIn, z0),
+      new THREE.Vector2(rIn, ze),
+      new THREE.Vector2(r, ze),
+      new THREE.Vector2(r, z1 - b),
+      new THREE.Vector2(r - b, z1),
+      new THREE.Vector2(0, z1),
     ]), holderMaterial('nut'));
     core.name = `holder-seg-${index}`;
     group.add(core);
-    // Slotted upper part, slots open toward the holder body
-    const {rim, faces} = nutSlottedGeometry(r, slot.count, slot.widthMm, slot.depthMm, zs, z1);
     const band = new THREE.Mesh(rim, holderMaterial('nut'));
     band.name = `holder-seg-${index}-nut-slots`;
     group.add(band);
