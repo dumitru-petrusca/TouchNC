@@ -155,7 +155,7 @@ function instantiate(obj: any, path: string, parent: SettingGroup): SettingGroup
 }
 
 let groupLayout = [
-  '/general', '/stepping', '/various',
+  '/general', '/various',
 
   '/i2so', '/i2c0', '/i2c1',
   '/uart1', '/uart2', '/uart3',
@@ -177,11 +177,11 @@ let groupLayout = [
   '/axes/a/homing', '/axes/b/homing', '/axes/c/homing',
   '/axes/a/mpg', '/axes/b/mpg', '/axes/c/mpg',
 
-  '/axes', '/kinematics', '/parking',
-  '/start', '/coolant', '/probe',
-  '/status_outputs', '/macros', '/synchro',
-  '/control', '/user_inputs', '/user_outputs',
-  '/spindle', '/atc', '/oled',
+  '/stepping', '/axes', '/kinematics', '/parking',
+  '/spindle', '/atc', '/coolant', '/synchro',
+  '/start', '/probe', '/control', '/macros',
+  '/status_outputs', '/user_inputs', '/user_outputs',
+  '/oled',
 ]
 
 export let machineSettings = new MachineSettings()
