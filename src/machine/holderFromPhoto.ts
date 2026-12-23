@@ -65,7 +65,7 @@ Rules:
 4. Return ONLY the body segments BELOW the flange, ordered from the flange face downward: segment 1 starts at the tool-side face of the flange and the last segment ends at the holder nose. For each segment give "bottomFromFlangeMm": the distance from the flange face to that segment's bottom end, like caliper readings all taken from the flange face (cumulative and strictly increasing; the last value is the body length from the flange face to the nose). "topDiameterMm" is the diameter at the segment's upper end (nearer the flange), "bottomDiameterMm" at its lower end (nearer the nose). Never describe the flange, its V-groove, drive slots or gauge neck as segments.
 5. If no flange is visible, set "flange": "none", measure the distances from the top end of the holder body, and estimate dimensions from standard collet/chuck geometry (e.g. ER16 nut Ø28×18 mm, ER20 nut Ø34×19 mm, ER25 nut Ø42×20 mm, ER32 nut Ø50×22.5 mm, Weldon/drill chuck proportions).
 6. Model every distinct cylindrical step, taper, chamfer, groove, and nut as clean axisymmetric frustum segments (typically 2 to 8 body segments).
-7. Choose a realistic surface finish for each segment from: "nut", "steel", "dark", "knurled".
+7. Choose a realistic surface finish for each segment from: "nut" (black-oxide collet nut), "steel-nut" (bright steel collet nut), "steel", "dark", "knurled".
 8. Choose a concise, descriptive holder name including the flange type (e.g. "CAT40 ER16A", "BT40 Weldon 12", "ER32 Collet Chuck").
 
 Return ONLY raw JSON matching this exact schema (no markdown, no explanation):

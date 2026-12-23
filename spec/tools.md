@@ -123,8 +123,8 @@
   with the ASME B5.50 CAT40 Ø63.5 mm V-flange, 60° ATC groove down to Ø56.25 mm and Ø44.45 mm gauge
   neck). Every holder, defaults included, can be renamed, edited, duplicated and deleted. Each
   holder is stored as a flat, non-empty stack of axisymmetric segments (`heightMm`,
-  `bottomDiameterMm`, `topDiameterMm`, optional visual `finish`: `nut` | `steel` | `dark` |
-  `knurled`), ordered bottom-up from the holder nose ([U89] edits them flange-down, [R290]). When a
+  `bottomDiameterMm`, `topDiameterMm`, optional visual `finish`: `nut` (shown `Black nut`) | `steel-nut` (`Steel nut`) |
+  `steel` | `dark` | `knurled`), ordered bottom-up from the holder nose ([U89] edits them flange-down, [R290]). When a
   holder ends with a standard flange
   ([R287]) after at least one body segment, [U89] splits it out into the `Spindle mount` selector
   (`#tool-holder-flange`: `None`, `CAT40`, `BT40`, `CAT30`, `BT30`) and recombines it on save; new

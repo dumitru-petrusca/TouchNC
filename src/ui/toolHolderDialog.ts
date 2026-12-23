@@ -68,7 +68,8 @@ interface HolderDraft {
 const ADD_SEGMENT_LENGTH_MM = 10;
 
 const FINISH_LABELS: Record<HolderFinish, string> = {
-  nut: 'Nut',
+  nut: 'Black nut',
+  'steel-nut': 'Steel nut',
   steel: 'Steel',
   dark: 'Dark',
   knurled: 'Knurled',
@@ -304,7 +305,7 @@ export function renderHolderProfileSvg(
     );
     if (s.finish == 'knurled') {
       parts.push(`<polygon points="${pts}" fill="url(#th-pattern-knurl)" opacity="0.45" pointer-events="none"/>`);
-    } else if (s.finish == 'nut') {
+    } else if (s.finish == 'nut' || s.finish == 'steel-nut') {
       const segH = yBot - ySegTop;
       if (segH >= 8) {
         const slotY = ySegTop + segH * 0.35;

@@ -250,7 +250,7 @@
 - [R261] In every 3D toolpath viewer (CAM simulation, Program dry-run simulation, live Program
   execution [R157], and conversational previews), a tool with a holder renders as a multi-material
   3D assembly: cutting flutes at the tip, brushed-steel shank up to `stickout`, and revolved holder
-  segments (`LatheGeometry`) shaded by finish (`nut` dark-oxide collet nut with hook-spanner slots,
+  segments (`LatheGeometry`) shaded by finish (`nut` dark-oxide and `steel-nut` bright steel collet nuts, both with hook-spanner slots,
   `steel` turned metallic, `dark` matte body, `knurled` fluted chuck sleeve; sharp profile corners such as cone-to-shoulder edges render as
   crisp creases, not blended into rounded domes). Nut slots are parallel,
   open at the nut's nose (bottom) face and flat-floored: the ER32 `Ø50 × 22.5 mm` nut has 6

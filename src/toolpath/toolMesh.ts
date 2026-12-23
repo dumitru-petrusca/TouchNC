@@ -556,6 +556,8 @@ function holderMaterial(finish: HolderFinish): THREE.MeshPhongMaterial {
       return new THREE.MeshPhongMaterial({color: 0x3a424d, specular: 0x748294, shininess: 40});
     case 'knurled':
       return new THREE.MeshPhongMaterial({color: 0x252a30, specular: 0x525d6b, shininess: 35});
+    case 'steel-nut':
+      return new THREE.MeshPhongMaterial({color: 0xaab4bf, specular: 0xeef3f8, shininess: 80});
     case 'steel':
     default:
       return new THREE.MeshPhongMaterial({color: 0xb8c2cc, specular: 0xf4f8fc, shininess: 90});
@@ -578,7 +580,7 @@ function addHolderSegment(
   const finish: HolderFinish = seg.finish ?? 'steel';
   const isCyl = Math.abs(r0 - r1) < 1e-4;
 
-  if (finish == 'nut' && isCyl && h >= 5 && r0 >= 4) {
+  if ((finish == 'nut' || finish == 'steel-nut') && isCyl && h >= 5 && r0 >= 4) {
     const r = r0;
     const b = Math.min(0.6, h * 0.08, r * 0.08);
     const slot = nutSlotParams(2 * r, h);
@@ -596,14 +598,15 @@ function addHolderSegment(
       new THREE.Vector2(r, z1 - b),
       new THREE.Vector2(r - b, z1),
       new THREE.Vector2(0, z1),
-    ]), holderMaterial('nut'));
+    ]), holderMaterial(finish));
     core.name = `holder-seg-${index}`;
     group.add(core);
-    const band = new THREE.Mesh(rim, holderMaterial('nut'));
+    const band = new THREE.Mesh(rim, holderMaterial(finish));
     band.name = `holder-seg-${index}-nut-slots`;
     group.add(band);
     // Machined slot walls and floors catch a little more light than the black-oxide rim
-    const slotFaces = new THREE.Mesh(faces, new THREE.MeshPhongMaterial({color: 0x2b323b, specular: 0x8a96a6, shininess: 60}));
+    const slotColor = finish == 'steel-nut' ? 0x7d8792 : 0x2b323b;
+    const slotFaces = new THREE.Mesh(faces, new THREE.MeshPhongMaterial({color: slotColor, specular: 0x8a96a6, shininess: 60}));
     slotFaces.name = `holder-seg-${index}-nut-slot-faces`;
     group.add(slotFaces);
     return;
@@ -703,7 +706,7 @@ export interface ToolAssemblyOptions {
  * down (`-Z`) and extending upward along `+Z` ([R261]):
  * - Without a holder (unless `options.solidCutter`): single translucent purple cutter/shank mesh.
  * - With a holder (or `options.solidCutter`): bright metallic carbide flutes, brushed-steel shank
- *   up to `stickout`, and revolved holder segments shaded by finish (`nut`, `steel`, `dark`, `knurled`).
+ *   up to `stickout`, and revolved holder segments shaded by finish (`nut`, `steel-nut`, `steel`, `dark`, `knurled`).
  */
 /** Builds a crisp 3D touch probe (ruby ball tip at z=0, tapered stainless stylus, dark+silver body, shank up to stickout). */
 function buildProbeParts(group: THREE.Group, tool: Tool, stickout: number, hasHolder: boolean): void {

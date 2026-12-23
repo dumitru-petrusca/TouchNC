@@ -7,10 +7,11 @@
  * Pure module (no DOM, no HTTP, no circular dependencies).
  */
 
-export type HolderFinish = 'nut' | 'steel' | 'dark' | 'knurled';
+/** `nut` is a black-oxide collet nut, `steel-nut` a bright steel one (both get spanner slots). */
+export type HolderFinish = 'nut' | 'steel-nut' | 'steel' | 'dark' | 'knurled';
 export type HolderStyle = 'collet' | 'weldon' | 'chuck' | 'custom';
 
-export const HOLDER_FINISHES: readonly HolderFinish[] = ['nut', 'steel', 'dark', 'knurled'];
+export const HOLDER_FINISHES: readonly HolderFinish[] = ['nut', 'steel-nut', 'steel', 'dark', 'knurled'];
 export const HOLDER_STYLES: readonly HolderStyle[] = ['collet', 'weldon', 'chuck', 'custom'];
 
 /** One axisymmetric frustum / cylinder segment of a tool holder, ordered bottom-up from the nose. */

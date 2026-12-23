@@ -229,6 +229,21 @@ describe('toolMesh ([R261])', () => {
     }
   });
 
+  test('[R261] [R258] a steel-nut segment gets the same spanner slots in a bright steel material', () => {
+    const holder = [
+      {heightMm: 22.5, bottomDiameterMm: 50, topDiameterMm: 50, finish: 'steel-nut' as const},
+      {heightMm: 20, bottomDiameterMm: 40, topDiameterMm: 40, finish: 'dark' as const},
+    ];
+    const group = buildToolAssembly({number: 1, diameter: 10, fluteLength: 20, shankDiameter: 10, shape: 'flat', angle: 90,
+      source: 'comment', stickout: 28, holder});
+    const band = group.getObjectByName('holder-seg-0-nut-slots') as THREE.Mesh;
+    expect(band).toBeDefined();
+    expect(group.getObjectByName('holder-seg-0-nut-slot-faces')).toBeDefined();
+    const color = (band.material as THREE.MeshPhongMaterial).color.getHex();
+    expect(color).toBe(0xaab4bf);
+    expect(color).not.toBe(0x090b0d);  // not the black-oxide nut
+  });
+
   test('[R261] ER32 nut renders 6 hook-spanner slots 5.2 mm wide, 2.75 mm deep, 19 mm long, open at the nose (bottom); other nuts scale', () => {
     expect(nutSlotParams(50, 22.5)).toEqual({count: 6, widthMm: 5.2, depthMm: 2.75, lengthMm: 19});
     const er11 = nutSlotParams(19, 14);
