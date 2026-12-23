@@ -385,6 +385,9 @@ class ToolHolderDialog {
   private readonly phoneUrl = panel('tool-holder-phone-url', phoneUrlClass);
   private readonly phoneIp = panel('tool-holder-phone-ip', phoneUrlClass);
   private readonly phoneStatus = panel('tool-holder-phone-status', phoneStatusClass);
+  /** Hides the QR panel; disabled once recognition of a received photo has started ([R285]). */
+  private readonly phoneCancelBtn = button('tool-holder-phone-cancel', 'Cancel', 'Hide the phone link',
+      () => this.closePhonePanel());
   private phoneSessionUrl = '';
   private phoneStarting = false;
   private dialogClosed = false;
@@ -443,12 +446,7 @@ class ToolHolderDialog {
           this.phoneIp,
           panel('', phoneHintClass, PHONE_HINT),
           this.phoneStatus,
-          panel('', phoneLinksClass, [
-            button('tool-holder-phone-new-link', 'New link', 'Make a new link; the old one stops working',
-                () => void this.rotatePhoneLink()),
-            button('tool-holder-phone-off', 'Off', 'Stop the phone receiver until Phone is tapped again',
-                () => void this.turnPhoneOff()),
-          ]),
+          panel('', phoneLinksClass, [this.phoneCancelBtn]),
       );
       this.phonePanel.style.display = 'none';
     }
@@ -751,37 +749,6 @@ class ToolHolderDialog {
     this.phoneIp.style.display = ip ? '' : 'none';
   }
 
-  /** `New link`: a new token; bookmarks of the old link stop working ([R285]). */
-  private async rotatePhoneLink() {
-    if (!this.phone || this.phoneStarting) return;
-    this.phoneStarting = true;
-    let res: PhoneCaptureStart;
-    try {
-      res = await this.phone.rotate();
-    } catch (err) {
-      res = {ok: false, error: `Cannot start the phone receiver: ${err instanceof Error ? err.message : String(err)}`};
-    } finally {
-      this.phoneStarting = false;
-    }
-    if (this.dialogClosed) return;
-    if (!res || !res.ok) {
-      this.closePhonePanel();
-      this.errorMsg = (res && !res.ok && res.error) || 'Cannot start the phone receiver: no response';
-      this.render();
-      return;
-    }
-    this.showPhoneLink(res);
-    this.render();
-  }
-
-  /** `Off`: stops the receiver and its auto-start until `Phone` is tapped again ([R285]). */
-  private async turnPhoneOff() {
-    if (!this.phone) return;
-    this.closePhonePanel();
-    this.phoneSessionUrl = '';
-    await this.phone.stop().catch(() => undefined);
-  }
-
   /** Imports a photo accepted by {@link receivePhonePhoto} through the [R269] path. */
   acceptPhonePhoto(photo: PhonePhoto) {
     const panelOpen = this.phonePanel.style.display != 'none';
@@ -938,6 +905,7 @@ class ToolHolderDialog {
     this.photoBtn.textContent = this.photoBusy ? 'Analyzing\u2026' : 'Photo';
     if (this.phoneBtn) {
       this.phoneBtn.disabled = locked || this.photoBusy || this.phoneStarting;
+      this.phoneCancelBtn.disabled = this.photoBusy;
       if (locked) this.closePhonePanel();
     }
     this.renderList();

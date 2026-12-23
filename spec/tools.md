@@ -10,7 +10,7 @@
 | [U40] | (removed 2026-12-22: tool table is global) |  |  |
 | [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65], [R283] |
 | [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283] |
-| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel`, `#tool-holder-phone-qr`, `#tool-holder-phone-url`, `#tool-holder-phone-ip`, `#tool-holder-phone-status`, `#tool-holder-phone-new-link`, `#tool-holder-phone-off` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288], [R289], [R290], [R291] |
+| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel`, `#tool-holder-phone-qr`, `#tool-holder-phone-url`, `#tool-holder-phone-ip`, `#tool-holder-phone-status`, `#tool-holder-phone-cancel` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288], [R289], [R290], [R291] |
 | [U92] | Tools top-bar Holders button | `#tools-holders-btn` | [R61.1], [R288] |
 
 ## Behavior
@@ -253,10 +253,9 @@
   managed Macs) as a QR code (byte
   mode, EC level `M`, versions 1–10, black on white with a 4-module quiet zone), that URL and the LAN
   IP fallback URL (`#tool-holder-phone-ip`, hidden when none) in small text, the hint and status of
-  [M67], and two plain buttons: `New link` (`#tool-holder-phone-new-link`, a new token; the old URL
-  answers `404`) and `Off` (`#tool-holder-phone-off`, stops the receiver and its auto-start and
-  hides the panel). The panel has no `Done`: tapping `Phone` again, closing [U89] or a received
-  photo's import ending hides it. Each accepted photo becomes a `File` imported exactly as [R269];
+  [M67], and one plain `Cancel` button (`#tool-holder-phone-cancel`) that hides the panel (the
+  receiver keeps running) and is disabled once recognition of a received photo has started. Tapping
+  `Phone` again, `Cancel`, closing [U89] or a received photo's import ending hides the panel. Each accepted photo becomes a `File` imported exactly as [R269];
   the panel, if shown, reads `Photo received — recognizing…`. `Phone` requires a Gemini API key
   like `Photo` ([M66]) and is disabled while {ProgramLocked} ([R61.1]) or a photo import is in
   flight.
@@ -268,7 +267,7 @@
   import errors behave as [R269].
   - [E252] ([R285]): on a Mac named `Petrus-Mac` at `192.168.1.23`, tapping `Phone` shows a version
     5 QR code for `http://Petrus-Mac.local:8765/c/<32 hex>`, the line
-    `http://192.168.1.23:8765/c/<32 hex>`, `Waiting for photo…`, `New link` and `Off` (no `Done`);
+    `http://192.168.1.23:8765/c/<32 hex>`, `Waiting for photo…` and `Cancel`;
     the iPhone camera opens the page, `Take photo` uploads a JPEG, and TouchNC shows
     `Photo received — recognizing…`, hides the panel and opens the recognized custom holder as in
     [E229]. Tapping `Phone` twice shows and hides the panel.
@@ -280,8 +279,7 @@
 - [R289] Permanent phone link: the [R285] link stays valid across launches, so the user scans the
   QR code once, then uses a Safari bookmark or Home Screen icon ([C9]).
   Timing: the first `Phone` tap starts the receiver and turns on its auto-start; from then on it
-  starts with TouchNC and runs until quit (no idle stop) or `Off`. Before the first use, and after
-  `Off`, nothing listens.
+  starts with TouchNC and runs until quit (no idle stop). Before the first use nothing listens.
   Order: photos may arrive at any time. With [U89] closed and no other dialog open, [U89] opens
   (modal over the current tab, which is not switched) and imports the photo through [R269]; the
   phone talks only to TouchNC, never to FluidNC.
@@ -298,9 +296,8 @@
     the recognized holder appears; in `Run` the phone shows
     `TouchNC is running a program — try again later` and no dialog opens; a second photo during
     recognition shows `Still recognizing the previous photo`.
-  - [E264] ([R285], [R289], [C9]): `New link` shows a new QR code and the old bookmark answers
-    `404`; `Off` hides the panel, the bookmark stops answering, and the next launch does not start
-    the receiver until `Phone` is tapped.
+  - [E264] ([R285], [R289]): `Cancel` hides the panel while the bookmark keeps working; after a
+    photo arrives, `Cancel` is disabled until recognition ends and the panel hides itself.
 - [R283] Master 3D Touch Probe tool type (`PROBE`) and dynamic master reference tool: any single
   slot `T1`–`T15` may be configured as `type: PROBE` (`Probe` in [U70]); setting `PROBE` on another
   slot clears `PROBE` from the previous slot, and changing the reference tool invalidates previously

@@ -218,8 +218,8 @@
     `172.16/12`, `192.168/16` first, then `en0`/Wi-Fi/Ethernet before VPN or virtual adapters;
     internal and `169.254/16` skipped); without a name `url` is the first of them. `start` while
     running returns the same URLs. At launch the receiver listens if `enabled` (without the LAN
-    check). `phone-capture:rotate` saves a new token and returns the new URLs (the old token →
-    `404`). `phone-capture:stop` (`Off`) closes the server and clears `enabled`. Window close and app
+    check). `phone-capture:rotate` (no UI control) saves a new token and returns the new URLs (the old token →
+    `404`). `phone-capture:stop` closes the server and clears `enabled` (no UI control; the dialog only hides its panel). Window close and app
     quit close it and keep `enabled`. No idle timeout.
   - `GET /c/<token>`: a self-contained mobile page (inline CSS/JS, dark theme, `viewport`,
     `apple-mobile-web-app-capable` and `apple-mobile-web-app-title` `TouchNC Holders` meta,

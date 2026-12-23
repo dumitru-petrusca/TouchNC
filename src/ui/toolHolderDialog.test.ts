@@ -484,6 +484,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     let cleanup: () => void = () => {};
     const phoneBtn = () => dlg().querySelector('#tool-holder-from-phone') as HTMLButtonElement | null;
     const phonePanel = () => dlg().querySelector('#tool-holder-phone-panel') as HTMLElement;
+    const cancelBtn = () => dlg().querySelector('#tool-holder-phone-cancel') as HTMLButtonElement;
     const phoneStatus = () => dlg().querySelector('#tool-holder-phone-status')!.textContent;
     const qrSize = () => dlg().querySelector('#tool-holder-phone-qr svg')!.getAttribute('viewBox');
     const pendingExtract = () => {
@@ -559,7 +560,8 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
       expect(dlg().querySelector('#tool-holder-phone-ip')!.textContent).toBe(IP1);
       expect(phonePanel().textContent).toContain('Scan once with your iPhone camera, then bookmark the page or add it'
           + ' to the Home Screen \u2014 phone and this computer must be on the same Wi-Fi');
-      expect([...phonePanel().querySelectorAll('button')].map(b => b.textContent)).toEqual(['New link', 'Off']);
+      expect([...phonePanel().querySelectorAll('button')].map(b => b.textContent)).toEqual(['Cancel']);
+      expect(cancelBtn().disabled).toBe(false);
       expect(phoneStatus()).toBe('Waiting for photo\u2026');
       expect(errorBanner().style.display).not.toBe('block');
 
@@ -585,6 +587,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
       expect(file.size).toBe(4);
       expect(phonePanel().style.display).toBe('flex');
       expect(phoneBtn()!.disabled).toBe(true);
+      expect(cancelBtn().disabled).toBe(true);  // no cancelling once recognition started
       expect((dlg().querySelector('#tool-holder-from-photo') as HTMLButtonElement).textContent).toBe('Analyzing\u2026');
       // [M68] a second photo while recognizing is rejected
       expect(await photoCb!(JPEG)).toEqual({ok: false, reason: 'Still recognizing the previous photo'});
@@ -602,27 +605,19 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
       expect(bridge.unsubscribe).not.toHaveBeenCalled();
     });
 
-    test('[E264] [R285] [R289] New link re-renders the QR code; Off stops the receiver and hides the panel', async () => {
+    test('[E264] [R285] Cancel hides the QR panel and keeps the receiver running', async () => {
       jest.spyOn(preferences, 'geminiApiKey').mockReturnValue('AIzaTestKey');
       openToolHolderDialog();
       phoneBtn()!.click();
       await flush();
-      expect(dlg().querySelector('#tool-holder-phone-url')!.textContent).toBe(URL1);
-      (dlg().querySelector('#tool-holder-phone-new-link') as HTMLButtonElement).click();
-      await flush();
-      expect(bridge.rotate).toHaveBeenCalledTimes(1);
-      expect(dlg().querySelector('#tool-holder-phone-url')!.textContent).toBe(URL2);
-      expect((dlg().querySelector('#tool-holder-phone-ip') as HTMLElement).style.display).toBe('none');
       expect(phonePanel().style.display).toBe('flex');
-
-      (dlg().querySelector('#tool-holder-phone-off') as HTMLButtonElement).click();
+      expect(dlg().querySelector('#tool-holder-phone-new-link')).toBeNull();
+      expect(dlg().querySelector('#tool-holder-phone-off')).toBeNull();
+      cancelBtn().click();
       await flush();
-      expect(bridge.stop).toHaveBeenCalledTimes(1);
       expect(phonePanel().style.display).toBe('none');
-      phoneBtn()!.click();
-      await flush();
-      expect(bridge.start).toHaveBeenCalledTimes(2);  // Phone turns it back on
-      expect(phonePanel().style.display).toBe('flex');
+      expect(bridge.stop).not.toHaveBeenCalled();
+      expect(bridge.rotate).not.toHaveBeenCalled();
     });
 
     test('[E263] [R289] [R285] a photo arriving while the dialog is closed opens it and imports the photo', async () => {
