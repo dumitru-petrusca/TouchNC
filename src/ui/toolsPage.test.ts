@@ -41,7 +41,7 @@ import {toolHoldersButton, toolsPanel} from './toolsPage';
 import {currentModal, processModal} from '../machine/modal';
 import {processMachineState} from '../machine/machine';
 import {
-  deleteToolHolder, getToolHolders, loadToolParams, processTools, replaceTools, saveToolHolder,
+  deleteToolHolder, getToolHolders, isEmpty, loadToolParams, processTools, replaceTools, saveToolHolder,
   setCurrentToolOffset, setToolParams, tools, TOOLS_FILE_NAME,
 } from '../machine/tools';
 import {CAT40_FLANGE_SEGMENTS, getDefaultHolder, hasCat40Flange} from '../machine/toolHolders';
@@ -554,15 +554,15 @@ describe('Tools page', () => {
       await flush();
 
       // Auto-generated internal name sent with preserved Z offset; row & side header show structured properties only
-      expect(sent().at(-1)).toBe('$T2=12mm woodruff 4mm,-3.1');
+      expect(sent().at(-1)).toBe('$T2=12mm woodruff 4mm 4FL,-3.1');
       expect(tools[2]).toMatchObject({
-        name: '12mm woodruff 4mm', offset: -3.1, type: 'WOODRUFF', diameterMm: 12, fluteLengthMm: 4, shankDiameterMm: 6,
+        name: '12mm woodruff 4mm 4FL', offset: -3.1, type: 'WOODRUFF', diameterMm: 12, fluteLengthMm: 4, shankDiameterMm: 6, flutes: 4,
       });
       expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"type": "WOODRUFF"'));
       const rowText = row(2).querySelector('.toolsName')!.textContent!;
-      expect(rowText).toContain('Woodruff \u00b7 \u00d812 \u00b7 \u21954');
+      expect(rowText).toContain('Woodruff \u00b7 \u00d812 \u00b7 \u21954 \u00b7 4FL');
       expect(rowText).not.toContain('12mm woodruff');
-      expect(side().querySelector('.toolsTitleSummary')!.textContent).toBe('Woodruff \u00b7 \u00d812 \u00b7 \u21954');
+      expect(side().querySelector('.toolsTitleSummary')!.textContent).toBe('Woodruff \u00b7 \u00d812 \u00b7 \u21954 \u00b7 4FL');
 
       // Context-aware fields: BULL shows Corner radius, DRILL shows Tip angle, TAPER_FLAT shows Taper angle
       const typeSel2 = document.getElementById('tool-type') as HTMLSelectElement;
@@ -614,6 +614,38 @@ describe('Tools page', () => {
       expect(sent()).toEqual([]);
       expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"holderId": "er16"'));
       expect(document.getElementById('tool-stickout')!.querySelector('.numFieldInlineValue')!.textContent).toBe('25.00');
+    });
+
+    test('[E269] [R292] [R259] picking a Type on an empty slot shows the filled defaults and holder at once; ignored while locked', async () => {
+      await toolTable.loadToolParams();  // [R286] reseed the default holder library
+      reportTool(3);
+      build();
+      document.getElementById('tools-tab-geometry')!.click();
+      const val = (id: string) => document.getElementById(id)!.querySelector('.numFieldInlineValue')!.textContent;
+      const typeSel = () => document.getElementById('tool-type') as HTMLSelectElement;
+
+      // ProgramLocked: picking a Type changes nothing
+      processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
+      typeSel().value = 'DRILL';
+      typeSel().dispatchEvent(new Event('change'));
+      await flush();
+      expect(isEmpty(3)).toBe(true);
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+
+      typeSel().value = 'DRILL';
+      typeSel().dispatchEvent(new Event('change'));
+      await flush();
+      expect(tools[3]).toMatchObject({
+        name: '6.35mm drill 118deg 2FL', diameterMm: 6.35, fluteLengthMm: 38, tipAngleDeg: 118, stickoutMm: 45,
+        material: 'HSS', holderId: 'chuck-10',
+      });
+      expect(val('tool-diameter')).toBe('6.35');
+      expect(val('tool-flute-length')).toBe('38.00');
+      expect(val('tool-stickout')).toBe('45.00');
+      expect(val('tool-tip-angle')).toBe('118\u00b0');
+      expect((document.getElementById('tool-material') as HTMLSelectElement).value).toBe('HSS');
+      expect((document.getElementById('tool-holder') as HTMLSelectElement).value).toBe('chuck-10');
+      expect(document.getElementById('tools-preview-empty')!.style.display).toBe('none');
     });
 
     test('[E265] [R290] [R291] [U89] [R286] [R258] [R259] Tool holder manager dialog supports editing defaults, segment picking, CAT40 mount toggle, live segment editing, add/remove, scroll preservation, and ProgramLocked', async () => {

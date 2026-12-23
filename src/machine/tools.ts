@@ -10,7 +10,7 @@ import {range} from '../common/common';
 import {messages} from '../messages/messages';
 import {diameterFromDescription, ResolvedToolHolder, setToolHolderFallback, standardToolType} from '../toolpath/gcodeModel';
 import {
-  cloneHolder, DEFAULT_HOLDERS, sanitizeHolder, seedHolderLibrary, ToolHolder,
+  cloneHolder, DEFAULT_HOLDERS, HolderGrip, holderShankFit, sanitizeHolder, seedHolderLibrary, ToolHolder,
 } from './toolHolders';
 
 /**
@@ -47,6 +47,55 @@ export const TOOL_TYPE_OPTIONS = [
 export type ToolType = (typeof TOOL_TYPE_OPTIONS)[number]['value'];
 
 export const TOOL_MATERIAL_OPTIONS = ['Carbide', 'HSS', 'Cobalt'] as const;
+
+/** Tool types whose [U70] Geometry tab shows `Corner R`, `Tip °` and `Taper °` ([R122]). */
+export const CORNER_RADIUS_TYPES: ReadonlySet<string> = new Set(['BULL', 'TAPER_BULL']);
+export const TIP_ANGLE_TYPES: ReadonlySet<string> = new Set(['DRILL', 'SPOT_DRILL', 'CENTER', 'COUNTER', 'CHAMFER', 'V', 'ENGRAVER']);
+export const TAPER_ANGLE_TYPES: ReadonlySet<string> = new Set(['TAPER_FLAT', 'TAPER_BALL', 'TAPER_BULL']);
+
+/**
+ * Benchtop-mill defaults (mm) for every geometry field [U70] shows per tool type, filled into unset
+ * fields when the user picks a Type ([R292]). Ø, flutes and cutter material match the shared
+ * `DEFAULT_TOOL_PRESETS` rows of the same category where one exists ([R270]). The holder is not
+ * listed: it is picked from the library by shank ([R292]).
+ */
+export const TOOL_TYPE_DEFAULTS: Readonly<Record<ToolType, Readonly<ToolParams>>> = {
+  FLAT: {diameterMm: 6.35, shankDiameterMm: 6.35, fluteLengthMm: 19, flutes: 3, stickoutMm: 25, material: 'Carbide'},
+  BALL: {diameterMm: 6.35, shankDiameterMm: 6.35, fluteLengthMm: 19, flutes: 2, stickoutMm: 25, material: 'Carbide'},
+  BULL: {diameterMm: 6.35, shankDiameterMm: 6.35, fluteLengthMm: 19, flutes: 3, cornerRadiusMm: 0.5, stickoutMm: 25, material: 'Carbide'},
+  WOODRUFF: {diameterMm: 12.7, shankDiameterMm: 6.35, fluteLengthMm: 3.175, flutes: 4, stickoutMm: 20, material: 'Carbide'},
+  DRILL: {diameterMm: 6.35, shankDiameterMm: 6.35, fluteLengthMm: 38, flutes: 2, tipAngleDeg: 118, stickoutMm: 45, material: 'HSS'},
+  SPOT_DRILL: {diameterMm: 6, shankDiameterMm: 6, fluteLengthMm: 12, flutes: 2, tipAngleDeg: 90, stickoutMm: 25, material: 'HSS'},
+  CHAMFER: {diameterMm: 12.7, shankDiameterMm: 6.35, fluteLengthMm: 7, flutes: 2, tipAngleDeg: 90, stickoutMm: 25, material: 'Carbide'},
+  V: {diameterMm: 6.35, shankDiameterMm: 6.35, fluteLengthMm: 6, flutes: 2, tipAngleDeg: 60, stickoutMm: 20, material: 'Carbide'},
+  TAP: {diameterMm: 6, shankDiameterMm: 6, fluteLengthMm: 10, flutes: 3, stickoutMm: 40, material: 'HSS'},
+  THREAD_MILL: {diameterMm: 6, shankDiameterMm: 6, fluteLengthMm: 12, flutes: 3, stickoutMm: 25, material: 'Carbide'},
+  REAMER: {diameterMm: 6, shankDiameterMm: 6, fluteLengthMm: 25, flutes: 6, stickoutMm: 40, material: 'HSS'},
+  ENGRAVER: {diameterMm: 3.175, shankDiameterMm: 3.175, fluteLengthMm: 6, flutes: 1, tipAngleDeg: 30, stickoutMm: 15, material: 'Carbide'},
+  FACE: {diameterMm: 50, shankDiameterMm: 22, fluteLengthMm: 6, flutes: 4, stickoutMm: 40, material: 'Carbide'},
+  TAPER_FLAT: {diameterMm: 1.5, shankDiameterMm: 6.35, fluteLengthMm: 20, flutes: 2, taperAngleDeg: 3, stickoutMm: 30, material: 'Carbide'},
+  TAPER_BALL: {diameterMm: 1, shankDiameterMm: 6.35, fluteLengthMm: 20, flutes: 2, taperAngleDeg: 3.5, stickoutMm: 30, material: 'Carbide'},
+  TAPER_BULL: {diameterMm: 2, shankDiameterMm: 6.35, fluteLengthMm: 20, flutes: 2, cornerRadiusMm: 0.5, taperAngleDeg: 3, stickoutMm: 30, material: 'Carbide'},
+  PROBE: {diameterMm: 2, shankDiameterMm: 6, stickoutMm: 30},
+};
+
+/** Holder grips tried in order when picking a default holder for each tool type ([R293]). */
+function holderGripsFor(type: ToolType): HolderGrip[] {
+  switch (type) {
+    case 'PROBE': return [];
+    case 'FACE': return ['shell'];
+    case 'DRILL': case 'SPOT_DRILL': case 'TAP': return ['chuck', 'collet'];
+    default: return ['collet', 'weldon'];
+  }
+}
+
+/** Types whose default lengths scale with a user-set cutting Ø (not tapered tips or probe balls). */
+const UNSCALED_DEFAULT_TYPES: ReadonlySet<string> = new Set(['TAPER_FLAT', 'TAPER_BALL', 'TAPER_BULL', 'PROBE']);
+const SCALED_DEFAULT_KEYS: ReadonlySet<keyof ToolParams> = new Set<keyof ToolParams>(
+    ['shankDiameterMm', 'fluteLengthMm', 'cornerRadiusMm', 'stickoutMm']);
+/** Smallest shank given to a scaled-down cutter, and the stickout margin above its flute length (mm). */
+const MIN_DEFAULT_SHANK_MM = 3.175;
+const STICKOUT_MARGIN_MM = 5;
 
 export interface ToolParams {
   /** Standard tool type (FLAT, BALL, BULL, WOODRUFF, DRILL, CHAMFER, ...). */
@@ -779,6 +828,65 @@ export function autoToolName(params: ToolParams): string {
   return cleanName(parts.join(' '));
 }
 
+/**
+ * The library holder that best fits a shank for a tool type ([R293]): the first grip in the type's
+ * order with any fitting holder, then the smallest capacity (ties: library name order). Holders whose
+ * capacity is unknown or doesn't fit the shank are never picked.
+ */
+export function defaultHolderFor(type: string, shankDiameterMm: number | undefined): string | undefined {
+  const t = sanitizeToolParams({type}).type as ToolType | undefined;
+  if (!t || !(t in TOOL_TYPE_DEFAULTS) || shankDiameterMm == undefined || !(shankDiameterMm > 0)) return undefined;
+  const holders = getToolHolders().map(h => ({h, fit: holderShankFit(h)}));
+  for (const grip of holderGripsFor(t)) {
+    const fits = holders.filter(({fit}) => fit?.grip == grip
+        && shankDiameterMm >= fit.minMm - 1e-6 && shankDiameterMm <= fit.maxMm + 1e-6);
+    if (fits.length) return fits.reduce((a, b) => (b.fit!.maxMm < a.fit!.maxMm ? b : a)).h.id;
+  }
+  return undefined;
+}
+
+/**
+ * Fields to fill when the Type of a tool with the `current` geometry changes to `type` ([R292]):
+ * every field [U70] shows for that type that is unset in `current`, from `TOOL_TYPE_DEFAULTS`
+ * (lengths scaled by a user-set Ø, except tapered tools and probes), kept valid against the set
+ * fields (stickout ≥ flute length + 5 mm, corner R < Ø/2), plus a fitting default holder. Set fields
+ * are never returned, so they are never overwritten; hidden fields are left alone.
+ */
+export function toolTypeFill(current: ToolParams, type: string): ToolParams {
+  const t = sanitizeToolParams({type}).type as ToolType | undefined;
+  const base = t ? TOOL_TYPE_DEFAULTS[t] : undefined;
+  if (!t || !base) return {};
+  const unset = (k: keyof ToolParams) => current[k] == undefined || current[k] === '';
+  const scale = !UNSCALED_DEFAULT_TYPES.has(t) && current.diameterMm && base.diameterMm
+      ? current.diameterMm / base.diameterMm : 1;
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  const out: ToolParams = {};
+  for (const k of Object.keys(base) as (keyof ToolParams)[]) {
+    if (!unset(k)) continue;
+    const v = base[k];
+    (out as Record<string, unknown>)[k] = typeof v == 'number' && SCALED_DEFAULT_KEYS.has(k) ? r2(v * scale) : v;
+  }
+  if (out.shankDiameterMm != undefined && scale < 1) {
+    out.shankDiameterMm = Math.max(out.shankDiameterMm, Math.min(MIN_DEFAULT_SHANK_MM, base.shankDiameterMm!));
+  }
+  const dia = current.diameterMm ?? out.diameterMm;
+  if (out.cornerRadiusMm != undefined && dia != undefined && out.cornerRadiusMm >= dia / 2) {
+    out.cornerRadiusMm = r2(dia / 4);
+  }
+  if (out.fluteLengthMm != undefined && current.stickoutMm != undefined && out.fluteLengthMm > current.stickoutMm) {
+    out.fluteLengthMm = current.stickoutMm;
+  }
+  const flute = current.fluteLengthMm ?? out.fluteLengthMm;
+  if (out.stickoutMm != undefined && flute != undefined) {
+    out.stickoutMm = Math.max(out.stickoutMm, r2(flute + STICKOUT_MARGIN_MM));
+  }
+  if (unset('holderId')) {
+    const holderId = defaultHolderFor(t, current.shankDiameterMm ?? out.shankDiameterMm);
+    if (holderId) out.holderId = holderId;
+  }
+  return out;
+}
+
 function formatTrimmedLength(mm: number): string {
   return mmToDisplay(mm).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
 }
@@ -989,6 +1097,24 @@ export function setToolParams(n: number, patch: Partial<ToolParams>): Promise<un
   }
   changed();
   return tasks.length == 0 ? Promise.resolve() : (tasks.length == 1 ? tasks[0] : Promise.all(tasks));
+}
+
+/**
+ * Sets slot n's Type from [U70] ([R292]): also fills every unset field shown for that type with
+ * `toolTypeFill` defaults, keeping values parsed from a legacy `$TT` name (Ø, flute length, shank,
+ * flutes) as set values. Clearing the Type (`undefined`) fills nothing.
+ */
+export function setToolType(n: number, type: string | undefined): Promise<unknown> {
+  if (!type) return setToolParams(n, {type: undefined});
+  if (n < 1 || n > TOOL_COUNT) return Promise.resolve();
+  const explicit = extractToolParams(tools[n]);
+  const eff = effectiveToolParams(n);
+  const parsed: ToolParams = {};
+  for (const k of ['diameterMm', 'fluteLengthMm', 'shankDiameterMm', 'flutes'] as const) {
+    if (explicit[k] == undefined && eff[k] != undefined) (parsed as Record<string, unknown>)[k] = eff[k];
+  }
+  const current = {...explicit, ...parsed};
+  return setToolParams(n, {...parsed, ...toolTypeFill(current, type), type});
 }
 
 /** Names an empty slot (with optional structured geometry): a new tool with no length yet. */

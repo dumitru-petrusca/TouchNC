@@ -14,8 +14,9 @@ import {connectionChannel, programModelChannel, statusReportChannel, tabSelectCh
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE, TAB_TOOLS} from '../config/preferences';
 import {probe} from '../machine/probe';
 import {
-  clearTool, effectiveToolParams, formatToolSummary, getToolHolder, getToolHolders, hasCustomName, hasProbeTool,
-  isEmpty, isMeasured, isProbeTool, loadTool, referenceToolNumber, setToolParams, TOOL_COUNT,
+  clearTool, CORNER_RADIUS_TYPES, effectiveToolParams, formatToolSummary, getToolHolder, getToolHolders, hasCustomName,
+  hasProbeTool, isEmpty, isMeasured, isProbeTool, loadTool, referenceToolNumber, setToolParams, setToolType,
+  TAPER_ANGLE_TYPES, TIP_ANGLE_TYPES, TOOL_COUNT,
   TOOL_MATERIAL_OPTIONS, TOOL_TYPE_OPTIONS, ToolParams, tools, toolReferenceRequired, validateToolStickout,
 } from '../machine/tools';
 import {messages} from '../messages/messages';
@@ -33,9 +34,6 @@ import {display} from '../toolpath/display';
 
 type SideTab = 'measure' | 'geometry';
 
-const CORNER_RADIUS_TYPES = new Set(['BULL', 'TAPER_BULL']);
-const TIP_ANGLE_TYPES = new Set(['DRILL', 'SPOT_DRILL', 'CENTER', 'COUNTER', 'CHAMFER', 'V', 'ENGRAVER']);
-const TAPER_ANGLE_TYPES = new Set(['TAPER_FLAT', 'TAPER_BALL', 'TAPER_BULL']);
 
 class ToolsPage {
   private selected = 1
@@ -332,7 +330,7 @@ class ToolsPage {
       css: selectInlineClass,
       onChange: v => {
         if (toolEditingLocked()) return;
-        void setToolParams(n, {type: v || undefined});
+        void setToolType(n, v || undefined);  // [R292] fills unset fields with type defaults
       },
     });
   }

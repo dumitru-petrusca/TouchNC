@@ -467,6 +467,66 @@ export const DEFAULT_HOLDERS: readonly ToolHolder[] = Object.freeze([
   }),
 ]);
 
+/** How a holder grips a tool shank, for picking a default holder ([R293]). */
+export type HolderGrip = 'collet' | 'weldon' | 'chuck' | 'shell';
+
+/** Shank capacity of a holder in mm ([R293]): a collet/chuck range or an exact Weldon/arbor bore. */
+export interface HolderShankFit {
+  grip: HolderGrip;
+  minMm: number;
+  maxMm: number;
+}
+
+/** DIN 6499 ER collet clamping ranges in mm. */
+const ER_RANGES: Readonly<Record<number, readonly [number, number]>> = {
+  8: [0.5, 5], 11: [0.5, 7], 16: [1, 10], 20: [1, 13], 25: [1, 16], 32: [2, 20], 40: [3, 26], 50: [6, 34],
+};
+/** TG (Erickson) collet clamping ranges in mm. */
+const TG_RANGES: Readonly<Record<number, readonly [number, number]>> = {
+  75: [1.6, 19.05], 100: [1.6, 25.4], 150: [3.2, 31.75],
+};
+/** Exact-bore tolerance for Weldon holders and shell-mill arbors in mm. */
+const BORE_TOLERANCE_MM = 0.05;
+
+/** A size written in a holder name (`1/2"`, `0-1/2`, `13mm`, `0.5in`) in mm, or undefined. */
+function nameSizeMm(name: string): number | undefined {
+  const frac = /(?:(\d+)[- ])?(\d+)\s*\/\s*(\d+)/.exec(name);
+  if (frac && +frac[3] > 0) return ((frac[1] ? +frac[1] : 0) + +frac[2] / +frac[3]) * 25.4;
+  const mm = /(\d+(?:\.\d+)?)\s*mm\b/i.exec(name);
+  if (mm) return +mm[1];
+  const inch = /(\d+(?:\.\d+)?)\s*(?:"|in\b|inch)/i.exec(name);
+  return inch ? +inch[1] * 25.4 : undefined;
+}
+
+/**
+ * Shank capacity of a library holder, read from its name (`ER16`, `TG100`, `Weldon 3/8"`,
+ * `Drill chuck 13mm`, `Shell mill arbor 22mm`) and falling back to its `style`; undefined when the
+ * capacity cannot be known, so the holder is never picked automatically ([R293]).
+ */
+export function holderShankFit(h: Pick<ToolHolder, 'name' | 'style'>): HolderShankFit | undefined {
+  const name = h.name ?? '';
+  const er = /\bER\s*-?\s*(\d+)/i.exec(name);
+  if (er) {
+    const r = ER_RANGES[+er[1]];
+    return r ? {grip: 'collet', minMm: r[0], maxMm: r[1]} : undefined;
+  }
+  const tg = /\bTG\s*-?\s*(\d+)/i.exec(name);
+  if (tg) {
+    const r = TG_RANGES[+tg[1]];
+    return r ? {grip: 'collet', minMm: r[0], maxMm: r[1]} : undefined;
+  }
+  const size = nameSizeMm(name);
+  const bore = (grip: HolderGrip, s: number) => ({grip, minMm: s - BORE_TOLERANCE_MM, maxMm: s + BORE_TOLERANCE_MM});
+  if (/weldon|side[- ]?lock/i.test(name)) return size ? bore('weldon', size) : undefined;
+  if (/shell|face\s*mill|arbou?r/i.test(name)) return size ? bore('shell', size) : {grip: 'shell', minMm: 0, maxMm: Infinity};
+  if (/collet/i.test(name)) return undefined;  // a collet chuck of unknown size
+  if (/chuck|keyless|jacobs/i.test(name) || h.style == 'chuck') {
+    return size ? {grip: 'chuck', minMm: size > 10 ? 1 : 0.5, maxMm: size} : undefined;
+  }
+  if (h.style == 'weldon' && size) return bore('weldon', size);
+  return undefined;
+}
+
 /** Deep-clones a holder so callers cannot mutate stored or default profiles. */
 export function cloneHolder(h: ToolHolder): ToolHolder {
   return {

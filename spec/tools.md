@@ -9,7 +9,7 @@
 | [U39] | Clear tool button | `Clear` | [R60], [R61.1] |
 | [U40] | (removed 2026-12-22: tool table is global) |  |  |
 | [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65], [R283] |
-| [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283] |
+| [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283], [R292], [R293] |
 | [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel`, `#tool-holder-phone-qr`, `#tool-holder-phone-url`, `#tool-holder-phone-ip`, `#tool-holder-phone-status`, `#tool-holder-phone-cancel` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288], [R289], [R290], [R291] |
 | [U92] | Tools top-bar Holders button | `#tools-holders-btn` | [R61.1], [R288] |
 
@@ -67,10 +67,10 @@
   mm.
   Failure: a missing `tools.json` is ignored silently; write failures warn in {messagesLog}.
   - [E60] ([R122]): editing `T2` (`6mm endmill`, offset `-3.10 mm`) in [U70] to `Type=WOODRUFF`,
-    `Diameter=12`, `Flute length=4`, `Shank diameter=6` writes `tools.json` with `T2`'s geometry,
-    auto-generates internal firmware name `12mm woodruff 4mm`, and sends
-    `$T2=12mm woodruff 4mm,-3.1` without altering `-3.10 mm` (showing `Woodruff · Ø12 · ↕4` in [U37]
-    and the side header); if the controller later reports `[TOOLS:2,3mm drill,0]`, `T2`'s stale
+    `Diameter=12`, `Flute length=4`, `Shank diameter=6` (the Type also fills `4` flutes, [R292])
+    writes `tools.json` with `T2`'s geometry, auto-generates internal firmware name
+    `12mm woodruff 4mm 4FL`, and sends `$T2=12mm woodruff 4mm 4FL,-3.1` without altering `-3.10 mm`
+    (showing `Woodruff · Ø12 · ↕4 · 4FL` in [U37] and the side header); if the controller later reports `[TOOLS:2,3mm drill,0]`, `T2`'s stale
     Woodruff geometry is dropped.
 - [R223] Tool table cache: once the controller's tool table (`[TOOLS:]`) or `tools.json` has been
   read in this page session, every change to {tools} is written to
@@ -155,6 +155,26 @@
   slots using it ([R286]).
   - [E211] ([R259]): setting `T1` (`Ø6.35`, `FL=19`) to `Stickout=25`, `Holder=ER16` saves both to
     `tools.json` without changing the measured Z offset; `Stickout=15` (`< FL`) is rejected.
+- [R292] Type defaults: picking a `Type` in [U70] fills each field it shows for that type that is
+  unset (all of them on an empty slot) from `TOOL_TYPE_DEFAULTS` (benchtop mm values; Ø, flutes and
+  material as in [R270]'s default tool set) plus a holder ([R293]), never overwriting set or
+  `$TT`-parsed values or touching hidden fields. With Ø set, shank, flute length, corner R and
+  stickout scale by Ø / default Ø (not tapered or `PROBE`; shank ≥ 3.175 mm), keeping stickout ≥
+  flute + 5 mm and corner R < Ø/2. Clearing the Type fills nothing.
+  Timing: one geometry write per Type change; the `$TT` name is regenerated ([R122]).
+  Order: defaults are computed from the slot's current fields before the write.
+  Overlap: ignored while {ProgramLocked}.
+  Failure: n/a; defaults always pass [R122] and [R259] validation.
+  - [E269] ([R292], [R293]): picking `Drill` on empty `T8` with the default library sets `Ø6.35`,
+    shank `6.35`, flute length `38`, `2` flutes, tip `118°`, stickout `45`, `HSS` and holder
+    `Drill chuck 10mm`, named `6.35mm drill 118deg 2FL`; picking `Flat endmill` on a slot with only
+    `Ø12` set adds shank `12`, flute length `35.91`, `3` flutes, stickout `47.24`, `Carbide` and
+    holder `ER20`; picking `Bullnose` on that flat endmill then adds only corner R `0.94`.
+- [R293] Default holder: [R292] fills an unset `Holder` with the [R258] library holder whose
+  capacity, read from its name (`ER<n>` / `TG<n>` collet ranges, `Weldon <size>` and shell-mill
+  arbor bores, `Drill chuck <size>`), fits the shank. Drill, spot drill and tap try drill chucks
+  then collets; face mill only a shell-mill holder; probe none; other types collets then Weldon.
+  The smallest fitting capacity wins; a holder of unknown or unfitting capacity is never picked.
 - [R290] Holder segment editor: [U89] lists body segments flange-down (pill `1` under the flange,
   or at the holder top with `None`; the last pill is the nose; the preview highlights the selected
   one) with `Bottom (from flange)` (flange face to bottom end, active units; `Bottom (from top)` with flange `None`), `Top Ø` (flange end), `Bottom Ø`,

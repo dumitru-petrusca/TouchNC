@@ -15,9 +15,11 @@ import {
   programProbeSpindleBlockReason, referenceToolNumber, replaceTools, resolveSlotHolder, sanitizeToolParams,
   saveToolHolder, setCurrentToolOffset, setToolParams, toolReferenceRequired, tools, TOOLS_FILE_NAME,
   unmeasuredProgramTools, updateTool, validateToolStickout,
+  CORNER_RADIUS_TYPES, defaultHolderFor, setToolType, TAPER_ANGLE_TYPES, TIP_ANGLE_TYPES, TOOL_TYPE_DEFAULTS,
+  TOOL_TYPE_OPTIONS, toolTypeFill, ToolParams, extractToolParams,
 } from './tools';
 import {currentModal, ModalType} from './modal';
-import {DEFAULT_HOLDERS, getDefaultHolder} from './toolHolders';
+import {DEFAULT_HOLDERS, getDefaultHolder, holderShankFit} from './toolHolders';
 import {buildModel, resolveToolHolder} from '../toolpath/gcodeModel';
 import {Coordinate, ModalEvent, modalChannel, toolTableChannel} from '../events/eventbus';
 
@@ -567,5 +569,134 @@ describe('tool table cache ([R223])', () => {
     expect(programProbeSpindleBlockReason('G21 G90\nG0 Z25\nM5\nT2 M6\nM3 S12000\nG1 X10 F500\nM5\nM30\n', 15, isProbe)).toBeUndefined();
     // Probing program using T15 without M3/M4 -> allowed!
     expect(programProbeSpindleBlockReason('T15 M6\nG38.2 Z-20 F100\nG0 Z5\nM30\n', 1, isProbe)).toBeUndefined();
+  });
+});
+
+describe('tool type defaults ([R292])', () => {
+  const seg = [{heightMm: 20, bottomDiameterMm: 40, topDiameterMm: 40, finish: 'steel' as const}];
+
+  beforeEach(async () => {
+    localStorage.clear();
+    currentModal.units = 'G21';
+    // A never-saved library: the default holders, and no saved geometry.
+    (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify({version: 1, tools: {}}));
+    await loadToolParams();
+    processTools('[TOOLS:' + Array.from({length: 15}, (_, i) => `${i + 1},--,0`).join(';') + ']');
+  });
+
+  /** The geometry fields [U70] shows for a type, besides Type and Holder. */
+  function shownFields(type: string): string[] {
+    if (type == 'PROBE') return ['diameterMm', 'shankDiameterMm', 'stickoutMm'];
+    return ['diameterMm', 'shankDiameterMm', 'fluteLengthMm', 'flutes', 'stickoutMm', 'material',
+      ...(CORNER_RADIUS_TYPES.has(type) ? ['cornerRadiusMm'] : []),
+      ...(TIP_ANGLE_TYPES.has(type) ? ['tipAngleDeg'] : []),
+      ...(TAPER_ANGLE_TYPES.has(type) ? ['taperAngleDeg'] : [])];
+  }
+
+  test('[E269] [R292] [R293] picking a Type on an empty slot fills every shown field, a fitting holder and the name', async () => {
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    await setToolType(8, 'DRILL');
+    expect(extractToolParams(tools[8])).toEqual({
+      type: 'DRILL', diameterMm: 6.35, shankDiameterMm: 6.35, fluteLengthMm: 38, flutes: 2, tipAngleDeg: 118,
+      stickoutMm: 45, material: 'HSS', holderId: 'chuck-10',
+    });
+    expect(tools[8].name).toBe('6.35mm drill 118deg 2FL');
+    expect(sent()).toContain('$T8=6.35mm drill 118deg 2FL,0');
+  });
+
+  test('[E269] [R292] a partly set slot only gets its unset fields, scaled to its diameter', async () => {
+    await setToolParams(3, {diameterMm: 12});
+    await setToolType(3, 'FLAT');
+    expect(extractToolParams(tools[3])).toEqual({
+      type: 'FLAT', diameterMm: 12, shankDiameterMm: 12, fluteLengthMm: 35.91, flutes: 3, stickoutMm: 47.24,
+      material: 'Carbide', holderId: 'er20',
+    });
+    await setToolType(3, 'BULL');  // only the newly shown corner R is unset
+    expect(extractToolParams(tools[3])).toEqual({
+      type: 'BULL', diameterMm: 12, shankDiameterMm: 12, fluteLengthMm: 35.91, flutes: 3, stickoutMm: 47.24,
+      material: 'Carbide', holderId: 'er20', cornerRadiusMm: 0.94,
+    });
+    // Set flute length / stickout keep the filled ones valid
+    expect(toolTypeFill({fluteLengthMm: 30}, 'FLAT')).toMatchObject({stickoutMm: 35});
+    expect(toolTypeFill({stickoutMm: 10}, 'FLAT')).toMatchObject({fluteLengthMm: 10});
+    expect(toolTypeFill({diameterMm: 1}, 'FLAT')).toMatchObject({shankDiameterMm: 3.175, fluteLengthMm: 2.99});
+    expect(toolTypeFill({diameterMm: 0.6}, 'BULL').cornerRadiusMm).toBeLessThan(0.3);
+  });
+
+  test('[R292] a fully populated tool keeps every value: switching its Type changes only the Type', async () => {
+    const full: ToolParams = {
+      diameterMm: 8, shankDiameterMm: 8, fluteLengthMm: 20, flutes: 4, stickoutMm: 30, material: 'HSS',
+      holderId: 'er32', cornerRadiusMm: 1,
+    };
+    await setToolParams(4, {type: 'BULL', ...full});
+    await setToolType(4, 'BALL');
+    expect(extractToolParams(tools[4])).toEqual({type: 'BALL', ...full});  // hidden corner R left alone
+    expect(toolTypeFill({type: 'FLAT', ...full}, 'BALL')).toEqual({});
+    // Clearing the Type fills nothing
+    await setToolType(4, undefined);
+    expect(extractToolParams(tools[4])).toEqual(full);
+  });
+
+  test('[R292] [R122] [R259] every Type has defaults for exactly its shown fields that pass validation', () => {
+    expect(Object.keys(TOOL_TYPE_DEFAULTS).sort()).toEqual(TOOL_TYPE_OPTIONS.map(o => o.value).sort());
+    for (const {value: type} of TOOL_TYPE_OPTIONS) {
+      const d = TOOL_TYPE_DEFAULTS[type];
+      expect([type, Object.keys(d).sort()]).toEqual([type, shownFields(type).sort()]);
+      const fill = toolTypeFill({}, type);
+      const params = {type, ...fill};
+      expect([type, sanitizeToolParams(params)]).toEqual([type, params]);  // nothing dropped
+      expect(validateToolStickout(fill.stickoutMm, fill.fluteLengthMm)).toBeUndefined();
+      if (fill.fluteLengthMm != undefined) expect(fill.stickoutMm!).toBeGreaterThanOrEqual(fill.fluteLengthMm + 5);
+      if (fill.cornerRadiusMm != undefined) expect(fill.cornerRadiusMm).toBeLessThan(fill.diameterMm! / 2);
+      if (!['WOODRUFF', 'CHAMFER', 'FACE'].includes(type)) expect(fill.shankDiameterMm!).toBeGreaterThanOrEqual(fill.diameterMm!);
+      if (fill.taperAngleDeg != undefined) {  // the tapered flutes fit under the shank
+        const top = fill.diameterMm! + 2 * fill.fluteLengthMm! * Math.tan(fill.taperAngleDeg * Math.PI / 180);
+        expect(top).toBeLessThanOrEqual(fill.shankDiameterMm!);
+      }
+      if (fill.holderId) {
+        const fit = holderShankFit(getToolHolder(fill.holderId)!)!;
+        expect(fill.shankDiameterMm!).toBeGreaterThanOrEqual(fit.minMm);
+        expect(fill.shankDiameterMm!).toBeLessThanOrEqual(fit.maxMm);
+      }
+    }
+  });
+
+  test('[R292] [R283] picking Probe fills tip, shank and stickout only, with no holder', async () => {
+    await setToolType(15, 'PROBE');
+    expect(extractToolParams(tools[15])).toEqual({type: 'PROBE', diameterMm: 2, shankDiameterMm: 6, stickoutMm: 30});
+    expect(tools[15].name).toBe('2mm probe');
+    expect(isProbeTool(15)).toBe(true);
+  });
+
+  test('[R292] values parsed from a legacy $TT name count as set', async () => {
+    processTools('[TOOLS:5,10mm endmill,0]');
+    await setToolType(5, 'BALL');
+    expect(tools[5]).toMatchObject({type: 'BALL', diameterMm: 10, shankDiameterMm: 10, fluteLengthMm: 29.92, flutes: 2});
+    expect(tools[5].name).toBe('10mm ball 2FL');
+  });
+
+  test('[R293] [R292] [R258] the default holder fits the shank: chucks first for drills, collets for endmills, smallest wins', async () => {
+    expect(holderShankFit({name: 'ER16 CAT40', style: 'collet'})).toEqual({grip: 'collet', minMm: 1, maxMm: 10});
+    expect(holderShankFit({name: 'Weldon 1/2', style: 'collet'})).toEqual({grip: 'weldon', minMm: expect.closeTo(12.65), maxMm: expect.closeTo(12.75)});
+    expect(holderShankFit({name: 'Drill Chuck 1/2', style: 'chuck'})).toEqual({grip: 'chuck', minMm: 1, maxMm: 12.7});
+    expect(holderShankFit({name: 'TG100'})).toEqual({grip: 'collet', minMm: 1.6, maxMm: 25.4});
+    expect(holderShankFit({name: 'Collet chuck', style: 'collet'})).toBeUndefined();  // unknown capacity
+    expect(holderShankFit({name: 'My holder', style: 'custom'})).toBeUndefined();
+
+    expect(defaultHolderFor('FLAT', 6.35)).toBe('er11');
+    expect(defaultHolderFor('FLAT', 12)).toBe('er20');
+    expect(defaultHolderFor('FLAT', 25)).toBe('tg100');
+    expect(defaultHolderFor('FLAT', 30)).toBeUndefined();  // nothing fits
+    expect(defaultHolderFor('DRILL', 6.35)).toBe('chuck-10');
+    expect(defaultHolderFor('DRILL', 12)).toBe('chuck-13');
+    expect(defaultHolderFor('DRILL', 16)).toBe('er25');  // too big for the chucks
+    expect(defaultHolderFor('FACE', 22)).toBeUndefined();
+    expect(defaultHolderFor('PROBE', 6)).toBeUndefined();
+    await saveToolHolder({id: 'shell-22', name: 'Shell mill arbor 22mm', segments: seg});
+    expect(defaultHolderFor('FACE', 22)).toBe('shell-22');
+    expect(defaultHolderFor('FACE', 27)).toBeUndefined();
+    expect(toolTypeFill({}, 'FACE').holderId).toBe('shell-22');
+    // A set holder is never replaced
+    expect(toolTypeFill({holderId: 'er32'}, 'FLAT').holderId).toBeUndefined();
   });
 });
