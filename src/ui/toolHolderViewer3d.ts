@@ -196,7 +196,7 @@ export class ToolHolderViewer3D {
     this.render();
   }
 
-  /** Frames the mounted tool assembly in an isometric 3/4 view (+Z up). */
+  /** Frames the mounted tool assembly in a 3/4 view from slightly below (+Z up, tool end toward the viewer). */
   fitCamera(): void {
     const box = new THREE.Box3().setFromObject(this.toolGroup);
     if (box.isEmpty()) return;
@@ -210,7 +210,8 @@ export class ToolHolderViewer3D {
     const distH = (Math.max(size.x, size.y) * 0.72) / Math.tan(hHalfRad);
     const dist = Math.max(distV, distH, 40) * 1.15;
 
-    const dir = new THREE.Vector3(0.76, -0.86, 0.36).normalize();
+    // Slightly from below, so the tool end tilts toward the viewer (nose face and cutter visible)
+    const dir = new THREE.Vector3(0.76, -0.86, -0.36).normalize();
     this.controls.target.copy(center);
     this.camera.position.copy(center).addScaledVector(dir, dist);
     this.camera.near = Math.max(0.2, dist * 0.01);

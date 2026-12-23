@@ -135,7 +135,8 @@
 - [R259] Each tool slot (`T1`–`T15`, [R122]) may specify `stickoutMm` (distance from tool tip to
   holder nose, `> 0` and `>= fluteLengthMm` when both are set) and `holderId` (any holder of the
   [R258] library; an ID not in the library means no holder). On [U36], `#tools-preview` renders a
-  live, full-height interactive 3D preview (orbit/zoom, no segment selection) of the selected tool's
+  live, full-height interactive 3D preview (orbit/zoom, no segment selection; like [U89]'s preview it
+  opens in a 3/4 view from slightly below, so the tool end tilts toward the viewer) of the selected tool's
   cutter geometry and assigned holder (including its flange when present) at exact `stickoutMm`,
   rendering the standalone cutter when no holder is assigned, showing a muted `Empty slot`
   placeholder for empty slots, updating immediately on tool selection, geometry, or holder edits,
