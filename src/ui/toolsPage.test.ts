@@ -37,7 +37,7 @@ import {ConfirmDialog} from '../dialog/confirmdlg';
 import {messages} from '../messages/messages';
 import {probe} from '../machine/probe';
 import {display} from '../toolpath/display';
-import {toolsPanel} from './toolsPage';
+import {toolHoldersButton, toolsPanel} from './toolsPage';
 import {currentModal, processModal} from '../machine/modal';
 import {processMachineState} from '../machine/machine';
 import {
@@ -632,8 +632,8 @@ describe('Tools page', () => {
       // Select default ER32 (4 body segments + CAT40 flange): editable like any holder ([R286])
       (dlg.querySelector('button[data-holder-id="er32"]') as HTMLButtonElement).click();
       expect((dlg.querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('ER32');
-      const cat40Pre = dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement;
-      expect(cat40Pre.textContent).toBe('CAT40');
+      const cat40Pre = dlg.querySelector('#tool-holder-flange') as HTMLSelectElement;
+      expect(cat40Pre.value).toBe('CAT40');
       expect(cat40Pre.disabled).toBe(false);
       expect((dlg.querySelector('#tool-holder-delete') as HTMLButtonElement).disabled).toBe(false);
       expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(4);
@@ -661,8 +661,8 @@ describe('Tools page', () => {
       nameInput.value = 'TTS 3/8" Weldon';
       nameInput.dispatchEvent(new Event('input'));
       expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(4);
-      expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).disabled).toBe(false);
-      expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).textContent).toBe('CAT40');
+      expect((dlg.querySelector('#tool-holder-flange') as HTMLButtonElement).disabled).toBe(false);
+      expect((dlg.querySelector('#tool-holder-flange') as HTMLSelectElement).value).toBe('CAT40');
 
       // Edit Height, Bottom Ø, Top Ø via Numpad, and Finish on segment 1 (live updates SVG preview without rebuilding controls)
       const hBtn = dlg.querySelector('#tool-holder-seg-height') as HTMLButtonElement;
@@ -700,9 +700,10 @@ describe('Tools page', () => {
 
       // Toggling CAT40 off removes the 6 CAT40 flange segments from preview and auto-saves immediately (no Save button)
       expect(dlg.querySelector('#tool-holder-save')).toBeNull();
-      const cat40Btn = dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement;
-      cat40Btn.click();
-      expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).textContent).toBe('None');
+      const flangeSel = () => dlg.querySelector('#tool-holder-flange') as HTMLSelectElement;
+      flangeSel().value = '';
+      flangeSel().dispatchEvent(new Event('change'));
+      expect((dlg.querySelector('#tool-holder-flange') as HTMLSelectElement).value).toBe('');
       expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBe(4);
 
       await flush();
@@ -714,8 +715,9 @@ describe('Tools page', () => {
       expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"TTS 3/8\\" Weldon"'));
 
       // Toggle CAT40 back on -> auto-saves with CAT40_FLANGE_SEGMENTS appended
-      (dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).click();
-      expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).textContent).toBe('CAT40');
+      flangeSel().value = 'CAT40';
+      flangeSel().dispatchEvent(new Event('change'));
+      expect((dlg.querySelector('#tool-holder-flange') as HTMLSelectElement).value).toBe('CAT40');
       expect(dlg.querySelectorAll('#tool-holder-preview svg polygon[data-segment]').length).toBe(4 + CAT40_FLANGE_SEGMENTS.length);
       await flush();
       savedCustom = getToolHolders().find(h => h.name == 'TTS 3/8" Weldon');
@@ -734,7 +736,7 @@ describe('Tools page', () => {
       processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
       for (const id of [
         '#tool-holder-new', '#tool-holder-from-photo', '#tool-holder-name', '#tool-holder-duplicate', '#tool-holder-delete',
-        '#tool-holder-cat40', '#tool-holder-seg-height', '#tool-holder-seg-bottom',
+        '#tool-holder-flange', '#tool-holder-seg-height', '#tool-holder-seg-bottom',
         '#tool-holder-seg-top', '#tool-holder-seg-finish', '#tool-holder-add-segment', '#tool-holder-remove-segment',
       ]) {
         expect((dlg.querySelector(id) as HTMLButtonElement | HTMLInputElement | HTMLSelectElement).disabled).toBe(true);
@@ -750,7 +752,7 @@ describe('Tools page', () => {
       // + New creates 2 body segments + CAT40 enabled; Remove disables when down to 1 segment
       (dlg.querySelector('#tool-holder-new') as HTMLButtonElement).click();
       expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(2);
-      expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).textContent).toBe('CAT40');
+      expect((dlg.querySelector('#tool-holder-flange') as HTMLSelectElement).value).toBe('CAT40');
       expect((dlg.querySelector('#tool-holder-remove-segment') as HTMLButtonElement).disabled).toBe(false);
       (dlg.querySelector('#tool-holder-remove-segment') as HTMLButtonElement).click();
       expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(1);
@@ -774,6 +776,31 @@ describe('Tools page', () => {
       expect(list.scrollTop).toBe(180);
 
       closeModal('');
+    });
+
+    test('[E261] [R288] [U36] top-bar Holders opens [U89] on the selected tool\'s holder and locks with tool editing', async () => {
+      await loadToolParams();
+      await setToolParams(3, {type: 'FLAT', diameterMm: 6, fluteLengthMm: 12, stickoutMm: 30, holderId: 'er32'});
+      reportTool(3);
+      build();
+      const btn = toolHoldersButton();
+      document.body.appendChild(btn);
+      expect(btn.textContent).toBe('Holders');
+      expect(btn.querySelector('svg')).not.toBeNull();
+      expect(btn.disabled).toBe(false);
+
+      btn.click();
+      const dlg = document.getElementById('tool-holders-dialog')!;
+      expect(dlg).not.toBeNull();
+      expect((dlg.querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('ER32');
+      closeModal('');
+
+      processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
+      expect(btn.disabled).toBe(true);
+      btn.click();
+      expect(document.getElementById('tool-holders-dialog')).toBeNull();
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+      expect(btn.disabled).toBe(false);
     });
 
     test('[E229] [R269] Import from photo checks API key, loads editable CAT40 draft from Gemini response, saves to tools.json, and disables on ProgramLocked', async () => {
@@ -833,7 +860,7 @@ describe('Tools page', () => {
                 type: 'text',
                 text: JSON.stringify({
                   name: 'CAT40 ER16A',
-                  cat40: true,
+                  flange: 'CAT40',
                   style: 'collet',
                   segments: [
                     {heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut'},
@@ -853,7 +880,7 @@ describe('Tools page', () => {
         expect(photoBtn.textContent).toBe('Photo');
         expect(errorEl.textContent).toBe('');
         expect((dlg.querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('CAT40 ER16A');
-        expect((dlg.querySelector('#tool-holder-cat40') as HTMLButtonElement).textContent).toBe('CAT40');
+        expect((dlg.querySelector('#tool-holder-flange') as HTMLSelectElement).value).toBe('CAT40');
         expect(dlg.querySelectorAll('#tool-holder-seg-pills button[data-seg-pill]').length).toBe(3);
         expect(dlg.querySelector('#tool-holder-seg-height')!.textContent).toBe('18');
         expect(dlg.querySelector('#tool-holder-seg-bottom')!.textContent).toBe('28');

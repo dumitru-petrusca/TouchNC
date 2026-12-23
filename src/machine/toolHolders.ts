@@ -45,20 +45,78 @@ function freezeHolder(holder: ToolHolder): ToolHolder {
   return Object.freeze(holder);
 }
 
+/** Parametric spindle taper flange types ([R287]): ASME B5.50 CAT and MAS 403 / JIS B 6339 BT. */
+export type HolderFlange = 'CAT40' | 'BT40' | 'CAT30' | 'BT30';
+export const HOLDER_FLANGES: readonly HolderFlange[] = ['CAT40', 'BT40', 'CAT30', 'BT30'];
+
+/** Standard dimensions of one spindle flange type ([R287]). */
+export interface FlangeSpec {
+  /** Flange outer diameter (mm). */
+  flangeDiameterMm: number;
+  /** 7:24 taper diameter at the gauge line (mm). */
+  gaugeDiameterMm: number;
+  /** Flange thickness from its tool-side face to its spindle-side face (mm). */
+  flangeThicknessMm: number;
+  /** Tool-side flange face to gauge line (mm). */
+  gaugeLengthMm: number;
+  /** Drive-slot width (mm) and slot floor distance from the axis (mm). */
+  driveSlotWidthMm: number;
+  driveSlotFloorMm: number;
+  /** CAT flanges carry an orientation notch in the flange rim; BT flanges are symmetric. */
+  orientationNotch: boolean;
+  /** Bottom-up V-flange segments followed by the gauge neck up to the gauge line (last segment). */
+  segments: readonly HolderSegment[];
+}
+
+function flangeStack(od: number, groove: number, lands: [number, number, number, number, number],
+    gauge: number, neck: number): readonly HolderSegment[] {
+  const [front, flank1, floor, flank2, back] = lands;
+  return Object.freeze([
+    Object.freeze({heightMm: front, bottomDiameterMm: od, topDiameterMm: od, finish: 'steel' as const}),
+    Object.freeze({heightMm: flank1, bottomDiameterMm: od, topDiameterMm: groove, finish: 'steel' as const}),
+    Object.freeze({heightMm: floor, bottomDiameterMm: groove, topDiameterMm: groove, finish: 'steel' as const}),
+    Object.freeze({heightMm: flank2, bottomDiameterMm: groove, topDiameterMm: od, finish: 'steel' as const}),
+    Object.freeze({heightMm: back, bottomDiameterMm: od, topDiameterMm: od, finish: 'steel' as const}),
+    Object.freeze({heightMm: neck, bottomDiameterMm: gauge, topDiameterMm: gauge, finish: 'steel' as const}),
+  ]);
+}
+
+/**
+ * Standard flange dimensions ([R287]). CAT (ASME B5.50): Ø63.5 / Ø46.02 mm flange, 15.9 mm thick,
+ * gauge line 3.2 mm above the flange, 16.1 mm drive slots, orientation notch. BT (MAS 403): Ø63 /
+ * Ø46 mm flange, 25 / 20 mm thick, gauge line 27 / 22 mm above the tool-side flange face, 16.1 mm
+ * drive slots, 60° V-groove, symmetric flange.
+ */
+export const FLANGE_SPECS: Readonly<Record<HolderFlange, FlangeSpec>> = Object.freeze({
+  CAT40: Object.freeze({
+    flangeDiameterMm: 63.5, gaugeDiameterMm: 44.45, flangeThicknessMm: 15.9, gaugeLengthMm: 19.1,
+    driveSlotWidthMm: 16.1, driveSlotFloorMm: 22.5, orientationNotch: true,
+    segments: flangeStack(63.5, 56.25, [3.6, 3.6, 2.0, 3.6, 3.1], 44.45, 3.2),
+  }),
+  BT40: Object.freeze({
+    flangeDiameterMm: 63, gaugeDiameterMm: 44.45, flangeThicknessMm: 25, gaugeLengthMm: 27,
+    driveSlotWidthMm: 16.1, driveSlotFloorMm: 23, orientationNotch: false,
+    segments: flangeStack(63, 56, [9, 2, 2, 2, 10], 44.45, 2),
+  }),
+  CAT30: Object.freeze({
+    flangeDiameterMm: 46.02, gaugeDiameterMm: 31.75, flangeThicknessMm: 15.9, gaugeLengthMm: 19.1,
+    driveSlotWidthMm: 16.1, driveSlotFloorMm: 16.5, orientationNotch: true,
+    segments: flangeStack(46.02, 38.77, [3.6, 3.6, 2.0, 3.6, 3.1], 31.75, 3.2),
+  }),
+  BT30: Object.freeze({
+    flangeDiameterMm: 46, gaugeDiameterMm: 31.75, flangeThicknessMm: 20, gaugeLengthMm: 22,
+    driveSlotWidthMm: 16.1, driveSlotFloorMm: 16.5, orientationNotch: false,
+    segments: flangeStack(46, 40, [7, 1.75, 1.5, 1.75, 8], 31.75, 2),
+  }),
+});
+
 /**
  * Standard ASME B5.50 CAT40 V-flange + spindle-gauge neck (19.1 mm total height, Ø63.5 mm OD,
- * 45° ATC V-groove down to Ø56.25 mm, Ø44.45 mm gauge neck up to the spindle face).
+ * V-groove down to Ø56.25 mm, Ø44.45 mm gauge neck up to the spindle face).
  */
-export const CAT40_FLANGE_SEGMENTS: readonly HolderSegment[] = Object.freeze([
-  Object.freeze({heightMm: 3.6, bottomDiameterMm: 63.5, topDiameterMm: 63.5, finish: 'steel' as const}),
-  Object.freeze({heightMm: 3.6, bottomDiameterMm: 63.5, topDiameterMm: 56.25, finish: 'steel' as const}),
-  Object.freeze({heightMm: 2.0, bottomDiameterMm: 56.25, topDiameterMm: 56.25, finish: 'steel' as const}),
-  Object.freeze({heightMm: 3.6, bottomDiameterMm: 56.25, topDiameterMm: 63.5, finish: 'steel' as const}),
-  Object.freeze({heightMm: 3.1, bottomDiameterMm: 63.5, topDiameterMm: 63.5, finish: 'steel' as const}),
-  Object.freeze({heightMm: 3.2, bottomDiameterMm: 44.45, topDiameterMm: 44.45, finish: 'steel' as const}),
-]);
+export const CAT40_FLANGE_SEGMENTS: readonly HolderSegment[] = FLANGE_SPECS.CAT40.segments;
 
-const CAT40_MATCH_TOL_MM = 1e-3;
+const FLANGE_MATCH_TOL_MM = 1e-3;
 
 function cloneSegment(s: HolderSegment): HolderSegment {
   return {
@@ -69,46 +127,60 @@ function cloneSegment(s: HolderSegment): HolderSegment {
   };
 }
 
-/**
- * Returns true when `segments` has at least one body segment followed by the 6 standard
- * `CAT40_FLANGE_SEGMENTS` (dimensions within `1e-3` mm and matching finish).
- */
-export function hasCat40Flange(segments: readonly HolderSegment[]): boolean {
-  const n = CAT40_FLANGE_SEGMENTS.length;
+function endsWith(segments: readonly HolderSegment[], ref: readonly HolderSegment[]): boolean {
+  const n = ref.length;
   if (segments.length < n + 1) return false;
   const start = segments.length - n;
   for (let i = 0; i < n; i++) {
     const seg = segments[start + i];
-    const ref = CAT40_FLANGE_SEGMENTS[i];
-    if (Math.abs(seg.heightMm - ref.heightMm) > CAT40_MATCH_TOL_MM) return false;
-    if (Math.abs(seg.bottomDiameterMm - ref.bottomDiameterMm) > CAT40_MATCH_TOL_MM) return false;
-    if (Math.abs(seg.topDiameterMm - ref.topDiameterMm) > CAT40_MATCH_TOL_MM) return false;
-    if ((seg.finish ?? 'steel') != (ref.finish ?? 'steel')) return false;
+    const r = ref[i];
+    if (Math.abs(seg.heightMm - r.heightMm) > FLANGE_MATCH_TOL_MM) return false;
+    if (Math.abs(seg.bottomDiameterMm - r.bottomDiameterMm) > FLANGE_MATCH_TOL_MM) return false;
+    if (Math.abs(seg.topDiameterMm - r.topDiameterMm) > FLANGE_MATCH_TOL_MM) return false;
+    if ((seg.finish ?? 'steel') != (r.finish ?? 'steel')) return false;
   }
   return true;
 }
 
 /**
- * Splits a holder's segment list into editable `body` segments and a `cat40` mount flag.
- * When `hasCat40Flange(segments)` is true, the trailing 6 CAT40 flange segments are stripped.
+ * Returns the flange type whose standard segments ([R287]) end `segments` after at least one body
+ * segment (dimensions within `1e-3` mm and matching finish), or undefined.
  */
-export function splitCat40Flange(segments: readonly HolderSegment[]): { body: HolderSegment[]; cat40: boolean } {
-  if (hasCat40Flange(segments)) {
-    return {
-      body: segments.slice(0, -CAT40_FLANGE_SEGMENTS.length).map(cloneSegment),
-      cat40: true,
-    };
-  }
-  return {body: segments.map(cloneSegment), cat40: false};
+export function detectFlange(segments: readonly HolderSegment[]): HolderFlange | undefined {
+  return HOLDER_FLANGES.find(f => endsWith(segments, FLANGE_SPECS[f].segments));
 }
 
-/** Recombines editable `body` segments with the trailing CAT40 V-flange when `cat40` is enabled. */
-export function withCat40Flange(body: readonly HolderSegment[], cat40: boolean): HolderSegment[] {
+/** Returns true when `segments` ends with the standard CAT40 flange after at least one body segment. */
+export function hasCat40Flange(segments: readonly HolderSegment[]): boolean {
+  return detectFlange(segments) == 'CAT40';
+}
+
+/**
+ * Splits a holder's segment list into editable `body` segments and its spindle `flange` type
+ * ([R287]); the standard flange segments are stripped when detected.
+ */
+export function splitFlange(segments: readonly HolderSegment[]): { body: HolderSegment[]; flange?: HolderFlange } {
+  const flange = detectFlange(segments);
+  if (flange) {
+    return {body: segments.slice(0, -FLANGE_SPECS[flange].segments.length).map(cloneSegment), flange};
+  }
+  return {body: segments.map(cloneSegment)};
+}
+
+/** Recombines editable `body` segments with the standard segments of `flange` (none when undefined). */
+export function withFlange(body: readonly HolderSegment[], flange?: HolderFlange): HolderSegment[] {
   const out = body.map(cloneSegment);
-  if (cat40) {
-    for (const seg of CAT40_FLANGE_SEGMENTS) out.push(cloneSegment(seg));
+  if (flange) {
+    for (const seg of FLANGE_SPECS[flange].segments) out.push(cloneSegment(seg));
   }
   return out;
+}
+
+/** Parses a flange label such as `BT40`, `bt-40`, `CAT 40` or `none` ([R287]). */
+export function parseFlange(raw: unknown): HolderFlange | undefined {
+  if (typeof raw != 'string') return undefined;
+  const norm = raw.trim().toUpperCase().replace(/[\s_-]+/g, '');
+  return (HOLDER_FLANGES as readonly string[]).includes(norm) ? norm as HolderFlange : undefined;
 }
 
 /**
@@ -130,7 +202,7 @@ export const DEFAULT_HOLDERS: readonly ToolHolder[] = Object.freeze([
       {heightMm: 5, bottomDiameterMm: 16, topDiameterMm: 16, finish: 'dark'},
       {heightMm: 4, bottomDiameterMm: 16, topDiameterMm: 22, finish: 'steel'},
       {heightMm: 28, bottomDiameterMm: 22, topDiameterMm: 44.45, finish: 'steel'},
-      ...CAT40_FLANGE_SEGMENTS,
+      ...FLANGE_SPECS.CAT40.segments,
     ],
   }),
   freezeHolder({
@@ -142,7 +214,7 @@ export const DEFAULT_HOLDERS: readonly ToolHolder[] = Object.freeze([
       {heightMm: 5, bottomDiameterMm: 24, topDiameterMm: 24, finish: 'dark'},
       {heightMm: 5, bottomDiameterMm: 24, topDiameterMm: 32, finish: 'steel'},
       {heightMm: 23, bottomDiameterMm: 32, topDiameterMm: 44.45, finish: 'steel'},
-      ...CAT40_FLANGE_SEGMENTS,
+      ...FLANGE_SPECS.CAT40.segments,
     ],
   }),
   freezeHolder({
@@ -154,7 +226,7 @@ export const DEFAULT_HOLDERS: readonly ToolHolder[] = Object.freeze([
       {heightMm: 5, bottomDiameterMm: 19, topDiameterMm: 19, finish: 'dark'},
       {heightMm: 5, bottomDiameterMm: 19, topDiameterMm: 25, finish: 'steel'},
       {heightMm: 23, bottomDiameterMm: 25, topDiameterMm: 44.45, finish: 'steel'},
-      ...CAT40_FLANGE_SEGMENTS,
+      ...FLANGE_SPECS.CAT40.segments,
     ],
   }),
   freezeHolder({
@@ -166,7 +238,7 @@ export const DEFAULT_HOLDERS: readonly ToolHolder[] = Object.freeze([
       {heightMm: 6, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'dark'},
       {heightMm: 5, bottomDiameterMm: 28, topDiameterMm: 38, finish: 'steel'},
       {heightMm: 21, bottomDiameterMm: 38, topDiameterMm: 44.45, finish: 'steel'},
-      ...CAT40_FLANGE_SEGMENTS,
+      ...FLANGE_SPECS.CAT40.segments,
     ],
   }),
   freezeHolder({
@@ -178,7 +250,7 @@ export const DEFAULT_HOLDERS: readonly ToolHolder[] = Object.freeze([
       {heightMm: 6, bottomDiameterMm: 36, topDiameterMm: 36, finish: 'dark'},
       {heightMm: 6, bottomDiameterMm: 36, topDiameterMm: 46, finish: 'steel'},
       {heightMm: 25, bottomDiameterMm: 46, topDiameterMm: 46, finish: 'steel'},
-      ...CAT40_FLANGE_SEGMENTS,
+      ...FLANGE_SPECS.CAT40.segments,
     ],
   }),
   freezeHolder({
@@ -190,7 +262,7 @@ export const DEFAULT_HOLDERS: readonly ToolHolder[] = Object.freeze([
       {heightMm: 7, bottomDiameterMm: 44, topDiameterMm: 44, finish: 'dark'},
       {heightMm: 6, bottomDiameterMm: 44, topDiameterMm: 54, finish: 'steel'},
       {heightMm: 25, bottomDiameterMm: 54, topDiameterMm: 54, finish: 'steel'},
-      ...CAT40_FLANGE_SEGMENTS,
+      ...FLANGE_SPECS.CAT40.segments,
     ],
   }),
   freezeHolder({
@@ -202,7 +274,7 @@ export const DEFAULT_HOLDERS: readonly ToolHolder[] = Object.freeze([
       {heightMm: 8, bottomDiameterMm: 56, topDiameterMm: 56, finish: 'dark'},
       {heightMm: 6, bottomDiameterMm: 56, topDiameterMm: 60, finish: 'steel'},
       {heightMm: 26, bottomDiameterMm: 60, topDiameterMm: 60, finish: 'steel'},
-      ...CAT40_FLANGE_SEGMENTS,
+      ...FLANGE_SPECS.CAT40.segments,
     ],
   }),
   freezeHolder({
@@ -213,7 +285,7 @@ export const DEFAULT_HOLDERS: readonly ToolHolder[] = Object.freeze([
       {heightMm: 18, bottomDiameterMm: 19, topDiameterMm: 19, finish: 'steel'},
       {heightMm: 8, bottomDiameterMm: 19, topDiameterMm: 38, finish: 'steel'},
       {heightMm: 19, bottomDiameterMm: 38, topDiameterMm: 44.45, finish: 'dark'},
-      ...CAT40_FLANGE_SEGMENTS,
+      ...FLANGE_SPECS.CAT40.segments,
     ],
   }),
   freezeHolder({
@@ -224,7 +296,7 @@ export const DEFAULT_HOLDERS: readonly ToolHolder[] = Object.freeze([
       {heightMm: 20, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'},
       {heightMm: 7, bottomDiameterMm: 25, topDiameterMm: 38, finish: 'steel'},
       {heightMm: 18, bottomDiameterMm: 38, topDiameterMm: 44.45, finish: 'dark'},
-      ...CAT40_FLANGE_SEGMENTS,
+      ...FLANGE_SPECS.CAT40.segments,
     ],
   }),
   freezeHolder({
@@ -235,7 +307,7 @@ export const DEFAULT_HOLDERS: readonly ToolHolder[] = Object.freeze([
       {heightMm: 24, bottomDiameterMm: 32, topDiameterMm: 32, finish: 'steel'},
       {heightMm: 7, bottomDiameterMm: 32, topDiameterMm: 42, finish: 'steel'},
       {heightMm: 20, bottomDiameterMm: 42, topDiameterMm: 44.45, finish: 'dark'},
-      ...CAT40_FLANGE_SEGMENTS,
+      ...FLANGE_SPECS.CAT40.segments,
     ],
   }),
   freezeHolder({
@@ -246,7 +318,7 @@ export const DEFAULT_HOLDERS: readonly ToolHolder[] = Object.freeze([
       {heightMm: 28, bottomDiameterMm: 44, topDiameterMm: 44, finish: 'steel'},
       {heightMm: 7, bottomDiameterMm: 44, topDiameterMm: 50, finish: 'steel'},
       {heightMm: 22, bottomDiameterMm: 50, topDiameterMm: 50, finish: 'dark'},
-      ...CAT40_FLANGE_SEGMENTS,
+      ...FLANGE_SPECS.CAT40.segments,
     ],
   }),
   freezeHolder({
@@ -257,7 +329,7 @@ export const DEFAULT_HOLDERS: readonly ToolHolder[] = Object.freeze([
       {heightMm: 10, bottomDiameterMm: 18, topDiameterMm: 28, finish: 'steel'},
       {heightMm: 38, bottomDiameterMm: 36, topDiameterMm: 36, finish: 'knurled'},
       {heightMm: 18, bottomDiameterMm: 30, topDiameterMm: 44.45, finish: 'dark'},
-      ...CAT40_FLANGE_SEGMENTS,
+      ...FLANGE_SPECS.CAT40.segments,
     ],
   }),
   freezeHolder({
@@ -268,7 +340,7 @@ export const DEFAULT_HOLDERS: readonly ToolHolder[] = Object.freeze([
       {heightMm: 12, bottomDiameterMm: 22, topDiameterMm: 34, finish: 'steel'},
       {heightMm: 45, bottomDiameterMm: 43, topDiameterMm: 43, finish: 'knurled'},
       {heightMm: 20, bottomDiameterMm: 36, topDiameterMm: 44.45, finish: 'dark'},
-      ...CAT40_FLANGE_SEGMENTS,
+      ...FLANGE_SPECS.CAT40.segments,
     ],
   }),
 ]);

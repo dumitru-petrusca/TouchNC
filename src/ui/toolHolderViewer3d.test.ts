@@ -40,7 +40,7 @@ jest.mock('three/examples/jsm/controls/OrbitControls.js', () => {
 });
 
 import * as THREE from 'three';
-import {getDefaultHolder, splitCat40Flange} from '../machine/toolHolders';
+import {getDefaultHolder, splitFlange} from '../machine/toolHolders';
 import {buildPreviewToolModel, parseHolderSegmentMeshIndex, ToolHolderViewer3D} from './toolHolderViewer3d';
 
 const disconnectSpy = jest.fn();
@@ -85,7 +85,7 @@ describe('ToolHolderViewer3D ([U89], [R259])', () => {
     const onSelect = jest.fn();
     const viewer = new ToolHolderViewer3D(container, {onSelectSegment: onSelect});
     const er32 = getDefaultHolder('er32')!;
-    const {body} = splitCat40Flange(er32.segments);
+    const {body} = splitFlange(er32.segments);
 
     viewer.setHolder(er32.segments, {bodyCount: body.length, selectedSegmentIndex: 0, resetCamera: true});
 
@@ -116,7 +116,7 @@ describe('ToolHolderViewer3D ([U89], [R259])', () => {
 
     // Switching holders (resetCamera: true) re-frames camera
     const chuck = getDefaultHolder('chuck-13')!;
-    const chuckBody = splitCat40Flange(chuck.segments).body;
+    const chuckBody = splitFlange(chuck.segments).body;
     viewer.setHolder(chuck.segments, {bodyCount: chuckBody.length, selectedSegmentIndex: 0, resetCamera: true});
     expect(camera.position.x).not.toBeCloseTo(120, 1);
 
@@ -151,7 +151,7 @@ describe('ToolHolderViewer3D ([U89], [R259])', () => {
 
   test('[R259] renders the selected tool cutter shape, dimensions, and exact stickout in the holder', () => {
     const er16 = getDefaultHolder('er16')!;
-    const {body} = splitCat40Flange(er16.segments);
+    const {body} = splitFlange(er16.segments);
 
     // 90° V-bit with explicit 18.85 mm stickout
     const vTool = buildPreviewToolModel({

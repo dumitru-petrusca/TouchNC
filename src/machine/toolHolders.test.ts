@@ -2,7 +2,7 @@ import {
   CAT40_FLANGE_SEGMENTS, cloneHolder, formatHolderComment, getDefaultHolder, hasCat40Flange,
   holderMaxDiameter, holderRadiusAt, holderTotalHeight, parseHolderComment,
   DEFAULT_HOLDERS, sanitizeHolder, sanitizeHolderSegment, sanitizeHolderSegments, seedHolderLibrary, slugifyHolderId,
-  splitCat40Flange, withCat40Flange,
+  detectFlange, FLANGE_SPECS, HOLDER_FLANGES, parseFlange, splitFlange, withFlange,
 } from './toolHolders';
 
 describe('tool holder library ([R258])', () => {
@@ -125,20 +125,20 @@ describe('tool holder library ([R258])', () => {
     expect(c).not.toBe(DEFAULT_HOLDERS[0]);
   });
 
-  test('[R258] hasCat40Flange, splitCat40Flange, and withCat40Flange detect, split, and recombine CAT40 mount cleanly', () => {
+  test('[R258] [R287] hasCat40Flange, splitFlange, and withFlange detect, split, and recombine the CAT40 mount cleanly', () => {
     // Every default holder ends with the CAT40 V-flange after >= 3 body segments
     for (const h of DEFAULT_HOLDERS) {
       expect(hasCat40Flange(h.segments)).toBe(true);
-      const split = splitCat40Flange(h.segments);
-      expect(split.cat40).toBe(true);
+      const split = splitFlange(h.segments);
+      expect(split.flange).toBe('CAT40');
       expect(split.body.length).toBe(h.segments.length - CAT40_FLANGE_SEGMENTS.length);
-      expect(withCat40Flange(split.body, true)).toEqual(h.segments);
-      expect(withCat40Flange(split.body, false)).toEqual(split.body);
+      expect(withFlange(split.body, 'CAT40')).toEqual(h.segments);
+      expect(withFlange(split.body)).toEqual(split.body);
     }
 
     // Bare flange with no body segment is not treated as a mounted CAT40 holder
     expect(hasCat40Flange(CAT40_FLANGE_SEGMENTS)).toBe(false);
-    expect(splitCat40Flange(CAT40_FLANGE_SEGMENTS)).toEqual({body: [...CAT40_FLANGE_SEGMENTS], cat40: false});
+    expect(splitFlange(CAT40_FLANGE_SEGMENTS)).toEqual({body: [...CAT40_FLANGE_SEGMENTS]});
 
     // Dimensions within 1e-3 mm tolerance still match; > 1e-3 mm or different finish do not
     const body = [{heightMm: 20, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut' as const}];
@@ -161,9 +161,40 @@ describe('tool holder library ([R258])', () => {
     expect(hasCat40Flange(wrongFinish)).toBe(false);
 
     // Split & recombine return fresh copies (no shared mutation)
-    const plain = splitCat40Flange(body);
-    expect(plain).toEqual({body, cat40: false});
+    const plain = splitFlange(body);
+    expect(plain).toEqual({body});
     plain.body[0].heightMm = 99;
     expect(body[0].heightMm).toBe(20);
+  });
+
+  test('[E259] [R287] CAT40, BT40, CAT30 and BT30 flanges have standard dimensions and split/recombine exactly', () => {
+    const body = [{heightMm: 20, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut' as const}];
+    const expected = {
+      CAT40: {od: 63.5, gauge: 44.45, thick: 15.9, gaugeLen: 19.1, notch: true},
+      BT40: {od: 63, gauge: 44.45, thick: 25, gaugeLen: 27, notch: false},
+      CAT30: {od: 46.02, gauge: 31.75, thick: 15.9, gaugeLen: 19.1, notch: true},
+      BT30: {od: 46, gauge: 31.75, thick: 20, gaugeLen: 22, notch: false},
+    };
+    expect(HOLDER_FLANGES).toEqual(['CAT40', 'BT40', 'CAT30', 'BT30']);
+    for (const f of HOLDER_FLANGES) {
+      const spec = FLANGE_SPECS[f], e = expected[f];
+      expect(spec).toMatchObject({flangeDiameterMm: e.od, gaugeDiameterMm: e.gauge, flangeThicknessMm: e.thick,
+        gaugeLengthMm: e.gaugeLen, driveSlotWidthMm: 16.1, orientationNotch: e.notch});
+      const flangeSegs = spec.segments.slice(0, -1), neck = spec.segments.at(-1)!;
+      expect(holderTotalHeight(flangeSegs)).toBeCloseTo(e.thick, 6);
+      expect(holderTotalHeight(spec.segments)).toBeCloseTo(e.gaugeLen, 6);
+      expect(holderMaxDiameter(spec.segments)).toBe(e.od);
+      expect(neck).toMatchObject({bottomDiameterMm: e.gauge, topDiameterMm: e.gauge});
+      const full = withFlange(body, f);
+      expect(detectFlange(full)).toBe(f);
+      expect(splitFlange(full)).toEqual({body, flange: f});
+      expect(holderTotalHeight(full)).toBeCloseTo(20 + e.gaugeLen, 6);
+      expect(holderMaxDiameter(full)).toBe(e.od);
+    }
+    expect(hasCat40Flange(withFlange(body, 'BT40'))).toBe(false);
+    expect(parseFlange(' bt-40 ')).toBe('BT40');
+    expect(parseFlange('CAT 30')).toBe('CAT30');
+    expect(parseFlange('none')).toBeUndefined();
+    expect(parseFlange('SK40')).toBeUndefined();
   });
 });

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {CAT40_FLANGE_SEGMENTS, formatHolderComment, hasCat40Flange, HolderFinish, HolderSegment} from '../machine/toolHolders';
+import {detectFlange, FLANGE_SPECS, FlangeSpec, formatHolderComment, HolderFinish, HolderSegment} from '../machine/toolHolders';
 import {resolveToolHolder, shankDiameterOf, Tool} from './gcodeModel';
 
 const PLAIN_TOOL_COLOR = 0xd400d4;
@@ -101,45 +101,75 @@ function frustumGeometry(
   return latheZ(pts);
 }
 
-// ASME B5.50 CAT40 drive-dog key slots: two opposing 16.1 mm wide cutouts milled radially to Ø45 mm.
-const CAT40_DOG_HALF_W = 8.05;
-const CAT40_DOG_FLOOR_X = 22.5;
-const CAT40_ARC_STEPS = 20;
+const FLANGE_ARC_STEPS = 20;
+/** CAT orientation notch: a 6 mm wide, 3 mm deep U-notch through the flange rim at +X ([R287]). */
+const CAT_NOTCH_HALF_W = 3;
+const CAT_NOTCH_DEPTH = 3;
 
-/** Returns the CCW 2D perimeter points of a circle of radius `r` with two opposing CAT40 drive-dog slots on ±Y. */
-function cat40NotchedRingPoints(r: number): [number, number][] {
-  const w = Math.min(CAT40_DOG_HALF_W, r * 0.85);
-  const floorY = Math.min(CAT40_DOG_FLOOR_X, Math.sqrt(Math.max(0, r * r - w * w)) - 0.5);
-  const alpha = Math.asin(w / r);
-  const pts: [number, number][] = [];
-  // Left arc: +pi/2 + alpha .. 3*pi/2 - alpha (includes -X outer rim)
-  for (let i = 0; i <= CAT40_ARC_STEPS; i++) {
-    const a = Math.PI / 2 + alpha + ((Math.PI - 2 * alpha) * i) / CAT40_ARC_STEPS;
-    pts.push([r * Math.cos(a), r * Math.sin(a)]);
-  }
-  // -Y drive-dog slot interior corners (facing front camera)
-  pts.push([-w, -floorY], [w, -floorY]);
-  // Right arc: -pi/2 + alpha .. +pi/2 - alpha (includes +X outer rim)
-  for (let i = 0; i <= CAT40_ARC_STEPS; i++) {
-    const a = -Math.PI / 2 + alpha + ((Math.PI - 2 * alpha) * i) / CAT40_ARC_STEPS;
-    pts.push([r * Math.cos(a), r * Math.sin(a)]);
-  }
-  // +Y drive-dog slot interior corners
-  pts.push([w, floorY], [-w, floorY]);
-  return pts;
+interface FlangeRing {
+  pts: [number, number][];
+  /** `arc[i]` is true when edge `i → i+1` lies on the round flange rim (smooth normals). */
+  arc: boolean[];
 }
 
 /**
- * Builds one segment of the CAT40 V-flange (`z0..z1`, radii `r0..r1`) with two milled opposing
- * drive-dog key slots (`±X`, 16.1 mm wide down to Ø45 mm), with crisp flat slot walls and optional
- * bottom/top end caps.
+ * Returns the CCW 2D perimeter of a flange cross-section of radius `r` with two opposing drive
+ * slots on ±Y (`spec.driveSlotWidthMm` wide down to `spec.driveSlotFloorMm`) and, on CAT flanges,
+ * the orientation notch at +X ([R287]). The point count only depends on `spec`, so rings of
+ * different radii can be stitched together.
  */
-function cat40FlangeSegmentGeometry(
+function flangeRingPoints(r: number, spec: FlangeSpec): FlangeRing {
+  const w = Math.min(spec.driveSlotWidthMm / 2, r * 0.85);
+  const floorY = Math.min(spec.driveSlotFloorMm, Math.sqrt(Math.max(0, r * r - w * w)) - 0.5);
+  const alpha = Math.asin(w / r);
+  const pts: [number, number][] = [];
+  const arc: boolean[] = [];
+  const arcPts = (a0: number, a1: number, steps: number) => {
+    for (let i = 0; i <= steps; i++) {
+      const a = a0 + ((a1 - a0) * i) / steps;
+      pts.push([r * Math.cos(a), r * Math.sin(a)]);
+      arc.push(i < steps);
+    }
+  };
+  const flat = (...p: [number, number][]) => {
+    for (const q of p) {
+      pts.push(q);
+      arc.push(false);
+    }
+  };
+  // Left arc: +pi/2 + alpha .. 3*pi/2 - alpha (includes -X outer rim), then the -Y drive slot
+  arcPts(Math.PI / 2 + alpha, (3 * Math.PI) / 2 - alpha, FLANGE_ARC_STEPS);
+  arc[arc.length - 1] = false;
+  flat([-w, -floorY], [w, -floorY]);
+  // Right arc: -pi/2 + alpha .. +pi/2 - alpha (includes +X outer rim), split by the CAT notch
+  if (spec.orientationNotch) {
+    const nw = Math.min(CAT_NOTCH_HALF_W, r * 0.3);
+    const beta = Math.asin(nw / r);
+    const xr = Math.sqrt(Math.max(0, r * r - nw * nw));
+    const half = FLANGE_ARC_STEPS / 2;
+    arcPts(-Math.PI / 2 + alpha, -beta, half);
+    arc[arc.length - 1] = false;
+    flat([xr - CAT_NOTCH_DEPTH, -nw], [xr - CAT_NOTCH_DEPTH, nw]);
+    arcPts(beta, Math.PI / 2 - alpha, half);
+  } else {
+    arcPts(-Math.PI / 2 + alpha, Math.PI / 2 - alpha, FLANGE_ARC_STEPS);
+  }
+  arc[arc.length - 1] = false;
+  // +Y drive slot interior corners
+  flat([w, floorY], [-w, floorY]);
+  return {pts, arc};
+}
+
+/**
+ * Builds one V-flange segment (`z0..z1`, radii `r0..r1`) of `spec` with its two milled opposing
+ * drive slots (±Y) and CAT orientation notch, crisp flat slot walls and optional end caps ([R287]).
+ */
+function flangeSegmentGeometry(
     r0: number, r1: number, z0: number, z1: number,
-    capBottom: boolean, capTop: boolean,
+    capBottom: boolean, capTop: boolean, spec: FlangeSpec,
 ): THREE.BufferGeometry {
-  const ring0 = cat40NotchedRingPoints(r0);
-  const ring1 = cat40NotchedRingPoints(r1);
+  const {pts: ring0, arc} = flangeRingPoints(r0, spec);
+  const ring1 = flangeRingPoints(r1, spec).pts;
   const positions: number[] = [];
   const normals: number[] = [];
 
@@ -186,13 +216,9 @@ function cat40FlangeSegmentGeometry(
   };
 
   const n = ring0.length;
-  const topArcEnd = CAT40_ARC_STEPS;                  // 0..20
-  const botArcStart = topArcEnd + 3;                  // 23
-  const botArcEnd = botArcStart + CAT40_ARC_STEPS;    // 43
   for (let i = 0; i < n; i++) {
     const next = (i + 1) % n;
-    const isArc = (i < topArcEnd) || (i >= botArcStart && i < botArcEnd);
-    if (isArc) {
+    if (arc[i]) {
       pushArcQuad(i, next);
     } else {
       pushFlatQuad(ring0[i], ring0[next], ring1[next], ring1[i]);
@@ -586,30 +612,7 @@ export function buildToolAssembly(
     if (!resolved) {
       return group;
     }
-    let z = stickout;
-    const segs = resolved.segments;
-    const cat40Start = hasCat40Flange(segs) ? segs.length - CAT40_FLANGE_SEGMENTS.length : -1;
-    const cat40FlangeEnd = cat40Start >= 0 ? segs.length - 2 : -1;
-    for (let i = 0; i < segs.length; i++) {
-      const seg = segs[i];
-      const z1 = z + seg.heightMm;
-      if (cat40Start >= 0 && i >= cat40Start && i <= cat40FlangeEnd) {
-        const mesh = new THREE.Mesh(
-            cat40FlangeSegmentGeometry(
-                seg.bottomDiameterMm / 2, seg.topDiameterMm / 2, z, z1,
-                i == cat40Start, i == cat40FlangeEnd,
-            ),
-            holderMaterial(seg.finish ?? 'steel'),
-        );
-        mesh.name = `holder-seg-${i}`;
-        group.add(mesh);
-      } else {
-        const stepBottom = i == 0 || Math.abs(segs[i - 1].topDiameterMm - seg.bottomDiameterMm) > 1e-4;
-        const stepTop = i == segs.length - 1 || Math.abs(segs[i + 1].bottomDiameterMm - seg.topDiameterMm) > 1e-4;
-        addHolderSegment(group, seg, i, z, z1, stepBottom, stepTop);
-      }
-      z = z1;
-    }
+    addHolderSegments(group, resolved.segments, stickout);
     return group;
   }
 
@@ -658,18 +661,29 @@ export function buildToolAssembly(
   }
 
   // 3. Revolved holder segments stacked bottom-up starting at z = stickout
-  let z = stickout;
-  const segs = resolved.segments;
-  const cat40Start = hasCat40Flange(segs) ? segs.length - CAT40_FLANGE_SEGMENTS.length : -1;
-  const cat40FlangeEnd = cat40Start >= 0 ? segs.length - 2 : -1;  // 5 V-flange segments; last segment is the Ø44.45 gauge neck
+  addHolderSegments(group, resolved.segments, stickout);
+  return group;
+}
+
+/**
+ * Stacks revolved holder segments bottom-up from `z0`; a trailing standard flange ([R287]) is
+ * rendered parametrically (V-flange segments with drive slots and CAT orientation notch; the last
+ * flange segment is the plain gauge neck).
+ */
+function addHolderSegments(group: THREE.Group, segs: readonly HolderSegment[], z0: number) {
+  const flange = detectFlange(segs);
+  const spec = flange ? FLANGE_SPECS[flange] : undefined;
+  const flangeStart = spec ? segs.length - spec.segments.length : -1;
+  const flangeEnd = spec ? segs.length - 2 : -1;
+  let z = z0;
   for (let i = 0; i < segs.length; i++) {
     const seg = segs[i];
     const z1 = z + seg.heightMm;
-    if (cat40Start >= 0 && i >= cat40Start && i <= cat40FlangeEnd) {
+    if (spec && i >= flangeStart && i <= flangeEnd) {
       const mesh = new THREE.Mesh(
-          cat40FlangeSegmentGeometry(
+          flangeSegmentGeometry(
               seg.bottomDiameterMm / 2, seg.topDiameterMm / 2, z, z1,
-              i == cat40Start, i == cat40FlangeEnd,
+              i == flangeStart, i == flangeEnd, spec,
           ),
           holderMaterial(seg.finish ?? 'steel'),
       );
@@ -682,6 +696,4 @@ export function buildToolAssembly(
     }
     z = z1;
   }
-
-  return group;
 }

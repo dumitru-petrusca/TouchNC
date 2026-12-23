@@ -320,7 +320,7 @@ describe('CAM tool-table tools (camTools.ts)', () => {
     expect(prepareCamWriteTool('update_tool', {number: 2, diameterMm: 6})).toMatchObject({ok: false, error: expect.stringContaining('empty')});
   });
 
-  test('[E214] [R263] list_tool_holders returns the whole editable holder library; get_tool_table/add_tool/update_tool expose stickoutMm and holderId', async () => {
+  test('[E214] [R263] [R287] list_tool_holders returns the whole editable holder library with flange types; get_tool_table/add_tool/update_tool expose stickoutMm and holderId', async () => {
     setTable({});
     currentState.name = 'Idle';
     await saveToolHolder({
@@ -335,7 +335,7 @@ describe('CAM tool-table tools (camTools.ts)', () => {
       const holders = holdersRes.data.holders as any[];
       const ids = holders.map(h => h.id);
       expect(ids).toEqual(expect.arrayContaining(['er16', 'er32', 'tg100', 'weldon-3-8', 'chuck-13', 'custom-tts']));
-      expect(holders.find(h => h.id == 'er16')).toMatchObject({name: 'ER16', maxDiameterMm: 63.5});
+      expect(holders.find(h => h.id == 'er16')).toMatchObject({name: 'ER16', flange: 'CAT40', maxDiameterMm: 63.5});
       expect(holders.every(h => !('predefined' in h))).toBe(true);
       expect(holders.find(h => h.id == 'custom-tts')).toMatchObject({name: 'TTS 3/8" Weldon', maxDiameterMm: 25, totalHeightMm: 25});
       expect(describeCamToolUsage('list_tool_holders', {})).toBe('Checked tool holders');

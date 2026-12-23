@@ -14,8 +14,8 @@ import {
 } from '../machine/tools';
 import {
   HOLDER_FINISHES, HolderFinish, holderMaxDiameter, HolderSegment, holderTotalHeight,
-  sanitizeHolderSegment, slugifyHolderId, splitCat40Flange, ToolHolder,
-  withCat40Flange,
+  HOLDER_FLANGES, HolderFlange, parseFlange, sanitizeHolderSegment, slugifyHolderId, splitFlange, ToolHolder,
+  withFlange,
 } from '../machine/toolHolders';
 import {extractHolderFromPhoto, preparePhotoForGemini} from '../machine/holderFromPhoto';
 import {PhoneCaptureStart, PhonePhoto, phoneCaptureBridge, phonePhotoToFile} from './phoneCapture';
@@ -31,7 +31,8 @@ export type {HolderPreviewTool};
  *   duplicated and deleted.
  * - Interactive 3D revolved preview (falling back to clickable 2D SVG when WebGL is unavailable)
  *   showing tool + stickout + revolved holder segments shaded by finish, with tap-to-select segments.
- * - Separate CAT40 V-flange mount toggle and focused single-segment inspector in active units (mm/in).
+ * - Spindle flange selector (`None`, `CAT40`, `BT40`, `CAT30`, `BT30`, [R287]) and focused
+ *   single-segment inspector in active units (mm/in).
  */
 
 interface DraftSegment {
@@ -46,7 +47,7 @@ interface HolderDraft {
   name: string;
   style?: ToolHolder['style'];
   isNew: boolean;
-  cat40: boolean;
+  flange?: HolderFlange;
   body: DraftSegment[];
 }
 
@@ -501,13 +502,13 @@ class ToolHolderDialog {
     this.errorMsg = '';
     const h = getToolHolder(this.selectedId);
     if (h) {
-      const {body, cat40} = splitCat40Flange(h.segments);
+      const {body, flange} = splitFlange(h.segments);
       this.draft = {
         id: h.id,
         name: h.name,
         style: h.style ?? 'custom',
         isNew: false,
-        cat40,
+        flange,
         body: body.map(toDraftSegment),
       };
       this.selectedSegIdx = preserveSegmentIndex ? Math.max(0, Math.min(this.selectedSegIdx, Math.max(0, body.length - 1))) : 0;
@@ -517,15 +518,15 @@ class ToolHolderDialog {
     }
   }
 
-  private currentBodyInfo(): { bodyCount: number; cat40: boolean; fullSegments: HolderSegment[] } {
+  private currentBodyInfo(): { bodyCount: number; flange?: HolderFlange; fullSegments: HolderSegment[] } {
     if (this.draft) {
       const parsed = parseDraftSegments(this.draft.body);
       const fullSegments = parsed.segments.length > 0
-          ? withCat40Flange(parsed.segments, this.draft.cat40)
+          ? withFlange(parsed.segments, this.draft.flange)
           : [];
-      return {bodyCount: this.draft.body.length, cat40: this.draft.cat40, fullSegments};
+      return {bodyCount: this.draft.body.length, flange: this.draft.flange, fullSegments};
     }
-    return {bodyCount: 0, cat40: false, fullSegments: []};
+    return {bodyCount: 0, fullSegments: []};
   }
 
   private selectHolder(id: string) {
@@ -568,7 +569,7 @@ class ToolHolderDialog {
       name,
       style: 'custom',
       isNew: true,
-      cat40: true,
+      flange: 'CAT40',
       body: [
         toDraftSegment({heightMm: 20, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'}),
         toDraftSegment({heightMm: 25, bottomDiameterMm: 38, topDiameterMm: 44.45, finish: 'dark'}),
@@ -627,7 +628,7 @@ class ToolHolderDialog {
         name: extracted.name,
         style: extracted.style ?? 'custom',
         isNew: true,
-        cat40: extracted.cat40,
+        flange: extracted.flange,
         body: extracted.segments.map(toDraftSegment),
       };
       this.flushAutoSave();
@@ -718,25 +719,25 @@ class ToolHolderDialog {
     let sourceName = 'Custom holder';
     let sourceStyle: ToolHolder['style'] = 'custom';
     let sourceBody: HolderSegment[] = [];
-    let sourceCat40 = true;
+    let sourceFlange: HolderFlange | undefined = 'CAT40';
     if (this.draft) {
       sourceName = this.draft.name.trim() || 'Custom holder';
       sourceStyle = this.draft.style ?? 'custom';
       const parsed = parseDraftSegments(this.draft.body);
       const rawFull = parsed.segments.length > 0
-          ? withCat40Flange(parsed.segments, this.draft.cat40)
-          : withCat40Flange([{heightMm: 20, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'}], this.draft.cat40);
-      const split = splitCat40Flange(rawFull);
+          ? withFlange(parsed.segments, this.draft.flange)
+          : withFlange([{heightMm: 20, bottomDiameterMm: 25, topDiameterMm: 25, finish: 'steel'}], this.draft.flange);
+      const split = splitFlange(rawFull);
       sourceBody = split.body;
-      sourceCat40 = split.cat40;
+      sourceFlange = split.flange;
     } else {
       const h = getToolHolder(this.selectedId);
       if (!h) return;
       sourceName = h.name;
       sourceStyle = h.style ?? 'custom';
-      const split = splitCat40Flange(h.segments);
+      const split = splitFlange(h.segments);
       sourceBody = split.body;
-      sourceCat40 = split.cat40;
+      sourceFlange = split.flange;
     }
     const existingIds = getToolHolders().map(h => h.id);
     const copyName = `${sourceName} copy`;
@@ -750,7 +751,7 @@ class ToolHolderDialog {
       name: copyName,
       style: sourceStyle,
       isNew: true,
-      cat40: sourceCat40,
+      flange: sourceFlange,
       body: sourceBody.map(toDraftSegment),
     };
     this.render();
@@ -796,7 +797,7 @@ class ToolHolderDialog {
       this.updateErrorBanner();
       return;
     }
-    const fullSegments = withCat40Flange(parsed.segments, draft.cat40);
+    const fullSegments = withFlange(parsed.segments, draft.flange);
     this.saveInFlight = true;
     this.savingOwnDraft = true;
     try {
@@ -941,7 +942,6 @@ class ToolHolderDialog {
     }
     const draft = this.draft;
     const bodyCount = draft.body.length;
-    const cat40 = draft.cat40;
     if (bodyCount > 0) {
       this.selectedSegIdx = Math.max(0, Math.min(this.selectedSegIdx, bodyCount - 1));
     } else {
@@ -950,29 +950,27 @@ class ToolHolderDialog {
 
     const children: HTMLElement[] = [];
 
-    // 1. Spindle mount row (CAT40 toggle)
-    const cat40Btn = document.createElement('button');
-    cat40Btn.id = 'tool-holder-cat40';
-    cat40Btn.type = 'button';
-    cat40Btn.className = cat40ToggleClass.name;
-    if (cat40) cat40Btn.classList.add(cat40ToggleOnClass.name);
-    cat40Btn.setAttribute('aria-pressed', String(cat40));
-    cat40Btn.textContent = cat40 ? 'CAT40' : 'None';
-    cat40Btn.title = 'Toggle ASME B5.50 CAT40 V-flange and gauge neck';
-    cat40Btn.disabled = locked;
-    cat40Btn.onclick = () => {
-      if (toolEditingLocked() || !this.draft) return;
-      beep();
-      this.draft.cat40 = !this.draft.cat40;
-      this.errorMsg = '';
-      this.renderInspector(toolEditingLocked());
-      this.renderList();
-      this.updateLivePreviewAndError();
-      this.flushAutoSave();
-    };
+    // 1. Spindle mount row: parametric flange type ([R287])
+    const flangeSel = selectField({
+      id: 'tool-holder-flange',
+      options: [{value: '', label: 'None'}, ...HOLDER_FLANGES.map(f => ({value: f, label: f}))],
+      value: draft.flange ?? '',
+      disabled: locked,
+      title: 'Spindle taper flange (CAT: ASME B5.50, BT: MAS 403)',
+      ariaLabel: 'Spindle mount',
+      css: flangeSelectClass,
+      onChange: val => {
+        if (toolEditingLocked() || !this.draft) return;
+        this.draft.flange = parseFlange(val);
+        this.errorMsg = '';
+        this.renderList();
+        this.updateLivePreviewAndError();
+        this.flushAutoSave();
+      },
+    });
     const mountRow = panel('', inspectorRowClass, [
       panel('', inspectorLabelClass, 'Spindle mount'),
-      cat40Btn,
+      flangeSel,
     ]);
     children.push(mountRow);
 
@@ -1408,28 +1406,13 @@ const inspectorLabelClass = cssClass("toolHoldersInspectorLabel", css`
   text-align: left;
 `)
 
-const cat40ToggleClass = cssClass("toolHoldersCat40Toggle", css`
-  min-width: 78px;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--card-border);
+const flangeSelectClass = cssClass("toolHoldersFlangeSelect", css`
+  width: 116px;
+  height: 36px;
+  padding: 0 8px;
   background: var(--menu-bg);
-  color: var(--muted);
   font-size: var(--text-small);
   font-weight: 600;
-  cursor: pointer;
-`)
-
-const cat40ToggleOnClass = cssClass("toolHoldersCat40ToggleOn", css`
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-text);
-`)
-
-cssClass("toolHoldersCat40Toggle:disabled", css`
-  cursor: default;
-  opacity: 0.72;
 `)
 
 const segPillsClass = cssClass("toolHoldersSegPills", css`

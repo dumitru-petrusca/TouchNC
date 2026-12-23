@@ -203,8 +203,8 @@
     `Cancel` sends nothing and returns `{ status: "cancelled" }`.
 - [R263] The CAM assistant's tool tools ([R104], [R105]) include `stickoutMm` and `holderId` on
   `get_tool_table`, `add_tool` and `update_tool`, and expose `list_tool_holders` (returning every
-  holder of the editable [R258] library) so the assistant can inspect holder clearances and resolve
-  holder collisions ([R262]).
+  holder of the editable [R258] library with its [R287] `flange`) so the assistant can inspect
+  holder clearances and resolve holder collisions ([R262]).
   - [E214] ([R263]): `list_tool_holders` returns the seeded defaults (`ER16`, `ER32`, `TG100`,
     Weldon, drill chucks) and any user holders, without a `predefined` flag; `update_tool` accepts
     `stickoutMm: 28` and `holderId: "er16"`.

@@ -368,6 +368,19 @@ describe('nav bar', () => {
       }
     });
 
+    test('[R288] [P1] Tools nav bar places action buttons just left of a fixed 50 px Fullscreen', () => {
+      const mid = document.createElement('div');
+      mid.id = 'tools-dro';
+      const holders = document.createElement('button');
+      holders.id = 'tools-holders-btn';
+      const bar = navBar({stateUnlocksAlarm: true, tools: true, toolsContent: mid, toolsActions: [holders]});
+      document.body.appendChild(bar);
+      expect(bar.className).toBe('toolsNavRow toolsNavRowActions');
+      expect([...bar.children].map(c => c.id || c.firstElementChild?.id)).toEqual(
+          ['tool', 'units', 'tools-dro', 'tools-holders-btn', 'fullscreen']);
+      expect(bar.lastElementChild!.className).toContain('fullscreenBtn');
+    });
+
     test('[P1] hideRun omits #btn-start and uses the 7-column manualNavRow layout (no work offset selector)', () => {
       const bar = navBar({stateUnlocksAlarm: true, hideRun: true});
       document.body.appendChild(bar);

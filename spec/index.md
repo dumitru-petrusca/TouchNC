@@ -49,9 +49,9 @@ Status: Implemented; specification authored retroactively from the codebase. Exi
 yet cite Format 0.1 IDs.
 Next I: 11
 Next T: 4
-Next U: 92
-Next R: 287
-Next E: 259
+Next U: 93
+Next R: 289
+Next E: 262
 Next F: 7
 Next N: 6
 Next C: 10

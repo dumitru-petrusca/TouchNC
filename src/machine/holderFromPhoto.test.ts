@@ -24,7 +24,7 @@ describe('holderFromPhoto ([R269])', () => {
       }));
       expect(res).toEqual({
         name: 'CAT40 ER16A',
-        cat40: true,
+        flange: 'CAT40',
         style: 'collet',
         segments: [
           {heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut'},
@@ -48,7 +48,7 @@ describe('holderFromPhoto ([R269])', () => {
           + '\n```\nDone.';
       const res = parseHolderPhotoResponse(raw);
       expect(res.name).toBe('ER32 Collet Chuck');
-      expect(res.cat40).toBe(false);
+      expect(res.flange).toBeUndefined();
       expect(res.segments).toHaveLength(2);
       expect(res.segments[0]).toEqual({heightMm: 22.5, bottomDiameterMm: 50, topDiameterMm: 50, finish: 'nut'});
     });
@@ -63,7 +63,7 @@ describe('holderFromPhoto ([R269])', () => {
         cat40: false,
         segments: [...body, ...CAT40_FLANGE_SEGMENTS],
       }));
-      expect(res.cat40).toBe(true);
+      expect(res.flange).toBe('CAT40');
       expect(res.segments).toEqual(body);
     });
 
@@ -81,7 +81,7 @@ describe('holderFromPhoto ([R269])', () => {
           {heightMm: 3.2, bottomDiameterMm: 44.45, topDiameterMm: 44.45, finish: 'steel'},
         ],
       }));
-      expect(res.cat40).toBe(true);
+      expect(res.flange).toBe('CAT40');
       expect(res.segments).toEqual(body);
     });
 
@@ -94,7 +94,6 @@ describe('holderFromPhoto ([R269])', () => {
       }));
       expect(res).toEqual({
         name: 'Photo holder',
-        cat40: false,
         segments: [{heightMm: 20, bottomDiameterMm: 30, topDiameterMm: 30}],
       });
     });
@@ -116,7 +115,7 @@ describe('holderFromPhoto ([R269])', () => {
       const single = parseHolderPhotoResponse(prose);
       expect(single).toEqual({
         name: 'Weldon',
-        cat40: true,
+        flange: 'CAT40',
         style: 'weldon',
         segments: [{heightMm: 40, bottomDiameterMm: 38, topDiameterMm: 38}],
       });
@@ -144,6 +143,64 @@ describe('holderFromPhoto ([R269])', () => {
         ],
       }));
       expect(shortCollar.segments).toHaveLength(2);
+    });
+  });
+
+  describe('flange types ([R287])', () => {
+    const body = [
+      {heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut'},
+      {heightMm: 5, bottomDiameterMm: 24, topDiameterMm: 24, finish: 'dark'},
+      {heightMm: 24, bottomDiameterMm: 32, topDiameterMm: 44.45, finish: 'steel'},
+    ];
+    // A BT40 response like the one seen in the field: flange drawn as stacked Ø63 segments with a groove
+    const bt40Stack = [
+      {heightMm: 8, bottomDiameterMm: 63, topDiameterMm: 63, finish: 'steel'},
+      {heightMm: 3, bottomDiameterMm: 63, topDiameterMm: 56, finish: 'steel'},
+      {heightMm: 3, bottomDiameterMm: 56, topDiameterMm: 56, finish: 'steel'},
+      {heightMm: 3, bottomDiameterMm: 56, topDiameterMm: 63, finish: 'steel'},
+      {heightMm: 8, bottomDiameterMm: 63, topDiameterMm: 63, finish: 'steel'},
+      {heightMm: 2, bottomDiameterMm: 44.45, topDiameterMm: 44.45, finish: 'steel'},
+    ];
+
+    test('[E260] [R269] [R287] strips a BT40 flange returned as stacked Ø63 segments and sets flange BT40', () => {
+      for (const extra of [{}, {flange: 'none'}, {cat40: false}]) {
+        const res = parseHolderPhotoResponse(JSON.stringify({
+          name: 'ER16 collet chuck', style: 'collet', ...extra, segments: [...body, ...bt40Stack],
+        }));
+        expect(res.flange).toBe('BT40');
+        expect(res.segments).toEqual(body);
+      }
+      // The same stack 15.9 mm thick reads as CAT40
+      const cat = parseHolderPhotoResponse(JSON.stringify({
+        name: 'Holder', segments: [...body,
+          {heightMm: 4, bottomDiameterMm: 63.5, topDiameterMm: 63.5},
+          {heightMm: 3.6, bottomDiameterMm: 63.5, topDiameterMm: 56.25},
+          {heightMm: 2, bottomDiameterMm: 56.25, topDiameterMm: 56.25},
+          {heightMm: 3.6, bottomDiameterMm: 56.25, topDiameterMm: 63.5},
+          {heightMm: 2.7, bottomDiameterMm: 63.5, topDiameterMm: 63.5},
+        ],
+      }));
+      expect(cat.flange).toBe('CAT40');
+      expect(cat.segments).toEqual(body);
+    });
+
+    test('[E260] [R269] [R287] reads the flange enum, legacy cat40 flag, or a type named in the holder name', () => {
+      expect(parseHolderPhotoResponse(JSON.stringify({name: 'A', flange: 'bt-30', segments: body})).flange).toBe('BT30');
+      expect(parseHolderPhotoResponse(JSON.stringify({name: 'A', flange: 'CAT30', segments: body})).flange).toBe('CAT30');
+      expect(parseHolderPhotoResponse(JSON.stringify({name: 'A', cat40: true, segments: body})).flange).toBe('CAT40');
+      expect(parseHolderPhotoResponse(JSON.stringify({name: 'BT40 ER16', segments: body})).flange).toBe('BT40');
+      expect(parseHolderPhotoResponse(JSON.stringify({name: 'BT40 ER16', flange: 'none', segments: body})).flange).toBeUndefined();
+      // Declared BT40 with a stack lacking a groove is still stripped; an ER25 Ø46 body is never a CAT30 flange
+      const declared = parseHolderPhotoResponse(JSON.stringify({name: 'A', flange: 'BT40', segments: [...body,
+        {heightMm: 25, bottomDiameterMm: 63, topDiameterMm: 63}]}));
+      expect(declared).toMatchObject({flange: 'BT40', segments: body});
+      const er25 = parseHolderPhotoResponse(JSON.stringify({name: 'ER25', segments: [
+        {heightMm: 20, bottomDiameterMm: 42, topDiameterMm: 42}, {heightMm: 6, bottomDiameterMm: 36, topDiameterMm: 46},
+        {heightMm: 15, bottomDiameterMm: 46, topDiameterMm: 46}]}));
+      expect(er25.flange).toBeUndefined();
+      expect(er25.segments).toHaveLength(3);
+      expect(HOLDER_PHOTO_PROMPT).toContain('"flange": "CAT40" | "BT40" | "CAT30" | "BT30" | "none"');
+      expect(HOLDER_PHOTO_PROMPT).toMatch(/orientation notch/);
     });
   });
 
@@ -389,7 +446,7 @@ describe('holderFromPhoto ([R269])', () => {
       expect(JSON.stringify(calls[0].body)).not.toContain('AIzaSecretKey999');
       expect(result).toEqual({
         name: 'CAT40 ER16A',
-        cat40: true,
+        flange: 'CAT40',
         style: 'collet',
         segments: [
           {heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut'},

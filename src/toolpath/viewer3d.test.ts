@@ -827,7 +827,8 @@ describe('Viewer3D tool', () => {
     const b = toolBox(v);
     expect(b.min.z).toBeCloseTo(0, 4);
     expect(b.max.z).toBeCloseTo(25 + holderTotalHeight(er32.segments), 3);
-    expect(b.max.x).toBeCloseTo(holderMaxDiameter(er32.segments) / 2, 2);
+    // -X: the CAT orientation notch ([R287]) cuts the rim at +X
+    expect(-b.min.x).toBeCloseTo(holderMaxDiameter(er32.segments) / 2, 2);
 
     // Tall holder does not blow out sceneBox() camera framing
     v.fit();

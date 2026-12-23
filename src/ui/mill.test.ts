@@ -35,7 +35,10 @@ const mockManualAction = jest.fn();
 jest.mock('./conversational', () => ({
   manualPage: jest.fn(() => ({content: fakeEl('fake-manual'), primaryAction: mockManualAction})),
 }));
-jest.mock('./toolsPage', () => ({toolsPanel: jest.fn(() => fakeEl('fake-tools'))}));
+jest.mock('./toolsPage', () => ({
+  toolsPanel: jest.fn(() => fakeEl('fake-tools')),
+  toolHoldersButton: jest.fn(() => { const b = document.createElement('button'); b.id = 'tools-holders-btn'; return b; }),
+}));
 jest.mock('./conversational/feedsPage', () => ({feedsPanel: jest.fn(() => fakeEl('fake-feeds'))}));
 const mockCamSelect = jest.fn();
 jest.mock('./camPage', () => ({camPage: jest.fn(() => ({content: fakeEl('fake-cam'), onSelect: mockCamSelect}))}));
@@ -161,7 +164,7 @@ describe('Mill UI', () => {
       expect(display.toolbar).toHaveBeenCalledTimes(1);
     });
 
-    test('[P1] [R21] the tools tab: single combined top bar (nav + inline XYZ & jog strip) above full-height tools page (locked while running)', () => {
+    test('[P1] [R21] [R288] the tools tab: single combined top bar (nav + inline XYZ & jog strip) above full-height tools page (locked while running)', () => {
       const page = new MillUI().toolsTab()!;
       expect(page.primaryAction).toBeUndefined();
       const tab = page.content;
@@ -171,7 +174,10 @@ describe('Mill UI', () => {
       expect(tab.style.gridTemplateRows).toBe('auto minmax(0, 1fr)');
       expect(tab.children.length).toBe(2);
       const nav = tab.children[0] as HTMLElement;
-      expect(nav.children.length).toBe(4);
+      expect(nav.children.length).toBe(5);
+      // [R288] Holders sits just left of Fullscreen
+      expect(nav.children[3].querySelector('#tools-holders-btn')).not.toBeNull();
+      expect(nav.children[4].id).toBe('fullscreen');
       expect(nav.querySelector('#dropdown-menu-button')).toBeNull();
       expect(nav.querySelector('#active-state')).toBeNull();
       expect(nav.querySelector('#units')).not.toBeNull();

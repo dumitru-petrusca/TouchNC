@@ -25,7 +25,7 @@ import {processMachineState} from '../machine/machine';
 import {processModal} from '../machine/modal';
 import * as toolsMod from '../machine/tools';
 import {deleteToolHolder, getToolHolder, getToolHolders, loadToolParams, saveToolHolder} from '../machine/tools';
-import {CAT40_FLANGE_SEGMENTS, DEFAULT_HOLDERS, hasCat40Flange, HolderSegment} from '../machine/toolHolders';
+import {CAT40_FLANGE_SEGMENTS, DEFAULT_HOLDERS, FLANGE_SPECS, hasCat40Flange, HolderSegment, splitFlange} from '../machine/toolHolders';
 import {extractHolderFromPhoto, preparePhotoForGemini} from '../machine/holderFromPhoto';
 import * as viewer3dMod from './toolHolderViewer3d';
 import {closeModal, getActiveModal} from '../dialog/modaldlg';
@@ -110,7 +110,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     for (const row of rows()) {
       row.click();
       expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).toBe(row.textContent);
-      for (const id of ['#tool-holder-name', '#tool-holder-duplicate', '#tool-holder-delete', '#tool-holder-cat40',
+      for (const id of ['#tool-holder-name', '#tool-holder-duplicate', '#tool-holder-delete', '#tool-holder-flange',
         '#tool-holder-seg-height', '#tool-holder-add-segment']) {
         expect((dlg().querySelector(id) as HTMLButtonElement).disabled).toBe(false);
       }
@@ -157,7 +157,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect(document.getElementById('tool-holders-dialog')).toBeNull();
   });
 
-  test('new custom holder: segment add/remove/select/edit, finish, CAT40 toggle, rename auto-save, duplicate, delete', async () => {
+  test('[E259] [R287] new holder: segment add/remove/select/edit, finish, flange selector, rename auto-save, duplicate, delete', async () => {
     openToolHolderDialog();
     (dlg().querySelector('#tool-holder-new') as HTMLButtonElement).click();
     await flush();
@@ -192,18 +192,30 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect(dlg().querySelector('#tool-holder-preview svg')!.innerHTML).toContain('data-finish="knurled"');
 
     // Toggle CAT40 off and back on
-    const cat40Btn = () => dlg().querySelector('#tool-holder-cat40') as HTMLButtonElement;
-    expect(cat40Btn().textContent).toBe('CAT40');
-    cat40Btn().click();
+    const flangeSel = () => dlg().querySelector('#tool-holder-flange') as HTMLSelectElement;
+    const setFlange = (v: string) => {
+      flangeSel().value = v;
+      flangeSel().dispatchEvent(new Event('change'));
+    };
+    expect(flangeSel().value).toBe('CAT40');
+    expect([...flangeSel().options].map(o => o.textContent)).toEqual(['None', 'CAT40', 'BT40', 'CAT30', 'BT30']);
+    setFlange('');
     await flush();
-    expect(cat40Btn().textContent).toBe('None');
+    expect(flangeSel().value).toBe('');
     const savedNoCat = getToolHolders().find(h => h.name == 'Custom holder 2')!;
     expect(hasCat40Flange(savedNoCat.segments)).toBe(false);
     expect(savedNoCat.segments).toHaveLength(3);
 
-    cat40Btn().click();
+    // [E259] [R287] BT40 replaces the CAT40 flange segments with the BT40 standard ones
+    setFlange('BT40');
     await flush();
-    expect(cat40Btn().textContent).toBe('CAT40');
+    const savedBt = getToolHolders().find(h => h.name == 'Custom holder 2')!;
+    expect(splitFlange(savedBt.segments)).toMatchObject({flange: 'BT40'});
+    expect(savedBt.segments.slice(-FLANGE_SPECS.BT40.segments.length)).toEqual(FLANGE_SPECS.BT40.segments);
+
+    setFlange('CAT40');
+    await flush();
+    expect(flangeSel().value).toBe('CAT40');
     const savedWithCat = getToolHolders().find(h => h.name == 'Custom holder 2')!;
     expect(savedWithCat.segments).toHaveLength(3 + CAT40_FLANGE_SEGMENTS.length);
 
@@ -329,7 +341,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect((dlg().querySelector('#tool-holder-from-photo') as HTMLButtonElement).disabled).toBe(true);
     expect((dlg().querySelector('#tool-holder-duplicate') as HTMLButtonElement).disabled).toBe(true);
     expect((dlg().querySelector('#tool-holder-delete') as HTMLButtonElement).disabled).toBe(true);
-    expect((dlg().querySelector('#tool-holder-cat40') as HTMLButtonElement).disabled).toBe(true);
+    expect((dlg().querySelector('#tool-holder-flange') as HTMLButtonElement).disabled).toBe(true);
     expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).disabled).toBe(true);
     expect((dlg().querySelector('#tool-holder-add-segment') as HTMLButtonElement).disabled).toBe(true);
     expect((dlg().querySelector('#tool-holder-seg-height') as HTMLButtonElement).disabled).toBe(true);
@@ -337,7 +349,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
 
     processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
     expect((dlg().querySelector('#tool-holder-new') as HTMLButtonElement).disabled).toBe(false);
-    expect((dlg().querySelector('#tool-holder-cat40') as HTMLButtonElement).disabled).toBe(false);
+    expect((dlg().querySelector('#tool-holder-flange') as HTMLButtonElement).disabled).toBe(false);
   });
 
   test('[R269] photo import handles missing key, success, error, and abort on dialog close', async () => {
@@ -373,7 +385,6 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     (preparePhotoForGemini as jest.Mock).mockResolvedValueOnce({base64: 'AAA', mimeType: 'image/jpeg'});
     (extractHolderFromPhoto as jest.Mock).mockResolvedValueOnce({
       name: 'Photo ER20',
-      cat40: false,
       style: 'collet',
       segments: [{heightMm: 30, bottomDiameterMm: 34, topDiameterMm: 34, finish: 'nut'}],
     });
@@ -482,7 +493,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
       expect(phoneBtn()!.disabled).toBe(true);
       expect((dlg().querySelector('#tool-holder-from-photo') as HTMLButtonElement).textContent).toBe('Analyzing\u2026');
       finishExtract({
-        name: 'Phone ER25', cat40: true, style: 'collet',
+        name: 'Phone ER25', flange: 'CAT40', style: 'collet',
         segments: [{heightMm: 30, bottomDiameterMm: 42, topDiameterMm: 42, finish: 'nut'}],
       });
       await flush();

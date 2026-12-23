@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {buildToolAssembly, disposeToolGroup, toolAssemblyKey} from './toolMesh';
 import {setToolHolderFallback, Tool} from './gcodeModel';
-import {getDefaultHolder, holderMaxDiameter, holderTotalHeight} from '../machine/toolHolders';
+import {FLANGE_SPECS, getDefaultHolder, HOLDER_FLANGES, holderMaxDiameter, holderTotalHeight, splitFlange, withFlange} from '../machine/toolHolders';
 
 function groupBounds(obj: THREE.Object3D): THREE.Box3 {
   const box = new THREE.Box3();
@@ -152,6 +152,38 @@ describe('toolMesh ([R261])', () => {
     expect(hasOuterRimAtDogAxis).toBe(false);
 
     disposeToolGroup(group);
+  });
+
+  test('[E259] [R287] [R261] every flange type renders parametrically with drive slots; only CAT flanges carry the orientation notch', () => {
+    const body = splitFlange(getDefaultHolder('er16')!.segments).body;
+    for (const f of HOLDER_FLANGES) {
+      const spec = FLANGE_SPECS[f];
+      const segments = withFlange(body, f);
+      const stickout = 25;
+      const group = buildToolAssembly({
+        number: 1, diameter: 6, fluteLength: 12, shankDiameter: 6, shape: 'flat', angle: 90,
+        source: 'comment', stickout, holder: segments,
+      });
+      const box = groupBounds(group);
+      expect(box.max.z).toBeCloseTo(stickout + holderTotalHeight(segments), 3);
+      expect(-box.min.x).toBeCloseTo(holderMaxDiameter(segments) / 2, 3);
+      // First V-flange segment: slot floors at ±driveSlotFloorMm inside ±8.05 mm walls
+      const flangeSeg = group.getObjectByName(`holder-seg-${body.length}`) as THREE.Mesh;
+      const pos = flangeSeg.geometry.getAttribute('position') as THREE.BufferAttribute;
+      let posFloor = false, negFloor = false, notch = false;
+      const r = spec.flangeDiameterMm / 2;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), y = pos.getY(i);
+        if (Math.abs(y - spec.driveSlotFloorMm) < 0.05 && Math.abs(x) <= 8.1) posFloor = true;
+        if (Math.abs(y + spec.driveSlotFloorMm) < 0.05 && Math.abs(x) <= 8.1) negFloor = true;
+        if (Math.abs(y) <= 3.01 && x > 0 && x < r - 2.5 && x > r - 3.5) notch = true;
+      }
+      expect([f, posFloor, negFloor]).toEqual([f, true, true]);
+      expect([f, notch]).toEqual([f, spec.orientationNotch]);
+      // The gauge neck is a plain revolved segment
+      expect(group.getObjectByName(`holder-seg-${segments.length - 1}`)).toBeDefined();
+      disposeToolGroup(group);
+    }
   });
 
   test('[R261] Weldon 1/2" and Drill chuck 13mm holders match exact Z range, max diameter, and knurled grip bands', () => {

@@ -10,7 +10,8 @@
 | [U40] | (removed 2026-12-22: tool table is global) |  |  |
 | [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65], [R283] |
 | [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283] |
-| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel` | [R61.1], [R258], [R259], [R269], [R285], [R286] |
+| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288] |
+| [U92] | Tools top-bar Holders button | `#tools-holders-btn` | [R61.1], [R288] |
 
 ## Behavior
 ### Tool table management
@@ -123,10 +124,10 @@
   neck). Every holder, defaults included, can be renamed, edited, duplicated and deleted. Each
   holder is stored as a flat, non-empty stack of axisymmetric segments (`heightMm`,
   `bottomDiameterMm`, `topDiameterMm`, optional visual `finish`: `nut` | `steel` | `dark` |
-  `knurled`), ordered bottom-up from the holder nose. When a holder ends with the 6 standard CAT40
-  flange segments after at least one body segment, [U89] splits out the CAT40 V-flange into a
-  dedicated `Spindle mount` toggle (`CAT40` / `None`) and recombines it on save; new holders start
-  with two body segments and `CAT40` enabled.
+  `knurled`), ordered bottom-up from the holder nose. When a holder ends with a standard flange
+  ([R287]) after at least one body segment, [U89] splits it out into the `Spindle mount` selector
+  (`#tool-holder-flange`: `None`, `CAT40`, `BT40`, `CAT30`, `BT30`) and recombines it on save; new
+  holders start with two body segments and `CAT40`.
   - [E210] ([R258]): `ER32` has a `Ø50 × 22.5 mm` `nut` segment at its nose and ends with the Ø63.5
     mm CAT40 V-flange and Ø44.45 mm gauge neck; creating a `TTS 3/8" Weldon` holder saves it to
     `tools.json` alongside tools and survives reload.
@@ -134,19 +135,19 @@
   holder nose, `> 0` and `>= fluteLengthMm` when both are set) and `holderId` (any holder of the
   [R258] library; an ID not in the library means no holder). On [U36], `#tools-preview` renders a
   live, full-height interactive 3D preview (orbit/zoom, no segment selection) of the selected tool's
-  cutter geometry and assigned holder (including its CAT40 flange when present) at exact
-  `stickoutMm`, rendering the standalone cutter when no holder is assigned, showing a muted
-  `Empty slot` placeholder for empty slots, updating immediately on tool selection, geometry, or
-  holder edits, and degrading cleanly without WebGL. [U70] edits `Stickout` and `Holder` (one flat
-  list of library holders) and opens [U89]: one flat holder list (no predefined/custom sections or
-  read-only holders) to create, duplicate, rename and delete any holder, toggle the `CAT40` spindle
-  mount, and edit body segments via a side-by-side interactive 3D revolved preview (rendering the
-  selected tool's actual cutter shape, dimensions and stickout mounted in the holder, with
-  orbit/zoom, click-to-select segments, cyan highlight, preserved camera during edits, and a
-  clickable 2D SVG fallback when WebGL is unavailable) paired with a single-segment inspector
-  (`Height`, `Bottom Ø`, `Top Ø`, `Finish`, `+ Add`, `Remove`, and numbered body-segment pills
-  synced with preview selection); holder edits save automatically to `tools.json` (no `Save`
-  button), and deleting a holder clears `holderId` on slots using it ([R286]).
+  cutter geometry and assigned holder (including its flange when present) at exact `stickoutMm`,
+  rendering the standalone cutter when no holder is assigned, showing a muted `Empty slot`
+  placeholder for empty slots, updating immediately on tool selection, geometry, or holder edits,
+  and degrading cleanly without WebGL. [U70] edits `Stickout` and `Holder` (one flat list of library
+  holders) and opens [U89]: one flat holder list (no predefined/custom sections or read-only
+  holders) to create, duplicate, rename and delete any holder, choose its spindle flange ([R287]),
+  and edit body segments via a side-by-side interactive 3D revolved preview (rendering the selected
+  tool's actual cutter shape, dimensions and stickout mounted in the holder, with orbit/zoom,
+  click-to-select segments, cyan highlight, preserved camera during edits, and a clickable 2D SVG
+  fallback when WebGL is unavailable) paired with a single-segment inspector (`Height`, `Bottom Ø`,
+  `Top Ø`, `Finish`, `+ Add`, `Remove`, and numbered body-segment pills synced with preview
+  selection); holder edits save automatically to `tools.json` (no `Save` button), and deleting a
+  holder clears `holderId` on slots using it ([R286]).
   - [E211] ([R259]): setting `T1` (`Ø6.35`, `FL=19`) to `Stickout=25`, `Holder=ER16` saves both to
     `tools.json` without changing the measured Z offset; `Stickout=15` (`< FL`) is rejected.
 - [R286] Holder library seeding: while `tools.json` has never saved a library (no file, or `version`
@@ -164,19 +165,42 @@
     pocket whose tool references deleted holder `deleted-holder` at `15 mm` stickout generates as if
     no holder were assigned.
   - [E258] ([R286], [U89]): [U89] lists the 13 defaults then user holders in one list without
-    section headers; selecting any holder shows an editable name, `Duplicate`, `Delete`, `CAT40` and
-    editable segment fields; editing `ER16` saves it under ID `er16`.
+    section headers; selecting any holder shows an editable name, `Duplicate`, `Delete`,
+    `Spindle mount` and editable segment fields; editing `ER16` saves it under ID `er16`.
+- [R287] Spindle flange types: a holder's spindle mount is `CAT40`, `BT40`, `CAT30`, `BT30` or none,
+  stored as that standard's trailing segments (V-flange, then gauge neck up to the gauge line), so
+  stickout, collision, simulation and `HOLDER=` comments include it exactly. CAT (ASME B5.50): Ø63.5
+  / Ø46.02 mm, 15.9 mm thick, gauge line 19.1 mm above the tool-side flange face, orientation notch
+  in the rim. BT (MAS 403): Ø63 / Ø46 mm, 25 / 20 mm thick, gauge line 27 / 22 mm above it,
+  symmetric. All have two 16.1 mm drive slots; 3D previews render the flange parametrically with its
+  slots and notch, and `list_tool_holders` reports `flange`.
+  - [E259] ([R287]): choosing `BT40` for a holder saves the 6 BT40 segments (Ø63 × 25 mm flange,
+    Ø44.45 mm neck up to 27 mm), adding 27 mm to its height; its 3D preview shows drive-slot floors
+    at ±23 mm and no notch, while `CAT40` shows floors at ±22.5 mm and the orientation notch.
+  - [E260] ([R287], [R269]): a photo response named `ER16 collet chuck` (no flange given, `none` or
+    `cat40: false`) whose top segments are a Ø63 stack 25 mm tall with a Ø56 groove plus a Ø44.45 ×
+    2 mm neck yields `flange: BT40` and only the body segments; the same stack 15.9 mm tall yields
+    `CAT40`; `flange: "bt-30"` yields `BT30`; name `BT40 ER16` without a flange field yields `BT40`.
+- [R288] Top-bar holder access: the Mill `Tools` top bar shows [U92] `Holders` (holder icon and
+  text, `50` px tall like the other top-bar buttons) just left of the `50 × 50` px `Fullscreen`
+  button. Tapping it opens [U89] on the holder of the tool selected in the tool list (else the
+  spindle tool), with that tool in the preview, like the `Holders…` button of the `Geometry`
+  sub-tab, which stays. [U92] is disabled while tool editing is locked ([R61.1]).
+  - [E261] ([R288]): with `T3` (`FLAT Ø6`, stickout `30`, holder `ER32`) selected, tapping `Holders`
+    opens [U89] with `ER32` selected; in `Run` the button is disabled and tapping it opens nothing;
+    back in `Idle` it is enabled again.
 - [R269] Import holder from photo: `#tool-holder-from-photo` (`Photo`) in [U89] accepts a side photo
   (`.jpg`/`.jpeg`/`.png`/`.webp`/`.heic`/`.heif`), prepares it (macOS Electron `sips` HEIC-to-JPEG
   ≤1536 px via [C3] or browser ≤1536 px JPEG downscale, falling back to raw bytes), calls Gemini
-  `v1/interactions` ([C5]) with `Gemini API Key` and `Gemini Model`, calibrates against the ASME
-  B5.50 CAT40 V-flange (`Ø63.55 × 15.88 mm`) when visible, strips any returned CAT40 flange into
-  `cat40: true` + body-only segments, and opens and auto-saves the new custom holder in [U89].
+  `v1/interactions` ([C5]) with `Gemini API Key` and `Gemini Model`, asks for the `flange` type
+  ([R287]: markings, CAT orientation notch vs symmetric thicker BT flange) and body segments below
+  it only, calibrates against the flange, strips any returned flange segments (exact, or a stack
+  near the flange Ø) into `flange` + body-only segments, and opens and auto-saves the new holder.
   Disabled while {ProgramLocked} ([R61.1]) or in flight (`Analyzing…`); closing [U89] aborts the
   request; missing API key or errors (key redacted per [R100]) show in `#tool-holder-error`.
   - [E229] ([R269]): in [U89], tapping `Photo` with no Gemini API key shows the preferences error
     without opening the file picker; with a key set, picking a side photo of a CAT40 ER16A holder
-    sends the photo to `v1/interactions`, opens the new custom holder with `CAT40` enabled and its
+    sends the photo to `v1/interactions`, opens the new holder with `Spindle mount` `CAT40` and its
     body segments loaded in the preview and inspector, and automatically persists it to
     `tools.json`.
 - [R285] Holder photo from a phone: in the Electron app only (absent in a browser),
@@ -221,7 +245,7 @@
     `Flute len` and `Material` in [U70], disables measuring `T2` (`Measure T15 first`) until `T15`
     is measured, and after measuring `T15` at `-40` mm sets `T15` offset `0`
     (`T15 measured: reference set`) and `T2` at `-35` mm to `+5.00` mm.
-- [R61.1] Otherwise: while {ProgramLocked}, [U37], [U39], [U70] and [U89] edits are disabled;
+- [R61.1] Otherwise: while {ProgramLocked}, [U37], [U39], [U70], [U89] and [U92] edits are disabled;
   clicking the already-loaded tool row or an inactive row while not `Idle` sends no `T<n>` command.
 
 ### Z tool-length measurement

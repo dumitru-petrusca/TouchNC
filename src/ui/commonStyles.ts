@@ -335,6 +335,18 @@ export const toolsNavRowClass = cssClass("toolsNavRow", css`
   max-width: 100%;
 `)
 
+/** Tools bar with action buttons (e.g. `Holders`, [R288]) between the inline strip and Fullscreen. */
+export const toolsNavRowActionsClass = cssClass("toolsNavRowActions", css`
+  grid-template-columns: auto 56px minmax(0, 1fr) auto var(--ctrl-lg);
+`)
+
+cssClass("toolsNavRow #tools-holders-btn", css`
+  height: var(--ctrl-lg);
+  padding: 0 12px;
+  font-size: var(--text-small);
+  white-space: nowrap;
+`)
+
 cssClass("navRow #tool, .manualNavRow #tool, .programNavRow #tool, .toolsNavRow #tool", css`
   height: 50px;
   justify-content: center;

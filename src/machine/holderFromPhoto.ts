@@ -1,11 +1,12 @@
 import {
-  HOLDER_STYLES, HolderSegment, HolderStyle, sanitizeHolderSegments, splitCat40Flange,
+  FLANGE_SPECS, HolderFlange, HOLDER_STYLES, HolderSegment, HolderStyle, parseFlange, sanitizeHolderSegments,
+  splitFlange,
 } from './toolHolders';
 
 /**
  * Photo-to-holder profile extractor ([R269]): prepares a side photo of a CNC toolholder
  * (JPEG/PNG/WebP/HEIC/HEIF), sends it to the Gemini Interactions API ([C5]), and parses/sanitizes
- * the revolved body segments + CAT40 V-flange flag for [U89]'s interactive segment editor.
+ * the revolved body segments + spindle flange type ([R287]) for [U89]'s interactive segment editor.
  */
 
 export const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1/interactions';
@@ -16,9 +17,10 @@ const REENCODE_MIN_BYTES = 1_500_000;
 
 export interface ExtractedHolder {
   name: string;
-  cat40: boolean;
+  /** Spindle flange type ([R287]); undefined when no flange is visible. */
+  flange?: HolderFlange;
   style?: HolderStyle;
-  /** Body-only segments ordered bottom-up from the holder nose (CAT40 flange stripped when `cat40` is true). */
+  /** Body-only segments ordered bottom-up from the holder nose (any flange stripped). */
   segments: HolderSegment[];
 }
 
@@ -58,16 +60,18 @@ export const HOLDER_PHOTO_PROMPT = `Analyze this side photo of a CNC toolholder 
 
 Rules:
 1. Exclude any cutting tool (endmill, drill, collet bore) protruding below the holder nose, and exclude the spindle taper and pull stud above the flange.
-2. If a CAT40 V-flange is visible, use its exact ASME B5.50 outer diameter (63.55 mm / 2.502 in) and flange thickness (15.88 mm / 0.625 in) as the scale calibration reference, set "cat40": true, and return ONLY the body segments BELOW the CAT40 V-flange (bottom-up from the holder nose to the underside of the CAT40 flange).
-3. If no CAT40 V-flange is visible, set "cat40": false and estimate dimensions from standard collet/chuck geometry (e.g. ER16 nut Ø28×18 mm, ER20 nut Ø34×19 mm, ER25 nut Ø42×20 mm, ER32 nut Ø50×22.5 mm, Weldon/drill chuck proportions).
-4. Model every distinct cylindrical step, taper, chamfer, groove, and nut as clean axisymmetric frustum segments (typically 2 to 8 body segments).
-5. Choose a realistic surface finish for each segment from: "nut", "steel", "dark", "knurled".
-6. Choose a concise, descriptive holder name (e.g. "CAT40 ER16A", "CAT40 Weldon 1/2\\"", "ER32 Collet Chuck").
+2. Identify the spindle flange type and return it in "flange" as exactly one of "CAT40", "BT40", "CAT30", "BT30" or "none". Cues: text markings on the holder ("BT40", "CAT40", "MAS403", "BT-30", "CT40") win; a CAT flange (ASME B5.50, inch sizing, 7/8" UNC pull stud) has an orientation notch in the flange rim, asymmetric drive slots and a thin 15.9 mm flange; a BT flange (MAS 403 / JIS, metric M16/M12 pull stud) is symmetric with no orientation notch and a thicker flange (25 mm on BT40, 20 mm on BT30). 40-taper flanges are about Ø63 mm, 30-taper flanges about Ø46 mm.
+3. Use the flange as the scale calibration reference: CAT40 Ø63.5 × 15.9 mm, BT40 Ø63 × 25 mm, CAT30 Ø46 × 15.9 mm, BT30 Ø46 × 20 mm.
+4. Return ONLY the body segments BELOW the flange (bottom-up from the holder nose to the underside of the flange). Never describe the flange, its V-groove, drive slots or gauge neck as segments.
+5. If no flange is visible, set "flange": "none" and estimate dimensions from standard collet/chuck geometry (e.g. ER16 nut Ø28×18 mm, ER20 nut Ø34×19 mm, ER25 nut Ø42×20 mm, ER32 nut Ø50×22.5 mm, Weldon/drill chuck proportions).
+6. Model every distinct cylindrical step, taper, chamfer, groove, and nut as clean axisymmetric frustum segments (typically 2 to 8 body segments).
+7. Choose a realistic surface finish for each segment from: "nut", "steel", "dark", "knurled".
+8. Choose a concise, descriptive holder name including the flange type (e.g. "CAT40 ER16A", "BT40 Weldon 12", "ER32 Collet Chuck").
 
 Return ONLY raw JSON matching this exact schema (no markdown, no explanation):
 {
   "name": "string",
-  "cat40": true,
+  "flange": "CAT40" | "BT40" | "CAT30" | "BT30" | "none",
   "style": "collet" | "weldon" | "chuck" | "custom",
   "segments": [
     {
@@ -291,50 +295,71 @@ function extractJsonObjectText(rawText: string): string {
   return candidate;
 }
 
+/** Flange sizes probed when stripping approximate flange segments ([R287]). */
+const FLANGE_SIZES: readonly {od: number; gauge: number; cat: HolderFlange; bt: HolderFlange}[] = [
+  {od: 63.25, gauge: 44.45, cat: 'CAT40', bt: 'BT40'},
+  {od: 46, gauge: 31.75, cat: 'CAT30', bt: 'BT30'},
+];
+
 /**
- * Strips an approximate trailing CAT40 V-flange (e.g. Ø63.55×15.88 or approximate V-groove +
- * optional Ø44.45 gauge neck) if Gemini included one despite `"cat40": true`.
+ * Finds approximate trailing flange segments that Gemini returned despite the prompt ([R287]):
+ * an optional gauge neck (≈ gauge Ø, ≤ 6 mm) above a contiguous stack 12–30 mm tall whose
+ * diameters stay within the flange OD band, with at least one body segment below. When no flange
+ * type was declared, the stack must also contain a V-groove (a narrower segment between two
+ * full-OD ones). Returns the body and the flange inferred from the stack height (BT flanges are
+ * thicker than CAT ones), or undefined.
  */
-function stripApproximateTrailingCat40Flange(segments: HolderSegment[]): HolderSegment[] {
-  if (segments.length < 2) return segments;
-  const end = segments.length;
-
-  // Optional trailing spindle gauge neck (~Ø44.45 mm, height <= 6 mm) directly above the V-flange.
-  const last = segments[end - 1];
-  const hasGaugeNeck = end >= 3
-      && last.heightMm <= 6
-      && last.bottomDiameterMm >= 42.5 && last.bottomDiameterMm <= 46.5
-      && last.topDiameterMm >= 42.5 && last.topDiameterMm <= 46.5;
-  const flangeEnd = hasGaugeNeck ? end - 1 : end;
-
-  // Walk backward across contiguous V-flange segments (~Ø54–65 mm) totaling 12–21 mm height,
-  // requiring at least one segment with OD ~63.55 mm (62–65 mm) and at least one body segment below.
-  let flangeStart = flangeEnd;
-  let flangeHeight = 0;
-  let sawOuterFlange = false;
-  while (flangeStart > 1) {
-    const s = segments[flangeStart - 1];
-    const minD = Math.min(s.bottomDiameterMm, s.topDiameterMm);
-    const maxD = Math.max(s.bottomDiameterMm, s.topDiameterMm);
-    if (minD >= 53 && maxD <= 65.5 && flangeHeight + s.heightMm <= 21) {
-      if (maxD >= 62 && maxD <= 65.5) sawOuterFlange = true;
-      flangeHeight += s.heightMm;
-      flangeStart--;
-    } else {
-      break;
+function findApproximateFlange(segments: HolderSegment[], declared?: HolderFlange):
+    { body: HolderSegment[]; flange: HolderFlange } | undefined {
+  const sizes = declared
+      ? FLANGE_SIZES.filter(s => s.cat == declared || s.bt == declared)
+      : FLANGE_SIZES;
+  for (const size of sizes) {
+    const end = segments.length;
+    if (end < 2) return undefined;
+    const last = segments[end - 1];
+    const hasGaugeNeck = end >= 3 && last.heightMm <= 6
+        && Math.abs(last.bottomDiameterMm - size.gauge) <= 2.5
+        && Math.abs(last.topDiameterMm - size.gauge) <= 2.5;
+    const flangeEnd = hasGaugeNeck ? end - 1 : end;
+    let start = flangeEnd;
+    let height = 0;
+    let sawOuter = false;
+    const stack: HolderSegment[] = [];
+    while (start > 1) {
+      const s = segments[start - 1];
+      const minD = Math.min(s.bottomDiameterMm, s.topDiameterMm);
+      const maxD = Math.max(s.bottomDiameterMm, s.topDiameterMm);
+      if (minD < size.od * 0.84 || maxD > size.od + 2.5 || height + s.heightMm > 30) break;
+      if (maxD >= size.od - 1.5) sawOuter = true;
+      height += s.heightMm;
+      stack.unshift(s);
+      start--;
     }
+    if (!sawOuter || start >= flangeEnd || height < 12) continue;
+    const full = (s: HolderSegment) => Math.min(s.bottomDiameterMm, s.topDiameterMm) >= size.od - 1.5;
+    const groove = stack.some((s, i) => !full(s) && stack.slice(0, i).some(full) && stack.slice(i + 1).some(full));
+    if (!declared && !groove) continue;
+    // CAT flanges are 15.9 mm thick; BT flanges 20 mm (30 taper) / 25 mm (40 taper).
+    const btThreshold = (FLANGE_SPECS[size.cat].flangeThicknessMm + FLANGE_SPECS[size.bt].flangeThicknessMm) / 2;
+    const flange = declared ?? (height > btThreshold ? size.bt : size.cat);
+    return {body: segments.slice(0, start), flange};
   }
+  return undefined;
+}
 
-  if (sawOuterFlange && flangeStart < flangeEnd && flangeStart >= 1 && flangeHeight >= 12 && flangeHeight <= 21) {
-    return segments.slice(0, flangeStart);
-  }
-  return segments;
+/** Flange type named in a holder name such as `BT40 ER16` or `CAT-30 Weldon`. */
+function flangeFromName(name: string): HolderFlange | undefined {
+  const m = name.toUpperCase().match(/\b(CAT|CT|BT)[\s-]?(30|40)\b/);
+  if (!m) return undefined;
+  return parseFlange(`${m[1] == 'BT' ? 'BT' : 'CAT'}${m[2]}`);
 }
 
 /**
  * Parses and sanitizes the JSON returned by Gemini for a toolholder photo.
- * Extracts JSON even when wrapped in markdown fences, strips CAT40 flange segments into
- * `cat40: true` + body-only `segments`, and throws a clear error when no valid body segment exists.
+ * Extracts JSON even when wrapped in markdown fences, strips exact or approximate flange segments
+ * into `flange` + body-only `segments` ([R287]), and throws a clear error when no valid body segment
+ * exists.
  */
 export function parseHolderPhotoResponse(rawText: string): ExtractedHolder {
   if (!rawText || typeof rawText != 'string') {
@@ -354,18 +379,28 @@ export function parseHolderPhotoResponse(rawText: string): ExtractedHolder {
   }
 
   const obj = parsed as Record<string, unknown>;
+  const rawName = typeof obj.name == 'string' ? obj.name.trim().slice(0, 60) : '';
   const sanitized = sanitizeHolderSegments(obj.segments);
-  const split = splitCat40Flange(sanitized);
-  const cat40 = obj.cat40 === true || split.cat40;
-  const body = (!split.cat40 && cat40)
-      ? stripApproximateTrailingCat40Flange(split.body)
-      : split.body;
+  // Declared flange: the "flange" enum, the legacy "cat40" flag, or a type named in the holder name.
+  const declaredRaw = typeof obj.flange == 'string' ? obj.flange.trim().toLowerCase() : '';
+  const declared = parseFlange(obj.flange)
+      ?? (obj.cat40 === true ? 'CAT40' : undefined)
+      ?? (declaredRaw == 'none' ? undefined : flangeFromName(rawName));
+  const exact = splitFlange(sanitized);
+  let body = exact.body;
+  let flange = exact.flange ?? declared;
+  if (!exact.flange) {
+    const approx = findApproximateFlange(exact.body, declared);
+    if (approx) {
+      body = approx.body;
+      flange = approx.flange;
+    }
+  }
 
   if (body.length == 0) {
     throw new Error('Photo analysis did not return any valid holder body segments.');
   }
 
-  const rawName = typeof obj.name == 'string' ? obj.name.trim().slice(0, 60) : '';
   const name = rawName || 'Photo holder';
 
   const styleRaw = typeof obj.style == 'string' ? obj.style.trim().toLowerCase() : undefined;
@@ -375,7 +410,7 @@ export function parseHolderPhotoResponse(rawText: string): ExtractedHolder {
 
   return {
     name,
-    cat40,
+    ...(flange ? {flange} : {}),
     ...(style ? {style} : {}),
     segments: body,
   };

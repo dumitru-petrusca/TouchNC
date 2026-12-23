@@ -13,7 +13,8 @@
   axis cards above an optional horizontal row of jog-rate buttons, hidden by default unless
   `Show Jog Bar` is enabled in {preferences}), and the tab body (`minmax(0, 1fr)`). Mill `Tools`
   stacks a single combined top bar (active tool, `mm`/`in` units, inline XYZ readout + optional
-  jog-speed strip `#tools-dro`, and `Fullscreen`) directly above the full-height three-column body
+  jog-speed strip `#tools-dro`, `Holders` ([R288]) and `Fullscreen`) directly above the full-height
+  three-column body
   (`minmax(0, 1fr)`): the 15-slot tool list (`#tools-list`), a live full-height 3D tool + holder
   assembly preview (`#tools-preview`), and the selected tool's `Measure` / `Geometry` controls
   (`#tools-side`). The logo toggles the navigation menu ([R32]); no top bar reserves space for a

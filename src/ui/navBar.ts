@@ -1,6 +1,8 @@
 import {label, panel, unsafeWhileRunning} from './ui';
 import {button, fullscreenButton, labelledButton, setButtonIcon} from './button';
-import {css, cssClass, manualNavRowClass, navRowClass, programNavRowClass, toolsNavRowClass} from './commonStyles';
+import {
+  css, cssClass, manualNavRowClass, navRowClass, programNavRowClass, toolsNavRowActionsClass, toolsNavRowClass,
+} from './commonStyles';
 import {MenuItem} from './menu';
 import {getSelectedTab} from './tabs';
 import {TAB_TOOLS} from '../config/preferences';
@@ -71,6 +73,8 @@ export interface NavBarOptions {
   tools?: boolean
   /** Inline DRO/jog strip embedded in the Tools top bar between units and Fullscreen. */
   toolsContent?: HTMLElement
+  /** Tools top-bar action buttons placed just left of Fullscreen (e.g. `Holders`, [R288]). */
+  toolsActions?: HTMLElement[]
   /**
    * Omit the Run (`#btn-start`) button from the non-compact bar (Mill `Manual`, [P1]).
    * Mill `Manual` unlocks alarms via `#active-state` and runs conversational ops via `#conv-run`.
@@ -149,10 +153,12 @@ export function navBar(options: NavBarOptions): HTMLElement {
 
   const fs = fullscreenButton('fullscreen');
   if (isTools) {
-    return panel('', toolsNavRowClass, [
+    const actions = options.toolsActions ?? [];
+    return panel('', actions.length ? toolsNavRowClass.plus(toolsNavRowActionsClass) : toolsNavRowClass, [
       tool,
       units,
       ...(options.toolsContent ? [options.toolsContent] : []),
+      ...(actions.length ? [panel('', toolsActionsClass, actions)] : []),
       fs,
     ]);
   }
@@ -188,6 +194,12 @@ export function navBar(options: NavBarOptions): HTMLElement {
     fs,
   ]);
 }
+
+const toolsActionsClass = cssClass("toolsNavActions", css`
+  display: flex;
+  gap: 8px;
+  align-items: center;
+`)
 
 /** The state button's text while the controller is not connected ([R220], [M3]). */
 export const CONNECTING_TEXT = "Connecting\u2026";

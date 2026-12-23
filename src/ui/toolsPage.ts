@@ -53,7 +53,13 @@ class ToolsPage {
   private readonly preview = panel('tools-preview', previewClass, [this.previewStage, this.previewEmpty])
   private readonly side = panel('tools-side', sideClass)
 
+  /** The slot currently selected in the tool list. */
+  selectedTool(): number {
+    return this.selected;
+  }
+
   build(): HTMLElement {
+    activePage = this;
     try {
       this.viewer = new ToolHolderViewer3D(this.previewStage);
     } catch {
@@ -193,18 +199,7 @@ class ToolsPage {
   }
 
   private previewToolFor(n: number): HolderPreviewTool {
-    const entry = tools[n];
-    const eff = effectiveToolParams(n);
-    return {
-      type: entry.type ?? eff.type,
-      diameterMm: entry.diameterMm ?? eff.diameterMm,
-      fluteLengthMm: entry.fluteLengthMm ?? eff.fluteLengthMm,
-      shankDiameterMm: entry.shankDiameterMm ?? eff.shankDiameterMm,
-      cornerRadiusMm: entry.cornerRadiusMm ?? eff.cornerRadiusMm,
-      tipAngleDeg: entry.tipAngleDeg ?? eff.tipAngleDeg,
-      taperAngleDeg: entry.taperAngleDeg ?? eff.taperAngleDeg,
-      stickoutMm: entry.stickoutMm ?? eff.stickoutMm,
-    };
+    return previewToolFor(n);
   }
 
   private updatePreview() {
@@ -621,6 +616,56 @@ const escapeHtml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 
 export function toolsPanel(): HTMLElement {
   return new ToolsPage().build();
+}
+
+/** The most recently built Tools page, whose selected slot the top-bar `Holders` button uses. */
+let activePage: ToolsPage | undefined;
+
+/** Cutter geometry of slot `n` for the [U89] holder preview. */
+function previewToolFor(n: number): HolderPreviewTool {
+  const entry = tools[n];
+  const eff = effectiveToolParams(n);
+  return {
+    type: entry.type ?? eff.type,
+    diameterMm: entry.diameterMm ?? eff.diameterMm,
+    fluteLengthMm: entry.fluteLengthMm ?? eff.fluteLengthMm,
+    shankDiameterMm: entry.shankDiameterMm ?? eff.shankDiameterMm,
+    cornerRadiusMm: entry.cornerRadiusMm ?? eff.cornerRadiusMm,
+    tipAngleDeg: entry.tipAngleDeg ?? eff.tipAngleDeg,
+    taperAngleDeg: entry.taperAngleDeg ?? eff.taperAngleDeg,
+    stickoutMm: entry.stickoutMm ?? eff.stickoutMm,
+  };
+}
+
+/**
+ * Opens [U89] on the holder of the tool selected on the Tools page (else the spindle tool), with
+ * that tool in the preview ([R288]). Ignored while tool editing is locked.
+ */
+export function openHoldersForSelectedTool(): void {
+  if (toolEditingLocked()) return;
+  const n = activePage?.selectedTool() ?? currentModal.tool;
+  if (!Number.isInteger(n) || n < 1 || n > TOOL_COUNT) {
+    openToolHolderDialog();
+    return;
+  }
+  openToolHolderDialog(tools[n].holderId ?? effectiveToolParams(n).holderId, previewToolFor(n));
+}
+
+/** The Tools top-bar `Holders` button (`#tools-holders-btn`, [R288]), disabled while tool editing is locked. */
+export function toolHoldersButton(): HTMLButtonElement {
+  const btn = labelledButton('tools-holders-btn', Icon.holder, 'Holders', 'Manage tool holders',
+      () => openHoldersForSelectedTool());
+  const update = () => {
+    const locked = toolEditingLocked();
+    if (btn.disabled != locked) btn.disabled = locked;
+  };
+  connectionChannel.register(update, 'tools-holders-btn');
+  toolTableChannel.register(update, 'tools-holders-btn');
+  statusReportChannel.register(e => {
+    if (e.nameChanged()) update();
+  }, 'tools-holders-btn');
+  update();
+  return btn;
 }
 
 const pageClass = cssClass("toolsPage", css`

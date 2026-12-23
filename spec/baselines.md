@@ -94,6 +94,7 @@
   Updated: 2026-12-23: 3-column Tools page with live 3D tool and holder preview
   Updated: 2026-12-23: Restyle Tools right panel with inline-labelled card buttons and recessed segmented tabs
   Updated: 2026-12-23: Widen Tools left list column and tighten right controls column
+  Updated: 2026-12-23: Tools top bar gains the Holders button (holder icon + text) left of Fullscreen ([R288])
 - [B13] Reference image: DRO axis numpad overlay (`1366×768`, Dark)
   Path: `spec/ref/screen-numpad.png`
   Compare: at most 1% of pixels differ (threshold 0.1)

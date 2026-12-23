@@ -9,7 +9,7 @@ import {
 } from '../machine/tools';
 
 const CAM_TOOL_TYPE_VALUES = TOOL_TYPE_OPTIONS.filter(o => o.value != 'PROBE').map(o => o.value);
-import {holderMaxDiameter, holderTotalHeight} from '../machine/toolHolders';
+import {detectFlange, holderMaxDiameter, holderTotalHeight} from '../machine/toolHolders';
 import {suggestFeedsSpeeds} from './feedsSpeeds';
 import {getMachineProfile} from './machineProfile';
 import {
@@ -544,7 +544,7 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
     type: 'function',
     name: 'list_tool_holders',
     description:
-        'Return every tool holder in the user\'s editable holder library from tools.json (seeded with defaults such as ER11–ER32, TG100, Weldon and drill chucks, which the user may have edited or deleted) with id, name, style, maxDiameterMm, totalHeightMm, and bottom-up revolved segments.',
+        'Return every tool holder in the user\'s editable holder library from tools.json (seeded with defaults such as ER11–ER32, TG100, Weldon and drill chucks, which the user may have edited or deleted) with id, name, style, spindle flange (CAT40/BT40/CAT30/BT30), maxDiameterMm, totalHeightMm, and bottom-up revolved segments (including the flange and gauge neck).',
     parameters: {type: 'object', properties: {}},
   },
   {
@@ -1331,6 +1331,7 @@ export function executeCamTool(
         id: h.id,
         name: h.name,
         ...(h.style ? {style: h.style} : {}),
+        ...(detectFlange(h.segments) ? {flange: detectFlange(h.segments)} : {}),
         maxDiameterMm: r3(holderMaxDiameter(h.segments)),
         totalHeightMm: r3(holderTotalHeight(h.segments)),
         segments: h.segments,
