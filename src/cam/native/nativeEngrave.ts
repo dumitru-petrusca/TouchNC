@@ -574,23 +574,18 @@ function emitArcOrLine(
     const dx = x1r - x0r;
     const dy = y1r - y0r;
     const ch = Math.hypot(dx, dy);
-    if (ch > 1e-4) {
-      const px = -dy / ch;
-      const py = dx / ch;
-      const proj = (seg.cx - mx) * px + (seg.cy - my) * py;
-      const ncx = mx + proj * px;
-      const ncy = my + proj * py;
-      const nir = round3(ncx - x0r);
-      const njr = round3(ncy - y0r);
-      const nr0 = Math.hypot(nir, njr);
-      const nr1 = Math.hypot(x1r - (x0r + nir), y1r - (y0r + njr));
-      if (nr0 >= 0.015 && Math.abs(nr1 - nr0) <= 0.003) {
-        ir = nir;
-        jr = njr;
-      } else {
-        lines.push(`G1 X${fmt(x1r)} Y${fmt(y1r)} Z${fmt(zr)} F${fmt(feed)}`);
-        return {x: x1r, y: y1r, z: zr};
-      }
+    const px = -dy / ch;
+    const py = dx / ch;
+    const proj = (seg.cx - mx) * px + (seg.cy - my) * py;
+    const ncx = mx + proj * px;
+    const ncy = my + proj * py;
+    const nir = round3(ncx - x0r);
+    const njr = round3(ncy - y0r);
+    const nr0 = Math.hypot(nir, njr);
+    const nr1 = Math.hypot(x1r - (x0r + nir), y1r - (y0r + njr));
+    if (nr0 >= 0.015 && Math.abs(nr1 - nr0) <= 0.003) {
+      ir = nir;
+      jr = njr;
     } else {
       lines.push(`G1 X${fmt(x1r)} Y${fmt(y1r)} Z${fmt(zr)} F${fmt(feed)}`);
       return {x: x1r, y: y1r, z: zr};

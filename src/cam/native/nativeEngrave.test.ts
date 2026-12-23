@@ -803,5 +803,243 @@ describe('Native TypeScript/WASM engrave', () => {
       model,
     });
     expect(vertRes.ok).toBe(false);
+
+    // Negative stepdownMm refused
+    const negStep = await generateNativeEngrave({
+      op: makeOp({edgeFaces, stepdownMm: -0.2}),
+      tool: makeTool(),
+      setup,
+      model,
+    });
+    expect(negStep.ok).toBe(false);
+    if (!negStep.ok) expect(negStep.error).toContain('stepdownMm');
+
+    // Non-existent edgeFaces pair refused
+    const badEdge = await generateNativeEngrave({
+      op: makeOp({edgeFaces: [[99, 100]]}),
+      tool: makeTool(),
+      setup,
+      model,
+    });
+    expect(badEdge.ok).toBe(false);
+    if (!badEdge.ok) expect(badEdge.error).toContain('None of the targeted edges');
+
+    // Default op name/type/feed/spindle & untyped pointed tool (tipAngleDeg sets coneFineMm)
+    const defRes = await generateNativeEngrave({
+      op: makeOp({
+        name: '',
+        type: '',
+        edgeFaces,
+        feedMmPerMin: undefined,
+        spindleRpm: undefined,
+      }),
+      tool: makeTool({type: '', tipAngleDeg: 90}),
+      setup,
+      model,
+    });
+    expect(defRes.ok).toBe(true);
+    if (defRes.ok) {
+      expect(defRes.name).toBe('Engrave 1');
+      expect(defRes.spindleRpm).toBe(12000);
+      expect(defRes.verify?.coneFineMm).toBeCloseTo(0.25, 3);
+    }
+  });
+
+  test('horizontal non-circular curved edges (ellipse) and 3D sloped curved edges (oblique cylinder)', async () => {
+    const tool = makeTool();
+
+    // (a) Plate with a horizontal elliptical pad on top (rx=12, ry=6 -> curved, non-circular)
+    const eb = createBrepMeshBuilder();
+    const N = 48;
+    const rx = 12, ry = 6;
+    const eTop: [number, number, number][] = Array.from({length: N}, (_, i) => {
+      const a = (2 * Math.PI * i) / N;
+      return [rx * Math.cos(a), ry * Math.sin(a), 0];
+    });
+    const eBot: [number, number, number][] = eTop.map(([x, y]) => [x, y, -5]);
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      eb.addTri([0, 0, 0], eTop[i], eTop[j]);
+    }
+    eb.finishFace();
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      eb.addTri([0, 0, -5], eBot[j], eBot[i]);
+    }
+    eb.finishFace();
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      eb.addQuad(eBot[i], eBot[j], eTop[j], eTop[i]);
+    }
+    eb.finishFace();
+    const ellipseModel = eb.build('ellipse.step');
+    const ellipseSetup = makeIdentitySetup(ellipseModel);
+    const ellipseTop = ellipseModel.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95)!;
+    const ellipseEdge = ellipseModel.edges.find(e => e.faceIds.includes(ellipseTop.id))!;
+    expect(ellipseEdge.kind).toBe('curved');
+
+    const eRes = await generateNativeEngrave({
+      op: makeOp({faceIds: [ellipseTop.id], depthMm: 0.25}),
+      tool,
+      setup: ellipseSetup,
+      model: ellipseModel,
+    });
+    expect(eRes.ok).toBe(true);
+    if (!eRes.ok) return;
+    const eGcode = assembleNativeProgram(ellipseSetup, [tool], [eRes]);
+    const eGm = buildModel(eGcode, {x: 0, y: 0, z: 5} as any);
+    expect(validateProgram(eGcode, eGm, stockBoxFromSetup(ellipseSetup)).filter(i => i.severity == 'error')).toEqual([]);
+    expect(eRes.message).toContain('1 chain(s)');
+
+    // (b) Oblique cylinder cut by z = -0.25 * x -> closed 3D non-horizontal curved/circular edge
+    const ob = createBrepMeshBuilder();
+    const r = 8;
+    const oTop: [number, number, number][] = Array.from({length: N}, (_, i) => {
+      const a = (2 * Math.PI * i) / N;
+      const x = r * Math.cos(a), y = r * Math.sin(a);
+      return [x, y, -0.25 * x];
+    });
+    const oBot: [number, number, number][] = oTop.map(([x, y]) => [x, y, -10]);
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      ob.addTri([0, 0, 0], oTop[i], oTop[j]);
+    }
+    ob.finishFace();
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      ob.addTri([0, 0, -10], oBot[j], oBot[i]);
+    }
+    ob.finishFace();
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      ob.addQuad(oBot[i], oBot[j], oTop[j], oTop[i]);
+    }
+    ob.finishFace();
+    const obModel = ob.build('oblique-cyl.step');
+    const obSetup = makeIdentitySetup(obModel);
+    const obTopEdge = obModel.edges.find(e => e.bounds.max[2] > -1)!;
+    expect(obTopEdge).toBeDefined();
+
+    const obRes = await generateNativeEngrave({
+      op: makeOp({edgeFaces: [[obTopEdge.faceIds[0], obTopEdge.faceIds[1]]], depthMm: 0.2}),
+      tool,
+      setup: obSetup,
+      model: obModel,
+    });
+    expect(obRes.ok).toBe(true);
+    if (!obRes.ok) return;
+    const obGcode = assembleNativeProgram(obSetup, [tool], [obRes]);
+    const obGm = buildModel(obGcode, {x: 0, y: 0, z: 5} as any);
+    expect(validateProgram(obGcode, obGm, stockBoxFromSetup(obSetup)).filter(i => i.severity == 'error')).toEqual([]);
+    const obCuts = obGm.moves.filter(m => m.kind != MoveKind.Rapid && Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-4);
+    expect(Math.max(...obCuts.map(m => m.z1))).toBeCloseTo(1.8, 1); // +2.0 - 0.2
+    expect(Math.min(...obCuts.map(m => m.z1))).toBeCloseTo(-2.2, 1); // -2.0 - 0.2
+  });
+
+  test('chaining handles seed flip, backward growth on barbell graph, endpoint gap snapping, and mixed closed/open ordering', async () => {
+    const tool = makeTool();
+
+    // (a) Barbell graph on Z=0: triangle 1 at A=(-10,0), bridge A-B to B=(10,0), triangle 2 at B
+    // All vertices have degree 2 or 3 (no degree-1 endpoints). Starting on the bridge grows forward
+    // around triangle 2, stops at B, then grows backward from A around triangle 1!
+    const model = makeBoxModel(-20, 20, -15, 15, -10, 0);
+    const setup = makeIdentitySetup(model);
+    const baseEdge = model.edges[0];
+    const mkStraight = (id: number, a: [number, number, number], b: [number, number, number], f1: number, f2: number) => ({
+      ...baseEdge,
+      id,
+      faceIds: [f1, f2],
+      kind: 'straight' as const,
+      closed: false,
+      length: Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]),
+      points: new Float32Array([...a, ...b]),
+      start: a,
+      end: b,
+      bounds: {
+        min: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.min(a[2], b[2])] as [number, number, number],
+        max: [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.max(a[2], b[2])] as [number, number, number],
+      },
+    });
+    const A: [number, number, number] = [-10, 0, 0];
+    const B: [number, number, number] = [10, 0, 0];
+    const C: [number, number, number] = [-15, 5, 0];
+    const D: [number, number, number] = [-15, -5, 0];
+    const E: [number, number, number] = [15, 5, 0];
+    const F: [number, number, number] = [15, -5, 0];
+    const barbellEdges = [
+      mkStraight(1, A, B, 10, 11), // bridge (seed)
+      mkStraight(2, B, E, 10, 12),
+      mkStraight(3, E, F, 10, 13),
+      mkStraight(4, F, B, 10, 14),
+      mkStraight(5, C, A, 10, 15), // backward match by end
+      mkStraight(6, C, D, 10, 16), // backward match by start (needs reverse)
+      mkStraight(7, D, A, 10, 17),
+    ];
+    const barbellModel: StepModel = {...model, edges: barbellEdges};
+    const bRes = await generateNativeEngrave({
+      op: makeOp({edgeFaces: barbellEdges.map(e => [e.faceIds[0], e.faceIds[1]]), depthMm: 0.2}),
+      tool,
+      setup,
+      model: barbellModel,
+    });
+    expect(bRes.ok).toBe(true);
+    if (!bRes.ok) return;
+    expect(bRes.message).toContain('1 chain(s)');
+
+    // (b) Seed flip (first fragment's end has degree 1 while start has degree 2) + tiny 0.005 mm gap snapping
+    // between line-line, line-arc, and arc-line + mixed closed circle + open chain ordering
+    const arcPts: [number, number, number][] = Array.from({length: 9}, (_, i) => {
+      const a = (Math.PI * i) / 8;
+      return [5 + 3 * Math.cos(a), 3 * Math.sin(a), 0];
+    });
+    const mkArc = (id: number, pts: [number, number, number][], cx: number, cy: number, r: number, closed: boolean, f1: number, f2: number) => ({
+      ...baseEdge,
+      id,
+      faceIds: [f1, f2],
+      kind: 'circular' as const,
+      closed,
+      length: closed ? 2 * Math.PI * r : Math.PI * r,
+      points: new Float32Array(pts.flat()),
+      start: pts[0],
+      end: pts[pts.length - 1],
+      center: [cx, cy, 0] as [number, number, number],
+      radius: r,
+      axis: [0, 0, 1] as [number, number, number],
+      bounds: {
+        min: [cx - r, cy - r, 0] as [number, number, number],
+        max: [cx + r, cy + r, 0] as [number, number, number],
+      },
+    });
+    const mixedEdges = [
+      // Fragment 1: starts at junction (2, 0) [deg 2], ends at free tip (-5, 0) [deg 1] -> flipSeed = true!
+      mkStraight(1, [2.0, 0, 0], [-5, 0, 0], 20, 21),
+      // Fragment 2: arc from (8, 0) CCW to (2, 0) with 0.005 mm gap at (2.005, 0) -> line-arc / arc-line snap!
+      mkArc(2, [...arcPts.slice(0, -1), [2.005, 0, 0]], 5, 0, 3, false, 20, 22),
+      // Fragment 3: line from (8.005, 0) to (12, 0) with 0.005 mm gap -> line-arc snap!
+      mkStraight(3, [8.005, 0, 0], [12, 0, 0], 20, 23),
+      // Fragment 4: line from (12.005, 0) to (15, 0) with 0.005 mm gap -> line-line snap!
+      mkStraight(4, [12.005, 0, 0], [15, 0, 0], 20, 24),
+      // Fragment 5: closed circle at (-12, 8) R=2 -> mixed closed + open nearest-neighbor ordering!
+      mkArc(5, [[-10, 8, 0], [-14, 8, 0], [-10, 8, 0]], -12, 8, 2, true, 20, 25),
+      // Fragment 6: non-closed full circle (start == end) at (12, 8) R=2
+      mkArc(6, [[14, 8, 0], [10, 8, 0], [14, 8, 0]], 12, 8, 2, false, 20, 26),
+      // Fragment 7: 2-point partial arc (midPt == null)
+      mkArc(7, [[0, 10, 0], [4, 10, 0]], 2, 10, 2, false, 20, 27),
+      // Fragment 8: tiny chord arc (chord < 0.004) + off-center arc needing bisector re-projection
+      mkArc(8, [[-10, -10, 0], [-9.998, -10, 0]], -9.999, -10.001, 0.0015, false, 20, 28),
+      mkArc(9, [[0, -10, 0], [0.02, -10.01, 0]], 50, -10, 50, false, 20, 29),
+    ];
+    const mixedModel: StepModel = {...model, edges: mixedEdges};
+    const mRes = await generateNativeEngrave({
+      op: makeOp({edgeFaces: mixedEdges.map(e => [e.faceIds[0], e.faceIds[1]]), depthMm: 0.2}),
+      tool,
+      setup,
+      model: mixedModel,
+    });
+    expect(mRes.ok).toBe(true);
+    if (!mRes.ok) return;
+    const mGcode = assembleNativeProgram(setup, [tool], [mRes]);
+    const mGm = buildModel(mGcode, {x: 0, y: 0, z: 5} as any);
+    expect(validateProgram(mGcode, mGm, stockBoxFromSetup(setup)).filter(i => i.severity == 'error')).toEqual([]);
   });
 });

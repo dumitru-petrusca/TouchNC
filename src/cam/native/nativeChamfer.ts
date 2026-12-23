@@ -110,13 +110,6 @@ function round3(v: number): number {
   return Math.abs(r) < 5e-4 ? 0 : r;
 }
 
-function ccwSweep(a0: number, a1: number): number {
-  let d = a1 - a0;
-  while (d < 0) d += 2 * Math.PI;
-  while (d >= 2 * Math.PI) d -= 2 * Math.PI;
-  return d;
-}
-
 function arcSweep(a0: number, a1: number, ccw: boolean): number {
   let d = ccw ? (a1 - a0) : (a0 - a1);
   while (d < 0) d += 2 * Math.PI;
@@ -460,9 +453,9 @@ function edgeToGeomSegs(edge: WorkEdgeInfo): GeomSeg[] {
     let ccw = true;
     if (midPt) {
       const am = Math.atan2(midPt[1] - cy, midPt[0] - cx);
-      ccw = ccwSweep(a0, am) < ccwSweep(a0, a1);
+      ccw = arcSweep(a0, am, true) < arcSweep(a0, a1, true);
     } else {
-      ccw = ccwSweep(a0, a1) <= Math.PI;
+      ccw = arcSweep(a0, a1, true) <= Math.PI;
     }
     return [{kind: 'arc', x0, y0, x1, y1, cx, cy, r, ccw}];
   }
@@ -1264,22 +1257,20 @@ function emitArcOrLine(
     const my = 0.5 * (y0r + y1r);
     const dx = x1r - x0r, dy = y1r - y0r;
     const ch = Math.hypot(dx, dy);
-    if (ch > 1e-4) {
-      const px = -dy / ch, py = dx / ch;
-      const proj = (seg.cx - mx) * px + (seg.cy - my) * py;
-      const ncx = mx + proj * px;
-      const ncy = my + proj * py;
-      const nir = round3(ncx - x0r);
-      const njr = round3(ncy - y0r);
-      const nr0 = Math.hypot(nir, njr);
-      const nr1 = Math.hypot(x1r - (x0r + nir), y1r - (y0r + njr));
-      if (nr0 >= 0.015 && Math.abs(nr1 - nr0) <= 0.003) {
-        ir = nir;
-        jr = njr;
-      } else {
-        lines.push(`G1 X${fmt(x1r)} Y${fmt(y1r)} Z${fmt(z)} F${fmt(feed)}`);
-        return {x: x1r, y: y1r};
-      }
+    const px = -dy / ch, py = dx / ch;
+    const proj = (seg.cx - mx) * px + (seg.cy - my) * py;
+    const ncx = mx + proj * px;
+    const ncy = my + proj * py;
+    const nir = round3(ncx - x0r);
+    const njr = round3(ncy - y0r);
+    const nr0 = Math.hypot(nir, njr);
+    const nr1 = Math.hypot(x1r - (x0r + nir), y1r - (y0r + njr));
+    if (nr0 >= 0.015 && Math.abs(nr1 - nr0) <= 0.003) {
+      ir = nir;
+      jr = njr;
+    } else {
+      lines.push(`G1 X${fmt(x1r)} Y${fmt(y1r)} Z${fmt(z)} F${fmt(feed)}`);
+      return {x: x1r, y: y1r};
     }
   }
 

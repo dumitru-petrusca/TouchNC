@@ -944,4 +944,440 @@ describe('Native TypeScript/WASM chamfer ([R131], [E68])', () => {
     expect(bevelRes.ok).toBe(false);
     if (!bevelRes.ok) expect(bevelRes.error).toContain('concave bevel under a wall');
   });
+
+  test('[R131] curved & partial circular edges (D-shape boss, keyhole line-arc/arc-arc concave corners, elliptical pad)', async () => {
+    const tool = makeTool({diameterMm: 12, tipAngleDeg: 90});
+
+    // (a) D-shaped block: 3 straight sides + 180° circular arc (partial circular arc edgeToGeomSegs + offsetSingleSeg)
+    const db = createBrepMeshBuilder();
+    const N = 24;
+    const cx = 15, cy = 0, r = 8;
+    const topArc: [number, number, number][] = Array.from({length: N + 1}, (_, i) => {
+      const a = -Math.PI / 2 + (Math.PI * i) / N;
+      return [cx + r * Math.cos(a), cy + r * Math.sin(a), 0];
+    });
+    const botArc: [number, number, number][] = topArc.map(([x, y]) => [x, y, -10]);
+    db.addQuad([0, -r, 0], topArc[0], topArc[N], [0, r, 0]);
+    for (let i = 0; i < N; i++) db.addTri([cx, cy, 0], topArc[i], topArc[i + 1]);
+    db.finishFace();
+    db.addQuad([0, -r, -10], [0, r, -10], botArc[N], botArc[0]);
+    for (let i = 0; i < N; i++) db.addTri([cx, cy, -10], botArc[i + 1], botArc[i]);
+    db.finishFace();
+    db.addQuad([0, -r, -10], botArc[0], topArc[0], [0, -r, 0]); db.finishFace();
+    for (let i = 0; i < N; i++) db.addQuad(botArc[i], botArc[i + 1], topArc[i + 1], topArc[i]);
+    db.finishFace();
+    db.addQuad(botArc[N], [0, r, -10], [0, r, 0], topArc[N]); db.finishFace();
+    db.addQuad([0, r, -10], [0, -r, -10], [0, -r, 0], [0, r, 0]); db.finishFace();
+    const dModel = db.build('d-boss.step');
+    const dSetup = makeIdentitySetup(dModel);
+    const dTop = dModel.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95)!;
+
+    const dRes = await generateNativeChamfer({
+      op: makeOp({faceIds: [dTop.id], chamferWidthMm: 1, extraDepthMm: 0.2}),
+      tool, setup: dSetup, model: dModel,
+    });
+    expect(dRes.ok).toBe(true);
+    if (!dRes.ok) return;
+    const dGcode = assembleNativeProgram(dSetup, [tool], [dRes]);
+    const dGm = buildModel(dGcode, {x: 0, y: 0, z: 5} as any);
+    expect(validateProgram(dGcode, dGm, stockBoxFromSetup(dSetup)).filter(i => i.severity == 'error')).toEqual([]);
+    const dArcs = dGm.moves.filter(m => m.arc);
+    expect(dArcs.some(m => Math.abs(m.arc!.r - 8.2) < 0.05)).toBe(true);
+
+    // (b) Double-lobe (overlapping two circles) boss: concave arc-arc corners -> exercises intersectCircleCircle & pointOnSegParam(arc)!
+    // Two circles of radius R=10 centered at (-6, 0) and (+6, 0) intersect at (0, ±8).
+    const fb = createBrepMeshBuilder();
+    const aL0 = Math.atan2(8, 6), aL1 = 2 * Math.PI - aL0; // left lobe outer arc from (0,8) CCW to (0,-8)
+    const aR0 = Math.atan2(-8, -6), aR1 = Math.atan2(8, -6); // right lobe outer arc from (0,-8) CCW to (0,8)
+    const M = 24;
+    const leftPts: [number, number, number][] = Array.from({length: M + 1}, (_, i) => {
+      const a = aL0 + ((aL1 - aL0) * i) / M;
+      return [-6 + 10 * Math.cos(a), 10 * Math.sin(a), 0];
+    });
+    const rightPts: [number, number, number][] = Array.from({length: M + 1}, (_, i) => {
+      let sw = aR1 - aR0;
+      if (sw < 0) sw += 2 * Math.PI;
+      const a = aR0 + (sw * i) / M;
+      return [6 + 10 * Math.cos(a), 10 * Math.sin(a), 0];
+    });
+    for (let i = 0; i < M; i++) fb.addTri([0, 0, 0], leftPts[i], leftPts[i + 1]);
+    for (let i = 0; i < M; i++) fb.addTri([0, 0, 0], rightPts[i], rightPts[i + 1]);
+    fb.finishFace();
+    const leftBot = leftPts.map(([x, y]) => [x, y, -10] as [number, number, number]);
+    const rightBot = rightPts.map(([x, y]) => [x, y, -10] as [number, number, number]);
+    for (let i = 0; i < M; i++) fb.addTri([0, 0, -10], leftBot[i + 1], leftBot[i]);
+    for (let i = 0; i < M; i++) fb.addTri([0, 0, -10], rightBot[i + 1], rightBot[i]);
+    fb.finishFace();
+    for (let i = 0; i < M; i++) fb.addQuad(leftBot[i], leftBot[i + 1], leftPts[i + 1], leftPts[i]);
+    fb.finishFace();
+    for (let i = 0; i < M; i++) fb.addQuad(rightBot[i], rightBot[i + 1], rightPts[i + 1], rightPts[i]);
+    fb.finishFace();
+    const lobeModel = fb.build('double-lobe.step');
+    const lobeSetup = makeIdentitySetup(lobeModel);
+    const lobeTop = lobeModel.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95)!;
+    const lobeRes = await generateNativeChamfer({
+      op: makeOp({faceIds: [lobeTop.id], chamferWidthMm: 0.5, extraDepthMm: 0.3}),
+      tool, setup: lobeSetup, model: lobeModel,
+    });
+    expect(lobeRes.ok).toBe(true);
+    if (!lobeRes.ok) return;
+    const lobeGcode = assembleNativeProgram(lobeSetup, [tool], [lobeRes]);
+    const lobeGm = buildModel(lobeGcode, {x: 0, y: 0, z: 5} as any);
+    expect(validateProgram(lobeGcode, lobeGm, stockBoxFromSetup(lobeSetup)).filter(i => i.severity == 'error')).toEqual([]);
+
+    // (c) Keyhole boss (rectangle + circle intersecting at concave line-arc corners) -> exercises intersectLineCircle!
+    const kb = createBrepMeshBuilder();
+    const ka0 = Math.asin(4 / 8), ka1 = 2 * Math.PI - ka0;
+    const kx = 8 * Math.cos(ka0); // ~6.928
+    const kArc: [number, number, number][] = Array.from({length: M + 1}, (_, i) => {
+      const a = ka0 + ((ka1 - ka0) * i) / M;
+      return [8 * Math.cos(a), 8 * Math.sin(a), 0];
+    });
+    const kArcBot = kArc.map(([x, y]) => [x, y, -10] as [number, number, number]);
+    const kRectTR: [number, number, number] = [18, 4, 0];
+    const kRectBR: [number, number, number] = [18, -4, 0];
+    for (let i = 0; i < M; i++) kb.addTri([0, 0, 0], kArc[i], kArc[i + 1]);
+    kb.addTri([0, 0, 0], kArc[M], kRectBR);
+    kb.addTri([0, 0, 0], kRectBR, kRectTR);
+    kb.addTri([0, 0, 0], kRectTR, kArc[0]);
+    kb.finishFace();
+    for (let i = 0; i < M; i++) kb.addTri([0, 0, -10], kArcBot[i + 1], kArcBot[i]);
+    kb.addTri([0, 0, -10], [18, -4, -10], kArcBot[M]);
+    kb.addTri([0, 0, -10], [18, 4, -10], [18, -4, -10]);
+    kb.addTri([0, 0, -10], kArcBot[0], [18, 4, -10]);
+    kb.finishFace();
+    for (let i = 0; i < M; i++) kb.addQuad(kArcBot[i], kArcBot[i + 1], kArc[i + 1], kArc[i]);
+    kb.finishFace();
+    kb.addQuad(kArcBot[M], [18, -4, -10], kRectBR, kArc[M]); kb.finishFace();
+    kb.addQuad([18, -4, -10], [18, 4, -10], kRectTR, kRectBR); kb.finishFace();
+    kb.addQuad([18, 4, -10], kArcBot[0], kArc[0], kRectTR); kb.finishFace();
+    expect(kx).toBeGreaterThan(6);
+    const keyModel = kb.build('keyhole.step');
+    const keySetup = makeIdentitySetup(keyModel);
+    const keyTop = keyModel.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95)!;
+    const keyRes = await generateNativeChamfer({
+      op: makeOp({faceIds: [keyTop.id], chamferWidthMm: 0.5, extraDepthMm: 0.3}),
+      tool, setup: keySetup, model: keyModel,
+    });
+    expect(keyRes.ok).toBe(true);
+    if (!keyRes.ok) return;
+    const keyGcode = assembleNativeProgram(keySetup, [tool], [keyRes]);
+    const keyGm = buildModel(keyGcode, {x: 0, y: 0, z: 5} as any);
+    expect(validateProgram(keyGcode, keyGm, stockBoxFromSetup(keySetup)).filter(i => i.severity == 'error')).toEqual([]);
+
+    // (d) Elliptical pad (general horizontal curved edge -> fitArcs2D)
+    const eb = createBrepMeshBuilder();
+    const eTop: [number, number, number][] = Array.from({length: 48}, (_, i) => {
+      const a = (2 * Math.PI * i) / 48;
+      return [14 * Math.cos(a), 7 * Math.sin(a), 0];
+    });
+    const eBot = eTop.map(([x, y]) => [x, y, -10] as [number, number, number]);
+    for (let i = 0; i < 48; i++) eb.addTri([0, 0, 0], eTop[i], eTop[(i + 1) % 48]);
+    eb.finishFace();
+    for (let i = 0; i < 48; i++) eb.addTri([0, 0, -10], eBot[(i + 1) % 48], eBot[i]);
+    eb.finishFace();
+    for (let i = 0; i < 48; i++) eb.addQuad(eBot[i], eBot[(i + 1) % 48], eTop[(i + 1) % 48], eTop[i]);
+    eb.finishFace();
+    const elModel = eb.build('ellipse-pad.step');
+    const elSetup = makeIdentitySetup(elModel);
+    const elTop = elModel.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95)!;
+    const elRes = await generateNativeChamfer({
+      op: makeOp({faceIds: [elTop.id], chamferWidthMm: 0.5, extraDepthMm: 0.2}),
+      tool, setup: elSetup, model: elModel,
+    });
+    expect(elRes.ok).toBe(true);
+  });
+
+  test('[R131] Clipper2 fallback on collapsed tiny fillet / inverted short notch, open-chain multi-pass & fallback, and tiny hole collapse refusal', async () => {
+    const tool = makeTool({diameterMm: 12, tipAngleDeg: 90});
+
+    // (a) Box with a narrow 0.2 mm wide U-notch on one side: extraDepthMm=0.5 inverts the 0.2 mm notch floor -> Clipper2 fallback!
+    const nb = createBrepMeshBuilder();
+    // Conformal quads for [-15..15] x [-10..10] minus notch [-0.1..0.1] x [9.8..10]
+    nb.addQuad([-15, -10, 0], [-0.1, -10, 0], [-0.1, 9.8, 0], [-15, 9.8, 0]);
+    nb.addQuad([-15, 9.8, 0], [-0.1, 9.8, 0], [-0.1, 10, 0], [-15, 10, 0]);
+    nb.addQuad([-0.1, -10, 0], [0.1, -10, 0], [0.1, 9.8, 0], [-0.1, 9.8, 0]);
+    nb.addQuad([0.1, -10, 0], [15, -10, 0], [15, 9.8, 0], [0.1, 9.8, 0]);
+    nb.addQuad([0.1, 9.8, 0], [15, 9.8, 0], [15, 10, 0], [0.1, 10, 0]);
+    nb.finishFace();
+    nb.addQuad([-15, -10, -10], [-15, 9.8, -10], [-0.1, 9.8, -10], [-0.1, -10, -10]);
+    nb.addQuad([-15, 9.8, -10], [-15, 10, -10], [-0.1, 10, -10], [-0.1, 9.8, -10]);
+    nb.addQuad([-0.1, -10, -10], [-0.1, 9.8, -10], [0.1, 9.8, -10], [0.1, -10, -10]);
+    nb.addQuad([0.1, -10, -10], [0.1, 9.8, -10], [15, 9.8, -10], [15, -10, -10]);
+    nb.addQuad([0.1, 9.8, -10], [0.1, 10, -10], [15, 10, -10], [15, 9.8, -10]);
+    nb.finishFace();
+    // Perimeter walls (conformal with top/bottom vertices)
+    const notchPerim: [number, number][] = [
+      [-15, -10], [-0.1, -10], [0.1, -10], [15, -10], [15, 9.8], [15, 10],
+      [0.1, 10], [0.1, 9.8], [-0.1, 9.8], [-0.1, 10], [-15, 10], [-15, 9.8],
+    ];
+    // Group collinear wall quads into clean B-rep side faces
+    const addWallRun = (pts: [number, number][]) => {
+      for (let i = 0; i + 1 < pts.length; i++) {
+        nb.addQuad([pts[i][0], pts[i][1], -10], [pts[i + 1][0], pts[i + 1][1], -10], [pts[i + 1][0], pts[i + 1][1], 0], [pts[i][0], pts[i][1], 0]);
+      }
+      nb.finishFace();
+    };
+    addWallRun([[-15, -10], [-0.1, -10], [0.1, -10], [15, -10]]); // front
+    addWallRun([[15, -10], [15, 9.8], [15, 10]]); // right
+    addWallRun([[15, 10], [0.1, 10]]); // back-right
+    addWallRun([[0.1, 10], [0.1, 9.8]]); // notch right
+    addWallRun([[0.1, 9.8], [-0.1, 9.8]]); // notch bottom
+    addWallRun([[-0.1, 9.8], [-0.1, 10]]); // notch left
+    addWallRun([[-0.1, 10], [-15, 10]]); // back-left
+    addWallRun([[-15, 10], [-15, 9.8], [-15, -10]]); // left
+    void notchPerim;
+    const notchModel = nb.build('narrow-notch.step');
+    const notchSetup = makeIdentitySetup(notchModel);
+    const notchTop = notchModel.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95)!;
+    const notchRes = await generateNativeChamfer({
+      op: makeOp({faceIds: [notchTop.id], chamferWidthMm: 0.5, extraDepthMm: 0.5}),
+      tool, setup: notchSetup, model: notchModel,
+    });
+    expect(notchRes.ok).toBe(true);
+    if (!notchRes.ok) return;
+    const notchGcode = assembleNativeProgram(notchSetup, [tool], [notchRes]);
+    const notchGm = buildModel(notchGcode, {x: 0, y: 0, z: 5} as any);
+    expect(validateProgram(notchGcode, notchGm, stockBoxFromSetup(notchSetup)).filter(i => i.severity == 'error')).toEqual([]);
+
+    // (b) Open 3-edge chain across the narrow notch (extraDepthMm=0.5 triggers open-chain fallback;
+    // the raw bridged offset clips into the narrow notch wall and is caught by collision check)
+    const notchEdges = notchTop.edgeIds
+      .map(id => notchModel.edges[id - 1])
+      .filter(e => e.bounds.min[1] > 9.5);
+    expect(notchEdges.length).toBeGreaterThanOrEqual(3);
+    const openNotchRes = await generateNativeChamfer({
+      op: makeOp({
+        edgeFaces: notchEdges.map(e => [e.faceIds[0], e.faceIds[1]]),
+        chamferWidthMm: 0.6, extraDepthMm: 0.5,
+      }),
+      tool, setup: notchSetup, model: notchModel,
+    });
+    expect(openNotchRes.ok).toBe(false);
+
+    // Open 3-edge chain multi-pass (stepdownMm retracts between passes on open chains)
+    const box = makeBoxModel(-15, 15, -10, 10, -10, 0);
+    const boxSetup = makeIdentitySetup(box);
+    const boxOpen3 = box.edges.filter(
+      e => Math.abs(e.bounds.min[2]) < 0.01 && Math.abs(e.bounds.max[2]) < 0.01 &&
+        !(Math.abs(e.bounds.min[0] + 15) < 0.01 && Math.abs(e.bounds.max[0] + 15) < 0.01),
+    );
+    const openMpRes = await generateNativeChamfer({
+      op: makeOp({
+        edgeFaces: boxOpen3.map(e => [e.faceIds[0], e.faceIds[1]]),
+        chamferWidthMm: 0.8, extraDepthMm: 0.1, stepdownMm: 0.4,
+      }),
+      tool, setup: boxSetup, model: box,
+    });
+    expect(openMpRes.ok).toBe(true);
+    if (!openMpRes.ok) return;
+    const openMpGcode = assembleNativeProgram(boxSetup, [tool], [openMpRes]);
+    const openMpGm = buildModel(openMpGcode, {x: 0, y: 0, z: 5} as any);
+    expect(validateProgram(openMpGcode, openMpGm, stockBoxFromSetup(boxSetup)).filter(i => i.severity == 'error')).toEqual([]);
+    const openRetracts = openMpGm.moves.filter(m => m.kind == MoveKind.Rapid && m.z1 >= 4.9 && m.z0 < 0);
+    expect(openRetracts.length).toBeGreaterThanOrEqual(3);
+
+    // (c) Tiny Ø0.6 hole chamfered with extraDepthMm=0.5 collapses offset radius <= 0 -> refused
+    const tb = createBrepMeshBuilder();
+    const N = 32;
+    const hr = 0.3;
+    const hTop: [number, number, number][] = Array.from({length: N}, (_, i) => {
+      const a = (2 * Math.PI * i) / N;
+      return [hr * Math.cos(a), hr * Math.sin(a), 0];
+    });
+    const hBot = hTop.map(([x, y]) => [x, y, -10] as [number, number, number]);
+    const projOuter = (a: number, z: number): [number, number, number] => {
+      const dx = Math.cos(a), dy = Math.sin(a);
+      const t = Math.min(Math.abs(dx) > 1e-9 ? 10 / Math.abs(dx) : Infinity, Math.abs(dy) > 1e-9 ? 10 / Math.abs(dy) : Infinity);
+      return [t * dx, t * dy, z];
+    };
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      tb.addQuad(hTop[i], projOuter((2 * Math.PI * i) / N, 0), projOuter((2 * Math.PI * j) / N, 0), hTop[j]);
+    }
+    tb.finishFace();
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      tb.addQuad(hBot[j], projOuter((2 * Math.PI * j) / N, -10), projOuter((2 * Math.PI * i) / N, -10), hBot[i]);
+    }
+    tb.finishFace();
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      tb.addQuad(hBot[i], hTop[i], hTop[j], hBot[j]);
+    }
+    tb.finishFace();
+    // Outer 4 walls so tinyHoleModel is watertight and sliceWorkMeshAtZ treats the hole interior as air
+    const collectSide = (pred: (p: [number, number, number]) => boolean, key: (p: [number, number, number]) => number) => {
+      const pts: [number, number, number][] = [];
+      for (let i = 0; i < N; i++) {
+        const p = projOuter((2 * Math.PI * i) / N, 0);
+        if (pred(p)) pts.push(p);
+      }
+      pts.sort((a, b) => key(a) - key(b));
+      return pts.filter((p, i) => i == 0 || Math.abs(key(p) - key(pts[i - 1])) > 1e-4);
+    };
+    const tf = collectSide(p => Math.abs(p[1] + 10) < 1e-4, p => p[0]);
+    for (let i = 0; i + 1 < tf.length; i++) tb.addQuad([tf[i][0], -10, -10], [tf[i + 1][0], -10, -10], tf[i + 1], tf[i]);
+    tb.finishFace();
+    const tba = collectSide(p => Math.abs(p[1] - 10) < 1e-4, p => -p[0]);
+    for (let i = 0; i + 1 < tba.length; i++) tb.addQuad([tba[i][0], 10, -10], [tba[i + 1][0], 10, -10], tba[i + 1], tba[i]);
+    tb.finishFace();
+    const tl = collectSide(p => Math.abs(p[0] + 10) < 1e-4, p => -p[1]);
+    for (let i = 0; i + 1 < tl.length; i++) tb.addQuad([-10, tl[i][1], -10], [-10, tl[i + 1][1], -10], tl[i + 1], tl[i]);
+    tb.finishFace();
+    const tr = collectSide(p => Math.abs(p[0] - 10) < 1e-4, p => p[1]);
+    for (let i = 0; i + 1 < tr.length; i++) tb.addQuad([10, tr[i][1], -10], [10, tr[i + 1][1], -10], tr[i + 1], tr[i]);
+    tb.finishFace();
+    const tinyHoleModel = tb.build('tiny-hole.step');
+    const tinyHoleSetup = makeIdentitySetup(tinyHoleModel);
+    const tinyHoleEdge = tinyHoleModel.edges.find(e => e.kind == 'circular' && Math.abs(e.bounds.max[2]) < 0.01)!;
+    const collapseRes = await generateNativeChamfer({
+      op: makeOp({
+        edgeFaces: [[tinyHoleEdge.faceIds[0], tinyHoleEdge.faceIds[1]]],
+        chamferWidthMm: 0.5, extraDepthMm: 0.5,
+      }),
+      tool, setup: tinyHoleSetup, model: tinyHoleModel,
+    });
+    expect(collapseRes.ok).toBe(false);
+    if (!collapseRes.ok) expect(collapseRes.error).toContain('collapsed');
+  });
+
+  test('[R131] shank collision, tip-into-floor collision, modelled bevel width override, and invalid target refusals', async () => {
+    // (a) Shank collision: compact Ø4 cutting diameter clears 3 mm ledge, but short fluteLengthMm=2 + wide shankDiameterMm=12 collides with wall!
+    const ledgeModel = makeNarrowLedgeModel();
+    const ledgeSetup = makeIdentitySetup(ledgeModel);
+    const ledgeEdge = ledgeModel.edges.find(
+      e => Math.abs(e.bounds.min[2] + 10) < 0.01 && Math.abs(e.bounds.max[2] + 10) < 0.01 &&
+        Math.abs(e.bounds.min[0]) < 0.01 && Math.abs(e.bounds.max[0]) < 0.01,
+    )!;
+    const shankCollide = await generateNativeChamfer({
+      op: makeOp({edgeFaces: [[ledgeEdge.faceIds[0], ledgeEdge.faceIds[1]]], chamferWidthMm: 0.5}),
+      tool: makeTool({diameterMm: 4, fluteLengthMm: 2, shankDiameterMm: 12, tipAngleDeg: 90}),
+      setup: ledgeSetup, model: ledgeModel,
+    });
+    expect(shankCollide.ok).toBe(false);
+    if (!shankCollide.ok) expect(shankCollide.error).toMatch(/collides/i);
+
+    // (b) Tip collision with solid floor below a shallow 0.8 mm step when extraDepthMm = 1.0
+    const sb = createBrepMeshBuilder();
+    sb.addQuad([0, -10, 0], [10, -10, 0], [10, 10, 0], [0, 10, 0]); sb.finishFace(); // Upper top z=0
+    sb.addQuad([10, -10, -0.8], [10, 10, -0.8], [10, 10, 0], [10, -10, 0]); sb.finishFace(); // Step wall x=10
+    sb.addQuad([10, -10, -0.8], [20, -10, -0.8], [20, 10, -0.8], [10, 10, -0.8]); sb.finishFace(); // Lower floor z=-0.8
+    sb.addQuad([0, -10, -10], [0, 10, -10], [20, 10, -10], [20, -10, -10]); sb.finishFace();
+    sb.addQuad([0, 10, -10], [0, -10, -10], [0, -10, 0], [0, 10, 0]); sb.finishFace();
+    sb.addQuad([20, -10, -10], [20, 10, -10], [20, 10, -0.8], [20, -10, -0.8]); sb.finishFace();
+    sb.addQuad([0, -10, -10], [20, -10, -10], [20, -10, -0.8], [0, -10, -0.8]);
+    sb.addQuad([0, -10, -0.8], [10, -10, -0.8], [10, -10, 0], [0, -10, 0]); sb.finishFace();
+    sb.addQuad([20, 10, -10], [0, 10, -10], [0, 10, -0.8], [20, 10, -0.8]);
+    sb.addQuad([10, 10, -0.8], [0, 10, -0.8], [0, 10, 0], [10, 10, 0]); sb.finishFace();
+    const stepModel = sb.build('shallow-step.step');
+    const stepSetup = makeIdentitySetup(stepModel);
+    const stepEdge = stepModel.edges.find(
+      e => Math.abs(e.bounds.min[0] - 10) < 0.01 && Math.abs(e.bounds.max[0] - 10) < 0.01 &&
+        Math.abs(e.bounds.max[2]) < 0.01 && Math.abs(e.bounds.min[2]) < 0.01,
+    )!;
+    const tipCollide = await generateNativeChamfer({
+      op: makeOp({
+        edgeFaces: [[stepEdge.faceIds[0], stepEdge.faceIds[1]]],
+        chamferWidthMm: 0.5, extraDepthMm: 1.0,
+      }),
+      tool: makeTool({diameterMm: 6, tipAngleDeg: 90}),
+      setup: stepSetup, model: stepModel,
+    });
+    expect(tipCollide.ok).toBe(false);
+    if (!tipCollide.ok) expect(tipCollide.error).toContain('tool tip');
+
+    // (c) Modelled bevel face with explicit wider chamferWidthMm override notes actual model width in message
+    const bevelModel = makeModelledChamferBlock();
+    const bevelSetup = makeIdentitySetup(bevelModel);
+    const bevelFace = bevelModel.faces.find(f => f.planar && f.normal && f.normal[2] > 0.5 && f.normal[2] < 0.9)!;
+    const overrideRes = await generateNativeChamfer({
+      op: makeOp({faceIds: [bevelFace.id], chamferWidthMm: 1.5, extraDepthMm: 0.1}),
+      tool: makeTool({diameterMm: 12, tipAngleDeg: 90}),
+      setup: bevelSetup, model: bevelModel,
+    });
+    expect(overrideRes.ok).toBe(true);
+    if (overrideRes.ok) expect(overrideRes.message).toContain('is 1.000 mm');
+
+    // (d) Validation refusals: empty targets, unknown face, unknown edge, bottom face, pocket floor (no convex edges), vertical/concave edge, curved fillet face
+    const e68 = makeE68BlockModel();
+    const e68Setup = makeIdentitySetup(e68);
+    const tool = makeTool();
+
+    const emptyRes = await generateNativeChamfer({op: makeOp({edgeFaces: [], faceIds: []}), tool, setup: e68Setup, model: e68});
+    expect(emptyRes.ok).toBe(false);
+
+    const badFace = await generateNativeChamfer({op: makeOp({faceIds: [999]}), tool, setup: e68Setup, model: e68});
+    expect(badFace.ok).toBe(false);
+
+    const badEdge = await generateNativeChamfer({op: makeOp({edgeFaces: [[99, 100]]}), tool, setup: e68Setup, model: e68});
+    expect(badEdge.ok).toBe(false);
+
+    const botFace = e68.faces.find(f => f.planar && f.normal && f.normal[2] < -0.95)!;
+    const botRes = await generateNativeChamfer({op: makeOp({faceIds: [botFace.id]}), tool, setup: e68Setup, model: e68});
+    expect(botRes.ok).toBe(false);
+    if (!botRes.ok) expect(botRes.error).toContain('cannot be chamfered');
+
+    const pocketFloor = e68.faces.find(f => f.planar && f.normal && f.normal[2] > 0.95 && Math.abs(f.bounds.max[2] + 8) < 0.05)!;
+    const floorRes = await generateNativeChamfer({op: makeOp({faceIds: [pocketFloor.id]}), tool, setup: e68Setup, model: e68});
+    expect(floorRes.ok).toBe(false);
+    if (!floorRes.ok) expect(floorRes.error).toContain('no convex top edges');
+
+    const vertEdge = e68.edges.find(e => Math.hypot(e.end[0] - e.start[0], e.end[1] - e.start[1]) < 0.01 && Math.abs(e.end[2] - e.start[2]) > 1)!;
+    const vertRes = await generateNativeChamfer({
+      op: makeOp({edgeFaces: [[vertEdge.faceIds[0], vertEdge.faceIds[1]]]}),
+      tool, setup: e68Setup, model: e68,
+    });
+    expect(vertRes.ok).toBe(false);
+
+    const concaveEdge = e68.edges.find(e => Math.abs(e.bounds.max[2] + 8) < 0.05 && Math.abs(e.bounds.min[2] + 8) < 0.05)!;
+    const concRes = await generateNativeChamfer({
+      op: makeOp({edgeFaces: [[concaveEdge.faceIds[0], concaveEdge.faceIds[1]]]}),
+      tool, setup: e68Setup, model: e68,
+    });
+    expect(concRes.ok).toBe(false);
+
+    // Varying-slope curved fillet face (quarter-round radius 2 mm) rejected by analyzeChamferFace
+    const filB = createBrepMeshBuilder();
+    const FN = 12;
+    for (let i = 0; i < FN; i++) {
+      const a0 = (Math.PI / 2 * i) / FN, a1 = (Math.PI / 2 * (i + 1)) / FN;
+      const x0 = 2 * Math.sin(a0), z0 = -2 + 2 * Math.cos(a0);
+      const x1 = 2 * Math.sin(a1), z1 = -2 + 2 * Math.cos(a1);
+      filB.addQuad([x0, -5, z0], [x1, -5, z1], [x1, 5, z1], [x0, 5, z0]);
+    }
+    filB.finishFace();
+    const filModel = filB.build('fillet.step');
+    const filRes = await generateNativeChamfer({
+      op: makeOp({faceIds: [1], chamferWidthMm: undefined}),
+      tool, setup: makeIdentitySetup(filModel), model: filModel,
+    });
+    expect(filRes.ok).toBe(false);
+    if (!filRes.ok) expect(filRes.error).toContain('cannot be chamfered');
+
+    // Open-sheet planar bevel and open-sheet top+wall (empty mesh slices) exercise detectSolidSide fallbacks 1 & 2
+    const openB2 = createBrepMeshBuilder();
+    openB2.addQuad([0, -10, 0], [10, -10, 0], [10, 10, 0], [0, 10, 0]); openB2.finishFace(); // top z=0
+    openB2.addQuad([11, -10, -1], [11, 10, -1], [10, 10, 0], [10, -10, 0]); openB2.finishFace(); // 45° bevel (+X, +Z)
+    openB2.addQuad([11, -10, -5], [11, 10, -5], [11, 10, -1], [11, -10, -1]); openB2.finishFace(); // vertical wall +X
+    const openBevelModel = openB2.build('open-bevel.step');
+    const openBevelSetup = makeIdentitySetup(openBevelModel);
+    const openBevelRes = await generateNativeChamfer({
+      op: makeOp({faceIds: [2], chamferWidthMm: undefined, extraDepthMm: 0.1}),
+      tool, setup: openBevelSetup, model: openBevelModel,
+    });
+    expect(openBevelRes.ok).toBe(true);
+
+    const openWallB = createBrepMeshBuilder();
+    openWallB.addQuad([0, -10, 0], [10, -10, 0], [10, 10, 0], [0, 10, 0]); openWallB.finishFace(); // top z=0
+    openWallB.addQuad([10, -10, -5], [10, 10, -5], [10, 10, 0], [10, -10, 0]); openWallB.finishFace(); // vertical wall +X
+    const openWallModel = openWallB.build('open-wall.step');
+    const openWallSetup = makeIdentitySetup(openWallModel);
+    const openWallEdge = openWallModel.edges.find(e => e.faceIds.length == 2)!;
+    const openWallRes = await generateNativeChamfer({
+      op: makeOp({edgeFaces: [[openWallEdge.faceIds[0], openWallEdge.faceIds[1]]], chamferWidthMm: 0.5, extraDepthMm: 0.1}),
+      tool, setup: openWallSetup, model: openWallModel,
+    });
+    expect(openWallRes.ok).toBe(true);
+  });
 });

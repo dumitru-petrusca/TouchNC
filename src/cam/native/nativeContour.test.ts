@@ -35,6 +35,8 @@ import {
   overhangShadowCrossSection, unionCrossSections,
 } from './nativeCamCommon';
 import {generateNativeContour} from './nativeContour';
+import {NativeIpw} from './nativeIpw';
+import type {StartSolidMesh} from './nativeStartSolid';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const occtImportJs = require('occt-import-js');
@@ -762,5 +764,425 @@ describe('nativeContour ([R115], [R116], [R132], [R159])', () => {
     cut.delete();
     // eslint-disable-next-line no-console
     console.log(`[Body.STEP contour] time=${ms.toFixed(1)}ms moves=${res.moves} cycle=${res.cycleTime} gougeArea=${gougeArea.toFixed(4)}mm² maxR=${maxR.toFixed(3)}`);
+  });
+
+  test('[R159] IPW air-Z skip skips already-cleared upper levels for loop, open, and tube-stock passes while preserving finalZ and restMachining:false', async () => {
+    const wasm = await loadManifold();
+    const model = makeBox(40, 30, 12);
+    const {setup, stockBox} = setupFromModel(model);
+    const tool = flatTool(6);
+
+    // (a) Loop pass with box stock: pre-clear Z >= -4.5 in IPW -> Z-3 skipped, Z-6/-9/-12 kept!
+    const ipwBox = new NativeIpw(wasm, stockBox.top);
+    try {
+      ipwBox.addCleared(-4.5, 5, crossSectionFromPolys(wasm, [[[-50, -50], [50, -50], [50, 50], [-50, 50]]], 'Positive'));
+      const res = await generateOk({
+        op: contourOp({stepdownMm: 3, depthMm: 12}), tool, setup, model, ipw: ipwBox,
+      });
+      const {gm, errors} = runAndValidate(setup, stockBox, tool, res);
+      expect(errors).toEqual([]);
+      expect(cutLevels(gm, stockBox.top)).toEqual([-6, -9, -12]);
+
+      // restMachining: false disables air-Z skip and keeps Z-3
+      const noRest = await generateOk({
+        op: contourOp({stepdownMm: 3, depthMm: 12, restMachining: false}), tool, setup, model, ipw: ipwBox,
+      });
+      const nr = runAndValidate(setup, stockBox, tool, noRest);
+      expect(nr.errors).toEqual([]);
+      expect(cutLevels(nr.gm, stockBox.top)).toEqual([-3, -6, -9, -12]);
+
+      // Even if IPW clears all the way down to Z-15, finalZ (-12) is never skipped!
+      ipwBox.addCleared(-15, 5, crossSectionFromPolys(wasm, [[[-50, -50], [50, -50], [50, 50], [-50, 50]]], 'Positive'));
+      const finOnly = await generateOk({
+        op: contourOp({stepdownMm: 3, depthMm: 12}), tool, setup, model, ipw: ipwBox,
+      });
+      expect(cutLevels(runAndValidate(setup, stockBox, tool, finOnly).gm, stockBox.top)).toEqual([-12]);
+    } finally {
+      ipwBox.dispose();
+    }
+
+    // (b) Open pass with IPW air-Z skip (exercises stadiumPoly + unionSweepPolys branch with side stock margin)
+    const {setup: openMarginSetup, stockBox: openMarginBox} = setupFromModel(model, {
+      stock: {shape: 'box', mode: 'auto', marginSideMm: 5, marginTopMm: 0, marginBottomMm: 0},
+    });
+    const wall = getWorkFaces(model, openMarginSetup).find(f => f.normal && f.normal[0] > 0.99)!;
+    const ipwOpen = new NativeIpw(wasm, openMarginBox.top);
+    try {
+      ipwOpen.addCleared(-5.5, 5, crossSectionFromPolys(wasm, [[[-50, -50], [50, -50], [50, 50], [-50, 50]]], 'Positive'));
+      const openRes = await generateOk({
+        op: contourOp({faceIds: [wall.id], stepdownMm: 3, depthMm: 12}), tool, setup: openMarginSetup, model, ipw: ipwOpen,
+      });
+      expect(cutLevels(runAndValidate(openMarginSetup, openMarginBox, tool, openRes).gm, openMarginBox.top)).toEqual([-6, -9, -12]);
+    } finally {
+      ipwOpen.dispose();
+    }
+
+    // (c) Tube stock + IPW air-Z skip (exercises tubeBorePoly & round/bore stockAir)
+    const {model: holeModel, wallFaceId} = makeThroughHole(60, 60, 12, 30, 64);
+    const {setup: tubeSetup, stockBox: tubeBox} = setupFromModel(holeModel, {
+      stock: {
+        shape: 'tube', mode: 'fixed', diameterMm: 70, innerDiameterMm: 22, heightMm: 12,
+        marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0,
+      },
+      originXY: 'centre',
+      originZ: 'stock-top',
+    });
+    const ipwTube = new NativeIpw(wasm, tubeBox.top);
+    try {
+      ipwTube.addCleared(-4.5, 5, crossSectionFromPolys(wasm, [[[-50, -50], [50, -50], [50, 50], [-50, 50]]], 'Positive'));
+      const tubeRes = await generateOk({
+        op: contourOp({side: 'inside', faceIds: [wallFaceId], stepdownMm: 3, depthMm: 12}),
+        tool: flatTool(6), setup: tubeSetup, model: holeModel, ipw: ipwTube,
+      });
+      const tv = runAndValidate(tubeSetup, tubeBox, flatTool(6), tubeRes);
+      expect(tv.errors).toEqual([]);
+      expect(cutLevels(tv.gm, tubeBox.top)).toEqual([-6, -9, -12]);
+      // Plunges in open tube bore (Ø22 -> R=11, R-tool=8) and leads in without ramping!
+      expect(tubeRes.message).toMatch(/lead-in/);
+    } finally {
+      ipwTube.dispose();
+    }
+  });
+
+  test('[R210] [R211] startSolid anchors Z levels to depthRef, prunes air levels above solid, and lowers plunge clearance', async () => {
+    // 40 x 30 x 10 boss on top of stock box with +6 mm top margin; startSolid only rises to Z=-4 (4 mm below stock top)
+    const model = makeBox(40, 30, 10);
+    const {setup, stockBox} = setupFromModel(model, {
+      stock: {shape: 'box', mode: 'auto', marginSideMm: 4, marginTopMm: 6, marginBottomMm: 0},
+      originZ: 'stock-top',
+    });
+    // In stock-top origin, stockTop=0, modelTop=-6, modelBottom=-16.
+    // Build a StartSolidMesh box covering [-24..24] x [-19..19] x [-16..-8] (below modelTop=-6!)
+    const solidModel = makeBox(48, 38, 8); // z in [-8..0]; shift down by -8 -> [-16..-8]
+    const rawPos = solidModel.parts[0].positions;
+    const vert = new Float32Array(rawPos.length);
+    for (let i = 0; i < rawPos.length; i += 3) {
+      vert[i] = rawPos[i];
+      vert[i + 1] = rawPos[i + 1];
+      vert[i + 2] = rawPos[i + 2] - 8;
+    }
+    const startSolid: StartSolidMesh = {vert, tri: new Uint32Array(solidModel.parts[0].indexBuffer)};
+    const topFace = getWorkFaces(model, setup).find(f => f.planar && f.normal && f.normal[2] > 0.95)!;
+    const tool = flatTool(6);
+
+    const res = await generateOk({
+      op: contourOp({faceIds: [topFace.id], depthMm: 10, stepdownMm: 2}),
+      tool, setup, model, startSolid,
+    });
+    // Validate against the startSolid's top Z (-8) since [R211] intentionally rapids to 2 mm above startSolid (-6)
+    const {gm, errors} = runAndValidate(setup, {...stockBox, top: -8}, tool, res);
+    expect(errors).toEqual([]);
+    expect(gm.badArcs).toEqual([]);
+    // Model top is Z=-6, depth=10 -> finalZ=-16, stepdown=2 anchored at -6 -> -8,-10,-12,-14,-16,
+    // and startSolid top is -8, so levels >= -8 are pruned -> -10, -12, -14, -16!
+    expect(cutLevels(gm, stockBox.top)).toEqual([-10, -12, -14, -16]);
+    // Entry rapid clearance drops well below stockTop=0 (per [R211] startSolid clearance)
+    expect(res.gcodeLines.some(l => /^G0 Z-/.test(l))).toBe(true);
+  });
+
+  test('[R115] cylindrical walls (full hole/boss + partial arc), multi-circle bayonet recess snapping, and cylinder stock', async () => {
+    // (a) Full cylindrical boss wall face targeted directly + cylinder stock
+    const cb = new BrepMeshBuilder();
+    const N = 64;
+    const r = 12;
+    const top: Array<[V3, V3, V3]> = [], bot: Array<[V3, V3, V3]> = [], wall: Array<[V3, V3, V3]> = [];
+    for (let i = 0; i < N; i++) {
+      const t0 = ringPt(r, i, N, 0), t1 = ringPt(r, i + 1, N, 0);
+      const b0 = ringPt(r, i, N, -10), b1 = ringPt(r, i + 1, N, -10);
+      top.push([[0, 0, 0], t0, t1]);
+      bot.push([[0, 0, -10], b1, b0]);
+      wall.push([b0, b1, t1], [b0, t1, t0]);
+    }
+    cb.addFace(top);
+    cb.addFace(bot);
+    const bossWallId = cb.addFace(wall);
+    const cylModel = cb.build('cyl-boss');
+    const {setup: cylSetup, stockBox: cylBox} = setupFromModel(cylModel, {
+      stock: {shape: 'cylinder', mode: 'fixed', diameterMm: 30, heightMm: 10, marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0},
+      originXY: 'centre', originZ: 'stock-top',
+    });
+    const tool = flatTool(6);
+    const bossRes = await generateOk({
+      op: contourOp({side: 'outside', faceIds: [bossWallId], stepdownMm: 5}),
+      tool, setup: cylSetup, model: cylModel,
+    });
+    const bv = runAndValidate(cylSetup, cylBox, tool, bossRes);
+    expect(bv.errors).toEqual([]);
+    expect(cutLevels(bv.gm, cylBox.top)).toEqual([-5, -10]);
+    for (const rad of arcRadii(bossRes.gcodeLines)) expect(rad).toBeCloseTo(15, 2);
+
+    // (b) Partial cylindrical wall (D-shape 180° curved wall as open pass)
+    const db = new BrepMeshBuilder();
+    const M = 32;
+    const arcTop: V3[] = Array.from({length: M + 1}, (_, i) => {
+      const a = -Math.PI / 2 + (Math.PI * i) / M;
+      return [10 + 8 * Math.cos(a), 8 * Math.sin(a), 0];
+    });
+    const arcBot: V3[] = arcTop.map(([x, y]) => [x, y, -8]);
+    const dTopTris: Array<[V3, V3, V3]> = [[[0, -8, 0], arcTop[0], arcTop[M]], [[0, -8, 0], arcTop[M], [0, 8, 0]]];
+    const dBotTris: Array<[V3, V3, V3]> = [[[0, -8, -8], arcBot[M], arcBot[0]], [[0, -8, -8], [0, 8, -8], arcBot[M]]];
+    const dArcWall: Array<[V3, V3, V3]> = [];
+    for (let i = 0; i < M; i++) {
+      dTopTris.push([[10, 0, 0], arcTop[i], arcTop[i + 1]]);
+      dBotTris.push([[10, 0, -8], arcBot[i + 1], arcBot[i]]);
+      dArcWall.push([arcBot[i], arcBot[i + 1], arcTop[i + 1]], [arcBot[i], arcTop[i + 1], arcTop[i]]);
+    }
+    db.addFace(dTopTris);
+    db.addFace(dBotTris);
+    const arcWallId = db.addFace(dArcWall);
+    db.addQuad([0, -8, -8], arcBot[0], arcTop[0], [0, -8, 0]);
+    db.addQuad(arcBot[M], [0, 8, -8], [0, 8, 0], arcTop[M]);
+    db.addQuad([0, 8, -8], [0, -8, -8], [0, -8, 0], [0, 8, 0]);
+    const dModel = db.build('d-partial-wall');
+    const {setup: dSetup, stockBox: dBox} = setupFromModel(dModel);
+    const partialRes = await generateOk({
+      op: contourOp({side: 'outside', faceIds: [arcWallId], stepdownMm: 4}),
+      tool, setup: dSetup, model: dModel,
+    });
+    const pv = runAndValidate(dSetup, dBox, tool, partialRes);
+    expect(pv.errors).toEqual([]);
+    expect(partialRes.message).toMatch(/1 open path/);
+
+    // Selecting the D-shape's open semicircular top edge (between planar top and cylindrical wall) exercises airLeftBySlices!
+    const dArcTopEdge = getWorkEdges(dModel, dSetup).find(
+      e => e.faceIds.includes(arcWallId) && Math.abs(e.bounds.max[2]) < 0.01 && Math.abs(e.bounds.min[2]) < 0.01,
+    )!;
+    expect(dArcTopEdge).toBeDefined();
+    const arcEdgeRes = await generateOk({
+      op: contourOp({edgeFaces: [[dArcTopEdge.faceIds[0], dArcTopEdge.faceIds[1]]], depthMm: 4, stepdownMm: 4}),
+      tool, setup: dSetup, model: dModel,
+    });
+    expect(runAndValidate(dSetup, dBox, tool, arcEdgeRes).errors).toEqual([]);
+
+    // (c) Double-lobe boss (outside) and pocket (inside): exercises snapRingToCircles, circleJunction, fitStretch, cleanRing!
+    const lb = new BrepMeshBuilder();
+    const Rl = 12, cx0 = 7;
+    const yInt = Math.sqrt(Rl * Rl - cx0 * cx0); // ~9.747
+    const aL0 = Math.atan2(yInt, cx0), aL1 = 2 * Math.PI - aL0;
+    const aR0 = Math.atan2(-yInt, -cx0), aR1 = Math.atan2(yInt, -cx0);
+    const K = 32;
+    const lLoop: [number, number][] = [];
+    for (let i = 0; i < K; i++) {
+      const a = aL0 + ((aL1 - aL0) * i) / K;
+      lLoop.push([-cx0 + Rl * Math.cos(a), Rl * Math.sin(a)]);
+    }
+    let swR = aR1 - aR0;
+    if (swR < 0) swR += 2 * Math.PI;
+    for (let i = 0; i < K; i++) {
+      const a = aR0 + (swR * i) / K;
+      lLoop.push([cx0 + Rl * Math.cos(a), Rl * Math.sin(a)]);
+    }
+    const P = lLoop.length;
+    const projBoxPt = (x: number, y: number, z: number): V3 => {
+      const t = Math.min(Math.abs(x) > 1e-9 ? 30 / Math.abs(x) : 1e9, Math.abs(y) > 1e-9 ? 22 / Math.abs(y) : 1e9);
+      return [t * x, t * y, z];
+    };
+    const lTop: Array<[V3, V3, V3]> = [], lFloor: Array<[V3, V3, V3]> = [];
+    const lWall1: Array<[V3, V3, V3]> = [], lWall2: Array<[V3, V3, V3]> = [];
+    for (let i = 0; i < P; i++) {
+      const j = (i + 1) % P;
+      const p0: V3 = [lLoop[i][0], lLoop[i][1], 0], p1: V3 = [lLoop[j][0], lLoop[j][1], 0];
+      const f0: V3 = [lLoop[i][0], lLoop[i][1], -6], f1: V3 = [lLoop[j][0], lLoop[j][1], -6];
+      const o0 = projBoxPt(lLoop[i][0], lLoop[i][1], 0), o1 = projBoxPt(lLoop[j][0], lLoop[j][1], 0);
+      lTop.push([p0, o0, o1], [p0, o1, p1]);
+      lFloor.push([[0, 0, -6], f0, f1]);
+      const wTris: Array<[V3, V3, V3]> = [[f0, p0, p1], [f0, p1, f1]];
+      if (i < K) lWall1.push(...wTris);
+      else lWall2.push(...wTris);
+    }
+    lb.addFace(lTop);
+    addBlockSides(lb, 30, 22, -12, 0);
+    const lobeFloorId = lb.addFace(lFloor);
+    lb.addFace(lWall1);
+    lb.addFace(lWall2);
+    const lobeModel = lb.build('double-lobe-pocket');
+    const {setup: lobeSetup, stockBox: lobeBox} = setupFromModel(lobeModel);
+    const lobeRes = await generateOk({
+      op: contourOp({side: 'inside', faceIds: [lobeFloorId], stepdownMm: 6}),
+      tool: flatTool(6), setup: lobeSetup, model: lobeModel,
+    });
+    const lv = runAndValidate(lobeSetup, lobeBox, flatTool(6), lobeRes);
+    expect(lv.errors).toEqual([]);
+    expect(lv.gm.badArcs).toEqual([]);
+    // Snapped arcs have exact offset radius 12 - 3 = 9 mm!
+    expect(arcRadii(lobeRes.gcodeLines).some(rad => Math.abs(rad - 9) < 0.05)).toBe(true);
+
+    // Double-lobe BOSS (outside contour): two offset circles (R=15) intersect directly -> exercises circleJunction!
+    const bb = new BrepMeshBuilder();
+    const bTop: Array<[V3, V3, V3]> = [], bBot: Array<[V3, V3, V3]> = [];
+    const bWall1: Array<[V3, V3, V3]> = [], bWall2: Array<[V3, V3, V3]> = [];
+    for (let i = 0; i < P; i++) {
+      const j = (i + 1) % P;
+      const p0: V3 = [lLoop[i][0], lLoop[i][1], 0], p1: V3 = [lLoop[j][0], lLoop[j][1], 0];
+      const d0: V3 = [lLoop[i][0], lLoop[i][1], -6], d1: V3 = [lLoop[j][0], lLoop[j][1], -6];
+      bTop.push([[0, 0, 0], p0, p1]);
+      bBot.push([[0, 0, -6], d1, d0]);
+      const wTris: Array<[V3, V3, V3]> = [[d0, d1, p1], [d0, p1, p0]];
+      if (i < K) bWall1.push(...wTris);
+      else bWall2.push(...wTris);
+    }
+    bb.addFace(bTop);
+    bb.addFace(bBot);
+    bb.addFace(bWall1);
+    bb.addFace(bWall2);
+    const lobeBossModel = bb.build('double-lobe-boss');
+    const {setup: lbSetup, stockBox: lbBox} = setupFromModel(lobeBossModel);
+    const lbRes = await generateOk({
+      op: contourOp({side: 'outside', stepdownMm: 6}),
+      tool: flatTool(6), setup: lbSetup, model: lobeBossModel,
+    });
+    const lbv = runAndValidate(lbSetup, lbBox, flatTool(6), lbRes);
+    expect(lbv.errors).toEqual([]);
+    expect(lbv.gm.badArcs).toEqual([]);
+    expect(arcRadii(lbRes.gcodeLines).some(rad => Math.abs(rad - 15) < 0.05)).toBe(true);
+  });
+
+  test('[R115] [R132] multi-edge open chains (convex+concave corners, obstacle clipping, zig-zag ramp) and multi-loop keepToolDown links', async () => {
+    const tool = flatTool(6);
+
+    // (a) L-shaped boss (3 conformal 15x15 squares) -> select 4 connected edges around the L-corner (1 concave + 1 convex corner!)
+    const lb = new BrepMeshBuilder();
+    const lPoly: [number, number][] = [[-15, -15], [0, -15], [15, -15], [15, 0], [0, 0], [0, 15], [-15, 15], [-15, 0]];
+    const lTopId = lb.addFace([
+      [[-15, -15, 0], [0, -15, 0], [0, 0, 0]], [[-15, -15, 0], [0, 0, 0], [-15, 0, 0]],
+      [[0, -15, 0], [15, -15, 0], [15, 0, 0]], [[0, -15, 0], [15, 0, 0], [0, 0, 0]],
+      [[-15, 0, 0], [0, 0, 0], [0, 15, 0]], [[-15, 0, 0], [0, 15, 0], [-15, 15, 0]],
+    ]);
+    for (let i = 0; i < lPoly.length; i++) {
+      const a = lPoly[i], b = lPoly[(i + 1) % lPoly.length];
+      lb.addQuad([a[0], a[1], -10], [b[0], b[1], -10], [b[0], b[1], 0], [a[0], a[1], 0]);
+    }
+    lb.addFace([
+      [[-15, -15, -10], [0, 0, -10], [0, -15, -10]], [[-15, -15, -10], [-15, 0, -10], [0, 0, -10]],
+      [[0, -15, -10], [15, 0, -10], [15, -15, -10]], [[0, -15, -10], [0, 0, -10], [15, 0, -10]],
+      [[-15, 0, -10], [0, 15, -10], [0, 0, -10]], [[-15, 0, -10], [-15, 15, -10], [0, 15, -10]],
+    ]);
+    const lModel = lb.build('l-block');
+    const {setup: lSetup, stockBox: lBox} = setupFromModel(lModel);
+    // Pick 4 edges around the concave (0,0) + convex (15,0) corners, omitting the left (-15) & bottom (-15) edges -> open chain!
+    const lEdges = getWorkEdges(lModel, lSetup).filter(e =>
+      e.faceIds.includes(lTopId) && Math.abs(e.bounds.max[2]) < 0.01 &&
+      !(Math.abs(e.bounds.min[0] + 15) < 0.01 && Math.abs(e.bounds.max[0] + 15) < 0.01) &&
+      !(Math.abs(e.bounds.min[1] + 15) < 0.01 && Math.abs(e.bounds.max[1] + 15) < 0.01),
+    );
+    expect(lEdges.length).toBe(4);
+    const openCornerRes = await generateOk({
+      op: contourOp({
+        edgeFaces: lEdges.map(e => [e.faceIds[0], e.faceIds[1]] as [number, number]),
+        depthMm: 6, stepdownMm: 3,
+      }),
+      tool, setup: lSetup, model: lModel,
+    });
+    const ocv = runAndValidate(lSetup, lBox, tool, openCornerRes);
+    expect(ocv.errors).toEqual([]);
+    expect(openCornerRes.message).toMatch(/1 open path/);
+
+    // (b) Open wall inside a rectangular pocket -> cannot extend into air (walls at both ends!), so it zig-zag ramps!
+    const {model: pkModel, wallFaceIds} = makeRectPocket(80, 50, 15, 36, 20, 6);
+    const {setup: pkSetup, stockBox: pkBox} = setupFromModel(pkModel);
+    const openInPocket = await generateOk({
+      op: contourOp({side: 'inside', faceIds: [wallFaceIds[0]], stepdownMm: 3, keepToolDown: false}),
+      tool, setup: pkSetup, model: pkModel,
+    });
+    const opv = runAndValidate(pkSetup, pkBox, tool, openInPocket);
+    expect(opv.errors).toEqual([]);
+    expect(openInPocket.message).toMatch(/ramped/);
+    expect(materialPlunges(opv.gm, pkBox.top, () => false)).toEqual([]);
+
+    // (c) Open edge chain partially blocked by a nearby island (clipPolylineOutside splits it into 2 clear pieces)
+    // Two boxes side-by-side in one mesh: main box [-20..20] x [-10..0] x [-10..0] and island [-2..2] x [2..12] x [-10..0]
+    const cb = new BrepMeshBuilder();
+    cb.addQuad([-20, -10, 0], [20, -10, 0], [20, 0, 0], [-20, 0, 0]);
+    const mainBackWall = cb.addQuad([20, 0, -10], [-20, 0, -10], [-20, 0, 0], [20, 0, 0]);
+    cb.addQuad([-20, -10, -10], [20, -10, -10], [20, -10, 0], [-20, -10, 0]);
+    cb.addQuad([20, -10, -10], [20, 0, -10], [20, 0, 0], [20, -10, 0]);
+    cb.addQuad([-20, 0, -10], [-20, -10, -10], [-20, -10, 0], [-20, 0, 0]);
+    cb.addQuad([-20, 0, -10], [20, 0, -10], [20, -10, -10], [-20, -10, -10]);
+    // Island blocking y in [2..12] across x in [-2..2] (offset wall at y=+3 collides with island!)
+    cb.addQuad([-2, 2, 0], [2, 2, 0], [2, 12, 0], [-2, 12, 0]);
+    cb.addQuad([-2, 12, -10], [2, 12, -10], [2, 2, -10], [-2, 2, -10]);
+    cb.addQuad([-2, 2, -10], [2, 2, -10], [2, 2, 0], [-2, 2, 0]);
+    cb.addQuad([2, 2, -10], [2, 12, -10], [2, 12, 0], [2, 2, 0]);
+    cb.addQuad([2, 12, -10], [-2, 12, -10], [-2, 12, 0], [2, 12, 0]);
+    cb.addQuad([-2, 12, -10], [-2, 2, -10], [-2, 2, 0], [-2, 12, 0]);
+    const clipModel = cb.build('clipped-wall');
+    const {setup: clipSetup, stockBox: clipBox} = setupFromModel(clipModel);
+    const clipRes = await generateOk({
+      op: contourOp({faceIds: [mainBackWall], stepdownMm: 5}),
+      tool, setup: clipSetup, model: clipModel,
+    });
+    const clv = runAndValidate(clipSetup, clipBox, tool, clipRes);
+    expect(clv.errors).toEqual([]);
+    expect(clipRes.message).toMatch(/2 open path/);
+
+    // (d) Two nearby bosses on a plate (exercises multi-loop startPointOf, linkOK, keepToolDown horizontal link!)
+    const tb = new BrepMeshBuilder();
+    const b1Top = tb.addQuad([-14, -6, 0], [-4, -6, 0], [-4, 6, 0], [-14, 6, 0]);
+    tb.addQuad([-14, -6, -6], [-4, -6, -6], [-4, -6, 0], [-14, -6, 0]);
+    tb.addQuad([-4, -6, -6], [-4, 6, -6], [-4, 6, 0], [-4, -6, 0]);
+    tb.addQuad([-4, 6, -6], [-14, 6, -6], [-14, 6, 0], [-4, 6, 0]);
+    tb.addQuad([-14, 6, -6], [-14, -6, -6], [-14, -6, 0], [-14, 6, 0]);
+    const b2Top = tb.addQuad([4, -6, 0], [14, -6, 0], [14, 6, 0], [4, 6, 0]);
+    tb.addQuad([4, -6, -6], [14, -6, -6], [14, -6, 0], [4, -6, 0]);
+    tb.addQuad([14, -6, -6], [14, 6, -6], [14, 6, 0], [14, -6, 0]);
+    tb.addQuad([14, 6, -6], [4, 6, -6], [4, 6, 0], [14, 6, 0]);
+    tb.addQuad([4, 6, -6], [4, -6, -6], [4, -6, 0], [4, 6, 0]);
+    // Base plate z in [-10..-6]
+    tb.addQuad([-20, -12, -6], [20, -12, -6], [20, 12, -6], [-20, 12, -6]);
+    addBlockSides(tb, 20, 12, -10, -6);
+    const twoBossModel = tb.build('two-bosses');
+    const {setup: twoSetup, stockBox: twoBox} = setupFromModel(twoBossModel);
+    const twoRes = await generateOk({
+      op: contourOp({faceIds: [b1Top, b2Top], depthMm: 6, stepdownMm: 3, keepToolDown: true}),
+      tool: flatTool(4), setup: twoSetup, model: twoBossModel,
+    });
+    const twv = runAndValidate(twoSetup, twoBox, flatTool(4), twoRes);
+    expect(twv.errors).toEqual([]);
+    expect(twoRes.message).toMatch(/2 loop\(s\)/);
+
+    // (e) Pocket floor selected with one of its vertical walls + error paths (unmatched edgeFaces, tool too large)
+    const {model: rpModel, floorFaceId: rpFloor, wallFaceIds: rpWalls} = makeRectPocket(60, 40, 15, 20, 12, 6);
+    const {setup: rpSetup, stockBox: rpBox} = setupFromModel(rpModel);
+    const fwRes = await generateOk({
+      op: contourOp({side: 'inside', faceIds: [rpFloor, rpWalls[0]], depthMm: 6, stepdownMm: 3}),
+      tool: flatTool(4), setup: rpSetup, model: rpModel,
+    });
+    expect(runAndValidate(rpSetup, rpBox, flatTool(4), fwRes).errors).toEqual([]);
+
+    const badEdges = await generateNativeContour({
+      op: contourOp({edgeFaces: [[99, 100]]}), tool: flatTool(4), setup: rpSetup, model: rpModel,
+    });
+    expect(badEdges.ok).toBe(false);
+
+    const tooBig = await generateNativeContour({
+      op: contourOp({side: 'inside', faceIds: [rpFloor]}), tool: flatTool(20), setup: rpSetup, model: rpModel,
+    });
+    expect(tooBig.ok).toBe(false);
+    if (!tooBig.ok) expect(tooBig.error).toMatch(/does not fit/);
+
+    // (f) Chamfered-bottom pocket floor (floor -> 45° bevel -> rising vertical wall) exercises 2-hop findRisingOuterWallTop!
+    const chb = new BrepMeshBuilder();
+    chb.addFace(frameTris(30, 20, 12, 8, 0));
+    addBlockSides(chb, 30, 20, -12, 0);
+    // Rising vertical walls from z=-5 to z=0 at ±12 x ±8
+    chb.addQuad([-12, -8, -5], [-12, -8, 0], [12, -8, 0], [12, -8, -5]);
+    chb.addQuad([12, -8, -5], [12, -8, 0], [12, 8, 0], [12, 8, -5]);
+    chb.addQuad([12, 8, -5], [12, 8, 0], [-12, 8, 0], [-12, 8, -5]);
+    chb.addQuad([-12, 8, -5], [-12, 8, 0], [-12, -8, 0], [-12, -8, -5]);
+    // 45° bevels from z=-6 (±11 x ±7) up to z=-5 (±12 x ±8)
+    chb.addQuad([-11, -7, -6], [-12, -8, -5], [12, -8, -5], [11, -7, -6]);
+    chb.addQuad([11, -7, -6], [12, -8, -5], [12, 8, -5], [11, 7, -6]);
+    chb.addQuad([11, 7, -6], [12, 8, -5], [-12, 8, -5], [-11, 7, -6]);
+    chb.addQuad([-11, 7, -6], [-12, 8, -5], [-12, -8, -5], [-11, -7, -6]);
+    const chFloorId = chb.addQuad([-11, -7, -6], [11, -7, -6], [11, 7, -6], [-11, 7, -6]);
+    const chModel = chb.build('beveled-pocket');
+    const {setup: chSetup, stockBox: chBox} = setupFromModel(chModel);
+    const chRes = await generateOk({
+      op: contourOp({side: 'inside', faceIds: [chFloorId], stepdownMm: 3}),
+      tool: flatTool(4), setup: chSetup, model: chModel,
+    });
+    const chv = runAndValidate(chSetup, chBox, flatTool(4), chRes);
+    expect(chv.errors).toEqual([]);
+    expect(cutLevels(chv.gm, chBox.top)).toEqual([-3, -6]);
   });
 });

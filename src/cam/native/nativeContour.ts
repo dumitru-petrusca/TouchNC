@@ -1617,8 +1617,8 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
       const marked = markLoops(crossSectionToPolys(tg.region), aRings, tg.side == 'outside', rOff, toolDia);
       aRings.rings.forEach((ring, i) => {
         if (!marked[i]) return;
-        if (polylineLength(ring, true) < MIN_LOOP_LENGTH || Math.abs(polyArea(ring)) < 1e-4) return;
         const len = polylineLength(ring, true);
+        if (len < MIN_LOOP_LENGTH || Math.abs(polyArea(ring)) < 1e-4) return;
         const bb = ringBBox(ring);
         const dup = loopPasses.some(lp => Math.abs(polylineLength(lp.ring, true) - len) < 1e-3
           && Math.abs(lp.bb.minX - bb.minX) < 1e-3 && Math.abs(lp.bb.minY - bb.minY) < 1e-3
