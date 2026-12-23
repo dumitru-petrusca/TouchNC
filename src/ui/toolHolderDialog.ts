@@ -1055,7 +1055,16 @@ class ToolHolderDialog {
       value: String(this.selectedSegIdx),
       onSelect: val => this.selectSegment(Number(val)),
     });
-    children.push(pillsRow);
+    // Segment actions ([R291]) as icon buttons right after the pills
+    const segIcon = (i: Icon) => svgIcon(i, '1.25em', '1.25em');
+    const addBtn = button('tool-holder-add-segment', segIcon(Icon.plus), 'Add a segment below the nose segment',
+        () => this.addSegment(), '', segIconBtnClass);
+    addBtn.disabled = locked;
+    const rmBtn = button('tool-holder-remove-segment', segIcon(Icon.trash),
+        'Remove the selected segment; the segment below grows up to fill its place', () => this.removeSegment(),
+        '', segIconBtnClass);
+    rmBtn.disabled = locked || draft.body.length <= 1;
+    children.push(panel('', segRowClass, [pillsRow, addBtn, rmBtn]));
 
     // 3. Selected segment: bottom distance from the flange face, diameters, finish ([R290])
     if (bodyCount > 0) {
@@ -1116,15 +1125,6 @@ class ToolHolderDialog {
         },
       });
       children.push(selectRow('Finish', finSel));
-
-      // 4. Segment actions ([R291])
-      const addBtn = button('tool-holder-add-segment', '+ Add', 'Add a segment below the nose segment',
-          () => this.addSegment());
-      addBtn.disabled = locked;
-      const rmBtn = button('tool-holder-remove-segment', 'Remove',
-          'Remove the selected segment; the segment below grows up to fill its place', () => this.removeSegment());
-      rmBtn.disabled = locked || draft.body.length <= 1;
-      children.push(panel('', actionPairClass, [addBtn, rmBtn]));
     }
 
     this.inspectorEl.replaceChildren(...children);
@@ -1521,29 +1521,32 @@ cssClass("toolHoldersSide .numFieldInline:hover:not(:disabled), "
   background: var(--menu-hover);
 `)
 
-const actionPairClass = cssClass("toolHoldersActionPair", css`
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+const segRowClass = cssClass("toolHoldersSegRow", css`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
 `)
 
-cssClass("toolHoldersActionPair .btn", css`
-  width: 100%;
-  height: var(--ctrl-sm);
-  padding: 0 12px;
-  font-size: var(--text-small);
-  font-weight: 600;
-  white-space: nowrap;
+const segPillsClass = cssClass("toolHoldersSegPills", css`
+  gap: 6px;
+  flex-wrap: wrap;
 `)
 
-const segPillsClass = cssClass("toolHoldersSegPills", css`
-  gap: 5px;
+const segIconBtnClass = cssClass("toolHoldersSegIconBtn", css`
+  width: var(--ctrl-md);
+  height: var(--ctrl-md);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 `)
 
 cssClass("toolHoldersSegPills .segPillBtn", css`
-  min-width: 30px;
-  height: 28px;
-  padding: 0 9px;
+  min-width: var(--ctrl-md);
+  height: var(--ctrl-md);
+  padding: 0 12px;
+  font-size: var(--text-md);
   border-radius: var(--radius-sm);
   border: 1px solid var(--card-border);
   background: var(--menu-bg);
