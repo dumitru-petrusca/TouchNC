@@ -752,7 +752,7 @@ class ToolHolderDialog {
   /** Imports a photo accepted by {@link receivePhonePhoto} through the [R269] path. */
   acceptPhonePhoto(photo: PhonePhoto) {
     const panelOpen = this.phonePanel.style.display != 'none';
-    if (panelOpen) this.phoneStatus.textContent = 'Photo received \u2014 recognizing\u2026';
+    if (panelOpen) this.phoneStatus.textContent = 'Recognizing\u2026';
     void this.importFromPhoto(phonePhotoToFile(photo)).finally(() => {
       if (panelOpen) this.closePhonePanel();
     });
@@ -1324,6 +1324,11 @@ const phoneHintClass = cssClass("toolHoldersPhoneHint", css`
 const phoneLinksClass = cssClass("toolHoldersPhoneLinks", css`
   display: flex;
   gap: 8px;
+`)
+
+cssClass("toolHoldersPhoneLinks .btn", css`
+  min-width: 160px;
+  padding: 0 24px;
 `)
 
 const phoneStatusClass = cssClass("toolHoldersPhoneStatus", css`

@@ -256,7 +256,7 @@
   [M67], and one plain `Cancel` button (`#tool-holder-phone-cancel`) that hides the panel (the
   receiver keeps running) and is disabled once recognition of a received photo has started. Tapping
   `Phone` again, `Cancel`, closing [U89] or a received photo's import ending hides the panel. Each accepted photo becomes a `File` imported exactly as [R269];
-  the panel, if shown, reads `Photo received — recognizing…`. `Phone` requires a Gemini API key
+  the panel, if shown, reads `Recognizing…`. `Phone` requires a Gemini API key
   like `Photo` ([M66]) and is disabled while {ProgramLocked} ([R61.1]) or a photo import is in
   flight.
   Timing: closing [U89] or {ProgramLocked} hides the panel but keeps the receiver ([R289]).
@@ -269,7 +269,7 @@
     5 QR code for `http://Petrus-Mac.local:8765/c/<32 hex>`, the line
     `http://192.168.1.23:8765/c/<32 hex>`, `Waiting for photo…` and `Cancel`;
     the iPhone camera opens the page, `Take photo` uploads a JPEG, and TouchNC shows
-    `Photo received — recognizing…`, hides the panel and opens the recognized custom holder as in
+    `Recognizing…`, hides the panel and opens the recognized custom holder as in
     [E229]. Tapping `Phone` twice shows and hides the panel.
   - [E253] ([R285]): in a browser (no Electron bridge) [U89] shows `Photo` and `+ New` only; in
     Electron, `Phone` is disabled while the machine is in `Run`, and entering `Run` with the panel

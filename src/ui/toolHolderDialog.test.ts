@@ -578,7 +578,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
       // a photo arrives: accepted, the regular import runs with a File
       const finish = pendingExtract();
       expect(await photoCb!(JPEG)).toEqual({ok: true});
-      expect(phoneStatus()).toBe('Photo received \u2014 recognizing\u2026');
+      expect(phoneStatus()).toBe('Recognizing\u2026');
       await flush();
       const file = (preparePhotoForGemini as jest.Mock).mock.calls[0][0] as File;
       expect(file).toBeInstanceOf(File);
