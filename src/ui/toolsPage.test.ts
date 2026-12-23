@@ -83,8 +83,9 @@ const row = (n: number) => list().children[n - 1] as HTMLElement;
 const measureBtn = () => document.getElementById('tools-measure') as HTMLButtonElement;
 const clearBtn = () => side().querySelector('button[title^="Empty T"]') as HTMLButtonElement;
 const settingBtn = (name: string) => side().querySelector(`button[title="${name}"]`) as HTMLButtonElement;
+const settingVal = (name: string) => settingBtn(name).querySelector('.numFieldInlineValue')!.textContent;
 const methodSelect = () => side().querySelector('select') as HTMLSelectElement;
-const sideLabels = () => [...side().querySelectorAll('.toolsLabel')].map(e => e.textContent);
+const sideLabels = () => [...side().querySelectorAll('.toolsSelectLabel, .numFieldInlineLabel')].map(e => e.textContent);
 
 /** Loads tool n as the controller would report it (via $G). */
 const reportTool = (n: number) => processModal(`[GC:G0 G54 G17 ${currentModal.units} G90 G94 M5 M9 T${n} F0 S0]`);
@@ -429,8 +430,8 @@ describe('Tools page', () => {
       expect(methodSelect().value).toBe('probe');
       expect([...methodSelect().options].map(o => o.textContent)).toEqual(['Probe', 'Manual']);
       expect(sideLabels()).toEqual(['Method', 'Plate thickness', 'Probe feed', 'Max travel', 'Retract']);
-      expect(settingBtn(PROBE_OFFSET).textContent).toBe('0.00');
-      expect(settingBtn(PROBE_FEED).textContent).toBe('0');
+      expect(settingVal(PROBE_OFFSET)).toBe('0.00');
+      expect(settingVal(PROBE_FEED)).toBe('0');
     });
 
     test('if the probe mode cannot be read yet, probing is assumed', () => {
@@ -458,17 +459,17 @@ describe('Tools page', () => {
 
       test('show the probe settings (feed as a whole number)', () => {
         build();
-        expect(settingBtn(PROBE_OFFSET).textContent).toBe('0.00');
-        expect(settingBtn(PROBE_FEED).textContent).toBe('100');
-        expect(settingBtn(PROBE_MAX_TRAVEL).textContent).toBe('1000.00');
-        expect(settingBtn(PROBE_RETRACT).textContent).toBe('10.00');
+        expect(settingVal(PROBE_OFFSET)).toBe('0.00');
+        expect(settingVal(PROBE_FEED)).toBe('100');
+        expect(settingVal(PROBE_MAX_TRAVEL)).toBe('1000.00');
+        expect(settingVal(PROBE_RETRACT)).toBe('10.00');
       });
 
       test('in inches', () => {
         processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T1 F0 S0]');
         build();
-        expect(settingBtn(PROBE_FEED).textContent).toBe('4');
-        expect(settingBtn(PROBE_RETRACT).textContent).toBe('0.394');
+        expect(settingVal(PROBE_FEED)).toBe('4');
+        expect(settingVal(PROBE_RETRACT)).toBe('0.394');
       });
 
       test('switching to manual saves the preference and hides the probe-only settings', () => {
@@ -496,7 +497,7 @@ describe('Tools page', () => {
         set('12.7');
         expect(preferences.floatSetting(PROBE_OFFSET).getValue()).toBe(12.7);
         expect(writeFile).toHaveBeenCalledTimes(1);
-        expect(settingBtn(PROBE_OFFSET).textContent).toBe('12.70');
+        expect(settingVal(PROBE_OFFSET)).toBe('12.70');
       });
 
       test('values entered in inches are kept in mm', () => {
@@ -507,7 +508,7 @@ describe('Tools page', () => {
         expect(get()).toBe('0.394');
         set('0.5');
         expect(preferences.floatSetting(PROBE_RETRACT).getValue()).toBeCloseTo(12.7);
-        expect(settingBtn(PROBE_RETRACT).textContent).toBe('0.500');
+        expect(settingVal(PROBE_RETRACT)).toBe('0.500');
       });
 
       test('negative or invalid values are ignored', () => {
@@ -527,9 +528,13 @@ describe('Tools page', () => {
     test('[E60] [R122] Geometry sub-tab edits structured parameters, auto-generates firmware name while preserving Z offset, and displays structured properties only', async () => {
       reportTool(2);
       build();
-      expect(document.getElementById('tools-tab-measure')!.classList.contains('toolsSubTabActive')).toBe(true);
+      expect(document.getElementById('tools-tab-measure')!.classList.contains('btnOn')).toBe(true);
+      expect(document.getElementById('tools-tab-measure')!.getAttribute('aria-pressed')).toBe('true');
+      expect(document.getElementById('tools-tab-geometry')!.getAttribute('aria-pressed')).toBe('false');
       document.getElementById('tools-tab-geometry')!.click();
-      expect(document.getElementById('tools-tab-geometry')!.classList.contains('toolsSubTabActive')).toBe(true);
+      expect(document.getElementById('tools-tab-geometry')!.classList.contains('btnOn')).toBe(true);
+      expect(document.getElementById('tools-tab-geometry')!.getAttribute('aria-pressed')).toBe('true');
+      expect(document.getElementById('tools-tab-measure')!.getAttribute('aria-pressed')).toBe('false');
 
       const typeSel = document.getElementById('tool-type') as HTMLSelectElement;
       typeSel.value = 'WOODRUFF';
@@ -608,7 +613,7 @@ describe('Tools page', () => {
       expect(tools[2]).toMatchObject({offset: -3.1, stickoutMm: 25, holderId: 'er16'});
       expect(sent()).toEqual([]);
       expect(writeFile).toHaveBeenCalledWith(TOOLS_FILE_NAME, expect.stringContaining('"holderId": "er16"'));
-      expect(document.getElementById('tool-stickout')!.textContent).toBe('25.00');
+      expect(document.getElementById('tool-stickout')!.querySelector('.numFieldInlineValue')!.textContent).toBe('25.00');
     });
 
     test('[U89] [R258] [R259] Tool holder manager dialog supports segment picking, CAT40 mount toggle, live segment editing, add/remove, scroll preservation, and ProgramLocked', async () => {
@@ -914,13 +919,14 @@ describe('Tools page', () => {
       closeModal('');
     });
 
-    test('uses theme-aware CSS variables for active sub-tabs and holder preview box', () => {
+    test('uses theme-aware CSS variables for segmented sub-tabs, inline cards, and holder preview box', () => {
       const {registerClasses} = require('./commonStyles');
       registerClasses();
       const cssText = document.getElementById('touchnc-styles')!.textContent!;
       expect(cssText).not.toContain('--btn-on-fg');
-      expect(cssText).toContain('.toolsSubTabActive {');
-      expect(cssText).toContain('color: var(--btn-text);');
+      expect(cssText).toContain('.segTrackBtn.btnOn {');
+      expect(cssText).toContain('.numFieldInlineLabelled {');
+      expect(cssText).toContain('.toolsSelectRow {');
       expect(cssText).toContain('.toolsPreview {');
       expect(cssText).toContain('background: var(--viewer-bg);');
       expect(cssText).not.toContain('#161c24');

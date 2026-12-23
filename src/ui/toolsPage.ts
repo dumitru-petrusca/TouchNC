@@ -6,7 +6,7 @@ import {button, labelledButton} from './button';
 import {Icon} from './icons';
 import {NumpadType} from './numpad';
 import {btnPrimaryClass, css, cssClass} from './commonStyles';
-import {numFieldButton, selectField, SelectFieldItem} from './controls';
+import {numFieldButton, segmentedControl, selectField, SelectFieldItem} from './controls';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {currentState} from '../machine/machine';
 import {currentModal, currentToMm, mmToDisplay} from '../machine/modal';
@@ -151,6 +151,7 @@ class ToolsPage {
     const labelText = slotLabel(n);
     const clear = labelledButton('', Icon.x, 'Clear', `Empty T${n}`, () =>
         new ConfirmDialog(`Clear T${n}${labelText ? ` (${labelText})` : ''}?`, this.guardEdit(() => clearTool(n))));
+    clear.classList.add(clearBtnClass.name);
     clear.disabled = isEmpty(n) && !isMeasured(n);
     const summary = panel('', titleSummaryClass, labelText || 'empty');
     if (labelText) {
@@ -160,18 +161,21 @@ class ToolsPage {
     }
     const title = panel('', titleRowClass, [panel('', titleTextClass, `T${n}`), summary, clear]);
 
-    const measureTab = button('tools-tab-measure', 'Measure', 'Measure tool length offset', () => {
-      this.sideTab = 'measure';
-      this.buildSide();
+    const subTabs = segmentedControl<SideTab>({
+      id: 'tools-side-tabs',
+      variant: 'track',
+      css: fullSpanClass,
+      ariaLabel: 'Tool settings mode',
+      options: [
+        {id: 'tools-tab-measure', value: 'measure', label: 'Measure', title: 'Measure tool length offset', disabled: !live},
+        {id: 'tools-tab-geometry', value: 'geometry', label: 'Geometry', title: 'Edit tool CAM geometry parameters'},
+      ],
+      value: measuring ? 'measure' : 'geometry',
+      onSelect: tab => {
+        this.sideTab = tab;
+        this.buildSide();
+      },
     });
-    const geomTab = button('tools-tab-geometry', 'Geometry', 'Edit tool CAM geometry parameters', () => {
-      this.sideTab = 'geometry';
-      this.buildSide();
-    });
-    measureTab.disabled = !live;
-    measureTab.classList.toggle(subTabActiveClass.name, measuring);
-    geomTab.classList.toggle(subTabActiveClass.name, !measuring);
-    const subTabs = panel('tools-side-tabs', subTabsClass, [measureTab, geomTab]);
 
     const items: HTMLElement[] = [title, subTabs];
     if (measuring) {
@@ -248,12 +252,16 @@ class ToolsPage {
 
   private appendMeasureControls(items: HTMLElement[], n: number) {
     const probeMode = this.probeMode();
-    items.push(label('Method'), this.methodSelect(probeMode));
-    items.push(label('Plate thickness'), this.settingButton(PROBE_OFFSET));
+    items.push(
+      selectRow('Method', this.methodSelect(probeMode)),
+      this.settingButton(PROBE_OFFSET, 'Plate thickness', true),
+    );
     if (probeMode) {
-      items.push(label('Probe feed'), this.settingButton(PROBE_FEED));
-      items.push(label('Max travel'), this.settingButton(PROBE_MAX_TRAVEL));
-      items.push(label('Retract'), this.settingButton(PROBE_RETRACT));
+      items.push(
+        this.settingButton(PROBE_FEED, 'Probe feed', false),
+        this.settingButton(PROBE_MAX_TRAVEL, 'Max travel', false),
+        this.settingButton(PROBE_RETRACT, 'Retract', true),
+      );
     }
     const canMeasure = () => toolsLive() && n == currentModal.tool && currentState.name == 'Idle'
         && (n == 1 || !toolReferenceRequired());
@@ -273,27 +281,33 @@ class ToolsPage {
     const eff = effectiveToolParams(n);
     const activeType = entry.type ?? eff.type;
 
-    items.push(label('Type'), this.typeSelect(n, entry.type));
-    items.push(label('Diameter'), this.lengthParamButton(n, 'tool-diameter', 'Diameter', 'diameterMm', entry.diameterMm, eff.diameterMm, false));
-    items.push(label('Flute length'), this.lengthParamButton(n, 'tool-flute-length', 'Flute length', 'fluteLengthMm', entry.fluteLengthMm, eff.fluteLengthMm, false));
-    items.push(label('Shank diameter'), this.lengthParamButton(n, 'tool-shank-diameter', 'Shank diameter', 'shankDiameterMm', entry.shankDiameterMm, eff.shankDiameterMm, false));
+    items.push(
+      selectRow('Type', this.typeSelect(n, entry.type)),
+      this.lengthParamButton(n, 'tool-diameter', 'Diameter', 'Diameter', 'diameterMm', entry.diameterMm, eff.diameterMm, false),
+      this.lengthParamButton(n, 'tool-shank-diameter', 'Shank \u00d8', 'Shank diameter', 'shankDiameterMm', entry.shankDiameterMm, eff.shankDiameterMm, false),
+      this.lengthParamButton(n, 'tool-flute-length', 'Flute len', 'Flute length', 'fluteLengthMm', entry.fluteLengthMm, eff.fluteLengthMm, false),
+      this.flutesButton(n, entry.flutes),
+    );
 
+    const optional: HTMLElement[] = [];
     if ((activeType && CORNER_RADIUS_TYPES.has(activeType)) || entry.cornerRadiusMm != undefined) {
-      items.push(label('Corner radius'), this.lengthParamButton(n, 'tool-corner-radius', 'Corner radius', 'cornerRadiusMm', entry.cornerRadiusMm, undefined, true));
+      optional.push(this.lengthParamButton(n, 'tool-corner-radius', 'Corner R', 'Corner radius', 'cornerRadiusMm', entry.cornerRadiusMm, undefined, true));
     }
     if ((activeType && TIP_ANGLE_TYPES.has(activeType)) || entry.tipAngleDeg != undefined) {
-      items.push(label('Tip angle (\u00b0)'), this.angleParamButton(n, 'tool-tip-angle', 'Tip angle', 'tipAngleDeg', entry.tipAngleDeg, 180));
+      optional.push(this.angleParamButton(n, 'tool-tip-angle', 'Tip \u00b0', 'Tip angle', 'tipAngleDeg', entry.tipAngleDeg, 180));
     }
     if ((activeType && TAPER_ANGLE_TYPES.has(activeType)) || entry.taperAngleDeg != undefined) {
-      items.push(label('Taper angle (\u00b0)'), this.angleParamButton(n, 'tool-taper-angle', 'Taper angle', 'taperAngleDeg', entry.taperAngleDeg, 90));
+      optional.push(this.angleParamButton(n, 'tool-taper-angle', 'Taper \u00b0', 'Taper angle', 'taperAngleDeg', entry.taperAngleDeg, 90));
     }
-    items.push(label('Flutes'), this.flutesButton(n, entry.flutes));
-    items.push(label('Material'), this.materialSelect(n, entry.material));
-    items.push(label('Stickout'), this.stickoutButton(n, entry.stickoutMm, entry.fluteLengthMm ?? eff.fluteLengthMm));
-    items.push(label('Holder'), this.holderRow(n, entry.holderId, eff));
+    items.push(
+      ...optional,
+      this.stickoutButton(n, entry.stickoutMm, entry.fluteLengthMm ?? eff.fluteLengthMm, optional.length % 2 == 0),
+      selectRow('Material', this.materialSelect(n, entry.material)),
+      this.holderRow(n, entry.holderId),
+    );
   }
 
-  private typeSelect(n: number, value: string | undefined): HTMLElement {
+  private typeSelect(n: number, value: string | undefined): HTMLSelectElement {
     const options: SelectFieldItem[] = [
       {value: '', label: '\u2014'},
       ...TOOL_TYPE_OPTIONS,
@@ -305,7 +319,7 @@ class ToolsPage {
       id: 'tool-type',
       options,
       value: value ?? '',
-      css: methodSelectClass,
+      css: selectInlineClass,
       onChange: v => {
         if (toolEditingLocked()) return;
         void setToolParams(n, {type: v || undefined});
@@ -313,7 +327,7 @@ class ToolsPage {
     });
   }
 
-  private materialSelect(n: number, value: string | undefined): HTMLElement {
+  private materialSelect(n: number, value: string | undefined): HTMLSelectElement {
     const options: SelectFieldItem[] = [
       {value: '', label: '\u2014'},
       ...TOOL_MATERIAL_OPTIONS.map(mat => ({value: mat, label: mat})),
@@ -325,7 +339,7 @@ class ToolsPage {
       id: 'tool-material',
       options,
       value: value ?? '',
-      css: methodSelectClass,
+      css: selectInlineClass,
       onChange: v => {
         if (toolEditingLocked()) return;
         void setToolParams(n, {material: v || undefined});
@@ -333,23 +347,31 @@ class ToolsPage {
     });
   }
 
-  /** Shared numeric field button wired through `numFieldButton` with edit/session guard. */
+  /** Shared inline-labelled numeric field button wired through `numFieldButton` with edit/session guard. */
   private numButton(opts: {
     id?: string;
+    label: string;
     title: string;
     text: string;
     initial: string;
     type?: NumpadType;
     muted?: boolean;
+    fullWidth?: boolean;
     onCommit: (raw: string) => void;
   }): HTMLButtonElement {
     return numFieldButton({
       id: opts.id,
+      label: opts.label,
       title: opts.title,
       valueText: opts.text,
       getNumpadValue: () => opts.initial,
       type: opts.type ?? NumpadType.FLOAT,
-      css: toolNumBtnClass.plus(opts.muted ? mutedBtnClass : undefined),
+      variant: 'inline',
+      css: (opts.muted ? mutedBtnClass : undefined)
+        ? mutedBtnClass.plus(opts.fullWidth ? fullSpanClass : undefined)
+        : opts.fullWidth
+          ? fullSpanClass
+          : undefined,
       onBeforeOpen: () => !toolEditingLocked(),
       onCommit: this.guardEdit(opts.onCommit),
     });
@@ -358,6 +380,7 @@ class ToolsPage {
   private lengthParamButton(
       n: number,
       id: string,
+      fieldLabel: string,
       title: string,
       field: 'diameterMm' | 'fluteLengthMm' | 'shankDiameterMm' | 'cornerRadiusMm',
       storedMm: number | undefined,
@@ -366,6 +389,7 @@ class ToolsPage {
   ): HTMLElement {
     return this.numButton({
       id,
+      label: fieldLabel,
       title,
       text: storedMm != undefined ? mmToDisplay(storedMm) : '\u2014',
       initial: storedMm != undefined ? mmToDisplay(storedMm) : (hintMm != undefined ? mmToDisplay(hintMm) : ''),
@@ -387,6 +411,7 @@ class ToolsPage {
   private angleParamButton(
       n: number,
       id: string,
+      fieldLabel: string,
       title: string,
       field: 'tipAngleDeg' | 'taperAngleDeg',
       storedDeg: number | undefined,
@@ -394,6 +419,7 @@ class ToolsPage {
   ): HTMLElement {
     return this.numButton({
       id,
+      label: fieldLabel,
       title,
       text: storedDeg != undefined ? `${+storedDeg.toFixed(2)}\u00b0` : '\u2014',
       initial: storedDeg != undefined ? String(+storedDeg.toFixed(2)) : '',
@@ -415,6 +441,7 @@ class ToolsPage {
   private flutesButton(n: number, storedFlutes: number | undefined): HTMLElement {
     return this.numButton({
       id: 'tool-flutes',
+      label: 'Flutes',
       title: 'Flutes',
       text: storedFlutes != undefined ? String(storedFlutes) : '\u2014',
       initial: storedFlutes != undefined ? String(storedFlutes) : '',
@@ -434,13 +461,20 @@ class ToolsPage {
     });
   }
 
-  private stickoutButton(n: number, storedMm: number | undefined, fluteLengthMm: number | undefined): HTMLElement {
+  private stickoutButton(
+      n: number,
+      storedMm: number | undefined,
+      fluteLengthMm: number | undefined,
+      fullWidth: boolean,
+  ): HTMLElement {
     return this.numButton({
       id: 'tool-stickout',
+      label: 'Stickout',
       title: 'Stickout (tip to holder nose)',
       text: storedMm != undefined ? mmToDisplay(storedMm) : '\u2014',
       initial: storedMm != undefined ? mmToDisplay(storedMm) : '',
       muted: storedMm == undefined,
+      fullWidth,
       onCommit: v => {
         const trimmed = v.trim();
         if (!trimmed) {
@@ -463,7 +497,7 @@ class ToolsPage {
     });
   }
 
-  private holderRow(n: number, holderId: string | undefined, eff: ToolParams): HTMLElement {
+  private holderRow(n: number, holderId: string | undefined): HTMLElement {
     const options: SelectFieldItem[] = [
       {value: '', label: 'None'},
       {label: 'Predefined', options: PREDEFINED_HOLDERS.map(h => ({value: h.id, label: h.name}))},
@@ -479,7 +513,7 @@ class ToolsPage {
       id: 'tool-holder',
       options,
       value: holderId ?? '',
-      css: methodSelectClass,
+      css: selectInlineClass,
       onChange: v => {
         if (toolEditingLocked()) return;
         void setToolParams(n, {holderId: v || undefined});
@@ -492,7 +526,7 @@ class ToolsPage {
       openToolHolderDialog(entry.holderId ?? liveEff.holderId, this.previewToolFor(n));
     });
     manageBtn.classList.add(holdersBtnClass.name);
-    return panel('', holderControlClass, [select, manageBtn]);
+    return panel('', holderControlClass, [selectRow('Holder', select, false), manageBtn]);
   }
 
   private probeMode(): boolean {
@@ -503,14 +537,14 @@ class ToolsPage {
     }
   }
 
-  private methodSelect(probeMode: boolean): HTMLElement {
+  private methodSelect(probeMode: boolean): HTMLSelectElement {
     return selectField({
       options: [
         {value: 'probe', label: 'Probe'},
         {value: 'manual', label: 'Manual'},
       ],
       value: probeMode ? 'probe' : 'manual',
-      css: methodSelectClass,
+      css: selectInlineClass,
       onChange: v => {
         if (!toolsLive()) return;
         const s = preferences.getSelect(PROBE_TYPE);
@@ -523,8 +557,8 @@ class ToolsPage {
     });
   }
 
-  /** A probe setting as a button that opens the numpad (values in the current units, kept in mm). */
-  private settingButton(name: string): HTMLElement {
+  /** A probe setting as an inline-labelled button that opens the numpad (values in active units, stored in mm). */
+  private settingButton(name: string, fieldLabel: string, fullWidth: boolean): HTMLElement {
     let value = 0;
     try {
       value = preferences.floatSetting(name).getValue();
@@ -534,9 +568,11 @@ class ToolsPage {
     const isFeed = name == PROBE_FEED;
     const text = isFeed ? '' + Math.round(+mmToDisplay(value)) : mmToDisplay(value);
     return this.numButton({
+      label: fieldLabel,
       title: name,
       text,
       initial: mmToDisplay(value),
+      fullWidth,
       onCommit: v => {
         const x = Number(v);
         if (isFinite(x) && x >= 0) {
@@ -562,7 +598,13 @@ function lengthText(n: number): string {
   return n == 1 ? mmToDisplay(0) : `${v > 0 ? '+' : ''}${mmToDisplay(v)}`;
 }
 
-const label = (text: string) => panel('', labelClass, text);
+function selectRow(labelText: string, sel: HTMLSelectElement, fullWidth = true): HTMLElement {
+  return panel('', selectRowClass.plus(fullWidth ? fullSpanClass : undefined), [
+    panel('', selectLabelClass, labelText),
+    sel,
+  ]);
+}
+
 const tag = (text: string, cls: string) => `<span class="${tagClass.name} ${cls}">${text}</span>`;
 const escapeHtml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -572,7 +614,7 @@ export function toolsPanel(): HTMLElement {
 
 const pageClass = cssClass("toolsPage", css`
   display: grid;
-  grid-template-columns: minmax(300px, 1.1fr) minmax(240px, 1fr) minmax(360px, 1.35fr);
+  grid-template-columns: minmax(290px, 1.05fr) minmax(250px, 1fr) minmax(350px, 1.3fr);
   gap: 10px;
   min-height: 0;
   height: 100%;
@@ -654,18 +696,11 @@ const mutedClass = cssClass("toolsMuted", css`
   color: var(--muted);
 `)
 
-const toolNumBtnClass = cssClass("toolsNumBtn", css`
-  width: 100%;
-  height: var(--ctrl-lg);
-  padding: 0;
-  background-color: var(--btn-bg);
-  color: var(--btn-text);
-  font-size: var(--text-small);
-  font-weight: 400;
-`)
+const mutedBtnClass = cssClass("toolsMutedBtn", css``)
 
-const mutedBtnClass = cssClass("toolsMutedBtn", css`
+cssClass("toolsMutedBtn .numFieldInlineValue", css`
   color: var(--muted);
+  font-weight: 600;
 `)
 
 const tagClass = cssClass("toolsTag", css`
@@ -685,32 +720,45 @@ const warnTagClass = cssClass("toolsTagWarn", css`background: #ffc433; color: bl
 
 const sideClass = cssClass("toolsSide", css`
   display: grid;
-  grid-template-columns: minmax(115px, 0.85fr) minmax(0, 1.35fr);
+  grid-template-columns: 1fr 1fr;
   grid-auto-rows: max-content;
-  gap: 10px;
+  gap: 8px;
   align-content: start;
   overflow-y: auto;
   min-height: 0;
   font-size: var(--text-small);
 `)
 
-cssClass("toolsSide .btn", css`
-  font-size: var(--text-small);
+const fullSpanClass = cssClass("toolsFullSpan", css`
+  grid-column: 1 / -1;
 `)
 
 const titleRowClass = cssClass("toolsTitleRow", css`
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
-  border-bottom: 2px solid var(--btn-bg);
-  padding-bottom: 4px;
 `)
 
-cssClass("toolsTitleRow .btn", css`
-  height: 1.8em;
-  padding: 0 0.8em;
+const clearBtnClass = cssClass("toolsClearBtn", css`
+  height: var(--ctrl-sm);
+  width: auto;
+  padding: 0 12px;
+  background-color: var(--card-bg);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+`)
+
+cssClass("toolsClearBtn:hover:not(:disabled)", css`
+  background-color: var(--menu-hover);
+`)
+
+cssClass("toolsClearBtn:disabled", css`
+  background-color: var(--btn-disabled-bg);
+  color: var(--btn-disabled-text);
 `)
 
 const titleSummaryClass = cssClass("toolsTitleSummary", css`
@@ -731,55 +779,103 @@ const titleTextClass = cssClass("toolsTitleText", css`
   text-overflow: ellipsis;
 `)
 
-const subTabsClass = cssClass("toolsSubTabs", css`
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+const selectRowClass = cssClass("toolsSelectRow", css`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ctrl-md);
+  padding: 0 10px 0 12px;
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  box-sizing: border-box;
+  min-width: 0;
 `)
 
-cssClass("toolsSubTabs .btn", css`
-  height: 1.9em;
-  padding: 0 0.6em;
+cssClass("toolsSelectRow:hover:not(:has(select:disabled))", css`
+  background: var(--menu-hover);
 `)
 
-const subTabActiveClass = cssClass("toolsSubTabActive", css`
-  background: var(--btn-on-bg);
-  color: var(--btn-text);
+cssClass("toolsSelectRow:has(select:focus-visible)", css`
+  box-shadow: inset 0 0 0 1.5px var(--accent);
 `)
 
-const methodSelectClass = cssClass("toolsMethod", css`
-  width: 100%;
-  height: var(--ctrl-lg);
+cssClass("toolsSelectRow:has(select:disabled)", css`
+  background: var(--btn-disabled-bg);
+`)
+
+cssClass("toolsSelectRow:has(select:disabled) .toolsSelectLabel", css`
+  color: var(--btn-disabled-text);
+`)
+
+const selectLabelClass = cssClass("toolsSelectLabel", css`
+  color: var(--muted);
+  font-size: 1.45rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+`)
+
+const selectInlineClass = cssClass("toolsSelectInline", css`
+  flex: 1;
+  min-width: 0;
+  height: 100%;
   padding: 0;
-  background-color: var(--btn-bg);
-  color: var(--btn-text);
+  background: transparent;
+  color: var(--text);
   border: none;
-  font-size: var(--text-small);
-  text-align: center;
-  text-align-last: center;
+  border-radius: 0;
+  font-size: 1.75rem;
+  font-weight: 600;
+  text-align: right;
+  text-align-last: right;
   appearance: auto;
 `)
 
-const labelClass = cssClass("toolsLabel", css`
-  display: flex;
-  align-items: center;
-  text-align: left;
+cssClass("toolsSelectInline:focus-visible", css`
+  outline: none;
+`)
+
+cssClass("toolsSelectInline:disabled", css`
+  background: transparent;
+  color: var(--btn-disabled-text);
+`)
+
+cssClass("toolsSelectInline option, .toolsSelectInline optgroup", css`
+  background: var(--card-bg);
+  color: var(--text);
 `)
 
 const measureClass = cssClass("toolsMeasure", css`
   grid-column: 1 / -1;
+  height: 48px;
+  margin-top: 4px;
+  font-size: var(--text-small);
 `)
 
 const holderControlClass = cssClass("toolsHolderControl", css`
+  grid-column: 1 / -1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px;
+  gap: 8px;
   align-items: stretch;
 `)
 
 const holdersBtnClass = cssClass("toolsHoldersBtn", css`
+  height: var(--ctrl-md);
   width: auto;
-  padding: 0 0.65em;
+  padding: 0 14px;
+  background-color: var(--card-bg);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 600;
   white-space: nowrap;
+`)
+
+cssClass("toolsHoldersBtn:hover:not(:disabled)", css`
+  background-color: var(--menu-hover);
+`)
+
+cssClass("toolsHoldersBtn:disabled", css`
+  background-color: var(--btn-disabled-bg);
+  color: var(--btn-disabled-text);
 `)

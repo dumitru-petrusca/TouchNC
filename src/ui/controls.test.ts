@@ -64,6 +64,31 @@ describe('[P11] [P10] Unified UI primitives (src/ui/controls.ts)', () => {
       expect(getActiveModal()).toBeNull();
     });
 
+    test('[P10] [P11] inline variant with label renders muted label left and bold tabular value right', () => {
+      const onCommit = jest.fn();
+      const btn = numFieldButton({
+        id: 'tool-dia',
+        label: 'Diameter',
+        valueText: '6.35',
+        getNumpadValue: () => '6.35',
+        onCommit,
+      });
+      document.body.appendChild(btn);
+
+      expect(btn.title).toBe('Diameter');
+      expect(btn.classList.contains('numFieldInline')).toBe(true);
+      expect(btn.classList.contains('numFieldInlineLabelled')).toBe(true);
+      expect(btn.querySelector('.numFieldInlineLabel')!.textContent).toBe('Diameter');
+      expect(btn.querySelector('.numFieldInlineValue')!.textContent).toBe('6.35');
+
+      btn.click();
+      expect(beepSpy).toHaveBeenCalledTimes(1);
+      expect(getActiveModal()).not.toBeNull();
+      const setBtn = [...document.querySelectorAll('#numWrap button')].find(b => b.textContent == 'Set') as HTMLButtonElement;
+      setBtn.click();
+      expect(onCommit).toHaveBeenCalledWith('6.35');
+    });
+
     test('[P10] [P11] tile variant renders stacked uppercase label and tabular value and respects INTEGER type', () => {
       const onCommit = jest.fn();
       const btn = numFieldButton({
@@ -373,6 +398,7 @@ describe('[P11] [P10] Unified UI primitives (src/ui/controls.ts)', () => {
       registerClasses();
       const text = document.getElementById('touchnc-styles')!.textContent!;
       expect(text).toContain('.numFieldInline {');
+      expect(text).toContain('.numFieldInlineLabelled {');
       expect(text).toContain('.numFieldTile {');
       expect(text).toContain('.segTrackBtn.btnOn {');
       expect(text).toContain('.segPillBtn.btnOn {');

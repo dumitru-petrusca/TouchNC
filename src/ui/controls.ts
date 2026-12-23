@@ -29,7 +29,8 @@ export interface NumFieldOptions {
 
 /**
  * Touch-friendly numeric field button that opens TouchNC's Numpad popup on click.
- * Supports a compact 'inline' value button and a stacked 2-line 'tile' card.
+ * Supports a compact 'inline' value button (with optional left-aligned muted label),
+ * and a stacked 2-line 'tile' card.
  */
 export function numFieldButton(opts: NumFieldOptions): HTMLButtonElement {
   const variant = opts.variant ?? 'inline';
@@ -43,7 +44,11 @@ export function numFieldButton(opts: NumFieldOptions): HTMLButtonElement {
   }
   if (opts.disabled) btn.disabled = true;
 
-  const baseCss = variant == 'tile' ? numFieldTileClass : numFieldInlineClass;
+  const baseCss = variant == 'tile'
+    ? numFieldTileClass
+    : opts.label != undefined
+      ? numFieldInlineClass.plus(numFieldInlineLabelledClass)
+      : numFieldInlineClass;
   const alignCss = opts.align == 'left'
     ? numFieldAlignLeftClass
     : opts.align == 'right'
@@ -64,6 +69,14 @@ export function numFieldButton(opts: NumFieldOptions): HTMLButtonElement {
     val.className = numFieldTileValueClass.name;
     val.textContent = opts.valueText;
     btn.appendChild(val);
+  } else if (opts.label != undefined) {
+    const lbl = document.createElement('span');
+    lbl.className = numFieldInlineLabelClass.name;
+    lbl.textContent = opts.label;
+    const val = document.createElement('span');
+    val.className = numFieldInlineValueClass.name;
+    val.textContent = opts.valueText;
+    btn.append(lbl, val);
   } else {
     btn.textContent = opts.valueText;
   }
@@ -501,6 +514,39 @@ cssClass("numFieldInline:disabled", css`
   background: var(--btn-disabled-bg);
   color: var(--btn-disabled-text);
   cursor: not-allowed;
+`)
+
+cssClass("numFieldInline:disabled .numFieldInlineLabel, .numFieldInline:disabled .numFieldInlineValue", css`
+  color: var(--btn-disabled-text);
+`)
+
+export const numFieldInlineLabelledClass = cssClass("numFieldInlineLabelled", css`
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 12px;
+  text-align: left;
+`)
+
+export const numFieldInlineLabelClass = cssClass("numFieldInlineLabel", css`
+  color: var(--muted);
+  font-size: 1.45rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+`)
+
+export const numFieldInlineValueClass = cssClass("numFieldInlineValue", css`
+  color: var(--text);
+  font-size: 1.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 `)
 
 export const numFieldTileClass = cssClass("numFieldTile", css`

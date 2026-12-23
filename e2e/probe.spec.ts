@@ -60,8 +60,8 @@ test.describe('tool length measurement', () => {
     await enterNum('4');
     await ui.locator('#tool-material').selectOption('Carbide');
 
-    await expect(ui.locator('#tool-diameter')).toHaveText('12.00');
-    await expect(ui.locator('#tool-flute-length')).toHaveText('4.00');
+    await expect(ui.locator('#tool-diameter .numFieldInlineValue')).toHaveText('12.00');
+    await expect(ui.locator('#tool-flute-length .numFieldInlineValue')).toHaveText('4.00');
     await expect(ui.locator('#tools-list .toolsRow').first()).toContainText('\u00d812');
 
     // Reload the app and verify tools.json is restored from controller LocalFS
@@ -70,8 +70,8 @@ test.describe('tool length measurement', () => {
     await ui.locator('#Tools').click();
     await ui.locator('#tools-tab-geometry').click();
     await expect(ui.locator('#tool-type')).toHaveValue('WOODRUFF');
-    await expect(ui.locator('#tool-diameter')).toHaveText('12.00');
-    await expect(ui.locator('#tool-flute-length')).toHaveText('4.00');
+    await expect(ui.locator('#tool-diameter .numFieldInlineValue')).toHaveText('12.00');
+    await expect(ui.locator('#tool-flute-length .numFieldInlineValue')).toHaveText('4.00');
     await expect(ui.locator('#tool-material')).toHaveValue('Carbide');
   });
 });

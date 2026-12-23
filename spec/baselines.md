@@ -92,6 +92,7 @@
   Updated: 2026-12-22: Uniform design tokens ([P11]): 6px buttons/selects, 10px DRO strip
   Updated: 2026-12-23: Manual tab icon changed to a manual gearshift pattern ([P1])
   Updated: 2026-12-23: 3-column Tools page with live 3D tool and holder preview
+  Updated: 2026-12-23: Restyle Tools right panel with inline-labelled card buttons and recessed segmented tabs
 - [B13] Reference image: DRO axis numpad overlay (`1366×768`, Dark)
   Path: `spec/ref/screen-numpad.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
