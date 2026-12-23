@@ -4,9 +4,11 @@ import {isOffline} from '../http/connection';
 import {currentModal, isInchMode} from '../machine/modal';
 import {
   addTool, cleanName, effectiveToolParams, getToolHolder, getToolHolders, hasToolParams, isEmpty, isMeasured,
-  refreshTools, sanitizeToolParams, TOOL_COUNT, TOOL_TYPE_OPTIONS, toolDisplayName, ToolParams, tools,
+  isProbeTool, refreshTools, sanitizeToolParams, TOOL_COUNT, TOOL_TYPE_OPTIONS, toolDisplayName, ToolParams, tools,
   toolTypeFromName, updateTool,
 } from '../machine/tools';
+
+const CAM_TOOL_TYPE_VALUES = TOOL_TYPE_OPTIONS.filter(o => o.value != 'PROBE').map(o => o.value);
 import {holderMaxDiameter, holderTotalHeight} from '../machine/toolHolders';
 import {suggestFeedsSpeeds} from './feedsSpeeds';
 import {getMachineProfile} from './machineProfile';
@@ -169,7 +171,7 @@ function operationProperties(): Record<string, unknown> {
     setup: {type: 'string', description: 'Name of the setup this operation is machined in (see get_setups), e.g. "Setup 2". Required for new operations when the plan has more than one setup.'},
     toolNumber: {type: 'integer', description: 'A USED global tool-table slot (see get_tool_table); its cutting geometry is stored as a model tool and matched dynamically to the global tool table.'},
     toolDescription: {type: 'string', description: 'A model tool description like "6mm ball 2FL" or "3mm drill" (matched geometrically against the global tool table, or flagged missing if no global tool matches). Use instead of toolNumber.'},
-    toolType: {type: 'string', enum: TOOL_TYPE_OPTIONS.map(o => o.value), description: 'Optional standard cutter type (FLAT, BALL, BULL, DRILL, CHAMFER, etc.) for model tools.'},
+    toolType: {type: 'string', enum: CAM_TOOL_TYPE_VALUES, description: 'Optional standard cutter type (FLAT, BALL, BULL, DRILL, CHAMFER, etc.) for model tools.'},
     toolDiameterMm: {type: 'number', description: 'Optional explicit cutter diameter in mm (> 0), if not parseable from the tool name.'},
     toolFluteLengthMm: {type: 'number', description: 'Optional cutter flute height / Woodruff thickness in mm (> 0), e.g. 4 for a "12mm woodruff 4mm" cutter.'},
     toolShankDiameterMm: {type: 'number', description: 'Optional shank diameter in mm (> 0) for narrow-neck / Woodruff cutters (default min(D/2, 8)).'},
@@ -703,7 +705,7 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
       properties: {
         name: {type: 'string', description: 'Tool name, at most 31 characters, without , ; & #.'},
         number: {type: 'integer', description: 'Optional empty slot 1-15; default: the lowest empty slot.'},
-        type: {type: 'string', enum: TOOL_TYPE_OPTIONS.map(o => o.value), description: 'Optional standard tool type (FLAT, BALL, BULL, WOODRUFF, DRILL, CHAMFER, etc.).'},
+        type: {type: 'string', enum: CAM_TOOL_TYPE_VALUES, description: 'Optional standard tool type (FLAT, BALL, BULL, WOODRUFF, DRILL, CHAMFER, etc.).'},
         diameterMm: {type: 'number', description: 'Optional cutting diameter in mm (> 0).'},
         fluteLengthMm: {type: 'number', description: 'Optional cutting / flute length (or Woodruff cutter thickness) in mm (> 0).'},
         shankDiameterMm: {type: 'number', description: 'Optional shank diameter in mm (> 0).'},
@@ -728,7 +730,7 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
       properties: {
         number: {type: 'integer', description: 'Existing used tool slot 1-15.'},
         name: {type: 'string', description: 'Optional new tool name (<= 31 chars, without , ; & #).'},
-        type: {type: 'string', enum: TOOL_TYPE_OPTIONS.map(o => o.value), description: 'Optional standard tool type.'},
+        type: {type: 'string', enum: CAM_TOOL_TYPE_VALUES, description: 'Optional standard tool type.'},
         diameterMm: {type: 'number', description: 'Optional cutting diameter in mm (> 0).'},
         fluteLengthMm: {type: 'number', description: 'Optional flute length / Woodruff thickness in mm (> 0).'},
         shankDiameterMm: {type: 'number', description: 'Optional shank diameter in mm (> 0).'},
@@ -1162,7 +1164,7 @@ export function executeCamTool(
 
     case 'get_machine_context': {
       const configuredTools = tools
-          .filter(t => t && t.number >= 1 && !isEmpty(t.number))
+          .filter(t => t && t.number >= 1 && !isEmpty(t.number) && !isProbeTool(t.number))
           .map(t => {
             const p = effectiveToolParams(t.number);
             const holder = p.holderId ? getToolHolder(p.holderId) : undefined;
@@ -1286,6 +1288,7 @@ export function executeCamTool(
       const slots = [];
       const emptySlots: number[] = [];
       for (let n = 1; n <= TOOL_COUNT; n++) {
+        if (isProbeTool(n)) continue;
         const t = tools[n];
         const empty = isEmpty(n);
         if (empty) {
@@ -1339,6 +1342,9 @@ export function executeCamTool(
     case 'suggest_feeds_speeds': {
       const profile = getMachineProfile();
       const slot = typeof args.toolNumber == 'number' ? args.toolNumber : Number(args.toolNumber);
+      if (Number.isInteger(slot) && slot >= 1 && slot <= TOOL_COUNT && isProbeTool(slot)) {
+        return err(`T${slot} is a touch probe and cannot be used for cutting operations.`);
+      }
       const slotParams = Number.isInteger(slot) && slot >= 1 && slot <= TOOL_COUNT && !isEmpty(slot)
           ? effectiveToolParams(slot)
           : undefined;
@@ -1346,6 +1352,9 @@ export function executeCamTool(
           (typeof v == 'number' && Number.isFinite(v) && v > 0 ? v : fb);
       const strOr = (v: unknown, fb: string | undefined) =>
           (typeof v == 'string' && v.trim() ? v.trim() : fb);
+      if ((strOr(args.type, slotParams?.type) ?? '').toUpperCase() == 'PROBE') {
+        return err('Touch probes are not cutting tools.');
+      }
       const res = suggestFeedsSpeeds(profile, {
         materialName: strOr(args.material, ctx.plan.material),
         opType: strOr(args.opType, undefined),
@@ -1565,9 +1574,10 @@ export const CAM_TOOL_TABLE_TOOLS = new Set([
 export function planEnvironment(model: StepModel | undefined): PlanEnvironment {
   return {
     model,
-    toolName: n => Number.isInteger(n) && n >= 1 && n <= TOOL_COUNT && !isEmpty(n) ? toolDisplayName(n) : undefined,
+    toolName: n => Number.isInteger(n) && n >= 1 && n <= TOOL_COUNT && !isEmpty(n) && !isProbeTool(n) ? toolDisplayName(n) : undefined,
     toolType: name => toolTypeFromName(name),
-    toolParams: n => Number.isInteger(n) && n >= 1 && n <= TOOL_COUNT && !isEmpty(n) ? effectiveToolParams(n) : undefined,
+    toolParams: n => Number.isInteger(n) && n >= 1 && n <= TOOL_COUNT && !isEmpty(n) && !isProbeTool(n) ? effectiveToolParams(n) : undefined,
+    isProbe: n => isProbeTool(n),
     machineProfile: getMachineProfile(),
   };
 }
@@ -1638,6 +1648,9 @@ export function prepareCamWriteTool(
     }
   }
   const params = sanitizeToolParams(args);
+  if (params.type == 'PROBE') {
+    return {ok: false, error: 'Touch probes are configured on the Tools page, not via CAM.'};
+  }
   const paramSummary = summarizeWriteParams(params);
 
   if (name == 'update_tool') {
@@ -1647,6 +1660,9 @@ export function prepareCamWriteTool(
     }
     if (isEmpty(number)) {
       return {ok: false, error: `T${number} is empty; use add_tool to add a new tool.`};
+    }
+    if (isProbeTool(number)) {
+      return {ok: false, error: `T${number} is a touch probe and cannot be edited as a cutting tool.`};
     }
     const rawName = typeof args.name == 'string' ? args.name : undefined;
     const nextName = rawName != undefined ? cleanName(rawName) : tools[number].name;

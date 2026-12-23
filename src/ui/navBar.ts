@@ -1,6 +1,6 @@
 import {label, panel, unsafeWhileRunning} from './ui';
 import {button, fullscreenButton, labelledButton, setButtonIcon} from './button';
-import {manualNavRowClass, navRowClass, programNavRowClass, toolsNavRowClass} from './commonStyles';
+import {css, cssClass, manualNavRowClass, navRowClass, programNavRowClass, toolsNavRowClass} from './commonStyles';
 import {MenuItem} from './menu';
 import {getSelectedTab} from './tabs';
 import {TAB_TOOLS} from '../config/preferences';
@@ -13,6 +13,7 @@ import {
   currentModal,
   isMmMode,
   ModalType,
+  spindleStartBlockReason,
   toggleCoolantState,
   toggleDisplayUnits,
   toggleDistanceMode,
@@ -131,14 +132,20 @@ export function navBar(options: NavBarOptions): HTMLElement {
     }
 
     // the modes can't change while a program runs (units switches display-only locally)
-    if (running.changed(runningOrHeld(currentState))) {
-      for (const b of [distance, spindle]) {
-        if (b) b.disabled = runningOrHeld(currentState);
-      }
+    const runLocked = runningOrHeld(currentState);
+    if (running.changed(runLocked)) {
+      if (distance) distance.disabled = runLocked;
+    }
+    if (spindle) {
+      const spindleOn = ['M3', 'M4'].includes(modal.spindle);
+      const probeBlock = !spindleOn ? spindleStartBlockReason(modal.tool) : undefined;
+      spindle.disabled = runLocked || Boolean(probeBlock);
+      spindle.title = probeBlock ?? 'Spindle';
+      spindle.classList.toggle(spindleBlockedClass.name, Boolean(probeBlock));
     }
   };
   followMachine(render, 'nav-bar');
-  if (isTools) toolTableChannel.register(render, 'tools-nav');
+  if (isTools || !compact) toolTableChannel.register(render, isTools ? 'tools-nav' : 'nav-bar-tools');
 
   const fs = fullscreenButton('fullscreen');
   if (isTools) {
@@ -184,6 +191,11 @@ export function navBar(options: NavBarOptions): HTMLElement {
 
 /** The state button's text while the controller is not connected ([R220], [M3]). */
 export const CONNECTING_TEXT = "Connecting\u2026";
+
+const spindleBlockedClass = cssClass("spindleProbeBlocked", css`
+  border: 1px solid var(--msg-error);
+  color: var(--msg-error);
+`)
 
 const spindleIcons = new Map<string, Icon>([
   ['M3', Icon.spindleCw],

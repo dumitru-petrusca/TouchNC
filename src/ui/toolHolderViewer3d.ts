@@ -21,15 +21,18 @@ export function buildPreviewToolModel(
     preview: HolderPreviewTool | undefined,
     segments: readonly HolderSegment[],
 ): Tool {
-  const cutD = preview?.diameterMm && preview.diameterMm > 0 ? preview.diameterMm : 6.35;
-  const fluteL = preview?.fluteLengthMm && preview.fluteLengthMm > 0 ? preview.fluteLengthMm : undefined;
-  const shankD = preview?.shankDiameterMm && preview.shankDiameterMm > 0 ? preview.shankDiameterMm : undefined;
+  const kind = preview?.type ? standardToolType(preview.type) : undefined;
+  const isProbe = kind == 'PROBE';
+  const cutD = preview?.diameterMm && preview.diameterMm > 0 ? preview.diameterMm : (isProbe ? 2 : 6.35);
+  const fluteL = !isProbe && preview?.fluteLengthMm && preview.fluteLengthMm > 0 ? preview.fluteLengthMm : undefined;
+  const shankD = preview?.shankDiameterMm && preview.shankDiameterMm > 0 ? preview.shankDiameterMm : (isProbe ? 10 : undefined);
   const stickout = preview?.stickoutMm && preview.stickoutMm > 0
       ? preview.stickoutMm
-      : (segments.length > 0
-          ? Math.max((fluteL ?? 0) + 5, cutD * 2, 15)
-          : Math.max((fluteL ?? 0) + cutD * 2.5, cutD * 5, 38));
-  const kind = preview?.type ? standardToolType(preview.type) : undefined;
+      : isProbe
+          ? 65
+          : (segments.length > 0
+              ? Math.max((fluteL ?? 0) + 5, cutD * 2, 15)
+              : Math.max((fluteL ?? 0) + cutD * 2.5, cutD * 5, 38));
   return toolFromProps({
     diameter: cutD,
     kind,

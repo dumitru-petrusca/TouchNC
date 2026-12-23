@@ -41,6 +41,7 @@ import {navBar, navMenuItems, stateText} from './navBar';
 import {createMainMenu} from './tabs';
 import {clearDisplayUnitsOverride, currentModal, processModal} from '../machine/modal';
 import {processMachineState} from '../machine/machine';
+import {clearTool, processTools, setToolParams} from '../machine/tools';
 import {setProgramRunning} from './ui';
 import {State} from '../events/eventbus';
 import {ConnectionStatus, setConnectionStatus} from '../http/connection';
@@ -447,5 +448,37 @@ describe('nav bar while not connected ([R220])', () => {
     for (const s of states) {
       expect(s.textContent).toBe('Connecting\u2026');
     }
+  });
+
+  test('[E247] [R284] [I10] [M64] #spindle disables when touch probe is loaded and off, updates on toolTableChannel, and allows M5 when spinning', async () => {
+    setConnectionStatus(ConnectionStatus.CONNECTED);
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+    processTools('[TOOLS:1,6mm flat,0;15,--,0]');
+    processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T15 F0 S0]');
+    const bar = navBar({stateUnlocksAlarm: true, hideRun: true});
+    document.body.append(bar);
+    const spindle = bar.querySelector('#spindle') as HTMLButtonElement;
+    expect(spindle.disabled).toBe(false);
+
+    // Mark T15 as PROBE -> #spindle disables immediately with clear tooltip
+    await setToolParams(15, {type: 'PROBE', diameterMm: 2});
+    expect(spindle.disabled).toBe(true);
+    expect(spindle.title).toBe('Cannot start spindle while touch probe T15 is loaded');
+    expect(spindle.classList.contains('spindleProbeBlocked')).toBe(true);
+
+    // If spindle is spinning (M3), #spindle stays enabled so operator can stop it (M5)
+    processModal('[GC:G0 G54 G17 G21 G90 G94 M3 M9 T15 F0 S1000]');
+    expect(spindle.disabled).toBe(false);
+    expect(spindle.title).toBe('Spindle');
+    (sendCommand as jest.Mock).mockClear();
+    spindle.click();
+    expect(sentPlain()).toEqual(['M5']);
+
+    // Switch back to non-probe T1 -> re-enabled
+    processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
+    expect(spindle.disabled).toBe(false);
+    expect(spindle.classList.contains('spindleProbeBlocked')).toBe(false);
+
+    clearTool(15);
   });
 });

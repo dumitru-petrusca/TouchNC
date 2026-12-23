@@ -4,6 +4,8 @@ import { sendCommandAndGetStatus } from '../http/http';
 import { css, cssClass } from './commonStyles';
 import { row, column } from './panel';
 import { currentState, runningOrHeld } from '../machine/machine';
+import { mdiSpindleBlockReason } from '../machine/tools';
+import { messages } from '../messages/messages';
 import { followMachine, LastShown, setControlsEnabled } from './stateView';
 
 /** Three MDI lines (the lathe's Manual tab), disabled while a program runs. */
@@ -74,21 +76,29 @@ function sendIcon(): SVGSVGElement {
   return svg;
 }
 
+function submitMdi(line: string, btn: HTMLElement | null) {
+  const blocked = mdiSpindleBlockReason(line);
+  if (blocked) {
+    messages.error(blocked);
+    return;
+  }
+  sendCommandAndGetStatus(line);
+  flashButton(btn);
+}
+
 function btnMDI(e: Event) {
   let id = getButtonValueAsString(e);
-  sendCommandAndGetStatus(getButton(id).value);  // value refers to the adjacent text entry box
-  flashButton(getParentButton(e));
+  submitMdi(getButton(id).value, getParentButton(e));  // value refers to the adjacent text entry box
 }
 
 const mdiEnterKey = (e: KeyboardEvent) => {
   if (e.key === 'Enter') {
     let input = e.target as HTMLInputElement;
-    sendCommandAndGetStatus(input.value);
     input.blur();
 
-    // Find the associated button and flash it
+    // Find the associated button and flash it (unless blocked by safety interlock)
     const btn = document.getElementById('btn_' + input.id);
-    flashButton(btn);
+    submitMdi(input.value, btn);
   }
 }
 

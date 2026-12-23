@@ -232,4 +232,15 @@ describe('machining plan (machiningPlan.ts)', () => {
     if (!slotRes.ok) return;
     expect(slotRes.operation!.finishPass).toBeUndefined();
   });
+
+  test('[E250] [R107] [R283] machiningPlan refuses assigning a touch probe tool by slot, type, or description', () => {
+    const probeEnv = {
+      ...env(),
+      isProbe: (n: number) => n == 15,
+    };
+    expect(addOperation(emptyPlan(model), {type: 'face', toolNumber: 15, faceIds: [6]}, probeEnv))
+        .toMatchObject({ok: false, error: expect.stringContaining('touch probe')});
+    expect(addOperation(emptyPlan(model), {type: 'face', toolDescription: '2mm ball', toolType: 'PROBE', faceIds: [6]}, probeEnv))
+        .toMatchObject({ok: false, error: expect.stringContaining('touch probe')});
+  });
 });

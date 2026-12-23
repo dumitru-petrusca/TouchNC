@@ -280,11 +280,15 @@ export function effectiveShapeFamily(p: ToolParams): string {
  * `tipAngleDeg` when both specify it) do not match; otherwise returns the list of partial-match
  * differences (`fluteLengthMm`, `shankDiameterMm`, `cornerRadiusMm`, `flutes`, optional `tipAngleDeg`).
  */
+const isProbeToolParams = (p: ToolParams | undefined): boolean =>
+    (p?.type ?? '').trim().toUpperCase() == 'PROBE';
+
 export function matchToolGeometry(
     model: ModelTool,
     tableName: string,
     tableParams: ToolParams,
 ): ToolGeometryDiff[] | undefined {
+  if (isProbeToolParams(model) || isProbeToolParams(tableParams)) return undefined;
   const mFamily = effectiveShapeFamily(model);
   const tFamily = effectiveShapeFamily(tableParams);
   if (mFamily != tFamily) return undefined;
@@ -411,6 +415,7 @@ export function findClosestTableTool(model: ModelTool, table: ToolTableView): Cl
     if (table.isEmpty(slot)) continue;
     const tableName = table.name(slot);
     const tableParams = table.params(slot);
+    if (isProbeToolParams(tableParams)) continue;
     const tFamily = effectiveShapeFamily(tableParams);
     let familyPenalty: number;
     if (mFamily == tFamily) {
@@ -505,6 +510,7 @@ export function matchModelTools(modelTools: ModelTool[], table: ToolTableView): 
       if (table.isEmpty(slot)) continue;
       const tableName = table.name(slot);
       const tableParams = table.params(slot);
+      if (isProbeToolParams(tableParams)) continue;
       const diffs = matchToolGeometry(tool, tableName, tableParams);
       if (diffs == undefined) continue;
       const shortFlute = (tool.fluteLengthMm != undefined && tableParams.fluteLengthMm != undefined

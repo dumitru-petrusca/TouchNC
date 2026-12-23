@@ -10,6 +10,9 @@ jest.mock('../http/http', () => ({
 import {sendCommandAndGetStatus} from '../http/http';
 import {mdi, mdiRows} from './mdi';
 import {processMachineState} from '../machine/machine';
+import {processModal} from '../machine/modal';
+import {clearTool, processTools, setToolParams} from '../machine/tools';
+import {messages} from '../messages/messages';
 
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
@@ -124,5 +127,47 @@ describe('MDI', () => {
   test('mdiRows(0) is an empty list', () => {
     const list = mdiRows(0);
     expect(list.querySelectorAll('input').length).toBe(0);
+  });
+
+  test('[E247] [R284] [I10] [M64] MDI blocks M3/M03/M4/M04 while touch probe is loaded or selected', async () => {
+    messages.clear();
+    processTools('[TOOLS:1,6mm flat,0;15,--,0]');
+    await setToolParams(15, {type: 'PROBE', diameterMm: 2});
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    document.body.appendChild(mdi());
+
+    try {
+      processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T15 F0 S0]');
+      for (const cmd of ['M3 S1000', 'M03', 'M4 S500', 'M04']) {
+        input('mditext0').value = cmd;
+        btn('btn_mditext0').click();
+        expect(sent()).toEqual([]);
+        expect(btn('btn_mditext0').style.backgroundColor).toBe('');
+        expect(messages.latestEntry?.level).toBe('error');
+        expect(messages.latestEntry?.text).toBe('Cannot start spindle while touch probe T15 is loaded');
+      }
+
+      // Enter key also blocks
+      input('mditext1').value = 'M3 S500';
+      key('mditext1', 'Enter');
+      expect(sent()).toEqual([]);
+
+      // Non-probe loaded, but MDI selects probe with M3 -> blocked
+      processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
+      input('mditext0').value = 'T15 M6 M04 S100';
+      btn('btn_mditext0').click();
+      expect(sent()).toEqual([]);
+
+      // M5 and motion commands remain allowed while probe is loaded
+      processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T15 F0 S0]');
+      input('mditext0').value = 'M5';
+      btn('btn_mditext0').click();
+      input('mditext1').value = 'T1 M6 M3 S1000';
+      btn('btn_mditext1').click();
+      expect(sent()).toEqual(['M5', 'T1 M6 M3 S1000']);
+    } finally {
+      clearTool(15);
+      processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]');
+    }
   });
 });

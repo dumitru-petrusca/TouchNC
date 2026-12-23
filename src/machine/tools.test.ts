@@ -10,9 +10,10 @@ jest.mock('../messages/messages', () => ({messages: {info: jest.fn(), warning: j
 import {sendCommandAndGetStatus, sendHttpRequest, writeFile} from '../http/http';
 import {
   addTool, autoToolName, cleanName, clearTool, deleteCustomHolder, effectiveToolParams, formatToolSummary,
-  getCustomHolders, getToolHolder, getToolHolders, hasMeasuredTools, initTools, isMeasured, loadTool,
-  loadToolParams, processTool, processTools, replaceTools, resolveSlotHolder, sanitizeToolParams,
-  saveCustomHolder, setCurrentToolOffset, setToolParams, tools, TOOLS_FILE_NAME,
+  getCustomHolders, getProbeTool, getToolHolder, getToolHolders, hasMeasuredTools, hasProbeTool, initTools,
+  isMeasured, isProbeTool, loadTool, loadToolParams, mdiSpindleBlockReason, processTool, processTools,
+  programProbeSpindleBlockReason, referenceToolNumber, replaceTools, resolveSlotHolder, sanitizeToolParams,
+  saveCustomHolder, setCurrentToolOffset, setToolParams, toolReferenceRequired, tools, TOOLS_FILE_NAME,
   unmeasuredProgramTools, updateTool, validateToolStickout,
 } from './tools';
 import {currentModal, ModalType} from './modal';
@@ -370,5 +371,117 @@ describe('tool table cache ([R223])', () => {
     expect(await deleteCustomHolder('my-holder')).toBe(true);
     expect(tools[1].holderId).toBeUndefined();
     expect(getToolHolder('my-holder')).toBeUndefined();
+  });
+
+  test('[E246] [R283] [R64] [M12] Probe tool becomes dynamic master reference, enforces single probe slot, formats summary without flutes, and requires measuring probe first', async () => {
+    replaceTools([]);
+    for (let n = 1; n <= 15; n++) {
+      tools[n].name = '--';
+      tools[n].offset = 0;
+    }
+    processTools('[TOOLS:1,6mm flat,0;2,3mm ball,0;15,--,0]');
+    expect(hasProbeTool()).toBe(false);
+    expect(getProbeTool()).toBeUndefined();
+    expect(referenceToolNumber()).toBe(1);
+
+    // Measure T1 and T2 under T1 reference first
+    currentModal.tool = 1;
+    setCurrentToolOffset(-50);
+    currentModal.tool = 2;
+    setCurrentToolOffset(-46);
+    expect(isMeasured(1)).toBe(true);
+    expect(isMeasured(2)).toBe(true);
+
+    // Configure T15 as Probe -> becomes master reference, invalidates prior measurements
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    await setToolParams(15, {type: 'PROBE', diameterMm: 2, flutes: 4});
+    expect(isProbeTool(15)).toBe(true);
+    expect(hasProbeTool()).toBe(true);
+    expect(getProbeTool()?.number).toBe(15);
+    expect(referenceToolNumber()).toBe(15);
+    expect(formatToolSummary(15)).toBe('\u00d82mm probe');
+    expect(autoToolName(tools[15])).toBe('2mm probe');
+    expect(toolReferenceRequired()).toBe(true);
+    expect(isMeasured(1)).toBe(false);
+    expect(isMeasured(2)).toBe(false);
+
+    // Inch formatting for probe summary
+    currentModal.units = 'G20';
+    expect(formatToolSummary(15)).toBe('\u00d80.079" probe');
+    currentModal.units = 'G21';
+
+    // Measuring T2 before T15 is blocked while reference is unmeasured
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    currentModal.tool = 2;
+    setCurrentToolOffset(-35);
+    expect(sent()).toEqual([]);
+    expect(isMeasured(2)).toBe(false);
+
+    // Measure T15 (probe reference) -> offset 0 and referenceZ saved after firmware ack
+    const flush = () => new Promise(r => setTimeout(r, 0));
+    currentModal.tool = 15;
+    setCurrentToolOffset(-40);
+    await flush();
+    expect(sent()).toContain('$T15=2mm probe,0');
+    expect(localStorage.getItem('touchnc.tools.referenceZ')).toBe('-40');
+    expect(isMeasured(15)).toBe(true);
+    expect(toolReferenceRequired()).toBe(false);
+
+    // Measure T2 relative to T15 -> offset = -35 - (-40) = +5
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    currentModal.tool = 2;
+    setCurrentToolOffset(-35);
+    await flush();
+    expect(sent()).toContain('$T2=3mm ball,5');
+    expect(isMeasured(2)).toBe(true);
+
+    // Single probe slot enforcement: setting T14 as PROBE clears PROBE from T15
+    await setToolParams(14, {type: 'PROBE', diameterMm: 3});
+    expect(isProbeTool(14)).toBe(true);
+    expect(isProbeTool(15)).toBe(false);
+    expect(referenceToolNumber()).toBe(14);
+
+    // Single-tool program guard when probe is configured ([E249] [R42] [I5])
+    expect(unmeasuredProgramTools([2])).toEqual([14, 2]);
+    currentModal.tool = 14;
+    setCurrentToolOffset(-40);
+    await flush();
+    expect(unmeasuredProgramTools([2])).toEqual([2]);
+    currentModal.tool = 2;
+    setCurrentToolOffset(-35);
+    await flush();
+    expect(unmeasuredProgramTools([2])).toEqual([]);
+
+    // Clearing T14 reverts reference to T1
+    clearTool(14);
+    expect(hasProbeTool()).toBe(false);
+    expect(referenceToolNumber()).toBe(1);
+  });
+
+  test('[E247] [E248] [R284] [R42] [I10] mdiSpindleBlockReason and programProbeSpindleBlockReason guard probe slots accurately', () => {
+    const isProbe = (n: number) => n == 15;
+
+    // MDI checks
+    expect(mdiSpindleBlockReason('M3 S1000', 15, isProbe)).toBe('Cannot start spindle while touch probe T15 is loaded');
+    expect(mdiSpindleBlockReason('M03', 15, isProbe)).toContain('T15');
+    expect(mdiSpindleBlockReason('M04 S500', 15, isProbe)).toContain('T15');
+    expect(mdiSpindleBlockReason('T2 M3 S1000', 15, isProbe)).toContain('T15');  // T2 without M6 leaves T15 in spindle
+    expect(mdiSpindleBlockReason('T15 M6 M3 S1000', 1, isProbe)).toContain('T15');
+    expect(mdiSpindleBlockReason('T15 M4 S500', 1, isProbe)).toContain('T15');
+    expect(mdiSpindleBlockReason('T2 M6 M3 S1000', 15, isProbe)).toBeUndefined();  // explicit M6 to non-probe
+    expect(mdiSpindleBlockReason('M5', 15, isProbe)).toBeUndefined();
+    expect(mdiSpindleBlockReason('(M3 comment) G0 X10', 15, isProbe)).toBeUndefined();
+    expect(mdiSpindleBlockReason('M30', 15, isProbe)).toBeUndefined();
+    expect(mdiSpindleBlockReason('$H', 15, isProbe)).toBeUndefined();
+
+    // Program checks
+    expect(programProbeSpindleBlockReason('G21\nM3 S10000\nG1 X10 F500\nM30\n', 15, isProbe)).toContain('M3, line 2');
+    expect(programProbeSpindleBlockReason('G21\nT2\nM3 S10000\n', 15, isProbe)).toContain('T15');
+    expect(programProbeSpindleBlockReason('T1 M6\nM3 S10000\nM5\nT15 M6\nM04 S500\n', 1, isProbe)).toContain('M4, line 5');
+    expect(programProbeSpindleBlockReason('T15\nM6\nM3 S200\n', 1, isProbe)).toContain('M3, line 3');
+    // Normal workflow: T15 loaded after probing G54, program starts with T2 M6 before M3 -> allowed!
+    expect(programProbeSpindleBlockReason('G21 G90\nG0 Z25\nM5\nT2 M6\nM3 S12000\nG1 X10 F500\nM5\nM30\n', 15, isProbe)).toBeUndefined();
+    // Probing program using T15 without M3/M4 -> allowed!
+    expect(programProbeSpindleBlockReason('T15 M6\nG38.2 Z-20 F100\nG0 Z5\nM30\n', 1, isProbe)).toBeUndefined();
   });
 });

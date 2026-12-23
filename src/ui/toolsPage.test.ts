@@ -1060,5 +1060,35 @@ describe('Tools page', () => {
         (globalThis as any).requestAnimationFrame = origRaf;
       }
     });
+
+    test('[E246] [R283] Probe slot gets reference + probe badges, simplified Geometry tab, and Measure T15 first on other tools', async () => {
+      build();
+      // Initially T1 has reference badge and no probe badge
+      expect(row(1).textContent).toContain('reference');
+      expect(row(15).textContent).not.toContain('reference');
+
+      // Configure T15 as Probe (2mm ruby tip)
+      await setToolParams(15, {type: 'PROBE', diameterMm: 2});
+      expect(row(1).textContent).not.toContain('reference');
+      expect(row(15).textContent).toContain('reference');
+      expect(row(15).textContent).toContain('probe');
+      expect(row(15).textContent).toContain('\u00d82mm probe');
+
+      // Selecting T2 while T15 is unmeasured disables Measure with "Measure T15 first"
+      reportTool(2);
+      expect(measureBtn().disabled).toBe(true);
+      expect(measureBtn().textContent).toBe('Measure T15 first');
+
+      // Selecting T15 enables Measure T15 and simplifies Geometry tab
+      reportTool(15);
+      expect(measureBtn().disabled).toBe(false);
+      expect(measureBtn().textContent).toContain('Measure T15');
+      (document.getElementById('tools-tab-geometry') as HTMLButtonElement).click();
+      expect(sideLabels()).toEqual(['Type', 'Tip \u00d8', 'Shank \u00d8', 'Stickout', 'Holder']);
+      expect(document.getElementById('tool-flutes')).toBeNull();
+      expect(document.getElementById('tool-flute-length')).toBeNull();
+      expect(document.getElementById('tool-material')).toBeNull();
+      expect(document.getElementById('tool-diameter')).not.toBeNull();
+    });
   });
 });

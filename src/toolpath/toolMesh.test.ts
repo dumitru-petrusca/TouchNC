@@ -250,4 +250,51 @@ describe('toolMesh ([R261])', () => {
     for (const s of matSpies) expect(s).toHaveBeenCalledTimes(1);
     expect(g.children).toHaveLength(0);
   });
+
+  test('[R261] [R283] PROBE tool builds ruby ball tip, tapered stylus, dark+silver body, shank, and optional holder', () => {
+    const er16 = getPredefinedHolder('er16')!;
+    const probeTool: Tool = {
+      number: 15,
+      kind: 'PROBE',
+      diameter: 2,
+      shankDiameter: 10,
+      shape: 'ball',
+      angle: 90,
+      source: 'comment',
+      stickout: 65,
+      holder: er16.segments,
+    };
+    const ballTool: Tool = {...probeTool, kind: 'BALL'};
+    expect(toolAssemblyKey(probeTool)).not.toBe(toolAssemblyKey(ballTool));
+    expect(toolAssemblyKey(probeTool).startsWith('probe|')).toBe(true);
+
+    const g = buildToolAssembly(probeTool);
+    const tip = g.getObjectByName('probe-tip') as THREE.Mesh;
+    const stylus = g.getObjectByName('probe-stylus') as THREE.Mesh;
+    const ring = g.getObjectByName('probe-body-ring') as THREE.Mesh;
+    const body = g.getObjectByName('probe-body') as THREE.Mesh;
+    const collar = g.getObjectByName('probe-collar') as THREE.Mesh;
+    const shank = g.getObjectByName('shank') as THREE.Mesh;
+    expect(tip).toBeDefined();
+    expect(stylus).toBeDefined();
+    expect(ring).toBeDefined();
+    expect(body).toBeDefined();
+    expect(collar).toBeDefined();
+    expect(shank).toBeDefined();
+    expect(g.getObjectByName('holder-seg-0')).toBeDefined();
+
+    // Ruby ball tip has lowest point at z=0 and diameter = 2 mm
+    const tipBox = meshBox(tip);
+    expect(tipBox.min.z).toBeCloseTo(0, 3);
+    expect(tipBox.max.z).toBeCloseTo(2, 3);
+    expect(tipBox.max.x - tipBox.min.x).toBeCloseTo(2, 2);
+    expect((tip.material as THREE.MeshPhongMaterial).color.getHex()).toBe(0xc81d3d);
+    expect((body.material as THREE.MeshPhongMaterial).color.getHex()).toBe(0x22272e);
+
+    // Total assembly height matches stickout + holder height
+    const total = groupBounds(g);
+    expect(total.min.z).toBeCloseTo(0, 3);
+    expect(total.max.z).toBeCloseTo(65 + holderTotalHeight(er16.segments), 2);
+    disposeToolGroup(g);
+  });
 });

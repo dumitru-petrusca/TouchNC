@@ -297,4 +297,20 @@ describe('Model-local tools and geometric matching (camEmbed.ts)', () => {
       stickoutMm: 30,
     });
   });
+
+  test('[E250] [R139] [R283] PROBE slots are excluded from CAM matching, closest-tool replacement, and free-slot creation', () => {
+    const t = table({
+      1: {name: '6mm flat 3FL', type: 'FLAT', diameterMm: 6, fluteLengthMm: 18, flutes: 3},
+      15: {name: '2mm probe', type: 'PROBE', diameterMm: 2},
+    });
+    const ball2: ModelTool = {number: 1, name: '2mm ball', type: 'BALL', diameterMm: 2};
+    const probeModel: ModelTool = {number: 2, name: '2mm probe', type: 'PROBE', diameterMm: 2};
+    expect(matchToolGeometry(ball2, '2mm probe', t.params(15))).toBeUndefined();
+    expect(matchToolGeometry(probeModel, '2mm probe', t.params(15))).toBeUndefined();
+    expect(findClosestTableTool(ball2, t)).toBeUndefined();
+
+    const matches = matchModelTools([ball2], t);
+    expect(matches[0]).toMatchObject({status: 'missing', freeSlot: 2});
+    expect(matches[0].status == 'missing' && matches[0].closest).toBeUndefined();
+  });
 });

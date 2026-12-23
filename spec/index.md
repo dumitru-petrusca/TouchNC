@@ -47,15 +47,15 @@ millimetres (2 decimals) or inches (`G20`, 3 decimals); feed in `mm/min` or `in/
 milliseconds; sizes in bytes.
 Status: Implemented; specification authored retroactively from the codebase. Existing tests do not
 yet cite Format 0.1 IDs.
-Next I: 10
+Next I: 11
 Next T: 4
 Next U: 92
-Next R: 283
-Next E: 246
+Next R: 285
+Next E: 252
 Next F: 7
 Next N: 6
 Next C: 9
-Next M: 64
+Next M: 66
 Next P: 12
 Next B: 15
 Next D: 19
@@ -77,8 +77,9 @@ Next Q: 16
   (`G93`/`G94`), program (`M0`/`M1`/`M2`/`M30`), spindle (`M3`/`M4`/`M5`), mist (`M7`/`M9`), flood
   (`M8`/`M9`), parking (`M56`), active tool number (`T`), feed rate (`F`), and spindle speed (`S`)
 - def {ToolSlot} = one of 15 numbered tool entries `T1`–`T15` with a name (max 31 characters, `--`
-  when empty), a Z length offset in millimetres relative to `T1`, and optional structured CAM
-  geometry stored in LocalFS `tools.json` ([R122])
+  when empty), a Z length offset in millimetres relative to the master reference tool (`PROBE` slot
+  when configured, else `T1`, [R283]), and optional structured CAM geometry stored in LocalFS
+  `tools.json` ([R122])
 - def {GCodeFile} = a file entry on SD card or LocalFS with `name`, `path`, `size` (bytes, `-1` for
   a directory), and `isDir`
 - def {GCodeModel} = parsed mill toolpath in work millimetres containing moves (`Rapid`, `Feed`,
@@ -99,8 +100,8 @@ Next Q: 16
   direction or planar face that points up the machine's `+Z`, a rotation about it, and an optional
   free tilt of `−45`–`45°` about the setup's X or Y axis), which places the plan's shared stock
   ([R188], [R189]), and the work origin (`X0 Y0 Z0`): a stock-box choice per axis, optionally
-  overridden by origin references to model features plus an offset ([R182]); it carries no stock
-  and no work offset of its own (every setup runs in `G54`, [D18])
+  overridden by origin references to model features plus an offset ([R182]); it carries no stock and
+  no work offset of its own (every setup runs in `G54`, [D18])
 - def {NarrowNeckTool} = a program tool with a known flute length whose shank diameter (`TOOL_SD`)
   is smaller than its cutting diameter, e.g. a Woodruff, keyway or T-slot cutter
 - def {PinConfig} = an ESP32/FluidNC pin assignment (`NO_PIN`, `gpio.<n>`, `i2so.<n>`,
@@ -126,9 +127,9 @@ Next Q: 16
   `[GC:...]` report ([R19])
 - {criticalAlarm}: boolean, set on `ALARM:1`, `ALARM:2`, `ALARM:13` or
   `[MSG:ERR:...reset to continue...]`; cleared on reset or unlock ([R29])
-- {tools}: list of 15 {ToolSlot}s plus browser-local `T1` reference Z
+- {tools}: list of 15 {ToolSlot}s plus browser-local reference tool Z
   (`localStorage['touchnc.tools.referenceZ']`) and measured tool set
-  (`localStorage['touchnc.tools.measured']`) ([R58]), cached in
+  (`localStorage['touchnc.tools.measured']`) ([R58], [R283]), cached in
   `localStorage['touchnc.tools.cache']` for offline use ([R223])
 - {preferences}: client settings persisted in `touchnc.json` on LocalFS and cached in
   `localStorage['touchnc.preferences']`, falling back to built-in defaults when neither is readable
@@ -174,8 +175,9 @@ Next Q: 16
   recovery period, TouchNC cancels any active probe, drops pending queued commands, sends no line or
   real-time command, and keeps machine-only tabs and live Tools controls disabled with `Connecting…`
   shown until reconnected ([R4], [R5], [R220], [R221]).
-- [I5] A multi-tool CNC program (referencing more than one tool number) cannot be started from `Run`
-  while any of its tools is unmeasured ([R42]).
+- [I5] A multi-tool CNC program (referencing more than one tool number) — or, when a master touch
+  probe is configured ([R283]), any CNC program referencing a tool — cannot be started from `Run`
+  while any of its tools or the reference probe is unmeasured ([R42]).
 - [I6] Failed `config.yaml` loads leave the machine configuration unset and disable saving so a
   broken read never overwrites the controller's configuration with defaults ([R82]).
 - [I7] Saving `config.yaml` preserves all comments, blank lines, line endings, key order, and
@@ -185,6 +187,8 @@ Next Q: 16
 - [I9] Real-time single-byte commands (`?`, `!`, `~`, `0x18`, `0x85`, and `>= 0x80` overrides)
   bypass the line command queue so Pause, Reset, Jog Cancel and Overrides are never stuck behind
   queued G-code ([R8]).
+- [I10] TouchNC never starts the spindle (`M3`/`M4`) via [U13], [U24], or `$sd/run=` while a touch
+  probe tool (`type: PROBE`, [R283]) is loaded or active in the program ([R284], [R42]).
 
 ## Qualities
 - [N1] Single-file ESP32 deployment bundle (`index.html.gz`) builds cleanly via `gulp package` with

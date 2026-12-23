@@ -1,5 +1,6 @@
 import {GET_PARSER_STATE_CMD, sendCommand, sendCommandAndGetStatus} from '../http/http';
 import {ModalEvent, modalChannel} from '../events/eventbus';
+import {messages} from '../messages/messages';
 
 const MM = 'G21';
 const INCH = 'G20';
@@ -126,8 +127,31 @@ export function toggleDistanceMode() {
   sendCommand(currentModal.distance == "G90" ? 'G91' : 'G90')
 }
 
+export type SpindleSafetyCheck = (toolNumber: number) => string | undefined;
+
+let spindleSafetyCheck: SpindleSafetyCheck | undefined;
+
+/** Registers a safety interlock that blocks starting the spindle for the active tool (e.g. touch probe, [I10]). */
+export function setSpindleSafetyCheck(check: SpindleSafetyCheck | undefined) {
+  spindleSafetyCheck = check;
+}
+
+/** Returns an error reason if starting the spindle is blocked for `toolNumber` (default: active modal tool). */
+export function spindleStartBlockReason(toolNumber = currentModal.tool): string | undefined {
+  return spindleSafetyCheck?.(toolNumber);
+}
+
 export function toggleSpindleState() {
-  sendCommand(['M3', "M4"].includes(currentModal.spindle) ? 'M5' : 'M3')
+  if (['M3', 'M4'].includes(currentModal.spindle)) {
+    sendCommand('M5');
+    return;
+  }
+  const blocked = spindleStartBlockReason(currentModal.tool);
+  if (blocked) {
+    messages.error(blocked);
+    return;
+  }
+  sendCommand('M3');
 }
 
 export function toggleCoolantState() {

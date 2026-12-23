@@ -953,4 +953,34 @@ describe('CAM tool filters, context summary, usage labels, and edge cases (camTo
     expect(await applyCamWriteAction({tool: 'add_tool', number: 2, name: '3mm drill', description: 'Add T2'}))
         .toEqual({status: 'error', error: 'write denied'});
   });
+
+  test('[E250] [R104] [R105] [R107] [R283] PROBE slots are excluded from CAM get_tool_table, get_machine_context, suggest_feeds_speeds, writes, and operations', () => {
+    setTable({1: '6mm flat 3FL', 15: '2mm probe'});
+    tools[1].type = 'FLAT';
+    tools[1].diameterMm = 6;
+    tools[15].type = 'PROBE';
+    tools[15].diameterMm = 2;
+    const {ctx} = makeCtx(roundedModel);
+
+    // get_tool_table omits T15 from both slots and emptySlots
+    const tt = executeCamTool('get_tool_table', {}, ctx).data as any;
+    expect(tt.slots.some((s: any) => s.number == 15)).toBe(false);
+    expect(tt.emptySlots).not.toContain(15);
+
+    // get_machine_context omits T15 from configuredTools
+    const mc = executeCamTool('get_machine_context', {}, ctx).data as any;
+    expect(mc.configuredTools.some((t: any) => t.number == 15)).toBe(false);
+
+    // add_operation refuses probe slot and toolType PROBE
+    expect(executeCamTool('add_operation', {type: 'face', toolNumber: 15, faceIds: [6]}, ctx).isError).toBe(true);
+    expect(executeCamTool('add_operation', {type: 'face', toolDescription: '2mm probe', faceIds: [6]}, ctx).isError).toBe(true);
+
+    // suggest_feeds_speeds refuses probe slot and type PROBE
+    expect(executeCamTool('suggest_feeds_speeds', {toolNumber: 15, opType: 'pocket'}, ctx).isError).toBe(true);
+    expect(executeCamTool('suggest_feeds_speeds', {type: 'PROBE', diameterMm: 2}, ctx).isError).toBe(true);
+
+    // add_tool / update_tool refuse PROBE type and editing a probe slot
+    expect(prepareCamWriteTool('add_tool', {name: '3mm probe', type: 'PROBE', diameterMm: 3}).ok).toBe(false);
+    expect(prepareCamWriteTool('update_tool', {number: 15, diameterMm: 3}).ok).toBe(false);
+  });
 });

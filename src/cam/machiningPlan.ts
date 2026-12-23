@@ -243,6 +243,8 @@ export interface PlanEnvironment {
   toolType(name: string): string | undefined
   /** Optional structured parameters for a used tool-table slot ([R122]). */
   toolParams?(n: number): ToolParams | undefined
+  /** Optional: true when slot n is a touch probe excluded from cutting operations ([R283]). */
+  isProbe?(n: number): boolean
   /** Optional machine cutting profile for automatic feeds & speeds defaults ([R271]). */
   machineProfile?: MachineCuttingProfile
 }
@@ -323,7 +325,12 @@ function resolveTool(args: Record<string, unknown>, env: PlanEnvironment, previo
   const explicit: Partial<ToolParams> = {};
   if (args.toolType !== undefined) {
     const t = text(args.toolType, 'toolType', 24);
-    if (t) explicit.type = t.toUpperCase();
+    if (t) {
+      if (t.toUpperCase() == 'PROBE') {
+        throw new Error('A touch probe cannot be used for cutting operations.');
+      }
+      explicit.type = t.toUpperCase();
+    }
   }
   if (args.toolDiameterMm !== undefined) explicit.diameterMm = posNum(args.toolDiameterMm, 'toolDiameterMm');
   if (args.toolFluteLengthMm !== undefined) explicit.fluteLengthMm = posNum(args.toolFluteLengthMm, 'toolFluteLengthMm');
@@ -340,11 +347,17 @@ function resolveTool(args: Record<string, unknown>, env: PlanEnvironment, previo
   if (hasNumber) {
     const n = typeof args.toolNumber == 'number' ? args.toolNumber : Number(args.toolNumber);
     if (!Number.isInteger(n)) throw new Error('toolNumber must be an integer.');
+    if (env.isProbe?.(n)) {
+      throw new Error(`T${n} is a touch probe and cannot be used for cutting operations.`);
+    }
     const name = env.toolName(n);
     if (name == undefined) {
       throw new Error(`T${n} is not in the tool table. Use a used slot from get_tool_table, or toolDescription for a tool the table lacks.`);
     }
     const stored = env.toolParams?.(n);
+    if (stored?.type == 'PROBE') {
+      throw new Error(`T${n} is a touch probe and cannot be used for cutting operations.`);
+    }
     return finalizeTool(
         {
           number: n,
@@ -357,8 +370,12 @@ function resolveTool(args: Record<string, unknown>, env: PlanEnvironment, previo
     );
   }
   if (description) {
+    const descType = env.toolType(description);
+    if (descType == 'PROBE') {
+      throw new Error('A touch probe cannot be used for cutting operations.');
+    }
     return finalizeTool(
-        {description, diameterMm: diameterFromDescription(description), type: env.toolType(description), missing: true},
+        {description, diameterMm: diameterFromDescription(description), type: descType, missing: true},
         explicit,
     );
   }

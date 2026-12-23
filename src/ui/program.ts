@@ -14,11 +14,12 @@ import {Icon, svgIcon} from './icons';
 import {FSDialog} from '../fs/fsdialog';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {AlertDialog} from '../dialog/alertdlg';
-import {unmeasuredProgramTools} from '../machine/tools';
+import {isProbeTool, programProbeSpindleBlockReason, unmeasuredProgramTools} from '../machine/tools';
+import {messages} from '../messages/messages';
 import {css, cssClass, floatingButtonClass} from './commonStyles';
 import {setJoggingAllowed} from '../machine/jogPanel';
 import {followMachine, LastShown} from './stateView';
-import {clearDisplayUnitsOverride} from '../machine/modal';
+import {clearDisplayUnitsOverride, currentModal} from '../machine/modal';
 
 const PROGRAM_LOCKED_STATES = ['Run', 'Hold', 'Door0', 'Door1'];
 
@@ -248,7 +249,16 @@ const runGCode = () => {
           new AlertDialog('Failed to upload program', `Could not write /${uploadName} to SD card: ${reason}`);
         });
   };
-  // when a program uses more than one tool, every tool needs a measured length so Z stays right across tool changes
+  // Never start the spindle (M3/M4) while a touch probe is active ([R42], [I10]).
+  if (gCodeFile.content) {
+    const probeBlock = programProbeSpindleBlockReason(gCodeFile.content, currentModal.tool, isProbeTool);
+    if (probeBlock) {
+      messages.error(probeBlock);
+      new AlertDialog('Cannot run', probeBlock);
+      return;
+    }
+  }
+  // When a probe is configured, every program tool and the probe need measured lengths; otherwise multi-tool programs do ([R42], [I5]).
   const unmeasured = unmeasuredProgramTools(display.programTools().map(t => t.number!));
   if (unmeasured.length > 0) {
     const list = unmeasured.map(n => `T${n}`).join(', ');

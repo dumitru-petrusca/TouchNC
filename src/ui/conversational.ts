@@ -30,6 +30,8 @@ interface Stored {
   millSubTab: MillParamSection
   clearance: number
   centerTipDia?: number
+  centerTipDiaManual?: boolean
+  centerTipDiaProbe?: number
   centerMode?: CenterMode
   centerZOffset?: number
 }
@@ -45,7 +47,9 @@ function loadStored(): Stored {
       millValues: s.millValues ?? {},
       millSubTab: s.millSubTab == 'cutting' ? 'cutting' : 'geometry',
       clearance: typeof s.clearance == 'number' ? s.clearance : 5,
-      centerTipDia: typeof s.centerTipDia == 'number' && s.centerTipDia >= 0 ? s.centerTipDia : DEFAULT_TIP_DIA_MM,
+      centerTipDia: typeof s.centerTipDia == 'number' && s.centerTipDia >= 0 ? s.centerTipDia : undefined,
+      centerTipDiaManual: typeof s.centerTipDiaManual == 'boolean' ? s.centerTipDiaManual : undefined,
+      centerTipDiaProbe: typeof s.centerTipDiaProbe == 'number' && s.centerTipDiaProbe > 0 ? s.centerTipDiaProbe : undefined,
       centerMode,
       centerZOffset: typeof s.centerZOffset == 'number' && s.centerZOffset >= 0 ? s.centerZOffset : 0,
     };
@@ -106,7 +110,10 @@ class ManualPage {
         this.onUnitsOrToolsChanged();
       }
     }, 'manual-page');
-    toolTableChannel.register(() => this.onUnitsOrToolsChanged(), 'manual-page');
+    toolTableChannel.register(() => {
+      this.center.syncProbeTipDiameter();
+      this.onUnitsOrToolsChanged();
+    }, 'manual-page');
     themeChannel.register(() => {
       if (this.mode == 'point') {
         this.point.draw();

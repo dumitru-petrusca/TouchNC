@@ -7,6 +7,7 @@ jest.mock('../http/http', () => ({
 import * as modal from './modal';
 import {ModalEvent, modalChannel} from '../events/eventbus';
 import {sendCommand, sendCommandAndGetStatus} from '../http/http';
+import {messages} from '../messages/messages';
 
 // jsdom doesn't provide structuredClone, which processModal uses.
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
@@ -57,6 +58,32 @@ describe('processModal publishes the parser state', () => {
     } finally {
       modalChannel.unregister(listener);
       modal.clearDisplayUnitsOverride();
+    }
+  });
+
+  test('[E247] [R284] [I10] [M64] toggleSpindleState blocks M3 when probe safety check rejects active tool, while allowing M5', () => {
+    jest.clearAllMocks();
+    messages.clear();
+    modal.setSpindleSafetyCheck(n => n == 15 ? 'Cannot start spindle while touch probe T15 is loaded' : undefined);
+    try {
+      modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T15 F0 S0]');
+      modal.toggleSpindleState();
+      expect(sendCommand).not.toHaveBeenCalled();
+      expect(messages.latestEntry?.level).toBe('error');
+      expect(messages.latestEntry?.text).toBe('Cannot start spindle while touch probe T15 is loaded');
+
+      // Always allow stopping the spindle (M5) if spinning
+      modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M3 M9 T15 F0 S1000]');
+      modal.toggleSpindleState();
+      expect(sendCommand).toHaveBeenCalledWith('M5');
+
+      // Non-probe tool starts normally
+      (sendCommand as jest.Mock).mockClear();
+      modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T2 F0 S0]');
+      modal.toggleSpindleState();
+      expect(sendCommand).toHaveBeenCalledWith('M3');
+    } finally {
+      modal.setSpindleSafetyCheck(undefined);
     }
   });
 });

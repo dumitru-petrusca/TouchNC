@@ -14,8 +14,8 @@ import {connectionChannel, programModelChannel, statusReportChannel, tabSelectCh
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE, TAB_TOOLS} from '../config/preferences';
 import {probe} from '../machine/probe';
 import {
-  clearTool, effectiveToolParams, formatToolSummary, getCustomHolders, getToolHolder, hasCustomName, isEmpty,
-  isMeasured, loadTool, setToolParams, TOOL_COUNT,
+  clearTool, effectiveToolParams, formatToolSummary, getCustomHolders, getToolHolder, hasCustomName, hasProbeTool,
+  isEmpty, isMeasured, isProbeTool, loadTool, referenceToolNumber, setToolParams, TOOL_COUNT,
   TOOL_MATERIAL_OPTIONS, TOOL_TYPE_OPTIONS, ToolParams, tools, toolReferenceRequired, validateToolStickout,
 } from '../machine/tools';
 import {PREDEFINED_HOLDERS} from '../machine/toolHolders';
@@ -103,18 +103,23 @@ class ToolsPage {
     const program = new Map(display.programTools().map(t => [t.number!, t]));
 
     // the table
+    const ref = referenceToolNumber();
+    const hasProbe = hasProbeTool();
     const rows: HTMLElement[] = [];
     for (let n = 1; n <= TOOL_COUNT; n++) {
       const empty = isEmpty(n);
       const tags: string[] = [];
-      if (n == 1) {
+      if (n == ref) {
         tags.push(tag('reference', refTagClass.name));
+      }
+      if (isProbeTool(n)) {
+        tags.push(tag('probe', probeTagClass.name));
       }
       if (n == loaded) {
         tags.push(tag('loaded', loadedTagClass.name));
       }
       if (program.has(n)) {
-        tags.push(isMeasured(n) || program.size <= 1 ? tag('in program', programTagClass.name) : tag('in program \u00b7 not measured', warnTagClass.name));
+        tags.push(isMeasured(n) || (program.size <= 1 && !hasProbe) ? tag('in program', programTagClass.name) : tag('in program \u00b7 not measured', warnTagClass.name));
       }
       const summaryText = slotLabel(n);
       const labelHtml = empty
@@ -263,14 +268,15 @@ class ToolsPage {
         this.settingButton(PROBE_RETRACT, 'Retract', true),
       );
     }
+    const ref = referenceToolNumber();
     const canMeasure = () => toolsLive() && n == currentModal.tool && currentState.name == 'Idle'
-        && (n == 1 || !toolReferenceRequired());
+        && (n == ref || !toolReferenceRequired());
     const measure = labelledButton('tools-measure', Icon.alightBottom, `Measure T${n}`,
         `Measure the length of T${n}`, () => { if (canMeasure()) probe.measure(); });
     measure.classList.add(btnPrimaryClass.name, measureClass.name);
     measure.disabled = !canMeasure();
-    if (n != 1 && toolReferenceRequired()) {
-      measure.textContent = 'Measure T1 first';
+    if (n != ref && toolReferenceRequired()) {
+      measure.textContent = `Measure T${ref} first`;
       measure.title = 'The reference tool length needs remeasurement';
     }
     items.push(measure);
@@ -280,6 +286,16 @@ class ToolsPage {
     const entry = tools[n];
     const eff = effectiveToolParams(n);
     const activeType = entry.type ?? eff.type;
+    if (activeType == 'PROBE') {
+      items.push(
+        selectRow('Type', this.typeSelect(n, entry.type)),
+        this.lengthParamButton(n, 'tool-diameter', 'Tip \u00d8', 'Tip diameter', 'diameterMm', entry.diameterMm, eff.diameterMm, false),
+        this.lengthParamButton(n, 'tool-shank-diameter', 'Shank \u00d8', 'Shank diameter', 'shankDiameterMm', entry.shankDiameterMm, eff.shankDiameterMm, false),
+        this.stickoutButton(n, entry.stickoutMm, undefined, true),
+        this.holderRow(n, entry.holderId),
+      );
+      return;
+    }
 
     items.push(
       selectRow('Type', this.typeSelect(n, entry.type)),
@@ -595,7 +611,7 @@ function lengthText(n: number): string {
     return '\u2014';
   }
   const v = tools[n].offset;
-  return n == 1 ? mmToDisplay(0) : `${v > 0 ? '+' : ''}${mmToDisplay(v)}`;
+  return n == referenceToolNumber() ? mmToDisplay(0) : `${v > 0 ? '+' : ''}${mmToDisplay(v)}`;
 }
 
 function selectRow(labelText: string, sel: HTMLSelectElement, fullWidth = true): HTMLElement {
@@ -714,6 +730,7 @@ const tagClass = cssClass("toolsTag", css`
 `)
 
 const refTagClass = cssClass("toolsTagRef", css`background: #8a8a8a;`)
+const probeTagClass = cssClass("toolsTagProbe", css`background: #c8374b;`)
 const loadedTagClass = cssClass("toolsTagLoaded", css`background: #3f9a3f;`)
 const programTagClass = cssClass("toolsTagProgram", css`background: var(--accent);`)
 const warnTagClass = cssClass("toolsTagWarn", css`background: #ffc433; color: black;`)

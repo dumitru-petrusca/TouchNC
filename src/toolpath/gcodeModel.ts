@@ -259,6 +259,7 @@ export const TOOL_TYPES: { [type: string]: { shape: ToolShape, angle?: number, t
   COUNTERBORE: {shape: 'flat'}, REAMER: {shape: 'flat'}, BORE: {shape: 'flat'}, TAP: {shape: 'flat'},
   RADIUS: {shape: 'flat'}, THREAD_SP: {shape: 'flat'}, THREAD_MP: {shape: 'flat'}, THREAD_MILL: {shape: 'flat'},
   DOVETAIL: {shape: 'flat'}, WOODRUFF: {shape: 'flat'}, LOLLIPOP: {shape: 'ball'}, FACE: {shape: 'flat'},
+  PROBE: {shape: 'ball'},
 };
 
 /** CAMWorks milling tool type codes (TOOL_TYPE in older GRBL-Post files) as standard types. */

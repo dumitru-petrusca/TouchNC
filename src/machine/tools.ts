@@ -1,7 +1,7 @@
 import {
   GET_PARSER_STATE_CMD, GET_TOOL_TABLE_CMD, sendCommandAndGetStatus, sendHttpRequest, writeFile,
 } from '../http/http';
-import {currentModal, isInchMode, mmToCurrent, mmToDisplay} from './modal';
+import {currentModal, isInchMode, mmToCurrent, mmToDisplay, setSpindleSafetyCheck} from './modal';
 import {isOffline} from '../http/connection';
 import {controllerAddress, OfflineTools} from './offlineTools';
 import type {ToolSnapshot} from './toolDraft';
@@ -42,7 +42,10 @@ export const TOOL_TYPE_OPTIONS = [
   {value: 'TAPER_FLAT', label: 'Tapered flat'},
   {value: 'TAPER_BALL', label: 'Tapered ball'},
   {value: 'TAPER_BULL', label: 'Tapered bullnose'},
+  {value: 'PROBE', label: 'Probe'},
 ] as const;
+
+export type ToolType = (typeof TOOL_TYPE_OPTIONS)[number]['value'];
 
 export const TOOL_MATERIAL_OPTIONS = ['Carbide', 'HSS', 'Cobalt'] as const;
 
@@ -102,6 +105,7 @@ const TOOL_TYPE_ALIASES: Record<string, string> = {
   TSLOT: 'WOODRUFF', T_SLOT: 'WOODRUFF', SLOTTER: 'WOODRUFF',
   THREAD_MILL: 'THREAD_MILL', THREADMILL: 'THREAD_MILL',
   ENGRAVER: 'ENGRAVER', ENGRAVE: 'ENGRAVER', REAM: 'REAMER',
+  TOUCH_PROBE: 'PROBE', '3D_PROBE': 'PROBE',
 };
 
 export let tools = range(0, TOOL_COUNT).map(n => ({
@@ -145,12 +149,141 @@ let freshState = '', freshModal = false, freshFile = false, fullTable = false;
 let syncBusy = false, syncAttempted = false;
 let fileRequest = 0;
 
+/** Whether slot n is a 3D touch probe (`type === 'PROBE'`, [R283]). */
+export function isProbeTool(toolNumber: number): boolean {
+  if (!Number.isInteger(toolNumber) || toolNumber < 1 || toolNumber > TOOL_COUNT) return false;
+  if (tools[toolNumber].type == 'PROBE') return true;
+  return !isEmpty(toolNumber) && effectiveToolParams(toolNumber).type == 'PROBE';
+}
+
+/** Lowest-numbered tool slot with `type === 'PROBE'`, or undefined when no probe is configured ([R283]). */
+export function getProbeTool(): ToolEntry | undefined {
+  for (let n = 1; n <= TOOL_COUNT; n++) {
+    if (isProbeTool(n)) return tools[n];
+  }
+  return undefined;
+}
+
+/** True when any tool slot is configured as a touch probe ([R283]). */
+export function hasProbeTool(): boolean {
+  return getProbeTool() != undefined;
+}
+
+/** Dynamic master reference tool number: the configured probe slot, falling back to T1 ([R283]). */
+export function referenceToolNumber(): number {
+  return getProbeTool()?.number ?? 1;
+}
+
+/** Standard error text when starting the spindle is blocked because touch probe `T<n>` is active ([M64]). */
+export function probeSpindleBlockMessage(toolNumber: number): string {
+  return `Cannot start spindle while touch probe T${toolNumber} is loaded`;
+}
+
+function parseGcodeLineWords(raw: string): [string, number][] | null {
+  let text = raw.replace(/\(.*?\)/g, '').replace(/;.*$/, '').trim().toUpperCase();
+  if (text.startsWith('/')) text = text.substring(1).trim();
+  if (!text || text == '%' || text.startsWith('$')) return null;
+  const words: [string, number][] = [];
+  text.replace(/([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))/g, (_, letter: string, num: string) => {
+    words.push([letter, parseFloat(num)]);
+    return '';
+  });
+  return words;
+}
+
+/**
+ * Checks whether an MDI line would start the spindle (`M3`/`M03`/`M4`/`M04`) while a touch probe
+ * tool is loaded or selected ([R284], [I10]). Returns an error message when blocked, else undefined.
+ */
+export function mdiSpindleBlockReason(
+    line: string,
+    activeTool = currentModal.tool,
+    isProbe: (n: number) => boolean = isProbeTool,
+): string | undefined {
+  const words = parseGcodeLineWords(line);
+  if (!words) return undefined;
+  let spindleOn = false;
+  let hasM6 = false;
+  let lineTool: number | undefined;
+  for (const [letter, v] of words) {
+    if (letter == 'M') {
+      const m = Math.round(v);
+      if (m == 3 || m == 4) spindleOn = true;
+      else if (m == 6) hasM6 = true;
+    } else if (letter == 'T' && Number.isFinite(v)) {
+      lineTool = Math.round(v);
+    }
+  }
+  if (!spindleOn) return undefined;
+  if (lineTool != undefined && isProbe(lineTool)) {
+    return probeSpindleBlockMessage(lineTool);
+  }
+  if (hasM6 && lineTool != undefined && !isProbe(lineTool)) {
+    return undefined;
+  }
+  if (isProbe(activeTool)) {
+    return probeSpindleBlockMessage(activeTool);
+  }
+  return undefined;
+}
+
+/**
+ * Checks whether a G-code program commands `M3`/`M4` while a touch probe tool is active ([R42], [I10]):
+ * either explicitly selected in the program (`T<probe> M6` or `T<probe>` with `M3`/`M4`) or currently
+ * loaded in `initialTool` before any `M6` tool change to a non-probe tool.
+ */
+export function programProbeSpindleBlockReason(
+    gcode: string,
+    initialTool = currentModal.tool,
+    isProbe: (n: number) => boolean = isProbeTool,
+): string | undefined {
+  let activeTool = initialTool;
+  let pendingTool: number | undefined;
+  const lines = gcode.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const words = parseGcodeLineWords(lines[i]);
+    if (!words) continue;
+    let lineTool: number | undefined;
+    let hasM6 = false;
+    let spindleM: number | undefined;
+    for (const [letter, v] of words) {
+      if (letter == 'T' && Number.isFinite(v)) {
+        lineTool = Math.round(v);
+        pendingTool = lineTool;
+      } else if (letter == 'M') {
+        const m = Math.round(v);
+        if (m == 6) hasM6 = true;
+        else if (m == 3 || m == 4) spindleM = m;
+      }
+    }
+    if (hasM6 && pendingTool != undefined) {
+      activeTool = pendingTool;
+    }
+    if (spindleM != undefined) {
+      const probeTool = (lineTool != undefined && isProbe(lineTool))
+          ? lineTool
+          : (isProbe(activeTool) ? activeTool : undefined);
+      if (probeTool != undefined) {
+        return `Cannot run: program commands spindle on (M${spindleM}, line ${i + 1}) while touch probe T${probeTool} is active.`;
+      }
+    }
+  }
+  return undefined;
+}
+
+if (typeof setSpindleSafetyCheck == 'function') {
+  setSpindleSafetyCheck(n => isProbeTool(n) ? probeSpindleBlockMessage(n) : undefined);
+}
+
 /** Without a tracked connection (isolated module use), keep the normal online behaviour. */
 export function toolsReady(): boolean {
   return !isOffline() && (!generation || !!freshState && freshModal && toolTableReported && freshFile);
 }
 export const toolSyncBusy = () => syncBusy;
-export const toolReferenceRequired = () => unmeasured.has(1);
+export const toolReferenceRequired = () => {
+  const ref = referenceToolNumber();
+  return unmeasured.has(ref) || (hasProbeTool() && !isMeasured(ref));
+};
 
 function snapshot(): ToolSnapshot {
   return {
@@ -230,10 +363,15 @@ function saveDraft(replaced: number[] = []) {
 /** A stale, nonzero firmware offset is not evidence of a new measurement ([E222]). */
 function invalidateLengths(risk: number[]) {
   if (!risk.length) return;
-  const affected = tools.slice(1).filter(t => risk.includes(t.number) || risk.includes(1))
+  const ref = referenceToolNumber();
+  const affected = tools.slice(1).filter(t => risk.includes(t.number) || risk.includes(ref))
       .filter(t => !unmeasured.has(t.number) && previouslyMeasured(t.number)).map(t => t.number);
-  if (risk.includes(1) && (stored(REFERENCE_KEY) != null || affected.length > 0) && !unmeasured.has(1)
-      && !affected.includes(1)) affected.unshift(1);
+  if (risk.includes(ref) && (stored(REFERENCE_KEY) != null || affected.length > 0) && !unmeasured.has(ref)
+      && !affected.includes(ref)) affected.unshift(ref);
+  if (affected.includes(ref) && affected[0] != ref) {
+    affected.splice(affected.indexOf(ref), 1);
+    affected.unshift(ref);
+  }
   if (!affected.length) return;
   for (const n of affected) {
     unmeasured.add(n);
@@ -242,6 +380,37 @@ function invalidateLengths(risk: number[]) {
   localStorage.setItem(UNMEASURED_KEY, JSON.stringify([...unmeasured]));
   saveMeasured();
   messages.warning(`Tool lengths may have changed. Remeasure: ${affected.map(n => `T${n}`).join(', ')}.`);
+}
+
+/** Invalidates previously measured offsets when the master reference tool slot changes ([R283]). */
+function handleReferenceChange(oldRef: number, newRef: number) {
+  if (oldRef == newRef) return;
+  const affected: number[] = [];
+  for (let n = 1; n <= TOOL_COUNT; n++) {
+    const wasMeasured = measured.has(n) || (n != oldRef && !isEmpty(n) && tools[n].offset != 0);
+    if (wasMeasured && !unmeasured.has(n)) {
+      affected.push(n);
+    }
+  }
+  tools[0].offset = 0;
+  try {
+    if (typeof localStorage != 'undefined') localStorage.removeItem(REFERENCE_KEY);
+  } catch { /* ignore */ }
+  measured.clear();
+  saveMeasured();
+  if (affected.length > 0) {
+    if (!affected.includes(newRef) && !unmeasured.has(newRef)) {
+      affected.unshift(newRef);
+    } else if (affected.includes(newRef) && affected[0] != newRef) {
+      affected.splice(affected.indexOf(newRef), 1);
+      affected.unshift(newRef);
+    }
+    for (const n of affected) {
+      unmeasured.add(n);
+    }
+    localStorage.setItem(UNMEASURED_KEY, JSON.stringify([...unmeasured]));
+    messages.warning(`Tool lengths may have changed. Remeasure: ${affected.map(n => `T${n}`).join(', ')}.`);
+  }
 }
 
 function saveMeasured() {
@@ -262,7 +431,7 @@ export function toolDisplayName(n: number): string {
 
 /** A tool's length is known: measured here, or (from before this was tracked) a non-zero offset. */
 export function isMeasured(n: number): boolean {
-  if (unmeasured.has(n) || ((isOffline() || !syncAttempted) && offline.needsMeasurement(n))) return false;
+  if (unmeasured.has(n) || ((isOffline() || !syncAttempted) && offline.needsMeasurement(n, referenceToolNumber()))) return false;
   return previouslyMeasured(n);
 }
 
@@ -270,7 +439,7 @@ function previouslyMeasured(n: number): boolean {
   if (measured.has(n)) {
     return true;
   }
-  return n != 1 && !isEmpty(n) && tools[n].offset != 0;
+  return n != referenceToolNumber() && !isEmpty(n) && tools[n].offset != 0;
 }
 
 /** Whether any tool slot (1..TOOL_COUNT) currently has a measured length or non-zero offset. */
@@ -282,11 +451,19 @@ export function hasMeasuredTools(): boolean {
 }
 
 /**
- * Tool numbers from a program that need measuring before running. A single-tool program does not
- * need tool length offsets because Z is zeroed directly with that tool.
+ * Tool numbers from a program that need measuring before running ([R42], [I5]).
+ * - When a master touch probe is configured (`hasProbeTool()`), every tool used by the program
+ *   (including single-tool programs) AND the reference probe itself must be measured.
+ * - Without a probe configured, only multi-tool programs require measured lengths.
  */
 export function unmeasuredProgramTools(toolNumbers: number[]): number[] {
-  const unique = [...new Set(toolNumbers)];
+  const unique = [...new Set(toolNumbers.filter(n => Number.isInteger(n) && n >= 1 && n <= TOOL_COUNT))];
+  if (hasProbeTool()) {
+    if (unique.length == 0) return [];
+    const ref = referenceToolNumber();
+    const required = unique.includes(ref) ? unique : [ref, ...unique];
+    return required.filter(n => !isMeasured(n));
+  }
   return unique.length > 1 ? unique.filter(n => !isMeasured(n)) : [];
 }
 
@@ -591,6 +768,9 @@ export function autoToolName(params: ToolParams): string {
   }
   const typeLabel = params.type ? params.type.toLowerCase().replace(/_/g, ' ') : 'tool';
   parts.push(typeLabel);
+  if (params.type == 'PROBE') {
+    return cleanName(parts.join(' '));
+  }
   if (params.cornerRadiusMm != undefined && params.cornerRadiusMm > 0) {
     parts.push(`R${+params.cornerRadiusMm.toFixed(3)}`);
   }
@@ -615,6 +795,12 @@ export function formatToolSummary(n: number): string {
   const entry = tools[n];
   if (!entry || isEmpty(n) || !hasToolParams(entry)) return '';
   const unit = isInchMode() ? '"' : '';
+  if (entry.type == 'PROBE') {
+    if (entry.diameterMm != undefined) {
+      return `\u00d8${formatTrimmedLength(entry.diameterMm)}${isInchMode() ? '"' : 'mm'} probe`;
+    }
+    return 'Probe';
+  }
   const bits: string[] = [];
   if (entry.type) {
     const label = entry.type.toLowerCase().replace(/_/g, ' ');
@@ -717,6 +903,36 @@ export function saveToolParams(): Promise<void> {
       });
 }
 
+/** Clears `type: 'PROBE'` from any slot other than `keepSlot` so at most one master probe exists ([R283]). */
+function clearOtherProbeSlots(keepSlot: number, tasks: Promise<unknown>[], offlineMode: boolean) {
+  for (let k = 1; k <= TOOL_COUNT; k++) {
+    if (k == keepSlot || tools[k].type != 'PROBE') continue;
+    const otherParams = extractToolParams(tools[k]);
+    delete otherParams.type;
+    const prevName = tools[k].name || EMPTY_NAME;
+    const had = savedParams.has(k);
+    const nextName = hasToolParams(otherParams) ? autoToolName(otherParams) : (had ? EMPTY_NAME : prevName);
+    tools[k].name = nextName;
+    applyParamsToEntry(tools[k], otherParams);
+    if (hasToolParams(otherParams)) {
+      savedParams.set(k, {name: nextName, ...otherParams});
+    } else {
+      savedParams.delete(k);
+    }
+    if (!offlineMode && nextName != prevName) {
+      pendingNameWrites.set(k, (pendingNameWrites.get(k) ?? 0) + 1);
+      const cmd = Promise.resolve(
+          sendCommandAndGetStatus(`$T${k}=${nextName},${formatFirmwareOffset(tools[k].offset)}`),
+      ).finally(() => {
+        const left = (pendingNameWrites.get(k) ?? 1) - 1;
+        if (left <= 0) pendingNameWrites.delete(k);
+        else pendingNameWrites.set(k, left);
+      });
+      tasks.push(cmd);
+    }
+  }
+}
+
 /**
  * Updates structured geometry parameters for slot n without disturbing its Z length offset ([R122]).
  * Auto-generates the internal FluidNC firmware tool name from the geometry and syncs `$T<n>=`
@@ -726,6 +942,7 @@ export function setToolParams(n: number, patch: Partial<ToolParams>): Promise<un
   if (n < 1 || n > TOOL_COUNT) return Promise.resolve();
   if (!isOffline() && (!toolsReady() || syncBusy)) return Promise.resolve();
   beginEdit();
+  const oldRef = referenceToolNumber();
   const base = extractToolParams(tools[n]);
   const mergedRaw: Record<string, unknown> = {...base};
   for (const k of TOOL_PARAM_KEYS) {
@@ -737,6 +954,10 @@ export function setToolParams(n: number, patch: Partial<ToolParams>): Promise<un
   const wasEmpty = isEmpty(n);
   if (wasEmpty && !hasToolParams(merged)) {
     return Promise.resolve();
+  }
+  const tasks: Promise<unknown>[] = [];
+  if (merged.type == 'PROBE') {
+    clearOtherProbeSlots(n, tasks, isOffline());
   }
   const prevName = tools[n].name || EMPTY_NAME;
   const had = savedParams.has(n);
@@ -754,7 +975,8 @@ export function setToolParams(n: number, patch: Partial<ToolParams>): Promise<un
     saveDraft();
     return Promise.resolve();
   }
-  const tasks: Promise<unknown>[] = [];
+  const newRef = referenceToolNumber();
+  handleReferenceChange(oldRef, newRef);
   if (nextName != prevName) {
     pendingNameWrites.set(n, (pendingNameWrites.get(n) ?? 0) + 1);
     const cmd = Promise.resolve(
@@ -776,7 +998,12 @@ export function setToolParams(n: number, patch: Partial<ToolParams>): Promise<un
 /** Names an empty slot (with optional structured geometry): a new tool with no length yet. */
 export function addTool(n: number, name: string, params?: ToolParams): Promise<unknown> {
   if (!toolsReady() || syncBusy) return Promise.reject(new Error('Tool table is not ready.'));
+  const oldRef = referenceToolNumber();
   const cleanParams = sanitizeToolParams(params);
+  const tasks: Promise<unknown>[] = [];
+  if (cleanParams.type == 'PROBE') {
+    clearOtherProbeSlots(n, tasks, false);
+  }
   let cleaned = cleanName(name);
   if (cleaned == EMPTY_NAME && hasToolParams(cleanParams)) {
     cleaned = autoToolName(cleanParams);
@@ -792,8 +1019,10 @@ export function addTool(n: number, name: string, params?: ToolParams): Promise<u
   } else {
     savedParams.delete(n);
   }
+  handleReferenceChange(oldRef, referenceToolNumber());
   const save = (hasToolParams(cleanParams) || had) ? saveToolParams() : Promise.resolve();
   return Promise.all([
+    ...tasks,
     sendCommandAndGetStatus(`$T${n}=${cleaned},0`),
     save,
   ]).then(() => changed());
@@ -806,6 +1035,7 @@ export function addTool(n: number, name: string, params?: ToolParams): Promise<u
 export function updateTool(n: number, opts: { name?: string; params?: Partial<ToolParams> }): Promise<unknown> {
   if (!toolsReady() || syncBusy) return Promise.reject(new Error('Tool table is not ready.'));
   if (n < 1 || n > TOOL_COUNT || isEmpty(n)) return Promise.resolve();
+  const oldRef = referenceToolNumber();
   const tasks: Promise<unknown>[] = [];
   const nextName = opts.name != undefined ? cleanName(opts.name) : tools[n].name;
   const nameChanged = opts.name != undefined && nextName != EMPTY_NAME && nextName != tools[n].name;
@@ -821,6 +1051,9 @@ export function updateTool(n: number, opts: { name?: string; params?: Partial<To
     }
   }
   const merged = sanitizeToolParams(mergedRaw);
+  if (merged.type == 'PROBE') {
+    clearOtherProbeSlots(n, tasks, false);
+  }
   applyParamsToEntry(tools[n], merged);
   const had = savedParams.has(n);
   if (hasToolParams(merged)) {
@@ -828,6 +1061,7 @@ export function updateTool(n: number, opts: { name?: string; params?: Partial<To
   } else {
     savedParams.delete(n);
   }
+  handleReferenceChange(oldRef, referenceToolNumber());
   if (hasToolParams(merged) || had) {
     tasks.push(saveToolParams());
   }
@@ -857,10 +1091,14 @@ export function clearTool(n: number) {
     return;
   }
   if (!toolsReady() || syncBusy) return;
+  const oldRef = referenceToolNumber();
   measured.delete(n);
   saveMeasured();
+  tools[n].name = EMPTY_NAME;
+  tools[n].offset = 0;
   applyParamsToEntry(tools[n], undefined);
   const had = savedParams.delete(n);
+  handleReferenceChange(oldRef, referenceToolNumber());
   sendCommandAndGetStatus(`$T${n}=${EMPTY_NAME},0`);
   if (had) {
     void saveToolParams();
@@ -908,29 +1146,32 @@ export function replaceTools(newTools: ReplaceToolSpec[]) {
 
 /**
  * Sets the tool length offset for the current tool based on a Z machine position.
- * The tool table stores relative Z offsets between the tool and the reference tool 1.
- * The absolute Z position of tool 1 is stored in tool 0 and the offset of tool 1 is 0.
+ * The tool table stores relative Z offsets between the tool and the reference tool
+ * (`referenceToolNumber()`: the configured `PROBE` slot, else `T1`).
+ * The absolute Z position of the reference tool is stored in tool 0 and its offset is 0.
  */
 export const setCurrentToolOffset = (zMPos: number) => {
   const n = currentModal.tool;
-  if (!toolsReady() || syncBusy || (toolReferenceRequired() && n != 1)) return;
-  const offset = n == 1 ? 0 : zMPos - tools[0].offset;
+  const ref = referenceToolNumber();
+  if (n < 1 || n > TOOL_COUNT) return;
+  if (!toolsReady() || syncBusy || (toolReferenceRequired() && n != ref)) return;
+  const offset = n == ref ? 0 : zMPos - tools[0].offset;
   const session = generation;
   const record = () => {
     if (session != generation || isOffline()) return;
-    if (n == 1) {
+    if (n == ref) {
       tools[0].offset = zMPos;
       localStorage.setItem(REFERENCE_KEY, String(zMPos));
     }
     measured.add(n);
     saveMeasured();
     if (unmeasured.delete(n)) localStorage.setItem(UNMEASURED_KEY, JSON.stringify([...unmeasured]));
-    messages.info(n == 1 ? 'T1 measured: reference set' : `T${n} measured: ${offset >= 0 ? '+' : ''}${mmToDisplay(offset)}`);
+    messages.info(n == ref ? `T${ref} measured: reference set` : `T${n} measured: ${offset >= 0 ? '+' : ''}${mmToDisplay(offset)}`);
     changed();
   };
   const ack = sendCommandAndGetStatus(`$T${n}=${cleanName(tools[n].name)},${formatFirmwareOffset(offset)}`);
   if (unmeasured.has(n)) {
-    // An unsuccessful write must not make a stale length or T1 reference valid again.
+    // An unsuccessful write must not make a stale length or reference valid again.
     void ack.then(record).catch(reason => messages.warning(`T${n} remains unmeasured: ${reason}`));
   } else {
     record();

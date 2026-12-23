@@ -536,6 +536,77 @@ describe('checks before running', () => {
     expect(ctx.AlertDialog).toHaveBeenCalled();
     expect(ctx.ConfirmDialog).not.toHaveBeenCalled();
   });
+
+  test('[E248] [R42] [I10] [M65] blocks $sd/run= if program spins touch probe, but allows T2 M6 before M3 after probing', async () => {
+    ctx.tools.processTools('[TOOLS:1,6mm flat,0;2,3mm flat,0;15,--,0]');
+    await ctx.tools.setToolParams(15, {type: 'PROBE', diameterMm: 2});
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T15 F0 S0]');
+    ctx.tools.setCurrentToolOffset(-40);
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T2 F0 S0]');
+    ctx.tools.setCurrentToolOffset(-35);
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T15 F0 S0]');
+    ctx.sendCommandAndGetStatus.mockClear();
+    ctx.AlertDialog.mockClear();
+
+    // Case 1: T15 (probe) loaded and program starts M3 with no prior M6 -> BLOCKED
+    ctx.program.loadGeneratedGCode('/bad1.nc', 'G21\nM3 S10000\nG1 X10 F500\nM30\n');
+    ctx.display.programTools.mockReturnValue([{number: 2}]);
+    runButton().click();
+    expect(ctx.AlertDialog).toHaveBeenCalledWith('Cannot run', expect.stringContaining('touch probe T15'));
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+
+    // Case 2: T2 loaded, program explicitly selects T15 M6 then M04 -> BLOCKED
+    ctx.AlertDialog.mockClear();
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T2 F0 S0]');
+    ctx.program.loadGeneratedGCode('/bad2.nc', 'T2 M6\nM3 S1000\nM5\nT15 M6\nM04 S500\n');
+    runButton().click();
+    expect(ctx.AlertDialog).toHaveBeenCalledWith('Cannot run', expect.stringContaining('M4, line 5'));
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+
+    // Case 3: Normal workflow — T15 loaded after probing G54, program runs T2 M6 before M3 -> ALLOWED
+    ctx.AlertDialog.mockClear();
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T15 F0 S0]');
+    ctx.program.loadGeneratedGCode('/good.nc', 'G21 G90\nG0 Z25\nM5\nT2 M6\nM3 S12000\nG1 X10 F500\nM5\nM30\n');
+    ctx.display.programTools.mockReturnValue([{number: 2}]);
+    runButton().click();
+    expect(ctx.AlertDialog).not.toHaveBeenCalled();
+    expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$sd/run=/good.nc');
+  });
+
+  test('[E249] [R42] [I5] [M10] when touch probe is configured, single-tool program requires measuring both probe and cutter', async () => {
+    ctx.tools.processTools('[TOOLS:1,6mm flat,0;2,3mm flat,0;15,--,0]');
+    await ctx.tools.setToolParams(15, {type: 'PROBE', diameterMm: 2});
+    ctx.sendCommandAndGetStatus.mockClear();
+    ctx.AlertDialog.mockClear();
+
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T15 F0 S0]');
+    ctx.program.loadGeneratedGCode('/single.nc', 'G21\nT2 M6\nM3 S10000\nG1 X10 F500\nM30\n');
+    ctx.display.programTools.mockReturnValue([{number: 2}]);
+
+    // Neither T15 nor T2 measured -> blocked naming both
+    runButton().click();
+    expect(ctx.AlertDialog).toHaveBeenCalledWith('Cannot run',
+        'T15, T2 have no measured length. Measure them on the Tools page first.');
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+
+    // Measure T15 only -> still blocked on T2
+    ctx.AlertDialog.mockClear();
+    ctx.tools.setCurrentToolOffset(-40);
+    ctx.sendCommandAndGetStatus.mockClear();
+    runButton().click();
+    expect(ctx.AlertDialog).toHaveBeenCalledWith('Cannot run',
+        'T2 has no measured length. Measure it on the Tools page first.');
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+
+    // Measure T2 -> allowed!
+    ctx.AlertDialog.mockClear();
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T2 F0 S0]');
+    ctx.tools.setCurrentToolOffset(-35);
+    ctx.sendCommandAndGetStatus.mockClear();
+    runButton().click();
+    expect(ctx.AlertDialog).not.toHaveBeenCalled();
+    expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$sd/run=/single.nc');
+  });
 });
 
 describe("the selected tab's primary action", () => {

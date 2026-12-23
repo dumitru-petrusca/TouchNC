@@ -4,12 +4,12 @@
 ### Tool table and probing
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U36] | Tools tab | `#Tools`, `#tools-preview` | [R21], [R58], [R122], [R258], [R259], [R266] |
-| [U37] | Tool slot list | `#tools-list` | [R58], [R59], [R60], [R61.1], [R122] |
+| [U36] | Tools tab | `#Tools`, `#tools-preview` | [R21], [R58], [R122], [R258], [R259], [R266], [R283] |
+| [U37] | Tool slot list | `#tools-list` | [R58], [R59], [R60], [R61.1], [R122], [R283] |
 | [U39] | Clear tool button | `Clear` | [R60], [R61.1] |
 | [U40] | (removed 2026-12-22: tool table is global) |  |  |
-| [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65] |
-| [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259] |
+| [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65], [R283] |
+| [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283] |
 | [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo` | [R61.1], [R258], [R259], [R269] |
 
 ## Behavior
@@ -19,9 +19,11 @@
   fixed slots (`T1`–`T15`) showing tool number, structured geometry properties when set (type,
   diameter, corner radius, tip/taper angle, flute length, flutes in active units — falling back to
   `$TT` text only for legacy slots without `tools.json` geometry, or muted `empty`), badges
-  (`reference` on `T1`, `loaded` on `{modal}.tool`, `in program` or warning
-  `in program · not measured` when {loadedProgram} uses `> 1` tool and the slot is unmeasured), and
-  Z offset (`—` if unmeasured, `0.00`/`0.000` on `T1`, signed `+/-` in active units on `T2`–`T15`).
+  (`reference` on the dynamic master reference tool (`PROBE` slot else `T1`, [R283]), `probe` on
+  `PROBE` slots, `loaded` on `{modal}.tool`, `in program` or warning `in program · not measured`
+  when {loadedProgram} requires the slot to be measured ([R42]) and it is unmeasured), and Z offset
+  (`—` if unmeasured, `0.00`/`0.000` on the reference tool, signed `+/-` in active units on other
+  slots).
   Timing: fetched on connection and every connected Tools tab selection; offline see [R266].
   Order: `[TOOLS:...]` and `[TOOL:...]` WebSocket lines update {tools} in order and reconcile
   against `tools.json` ([R122]).
@@ -47,16 +49,15 @@
 - [R61] (removed 2026-12-22: tool table is global)
 - [R122] Structured tool parameters for `T1`–`T15` (`type`, `diameterMm`, `fluteLengthMm`,
   `shankDiameterMm`, `cornerRadiusMm`, `flutes`, `tipAngleDeg`, `taperAngleDeg`, `material`,
-  `stickoutMm`, `holderId`) are
-  stored in LocalFS `tools.json` ([C1]) alongside each slot's saved `$TT` name, while FluidNC `$TT`
-  remains authoritative for slot names and measured Z offsets. On load or `[TOOLS:]`/`[TOOL:]`
-  updates, TouchNC attaches `tools.json` parameters to slot `n` only when the saved name matches
-  `$TT` (otherwise clearing stale geometry and falling back to name parsing). On [U36],
-  `#tools-side` offers `Measure` (default) and `Geometry` ([U70]) sub-tabs: editing geometry saves
-  `tools.json`, auto-generates a concise firmware-safe internal `$TT` name (sanitizing `[,;&#]` to
-  spaces and truncating to 31 characters), and when that internal name changes sends
-  `$T<n>=<autoName>,<offset>` ([C2]) while preserving the slot's measured Z offset (and works on
-  empty slots).
+  `stickoutMm`, `holderId`) are stored in LocalFS `tools.json` ([C1]) alongside each slot's saved
+  `$TT` name, while FluidNC `$TT` remains authoritative for slot names and measured Z offsets. On
+  load or `[TOOLS:]`/`[TOOL:]` updates, TouchNC attaches `tools.json` parameters to slot `n` only
+  when the saved name matches `$TT` (otherwise clearing stale geometry and falling back to name
+  parsing). On [U36], `#tools-side` offers `Measure` (default) and `Geometry` ([U70]) sub-tabs:
+  editing geometry saves `tools.json`, auto-generates a concise firmware-safe internal `$TT` name
+  (sanitizing `[,;&#]` to spaces and truncating to 31 characters), and when that internal name
+  changes sends `$T<n>=<autoName>,<offset>` ([C2]) while preserving the slot's measured Z offset
+  (and works on empty slots).
   Timing: async HTTP `GET /tools.json` on startup/refresh; `POST /files` and queued `$T<n>=` on
   geometry edit.
   Order: `$TT` name reconciliation prevents stale geometry from pairing with a renamed slot; stale
@@ -92,17 +93,17 @@
   Timing: immediately on disconnect; restore machine actions only after fresh controller state and
   tool data arrive, subject to the normal locks ([I1], [I4]).
   Order: use the last known table ([R223]) or empty slots. Save offline tool and holder edits,
-  including confirmed `Clear`, as a separate local draft used by offline
-  CAM. Do not change measured offsets, the reference Z or the controller snapshot. On reconnect,
-  read the live table first. Automatically sync nonconflicting edits to the same controller only
-  when idle, without a confirmation prompt. Never send cached offsets or re-zero the machine. Warn
-  once for affected measured tools if the cutter is replaced, cleared or its geometry changes, or if
-  stickout, holder assignment or the mounted holder's dimensions change. For reference tool `T1`,
-  include all dependent offsets ([R64]). Material, flute count, holder name or finish alone do not
-  trigger a Z warning. On sync, mark affected lengths unmeasured and warn once ([M60]); stale
-  nonzero offsets cannot restore measured status, including after a refresh or reload. Re-measure an
-  invalidated `T1` before measuring dependent tools (`Measure T1 first` on the disabled button).
-  [I5] applies until remeasurement succeeds.
+  including confirmed `Clear`, as a separate local draft used by offline CAM. Do not change measured
+  offsets, the reference Z or the controller snapshot. On reconnect, read the live table first.
+  Automatically sync nonconflicting edits to the same controller only when idle, without a
+  confirmation prompt. Never send cached offsets or re-zero the machine. Warn once for affected
+  measured tools if the cutter is replaced, cleared or its geometry changes, or if stickout, holder
+  assignment or the mounted holder's dimensions change. For reference tool `T1`, include all
+  dependent offsets ([R64]). Material, flute count, holder name or finish alone do not trigger a Z
+  warning. On sync, mark affected lengths unmeasured and warn once ([M60]); stale nonzero offsets
+  cannot restore measured status, including after a refresh or reload. Re-measure an invalidated
+  `T1` before measuring dependent tools (`Measure T1 first` on the disabled button). [I5] applies
+  until remeasurement succeeds.
   Overlap: no tool refresh or controller write from offline actions; never queue or replay machine
   commands. The CAM assistant retains its read-only offline access ([R223]).
   Failure: warn if local saving fails. Keep conflicts and failed writes pending, including when the
@@ -116,8 +117,8 @@
     `T1`; a program using both cannot start until `T2` is measured again.
 - [R258] Tool holder library: TouchNC ships predefined CAT40 revolved holder profiles (`ER11`,
   `ER16`, `ER16-mini`, `ER20`, `ER25`, `ER32`, `TG100`, `Weldon 1/4"`, `Weldon 3/8"`, `Weldon 1/2"`,
-  `Weldon 3/4"`, `Drill chuck 10mm`, `Drill chuck 13mm`, each topped with the ASME B5.50 CAT40
-  Ø63.5 mm V-flange, 45° ATC groove at Ø56.25 mm and Ø44.45 mm gauge neck) and supports custom user
+  `Weldon 3/4"`, `Drill chuck 10mm`, `Drill chuck 13mm`, each topped with the ASME B5.50 CAT40 Ø63.5
+  mm V-flange, 45° ATC groove at Ø56.25 mm and Ø44.45 mm gauge neck) and supports custom user
   holders saved in LocalFS `tools.json` (`holders` array, cached in `touchnc.tools.cache` per
   [R223]). Each holder is stored as a flat, non-empty stack of axisymmetric segments (`heightMm`,
   `bottomDiameterMm`, `topDiameterMm`, optional visual `finish`: `nut` | `steel` | `dark` |
@@ -126,42 +127,57 @@
   segment, [U89] splits out the CAT40 V-flange into a dedicated `Spindle mount` toggle (`CAT40` /
   `None`) and recombines it on save; new custom holders start with two body segments and `CAT40`
   enabled.
-  - [E210] ([R258]): `ER32` has a `Ø50 × 22.5 mm` `nut` segment at its nose and ends with the
-    Ø63.5 mm CAT40 V-flange and Ø44.45 mm gauge neck; creating a custom `TTS 3/8" Weldon` holder
-    saves it to `tools.json` alongside tools and survives reload.
-- [R259] Each tool slot (`T1`–`T15`, [R122]) may specify `stickoutMm` (distance from tool
-  tip to holder nose, `> 0` and `>= fluteLengthMm` when both are set) and `holderId` (any predefined
-  or custom holder from [R258]). On [U36], `#tools-preview` renders a live, full-height interactive
-  3D preview (orbit/zoom, no segment selection) of the selected tool's cutter geometry and assigned
+  - [E210] ([R258]): `ER32` has a `Ø50 × 22.5 mm` `nut` segment at its nose and ends with the Ø63.5
+    mm CAT40 V-flange and Ø44.45 mm gauge neck; creating a custom `TTS 3/8" Weldon` holder saves it
+    to `tools.json` alongside tools and survives reload.
+- [R259] Each tool slot (`T1`–`T15`, [R122]) may specify `stickoutMm` (distance from tool tip to
+  holder nose, `> 0` and `>= fluteLengthMm` when both are set) and `holderId` (any predefined or
+  custom holder from [R258]). On [U36], `#tools-preview` renders a live, full-height interactive 3D
+  preview (orbit/zoom, no segment selection) of the selected tool's cutter geometry and assigned
   holder (including its CAT40 flange when present) at exact `stickoutMm`, rendering the standalone
   cutter when no holder is assigned, showing a muted `Empty slot` placeholder for empty slots,
   updating immediately on tool selection, geometry, or holder edits, and degrading cleanly without
-  WebGL. [U70] edits `Stickout` and `Holder` and opens [U89] to inspect
-  presets, create/duplicate/rename/delete custom holders, toggle the `CAT40` spindle mount, and edit
-  body segments via a side-by-side interactive 3D revolved preview (rendering the selected tool's
-  actual cutter shape, dimensions and stickout mounted in the holder, with orbit/zoom,
-  click-to-select segments, cyan highlight, preserved camera during edits, and a clickable 2D SVG
-  fallback when WebGL is unavailable) paired with a single-segment inspector (`Height`, `Bottom Ø`,
-  `Top Ø`, `Finish`, `+ Add`, `Remove`, and numbered body-segment pills synced with preview
-  selection); custom holder edits save automatically to `tools.json` (no `Save` button), and
-  deleting a custom holder clears `holderId` on slots using it.
+  WebGL. [U70] edits `Stickout` and `Holder` and opens [U89] to inspect presets,
+  create/duplicate/rename/delete custom holders, toggle the `CAT40` spindle mount, and edit body
+  segments via a side-by-side interactive 3D revolved preview (rendering the selected tool's actual
+  cutter shape, dimensions and stickout mounted in the holder, with orbit/zoom, click-to-select
+  segments, cyan highlight, preserved camera during edits, and a clickable 2D SVG fallback when
+  WebGL is unavailable) paired with a single-segment inspector (`Height`, `Bottom Ø`, `Top Ø`,
+  `Finish`, `+ Add`, `Remove`, and numbered body-segment pills synced with preview selection);
+  custom holder edits save automatically to `tools.json` (no `Save` button), and deleting a custom
+  holder clears `holderId` on slots using it.
   - [E211] ([R259]): setting `T1` (`Ø6.35`, `FL=19`) to `Stickout=25`, `Holder=ER16` saves both to
     `tools.json` without changing the measured Z offset; `Stickout=15` (`< FL`) is rejected.
-- [R269] Import holder from photo: `#tool-holder-from-photo` (`Photo`) in [U89] accepts a side
-  photo (`.jpg`/`.jpeg`/`.png`/`.webp`/`.heic`/`.heif`), prepares it (macOS Electron `sips`
-  HEIC-to-JPEG ≤1536 px via [C3] or browser ≤1536 px JPEG downscale, falling back to raw bytes),
-  calls Gemini `v1/interactions` ([C5]) with `Gemini API Key` and `Gemini Model`, calibrates
-  against the ASME B5.50 CAT40 V-flange (`Ø63.55 × 15.88 mm`) when visible, strips any returned
-  CAT40 flange into `cat40: true` + body-only segments, and opens and auto-saves the new custom
-  holder in [U89].
+- [R269] Import holder from photo: `#tool-holder-from-photo` (`Photo`) in [U89] accepts a side photo
+  (`.jpg`/`.jpeg`/`.png`/`.webp`/`.heic`/`.heif`), prepares it (macOS Electron `sips` HEIC-to-JPEG
+  ≤1536 px via [C3] or browser ≤1536 px JPEG downscale, falling back to raw bytes), calls Gemini
+  `v1/interactions` ([C5]) with `Gemini API Key` and `Gemini Model`, calibrates against the ASME
+  B5.50 CAT40 V-flange (`Ø63.55 × 15.88 mm`) when visible, strips any returned CAT40 flange into
+  `cat40: true` + body-only segments, and opens and auto-saves the new custom holder in [U89].
   Disabled while {ProgramLocked} ([R61.1]) or in flight (`Analyzing…`); closing [U89] aborts the
   request; missing API key or errors (key redacted per [R100]) show in `#tool-holder-error`.
   - [E229] ([R269]): in [U89], tapping `Photo` with no Gemini API key shows the preferences error
     without opening the file picker; with a key set, picking a side photo of a CAT40 ER16A holder
     sends the photo to `v1/interactions`, opens the new custom holder with `CAT40` enabled and its
-    body segments loaded in the preview and inspector, and automatically persists it to `tools.json`.
-- [R61.1] Otherwise: while {ProgramLocked}, [U37], [U39], [U70] and [U89] edits are disabled; clicking the
-  already-loaded tool row or an inactive row while not `Idle` sends no `T<n>` command.
+    body segments loaded in the preview and inspector, and automatically persists it to
+    `tools.json`.
+- [R283] Master 3D Touch Probe tool type (`PROBE`) and dynamic master reference tool: any single
+  slot `T1`–`T15` may be configured as `type: PROBE` (`Probe` in [U70]); setting `PROBE` on another
+  slot clears `PROBE` from the previous slot, and changing the reference tool invalidates previously
+  measured lengths ([M60]). When a `PROBE` slot exists, it becomes the dynamic master reference tool
+  (falling back to `T1` when none is configured), shows `reference` and `probe` badges in [U37],
+  summarizes as `Ø<d>mm probe` / `Ø<d>" probe` (or `Probe`) without flutes, simplifies [U70] to
+  `Type`, `Tip Ø`, `Shank Ø`, `Stickout` and `Holder` (hiding `Flutes`, `Flute len`, `Material`,
+  `Corner R`, `Tip °`, `Taper °`), renders as a 3D touch probe (dark-anodized and silver body,
+  tapered stainless stylus, ruby ball tip) in [U36] and [R261], and must be measured before any
+  non-reference tool (`Measure T<ref> first` on [U41]).
+  - [E246] ([R283], [R64]): configuring `T15` as `PROBE` (`Tip Ø = 2` mm) moves the `reference`
+    badge from `T1` to `T15` alongside `probe`, summarizes `T15` as `Ø2mm probe`, hides `Flutes`,
+    `Flute len` and `Material` in [U70], disables measuring `T2` (`Measure T15 first`) until `T15`
+    is measured, and after measuring `T15` at `-40` mm sets `T15` offset `0`
+    (`T15 measured: reference set`) and `T2` at `-35` mm to `+5.00` mm.
+- [R61.1] Otherwise: while {ProgramLocked}, [U37], [U39], [U70] and [U89] edits are disabled;
+  clicking the already-loaded tool row or an inactive row while not `Idle` sends no `T<n>` command.
 
 ### Z tool-length measurement
 - [R62] The side panel selects the measurement method (`Probe` or `Manual`, stored in {preferences}
@@ -183,10 +199,12 @@
     controller returns `[PRB:0,0,-30.000:1]` → saves `T1` reference Z `-30.000` in `localStorage`,
     sends `$T1=<name>,0`, retracts `Z10`, and logs `T1 measured: reference set`.
 - [R64] In `Manual` mode, tapping [U41] records current machine Z (`mpos[2]`) via this rule and
-  sends `G10 L20 P1 Z<plate>` in active units ([C1], [R272]). For `T1`, TouchNC saves `z` to
-  `localStorage['touchnc.tools.referenceZ']`, marks `1` measured, and writes offset `0`; for
-  `T2`–`T15`, it computes `offset = z - referenceZ`, marks `n` measured, and sends
-  `$T<n>=<name>,<offset>` in active units (3 decimals mm / 5 decimals in) ([C2], see [Q1], [Q4]).
+  sends `G10 L20 P1 Z<plate>` in active units ([C1], [R272]). For the master reference tool (`PROBE`
+  slot when configured, else `T1`, [R283]), TouchNC saves `z` to
+  `localStorage['touchnc.tools.referenceZ']`, marks it measured, writes offset `0`, and logs [M12];
+  for any other slot `n`, it computes `offset = z - referenceZ`, marks `n` measured, sends
+  `$T<n>=<name>,<offset>` in active units (3 decimals mm / 5 decimals in) ([C2], see [Q1], [Q4]),
+  and logs [M13].
   Timing: queued commands (+ `?`).
   Order: save reference / send `$T<n>=...` (and `G10 L20` in manual mode).
   Overlap: disabled unless loaded and `Idle`.
@@ -198,8 +216,8 @@
 
 ## Flows
 ### [F4] Measure two tools before running a multi-tool program
-Goal: the operator measures `T1` (reference) and `T2` in the global tool table so a two-tool
-program can run.
+Goal: the operator measures `T1` (reference) and `T2` in the global tool table so a two-tool program
+can run.
 Start: TouchNC is in `Idle` with a two-tool program (`T1`, `T2`) loaded, `T1` and `T2` defined in
 {tools}, and `Probe` mode selected.
 

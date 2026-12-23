@@ -16,11 +16,12 @@
   - `"E-Stop is still active. Release E-Stop before unlocking."`
   - `"Fault pin is still active. Clear the fault before unlocking."`
   - `"Reset pin is still active. Release Reset before unlocking."` (warning log; [R29], [I3])
-- [M10] `"Cannot run"` alert when a multi-tool program has unmeasured tools. (modal alert; [R42],
-  [I5])
+- [M10] `"Cannot run"` alert when a program has unmeasured tools (multi-tool programs, or any tool /
+  reference probe when a touch probe is configured). (modal alert; [R42], [I5])
 - [M11] Probe error alerts (`"Error"` title, accompanied by audio beep): `"Probe failed"`,
   `"Probe timed out"`, or controller error text. (modal alert; [R63])
-- [M12] `"T1 measured: reference set"` (info log; [R63], [R64])
+- [M12] `"T<ref> measured: reference set"` (`T1` when no probe is configured, else the `PROBE` slot;
+  info log; [R63], [R64], [R283])
 - [M13] `"T<n> measured: +<offset>"` or `"T<n> measured: -<offset>"` (info log; [R63], [R64])
 - [M14] `"Busy..."` alert when attempting to close the file dialog during an active upload. (modal
   alert; [R76], [R77])
@@ -82,12 +83,19 @@
   `<op>: ` in `Generate G-code`, `Verify` and agent results; [R262], [R208])
 - [M59] `"Dictation failed: <reason>"` (error log, not an inline assistant alert; [R264])
 - [M60] `"Tool lengths may have changed. Remeasure: <tools>."` (warning log listing affected
-  measured slots, `T1` first when the reference changed; [R266])
+  measured slots, the reference tool first when the reference changed; [R266], [R283])
 - [M61] `"Now using <destination>. Original cleanup incomplete: <reason>"` (warning log; [R267])
 - [M62] `"Tool matching"` dialog (`#cam-tool-match-dialog`, [R139], [R268]): lists any partial-match
   geometry differences (`Model T<m> (<name>) → T<n> (<table name>): <diffs>`) and any unmatched
   model tools (`Model T<m> (<name> — <geometry>): no matching tool in the tool table`) with
-  `Replace with T<c> (<table name>)` (when a compatible closest tool exists and not {ProgramLocked}),
-  `Create in T<k>` (when a free slot exists and not {ProgramLocked}), `Tools`, and `Continue`.
+  `Replace with T<c> (<table name>)` (when a compatible closest tool exists and not
+  {ProgramLocked}), `Create in T<k>` (when a free slot exists and not {ProgramLocked}), `Tools`, and
+  `Continue`.
 - [M63] `"Create missing tools in the tool table before posting: <tools>"` (`#cam-plan-generate`
   tooltip while disabled due to unmatched tools; [R116], [R268])
+- [M64] `"Cannot start spindle while touch probe T<n> is loaded"` (error log and disabled `#spindle`
+  tooltip when attempting to start the spindle via `#spindle` or MDI with a probe tool loaded or
+  selected; [R284], [I10])
+- [M65] `"Cannot run"` alert
+  (`"Cannot run: program commands spindle on (M<3|4>, line <line>) while touch probe T<n> is active."`)
+  when `$sd/run=` is blocked by a probe spindle conflict. (modal alert and error log; [R42], [I10])

@@ -1,7 +1,7 @@
 import {beep} from '../ui/feedback';
 import {sendCommand} from '../http/http';
 import {AlertDialog} from '../dialog/alertdlg';
-import {setCurrentToolOffset, toolsReady, toolSyncBusy, toolReferenceRequired} from './tools';
+import {setCurrentToolOffset, toolsReady, toolSyncBusy, toolReferenceRequired, referenceToolNumber} from './tools';
 import {getAxisMachinePosition, setAxisPosition} from './machine';
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE} from '../config/preferences';
 import {currentModal, mmToCurrent} from './modal';
@@ -25,7 +25,7 @@ export class Probe {
   isProbeMode = () => preferences.getSelect(PROBE_TYPE)?.getValue() != 'manual';
 
   measure() {
-    if (!toolsReady() || toolSyncBusy() || (toolReferenceRequired() && currentModal.tool != 1)) return;
+    if (!toolsReady() || toolSyncBusy() || (toolReferenceRequired() && currentModal.tool != referenceToolNumber())) return;
     const plate = preferences.floatSetting(PROBE_OFFSET).getValue();
     if (this.isProbeMode()) {
       this.isProbing = true;

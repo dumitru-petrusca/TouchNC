@@ -8,6 +8,7 @@ import {ConfirmDialog} from '../../dialog/confirmdlg';
 import {sendCommandAndGetStatus} from '../../http/http';
 import {currentState, setWorkPosition} from '../../machine/machine';
 import {currentToMm, isMmMode, mmToCurrent, mmToDisplay} from '../../machine/modal';
+import {effectiveToolParams, getProbeTool} from '../../machine/tools';
 import {
   CenterFitResult,
   CenterMode,
@@ -41,6 +42,10 @@ import {
 
 export interface CenterStore {
   centerTipDia?: number;
+  /** True when the user manually overrode Probe / Tip Ø after syncing from the probe tool. */
+  centerTipDiaManual?: boolean;
+  /** Last probe tool diameter (mm) synced into `centerTipDia` ([R173], [R283]). */
+  centerTipDiaProbe?: number;
   centerMode?: CenterMode;
   centerZOffset?: number;
   /** The `Setup` category (probe a CAM setup's origin, [R186]) is shown. */
@@ -272,7 +277,31 @@ export class CenterPanel {
     this.actionsRow = panel('center-actions', measureActionsRowClass, [this.zeroBtn, this.goBtn]);
 
     this.setup.replaceChildren(modeGrid, this.tipRow, this.zPresetsRow, this.captureRow, this.resultEl, this.listEl, this.actionsRow, this.setupOrigin.el);
+    this.syncProbeTipDiameter();
     this.renderAll();
+  }
+
+  /**
+   * Auto-initializes and re-syncs Probe / Tip Ø from the configured touch probe's `diameterMm`
+   * ([R173], [R283]), while preserving manual overrides until the probe tool's `diameterMm` changes.
+   */
+  syncProbeTipDiameter(): boolean {
+    const probe = getProbeTool();
+    const probeDia = probe ? (probe.diameterMm ?? effectiveToolParams(probe.number).diameterMm) : undefined;
+    if (probeDia == undefined || !(probeDia > 0)) return false;
+    const probeChanged = this.stored.centerTipDiaProbe == undefined
+        || Math.abs(this.stored.centerTipDiaProbe - probeDia) > 1e-6;
+    if (!probeChanged && this.stored.centerTipDiaManual) {
+      return false;
+    }
+    const cur = this.stored.centerTipDia;
+    const needsUpdate = cur == undefined || Math.abs(cur - probeDia) > 1e-6 || probeChanged || this.stored.centerTipDiaManual;
+    if (!needsUpdate) return false;
+    this.stored.centerTipDia = probeDia;
+    this.stored.centerTipDiaProbe = probeDia;
+    this.stored.centerTipDiaManual = false;
+    this.save();
+    return true;
   }
 
   private get mode(): CenterMode {
@@ -306,12 +335,14 @@ export class CenterPanel {
     this.canvas.style.display = visible ? '' : 'none';
     this.setup.style.display = visible ? '' : 'none';
     if (visible) {
+      this.syncProbeTipDiameter();
       this.renderAll();
     }
   }
 
   /** Re-render controls and canvas (e.g. when units or theme change). */
   refresh() {
+    this.syncProbeTipDiameter();
     this.renderAll();
   }
 
@@ -745,7 +776,12 @@ export class CenterPanel {
     const tipText = `${fmtCoord(this.tipDiaMm)} ${unitSuffix()}`;
     const tipRaw = fmtCoord(this.tipDiaMm);
     const tipBtn = numberButton('center-tip', tipText, NumpadType.FLOAT, () => tipRaw, v => {
-      this.stored.centerTipDia = Math.max(0, currentToMm(v));
+      const next = Math.max(0, currentToMm(v));
+      this.stored.centerTipDia = next;
+      const probe = getProbeTool();
+      const probeDia = probe ? (probe.diameterMm ?? effectiveToolParams(probe.number).diameterMm) : undefined;
+      this.stored.centerTipDiaProbe = probeDia;
+      this.stored.centerTipDiaManual = probeDia != undefined && Math.abs(next - probeDia) > 1e-6;
       this.save();
       this.renderAll();
     }, centerTipBtnClass);

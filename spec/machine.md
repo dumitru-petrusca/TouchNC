@@ -9,7 +9,7 @@
 | [U10] | (removed 2026-12-23: replaced by [D18]) |  |  |
 | [U11] | Distance toggle | `#distance` | [R20] |
 | [U12] | State badge / Unlock | `#active-state` | [R17], [R29], [R33] |
-| [U13] | Spindle toggle | `#spindle` | [R30] |
+| [U13] | Spindle toggle | `#spindle` | [R30], [R284] |
 | [U14] | Coolant toggle | `#coolant` | [R30] |
 | [U15] | Primary action button | `#btn-start` | [R29], [R31], [R41] |
 | [U16] | Stop program menu item | `#Stop program` | [R31] |
@@ -24,16 +24,16 @@
 | [U21] | MPG axis lock toggle | `#lock-x` | [R21], [R23], [R23.1] |
 | [U22] | Keyboard jog rate strip | `.keyboardJogPanelClass` | [R21], [R24], [R25], [R26], [R27] |
 | [U23] | Lathe manual controls | `#lathe_rpm` | [R34] |
-| [U24] | MDI command rows | `#manual-mdi`, `#mdi` | [R35] |
+| [U24] | MDI command rows | `#manual-mdi`, `#mdi` | [R35], [R284] |
 
 ## Behavior
 ### Status, positions and modal state
 - [R17] Every `<...>` status report updates {machineState} (`Idle`, `Run`, `Hold`, `Jog`, `Home`,
   `Alarm`, `Door0`, `Door1`, `Check`, `Sleep`), feed rate, spindle speed, overrides, accessory flags
   (`A:`), pin flags (`Pn:`, cleared when absent), MPG bitmask (`MPG:`), lathe RPM (`RPM:`), and SD
-  progress (`SD:`, cleared when absent). When `|SD:` is present while the state tag is `Idle`, TouchNC promotes
-  {machineState} to `Run`. [U12] displays `"Manual"` for `Idle`, `"<feed> <unit> <rpm> CW|CCW|Off"`
-  for `Run`, and the state name otherwise ([P3]).
+  progress (`SD:`, cleared when absent). When `|SD:` is present while the state tag is `Idle`,
+  TouchNC promotes {machineState} to `Run`. [U12] displays `"Manual"` for `Idle`,
+  `"<feed> <unit> <rpm> CW|CCW|Off"` for `Run`, and the state name otherwise ([P3]).
   - [E6] ([R17]): `<Run|MPos:0,0,0|FS:800,12000|A:S>` in `G21` → [U12] shows `800 mm/min 12000 CW`.
 - [R18] Each status report updates {positions} in millimetres: when `MPos:` is present,
   `wpos = mpos - wco`; when `WPos:` is present, `mpos = wpos + wco`; `WCO:` updates `wco`. Once per
@@ -49,9 +49,9 @@
 - [R20] Tapping [U9] sends `G21` (`mm`) or `G20` (`in`) followed by `$G` when not {ProgramLocked};
   while {ProgramLocked}, [U9] remains enabled and switches **UI display units only** (updating DRO
   and feed-rate formatting with zero commands sent to FluidNC, and syncing back to controller modal
-  units when {ProgramLocked} clears). Tapping [U11] toggles `G90` (`ABS`) and `G91` (`INC`)
-  ([C1]); [U11] is disabled while {RunningOrHeld} and locked while {ProgramLocked} ([I1]). No nav
-  bar shows or selects the work offset: TouchNC uses only `G54` ([D18], [R272]).
+  units when {ProgramLocked} clears). Tapping [U11] toggles `G90` (`ABS`) and `G91` (`INC`) ([C1]);
+  [U11] is disabled while {RunningOrHeld} and locked while {ProgramLocked} ([I1]). No nav bar shows
+  or selects the work offset: TouchNC uses only `G54` ([D18], [R272]).
   Timing: single queued command (+ `?`, plus `$G` for units).
   Order: UI updates when the controller reports the new modal state.
   Overlap: queued FIFO ([R8]).
@@ -68,21 +68,22 @@
   (`Tools`), an inline strip (`#tools-dro`) embedded in the single top bar shows read-only
   `#wpos-<axis>` coordinates (with Z emphasized and muted `#mpos-z`), an optional Z MPG lock toggle
   (`#lock-z`, hidden unless Z MPG is configured in {machineConfig}), and the optional inline
-  jog-speed buttons (hidden unless `Show Jog Bar` is enabled, [R24], [P1]). On [U25] (`Program`), a compact coordinate card (`#compact-dro`) at the top of
-  the right sidebar displays stacked `#wpos-<axis>` / `#mpos-<axis>` axis rows (with no `WORK` /
-  `MACH` header or separate `1/2`, MPG, or `Go to 0` controls, [P1]); tapping an axis row opens
-  the same axis dialog as [U19] ([R22], [U20]), disabled while {RunningOrHeld} and locked while {ProgramLocked}
-  ([I1], [P5]). Coordinates convert from internal millimetres to active units and format with 2
-  decimals in `G21` (mm) and 3 decimals in `G20` (in). While {ProgramLocked}, [U19] and
-  `#compact-dro` rows stay readable at full opacity with input blocked ([I1]).
+  jog-speed buttons (hidden unless `Show Jog Bar` is enabled, [R24], [P1]). On [U25] (`Program`), a
+  compact coordinate card (`#compact-dro`) at the top of the right sidebar displays stacked
+  `#wpos-<axis>` / `#mpos-<axis>` axis rows (with no `WORK` / `MACH` header or separate `1/2`, MPG,
+  or `Go to 0` controls, [P1]); tapping an axis row opens the same axis dialog as [U19] ([R22],
+  [U20]), disabled while {RunningOrHeld} and locked while {ProgramLocked} ([I1], [P5]). Coordinates
+  convert from internal millimetres to active units and format with 2 decimals in `G21` (mm) and 3
+  decimals in `G20` (in). While {ProgramLocked}, [U19] and `#compact-dro` rows stay readable at full
+  opacity with input blocked ([I1]).
   - [E7] ([R21]): `wpos[0] = 25.4` mm → `#wpos-x` shows `25.40` in `G21` and `1.000` in `G20`.
 - [R22] DRO axis actions send work-coordinate commands ([C1]) and are locked while {ProgramLocked}:
   tapping [U19] (or anywhere on its axis card outside the MPG lock button) opens the 4-column float
   numpad pre-loaded with the axis's current work position (axis badge in the compact display bar,
   uniform action row [U20]: `Zero`, `1/2`, `Go to 0`, `C`, and bottom row `=`, `Go`, `Set`, red
-  `Cancel` on the right); `Zero` sends `G10 L20 P1 <AXIS>0`, `1/2` sends
-  `G10 L20 P1 <AXIS><wpos/2>` in current units, and `Go to 0` sends `G90 G0 <AXIS>0`, each closing
-  the dialog; `Set` sends `G10 L20 P1 <axis><v>` ([R272]) and `Go` sends `G90 G0 <axis><v>`.
+  `Cancel` on the right); `Zero` sends `G10 L20 P1 <AXIS>0`, `1/2` sends `G10 L20 P1 <AXIS><wpos/2>`
+  in current units, and `Go to 0` sends `G90 G0 <AXIS>0`, each closing the dialog; `Set` sends
+  `G10 L20 P1 <axis><v>` ([R272]) and `Go` sends `G90 G0 <axis><v>`.
   Timing: queued command (+ `?`).
   Order: FIFO via [R8].
   Overlap: disabled during {RunningOrHeld}.
@@ -145,10 +146,11 @@
   Order: queued FIFO.
   Overlap: disabled during {RunningOrHeld}.
   Failure: homing alarm or timeout is logged as an error.
-- [R29] Tapping [U15] in `Alarm` (on Mill `Program` or Lathe `Manual`) or [U12] in Mill mode runs unlock ([C1]): if `Pn:` contains `E`,
-  `F`, or `R`, TouchNC refuses and logs [M9] ([I3]). Otherwise, if {criticalAlarm} is set, it sends
-  soft reset (`0x18`, waits up to 350 ms for `Grbl `), then `$X` and `$G`; otherwise it sends `$X`
-  and falls back to reset + `$X` + `$G` if the controller is still in `Alarm` after 300 ms.
+- [R29] Tapping [U15] in `Alarm` (on Mill `Program` or Lathe `Manual`) or [U12] in Mill mode runs
+  unlock ([C1]): if `Pn:` contains `E`, `F`, or `R`, TouchNC refuses and logs [M9] ([I3]).
+  Otherwise, if {criticalAlarm} is set, it sends soft reset (`0x18`, waits up to 350 ms for
+  `Grbl `), then `$X` and `$G`; otherwise it sends `$X` and falls back to reset + `$X` + `$G` if the
+  controller is still in `Alarm` after 300 ms.
   Timing: 300 ms check after `$X`; 350 ms wait for `Grbl ` after `0x18`.
   Order: pin check → `$X` (or reset → `$X` → `$G`).
   Overlap: guarded by `unlockInFlight` so double-taps do not stack.
@@ -157,16 +159,29 @@
     `E-Stop is still active. Release E-Stop before unlocking.` and sends nothing.
   - [E10] ([R29]): machine has `ALARM:1` ({criticalAlarm} true) with no safety pins active → tapping
     `Unlock` sends `0x18`, waits for `Grbl `, sends `$X`, then sends `$G`.
-- [R30] Tapping [U13] (`Spindle`) sends `M5` if {modal} spindle is `M3`/`M4`, or `M3` otherwise;
-  locked while {ProgramLocked} ([I1]). Tapping [U14] (`Coolant`) sends `M9` if mist or flood is on,
-  or `M7` otherwise, and stays unlocked during program execution ([C1]).
+- [R30] Tapping [U13] (`Spindle`) sends `M5` if {modal} spindle is `M3`/`M4`, or `M3` otherwise
+  (blocked when a touch probe is loaded per [R284], [I10]); locked while {ProgramLocked} ([I1]).
+  Tapping [U14] (`Coolant`) sends `M9` if mist or flood is on, or `M7` otherwise, and stays unlocked
+  during program execution ([C1]).
   Timing: queued command (+ `?`).
   Order: FIFO via [R8].
   Overlap: [U13] is disabled during {RunningOrHeld}; [U14] remains usable.
   Failure: controller `error:` is logged to {messagesLog}.
-- [R31] [U15] (shown on Mill `Program` and Lathe `Manual`; omitted on Mill `Manual`, [P1]) acts by {machineState} ([C1]): `Idle` runs the active tab's primary action or loaded
-  program; `Run`/`Jog`/`Home` sends `!` (`Pause`); `Hold`/`Door0` sends `~` (`Resume`); `Sleep`
-  resets (`Wake up`); `Alarm` runs [R29]; `Door1` and `Check` disable it. [U16] (enabled on `Run`/
+- [R284] Probe spindle interlock ([I10]): whenever `{modal}.tool` is a `PROBE` slot ([R283]), [U13]
+  is disabled and marked with [M64] while the spindle is off (calling `toggleSpindleState()` logs
+  [M64] and sends nothing; `M5` stays enabled when already spinning), and [U24] refuses any line
+  commanding `M3`/`M03`/`M4`/`M04` while a probe tool is loaded (unless the same line changes to a
+  non-probe tool with `M6`) or selecting a `PROBE` slot alongside `M3`/`M4`, logging [M64] without
+  sending or flashing.
+  - [E247] ([R284], [I10], [M64]): with `T15` (`PROBE`) loaded and spindle off, `#spindle` is
+    disabled with tooltip `Cannot start spindle while touch probe T15 is loaded`,
+    `toggleSpindleState()` sends nothing and logs [M64], and submitting `M3 S1000` or `T15 M6 M04`
+    in [U24] sends nothing and logs [M64]; while spindle is `M3`, `#spindle` stays enabled and sends
+    `M5`.
+- [R31] [U15] (shown on Mill `Program` and Lathe `Manual`; omitted on Mill `Manual`, [P1]) acts by
+  {machineState} ([C1]): `Idle` runs the active tab's primary action or loaded program;
+  `Run`/`Jog`/`Home` sends `!` (`Pause`); `Hold`/`Door0` sends `~` (`Resume`); `Sleep` resets
+  (`Wake up`); `Alarm` runs [R29]; `Door1` and `Check` disable it. [U16] (enabled on `Run`/
   `Hold`/`Door0`/`Door1`/`Home`/`Check`) sends `0x85` on `Jog`, reset on `Home`, or `!`, polls every
   100 ms up to 10,000 ms until stopped, and resets (`0x18`).
   Timing: real-time `!`/`~`/`0x18`/`0x85` bypass the queue ([I9]); stop polls every 100 ms (10 s).
@@ -200,8 +215,8 @@
   Failure: controller `error:` is logged to {messagesLog}.
 - [R35] [U24] provides 8 persisted MDI rows (`localStorage['touchnc.mdi.0'..'7']`) on Mill `Manual`
   and 3 non-persisted rows on Lathe `Manual`. Clicking a row's play button or pressing `Enter` in
-  its text field sends the line via `sendCommandAndGetStatus` ([C1]) and flashes the play button
-  green (`#88dd88`) for 200 ms.
+  its text field checks [R284] ([I10]) and, if allowed, sends the line via `sendCommandAndGetStatus`
+  ([C1]) and flashes the play button green (`#3f9a3f`) for 200 ms.
   Timing: queued command (+ `?`); 200 ms visual flash.
   Order: FIFO via [R8].
   Overlap: locked while {ProgramLocked} ([I1]).

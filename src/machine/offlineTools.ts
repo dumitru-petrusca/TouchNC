@@ -23,7 +23,7 @@ export class OfflineTools {
 
   get pending() { return !!this.draft; }
   get edited() { return this.draft?.edited; }
-  needsMeasurement(n: number) { return this.risk.has(n) || this.risk.has(1); }
+  needsMeasurement(n: number, ref = 1) { return this.risk.has(n) || this.risk.has(ref); }
 
   restore(decode: (value: ToolSnapshot) => ToolSnapshot) {
     try {

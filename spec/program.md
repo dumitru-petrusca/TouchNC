@@ -49,12 +49,24 @@
   Overlap: disabled once {machineState} leaves `Idle`.
   Failure: blocked by [R42] or controller `error:` logged to {messagesLog}.
 - [R42] Pre-run safety guards before sending `$sd/run=`:
-  - If {loadedProgram} uses more than one tool number and any of those tools is unmeasured in
-    {tools}, TouchNC blocks execution with [M10] ([I5]).
+  - Probe spindle interlock ([I10]): if {loadedProgram} commands `M3`/`M4` while a `PROBE` tool
+    ([R283]) is active — explicitly selected in the program (`T<probe> M6` or `T<probe>` with
+    `M3`/`M4`) or currently loaded in `{modal}.tool` before any `M6` tool change to a non-probe tool
+    — TouchNC blocks execution with [M65] (a loaded probe followed by `T<cutter> M6` before `M3` is
+    allowed).
+  - Unmeasured tools ([I5]): when a `PROBE` tool is configured ([R283]), every tool referenced by
+    {loadedProgram} (including single-tool programs) and the reference probe itself must be measured
+    in {tools}; when no probe is configured, only programs referencing more than one tool number
+    require measured tools. Unmeasured tools block execution with [M10].
   - If G-code validation ([R49], [R50]) reported one or more errors, TouchNC prompts with a
     confirmation dialog listing up to 4 errors before proceeding.
   - [E15] ([R42]): program uses `T1` and `T2`, `T2` is not measured → tapping `Run` opens
     `Cannot run` alert and sends no `$sd/run=` command.
+  - [E248] ([R42], [I10], [M65]): with `T15` (`PROBE`) loaded, a program with `M3 S1000` before any
+    `M6` or a program with `T15 M6` then `M3 S500` is blocked with [M65] and sends no `$sd/run=`; a
+    program starting with `T2 M6` before `M3 S10000` is allowed once `T15` and `T2` are measured.
+  - [E249] ([R42], [I5], [M10]): with `T15` (`PROBE`) configured, a single-tool program using `T2`
+    is blocked with [M10] until both `T15` and `T2` are measured.
 - [R43] Whenever {ProgramLocked} is true (`Run`, `Hold`, `Door0`, `Door1`), TouchNC sets
   `body.programRunning`, blurs focus inside `data-unsafe-while-running` containers, disables
   keyboard jogging, and blocks pointer, keyboard, focus and change events inside unsafe containers
@@ -108,8 +120,8 @@
   `G41`/`G42`, `G43`, `G64`, `G73`/`G76`/`G81`–`G89`, `G90.1`, `G95`, `G98`/`G99`), `G1`/`G2`/`G3`
   with axis words and no `F > 0` (or missing per-line `F` under `G93`), bad arcs, `G0` rapid moves
   below stock top moving sideways or downward (with a starting solid's top surface, [R198]: only
-  where the move, sampled every `0.5 mm`, dips below that surface; [R211], [R230]), and cutting below
-  stock top with the spindle off.
+  where the move, sampled every `0.5 mm`, dips below that surface; [R211], [R230]), and cutting
+  below stock top with the spindle off.
   - [E17] ([R49]): `G0 Z-2` followed by `G0 X20` below stock top `Z0` → validation error
     `Rapid move (G0) into the stock`.
 - [R50] Validation reports warnings (deduplicated by severity and message, logged once per file and
@@ -227,19 +239,22 @@
   - [E34] ([R95]): `(TOOL T1 TYPE=TAPER_FLAT D=2 FL=10 TAPER=10)` cutting at `Z-5` → floor `Ø2 mm`
     wide, wall `0.5 mm` beyond it at `Z-5 + 0.5 / tan 10°`, reaching the top `1.88 mm` from the
     path.
-- [R260] Generated `(TOOL ...)` comments include `SO=<stickoutMm>` and `HOLDER=<segs>`
-  (compact bottom-up `d0-d1xh[:finish]` list) when the tool has a holder ([R258], [R259]); the
-  G-code parser attaches `stickout` and `holder` to `Tool`. For external G-code files lacking
-  `HOLDER=`/`SO=`, live rendering and simulation fall back to the active `T<n>` slot's configured
-  holder and stickout in {tools}.
-  - [E212] ([R260]): `(TOOL T1 TYPE=FLAT D=6.350 FL=19.000 SD=6.350 SO=25.000 HOLDER=28-28x18:nut,32-32x25:steel)`
+- [R260] Generated `(TOOL ...)` comments include `SO=<stickoutMm>` and `HOLDER=<segs>` (compact
+  bottom-up `d0-d1xh[:finish]` list) when the tool has a holder ([R258], [R259]); the G-code parser
+  attaches `stickout` and `holder` to `Tool`. For external G-code files lacking `HOLDER=`/`SO=`,
+  live rendering and simulation fall back to the active `T<n>` slot's configured holder and stickout
+  in {tools}.
+  - [E212] ([R260]):
+    `(TOOL T1 TYPE=FLAT D=6.350 FL=19.000 SD=6.350 SO=25.000 HOLDER=28-28x18:nut,32-32x25:steel)`
     round-trips into `Tool.stickout = 25` and a 2-segment holder profile.
-- [R261] In every 3D toolpath viewer (CAM simulation, Program dry-run simulation, live
-  Program execution [R157], and conversational previews), a tool with a holder renders as a
-  multi-material 3D assembly: cutting flutes at the tip, brushed-steel shank up to `stickout`, and
-  revolved holder segments (`LatheGeometry`) shaded by finish (`nut` dark-oxide with collar grooves
-  and spanner slots, `steel` turned metallic, `dark` matte body, `knurled` fluted chuck sleeve).
-  Without a holder, the existing single-mesh cutter/shank rendering is unchanged.
+- [R261] In every 3D toolpath viewer (CAM simulation, Program dry-run simulation, live Program
+  execution [R157], and conversational previews), a tool with a holder renders as a multi-material
+  3D assembly: cutting flutes at the tip, brushed-steel shank up to `stickout`, and revolved holder
+  segments (`LatheGeometry`) shaded by finish (`nut` dark-oxide with collar grooves and spanner
+  slots, `steel` turned metallic, `dark` matte body, `knurled` fluted chuck sleeve). A `PROBE` tool
+  ([R283]) renders as a 3D touch probe (dark-anodized and silver housing, tapered stainless stylus,
+  ruby-red spherical ball tip sized to `diameterMm`) fitted below any holder. Without a holder, the
+  existing single-mesh cutter/shank rendering is unchanged for non-probe tools.
 - [R281] [U30] draws the {GCodeModel}'s fixture ([R280]) as the CAM viewport draws it ([R191]): Kurt
   jaw plates, housings, bed and parallels, custom jaw blocks, or the hollow chuck body under stepped
   radial jaws, translucent with edges in the light or dark theme's colours. It shows in the static
@@ -302,19 +317,18 @@
     progress, and returning to `Idle` restores static finished stock and `#sim-controls`.
 - [R163] (removed 2026-12-16: replaced by [R166])
 - [R164] (removed 2026-12-16: the load gauge was dropped; the load chart shows the load)
-- [R165] [U79] (`Hot spots`, in [U71]) opens [U74], which lists up to `5` moves
-  with the highest `P > 0`, highest first, as
-  `Line <n> · <P> W · <MRR> mm³/min · ae <x>% · <op name>` (`ae` only for moves with an XY length,
-  op name when known), or `No cutting load`. Tapping a row closes it, pauses and jumps live playback
-  to the start of that move.
+- [R165] [U79] (`Hot spots`, in [U71]) opens [U74], which lists up to `5` moves with the highest
+  `P > 0`, highest first, as `Line <n> · <P> W · <MRR> mm³/min · ae <x>% · <op name>` (`ae` only for
+  moves with an XY length, op name when known), or `No cutting load`. Tapping a row closes it,
+  pauses and jumps live playback to the start of that move.
   - [E100] ([R165]): [E95] → `Line 5 · 140 W · 12000 mm³/min · ae 100%` then `Line 4 · 79 W · …`;
     tapping line 5 puts the cutter at `X10 Y25 Z-2` with playback paused.
-- [R166] [U71] is one panel: [U77] on top and the controls row below: playback buttons, `#sim-speed`,
-  [U79], `#sim-reset`, then `#sim-info` and `#load-chart-status`. [U77] plots `P` (y, `0` to `10 %` above the peak)
-  against playback time (x, [R156]): the highest `P` per pixel column as bars,
-  operations as shaded bands, and a cursor at the playback time while playback is active. Tapping or
-  dragging on it jumps playback to the start of the move at that time. [U77] hides when loads are not
-  available ([R167]).
+- [R166] [U71] is one panel: [U77] on top and the controls row below: playback buttons,
+  `#sim-speed`, [U79], `#sim-reset`, then `#sim-info` and `#load-chart-status`. [U77] plots `P` (y,
+  `0` to `10 %` above the peak) against playback time (x, [R156]): the highest `P` per pixel column
+  as bars, operations as shaded bands, and a cursor at the playback time while playback is active.
+  Tapping or dragging on it jumps playback to the start of the move at that time. [U77] hides when
+  loads are not available ([R167]).
   - [E98] (removed 2026-12-16: replaced by [R166])
   - [E102] ([R166], [R169]): [U77] open on a two-op program, tapping at `75 %` of its width →
     playback pauses at the start of the move running at `75 %` of the time, `#sim-info` names op 2,
@@ -323,16 +337,16 @@
   pointer leaves, and [U77] replaces `#sim-scrub` once it has loads (`#sim-scrub` is shown
   otherwise).
 - [R167] Loads are computed when a program is loaded: 2.5D programs ([R55]) start a background
-  height grid, showing
-  `Computing load… <n>%` in `#load-chart-status` (in [U71]) until done; 3D programs ([R56]) take
-  them from their stock simulation (`Computing load…` until it finishes). [U79] appears once loads
-  are known. A stock too large for the grid shows `Load not available: stock too large`.
+  height grid, showing `Computing load… <n>%` in `#load-chart-status` (in [U71]) until done; 3D
+  programs ([R56]) take them from their stock simulation (`Computing load…` until it finishes).
+  [U79] appears once loads are known. A stock too large for the grid shows
+  `Load not available: stock too large`.
   Timing: asynchronous (Web Worker); progress updates at least every `2 %` of the toolpath.
   Order: the chart and [U79] update together when the result arrives.
   Overlap: loading another program, or changing the stock, discards a computation in progress.
   Failure: a failed computation shows `Load not available`; playback is unaffected.
-  - [E103] ([R167]): loading a 2.5D program starts the height grid, [U71] shows
-    `Computing load… 0%` … and then the chart replaces `#sim-scrub` and [U79] appears.
+  - [E103] ([R167]): loading a 2.5D program starts the height grid, [U71] shows `Computing load… 0%`
+    … and then the chart replaces `#sim-scrub` and [U79] appears.
 - [R168] (removed 2026-12-19: spindle power limit dropped)
 - [E104] (removed 2026-12-19: spindle power limit dropped)
 

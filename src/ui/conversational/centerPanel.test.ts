@@ -9,6 +9,7 @@ import '../button';
 import {sendCommandAndGetStatus} from '../../http/http';
 import {processMachineState} from '../../machine/machine';
 import {currentModal} from '../../machine/modal';
+import {clearTool, processTools, setToolParams} from '../../machine/tools';
 import {closeModal, getActiveModal} from '../../dialog/modaldlg';
 import {DEFAULT_TIP_DIA_MM, fitCenter} from './centerMath';
 import {CenterPanel, CenterStore} from './centerPanel';
@@ -600,5 +601,37 @@ describe('[U81] [R173] CenterPanel UI', () => {
     processMachineState('<Idle|MPos:99,99,0|FS:0,0|WCO:0,0,0>');
     panel.refreshLive();
     expect(document.getElementById('center-result')!.innerHTML).toBe(prevHtml);
+  });
+
+  test('[E251] [R173] [R283] Measure auto-syncs Probe / Tip Ø from configured PROBE tool, preserves manual override, and re-syncs on probe diameter change', async () => {
+    processTools('[TOOLS:1,6mm flat,0;15,--,0]');
+    try {
+      // Configure T15 as PROBE with 2 mm ruby tip -> auto-syncs Measure tip Ø to 2.00 mm
+      await setToolParams(15, {type: 'PROBE', diameterMm: 2});
+      panel.refresh();
+      expect(store.centerTipDia).toBe(2);
+      expect(document.getElementById('center-tip')!.textContent).toBe('2.00 mm');
+
+      // Manual override in Measure tab to 4 mm is preserved across refresh while probe stays 2 mm
+      document.getElementById('center-tip')!.click();
+      expect(getActiveModal()).not.toBeNull();
+      Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent == '4')!.click();
+      Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent == 'Set')!.click();
+      expect(store.centerTipDia).toBe(4);
+      expect(store.centerTipDiaManual).toBe(true);
+      panel.refresh();
+      expect(store.centerTipDia).toBe(4);
+      expect(document.getElementById('center-tip')!.textContent).toBe('4.00 mm');
+
+      // Editing T15 probe Tip Ø to 3 mm re-syncs Measure to 3.00 mm
+      await setToolParams(15, {diameterMm: 3});
+      panel.refresh();
+      expect(store.centerTipDia).toBe(3);
+      expect(store.centerTipDiaManual).toBe(false);
+      expect(document.getElementById('center-tip')!.textContent).toBe('3.00 mm');
+    } finally {
+      closeModal();
+      clearTool(15);
+    }
   });
 });

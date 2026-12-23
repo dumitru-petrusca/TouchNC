@@ -437,6 +437,10 @@ function addHolderSegment(
  */
 export function toolAssemblyKey(tool: Tool, fallbackHeight = 20): string {
   const resolved = resolveToolHolder(tool);
+  if (tool.kind == 'PROBE') {
+    const so = resolved ? resolved.stickoutMm : (tool.stickout && tool.stickout > 0 ? tool.stickout : Math.max(fallbackHeight, 60));
+    return `probe|${tool.diameter}|${shankDiameterOf(tool)}|${so}|${resolved ? formatHolderComment(resolved.segments) : ''}`;
+  }
   if (!resolved) {
     const h = tool.fluteLength || fallbackHeight;
     const shank = tool.fluteLength && Math.abs(shankDiameterOf(tool) - tool.diameter) > 1e-6
@@ -474,6 +478,97 @@ export interface ToolAssemblyOptions {
  * - With a holder (or `options.solidCutter`): bright metallic carbide flutes, brushed-steel shank
  *   up to `stickout`, and revolved holder segments shaded by finish (`nut`, `steel`, `dark`, `knurled`).
  */
+/** Builds a crisp 3D touch probe (ruby ball tip at z=0, tapered stainless stylus, dark+silver body, shank up to stickout). */
+function buildProbeParts(group: THREE.Group, tool: Tool, stickout: number, hasHolder: boolean): void {
+  const tipD = Math.max(0.5, tool.diameter || 2);
+  const tipR = tipD / 2;
+  const shankR = Math.max(1.5, (tool.shankDiameter && tool.shankDiameter > 0 ? tool.shankDiameter : 10) / 2);
+
+  // 1. Glossy ruby spherical ball tip with lowest point at exact z = 0
+  const tipGeom = new THREE.SphereGeometry(tipR, 24, 16);
+  tipGeom.translate(0, 0, tipR);
+  const tip = new THREE.Mesh(
+      tipGeom,
+      new THREE.MeshPhongMaterial({color: 0xc81d3d, specular: 0xffb8c6, shininess: 120}),
+  );
+  tip.name = 'probe-tip';
+  group.add(tip);
+
+  const stylusStartZ = tipR * 1.45;
+  const stemBotR = Math.max(0.3, Math.min(tipR * 0.65, 1.5));
+
+  if (stickout <= tipD + 12) {
+    // Very short stickout: tapered stylus straight to stickout
+    const topZ = Math.max(stylusStartZ + 1, stickout);
+    const stylus = new THREE.Mesh(
+        frustumGeometry(stemBotR, Math.max(stemBotR, Math.min(shankR, tipR * 1.5)), stylusStartZ, topZ, false, !hasHolder),
+        brushedSteelShankMaterial(),
+    );
+    stylus.name = 'probe-stylus';
+    group.add(stylus);
+    return;
+  }
+
+  // Proportions: stylus ~42% of stickout, probe body ~44%, upper shank ~14%
+  const bodyR = Math.min(Math.max(shankR * 1.8, 16), Math.max(11, stickout * 0.36));
+  const zBodyBot = Math.max(tipD + 6, Math.min(stickout * 0.42, stickout - 14));
+  const zBodyTop = Math.min(stickout - Math.max(3, stickout * 0.12), zBodyBot + Math.max(10, (stickout - zBodyBot) * 0.78));
+  const bodyH = zBodyTop - zBodyBot;
+
+  // 2. Tapered stainless stylus with mounting boss at the base of the probe body
+  const bossH = Math.min(4.5, (zBodyBot - stylusStartZ) * 0.25);
+  const zBossBot = Math.max(stylusStartZ + 1, zBodyBot - bossH);
+  const stemTopR = Math.min(Math.max(stemBotR * 1.4, 1.4), bodyR * 0.28);
+  const bossR = Math.min(Math.max(stemTopR * 1.75, 3.0), bodyR * 0.42);
+  const stylusPts: THREE.Vector2[] = [
+    new THREE.Vector2(0, stylusStartZ),
+    new THREE.Vector2(stemBotR, stylusStartZ),
+    new THREE.Vector2(stemTopR, zBossBot),
+    new THREE.Vector2(bossR, zBossBot + bossH * 0.2),
+    new THREE.Vector2(bossR, zBodyBot),
+    new THREE.Vector2(0, zBodyBot),
+  ];
+  const stylus = new THREE.Mesh(latheZ(stylusPts), brushedSteelShankMaterial());
+  stylus.name = 'probe-stylus';
+  group.add(stylus);
+
+  // 3. Lower silver probe ring / boot
+  const ringTopZ = zBodyBot + bodyH * 0.2;
+  const ring = new THREE.Mesh(
+      frustumGeometry(bodyR * 0.72, bodyR, zBodyBot, ringTopZ, false, false),
+      new THREE.MeshPhongMaterial({color: 0xc8d2dc, specular: 0xf4f8fc, shininess: 95}),
+  );
+  ring.name = 'probe-body-ring';
+  group.add(ring);
+
+  // 4. Main dark-anodized probe housing
+  const collarBotZ = zBodyTop - bodyH * 0.16;
+  const body = new THREE.Mesh(
+      frustumGeometry(bodyR, bodyR, ringTopZ, collarBotZ, true, true),
+      new THREE.MeshPhongMaterial({color: 0x22272e, specular: 0x566270, shininess: 50}),
+  );
+  body.name = 'probe-body';
+  group.add(body);
+
+  // 5. Upper silver cap tapering cleanly to shank
+  const collar = new THREE.Mesh(
+      frustumGeometry(bodyR, Math.min(bodyR, Math.max(shankR * 1.2, shankR + 1.5)), collarBotZ, zBodyTop, false, true),
+      new THREE.MeshPhongMaterial({color: 0xb8c2cc, specular: 0xf4f8fc, shininess: 90}),
+  );
+  collar.name = 'probe-collar';
+  group.add(collar);
+
+  // 6. Brushed-steel shank up to stickout
+  if (stickout - zBodyTop > 1e-4) {
+    const shank = new THREE.Mesh(
+        frustumGeometry(shankR, shankR, zBodyTop, stickout, false, !hasHolder),
+        brushedSteelShankMaterial(),
+    );
+    shank.name = 'shank';
+    group.add(shank);
+  }
+}
+
 export function buildToolAssembly(
     tool: Tool,
     fallbackHeight = 20,
@@ -482,6 +577,41 @@ export function buildToolAssembly(
 ): THREE.Group {
   const group = target ?? new THREE.Group();
   const resolved = resolveToolHolder(tool);
+
+  if (tool.kind == 'PROBE') {
+    const stickout = resolved
+        ? resolved.stickoutMm
+        : (tool.stickout && tool.stickout > 0 ? tool.stickout : Math.max(fallbackHeight, 60));
+    buildProbeParts(group, tool, stickout, Boolean(resolved));
+    if (!resolved) {
+      return group;
+    }
+    let z = stickout;
+    const segs = resolved.segments;
+    const cat40Start = hasCat40Flange(segs) ? segs.length - CAT40_FLANGE_SEGMENTS.length : -1;
+    const cat40FlangeEnd = cat40Start >= 0 ? segs.length - 2 : -1;
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      const z1 = z + seg.heightMm;
+      if (cat40Start >= 0 && i >= cat40Start && i <= cat40FlangeEnd) {
+        const mesh = new THREE.Mesh(
+            cat40FlangeSegmentGeometry(
+                seg.bottomDiameterMm / 2, seg.topDiameterMm / 2, z, z1,
+                i == cat40Start, i == cat40FlangeEnd,
+            ),
+            holderMaterial(seg.finish ?? 'steel'),
+        );
+        mesh.name = `holder-seg-${i}`;
+        group.add(mesh);
+      } else {
+        const stepBottom = i == 0 || Math.abs(segs[i - 1].topDiameterMm - seg.bottomDiameterMm) > 1e-4;
+        const stepTop = i == segs.length - 1 || Math.abs(segs[i + 1].bottomDiameterMm - seg.topDiameterMm) > 1e-4;
+        addHolderSegment(group, seg, i, z, z1, stepBottom, stepTop);
+      }
+      z = z1;
+    }
+    return group;
+  }
 
   if (!resolved && !options?.solidCutter) {
     const h = tool.fluteLength || fallbackHeight;

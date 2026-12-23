@@ -5,7 +5,7 @@ import {NumpadType} from '../numpad';
 import {btnPrimaryClass, setToggled} from '../commonStyles';
 import {currentState, wposToXYZ} from '../../machine/machine';
 import {currentModal, currentToMm, isInchMode, mmToCurrent} from '../../machine/modal';
-import {tools} from '../../machine/tools';
+import {isProbeTool, tools} from '../../machine/tools';
 import {TAB_PROGRAM} from '../../config/preferences';
 import {FS, FSType} from '../../fs/fs';
 import {ConfirmDialog} from '../../dialog/confirmdlg';
@@ -45,9 +45,10 @@ const fmtFeedMm = (mmPerMin: number) => isInchMode() ? mmToCurrent(mmPerMin).toF
 const unitSuffix = () => isInchMode() ? 'in' : 'mm';
 const feedSuffix = () => isInchMode() ? 'ipm' : 'mm/m';
 
-/** Extracts a cutter diameter in mm from the active tool table entry's name, if present. */
+/** Extracts a cutter diameter in mm from the active tool table entry's name, if present (excluding touch probes). */
 function activeToolInfo(): { number: number, name: string, diameterMm?: number } {
   const n = currentModal.tool;
+  if (isProbeTool(n)) return {number: n, name: '', diameterMm: undefined};
   const entry = tools[n];
   const name = entry?.name ?? '';
   const diameterMm = name ? diameterFromDescription(name) : undefined;

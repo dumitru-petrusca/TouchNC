@@ -3,7 +3,10 @@ jest.mock('../http/http', () => ({
 }));
 jest.mock('./tools', () => ({
   setCurrentToolOffset: jest.fn(),
-  toolsReady: jest.fn(() => true), toolSyncBusy: () => false, toolReferenceRequired: () => false,
+  toolsReady: jest.fn(() => true),
+  toolSyncBusy: () => false,
+  toolReferenceRequired: jest.fn(() => false),
+  referenceToolNumber: jest.fn(() => 1),
 }));
 jest.mock('./machine', () => ({
   getAxisMachinePosition: jest.fn(() => -25),
@@ -30,8 +33,9 @@ jest.mock('../config/preferences', () => ({
 }));
 
 import {sendCommand} from '../http/http';
-import {setCurrentToolOffset, toolsReady} from './tools';
+import {referenceToolNumber, setCurrentToolOffset, toolReferenceRequired, toolsReady} from './tools';
 import {setAxisPosition} from './machine';
+import {currentModal} from './modal';
 import {initProbe, probe} from './probe';
 import {resetChannel} from '../events/eventbus';
 
@@ -73,5 +77,24 @@ describe('Probe', () => {
 
     probe.processProbeResult('[PRB:0.000,0.000,-12.000:1]');
     expect(setCurrentToolOffset).not.toHaveBeenCalled();
+  });
+
+  test('[R283] [R63] probe.measure respects dynamic referenceToolNumber when reference is required', () => {
+    jest.mocked(toolReferenceRequired).mockReturnValue(true);
+    jest.mocked(referenceToolNumber).mockReturnValue(15);
+    try {
+      currentModal.tool = 2;
+      probe.measure();
+      expect(probe.isCurrentlyProbing()).toBe(false);
+      expect(sendCommand).not.toHaveBeenCalled();
+
+      currentModal.tool = 15;
+      probe.measure();
+      expect(probe.isCurrentlyProbing()).toBe(true);
+      expect(sendCommand).toHaveBeenCalledWith('G38.6 Z-50 F100 P19.8');
+    } finally {
+      jest.mocked(toolReferenceRequired).mockReturnValue(false);
+      jest.mocked(referenceToolNumber).mockReturnValue(1);
+    }
   });
 });
