@@ -2,7 +2,7 @@ import {
   extractHolderFromPhoto, GEMINI_INTERACTIONS_URL, HOLDER_PHOTO_PROMPT, parseHolderPhotoResponse,
   preparePhotoForGemini,
 } from './holderFromPhoto';
-import {CAT40_FLANGE_SEGMENTS} from './toolHolders';
+import {CAT40_FLANGE_SEGMENTS, FLANGE_SPECS, LEGACY_FLANGE_SEGMENTS} from './toolHolders';
 
 describe('holderFromPhoto ([R269])', () => {
   afterEach(() => {
@@ -182,6 +182,29 @@ describe('holderFromPhoto ([R269])', () => {
       }));
       expect(cat.flange).toBe('CAT40');
       expect(cat.segments).toEqual(body);
+    });
+
+    test('[R269] [R287] strips standard-depth BT grooves (Ø53 / Ø38) and exact legacy or standard stacks', () => {
+      for (const f of ['BT40', 'BT30'] as const) {
+        const s = FLANGE_SPECS[f];
+        // Gemini's approximation of the real flange: lands, deep 60° groove to the standard bottom Ø, neck
+        const approx = [
+          {heightMm: 5, bottomDiameterMm: s.flangeDiameterMm, topDiameterMm: s.flangeDiameterMm},
+          {heightMm: 3, bottomDiameterMm: s.flangeDiameterMm, topDiameterMm: s.grooveBottomDiameterMm},
+          {heightMm: s.grooveFlatMm, bottomDiameterMm: s.grooveBottomDiameterMm, topDiameterMm: s.grooveBottomDiameterMm},
+          {heightMm: 3, bottomDiameterMm: s.grooveBottomDiameterMm, topDiameterMm: s.flangeDiameterMm},
+          {heightMm: s.flangeThicknessMm - 11 - s.grooveFlatMm, bottomDiameterMm: s.flangeDiameterMm, topDiameterMm: s.flangeDiameterMm},
+          {heightMm: 2, bottomDiameterMm: s.gaugeDiameterMm, topDiameterMm: s.gaugeDiameterMm},
+        ];
+        const bodyF = f == 'BT30' ? body.map(b => ({...b, topDiameterMm: Math.min(b.topDiameterMm, 31.75)})) : body;
+        const res = parseHolderPhotoResponse(JSON.stringify({name: 'Chuck', segments: [...bodyF, ...approx]}));
+        expect([f, res.flange]).toEqual([f, f]);
+        expect(res.segments).toEqual(bodyF);
+      }
+      for (const stack of [LEGACY_FLANGE_SEGMENTS.BT40, FLANGE_SPECS.BT40.segments]) {
+        const res = parseHolderPhotoResponse(JSON.stringify({name: 'Chuck', segments: [...body, ...stack]}));
+        expect(res).toMatchObject({flange: 'BT40', segments: body});
+      }
     });
 
     test('[E260] [R269] [R287] reads the flange enum, legacy cat40 flag, or a type named in the holder name', () => {

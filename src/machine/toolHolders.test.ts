@@ -2,7 +2,8 @@ import {
   CAT40_FLANGE_SEGMENTS, cloneHolder, formatHolderComment, getDefaultHolder, hasCat40Flange,
   holderMaxDiameter, holderRadiusAt, holderTotalHeight, parseHolderComment,
   DEFAULT_HOLDERS, sanitizeHolder, sanitizeHolderSegment, sanitizeHolderSegments, seedHolderLibrary, slugifyHolderId,
-  detectFlange, FLANGE_SPECS, HOLDER_FLANGES, parseFlange, splitFlange, withFlange,
+  detectFlange, FLANGE_SPECS, HOLDER_FLANGES, HolderSegment, LEGACY_FLANGE_SEGMENTS, matchFlange, migrateLegacyFlange,
+  parseFlange, splitFlange, withFlange,
 } from './toolHolders';
 
 describe('tool holder library ([R258])', () => {
@@ -167,24 +168,42 @@ describe('tool holder library ([R258])', () => {
     expect(body[0].heightMm).toBe(20);
   });
 
-  test('[E259] [R287] CAT40, BT40, CAT30 and BT30 flanges have standard dimensions and split/recombine exactly', () => {
+  test('[E259] [R287] CAT40, BT40, CAT30 and BT30 flanges have the ISO 7388-1 form U / 7388-2 form J dimensions and split/recombine exactly', () => {
     const body = [{heightMm: 20, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut' as const}];
     const expected = {
-      CAT40: {od: 63.5, gauge: 44.45, thick: 15.9, gaugeLen: 19.1, notch: true},
-      BT40: {od: 63, gauge: 44.45, thick: 25, gaugeLen: 27, notch: false},
-      CAT30: {od: 46.02, gauge: 31.75, thick: 15.9, gaugeLen: 19.1, notch: true},
-      BT30: {od: 46, gauge: 31.75, thick: 20, gaugeLen: 22, notch: false},
+      CAT40: {od: 63.5, gauge: 44.45, thick: 15.9, standOff: 3.2, gaugeLen: 19.1, groove: 56.25, flat: 3.75, v: 11.1,
+        floors: [25, 22.7], slotLen: undefined, notch: {diameterMm: 9.52, depthMm: 0.4},
+        stack: [4.032, 2.093, 3.75, 2.093, 3.932, 3.2]},
+      BT40: {od: 63, gauge: 44.45, thick: 25, standOff: 2, gaugeLen: 27, groove: 53, flat: 5, v: 16.6,
+        floors: [22.6, 22.6], slotLen: 21, notch: undefined, stack: [5.013, 2.887, 5, 2.887, 9.213, 2]},
+      CAT30: {od: 46.02, gauge: 31.75, thick: 15.9, standOff: 3.2, gaugeLen: 19.1, groove: 39.15, flat: 3.75, v: 11.1,
+        floors: [18.8, 16.3], slotLen: undefined, notch: {diameterMm: 9.52, depthMm: 0.4},
+        stack: [4.142, 1.983, 3.75, 1.983, 4.042, 3.2]},
+      BT30: {od: 46, gauge: 31.75, thick: 20, standOff: 2, gaugeLen: 22, groove: 38, flat: 4, v: 13.6,
+        floors: [16.3, 16.3], slotLen: 17, notch: undefined, stack: [4.091, 2.309, 4, 2.309, 7.291, 2]},
     };
     expect(HOLDER_FLANGES).toEqual(['CAT40', 'BT40', 'CAT30', 'BT30']);
     for (const f of HOLDER_FLANGES) {
       const spec = FLANGE_SPECS[f], e = expected[f];
       expect(spec).toMatchObject({flangeDiameterMm: e.od, gaugeDiameterMm: e.gauge, flangeThicknessMm: e.thick,
-        gaugeLengthMm: e.gaugeLen, driveSlotWidthMm: 16.1, orientationNotch: e.notch});
+        standOffMm: e.standOff, gaugeLengthMm: e.gaugeLen, grooveAngleDeg: 60, grooveBottomDiameterMm: e.groove,
+        grooveFlatMm: e.flat, grooveCenterFromGaugeMm: e.v, driveSlotWidthMm: 16.1, driveSlotFloorsMm: e.floors});
+      expect(spec.driveSlotLengthMm).toBe(e.slotLen);
+      expect(spec.orientationNotch).toEqual(e.notch);
+      // Exact segment stack: tool land, 60° flank, groove flat, 60° flank, spindle land, gauge neck
+      expect(spec.segments.map(s => s.heightMm)).toEqual(e.stack);
+      const d = (s: HolderSegment) => [s.bottomDiameterMm, s.topDiameterMm];
+      expect(spec.segments.map(d)).toEqual([[e.od, e.od], [e.od, e.groove], [e.groove, e.groove], [e.groove, e.od],
+        [e.od, e.od], [e.gauge, e.gauge]]);
+      // 60° V: each flank rises (od - groove) / 2 * tan 30° axially; groove centre sits v below the gauge line
+      expect(spec.segments[1].heightMm).toBeCloseTo((e.od - e.groove) / 2 * Math.tan(Math.PI / 6), 3);
+      const grooveCentre = e.gaugeLen - (spec.segments[0].heightMm + spec.segments[1].heightMm + e.flat / 2);
+      expect(grooveCentre).toBeCloseTo(e.v, 3);
       const flangeSegs = spec.segments.slice(0, -1), neck = spec.segments.at(-1)!;
       expect(holderTotalHeight(flangeSegs)).toBeCloseTo(e.thick, 6);
       expect(holderTotalHeight(spec.segments)).toBeCloseTo(e.gaugeLen, 6);
       expect(holderMaxDiameter(spec.segments)).toBe(e.od);
-      expect(neck).toMatchObject({bottomDiameterMm: e.gauge, topDiameterMm: e.gauge});
+      expect(neck).toMatchObject({heightMm: e.standOff, bottomDiameterMm: e.gauge, topDiameterMm: e.gauge});
       const full = withFlange(body, f);
       expect(detectFlange(full)).toBe(f);
       expect(splitFlange(full)).toEqual({body, flange: f});
@@ -196,5 +215,33 @@ describe('tool holder library ([R258])', () => {
     expect(parseFlange('CAT 30')).toBe('CAT30');
     expect(parseFlange('none')).toBeUndefined();
     expect(parseFlange('SK40')).toBeUndefined();
+  });
+
+  test('[R287] legacy flange stacks are still detected and migrate to the standard stacks without changing holder height', () => {
+    const body = [{heightMm: 20, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut' as const}];
+    for (const f of HOLDER_FLANGES) {
+      const legacy = [...body, ...LEGACY_FLANGE_SEGMENTS[f].map(s => ({...s}))];
+      const standard = withFlange(body, f);
+      expect(LEGACY_FLANGE_SEGMENTS[f]).not.toEqual(FLANGE_SPECS[f].segments);
+      expect(matchFlange(legacy)).toEqual({flange: f, length: 6, legacy: true});
+      expect(matchFlange(standard)).toEqual({flange: f, length: 6, legacy: false});
+      expect(detectFlange(legacy)).toBe(f);
+      expect(splitFlange(legacy)).toEqual({body, flange: f});
+      expect(migrateLegacyFlange(legacy)).toEqual(standard);
+      expect(migrateLegacyFlange(standard)).toEqual(standard);
+      expect(holderTotalHeight(standard)).toBeCloseTo(holderTotalHeight(legacy), 6);
+      // Saved holders (tools.json) and G-code HOLDER= comments load as the standard stack
+      expect(sanitizeHolder({id: 'old', name: 'Old', segments: legacy})!.segments).toEqual(standard);
+      expect(parseHolderComment(formatHolderComment(legacy))).toEqual(standard);
+    }
+    // The old CAT40 default stack written by earlier versions
+    const oldEr16 = [...splitFlange(getDefaultHolder('er16')!.segments).body,
+      {heightMm: 3.6, bottomDiameterMm: 63.5, topDiameterMm: 63.5, finish: 'steel' as const},
+      {heightMm: 3.6, bottomDiameterMm: 63.5, topDiameterMm: 56.25, finish: 'steel' as const},
+      {heightMm: 2, bottomDiameterMm: 56.25, topDiameterMm: 56.25, finish: 'steel' as const},
+      {heightMm: 3.6, bottomDiameterMm: 56.25, topDiameterMm: 63.5, finish: 'steel' as const},
+      {heightMm: 3.1, bottomDiameterMm: 63.5, topDiameterMm: 63.5, finish: 'steel' as const},
+      {heightMm: 3.2, bottomDiameterMm: 44.45, topDiameterMm: 44.45, finish: 'steel' as const}];
+    expect(sanitizeHolder({id: 'er16', name: 'ER16', segments: oldEr16})!.segments).toEqual(getDefaultHolder('er16')!.segments);
   });
 });

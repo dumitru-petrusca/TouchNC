@@ -136,8 +136,8 @@ describe('ToolHolderViewer3D ([U89], [R259])', () => {
     viewer.canvas.dispatchEvent(new PointerEvent('pointerup', {clientX: 112, clientY: 100, button: 0, pointerId: 2}));
     expect(onSelect).not.toHaveBeenCalled();
 
-    // Clicking a CAT40 flange segment (>= bodyCount) should not select
-    spy.mockReturnValue([{object: findMesh(`holder-seg-${chuckBody.length}`)} as any]);
+    // Clicking the CAT40 flange ([R287], not a body segment) should not select
+    spy.mockReturnValue([{object: findMesh('holder-flange')} as any]);
     viewer.canvas.dispatchEvent(new PointerEvent('pointerdown', {clientX: 160, clientY: 80, button: 0, pointerId: 3}));
     viewer.canvas.dispatchEvent(new PointerEvent('pointerup', {clientX: 160, clientY: 80, button: 0, pointerId: 3}));
     expect(onSelect).not.toHaveBeenCalled();

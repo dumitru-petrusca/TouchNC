@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import {buildToolAssembly, disposeToolGroup, toolAssemblyKey} from './toolMesh';
 import {setToolHolderFallback, Tool} from './gcodeModel';
-import {FLANGE_SPECS, getDefaultHolder, HOLDER_FLANGES, holderMaxDiameter, holderTotalHeight, splitFlange, withFlange} from '../machine/toolHolders';
+import {
+  FLANGE_SPECS, getDefaultHolder, HOLDER_FLANGES, holderMaxDiameter, holderRadiusAt, holderTotalHeight, LEGACY_FLANGE_SEGMENTS, splitFlange,
+  withFlange,
+} from '../machine/toolHolders';
 
 function groupBounds(obj: THREE.Object3D): THREE.Box3 {
   const box = new THREE.Box3();
@@ -134,17 +137,17 @@ describe('toolMesh ([R261])', () => {
       }
     });
 
-    // CAT40 V-flange segments carve two opposing ±Y drive-dog cutouts (flat walls at x = ±8.05, floor at y = ±22.5)
-    const flangeSeg = group.getObjectByName('holder-seg-4') as THREE.Mesh;
-    expect(flangeSeg).toBeDefined();
-    const fPos = flangeSeg.geometry.getAttribute('position') as THREE.BufferAttribute;
+    // [R287] CAT40 V-flange: two 180°-opposed drive slots (walls at x = ±8.05), floors at +25 / -22.7
+    const flangeMesh = group.getObjectByName('holder-flange') as THREE.Mesh;
+    expect(flangeMesh).toBeDefined();
+    const fPos = flangeMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
     let hasPosDogFloor = false;
     let hasNegDogFloor = false;
     let hasOuterRimAtDogAxis = false;
     for (let i = 0; i < fPos.count; i++) {
       const x = fPos.getX(i), y = fPos.getY(i);
-      if (Math.abs(y - 22.5) < 0.05 && Math.abs(x) <= 8.1) hasPosDogFloor = true;
-      if (Math.abs(y + 22.5) < 0.05 && Math.abs(x) <= 8.1) hasNegDogFloor = true;
+      if (Math.abs(y - 25) < 0.05 && Math.abs(x) <= 8.1) hasPosDogFloor = true;
+      if (Math.abs(y + 22.7) < 0.05 && Math.abs(x) <= 8.1) hasNegDogFloor = true;
       if (Math.abs(x) < 1 && Math.abs(y) > 30) hasOuterRimAtDogAxis = true;
     }
     expect(hasPosDogFloor).toBe(true);
@@ -154,8 +157,9 @@ describe('toolMesh ([R261])', () => {
     disposeToolGroup(group);
   });
 
-  test('[E259] [R287] [R261] every flange type renders parametrically with drive slots; only CAT flanges carry the orientation notch', () => {
+  test('[E259] [R287] [R261] every flange type renders its V-groove and 180°-opposed drive slots; only CAT has the slot-floor orientation notch', () => {
     const body = splitFlange(getDefaultHolder('er16')!.segments).body;
+    const bodyH = holderTotalHeight(body);
     for (const f of HOLDER_FLANGES) {
       const spec = FLANGE_SPECS[f];
       const segments = withFlange(body, f);
@@ -167,21 +171,57 @@ describe('toolMesh ([R261])', () => {
       const box = groupBounds(group);
       expect(box.max.z).toBeCloseTo(stickout + holderTotalHeight(segments), 3);
       expect(-box.min.x).toBeCloseTo(holderMaxDiameter(segments) / 2, 3);
-      // First V-flange segment: slot floors at ±driveSlotFloorMm inside ±8.05 mm walls
-      const flangeSeg = group.getObjectByName(`holder-seg-${body.length}`) as THREE.Mesh;
-      const pos = flangeSeg.geometry.getAttribute('position') as THREE.BufferAttribute;
-      let posFloor = false, negFloor = false, notch = false;
-      const r = spec.flangeDiameterMm / 2;
+      const zTool = stickout + bodyH, zBack = zTool + spec.flangeThicknessMm;
+      const flange = group.getObjectByName('holder-flange') as THREE.Mesh;
+      const fb = meshBox(flange);
+      expect(fb.min.z).toBeCloseTo(zTool, 3);
+      expect(fb.max.z).toBeCloseTo(zBack, 3);
+      const pos = flange.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const [floorPos, floorNeg] = spec.driveSlotFloorsMm;
+      let posFloor = false, negFloor = false, rimNotch = false, slotNearToolFace = false;
+      let minR = Infinity;
       for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i), y = pos.getY(i);
-        if (Math.abs(y - spec.driveSlotFloorMm) < 0.05 && Math.abs(x) <= 8.1) posFloor = true;
-        if (Math.abs(y + spec.driveSlotFloorMm) < 0.05 && Math.abs(x) <= 8.1) negFloor = true;
-        if (Math.abs(y) <= 3.01 && x > 0 && x < r - 2.5 && x > r - 3.5) notch = true;
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        if (Math.abs(y - floorPos) < 0.01 && Math.abs(x) <= 8.06) posFloor = true;
+        if (Math.abs(y + floorNeg) < 0.01 && Math.abs(x) <= 8.06) negFloor = true;
+        // The old (wrong) CAT model cut a rim notch at +X, 90° from the slots
+        const rim = holderRadiusAt(segments, z - stickout)!;
+        if (Math.abs(y) <= 3.01 && x > 0 && Math.hypot(x, y) < rim - 0.6) rimNotch = true;
+        if (Math.abs(y + floorNeg) < 0.01 && Math.abs(x) <= 8.06 && z < zTool + 1) slotNearToolFace = true;
+        // Revolved V-groove bottom (away from the slots)
+        if (Math.abs(x) > 10) minR = Math.min(minR, Math.hypot(x, y));
       }
-      expect([f, posFloor, negFloor]).toEqual([f, true, true]);
-      expect([f, notch]).toEqual([f, spec.orientationNotch]);
+      expect([f, posFloor, negFloor, rimNotch]).toEqual([f, true, true, false]);
+      expect(minR).toBeCloseTo(spec.grooveBottomDiameterMm / 2, 2);
+      // CAT slots run through the flange; BT slots stop l5 from the spindle-side face
+      expect([f, slotNearToolFace]).toEqual([f, spec.driveSlotLengthMm == undefined]);
+      const notch = group.getObjectByName('holder-flange-notch') as THREE.Mesh | undefined;
+      expect([f, !!notch]).toEqual([f, !!spec.orientationNotch]);
+      if (notch && spec.orientationNotch) {
+        // Ø9.52 × 0.4 mm spot-face in the +Y (shallower) slot floor: same angle as that slot, centred in the flange
+        const nb = meshBox(notch);
+        expect(nb.min.y).toBeCloseTo(floorPos - spec.orientationNotch.depthMm, 3);
+        expect(nb.max.y).toBeCloseTo(floorPos, 3);
+        expect((nb.min.x + nb.max.x) / 2).toBeCloseTo(0, 3);
+        expect(nb.max.x - nb.min.x).toBeCloseTo(spec.orientationNotch.diameterMm, 2);
+        expect((nb.min.z + nb.max.z) / 2).toBeCloseTo(zTool + spec.flangeThicknessMm / 2, 3);
+        expect(floorPos).toBeGreaterThan(floorNeg);
+      }
       // The gauge neck is a plain revolved segment
       expect(group.getObjectByName(`holder-seg-${segments.length - 1}`)).toBeDefined();
+      disposeToolGroup(group);
+    }
+  });
+
+  test('[R287] a holder with a legacy flange stack renders the standard flange at the same height', () => {
+    const body = splitFlange(getDefaultHolder('er16')!.segments).body;
+    for (const f of HOLDER_FLANGES) {
+      const legacy = [...body, ...LEGACY_FLANGE_SEGMENTS[f].map(s => ({...s}))];
+      const tool: Tool = {number: 1, diameter: 6, fluteLength: 12, shankDiameter: 6, shape: 'flat', angle: 90,
+        source: 'comment', stickout: 25, holder: legacy};
+      const group = buildToolAssembly(tool);
+      expect(groupBounds(group).max.z).toBeCloseTo(25 + holderTotalHeight(withFlange(body, f)), 3);
+      expect(!!group.getObjectByName('holder-flange-notch')).toBe(!!FLANGE_SPECS[f].orientationNotch);
       disposeToolGroup(group);
     }
   });

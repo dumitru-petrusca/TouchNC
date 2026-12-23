@@ -60,7 +60,7 @@ export const HOLDER_PHOTO_PROMPT = `Analyze this side photo of a CNC toolholder 
 
 Rules:
 1. Exclude any cutting tool (endmill, drill, collet bore) protruding below the holder nose, and exclude the spindle taper and pull stud above the flange.
-2. Identify the spindle flange type and return it in "flange" as exactly one of "CAT40", "BT40", "CAT30", "BT30" or "none". Cues: text markings on the holder ("BT40", "CAT40", "MAS403", "BT-30", "CT40") win; a CAT flange (ASME B5.50, inch sizing, 7/8" UNC pull stud) has an orientation notch in the flange rim, asymmetric drive slots and a thin 15.9 mm flange; a BT flange (MAS 403 / JIS, metric M16/M12 pull stud) is symmetric with no orientation notch and a thicker flange (25 mm on BT40, 20 mm on BT30). 40-taper flanges are about Ø63 mm, 30-taper flanges about Ø46 mm.
+2. Identify the spindle flange type and return it in "flange" as exactly one of "CAT40", "BT40", "CAT30", "BT30" or "none". Cues: text markings on the holder ("BT40", "CAT40", "MAS403", "BT-30", "CT40") win; a CAT flange (ASME B5.50, inch sizing, 5/8"-11 or 1/2"-13 UNC pull stud) has a thin 15.9 mm flange with a centred V-groove and two through drive slots of different depth, the shallower one carrying the orientation notch: a small round 3/8" spot-face in its floor (no notch in the rim); a BT flange (MAS 403 / JIS, metric M16/M12 pull stud) is symmetric with no orientation notch, a thicker flange (25 mm on BT40, 20 mm on BT30), a V-groove nearer the tool side and drive slots that stop short of the tool-side face with a rounded end. 40-taper flanges are about Ø63 mm, 30-taper flanges about Ø46 mm.
 3. Use the flange as the scale calibration reference: CAT40 Ø63.5 × 15.9 mm, BT40 Ø63 × 25 mm, CAT30 Ø46 × 15.9 mm, BT30 Ø46 × 20 mm.
 4. Return ONLY the body segments BELOW the flange (bottom-up from the holder nose to the underside of the flange). Never describe the flange, its V-groove, drive slots or gauge neck as segments.
 5. If no flange is visible, set "flange": "none" and estimate dimensions from standard collet/chuck geometry (e.g. ER16 nut Ø28×18 mm, ER20 nut Ø34×19 mm, ER25 nut Ø42×20 mm, ER32 nut Ø50×22.5 mm, Weldon/drill chuck proportions).
@@ -330,7 +330,8 @@ function findApproximateFlange(segments: HolderSegment[], declared?: HolderFlang
       const s = segments[start - 1];
       const minD = Math.min(s.bottomDiameterMm, s.topDiameterMm);
       const maxD = Math.max(s.bottomDiameterMm, s.topDiameterMm);
-      if (minD < size.od * 0.84 || maxD > size.od + 2.5 || height + s.heightMm > 30) break;
+      // 0.8: BT V-grooves bottom out at Ø53 / Ø38 (0.84 / 0.83 of the flange Ø)
+      if (minD < size.od * 0.8 || maxD > size.od + 2.5 || height + s.heightMm > 30) break;
       if (maxD >= size.od - 1.5) sawOuter = true;
       height += s.heightMm;
       stack.unshift(s);

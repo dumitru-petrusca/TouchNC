@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {detectFlange, FLANGE_SPECS, FlangeSpec, formatHolderComment, HolderFinish, HolderSegment} from '../machine/toolHolders';
+import {FLANGE_SPECS, FlangeSpec, formatHolderComment, HolderFinish, HolderSegment, matchFlange} from '../machine/toolHolders';
 import {resolveToolHolder, shankDiameterOf, Tool} from './gcodeModel';
 
 const PLAIN_TOOL_COLOR = 0xd400d4;
@@ -101,156 +101,310 @@ function frustumGeometry(
   return latheZ(pts);
 }
 
-const FLANGE_ARC_STEPS = 20;
-/** CAT orientation notch: a 6 mm wide, 3 mm deep U-notch through the flange rim at +X ([R287]). */
-const CAT_NOTCH_HALF_W = 3;
-const CAT_NOTCH_DEPTH = 3;
+/** Arc vertices per half of the flange rim (between the two drive slots). */
+const FLANGE_ARC_STEPS = 24;
+/** Visual 45° edge break on both flange faces (manufacturer's discretion in ISO 7388-1/-2). */
+const FLANGE_EDGE_CHAMFER_MM = 0.5;
+/** Stations approximating the b/2 radius at the closed end of a BT drive slot. */
+const SLOT_END_STEPS = 8;
+/** Facets of the CAT orientation spot-face. */
+const NOTCH_STEPS = 32;
+
+/** One drive slot at a flange station: `halfW < 0` means no slot at this height. */
+interface SlotCut {
+  halfW: number;
+  floor: number;
+}
+
+type FlangeEdge = 'arc' | 'flat' | 'floorPos' | 'floorNeg';
 
 interface FlangeRing {
   pts: [number, number][];
-  /** `arc[i]` is true when edge `i → i+1` lies on the round flange rim (smooth normals). */
-  arc: boolean[];
+  /** `edges[i]` classifies edge `i → i+1` (`arc`: round rim with smooth normals). */
+  edges: FlangeEdge[];
 }
 
 /**
- * Returns the CCW 2D perimeter of a flange cross-section of radius `r` with two opposing drive
- * slots on ±Y (`spec.driveSlotWidthMm` wide down to `spec.driveSlotFloorMm`) and, on CAT flanges,
- * the orientation notch at +X ([R287]). The point count only depends on `spec`, so rings of
- * different radii can be stitched together.
+ * Where a slot (axis along +Y in slot-local coordinates) meets a rim circle of radius `r`: the rim
+ * end point `(xe, ye)` and the floor corner `(xf, yf)`. Where the floor lies outside the slot
+ * walls' reach (a shallow slot crossing the V-groove), the walls vanish and the floor meets the
+ * rim directly; without a slot all points collapse onto the rim.
  */
-function flangeRingPoints(r: number, spec: FlangeSpec): FlangeRing {
-  const w = Math.min(spec.driveSlotWidthMm / 2, r * 0.85);
-  const floorY = Math.min(spec.driveSlotFloorMm, Math.sqrt(Math.max(0, r * r - w * w)) - 0.5);
-  const alpha = Math.asin(w / r);
+function slotCorner(r: number, cut: SlotCut): { xe: number; ye: number; xf: number; yf: number } {
+  if (cut.halfW < 0 || cut.floor >= r) return {xe: 0, ye: r, xf: 0, yf: r};
+  const w = cut.halfW, f = cut.floor;
+  if (w * w + f * f <= r * r) return {xe: w, ye: Math.sqrt(r * r - w * w), xf: w, yf: f};
+  const xi = Math.sqrt(r * r - f * f);
+  return {xe: xi, ye: f, xf: xi, yf: f};
+}
+
+/**
+ * CCW perimeter of a flange cross-section of radius `r` with drive slots on +Y (`pos`) and -Y
+ * (`neg`), 180° apart ([R287]). The point count is fixed, so rings at different heights stitch.
+ */
+function flangeRing(r: number, pos: SlotCut, neg: SlotCut): FlangeRing {
+  const P = slotCorner(r, pos), N = slotCorner(r, neg);
   const pts: [number, number][] = [];
-  const arc: boolean[] = [];
-  const arcPts = (a0: number, a1: number, steps: number) => {
-    for (let i = 0; i <= steps; i++) {
-      const a = a0 + ((a1 - a0) * i) / steps;
+  const edges: FlangeEdge[] = [];
+  const arc = (a0: number, a1: number) => {
+    for (let i = 0; i <= FLANGE_ARC_STEPS; i++) {
+      const a = a0 + ((a1 - a0) * i) / FLANGE_ARC_STEPS;
       pts.push([r * Math.cos(a), r * Math.sin(a)]);
-      arc.push(i < steps);
+      edges.push(i < FLANGE_ARC_STEPS ? 'arc' : 'flat');
     }
   };
-  const flat = (...p: [number, number][]) => {
-    for (const q of p) {
-      pts.push(q);
-      arc.push(false);
-    }
-  };
-  // Left arc: +pi/2 + alpha .. 3*pi/2 - alpha (includes -X outer rim), then the -Y drive slot
-  arcPts(Math.PI / 2 + alpha, (3 * Math.PI) / 2 - alpha, FLANGE_ARC_STEPS);
-  arc[arc.length - 1] = false;
-  flat([-w, -floorY], [w, -floorY]);
-  // Right arc: -pi/2 + alpha .. +pi/2 - alpha (includes +X outer rim), split by the CAT notch
-  if (spec.orientationNotch) {
-    const nw = Math.min(CAT_NOTCH_HALF_W, r * 0.3);
-    const beta = Math.asin(nw / r);
-    const xr = Math.sqrt(Math.max(0, r * r - nw * nw));
-    const half = FLANGE_ARC_STEPS / 2;
-    arcPts(-Math.PI / 2 + alpha, -beta, half);
-    arc[arc.length - 1] = false;
-    flat([xr - CAT_NOTCH_DEPTH, -nw], [xr - CAT_NOTCH_DEPTH, nw]);
-    arcPts(beta, Math.PI / 2 - alpha, half);
-  } else {
-    arcPts(-Math.PI / 2 + alpha, Math.PI / 2 - alpha, FLANGE_ARC_STEPS);
-  }
-  arc[arc.length - 1] = false;
-  // +Y drive slot interior corners
-  flat([w, floorY], [-w, floorY]);
-  return {pts, arc};
+  // Right rim (+X) from the -Y slot to the +Y slot, the +Y slot wall + floor, the left rim (-X),
+  // then the -Y slot wall + floor (the last edge climbs the -Y slot's +X wall back to the start).
+  arc(Math.atan2(-N.ye, N.xe), Math.atan2(P.ye, P.xe));
+  pts.push([P.xf, P.yf]);
+  edges.push('floorPos');
+  pts.push([-P.xf, P.yf]);
+  edges.push('flat');
+  arc(Math.atan2(P.ye, -P.xe), Math.atan2(-N.ye, -N.xe) + 2 * Math.PI);
+  pts.push([-N.xf, -N.yf]);
+  edges.push('floorNeg');
+  pts.push([N.xf, -N.yf]);
+  edges.push('flat');
+  return {pts, edges};
+}
+
+interface FlangeStation {
+  z: number;
+  r: number;
+  ring: FlangeRing;
 }
 
 /**
- * Builds one V-flange segment (`z0..z1`, radii `r0..r1`) of `spec` with its two milled opposing
- * drive slots (±Y) and CAT orientation notch, crisp flat slot walls and optional end caps ([R287]).
+ * Axial stations of a standard flange ([R287]) whose V-flange starts at `zTool` (tool-side face):
+ * the revolved profile breakpoints (with the face chamfers), heights where a slot's walls vanish
+ * in the V-groove, and the rounded closed end of BT drive slots.
  */
-function flangeSegmentGeometry(
-    r0: number, r1: number, z0: number, z1: number,
-    capBottom: boolean, capTop: boolean, spec: FlangeSpec,
-): THREE.BufferGeometry {
-  const {pts: ring0, arc} = flangeRingPoints(r0, spec);
-  const ring1 = flangeRingPoints(r1, spec).pts;
-  const positions: number[] = [];
-  const normals: number[] = [];
-
-  const pushVert = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => {
-    positions.push(x, y, z);
-    normals.push(nx, ny, nz);
+function flangeStations(spec: FlangeSpec, zTool: number): FlangeStation[] {
+  const vSegs = spec.segments.slice(0, -1);
+  // Revolved profile (z, r) with 45° edge breaks on both faces
+  const prof: [number, number][] = [];
+  let z = zTool;
+  for (const s of vSegs) {
+    if (prof.length == 0) prof.push([z, s.bottomDiameterMm / 2]);
+    z += s.heightMm;
+    prof.push([z, s.topDiameterMm / 2]);
+  }
+  const zBack = z;
+  const c = Math.min(FLANGE_EDGE_CHAMFER_MM, vSegs[0].heightMm / 2, vSegs[vSegs.length - 1].heightMm / 2);
+  const rAtRaw = (zq: number) => {
+    for (let i = 1; i < prof.length; i++) {
+      const [z0, r0] = prof[i - 1], [z1, r1] = prof[i];
+      if (zq <= z1 + 1e-9) return z1 - z0 > 1e-9 ? r0 + ((r1 - r0) * (zq - z0)) / (z1 - z0) : r1;
+    }
+    return prof[prof.length - 1][1];
   };
-  const pushFlatQuad = (
-      a0: [number, number], b0: [number, number], b1: [number, number], a1: [number, number],
-  ) => {
-    const ux = b0[0] - a0[0], uy = b0[1] - a0[1], uz = 0;
-    const vx = a1[0] - a0[0], vy = a1[1] - a0[1], vz = z1 - z0;
-    let nx = uy * vz - uz * vy;
-    let ny = uz * vx - ux * vz;
-    let nz = ux * vy - uy * vx;
-    const len = Math.hypot(nx, ny, nz) || 1;
-    nx /= len; ny /= len; nz /= len;
-    pushVert(a0[0], a0[1], z0, nx, ny, nz);
-    pushVert(b0[0], b0[1], z0, nx, ny, nz);
-    pushVert(b1[0], b1[1], z1, nx, ny, nz);
-    pushVert(a0[0], a0[1], z0, nx, ny, nz);
-    pushVert(b1[0], b1[1], z1, nx, ny, nz);
-    pushVert(a1[0], a1[1], z1, nx, ny, nz);
-  };
-
-  // Slope normal components for the circular outer arcs
-  const dz = z1 - z0;
-  const dr = r1 - r0;
-  const slopeLen = Math.hypot(dz, dr) || 1;
-  const nr = dz / slopeLen;
-  const nzSlope = -dr / slopeLen;
-  const pushArcQuad = (i0: number, i1: number) => {
-    const a0 = ring0[i0], b0 = ring0[i1], b1 = ring1[i1], a1 = ring1[i0];
-    const lenA = Math.hypot(a0[0], a0[1]) || 1;
-    const lenB = Math.hypot(b0[0], b0[1]) || 1;
-    const nAx = (a0[0] / lenA) * nr, nAy = (a0[1] / lenA) * nr;
-    const nBx = (b0[0] / lenB) * nr, nBy = (b0[1] / lenB) * nr;
-    pushVert(a0[0], a0[1], z0, nAx, nAy, nzSlope);
-    pushVert(b0[0], b0[1], z0, nBx, nBy, nzSlope);
-    pushVert(b1[0], b1[1], z1, nBx, nBy, nzSlope);
-    pushVert(a0[0], a0[1], z0, nAx, nAy, nzSlope);
-    pushVert(b1[0], b1[1], z1, nBx, nBy, nzSlope);
-    pushVert(a1[0], a1[1], z1, nAx, nAy, nzSlope);
+  const chamfered: [number, number][] = [[zTool, prof[0][1] - c], [zTool + c, rAtRaw(zTool + c)]];
+  for (const p of prof) if (p[0] > zTool + c + 1e-9 && p[0] < zBack - c - 1e-9) chamfered.push(p);
+  chamfered.push([zBack - c, rAtRaw(zBack - c)], [zBack, prof[prof.length - 1][1] - c]);
+  const rAt = (zq: number) => {
+    for (let i = 1; i < chamfered.length; i++) {
+      const [z0, r0] = chamfered[i - 1], [z1, r1] = chamfered[i];
+      if (zq <= z1 + 1e-9) return z1 - z0 > 1e-9 ? r0 + ((r1 - r0) * (zq - z0)) / (z1 - z0) : r1;
+    }
+    return chamfered[chamfered.length - 1][1];
   };
 
-  const n = ring0.length;
-  for (let i = 0; i < n; i++) {
-    const next = (i + 1) % n;
-    if (arc[i]) {
-      pushArcQuad(i, next);
-    } else {
-      pushFlatQuad(ring0[i], ring0[next], ring1[next], ring1[i]);
+  const w = spec.driveSlotWidthMm / 2;
+  const zs = chamfered.map(p => p[0]);
+  // Split linear pieces where a slot's walls start/stop meeting the rim
+  for (const f of spec.driveSlotFloorsMm) {
+    const rc = Math.hypot(w, f);
+    for (let i = 1; i < chamfered.length; i++) {
+      const [z0, r0] = chamfered[i - 1], [z1, r1] = chamfered[i];
+      if ((r0 - rc) * (r1 - rc) < 0) zs.push(z0 + ((rc - r0) * (z1 - z0)) / (r1 - r0));
     }
   }
-
-  const appendCap = (ring: [number, number][], z: number, flip: boolean) => {
-    const shape = new THREE.Shape();
-    ring.forEach(([x, y], idx) => (idx == 0 ? shape.moveTo(x, y) : shape.lineTo(x, y)));
-    shape.closePath();
-    const cap = new THREE.ShapeGeometry(shape, 1);
-    const pos = cap.getAttribute('position') as THREE.BufferAttribute;
-    const idx = cap.getIndex();
-    const nz = flip ? -1 : 1;
-    const emit = (ia: number, ib: number, ic: number) => {
-      const order = flip ? [ia, ic, ib] : [ia, ib, ic];
-      for (const k of order) pushVert(pos.getX(k), pos.getY(k), z, 0, 0, nz);
-    };
-    if (idx) {
-      for (let t = 0; t < idx.count; t += 3) emit(idx.getX(t), idx.getX(t + 1), idx.getX(t + 2));
-    } else {
-      for (let t = 0; t < pos.count; t += 3) emit(t, t + 1, t + 2);
+  const len = spec.driveSlotLengthMm;
+  const zEnd = len != undefined && len < spec.flangeThicknessMm ? zBack - len : undefined;
+  if (zEnd != undefined) {
+    for (let k = 0; k <= SLOT_END_STEPS; k++) {
+      zs.push(zEnd + w * (1 - Math.cos((k / SLOT_END_STEPS) * (Math.PI / 2))));
     }
-    cap.dispose();
-  };
-  if (capBottom) appendCap(ring0, z0, true);
-  if (capTop) appendCap(ring1, z1, false);
+  }
+  zs.sort((a, b) => a - b);
+  const uniq = zs.filter((v, i) => i == 0 || v - zs[i - 1] > 1e-6);
 
+  const stations: FlangeStation[] = [];
+  const push = (zq: number, halfW: number) => {
+    const r = rAt(zq);
+    const [fPos, fNeg] = spec.driveSlotFloorsMm;
+    stations.push({z: zq, r, ring: flangeRing(r, {halfW, floor: fPos}, {halfW, floor: fNeg})});
+  };
+  for (const zq of uniq) {
+    if (zEnd == undefined || zq > zEnd + w - 1e-6) {
+      push(zq, w);
+    } else if (zq < zEnd - 1e-6) {
+      push(zq, -1);
+    } else if (Math.abs(zq - zEnd) <= 1e-6) {
+      // Closed slot end: solid ring, then the zero-width start of the slot at the same height
+      push(zq, -1);
+      push(zq, 0);
+    } else {
+      const dz = zEnd + w - zq;
+      push(zq, Math.sqrt(Math.max(0, w * w - dz * dz)));
+    }
+  }
+  return stations;
+}
+
+/** Flat quad `a0 b0 b1 a1` (bottom edge at `z0`, top edge at `z1`) with a robust face normal. */
+function pushFlatQuad(
+    out: { positions: number[]; normals: number[] },
+    a0: [number, number], b0: [number, number], b1: [number, number], a1: [number, number],
+    z0: number, z1: number,
+) {
+  // Normal from the diagonals (b1 - a0) × (a1 - b0): valid even when one edge is degenerate
+  const d1 = [b1[0] - a0[0], b1[1] - a0[1], z1 - z0];
+  const d2 = [a1[0] - b0[0], a1[1] - b0[1], z1 - z0];
+  let nx = d1[1] * d2[2] - d1[2] * d2[1];
+  let ny = d1[2] * d2[0] - d1[0] * d2[2];
+  let nz = d1[0] * d2[1] - d1[1] * d2[0];
+  const l = Math.hypot(nx, ny, nz);
+  if (l < 1e-12) return;
+  nx /= l; ny /= l; nz /= l;
+  const v = (p: [number, number], z: number) => {
+    out.positions.push(p[0], p[1], z);
+    out.normals.push(nx, ny, nz);
+  };
+  v(a0, z0); v(b0, z0); v(b1, z1);
+  v(a0, z0); v(b1, z1); v(a1, z1);
+}
+
+/** Triangulated flat cap of `ring` at height `z` facing -Z (`flip`) or +Z. */
+function pushCap(out: { positions: number[]; normals: number[] }, ring: [number, number][], z: number, flip: boolean) {
+  const pts = ring.filter((p, i) => {
+    const q = ring[(i + ring.length - 1) % ring.length];
+    return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6;
+  });
+  const shape = new THREE.Shape();
+  pts.forEach(([x, y], idx) => (idx == 0 ? shape.moveTo(x, y) : shape.lineTo(x, y)));
+  shape.closePath();
+  const cap = new THREE.ShapeGeometry(shape, 1);
+  const pos = cap.getAttribute('position') as THREE.BufferAttribute;
+  const idx = cap.getIndex();
+  const nz = flip ? -1 : 1;
+  const emit = (ia: number, ib: number, ic: number) => {
+    for (const k of flip ? [ia, ic, ib] : [ia, ib, ic]) {
+      out.positions.push(pos.getX(k), pos.getY(k), z);
+      out.normals.push(0, 0, nz);
+    }
+  };
+  if (idx) {
+    for (let t = 0; t < idx.count; t += 3) emit(idx.getX(t), idx.getX(t + 1), idx.getX(t + 2));
+  } else {
+    for (let t = 0; t < pos.count; t += 3) emit(t, t + 1, t + 2);
+  }
+  cap.dispose();
+}
+
+function bufferGeometry(out: { positions: number[]; normals: number[] }): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  g.setAttribute('position', new THREE.Float32BufferAttribute(out.positions, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(out.normals, 3));
   return g;
+}
+
+/**
+ * Builds the V-flange of `spec` ([R287]) from its tool-side face at `zTool`: the revolved 60°
+ * V-groove profile with both 180°-opposed drive slots milled in (CAT through the flange with
+ * asymmetric floors, BT symmetric and closed toward the tool with a b/2 radius), and on CAT the
+ * `notch` mesh: the Ø9.52 × 0.4 mm orientation spot-face in the +Y (shallower) slot floor.
+ */
+function flangeGeometry(spec: FlangeSpec, zTool: number): { body: THREE.BufferGeometry; notch?: THREE.BufferGeometry } {
+  const stations = flangeStations(spec, zTool);
+  const notch = spec.orientationNotch;
+  const body = {positions: [] as number[], normals: [] as number[]};
+
+  for (let k = 0; k + 1 < stations.length; k++) {
+    const s0 = stations[k], s1 = stations[k + 1];
+    const z0 = s0.z, z1 = s1.z;
+    if (z1 - z0 <= 1e-9) continue;
+    const ring0 = s0.ring.pts, ring1 = s1.ring.pts, edges = s0.ring.edges;
+    const dr = s1.r - s0.r, dz = z1 - z0;
+    const slopeLen = Math.hypot(dz, dr) || 1;
+    const nr = dz / slopeLen, nzSlope = -dr / slopeLen;
+    const n = ring0.length;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      if (notch && edges[i] == 'floorPos') continue;  // drawn with the spot-face hole below
+      if (edges[i] == 'arc' && s1.ring.edges[i] == 'arc') {
+        const a0 = ring0[i], b0 = ring0[j], b1 = ring1[j], a1 = ring1[i];
+        const nA = (p: [number, number]) => {
+          const l = Math.hypot(p[0], p[1]) || 1;
+          return [(p[0] / l) * nr, (p[1] / l) * nr, nzSlope];
+        };
+        const vtx = (p: [number, number], z: number) => {
+          body.positions.push(p[0], p[1], z);
+          body.normals.push(...nA(p));
+        };
+        vtx(a0, z0); vtx(b0, z0); vtx(b1, z1);
+        vtx(a0, z0); vtx(b1, z1); vtx(a1, z1);
+      } else {
+        pushFlatQuad(body, ring0[i], ring0[j], ring1[j], ring1[i], z0, z1);
+      }
+    }
+  }
+  pushCap(body, stations[0].ring.pts, stations[0].z, true);
+  pushCap(body, stations[stations.length - 1].ring.pts, stations[stations.length - 1].z, false);
+
+  if (!notch) return {body: bufferGeometry(body)};
+
+  // +Y slot floor (plane y = floor) with the round spot-face hole, centred in the flange thickness
+  const f = spec.driveSlotFloorsMm[0];
+  const rn = notch.diameterMm / 2;
+  const zc = zTool + spec.flangeThicknessMm / 2;
+  const outline: [number, number][] = [];
+  for (const s of stations) {
+    const x = slotCorner(s.r, {halfW: spec.driveSlotWidthMm / 2, floor: f}).xf;
+    outline.push([x, s.z]);
+  }
+  for (let k = stations.length - 1; k >= 0; k--) outline.push([-outline[k][0], outline[k][1]]);
+  const floorShape = new THREE.Shape();
+  outline.forEach(([x, zz], i) => (i == 0 ? floorShape.moveTo(x, zz) : floorShape.lineTo(x, zz)));
+  floorShape.closePath();
+  const hole = new THREE.Path();
+  hole.absarc(0, zc, rn, 0, 2 * Math.PI, true);
+  floorShape.holes.push(hole);
+  const floorGeom = new THREE.ShapeGeometry(floorShape, NOTCH_STEPS / 4);
+  const fp = floorGeom.getAttribute('position') as THREE.BufferAttribute;
+  const fi = floorGeom.getIndex();
+  const tri = (out: typeof body, a: number[], b: number[], cc: number[], want: [number, number, number]) => {
+    // Orient each triangle so its normal points along `want`
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = cc[0] - a[0], vy = cc[1] - a[1], vz = cc[2] - a[2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nzz = ux * vy - uy * vx;
+    const order = nx * want[0] + ny * want[1] + nzz * want[2] >= 0 ? [a, b, cc] : [a, cc, b];
+    for (const p of order) {
+      out.positions.push(p[0], p[1], p[2]);
+      out.normals.push(...want);
+    }
+  };
+  const floorVert = (k: number) => [fp.getX(k), f, fp.getY(k)];
+  const nTri = fi ? fi.count / 3 : fp.count / 3;
+  for (let t = 0; t < nTri; t++) {
+    const [ia, ib, ic] = fi ? [fi.getX(3 * t), fi.getX(3 * t + 1), fi.getX(3 * t + 2)] : [3 * t, 3 * t + 1, 3 * t + 2];
+    tri(body, floorVert(ia), floorVert(ib), floorVert(ic), [0, 1, 0]);
+  }
+  floorGeom.dispose();
+
+  // Spot-face: cylindrical wall (normals toward its axis) and flat bottom 0.4 mm below the floor
+  const spot = {positions: [] as number[], normals: [] as number[]};
+  const yb = f - notch.depthMm;
+  for (let i = 0; i < NOTCH_STEPS; i++) {
+    const a0 = (i / NOTCH_STEPS) * 2 * Math.PI, a1 = ((i + 1) / NOTCH_STEPS) * 2 * Math.PI;
+    const p0 = [rn * Math.cos(a0), zc + rn * Math.sin(a0)], p1 = [rn * Math.cos(a1), zc + rn * Math.sin(a1)];
+    const am = (a0 + a1) / 2;
+    const want: [number, number, number] = [-Math.cos(am), 0, -Math.sin(am)];
+    tri(spot, [p0[0], yb, p0[1]], [p1[0], yb, p1[1]], [p1[0], f, p1[1]], want);
+    tri(spot, [p0[0], yb, p0[1]], [p1[0], f, p1[1]], [p0[0], f, p0[1]], want);
+    tri(spot, [0, yb, zc], [p0[0], yb, p0[1]], [p1[0], yb, p1[1]], [0, 1, 0]);
+  }
+  return {body: bufferGeometry(body), notch: bufferGeometry(spot)};
 }
 
 /**
@@ -666,34 +820,35 @@ export function buildToolAssembly(
 }
 
 /**
- * Stacks revolved holder segments bottom-up from `z0`; a trailing standard flange ([R287]) is
- * rendered parametrically (V-flange segments with drive slots and CAT orientation notch; the last
- * flange segment is the plain gauge neck).
+ * Stacks revolved holder segments bottom-up from `z0`; a trailing standard (or legacy) flange
+ * ([R287]) is rendered parametrically from `FLANGE_SPECS` as one `holder-flange` mesh (V-groove,
+ * drive slots), the CAT orientation spot-face `holder-flange-notch` and the plain gauge neck.
  */
 function addHolderSegments(group: THREE.Group, segs: readonly HolderSegment[], z0: number) {
-  const flange = detectFlange(segs);
-  const spec = flange ? FLANGE_SPECS[flange] : undefined;
-  const flangeStart = spec ? segs.length - spec.segments.length : -1;
-  const flangeEnd = spec ? segs.length - 2 : -1;
+  const match = matchFlange(segs);
+  const spec = match ? FLANGE_SPECS[match.flange] : undefined;
+  const bodyCount = match ? segs.length - match.length : segs.length;
   let z = z0;
-  for (let i = 0; i < segs.length; i++) {
+  for (let i = 0; i < bodyCount; i++) {
     const seg = segs[i];
     const z1 = z + seg.heightMm;
-    if (spec && i >= flangeStart && i <= flangeEnd) {
-      const mesh = new THREE.Mesh(
-          flangeSegmentGeometry(
-              seg.bottomDiameterMm / 2, seg.topDiameterMm / 2, z, z1,
-              i == flangeStart, i == flangeEnd, spec,
-          ),
-          holderMaterial(seg.finish ?? 'steel'),
-      );
-      mesh.name = `holder-seg-${i}`;
-      group.add(mesh);
-    } else {
-      const stepBottom = i == 0 || Math.abs(segs[i - 1].topDiameterMm - seg.bottomDiameterMm) > 1e-4;
-      const stepTop = i == segs.length - 1 || Math.abs(segs[i + 1].bottomDiameterMm - seg.topDiameterMm) > 1e-4;
-      addHolderSegment(group, seg, i, z, z1, stepBottom, stepTop);
-    }
+    const next = i + 1 < bodyCount ? segs[i + 1] : spec?.segments[0];
+    const stepBottom = i == 0 || Math.abs(segs[i - 1].topDiameterMm - seg.bottomDiameterMm) > 1e-4;
+    const stepTop = !next || Math.abs(next.bottomDiameterMm - seg.topDiameterMm) > 1e-4;
+    addHolderSegment(group, seg, i, z, z1, stepBottom, stepTop);
     z = z1;
   }
+  if (!spec) return;
+  const {body, notch} = flangeGeometry(spec, z);
+  const flangeMesh = new THREE.Mesh(body, holderMaterial('steel'));
+  flangeMesh.name = 'holder-flange';
+  group.add(flangeMesh);
+  if (notch) {
+    const notchMesh = new THREE.Mesh(notch, holderMaterial('dark'));
+    notchMesh.name = 'holder-flange-notch';
+    group.add(notchMesh);
+  }
+  const neck = spec.segments[spec.segments.length - 1];
+  const zNeck = z + spec.flangeThicknessMm;
+  addHolderSegment(group, neck, bodyCount + spec.segments.length - 1, zNeck, zNeck + neck.heightMm, true, true);
 }

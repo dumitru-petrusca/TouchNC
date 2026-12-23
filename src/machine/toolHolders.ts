@@ -49,70 +49,163 @@ function freezeHolder(holder: ToolHolder): ToolHolder {
 export type HolderFlange = 'CAT40' | 'BT40' | 'CAT30' | 'BT30';
 export const HOLDER_FLANGES: readonly HolderFlange[] = ['CAT40', 'BT40', 'CAT30', 'BT30'];
 
-/** Standard dimensions of one spindle flange type ([R287]). */
+/** CAT orientation mark ([R287]): a round spot-face in the floor of the shallower drive slot. */
+export interface FlangeOrientationNotch {
+  /** Spot-face diameter (mm), ISO 7388-1 `d12`. */
+  diameterMm: number;
+  /** Spot-face depth below the slot floor (mm). */
+  depthMm: number;
+}
+
+/** Standard dimensions of one spindle flange type ([R287]); symbols in brackets are ISO 7388-1/-2's. */
 export interface FlangeSpec {
-  /** Flange outer diameter (mm). */
+  /** Flange outer diameter (mm) [d5]. */
   flangeDiameterMm: number;
-  /** 7:24 taper diameter at the gauge line (mm). */
+  /** 7:24 taper diameter at the gauge line (mm) [d1]. */
   gaugeDiameterMm: number;
-  /** Flange thickness from its tool-side face to its spindle-side face (mm). */
+  /** Flange thickness from its tool-side face to its spindle-side face (mm) [f]. */
   flangeThicknessMm: number;
-  /** Tool-side flange face to gauge line (mm). */
+  /** Gauge line to the tool-side flange face (mm) [u]. */
   gaugeLengthMm: number;
-  /** Drive-slot width (mm) and slot floor distance from the axis (mm). */
+  /** Gauge line to the spindle-side flange face (mm) [y]: the stand-off from the spindle nose. */
+  standOffMm: number;
+  /** 60° ATC V-groove: included angle (deg), bottom diameter [d4], bottom flat width [x] and
+   * distance from the gauge line to the groove centre [v] (mm). */
+  grooveAngleDeg: number;
+  grooveBottomDiameterMm: number;
+  grooveFlatMm: number;
+  grooveCenterFromGaugeMm: number;
+  /** Drive-slot width (mm) [b]; the two slots are 180° apart (on +Y and -Y). */
   driveSlotWidthMm: number;
-  driveSlotFloorMm: number;
-  /** CAT flanges carry an orientation notch in the flange rim; BT flanges are symmetric. */
-  orientationNotch: boolean;
+  /** Axis-to-slot-floor distance (mm) of the +Y and the -Y drive slot [CAT: l6, l5; BT: l6, l6]. */
+  driveSlotFloorsMm: readonly [number, number];
+  /** Axial slot length from the spindle-side face (mm) [BT: l5], ending in a b/2 radius; undefined:
+   * the slots run through the whole flange (CAT). */
+  driveSlotLengthMm?: number;
+  /** CAT orientation spot-face in the +Y (shallower) slot floor, centred in the flange; BT: none. */
+  orientationNotch?: FlangeOrientationNotch;
   /** Bottom-up V-flange segments followed by the gauge neck up to the gauge line (last segment). */
   segments: readonly HolderSegment[];
 }
 
-function flangeStack(od: number, groove: number, lands: [number, number, number, number, number],
+const round3 = (n: number) => Math.round(n * 1000) / 1000;
+
+function freezeSegments(segs: HolderSegment[]): readonly HolderSegment[] {
+  return Object.freeze(segs.map(s => Object.freeze({...s, finish: 'steel' as const})));
+}
+
+type FlangeDims = Omit<FlangeSpec, 'segments' | 'gaugeLengthMm' | 'grooveAngleDeg'>;
+
+/**
+ * Builds a standard flange ([R287]) from its ISO dimensions: tool-side land, 60° flank, groove
+ * bottom flat, 60° flank, spindle-side land (summing to the flange thickness `f`), then the gauge
+ * neck (Ø`d1` × `y`) up to the gauge line, so the stack is `u = f + y` tall.
+ */
+function standardFlange(d: FlangeDims): FlangeSpec {
+  const od = d.flangeDiameterMm, gb = d.grooveBottomDiameterMm, flat = d.grooveFlatMm;
+  const gaugeLengthMm = round3(d.flangeThicknessMm + d.standOffMm);
+  const flank = round3((od - gb) / 2 * Math.tan(Math.PI / 6));
+  const toolLand = round3(gaugeLengthMm - d.grooveCenterFromGaugeMm - flat / 2 - flank);
+  const backLand = round3(d.flangeThicknessMm - toolLand - 2 * flank - flat);
+  return Object.freeze({
+    ...d, gaugeLengthMm, grooveAngleDeg: 60,
+    driveSlotFloorsMm: Object.freeze([...d.driveSlotFloorsMm]) as unknown as readonly [number, number],
+    ...(d.orientationNotch ? {orientationNotch: Object.freeze({...d.orientationNotch})} : {}),
+    segments: freezeSegments([
+      {heightMm: toolLand, bottomDiameterMm: od, topDiameterMm: od},
+      {heightMm: flank, bottomDiameterMm: od, topDiameterMm: gb},
+      {heightMm: flat, bottomDiameterMm: gb, topDiameterMm: gb},
+      {heightMm: flank, bottomDiameterMm: gb, topDiameterMm: od},
+      {heightMm: backLand, bottomDiameterMm: od, topDiameterMm: od},
+      {heightMm: d.standOffMm, bottomDiameterMm: d.gaugeDiameterMm, topDiameterMm: d.gaugeDiameterMm},
+    ]),
+  });
+}
+
+/** ASME B5.50 / ISO 7388-1 `d12`: Ø3/8" spot-face, 0.4 mm deep (JIS B 6339-1 Fig. 1 note f). */
+const CAT_ORIENTATION_NOTCH: FlangeOrientationNotch = {diameterMm: 9.52, depthMm: 0.4};
+
+/**
+ * Standard flange dimensions ([R287]).
+ *
+ * Sources (opened and read, not search summaries):
+ * - CAT = ISO 7388-1:2007 form U (= ASME B5.50 "CAT" V-flange), via its identical Japanese edition
+ *   JIS B 6339-1:2011 Fig. 1 + Table 1 (kikakurui.com/b6/B6339-1-2011-01.html, pages 3-4).
+ * - BT = ISO 7388-2:2007 form J (= MAS 403 / JIS B 6339 "BT"), via JIS B 6339-2:2011 Fig. 1 +
+ *   Table 1 (kikakurui.com/b6/B6339-2-2011-01.html, pages 3-4).
+ *
+ * |             | CAT40  | CAT30  | BT40  | BT30  |
+ * | d5 flange Ø | 63.5   | 46.02  | 63    | 46    |  CAT: ASME 2.500"/1.812"; ISO d5 63.55/46.05 -0.1
+ * | f thickness | 15.9   | 15.9   | 25    | 20    |
+ * | y gauge→back face | 3.2 | 3.2  | 2     | 2     |
+ * | u gauge→tool face | 19.1 | 19.1 | 27   | 22    |  ASME 0.750" = 19.05 (ISO 19.1 -0.1)
+ * | d4 groove bottom Ø | 56.25 | 39.15 | 53 | 38    |
+ * | x groove bottom flat | 3.75 | 3.75 | 5  | 4     |
+ * | v gauge→groove centre | 11.1 | 11.1 | 16.6 | 13.6 |  CAT groove centred, BT toward the tool
+ * | b slot width | 16.1  | 16.1   | 16.1  | 16.1  |
+ * | slot floors from axis | 25.0 / 22.7 | 18.8 / 16.3 | 22.6 / 22.6 | 16.3 / 16.3 |
+ * | BT slot length l5 (min) from back face | - | - | 21 | 17 |  ends in a b/2 radius
+ *
+ * Groove: 60° included (BT 59°45'), flanks drawn from the `x` flat at Ø`d4` up to the flange Ø.
+ * (The standards' ball-gauge sizes d6/d8 put the flanks ~0.4 mm closer together than `x` and `d4`
+ * imply; we keep the directly tabulated `x`/`d4`.) CAT drive slots are asymmetric (ASME 0.985" /
+ * 0.890" = 25.0 / 22.6 mm) and run through the flange; the CAT "orientation notch" is not a rim
+ * notch but the Ø9.52 × 0.4 mm `d12` spot-face in the floor of one drive slot, in line with the
+ * cutting edge (JIS B 6339-1 Fig. 1, form U only; form A/DIN instead has the corner notch `j`). BT
+ * flanges are symmetric with no orientation feature. Flange edge chamfers are at the
+ * manufacturer's discretion (no size in the standards) and are only drawn in the 3D mesh.
+ */
+export const FLANGE_SPECS: Readonly<Record<HolderFlange, FlangeSpec>> = Object.freeze({
+  CAT40: standardFlange({
+    flangeDiameterMm: 63.5, gaugeDiameterMm: 44.45, flangeThicknessMm: 15.9, standOffMm: 3.2,
+    grooveBottomDiameterMm: 56.25, grooveFlatMm: 3.75, grooveCenterFromGaugeMm: 11.1,
+    driveSlotWidthMm: 16.1, driveSlotFloorsMm: [25, 22.7], orientationNotch: CAT_ORIENTATION_NOTCH,
+  }),
+  BT40: standardFlange({
+    flangeDiameterMm: 63, gaugeDiameterMm: 44.45, flangeThicknessMm: 25, standOffMm: 2,
+    grooveBottomDiameterMm: 53, grooveFlatMm: 5, grooveCenterFromGaugeMm: 16.6,
+    driveSlotWidthMm: 16.1, driveSlotFloorsMm: [22.6, 22.6], driveSlotLengthMm: 21,
+  }),
+  CAT30: standardFlange({
+    flangeDiameterMm: 46.02, gaugeDiameterMm: 31.75, flangeThicknessMm: 15.9, standOffMm: 3.2,
+    grooveBottomDiameterMm: 39.15, grooveFlatMm: 3.75, grooveCenterFromGaugeMm: 11.1,
+    driveSlotWidthMm: 16.1, driveSlotFloorsMm: [18.8, 16.3], orientationNotch: CAT_ORIENTATION_NOTCH,
+  }),
+  BT30: standardFlange({
+    flangeDiameterMm: 46, gaugeDiameterMm: 31.75, flangeThicknessMm: 20, standOffMm: 2,
+    grooveBottomDiameterMm: 38, grooveFlatMm: 4, grooveCenterFromGaugeMm: 13.6,
+    driveSlotWidthMm: 16.1, driveSlotFloorsMm: [16.3, 16.3], driveSlotLengthMm: 17,
+  }),
+});
+
+function legacyFlangeStack(od: number, groove: number, lands: [number, number, number, number, number],
     gauge: number, neck: number): readonly HolderSegment[] {
   const [front, flank1, floor, flank2, back] = lands;
-  return Object.freeze([
-    Object.freeze({heightMm: front, bottomDiameterMm: od, topDiameterMm: od, finish: 'steel' as const}),
-    Object.freeze({heightMm: flank1, bottomDiameterMm: od, topDiameterMm: groove, finish: 'steel' as const}),
-    Object.freeze({heightMm: floor, bottomDiameterMm: groove, topDiameterMm: groove, finish: 'steel' as const}),
-    Object.freeze({heightMm: flank2, bottomDiameterMm: groove, topDiameterMm: od, finish: 'steel' as const}),
-    Object.freeze({heightMm: back, bottomDiameterMm: od, topDiameterMm: od, finish: 'steel' as const}),
-    Object.freeze({heightMm: neck, bottomDiameterMm: gauge, topDiameterMm: gauge, finish: 'steel' as const}),
+  return freezeSegments([
+    {heightMm: front, bottomDiameterMm: od, topDiameterMm: od},
+    {heightMm: flank1, bottomDiameterMm: od, topDiameterMm: groove},
+    {heightMm: floor, bottomDiameterMm: groove, topDiameterMm: groove},
+    {heightMm: flank2, bottomDiameterMm: groove, topDiameterMm: od},
+    {heightMm: back, bottomDiameterMm: od, topDiameterMm: od},
+    {heightMm: neck, bottomDiameterMm: gauge, topDiameterMm: gauge},
   ]);
 }
 
 /**
- * Standard flange dimensions ([R287]). CAT (ASME B5.50): Ø63.5 / Ø46.02 mm flange, 15.9 mm thick,
- * gauge line 3.2 mm above the flange, 16.1 mm drive slots, orientation notch. BT (MAS 403): Ø63 /
- * Ø46 mm flange, 25 / 20 mm thick, gauge line 27 / 22 mm above the tool-side flange face, 16.1 mm
- * drive slots, 60° V-groove, symmetric flange.
+ * Approximate flange stacks written by earlier TouchNC versions ([R287]); recognized only so that
+ * saved holders and `HOLDER=` comments still map to their flange and migrate to `FLANGE_SPECS`.
+ * Same total heights as the standard stacks, so holder heights and stickouts are unchanged.
  */
-export const FLANGE_SPECS: Readonly<Record<HolderFlange, FlangeSpec>> = Object.freeze({
-  CAT40: Object.freeze({
-    flangeDiameterMm: 63.5, gaugeDiameterMm: 44.45, flangeThicknessMm: 15.9, gaugeLengthMm: 19.1,
-    driveSlotWidthMm: 16.1, driveSlotFloorMm: 22.5, orientationNotch: true,
-    segments: flangeStack(63.5, 56.25, [3.6, 3.6, 2.0, 3.6, 3.1], 44.45, 3.2),
-  }),
-  BT40: Object.freeze({
-    flangeDiameterMm: 63, gaugeDiameterMm: 44.45, flangeThicknessMm: 25, gaugeLengthMm: 27,
-    driveSlotWidthMm: 16.1, driveSlotFloorMm: 23, orientationNotch: false,
-    segments: flangeStack(63, 56, [9, 2, 2, 2, 10], 44.45, 2),
-  }),
-  CAT30: Object.freeze({
-    flangeDiameterMm: 46.02, gaugeDiameterMm: 31.75, flangeThicknessMm: 15.9, gaugeLengthMm: 19.1,
-    driveSlotWidthMm: 16.1, driveSlotFloorMm: 16.5, orientationNotch: true,
-    segments: flangeStack(46.02, 38.77, [3.6, 3.6, 2.0, 3.6, 3.1], 31.75, 3.2),
-  }),
-  BT30: Object.freeze({
-    flangeDiameterMm: 46, gaugeDiameterMm: 31.75, flangeThicknessMm: 20, gaugeLengthMm: 22,
-    driveSlotWidthMm: 16.1, driveSlotFloorMm: 16.5, orientationNotch: false,
-    segments: flangeStack(46, 40, [7, 1.75, 1.5, 1.75, 8], 31.75, 2),
-  }),
+export const LEGACY_FLANGE_SEGMENTS: Readonly<Record<HolderFlange, readonly HolderSegment[]>> = Object.freeze({
+  CAT40: legacyFlangeStack(63.5, 56.25, [3.6, 3.6, 2.0, 3.6, 3.1], 44.45, 3.2),
+  BT40: legacyFlangeStack(63, 56, [9, 2, 2, 2, 10], 44.45, 2),
+  CAT30: legacyFlangeStack(46.02, 38.77, [3.6, 3.6, 2.0, 3.6, 3.1], 31.75, 3.2),
+  BT30: legacyFlangeStack(46, 40, [7, 1.75, 1.5, 1.75, 8], 31.75, 2),
 });
 
 /**
- * Standard ASME B5.50 CAT40 V-flange + spindle-gauge neck (19.1 mm total height, Ø63.5 mm OD,
- * V-groove down to Ø56.25 mm, Ø44.45 mm gauge neck up to the spindle face).
+ * Standard ISO 7388-1 form U / ASME B5.50 CAT40 V-flange + spindle-gauge neck (19.1 mm total
+ * height, Ø63.5 mm OD, 60° V-groove down to Ø56.25 mm, Ø44.45 mm gauge neck up to the gauge line).
  */
 export const CAT40_FLANGE_SEGMENTS: readonly HolderSegment[] = FLANGE_SPECS.CAT40.segments;
 
@@ -143,11 +236,40 @@ function endsWith(segments: readonly HolderSegment[], ref: readonly HolderSegmen
 }
 
 /**
- * Returns the flange type whose standard segments ([R287]) end `segments` after at least one body
- * segment (dimensions within `1e-3` mm and matching finish), or undefined.
+ * Finds the flange whose standard (or legacy, `legacy: true`) segments end `segments` after at
+ * least one body segment, with the number of trailing flange segments.
+ */
+export function matchFlange(segments: readonly HolderSegment[]):
+    { flange: HolderFlange; length: number; legacy: boolean } | undefined {
+  for (const f of HOLDER_FLANGES) {
+    if (endsWith(segments, FLANGE_SPECS[f].segments)) {
+      return {flange: f, length: FLANGE_SPECS[f].segments.length, legacy: false};
+    }
+  }
+  for (const f of HOLDER_FLANGES) {
+    if (endsWith(segments, LEGACY_FLANGE_SEGMENTS[f])) {
+      return {flange: f, length: LEGACY_FLANGE_SEGMENTS[f].length, legacy: true};
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Returns the flange type whose standard segments ([R287]), or legacy pre-standard segments, end
+ * `segments` after at least one body segment (dimensions within `1e-3` mm and matching finish).
  */
 export function detectFlange(segments: readonly HolderSegment[]): HolderFlange | undefined {
-  return HOLDER_FLANGES.find(f => endsWith(segments, FLANGE_SPECS[f].segments));
+  return matchFlange(segments)?.flange;
+}
+
+/**
+ * Replaces a trailing legacy flange stack with the standard `FLANGE_SPECS` stack ([R287]); returns
+ * a fresh copy of `segments` otherwise.
+ */
+export function migrateLegacyFlange(segments: readonly HolderSegment[]): HolderSegment[] {
+  const m = matchFlange(segments);
+  if (!m?.legacy) return segments.map(cloneSegment);
+  return withFlange(segments.slice(0, -m.length), m.flange);
 }
 
 /** Returns true when `segments` ends with the standard CAT40 flange after at least one body segment. */
@@ -160,9 +282,9 @@ export function hasCat40Flange(segments: readonly HolderSegment[]): boolean {
  * ([R287]); the standard flange segments are stripped when detected.
  */
 export function splitFlange(segments: readonly HolderSegment[]): { body: HolderSegment[]; flange?: HolderFlange } {
-  const flange = detectFlange(segments);
-  if (flange) {
-    return {body: segments.slice(0, -FLANGE_SPECS[flange].segments.length).map(cloneSegment), flange};
+  const m = matchFlange(segments);
+  if (m) {
+    return {body: segments.slice(0, -m.length).map(cloneSegment), flange: m.flange};
   }
   return {body: segments.map(cloneSegment)};
 }
@@ -409,7 +531,10 @@ export function sanitizeHolderSegment(raw: unknown): HolderSegment | undefined {
   };
 }
 
-/** Sanitizes an array of holder segments, dropping invalid entries and capping at MAX_SEGMENTS. */
+/**
+ * Sanitizes an array of holder segments, dropping invalid entries and capping at MAX_SEGMENTS; a
+ * trailing legacy flange stack is migrated to the standard one ([R287]).
+ */
 export function sanitizeHolderSegments(raw: unknown): HolderSegment[] {
   if (!Array.isArray(raw)) return [];
   const out: HolderSegment[] = [];
@@ -418,7 +543,7 @@ export function sanitizeHolderSegments(raw: unknown): HolderSegment[] {
     const seg = sanitizeHolderSegment(item);
     if (seg) out.push(seg);
   }
-  return out;
+  return migrateLegacyFlange(out);
 }
 
 /** Sanitizes a tool holder record; returns undefined if id, name, or segments are missing/invalid. */
@@ -518,7 +643,8 @@ const HOLDER_SEG_RE = /^(\d*\.?\d+)-(\d*\.?\d+)x(\d*\.?\d+)(?::([a-z]+))?$/i;
 
 /**
  * Parses a G-code `HOLDER=` comment value (e.g. `28-28x18:nut,32-32x25:steel`) into bottom-up
- * HolderSegments in mm (`scale = 25.4` in `G20` inch mode, `1` in `G21` mm mode).
+ * HolderSegments in mm (`scale = 25.4` in `G20` inch mode, `1` in `G21` mm mode); a trailing legacy
+ * flange stack is migrated to the standard one ([R287]).
  */
 export function parseHolderComment(str: string, scale = 1): HolderSegment[] {
   if (!str || typeof str != 'string' || !Number.isFinite(scale) || scale <= 0) return [];
@@ -536,5 +662,5 @@ export function parseHolderComment(str: string, scale = 1): HolderSegment[] {
     });
     if (seg) out.push(seg);
   }
-  return out;
+  return migrateLegacyFlange(out);
 }

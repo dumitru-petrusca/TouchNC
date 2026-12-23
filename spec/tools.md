@@ -120,7 +120,7 @@
   (`holders` array, cached in `touchnc.tools.cache` per [R223]), seeded ([R286]) with default CAT40
   profiles (`ER11`, `ER16`, `ER16-mini`, `ER20`, `ER25`, `ER32`, `TG100`, `Weldon 1/4"`,
   `Weldon 3/8"`, `Weldon 1/2"`, `Weldon 3/4"`, `Drill chuck 10mm`, `Drill chuck 13mm`, each topped
-  with the ASME B5.50 CAT40 Ø63.5 mm V-flange, 45° ATC groove at Ø56.25 mm and Ø44.45 mm gauge
+  with the ASME B5.50 CAT40 Ø63.5 mm V-flange, 60° ATC groove down to Ø56.25 mm and Ø44.45 mm gauge
   neck). Every holder, defaults included, can be renamed, edited, duplicated and deleted. Each
   holder is stored as a flat, non-empty stack of axisymmetric segments (`heightMm`,
   `bottomDiameterMm`, `topDiameterMm`, optional visual `finish`: `nut` | `steel` | `dark` |
@@ -170,15 +170,26 @@
     section headers; selecting any holder shows an editable name, `Duplicate`, `Delete`,
     `Spindle mount` and editable segment fields; editing `ER16` saves it under ID `er16`.
 - [R287] Spindle flange types: a holder's spindle mount is `CAT40`, `BT40`, `CAT30`, `BT30` or none,
-  stored as that standard's trailing segments (V-flange, then gauge neck up to the gauge line), so
-  stickout, collision, simulation and `HOLDER=` comments include it exactly. CAT (ASME B5.50): Ø63.5
-  / Ø46.02 mm, 15.9 mm thick, gauge line 19.1 mm above the tool-side flange face, orientation notch
-  in the rim. BT (MAS 403): Ø63 / Ø46 mm, 25 / 20 mm thick, gauge line 27 / 22 mm above it,
-  symmetric. All have two 16.1 mm drive slots; 3D previews render the flange parametrically with its
-  slots and notch, and `list_tool_holders` reports `flange`.
-  - [E259] ([R287]): choosing `BT40` for a holder saves the 6 BT40 segments (Ø63 × 25 mm flange,
-    Ø44.45 mm neck up to 27 mm), adding 27 mm to its height; its 3D preview shows drive-slot floors
-    at ±23 mm and no notch, while `CAT40` shows floors at ±22.5 mm and the orientation notch.
+  stored as that standard's trailing segments (tool-side land, 60° flank, groove bottom flat, 60°
+  flank, spindle-side land, then the gauge neck up to the gauge line), so stickout, collision,
+  simulation and `HOLDER=` comments include it exactly. Dimensions follow ISO 7388-1 form U
+  (= ASME B5.50 CAT) and ISO 7388-2 form J (= MAS 403 BT), in mm, CAT40 / CAT30 / BT40 / BT30:
+  flange Ø 63.5 / 46.02 / 63 / 46; thickness 15.9 / 15.9 / 25 / 20; gauge line to spindle-side
+  face 3.2 / 3.2 / 2 / 2, to tool-side face 19.1 / 19.1 / 27 / 22; groove bottom Ø 56.25 / 39.15 /
+  53 / 38 with a 3.75 / 3.75 / 5 / 4 flat, centred 11.1 / 11.1 / 16.6 / 13.6 below the gauge line
+  (CAT centred in the flange, BT nearer the tool). Two 16.1 mm drive slots 180° apart: CAT slots run
+  through the flange with asymmetric floors 25.0 / 22.7 (CAT40) and 18.8 / 16.3 (CAT30) mm from the
+  axis; BT slots are symmetric (floors 22.6 / 16.3 mm) and stop 21 / 17 mm from the spindle-side
+  face with a full radius. The CAT orientation notch is a Ø9.52 × 0.4 mm round spot-face in the
+  floor of the shallower slot, centred in the flange (not a rim notch); BT has none. Holders saved
+  with the earlier approximate flange stacks (same total heights) are still recognized and migrate
+  to these stacks on load (`tools.json`, `HOLDER=` comments). 3D previews render the flange
+  parametrically with its groove, slots and notch, and `list_tool_holders` reports `flange`.
+  - [E259] ([R287]): choosing `BT40` for a holder saves the 6 BT40 segments (Ø63 × 25 mm flange with
+    a 60° groove down to Ø53, Ø44.45 × 2 mm neck), adding 27 mm to its height; its 3D preview shows
+    slot floors at ±22.6 mm closed toward the tool and no notch, while `CAT40` shows through slots
+    with floors at +25 / −22.7 mm and the spot-face in the +25 mm slot floor. A holder saved with the
+    old CAT40 stack (lands 3.6 / 3.6 / 2 / 3.6 / 3.1 mm) loads with the standard stack.
   - [E260] ([R287], [R269]): a photo response named `ER16 collet chuck` (no flange given, `none` or
     `cat40: false`) whose top segments are a Ø63 stack 25 mm tall with a Ø56 groove plus a Ø44.45 ×
     2 mm neck yields `flange: BT40` and only the body segments; the same stack 15.9 mm tall yields
@@ -195,7 +206,8 @@
   (`.jpg`/`.jpeg`/`.png`/`.webp`/`.heic`/`.heif`), prepares it (macOS Electron `sips` HEIC-to-JPEG
   ≤1536 px via [C3] or browser ≤1536 px JPEG downscale, falling back to raw bytes), calls Gemini
   `v1/interactions` ([C5]) with `Gemini API Key` and `Gemini Model`, asks for the `flange` type
-  ([R287]: markings, CAT orientation notch vs symmetric thicker BT flange) and body segments below
+  ([R287]: markings, CAT slot-floor orientation notch and asymmetric slots vs symmetric thicker BT
+  flange) and body segments below
   it only, calibrates against the flange, strips any returned flange segments (exact, or a stack
   near the flange Ø) into `flange` + body-only segments, and opens and auto-saves the new holder.
   Disabled while {ProgramLocked} ([R61.1]) or in flight (`Analyzing…`); closing [U89] aborts the
