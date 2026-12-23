@@ -22,8 +22,8 @@
   (`minmax(0, 1fr)`), with a compact stacked coordinate card (`#compact-dro`, tapping an axis row
   opens the axis dialog when idle) at the top of the `242` px right sidebar above overrides and 3D
   viewer controls. `CAM` has only its file bar above the body ([R96]). Mill `FS` (`Feeds & Speeds`,
-  [U91]) is a full-page tab with no nav bar or DRO: a clean top toolbar above the full-width
-  borderless reference-cuts table ([R270]). `Settings`, `WiFi`, and `Preferences` render
+  [U91]) is a full-page tab with no nav bar or DRO: a 4-field machine strip and clean toolbar
+  above the full-width borderless overrides table ([R270]). `Settings`, `WiFi`, and `Preferences` render
   borderless three-column sections of full-row inline-labelled `--card-bg` pills beneath a
   top header bar with borderless filter/action pills and the `50 × 50` px `Fullscreen` button.
   Reference screens

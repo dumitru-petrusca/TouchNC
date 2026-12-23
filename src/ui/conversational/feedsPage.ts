@@ -15,7 +15,7 @@ import {isOffline} from '../../http/connection';
 import {machineLocked} from '../../cam/camTools';
 import {TOOL_MATERIAL_OPTIONS} from '../../machine/tools';
 import {
-  buildMaterialFromTemplate, defaultPlungePct, MachineCuttingProfile, MATERIAL_TEMPLATES, MaterialPreset,
+  autoComputeCut, buildMaterialFromTemplate, MachineCuttingProfile, MATERIAL_TEMPLATES, MaterialPreset,
   nextCutId, REFERENCE_TOOL_CATEGORIES, ReferenceCut, ReferenceToolCategory, setReferenceCutCategory,
 } from '../../cam/feedsSpeeds';
 import {getMachineProfile, saveMachineProfile} from '../../cam/machineProfile';
@@ -24,13 +24,15 @@ import {connectionChannel, machineProfileChannel, modalChannel, statusReportChan
 /**
  * Full-page Feeds & Speeds tab (`#feeds-page`, [U91], [R270], [P10]):
  * - Settings-style top title bar ("Feeds & Speeds" + fullscreen icon button).
+ * - Compact single-row 4-number machine profile strip (`Rigidity`, `Spindle`, `Max RPM`, `Max Feed`)
+ *   using inline-labelled `numFieldButton`s matching Tools/Settings `--card-bg` style.
  * - Clean single-row toolbar: material pills on the left; "+ Material" dropdown, "- Material",
- *   and "+ Cut" on the right.
- * - Full-width borderless reference-cuts table with subtle horizontal row separators.
- * - Every numeric cell is a touch-sized button opening `Numpad` (`FLOAT` or `INTEGER`) that
- *   auto-saves immediately to `machine.json` and localStorage cache.
- * - Plunge is a % of the row's feed. A drill feeds only in Z: its Feed is the Z feed, Plunge % and
- *   Stepover show a disabled `—`, and Stepdown shows the peck depth (`Peck 3`).
+ *   and "+ Override" on the right.
+ * - Full-width borderless per-material overrides table (empty by default: physics engine computes
+ *   automatically from machine settings). Adding an override or changing its tool category pre-fills
+ *   physics-computed values via `autoComputeCut`.
+ * - Every numeric control opens `Numpad` (`FLOAT` or `INTEGER`) and auto-saves immediately to
+ *   `machine.json` and localStorage cache.
  */
 
 function lengthUnit(): string {
@@ -51,6 +53,10 @@ function fmtFeed(mmPerMin: number): string {
   return String(+v.toFixed(isInchMode() ? 2 : 0));
 }
 
+function fmtRigidity(r: number): string {
+  return String(+r.toFixed(1));
+}
+
 function feedsLocked(): boolean {
   return !isOffline() && machineLocked();
 }
@@ -63,6 +69,7 @@ class FeedsPage {
     ]),
     fullscreenButton('feeds-fullscreen'),
   ]);
+  private readonly machineStripEl = panel('feeds-machine-strip', machineStripClass);
   private readonly toolbarEl = panel('feeds-toolbar', toolbarClass);
   private materialsEl: HTMLElement = panel('cam-machine-materials', materialsBarClass);
   private readonly actionsEl = panel('feeds-actions', toolbarActionsClass);
@@ -78,7 +85,12 @@ class FeedsPage {
     this.selectedMaterialId = this.profile.materials[0]?.id ?? '';
 
     this.toolbarEl.append(this.materialsEl, this.actionsEl);
-    this.element = panel('feeds-page', pageClass, [this.headerEl, this.toolbarEl, this.tableWrapEl]);
+    this.element = panel('feeds-page', pageClass, [
+      this.headerEl,
+      this.machineStripEl,
+      this.toolbarEl,
+      this.tableWrapEl,
+    ]);
 
     machineProfileChannel.register(() => {
       if (this.savingOwn) return;
@@ -120,9 +132,99 @@ class FeedsPage {
 
   private render() {
     const locked = feedsLocked();
+    this.renderMachineStrip(locked);
     this.renderMaterials();
     this.renderActions(locked);
     this.renderCutsTable(locked);
+  }
+
+  private renderMachineStrip(locked: boolean) {
+    const feedNumpadType = isInchMode() ? NumpadType.FLOAT : NumpadType.INTEGER;
+    const fu = feedUnit();
+
+    const rigidityBtn = numFieldButton({
+      id: 'cam-machine-rigidity',
+      label: 'Rigidity',
+      title: 'Machine rigidity (1\u201310: 1\u20133 light router, 4\u20136 benchtop mill, 7\u201310 rigid mill)',
+      valueText: `${fmtRigidity(this.profile.rigidity)} / 10`,
+      getNumpadValue: () => fmtRigidity(this.profile.rigidity),
+      type: NumpadType.FLOAT,
+      variant: 'inline',
+      disabled: locked,
+      onBeforeOpen: () => !feedsLocked(),
+      onCommit: raw => {
+        if (feedsLocked()) return;
+        const x = Number(raw.trim());
+        if (!Number.isFinite(x) || x < 1 || x > 10) return;
+        this.profile.rigidity = Math.round(x * 10) / 10;
+        this.renderMachineStrip(feedsLocked());
+        void this.persistNow();
+      },
+    });
+
+    const powerBtn = numFieldButton({
+      id: 'cam-machine-spindle-power',
+      label: 'Spindle',
+      title: 'Spindle motor power (W)',
+      valueText: `${Math.round(this.profile.spindlePowerW)} W`,
+      getNumpadValue: () => String(Math.round(this.profile.spindlePowerW)),
+      type: NumpadType.INTEGER,
+      variant: 'inline',
+      disabled: locked,
+      onBeforeOpen: () => !feedsLocked(),
+      onCommit: raw => {
+        if (feedsLocked()) return;
+        const x = Number(raw.trim());
+        if (!Number.isFinite(x) || x < 50 || x > 100000) return;
+        this.profile.spindlePowerW = Math.round(x);
+        this.renderMachineStrip(feedsLocked());
+        void this.persistNow();
+      },
+    });
+
+    const maxRpmBtn = numFieldButton({
+      id: 'cam-machine-max-rpm',
+      label: 'Max RPM',
+      title: 'Maximum spindle speed (RPM)',
+      valueText: String(Math.round(this.profile.maxRpm)),
+      getNumpadValue: () => String(Math.round(this.profile.maxRpm)),
+      type: NumpadType.INTEGER,
+      variant: 'inline',
+      disabled: locked,
+      onBeforeOpen: () => !feedsLocked(),
+      onCommit: raw => {
+        if (feedsLocked()) return;
+        const x = Number(raw.trim());
+        if (!Number.isFinite(x) || x < 100 || x > 100000) return;
+        this.profile.maxRpm = Math.round(x);
+        this.renderMachineStrip(feedsLocked());
+        void this.persistNow();
+      },
+    });
+
+    const maxFeedBtn = numFieldButton({
+      id: 'cam-machine-max-feed',
+      label: 'Max Feed',
+      title: `Maximum feed rate (${fu})`,
+      valueText: `${fmtFeed(this.profile.maxFeedMmPerMin)} ${fu}`,
+      getNumpadValue: () => fmtFeed(this.profile.maxFeedMmPerMin),
+      type: feedNumpadType,
+      variant: 'inline',
+      disabled: locked,
+      onBeforeOpen: () => !feedsLocked(),
+      onCommit: raw => {
+        if (feedsLocked()) return;
+        const x = Number(raw.trim());
+        if (!Number.isFinite(x) || x <= 0) return;
+        const mm = Math.round(currentToMm(x));
+        if (mm < 10 || mm > 100000) return;
+        this.profile.maxFeedMmPerMin = mm;
+        this.renderMachineStrip(feedsLocked());
+        void this.persistNow();
+      },
+    });
+
+    this.machineStripEl.replaceChildren(rigidityBtn, powerBtn, maxRpmBtn, maxFeedBtn);
   }
 
   private renderMaterials() {
@@ -206,22 +308,14 @@ class FeedsPage {
     const mat = this.currentMaterial();
     const addMaterialControl = this.buildAddMaterialControl(locked);
 
-    const addCutBtn = button('cam-machine-add-cut', '+ Cut', 'Add a reference cut row to this material', () => {
+    const addCutBtn = button('cam-machine-add-cut', '+ Override', 'Add a tool override row for this material', () => {
       if (feedsLocked() || !mat) return;
-      const last = mat.cuts[mat.cuts.length - 1];
-      const category = last?.category ?? 'endmill';
-      const next: ReferenceCut = {
-        id: nextCutId(mat.cuts.map(c => c.id)),
-        category,
-        diameterMm: 6.35,
-        flutes: last?.flutes ?? 3,
-        cutterMaterial: last?.cutterMaterial ?? 'Carbide',
-        spindleRpm: last?.spindleRpm ?? 5000,
-        feedMmPerMin: last?.feedMmPerMin ?? 800,
-        plungePct: last?.plungePct ?? defaultPlungePct(category),
-        stepdownMm: last?.stepdownMm ?? 3,
-        stepoverPct: last?.stepoverPct ?? 40,
-      };
+      const next = autoComputeCut(
+          this.profile,
+          mat.name,
+          {category: 'endmill'},
+          nextCutId(mat.cuts.map(c => c.id)),
+      );
       mat.cuts.push(next);
       this.renderCutsTable(feedsLocked());
       void this.persistNow();
@@ -252,41 +346,41 @@ class FeedsPage {
     table.id = 'cam-machine-cuts-table';
     table.className = cutsTableClass.name;
 
-    const thead = document.createElement('thead');
-    const headRow = document.createElement('tr');
-    const lu = lengthUnit();
-    const fu = feedUnit();
-    const cols: { label: string; numeric?: boolean }[] = [
-      {label: 'Tool'},
-      {label: `\u00d8 (${lu})`, numeric: true},
-      {label: 'FL', numeric: true},
-      {label: 'Cutter'},
-      {label: `Feed (${fu})`, numeric: true},
-      {label: 'Plunge %', numeric: true},
-      {label: `Stepdown (${lu})`, numeric: true},
-      {label: 'Stepover %', numeric: true},
-      {label: 'RPM', numeric: true},
-      {label: ''},
-    ];
-    for (const col of cols) {
-      const th = document.createElement('th');
-      th.textContent = col.label;
-      if (col.numeric) th.className = colNumHeadClass.name;
-      headRow.appendChild(th);
-    }
-    thead.appendChild(headRow);
-    table.appendChild(thead);
-
     const tbody = document.createElement('tbody');
     if (mat.cuts.length == 0) {
       const tr = document.createElement('tr');
       const td = document.createElement('td');
       td.colSpan = 10;
       td.className = emptyRowClass.name;
-      td.textContent = 'No reference cuts yet.';
+      td.textContent = 'Auto-calculated from machine settings. Tap + Override to customize a specific tool.';
       tr.appendChild(td);
       tbody.appendChild(tr);
     } else {
+      const thead = document.createElement('thead');
+      const headRow = document.createElement('tr');
+      const lu = lengthUnit();
+      const fu = feedUnit();
+      const cols: { label: string; numeric?: boolean }[] = [
+        {label: 'Tool'},
+        {label: `\u00d8 (${lu})`, numeric: true},
+        {label: 'FL', numeric: true},
+        {label: 'Cutter'},
+        {label: `Feed (${fu})`, numeric: true},
+        {label: 'Plunge %', numeric: true},
+        {label: `Stepdown (${lu})`, numeric: true},
+        {label: 'Stepover %', numeric: true},
+        {label: 'RPM', numeric: true},
+        {label: ''},
+      ];
+      for (const col of cols) {
+        const th = document.createElement('th');
+        th.textContent = col.label;
+        if (col.numeric) th.className = colNumHeadClass.name;
+        headRow.appendChild(th);
+      }
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+
       for (let i = 0; i < mat.cuts.length; i++) {
         tbody.appendChild(this.renderCutRow(mat, mat.cuts[i], i, locked));
       }
@@ -317,8 +411,8 @@ class FeedsPage {
       css: cellSelectClass,
       onChange: val => {
         if (feedsLocked()) return;
-        setReferenceCutCategory(cut, val as ReferenceToolCategory);
-        // The drill layout (Plunge %, Stepdown, Stepover) differs: redraw this row.
+        setReferenceCutCategory(cut, val as ReferenceToolCategory, this.profile, mat.name);
+        // Category change refreshes defaults and drill layout: redraw this row.
         tr.replaceWith(this.renderCutRow(mat, cut, rowIdx, feedsLocked()));
         void this.persistNow();
       },
@@ -407,7 +501,7 @@ class FeedsPage {
     delBtn.className = rowDelBtnClass.name;
     delBtn.dataset.action = 'remove-cut';
     delBtn.textContent = '\u00d7';
-    delBtn.title = 'Remove reference cut';
+    delBtn.title = 'Remove override';
     delBtn.disabled = locked;
     delBtn.onclick = () => {
       if (feedsLocked()) return;
@@ -464,12 +558,18 @@ export function feedsPanel(): HTMLElement {
 
 const pageClass = cssClass("feedsPage", css`
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
   gap: 10px;
   min-height: 0;
   height: 100%;
   box-sizing: border-box;
   text-align: left;
+`)
+
+const machineStripClass = cssClass("feedsMachineStrip", css`
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
 `)
 
 const toolbarClass = cssClass("feedsToolbar", css`
@@ -537,7 +637,7 @@ cssClass("feedsCutsTable td", css`
 `)
 
 const emptyRowClass = cssClass("feedsEmptyRow", css`
-  padding: 28px 12px;
+  padding: 36px 12px;
   color: var(--muted);
   text-align: center;
 `)

@@ -551,7 +551,7 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
     type: 'function',
     name: 'suggest_feeds_speeds',
     description:
-        'Interpolate spindle RPM, cut feed, plunge feed, stepdown, stepover %, and drill peck depth for a tool and operation from the machine\'s reference-cut table (Machine dialog / machine.json) for the plan\'s workpiece material (or an explicit material override).',
+        'Compute spindle RPM, cut feed, plunge feed, stepdown, stepover %, and drill peck depth for a tool and operation from the machine cutting profile (rigidity, spindle power, max RPM/feed, plus any per-material overrides in Feeds & Speeds / machine.json) for the plan\'s workpiece material (or an explicit material override).',
     parameters: {
       type: 'object',
       properties: {

@@ -1,24 +1,28 @@
 import type {ToolParams} from '../machine/tools';
 
 /**
- * Simple, intuitive, reference-cut-based feeds & speeds engine ([R270], [R271]):
- * - Each machine stores a compact table of reference cuts per workpiece material
- *   (e.g. 1/8", 1/4", 1/2" endmill, face mill, drill, chamfer).
- * - Any other tool is interpolated smoothly by diameter (in log-diameter space for surface speed
- *   and chipload), scaled linearly by flute count, adjusted for cutter material (Carbide/Cobalt/HSS)
- *   and operation type (adaptive, slot, contour, drill, woodruff, surface_3d), and clamped to
- *   machine spindle/feed limits.
+ * Physics-based feeds & speeds engine with optional per-material overrides ([R270], [R271]):
+ * - Each machine stores a 4-number cutting profile: rigidity (1–10), spindle power (W),
+ *   max RPM, and max feed rate (mm/min), plus an optional min RPM and per-material override cuts.
+ * - When a material has no override cuts in the tool's category, cutting parameters are computed
+ *   automatically from realistic CNC material constants (surface speed Vc, reference chip load fz,
+ *   specific cutting energy Kc, engagement factors), scaled by machine rigidity, tool diameter
+ *   power law, flute count, cutter material (Carbide/Cobalt/HSS), tool category, and operation
+ *   type, and capped to usable spindle power (75% of spindlePowerW) and machine RPM/feed limits.
+ * - When the matched material has override cuts in the tool's category, those overrides take
+ *   precedence via log-diameter interpolation, flute/cutter/op scaling, and machine RPM/feed clamps.
  * - Each cut stores its plunge as a % of its feed. A drill feeds only in Z: its feed is the down
  *   feed (plunge = feed), stepover does not apply and its stepdown is the peck depth.
  */
 
-export type ReferenceToolCategory = 'endmill' | 'facemill' | 'drill' | 'chamfer' | 'thread';
+export type ReferenceToolCategory = 'endmill' | 'facemill' | 'drill' | 'chamfer' | 'woodruff' | 'thread';
 
 export const REFERENCE_TOOL_CATEGORIES: { value: ReferenceToolCategory; label: string }[] = [
   {value: 'endmill', label: 'Endmill'},
   {value: 'facemill', label: 'Face mill'},
   {value: 'drill', label: 'Drill'},
   {value: 'chamfer', label: 'Chamfer / V'},
+  {value: 'woodruff', label: 'Woodruff'},
   {value: 'thread', label: 'Thread mill'},
 ];
 
@@ -46,18 +50,26 @@ export interface ReferenceCut {
 export interface MaterialPreset {
   id: string;
   name: string;
-  /** Relative scaling hints when extrapolating from another material or adding templates. */
+  /** Optional relative scaling hints for custom materials without a built-in template. */
   rpmScale?: number;
   feedScale?: number;
   stepdownScale?: number;
+  /** Optional per-material override cuts (empty by default: physics engine computes automatically). */
   cuts: ReferenceCut[];
 }
 
 export interface MachineCuttingProfile {
   version: 1;
+  /** Machine rigidity on a 1..10 scale (1–3 light router, 4–6 benchtop mill, 7–10 rigid mill / VMC). */
+  rigidity: number;
+  /** Spindle motor power in Watts; caps MRR so large cutters / deep cuts don't stall the spindle. */
+  spindlePowerW: number;
+  /** Optional minimum spindle speed in RPM (defaults to 500 internally when clamping). */
   minRpm?: number;
-  maxRpm?: number;
-  maxFeedMmPerMin?: number;
+  /** Maximum spindle speed in RPM. */
+  maxRpm: number;
+  /** Maximum cutting feed rate in mm/min. */
+  maxFeedMmPerMin: number;
   materials: MaterialPreset[];
 }
 
@@ -65,28 +77,97 @@ export interface MaterialTemplate {
   id: string;
   name: string;
   keywords: string[];
+  /** Carbide baseline surface speed Vc in m/min. */
+  vcMPerMin: number;
+  /** Carbide baseline chip load fz (mm/tooth) at reference diameter D = 6.35 mm. */
+  fzRefMm: number;
+  /** Specific cutting energy Kc in N/mm² (MPa). */
+  kcNPerMm2: number;
+  /** Base endmill axial depth of cut as a fraction of tool diameter (at rigidity 5). */
+  docRatio: number;
+  /** Base endmill radial stepover % of tool diameter (at rigidity 5). */
+  wocPct: number;
   /** Scale factors relative to Aluminum (6061) baseline. */
   rpmScale: number;
   feedScale: number;
   stepdownScale: number;
 }
 
+export const DEFAULT_RIGIDITY = 5;
+export const DEFAULT_SPINDLE_POWER_W = 1500;
+export const DEFAULT_MIN_RPM = 500;
+export const DEFAULT_MAX_RPM = 6000;
+export const DEFAULT_MAX_FEED_MM_PER_MIN = 2000;
+
+const REF_DIA_MM = 6.35;
+const USABLE_SPINDLE_POWER_FRACTION = 0.75;
+
 export const MATERIAL_TEMPLATES: readonly MaterialTemplate[] = [
-  {id: 'aluminum-6061', name: 'Aluminum (6061)', keywords: ['6061', 'aluminum', 'aluminium', 'alu'], rpmScale: 1.0, feedScale: 1.0, stepdownScale: 1.0},
-  {id: 'aluminum-7075', name: 'Aluminum (7075)', keywords: ['7075'], rpmScale: 0.9, feedScale: 0.9, stepdownScale: 0.85},
-  {id: 'mild-steel', name: 'Mild Steel (1018)', keywords: ['1018', 'mild steel', 'a36', 'steel', 'crs', 'hrs'], rpmScale: 0.48, feedScale: 0.34, stepdownScale: 0.38},
-  {id: 'alloy-steel', name: 'Alloy Steel (4140)', keywords: ['4140', '4340', 'alloy steel', 'tool steel', 'o1', 'a2', 'd2'], rpmScale: 0.38, feedScale: 0.25, stepdownScale: 0.30},
-  {id: 'stainless-304', name: 'Stainless Steel (304)', keywords: ['304', '316', 'stainless', 'ss'], rpmScale: 0.28, feedScale: 0.20, stepdownScale: 0.25},
-  {id: 'brass-360', name: 'Brass (360)', keywords: ['brass', '360', 'bronze'], rpmScale: 0.90, feedScale: 0.85, stepdownScale: 0.80},
-  {id: 'copper', name: 'Copper', keywords: ['copper', 'c110'], rpmScale: 0.70, feedScale: 0.65, stepdownScale: 0.60},
-  {id: 'delrin-acetal', name: 'Delrin / Acetal', keywords: ['delrin', 'acetal', 'pom', 'plastic', 'hdpe', 'acrylic', 'nylon', 'peek'], rpmScale: 1.25, feedScale: 1.35, stepdownScale: 1.25},
-  {id: 'hardwood', name: 'Hardwood', keywords: ['wood', 'hardwood', 'walnut', 'maple', 'oak', 'plywood', 'mdf'], rpmScale: 1.40, feedScale: 1.60, stepdownScale: 1.25},
-  {id: 'titanium', name: 'Titanium (Grade 5)', keywords: ['titanium', 'ti64', '6al4v'], rpmScale: 0.20, feedScale: 0.16, stepdownScale: 0.22},
+  {
+    id: 'aluminum-6061', name: 'Aluminum (6061)', keywords: ['6061', 'aluminum', 'aluminium', 'alu'],
+    vcMPerMin: 115, fzRefMm: 0.055, kcNPerMm2: 800, docRatio: 0.40, wocPct: 40,
+    rpmScale: 1.0, feedScale: 1.0, stepdownScale: 1.0,
+  },
+  {
+    id: 'aluminum-7075', name: 'Aluminum (7075)', keywords: ['7075'],
+    vcMPerMin: 105, fzRefMm: 0.050, kcNPerMm2: 900, docRatio: 0.36, wocPct: 40,
+    rpmScale: 0.9, feedScale: 0.9, stepdownScale: 0.85,
+  },
+  {
+    id: 'mild-steel', name: 'Mild Steel (1018)', keywords: ['1018', 'mild steel', 'a36', 'steel', 'crs', 'hrs'],
+    vcMPerMin: 50, fzRefMm: 0.032, kcNPerMm2: 2200, docRatio: 0.22, wocPct: 35,
+    rpmScale: 0.48, feedScale: 0.34, stepdownScale: 0.38,
+  },
+  {
+    id: 'alloy-steel', name: 'Alloy Steel (4140)', keywords: ['4140', '4340', 'alloy steel', 'tool steel', 'o1', 'a2', 'd2'],
+    vcMPerMin: 40, fzRefMm: 0.026, kcNPerMm2: 2500, docRatio: 0.18, wocPct: 30,
+    rpmScale: 0.38, feedScale: 0.25, stepdownScale: 0.30,
+  },
+  {
+    id: 'stainless-304', name: 'Stainless Steel (304)', keywords: ['304', '316', 'stainless', 'ss'],
+    vcMPerMin: 30, fzRefMm: 0.024, kcNPerMm2: 2600, docRatio: 0.15, wocPct: 25,
+    rpmScale: 0.28, feedScale: 0.20, stepdownScale: 0.25,
+  },
+  {
+    id: 'brass-360', name: 'Brass (360)', keywords: ['brass', '360', 'bronze'],
+    vcMPerMin: 100, fzRefMm: 0.050, kcNPerMm2: 700, docRatio: 0.38, wocPct: 40,
+    rpmScale: 0.90, feedScale: 0.85, stepdownScale: 0.80,
+  },
+  {
+    id: 'copper', name: 'Copper', keywords: ['copper', 'c110'],
+    vcMPerMin: 80, fzRefMm: 0.040, kcNPerMm2: 1100, docRatio: 0.28, wocPct: 35,
+    rpmScale: 0.70, feedScale: 0.65, stepdownScale: 0.60,
+  },
+  {
+    id: 'delrin-acetal', name: 'Delrin / Acetal', keywords: ['delrin', 'acetal', 'pom', 'plastic', 'hdpe', 'acrylic', 'nylon', 'peek'],
+    vcMPerMin: 150, fzRefMm: 0.075, kcNPerMm2: 350, docRatio: 0.60, wocPct: 45,
+    rpmScale: 1.25, feedScale: 1.35, stepdownScale: 1.25,
+  },
+  {
+    id: 'hardwood', name: 'Hardwood', keywords: ['wood', 'hardwood', 'walnut', 'maple', 'oak', 'plywood', 'mdf'],
+    vcMPerMin: 170, fzRefMm: 0.090, kcNPerMm2: 200, docRatio: 0.65, wocPct: 45,
+    rpmScale: 1.40, feedScale: 1.60, stepdownScale: 1.25,
+  },
+  {
+    id: 'titanium', name: 'Titanium (Grade 5)', keywords: ['titanium', 'ti64', '6al4v'],
+    vcMPerMin: 22, fzRefMm: 0.022, kcNPerMm2: 1800, docRatio: 0.14, wocPct: 25,
+    rpmScale: 0.20, feedScale: 0.16, stepdownScale: 0.22,
+  },
 ];
 
 export interface FeedsSpeedsRequest {
   materialName?: string;
   tool: Partial<ToolParams> & { diameterMm?: number };
+  opType?: string;
+}
+
+export interface AutoComputeCutSpec {
+  category?: ReferenceToolCategory;
+  type?: string;
+  diameterMm?: number;
+  flutes?: number;
+  cutterMaterial?: string;
+  fluteLengthMm?: number;
   opType?: string;
 }
 
@@ -147,15 +228,17 @@ export function nextCutId(existingIds: readonly string[]): string {
   }
 }
 
-/** Maps any TouchNC tool type (or opType hint) into one of the 5 reference-cut categories. */
+/** Maps any TouchNC tool type (or opType hint) into one of the 6 tool categories. */
 export function categoryForTool(type?: string, opType?: string): ReferenceToolCategory {
   const t = (type ?? '').trim().toUpperCase();
+  const op = (opType ?? '').trim().toLowerCase();
   if (t == 'FACE') return 'facemill';
   if (t == 'DRILL' || t == 'SPOT_DRILL' || t == 'CENTER' || t == 'REAMER') return 'drill';
   if (t == 'CHAMFER' || t == 'V' || t == 'ENGRAVER' || t == 'COUNTER') return 'chamfer';
+  if (t == 'WOODRUFF' || t == 'KEYSEAT' || t == 'T_SLOT' || t == 'TSLOT' || t == 'SLOTTER') return 'woodruff';
   if (t == 'THREAD_MILL' || t == 'THREAD_SP' || t == 'THREAD_MP' || t == 'TAP') return 'thread';
-  if (!t && opType) {
-    const op = opType.trim().toLowerCase();
+  if (op == 'woodruff') return 'woodruff';
+  if (!t && op) {
     if (op == 'drill' || op == 'spot_drill' || op == 'ream') return 'drill';
     if (op == 'chamfer' || op == 'engrave') return 'chamfer';
     if (op == 'thread_mill') return 'thread';
@@ -165,20 +248,68 @@ export function categoryForTool(type?: string, opType?: string): ReferenceToolCa
 
 /** Plunge % of a new cut, or of a cut switched to `cat`: drills plunge at their feed ([R270]). */
 export function defaultPlungePct(cat: ReferenceToolCategory): number {
-  return cat == 'drill' ? 100 : 30;
+  switch (cat) {
+    case 'drill': return 100;
+    case 'facemill': return 22;
+    case 'chamfer': return 35;
+    case 'woodruff': return 30;
+    case 'thread': return 35;
+    default: return 30;
+  }
 }
 
 /** Stepover % of a cut without one, or of a cut switched from `drill` to `cat` ([R270]). */
 export function defaultStepoverPct(cat: ReferenceToolCategory): number {
-  return cat == 'facemill' ? 65 : cat == 'drill' ? 100 : 40;
+  switch (cat) {
+    case 'facemill': return 65;
+    case 'drill': return 100;
+    case 'chamfer': return 50;
+    case 'woodruff': return 25;
+    case 'thread': return 20;
+    default: return 40;
+  }
+}
+
+function defaultToolSpecForCategory(cat: ReferenceToolCategory): { diameterMm: number; flutes: number; cutterMaterial: string } {
+  switch (cat) {
+    case 'facemill': return {diameterMm: 50, flutes: 4, cutterMaterial: 'Carbide'};
+    case 'drill': return {diameterMm: 6.35, flutes: 2, cutterMaterial: 'HSS'};
+    case 'chamfer': return {diameterMm: 6.35, flutes: 2, cutterMaterial: 'Carbide'};
+    case 'woodruff': return {diameterMm: 12, flutes: 6, cutterMaterial: 'Carbide'};
+    case 'thread': return {diameterMm: 6, flutes: 3, cutterMaterial: 'Carbide'};
+    default: return {diameterMm: 6.35, flutes: 3, cutterMaterial: 'Carbide'};
+  }
+}
+
+function defaultFlutesForCategory(cat: ReferenceToolCategory): number {
+  return defaultToolSpecForCategory(cat).flutes;
 }
 
 /**
- * Changes a reference cut's category ([R270]): a drill feeds only in Z, so switching to `drill` sets
- * plunge and stepover to 100 %; switching from `drill` to another category restores that
- * category's default plunge and stepover.
+ * Changes an override cut's category ([R270]).
+ * When `profile` is provided, pre-fills sensible default diameter, flutes, cutter material, and
+ * physics-computed feed/plunge/stepdown/stepover/RPM via `autoComputeCut`.
+ * Without `profile`, updates `plungePct` and `stepoverPct` for drill transitions.
  */
-export function setReferenceCutCategory(cut: ReferenceCut, category: ReferenceToolCategory): void {
+export function setReferenceCutCategory(
+    cut: ReferenceCut,
+    category: ReferenceToolCategory,
+    profile?: MachineCuttingProfile,
+    materialName?: string,
+): void {
+  if (profile) {
+    const fresh = autoComputeCut(profile, materialName, {category}, cut.id);
+    cut.category = fresh.category;
+    cut.diameterMm = fresh.diameterMm;
+    cut.flutes = fresh.flutes;
+    cut.cutterMaterial = fresh.cutterMaterial;
+    cut.spindleRpm = fresh.spindleRpm;
+    cut.feedMmPerMin = fresh.feedMmPerMin;
+    cut.plungePct = fresh.plungePct;
+    cut.stepdownMm = fresh.stepdownMm;
+    cut.stepoverPct = fresh.stepoverPct;
+    return;
+  }
   const wasDrill = cut.category == 'drill';
   cut.category = category;
   if (category == 'drill') {
@@ -190,38 +321,16 @@ export function setReferenceCutCategory(cut: ReferenceCut, category: ReferenceTo
   }
 }
 
-function defaultFlutesForCategory(cat: ReferenceToolCategory): number {
-  switch (cat) {
-    case 'facemill': return 4;
-    case 'drill': return 2;
-    case 'chamfer': return 2;
-    case 'thread': return 3;
-    default: return 3;
-  }
-}
-
-function aluminumBaselineCuts(): ReferenceCut[] {
-  return [
-    {id: 'alu-em-18', category: 'endmill', diameterMm: 3.175, flutes: 3, cutterMaterial: 'Carbide', spindleRpm: 6000, feedMmPerMin: 600, plungePct: 30, stepdownMm: 2.5, stepoverPct: 40},
-    {id: 'alu-em-14', category: 'endmill', diameterMm: 6.35, flutes: 3, cutterMaterial: 'Carbide', spindleRpm: 5000, feedMmPerMin: 900, plungePct: 28, stepdownMm: 4.0, stepoverPct: 40},
-    {id: 'alu-em-12', category: 'endmill', diameterMm: 12.7, flutes: 3, cutterMaterial: 'Carbide', spindleRpm: 3000, feedMmPerMin: 800, plungePct: 25, stepdownMm: 5.0, stepoverPct: 40},
-    {id: 'alu-face-50', category: 'facemill', diameterMm: 50, flutes: 4, cutterMaterial: 'Carbide', spindleRpm: 1500, feedMmPerMin: 600, plungePct: 25, stepdownMm: 1.5, stepoverPct: 65},
-    {id: 'alu-drill-14', category: 'drill', diameterMm: 6.35, flutes: 2, cutterMaterial: 'HSS', spindleRpm: 2500, feedMmPerMin: 180, plungePct: 100, stepdownMm: 3.0, stepoverPct: 100},
-    {id: 'alu-ch-14', category: 'chamfer', diameterMm: 6.35, flutes: 2, cutterMaterial: 'Carbide', spindleRpm: 5000, feedMmPerMin: 500, plungePct: 40, stepdownMm: 1.5, stepoverPct: 50},
-  ];
-}
-
-/** Scales a material's reference cuts by relative RPM/feed/stepdown ratios (clamped to machine limits). */
+/** Scales a list of reference cuts by relative RPM/feed/stepdown ratios (clamped to machine limits). */
 export function scaleReferenceCuts(
     sourceCuts: readonly ReferenceCut[],
     scales: { rpmScale: number; feedScale: number; stepdownScale: number },
     idPrefix: string,
     limits?: { minRpm?: number; maxRpm?: number; maxFeedMmPerMin?: number },
 ): ReferenceCut[] {
-  const minRpm = limits?.minRpm ?? 100;
-  const maxRpm = limits?.maxRpm ?? 24000;
-  const maxFeed = limits?.maxFeedMmPerMin ?? 10000;
-  // The plunge % of feed carries over unchanged, so the plunge feed scales with the feed.
+  const maxRpm = limits?.maxRpm ?? DEFAULT_MAX_RPM;
+  const minRpm = Math.min(limits?.minRpm ?? DEFAULT_MIN_RPM, maxRpm);
+  const maxFeed = limits?.maxFeedMmPerMin ?? DEFAULT_MAX_FEED_MM_PER_MIN;
   return sourceCuts.map((c, idx) => {
     const rpm = clamp(Math.max(100, roundTo(c.spindleRpm * scales.rpmScale, 50)), minRpm, maxRpm);
     const feed = clamp(Math.max(10, roundTo(c.feedMmPerMin * scales.feedScale, 10)), 10, maxFeed);
@@ -236,77 +345,66 @@ export function scaleReferenceCuts(
   });
 }
 
-/** Builds a new MaterialPreset from a template (or custom name), scaling cuts from `baseline` when available. */
+/**
+ * Builds a new MaterialPreset from a template (or custom name).
+ * Starts with an empty overrides list (`cuts: []`) so the physics engine computes feeds & speeds
+ * automatically from machine settings until the user adds a tool override.
+ */
 export function buildMaterialFromTemplate(
     template: Pick<MaterialTemplate, 'name' | 'rpmScale' | 'feedScale' | 'stepdownScale'>,
     existingMaterials: readonly MaterialPreset[],
-    limits?: { minRpm?: number; maxRpm?: number; maxFeedMmPerMin?: number },
+    _limits?: { minRpm?: number; maxRpm?: number; maxFeedMmPerMin?: number },
 ): MaterialPreset {
   const id = slugifyMaterialId(template.name, existingMaterials.map(m => m.id));
-  const baseMat = existingMaterials.find(m => m.cuts.length > 0);
-  const baseRpm = baseMat?.rpmScale && baseMat.rpmScale > 0 ? baseMat.rpmScale : 1;
-  const baseFeed = baseMat?.feedScale && baseMat.feedScale > 0 ? baseMat.feedScale : 1;
-  const baseDoc = baseMat?.stepdownScale && baseMat.stepdownScale > 0 ? baseMat.stepdownScale : 1;
-  const sourceCuts = baseMat ? baseMat.cuts : aluminumBaselineCuts();
-  const cuts = scaleReferenceCuts(
-      sourceCuts,
-      {
-        rpmScale: template.rpmScale / baseRpm,
-        feedScale: template.feedScale / baseFeed,
-        stepdownScale: template.stepdownScale / baseDoc,
-      },
-      id,
-      limits,
-  );
   return {
     id,
     name: template.name,
     rpmScale: template.rpmScale,
     feedScale: template.feedScale,
     stepdownScale: template.stepdownScale,
-    cuts,
+    cuts: [],
   };
 }
 
-/** Built-in starter machine profile with Aluminum (6061) and Mild Steel (1018) reference-cut tables. */
+/** Built-in starter machine profile (typical benchtop mill) with empty per-material overrides. */
 export function defaultMachineCuttingProfile(): MachineCuttingProfile {
-  const alu: MaterialPreset = {
-    id: 'aluminum-6061',
-    name: 'Aluminum (6061)',
-    rpmScale: 1.0,
-    feedScale: 1.0,
-    stepdownScale: 1.0,
-    cuts: aluminumBaselineCuts(),
-  };
-  const steel: MaterialPreset = {
-    id: 'mild-steel',
-    name: 'Mild Steel (1018)',
-    rpmScale: 0.48,
-    feedScale: 0.34,
-    stepdownScale: 0.38,
-    cuts: [
-      {id: 'stl-em-18', category: 'endmill', diameterMm: 3.175, flutes: 4, cutterMaterial: 'Carbide', spindleRpm: 3500, feedMmPerMin: 220, plungePct: 32, stepdownMm: 1.0, stepoverPct: 35},
-      {id: 'stl-em-14', category: 'endmill', diameterMm: 6.35, flutes: 4, cutterMaterial: 'Carbide', spindleRpm: 2500, feedMmPerMin: 300, plungePct: 30, stepdownMm: 1.5, stepoverPct: 35},
-      {id: 'stl-em-12', category: 'endmill', diameterMm: 12.7, flutes: 4, cutterMaterial: 'Carbide', spindleRpm: 1400, feedMmPerMin: 280, plungePct: 29, stepdownMm: 2.0, stepoverPct: 35},
-      {id: 'stl-face-50', category: 'facemill', diameterMm: 50, flutes: 4, cutterMaterial: 'Carbide', spindleRpm: 700, feedMmPerMin: 240, plungePct: 25, stepdownMm: 0.8, stepoverPct: 65},
-      {id: 'stl-drill-14', category: 'drill', diameterMm: 6.35, flutes: 2, cutterMaterial: 'HSS', spindleRpm: 1100, feedMmPerMin: 75, plungePct: 100, stepdownMm: 2.0, stepoverPct: 100},
-      {id: 'stl-ch-14', category: 'chamfer', diameterMm: 6.35, flutes: 2, cutterMaterial: 'Carbide', spindleRpm: 2500, feedMmPerMin: 220, plungePct: 36, stepdownMm: 1.0, stepoverPct: 50},
-    ],
-  };
   return {
     version: 1,
-    minRpm: 300,
-    maxRpm: 8000,
-    maxFeedMmPerMin: 2500,
-    materials: [alu, steel],
+    rigidity: DEFAULT_RIGIDITY,
+    spindlePowerW: DEFAULT_SPINDLE_POWER_W,
+    maxRpm: DEFAULT_MAX_RPM,
+    maxFeedMmPerMin: DEFAULT_MAX_FEED_MM_PER_MIN,
+    materials: [
+      {
+        id: 'aluminum-6061',
+        name: 'Aluminum (6061)',
+        rpmScale: 1.0,
+        feedScale: 1.0,
+        stepdownScale: 1.0,
+        cuts: [],
+      },
+      {
+        id: 'mild-steel',
+        name: 'Mild Steel (1018)',
+        rpmScale: 0.48,
+        feedScale: 0.34,
+        stepdownScale: 0.38,
+        cuts: [],
+      },
+    ],
   };
 }
+
+const VALID_CATEGORIES = new Set<ReferenceToolCategory>([
+  'endmill', 'facemill', 'drill', 'chamfer', 'woodruff', 'thread',
+]);
 
 export function sanitizeReferenceCut(raw: unknown, fallbackId: string): ReferenceCut | undefined {
   if (!raw || typeof raw != 'object') return undefined;
   const r = raw as Record<string, unknown>;
-  const validCats = new Set<ReferenceToolCategory>(['endmill', 'facemill', 'drill', 'chamfer', 'thread']);
-  const category = validCats.has(r.category as ReferenceToolCategory) ? (r.category as ReferenceToolCategory) : 'endmill';
+  const category = VALID_CATEGORIES.has(r.category as ReferenceToolCategory)
+      ? (r.category as ReferenceToolCategory)
+      : 'endmill';
   const pos = (v: unknown, max: number) => (typeof v == 'number' && Number.isFinite(v) && v > 0 && v <= max ? v : undefined);
   const diameterMm = pos(r.diameterMm, 500);
   const spindleRpm = pos(r.spindleRpm, 100000);
@@ -350,8 +448,14 @@ export function sanitizeMachineProfile(raw: unknown): MachineCuttingProfile {
   if (!raw || typeof raw != 'object') return def;
   const r = raw as Record<string, unknown>;
   const pos = (v: unknown, max: number) => (typeof v == 'number' && Number.isFinite(v) && v > 0 && v <= max ? v : undefined);
-  const minRpm = pos(r.minRpm, 100000) ?? def.minRpm;
+  const rigidityRaw = typeof r.rigidity == 'number' && Number.isFinite(r.rigidity) && r.rigidity >= 1 && r.rigidity <= 10
+      ? roundDecimals(r.rigidity, 1)
+      : def.rigidity;
+  const spindlePowerRaw = pos(r.spindlePowerW, 100000);
+  const spindlePowerW = spindlePowerRaw != undefined && spindlePowerRaw >= 50 ? Math.round(spindlePowerRaw) : def.spindlePowerW;
   const maxRpm = pos(r.maxRpm, 100000) ?? def.maxRpm;
+  const minRpmRaw = pos(r.minRpm, 100000);
+  const minRpm = minRpmRaw != undefined ? Math.min(minRpmRaw, maxRpm) : undefined;
   const maxFeedMmPerMin = pos(r.maxFeedMmPerMin, 100000) ?? def.maxFeedMmPerMin;
   const materials: MaterialPreset[] = [];
   const seenIds = new Set<string>();
@@ -387,7 +491,9 @@ export function sanitizeMachineProfile(raw: unknown): MachineCuttingProfile {
   }
   return {
     version: 1,
-    minRpm: minRpm && maxRpm && minRpm > maxRpm ? maxRpm : minRpm,
+    rigidity: rigidityRaw,
+    spindlePowerW,
+    ...(minRpm != undefined ? {minRpm} : {}),
     maxRpm,
     maxFeedMmPerMin,
     materials: materials.length > 0 ? materials : def.materials,
@@ -409,44 +515,325 @@ function matchMaterialTemplate(name: string): MaterialTemplate | undefined {
   return MATERIAL_TEMPLATES.find(t => t.keywords.some(kw => q.includes(kw)));
 }
 
+interface ResolvedMaterial {
+  /** Directly matched preset in `profile.materials` (undefined when requesting an unconfigured template material). */
+  directPreset?: MaterialPreset;
+  /** Display label for `matchedMaterial`. */
+  label: string;
+  /** Physics template constants for automatic calculation. */
+  template: MaterialTemplate;
+  /** Optional relative scale for a custom material not matching any built-in template. */
+  customScale: { rpm: number; feed: number; doc: number };
+}
+
+function resolveMaterial(profile: MachineCuttingProfile, materialName?: string): ResolvedMaterial {
+  const materials = profile.materials.length > 0 ? profile.materials : defaultMachineCuttingProfile().materials;
+  const aluTmpl = MATERIAL_TEMPLATES[0];
+  const fromPreset = (preset: MaterialPreset): ResolvedMaterial => {
+    const tmpl = matchMaterialTemplate(preset.name);
+    if (tmpl) {
+      return {directPreset: preset, label: preset.name, template: tmpl, customScale: {rpm: 1, feed: 1, doc: 1}};
+    }
+    return {
+      directPreset: preset,
+      label: preset.name,
+      template: aluTmpl,
+      customScale: {
+        rpm: preset.rpmScale ?? 1,
+        feed: preset.feedScale ?? 1,
+        doc: preset.stepdownScale ?? 1,
+      },
+    };
+  };
+
+  const q = (materialName ?? '').trim().toLowerCase();
+  if (!q) return fromPreset(materials[0]);
+
+  // 1. Exact ID or name match
+  const exact = materials.find(m => m.id.toLowerCase() == q || m.name.toLowerCase() == q);
+  if (exact) return fromPreset(exact);
+
+  // 2. Substring match on configured material names (e.g. "6061" -> "Aluminum (6061)")
+  const sub = materials.find(m => m.name.toLowerCase().includes(q) || q.includes(m.name.toLowerCase()));
+  if (sub) return fromPreset(sub);
+
+  // 3. Built-in material template match
+  const tmpl = matchMaterialTemplate(q);
+  if (tmpl) {
+    const byTmpl = materials.find(m => matchMaterialTemplate(m.name)?.id == tmpl.id);
+    if (byTmpl) return fromPreset(byTmpl);
+    return {
+      directPreset: undefined,
+      label: tmpl.name,
+      template: tmpl,
+      customScale: {rpm: 1, feed: 1, doc: 1},
+    };
+  }
+
+  return fromPreset(materials[0]);
+}
+
 /** Finds the best matching MaterialPreset in `profile` (plus optional relative scaling if unconfigured). */
 export function resolveMaterialPreset(
     profile: MachineCuttingProfile,
     materialName?: string,
 ): { preset: MaterialPreset; label: string; scale: { rpm: number; feed: number; doc: number } } {
   const materials = profile.materials.length > 0 ? profile.materials : defaultMachineCuttingProfile().materials;
-  const q = (materialName ?? '').trim().toLowerCase();
-  if (!q) {
-    return {preset: materials[0], label: materials[0].name, scale: {rpm: 1, feed: 1, doc: 1}};
+  const resolved = resolveMaterial(profile, materialName);
+  if (resolved.directPreset) {
+    return {preset: resolved.directPreset, label: resolved.label, scale: {rpm: 1, feed: 1, doc: 1}};
   }
-  // 1. Exact ID or name match
-  const exact = materials.find(m => m.id.toLowerCase() == q || m.name.toLowerCase() == q);
-  if (exact) return {preset: exact, label: exact.name, scale: {rpm: 1, feed: 1, doc: 1}};
-  // 2. Substring match on configured material names (e.g. "6061" -> "Aluminum (6061)")
-  const sub = materials.find(m => m.name.toLowerCase().includes(q) || q.includes(m.name.toLowerCase()));
-  if (sub) return {preset: sub, label: sub.name, scale: {rpm: 1, feed: 1, doc: 1}};
-  // 3. Template keyword match -> check if a configured material matches the same template
-  const tmpl = matchMaterialTemplate(q);
-  if (tmpl) {
-    const byTmpl = materials.find(m => matchMaterialTemplate(m.name)?.id == tmpl.id);
-    if (byTmpl) return {preset: byTmpl, label: byTmpl.name, scale: {rpm: 1, feed: 1, doc: 1}};
-    // Scale from the first material with cuts using template ratios
-    const base = materials.find(m => m.cuts.length > 0) ?? materials[0];
-    const baseTmpl = matchMaterialTemplate(base.name);
-    const bRpm = base.rpmScale ?? baseTmpl?.rpmScale ?? 1;
-    const bFeed = base.feedScale ?? baseTmpl?.feedScale ?? 1;
-    const bDoc = base.stepdownScale ?? baseTmpl?.stepdownScale ?? 1;
+  const base = materials.find(m => m.cuts.length > 0) ?? materials[0];
+  const baseTmpl = matchMaterialTemplate(base.name);
+  const bRpm = base.rpmScale ?? baseTmpl?.rpmScale ?? 1;
+  const bFeed = base.feedScale ?? baseTmpl?.feedScale ?? 1;
+  const bDoc = base.stepdownScale ?? baseTmpl?.stepdownScale ?? 1;
+  return {
+    preset: base,
+    label: resolved.label,
+    scale: {
+      rpm: resolved.template.rpmScale / bRpm,
+      feed: resolved.template.feedScale / bFeed,
+      doc: resolved.template.stepdownScale / bDoc,
+    },
+  };
+}
+
+/** Rigidity scaling factors anchored at rigidity 5 -> 1.0x across 1..10. */
+function rigidityFactors(rigidity: number): { ap: number; ae: number; fz: number } {
+  const r = clamp(Number.isFinite(rigidity) ? rigidity : DEFAULT_RIGIDITY, 1, 10);
+  if (r <= 5) {
+    const t = (r - 1) / 4;
     return {
-      preset: base,
-      label: tmpl.name,
-      scale: {
-        rpm: tmpl.rpmScale / bRpm,
-        feed: tmpl.feedScale / bFeed,
-        doc: tmpl.stepdownScale / bDoc,
-      },
+      ap: 0.35 + (1.0 - 0.35) * t,
+      ae: 0.70 + (1.0 - 0.70) * t,
+      fz: 0.75 + (1.0 - 0.75) * t,
     };
   }
-  return {preset: materials[0], label: materials[0].name, scale: {rpm: 1, feed: 1, doc: 1}};
+  const t = (r - 5) / 5;
+  return {
+    ap: 1.0 + (1.80 - 1.0) * t,
+    ae: 1.0 + (1.25 - 1.0) * t,
+    fz: 1.0 + (1.20 - 1.0) * t,
+  };
+}
+
+interface CategoryPhysics {
+  vcMul: number;
+  fzMul: number;
+  plungePct: number;
+  baseStepdown: (dia: number, mat: MaterialTemplate) => number;
+  baseStepoverPct: (mat: MaterialTemplate) => number;
+}
+
+const CATEGORY_PHYSICS: Record<ReferenceToolCategory, CategoryPhysics> = {
+  endmill: {
+    vcMul: 1.0,
+    fzMul: 1.0,
+    plungePct: 30,
+    baseStepdown: (dia, mat) => dia * mat.docRatio,
+    baseStepoverPct: mat => mat.wocPct,
+  },
+  facemill: {
+    vcMul: 1.6,
+    fzMul: 1.3,
+    plungePct: 22,
+    baseStepdown: (dia, mat) => clamp(0.06 * dia, 0.8, 4.5) * (mat.docRatio / 0.40),
+    baseStepoverPct: () => 65,
+  },
+  drill: {
+    vcMul: 0.85,
+    fzMul: 0.85,
+    plungePct: 100,
+    baseStepdown: (dia, mat) => dia * clamp(mat.docRatio * 1.25, 0.2, 0.75),
+    baseStepoverPct: () => 100,
+  },
+  chamfer: {
+    vcMul: 0.90,
+    fzMul: 0.75,
+    plungePct: 35,
+    baseStepdown: (dia, mat) => clamp(0.25 * dia, 0.5, 3.0) * (mat.docRatio / 0.40),
+    baseStepoverPct: () => 50,
+  },
+  woodruff: {
+    vcMul: 0.75,
+    fzMul: 0.50,
+    plungePct: 30,
+    baseStepdown: (dia, mat) => clamp(0.18 * dia, 0.4, 3.0) * (mat.docRatio / 0.40),
+    baseStepoverPct: () => 25,
+  },
+  thread: {
+    vcMul: 0.75,
+    fzMul: 0.45,
+    plungePct: 35,
+    baseStepdown: (dia, mat) => clamp(0.15 * dia, 0.3, 2.0) * (mat.docRatio / 0.40),
+    baseStepoverPct: () => 20,
+  },
+};
+
+function applyOpModifiers(
+    op: string,
+    dia: number,
+    fluteLengthMm: number | undefined,
+    state: { rpm: number; feed: number; stepdown: number; stepoverPct: number },
+): void {
+  if (op == 'adaptive') {
+    state.stepdown = Math.min(state.stepdown * 1.5, dia * 2);
+    state.stepoverPct = Math.min(state.stepoverPct, 18);
+    state.feed *= 1.2;
+  } else if (op == 'slot') {
+    state.stepdown *= 0.75;
+    state.feed *= 0.85;
+  } else if (op == 'contour') {
+    state.rpm *= 1.08;
+    state.feed *= 0.9;
+    state.stepdown *= 1.2;
+  } else if (op == 'finish') {
+    state.rpm *= 1.1;
+    state.feed *= 0.8;
+    state.stepoverPct = Math.min(state.stepoverPct, 15);
+  } else if (op == 'surface_3d') {
+    state.stepoverPct = Math.min(state.stepoverPct, 15);
+  }
+  if (fluteLengthMm && fluteLengthMm > 0) {
+    state.stepdown = Math.min(state.stepdown, fluteLengthMm * (op == 'adaptive' ? 0.9 : 1.0));
+  }
+}
+
+function computePhysics(
+    profile: MachineCuttingProfile,
+    resolved: ResolvedMaterial,
+    category: ReferenceToolCategory,
+    dia: number,
+    flutes: number,
+    cutterMaterial: string | undefined,
+    fluteLengthMm: number | undefined,
+    op: string,
+): FeedsSpeedsResult {
+  const maxRpm = profile.maxRpm > 0 ? profile.maxRpm : DEFAULT_MAX_RPM;
+  const minRpm = Math.min(profile.minRpm && profile.minRpm > 0 ? profile.minRpm : DEFAULT_MIN_RPM, maxRpm);
+  const maxFeed = profile.maxFeedMmPerMin > 0 ? profile.maxFeedMmPerMin : DEFAULT_MAX_FEED_MM_PER_MIN;
+  const powerW = profile.spindlePowerW > 0 ? profile.spindlePowerW : DEFAULT_SPINDLE_POWER_W;
+  const rig = rigidityFactors(profile.rigidity);
+  const mat = resolved.template;
+  const cat = CATEGORY_PHYSICS[category];
+  const cf = cutterFactor(cutterMaterial);
+
+  const vc = mat.vcMPerMin * cat.vcMul * cf.vc * resolved.customScale.rpm;
+  const rawRpm = (1000 * vc) / (Math.PI * dia);
+
+  // Chip load scales via diameter power law (D / 6.35)^0.65, clamped so tiny tools don't snap
+  // and large tools don't overload, then adjusted by rigidity while staying above rubbing threshold.
+  const diaScale = clamp((dia / REF_DIA_MM) ** 0.65, 0.25, 2.2);
+  const feedOverRpmScale = resolved.customScale.feed / Math.max(0.05, resolved.customScale.rpm);
+  const minRubbingFz = Math.max(0.005, 0.002 * dia);
+  const fz = Math.max(minRubbingFz, mat.fzRefMm * diaScale * cat.fzMul * cf.fz * rig.fz * feedOverRpmScale);
+
+  const clampedInitRpm = clamp(Math.max(100, roundTo(rawRpm, 50)), minRpm, maxRpm);
+  const feedsOnlyInZ = category == 'drill' || op == 'drill' || op == 'spot_drill' || op == 'ream';
+
+  const state = {
+    rpm: clampedInitRpm,
+    feed: clampedInitRpm * flutes * fz,
+    stepdown: cat.baseStepdown(dia, mat) * (category == 'drill' ? (0.65 + 0.35 * rig.ap) : rig.ap) * resolved.customScale.doc,
+    stepoverPct: feedsOnlyInZ ? 100 : clamp(cat.baseStepoverPct(mat) * rig.ae, 5, 90),
+  };
+
+  applyOpModifiers(op, dia, fluteLengthMm, state);
+
+  const spindleRpm = clamp(Math.max(100, roundTo(state.rpm, 50)), minRpm, maxRpm);
+  // If contour/finish bumped RPM above init, keep feed consistent (already modified in applyOpModifiers)
+  let feed = clamp(state.feed, 10, maxFeed);
+  let stepdown = Math.max(0.1, state.stepdown);
+  const stepoverPct = feedsOnlyInZ ? 100 : clamp(Math.round(state.stepoverPct), 1, 100);
+  const plungeRatio = category == 'drill' ? 1 : cat.plungePct / 100;
+
+  // Spindle Power MRR cap: P_cut [W] = (ap [mm] * ae [mm] * F [mm/min] * Kc [N/mm²]) / 60000 <= 0.75 * spindlePowerW
+  const powerBudgetW = USABLE_SPINDLE_POWER_FRACTION * powerW;
+  if (feedsOnlyInZ) {
+    const drillFeed = category == 'drill' ? feed : Math.max(10, feed * plungeRatio);
+    const drillAreaMm2 = (Math.PI * dia * dia) / 4;
+    const pCutW = (drillAreaMm2 * drillFeed * mat.kcNPerMm2) / 60e3;
+    if (pCutW > powerBudgetW && pCutW > 0) {
+      feed = Math.max(10, drillFeed * (powerBudgetW / pCutW));
+    } else {
+      feed = drillFeed;
+    }
+  } else {
+    const aeMm = op == 'slot' ? dia : dia * (stepoverPct / 100);
+    const pCutW = (stepdown * aeMm * feed * mat.kcNPerMm2) / 60e3;
+    if (pCutW > powerBudgetW && pCutW > 0) {
+      const minSafeAp = Math.max(0.1, Math.min(stepdown, 0.05 * dia, 0.5));
+      stepdown = Math.max(minSafeAp, stepdown * (powerBudgetW / pCutW));
+      const pAfterAp = (stepdown * aeMm * feed * mat.kcNPerMm2) / 60e3;
+      if (pAfterAp > powerBudgetW && pAfterAp > 0) {
+        feed = Math.max(10, feed * (powerBudgetW / pAfterAp));
+      }
+    }
+  }
+
+  const cutFeed = clamp(Math.max(10, roundTo(feed, 10)), 10, maxFeed);
+  const plungeFeedMmPerMin = feedsOnlyInZ
+      ? cutFeed
+      : clamp(Math.max(10, roundTo(cutFeed * plungeRatio, 10)), 10, cutFeed);
+  const stepdownMm = Math.max(0.1, roundDecimals(stepdown, 2));
+  const isDrillOp = op == 'drill' || op == 'spot_drill' || category == 'drill';
+
+  return {
+    spindleRpm,
+    feedMmPerMin: cutFeed,
+    plungeFeedMmPerMin,
+    stepdownMm,
+    stepoverPct,
+    ...(isDrillOp ? {peckDepthMm: stepdownMm} : {}),
+    category,
+    matchedMaterial: resolved.label,
+    interpolated: false,
+    sourceRefDiametersMm: [],
+  };
+}
+
+/**
+ * Computes a fresh override cut purely from the physics engine for the given machine profile,
+ * workpiece material, and tool specification (ignoring existing overrides).
+ */
+export function autoComputeCut(
+    profile: MachineCuttingProfile,
+    materialName: string | undefined,
+    toolSpec?: AutoComputeCutSpec,
+    id = 'cut-1',
+): ReferenceCut {
+  const category = toolSpec?.category ?? categoryForTool(toolSpec?.type, toolSpec?.opType);
+  const defaults = defaultToolSpecForCategory(category);
+  const diameterMm = toolSpec?.diameterMm && toolSpec.diameterMm > 0 ? toolSpec.diameterMm : defaults.diameterMm;
+  const flutes = toolSpec?.flutes && toolSpec.flutes >= 1 ? Math.round(toolSpec.flutes) : defaults.flutes;
+  const cutterMaterial = toolSpec?.cutterMaterial && toolSpec.cutterMaterial.trim()
+      ? toolSpec.cutterMaterial.trim()
+      : defaults.cutterMaterial;
+  const resolved = resolveMaterial(profile, materialName);
+  const res = computePhysics(
+      profile,
+      resolved,
+      category,
+      diameterMm,
+      flutes,
+      cutterMaterial,
+      toolSpec?.fluteLengthMm,
+      (toolSpec?.opType ?? '').trim().toLowerCase(),
+  );
+  const plungePct = defaultPlungePct(category);
+  return {
+    id,
+    category,
+    diameterMm,
+    flutes,
+    cutterMaterial,
+    spindleRpm: res.spindleRpm,
+    feedMmPerMin: res.feedMmPerMin,
+    plungePct,
+    stepdownMm: res.stepdownMm,
+    stepoverPct: res.stepoverPct,
+  };
 }
 
 /** Plunge feed / feed of a reference cut: its plunge %, or 1 for a drill (its feed is its Z feed). */
@@ -464,49 +851,40 @@ function refInvariants(ref: ReferenceCut) {
 }
 
 /**
- * Computes feeds, speeds, stepdown and stepover for any tool & operation by interpolating the
- * machine profile's reference cuts for the selected workpiece material ([R271]).
+ * Computes feeds, speeds, stepdown and stepover for any tool & operation ([R271]):
+ * - If the matched material has override cuts in the tool's category, interpolates from those
+ *   overrides in log-diameter space, scales by flutes/cutter/op, and clamps to machine limits.
+ * - Otherwise computes automatically via the machine physics engine.
  */
 export function suggestFeedsSpeeds(profile: MachineCuttingProfile, req: FeedsSpeedsRequest): FeedsSpeedsResult {
   const category = categoryForTool(req.tool.type, req.opType);
-  const dia = req.tool.diameterMm && req.tool.diameterMm > 0 ? req.tool.diameterMm : 6.35;
-  const flutes = req.tool.flutes && req.tool.flutes >= 1 ? req.tool.flutes : defaultFlutesForCategory(category);
+  const defaults = defaultToolSpecForCategory(category);
+  const dia = req.tool.diameterMm && req.tool.diameterMm > 0 ? req.tool.diameterMm : defaults.diameterMm;
+  const flutes = req.tool.flutes && req.tool.flutes >= 1 ? req.tool.flutes : defaults.flutes;
   const toolCf = req.tool.material ? cutterFactor(req.tool.material) : undefined;
   const op = (req.opType ?? '').trim().toLowerCase();
-  const minRpm = profile.minRpm ?? 100;
-  const maxRpm = profile.maxRpm ?? 24000;
-  const maxFeed = profile.maxFeedMmPerMin ?? 10000;
+  const maxRpm = profile.maxRpm > 0 ? profile.maxRpm : DEFAULT_MAX_RPM;
+  const minRpm = Math.min(profile.minRpm && profile.minRpm > 0 ? profile.minRpm : DEFAULT_MIN_RPM, maxRpm);
+  const maxFeed = profile.maxFeedMmPerMin > 0 ? profile.maxFeedMmPerMin : DEFAULT_MAX_FEED_MM_PER_MIN;
 
-  const {preset, label, scale} = resolveMaterialPreset(profile, req.materialName);
+  const resolved = resolveMaterial(profile, req.materialName);
 
-  // Pick reference cuts in this category; fall back to another material's category (scaled), then endmills.
-  let pool = preset.cuts.filter(c => c.category == category);
-  let extraScale = scale;
+  // Override precedence: use matching category overrides on the matched material when present
+  const pool = resolved.directPreset
+      ? resolved.directPreset.cuts.filter(c => c.category == category)
+      : [];
+
   if (pool.length == 0) {
-    const other = profile.materials.find(m => m.cuts.some(c => c.category == category));
-    if (other) {
-      pool = other.cuts.filter(c => c.category == category);
-      const pTmpl = matchMaterialTemplate(preset.name);
-      const oTmpl = matchMaterialTemplate(other.name);
-      const pR = preset.rpmScale ?? pTmpl?.rpmScale ?? 1;
-      const pF = preset.feedScale ?? pTmpl?.feedScale ?? 1;
-      const pD = preset.stepdownScale ?? pTmpl?.stepdownScale ?? 1;
-      const oR = other.rpmScale ?? oTmpl?.rpmScale ?? 1;
-      const oF = other.feedScale ?? oTmpl?.feedScale ?? 1;
-      const oD = other.stepdownScale ?? oTmpl?.stepdownScale ?? 1;
-      extraScale = {
-        rpm: scale.rpm * (pR / oR),
-        feed: scale.feed * (pF / oF),
-        doc: scale.doc * (pD / oD),
-      };
-    }
-  }
-  if (pool.length == 0) {
-    pool = preset.cuts.filter(c => c.category == 'endmill');
-  }
-  if (pool.length == 0) {
-    pool = defaultMachineCuttingProfile().materials[0].cuts.filter(c => c.category == category);
-    if (pool.length == 0) pool = defaultMachineCuttingProfile().materials[0].cuts.filter(c => c.category == 'endmill');
+    return computePhysics(
+        profile,
+        resolved,
+        category,
+        dia,
+        flutes,
+        req.tool.material ?? defaults.cutterMaterial,
+        req.tool.fluteLengthMm,
+        op,
+    );
   }
 
   const sorted = [...pool].sort((a, b) => a.diameterMm - b.diameterMm);
@@ -519,15 +897,12 @@ export function suggestFeedsSpeeds(profile: MachineCuttingProfile, req: FeedsSpe
   let interpolated = true;
   let sourceRefDiametersMm: number[];
 
-  // Exact diameter match in pool
   const exactRef = sorted.find(c => Math.abs(c.diameterMm - dia) <= 0.01);
   if (exactRef) {
     const refCf = cutterFactor(exactRef.cutterMaterial);
     const vcMul = toolCf ? toolCf.vc / refCf.vc : 1;
     const fzMul = toolCf ? toolCf.fz / refCf.fz : 1;
-    const sameParams = Math.abs(extraScale.rpm - 1) < 1e-4 && Math.abs(extraScale.feed - 1) < 1e-4
-        && Math.abs(extraScale.doc - 1) < 1e-4 && Math.abs(vcMul - 1) < 1e-4 && Math.abs(fzMul - 1) < 1e-4
-        && flutes == exactRef.flutes;
+    const sameParams = Math.abs(vcMul - 1) < 1e-4 && Math.abs(fzMul - 1) < 1e-4 && flutes == exactRef.flutes;
     if (sameParams) {
       baseRpm = exactRef.spindleRpm;
       baseFeed = exactRef.feedMmPerMin;
@@ -536,34 +911,30 @@ export function suggestFeedsSpeeds(profile: MachineCuttingProfile, req: FeedsSpe
       baseStepover = exactRef.stepoverPct;
       interpolated = false;
     } else {
-      baseRpm = exactRef.spindleRpm * extraScale.rpm * vcMul;
+      baseRpm = exactRef.spindleRpm * vcMul;
       const rpmRatio = clamp(baseRpm, minRpm, maxRpm) / Math.max(1, exactRef.spindleRpm);
-      baseFeed = exactRef.feedMmPerMin * rpmRatio * (flutes / exactRef.flutes) * fzMul * (extraScale.feed / Math.max(0.05, extraScale.rpm));
+      baseFeed = exactRef.feedMmPerMin * rpmRatio * (flutes / exactRef.flutes) * fzMul;
       basePlunge = baseFeed * refPlungeRatio(exactRef);
-      baseStepdown = exactRef.stepdownMm * extraScale.doc;
+      baseStepdown = exactRef.stepdownMm;
       baseStepover = exactRef.stepoverPct;
     }
     sourceRefDiametersMm = [exactRef.diameterMm];
   } else if (sorted.length == 1 || dia < sorted[0].diameterMm || dia > sorted[sorted.length - 1].diameterMm) {
-    // Extrapolate smoothly from the nearest boundary reference cut
     const ref = dia < sorted[0].diameterMm ? sorted[0] : sorted[sorted.length - 1];
     const inv = refInvariants(ref);
     const vcMul = toolCf ? toolCf.vc / inv.cf.vc : 1;
     const fzMul = toolCf ? toolCf.fz / inv.cf.fz : 1;
-    const targetVc = inv.vc * extraScale.rpm * vcMul;
+    const targetVc = inv.vc * vcMul;
     const rawRpm = (targetVc * 1000) / (Math.PI * dia);
     baseRpm = clamp(rawRpm, minRpm, maxRpm);
-    // Scale chipload smoothly with diameter ratio (clamped so tiny/huge tools stay safe)
     const diaRatio = clamp(dia / ref.diameterMm, 0.35, 2.2);
-    const feedOverRpmScale = extraScale.feed / Math.max(0.05, extraScale.rpm);
-    const targetFz = inv.fz * diaRatio * fzMul * feedOverRpmScale;
+    const targetFz = inv.fz * diaRatio * fzMul;
     baseFeed = baseRpm * flutes * targetFz;
     basePlunge = baseFeed * inv.plungeRatio;
-    baseStepdown = inv.docRatio * dia * extraScale.doc;
+    baseStepdown = inv.docRatio * dia;
     baseStepover = inv.stepoverPct;
     sourceRefDiametersMm = [ref.diameterMm];
   } else {
-    // Bracket between lo and hi in log-diameter space
     let lo = sorted[0];
     let hi = sorted[sorted.length - 1];
     for (let i = 0; i < sorted.length - 1; i++) {
@@ -576,7 +947,6 @@ export function suggestFeedsSpeeds(profile: MachineCuttingProfile, req: FeedsSpe
     const t = Math.log(dia / lo.diameterMm) / Math.log(hi.diameterMm / lo.diameterMm);
     const a = refInvariants(lo);
     const b = refInvariants(hi);
-    // Normalize each reference to Carbide-equivalent invariants before blending, then apply tool cutter material
     const vcA = a.vc / a.cf.vc;
     const vcB = b.vc / b.cf.vc;
     const fzA = a.fz / a.cf.fz;
@@ -585,52 +955,31 @@ export function suggestFeedsSpeeds(profile: MachineCuttingProfile, req: FeedsSpe
     const logLerp = (x: number, y: number) => Math.exp(Math.log(Math.max(1e-6, x)) * (1 - t) + Math.log(Math.max(1e-6, y)) * t);
 
     const effCf = toolCf ?? {vc: lerp(a.cf.vc, b.cf.vc), fz: lerp(a.cf.fz, b.cf.fz)};
-    const targetVc = lerp(vcA, vcB) * effCf.vc * extraScale.rpm;
+    const targetVc = lerp(vcA, vcB) * effCf.vc;
     baseRpm = clamp((targetVc * 1000) / (Math.PI * dia), minRpm, maxRpm);
-    const feedOverRpmScale = extraScale.feed / Math.max(0.05, extraScale.rpm);
-    const targetFz = logLerp(fzA, fzB) * effCf.fz * feedOverRpmScale;
+    const targetFz = logLerp(fzA, fzB) * effCf.fz;
     baseFeed = baseRpm * flutes * targetFz;
     basePlunge = baseFeed * lerp(a.plungeRatio, b.plungeRatio);
-    baseStepdown = lerp(a.docRatio, b.docRatio) * dia * extraScale.doc;
+    baseStepdown = lerp(a.docRatio, b.docRatio) * dia;
     baseStepover = lerp(a.stepoverPct, b.stepoverPct);
     sourceRefDiametersMm = [lo.diameterMm, hi.diameterMm];
   }
 
-  // Operation-type refinements (only when an explicit opType is requested)
-  const isWoodruff = (req.tool.type ?? '').trim().toUpperCase() == 'WOODRUFF';
-  // A drill feeds only in Z (any drill-category tool, or a drilling op with another tool).
+  // Operation-type refinements
   const feedsOnlyInZ = category == 'drill' || op == 'drill' || op == 'spot_drill' || op == 'ream';
-  if (op == 'adaptive') {
-    baseStepdown = Math.min(baseStepdown * 1.5, dia * 2);
-    baseStepover = Math.min(baseStepover, 18);
-    baseFeed *= 1.2;
-  } else if (op == 'slot') {
-    baseStepdown *= 0.75;
-    baseFeed *= 0.85;
-  } else if (op == 'contour') {
-    baseRpm *= 1.08;
-    baseFeed *= 0.9;
-    baseStepdown *= 1.2;
-  } else if (op == 'surface_3d') {
-    baseStepover = Math.min(baseStepover, 15);
-  }
-  if (isWoodruff) {
-    baseFeed *= 0.7;
-    if (req.tool.fluteLengthMm && req.tool.fluteLengthMm > 0) {
-      baseStepdown = Math.min(baseStepdown, req.tool.fluteLengthMm);
-    }
-  }
-
-  // Clamp stepdown to cutter flute length if specified
-  if (req.tool.fluteLengthMm && req.tool.fluteLengthMm > 0) {
-    baseStepdown = Math.min(baseStepdown, req.tool.fluteLengthMm * (op == 'adaptive' ? 0.9 : 1.0));
-  }
+  const modState = {rpm: baseRpm, feed: baseFeed, stepdown: baseStepdown, stepoverPct: baseStepover};
+  applyOpModifiers(op, dia, req.tool.fluteLengthMm, modState);
+  baseRpm = modState.rpm;
+  const feedScaleAfterOp = baseFeed > 0 ? modState.feed / baseFeed : 1;
+  baseFeed = modState.feed;
+  basePlunge *= feedScaleAfterOp;
+  baseStepdown = modState.stepdown;
+  baseStepover = modState.stepoverPct;
 
   const coarse = interpolated || op != '';
   const roundFeed = (v: number) => (coarse ? Math.max(10, roundTo(v, 10)) : Math.round(v));
   const spindleRpm = coarse ? clamp(Math.max(100, roundTo(baseRpm, 50)), minRpm, maxRpm) : clamp(Math.round(baseRpm), minRpm, maxRpm);
   const cutFeed = clamp(roundFeed(baseFeed), 10, maxFeed);
-  // A drill's feed is its plunge (Z) feed: the drill cuts' feed (plunge ratio 1), or another tool's plunge.
   const plungeFeedMmPerMin = clamp(roundFeed(basePlunge), 10, feedsOnlyInZ ? maxFeed : cutFeed);
   const feedMmPerMin = feedsOnlyInZ ? plungeFeedMmPerMin : cutFeed;
   const stepdownMm = Math.max(0.1, roundDecimals(baseStepdown, 2));
@@ -645,7 +994,7 @@ export function suggestFeedsSpeeds(profile: MachineCuttingProfile, req: FeedsSpe
     stepoverPct,
     ...(isDrillOp ? {peckDepthMm: stepdownMm} : {}),
     category,
-    matchedMaterial: label,
+    matchedMaterial: resolved.label,
     interpolated,
     sourceRefDiametersMm,
   };

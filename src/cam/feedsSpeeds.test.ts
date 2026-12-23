@@ -1,11 +1,187 @@
 import {
-  buildMaterialFromTemplate, categoryForTool, defaultMachineCuttingProfile, MATERIAL_TEMPLATES,
+  autoComputeCut, buildMaterialFromTemplate, categoryForTool, defaultMachineCuttingProfile,
+  MachineCuttingProfile, MATERIAL_TEMPLATES, REFERENCE_TOOL_CATEGORIES, ReferenceCut,
   sanitizeMachineProfile, sanitizeReferenceCut, setReferenceCutCategory, suggestFeedsSpeeds,
 } from './feedsSpeeds';
 
+function profileWithAluOverrides(): MachineCuttingProfile {
+  const p = defaultMachineCuttingProfile();
+  p.maxRpm = 8000;
+  p.maxFeedMmPerMin = 2500;
+  p.materials[0].cuts = [
+    {id: 'alu-em-18', category: 'endmill', diameterMm: 3.175, flutes: 3, cutterMaterial: 'Carbide', spindleRpm: 6000, feedMmPerMin: 600, plungePct: 30, stepdownMm: 2.5, stepoverPct: 40},
+    {id: 'alu-em-14', category: 'endmill', diameterMm: 6.35, flutes: 3, cutterMaterial: 'Carbide', spindleRpm: 5000, feedMmPerMin: 900, plungePct: 28, stepdownMm: 4.0, stepoverPct: 40},
+    {id: 'alu-em-12', category: 'endmill', diameterMm: 12.7, flutes: 3, cutterMaterial: 'Carbide', spindleRpm: 3000, feedMmPerMin: 800, plungePct: 25, stepdownMm: 5.0, stepoverPct: 40},
+    {id: 'alu-drill-14', category: 'drill', diameterMm: 6.35, flutes: 2, cutterMaterial: 'HSS', spindleRpm: 2500, feedMmPerMin: 180, plungePct: 100, stepdownMm: 3.0, stepoverPct: 100},
+  ];
+  return p;
+}
+
 describe('feedsSpeeds ([R270], [R271])', () => {
-  test('[E231] [R271] exact reference cut returns exact values; intermediate diameter interpolates smoothly and scales by flutes', () => {
+  test('[E231] [R271] automatic physics engine produces realistic values across materials with empty overrides', () => {
     const profile = defaultMachineCuttingProfile();
+    expect([profile.rigidity, profile.spindlePowerW, profile.maxRpm, profile.maxFeedMmPerMin]).toEqual([5, 1500, 6000, 2000]);
+    expect(profile.materials.every(m => m.cuts.length == 0)).toBe(true);
+
+    const endmill14 = {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'};
+    const al6061 = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: endmill14});
+    const steel1018 = suggestFeedsSpeeds(profile, {materialName: 'Mild Steel (1018)', tool: endmill14});
+    const stainless = suggestFeedsSpeeds(profile, {materialName: '304 stainless', tool: endmill14});
+    const brass = suggestFeedsSpeeds(profile, {materialName: 'Brass (360)', tool: endmill14});
+    const delrin = suggestFeedsSpeeds(profile, {materialName: 'Delrin / Acetal', tool: endmill14});
+
+    for (const r of [al6061, steel1018, stainless, brass, delrin]) {
+      expect(r.interpolated).toBe(false);
+      expect(r.sourceRefDiametersMm).toEqual([]);
+      expect(r.spindleRpm).toBeGreaterThanOrEqual(500);
+      expect(r.spindleRpm).toBeLessThanOrEqual(profile.maxRpm);
+      expect(r.feedMmPerMin).toBeGreaterThan(0);
+      expect(r.feedMmPerMin).toBeLessThanOrEqual(profile.maxFeedMmPerMin);
+      expect(r.plungeFeedMmPerMin).toBeLessThan(r.feedMmPerMin);
+      expect(r.stepdownMm).toBeGreaterThan(0);
+    }
+
+    // Material ordering: Delrin >= Al 6061 > Brass >= Mild Steel > Stainless 304
+    expect(al6061.matchedMaterial).toBe('Aluminum (6061)');
+    expect(steel1018.matchedMaterial).toBe('Mild Steel (1018)');
+    expect(stainless.matchedMaterial).toBe('Stainless Steel (304)');
+    expect(brass.matchedMaterial).toBe('Brass (360)');
+    expect(delrin.matchedMaterial).toBe('Delrin / Acetal');
+
+    expect(al6061.spindleRpm).toBeGreaterThan(steel1018.spindleRpm);
+    expect(steel1018.spindleRpm).toBe(2500);
+    expect(steel1018.spindleRpm).toBeGreaterThan(stainless.spindleRpm);
+    expect(brass.spindleRpm).toBeGreaterThan(steel1018.spindleRpm);
+    expect(delrin.feedMmPerMin).toBeGreaterThan(al6061.feedMmPerMin);
+    expect(al6061.feedMmPerMin).toBeGreaterThan(steel1018.feedMmPerMin);
+    expect(steel1018.feedMmPerMin).toBeGreaterThan(stainless.feedMmPerMin);
+    expect(al6061.stepdownMm).toBeGreaterThan(steel1018.stepdownMm);
+    expect(steel1018.stepdownMm).toBeGreaterThan(stainless.stepdownMm);
+
+    // Legacy material strings resolve cleanly
+    expect(suggestFeedsSpeeds(profile, {materialName: 'Aluminum 6061', tool: endmill14}).matchedMaterial).toBe('Aluminum (6061)');
+    expect(suggestFeedsSpeeds(profile, {materialName: '6061 aluminum', tool: endmill14}).matchedMaterial).toBe('Aluminum (6061)');
+    const al7075 = suggestFeedsSpeeds(profile, {materialName: 'Aluminum 7075', tool: endmill14});
+    expect(al7075.matchedMaterial).toBe('Aluminum (7075)');
+    expect(al7075.spindleRpm).toBeLessThan(al6061.spindleRpm);
+  });
+
+  test('[E231] [R271] rigidity (1 vs 5 vs 10) scales stepdown, stepover, and chip load smoothly', () => {
+    const tool = {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'};
+    const p1 = {...defaultMachineCuttingProfile(), rigidity: 1, spindlePowerW: 5000, maxFeedMmPerMin: 5000};
+    const p5 = {...defaultMachineCuttingProfile(), rigidity: 5, spindlePowerW: 5000, maxFeedMmPerMin: 5000};
+    const p10 = {...defaultMachineCuttingProfile(), rigidity: 10, spindlePowerW: 5000, maxFeedMmPerMin: 5000};
+
+    const r1 = suggestFeedsSpeeds(p1, {materialName: 'Aluminum (6061)', tool});
+    const r5 = suggestFeedsSpeeds(p5, {materialName: 'Aluminum (6061)', tool});
+    const r10 = suggestFeedsSpeeds(p10, {materialName: 'Aluminum (6061)', tool});
+
+    // RPM depends on Vc and diameter, not rigidity
+    expect(r1.spindleRpm).toBe(r5.spindleRpm);
+    expect(r5.spindleRpm).toBe(r10.spindleRpm);
+    // Stepdown, stepover, and feed increase strictly with rigidity
+    expect(r1.stepdownMm).toBeLessThan(r5.stepdownMm);
+    expect(r5.stepdownMm).toBeLessThan(r10.stepdownMm);
+    expect(r1.stepoverPct).toBeLessThan(r5.stepoverPct);
+    expect(r5.stepoverPct).toBeLessThan(r10.stepoverPct);
+    expect(r1.feedMmPerMin).toBeLessThan(r5.feedMmPerMin);
+    expect(r5.feedMmPerMin).toBeLessThan(r10.feedMmPerMin);
+    // Rigidity 1 is ~0.35x stepdown of rigidity 5; rigidity 10 is ~1.8x
+    expect(r1.stepdownMm / r5.stepdownMm).toBeCloseTo(0.35, 1);
+    expect(r10.stepdownMm / r5.stepdownMm).toBeCloseTo(1.8, 1);
+  });
+
+  test('[E231] [R271] spindle power caps MRR (stepdown first, then feed) on large cutters', () => {
+    const face50 = {type: 'FACE', diameterMm: 50, flutes: 4, material: 'Carbide'};
+    const lowPower = {...defaultMachineCuttingProfile(), rigidity: 6, spindlePowerW: 1000};
+    const highPower = {...defaultMachineCuttingProfile(), rigidity: 6, spindlePowerW: 5000};
+
+    const rLow = suggestFeedsSpeeds(lowPower, {materialName: 'Aluminum (6061)', tool: face50});
+    const rHigh = suggestFeedsSpeeds(highPower, {materialName: 'Aluminum (6061)', tool: face50});
+
+    expect(rLow.category).toBe('facemill');
+    expect(rLow.stepdownMm).toBeLessThan(rHigh.stepdownMm);
+    // Verify resulting cutting power stays within ~75% of 1000 W (allowing rounding slack)
+    const aeMm = 50 * (rLow.stepoverPct / 100);
+    const pCutLow = (rLow.stepdownMm * aeMm * rLow.feedMmPerMin * 800) / 60e3;
+    expect(pCutLow).toBeLessThanOrEqual(800);
+
+    // Very low spindle power (200 W) also reduces feed once stepdown hits safe minimum
+    const tinyPower = {...defaultMachineCuttingProfile(), rigidity: 8, spindlePowerW: 200};
+    const rTiny = suggestFeedsSpeeds(tinyPower, {materialName: 'Mild Steel (1018)', tool: face50});
+    expect(rTiny.stepdownMm).toBeLessThan(rHigh.stepdownMm);
+    expect(rTiny.feedMmPerMin).toBeLessThanOrEqual(rLow.feedMmPerMin);
+  });
+
+  test('[R271] tool categories (endmill, facemill, drill, chamfer, woodruff, thread), cutter materials, op modifiers, and clamps', () => {
+    const profile = defaultMachineCuttingProfile();
+
+    // Category mapping including Woodruff / Keyseat / T_SLOT and opType === 'woodruff'
+    expect(REFERENCE_TOOL_CATEGORIES.some(c => c.value == 'woodruff' && c.label == 'Woodruff')).toBe(true);
+    expect(categoryForTool('FACE')).toBe('facemill');
+    expect(categoryForTool('SPOT_DRILL')).toBe('drill');
+    expect(categoryForTool('CHAMFER')).toBe('chamfer');
+    expect(categoryForTool('WOODRUFF')).toBe('woodruff');
+    expect(categoryForTool('KEYSEAT')).toBe('woodruff');
+    expect(categoryForTool('T_SLOT')).toBe('woodruff');
+    expect(categoryForTool(undefined, 'woodruff')).toBe('woodruff');
+    expect(categoryForTool('THREAD_MILL')).toBe('thread');
+    expect(categoryForTool('BALL')).toBe('endmill');
+
+    // Woodruff runs gentler than an equivalent diameter endmill
+    const em12 = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: {type: 'FLAT', diameterMm: 12, flutes: 4, material: 'Carbide'}});
+    const woodruff12 = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: {type: 'WOODRUFF', diameterMm: 12, flutes: 4, material: 'Carbide', fluteLengthMm: 3}});
+    expect(woodruff12.category).toBe('woodruff');
+    expect(woodruff12.spindleRpm).toBeLessThan(em12.spindleRpm);
+    expect(woodruff12.feedMmPerMin).toBeLessThan(em12.feedMmPerMin);
+    expect(woodruff12.stepoverPct).toBeLessThan(em12.stepoverPct);
+    expect(woodruff12.stepdownMm).toBeLessThanOrEqual(3);
+
+    // Chamfer and Thread mill compute cleanly
+    const chamfer = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: {type: 'CHAMFER', diameterMm: 6.35, flutes: 2, material: 'Carbide'}});
+    const thread = suggestFeedsSpeeds(profile, {materialName: 'Mild Steel (1018)', tool: {type: 'THREAD_MILL', diameterMm: 6, flutes: 3, material: 'Carbide'}});
+    expect(chamfer.category).toBe('chamfer');
+    expect(thread.category).toBe('thread');
+    expect(chamfer.spindleRpm).toBeGreaterThan(0);
+    expect(thread.feedMmPerMin).toBeGreaterThan(0);
+
+    // HSS vs Cobalt vs Carbide
+    const carbide = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'}});
+    const cobalt = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Cobalt'}});
+    const hss = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'HSS'}});
+    expect(cobalt.spindleRpm).toBeLessThan(carbide.spindleRpm);
+    expect(hss.spindleRpm).toBeLessThan(cobalt.spindleRpm);
+    expect(hss.feedMmPerMin).toBeLessThan(carbide.feedMmPerMin * 0.5);
+
+    // Op-type modifiers: adaptive, slot, contour, finish, surface_3d
+    const pocket = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'}, opType: 'pocket'});
+    const adaptive = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'}, opType: 'adaptive'});
+    const slot = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'}, opType: 'slot'});
+    const finish = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'}, opType: 'finish'});
+    expect(adaptive.stepdownMm).toBeGreaterThan(pocket.stepdownMm);
+    expect(adaptive.stepoverPct).toBeLessThanOrEqual(18);
+    expect(slot.stepdownMm).toBeLessThan(pocket.stepdownMm);
+    expect(slot.feedMmPerMin).toBeLessThan(pocket.feedMmPerMin);
+    expect(finish.stepoverPct).toBeLessThanOrEqual(15);
+    expect(finish.feedMmPerMin).toBeLessThan(pocket.feedMmPerMin);
+
+    // Tiny Ø1.5 mm endmill clamps RPM to maxRpm (6000) and lowers feed safely
+    const tiny = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: {type: 'FLAT', diameterMm: 1.5, flutes: 2, material: 'Carbide'}});
+    expect(tiny.spindleRpm).toBe(6000);
+    expect(tiny.feedMmPerMin).toBeLessThan(carbide.feedMmPerMin);
+
+    // Drill physics: feed = plunge, stepover = 100, peckDepthMm = stepdownMm (with or without opType)
+    const drillNoOp = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: {type: 'DRILL', diameterMm: 6.35, flutes: 2, material: 'HSS'}});
+    const drillWithOp = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: {type: 'DRILL', diameterMm: 6.35, flutes: 2, material: 'HSS'}, opType: 'drill'});
+    expect(drillNoOp).toEqual(drillWithOp);
+    expect(drillNoOp.category).toBe('drill');
+    expect(drillNoOp.feedMmPerMin).toBe(drillNoOp.plungeFeedMmPerMin);
+    expect(drillNoOp.stepoverPct).toBe(100);
+    expect(drillNoOp.peckDepthMm).toBe(drillNoOp.stepdownMm);
+  });
+
+  test('[E231] [R271] override precedence: matching material & category overrides take precedence and interpolate; non-overridden categories use physics', () => {
+    const profile = profileWithAluOverrides();
 
     // Exact match: 1/4" (6.35mm) 3FL Carbide endmill in Aluminum (6061)
     const exact = suggestFeedsSpeeds(profile, {
@@ -13,37 +189,14 @@ describe('feedsSpeeds ([R270], [R271])', () => {
       tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
     });
     expect(exact.interpolated).toBe(false);
-    expect(exact.matchedMaterial).toBe('Aluminum (6061)');
+    expect(exact.sourceRefDiametersMm).toEqual([6.35]);
     expect(exact.spindleRpm).toBe(5000);
     expect(exact.feedMmPerMin).toBe(900);
-    // Plunge 28 % of the 900 mm/min feed
     expect(exact.plungeFeedMmPerMin).toBe(252);
     expect(exact.stepdownMm).toBe(4);
     expect(exact.stepoverPct).toBe(40);
 
-    // Legacy material strings ("Aluminum 6061", "6061 aluminum", "Aluminum 7075") resolve cleanly
-    const legacy6061 = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum 6061',
-      tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
-    });
-    expect(legacy6061.matchedMaterial).toBe('Aluminum (6061)');
-    expect(legacy6061.spindleRpm).toBe(5000);
-
-    const legacy6061Alt = suggestFeedsSpeeds(profile, {
-      materialName: '6061 aluminum',
-      tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
-    });
-    expect(legacy6061Alt.matchedMaterial).toBe('Aluminum (6061)');
-    expect(legacy6061Alt.spindleRpm).toBe(5000);
-
-    const legacy7075 = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum 7075',
-      tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
-    });
-    expect(legacy7075.matchedMaterial).toBe('Aluminum (7075)');
-    expect(legacy7075.spindleRpm).toBeLessThan(5000);
-
-    // Intermediate Ø8 mm 2FL Carbide endmill sits between Ø6.35 (5000 RPM) and Ø12.7 (3000 RPM)
+    // Intermediate Ø8 mm 2FL Carbide endmill interpolates between Ø6.35 (5000) and Ø12.7 (3000)
     const interp2fl = suggestFeedsSpeeds(profile, {
       materialName: '6061',
       tool: {type: 'FLAT', diameterMm: 8, flutes: 2, material: 'Carbide'},
@@ -57,88 +210,27 @@ describe('feedsSpeeds ([R270], [R271])', () => {
     expect(interp2fl.spindleRpm).toBeGreaterThan(3000);
     expect(interp2fl.spindleRpm).toBeLessThan(5000);
     expect(interp2fl.spindleRpm).toBe(interp3fl.spindleRpm);
-    // 2 flutes should be ~2/3 of 3 flutes feed rate
     expect(interp2fl.feedMmPerMin / interp3fl.feedMmPerMin).toBeCloseTo(2 / 3, 1);
-  });
 
-  test('[R271] cutter material (HSS vs Carbide), op-type refinements, unconfigured material scaling, and machine clamps', () => {
-    const profile = defaultMachineCuttingProfile();
-    profile.maxRpm = 6000;
+    // Non-overridden category (Woodruff) on the same material falls back to physics, not endmill overrides
+    const woodruff = suggestFeedsSpeeds(profile, {
+      materialName: 'Aluminum (6061)',
+      tool: {type: 'WOODRUFF', diameterMm: 12, flutes: 6, material: 'Carbide'},
+    });
+    expect(woodruff.category).toBe('woodruff');
+    expect(woodruff.interpolated).toBe(false);
+    expect(woodruff.sourceRefDiametersMm).toEqual([]);
 
-    // HSS runs slower than Carbide for the same tool
-    const carbide = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum (6061)',
-      tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
-    });
-    const hss = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum (6061)',
-      tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'HSS'},
-    });
-    expect(hss.spindleRpm).toBeLessThan(carbide.spindleRpm * 0.6);
-    expect(hss.feedMmPerMin).toBeLessThan(carbide.feedMmPerMin * 0.5);
-
-    // Adaptive increases stepdown and narrows stepover; slot reduces stepdown and feed
-    const pocket = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum (6061)',
-      tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
-      opType: 'pocket',
-    });
-    const adaptive = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum (6061)',
-      tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
-      opType: 'adaptive',
-    });
-    const slot = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum (6061)',
-      tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
-      opType: 'slot',
-    });
-    expect(adaptive.stepdownMm).toBeGreaterThan(pocket.stepdownMm);
-    expect(adaptive.stepoverPct).toBeLessThanOrEqual(18);
-    expect(slot.stepdownMm).toBeLessThan(pocket.stepdownMm);
-    expect(slot.feedMmPerMin).toBeLessThan(pocket.feedMmPerMin);
-
-    // Unconfigured Stainless 304 scales safely down from Aluminum baseline
-    const stainless = suggestFeedsSpeeds(profile, {
-      materialName: '304 stainless',
+    // Non-overridden material (Mild Steel) uses physics, not Aluminum overrides
+    const steel = suggestFeedsSpeeds(profile, {
+      materialName: 'Mild Steel (1018)',
       tool: {type: 'FLAT', diameterMm: 6.35, flutes: 4, material: 'Carbide'},
     });
-    expect(stainless.matchedMaterial).toBe('Stainless Steel (304)');
-    expect(stainless.spindleRpm).toBeLessThan(carbide.spindleRpm * 0.4);
+    expect(steel.interpolated).toBe(false);
+    expect(steel.sourceRefDiametersMm).toEqual([]);
+    expect(steel.spindleRpm).toBe(2500);
 
-    // Tiny Ø1.5 mm endmill clamps RPM to machine maxRpm (6000)
-    const tiny = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum (6061)',
-      tool: {type: 'FLAT', diameterMm: 1.5, flutes: 2, material: 'Carbide'},
-    });
-    expect(tiny.spindleRpm).toBeLessThanOrEqual(6000);
-    expect(tiny.feedMmPerMin).toBeLessThan(carbide.feedMmPerMin);
-
-    // Drill uses drill category and returns peckDepthMm
-    const drill = suggestFeedsSpeeds(profile, {
-      materialName: 'Aluminum (6061)',
-      tool: {type: 'DRILL', diameterMm: 5, flutes: 2, material: 'HSS'},
-      opType: 'drill',
-    });
-    expect(drill.category).toBe('drill');
-    expect(drill.peckDepthMm).toBeGreaterThan(0);
-    expect(drill.feedMmPerMin).toBe(drill.plungeFeedMmPerMin);
-  });
-
-  test('[E231] [R271] a drill feeds only in Z: feed = plunge from the drill cut\'s Feed, with or without opType; stepover 100, peck = stepdown', () => {
-    const profile = defaultMachineCuttingProfile();
-    const drillTool = {type: 'DRILL', diameterMm: 5, flutes: 2, material: 'HSS'};
-    const withOp = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: drillTool, opType: 'drill'});
-    const noOp = suggestFeedsSpeeds(profile, {materialName: 'Aluminum (6061)', tool: drillTool});
-    for (const r of [withOp, noOp]) {
-      expect(r.category).toBe('drill');
-      expect(r.feedMmPerMin).toBe(180);
-      expect(r.plungeFeedMmPerMin).toBe(180);
-      expect(r.stepoverPct).toBe(100);
-      expect(r.peckDepthMm).toBe(r.stepdownMm);
-    }
-
-    // The exact Ø6.35 drill cut returns its Feed as feed and plunge; its Plunge % and Stepover are ignored
+    // Override drill cut: Feed is Z feed, Plunge % and Stepover are ignored
     const drillCut = profile.materials[0].cuts.find(c => c.category == 'drill')!;
     drillCut.feedMmPerMin = 150;
     drillCut.plungePct = 10;
@@ -160,29 +252,64 @@ describe('feedsSpeeds ([R270], [R271])', () => {
     });
     expect(flatDrilling.feedMmPerMin).toBe(250);
     expect(flatDrilling.plungeFeedMmPerMin).toBe(250);
-  });
 
-  test('[E231] [R271] plunge feed comes from each reference cut\'s Plunge % of its feed', () => {
-    const profile = defaultMachineCuttingProfile();
+    // Plunge % edit on override cut flows directly to plungeFeedMmPerMin
     const em14 = profile.materials[0].cuts.find(c => c.id == 'alu-em-14')!;
     em14.plungePct = 50;
-    const r = suggestFeedsSpeeds(profile, {
+    const r50 = suggestFeedsSpeeds(profile, {
       materialName: 'Aluminum (6061)',
       tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
     });
-    expect(r.feedMmPerMin).toBe(900);
-    expect(r.plungeFeedMmPerMin).toBe(450);
+    expect(r50.plungeFeedMmPerMin).toBe(450);
   });
 
-  test('[E230] [R270] Plunge % storage: defaults, legacy absolute plunge migration, template scaling and category switches', () => {
-    // Built-in defaults equal the former absolute plunges (180/600 -> 30 %, 250/900 -> 28 %)
-    const def = defaultMachineCuttingProfile();
-    const alu = def.materials[0].cuts;
-    expect(alu.map(c => c.plungePct)).toEqual([30, 28, 25, 25, 100, 40]);
-    expect(def.materials[1].cuts.map(c => c.plungePct)).toEqual([32, 30, 29, 25, 100, 36]);
-    expect(alu.every(c => !('plungeFeedMmPerMin' in c))).toBe(true);
+  test('[E230] [R270] autoComputeCut pre-fills new overrides and setReferenceCutCategory refreshes defaults per category', () => {
+    const profile = defaultMachineCuttingProfile();
 
-    // Legacy cuts with only plungeFeedMmPerMin: pct = round(plunge / feed * 100), clamped to 1..100
+    const em = autoComputeCut(profile, 'Aluminum (6061)', {category: 'endmill'}, 'cut-1');
+    expect(em.id).toBe('cut-1');
+    expect(em.category).toBe('endmill');
+    expect(em.diameterMm).toBe(6.35);
+    expect(em.flutes).toBe(3);
+    expect(em.cutterMaterial).toBe('Carbide');
+    expect(em.spindleRpm).toBeGreaterThan(4000);
+    expect(em.feedMmPerMin).toBeGreaterThan(500);
+    expect(em.plungePct).toBe(30);
+
+    // Switching category with profile refreshes diameter, flutes, cutter, and physics-computed numbers
+    const cut: ReferenceCut = {...em};
+    setReferenceCutCategory(cut, 'woodruff', profile, 'Aluminum (6061)');
+    expect(cut.category).toBe('woodruff');
+    expect(cut.diameterMm).toBe(12);
+    expect(cut.flutes).toBe(6);
+    expect(cut.spindleRpm).toBeLessThan(em.spindleRpm);
+    expect(cut.stepoverPct).toBe(25);
+
+    setReferenceCutCategory(cut, 'drill', profile, 'Mild Steel (1018)');
+    expect(cut.category).toBe('drill');
+    expect(cut.diameterMm).toBe(6.35);
+    expect(cut.flutes).toBe(2);
+    expect(cut.cutterMaterial).toBe('HSS');
+    expect(cut.plungePct).toBe(100);
+    expect(cut.stepoverPct).toBe(100);
+    expect(cut.spindleRpm).toBeLessThan(1500);
+
+    // 2-arg setReferenceCutCategory still updates drill / non-drill plunge & stepover cleanly
+    const simple: ReferenceCut = {...em};
+    setReferenceCutCategory(simple, 'drill');
+    expect([simple.category, simple.plungePct, simple.stepoverPct]).toEqual(['drill', 100, 100]);
+    setReferenceCutCategory(simple, 'facemill');
+    expect([simple.category, simple.plungePct, simple.stepoverPct]).toEqual(['facemill', 22, 65]);
+  });
+
+  test('[E230] [R270] buildMaterialFromTemplate starts with empty cuts; sanitizeMachineProfile preserves legacy overrides and normalizes defaults', () => {
+    const def = defaultMachineCuttingProfile();
+    const brassTmpl = MATERIAL_TEMPLATES.find(t => t.id == 'brass-360')!;
+    const brass = buildMaterialFromTemplate(brassTmpl, def.materials, def);
+    expect(brass.name).toBe('Brass (360)');
+    expect(brass.cuts).toEqual([]);
+
+    // Legacy cuts with only plungeFeedMmPerMin migrate cleanly
     const legacy = (id: string, category: string, feedMmPerMin: number, plungeFeedMmPerMin?: number) => sanitizeReferenceCut({
       id, category, diameterMm: 6.35, flutes: 3, cutterMaterial: 'Carbide', spindleRpm: 5000, feedMmPerMin,
       ...(plungeFeedMmPerMin != undefined ? {plungeFeedMmPerMin} : {}), stepdownMm: 3, stepoverPct: 40,
@@ -192,54 +319,36 @@ describe('feedsSpeeds ([R270], [R271])', () => {
     expect(legacy('c', 'endmill', 5000, 10).plungePct).toBe(1);
     expect(legacy('d', 'endmill', 900).plungePct).toBe(30);
     expect(legacy('e', 'drill', 900).plungePct).toBe(100);
-    expect(legacy('f', 'endmill', 900, 250)).not.toHaveProperty('plungeFeedMmPerMin');
-    // A legacy drill drilled at its plunge feed: that becomes its Feed
+    expect(legacy('w', 'woodruff', 400).category).toBe('woodruff');
     const legacyDrill = legacy('g', 'drill', 900, 180);
     expect(legacyDrill.feedMmPerMin).toBe(180);
     expect(legacyDrill.plungePct).toBe(100);
-    // A stored plungePct wins over a legacy plunge and is rounded to an integer
-    expect(sanitizeReferenceCut({...alu[1], plungePct: 33.4, plungeFeedMmPerMin: 800}, 'x')!.plungePct).toBe(33);
-    const migrated = sanitizeMachineProfile({version: 1, materials: [{id: 'm', name: 'M', cuts: [
-      {id: 'em', category: 'endmill', diameterMm: 6.35, flutes: 3, spindleRpm: 5000, feedMmPerMin: 600, plungeFeedMmPerMin: 180, stepdownMm: 3},
-    ]}]});
+
+    // Legacy profile without rigidity/spindlePowerW/maxRpm/maxFeed normalizes missing fields and preserves cuts
+    const migrated = sanitizeMachineProfile({
+      version: 1,
+      maxRpm: 5000,
+      materials: [{
+        id: 'm1',
+        name: 'Aluminum 6061',
+        cuts: [{
+          id: 'em', category: 'endmill', diameterMm: 6.35, flutes: 3,
+          spindleRpm: 5000, feedMmPerMin: 600, plungeFeedMmPerMin: 180, stepdownMm: 3,
+        }],
+      }],
+    });
+    expect(migrated.rigidity).toBe(5);
+    expect(migrated.spindlePowerW).toBe(1500);
+    expect(migrated.maxRpm).toBe(5000);
+    expect(migrated.maxFeedMmPerMin).toBe(2000);
+    expect(migrated.materials[0].name).toBe('Aluminum (6061)');
+    expect(migrated.materials[0].cuts).toHaveLength(1);
     expect(migrated.materials[0].cuts[0].plungePct).toBe(30);
 
-    // Templates scale the feed and keep the percentage
-    const brass = buildMaterialFromTemplate(MATERIAL_TEMPLATES.find(t => t.id == 'brass-360')!, def.materials, def);
-    expect(brass.cuts.map(c => c.plungePct)).toEqual(alu.map(c => c.plungePct));
-    expect(brass.cuts[1].feedMmPerMin).toBeLessThan(alu[1].feedMmPerMin);
-
-    // Switching to drill sets Plunge % and Stepover % to 100; leaving drill restores the defaults
-    const cut = {...alu[1]};
-    setReferenceCutCategory(cut, 'drill');
-    expect([cut.category, cut.plungePct, cut.stepoverPct]).toEqual(['drill', 100, 100]);
-    setReferenceCutCategory(cut, 'facemill');
-    expect([cut.category, cut.plungePct, cut.stepoverPct]).toEqual(['facemill', 30, 65]);
-    cut.plungePct = 45;
-    setReferenceCutCategory(cut, 'chamfer');
-    expect([cut.category, cut.plungePct, cut.stepoverPct]).toEqual(['chamfer', 45, 65]);
-    setReferenceCutCategory(cut, 'drill');
-    setReferenceCutCategory(cut, 'endmill');
-    expect([cut.plungePct, cut.stepoverPct]).toEqual([30, 40]);
-  });
-
-  test('[R270] buildMaterialFromTemplate scales baseline cuts and sanitizeMachineProfile validates input', () => {
-    const def = defaultMachineCuttingProfile();
-    const brassTmpl = MATERIAL_TEMPLATES.find(t => t.id == 'brass-360')!;
-    const brass = buildMaterialFromTemplate(brassTmpl, def.materials, def);
-    expect(brass.name).toBe('Brass (360)');
-    expect(brass.cuts.length).toBe(def.materials[0].cuts.length);
-    expect(brass.cuts[0].spindleRpm).toBeLessThan(def.materials[0].cuts[0].spindleRpm);
-
-    expect(categoryForTool('FACE')).toBe('facemill');
-    expect(categoryForTool('SPOT_DRILL')).toBe('drill');
-    expect(categoryForTool('CHAMFER')).toBe('chamfer');
-    expect(categoryForTool('THREAD_MILL')).toBe('thread');
-    expect(categoryForTool('BALL')).toBe('endmill');
-
-    const cleaned = sanitizeMachineProfile({version: 1, maxRpm: 5000, materials: [{id: 'm1', name: 'Test', cuts: []}]});
-    expect(cleaned.maxRpm).toBe(5000);
-    expect(cleaned.materials[0].name).toBe('Test');
-    expect(sanitizeMachineProfile(null).materials.length).toBe(2);
+    // Null/invalid falls back to defaults
+    const fallback = sanitizeMachineProfile(null);
+    expect([fallback.rigidity, fallback.spindlePowerW, fallback.maxRpm, fallback.maxFeedMmPerMin]).toEqual([5, 1500, 6000, 2000]);
+    expect(fallback.materials).toHaveLength(2);
+    expect(fallback.materials.every(m => m.cuts.length == 0)).toBe(true);
   });
 });

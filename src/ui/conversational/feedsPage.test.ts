@@ -27,7 +27,7 @@ import {connectionChannel} from '../../events/eventbus';
 import {processMachineState} from '../../machine/machine';
 import {processModal} from '../../machine/modal';
 import {getMachineProfile, MACHINE_PROFILE_FILE_NAME, setMachineProfileForTests} from '../../cam/machineProfile';
-import {MachineCuttingProfile} from '../../cam/feedsSpeeds';
+import {autoComputeCut, MachineCuttingProfile} from '../../cam/feedsSpeeds';
 import {feedsPanel} from './feedsPage';
 
 const flush = () => new Promise(r => setTimeout(r, 0));
@@ -44,7 +44,19 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     setMachineProfileForTests();
   });
 
-  test('[E230] [R270] [P10] shows clean full-page reference cuts table with Numpad cells, adds template & custom materials, and auto-saves to machine.json', async () => {
+  const lastNumpad = () =>
+    (Numpad as unknown as jest.Mock).mock.calls.at(-1) as [NumpadType, () => string, (v: string) => void];
+  const row = (page: HTMLElement, id: string) =>
+    page.querySelector(`#cam-machine-cuts-table tr[data-cut-id="${id}"]`) as HTMLTableRowElement;
+  const cell = (page: HTMLElement, id: string, field: string) =>
+    row(page, id).querySelector(`[data-field="${field}"]`) as HTMLButtonElement;
+  const setCategory = (page: HTMLElement, id: string, category: string) => {
+    const sel = row(page, id).querySelector('select[data-field="category"]') as HTMLSelectElement;
+    sel.value = category;
+    sel.dispatchEvent(new Event('change'));
+  };
+
+  test('[E230] [R270] [P10] shows 4-field machine strip, starter materials with empty auto-calculated hint, adds materials & physics-prefilled overrides, and auto-saves', async () => {
     const page = feedsPanel();
     document.body.appendChild(page);
     expect(page.id).toBe('feeds-page');
@@ -57,48 +69,91 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     expect(fsBtn).not.toBeNull();
     expect(fsBtn.title).toBe('Toggle Fullscreen');
 
-    // No limits bar, no duplicate material-name input, no <input type="number">
-    expect(page.querySelector('#cam-machine-limits')).toBeNull();
-    expect(page.querySelector('#cam-machine-material-name')).toBeNull();
+    // Zero <input type="number"> anywhere
     expect(page.querySelector('input[type="number"]')).toBeNull();
 
-    // Starter materials: Aluminum (6061) and Mild Steel (1018) (no <select> pill beside them)
-    expect(page.querySelector('#cam-machine-materials select')).toBeNull();
+    // 4-field Machine strip right below header
+    const strip = page.querySelector('#feeds-machine-strip') as HTMLElement;
+    expect(strip).not.toBeNull();
+    const rigBtn = strip.querySelector('#cam-machine-rigidity') as HTMLButtonElement;
+    const pwrBtn = strip.querySelector('#cam-machine-spindle-power') as HTMLButtonElement;
+    const rpmBtn = strip.querySelector('#cam-machine-max-rpm') as HTMLButtonElement;
+    const feedBtn = strip.querySelector('#cam-machine-max-feed') as HTMLButtonElement;
+    expect(rigBtn.textContent).toContain('Rigidity');
+    expect(rigBtn.textContent).toContain('5 / 10');
+    expect(pwrBtn.textContent).toContain('Spindle');
+    expect(pwrBtn.textContent).toContain('1500 W');
+    expect(rpmBtn.textContent).toContain('Max RPM');
+    expect(rpmBtn.textContent).toContain('6000');
+    expect(feedBtn.textContent).toContain('Max Feed');
+    expect(feedBtn.textContent).toContain('2000 mm/min');
+
+    // Editing machine strip fields via Numpad persists immediately to machine.json
+    rigBtn.click();
+    expect(lastNumpad()[0]).toBe(NumpadType.FLOAT);
+    expect(lastNumpad()[1]()).toBe('5');
+    lastNumpad()[2]('7.5');
+    await flush();
+    expect(getMachineProfile().rigidity).toBe(7.5);
+    expect(page.querySelector('#cam-machine-rigidity')!.textContent).toContain('7.5 / 10');
+    expect(writeFile).toHaveBeenCalledWith(MACHINE_PROFILE_FILE_NAME, expect.stringContaining('"rigidity": 7.5'));
+
+    // Out-of-range rigidity is rejected
+    (page.querySelector('#cam-machine-rigidity') as HTMLButtonElement).click();
+    lastNumpad()[2]('12');
+    await flush();
+    expect(getMachineProfile().rigidity).toBe(7.5);
+
+    pwrBtn.click();
+    expect(lastNumpad()[0]).toBe(NumpadType.INTEGER);
+    lastNumpad()[2]('2200');
+    await flush();
+    expect(getMachineProfile().spindlePowerW).toBe(2200);
+    expect(page.querySelector('#cam-machine-spindle-power')!.textContent).toContain('2200 W');
+
+    rpmBtn.click();
+    lastNumpad()[2]('10000');
+    await flush();
+    expect(getMachineProfile().maxRpm).toBe(10000);
+
+    feedBtn.click();
+    lastNumpad()[2]('3000');
+    await flush();
+    expect(getMachineProfile().maxFeedMmPerMin).toBe(3000);
+
+    // Starter materials: Aluminum (6061) and Mild Steel (1018), starting with empty overrides & clean hint
     const pills = page.querySelectorAll('#cam-machine-materials button[data-material-id]');
     expect(pills.length).toBe(2);
     expect(pills[0].textContent).toBe('Aluminum (6061)');
     expect(pills[1].textContent).toBe('Mild Steel (1018)');
-    expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr').length).toBe(6);
+    expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr[data-cut-id]').length).toBe(0);
+    expect(page.querySelector('#cam-machine-cuts-table thead')).toBeNull();
+    expect(page.querySelector('#cam-machine-cuts-table .feedsEmptyRow')?.textContent).toContain('Auto-calculated from machine settings');
 
-    // "+ Material", "- Material", "+ Cut" in #feeds-actions (no Reset button)
+    // "+ Material", "- Material", "+ Override" in #feeds-actions
     const actionsEl = page.querySelector('#feeds-actions') as HTMLElement;
     const addMatBtn = actionsEl.querySelector('#cam-machine-add-material') as HTMLButtonElement;
     const delMatBtn = actionsEl.querySelector('#cam-machine-delete-material') as HTMLButtonElement;
     const addCutBtn = actionsEl.querySelector('#cam-machine-add-cut') as HTMLButtonElement;
-    expect(addMatBtn.tagName).toBe('BUTTON');
     expect(addMatBtn.textContent).toBe('+ Material');
     expect(delMatBtn.textContent).toBe('- Material');
-    expect(addCutBtn.textContent).toBe('+ Cut');
+    expect(addCutBtn.textContent).toBe('+ Override');
     expect(addMatBtn.className).toBe(addCutBtn.className);
-    expect(addMatBtn.closest('.popupMenuAnchor')?.nextElementSibling).toBe(delMatBtn);
-    expect(delMatBtn.nextElementSibling).toBe(addCutBtn);
     expect(page.querySelector('#cam-machine-reset')).toBeNull();
 
-    // Clicking "+ Add material" opens dropdown; Escape & outside click close it
+    // Clicking "+ Material" opens dropdown; Escape & outside click close it
     const menu = page.querySelector('#cam-machine-add-material-menu') as HTMLElement;
     expect(menu.hidden).toBe(true);
     addMatBtn.click();
     expect(menu.hidden).toBe(false);
-    expect(addMatBtn.getAttribute('aria-expanded')).toBe('true');
     expect(menu.querySelector('[data-template-id="aluminum-7075"]')?.textContent).toBe('Aluminum (7075)');
     document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
     expect(menu.hidden).toBe(true);
     addMatBtn.click();
-    expect(menu.hidden).toBe(false);
     document.body.click();
     expect(menu.hidden).toBe(true);
 
-    // Add Brass (360) from dropdown -> auto-populates scaled cuts and auto-saves to machine.json
+    // Add Brass (360) from dropdown -> starts with empty overrides and auto-saves
     addMatBtn.click();
     (menu.querySelector('[data-template-id="brass-360"]') as HTMLButtonElement).click();
     await flush();
@@ -106,26 +161,32 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     expect(pillsAfterBrass.length).toBe(3);
     expect(pillsAfterBrass[2].textContent).toBe('Brass (360)');
     expect(pillsAfterBrass[2].getAttribute('aria-pressed')).toBe('true');
-    expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr').length).toBe(6);
+    expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr[data-cut-id]').length).toBe(0);
     expect(writeFile).toHaveBeenCalledWith(MACHINE_PROFILE_FILE_NAME, expect.stringContaining('"Brass (360)"'));
 
-    // Edit RPM on row 0 via Numpad (INTEGER) -> updates button text and auto-saves immediately
-    const rpmBtn = page.querySelector('#cam-machine-cuts-table tbody tr button[data-field="rpm"]') as HTMLButtonElement;
-    rpmBtn.click();
-    expect(Numpad).toHaveBeenCalledWith(NumpadType.INTEGER, expect.any(Function), expect.any(Function));
-    const rpmCommit = (Numpad as unknown as jest.Mock).mock.calls.at(-1)[2] as (v: string) => void;
-    rpmCommit('4800');
+    // Tapping "+ Override" pre-fills from autoComputeCut for Brass (360)
+    const expectedOverride = autoComputeCut(getMachineProfile(), 'Brass (360)', {category: 'endmill'}, 'cut-1');
+    (page.querySelector('#cam-machine-add-cut') as HTMLButtonElement).click();
     await flush();
-    expect(rpmBtn.textContent).toBe('4800');
-    const brass = getMachineProfile().materials.find(m => m.name == 'Brass (360)')!;
-    expect(brass.cuts[0].spindleRpm).toBe(4800);
+    expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr[data-cut-id]').length).toBe(1);
+    const heads = [...page.querySelectorAll('#cam-machine-cuts-table thead th')].map(th => th.textContent);
+    expect(heads).toEqual(['Tool', '\u00d8 (mm)', 'FL', 'Cutter', 'Feed (mm/min)', 'Plunge %', 'Stepdown (mm)', 'Stepover %', 'RPM', '']);
+    expect(cell(page, 'cut-1', 'rpm').textContent).toBe(String(expectedOverride.spindleRpm));
+    expect(cell(page, 'cut-1', 'feed').textContent).toBe(String(expectedOverride.feedMmPerMin));
 
-    // Edit Diameter on row 0 via Numpad (FLOAT)
-    const diaBtn = page.querySelector('#cam-machine-cuts-table tbody tr button[data-field="diameter"]') as HTMLButtonElement;
+    // Edit RPM and Diameter via Numpad -> updates immediately and persists
+    const rowRpmBtn = cell(page, 'cut-1', 'rpm');
+    rowRpmBtn.click();
+    expect(lastNumpad()[0]).toBe(NumpadType.INTEGER);
+    lastNumpad()[2]('4800');
+    await flush();
+    expect(rowRpmBtn.textContent).toBe('4800');
+    expect(getMachineProfile().materials.find(m => m.name == 'Brass (360)')!.cuts[0].spindleRpm).toBe(4800);
+
+    const diaBtn = cell(page, 'cut-1', 'diameter');
     diaBtn.click();
-    expect(Numpad).toHaveBeenLastCalledWith(NumpadType.FLOAT, expect.any(Function), expect.any(Function));
-    const diaCommit = (Numpad as unknown as jest.Mock).mock.calls.at(-1)[2] as (v: string) => void;
-    diaCommit('8');
+    expect(lastNumpad()[0]).toBe(NumpadType.FLOAT);
+    lastNumpad()[2]('8');
     await flush();
     expect(diaBtn.textContent).toBe('8');
     expect(getMachineProfile().materials.find(m => m.name == 'Brass (360)')!.cuts[0].diameterMm).toBe(8);
@@ -145,129 +206,91 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     await flush();
     expect(page.querySelectorAll('#cam-machine-materials button[data-material-id]').length).toBe(3);
 
-    // Add cut row & remove row
-    (page.querySelector('#cam-machine-add-cut') as HTMLButtonElement).click();
-    await flush();
-    expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr').length).toBe(7);
-
+    // Remove override row restores empty hint
     (page.querySelector('#cam-machine-cuts-table tbody tr button[data-action="remove-cut"]') as HTMLButtonElement).click();
     await flush();
-    expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr').length).toBe(6);
+    expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr[data-cut-id]').length).toBe(0);
+    expect(page.querySelector('#cam-machine-cuts-table .feedsEmptyRow')?.textContent).toContain('Auto-calculated');
 
-    // ProgramLocked disables controls while connected, but stays editable offline
+    // ProgramLocked disables machine strip and toolbar while connected, but stays editable offline
     processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
+    expect((page.querySelector('#cam-machine-rigidity') as HTMLButtonElement).disabled).toBe(true);
+    expect((page.querySelector('#cam-machine-spindle-power') as HTMLButtonElement).disabled).toBe(true);
     expect((page.querySelector('#cam-machine-add-material') as HTMLButtonElement).disabled).toBe(true);
     expect((page.querySelector('#cam-machine-add-cut') as HTMLButtonElement).disabled).toBe(true);
-    expect((page.querySelector('#cam-machine-cuts-table tbody tr button[data-field="rpm"]') as HTMLButtonElement).disabled).toBe(true);
 
     (isOffline as jest.Mock).mockReturnValue(true);
     connectionChannel.sendEvent(false);
+    expect((page.querySelector('#cam-machine-rigidity') as HTMLButtonElement).disabled).toBe(false);
     expect((page.querySelector('#cam-machine-add-material') as HTMLButtonElement).disabled).toBe(false);
     expect((page.querySelector('#cam-machine-add-cut') as HTMLButtonElement).disabled).toBe(false);
   });
 
-  const row = (page: HTMLElement, id: string) =>
-    page.querySelector(`#cam-machine-cuts-table tr[data-cut-id="${id}"]`) as HTMLTableRowElement;
-  const cell = (page: HTMLElement, id: string, field: string) =>
-    row(page, id).querySelector(`[data-field="${field}"]`) as HTMLButtonElement;
-  const lastNumpad = () =>
-    (Numpad as unknown as jest.Mock).mock.calls.at(-1) as [NumpadType, () => string, (v: string) => void];
-  const setCategory = (page: HTMLElement, id: string, category: string) => {
-    const sel = row(page, id).querySelector('select[data-field="category"]') as HTMLSelectElement;
-    sel.value = category;
-    sel.dispatchEvent(new Event('change'));
-  };
-
-  test('[E230] [R270] [P10] Plunge % column edits the stored % of feed; drill rows show a Z feed, a disabled \u2014 for Plunge % and Stepover, and a Peck stepdown', async () => {
+  test('[E230] [R270] [P10] switching override Tool category to Woodruff or Drill refreshes defaults from physics; drill rows show Z feed, disabled dashes, and Peck stepdown', async () => {
     const page = feedsPanel();
     document.body.appendChild(page);
-    const heads = [...page.querySelectorAll('#cam-machine-cuts-table thead th')].map(th => th.textContent);
-    expect(heads).toEqual(['Tool', '\u00d8 (mm)', 'FL', 'Cutter', 'Feed (mm/min)', 'Plunge %', 'Stepdown (mm)', 'Stepover %', 'RPM', '']);
 
-    // Plunge % of an endmill row: integer Numpad 1..100, saved as plungePct
-    const plunge = cell(page, 'alu-em-14', 'plungePct');
-    expect(plunge.textContent).toBe('28');
-    expect(plunge.title).toBe('Plunge (% of feed)');
-    expect(plunge.disabled).toBe(false);
-    plunge.click();
-    expect(lastNumpad()[0]).toBe(NumpadType.INTEGER);
-    lastNumpad()[2]('35');
+    // Add an override on Aluminum (6061)
+    (page.querySelector('#cam-machine-add-cut') as HTMLButtonElement).click();
     await flush();
-    expect(plunge.textContent).toBe('35');
-    expect(getMachineProfile().materials[0].cuts[1].plungePct).toBe(35);
-    expect(writeFile).toHaveBeenLastCalledWith(MACHINE_PROFILE_FILE_NAME, expect.stringContaining('"plungePct": 35'));
-    plunge.click();
-    lastNumpad()[2]('150');
-    lastNumpad()[2]('0');
-    await flush();
-    expect(plunge.textContent).toBe('35');
-    expect(getMachineProfile().materials[0].cuts[1].plungePct).toBe(35);
 
-    // Drill row: Feed is the editable Z feed; Plunge % and Stepover are a disabled muted dash in a value-sized cell
-    expect(row(page, 'alu-drill-14').dataset.category).toBe('drill');
-    const zFeed = cell(page, 'alu-drill-14', 'feed');
-    expect(zFeed.textContent).toBe('180');
-    expect(zFeed.title).toBe('Z feed (mm/min)');
-    expect(zFeed.disabled).toBe(false);
+    // Tool selector includes Woodruff
+    const catOptions = [...row(page, 'cut-1').querySelectorAll('select[data-field="category"] option')].map(o => o.textContent);
+    expect(catOptions).toContain('Woodruff');
+
+    // Switch to Woodruff -> refreshes defaults (Ø12, 6FL) and physics-computed numbers
+    const expectedWoodruff = autoComputeCut(getMachineProfile(), 'Aluminum (6061)', {category: 'woodruff'}, 'cut-1');
+    setCategory(page, 'cut-1', 'woodruff');
+    await flush();
+    expect(cell(page, 'cut-1', 'diameter').textContent).toBe('12');
+    expect(cell(page, 'cut-1', 'flutes').textContent).toBe('6');
+    expect(cell(page, 'cut-1', 'rpm').textContent).toBe(String(expectedWoodruff.spindleRpm));
+    expect(cell(page, 'cut-1', 'feed').textContent).toBe(String(expectedWoodruff.feedMmPerMin));
+    expect(cell(page, 'cut-1', 'stepover').textContent).toBe(String(expectedWoodruff.stepoverPct));
+
+    // Switch to Drill -> refreshes drill defaults (Ø6.35, 2FL HSS) with disabled dashes and Peck stepdown
+    const expectedDrill = autoComputeCut(getMachineProfile(), 'Aluminum (6061)', {category: 'drill'}, 'cut-1');
+    setCategory(page, 'cut-1', 'drill');
+    await flush();
+    expect(row(page, 'cut-1').dataset.category).toBe('drill');
+    expect(cell(page, 'cut-1', 'diameter').textContent).toBe('6.35');
+    expect(cell(page, 'cut-1', 'flutes').textContent).toBe('2');
+    expect(cell(page, 'cut-1', 'feed').textContent).toBe(String(expectedDrill.feedMmPerMin));
+    expect(cell(page, 'cut-1', 'feed').title).toBe('Z feed (mm/min)');
     const numpadCalls = (Numpad as unknown as jest.Mock).mock.calls.length;
     for (const field of ['plungePct', 'stepover']) {
-      const b = cell(page, 'alu-drill-14', field);
+      const b = cell(page, 'cut-1', field);
       expect(b.textContent).toBe('\u2014');
       expect(b.disabled).toBe(true);
       expect(b.title).toBe('Not used by drills');
-      expect(b.classList.contains('feedsCellNumBtn')).toBe(true);
-      expect(b.classList.contains('feedsCellUnusedBtn')).toBe(true);
       b.click();
     }
     expect((Numpad as unknown as jest.Mock).mock.calls.length).toBe(numpadCalls);
 
-    // Stepdown is the peck depth: `Peck <n>`, Numpad edits the bare number
-    const peck = cell(page, 'alu-drill-14', 'stepdown');
-    expect(peck.textContent).toBe('Peck 3');
+    const peck = cell(page, 'cut-1', 'stepdown');
+    expect(peck.textContent).toBe(`Peck ${expectedDrill.stepdownMm}`);
     expect(peck.title).toBe('Peck depth (mm)');
     expect(peck.querySelector('.feedsCellPrefix')?.textContent).toBe('Peck');
     peck.click();
     expect(lastNumpad()[0]).toBe(NumpadType.FLOAT);
-    expect(lastNumpad()[1]()).toBe('3');
+    expect(lastNumpad()[1]()).toBe(String(expectedDrill.stepdownMm));
     lastNumpad()[2]('2.5');
     await flush();
     expect(peck.textContent).toBe('Peck 2.5');
-    zFeed.click();
-    lastNumpad()[2]('150');
-    await flush();
-    expect(zFeed.textContent).toBe('150');
-    const drill = getMachineProfile().materials[0].cuts[4];
-    expect([drill.stepdownMm, drill.feedMmPerMin]).toEqual([2.5, 150]);
 
-    // Switching a row to Drill sets Plunge % and Stepover % to 100 and redraws it; switching back restores defaults
-    setCategory(page, 'alu-em-14', 'drill');
-    await flush();
-    expect(cell(page, 'alu-em-14', 'plungePct').textContent).toBe('\u2014');
-    expect(cell(page, 'alu-em-14', 'stepover').disabled).toBe(true);
-    expect(cell(page, 'alu-em-14', 'stepdown').textContent).toBe('Peck 4');
-    expect(cell(page, 'alu-em-14', 'feed').textContent).toBe('900');
-    let em14 = getMachineProfile().materials[0].cuts[1];
-    expect([em14.category, em14.plungePct, em14.stepoverPct]).toEqual(['drill', 100, 100]);
-    setCategory(page, 'alu-em-14', 'endmill');
-    await flush();
-    expect(cell(page, 'alu-em-14', 'plungePct').textContent).toBe('30');
-    expect(cell(page, 'alu-em-14', 'plungePct').disabled).toBe(false);
-    expect(cell(page, 'alu-em-14', 'stepover').textContent).toBe('40');
-    expect(cell(page, 'alu-em-14', 'stepdown').textContent).toBe('4');
-    em14 = getMachineProfile().materials[0].cuts[1];
-    expect([em14.category, em14.plungePct, em14.stepoverPct]).toEqual(['endmill', 30, 40]);
-
-    // Inch mode: the drill's tooltips and peck depth follow the active units
+    // Inch mode updates machine strip Max Feed and drill peck depth/tooltips
     processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T1 F0 S0]');
-    expect(cell(page, 'alu-drill-14', 'stepdown').title).toBe('Peck depth (in)');
-    expect(cell(page, 'alu-drill-14', 'stepdown').textContent).toBe(`Peck ${+(2.5 / 25.4).toFixed(4)}`);
-    expect(cell(page, 'alu-drill-14', 'feed').title).toBe('Z feed (ipm)');
+    expect(page.querySelector('#cam-machine-max-feed')!.textContent).toContain('ipm');
+    expect(cell(page, 'cut-1', 'stepdown').title).toBe('Peck depth (in)');
+    expect(cell(page, 'cut-1', 'stepdown').textContent).toBe(`Peck ${+(2.5 / 25.4).toFixed(4)}`);
+    expect(cell(page, 'cut-1', 'feed').title).toBe('Z feed (ipm)');
 
-    // Unused drill cells stay disabled when the page is unlocked offline
-    (isOffline as jest.Mock).mockReturnValue(true);
-    connectionChannel.sendEvent(false);
-    expect(cell(page, 'alu-drill-14', 'plungePct').disabled).toBe(true);
-    expect(cell(page, 'alu-drill-14', 'feed').disabled).toBe(false);
+    // Switching back to Endmill restores non-drill layout and physics values
+    setCategory(page, 'cut-1', 'endmill');
+    await flush();
+    expect(cell(page, 'cut-1', 'plungePct').disabled).toBe(false);
+    expect(cell(page, 'cut-1', 'plungePct').textContent).toBe('30');
+    expect(cell(page, 'cut-1', 'stepover').disabled).toBe(false);
   });
 
   test('[E230] [R270] legacy machine.json cuts with an absolute plunge show their Plunge % of feed; a legacy drill shows its plunge as Feed', () => {

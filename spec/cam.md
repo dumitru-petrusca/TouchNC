@@ -17,7 +17,7 @@
 | [U86] | CAM setup tabs | `#cam-tab-setup-<n>`, `#cam-tab-inspect`, `#cam-setup-header`, `#cam-setup-summary`, `#cam-setup-start` | [R98], [R100], [R185], [R191], [R192], [R193], [R194], [R204], [R205], [R206] |
 | [U87] | Stock button & dialog | `#step-stock`, `#cam-stock-dialog`, `#cam-stock-material`, `#cam-stock-dialog-close` | [R114], [R188], [R195], [R271] |
 | [U90] | Workholding button & dialog | `#cam-setup-workholding`, `#cam-workholding-dialog`, `#cam-workholding-section`, `#cam-holding-kind`, `#cam-holding-jaw-offset`, `#cam-workholding-dialog-close` | [R191], [R192], [R207] |
-| [U91] | Feeds & Speeds tab | `#FS`, `#feeds-page`, `#feeds-fullscreen`, `#cam-machine-materials`, `#cam-machine-cuts-table` | [R270], [R271] |
+| [U91] | Feeds & Speeds tab | `#FS`, `#feeds-page`, `#feeds-fullscreen`, `#feeds-machine-strip`, `#cam-machine-materials`, `#cam-machine-cuts-table` | [R270], [R271] |
 
 ## Behavior
 ### CAM (STEP 3D model viewer)
@@ -980,62 +980,81 @@
   tab right after `Tools` (stays usable offline alongside `CAM`, `Tools` and `Preferences`, [R220];
   locked while {ProgramLocked} when connected, [I1]). Its full-page body (`#feeds-page`) stacks a
   Settings-style top title bar (`Feeds & Speeds` on the left and fullscreen toggle
-  `#feeds-fullscreen` on the right), a toolbar row with workpiece material pills
-  (`#cam-machine-materials`) on the left and `+ Material` (`#cam-machine-add-material`, opening a
-  dropdown menu of unadded built-in scaled templates plus `Custom…` via `InputDialog`), `- Material`
-  (`#cam-machine-delete-material`, disabled when `<= 1` material remains), and `+ Cut`
-  (`#cam-machine-add-cut`) on the right, above a borderless full-width reference cuts table
-  (`#cam-machine-cuts-table`: `Tool` category
-  `Endmill`/`Face mill`/`Drill`/`Chamfer / V`/`Thread mill`, `Ø`, `FL`, `Cutter`
-  `Carbide`/`HSS`/`Cobalt`, `Feed`, `Plunge %` (the plunge feed as an integer `1`–`100` % of `Feed`,
-  tooltip `Plunge (% of feed)`; templates keep it), `Stepdown`, `Stepover %`, `RPM`, and per-row
-  remove). Every numeric cell is a touch-sized button opening `Numpad` ([P10]). A drill feeds only
-  in Z: on `Drill` rows `Feed` is the Z feed (tooltip `Z feed (mm/min)`), `Plunge %` and
-  `Stepover %` show a disabled muted `—` (tooltip `Not used by drills`) the size of a value cell,
-  and `Stepdown` shows the peck depth as `Peck <n>` (tooltip `Peck depth (mm)`; `in`/`ipm` in inch
-  mode). Switching a row to `Drill` sets its `Plunge %` and `Stepover %` to `100`; switching it from
-  `Drill` to another category restores `Plunge %` `30` and that category's default `Stepover %`
-  (`65` face mill, else `40`). Saved cuts with a legacy absolute `plungeFeedMmPerMin` load as
-  `round(plunge / feed × 100)` % (clamped to `1`–`100`); a legacy drill cut takes that plunge as its
-  `Feed`. Changes auto-save immediately to LocalFS `machine.json` ([C1]) and
-  `localStorage['touchnc.machine.profile']` for offline use.
+  `#feeds-fullscreen` on the right), a compact single-row machine strip (`#feeds-machine-strip`) of
+  four inline-labelled `Numpad` fields (`Rigidity` `#cam-machine-rigidity` on `1`–`10`, default `5`;
+  `Spindle` `#cam-machine-spindle-power` in `W`, default `1500 W`; `Max RPM` `#cam-machine-max-rpm`,
+  default `6000`; `Max Feed` `#cam-machine-max-feed` in active feed units, default `2000 mm/min`),
+  a toolbar row with workpiece material pills (`#cam-machine-materials`) on the left and
+  `+ Material` (`#cam-machine-add-material`, opening a dropdown menu of unadded built-in material
+  templates plus `Custom…` via `InputDialog`), `- Material` (`#cam-machine-delete-material`,
+  disabled when `<= 1` material remains), and `+ Override` (`#cam-machine-add-cut`) on the right,
+  above a borderless full-width per-material overrides table (`#cam-machine-cuts-table`: `Tool`
+  category `Endmill`/`Face mill`/`Drill`/`Chamfer / V`/`Woodruff`/`Thread mill`, `Ø`, `FL`, `Cutter`
+  `Carbide`/`HSS`/`Cobalt`, `Feed`, `Plunge %` (the plunge feed as an integer `1`–`100` % of
+  `Feed`, tooltip `Plunge (% of feed)`), `Stepdown`, `Stepover %`, `RPM`, and per-row remove).
+  Starter materials (`Aluminum (6061)`, `Mild Steel (1018)`) and newly added materials start with
+  empty overrides (`cuts: []`), showing the unboxed hint
+  `Auto-calculated from machine settings. Tap + Override to customize a specific tool.`. Tapping
+  `+ Override` appends a row pre-filled from the physics engine ([R271]) for the active material;
+  switching a row's `Tool` category refreshes its default diameter, flutes, cutter material and
+  physics-computed cutting parameters for that category. Every numeric control is a touch-sized
+  button opening `Numpad` ([P10]). A drill feeds only in Z: on `Drill` rows `Feed` is the Z feed
+  (tooltip `Z feed (mm/min)`), `Plunge %` and `Stepover %` show a disabled muted `—` (tooltip
+  `Not used by drills`) the size of a value cell, and `Stepdown` shows the peck depth as
+  `Peck <n>` (tooltip `Peck depth (mm)`; `in`/`ipm` in inch mode). Loading an existing
+  `machine.json` preserves all saved overrides and fills missing `rigidity`, `spindlePowerW`,
+  `maxRpm`, and `maxFeedMmPerMin` with `5`, `1500`, `6000`, and `2000` (keeping any saved `minRpm`);
+  legacy cuts with an absolute `plungeFeedMmPerMin` load as `round(plunge / feed × 100)` % (clamped
+  to `1`–`100`), with legacy drill cuts taking that plunge as `Feed`. Changes auto-save immediately
+  to LocalFS `machine.json` ([C1]) and `localStorage['touchnc.machine.profile']` for offline use.
   Timing: loads on startup/reconnect and tab selection; edits auto-save without a `Save` button.
-  Order: built-in starter materials (`Aluminum (6061)`, `Mild Steel (1018)`) load when
-  `machine.json` and cache are absent.
+  Order: built-in starter materials (`Aluminum (6061)`, `Mild Steel (1018)`) with empty overrides
+  load when `machine.json` and cache are absent.
   Overlap: editing is disabled while {ProgramLocked} when connected.
   Failure: unreadable `machine.json` falls back to cache or defaults without blocking CAM.
-  - [E230] ([R270]): opening [U91] shows the `Feeds & Speeds` header with `#feeds-fullscreen`,
-    `Aluminum (6061)` and `Mild Steel (1018)` with tabular reference cuts (`1/8"`, `1/4"`, `1/2"`
-    endmills, face mill, drill, chamfer); clicking `+ Material` and picking `Brass (360)` populates
-    scaled reference cuts, and editing a numeric cell via `Numpad` persists to `machine.json`
-    automatically. The Aluminum `1/4"` endmill (`Feed 900`) shows `Plunge %` `28` (as does a legacy
-    cut with `plungeFeedMmPerMin 250`); the drill row (`Feed 180`, `Stepdown 3`) shows `180`, `—`,
-    `Peck 3`, `—` under `Feed`, `Plunge %`, `Stepdown`, `Stepover %`; switching the endmill to
-    `Drill` stores `Plunge %` and `Stepover %` `100`, and back to `Endmill` restores `30` and `40`.
-- [R271] Automatic feeds & speeds interpolation: for any tool (`type`, `diameterMm`, `flutes`,
-  `material`, `fluteLengthMm`), workpiece material (`plan.material`, selected via
-  `#cam-stock-material` in [U87] or `set_plan`/`update_plan_info`) and operation type, TouchNC
-  interpolates cutting parameters from the machine profile's reference cuts ([R270]) in the matching
-  tool category by bracketing the tool's diameter in log-diameter space (interpolating surface speed
-  `Vc`, chipload per tooth `fz`, plunge ratio (each cut's `Plunge %` / 100), stepdown/D ratio and
-  stepover %; exact reference matches return their exact values, with plunge `Feed × Plunge % / 100`
-  mm/min; feed scales linearly by flute count; cutter-material ratios adjust `HSS`/`Cobalt` vs
-  `Carbide`; op-type refinements adjust `adaptive`, `slot`, `contour`, `drill`, `woodruff`,
-  `surface_3d`; outputs clamp to machine RPM/feed limits). A drill feeds only in Z: drill-category
-  tools (with or without an operation type) and `drill`/`spot_drill`/`ream` operations return feed =
-  plunge = the interpolated Z feed (from the drill cuts' `Feed` with plunge ratio `1`, or another
-  tool's plunge feed) and stepover `100` %; drill tools and `drill`/`spot_drill` operations also
-  return the stepdown as peck depth. New operations omitting cutting parameters auto-fill from this
-  interpolation; changing `#cam-stock-material` in [U87] updates `plan.material` and automatically
-  recalculates existing operations' feeds & speeds; the CAM agent exposes `suggest_feeds_speeds`
-  ([R101]).
-  - [E231] ([R271]): with Aluminum reference cuts for `Ø6.35 mm` (3FL Carbide, `5000 RPM`,
-    `900 mm/min`, `Plunge %` `28`) and `Ø12.7 mm` (3FL Carbide, `3000 RPM`, `800 mm/min`), an
-    `Ø8 mm` 2FL Carbide endmill interpolates RPM between `3000` and `5000` and scales feed by `2/3`
-    for 2 flutes; an exact `Ø6.35 mm` 3FL Carbide endmill returns `5000 RPM`, `900 mm/min` and
-    plunge `252 mm/min`. With the `Ø6.35 mm` 2FL HSS drill cut (`Feed 180`), a `Ø5 mm` 2FL HSS
-    `DRILL` returns feed and plunge `180 mm/min`, stepover `100` and peck depth = stepdown, with or
-    without op type `drill`; the drill cut's `Plunge %` and `Stepover %` are ignored.
+  - [E230] ([R270]): opening [U91] shows the `Feeds & Speeds` header with `#feeds-fullscreen`, the
+    four machine fields (`5 / 10`, `1500 W`, `6000`, `2000 mm/min`), `Aluminum (6061)` and
+    `Mild Steel (1018)` with empty overrides and the auto-calculated hint; editing `Rigidity` or
+    `Spindle` via `Numpad` saves to `machine.json` immediately; clicking `+ Material` and picking
+    `Brass (360)` adds it with empty overrides; tapping `+ Override` pre-fills an auto-computed
+    endmill row, and switching its `Tool` to `Woodruff` or `Drill` refreshes its defaults and
+    physics-computed values (a `Drill` row showing `—` for `Plunge %`/`Stepover %` and `Peck <n>`
+    for `Stepdown`). Legacy `machine.json` cuts with `plungeFeedMmPerMin` migrate to `Plunge %`
+    (and drill `Feed`) while preserving all saved overrides.
+- [R271] Automatic physics feeds & speeds and override precedence: for any tool (`type`,
+  `diameterMm`, `flutes`, `material`, `fluteLengthMm`), workpiece material (`plan.material`,
+  selected via `#cam-stock-material` in [U87] or `set_plan`/`update_plan_info`) and operation type,
+  TouchNC first maps the tool (`WOODRUFF`/`KEYSEAT`/`T_SLOT` and `opType === 'woodruff'` map to
+  `woodruff`) and checks whether the matched configured material has override cuts ([R270]) in that
+  tool category. When matching overrides exist, TouchNC interpolates from them in log-diameter
+  space (blending `Vc`, `fz`, plunge ratio, `stepdown/D` and stepover %; exact reference matches
+  return their exact values with plunge `Feed × Plunge % / 100`), scales linearly by flute count
+  and cutter material (`Carbide`/`Cobalt`/`HSS`), applies op-type refinements (`adaptive`, `slot`,
+  `contour`, `finish`, `drill`, `surface_3d`), and clamps to machine RPM (`minRpm`, default `500`,
+  to `maxRpm`) and `maxFeedMmPerMin`. When no overrides match that material and category, TouchNC
+  computes parameters automatically (`interpolated: false`, `sourceRefDiametersMm: []`) from
+  built-in material constants (`Vc`, reference `fz` at `Ø6.35 mm` scaled by `(D / 6.35)^0.65` and
+  kept above rubbing threshold, specific cutting energy `Kc`, and category engagement factors),
+  scaled smoothly by machine `rigidity` (`1`–`10`, anchored at `5`), cutter material, and operation
+  type, and capped to `75 %` of `spindlePowerW` (`P_cut [W] = ap × ae × F × Kc / 60000`, reducing
+  `stepdownMm` first down to a safe minimum then `feedMmPerMin`) as well as machine RPM and feed
+  limits. A drill feeds only in Z: drill-category tools (with or without an operation type) and
+  `drill`/`spot_drill`/`ream` operations return feed = plunge = the Z feed and stepover `100` %;
+  drill tools and `drill`/`spot_drill` operations also return the stepdown as peck depth. New
+  operations omitting cutting parameters auto-fill from this engine; changing `#cam-stock-material`
+  in [U87] updates `plan.material` and automatically recalculates existing operations' feeds &
+  speeds; the CAM agent exposes `suggest_feeds_speeds` ([R101]).
+  - [E231] ([R271]): with default profile (`rigidity 5`, `1500 W`, `6000 RPM`, `2000 mm/min`,
+    `cuts: []`), an `Ø6.35 mm` 3FL Carbide endmill in `Aluminum (6061)` computes automatically
+    (`interpolated: false`, `sourceRefDiametersMm: []`) with higher RPM/feed/stepdown than
+    `Mild Steel (1018)` (`2500 RPM`) or `Stainless Steel (304)`; raising `rigidity` from `1` to `5`
+    to `10` increases `stepdownMm`, `stepoverPct` and `feedMmPerMin`; a `Ø50 mm` Carbide face mill
+    caps `stepdownMm` on a `1000 W` spindle compared to a `5000 W` spindle. Adding `Aluminum (6061)`
+    endmill overrides at `Ø6.35 mm` (`5000 RPM`, `900 mm/min`, `Plunge %` `28`) and `Ø12.7 mm`
+    (`3000 RPM`, `800 mm/min`) takes precedence over physics for endmills (exact `Ø6.35 mm` returns
+    `5000 RPM`, `900 mm/min`, plunge `252 mm/min`; `Ø8 mm` 2FL interpolates between `3000` and
+    `5000 RPM` and scales feed by `2/3`) while non-overridden categories (such as drills or
+    Woodruff cutters) continue using physics.
 - [R140] In Electron, the plan file of a STEP file opened from this computer (picker or drop; its
   path read in `preload.js` with `webUtils.getPathForFile`) is saved `2 s` after the last plan
   change and when the window closes, through the main process ([C3]): written to a temporary file in
