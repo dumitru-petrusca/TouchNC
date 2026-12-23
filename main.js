@@ -30,7 +30,8 @@ function parseResolution(argv, env) {
   if (!raw) {
     return {width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT};
   }
-  const match = /^(\d+)[xX](\d+)$/.exec(raw.trim());
+  // accept the multiplication sign too (1366×768), as written in docs and chat
+  const match = /^(\d+)\s*[xX×*]\s*(\d+)$/.exec(raw.trim());
   if (!match) {
     console.warn(`Invalid --resolution "${raw}" (expected WxH, e.g. 1366x768); using ${DEFAULT_WIDTH}x${DEFAULT_HEIGHT}`);
     return {width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT};

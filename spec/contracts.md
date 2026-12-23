@@ -90,7 +90,7 @@
     (`AudioWorkletNode` with `ScriptProcessorNode` fallback, [R264]), and `beforeunload`.
   - Electron desktop wrapper (`main.js`, `preload.js`): `contextIsolation: true`,
     `nodeIntegration: false`, `webSecurity: true`, default `1366×768` content size
-    (`--resolution WxH` / `WINDOW_SIZE`, minimum `320×240`), exposing read-only `window.serverUrl`
+    (`--resolution WxH` / `WINDOW_SIZE`, separator `x`, `X`, `×` or `*`, minimum `320×240`), exposing read-only `window.serverUrl`
     when `SERVER_URL` is set and `window.touchncOcct.loadAssets()` via IPC to read bundled
     `dist/occt/occt-import-js.{js,wasm}` without `file://` fetch errors ([D9]), and
     `window.touchncOcct.loadEditAssets()` (IPC `occt:load-edit-assets`) for the edit engine's

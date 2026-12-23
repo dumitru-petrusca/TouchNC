@@ -1,6 +1,5 @@
 import gulp from 'gulp';
 import {exec, spawn} from 'child_process';
-import concat from 'gulp-concat';
 import uglify from 'gulp-uglify';
 import cleanCSS from 'gulp-clean-css';
 import removeCode from 'gulp-remove-code';
@@ -12,7 +11,6 @@ import size from 'gulp-size';
 import {rollup} from 'rollup';
 import resolve from '@rollup/plugin-node-resolve';
 import commonjs from '@rollup/plugin-commonjs';
-import gulpSass from 'gulp-sass';
 import * as sass from 'sass';
 import {build} from 'electron-builder';
 import fs from 'fs';
@@ -158,13 +156,17 @@ function ts(cb) {
   });
 }
 
-function scss() {
-  const sassCompiler = gulpSass(sass);
-  return gulp.src('src/scss/**/*.scss')
-      .pipe(sassCompiler().on('error', sassCompiler.logError))
-      .pipe(gulp.dest('dist/css'))
-      .pipe(concat('style.css'))
-      .pipe(gulp.dest('./dist/css/'));
+// Compiles every SCSS file (partials `_*.scss` are only imported) into one dist/css/style.css. Uses
+// sass directly: gulp-concat clones vinyl files with the fs.Stats constructor, which Node deprecates
+// (DEP0180).
+async function scss() {
+  const files = fs.readdirSync('src/scss', {recursive: true})
+      .map(String)
+      .filter(f => f.endsWith('.scss') && !path.basename(f).startsWith('_'))
+      .sort();
+  const css = files.map(f => sass.compile(path.join('src/scss', f)).css).join('\n');
+  fs.mkdirSync('dist/css', {recursive: true});
+  fs.writeFileSync('dist/css/style.css', css);
 }
 
 function buildElectron() {
