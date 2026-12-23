@@ -202,7 +202,7 @@ export class SimPlayer {
 
   /**
    * Starts passive live Dexel carving synced to the running machine ([R157]): resets stock to uncut
-   * and activates live tile meshes while keeping `#sim-bar` hidden and leaving tool position /
+   * and activates live tile meshes while keeping `#sim-controls` hidden and leaving tool position /
    * path progress under the controller's live telemetry.
    */
   startLiveRun(): boolean {

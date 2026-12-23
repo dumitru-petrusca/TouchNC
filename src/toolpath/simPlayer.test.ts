@@ -462,3 +462,160 @@ describe('SimPlayer cutting load [R165] [R166]', () => {
     expect(player.getState().hasLoads).toBe(false);
   });
 });
+
+describe('SimPlayer edge cases [R156] [R157]', () => {
+  test('[R156] handles play/pause/togglePlay/stop/scrub/op-navigation edge cases and replay from end', () => {
+    const {player, tick, frames} = makeHarness();
+    const model = buildModel(MULTI_OP, ORIGIN);
+    player.load(model, STOCK);
+
+    // No-ops before active
+    player.pause();
+    player.stop();
+    player.setProgramLocked(false); // already false
+    player.setSpeed(0);
+    player.setSpeed(NaN);
+    expect(player.getState().speed).toBe(DEFAULT_SIM_SPEED);
+
+    // prevOp from static view jumps to start of last op
+    player.prevOp();
+    expect(player.isActive).toBe(true);
+    expect(player.getState().opIndex).toBe(1);
+    // prevOp at Op 0 stays at move 0
+    player.prevOp();
+    expect(player.getState().opIndex).toBe(0);
+    player.prevOp();
+    expect(player.getState().currentTimeSec).toBe(0);
+
+    // togglePlay plays and pauses; play() while already playing is a no-op
+    player.togglePlay();
+    expect(player.isPlaying).toBe(true);
+    player.play();
+    expect(player.isPlaying).toBe(true);
+    player.togglePlay();
+    expect(player.isPlaying).toBe(false);
+
+    // nextOp while playing on last op stops playback at end
+    player.nextOp(); // Op 2
+    player.play();
+    player.nextOp(); // end of program
+    expect(player.isPlaying).toBe(false);
+    expect(player.getState().currentTimeSec).toBeCloseTo(player.getState().totalTimeSec, 3);
+
+    // play() from end resets to t=0 and replays
+    player.play();
+    expect(player.isPlaying).toBe(true);
+    expect(player.getState().currentTimeSec).toBe(0);
+
+    // scrubTo end while playing stops playback
+    player.scrubFraction(1.5); // clamped to 1
+    expect(player.isPlaying).toBe(false);
+    expect(player.getState().currentTimeSec).toBeCloseTo(player.getState().totalTimeSec, 3);
+
+    // onFrame with ts <= 0 falls back to now()
+    player.scrubFraction(0);
+    player.play();
+    const pending = [...frames.entries()];
+    frames.clear();
+    for (const [, cb] of pending) cb(0);
+    expect(player.isPlaying).toBe(true);
+    tick(50);
+
+    // clear() exits and marks unavailable
+    player.clear();
+    expect(player.getState().available).toBe(false);
+    expect(player.moveLoads).toBeUndefined();
+    player.jumpToMove(0); // no-op when unavailable
+  });
+
+  test('[R156] [R157] handles rotary programs, elevated stock top > 0, missing viewer, and default rAF hooks', () => {
+    // Missing viewer -> ensureActive / startLiveRun return false
+    const noViewer = new SimPlayer({getViewer: () => undefined});
+    const model = buildModel(MULTI_OP, ORIGIN);
+    noViewer.load(model, STOCK);
+    noViewer.play();
+    expect(noViewer.isActive).toBe(false);
+    noViewer.setProgramLocked(true);
+    expect(noViewer.startLiveRun()).toBe(false);
+
+    // Rotary axes -> unavailable
+    const {player} = makeHarness();
+    const rotary = buildModel('G21 G90\nG0 Z5\nG1 Z-1 A90 F300\nM30\n', ORIGIN);
+    player.load(rotary, STOCK);
+    expect(player.getState().available).toBe(false);
+
+    // Stock with top > 0 and cut at Z+5 (no cuts below Z0, but below stock.top) -> available ([R54])
+    const highStock: StockBox = {x0: 0, y0: 0, x1: 40, y1: 20, top: 10, bottom: 0};
+    const highCut = buildModel('G21 G90\n(TOOL T1 TYPE=FLAT D=6)\nG0 Z15\nG0 X5 Y5\nG1 Z5 F300\nG1 X25 Y5 F600\nM30\n', ORIGIN);
+    player.load(highCut, highStock);
+    expect(player.getState().available).toBe(true);
+  });
+
+  test('[R157] syncLiveRun covers CW arcs, helical arcs, long-buffer SD catch-up, tool boundary guard, and idempotent startLiveRun', () => {
+    const {player} = makeHarness();
+
+    // Start live run fails when not locked
+    const cwHelixGcode = [
+      '(STOCK L=40 W=40 H=15)',
+      'G21 G90',
+      '(TOOL T1 TYPE=FLAT D=6)',
+      'G0 Z5',
+      'G0 X10 Y0',
+      'G1 Z-1 F300',
+      'G2 X10 Y0 Z-5 I-10 J0 F600', // full-turn CW helix
+      'G2 X0 Y-10 I-10 J0 F600',    // 90 deg CW arc
+      'G1 X0 Y-10 F600',            // zero-length linear move
+      'G0 Z5',
+      'M30',
+    ].join('\n');
+    const stock: StockBox = {x0: -20, x1: 20, y0: -20, y1: 20, top: 0, bottom: -15};
+    const model = buildModel(cwHelixGcode, new Coordinate(0, 0, 5));
+    player.load(model, stock);
+    expect(player.startLiveRun()).toBe(false);
+    player.syncLiveRun(50, {x: 10, y: 0, z: -1}); // no-op before startLiveRun
+
+    player.setProgramLocked(true);
+    expect(player.startLiveRun()).toBe(true);
+    expect(player.startLiveRun()).toBe(true); // idempotent
+
+    // Match partway down the CW helix (Z = -3 -> halfway, at (-10, 0))
+    player.syncLiveRun(80, {x: -10, y: 0, z: -3});
+    expect(player.getState().currentTimeSec).toBeGreaterThan(0);
+
+    // Match CW 90° arc (slightly before start angle, then midpoint)
+    player.syncLiveRun(95, {x: 10, y: 0.05, z: -5});
+    player.syncLiveRun(95, {x: 7.07, y: -7.07, z: -5});
+    player.syncLiveRun(100, {x: 0, y: -10, z: -5});
+
+    // Long program (> 40 moves) to exercise catch-up window (> LIVE_LOOKAHEAD_MOVES) and SD buffer lag fallback
+    const lines = ['(STOCK L=120 W=40 H=10)', 'G21 G90', '(TOOL T1 TYPE=FLAT D=4)', 'T1 M6', 'G0 Z5', 'G0 X0 Y5', 'G1 Z-2 F300'];
+    for (let i = 1; i <= 45; i++) {
+      lines.push(`G1 X${i * 2} Y5 F600`);
+    }
+    lines.push('(TOOL T2 TYPE=FLAT D=4)', 'T2 M6');
+    for (let i = 1; i <= 40; i++) {
+      lines.push(`G1 X${i * 2} Y15 F600`);
+    }
+    lines.push('G0 Z5', 'M30');
+    const longModel = buildModel(lines.join('\n'), ORIGIN);
+    const longStock: StockBox = {x0: -5, x1: 115, y0: -5, y1: 35, top: 0, bottom: -10};
+    player.setProgramLocked(false);
+    player.load(longModel, longStock);
+    player.setProgramLocked(true);
+    player.startLiveRun();
+
+    // Match 38 moves ahead via catch-up tolerance window
+    player.syncLiveRun(60, {x: 76, y: 5, z: -2}, {activeToolNumber: 1});
+    expect(player.simulator!.moveIndex).toBeGreaterThanOrEqual(35);
+
+    // Now simulate SD buffer far ahead with unmatched pos and T1 active -> conservative catch-up stops before T2 moves!
+    const t2Start = longModel.moves.findIndex(m => m.tool.number == 2);
+    player.setProgramLocked(false);
+    player.load(longModel, longStock);
+    player.setProgramLocked(true);
+    player.startLiveRun();
+    player.syncLiveRun(95, {x: -50, y: -50, z: 20}, {activeToolNumber: 1});
+    expect(player.simulator!.moveIndex).toBeGreaterThan(0);
+    expect(player.simulator!.moveIndex).toBeLessThan(t2Start);
+  });
+});

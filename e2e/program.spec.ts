@@ -126,7 +126,7 @@ test.describe('running a program', () => {
     await expect(ui.locator('#messages-drawer-log')).toContainText('Error 20');
   });
 
-  test('[F3] [U71] [R156] [R157] [E89] [E91] [I1] live simulation playback bar plays, skips ops, resets, and hides on Run', async ({ui, sim}) => {
+  test('[F3] [U71] [R156] [R157] [E89] [E91] [I1] live simulation playback bar plays, skips ops, resets, and locks controls on Run', async ({ui, sim}) => {
     const multiOp = `(STOCK L=60 W=30 H=15)
 G21 G90 G94
 (TOOL T1 TYPE=FLAT D=6)
@@ -150,7 +150,9 @@ M30
     await openProgram(ui, 'two_ops.nc');
 
     const bar = ui.locator('#sim-bar');
+    const controls = ui.locator('#sim-controls');
     await expect(bar).toBeVisible();
+    await expect(controls).toBeVisible();
     await expect(ui.locator('#sim-info')).toContainText('1/2 Rough');
     await expect(ui.locator('#sim-speed')).toHaveText('10\u00d7');
     await expect(ui.locator('#sim-reset')).toBeDisabled();
@@ -175,10 +177,26 @@ M30
     await expect(ui.locator('#sim-reset')).toBeDisabled();
     await expect(ui.locator('#sim-play')).toHaveAttribute('title', 'Play simulation');
 
-    // Starting the machine immediately stops dry-run simulation and hides #sim-bar
+    // Wait for cutting loads to be ready ([R167])
+    await expect(ui.locator('#load-hot-spots')).toBeVisible();
+
+    // Starting the machine stops dry-run playback, hides #sim-controls, and keeps #load-chart read-only ([R157], [E91])
     await ui.locator('#sim-play').click();
     await startProgram(ui);
     await expect(ui.locator('#btn-start')).toHaveText('Pause');
-    await expect(bar).toBeHidden();
+    await expect(controls).toBeHidden();
+    await expect(bar).toBeVisible();
+    await expect(ui.locator('#load-chart')).toBeVisible();
+    await expect(ui.locator('#load-chart-canvas')).toHaveCSS('pointer-events', 'none');
+
+    // Returning to Idle restores #sim-controls and interactive #load-chart ([E91])
+    await sim.set({speed: 100});
+    await sim.waitFor(s => {
+      expect(s.job).toBeNull();
+      expect(s.state).toBe('Idle');
+    }, 20_000);
+    await expect(controls).toBeVisible();
+    await expect(ui.locator('#sim-reset')).toBeDisabled();
+    await expect(ui.locator('#load-chart-canvas')).not.toHaveCSS('pointer-events', 'none');
   });
 });

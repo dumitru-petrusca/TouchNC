@@ -390,4 +390,160 @@ describe('DexelSimulator [R155]', () => {
     }
     expect(sim.remainingVolume()).toBeCloseTo(1000, 3);
   });
+
+  test('[R155] carves sloped moves with flat, ball, bull, V-bit (shallow & steep), and tapered ball/bull tools, plus plunges and sloped normals', () => {
+    const empty = buildModel('G21 G90\nG0 Z5\n', ORIGIN);
+    const stock: StockBox = {x0: -15, y0: -15, x1: 15, y1: 15, top: 0, bottom: -15};
+
+    // Sloped flat move + plunge with fluteLength
+    const flatSim = new DexelSimulator(empty, stock, {cellSize: 0.5});
+    flatSim.carveSegment(-5, 0, -1, 5, 0, -5, flatTool(6));
+    expect(flatSim.columnIntervalsAt(-4, 0)[0][1]).toBeLessThan(-1);
+    expect(flatSim.columnIntervalsAt(4, 0)[0][1]).toBeCloseTo(-5, 1);
+    // Vertical plunge (L2 == 0) with ball tool
+    flatSim.carveSegment(0, 8, 0, 0, 8, -4, {diameter: 6, shape: 'ball', angle: 90, source: 'comment'});
+    expect(flatSim.columnIntervalsAt(0, 8)[0][1]).toBeCloseTo(-4, 1);
+    // Sloped ball move -> produces sloped top normals
+    const ballSim = new DexelSimulator(empty, stock, {cellSize: 0.5});
+    ballSim.carveSegment(-6, 0, -1, 6, 0, -6, {diameter: 6, shape: 'ball', angle: 90, source: 'comment'});
+    const tiles = ballSim.flushDirtyTiles();
+    let tiltedTopNormals = 0;
+    for (const tile of tiles) {
+      for (let i = 0; i < tile.normals.length; i += 3) {
+        if (tile.normals[i + 2] > 0.1 && tile.normals[i + 2] < 0.99) tiltedTopNormals++;
+      }
+    }
+    expect(tiltedTopNormals).toBeGreaterThan(0);
+
+    // Sloped bull move + tapered bull & tapered ball tools
+    const bullSim = new DexelSimulator(empty, stock, {cellSize: 0.5});
+    bullSim.carveSegment(-5, 0, -1, 5, 0, -4, {diameter: 6, shape: 'bull', angle: 90, cornerRadius: 1.5, source: 'comment'});
+    expect(bullSim.columnIntervalsAt(0, 0)[0][1]).toBeLessThan(-2);
+
+    const taperBallSim = new DexelSimulator(empty, stock, {cellSize: 0.5});
+    taperBallSim.carveSegment(-4, 0, -5, 4, 0, -5, {diameter: 4, shape: 'ball', angle: 90, fluteLength: 8, taper: 12, source: 'comment'});
+    expect(taperBallSim.columnIntervalsAt(0, 0)[0][1]).toBeCloseTo(-5, 1);
+
+    const taperBullSim = new DexelSimulator(empty, stock, {cellSize: 0.5});
+    taperBullSim.carveSegment(-4, 0, -5, 4, 0, -5, {diameter: 4, shape: 'bull', angle: 90, cornerRadius: 1, fluteLength: 8, taper: 12, source: 'comment'});
+    expect(taperBullSim.columnIntervalsAt(0, 0)[0][1]).toBeCloseTo(-5, 1);
+
+    // Sloped V-bit: shallow slope (|r| < 1) and steep slope (|r| >= 1, both ascending and descending)
+    const vSim = new DexelSimulator(empty, stock, {cellSize: 0.5});
+    vSim.carveSegment(-5, -4, -1, 5, -4, -3, {diameter: 6, shape: 'v', angle: 90, source: 'comment'});
+    vSim.carveSegment(-2, 4, -1, 0, 4, -7, {diameter: 6, shape: 'v', angle: 90, source: 'comment'});
+    vSim.carveSegment(0, 4, -7, 2, 4, -1, {diameter: 6, shape: 'v', angle: 90, source: 'comment'});
+    expect(vSim.columnIntervalsAt(0, -4)[0][1]).toBeLessThan(-1.5);
+    expect(vSim.columnIntervalsAt(0, 4)[0][1]).toBeLessThan(-5);
+  });
+
+  test('[R155] multi-interval column splits, bottom trims, full clear, startTop heightmap, and odd-parity startMesh', () => {
+    const empty = buildModel('G21 G90\nG0 Z5\n', ORIGIN);
+
+    // 1. startTop / startBottom in-process heightmap (with a zero-thickness region masked out)
+    const hmStock: StockBox = {
+      x0: 0, y0: 0, x1: 10, y1: 10, top: 0, bottom: -10,
+      startTop: {x0: 0, y0: 0, cell: 5, nx: 2, ny: 2, z: new Float32Array([-10, -2, -2, 0])},
+      startBottom: {x0: 0, y0: 0, cell: 5, nx: 2, ny: 2, z: new Float32Array([-10, -10, -10, -8])},
+    };
+    const hmSim = new DexelSimulator(empty, hmStock, {cellSize: 1});
+    expect(hmSim.columnIntervalsAt(0.5, 0.5)).toEqual([]); // hi <= lo -> masked out
+    expect(hmSim.columnIntervalsAt(5.5, 5.5)[0]).toEqual([-8, 0]);
+
+    // 2. Single-column full clear, bottom trim, double split (3 intervals), and clearing all multi-intervals
+    const stock: StockBox = {x0: 0, y0: 0, x1: 20, y1: 20, top: 0, bottom: -20};
+    const sim = new DexelSimulator(empty, stock, {cellSize: 1});
+    // Trim from bottom at (4, 4): Z-20..Z-16 with FL=4
+    sim.carveSegment(4, 4, -20, 4, 4, -20, flatTool(4, {fluteLength: 4}));
+    expect(sim.columnIntervalsAt(4.5, 4.5)).toEqual([[-16, 0]]);
+    // Clear entire column at (15, 15)
+    sim.carveSegment(15, 15, -20, 15, 15, -20, flatTool(4));
+    expect(sim.columnIntervalsAt(15.5, 15.5)).toEqual([]);
+    // Split into 2 intervals at (10, 10): remove [-12, -10]
+    sim.carveSegment(10, 10, -12, 10, 10, -12, flatTool(4, {fluteLength: 2}));
+    expect(sim.columnIntervalsAt(10.5, 10.5)).toEqual([[-20, -12], [-10, 0]]);
+    // Non-overlapping cut on multi-interval column (inside gap [-11.5, -10.5]) -> no change
+    sim.carveSegment(10, 10, -11.5, 10, 10, -11.5, flatTool(4, {fluteLength: 1}));
+    expect(sim.columnIntervalsAt(10.5, 10.5)).toEqual([[-20, -12], [-10, 0]]);
+    // Split upper interval further -> 3 intervals: remove [-6, -4]
+    sim.carveSegment(10, 10, -6, 10, 10, -6, flatTool(4, {fluteLength: 2}));
+    expect(sim.columnIntervalsAt(10.5, 10.5)).toEqual([[-20, -12], [-10, -6], [-4, 0]]);
+    // Flush tiles with multi-interval columns adjacent to single-interval & multi-interval neighbors
+    const tiles = sim.flushDirtyTiles();
+    expect(tiles.length).toBeGreaterThan(0);
+    // Clear entire multi-interval column -> empty
+    sim.carveSegment(10, 10, -20, 10, 10, -20, flatTool(4));
+    expect(sim.columnIntervalsAt(10.5, 10.5)).toEqual([]);
+
+    // 3. startMesh with 3 intersections (odd parity fallback) + degenerate/out-of-bounds triangles + touching intervals
+    const oddVert = new Float32Array([
+      // Degenerate zero-area triangle in XY
+      0, 0, 0, 0, 0, -5, 0, 0, -10,
+      // Out-of-bounds triangle
+      50, 50, 0, 60, 50, 0, 50, 60, 0,
+      // Bottom (-Z, det < 0) at z = -10
+      0, 0, -10, 0, 10, -10, 10, 10, -10, 10, 0, -10,
+      // Top (+Z, det > 0) at z = 0
+      0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0,
+      // Stray extra (+Z) plane at z = -5 (creating 3 hits -> odd parity branch!)
+      0, 0, -5, 10, 0, -5, 10, 10, -5, 0, 10, -5,
+    ]);
+    const oddTri = new Uint32Array([
+      0, 1, 2,
+      3, 4, 5,
+      6, 7, 8, 6, 8, 9,
+      10, 11, 12, 10, 12, 13,
+      14, 15, 16, 14, 16, 17,
+    ]);
+    const oddStock: StockBox = {x0: 0, y0: 0, x1: 10, y1: 10, top: 0, bottom: -10, startMesh: {vert: oddVert, tri: oddTri}};
+    const oddSim = new DexelSimulator(empty, oddStock, {cellSize: 2});
+    expect(oddSim.columnIntervalsAt(5, 5)).toEqual([[-10, -5]]);
+  });
+
+  test('[R155] cursor edge cases: empty model, zero-duration moves, advanceToMoveFraction, stepToMove, opEndTimeSec, out-of-bounds column', () => {
+    const emptyModel = buildModel('G21 G90\n', ORIGIN);
+    const stock: StockBox = {x0: 0, y0: 0, x1: 20, y1: 20, top: 0, bottom: -10};
+    const emptySim = new DexelSimulator(emptyModel, stock, {cellSize: 2});
+    expect(emptySim.getPose().charOffset).toBe(-1);
+    expect(emptySim.columnIntervals(-1, 0)).toEqual([]);
+    expect(emptySim.columnIntervals(999, 0)).toEqual([]);
+    expect(emptySim.opStartTimeSec(99)).toBe(0);
+    expect(emptySim.opEndTimeSec(99)).toBe(0);
+
+    // Program with zero-length move + two ops
+    const gcode = [
+      'G21 G90',
+      '(TOOL T1 TYPE=FLAT D=4)',
+      '(OP A)',
+      'G0 X5 Y5 Z5',
+      'G1 Z-2 F300',
+      'G1 X5 Y5 F300',   // zero-duration move
+      'G1 X15 Y5 F600',
+      '(OP B)',
+      'G1 X15 Y15 F600',
+      'M30',
+    ].join('\n');
+    const model = buildModel(gcode, ORIGIN);
+    const sim = new DexelSimulator(model, stock, {cellSize: 1});
+    expect(sim.opEndTimeSec(0)).toBeGreaterThan(0);
+    expect(sim.opEndTimeSec(1)).toBeCloseTo(sim.totalTimeSec, 6);
+
+    // advanceToMoveFraction forward, partial, monotonic no-op backward, and past end
+    sim.advanceToMoveFraction(2, 0.5);
+    expect(sim.moveIndex).toBe(2);
+    expect(sim.moveT).toBeCloseTo(0.5, 6);
+    const poseBefore = sim.getPose();
+    sim.advanceToMoveFraction(1, 0.5); // backward -> no-op
+    expect(sim.moveIndex).toBe(poseBefore.moveIndex);
+    sim.advanceToMoveFraction(model.moves.length, 0);
+    expect(sim.moveIndex).toBe(model.moves.length);
+
+    // stepToMove back to same move with moveT > 0
+    sim.reset();
+    sim.stepToTime(sim.totalTimeSec * 0.5);
+    const curM = sim.moveIndex;
+    sim.stepToMove(curM);
+    expect(sim.moveIndex).toBe(curM);
+    expect(sim.moveT).toBe(0);
+  });
 });

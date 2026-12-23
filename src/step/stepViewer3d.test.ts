@@ -540,4 +540,168 @@ describe('StepViewer3D (stepViewer3d.ts)', () => {
 
     viewer.dispose();
   });
+
+  test('[R97] [R101] [R123] [R170] [R185] covers reservedBottom, capturePngBase64/captureSimulatedStockPng, round/tube stock, axis sprites, origin refs, and pointer/dblclick events', async () => {
+    const occt = await occtImportJs();
+    const bytes = new Uint8Array(fs.readFileSync(path.join(__dirname, 'testdata', 'cube-10x10.stp')));
+    const model = buildStepModel(occt.ReadStepFile(bytes, {linearUnit: 'millimeter'}), 'cube-10x10.stp', 'local');
+    // Also exercise colored faces and missing normals in buildPartVisual
+    model.faces[0].color = [1, 0, 0];
+    model.parts[0].normals = undefined;
+
+    const {defaultSetup, defaultStock, evaluateSetup} = require('../cam/camSetup');
+    const {buildModel} = require('../toolpath/gcodeModel');
+    const {Coordinate} = require('../events/eventbus');
+
+    // Mock 2D canvas context so makeAxisLabelSprite builds real sprites and clearSetupOverlay disposes textures
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = jest.fn(() => ({
+      font: '', textAlign: '', textBaseline: '', lineWidth: 0, lineJoin: '', strokeStyle: '', fillStyle: '',
+      strokeText: jest.fn(), fillText: jest.fn(),
+    })) as any;
+
+    try {
+      const container = document.createElement('div');
+      const onSel = jest.fn();
+      const viewer = new StepViewer3D(container, onSel);
+      viewer.canvas.getBoundingClientRect = () => ({left: 0, top: 0, width: 400, height: 400, right: 400, bottom: 400, x: 0, y: 0, toJSON: () => ({})}) as DOMRect;
+      viewer.canvas.toDataURL = () => 'data:image/png;base64,SNAP';
+
+      // No-model selections and left view
+      expect(viewer.selectFaces([1])).toEqual([]);
+      expect(viewer.selectEdges([1])).toEqual([]);
+      expect(viewer.getSelection()).toEqual({faces: [], edges: []});
+      viewer.setView('left');
+      expect(viewer.capturePngBase64()).toBe('SNAP');
+
+      // reservedBottom getter/setter (same value is no-op)
+      expect(viewer.reservedBottom).toBe(0);
+      viewer.reservedBottom = 100;
+      expect(viewer.reservedBottom).toBe(100);
+      viewer.reservedBottom = 100;
+      viewer.reservedBottom = 0;
+
+      // setModel + keepView
+      viewer.setModel(model);
+      viewer.setView('top');
+      const camPos = (viewer as any).camera.position.toArray();
+      viewer.setModel(model, {keepView: true});
+      expect((viewer as any).camera.position.toArray()).toEqual(camPos);
+
+      // Round cylinder stock and hollow tube stock + axis label sprites
+      const evCyl = evaluateSetup(defaultSetup(), model, {...defaultStock(), shape: 'cylinder', diameterMm: 20, heightMm: 12});
+      viewer.setSetupOverlay(evCyl);
+      expect((viewer as any).scene.getObjectByName('axis-label-x')).toBeDefined();
+
+      const evTube = evaluateSetup(defaultSetup(), model, {...defaultStock(), shape: 'tube', diameterMm: 24, innerDiameterMm: 10, heightMm: 12});
+      viewer.setSetupOverlay(evTube);
+      expect((viewer as any).setupStockGroup).toBeDefined();
+
+      // setOriginRefOverlay with faces, edges, and touch points, then clear
+      viewer.setOriginRefOverlay({faceIds: [1], edgeIds: [1], points: [[0, 0, 0], [5, 5, 5]]});
+      expect((viewer as any).originRefGroup.children.length).toBeGreaterThanOrEqual(3);
+      viewer.setOriginRefOverlay(undefined);
+      expect((viewer as any).originRefGroup.children).toHaveLength(0);
+
+      // capturePngBase64 for 'fit' and 'selection'
+      viewer.selectFace(4);
+      expect(viewer.capturePngBase64('fit')).toBe('SNAP');
+      expect(viewer.capturePngBase64('selection')).toBe('SNAP');
+
+      // captureSimulatedStockPng renders offscreen without mutating visibility or camera
+      const gcodeModel = buildModel('(TOOL T1 TYPE=FLAT D=3)\nG21 G90\nG0 Z5\nG1 Z-2 F200\nG1 X5 Y0 F500\n', new Coordinate(0, 0, 5));
+      const stockMesh = {
+        positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]),
+        colors: new Float32Array([0.8, 0.7, 0.5, 0.8, 0.7, 0.5, 0.8, 0.7, 0.5]),
+        normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+        index: new Uint32Array([0, 1, 2]),
+        legend: [], volume: 100, removedVolume: 10, levels: 1, warnings: [], millis: 1,
+      };
+      expect(viewer.captureSimulatedStockPng({evalSetup: evCyl, stockMesh, gcodeModel, showPaths: true}, 'iso')).toBe('SNAP');
+      expect((viewer as any).modelGroup.visible).toBe(true);
+      // Error inside toDataURL returns undefined safely
+      viewer.canvas.toDataURL = () => { throw new Error('tainted'); };
+      expect(viewer.captureSimulatedStockPng({evalSetup: evCyl, stockMesh}, 'top')).toBeUndefined();
+
+      // Pointer & double-click DOM events
+      const origRaf = globalThis.requestAnimationFrame;
+      globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => { cb(0); return 1; };
+      try {
+        viewer.setView('top');
+        // pointermove queues hover -> highlights Edge #10
+        viewer.canvas.dispatchEvent(new MouseEvent('pointermove', {clientX: 371, clientY: 200, buttons: 0}));
+        expect(viewer.getHoveredEdgeId()).toBe(10);
+        // pointermove with mouse button held (orbiting) clears hover
+        viewer.canvas.dispatchEvent(new MouseEvent('pointermove', {clientX: 371, clientY: 200, buttons: 1}));
+        expect(viewer.getHoveredEdgeId()).toBeUndefined();
+        // pointerleave clears hover
+        viewer.canvas.dispatchEvent(new MouseEvent('pointermove', {clientX: 371, clientY: 200, buttons: 0}));
+        viewer.canvas.dispatchEvent(new MouseEvent('pointerleave'));
+        expect(viewer.getHoveredEdgeId()).toBeUndefined();
+
+        // Hiding a part clears hover on its edges; invalid index is ignored
+        viewer.updateHover(371, 200);
+        expect(viewer.getHoveredEdgeId()).toBe(10);
+        viewer.setPartVisible(0, false);
+        expect(viewer.getHoveredEdgeId()).toBeUndefined();
+        viewer.setPartVisible(99, false);
+        viewer.setPartVisible(0, true);
+
+        // pointerdown (right click ignored) + short left click selects face + drag ignored
+        viewer.canvas.dispatchEvent(new MouseEvent('pointerdown', {button: 2, clientX: 200, clientY: 200}));
+        viewer.canvas.dispatchEvent(new MouseEvent('pointerdown', {button: 0, clientX: 200, clientY: 200}));
+        viewer.canvas.dispatchEvent(new MouseEvent('pointerup', {button: 0, clientX: 200, clientY: 200}));
+        expect(viewer.getSelectedFaceIds()).toEqual([4]);
+        // Shift+click toggles face off
+        viewer.pickAt(200, 200, true);
+        expect(viewer.getSelectedFaceIds()).toEqual([]);
+        // Click background clears selection
+        viewer.selectFace(4);
+        viewer.pickAt(5, 5, false);
+        expect(viewer.getSelectedFaceIds()).toEqual([]);
+        // Drag > TAP_THRESHOLD_PX does not pick
+        viewer.canvas.dispatchEvent(new MouseEvent('pointerdown', {button: 0, clientX: 200, clientY: 200}));
+        viewer.canvas.dispatchEvent(new MouseEvent('pointerup', {button: 0, clientX: 220, clientY: 220}));
+        expect(viewer.getSelectedFaceIds()).toEqual([]);
+
+        // Double-click traces contour; Shift+pickContourAt unions; miss returns []
+        viewer.canvas.dispatchEvent(new MouseEvent('dblclick', {clientX: 371, clientY: 200}));
+        expect(viewer.getSelectedEdgeIds().length).toBe(4);
+        expect(viewer.pickContourAt(371, 200, true).length).toBe(4);
+        expect(viewer.pickContourAt(200, 200, false)).toEqual([]);
+      } finally {
+        globalThis.requestAnimationFrame = origRaf;
+      }
+
+      // Live stock: re-activating disposes old tiles; updating tile with empty data clears it; backward setProgress restores color
+      viewer.setSimulatedStock({evalSetup: evCyl, stockMesh, gcodeModel, showPaths: true});
+      viewer.setLiveStockActive(true, 1);
+      viewer.updateLiveStockTile({
+        tileIndex: 0,
+        positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+        normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+        colors: new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1]),
+        index: new Uint32Array([0, 1, 2]),
+      });
+      // Replace existing tile with empty tile
+      viewer.updateLiveStockTile({
+        tileIndex: 0,
+        positions: new Float32Array(0), normals: new Float32Array(0), colors: new Float32Array(0), index: new Uint32Array(0),
+      });
+      // Re-activate live stock while already active
+      viewer.setLiveStockActive(true, 1);
+      // Forward then backward setProgress
+      viewer.setProgress(1000);
+      viewer.setProgress(0);
+      // pickAt / pickContourAt ignored while simActive
+      expect(viewer.pickContourAt(371, 200)).toEqual([]);
+      viewer.pickAt(200, 200);
+      // sceneBox works while simActive
+      viewer.fit();
+
+      viewer.dispose();
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+    }
+  });
 });
