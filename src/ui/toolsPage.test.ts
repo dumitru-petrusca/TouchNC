@@ -687,7 +687,6 @@ describe('Tools page', () => {
       (dlg.querySelector('#tool-holder-seg-pills button[data-seg-pill="1"]') as HTMLButtonElement).click();
       expect(dlg.querySelector('#tool-holder-seg-pills button[data-seg-pill="1"]')?.getAttribute('aria-pressed')).toBe('true');
       expect(val('#tool-holder-seg-at')).toBe('31');
-      expect(dlg.querySelector('#tool-holder-seg-length')!.textContent).toBe('6 mm long');
       expect(dlg.querySelector('#tool-holder-preview svg polygon[data-segment="2"]')?.getAttribute('data-selected')).toBe('true');
 
       // Duplicate splits CAT40 cleanly into 4 body segments + cat40=true; edit fields live & add/remove segments

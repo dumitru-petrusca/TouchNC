@@ -178,7 +178,7 @@
 - [R290] Holder segment editor: [U89] lists body segments flange-down (pill `1` under the flange,
   or at the holder top with `None`; the last pill is the nose; the preview highlights the selected
   one) with `Bottom (from flange)` (flange face to bottom end, active units; `Bottom (from top)` with flange `None`), `Top Ø` (flange end), `Bottom Ø`,
-  `Finish` and a muted `<length> long` hint. Changing one `Bottom (from flange)` keeps all
+  `Finish` (no length hint). Changing one `Bottom (from flange)` keeps all
   other distances (only it and the segment below change length); storage stays [R258].
   Overlap: a value that overruns neighbours absorbs them: moved down, every segment below whose
   bottom is not deeper than the new value is removed and the next remaining segment keeps its

@@ -179,7 +179,6 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect(segPills()).toHaveLength(2);
     expect(segPills().map(p => p.title)).toEqual(['Segment 1 (below the flange)', 'Segment 2 (nose)']);
     expect(fieldValue('#tool-holder-seg-at')).toBe('25');
-    expect(dlg().querySelector('#tool-holder-seg-length')!.textContent).toBe('25 mm long');
 
     // [E267] [R291] + Add appends a 10 mm segment below the nose (continuing its Ø25) and selects it
     (dlg().querySelector('#tool-holder-add-segment') as HTMLButtonElement).click();
@@ -200,7 +199,6 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect(errorBanner().textContent).toBe('');
     expect(dlg().querySelector('#tool-holder-seg-at')).toBe(atBtn);  // updated in place
     expect(fieldValue('#tool-holder-seg-at')).toBe('67.5');
-    expect(dlg().querySelector('#tool-holder-seg-length')!.textContent).toBe('22.5 mm long');
 
     segPills()[1].click();
     commitField('#tool-holder-seg-at', '30');
@@ -311,7 +309,6 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect(segPills()).toHaveLength(2);
     expect(segPills()[0].classList.contains('btnOn')).toBe(true);
     expect(fieldValue('#tool-holder-seg-at')).toBe('50');
-    expect(dlg().querySelector('#tool-holder-seg-length')!.textContent).toBe('50 mm long');
 
     // Past the last segment: it becomes the nose and the holder gets longer
     commitField('#tool-holder-seg-at', '70');

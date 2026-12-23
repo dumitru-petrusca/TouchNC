@@ -1052,9 +1052,6 @@ class ToolHolderDialog {
       const idx = this.selectedSegIdx;
       const seg = draft.body[idx];
       const faceName = draft.flange ? 'flange face' : 'holder top';
-      const lengthHint = () =>
-        `${formatCompactDim(roundMm(seg.bottomAtMm - (idx > 0 ? draft.body[idx - 1].bottomAtMm : 0)))} long`;
-      const hintEl = panel('tool-holder-seg-length', segHintClass, lengthHint());
       const numField = (id: string, label: string, title: string, get: () => number,
           commit: (raw: string) => boolean) => {
         const btn = numFieldButton({
@@ -1074,7 +1071,6 @@ class ToolHolderDialog {
             if (trimmed == formatInputNum(get()) || !commit(trimmed)) return;
             // Update in place so the controls stay mounted during live edits.
             btn.querySelector('.' + numFieldInlineValueClass.name)!.textContent = formatInputNum(get());
-            hintEl.textContent = lengthHint();
             this.errorMsg = '';
             this.renderList();
             this.updateLivePreviewAndError();
@@ -1088,7 +1084,6 @@ class ToolHolderDialog {
           numField('tool-holder-seg-at', draft.flange ? 'Bottom (from flange)' : 'Bottom (from top)',
               `Distance from the ${faceName} to this segment's bottom end`,
               () => seg.bottomAtMm, raw => this.commitBottomAt(idx, raw)),
-          hintEl,
           // Top Ø (nearer the flange face) first, matching the flange-down reading order ([R290])
           numField('tool-holder-seg-top', 'Top \u00d8', `Diameter at the end nearer the ${faceName}`,
               () => seg.topDiaMm, raw => this.commitDiameter(idx, 'topDiaMm', raw)),
@@ -1511,16 +1506,6 @@ cssClass("toolHoldersActionPair .btn", css`
   font-size: var(--text-small);
   font-weight: 600;
   white-space: nowrap;
-`)
-
-const segHintClass = cssClass("toolHoldersSegHint", css`
-  margin: -2px 12px 0;
-  color: var(--muted);
-  font-size: var(--text-xs);
-  text-align: right;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 `)
 
 const segPillsClass = cssClass("toolHoldersSegPills", css`
