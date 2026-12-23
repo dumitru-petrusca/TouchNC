@@ -7,8 +7,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {buildStepModel, OcctResult, StepModel} from '../step/stepModel';
 import {
-  applyCamWriteAction, buildCamContextSummary, CAM_TOOL_DECLARATIONS, CamAgentContext, describeCamToolUsage,
-  executeCamTool, executeEditModel, prepareCamWriteTool, toolTypeFromName,
+  applyCamWriteAction, buildCamContextSummary, CAM_TOOL_DECLARATIONS, CamAgentContext, describeCamToolActivity,
+  describeCamToolUsage, executeCamTool, executeEditModel, prepareCamWriteTool, toolTypeFromName,
 } from './camTools';
 import {ModelEdit, withEdit, withoutEdit} from '../step/modelEdits';
 import {sendCommandAndGetStatus} from '../http/http';
@@ -647,5 +647,310 @@ describe('CAM agent model edit tools (camTools.ts)', () => {
     // Clearing via sibling half #10 removes canonical #9
     const cleared = await executeEditModel({faceId: 10, clear: true}, ctx);
     expect(cleared.data).toMatchObject({status: 'removed', edits: []});
+
+    // Edge cases: missing setModelEdit, non-boolean clear, and planar move offsetMm
+    const {ctx: noEditCtx} = makeCtx(plateModel);
+    expect((await executeEditModel({faceId: 1, offsetMm: 0.5}, noEditCtx)).data.error).toMatch(/not available/i);
+    expect((await executeEditModel({faceId: 1, clear: 'yes'}, ctx)).data.error).toBe('clear must be true.');
+
+    const plateCtx = editCtx(plateModel);
+    const topFace = plateModel.faces.find(f => f.surfaceType == 'planar' && f.normal && f.normal[2] > 0.9 && f.area > 500)!;
+    const moved = await executeEditModel({faceId: topFace.id, offsetMm: 0.5}, plateCtx);
+    expect(moved.isError).toBeUndefined();
+    expect(moved.data).toMatchObject({status: 'applied', edits: [{faceId: topFace.id, kind: 'move', offsetMm: 0.5, applied: true}]});
+  });
+});
+
+describe('CAM tool filters, context summary, usage labels, and edge cases (camTools.ts)', () => {
+  beforeEach(() => {
+    sendMock.mockClear();
+    currentState.name = 'Idle';
+    currentModal.units = 'G21';
+    currentModal.tool = 1;
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    currentModal.units = 'G21';
+    currentState.name = 'Idle';
+  });
+
+  test('[R101] [R102] list_faces, get_face_details, list_edges, get_edge_details, measure_distance filters and validation', () => {
+    const {ctx} = makeCtx(roundedModel);
+
+    // list_faces with all filters + truncation
+    const filteredFaces = executeCamTool('list_faces', {
+      partIndex: 0, minZ: -1, maxZ: 11, minArea: 1, maxArea: 1000, limit: 2,
+    }, ctx);
+    expect(filteredFaces.isError).toBeFalsy();
+    expect(filteredFaces.data.truncated).toBe(true);
+    expect(filteredFaces.data.faces as any[]).toHaveLength(2);
+
+    // get_face_details errors
+    expect(executeCamTool('get_face_details', {faceIds: [1]}, makeCtx(undefined).ctx).isError).toBe(true);
+    expect(executeCamTool('get_face_details', {faceIds: []}, ctx).isError).toBe(true);
+    expect(executeCamTool('get_face_details', {faceIds: ['not-int']}, ctx).isError).toBe(true);
+    expect(executeCamTool('get_face_details', {faceIds: [999]}, ctx).isError).toBe(true);
+
+    // list_edges with all filters + truncation
+    expect(executeCamTool('list_edges', {}, makeCtx(undefined).ctx).isError).toBe(true);
+    const filteredEdges = executeCamTool('list_edges', {
+      partIndex: 0, kind: 'circular', closed: false, faceId: 3,
+      minLength: 1, maxLength: 100, minRadius: 1, maxRadius: 20, limit: 1,
+    }, ctx);
+    expect(filteredEdges.isError).toBeFalsy();
+    expect(filteredEdges.data.totalMatching).toBe(2);
+    expect(filteredEdges.data.truncated).toBe(true);
+
+    const zEdges = executeCamTool('list_edges', {zLevel: 10}, ctx);
+    expect(zEdges.isError).toBeFalsy();
+    expect(zEdges.data.totalMatching).toBeGreaterThan(0);
+
+    // get_edge_details straight edge (direction + bounds) and errors
+    const straightEdge = roundedModel.edges.find(e => e.kind == 'straight')!;
+    const straightDetail = executeCamTool('get_edge_details', {edgeIds: [straightEdge.id]}, ctx);
+    expect((straightDetail.data.edges as any[])[0]).toMatchObject({kind: 'straight', directionAxis: expect.any(String), bounds: expect.any(Object)});
+    expect(executeCamTool('get_edge_details', {edgeIds: [1]}, makeCtx(undefined).ctx).isError).toBe(true);
+    expect(executeCamTool('get_edge_details', {edgeIds: []}, ctx).isError).toBe(true);
+    expect(executeCamTool('get_edge_details', {edgeIds: [999]}, ctx).isError).toBe(true);
+
+    // measure_distance: point-to-point, edge-to-point, and all validation errors
+    const ptDist = executeCamTool('measure_distance', {
+      fromKind: 'point', fromPoint: [0, 0, 0], toKind: 'point', toPoint: [3, 4, 0],
+    }, ctx);
+    expect(ptDist.isError).toBeFalsy();
+    expect(ptDist.data.minDistanceMm).toBeCloseTo(5, 3);
+    expect(ptDist.data.angleDeg).toBeUndefined();
+
+    const edgePt = executeCamTool('measure_distance', {
+      fromKind: 'edge', fromId: straightEdge.id, toKind: 'point', toPoint: [0, 0, 0],
+    }, ctx);
+    expect(edgePt.isError).toBeFalsy();
+
+    expect(executeCamTool('measure_distance', {fromKind: 'point', fromPoint: [0, 0, 0], toKind: 'point', toPoint: [1, 0, 0]}, makeCtx(undefined).ctx).isError).toBe(true);
+    expect(executeCamTool('measure_distance', {fromKind: 'bogus', toKind: 'point', toPoint: [0, 0, 0]}, ctx).isError).toBe(true);
+    expect(executeCamTool('measure_distance', {fromKind: 'face', fromId: 0, toKind: 'point', toPoint: [0, 0, 0]}, ctx).isError).toBe(true);
+    expect(executeCamTool('measure_distance', {fromKind: 'point', fromPoint: [1, 2], toKind: 'point', toPoint: [0, 0, 0]}, ctx).isError).toBe(true);
+    expect(executeCamTool('measure_distance', {fromKind: 'point', fromPoint: [0, 0, 0], toKind: 'face', toId: 999}, ctx).isError).toBe(true);
+  });
+
+  test('[R101] [R102] select_faces, select_edges, set_view, capture_viewport, update_plan_info, and misc tool branches', () => {
+    const {ctx, viewCalls} = makeCtx(roundedModel);
+    const selectSetup = jest.fn();
+    ctx.selectSetup = selectSetup;
+
+    // select_faces add/remove/invalid
+    expect(executeCamTool('select_faces', {faceIds: [1, 2], mode: 'replace'}, ctx).data.selectedFaceIds).toEqual([1, 2]);
+    expect(executeCamTool('select_faces', {faceIds: [3], mode: 'add'}, ctx).data.selectedFaceIds).toEqual([1, 2, 3]);
+    expect(executeCamTool('select_faces', {faceIds: [2], mode: 'remove'}, ctx).data.selectedFaceIds).toEqual([1, 3]);
+    expect(executeCamTool('select_faces', {faceIds: 'bad'}, ctx).isError).toBe(true);
+    expect(executeCamTool('select_faces', {faceIds: [999]}, ctx).isError).toBe(true);
+
+    // select_edges add/remove/invalid
+    expect(executeCamTool('select_edges', {edgeIds: [1, 2], mode: 'replace'}, ctx).data.selectedEdgeIds).toEqual([1, 2]);
+    expect(executeCamTool('select_edges', {edgeIds: [3], mode: 'add'}, ctx).data.selectedEdgeIds).toEqual([1, 2, 3]);
+    expect(executeCamTool('select_edges', {edgeIds: [1], mode: 'remove'}, ctx).data.selectedEdgeIds).toEqual([2, 3]);
+    expect(executeCamTool('select_edges', {edgeIds: 'bad'}, ctx).isError).toBe(true);
+
+    // set_view valid + invalid
+    const viewOk = executeCamTool('set_view', {
+      view: 'top', showEdges: false, showAxes: false, partVisibility: [{partIndex: 0, visible: false}],
+    }, ctx);
+    expect(viewOk.isError).toBeFalsy();
+    expect(viewOk.data).toMatchObject({ok: true, view: 'top', showEdges: false, showAxes: false});
+    expect(viewCalls).toHaveLength(1);
+    expect(executeCamTool('set_view', {view: 'backside'}, ctx).isError).toBe(true);
+    expect(executeCamTool('set_view', {partVisibility: [{partIndex: 0, visible: true}]}, makeCtx(undefined).ctx).isError).toBe(true);
+    expect(executeCamTool('set_view', {partVisibility: [null]}, ctx).isError).toBe(true);
+    expect(executeCamTool('set_view', {partVisibility: [{partIndex: 5, visible: true}]}, ctx).isError).toBe(true);
+
+    // capture_viewport invalid view, default current view, and unavailable snapshot
+    expect(executeCamTool('capture_viewport', {view: 'invalid'}, ctx).isError).toBe(true);
+    expect(executeCamTool('capture_viewport', {}, ctx).data.view).toBe('current');
+    ctx.captureViewport = () => undefined;
+    expect(executeCamTool('capture_viewport', {}, ctx).isError).toBe(true);
+
+    // update_plan_info, selectSetup callback on set_setup/set_origin, sync-only errors, unknown tool
+    expect(executeCamTool('update_plan_info', {name: 'Updated', material: 'Aluminum (6061)'}, ctx).isError).toBeFalsy();
+    expect(ctx.plan.name).toBe('Updated');
+    expect(executeCamTool('set_setup', {name: 'Setup 2', upAxis: '-Z'}, ctx).isError).toBeFalsy();
+    expect(selectSetup).toHaveBeenCalledWith('Setup 2');
+    expect(executeCamTool('set_origin', {setup: 'Setup 2', xy: 'front-left'}, ctx).isError).toBeFalsy();
+    expect(selectSetup).toHaveBeenLastCalledWith('Setup 2');
+    expect(executeCamTool('simulate_operations', {}, ctx).isError).toBe(true);
+    expect(executeCamTool('get_model_edits', {}, makeCtx(undefined).ctx).isError).toBe(true);
+    expect(executeCamTool('not_a_real_tool', {}, ctx).isError).toBe(true);
+
+    // suggest_feeds_speeds reading from configured tool slot and plan material
+    setTable({1: '6mm flat 3FL'});
+    tools[1].type = 'FLAT';
+    tools[1].diameterMm = 6;
+    tools[1].flutes = 3;
+    tools[1].fluteLengthMm = 18;
+    tools[1].shankDiameterMm = 6;
+    tools[1].cornerRadiusMm = 0.2;
+    tools[1].tipAngleDeg = 90;
+    tools[1].taperAngleDeg = 2;
+    tools[1].material = 'Carbide';
+    tools[1].stickoutMm = 25;
+    tools[1].holderId = 'er16';
+    const sug = executeCamTool('suggest_feeds_speeds', {toolNumber: 1, opType: 'pocket'}, ctx);
+    expect(sug.isError).toBeFalsy();
+    expect(sug.data.spindleRpm).toBeGreaterThan(0);
+
+    // get_machine_context & get_tool_table expose every structured tool param and inch mode
+    currentModal.units = 'G20';
+    currentState.wpos = [1.2345, 2.5, -3];
+    currentState.mpos = [10, 20, -5];
+    const mc = executeCamTool('get_machine_context', {}, ctx).data as any;
+    expect(mc.units).toBe('in (G20)');
+    expect(mc.wposMm).toEqual([1.235, 2.5, -3]);
+    expect(mc.configuredTools[0]).toMatchObject({
+      fluteLengthMm: 18, shankDiameterMm: 6, cornerRadiusMm: 0.2, flutes: 3,
+      tipAngleDeg: 90, taperAngleDeg: 2, material: 'Carbide', stickoutMm: 25,
+      holderId: 'er16', holderName: 'ER16',
+    });
+    const tt = executeCamTool('get_tool_table', {}, ctx).data as any;
+    expect(tt.displayUnits).toBe('in');
+    expect(tt.slots[0]).toMatchObject({
+      cornerRadiusMm: 0.2, tipAngleDeg: 90, taperAngleDeg: 2, material: 'Carbide', active: true,
+    });
+  });
+
+  test('[R101] buildCamContextSummary covers inch mode, SD/Dropbox sources, overflow selections, holding, failed edits, and review items', () => {
+    currentModal.units = 'G20';
+    const sdModel: StepModel = {...roundedModel, source: 'sd', sourcePath: '/sd/part.step'};
+    const {ctx} = makeCtx(sdModel);
+    ctx.plan = {
+      ...ctx.plan,
+      setups: [{
+        ...ctx.plan.setups[0],
+        holding: {kind: 'other', note: 'soft jaws'},
+        unresolvedRefs: ['origin face #99'],
+      }],
+    };
+    // Select >8 faces (including a missing ID) and >10 edges
+    ctx.selectFaces([1, 2, 3, 4, 5, 6, 7, 99, 100], 'replace', false);
+    ctx.selectEdges([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], 'replace', false);
+    ctx.modelEdits = {
+      edits: [{kind: 'move', faceId: 1, offsetMm: 1, face: {type: 'planar', areaMm2: 100}}],
+      failed: [{faceId: 1, reason: 'non-perpendicular'}],
+    };
+
+    const summary = buildCamContextSummary(ctx);
+    expect(summary).toContain('inches (G20)');
+    expect(summary).toContain('SD: /sd/part.step');
+    expect(summary).toContain('(+1 more)');
+    expect(summary).toContain('soft jaws');
+    expect(summary).toContain('(not applied)');
+    expect(summary).toContain('References to review');
+    expect(summary).toContain('#10 (+1 more)');
+
+    const dbxModel: StepModel = {...roundedModel, source: 'dropbox', sourcePath: undefined};
+    expect(buildCamContextSummary(makeCtx(dbxModel).ctx)).toContain('Dropbox: rounded-cube.step');
+  });
+
+  test('[R100] [R101] describeCamToolUsage and describeCamToolActivity format all 32 tools and variants', () => {
+    expect(describeCamToolUsage('get_model_summary', {})).toBe('Inspected model summary');
+    expect(describeCamToolUsage('list_faces', {})).toBe('Listed faces');
+    expect(describeCamToolUsage('list_faces', {surfaceType: 'planar', normalAxis: '+Z'})).toBe('Listed planar +Z faces');
+    expect(describeCamToolUsage('get_face_details', {faceIds: [4]})).toBe('Inspected Face #4');
+    expect(describeCamToolUsage('get_face_details', {faceIds: [1, 2]})).toBe('Inspected 2 faces');
+    expect(describeCamToolUsage('list_edges', {})).toBe('Listed edges');
+    expect(describeCamToolUsage('list_edges', {kind: 'circular', faceId: 3})).toBe('Listed circular on Face #3 edges');
+    expect(describeCamToolUsage('get_edge_details', {edgeIds: [5]})).toBe('Inspected Edge #5');
+    expect(describeCamToolUsage('get_edge_details', {edgeIds: [5, 6]})).toBe('Inspected 2 edges');
+    expect(describeCamToolUsage('measure_distance', {})).toBe('Measured distance');
+    expect(describeCamToolUsage('get_machine_context', {})).toBe('Checked machine & tools');
+    expect(describeCamToolUsage('suggest_feeds_speeds', {})).toBe('Calculated feeds & speeds');
+    expect(describeCamToolUsage('get_plan', {})).toBe('Read the plan');
+    expect(describeCamToolUsage('set_plan', {operations: [{}]})).toBe('Wrote a plan (1 operation)');
+    expect(describeCamToolUsage('update_plan_info', {})).toBe('Updated plan info');
+    expect(describeCamToolUsage('add_operation', {name: 'Face top'})).toBe('Added operation "Face top"');
+    expect(describeCamToolUsage('add_operation', {})).toBe('Added an operation');
+    expect(describeCamToolUsage('update_operation', {id: 3})).toBe('Updated operation 3');
+    expect(describeCamToolUsage('remove_operation', {id: 3})).toBe('Removed operation 3');
+    expect(describeCamToolUsage('move_operation', {id: 3})).toBe('Moved operation 3');
+    expect(describeCamToolUsage('get_setups', {})).toBe('Checked setups');
+    expect(describeCamToolUsage('set_setup', {name: 'Setup 2'})).toBe('Updated setup "Setup 2"');
+    expect(describeCamToolUsage('set_setup', {})).toBe('Updated setup');
+    expect(describeCamToolUsage('set_origin', {clearRefs: true})).toBe('Cleared origin references');
+    expect(describeCamToolUsage('set_origin', {})).toBe('Updated work origin');
+    expect(describeCamToolUsage('remove_setup', {name: 'Setup 2'})).toBe('Removed setup "Setup 2"');
+    expect(describeCamToolUsage('remove_setup', {})).toBe('Removed setup');
+    expect(describeCamToolUsage('add_tool', {number: 3})).toBe('Proposed adding T3');
+    expect(describeCamToolUsage('add_tool', {})).toBe('Proposed adding a tool');
+    expect(describeCamToolUsage('update_tool', {number: 2})).toBe('Proposed updating T2');
+    expect(describeCamToolUsage('update_tool', {})).toBe('Proposed updating a tool');
+    expect(describeCamToolUsage('select_faces', {faceIds: []})).toBe('Cleared face selection');
+    expect(describeCamToolUsage('select_faces', {faceIds: [7]})).toBe('Selected Face #7');
+    expect(describeCamToolUsage('select_faces', {faceIds: [1, 2]})).toBe('Selected 2 faces');
+    expect(describeCamToolUsage('select_edges', {edgeIds: []})).toBe('Cleared edge selection');
+    expect(describeCamToolUsage('select_edges', {edgeIds: [2]})).toBe('Selected Edge #2');
+    expect(describeCamToolUsage('clear_selection', {})).toBe('Cleared selection');
+    expect(describeCamToolUsage('set_view', {view: 'iso'})).toBe('Set view (iso)');
+    expect(describeCamToolUsage('set_view', {})).toBe('Updated viewport');
+    expect(describeCamToolUsage('capture_viewport', {})).toBe('Captured 3D viewport');
+    expect(describeCamToolUsage('simulate_operations', {})).toBe('Simulated operations');
+    expect(describeCamToolUsage('simulate_operations', {operationIds: [1]})).toBe('Simulated 1 operation');
+    expect(describeCamToolUsage('simulate_operations', {operationIds: [1, 2]})).toBe('Simulated 2 operations');
+    expect(describeCamToolUsage('get_model_edits', {})).toBe('Read model edits');
+    expect(describeCamToolUsage('edit_model', {faceId: 4, clear: true})).toBe('Removed the edit of face #4');
+    expect(describeCamToolUsage('edit_model', {faceId: 4, offsetMm: -0.5})).toBe('Moved face #4 -0.5 mm');
+    expect(describeCamToolUsage('custom_tool', {})).toBe('Called custom_tool');
+
+    expect(describeCamToolActivity('simulate_operations', {})).toBe('Simulating operations');
+    expect(describeCamToolActivity('simulate_operations', {operationIds: [1]})).toBe('Simulating 1 operation');
+    expect(describeCamToolActivity('simulate_operations', {operationIds: [1, 2]})).toBe('Simulating 2 operations');
+    expect(describeCamToolActivity('edit_model', {faceId: 8})).toBe('Editing face #8');
+    expect(describeCamToolActivity('get_plan', {})).toBeUndefined();
+  });
+
+  test('[R105] prepareCamWriteTool and applyCamWriteAction edge cases and error handling', async () => {
+    setTable({1: '6mm flat 2FL'});
+
+    expect(prepareCamWriteTool('delete_tool', {})).toMatchObject({ok: false, error: expect.stringContaining('Unknown write tool')});
+    expect(prepareCamWriteTool('add_tool', {name: 'x', stickoutMm: -5})).toMatchObject({ok: false, error: expect.stringContaining('stickoutMm')});
+    expect(prepareCamWriteTool('update_tool', {number: 0, name: 'x'})).toMatchObject({ok: false});
+    expect(prepareCamWriteTool('update_tool', {number: 1, name: '   '})).toMatchObject({ok: false});
+    expect(prepareCamWriteTool('update_tool', {number: 1})).toMatchObject({ok: false, error: expect.stringContaining('at least one parameter')});
+
+    // Full param summary formatting
+    const fullProp = prepareCamWriteTool('add_tool', {
+      name: '6mm bull tapered',
+      type: 'BULL',
+      diameterMm: 6,
+      fluteLengthMm: 16,
+      shankDiameterMm: 6,
+      cornerRadiusMm: 0.5,
+      flutes: 4,
+      tipAngleDeg: 118,
+      taperAngleDeg: 3,
+      material: 'Carbide',
+      stickoutMm: 22,
+      holderId: 'er16',
+    });
+    expect(fullProp.ok).toBe(true);
+    if (fullProp.ok) {
+      expect(fullProp.action.description).toContain('CR0.5');
+      expect(fullProp.action.description).toContain('118\u00b0');
+      expect(fullProp.action.description).toContain('taper 3\u00b0');
+      expect(fullProp.action.description).toContain('SO22mm');
+      expect(fullProp.action.description).toContain('ER16');
+    }
+
+    // applyCamWriteAction: refreshTools failure
+    sendMock.mockRejectedValueOnce(new Error('timeout'));
+    expect(await applyCamWriteAction({tool: 'add_tool', number: 2, name: '3mm drill', description: 'Add T2'}))
+        .toMatchObject({status: 'error', error: expect.stringContaining('Could not read the tool table')});
+
+    // applyCamWriteAction: update_tool when slot was cleared meanwhile
+    expect(await applyCamWriteAction({tool: 'update_tool', number: 2, name: '3mm drill', description: 'Update T2'}))
+        .toMatchObject({status: 'error', error: expect.stringContaining('cleared meanwhile')});
+
+    // applyCamWriteAction: controller write throws
+    sendMock.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('write denied'));
+    expect(await applyCamWriteAction({tool: 'add_tool', number: 2, name: '3mm drill', description: 'Add T2'}))
+        .toEqual({status: 'error', error: 'write denied'});
   });
 });

@@ -267,4 +267,385 @@ describe('CAM plan sanitization and session persistence (camStorage.ts)', () => 
     raw.operations[0].startZ = 'high';
     expect(sanitizeStoredPlan(raw, 'Setup 1', roundedModel)!.plan.operations[0].startZ).toBeUndefined();
   });
+
+  test('[R120] [R183] [R191] sanitizes originRefs, workholding, full tool/operation fields, and drops invalid entries', () => {
+    const baseSetup = {
+      name: 'Setup 1',
+      up: {kind: 'axis', axis: '+Z'},
+      rotationDeg: 0,
+      originXY: 'centre',
+      originZ: 'stock-top',
+    };
+    const raw = {
+      name: 'Full Plan',
+      material: '6061-T6',
+      stockNote: 'Cut bar',
+      notes: 'Clamp firmly',
+      nextId: 'bad',
+      stock: {shape: 'box', mode: 'auto', axis: '+Z', marginSideMm: 1, marginTopMm: 1, marginBottomMm: 1},
+      setups: [
+        null,
+        {name: '   '},
+        {
+          ...baseSetup,
+          up: {kind: 'face', faceId: 999},  // invalid face falls back to +Z
+          rotationDeg: 45,  // invalid rotation falls back to 0
+          originXY: 'bogus',
+          originZ: 'bogus',
+          originRefs: {refs: [{axes: ['X', 'Z'], kind: 'face', id: 3}, {axes: ['Y'], kind: 'face', id: 2}], reason: 'arc + front'},
+          holding: {kind: 'vise', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 4},
+        },
+        {...baseSetup},  // duplicate name dropped
+        {
+          ...baseSetup,
+          name: 'Setup 2',
+          originRefs: {refs: [{axes: ['Y'], kind: 'face', id: 1}]},  // unsolvable -> dropped
+          holding: {kind: 'vise', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 999},  // too tall -> dropped
+        },
+      ],
+      operations: [
+        null,
+        {id: 0, type: 'face', tool: {description: '3mm flat'}},  // invalid id
+        {id: 1, type: 'bogus_op', tool: {description: '3mm flat'}},  // invalid type
+        {id: 1, type: 'face', tool: null},  // missing tool
+        {id: 1, type: 'face', tool: {description: '   '}},  // blank tool description
+        {
+          id: 2,
+          name: '  ',  // falls back to type
+          type: 'adaptive',
+          setup: 'NoSuchSetup',  // falls back to Setup 1
+          tool: {
+            modelNumber: 3,
+            description: '6mm bull 4FL',
+            diameterMm: 6,
+            fluteLengthMm: 18,
+            shankDiameterMm: 6,
+            type: 'BULL',
+            cornerRadiusMm: 0.5,
+            flutes: 4,
+            tipAngleDeg: 118,
+            taperAngleDeg: 5,
+            material: 'Carbide',
+            missing: false,
+          },
+          faceIds: [6, 6, 'x'],
+          edgeIds: 'not-array',
+          side: 'inside',
+          cutDirection: 'both',
+          entryPoint: [1.5, -2.5],
+          entryFaceId: 6,
+          depthMm: 5,
+          stepdownMm: 1.5,
+          stepoverPercent: 20,
+          stockToLeaveMm: 0.2,
+          chamferWidthMm: 0.5,
+          extraDepthMm: 0.2,
+          threadPitchMm: 1.25,
+          threadMajorDiameterMm: 8,
+          threadHand: 'right',
+          threadDirection: 'bottom_up',
+          surfaceAngleDeg: 45,
+          keepToolDown: true,
+          restMachining: false,
+          cornerPeel: true,
+          finishPass: false,
+          feedOptimize: true,
+          feedOptTarget: 'p75',
+          feedOptTargetW: 150,
+          feedOptMinPercent: 40,
+          feedOptMaxPercent: 120,
+          spindleRpm: 12000,
+          feedMmPerMin: 1500,
+          notes: '  fast roughing  ',
+        },
+        {id: 2, type: 'face', tool: {description: 'dup'}},  // duplicate op id dropped
+        {
+          id: 3,
+          name: 'Contour',
+          type: 'contour',
+          setup: 'Setup 2',
+          tool: {description: '3mm flat'},
+          cutDirection: 'both',  // rejected on non-adaptive
+          entryPoint: [1, NaN],
+          entryFaceId: 999,
+          threadHand: 'left',
+          threadDirection: 'top_down',
+          feedOptTarget: 'median',
+        },
+      ],
+    };
+
+    const res = sanitizeStoredPlan(raw, 'Setup 1', roundedModel)!;
+    expect(res.plan.material).toBe('6061-T6');
+    expect(res.plan.stockNote).toBe('Cut bar');
+    expect(res.plan.notes).toBe('Clamp firmly');
+    expect(res.plan.setups).toHaveLength(2);
+    expect(res.plan.setups[0]).toMatchObject({
+      up: {kind: 'axis', axis: '+Z'},
+      rotationDeg: 0,
+      originXY: 'centre',
+      originZ: 'stock-top',
+    });
+    expect(res.plan.setups[0].originRefs?.refs).toHaveLength(2);
+    expect(res.plan.setups[0].holding).toMatchObject({kind: 'vise', jawHeightMm: 4});
+    expect(res.plan.setups[1].originRefs).toBeUndefined();
+    expect(res.plan.setups[1].holding).toBeUndefined();
+
+    expect(res.plan.operations).toHaveLength(2);
+    expect(res.plan.operations[0]).toMatchObject({
+      id: 2,
+      name: 'adaptive',
+      setup: 'Setup 1',
+      faceIds: [6],
+      edgeIds: [],
+      side: 'inside',
+      cutDirection: 'both',
+      entryPoint: [1.5, -2.5],
+      entryFaceId: 6,
+      depthMm: 5,
+      stepdownMm: 1.5,
+      stepoverPercent: 20,
+      stockToLeaveMm: 0.2,
+      chamferWidthMm: 0.5,
+      extraDepthMm: 0.2,
+      threadPitchMm: 1.25,
+      threadMajorDiameterMm: 8,
+      threadHand: 'right',
+      threadDirection: 'bottom_up',
+      surfaceAngleDeg: 45,
+      keepToolDown: true,
+      restMachining: false,
+      cornerPeel: true,
+      finishPass: false,
+      feedOptimize: true,
+      feedOptTarget: 'p75',
+      feedOptTargetW: 150,
+      feedOptMinPercent: 40,
+      feedOptMaxPercent: 120,
+      spindleRpm: 12000,
+      feedMmPerMin: 1500,
+      notes: 'fast roughing',
+      tool: {
+        modelNumber: 3,
+        description: '6mm bull 4FL',
+        diameterMm: 6,
+        fluteLengthMm: 18,
+        shankDiameterMm: 6,
+        type: 'BULL',
+        cornerRadiusMm: 0.5,
+        flutes: 4,
+        tipAngleDeg: 118,
+        taperAngleDeg: 5,
+        material: 'Carbide',
+        missing: false,
+      },
+    });
+    expect(res.plan.operations[1].cutDirection).toBeUndefined();
+    expect(res.plan.operations[1].entryPoint).toBeUndefined();
+    expect(res.plan.operations[1].entryFaceId).toBeUndefined();
+    expect(res.plan.operations[1]).toMatchObject({threadHand: 'left', threadDirection: 'top_down', feedOptTarget: 'median'});
+    expect(res.plan.nextId).toBe(4);
+    expect(sanitizeStoredPlan({setups: 'bad', operations: []}, 'Setup 1', roundedModel)).toBeUndefined();
+  });
+
+  test('[R120] [R252] handles Electron bridge errors, byte view conversions, and localStorage failures', async () => {
+    // Missing session flag short-circuits without calling bridge
+    const loadSession = jest.fn<Promise<any>, []>(async () => null);
+    (window as any).touchncCam = {
+      saveSession: jest.fn(async () => { throw new Error('disk full'); }),
+      loadSession,
+      clearSession: jest.fn(async () => { throw new Error('unlink failed'); }),
+    };
+    expect(await loadLastCamSession()).toBeUndefined();
+    expect(loadSession).not.toHaveBeenCalled();
+
+    // saveSession error returns false; clearSession error is swallowed
+    expect(await saveLastCamSession({fileName: 'a.step', source: 'sd', sdOrigin: 'http://cnc', stepKnown: 'v1:1', stepPending: true, bytes: ROUNDED_BYTES})).toBe(false);
+    await expect(clearLastCamSession()).resolves.toBeUndefined();
+
+    // Bridge returning ArrayBuffer, Int8Array view, empty bytes, invalid shape, or throwing
+    localStorage.setItem('touchnc.cam.hasSession', '1');
+    loadSession.mockResolvedValueOnce({fileName: 'ab.step', source: 'sd', sdOrigin: 'http://cnc', stepKnown: 'h1', stepPending: true, bytes: ROUNDED_BYTES.buffer});
+    const fromAb = await loadLastCamSession();
+    expect(fromAb).toMatchObject({fileName: 'ab.step', source: 'sd', sdOrigin: 'http://cnc', stepKnown: 'h1', stepPending: true});
+    expect(fromAb!.bytes).toBeInstanceOf(Uint8Array);
+
+    const view = new Int8Array(ROUNDED_BYTES.buffer, 0, 8);
+    loadSession.mockResolvedValueOnce({fileName: 'view.step', source: 'local', bytes: view});
+    const fromView = await loadLastCamSession();
+    expect(fromView!.bytes.byteLength).toBe(8);
+
+    loadSession.mockResolvedValueOnce({fileName: 'empty.step', source: 'local', bytes: new Uint8Array(0)});
+    expect(await loadLastCamSession()).toBeUndefined();
+
+    loadSession.mockResolvedValueOnce({fileName: 'badbytes.step', source: 'local', bytes: 'not-bytes'});
+    expect(await loadLastCamSession()).toBeUndefined();
+
+    loadSession.mockResolvedValueOnce(null);
+    expect(await loadLastCamSession()).toBeUndefined();
+
+    loadSession.mockRejectedValueOnce(new Error('read failed'));
+    expect(await loadLastCamSession()).toBeUndefined();
+
+    // localStorage exceptions do not crash save/load/clear
+    const getSpy = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
+    const setSpy = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+    const rmSpy = jest.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error('blocked'); });
+    expect(await loadLastCamSession()).toBeUndefined();
+    expect(await saveLastCamSession({fileName: 'a.step', source: 'local', bytes: ROUNDED_BYTES})).toBe(false);
+    await expect(clearLastCamSession()).resolves.toBeUndefined();
+    getSpy.mockRestore();
+    setSpy.mockRestore();
+    rmSpy.mockRestore();
+  });
+
+  describe('browser IndexedDB fallback', () => {
+    const origIdb = (globalThis as any).indexedDB;
+
+    afterEach(() => {
+      (globalThis as any).indexedDB = origIdb;
+    });
+
+    function installMockIdb(opts?: {
+      openError?: boolean
+      openThrow?: boolean
+      txMode?: 'ok' | 'error' | 'abort' | 'throw'
+      getError?: boolean
+    }) {
+      const store = new Map<string, any>();
+      let hasStore = false;
+
+      const makeDb = () => ({
+        objectStoreNames: {contains: (name: string) => hasStore && name == 'session'},
+        createObjectStore: jest.fn(() => { hasStore = true; }),
+        close: jest.fn(),
+        transaction: jest.fn((_storeName: string, mode: string) => {
+          if (opts?.txMode == 'throw') throw new Error('tx threw');
+          const tx: any = {oncomplete: null, onerror: null, onabort: null};
+          tx.objectStore = () => ({
+            put: (val: any, key: string) => {
+              queueMicrotask(() => {
+                if (opts?.txMode == 'error') { tx.onerror?.(); return; }
+                if (opts?.txMode == 'abort') { tx.onabort?.(); return; }
+                store.set(key, val);
+                tx.oncomplete?.();
+              });
+            },
+            delete: (key: string) => {
+              queueMicrotask(() => {
+                if (opts?.txMode == 'error') { tx.onerror?.(); return; }
+                if (opts?.txMode == 'abort') { tx.onabort?.(); return; }
+                store.delete(key);
+                tx.oncomplete?.();
+              });
+            },
+            get: (key: string) => {
+              const req: any = {onsuccess: null, onerror: null, result: undefined};
+              queueMicrotask(() => {
+                if (opts?.getError) { req.onerror?.(); return; }
+                req.result = store.get(key);
+                req.onsuccess?.();
+              });
+              return req;
+            },
+          });
+          void mode;
+          return tx;
+        }),
+      });
+
+      (globalThis as any).indexedDB = {
+        open: jest.fn(() => {
+          if (opts?.openThrow) throw new Error('idb blocked');
+          const req: any = {onupgradeneeded: null, onsuccess: null, onerror: null, result: makeDb()};
+          queueMicrotask(() => {
+            if (opts?.openError) { req.onerror?.(); return; }
+            req.onupgradeneeded?.();
+            req.onsuccess?.();
+          });
+          return req;
+        }),
+      };
+      return store;
+    }
+
+    test('[R120] saves, loads, and clears last STEP session via IndexedDB when Electron bridge is absent', async () => {
+      installMockIdb();
+
+      const ok = await saveLastCamSession({
+        fileName: 'rounded-cube.step',
+        source: 'dropbox',
+        sourcePath: '/CAM/rounded-cube.step',
+        rev: 'rev-1',
+        pendingSave: true,
+        bytes: ROUNDED_BYTES,
+        planText: '{"format":"touchnc-plan"}\n',
+        planPath: '/CAM/rounded-cube.touchnc',
+        planRev: 'p1',
+        planKnown: 'h1',
+        stepKnown: 's1',
+        stepPending: true,
+      });
+      expect(ok).toBe(true);
+
+      const loaded = await loadLastCamSession();
+      expect(loaded).toMatchObject({
+        fileName: 'rounded-cube.step',
+        source: 'dropbox',
+        sourcePath: '/CAM/rounded-cube.step',
+        rev: 'rev-1',
+        pendingSave: true,
+        planText: '{"format":"touchnc-plan"}\n',
+        planPath: '/CAM/rounded-cube.touchnc',
+        planRev: 'p1',
+        planKnown: 'h1',
+        stepKnown: 's1',
+        stepPending: true,
+      });
+      expect(loaded!.bytes.byteLength).toBe(ROUNDED_BYTES.byteLength);
+
+      await clearLastCamSession();
+      expect(await loadLastCamSession()).toBeUndefined();
+    });
+
+    test('[R120] rejects oversized browser sessions and handles IndexedDB unavailability/errors cleanly', async () => {
+      // > 25 MB rejected before touching IDB
+      installMockIdb();
+      const huge = new Uint8Array(25 * 1024 * 1024 + 1);
+      expect(await saveLastCamSession({fileName: 'huge.step', source: 'local', bytes: huge})).toBe(false);
+
+      // indexedDB undefined
+      delete (globalThis as any).indexedDB;
+      localStorage.setItem('touchnc.cam.hasSession', '1');
+      expect(await saveLastCamSession({fileName: 'a.step', source: 'local', bytes: ROUNDED_BYTES})).toBe(false);
+      expect(await loadLastCamSession()).toBeUndefined();
+      await expect(clearLastCamSession()).resolves.toBeUndefined();
+
+      // open error & open throw
+      installMockIdb({openError: true});
+      expect(await saveLastCamSession({fileName: 'a.step', source: 'local', bytes: ROUNDED_BYTES})).toBe(false);
+      installMockIdb({openThrow: true});
+      expect(await saveLastCamSession({fileName: 'a.step', source: 'local', bytes: ROUNDED_BYTES})).toBe(false);
+
+      // transaction error / abort / throw on save, load, clear
+      installMockIdb({txMode: 'error'});
+      expect(await saveLastCamSession({fileName: 'a.step', source: 'local', bytes: ROUNDED_BYTES})).toBe(false);
+      await expect(clearLastCamSession()).resolves.toBeUndefined();
+
+      installMockIdb({txMode: 'abort'});
+      expect(await saveLastCamSession({fileName: 'a.step', source: 'local', bytes: ROUNDED_BYTES})).toBe(false);
+      await expect(clearLastCamSession()).resolves.toBeUndefined();
+
+      installMockIdb({txMode: 'throw'});
+      localStorage.setItem('touchnc.cam.hasSession', '1');
+      expect(await saveLastCamSession({fileName: 'a.step', source: 'local', bytes: ROUNDED_BYTES})).toBe(false);
+      expect(await loadLastCamSession()).toBeUndefined();
+      await expect(clearLastCamSession()).resolves.toBeUndefined();
+
+      // get request error
+      installMockIdb({getError: true});
+      localStorage.setItem('touchnc.cam.hasSession', '1');
+      expect(await loadLastCamSession()).toBeUndefined();
+    });
+  });
 });

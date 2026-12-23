@@ -49,6 +49,8 @@ registerProcessor('touchnc-pcm-capture', Capture);`;
 
 function micError(err: unknown, id: string): Error {
   switch ((err as DOMException)?.name) {
+    case 'AbortError':
+      return err as Error;
     case 'NotAllowedError': case 'PermissionDeniedError':
       return new Error('Microphone permission denied. Allow microphone access and try again.');
     case 'OverconstrainedError': case 'NotFoundError': case 'DevicesNotFoundError':
@@ -68,7 +70,7 @@ export async function createBrowserAudioCapture(
   if (!devices?.getUserMedia) throw new Error('Microphone access requires Electron, HTTPS or localhost.');
   const id = microphoneId();
   const {signal, onLevel, onError} = options;
-  signal?.throwIfAborted();
+  if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
   // Start the context during the tap, before waiting for the permission prompt.
   const ctx = new AudioContext();
   let stream: MediaStream | undefined;

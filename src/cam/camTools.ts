@@ -10,8 +10,6 @@ import {
 import {holderMaxDiameter, holderTotalHeight} from '../machine/toolHolders';
 import {suggestFeedsSpeeds} from './feedsSpeeds';
 import {getMachineProfile} from './machineProfile';
-
-export {toolTypeFromName};
 import {
   describeNormal, formatStepArea, formatStepLength, measureEntities, MeasureTarget, StepEdge, StepFace, StepModel,
 } from '../step/stepModel';
@@ -28,6 +26,8 @@ import {
 import {describeHolding} from './camHolding';
 import type {OpSimOutcome} from './camGenerator';
 import {describeEdit, editFaceIds, EditRequest, FailedEdit, formatEditFaces, MAX_DIAMETER_MM, MAX_MOVE_MM, ModelEdit} from '../step/modelEdits';
+
+export {toolTypeFromName};
 
 /**
  * Internal tool declarations and execution for the CAM AI assistant ([R101], [R102]).

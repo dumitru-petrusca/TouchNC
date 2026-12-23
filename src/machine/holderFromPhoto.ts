@@ -297,7 +297,7 @@ function extractJsonObjectText(rawText: string): string {
  */
 function stripApproximateTrailingCat40Flange(segments: HolderSegment[]): HolderSegment[] {
   if (segments.length < 2) return segments;
-  let end = segments.length;
+  const end = segments.length;
 
   // Optional trailing spindle gauge neck (~Ø44.45 mm, height <= 6 mm) directly above the V-flange.
   const last = segments[end - 1];

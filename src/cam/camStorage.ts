@@ -161,7 +161,7 @@ function sanitizeSetup(raw: unknown, model: StepModel): CamSetup | undefined {
     }
   }
 
-  let originXY: OriginXY = typeof r.originXY == 'string' && (ORIGIN_XY_OPTIONS as readonly string[]).includes(r.originXY)
+  const originXY: OriginXY = typeof r.originXY == 'string' && (ORIGIN_XY_OPTIONS as readonly string[]).includes(r.originXY)
       ? r.originXY as OriginXY : 'centre';
   const originZ: OriginZ = typeof r.originZ == 'string' && (ORIGIN_Z_OPTIONS as readonly string[]).includes(r.originZ)
       ? r.originZ as OriginZ : 'stock-top';
@@ -459,25 +459,28 @@ export async function saveLastCamSession(session: CamSessionData): Promise<boole
   });
 }
 
+function normalizeStoredSession(raw: any): CamSessionData | undefined {
+  if (!raw || typeof raw.fileName != 'string') return undefined;
+  const bytes = toUint8Array(raw.bytes);
+  if (!bytes || bytes.byteLength == 0) return undefined;
+  return {
+    fileName: raw.fileName,
+    source: parseSource(raw.source),
+    sourcePath: typeof raw.sourcePath == 'string' ? raw.sourcePath : undefined,
+    ...(typeof raw.rev == 'string' && raw.rev ? {rev: raw.rev} : {}),
+    pendingSave: raw.pendingSave === true,
+    bytes,
+    ...sessionPlanFields(raw),
+  };
+}
+
 /** Loads the last opened STEP session if one was saved, else undefined. */
 export async function loadLastCamSession(): Promise<CamSessionData | undefined> {
   if (!hasSessionFlag()) return undefined;
   const bridge = getSessionBridge();
   if (bridge?.loadSession) {
     try {
-      const raw = await bridge.loadSession();
-      if (!raw || typeof raw.fileName != 'string') return undefined;
-      const bytes = toUint8Array(raw.bytes);
-      if (!bytes || bytes.byteLength == 0) return undefined;
-      return {
-        fileName: raw.fileName,
-        source: parseSource(raw.source),
-        sourcePath: typeof raw.sourcePath == 'string' ? raw.sourcePath : undefined,
-        ...(typeof raw.rev == 'string' && raw.rev ? {rev: raw.rev} : {}),
-        pendingSave: raw.pendingSave === true,
-        bytes,
-        ...sessionPlanFields(raw),
-      };
+      return normalizeStoredSession(await bridge.loadSession());
     } catch {
       return undefined;
     }
@@ -490,25 +493,7 @@ export async function loadLastCamSession(): Promise<CamSessionData | undefined> 
       const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
       req.onsuccess = () => {
         db.close();
-        const raw = req.result;
-        if (!raw || typeof raw.fileName != 'string') {
-          resolve(undefined);
-          return;
-        }
-        const bytes = toUint8Array(raw.bytes);
-        if (!bytes || bytes.byteLength == 0) {
-          resolve(undefined);
-          return;
-        }
-        resolve({
-          fileName: raw.fileName,
-          source: parseSource(raw.source),
-          sourcePath: typeof raw.sourcePath == 'string' ? raw.sourcePath : undefined,
-          ...(typeof raw.rev == 'string' && raw.rev ? {rev: raw.rev} : {}),
-          pendingSave: raw.pendingSave === true,
-          bytes,
-          ...sessionPlanFields(raw),
-        });
+        resolve(normalizeStoredSession(req.result));
       };
       req.onerror = () => { db.close(); resolve(undefined); };
     } catch {

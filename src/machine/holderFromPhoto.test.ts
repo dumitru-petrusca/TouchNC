@@ -110,14 +110,179 @@ describe('holderFromPhoto ([R269])', () => {
         segments: [{heightMm: -5, bottomDiameterMm: 20, topDiameterMm: 20}],
       }))).toThrow(/valid holder body segments/i);
     });
+
+    test('[R269] extracts raw JSON embedded in prose without fences and handles edge cases in CAT40 flange stripping', () => {
+      const prose = 'Measured profile: {"name":"Weldon","cat40":true,"style":"weldon","segments":[{"heightMm":40,"bottomDiameterMm":38,"topDiameterMm":38}]} thanks!';
+      const single = parseHolderPhotoResponse(prose);
+      expect(single).toEqual({
+        name: 'Weldon',
+        cat40: true,
+        style: 'weldon',
+        segments: [{heightMm: 40, bottomDiameterMm: 38, topDiameterMm: 38}],
+      });
+
+      // Multi-segment trailing V-flange without gauge neck is stripped
+      const multiFlange = parseHolderPhotoResponse(JSON.stringify({
+        name: 'CAT40 Chuck',
+        cat40: true,
+        segments: [
+          {heightMm: 20, bottomDiameterMm: 34, topDiameterMm: 34, finish: 'nut'},
+          {heightMm: 6, bottomDiameterMm: 63.55, topDiameterMm: 63.55, finish: 'steel'},
+          {heightMm: 4, bottomDiameterMm: 56, topDiameterMm: 63.55, finish: 'steel'},
+          {heightMm: 6, bottomDiameterMm: 63.55, topDiameterMm: 63.55, finish: 'steel'},
+        ],
+      }));
+      expect(multiFlange.segments).toEqual([{heightMm: 20, bottomDiameterMm: 34, topDiameterMm: 34, finish: 'nut'}]);
+
+      // Wide segment with height < 12 mm is NOT stripped as a CAT40 flange
+      const shortCollar = parseHolderPhotoResponse(JSON.stringify({
+        name: 'Short collar',
+        cat40: true,
+        segments: [
+          {heightMm: 20, bottomDiameterMm: 30, topDiameterMm: 30},
+          {heightMm: 8, bottomDiameterMm: 63.55, topDiameterMm: 63.55},
+        ],
+      }));
+      expect(shortCollar.segments).toHaveLength(2);
+    });
   });
 
   describe('preparePhotoForGemini', () => {
+    const origCreateImageBitmap = (globalThis as any).createImageBitmap;
+    const origImage = (globalThis as any).Image;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+
+    afterEach(() => {
+      (globalThis as any).createImageBitmap = origCreateImageBitmap;
+      (globalThis as any).Image = origImage;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    });
+
     test('[R269] encodes JPEG/PNG/WebP bytes with fallback when canvas is unavailable in jsdom', async () => {
       const file = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], 'holder.jpg', {type: 'image/jpeg'});
       const res = await preparePhotoForGemini(file);
       expect(res.mimeType).toBe('image/jpeg');
       expect(res.base64).toBe(Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString('base64'));
+
+      // Normalizes non-standard image/jpg MIME and handles missing filename extension
+      const jpgMime = new File([new Uint8Array([1, 2])], '', {type: 'image/jpg'});
+      expect((await preparePhotoForGemini(jpgMime)).mimeType).toBe('image/jpeg');
+      const pngNoExt = new File([new Uint8Array([1, 2])], '', {type: 'image/png'});
+      expect((await preparePhotoForGemini(pngNoExt)).mimeType).toBe('image/png');
+      const webpExt = new File([new Uint8Array([1, 2])], 'pic.WEBP', {type: ''});
+      expect((await preparePhotoForGemini(webpExt)).mimeType).toBe('image/webp');
+    });
+
+    test('[R269] falls back to FileReader when file.arrayBuffer is absent and btoa when Buffer is unavailable', async () => {
+      const bytes = new Uint8Array([65, 66, 67]);
+      const fakeFile = new File([bytes], 'holder.png', {type: 'image/png'});
+      Object.defineProperty(fakeFile, 'arrayBuffer', {value: undefined});
+
+      const origBuffer = (globalThis as any).Buffer;
+      try {
+        (globalThis as any).Buffer = undefined;
+        const res = await preparePhotoForGemini(fakeFile);
+        expect(res).toEqual({base64: btoa('ABC'), mimeType: 'image/png'});
+      } finally {
+        (globalThis as any).Buffer = origBuffer;
+      }
+
+      // FileReader error rejects cleanly
+      const badFile = new File([bytes], 'holder.png', {type: 'image/png'});
+      Object.defineProperty(badFile, 'arrayBuffer', {value: undefined});
+      jest.spyOn(FileReader.prototype, 'readAsArrayBuffer').mockImplementation(function (this: FileReader) {
+        (this.onerror as any)?.(new Event('error'));
+      });
+      await expect(preparePhotoForGemini(badFile)).rejects.toThrow(/Could not read photo bytes/);
+
+      // FileReader returning non-ArrayBuffer rejects cleanly
+      jest.spyOn(FileReader.prototype, 'readAsArrayBuffer').mockImplementation(function (this: FileReader) {
+        Object.defineProperty(this, 'result', {configurable: true, value: 'not-a-buffer'});
+        (this.onload as any)?.(new Event('load'));
+      });
+      await expect(preparePhotoForGemini(badFile)).rejects.toThrow(/Could not read photo bytes/);
+    });
+
+    test('[R269] downscales oversized photos via createImageBitmap or Image+ObjectURL when canvas 2D is available', async () => {
+      const drawImage = jest.fn();
+      const mockCtx = {drawImage} as unknown as CanvasRenderingContext2D;
+      const getCtxSpy = jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockCtx as any);
+      const toDataUrlSpy = jest.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,SCALEDJPEG');
+
+      // 1) createImageBitmap path with > 1536 px image -> scales to 1536 max side
+      const close = jest.fn();
+      (globalThis as any).createImageBitmap = jest.fn(async () => ({width: 3072, height: 1536, close}));
+      const file = new File([new Uint8Array([1, 2, 3, 4])], 'big.png', {type: 'image/png'});
+      const scaled = await preparePhotoForGemini(file);
+      expect(scaled).toEqual({base64: 'SCALEDJPEG', mimeType: 'image/jpeg'});
+      expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 1536, 768);
+      expect(close).toHaveBeenCalledTimes(1);
+
+      // 2) Small image <= 1536 px and <= 1.5 MB -> skips re-encoding and keeps original MIME
+      (globalThis as any).createImageBitmap = jest.fn(async () => ({width: 800, height: 600, close}));
+      const small = await preparePhotoForGemini(file);
+      expect(small).toEqual({base64: Buffer.from([1, 2, 3, 4]).toString('base64'), mimeType: 'image/png'});
+
+      // 3) Small dimensions but > 1.5 MB bytes -> re-encodes as JPEG at scale 1
+      const bigBytes = new Uint8Array(1_500_001);
+      bigBytes[0] = 7;
+      const heavyFile = new File([bigBytes], 'heavy.png', {type: 'image/png'});
+      const reencoded = await preparePhotoForGemini(heavyFile);
+      expect(reencoded).toEqual({base64: 'SCALEDJPEG', mimeType: 'image/jpeg'});
+      expect(drawImage).toHaveBeenLastCalledWith(expect.anything(), 0, 0, 800, 600);
+
+      // 4) Invalid toDataURL prefix -> falls back to raw bytes
+      toDataUrlSpy.mockReturnValue('data:image/png;base64,WRONG');
+      (globalThis as any).createImageBitmap = jest.fn(async () => ({width: 2000, height: 1000, close}));
+      const badDataUrl = await preparePhotoForGemini(file);
+      expect(badDataUrl.mimeType).toBe('image/png');
+      toDataUrlSpy.mockReturnValue('data:image/jpeg;base64,IMGSCALED');
+
+      // 5) Image + URL.createObjectURL fallback when createImageBitmap is unavailable
+      (globalThis as any).createImageBitmap = undefined;
+      const revoke = jest.fn();
+      URL.createObjectURL = jest.fn(() => 'blob:photo');
+      URL.revokeObjectURL = revoke;
+      class MockImg {
+        naturalWidth = 2400;
+        naturalHeight = 1200;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        set src(_v: string) { queueMicrotask(() => this.onload?.()); }
+      }
+      (globalThis as any).Image = MockImg;
+      const imgRes = await preparePhotoForGemini(file);
+      expect(imgRes).toEqual({base64: 'IMGSCALED', mimeType: 'image/jpeg'});
+      expect(revoke).toHaveBeenCalledWith('blob:photo');
+
+      // 6) Image decode error -> falls back cleanly and revokes object URL
+      class BrokenImg {
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        set src(_v: string) { queueMicrotask(() => this.onerror?.()); }
+      }
+      (globalThis as any).Image = BrokenImg;
+      const brokenRes = await preparePhotoForGemini(file);
+      expect(brokenRes.mimeType).toBe('image/png');
+      expect(revoke).toHaveBeenCalledTimes(2);
+
+      // 7) Zero-dimension image -> falls back cleanly
+      class ZeroImg {
+        naturalWidth = 0;
+        naturalHeight = 0;
+        width = 0;
+        height = 0;
+        onload: (() => void) | null = null;
+        set src(_v: string) { queueMicrotask(() => this.onload?.()); }
+      }
+      (globalThis as any).Image = ZeroImg;
+      expect((await preparePhotoForGemini(file)).mimeType).toBe('image/png');
+
+      // 8) canvas.getContext throwing -> falls back cleanly
+      getCtxSpy.mockImplementation(() => { throw new Error('canvas blocked'); });
+      expect((await preparePhotoForGemini(file)).mimeType).toBe('image/png');
     });
 
     test('[R269] converts HEIC via Electron touchncCam.convertImageToJpeg when available', async () => {
@@ -137,9 +302,13 @@ describe('holderFromPhoto ([R269])', () => {
         ext: 'heic',
       });
       expect(res).toEqual({base64: 'CONVERTEDJPEGBASE64', mimeType: 'image/jpeg'});
+
+      // Defaults mimeType to image/jpeg if bridge omits it
+      convertImageToJpeg.mockResolvedValueOnce({ok: true, base64: 'NO_MIME'} as any);
+      expect(await preparePhotoForGemini(file)).toEqual({base64: 'NO_MIME', mimeType: 'image/jpeg'});
     });
 
-    test('[R269] falls back to raw image/heic when Electron converter is absent or returns ok=false', async () => {
+    test('[R269] falls back to raw image/heic or image/heif when Electron converter is absent, returns ok=false, or throws', async () => {
       (window as any).touchncCam = {
         convertImageToJpeg: jest.fn(async () => ({ok: false})),
       };
@@ -147,6 +316,15 @@ describe('holderFromPhoto ([R269])', () => {
       const res = await preparePhotoForGemini(file);
       expect(res.mimeType).toBe('image/heic');
       expect(res.base64).toBe(Buffer.from([9, 8, 7]).toString('base64'));
+
+      (window as any).touchncCam = {
+        convertImageToJpeg: jest.fn(async () => { throw new Error('sips failed'); }),
+      };
+      const heif = new File([new Uint8Array([5, 6])], 'holder.heif', {type: 'image/heif'});
+      expect(await preparePhotoForGemini(heif)).toEqual({
+        base64: Buffer.from([5, 6]).toString('base64'),
+        mimeType: 'image/heif',
+      });
     });
 
     test('[R269] rejects unsupported file types and empty files', async () => {
@@ -170,6 +348,7 @@ describe('holderFromPhoto ([R269])', () => {
             id: 'int_holder_1',
             status: 'completed',
             steps: [
+              {type: 'thinking', content: [{type: 'text', text: 'ignored'}]},
               {
                 type: 'model_output',
                 content: [{
@@ -217,6 +396,109 @@ describe('holderFromPhoto ([R269])', () => {
           {heightMm: 30, bottomDiameterMm: 30, topDiameterMm: 44.45, finish: 'steel'},
         ],
       });
+    });
+
+    test('[R269] parses outputs[] fallback and handles empty/malformed/aborted/HTTP error responses', async () => {
+      // outputs[] fallback when steps[] is absent
+      const fetchOutputs = jest.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          outputs: [{
+            type: 'text',
+            text: JSON.stringify({
+              name: 'ER20',
+              cat40: false,
+              segments: [{heightMm: 19, bottomDiameterMm: 34, topDiameterMm: 34, finish: 'nut'}],
+            }),
+          }],
+        }),
+      })) as any;
+      const fromOutputs = await extractHolderFromPhoto({
+        base64: 'AAA',
+        mimeType: 'image/jpeg',
+        apiKey: 'k1',
+        model: 'm1',
+        fetchImpl: fetchOutputs,
+      });
+      expect(fromOutputs.name).toBe('ER20');
+
+      // Empty base64 rejected before fetch
+      const unusedFetch = jest.fn() as any;
+      await expect(extractHolderFromPhoto({
+        base64: '',
+        mimeType: 'image/jpeg',
+        apiKey: 'k1',
+        model: 'm1',
+        fetchImpl: unusedFetch,
+      })).rejects.toThrow(/empty/i);
+      expect(unusedFetch).not.toHaveBeenCalled();
+
+      // Pre-aborted signal rejected before fetch
+      const preAbort = new AbortController();
+      preAbort.abort();
+      await expect(extractHolderFromPhoto({
+        base64: 'AAA',
+        mimeType: 'image/jpeg',
+        apiKey: 'k1',
+        model: 'm1',
+        signal: preAbort.signal,
+        fetchImpl: unusedFetch,
+      })).rejects.toMatchObject({name: 'AbortError'});
+
+      // AbortError thrown during fetch is rethrown unmodified
+      const abortErr = Object.assign(new Error('Aborted'), {name: 'AbortError'});
+      await expect(extractHolderFromPhoto({
+        base64: 'AAA',
+        mimeType: 'image/jpeg',
+        apiKey: 'k1',
+        model: 'm1',
+        fetchImpl: jest.fn(async () => { throw abortErr; }) as any,
+      })).rejects.toBe(abortErr);
+
+      // Non-Error rejection redacts API key
+      await expect(extractHolderFromPhoto({
+        base64: 'AAA',
+        mimeType: 'image/jpeg',
+        apiKey: 'SECRET_XYZ',
+        model: 'm1',
+        fetchImpl: jest.fn(async () => { throw 'raw boom SECRET_XYZ'; }) as any,
+      })).rejects.toThrow('raw boom [REDACTED]');
+
+      // Non-JSON response on error status vs OK status
+      await expect(extractHolderFromPhoto({
+        base64: 'AAA',
+        mimeType: 'image/jpeg',
+        apiKey: 'k1',
+        model: 'm1',
+        fetchImpl: jest.fn(async () => ({ok: false, status: 502, json: async () => { throw new Error('html'); }})) as any,
+      })).rejects.toThrow('Gemini request failed (HTTP 502).');
+
+      await expect(extractHolderFromPhoto({
+        base64: 'AAA',
+        mimeType: 'image/jpeg',
+        apiKey: 'k1',
+        model: 'm1',
+        fetchImpl: jest.fn(async () => ({ok: true, status: 200, json: async () => { throw new Error('bad'); }})) as any,
+      })).rejects.toThrow('Invalid JSON response from Gemini.');
+
+      // HTTP error without error.message
+      await expect(extractHolderFromPhoto({
+        base64: 'AAA',
+        mimeType: 'image/jpeg',
+        apiKey: 'k1',
+        model: 'm1',
+        fetchImpl: jest.fn(async () => ({ok: false, status: 500, json: async () => ({})})) as any,
+      })).rejects.toThrow('Gemini request failed (HTTP 500).');
+
+      // OK response with no model text
+      await expect(extractHolderFromPhoto({
+        base64: 'AAA',
+        mimeType: 'image/jpeg',
+        apiKey: 'k1',
+        model: 'm1',
+        fetchImpl: jest.fn(async () => ({ok: true, status: 200, json: async () => ({steps: [], outputs: []})})) as any,
+      })).rejects.toThrow('Gemini returned no holder profile.');
     });
 
     test('[R269] [R100] redacts API key from Gemini error responses and network failures', async () => {
