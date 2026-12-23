@@ -988,25 +988,38 @@
   `+ Material` (`#cam-machine-add-material`, opening a dropdown menu of unadded built-in material
   templates plus `Custom…` via `InputDialog`), `- Material` (`#cam-machine-delete-material`,
   disabled when `<= 1` material remains), and `+ Override` (`#cam-machine-add-cut`) on the right,
-  above a borderless full-width per-material overrides table (`#cam-machine-cuts-table`: `Tool`
+  above a borderless full-width per-material tool table (`#cam-machine-cuts-table`: `Tool`
   category `Endmill`/`Face mill`/`Drill`/`Chamfer / V`/`Woodruff`/`Thread mill`, `Ø`, `FL`, `Cutter`
   `Carbide`/`HSS`/`Cobalt`, `Feed`, `Plunge %` (the plunge feed as an integer `1`–`100` % of
-  `Feed`, tooltip `Plunge (% of feed)`), `Stepdown`, `Stepover %`, `RPM`, and per-row remove).
-  Starter materials (`Aluminum (6061)`, `Mild Steel (1018)`) and newly added materials start with
-  empty overrides (`cuts: []`), showing the unboxed hint
-  `Auto-calculated from machine settings. Tap + Override to customize a specific tool.`. Tapping
-  `+ Override` appends a row pre-filled from the physics engine ([R271]) for the active material;
-  switching a row's `Tool` category refreshes its default diameter, flutes, cutter material and
-  physics-computed cutting parameters for that category. Every numeric control is a touch-sized
-  button opening `Numpad` ([P10]). A drill feeds only in Z: on `Drill` rows `Feed` is the Z feed
-  (tooltip `Z feed (mm/min)`), `Plunge %` and `Stepover %` show a disabled muted `—` (tooltip
+  `Feed`, tooltip `Plunge (% of feed)`), `Stepdown`, `Stepover %`, `RPM`, and a fixed-width
+  per-row action column). Every material always displays an ordered 10-tool default preset set
+  (`Endmill` `3.175`/`6.35`/`9.525`/`12.7 mm` 3FL Carbide, `Face mill` `50 mm` 4FL Carbide,
+  `Drill` `3.175`/`6.35 mm` 2FL HSS, `Chamfer / V` `6.35 mm` 2FL Carbide, `Woodruff` `12.7 mm`
+  4FL Carbide, `Thread mill` `6 mm` 3FL Carbide): un-overridden preset rows compute live from the
+  physics engine ([R271]), render flat read-only/disabled cells, update live whenever `Rigidity`,
+  `Spindle`, `Max RPM`, or `Max Feed` changes, are never written to `machine.json`, and show an
+  `Override` action button. Clicking `Override` snapshots that row's current auto-computed values
+  into `mat.cuts` with its `presetId`, saves immediately, unlocks its controls for editing (freezing
+  it against subsequent machine parameter changes), and switches its action button to `Auto`
+  (tooltip `Revert to auto-calculated values`); clicking `Auto` removes that override from
+  `mat.cuts`, saves immediately, and snaps the row back to read-only live physics. Below the 10
+  default preset rows, any custom overrides in `mat.cuts` (added via `+ Override` without a
+  `presetId`, or legacy saved cuts) render fully editable with a `×` remove button. Starter
+  materials (`Aluminum (6061)`, `Mild Steel (1018)`) and newly added materials start with
+  `cuts: []` (all 10 default rows auto-computed). Tapping `+ Override` appends a custom row
+  pre-filled from the physics engine ([R271]) for the active material; switching an editable row's
+  `Tool` category refreshes its default diameter, flutes, cutter material and physics-computed
+  cutting parameters for that category. Every editable numeric control is a touch-sized button
+  opening `Numpad` ([P10]). A drill feeds only in Z: on `Drill` rows `Feed` is the Z feed (tooltip
+  `Z feed (mm/min)`), `Plunge %` and `Stepover %` show a disabled muted `—` (tooltip
   `Not used by drills`) the size of a value cell, and `Stepdown` shows the peck depth as
   `Peck <n>` (tooltip `Peck depth (mm)`; `in`/`ipm` in inch mode). Loading an existing
-  `machine.json` preserves all saved overrides and fills missing `rigidity`, `spindlePowerW`,
-  `maxRpm`, and `maxFeedMmPerMin` with `5`, `1500`, `6000`, and `2000` (keeping any saved `minRpm`);
-  legacy cuts with an absolute `plungeFeedMmPerMin` load as `round(plunge / feed × 100)` % (clamped
-  to `1`–`100`), with legacy drill cuts taking that plunge as `Feed`. Changes auto-save immediately
-  to LocalFS `machine.json` ([C1]) and `localStorage['touchnc.machine.profile']` for offline use.
+  `machine.json` preserves all saved overrides (including `presetId`) and fills missing `rigidity`,
+  `spindlePowerW`, `maxRpm`, and `maxFeedMmPerMin` with `5`, `1500`, `6000`, and `2000` (keeping
+  any saved `minRpm`); legacy cuts with an absolute `plungeFeedMmPerMin` load as
+  `round(plunge / feed × 100)` % (clamped to `1`–`100`), with legacy drill cuts taking that plunge
+  as `Feed`. Changes auto-save immediately to LocalFS `machine.json` ([C1]) and
+  `localStorage['touchnc.machine.profile']` for offline use.
   Timing: loads on startup/reconnect and tab selection; edits auto-save without a `Save` button.
   Order: built-in starter materials (`Aluminum (6061)`, `Mild Steel (1018)`) with empty overrides
   load when `machine.json` and cache are absent.
@@ -1014,29 +1027,38 @@
   Failure: unreadable `machine.json` falls back to cache or defaults without blocking CAM.
   - [E230] ([R270]): opening [U91] shows the `Feeds & Speeds` header with `#feeds-fullscreen`, the
     four machine fields (`5 / 10`, `1500 W`, `6000`, `2000 mm/min`), `Aluminum (6061)` and
-    `Mild Steel (1018)` with empty overrides and the auto-calculated hint; editing `Rigidity` or
-    `Spindle` via `Numpad` saves to `machine.json` immediately; clicking `+ Material` and picking
-    `Brass (360)` adds it with empty overrides; tapping `+ Override` pre-fills an auto-computed
-    endmill row, and switching its `Tool` to `Woodruff` or `Drill` refreshes its defaults and
-    physics-computed values (a `Drill` row showing `—` for `Plunge %`/`Stepover %` and `Peck <n>`
-    for `Stepdown`). Legacy `machine.json` cuts with `plungeFeedMmPerMin` migrate to `Plunge %`
-    (and drill `Feed`) while preserving all saved overrides.
+    `Mild Steel (1018)`, and all 10 default tool presets rendered read-only with `Override`
+    buttons (drills showing `—` for `Plunge %`/`Stepover %` and `Peck <n>` for `Stepdown`);
+    editing `Rigidity`, `Spindle`, `Max RPM`, or `Max Feed` via `Numpad` saves to `machine.json`
+    and updates all read-only auto rows live; clicking `Override` on a default row snapshots its
+    auto values into `mat.cuts` (with `presetId`), unlocks its controls, switches its button to
+    `Auto`, and freezes it against subsequent machine parameter edits; clicking `Auto` removes the
+    override and reverts the row to read-only live physics; clicking `+ Material` and picking
+    `Brass (360)` adds it with `cuts: []` showing its 10 live auto rows; tapping `+ Override`
+    appends an editable custom row below the default rows with a `×` remove button, and switching
+    its `Tool` to `Woodruff` or `Drill` refreshes its defaults and physics-computed values. Legacy
+    `machine.json` cuts with `plungeFeedMmPerMin` migrate to `Plunge %` (and drill `Feed`) while
+    preserving all saved overrides and `presetId`.
 - [R271] Automatic physics feeds & speeds and override precedence: for any tool (`type`,
   `diameterMm`, `flutes`, `material`, `fluteLengthMm`), workpiece material (`plan.material`,
   selected via `#cam-stock-material` in [U87] or `set_plan`/`update_plan_info`) and operation type,
   TouchNC first maps the tool (`WOODRUFF`/`KEYSEAT`/`T_SLOT` and `opType === 'woodruff'` map to
   `woodruff`) and checks whether the matched configured material has override cuts ([R270]) in that
-  tool category. When matching overrides exist, TouchNC interpolates from them in log-diameter
-  space (blending `Vc`, `fz`, plunge ratio, `stepdown/D` and stepover %; exact reference matches
-  return their exact values with plunge `Feed × Plunge % / 100`), scales linearly by flute count
-  and cutter material (`Carbide`/`Cobalt`/`HSS`), applies op-type refinements (`adaptive`, `slot`,
-  `contour`, `finish`, `drill`, `surface_3d`), and clamps to machine RPM (`minRpm`, default `500`,
-  to `maxRpm`) and `maxFeedMmPerMin`. When no overrides match that material and category, TouchNC
-  computes parameters automatically (`interpolated: false`, `sourceRefDiametersMm: []`) from
-  built-in material constants (`Vc`, reference `fz` at `Ø6.35 mm` scaled by `(D / 6.35)^0.65` and
-  kept above rubbing threshold, specific cutting energy `Kc`, and category engagement factors),
-  scaled smoothly by machine `rigidity` (`1`–`10`, anchored at `5`), cutter material, and operation
-  type, and capped to `75 %` of `spindlePowerW` (`P_cut [W] = ap × ae × F × Kc / 60000`, reducing
+  tool category. When at least one override exists in that category, TouchNC builds the effective
+  reference table for WYSIWYG consistency by combining each default tool preset of that category
+  (using the user's override when matched by `presetId` or by a legacy cut in the same category
+  within `0.05 mm` diameter, or its live auto-computed physics cut otherwise) with any additional
+  custom overrides in that category, interpolates in log-diameter space (blending `Vc`, `fz`,
+  plunge ratio, `stepdown/D` and stepover %; exact reference matches return their exact values with
+  plunge `Feed × Plunge % / 100`), scales linearly by flute count and cutter material
+  (`Carbide`/`Cobalt`/`HSS`), applies op-type refinements (`adaptive`, `slot`, `contour`, `finish`,
+  `drill`, `surface_3d`), and clamps to machine RPM (`minRpm`, default `500`, to `maxRpm`) and
+  `maxFeedMmPerMin`. When no overrides match that material and category, TouchNC computes
+  parameters automatically (`interpolated: false`, `sourceRefDiametersMm: []`) from built-in
+  material constants (`Vc`, reference `fz` at `Ø6.35 mm` scaled by `(D / 6.35)^0.65` and kept above
+  rubbing threshold, specific cutting energy `Kc`, and category engagement factors), scaled
+  smoothly by machine `rigidity` (`1`–`10`, anchored at `5`), cutter material, and operation type,
+  and capped to `75 %` of `spindlePowerW` (`P_cut [W] = ap × ae × F × Kc / 60000`, reducing
   `stepdownMm` first down to a safe minimum then `feedMmPerMin`) as well as machine RPM and feed
   limits. A drill feeds only in Z: drill-category tools (with or without an operation type) and
   `drill`/`spot_drill`/`ream` operations return feed = plunge = the Z feed and stepover `100` %;
@@ -1049,12 +1071,15 @@
     (`interpolated: false`, `sourceRefDiametersMm: []`) with higher RPM/feed/stepdown than
     `Mild Steel (1018)` (`2500 RPM`) or `Stainless Steel (304)`; raising `rigidity` from `1` to `5`
     to `10` increases `stepdownMm`, `stepoverPct` and `feedMmPerMin`; a `Ø50 mm` Carbide face mill
-    caps `stepdownMm` on a `1000 W` spindle compared to a `5000 W` spindle. Adding `Aluminum (6061)`
-    endmill overrides at `Ø6.35 mm` (`5000 RPM`, `900 mm/min`, `Plunge %` `28`) and `Ø12.7 mm`
-    (`3000 RPM`, `800 mm/min`) takes precedence over physics for endmills (exact `Ø6.35 mm` returns
-    `5000 RPM`, `900 mm/min`, plunge `252 mm/min`; `Ø8 mm` 2FL interpolates between `3000` and
-    `5000 RPM` and scales feed by `2/3`) while non-overridden categories (such as drills or
-    Woodruff cutters) continue using physics.
+    caps `stepdownMm` on a `1000 W` spindle compared to a `5000 W` spindle. Overriding only the
+    `12.7 mm` `Aluminum (6061)` endmill preset (`endmill-1-2`) applies the override to `12.7 mm`
+    and nearby diameters while `3.175 mm` and `6.35 mm` still match their exact displayed Auto
+    physics rows; overriding the single `Woodruff` preset applies to woodruff operations; adding
+    `Aluminum (6061)` endmill overrides at `Ø6.35 mm` (`5000 RPM`, `900 mm/min`, `Plunge %` `28`)
+    and `Ø12.7 mm` (`3000 RPM`, `800 mm/min`) takes precedence at those diameters (exact `Ø6.35 mm`
+    returns `5000 RPM`, `900 mm/min`, plunge `252 mm/min`; `Ø8 mm` 2FL interpolates between the
+    `Ø6.35 mm` override and the live `Ø9.525 mm` preset and scales feed by `2/3`) while
+    non-overridden categories (such as drills or Woodruff cutters) continue using pure physics.
 - [R140] In Electron, the plan file of a STEP file opened from this computer (picker or drop; its
   path read in `preload.js` with `webUtils.getPathForFile`) is saved `2 s` after the last plan
   change and when the window closes, through the main process ([C3]): written to a temporary file in

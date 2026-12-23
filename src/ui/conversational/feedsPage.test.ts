@@ -27,7 +27,7 @@ import {connectionChannel} from '../../events/eventbus';
 import {processMachineState} from '../../machine/machine';
 import {processModal} from '../../machine/modal';
 import {getMachineProfile, MACHINE_PROFILE_FILE_NAME, setMachineProfileForTests} from '../../cam/machineProfile';
-import {autoComputeCut, MachineCuttingProfile} from '../../cam/feedsSpeeds';
+import {autoComputeCut, DEFAULT_TOOL_PRESETS, MachineCuttingProfile} from '../../cam/feedsSpeeds';
 import {feedsPanel} from './feedsPage';
 
 const flush = () => new Promise(r => setTimeout(r, 0));
@@ -48,15 +48,19 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     (Numpad as unknown as jest.Mock).mock.calls.at(-1) as [NumpadType, () => string, (v: string) => void];
   const row = (page: HTMLElement, id: string) =>
     page.querySelector(`#cam-machine-cuts-table tr[data-cut-id="${id}"]`) as HTMLTableRowElement;
+  const presetRow = (page: HTMLElement, presetId: string) =>
+    page.querySelector(`#cam-machine-cuts-table tr[data-preset-id="${presetId}"]`) as HTMLTableRowElement;
   const cell = (page: HTMLElement, id: string, field: string) =>
     row(page, id).querySelector(`[data-field="${field}"]`) as HTMLButtonElement;
+  const presetCell = (page: HTMLElement, presetId: string, field: string) =>
+    presetRow(page, presetId).querySelector(`[data-field="${field}"]`) as HTMLButtonElement;
   const setCategory = (page: HTMLElement, id: string, category: string) => {
     const sel = row(page, id).querySelector('select[data-field="category"]') as HTMLSelectElement;
     sel.value = category;
     sel.dispatchEvent(new Event('change'));
   };
 
-  test('[E230] [R270] [P10] shows 4-field machine strip, starter materials with empty auto-calculated hint, adds materials & physics-prefilled overrides, and auto-saves', async () => {
+  test('[E230] [R270] [P10] renders 10 read-only auto default rows per material, updates them live on machine strip edits, supports Override/Auto toggle & custom + Override rows', async () => {
     const page = feedsPanel();
     document.body.appendChild(page);
     expect(page.id).toBe('feeds-page');
@@ -88,15 +92,80 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     expect(feedBtn.textContent).toContain('Max Feed');
     expect(feedBtn.textContent).toContain('2000 mm/min');
 
-    // Editing machine strip fields via Numpad persists immediately to machine.json
-    rigBtn.click();
+    // Table always renders header and all 10 read-only default presets (no empty-state hint, cuts stay empty)
+    const heads = [...page.querySelectorAll('#cam-machine-cuts-table thead th')].map(th => th.textContent);
+    expect(heads).toEqual(['Tool', '\u00d8 (mm)', 'FL', 'Cutter', 'Feed (mm/min)', 'Plunge %', 'Stepdown (mm)', 'Stepover %', 'RPM', '']);
+    expect(page.querySelector('.feedsEmptyRow')).toBeNull();
+    const initialRows = [...page.querySelectorAll('#cam-machine-cuts-table tbody tr')] as HTMLTableRowElement[];
+    expect(initialRows.map(r => r.dataset.presetId)).toEqual(DEFAULT_TOOL_PRESETS.map(p => p.id));
+    expect(initialRows.every(r => r.dataset.rowMode == 'auto')).toBe(true);
+    expect(getMachineProfile().materials[0].cuts).toEqual([]);
+
+    // Every cell on an auto row is read-only/disabled and has an Override button
+    for (const preset of DEFAULT_TOOL_PRESETS) {
+      const tr = presetRow(page, preset.id);
+      const expected = autoComputeCut(getMachineProfile(), 'Aluminum (6061)', preset);
+      expect((tr.querySelector('[data-field="category"]') as HTMLSelectElement).disabled).toBe(true);
+      expect((tr.querySelector('[data-field="cutterMaterial"]') as HTMLSelectElement).disabled).toBe(true);
+      expect(presetCell(page, preset.id, 'diameter').disabled).toBe(true);
+      expect(presetCell(page, preset.id, 'flutes').disabled).toBe(true);
+      expect(presetCell(page, preset.id, 'feed').disabled).toBe(true);
+      expect(presetCell(page, preset.id, 'rpm').disabled).toBe(true);
+      expect(presetCell(page, preset.id, 'rpm').textContent).toBe(String(expected.spindleRpm));
+      expect(presetCell(page, preset.id, 'feed').textContent).toBe(String(expected.feedMmPerMin));
+      const overrideBtn = tr.querySelector('button[data-action="override"]') as HTMLButtonElement;
+      expect(overrideBtn).not.toBeNull();
+      expect(overrideBtn.textContent).toBe('Override');
+      expect(overrideBtn.disabled).toBe(false);
+    }
+
+    // Drill default rows keep drill formatting (dashes + Peck)
+    expect(presetCell(page, 'drill-1-4', 'plungePct').textContent).toBe('\u2014');
+    expect(presetCell(page, 'drill-1-4', 'stepover').textContent).toBe('\u2014');
+    expect(presetCell(page, 'drill-1-4', 'stepdown').textContent).toMatch(/^Peck /);
+
+    // Clicking disabled cells on auto rows does not open Numpad
+    const callsBeforeDisabledClick = (Numpad as unknown as jest.Mock).mock.calls.length;
+    presetCell(page, 'endmill-1-4', 'rpm').click();
+    expect((Numpad as unknown as jest.Mock).mock.calls.length).toBe(callsBeforeDisabledClick);
+
+    // Override the 1/2" endmill row -> snapshots auto values into mat.cuts with presetId and unlocks it
+    const autoBeforeOverride = autoComputeCut(getMachineProfile(), 'Aluminum (6061)', DEFAULT_TOOL_PRESETS[3]);
+    (presetRow(page, 'endmill-1-2').querySelector('button[data-action="override"]') as HTMLButtonElement).click();
+    await flush();
+    expect(getMachineProfile().materials[0].cuts).toHaveLength(1);
+    expect(getMachineProfile().materials[0].cuts[0].presetId).toBe('endmill-1-2');
+    expect(getMachineProfile().materials[0].cuts[0].spindleRpm).toBe(autoBeforeOverride.spindleRpm);
+    expect(getMachineProfile().materials[0].cuts[0].feedMmPerMin).toBe(autoBeforeOverride.feedMmPerMin);
+    expect(presetRow(page, 'endmill-1-2').dataset.rowMode).toBe('override');
+    expect(presetCell(page, 'endmill-1-2', 'rpm').disabled).toBe(false);
+    const autoBtn = presetRow(page, 'endmill-1-2').querySelector('button[data-action="revert"]') as HTMLButtonElement;
+    expect(autoBtn.textContent).toBe('Auto');
+    expect(autoBtn.title).toBe('Revert to auto-calculated values');
+    expect(writeFile).toHaveBeenCalledWith(MACHINE_PROFILE_FILE_NAME, expect.stringContaining('"presetId": "endmill-1-2"'));
+
+    // Edit the overridden 1/2" endmill RPM to 2400 via Numpad
+    presetCell(page, 'endmill-1-2', 'rpm').click();
+    expect(lastNumpad()[0]).toBe(NumpadType.INTEGER);
+    lastNumpad()[2]('2400');
+    await flush();
+    expect(presetCell(page, 'endmill-1-2', 'rpm').textContent).toBe('2400');
+
+    // Editing machine strip (Rigidity, Spindle, Max RPM, Max Feed) updates auto rows live, while keeping overridden row frozen!
+    const em14StepdownBefore = presetCell(page, 'endmill-1-4', 'stepdown').textContent;
+    (page.querySelector('#cam-machine-rigidity') as HTMLButtonElement).click();
     expect(lastNumpad()[0]).toBe(NumpadType.FLOAT);
     expect(lastNumpad()[1]()).toBe('5');
     lastNumpad()[2]('7.5');
     await flush();
     expect(getMachineProfile().rigidity).toBe(7.5);
     expect(page.querySelector('#cam-machine-rigidity')!.textContent).toContain('7.5 / 10');
-    expect(writeFile).toHaveBeenCalledWith(MACHINE_PROFILE_FILE_NAME, expect.stringContaining('"rigidity": 7.5'));
+    expect(presetCell(page, 'endmill-1-4', 'stepdown').textContent).not.toBe(em14StepdownBefore);
+    expect(presetCell(page, 'endmill-1-4', 'stepdown').textContent).toBe(
+      String(autoComputeCut(getMachineProfile(), 'Aluminum (6061)', DEFAULT_TOOL_PRESETS[1]).stepdownMm),
+    );
+    expect(presetCell(page, 'endmill-1-2', 'rpm').textContent).toBe('2400');
+    expect(presetCell(page, 'endmill-1-2', 'feed').textContent).toBe(String(autoBeforeOverride.feedMmPerMin));
 
     // Out-of-range rigidity is rejected
     (page.querySelector('#cam-machine-rigidity') as HTMLButtonElement).click();
@@ -104,33 +173,52 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     await flush();
     expect(getMachineProfile().rigidity).toBe(7.5);
 
-    pwrBtn.click();
+    // Spindle power change updates face mill stepdown live
+    const faceStepBefore = presetCell(page, 'facemill-50', 'stepdown').textContent;
+    (page.querySelector('#cam-machine-spindle-power') as HTMLButtonElement).click();
     expect(lastNumpad()[0]).toBe(NumpadType.INTEGER);
-    lastNumpad()[2]('2200');
+    lastNumpad()[2]('4500');
     await flush();
-    expect(getMachineProfile().spindlePowerW).toBe(2200);
-    expect(page.querySelector('#cam-machine-spindle-power')!.textContent).toContain('2200 W');
+    expect(getMachineProfile().spindlePowerW).toBe(4500);
+    expect(page.querySelector('#cam-machine-spindle-power')!.textContent).toContain('4500 W');
+    expect(presetCell(page, 'facemill-50', 'stepdown').textContent).not.toBe(faceStepBefore);
 
-    rpmBtn.click();
+    // Max RPM change updates small endmill RPM live
+    (page.querySelector('#cam-machine-max-rpm') as HTMLButtonElement).click();
     lastNumpad()[2]('10000');
     await flush();
     expect(getMachineProfile().maxRpm).toBe(10000);
+    expect(presetCell(page, 'endmill-1-8', 'rpm').textContent).toBe('10000');
+    expect(presetCell(page, 'endmill-1-2', 'rpm').textContent).toBe('2400');
 
-    feedBtn.click();
+    // Max Feed change updates auto feed live
+    (page.querySelector('#cam-machine-max-feed') as HTMLButtonElement).click();
+    lastNumpad()[2]('900');
+    await flush();
+    expect(getMachineProfile().maxFeedMmPerMin).toBe(900);
+    expect(Number(presetCell(page, 'endmill-1-4', 'feed').textContent)).toBeLessThanOrEqual(900);
+    // Restore higher max feed for subsequent checks
+    (page.querySelector('#cam-machine-max-feed') as HTMLButtonElement).click();
     lastNumpad()[2]('3000');
     await flush();
-    expect(getMachineProfile().maxFeedMmPerMin).toBe(3000);
 
-    // Starter materials: Aluminum (6061) and Mild Steel (1018), starting with empty overrides & clean hint
+    // Clicking Auto on overridden 1/2" endmill reverts it to read-only live physics and removes it from mat.cuts
+    (presetRow(page, 'endmill-1-2').querySelector('button[data-action="revert"]') as HTMLButtonElement).click();
+    await flush();
+    expect(getMachineProfile().materials[0].cuts).toEqual([]);
+    expect(presetRow(page, 'endmill-1-2').dataset.rowMode).toBe('auto');
+    expect(presetCell(page, 'endmill-1-2', 'rpm').disabled).toBe(true);
+    expect(presetCell(page, 'endmill-1-2', 'rpm').textContent).toBe(
+      String(autoComputeCut(getMachineProfile(), 'Aluminum (6061)', DEFAULT_TOOL_PRESETS[3]).spindleRpm),
+    );
+    expect(presetRow(page, 'endmill-1-2').querySelector('button[data-action="override"]')?.textContent).toBe('Override');
+
+    // Starter materials & toolbar controls
     const pills = page.querySelectorAll('#cam-machine-materials button[data-material-id]');
     expect(pills.length).toBe(2);
     expect(pills[0].textContent).toBe('Aluminum (6061)');
     expect(pills[1].textContent).toBe('Mild Steel (1018)');
-    expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr[data-cut-id]').length).toBe(0);
-    expect(page.querySelector('#cam-machine-cuts-table thead')).toBeNull();
-    expect(page.querySelector('#cam-machine-cuts-table .feedsEmptyRow')?.textContent).toContain('Auto-calculated from machine settings');
 
-    // "+ Material", "- Material", "+ Override" in #feeds-actions
     const actionsEl = page.querySelector('#feeds-actions') as HTMLElement;
     const addMatBtn = actionsEl.querySelector('#cam-machine-add-material') as HTMLButtonElement;
     const delMatBtn = actionsEl.querySelector('#cam-machine-delete-material') as HTMLButtonElement;
@@ -153,7 +241,7 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     document.body.click();
     expect(menu.hidden).toBe(true);
 
-    // Add Brass (360) from dropdown -> starts with empty overrides and auto-saves
+    // Add Brass (360) from dropdown -> starts with cuts: [] and renders 10 auto rows for Brass (360)
     addMatBtn.click();
     (menu.querySelector('[data-template-id="brass-360"]') as HTMLButtonElement).click();
     await flush();
@@ -161,16 +249,20 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     expect(pillsAfterBrass.length).toBe(3);
     expect(pillsAfterBrass[2].textContent).toBe('Brass (360)');
     expect(pillsAfterBrass[2].getAttribute('aria-pressed')).toBe('true');
+    expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr').length).toBe(DEFAULT_TOOL_PRESETS.length);
     expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr[data-cut-id]').length).toBe(0);
     expect(writeFile).toHaveBeenCalledWith(MACHINE_PROFILE_FILE_NAME, expect.stringContaining('"Brass (360)"'));
 
-    // Tapping "+ Override" pre-fills from autoComputeCut for Brass (360)
+    // Tapping "+ Override" adds a custom editable row BELOW the 10 default presets with a × remove button
     const expectedOverride = autoComputeCut(getMachineProfile(), 'Brass (360)', {category: 'endmill'}, 'cut-1');
     (page.querySelector('#cam-machine-add-cut') as HTMLButtonElement).click();
     await flush();
-    expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr[data-cut-id]').length).toBe(1);
-    const heads = [...page.querySelectorAll('#cam-machine-cuts-table thead th')].map(th => th.textContent);
-    expect(heads).toEqual(['Tool', '\u00d8 (mm)', 'FL', 'Cutter', 'Feed (mm/min)', 'Plunge %', 'Stepdown (mm)', 'Stepover %', 'RPM', '']);
+    const allRowsAfterAdd = [...page.querySelectorAll('#cam-machine-cuts-table tbody tr')] as HTMLTableRowElement[];
+    expect(allRowsAfterAdd.length).toBe(DEFAULT_TOOL_PRESETS.length + 1);
+    const customRow = allRowsAfterAdd.at(-1)!;
+    expect(customRow.dataset.cutId).toBe('cut-1');
+    expect(customRow.dataset.rowMode).toBe('custom');
+    expect(customRow.querySelector('button[data-action="remove-cut"]')?.textContent).toBe('\u00d7');
     expect(cell(page, 'cut-1', 'rpm').textContent).toBe(String(expectedOverride.spindleRpm));
     expect(cell(page, 'cut-1', 'feed').textContent).toBe(String(expectedOverride.feedMmPerMin));
 
@@ -201,29 +293,31 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     expect(page.querySelectorAll('#cam-machine-materials button[data-material-id]').length).toBe(4);
     expect(getMachineProfile().materials.some(m => m.name == '6061-T6 Plate')).toBe(true);
 
-    // Delete active custom material
+    // Delete active custom material -> returns to Brass (360)
     (page.querySelector('#cam-machine-delete-material') as HTMLButtonElement).click();
     await flush();
     expect(page.querySelectorAll('#cam-machine-materials button[data-material-id]').length).toBe(3);
 
-    // Remove override row restores empty hint
-    (page.querySelector('#cam-machine-cuts-table tbody tr button[data-action="remove-cut"]') as HTMLButtonElement).click();
+    // Remove custom override row leaves the 10 default auto rows intact
+    (row(page, 'cut-1').querySelector('button[data-action="remove-cut"]') as HTMLButtonElement).click();
     await flush();
     expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr[data-cut-id]').length).toBe(0);
-    expect(page.querySelector('#cam-machine-cuts-table .feedsEmptyRow')?.textContent).toContain('Auto-calculated');
+    expect(page.querySelectorAll('#cam-machine-cuts-table tbody tr').length).toBe(DEFAULT_TOOL_PRESETS.length);
 
-    // ProgramLocked disables machine strip and toolbar while connected, but stays editable offline
+    // ProgramLocked disables machine strip, toolbar, and Override buttons while connected, but stays editable offline
     processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
     expect((page.querySelector('#cam-machine-rigidity') as HTMLButtonElement).disabled).toBe(true);
     expect((page.querySelector('#cam-machine-spindle-power') as HTMLButtonElement).disabled).toBe(true);
     expect((page.querySelector('#cam-machine-add-material') as HTMLButtonElement).disabled).toBe(true);
     expect((page.querySelector('#cam-machine-add-cut') as HTMLButtonElement).disabled).toBe(true);
+    expect((presetRow(page, 'endmill-1-4').querySelector('button[data-action="override"]') as HTMLButtonElement).disabled).toBe(true);
 
     (isOffline as jest.Mock).mockReturnValue(true);
     connectionChannel.sendEvent(false);
     expect((page.querySelector('#cam-machine-rigidity') as HTMLButtonElement).disabled).toBe(false);
     expect((page.querySelector('#cam-machine-add-material') as HTMLButtonElement).disabled).toBe(false);
     expect((page.querySelector('#cam-machine-add-cut') as HTMLButtonElement).disabled).toBe(false);
+    expect((presetRow(page, 'endmill-1-4').querySelector('button[data-action="override"]') as HTMLButtonElement).disabled).toBe(false);
   });
 
   test('[E230] [R270] [P10] switching override Tool category to Woodruff or Drill refreshes defaults from physics; drill rows show Z feed, disabled dashes, and Peck stepdown', async () => {

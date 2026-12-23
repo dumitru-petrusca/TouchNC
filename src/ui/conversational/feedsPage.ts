@@ -15,8 +15,9 @@ import {isOffline} from '../../http/connection';
 import {machineLocked} from '../../cam/camTools';
 import {TOOL_MATERIAL_OPTIONS} from '../../machine/tools';
 import {
-  autoComputeCut, buildMaterialFromTemplate, MachineCuttingProfile, MATERIAL_TEMPLATES, MaterialPreset,
-  nextCutId, REFERENCE_TOOL_CATEGORIES, ReferenceCut, ReferenceToolCategory, setReferenceCutCategory,
+  autoComputeCut, buildMaterialFromTemplate, DEFAULT_TOOL_PRESETS, DefaultToolPreset,
+  MachineCuttingProfile, MATERIAL_TEMPLATES, MaterialPreset, nextCutId, REFERENCE_TOOL_CATEGORIES,
+  ReferenceCut, ReferenceToolCategory, setReferenceCutCategory,
 } from '../../cam/feedsSpeeds';
 import {getMachineProfile, saveMachineProfile} from '../../cam/machineProfile';
 import {connectionChannel, machineProfileChannel, modalChannel, statusReportChannel} from '../../events/eventbus';
@@ -28,9 +29,10 @@ import {connectionChannel, machineProfileChannel, modalChannel, statusReportChan
  *   using inline-labelled `numFieldButton`s matching Tools/Settings `--card-bg` style.
  * - Clean single-row toolbar: material pills on the left; "+ Material" dropdown, "- Material",
  *   and "+ Override" on the right.
- * - Full-width borderless per-material overrides table (empty by default: physics engine computes
- *   automatically from machine settings). Adding an override or changing its tool category pre-fills
- *   physics-computed values via `autoComputeCut`.
+ * - Full-width borderless per-material tool table showing all 10 `DEFAULT_TOOL_PRESETS` live
+ *   (read-only, auto-computed from physics) with per-row `Override` / `Auto` toggle, followed by
+ *   any custom overrides added via `+ Override` (removable with `×`). Editing any machine strip
+ *   parameter updates all read-only Auto rows live while leaving overridden rows untouched.
  * - Every numeric control opens `Numpad` (`FLOAT` or `INTEGER`) and auto-saves immediately to
  *   `machine.json` and localStorage cache.
  */
@@ -141,6 +143,12 @@ class FeedsPage {
   private renderMachineStrip(locked: boolean) {
     const feedNumpadType = isInchMode() ? NumpadType.FLOAT : NumpadType.INTEGER;
     const fu = feedUnit();
+    const onMachineParamChanged = () => {
+      const l = feedsLocked();
+      this.renderMachineStrip(l);
+      this.renderCutsTable(l);
+      void this.persistNow();
+    };
 
     const rigidityBtn = numFieldButton({
       id: 'cam-machine-rigidity',
@@ -157,8 +165,7 @@ class FeedsPage {
         const x = Number(raw.trim());
         if (!Number.isFinite(x) || x < 1 || x > 10) return;
         this.profile.rigidity = Math.round(x * 10) / 10;
-        this.renderMachineStrip(feedsLocked());
-        void this.persistNow();
+        onMachineParamChanged();
       },
     });
 
@@ -177,8 +184,7 @@ class FeedsPage {
         const x = Number(raw.trim());
         if (!Number.isFinite(x) || x < 50 || x > 100000) return;
         this.profile.spindlePowerW = Math.round(x);
-        this.renderMachineStrip(feedsLocked());
-        void this.persistNow();
+        onMachineParamChanged();
       },
     });
 
@@ -197,8 +203,7 @@ class FeedsPage {
         const x = Number(raw.trim());
         if (!Number.isFinite(x) || x < 100 || x > 100000) return;
         this.profile.maxRpm = Math.round(x);
-        this.renderMachineStrip(feedsLocked());
-        void this.persistNow();
+        onMachineParamChanged();
       },
     });
 
@@ -219,8 +224,7 @@ class FeedsPage {
         const mm = Math.round(currentToMm(x));
         if (mm < 10 || mm > 100000) return;
         this.profile.maxFeedMmPerMin = mm;
-        this.renderMachineStrip(feedsLocked());
-        void this.persistNow();
+        onMachineParamChanged();
       },
     });
 
@@ -346,52 +350,181 @@ class FeedsPage {
     table.id = 'cam-machine-cuts-table';
     table.className = cutsTableClass.name;
 
-    const tbody = document.createElement('tbody');
-    if (mat.cuts.length == 0) {
-      const tr = document.createElement('tr');
-      const td = document.createElement('td');
-      td.colSpan = 10;
-      td.className = emptyRowClass.name;
-      td.textContent = 'Auto-calculated from machine settings. Tap + Override to customize a specific tool.';
-      tr.appendChild(td);
-      tbody.appendChild(tr);
-    } else {
-      const thead = document.createElement('thead');
-      const headRow = document.createElement('tr');
-      const lu = lengthUnit();
-      const fu = feedUnit();
-      const cols: { label: string; numeric?: boolean }[] = [
-        {label: 'Tool'},
-        {label: `\u00d8 (${lu})`, numeric: true},
-        {label: 'FL', numeric: true},
-        {label: 'Cutter'},
-        {label: `Feed (${fu})`, numeric: true},
-        {label: 'Plunge %', numeric: true},
-        {label: `Stepdown (${lu})`, numeric: true},
-        {label: 'Stepover %', numeric: true},
-        {label: 'RPM', numeric: true},
-        {label: ''},
-      ];
-      for (const col of cols) {
-        const th = document.createElement('th');
-        th.textContent = col.label;
-        if (col.numeric) th.className = colNumHeadClass.name;
-        headRow.appendChild(th);
-      }
-      thead.appendChild(headRow);
-      table.appendChild(thead);
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    const lu = lengthUnit();
+    const fu = feedUnit();
+    const cols: { label: string; cls?: CssClass }[] = [
+      {label: 'Tool'},
+      {label: `\u00d8 (${lu})`, cls: colNumHeadClass},
+      {label: 'FL', cls: colNumHeadClass},
+      {label: 'Cutter'},
+      {label: `Feed (${fu})`, cls: colNumHeadClass},
+      {label: 'Plunge %', cls: colNumHeadClass},
+      {label: `Stepdown (${lu})`, cls: colNumHeadClass},
+      {label: 'Stepover %', cls: colNumHeadClass},
+      {label: 'RPM', cls: colNumHeadClass},
+      {label: '', cls: cellActionTdClass},
+    ];
+    for (const col of cols) {
+      const th = document.createElement('th');
+      th.textContent = col.label;
+      if (col.cls) th.className = col.cls.name;
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
 
-      for (let i = 0; i < mat.cuts.length; i++) {
-        tbody.appendChild(this.renderCutRow(mat, mat.cuts[i], i, locked));
+    const tbody = document.createElement('tbody');
+    const matchedOverrides = new Set<ReferenceCut>();
+
+    // 1. All 10 default tool presets in order (read-only live physics unless overridden by presetId)
+    for (const preset of DEFAULT_TOOL_PRESETS) {
+      const override = mat.cuts.find(c => !matchedOverrides.has(c) && c.presetId == preset.id);
+      if (override) {
+        matchedOverrides.add(override);
+        tbody.appendChild(this.renderCutRow(mat, override, locked, preset.id));
+      } else {
+        tbody.appendChild(this.renderAutoPresetRow(mat, preset, locked));
       }
     }
+
+    // 2. Custom overrides (no matching presetId, including legacy saved cuts and `+ Override` rows)
+    for (const cut of mat.cuts) {
+      if (matchedOverrides.has(cut)) continue;
+      tbody.appendChild(this.renderCutRow(mat, cut, locked));
+    }
+
     table.appendChild(tbody);
     this.tableWrapEl.replaceChildren(table);
   }
 
-  private renderCutRow(mat: MaterialPreset, cut: ReferenceCut, rowIdx: number, locked: boolean): HTMLTableRowElement {
+  private renderAutoPresetRow(mat: MaterialPreset, preset: DefaultToolPreset, locked: boolean): HTMLTableRowElement {
+    const autoCut = autoComputeCut(this.profile, mat.name, preset, preset.id);
+    const tr = document.createElement('tr');
+    tr.className = autoRowClass.name;
+    tr.dataset.presetId = preset.id;
+    tr.dataset.rowMode = 'auto';
+    tr.dataset.category = autoCut.category;
+    const isDrill = autoCut.category == 'drill';
+
+    const tdWrap = (el: HTMLElement, cls?: CssClass) => {
+      const td = document.createElement('td');
+      if (cls) td.className = cls.name;
+      td.appendChild(el);
+      return td;
+    };
+
+    const catSel = selectField({
+      options: REFERENCE_TOOL_CATEGORIES.map(opt => ({value: opt.value, label: opt.label})),
+      value: autoCut.category,
+      disabled: true,
+      css: cellSelectClass.plus(cellAutoSelectClass),
+      onChange: () => {},
+    });
+    catSel.dataset.field = 'category';
+
+    const cmatSel = selectField({
+      options: TOOL_MATERIAL_OPTIONS.map(m => ({value: m, label: m})),
+      value: autoCut.cutterMaterial,
+      disabled: true,
+      css: cellSelectClass.plus(cellAutoSelectClass),
+      onChange: () => {},
+    });
+    cmatSel.dataset.field = 'cutterMaterial';
+
+    const autoNumCell = (field: string, title: string, valueText: string, prefix?: string) => {
+      const b = numFieldButton({
+        title,
+        valueText,
+        getNumpadValue: () => '',
+        onCommit: () => {},
+        variant: 'inline',
+        align: 'right',
+        disabled: true,
+        css: cellNumBtnClass.plus(cellAutoNumBtnClass),
+        onBeforeOpen: () => false,
+      });
+      if (prefix) {
+        const text = document.createElement('span');
+        text.append(element('span', '', cellPrefixClass, prefix), ` ${valueText}`);
+        b.replaceChildren(text);
+      }
+      b.dataset.field = field;
+      return tdWrap(b, cellNumTdClass);
+    };
+
+    const unusedCell = (field: string) => {
+      const b = numFieldButton({
+        title: 'Not used by drills',
+        valueText: '\u2014',
+        getNumpadValue: () => '',
+        onCommit: () => {},
+        variant: 'inline',
+        align: 'right',
+        disabled: true,
+        css: cellNumBtnClass.plus(cellUnusedBtnClass),
+        onBeforeOpen: () => false,
+      });
+      b.dataset.field = field;
+      return tdWrap(b, cellNumTdClass);
+    };
+
+    const overrideBtn = document.createElement('button');
+    overrideBtn.type = 'button';
+    overrideBtn.className = rowOverrideBtnClass.name;
+    overrideBtn.dataset.action = 'override';
+    overrideBtn.textContent = 'Override';
+    overrideBtn.title = 'Override auto-calculated values';
+    overrideBtn.disabled = locked;
+    overrideBtn.onclick = () => {
+      if (feedsLocked()) return;
+      beep();
+      const snapshot: ReferenceCut = {
+        ...autoCut,
+        id: nextCutId(mat.cuts.map(c => c.id)),
+        presetId: preset.id,
+      };
+      mat.cuts.push(snapshot);
+      this.renderCutsTable(feedsLocked());
+      void this.persistNow();
+    };
+
+    tr.append(
+      tdWrap(catSel),
+      autoNumCell('diameter', `Diameter (${lengthUnit()})`, fmtLength(autoCut.diameterMm)),
+      autoNumCell('flutes', 'Flutes', String(autoCut.flutes)),
+      tdWrap(cmatSel),
+      autoNumCell('feed', `${isDrill ? 'Z feed' : 'Feed'} (${feedUnit()})`, fmtFeed(autoCut.feedMmPerMin)),
+      isDrill
+        ? unusedCell('plungePct')
+        : autoNumCell('plungePct', 'Plunge (% of feed)', String(Math.round(autoCut.plungePct))),
+      isDrill
+        ? autoNumCell('stepdown', `Peck depth (${lengthUnit()})`, fmtLength(autoCut.stepdownMm), 'Peck')
+        : autoNumCell('stepdown', `Stepdown (${lengthUnit()})`, fmtLength(autoCut.stepdownMm)),
+      isDrill
+        ? unusedCell('stepover')
+        : autoNumCell('stepover', 'Stepover (%)', String(Math.round(autoCut.stepoverPct))),
+      autoNumCell('rpm', 'Spindle RPM', String(Math.round(autoCut.spindleRpm))),
+      tdWrap(overrideBtn, cellActionTdClass),
+    );
+    return tr;
+  }
+
+  private renderCutRow(
+    mat: MaterialPreset,
+    cut: ReferenceCut,
+    locked: boolean,
+    presetId?: string,
+  ): HTMLTableRowElement {
     const tr = document.createElement('tr');
     tr.dataset.cutId = cut.id;
+    if (presetId) {
+      tr.dataset.presetId = presetId;
+      tr.dataset.rowMode = 'override';
+    } else {
+      tr.dataset.rowMode = 'custom';
+    }
     // A drill feeds only in Z: Feed is its Z feed, Plunge % and Stepover don't apply, Stepdown is the peck.
     const isDrill = cut.category == 'drill';
     tr.dataset.category = cut.category;
@@ -413,7 +546,7 @@ class FeedsPage {
         if (feedsLocked()) return;
         setReferenceCutCategory(cut, val as ReferenceToolCategory, this.profile, mat.name);
         // Category change refreshes defaults and drill layout: redraw this row.
-        tr.replaceWith(this.renderCutRow(mat, cut, rowIdx, feedsLocked()));
+        tr.replaceWith(this.renderCutRow(mat, cut, feedsLocked(), presetId));
         void this.persistNow();
       },
     });
@@ -496,17 +629,25 @@ class FeedsPage {
       return tdWrap(b, cellNumTdClass);
     };
 
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = rowDelBtnClass.name;
-    delBtn.dataset.action = 'remove-cut';
-    delBtn.textContent = '\u00d7';
-    delBtn.title = 'Remove override';
-    delBtn.disabled = locked;
-    delBtn.onclick = () => {
+    const actionBtn = document.createElement('button');
+    actionBtn.type = 'button';
+    if (presetId) {
+      actionBtn.className = rowAutoBtnClass.name;
+      actionBtn.dataset.action = 'revert';
+      actionBtn.textContent = 'Auto';
+      actionBtn.title = 'Revert to auto-calculated values';
+    } else {
+      actionBtn.className = rowDelBtnClass.name;
+      actionBtn.dataset.action = 'remove-cut';
+      actionBtn.textContent = '\u00d7';
+      actionBtn.title = 'Remove override';
+    }
+    actionBtn.disabled = locked;
+    actionBtn.onclick = () => {
       if (feedsLocked()) return;
       beep();
-      mat.cuts.splice(rowIdx, 1);
+      const idx = mat.cuts.indexOf(cut);
+      if (idx >= 0) mat.cuts.splice(idx, 1);
       this.renderCutsTable(feedsLocked());
       void this.persistNow();
     };
@@ -543,7 +684,7 @@ class FeedsPage {
       numCell('rpm', 'Spindle RPM', () => String(Math.round(cut.spindleRpm)), NumpadType.INTEGER, 50, 100000, v => {
         cut.spindleRpm = Math.round(v);
       }),
-      tdWrap(delBtn, cellDelTdClass),
+      tdWrap(actionBtn, cellActionTdClass),
     );
     return tr;
   }
@@ -623,7 +764,7 @@ cssClass("feedsCutsTable th", css`
   text-transform: uppercase;
   letter-spacing: 0.03em;
   text-align: left;
-  padding: 10px 8px;
+  padding: 8px 8px;
   white-space: nowrap;
 `)
 
@@ -631,15 +772,22 @@ const colNumHeadClass = cssClass("feedsColNumHead", css`
   text-align: right;
 `)
 
+cssClass("feedsCutsTable th.feedsColNumHead", css`
+  text-align: right;
+  padding-right: 14px;
+`)
+
 cssClass("feedsCutsTable td", css`
-  padding: 7px 6px;
+  padding: 4px 5px;
   vertical-align: middle;
 `)
 
-const emptyRowClass = cssClass("feedsEmptyRow", css`
-  padding: 36px 12px;
+cssClass("feedsCutsTable tbody tr", css`
+  border-bottom: 1px solid var(--row-sep);
+`)
+
+const autoRowClass = cssClass("feedsAutoRow", css`
   color: var(--muted);
-  text-align: center;
 `)
 
 const cellSelectClass = cssClass("feedsCellSelect", css`
@@ -650,6 +798,21 @@ const cellSelectClass = cssClass("feedsCellSelect", css`
   font-size: inherit;
 `)
 
+const cellAutoSelectClass = cssClass("feedsCellAutoSelect", css`
+  cursor: default;
+`)
+
+cssClass("feedsCellAutoSelect.selectField:disabled", css`
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  font-weight: 500;
+  cursor: default;
+  appearance: none;
+  -webkit-appearance: none;
+  opacity: 1;
+`)
+
 const cellNumTdClass = cssClass("feedsCellNumTd", css`
   text-align: right;
   white-space: nowrap;
@@ -657,9 +820,20 @@ const cellNumTdClass = cssClass("feedsCellNumTd", css`
 
 const cellNumBtnClass = cssClass("feedsCellNumBtn", css`
   width: 100%;
-  min-width: 72px;
-  padding: 0 12px;
+  min-width: 68px;
+  padding: 0 10px;
   font-size: inherit;
+`)
+
+const cellAutoNumBtnClass = cssClass("feedsCellAutoNumBtn", css`
+  cursor: default;
+`)
+
+cssClass("feedsCellAutoNumBtn.numFieldInline:disabled", css`
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+  cursor: default;
 `)
 
 // Muted label before a value, e.g. `Peck` in a drill's Stepdown cell.
@@ -682,9 +856,62 @@ cssClass("feedsCellUnusedBtn.numFieldInline:disabled", css`
   cursor: default;
 `)
 
-const cellDelTdClass = cssClass("feedsCellDelTd", css`
-  width: 48px;
+const cellActionTdClass = cssClass("feedsCellActionTd", css`
+  width: 88px;
+  min-width: 88px;
   text-align: center;
+  white-space: nowrap;
+`)
+
+const rowOverrideBtnClass = cssClass("feedsRowOverrideBtn", css`
+  width: 84px;
+  height: var(--ctrl-sm);
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  color: var(--accent-text);
+  font-size: 1.45rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+`)
+
+cssClass("feedsRowOverrideBtn:hover:not(:disabled)", css`
+  background: var(--accent-soft);
+`)
+
+cssClass("feedsRowOverrideBtn:disabled", css`
+  background: var(--btn-disabled-bg);
+  color: var(--btn-disabled-text);
+  cursor: not-allowed;
+`)
+
+const rowAutoBtnClass = cssClass("feedsRowAutoBtn", css`
+  width: 84px;
+  height: var(--ctrl-sm);
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 1.45rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+`)
+
+cssClass("feedsRowAutoBtn:hover:not(:disabled)", css`
+  background: var(--accent);
+  color: #ffffff;
+`)
+
+cssClass("feedsRowAutoBtn:disabled", css`
+  background: var(--btn-disabled-bg);
+  color: var(--btn-disabled-text);
+  cursor: not-allowed;
 `)
 
 const rowDelBtnClass = cssClass("feedsRowDelBtn", css`

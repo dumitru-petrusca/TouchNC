@@ -9,8 +9,10 @@ import type {ToolParams} from '../machine/tools';
  *   specific cutting energy Kc, engagement factors), scaled by machine rigidity, tool diameter
  *   power law, flute count, cutter material (Carbide/Cobalt/HSS), tool category, and operation
  *   type, and capped to usable spindle power (75% of spindlePowerW) and machine RPM/feed limits.
- * - When the matched material has override cuts in the tool's category, those overrides take
- *   precedence via log-diameter interpolation, flute/cutter/op scaling, and machine RPM/feed clamps.
+ * - When the matched material has override cuts in the tool's category, those overrides combine
+ *   with the live auto-computed default tool presets (`DEFAULT_TOOL_PRESETS`) for that category
+ *   (overridden presets use the user's cut; un-overridden presets use live `autoComputeCut`), plus
+ *   any custom overrides, and interpolate/scale from that effective table for WYSIWYG consistency.
  * - Each cut stores its plunge as a % of its feed. A drill feeds only in Z: its feed is the down
  *   feed (plunge = feed), stepover does not apply and its stepdown is the peck depth.
  */
@@ -26,8 +28,32 @@ export const REFERENCE_TOOL_CATEGORIES: { value: ReferenceToolCategory; label: s
   {value: 'thread', label: 'Thread mill'},
 ];
 
+export interface DefaultToolPreset {
+  id: string;
+  category: ReferenceToolCategory;
+  diameterMm: number;
+  flutes: number;
+  cutterMaterial: string;
+}
+
+/** Ordered default shop tool presets shown live (read-only) for every material unless overridden ([R270]). */
+export const DEFAULT_TOOL_PRESETS: readonly DefaultToolPreset[] = [
+  {id: 'endmill-1-8', category: 'endmill', diameterMm: 3.175, flutes: 3, cutterMaterial: 'Carbide'},
+  {id: 'endmill-1-4', category: 'endmill', diameterMm: 6.35, flutes: 3, cutterMaterial: 'Carbide'},
+  {id: 'endmill-3-8', category: 'endmill', diameterMm: 9.525, flutes: 3, cutterMaterial: 'Carbide'},
+  {id: 'endmill-1-2', category: 'endmill', diameterMm: 12.7, flutes: 3, cutterMaterial: 'Carbide'},
+  {id: 'facemill-50', category: 'facemill', diameterMm: 50, flutes: 4, cutterMaterial: 'Carbide'},
+  {id: 'drill-1-8', category: 'drill', diameterMm: 3.175, flutes: 2, cutterMaterial: 'HSS'},
+  {id: 'drill-1-4', category: 'drill', diameterMm: 6.35, flutes: 2, cutterMaterial: 'HSS'},
+  {id: 'chamfer-1-4', category: 'chamfer', diameterMm: 6.35, flutes: 2, cutterMaterial: 'Carbide'},
+  {id: 'woodruff-1-2', category: 'woodruff', diameterMm: 12.7, flutes: 4, cutterMaterial: 'Carbide'},
+  {id: 'thread-6', category: 'thread', diameterMm: 6, flutes: 3, cutterMaterial: 'Carbide'},
+];
+
 export interface ReferenceCut {
   id: string;
+  /** Optional `DEFAULT_TOOL_PRESETS` id when this override replaces a default preset row. */
+  presetId?: string;
   category: ReferenceToolCategory;
   /** Reference tool diameter in mm (> 0). */
   diameterMm: number;
@@ -429,8 +455,12 @@ export function sanitizeReferenceCut(raw: unknown, fallbackId: string): Referenc
       ? r.cutterMaterial.trim().slice(0, 24)
       : 'Carbide';
   const id = typeof r.id == 'string' && r.id.trim() ? r.id.trim().slice(0, 48) : fallbackId;
+  const presetId = typeof r.presetId == 'string' && r.presetId.trim()
+      ? r.presetId.trim().slice(0, 48)
+      : undefined;
   return {
     id,
+    ...(presetId != undefined ? {presetId} : {}),
     category,
     diameterMm,
     flutes,
@@ -851,10 +881,38 @@ function refInvariants(ref: ReferenceCut) {
 }
 
 /**
+ * Builds the effective reference cuts for a category when a material has at least one override in
+ * that category: each `DEFAULT_TOOL_PRESETS` entry uses the matching user override (by `presetId`,
+ * or a legacy cut matching same category + diameter within 0.05 mm) or its live `autoComputeCut`,
+ * plus any additional custom overrides in that category ([R271]).
+ */
+function buildEffectiveCategoryCuts(
+    profile: MachineCuttingProfile,
+    materialName: string,
+    category: ReferenceToolCategory,
+    categoryOverrides: readonly ReferenceCut[],
+): ReferenceCut[] {
+  const effective: ReferenceCut[] = [...categoryOverrides];
+  for (const preset of DEFAULT_TOOL_PRESETS) {
+    if (preset.category != category) continue;
+    const overridden = categoryOverrides.some(
+        c => c.presetId == preset.id || Math.abs(c.diameterMm - preset.diameterMm) <= 0.05,
+    );
+    if (!overridden) {
+      effective.push(autoComputeCut(profile, materialName, preset, preset.id));
+    }
+  }
+  return effective;
+}
+
+/**
  * Computes feeds, speeds, stepdown and stepover for any tool & operation ([R271]):
- * - If the matched material has override cuts in the tool's category, interpolates from those
- *   overrides in log-diameter space, scales by flutes/cutter/op, and clamps to machine limits.
- * - Otherwise computes automatically via the machine physics engine.
+ * - If the matched material has no override cuts in the tool's category, computes directly via
+ *   the machine physics engine (`interpolated: false`).
+ * - If the matched material has at least one override cut in the tool's category, builds the
+ *   effective table (overridden presets + live auto-computed un-overridden presets + custom
+ *   overrides), interpolates in log-diameter space, scales by flutes/cutter/op, and clamps to
+ *   machine limits.
  */
 export function suggestFeedsSpeeds(profile: MachineCuttingProfile, req: FeedsSpeedsRequest): FeedsSpeedsResult {
   const category = categoryForTool(req.tool.type, req.opType);
@@ -869,12 +927,12 @@ export function suggestFeedsSpeeds(profile: MachineCuttingProfile, req: FeedsSpe
 
   const resolved = resolveMaterial(profile, req.materialName);
 
-  // Override precedence: use matching category overrides on the matched material when present
-  const pool = resolved.directPreset
+  // Override precedence: combine matching category overrides with live auto default presets for WYSIWYG consistency
+  const categoryOverrides = resolved.directPreset
       ? resolved.directPreset.cuts.filter(c => c.category == category)
       : [];
 
-  if (pool.length == 0) {
+  if (categoryOverrides.length == 0) {
     return computePhysics(
         profile,
         resolved,
@@ -887,6 +945,7 @@ export function suggestFeedsSpeeds(profile: MachineCuttingProfile, req: FeedsSpe
     );
   }
 
+  const pool = buildEffectiveCategoryCuts(profile, resolved.directPreset!.name, category, categoryOverrides);
   const sorted = [...pool].sort((a, b) => a.diameterMm - b.diameterMm);
 
   let baseRpm: number;

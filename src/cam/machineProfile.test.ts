@@ -53,7 +53,7 @@ describe('machineProfile ([R270])', () => {
         id: 'aluminum-6061',
         name: 'Aluminum (6061)',
         cuts: [{
-          id: 'alu-em-14', category: 'endmill', diameterMm: 6.35, flutes: 3, cutterMaterial: 'Carbide',
+          id: 'alu-em-14', presetId: 'endmill-1-4', category: 'endmill', diameterMm: 6.35, flutes: 3, cutterMaterial: 'Carbide',
           spindleRpm: 5000, feedMmPerMin: 900, plungePct: 28, stepdownMm: 4, stepoverPct: 40,
         }],
       }],
@@ -65,6 +65,7 @@ describe('machineProfile ([R270])', () => {
     expect(loaded.maxRpm).toBe(8000);
     expect(loaded.maxFeedMmPerMin).toBe(2000);
     expect(loaded.materials[0].cuts).toHaveLength(1);
+    expect(loaded.materials[0].cuts[0].presetId).toBe('endmill-1-4');
     expect(loaded.materials[0].cuts[0].spindleRpm).toBe(5000);
   });
 

@@ -1,7 +1,8 @@
 import {
-  autoComputeCut, buildMaterialFromTemplate, categoryForTool, defaultMachineCuttingProfile,
-  MachineCuttingProfile, MATERIAL_TEMPLATES, REFERENCE_TOOL_CATEGORIES, ReferenceCut,
-  sanitizeMachineProfile, sanitizeReferenceCut, setReferenceCutCategory, suggestFeedsSpeeds,
+  autoComputeCut, buildMaterialFromTemplate, categoryForTool, DEFAULT_TOOL_PRESETS,
+  defaultMachineCuttingProfile, MachineCuttingProfile, MATERIAL_TEMPLATES,
+  REFERENCE_TOOL_CATEGORIES, ReferenceCut, sanitizeMachineProfile, sanitizeReferenceCut,
+  setReferenceCutCategory, suggestFeedsSpeeds,
 } from './feedsSpeeds';
 
 function profileWithAluOverrides(): MachineCuttingProfile {
@@ -196,7 +197,7 @@ describe('feedsSpeeds ([R270], [R271])', () => {
     expect(exact.stepdownMm).toBe(4);
     expect(exact.stepoverPct).toBe(40);
 
-    // Intermediate Ø8 mm 2FL Carbide endmill interpolates between Ø6.35 (5000) and Ø12.7 (3000)
+    // Intermediate Ø8 mm 2FL Carbide endmill interpolates between Ø6.35 override (5000) and live Ø9.525 preset
     const interp2fl = suggestFeedsSpeeds(profile, {
       materialName: '6061',
       tool: {type: 'FLAT', diameterMm: 8, flutes: 2, material: 'Carbide'},
@@ -206,7 +207,7 @@ describe('feedsSpeeds ([R270], [R271])', () => {
       tool: {type: 'FLAT', diameterMm: 8, flutes: 3, material: 'Carbide'},
     });
     expect(interp2fl.interpolated).toBe(true);
-    expect(interp2fl.sourceRefDiametersMm).toEqual([6.35, 12.7]);
+    expect(interp2fl.sourceRefDiametersMm).toEqual([6.35, 9.525]);
     expect(interp2fl.spindleRpm).toBeGreaterThan(3000);
     expect(interp2fl.spindleRpm).toBeLessThan(5000);
     expect(interp2fl.spindleRpm).toBe(interp3fl.spindleRpm);
@@ -261,6 +262,108 @@ describe('feedsSpeeds ([R270], [R271])', () => {
       tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
     });
     expect(r50.plungeFeedMmPerMin).toBe(450);
+  });
+
+  test('[E231] [R271] WYSIWYG effective table: overriding 12.7 mm endmill preserves auto 3.175/6.35 mm rows; overriding Woodruff applies to woodruff ops', () => {
+    expect(DEFAULT_TOOL_PRESETS.map(p => p.id)).toEqual([
+      'endmill-1-8', 'endmill-1-4', 'endmill-3-8', 'endmill-1-2',
+      'facemill-50', 'drill-1-8', 'drill-1-4', 'chamfer-1-4', 'woodruff-1-2', 'thread-6',
+    ]);
+
+    const profile = defaultMachineCuttingProfile();
+    const auto18 = autoComputeCut(profile, 'Aluminum (6061)', DEFAULT_TOOL_PRESETS[0]);
+    const auto14 = autoComputeCut(profile, 'Aluminum (6061)', DEFAULT_TOOL_PRESETS[1]);
+    const auto38 = autoComputeCut(profile, 'Aluminum (6061)', DEFAULT_TOOL_PRESETS[2]);
+
+    // Override ONLY the 12.7 mm endmill preset
+    profile.materials[0].cuts = [{
+      id: 'cut-1',
+      presetId: 'endmill-1-2',
+      category: 'endmill',
+      diameterMm: 12.7,
+      flutes: 3,
+      cutterMaterial: 'Carbide',
+      spindleRpm: 2200,
+      feedMmPerMin: 550,
+      plungePct: 25,
+      stepdownMm: 2.0,
+      stepoverPct: 30,
+    }];
+
+    // 12.7 mm uses the user's override exactly
+    const res12 = suggestFeedsSpeeds(profile, {
+      materialName: 'Aluminum (6061)',
+      tool: {type: 'FLAT', diameterMm: 12.7, flutes: 3, material: 'Carbide'},
+    });
+    expect(res12.interpolated).toBe(false);
+    expect(res12.spindleRpm).toBe(2200);
+    expect(res12.feedMmPerMin).toBe(550);
+    expect(res12.stepdownMm).toBe(2.0);
+    expect(res12.stepoverPct).toBe(30);
+
+    // 3.175 mm and 6.35 mm still match their exact displayed Auto physics rows
+    const res18 = suggestFeedsSpeeds(profile, {
+      materialName: 'Aluminum (6061)',
+      tool: {type: 'FLAT', diameterMm: 3.175, flutes: 3, material: 'Carbide'},
+    });
+    expect(res18.interpolated).toBe(false);
+    expect(res18.spindleRpm).toBe(auto18.spindleRpm);
+    expect(res18.feedMmPerMin).toBe(auto18.feedMmPerMin);
+    expect(res18.stepdownMm).toBe(auto18.stepdownMm);
+    expect(res18.stepoverPct).toBe(auto18.stepoverPct);
+
+    const res14 = suggestFeedsSpeeds(profile, {
+      materialName: 'Aluminum (6061)',
+      tool: {type: 'FLAT', diameterMm: 6.35, flutes: 3, material: 'Carbide'},
+    });
+    expect(res14.interpolated).toBe(false);
+    expect(res14.spindleRpm).toBe(auto14.spindleRpm);
+    expect(res14.feedMmPerMin).toBe(auto14.feedMmPerMin);
+    expect(res14.stepdownMm).toBe(auto14.stepdownMm);
+    expect(res14.stepoverPct).toBe(auto14.stepoverPct);
+
+    // Intermediate 11 mm interpolates between live auto 9.525 mm and overridden 12.7 mm
+    const res11 = suggestFeedsSpeeds(profile, {
+      materialName: 'Aluminum (6061)',
+      tool: {type: 'FLAT', diameterMm: 11, flutes: 3, material: 'Carbide'},
+    });
+    expect(res11.interpolated).toBe(true);
+    expect(res11.sourceRefDiametersMm).toEqual([9.525, 12.7]);
+    expect(res11.spindleRpm).toBeGreaterThan(2200);
+    expect(res11.spindleRpm).toBeLessThan(auto38.spindleRpm);
+
+    // Overriding the single Woodruff preset applies to woodruff ops cleanly
+    profile.materials[0].cuts.push({
+      id: 'cut-2',
+      presetId: 'woodruff-1-2',
+      category: 'woodruff',
+      diameterMm: 12.7,
+      flutes: 4,
+      cutterMaterial: 'Carbide',
+      spindleRpm: 1800,
+      feedMmPerMin: 240,
+      plungePct: 25,
+      stepdownMm: 1.5,
+      stepoverPct: 20,
+    });
+    const wrExact = suggestFeedsSpeeds(profile, {
+      materialName: 'Aluminum (6061)',
+      tool: {type: 'WOODRUFF', diameterMm: 12.7, flutes: 4, material: 'Carbide'},
+      opType: 'woodruff',
+    });
+    expect(wrExact.spindleRpm).toBe(1800);
+    expect(wrExact.feedMmPerMin).toBe(240);
+    expect(wrExact.stepdownMm).toBe(1.5);
+    expect(wrExact.stepoverPct).toBe(20);
+
+    const wrOther = suggestFeedsSpeeds(profile, {
+      materialName: 'Aluminum (6061)',
+      tool: {type: 'WOODRUFF', diameterMm: 16, flutes: 4, material: 'Carbide'},
+      opType: 'woodruff',
+    });
+    expect(wrOther.sourceRefDiametersMm).toEqual([12.7]);
+    expect(wrOther.spindleRpm).toBeLessThan(1800);
+    expect(wrOther.stepoverPct).toBe(20);
   });
 
   test('[E230] [R270] autoComputeCut pre-fills new overrides and setReferenceCutCategory refreshes defaults per category', () => {
@@ -324,7 +427,7 @@ describe('feedsSpeeds ([R270], [R271])', () => {
     expect(legacyDrill.feedMmPerMin).toBe(180);
     expect(legacyDrill.plungePct).toBe(100);
 
-    // Legacy profile without rigidity/spindlePowerW/maxRpm/maxFeed normalizes missing fields and preserves cuts
+    // Legacy profile without rigidity/spindlePowerW/maxRpm/maxFeed normalizes missing fields and preserves cuts & presetId
     const migrated = sanitizeMachineProfile({
       version: 1,
       maxRpm: 5000,
@@ -332,7 +435,7 @@ describe('feedsSpeeds ([R270], [R271])', () => {
         id: 'm1',
         name: 'Aluminum 6061',
         cuts: [{
-          id: 'em', category: 'endmill', diameterMm: 6.35, flutes: 3,
+          id: 'em', presetId: 'endmill-1-4', category: 'endmill', diameterMm: 6.35, flutes: 3,
           spindleRpm: 5000, feedMmPerMin: 600, plungeFeedMmPerMin: 180, stepdownMm: 3,
         }],
       }],
@@ -343,7 +446,15 @@ describe('feedsSpeeds ([R270], [R271])', () => {
     expect(migrated.maxFeedMmPerMin).toBe(2000);
     expect(migrated.materials[0].name).toBe('Aluminum (6061)');
     expect(migrated.materials[0].cuts).toHaveLength(1);
+    expect(migrated.materials[0].cuts[0].presetId).toBe('endmill-1-4');
     expect(migrated.materials[0].cuts[0].plungePct).toBe(30);
+
+    // Blank/invalid presetId is omitted cleanly
+    const noPreset = sanitizeReferenceCut({
+      id: 'x', presetId: '   ', category: 'endmill', diameterMm: 6.35, flutes: 3,
+      cutterMaterial: 'Carbide', spindleRpm: 5000, feedMmPerMin: 600, plungePct: 30, stepdownMm: 3, stepoverPct: 40,
+    }, 'x')!;
+    expect(noPreset.presetId).toBeUndefined();
 
     // Null/invalid falls back to defaults
     const fallback = sanitizeMachineProfile(null);
