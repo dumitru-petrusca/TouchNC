@@ -58,10 +58,32 @@ function toolTipHeight(tool: Tool): number {
 }
 
 /** Revolves a 2D (radius, z) profile around +Z with clean vertex normals. */
+/** Profile turns sharper than this get a hard crease instead of blended (rounded-looking) normals. */
+const CREASE_ANGLE_RAD = (20 * Math.PI) / 180;
+
+/**
+ * Revolves a (radius, z) profile about +Z. Normals are smooth around the revolution (no seam) and
+ * along gently curving profile stretches, but each sharp profile corner (cone ↔ shoulder, wall ↔
+ * end face) gets a hard crease: the corner point is doubled so the zero-length segment separates
+ * the two faces' normals. Without this, a frustum's flank blends into its end faces and reads as
+ * a rounded dome.
+ */
 function latheZ(pts: THREE.Vector2[]): THREE.BufferGeometry {
-  const g = new THREE.LatheGeometry(pts, RADIAL_SEGMENTS).rotateX(Math.PI / 2);
-  g.computeVertexNormals();
-  return g;
+  const profile: THREE.Vector2[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    profile.push(p);
+    if (i == 0 || i == pts.length - 1) continue;
+    const a = pts[i - 1], c = pts[i + 1];
+    const ux = p.x - a.x, uy = p.y - a.y, vx = c.x - p.x, vy = c.y - p.y;
+    const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+    if (lu < 1e-9 || lv < 1e-9) continue;
+    const cos = (ux * vx + uy * vy) / (lu * lv);
+    if (Math.acos(Math.max(-1, Math.min(1, cos))) > CREASE_ANGLE_RAD) profile.push(p.clone());
+  }
+  // LatheGeometry's own normals: per-point average of the adjacent segment normals (a doubled
+  // point sees one real segment on each copy) and seamless around the axis.
+  return new THREE.LatheGeometry(profile, RADIAL_SEGMENTS).rotateX(Math.PI / 2);
 }
 
 /** Builds a closed cylinder or frustum along +Z from `z0` to `z1`, with optional chamfer bevels on cylindrical ends. */

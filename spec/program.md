@@ -251,7 +251,8 @@
   execution [R157], and conversational previews), a tool with a holder renders as a multi-material
   3D assembly: cutting flutes at the tip, brushed-steel shank up to `stickout`, and revolved holder
   segments (`LatheGeometry`) shaded by finish (`nut` dark-oxide collet nut with hook-spanner slots,
-  `steel` turned metallic, `dark` matte body, `knurled` fluted chuck sleeve). Nut slots are parallel,
+  `steel` turned metallic, `dark` matte body, `knurled` fluted chuck sleeve; sharp profile corners such as cone-to-shoulder edges render as
+  crisp creases, not blended into rounded domes). Nut slots are parallel,
   open at the nut's nose (bottom) face and flat-floored: the ER32 `Ø50 × 22.5 mm` nut has 6
   slots 5.2 mm wide, 2.75 mm deep and 19 mm long (ending 3.5 mm below the nut top); other nuts
   scale width and depth by Ø and length by height, with 6 slots from Ø40 mm and 4 below. Slots are
