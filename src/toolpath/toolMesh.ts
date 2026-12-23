@@ -407,47 +407,72 @@ function flangeGeometry(spec: FlangeSpec, zTool: number): { body: THREE.BufferGe
   return {body: bufferGeometry(body), notch: bufferGeometry(spot)};
 }
 
+/** Reference hook-spanner slots of the ER32 collet nut (Ø50 × 22.5 mm) ([R261]). */
+const NUT_REF = {diameterMm: 50, heightMm: 22.5, slotWidthMm: 5.2, slotDepthMm: 2.75, slotLengthMm: 19};
+
 /**
- * Extruded 3D collet-nut spanner ring with 6 recessed radial wrench slots, strictly inscribed
- * within outer radius `r` (slot centers offset by 15° so 0°/90°/180°/270° stay on full radius `r`).
+ * Hook-spanner slots of a `nut` segment of diameter `dia` and height `h` ([R261]): the ER32
+ * reference slots (6 × 5.2 mm wide, 2.75 mm deep, 19 mm long) scaled by Ø (width, depth) and by
+ * height (length); 6 slots from Ø40 mm up, 4 below.
  */
-function nutSpannerBandGeometry(r: number, depth: number, z0: number, z1: number): THREE.BufferGeometry {
-  const slots = 6;
-  const rInner = Math.max(r * 0.5, r - depth);
-  const slotHalf = (7.5 * Math.PI) / 180;
-  const arcSteps = 4;
-  const shape = new THREE.Shape();
-  let first = true;
-  const moveOrLine = (x: number, y: number) => {
-    if (first) {
-      shape.moveTo(x, y);
-      first = false;
-    } else {
-      shape.lineTo(x, y);
-    }
+export function nutSlotParams(dia: number, h: number): { count: number; widthMm: number; depthMm: number; lengthMm: number } {
+  const sx = dia / NUT_REF.diameterMm, sz = h / NUT_REF.heightMm;
+  return {
+    count: dia >= 40 ? 6 : 4,
+    widthMm: NUT_REF.slotWidthMm * sx,
+    depthMm: NUT_REF.slotDepthMm * sx,
+    lengthMm: NUT_REF.slotLengthMm * sz,
   };
-  for (let k = 0; k < slots; k++) {
-    const center = ((15 + k * 60) * Math.PI) / 180;
-    const nextCenter = ((15 + (k + 1) * 60) * Math.PI) / 180;
-    const aSlotStart = center - slotHalf;
-    const aSlotEnd = center + slotHalf;
-    const aArcEnd = nextCenter - slotHalf;
-    // Step into the radial spanner slot, sweep across its floor, step back out
-    moveOrLine(r * Math.cos(aSlotStart), r * Math.sin(aSlotStart));
-    shape.lineTo(rInner * Math.cos(aSlotStart), rInner * Math.sin(aSlotStart));
-    shape.lineTo(rInner * Math.cos(aSlotEnd), rInner * Math.sin(aSlotEnd));
-    shape.lineTo(r * Math.cos(aSlotEnd), r * Math.sin(aSlotEnd));
-    // Outer arc land between consecutive slots
-    for (let s = 1; s < arcSteps; s++) {
-      const a = aSlotEnd + ((aArcEnd - aSlotEnd) * s) / arcSteps;
-      shape.lineTo(r * Math.cos(a), r * Math.sin(a));
+}
+
+/**
+ * Upper part of a collet nut from `z0` to `z1` (radius `r`) with `count` equally spaced
+ * hook-spanner slots: parallel walls `width` apart, flat floor `depth` below the rim, open at the
+ * top face (`z1`): the `rim` (smooth rim normals, flat top cap) and the machined slot `faces`.
+ */
+function nutSlottedGeometry(r: number, count: number, width: number, depth: number, z0: number, z1: number):
+    { rim: THREE.BufferGeometry; faces: THREE.BufferGeometry } {
+  const hw = Math.min(width / 2, r * 0.4);
+  const ye = Math.sqrt(r * r - hw * hw);
+  const rf = Math.min(r - depth, ye - 0.05);
+  const alpha = Math.asin(hw / r);
+  const steps = Math.max(6, Math.ceil(48 / count));
+  const pts: [number, number][] = [];
+  const arc: boolean[] = [];
+  const local = (theta: number, u: number, v: number): [number, number] =>
+    [v * Math.cos(theta) - u * Math.sin(theta), v * Math.sin(theta) + u * Math.cos(theta)];
+  for (let k = 0; k < count; k++) {
+    const t0 = (k * 2 * Math.PI) / count, t1 = ((k + 1) * 2 * Math.PI) / count;
+    // Rim land from slot k's +u wall to slot k+1's -u wall, then down that wall and across its floor
+    for (let i = 0; i <= steps; i++) {
+      const a = t0 + alpha + ((t1 - alpha - (t0 + alpha)) * i) / steps;
+      pts.push([r * Math.cos(a), r * Math.sin(a)]);
+      arc.push(i < steps);
+    }
+    pts.push(local(t1, -hw, rf));
+    arc.push(false);
+    pts.push(local(t1, hw, rf));
+    arc.push(false);
+  }
+  const out = {positions: [] as number[], normals: [] as number[]};
+  const faces = {positions: [] as number[], normals: [] as number[]};
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    if (arc[i]) {
+      const v = (p: [number, number], z: number) => {
+        const l = Math.hypot(p[0], p[1]) || 1;
+        out.positions.push(p[0], p[1], z);
+        out.normals.push(p[0] / l, p[1] / l, 0);
+      };
+      v(pts[i], z0); v(pts[j], z0); v(pts[j], z1);
+      v(pts[i], z0); v(pts[j], z1); v(pts[i], z1);
+    } else {
+      pushFlatQuad(faces, pts[i], pts[j], pts[j], pts[i], z0, z1);
     }
   }
-  shape.closePath();
-  const g = new THREE.ExtrudeGeometry(shape, {depth: z1 - z0, bevelEnabled: false, curveSegments: 1});
-  g.translate(0, 0, z0);
-  g.computeVertexNormals();
-  return g;
+  pushCap(out, pts, z1, false);
+  return {rim: bufferGeometry(out), faces: bufferGeometry(faces)};
 }
 
 /**
@@ -533,32 +558,28 @@ function addHolderSegment(
 
   if (finish == 'nut' && isCyl && h >= 5 && r0 >= 4) {
     const r = r0;
-    const d = Math.min(1.4, r * 0.08);
     const b = Math.min(0.6, h * 0.08, r * 0.08);
-    // Core nut body with nose bevel, recessed extraction grooves, and top collar
-    const pts: THREE.Vector2[] = [
+    const slot = nutSlotParams(2 * r, h);
+    const zs = Math.max(z0 + b + 0.5, z1 - slot.lengthMm);
+    // Solid nose ring (with nose bevel) below the hook-spanner slots; its top face closes the slot ends
+    const core = new THREE.Mesh(latheZ([
       new THREE.Vector2(0, z0),
       new THREE.Vector2(r - b, z0),
       new THREE.Vector2(r, z0 + b),
-      new THREE.Vector2(r, z0 + h * 0.24),
-      new THREE.Vector2(r - d, z0 + h * 0.28),
-      new THREE.Vector2(r - d, z0 + h * 0.84),
-      new THREE.Vector2(r, z0 + h * 0.88),
-      new THREE.Vector2(r, z1 - b),
-      new THREE.Vector2(r - b, z1),
-      new THREE.Vector2(0, z1),
-    ];
-    const core = new THREE.Mesh(latheZ(pts), holderMaterial('nut'));
+      new THREE.Vector2(r, zs),
+      new THREE.Vector2(0, zs),
+    ]), holderMaterial('nut'));
     core.name = `holder-seg-${index}`;
     group.add(core);
-
-    // Slotted spanner band wrapping the middle of the collet nut
-    const band = new THREE.Mesh(
-        nutSpannerBandGeometry(r, d * 0.92, z0 + h * 0.30, z0 + h * 0.82),
-        new THREE.MeshPhongMaterial({color: 0x050608, specular: 0x38414e, shininess: 45}),
-    );
+    // Slotted upper part, slots open toward the holder body
+    const {rim, faces} = nutSlottedGeometry(r, slot.count, slot.widthMm, slot.depthMm, zs, z1);
+    const band = new THREE.Mesh(rim, holderMaterial('nut'));
     band.name = `holder-seg-${index}-nut-slots`;
     group.add(band);
+    // Machined slot walls and floors catch a little more light than the black-oxide rim
+    const slotFaces = new THREE.Mesh(faces, new THREE.MeshPhongMaterial({color: 0x2b323b, specular: 0x8a96a6, shininess: 60}));
+    slotFaces.name = `holder-seg-${index}-nut-slot-faces`;
+    group.add(slotFaces);
     return;
   }
 

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {buildToolAssembly, disposeToolGroup, toolAssemblyKey} from './toolMesh';
+import {buildToolAssembly, disposeToolGroup, nutSlotParams, toolAssemblyKey} from './toolMesh';
 import {setToolHolderFallback, Tool} from './gcodeModel';
 import {
   FLANGE_SPECS, getDefaultHolder, HOLDER_FLANGES, holderMaxDiameter, holderRadiusAt, holderTotalHeight, LEGACY_FLANGE_SEGMENTS, splitFlange,
@@ -103,10 +103,13 @@ describe('toolMesh ([R261])', () => {
     expect(meshBox(shank).max.z).toBeCloseTo(stickout, 4);
     expect(meshBox(shank).max.x).toBeCloseTo(5, 3);
 
+    // Ø50 × 22.5 mm nut: solid nose ring 3.5 mm tall, then the slotted part up to the nut top
+    expect(er32.segments[0]).toEqual({heightMm: 22.5, bottomDiameterMm: 50, topDiameterMm: 50, finish: 'nut'});
     expect(meshBox(nutCore).min.z).toBeCloseTo(stickout, 4);
-    expect(meshBox(nutCore).max.z).toBeCloseTo(stickout + er32.segments[0].heightMm, 4);
-    expect(meshBox(nutSlots).min.z).toBeGreaterThan(stickout);
-    expect(meshBox(nutSlots).max.z).toBeLessThan(stickout + er32.segments[0].heightMm);
+    expect(meshBox(nutCore).max.z).toBeCloseTo(stickout + 3.5, 4);
+    expect(meshBox(nutSlots).min.z).toBeCloseTo(stickout + 3.5, 4);
+    expect(meshBox(nutSlots).max.z).toBeCloseTo(stickout + 22.5, 4);
+    expect(maxRadius(nutSlots)).toBeCloseTo(25, 3);
 
     // Distinct realistic materials per finish
     expect((nutCore.material as THREE.MeshPhongMaterial).color.getHex()).toBe(0x090b0d);
@@ -224,6 +227,39 @@ describe('toolMesh ([R261])', () => {
       expect(!!group.getObjectByName('holder-flange-notch')).toBe(!!FLANGE_SPECS[f].orientationNotch);
       disposeToolGroup(group);
     }
+  });
+
+  test('[R261] ER32 nut renders 6 hook-spanner slots 5.2 mm wide, 2.75 mm deep, 19 mm long, open at the top; other nuts scale', () => {
+    expect(nutSlotParams(50, 22.5)).toEqual({count: 6, widthMm: 5.2, depthMm: 2.75, lengthMm: 19});
+    const er11 = nutSlotParams(19, 14);
+    expect(er11.count).toBe(4);
+    expect(er11.widthMm).toBeCloseTo(5.2 * 19 / 50, 6);
+    expect(er11.depthMm).toBeCloseTo(2.75 * 19 / 50, 6);
+    expect(er11.lengthMm).toBeCloseTo(19 * 14 / 22.5, 6);
+    expect(nutSlotParams(42, 20).count).toBe(6);
+
+    const stickout = 28;
+    const group = buildToolAssembly({number: 1, diameter: 10, fluteLength: 20, shankDiameter: 10, shape: 'flat', angle: 90,
+      source: 'comment', stickout, holder: getDefaultHolder('er32')!.segments});
+    const faces = group.getObjectByName('holder-seg-0-nut-slot-faces') as THREE.Mesh;
+    const fb = meshBox(faces);
+    expect(fb.min.z).toBeCloseTo(stickout + 3.5, 4);
+    expect(fb.max.z).toBeCloseTo(stickout + 22.5, 4);
+    const pos = faces.geometry.getAttribute('position') as THREE.BufferAttribute;
+    // Each slot: parallel walls 5.2 mm apart and a flat floor 2.75 mm below the Ø50 rim, at 60° steps
+    const floorAngles = new Set<number>();
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i);
+      for (let k = 0; k < 6; k++) {
+        const t = k * Math.PI / 3;
+        const v = x * Math.cos(t) + y * Math.sin(t), u = -x * Math.sin(t) + y * Math.cos(t);
+        if (Math.abs(v - 22.25) < 1e-3 && Math.abs(Math.abs(u) - 2.6) < 1e-3) floorAngles.add(k);
+      }
+    }
+    expect([...floorAngles].sort()).toEqual([0, 1, 2, 3, 4, 5]);
+    // The slotted rim keeps the Ø50 envelope; collision still uses the revolved segment
+    expect(maxRadius(group.getObjectByName('holder-seg-0-nut-slots')!)).toBeCloseTo(25, 3);
+    disposeToolGroup(group);
   });
 
   test('[R261] Weldon 1/2" and Drill chuck 13mm holders match exact Z range, max diameter, and knurled grip bands', () => {
