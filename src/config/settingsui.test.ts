@@ -22,6 +22,7 @@ import {
   StringSetting
 } from './settings';
 import {NO_PIN_CONFIG, parsePinConfig, PinCap, PinConfig} from './esp32';
+import {MachineSettings} from './machinesettings';
 import {EnableRule, select, SettingsUI} from './settingsui';
 
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
@@ -313,10 +314,16 @@ describe('filters', () => {
   test.each([
     ['all', ['', '', '']],
     ['board', ['', 'none', 'none']],
+    ['buses', ['none', 'none', 'none']],
     ['axes', ['none', '', 'none']],
-    ['io', ['none', 'none', '']],
+    ['motors', ['none', 'none', 'none']],
+    ['drivers', ['none', 'none', 'none']],
+    ['homing', ['none', 'none', 'none']],
+    ['spindle', ['none', 'none', '']],
+    ['control', ['none', 'none', 'none']],
+    ['io', ['none', 'none', 'none']],
     ['configured', ['', 'none', 'none']],
-  ])('filter %s', async (key, expected) => {
+  ])('[R82] filter %s', async (key, expected) => {
     await setup();
     btn('machineSettings-filter-all').click(); // move away from the default first
     btn(`machineSettings-filter-${key}`).click();
@@ -324,11 +331,26 @@ describe('filters', () => {
     expect([pane('/general'), pane('/axes/x'), pane('/spindle')].map(p => p.style.display)).toEqual(expected);
   });
 
-  test('axes filter also matches /axes, /kinematics and /parking', async () => {
+  test('[R82] category pills match expected groups and fallback unmatched groups to I/O', async () => {
+    const categories: Record<string, string[]> = {
+      board: ['/general', '/stepping', '/various', '/start', '/oled', '/sdcard', '/w5500'],
+      buses: [
+        '/i2so', '/i2c0', '/i2c1', '/spi', '/vspi',
+        '/uart1', '/uart2', '/uart3', '/uart_channel1', '/uart_channel2',
+      ],
+      axes: ['/axes', '/kinematics', '/parking', '/axes/x', '/axes/y', '/axes/z', '/axes/a', '/axes/b', '/axes/c'],
+      motors: ['/axes/x/motor0', '/axes/y/motor0', '/axes/z/motor1', '/axes/a/motor0'],
+      drivers: ['/axes/x/motor0/driver', '/axes/y/motor0/driver', '/axes/z/motor1/driver', '/axes/b/motor0/driver'],
+      homing: ['/axes/x/homing', '/axes/y/homing', '/axes/z/mpg', '/axes/c/mpg'],
+      spindle: ['/spindle', '/coolant', '/atc', '/synchro'],
+      control: ['/probe', '/control', '/macros'],
+      io: ['/status_outputs', '/user_outputs', '/user_inputs', '/custom_unmatched'],
+    };
+    const allPaths = Object.values(categories).flat();
     const s = new FakeSettings();
     s.loadMock.mockImplementation(() => {
-      const root = buildSettings();
-      for (const p of ['/axes', '/kinematics', '/parking']) {
+      const root = new SettingGroup('', SettingAttr.DEFAULT, [], []);
+      for (const p of allPaths) {
         root.groups.push(new SettingGroup(p, SettingAttr.DEFAULT, [new IntegerSetting(p + '/v', 1, 0, 2)]).setParent(root));
       }
       return Promise.resolve(root);
@@ -337,15 +359,42 @@ describe('filters', () => {
     document.body.replaceChildren(ui.create());
     await s.load();
     ui.display();
-    btn('machineSettings-filter-axes').click();
-    for (const p of ['/axes', '/kinematics', '/parking', '/axes/x']) {
-      expect(pane(p).style.display).toBe('');
+
+    expect(btn('machineSettings-filter-all').textContent).toBe(`All${allPaths.length}`);
+
+    for (const [key, expected] of Object.entries(categories)) {
+      btn(`machineSettings-filter-${key}`).click();
+      const visible = allPaths.filter(p => pane(p).style.display === '');
+      expect(visible).toEqual(expected);
     }
-    btn('machineSettings-filter-io').click();
-    for (const p of ['/axes', '/kinematics', '/parking']) {
-      expect(pane(p).style.display).toBe('none');
+  });
+
+  test('[R82] category pills form an exact non-overlapping partition of all visible machineTemplate groups', async () => {
+    const ms = new MachineSettings();
+    ms.settings = ms.parseSettings('');
+    const ui = new SettingsUI(ms, 'machineSettings', PAGE_OPTIONS.machineSettings);
+    document.body.replaceChildren(ui.create());
+    ui.display();
+
+    const visiblePaths = ms.getDisplayGroups().filter(g => !g.isHidden()).map(g => g.path);
+    expect(visiblePaths.length).toBeGreaterThan(0);
+
+    const categoryKeys = ['board', 'buses', 'axes', 'motors', 'drivers', 'homing', 'spindle', 'control', 'io'];
+    const hits = new Map<string, string[]>();
+    for (const p of visiblePaths) hits.set(p, []);
+
+    for (const key of categoryKeys) {
+      btn(`machineSettings-filter-${key}`).click();
+      for (const p of visiblePaths) {
+        if (pane(p).style.display === '') {
+          hits.get(p)!.push(key);
+        }
+      }
     }
-    expect(btn('machineSettings-filter-all').textContent).toBe('All6');
+
+    for (const [path, matched] of hits.entries()) {
+      expect({path, matched}).toEqual({path, matched: [matched[0]]});
+    }
   });
 
   test('filter is only initialized on first display', async () => {

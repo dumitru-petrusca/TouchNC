@@ -129,7 +129,8 @@
   Overlap: reload via [U56] prompts if dirty.
   Failure: read or parse failure logs an error and leaves `Save` disabled ([I6]).
 - [R82] [U55] (locked while {ProgramLocked}, [I1]) renders {machineConfig} with filter pills
-  (`Configured`, `All`, `Board & Buses`, `Axes`, `Spindle & I/O`), `ONE_OF` group selectors
+  (`Configured`, `All`, `Board`, `Buses`, `Axes`, `Motors`, `Drivers`, `Homing`, `Spindle`,
+  `Control`, `I/O`), `ONE_OF` group selectors
   (kinematics, motor drivers, spindle type) that preserve shared setting names across alternatives,
   and per-group `Reset` buttons.
 - [R83] Serializing edits works on a clone of the loaded YAML AST ([T2], [I7], [B3]): unchanged

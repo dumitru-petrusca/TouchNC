@@ -42,15 +42,47 @@ export interface SettingsUIOptions {
   paneExtras?: Record<string, () => HTMLElement>;
 }
 
-type SettingsFilter = 'configured' | 'all' | 'board' | 'axes' | 'io';
+type SettingsCategory = 'board' | 'buses' | 'axes' | 'motors' | 'drivers' | 'homing' | 'spindle' | 'control' | 'io';
+type SettingsFilter = 'configured' | 'all' | SettingsCategory;
 
 const BOARD_GROUPS = new Set([
-  '/general', '/stepping', '/various',
-  '/i2so', '/i2c0', '/i2c1',
-  '/uart1', '/uart2', '/uart3',
-  '/spi', '/vspi', '/uart_channel1',
-  '/sdcard', '/w5500', '/uart_channel2',
+  '/general', '/stepping', '/various', '/start', '/oled', '/sdcard', '/w5500',
 ]);
+
+const BUSES_GROUPS = new Set([
+  '/i2so', '/i2c0', '/i2c1',
+  '/spi', '/vspi',
+  '/uart1', '/uart2', '/uart3', '/uart_channel1', '/uart_channel2',
+]);
+
+const AXES_GROUPS = new Set([
+  '/axes', '/kinematics', '/parking',
+]);
+
+const SPINDLE_GROUPS = new Set([
+  '/spindle', '/coolant', '/atc', '/synchro',
+]);
+
+const CONTROL_GROUPS = new Set([
+  '/probe', '/control', '/macros',
+]);
+
+const AXIS_ROOT_RE = /^\/axes\/[^/]+$/;
+const AXIS_MOTOR_RE = /^\/axes\/[^/]+\/motor\d+$/;
+const AXIS_DRIVER_RE = /^\/axes\/[^/]+\/motor\d+\/driver$/;
+const AXIS_HOMING_RE = /^\/axes\/[^/]+\/(homing|mpg)$/;
+
+function categoryOf(path: string): SettingsCategory {
+  if (BOARD_GROUPS.has(path)) return 'board';
+  if (BUSES_GROUPS.has(path)) return 'buses';
+  if (AXES_GROUPS.has(path) || AXIS_ROOT_RE.test(path)) return 'axes';
+  if (AXIS_MOTOR_RE.test(path)) return 'motors';
+  if (AXIS_DRIVER_RE.test(path)) return 'drivers';
+  if (AXIS_HOMING_RE.test(path)) return 'homing';
+  if (SPINDLE_GROUPS.has(path)) return 'spindle';
+  if (CONTROL_GROUPS.has(path)) return 'control';
+  return 'io';
+}
 
 function matchesFilter(group: SettingGroup, filter: SettingsFilter): boolean {
   switch (filter) {
@@ -58,12 +90,8 @@ function matchesFilter(group: SettingGroup, filter: SettingsFilter): boolean {
       return group.isModified();
     case 'all':
       return true;
-    case 'board':
-      return BOARD_GROUPS.has(group.path);
-    case 'axes':
-      return group.path == '/axes' || group.path.startsWith('/axes/') || group.path == '/kinematics' || group.path == '/parking';
-    case 'io':
-      return !BOARD_GROUPS.has(group.path) && !matchesFilter(group, 'axes');
+    default:
+      return categoryOf(group.path) == filter;
   }
 }
 
@@ -186,9 +214,15 @@ export class SettingsUI {
       items.push(panel('', filterGroupClass, [
         makePill('configured', 'Configured', true),
         makePill('all', 'All', true),
-        makePill('board', 'Board & Buses'),
+        makePill('board', 'Board'),
+        makePill('buses', 'Buses'),
         makePill('axes', 'Axes'),
-        makePill('io', 'Spindle & I/O'),
+        makePill('motors', 'Motors'),
+        makePill('drivers', 'Drivers'),
+        makePill('homing', 'Homing'),
+        makePill('spindle', 'Spindle'),
+        makePill('control', 'Control'),
+        makePill('io', 'I/O'),
       ]));
     }
 

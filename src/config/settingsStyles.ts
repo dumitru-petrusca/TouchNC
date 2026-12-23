@@ -40,36 +40,36 @@ export const settingsHeaderMainClass = cssClass("settingsHeaderMain", css`
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   min-height: var(--ctrl-lg);
 `)
 
 export const settingsPageTitleClass = cssClass("settingsPageTitle", css`
-  font-size: 2.4rem;
+  font-size: 2.2rem;
   font-weight: 700;
   color: var(--text);
   white-space: nowrap;
-  margin-right: 4px;
+  margin-right: 2px;
 `)
 
 export const filterGroupClass = cssClass("settingsFilterGroup", css`
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 `)
 
 export const filterPillClass = cssClass("settingsFilterPill", css`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   width: auto;
   height: var(--ctrl-md);
-  padding: 0 16px;
+  padding: 0 11px;
   border-radius: var(--radius-pill);
-  font-size: 1.65rem;
+  font-size: 1.5rem;
   font-weight: 600;
   white-space: nowrap;
   background-color: var(--card-bg);
@@ -92,7 +92,7 @@ cssClass("settingsFilterPill.btnOn:hover:not(:disabled)", css`
 `)
 
 export const filterCountClass = cssClass("settingsFilterCount", css`
-  font-size: 1.4rem;
+  font-size: 1.35rem;
   opacity: 0.72;
   font-variant-numeric: tabular-nums;
 `)
@@ -104,19 +104,19 @@ cssClass("settingsFilterPill.btnOn .settingsFilterCount", css`
 export const settingsActionsClass = cssClass("settingsActions", css`
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   margin-left: auto;
 `)
 
 export const settingsActionClass = cssClass("settingsAction", css`
   width: auto;
   height: var(--ctrl-md);
-  padding: 0 16px;
+  padding: 0 14px;
   border: none;
   border-radius: var(--radius-sm);
   background-color: var(--card-bg);
   color: var(--text);
-  font-size: 1.75rem;
+  font-size: 1.65rem;
   font-weight: 600;
   white-space: nowrap;
 `)
