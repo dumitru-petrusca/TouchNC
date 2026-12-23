@@ -129,7 +129,7 @@
   Overlap: reload via [U56] prompts if dirty.
   Failure: read or parse failure logs an error and leaves `Save` disabled ([I6]).
 - [R82] [U55] (locked while {ProgramLocked}, [I1]) renders {machineConfig} with filter pills
-  (`Configured`, `All`, `Board`, `Buses`, `Axes`, `Motors`, `Drivers`, `Homing`, `Spindle`,
+  (`Configured`, `Board`, `Buses`, `Axes`, `Motors`, `Drivers`, `Homing`, `MPG`, `Spindle`,
   `Control`, `I/O`), `ONE_OF` group selectors
   (kinematics, motor drivers, spindle type) that preserve shared setting names across alternatives,
   and per-group `Reset` buttons.

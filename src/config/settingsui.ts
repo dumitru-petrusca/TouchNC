@@ -42,11 +42,11 @@ export interface SettingsUIOptions {
   paneExtras?: Record<string, () => HTMLElement>;
 }
 
-type SettingsCategory = 'board' | 'buses' | 'axes' | 'motors' | 'drivers' | 'homing' | 'spindle' | 'control' | 'io';
-type SettingsFilter = 'configured' | 'all' | SettingsCategory;
+type SettingsCategory = 'board' | 'buses' | 'axes' | 'motors' | 'drivers' | 'homing' | 'mpg' | 'spindle' | 'control' | 'io';
+type SettingsFilter = 'configured' | SettingsCategory;
 
 const BOARD_GROUPS = new Set([
-  '/general', '/stepping', '/various', '/start', '/oled', '/sdcard', '/w5500',
+  '/general', '/various', '/oled', '/sdcard', '/w5500',
 ]);
 
 const BUSES_GROUPS = new Set([
@@ -56,7 +56,11 @@ const BUSES_GROUPS = new Set([
 ]);
 
 const AXES_GROUPS = new Set([
-  '/axes', '/kinematics', '/parking',
+  '/stepping', '/axes', '/kinematics',
+]);
+
+const HOMING_GROUPS = new Set([
+  '/start', '/parking',
 ]);
 
 const SPINDLE_GROUPS = new Set([
@@ -70,7 +74,8 @@ const CONTROL_GROUPS = new Set([
 const AXIS_ROOT_RE = /^\/axes\/[^/]+$/;
 const AXIS_MOTOR_RE = /^\/axes\/[^/]+\/motor\d+$/;
 const AXIS_DRIVER_RE = /^\/axes\/[^/]+\/motor\d+\/driver$/;
-const AXIS_HOMING_RE = /^\/axes\/[^/]+\/(homing|mpg)$/;
+const AXIS_HOMING_RE = /^\/axes\/[^/]+\/homing$/;
+const AXIS_MPG_RE = /^\/axes\/[^/]+\/mpg$/;
 
 function categoryOf(path: string): SettingsCategory {
   if (BOARD_GROUPS.has(path)) return 'board';
@@ -78,7 +83,8 @@ function categoryOf(path: string): SettingsCategory {
   if (AXES_GROUPS.has(path) || AXIS_ROOT_RE.test(path)) return 'axes';
   if (AXIS_MOTOR_RE.test(path)) return 'motors';
   if (AXIS_DRIVER_RE.test(path)) return 'drivers';
-  if (AXIS_HOMING_RE.test(path)) return 'homing';
+  if (HOMING_GROUPS.has(path) || AXIS_HOMING_RE.test(path)) return 'homing';
+  if (AXIS_MPG_RE.test(path)) return 'mpg';
   if (SPINDLE_GROUPS.has(path)) return 'spindle';
   if (CONTROL_GROUPS.has(path)) return 'control';
   return 'io';
@@ -88,8 +94,6 @@ function matchesFilter(group: SettingGroup, filter: SettingsFilter): boolean {
   switch (filter) {
     case 'configured':
       return group.isModified();
-    case 'all':
-      return true;
     default:
       return categoryOf(group.path) == filter;
   }
@@ -126,7 +130,6 @@ export class SettingsUI {
   private saveBtn?: HTMLButtonElement;
   private filterButtons = new Map<SettingsFilter, HTMLButtonElement>();
   private configuredCountEl?: HTMLElement;
-  private allCountEl?: HTMLElement;
   // The UI holds its own elements (no lookups by id): the container of the panes (from create()) and
   // the panes currently shown, by group path. A pane is replaced when it is redrawn.
   private panesEl?: HTMLElement;
@@ -208,18 +211,17 @@ export class SettingsUI {
         }, '', filterPillClass);
         this.filterButtons.set(key, b);
         if (key == 'configured') this.configuredCountEl = countEl;
-        if (key == 'all') this.allCountEl = countEl;
         return b;
       };
       items.push(panel('', filterGroupClass, [
         makePill('configured', 'Configured', true),
-        makePill('all', 'All', true),
         makePill('board', 'Board'),
         makePill('buses', 'Buses'),
         makePill('axes', 'Axes'),
         makePill('motors', 'Motors'),
         makePill('drivers', 'Drivers'),
         makePill('homing', 'Homing'),
+        makePill('mpg', 'MPG'),
         makePill('spindle', 'Spindle'),
         makePill('control', 'Control'),
         makePill('io', 'I/O'),
@@ -290,7 +292,7 @@ export class SettingsUI {
     if (this.showFilters) {
       if (!this.filterInitialized) {
         const configuredCount = this.visibleGroups().filter(g => g.isModified()).length;
-        this.activeFilter = configuredCount > 0 ? 'configured' : 'all';
+        this.activeFilter = configuredCount > 0 ? 'configured' : 'board';
         this.filterInitialized = true;
       }
       this.applyFilter();
@@ -309,9 +311,6 @@ export class SettingsUI {
     const configured = groups.filter(g => g.isModified()).length;
     if (this.configuredCountEl) {
       this.configuredCountEl.textContent = '' + configured;
-    }
-    if (this.allCountEl) {
-      this.allCountEl.textContent = '' + groups.length;
     }
   }
 

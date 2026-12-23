@@ -130,7 +130,7 @@ const lastAlert = () => alertMock.mock.calls[alertMock.mock.calls.length - 1];
 
 // The options each page passes (main.ts, wifi.ts); other ids get the defaults
 const PAGE_OPTIONS: Record<string, any> = {
-  machineSettings: {title: 'Machine Settings', mode: 'save', filters: true},
+  machineSettings: {title: 'Settings', mode: 'save', filters: true},
   wifisettings: {title: 'WiFi', mode: 'restart'},
   preferences: {title: 'Preferences', mode: 'auto'},
 };
@@ -158,11 +158,13 @@ beforeEach(() => {
 describe('constructor options', () => {
   test('machine settings page options: title, save mode, filters', async () => {
     await setup('machineSettings');
-    expect(document.querySelector('.settingsPageTitle')!.textContent).toBe('Machine Settings');
+    expect(document.querySelector('.settingsPageTitle')!.textContent).toBe('Settings');
     expect(btn('machineSettings-save')).not.toBeNull();
     expect(btn('machineSettings-reload')).not.toBeNull();
     expect(btn('machineSettings-restart')).toBeNull();
-    expect(btn('machineSettings-filter-all')).not.toBeNull();
+    expect(btn('machineSettings-filter-all')).toBeNull();
+    expect(btn('machineSettings-filter-configured')).not.toBeNull();
+    expect(btn('machineSettings-filter-mpg')).not.toBeNull();
     expect(btn('machineSettings-fullscreen')).not.toBeNull();
     expect(btn('/general-reset')).not.toBeNull();
   });
@@ -172,7 +174,7 @@ describe('constructor options', () => {
     expect(document.querySelector('.settingsPageTitle')!.textContent).toBe('WiFi');
     expect(btn('wifisettings-restart')).not.toBeNull();
     expect(btn('wifisettings-save')).toBeNull();
-    expect(btn('wifisettings-filter-all')).toBeNull();
+    expect(btn('wifisettings-filter-configured')).toBeNull();
     expect(btn('/general-reset')).toBeNull();
   });
 
@@ -191,7 +193,7 @@ describe('constructor options', () => {
     await setup('other');
     expect(document.querySelector('.settingsPageTitle')!.textContent).toBe('Settings');
     expect(btn('other-save')).not.toBeNull();
-    expect(btn('other-filter-all')).toBeNull();
+    expect(btn('other-filter-configured')).toBeNull();
     // all panes visible without filters
     expect(pane('/axes/x').style.display).toBe('');
   });
@@ -291,41 +293,61 @@ describe('loading and display', () => {
 describe('filters', () => {
   const pillText = (id: string) => btn(id).textContent;
 
-  test('starts on configured filter with counts when something is modified', async () => {
+  test('[R82] starts on configured filter with counts when something is modified', async () => {
     await setup();
+    expect(btn('machineSettings-filter-all')).toBeNull();
     expect(pillText('machineSettings-filter-configured')).toBe('Configured1');
-    expect(pillText('machineSettings-filter-all')).toBe('All3');
     expect(btn('machineSettings-filter-configured').classList.contains('btnOn')).toBe(true);
-    expect(btn('machineSettings-filter-all').classList.contains('btnOn')).toBe(false);
+    expect(btn('machineSettings-filter-board').classList.contains('btnOn')).toBe(false);
     expect(pane('/general').style.display).toBe('');
     expect(pane('/axes/x').style.display).toBe('none');
     expect(pane('/spindle').style.display).toBe('none');
   });
 
-  test('starts on all filter when nothing is configured', async () => {
+  test('[R82] starts on board filter when nothing is configured', async () => {
     await setup('machineSettings', false);
+    expect(btn('machineSettings-filter-all')).toBeNull();
     expect(pillText('machineSettings-filter-configured')).toBe('Configured0');
-    expect(btn('machineSettings-filter-all').classList.contains('btnOn')).toBe(true);
+    expect(btn('machineSettings-filter-board').classList.contains('btnOn')).toBe(true);
+    expect(btn('machineSettings-filter-configured').classList.contains('btnOn')).toBe(false);
     expect(pane('/general').style.display).toBe('');
-    expect(pane('/axes/x').style.display).toBe('');
-    expect(pane('/spindle').style.display).toBe('');
+    expect(pane('/axes/x').style.display).toBe('none');
+    expect(pane('/spindle').style.display).toBe('none');
+  });
+
+  test('[R82] renders the exact 11 filter pills in order', async () => {
+    await setup();
+    const pills = Array.from(document.querySelectorAll('.settingsFilterPill'));
+    expect(pills.map(p => p.id)).toEqual([
+      'machineSettings-filter-configured',
+      'machineSettings-filter-board',
+      'machineSettings-filter-buses',
+      'machineSettings-filter-axes',
+      'machineSettings-filter-motors',
+      'machineSettings-filter-drivers',
+      'machineSettings-filter-homing',
+      'machineSettings-filter-mpg',
+      'machineSettings-filter-spindle',
+      'machineSettings-filter-control',
+      'machineSettings-filter-io',
+    ]);
   });
 
   test.each([
-    ['all', ['', '', '']],
     ['board', ['', 'none', 'none']],
     ['buses', ['none', 'none', 'none']],
     ['axes', ['none', '', 'none']],
     ['motors', ['none', 'none', 'none']],
     ['drivers', ['none', 'none', 'none']],
     ['homing', ['none', 'none', 'none']],
+    ['mpg', ['none', 'none', 'none']],
     ['spindle', ['none', 'none', '']],
     ['control', ['none', 'none', 'none']],
     ['io', ['none', 'none', 'none']],
     ['configured', ['', 'none', 'none']],
   ])('[R82] filter %s', async (key, expected) => {
     await setup();
-    btn('machineSettings-filter-all').click(); // move away from the default first
+    btn(key === 'board' ? 'machineSettings-filter-axes' : 'machineSettings-filter-board').click();
     btn(`machineSettings-filter-${key}`).click();
     expect(btn(`machineSettings-filter-${key}`).classList.contains('btnOn')).toBe(true);
     expect([pane('/general'), pane('/axes/x'), pane('/spindle')].map(p => p.style.display)).toEqual(expected);
@@ -333,15 +355,16 @@ describe('filters', () => {
 
   test('[R82] category pills match expected groups and fallback unmatched groups to I/O', async () => {
     const categories: Record<string, string[]> = {
-      board: ['/general', '/stepping', '/various', '/start', '/oled', '/sdcard', '/w5500'],
+      board: ['/general', '/various', '/oled', '/sdcard', '/w5500'],
       buses: [
         '/i2so', '/i2c0', '/i2c1', '/spi', '/vspi',
         '/uart1', '/uart2', '/uart3', '/uart_channel1', '/uart_channel2',
       ],
-      axes: ['/axes', '/kinematics', '/parking', '/axes/x', '/axes/y', '/axes/z', '/axes/a', '/axes/b', '/axes/c'],
+      axes: ['/stepping', '/axes', '/kinematics', '/axes/x', '/axes/y', '/axes/z', '/axes/a', '/axes/b', '/axes/c'],
       motors: ['/axes/x/motor0', '/axes/y/motor0', '/axes/z/motor1', '/axes/a/motor0'],
       drivers: ['/axes/x/motor0/driver', '/axes/y/motor0/driver', '/axes/z/motor1/driver', '/axes/b/motor0/driver'],
-      homing: ['/axes/x/homing', '/axes/y/homing', '/axes/z/mpg', '/axes/c/mpg'],
+      homing: ['/start', '/parking', '/axes/x/homing', '/axes/y/homing'],
+      mpg: ['/axes/z/mpg', '/axes/c/mpg'],
       spindle: ['/spindle', '/coolant', '/atc', '/synchro'],
       control: ['/probe', '/control', '/macros'],
       io: ['/status_outputs', '/user_outputs', '/user_inputs', '/custom_unmatched'],
@@ -360,7 +383,7 @@ describe('filters', () => {
     await s.load();
     ui.display();
 
-    expect(btn('machineSettings-filter-all').textContent).toBe(`All${allPaths.length}`);
+    expect(btn('machineSettings-filter-all')).toBeNull();
 
     for (const [key, expected] of Object.entries(categories)) {
       btn(`machineSettings-filter-${key}`).click();
@@ -379,7 +402,7 @@ describe('filters', () => {
     const visiblePaths = ms.getDisplayGroups().filter(g => !g.isHidden()).map(g => g.path);
     expect(visiblePaths.length).toBeGreaterThan(0);
 
-    const categoryKeys = ['board', 'buses', 'axes', 'motors', 'drivers', 'homing', 'spindle', 'control', 'io'];
+    const categoryKeys = ['board', 'buses', 'axes', 'motors', 'drivers', 'homing', 'mpg', 'spindle', 'control', 'io'];
     const hits = new Map<string, string[]>();
     for (const p of visiblePaths) hits.set(p, []);
 
@@ -693,7 +716,7 @@ describe('element references (no lookups by id)', () => {
     // and the filter hides the new pane, not the old one
     btn('machineSettings-filter-board').click();
     expect(newPane.style.display).toBe('none');
-    btn('machineSettings-filter-all').click();
+    btn('machineSettings-filter-spindle').click();
     expect(newPane.style.display).toBe('');
 
     // its Reset button shows, since the group is now modified

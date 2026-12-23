@@ -57,19 +57,19 @@ export const filterGroupClass = cssClass("settingsFilterGroup", css`
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 6px;
 `)
 
 export const filterPillClass = cssClass("settingsFilterPill", css`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 6px;
   width: auto;
   height: var(--ctrl-md);
-  padding: 0 11px;
+  padding: 0 13px;
   border-radius: var(--radius-pill);
-  font-size: 1.5rem;
+  font-size: 1.6rem;
   font-weight: 600;
   white-space: nowrap;
   background-color: var(--card-bg);
@@ -92,7 +92,7 @@ cssClass("settingsFilterPill.btnOn:hover:not(:disabled)", css`
 `)
 
 export const filterCountClass = cssClass("settingsFilterCount", css`
-  font-size: 1.35rem;
+  font-size: 1.4rem;
   opacity: 0.72;
   font-variant-numeric: tabular-nums;
 `)

@@ -102,7 +102,7 @@ const buildUI = (container: HTMLElement) => {
 
     let preferencesUI = new SettingsUI(preferences, "preferences", {title: "Preferences", mode: "auto",
       paneExtras: {'/ai': microphoneRow, '/dropbox': () => dropboxAccountRow()}});
-    let machineSettingsUI = new SettingsUI(machineSettings, "machineSettings", {title: "Machine Settings", mode: "save", filters: true});
+    let machineSettingsUI = new SettingsUI(machineSettings, "machineSettings", {title: "Settings", mode: "save", filters: true});
 
     // settings, WiFi and preferences (reporting, saved to the controller) are locked while a program runs
     addTab(new Tab(TAB_SETTINGS, Icon.cog, 'Settings', unsafeWhileRunning(machineSettingsUI.create()), () => machineSettingsUI.loadAndDisplay()));

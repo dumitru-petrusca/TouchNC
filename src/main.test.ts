@@ -430,7 +430,7 @@ describe('buildUI', () => {
 
     expect(SettingsUI.mock.calls).toEqual([
       [ctx.preferences, 'preferences', {title: 'Preferences', mode: 'auto', paneExtras: {'/ai': expect.any(Function), '/dropbox': expect.any(Function)}}],
-      [ctx.machineSettings, 'machineSettings', {title: 'Machine Settings', mode: 'save', filters: true}],
+      [ctx.machineSettings, 'machineSettings', {title: 'Settings', mode: 'save', filters: true}],
     ]);
     const [preferencesUI, machineSettingsUI] = SettingsUI.mock.instances;
     expect(tabs[5].content.id).toBe('machineSettings-ui');
