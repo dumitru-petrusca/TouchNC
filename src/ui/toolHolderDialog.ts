@@ -407,7 +407,6 @@ class ToolHolderDialog {
     if (this.phone) {
       this.phoneBtn = button('tool-holder-from-phone', 'Phone', 'Take the holder photo with your phone',
           () => void this.requestPhoneCapture());
-      this.newBtn.classList.add(newWideClass.name);
       this.phonePanel.append(
           this.phoneQr,
           this.phoneUrl,
@@ -420,10 +419,8 @@ class ToolHolderDialog {
     }
     const headerActions = panel('', listHeaderActionsClass,
         [this.photoBtn, ...(this.phoneBtn ? [this.phoneBtn] : []), this.newBtn, this.photoInput]);
-    const listWrap = panel('tool-holders-list-pane', listPaneClass, [
-      panel('', listHeaderClass, [panel('', listTitleClass, 'Library'), headerActions]),
-      this.listPane,
-    ]);
+    // Photo / Phone / + New sit at the right end of the dialog title line.
+    const listWrap = panel('tool-holders-list-pane', listPaneClass, [this.listPane]);
     const body = panel('tool-holders-body', bodyClass, [listWrap, this.detailPane]);
     if (this.phone) body.append(this.phonePanel);
 
@@ -450,6 +447,7 @@ class ToolHolderDialog {
     this.shell = new DialogShell({
       id: 'tool-holders-dialog',
       title: 'Tool holders',
+      headerRight: headerActions,
       size: 'large',
       contentCss: dialogBoxClass,
       body,
@@ -1208,34 +1206,17 @@ const listPaneClass = cssClass("toolHoldersListPane", css`
   padding-right: 10px;
 `)
 
-const listHeaderClass = cssClass("toolHoldersListHeader", css`
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-`)
-
 const listHeaderActionsClass = cssClass("toolHoldersListHeaderActions", css`
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 `)
 
-const newWideClass = cssClass("toolHoldersNewWide", css`
-  grid-column: 1 / -1;
-`)
-
-const listTitleClass = cssClass("toolHoldersListTitle", css`
+cssClass("toolHoldersListHeaderActions .btn", css`
+  height: var(--ctrl-sm);
+  padding: 0 16px;
+  font-size: var(--text-small);
   font-weight: 600;
-  font-size: var(--text-small);
-  text-align: left;
-`)
-
-cssClass("toolHoldersListHeader .btn", css`
-  height: 2em;
-  padding: 0 8px;
-  font-size: var(--text-small);
-  width: 100%;
   white-space: nowrap;
 `)
 

@@ -455,7 +455,11 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
       jest.spyOn(preferences, 'geminiModel').mockReturnValue('gemini-4-hydrogen');
       openToolHolderDialog();
       expect(phoneBtn()!.textContent).toBe('Phone');
-      expect(dlg().querySelector('#tool-holder-new')!.classList.contains('toolHoldersNewWide')).toBe(true);
+      // Photo / Phone / + New sit at the right end of the dialog title line, no "Library" label.
+      const actions = dlg().querySelector('.headerRight .toolHoldersListHeaderActions')!;
+      expect([...actions.querySelectorAll('button')].map(b => b.id))
+        .toEqual(['tool-holder-from-photo', 'tool-holder-from-phone', 'tool-holder-new']);
+      expect(dlg().textContent).not.toContain('Library');
 
       // [M66] no key: error, no session
       phoneBtn()!.click();
