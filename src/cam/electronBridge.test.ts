@@ -26,8 +26,8 @@ test('[C3] [R140] [R143] [R240] [R252] [R267] [R269] Electron exposes only plan 
   const handlers = [...main.matchAll(/(?:ipcMain\.(?:handle|on)|handleFile)\('([^']+)'/g)].map(m => m[1]).sort();
   expect(handlers).toEqual(['cam:clear-session', 'cam:close-flushed', 'cam:convert-image-jpeg', 'cam:create-local-job',
     'cam:grant-step-file', 'cam:load-session', 'cam:read-plan', 'cam:remove-local-job', 'cam:save-session',
-    'cam:write-plan', 'cam:write-step', 'occt:load-assets', 'occt:load-edit-assets', 'phone-capture:start',
-    'phone-capture:stop']);
+    'cam:write-plan', 'cam:write-step', 'occt:load-assets', 'occt:load-edit-assets', 'phone-capture:photo-result',
+    'phone-capture:rotate', 'phone-capture:start', 'phone-capture:stop']);
   // close handshake: ask the renderer, close on its answer or after 15 s
   expect(main).toMatch(/mainWindow\.on\('close', event => \{[\s\S]*?event\.preventDefault\(\);[\s\S]*?send\('cam:flush-before-close'\)/);
   expect(main).toMatch(/CLOSE_FLUSH_TIMEOUT_MS = 15_000/);
@@ -46,21 +46,32 @@ test('[C3] [R140] [R143] [R240] [R252] [R267] [R269] Electron exposes only plan 
   expect(preload).not.toMatch(/generateGCode|cachedResult/);
 });
 
-test('[C9] [R285] Electron runs the phone capture receiver only for the TouchNC window and stops it with the window and app', () => {
+test('[C9] [R285] [R289] Electron runs the persistent phone receiver only for the TouchNC window and closes it with the window and app', () => {
   const main = fs.readFileSync(path.join(__dirname, '../../main.js'), 'utf8');
   const preload = fs.readFileSync(path.join(__dirname, '../../preload.js'), 'utf8');
   expect(main).toContain("import phoneCaptureServer from './phoneCapture.cjs';");
-  // start/stop go through handleFile, which answers only the bundled UI's main frame
+  // start/rotate/stop go through handleFile, which answers only the bundled UI's main frame
   expect(main).toMatch(/handleFile\('phone-capture:start', \(\) => phoneCapture\.start\(\)\)/);
+  expect(main).toMatch(/handleFile\('phone-capture:rotate', \(\) => phoneCapture\.rotate\(\)\)/);
   expect(main).toMatch(/handleFile\('phone-capture:stop', \(\) => phoneCapture\.stop\(\)\)/);
-  expect(main).toMatch(/mainWindow\.webContents\.send\('phone-capture:photo', photo\)/);
-  expect(main).toMatch(/mainWindow\.on\('closed', \(\) => void phoneCapture\.stop\(\)\)/);
-  expect(main).toMatch(/app\.on\('before-quit', \(\) => void phoneCapture\.stop\(\)\)/);
+  expect(main).toContain("statePath: path.join(app.getPath('userData'), 'phone-capture.json')");
+  expect(main).toMatch(/mainWindow\.webContents\.send\('phone-capture:photo', \{id, photo\}\)/);
+  // verdicts are taken only from the TouchNC main frame
+  expect(main).toMatch(/ipcMain\.on\('phone-capture:photo-result', \(event, res\) => \{\s*if \(!isCamFrame\(event\)/);
+  expect(main).toMatch(/mainWindow\.on\('closed', \(\) => void phoneCapture\.shutdown\(\)\)/);
+  expect(main).toMatch(/app\.on\('before-quit', \(\) => void phoneCapture\.shutdown\(\)\)/);
+  expect(main).toContain('void phoneCapture.autoStart();');
   expect(preload).toContain("contextBridge.exposeInMainWorld('touchncPhoneCapture', {");
   expect(preload).toContain("start: () => ipcRenderer.invoke('phone-capture:start')");
+  expect(preload).toContain("rotate: () => ipcRenderer.invoke('phone-capture:rotate')");
   expect(preload).toContain("stop: () => ipcRenderer.invoke('phone-capture:stop')");
+  expect(preload).toContain("ipcRenderer.send('phone-capture:photo-result', {");
   expect(preload).toMatch(/ipcRenderer\.on\('phone-capture:photo', listener\);\s*return \(\) => ipcRenderer\.removeListener\('phone-capture:photo', listener\);/);
-  // the receiver itself touches no files and spawns nothing
+  // the receiver touches only its state file and runs only scutil
   const receiver = fs.readFileSync(path.join(__dirname, '../../phoneCapture.cjs'), 'utf8');
-  expect(receiver).not.toMatch(/require\('(fs|fs\/promises|child_process|path)'\)/);
+  expect(receiver).not.toMatch(/require\('fs'\)/);
+  const fsCalls = [...receiver.matchAll(/fsp\.(\w+)\(([^,)]*)/g)].map(m => `${m[1]}:${m[2]}`);
+  expect(fsCalls).toEqual(['readFile:statePath', 'mkdir:dir', 'writeFile:tmp', 'rename:tmp', 'rm:tmp']);
+  expect([...receiver.matchAll(/run\('([^']+)'/g)].map(m => m[1])).toEqual(['/usr/sbin/scutil']);
+  expect([...receiver.matchAll(/execFile\(/g)]).toHaveLength(1);
 });

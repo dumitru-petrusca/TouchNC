@@ -10,7 +10,7 @@
 | [U40] | (removed 2026-12-22: tool table is global) |  |  |
 | [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65], [R283] |
 | [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283] |
-| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288] |
+| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel`, `#tool-holder-phone-qr`, `#tool-holder-phone-url`, `#tool-holder-phone-ip`, `#tool-holder-phone-status`, `#tool-holder-phone-new-link`, `#tool-holder-phone-off` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288], [R289] |
 | [U92] | Tools top-bar Holders button | `#tools-holders-btn` | [R61.1], [R288] |
 
 ## Behavior
@@ -206,32 +206,59 @@
     body segments loaded in the preview and inspector, and automatically persists it to
     `tools.json`.
 - [R285] Holder photo from a phone: in the Electron app only (absent in a browser),
-  `#tool-holder-from-phone` (`Phone`, next to `Photo`) in [U89] starts the LAN receiver [C9] and
-  shows `#tool-holder-phone-panel`, a borderless overlay over the dialog body ([P10]) with the
-  receiver URL as a QR code (byte mode, EC level `M`, versions 1–10, black on white with a 4-module
-  quiet zone), the URL in small text, the hint and status of [M67] and `Done`. Each photo the phone
-  uploads becomes a `File` imported exactly as [R269]; the panel shows
-  `Photo received — recognizing…` and closes when that import ends. `Phone` requires a Gemini API
-  key like `Photo` ([M66]) and is disabled while {ProgramLocked} ([R61.1]) or a photo import is in
+  `#tool-holder-from-phone` (`Phone`, next to `Photo`) in [U89] starts the persistent LAN receiver
+  [C9] and toggles `#tool-holder-phone-panel`, a borderless overlay over the dialog body ([P10])
+  with the primary receiver URL (`http://<Bonjour name>.local:<port>/c/<token>`) as a QR code (byte
+  mode, EC level `M`, versions 1–10, black on white with a 4-module quiet zone), that URL and the LAN
+  IP fallback URL (`#tool-holder-phone-ip`, hidden when none) in small text, the hint and status of
+  [M67], and two plain buttons: `New link` (`#tool-holder-phone-new-link`, a new token; the old URL
+  answers `404`) and `Off` (`#tool-holder-phone-off`, stops the receiver and its auto-start and
+  hides the panel). The panel has no `Done`: tapping `Phone` again, closing [U89] or a received
+  photo's import ending hides it. Each accepted photo becomes a `File` imported exactly as [R269];
+  the panel, if shown, reads `Photo received — recognizing…`. `Phone` requires a Gemini API key
+  like `Photo` ([M66]) and is disabled while {ProgramLocked} ([R61.1]) or a photo import is in
   flight.
-  Timing: the receiver starts on the first `Phone` tap and lives until [U89] closes, tool editing
-  locks, or [C9]'s 10 min idle timeout; `Done` only hides the panel.
-  Order: photos are imported in arrival order through [R269]; the phone talks only to TouchNC, never
-  to FluidNC.
-  Overlap: `Phone` while a session runs reopens the same QR code; a photo arriving while an import
-  is in flight is ignored.
+  Timing: closing [U89] or {ProgramLocked} hides the panel but keeps the receiver ([R289]).
+  Order: accepted photos are imported in arrival order through [R269].
+  Overlap: `Phone` while the receiver runs shows the same QR code; overlapping photos are rejected
+  as in [R289].
   Failure: no LAN IPv4 address or a failed start shows [M66] in `#tool-holder-error` and no panel;
-  import errors behave as [R269]; after an idle stop the next `Phone` tap shows a new URL.
-  - [E252] ([R285]): on a Mac at `192.168.1.23`, tapping `Phone` shows a version 4 QR code for
-    `http://192.168.1.23:<port>/c/<32 hex>` and `Waiting for photo…`; the iPhone camera opens the
-    page, `Take photo` uploads a JPEG, and TouchNC shows `Photo received — recognizing…`, closes the
-    panel and opens the recognized custom holder as in [E229].
+  import errors behave as [R269].
+  - [E252] ([R285]): on a Mac named `Petrus-Mac` at `192.168.1.23`, tapping `Phone` shows a version
+    5 QR code for `http://Petrus-Mac.local:8765/c/<32 hex>`, the line
+    `http://192.168.1.23:8765/c/<32 hex>`, `Waiting for photo…`, `New link` and `Off` (no `Done`);
+    the iPhone camera opens the page, `Take photo` uploads a JPEG, and TouchNC shows
+    `Photo received — recognizing…`, hides the panel and opens the recognized custom holder as in
+    [E229]. Tapping `Phone` twice shows and hides the panel.
   - [E253] ([R285]): in a browser (no Electron bridge) [U89] shows `Photo` and `+ New` only; in
     Electron, `Phone` is disabled while the machine is in `Run`, and entering `Run` with the panel
-    open hides it and stops the receiver.
+    open hides it while the receiver keeps running.
   - [E254] ([R285], [C9]): `GET /c/<other token>` → `404`; posting `text/plain` → `415`; a `25 MB`
-    JPEG → `413` and nothing reaches TouchNC; after 10 min without requests the URL answers nothing
-    and `Phone` shows a new QR code.
+    JPEG → `413` and nothing reaches TouchNC.
+- [R289] Permanent phone link: the [R285] link stays valid across launches, so the user scans the
+  QR code once, then uses a Safari bookmark or Home Screen icon ([C9]).
+  Timing: the first `Phone` tap starts the receiver and turns on its auto-start; from then on it
+  starts with TouchNC and runs until quit (no idle stop) or `Off`. Before the first use, and after
+  `Off`, nothing listens.
+  Order: photos may arrive at any time. With [U89] closed and no other dialog open, [U89] opens
+  (modal over the current tab, which is not switched) and imports the photo through [R269]; the
+  phone talks only to TouchNC, never to FluidNC.
+  Overlap: a photo arriving while {ProgramLocked}, while a photo import is in flight, or while
+  another dialog is open is rejected with `409` and the [M68] reason, which the phone page shows;
+  nothing is imported.
+  Failure: a photo arriving without a Gemini API key is rejected with `409` ([M68]) and opens [U89]
+  showing [M66].
+  - [E262] ([R289], [C9]): after using `Phone` once and restarting TouchNC, the bookmarked
+    `http://Petrus-Mac.local:8765/c/<same token>` opens the page without tapping `Phone`; a fresh
+    install listens on nothing until the first `Phone` tap; when port `8765` is taken, another free
+    port is used and kept.
+  - [E263] ([R289], [M68]): with [U89] closed on the `Manual` tab, a phone photo opens [U89] and
+    the recognized holder appears; in `Run` the phone shows
+    `TouchNC is running a program — try again later` and no dialog opens; a second photo during
+    recognition shows `Still recognizing the previous photo`.
+  - [E264] ([R285], [R289], [C9]): `New link` shows a new QR code and the old bookmark answers
+    `404`; `Off` hides the panel, the bookmark stops answering, and the next launch does not start
+    the receiver until `Phone` is tapped.
 - [R283] Master 3D Touch Probe tool type (`PROBE`) and dynamic master reference tool: any single
   slot `T1`–`T15` may be configured as `type: PROBE` (`Probe` in [U70]); setting `PROBE` on another
   slot clears `PROBE` from the previous slot, and changing the reference tool invalidates previously

@@ -53,13 +53,27 @@ contextBridge.exposeInMainWorld('touchncCam', {
   },
 });
 
-// Phone holder photo receiver ([R285], [C9]): start/stop the LAN upload page and receive photos.
+// Phone holder photo receiver ([R285], [C9]): start the persistent LAN upload page, rotate its
+// link, turn it off, and accept or reject received photos (the verdict goes back to the phone).
 contextBridge.exposeInMainWorld('touchncPhoneCapture', {
   start: () => ipcRenderer.invoke('phone-capture:start'),
+  rotate: () => ipcRenderer.invoke('phone-capture:rotate'),
   stop: () => ipcRenderer.invoke('phone-capture:stop'),
   onPhoto: (callback) => {
     if (typeof callback != 'function') return () => {};
-    const listener = (_event, photo) => callback(photo);
+    const listener = async (_event, msg) => {
+      let res;
+      try {
+        res = await callback(msg && msg.photo);
+      } catch {
+        res = {ok: false, reason: 'TouchNC could not take the photo — try again'};
+      }
+      ipcRenderer.send('phone-capture:photo-result', {
+        id: msg && msg.id,
+        ok: !!(res && res.ok),
+        reason: res && typeof res.reason == 'string' ? res.reason : undefined,
+      });
+    };
     ipcRenderer.on('phone-capture:photo', listener);
     return () => ipcRenderer.removeListener('phone-capture:photo', listener);
   },

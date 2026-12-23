@@ -206,22 +206,37 @@
     `files.metadata.read`, `files.content.read`, `files.content.write`.
 - [C9] Phone capture receiver (`phoneCapture.cjs` in the Electron main process, [R285]): an HTTP
   server TouchNC itself exposes to a phone on the same network:
-  - Session: IPC `phone-capture:start` (bundled UI main frame only) listens on `0.0.0.0` at a random
-    free port with a one-time 128-bit token (32 hex, `crypto.randomBytes`) and returns
-    `{ok, url, addresses}`; `url` uses the best LAN IPv4 (private `10/8`, `172.16/12`, `192.168/16`
-    first, then `en0`/Wi-Fi/Ethernet before VPN or virtual adapters; internal and `169.254/16`
-    skipped) or `{ok: false, error}` ([M66]). One session at a time: `start` while running returns
-    the same URL. It stops on IPC `phone-capture:stop`, 10 min after the last valid request, on
-    window close and on app quit; a new session gets a new token.
-  - `GET /c/<token>`: a self-contained mobile page (inline CSS/JS, dark theme, `viewport` and
-    `apple-mobile-web-app-capable` meta, CSP `default-src 'none'`), title `TouchNC · Holder photo`,
-    hint `Shoot the holder from the side, filling the frame, on a plain background`, a `Take photo`
-    file input (`accept="image/*" capture="environment"`), a thumbnail, and status
-    `Sent ✓ — check TouchNC` after each upload (another photo may follow).
+  - State: `phone-capture.json` in Electron `userData`, `{token, port, enabled}`, written
+    atomically (temp file + rename, mode `0600`): a persistent 128-bit token (32 hex,
+    `crypto.randomBytes`), the port (default `8765`; if busy, a free one, then kept) and the
+    auto-start flag.
+  - Lifetime: IPC `phone-capture:start` (bundled UI main frame only) listens on `0.0.0.0` at the
+    saved port, sets `enabled` and returns `{ok, url, addresses}` or `{ok: false, error}` ([M66];
+    no LAN IPv4 address fails before listening). `url` uses the Bonjour name
+    (`scutil --get LocalHostName` on macOS, else `os.hostname()` first label) + `.local`, so it
+    survives DHCP changes; `addresses` are the same URL on each LAN IPv4, best first (private `10/8`,
+    `172.16/12`, `192.168/16` first, then `en0`/Wi-Fi/Ethernet before VPN or virtual adapters;
+    internal and `169.254/16` skipped); without a name `url` is the first of them. `start` while
+    running returns the same URLs. At launch the receiver listens if `enabled` (without the LAN
+    check). `phone-capture:rotate` saves a new token and returns the new URLs (the old token →
+    `404`). `phone-capture:stop` (`Off`) closes the server and clears `enabled`. Window close and app
+    quit close it and keep `enabled`. No idle timeout.
+  - `GET /c/<token>`: a self-contained mobile page (inline CSS/JS, dark theme, `viewport`,
+    `apple-mobile-web-app-capable` and `apple-mobile-web-app-title` `TouchNC Holders` meta,
+    `apple-touch-icon` `/c/<token>/icon.png`, CSP `default-src 'none'`), title
+    `TouchNC · Holder photo`, hint `Shoot the holder from the side, filling the frame, on a plain
+    background`, a `Take photo` file input (`accept="image/*" capture="environment"`), a thumbnail,
+    the tip `Tip: Share → Add to Home Screen`, and status `Sent ✓ — check TouchNC` after each
+    upload (another photo may follow) or the server's rejection text. `GET /c/<token>/icon.png`: a
+    180×180 PNG generated in memory.
   - `POST /c/<token>/photo`: raw image body with `Content-Type` `image/jpeg`, `image/png`,
-    `image/webp`, `image/heic` or `image/heif`, at most `20 MB`; replies `200 {"ok":true}` and sends
-    `{name: "phone-<yyyymmdd-hhmmss>.<ext>", mime, bytes}` to the renderer as `phone-capture:photo`.
-    Wrong token, other paths or methods → `404`; other types → `415`; larger bodies → `413`; empty →
-    `400`. Responses carry `Cache-Control: no-store`; nothing is read from or written to disk.
-  - Preload bridge `window.touchncPhoneCapture`: `start()`, `stop()`, `onPhoto(callback)` returning
-    an unsubscribe function.
+    `image/webp`, `image/heic` or `image/heif`, at most `20 MB`; sends
+    `{id, photo: {name: "phone-<yyyymmdd-hhmmss>.<ext>", mime, bytes}}` to the renderer as
+    `phone-capture:photo` and waits up to 10 s for `phone-capture:photo-result` `{id, ok, reason}`
+    from the main frame: accepted → `200 {"ok":true}`; rejected → `409` with the reason as
+    `text/plain` ([M68]); no answer → `503` `TouchNC did not answer — try again`. Wrong token, other
+    paths or methods → `404`; other types → `415`; larger bodies → `413`; empty → `400`. Responses
+    carry `Cache-Control: no-store`; photos are never written to disk.
+  - Preload bridge `window.touchncPhoneCapture`: `start()`, `rotate()`, `stop()`,
+    `onPhoto(callback)` returning an unsubscribe function; `callback(photo)` returns (or resolves
+    to) `{ok: true}` or `{ok: false, reason}`, which the bridge sends back as the verdict.

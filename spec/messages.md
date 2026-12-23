@@ -103,6 +103,11 @@
   `"Add a Gemini API key in Preferences to import a holder from a photo."` (also for `Photo`),
   `"No Wi-Fi or LAN connection found. Connect this computer to the same Wi-Fi as your phone."`, or
   `"Cannot start the phone receiver: <reason>"`. (error banner; [R285], [R269], [C9])
-- [M67] Phone capture panel texts: hint
-  `"Scan with your iPhone camera — phone and this computer must be on the same Wi-Fi"`; status
+- [M67] Phone capture panel texts: hint `"Scan once with your iPhone camera, then bookmark the page
+  or add it to the Home Screen — phone and this computer must be on the same Wi-Fi"`; status
   `"Waiting for photo…"`, then `"Photo received — recognizing…"`. (panel text; [R285])
+- [M68] Phone photo rejections (HTTP `409` text shown on the phone page):
+  `"TouchNC is running a program — try again later"`, `"Still recognizing the previous photo"`,
+  `"Close the open dialog in TouchNC and try again"`, or
+  `"Set the Gemini API key in TouchNC Preferences"`; `"TouchNC did not answer — try again"` (`503`).
+  (phone page status; [R289], [C9])

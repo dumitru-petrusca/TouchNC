@@ -115,6 +115,7 @@ jest.mock('./messages/messagesui', () => ({
 jest.mock('./messages/messages', () => ({initMessages: jest.fn(), messages: {warning: jest.fn()}}));
 jest.mock('./ui/program', () => ({initProgram: jest.fn()}));
 jest.mock('./machine/probe', () => ({initProbe: jest.fn()}));
+jest.mock('./ui/toolHolderDialog', () => ({initPhoneCapture: jest.fn()}));
 jest.mock('./http/socket', () => ({initSocket: jest.fn(), setupSocketWatchdog: jest.fn()}));
 jest.mock('./http/http', () => ({serverUrl: jest.fn(() => 'http://fluidnc.local'), setServerUrl: jest.fn()}));
 jest.mock('./ui/commonStyles', () => ({registerClasses: jest.fn()}));

@@ -18,7 +18,8 @@ import {
   withFlange,
 } from '../machine/toolHolders';
 import {extractHolderFromPhoto, preparePhotoForGemini} from '../machine/holderFromPhoto';
-import {PhoneCaptureStart, PhonePhoto, phoneCaptureBridge, phonePhotoToFile} from './phoneCapture';
+import {PhoneCaptureStart, PhonePhoto, PhonePhotoVerdict, phoneCaptureBridge, phonePhotoToFile} from './phoneCapture';
+import {getActiveModal} from '../dialog/modaldlg';
 import {encodeQr, qrToSvg} from './qrCode';
 import {buildPreviewToolModel, HolderPreviewTool, ToolHolderViewer3D} from './toolHolderViewer3d';
 import {shankDiameterOf} from '../toolpath/gcodeModel';
@@ -354,8 +355,8 @@ class ToolHolderDialog {
   private readonly phonePanel = panel('tool-holder-phone-panel', phonePanelClass);
   private readonly phoneQr = panel('tool-holder-phone-qr', phoneQrClass);
   private readonly phoneUrl = panel('tool-holder-phone-url', phoneUrlClass);
+  private readonly phoneIp = panel('tool-holder-phone-ip', phoneUrlClass);
   private readonly phoneStatus = panel('tool-holder-phone-status', phoneStatusClass);
-  private phoneUnsubscribe: (() => void) | null = null;
   private phoneSessionUrl = '';
   private phoneStarting = false;
   private dialogClosed = false;
@@ -406,14 +407,19 @@ class ToolHolderDialog {
     };
     if (this.phone) {
       this.phoneBtn = button('tool-holder-from-phone', 'Phone', 'Take the holder photo with your phone',
-          () => void this.requestPhoneCapture());
+          () => void this.togglePhonePanel());
       this.phonePanel.append(
           this.phoneQr,
           this.phoneUrl,
-          panel('', phoneHintClass,
-              'Scan with your iPhone camera \u2014 phone and this computer must be on the same Wi-Fi'),
+          this.phoneIp,
+          panel('', phoneHintClass, PHONE_HINT),
           this.phoneStatus,
-          dialogButton('tool-holder-phone-done', 'Done', () => this.closePhonePanel()),
+          panel('', phoneLinksClass, [
+            button('tool-holder-phone-new-link', 'New link', 'Make a new link; the old one stops working',
+                () => void this.rotatePhoneLink()),
+            button('tool-holder-phone-off', 'Off', 'Stop the phone receiver until Phone is tapped again',
+                () => void this.turnPhoneOff()),
+          ]),
       );
       this.phonePanel.style.display = 'none';
     }
@@ -454,7 +460,7 @@ class ToolHolderDialog {
       actions: [dialogButton('tool-holders-close', 'Close', () => this.shell.close())],
       onClosed: () => {
         this.dialogClosed = true;
-        this.stopPhoneSession();
+        if (activeDialog === this) activeDialog = null;
         this.flushAutoSave();
         this.photoAbort?.abort();
         this.photoAbort = null;
@@ -468,8 +474,19 @@ class ToolHolderDialog {
         this.viewer3d = null;
       },
     });
+    activeDialog = this;
     this.initViewer3D();
     this.render();
+  }
+
+  /** A photo import is running ([R285] rejects phone photos meanwhile). */
+  isPhotoBusy(): boolean {
+    return this.photoBusy;
+  }
+
+  showError(message: string) {
+    this.errorMsg = message;
+    this.updateErrorBanner();
   }
 
   private initViewer3D() {
@@ -646,7 +663,16 @@ class ToolHolderDialog {
     }
   }
 
-  /** Opens the phone QR panel, starting (or reusing) the LAN receiver session ([R285]). */
+  /** `Phone` toggles the QR panel ([R285]). */
+  private async togglePhonePanel() {
+    if (this.phonePanel.style.display != 'none') {
+      this.closePhonePanel();
+      return;
+    }
+    await this.requestPhoneCapture();
+  }
+
+  /** Opens the phone QR panel, starting (or reusing) the persistent LAN receiver ([R285]). */
   private async requestPhoneCapture() {
     if (!this.phone || toolEditingLocked() || this.photoBusy || this.phoneStarting) return;
     if (!preferences.geminiApiKey()) {
@@ -656,9 +682,6 @@ class ToolHolderDialog {
     }
     this.errorMsg = '';
     this.updateErrorBanner();
-    if (!this.phoneUnsubscribe) {
-      this.phoneUnsubscribe = this.phone.onPhoto(photo => this.onPhonePhoto(photo));
-    }
     this.phoneStarting = true;
     this.render();
     let res: PhoneCaptureStart;
@@ -670,7 +693,7 @@ class ToolHolderDialog {
       this.phoneStarting = false;
     }
     if (this.dialogClosed || toolEditingLocked()) {
-      this.stopPhoneSession();
+      this.render();
       return;
     }
     if (!res || !res.ok) {
@@ -678,18 +701,56 @@ class ToolHolderDialog {
       this.render();
       return;
     }
-    if (res.url != this.phoneSessionUrl) {
-      this.phoneSessionUrl = res.url;
-      this.phoneQr.innerHTML = qrToSvg(encodeQr(res.url, {ecLevel: 'M'}), {label: 'Phone upload link'});
-      this.phoneUrl.textContent = res.url;
-    }
-    this.phoneStatus.textContent = 'Waiting for photo\u2026';
+    this.showPhoneLink(res);
     this.phonePanel.style.display = 'flex';
     this.render();
   }
 
-  private onPhonePhoto(photo: PhonePhoto) {
-    if (this.dialogClosed || !photo) return;
+  /** QR code of the primary (Bonjour) URL, the URL and the LAN IP fallback URL. */
+  private showPhoneLink(res: { url: string; addresses?: string[] }) {
+    this.phoneStatus.textContent = 'Waiting for photo\u2026';
+    if (res.url == this.phoneSessionUrl) return;
+    this.phoneSessionUrl = res.url;
+    this.phoneQr.innerHTML = qrToSvg(encodeQr(res.url, {ecLevel: 'M'}), {label: 'Phone upload link'});
+    this.phoneUrl.textContent = res.url;
+    const ip = res.addresses?.find(a => a != res.url) ?? '';
+    this.phoneIp.textContent = ip;
+    this.phoneIp.style.display = ip ? '' : 'none';
+  }
+
+  /** `New link`: a new token; bookmarks of the old link stop working ([R285]). */
+  private async rotatePhoneLink() {
+    if (!this.phone || this.phoneStarting) return;
+    this.phoneStarting = true;
+    let res: PhoneCaptureStart;
+    try {
+      res = await this.phone.rotate();
+    } catch (err) {
+      res = {ok: false, error: `Cannot start the phone receiver: ${err instanceof Error ? err.message : String(err)}`};
+    } finally {
+      this.phoneStarting = false;
+    }
+    if (this.dialogClosed) return;
+    if (!res || !res.ok) {
+      this.closePhonePanel();
+      this.errorMsg = (res && !res.ok && res.error) || 'Cannot start the phone receiver: no response';
+      this.render();
+      return;
+    }
+    this.showPhoneLink(res);
+    this.render();
+  }
+
+  /** `Off`: stops the receiver and its auto-start until `Phone` is tapped again ([R285]). */
+  private async turnPhoneOff() {
+    if (!this.phone) return;
+    this.closePhonePanel();
+    this.phoneSessionUrl = '';
+    await this.phone.stop().catch(() => undefined);
+  }
+
+  /** Imports a photo accepted by {@link receivePhonePhoto} through the [R269] path. */
+  acceptPhonePhoto(photo: PhonePhoto) {
     const panelOpen = this.phonePanel.style.display != 'none';
     if (panelOpen) this.phoneStatus.textContent = 'Photo received \u2014 recognizing\u2026';
     void this.importFromPhoto(phonePhotoToFile(photo)).finally(() => {
@@ -699,16 +760,6 @@ class ToolHolderDialog {
 
   private closePhonePanel() {
     this.phonePanel.style.display = 'none';
-  }
-
-  /** Closes the panel and stops the receiver; the next `Phone` tap starts a new session. */
-  private stopPhoneSession() {
-    if (!this.phone) return;
-    this.closePhonePanel();
-    this.phoneUnsubscribe?.();
-    this.phoneUnsubscribe = null;
-    this.phoneSessionUrl = '';
-    void this.phone.stop().catch(() => undefined);
   }
 
   private duplicateSelected() {
@@ -854,7 +905,7 @@ class ToolHolderDialog {
     this.photoBtn.textContent = this.photoBusy ? 'Analyzing\u2026' : 'Photo';
     if (this.phoneBtn) {
       this.phoneBtn.disabled = locked || this.photoBusy || this.phoneStarting;
-      if (locked && (this.phoneUnsubscribe || this.phoneSessionUrl)) this.stopPhoneSession();
+      if (locked) this.closePhonePanel();
     }
     this.renderList();
     this.renderHeader(locked);
@@ -1133,6 +1184,52 @@ export function openToolHolderDialog(initialHolderId?: string, previewTool?: Hol
   new ToolHolderDialog(initialHolderId, previewTool);
 }
 
+// ---- Phone photos arriving at any time ([R285], [C9])
+
+const PHONE_HINT = 'Scan once with your iPhone camera, then bookmark the page or add it to the Home Screen'
+    + ' \u2014 phone and this computer must be on the same Wi-Fi';
+const NO_KEY_ERROR = 'Add a Gemini API key in Preferences to import a holder from a photo.';
+/** [M68] reasons the phone page shows when TouchNC rejects a photo (HTTP 409). */
+export const PHONE_REJECT = {
+  locked: 'TouchNC is running a program \u2014 try again later',
+  busy: 'Still recognizing the previous photo',
+  dialog: 'Close the open dialog in TouchNC and try again',
+  noKey: 'Set the Gemini API key in TouchNC Preferences',
+} as const;
+
+let activeDialog: ToolHolderDialog | null = null;
+let phonePhotoUnsubscribe: (() => void) | null = null;
+
+/**
+ * Accepts or rejects a phone photo: imported in the open [U89], or [U89] opens first (modal over
+ * whatever is shown); rejected while tool editing is locked, an import runs, another dialog is
+ * open, or no Gemini API key is set ([M66] shows in [U89] then).
+ */
+export function receivePhonePhoto(photo: PhonePhoto): PhonePhotoVerdict {
+  if (toolEditingLocked()) return {ok: false, reason: PHONE_REJECT.locked};
+  if (activeDialog?.isPhotoBusy()) return {ok: false, reason: PHONE_REJECT.busy};
+  if (!activeDialog && getActiveModal() != null) return {ok: false, reason: PHONE_REJECT.dialog};
+  const dlg = activeDialog ?? new ToolHolderDialog();
+  if (!preferences.geminiApiKey()) {
+    dlg.showError(NO_KEY_ERROR);
+    return {ok: false, reason: PHONE_REJECT.noKey};
+  }
+  dlg.acceptPhonePhoto(photo);
+  return {ok: true};
+}
+
+/** Subscribes to phone photos for the app's lifetime (Electron only); returns the unsubscribe. */
+export function initPhoneCapture(): () => void {
+  const bridge = phoneCaptureBridge();
+  if (bridge && !phonePhotoUnsubscribe) {
+    phonePhotoUnsubscribe = bridge.onPhoto(photo => receivePhonePhoto(photo));
+  }
+  return () => {
+    phonePhotoUnsubscribe?.();
+    phonePhotoUnsubscribe = null;
+  };
+}
+
 // ---- Styles
 
 const dialogBoxClass = cssClass("toolHoldersDialogBox", css`
@@ -1188,6 +1285,11 @@ const phoneUrlClass = cssClass("toolHoldersPhoneUrl", css`
 const phoneHintClass = cssClass("toolHoldersPhoneHint", css`
   font-size: var(--text-small);
   max-width: 34em;
+`)
+
+const phoneLinksClass = cssClass("toolHoldersPhoneLinks", css`
+  display: flex;
+  gap: 8px;
 `)
 
 const phoneStatusClass = cssClass("toolHoldersPhoneStatus", css`

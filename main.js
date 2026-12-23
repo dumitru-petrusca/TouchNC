@@ -306,17 +306,47 @@ app.whenReady().then(() => {
     mainWindow.webContents.send('cam:flush-before-close');
   });
 
-  // Phone holder photo receiver ([R285], [C9]): a LAN-only, one-time-token upload page. Photos go to
-  // the renderer, never to disk. It stops on request, after 10 min idle, and when the window closes.
+  // Phone holder photo receiver ([R285], [C9]): a LAN-only upload page behind a persistent token
+  // (userData/phone-capture.json). Once used, it starts with the app and runs until quit or `Off`.
+  // Photos go to the renderer, which accepts or rejects each one (409 to the phone); never to disk.
+  const PHOTO_ANSWER_TIMEOUT_MS = 10_000;
+  const pendingPhotos = new Map();
+  let nextPhotoId = 1;
   const phoneCapture = phoneCaptureServer.createPhoneCaptureService({
-    onPhoto: photo => {
-      if (!mainWindow.isDestroyed()) mainWindow.webContents.send('phone-capture:photo', photo);
-    },
+    statePath: path.join(app.getPath('userData'), 'phone-capture.json'),
+    onPhoto: photo => new Promise(resolve => {
+      if (mainWindow.isDestroyed()) {
+        resolve({ok: false, status: 503, reason: 'TouchNC is not ready — try again'});
+        return;
+      }
+      const id = nextPhotoId++;
+      const timer = setTimeout(() => {
+        pendingPhotos.delete(id);
+        resolve({ok: false, status: 503, reason: 'TouchNC did not answer — try again'});
+      }, PHOTO_ANSWER_TIMEOUT_MS);
+      pendingPhotos.set(id, verdict => {
+        clearTimeout(timer);
+        resolve(verdict);
+      });
+      mainWindow.webContents.send('phone-capture:photo', {id, photo});
+    }),
+  });
+  ipcMain.on('phone-capture:photo-result', (event, res) => {
+    if (!isCamFrame(event) || !res) return;
+    const done = pendingPhotos.get(res.id);
+    if (!done) return;
+    pendingPhotos.delete(res.id);
+    done(res.ok === true ? {ok: true} : {
+      ok: false, status: 409,
+      reason: typeof res.reason == 'string' && res.reason ? res.reason.slice(0, 200) : 'TouchNC cannot take the photo now',
+    });
   });
   handleFile('phone-capture:start', () => phoneCapture.start());
+  handleFile('phone-capture:rotate', () => phoneCapture.rotate());
   handleFile('phone-capture:stop', () => phoneCapture.stop());
-  mainWindow.on('closed', () => void phoneCapture.stop());
-  app.on('before-quit', () => void phoneCapture.stop());
+  mainWindow.on('closed', () => void phoneCapture.shutdown());
+  app.on('before-quit', () => void phoneCapture.shutdown());
+  void phoneCapture.autoStart();
 
   // const isDev = process.env.NODE_ENV === 'development';
   // if (isDev) {

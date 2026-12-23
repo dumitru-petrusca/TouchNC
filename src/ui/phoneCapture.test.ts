@@ -9,7 +9,9 @@ describe('[R285] [C9] renderer phone capture bridge', () => {
     expect(phoneCaptureBridge()).toBeUndefined();
     (window as any).touchncPhoneCapture = {start: jest.fn()};
     expect(phoneCaptureBridge()).toBeUndefined();
-    const bridge = {start: jest.fn(), stop: jest.fn(), onPhoto: jest.fn()};
+    (window as any).touchncPhoneCapture = {start: jest.fn(), stop: jest.fn(), onPhoto: jest.fn()};
+    expect(phoneCaptureBridge()).toBeUndefined();  // no rotate (New link)
+    const bridge = {start: jest.fn(), rotate: jest.fn(), stop: jest.fn(), onPhoto: jest.fn()};
     (window as any).touchncPhoneCapture = bridge;
     expect(phoneCaptureBridge()).toBe(bridge);
   });
