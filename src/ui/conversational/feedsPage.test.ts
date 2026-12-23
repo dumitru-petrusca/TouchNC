@@ -182,7 +182,7 @@ describe('FeedsPage ([U91], [R270], [P10])', () => {
     const page = feedsPanel();
     document.body.appendChild(page);
     const heads = [...page.querySelectorAll('#cam-machine-cuts-table thead th')].map(th => th.textContent);
-    expect(heads).toEqual(['Tool', '\u00d8 (mm)', 'FL', 'Cutter', 'RPM', 'Feed (mm/min)', 'Plunge %', 'Stepdown (mm)', 'Stepover %', '']);
+    expect(heads).toEqual(['Tool', '\u00d8 (mm)', 'FL', 'Cutter', 'Feed (mm/min)', 'Plunge %', 'Stepdown (mm)', 'Stepover %', 'RPM', '']);
 
     // Plunge % of an endmill row: integer Numpad 1..100, saved as plungePct
     const plunge = cell(page, 'alu-em-14', 'plungePct');

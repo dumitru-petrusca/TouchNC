@@ -984,8 +984,8 @@
   (`#cam-machine-add-cut`) on the right, above a borderless full-width reference cuts table
   (`#cam-machine-cuts-table`: `Tool` category
   `Endmill`/`Face mill`/`Drill`/`Chamfer / V`/`Thread mill`, `Ø`, `FL`, `Cutter`
-  `Carbide`/`HSS`/`Cobalt`, `RPM`, `Feed`, `Plunge %` (the plunge feed as an integer `1`–`100` % of
-  `Feed`, tooltip `Plunge (% of feed)`; templates keep it), `Stepdown`, `Stepover %`, and per-row
+  `Carbide`/`HSS`/`Cobalt`, `Feed`, `Plunge %` (the plunge feed as an integer `1`–`100` % of
+  `Feed`, tooltip `Plunge (% of feed)`; templates keep it), `Stepdown`, `Stepover %`, `RPM`, and per-row
   remove). Every numeric cell is a touch-sized button opening `Numpad` ([P10]). A drill feeds only
   in Z: on `Drill` rows `Feed` is the Z feed (tooltip `Z feed (mm/min)`), `Plunge %` and
   `Stepover %` show a disabled muted `—` (tooltip `Not used by drills`) the size of a value cell,

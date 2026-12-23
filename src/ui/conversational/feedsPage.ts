@@ -261,11 +261,11 @@ class FeedsPage {
       {label: `\u00d8 (${lu})`, numeric: true},
       {label: 'FL', numeric: true},
       {label: 'Cutter'},
-      {label: 'RPM', numeric: true},
       {label: `Feed (${fu})`, numeric: true},
       {label: 'Plunge %', numeric: true},
       {label: `Stepdown (${lu})`, numeric: true},
       {label: 'Stepover %', numeric: true},
+      {label: 'RPM', numeric: true},
       {label: ''},
     ];
     for (const col of cols) {
@@ -426,9 +426,6 @@ class FeedsPage {
         cut.flutes = Math.max(1, Math.round(v));
       }),
       tdWrap(cmatSel),
-      numCell('rpm', 'Spindle RPM', () => String(Math.round(cut.spindleRpm)), NumpadType.INTEGER, 50, 100000, v => {
-        cut.spindleRpm = Math.round(v);
-      }),
       numCell('feed', `${isDrill ? 'Z feed' : 'Feed'} (${feedUnit()})`, () => fmtFeed(cut.feedMmPerMin), feedNumpadType, 0.1, 50000, v => {
         cut.feedMmPerMin = Math.round(currentToMm(v));
       }),
@@ -449,6 +446,9 @@ class FeedsPage {
         : numCell('stepover', 'Stepover (%)', () => String(Math.round(cut.stepoverPct)), NumpadType.INTEGER, 1, 100, v => {
           cut.stepoverPct = Math.round(v);
         }),
+      numCell('rpm', 'Spindle RPM', () => String(Math.round(cut.spindleRpm)), NumpadType.INTEGER, 50, 100000, v => {
+        cut.spindleRpm = Math.round(v);
+      }),
       tdWrap(delBtn, cellDelTdClass),
     );
     return tr;
