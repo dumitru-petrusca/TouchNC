@@ -141,14 +141,16 @@
   placeholder for empty slots, updating immediately on tool selection, geometry, or holder edits,
   and degrading cleanly without WebGL. [U70] edits `Stickout` and `Holder` (one flat list of library
   holders) and opens [U89]: one flat holder list (no predefined/custom sections or read-only
-  holders; both lists sorted alphabetically by name, natural and case-insensitive; `Photo`, `Phone` and
-  `+ New` sit at the right end of the dialog title line, with no `Library` label) to create,
+  holders; both lists sorted alphabetically by name, natural and case-insensitive; icon-only actions
+  in two rows above the holder list: camera `Photo`, phone `Phone` (Electron) and `+` new, then
+  copy `Duplicate` and trash `Delete` (red), each with its action as the tooltip; no `Library`
+  label) to create,
   duplicate, rename and delete any holder, choose its spindle flange ([R287]),
   and edit body segments via a side-by-side interactive 3D revolved preview (rendering the selected
   tool's actual cutter shape, dimensions and stickout mounted in the holder, with orbit/zoom,
   click-to-select segments, cyan highlight, preserved camera during edits, and a clickable 2D SVG
   fallback when WebGL is unavailable; full height, no dimensions caption, no border) beside a right
-  column of inline-labelled rows like the Settings tab: `Name`, `Duplicate` / `Delete`, `Spindle
+  column of inline-labelled rows like the Settings tab: `Name`, `Spindle
   mount`, numbered body-segment pills synced with preview selection and the segment inspector
   ([R290], [R291]); no divider line between the holder list and the detail area. Holder edits save
   automatically to `tools.json` (no `Save` button), and deleting a holder clears `holderId` on

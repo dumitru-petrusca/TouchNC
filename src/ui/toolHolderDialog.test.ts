@@ -569,11 +569,15 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
       jest.spyOn(preferences, 'geminiModel').mockReturnValue('gemini-4-hydrogen');
       openToolHolderDialog();
       expect(bridge.onPhoto).toHaveBeenCalledTimes(1);  // subscribed once at startup, not per dialog
-      expect(phoneBtn()!.textContent).toBe('Phone');
+      expect(phoneBtn()!.title).toBe('Take the holder photo with your phone');
       // Photo / Phone / + New sit at the right end of the dialog title line, no "Library" label.
-      const actions = dlg().querySelector('.headerRight .toolHoldersListHeaderActions')!;
-      expect([...actions.querySelectorAll('button')].map(b => b.id))
-        .toEqual(['tool-holder-from-photo', 'tool-holder-from-phone', 'tool-holder-new']);
+      // Icon actions in two rows above the holder list
+      const rows = [...dlg().querySelectorAll('#tool-holders-list-pane > #tool-holders-actions > .toolHoldersListActionsRow')];
+      expect(rows.map(r => [...r.querySelectorAll('button')].map(b => b.id))).toEqual([
+        ['tool-holder-from-photo', 'tool-holder-from-phone', 'tool-holder-new'],
+        ['tool-holder-duplicate', 'tool-holder-delete'],
+      ]);
+      expect(rows.every(r => [...r.querySelectorAll('button')].every(b => b.querySelector('svg') && b.textContent == ''))).toBe(true);
       expect(dlg().textContent).not.toContain('Library');
 
       // [M66] no key: error, no receiver
@@ -622,7 +626,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
       expect(phonePanel().style.display).toBe('flex');
       expect(phoneBtn()!.disabled).toBe(true);
       expect(cancelBtn().disabled).toBe(true);  // no cancelling once recognition started
-      expect((dlg().querySelector('#tool-holder-from-photo') as HTMLButtonElement).textContent).toBe('Analyzing\u2026');
+      expect((dlg().querySelector('#tool-holder-from-photo') as HTMLButtonElement).title).toBe('Analyzing\u2026');
       // [M68] a second photo while recognizing is rejected
       expect(await photoCb!(JPEG)).toEqual({ok: false, reason: 'Still recognizing the previous photo'});
       expect(preparePhotoForGemini).toHaveBeenCalledTimes(1);

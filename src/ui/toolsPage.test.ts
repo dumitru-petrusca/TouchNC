@@ -883,7 +883,7 @@ describe('Tools page', () => {
         await waitFor(() => (globalThis.fetch as jest.Mock).mock.calls.length > 0);
 
         expect(photoBtn.disabled).toBe(true);
-        expect(photoBtn.textContent).toBe('Analyzing\u2026');
+        expect(photoBtn.title).toBe('Analyzing\u2026');
         expect(globalThis.fetch).toHaveBeenCalledTimes(1);
 
         resolveFetch({
@@ -916,7 +916,7 @@ describe('Tools page', () => {
 
         // Draft opened directly into interactive editor with CAT40 enabled & 3 body segments
         expect(photoBtn.disabled).toBe(false);
-        expect(photoBtn.textContent).toBe('Photo');
+        expect(photoBtn.title).toBe('Import a holder from a side photo');
         expect(errorEl.textContent).toBe('');
         expect((dlg.querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('CAT40 ER16A');
         expect((dlg.querySelector('#tool-holder-flange') as HTMLSelectElement).value).toBe('CAT40');
@@ -956,7 +956,7 @@ describe('Tools page', () => {
         photoInput.dispatchEvent(new Event('change'));
         await waitFor(() => !photoBtn.disabled && errorEl.textContent !== '');
         expect(photoBtn.disabled).toBe(false);
-        expect(photoBtn.textContent).toBe('Photo');
+        expect(photoBtn.title).toBe('Import a holder from a side photo');
         expect(errorEl.textContent).toBe('Backend failure for [REDACTED]');
         expect(errorEl.style.display).toBe('block');
       } finally {

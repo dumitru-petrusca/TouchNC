@@ -1,7 +1,8 @@
 import {panel, trackInputFocus} from './ui';
 import {button} from './button';
+import {Icon, svgIcon} from './icons';
 import {beep} from './feedback';
-import {btnDangerClass, css, cssClass} from './commonStyles';
+import {btnDangerClass, css, cssClass, globalCss} from './commonStyles';
 import {
   numFieldButton, numFieldInlineValueClass, segmentedControl, selectField, selectInlineClass, selectRow,
 } from './controls';
@@ -377,6 +378,8 @@ class ToolHolderDialog {
   private readonly previewTool?: HolderPreviewTool;
   private readonly newBtn: HTMLButtonElement;
   private readonly photoBtn: HTMLButtonElement;
+  private readonly dupBtn: HTMLButtonElement;
+  private readonly delBtn: HTMLButtonElement;
   private readonly photoInput: HTMLInputElement;
   // Phone capture ([R285]): only with the Electron bridge
   private readonly phone = phoneCaptureBridge();
@@ -424,8 +427,16 @@ class ToolHolderDialog {
     const workspace = panel('', workspaceClass, [this.previewWrap, side]);
     this.detailPane.append(this.errorEl, workspace);
 
-    this.newBtn = button('tool-holder-new', '+ New', 'Create a new holder', () => this.createNew());
-    this.photoBtn = button('tool-holder-from-photo', 'Photo', 'Import a holder from a side photo', () => this.requestPhotoImport());
+    // Icon-only actions in two rows above the holder list ([U89]); titles are the tooltips.
+    const icon = (i: Icon) => svgIcon(i, '1.5em', '1.5em');
+    this.newBtn = button('tool-holder-new', icon(Icon.plus), 'New holder', () => this.createNew(), '', iconBtnClass);
+    this.photoBtn = button('tool-holder-from-photo', icon(Icon.camera), 'Import a holder from a side photo',
+        () => this.requestPhotoImport(), '', iconBtnClass);
+    this.dupBtn = button('tool-holder-duplicate', icon(Icon.copy), 'Duplicate this holder',
+        () => this.duplicateSelected(), '', iconBtnClass);
+    this.delBtn = button('tool-holder-delete', icon(Icon.trash), 'Delete this holder',
+        () => { void this.deleteDraft(); }, '', iconBtnClass);
+    this.delBtn.classList.add(btnDangerClass.name);
     this.photoInput = document.createElement('input');
     this.photoInput.id = 'tool-holder-photo-input';
     this.photoInput.type = 'file';
@@ -439,8 +450,8 @@ class ToolHolderDialog {
       }
     };
     if (this.phone) {
-      this.phoneBtn = button('tool-holder-from-phone', 'Phone', 'Take the holder photo with your phone',
-          () => void this.togglePhonePanel());
+      this.phoneBtn = button('tool-holder-from-phone', icon(Icon.phone), 'Take the holder photo with your phone',
+          () => void this.togglePhonePanel(), '', iconBtnClass);
       this.phonePanel.append(
           this.phoneQr,
           this.phoneUrl,
@@ -451,10 +462,13 @@ class ToolHolderDialog {
       );
       this.phonePanel.style.display = 'none';
     }
-    const headerActions = panel('', listHeaderActionsClass,
-        [this.photoBtn, ...(this.phoneBtn ? [this.phoneBtn] : []), this.newBtn, this.photoInput]);
-    // Photo / Phone / + New sit at the right end of the dialog title line.
-    const listWrap = panel('tool-holders-list-pane', listPaneClass, [this.listPane]);
+    const addRow = [this.photoBtn, ...(this.phoneBtn ? [this.phoneBtn] : []), this.newBtn];
+    const actions = panel('tool-holders-actions', listActionsClass, [
+      panel('', listActionsRowClass, addRow),
+      panel('', listActionsRowClass, [this.dupBtn, this.delBtn]),
+      this.photoInput,
+    ]);
+    const listWrap = panel('tool-holders-list-pane', listPaneClass, [actions, this.listPane]);
     const body = panel('tool-holders-body', bodyClass, [listWrap, this.detailPane]);
     if (this.phone) body.append(this.phonePanel);
 
@@ -477,7 +491,6 @@ class ToolHolderDialog {
     this.shell = new DialogShell({
       id: 'tool-holders-dialog',
       title: 'Tool holders',
-      headerRight: headerActions,
       size: 'large',
       contentCss: dialogBoxClass,
       body,
@@ -903,7 +916,10 @@ class ToolHolderDialog {
     const locked = toolEditingLocked();
     this.newBtn.disabled = locked;
     this.photoBtn.disabled = locked || this.photoBusy;
-    this.photoBtn.textContent = this.photoBusy ? 'Analyzing\u2026' : 'Photo';
+    this.photoBtn.classList.toggle(iconBtnBusyClass.name, this.photoBusy);
+    this.photoBtn.title = this.photoBusy ? 'Analyzing\u2026' : 'Import a holder from a side photo';
+    this.dupBtn.disabled = locked || !this.draft;
+    this.delBtn.disabled = locked || !this.draft;
     if (this.phoneBtn) {
       this.phoneBtn.disabled = locked || this.photoBusy || this.phoneStarting;
       this.phoneCancelBtn.disabled = this.photoBusy;
@@ -975,18 +991,12 @@ class ToolHolderDialog {
       nameInput.onchange = () => this.flushAutoSave();
       nameInput.onblur = () => this.flushAutoSave();
 
-      const dupBtn = button('tool-holder-duplicate', 'Duplicate', 'Duplicate this holder', () => this.duplicateSelected());
-      dupBtn.disabled = locked;
-      const delBtn = button('tool-holder-delete', 'Delete', 'Delete this holder', () => { void this.deleteDraft(); }, '', btnDangerClass);
-      delBtn.disabled = locked;
-
       const nameLbl = document.createElement('label');
       nameLbl.className = settingsLabelClass.name;
       nameLbl.htmlFor = nameInput.id;
       nameLbl.textContent = 'Name';
       this.headerEl.replaceChildren(
           panel('', settingsInputRowClass, [nameLbl, nameInput]),
-          panel('', actionPairClass, [dupBtn, delBtn]),
       );
     } else {
       this.headerEl.replaceChildren(panel('', emptyHintClass, 'Select a holder'));
@@ -1355,19 +1365,37 @@ const listPaneClass = cssClass("toolHoldersListPane", css`
   min-height: 0;
 `)
 
-const listHeaderActionsClass = cssClass("toolHoldersListHeaderActions", css`
+const listActionsClass = cssClass("toolHoldersListActions", css`
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 4px;
 `)
 
-cssClass("toolHoldersListHeaderActions .btn", css`
-  height: var(--ctrl-sm);
-  padding: 0 16px;
-  font-size: var(--text-small);
-  font-weight: 600;
-  white-space: nowrap;
+const listActionsRowClass = cssClass("toolHoldersListActionsRow", css`
+  display: flex;
+  gap: 6px;
 `)
+
+const iconBtnClass = cssClass("toolHoldersIconBtn", css`
+  flex: 1 1 0;
+  min-width: 0;
+  height: var(--ctrl-md);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+`)
+
+globalCss('@keyframes toolHoldersPulse', css`
+  from { opacity: 1; }
+  to { opacity: 0.45; }
+`);
+
+const iconBtnBusyClass = cssClass("toolHoldersIconBtnBusy", css`
+  animation: toolHoldersPulse 1s ease-in-out infinite alternate;
+`)
+
 
 const listClass = cssClass("toolHoldersList", css`
   display: flex;

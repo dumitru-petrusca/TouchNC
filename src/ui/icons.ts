@@ -59,6 +59,11 @@ export enum Icon {
   skipNext,
   mic,
   holder,
+  camera,
+  phone,
+  plus,
+  copy,
+  trash,
 }
 
 export const iconList = new Map<Icon, string>([
@@ -109,6 +114,11 @@ export const iconList = new Map<Icon, string>([
 
 /** Icons drawn with lines (stroke) plus optional filled parts, in the same 960-unit box as iconList. */
 const strokeIconList = new Map<Icon, { stroke: string, fill?: string }>([
+  [Icon.camera, {stroke: "M170 -700 H320 L370 -790 H590 L640 -700 H790 A50 50 0 0 1 840 -650 V-250 A50 50 0 0 1 790 -200 H170 A50 50 0 0 1 120 -250 V-650 A50 50 0 0 1 170 -700 Z M480 -605 a145 145 0 1 0 0.1 0 Z"}],
+  [Icon.phone, {stroke: "M340 -860 H620 A60 60 0 0 1 680 -800 V-160 A60 60 0 0 1 620 -100 H340 A60 60 0 0 1 280 -160 V-800 A60 60 0 0 1 340 -860 Z M440 -210 H520"}],
+  [Icon.plus, {stroke: "M480 -780 V-180 M180 -480 H780"}],
+  [Icon.trash, {stroke: "M190 -720 H770 M370 -720 V-810 H590 V-720 M260 -720 L300 -150 H660 L700 -720 M420 -590 V-290 M540 -590 V-290"}],
+  [Icon.copy, {stroke: "M360 -700 H760 V-180 H360 Z M240 -300 V-820 H640"}],
   [Icon.viewTop, {stroke: "M480 -860 L810 -670 L810 -290 L480 -100 L150 -290 L150 -670 ZM150 -670 L480 -480 L810 -670 M480 -480 V-100", fill: "M480 -860 L810 -670 L480 -480 L150 -670 Z"}],
   [Icon.viewFront, {stroke: "M190 -770 H770 V-190 H190 Z", fill: "M190 -770 H770 V-190 H190 Z"}],
   [Icon.viewLeft, {stroke: "M480 -860 L810 -670 L810 -290 L480 -100 L150 -290 L150 -670 ZM150 -670 L480 -480 L810 -670 M480 -480 V-100", fill: "M150 -670 L480 -480 L480 -100 L150 -290 Z"}],
