@@ -97,13 +97,24 @@ describe('the dialog', () => {
     expect(document.body.contains(modal)).toBe(false);
   });
 
-  test('[P6] [R85] pinButton plays feedback beep and opens PinDialog on click', () => {
+  test('[P6] [R85] pinButton renders inline label/value, plays feedback beep, opens PinDialog, and updates value on Ok', () => {
     const beepSpy = jest.spyOn(feedback, 'beep').mockImplementation(() => {});
     const setting = new PinSetting("foo", parsePinConfig("gpio.26"), PinCap.DAC);
-    const btn = pinButton('x_pin', 'X limit', setting, jest.fn());
+    const set = jest.fn();
+    const btn = pinButton('x_pin', 'X limit', setting, set);
+    expect(btn.id).toBe('x_pin');
+    expect(btn.title).toBe('X limit');
+    expect(btn.querySelector('#x_pin_label')!.textContent).toBe('X limit');
+    expect(btn.querySelector('.numFieldInlineValue')!.textContent).toBe('gpio.26');
     btn.click();
     expect(beepSpy).toHaveBeenCalledTimes(1);
     expect(getActiveModal()).not.toBeNull();
+    (document.getElementById('pin_name') as HTMLSelectElement).value = NO_PIN_TEXT;
+    buttonByText("Ok").click();
+    expect(set).toHaveBeenCalledWith(NO_PIN_CONFIG);
+    expect(btn.querySelector('#x_pin_label')!.textContent).toBe('X limit');
+    expect(btn.querySelector('.numFieldInlineValue')!.textContent).toBe(NO_PIN_TEXT);
+    expect(btn.querySelector('.numFieldInlineValue')!.classList.contains('pinUnset')).toBe(true);
     beepSpy.mockRestore();
   });
 

@@ -33,31 +33,31 @@ jest.mock('../http/http', () => ({sendHttpRequest: jest.fn(() => Promise.resolve
 // Capture numpad / pin dialog setters instead of opening the real dialogs
 const setters = new Map<string, (v: any) => void>();
 const numpadTypes = new Map<string, any>();
-jest.mock('../ui/numpad', () => {
-  const actual = jest.requireActual('../ui/numpad');
+jest.mock('../ui/controls', () => {
+  const actual = jest.requireActual('../ui/controls');
   return {
     ...actual,
-    numpadButton: jest.fn((id: string, title: string, value: string, type: any, set: (v: string) => void) => {
-      const b = document.createElement('button');
-      b.id = id;
-      b.title = title;
-      b.innerText = value;
-      setters.set(id, set);
-      numpadTypes.set(id, type);
+    numFieldButton: jest.fn((opts: any) => {
+      const b = actual.numFieldButton(opts);
+      if (opts.id) {
+        setters.set(opts.id, opts.onCommit);
+        numpadTypes.set(opts.id, opts.type);
+      }
       return b;
     }),
   };
 });
-jest.mock('./pindialog', () => ({
-  pinButton: jest.fn((id: string, title: string, s: any, set: (v: any) => void) => {
-    const b = document.createElement('button');
-    b.id = s.path; // make it findable in tests
-    b.title = title;
-    b.innerText = s.stringValue();
-    setters.set(s.path, set);
-    return b;
-  }),
-}));
+jest.mock('./pindialog', () => {
+  const actual = jest.requireActual('./pindialog');
+  return {
+    ...actual,
+    pinButton: jest.fn((id: string, title: string, s: any, set: (v: any) => void) => {
+      const b = actual.pinButton(id || s.path, title, s, set);
+      setters.set(s.path, set);
+      return b;
+    }),
+  };
+});
 
 const confirmMock = ConfirmDialog as unknown as jest.Mock;
 const alertMock = AlertDialog as unknown as jest.Mock;
@@ -121,6 +121,8 @@ class FakeSettings extends Settings {
 const flush = () => new Promise(r => setTimeout(r, 0));
 const el = (id: string) => document.getElementById(id) as HTMLElement;
 const btn = (id: string) => document.getElementById(id) as HTMLButtonElement;
+const pillValue = (id: string) => btn(id).querySelector('.numFieldInlineValue')!.textContent;
+const toggleState = (id: string) => btn(id).querySelector('.settingsToggleState')!.textContent;
 const pane = (path: string) => el(`${path}-pane`);
 const lastConfirm = () => confirmMock.mock.calls[confirmMock.mock.calls.length - 1];
 const lastAlert = () => alertMock.mock.calls[alertMock.mock.calls.length - 1];
@@ -250,11 +252,11 @@ describe('loading and display', () => {
     s.get('/general/mode')!.setValue('a');
     s.get('/general/rate')!.setValue(2.5);
     ui.display();
-    expect(btn('/general/on').textContent).toBe('On');
+    expect(toggleState('/general/on')).toBe('On');
     expect(btn('/general/on').classList.contains('btnOn')).toBe(true);
     expect((el('/general/name') as HTMLInputElement).value).toBe('xyz');
     expect((el('/general/mode') as HTMLSelectElement).value).toBe('0');
-    expect(String(btn('/general/rate').innerText)).toBe('2.5');
+    expect(pillValue('/general/rate')).toBe('2.5');
   });
 
   test('updateWidget sets checked for checkbox inputs', async () => {
@@ -278,7 +280,7 @@ describe('loading and display', () => {
     expect(numpadTypes.get('/general/ip')).toBe(actual.NumpadType.IP);
     expect(btn('/general/count').classList.contains('settingsControl')).toBe(true);
     expect(btn('/general/pin').classList.contains('settingsControl')).toBe(true);
-    expect(btn('/general/on').textContent).toBe('Off');
+    expect(toggleState('/general/on')).toBe('Off');
     expect(el('/general/name')).toBeInstanceOf(HTMLInputElement);
     expect(el('/general/mode')).toBeInstanceOf(HTMLSelectElement);
     expect(el('/spindle/_type')).toBeInstanceOf(HTMLSelectElement);
@@ -482,7 +484,7 @@ describe('save mode (machine settings)', () => {
     expect(s.get('/general/count')!.getValue()).toBe(1);
     expect(s.get('/general/name')!.getValue()).toBe('abc');
     expect(pane('/general')).not.toBe(oldPane);
-    expect(String(btn('/general/count').innerText)).toBe('1');
+    expect(pillValue('/general/count')).toBe('1');
     expect((el('/general/name') as HTMLInputElement).value).toBe('abc');
     expect(btn('machineSettings-save').classList.contains('settingsSaveDirty')).toBe(true);
     expect(btn('machineSettings-filter-configured').textContent).toBe('Configured0');
@@ -521,11 +523,11 @@ describe('value change handlers', () => {
     const b = btn('/general/on');
     b.click();
     expect(s.get('/general/on')!.getValue()).toBe(true);
-    expect(b.textContent).toBe('On');
+    expect(toggleState('/general/on')).toBe('On');
     expect(b.classList.contains('btnOn')).toBe(true);
     b.click();
     expect(s.get('/general/on')!.getValue()).toBe(false);
-    expect(b.textContent).toBe('Off');
+    expect(toggleState('/general/on')).toBe('Off');
     expect(b.classList.contains('btnOn')).toBe(false);
     expect(s.saveSetting).toHaveBeenCalledTimes(2);
   });
@@ -577,7 +579,7 @@ describe('value change handlers', () => {
     btn('/general/on').click();
     await flush();
     expect(s.get('/general/on')!.getValue()).toBe(false);
-    expect(btn('/general/on').textContent).toBe('Off');
+    expect(toggleState('/general/on')).toBe('Off');
     expect(lastAlert()[0]).toBe('Set failed');
   });
 });
@@ -637,7 +639,7 @@ describe('element references (no lookups by id)', () => {
     // the new pane's widgets follow the settings
     s.get('/spindle/pwm/freq')!.setValue(1234);
     ui.display();
-    expect(String(btn('/spindle/pwm/freq').innerText)).toBe('1234');
+    expect(pillValue('/spindle/pwm/freq')).toBe('1234');
 
     // and the filter hides the new pane, not the old one
     btn('machineSettings-filter-board').click();
@@ -669,7 +671,7 @@ describe('restart mode (wifi)', () => {
     await flush();
     expect(s.saveSetting).toHaveBeenCalled();
     // pane is not re-created for non-group settings, value applied in place
-    expect(btn('/general/on').textContent).toBe('On');
+    expect(toggleState('/general/on')).toBe('On');
   });
 });
 

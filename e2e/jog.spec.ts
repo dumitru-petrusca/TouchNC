@@ -3,9 +3,10 @@ import {expect, test} from './fixtures';
 async function enableJogBar(ui: import('@playwright/test').Page) {
   await ui.locator('#Preferences').click();
   const toggle = ui.locator('button[id="Show Jog Bar"]');
-  if (await toggle.textContent() !== 'On') {
+  const state = toggle.locator('.settingsToggleState');
+  if (await state.textContent() !== 'On') {
     await toggle.click();
-    await expect(toggle).toHaveText('On');
+    await expect(state).toHaveText('On');
   }
   await ui.locator('#Manual').click();
 }

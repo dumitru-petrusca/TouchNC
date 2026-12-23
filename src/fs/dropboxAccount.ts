@@ -1,7 +1,8 @@
 import {label, panel} from '../ui/ui';
 import {button} from '../ui/button';
 import {messages} from '../messages/messages';
-import {settingsLabelClass, settingsRowClass} from '../config/settingsStyles';
+import {btnPrimaryClass} from '../ui/commonStyles';
+import {settingsInlineActionClass, settingsLabelClass, settingsRowClass} from '../config/settingsStyles';
 import {DropboxClient} from './dropbox';
 import {connectDropbox, dropbox} from './dropboxdialog';
 
@@ -10,8 +11,8 @@ import {connectDropbox, dropbox} from './dropboxdialog';
  * (`#dropbox-connect`) when not connected, else `Disconnect` (`#dropbox-disconnect`).
  */
 export function dropboxAccountRow(client: DropboxClient = dropbox): HTMLElement {
-  const connectBtn = button('dropbox-connect', 'Connect Dropbox', 'Sign in to Dropbox', () => void connect());
-  const disconnectBtn = button('dropbox-disconnect', 'Disconnect', 'Forget the Dropbox sign-in', () => void disconnect());
+  const connectBtn = button('dropbox-connect', 'Connect Dropbox', 'Sign in to Dropbox', () => void connect(), '', settingsInlineActionClass.plus(btnPrimaryClass));
+  const disconnectBtn = button('dropbox-disconnect', 'Disconnect', 'Forget the Dropbox sign-in', () => void disconnect(), '', settingsInlineActionClass);
   const sync = () => {
     const connected = client.connected();
     connectBtn.style.display = connected ? 'none' : '';

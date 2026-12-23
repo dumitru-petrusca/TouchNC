@@ -1,6 +1,8 @@
 import {element, panel} from '../ui/ui';
-import {btnClass, css, cssClass} from '../ui/commonStyles';
-import {selectField} from '../ui/controls';
+import {css, cssClass} from '../ui/commonStyles';
+import {
+  numFieldInlineClass, numFieldInlineLabelClass, numFieldInlineLabelledClass, numFieldInlineValueClass, selectField,
+} from '../ui/controls';
 import {beep} from '../ui/feedback';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {PinSetting, SelectOption} from './settings';
@@ -127,16 +129,28 @@ function optionElement(value: string, text: string) {
 }
 
 export function pinButton(id: string, title: string, pinSetting: PinSetting, set: Consumer<PinConfig>): HTMLButtonElement {
-  const btn = element('button', id, btnClass, pinSetting.stringValue()) as HTMLButtonElement
+  const valueText = pinSetting.stringValue();
+  const lbl = element('span', id ? `${id}_label` : '', numFieldInlineLabelClass, title);
+  const val = element('span', '', numFieldInlineValueClass.plus(valueText == NO_PIN_TEXT ? pinUnsetClass : undefined), valueText);
+  const btn = element('button', id, numFieldInlineClass.plus(numFieldInlineLabelledClass), [lbl, val]) as HTMLButtonElement;
+  btn.type = 'button';
+  if (title) btn.title = title;
   btn.onclick = function (_: Event) {
-    beep()
+    beep();
     new PinDialog(title, pinSetting, value => {
-      btn.innerText = value.toString()
-      set(value)
-    })
-  }
-  return btn
+      const next = value.toString();
+      val.textContent = next;
+      val.classList.toggle(pinUnsetClass.name, next == NO_PIN_TEXT);
+      set(value);
+    });
+  };
+  return btn;
 }
+
+export const pinUnsetClass = cssClass("pinUnset", css`
+  color: var(--muted);
+  font-weight: 600;
+`)
 
 export const controlRowClass = cssClass("controlRow", css`
   display: grid;

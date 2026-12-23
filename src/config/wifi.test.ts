@@ -157,8 +157,10 @@ describe('WiFi settings', () => {
       expect(el<HTMLSelectElement>('WiFi/Mode').selectedOptions[0].text).toBe('STA');
       expect(el<HTMLInputElement>('Hostname').value).toBe('fluidnc');
       expect(el<HTMLInputElement>('Sta/SSID').value).toBe('HomeNet');
-      expect(el('Sta/IP').textContent).toBe('192.168.0.10');
-      expect(el('AP/Channel').textContent).toBe('6');
+      expect(el('Sta/IP_label').textContent).toBe('IP');
+      expect(el('Sta/IP').querySelector('.numFieldInlineValue')!.textContent).toBe('192.168.0.10');
+      expect(el('AP/Channel_label').textContent).toBe('Channel');
+      expect(el('AP/Channel').querySelector('.numFieldInlineValue')!.textContent).toBe('6');
       expect(el('MDNS/Enable_label').textContent).toBe('MDNS');
     });
 

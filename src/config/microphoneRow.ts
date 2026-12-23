@@ -4,7 +4,7 @@ import {button} from '../ui/button';
 import {css, cssClass} from '../ui/commonStyles';
 import {selectField} from '../ui/controls';
 import {panel} from '../ui/ui';
-import {settingsControlClass, settingsLabelClass, settingsRowClass, settingsSelectClass} from './settingsStyles';
+import {settingsLabelClass, settingsSelectClass, settingsSelectRowClass} from './settingsStyles';
 
 /** The pane can be replaced on any preferences edit. Bind device listeners and mic ownership
  * to the actual DOM lifetime, including while the OS permission prompt is open ([R265]). */
@@ -24,7 +24,7 @@ class MicrophoneControls extends HTMLElement {
   private readonly test = button('mic-test', 'Test', 'Test microphone locally', () => {
     if (this.controller) this.stop();
     else void this.start();
-  }, '', settingsControlClass);
+  }, '', micTestBtnClass);
   private controller?: AbortController;
   private timeout?: ReturnType<typeof setTimeout>;
   private generation = 0;
@@ -40,12 +40,15 @@ class MicrophoneControls extends HTMLElement {
   }
 
   connectedCallback() {
+    this.className = micControlsClass.name;
     const label = document.createElement('label');
     label.htmlFor = this.select.id;
     label.textContent = 'Microphone';
     label.className = settingsLabelClass.name;
-    this.replaceChildren(panel('', settingsRowClass, [label, this.select]),
-        panel('', settingsRowClass, [this.meter, this.test]), this.status);
+    this.replaceChildren(
+        panel('', settingsSelectRowClass, [label, this.select]),
+        panel('', micTestRowClass, [panel('', micMeterWrapClass, this.meter), this.test]),
+        this.status);
     this.populate([]);
     if (!navigator.mediaDevices?.getUserMedia) {
       this.select.disabled = this.test.disabled = true;
@@ -130,10 +133,63 @@ class MicrophoneControls extends HTMLElement {
   }
 }
 
-const micStatusClass = cssClass('micStatus', css`
-  font-size: 1.45rem;
+const micControlsClass = cssClass('micControls', css`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+`);
+
+const micTestRowClass = cssClass('micTestRow', css`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: stretch;
+`);
+
+const micMeterWrapClass = cssClass('micMeterWrap', css`
+  display: flex;
+  align-items: center;
+  height: var(--ctrl-md);
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  box-sizing: border-box;
+  min-width: 0;
+`);
+
+const micTestBtnClass = cssClass('micTestBtn', css`
+  width: auto;
+  min-width: 72px;
+  height: var(--ctrl-md);
+  padding: 0 16px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background-color: var(--card-bg);
   color: var(--text);
+  font-size: 1.65rem;
+  font-weight: 600;
+  white-space: nowrap;
+`);
+
+cssClass('micTestBtn:hover:not(:disabled)', css`
+  background-color: var(--menu-hover);
+`);
+
+cssClass('micTestBtn:disabled', css`
+  background-color: var(--btn-disabled-bg);
+  color: var(--btn-disabled-text);
+  cursor: not-allowed;
+`);
+
+const micStatusClass = cssClass('micStatus', css`
+  font-size: 1.35rem;
+  color: var(--muted);
+  padding: 0 4px;
   overflow-wrap: anywhere;
+`);
+
+cssClass('micStatus:empty', css`
+  display: none;
 `);
 
 export function microphoneRow(): HTMLElement {

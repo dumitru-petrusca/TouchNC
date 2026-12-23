@@ -23,7 +23,10 @@
   opens the axis dialog when idle) at the top of the `242` px right sidebar above overrides and 3D
   viewer controls. `CAM` has only its file bar above the body ([R96]). Mill `FS` (`Feeds & Speeds`,
   [U91]) is a full-page tab with no nav bar or DRO: a clean top toolbar above the full-width
-  borderless reference-cuts table ([R270]). Reference screens
+  borderless reference-cuts table ([R270]). `Settings`, `WiFi`, and `Preferences` render
+  borderless three-column sections of full-row inline-labelled `--card-bg` pills beneath a
+  top header bar with borderless filter/action pills and the `50 × 50` px `Fullscreen` button.
+  Reference screens
   (`1366×768`, Dark theme): [B10] (`Manual`), [B11] (`Program`), [B12] (`Tools`), [B13] (DRO
   numpad), [B14] (`Settings`).
 - [P2] **Themes:** `Light` and `Dark` themes controlled by `document.documentElement.dataset.theme`

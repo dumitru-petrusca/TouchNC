@@ -1,21 +1,25 @@
-import { numpadButton, NumpadType } from '../ui/numpad';
+import { NumpadType } from '../ui/numpad';
 import { AlertDialog } from '../dialog/alertdlg';
 import { CssClass, setToggled } from '../ui/commonStyles';
-import { selectField } from '../ui/controls';
+import {
+  numFieldButton, numFieldInlineLabelClass, numFieldInlineValueClass, selectField,
+} from '../ui/controls';
 import { Consumer } from '../common/common';
+import { NO_PIN_TEXT } from './esp32';
 import { groupName, SelectSetting, Setting, SettingGroup, Settings } from './settings';
 import { element, label, panel, textInput } from '../ui/ui';
 import { button, fullscreenButton } from '../ui/button';
 import { ConfirmDialog } from '../dialog/confirmdlg';
 import { restartChannel } from '../events/eventbus';
 import { sendHttpRequest } from '../http/http';
-import { pinButton } from './pindialog';
+import { pinButton, pinUnsetClass } from './pindialog';
 import {
   configuredDotClass, configuredPaneClass, defaultPaneClass, disabledLabelClass, filterCountClass, filterGroupClass,
   filterPillClass, resetBtnClass, saveDirtyClass, settingsActionClass, settingsActionsClass, settingsControlClass,
-  settingsHeaderBarClass, settingsHeaderMainClass, settingsInputClass, settingsLabelClass, settingsListClass,
-  settingsPageTitleClass, settingsPaneClass, settingsPaneHeaderClass, settingsPaneTitleClass, settingsPanelClass,
-  settingsRowClass, settingsSelectClass, settingsToggleClass, settingsValueClass, topPanelClass,
+  settingsHeaderBarClass, settingsHeaderMainClass, settingsInputClass, settingsInputRowClass, settingsLabelClass,
+  settingsListClass, settingsPageTitleClass, settingsPaneClass, settingsPaneHeaderClass, settingsPaneTitleClass,
+  settingsPanelClass, settingsRowClass, settingsSelectClass, settingsSelectRowClass, settingsToggleClass,
+  settingsToggleStateClass, settingsValueClass, topPanelClass,
 } from './settingsStyles';
 
 export class EnableRule {
@@ -316,16 +320,15 @@ export class SettingsUI {
 
     const widgets = new Map<string, SettingWidget>();
     let rows: HTMLElement[] = group.expandSettings().map(s => {
-      const settingLabel = label(s.path + "_label", s.name, settingsLabelClass);
-      const control = this.createWidget(s, _ => {
+      const built = this.createRow(s, _ => {
         if (this.mode == 'save') {
           this.markDirty(true);
         }
         this.redrawPane(group);
         this.updateFilterCounts();
       });
-      widgets.set(s.path, {control, label: settingLabel});
-      return panel("", settingsRowClass, [settingLabel, control]);
+      widgets.set(s.path, {control: built.control, label: built.label});
+      return built.row;
     });
     const extra = this.paneExtras[group.path];
     if (extra) rows.push(extra());
@@ -370,55 +373,101 @@ export class SettingsUI {
     }
   }
 
-  createWidget(s: Setting<any, any>, redrawCallback: Consumer<string>): HTMLElement {
-    const control = <E extends HTMLElement>(e: E): E => {
-      e.classList.add(settingsControlClass.name);
-      return e;
+  private createRow(s: Setting<any, any>, redrawCallback: Consumer<string>): {row: HTMLElement; control: HTMLElement; label: HTMLElement} {
+    const fieldLabel = (htmlFor?: string) => {
+      const lbl = document.createElement('label');
+      lbl.id = `${s.path}_label`;
+      if (htmlFor) lbl.htmlFor = htmlFor;
+      lbl.className = settingsLabelClass.name;
+      lbl.textContent = s.name;
+      return lbl;
     };
-    const numpad = (s: Setting<any, any>, type: NumpadType, convert: (v: string) => any) =>
-      control(numpadButton(s.path, "", "" + s.getValue(), type, v => {
-        s.setValue(convert(v))
-        this.saveSetting(s);
-      }));
-    return s.accept<HTMLElement>({
-      integer: s => numpad(s, NumpadType.INTEGER, Number),
-      float: s => numpad(s, NumpadType.FLOAT, Number),
-      alphanumeric: s => numpad(s, NumpadType.IP, v => v),
-      boolean: s => {
-        const btn = button(s.path, s.getValue() ? "On" : "Off", s.name, () => {
-          const next = !s.getValue();
-          s.setValue(next);
+    const numpad = (setting: Setting<any, any>, type: NumpadType, convert: (v: string) => any) => {
+      const btn = numFieldButton({
+        id: setting.path,
+        label: setting.name,
+        title: setting.name,
+        valueText: '' + setting.getValue(),
+        getNumpadValue: () => '' + setting.getValue(),
+        type,
+        variant: 'inline',
+        css: settingsControlClass,
+        onCommit: v => {
+          setting.setValue(convert(v));
+          this.updateWidget(btn, setting);
+          this.saveSetting(setting);
+        },
+      });
+      const lbl = btn.querySelector(`.${numFieldInlineLabelClass.name}`) as HTMLElement | null;
+      if (lbl) lbl.id = `${setting.path}_label`;
+      return {row: btn, control: btn, label: lbl ?? btn};
+    };
+    return s.accept<{row: HTMLElement; control: HTMLElement; label: HTMLElement}>({
+      integer: setting => numpad(setting, NumpadType.INTEGER, Number),
+      float: setting => numpad(setting, NumpadType.FLOAT, Number),
+      alphanumeric: setting => numpad(setting, NumpadType.IP, v => v),
+      boolean: setting => {
+        const lbl = element('span', `${setting.path}_label`, settingsLabelClass, setting.name);
+        const state = element('span', '', settingsToggleStateClass, setting.getValue() ? 'On' : 'Off');
+        const btn = button(setting.path, [lbl, state], setting.name, () => {
+          const next = !setting.getValue();
+          setting.setValue(next);
           this.updateToggle(btn, next);
-          this.saveSetting(s);
-        }, "", settingsToggleClass);
-        this.updateToggle(btn, s.getValue());
-        return btn;
+          this.saveSetting(setting);
+        }, '', settingsToggleClass);
+        this.updateToggle(btn, setting.getValue());
+        return {row: btn, control: btn, label: lbl};
       },
-      string: s => {
-        const input = textInput(s.path, "", s.getValue(), (e) => {
-          s.setValue((e.target as HTMLInputElement).value)
-          this.saveSetting(s);
+      string: setting => {
+        const lbl = fieldLabel(setting.path);
+        const input = textInput(setting.path, '', setting.getValue(), (e) => {
+          setting.setValue((e.target as HTMLInputElement).value);
+          this.saveSetting(setting);
         }, settingsInputClass);
-        if (s.secret) {
+        if (setting.secret) {
           input.type = 'password';
           input.autocomplete = 'off';
           input.spellcheck = false;
         }
-        return input;
+        return {row: panel('', settingsInputRowClass, [lbl, input]), control: input, label: lbl};
       },
-      pin: s => control(pinButton("", s.name, s, value => {
-        s.setValue(value)
-        this.saveSetting(s);
-      })),
+      pin: setting => {
+        const btn = pinButton(setting.path, setting.name, setting, value => {
+          setting.setValue(value);
+          this.saveSetting(setting);
+        });
+        btn.classList.add(settingsControlClass.name);
+        const lbl = btn.querySelector(`.${numFieldInlineLabelClass.name}`) as HTMLElement | null;
+        if (lbl) lbl.id = `${setting.path}_label`;
+        return {row: btn, control: btn, label: lbl ?? btn};
+      },
       // choosing another group shows other settings: the pane is redrawn
-      group: s => select(s.path, settingsSelectClass, s, value => redrawCallback?.(value)),
-      select: s => select(s.path, settingsSelectClass, s, _ => this.saveSetting(s)),
-      other: s => label(s.path, "N/A", settingsValueClass),
+      group: setting => {
+        const lbl = fieldLabel(setting.path);
+        const sel = select(setting.path, settingsSelectClass, setting, value => redrawCallback?.(value));
+        return {row: panel('', settingsSelectRowClass, [lbl, sel]), control: sel, label: lbl};
+      },
+      select: setting => {
+        const lbl = fieldLabel(setting.path);
+        const sel = select(setting.path, settingsSelectClass, setting, _ => this.saveSetting(setting));
+        return {row: panel('', settingsSelectRowClass, [lbl, sel]), control: sel, label: lbl};
+      },
+      other: setting => {
+        const lbl = label(`${setting.path}_label`, setting.name, settingsLabelClass);
+        const val = label(setting.path, 'N/A', settingsValueClass);
+        return {row: panel('', settingsRowClass, [lbl, val]), control: val, label: lbl};
+      },
     });
   }
 
   private updateToggle(btn: HTMLButtonElement, on: boolean) {
-    btn.textContent = on ? "On" : "Off";
+    const state = btn.querySelector(`.${settingsToggleStateClass.name}`);
+    if (state) {
+      state.textContent = on ? 'On' : 'Off';
+    } else {
+      btn.textContent = on ? 'On' : 'Off';
+    }
+    btn.setAttribute('aria-pressed', String(on));
     setToggled(btn, on);
   }
 
@@ -439,7 +488,16 @@ export class SettingsUI {
     } else if (e instanceof HTMLSelectElement) {
       e.value = "" + (s as SelectSetting).index();
     } else {
-      e.innerText = s.getValue();
+      const valueEl = e.querySelector(`.${numFieldInlineValueClass.name}`);
+      const text = s.stringValue();
+      if (valueEl) {
+        valueEl.textContent = text;
+        if (pinUnsetClass && (valueEl.classList.contains(pinUnsetClass.name) || text == NO_PIN_TEXT)) {
+          valueEl.classList.toggle(pinUnsetClass.name, text == NO_PIN_TEXT);
+        }
+      } else {
+        e.innerText = text;
+      }
     }
   }
 

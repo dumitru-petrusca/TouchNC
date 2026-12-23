@@ -117,3 +117,4 @@
   Updated: 2026-12-22: Uniform design tokens ([P11]): 10px cards, 6px buttons/inputs
   Updated: 2026-12-22: Uniform 50x50px Fullscreen button and 10px top/right inset on Settings ([R16], [P11])
   Updated: 2026-12-23: Manual tab icon changed to a manual gearshift pattern ([P1])
+  Updated: 2026-12-23: Restyle Settings, WiFi, and Preferences with borderless sections and inline-labelled card pills
