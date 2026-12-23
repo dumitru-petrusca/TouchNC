@@ -1,0 +1,376 @@
+jest.mock('../http/http', () => ({
+  ...jest.requireActual('../http/http'),
+  sendCommandAndGetStatus: jest.fn(() => Promise.resolve()),
+  sendCommand: jest.fn(() => Promise.resolve()),
+  sendHttpRequest: jest.fn(() => Promise.resolve('{"tools":{}}')),
+  writeFile: jest.fn(() => Promise.resolve({ok: true})),
+}));
+jest.mock('./numpad', () => ({
+  NumpadType: {INTEGER: 0, FLOAT: 1, IP: 2},
+  Numpad: jest.fn(),
+}));
+jest.mock('../machine/holderFromPhoto', () => ({
+  preparePhotoForGemini: jest.fn(),
+  extractHolderFromPhoto: jest.fn(),
+}));
+jest.mock('three/examples/jsm/controls/OrbitControls.js', () => ({
+  OrbitControls: jest.fn(),
+}));
+
+import './ui';
+import './button';
+import {Numpad} from './numpad';
+import {preferences} from '../config/preferences';
+import {processMachineState} from '../machine/machine';
+import {processModal} from '../machine/modal';
+import * as toolsMod from '../machine/tools';
+import {deleteCustomHolder, getCustomHolders, saveCustomHolder} from '../machine/tools';
+import {CAT40_FLANGE_SEGMENTS, hasCat40Flange, HolderSegment} from '../machine/toolHolders';
+import {extractHolderFromPhoto, preparePhotoForGemini} from '../machine/holderFromPhoto';
+import * as viewer3dMod from './toolHolderViewer3d';
+import {closeModal, getActiveModal} from '../dialog/modaldlg';
+import {openToolHolderDialog, renderHolderProfileSvg} from './toolHolderDialog';
+
+(globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
+
+const numpadCalls = () => (Numpad as unknown as jest.Mock).mock.calls;
+const flush = () => new Promise(r => setTimeout(r, 0));
+
+const dlg = () => document.getElementById('tool-holders-dialog')!;
+const segPills = () => [...dlg().querySelectorAll<HTMLButtonElement>('#tool-holder-seg-pills button[data-seg-pill]')];
+const errorBanner = () => dlg().querySelector('#tool-holder-error') as HTMLElement;
+
+describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    document.body.innerHTML = '';
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+    processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
+    for (const h of getCustomHolders()) await deleteCustomHolder(h.id);
+    jest.clearAllMocks();
+  });
+
+  afterEach(async () => {
+    while (getActiveModal() != null) closeModal('');
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+    for (const h of getCustomHolders()) await deleteCustomHolder(h.id);
+    document.body.innerHTML = '';
+  });
+
+  describe('renderHolderProfileSvg', () => {
+    const sampleSegs: HolderSegment[] = [
+      {heightMm: 18, bottomDiameterMm: 28, topDiameterMm: 28, finish: 'nut'},
+      {heightMm: 10, bottomDiameterMm: 24, topDiameterMm: 30, finish: 'dark'},
+      {heightMm: 22, bottomDiameterMm: 34, topDiameterMm: 34, finish: 'knurled'},
+      {heightMm: 15, bottomDiameterMm: 44, topDiameterMm: 44, finish: 'steel'},
+    ];
+
+    test('renders placeholder SVG when segment list is empty', () => {
+      const svg = renderHolderProfileSvg([]);
+      expect(svg).toContain('Enter valid segment dimensions');
+      expect(svg).not.toContain('data-segment');
+    });
+
+    test('renders flat, ball, bull, v, and tapered tools plus nut slots, knurl pattern, and selected overlay', () => {
+      const flatSvg = renderHolderProfileSvg(sampleSegs, {type: 'FLAT', diameterMm: 6, fluteLengthMm: 18, stickoutMm: 30}, 2);
+      expect(flatSvg).toContain('data-segment="2" data-finish="knurled" data-selected="true"');
+      expect(flatSvg).toContain('url(#th-pattern-knurl)');
+      expect(flatSvg).toContain('rx="1"'); // nut wrench slots
+
+      const ballSvg = renderHolderProfileSvg(sampleSegs, {type: 'BALL', diameterMm: 8, fluteLengthMm: 20, stickoutMm: 25});
+      expect(ballSvg).toContain('<path d="M ');
+
+      const bullSvg = renderHolderProfileSvg(sampleSegs, {type: 'BULL', diameterMm: 10, cornerRadiusMm: 2, fluteLengthMm: 20, stickoutMm: 30});
+      expect(bullSvg).toContain('A ');
+
+      const vSvg = renderHolderProfileSvg(sampleSegs, {type: 'V', diameterMm: 6, tipAngleDeg: 60, fluteLengthMm: 10, stickoutMm: 20});
+      expect(vSvg).toContain('polygon points="');
+
+      const taperSvg = renderHolderProfileSvg(sampleSegs, {type: 'TAPERED', diameterMm: 4, taperAngleDeg: 5, fluteLengthMm: 16, stickoutMm: 24});
+      expect(taperSvg).toContain('fill="url(#th-grad-flute)"');
+
+      // Short nut segment (< 8 px height) skips wrench slot rects; inch mode formats with quotes
+      processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T1 F0 S0]');
+      const shortNutSvg = renderHolderProfileSvg([
+        {heightMm: 2, bottomDiameterMm: 20, topDiameterMm: 20, finish: 'nut'},
+        {heightMm: 120, bottomDiameterMm: 60, topDiameterMm: 60, finish: 'steel'},
+      ]);
+      expect(shortNutSvg).not.toContain('rx="1"');
+      expect(shortNutSvg).toContain('&quot;');
+    });
+  });
+
+  test('defaults to ER16 on unknown initial id, shows readonly predefined inspector, and duplicates into custom holder', async () => {
+    openToolHolderDialog('nonexistent-id');
+    expect(dlg()).not.toBeNull();
+    expect(dlg().querySelector('.toolHoldersDetailTitle')!.textContent).toContain('ER16');
+    expect((dlg().querySelector('#tool-holder-cat40') as HTMLButtonElement).disabled).toBe(true);
+    expect(dlg().querySelector('#tool-holder-add-segment')).toBeNull();
+
+    // Clicking an SVG polygon selects that segment in fallback 2D mode
+    const polys = dlg().querySelectorAll('#tool-holder-preview svg polygon[data-segment]');
+    expect(polys.length).toBeGreaterThan(2);
+    polys[1].dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    expect(segPills()[1].classList.contains('btnOn')).toBe(true);
+    // Clicking a CAT40 flange segment (beyond bodyCount) is ignored
+    polys[polys.length - 1].dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    expect(segPills()[1].classList.contains('btnOn')).toBe(true);
+
+    // Duplicate creates editable custom copy and auto-saves
+    (dlg().querySelector('#tool-holder-duplicate') as HTMLButtonElement).click();
+    await flush();
+    const nameInput = dlg().querySelector('#tool-holder-name') as HTMLInputElement;
+    expect(nameInput.value).toContain('copy');
+    expect(getCustomHolders().some(h => h.name == nameInput.value)).toBe(true);
+
+    // Close button closes dialog
+    (dlg().querySelector('#tool-holders-close') as HTMLButtonElement).click();
+    expect(document.getElementById('tool-holders-dialog')).toBeNull();
+  });
+
+  test('new custom holder: segment add/remove/select/edit, finish, CAT40 toggle, rename auto-save, duplicate, delete', async () => {
+    openToolHolderDialog();
+    (dlg().querySelector('#tool-holder-new') as HTMLButtonElement).click();
+    await flush();
+
+    // Second "+ New" increments suffix to avoid name collision
+    (dlg().querySelector('#tool-holder-new') as HTMLButtonElement).click();
+    await flush();
+    expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('Custom holder 2');
+
+    // Add a segment directly above segment 1
+    expect(segPills()).toHaveLength(2);
+    (dlg().querySelector('#tool-holder-add-segment') as HTMLButtonElement).click();
+    await flush();
+    expect(segPills()).toHaveLength(3);
+    expect(segPills()[1].classList.contains('btnOn')).toBe(true);
+
+    // Edit height via numpad (rejects <= 0 / NaN, accepts positive)
+    (dlg().querySelector('#tool-holder-seg-height') as HTMLButtonElement).click();
+    const commitHeight = numpadCalls().at(-1)![2] as (v: string) => void;
+    commitHeight('0');
+    commitHeight('abc');
+    expect(dlg().querySelector('#tool-holder-seg-height')!.textContent).toBe('15');
+    commitHeight('22.5');
+    await flush();
+    expect(dlg().querySelector('#tool-holder-seg-height')!.textContent).toBe('22.5');
+
+    // Change finish select
+    const finishSel = dlg().querySelector('#tool-holder-seg-finish') as HTMLSelectElement;
+    finishSel.value = 'knurled';
+    finishSel.dispatchEvent(new Event('change'));
+    await flush();
+    expect(dlg().querySelector('#tool-holder-preview svg')!.innerHTML).toContain('data-finish="knurled"');
+
+    // Toggle CAT40 off and back on
+    const cat40Btn = () => dlg().querySelector('#tool-holder-cat40') as HTMLButtonElement;
+    expect(cat40Btn().textContent).toBe('CAT40');
+    cat40Btn().click();
+    await flush();
+    expect(cat40Btn().textContent).toBe('None');
+    const savedNoCat = getCustomHolders().find(h => h.name == 'Custom holder 2')!;
+    expect(hasCat40Flange(savedNoCat.segments)).toBe(false);
+    expect(savedNoCat.segments).toHaveLength(3);
+
+    cat40Btn().click();
+    await flush();
+    expect(cat40Btn().textContent).toBe('CAT40');
+    const savedWithCat = getCustomHolders().find(h => h.name == 'Custom holder 2')!;
+    expect(savedWithCat.segments).toHaveLength(3 + CAT40_FLANGE_SEGMENTS.length);
+
+    // Remove down to 1 segment -> Remove button disables
+    (dlg().querySelector('#tool-holder-remove-segment') as HTMLButtonElement).click();
+    (dlg().querySelector('#tool-holder-remove-segment') as HTMLButtonElement).click();
+    await flush();
+    expect(segPills()).toHaveLength(1);
+    expect((dlg().querySelector('#tool-holder-remove-segment') as HTMLButtonElement).disabled).toBe(true);
+
+    // Rename with empty name shows error banner; valid name debounces & flushes on blur/change
+    jest.useFakeTimers();
+    const nameInput = dlg().querySelector('#tool-holder-name') as HTMLInputElement;
+    nameInput.value = '   ';
+    nameInput.dispatchEvent(new Event('input'));
+    jest.advanceTimersByTime(300);
+    expect(errorBanner().textContent).toBe('Enter a holder name.');
+    expect(errorBanner().style.display).toBe('block');
+
+    nameInput.value = 'My Shrink Fit';
+    nameInput.dispatchEvent(new Event('input'));
+    nameInput.dispatchEvent(new Event('blur'));
+    jest.useRealTimers();
+    await flush();
+    expect(errorBanner().textContent).toBe('');
+    expect(getCustomHolders().some(h => h.name == 'My Shrink Fit')).toBe(true);
+
+    // Duplicate custom holder itself
+    (dlg().querySelector('#tool-holder-duplicate') as HTMLButtonElement).click();
+    await flush();
+    expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('My Shrink Fit copy');
+
+    // Delete removes it and falls back to another custom holder
+    (dlg().querySelector('#tool-holder-delete') as HTMLButtonElement).click();
+    await flush();
+    expect(getCustomHolders().some(h => h.name == 'My Shrink Fit copy')).toBe(false);
+    expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).not.toBe('My Shrink Fit copy');
+  });
+
+  test('unit switch (G21 <-> G20) reformats saved custom holder inputs while keeping selected segment', async () => {
+    const res = await saveCustomHolder({
+      id: 'inch-test',
+      name: 'Inch Test',
+      style: 'custom',
+      segments: [
+        {heightMm: 25.4, bottomDiameterMm: 25.4, topDiameterMm: 25.4, finish: 'steel'},
+        {heightMm: 50.8, bottomDiameterMm: 50.8, topDiameterMm: 50.8, finish: 'dark'},
+      ],
+    });
+    expect(res.ok).toBe(true);
+
+    openToolHolderDialog('inch-test');
+    segPills()[1].click();
+    expect(dlg().querySelector('#tool-holder-seg-height')!.textContent).toBe('50.8');
+
+    processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T1 F0 S0]');
+    expect(segPills()[1].classList.contains('btnOn')).toBe(true);
+    expect(dlg().querySelector('#tool-holder-seg-height')!.textContent).toBe('2');
+  });
+
+  test('drives ToolHolderViewer3D when WebGL is available and disposes it on close', async () => {
+    const setHolder = jest.fn();
+    const setSelection = jest.fn();
+    const dispose = jest.fn();
+    let onSelectSegment: ((idx: number) => void) | undefined;
+    jest.spyOn(viewer3dMod, 'ToolHolderViewer3D').mockImplementation(((_el: any, opts?: any) => {
+      onSelectSegment = opts?.onSelectSegment;
+      return {setHolder, setSelection, dispose, resize: jest.fn(), fitCamera: jest.fn(), render: jest.fn()};
+    }) as any);
+
+    openToolHolderDialog('er16');
+    expect(setHolder).toHaveBeenCalledTimes(1);
+
+    // Selecting a segment from 3D viewport updates pills and calls setSelection
+    onSelectSegment!(1);
+    expect(segPills()[1].classList.contains('btnOn')).toBe(true);
+    expect(setSelection).toHaveBeenCalledWith(1);
+
+    // Re-selecting same segment or out-of-range segment is a no-op
+    setSelection.mockClear();
+    onSelectSegment!(1);
+    onSelectSegment!(-1);
+    onSelectSegment!(999);
+    expect(setSelection).not.toHaveBeenCalled();
+
+    closeModal('');
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  test('queues overlapping auto-saves and surfaces saveCustomHolder failures', async () => {
+    let resolveFirst!: (v: any) => void;
+    const realSave = toolsMod.saveCustomHolder;
+    const saveSpy = jest.spyOn(toolsMod, 'saveCustomHolder')
+        .mockImplementationOnce(() => new Promise(r => { resolveFirst = r; }))
+        .mockImplementationOnce(async () => ({ok: false as const, error: 'Storage full'}))
+        .mockImplementation(realSave);
+
+    openToolHolderDialog();
+    (dlg().querySelector('#tool-holder-new') as HTMLButtonElement).click();
+
+    // Edit name while first save is in flight -> queues a second save
+    const nameInput = dlg().querySelector('#tool-holder-name') as HTMLInputElement;
+    nameInput.value = 'Queued Name';
+    nameInput.dispatchEvent(new Event('input'));
+    nameInput.dispatchEvent(new Event('change'));
+
+    resolveFirst({ok: true, holder: {id: 'custom-holder', name: 'Custom holder', segments: []}});
+    await flush();
+    await flush();
+
+    expect(saveSpy).toHaveBeenCalledTimes(2);
+    expect(errorBanner().textContent).toBe('Storage full');
+    expect(errorBanner().style.display).toBe('block');
+  });
+
+  test('ProgramLocked disables all editing controls and blocks edits', async () => {
+    openToolHolderDialog();
+    (dlg().querySelector('#tool-holder-new') as HTMLButtonElement).click();
+    await flush();
+
+    processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
+    expect((dlg().querySelector('#tool-holder-new') as HTMLButtonElement).disabled).toBe(true);
+    expect((dlg().querySelector('#tool-holder-from-photo') as HTMLButtonElement).disabled).toBe(true);
+    expect((dlg().querySelector('#tool-holder-duplicate') as HTMLButtonElement).disabled).toBe(true);
+    expect((dlg().querySelector('#tool-holder-delete') as HTMLButtonElement).disabled).toBe(true);
+    expect((dlg().querySelector('#tool-holder-cat40') as HTMLButtonElement).disabled).toBe(true);
+    expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).disabled).toBe(true);
+    expect((dlg().querySelector('#tool-holder-add-segment') as HTMLButtonElement).disabled).toBe(true);
+    expect((dlg().querySelector('#tool-holder-seg-height') as HTMLButtonElement).disabled).toBe(true);
+    expect((dlg().querySelector('#tool-holder-seg-finish') as HTMLSelectElement).disabled).toBe(true);
+
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+    expect((dlg().querySelector('#tool-holder-new') as HTMLButtonElement).disabled).toBe(false);
+    expect((dlg().querySelector('#tool-holder-cat40') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  test('[R269] photo import handles missing key, success, error, and abort on dialog close', async () => {
+    const keySpy = jest.spyOn(preferences, 'geminiApiKey').mockReturnValue('');
+    jest.spyOn(preferences, 'geminiModel').mockReturnValue('gemini-4-hydrogen');
+
+    openToolHolderDialog();
+    const photoBtn = dlg().querySelector('#tool-holder-from-photo') as HTMLButtonElement;
+    const photoInput = dlg().querySelector('#tool-holder-photo-input') as HTMLInputElement;
+    const clickSpy = jest.spyOn(photoInput, 'click').mockImplementation(() => {});
+
+    // No API key -> error banner, no file picker
+    photoBtn.click();
+    expect(clickSpy).not.toHaveBeenCalled();
+    expect(errorBanner().textContent).toContain('Gemini API key');
+
+    // With API key -> opens file picker
+    keySpy.mockReturnValue('AIzaTestKey');
+    photoBtn.click();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    // Prepare fails with string rejection -> shows error and resets button
+    (preparePhotoForGemini as jest.Mock).mockRejectedValueOnce('Corrupt image');
+    const file = new File([new Uint8Array([1, 2])], 'h.jpg', {type: 'image/jpeg'});
+    Object.defineProperty(photoInput, 'files', {configurable: true, value: [file]});
+    photoInput.dispatchEvent(new Event('change'));
+    await flush();
+    await flush();
+    expect(errorBanner().textContent).toBe('Corrupt image');
+    expect(photoBtn.disabled).toBe(false);
+
+    // Successful import creates and saves custom holder
+    (preparePhotoForGemini as jest.Mock).mockResolvedValueOnce({base64: 'AAA', mimeType: 'image/jpeg'});
+    (extractHolderFromPhoto as jest.Mock).mockResolvedValueOnce({
+      name: 'Photo ER20',
+      cat40: false,
+      style: 'collet',
+      segments: [{heightMm: 30, bottomDiameterMm: 34, topDiameterMm: 34, finish: 'nut'}],
+    });
+    Object.defineProperty(photoInput, 'files', {configurable: true, value: [file]});
+    photoInput.dispatchEvent(new Event('change'));
+    await flush();
+    await flush();
+    expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('Photo ER20');
+    expect(getCustomHolders().some(h => h.name == 'Photo ER20')).toBe(true);
+
+    // Closing dialog while photo extraction is in flight aborts cleanly
+    let capturedSignal: AbortSignal | undefined;
+    (preparePhotoForGemini as jest.Mock).mockResolvedValueOnce({base64: 'BBB', mimeType: 'image/jpeg'});
+    (extractHolderFromPhoto as jest.Mock).mockImplementationOnce(({signal}: {signal: AbortSignal}) => {
+      capturedSignal = signal;
+      return new Promise((_res, rej) => {
+        signal.addEventListener('abort', () => rej(Object.assign(new Error('Aborted'), {name: 'AbortError'})));
+      });
+    });
+    Object.defineProperty(photoInput, 'files', {configurable: true, value: [file]});
+    photoInput.dispatchEvent(new Event('change'));
+    await flush();
+    expect(photoBtn.disabled).toBe(true);
+    closeModal('');
+    expect(capturedSignal?.aborted).toBe(true);
+    await flush();
+  });
+});

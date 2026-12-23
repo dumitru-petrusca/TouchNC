@@ -178,14 +178,16 @@ function opCards(): HTMLElement[] {
 import {FSFile, FSType} from '../../fs/fs';
 import {processModal} from '../../machine/modal';
 import {messages} from '../../messages/messages';
-import {preferences, TAB_PREFERENCES, TAB_PROGRAM} from '../../config/preferences';
+import {preferences, TAB_PREFERENCES, TAB_PROGRAM, TAB_TOOLS} from '../../config/preferences';
 import {loadGeneratedGCode} from '../program';
 import * as inProcessStock from '../../cam/inProcessStock';
-import {preferencesChannel} from '../../events/eventbus';
+import {machineProfileChannel, preferencesChannel, tabSelectChannel, TabSelectEvent} from '../../events/eventbus';
+import {processMachineState} from '../../machine/machine';
 import {OcctResult} from '../../step/stepModel';
 import {btnOnClass} from '../commonStyles';
 import {resetOcctLoaderForTests, setStepParserForTests} from '../../step/occtLoader';
 import {sendCommandAndGetStatus} from '../../http/http';
+import * as toolsMod from '../../machine/tools';
 import {isMeasured, processTools, replaceTools, setCurrentToolOffset, tools} from '../../machine/tools';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -2613,6 +2615,427 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
       startSpy.mockRestore();
       globalThis.fetch = origFetch;
       mockEngine.generate = undefined;
+    }
+  });
+});
+
+describe('CAM tab UI edge cases (stepPanel.ts)', () => {
+  test('[R96] [R103] [R144] file load errors, drag-and-drop, hover edge label, edges toggle, and plan download', async () => {
+    setStepParserForTests(async () => roundedOcctResult);
+    mountCam();
+
+    const preview = document.getElementById('step-preview-3d')!;
+    // Unsupported file drop reports error
+    const badFile = new File([new Uint8Array([1, 2])], 'notes.txt');
+    preview.dispatchEvent(new Event('dragover', {cancelable: true}));
+    expect(preview.classList.contains('stepDragOver')).toBe(true);
+    preview.dispatchEvent(new Event('dragleave'));
+    expect(preview.classList.contains('stepDragOver')).toBe(false);
+    const badDrop = new Event('drop', {cancelable: true});
+    Object.defineProperty(badDrop, 'dataTransfer', {value: {files: [badFile]}});
+    preview.dispatchEvent(badDrop);
+    await flush();
+    expect(document.getElementById('step-alert')!.textContent).toContain('Unsupported file "notes.txt"');
+
+    // Empty STEP file reports load failure
+    const emptyFile = new File([new Uint8Array(0)], 'empty.step');
+    Object.defineProperty(emptyFile, 'arrayBuffer', {value: async () => new ArrayBuffer(0)});
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    Object.defineProperty(fileInput, 'files', {value: [emptyFile], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 3; i++) await flush();
+    expect(document.getElementById('step-alert')!.textContent).toContain('STEP file is empty');
+
+    // Valid drop loads the model
+    const goodFile = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(goodFile, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    const goodDrop = new Event('drop', {cancelable: true});
+    Object.defineProperty(goodDrop, 'dataTransfer', {value: {files: [goodFile]}});
+    preview.dispatchEvent(goodDrop);
+    for (let i = 0; i < 4; i++) await flush();
+    expect(document.getElementById('step-title')!.textContent).toBe('rounded-cube.step');
+
+    // Toolbar edges toggle
+    const edgesBtn = document.getElementById('step-toggle-edges') as HTMLButtonElement;
+    edgesBtn.click();
+    expect(lastViewer.setShowEdges).toHaveBeenLastCalledWith(false);
+    edgesBtn.click();
+    expect(lastViewer.setShowEdges).toHaveBeenLastCalledWith(true);
+
+    // Hover edge formatting for circle, arc, straight, curved, and clear
+    const hoverEl = document.getElementById('step-hover')!;
+    lastViewer.onHoverChanged({id: 1, kind: 'circular', closed: true, radius: 3, length: 18.85});
+    expect(hoverEl.textContent).toContain('Circle R3.00');
+    lastViewer.onHoverChanged({id: 2, kind: 'circular', closed: false, radius: 2, length: 3.14});
+    expect(hoverEl.textContent).toContain('Arc R2.00');
+    lastViewer.onHoverChanged({id: 3, kind: 'straight', closed: false, length: 10});
+    expect(hoverEl.textContent).toContain('Straight');
+    lastViewer.onHoverChanged({id: 4, kind: 'curved', closed: false, length: 7.5});
+    expect(hoverEl.textContent).toContain('Curved');
+    lastViewer.onHoverChanged(undefined);
+    expect(hoverEl.style.display).toBe('none');
+
+    // Download plan file (#step-download) triggers blob anchor download
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => 'blob:plan');
+    URL.revokeObjectURL = jest.fn();
+    const clickSpy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      (document.getElementById('step-download') as HTMLButtonElement).click();
+      expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+      clickSpy.mockRestore();
+    }
+  });
+
+  test('[R264] [R100] [R105] [R123] dictation aborts, chat Retry/Stop/reply toggle, WriteCard cancel/locked, agent view/edges/sim', async () => {
+    const keySpy = jest.spyOn(preferences, 'geminiApiKey').mockReturnValue('AIzaLiveKey');
+    for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
+    setStepParserForTests(async () => roundedOcctResult);
+    mountCam();
+
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 3; i++) await flush();
+
+    const micBtn = document.getElementById('cam-chat-mic') as HTMLButtonElement;
+    const input = document.getElementById('cam-chat-input') as HTMLTextAreaElement;
+    const sendBtn = document.getElementById('cam-chat-send') as HTMLButtonElement;
+    let latestOpts: any;
+    const abortMock = jest.fn();
+    setLiveTranscribeStarterForTests(async opts => {
+      latestOpts = opts;
+      return {stop: jest.fn(async () => ''), abort: abortMock};
+    });
+
+    try {
+      // onLevel sets --mic-level; onEnd returns to idle
+      micBtn.click();
+      await flush();
+      latestOpts.onReady();
+      latestOpts.onLevel(0.6);
+      expect(micBtn.style.getPropertyValue('--mic-level')).toBe('60%');
+      latestOpts.onEnd();
+      expect(micBtn.dataset.state).toBe('idle');
+      expect(micBtn.style.getPropertyValue('--mic-level')).toBe('');
+
+      // Switching away from CAM tab aborts active dictation
+      micBtn.click();
+      await flush();
+      latestOpts.onReady();
+      tabSelectChannel.sendEvent(new TabSelectEvent(TAB_PROGRAM, document.createElement('div')));
+      expect(abortMock).toHaveBeenCalledTimes(1);
+      expect(micBtn.dataset.state).toBe('idle');
+
+      // Machine entering Run aborts active dictation
+      abortMock.mockClear();
+      micBtn.click();
+      await flush();
+      latestOpts.onReady();
+      processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
+      expect(abortMock).toHaveBeenCalledTimes(1);
+      expect(micBtn.dataset.state).toBe('idle');
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+
+      // Removing API key while dictating aborts dictation; restoring key shows idle
+      abortMock.mockClear();
+      micBtn.click();
+      await flush();
+      latestOpts.onReady();
+      keySpy.mockReturnValue('');
+      preferencesChannel.sendEvent();
+      expect(abortMock).toHaveBeenCalledTimes(1);
+      keySpy.mockReturnValue('AIzaLiveKey');
+      preferencesChannel.sendEvent();
+      expect(micBtn.dataset.state).toBe('idle');
+    } finally {
+      setLiveTranscribeStarterForTests(undefined);
+    }
+
+    // Enter submits, Shift+Enter does not; API failure shows Retry; Retry succeeds and expands markdown reply
+    const origFetch = globalThis.fetch;
+    let attempt = 0;
+    globalThis.fetch = jest.fn(async () => {
+      attempt++;
+      if (attempt == 1) throw new Error('Network unreachable');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 'int_retry_ok',
+          steps: [{type: 'model_output', content: [{type: 'text', text: '# Summary\nDetailed **answer** here.'}]}],
+        }),
+      } as any;
+    }) as any;
+    try {
+      input.value = 'Check part';
+      input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', shiftKey: true, cancelable: true}));
+      expect(attempt).toBe(0);
+      input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', cancelable: true}));
+      for (let i = 0; i < 4; i++) await flush();
+
+      const statusEl = document.getElementById('cam-agent-status')!;
+      expect(statusEl.getAttribute('role')).toBe('alert');
+      expect(statusEl.textContent).toContain('Network unreachable');
+
+      const retryBtn = statusEl.querySelector('button') as HTMLButtonElement;
+      retryBtn.click();
+      for (let i = 0; i < 4; i++) await flush();
+      expect(statusEl.textContent).toContain('Summary');
+
+      // Toggle expanded reply via button and status text
+      const replyEl = document.getElementById('cam-agent-reply')!;
+      expect(replyEl.style.display).toBe('none');
+      (document.getElementById('cam-agent-toggle') as HTMLButtonElement).click();
+      expect(replyEl.style.display).toBe('');
+      expect(replyEl.innerHTML).toContain('<strong>answer</strong>');
+      (statusEl.querySelector('.camAgentStatusText') as HTMLElement).click();
+      expect(replyEl.style.display).toBe('none');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // Stop button aborts an in-flight request -> shows "Cancelled."
+    const origFetchStop = globalThis.fetch;
+    globalThis.fetch = jest.fn((_url: any, init: any) => new Promise((_res, rej) => {
+      init.signal.addEventListener('abort', () => rej(Object.assign(new Error('Aborted'), {name: 'AbortError'})));
+    })) as any;
+    try {
+      input.value = 'Long query';
+      sendBtn.click();
+      await flush();
+      expect(sendBtn.textContent).toBe('Stop');
+      sendBtn.click();
+      for (let i = 0; i < 3; i++) await flush();
+      expect(document.getElementById('cam-agent-status')!.textContent).toContain('Cancelled.');
+    } finally {
+      globalThis.fetch = origFetchStop;
+    }
+
+    // Agent view, edges, simulate_operations, and WriteCard Cancel + machineLocked Apply
+    mockEngine.generate = jest.fn(async (req: any): Promise<any> => ({
+      ok: true,
+      gcode: '(STOCK L=10.000 W=10.000 H=10.000)\nG0 G54 G17 G21 G40 G90 G94\nG1 Z-1 F200\nM5\nM30\n',
+      operations: req.operations.map((o: any) => ({id: o.id, name: o.name, status: 'ok', moves: 4, cycleTime: '00:01:10'})),
+      seconds: 0.1,
+    }));
+    let callNum = 0;
+    const origFetch2 = globalThis.fetch;
+    globalThis.fetch = jest.fn(async () => {
+      callNum++;
+      const steps = callNum == 1
+          ? [
+            {type: 'function_call', id: 'v1', name: 'set_view', arguments: {showEdges: false, showAxes: false, view: 'fit', partVisibility: [{partIndex: 0, visible: false}]}},
+            {type: 'function_call', id: 'v2', name: 'set_view', arguments: {view: 'top'}},
+            {type: 'function_call', id: 'e1', name: 'select_edges', arguments: {edgeIds: [1], mode: 'replace', focus: true}},
+            {type: 'function_call', id: 'e2', name: 'select_edges', arguments: {edgeIds: [2], mode: 'add'}},
+            {type: 'function_call', id: 'e3', name: 'select_edges', arguments: {edgeIds: [1], mode: 'remove'}},
+            {type: 'function_call', id: 'f1', name: 'select_faces', arguments: {faceIds: [1], mode: 'add'}},
+            {type: 'function_call', id: 'f2', name: 'select_faces', arguments: {faceIds: [1], mode: 'remove'}},
+            {type: 'function_call', id: 'c1', name: 'clear_selection', arguments: {}},
+            {type: 'function_call', id: 'p1', name: 'set_plan', arguments: {name: 'Sim plan', operations: [{type: 'pocket', name: 'P1', toolNumber: 1, faceIds: [6]}]}},
+            {type: 'function_call', id: 's1', name: 'simulate_operations', arguments: {operationIds: [1], gougeCheck: false}},
+            {type: 'function_call', id: 'w1', name: 'add_tool', arguments: {number: 5, name: '6mm flat'}},
+          ]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Done.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `wc${callNum}`, steps})} as any;
+    }) as any;
+    try {
+      input.value = 'Adjust view, simulate, and add tool';
+      sendBtn.click();
+      for (let i = 0; i < 10; i++) await flush();
+
+      expect(lastViewer.setShowAxes).toHaveBeenCalledWith(false);
+      expect(lastViewer.setPartVisible).toHaveBeenCalledWith(0, false);
+      expect(lastViewer.fit).toHaveBeenCalled();
+      expect(lastViewer.setView).toHaveBeenCalledWith('top');
+      expect(lastViewer.clearSelection).toHaveBeenCalled();
+
+      // Apply WriteCard while machine is locked (<Run|...>) -> shows locked error without writing
+      processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
+      const applyBtn = document.querySelector('#cam-agent-cards .camCardApply') as HTMLButtonElement;
+      expect(applyBtn).not.toBeNull();
+      applyBtn.click();
+      for (let i = 0; i < 6; i++) await flush();
+      expect(document.getElementById('cam-agent-cards')!.textContent).toContain('cannot be changed while a program runs');
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+
+      // Clicking op card when engine returns error shows inline status error and highlights faces
+      mockEngine.generate = jest.fn(async () => ({ok: false, gcode: '', operations: [], error: 'Sim engine failed'}));
+      openStockDialog();
+      (document.getElementById('cam-stock-cylinder') as HTMLButtonElement).click(); // invalidate sim cache
+      closeStockDialog();
+      opCards()[0].click();
+      for (let i = 0; i < 6; i++) await flush();
+      expect(document.getElementById('cam-plan-status')!.textContent).toContain('Sim engine failed');
+    } finally {
+      globalThis.fetch = origFetch2;
+      mockEngine.generate = undefined;
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+    }
+  });
+
+  test('[U69] [U87] [U90] [R114] [R191] [R195] Stock (fixed/material), Setup (tilt/Z origin), and Workholding (Vise/Chuck/Other) dialogs', async () => {
+    setStepParserForTests(async () => roundedOcctResult);
+    mountCam();
+
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 3; i++) await flush();
+
+    // 1. Stock dialog: Fixed Box, Cylinder, Tube, and Material selection
+    const stockDlg = openStockDialog();
+    (document.getElementById('cam-stock-fixed') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-stock-length')).not.toBeNull();
+    expect(document.getElementById('cam-stock-width')).not.toBeNull();
+    expect(document.getElementById('cam-stock-height')).not.toBeNull();
+
+    (document.getElementById('cam-stock-cylinder') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-stock-diameter')).not.toBeNull();
+
+    (document.getElementById('cam-stock-tube') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-stock-inner-diameter')).not.toBeNull();
+
+    const matSel = document.getElementById('cam-stock-material') as HTMLSelectElement;
+    matSel.value = matSel.options[1].value;
+    matSel.dispatchEvent(new Event('change'));
+    machineProfileChannel.sendEvent();
+    expect(stockDlg.querySelector('#cam-stock-material')).not.toBeNull();
+
+    (document.getElementById('cam-stock-box') as HTMLButtonElement).click();
+    (document.getElementById('cam-stock-auto') as HTMLButtonElement).click();
+
+    // Opening Setup dialog while Stock dialog is open closes Stock dialog cleanly
+    openSetupEditor();
+    expect(document.getElementById('cam-stock-dialog')).toBeNull();
+    (document.getElementById('cam-setup-tilt-y') as HTMLButtonElement).click();
+    (document.querySelector('[data-origin-z="model-top"]') as HTMLButtonElement).click();
+    (document.querySelector('[data-origin-z="stock-bottom"]') as HTMLButtonElement).click();
+    (document.querySelector('[data-origin-z="stock-top"]') as HTMLButtonElement).click();
+
+    // Opening Workholding dialog while Setup dialog is open closes Setup dialog cleanly
+    (document.getElementById('cam-setup-workholding') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-setup-dialog')).toBeNull();
+    const whDlg = document.getElementById('cam-workholding-dialog')!;
+    expect(whDlg).not.toBeNull();
+
+    (document.getElementById('cam-holding-kind-vise') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('Kurt 4"');
+    (document.getElementById('cam-holding-kurt-6') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('Kurt 6"');
+    (document.getElementById('cam-holding-clamp-x') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('\u00b1X');
+    (document.getElementById('cam-holding-pos-neg') as HTMLButtonElement).click();
+    (document.getElementById('cam-holding-pos-pos') as HTMLButtonElement).click();
+    (document.getElementById('cam-holding-pos-center') as HTMLButtonElement).click();
+    (document.getElementById('cam-holding-custom') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('Custom vise');
+
+    // Chuck 3-jaw -> 4-jaw -> diameter preset
+    (document.getElementById('cam-holding-kind-chuck') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('3-jaw');
+    (document.getElementById('cam-holding-chuck-4') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('4-jaw');
+    (document.getElementById('cam-holding-chuck-100') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('100');
+
+    // Other -> edit note (re-query live input after re-render), blank note restores old value
+    (document.getElementById('cam-holding-kind-other') as HTMLButtonElement).click();
+    let noteInput = document.getElementById('cam-holding-other-note') as HTMLInputElement;
+    noteInput.value = 'Fixture plate';
+    noteInput.dispatchEvent(new Event('change'));
+    expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('Fixture plate');
+    noteInput = document.getElementById('cam-holding-other-note') as HTMLInputElement;
+    noteInput.value = '   ';
+    noteInput.dispatchEvent(new Event('change'));
+    expect(noteInput.value).toBe('Fixture plate');
+
+    // Back to None and close
+    (document.getElementById('cam-holding-kind-none') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('None');
+    (document.getElementById('cam-workholding-dialog-close') as HTMLButtonElement).click();
+    expect(document.getElementById('cam-workholding-dialog')).toBeNull();
+  });
+
+  test('[M62] [R139] [R268] Tool matching dialog Create tool, error handling, Tools navigation, and Tool table full badge', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    setStepParserForTests(async () => roundedOcctResult);
+    replaceTools([]);
+    processTools('[TOOLS:1,6mm flat 2FL,0;2,--,0]');
+
+    mountCam();
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 3; i++) await flush();
+
+    // Plan with a missing 3mm flat tool
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = jest.fn(async () => {
+      calls++;
+      const steps = calls == 1
+          ? [{
+            type: 'function_call', id: 'tm1', name: 'set_plan', arguments: {
+              name: 'Missing tool plan',
+              operations: [{type: 'pocket', name: 'Pocket', toolDescription: '3mm flat 2FL', faceIds: [6]}],
+            },
+          }]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Done.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `tm${calls}`, steps})} as any;
+    }) as any;
+    try {
+      (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Plan pocket';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // Open tool-match dialog; Create button error surfaces in messages.error
+    const addSpy = jest.spyOn(toolsMod, 'addTool')
+        .mockRejectedValueOnce(new Error('Write failed'))
+        .mockImplementationOnce(async (slot, name) => {
+          processTools(`[TOOLS:1,6mm flat 2FL,0;${slot},${name},0]`);
+        });
+    try {
+      (document.getElementById('cam-missing-tools-create') as HTMLButtonElement).click();
+      const createBtn = document.querySelector('#cam-tool-match-dialog button[id^="cam-tool-create-"]') as HTMLButtonElement;
+      createBtn.click();
+      await flush();
+      expect(messages.entries.some(e => e.level == 'error' && e.text.includes('Write failed'))).toBe(true);
+
+      // Second click succeeds and rebinds
+      const createBtn2 = document.querySelector('#cam-tool-match-dialog button[id^="cam-tool-create-"]') as HTMLButtonElement;
+      createBtn2.click();
+      await flush();
+      expect(document.getElementById('cam-tool-match-dialog')!.textContent).toContain('match the global tool table');
+
+      // Tools button closes dialog and switches to TAB_TOOLS
+      (document.getElementById('cam-tool-match-tools') as HTMLButtonElement).click();
+      expect(selectTabMock).toHaveBeenCalledWith(TAB_TOOLS);
+
+      // Fill all 15 slots with non-matching tools -> Tool table full badge
+      const allFull = Array.from({length: 15}, (_, i) => `${i + 1},12mm flat 2FL,0`).join(';');
+      processTools(`[TOOLS:${allFull}]`);
+      (document.getElementById('cam-missing-tools-create') as HTMLButtonElement).click();
+      expect(document.getElementById('cam-tool-match-dialog')!.textContent).toContain('Tool table full');
+      (document.getElementById('cam-tool-match-close') as HTMLButtonElement).click();
+    } finally {
+      addSpy.mockRestore();
+      replaceTools([]);
     }
   });
 });

@@ -798,7 +798,7 @@ export class CenterPanel {
     }
 
     if (this.mode == 'z-surface') {
-      this.drawZSurfaceView(ctx, w, h, rem, text, muted);
+      this.drawZSurfaceView(ctx, w, h, rem, text);
       return;
     }
 
@@ -1155,7 +1155,7 @@ export class CenterPanel {
   }
 
   /** Draws an XZ side-view diagram for Z Surface touch-off with optional gauge block. */
-  private drawZSurfaceView(ctx: CanvasRenderingContext2D, w: number, h: number, rem: number, text: string, muted: string) {
+  private drawZSurfaceView(ctx: CanvasRenderingContext2D, w: number, h: number, rem: number, text: string) {
     const cx = w / 2;
     const stockTop = h * 0.66;
     const stockW = Math.min(w * 0.64, 340);

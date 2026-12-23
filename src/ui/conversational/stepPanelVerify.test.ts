@@ -128,7 +128,7 @@ import {loadGeneratedGCode} from '../program';
 import {preferencesChannel} from '../../events/eventbus';
 import {OcctResult} from '../../step/stepModel';
 import {resetOcctLoaderForTests, setStepParserForTests} from '../../step/occtLoader';
-import {formatCycleTimeDisplay} from './stepPanel';
+import {feedOptText, formatCycleTimeDisplay} from './stepPanel';
 import {sendCommandAndGetStatus} from '../../http/http';
 import {tools} from '../../machine/tools';
 
@@ -562,6 +562,129 @@ describe('CAM op-card verification row and Verify button (stepPanel.ts)', () => 
       expect(cards[1].textContent).toContain('Off');
     } finally {
       globalThis.fetch = origFetch;
+    }
+  });
+
+  test('[R127] [R158] [R170] [R172] [U68] Verify dialog details (unverified run, holder collision, rest faces), sim bar toggles, and op card metadata rows', async () => {
+    expect(feedOptText({feedOptTargetW: 30, feedOptMinPercent: 50, feedOptMaxPercent: 150} as any)).toBe('30 W 50\u2013150%');
+    expect(feedOptText({feedOptTarget: 'median'} as any)).toBe('Median 50\u2013100%');
+    expect(feedOptText({} as any)).toBe('P75 50\u2013100%');
+
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : '--';
+    setStepParserForTests(async () => roundedOcctResult);
+
+    const genMock = jest.fn(async (req: any): Promise<any> => {
+      const rep = engineReply(req, 'gouge');
+      rep.gouge.locations = [{
+        opId: req.operations[0].id, opName: req.operations[0].name,
+        xMm: 1, yMm: 2, zMm: -2.5, zMinMm: -3, zMaxMm: -2,
+        volumeMm3: 1.5, depthMm: 0.4, holder: true, line: 42,
+      }];
+      rep.leftover.operations[0].faces = [{
+        faceId: 6, kind: 'wall', expectedMm: 0, samples: 100, resolutionMm: 0.5,
+        maxMm: 0.3, robustMaxMm: 0.25, meanMm: 0.1, minMm: 0, inTolPercent: 40,
+        overPercent: 60, underPercent: 0, restPercent: 55, undercutPercent: 0,
+      }];
+      return rep;
+    });
+    mockEngine.generate = genMock;
+
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      calls++;
+      const steps = calls == 1
+          ? [{type: 'function_call', id: 'v1', name: 'set_plan', arguments: {
+            name: 'Rich op rows',
+            operations: [
+              {
+                type: 'adaptive', name: 'Adaptive rough', toolNumber: 1, faceIds: [6],
+                finishPass: false, keepToolDown: false, feedOptimize: true, feedOptTargetW: 35,
+                toleranceMm: 0.05, stockToLeaveMm: 0.2,
+              },
+              {
+                type: 'slot', name: 'Peel slot', toolNumber: 1, faceIds: [6],
+                cornerPeel: true, cutDirection: 'conventional',
+              },
+              {
+                type: 'thread_mill', name: 'M6 LH', toolNumber: 1, faceIds: [6],
+                threadPitchMm: 1, threadMajorDiameterMm: 6, threadHand: 'left',
+              },
+              {
+                type: 'surface_3d', name: '3D finish', toolNumber: 1, faceIds: [6],
+                surfaceAngleDeg: 45,
+              },
+            ],
+          }}]
+          : [{type: 'model_output', content: [{type: 'text', text: 'Done.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `rv${calls}`, steps})};
+    }) as any;
+
+    try {
+      mountCam();
+      const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+      const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+      Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+      Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+      fileInput.dispatchEvent(new Event('change'));
+      for (let i = 0; i < 4; i++) await flush();
+
+      (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Plan rich ops';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 6; i++) await flush();
+
+      const planText = document.getElementById('cam-plan-pane')!.textContent!;
+      expect(planText).toContain('Finish pass');
+      expect(planText).toContain('Retract');
+      expect(planText).toContain('Each pass');
+      expect(planText).toContain('Feed opt');
+      expect(planText).toContain('35 W');
+      expect(planText).toContain('Corner peel');
+      expect(planText).toContain('Pitch');
+      expect(planText).toContain('Major \u00d8');
+      expect(planText).toContain('Left');
+      expect(planText).toContain('45\u00b0');
+
+      // Click unverified badge -> Verify dialog offers Verify action button which runs verifyPlan()
+      const firstBadge = document.querySelector('.camPlanOp .camPlanVerify') as HTMLButtonElement;
+      firstBadge.click();
+      await flush();
+      const runBtn = document.getElementById('cam-verify-dialog-run') as HTMLButtonElement;
+      expect(runBtn).not.toBeNull();
+      runBtn.click();
+      for (let i = 0; i < 6; i++) await flush();
+
+      // Re-open badge -> shows Holder collision with line number and rest material face
+      (document.querySelector('.camPlanOp .camPlanVerify') as HTMLButtonElement).click();
+      await flush();
+      const verifyDlg = document.getElementById('cam-verify-dialog')!;
+      expect(verifyDlg.textContent).toContain('Holder collision');
+      expect(verifyDlg.textContent).toContain('(line 42)');
+      expect(verifyDlg.textContent).toContain('rest material');
+      (document.getElementById('cam-verify-dialog-close') as HTMLButtonElement).click();
+
+      // Switch to Inspect tab, click Simulate -> switches back to Setup tab and activates sim bar
+      const origRaf = globalThis.requestAnimationFrame;
+      (globalThis as any).requestAnimationFrame = () => 1; // prevent synchronous recursion during player.play()
+      try {
+        (document.getElementById('cam-tab-inspect') as HTMLButtonElement).click();
+        (document.getElementById('cam-plan-simulate') as HTMLButtonElement).click();
+        for (let i = 0; i < 6; i++) await flush();
+        expect(document.getElementById('cam-plan-pane')!.style.display).toBe('');
+
+        // Toggle Stock and Toolpath buttons in sim bar, then Back to model
+        (document.getElementById('step-sim-stock') as HTMLButtonElement).click();
+        expect(lastViewer.setSimulatedStockVisible).toHaveBeenLastCalledWith(false);
+        (document.getElementById('step-sim-paths') as HTMLButtonElement).click();
+        expect(lastViewer.setSimulatedPathsVisible).toHaveBeenLastCalledWith(true);
+        (document.getElementById('step-sim-back') as HTMLButtonElement).click();
+      } finally {
+        (globalThis as any).requestAnimationFrame = origRaf;
+      }
+    } finally {
+      globalThis.fetch = origFetch;
+      mockEngine.generate = undefined;
     }
   });
 });

@@ -437,4 +437,168 @@ describe('[U81] [R173] CenterPanel UI', () => {
     expect((document.getElementById('center-zero') as HTMLButtonElement).disabled).toBe(true);
     expect((document.getElementById('center-go') as HTMLButtonElement).disabled).toBe(true);
   });
+
+  test('[R173] Inside/Outside 4-point rect, Y-axis planes, same-axis warning, tip-too-large, and 5th-point cap', () => {
+    // Inside 2-point Y planes -> Set Y0 and Go Y
+    (document.getElementById('center-mode-inside') as HTMLButtonElement).click();
+    recordAt(0, 10);
+    recordAt(0, 30);
+    expect(document.getElementById('center-zero')!.textContent).toContain('Set Y0');
+    expect(document.getElementById('center-go')!.textContent).toContain('Go Y');
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    expect(sent()).toEqual(['G10 L20 P1 Y10']);
+    (document.getElementById('center-go') as HTMLButtonElement).click();
+    (Array.from(document.querySelectorAll('button')).find(b => b.textContent == 'Yes') as HTMLButtonElement).click();
+    expect(sent()).toEqual(['G10 L20 P1 Y10', 'G90 G0 Y0']);
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+
+    // Same-axis 4 points (all along Y) triggers same-axis warning
+    recordAt(0, 12);
+    recordAt(0, 28);
+    expect(document.getElementById('center-result')!.textContent).toContain('also on Y');
+
+    // 5th point hits 4-wall cap
+    recordAt(5, 5);
+    expect(document.getElementById('center-result')!.textContent).toContain('4 walls already recorded');
+
+    // Clear and record 4 perpendicular points -> rect (Pocket), Set X0 Y0 and Go Center
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    recordAt(10, 0);
+    recordAt(30, 0);
+    recordAt(20, 5);
+    recordAt(20, 15);
+    expect(document.getElementById('center-result')!.textContent).toContain('Pocket');
+    expect(document.getElementById('center-zero')!.textContent).toContain('Set X0 Y0');
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    expect(sent()).toEqual(['G10 L20 P1 X0 Y5']);
+
+    // Outside mode with span smaller than Tip Ø (4 mm) -> tipTooLarge warning on both planes & rect
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    (document.getElementById('center-mode-outside') as HTMLButtonElement).click();
+    recordAt(0, 0);
+    recordAt(2, 0);
+    expect(document.getElementById('center-result')!.textContent).toContain('smaller than Tip');
+    recordAt(1, 0);
+    recordAt(1, 2);
+    expect(document.getElementById('center-result')!.textContent).toContain('Block');
+    expect(document.getElementById('center-result')!.textContent).toContain('smaller than Tip');
+  });
+
+  test('[R173] Edge spread severity levels, all 4 edge/corner modes, and 2-point cap', () => {
+    // Edge Y+ with 2 touches: spread 0.03 (warning) then 0.08 (error), plus Set Y0
+    (document.getElementById('center-cat-edge') as HTMLButtonElement).click();
+    (document.getElementById('center-mode-edge-x-') as HTMLButtonElement).click();
+    panel.draw();
+    (document.getElementById('center-mode-edge-y+') as HTMLButtonElement).click();
+    panel.draw();
+    recordAt(0, 20);
+    recordAt(10, 20.01);
+    expect(document.getElementById('center-result')!.querySelector('.measureOkText')).not.toBeNull();
+    recordAt(20, 20.03);
+    expect(document.getElementById('center-result')!.querySelector('.centerWarnText')).not.toBeNull();
+    recordAt(30, 20.08);
+    expect(document.getElementById('center-result')!.querySelector('.centerErrText')).not.toBeNull();
+    expect(document.getElementById('center-points')!.textContent).toContain('+');
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    expect(sent()[0]).toMatch(/^G10 L20 P1 Y/);
+
+    // Corner BR, TL, TR schematics + ambiguous corner warning + 3rd-point cap
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    for (const m of ['corner-br', 'corner-tl', 'corner-tr']) {
+      (document.getElementById(`center-mode-${m}`) as HTMLButtonElement).click();
+    }
+    recordAt(10, 10);
+    recordAt(10, 12); // both points on same vertical line -> ambiguous
+    expect(document.getElementById('center-result')!.textContent).toContain('same side');
+    recordAt(20, 20); // 3rd point capped
+    expect(document.getElementById('center-result')!.textContent).toContain('2 points already recorded');
+  });
+
+  test('[R173] ID/OD collinear, narrow arc, tip-too-large, fit error tiers, OD schematic, Angle 3-pt/Y-ref/inch, Distance 2-pt', () => {
+    // Collinear 3 points
+    (document.getElementById('center-mode-od') as HTMLButtonElement).click();
+    recordAt(0, 0);
+    recordAt(10, 0);
+    recordAt(20, 0);
+    expect(document.getElementById('center-result')!.textContent).toContain('nearly collinear');
+
+    // Narrow arc + tip too large (tiny circle R=1 < tipR=2)
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    recordAt(1, 0);
+    recordAt(0.95, 0.31);
+    recordAt(0.8, 0.6);
+    expect(document.getElementById('center-result')!.textContent).toContain('smaller than Tip radius');
+
+    // Narrow arc on larger circle (R=20, < 90 deg span)
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    recordAt(20, 0);
+    recordAt(20 * Math.cos(0.2), 20 * Math.sin(0.2));
+    recordAt(20 * Math.cos(0.4), 20 * Math.sin(0.4));
+    expect(document.getElementById('center-result')!.textContent).toContain('Narrow arc');
+
+    // 4-point fit error tiers: warning (> 0.02) and error (> 0.05) + worst row highlight
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    recordAt(10, 0);
+    recordAt(0, 10);
+    recordAt(-10, 0);
+    recordAt(0, -10.12); // maxError ~0.03 (warning)
+    expect(document.getElementById('center-result')!.querySelector('.centerWarnText')).not.toBeNull();
+    expect(document.getElementById('center-points')!.querySelector('.centerPointWorst')).not.toBeNull();
+
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    recordAt(10, 0);
+    recordAt(0, 10);
+    recordAt(-10, 0);
+    recordAt(0, -10.4); // maxError ~0.10 (error)
+    expect(document.getElementById('center-result')!.querySelector('.centerErrText')).not.toBeNull();
+
+    // Angle 3-pt vertical (Y ref) in inch mode shows Straightness and in / in runout
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    currentModal.units = 'G20';
+    (document.getElementById('center-mode-angle') as HTMLButtonElement).click();
+    recordAt(0, 0);
+    recordAt(0.1, 50);
+    recordAt(0, 100);
+    const angleText = document.getElementById('center-result')!.textContent!;
+    expect(angleText).toContain('from Y');
+    expect(angleText).toContain('in / in');
+    expect(angleText).toContain('Straightness');
+
+    // Distance 2-pt locked result with ID/OD span
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    (document.getElementById('center-mode-distance') as HTMLButtonElement).click();
+    recordAt(0, 0);
+    recordAt(30, 40);
+    const distText = document.getElementById('center-result')!.textContent!;
+    expect(distText).toContain('Distance');
+    expect(distText).toContain('ID / OD Span');
+
+    // Z-surface in inch mode shows inch presets and updates via refresh()
+    (document.getElementById('center-mode-z-surface') as HTMLButtonElement).click();
+    panel.refresh();
+    expect(document.getElementById('center-z-presets')!.textContent).toContain('1.000"');
+  });
+
+  test('[R186] Setup category toggles SetupOriginPanel, hides XY controls, and hidden refreshLive is a no-op', () => {
+    const drawSpy = jest.spyOn(panel.setupOrigin, 'draw');
+    (document.getElementById('center-cat-setup') as HTMLButtonElement).click();
+    expect(store.centerSetupOrigin).toBe(true);
+    expect(save).toHaveBeenCalled();
+    expect(document.getElementById('center-result')!.style.display).toBe('none');
+    expect(document.getElementById('center-actions')!.style.display).toBe('none');
+    expect(drawSpy).toHaveBeenCalled();
+
+    // Switching back to Center restores XY controls
+    (document.getElementById('center-cat-center') as HTMLButtonElement).click();
+    expect(store.centerSetupOrigin).toBe(false);
+    expect(document.getElementById('center-result')!.style.display).toBe('');
+    expect(document.getElementById('center-actions')!.style.display).toBe('');
+
+    // refreshLive does nothing while panel is hidden
+    panel.setVisible(false);
+    const prevHtml = document.getElementById('center-result')!.innerHTML;
+    processMachineState('<Idle|MPos:99,99,0|FS:0,0|WCO:0,0,0>');
+    panel.refreshLive();
+    expect(document.getElementById('center-result')!.innerHTML).toBe(prevHtml);
+  });
 });

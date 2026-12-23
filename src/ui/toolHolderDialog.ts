@@ -54,10 +54,6 @@ const FINISH_LABELS: Record<HolderFinish, string> = {
   knurled: 'Knurled',
 };
 
-function unitLabel(): string {
-  return isInchMode() ? 'in' : 'mm';
-}
-
 function formatInputNum(mm: number): string {
   const val = mmToCurrent(mm);
   return Number(val.toFixed(isInchMode() ? 4 : 3)).toString();

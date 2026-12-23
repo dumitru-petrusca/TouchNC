@@ -22,7 +22,7 @@ import {SimPlayer} from '../../toolpath/simPlayer';
 import {SimPanel, simPanelButtonClass} from '../../toolpath/simPanel';
 import {materialKc, MoveLoads} from '../../toolpath/cutLoad';
 import type {GCodeModel} from '../../toolpath/gcodeModel';
-import {connectionChannel, machineProfileChannel, preferencesChannel, tabSelectChannel, toolTableChannel} from '../../events/eventbus';
+import {connectionChannel, machineProfileChannel, preferencesChannel, statusReportChannel, tabSelectChannel, toolTableChannel} from '../../events/eventbus';
 import {selectTab} from '../tabs';
 import {loadGeneratedGCode} from '../program';
 import {
@@ -30,11 +30,10 @@ import {
   toolDisplayName, toolTableReported,
 } from '../../machine/tools';
 import {currentState} from '../../machine/machine';
-import {statusReportChannel} from '../../events/eventbus';
 import {DialogShell, dialogButton, dialogMessage} from '../../dialog/dialogShell';
 import {sheetHeaderBadgeClass, sheetHeaderClass, sheetTitleClass} from '../../dialog/dialogStyles';
 import {
-  buildStepModel, describeNormal, formatStepArea, formatStepLength, isStepFileName, StepEdge, StepFace, StepModel,
+  buildStepModel, formatStepLength, isStepFileName, StepEdge, StepFace, StepModel,
   StepSource,
 } from '../../step/stepModel';
 import {parseStepBytes} from '../../step/occtLoader';
@@ -62,7 +61,7 @@ import {
 import {getMachineProfile} from '../../cam/machineProfile';
 import {
   CamSetup, CamStock, cloneSetup, describeOrientation, EvaluatedSetup, describeOrigin, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
-  MAX_TILT_DEG, TILT_AXES, tiltDeg, UpAxis, Vec3,
+  MAX_TILT_DEG, TILT_AXES, tiltDeg, UpAxis,
 } from '../../cam/camSetup';
 import {originRefOverlay} from './originRefsCard';
 import {publishActiveCamSetup} from '../../cam/activeCamSetup';
@@ -85,7 +84,7 @@ import {
   clearLastCamSession, loadLastCamSession, saveLastCamSession,
 } from '../../cam/camStorage';
 import {
-  bindPlanToToolTable, describeToolDiffs, describeToolGeometry, matchModelTools, ModelTool, ModelToolMatch,
+  bindPlanToToolTable, describeToolDiffs, describeToolGeometry, ModelTool, ModelToolMatch,
   modelToolsFor, pickModelToolParams, readEmbeddedPlan, replaceModelToolWithTableSlot, ToolTableView,
 } from '../../cam/camEmbed';
 import {stripCamBlock} from '../../cam/stepCamBlock';
@@ -95,7 +94,7 @@ import {
   utf8Encode,
 } from '../../cam/camPlanDoc';
 import {
-  clearSetupReview, planReviewItems, rematchSummary, reviewMessage, setupNeedsReview,
+  clearSetupReview, rematchSummary, reviewMessage, setupNeedsReview,
 } from '../../cam/planRefs';
 
 /** Injectable Live Transcribe starter so UI tests do not need a real microphone or socket. */
@@ -869,7 +868,6 @@ export class StepPanel {
       if (fromFile.status == 'ok') {
         loaded = fromFile;
       } else {
-        console.log(`Plan file ${planName} ignored: ${fromFile.reason}`);
         messages.warning(`${planName}: CAM plan file is unreadable; ignored.`);
       }
     }
@@ -879,7 +877,6 @@ export class StepPanel {
         loaded = embedded;
         migrate = true;  // written to the plan file at the next save ([R244])
       } else if (embedded.status == 'invalid') {
-        console.log(`CAM block of ${fileName} ignored: ${embedded.reason}`);
         messages.warning(`${fileName}: CAM plan in the file is unreadable; ignored.`);
       }
     }
@@ -1843,11 +1840,6 @@ export class StepPanel {
 
   private opDeviation(op: PlanOperation): OpDeviation | undefined {
     return this.setupDeviations(op.setup)?.ops.get(op.id);
-  }
-
-  /** Whether the setup already has verification results for the current plan. */
-  private hasSetupDeviations(setup: string): boolean {
-    return this.setupDeviations(setup) != undefined;
   }
 
   /** Clickable verification status pill in an op card's header ([R127]). */
@@ -5360,10 +5352,6 @@ const verifyDialogLineClass = cssClass("camVerifyDialogLine", css`
   font-size: 1.25rem;
   font-variant-numeric: tabular-nums;
 `)
-
-
-
-
 
 const planOpClass = cssClass("camPlanOpCard", css`
   display: flex;
