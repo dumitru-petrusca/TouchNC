@@ -29,7 +29,27 @@ test.describe('DRO buttons', () => {
     await expect(ui.locator('#wpos-y')).toHaveText('20.00');
     await expect(ui.locator('#mpos-x')).toHaveText('10.00');  // the machine did not move
     expect((await sim.state()).wcs.G54).toEqual([10, 0, 0]);
-    expect(await sim.commands()).toContain('G10 L20 P0 X0');
+    expect(await sim.commands()).toContain('G10 L20 P1 X0');
+    expect(await sim.commands()).not.toContain('G54');  // already in G54: no offset switch
+  });
+
+  test('[F2] [E232] [R272] [R22] Zero switches to G54 first when another work offset is active and writes G54', async ({ui, sim}) => {
+    await sim.command('G10 L2 P2 X5');
+    await sim.command('G55');  // e.g. left active by a program from another CAM system
+    await ui.waitForTimeout(150);  // the [GC:] report of the switch reaches the UI (simulator ticks every 20 ms)
+    await sim.set({mpos: [10, 20, -5]});
+    await expect(ui.locator('#wpos-x')).toHaveText('5.00');  // the DRO shows G55 coordinates
+    await sim.clearCommands();
+
+    await ui.locator('#wpos-x').click();
+    await ui.locator('#zero-x').click();
+    await expect(ui.locator('.numpad')).toBeHidden();
+    await expect(ui.locator('#wpos-x')).toHaveText('0.00');
+    expect((await sim.commands()).filter(c => /^G(54|55|10)\b/.test(c))).toEqual(['G54', 'G10 L20 P1 X0']);
+    const s = await sim.state();
+    expect(s.modal.wcs).toBe('G54');
+    expect(s.wcs.G54).toEqual([10, 0, 0]);
+    expect(s.wcs.G55).toEqual([5, 0, 0]);  // the other offset is left alone
   });
 
   test('[U20] [R22] 1/2 in the axis dialog halves the work position', async ({ui, sim}) => {

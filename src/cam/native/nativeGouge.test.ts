@@ -237,7 +237,7 @@ function setupFor(model: StepModel, opts?: Partial<CamSetup> & {stock?: Partial<
   const stock = stockAlong(setup, {marginTopMm: 0, ...stockOpts});
   const ev = evaluateSetup(setup, model, stock);
   return {
-    name: setup.name, wcs: setup.wcs, basis: ev.basis, originOriented: ev.originOriented,
+    name: setup.name, basis: ev.basis, originOriented: ev.originOriented,
     stockShape: stock.shape, stockInnerDiameterMm: ev.stockInnerDiameter,
     workStockBounds: ev.workStockBounds, workModelBounds: ev.workModelBounds,
   };
@@ -695,7 +695,7 @@ describe('nativeGouge ([R124], [R131], [E62], [E68], [E80])', () => {
 
     const ev = evaluateSetup(s.plan.setups[0], model, s.plan.stock);
     const setup: CamGenerateSetupPayload = {
-      name: s.plan.setups[0].name, wcs: s.plan.setups[0].wcs, basis: ev.basis, originOriented: ev.originOriented,
+      name: s.plan.setups[0].name, basis: ev.basis, originOriented: ev.originOriented,
       stockShape: s.plan.stock.shape, stockInnerDiameterMm: ev.stockInnerDiameter,
       workStockBounds: ev.workStockBounds, workModelBounds: ev.workModelBounds,
     };

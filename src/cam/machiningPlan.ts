@@ -8,7 +8,6 @@ import {
   evaluateStock, guessSetupForModel, guessStockForModel, isRoundStock, MAX_TILT_DEG, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, OriginXY, OriginZ, ROTATION_DEGS, RotationDeg,
   MAX_SETUPS, STOCK_MODES, STOCK_SHAPES, StockMode, StockShape, TILT_AXES, TiltAxis, tiltDeg, TOO_MANY_SETUPS,
   UP_AXES, UpAxis, describeOrientation,
-  withIndexWcs,
 } from './camSetup';
 import {cleanReason, parseAgentRefs, parseOffset, refLabel} from './originRefs';
 import {describeHolding, holdingError, holdingForAgent, parseAgentHolding} from './camHolding';
@@ -581,7 +580,7 @@ export function setPlan(plan: MachiningPlan, args: Record<string, unknown>, env:
   return guard(() => {
     needModel(env);
     if (args.stock !== undefined) throw new Error(STOCK_IS_SHARED);
-    const setups = withIndexWcs(plan.setups.length > 0 ? plan.setups : [defaultSetup()]);
+    const setups = plan.setups.length > 0 ? plan.setups : [defaultSetup()];
     const ops = args.operations ?? [];
     if (!Array.isArray(ops)) throw new Error('operations must be an array.');
     if (ops.length > MAX_OPERATIONS) throw new Error(`A plan has at most ${MAX_OPERATIONS} operations.`);
@@ -868,7 +867,7 @@ export function setSetup(plan: MachiningPlan, args: Record<string, unknown>, env
     const existingIdx = setups.findIndex(s => s.name == name);
     if (existingIdx < 0 && setups.length >= MAX_SETUPS) throw new Error(TOO_MANY_SETUPS);
     const base = existingIdx >= 0 ? cloneSetup(setups[existingIdx], name) : defaultSetup(name);
-    // the work offset follows the setup's position ([R110]); a supplied wcs is ignored
+    // every setup uses G54 ([R110], [D18]); a supplied wcs is ignored
 
     const hasUpAxis = args.upAxis !== undefined || args.up !== undefined;
     const hasUpFace = args.upFaceId !== undefined;
@@ -939,8 +938,7 @@ export function setSetup(plan: MachiningPlan, args: Record<string, unknown>, env
     } else {
       setups.push(base);
     }
-    const numbered = withIndexWcs(setups);
-    return {ok: true, plan: {...plan, setups: numbered}, setup: numbered[existingIdx >= 0 ? existingIdx : numbered.length - 1]};
+    return {ok: true, plan: {...plan, setups}, setup: setups[existingIdx >= 0 ? existingIdx : setups.length - 1]};
   });
 }
 
@@ -1020,8 +1018,7 @@ export function removeSetup(plan: MachiningPlan, args: Record<string, unknown>):
     if (plan.operations.some(op => op.setup == name)) {
       throw new Error(`Setup "${name}" is used by one or more operations.`);
     }
-    // later setups move up and take the freed work offsets ([R110])
-    return {ok: true, plan: {...plan, setups: withIndexWcs(plan.setups.filter((_, k) => k != idx))}};
+    return {ok: true, plan: {...plan, setups: plan.setups.filter((_, k) => k != idx)}};
   });
 }
 
@@ -1034,8 +1031,7 @@ export function addSetupCopy(plan: MachiningPlan, sourceName: string): PlanResul
     let n = setups.length + 1;
     while (setups.some(s => s.name == `Setup ${n}`)) n++;
     setups.push(cloneSetup(src, `Setup ${n}`));
-    const numbered = withIndexWcs(setups);
-    return {ok: true, plan: {...plan, setups: numbered}, setup: numbered[numbered.length - 1]};
+    return {ok: true, plan: {...plan, setups}, setup: setups[setups.length - 1]};
   });
 }
 
@@ -1091,7 +1087,6 @@ export function setupForAgent(setup: CamSetup, model: StepModel | undefined, sto
   const round = isRoundStock(stock.shape);
   const base: Record<string, unknown> = {
     name: setup.name,
-    wcs: setup.wcs,
     up: describeUp(setup),
     upAxis: setup.up.kind == 'axis' ? setup.up.axis : null,
     upFaceId: setup.up.kind == 'face' ? setup.up.faceId : null,
@@ -1154,7 +1149,6 @@ export function planForAgent(plan: MachiningPlan, model?: StepModel) {
     stock: stockForAgent(plan.stock, model),
     setups: plan.setups.map(s => ({
       name: s.name,
-      wcs: s.wcs,
       up: describeUp(s),
       rotationDeg: s.rotationDeg,
       tiltAxis: tiltDeg(s) != 0 ? s.tilt!.axis : null,

@@ -211,7 +211,7 @@ function setupFromModel(model: StepModel, opts?: Partial<CamSetup> & {stock?: Pa
   const stock = stockAlong(s, {...stockOpts});
   const ev = evaluateSetup(s, model, stock);
   const setup: CamGenerateSetupPayload = {
-    name: s.name, wcs: s.wcs, basis: ev.basis, originOriented: ev.originOriented,
+    name: s.name, basis: ev.basis, originOriented: ev.originOriented,
     stockShape: stock.shape, stockInnerDiameterMm: ev.stockInnerDiameter,
     workStockBounds: ev.workStockBounds, workModelBounds: ev.workModelBounds,
   };

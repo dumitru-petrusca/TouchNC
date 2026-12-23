@@ -75,7 +75,8 @@ describe('Lathe UI', () => {
       expect(tab.className).toBe(latheTabClass.name);
       expect(tab.children.length).toBe(5);
       expect(byId('dropdown-menu-button')).toBeNull();
-      expect(tab.children[0].children).toHaveLength(9);
+      expect(tab.children[0].children).toHaveLength(8);
+      expect(byId('wpos-label')).toBeNull();  // no work offset selector: TouchNC uses only G54
       expect(byId('active-state').tagName).toBe('DIV');  // the lathe's machine state is a plain label
       expect(byId('btn-start')).not.toBeNull();
       expect(byId('x-dro')).not.toBeNull();

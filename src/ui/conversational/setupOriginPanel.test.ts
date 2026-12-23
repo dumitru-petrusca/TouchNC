@@ -16,7 +16,7 @@ import {closeModal, getActiveModal} from '../../dialog/modaldlg';
 import {CamSetup, defaultSetup, defaultStock, Vec3} from '../../cam/camSetup';
 import {publishActiveCamSetup} from '../../cam/activeCamSetup';
 import {buildProbePlan, ProbePlaneStep} from '../../cam/originProbe';
-import {fitProbeStep, originG10, solveProbedOrigin} from './setupOriginMath';
+import {fitProbeStep, originWords, solveProbedOrigin} from './setupOriginMath';
 import {CenterPanel, CenterStore} from './centerPanel';
 
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
@@ -133,10 +133,9 @@ describe('[R186] [R187] Setup origin probing math', () => {
     res.origin!.forEach((v, k) => expect(v).toBeCloseTo(O[k], 6));
   });
 
-  test('[R187] G10 L20 targets the setup\'s work offset', () => {
-    expect(originG10('G55', [100, 50, -20], [120, 80, 10], v => String(v))).toBe('G10 L20 P2 X20 Y30 Z30');
-    expect(originG10('G54', [0, 0, 0], [1, 2, 3], v => String(v))).toBe('G10 L20 P1 X1 Y2 Z3');
-    expect(originG10('G59', [0, 0, 0], [1, 2, 3], v => String(v))).toMatch(/^G10 L20 P6 /);
+  test('[R187] [R272] the G10 L20 axis words put the work origin at the solved origin', () => {
+    expect(originWords([100, 50, -20], [120, 80, 10], v => String(v))).toBe('X20 Y30 Z30');
+    expect(originWords([0, 0, 0], [1, 2, 3], v => String(v))).toBe('X1 Y2 Z3');
   });
 });
 
@@ -149,6 +148,7 @@ describe('[U85] [R186] [R187] Setup origin mode UI', () => {
     document.body.innerHTML = '';
     (sendCommandAndGetStatus as jest.Mock).mockClear();
     currentModal.units = 'G21';
+    currentModal.wcs = 'G54';
     store = {centerTipDia: 2, centerMode: 'id'};
     const noop = () => undefined;
     jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
@@ -168,6 +168,7 @@ describe('[U85] [R186] [R187] Setup origin mode UI', () => {
   afterEach(() => {
     while (getActiveModal() != null) closeModal();
     publishActiveCamSetup(undefined);
+    currentModal.wcs = 'G54';
     jest.restoreAllMocks();
   });
 
@@ -179,18 +180,18 @@ describe('[U85] [R186] [R187] Setup origin mode UI', () => {
   const yes = () => (Array.from(document.querySelectorAll('button')).find(b => b.textContent == 'Yes') as HTMLButtonElement).click();
   const no = () => (Array.from(document.querySelectorAll('button')).find(b => b.textContent == 'No') as HTMLButtonElement).click();
 
-  test('[E130] [R187] [M27] probes the active CAM setup and writes its G5x only after Yes', () => {
+  test('[E130] [R187] [R272] [M27] probes the active CAM setup and writes G54 only after Yes', () => {
     click('center-cat-setup');
     expect(store.centerSetupOrigin).toBe(true);
     expect(document.getElementById('setup-origin')!.textContent).toContain('Open the model in the CAM tab');
 
-    const s2 = {...threePlanes('Setup 2'), wcs: 'G55' as const};
-    publishActiveCamSetup({model: rounded, setup: s2, stock: defaultStock()});
+    publishActiveCamSetup({model: rounded, setup: threePlanes('Setup 2'), stock: defaultStock()});
+    expect(document.getElementById('setup-origin-header')!.textContent).toContain('Setup 2 \u00b7 rounded-cube.step');
     const steps = document.getElementById('setup-origin-steps')!.textContent!;
     expect(steps).toContain('1. Face #7: 1 touch');
     expect(steps).toContain('3. Face #6: 1 touch');
     const write = document.getElementById('setup-origin-write') as HTMLButtonElement;
-    expect(write.textContent).toContain('Set G55');
+    expect(write.textContent).toContain('Set G54');
     expect(write.disabled).toBe(true);
 
     at(99, 55, -25); click('setup-origin-record');
@@ -207,7 +208,7 @@ describe('[U85] [R186] [R187] Setup origin mode UI', () => {
     at(120, 80, 10);
     expect(write.disabled).toBe(false);
     write.click();
-    expect(document.body.textContent).toContain('Set G55 origin for Setup 2 to machine X100.00 Y50.00 Z-20.00? This overwrites the G55 work offset.');
+    expect(document.body.textContent).toContain('Set G54 origin for Setup 2 to machine X100.00 Y50.00 Z-20.00? This overwrites the G54 work offset.');
     no();
     expect(sent()).toEqual([]);
 
@@ -220,7 +221,15 @@ describe('[U85] [R186] [R187] Setup origin mode UI', () => {
     at(120, 80, 10);
     write.click();
     yes();
-    expect(sent()).toEqual(['G10 L20 P2 X20 Y30 Z30']);
+    expect(sent()).toEqual(['G10 L20 P1 X20 Y30 Z30']);
+
+    // another work offset active (from $G): G54 is selected first, then written
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    currentModal.wcs = 'G55';
+    write.click();
+    expect(document.body.textContent).toContain('This overwrites the G54 work offset.');
+    yes();
+    expect(sent()).toEqual(['G54', 'G10 L20 P1 X20 Y30 Z30']);
   });
 
   test('[R186] touches are cleared when the setup\'s steps change; other categories leave the mode', () => {

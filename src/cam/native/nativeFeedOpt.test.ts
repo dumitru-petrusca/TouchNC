@@ -37,7 +37,7 @@ const occtImportJs = require('occt-import-js');
 const BODY_STEP = path.resolve(process.cwd(), 'models/Body.STEP');
 
 const setup: CamGenerateSetupPayload = {
-  name: 'Setup 1', wcs: 'G54',
+  name: 'Setup 1',
   basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
   originOriented: [0, 0, 0],
   stockShape: 'box',

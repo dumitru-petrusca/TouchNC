@@ -107,11 +107,11 @@ test.describe('running a program', () => {
     expect(await sim.commands()).not.toContain('G20');
     await ui.locator('#units').click();
     await expect(ui.locator('#units')).toHaveText('mm');
-    // Switch to Manual while running: manual DRO and WCS/mode buttons stay locked
+    // Switch to Manual while running: manual DRO and mode buttons stay locked
     await ui.locator('#Manual').click();
     await expect(ui.locator('#wpos-x')).toBeDisabled();
     await expect(ui.locator('#wpos-y')).toBeDisabled();
-    await expect(ui.locator('#wpos-label')).toBeDisabled();
+    await expect(ui.locator('#distance')).toBeDisabled();
   });
 
   test('a file with an unsupported command runs on and reports the line', async ({ui, sim}) => {

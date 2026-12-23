@@ -245,7 +245,6 @@ function setupFromModel(model: StepModel, opts?: Partial<CamSetup> & {stock?: Pa
   const ev = evaluateSetup(s, model, camStock);
   const setup: CamGenerateSetupPayload = {
     name: s.name,
-    wcs: s.wcs,
     basis: ev.basis,
     originOriented: ev.originOriented,
     stockShape: ev.stockShape,
@@ -269,7 +268,7 @@ function setupFromModel(model: StepModel, opts?: Partial<CamSetup> & {stock?: Pa
 function modelFrameSetup(model: StepModel): { setup: CamGenerateSetupPayload, stock: StockBox } {
   const min: V3 = [...model.bounds.min], max: V3 = [...model.bounds.max];
   const setup: CamGenerateSetupPayload = {
-    name: 'Setup 1', wcs: 'G54', basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], originOriented: [0, 0, 0], stockShape: 'box',
+    name: 'Setup 1', basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], originOriented: [0, 0, 0], stockShape: 'box',
     workStockBounds: {min, max}, workModelBounds: {min: [...min], max: [...max]},
   };
   return {setup, stock: {x0: min[0], y0: min[1], x1: max[0], y1: max[1], top: max[2], bottom: min[2]}};
@@ -815,7 +814,7 @@ describe('nativeDrill ([R149], [E80])', () => {
     }
   });
 
-  test('[E124] [R149] [R179] [R180] holes 10° off vertical are drilled straight down along Z in a setup tilted 10° (G55, no G68)', async () => {
+  test('[E124] [R149] [R179] [R180] holes 10° off vertical are drilled straight down along Z in a setup tilted 10° (G54, no G68)', async () => {
     const holes: PlateHole[] = [{x: -15, y: 0, r: 3}, {x: 15, y: 0, r: 3}];
     // the 60 × 30 × 15 plate turned -10° about model Y: hole axes (-sin 10°, 0, cos 10°)
     const turn = (p: V3): V3 => {
@@ -825,7 +824,7 @@ describe('nativeDrill ([R149], [E80])', () => {
     const tilted = makePlate(60, 30, 15, holes, 48, turn);
     const flat = makePlate(60, 30, 15, holes);
     // Z0 at the model top: the shared stock is the model-axis box around the leaning plate, turned with it ([R189])
-    const {setup, stock} = setupFromModel(tilted.model, {name: 'Setup 2', wcs: 'G55', tilt: {axis: 'Y', deg: 10}, originZ: 'model-top'});
+    const {setup, stock} = setupFromModel(tilted.model, {name: 'Setup 2', tilt: {axis: 'Y', deg: 10}, originZ: 'model-top'});
     const res = ok(await gen('tilted plate drill', tilted.model, setup, drillOp('drill', tilted.walls), DRILL6));
     for (const x of [-15, 15]) {
       expect(plungesAt(res.gcodeLines, x, 0)).toEqual([-16.803]);  // through: -15 - 3/tan(59°), straight down Z
@@ -839,7 +838,7 @@ describe('nativeDrill ([R149], [E80])', () => {
     expect(res.gcodeLines).toHaveLength(flatRes.gcodeLines.length);
     const {gcode, errors} = validate(setup, stock, [DRILL6], [res]);
     expect(errors).toEqual([]);
-    expect(gcode).toContain('G0 G55 G17 G21 G40 G90 G94');
+    expect(gcode).toContain('G0 G54 G17 G21 G40 G90 G94');
     expect(gcode).not.toMatch(/\bG68\b/);
 
     // untilted, the same holes lean 10° and are refused, naming the angle and the tilt that fixes it ([R181])
@@ -971,7 +970,7 @@ describe('nativeDrill ([R149], [E80])', () => {
     const solid = start.work!;
     const ev = evaluateSetup(plan.setups[0], model, plan.stock);
     const setup: CamGenerateSetupPayload = {
-      name: 'Setup 1', wcs: 'G54', basis: ev.basis, originOriented: ev.originOriented, stockShape: ev.stockShape,
+      name: 'Setup 1', basis: ev.basis, originOriented: ev.originOriented, stockShape: ev.stockShape,
       workStockBounds: start.request!.workStockBounds, workModelBounds: ev.workModelBounds,
     };
     const stockTop = setup.workStockBounds.max[2];

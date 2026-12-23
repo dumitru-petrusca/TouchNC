@@ -50,16 +50,16 @@ yet cite Format 0.1 IDs.
 Next I: 10
 Next T: 4
 Next U: 92
-Next R: 272
-Next E: 232
+Next R: 273
+Next E: 233
 Next F: 7
 Next N: 6
 Next C: 9
 Next M: 64
 Next P: 12
 Next B: 15
-Next D: 18
-Next X: 9
+Next D: 19
+Next X: 10
 Next Q: 16
 
 ## Defs
@@ -93,12 +93,12 @@ Next Q: 16
   (plan name, material, stock note, notes, one shared stock ([R188]) and {CamSetup}s; per operation:
   id, name, type, setup, tool, target faces and edges, and optional side, cut direction, depth,
   stepdown, stepover, stock to leave, spindle speed, feed and notes)
-- def {CamSetup} = a machining setup for the loaded {StepModel}: name, work offset (`G54`–`G59`, by
-  position), orientation (the model direction or planar face that points up the machine's `+Z`, a
-  rotation about it, and an optional free tilt of `−45`–`45°` about the setup's X or Y axis), which
-  places the plan's shared stock ([R188], [R189]), and the work origin (`X0 Y0 Z0`): a stock-box
-  choice per axis, optionally overridden by origin references to model features plus an offset
-  ([R182]); it carries no stock of its own
+- def {CamSetup} = a machining setup for the loaded {StepModel}: name, orientation (the model
+  direction or planar face that points up the machine's `+Z`, a rotation about it, and an optional
+  free tilt of `−45`–`45°` about the setup's X or Y axis), which places the plan's shared stock
+  ([R188], [R189]), and the work origin (`X0 Y0 Z0`): a stock-box choice per axis, optionally
+  overridden by origin references to model features plus an offset ([R182]); it carries no stock
+  and no work offset of its own (every setup runs in `G54`, [D18])
 - def {NarrowNeckTool} = a program tool with a known flute length whose shank diameter (`TOOL_SD`)
   is smaller than its cutting diameter, e.g. a Woodruff, keyway or T-slot cutter
 - def {PinConfig} = an ESP32/FluidNC pin assignment (`NO_PIN`, `gpio.<n>`, `i2so.<n>`,
@@ -219,6 +219,8 @@ Next Q: 16
 - [X7] TouchNC does not persist Program viewer stock/simulation overrides across page reloads.
 - [X8] The CAM machining plan ([R106]) does not generate toolpaths for stub operations (`tap`,
   `fillet`, `other`).
+- [X9] TouchNC does not support multi-offset or gang (multi-fixture) machining: its CAM programs and
+  zeroing use only `G54`, and it has no work offset selector ([D18]).
 
 ## Discretionary
 - Exact icon artwork, minor CSS spacing, and wording of non-quoted informational messages not listed

@@ -311,7 +311,6 @@ function setupFromModel(
   const ev = evaluateSetup(setup, model, stock);
   const payload: CamGenerateSetupPayload = {
     name: setup.name,
-    wcs: setup.wcs,
     basis: ev.basis,
     originOriented: ev.originOriented,
     stockShape: stock.shape,

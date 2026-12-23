@@ -62,7 +62,7 @@ import {
 import {getMachineProfile} from '../../cam/machineProfile';
 import {
   CamSetup, CamStock, cloneSetup, describeOrientation, EvaluatedSetup, describeOrigin, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
-  MAX_TILT_DEG, TILT_AXES, tiltDeg, UpAxis, Vec3, withIndexWcs,
+  MAX_TILT_DEG, TILT_AXES, tiltDeg, UpAxis, Vec3,
 } from '../../cam/camSetup';
 import {originRefOverlay} from './originRefsCard';
 import {publishActiveCamSetup} from '../../cam/activeCamSetup';
@@ -640,9 +640,8 @@ export class StepPanel {
     const setups = this.plan.setups;
     const compact = setups.length > 3;
     this.setupTabBtns = setups.map((s, i) => {
-      const full = `${s.name} (${s.wcs})`;
       const b = button(`cam-tab-setup-${i + 1}`, compact ? `S${i + 1}` : s.name,
-          `${full}: its operations, orientation and origin`, () => this.selectSetupTab(s.name), '', subTabBtnClass);
+          `${s.name}: its operations, orientation and origin`, () => this.selectSetupTab(s.name), '', subTabBtnClass);
       b.dataset.setup = s.name;
       return b;
     });
@@ -2526,7 +2525,7 @@ export class StepPanel {
     const inches = isInchMode();
 
     // 1. Setup dialog button in the header action row; full summary stays in its tooltip ([U69], [R192])
-    const summaryText = `${setup.name} (${setup.wcs}) \u00b7 ${describeOrientation(setup)} \u00b7 ${ev.originRefError ? describeOrigin(setup, stock.shape) : ev.zeroAt} \u00b7 ${describeHolding(setup.holding, inches)}`;
+    const summaryText = `${setup.name} \u00b7 ${describeOrientation(setup)} \u00b7 ${ev.originRefError ? describeOrigin(setup, stock.shape) : ev.zeroAt} \u00b7 ${describeHolding(setup.holding, inches)}`;
     const summary = button('cam-setup-summary', 'Setup', summaryText, () => this.openSetupDialog(), '', workholdingBtnClass);
     setToggled(summary, !!this.setupDialog);
 
@@ -2733,7 +2732,7 @@ export class StepPanel {
     this.setupPane.style.display = '';
     if (this.setupDialog) {
       this.setupDialog.titleEl.textContent = setup.name;
-      this.setupDialog.badgeEl.textContent = `${setup.wcs} \u00b7 ${describeOrientation(setup)}`;
+      this.setupDialog.badgeEl.textContent = describeOrientation(setup);
       if (this.setupPane.parentElement != this.setupDialog.body) {
         this.setupDialog.body.replaceChildren(this.setupPane);
       }
@@ -3445,9 +3444,6 @@ export class StepPanel {
   // ---- Machining plan ([R106]-[R108])
 
   private setPlan(plan: MachiningPlan, persist = true) {
-    // work offsets follow setup order ([R110])
-    const numbered = withIndexWcs(plan.setups);
-    if (numbered !== plan.setups) plan = {...plan, setups: numbered};
     if (plan.operations.length > 0) {
       plan = bindPlanToToolTable(plan, stepToolTable).plan;
     }
@@ -4020,7 +4016,7 @@ export class StepPanel {
       }
     }
 
-    // One program per setup ([R116]): only the active setup's operations, tools and work offset.
+    // One program per setup ([R116]): only the active setup's operations and tools, in G54 ([D18]).
     // Post never modifies or replaces the global tool table ([R116], [R139]); unmatched tools block posting.
     const setupName = this.activeSetup().name;
     const plan = setupPlan(this.plan, setupName);

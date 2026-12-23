@@ -5,6 +5,8 @@ import {Coordinate, resetChannel, restartChannel, State, StatusReportEvent, stat
 import {getButtonValueAsString} from '../ui/button';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {messages} from '../messages/messages';
+import {currentModal} from './modal';
+import {WORK_OFFSET} from './workOffset';
 
 export const LATHE = "LATHE"
 export const MILL = "MILL"
@@ -68,8 +70,20 @@ export function getAxisMachinePosition(axis: string): number {
   throw "No such axis " + axis
 }
 
+/**
+ * Sets the work coordinates of the current position in `G54`, the only work offset TouchNC uses
+ * ([R272], [D18]): `G10 L20 P1 <words>` (e.g. `X0 Y-10.01`), preceded by `G54` when the controller's
+ * active offset (from `$G`) is another one, so the DRO, the zero and CAM programs all use `G54`.
+ */
+export function setWorkPosition(words: string): Promise<void> {
+  if (currentModal.wcs != WORK_OFFSET) {
+    sendCommandAndGetStatus(WORK_OFFSET).catch(() => {});  // an error is logged by the socket
+  }
+  return sendCommandAndGetStatus(`G10 L20 P1 ${words}`);
+}
+
 export const setAxisPosition = (axis: string, position: number) => {
-  sendCommandAndGetStatus('G10 L20 P0 ' + axis + position);
+  setWorkPosition(axis + position);
 }
 
 export const gotoAxisPosition = (axis: string, position: number) => {

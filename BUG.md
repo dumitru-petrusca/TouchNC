@@ -88,10 +88,10 @@ None open (4, 5 and 6 were fixed by the settings refactor, F34).
   new state is a copy of the previous one and these fields are only overwritten when their tag is present.
 - **Fix:** Reset `lineNumber`, `sdPercent` and `sdName` before each report is parsed.
 
-### 39. The distance, WCS, spindle and coolant toggles never update unless Report Type is Auto
-[modal.ts](src/machine/modal.ts#L127-L150) · Machine control
+### 39. The distance, spindle and coolant toggles never update unless Report Type is Auto
+[modal.ts](src/machine/modal.ts#L125-L135) · Machine control
 - **Symptom:** With Polling or None, pressing ABS sends G91 but the button keeps showing ABS, so it can
-  never switch back. The WCS toggle always sends G55.
+  never switch back. (The WCS toggle was removed: TouchNC uses only G54, [D18] in `spec/decisions.md`.)
 - **Fix:** Send `$G` after each toggle, as `toggleUnits` does.
 
 ### 40. The "Report" connection monitor ignores the report type and interval, so the UI reconnects over and over

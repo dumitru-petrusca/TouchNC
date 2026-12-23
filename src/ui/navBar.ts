@@ -14,7 +14,6 @@ import {
   isMmMode,
   ModalType,
   toggleCoolantState,
-  toggleCoordinateSystem,
   toggleDisplayUnits,
   toggleDistanceMode,
   toggleSpindleState,
@@ -60,8 +59,8 @@ export interface NavBarOptions {
    */
   stateUnlocksAlarm: boolean
   /**
-   * Simplified Program-tab bar ([P1]): omits manual/MDI mode toggles (plane, WCS, distance,
-   * spindle) so only active tool, units, state/feed/RPM, Coolant, Run and Fullscreen remain.
+   * Simplified Program-tab bar ([P1]): omits manual/MDI mode toggles (plane, distance, spindle) so
+   * only active tool, units, state/feed/RPM, Coolant, Run and Fullscreen remain.
    */
   program?: boolean
   /**
@@ -79,10 +78,10 @@ export interface NavBarOptions {
 }
 
 /**
- * The bar at the top of the Manual, Program and Tools tabs: the modal state (tool,
- * units, coordinate system, distance mode, spindle, coolant — or the simplified Program/Tools
- * subset), the machine state, the run button and full screen. Each tab has its own copy; each copy
- * follows the machine itself (see stateView.ts).
+ * The bar at the top of the Manual, Program and Tools tabs: the modal state (tool, units, distance
+ * mode, spindle, coolant — or the simplified Program/Tools subset), the machine state, the run
+ * button and full screen. There is no work offset selector: TouchNC uses only `G54` ([D18]). Each
+ * tab has its own copy; each copy follows the machine itself (see stateView.ts).
  */
 export function navBar(options: NavBarOptions): HTMLElement {
   const isTools = !!options.tools;
@@ -92,7 +91,6 @@ export function navBar(options: NavBarOptions): HTMLElement {
   const units = button('units', 'mm', 'Switch between mm and Inch modes', () => {
     if (available()) handleUnitsClick();
   });
-  const wcs = compact ? null : button('wpos-label', 'WPos', "Coordinate System", toggleCoordinateSystem);
   const state = isTools
       ? null
       : options.stateUnlocksAlarm
@@ -114,7 +112,6 @@ export function navBar(options: NavBarOptions): HTMLElement {
     setText(tool, live ? 'T' + modal.tool : CONNECTING_TEXT);
     if (isTools && units.disabled == live) units.disabled = !live;
     setText(units, mm ? 'mm' : 'in');
-    if (wcs) setText(wcs, modal.wcs);
     if (distance) setText(distance, modal.distance == 'G90' ? 'ABS' : 'INC');
     if (spindle && spindleIcon.changed(spindleIcons.get(modal.spindle)!)) {
       setButtonIcon(spindle, spindleIcons.get(modal.spindle)!);
@@ -135,7 +132,7 @@ export function navBar(options: NavBarOptions): HTMLElement {
 
     // the modes can't change while a program runs (units switches display-only locally)
     if (running.changed(runningOrHeld(currentState))) {
-      for (const b of [wcs, distance, spindle]) {
+      for (const b of [distance, spindle]) {
         if (b) b.disabled = runningOrHeld(currentState);
       }
     }
@@ -166,7 +163,6 @@ export function navBar(options: NavBarOptions): HTMLElement {
     return panel('', manualNavRowClass, [
       tool,
       units,
-      unsafeWhileRunning(wcs!),
       state!,
       unsafeWhileRunning(distance!),
       unsafeWhileRunning(spindle!),
@@ -177,7 +173,6 @@ export function navBar(options: NavBarOptions): HTMLElement {
   return panel('', navRowClass, [
     tool,
     units,
-    unsafeWhileRunning(wcs!),
     state!,
     unsafeWhileRunning(distance!),
     unsafeWhileRunning(spindle!),

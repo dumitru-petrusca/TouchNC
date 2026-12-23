@@ -35,7 +35,7 @@
 - [M22] `"Cannot save CAM plan to <file>: <reason>"` (error log; [R140], [R141])
 - [M24] `"<file> changed in Dropbox; CAM plan saved to <name>"` (warning log; [R176])
 - [M27]
-  `"Set <G5x> origin for <setup> to machine X<x> Y<y> Z<z>? This overwrites the <G5x> work offset."`
+  `"Set G54 origin for <setup> to machine X<x> Y<y> Z<z>? This overwrites the G54 work offset."`
   with `No` / `Yes`. (confirm dialog; [R187])
 - [M28] `"Starting from full stock: <setup> could not be simulated"` (`#step-sim-bar` tooltip,
   `#cam-setup-start` in the setup tab's header and `simulate_operations` warning; warning log on

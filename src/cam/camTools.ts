@@ -313,13 +313,13 @@ function setupToolDeclarations(): CamToolDeclaration[] {
     {
       type: 'function',
       name: 'get_setups',
-      description: 'Return the shared stock and all machining setups (work offset, up axis or face, rotation, tilt, work origin, the shared stock as placed in the setup and its bounds and the model bounds in work coordinates, origin references and probing steps, workholding) and which setup is active.',
+      description: 'Return the shared stock and all machining setups (up axis or face, rotation, tilt, work origin, the shared stock as placed in the setup and its bounds and the model bounds in work coordinates, origin references and probing steps, workholding) and which setup is active.',
       parameters: {type: 'object', properties: {}},
     },
     {
       type: 'function',
       name: 'set_setup',
-      description: 'Create or update a machining setup by name (no confirmation required): how the shared stock (set_stock) is turned and zeroed on the machine. The work offset is assigned by position (Setup 1 = G54 ... 6th = G59, at most 6 setups; removing one renumbers the later ones) and cannot be chosen. Specify upAxis (+Z/-Z/+X/-X/+Y/-Y) or upFaceId (a planar face whose outward normal becomes +Z and whose plane becomes Z0), rotationDeg (0/90/180/270), optional tiltAxis/tiltDeg (part clamped at an angle, e.g. on a sine plate), optionally originXY/originZ, and holding (how the part is clamped: vise jaws on two opposite faces, or another method). Takes no stock parameters (use set_stock).',
+      description: 'Create or update a machining setup by name (no confirmation required): how the shared stock (set_stock) is turned and zeroed on the machine. At most 6 setups; every setup\'s program runs in work offset G54, which the operator zeroes again for each setup. Specify upAxis (+Z/-Z/+X/-X/+Y/-Y) or upFaceId (a planar face whose outward normal becomes +Z and whose plane becomes Z0), rotationDeg (0/90/180/270), optional tiltAxis/tiltDeg (part clamped at an angle, e.g. on a sine plate), optionally originXY/originZ, and holding (how the part is clamped: vise jaws on two opposite faces, or another method). Takes no stock parameters (use set_stock).',
       parameters: {
         type: 'object',
         properties: {
@@ -528,7 +528,7 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
     type: 'function',
     name: 'get_machine_context',
     description:
-        'Return current CNC controller context for CAM planning: display units (mm/in), active WCS, work/machine position, active tool, and configured tool table entries (numbers, names, offsets, parsed diameters).',
+        'Return current CNC controller context for CAM planning: display units (mm/in), work/machine position, active tool, and configured tool table entries (numbers, names, offsets, parsed diameters).',
     parameters: {type: 'object', properties: {}},
   },
   {
@@ -805,7 +805,7 @@ export function buildCamContextSummary(ctx: CamAgentContext): string {
   if (setups.length > 0) {
     const activeName = ctx.activeSetupName ?? setups[0].name;
     const summary = setups.map(s =>
-        `${s.name}${s.name == activeName ? ' [active]' : ''} (${s.wcs}, up ${describeOrientation(s)}, zero at ${ctx.model && s.originRefs ? evaluateSetup(s, ctx.model, ctx.plan.stock).zeroAt : describeOrigin(s, ctx.plan.stock.shape)}${s.holding ? `, ${describeHolding(s.holding)}` : ''})`,
+        `${s.name}${s.name == activeName ? ' [active]' : ''} (up ${describeOrientation(s)}, zero at ${ctx.model && s.originRefs ? evaluateSetup(s, ctx.model, ctx.plan.stock).zeroAt : describeOrigin(s, ctx.plan.stock.shape)}${s.holding ? `, ${describeHolding(s.holding)}` : ''})`,
     ).join('; ');
     lines.push(`Stock (shared by all setups): ${describeStock(ctx.plan.stock, ctx.model)}`);
     lines.push(`Setups: ${summary}`);
@@ -1189,7 +1189,6 @@ export function executeCamTool(
         data: {
           machineState: currentState.name || 'Unknown',
           units: isInchMode() ? 'in (G20)' : 'mm (G21)',
-          wcs: currentModal.wcs,
           wposMm: currentState.wpos ? currentState.wpos.slice(0, 3).map(r3) : null,
           mposMm: currentState.mpos ? currentState.mpos.slice(0, 3).map(r3) : null,
           activeTool: currentModal.tool,

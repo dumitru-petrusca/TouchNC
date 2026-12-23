@@ -21,7 +21,7 @@ const STOP_FLUSH_TIMEOUT_MS = 1800;
 /** CNC, FluidNC, and TouchNC terms passed as `customVocabulary` biasing ([R264]). */
 export const CNC_DICTATION_VOCABULARY: readonly string[] = [
   'TouchNC', 'FluidNC', 'G-code', 'STEP', 'CAM', 'DRO', 'WCS', 'RPM', 'IPM', 'SFM',
-  'G54', 'G55', 'G56', 'G57', 'G58', 'G59', 'G0', 'G1', 'G2', 'G3', 'G20', 'G21', 'G90', 'G91',
+  'G54', 'G0', 'G1', 'G2', 'G3', 'G20', 'G21', 'G90', 'G91',
   'M3', 'M4', 'M5', 'M6', 'M8', 'M9', 'M30',
   'Kurt', 'ER11', 'ER16', 'ER20', 'ER25', 'ER32', 'TG100', 'Weldon', 'collet', 'chuck',
   '3-jaw', '4-jaw', 'vise', 'jaws', 'parallels', 'sine plate', 'workholding', 'overhang',

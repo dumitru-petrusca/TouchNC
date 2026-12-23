@@ -47,7 +47,7 @@ describe('Native TS/WASM CAM engine router ([R159])', () => {
     const dummyReq: CamGenerateRequest = {
       stepBytes: new Uint8Array(),
       setup: {
-        name: 'Setup 1', wcs: 'G54',
+        name: 'Setup 1',
         basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
         originOriented: [0, 0, 0],
         stockShape: 'box',

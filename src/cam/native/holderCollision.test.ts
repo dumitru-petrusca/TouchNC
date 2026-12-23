@@ -175,7 +175,7 @@ function setupFor(model: StepModel, opts?: Partial<CamSetup> & { stock?: Partial
   const stock = stockAlong(setup, {marginTopMm: 0, ...stockOpts});
   const ev = evaluateSetup(setup, model, stock);
   return {
-    name: setup.name, wcs: setup.wcs, basis: ev.basis, originOriented: ev.originOriented,
+    name: setup.name, basis: ev.basis, originOriented: ev.originOriented,
     stockShape: stock.shape, stockInnerDiameterMm: ev.stockInnerDiameter,
     workStockBounds: ev.workStockBounds, workModelBounds: ev.workModelBounds,
   };

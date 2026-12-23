@@ -121,7 +121,24 @@ describe('axes DRO', () => {
     btn('wpos-z').click();
     tap('zero-z');
     expect(document.getElementById('numWrap')).toBeNull();
-    expect(sent()).toEqual(['G10 L20 P0 X0', 'G10 L20 P0 Z0']);
+    expect(sent()).toEqual(['G10 L20 P1 X0', 'G10 L20 P1 Z0']);
+  });
+
+  test('[E232] [R272] [R22] Zero selects G54 first while the controller reports another work offset', () => {
+    processModal('[GC:G0 G55 G17 G21 G90 G94 M5 M9 T0 F0 S0]');
+    try {
+      btn('wpos-x').click();
+      tap('zero-x');
+      expect(sent()).toEqual(['G54', 'G10 L20 P1 X0']);
+      // once the controller reports G54, only the G10 is sent
+      processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]');
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      btn('wpos-y').click();
+      tap('zero-y');
+      expect(sent()).toEqual(['G10 L20 P1 Y0']);
+    } finally {
+      processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]');
+    }
   });
 
   test('[U20] [R22] 1/2 in the axis dialog halves the current work position and closes the dialog', () => {
@@ -134,7 +151,7 @@ describe('axes DRO', () => {
     btn('wpos-y').click();
     tap('half-y');
     expect(document.getElementById('numWrap')).toBeNull();
-    expect(sent()).toEqual(['G10 L20 P0 X5', 'G10 L20 P0 Y2.5']);
+    expect(sent()).toEqual(['G10 L20 P1 X5', 'G10 L20 P1 Y2.5']);
   });
 
   test('[U20] [R22] 1/2 works in the current units', () => {
@@ -142,7 +159,7 @@ describe('axes DRO', () => {
     currentModal.units = 'G20';
     btn('wpos-x').click();
     tap('half-x');
-    expect(sent()).toEqual(['G10 L20 P0 X0.5']);
+    expect(sent()).toEqual(['G10 L20 P1 X0.5']);
   });
 
   test('[U20] [R22] Go to 0 in the axis dialog moves the axis to work 0 in absolute mode and closes', () => {
@@ -195,7 +212,7 @@ describe('axes DRO', () => {
     };
     clickKey2('7'); clickKey2('Go');
     expect(document.getElementById('numWrap')).toBeNull();
-    expect(sent()).toEqual(['G10 L20 P0 x3.25', 'G90 G0 x7']);
+    expect(sent()).toEqual(['G10 L20 P1 x3.25', 'G90 G0 x7']);
   });
 
   test('[I1] [R23.1] the controls ignore taps while a program runs and do not open the axis dialog', async () => {
@@ -328,18 +345,18 @@ describe('axes DRO', () => {
     expect(document.getElementById('zero-x')).not.toBeNull();
     tap('zero-x');
     expect(document.getElementById('numWrap')).toBeNull();
-    expect(sent()).toEqual(['G10 L20 P0 X0']);
+    expect(sent()).toEqual(['G10 L20 P1 X0']);
 
     zRow.click();
     expect(document.getElementById('goto0-z')).not.toBeNull();
     tap('goto0-z');
-    expect(sent()).toEqual(['G10 L20 P0 X0', 'G90 G0 Z0']);
+    expect(sent()).toEqual(['G10 L20 P1 X0', 'G90 G0 Z0']);
 
     processMachineState('<Run|MPos:25.4,10,5|FS:500,0|WCO:5.4,2,1>');
     expect(xRow.disabled).toBe(true);
     xRow.click();
     expect(document.getElementById('numWrap')).toBeNull();
-    expect(sent()).toEqual(['G10 L20 P0 X0', 'G90 G0 Z0']);
+    expect(sent()).toEqual(['G10 L20 P1 X0', 'G90 G0 Z0']);
 
     processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T0 F0 S0]');
     expect(compact.querySelector('#mpos-x')!.textContent).toBe('1.000');

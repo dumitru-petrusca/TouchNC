@@ -15,6 +15,8 @@ import {sendCommandAndGetStatus} from '../http/http';
 import {emptyPlan} from './machiningPlan';
 import {deleteCustomHolder, saveCustomHolder, tools} from '../machine/tools';
 import {currentState} from '../machine/machine';
+import {currentModal} from '../machine/modal';
+import {CAM_SYSTEM_PROMPT} from './camAgent';
 
 const sendMock = sendCommandAndGetStatus as jest.Mock;
 
@@ -195,6 +197,27 @@ describe('CAM internal tools (camTools.ts)', () => {
     expect(JSON.stringify(machine.data)).not.toContain('apiKey');
     expect(buildCamContextSummary(ctx)).toContain('Loaded STEP model: none');
     expect(describeCamToolUsage('select_edges', {edgeIds: [1, 2]})).toBe('Selected 2 edges');
+  });
+
+  test('[E121] [R110] [R112] agent output names no work offset other than G54, even with the controller left in G55', () => {
+    currentModal.wcs = 'G55';
+    try {
+      const {ctx} = makeCtx(roundedModel);
+      const machine = executeCamTool('get_machine_context', {}, ctx);
+      expect(machine.data).not.toHaveProperty('wcs');
+      const s2 = executeCamTool('set_setup', {name: 'Setup 2', upAxis: '-Z', wcs: 'G56'}, ctx);
+      expect(s2.isError).toBeFalsy();
+      for (const out of [machine.data, s2.data, executeCamTool('get_setups', {}, ctx).data, executeCamTool('get_plan', {}, ctx).data]) {
+        expect(JSON.stringify(out)).not.toMatch(/"wcs"|G5[4-9]/);
+      }
+      expect(buildCamContextSummary(ctx)).not.toMatch(/G5[4-9]/);
+      // the tool descriptions and the system prompt mention G54 only
+      expect(JSON.stringify(CAM_TOOL_DECLARATIONS)).not.toMatch(/G5[5-9]/);
+      expect(CAM_SYSTEM_PROMPT).toContain('G54');
+      expect(CAM_SYSTEM_PROMPT).not.toMatch(/G5[5-9]/);
+    } finally {
+      currentModal.wcs = 'G54';
+    }
   });
 });
 
@@ -414,7 +437,7 @@ describe('CAM plan tools (camTools.ts)', () => {
     const {ctx} = makeCtx(roundedModel);
 
     // Context summary names Setup 1 and its origin
-    expect(buildCamContextSummary(ctx)).toContain('Setup 1 [active] (G54, up +Z, zero at centre, stock top)');
+    expect(buildCamContextSummary(ctx)).toContain('Setup 1 [active] (up +Z, zero at centre, stock top)');
 
     const initial = executeCamTool('get_setups', {}, ctx);
     expect(initial.isError).toBeFalsy();
@@ -423,7 +446,7 @@ describe('CAM plan tools (camTools.ts)', () => {
     expect((initial.data.stock as any).computedMm).toEqual({lengthMm: 10, widthMm: 10, heightMm: 10});
 
     // Add Setup 2 with planar face #4 up (bottom face -> -Z up, Z0 on face #4)
-    const s2 = executeCamTool('set_setup', {name: 'Setup 2', upFaceId: 4, wcs: 'G55'}, ctx);
+    const s2 = executeCamTool('set_setup', {name: 'Setup 2', upFaceId: 4}, ctx);
     expect(s2.isError).toBeFalsy();
     expect((s2.data.setup as any).zeroAt).toBe('centre, Face #4');
 
@@ -492,7 +515,7 @@ describe('CAM plan tools (camTools.ts)', () => {
     expect(res.data.setup).toMatchObject({tiltAxis: 'Y', tiltDeg: 10, orientation: '+Z \u00b7 tilt Y 10\u00b0'});
     const got = executeCamTool('get_setups', {}, ctx).data.setups as any[];
     expect(got[1]).toMatchObject({name: 'Setup 2', tiltAxis: 'Y', tiltDeg: 10});
-    expect(buildCamContextSummary(ctx)).toContain('Setup 2 (G55, up +Z \u00b7 tilt Y 10\u00b0, zero at');
+    expect(buildCamContextSummary(ctx)).toContain('Setup 2 (up +Z \u00b7 tilt Y 10\u00b0, zero at');
 
     const bad = executeCamTool('set_setup', {name: 'Setup 2', tiltDeg: 50}, ctx);
     expect(bad.isError).toBe(true);

@@ -212,9 +212,11 @@ export function solveProbedOrigin(plan: ProbePlan, touches: Vec3[][], tipDiaMm: 
   return {ok: true, origin, fits};
 }
 
-/** `G10 L20 P<n> X… Y… Z…` that puts the work origin at `origin` while the machine is at `machinePos`. */
-export function originG10(wcs: string, origin: Vec3, machinePos: Vec3, fmt: (mm: number) => string): string {
-  const p = Number(wcs.replace(/^G5/, '')) - 3;
+/**
+ * The `G10 L20` axis words (`X… Y… Z…`) that put the work origin at `origin` while the machine is at
+ * `machinePos`; TouchNC writes them to `G54` ([R187], [R272]).
+ */
+export function originWords(origin: Vec3, machinePos: Vec3, fmt: (mm: number) => string): string {
   const v = sub(machinePos, origin);
-  return `G10 L20 P${p} X${fmt(v[0])} Y${fmt(v[1])} Z${fmt(v[2])}`;
+  return `X${fmt(v[0])} Y${fmt(v[1])} Z${fmt(v[2])}`;
 }

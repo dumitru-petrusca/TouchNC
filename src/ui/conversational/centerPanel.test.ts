@@ -260,7 +260,7 @@ describe('[U81] [R173] CenterPanel UI', () => {
     (document.getElementById('center-record') as HTMLButtonElement).click();
   };
 
-  test('[E110] [R173] ID mode requires 3+ points, fits circle & ID diameter, and Set X0 Y0 sends G10 L20 P0', () => {
+  test('[E110] [R173] [R272] ID mode requires 3+ points, fits circle & ID diameter, and Set X0 Y0 sends G10 L20 P1', () => {
     recordAt(10, 0);
     recordAt(-10, 0);
     // 2 opposite points: provisional circle, Go Center enabled (to the midpoint), Set X0 Y0 still disabled
@@ -284,7 +284,7 @@ describe('[U81] [R173] CenterPanel UI', () => {
     expect(resultText).toContain('Fit Error');
 
     (document.getElementById('center-zero') as HTMLButtonElement).click();
-    expect(sent()).toEqual(['G10 L20 P0 X0 Y-10.01']);
+    expect(sent()).toEqual(['G10 L20 P1 X0 Y-10.01']);
   });
 
   test('[R173] Inside / Outside 2-point mode zeroes and moves only the measured axis', () => {
@@ -298,13 +298,13 @@ describe('[U81] [R173] CenterPanel UI', () => {
     expect(document.getElementById('center-result')!.textContent).toContain('16.00 mm');
 
     (document.getElementById('center-zero') as HTMLButtonElement).click();
-    expect(sent()).toEqual(['G10 L20 P0 X-10']);
+    expect(sent()).toEqual(['G10 L20 P1 X-10']);
 
     // After Set X0, recorded points shifted into the new origin so center is now X = 0
     (document.getElementById('center-go') as HTMLButtonElement).click();
     const okBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent == 'Yes') as HTMLButtonElement;
     okBtn.click();
-    expect(sent()).toEqual(['G10 L20 P0 X-10', 'G90 G0 X0']);
+    expect(sent()).toEqual(['G10 L20 P1 X-10', 'G90 G0 X0']);
   });
 
   test('[R173] recorded points stay independent when DRO work X/WCO changes', () => {
@@ -325,12 +325,12 @@ describe('[U81] [R173] CenterPanel UI', () => {
     // Tip Ø = 4 mm (R = 2 mm)
     (document.getElementById('center-mode-edge-x+') as HTMLButtonElement).click();
     recordAt(10, 5);
-    // Edge X = 10 + 2 = 12.00; Set X0 at curX=10 sends G10 L20 P0 X-2 (so edge becomes X=0)
+    // Edge X = 10 + 2 = 12.00; Set X0 at curX=10 sends G10 L20 P1 X-2 (so edge becomes X=0)
     expect(document.getElementById('center-result')!.textContent).toContain('X 12.00 mm');
     expect(document.getElementById('center-zero')!.textContent).toContain('Set X0');
     expect(document.getElementById('center-go')!.textContent).toContain('Go X Edge');
     (document.getElementById('center-zero') as HTMLButtonElement).click();
-    expect(sent()).toEqual(['G10 L20 P0 X-2']);
+    expect(sent()).toEqual(['G10 L20 P1 X-2']);
 
     // Switch to Edge Y-, clear, touch Y=20 -> Edge Y = 20 - 2 = 18.00
     (document.getElementById('center-clear') as HTMLButtonElement).click();
@@ -341,7 +341,7 @@ describe('[U81] [R173] CenterPanel UI', () => {
     (document.getElementById('center-go') as HTMLButtonElement).click();
     const okBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent == 'Yes') as HTMLButtonElement;
     okBtn.click();
-    expect(sent()).toEqual(['G10 L20 P0 X-2', 'G90 G0 Y18']);
+    expect(sent()).toEqual(['G10 L20 P1 X-2', 'G90 G0 Y18']);
   });
 
   test('[R173] Corner BL mode zeroes X0 Y0 at the corner and Go Corner moves XY', () => {
@@ -353,14 +353,14 @@ describe('[U81] [R173] CenterPanel UI', () => {
     expect(document.getElementById('center-result')!.textContent).toContain('X 10.00');
     expect(document.getElementById('center-result')!.textContent).toContain('Y 20.00');
 
-    // Currently at (18, 18): Set X0 Y0 sends G10 L20 P0 X8 Y-2 so (10, 20) becomes (0, 0)
+    // Currently at (18, 18): Set X0 Y0 sends G10 L20 P1 X8 Y-2 so (10, 20) becomes (0, 0)
     (document.getElementById('center-zero') as HTMLButtonElement).click();
-    expect(sent()).toEqual(['G10 L20 P0 X8 Y-2']);
+    expect(sent()).toEqual(['G10 L20 P1 X8 Y-2']);
 
     (document.getElementById('center-go') as HTMLButtonElement).click();
     const okBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent == 'Yes') as HTMLButtonElement;
     okBtn.click();
-    expect(sent()).toEqual(['G10 L20 P0 X8 Y-2', 'G90 G0 X0 Y0']);
+    expect(sent()).toEqual(['G10 L20 P1 X8 Y-2', 'G90 G0 X0 Y0']);
   });
 
   test('[R173] Angle, Distance (live caliper), and Z Surface touch-off modes work end-to-end', () => {
@@ -388,7 +388,30 @@ describe('[U81] [R173] CenterPanel UI', () => {
       .find(b => b.textContent!.includes('25.4')) as HTMLButtonElement;
     blockBtn.click();
     (document.getElementById('center-zero') as HTMLButtonElement).click();
-    expect(sent()).toEqual(['G10 L20 P0 Z25.4']);
+    expect(sent()).toEqual(['G10 L20 P1 Z25.4']);
+  });
+
+  test('[E232] [R272] [R173] with another work offset active, Set selects G54 before writing it', () => {
+    currentModal.wcs = 'G55';  // e.g. left active by a program from another CAM system
+    try {
+      (document.getElementById('center-cat-inspect') as HTMLButtonElement).click();
+      (document.getElementById('center-mode-z-surface') as HTMLButtonElement).click();
+      const blockBtn = Array.from(document.getElementById('center-z-presets')!.querySelectorAll('button'))
+        .find(b => b.textContent!.includes('25.4')) as HTMLButtonElement;
+      blockBtn.click();
+      (document.getElementById('center-zero') as HTMLButtonElement).click();
+      expect(sent()).toEqual(['G54', 'G10 L20 P1 Z25.4']);
+
+      // corner: one G10 for both axes, after G54
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      (document.getElementById('center-cat-corner') as HTMLButtonElement).click();
+      recordAt(8, 28);
+      recordAt(18, 18);
+      (document.getElementById('center-zero') as HTMLButtonElement).click();
+      expect(sent()).toEqual(['G54', 'G10 L20 P1 X8 Y-2']);
+    } finally {
+      currentModal.wcs = 'G54';
+    }
   });
 
   test('[R173] rejects duplicate touch at same coordinates and allows deleting a bad point', () => {

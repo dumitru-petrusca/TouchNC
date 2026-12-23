@@ -3,13 +3,13 @@ import {button, iconText} from '../button';
 import {Icon} from '../icons';
 import {btnPrimaryClass, css, cssClass, setToggled} from '../commonStyles';
 import {ConfirmDialog} from '../../dialog/confirmdlg';
-import {sendCommandAndGetStatus} from '../../http/http';
-import {currentState} from '../../machine/machine';
+import {currentState, setWorkPosition} from '../../machine/machine';
 import {isMmMode, mmToCurrent, mmToDisplay} from '../../machine/modal';
+import {WORK_OFFSET} from '../../machine/workOffset';
 import {evaluateSetup, Vec3} from '../../cam/camSetup';
 import {ActiveCamSetup, activeCamSetup, onActiveCamSetupChange} from '../../cam/activeCamSetup';
 import {buildProbePlan, describeProbeStep, ProbePlan} from '../../cam/originProbe';
-import {originG10, ProbeResult, solveProbedOrigin} from './setupOriginMath';
+import {originWords, ProbeResult, solveProbedOrigin} from './setupOriginMath';
 import {decimals} from './common';
 import {
   measureActionsRowClass, measureCaptureRowClass, measureClearBtnClass, measureHintClass,
@@ -20,7 +20,8 @@ import {
 /**
  * Measure tab "Setup origin" mode ([U85], [R186], [R187]): walks the operator through probing the
  * features that define the active CAM setup's work origin, solves the origin in machine
- * coordinates and writes that setup's G5x offset after an explicit confirmation.
+ * coordinates and writes it to `G54`, the only work offset TouchNC uses ([R272]), after an explicit
+ * confirmation.
  */
 
 const DUPLICATE_TOL_MM = 0.005;
@@ -58,7 +59,7 @@ export class SetupOriginPanel {
   constructor(private readonly tipDiaMm: () => number, private readonly onChange: () => void = () => undefined) {
     this.recordBtn = button('setup-origin-record', 'Record', 'Record the machine position in the active step', () => this.record(), '', btnPrimaryClass.plus(measureRecordBtnClass));
     this.clearBtn = button('setup-origin-clear', 'Clear', 'Clear the touches of the active step', () => this.clearStep(), '', measureClearBtnClass);
-    this.writeBtn = button('setup-origin-write', iconText(Icon.delete, 'Set G54'), 'Write the measured origin to the setup\'s work offset', () => this.write(), '', measureZeroBtnClass);
+    this.writeBtn = button('setup-origin-write', iconText(Icon.delete, `Set ${WORK_OFFSET}`), `Write the measured origin to ${WORK_OFFSET}`, () => this.write(), '', measureZeroBtnClass);
     this.el.replaceChildren(
         this.headerEl,
         this.stepsEl,
@@ -143,12 +144,12 @@ export class SetupOriginPanel {
     const res = this.result();
     if (!plan || !res?.ok || !res.origin || currentState.name != 'Idle') return;
     const o = res.origin;
-    const text = `Set ${plan.wcs} origin for ${plan.setupName} to machine X${fmt(o[0])} Y${fmt(o[1])} Z${fmt(o[2])}? This overwrites the ${plan.wcs} work offset.`;
+    const text = `Set ${WORK_OFFSET} origin for ${plan.setupName} to machine X${fmt(o[0])} Y${fmt(o[1])} Z${fmt(o[2])}? This overwrites the ${WORK_OFFSET} work offset.`;
     new ConfirmDialog(text, () => {
       // the state may have changed while the dialog was open ([R187])
       if (currentState.name != 'Idle') return;
-      sendCommandAndGetStatus(originG10(plan.wcs, o, machinePos(), fmtGcode));
-    }, {title: `Set ${plan.wcs}`, danger: true});
+      setWorkPosition(originWords(o, machinePos(), fmtGcode));
+    }, {title: `Set ${WORK_OFFSET}`, danger: true});
   }
 
   render() {
@@ -161,15 +162,13 @@ export class SetupOriginPanel {
       this.stepsEl.replaceChildren();
       this.resultEl.replaceChildren();
       this.recordBtn.disabled = this.clearBtn.disabled = this.writeBtn.disabled = true;
-      this.writeBtn.replaceChildren(...iconText(Icon.delete, 'Set G5x'));
       this.onChange();
       return;
     }
     this.headerEl.replaceChildren(
-        element('div', '', soTitleClass, `${plan.setupName} (${plan.wcs}) \u00b7 ${a.model.fileName}`),
+        element('div', '', soTitleClass, `${plan.setupName} \u00b7 ${a.model.fileName}`),
         element('div', 'setup-origin-desc', measureHintClass, `Zero: ${zeroText(a)}`),
     );
-    this.writeBtn.replaceChildren(...iconText(Icon.delete, `Set ${plan.wcs}`));
     if (plan.error) {
       this.stepsEl.replaceChildren(element('div', '', measureWarnClass, plan.error));
       this.resultEl.replaceChildren();

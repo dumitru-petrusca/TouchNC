@@ -28,6 +28,7 @@ import type {CamGenerateRequest, CamGenerateResponse} from './camGenerator';
 import * as engine from './native/nativeCamEngine';
 import {addOperation, emptyPlan, parseToolDimensions, PlanEnvironment, setPlan, setSetup, setStock, updateOperation} from './machiningPlan';
 import {toolTypeFromName} from './camTools';
+import {sanitizeStoredPlan} from './camStorage';
 import {setSetupWithStock} from './testSetupStock';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -149,7 +150,8 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     expect(explicitBuilt.requests[0].operations[0]).toMatchObject({side: 'inside', cutDirection: 'conventional'});
   });
 
-  test('[E120] [R116] [R159] generates one complete program per setup and never concatenates setups', async () => {
+  test('[E120] [R116] [R110] [R159] generates one complete program per setup, each in G54, and never concatenates setups', async () => {
+    // an agent-supplied work offset is ignored: every setup runs in G54 ([D18])
     const s2 = setSetup(emptyPlan(), {name: 'Setup 2', upFaceId: 4, wcs: 'G55'}, env());
     expect(s2.ok).toBe(true);
     if (!s2.ok) return;
@@ -165,7 +167,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     if (!p.ok) return;
 
     const native = jest.spyOn(engine, 'generateNativeRequest');
-    const calls = () => native.mock.calls.map(c => c[0].setup.wcs);
+    const calls = () => native.mock.calls.map(c => c[0].setup.name);
     // Operations of several setups are refused (never one concatenated program)
     const mixed = await generateContourGCode(p.plan, roundedModel, roundedBytes);
     expect(mixed.ok).toBe(false);
@@ -173,17 +175,24 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     expect(mixed.gcode).toBe('');
     expect(calls()).toEqual([]);
 
-    // Setup 2 alone (native TS/WASM engine, [R159]): only its operation, its WCS, one complete
+    // Setup 2 alone (native TS/WASM engine, [R159]): only its operation, in G54, one complete
     // program ending M5/M30, file suffixed
     const res = await generateContourGCode(setupPlan(p.plan, 'Setup 2'), roundedModel, roundedBytes);
     expect(res.ok).toBe(true);
-    expect(calls()).toEqual(['G55']);
+    expect(calls()).toEqual(['Setup 2']);
     expect(res.operations.map(o => o.name)).toEqual(['Op 2']);
     expect(res.fileName).toBe('/Two_setups_Setup_2.nc');
     expect(res.gcode.match(/\(STOCK /g)).toHaveLength(1);
-    expect(res.gcode).toMatch(/^G0 G55 /m);
-    expect(res.gcode).not.toContain('G54');
+    expect(res.gcode).toMatch(/^G0 G54 G17 G21 G40 G90 G94$/m);
+    expect(res.gcode).toMatch(/^G90 G54$/m);  // after the tool change
+    expect(res.gcode).not.toMatch(/\bG5[5-9]\b/);
     expect(res.gcode.trim().split('\n').slice(-2)).toEqual(['M5', 'M30']);
+
+    // Setup 1 posts its own program, in the same G54
+    const res1 = await generateContourGCode(setupPlan(p.plan, 'Setup 1'), roundedModel, roundedBytes);
+    expect(res1.ok).toBe(true);
+    expect(res1.gcode).toMatch(/^G0 G54 G17 G21 G40 G90 G94$/m);
+    expect(res1.gcode).not.toMatch(/\bG5[5-9]\b/);
 
     // Setup 1's non-contiguous ops form ONE request/program
     const built = buildContourRequests(setupPlan(p.plan, 'Setup 1'), roundedModel, roundedBytes);
@@ -196,6 +205,30 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     const one = await generateContourGCode(single.plan, roundedModel, roundedBytes);
     expect(one.ok).toBe(true);
     expect(one.fileName).toBe('/One_setup.nc');
+  });
+
+  test('[E121] [R110] [R116] a legacy plan whose setups carry work offsets G56 and G55 loads, and every setup posts G54', async () => {
+    const s2 = setSetup(emptyPlan(), {name: 'Setup 2', upFaceId: 4}, env());
+    if (!s2.ok) throw new Error(s2.error);
+    const p = setPlan(s2.plan, {name: 'Legacy', operations: [
+      {type: 'contour', name: 'Op 1', setup: 'Setup 1', toolNumber: 1},
+      {type: 'contour', name: 'Op 2', setup: 'Setup 2', toolNumber: 1},
+    ]}, env());
+    if (!p.ok) throw new Error(p.error);
+    // a plan saved before [D18] stored a work offset per setup
+    const raw = JSON.parse(JSON.stringify(p.plan));
+    raw.setups[0].wcs = 'G56';
+    raw.setups[1].wcs = 'G55';
+    const loaded = sanitizeStoredPlan(raw, 'Setup 2', roundedModel);
+    expect(loaded).toBeDefined();
+    expect(loaded!.plan.setups.map(s => s.name)).toEqual(['Setup 1', 'Setup 2']);
+    expect(loaded!.plan.setups.some(s => 'wcs' in s)).toBe(false);
+    for (const name of ['Setup 1', 'Setup 2']) {
+      const res = await generateContourGCode(setupPlan(loaded!.plan, name), roundedModel, roundedBytes);
+      expect(res.ok).toBe(true);
+      expect(res.gcode).toMatch(/^G0 G54 G17 G21 G40 G90 G94$/m);
+      expect(res.gcode).not.toMatch(/\bG5[5-9]\b/);
+    }
   });
 
   test('[R116] [R268] buildContourRequests uses matched global slot number, physical geometry, holder and stickout from boundParams', () => {

@@ -83,6 +83,14 @@
   (`BRepOffset_MakeOffset::SetOffsetOnFace`) would extend non-perpendicular neighbours too, but no
   prebuilt OpenCascade WASM exposes them, so edits whose result would change the faces or edges are
   refused instead of renumbering the model.
+- [D18] One work offset, `G54`, for everything: every CAM setup's program selects `G54` ([R110],
+  [R116]) and every zero TouchNC sets writes `G54` (`G10 L20 P1`, selecting `G54` first when another
+  offset is active, [R272]); no nav bar shows or selects a work offset ([P1], [R20]). Multi-offset
+  (gang) machining is not supported ([X9]).
+  Why: the shop machines one part in one vise and re-zeroes for each setup. With one offset the DRO,
+  the zero and every posted program always agree, so a program can never run against another,
+  stale offset (a wrong-offset plunge). Setups used to take `G54`–`G59` by position and the Manual
+  nav bar had a WCS button.
 
 ## Open questions
 - [Q1] (raised 2026-12-08) Unit-handling inconsistencies when the controller is in inch mode

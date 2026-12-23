@@ -67,7 +67,24 @@ describe('commands', () => {
     document.body.appendChild(btn);
     span.addEventListener('click', e => m.lockAxis(e));
     span.click();
-    expect(sent).toEqual(['G10 L20 P0 X12.5', 'G90 G0 Y-3', '$TLZ']);
+    expect(sent).toEqual(['G10 L20 P1 X12.5', 'G90 G0 Y-3', '$TLZ']);
+  });
+
+  test('[E232] [R272] work zeros write G54, selecting it first while another work offset is active', () => {
+    expect(currentModal.wcs).toBe('G54');
+    m.setWorkPosition('X0 Y-10.01');
+    expect(sent).toEqual(['G10 L20 P1 X0 Y-10.01']);
+    sent.length = 0;
+    for (const wcs of ['G55', 'G56', 'G59'] as const) {
+      currentModal.wcs = wcs;
+      try {
+        m.setAxisPosition('Z', 0);
+        expect(sent).toEqual(['G54', 'G10 L20 P1 Z0']);
+      } finally {
+        currentModal.wcs = 'G54';
+        sent.length = 0;
+      }
+    }
   });
 
   test('pauseGCode / resumeGCode send feed hold and resume', () => {

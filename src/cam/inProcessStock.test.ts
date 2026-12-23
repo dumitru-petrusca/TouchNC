@@ -485,7 +485,7 @@ describe('in-process stock across setups (inProcessStock.ts)', () => {
       }
       const gcode = [
         '(TOOL T2 TYPE=FLAT D=3.000)',
-        'G21 G90 G55',
+        'G21 G90 G54',
         'M3 S12000',
         'G0 Z5',
         'G0 X-5 Y0',

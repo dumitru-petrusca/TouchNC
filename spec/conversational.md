@@ -57,10 +57,10 @@
     read-only (`Set` and `Go` disabled).
   - `Z` (surface touch-off): renders an XZ side view with live `Work Z` and optional gauge-block /
     feeler thickness presets (`0`, `0.10` mm / `0.004"`, `25.4` mm / `1.000"`); `Set Z0` (`Idle`
-    only) sends `G10 L20 P0 Z<offset>` (`Go` disabled).
-  - `Set X0 Y0` / `Set X0` / `Set Y0` / `Set Z0` (`#center-zero`, `Idle` only) sends `G10 L20 P0`
-    for the measured axis/axes in active units ([C1]) without moving the machine and shifts recorded
-    XY points into the new origin.
+    only) sends `G10 L20 P1 Z<offset>` (`Go` disabled).
+  - `Set X0 Y0` / `Set X0` / `Set Y0` / `Set Z0` (`#center-zero`, `Idle` only) sends `G10 L20 P1`
+    for the measured axis/axes in active units ([C1], [R272]) without moving the machine and
+    shifts recorded XY points into the new origin.
   - `Go Center` / `Go X` / `Go Y` / `Go X Edge` / `Go Y Edge` / `Go Corner` (`#center-go`, `Idle`
     only) confirms first (moving at current Z) and sends `G90 G0` for the measured axis/axes ([C1]).
   Timing: queued command (+ `?`).
@@ -71,7 +71,7 @@
   {messagesLog}.
   - [E110] ([R173]): in `ID` mode with `Tip Ø = 4` mm, touches at `(10, 0)`, `(0, 10)`, `(-10, 0)`,
     `(0, -10.02)` → fits center `(0, -0.01)`, `ID Ø = 24.01` mm (`wallRadius = 12.005` mm),
-    `maxError ≈ 0.005` mm; tapping `Set X0 Y0` while at `(0, -10.02)` sends `G10 L20 P0 X0 Y-10.01`.
+    `maxError ≈ 0.005` mm; tapping `Set X0 Y0` while at `(0, -10.02)` sends `G10 L20 P1 X0 Y-10.01`.
 - [R186] [U85] (`Setup` category of [U81]) probes the work origin of the setup active in the `CAM`
   tab (model loaded there; otherwise it says to open the model in `CAM`). It lists numbered steps,
   one per probed feature, from the setup's references ([R182]) and stock-box axes: a planar face
@@ -98,19 +98,19 @@
 - [R187] When every step has its minimum touches, [U85] solves the origin from the measured features
   with the constraint directions of [R182] and shows it in machine coordinates, plus each step's
   deviation from CAD (slope and angle, Ø, fit error or spread; warnings above `0.2°` or
-  `0.05 mm`). `Set G5x` (`#setup-origin-write`, the setup's work offset) asks [M27] and on `Yes`
-  sends `G10 L20 P<n> X Y Z` (`n` = 1 for `G54` … 6 for `G59`; values = current machine position
-  minus the origin, in active units, [C1]); `No` sends nothing.
-  Timing: one queued command (+ `?`).
+  `0.05 mm`). `Set G54` (`#setup-origin-write`) asks [M27] and on `Yes` sends `G10 L20 P1 X Y Z`
+  (values = current machine position minus the origin, in active units, [C1], [R272]); `No` sends
+  nothing.
+  Timing: one queued `G10` (+ `?`), after `G54` when needed ([R272]).
   Order: confirmation → `Idle` checked again → send.
   Overlap: disabled unless the origin is solved and {machineState} is `Idle`; locked while
   {ProgramLocked} ([I1]).
   Failure: a step that cannot be fitted (collinear or duplicate touches) shows why and disables
   `Set`; controller `error:` logs to {messagesLog}.
-  - [E130] ([R187], [M27]): `rounded-cube.step` `Setup 2` (`G55`) with `X0` = face `#7`, `Y0` = face
+  - [E130] ([R187], [M27]): `rounded-cube.step` `Setup 2` with `X0` = face `#7`, `Y0` = face
     `#2`, `Z0` = face `#6`, `Tip Ø = 2`, touches at machine `(99, 55, -25)`, `(102.5, 49, -25)`,
-    `(102.5, 55, -20)` give origin `X100 Y50 Z-20`; at machine `(120, 80, 10)` tapping `Set G55`
-    and `Yes` sends `G10 L20 P2 X20 Y30 Z30`; `No`, or a state other than `Idle`, sends nothing.
+    `(102.5, 55, -20)` give origin `X100 Y50 Z-20`; at machine `(120, 80, 10)` tapping `Set G54`
+    and `Yes` sends `G10 L20 P1 X20 Y30 Z30`; `No`, or a state other than `Idle`, sends nothing.
 - [R67] [U43] generates a 2D point pattern (`Circle`: centre X/Y, diameter, 1–360 holes, start
   angle, span; `Grid`: start X/Y, 1–100 count X/Y, spacing X/Y, angle, zig-zag order) with a shared
   `Clearance Z` (default `5`) and interactive 2D canvas preview. Tapping a point selects it; tapping

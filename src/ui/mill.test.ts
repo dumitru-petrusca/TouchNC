@@ -101,18 +101,19 @@ describe('Mill UI', () => {
       expect(prog.anchor).toBe(prog.content.children[0]);
     });
 
-    test('[P1] [I1] the manual tab: 8-column nav bar without Run, DRO, then the manual page (locked while running)', () => {
+    test('[P1] [I1] the manual tab: 7-column nav bar without Run or work offset selector, DRO, then the manual page (locked while running)', () => {
       const page = new MillUI().manualTab()!;
       // the manual page's milling ops offer the run button's action
       expect(page.primaryAction).toBe(mockManualAction);
       const body = checkLayout(page.content);
       const nav = page.content.children[0] as HTMLElement;
       expect(nav.className).toBe('manualNavRow');
-      expect(nav.children).toHaveLength(8);
-      for (const id of ['tool', 'units', 'wpos-label', 'active-state', 'distance', 'spindle', 'coolant', 'fullscreen']) {
+      expect(nav.children).toHaveLength(7);
+      for (const id of ['tool', 'units', 'active-state', 'distance', 'spindle', 'coolant', 'fullscreen']) {
         expect(nav.querySelector(`#${id}`)).not.toBeNull();
       }
       expect(nav.querySelector('#btn-start')).toBeNull();
+      expect(nav.querySelector('#wpos-label')).toBeNull();
       expect(body.id).toBe('fake-manual');
       const inner = document.createElement('button');
       let clicks = 0;

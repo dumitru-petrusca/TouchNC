@@ -48,7 +48,7 @@ const env = (): PlanEnvironment => ({
 function samplePlan(): MachiningPlan {
   const s = setStock(emptyPlan(model), {shape: 'tube', diameterMm: 40, innerDiameterMm: 20, heightMm: 15}, env());
   if (!s.ok) throw new Error(s.error);
-  const s2 = setSetup(s.plan, {name: 'Setup 2', wcs: 'G55'}, env());
+  const s2 = setSetup(s.plan, {name: 'Setup 2'}, env());
   if (!s2.ok) throw new Error(s2.error);
   let plan = s2.plan;
   for (const args of [

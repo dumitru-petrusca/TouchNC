@@ -208,7 +208,7 @@ describe('CAM agent simulate_operations tool (camSimulate.ts)', () => {
   });
 
   test('[R123] simulates each setup separately (at most 3) and reports failed generations per operation', async () => {
-    const s2 = setSetup(makePlan(), {name: 'Setup 2', upAxis: '-Z', wcs: 'G55'}, env());
+    const s2 = setSetup(makePlan(), {name: 'Setup 2', upAxis: '-Z'}, env());
     if (!s2.ok) throw new Error(s2.error);
     const res = setPlan(s2.plan, {
       name: 'Two setups',

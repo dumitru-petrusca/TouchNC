@@ -295,7 +295,6 @@ function makeRecessedGrooveModel(): StepModel {
 function makeIdentitySetup(model: StepModel): CamGenerateSetupPayload {
   return {
     name: 'Setup 1',
-    wcs: 'G54',
     basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
     originOriented: [0, 0, 0],
     stockShape: 'box',

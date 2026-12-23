@@ -314,7 +314,6 @@ function setupFor(model: StepModel, opts?: Partial<CamSetup> & {stock?: Partial<
   const ev = evaluateSetup(setup, model, stock);
   const payload: CamGenerateSetupPayload = {
     name: setup.name,
-    wcs: setup.wcs,
     basis: ev.basis,
     originOriented: ev.originOriented,
     stockShape: stock.shape,

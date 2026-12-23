@@ -286,7 +286,7 @@
   scroll position, and either previews the selected operation(s)' simulated stock ([R119]) or
   selects the union of their faces and edges in [U63] and frames them. Without operations the list
   is empty.
-  - [E45] ([R108]): after [E44], the `Setup 1 (G54)` tab lists `1 Facing` with `Type Face`,
+  - [E45] ([R108]): after [E44], the `Setup 1` tab lists `1 Facing` with `Type Face`,
     `Tool T1 · Reference endmill` and no `Face #6`, card 2 shows `Tool Missing · 6mm ball 2FL`;
     tapping card 2 selects face `#3` and the list stays where it was scrolled.
   - [E46] ([R108], [R106]): loading another STEP file or tapping `Clear` empties the in-memory plan
@@ -302,7 +302,7 @@
   principal axis, `cylinder` stock if it has a circular cross-section without a through-bore (stock
   axis and Setup 1's up along that axis), else `box` stock (axis and up `+Z`, or `+Y`/`+X` when
   closed circular holes lie only along that axis); auto size with tight margins (`0 mm` sides, top
-  and bottom); Setup 1 rotation `0°`, origin at `centre` of the `stock top`, work offset `G54`. Each
+  and bottom); Setup 1 rotation `0°`, origin at `centre` of the `stock top`. Each
   operation's setup ([R106]) names one of them. Work coordinates are model coordinates in the
   setup's oriented frame, shifted so the origin is `X0 Y0 Z0`.
   - [E47] ([R109]): on `rounded-cube.step` (model `X0..10 Y0..10 Z0..10`) the guess is `box` stock
@@ -329,18 +329,19 @@
   bounding box ([R189]), an edge centre (`back`, `front`, `left`, `right`: the middle of that stock
   side; the agent also accepts aliases such as `back-centre`, `centre-back`, `back-middle`,
   `back-edge`) or `centre` for box stock, and always `centre` for cylinder and tube stock. Z0 is the
-  face plane, else `stock top`, `model top` or `stock bottom`. The work offset follows the setup's
-  position in the plan: Setup 1 `G54`, 2nd `G55` … 6th `G59`; it cannot be chosen, and stored or
-  agent-supplied values are ignored. A 7th setup is refused (`G59` is the last) and removing a setup
-  renumbers the ones after it.
+  face plane, else `stock top`, `model top` or `stock bottom`. A setup has no work offset of its
+  own: every setup's program runs in `G54`, which the operator zeroes again for each setup ([D18]);
+  a stored or agent-supplied `wcs` is ignored. A plan has at most 6 setups; a 7th is refused.
   - [E48] ([R110]): [E47] with face `#4` (bottom, normal `−Z`) up puts face `#4` and the stock top
     at work `Z0`; face `#6`'s centroid is at work `X-2.5 Y0 Z-10`.
   - [E119] ([R110]): [E47] with origin `back` (or `back-centre`) puts face `#6`'s centroid at work
     `X-2.5 Y-5 Z0`; `front` at `X-2.5 Y5 Z0`; `left` at `X2.5 Y0 Z0`; `right` at `X-7.5 Y0 Z0`. The
     origin is described as e.g. `back edge centre`; `back` on cylinder stock returns `{ error }`.
-  - [E121] ([R110]): with three setups `G54`, `G55`, `G56`, removing the 2nd gives the old 3rd
-    `G55`; adding setups up to six gives the 6th `G59`; adding a 7th via `set_setup` (or copying)
-    is refused and changes nothing.
+  - [E121] ([R110]): `set_setup {name: "Setup 2", wcs: "G59"}` adds `Setup 2` with no work offset
+    (`get_setups`, `get_plan`, `get_machine_context` and the context summary name none); with six
+    setups, a 7th via `set_setup` (or copying) is refused with `A plan has at most 6 setups.` and
+    changes nothing; a stored plan whose setups carry `wcs` `G56` and `G55` loads, and both setups'
+    programs start `G0 G54 …` ([R116]).
 - [R179] Free tilt: after up and rotation ([R110]) a setup may turn the part by `tilt.deg` (any
   decimal, `−45°`–`45°`, `0` = none) about its X or Y axis (right-hand rule), as on a sine plate: a
   direction `(x, y, z)` of the untilted frame becomes `(x·cos + z·sin, y, −x·sin + z·cos)` for `Y`
@@ -359,7 +360,7 @@
   at that angle. Orientation reads e.g. `+Z · 90° · tilt Y 10°` (zero rotation and tilt omitted).
   Stored plans without a valid tilt (older plans, out of range) load untilted.
 - [R114] [U69] (`#cam-setup-dialog`, borderless tactile sheet with a single-line `<Setup name>`
-  header and live `<WCS> · <orientation>` pill, [R192], [P10]) edits that setup: segmented pill
+  header and live `<orientation>` pill, [R192], [P10]) edits that setup: segmented pill
   switches for `Z up` (`+Z`…`−Y`), `Rotate Z` (`0°`/`90°`/`180°`/`270°`), and `Tilt` (`X`/`Y`
   segmented switch plus a tactile `Numpad` `°` tile; `0` = none, values outside `±45°` are refused);
   a visual top-down XY origin pad (`#cam-setup-origin-pad`) with 9 clickable corner, edge-midpoint
@@ -394,7 +395,7 @@
     `X2.5 Y5 Z0`; `remove_setup "Setup 1"` while an operation uses it returns `{ error }`.
   - [E123] ([R112], [R180], [R120], [R114]):
     `set_setup {name: "Setup 2", tiltAxis: "Y", tiltDeg: 10}` gives `get_setups` `tiltAxis: "Y"`,
-    `tiltDeg: 10` and the summary `Setup 2 (G55, up +Z · tilt Y 10°, zero at …)`; `tiltDeg: 50` or
+    `tiltDeg: 10` and the summary `Setup 2 (up +Z · tilt Y 10°, zero at …)`; `tiltDeg: 50` or
     `-46` returns `{ error }`; `tiltDeg: -12.5` alone keeps axis `Y`; copying a setup copies the
     tilt; a stored tilt `{axis: "Y", deg: 46}` or a plan without `tilt` loads untilted. In the
     setup editor ([R114]), tapping `Y` then the tilt value and typing `10` shows `10°` (toggled),
@@ -679,12 +680,12 @@
     with `Outline: Toolpath enters the vise jaws in Setup 1`; the same contour with `depthMm: 4`
     generates, and so does the full-depth one without a holding.
 - [R192] [U86] shows one tab per setup in plan order, labelled with its name only (`Setup 2`; from
-  four setups `S2`; the tooltip adds the work offset, `Setup 2 (G55)`; tabs that do not fit scroll
-  sideways), then `Inspect`, always in view; the active setup's tab is selected by default. A setup
-  tab lists that setup's operation cards ([R108]) under a borderless header `#cam-setup-header`
-  showing only its three-button action row (no box, no `G5x` badge, no inline summary text, and no
-  always-visible reference block): `Setup` (`#cam-setup-summary`, whose tooltip carries the full
-  summary — work offset, orientation, origin, holding, [R191]), `Workholding`
+  four setups `S2`, named in its tooltip; no tab names a work offset, [D18]; tabs that do not fit
+  scroll sideways), then `Inspect`, always in view; the active setup's tab is selected by default.
+  A setup tab lists that setup's operation cards ([R108]) under a borderless header
+  `#cam-setup-header` showing only its three-button action row (no box, no badge, no inline summary
+  text, and no always-visible reference block): `Setup` (`#cam-setup-summary`, whose tooltip carries
+  the full summary — name, orientation, origin, holding, [R191]), `Workholding`
   (`#cam-setup-workholding`, [U90]), and `Post` (`#cam-plan-generate`, [R116]). Tapping `Setup`
   opens [U69] (`#cam-setup-dialog`, keeping [U63] in the active setup's work frame) with only the
   orientation and origin editor of [R114] (`#cam-setup-pane`, no stock, workholding,
@@ -694,7 +695,7 @@
   setup the agent creates or edits becomes the active one (the shown sub-tab stays).
   - [E142] ([R192], [R204], [R193], [R194]): on [E47] the tabs are `Setup 1` and `Inspect`, the
     borderless header shows only the `Setup`, `Workholding`, and `Post` buttons (`Setup`'s tooltip
-    reads `Setup 1 (G54) · +Z · centre, stock top · Holding: not set`, tapping `Setup` opens
+    reads `Setup 1 · +Z · centre, stock top · Holding: not set`, tapping `Setup` opens
     `#cam-setup-dialog` with orientation and origin only, no holding or add/remove controls);
     `set_setup {name: "Setup 2", upAxis: "+X"}` adds `Setup 2` (selected; the
     view stays in model coordinates under `Inspect`); tapping its tab draws the model with model
@@ -726,8 +727,7 @@
 - [R205] `Simulate`, `Verify` and `Generate G-code` act on the selected setup only ([R116], [R146],
   [R158]); switching to another setup tab or `Inspect` ends a stock preview ([R119]).
 - [R194] Setups are created and removed by the CAM agent (`set_setup` / `remove_setup`, [R112],
-  [R196]); the setup dialog ([R114]) has no `Add setup` or `Remove` controls, and work offsets
-  follow tab order ([R110]).
+  [R196]); the setup dialog ([R114]) has no `Add setup` or `Remove` controls.
 - [R195] [U87] `Stock` (`#step-stock`) on the [U63] toolbar (disabled without a model) opens
   `#cam-stock-dialog` with the workpiece `Material` selector (`#cam-stock-material`, bound to
   `plan.material`, [R271]) and the shared stock controls of [R114] (`Size`, shape, `Auto` or fixed
@@ -758,12 +758,13 @@
 - [R197] Plans saved with per-setup stock load with Setup 1's stock converted to the shared stock:
   shape, mode, margins and sizes kept with its up axis as the stock axis (length and width swap at
   `90°`/`270°`), or, when Setup 1 is tilted or face-up, auto stock with its margins along the model
-  axis nearest its up direction. Other setups' stock settings are dropped; operations, origins,
-  references and work offsets are kept; an old free-text plan `stock` becomes the stock note.
+  axis nearest its up direction. Other setups' stock settings are dropped; operations, origins and
+  references are kept (a stored work offset is ignored, [R110]); an old free-text plan `stock`
+  becomes the stock note.
   - [E133] ([R197]): an old plan with Setup 1 (`+Z`, `90°`, fixed box `30 × 20 × 15`, margins side
     `1`, top `2`) and Setup 2 (`−Z`, cylinder) loads with stock fixed box along `+Z`, length `20`,
     width `30`, height `15`, margins kept; Setup 1 still sees `30 × 20 × 15`, Setup 2 the same stock
-    turned over (`20 × 30 × 15`); both operations and Setup 2's `back-right` origin and `G55` are
+    turned over (`20 × 30 × 15`); both operations and Setup 2's `back-right` origin are
     kept. A face-`#4`-up Setup 1 gives auto box stock along `−Z` with its margins; a tilted one auto
     stock with its shape.
 - [R199] Otherwise: invalid `set_stock` values, `innerDiameterMm >= diameterMm`, and a stock that

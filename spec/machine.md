@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | [U8] | Navigation menu | `#dropdownmenu-content` | [R31], [R32] |
 | [U9] | Units toggle | `#units` | [R20] |
-| [U10] | WCS selector | `#wpos-label` | [R20] |
+| [U10] | (removed 2026-12-23: replaced by [D18]) |  |  |
 | [U11] | Distance toggle | `#distance` | [R20] |
 | [U12] | State badge / Unlock | `#active-state` | [R17], [R29], [R33] |
 | [U13] | Spindle toggle | `#spindle` | [R30] |
@@ -49,9 +49,9 @@
 - [R20] Tapping [U9] sends `G21` (`mm`) or `G20` (`in`) followed by `$G` when not {ProgramLocked};
   while {ProgramLocked}, [U9] remains enabled and switches **UI display units only** (updating DRO
   and feed-rate formatting with zero commands sent to FluidNC, and syncing back to controller modal
-  units when {ProgramLocked} clears). Tapping [U10] cycles WCS `G54` → `G55` → `G56` → `G57` → `G58`
-  → `G59` → `G54`; tapping [U11] toggles `G90` (`ABS`) and `G91` (`INC`) ([C1]). [U10] and [U11] are
-  disabled while {RunningOrHeld} and locked while {ProgramLocked} ([I1]).
+  units when {ProgramLocked} clears). Tapping [U11] toggles `G90` (`ABS`) and `G91` (`INC`)
+  ([C1]); [U11] is disabled while {RunningOrHeld} and locked while {ProgramLocked} ([I1]). No nav
+  bar shows or selects the work offset: TouchNC uses only `G54` ([D18], [R272]).
   Timing: single queued command (+ `?`, plus `$G` for units).
   Order: UI updates when the controller reports the new modal state.
   Overlap: queued FIFO ([R8]).
@@ -80,13 +80,24 @@
   tapping [U19] (or anywhere on its axis card outside the MPG lock button) opens the 4-column float
   numpad pre-loaded with the axis's current work position (axis badge in the compact display bar,
   uniform action row [U20]: `Zero`, `1/2`, `Go to 0`, `C`, and bottom row `=`, `Go`, `Set`, red
-  `Cancel` on the right); `Zero` sends `G10 L20 P0 <AXIS>0`, `1/2` sends
-  `G10 L20 P0 <AXIS><wpos/2>` in current units, and `Go to 0` sends `G90 G0 <AXIS>0`, each closing
-  the dialog; `Set` sends `G10 L20 P0 <axis><v>` and `Go` sends `G90 G0 <axis><v>`.
+  `Cancel` on the right); `Zero` sends `G10 L20 P1 <AXIS>0`, `1/2` sends
+  `G10 L20 P1 <AXIS><wpos/2>` in current units, and `Go to 0` sends `G90 G0 <AXIS>0`, each closing
+  the dialog; `Set` sends `G10 L20 P1 <axis><v>` ([R272]) and `Go` sends `G90 G0 <axis><v>`.
   Timing: queued command (+ `?`).
   Order: FIFO via [R8].
   Overlap: disabled during {RunningOrHeld}.
   Failure: controller `error:` is logged to {messagesLog}.
+- [R272] Every work zero TouchNC sets writes `G54`, the only work offset it uses ([D18]): DRO
+  `Zero`, `1/2` and `Set` ([R22]), tool touch-off ([R64]), Measure `Set` ([R173]) and setup origin
+  `Set G54` ([R187]) send `G10 L20 P1 <axis words>`, preceded by `G54` while {modal} reports another
+  work offset (`G55`–`G59`), so the DRO, the zero and CAM programs ([R116]) all use `G54`.
+  Timing: queued commands (+ `?` after each).
+  Order: `G54` (only when needed) before `G10 L20 P1`, FIFO via [R8].
+  Overlap: as the action that sets the zero ([R22], [R64], [R173], [R187]).
+  Failure: controller `error:` is logged to {messagesLog}.
+  - [E232] ([R272]): with `[GC:G0 G55 …]` reported, DRO `Zero` on X sends `G54` then
+    `G10 L20 P1 X0`, and Measure `Set Z0` with the `25.4` mm block sends `G54` then
+    `G10 L20 P1 Z25.4`; with `G54` reported, each sends only its `G10 L20 P1 …` line.
 - [R23] Each axis card's [U21] button — and the Tools strip's `#lock-z` button ([R21]) — toggles its
   MPG handwheel lock via `$TL<AXIS>` ([C2]). When `/axes/<axis>/mpg/a_pin` is not configured in
   {machineConfig}, the button stays hidden and disabled. Otherwise it is shown as a borderless
@@ -216,7 +227,7 @@
   `.`, `+`/`-`/`*`/`/`, `=`, `Enter`, `Backspace`/`Delete`, `c`, `g`, `q` and `Escape`, blocking
   keys from reaching jog controls ([I8]).
   - [E13] ([R38]): DRO numpad open on `#wpos-x`, user types `12.5` and presses `Enter` → commits
-    `Set`, sending `G10 L20 P0 X12.5` and closing the numpad.
+    `Set`, sending `G10 L20 P1 X12.5` and closing the numpad.
 - [R39] Otherwise: pressing `Set` or `Go` when the display is `Error` keeps the numpad open and
   invokes no callback; `Cancel`, `Close`, `Escape` or `q` closes with no change.
 
@@ -230,6 +241,6 @@ Start: TouchNC is connected to a Mill in `Alarm` with no safety pins active.
 | 1 | Taps `#active-state` (or `#btn-start` on `Program`) | Sends `$X` (with reset fallback if critical), state transitions to `Idle` | [R29], [R31] |
 | 2 | Opens Menu → `Homing` | Sends `$H`, state shows `Home` then `Idle`, DRO updates machine positions | [R17], [R18], [R28] |
 | 3 | Selects `Rate 2 (25%)` and holds `ArrowLeft` | Sends continuous `$J=G91 ... X+1000`; on release sends `0x85` | [R24], [R25], [R26] |
-| 4 | Taps `#wpos-x`, then `#zero-x` (`Zero`) | Opens axis dialog, sends `G10 L20 P0 X0` and closes; `#wpos-x` reads `0.00` | [R21], [R22], [R38] |
+| 4 | Taps `#wpos-x`, then `#zero-x` (`Zero`) | Opens axis dialog, sends `G10 L20 P1 X0` and closes; `#wpos-x` reads `0.00` | [R21], [R22], [R272], [R38] |
 
 End: the mill is homed, stationary in `Idle`, and work X is zeroed.

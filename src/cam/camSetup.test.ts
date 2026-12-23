@@ -38,7 +38,7 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
     expect(plan.setups).toHaveLength(1);
     const s1 = plan.setups[0];
     expect(s1.name).toBe('Setup 1');
-    expect(s1.wcs).toBe('G54');
+    expect('wcs' in s1).toBe(false);  // every setup uses G54 ([D18])
     expect(s1.up).toEqual({kind: 'axis', axis: '+Z'});
     expect(plan.stock).toEqual(defaultStock());
     expect(s1.originXY).toBe('centre');
@@ -267,7 +267,7 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
     let plan = emptyPlan();
 
     // Add Setup 2 with upFaceId 4
-    const s2 = setSetup(plan, {name: 'Setup 2', upFaceId: 4, wcs: 'G55'}, env());
+    const s2 = setSetup(plan, {name: 'Setup 2', upFaceId: 4}, env());
     expect(s2.ok).toBe(true);
     if (!s2.ok) return;
     plan = s2.plan;
@@ -330,46 +330,46 @@ describe('CAM setups and work coordinates (camSetup.ts / machiningPlan.ts)', () 
   });
 });
 
-describe('work offsets by setup position', () => {
-  test('[E121] [R110] [R112] work offsets follow setup order, a 7th setup is refused, removal renumbers', () => {
+describe('one work offset (G54) for every setup ([D18])', () => {
+  test('[E121] [R110] [R112] setups carry no work offset (an agent-supplied wcs is ignored); a 7th setup is refused', () => {
     let plan = emptyPlan(roundedModel);
-    expect(plan.setups.map(s => s.wcs)).toEqual(['G54']);
 
-    // an agent-supplied wcs is ignored: Setup 2 is G55
+    // an agent-supplied wcs is ignored: the setup has none, and the agent sees none
     const s2 = setSetup(plan, {name: 'Setup 2', wcs: 'G59'}, env());
     expect(s2.ok).toBe(true);
     if (!s2.ok) return;
-    expect(s2.setup!.wcs).toBe('G55');
+    expect('wcs' in s2.setup!).toBe(false);
     plan = s2.plan;
-    const s3 = setSetup(plan, {name: 'Setup 3'}, env());
+    const s3 = setSetup(plan, {name: 'Setup 3', wcs: 'G56', rotationDeg: 90}, env());
     if (!s3.ok) throw new Error(s3.error);
     plan = s3.plan;
-    expect(plan.setups.map(s => s.wcs)).toEqual(['G54', 'G55', 'G56']);
+    expect(plan.setups.map(s => s.name)).toEqual(['Setup 1', 'Setup 2', 'Setup 3']);
+    expect(plan.setups.some(s => 'wcs' in s)).toBe(false);
+    expect(plan.setups.map(s => setupForAgent(s, roundedModel, plan.stock)).some(s => 'wcs' in s)).toBe(false);
+    expect(planForAgent(plan, roundedModel).setups.some(s => 'wcs' in s)).toBe(false);
 
-    // updating Setup 3 with a wcs keeps G56
-    const u3 = setSetup(plan, {name: 'Setup 3', wcs: 'G54', rotationDeg: 90}, env());
-    if (!u3.ok) throw new Error(u3.error);
-    expect(u3.plan.setups[2].wcs).toBe('G56');
-
-    // removing the 2nd renumbers the old 3rd to G55
+    // removing a setup leaves the others as they were
     const rem = removeSetup(plan, {name: 'Setup 2'});
     if (!rem.ok) throw new Error(rem.error);
-    expect(rem.plan.setups.map(s => `${s.name} ${s.wcs}`)).toEqual(['Setup 1 G54', 'Setup 3 G55']);
+    expect(rem.plan.setups).toEqual([plan.setups[0], plan.setups[2]]);
+    plan = rem.plan;
 
-    // up to six setups, the 6th is G59
-    for (let i = 0; i < 3; i++) {
+    // up to six setups
+    for (let i = 0; i < 4; i++) {
       const add = addSetupCopy(plan, 'Setup 1');
       if (!add.ok) throw new Error(add.error);
       plan = add.plan;
     }
-    expect(plan.setups.map(s => s.wcs)).toEqual(['G54', 'G55', 'G56', 'G57', 'G58', 'G59']);
+    expect(plan.setups).toHaveLength(6);
+    expect(JSON.stringify(plan)).not.toMatch(/G5[4-9]/);  // nothing names a work offset
 
     // a 7th is refused by both paths and nothing changes
     const add7 = addSetupCopy(plan, 'Setup 1');
     expect(add7.ok).toBe(false);
-    if (!add7.ok) expect(add7.error).toContain('G59 is the last');
-    const set7 = setSetup(plan, {name: 'Setup 7'}, env());
+    if (!add7.ok) expect(add7.error).toBe('A plan has at most 6 setups.');
+    const set7 = setSetup(plan, {name: 'Another setup'}, env());
     expect(set7.ok).toBe(false);
+    if (!set7.ok) expect(set7.error).toBe('A plan has at most 6 setups.');
     expect(plan.setups).toHaveLength(6);
   });
 });

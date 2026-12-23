@@ -3,7 +3,7 @@ import {
   CamSetup, CamStock, isRoundStock, MAX_TILT_DEG, ORIGIN_XY_OPTIONS, ORIGIN_Z_OPTIONS, OriginXY, OriginZ,
   ROTATION_DEGS, RotationDeg, SetupTilt, STOCK_MODES, STOCK_SHAPES, StockMode, StockShape, TILT_AXES, TiltAxis,
   UP_AXES, UpAxis,
-  MAX_SETUPS, wcsForIndex, evaluateSetup, computeBasis, axisVector, stockFromLegacySetupStock, Vec3,
+  MAX_SETUPS, evaluateSetup, computeBasis, axisVector, stockFromLegacySetupStock, Vec3,
 } from './camSetup';
 import {sanitizeStoredRefs} from './originRefs';
 import {holdingError, sanitizeStoredHolding} from './camHolding';
@@ -134,9 +134,7 @@ function sanitizeSetup(raw: unknown, model: StepModel): CamSetup | undefined {
   const r = raw as Record<string, unknown>;
   const name = typeof r.name == 'string' ? r.name.trim().slice(0, 60) : '';
   if (!name) return undefined;
-
-  // the stored work offset is ignored; restorePlan assigns it from the setup's position ([R110])
-  const wcs = wcsForIndex(0);
+  // a stored work offset (`wcs`, plans saved before [D18]) is ignored: every setup uses G54 ([R110])
 
   let up: CamSetup['up'] = {kind: 'axis', axis: '+Z'};
   if (r.up && typeof r.up == 'object') {
@@ -168,7 +166,7 @@ function sanitizeSetup(raw: unknown, model: StepModel): CamSetup | undefined {
   const originZ: OriginZ = typeof r.originZ == 'string' && (ORIGIN_Z_OPTIONS as readonly string[]).includes(r.originZ)
       ? r.originZ as OriginZ : 'stock-top';
 
-  return {name, wcs, up, rotationDeg, ...(tilt ? {tilt} : {}), originXY, originZ};
+  return {name, up, rotationDeg, ...(tilt ? {tilt} : {}), originXY, originZ};
 }
 
 function sanitizeTool(raw: unknown): PlanTool | undefined {
@@ -308,7 +306,7 @@ export function sanitizeStoredPlan(
     const clean = sanitizeSetup(s, model);
     if (clean && !seenNames.has(clean.name) && setups.length < MAX_SETUPS) {
       seenNames.add(clean.name);
-      setups.push({...clean, wcs: wcsForIndex(setups.length)});
+      setups.push(clean);
       rawSetups.push(s as Record<string, unknown>);
     }
   }

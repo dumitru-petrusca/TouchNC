@@ -7,6 +7,7 @@ import type {Vec3} from '../camSetup';
 import type {NativeVerifyMeta} from './nativeVerifyTypes';
 import type {NativeIpw} from './nativeIpw';
 import {formatHolderComment} from '../../machine/toolHolders';
+import {WORK_OFFSET} from '../../machine/workOffset';
 
 export {loadManifold};
 
@@ -1144,12 +1145,11 @@ export function assembleNativeProgram(
   const toolByNum = new Map(tools.map(t => [t.number, t]));
   const stockTop = setup.workStockBounds.max[2];
   const toolChangeZ = stockTop + 25.0;
-  const rawWcs = String(setup.wcs || 'G54').trim().toUpperCase();
-  const wcs = /^G5[4-9]$/.test(rawWcs) ? rawWcs : 'G54';
 
   const out: string[] = [
     stockComment(setup),
-    `G0 ${wcs} G17 G21 G40 G90 G94`,
+    // every setup's program runs in G54, the only work offset TouchNC uses ([R116], [D18])
+    `G0 ${WORK_OFFSET} G17 G21 G40 G90 G94`,
   ];
 
   let currentTool: number | null = null;
@@ -1171,7 +1171,7 @@ export function assembleNativeProgram(
       out.push('M9');
       out.push('M5');
       out.push(`T${op.toolNumber} M6`);
-      out.push(`G90 ${wcs}`);
+      out.push(`G90 ${WORK_OFFSET}`);
       spindleOn = false;
       currentRpm = null;
       posZ = toolChangeZ;

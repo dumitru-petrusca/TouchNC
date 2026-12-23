@@ -33,7 +33,7 @@ const env = (): PlanEnvironment => ({
 });
 
 describe('CAM plan sanitization and session persistence (camStorage.ts)', () => {
-  test('[E58] [E121] [R120] fingerprints STEP bytes and sanitizes stored plans with setups, stock and operations', () => {
+  test('[E58] [E121] [R120] [R110] fingerprints STEP bytes and sanitizes stored plans with setups, stock and operations', () => {
     const fp1 = stepFingerprint(ROUNDED_BYTES);
     const fp2 = stepFingerprint(new Uint8Array(ROUNDED_BYTES));
     expect(fp1).toBe(fp2);
@@ -45,7 +45,7 @@ describe('CAM plan sanitization and session persistence (camStorage.ts)', () => 
     const s1 = setStock(emptyPlan(roundedModel), {shape: 'tube', diameterMm: 40, innerDiameterMm: 20, heightMm: 15}, env());
     expect(s1.ok).toBe(true);
     if (!s1.ok) return;
-    const s2 = setSetup(s1.plan, {name: 'Setup 2', upFaceId: 4, wcs: 'G55'}, env());
+    const s2 = setSetup(s1.plan, {name: 'Setup 2', upFaceId: 4}, env());
     expect(s2.ok).toBe(true);
     if (!s2.ok) return;
     const op = addOperation(s2.plan, {
@@ -60,15 +60,17 @@ describe('CAM plan sanitization and session persistence (camStorage.ts)', () => 
     expect(restored!.activeSetupName).toBe('Setup 2');
     expect(restored!.plan.setups).toHaveLength(2);
     expect(restored!.plan.stock).toMatchObject({shape: 'tube', axis: '+Z', diameterMm: 40, innerDiameterMm: 20, heightMm: 15});
-    expect(restored!.plan.setups[1]).toMatchObject({wcs: 'G55', up: {kind: 'face', faceId: 4}});
+    expect(restored!.plan.setups[1]).toMatchObject({up: {kind: 'face', faceId: 4}});
+    expect(restored!.plan.setups.some(s => 'wcs' in s)).toBe(false);  // every setup uses G54 ([D18])
 
-    // [E121] stored work offsets are ignored and reassigned by position; at most six setups load
+    // [E121] a stored work offset (`wcs`, plans saved before [D18]) is ignored; at most six setups load
     const raw = JSON.parse(JSON.stringify(op.plan));
     raw.setups[0].wcs = 'G58';
-    raw.setups[1].wcs = 'G54';
+    raw.setups[1].wcs = 'G56';
     for (let n = 3; n <= 8; n++) raw.setups.push({...raw.setups[0], name: `Setup ${n}`});
-    const renumbered = sanitizeStoredPlan(raw, 'Setup 1', roundedModel)!;
-    expect(renumbered.plan.setups.map(s => s.wcs)).toEqual(['G54', 'G55', 'G56', 'G57', 'G58', 'G59']);
+    const legacy = sanitizeStoredPlan(raw, 'Setup 1', roundedModel)!;
+    expect(legacy.plan.setups.map(s => s.name)).toEqual(['Setup 1', 'Setup 2', 'Setup 3', 'Setup 4', 'Setup 5', 'Setup 6']);
+    expect(legacy.plan.setups.some(s => 'wcs' in s)).toBe(false);
     expect(restored!.plan.operations).toHaveLength(1);
     expect(restored!.plan.operations[0]).toMatchObject({
       name: 'Outer contour', type: 'contour', faceIds: [6], edgeIds: [1, 2], side: 'outside', depthMm: 10,
@@ -138,11 +140,11 @@ describe('CAM plan sanitization and session persistence (camStorage.ts)', () => 
     expect(two.plan.stock).toEqual({shape: 'box', mode: 'fixed', axis: '+Z', lengthMm: 20, widthMm: 30, heightMm: 15,
       marginSideMm: 1, marginTopMm: 2, marginBottomMm: 0});
     expect(two.plan.stockNote).toBe('6061 saw-cut bar');
-    expect(two.plan.setups.map(s => [s.name, s.wcs, s.originXY, s.up])).toEqual([
-      ['Setup 1', 'G54', 'front-left', {kind: 'axis', axis: '+Z'}],
-      ['Setup 2', 'G55', 'back-right', {kind: 'axis', axis: '-Z'}],
+    expect(two.plan.setups.map(s => [s.name, s.originXY, s.up])).toEqual([
+      ['Setup 1', 'front-left', {kind: 'axis', axis: '+Z'}],
+      ['Setup 2', 'back-right', {kind: 'axis', axis: '-Z'}],
     ]);
-    expect(two.plan.setups.some(s => 'stock' in s)).toBe(false);
+    expect(two.plan.setups.some(s => 'stock' in s || 'wcs' in s)).toBe(false);
     expect(two.plan.operations.map(o => o.setup)).toEqual(['Setup 1', 'Setup 2']);
     expect(two.activeSetupName).toBe('Setup 2');
     // Setup 1 sees the same stock as before: 30 x 20 x 15 in its rotated frame

@@ -730,8 +730,8 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(document.getElementById('cam-setup-remove')).toBeNull();
     closeSetupEditor();
 
-    // [E121] [R110] [R194] work offsets follow tab order via agent set_setup / remove_setup;
-    // from four setups the tab labels are compact and removal renumbers offsets
+    // [E121] [R110] [R194] [R192] the agent's set_setup / remove_setup add and remove tabs; from four
+    // setups the tab labels are compact; no tab names a work offset (every setup uses G54, [D18])
     const askSetups = async (steps: any[]) => {
       const savedFetch = globalThis.fetch;
       let n = 0;
@@ -750,10 +750,11 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     };
     await askSetups([2, 3, 4, 5, 6].map(i => ({type: 'function_call', id: `add${i}`, name: 'set_setup', arguments: {name: `Setup ${i}`, upAxis: '+Z'}})));
     expect(setupTabLabels()).toEqual(['S1', 'S2', 'S3', 'S4', 'S5', 'S6']);
-    expect(document.getElementById('cam-tab-setup-3')!.title).toContain('Setup 3 (G56)');
+    expect(document.getElementById('cam-tab-setup-3')!.title).toBe('Setup 3: its operations, orientation and origin');
     await askSetups([{type: 'function_call', id: 'rem3', name: 'remove_setup', arguments: {name: 'Setup 3'}}]);
     expect([...document.querySelectorAll<HTMLButtonElement>('#cam-sub-tabs [data-setup]')].map(b => b.title.split(':')[0])).toEqual(
-        ['Setup 1 (G54)', 'Setup 2 (G55)', 'Setup 4 (G56)', 'Setup 5 (G57)', 'Setup 6 (G58)']);  // the tooltip keeps the renumbered offset
+        ['Setup 1', 'Setup 2', 'Setup 4', 'Setup 5', 'Setup 6']);
+    expect(document.getElementById('cam-sub-tabs')!.outerHTML).not.toMatch(/G5[4-9]/);
   });
 
   test('[E142] [R192] [R204] [R193] [R194] [U86] [U66] a tab per setup then Inspect; agent setups add and remove tabs; the header expands; the dock is on every tab; each tab draws its work frame', async () => {
@@ -779,7 +780,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(summary.closest('#cam-setup-header')).not.toBeNull();
     expect(summary.textContent).toBe('Setup');
     expect(genBtn.textContent).toBe('Post');
-    expect(summary.title).toContain('+Z \u00b7 centre, stock top \u00b7 Holding: not set');
+    expect(summary.title).toBe('Setup 1 \u00b7 +Z \u00b7 centre, stock top \u00b7 Holding: not set');  // no work offset ([D18])
     expect(summary.parentElement).toBe(genBtn.parentElement);
     expect(document.getElementById('cam-setup-dialog')).toBeNull();
     summary.click();
@@ -787,7 +788,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(setupDlg).not.toBeNull();
     expect(setupDlg.querySelector('.titleRow')).toBeNull();
     expect(document.getElementById('cam-setup-title')!.textContent).toBe('Setup 1');
-    expect(document.getElementById('cam-setup-badge')!.textContent).toBe('G54 \u00b7 +Z');
+    expect(document.getElementById('cam-setup-badge')!.textContent).toBe('+Z');  // the orientation only, no work offset
     expect(setupDlg.querySelector('input[type="number"]')).toBeNull();
     const editor = document.getElementById('cam-setup-pane')!;
     expect(editor.closest('#cam-setup-dialog')).toBe(setupDlg);
@@ -1456,7 +1457,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
 
     const genMock = jest.fn(async (req: any): Promise<any> => ({
       ok: true,
-      gcode: `(STOCK L=10.000 W=10.000 H=10.000)\nG0 ${req.setup.wcs} G17 G21 G40 G90 G94\nM9\nM5\nM30\n`,
+      gcode: '(STOCK L=10.000 W=10.000 H=10.000)\nG0 G54 G17 G21 G40 G90 G94\nM9\nM5\nM30\n',
       operations: req.operations.map((o: any) => ({id: o.id, name: o.name, status: 'ok', moves: 12})),
       seconds: 0.4,
     }));
@@ -1467,7 +1468,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     globalThis.fetch = jest.fn(async (): Promise<any> => {
       calls++;
       const steps = calls == 1
-          ? [{type: 'function_call', id: 's1', name: 'set_setup', arguments: {name: 'Setup 2', upFaceId: 4, wcs: 'G55'}}]
+          ? [{type: 'function_call', id: 's1', name: 'set_setup', arguments: {name: 'Setup 2', upFaceId: 4}}]
           : calls == 2
               ? [{type: 'function_call', id: 's2', name: 'set_plan', arguments: {
                 name: 'Body',
@@ -1514,11 +1515,12 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
 
       expect(genMock).toHaveBeenCalledTimes(1);
       const req = (genMock.mock.calls as any[][])[0][0];
-      expect(req.setup).toMatchObject({name: 'Setup 2', wcs: 'G55'});
+      expect(req.setup).toMatchObject({name: 'Setup 2'});
+      expect('wcs' in req.setup).toBe(false);  // every setup posts G54 ([R116], [D18])
       expect(req.operations.map((o: any) => o.name)).toEqual(['Flip pocket']);
       expect(req.tools.map((t: any) => t.number)).toEqual([2]);
       expect(selectTabMock).toHaveBeenCalledWith(TAB_PROGRAM);
-      expect(loadGeneratedGCode).toHaveBeenCalledWith('/Body_Setup_2.nc', expect.stringContaining('G0 G55'), true);
+      expect(loadGeneratedGCode).toHaveBeenCalledWith('/Body_Setup_2.nc', expect.stringContaining('G0 G54'), true);
       expect(document.getElementById('cam-plan-status')!.textContent).toContain('for Setup 2');
 
       // Setup 1 tab -> its own program and file
@@ -2563,7 +2565,7 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
     });
     mockEngine.generate = jest.fn(async (req: any): Promise<any> => ({
       ok: true,
-      gcode: `(STOCK L=10.000 W=10.000 H=10.000)\nG0 ${req.setup.wcs} G17 G21 G40 G90 G94\nM9\nM5\nM30\n`,
+      gcode: '(STOCK L=10.000 W=10.000 H=10.000)\nG0 G54 G17 G21 G40 G90 G94\nM9\nM5\nM30\n',
       operations: req.operations.map((o: any) => ({id: o.id, name: o.name, status: 'ok', moves: 8})),
       seconds: 0.2,
     }));
@@ -2573,7 +2575,7 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
     globalThis.fetch = jest.fn(async (): Promise<any> => {
       calls++;
       const steps = calls == 1
-          ? [{type: 'function_call', id: 's1', name: 'set_setup', arguments: {name: 'Setup 2', upFaceId: 4, wcs: 'G55'}}]
+          ? [{type: 'function_call', id: 's1', name: 'set_setup', arguments: {name: 'Setup 2', upFaceId: 4}}]
           : calls == 2
               ? [{type: 'function_call', id: 's2', name: 'set_plan', arguments: {
                 name: 'Body',
@@ -2606,7 +2608,7 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
 
       expect(selectTabMock).toHaveBeenCalledWith(TAB_PROGRAM);
       expect(loadGeneratedGCode).toHaveBeenCalledWith(
-          '/Body_Setup_2.nc', expect.stringContaining('G0 G55'), true, startStockBox);
+          '/Body_Setup_2.nc', expect.stringContaining('G0 G54'), true, startStockBox);
     } finally {
       startSpy.mockRestore();
       globalThis.fetch = origFetch;

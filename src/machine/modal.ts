@@ -133,16 +133,3 @@ export function toggleSpindleState() {
 export function toggleCoolantState() {
   sendCommand(currentModal.mist == 'M7' || currentModal.flood == 'M8' ? 'M9' : 'M7')
 }
-
-function rotateCoordinateSystem(): string {
-  if (currentModal.wcs == 'G54') return 'G55';
-  if (currentModal.wcs == 'G55') return 'G56';
-  if (currentModal.wcs == 'G56') return 'G57';
-  if (currentModal.wcs == 'G57') return 'G58';
-  if (currentModal.wcs == 'G58') return 'G59';
-  return 'G54';
-}
-
-export function toggleCoordinateSystem() {
-  sendCommand(rotateCoordinateSystem())
-}

@@ -75,7 +75,6 @@ export interface ProbeRow {
 
 export interface ProbePlan {
   setupName: string
-  wcs: string
   steps: ProbeStep[]
   groups: ProbeGroup[]
   rows: ProbeRow[]
@@ -231,7 +230,7 @@ function circleSuggestions(center: Vec3, axis: Vec3, r: number, h: number, arcPo
 export function buildProbePlan(setup: CamSetup, model: StepModel, stock: CamStock): ProbePlan {
   const ev = evaluateSetup(setup, model, stock);
   const empty = (error: string): ProbePlan => ({
-    setupName: setup.name, wcs: setup.wcs, steps: [], groups: [], rows: [], error,
+    setupName: setup.name, steps: [], groups: [], rows: [], error,
     modelMin: ev.workModelBounds.min, modelMax: ev.workModelBounds.max, key: `error:${error}`,
   });
   if (ev.originRefError) return empty(ev.originRefError);
@@ -441,9 +440,9 @@ export function buildProbePlan(setup: CamSetup, model: StepModel, stock: CamStoc
 
   const rows: ProbeRow[] = solvedRows.map(r => ({axis: r.axis, normal: r.normal, group: rowGroup.get(r.axis)!}));
   const r6 = (n: number) => Math.round(n * 1e6) / 1e6;
-  const key = JSON.stringify([setup.name, setup.wcs, steps.map(s => [s.key, s.kind == 'plane' ? s.normal.map(r6) : s.axis.map(r6)]),
+  const key = JSON.stringify([setup.name, steps.map(s => [s.key, s.kind == 'plane' ? s.normal.map(r6) : s.axis.map(r6)]),
     rows.map(r => [r.axis, r.group, r.normal.map(r6)])]);
-  return {setupName: setup.name, wcs: setup.wcs, steps, groups, rows, modelMin: mb.min, modelMax: mb.max, key};
+  return {setupName: setup.name, steps, groups, rows, modelMin: mb.min, modelMax: mb.max, key};
 }
 
 /** `Face #2: 1 touch`, `Face #6: 3 touches (tilted 10.00°)`, `Ø10.00 arc (face #3): 4 touches (OD)`. */

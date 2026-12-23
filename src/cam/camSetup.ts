@@ -6,32 +6,17 @@ import {cloneHolding, SetupHolding} from './camHolding';
 import {lostOriginError} from './planRefs';
 
 /**
- * CAM setups and work coordinate systems ([R109]-[R114]).
+ * CAM setups and their work coordinates ([R109]-[R114]); every setup's program uses `G54` ([D18]).
  * Pure geometry: computes the oriented right-handed frame, auto or fixed box/cylinder stock,
  * work origin (X0 Y0 Z0), and model <-> work coordinate transforms.
  */
 
 export type Vec3 = [number, number, number];
 
-export const WCS_OPTIONS = ['G54', 'G55', 'G56', 'G57', 'G58', 'G59'] as const;
-export type WcsName = typeof WCS_OPTIONS[number];
+/** A plan has at most 6 setups ([R110]). */
+export const MAX_SETUPS = 6;
 
-/** A plan has at most one setup per work offset; G59 is the last ([R110]). */
-export const MAX_SETUPS = WCS_OPTIONS.length;
-
-/** The work offset of the setup at `index` (0-based): Setup 1 → G54 … 6th → G59 ([R110]). */
-export function wcsForIndex(index: number): WcsName {
-  return WCS_OPTIONS[Math.min(Math.max(index, 0), WCS_OPTIONS.length - 1)];
-}
-
-/** Assigns each setup the work offset of its position; returns `setups` itself when already right. */
-export function withIndexWcs(setups: CamSetup[]): CamSetup[] {
-  if (setups.every((s, i) => s.wcs == wcsForIndex(i))) return setups;
-  return setups.map((s, i) => s.wcs == wcsForIndex(i) ? s : {...s, wcs: wcsForIndex(i)});
-}
-
-export const TOO_MANY_SETUPS =
-    `A plan has at most ${MAX_SETUPS} setups: work offsets are assigned by position (Setup 1 = G54) and G59 is the last.`;
+export const TOO_MANY_SETUPS = `A plan has at most ${MAX_SETUPS} setups.`;
 
 export const UP_AXES = ['+Z', '-Z', '+X', '-X', '+Y', '-Y'] as const;
 export type UpAxis = typeof UP_AXES[number];
@@ -109,7 +94,6 @@ export function defaultStock(): CamStock {
 
 export interface CamSetup {
   name: string
-  wcs: WcsName
   up: SetupUp
   rotationDeg: RotationDeg
   /** Free tilt after up and rotation; absent means no tilt ([R179]). */
@@ -201,7 +185,6 @@ export interface EvaluatedSetup {
 export function defaultSetup(name = 'Setup 1'): CamSetup {
   return {
     name,
-    wcs: 'G54',
     up: {kind: 'axis', axis: '+Z'},
     rotationDeg: 0,
     originXY: 'centre',
@@ -331,7 +314,6 @@ function guessForModel(model: StepModel): { setup: CamSetup, stock: CamStock } {
 export function cloneSetup(src: CamSetup, name: string): CamSetup {
   return {
     name,
-    wcs: src.wcs,
     up: src.up.kind == 'face' ? {kind: 'face', faceId: src.up.faceId} : {kind: 'axis', axis: src.up.axis},
     rotationDeg: src.rotationDeg,
     ...(src.tilt ? {tilt: {axis: src.tilt.axis, deg: src.tilt.deg}} : {}),

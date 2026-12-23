@@ -178,7 +178,7 @@
     controller returns `[PRB:0,0,-30.000:1]` → saves `T1` reference Z `-30.000` in `localStorage`,
     sends `$T1=<name>,0`, retracts `Z10`, and logs `T1 measured: reference set`.
 - [R64] In `Manual` mode, tapping [U41] records current machine Z (`mpos[2]`) via this rule and
-  sends `G10 L20 P0 Z<plate>` in active units ([C1]). For `T1`, TouchNC saves `z` to
+  sends `G10 L20 P1 Z<plate>` in active units ([C1], [R272]). For `T1`, TouchNC saves `z` to
   `localStorage['touchnc.tools.referenceZ']`, marks `1` measured, and writes offset `0`; for
   `T2`–`T15`, it computes `offset = z - referenceZ`, marks `n` measured, and sends
   `$T<n>=<name>,<offset>` in active units (3 decimals mm / 5 decimals in) ([C2], see [Q1], [Q4]).

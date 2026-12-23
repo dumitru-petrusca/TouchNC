@@ -25,7 +25,6 @@ import {CamHoldingPayload, holdingPayload} from './camHolding';
 
 export interface CamGenerateSetupPayload {
   name: string
-  wcs: string
   basis: [Vec3, Vec3, Vec3]
   originOriented: Vec3
   /** Shape the placed stock acts as in this setup (round only while upright in it, [R189]). */
@@ -547,7 +546,6 @@ export function buildContourRequests(
       stepBytes,
       setup: {
         name: setup.name,
-        wcs: setup.wcs,
         basis: ev.basis,
         originOriented: ev.originOriented,
         stockShape: ev.stockShape,

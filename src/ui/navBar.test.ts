@@ -74,9 +74,9 @@ describe('nav bar', () => {
     const menuItem = (text: string) => byId(text);
     const toggleMenu = () => document.querySelector<HTMLButtonElement>('.logoTile')!.click();
 
-    test('[R32] [P1] has the sidebar menu with all items and the status/mode buttons', () => {
+    test('[R32] [P1] [R20] has the sidebar menu with all items and the status/mode buttons, but no work offset selector', () => {
       expect(byId('dropdown-menu-button')).toBeNull();
-      expect(document.querySelector('.navRow')!.children).toHaveLength(9);
+      expect(document.querySelector('.navRow')!.children).toHaveLength(8);
       for (const t of ['Stop program', 'Calculator', 'Status', 'Pins', 'Files', 'Homing', 'Restart']) {
         expect(menuItem(t)).not.toBeNull();
       }
@@ -84,7 +84,7 @@ describe('nav bar', () => {
       expect(byId('tool').textContent).toBe('T0');
       expect(document.getElementById('plane')).toBeNull();  // [R19] no plane label
       expect(byId('units').textContent).toBe('mm');
-      expect(byId('wpos-label').textContent).toBe('G54');
+      expect(byId('wpos-label')).toBeNull();  // TouchNC uses only G54 ([D18])
       expect(byId('active-state').textContent).toBe('Manual');  // Idle
       expect(byId('active-state').title).toBe('Machine state (tap to unlock an alarm)');
       expect(byId('distance').textContent).toBe('ABS');
@@ -223,28 +223,25 @@ describe('nav bar', () => {
       await unlocked();
     });
 
-    test('mode buttons toggle units, coordinate system, distance mode, spindle and coolant', () => {
+    test('[R20] [R30] mode buttons toggle units, distance mode, spindle and coolant', () => {
       currentModal.units = 'G20';
-      currentModal.wcs = 'G59';
       currentModal.distance = 'G91';
       currentModal.spindle = 'M3';
       currentModal.mist = 'M9';
       currentModal.flood = 'M8';
       byId('units').click();
-      byId('wpos-label').click();
       byId('distance').click();
       byId('spindle').click();
       byId('coolant').click();
       expect(sentWithStatus()).toEqual(['G21']);
-      expect(sentPlain()).toEqual(['$G', 'G54', 'G90', 'M5', 'M9']);
+      expect(sentPlain()).toEqual(['$G', 'G90', 'M5', 'M9']);
     });
 
-    test('[R20] [R43] coordinate system, distance and spindle are locked while running; coolant and display-only units stay active', () => {
+    test('[R20] [R43] distance and spindle are locked while running; coolant and display-only units stay active', () => {
       currentModal.mist = 'M9';
       currentModal.flood = 'M9';
       setProgramRunning(true);
       byId('units').click();
-      byId('wpos-label').click();
       byId('distance').click();
       byId('spindle').click();
       byId('coolant').click();
@@ -270,7 +267,7 @@ describe('nav bar', () => {
       for (const bar of [shown, hidden]) {
         expect(bar('tool').textContent).toBe('T4');
         expect(bar('units').textContent).toBe('in');
-        expect(bar('wpos-label').textContent).toBe('G55');
+        expect(bar('wpos-label')).toBeNull();  // the active work offset is not shown ([D18])
         expect(bar('distance').textContent).toBe('INC');
         expect(bar('spindle').textContent).toContain('Spindle');
         expect(bar('coolant').textContent).toContain('Coolant');
@@ -292,7 +289,6 @@ describe('nav bar', () => {
       processMachineState('<Alarm|MPos:0,0,0|FS:0,0>');
       const late = copy();
       expect(late('tool').textContent).toBe('T7');
-      expect(late('wpos-label').textContent).toBe('G57');
       expect(late('units').textContent).toBe('in');
       expect(late('active-state').textContent).toBe('Alarm');
       processModal(MODAL);
@@ -315,9 +311,9 @@ describe('nav bar', () => {
       expect(bar('active-state').textContent).toBe('Manual');
     });
 
-    test('[R20] [R43] coordinate system, distance and spindle are disabled while running or paused; units and coolant stay enabled', () => {
+    test('[R20] [R43] distance and spindle are disabled while running or paused; units and coolant stay enabled', () => {
       const bar = copy();
-      const modes = () => ['wpos-label', 'distance', 'spindle'].map(bar);
+      const modes = () => ['distance', 'spindle'].map(bar);
       expect(modes().every(b => !b.disabled)).toBe(true);
       processMachineState('<Run|MPos:0,0,0|FS:0,0>');
       expect(modes().every(b => b.disabled)).toBe(true);
@@ -332,7 +328,7 @@ describe('nav bar', () => {
   });
 
   describe('program options', () => {
-    test('[P1] [R20] simplified Program nav bar has 6 controls (no WCS/plane/distance/spindle) and keeps units enabled display-only while running', () => {
+    test('[P1] [R20] simplified Program nav bar has 6 controls (no work offset/plane/distance/spindle) and keeps units enabled display-only while running', () => {
       const bar = navBar({stateUnlocksAlarm: true, program: true});
       document.body.appendChild(bar);
       expect(bar.children.length).toBe(6);
@@ -371,15 +367,16 @@ describe('nav bar', () => {
       }
     });
 
-    test('[P1] hideRun omits #btn-start and uses the 8-column manualNavRow layout', () => {
+    test('[P1] hideRun omits #btn-start and uses the 7-column manualNavRow layout (no work offset selector)', () => {
       const bar = navBar({stateUnlocksAlarm: true, hideRun: true});
       document.body.appendChild(bar);
       expect(bar.className).toBe('manualNavRow');
-      expect(bar.children).toHaveLength(8);
-      for (const id of ['tool', 'units', 'wpos-label', 'active-state', 'distance', 'spindle', 'coolant', 'fullscreen']) {
+      expect(bar.children).toHaveLength(7);
+      for (const id of ['tool', 'units', 'active-state', 'distance', 'spindle', 'coolant', 'fullscreen']) {
         expect(bar.querySelector(`#${id}`)).not.toBeNull();
       }
       expect(bar.querySelector('#btn-start')).toBeNull();
+      expect(bar.querySelector('#wpos-label')).toBeNull();
     });
   });
 

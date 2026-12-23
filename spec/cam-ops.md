@@ -27,7 +27,7 @@
     generates; one using `custom endmill` (no diameter) returns an error naming the operation.
 - [R116] Each setup tab's header ([R192]) shows a `Post` button (`#cam-plan-generate`, in the
   browser and in Electron alike) that generates ONE program for that setup (the active setup,
-  [R109], [R193]): only that setup's supported operations, tools and work offset. With more than one
+  [R109], [R193]): only that setup's supported operations and tools, in `G54`. With more than one
   setup its title names the target (`Post G-code for Setup 2 and open in Program`) and the file name
   gets the setup name as suffix (`/<plan>_<setup>.nc`, e.g. `/Body_Setup_2.nc`; one setup keeps
   `/<plan>.nc`). It is disabled when the active setup has no supported operation (title
@@ -36,11 +36,11 @@
   program: each setup is a separate complete program with its own safe start and end, so the
   operator re-fixtures the part between setups; a generation request spanning setups is refused with
   an error. Tapping it generates the setup's supported operations with the native TS/WASM engine
-  ([R159]) from the active {CamSetup} transform, placed stock ([R189]), origin and WCS, in TouchNC's
+  ([R159]) from the active {CamSetup} transform, placed stock ([R189]) and origin, in TouchNC's
   FluidNC program layout (`assembleNativeProgram`): safety reset block
-  `G0 <WCS> G17 G21 G40 G90 G94` after `(STOCK …)`, no `G43 Hn`, no canned drill cycles
+  `G0 G54 G17 G21 G40 G90 G94` after `(STOCK …)`, no `G43 Hn`, no canned drill cycles
   `G81`–`G83`/`G98`/`G99` ([R149]), safe tool-change sequence `G90 G0 Z<stockTop+25>` / `M9` / `M5`
-  / `T<n> M6` / `G90 <WCS>` on each tool change for FluidNC `atc_tool_table` / `M6_macro`, `G4 P3`
+  / `T<n> M6` / `G90 G54` on each tool change for FluidNC `atc_tool_table` / `M6_macro`, `G4 P3`
   spindle spin-up dwell when starting a stopped spindle, sub-surface rapids converted to `G1`,
   diagonal retracts split, TouchNC `(STOCK …)`, `(tool name)` and `(TOOL …)` comments, safe end
   `G90 G0 Z<stockTop+25>` / `M9` / `M5` / `M30`. `Post` never modifies, overwrites, or replaces the
@@ -54,18 +54,18 @@
   pressing `Run` uploads it to the SD card first before sending `$sd/run=`.
   Timing: generation runs in the renderer (milliseconds to a few hundred ms per operation); the
   button shows `Generating…` while in flight.
-  Order: the active setup's operations emit in plan order, in its coordinates and work offset.
+  Order: the active setup's operations emit in plan order, in its coordinates, in `G54`.
   Overlap: one generation in flight at a time; disabled while {ProgramLocked} ([I1]).
   Failure: a missing tool diameter, a refused target or an empty toolpath displays an inline error
   on [U68] without leaving the CAM tab.
   - [E53] ([R116]): generating a `contour` plan on `rounded-cube.step` with a `3mm flat` tool
     produces valid FluidNC G-code (0 validator errors, `(STOCK …)` and `(TOOL …)` comments, no
     `G43 H`), switches to `Program`, and displays the toolpath and simulated stock.
-  - [E120] ([R116]): plan `Body` with `Setup 1` (`G54`) and `Setup 2` (`G55`) and operations in
-    both: with `Setup 2` active, `Generate G-code` sends only Setup 2's operations and tools, loads
-    `/Body_Setup_2.nc` starting `G0 G55 …` and ending `M5` / `M30`; generating both setups'
-    operations in one request is refused (no concatenated program); a single-setup plan keeps
-    `/<plan>.nc`.
+  - [E120] ([R116]): plan `Body` with `Setup 1` and `Setup 2` and operations in both: with
+    `Setup 2` active, `Generate G-code` sends only Setup 2's operations and tools, loads
+    `/Body_Setup_2.nc` starting `G0 G54 …` (as does Setup 1's program) and ending `M5` / `M30`;
+    generating both setups' operations in one request is refused (no concatenated program); a
+    single-setup plan keeps `/<plan>.nc`.
   - [E219] ([R116], [R198], [R54]): posting Setup 2 with an in-process starting solid passes Setup
     2's starting {StockBox} (with `startMesh`, `startTop`, `startBottom`) into `Program` so both
     static stock simulation and `SimPlayer` start from the solid left by Setup 1; opening a regular
@@ -248,9 +248,9 @@
     oversized `8mm drill` on the `Ø6` holes reports `gouge.ok = false` (`maxDepthMm ≈ 1.0 mm`); a
     `10mm 90deg spot drill` spots both centres to `Z-1.500` with `gouge.ok = true`.
   - [E124] ([R149], [R179], [R180], [R181]): the same plate (`60 × 30 × 15 mm`, `Ø6` through holes
-    at `X±15 Y0`) turned `−10°` about model Y, in `Setup 2` (`G55`) with tilt `Y 10°` and Z0 at
+    at `X±15 Y0`) turned `−10°` about model Y, in `Setup 2` with tilt `Y 10°` and Z0 at
     `model top`, drills both holes straight down along Z at `X±15 Y0` to `Z-16.803` (the untilted
-    plate's plunges) in a `G0 G55 …` program with no `G68`; without the tilt the leaning holes are
+    plate's plunges) in a `G0 G54 …` program with no `G68`; without the tilt the leaning holes are
     refused with `Face #<n>: hole axis 10.0° off vertical; tilt the setup Y 10.0° to drill it.`
     Turned `0.3°` they drill; `−1°` gives `1.0° … tilt the setup Y 1.0°` for drill, spot drill and
     rim edges; `12°` about X gives `tilt the setup X -12.0° to bore/ream/thread-mill it`; `8°` about

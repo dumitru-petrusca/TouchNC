@@ -150,7 +150,6 @@ function buildTSlotBlockModel(
 function makeIdentitySetup(model: StepModel): CamGenerateSetupPayload {
   return {
     name: 'Setup 1',
-    wcs: 'G54',
     basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
     originOriented: [0, 0, 0],
     stockShape: 'box',
@@ -175,7 +174,6 @@ function setupPayloadFromModel(model: StepModel, upAxis: '+Z' | '-Y'): {
     evaluated: ev,
     payload: {
       name: setup.name,
-      wcs: setup.wcs,
       basis: ev.basis,
       originOriented: ev.originOriented,
       stockShape: ev.stockShape,

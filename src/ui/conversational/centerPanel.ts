@@ -6,7 +6,7 @@ import {btnPrimaryClass, css, cssClass, setToggled} from '../commonStyles';
 import {cssVar} from '../theme';
 import {ConfirmDialog} from '../../dialog/confirmdlg';
 import {sendCommandAndGetStatus} from '../../http/http';
-import {currentState} from '../../machine/machine';
+import {currentState, setWorkPosition} from '../../machine/machine';
 import {currentToMm, isMmMode, mmToCurrent, mmToDisplay} from '../../machine/modal';
 import {
   CenterFitResult,
@@ -367,30 +367,30 @@ export class CenterPanel {
     if (currentState.name != 'Idle') return;
     const cur = currentWorkXYZ();
     if (res.kind == 'z-surface') {
-      sendCommandAndGetStatus(`G10 L20 P0 Z${fmtGcode(this.zOffsetMm)}`);
+      setWorkPosition(`Z${fmtGcode(this.zOffsetMm)}`);
     } else if (res.kind == 'circle' || res.kind == 'rect') {
-      sendCommandAndGetStatus(`G10 L20 P0 X${fmtGcode(cur.x - res.cx)} Y${fmtGcode(cur.y - res.cy)}`);
+      setWorkPosition(`X${fmtGcode(cur.x - res.cx)} Y${fmtGcode(cur.y - res.cy)}`);
       this.points = this.points.map(p => ({x: p.x - res.cx, y: p.y - res.cy}));
       this.renderAll();
     } else if (res.kind == 'corner') {
-      sendCommandAndGetStatus(`G10 L20 P0 X${fmtGcode(cur.x - res.cornerX)} Y${fmtGcode(cur.y - res.cornerY)}`);
+      setWorkPosition(`X${fmtGcode(cur.x - res.cornerX)} Y${fmtGcode(cur.y - res.cornerY)}`);
       this.points = this.points.map(p => ({x: p.x - res.cornerX, y: p.y - res.cornerY}));
       this.renderAll();
     } else if (res.kind == 'planes') {
       if (res.pair.axis == 'x') {
-        sendCommandAndGetStatus(`G10 L20 P0 X${fmtGcode(cur.x - res.pair.center)}`);
+        setWorkPosition(`X${fmtGcode(cur.x - res.pair.center)}`);
         this.points = this.points.map(p => ({x: p.x - res.pair.center, y: p.y}));
       } else {
-        sendCommandAndGetStatus(`G10 L20 P0 Y${fmtGcode(cur.y - res.pair.center)}`);
+        setWorkPosition(`Y${fmtGcode(cur.y - res.pair.center)}`);
         this.points = this.points.map(p => ({x: p.x, y: p.y - res.pair.center}));
       }
       this.renderAll();
     } else if (res.kind == 'edge') {
       if (res.axis == 'x') {
-        sendCommandAndGetStatus(`G10 L20 P0 X${fmtGcode(cur.x - res.position)}`);
+        setWorkPosition(`X${fmtGcode(cur.x - res.position)}`);
         this.points = this.points.map(p => ({x: p.x - res.position, y: p.y}));
       } else {
-        sendCommandAndGetStatus(`G10 L20 P0 Y${fmtGcode(cur.y - res.position)}`);
+        setWorkPosition(`Y${fmtGcode(cur.y - res.position)}`);
         this.points = this.points.map(p => ({x: p.x, y: p.y - res.position}));
       }
       this.renderAll();

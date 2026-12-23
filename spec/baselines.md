@@ -56,6 +56,7 @@
   Updated: 2026-12-22: Uniform design tokens ([P11]): 6px buttons/inputs, 10px cards
   Updated: 2026-12-22: Uniform 50x50px Fullscreen button at 10px top/right inset ([R16], [P11])
   Updated: 2026-12-23: Manual tab icon changed to a manual gearshift pattern ([P1])
+  Updated: 2026-12-23: Removed the WCS button from the Manual top bar (7 columns; TouchNC uses only G54, [D18])
 - [B11] Reference image: Mill `Program` tab with `Portafilter.txt` 3D stock simulation (`1366×768`,
   Dark)
   Path: `spec/ref/screen-program.png`
@@ -102,6 +103,7 @@
   Updated: 2026-12-22: Numpad now uses unified vertically centered modal backdrop (display: flex) and 0.45 scrim
   Updated: 2026-12-22: Uniform 50x50px Fullscreen button on Manual top bar behind DRO numpad ([R16], [P11])
   Updated: 2026-12-23: Manual tab icon changed to a manual gearshift pattern ([P1])
+  Updated: 2026-12-23: Manual top bar behind the DRO numpad without the WCS button (7 columns, [D18])
 - [B14] Reference image: FluidNC `Settings` (`config.yaml`) editor tab (`1366×768`, Dark)
   Path: `spec/ref/screen-settings.png`
   Compare: at most 1% of pixels differ (threshold 0.1)

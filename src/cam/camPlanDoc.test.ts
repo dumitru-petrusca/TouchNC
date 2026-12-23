@@ -256,7 +256,7 @@ describe('CAM plan file and reference re-matching (camPlanDoc.ts, planRefs.ts)',
       ...base,
       setups: [
         {...base.setups[0], originRefs: {refs: [{axes: ['X', 'Y'], kind: 'face', id: bi.hole!}, {axes: ['Z'], kind: 'face', id: bi.top}]}},
-        {...base.setups[0], name: 'Setup 2', wcs: 'G55', up: {kind: 'face', faceId: bi.top}},
+        {...base.setups[0], name: 'Setup 2', up: {kind: 'face', faceId: bi.top}},
       ],
       operations: [],
     };

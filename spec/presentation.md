@@ -6,9 +6,10 @@
   icons (`Manual`, `Program`, `CAM`, `Tools`, `FS`, `Settings`, `WiFi`, `Preferences` on Mill;
   `Manual`, `Settings`, `WiFi`, `Preferences` on Lathe; `Manual` is a 5-speed manual gearshift
   pattern, the counterpart of `Program`'s automatic run), and the Mill messages toggle at the bottom. Mill
-  `Manual` stacks an eight-column top nav bar without `#btn-start` (active tool, `mm`/`in` units,
-  WCS, machine state, distance mode, `Spindle`, `Coolant`, `Fullscreen`; Lathe `Manual` keeps the
-  nine-column top nav bar with `#btn-start`), the DRO strip (`#axis-position`: horizontal row of XYZ
+  `Manual` stacks a seven-column top nav bar without `#btn-start` (active tool, `mm`/`in` units,
+  machine state, distance mode, `Spindle`, `Coolant`, `Fullscreen`; Lathe `Manual` keeps the
+  eight-column top nav bar with `#btn-start`; no bar has a work offset selector, [D18]), the DRO
+  strip (`#axis-position`: horizontal row of XYZ
   axis cards above an optional horizontal row of jog-rate buttons, hidden by default unless
   `Show Jog Bar` is enabled in {preferences}), and the tab body (`minmax(0, 1fr)`). Mill `Tools`
   stacks a single combined top bar (active tool, `mm`/`in` units, inline XYZ readout + optional
