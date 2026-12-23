@@ -1133,14 +1133,28 @@ class ToolHolderDialog {
     const x = Number(raw);
     if (!rows?.[idx] || raw == '' || !Number.isFinite(x)) return false;
     const mm = roundMm(currentToMm(x));
-    const err = bottomAtError(rows, idx, mm);
-    if (err) {
-      this.errorMsg = err;
+    if (roundMm(mm) <= 0) {
+      this.errorMsg = `Segment ${idx + 1}: Bottom must be more than 0 mm.`;
       this.updateErrorBanner();
       return false;
     }
-    rows[idx].bottomAtMm = mm;
-    return true;
+    if (!bottomAtError(rows, idx, mm)) {
+      rows[idx].bottomAtMm = mm;
+      return true;
+    }
+    // [R290] Moving a bottom past its neighbours absorbs the segments it overruns: segments below
+    // whose bottom is no deeper than `mm` (or above, no shallower) are removed, and the next
+    // remaining segment keeps its own bottom, so it shrinks (e.g. the nut under an eaten ring).
+    const edited = rows[idx];
+    const kept = rows.filter((r, j) => j == idx
+        || (j > idx && roundMm(r.bottomAtMm - mm) > 0)
+        || (j < idx && roundMm(mm - r.bottomAtMm) > 0));
+    edited.bottomAtMm = mm;
+    rows.splice(0, rows.length, ...kept);
+    this.selectedSegIdx = rows.indexOf(edited);
+    this.afterSegmentEdit();
+    this.viewer3d?.setSelection(this.flipSegmentIndex(this.selectedSegIdx));
+    return false;  // the inspector was rebuilt; skip the in-place field update
   }
 
   private commitDiameter(idx: number, field: 'bottomDiaMm' | 'topDiaMm', raw: string): boolean {

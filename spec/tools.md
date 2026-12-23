@@ -180,14 +180,20 @@
   one) with `Bottom (from flange)` (flange face to bottom end, active units; `Bottom (from top)` with flange `None`), `Top Ø` (flange end), `Bottom Ø`,
   `Finish` and a muted `<length> long` hint. Changing one `Bottom (from flange)` keeps all
   other distances (only it and the segment below change length); storage stays [R258].
-  Failure: a `Bottom (from flange)` not more than the segment above's (first: `0`) or not less than the segment
-  below's is rejected with [M69] in `#tool-holder-error`, keeping the old value.
+  Overlap: a value that overruns neighbours absorbs them: moved down, every segment below whose
+  bottom is not deeper than the new value is removed and the next remaining segment keeps its
+  bottom (so it shrinks; with none left the edited segment becomes the nose and the holder gets
+  longer); moved up, every segment above whose bottom is not shallower is removed. The edited
+  segment stays selected.
+  Failure: a value `<= 0` is rejected with [M69] in `#tool-holder-error`, keeping the old value.
   - [E265] ([R290]): `ER32` (CAT40) shows pills `1`–`4` with `Bottom (from flange)` 25, 31, 38, 60.5 mm;
     pill `1` is the Ø54 × 25 mm steel body under the flange, pill `4` the Ø50 × 22.5 mm nut, and
     selecting pill `4` highlights the nose segment in the preview.
   - [E266] ([R290], [M69]): on `ER32`, setting pill `2`'s `Bottom (from flange)` to 35 mm gives lengths 25 /
-    10 / 3 / 22.5 mm with the others still at 25, 38, 60.5 mm; 25 or 38 shows `Segment 2: Bottom
-    must be more than 25 mm and less than 38 mm.` and nothing changes.
+    10 / 3 / 22.5 mm with the others still at 25, 38, 60.5 mm; `0` shows `Segment 2: Bottom must be
+    more than 0 mm.` and nothing changes.
+  - [E270] ([R290]): on `ER32`, setting pill `2`'s bottom to 40 mm removes the 38 mm ring (pill `3`)
+    and the nut keeps its 60.5 mm bottom, now 20.5 mm long; pills are 25, 40, 60.5 mm.
 - [R291] Segment add/remove: `+ Add` appends a 10 mm `steel` segment below the nose segment (both
   Ø = the nose's bottom Ø) and selects it. `Remove` deletes the selected segment; every other segment
   keeps its `Bottom (from flange)`, so the segment below grows up to the bottom of the one above and the total

@@ -189,10 +189,10 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect([fieldValue('#tool-holder-seg-at'), fieldValue('#tool-holder-seg-bottom'), fieldValue('#tool-holder-seg-top')])
         .toEqual(['55', '25', '25']);
 
-    // [E266] [R290] [M69] Bottom at must stay between the neighbours; NaN is ignored, rejects keep the value
+    // [E266] [R290] [M69] Bottom must be more than 0; NaN is ignored, rejects keep the value
     const atBtn = dlg().querySelector('#tool-holder-seg-at') as HTMLButtonElement;
-    commitField('#tool-holder-seg-at', '45');
-    expect(errorBanner().textContent).toBe('Segment 3: Bottom must be more than 45 mm.');
+    commitField('#tool-holder-seg-at', '0');
+    expect(errorBanner().textContent).toBe('Segment 3: Bottom must be more than 0 mm.');
     commitField('#tool-holder-seg-at', 'abc');
     expect(fieldValue('#tool-holder-seg-at')).toBe('55');
     commitField('#tool-holder-seg-at', '67.5');
@@ -203,10 +203,6 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     expect(dlg().querySelector('#tool-holder-seg-length')!.textContent).toBe('22.5 mm long');
 
     segPills()[1].click();
-    commitField('#tool-holder-seg-at', '20');
-    expect(errorBanner().textContent).toBe('Segment 2: Bottom must be more than 25 mm and less than 67.5 mm.');
-    commitField('#tool-holder-seg-at', '67.5');
-    expect(errorBanner().textContent).toBe('Segment 2: Bottom must be more than 25 mm and less than 67.5 mm.');
     commitField('#tool-holder-seg-at', '30');
     await flush();
     // Only segment 2 and the one below changed length; every other bottom distance stayed put
@@ -289,6 +285,47 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     await flush();
     expect(getToolHolders().some(h => h.name == 'My Shrink Fit copy')).toBe(false);
     expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).not.toBe('My Shrink Fit copy');
+  });
+
+  test('[E270] [R290] a Bottom moved past its neighbours absorbs the overrun segments; the next one shrinks', async () => {
+    openToolHolderDialog();
+    (dlg().querySelector('#tool-holder-new') as HTMLButtonElement).click();
+    await flush();
+    (dlg().querySelector('#tool-holder-add-segment') as HTMLButtonElement).click();
+    await flush();
+    const name = (dlg().querySelector('#tool-holder-name') as HTMLInputElement).value;
+    const bottoms = () => {
+      const body = splitFlange(getToolHolders().find(h => h.name == name)!.segments).body;
+      // stored bottom-up lengths -> flange-down bottom distances
+      const lens = body.map(s => s.heightMm).reverse();
+      return lens.map((_, i) => lens.slice(0, i + 1).reduce((a, b) => a + b, 0));
+    };
+    expect(bottoms()).toEqual([25, 45, 55]);
+
+    // Segment 1 down to 50 eats the 45 mm ring; the 55 mm nose keeps its bottom and shrinks to 5 mm
+    segPills()[0].click();
+    commitField('#tool-holder-seg-at', '50');
+    await flush();
+    expect(errorBanner().textContent).toBe('');
+    expect(bottoms()).toEqual([50, 55]);
+    expect(segPills()).toHaveLength(2);
+    expect(segPills()[0].classList.contains('btnOn')).toBe(true);
+    expect(fieldValue('#tool-holder-seg-at')).toBe('50');
+    expect(dlg().querySelector('#tool-holder-seg-length')!.textContent).toBe('50 mm long');
+
+    // Past the last segment: it becomes the nose and the holder gets longer
+    commitField('#tool-holder-seg-at', '70');
+    await flush();
+    expect(bottoms()).toEqual([70]);
+
+    // Moving a bottom up past the segment above absorbs it as well
+    (dlg().querySelector('#tool-holder-add-segment') as HTMLButtonElement).click();
+    await flush();
+    expect(bottoms()).toEqual([70, 80]);
+    commitField('#tool-holder-seg-at', '60');
+    await flush();
+    expect(bottoms()).toEqual([60]);
+    expect(segPills()).toHaveLength(1);
   });
 
   test('[R290] unit switch (G21 <-> G20) reformats exact mm drafts without drift while keeping the selected segment', async () => {
