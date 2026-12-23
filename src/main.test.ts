@@ -62,7 +62,7 @@ jest.mock('./config/preferences', () => ({
   TAB_PREFERENCES: 'Preferences',
 }));
 jest.mock('./ui/icons', () => ({
-  Icon: {person: 'person', playCircle: 'playCircle', cam: 'cam', tools: 'tools', feeds: 'feeds', cog: 'cog', wifi: 'wifi', prefs: 'prefs'},
+  Icon: {manual: 'manual', playCircle: 'playCircle', cam: 'cam', tools: 'tools', feeds: 'feeds', cog: 'cog', wifi: 'wifi', prefs: 'prefs'},
 }));
 
 const mockTabs = {manual: true, program: true, cam: true, tools: true, feeds: true};
@@ -382,7 +382,7 @@ describe('buildUI', () => {
     expect(ctx.lathe.LatheUI).not.toHaveBeenCalled();
     const tabs = tabsAdded(ctx);
     expect(tabs.map((t: any) => [t.name, t.icon, t.title])).toEqual([
-      ['Manual', 'person', 'Manual Operation'],
+      ['Manual', 'manual', 'Manual Operation'],
       ['Program', 'playCircle', 'CNC Program'],
       ['CAM', 'cam', 'CAM'],
       ['Tools', 'tools', 'Tool Table'],

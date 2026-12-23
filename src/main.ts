@@ -73,7 +73,7 @@ const buildUI = (container: HTMLElement) => {
     let manualTab = ui.manualTab();
     if (manualTab != null) {
       remember(TAB_MANUAL, manualTab)
-      addTab(new Tab(TAB_MANUAL, Icon.person, 'Manual Operation', manualTab.content, undefined, manualTab.primaryAction));
+      addTab(new Tab(TAB_MANUAL, Icon.manual, 'Manual Operation', manualTab.content, undefined, manualTab.primaryAction));
     }
 
     let programTab = ui.programTab();

@@ -52,7 +52,7 @@ describe('tabs', () => {
       app.appendChild(e.content);
     });
     const onProgram = jest.fn();
-    const manual = new m.Tab('Manual', m.Icon.person, 'Manual Operation', content('manual-content'));
+    const manual = new m.Tab('Manual', m.Icon.manual, 'Manual Operation', content('manual-content'));
     const program = new m.Tab('Program', m.Icon.playCircle, 'CNC Program', content('program-content'), onProgram);
     const settings = new m.Tab('Settings', m.Icon.cog, 'Settings', content('settings-content'));
     m.addTab(manual);

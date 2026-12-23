@@ -4,7 +4,8 @@
 - [P1] **Top-level layout:** a fixed `60` px vertical left sidebar (`.mainMenu`) with the
   `"TouchNC"` logo tile (`#14304d` background, white `"Touch"`, `#ffc433` `"NC"`), vertical tab
   icons (`Manual`, `Program`, `CAM`, `Tools`, `FS`, `Settings`, `WiFi`, `Preferences` on Mill;
-  `Manual`, `Settings`, `WiFi`, `Preferences` on Lathe), and the Mill messages toggle at the bottom. Mill
+  `Manual`, `Settings`, `WiFi`, `Preferences` on Lathe; `Manual` is a 5-speed manual gearshift
+  pattern, the counterpart of `Program`'s automatic run), and the Mill messages toggle at the bottom. Mill
   `Manual` stacks an eight-column top nav bar without `#btn-start` (active tool, `mm`/`in` units,
   WCS, machine state, distance mode, `Spindle`, `Coolant`, `Fullscreen`; Lathe `Manual` keeps the
   nine-column top nav bar with `#btn-start`), the DRO strip (`#axis-position`: horizontal row of XYZ
