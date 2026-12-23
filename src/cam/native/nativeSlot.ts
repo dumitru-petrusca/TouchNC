@@ -46,7 +46,6 @@ interface CutEdgeInfo {
   tan: Pt2
   airNormal: Pt2
   center?: Pt2
-  radius?: number
   inward?: boolean
 }
 
@@ -107,7 +106,6 @@ function extractWorkTriangles(model: StepModel, setup: CamGenerateSetupPayload):
 
 function clipTriangleToZSlab2D(a: Pt3, b: Pt3, c: Pt3, zLo: number, zHi: number): Poly2 {
   const clipHalf = (pts: Pt3[], keep: (z: number) => boolean, planeZ: number): Pt3[] => {
-    if (pts.length == 0) return [];
     const out: Pt3[] = [];
     for (let i = 0; i < pts.length; i++) {
       const p0 = pts[i];
@@ -528,6 +526,75 @@ function buildFastPolyDist(polys: Poly2[]): (px: number, py: number) => number {
   };
 }
 
+/**
+ * Fits 2D arcs via `fitArcs2D` while rejecting any fitted arc that bulges closer than `minOffset`
+ * to the cavity boundary or deviates beyond chord tolerance from the source polyline (e.g. a
+ * circumscribed circle mistakenly fitted across the 4 corners of a square cavity).
+ */
+function fitSafeArcs2D(
+  pts: Pt2[],
+  closed: boolean,
+  tol: number,
+  distToCav: (x: number, y: number) => number,
+  minOffset: number,
+): Path2DSegment[] {
+  const fitted = fitArcs2D(pts, closed, tol);
+  if (fitted.length == 0) return fitted;
+  const verts = closed ? [...pts, pts[0]] : pts;
+  const maxPolyDev = Math.max(0.15, tol * 20);
+
+  const distToSubPoly = (px: number, py: number, i0: number, i1: number): number => {
+    let best = Infinity;
+    for (let k = i0; k < i1; k++) {
+      const d = distPointToSegment2D(px, py, verts[k][0], verts[k][1], verts[k + 1][0], verts[k + 1][1]);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+
+  const out: Path2DSegment[] = [];
+  let vi = 0;
+  for (const seg of fitted) {
+    let startIdx = vi;
+    while (startIdx < verts.length - 1 && Math.hypot(verts[startIdx][0] - seg.x0, verts[startIdx][1] - seg.y0) > 1e-4) {
+      startIdx++;
+    }
+    let endIdx = Math.min(verts.length - 1, startIdx + 1);
+    while (endIdx < verts.length - 1 && Math.hypot(verts[endIdx][0] - seg.x1, verts[endIdx][1] - seg.y1) > 1e-4) {
+      endIdx++;
+    }
+    vi = endIdx;
+
+    if (seg.kind != 'arc') {
+      out.push(seg);
+      continue;
+    }
+    const a0 = Math.atan2(seg.y0 - seg.cy, seg.x0 - seg.cx);
+    const a1 = Math.atan2(seg.y1 - seg.cy, seg.x1 - seg.cx);
+    const sweep = signedArcSweep(a0, a1, seg.ccw);
+    let bulges = false;
+    for (const frac of [0.25, 0.5, 0.75]) {
+      const ang = a0 + sweep * frac;
+      const sx = seg.cx + seg.r * Math.cos(ang);
+      const sy = seg.cy + seg.r * Math.sin(ang);
+      if (distToCav(sx, sy) < minOffset - 0.008 || distToSubPoly(sx, sy, startIdx, endIdx) > maxPolyDev) {
+        bulges = true;
+        break;
+      }
+    }
+    if (!bulges) {
+      out.push(seg);
+    } else {
+      for (let k = startIdx; k < endIdx; k++) {
+        if (Math.hypot(verts[k + 1][0] - verts[k][0], verts[k + 1][1] - verts[k][1]) > 1e-5) {
+          out.push({kind: 'line', x0: verts[k][0], y0: verts[k][1], x1: verts[k + 1][0], y1: verts[k + 1][1]});
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /** Orients a closed polygon for climb (open air on left, solid on right) or conventional milling. */
 function orientPoly(
   poly: Poly2,
@@ -591,8 +658,6 @@ interface CornerGroupPlan {
 interface ZLevelPlan {
   passes: SlotPassPlan[]
   cornerGroups: CornerGroupPlan[]
-  /** Cutter-center region where the disc overlaps remaining uncut stock (`null` when rest machining is off). */
-  cutZonePolys: Poly2[] | null
   /** Cutter-center region still containing uncut stock after the main `opened0` pass (`null` when unknown). */
   postFinalCutZonePolys: Poly2[] | null
   /** True when the entire swept interior of `opened0` is proven cleared air (prior IPW or stock bore + radial passes). */
@@ -1034,32 +1099,8 @@ function planCornerPeels(
           }
         }
         if (!shankOk) continue;
-        let fitted = fitArcs2D(run, false, 0.003);
+        const fitted = fitSafeArcs2D(run, false, 0.003, distToCav, finalOffset);
         if (fitted.length == 0) continue;
-        // Guard against arc-fitting bulge on tight corners: every fitted arc must stay inside finalOffCs
-        let arcBulges = false;
-        for (const seg of fitted) {
-          if (seg.kind != 'arc') continue;
-          const a0 = Math.atan2(seg.y0 - seg.cy, seg.x0 - seg.cx);
-          const a1 = Math.atan2(seg.y1 - seg.cy, seg.x1 - seg.cx);
-          const sweep = signedArcSweep(a0, a1, seg.ccw);
-          for (const frac of [0.25, 0.5, 0.75]) {
-            const ang = a0 + sweep * frac;
-            const sx = seg.cx + seg.r * Math.cos(ang);
-            const sy = seg.cy + seg.r * Math.sin(ang);
-            if (distToCav(sx, sy) < finalOffset - 0.004) {
-              arcBulges = true;
-              break;
-            }
-          }
-          if (arcBulges) break;
-        }
-        if (arcBulges) {
-          fitted = [];
-          for (let ri = 1; ri < run.length; ri++) {
-            fitted.push({kind: 'line', x0: run[ri - 1][0], y0: run[ri - 1][1], x1: run[ri][0], y1: run[ri][1]});
-          }
-        }
         const midPt = run[Math.floor(run.length / 2)];
         let bestG = -1;
         let bestD2 = (r0 * 1.5) ** 2;
@@ -1164,6 +1205,8 @@ function buildOffsetLoopsFromPolys(
   checkBridgeClear?: (x: number, y: number) => boolean,
   cutZonePolys?: Poly2[] | null,
 ): SlotChainRun[][] {
+  // When rest machining proves zero uncut stock remains at this pass (`[]`), skip the pass completely
+  if (cutZonePolys != null && cutZonePolys.length == 0) return [];
   const tol = 0.65;
   const threshold = offsetDist + tol;
   const loops: SlotChainRun[][] = [];
@@ -1315,7 +1358,7 @@ function buildOffsetLoopsFromPolys(
               }
               const cleanPts = dedupePolyline(runPts, 0.03, false);
               if (cleanPts.length >= 2) {
-                const fitted = fitArcs2D(cleanPts, false, 0.006);
+                const fitted = fitSafeArcs2D(cleanPts, false, 0.006, distToCav, offsetDist);
                 if (fitted.length > 0) {
                   runs.push({segs: fitted, isAir: !curIsCut});
                 }
@@ -1330,7 +1373,7 @@ function buildOffsetLoopsFromPolys(
       }
 
       const cleanClosed = dedupePolyline(oriented, 0.03, true);
-      let chain = fitArcs2D(cleanClosed, true, 0.006);
+      let chain = fitSafeArcs2D(cleanClosed, true, 0.006, distToCav, offsetDist);
       if (chain.length == 0) continue;
       chain = orientChain(chain, distToCav, cutDir);
       // Rotate closed loop to begin at the vertex closest to entry (ex, ey)
@@ -1368,7 +1411,7 @@ function buildOffsetLoopsFromPolys(
             runPts = [];
             return;
           }
-          const fitted = fitArcs2D(cleanPts, false, 0.006);
+          const fitted = fitSafeArcs2D(cleanPts, false, 0.006, distToCav, offsetDist);
           if (fitted.length > 0) {
             loops.push([{segs: orientChain(fitted, distToCav, cutDir), isAir: false}]);
           }
@@ -1540,11 +1583,10 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
       tan,
       airNormal,
     };
-    if (e.kind == 'circular' && e.center && e.radius != undefined) {
+    if (e.kind == 'circular' && e.center) {
       const cx = e.center[0], cy = e.center[1];
       const inward = (cx - mid[0]) * airNormal[0] + (cy - mid[1]) * airNormal[1] > 0;
       info.center = [cx, cy];
-      info.radius = e.radius;
       info.inward = inward;
     }
     cutEdges.push(info);
@@ -1683,8 +1725,8 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
 
   let cavCs: CrossSection | null = null;
   let cavBoundaryPolys: Poly2[] = [];
-  let distToCav: (x: number, y: number) => number = () => Infinity;
-  let zLevelPlans: ZLevelPlan[] = [];
+  let distToCav!: (x: number, y: number) => number;
+  const zLevelPlans: ZLevelPlan[] = [];
   const finalOffset = R + leave;
   const zShankBot = zHigh + fl + 0.05;
   const zShankTop = stockTop + 2.0;
@@ -1714,7 +1756,6 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
   let finalOffCs: CrossSection | null = null;
   const rollCache = new Map<string, { r0: number, cornerCoeff: number, opened0: CrossSection | null }>();
   const ipwCache = new Map<string, {
-    clearedCs: CrossSection | null,
     clearedPolys: Poly2[] | null,
     realUncutCs: CrossSection | null,
     cutZonePolys: Poly2[] | null,
@@ -1916,19 +1957,18 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
     // Helper: query conservative IPW cleared region covering the full Woodruff cutter slab [z, z + fl]
     const getIpwForZ = (z: number): {
       key: string,
-      clearedCs: CrossSection | null,
       clearedPolys: Poly2[] | null,
       realUncutCs: CrossSection | null,
       cutZonePolys: Poly2[] | null,
     } => {
       if (!useRest || !input.ipw) {
-        return {key: '', clearedCs: null, clearedPolys: null, realUncutCs: null, cutZonePolys: null};
+        return {key: '', clearedPolys: null, realUncutCs: null, cutZonePolys: null};
       }
       const ipw: NativeIpw = input.ipw;
       const sampleZs = [z + 0.03, z + 0.5 * fl, z + fl - 0.03];
       const keys = sampleZs.map(zs => ipw.clearedKeyAtZ(zs));
       if (keys.some(k => !k)) {
-        return {key: '', clearedCs: null, clearedPolys: null, realUncutCs: null, cutZonePolys: null};
+        return {key: '', clearedPolys: null, realUncutCs: null, cutZonePolys: null};
       }
       const combKey = keys.join(';');
       const cached = ipwCache.get(combKey);
@@ -1959,7 +1999,7 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
 
       if (!inter || inter.isEmpty()) {
         if (inter) inter.delete();
-        const empty = {clearedCs: null, clearedPolys: null, realUncutCs: null, cutZonePolys: null};
+        const empty = {clearedPolys: null, realUncutCs: null, cutZonePolys: null};
         ipwCache.set(combKey, empty);
         return {key: combKey, ...empty};
       }
@@ -1970,6 +2010,7 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
       // Pad cleared IPW by +0.05 mm before subtracting from cavCs so sub-tolerance skins along
       // already-finished prior walls (e.g. Op 1's bayonet posts) are not treated as uncut stock.
       const ipwPad = clearedCs.offset(0.05, 'Round', 2, 24);
+      clearedCs.delete();
       const realUncutCs = cavCs!.subtract(ipwPad);
       ipwPad.delete();
       let cutZonePolys: Poly2[] = [];
@@ -1978,7 +2019,7 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
         if (!cutZone.isEmpty()) cutZonePolys = crossSectionToPolys(cutZone);
         cutZone.delete();
       }
-      const entry = {clearedCs, clearedPolys, realUncutCs, cutZonePolys};
+      const entry = {clearedPolys, realUncutCs, cutZonePolys};
       ipwCache.set(combKey, entry);
       return {key: combKey, ...entry};
     };
@@ -2149,7 +2190,6 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
         const plan: ZLevelPlan = {
           passes,
           cornerGroups,
-          cutZonePolys: ipwInfo.cutZonePolys,
           postFinalCutZonePolys,
           opened0InteriorCleared,
           finalOffPolys: opened0InteriorCleared ? finalOffPolys : null,
@@ -2168,7 +2208,6 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
     rollCache.clear();
     for (const entry of ipwCache.values()) {
       if (entry.realUncutCs) entry.realUncutCs.delete();
-      if (entry.clearedCs) entry.clearedCs.delete();
     }
     ipwCache.clear();
     if (finalOffCs) finalOffCs.delete();
@@ -2454,7 +2493,6 @@ export async function generateNativeSlot(input: NativeOpInput): Promise<NativeOp
   for (let zi = 0; zi < zLevels.length; zi++) {
     const z = zLevels[zi];
     const zPlan = zLevelPlans[zi];
-    const cutZone = zPlan.cutZonePolys;
     if (zi > 0) {
       // Step down axially only in a verified full-height open-air corridor (never plunge under an overhang)
       const [zx, zy] = nearestVerticalClearPoint(curX, curY);
