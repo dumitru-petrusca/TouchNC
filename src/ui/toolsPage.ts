@@ -614,7 +614,7 @@ export function toolsPanel(): HTMLElement {
 
 const pageClass = cssClass("toolsPage", css`
   display: grid;
-  grid-template-columns: minmax(290px, 1.05fr) minmax(250px, 1fr) minmax(350px, 1.3fr);
+  grid-template-columns: minmax(330px, 1.45fr) minmax(220px, 0.9fr) minmax(310px, 1fr);
   gap: 10px;
   min-height: 0;
   height: 100%;
