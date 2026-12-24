@@ -377,18 +377,20 @@ const compactDroMposClass = cssClass("compactDroMpos", css`
 `)
 
 /**
- * Single-row compact DRO + jog-speed strip for the Tools tab ([P1], [R21]): shows live read-only
+ * Single-row compact DRO + jog-speed strip for the Tools tab ([P1], [R21], [R22]): shows live
  * X/Y/Z work coordinates (with Z emphasized and muted machine Z in parentheses), an optional Z MPG
- * lock toggle (shown only when a Z MPG is configured), and the inline jog-speed buttons.
+ * lock toggle (shown only when a Z MPG is configured), and the inline jog-speed buttons. Tapping an
+ * axis opens the same axis dialog as Manual/Program when live and idle.
  */
 export function toolsDROStrip(): HTMLElement {
   const wposEls: HTMLElement[] = [];
   let mposZEl: HTMLElement | null = null;
-  const coordItems: HTMLElement[] = [];
+  const coordBtns: HTMLButtonElement[] = [];
 
   axisNames.forEach((axis, index) => {
     const isZ = axis == 'z';
-    const axisEl = panel('', isZ ? toolsDroAxisClass.plus(toolsDroAxisZClass) : toolsDroAxisClass, axis.toUpperCase());
+    const axisU = axis.toUpperCase();
+    const axisEl = panel('', isZ ? toolsDroAxisClass.plus(toolsDroAxisZClass) : toolsDroAxisClass, axisU);
     const wposEl = panel(`wpos-${axis}`, isZ ? toolsDroWposClass.plus(toolsDroWposZClass) : toolsDroWposClass, '0.00');
     wposEls[index] = wposEl;
     const children: HTMLElement[] = [axisEl, wposEl];
@@ -399,7 +401,20 @@ export function toolsDROStrip(): HTMLElement {
       wrap.append('(', mposZEl, ')');
       children.push(wrap);
     }
-    coordItems.push(panel(`${axis}-dro`, toolsDroItemClass, children));
+    const itemBtn = document.createElement('button');
+    itemBtn.type = 'button';
+    itemBtn.id = `${axis}-dro`;
+    itemBtn.className = toolsDroItemClass.name;
+    itemBtn.title = `Modify ${axisU} position`;
+    itemBtn.value = axisU;
+    itemBtn.append(...children);
+    itemBtn.onclick = () => {
+      if (itemBtn.disabled || !toolsLive() || runningOrHeld(currentState)) return;
+      beep();
+      openAxisDialog(axis);
+    };
+    unsafeWhileRunning(itemBtn);
+    coordBtns.push(itemBtn);
   });
 
   const zIndex = axisNames.indexOf('z');
@@ -411,6 +426,7 @@ export function toolsDROStrip(): HTMLElement {
   zLock.style.display = 'none';
 
   const lockLook = new LastShown<string>();
+  const coordsDisabled = new LastShown<boolean>();
   const render = () => {
     const state = currentState;
     const live = toolsLive();
@@ -423,6 +439,9 @@ export function toolsDROStrip(): HTMLElement {
       setText(mposZEl, live && mposZ != undefined ? mmToDisplay(mposZ) : '—');
     }
     const running = runningOrHeld(state);
+    if (coordsDisabled.changed(!live || running)) {
+      for (const b of coordBtns) b.disabled = !live || running;
+    }
     const mpgEnabled = live && zIndex >= 0 && !!machineSettings.isConfigured('/axes/z/mpg/a_pin');
     const mpgUnlocked = zIndex >= 0 && !!(state.mpgs & (1 << zIndex));
     if (lockLook.changed(`${mpgEnabled} ${mpgUnlocked} ${running}`)) {
@@ -450,7 +469,7 @@ export function toolsDROStrip(): HTMLElement {
   machineSettingsChannel.register(render, 'tools-dro');
   toolTableChannel.register(render, 'tools-dro');
 
-  const coords = panel('', toolsDroCoordsClass, coordItems);
+  const coords = panel('', toolsDroCoordsClass, coordBtns);
   const actions = panel('', toolsDroActionsClass, [zLock, new JogPanel().create(true)]);
   return panel('tools-dro', toolsDroStripClass, [coords, actions]);
 }
@@ -483,7 +502,29 @@ const toolsDroItemClass = cssClass("toolsDroItem", css`
   display: inline-flex;
   align-items: baseline;
   gap: 7px;
+  padding: 5px 6px;
+  margin: 0 -6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
   white-space: nowrap;
+`)
+
+cssClass("toolsDroItem:hover:not(:disabled)", css`
+  background: var(--btn-bg);
+`)
+
+cssClass("toolsDroItem:active:not(:disabled)", css`
+  filter: brightness(0.92);
+`)
+
+cssClass("toolsDroItem:disabled, .programRunning .toolsDroItem", css`
+  opacity: 1;
+  cursor: default;
 `)
 
 const toolsDroAxisClass = cssClass("toolsDroAxis", css`

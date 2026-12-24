@@ -65,8 +65,10 @@
   [U19], muted machine position (`#mpos-<axis>`), and optional MPG lock toggle [U21] (hidden unless
   configured in {machineConfig}), above an optional horizontal jog-rate strip [U22] (hidden by
   default unless `Show Jog Bar` is enabled in {preferences}, [R24], [R78], [P1]). On [U36]
-  (`Tools`), an inline strip (`#tools-dro`) embedded in the single top bar shows read-only
-  `#wpos-<axis>` coordinates (with Z emphasized and muted `#mpos-z`), an optional Z MPG lock toggle
+  (`Tools`), an inline strip (`#tools-dro`) embedded in the single top bar shows live
+  `#wpos-<axis>` coordinates (with Z emphasized and muted `#mpos-z`; tapping an axis opens the same
+  axis dialog as [U19], [R22], [U20], disabled while offline or {RunningOrHeld} and locked while
+  {ProgramLocked}), an optional Z MPG lock toggle
   (`#lock-z`, hidden unless Z MPG is configured in {machineConfig}), and the optional inline
   jog-speed buttons (hidden unless `Show Jog Bar` is enabled, [R24], [P1]). On [U25] (`Program`), a
   compact coordinate card (`#compact-dro`) at the top of the right sidebar displays stacked
@@ -74,8 +76,8 @@
   or `Go to 0` controls, [P1]); tapping an axis row opens the same axis dialog as [U19] ([R22],
   [U20]), disabled while {RunningOrHeld} and locked while {ProgramLocked} ([I1], [P5]). Coordinates
   convert from internal millimetres to active units and format with 2 decimals in `G21` (mm) and 3
-  decimals in `G20` (in). While {ProgramLocked}, [U19] and `#compact-dro` rows stay readable at full
-  opacity with input blocked ([I1]).
+  decimals in `G20` (in). While {ProgramLocked}, [U19], `#tools-dro` axes and `#compact-dro` rows
+  stay readable at full opacity with input blocked ([I1]).
   - [E7] ([R21]): `wpos[0] = 25.4` mm → `#wpos-x` shows `25.40` in `G21` and `1.000` in `G20`.
 - [R22] DRO axis actions send work-coordinate commands ([C1]) and are locked while {ProgramLocked}:
   tapping [U19] (or anywhere on its axis card outside the MPG lock button) opens the 4-column float

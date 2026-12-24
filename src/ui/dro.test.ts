@@ -364,7 +364,7 @@ describe('axes DRO', () => {
     processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
   });
 
-  test('[P1] [R21] toolsDROStrip shows read-only XYZ + Mach Z, inline jog controls, and Z MPG only when configured', async () => {
+  test('[P1] [R21] [R22] toolsDROStrip shows XYZ + Mach Z, opens axis dialog on tap when live and idle, and shows Z MPG only when configured', async () => {
     document.body.innerHTML = '';
     const strip = toolsDROStrip();
     document.body.appendChild(strip);
@@ -378,6 +378,25 @@ describe('axes DRO', () => {
     expect(strip.querySelector('#zero-x')).toBeNull();
     expect(strip.querySelector('#half-z')).toBeNull();
     expect(strip.querySelector('#goto0-z')).toBeNull();
+
+    // Tapping an axis opens the axis dialog preloaded with its work position ([R21], [R22])
+    const xBtn = strip.querySelector('#x-dro') as HTMLButtonElement;
+    const zBtn = strip.querySelector('#z-dro') as HTMLButtonElement;
+    expect(xBtn.tagName).toBe('BUTTON');
+    expect(xBtn.hasAttribute('data-unsafe-while-running')).toBe(true);
+    expect(xBtn.disabled).toBe(false);
+    xBtn.click();
+    expect(document.getElementById('numWrap')).not.toBeNull();
+    expect(document.getElementById('numDisplay')!.textContent).toBe('20');
+    tap('zero-x');
+    expect(document.getElementById('numWrap')).toBeNull();
+    expect(sent()).toEqual(['G10 L20 P1 X0']);
+
+    zBtn.click();
+    expect(document.getElementById('numDisplay')!.textContent).toBe('10');
+    tap('goto0-z');
+    expect(sent()).toEqual(['G10 L20 P1 X0', 'G90 G0 Z0']);
+
     // Z MPG toggle stays hidden until Z MPG is configured in config.yaml
     const zLock = strip.querySelector('#lock-z') as HTMLButtonElement;
     expect(zLock.hidden).toBe(true);
@@ -394,6 +413,10 @@ describe('axes DRO', () => {
     expect(zLock.classList.contains('btnOn')).toBe(true);
     processMachineState('<Run|MPos:25.4,10,15|FS:500,0|WCO:5.4,2,5|MPG:4>');
     expect(zLock.disabled).toBe(true);
+    expect(xBtn.disabled).toBe(true);
+    expect(zBtn.disabled).toBe(true);
+    xBtn.click();
+    expect(document.getElementById('numWrap')).toBeNull();
     processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
   });
 });
