@@ -17,10 +17,21 @@ test('settingName', () => {
   expect(settingName("atc_manual/probe_seek_rate_mm_per_min")).toBe("Probe Seek Rate (mm/min)")
   expect(settingName("atc_manual/change_mpos_mm")).toBe("Change Mpos (mm)")
   expect(settingName("coolant/delay_ms")).toBe("Delay (ms)")
+  // [R82] bus and pin acronyms are capitalized
+  expect(settingName("vspi/miso_pin")).toBe("MISO Pin")
+  expect(settingName("spi/mosi_pin")).toBe("MOSI Pin")
+  expect(settingName("spi/sck_pin")).toBe("SCK Pin")
+  expect(settingName("sdcard/cs_pin")).toBe("CS Pin")
+  expect(settingName("uart1/rxd_pin")).toBe("RXD Pin")
+  expect(settingName("i2so/ws_pin")).toBe("WS Pin")
+  expect(settingName("sdcard/frequency_hz")).toBe("Frequency (Hz)")
 });
 
 test('groupName', () => {
   expect(groupName("/axes/x/motor0/driver")).toBe("X Motor 0 Driver")
+  expect(groupName("/vspi")).toBe("VSPI")
+  expect(groupName("/sdcard")).toBe("SD Card")
+  expect(groupName("/axes/x/mpg")).toBe("X MPG")
 });
 
 test('pin validation accepts options in any order (bug 20)', () => {

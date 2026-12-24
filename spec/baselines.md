@@ -123,3 +123,4 @@
   Updated: 2026-12-23: Split Settings filter pills into finer categories (Board, Buses, Axes, Motors, Drivers, Homing, Spindle, Control, I/O)
   Updated: 2026-12-23: Add dedicated MPG filter pill, remove All filter, and shorten title to Settings
   Updated: 2026-12-23: Settings: X/Y/Z first on Axes, Spindle/ATC first on Spindle (Stepping moved out of the Configured top row)
+  Updated: 2026-12-24: Settings: bus/pin acronyms capitalized (VSPI, SD Card, MISO, MOSI, SCK, CS, RXD, TXD, RTS, BCK, WS, IP) and Frequency (Hz)

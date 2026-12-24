@@ -675,6 +675,7 @@ let acronyms = new Map([
   ["ms", "(ms)"],
   ["us", "(us)"],
   ["Hz", "(Hz)"],
+  ["hz", "(Hz)"],
   ["rpm", "RPM"],
   ["i2c", "I2C"],
   ["i2so", "I2SO"],
@@ -682,7 +683,22 @@ let acronyms = new Map([
   ["atc", "ATC"],
   ["uart", "UART"],
   ["adcard", "SD Card"],
+  ["sdcard", "SD Card"],
   ["spi", "SPI"],
+  ["vspi", "VSPI"],
+  ["miso", "MISO"],
+  ["mosi", "MOSI"],
+  ["sck", "SCK"],
+  ["cs", "CS"],
+  ["sda", "SDA"],
+  ["scl", "SCL"],
+  ["rxd", "RXD"],
+  ["txd", "TXD"],
+  ["rts", "RTS"],
+  ["bck", "BCK"],
+  ["ws", "WS"],
+  ["ip", "IP"],
+  ["mpg", "MPG"],
   ["oled", "OLED"],
   ["ai", "AI"],
   ["api", "API"],
@@ -693,6 +709,7 @@ export function groupName(path: string) {
     .replace("/axes/", "")
     .replaceAll('/', ' ')
     .replaceAll('_', ' ')
+    .trim()
     .split(" ")
     .flatMap(splitNumber)
     .map(name => acronyms.get(name) ?? name)
