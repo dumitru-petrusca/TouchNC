@@ -4,12 +4,12 @@
 ### Tool table and probing
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U36] | Tools tab | `#Tools`, `#tools-preview`, `#tools-offset-warning` | [R21], [R58], [R122], [R258], [R259], [R266], [R283], [R297] |
-| [U37] | Tool slot list | `#tools-list` | [R58], [R59], [R60], [R61.1], [R122], [R283], [R297] |
+| [U36] | Tools tab | `#Tools`, `#tools-preview`, `#tools-offset-warning`, `#tools-unmeasured-warning` | [R21], [R58], [R122], [R258], [R259], [R266], [R283], [R297], [R298] |
+| [U37] | Tool slot list | `#tools-list` | [R58], [R59], [R60], [R61.1], [R122], [R283], [R297], [R298] |
 | [U39] | Clear tool button | `Clear` | [R60], [R61.1] |
 | [U40] | (removed 2026-12-22: tool table is global) |  |  |
 | [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65], [R283] |
-| [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283], [R292], [R293], [R297] |
+| [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283], [R292], [R293], [R297], [R298] |
 | [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel`, `#tool-holder-phone-qr`, `#tool-holder-phone-url`, `#tool-holder-phone-ip`, `#tool-holder-phone-status`, `#tool-holder-phone-cancel`, `#tool-holders-export`, `#tool-holders-import`, `#tool-holder-notice` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288], [R289], [R290], [R291], [R294], [R295], [R296] |
 | [U92] | Tools top-bar Holders button | `#tools-holders-btn` | [R61.1], [R288] |
 
@@ -22,8 +22,9 @@
   `$TT` text only for legacy slots without `tools.json` geometry, or muted `empty`), badges
   (`reference` on the dynamic master reference tool (`PROBE` slot else `T1`, [R283]), `probe` on
   `PROBE` slots, `loaded` on `{modal}.tool`, `in program` or warning `in program · not measured`
-  when {loadedProgram} requires the slot to be measured ([R42]) and it is unmeasured, and `check
-  offset` when [R297] detects an offset/geometry mismatch), and Z offset
+  when {loadedProgram} requires the slot to be measured ([R42]) and it is unmeasured, `unmeasured`
+  on defined unmeasured slots ([R298]), and `check offset` when [R297] detects an offset/geometry
+  mismatch), and Z offset
   (`—` if unmeasured, `0.00`/`0.000` on the reference tool, signed `+/-` in active units on other
   slots).
   Timing: fetched on connection and every connected Tools tab selection; offline see [R266].
@@ -398,6 +399,21 @@
     `-12.50` mm), no warning appears because only one tool has a holder; with `T15` as `PROBE` (bare
     `80` mm stickout) and `T2` (bare `55` mm stickout, expected `-25.00 mm`) measured at `-12.50`
     mm, `T2` is flagged (`off by +12.50 mm`).
+- [R298] Unmeasured tool attention: for every defined (`!isEmpty`) unmeasured (`!isMeasured`) slot
+  `T1`–`T15` (reference, `PROBE`, and cutters, online/offline), [U37] flags the row (amber tint,
+  4 px left accent, amber `—`, `unmeasured` badge `data-tag="unmeasured"`, [M72]; tool names
+  ellipsize before badges so tags never clip), skipping empty and measured slots. For a defined
+  unmeasured selection, [U36]'s `Measure` tab shows `#tools-unmeasured-warning` ([M72]; hidden on
+  [U70] `Geometry` and offline); both update live on measurement, invalidation, or reference change.
+  - [E277] ([R298], [M72]): `T1` (`Reference endmill`, unmeasured reference), `T2` (`3mm drill`,
+    `-12.50`), `T3` (empty), and `T4` (`ball <3>`, unmeasured) → [U37] flags `T1` and `T4` with
+    `unmeasured` (tooltips `Reference tool length has not been measured` and `Tool length offset has
+    not been measured`) while leaving `T2` and `T3` clean; on `Measure`, `T1` shows
+    `Reference tool T1 is not measured. Measure T1 on the tool setter first.`, `T4` shows
+    `T4 is not measured. Measure reference tool T1 first, then measure T4.`, and once `T1` is
+    measured `T1` clears and `T4` shows
+    `T4 is not measured. Measure T4 on the tool setter before running.`; switching to [U70]
+    `Geometry` hides `#tools-unmeasured-warning` while keeping row highlights (online and offline).
 - [R61.1] Otherwise: while {ProgramLocked}, [U37], [U39], [U70], [U89] and [U92] edits are disabled;
   clicking the already-loaded tool row or an inactive row while not `Idle` sends no `T<n>` command.
 

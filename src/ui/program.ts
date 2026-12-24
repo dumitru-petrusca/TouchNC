@@ -14,7 +14,9 @@ import {Icon, svgIcon} from './icons';
 import {FSDialog} from '../fs/fsdialog';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {AlertDialog} from '../dialog/alertdlg';
-import {isProbeTool, programProbeSpindleBlockReason, unmeasuredProgramTools} from '../machine/tools';
+import {
+  formatSignedOffset, isProbeTool, mismatchedProgramTools, programProbeSpindleBlockReason, unmeasuredProgramTools,
+} from '../machine/tools';
 import {messages} from '../messages/messages';
 import {css, cssClass, floatingButtonClass} from './commonStyles';
 import {setJoggingAllowed} from '../machine/jogPanel';
@@ -258,11 +260,22 @@ const runGCode = () => {
       return;
     }
   }
-  // When a probe is configured, every program tool and the probe need measured lengths; otherwise multi-tool programs do ([R42], [I5]).
-  const unmeasured = unmeasuredProgramTools(display.programTools().map(t => t.number!));
+  const programToolNumbers = display.programTools().map(t => t.number!);
+  // When a probe is configured, every program tool (or the active tool if none is declared) and the probe need measured lengths; otherwise multi-tool programs do ([R42], [I5]).
+  const unmeasured = unmeasuredProgramTools(programToolNumbers, currentModal.tool);
   if (unmeasured.length > 0) {
     const list = unmeasured.map(n => `T${n}`).join(', ');
     new AlertDialog('Cannot run', `${list} ${unmeasured.length == 1 ? 'has' : 'have'} no measured length. Measure ${unmeasured.length == 1 ? 'it' : 'them'} on the Tools page first.`);
+    return;
+  }
+  // Never run when any program tool (or active tool for a tool-less program) has a measured offset mismatching its geometry ([R42], [R297]).
+  const mismatched = mismatchedProgramTools(programToolNumbers, currentModal.tool);
+  if (mismatched.length > 0) {
+    const detail = mismatched.length == 1
+        ? `T${mismatched[0].tool} offset (${formatSignedOffset(mismatched[0].check.measuredMm)}) doesn't match geometry (expected ${formatSignedOffset(mismatched[0].check.expectedMm)}). Check tool, holder, stickout, or re-measure on the Tools page first.`
+        : `Tool offsets don't match geometry:\n${mismatched.map(m => `\u2022 T${m.tool}: ${formatSignedOffset(m.check.measuredMm)} (expected ${formatSignedOffset(m.check.expectedMm)})`).join('\n')}\nCheck tool, holder, stickout, or re-measure on the Tools page first.`;
+    messages.error(detail);
+    new AlertDialog('Cannot run', detail);
     return;
   }
   // problems FluidNC would reject or that are likely to crash: ask before running

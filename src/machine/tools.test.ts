@@ -10,12 +10,12 @@ jest.mock('../messages/messages', () => ({messages: {info: jest.fn(), warning: j
 import {sendCommandAndGetStatus, sendHttpRequest, writeFile} from '../http/http';
 import {
   addTool, assembledToolLengthMm, autoToolName, checkToolOffsetConsistency, cleanName, clearTool, deleteToolHolder,
-  effectiveToolParams, formatToolSummary, getProbeTool, getToolHolder, getToolHolders, hasMeasuredTools,
-  hasProbeTool, importToolHolders, initTools, isMeasured, isProbeTool, loadTool, loadToolParams,
-  mdiSpindleBlockReason, OFFSET_CONSISTENCY_TOLERANCE_MM, processTool, processTools, programProbeSpindleBlockReason,
-  referenceToolNumber, replaceTools, resolveSlotHolder, sanitizeToolParams, saveToolHolder, setCurrentToolOffset,
-  setToolParams, toolReferenceRequired, tools, TOOLS_FILE_NAME, unmeasuredProgramTools, updateTool,
-  validateToolStickout,
+  effectiveToolParams, formatSignedOffset, formatToolSummary, getProbeTool, getToolHolder, getToolHolders,
+  hasMeasuredTools, hasProbeTool, importToolHolders, initTools, isMeasured, isProbeTool, loadTool, loadToolParams,
+  mdiSpindleBlockReason, mismatchedProgramTools, OFFSET_CONSISTENCY_TOLERANCE_MM, processTool, processTools,
+  programProbeSpindleBlockReason, referenceToolNumber, replaceTools, resolveSlotHolder, sanitizeToolParams,
+  saveToolHolder, setCurrentToolOffset, setToolParams, toolReferenceRequired, tools, TOOLS_FILE_NAME,
+  unmeasuredProgramTools, updateTool, validateToolStickout,
   CORNER_RADIUS_TYPES, defaultHolderFor, setToolType, TAPER_ANGLE_TYPES, TIP_ANGLE_TYPES, TOOL_TYPE_DEFAULTS,
   TOOL_TYPE_OPTIONS, toolTypeFill, ToolParams, extractToolParams,
 } from './tools';
@@ -892,6 +892,72 @@ describe('tool offset vs. geometry consistency check ([R297])', () => {
     expect(checkToolOffsetConsistency(2)).toEqual({
       measuredMm: -25, expectedMm: -25, deltaMm: 0, mismatch: false,
     });
+
+    clearTool(15);
+  });
+
+  test('[E278] [R42] [R297] mismatchedProgramTools checks declared program tools and falls back to activeTool for tool-less programs', async () => {
+    processTools('[TOOLS:1,6mm flat,0;2,3mm ball,-12.5;3,8mm flat,10]');
+    await setToolParams(1, {type: 'FLAT', diameterMm: 6, stickoutMm: 50});
+    await setToolParams(2, {type: 'BALL', diameterMm: 3, stickoutMm: 25});  // expected -25, measured -12.5 (+12.5 mismatch)
+    await setToolParams(3, {type: 'FLAT', diameterMm: 8, stickoutMm: 60});  // expected +10, measured +10 (consistent)
+
+    // Single-tool and multi-tool declared programs deduplicate and return only mismatched tools
+    expect(mismatchedProgramTools([2, 2])).toEqual([
+      {tool: 2, check: {measuredMm: -12.5, expectedMm: -25, deltaMm: 12.5, mismatch: true}},
+    ]);
+    expect(mismatchedProgramTools([1, 2, 3])).toEqual([
+      {tool: 2, check: {measuredMm: -12.5, expectedMm: -25, deltaMm: 12.5, mismatch: true}},
+    ]);
+    expect(mismatchedProgramTools([1, 3])).toEqual([]);
+
+    // Tool-less program falls back to activeTool (0 or out-of-range returns [])
+    expect(mismatchedProgramTools([], 0)).toEqual([]);
+    expect(mismatchedProgramTools([], 99)).toEqual([]);
+    expect(mismatchedProgramTools([], 3)).toEqual([]);
+    expect(mismatchedProgramTools([], 2)).toEqual([
+      {tool: 2, check: {measuredMm: -12.5, expectedMm: -25, deltaMm: 12.5, mismatch: true}},
+    ]);
+    // Declared program tools take precedence over activeTool
+    expect(mismatchedProgramTools([3], 2)).toEqual([]);
+
+    // formatSignedOffset uses active units and avoids -0.00
+    currentModal.units = 'G21';
+    expect(formatSignedOffset(0)).toBe('0.00 mm');
+    expect(formatSignedOffset(-0.0001)).toBe('0.00 mm');
+    expect(formatSignedOffset(12.5)).toBe('+12.50 mm');
+    expect(formatSignedOffset(-12.5)).toBe('-12.50 mm');
+    currentModal.units = 'G20';
+    expect(formatSignedOffset(25.4)).toBe('+1.000 in');
+    currentModal.units = 'G21';
+  });
+
+  test('[E279] [R42] [I5] unmeasuredProgramTools checks activeTool and probe when a probe is configured and program declares no tools', async () => {
+    processTools('[TOOLS:1,6mm flat,0;2,3mm flat,0;15,--,0]');
+    // Without probe: tool-less or single-tool programs do not require measurements
+    expect(unmeasuredProgramTools([], 2)).toEqual([]);
+    expect(unmeasuredProgramTools([2], 2)).toEqual([]);
+
+    // With probe T15 configured: tool-less program with T0 returns []
+    await setToolParams(15, {type: 'PROBE', diameterMm: 2});
+    expect(unmeasuredProgramTools([], 0)).toEqual([]);
+    // With unmeasured active tool T2: requires T15 and T2
+    expect(unmeasuredProgramTools([], 2)).toEqual([15, 2]);
+    // With unmeasured probe T15 active: requires T15 once
+    expect(unmeasuredProgramTools([], 15)).toEqual([15]);
+
+    // Measure T15 only -> still requires T2
+    currentModal.tool = 15;
+    setCurrentToolOffset(-40);
+    await flush();
+    expect(unmeasuredProgramTools([], 15)).toEqual([]);
+    expect(unmeasuredProgramTools([], 2)).toEqual([2]);
+
+    // Measure T2 -> all clear
+    currentModal.tool = 2;
+    setCurrentToolOffset(-35);
+    await flush();
+    expect(unmeasuredProgramTools([], 2)).toEqual([]);
 
     clearTool(15);
   });

@@ -1261,6 +1261,8 @@ describe('Tools page', () => {
         "Offset -12.50 mm doesn't match geometry (expected -25.00 mm, off by +12.50 mm). Check tool, holder, stickout, or re-measure.",
       );
       offline.mockRestore();
+      connectionChannel.sendEvent(true);
+      await loadToolParams();
 
       const {registerClasses} = require('./commonStyles');
       registerClasses();
@@ -1270,6 +1272,137 @@ describe('Tools page', () => {
       expect(cssText).toContain('var(--warning)');
       expect(cssText).toContain('.toolsRowOffsetWarn .toolsLength {');
       expect(cssText).toContain('var(--msg-warning)');
+    });
+  });
+
+  describe('unmeasured defined tool highlights and Measure-tab warning ([R298], [M72])', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    test('[E277] [R298] [M72] highlights defined unmeasured tools (reference, probe, and cutters), skips empty/measured slots, and shows Measure-tab warning only', async () => {
+      await loadToolParams();
+      build();
+      // Fixture: T1 ("1/4 end mill", ref, unmeasured), T2 ("6mm endmill", -3.1, measured),
+      // T3 (empty), T4 ("ball <3>", 0, unmeasured)
+      expect(row(1).classList.contains('toolsRowUnmeasured')).toBe(true);
+      const t1Pill = row(1).querySelector('[data-tag="unmeasured"]') as HTMLElement;
+      expect(t1Pill).not.toBeNull();
+      expect(t1Pill.textContent).toBe('unmeasured');
+      expect(t1Pill.classList.contains('uiBadgeWarning')).toBe(true);
+      expect(t1Pill.title).toBe('Reference tool length has not been measured');
+
+      expect(row(4).classList.contains('toolsRowUnmeasured')).toBe(true);
+      const t4Pill = row(4).querySelector('[data-tag="unmeasured"]') as HTMLElement;
+      expect(t4Pill).not.toBeNull();
+      expect(t4Pill.textContent).toBe('unmeasured');
+      expect(t4Pill.title).toBe('Tool length offset has not been measured');
+
+      // Measured slot (T2) and empty slots (T3, T5) are NOT highlighted or badged
+      expect(row(2).classList.contains('toolsRowUnmeasured')).toBe(false);
+      expect(row(2).querySelector('[data-tag="unmeasured"]')).toBeNull();
+      expect(row(3).classList.contains('toolsRowUnmeasured')).toBe(false);
+      expect(row(3).querySelector('[data-tag="unmeasured"]')).toBeNull();
+      expect(row(5).classList.contains('toolsRowUnmeasured')).toBe(false);
+      expect(row(5).querySelector('[data-tag="unmeasured"]')).toBeNull();
+
+      // Badge ordering: reference precedes unmeasured on T1; toolsNameText separates text for ellipsis
+      const t1Tags = [...row(1).querySelectorAll('.toolsName > span')].slice(1).map(el => el.textContent);
+      expect(t1Tags).toEqual(['reference', 'loaded', 'unmeasured']);
+      expect(row(1).querySelector('.toolsNameText')!.textContent).toBe('1/4 end mill');
+
+      // Measure tab banner for unmeasured reference T1
+      const banner1 = document.getElementById('tools-unmeasured-warning')!;
+      expect(banner1).not.toBeNull();
+      expect(banner1.classList.contains('alertBannerWarning')).toBe(true);
+      expect(banner1.textContent).toBe('Reference tool T1 is not measured. Measure T1 on the tool setter first.');
+
+      // Geometry tab hides #tools-unmeasured-warning
+      (document.getElementById('tools-tab-geometry') as HTMLButtonElement).click();
+      expect(document.getElementById('tools-unmeasured-warning')).toBeNull();
+      // Back to Measure tab restores it
+      (document.getElementById('tools-tab-measure') as HTMLButtonElement).click();
+      expect(document.getElementById('tools-unmeasured-warning')).not.toBeNull();
+
+      // Empty slot T3 shows no unmeasured banner on Measure tab
+      reportTool(3);
+      expect(document.getElementById('tools-unmeasured-warning')).toBeNull();
+
+      // Measured slot T2 shows no unmeasured banner on Measure tab
+      reportTool(2);
+      expect(document.getElementById('tools-unmeasured-warning')).toBeNull();
+
+      // Unmeasured cutter T4 while reference T1 is unmeasured
+      reportTool(4);
+      expect(document.getElementById('tools-unmeasured-warning')!.textContent).toBe(
+        'T4 is not measured. Measure reference tool T1 first, then measure T4.',
+      );
+
+      // Measure T1 -> T1 clears immediately, and T4's banner updates to measure T4 directly
+      reportTool(1);
+      setCurrentToolOffset(-50);
+      expect(row(1).classList.contains('toolsRowUnmeasured')).toBe(false);
+      expect(row(1).querySelector('[data-tag="unmeasured"]')).toBeNull();
+      expect(document.getElementById('tools-unmeasured-warning')).toBeNull();
+
+      reportTool(4);
+      expect(document.getElementById('tools-unmeasured-warning')!.textContent).toBe(
+        'T4 is not measured. Measure T4 on the tool setter before running.',
+      );
+
+      // Measure T4 -> T4 row highlight, badge, and banner all clear automatically
+      setCurrentToolOffset(-45);
+      processTools('[TOOLS:4,ball <3>,5]');
+      expect(row(4).classList.contains('toolsRowUnmeasured')).toBe(false);
+      expect(row(4).querySelector('[data-tag="unmeasured"]')).toBeNull();
+      expect(document.getElementById('tools-unmeasured-warning')).toBeNull();
+
+      // Configuring T15 as PROBE reference invalidates prior tools and flags T15 with reference + probe + unmeasured
+      await setToolParams(15, {type: 'PROBE', diameterMm: 3});
+      expect(row(15).classList.contains('toolsRowUnmeasured')).toBe(true);
+      const t15Pill = row(15).querySelector('[data-tag="unmeasured"]') as HTMLElement;
+      expect(t15Pill).not.toBeNull();
+      expect(t15Pill.title).toBe('Reference tool length has not been measured');
+      const t15Tags = [...row(15).querySelectorAll('.toolsName > span')].slice(1).map(el => el.textContent);
+      expect(t15Tags).toEqual(['reference', 'probe', 'unmeasured']);
+      // Invalidated T2 and T4 are flagged again
+      expect(row(2).classList.contains('toolsRowUnmeasured')).toBe(true);
+      expect(row(4).classList.contains('toolsRowUnmeasured')).toBe(true);
+      expect(document.getElementById('tools-unmeasured-warning')!.textContent).toBe(
+        'T4 is not measured. Measure reference tool T15 first, then measure T4.',
+      );
+
+      reportTool(15);
+      expect(document.getElementById('tools-unmeasured-warning')!.textContent).toBe(
+        'Reference tool T15 is not measured. Measure T15 on the tool setter first.',
+      );
+    });
+
+    test('[E277] [R298] [M72] highlights defined unmeasured tools offline (without Measure banner) and registers flex/amber styles', async () => {
+      build();
+      const offline = jest.spyOn(connection, 'isOffline').mockReturnValue(true);
+      connectionChannel.sendEvent(false);
+
+      // Offline forces Geometry tab: no #tools-unmeasured-warning banner, but unmeasured rows stay highlighted
+      expect(document.getElementById('tools-unmeasured-warning')).toBeNull();
+      expect(row(1).classList.contains('toolsRowUnmeasured')).toBe(true);
+      expect(row(1).querySelector('[data-tag="unmeasured"]')!.textContent).toBe('unmeasured');
+      expect(row(4).classList.contains('toolsRowUnmeasured')).toBe(true);
+      expect(row(4).querySelector('[data-tag="unmeasured"]')!.textContent).toBe('unmeasured');
+      expect(row(2).classList.contains('toolsRowUnmeasured')).toBe(false);
+      expect(row(3).classList.contains('toolsRowUnmeasured')).toBe(false);
+      offline.mockRestore();
+      connectionChannel.sendEvent(true);
+      await loadToolParams();
+
+      const {registerClasses} = require('./commonStyles');
+      registerClasses();
+      const cssText = document.getElementById('touchnc-styles')!.textContent!;
+      expect(cssText).toContain('.toolsRowUnmeasured {');
+      expect(cssText).toContain('.toolsRowSelected.toolsRowUnmeasured {');
+      expect(cssText).toContain('.toolsRowUnmeasured .toolsLength {');
+      expect(cssText).toContain('.toolsNameText {');
+      expect(cssText).toContain('text-overflow: ellipsis;');
+      expect(cssText).toContain('.toolsTagUnmeasured {');
+      expect(cssText).toContain('flex-shrink: 0;');
     });
   });
 });

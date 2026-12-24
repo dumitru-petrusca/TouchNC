@@ -607,6 +607,132 @@ describe('checks before running', () => {
     expect(ctx.AlertDialog).not.toHaveBeenCalled();
     expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$sd/run=/single.nc');
   });
+
+  test('[E278] [R42] [R297] [M73] blocks $sd/run= on tool offset mismatch (single-tool, multi-tool, and tool-less active tool) until resolved', async () => {
+    ctx.tools.processTools('[TOOLS:1,6mm flat,0;2,3mm ball,-12.5;3,8mm flat,10]');
+    await ctx.tools.setToolParams(1, {type: 'FLAT', diameterMm: 6, stickoutMm: 50});
+    await ctx.tools.setToolParams(2, {type: 'BALL', diameterMm: 3, stickoutMm: 25});  // expected -25, measured -12.5 (+12.5 mismatch)
+    await ctx.tools.setToolParams(3, {type: 'FLAT', diameterMm: 8, stickoutMm: 70});  // expected +20, measured +10 (-10 mismatch)
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
+    ctx.tools.setCurrentToolOffset(-50);
+    ctx.sendCommandAndGetStatus.mockClear();
+    ctx.AlertDialog.mockClear();
+    ctx.ConfirmDialog.mockClear();
+
+    // Single-tool program using mismatched T2 -> hard Cannot run block (not confirmable even with validation errors)
+    ctx.program.loadGeneratedGCode('/single-t2.nc', 'G21\nT2 M6\nM3 S10000\nG1 X10 F500\nM30\n');
+    ctx.display.programTools.mockReturnValue([{number: 2}]);
+    ctx.display.validationErrors.mockReturnValue([{severity: 'error', message: 'some error', lines: [1]}]);
+    runButton().click();
+    expect(ctx.AlertDialog).toHaveBeenCalledWith(
+      'Cannot run',
+      "T2 offset (-12.50 mm) doesn't match geometry (expected -25.00 mm). Check tool, holder, stickout, or re-measure on the Tools page first.",
+    );
+    expect(ctx.ConfirmDialog).not.toHaveBeenCalled();
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+
+    // Multi-tool program with multiple mismatched tools (T2 and T3) -> lists both
+    ctx.AlertDialog.mockClear();
+    ctx.display.validationErrors.mockReturnValue([]);
+    ctx.display.programTools.mockReturnValue([{number: 1}, {number: 2}, {number: 3}]);
+    runButton().click();
+    expect(ctx.AlertDialog).toHaveBeenCalledWith(
+      'Cannot run',
+      "Tool offsets don't match geometry:\n\u2022 T2: -12.50 mm (expected -25.00 mm)\n\u2022 T3: +10.00 mm (expected +20.00 mm)\nCheck tool, holder, stickout, or re-measure on the Tools page first.",
+    );
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+
+    // Tool-less program running while mismatched T2 is loaded -> blocked
+    ctx.AlertDialog.mockClear();
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T2 F0 S0]');
+    ctx.program.loadGeneratedGCode('/toolless.nc', 'G21\nG0 X10\nM30\n');
+    ctx.display.programTools.mockReturnValue([]);
+    runButton().click();
+    expect(ctx.AlertDialog).toHaveBeenCalledWith(
+      'Cannot run',
+      "T2 offset (-12.50 mm) doesn't match geometry (expected -25.00 mm). Check tool, holder, stickout, or re-measure on the Tools page first.",
+    );
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+
+    // Fix T2 stickout to match measured offset (-12.5 mm -> 37.5 mm stickout) -> allowed!
+    ctx.AlertDialog.mockClear();
+    await ctx.tools.setToolParams(2, {stickoutMm: 37.5});
+    ctx.sendCommandAndGetStatus.mockClear();
+    runButton().click();
+    expect(ctx.AlertDialog).not.toHaveBeenCalled();
+    expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$sd/run=/toolless.nc');
+
+    // Also blocks when a touch probe is configured and T2 is measured with wrong offset
+    await ctx.tools.setToolParams(15, {type: 'PROBE', diameterMm: 2, stickoutMm: 80});
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T15 F0 S0]');
+    ctx.tools.setCurrentToolOffset(-40);
+    await flush();
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T2 F0 S0]');
+    ctx.tools.setCurrentToolOffset(-52.5);
+    await flush();
+    ctx.tools.tools[2].offset = -12.5;  // expected 37.5 - 80 = -42.5 (mismatch by +30 mm)
+    ctx.sendCommandAndGetStatus.mockClear();
+    ctx.AlertDialog.mockClear();
+    ctx.program.loadGeneratedGCode('/probe-t2.nc', 'G21\nT2 M6\nM3 S10000\nG1 X10 F500\nM30\n');
+    ctx.display.programTools.mockReturnValue([{number: 2}]);
+    runButton().click();
+    expect(ctx.AlertDialog).toHaveBeenCalledWith(
+      'Cannot run',
+      "T2 offset (-12.50 mm) doesn't match geometry (expected -42.50 mm). Check tool, holder, stickout, or re-measure on the Tools page first.",
+    );
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+  });
+
+  test('[E279] [R42] [I5] [M10] with touch probe configured, tool-less program requires measuring probe and loaded active cutter', async () => {
+    ctx.tools.processTools('[TOOLS:1,6mm flat,0;2,3mm flat,0;15,--,0]');
+    await ctx.tools.setToolParams(15, {type: 'PROBE', diameterMm: 2});
+    ctx.sendCommandAndGetStatus.mockClear();
+    ctx.AlertDialog.mockClear();
+
+    ctx.program.loadGeneratedGCode('/toolless.nc', 'G21\nG0 X10\nM30\n');
+    ctx.display.programTools.mockReturnValue([]);
+
+    // Active tool T2 loaded, neither T15 nor T2 measured -> blocked with [M10]
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T2 F0 S0]');
+    runButton().click();
+    expect(ctx.AlertDialog).toHaveBeenCalledWith(
+      'Cannot run',
+      'T15, T2 have no measured length. Measure them on the Tools page first.',
+    );
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+
+    // Measure T15 -> still blocked on T2
+    ctx.AlertDialog.mockClear();
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T15 F0 S0]');
+    ctx.tools.setCurrentToolOffset(-40);
+    await flush();
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T2 F0 S0]');
+    ctx.sendCommandAndGetStatus.mockClear();
+    runButton().click();
+    expect(ctx.AlertDialog).toHaveBeenCalledWith(
+      'Cannot run',
+      'T2 has no measured length. Measure it on the Tools page first.',
+    );
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+
+    // Measure T2 -> runs!
+    ctx.AlertDialog.mockClear();
+    ctx.tools.setCurrentToolOffset(-35);
+    await flush();
+    ctx.sendCommandAndGetStatus.mockClear();
+    runButton().click();
+    expect(ctx.AlertDialog).not.toHaveBeenCalled();
+    expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$sd/run=/toolless.nc');
+
+    // T0 loaded on a tool-less program -> not blocked
+    ctx.tools.clearTool(2);
+    ctx.AlertDialog.mockClear();
+    ctx.sendCommandAndGetStatus.mockClear();
+    ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]');
+    runButton().click();
+    expect(ctx.AlertDialog).not.toHaveBeenCalled();
+    expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$sd/run=/toolless.nc');
+  });
 });
 
 describe("the selected tab's primary action", () => {

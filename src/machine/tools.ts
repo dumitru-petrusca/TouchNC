@@ -575,16 +575,62 @@ export function checkToolOffsetConsistency(n: number): ToolOffsetCheck | undefin
 }
 
 /**
+ * Formats a mm Z length offset with explicit sign (`+`/`-`, unsigned zero) and active units
+ * (`mm` to 2 decimals or `in` to 3 decimals) for warning badges, tooltips, and banners.
+ */
+export function formatSignedOffset(mm: number): string {
+  const unit = isInchMode() ? 'in' : 'mm';
+  const raw = mmToDisplay(mm);
+  const zero = isInchMode() ? '0.000' : '0.00';
+  const clean = raw == `-${zero}` ? zero : raw;
+  const sign = !clean.startsWith('-') && clean != zero ? '+' : '';
+  return `${sign}${clean} ${unit}`;
+}
+
+export interface ProgramToolOffsetMismatch {
+  tool: number;
+  check: ToolOffsetCheck;
+}
+
+/**
+ * Program tools (or the currently loaded tool when the program declares no `T<n>`) whose measured
+ * Z offset disagrees with their configured holder + stickout geometry by more than
+ * `OFFSET_CONSISTENCY_TOLERANCE_MM` ([R42], [R297]).
+ */
+export function mismatchedProgramTools(
+    toolNumbers: number[],
+    activeTool = 0,
+): ProgramToolOffsetMismatch[] {
+  const unique = [...new Set(toolNumbers.filter(n => Number.isInteger(n) && n >= 1 && n <= TOOL_COUNT))];
+  const candidates = unique.length > 0
+      ? unique
+      : (Number.isInteger(activeTool) && activeTool >= 1 && activeTool <= TOOL_COUNT ? [activeTool] : []);
+  const out: ProgramToolOffsetMismatch[] = [];
+  for (const n of candidates) {
+    const check = checkToolOffsetConsistency(n);
+    if (check?.mismatch) {
+      out.push({tool: n, check});
+    }
+  }
+  return out;
+}
+
+/**
  * Tool numbers from a program that need measuring before running ([R42], [I5]).
  * - When a master touch probe is configured (`hasProbeTool()`), every tool used by the program
- *   (including single-tool programs) AND the reference probe itself must be measured.
+ *   (including single-tool programs, or `activeTool` when the program declares no `T<n>`) AND the
+ *   reference probe itself must be measured.
  * - Without a probe configured, only multi-tool programs require measured lengths.
  */
-export function unmeasuredProgramTools(toolNumbers: number[]): number[] {
+export function unmeasuredProgramTools(toolNumbers: number[], activeTool = 0): number[] {
   const unique = [...new Set(toolNumbers.filter(n => Number.isInteger(n) && n >= 1 && n <= TOOL_COUNT))];
   if (hasProbeTool()) {
-    if (unique.length == 0) return [];
     const ref = referenceToolNumber();
+    if (unique.length == 0) {
+      if (!Number.isInteger(activeTool) || activeTool < 1 || activeTool > TOOL_COUNT) return [];
+      const required = activeTool == ref ? [ref] : [ref, activeTool];
+      return required.filter(n => !isMeasured(n));
+    }
     const required = unique.includes(ref) ? unique : [ref, ...unique];
     return required.filter(n => !isMeasured(n));
   }

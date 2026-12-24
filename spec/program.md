@@ -55,9 +55,14 @@
     — TouchNC blocks execution with [M65] (a loaded probe followed by `T<cutter> M6` before `M3` is
     allowed).
   - Unmeasured tools ([I5]): when a `PROBE` tool is configured ([R283]), every tool referenced by
-    {loadedProgram} (including single-tool programs) and the reference probe itself must be measured
-    in {tools}; when no probe is configured, only programs referencing more than one tool number
+    {loadedProgram} (including single-tool programs — or `{modal}.tool` when the program declares no
+    `T<n>` and a tool `T1`–`T15` is loaded) and the reference probe itself must be measured in
+    {tools}; when no probe is configured, only programs referencing more than one tool number
     require measured tools. Unmeasured tools block execution with [M10].
+  - Offset vs. geometry mismatch ([R297]): if any tool referenced by {loadedProgram} — or
+    `{modal}.tool` (`T1`–`T15`) when the program declares no `T<n>` — has a measured Z offset
+    disagreeing with its configured geometry by more than `3` mm, TouchNC logs an error and blocks
+    execution with [M73] (not confirmable).
   - If G-code validation ([R49], [R50]) reported one or more errors, TouchNC prompts with a
     confirmation dialog listing up to 4 errors before proceeding.
   - [E15] ([R42]): program uses `T1` and `T2`, `T2` is not measured → tapping `Run` opens
@@ -67,6 +72,15 @@
     program starting with `T2 M6` before `M3 S10000` is allowed once `T15` and `T2` are measured.
   - [E249] ([R42], [I5], [M10]): with `T15` (`PROBE`) configured, a single-tool program using `T2`
     is blocked with [M10] until both `T15` and `T2` are measured.
+  - [E278] ([R42], [R297], [M73]): `T1` (`stickout 50 mm`) is the reference and `T2`
+    (`stickout 25 mm`, expected `-25.00 mm`) has measured offset `-12.50 mm` → tapping `Run` on a
+    single-tool `T2` program, a multi-tool `T1`/`T2` program, or a tool-less program while `T2` is
+    loaded blocks `$sd/run=` with [M73] (`Cannot run`, not confirmable) and logs an error; fixing
+    `T2`'s stickout or re-measuring to `-25.00 mm` allows `$sd/run=`.
+  - [E279] ([R42], [I5], [M10]): with `T15` (`PROBE`) configured and unmeasured `T2` loaded in
+    `{modal}.tool`, tapping `Run` on a tool-less program (`G21 / G0 X10 / M30`) blocks `$sd/run=`
+    with [M10] naming `T15, T2` (or `T2` once `T15` is measured) and succeeds once both are
+    measured; with `T0` loaded, the same tool-less program is not blocked.
 - [R43] Whenever {ProgramLocked} is true (`Run`, `Hold`, `Door0`, `Door1`), TouchNC sets
   `body.programRunning`, blurs focus inside `data-unsafe-while-running` containers, disables
   keyboard jogging, and blocks pointer, keyboard, focus and change events inside unsafe containers

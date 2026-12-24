@@ -16,8 +16,9 @@
   - `"E-Stop is still active. Release E-Stop before unlocking."`
   - `"Fault pin is still active. Clear the fault before unlocking."`
   - `"Reset pin is still active. Release Reset before unlocking."` (warning log; [R29], [I3])
-- [M10] `"Cannot run"` alert when a program has unmeasured tools (multi-tool programs, or any tool /
-  reference probe when a touch probe is configured). (modal alert; [R42], [I5])
+- [M10] `"Cannot run"` alert when a program has unmeasured tools (multi-tool programs, or any
+  referenced tool — or active loaded tool for tool-less programs — and the reference probe when a
+  touch probe is configured). (modal alert; [R42], [I5])
 - [M11] Probe error alerts (`"Error"` title, accompanied by audio beep): `"Probe failed"`,
   `"Probe timed out"`, or controller error text. (modal alert; [R63])
 - [M12] `"T<ref> measured: reference set"` (`T1` when no probe is configured, else the `PROBE` slot;
@@ -128,4 +129,18 @@
   text `"check offset"` with tooltip `"Measured <measured> vs expected <expected> (off by <delta>)"`
   and `#tools-offset-warning` banner
   `"Offset <measured> doesn't match geometry (expected <expected>, off by <delta>). Check tool, holder, stickout, or re-measure."`
+  (signed values in active units: `mm` to 2 decimals or `in` to 3 decimals).
+- [M72] Unmeasured tool attention ([R298]): row badge (`data-tag="unmeasured"`) text `"unmeasured"`
+  with tooltip `"Reference tool length has not been measured"` (reference slot) or
+  `"Tool length offset has not been measured"` (non-reference slot), and `#tools-unmeasured-warning`
+  Measure-tab banner `"Reference tool T<ref> is not measured. Measure T<ref> on the tool setter first."`
+  (when `n == ref`), `"T<n> is not measured. Measure reference tool T<ref> first, then measure T<n>."`
+  (when `n != ref` and reference is unmeasured or required), or
+  `"T<n> is not measured. Measure T<n> on the tool setter before running."` (when `n != ref` and
+  reference is measured).
+- [M73] `"Cannot run"` alert and error log when a program tool (or active loaded tool for a
+  tool-less program) has an offset vs. geometry mismatch ([R42], [R297]): single tool
+  `"T<n> offset (<measured>) doesn't match geometry (expected <expected>). Check tool, holder, stickout, or re-measure on the Tools page first."`;
+  multiple tools
+  `"Tool offsets don't match geometry:\n• T<n>: <measured> (expected <expected>)\n…\nCheck tool, holder, stickout, or re-measure on the Tools page first."`
   (signed values in active units: `mm` to 2 decimals or `in` to 3 decimals).

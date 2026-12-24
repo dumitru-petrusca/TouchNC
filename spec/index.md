@@ -51,12 +51,12 @@ yet cite Format 0.1 IDs.
 Next I: 11
 Next T: 4
 Next U: 93
-Next R: 298
-Next E: 277
+Next R: 299
+Next E: 280
 Next F: 7
 Next N: 6
 Next C: 10
-Next M: 72
+Next M: 74
 Next P: 12
 Next B: 15
 Next D: 20
@@ -177,8 +177,9 @@ Next Q: 16
   real-time command, and keeps machine-only tabs and live Tools controls disabled with `Connecting…`
   shown until reconnected ([R4], [R5], [R220], [R221]).
 - [I5] A multi-tool CNC program (referencing more than one tool number) — or, when a master touch
-  probe is configured ([R283]), any CNC program referencing a tool — cannot be started from `Run`
-  while any of its tools or the reference probe is unmeasured ([R42]).
+  probe is configured ([R283]), any CNC program referencing a tool (or running with an active tool
+  loaded) — cannot be started from `Run` while any of its tools or the reference probe is unmeasured
+  ([R42]).
 - [I6] Failed `config.yaml` loads leave the machine configuration unset and disable saving so a
   broken read never overwrites the controller's configuration with defaults ([R82]).
 - [I7] Saving `config.yaml` preserves all comments, blank lines, line endings, key order, and

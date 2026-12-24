@@ -96,6 +96,7 @@
   Updated: 2026-12-23: Widen Tools left list column and tighten right controls column
   Updated: 2026-12-23: Tools top bar gains the Holders button (holder icon + text) left of Fullscreen ([R288])
   Updated: 2026-12-23: Tool/holder 3D preview opens from slightly below so the tool end tilts toward the viewer
+  Updated: 2026-12-24: Highlight unmeasured defined tools with amber row accent, unmeasured badge, and Measure-tab warning banner
 - [B13] Reference image: DRO axis numpad overlay (`1366×768`, Dark)
   Path: `spec/ref/screen-numpad.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
