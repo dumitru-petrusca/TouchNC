@@ -51,12 +51,12 @@ yet cite Format 0.1 IDs.
 Next I: 11
 Next T: 4
 Next U: 93
-Next R: 299
-Next E: 280
+Next R: 300
+Next E: 282
 Next F: 7
 Next N: 6
 Next C: 10
-Next M: 74
+Next M: 75
 Next P: 12
 Next B: 15
 Next D: 20
@@ -139,6 +139,9 @@ Next Q: 16
   session ([R82])
 - {loadedProgram}: currently selected SD {GCodeFile} and its {GCodeModel} (if under 1,000,000
   bytes), plus in-memory per-file stock/simulation overrides; lifetime page session ([R40])
+- {workZeroProbed}: per-axis flags (`X`, `Y`, `Z`), all initially false; set per axis on successful
+  Measure zeroing ([R173], [R187]) and cleared on accepted `$sd/run=`, leaving `Run`, reset, or
+  disconnect ([R299])
 - {manualPrefs}: active Manual tab operation, point-op parameters and conversational milling
   parameters persisted in `localStorage['touchnc.manual']` ([R66])
 - {camPlan}: {MachiningPlan} for the loaded STEP model, with one stock in model coordinates shared

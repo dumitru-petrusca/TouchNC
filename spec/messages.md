@@ -104,9 +104,9 @@
   `"Add a Gemini API key in Preferences to import a holder from a photo."` (also for `Photo`),
   `"No Wi-Fi or LAN connection found. Connect this computer to the same Wi-Fi as your phone."`, or
   `"Cannot start the phone receiver: <reason>"`. (error banner; [R285], [R269], [C9])
-- [M67] Phone capture panel texts: hint `"Scan once with your iPhone camera, then bookmark the page
-  or add it to the Home Screen — phone and this computer must be on the same Wi-Fi"`; status
-  `"Waiting for photo…"`, then `"Recognizing…"`. (panel text; [R285])
+- [M67] Phone capture panel texts: hint
+  `"Scan once with your iPhone camera, then bookmark the page or add it to the Home Screen — phone and this computer must be on the same Wi-Fi"`;
+  status `"Waiting for photo…"`, then `"Recognizing…"`. (panel text; [R285])
 - [M68] Phone photo rejections (HTTP `409` text shown on the phone page):
   `"TouchNC is running a program — try again later"`, `"Still recognizing the previous photo"`,
   `"Close the open dialog in TouchNC and try again"`, or
@@ -114,16 +114,17 @@
   (phone page status; [R289], [C9])
 - [M69] `"Segment <n>: Bottom must be more than 0 mm."` when a holder segment's
   `Bottom (from flange)` is set to `0` or less; overrunning neighbours absorbs them instead
-  ([R290]). Saved drafts that don't stack report `"Segment <n>: Bottom must be more than <min> and
-  less than <max>."` (` and less than <max>` omitted for the nose; active units). (error banner
-  `#tool-holder-error`; [R290])
-- [M70] Holder Dropbox sync: notices `"Exported <n> holders to Dropbox"` and `"Imported <n> holders
-  (<k> replaced)"` (`holder` when `<n>` is 1; `#tool-holder-notice` and info log); confirmation
-  `Import holders` `"Import <n> holders from Dropbox? <k> will replace existing holders with the
-  same ID."` (second sentence only when `<k>` > 0; `Cancel` / `Import`); errors
+  ([R290]). Saved drafts that don't stack report
+  `"Segment <n>: Bottom must be more than <min> and less than <max>."` (` and less than <max>`
+  omitted for the nose; active units). (error banner `#tool-holder-error`; [R290])
+- [M70] Holder Dropbox sync: notices `"Exported <n> holders to Dropbox"` and
+  `"Imported <n> holders (<k> replaced)"` (`holder` when `<n>` is 1; `#tool-holder-notice` and info
+  log); confirmation `Import holders`
+  `"Import <n> holders from Dropbox? <k> will replace existing holders with the same ID."` (second
+  sentence only when `<k>` > 0; `Cancel` / `Import`); errors
   `"Cannot export holders to Dropbox: <reason>"`, `"Cannot import holders from Dropbox: <reason>"`,
-  `"No holders.json in Dropbox — export first"` and `"Invalid holders.json: <not JSON | expected
-  {version: 1, holders: [...]} | holder <i> is invalid | duplicate holder ID <id> | no holders>"`.
+  `"No holders.json in Dropbox — export first"` and
+  `"Invalid holders.json: <not JSON | expected {version: 1, holders: [...]} | holder <i> is invalid | duplicate holder ID <id> | no holders>"`.
   (`#tool-holder-error`; [R294], [R295])
 - [M71] Tool offset vs. geometry consistency warning ([R297]): row badge (`data-tag="offset-warn"`)
   text `"check offset"` with tooltip `"Measured <measured> vs expected <expected> (off by <delta>)"`
@@ -144,3 +145,7 @@
   multiple tools
   `"Tool offsets don't match geometry:\n• T<n>: <measured> (expected <expected>)\n…\nCheck tool, holder, stickout, or re-measure on the Tools page first."`
   (signed values in active units: `mm` to 2 decimals or `in` to 3 decimals).
+- [M74] `"Work zero not probed"` danger confirm dialog
+  (`"Work zero (<axes>) has not been probed with Measure since the last run.\nForce run anyway?"`,
+  where `<axes>` lists the unprobed axes from `X`, `Y`, `Z` joined by `", "`) with `Cancel` /
+  `Force run`. (confirm dialog; [R42], [R299])

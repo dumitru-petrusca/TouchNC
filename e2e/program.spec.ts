@@ -28,6 +28,11 @@ async function openProgram(page: Page, name: string) {
 
 async function startProgram(page: Page) {
   await page.locator('#btn-start').click();
+  // unprobed work zero prompts for a force-run override ([R42], [R299], [M74])
+  const forceRun = page.getByRole('button', {name: 'Force run'});
+  if (await forceRun.isVisible({timeout: 500}).catch(() => false)) {
+    await forceRun.click();
+  }
   // the program check may ask before running a program with problems
   const anyway = page.getByRole('button', {name: 'Yes'});
   if (await anyway.isVisible({timeout: 500}).catch(() => false)) {
@@ -198,5 +203,73 @@ M30
     await expect(controls).toBeVisible();
     await expect(ui.locator('#sim-reset')).toBeDisabled();
     await expect(ui.locator('#load-chart-canvas')).not.toHaveCSS('pointer-events', 'none');
+  });
+
+  test('[F3] [E280] [E281] [R299] [R42] [M74] work-zero probing guard prompts when missing, skips after Measure X/Y/Z, and resets after run', async ({ui, sim}) => {
+    sim.writeFile('sd', 'square.nc', SQUARE);
+    await openProgram(ui, 'square.nc');
+    await sim.clearCommands();
+
+    // Unprobed -> prompts Work zero (X, Y, Z); Cancel sends no $sd/run=
+    await ui.locator('#btn-start').click();
+    await expect(ui.locator('.dialogMessageText')).toContainText('Work zero (X, Y, Z) has not been probed with Measure since the last run.');
+    await ui.getByRole('button', {name: 'Cancel'}).click();
+    await expect(ui.locator('.dialogMessageText')).toHaveCount(0);
+    expect(await sim.commands()).not.toContain('$sd/run=/square.nc');
+
+    // Force run overrides and runs the program to completion
+    await ui.locator('#btn-start').click();
+    await ui.getByRole('button', {name: 'Force run'}).click();
+    await sim.waitFor(s => {
+      expect(s.job).toBeNull();
+      expect(s.state).toBe('Idle');
+    }, 20_000);
+    await expect(ui.locator('#btn-start')).toHaveText('Run');
+
+    // Probe XY via Measure -> Corner (Set X0 Y0)
+    await ui.locator('#Manual').click();
+    await ui.locator('#manual-op-measure').click();
+    await ui.locator('#center-cat-corner').click();
+    await sim.set({mpos: [8, 28, 0]});
+    await expect(ui.locator('#wpos-x')).toHaveText('8.00');
+    await ui.locator('#center-record').click();
+    await sim.set({mpos: [18, 18, 0]});
+    await expect(ui.locator('#wpos-x')).toHaveText('18.00');
+    await ui.locator('#center-record').click();
+    await sim.clearCommands();
+    await ui.locator('#center-zero').click();
+    await expect.poll(async () => (await sim.commands()).some(c => c.startsWith('G10 L20 P1 X'))).toBe(true);
+
+    // Program Run now asks only for missing Z
+    await ui.locator('#Program').click();
+    await ui.locator('#btn-start').click();
+    await expect(ui.locator('.dialogMessageText')).toContainText('Work zero (Z) has not been probed with Measure since the last run.');
+    await ui.getByRole('button', {name: 'Cancel'}).click();
+
+    // Probe Z via Measure -> Inspect -> Z (Set Z0)
+    await ui.locator('#Manual').click();
+    await ui.locator('#center-cat-inspect').click();
+    await ui.locator('#center-mode-z-surface').click();
+    await sim.clearCommands();
+    await ui.locator('#center-zero').click();
+    await expect.poll(async () => (await sim.commands()).some(c => c.startsWith('G10 L20 P1 Z'))).toBe(true);
+
+    // With X, Y, and Z all probed via Measure, Run starts immediately without any confirmation dialog
+    await ui.locator('#Program').click();
+    await sim.clearCommands();
+    await ui.locator('#btn-start').click();
+    await expect(ui.locator('.dialogMessageText')).toHaveCount(0);
+    await expect(ui.locator('#btn-start')).toHaveText('Pause');
+    expect(await sim.commands()).toContain('$sd/run=/square.nc');
+    await sim.waitFor(s => {
+      expect(s.job).toBeNull();
+      expect(s.state).toBe('Idle');
+    }, 20_000);
+    await expect(ui.locator('#btn-start')).toHaveText('Run');
+
+    // After the run completes, probing evidence is cleared so Run prompts (X, Y, Z) again
+    await ui.locator('#btn-start').click();
+    await expect(ui.locator('.dialogMessageText')).toContainText('Work zero (X, Y, Z) has not been probed with Measure since the last run.');
+    await ui.getByRole('button', {name: 'Cancel'}).click();
   });
 });

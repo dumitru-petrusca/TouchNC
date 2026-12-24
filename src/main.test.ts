@@ -115,6 +115,7 @@ jest.mock('./messages/messagesui', () => ({
 jest.mock('./messages/messages', () => ({initMessages: jest.fn(), messages: {warning: jest.fn()}}));
 jest.mock('./ui/program', () => ({initProgram: jest.fn()}));
 jest.mock('./machine/probe', () => ({initProbe: jest.fn()}));
+jest.mock('./machine/workZeroProbe', () => ({initWorkZeroProbe: jest.fn()}));
 jest.mock('./ui/toolHolderDialog', () => ({initPhoneCapture: jest.fn()}));
 jest.mock('./http/socket', () => ({initSocket: jest.fn(), setupSocketWatchdog: jest.fn()}));
 jest.mock('./http/http', () => ({serverUrl: jest.fn(() => 'http://fluidnc.local'), setServerUrl: jest.fn()}));
@@ -155,6 +156,7 @@ function load() {
       require('./machine/tools').initTools,
       require('./ui/program').initProgram,
       require('./machine/probe').initProbe,
+      require('./machine/workZeroProbe').initWorkZeroProbe,
       require('./http/socket').initSocket,
     ] as jest.Mock[],
   };
@@ -187,7 +189,7 @@ describe('start', () => {
   test('registers every module\'s event listeners, in order, before building the UI and connecting', () => {
     const ctx = load();
     const calls: string[] = [];
-    const names = ['messages', 'tools', 'program', 'probe', 'socket'];
+    const names = ['messages', 'tools', 'program', 'probe', 'workZeroProbe', 'socket'];
     ctx.inits.forEach((init, i) => init.mockImplementation(() => calls.push(names[i])));
     ctx.eventbus.tabSelectChannel.register.mockImplementation(() => calls.push('main'));
     ctx.mill.MillUI.mockImplementationOnce(function (this: any) {
@@ -201,7 +203,7 @@ describe('start', () => {
 
     ctx.main.start();
 
-    expect(calls).toEqual(['messages', 'tools', 'program', 'probe', 'main', 'socket', 'ui', 'connect']);
+    expect(calls).toEqual(['messages', 'tools', 'program', 'probe', 'workZeroProbe', 'main', 'socket', 'ui', 'connect']);
     expect(ctx.eventbus.tabSelectChannel.register).toHaveBeenCalledWith(expect.any(Function), 'main', -10);
   });
 

@@ -29,6 +29,7 @@ import type * as ProgramModule from './program';
 import type * as MachineModule from '../machine/machine';
 import type * as EventBusModule from '../events/eventbus';
 import type * as ToolsModule from '../machine/tools';
+import type * as WorkZeroProbeModule from '../machine/workZeroProbe';
 import type * as UiModule from './ui';
 import {FSFile, FSType} from '../fs/fs';
 
@@ -39,6 +40,7 @@ interface Ctx {
   modal: typeof import('../machine/modal')
   bus: typeof EventBusModule
   tools: typeof ToolsModule
+  workZeroProbe: typeof WorkZeroProbeModule
   sendCommand: jest.Mock
   sendCommandAndGetStatus: jest.Mock
   display: Record<string, jest.Mock>
@@ -63,6 +65,7 @@ function load(): Ctx {
       modal: require('../machine/modal'),
       bus: require('../events/eventbus'),
       tools: require('../machine/tools'),
+      workZeroProbe: require('../machine/workZeroProbe'),
       sendCommand: require('../http/http').sendCommand,
       sendCommandAndGetStatus: require('../http/http').sendCommandAndGetStatus,
       display: require('../toolpath/display').display,
@@ -75,6 +78,7 @@ function load(): Ctx {
     // the event listeners main.ts registers at startup, in its order
     ctx.tools.initTools();
     program.initProgram();
+    ctx.workZeroProbe.initWorkZeroProbe();
   });
   return ctx;
 }
@@ -322,6 +326,10 @@ describe('stopProgram', () => {
 });
 
 describe('loading and running programs', () => {
+  beforeEach(() => {
+    ctx.workZeroProbe.recordWorkZeroProbed(['X', 'Y', 'Z']);
+  });
+
   test('a generated program loads without fetching and runs by its path', () => {
     globalThis.fetch = jest.fn() as any;
     setState('<Idle|MPos:1,2,3|FS:0,0>');
@@ -461,6 +469,7 @@ describe('loading and running programs', () => {
 describe('checks before running', () => {
   beforeEach(() => {
     setState('Idle');
+    ctx.workZeroProbe.recordWorkZeroProbed(['X', 'Y', 'Z']);
     ctx.program.loadGeneratedGCode('/job.nc', 'T1 M6\nG0 X1\nT2 M6\nG0 X2\n');
   });
 
@@ -492,6 +501,7 @@ describe('checks before running', () => {
     runButton().click();
     expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledTimes(1);
 
+    ctx.workZeroProbe.recordWorkZeroProbed(['X', 'Y', 'Z']);
     measure(4);
     measure(5);
     ctx.display.programTools.mockReturnValue([{number: 4}, {number: 5}]);
@@ -656,6 +666,7 @@ describe('checks before running', () => {
 
     // Fix T2 stickout to match measured offset (-12.5 mm -> 37.5 mm stickout) -> allowed!
     ctx.AlertDialog.mockClear();
+    ctx.workZeroProbe.recordWorkZeroProbed(['X', 'Y', 'Z']);
     await ctx.tools.setToolParams(2, {stickoutMm: 37.5});
     ctx.sendCommandAndGetStatus.mockClear();
     runButton().click();
@@ -717,6 +728,7 @@ describe('checks before running', () => {
 
     // Measure T2 -> runs!
     ctx.AlertDialog.mockClear();
+    ctx.workZeroProbe.recordWorkZeroProbed(['X', 'Y', 'Z']);
     ctx.tools.setCurrentToolOffset(-35);
     await flush();
     ctx.sendCommandAndGetStatus.mockClear();
@@ -727,6 +739,7 @@ describe('checks before running', () => {
     // T0 loaded on a tool-less program -> not blocked
     ctx.tools.clearTool(2);
     ctx.AlertDialog.mockClear();
+    ctx.workZeroProbe.recordWorkZeroProbed(['X', 'Y', 'Z']);
     ctx.sendCommandAndGetStatus.mockClear();
     ctx.modal.processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]');
     runButton().click();
@@ -863,6 +876,7 @@ describe('tool path panel', () => {
     const p = ctx.program.toolPathPanel();
     document.body.append(btn, p);
     setState('Idle');
+    ctx.workZeroProbe.recordWorkZeroProbed(['X', 'Y', 'Z']);
 
     ctx.program.loadGeneratedGCode('/Cube_Contour.nc', 'G21\nG0 Z5\nM30\n', true);
     expect(globalThis.fetch).not.toHaveBeenCalled();  // nothing uploaded on preview
@@ -930,5 +944,113 @@ describe('tool path panel', () => {
     expect(ctx.display.setGcodeFile).toHaveBeenCalledTimes(1);
     expect(ctx.display.setGcodeFile.mock.calls[0]).toHaveLength(1);
     expect(ctx.display.setGcodeFile.mock.calls[0][0].path).toBe('/part.nc');
+  });
+});
+
+describe('[R299] [R42] [M74] Measure work-zero probing guard', () => {
+  beforeEach(() => {
+    setState('Idle');
+    ctx.program.loadGeneratedGCode('/part.nc', 'G21 G90\nG0 Z5\nG1 X10 F500\nM30\n');
+    ctx.sendCommandAndGetStatus.mockClear();
+  });
+
+  test('[E280] [R299] [R42] [M74] unprobed prompts Work zero not probed (X, Y, Z); cancel blocks and Force run runs (and checks validation)', () => {
+    runButton().click();
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+    expect(ctx.ConfirmDialog).toHaveBeenCalledTimes(1);
+    const [text, onConfirm, opts] = ctx.ConfirmDialog.mock.calls[0];
+    expect(text).toBe('Work zero (X, Y, Z) has not been probed with Measure since the last run.\nForce run anyway?');
+    expect(opts).toEqual({title: 'Work zero not probed', confirmLabel: 'Force run', cancelLabel: 'Cancel', danger: true});
+
+    // Cancelling does not call onConfirm -> no $sd/run=
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+
+    // Confirming Force run sends $sd/run=
+    onConfirm();
+    expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$sd/run=/part.nc');
+
+    // When validation errors also exist, Force run proceeds to the validation confirmation before running
+    ctx.ConfirmDialog.mockClear();
+    ctx.sendCommandAndGetStatus.mockClear();
+    ctx.display.validationErrors.mockReturnValue([{severity: 'error', message: 'Bad arc', lines: [2]}]);
+    runButton().click();
+    expect(ctx.ConfirmDialog).toHaveBeenCalledTimes(1);
+    expect(ctx.ConfirmDialog.mock.calls[0][0]).toContain('Work zero (X, Y, Z)');
+    ctx.ConfirmDialog.mock.calls[0][1]();  // Force run
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+    expect(ctx.ConfirmDialog).toHaveBeenCalledTimes(2);
+    expect(ctx.ConfirmDialog.mock.calls[1][0]).toContain('Bad arc');
+    ctx.ConfirmDialog.mock.calls[1][1]();  // Yes on validation
+    expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$sd/run=/part.nc');
+  });
+
+  test('[E280] [R299] [R42] [M74] only XY probed prompts only missing Z', () => {
+    ctx.workZeroProbe.recordWorkZeroProbed(['X', 'Y']);
+    runButton().click();
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+    expect(ctx.ConfirmDialog).toHaveBeenCalledTimes(1);
+    expect(ctx.ConfirmDialog.mock.calls[0][0]).toBe(
+        'Work zero (Z) has not been probed with Measure since the last run.\nForce run anyway?');
+  });
+
+  test('[E280] [R299] [R42] [M74] only Z probed prompts missing X, Y', () => {
+    ctx.workZeroProbe.recordWorkZeroProbed(['Z']);
+    runButton().click();
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+    expect(ctx.ConfirmDialog).toHaveBeenCalledTimes(1);
+    expect(ctx.ConfirmDialog.mock.calls[0][0]).toBe(
+        'Work zero (X, Y) has not been probed with Measure since the last run.\nForce run anyway?');
+  });
+
+  test('[E280] [R299] [R42] X, Y, and Z probed via Measure runs immediately without work-zero confirmation', () => {
+    ctx.workZeroProbe.recordWorkZeroProbed(['X', 'Y']);
+    ctx.workZeroProbe.recordWorkZeroProbed(['Z']);
+    runButton().click();
+    expect(ctx.ConfirmDialog).not.toHaveBeenCalled();
+    expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$sd/run=/part.nc');
+  });
+
+  test('[E281] [R299] [R42] [M74] accepted $sd/run= resets probing evidence so the next Run prompts again (rejected run keeps it)', async () => {
+    ctx.workZeroProbe.recordWorkZeroProbed(['X', 'Y', 'Z']);
+    // Rejected $sd/run= preserves evidence
+    ctx.sendCommandAndGetStatus.mockRejectedValueOnce(new Error('error:66'));
+    runButton().click();
+    await flush();
+    expect(ctx.workZeroProbe.isWorkZeroProbed()).toBe(true);
+
+    // Accepted $sd/run= clears evidence
+    ctx.sendCommandAndGetStatus.mockClear();
+    runButton().click();
+    expect(ctx.ConfirmDialog).not.toHaveBeenCalled();
+    expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$sd/run=/part.nc');
+    await flush();
+    expect(ctx.workZeroProbe.missingProbedWorkZeroAxes()).toEqual(['X', 'Y', 'Z']);
+
+    // Next Run prompts for X, Y, Z again
+    ctx.sendCommandAndGetStatus.mockClear();
+    runButton().click();
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+    expect(ctx.ConfirmDialog).toHaveBeenCalledTimes(1);
+    expect(ctx.ConfirmDialog.mock.calls[0][0]).toContain('Work zero (X, Y, Z)');
+  });
+
+  test('[E280] [R299] [R22] manual DRO zeroing does not satisfy the Measure work-zero guard', async () => {
+    ctx.machine.setAxisPosition('X', 0);
+    ctx.machine.setAxisPosition('Y', 0);
+    ctx.machine.setAxisPosition('Z', 0);
+    await flush();
+    ctx.sendCommandAndGetStatus.mockClear();
+
+    runButton().click();
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
+    expect(ctx.ConfirmDialog).toHaveBeenCalledTimes(1);
+    expect(ctx.ConfirmDialog.mock.calls[0][0]).toContain('Work zero (X, Y, Z)');
+  });
+
+  test('[R42] [R299] hard blocks (unmeasured tools / probe spindle) take precedence over work-zero prompt', () => {
+    ctx.display.programTools.mockReturnValue([{number: 1}, {number: 2}]);
+    runButton().click();
+    expect(ctx.AlertDialog).toHaveBeenCalledWith('Cannot run', expect.stringContaining('no measured length'));
+    expect(ctx.ConfirmDialog).not.toHaveBeenCalled();
   });
 });

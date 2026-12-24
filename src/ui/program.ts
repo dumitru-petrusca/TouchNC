@@ -17,6 +17,7 @@ import {AlertDialog} from '../dialog/alertdlg';
 import {
   formatSignedOffset, isProbeTool, mismatchedProgramTools, programProbeSpindleBlockReason, unmeasuredProgramTools,
 } from '../machine/tools';
+import {clearWorkZeroProbed, missingProbedWorkZeroAxes} from '../machine/workZeroProbe';
 import {messages} from '../messages/messages';
 import {css, cssClass, floatingButtonClass} from './commonStyles';
 import {setJoggingAllowed} from '../machine/jogPanel';
@@ -225,9 +226,12 @@ const runGCode = () => {
     return;
   }
   const path = gCodeFile.path;
+  const startSdRun = (sdPath: string) => {
+    sendCommandAndGetStatus('$sd/run=' + sdPath).then(() => clearWorkZeroProbed(), () => {});
+  };
   const run = () => {
     if (!needsSdUpload) {
-      sendCommandAndGetStatus('$sd/run=' + path);
+      startSdRun(path);
       return;
     }
     if (uploadingToSd || !gCodeFile) {
@@ -244,7 +248,7 @@ const runGCode = () => {
           }
           needsSdUpload = false;
           setFileName(uploadedPath);
-          sendCommandAndGetStatus('$sd/run=' + uploadedPath);
+          startSdRun(uploadedPath);
         })
         .catch(reason => {
           uploadingToSd = false;
@@ -278,15 +282,28 @@ const runGCode = () => {
     new AlertDialog('Cannot run', detail);
     return;
   }
-  // problems FluidNC would reject or that are likely to crash: ask before running
-  const errors = display.validationErrors();
-  if (errors.length > 0) {
-    // plain text: the dialog shows it as text and keeps the line breaks
-    const list = errors.slice(0, 4).map(e => `\u2022 ${e.message}`).join('\n');
-    const more = errors.length > 4 ? `\n(+${errors.length - 4} more, see the messages)` : '';
-    new ConfirmDialog(`This program has ${errors.length} problem${errors.length == 1 ? '' : 's'}:\n${list}${more}\nRun it anyway?`, run);
+  const checkValidationAndRun = () => {
+    // problems FluidNC would reject or that are likely to crash: ask before running
+    const errors = display.validationErrors();
+    if (errors.length > 0) {
+      // plain text: the dialog shows it as text and keeps the line breaks
+      const list = errors.slice(0, 4).map(e => `\u2022 ${e.message}`).join('\n');
+      const more = errors.length > 4 ? `\n(+${errors.length - 4} more, see the messages)` : '';
+      new ConfirmDialog(`This program has ${errors.length} problem${errors.length == 1 ? '' : 's'}:\n${list}${more}\nRun it anyway?`, run);
+    } else {
+      run();
+    }
+  };
+  // Require Measure work-zero probing evidence for X, Y, and Z unless overridden ([R42], [R299], [M74]).
+  const missing = missingProbedWorkZeroAxes();
+  if (missing.length > 0) {
+    new ConfirmDialog(
+        `Work zero (${missing.join(', ')}) has not been probed with Measure since the last run.\nForce run anyway?`,
+        checkValidationAndRun,
+        {title: 'Work zero not probed', confirmLabel: 'Force run', cancelLabel: 'Cancel', danger: true},
+    );
   } else {
-    run();
+    checkValidationAndRun();
   }
 };
 

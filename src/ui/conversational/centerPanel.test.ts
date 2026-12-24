@@ -8,6 +8,7 @@ import '../icons';
 import '../button';
 import {sendCommandAndGetStatus} from '../../http/http';
 import {processMachineState} from '../../machine/machine';
+import {clearWorkZeroProbed, isWorkZeroProbed, missingProbedWorkZeroAxes} from '../../machine/workZeroProbe';
 import {currentModal} from '../../machine/modal';
 import {clearTool, processTools, setToolParams} from '../../machine/tools';
 import {closeModal, getActiveModal} from '../../dialog/modaldlg';
@@ -236,6 +237,7 @@ describe('[U81] [R173] CenterPanel UI', () => {
   beforeEach(() => {
     document.body.innerHTML = '';
     (sendCommandAndGetStatus as jest.Mock).mockClear();
+    clearWorkZeroProbed();
     currentModal.units = 'G21';
     store = {centerTipDia: 4, centerMode: 'id'};
     save = jest.fn();
@@ -633,5 +635,99 @@ describe('[U81] [R173] CenterPanel UI', () => {
       closeModal();
       clearTool(15);
     }
+  });
+
+  test('[R299] [R173] Set feature zero records exact probed axes on G10 success and does not record on failure', async () => {
+    const flush = () => Promise.resolve().then(() => Promise.resolve());
+
+    // Z surface -> ['Z']
+    (document.getElementById('center-cat-inspect') as HTMLButtonElement).click();
+    (document.getElementById('center-mode-z-surface') as HTMLButtonElement).click();
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+    panel.refreshLive();
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    await flush();
+    expect(missingProbedWorkZeroAxes()).toEqual(['X', 'Y']);
+
+    // Edge X+ -> ['X']
+    clearWorkZeroProbed();
+    (document.getElementById('center-cat-edge') as HTMLButtonElement).click();
+    (document.getElementById('center-mode-edge-x+') as HTMLButtonElement).click();
+    recordAt(10, 5);
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    await flush();
+    expect(missingProbedWorkZeroAxes()).toEqual(['Y', 'Z']);
+
+    // Edge Y- -> ['Y']
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    (document.getElementById('center-mode-edge-y-') as HTMLButtonElement).click();
+    recordAt(10, 20);
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    await flush();
+    expect(missingProbedWorkZeroAxes()).toEqual(['Z']);
+
+    // Planes X then Y -> ['X'] then ['Y']
+    clearWorkZeroProbed();
+    (document.getElementById('center-cat-center') as HTMLButtonElement).click();
+    (document.getElementById('center-mode-inside') as HTMLButtonElement).click();
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    recordAt(10, 0);
+    recordAt(30, 0);
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    await flush();
+    expect(missingProbedWorkZeroAxes()).toEqual(['Y', 'Z']);
+
+    clearWorkZeroProbed();
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    recordAt(0, 10);
+    recordAt(0, 30);
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    await flush();
+    expect(missingProbedWorkZeroAxes()).toEqual(['X', 'Z']);
+
+    // 4-point rect -> ['X', 'Y']
+    clearWorkZeroProbed();
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    recordAt(10, 0);
+    recordAt(30, 0);
+    recordAt(20, 5);
+    recordAt(20, 15);
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    await flush();
+    expect(missingProbedWorkZeroAxes()).toEqual(['Z']);
+
+    // Circle (ID) -> ['X', 'Y']
+    clearWorkZeroProbed();
+    (document.getElementById('center-mode-id') as HTMLButtonElement).click();
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    recordAt(10, 0);
+    recordAt(0, 10);
+    recordAt(-10, 0);
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    await flush();
+    expect(missingProbedWorkZeroAxes()).toEqual(['Z']);
+
+    // Corner -> ['X', 'Y'], combined with Z -> fully probed
+    clearWorkZeroProbed();
+    (document.getElementById('center-cat-corner') as HTMLButtonElement).click();
+    (document.getElementById('center-clear') as HTMLButtonElement).click();
+    recordAt(8, 28);
+    recordAt(18, 18);
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    await flush();
+    expect(missingProbedWorkZeroAxes()).toEqual(['Z']);
+
+    (document.getElementById('center-cat-inspect') as HTMLButtonElement).click();
+    (document.getElementById('center-mode-z-surface') as HTMLButtonElement).click();
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    await flush();
+    expect(isWorkZeroProbed()).toBe(true);
+
+    // Rejected G10 command must NOT record evidence
+    clearWorkZeroProbed();
+    (sendCommandAndGetStatus as jest.Mock).mockRejectedValueOnce(new Error('error:9'));
+    (document.getElementById('center-zero') as HTMLButtonElement).click();
+    await flush();
+    expect(missingProbedWorkZeroAxes()).toEqual(['X', 'Y', 'Z']);
   });
 });

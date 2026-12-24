@@ -63,6 +63,9 @@
     `{modal}.tool` (`T1`–`T15`) when the program declares no `T<n>` — has a measured Z offset
     disagreeing with its configured geometry by more than `3` mm, TouchNC logs an error and blocks
     execution with [M73] (not confirmable).
+  - Work-zero probing evidence ([R299]): if any axis in `X`, `Y`, `Z` is missing from
+    {workZeroProbed}, TouchNC prompts with [M74] (`Cancel` aborts without sending `$sd/run=`;
+    `Force run` proceeds to the validation check below).
   - If G-code validation ([R49], [R50]) reported one or more errors, TouchNC prompts with a
     confirmation dialog listing up to 4 errors before proceeding.
   - [E15] ([R42]): program uses `T1` and `T2`, `T2` is not measured → tapping `Run` opens
@@ -81,6 +84,19 @@
     `{modal}.tool`, tapping `Run` on a tool-less program (`G21 / G0 X10 / M30`) blocks `$sd/run=`
     with [M10] naming `T15, T2` (or `T2` once `T15` is measured) and succeeds once both are
     measured; with `T0` loaded, the same tool-less program is not blocked.
+- [R299] Measure work-zero evidence ({workZeroProbed}) starts with `X`, `Y`, and `Z` unprobed and is
+  recorded per axis only when a Measure `Set` command (`G10 L20 P1`) succeeds ([R173], [R187]) —
+  never by manual DRO zeroing ([R22]) or tool-length probing ([R63]). All three flags clear when
+  `$sd/run=` is accepted, when {machineState} transitions out of `Run`, on controller reset, or on
+  WebSocket disconnect.
+  - [E280] ([R299], [R42], [M74]): fresh session or after manual DRO zeroing → tapping `Run` opens
+    [M74] naming `X, Y, Z` (`Cancel` sends no `$sd/run=`; `Force run` proceeds to validation and
+    `$sd/run=`); after Measure `Corner` `Set X0 Y0` only, [M74] names `Z`; after Measure `Z`
+    `Set Z0` only, [M74] names `X, Y`; once `X`, `Y`, and `Z` are probed via Measure (or `Setup`
+    `Set G54`), `Run` skips [M74] and sends `$sd/run=`.
+  - [E281] ([R299], [R42], [M74]): after `$sd/run=` is accepted — or after leaving `Run`, controller
+    reset, or disconnect — {workZeroProbed} clears so the next `Run` prompts [M74] naming `X, Y, Z`
+    again.
 - [R43] Whenever {ProgramLocked} is true (`Run`, `Hold`, `Door0`, `Door1`), TouchNC sets
   `body.programRunning`, blurs focus inside `data-unsafe-while-running` containers, disables
   keyboard jogging, and blocks pointer, keyboard, focus and change events inside unsafe containers
@@ -100,7 +116,7 @@
   Overlap: disabled in `Idle`, `Alarm`, `Jog`, `Home`, `Check`, `Sleep`.
   Failure: HTTP errors are logged; telemetry shows actual controller override percentages.
 - [R46] Otherwise: tapping `Run` with no file loaded is a no-op (`#btn-start` disabled); cancelling
-  the validation-error confirmation sends no `$sd/run=` command.
+  the work-zero ([M74]) or validation-error confirmation sends no `$sd/run=` command.
 
 ### G-code parsing, comments, validation and job time
 - [R47] The G-code parser strips `(...)`/`;...` comments, skips `$` lines, checks `*` XOR checksums,
@@ -264,16 +280,17 @@
 - [R261] In every 3D toolpath viewer (CAM simulation, Program dry-run simulation, live Program
   execution [R157], and conversational previews), a tool with a holder renders as a multi-material
   3D assembly: cutting flutes at the tip, brushed-steel shank up to `stickout`, and revolved holder
-  segments (`LatheGeometry`) shaded by finish (`nut` dark-oxide and `steel-nut` bright steel collet nuts, both with hook-spanner slots,
-  `steel` turned metallic, `dark` matte body, `knurled` fluted chuck sleeve; sharp profile corners such as cone-to-shoulder edges render as
-  crisp creases, not blended into rounded domes). Nut slots are parallel,
-  open at the nut's nose (bottom) face and flat-floored: the ER32 `Ø50 × 22.5 mm` nut has 6
-  slots 5.2 mm wide, 2.75 mm deep and 19 mm long (ending 3.5 mm below the nut top); other nuts
-  scale width and depth by Ø and length by height, with 6 slots from Ø40 mm and 4 below. Slots are
-  render-only: collision and simulation keep the revolved segment envelope. A `PROBE` tool
-  ([R283]) renders as a 3D touch probe (dark-anodized and silver housing, tapered stainless stylus,
-  ruby-red spherical ball tip sized to `diameterMm`) fitted below any holder. Without a holder, the
-  existing single-mesh cutter/shank rendering is unchanged for non-probe tools.
+  segments (`LatheGeometry`) shaded by finish (`nut` dark-oxide and `steel-nut` bright steel collet
+  nuts, both with hook-spanner slots, `steel` turned metallic, `dark` matte body, `knurled` fluted
+  chuck sleeve; sharp profile corners such as cone-to-shoulder edges render as crisp creases, not
+  blended into rounded domes). Nut slots are parallel, open at the nut's nose (bottom) face and
+  flat-floored: the ER32 `Ø50 × 22.5 mm` nut has 6 slots 5.2 mm wide, 2.75 mm deep and 19 mm long
+  (ending 3.5 mm below the nut top); other nuts scale width and depth by Ø and length by height,
+  with 6 slots from Ø40 mm and 4 below. Slots are render-only: collision and simulation keep the
+  revolved segment envelope. A `PROBE` tool ([R283]) renders as a 3D touch probe (dark-anodized and
+  silver housing, tapered stainless stylus, ruby-red spherical ball tip sized to `diameterMm`)
+  fitted below any holder. Without a holder, the existing single-mesh cutter/shank rendering is
+  unchanged for non-probe tools.
 - [R281] [U30] draws the {GCodeModel}'s fixture ([R280]) as the CAM viewport draws it ([R191]): Kurt
   jaw plates, housings, bed and parallels, custom jaw blocks, or the hollow chuck body under stepped
   radial jaws, translucent with edges in the light or dark theme's colours. It shows in the static
@@ -379,7 +396,7 @@ Start: TouchNC is connected to a Mill in `Idle` with all required tools measured
 | --- | --- | --- | --- |
 | 1 | Opens `Program` tab and taps `#open-gcode-file` | Lists SD card files; operator picks `/part.nc` | [R40], [R74] |
 | 2 | Inspects 3D preview | Parses G-code, runs validation, simulates stock removal, displays estimated time | [R47]–[R56] |
-| 3 | Taps `#btn-start` (`Run`) | Passes tool/validation guards, sends `$sd/run=/part.nc`, locks unsafe controls, enables overrides | [R41], [R42], [R43], [I1] |
+| 3 | Taps `#btn-start` (`Run`) | Passes tool, work-zero, and validation guards, sends `$sd/run=/part.nc`, locks unsafe controls, enables overrides | [R41], [R42], [R299], [R43], [I1] |
 | 4 | Taps `#ovr-feed` `+10%` during cut | Sends real-time `0x91` immediately; greys completed toolpath and updates `% · ~left` | [R44], [R45], [R53], [I9] |
 | 5 | Program finishes (`M30`) | State returns to `Idle`, unlocks controls, shows `Done in <elapsed>` | [R43], [R44] |
 

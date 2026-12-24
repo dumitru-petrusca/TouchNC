@@ -4,6 +4,7 @@ import {Icon} from '../icons';
 import {btnPrimaryClass, css, cssClass, setToggled} from '../commonStyles';
 import {ConfirmDialog} from '../../dialog/confirmdlg';
 import {currentState, setWorkPosition} from '../../machine/machine';
+import {recordWorkZeroProbed, WorkZeroAxis} from '../../machine/workZeroProbe';
 import {isMmMode, mmToCurrent, mmToDisplay} from '../../machine/modal';
 import {WORK_OFFSET} from '../../machine/workOffset';
 import {evaluateSetup, Vec3} from '../../cam/camSetup';
@@ -148,7 +149,9 @@ export class SetupOriginPanel {
     new ConfirmDialog(text, () => {
       // the state may have changed while the dialog was open ([R187])
       if (currentState.name != 'Idle') return;
-      setWorkPosition(originWords(o, machinePos(), fmtGcode));
+      const words = originWords(o, machinePos(), fmtGcode);
+      const axes: WorkZeroAxis[] = (['X', 'Y', 'Z'] as const).filter(a => new RegExp(`(?:^|\\s)${a}`).test(words));
+      setWorkPosition(words).then(() => recordWorkZeroProbed(axes), () => {});
     }, {title: `Set ${WORK_OFFSET}`, danger: true});
   }
 

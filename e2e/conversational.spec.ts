@@ -16,10 +16,8 @@ test.describe('conversational milling', () => {
     await ui.locator('#manual-op-face').click();
     await sim.clearCommands();
     await ui.locator('#conv-run').click();
-    const yes = ui.getByRole('button', {name: 'Yes'});
-    if (await yes.isVisible({timeout: 1000}).catch(() => false)) {
-      await yes.click();
-    }
+    await ui.getByRole('button', {name: 'Yes'}).click();
+    await ui.getByRole('button', {name: 'Force run'}).click();
     await expect.poll(async () => (await sim.commands()).some(c => c.toLowerCase().startsWith('$sd/run='))).toBe(true);
     await sim.waitFor(s => expect(s.job).not.toBeNull(), 5_000);
     await sim.waitFor(s => {

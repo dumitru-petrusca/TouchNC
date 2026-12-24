@@ -7,6 +7,7 @@ import {cssVar} from '../theme';
 import {ConfirmDialog} from '../../dialog/confirmdlg';
 import {sendCommandAndGetStatus} from '../../http/http';
 import {currentState, setWorkPosition} from '../../machine/machine';
+import {recordWorkZeroProbed} from '../../machine/workZeroProbe';
 import {currentToMm, isMmMode, mmToCurrent, mmToDisplay} from '../../machine/modal';
 import {effectiveToolParams, getProbeTool} from '../../machine/tools';
 import {
@@ -398,30 +399,30 @@ export class CenterPanel {
     if (currentState.name != 'Idle') return;
     const cur = currentWorkXYZ();
     if (res.kind == 'z-surface') {
-      setWorkPosition(`Z${fmtGcode(this.zOffsetMm)}`);
+      setWorkPosition(`Z${fmtGcode(this.zOffsetMm)}`).then(() => recordWorkZeroProbed(['Z']), () => {});
     } else if (res.kind == 'circle' || res.kind == 'rect') {
-      setWorkPosition(`X${fmtGcode(cur.x - res.cx)} Y${fmtGcode(cur.y - res.cy)}`);
+      setWorkPosition(`X${fmtGcode(cur.x - res.cx)} Y${fmtGcode(cur.y - res.cy)}`).then(() => recordWorkZeroProbed(['X', 'Y']), () => {});
       this.points = this.points.map(p => ({x: p.x - res.cx, y: p.y - res.cy}));
       this.renderAll();
     } else if (res.kind == 'corner') {
-      setWorkPosition(`X${fmtGcode(cur.x - res.cornerX)} Y${fmtGcode(cur.y - res.cornerY)}`);
+      setWorkPosition(`X${fmtGcode(cur.x - res.cornerX)} Y${fmtGcode(cur.y - res.cornerY)}`).then(() => recordWorkZeroProbed(['X', 'Y']), () => {});
       this.points = this.points.map(p => ({x: p.x - res.cornerX, y: p.y - res.cornerY}));
       this.renderAll();
     } else if (res.kind == 'planes') {
       if (res.pair.axis == 'x') {
-        setWorkPosition(`X${fmtGcode(cur.x - res.pair.center)}`);
+        setWorkPosition(`X${fmtGcode(cur.x - res.pair.center)}`).then(() => recordWorkZeroProbed(['X']), () => {});
         this.points = this.points.map(p => ({x: p.x - res.pair.center, y: p.y}));
       } else {
-        setWorkPosition(`Y${fmtGcode(cur.y - res.pair.center)}`);
+        setWorkPosition(`Y${fmtGcode(cur.y - res.pair.center)}`).then(() => recordWorkZeroProbed(['Y']), () => {});
         this.points = this.points.map(p => ({x: p.x, y: p.y - res.pair.center}));
       }
       this.renderAll();
     } else if (res.kind == 'edge') {
       if (res.axis == 'x') {
-        setWorkPosition(`X${fmtGcode(cur.x - res.position)}`);
+        setWorkPosition(`X${fmtGcode(cur.x - res.position)}`).then(() => recordWorkZeroProbed(['X']), () => {});
         this.points = this.points.map(p => ({x: p.x - res.position, y: p.y}));
       } else {
-        setWorkPosition(`Y${fmtGcode(cur.y - res.position)}`);
+        setWorkPosition(`Y${fmtGcode(cur.y - res.position)}`).then(() => recordWorkZeroProbed(['Y']), () => {});
         this.points = this.points.map(p => ({x: p.x, y: p.y - res.position}));
       }
       this.renderAll();

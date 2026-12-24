@@ -13,7 +13,7 @@ type Bus = typeof import('./events/eventbus');
 
 function spyOnChannels(bus: Bus) {
   return ['startupChannel', 'tabSelectChannel', 'modalChannel', 'statusReportChannel', 'machineSettingsChannel',
-    'resetChannel', 'messageChannel', 'restartChannel', 'primaryActionChannel']
+    'resetChannel', 'messageChannel', 'restartChannel', 'primaryActionChannel', 'connectionChannel']
     .map(name => jest.spyOn((bus as any)[name], 'register'));
 }
 
@@ -39,6 +39,7 @@ test('importing the modules registers no listeners', () => {
   require('./machine/tools');
   require('./ui/program');
   require('./machine/probe');
+  require('./machine/workZeroProbe');
   require('./http/socket');
   expect(registered()).toBe(0);
 });
@@ -50,7 +51,7 @@ test('initMessages: the welcome message on startup', () => {
   expect(messages.messagesText).toContain('Welcome to TouchNC!');
 });
 
-test('[R266] initTools, initProgram, initProbe, initSocket each register their listeners', () => {
+test('[R266] [R299] initTools, initProgram, initProbe, initWorkZeroProbe, initSocket each register their listeners', () => {
   const counts: Record<string, number> = {};
   const count = (name: string, init: () => void) => {
     const before = registered();
@@ -60,8 +61,9 @@ test('[R266] initTools, initProgram, initProbe, initSocket each register their l
   count('tools', require('./machine/tools').initTools);
   count('program', require('./ui/program').initProgram);
   count('probe', require('./machine/probe').initProbe);
+  count('workZeroProbe', require('./machine/workZeroProbe').initWorkZeroProbe);
   count('socket', require('./http/socket').initSocket);
-  expect(counts).toEqual({tools: 2, program: 3, probe: 1, socket: 1});
+  expect(counts).toEqual({tools: 3, program: 3, probe: 1, workZeroProbe: 3, socket: 1});
 });
 
 test('initProbe: a controller reset cancels probing', () => {

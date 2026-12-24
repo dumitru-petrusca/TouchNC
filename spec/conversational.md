@@ -62,8 +62,10 @@
     feeler thickness presets (`0`, `0.10` mm / `0.004"`, `25.4` mm / `1.000"`); `Set Z0` (`Idle`
     only) sends `G10 L20 P1 Z<offset>` (`Go` disabled).
   - `Set X0 Y0` / `Set X0` / `Set Y0` / `Set Z0` (`#center-zero`, `Idle` only) sends `G10 L20 P1`
-    for the measured axis/axes in active units ([C1], [R272]) without moving the machine and shifts
-    recorded XY points into the new origin.
+    for the measured axis/axes in active units ([C1], [R272]) without moving the machine, shifts
+    recorded XY points into the new origin, and on controller acceptance records the zeroed
+    axis/axes in {workZeroProbed} (`Z` for `Z`; `X, Y` for `ID`/`OD`/4-pt `Inside`/`Outside`/Corner;
+    `X` or `Y` for 2-pt `Inside`/`Outside` or `Edge`, [R299]).
   - `Go Center` / `Go X` / `Go Y` / `Go X Edge` / `Go Y Edge` / `Go Corner` (`#center-go`, `Idle`
     only) confirms first (moving at current Z) and sends `G90 G0` for the measured axis/axes ([C1]).
     Timing: queued command (+ `?`).
@@ -105,7 +107,9 @@
   with the constraint directions of [R182] and shows it in machine coordinates, plus each step's
   deviation from CAD (slope and angle, Ø, fit error or spread; warnings above `0.2°` or `0.05 mm`).
   `Set G54` (`#setup-origin-write`) asks [M27] and on `Yes` sends `G10 L20 P1 X Y Z` (values =
-  current machine position minus the origin, in active units, [C1], [R272]); `No` sends nothing.
+  current machine position minus the origin, in active units, [C1], [R272]) and on controller
+  acceptance records the written axes (`X`, `Y`, `Z`) in {workZeroProbed} ([R299]); `No` sends
+  nothing.
   Timing: one queued `G10` (+ `?`), after `G54` when needed ([R272]).
   Order: confirmation → `Idle` checked again → send.
   Overlap: disabled unless the origin is solved and {machineState} is `Idle`; locked while

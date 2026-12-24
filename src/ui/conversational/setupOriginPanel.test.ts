@@ -11,6 +11,7 @@ import '../button';
 import {buildStepModel, OcctResult, StepModel} from '../../step/stepModel';
 import {sendCommandAndGetStatus} from '../../http/http';
 import {processMachineState} from '../../machine/machine';
+import {clearWorkZeroProbed, isWorkZeroProbed, missingProbedWorkZeroAxes} from '../../machine/workZeroProbe';
 import {currentModal} from '../../machine/modal';
 import {closeModal, getActiveModal} from '../../dialog/modaldlg';
 import {CamSetup, defaultSetup, defaultStock, Vec3} from '../../cam/camSetup';
@@ -147,6 +148,7 @@ describe('[U85] [R186] [R187] Setup origin mode UI', () => {
   beforeEach(() => {
     document.body.innerHTML = '';
     (sendCommandAndGetStatus as jest.Mock).mockClear();
+    clearWorkZeroProbed();
     currentModal.units = 'G21';
     currentModal.wcs = 'G54';
     store = {centerTipDia: 2, centerMode: 'id'};
@@ -256,5 +258,37 @@ describe('[U85] [R186] [R187] Setup origin mode UI', () => {
     expect(store.centerSetupOrigin).toBe(false);
     expect(document.getElementById('setup-origin')!.style.display).toBe('none');
     expect(document.getElementById('center-record')!.parentElement!.style.display).toBe('');
+  });
+
+  test('[R299] [R187] confirming Set G54 records X, Y, Z work-zero evidence on success and not on cancel or failure', async () => {
+    const flush = () => Promise.resolve().then(() => Promise.resolve());
+    click('center-cat-setup');
+    publishActiveCamSetup({model: rounded, setup: threePlanes('Setup 2'), stock: defaultStock()});
+    at(99, 55, -25); click('setup-origin-record');
+    at(102.5, 49, -25); click('setup-origin-record');
+    at(102.5, 55, -20); click('setup-origin-record');
+
+    at(120, 80, 10);
+    const write = document.getElementById('setup-origin-write') as HTMLButtonElement;
+
+    // Cancel -> nothing recorded
+    write.click();
+    no();
+    await flush();
+    expect(missingProbedWorkZeroAxes()).toEqual(['X', 'Y', 'Z']);
+
+    // Failed G10 write -> nothing recorded
+    (sendCommandAndGetStatus as jest.Mock).mockRejectedValueOnce(new Error('error:9'));
+    write.click();
+    yes();
+    await flush();
+    expect(missingProbedWorkZeroAxes()).toEqual(['X', 'Y', 'Z']);
+
+    // Successful G10 write -> X, Y, Z all recorded
+    write.click();
+    yes();
+    await flush();
+    expect(isWorkZeroProbed()).toBe(true);
+    expect(missingProbedWorkZeroAxes()).toEqual([]);
   });
 });

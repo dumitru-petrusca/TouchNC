@@ -391,6 +391,10 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     // Pressing Run uploads the in-memory generated G-code to SD before sending $sd/run= (no error:66)
     await sim.clearCommands();
     await ui.locator('#btn-start').click();
+    const forceRun = ui.getByRole('button', {name: 'Force run'});
+    if (await forceRun.isVisible({timeout: 500}).catch(() => false)) {
+      await forceRun.click();
+    }
     const anyway = ui.getByRole('button', {name: 'Yes'});
     if (await anyway.isVisible({timeout: 500}).catch(() => false)) {
       await anyway.click();
