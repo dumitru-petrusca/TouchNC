@@ -300,6 +300,14 @@ export class DropboxClient {
     return saved.rev;
   }
 
+  /**
+   * Writes `bytes` to `path`, replacing any file there (`mode: overwrite`, no autorename). Only for
+   * files TouchNC owns outright, such as the holder library export ([R294]).
+   */
+  async overwriteFile(path: string, bytes: Uint8Array, signal?: AbortSignal): Promise<DropboxEntry> {
+    return this.write(path, bytes, {autorename: false, overwrite: true, signal});
+  }
+
   /** Never send an unconditional delete, including when a revision was unavailable ([R267]). */
   async deleteFile(path: string, rev: string, allowed: () => boolean): Promise<void> {
     if (!rev) throw new DropboxError(`Unknown Dropbox revision: ${path}`);
@@ -307,12 +315,12 @@ export class DropboxClient {
   }
 
   private async write(path: string, bytes: Uint8Array, options: {
-    autorename: boolean, rev?: string, signal?: AbortSignal, allowed?: () => boolean
+    autorename: boolean, rev?: string, overwrite?: boolean, signal?: AbortSignal, allowed?: () => boolean
   }): Promise<DropboxEntry> {
-    const {rev, autorename, signal, allowed} = options;
+    const {rev, autorename, overwrite, signal, allowed} = options;
     const arg = {
       path,
-      mode: rev ? {'.tag': 'update', update: rev} : {'.tag': 'add'},
+      mode: overwrite ? {'.tag': 'overwrite'} : rev ? {'.tag': 'update', update: rev} : {'.tag': 'add'},
       autorename,
       mute: true,
       strict_conflict: true,

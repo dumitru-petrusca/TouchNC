@@ -116,3 +116,11 @@
   ([R290]). Saved drafts that don't stack report `"Segment <n>: Bottom must be more than <min> and
   less than <max>."` (` and less than <max>` omitted for the nose; active units). (error banner
   `#tool-holder-error`; [R290])
+- [M70] Holder Dropbox sync: notices `"Exported <n> holders to Dropbox"` and `"Imported <n> holders
+  (<k> replaced)"` (`holder` when `<n>` is 1; `#tool-holder-notice` and info log); confirmation
+  `Import holders` `"Import <n> holders from Dropbox? <k> will replace existing holders with the
+  same ID."` (second sentence only when `<k>` > 0; `Cancel` / `Import`); errors
+  `"Cannot export holders to Dropbox: <reason>"`, `"Cannot import holders from Dropbox: <reason>"`,
+  `"No holders.json in Dropbox — export first"` and `"Invalid holders.json: <not JSON | expected
+  {version: 1, holders: [...]} | holder <i> is invalid | duplicate holder ID <id> | no holders>"`.
+  (`#tool-holder-error`; [R294], [R295])

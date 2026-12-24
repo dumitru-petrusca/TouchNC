@@ -14,8 +14,13 @@ import {preferences} from '../config/preferences';
 import {currentToMm, isInchMode, mmToCurrent, mmToDisplay} from '../machine/modal';
 import {connectionChannel, modalChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
 import {
-  deleteToolHolder, getToolHolder, getToolHolders, saveToolHolder,
+  deleteToolHolder, getToolHolder, getToolHolders, importToolHolders, saveToolHolder,
 } from '../machine/tools';
+import {messages} from '../messages/messages';
+import {ConfirmDialog} from '../dialog/confirmdlg';
+import {dropbox} from '../fs/dropboxdialog';
+import {DropboxError} from '../fs/dropbox';
+import {exportHoldersToDropbox, fetchHoldersFromDropbox} from '../fs/holderDropbox';
 import {
   bodyToFaceDistances, faceDistancesToBody, HOLDER_FINISHES, HolderFinish, holderMaxDiameter, HolderSegment,
   holderTotalHeight, HOLDER_FLANGES, HolderFlange, parseFlange, sanitizeHolderSegment, slugifyHolderId, splitFlange,
@@ -372,6 +377,8 @@ class ToolHolderDialog {
   private readonly detailPane = panel('tool-holder-detail', detailClass);
   private readonly headerEl = panel('', detailHeaderClass);
   private readonly errorEl = panel('tool-holder-error', errorClass);
+  /** Dropbox export/import confirmations ([R294], [R295], [M70]). */
+  private readonly noticeEl = panel('tool-holder-notice', noticeClass);
   private readonly previewWrap = panel('tool-holder-preview', previewWrapClass);
   private readonly previewStage = panel('', previewStageClass);
   private readonly inspectorEl = panel('tool-holder-inspector', inspectorClass);
@@ -380,6 +387,8 @@ class ToolHolderDialog {
   private readonly photoBtn: HTMLButtonElement;
   private readonly dupBtn: HTMLButtonElement;
   private readonly delBtn: HTMLButtonElement;
+  private readonly exportBtn: HTMLButtonElement;
+  private readonly importBtn: HTMLButtonElement;
   private readonly photoInput: HTMLInputElement;
   // Phone capture ([R285]): only with the Electron bridge
   private readonly phone = phoneCaptureBridge();
@@ -402,6 +411,9 @@ class ToolHolderDialog {
   private errorMsg = '';
   private photoBusy = false;
   private photoAbort: AbortController | null = null;
+  /** A Dropbox export or import download is running ([R294], [R295]). */
+  private dropboxBusy: 'export' | 'import' | null = null;
+  private noticeMsg = '';
   private viewer3d: ToolHolderViewer3D | null = null;
   private viewer3dUnavailable = false;
   private pendingCameraReset = true;
@@ -425,7 +437,7 @@ class ToolHolderDialog {
     // Right column: holder name + actions above the segment inspector; the preview takes the full height.
     const side = panel('tool-holder-side', sideClass, [this.headerEl, this.inspectorEl]);
     const workspace = panel('', workspaceClass, [this.previewWrap, side]);
-    this.detailPane.append(this.errorEl, workspace);
+    this.detailPane.append(this.errorEl, this.noticeEl, workspace);
 
     // Icon-only actions in two rows above the holder list ([U89]); titles are the tooltips.
     const icon = (i: Icon) => svgIcon(i, '1.5em', '1.5em');
@@ -437,6 +449,10 @@ class ToolHolderDialog {
     this.delBtn = button('tool-holder-delete', icon(Icon.trash), 'Delete this holder',
         () => { void this.deleteDraft(); }, '', iconBtnClass);
     this.delBtn.classList.add(btnDangerClass.name);
+    this.exportBtn = button('tool-holders-export', icon(Icon.upload), EXPORT_TITLE,
+        () => void this.exportToDropbox(), '', iconBtnClass);
+    this.importBtn = button('tool-holders-import', icon(Icon.download), IMPORT_TITLE,
+        () => void this.importFromDropbox(), '', iconBtnClass);
     this.photoInput = document.createElement('input');
     this.photoInput.id = 'tool-holder-photo-input';
     this.photoInput.type = 'file';
@@ -465,7 +481,7 @@ class ToolHolderDialog {
     const addRow = [this.photoBtn, ...(this.phoneBtn ? [this.phoneBtn] : []), this.newBtn];
     const actions = panel('tool-holders-actions', listActionsClass, [
       panel('', listActionsRowClass, addRow),
-      panel('', listActionsRowClass, [this.dupBtn, this.delBtn]),
+      panel('', listActionsRowClass, [this.dupBtn, this.delBtn, this.exportBtn, this.importBtn]),
       this.photoInput,
     ]);
     const listWrap = panel('tool-holders-list-pane', listPaneClass, [actions, this.listPane]);
@@ -894,6 +910,85 @@ class ToolHolderDialog {
     }
   }
 
+  private dropboxActionAllowed(): boolean {
+    return !toolEditingLocked() && !this.dropboxBusy && dropbox.connected() && !this.dialogClosed;
+  }
+
+  private showNotice(text: string) {
+    this.noticeMsg = text;
+    messages.info(text);
+  }
+
+  /** `Export` ([R294]): the whole library to `/TouchNC/holders.json`, replacing the earlier export. */
+  private async exportToDropbox() {
+    if (!this.dropboxActionAllowed()) return;
+    this.errorMsg = '';
+    this.noticeMsg = '';
+    if (this.autoSaveTimer !== null) this.flushAutoSave();  // a pending rename lands in the library at once
+    this.dropboxBusy = 'export';
+    this.render();
+    try {
+      const holders = getToolHolders();
+      await exportHoldersToDropbox(dropbox, holders);
+      this.showNotice(`Exported ${holderCount(holders.length)} to Dropbox`);
+    } catch (err) {
+      this.errorMsg = `Cannot export holders to Dropbox: ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      this.dropboxBusy = null;
+      if (!this.dialogClosed) this.render();
+    }
+  }
+
+  /** `Import` ([R295]): downloads, validates, confirms, then merges by ID (nothing is deleted). */
+  private async importFromDropbox() {
+    if (!this.dropboxActionAllowed()) return;
+    this.dropboxBusy = 'import';
+    this.errorMsg = '';
+    this.noticeMsg = '';
+    this.render();
+    let holders;
+    try {
+      holders = await fetchHoldersFromDropbox(dropbox);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.errorMsg = err instanceof DropboxError ? `Cannot import holders from Dropbox: ${msg}` : msg;
+      return;
+    } finally {
+      this.dropboxBusy = null;
+      if (!this.dialogClosed) this.render();
+    }
+    if (this.dialogClosed || toolEditingLocked()) return;
+    const replaced = holders.filter(h => getToolHolder(h.id)).length;
+    const text = `Import ${holderCount(holders.length)} from Dropbox?`
+        + (replaced ? ` ${replaced} will replace existing holders with the same ID.` : '');
+    new ConfirmDialog(text, () => void this.applyImport(holders),
+        {title: 'Import holders', confirmLabel: 'Import', cancelLabel: 'Cancel', danger: replaced > 0});
+  }
+
+  private async applyImport(holders: ToolHolder[]) {
+    if (this.dialogClosed || toolEditingLocked()) return;
+    if (this.autoSaveTimer !== null) this.flushAutoSave();  // a pending rename lands first; imported holders win
+    const res = await importToolHolders(holders);
+    if (this.dialogClosed) return;
+    if (!res.ok) {
+      this.errorMsg = `Cannot import holders from Dropbox: ${res.error}`;
+      this.render();
+      return;
+    }
+    if (getToolHolder(this.selectedId)) {
+      // reload so an imported replacement shows (and a queued auto-save writes the imported holder)
+      this.loadDraftForSelection();
+      this.pendingCameraReset = true;
+    } else if (!this.draft) {
+      this.selectedId = getToolHolders()[0]?.id ?? '';
+      this.loadDraftForSelection();
+      this.pendingCameraReset = true;
+    }
+    this.errorMsg = '';
+    this.showNotice(`Imported ${holderCount(holders.length)} (${res.replaced} replaced)`);
+    this.render();
+  }
+
   private async deleteDraft() {
     if (toolEditingLocked() || !this.draft) return;
     this.clearAutoSaveTimer();
@@ -920,6 +1015,15 @@ class ToolHolderDialog {
     this.photoBtn.title = this.photoBusy ? 'Analyzing\u2026' : 'Import a holder from a side photo';
     this.dupBtn.disabled = locked || !this.draft;
     this.delBtn.disabled = locked || !this.draft;
+    // [R294] [R295] Dropbox sync: needs a connected account; one transfer at a time
+    const connected = dropbox.connected();
+    const syncBtn = (btn: HTMLButtonElement, kind: 'export' | 'import', idle: string, busy: string) => {
+      btn.disabled = locked || !connected || this.dropboxBusy != null;
+      btn.classList.toggle(iconBtnBusyClass.name, this.dropboxBusy == kind);
+      btn.title = this.dropboxBusy == kind ? busy : connected ? idle : CONNECT_DROPBOX_TITLE;
+    };
+    syncBtn(this.exportBtn, 'export', EXPORT_TITLE, 'Exporting\u2026');
+    syncBtn(this.importBtn, 'import', IMPORT_TITLE, 'Importing\u2026');
     if (this.phoneBtn) {
       this.phoneBtn.disabled = locked || this.photoBusy || this.phoneStarting;
       this.phoneCancelBtn.disabled = this.photoBusy;
@@ -1209,6 +1313,9 @@ class ToolHolderDialog {
   private updateErrorBanner() {
     this.errorEl.textContent = this.errorMsg;
     this.errorEl.style.display = this.errorMsg ? 'block' : 'none';
+    if (this.errorMsg) this.noticeMsg = '';
+    this.noticeEl.textContent = this.noticeMsg;
+    this.noticeEl.style.display = this.noticeMsg ? 'block' : 'none';
   }
 
   private updateLivePreviewAndError() {
@@ -1237,6 +1344,13 @@ class ToolHolderDialog {
 export function openToolHolderDialog(initialHolderId?: string, previewTool?: HolderPreviewTool): void {
   new ToolHolderDialog(initialHolderId, previewTool);
 }
+
+// ---- Dropbox export/import ([R294], [R295])
+
+const EXPORT_TITLE = 'Export holders to Dropbox';
+const IMPORT_TITLE = 'Import holders from Dropbox';
+const CONNECT_DROPBOX_TITLE = 'Connect Dropbox in Preferences';
+const holderCount = (n: number) => `${n} holder${n == 1 ? '' : 's'}`;
 
 // ---- Phone photos arriving at any time ([R285], [C9])
 
@@ -1455,6 +1569,17 @@ const errorClass = cssClass("toolHoldersError", css`
   background: var(--danger-soft);
   border: 1px solid var(--danger);
   color: var(--msg-error);
+  font-size: 0.9em;
+  text-align: left;
+`)
+
+const noticeClass = cssClass("toolHoldersNotice", css`
+  display: none;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--success-soft);
+  border: 1px solid var(--success);
+  color: var(--msg-info);
   font-size: 0.9em;
   text-align: left;
 `)

@@ -41,7 +41,8 @@ Electron package (`dmg`, `nsis`, `AppImage`).
 Input: Touch screen, pointer and keyboard; FluidNC HTTP/WebSocket telemetry; SD card, LocalFS and
 Dropbox files.
 External: FluidNC controller ([C1], [C2]), browser platform APIs ([C3]), local Python simulator and
-proxy ([C4]), Google Gemini Interactions API ([C5]), Dropbox API v2 for CAM STEP files ([C8]).
+proxy ([C4]), Google Gemini Interactions API ([C5]), Dropbox API v2 for CAM STEP files and the
+holder library export ([C8]).
 Units: Millimetres (`G21`) internally for positions, limits, preferences and toolpaths; displayed in
 millimetres (2 decimals) or inches (`G20`, 3 decimals); feed in `mm/min` or `in/min`; durations in
 milliseconds; sizes in bytes.
@@ -50,15 +51,15 @@ yet cite Format 0.1 IDs.
 Next I: 11
 Next T: 4
 Next U: 93
-Next R: 294
-Next E: 271
+Next R: 297
+Next E: 275
 Next F: 7
 Next N: 6
 Next C: 10
-Next M: 70
+Next M: 71
 Next P: 12
 Next B: 15
-Next D: 19
+Next D: 20
 Next X: 10
 Next Q: 16
 

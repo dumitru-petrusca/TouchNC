@@ -684,6 +684,32 @@ export function saveToolHolder(
 }
 
 /**
+ * Merges holders into the library in one edit and one `tools.json` write ([R295]): a holder whose ID
+ * exists replaces it, others are added, nothing is deleted. All holders are sanitized first; any
+ * invalid one rejects the whole batch with the library unchanged.
+ */
+export function importToolHolders(
+    holders: readonly ToolHolder[],
+): Promise<{ ok: true; added: number; replaced: number } | { ok: false; error: string }> {
+  const clean: ToolHolder[] = [];
+  for (const h of holders) {
+    const c = sanitizeHolder(h);
+    if (!c) return Promise.resolve({ok: false, error: 'Holder must have a name and at least one valid segment.'});
+    clean.push(c);
+  }
+  if (!isOffline() && (!toolsReady() || syncBusy)) return Promise.resolve({ok: false, error: 'Refreshing tools.'});
+  beginEdit();
+  let replaced = 0;
+  for (const h of clean) {
+    if (holderLibrary.has(h.id)) replaced++;
+    holderLibrary.set(h.id, h);
+  }
+  if (isOffline()) saveDraft();
+  else changed();
+  return saveToolParams().then(() => ({ok: true as const, added: clean.length - replaced, replaced}));
+}
+
+/**
  * Deletes a library holder from `tools.json` and clears `holderId` on any tool slot referencing it
  * ([R259], [R286]). Unknown IDs are ignored and return false.
  */

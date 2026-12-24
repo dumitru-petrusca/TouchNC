@@ -91,6 +91,11 @@
   the zero and every posted program always agree, so a program can never run against another,
   stale offset (a wrong-offset plunge). Setups used to take `G54`–`G59` by position and the Manual
   nav bar had a WCS button.
+- [D19] The holder library export is one fixed Dropbox file, `/TouchNC/holders.json`, written with
+  `overwrite` and merged on import by holder ID ([R294], [R295], [C8]).
+  Why: it is a file only TouchNC writes, so the newest export is the one to keep; unlike plan files
+  ([D13]) nobody edits it elsewhere, and a fixed path needs no file picker. Merging never deletes,
+  so importing on a second machine cannot lose holders made there.
 
 ## Open questions
 - [Q1] (raised 2026-12-08) Unit-handling inconsistencies when the controller is in inch mode

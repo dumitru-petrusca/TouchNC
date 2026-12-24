@@ -16,6 +16,9 @@ jest.mock('../machine/holderFromPhoto', () => ({
 jest.mock('three/examples/jsm/controls/OrbitControls.js', () => ({
   OrbitControls: jest.fn(),
 }));
+jest.mock('../fs/dropboxdialog', () => ({
+  dropbox: {connected: jest.fn(() => false), download: jest.fn(), overwriteFile: jest.fn()},
+}));
 
 import './ui';
 import './button';
@@ -30,8 +33,13 @@ import {extractHolderFromPhoto, preparePhotoForGemini} from '../machine/holderFr
 import * as viewer3dMod from './toolHolderViewer3d';
 import {closeModal, getActiveModal, pushModal} from '../dialog/modaldlg';
 import {initPhoneCapture, openToolHolderDialog, renderHolderProfileSvg} from './toolHolderDialog';
+import {dropbox} from '../fs/dropboxdialog';
+import {DropboxError} from '../fs/dropbox';
+import {writeFile} from '../http/http';
 
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
+// jsdom lacks TextEncoder/TextDecoder, used by the holder Dropbox export ([R294])
+Object.assign(globalThis, {TextEncoder: require('util').TextEncoder, TextDecoder: require('util').TextDecoder});
 
 const numpadCalls = () => (Numpad as unknown as jest.Mock).mock.calls;
 const flush = () => new Promise(r => setTimeout(r, 0));
@@ -508,6 +516,172 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
     await flush();
   });
 
+  describe('[R294] [R295] [R296] Dropbox export/import', () => {
+    const dbx = dropbox as unknown as Record<'connected' | 'download' | 'overwriteFile', jest.Mock>;
+    const exportBtn = () => dlg().querySelector('#tool-holders-export') as HTMLButtonElement;
+    const importBtn = () => dlg().querySelector('#tool-holders-import') as HTMLButtonElement;
+    const notice = () => dlg().querySelector('#tool-holder-notice') as HTMLElement;
+    const confirmButton = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent == label);
+    const seg = {heightMm: 30, bottomDiameterMm: 32, topDiameterMm: 32, finish: 'nut'};
+    const file = (holders: unknown[]) => ({
+      bytes: new TextEncoder().encode(JSON.stringify({version: 1, exportedAt: '2026-12-24T00:00:00Z', holders})),
+      path: '/TouchNC/holders.json', name: 'holders.json', rev: '1',
+    });
+    const library = () => getToolHolders().map(h => JSON.stringify(h)).sort();
+
+    beforeEach(() => dbx.connected.mockReturnValue(true));
+    afterEach(() => dbx.connected.mockReturnValue(false));
+
+    test('[E274] [R296] buttons sit after Duplicate/Delete; disabled without Dropbox, while locked, and while a transfer runs', async () => {
+      dbx.connected.mockReturnValue(false);
+      openToolHolderDialog('er16');
+      const row2 = [...dlg().querySelectorAll('.toolHoldersListActionsRow')][1];
+      expect([...row2.querySelectorAll('button')].map(b => b.id))
+          .toEqual(['tool-holder-duplicate', 'tool-holder-delete', 'tool-holders-export', 'tool-holders-import']);
+      expect(exportBtn().disabled).toBe(true);
+      expect(importBtn().disabled).toBe(true);
+      expect(exportBtn().title).toBe('Connect Dropbox in Preferences');
+      expect(importBtn().title).toBe('Connect Dropbox in Preferences');
+      exportBtn().click();
+      expect(dbx.overwriteFile).not.toHaveBeenCalled();
+      closeModal('');
+
+      dbx.connected.mockReturnValue(true);
+      openToolHolderDialog('er16');
+      expect(exportBtn().disabled).toBe(false);
+      expect(exportBtn().title).toBe('Export holders to Dropbox');
+      expect(importBtn().title).toBe('Import holders from Dropbox');
+
+      let finish!: () => void;
+      dbx.overwriteFile.mockReturnValue(new Promise<void>(r => finish = r));
+      exportBtn().click();
+      expect(exportBtn().disabled).toBe(true);
+      expect(importBtn().disabled).toBe(true);
+      expect(exportBtn().classList.contains('toolHoldersIconBtnBusy')).toBe(true);
+      expect(exportBtn().title).toBe('Exporting\u2026');
+      finish();
+      await flush();
+      expect(exportBtn().disabled).toBe(false);
+      expect(exportBtn().classList.contains('toolHoldersIconBtnBusy')).toBe(false);
+
+      processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
+      expect(exportBtn().disabled).toBe(true);
+      expect(importBtn().disabled).toBe(true);
+      importBtn().click();
+      expect(dbx.download).not.toHaveBeenCalled();
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+    });
+
+    test('[E271] [R294] [M70] Export uploads the whole library and confirms; a failure shows the error', async () => {
+      dbx.overwriteFile.mockResolvedValue({});
+      openToolHolderDialog('er16');
+      // [R294] Order: a pending (debounced) rename is saved before the library is exported
+      const nameInput = dlg().querySelector('#tool-holder-name') as HTMLInputElement;
+      nameInput.value = 'ER16 renamed';
+      nameInput.dispatchEvent(new Event('input'));
+      exportBtn().click();
+      await flush();
+      expect(dbx.overwriteFile).toHaveBeenCalledWith('/TouchNC/holders.json', expect.anything());
+      const js = JSON.parse(new TextDecoder().decode(dbx.overwriteFile.mock.calls[0][1]));
+      expect(js).toMatchObject({version: 1, exportedAt: expect.any(String)});
+      expect(js.holders).toEqual(getToolHolders());
+      expect(js.holders.find((h: {id: string}) => h.id == 'er16').name).toBe('ER16 renamed');
+      expect(notice().textContent).toBe(`Exported ${getToolHolders().length} holders to Dropbox`);
+      expect(notice().style.display).toBe('block');
+
+      dbx.overwriteFile.mockRejectedValueOnce(new DropboxError('insufficient_space', 409));
+      exportBtn().click();
+      await flush();
+      expect(errorBanner().textContent).toBe('Cannot export holders to Dropbox: insufficient_space');
+      expect(notice().style.display).toBe('none');
+    });
+
+    test('[E272] [R295] [M70] Import confirms with counts, merges by ID (nothing deleted) in one write and keeps the selection', async () => {
+      const before = getToolHolders().length;
+      dbx.download.mockResolvedValue(file([
+        {id: 'er16', name: 'ER16 imported', segments: [seg]},
+        {id: 'my-shrink', name: 'My shrink', segments: [seg]},
+      ]));
+      openToolHolderDialog('er16');
+      (writeFile as jest.Mock).mockClear();
+      importBtn().click();
+      await flush();
+      expect(dbx.download).toHaveBeenCalledWith('/TouchNC/holders.json');
+      expect(document.body.textContent).toContain(
+          'Import 2 holders from Dropbox? 1 will replace existing holders with the same ID.');
+      expect(getToolHolder('my-shrink')).toBeUndefined();
+      confirmButton('Import')!.click();
+      await flush();
+      expect(getToolHolders()).toHaveLength(before + 1);
+      expect(getToolHolder('er16')?.name).toBe('ER16 imported');
+      expect(getToolHolder('er32')).toBeDefined();
+      expect(writeFile).toHaveBeenCalledTimes(1);
+      expect(notice().textContent).toBe('Imported 2 holders (1 replaced)');
+      // the selected holder stays selected and shows the imported version
+      expect(dlg().querySelector('[data-holder-id="er16"]')!.classList.contains('toolHoldersListRowSelected')).toBe(true);
+      expect((dlg().querySelector('#tool-holder-name') as HTMLInputElement).value).toBe('ER16 imported');
+      expect(dlg().querySelector('[data-holder-id="my-shrink"]')).not.toBeNull();
+    });
+
+    test('[R295] Cancel in the confirmation changes nothing', async () => {
+      dbx.download.mockResolvedValue(file([{id: 'new-one', name: 'New one', segments: [seg]}]));
+      openToolHolderDialog('er16');
+      const lib = library();
+      (writeFile as jest.Mock).mockClear();
+      importBtn().click();
+      await flush();
+      expect(document.body.textContent).toContain('Import 1 holder from Dropbox?');
+      expect(document.body.textContent).not.toContain('will replace');
+      confirmButton('Cancel')!.click();
+      await flush();
+      expect(library()).toEqual(lib);
+      expect(writeFile).not.toHaveBeenCalled();
+      expect(dlg()).toBeTruthy();
+    });
+
+    test('[E273] [R295] [M70] a missing file, invalid JSON or invalid holders show an error and change nothing', async () => {
+      openToolHolderDialog('er16');
+      const lib = library();
+      (writeFile as jest.Mock).mockClear();
+      dbx.download.mockRejectedValueOnce(new DropboxError('path/not_found/..', 409));
+      importBtn().click();
+      await flush();
+      expect(errorBanner().textContent).toBe('No holders.json in Dropbox \u2014 export first');
+
+      dbx.download.mockResolvedValueOnce({...file([]), bytes: new TextEncoder().encode('{')});
+      importBtn().click();
+      await flush();
+      expect(errorBanner().textContent).toBe('Invalid holders.json: not JSON');
+
+      dbx.download.mockResolvedValueOnce(file([{id: 'ok', name: 'OK', segments: [seg]}, {id: 'bad', name: 'Bad', segments: []}]));
+      importBtn().click();
+      await flush();
+      expect(errorBanner().textContent).toBe('Invalid holders.json: holder 2 is invalid');
+
+      dbx.download.mockRejectedValueOnce(new DropboxError('Dropbox is not connected', 0));
+      importBtn().click();
+      await flush();
+      expect(errorBanner().textContent).toBe('Cannot import holders from Dropbox: Dropbox is not connected');
+
+      expect(confirmButton('Import')).toBeUndefined();
+      expect(library()).toEqual(lib);
+      expect(writeFile).not.toHaveBeenCalled();
+    });
+
+    test('[R295] [R61.1] a lock engaging before the confirmation drops the import', async () => {
+      dbx.download.mockResolvedValue(file([{id: 'new-one', name: 'New one', segments: [seg]}]));
+      openToolHolderDialog('er16');
+      importBtn().click();
+      await flush();
+      processMachineState('<Run|MPos:0,0,0|FS:100,0|WCO:0,0,0>');
+      confirmButton('Import')!.click();
+      await flush();
+      expect(getToolHolder('new-one')).toBeUndefined();
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+    });
+  });
+
   describe('[R285] phone capture', () => {
     const URL1 = 'http://Petrus-Mac.local:8765/c/0123456789abcdef0123456789abcdef';
     const IP1 = 'http://192.168.1.23:8765/c/0123456789abcdef0123456789abcdef';
@@ -575,7 +749,7 @@ describe('[U89] [R258] [R259] [R269] toolHolderDialog', () => {
       const rows = [...dlg().querySelectorAll('#tool-holders-list-pane > #tool-holders-actions > .toolHoldersListActionsRow')];
       expect(rows.map(r => [...r.querySelectorAll('button')].map(b => b.id))).toEqual([
         ['tool-holder-from-photo', 'tool-holder-from-phone', 'tool-holder-new'],
-        ['tool-holder-duplicate', 'tool-holder-delete'],
+        ['tool-holder-duplicate', 'tool-holder-delete', 'tool-holders-export', 'tool-holders-import'],
       ]);
       expect(rows.every(r => [...r.querySelectorAll('button')].every(b => b.querySelector('svg') && b.textContent == ''))).toBe(true);
       expect(dlg().textContent).not.toContain('Library');

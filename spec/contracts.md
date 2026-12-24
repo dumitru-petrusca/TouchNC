@@ -202,6 +202,9 @@
   - Job moves ([R267]) use `add` with `autorename: false` and `strict_conflict: true`, verify
     downloaded bytes and revisions, and remove unchanged originals via `files/delete_v2` with `path`
     and `parent_rev`.
+  - Holder library export ([R294], [R295], [D19]): `files/upload` of `/TouchNC/holders.json` with
+    `mode: {".tag": "overwrite"}`, `autorename: false`, `mute: true`; import downloads the same path
+    (`409 path/not_found` means no export yet).
   - Every call sends `Authorization: Bearer <access token>`. The app needs scopes
     `files.metadata.read`, `files.content.read`, `files.content.write`.
 - [C9] Phone capture receiver (`phoneCapture.cjs` in the Electron main process, [R285]): an HTTP

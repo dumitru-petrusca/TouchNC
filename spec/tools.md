@@ -10,7 +10,7 @@
 | [U40] | (removed 2026-12-22: tool table is global) |  |  |
 | [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65], [R283] |
 | [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283], [R292], [R293] |
-| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel`, `#tool-holder-phone-qr`, `#tool-holder-phone-url`, `#tool-holder-phone-ip`, `#tool-holder-phone-status`, `#tool-holder-phone-cancel` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288], [R289], [R290], [R291] |
+| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel`, `#tool-holder-phone-qr`, `#tool-holder-phone-url`, `#tool-holder-phone-ip`, `#tool-holder-phone-status`, `#tool-holder-phone-cancel`, `#tool-holders-export`, `#tool-holders-import`, `#tool-holder-notice` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288], [R289], [R290], [R291], [R294], [R295], [R296] |
 | [U92] | Tools top-bar Holders button | `#tools-holders-btn` | [R61.1], [R288] |
 
 ## Behavior
@@ -222,6 +222,41 @@
   - [E258] ([R286], [U89]): [U89] lists the 13 defaults then user holders in one list without
     section headers; selecting any holder shows an editable name, `Duplicate`, `Delete`,
     `Spindle mount` and editable segment fields; editing `ER16` saves it under ID `er16`.
+- [R294] Holder export: `Export` writes the whole library to Dropbox `/TouchNC/holders.json` from
+  the API root ([C8], [D19]), replacing an earlier export, as
+  `{version: 1, exportedAt: <ISO time>, holders: [{id, name, style, segments}]}` with stored
+  segments as in `tools.json` (flange stacks included), and shows [M70] in `#tool-holder-notice` and
+  the log.
+  Timing: one upload, no retry; a failure needs another tap.
+  Order: a pending rename is saved to the library before it is read.
+  Overlap: one Dropbox transfer at a time ([R296]).
+  Failure: an upload error shows [M70] `Cannot export holders to Dropbox: <reason>` in
+  `#tool-holder-error`.
+  - [E271] ([R294], [M70]): with the 13 defaults, `Export` uploads `/TouchNC/holders.json` in
+    `overwrite` mode with `version: 1` and 13 holders (`er16` with its stored segments) and shows
+    `Exported 13 holders to Dropbox`.
+- [R295] Holder import: `Import` downloads `/TouchNC/holders.json`, sanitizes every holder like
+  `tools.json` (legacy flange stacks migrate, [R287]) and asks to confirm with the counts; `Import`
+  then merges in one `tools.json` write (or offline draft): a holder with an existing ID replaces
+  it, others are added, none is deleted, and slots keep their `holderId`. The selection stays when
+  it still exists. Shows [M70]; `Cancel` changes nothing.
+  Timing: one download, no retry; nothing changes until `Import` is confirmed.
+  Order: a pending rename is saved first, so imported holders win over it.
+  Overlap: one transfer at a time ([R296]); locking or closing before `Import` drops the import.
+  Failure: a missing file, invalid JSON, another `version`, an invalid or repeated holder, or no
+  holders shows [M70] in `#tool-holder-error` and changes nothing.
+  - [E272] ([R295], [M70]): a file with edited `er16` and new `my-shrink` asks `Import 2 holders from
+    Dropbox? 1 will replace existing holders with the same ID.`; `Import` gives 14 holders with the
+    edited `er16` (`T1` still uses `er16`) and shows `Imported 2 holders (1 replaced)`.
+  - [E273] ([R295], [M70]): no file shows `No holders.json in Dropbox — export first`; text `{` or
+    a holder without segments shows `Invalid holders.json: …`; the library stays as it was.
+- [R296] Holder sync buttons: `Export` (upload icon) and `Import` (download icon) follow `Duplicate`
+  and `Delete` in the second row of [U89]'s list actions. Both are disabled while Dropbox is not
+  connected ([R174], tooltip `Connect Dropbox in Preferences`), while tool editing is locked
+  ([R61.1]) or while either transfer runs; the running one pulses with tooltip `Exporting…` or
+  `Importing…`.
+  - [E274] ([R296]): not connected: both disabled with tooltip `Connect Dropbox in Preferences`;
+    connected and `Run`: both disabled; during an export both are disabled and `Export` pulses.
 - [R287] Spindle flange types: a holder's spindle mount is `CAT40`, `BT40`, `CAT30`, `BT30` or none,
   stored as that standard's trailing segments (tool-side land, 60° flank, groove bottom flat, 60°
   flank, spindle-side land, then the gauge neck up to the gauge line), so stickout, collision,
