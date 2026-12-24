@@ -40,7 +40,9 @@ jest.mock('three/examples/jsm/controls/OrbitControls.js', () => {
 });
 
 import * as THREE from 'three';
-import {getDefaultHolder, splitFlange} from '../machine/toolHolders';
+import {getDefaultHolder, holderTotalHeight, splitFlange} from '../machine/toolHolders';
+import {currentModal} from '../machine/modal';
+import {registerClasses} from './commonStyles';
 import {buildPreviewToolModel, parseHolderSegmentMeshIndex, ToolHolderViewer3D} from './toolHolderViewer3d';
 
 const disconnectSpy = jest.fn();
@@ -242,6 +244,137 @@ describe('ToolHolderViewer3D ([U89], [R259])', () => {
     expect(scene.getObjectByName('shank')).toBeUndefined();
 
     viewer.dispose();
+    container.remove();
+  });
+
+  test('[E282] [R259] [U36] renders projected SVG CAD dimension overlay in G21/G20, tracks camera orbit/zoom, clamps inside viewport, hides when omitted or in holder editor, and cleans up on dispose', () => {
+    const container = document.createElement('div');
+    Object.defineProperty(container, 'clientWidth', {value: 335, configurable: true});
+    Object.defineProperty(container, 'clientHeight', {value: 678, configurable: true});
+    document.body.appendChild(container);
+
+    const er32 = getDefaultHolder('er32')!;
+    const totalMm = Math.round((holderTotalHeight(er32.segments) + 33.4) * 10000) / 10000;
+    expect(totalMm).toBe(113);
+
+    const viewer = new ToolHolderViewer3D(container);
+    const svg = container.querySelector('#tools-preview-dimension') as SVGSVGElement;
+    const label = container.querySelector('#tools-preview-length') as SVGTextElement;
+    expect(svg).not.toBeNull();
+    expect(svg.classList.contains('toolViewerDimOverlay')).toBe(true);
+    expect(svg.style.display).toBe('none');
+    expect(label).not.toBeNull();
+
+    // Render ER32 + 33.4 mm stickout in G21 -> 113.00 mm
+    currentModal.units = 'G21';
+    viewer.setHolder(er32.segments, {
+      bodyCount: 0,
+      selectedSegmentIndex: -1,
+      resetCamera: true,
+      previewTool: {type: 'FLAT', diameterMm: 10, fluteLengthMm: 22, stickoutMm: 33.4},
+      spindleToTipMm: totalMm,
+    });
+
+    expect(svg.style.display).toBe('');
+    expect(label.textContent).toBe('113.00 mm');
+    expect(label.getAttribute('data-length-mm')).toBe('113');
+
+    const exts = [...svg.querySelectorAll('line.toolViewerDimExt')] as SVGLineElement[];
+    const dimLine = svg.querySelector('line.toolViewerDimLine') as SVGLineElement;
+    const arrows = [...svg.querySelectorAll('polygon.toolViewerDimArrow')] as SVGPolygonElement[];
+    const halo = svg.querySelector('rect.toolViewerDimHalo') as SVGRectElement;
+    expect(exts).toHaveLength(2);
+    expect(arrows).toHaveLength(2);
+    expect(exts[0].style.display).toBe('');
+    expect(exts[1].style.display).toBe('');
+    expect(dimLine.style.display).toBe('');
+    expect(arrows[0].style.display).toBe('');
+    expect(arrows[1].style.display).toBe('');
+
+    // Spindle nose (z = 113) projects above tool tip (z = 0); horizontal extensions and vertical dimension line
+    const yTop = parseFloat(exts[0].getAttribute('y1')!);
+    const yBot = parseFloat(exts[1].getAttribute('y1')!);
+    expect(yTop).toBeLessThan(yBot);
+    expect(exts[0].getAttribute('y1')).toBe(exts[0].getAttribute('y2'));
+    expect(exts[1].getAttribute('y1')).toBe(exts[1].getAttribute('y2'));
+    expect(dimLine.getAttribute('x1')).toBe(dimLine.getAttribute('x2'));
+    const xDimBefore = parseFloat(dimLine.getAttribute('x1')!);
+    expect(xDimBefore).toBeGreaterThan(120);
+    expect(xDimBefore).toBeLessThan(335);
+
+    // Label and halo stay cleanly inside viewport bounds
+    const labelX = parseFloat(label.getAttribute('x')!);
+    const labelY = parseFloat(label.getAttribute('y')!);
+    const haloX = parseFloat(halo.getAttribute('x')!);
+    const haloW = parseFloat(halo.getAttribute('width')!);
+    expect(labelX).toBeGreaterThan(0);
+    expect(labelX).toBeLessThan(335);
+    expect(haloX).toBeGreaterThanOrEqual(0);
+    expect(haloX + haloW).toBeLessThanOrEqual(335);
+    expect(labelY).toBeGreaterThan(yTop);
+    expect(labelY).toBeLessThan(yBot);
+
+    // G20 inch label formatting
+    currentModal.units = 'G20';
+    viewer.setHolder(er32.segments, {
+      bodyCount: 0,
+      selectedSegmentIndex: -1,
+      resetCamera: false,
+      previewTool: {type: 'FLAT', diameterMm: 10, fluteLengthMm: 22, stickoutMm: 33.4},
+      spindleToTipMm: totalMm,
+    });
+    expect(label.textContent).toBe('4.449"');
+    currentModal.units = 'G21';
+
+    // Zooming in closely re-projects on OrbitControls 'change' and clamps label inside viewport
+    const camera = (viewer as any).camera as THREE.PerspectiveCamera;
+    const controls = (viewer as any).controls as { target: THREE.Vector3; listeners: Record<string, (() => void)[]> };
+    camera.position.set(60, -60, 56.5);
+    camera.lookAt(controls.target);
+    for (const cb of controls.listeners.change ?? []) cb();
+    const ySpanZoomed = parseFloat(dimLine.getAttribute('y2')!) - parseFloat(dimLine.getAttribute('y1')!);
+    expect(ySpanZoomed).toBeGreaterThan(yBot - yTop);
+    const zoomedHaloX = parseFloat(halo.getAttribute('x')!);
+    const zoomedHaloW = parseFloat(halo.getAttribute('width')!);
+    expect(zoomedHaloX).toBeGreaterThanOrEqual(0);
+    expect(zoomedHaloX + zoomedHaloW).toBeLessThanOrEqual(335);
+
+    // Omitting spindleToTipMm hides the overlay and restores centered camera view
+    viewer.setHolder(er32.segments, {
+      bodyCount: 0,
+      selectedSegmentIndex: -1,
+      resetCamera: false,
+      previewTool: {type: 'FLAT', diameterMm: 10},
+    });
+    expect(svg.style.display).toBe('none');
+    expect(label.textContent).toBe('');
+    expect(label.getAttribute('data-length-mm')).toBeNull();
+    expect(camera.view?.enabled).toBeFalsy();
+
+    // Holder editor viewer (with onSelectSegment) keeps its overlay hidden and avoids duplicate #tools-preview IDs
+    const editorContainer = document.createElement('div');
+    document.body.appendChild(editorContainer);
+    const editorViewer = new ToolHolderViewer3D(editorContainer, {onSelectSegment: jest.fn()});
+    editorViewer.setHolder(er32.segments, {bodyCount: 4, selectedSegmentIndex: 0, resetCamera: true});
+    const editorSvg = editorContainer.querySelector('svg.toolViewerDimOverlay') as SVGSVGElement;
+    expect(editorSvg).not.toBeNull();
+    expect(editorSvg.id).toBe('');
+    expect(editorSvg.style.display).toBe('none');
+    editorViewer.dispose();
+    editorContainer.remove();
+
+    // Theme-token CSS rules registered for the CAD overlay
+    registerClasses();
+    const cssText = document.getElementById('touchnc-styles')!.textContent!;
+    expect(cssText).toContain('.toolViewerDimOverlay {');
+    expect(cssText).toContain('pointer-events: none;');
+    expect(cssText).toContain('var(--accent-text)');
+    expect(cssText).toContain('var(--viewer-bg)');
+    expect(cssText).toContain('var(--text)');
+    expect(cssText).toContain('font-variant-numeric: tabular-nums;');
+
+    viewer.dispose();
+    expect(container.contains(svg)).toBe(false);
     container.remove();
   });
 });

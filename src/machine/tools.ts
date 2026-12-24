@@ -542,6 +542,28 @@ export function assembledToolLengthMm(n: number): number | undefined {
 }
 
 /**
+ * Total length (mm) from the spindle nose (gauge line, or collet nose when no holder resolves)
+ * to the tool tip for slot `n` ([R259]): `holderTotalHeight(holder.segments) + stickoutMm` when
+ * `holderId` resolves in the holder library, `stickoutMm` when no holder is assigned or `holderId`
+ * is unknown ([R286]), or `undefined` when slot `n` is invalid, empty, or lacks a positive `stickoutMm`.
+ */
+export function spindleToTipLengthMm(n: number): number | undefined {
+  if (!Number.isInteger(n) || n < 1 || n > TOOL_COUNT || isEmpty(n)) return undefined;
+  const p = effectiveToolParams(n);
+  if (p.stickoutMm == undefined || !Number.isFinite(p.stickoutMm) || p.stickoutMm <= 0) return undefined;
+  const holder = getToolHolder(p.holderId);
+  if (holder && holder.segments.length > 0) {
+    return round4(holderTotalHeight(holder.segments) + p.stickoutMm);
+  }
+  return round4(p.stickoutMm);
+}
+
+/** Formats a spindle-to-tip length in active units (`113.00 mm` in `G21`, `4.449"` in `G20`, [R259]). */
+export function formatSpindleToTipLength(mm: number): string {
+  return isInchMode() ? `${mmToDisplay(mm)}"` : `${mmToDisplay(mm)} mm`;
+}
+
+/**
  * Compares slot `n`'s measured Z length offset against the offset predicted from its holder and
  * stickout geometry relative to the reference tool (`L(n) - L(ref)`, positive when `T<n>` is
  * longer than `T<ref>`, [R297]). Returns `undefined` when not computable: invalid/empty/unmeasured

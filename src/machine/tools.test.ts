@@ -10,11 +10,11 @@ jest.mock('../messages/messages', () => ({messages: {info: jest.fn(), warning: j
 import {sendCommandAndGetStatus, sendHttpRequest, writeFile} from '../http/http';
 import {
   addTool, assembledToolLengthMm, autoToolName, checkToolOffsetConsistency, cleanName, clearTool, deleteToolHolder,
-  effectiveToolParams, formatSignedOffset, formatToolSummary, getProbeTool, getToolHolder, getToolHolders,
+  effectiveToolParams, formatSignedOffset, formatSpindleToTipLength, formatToolSummary, getProbeTool, getToolHolder, getToolHolders,
   hasMeasuredTools, hasProbeTool, importToolHolders, initTools, isMeasured, isProbeTool, loadTool, loadToolParams,
   mdiSpindleBlockReason, mismatchedProgramTools, OFFSET_CONSISTENCY_TOLERANCE_MM, processTool, processTools,
   programProbeSpindleBlockReason, referenceToolNumber, replaceTools, resolveSlotHolder, sanitizeToolParams,
-  saveToolHolder, setCurrentToolOffset, setToolParams, toolReferenceRequired, tools, TOOLS_FILE_NAME,
+  saveToolHolder, setCurrentToolOffset, setToolParams, spindleToTipLengthMm, toolReferenceRequired, tools, TOOLS_FILE_NAME,
   unmeasuredProgramTools, updateTool, validateToolStickout,
   CORNER_RADIUS_TYPES, defaultHolderFor, setToolType, TAPER_ANGLE_TYPES, TIP_ANGLE_TYPES, TOOL_TYPE_DEFAULTS,
   TOOL_TYPE_OPTIONS, toolTypeFill, ToolParams, extractToolParams,
@@ -960,5 +960,51 @@ describe('tool offset vs. geometry consistency check ([R297])', () => {
     expect(unmeasuredProgramTools([], 2)).toEqual([]);
 
     clearTool(15);
+  });
+
+  test('[E282] [R259] spindleToTipLengthMm computes holder + flange + stickout, body-only holder, bare stickout, and returns undefined when unset or empty', async () => {
+    processTools('[TOOLS:1,Reference endmill,0;2,6mm flat,0;3,--,0]');
+
+    // Invalid, empty, and unconfigured stickout slots return undefined (never fabricate a dimension)
+    expect(spindleToTipLengthMm(0)).toBeUndefined();
+    expect(spindleToTipLengthMm(16)).toBeUndefined();
+    expect(spindleToTipLengthMm(1.5)).toBeUndefined();
+    expect(spindleToTipLengthMm(3)).toBeUndefined();
+    expect(spindleToTipLengthMm(1)).toBeUndefined();
+
+    // Holder assigned without stickout still returns undefined
+    await setToolParams(2, {type: 'FLAT', diameterMm: 6, holderId: 'er32'});
+    expect(spindleToTipLengthMm(2)).toBeUndefined();
+
+    // CAT40 ER32 (79.6 mm including 19.1 mm CAT40 flange) + 33.4 mm stickout = 113.00 mm
+    await setToolParams(2, {stickoutMm: 33.4});
+    expect(spindleToTipLengthMm(2)).toBe(113);
+    currentModal.units = 'G21';
+    expect(formatSpindleToTipLength(113)).toBe('113.00 mm');
+    currentModal.units = 'G20';
+    expect(formatSpindleToTipLength(113)).toBe('4.449"');
+    currentModal.units = 'G21';
+
+    // BT40 holder (ER16 body 51 mm + 27 mm BT40 flange = 78 mm) + 25 mm stickout = 103 mm
+    const er16Body = splitFlange(getDefaultHolder('er16')!.segments).body;
+    await saveToolHolder({id: 'er16-bt40-dim', name: 'ER16 BT40', style: 'collet', segments: withFlange(er16Body, 'BT40')});
+    await setToolParams(2, {stickoutMm: 25, holderId: 'er16-bt40-dim'});
+    expect(spindleToTipLengthMm(2)).toBe(103);
+
+    // Holder without spindle flange (body only: 51 mm) + 25 mm stickout = 76 mm
+    await saveToolHolder({id: 'er16-body-dim', name: 'ER16 No Flange', style: 'collet', segments: er16Body});
+    await setToolParams(2, {holderId: 'er16-body-dim'});
+    expect(spindleToTipLengthMm(2)).toBe(76);
+
+    // Unresolved holderId falls back to bare stickout ([R286]: unknown holderId means no holder)
+    await setToolParams(2, {holderId: 'missing-holder', stickoutMm: 33.4});
+    expect(spindleToTipLengthMm(2)).toBe(33.4);
+
+    // Bare cutter with no holder uses stickout only
+    await setToolParams(2, {holderId: undefined, stickoutMm: 33.4});
+    expect(spindleToTipLengthMm(2)).toBe(33.4);
+
+    await deleteToolHolder('er16-bt40-dim');
+    await deleteToolHolder('er16-body-dim');
   });
 });

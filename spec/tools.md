@@ -4,7 +4,7 @@
 ### Tool table and probing
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U36] | Tools tab | `#Tools`, `#tools-preview`, `#tools-offset-warning`, `#tools-unmeasured-warning` | [R21], [R58], [R122], [R258], [R259], [R266], [R283], [R297], [R298] |
+| [U36] | Tools tab | `#Tools`, `#tools-preview`, `#tools-preview-dimension`, `#tools-preview-length`, `#tools-offset-warning`, `#tools-unmeasured-warning` | [R21], [R58], [R122], [R258], [R259], [R266], [R283], [R297], [R298] |
 | [U37] | Tool slot list | `#tools-list` | [R58], [R59], [R60], [R61.1], [R122], [R283], [R297], [R298] |
 | [U39] | Clear tool button | `Clear` | [R60], [R61.1] |
 | [U40] | (removed 2026-12-22: tool table is global) |  |  |
@@ -137,29 +137,38 @@
 - [R259] Each tool slot (`T1`–`T15`, [R122]) may specify `stickoutMm` (distance from tool tip to
   holder nose, `> 0` and `>= fluteLengthMm` when both are set) and `holderId` (any holder of the
   [R258] library; an ID not in the library means no holder). On [U36], `#tools-preview` renders a
-  live, full-height interactive 3D preview (orbit/zoom, no segment selection; like [U89]'s preview it
-  opens in a 3/4 view from slightly below, so the tool end tilts toward the viewer) of the selected tool's
-  cutter geometry and assigned holder (including its flange when present) at exact `stickoutMm`,
-  rendering the standalone cutter when no holder is assigned, showing a muted `Empty slot`
-  placeholder for empty slots, updating immediately on tool selection, geometry, or holder edits,
-  and degrading cleanly without WebGL. [U70] edits `Stickout` and `Holder` (one flat list of library
-  holders) and opens [U89]: one flat holder list (no predefined/custom sections or read-only
+  live, full-height interactive 3D preview (orbit/zoom, no segment selection; like [U89]'s preview
+  it opens in a 3/4 view from slightly below, so the tool end tilts toward the viewer) of the
+  selected tool's cutter geometry and assigned holder (including its flange when present) at exact
+  `stickoutMm`, rendering the standalone cutter when no holder is assigned, showing a muted
+  `Empty slot` placeholder for empty slots, updating immediately on tool selection, geometry, or
+  holder edits, and degrading cleanly without WebGL. Whenever `stickoutMm` is configured on a
+  non-empty slot, `#tools-preview` overlays a live SVG CAD dimension callout
+  (`#tools-preview-dimension`, `#tools-preview-length`) spanning the spindle nose (gauge line, or
+  collet nose without a resolved holder) to the tool tip — total length
+  `holderTotalHeight + stickoutMm` (including any spindle flange, [R287]) with a resolved holder, or
+  `stickoutMm` without one, formatted in active units (`mm` to 2 decimals in `G21`, `"` to 3
+  decimals in `G20`), re-projecting on every camera orbit, zoom, pan and resize, and updating live
+  on stickout, holder and `G20`/`G21` unit changes; the overlay stays hidden when `stickoutMm` is
+  unset, the slot is empty, or in [U89]. [U70] edits `Stickout` and `Holder` (one flat list of
+  library holders) and opens [U89]: one flat holder list (no predefined/custom sections or read-only
   holders; both lists sorted alphabetically by name, natural and case-insensitive; icon-only actions
-  in two rows above the holder list: camera `Photo`, phone `Phone` (Electron) and `+` new, then
-  copy `Duplicate` and trash `Delete` (red), each with its action as the tooltip; no `Library`
-  label) to create,
-  duplicate, rename and delete any holder, choose its spindle flange ([R287]),
-  and edit body segments via a side-by-side interactive 3D revolved preview (rendering the selected
-  tool's actual cutter shape, dimensions and stickout mounted in the holder, with orbit/zoom,
-  click-to-select segments, cyan highlight, preserved camera during edits, and a clickable 2D SVG
-  fallback when WebGL is unavailable; full height, no dimensions caption, no border) beside a right
-  column of inline-labelled rows like the Settings tab: `Name`, `Spindle
-  mount`, numbered body-segment pills synced with preview selection and the segment inspector
-  ([R290], [R291]); no divider line between the holder list and the detail area. Holder edits save
-  automatically to `tools.json` (no `Save` button), and deleting a holder clears `holderId` on
-  slots using it ([R286]).
+  in two rows above the holder list: camera `Photo`, phone `Phone` (Electron) and `+` new, then copy
+  `Duplicate` and trash `Delete` (red), each with its action as the tooltip; no `Library` label) to
+  create, duplicate, rename and delete any holder, choose its spindle flange ([R287]), and edit body
+  segments via a side-by-side interactive 3D revolved preview (rendering the selected tool's actual
+  cutter shape, dimensions and stickout mounted in the holder, with orbit/zoom, click-to-select
+  segments, cyan highlight, preserved camera during edits, and a clickable 2D SVG fallback when
+  WebGL is unavailable; full height, no dimensions caption, no border) beside a right column of
+  inline-labelled rows like the Settings tab: `Name`, `Spindle mount`, numbered body-segment pills
+  synced with preview selection and the segment inspector ([R290], [R291]); no divider line between
+  the holder list and the detail area. Holder edits save automatically to `tools.json` (no `Save`
+  button), and deleting a holder clears `holderId` on slots using it ([R286]).
   - [E211] ([R259]): setting `T1` (`Ø6.35`, `FL=19`) to `Stickout=25`, `Holder=ER16` saves both to
     `tools.json` without changing the measured Z offset; `Stickout=15` (`< FL`) is rejected.
+  - [E282] ([R259]): `T2` with `ER32` (CAT40, `79.6` mm) and `Stickout=33.4` shows `113.00 mm` in
+    `#tools-preview-length` in `G21` and `4.449"` in `G20`; clearing its holder shows `33.40 mm`;
+    clearing `Stickout` or selecting an empty slot hides `#tools-preview-dimension`.
 - [R292] Type defaults: picking a `Type` in [U70] fills each field it shows for that type that is
   unset (all of them on an empty slot) from `TOOL_TYPE_DEFAULTS` (benchtop mm values; Ø, flutes and
   material as in [R270]'s default tool set) plus a holder ([R293]), never overwriting set or

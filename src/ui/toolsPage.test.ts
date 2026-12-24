@@ -1073,9 +1073,11 @@ describe('Tools page', () => {
           bodyCount: 0,
           selectedSegmentIndex: -1,
           resetCamera: false,
+          spindleToTipMm: 30,
+          spindleToTipLabel: '30.00 mm',
         });
 
-        // Assigning ER32 holder passes full ER32 segments (including CAT40 flange) and re-frames camera
+        // Assigning ER32 holder passes full ER32 segments (including CAT40 flange), total length, and re-frames camera
         const er32 = getDefaultHolder('er32')!;
         setHolder.mockClear();
         await setToolParams(2, {holderId: 'er32'});
@@ -1084,9 +1086,11 @@ describe('Tools page', () => {
           bodyCount: 0,
           selectedSegmentIndex: -1,
           resetCamera: true,
+          spindleToTipMm: 109.6,
+          spindleToTipLabel: '109.60 mm',
         });
 
-        // Editing a custom holder updates the live preview immediately while preserving orbit
+        // Editing a custom holder updates the live preview & spindle-to-tip dimension immediately while preserving orbit
         const saved = await saveToolHolder({
           id: 'custom-preview-h',
           name: 'Custom Preview',
@@ -1104,7 +1108,13 @@ describe('Tools page', () => {
         });
         expect(setHolder).toHaveBeenLastCalledWith(
             [{heightMm: 40, bottomDiameterMm: 36, topDiameterMm: 42, finish: 'dark'}],
-            expect.objectContaining({bodyCount: 0, selectedSegmentIndex: -1, resetCamera: false}),
+            expect.objectContaining({
+              bodyCount: 0,
+              selectedSegmentIndex: -1,
+              resetCamera: false,
+              spindleToTipMm: 70,
+              spindleToTipLabel: '70.00 mm',
+            }),
         );
 
         // Switching to Tools tab triggers resize + fitCamera on rAF
@@ -1132,6 +1142,66 @@ describe('Tools page', () => {
       } finally {
         (globalThis as any).requestAnimationFrame = origRaf;
       }
+    });
+
+    test('[E282] [R259] [U36] updates spindle-to-tip CAD dimension on stickout, holder, G20/G21 switch, and omits when stickout is unset or slot is empty', async () => {
+      const setHolder = jest.fn();
+      jest.spyOn(toolHolderViewer3d, 'ToolHolderViewer3D').mockImplementation((() => ({
+        setHolder,
+        resize: jest.fn(),
+        fitCamera: jest.fn(),
+        render: jest.fn(),
+        dispose: jest.fn(),
+      })) as any);
+
+      await loadToolParams();
+      reportTool(2);
+      build();
+
+      // Default $TT-only slot without stickout -> no spindleToTipMm passed
+      expect(setHolder.mock.calls.at(-1)![1].spindleToTipMm).toBeUndefined();
+
+      // Assign ER32 (79.6 mm) + Stickout 33.4 mm -> 113.00 mm in G21
+      await setToolParams(2, {type: 'FLAT', diameterMm: 10, stickoutMm: 33.4, holderId: 'er32'});
+      expect(setHolder.mock.calls.at(-1)![1]).toMatchObject({
+        spindleToTipMm: 113,
+        spindleToTipLabel: '113.00 mm',
+      });
+
+      // Switch to G20 inches -> updates label live to 4.449" without resetting camera
+      setHolder.mockClear();
+      processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T2 F0 S0]');
+      expect(setHolder).toHaveBeenCalledTimes(1);
+      expect(setHolder.mock.calls[0][1]).toMatchObject({
+        resetCamera: false,
+        spindleToTipMm: 113,
+        spindleToTipLabel: '4.449"',
+      });
+
+      // Switch back to G21 -> 113.00 mm
+      setHolder.mockClear();
+      processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T2 F0 S0]');
+      expect(setHolder.mock.calls[0][1]).toMatchObject({
+        resetCamera: false,
+        spindleToTipMm: 113,
+        spindleToTipLabel: '113.00 mm',
+      });
+
+      // Clear holder -> bare cutter stickout 33.40 mm
+      await setToolParams(2, {holderId: undefined});
+      expect(setHolder.mock.calls.at(-1)![1]).toMatchObject({
+        spindleToTipMm: 33.4,
+        spindleToTipLabel: '33.40 mm',
+      });
+
+      // Clear stickout -> omits spindleToTipMm (no fabricated dimension)
+      await setToolParams(2, {stickoutMm: undefined});
+      expect(setHolder.mock.calls.at(-1)![1].spindleToTipMm).toBeUndefined();
+
+      // Empty slot -> clears viewer with no dimension
+      row(5).click();
+      await flush();
+      expect(setHolder).toHaveBeenLastCalledWith([], {bodyCount: 0, selectedSegmentIndex: -1});
     });
 
     test('[E246] [R283] Probe slot gets reference + probe badges, simplified Geometry tab, and Measure T15 first on other tools', async () => {

@@ -19,10 +19,10 @@ import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, 
 import {probe} from '../machine/probe';
 import {
   checkToolOffsetConsistency, clearTool, CORNER_RADIUS_TYPES, effectiveToolParams, formatSignedOffset,
-  formatToolSummary, getToolHolder, getToolHolders, hasCustomName, hasProbeTool, isEmpty, isMeasured, isProbeTool,
-  loadTool, referenceToolNumber, setToolParams, setToolType, TAPER_ANGLE_TYPES, TIP_ANGLE_TYPES, TOOL_COUNT,
-  TOOL_MATERIAL_OPTIONS, TOOL_TYPE_OPTIONS, ToolOffsetCheck, ToolParams, tools, toolReferenceRequired,
-  validateToolStickout,
+  formatSpindleToTipLength, formatToolSummary, getToolHolder, getToolHolders, hasCustomName, hasProbeTool, isEmpty,
+  isMeasured, isProbeTool, loadTool, referenceToolNumber, setToolParams, setToolType, spindleToTipLengthMm,
+  TAPER_ANGLE_TYPES, TIP_ANGLE_TYPES, TOOL_COUNT, TOOL_MATERIAL_OPTIONS, TOOL_TYPE_OPTIONS, ToolOffsetCheck,
+  ToolParams, tools, toolReferenceRequired, validateToolStickout,
 } from '../machine/tools';
 import {messages} from '../messages/messages';
 import {openToolHolderDialog} from './toolHolderDialog';
@@ -276,8 +276,10 @@ class ToolsPage {
     this.previewEmpty.style.display = 'none';
 
     const previewTool = this.previewToolFor(n);
+    const spindleToTipMm = spindleToTipLengthMm(n);
+    const spindleToTipLabel = spindleToTipMm != undefined ? formatSpindleToTipLength(spindleToTipMm) : undefined;
     const holderKey = segments.length > 0 ? (holderId ?? 'custom') : '';
-    const sig = JSON.stringify({previewTool, segments});
+    const sig = JSON.stringify({previewTool, segments, spindleToTipMm, spindleToTipLabel});
     if (sig === this.lastPreviewSig && this.previewSlot === n) {
       return;
     }
@@ -293,6 +295,7 @@ class ToolsPage {
       bodyCount: 0,
       selectedSegmentIndex: -1,
       resetCamera,
+      ...(spindleToTipMm != undefined ? {spindleToTipMm, spindleToTipLabel} : {}),
     });
   }
 
@@ -763,6 +766,7 @@ const previewClass = cssClass("toolsPreview", css`
 `)
 
 const previewStageClass = cssClass("toolsPreviewStage", css`
+  position: relative;
   width: 100%;
   height: 100%;
 `)
