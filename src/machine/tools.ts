@@ -10,7 +10,8 @@ import {range} from '../common/common';
 import {messages} from '../messages/messages';
 import {diameterFromDescription, ResolvedToolHolder, setToolHolderFallback, standardToolType} from '../toolpath/gcodeModel';
 import {
-  cloneHolder, DEFAULT_HOLDERS, HolderGrip, holderShankFit, sanitizeHolder, seedHolderLibrary, ToolHolder,
+  cloneHolder, DEFAULT_HOLDERS, HolderGrip, holderShankFit, holderTotalHeight, sanitizeHolder,
+  seedHolderLibrary, ToolHolder,
 } from './toolHolders';
 
 /**
@@ -504,6 +505,73 @@ export function hasMeasuredTools(): boolean {
     if (isMeasured(n)) return true;
   }
   return false;
+}
+
+/** Maximum discrepancy (mm) allowed between a tool's measured Z offset and its geometry ([R297]). */
+export const OFFSET_CONSISTENCY_TOLERANCE_MM = 3;
+
+export interface ToolOffsetCheck {
+  /** Measured Z length offset stored on the tool slot (`tools[n].offset`), in mm. */
+  measuredMm: number;
+  /** Offset predicted from holder + stickout geometry relative to the reference tool (`L(n) - L(ref)`), in mm. */
+  expectedMm: number;
+  /** Discrepancy `measuredMm - expectedMm`, in mm. */
+  deltaMm: number;
+  /** True when `|deltaMm| > OFFSET_CONSISTENCY_TOLERANCE_MM`. */
+  mismatch: boolean;
+}
+
+const round4 = (v: number) => Math.round(v * 10000) / 10000;
+
+/**
+ * Assembled tool length (mm) from spindle gauge line (or collet nose when no holder is assigned)
+ * to tool tip: `holderTotalHeight(holder) + stickoutMm` when `holderId` is set and resolves in the
+ * holder library, `stickoutMm` when no `holderId` is set, or `undefined` when `stickoutMm` is
+ * missing/non-positive or `holderId` does not resolve ([R297]).
+ */
+export function assembledToolLengthMm(n: number): number | undefined {
+  if (!Number.isInteger(n) || n < 1 || n > TOOL_COUNT || isEmpty(n)) return undefined;
+  const p = effectiveToolParams(n);
+  if (p.stickoutMm == undefined || !Number.isFinite(p.stickoutMm) || p.stickoutMm <= 0) return undefined;
+  if (p.holderId) {
+    const holder = getToolHolder(p.holderId);
+    if (!holder || holder.segments.length == 0) return undefined;
+    return round4(holderTotalHeight(holder.segments) + p.stickoutMm);
+  }
+  return round4(p.stickoutMm);
+}
+
+/**
+ * Compares slot `n`'s measured Z length offset against the offset predicted from its holder and
+ * stickout geometry relative to the reference tool (`L(n) - L(ref)`, positive when `T<n>` is
+ * longer than `T<ref>`, [R297]). Returns `undefined` when not computable: invalid/empty/unmeasured
+ * slot, the reference tool itself, an empty or invalidated reference tool, missing/non-positive
+ * stickout on either tool, only one tool having a holder, or an unresolved `holderId`.
+ */
+export function checkToolOffsetConsistency(n: number): ToolOffsetCheck | undefined {
+  if (!Number.isInteger(n) || n < 1 || n > TOOL_COUNT) return undefined;
+  const ref = referenceToolNumber();
+  if (n == ref || isEmpty(n) || !isMeasured(n)) return undefined;
+  if (isEmpty(ref) || unmeasured.has(ref)) return undefined;
+  const measuredMm = tools[n].offset;
+  if (!Number.isFinite(measuredMm)) return undefined;
+
+  const pN = effectiveToolParams(n);
+  const pRef = effectiveToolParams(ref);
+  if (Boolean(pN.holderId) != Boolean(pRef.holderId)) return undefined;
+
+  const lenN = assembledToolLengthMm(n);
+  const lenRef = assembledToolLengthMm(ref);
+  if (lenN == undefined || lenRef == undefined) return undefined;
+
+  const expectedMm = round4(lenN - lenRef) || 0;
+  const deltaMm = round4(measuredMm - expectedMm) || 0;
+  return {
+    measuredMm: measuredMm || 0,
+    expectedMm,
+    deltaMm,
+    mismatch: Math.abs(deltaMm) > OFFSET_CONSISTENCY_TOLERANCE_MM,
+  };
 }
 
 /**
@@ -1265,6 +1333,10 @@ export function replaceTools(newTools: ReplaceToolSpec[]) {
   if (!local) {
     measured.clear();
     saveMeasured();
+    if (unmeasured.size > 0) {
+      unmeasured.clear();
+      localStorage.setItem(UNMEASURED_KEY, '[]');
+    }
   }
   const hadAny = savedParams.size > 0;
   savedParams.clear();
@@ -1279,7 +1351,10 @@ export function replaceTools(newTools: ReplaceToolSpec[]) {
       anyParams = true;
     }
     if (local) tools[n].name = cleaned;
-    else sendCommandAndGetStatus(`$T${n}=${cleaned},0`);
+    else {
+      tools[n].offset = 0;
+      sendCommandAndGetStatus(`$T${n}=${cleaned},0`);
+    }
   }
   if (local) {
     saveDraft(tools.slice(1).filter(t => !isEmpty(t.number) || previouslyMeasured(t.number)

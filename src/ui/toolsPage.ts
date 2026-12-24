@@ -6,18 +6,22 @@ import {button, labelledButton} from './button';
 import {Icon} from './icons';
 import {NumpadType} from './numpad';
 import {btnPrimaryClass, css, cssClass} from './commonStyles';
-import {numFieldButton, segmentedControl, selectField, SelectFieldItem, selectInlineClass, selectRow} from './controls';
+import {
+  alertBanner, badge, numFieldButton, segmentedControl, selectField, SelectFieldItem, selectInlineClass, selectRow,
+} from './controls';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {currentState} from '../machine/machine';
-import {currentModal, currentToMm, mmToDisplay} from '../machine/modal';
-import {connectionChannel, programModelChannel, statusReportChannel, tabSelectChannel, toolTableChannel} from '../events/eventbus';
+import {currentModal, currentToMm, isInchMode, mmToDisplay} from '../machine/modal';
+import {
+  connectionChannel, modalChannel, programModelChannel, statusReportChannel, tabSelectChannel, toolTableChannel,
+} from '../events/eventbus';
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE, TAB_TOOLS} from '../config/preferences';
 import {probe} from '../machine/probe';
 import {
-  clearTool, CORNER_RADIUS_TYPES, effectiveToolParams, formatToolSummary, getToolHolder, getToolHolders, hasCustomName,
-  hasProbeTool, isEmpty, isMeasured, isProbeTool, loadTool, referenceToolNumber, setToolParams, setToolType,
-  TAPER_ANGLE_TYPES, TIP_ANGLE_TYPES, TOOL_COUNT,
-  TOOL_MATERIAL_OPTIONS, TOOL_TYPE_OPTIONS, ToolParams, tools, toolReferenceRequired, validateToolStickout,
+  checkToolOffsetConsistency, clearTool, CORNER_RADIUS_TYPES, effectiveToolParams, formatToolSummary, getToolHolder,
+  getToolHolders, hasCustomName, hasProbeTool, isEmpty, isMeasured, isProbeTool, loadTool, referenceToolNumber,
+  setToolParams, setToolType, TAPER_ANGLE_TYPES, TIP_ANGLE_TYPES, TOOL_COUNT, TOOL_MATERIAL_OPTIONS,
+  TOOL_TYPE_OPTIONS, ToolOffsetCheck, ToolParams, tools, toolReferenceRequired, validateToolStickout,
 } from '../machine/tools';
 import {messages} from '../messages/messages';
 import {openToolHolderDialog} from './toolHolderDialog';
@@ -68,6 +72,9 @@ class ToolsPage {
       this.refresh();
     }, 'tools-page');
     toolTableChannel.register(() => this.refresh(), 'tools-page');
+    modalChannel.register(e => {
+      if (e.unitsChanged()) this.refresh();
+    }, 'tools-page');
     programModelChannel.register(() => this.refresh(), 'tools-page');
     statusReportChannel.register(e => {
       if (e.nameChanged()) {
@@ -111,29 +118,55 @@ class ToolsPage {
     const rows: HTMLElement[] = [];
     for (let n = 1; n <= TOOL_COUNT; n++) {
       const empty = isEmpty(n);
-      const tags: string[] = [];
+      const offsetCheck = checkToolOffsetConsistency(n);
+      const offsetMismatch = offsetCheck?.mismatch === true;
+      const tagNodes: HTMLElement[] = [];
       if (n == ref) {
-        tags.push(tag('reference', refTagClass.name));
+        tagNodes.push(tagElement('reference', refTagClass.name));
       }
       if (isProbeTool(n)) {
-        tags.push(tag('probe', probeTagClass.name));
+        tagNodes.push(tagElement('probe', probeTagClass.name));
       }
       if (n == loaded) {
-        tags.push(tag('loaded', loadedTagClass.name));
+        tagNodes.push(tagElement('loaded', loadedTagClass.name));
       }
       if (program.has(n)) {
-        tags.push(isMeasured(n) || (program.size <= 1 && !hasProbe) ? tag('in program', programTagClass.name) : tag('in program \u00b7 not measured', warnTagClass.name));
+        tagNodes.push(isMeasured(n) || (program.size <= 1 && !hasProbe)
+            ? tagElement('in program', programTagClass.name)
+            : tagElement('in program \u00b7 not measured', warnTagClass.name));
+      }
+      if (offsetMismatch && offsetCheck) {
+        const warnPill = badge('check offset', 'warning', undefined, offsetWarnTagClass);
+        warnPill.dataset.tag = 'offset-warn';
+        warnPill.title = offsetMismatchTooltip(offsetCheck);
+        tagNodes.push(warnPill);
       }
       const summaryText = slotLabel(n);
-      const labelHtml = empty
-          ? `<span class="${mutedClass.name}">empty</span>`
-          : escapeHtml(summaryText);
       const row = document.createElement('div');
       row.className = rowClass.name;
+      row.classList.toggle(offsetWarnRowClass.name, offsetMismatch);
       row.classList.toggle(loadedRowClass.name, n == loaded);
       row.classList.toggle(selectedRowClass.name, n == this.selected);
-      row.innerHTML = `<span class="${numClass.name}">${n}</span><span class="${nameClass.name}">${labelHtml} ${tags.join(' ')}</span>`
-          + `<span class="${lengthClass.name}">${lengthText(n)}</span>`;
+      const numEl = document.createElement('span');
+      numEl.className = numClass.name;
+      numEl.textContent = String(n);
+      const nameEl = document.createElement('span');
+      nameEl.className = nameClass.name;
+      if (empty) {
+        const mutedEl = document.createElement('span');
+        mutedEl.className = mutedClass.name;
+        mutedEl.textContent = 'empty';
+        nameEl.appendChild(mutedEl);
+      } else {
+        nameEl.appendChild(document.createTextNode(summaryText));
+      }
+      for (const t of tagNodes) {
+        nameEl.append(' ', t);
+      }
+      const lenEl = document.createElement('span');
+      lenEl.className = lengthClass.name;
+      lenEl.textContent = lengthText(n);
+      row.append(numEl, nameEl, lenEl);
       row.onclick = () => {
         if (toolEditingLocked()) return;
         // Offline selection never changes the loaded tool or the active offset.
@@ -186,6 +219,15 @@ class ToolsPage {
     });
 
     const items: HTMLElement[] = [title, subTabs];
+    const offsetCheck = checkToolOffsetConsistency(n);
+    if (offsetCheck?.mismatch) {
+      items.push(alertBanner(
+        offsetMismatchMessage(offsetCheck),
+        'warning',
+        'tools-offset-warning',
+        fullSpanClass,
+      ));
+    }
     if (measuring) {
       this.appendMeasureControls(items, n);
     } else {
@@ -602,8 +644,29 @@ function lengthText(n: number): string {
   return n == referenceToolNumber() ? mmToDisplay(0) : `${v > 0 ? '+' : ''}${mmToDisplay(v)}`;
 }
 
-const tag = (text: string, cls: string) => `<span class="${tagClass.name} ${cls}">${text}</span>`;
-const escapeHtml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function formatSignedOffset(mm: number): string {
+  const unit = isInchMode() ? 'in' : 'mm';
+  const raw = mmToDisplay(mm);
+  const zero = isInchMode() ? '0.000' : '0.00';
+  const clean = raw == `-${zero}` ? zero : raw;
+  const sign = !clean.startsWith('-') && clean != zero ? '+' : '';
+  return `${sign}${clean} ${unit}`;
+}
+
+function offsetMismatchTooltip(check: ToolOffsetCheck): string {
+  return `Measured ${formatSignedOffset(check.measuredMm)} vs expected ${formatSignedOffset(check.expectedMm)} (off by ${formatSignedOffset(check.deltaMm)})`;
+}
+
+function offsetMismatchMessage(check: ToolOffsetCheck): string {
+  return `Offset ${formatSignedOffset(check.measuredMm)} doesn't match geometry (expected ${formatSignedOffset(check.expectedMm)}, off by ${formatSignedOffset(check.deltaMm)}). Check tool, holder, stickout, or re-measure.`;
+}
+
+function tagElement(text: string, cls: string): HTMLSpanElement {
+  const el = document.createElement('span');
+  el.className = `${tagClass.name} ${cls}`;
+  el.textContent = text;
+  return el;
+}
 
 export function toolsPanel(): HTMLElement {
   return new ToolsPage().build();
@@ -716,12 +779,26 @@ const rowClass = cssClass("toolsRow", css`
   overflow: hidden;
 `)
 
+const offsetWarnRowClass = cssClass("toolsRowOffsetWarn", css`
+  background: var(--warning-soft);
+  box-shadow: inset 4px 0 0 0 var(--warning);
+`)
+
 const loadedRowClass = cssClass("toolsRowLoaded", css`
   background: var(--btn-on-bg);
 `)
 
 const selectedRowClass = cssClass("toolsRowSelected", css`
   box-shadow: inset 0 0 0 2px var(--accent);
+`)
+
+cssClass("toolsRowSelected.toolsRowOffsetWarn", css`
+  box-shadow: inset 4px 0 0 0 var(--warning), inset 0 0 0 2px var(--accent);
+`)
+
+cssClass("toolsRowOffsetWarn .toolsLength", css`
+  color: var(--msg-warning);
+  font-weight: 700;
 `)
 
 const numClass = cssClass("toolsNum", css`
@@ -765,6 +842,13 @@ const probeTagClass = cssClass("toolsTagProbe", css`background: #c8374b;`)
 const loadedTagClass = cssClass("toolsTagLoaded", css`background: #3f9a3f;`)
 const programTagClass = cssClass("toolsTagProgram", css`background: var(--accent);`)
 const warnTagClass = cssClass("toolsTagWarn", css`background: #ffc433; color: black;`)
+const offsetWarnTagClass = cssClass("toolsTagOffsetWarn", css`
+  padding: 0.05em 0.5em;
+  margin-left: 0.3em;
+  font-size: 0.78em;
+  line-height: 1.2;
+  vertical-align: middle;
+`)
 
 const sideClass = cssClass("toolsSide", css`
   display: grid;

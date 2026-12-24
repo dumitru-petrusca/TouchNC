@@ -4,12 +4,12 @@
 ### Tool table and probing
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U36] | Tools tab | `#Tools`, `#tools-preview` | [R21], [R58], [R122], [R258], [R259], [R266], [R283] |
-| [U37] | Tool slot list | `#tools-list` | [R58], [R59], [R60], [R61.1], [R122], [R283] |
+| [U36] | Tools tab | `#Tools`, `#tools-preview`, `#tools-offset-warning` | [R21], [R58], [R122], [R258], [R259], [R266], [R283], [R297] |
+| [U37] | Tool slot list | `#tools-list` | [R58], [R59], [R60], [R61.1], [R122], [R283], [R297] |
 | [U39] | Clear tool button | `Clear` | [R60], [R61.1] |
 | [U40] | (removed 2026-12-22: tool table is global) |  |  |
 | [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65], [R283] |
-| [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283], [R292], [R293] |
+| [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283], [R292], [R293], [R297] |
 | [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel`, `#tool-holder-phone-qr`, `#tool-holder-phone-url`, `#tool-holder-phone-ip`, `#tool-holder-phone-status`, `#tool-holder-phone-cancel`, `#tool-holders-export`, `#tool-holders-import`, `#tool-holder-notice` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288], [R289], [R290], [R291], [R294], [R295], [R296] |
 | [U92] | Tools top-bar Holders button | `#tools-holders-btn` | [R61.1], [R288] |
 
@@ -22,7 +22,8 @@
   `$TT` text only for legacy slots without `tools.json` geometry, or muted `empty`), badges
   (`reference` on the dynamic master reference tool (`PROBE` slot else `T1`, [R283]), `probe` on
   `PROBE` slots, `loaded` on `{modal}.tool`, `in program` or warning `in program · not measured`
-  when {loadedProgram} requires the slot to be measured ([R42]) and it is unmeasured), and Z offset
+  when {loadedProgram} requires the slot to be measured ([R42]) and it is unmeasured, and `check
+  offset` when [R297] detects an offset/geometry mismatch), and Z offset
   (`—` if unmeasured, `0.00`/`0.000` on the reference tool, signed `+/-` in active units on other
   slots).
   Timing: fetched on connection and every connected Tools tab selection; offline see [R266].
@@ -378,6 +379,25 @@
     `Flute len` and `Material` in [U70], disables measuring `T2` (`Measure T15 first`) until `T15`
     is measured, and after measuring `T15` at `-40` mm sets `T15` offset `0`
     (`T15 measured: reference set`) and `T2` at `-35` mm to `+5.00` mm.
+- [R297] Offset vs. geometry check: for measured non-reference `T<n>`, compare Z offset to
+  `L(n) - L(ref)` (positive when longer, [R64]), where `L = holderTotalHeight + stickoutMm` (flange
+  included, [R258]/[R287]) when both have resolved holders or `stickoutMm` when neither does; skip
+  empty/invalidated `T<ref>`, missing stickout, mixed holder presence, or unresolved `holderId`. For
+  `|measured - expected| > 3` mm, [U37] flags the row (amber tint/accent/offset, `check offset`
+  `data-tag="offset-warn"`, [M71]) and [U36] shows `#tools-offset-warning` ([M71]) on `Measure`/`Geometry`, live online/offline and on `G20`/`G21`.
+  - [E275] ([R297], [M71]): `T1` (`ER16` `70.1` mm + `25` mm stickout = `95.1` mm) is the reference
+    and `T2` (`ER16` + `50` mm stickout = `120.1` mm, expected `+25.00 mm`) has measured offset
+    `+28.00` mm (`+3.00` mm delta) → no warning; offset `+28.10` mm (`+3.10` mm delta) → [U37] flags
+    `T2` with `check offset` and tooltip
+    `Measured +28.10 mm vs expected +25.00 mm (off by +3.10 mm)`, and selecting `T2` shows
+    `#tools-offset-warning`
+    (`Offset +28.10 mm doesn't match geometry (expected +25.00 mm, off by +3.10 mm). Check tool, holder, stickout, or re-measure.`)
+    on both `Measure` and `Geometry` sub-tabs; switching to `G20` reformats the values in `in` (3
+    decimals); changing `T2` stickout to `53` mm clears the warning automatically.
+  - [E276] ([R297]): with `T1` (`ER16` + `25` mm) and `T2` (`50` mm stickout, no holder, measured
+    `-12.50` mm), no warning appears because only one tool has a holder; with `T15` as `PROBE` (bare
+    `80` mm stickout) and `T2` (bare `55` mm stickout, expected `-25.00 mm`) measured at `-12.50`
+    mm, `T2` is flagged (`off by +12.50 mm`).
 - [R61.1] Otherwise: while {ProgramLocked}, [U37], [U39], [U70], [U89] and [U92] edits are disabled;
   clicking the already-loaded tool row or an inactive row while not `Idle` sends no `T<n>` command.
 

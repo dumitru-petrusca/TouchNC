@@ -9,17 +9,18 @@ jest.mock('../messages/messages', () => ({messages: {info: jest.fn(), warning: j
 
 import {sendCommandAndGetStatus, sendHttpRequest, writeFile} from '../http/http';
 import {
-  addTool, autoToolName, cleanName, clearTool, deleteToolHolder, effectiveToolParams, formatToolSummary,
-  getProbeTool, getToolHolder, getToolHolders, hasMeasuredTools, hasProbeTool, importToolHolders, initTools,
-  isMeasured, isProbeTool, loadTool, loadToolParams, mdiSpindleBlockReason, processTool, processTools,
-  programProbeSpindleBlockReason, referenceToolNumber, replaceTools, resolveSlotHolder, sanitizeToolParams,
-  saveToolHolder, setCurrentToolOffset, setToolParams, toolReferenceRequired, tools, TOOLS_FILE_NAME,
-  unmeasuredProgramTools, updateTool, validateToolStickout,
+  addTool, assembledToolLengthMm, autoToolName, checkToolOffsetConsistency, cleanName, clearTool, deleteToolHolder,
+  effectiveToolParams, formatToolSummary, getProbeTool, getToolHolder, getToolHolders, hasMeasuredTools,
+  hasProbeTool, importToolHolders, initTools, isMeasured, isProbeTool, loadTool, loadToolParams,
+  mdiSpindleBlockReason, OFFSET_CONSISTENCY_TOLERANCE_MM, processTool, processTools, programProbeSpindleBlockReason,
+  referenceToolNumber, replaceTools, resolveSlotHolder, sanitizeToolParams, saveToolHolder, setCurrentToolOffset,
+  setToolParams, toolReferenceRequired, tools, TOOLS_FILE_NAME, unmeasuredProgramTools, updateTool,
+  validateToolStickout,
   CORNER_RADIUS_TYPES, defaultHolderFor, setToolType, TAPER_ANGLE_TYPES, TIP_ANGLE_TYPES, TOOL_TYPE_DEFAULTS,
   TOOL_TYPE_OPTIONS, toolTypeFill, ToolParams, extractToolParams,
 } from './tools';
 import {currentModal, ModalType} from './modal';
-import {DEFAULT_HOLDERS, getDefaultHolder, holderShankFit} from './toolHolders';
+import {DEFAULT_HOLDERS, getDefaultHolder, holderShankFit, holderTotalHeight, splitFlange, withFlange} from './toolHolders';
 import {buildModel, resolveToolHolder} from '../toolpath/gcodeModel';
 import {Coordinate, ModalEvent, modalChannel, toolTableChannel} from '../events/eventbus';
 
@@ -728,5 +729,170 @@ describe('tool type defaults ([R292])', () => {
     expect(toolTypeFill({}, 'FACE').holderId).toBe('shell-22');
     // A set holder is never replaced
     expect(toolTypeFill({holderId: 'er32'}, 'FLAT').holderId).toBeUndefined();
+  });
+});
+
+describe('tool offset vs. geometry consistency check ([R297])', () => {
+  const flush = () => new Promise(r => setTimeout(r, 0));
+
+  beforeEach(async () => {
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    localStorage.clear();
+    currentModal.units = 'G21';
+    currentModal.tool = 1;
+    // Reset to default holder library and empty slots
+    (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify({version: 1, tools: {}}));
+    await loadToolParams();
+    replaceTools([]);
+    processTools('[TOOLS:' + Array.from({length: 15}, (_, i) => `${i + 1},--,0`).join(';') + ']');
+  });
+
+  test('[E275] [R297] checks tolerance boundary (±3.0 mm pass vs ±3.1 mm mismatch) including FluidNC-loaded offsets', async () => {
+    expect(OFFSET_CONSISTENCY_TOLERANCE_MM).toBe(3);
+    // Load directly from controller without re-probing T1 in this session: T2 has non-zero offset
+    processTools('[TOOLS:1,6mm flat,0;2,6mm flat,28]');
+    await setToolParams(1, {type: 'FLAT', diameterMm: 6, stickoutMm: 25, holderId: 'er16'});
+    await setToolParams(2, {type: 'FLAT', diameterMm: 6, stickoutMm: 50, holderId: 'er16'});
+
+    const er16Height = holderTotalHeight(getDefaultHolder('er16')!.segments);
+    expect(assembledToolLengthMm(1)).toBe(Math.round((er16Height + 25) * 10000) / 10000);
+    expect(assembledToolLengthMm(2)).toBe(Math.round((er16Height + 50) * 10000) / 10000);
+
+    // Exact +3.0 mm boundary -> passes
+    expect(checkToolOffsetConsistency(2)).toEqual({
+      measuredMm: 28, expectedMm: 25, deltaMm: 3, mismatch: false,
+    });
+    // Exact -3.0 mm boundary -> passes
+    processTools('[TOOLS:2,6mm flat,22]');
+    expect(checkToolOffsetConsistency(2)).toEqual({
+      measuredMm: 22, expectedMm: 25, deltaMm: -3, mismatch: false,
+    });
+    // Exact floating-point edge (70.1 + 30.3 - (70.1 + 25) = 5.3, measured 2.3 -> delta -3.0) -> passes
+    await setToolParams(2, {stickoutMm: 30.3});
+    processTools('[TOOLS:2,6mm flat,2.3]');
+    expect(checkToolOffsetConsistency(2)).toEqual({
+      measuredMm: 2.3, expectedMm: 5.3, deltaMm: -3, mismatch: false,
+    });
+    // +3.1 mm -> mismatch
+    await setToolParams(2, {stickoutMm: 50});
+    processTools('[TOOLS:2,6mm flat,28.1]');
+    expect(checkToolOffsetConsistency(2)).toEqual({
+      measuredMm: 28.1, expectedMm: 25, deltaMm: 3.1, mismatch: true,
+    });
+    // -3.1 mm -> mismatch
+    processTools('[TOOLS:2,6mm flat,21.9]');
+    expect(checkToolOffsetConsistency(2)).toEqual({
+      measuredMm: 21.9, expectedMm: 25, deltaMm: -3.1, mismatch: true,
+    });
+  });
+
+  test('[E275] [R297] [R287] sign convention for longer (+offset) and shorter (-offset) tools with same flange, CAT40 vs BT40, and bare stickout', async () => {
+    processTools('[TOOLS:1,6mm flat,0;2,8mm flat,0;3,3mm ball,0]');
+    await setToolParams(1, {type: 'FLAT', diameterMm: 6, stickoutMm: 40, holderId: 'er16'});
+    await setToolParams(2, {type: 'FLAT', diameterMm: 8, stickoutMm: 65, holderId: 'er16'});  // +25 mm longer
+    await setToolParams(3, {type: 'BALL', diameterMm: 3, stickoutMm: 15, holderId: 'er16'});  // -25 mm shorter
+
+    // Measure T1 at -50, T2 (longer -> touches higher) at -25 (+25), T3 (shorter -> touches lower) at -75 (-25)
+    currentModal.tool = 1;
+    setCurrentToolOffset(-50);
+    currentModal.tool = 2;
+    setCurrentToolOffset(-25);
+    tools[2].offset = 25;
+    currentModal.tool = 3;
+    setCurrentToolOffset(-75);
+    tools[3].offset = -25;
+    expect(checkToolOffsetConsistency(2)).toEqual({measuredMm: 25, expectedMm: 25, deltaMm: 0, mismatch: false});
+    expect(checkToolOffsetConsistency(3)).toEqual({measuredMm: -25, expectedMm: -25, deltaMm: 0, mismatch: false});
+
+    // Different flange gauge length (CAT40 19.1 mm vs BT40 27 mm -> +7.9 mm on identical ER16 body)
+    const er16Body = splitFlange(getDefaultHolder('er16')!.segments).body;
+    await saveToolHolder({id: 'er16-bt40', name: 'ER16 BT40', style: 'collet', segments: withFlange(er16Body, 'BT40')});
+    await setToolParams(2, {stickoutMm: 40, holderId: 'er16-bt40'});  // same stickout, BT40 adds +7.9 mm
+    tools[2].offset = 7.9;
+    expect(checkToolOffsetConsistency(2)).toEqual({measuredMm: 7.9, expectedMm: 7.9, deltaMm: 0, mismatch: false});
+    tools[2].offset = 0;  // measured as if CAT40 -> off by -7.9 mm
+    expect(checkToolOffsetConsistency(2)).toEqual({measuredMm: 0, expectedMm: 7.9, deltaMm: -7.9, mismatch: true});
+
+    // Holder with flange vs holder with None (no flange) flags missing flange difference
+    await saveToolHolder({id: 'er16-no-flange', name: 'ER16 body only', style: 'collet', segments: er16Body});
+    await setToolParams(2, {stickoutMm: 40, holderId: 'er16-no-flange'});
+    tools[2].offset = 0;  // body-only is 19.1 mm shorter than CAT40 ER16
+    expect(checkToolOffsetConsistency(2)).toEqual({measuredMm: 0, expectedMm: -19.1, deltaMm: 19.1, mismatch: true});
+
+    // Bare-shank tools (neither has a holder): uses stickout only
+    await setToolParams(1, {holderId: undefined, stickoutMm: 30});
+    await setToolParams(2, {holderId: undefined, stickoutMm: 55});  // +25 mm longer
+    await setToolParams(3, {holderId: undefined, stickoutMm: 15});  // -15 mm shorter
+    tools[2].offset = 25;
+    tools[3].offset = -5;  // off by +10 mm
+    expect(checkToolOffsetConsistency(2)).toEqual({measuredMm: 25, expectedMm: 25, deltaMm: 0, mismatch: false});
+    expect(checkToolOffsetConsistency(3)).toEqual({measuredMm: -5, expectedMm: -15, deltaMm: 10, mismatch: true});
+
+    await deleteToolHolder('er16-bt40');
+    await deleteToolHolder('er16-no-flange');
+  });
+
+  test('[E276] [R297] [R283] anchors to dynamic PROBE reference tool and skips uncomputable cases', async () => {
+    processTools('[TOOLS:1,6mm flat,0;2,3mm ball,-12.5;15,--,0]');
+    await setToolParams(1, {type: 'FLAT', diameterMm: 6, stickoutMm: 25, holderId: 'er16'});
+    await setToolParams(2, {type: 'BALL', diameterMm: 3, stickoutMm: 50});  // no holder
+
+    // Invalid slot numbers & reference slot itself -> undefined
+    expect(checkToolOffsetConsistency(0)).toBeUndefined();
+    expect(checkToolOffsetConsistency(16)).toBeUndefined();
+    expect(checkToolOffsetConsistency(1.5)).toBeUndefined();
+    expect(checkToolOffsetConsistency(1)).toBeUndefined();
+    // Empty slot -> undefined
+    expect(checkToolOffsetConsistency(5)).toBeUndefined();
+    // Only reference has a holder (T2 bare) -> undefined
+    expect(checkToolOffsetConsistency(2)).toBeUndefined();
+    // Only T2 has a holder (T1 bare) -> undefined
+    await setToolParams(1, {holderId: undefined});
+    await setToolParams(2, {holderId: 'er16'});
+    expect(checkToolOffsetConsistency(2)).toBeUndefined();
+    // Unresolved holderId -> undefined
+    await setToolParams(1, {holderId: 'missing-holder'});
+    expect(assembledToolLengthMm(1)).toBeUndefined();
+    expect(checkToolOffsetConsistency(2)).toBeUndefined();
+    // Missing stickout on either tool -> undefined
+    await setToolParams(1, {holderId: 'er16', stickoutMm: undefined});
+    expect(assembledToolLengthMm(1)).toBeUndefined();
+    expect(checkToolOffsetConsistency(2)).toBeUndefined();
+    await setToolParams(1, {stickoutMm: 25});
+    await setToolParams(2, {stickoutMm: undefined});
+    expect(checkToolOffsetConsistency(2)).toBeUndefined();
+    // Unmeasured slot (offset 0 and not measured) -> undefined
+    processTools('[TOOLS:4,4mm flat,0]');
+    await setToolParams(4, {type: 'FLAT', diameterMm: 4, stickoutMm: 50, holderId: 'er16'});
+    expect(checkToolOffsetConsistency(4)).toBeUndefined();
+
+    // Configure T15 as dynamic PROBE reference (bare 80 mm stickout) -> invalidates prior measurements
+    await setToolParams(2, {holderId: undefined, stickoutMm: 55});
+    await setToolParams(15, {type: 'PROBE', diameterMm: 2, stickoutMm: 80});
+    expect(referenceToolNumber()).toBe(15);
+    expect(checkToolOffsetConsistency(2)).toBeUndefined();  // invalidated until remeasured
+    expect(checkToolOffsetConsistency(15)).toBeUndefined();  // reference itself
+
+    // Measure T15 at -40, then T2 (expected 55 - 80 = -25) at -52.5 (offset -12.5 -> off by +12.5)
+    currentModal.tool = 15;
+    setCurrentToolOffset(-40);
+    await flush();
+    currentModal.tool = 2;
+    setCurrentToolOffset(-52.5);
+    await flush();
+    tools[2].offset = -12.5;
+    expect(checkToolOffsetConsistency(2)).toEqual({
+      measuredMm: -12.5, expectedMm: -25, deltaMm: 12.5, mismatch: true,
+    });
+
+    // Re-measure T2 at -65 (offset -25) -> consistent
+    setCurrentToolOffset(-65);
+    await flush();
+    tools[2].offset = -25;
+    expect(checkToolOffsetConsistency(2)).toEqual({
+      measuredMm: -25, expectedMm: -25, deltaMm: 0, mismatch: false,
+    });
+
+    clearTool(15);
   });
 });

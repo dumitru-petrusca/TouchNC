@@ -1164,4 +1164,112 @@ describe('Tools page', () => {
       expect(document.getElementById('tool-diameter')).not.toBeNull();
     });
   });
+
+  describe('offset vs. geometry consistency warnings ([R297], [M71])', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    test('[E275] [R297] [M71] highlights mismatched row, shows check offset badge + tooltip and side banner on Measure and Geometry tabs, updates on G20/G21 and geometry/holder edits', async () => {
+      await loadToolParams();
+      // T1 (ref): ER16 (70.1) + 25 = 95.1; T2: ER16 + 50 = 120.1 (expected +25), offset +28.1 (delta +3.1 -> mismatch)
+      // T4: ER16 + 50 = 120.1 (expected +25), offset +28.0 (delta +3.0 -> within tolerance)
+      processTools('[TOOLS:1,6mm flat,0;2,6mm flat,28.1;4,6mm flat,28]');
+      await setToolParams(1, {type: 'FLAT', diameterMm: 6, stickoutMm: 25, holderId: 'er16'});
+      await setToolParams(2, {type: 'FLAT', diameterMm: 6, stickoutMm: 50, holderId: 'er16'});
+      await setToolParams(4, {type: 'FLAT', diameterMm: 6, stickoutMm: 50, holderId: 'er16'});
+
+      reportTool(2);
+      build();
+
+      // List row 2 flagged; row 1 (ref) and row 4 (within 3 mm) are clean
+      expect(row(2).classList.contains('toolsRowOffsetWarn')).toBe(true);
+      const pill = row(2).querySelector('[data-tag="offset-warn"]') as HTMLElement;
+      expect(pill).not.toBeNull();
+      expect(pill.textContent).toBe('check offset');
+      expect(pill.classList.contains('uiBadgeWarning')).toBe(true);
+      expect(pill.title).toBe('Measured +28.10 mm vs expected +25.00 mm (off by +3.10 mm)');
+      expect(row(1).classList.contains('toolsRowOffsetWarn')).toBe(false);
+      expect(row(1).querySelector('[data-tag="offset-warn"]')).toBeNull();
+      expect(row(4).classList.contains('toolsRowOffsetWarn')).toBe(false);
+      expect(row(4).querySelector('[data-tag="offset-warn"]')).toBeNull();
+
+      // Side banner shown on Measure tab
+      const bannerText = "Offset +28.10 mm doesn't match geometry (expected +25.00 mm, off by +3.10 mm). Check tool, holder, stickout, or re-measure.";
+      let banner = document.getElementById('tools-offset-warning')!;
+      expect(banner).not.toBeNull();
+      expect(banner.classList.contains('alertBannerWarning')).toBe(true);
+      expect(banner.textContent).toBe(bannerText);
+
+      // Side banner also shown on Geometry tab
+      (document.getElementById('tools-tab-geometry') as HTMLButtonElement).click();
+      banner = document.getElementById('tools-offset-warning')!;
+      expect(banner).not.toBeNull();
+      expect(banner.textContent).toBe(bannerText);
+
+      // Switching units to G20 reformats badge tooltip and banner in inches (3 decimals)
+      processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T2 F0 S0]');
+      const inPill = row(2).querySelector('[data-tag="offset-warn"]') as HTMLElement;
+      expect(inPill.title).toBe('Measured +1.106 in vs expected +0.984 in (off by +0.122 in)');
+      expect(document.getElementById('tools-offset-warning')!.textContent).toBe(
+        "Offset +1.106 in doesn't match geometry (expected +0.984 in, off by +0.122 in). Check tool, holder, stickout, or re-measure.",
+      );
+      processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T2 F0 S0]');
+
+      // Correcting stickout to 53 mm aligns geometry (expected +28.00 mm, delta +0.10 mm) -> clears automatically
+      await setToolParams(2, {stickoutMm: 53});
+      expect(row(2).classList.contains('toolsRowOffsetWarn')).toBe(false);
+      expect(row(2).querySelector('[data-tag="offset-warn"]')).toBeNull();
+      expect(document.getElementById('tools-offset-warning')).toBeNull();
+
+      // Switching to a taller holder (ER32 is 9.5 mm taller than ER16 -> expected +37.50 mm) re-triggers warning
+      await setToolParams(2, {holderId: 'er32'});
+      expect(row(2).classList.contains('toolsRowOffsetWarn')).toBe(true);
+      expect(document.getElementById('tools-offset-warning')!.textContent).toContain('expected +37.50 mm');
+
+      // Editing a custom holder's height in the library updates the warning live
+      await saveToolHolder({
+        id: 'custom-offset-test',
+        name: 'Custom Offset Holder',
+        segments: [{heightMm: 70.1, bottomDiameterMm: 30, topDiameterMm: 30, finish: 'steel'}],
+      });
+      await setToolParams(2, {holderId: 'custom-offset-test'});
+      expect(document.getElementById('tools-offset-warning')).toBeNull();
+      await saveToolHolder({
+        id: 'custom-offset-test',
+        name: 'Custom Offset Holder',
+        segments: [{heightMm: 90.1, bottomDiameterMm: 30, topDiameterMm: 30, finish: 'steel'}],
+      });
+      expect(document.getElementById('tools-offset-warning')!.textContent).toContain('expected +48.00 mm');
+      await deleteToolHolder('custom-offset-test');
+      // After holder deletion, T2 has no holder while T1 still has ER16 -> skipped (no false alarm)
+      expect(document.getElementById('tools-offset-warning')).toBeNull();
+    });
+
+    test('[E276] [R297] [M71] shows offset consistency warning offline for cached measured tools and registers theme-token styles', async () => {
+      await loadToolParams();
+      processTools('[TOOLS:1,6mm flat,0;2,3mm ball,-12.5]');
+      await setToolParams(1, {type: 'FLAT', diameterMm: 6, stickoutMm: 50});
+      await setToolParams(2, {type: 'BALL', diameterMm: 3, stickoutMm: 25});  // expected -25, measured -12.5 (+12.5)
+      reportTool(2);
+      build();
+
+      const offline = jest.spyOn(connection, 'isOffline').mockReturnValue(true);
+      connectionChannel.sendEvent(false);
+      // Offline switches to Geometry tab and preserves the warning for cached measured T2
+      expect(row(2).classList.contains('toolsRowOffsetWarn')).toBe(true);
+      expect(row(2).querySelector('[data-tag="offset-warn"]')!.textContent).toBe('check offset');
+      expect(document.getElementById('tools-offset-warning')!.textContent).toBe(
+        "Offset -12.50 mm doesn't match geometry (expected -25.00 mm, off by +12.50 mm). Check tool, holder, stickout, or re-measure.",
+      );
+      offline.mockRestore();
+
+      const {registerClasses} = require('./commonStyles');
+      registerClasses();
+      const cssText = document.getElementById('touchnc-styles')!.textContent!;
+      expect(cssText).toContain('.toolsRowOffsetWarn {');
+      expect(cssText).toContain('var(--warning-soft)');
+      expect(cssText).toContain('var(--warning)');
+      expect(cssText).toContain('.toolsRowOffsetWarn .toolsLength {');
+      expect(cssText).toContain('var(--msg-warning)');
+    });
+  });
 });

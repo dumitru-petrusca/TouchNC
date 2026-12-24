@@ -124,3 +124,8 @@
   `"No holders.json in Dropbox — export first"` and `"Invalid holders.json: <not JSON | expected
   {version: 1, holders: [...]} | holder <i> is invalid | duplicate holder ID <id> | no holders>"`.
   (`#tool-holder-error`; [R294], [R295])
+- [M71] Tool offset vs. geometry consistency warning ([R297]): row badge (`data-tag="offset-warn"`)
+  text `"check offset"` with tooltip `"Measured <measured> vs expected <expected> (off by <delta>)"`
+  and `#tools-offset-warning` banner
+  `"Offset <measured> doesn't match geometry (expected <expected>, off by <delta>). Check tool, holder, stickout, or re-measure."`
+  (signed values in active units: `mm` to 2 decimals or `in` to 3 decimals).
