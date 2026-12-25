@@ -9,6 +9,7 @@ import {TAB_TOOLS} from '../config/preferences';
 import {StatusDialog} from '../dialog/statusdlg';
 import {PinsDialog} from '../dialog/pinsdlg';
 import {FlightLogDialog} from '../dialog/flightLogDlg';
+import {ToolPickerDialog} from '../dialog/toolPickerDlg';
 import {FSDialog} from '../fs/fsdialog';
 import {FSType} from '../fs/fs';
 import {currentState, homeAll, restart, runningOrHeld, unlock} from '../machine/machine';
@@ -93,8 +94,14 @@ export interface NavBarOptions {
 export function navBar(options: NavBarOptions): HTMLElement {
   const isTools = !!options.tools;
   const compact = !!options.program || isTools;
-  const tool = label('tool', "T0");
+  const canSelectTool = options.stateUnlocksAlarm;  // Mill tabs have the 15-slot tool table ([R302])
   const available = () => !isTools || toolsLive();
+  const toolSelectable = () => canSelectTool && available() && !isOffline() && currentState.name == 'Idle';
+  const tool = canSelectTool
+      ? button('tool', 'T0', 'Select active tool', () => {
+        if (toolSelectable()) new ToolPickerDialog();
+      })
+      : label('tool', "T0");
   const units = button('units', 'mm', 'Switch between mm and Inch modes', () => {
     if (available()) handleUnitsClick();
   });
@@ -117,6 +124,10 @@ export function navBar(options: NavBarOptions): HTMLElement {
     const mm = isMmMode();
     const live = available();
     setText(tool, live ? 'T' + modal.tool : CONNECTING_TEXT);
+    if (tool instanceof HTMLButtonElement) {
+      const pickable = toolSelectable();
+      if (tool.disabled == pickable) tool.disabled = !pickable;
+    }
     if (isTools && units.disabled == live) units.disabled = !live;
     setText(units, mm ? 'mm' : 'in');
     if (distance) setText(distance, modal.distance == 'G90' ? 'ABS' : 'INC');
@@ -151,7 +162,7 @@ export function navBar(options: NavBarOptions): HTMLElement {
     }
   };
   followMachine(render, 'nav-bar');
-  if (isTools || !compact) toolTableChannel.register(render, isTools ? 'tools-nav' : 'nav-bar-tools');
+  if (isTools || !compact || canSelectTool) toolTableChannel.register(render, isTools ? 'tools-nav' : 'nav-bar-tools');
 
   const fs = fullscreenButton('fullscreen');
   if (isTools) {

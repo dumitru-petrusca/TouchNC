@@ -50,9 +50,9 @@ Status: Implemented; specification authored retroactively from the codebase. Exi
 yet cite Format 0.1 IDs.
 Next I: 11
 Next T: 4
-Next U: 94
-Next R: 302
-Next E: 288
+Next U: 95
+Next R: 303
+Next E: 289
 Next F: 7
 Next N: 6
 Next C: 10

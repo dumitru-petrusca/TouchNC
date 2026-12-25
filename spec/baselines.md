@@ -57,6 +57,7 @@
   Updated: 2026-12-22: Uniform 50x50px Fullscreen button at 10px top/right inset ([R16], [P11])
   Updated: 2026-12-23: Manual tab icon changed to a manual gearshift pattern ([P1])
   Updated: 2026-12-23: Removed the WCS button from the Manual top bar (7 columns; TouchNC uses only G54, [D18])
+  Updated: 2026-12-25: Make #tool a tappable tool picker button ([U94], [R302])
 - [B11] Reference image: Mill `Program` tab with `Portafilter.txt` 3D stock simulation (`1366×768`,
   Dark)
   Path: `spec/ref/screen-program.png`
@@ -77,6 +78,7 @@
   Updated: 2026-12-22: Uniform design tokens ([P11]): 6px buttons, 10px cards/sim bar
   Updated: 2026-12-22: Uniform 50x50px Fullscreen button at 10px top/right inset ([R16], [P11])
   Updated: 2026-12-23: Manual tab icon changed to a manual gearshift pattern ([P1])
+  Updated: 2026-12-25: Make #tool a tappable tool picker button ([U94], [R302])
 - [B12] Reference image: Mill `Tools` tab with 15-slot tool table and probe panel (`1366×768`, Dark)
   Path: `spec/ref/screen-tools.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
@@ -97,6 +99,7 @@
   Updated: 2026-12-23: Tools top bar gains the Holders button (holder icon + text) left of Fullscreen ([R288])
   Updated: 2026-12-23: Tool/holder 3D preview opens from slightly below so the tool end tilts toward the viewer
   Updated: 2026-12-24: Highlight unmeasured defined tools with amber row accent, unmeasured badge, and Measure-tab warning banner
+  Updated: 2026-12-25: Make #tool a tappable tool picker button ([U94], [R302])
 - [B13] Reference image: DRO axis numpad overlay (`1366×768`, Dark)
   Path: `spec/ref/screen-numpad.png`
   Compare: at most 1% of pixels differ (threshold 0.1)

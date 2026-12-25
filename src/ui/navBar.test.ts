@@ -28,6 +28,7 @@ jest.mock('../fs/fsdialog', () => ({FSDialog: jest.fn()}));
 jest.mock('../dialog/statusdlg', () => ({StatusDialog: jest.fn()}));
 jest.mock('../dialog/pinsdlg', () => ({PinsDialog: jest.fn()}));
 jest.mock('../dialog/flightLogDlg', () => ({FlightLogDialog: jest.fn()}));
+jest.mock('../dialog/toolPickerDlg', () => ({ToolPickerDialog: jest.fn()}));
 jest.mock('../dialog/confirmdlg', () => ({ConfirmDialog: jest.fn()}));
 
 import {sendCommand, sendCommandAndGetStatus, sendHttpRequest} from '../http/http';
@@ -38,6 +39,7 @@ import {FSType} from '../fs/fs';
 import {StatusDialog} from '../dialog/statusdlg';
 import {PinsDialog} from '../dialog/pinsdlg';
 import {FlightLogDialog} from '../dialog/flightLogDlg';
+import {ToolPickerDialog} from '../dialog/toolPickerDlg';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {navBar, navMenuItems, stateText} from './navBar';
 import {createMainMenu} from './tabs';
@@ -505,5 +507,45 @@ describe('nav bar while not connected ([R220])', () => {
     expect(spindle.classList.contains('spindleProbeBlocked')).toBe(false);
 
     clearTool(15);
+  });
+
+  test('[E288] [U94] [R302] #tool is a tappable picker button on Mill tabs, disabled when not Idle or offline, and a plain label on Lathe', () => {
+    setConnectionStatus(ConnectionStatus.CONNECTED);
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+    processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T4 F0 S0]');
+
+    const manual = navBar({stateUnlocksAlarm: true, hideRun: true});
+    const program = navBar({stateUnlocksAlarm: true, program: true});
+    const lathe = navBar({stateUnlocksAlarm: false});
+    document.body.append(manual, program, lathe);
+
+    const manualTool = manual.querySelector('#tool') as HTMLButtonElement;
+    const programTool = program.querySelector('#tool') as HTMLButtonElement;
+    const latheTool = lathe.querySelector('#tool') as HTMLElement;
+
+    expect(manualTool.tagName).toBe('BUTTON');
+    expect(programTool.tagName).toBe('BUTTON');
+    expect(latheTool.tagName).toBe('DIV');
+    expect(manualTool.disabled).toBe(false);
+    expect(programTool.disabled).toBe(false);
+
+    manualTool.click();
+    expect(ToolPickerDialog).toHaveBeenCalledTimes(1);
+    programTool.click();
+    expect(ToolPickerDialog).toHaveBeenCalledTimes(2);
+
+    // Run / Alarm / Offline disable #tool and ignore taps
+    processMachineState('<Run|MPos:0,0,0|FS:500,1000|WCO:0,0,0>');
+    expect(manualTool.disabled).toBe(true);
+    expect(programTool.disabled).toBe(true);
+    manualTool.click();
+    expect(ToolPickerDialog).toHaveBeenCalledTimes(2);
+
+    processMachineState('<Alarm|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+    expect(manualTool.disabled).toBe(true);
+
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+    setConnectionStatus(ConnectionStatus.DISCONNECTED);
+    expect(manualTool.disabled).toBe(true);
   });
 });

@@ -5,6 +5,7 @@
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
 | [U8] | Navigation menu | `#dropdownmenu-content` | [R31], [R32] |
+| [U94] | Active tool button and picker | `#tool`, `#tool-picker-dialog` | [R19], [R302] |
 | [U9] | Units toggle | `#units` | [R20] |
 | [U10] | (removed 2026-12-23: replaced by [D18]) |  |  |
 | [U11] | Distance toggle | `#distance` | [R20] |
@@ -44,8 +45,25 @@
   Overlap: guarded by a one-shot flag (`machineBboxAsked`).
   Failure: failed limit queries leave that axis limit at `Infinity`.
 - [R19] Every `[GC:...]` report updates {modal} (motion, WCS, plane, units, distance, feed mode,
-  program state, spindle, mist, flood, parking, tool, feed rate, spindle speed). Nav bar labels show
+  program state, spindle, mist, flood, parking, tool, feed rate, spindle speed). Nav bar [U94] shows
   `T<tool>`; the plane is not shown.
+- [R302] On a mill, [U94] (`#tool`) in every nav bar (`Manual`, `Program`, `Tools`) is a tappable
+  button enabled while connected, `Idle`, and (on `Tools`) live ([R266]); disabled while offline,
+  not `Idle`, or {RunningOrHeld}. Tapping `#tool` opens `#tool-picker-dialog` listing all defined
+  tools (`T1`–`T15`, always including the reference slot and currently loaded slot, with a
+  `Show empty` / `Hide empty` toggle for unused slots) with slot number, display summary, badges
+  (`loaded`, `reference`, `probe`, `unmeasured`, `check offset`), and signed measured Z offset in
+  active units. Tapping a different slot loads it via [R59] (`T<n>`, `G43.1 Z<offset>`, `$G`) and
+  closes the dialog; tapping the already-loaded slot closes without sending commands. On a lathe,
+  `#tool` remains a read-only label.
+  Timing: immediate dialog open; queued commands (+ `?`) on selection.
+  Order: `T<n>` → `G43.1 Z<offset>` → `$G` ([R59]).
+  Overlap: disabled while not `Idle` or offline ([I1]).
+  Failure: controller `error:` is logged to {messagesLog}.
+  - [E288] ([R302], [R59]): on Mill `Manual` in `Idle` with `T4` loaded (`-20 mm`) and `T1`
+    reference (`0 mm`), tapping `#tool` opens `#tool-picker-dialog` showing `T1` (`reference`) and
+    `T4` (`loaded`, `-20.00`); tapping `T1` sends `T1`, `G43.1 Z0`, `$G` and closes the dialog. When
+    the machine enters `Run` or `Alarm`, `#tool` disables and ignores taps.
 - [R20] Tapping [U9] sends `G21` (`mm`) or `G20` (`in`) followed by `$G` when not {ProgramLocked};
   while {ProgramLocked}, [U9] remains enabled and switches **UI display units only** (updating DRO
   and feed-rate formatting with zero commands sent to FluidNC, and syncing back to controller modal

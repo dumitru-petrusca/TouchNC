@@ -349,6 +349,8 @@ cssClass("toolsNavRow #tools-holders-btn", css`
 
 cssClass("navRow #tool, .manualNavRow #tool, .programNavRow #tool, .toolsNavRow #tool", css`
   height: 50px;
+  min-width: 56px;
+  padding: 0 12px;
   justify-content: center;
   white-space: nowrap;
 `)
