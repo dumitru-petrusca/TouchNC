@@ -1,4 +1,5 @@
 import {currentState} from '../machine/machine';
+import {getFixtures} from './fixtureLibrary';
 import {planReviewItems} from './planRefs';
 import {isOffline} from '../http/connection';
 import {currentModal, isInchMode} from '../machine/modal';
@@ -339,17 +340,18 @@ function setupToolDeclarations(): CamToolDeclaration[] {
           originZ: {type: 'string', enum: [...ORIGIN_Z_OPTIONS], description: 'Optional Z0 plane (as set_origin z).'},
           holding: {
             type: 'object',
-            description: 'How the part is held in this setup ({kind: "none"} clears it). Vise: {kind: "vise", preset?: "kurt-4" | "kurt-6" | "custom", clampFaces: [a, b], jawHeightMm, optional jawWidthMm, jawDepthMm, jawOffsetMm}: two opposite planar faces the jaws grip, each a model face id or a side of the placed stock in this setup (stock:+X, stock:-X, stock:+Y, stock:-Y); their normals must be horizontal in this setup and opposite within 1 degree, facing away from each other; jawHeightMm is the gripped height above the bottom of the setup\'s stock (> 0 and below the part\'s height in this setup); Kurt 4" (101.6 mm jaws, 115 mm max opening) and Kurt 6" (152.4 mm jaws, 228 mm max opening) presets are built in; jawOffsetMm shifts the part laterally along the jaws (positive toward +X for ±Y jaws / +Y for ±X jaws, letting that end overhang the vise jaws to clear side contours or slanted cuts). Chuck: {kind: "chuck", jawCount: 3 | 4, chuckDiameterMm, jawHeightMm, optional jawWidthMm, jawDepthMm, gripDiameterMm, angleOffsetDeg}: 3-jaw chuck for round/tube stock or 4-jaw chuck for round or square/rectangular stock; grip diameter must be smaller than chuckDiameterMm (default 100 mm). Below the jaw top the jaws (and chuck body below the stock bottom) are keep-out: an operation whose toolpath or tool holder enters them is refused. Other: {kind: "other", note} (e.g. "double-sided tape", "soft jaws", "fixture plate with 2 M6 screws").',
+            description: 'How the part is held in this setup ({kind: "none"} clears it). Vise: {kind: "vise", fixture, clampFaces: [a, b], jawHeightMm, optional jawOffsetMm}: fixture is a vise from list_fixtures (id or name; the old preset "kurt-4" / "kurt-6" picks the library entry with that id, "custom" or no fixture means plain jaw blocks sized by optional jawWidthMm / jawDepthMm); clampFaces are two opposite planar faces the jaws grip, each a model face id or a side of the placed stock in this setup (stock:+X, stock:-X, stock:+Y, stock:-Y); their normals must be horizontal in this setup and opposite within 1 degree, facing away from each other, and their span must fit the vise\'s maxOpeningMm; jawHeightMm is the gripped height above the bottom of the setup\'s stock (> 0 and below the part\'s height in this setup); jawOffsetMm shifts the part laterally along the jaws (positive toward +X for ±Y jaws / +Y for ±X jaws, letting that end overhang the vise jaws to clear side contours or slanted cuts). Chuck: {kind: "chuck", fixture, jawHeightMm, optional gripDiameterMm, angleOffsetDeg}: fixture is a chuck from list_fixtures (3-jaw for round/tube stock or 4-jaw for round or square/rectangular stock; without fixture, jawCount and chuckDiameterMm pick the matching chuck); the grip diameter must be smaller than the chuck body diameter. Below the jaw top the jaws (and chuck body below the stock bottom) are keep-out: an operation whose toolpath or tool holder enters them is refused. Other: {kind: "other", note} (e.g. "double-sided tape", "soft jaws", "fixture plate with 2 M6 screws").',
             properties: {
               kind: {type: 'string', enum: ['vise', 'chuck', 'other', 'none']},
-              preset: {type: 'string', enum: ['kurt-4', 'kurt-6', 'custom'], description: 'For kind "vise": Kurt 4" vise (kurt-4), Kurt 6" vise (kurt-6), or custom.'},
+              fixture: {type: 'string', description: 'For kind "vise" or "chuck": a library fixture id or name from list_fixtures, e.g. "kurt-4" or "3-jaw 100mm".'},
+              preset: {type: 'string', enum: ['kurt-4', 'kurt-6', 'custom'], description: 'Deprecated, for kind "vise" without fixture: library vise kurt-4 / kurt-6, or custom jaw blocks.'},
               clampFaces: {type: 'array', items: {type: 'string'}, description: 'For kind "vise": exactly two face ids (e.g. "3") or stock sides (stock:+X, stock:-X, stock:+Y, stock:-Y).'},
-              jawCount: {type: 'integer', enum: [3, 4], description: 'For kind "chuck": 3-jaw or 4-jaw chuck.'},
-              chuckDiameterMm: {type: 'number', description: 'For kind "chuck": outer chuck body diameter in mm (default 100; common sizes 80, 100, 125, 160).'},
+              jawCount: {type: 'integer', enum: [3, 4], description: 'For kind "chuck" without fixture: 3-jaw or 4-jaw chuck.'},
+              chuckDiameterMm: {type: 'number', description: 'For kind "chuck" without fixture: outer chuck body diameter in mm (default 100).'},
               jawHeightMm: {type: 'number', description: 'Jaw height gripping the part, mm, from the bottom of the setup\'s stock.'},
-              jawWidthMm: {type: 'number', description: 'Optional jaw width (along clamped faces for a vise; tangential width per jaw for a chuck), mm.'},
-              jawDepthMm: {type: 'number', description: 'Optional jaw thickness/radial depth, mm.'},
-              jawOffsetMm: {type: 'number', description: 'For kind "vise" (requires jawWidthMm or a Kurt preset): part shift along the vise jaws in mm (0 = centered; positive shifts the part toward +X for ±Y jaws or +Y for ±X jaws so that end can overhang the vise jaws to clear side contours or slanted cuts; negative shifts toward -X/-Y).'},
+              jawWidthMm: {type: 'number', description: 'Only for custom vise jaw blocks (or a chuck without fixture): jaw width, mm.'},
+              jawDepthMm: {type: 'number', description: 'Only for custom vise jaw blocks (or a chuck without fixture): jaw thickness / radial depth, mm.'},
+              jawOffsetMm: {type: 'number', description: 'For kind "vise" (requires a library vise or jawWidthMm): part shift along the vise jaws in mm (0 = centered; positive shifts the part toward +X for ±Y jaws or +Y for ±X jaws so that end can overhang the vise jaws to clear side contours or slanted cuts; negative shifts toward -X/-Y).'},
               gripDiameterMm: {type: 'number', description: 'For kind "chuck": optional gripped diameter in mm (defaults to placed stock diameter or XY span).'},
               angleOffsetDeg: {type: 'number', description: 'For kind "chuck": optional angular rotation of jaw #1 from +X in degrees (default 0).'},
               note: {type: 'string', description: 'For kind "other": how the part is held.'},
@@ -549,6 +551,13 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
     name: 'list_tool_holders',
     description:
         'Return every tool holder in the user\'s editable holder library from tools.json (seeded with defaults such as ER11–ER32, TG100, Weldon and drill chucks, which the user may have edited or deleted) with id, name, style, spindle flange (CAT40/BT40/CAT30/BT30), maxDiameterMm, totalHeightMm, and bottom-up revolved segments (including the flange and gauge neck).',
+    parameters: {type: 'object', properties: {}},
+  },
+  {
+    type: 'function',
+    name: 'list_fixtures',
+    description:
+        'Return the workholding fixture library from fixtures.json (seeded with Kurt 4" and Kurt 6" vises and 3-jaw / 4-jaw 100 mm chucks, which the user may have edited, renamed or deleted), sorted by name: id, name, kind (vise | chuck) and sizes in mm (vise: style, jawWidthMm, jawHeightMm = jaw plate height, jawThicknessMm, maxOpeningMm, bodyLengthMm, bodyWidthMm, bodyHeightMm, baseWidthMm, baseHeightMm; chuck: jawCount, bodyDiameterMm, bodyHeightMm, jawWidthMm, jawHeightMm and jawDepthMm when not Auto, jawSteps). Pass a fixture id or name as set_setup holding.fixture.',
     parameters: {type: 'object', properties: {}},
   },
   {
@@ -875,6 +884,8 @@ export function describeCamToolUsage(name: string, args: Record<string, unknown>
       return 'Checked tool table';
     case 'list_tool_holders':
       return 'Checked tool holders';
+    case 'list_fixtures':
+      return 'Checked fixtures';
     case 'suggest_feeds_speeds':
       return 'Calculated feeds & speeds';
     case 'get_plan':
@@ -1331,6 +1342,9 @@ export function executeCamTool(
         },
       };
     }
+
+    case 'list_fixtures':
+      return {data: {fixtures: getFixtures()}};
 
     case 'list_tool_holders': {
       const holders = getToolHolders().map(h => ({

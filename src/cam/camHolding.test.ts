@@ -30,6 +30,9 @@ import {
   describeHolding, fixtureGeometryModel, fixtureGeometryWork, holdingPayload, jawBoxesModel, jawTangent, SetupHolding, VISE_PRESETS,
 } from './camHolding';
 import {sanitizeStoredPlan} from './camStorage';
+import {deleteFixture, getFixture, saveFixture, setFixturesForTests} from './fixtureLibrary';
+import {fixtureComment} from './native/nativeCamCommon';
+import {holdingInLibrary, sanitizeStoredHolding, syncHoldingWithLibrary, fixtureSpec as specOf} from './camHolding';
 import {buildContourRequests, generateContourGCode} from './camGenerator';
 import {jawCollision, jawsMessage} from './native/nativeJaws';
 import {buildModel} from '../toolpath/gcodeModel';
@@ -439,3 +442,111 @@ describe('[R191] workholding', () => {
     expect((sanitizeStoredPlan(storedZero, 'Setup 1', cube)!.plan.setups[0].holding as any).jawOffsetMm).toBeUndefined();
   });
 });
+
+describe('[R313] [R314] setups use the fixture library', () => {
+  beforeEach(() => setFixturesForTests());
+  afterAll(() => setFixturesForTests());
+
+  /** The posted `(FIXTURE …)` lines of a setup's holding. */
+  const posted = (plan: MachiningPlan) => {
+    const s = plan.setups[0];
+    const ev = evaluateSetup(s, cube, plan.stock);
+    const spec = specOf(s, cube, ev);
+    return {lines: fixtureComment({fixture: spec} as any), spec, payload: holdingPayload(s, cube, ev, ev.workStockBounds.min[2])};
+  };
+  const held = (holding: unknown) => {
+    const r = withHolding(holding);
+    if (!r.ok) throw new Error(r.error);
+    return r.plan;
+  };
+
+  test('[E305] [R313] [R282] the library wins over the snapshot; a deleted fixture keeps its snapshot, not in library', async () => {
+    const legacy = JSON.parse(JSON.stringify(held({kind: 'vise', preset: 'kurt-4', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5})));
+    legacy.setups[0].holding = {kind: 'vise', preset: 'kurt-4', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5};
+    const plan = sanitizeStoredPlan(legacy, 'Setup 1', cube)!.plan;
+    expect(plan.setups[0].holding).toMatchObject({fixtureId: 'kurt-4'});
+    expect(posted(plan).lines).toEqual([
+      '(FIXTURE VISE Z=-10.000 H=5.000 PRESET=KURT-4)',
+      '(FIXTURE JAW X=0.000 Y=-5.000 A=270.000 W=101.600 T=15.880)',
+      '(FIXTURE JAW X=0.000 Y=5.000 A=90.000 W=101.600 T=15.880)',
+    ]);
+    // editing the library entry updates the setup (on load and on library change)
+    await saveFixture({...getFixture('kurt-4')!, jawWidthMm: 120});
+    const synced = {...plan, setups: [{...plan.setups[0], holding: syncHoldingWithLibrary(plan.setups[0].holding!, getFixture)}]};
+    expect(describeHolding(synced.setups[0].holding)).toBe('Kurt 4" vise on stock \u2212Y/+Y, jaws 5 mm');
+    const p = posted(synced);
+    expect(p.lines[0]).toBe('(FIXTURE VISE Z=-10.000 H=5.000 STYLE=KURT JH=31.750 BH=73.000 HD=38.000 BW=109.600 FW=135.904 FH=8.250)');
+    expect(p.lines[1]).toContain('W=120.000');
+    expect(p.payload!.jaws[0].halfWidthMm).toBe(60);
+    const reloaded = sanitizeStoredPlan(JSON.parse(JSON.stringify(plan)), 'Setup 1', cube)!.plan;
+    expect((reloaded.setups[0].holding as any).fixture.jawWidthMm).toBe(120);
+    // deleted: the snapshot stays (120 mm jaws), no longer in the library
+    await deleteFixture('kurt-4');
+    const h = syncHoldingWithLibrary(synced.setups[0].holding!, getFixture);
+    expect((h as any).fixture.jawWidthMm).toBe(120);
+    expect(holdingInLibrary(h, getFixture)).toBe(false);
+    const again = sanitizeStoredPlan(JSON.parse(JSON.stringify(synced)), 'Setup 1', cube)!.plan;
+    expect((again.setups[0].holding as any)).toMatchObject({fixtureId: 'kurt-4', fixture: {jawWidthMm: 120}});
+  });
+
+  test('[E306] [R313] legacy chucks migrate to the 100 mm library chucks or a snapshot with identical geometry', () => {
+    const h = sanitizeStoredHolding({kind: 'chuck', jawCount: 3, chuckDiameterMm: 100, jawWidthMm: 16, jawHeightMm: 5}, cube, getFixture)!;
+    expect(h).toEqual({kind: 'chuck', fixtureId: '3-jaw-100mm', fixture: {kind: 'chuck', name: '3-jaw 100mm', jawCount: 3,
+      bodyDiameterMm: 100, bodyHeightMm: 45, jawWidthMm: 16, jawSteps: 2}, jawHeightMm: 5});
+    const plan = {...emptyPlan(cube), setups: [{...emptyPlan(cube).setups[0], holding: h}]};
+    expect(posted(plan).lines).toEqual([
+      '(FIXTURE CHUCK X=0.000 Y=0.000 D=100.000 Z=-10.000 H=5.000)',
+      '(FIXTURE JAW X=7.071 Y=0.000 A=0.000 W=16.000 T=42.929)',
+      '(FIXTURE JAW X=-3.536 Y=6.124 A=120.000 W=16.000 T=42.929)',
+      '(FIXTURE JAW X=-3.536 Y=-6.124 A=240.000 W=16.000 T=42.929)',
+    ]);
+    const big = sanitizeStoredHolding({kind: 'chuck', jawCount: 3, chuckDiameterMm: 125, jawHeightMm: 5}, cube, getFixture)!;
+    expect(big).toMatchObject({fixture: {name: '3-jaw \u00d8125 mm', bodyDiameterMm: 125, jawWidthMm: 20, bodyHeightMm: 56.25, jawSteps: 2}});
+    expect(big).not.toHaveProperty('fixtureId');
+    expect(holdingInLibrary(big, getFixture)).toBe(false);
+  });
+
+  test('[E303] [R282] [R280] [R281] plain vises and chucks with set jaw height or steps post their body; the Program tab reads it back', async () => {
+    const plain = {...getFixture('kurt-4')!, id: 'plain-4', name: 'Plain 4', style: 'plain' as const};
+    await saveFixture(plain);
+    const vise = posted(held({kind: 'vise', fixture: 'plain-4', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5}));
+    expect(vise.lines).toEqual([
+      '(FIXTURE VISE Z=-10.000 H=5.000 STYLE=PLAIN JH=31.750 BH=73.000 HD=38.000 BW=109.600 FW=135.904 FH=8.250)',
+      '(FIXTURE JAW X=0.000 Y=-5.000 A=270.000 W=101.600 T=15.880)',
+      '(FIXTURE JAW X=0.000 Y=5.000 A=90.000 W=101.600 T=15.880)',
+    ]);
+    await saveFixture({...getFixture('3-jaw-100mm')!, id: 'tall', name: 'Tall jaws', jawHeightMm: 8, jawSteps: 1} as any);
+    const chuck = posted(held({kind: 'chuck', fixture: 'Tall jaws', jawHeightMm: 5}));
+    expect(chuck.lines[0]).toBe('(FIXTURE CHUCK X=0.000 Y=0.000 D=100.000 Z=-10.000 H=5.000 JZ=-13.000 STEPS=1)');
+    expect(chuck.payload!.chuckBody!.topZ).toBeCloseTo(-13, 9);
+    await saveFixture({...getFixture('tall')!, jawHeightMm: 3} as any);
+    expect(posted(held({kind: 'chuck', fixture: 'tall', jawHeightMm: 5})).lines[0]).toBe('(FIXTURE CHUCK X=0.000 Y=0.000 D=100.000 Z=-10.000 H=5.000 STEPS=1)');
+    // read back by the Program tab and drawn the same
+    for (const p of [vise, chuck]) {
+      const parsed = buildModel(['(STOCK L=10 W=10 H=10 X=-5 Y=-5 Z=-10)', ...p.lines, 'G0 X0 Y0'].join('\n'), new Coordinate(0, 0, 0)).fixture!;
+      const drawn = fixtureGeometryWork(p.spec!)!, redrawn = fixtureGeometryWork(parsed)!;
+      expect(redrawn).toMatchObject({kind: drawn.kind, ...(drawn.kind == 'vise' ? {style: drawn.style} : {bodyHeightMm: drawn.bodyHeightMm})});
+      const corners = (g: any) => (g.kind == 'chuck' ? g.jaws : g.parts).flatMap((q: any) => q.corners).flat() as number[];
+      const a = corners(redrawn), b = corners(drawn);
+      expect(a).toHaveLength(b.length);
+      a.forEach((v, i) => expect(Math.abs(v - b[i])).toBeLessThan(2e-3));
+    }
+    // 1 step: one block per jaw, from the chuck face
+    const g = fixtureGeometryWork(chuck.spec!) as any;
+    expect(g.jaws).toHaveLength(3);
+    expect(Math.min(...g.jaws[0].corners.map((c: number[]) => c[2]))).toBeCloseTo(-13, 6);
+  });
+
+  test('[E307] [R314] set_setup holding.fixture by ID or name; unknown or wrong-kind fixtures are refused', () => {
+    const ok = withHolding({kind: 'vise', fixture: 'kurt 6"', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 4});
+    expect(ok.ok && ok.plan.setups[0].holding).toMatchObject({fixtureId: 'kurt-6', fixture: {name: 'Kurt 6"'}});
+    const wrong = withHolding({kind: 'vise', fixture: '3-jaw-100mm', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 4});
+    expect(!wrong.ok && wrong.error).toBe('Fixture "3-jaw 100mm" is a chuck, not a vise.');
+    const unknown = withHolding({kind: 'chuck', fixture: 'nope', jawHeightMm: 4});
+    expect(!unknown.ok && unknown.error).toBe('Unknown fixture "nope". Call list_fixtures for the library.');
+    if (!ok.ok) return;
+    const agent = setupsForAgent(ok.plan, cube) as any;
+    expect((agent.setups ?? agent)[0].holding).toMatchObject({fixtureId: 'kurt-6', fixture: 'Kurt 6"', inLibrary: true, maxOpeningMm: 228});
+  });
+});
+

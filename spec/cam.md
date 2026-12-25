@@ -16,7 +16,9 @@
 | [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-mic`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125], [R192], [R204], [R256], [R264] |
 | [U86] | CAM setup tabs | `#cam-tab-setup-<n>`, `#cam-tab-inspect`, `#cam-setup-header`, `#cam-setup-summary`, `#cam-setup-start` | [R98], [R100], [R185], [R191], [R192], [R193], [R194], [R204], [R205], [R206] |
 | [U87] | Stock button & dialog | `#step-stock`, `#cam-stock-dialog`, `#cam-stock-material`, `#cam-stock-dialog-close` | [R114], [R188], [R195], [R271] |
-| [U90] | Workholding button & dialog | `#cam-setup-workholding`, `#cam-workholding-dialog`, `#cam-workholding-section`, `#cam-holding-kind`, `#cam-holding-jaw-offset`, `#cam-workholding-dialog-close` | [R191], [R192], [R207] |
+| [U90] | Workholding button & dialog | `#cam-setup-workholding`, `#cam-workholding-dialog`, `#cam-workholding-section`, `#cam-holding-kind`, `#cam-holding-fixture`, `#cam-holding-fixtures`, `#cam-holding-jaw-offset`, `#cam-workholding-dialog-close` | [R191], [R192], [R207], [R309], [R313] |
+| [U97] | Fixtures dialog | `#fixtures-dialog`, `#fixtures-list`, `#fixture-new-vise`, `#fixture-new-chuck`, `#fixture-duplicate`, `#fixture-delete`, `#fixtures-export`, `#fixtures-import`, `#fixture-preview`, `#fixture-name`, `#fixture-type`, `#fixture-error`, `#fixture-notice` | [R191], [R308], [R309], [R310], [R311], [R312] |
+| [U98] | CAM top-bar Fixtures button | `#cam-fixtures-btn` | [R309] |
 | [U91] | Feeds & Speeds tab | `#FS`, `#feeds-page`, `#feeds-fullscreen`, `#feeds-machine-strip`, `#cam-machine-materials`, `#cam-machine-cuts-table` | [R270], [R271] |
 
 ## Behavior
@@ -255,11 +257,11 @@
   setups); `update_plan_info` (name, material, free-text stock note, notes; a `stock` argument is
   refused, pointing to `set_stock`); `add_operation` (at an optional 1-based position within the
   operation's setup, default the end of that setup); `update_operation`; `remove_operation`;
-  `move_operation` (by id, to a 1-based position within its own setup, [R303]). Before an
-  operation is stored, `toolNumber` must name a used non-probe slot (the table is read first,
-  [R104]; `PROBE` slots and `toolType: PROBE` are refused), face and edge ids must exist in the
-  loaded model, and numbers must be in range; otherwise the call returns `{ error }` and the plan is
-  unchanged (`set_plan` is all or nothing). A plan needs a loaded model.
+  `move_operation` (by id, to a 1-based position within its own setup, [R303]). Before an operation
+  is stored, `toolNumber` must name a used non-probe slot (the table is read first, [R104]; `PROBE`
+  slots and `toolType: PROBE` are refused), face and edge ids must exist in the loaded model, and
+  numbers must be in range; otherwise the call returns `{ error }` and the plan is unchanged
+  (`set_plan` is all or nothing). A plan needs a loaded model.
   - [E44] ([R107]): on `rounded-cube.step` with `T1` named `Reference endmill`, `set_plan` with a
     facing operation on face `#6` using tool `1` and a fillet operation on face `#3` using
     `6mm ball 2FL` stores two operations, the second flagged `missing`; an operation using tool `9`
@@ -271,37 +273,37 @@
   the operations grouped by setup in plan order, each with its id and per-setup `position`; the
   prompt and tool descriptions say "op 2" means op 2 of the selected setup unless another setup is
   named, and with several setups the context summary gives the selected setup's operation count.
-  - [E290] ([R303], [R107], [R108]): with `Setup 1` ops `Face` (id 1), `Pocket` (id 2) and
-    `Setup 2` ops `Drill` (id 3), `Chamfer` (id 4) in that plan order and `Setup 2` selected, `get_plan` gives
-    `activeSetup: "Setup 2"` and positions `1, 2, 1, 2`; `move_operation {id: 4, position: 1}`
-    gives plan order `Face, Pocket, Chamfer, Drill` (Setup 1 untouched);
-    then `add_operation {setup: "Setup 2", position: 1, …}` inserts between `Pocket` and `Chamfer`;
-    `move_operation {id: 4, position: 3}` and `move_operation {id: 4, position: 1, setup: "Setup 1"}`
-    return `{ error }` and keep the plan.
+  - [E290] ([R303], [R107], [R108]): with `Setup 1` ops `Face` (id 1), `Pocket` (id 2) and `Setup 2`
+    ops `Drill` (id 3), `Chamfer` (id 4) in that plan order and `Setup 2` selected, `get_plan` gives
+    `activeSetup: "Setup 2"` and positions `1, 2, 1, 2`; `move_operation {id: 4, position: 1}` gives
+    plan order `Face, Pocket, Chamfer, Drill` (Setup 1 untouched); then
+    `add_operation {setup: "Setup 2", position: 1, …}` inserts between `Pocket` and `Chamfer`;
+    `move_operation {id: 4, position: 3}` and
+    `move_operation {id: 4, position: 1, setup: "Setup 1"}` return `{ error }` and keep the plan.
 - [R108] Each setup tab ([R192]) shows in [U68] one card per operation of that setup, in plan order
   and numbered 1, 2, 3… within that setup (restarting on every setup tab; every other place that
   shows an op number to the user or the agent uses the same per-setup number; no plan summary or
-  tools-required box; the plan name, material and notes stay in the plan for the agent) with its number, name, clickable verification status badge
-  ([R127], in place of any per-card remove button) and a predictable two-column label/value table
-  (without a `Setup` row): `Type` | `Est. time` (formatted estimated run time such as `~7:05`,
-  cached per operation — keyed with preceding same-setup operations when rest machining is on so
-  editing an earlier op invalidates later cards — from Verify/Simulate/Generate/cache results and
-  estimated sequentially per setup in the background via the native TS/WASM engine [R159] when
-  missing) on row 1, `Tool` full width on row 2 (`T<n> · <table name>` on exact match,
-  `T<n> · <table name> (partial)` in warning style with a diff tooltip on partial match, or
-  `Missing · <description>` when unmatched; when any tool is missing, [U68] shows a compact
-  `#cam-missing-tools` banner with a `Create…` button opening [M62]), then fixed semantic pairs in
-  order — `Spindle` | `Feed`, `Depth` | `Stepdown` (or `Depth` | `Peck` for drill, `Chamfer` |
-  `Extra depth` for chamfer), `Start` full width (drill / spot drill `startZ` as `Z<z>`, e.g.
-  `Z-5.70 mm`, only when set, [R230]), op-specific geometry (`Pitch` | `Major Ø`, `Angle` | `Hand`),
-  `Stepover` | `Leave`, `Cut` | `Side`, and optional `Tol` / `Retract` / `Rest` / `Feed opt`
-  (`Rest: Off` shown only when `restMachining === false`; default-ON cards omit it; `Feed opt` shows
-  the [R172] target and feed range, e.g. `P75 50–100%`, only when on; rows with neither field are
-  omitted, and agent notes are kept in the plan but not shown, in active units). Cards never list
-  face or edge IDs: tapping a card toggles it in the multi-selection without moving the list's
-  scroll position, and either previews the selected operation(s)' simulated stock ([R119]) or
-  selects the union of their faces and edges in [U63] and frames them. Without operations the list
-  is empty.
+  tools-required box; the plan name, material and notes stay in the plan for the agent) with its
+  number, name, clickable verification status badge ([R127], in place of any per-card remove button)
+  and a predictable two-column label/value table (without a `Setup` row): `Type` | `Est. time`
+  (formatted estimated run time such as `~7:05`, cached per operation — keyed with preceding
+  same-setup operations when rest machining is on so editing an earlier op invalidates later cards —
+  from Verify/Simulate/Generate/cache results and estimated sequentially per setup in the background
+  via the native TS/WASM engine [R159] when missing) on row 1, `Tool` full width on row 2
+  (`T<n> · <table name>` on exact match, `T<n> · <table name> (partial)` in warning style with a
+  diff tooltip on partial match, or `Missing · <description>` when unmatched; when any tool is
+  missing, [U68] shows a compact `#cam-missing-tools` banner with a `Create…` button opening [M62]),
+  then fixed semantic pairs in order — `Spindle` | `Feed`, `Depth` | `Stepdown` (or `Depth` | `Peck`
+  for drill, `Chamfer` | `Extra depth` for chamfer), `Start` full width (drill / spot drill `startZ`
+  as `Z<z>`, e.g. `Z-5.70 mm`, only when set, [R230]), op-specific geometry (`Pitch` | `Major Ø`,
+  `Angle` | `Hand`), `Stepover` | `Leave`, `Cut` | `Side`, and optional `Tol` / `Retract` / `Rest` /
+  `Feed opt` (`Rest: Off` shown only when `restMachining === false`; default-ON cards omit it;
+  `Feed opt` shows the [R172] target and feed range, e.g. `P75 50–100%`, only when on; rows with
+  neither field are omitted, and agent notes are kept in the plan but not shown, in active units).
+  Cards never list face or edge IDs: tapping a card toggles it in the multi-selection without moving
+  the list's scroll position, and either previews the selected operation(s)' simulated stock
+  ([R119]) or selects the union of their faces and edges in [U63] and frames them. Without
+  operations the list is empty.
   - [E45] ([R108]): after [E44], the `Setup 1` tab lists `1 Facing` with `Type Face`,
     `Tool T1 · Reference endmill` and no `Face #6`, card 2 shows `Tool Missing · 6mm ball 2FL`;
     tapping card 2 selects face `#3` and the list stays where it was scrolled.
@@ -467,10 +469,10 @@
     `centre, stock top`.
 - [R185] With references, [U63] tints the reference faces and edges magenta, marks the suggested
   touch points as dots, and draws the triad ([R111]) at the solved origin; the agent reads the
-  probing steps with `get_setups` ([R184]). The setup dialog's Work origin section ([U69],
-  [R192]) has no origin-references block or per-axis reference editors; its XY and Z stock-box
-  controls remain enabled, and choosing any XY or Z stock-box option clears `originRefs` and
-  restores the stock-box origin.
+  probing steps with `get_setups` ([R184]). The setup dialog's Work origin section ([U69], [R192])
+  has no origin-references block or per-axis reference editors; its XY and Z stock-box controls
+  remain enabled, and choosing any XY or Z stock-box option clears `originRefs` and restores the
+  stock-box origin.
   - [E128] ([R185]): after [E127], [U63] tints faces `#3` and `#2` magenta with `5` suggested touch
     points and draws the triad at model `(5, 0, 5)`, while `#cam-setup-dialog` shows no
     `#cam-origin-refs` block and keeps all XY/Z stock-box buttons enabled; clicking a stock-box XY
@@ -599,52 +601,61 @@
   configured per setup in [U90] (`#cam-workholding-dialog`, borderless sheet with a single-line
   `Workholding` header and live `<Setup name> · <fixture>` pill, opened by `Workholding`
   `#cam-setup-workholding` next to `Post` in `#cam-setup-header`):
-  - `vise` with optional `preset` (`kurt-4`: Kurt 4" vise `101.6 × 15.88 mm` jaws, `31.75 mm` plate
-    height, `73 mm` body height, `115 mm` max opening; `kurt-6`: Kurt 6" vise `152.4 × 18.4 mm`
-    jaws, `44.45 mm` plate height, `88 mm` body height, `228 mm` max opening; or `custom` / absent),
-    two clamped faces (planar model face ids, or sides of the placed stock in the setup's work frame
-    `stock:+X`, `stock:-X`, `stock:+Y`, `stock:-Y`), the jaw height `jawHeightMm`, and optional
-    `jawWidthMm` (along the faces; Kurt presets default to their preset jaw width), `jawDepthMm`
-    (drawing only, default `10` or the Kurt preset thickness), and `jawOffsetMm` (lateral shift of
-    the part along the canonical jaw-tangent axis — `+X` for `±Y` jaws, `+Y` for `±X` jaws —
-    relative to the vise center, default `0` = centered; positive shifts the part toward `+X`/`+Y`
-    so the jaws sit `−jawOffsetMm` toward `−X`/`−Y` and the `+X`/`+Y` end can overhang the jaws;
-    requires a known jaw width or Kurt preset);
-  - `chuck` (3-jaw for round/tube stock, or 4-jaw for round or square/rectangular stock) with
-    `jawCount` (`3` or `4`), `chuckDiameterMm` (default `100`), `jawHeightMm`, and optional
-    `jawWidthMm`, `jawDepthMm`, `gripDiameterMm` (defaults to the upright round stock's diameter, or
-    the placed stock's XY span) and `angleOffsetDeg` (default `0`);
+  - `vise` with a library vise ([R308], [R313]: `fixtureId` and the `fixture` snapshot; its jaw
+    width, jaw thickness and max opening) or, without one, `Custom` jaw blocks (optional per-setup
+    `jawWidthMm`, absent = the stock's extent along the faces plus `5 mm` each side, and
+    `jawDepthMm`, default `10`), two clamped faces (planar model face ids, or sides of the placed
+    stock in the setup's work frame `stock:+X`, `stock:-X`, `stock:+Y`, `stock:-Y`), the jaw height
+    `jawHeightMm`, and `jawOffsetMm` (lateral shift of the part along the canonical jaw-tangent axis
+    — `+X` for `±Y` jaws, `+Y` for `±X` jaws — relative to the vise center, default `0` = centered;
+    positive shifts the part toward `+X`/`+Y` so the jaws sit `−jawOffsetMm` toward `−X`/`−Y` and
+    the `+X`/`+Y` end can overhang the jaws; requires a known jaw width); a clamped span above a
+    library vise's max opening does not fit;
+  - `chuck` (3-jaw for round/tube stock, or 4-jaw for round or square/rectangular stock) with a
+    library chuck ([R308], [R313]: its jaw count, body Ø, jaw width, jaw depth, body height, jaw
+    height and steps), `jawHeightMm`, and optional `gripDiameterMm` (defaults to the upright round
+    stock's diameter, or the placed stock's XY span) and `angleOffsetDeg` (default `0`);
   - or `other` with a note. The jaw top is `jawHeightMm` above the bottom of the setup's starting
     stock ([R190]): its bounding box in work coordinates as sent with the request (the placed
     stock's in [U63] until the starting solid is drawn). Below the jaw top, for a vise the
     half-space outside each clamped face (within `jawWidthMm`/2 either side of the vise center
     `stockCenterT − jawOffsetMm` along the jaw tangent when a jaw width is known, so an overhanging
     end clears the keep-out while the clamped portion stays protected) is keep-out; for a chuck, the
-    3 (0°/120°/240°) or 4 (0°/90°/180°/270°) radial jaw blocks from `gripDiameterMm`/2 out to the
-    chuck OD (below the jaw top) plus the cylindrical chuck body of radius `chuckDiameterMm`/2 below
-    the stock bottom are keep-out. [U90] provides 4 visual SVG fixture-type tiles in
-    `#cam-holding-kind` (`None`, `Vise`, `Chuck`, `Other`), segmented pill switches for vise presets
-    (`Kurt 4"`, `Kurt 6"`, `Custom`), vise clamp sides (`±Y`/`±X`, preserving agent-chosen
-    model-face clamps as an active option), lateral `Position in jaws` (`Left`/`Center`/`Right` for
-    `±Y` jaws or `Front`/`Center`/`Back` for `±X` jaws aligning the part flush with either jaw edge
-    `±(jawW − stockSpan)/2` or centered `0`), chuck jaw count (`3-Jaw`/`4-Jaw`) and diameter presets
-    (`80`/`100`/`125`/`160 mm` in active units), tactile `Numpad` dimension tiles ([P10]) for vise
-    grip height, jaw width, jaw thickness and unit-aware `Part offset` (`#cam-holding-jaw-offset`,
-    allowing overhang past the jaw edge) and chuck Ø, grip height and jaw width, an editable note
-    input for `Other`, and inline validation (`#cam-holding-error`). The setup header shows the
-    holding ([R192]); [U63] keeps the active setup's work frame while [U90] is open (not model
-    coordinates) and draws the fixture live in the setup view and while [U90] is open (not under
-    `Inspect` or the Stock dialog) inside `cam-setup-jaws` without expanding camera framing: custom
-    vises as two translucent grey jaw blocks, Kurt 4"/6" vises in Kurt D688 style — bright
-    ground-steel jaw plates (exactly the jaw boxes, clamping faces on the clamped faces) each with 2
-    recessed socket-head cap screws, dark jaw bodies behind them, a dark cast-iron body with a flat
-    top under the plates running on past the jaw body at its longer free end (the screw end) before
-    swooping down toward the base, and a recessed stadium window low on each long side, standing on a wider base flange with
-    rounded ends and a hold-down slot in each side ear (no back plate or way cover), and parallel
-    bars when `jawHeightMm` is below the plate height (all shifted by `−jawOffsetMm` along the jaw
-    tangent to match the keep-out; the drawing alone, not the keep-out), and chucks as a metallic-grey
-    hollow chuck body below the stock bottom with 3 or 4 radial stepped jaws, in theme-aware colours
-    shared with the Program tab ([R281]). The plan stores the holding with its setup ([R120]).
+    3 (0°/120°/240°) or 4 (0°/90°/180°/270°) radial jaw blocks from `gripDiameterMm`/2 out by the
+    jaw depth (Auto: to the body OD; below the jaw top) plus the cylindrical chuck body of the body
+    Ø below the chuck face (the stock bottom, or `jawHeight` below the jaw top when a set chuck jaw
+    height reaches lower) are keep-out. [U90] provides 4 visual SVG fixture-type tiles in
+    `#cam-holding-kind` (`None`, `Vise`, `Chuck`, `Other`); for a vise or chuck a fixture select
+    `#cam-holding-fixture` listing the library's vises (plus `Custom`) or chucks by name, with
+    `<name> (not in library)` for a snapshot whose entry is gone ([R313]), and a `Fixtures` button
+    `#cam-holding-fixtures` opening [U97] on that fixture ([R309]); vise clamp sides (`±Y`/`±X`,
+    preserving agent-chosen model-face clamps as an active option), lateral `Position in jaws`
+    (`Left`/`Center`/`Right` for `±Y` jaws or `Front`/`Center`/`Back` for `±X` jaws aligning the
+    part flush with either jaw edge `±(jawW − stockSpan)/2` or centered `0`), tactile `Numpad`
+    dimension tiles ([P10]) for grip height, `Custom` jaw width and jaw thickness and unit-aware
+    `Part offset` (`#cam-holding-jaw-offset`, allowing overhang past the jaw edge), an editable note
+    input for `Other`, and inline validation (`#cam-holding-error`). Choosing `Vise` picks the
+    library vise with the smallest max opening that fits the stock's Y span (else `Custom`); `Chuck`
+    picks the smallest library chuck (3-jaw first) whose body Ø is at least the grip Ø plus `10 mm`
+    (else the largest; with no library chuck a `3-jaw Ø<d> mm` snapshot as [R313] migrates). The
+    setup header shows the holding ([R192]); [U63] keeps the active setup's work frame while [U90]
+    is open (not model coordinates) and draws the fixture live in the setup view and while [U90] is
+    open (not under `Inspect` or the Stock dialog) inside `cam-setup-jaws` without expanding camera
+    framing: `Custom` vises as two translucent grey jaw blocks, `kurt`-style library vises in Kurt
+    D688 style — bright ground-steel jaw plates (exactly the jaw boxes, clamping faces on the
+    clamped faces, the fixture's jaw height tall) each with 2 recessed socket-head cap screws, dark
+    jaw bodies behind them (`(bodyLength − maxOpening − 2 × jawThickness)/2 − 15 mm` deep), a dark
+    cast-iron body (`bodyWidth` wide, from the table up to the plate bottom:
+    `bodyHeight − jawHeight`, at least `20 mm`) with a flat top under the plates running on past the
+    jaw body at its longer free end (the screw end) before swooping down toward the base, and a
+    recessed stadium window low on each long side, standing on a wider base flange (`baseWidth` ×
+    `baseHeight`) with rounded ends and a hold-down slot in each side ear (no back plate or way
+    cover), `plain`-style vises as the same plates, jaw bodies, body and flange as plain boxes, and
+    parallel bars when `jawHeightMm` is below the plate height (all shifted by `−jawOffsetMm` along
+    the jaw tangent to match the keep-out; the drawing alone, not the keep-out), and chucks as a
+    metallic-grey hollow chuck body (body height) below the chuck face with 3 or 4 radial jaws of
+    1–3 steps, in theme-aware colours shared with the Program tab ([R281]). The plan stores the
+    holding with its setup ([R120]).
   - [E145] ([R191], [R192], [U63], [U90]): on `rounded-cube.step` the agent's
     `set_setup {name: "Setup 1", holding: {kind: "vise", clampFaces: ["<−X face>", "<+X face>"], jawHeightMm: 4}}`
     updates the `Setup` button's tooltip (`+Z · centre, stock top · Vise on faces #a/#b, jaws 4 mm`)
@@ -654,17 +665,19 @@
   - [E215] ([R191], [R192], [R207], [R208], [U90], [M57], [M58]): clicking `#cam-setup-workholding`
     (next to `#cam-plan-generate`) opens `#cam-workholding-dialog` (borderless `Workholding` header
     with `Setup 1` live badge and 4 SVG fixture tiles) while keeping [U63] in the active setup's
-    work frame; selecting `Vise` (`Kurt 4"` `101.6 × 15.88 mm`, `Kurt 6"` `152.4 × 18.4 mm`),
-    `Chuck` (`3-Jaw` `3-jaw Ø100 mm chuck, jaws …` or `4-Jaw`), or `Other` updates the active
-    setup's holding, saves and round-trips through storage, draws the Kurt vise (jaw plates,
-    housings, bed, parallels) or hollow chuck body with 3/4 radial jaws live in [U63], and rejects
-    toolpaths or tool holders entering the chuck jaws or chuck body with [M57] / [M58].
+    work frame; selecting `Vise` (`#cam-holding-fixture`: `Kurt 4"` `101.6 × 15.88 mm`, `Kurt 6"`
+    `152.4 × 18.4 mm`, `Custom`), `Chuck` (`3-jaw 100mm` → `3-jaw Ø100 mm chuck, jaws …`, or
+    `4-jaw 100mm`), or `Other` updates the active setup's holding, saves and round-trips through
+    storage, draws the Kurt vise (jaw plates, housings, bed, parallels) or hollow chuck body with
+    3/4 radial jaws live in [U63], and rejects toolpaths or tool holders entering the chuck jaws or
+    chuck body with [M57] / [M58].
   - [E294] ([R191], [R281]): a Kurt 6" vise gripping the `±Y` sides of a `50 mm` wide stock (bottom
     `Z-20`, jaws `10 mm`) draws 2 `cam-setup-vise-jaw-plate` meshes with clamping faces at `Y∓25`,
     each with 2 `cam-setup-vise-screw` heads recessed inside it, 2 `cam-setup-vise-jaw` bodies, a
-    `cam-setup-vise-body` from `Z-98` (with its `cam-setup-vise-base` flange, wider than the body) up
-    to the plate bottom `Z-54.45` whose `−Y` end swoops down, 2 `cam-setup-vise-window` recesses and
-    2 parallels; plate fill `#a3afbb` and body `#33383e` turn `#e2e8f0` / `#5f6873` in the dark theme.
+    `cam-setup-vise-body` from `Z-98` (with its `cam-setup-vise-base` flange, wider than the body)
+    up to the plate bottom `Z-54.45` whose `−Y` end swoops down, 2 `cam-setup-vise-window` recesses
+    and 2 parallels; plate fill `#a3afbb` and body `#33383e` turn `#e2e8f0` / `#5f6873` in the dark
+    theme.
   - [E216] ([R191], [R207], [R208], [U90], [M29]): an `80 × 30 × 20 mm` block centered in a Kurt 4"
     vise (`±Y` jaws, width `101.6 mm`, grip `10 mm`) refuses a full-depth contour along its `+X` end
     with [M29]; shifting the part laterally with `jawOffsetMm: 35` (so the `+X` end overhangs past
@@ -675,18 +688,18 @@
     rejected.
 - [R207] `set_setup` takes `holding` (`{kind: "none"}` or `null` clears it) and validates it against
   the setup as changed: for a vise, clamp faces exist and are planar, their normals are horizontal
-  in the setup's frame and anti-parallel within `1°`, they face away from each other, any Kurt
-  preset's `maxOpeningMm` is not exceeded, `0 < jawHeightMm <` the part's height in the setup, and
-  any non-zero `jawOffsetMm` is finite, requires a jaw width or Kurt preset, and keeps at least
+  in the setup's frame and anti-parallel within `1°`, they face away from each other, a library
+  vise's max opening is not exceeded, `0 < jawHeightMm <` the part's height in the setup, and any
+  non-zero `jawOffsetMm` is finite, requires a jaw width or library vise, and keeps at least
   `min(5, stockSpan / 2)` mm of the placed stock overlapped by the jaws along the jaw tangent
   (`|jawOffsetMm| <= (effWidth + stockSpan) / 2 − minOverlap`); for a chuck, `jawCount` is `3` or
-  `4`, `chuckDiameterMm > 0`, `0 < gripDiameterMm < chuckDiameterMm`, and `0 < jawHeightMm <` the
-  part's height in the setup; otherwise `{ error }` and nothing changes. A `set_setup` orientation
-  change that the stored holding no longer fits is refused unless a new `holding` comes with it; the
-  same change in the orientation editor ([R114]) clears the holding. `get_setups` reports the
-  holding (including `jawOffsetMm` when non-zero, `summary`, the jaw top's work Z and the keep-out
-  rule), `get_plan` and the context summary its header text. Loading drops a malformed holding or
-  one the setup no longer fits.
+  `4`, the body Ø `> 0`, `0 < gripDiameterMm <` the body Ø, and `0 < jawHeightMm <` the part's
+  height in the setup; otherwise `{ error }` and nothing changes. A `set_setup` orientation change
+  that the stored holding no longer fits is refused unless a new `holding` comes with it; the same
+  change in the orientation editor ([R114]) clears the holding. The fixture comes from the library
+  ([R314]). `get_setups` reports the holding (including `jawOffsetMm` when non-zero, `summary`, the
+  jaw top's work Z and the keep-out rule), `get_plan` and the context summary its header text.
+  Loading drops a malformed holding or one the setup no longer fits.
   - [E146] ([R207], [R191]): on `cube-10x10.stp`, `clampFaces` `[−X face, +X face]` with jaws `5`
     gives `get_setups` `jawTopWorkZ: -5`; `[+X, +Z]` (not vertical), `[+X, +Y]` or
     `["stock:+X", "stock:+Y"]` (not opposite), an unknown face, jaws `10` (the part is `10 mm` high)
@@ -709,10 +722,16 @@
     generates, and so does the full-depth one without a holding.
 - [R282] A setup's posted program ([R116]) gives the stock's lowest corner in work coordinates in
   `(STOCK … X=<x> Y=<y> Z=<z>)` and, with a vise or chuck that fits, its fixture as drawn ([R191])
-  right after: `(FIXTURE VISE Z=<z> H=<h> [PRESET=KURT-4|KURT-6])` or
-  `(FIXTURE CHUCK X=<x> Y=<y> D=<Ø> Z=<z> H=<h>)` (`Z` the starting stock's bottom, [R190]; `H` the
-  jaw height), then per jaw `(FIXTURE JAW X=<x> Y=<y> A=<deg> W=<w> T=<t>)`: gripping-face centre,
-  direction into the jaw from `+X`, width, thickness (radial depth). Other holdings post none.
+  right after:
+  `(FIXTURE VISE Z=<z> H=<h> [PRESET=KURT-4|KURT-6 | STYLE=KURT|PLAIN JH=<jh> BH=<bh> HD=<hd> BW=<bw> FW=<fw> FH=<fh>])`
+  (`PRESET` when the library vise resolves exactly to that default's body, else `STYLE` and the
+  body: jaw plate height, body height, jaw body depth, body width, flange width and height; neither
+  for `Custom` jaw blocks) or
+  `(FIXTURE CHUCK X=<x> Y=<y> D=<Ø> Z=<z> H=<h> [BH=<bh>] [JZ=<jz>] [STEPS=<n>])` (body height when
+  not `max(15, 0.45 × D)`, the chuck face's work Z when below `Z`, jaw steps when not `2`; `Z` the
+  starting stock's bottom, [R190]; `H` the jaw height), then per jaw
+  `(FIXTURE JAW X=<x> Y=<y> A=<deg> W=<w> T=<t>)`: gripping-face centre, direction into the jaw from
+  `+X`, width, thickness (radial depth). Other holdings post none.
   - [E240] ([R282], [R191]): `cube-10x10.stp` in a Kurt 4" vise on `stock:-Y`/`stock:+Y`, jaws `5` →
     the program starts `(STOCK L=10.000 W=10.000 H=10.000 X=-5.000 Y=-5.000 Z=-10.000)`,
     `(FIXTURE VISE Z=-10.000 H=5.000 PRESET=KURT-4)`,
@@ -724,6 +743,11 @@
     `(FIXTURE CHUCK X=0.000 Y=0.000 D=100.000 Z=-10.000 H=5.000)`, then jaws at `A=0.000`,
     `A=120.000` and `A=240.000` on the `Ø14.142` grip circle (`X=7.071 Y=0.000`, `X=-3.536 Y=6.124`,
     `X=-3.536 Y=-6.124`), each `W=16.000 T=42.929`.
+  - [E303] ([R282], [R313]): the cube of [E240] in a `plain` copy of `Kurt 4"` →
+    `(FIXTURE VISE Z=-10.000 H=5.000 STYLE=PLAIN JH=31.750 BH=73.000 HD=38.000 BW=109.600 FW=135.904 FH=8.250)`
+    with the same `JAW` lines; a 3-jaw `Ø100` chuck with `Jaw height` `8` and `1` step, jaws `5`,
+    posts `(FIXTURE CHUCK X=0.000 Y=0.000 D=100.000 Z=-10.000 H=5.000 JZ=-13.000 STEPS=1)` (its face
+    `8 mm` below the jaw top); with `Jaw height` `3` the face stays at `Z` and no `JZ` is posted.
 - [R192] [U86] shows one tab per setup in plan order, labelled with its name only (`Setup 2`; from
   four setups `S2`, named in its tooltip; no tab names a work offset, [D18]; tabs that do not fit
   scroll sideways), then `Inspect`, always in view; the active setup's tab is selected by default. A
@@ -815,6 +839,138 @@
 - [R199] Otherwise: invalid `set_stock` values, `innerDiameterMm >= diameterMm`, and a stock that
   leaves a setup's origin references unsolvable return `{ error }` and change nothing ([E134]); a
   stock dialog edit that would do so is not applied.
+
+### Workholding fixture library
+- [R308] Fixture library: one editable list of workholding fixtures shared by every CAM job, each
+  `{id, name, kind, …}`:
+  - `kind: "vise"`: `style` (`kurt`: the Kurt look of [R191]; `plain`: plain boxes), `jawWidthMm`,
+    `jawHeightMm` (jaw plate height above the vise body), `jawThicknessMm`, `maxOpeningMm`,
+    `bodyLengthMm` (body length at the maximum opening), `bodyWidthMm`, `bodyHeightMm` (table to jaw
+    top), `baseWidthMm` and `baseHeightMm` (base flange);
+  - `kind: "chuck"`: `jawCount` (`3` | `4`), `bodyDiameterMm`, `bodyHeightMm`, `jawWidthMm`,
+    optional `jawHeightMm` (absent = Auto: the setup's grip height), optional `jawDepthMm` (radial;
+    absent = Auto: from the grip circle to the body OD) and `jawSteps` (`1`–`3`).
+
+    It is seeded ([R286] style) with `Kurt 4"` (ID `kurt-4`: jaws `101.6` wide, `31.75` high,
+    `15.88` thick, max opening `115`, body `252.76 × 109.6 × 73`, flange `135.904 × 8.25`),
+    `Kurt 6"` (`kurt-6`: `152.4`, `44.45`, `18.4`, `228`, body `394.8 × 160.4 × 88`, flange
+    `198.896 × 8.71`), `3-jaw 100mm` (`3-jaw-100mm`) and `4-jaw 100mm` (`4-jaw-100mm`): body `Ø100`
+    × `45`, jaws `16` wide, Auto height and depth, `2` steps — exactly the geometry of the former
+    built-in presets. Every fixture, defaults included, can be renamed, edited, duplicated and
+    deleted; lists show them sorted by name (natural, case-insensitive). The library is LocalFS
+    `fixtures.json` ([C1]) `{version: 1, fixtures: [...]}`, always the full list (even empty, so
+    deleted defaults never return), cached in `localStorage['touchnc.fixtures']` for offline CAM
+    ([D20]).
+Timing: loaded on every connect; edits save at once (cache, then `fixtures.json`).
+Order: like `machine.json` ([R270]) the cache is written first; an edit made offline (or whose write
+failed) also marks the cache pending, and the next connect writes the cached library to
+`fixtures.json` instead of reading it; otherwise the file replaces the cache. No file and no cache
+means the defaults.
+Failure: every field is sanitized on read (cache, file and plan snapshots); an invalid entry or a
+repeated ID is dropped with [M78] and never blocks the rest; an unreadable file keeps the cache (or
+defaults); a failed write warns with [M78] and stays pending.
+  - [E297] ([R308], [M78]): with no `fixtures.json` and no cache the library is `3-jaw 100mm`,
+    `4-jaw 100mm`, `Kurt 4"`, `Kurt 6"` in that order; deleting `Kurt 4"` writes `fixtures.json`
+    with 3 fixtures and reloading keeps it gone; a file whose 2nd fixture has `jawWidthMm: -1` loads
+    the other fixtures and warns `Ignored invalid fixture 2 in fixtures.json`.
+  - [E298] ([R308]): offline, renaming `Kurt 6"` to `Shop vise` updates the cache only and survives
+    a reload; on the next connect `fixtures.json` is written with `Shop vise` (not read).
+- [R309] [U97] (`#fixtures-dialog`, `Fixtures`) edits the library in the tool holder dialog's layout
+  and style: left the sorted list `#fixtures-list` under icon-only actions in two rows — `New vise`
+  (`#fixture-new-vise`) and `New chuck` (`#fixture-new-chuck`); `Duplicate` (`#fixture-duplicate`),
+  `Delete` (`#fixture-delete`, red), `Export` and `Import` ([R312]) — and right an interactive 3D
+  preview (`#fixture-preview`, orbit/zoom; the fixture as [R191] draws it around a translucent
+  sample stock for scale) beside Settings-style inline rows: `Name` (`#fixture-name`), `Type`
+  (`#fixture-type`: `Kurt vise` / `Plain vise`, or `3-jaw chuck` / `4-jaw chuck`, within the kind)
+  and the kind's sizes in active units entered with the numpad — vise `Jaw width`, `Jaw height`,
+  `Jaw thickness`, `Max opening`, `Body length`, `Body width`, `Body height`, `Flange width`,
+  `Flange height`; chuck `Body Ø`, `Body height`, `Jaw width`, `Jaw height` and `Jaw depth` (empty
+  or `0` = `Auto`), `Jaw steps` (`1`–`3`). Every valid edit saves at once ([R308]); there is no
+  `Save` button. `New vise` adds `Custom vise` (`Custom vise 2`, …) with `Kurt 4"`'s sizes,
+  `New chuck` adds `Custom chuck` with `3-jaw 100mm`'s, `Duplicate` adds `<name> copy`, `Delete`
+  removes the selected fixture (setups keep their snapshot, [R313]); the new or next fixture is
+  selected. [U97] opens from [U90]'s `Fixtures` button on the setup's fixture and from [U98]
+  (`Fixtures`, labelled icon button in the CAM top bar before `Simulate`) on the first fixture.
+  While {ProgramLocked} every edit, add, delete and transfer in [U97] and [U98] is disabled.
+  Failure: an empty name shows [M79] `Enter a fixture name.` and is not saved; a size that is not a
+  number, `<= 0` or inconsistent shows [M79] in `#fixture-error` and keeps the old value.
+  - [E299] ([R309], [U97]): opening [U97] from a setup holding `Kurt 6"` selects it with `Type`
+    `Kurt vise`, `Jaw width` `152.4 mm` … `Flange height` `8.71 mm` and the Kurt vise clamping a
+    translucent stock in the preview; `New chuck` adds and selects `Custom chuck` with `Body Ø`
+    `100 mm` and `Jaw height` `Auto`, saved to `fixtures.json` without a `Save` tap; in `Run` every
+    action is disabled.
+  - [E300] ([R309], [M79]): on `Kurt 6"`, `Jaw height` `0` shows
+    `Jaw height must be more than 0 mm.` and `Body height` `40` shows
+    `Body height must be more than 44.45 mm.`, both keeping the old values; an empty name shows
+    `Enter a fixture name.`.
+- [R310] Fixture export: `Export` (`#fixtures-export`) asks [M80]
+  `Export <n> fixtures to Dropbox? This replaces /TouchNC/fixtures.json.` and on `Export` writes the
+  whole library to Dropbox `/TouchNC/fixtures.json` ([C8], [D19]) as
+  `{version: 1, exportedAt: <ISO time>, fixtures: [...]}` (stored fields as in `fixtures.json`),
+  then shows [M80] in `#fixture-notice` and the log.
+  Timing: one upload, no retry; a failure needs another tap.
+  Order: a pending name edit is saved before the library is read.
+  Failure: an upload error shows [M80] `Cannot export fixtures to Dropbox: <reason>` in
+  `#fixture-error`; `Cancel` uploads nothing.
+  - [E301] ([R310], [M80]): with the 4 defaults, `Export` asks
+    `Export 4 fixtures to Dropbox? This replaces /TouchNC/fixtures.json.`; `Export` uploads it in
+    `overwrite` mode with `version: 1` and 4 fixtures and shows `Exported 4 fixtures to Dropbox`.
+- [R311] Fixture import: `Import` (`#fixtures-import`) downloads `/TouchNC/fixtures.json`, sanitizes
+  every fixture like `fixtures.json` and asks [M80] to confirm with the counts; `Import` then merges
+  in one library save: a fixture with an existing ID replaces it, others are added, none is deleted
+  ([R295] rules); setups using a replaced fixture take its sizes ([R313]). The selection stays when
+  it still exists. Shows [M80]; `Cancel` changes nothing.
+  Timing: one download, no retry; nothing changes until `Import` is confirmed.
+  Order: a pending name edit is saved first, so imported fixtures win over it.
+  Failure: a missing file, invalid JSON, another `version`, an invalid or repeated fixture, or no
+  fixtures shows [M80] in `#fixture-error` and changes nothing.
+  - [E302] ([R311], [M80]): a file with an edited `kurt-6` and a new `soft-jaws` asks
+    `Import 2 fixtures from Dropbox? 1 will replace existing fixtures with the same ID.`; `Import`
+    gives 5 fixtures and shows `Imported 2 fixtures (1 replaced)`; no file shows
+    `No fixtures.json in Dropbox — export first`, text `{` shows `Invalid fixtures.json: not JSON`.
+- [R312] Fixture sync buttons: `Export` (upload icon) and `Import` (download icon) follow
+  `Duplicate` and `Delete` in [U97]'s second action row. Both are disabled while Dropbox is not
+  connected ([R174], tooltip `Connect Dropbox in Preferences`), while {ProgramLocked} or while
+  either transfer runs (one at a time); the running one pulses with tooltip `Exporting…` or
+  `Importing…`.
+  - [E304] ([R312]): not connected: both disabled with tooltip `Connect Dropbox in Preferences`;
+    connected and `Run`: both disabled; during an import both are disabled and `Import` pulses.
+- [R313] Setups use the library: a vise or chuck holding stores the library entry's `fixtureId` and
+  a `fixture` snapshot of its name and sizes, so plan files stay self-contained ([R120], [R240]).
+  When a plan loads and whenever the library changes, a setup whose `fixtureId` names a library
+  entry of the same kind takes that entry's name and sizes (the library wins; the plan is saved);
+  otherwise it keeps its snapshot and [U90] lists it as `<name> (not in library)`. Keep-out ([R191],
+  [R208]), drawing ([R281]) and posted comments ([R282]) come only from these resolved sizes. Legacy
+  holdings migrate on read with identical geometry: `preset: kurt-4|kurt-6` becomes that `fixtureId`
+  with the default sizes (jaw width or thickness different from the preset's: a snapshot without ID
+  named after the preset, with those jaws, a body `8 mm` wider than the jaws, a flange
+  `max(6, min(0.12 × body width, 22))` wider each side and a body length keeping the jaw bodies
+  `38`/`50 mm` deep); `preset: custom` or none stays `Custom` jaw blocks; a chuck becomes
+  `3-jaw-100mm`/`4-jaw-100mm` when it matches (`Ø100`, jaw width absent or `16`, no jaw depth), else
+  a snapshot `<n>-jaw Ø<d> mm` without ID with its diameter, jaw width (default
+  `round(clamp(0.16 × Ø, 8, 28), 1)`), jaw depth, body height `max(15, 0.45 × Ø)` and `2` steps.
+  - [E305] ([R313], [R282]): the [E240] plan saved with `preset: "kurt-4"` loads as `fixtureId`
+    `kurt-4` and posts exactly the [E240] lines; setting `Kurt 4"`'s `Jaw width` to `120` in [U97]
+    updates the setup (header unchanged, keep-out `60 mm` either side) and posts `W=120.000` with a
+    `STYLE=KURT …` line; deleting `Kurt 4"` keeps the `120 mm` jaws and [U90] shows
+    `Kurt 4" (not in library)`.
+  - [E306] ([R313], [R282]): a legacy chuck `{jawCount: 3, chuckDiameterMm: 100, jawWidthMm: 16}`
+    loads as `3-jaw-100mm` and posts exactly the [E241] lines; `{jawCount: 3, chuckDiameterMm: 125}`
+    loads as the snapshot `3-jaw Ø125 mm` (not in library) with `20 mm` jaws.
+- [R314] CAM agent fixtures: `list_fixtures` returns the library sorted by name as
+  `[{id, name, kind, …sizes in mm}]`. `set_setup` `holding.fixture` names a library fixture by ID or
+  name (case-insensitive) for `kind` `vise` or `chuck`; the old `preset` `kurt-4` / `kurt-6` picks
+  the library entry with that ID (else its default sizes, not in library), `custom` (or a vise
+  without `fixture`/`preset`) means `Custom` jaw blocks, and a chuck without `fixture` resolves
+  `jawCount`, `chuckDiameterMm`, `jawWidthMm`, `jawDepthMm` like a legacy plan ([R313]).
+  `get_setups` adds `fixtureId`, `fixture` (name) and `inLibrary` to the holding.
+  Failure: an unknown fixture returns
+  `{error: "Unknown fixture \"<x>\". Call list_fixtures for the library."}`, a fixture of the other
+  kind `{error: "Fixture \"<name>\" is a <kind>, not a <kind>."}`; nothing changes.
+  - [E307] ([R314]): `list_fixtures` lists the 4 defaults; `set_setup` with
+    `holding: {kind: "vise", fixture: "kurt 6\"", clampFaces: ["stock:-Y", "stock:+Y"], jawHeightMm: 4}`
+    stores `fixtureId: "kurt-6"`; `fixture: "3-jaw-100mm"` on a vise returns
+    `Fixture "3-jaw 100mm" is a chuck, not a vise.`; `fixture: "nope"` returns the unknown error.
 
 ### CAM persistence
 - [R120] CAM persistence across restarts:
@@ -1015,58 +1171,56 @@
   `#feeds-fullscreen` on the right), a compact single-row machine strip (`#feeds-machine-strip`) of
   four inline-labelled `Numpad` fields (`Rigidity` `#cam-machine-rigidity` on `1`–`10`, default `5`;
   `Spindle` `#cam-machine-spindle-power` in `W`, default `1500 W`; `Max RPM` `#cam-machine-max-rpm`,
-  default `6000`; `Max Feed` `#cam-machine-max-feed` in active feed units, default `2000 mm/min`),
-  a toolbar row with workpiece material pills (`#cam-machine-materials`) on the left and
-  `+ Material` (`#cam-machine-add-material`, opening a dropdown menu of unadded built-in material
-  templates plus `Custom…` via `InputDialog`), `- Material` (`#cam-machine-delete-material`,
-  disabled when `<= 1` material remains), and `+ Override` (`#cam-machine-add-cut`) on the right,
-  above a borderless full-width per-material tool table (`#cam-machine-cuts-table`: `Tool`
-  category `Endmill`/`Face mill`/`Drill`/`Chamfer / V`/`Woodruff`/`Thread mill`, `Ø`, `FL`, `Cutter`
-  `Carbide`/`HSS`/`Cobalt`, `Feed`, `Plunge %` (the plunge feed as an integer `1`–`100` % of
-  `Feed`, tooltip `Plunge (% of feed)`), `Stepdown`, `Stepover %`, `RPM`, and a fixed-width
-  per-row action column). Every material always displays the same ordered 10-row machine-wide tool
-  set, by default `Endmill` `3.175`/`6.35`/`9.525`/`12.7 mm` 3FL Carbide, `Face mill` `50 mm` 4FL
-  Carbide, `Drill` `3.175`/`6.35 mm` 2FL HSS, `Chamfer / V` `6.35 mm` 2FL Carbide, `Woodruff`
-  `12.7 mm` 4FL Carbide, `Thread mill` `6 mm` 3FL Carbide. On un-overridden (Auto) rows the tool
-  definition cells (`Tool`, `Ø`, `FL`, `Cutter`) are editable touch controls styled like override
-  cells (`Ø`/`FL` open `Numpad` with the override rows' validation, `Ø` `0.01`–`500` in active
-  length units, `FL` `1`–`32`): an edit changes that row's tool for every material, keeps the row
-  Auto, saves immediately as `toolSet` in `machine.json` (only rows differing from the built-in
-  default are stored), and recomputes that row's values live. Switching an Auto row's `Tool` keeps
-  its `Ø`/`FL`/`Cutter` when they suit the new category (`Ø`/`FL`: `Endmill` `0.2`–`40 mm`
-  `1`–`8`, `Face mill` `16`–`315 mm` `2`–`20`, `Drill` `0.2`–`40 mm` `1`–`4`, `Chamfer / V`
-  `1`–`50 mm` `1`–`8`, `Woodruff` `6`–`100 mm` `2`–`16`, `Thread mill` `1`–`40 mm` `1`–`8`) and
-  otherwise applies that category's default `Ø`/`FL`/`Cutter` (as for an override row). The
-  computed cells (`Feed`, `Plunge %`, `Stepdown`, `Stepover %`, `RPM`) of Auto rows compute live
-  from the physics engine ([R271]) for the row's tool, render flat muted read-only/disabled, update
-  live whenever `Rigidity`, `Spindle`, `Max RPM`, `Max Feed` or the row's tool changes, are never
-  written to `machine.json`, and the row shows an `Override` action button. Clicking `Override`
-  snapshots that row's current tool definition and auto-computed values into `mat.cuts` with its
-  `presetId`, saves immediately, unlocks its computed controls for editing (freezing it against
-  subsequent machine parameter and tool set changes; editing its `Tool`/`Ø`/`FL`/`Cutter` changes
-  only that override), and switches its action button to `Auto` (tooltip
-  `Revert to auto-calculated values`); clicking `Auto` removes that override from `mat.cuts`,
-  saves immediately, and snaps the row back to the machine-wide tool with live physics. Below the 10
-  default preset rows, any custom overrides in `mat.cuts` (added via `+ Override` without a
-  `presetId`, or legacy saved cuts) render fully editable with a `×` remove button. Starter
-  materials (`Aluminum (6061)`, `Mild Steel (1018)`) and newly added materials start with
-  `cuts: []` (all 10 default rows auto-computed). Tapping `+ Override` appends a custom row
-  pre-filled from the physics engine ([R271]) for the active material; switching an editable row's
-  `Tool` category refreshes its default diameter, flutes, cutter material and physics-computed
-  cutting parameters for that category. Every editable numeric control is a touch-sized button
-  opening `Numpad` ([P10]). A drill feeds only in Z: on `Drill` rows `Feed` is the Z feed (tooltip
-  `Z feed (mm/min)`), `Plunge %` and `Stepover %` show a disabled muted `—` (tooltip
-  `Not used by drills`) the size of a value cell, and `Stepdown` shows the peck depth as
-  `Peck <n>` (tooltip `Peck depth (mm)`; `in`/`ipm` in inch mode). Loading an existing
+  default `6000`; `Max Feed` `#cam-machine-max-feed` in active feed units, default `2000 mm/min`), a
+  toolbar row with workpiece material pills (`#cam-machine-materials`) on the left and `+ Material`
+  (`#cam-machine-add-material`, opening a dropdown menu of unadded built-in material templates plus
+  `Custom…` via `InputDialog`), `- Material` (`#cam-machine-delete-material`, disabled when `<= 1`
+  material remains), and `+ Override` (`#cam-machine-add-cut`) on the right, above a borderless
+  full-width per-material tool table (`#cam-machine-cuts-table`: `Tool` category
+  `Endmill`/`Face mill`/`Drill`/`Chamfer / V`/`Woodruff`/`Thread mill`, `Ø`, `FL`, `Cutter`
+  `Carbide`/`HSS`/`Cobalt`, `Feed`, `Plunge %` (the plunge feed as an integer `1`–`100` % of `Feed`,
+  tooltip `Plunge (% of feed)`), `Stepdown`, `Stepover %`, `RPM`, and a fixed-width per-row action
+  column). Every material always displays the same ordered 10-row machine-wide tool set, by default
+  `Endmill` `3.175`/`6.35`/`9.525`/`12.7 mm` 3FL Carbide, `Face mill` `50 mm` 4FL Carbide, `Drill`
+  `3.175`/`6.35 mm` 2FL HSS, `Chamfer / V` `6.35 mm` 2FL Carbide, `Woodruff` `12.7 mm` 4FL Carbide,
+  `Thread mill` `6 mm` 3FL Carbide. On un-overridden (Auto) rows the tool definition cells (`Tool`,
+  `Ø`, `FL`, `Cutter`) are editable touch controls styled like override cells (`Ø`/`FL` open
+  `Numpad` with the override rows' validation, `Ø` `0.01`–`500` in active length units, `FL`
+  `1`–`32`): an edit changes that row's tool for every material, keeps the row Auto, saves
+  immediately as `toolSet` in `machine.json` (only rows differing from the built-in default are
+  stored), and recomputes that row's values live. Switching an Auto row's `Tool` keeps its
+  `Ø`/`FL`/`Cutter` when they suit the new category (`Ø`/`FL`: `Endmill` `0.2`–`40 mm` `1`–`8`,
+  `Face mill` `16`–`315 mm` `2`–`20`, `Drill` `0.2`–`40 mm` `1`–`4`, `Chamfer / V` `1`–`50 mm`
+  `1`–`8`, `Woodruff` `6`–`100 mm` `2`–`16`, `Thread mill` `1`–`40 mm` `1`–`8`) and otherwise
+  applies that category's default `Ø`/`FL`/`Cutter` (as for an override row). The computed cells
+  (`Feed`, `Plunge %`, `Stepdown`, `Stepover %`, `RPM`) of Auto rows compute live from the physics
+  engine ([R271]) for the row's tool, render flat muted read-only/disabled, update live whenever
+  `Rigidity`, `Spindle`, `Max RPM`, `Max Feed` or the row's tool changes, are never written to
+  `machine.json`, and the row shows an `Override` action button. Clicking `Override` snapshots that
+  row's current tool definition and auto-computed values into `mat.cuts` with its `presetId`, saves
+  immediately, unlocks its computed controls for editing (freezing it against subsequent machine
+  parameter and tool set changes; editing its `Tool`/`Ø`/`FL`/`Cutter` changes only that override),
+  and switches its action button to `Auto` (tooltip `Revert to auto-calculated values`); clicking
+  `Auto` removes that override from `mat.cuts`, saves immediately, and snaps the row back to the
+  machine-wide tool with live physics. Below the 10 default preset rows, any custom overrides in
+  `mat.cuts` (added via `+ Override` without a `presetId`, or legacy saved cuts) render fully
+  editable with a `×` remove button. Starter materials (`Aluminum (6061)`, `Mild Steel (1018)`) and
+  newly added materials start with `cuts: []` (all 10 default rows auto-computed). Tapping
+  `+ Override` appends a custom row pre-filled from the physics engine ([R271]) for the active
+  material; switching an editable row's `Tool` category refreshes its default diameter, flutes,
+  cutter material and physics-computed cutting parameters for that category. Every editable numeric
+  control is a touch-sized button opening `Numpad` ([P10]). A drill feeds only in Z: on `Drill` rows
+  `Feed` is the Z feed (tooltip `Z feed (mm/min)`), `Plunge %` and `Stepover %` show a disabled
+  muted `—` (tooltip `Not used by drills`) the size of a value cell, and `Stepdown` shows the peck
+  depth as `Peck <n>` (tooltip `Peck depth (mm)`; `in`/`ipm` in inch mode). Loading an existing
   `machine.json` preserves all saved overrides (including `presetId`) and the saved `toolSet`
   (dropping unknown or duplicate rows; an invalid category, `Ø` or `FL` falls back to that row's
-  built-in default, `Ø` above `500 mm` clamps to `500`, `FL` rounds and clamps to `1`–`32`; a missing
-  `toolSet` means the built-in defaults) and fills missing `rigidity`,
-  `spindlePowerW`, `maxRpm`, and `maxFeedMmPerMin` with `5`, `1500`, `6000`, and `2000` (keeping
-  any saved `minRpm`); legacy cuts with an absolute `plungeFeedMmPerMin` load as
-  `round(plunge / feed × 100)` % (clamped to `1`–`100`), with legacy drill cuts taking that plunge
-  as `Feed`. Changes auto-save immediately to LocalFS `machine.json` ([C1]) and
-  `localStorage['touchnc.machine.profile']` for offline use.
+  built-in default, `Ø` above `500 mm` clamps to `500`, `FL` rounds and clamps to `1`–`32`; a
+  missing `toolSet` means the built-in defaults) and fills missing `rigidity`, `spindlePowerW`,
+  `maxRpm`, and `maxFeedMmPerMin` with `5`, `1500`, `6000`, and `2000` (keeping any saved `minRpm`);
+  legacy cuts with an absolute `plungeFeedMmPerMin` load as `round(plunge / feed × 100)` % (clamped
+  to `1`–`100`), with legacy drill cuts taking that plunge as `Feed`. Changes auto-save immediately
+  to LocalFS `machine.json` ([C1]) and `localStorage['touchnc.machine.profile']` for offline use.
   Timing: loads on startup/reconnect and tab selection; edits auto-save without a `Save` button.
   Order: built-in starter materials (`Aluminum (6061)`, `Mild Steel (1018)`) with empty overrides
   load when `machine.json` and cache are absent.
@@ -1075,23 +1229,23 @@
   - [E230] ([R270]): opening [U91] shows the `Feeds & Speeds` header with `#feeds-fullscreen`, the
     four machine fields (`5 / 10`, `1500 W`, `6000`, `2000 mm/min`), `Aluminum (6061)` and
     `Mild Steel (1018)`, and all 10 default tool rows Auto with editable `Tool`/`Ø`/`FL`/`Cutter`,
-    read-only computed cells and `Override` buttons (drills showing `—` for
-    `Plunge %`/`Stepover %` and `Peck <n>` for `Stepdown`); setting the `6.35 mm` endmill row's `Ø`
-    to `8`, `FL` to `2` and `Cutter` to `HSS` keeps it Auto, saves `toolSet` to `machine.json` with
-    `mat.cuts` still empty, recomputes its values, and shows the `8 mm` tool on `Mild Steel (1018)`
-    too; switching that row to `Chamfer / V` keeps `8 mm` 2FL HSS while switching the `3.175 mm`
-    row to `Face mill` gives `50 mm` 4FL Carbide; `Override` then snapshots the edited tool, editing
-    the override's `Ø` leaves `toolSet` unchanged, and `Auto` shows the `8 mm` tool again;
-    editing `Rigidity`, `Spindle`, `Max RPM`, or `Max Feed` via `Numpad` saves to `machine.json`
-    and updates all read-only auto rows live; clicking `Override` on a default row snapshots its
-    auto values into `mat.cuts` (with `presetId`), unlocks its controls, switches its button to
-    `Auto`, and freezes it against subsequent machine parameter edits; clicking `Auto` removes the
-    override and reverts the row to read-only live physics; clicking `+ Material` and picking
-    `Brass (360)` adds it with `cuts: []` showing its 10 live auto rows; tapping `+ Override`
-    appends an editable custom row below the default rows with a `×` remove button, and switching
-    its `Tool` to `Woodruff` or `Drill` refreshes its defaults and physics-computed values. Legacy
-    `machine.json` cuts with `plungeFeedMmPerMin` migrate to `Plunge %` (and drill `Feed`) while
-    preserving all saved overrides and `presetId`.
+    read-only computed cells and `Override` buttons (drills showing `—` for `Plunge %`/`Stepover %`
+    and `Peck <n>` for `Stepdown`); setting the `6.35 mm` endmill row's `Ø` to `8`, `FL` to `2` and
+    `Cutter` to `HSS` keeps it Auto, saves `toolSet` to `machine.json` with `mat.cuts` still empty,
+    recomputes its values, and shows the `8 mm` tool on `Mild Steel (1018)` too; switching that row
+    to `Chamfer / V` keeps `8 mm` 2FL HSS while switching the `3.175 mm` row to `Face mill` gives
+    `50 mm` 4FL Carbide; `Override` then snapshots the edited tool, editing the override's `Ø`
+    leaves `toolSet` unchanged, and `Auto` shows the `8 mm` tool again; editing `Rigidity`,
+    `Spindle`, `Max RPM`, or `Max Feed` via `Numpad` saves to `machine.json` and updates all
+    read-only auto rows live; clicking `Override` on a default row snapshots its auto values into
+    `mat.cuts` (with `presetId`), unlocks its controls, switches its button to `Auto`, and freezes
+    it against subsequent machine parameter edits; clicking `Auto` removes the override and reverts
+    the row to read-only live physics; clicking `+ Material` and picking `Brass (360)` adds it with
+    `cuts: []` showing its 10 live auto rows; tapping `+ Override` appends an editable custom row
+    below the default rows with a `×` remove button, and switching its `Tool` to `Woodruff` or
+    `Drill` refreshes its defaults and physics-computed values. Legacy `machine.json` cuts with
+    `plungeFeedMmPerMin` migrate to `Plunge %` (and drill `Feed`) while preserving all saved
+    overrides and `presetId`.
 - [R271] Automatic physics feeds & speeds and override precedence: for any tool (`type`,
   `diameterMm`, `flutes`, `material`, `fluteLengthMm`), workpiece material (`plan.material`,
   selected via `#cam-stock-material` in [U87] or `set_plan`/`update_plan_info`) and operation type,
@@ -1101,34 +1255,34 @@
   reference table for WYSIWYG consistency by combining each row of the machine-wide tool set
   ([R270], the default rows with the user's `toolSet` edits, as displayed) of that category (using
   the user's override when matched by `presetId` or by a legacy cut in the same category within
-  `0.05 mm` of the row's displayed diameter, or its live auto-computed physics cut otherwise) with any additional
-  custom overrides in that category, interpolates in log-diameter space (blending `Vc`, `fz`,
-  plunge ratio, `stepdown/D` and stepover %; exact reference matches return their exact values with
-  plunge `Feed × Plunge % / 100`), scales linearly by flute count and cutter material
+  `0.05 mm` of the row's displayed diameter, or its live auto-computed physics cut otherwise) with
+  any additional custom overrides in that category, interpolates in log-diameter space (blending
+  `Vc`, `fz`, plunge ratio, `stepdown/D` and stepover %; exact reference matches return their exact
+  values with plunge `Feed × Plunge % / 100`), scales linearly by flute count and cutter material
   (`Carbide`/`Cobalt`/`HSS`), applies op-type refinements (`adaptive`, `slot`, `contour`, `finish`,
   `drill`, `surface_3d`), and clamps to machine RPM (`minRpm`, default `500`, to `maxRpm`) and
-  `maxFeedMmPerMin`. When no overrides match that material and category, TouchNC computes
-  parameters automatically (`interpolated: false`, `sourceRefDiametersMm: []`) from built-in
-  material constants (`Vc`, reference `fz` at `Ø6.35 mm` scaled by `(D / 6.35)^0.65` and kept above
-  rubbing threshold, specific cutting energy `Kc`, and category engagement factors), scaled
-  smoothly by machine `rigidity` (`1`–`10`, anchored at `5`), cutter material, and operation type,
-  and capped to `75 %` of `spindlePowerW` (`P_cut [W] = ap × ae × F × Kc / 60000`, reducing
-  `stepdownMm` first down to a safe minimum then `feedMmPerMin`) as well as machine RPM and feed
-  limits. A drill feeds only in Z: drill-category tools (with or without an operation type) and
-  `drill`/`spot_drill`/`ream` operations return feed = plunge = the Z feed and stepover `100` %;
-  drill tools and `drill`/`spot_drill` operations also return the stepdown as peck depth. New
-  operations omitting cutting parameters auto-fill from this engine; changing `#cam-stock-material`
-  in [U87] updates `plan.material` and automatically recalculates existing operations' feeds &
-  speeds; the CAM agent exposes `suggest_feeds_speeds` ([R101]).
+  `maxFeedMmPerMin`. When no overrides match that material and category, TouchNC computes parameters
+  automatically (`interpolated: false`, `sourceRefDiametersMm: []`) from built-in material constants
+  (`Vc`, reference `fz` at `Ø6.35 mm` scaled by `(D / 6.35)^0.65` and kept above rubbing threshold,
+  specific cutting energy `Kc`, and category engagement factors), scaled smoothly by machine
+  `rigidity` (`1`–`10`, anchored at `5`), cutter material, and operation type, and capped to `75 %`
+  of `spindlePowerW` (`P_cut [W] = ap × ae × F × Kc / 60000`, reducing `stepdownMm` first down to a
+  safe minimum then `feedMmPerMin`) as well as machine RPM and feed limits. A drill feeds only in Z:
+  drill-category tools (with or without an operation type) and `drill`/`spot_drill`/`ream`
+  operations return feed = plunge = the Z feed and stepover `100` %; drill tools and
+  `drill`/`spot_drill` operations also return the stepdown as peck depth. New operations omitting
+  cutting parameters auto-fill from this engine; changing `#cam-stock-material` in [U87] updates
+  `plan.material` and automatically recalculates existing operations' feeds & speeds; the CAM agent
+  exposes `suggest_feeds_speeds` ([R101]).
   - [E231] ([R271]): with default profile (`rigidity 5`, `1500 W`, `6000 RPM`, `2000 mm/min`,
     `cuts: []`), an `Ø6.35 mm` 3FL Carbide endmill in `Aluminum (6061)` computes automatically
     (`interpolated: false`, `sourceRefDiametersMm: []`) with higher RPM/feed/stepdown than
     `Mild Steel (1018)` (`2500 RPM`) or `Stainless Steel (304)`; raising `rigidity` from `1` to `5`
     to `10` increases `stepdownMm`, `stepoverPct` and `feedMmPerMin`; a `Ø50 mm` Carbide face mill
     caps `stepdownMm` on a `1000 W` spindle compared to a `5000 W` spindle. Overriding only the
-    `12.7 mm` `Aluminum (6061)` endmill preset (`endmill-1-2`) applies the override to `12.7 mm`
-    and nearby diameters while `3.175 mm` and `6.35 mm` still match their exact displayed Auto
-    physics rows; overriding the single `Woodruff` preset applies to woodruff operations; adding
+    `12.7 mm` `Aluminum (6061)` endmill preset (`endmill-1-2`) applies the override to `12.7 mm` and
+    nearby diameters while `3.175 mm` and `6.35 mm` still match their exact displayed Auto physics
+    rows; overriding the single `Woodruff` preset applies to woodruff operations; adding
     `Aluminum (6061)` endmill overrides at `Ø6.35 mm` (`5000 RPM`, `900 mm/min`, `Plunge %` `28`)
     and `Ø12.7 mm` (`3000 RPM`, `800 mm/min`) takes precedence at those diameters (exact `Ø6.35 mm`
     returns `5000 RPM`, `900 mm/min`, plunge `252 mm/min`; `Ø8 mm` 2FL interpolates between the
@@ -1136,7 +1290,8 @@
     non-overridden categories (such as drills or Woodruff cutters) continue using pure physics.
     After editing the `9.525 mm` endmill row to `10 mm` 2FL HSS in the tool set and overriding
     `endmill-1-2`, an `Ø10 mm` 2FL HSS endmill returns exactly that row's displayed Auto values and
-    `Ø11 mm` interpolates between `10` and `12.7 mm`; a row switched to `Drill` joins the drill table.
+    `Ø11 mm` interpolates between `10` and `12.7 mm`; a row switched to `Drill` joins the drill
+    table.
 - [R140] In Electron, the plan file of a STEP file opened from this computer (picker or drop; its
   path read in `preload.js` with `webUtils.getPathForFile`) is saved `2 s` after the last plan
   change and when the window closes, through the main process ([C3]): written to a temporary file in

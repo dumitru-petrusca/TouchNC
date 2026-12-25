@@ -483,6 +483,20 @@ describe('[R280] workholding fixture comments', () => {
     expect(f.jaws[2].thicknessMm).toBeCloseTo(25.4, 6);
   });
 
+  test('[R280] [R282] a library vise body and chuck extras are read in active units; a STYLE without every body key draws no body', () => {
+    const jaws = ['(FIXTURE JAW X=0 Y=-15 A=270 W=101.6 T=15.88)', '(FIXTURE JAW X=0 Y=15 A=90 W=101.6 T=15.88)'];
+    const vise = parse(['(FIXTURE VISE Z=-20 H=10 STYLE=PLAIN JH=31.75 BH=73 HD=38 BW=109.6 FW=135.904 FH=8.25)', ...jaws, 'G0 X0']).fixture!;
+    expect(vise).toMatchObject({kind: 'vise', vise: {style: 'plain', plateHeightMm: 31.75, bodyHeightMm: 73, housingDepthMm: 38, bodyWidthMm: 109.6, baseWidthMm: 135.904, baseHeightMm: 8.25}});
+    expect(vise.preset).toBeUndefined();
+    const partial = parse(['(FIXTURE VISE Z=-20 H=10 STYLE=KURT JH=31.75 BH=73)', ...jaws, 'G0 X0']).fixture!;
+    expect(partial.vise).toBeUndefined();
+    const chuck = parse(['G20', '(FIXTURE CHUCK X=0 Y=0 D=4 Z=-1 H=0.25 BH=2 JZ=-1.5 STEPS=3)', '(FIXTURE JAW X=0.5 Y=0 A=0 W=0.5 T=1)',
+      '(FIXTURE JAW X=-0.25 Y=0.433 A=120 W=0.5 T=1)', 'G0 X0']).fixture!;
+    expect(chuck.chuck).toMatchObject({diameterMm: 101.6, jawSteps: 3});
+    expect(chuck.chuck!.bodyHeightMm).toBeCloseTo(50.8, 6);
+    expect(chuck.chuck!.faceZ).toBeCloseTo(-38.1, 6);
+  });
+
   test('[E243] [R280] [R154] fixture comments are never operation names', () => {
     const cut = ['G0 X0 Y0 Z5', 'G1 Z-1 F100', 'X10', 'M30'];
     expect(parse(['(FIXTURE VISE Z=-10 H=5)', ...cut]).operations.map(o => o.name)).toEqual(['Program']);

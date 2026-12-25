@@ -61,9 +61,9 @@
   FreeCAD reference backend (`freecadcmd` running Python scripts over Electron IPC, its disk
   toolpath cache and hybrid routing) was removed on 2026-12-20.
   Why: every generated op type already ran natively, in the browser as well as in Electron; FreeCAD
-  was a large optional install that only the desktop app could use, kept a second implementation
-  of every op to maintain, and its paths were no longer exercised. Verdicts are no longer restored
-  from a disk cache after a restart ([R135]).
+  was a large optional install that only the desktop app could use, kept a second implementation of
+  every op to maintain, and its paths were no longer exercised. Verdicts are no longer restored from
+  a disk cache after a restart ([R135]).
 - [D16] The CAM plan lives in a `<stem>.touchnc` plan file next to the STEP file ([R240]), with
   geometric fingerprints of every face and edge it references and a model hash, instead of inside
   the STEP file as a comment.
@@ -88,15 +88,27 @@
   offset is active, [R272]); no nav bar shows or selects a work offset ([P1], [R20]). Multi-offset
   (gang) machining is not supported ([X9]).
   Why: the shop machines one part in one vise and re-zeroes for each setup. With one offset the DRO,
-  the zero and every posted program always agree, so a program can never run against another,
-  stale offset (a wrong-offset plunge). Setups used to take `G54`–`G59` by position and the Manual
-  nav bar had a WCS button.
+  the zero and every posted program always agree, so a program can never run against another, stale
+  offset (a wrong-offset plunge). Setups used to take `G54`–`G59` by position and the Manual nav bar
+  had a WCS button.
 - [D19] The holder library export is one fixed Dropbox file, `/TouchNC/holders.json`, written with
   `overwrite` and merged on import by holder ID ([R294], [R295], [C8]). The tool table export
-  follows the same rule with `/TouchNC/tools.json` ([R304]; no import yet).
+  follows the same rule with `/TouchNC/tools.json` ([R304]), and the fixture library with
+  `/TouchNC/fixtures.json` ([R310], [R311]).
   Why: it is a file only TouchNC writes, so the newest export is the one to keep; unlike plan files
   ([D13]) nobody edits it elsewhere, and a fixed path needs no file picker. Merging never deletes,
   so importing on a second machine cannot lose holders made there.
+
+- [D20] The fixture library lives on the controller in LocalFS `fixtures.json`, beside
+  `machine.json` and `tools.json`, with a `localStorage` copy for offline CAM, and follows the
+  `machine.json` pattern ([R270]): every edit writes the cache first, then the file. Unlike
+  `machine.json`, an edit that could not reach the controller (offline or a failed write) marks the
+  cache pending, and the next connect uploads the cached library instead of reading the file
+  ([R308]). Plans keep a snapshot of their fixture ([R313]).
+  Why: fixtures belong to the machine (like the cutting profile), not to one browser; CAM is used
+  offline at a desk, so offline edits must not be lost on reconnect. Last writer wins: the library
+  is small and edited by one operator, so no merge is attempted. Snapshots keep `.touchnc` files
+  self-contained when a plan moves to another machine or a fixture is deleted.
 
 ## Open questions
 - [Q1] (raised 2026-12-08) Unit-handling inconsistencies when the controller is in inch mode

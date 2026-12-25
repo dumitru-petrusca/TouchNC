@@ -5,6 +5,8 @@
  */
 
 let lastViewer: any;
+// [U97] the Fixtures dialog's WebGL preview is not available in jsdom
+jest.mock('../fixtureViewer3d', () => ({FixtureViewer3D: class { constructor() { throw new Error('no WebGL'); } }}));
 jest.mock('../../step/stepViewer3d', () => {
   class StepViewer3D {
     onSelection: any;

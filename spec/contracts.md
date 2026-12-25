@@ -8,7 +8,7 @@
     - `GET /command?plain=<cmd>&PAGEID=<id>` — plain ESP/config queries (`[ESP800]`, `[ESP400]`,
       `[ESP401]`, `[ESP420]plain`, `[ESP444]RESTART`, `$/axes/...`).
     - `GET /files` and `POST /files` — LocalFS (SPIFFS) file operations and direct config/preference
-      writes (`touchnc.json`, `tools.json`, `config.yaml`).
+      writes (`touchnc.json`, `tools.json`, `machine.json`, `fixtures.json`, `config.yaml`).
     - `GET /upload`, `POST /upload`, `GET /SD/<path>` — SD card file operations and G-code reads.
   - Verbatim HTTP wire formats:
     - `[ESP800]` response (`#`-separated `key:value`; `meta:` contains `,`-separated `k=v` pairs):
@@ -91,11 +91,12 @@
     (`AudioWorkletNode` with `ScriptProcessorNode` fallback, [R264]), and `beforeunload`.
   - Electron desktop wrapper (`main.js`, `preload.js`): `contextIsolation: true`,
     `nodeIntegration: false`, `webSecurity: true`, default `1366×768` content size
-    (`--resolution WxH` / `WINDOW_SIZE`, separator `x`, `X`, `×` or `*`, minimum `320×240`), exposing read-only `window.serverUrl`
-    when `SERVER_URL` is set and `window.touchncOcct.loadAssets()` via IPC to read bundled
-    `dist/occt/occt-import-js.{js,wasm}` without `file://` fetch errors ([D9]), and
-    `window.touchncOcct.loadEditAssets()` (IPC `occt:load-edit-assets`) for the edit engine's
-    `dist/occt/replicad_single.{js,wasm}` ([R251], [D17]).
+    (`--resolution WxH` / `WINDOW_SIZE`, separator `x`, `X`, `×` or `*`, minimum `320×240`),
+    exposing read-only `window.serverUrl` when `SERVER_URL` is set and
+    `window.touchncOcct.loadAssets()` via IPC to read bundled `dist/occt/occt-import-js.{js,wasm}`
+    without `file://` fetch errors ([D9]), and `window.touchncOcct.loadEditAssets()` (IPC
+    `occt:load-edit-assets`) for the edit engine's `dist/occt/replicad_single.{js,wasm}` ([R251],
+    [D17]).
   - Electron STEP file bridge (`window.touchncCam`, [R140], [R143]): `grantFile(file)` reads the
     picked or dropped file's path with `webUtils.getPathForFile` in `preload.js` and registers it in
     the main process (IPC `cam:grant-step-file`, returns the path or `""`); `readPlan(stepPath)`
@@ -131,10 +132,9 @@
     tool-table Z offset and, during a job, stopping the spindle, emitting an install prompt, and
     pausing in `Hold`; and enforcing FluidNC's 256-byte line buffer / `Channel::maxLine = 255`,
     failing lines ≥ 255 bytes with `error:14` `Startup line too long` in both SD jobs and MDI)
-    backed by `test_files/<machine>/localfs` and `test_files/sd` (default ports
-    `8080` HTTP / `8081` WS, optional `--test-api` endpoints `GET /__sim/state`,
-    `GET|DELETE /__sim/commands`, `POST /__sim/alarm?code=<n>`,
-    `POST /__sim/set?speed=&probe_z=&mpos=` for Playwright E2E tests).
+    backed by `test_files/<machine>/localfs` and `test_files/sd` (default ports `8080` HTTP / `8081`
+    WS, optional `--test-api` endpoints `GET /__sim/state`, `GET|DELETE /__sim/commands`,
+    `POST /__sim/alarm?code=<n>`, `POST /__sim/set?speed=&probe_z=&mpos=` for Playwright E2E tests).
   - Proxy mode serves local `dist/index.html` (injecting `window.serverUrl = location.origin`) and
     forwards HTTP and WebSocket traffic to a real FluidNC host. Both simulator and proxy modes serve
     local `dist/occt/*` assets at `GET /occt/<filename>` for offline STEP parsing and model edits
@@ -145,8 +145,8 @@
   - Request fields: `model`, `system_instruction`, `tools` (`type: "function"` declarations),
     `generation_config` (`thinking_level` from `Gemini Thinking`, default `"medium"`), optional
     `previous_interaction_id`, and `input` (user text, `[text, image]` content blocks for holder
-    photo import [R269], or array of `function_result` steps matching
-    `call_id` and `name`, supporting `text` and PNG `image` content blocks).
+    photo import [R269], or array of `function_result` steps matching `call_id` and `name`,
+    supporting `text` and PNG `image` content blocks).
   - Response fields: `id`, `status`, and `steps` (`function_call`, `model_output`, `thought`).
   - Errors: non-2xx JSON `{ error: { message } }` or network/abort errors are surfaced in [U66] with
     `Retry`; API keys are never sent in prompts or logged ([R100]).
@@ -211,33 +211,37 @@
   - Tool table export ([R304], [D19]): `files/upload` of `/TouchNC/tools.json` with the same
     `overwrite` mode and flags; import ([R307]) downloads the same path (`409 path/not_found` means
     no export yet).
+  - Fixture library export ([R310], [R311], [D19]): `files/upload` of `/TouchNC/fixtures.json` with
+    the same `overwrite` mode and flags; import downloads the same path (`409 path/not_found` means
+    no export yet).
   - Every call sends `Authorization: Bearer <access token>`. The app needs scopes
     `files.metadata.read`, `files.content.read`, `files.content.write`.
 - [C9] Phone capture receiver (`phoneCapture.cjs` in the Electron main process, [R285]): an HTTP
   server TouchNC itself exposes to a phone on the same network:
-  - State: `phone-capture.json` in Electron `userData`, `{token, port, enabled}`, written
-    atomically (temp file + rename, mode `0600`): a persistent 128-bit token (32 hex,
-    `crypto.randomBytes`), the port (default `8765`; if busy, a free one, then kept) and the
-    auto-start flag.
+  - State: `phone-capture.json` in Electron `userData`, `{token, port, enabled}`, written atomically
+    (temp file + rename, mode `0600`): a persistent 128-bit token (32 hex, `crypto.randomBytes`),
+    the port (default `8765`; if busy, a free one, then kept) and the auto-start flag.
   - Lifetime: IPC `phone-capture:start` (bundled UI main frame only) listens on `0.0.0.0` at the
-    saved port, sets `enabled` and returns `{ok, url, addresses}` or `{ok: false, error}` ([M66];
-    no LAN IPv4 address fails before listening). `url` uses the Bonjour name
+    saved port, sets `enabled` and returns `{ok, url, addresses}` or `{ok: false, error}` ([M66]; no
+    LAN IPv4 address fails before listening). `url` uses the Bonjour name
     (`scutil --get LocalHostName` on macOS, else `os.hostname()` first label) + `.local`, so it
-    survives DHCP changes; `addresses` are the same URL on each LAN IPv4, best first (private `10/8`,
-    `172.16/12`, `192.168/16` first, then `en0`/Wi-Fi/Ethernet before VPN or virtual adapters;
-    internal and `169.254/16` skipped); without a name `url` is the first of them. `start` while
-    running returns the same URLs. At launch the receiver listens if `enabled` (without the LAN
-    check). `phone-capture:rotate` (no UI control) saves a new token and returns the new URLs (the old token →
-    `404`). `phone-capture:stop` closes the server and clears `enabled` (no UI control; the dialog only hides its panel). Window close and app
-    quit close it and keep `enabled`. No idle timeout.
+    survives DHCP changes; `addresses` are the same URL on each LAN IPv4, best first (private
+    `10/8`, `172.16/12`, `192.168/16` first, then `en0`/Wi-Fi/Ethernet before VPN or virtual
+    adapters; internal and `169.254/16` skipped); without a name `url` is the first of them. `start`
+    while running returns the same URLs. At launch the receiver listens if `enabled` (without the
+    LAN check). `phone-capture:rotate` (no UI control) saves a new token and returns the new URLs
+    (the old token → `404`). `phone-capture:stop` closes the server and clears `enabled` (no UI
+    control; the dialog only hides its panel). Window close and app quit close it and keep
+    `enabled`. No idle timeout.
   - `GET /c/<token>`: a self-contained mobile page (inline CSS/JS, dark theme, `viewport`,
     `apple-mobile-web-app-capable` and `apple-mobile-web-app-title` `TouchNC Holders` meta,
     `apple-touch-icon` `/c/<token>/icon.png`, CSP `default-src 'none'`), title
-    `TouchNC · Holder photo`, hint `Shoot the holder from the side, filling the frame, on a plain
-    background`, a `Take photo` file input (`accept="image/*" capture="environment"`), a thumbnail,
-    the tip `Tip: Share → Add to Home Screen`, and status `Sent ✓ — check TouchNC` after each
-    upload (another photo may follow) or the server's rejection text. `GET /c/<token>/icon.png`: a
-    180×180 PNG generated in memory.
+    `TouchNC · Holder photo`, hint
+    `Shoot the holder from the side, filling the frame, on a plain background`, a `Take photo` file
+    input (`accept="image/*" capture="environment"`), a thumbnail, the tip
+    `Tip: Share → Add to Home Screen`, and status `Sent ✓ — check TouchNC` after each upload
+    (another photo may follow) or the server's rejection text. `GET /c/<token>/icon.png`: a 180×180
+    PNG generated in memory.
   - `POST /c/<token>/photo`: raw image body with `Content-Type` `image/jpeg`, `image/png`,
     `image/webp`, `image/heic` or `image/heif`, at most `20 MB`; sends
     `{id, photo: {name: "phone-<yyyymmdd-hhmmss>.<ext>", mime, bytes}}` to the renderer as

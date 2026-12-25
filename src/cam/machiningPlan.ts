@@ -11,6 +11,7 @@ import {
 } from './camSetup';
 import {cleanReason, parseAgentRefs, parseOffset, refLabel} from './originRefs';
 import {describeHolding, holdingError, holdingForAgent, parseAgentHolding} from './camHolding';
+import {getFixture, getFixtures} from './fixtureLibrary';
 import {probingStepTexts} from './originProbe';
 import {clearSetupReview} from './planRefs';
 import {MachineCuttingProfile, suggestFeedsSpeeds} from './feedsSpeeds';
@@ -966,7 +967,7 @@ export function setSetup(plan: MachiningPlan, args: Record<string, unknown>, env
     // workholding ([R191]): validated against the setup as changed; null clears it
     if (args.holding !== undefined) {
       if (args.holding === null || (typeof args.holding == 'object' && (args.holding as Record<string, unknown>).kind == 'none')) delete base.holding;
-      else base.holding = parseAgentHolding(args.holding, model);
+      else base.holding = parseAgentHolding(args.holding, model, getFixtures());
     }
     if (base.holding) {
       const err = holdingError(base, model, evaluateSetup(base, model, plan.stock));
@@ -1139,7 +1140,7 @@ export function setupForAgent(setup: CamSetup, model: StepModel | undefined, sto
     originXY: round ? 'centre' : setup.originXY,
     originZ: setup.up.kind == 'face' ? `Face #${setup.up.faceId}` : setup.originZ,
     zeroAt: describeOrigin(setup, stock.shape),
-    holding: holdingForAgent(setup, undefined, undefined),
+    holding: holdingForAgent(setup, undefined, undefined, getFixture),
   };
   if (model) {
     const ev = evaluateSetup(setup, model, stock);
@@ -1154,7 +1155,7 @@ export function setupForAgent(setup: CamSetup, model: StepModel | undefined, sto
     base.workModelBoundsMm = {min: rVec(ev.workModelBounds.min), max: rVec(ev.workModelBounds.max)};
     base.workStockBoundsMm = {min: rVec(ev.workStockBounds.min), max: rVec(ev.workStockBounds.max)};
     base.zeroAt = ev.zeroAt;
-    base.holding = holdingForAgent(setup, model, ev);
+    base.holding = holdingForAgent(setup, model, ev, getFixture);
     if (setup.originRefs) {
       base.originRefs = {
         refs: setup.originRefs.refs.map(r => ({

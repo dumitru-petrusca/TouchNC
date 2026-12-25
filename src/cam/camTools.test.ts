@@ -114,7 +114,7 @@ function makeCtx(model?: StepModel) {
 
 describe('CAM internal tools (camTools.ts)', () => {
   test('[E39] [R101] lists, inspects, and selects cylindrical faces and circular edges on rounded-cube.step', () => {
-    expect(CAM_TOOL_DECLARATIONS).toHaveLength(32);
+    expect(CAM_TOOL_DECLARATIONS).toHaveLength(33);
     const {ctx, viewCalls, captureCalls} = makeCtx(roundedModel);
 
     const summary = executeCamTool('get_model_summary', {}, ctx);
@@ -320,7 +320,7 @@ describe('CAM tool-table tools (camTools.ts)', () => {
     expect(prepareCamWriteTool('update_tool', {number: 2, diameterMm: 6})).toMatchObject({ok: false, error: expect.stringContaining('empty')});
   });
 
-  test('[E214] [R263] [R287] list_tool_holders returns the whole editable holder library with flange types; get_tool_table/add_tool/update_tool expose stickoutMm and holderId', async () => {
+  test('[E214] [E307] [R263] [R287] [R314] list_tool_holders returns the whole editable holder library with flange types, list_fixtures the fixture library; get_tool_table/add_tool/update_tool expose stickoutMm and holderId', async () => {
     setTable({});
     currentState.name = 'Idle';
     await saveToolHolder({
@@ -339,6 +339,11 @@ describe('CAM tool-table tools (camTools.ts)', () => {
       expect(holders.every(h => !('predefined' in h))).toBe(true);
       expect(holders.find(h => h.id == 'custom-tts')).toMatchObject({name: 'TTS 3/8" Weldon', maxDiameterMm: 25, totalHeightMm: 25});
       expect(describeCamToolUsage('list_tool_holders', {})).toBe('Checked tool holders');
+      // [E307] [R314] the fixture library for set_setup holding.fixture
+      const fixturesRes = executeCamTool('list_fixtures', {}, makeCtx(roundedModel).ctx) as any;
+      expect(fixturesRes.data.fixtures.map((f: any) => `${f.id}:${f.kind}`)).toEqual(['3-jaw-100mm:chuck', '4-jaw-100mm:chuck', 'kurt-4:vise', 'kurt-6:vise']);
+      expect(fixturesRes.data.fixtures.find((f: any) => f.id == 'kurt-4')).toMatchObject({name: 'Kurt 4"', maxOpeningMm: 115, jawWidthMm: 101.6});
+      expect(describeCamToolUsage('list_fixtures', {})).toBe('Checked fixtures');
 
       // add_tool rejects unknown holderId or stickout < fluteLengthMm
       expect(prepareCamWriteTool('add_tool', {name: '6mm flat', holderId: 'no-such-holder'})).toMatchObject({ok: false});

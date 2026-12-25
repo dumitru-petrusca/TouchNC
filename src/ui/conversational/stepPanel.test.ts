@@ -19,6 +19,8 @@ afterEach(() => {
 let lastViewer: any;
 let lastSelectionCb: ((sel: any) => void) | undefined;
 
+// [U97] the Fixtures dialog's WebGL preview is not available in jsdom
+jest.mock('../fixtureViewer3d', () => ({FixtureViewer3D: class { constructor() { throw new Error('no WebGL'); } }}));
 jest.mock('../../step/stepViewer3d', () => {
   class StepViewer3D {
     setModel = jest.fn();
@@ -117,6 +119,7 @@ class NoopResizeObserver {
 };
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
+import {deleteFixture, getFixture, saveFixture, setFixturesForTests} from '../../cam/fixtureLibrary';
 import * as fs from 'fs';
 import * as path from 'path';
 import {manualPage} from '../conversational';
@@ -239,7 +242,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(rows[0].id).toBe('cam-top-bar');
     expect(rows[0].querySelector('#cam-file-bar')).not.toBeNull();
     expect([...rows[0].querySelectorAll('button')].filter(b => !b.closest('[hidden]')).map(b => b.id))
-        .toEqual(['step-open', 'step-move', 'cam-plan-simulate', 'cam-plan-verify', 'cam-fullscreen']);
+        .toEqual(['step-open', 'step-move', 'cam-fixtures-btn', 'cam-plan-simulate', 'cam-plan-verify', 'cam-fullscreen']);
     expect((document.getElementById('step-move') as HTMLButtonElement).disabled).toBe(true);
     const open = document.getElementById('step-open')!;
     open.click();
@@ -1052,13 +1055,23 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       if (neg) key('+/-').click();
       key('Set').click();
     };
+    // [R191] [R313] the fixture select lists library fixtures by name
+    const pickFixture = (value: string) => {
+      const sel = document.getElementById('cam-holding-fixture') as HTMLSelectElement;
+      sel.value = value;
+      sel.dispatchEvent(new Event('change'));
+    };
 
     // Select Vise tile -> defaults to Kurt 4" (101.6 / 15.88 mm), draws Kurt fixture live in work frame
     (document.getElementById('cam-holding-kind-vise') as HTMLButtonElement).click();
     expect(document.getElementById('cam-workholding-badge')!.textContent).toBe('Setup 1 \u00b7 Kurt 4" \u00b1Y');
     expect(document.getElementById('cam-setup-summary')!.title).toContain('Kurt 4" vise on stock \u2212Y/+Y, jaws 5 mm');
     expect(document.getElementById('cam-holding-jaw-width')!.textContent).toContain('101.6 mm');
-    expect(document.getElementById('cam-holding-jaw-depth')!.textContent).toContain('15.88 mm');
+    expect(document.getElementById('cam-holding-max-opening')!.textContent).toContain('115 mm');
+    expect((document.getElementById('cam-holding-fixture') as HTMLSelectElement).value).toBe('kurt-4');
+    expect([...(document.getElementById('cam-holding-fixture') as HTMLSelectElement).options].map(o => o.textContent))
+        .toEqual(['Kurt 4"', 'Kurt 6"', 'Custom']);
+    expect(document.getElementById('cam-holding-fixtures')).not.toBeNull();
     expect(dialog.querySelector('input[type="number"]')).toBeNull();
     expect(lastViewer.setWorkFrame.mock.calls.at(-1)[0].setup.name).toBe('Setup 1');
     expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[3]).toMatchObject({kind: 'vise', preset: 'kurt-4'});
@@ -1100,23 +1113,21 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(document.getElementById('cam-setup-summary')!.title).toContain('jaws 4 mm');
 
     // Select Kurt 6" -> prefills 152.4 / 18.4 mm
-    (document.getElementById('cam-holding-kurt-6') as HTMLButtonElement).click();
+    pickFixture('kurt-6');
     expect(document.getElementById('cam-setup-summary')!.title).toContain('Kurt 6" vise on stock \u2212X/+X, jaws 4 mm');
     expect(document.getElementById('cam-holding-jaw-width')!.textContent).toContain('152.4 mm');
-    expect(document.getElementById('cam-holding-jaw-depth')!.textContent).toContain('18.4 mm');
+    expect(document.getElementById('cam-holding-max-opening')!.textContent).toContain('228 mm');
 
-    // Select Chuck tile -> defaults to 3-jaw chuck, pick 125 mm preset, then switch to 4-jaw chuck and edit chuck Ø
+    // Select Chuck tile -> defaults to the 3-jaw 100mm library chuck, then pick the 4-jaw one
     (document.getElementById('cam-holding-kind-chuck') as HTMLButtonElement).click();
     expect(document.getElementById('cam-workholding-badge')!.textContent).toBe('Setup 1 \u00b7 3-jaw \u00d8100 mm');
     expect(document.getElementById('cam-setup-summary')!.title).toContain('3-jaw \u00d8100 mm chuck, jaws 4 mm');
     expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[3]).toMatchObject({kind: 'chuck', jawCount: 3});
-    (document.getElementById('cam-holding-chuck-125') as HTMLButtonElement).click();
-    expect(document.getElementById('cam-setup-summary')!.title).toContain('3-jaw \u00d8125 mm chuck, jaws 4 mm');
-    (document.getElementById('cam-holding-chuck-4') as HTMLButtonElement).click();
-    expect(document.getElementById('cam-setup-summary')!.title).toContain('4-jaw \u00d8125 mm chuck, jaws 4 mm');
+    expect((document.getElementById('cam-holding-fixture') as HTMLSelectElement).value).toBe('3-jaw-100mm');
+    expect(document.getElementById('cam-holding-chuck-dia')!.textContent).toContain('100 mm');
+    pickFixture('4-jaw-100mm');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('4-jaw \u00d8100 mm chuck, jaws 4 mm');
     expect(lastViewer.setSetupOverlay.mock.calls.at(-1)[3]).toMatchObject({kind: 'chuck', jawCount: 4});
-    enterNum('cam-holding-chuck-dia', '80');
-    expect(document.getElementById('cam-setup-summary')!.title).toContain('4-jaw \u00d880 mm chuck, jaws 4 mm');
 
     // Select Other tile -> sets fixture note and updates badge & summary
     (document.getElementById('cam-holding-kind-other') as HTMLButtonElement).click();
@@ -1168,9 +1179,46 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(faceBadge).not.toBeNull();
     expect(faceBadge.textContent).toBe(`Faces #${fmx}/#${fx}`);
     // Switching to Kurt 4" preserves the agent's model faces!
-    (document.getElementById('cam-holding-kurt-4') as HTMLButtonElement).click();
+    pickFixture('kurt-4');
     expect(document.getElementById('cam-setup-summary')!.title).toContain(`Kurt 4" vise on faces #${fmx}/#${fx}, jaws 4 mm`);
     (document.getElementById('cam-workholding-dialog-close') as HTMLButtonElement).click();
+  });
+
+  test('[E305] [R313] [R309] [U90] [U98] Fixtures buttons open the library; edits update the setup; a deleted fixture shows (not in library)', async () => {
+    setFixturesForTests();
+    setStepParserForTests(async () => roundedOcctResult);
+    mountCam();
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 3; i++) await flush();
+    (document.getElementById('cam-setup-workholding') as HTMLButtonElement).click();
+    (document.getElementById('cam-holding-kind-vise') as HTMLButtonElement).click();
+    expect((document.getElementById('cam-holding-fixture') as HTMLSelectElement).value).toBe('kurt-4');
+    // [U90] Fixtures opens [U97] on the setup's fixture
+    (document.getElementById('cam-holding-fixtures') as HTMLButtonElement).click();
+    expect(document.getElementById('fixtures-dialog')).not.toBeNull();
+    expect((document.querySelector('#fixtures-dialog #fixture-name') as HTMLInputElement).value).toBe('Kurt 4"');
+    // a library edit updates the setup (library wins)
+    await saveFixture({...getFixture('kurt-4')!, jawWidthMm: 120});
+    await flush();
+    expect(document.getElementById('cam-holding-jaw-width')!.textContent).toContain('120 mm');
+    // deleting it keeps the snapshot, listed as not in the library
+    await deleteFixture('kurt-4');
+    await flush();
+    const sel = document.getElementById('cam-holding-fixture') as HTMLSelectElement;
+    expect(sel.value).toBe('__snapshot');
+    expect(sel.selectedOptions[0].textContent).toBe('Kurt 4" (not in library)');
+    expect(document.getElementById('cam-setup-summary')!.title).toContain('Kurt 4" vise on stock');
+    (document.getElementById('fixtures-close') as HTMLButtonElement).click();
+    (document.getElementById('cam-workholding-dialog-close') as HTMLButtonElement).click();
+    // [U98] the CAM top-bar button opens the dialog too
+    (document.getElementById('cam-fixtures-btn') as HTMLButtonElement).click();
+    expect(document.getElementById('fixtures-dialog')).not.toBeNull();
+    (document.getElementById('fixtures-close') as HTMLButtonElement).click();
+    setFixturesForTests();
   });
 
   test('[E144] [R206] [R193] [R190] [M28] a later setup tab first draws the placed stock, then the solid the earlier setups leave; a fallback shows [M28]', async () => {
@@ -2971,22 +3019,26 @@ describe('CAM tab UI edge cases (stepPanel.ts)', () => {
 
     (document.getElementById('cam-holding-kind-vise') as HTMLButtonElement).click();
     expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('Kurt 4"');
-    (document.getElementById('cam-holding-kurt-6') as HTMLButtonElement).click();
+    const pick = (value: string) => {
+      const sel = document.getElementById('cam-holding-fixture') as HTMLSelectElement;
+      sel.value = value;
+      sel.dispatchEvent(new Event('change'));
+    };
+    pick('kurt-6');
     expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('Kurt 6"');
     (document.getElementById('cam-holding-clamp-x') as HTMLButtonElement).click();
     expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('\u00b1X');
     (document.getElementById('cam-holding-pos-neg') as HTMLButtonElement).click();
     (document.getElementById('cam-holding-pos-pos') as HTMLButtonElement).click();
     (document.getElementById('cam-holding-pos-center') as HTMLButtonElement).click();
-    (document.getElementById('cam-holding-custom') as HTMLButtonElement).click();
+    pick('custom');
     expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('Custom vise');
 
-    // Chuck 3-jaw -> 4-jaw -> diameter preset
+    // Chuck 3-jaw -> 4-jaw library chucks
     (document.getElementById('cam-holding-kind-chuck') as HTMLButtonElement).click();
     expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('3-jaw');
-    (document.getElementById('cam-holding-chuck-4') as HTMLButtonElement).click();
+    pick('4-jaw-100mm');
     expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('4-jaw');
-    (document.getElementById('cam-holding-chuck-100') as HTMLButtonElement).click();
     expect(document.getElementById('cam-workholding-badge')!.textContent).toContain('100');
 
     // Other -> edit note (re-query live input after re-render), blank note restores old value

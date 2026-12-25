@@ -23,8 +23,8 @@ stock's lowest corner in work coordinates: TouchNC then draws the stock exactly 
 ## Fixture
 
 ```
-(FIXTURE VISE Z=<z> H=<height> [PRESET=KURT-4|KURT-6])
-(FIXTURE CHUCK X=<x> Y=<y> D=<diameter> Z=<z> H=<height>)
+(FIXTURE VISE Z=<z> H=<height> [PRESET=KURT-4|KURT-6 | STYLE=KURT|PLAIN JH=<jh> BH=<bh> HD=<hd> BW=<bw> FW=<fw> FH=<fh>])
+(FIXTURE CHUCK X=<x> Y=<y> D=<diameter> Z=<z> H=<height> [BH=<bh>] [JZ=<jz>] [STEPS=<n>])
 (FIXTURE JAW X=<x> Y=<y> A=<angle> W=<width> T=<thickness>)
 ```
 
@@ -36,9 +36,16 @@ it in the Program tab's 3D view as the CAM tab shows it; it is not checked again
 |---|---|
 | `Z` | Work Z the jaws stand on: the bottom of the stock, and the top of the chuck body. |
 | `H` | Jaw (grip) height above `Z`. |
-| `PRESET` | Kurt vise model, drawn with its housings, bed and parallels. Missing: two plain jaw blocks. |
+| `PRESET` | Kurt 4" or Kurt 6" vise (the default library vises), drawn with its jaw bodies, body and parallels. Missing (and no `STYLE`): two plain jaw blocks. |
+| `STYLE` (`VISE`) | Another library vise: `KURT` (Kurt look) or `PLAIN` (plain boxes), with all of the body keys below. |
+| `JH`, `BH` (`VISE`) | Jaw plate height, and the body height from the table to the jaw top. |
+| `HD`, `BW` (`VISE`) | Depth of each jaw body behind its plate, and the body width. |
+| `FW`, `FH` (`VISE`) | Base flange width and height. |
+| `BH` (`CHUCK`) | Chuck body height. Missing: `max(15, 0.45 × D)`. |
+| `JZ` (`CHUCK`) | Work Z of the chuck face when it is below `Z` (the chuck's jaws are taller than the grip). Missing: `Z`. |
+| `STEPS` (`CHUCK`) | Jaw steps, `1` to `3`. Missing: `2`. |
 | `X`, `Y` (`CHUCK`) | Chuck axis. |
-| `D` (`CHUCK`) | Chuck body diameter. The body is drawn below `Z`. |
+| `D` (`CHUCK`) | Chuck body diameter. The body is drawn below the chuck face (`Z`, or `JZ`). |
 | `X`, `Y` (`JAW`) | Middle of the jaw's gripping face (where it touches the part). |
 | `A` (`JAW`) | Direction from the gripping face into the jaw, away from the part: degrees counterclockwise from `+X`. A Kurt vise is square to its first jaw. |
 | `W` (`JAW`) | Jaw width along the gripping face. |

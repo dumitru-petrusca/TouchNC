@@ -174,7 +174,7 @@ function addKurtVise(group: THREE.Group, fixture: ViseFixtureGeometry, dark: boo
   const origin = swoopAtEnd ? b.o.clone() : b.o.clone().addScaledVector(b.d, b.L);
   const u = swoopAtEnd ? b.d.clone() : b.d.clone().negate();
   const flat = Math.max(0, Math.min(b.L, swoopAtEnd ? dMax : b.L - dMin));
-  const H = b.H, baseH = Math.max(3, Math.min(H * 0.2, 12)), bodyH = H - baseH;
+  const H = b.H, baseH = Math.min(fixture.baseHeightMm ?? Math.max(3, Math.min(H * 0.2, 12)), H * 0.9), bodyH = H - baseH;
   // the bed runs on past the jaw bodies (the screw end of a real Kurt) before it swoops down
   const run = Math.max(0, b.L - flat, b.W * 0.45);
   const swoop = H * 1.3;
@@ -205,7 +205,7 @@ function addKurtVise(group: THREE.Group, fixture: ViseFixtureGeometry, dark: boo
   addPart(group, extrude(win, recess, frame(origin.clone().addScaledVector(b.t, b.W - skin), u, b.z, b.t.clone().negate())), 'vise-window', 25, dark, mats);
 
   // Wider base flange (s, t) with rounded ends and a hold-down slot in each side ear
-  const ear = Math.max(6, Math.min(b.W * 0.12, 22));
+  const ear = fixture.baseEarMm ?? Math.max(6, Math.min(b.W * 0.12, 22));
   const s0 = -Math.min(3, b.L * 0.02), s1 = sEnd + Math.min(8, swoop * 0.2);
   const t0 = -ear, t1 = b.W + ear;
   const R = Math.min(ear * 1.3, (t1 - t0) * 0.25, (s1 - s0) * 0.2);
@@ -226,6 +226,33 @@ function addKurtVise(group: THREE.Group, fixture: ViseFixtureGeometry, dark: boo
     base.holes.push(slot);
   }
   addPart(group, extrude(base, baseH, frame(origin, u, b.t, b.z)), 'vise-base', 20, dark, mats);
+}
+
+/**
+ * A `plain`-style vise ([R191]): the preset's boxes as plain blocks — jaw plates, jaw bodies,
+ * parallels, and the body box split into the body above a base flange box `baseEarMm` wider each side.
+ */
+function addPlainVise(fixture: ViseFixtureGeometry, addBox: (c: Array<[number, number, number]>, part: FixturePart) => void) {
+  for (const p of fixture.parts) {
+    if (p.role != 'bed' || p.corners.length != 8) {
+      addBox(p.corners, p.role);
+      continue;
+    }
+    const b = boxFrame(p.corners);
+    const baseH = Math.min(fixture.baseHeightMm ?? 0, b.H * 0.9);
+    const ear = fixture.baseEarMm ?? 0;
+    const at = (d: number, t: number, z: number): [number, number, number] => {
+      const v = b.o.clone().addScaledVector(b.d, d).addScaledVector(b.t, t).addScaledVector(b.z, z);
+      return [v.x, v.y, v.z];
+    };
+    const box = (d0: number, d1: number, t0: number, t1: number, z0: number, z1: number) => {
+      const c: Array<[number, number, number]> = [];
+      for (const d of [d0, d1]) for (const t of [t0, t1]) for (const z of [z0, z1]) c.push(at(d, t, z));
+      return c;
+    };
+    addBox(box(0, b.L, 0, b.W, baseH, b.H), 'bed');
+    if (baseH > 0) addBox(box(0, b.L, -ear, b.W + ear, 0, baseH), 'vise-base');
+  }
 }
 
 /**
@@ -271,8 +298,10 @@ export function buildFixtureGroup(fixture: FixtureGeometry, dark = false): THREE
     ));
     group.add(bodyGroup);
     for (const p of fixture.jaws) addBox(p.corners, p.role);
-  } else if (fixture.preset) {
+  } else if (fixture.style == 'kurt' || (fixture.preset && !fixture.style)) {
     addKurtVise(group, fixture, dark, mats, addBox);
+  } else if (fixture.style == 'plain') {
+    addPlainVise(fixture, addBox);
   } else {
     for (const p of fixture.parts) addBox(p.corners, p.role);
   }

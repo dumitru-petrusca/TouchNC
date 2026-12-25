@@ -87,10 +87,10 @@
     with [M10] naming `T15, T2` (or `T2` once `T15` is measured) and succeeds once both are
     measured; with `T0` loaded, the same tool-less program is not blocked.
 - [R299] Measure work-zero evidence ({workZeroProbed}) starts with `X`, `Y`, and `Z` unprobed and is
-  recorded per axis only when a Measure `Set` command (`G10 L20 P1`) succeeds ([R173]) —
-  never by manual DRO zeroing ([R22]) or tool-length probing ([R63]). All three flags clear when
-  `$sd/run=` is accepted, when {machineState} transitions out of `Run`, on controller reset, or on
-  WebSocket disconnect.
+  recorded per axis only when a Measure `Set` command (`G10 L20 P1`) succeeds ([R173]) — never by
+  manual DRO zeroing ([R22]) or tool-length probing ([R63]). All three flags clear when `$sd/run=`
+  is accepted, when {machineState} transitions out of `Run`, on controller reset, or on WebSocket
+  disconnect.
   - [E280] ([R299], [R42], [M74]): fresh session or after manual DRO zeroing → tapping `Run` opens
     [M74] naming `X, Y, Z` (`Cancel` sends no `$sd/run=`; `Force run` proceeds to validation and
     `$sd/run=`); after Measure `Corner` `Set X0 Y0` only, [M74] names `Z`; after Measure `Z`
@@ -103,10 +103,11 @@
   `body.programRunning`, blurs focus inside `data-unsafe-while-running` containers, disables
   keyboard jogging, and blocks pointer, keyboard, focus and change events inside unsafe containers
   at the document capture phase ([I1]). Sidebar tabs, `Menu` (`Stop program`, `Calculator`,
-  `Status`, `Pins`, `Flight Log`), `#units` (display-only while locked, [R20]), `#active-state`, `#coolant`,
-  `#btn-start`, `#fullscreen`, 3D viewer, and overrides stay enabled. When {machineState}
-  transitions `Run -> Hold` (e.g. an `M6`/`M0` tool change pause) or `Run`/`Hold -> Idle`, TouchNC
-  sends `$G` ([C1]) so the active tool (`T<n>`) and modal state stay in sync with the controller.
+  `Status`, `Pins`, `Flight Log`), `#units` (display-only while locked, [R20]), `#active-state`,
+  `#coolant`, `#btn-start`, `#fullscreen`, 3D viewer, and overrides stay enabled. When
+  {machineState} transitions `Run -> Hold` (e.g. an `M6`/`M0` tool change pause) or
+  `Run`/`Hold -> Idle`, TouchNC sends `$G` ([C1]) so the active tool (`T<n>`) and modal state stay
+  in sync with the controller.
 - [R44] Under [U27], the read-only job status overlay shows `Estimated time ~<dur>` while idle
   before running, `<round(sdPercent)>% · ~<remaining> left` (bold) while {ProgramLocked}, and
   `Done in <elapsed>` after completion ([X3]).
@@ -177,11 +178,13 @@
   - [E86] ([R154]): multi-tool program (`T1 M6` then `T2 M6`) without operation comments → two
     operations named `T1` and `T2`.
 - [R280] `(FIXTURE …)` comments (`docs/gcode-comments.md`, [R282]) give {GCodeModel} its workholding
-  in work coordinates, read in active units: `(FIXTURE VISE Z=<z> H=<h> [PRESET=KURT-4|KURT-6])` or
-  `(FIXTURE CHUCK X=<x> Y=<y> D=<dia> Z=<z> H=<h>)`, then one
-  `(FIXTURE JAW X=<x> Y=<y> A=<deg> W=<w> T=<t>)` per jaw. The last `VISE`/`CHUCK` line counts, with
-  the `JAW` lines after it; it is dropped when a key is missing, a size is not positive, or a vise
-  does not have 2 jaws (a chuck at least 2). They are never operation names ([R154]).
+  in work coordinates, read in active units: `(FIXTURE VISE Z=<z> H=<h> [PRESET=KURT-4|KURT-6])` (or
+  `STYLE=KURT|PLAIN` with the body keys `JH`, `BH`, `HD`, `BW`, `FW`, `FH` of [R282]; a missing body
+  key drops `STYLE`) or `(FIXTURE CHUCK X=<x> Y=<y> D=<dia> Z=<z> H=<h> [BH=…] [JZ=…] [STEPS=…])`,
+  then one `(FIXTURE JAW X=<x> Y=<y> A=<deg> W=<w> T=<t>)` per jaw. The last `VISE`/`CHUCK` line
+  counts, with the `JAW` lines after it; it is dropped when a key is missing, a size is not
+  positive, or a vise does not have 2 jaws (a chuck at least 2). They are never operation names
+  ([R154]).
   - [E242] ([R280]): `(FIXTURE VISE Z=-20.000 H=10.000 PRESET=KURT-4)`,
     `(FIXTURE JAW X=0.000 Y=-15.000 A=270.000 W=101.600 T=15.880)` and
     `(FIXTURE JAW X=0.000 Y=15.000 A=90.000 W=101.600 T=15.880)` in `G21` → a `kurt-4` vise on
@@ -295,36 +298,36 @@
   (ending 3.5 mm below the nut top); other nuts scale width and depth by Ø and length by height,
   with 6 slots from Ø40 mm and 4 below. Slots are render-only: collision and simulation keep the
   revolved segment envelope. When the holder's name identifies an ER or TG collet system (parsed as
-  in [R293]) and its nose segment is such a slotted `nut` / `steel-nut`, a non-probe tool's nut
-  nose shows its collet: a front opening (lip) slightly smaller than the collet with a small 45°
-  chamfer, and behind it, recessed about 1 mm (at most 15 % of the nut height), the bright-steel
-  collet face, an annulus from the tool's shank diameter (bore, with the shank continuing up into
-  it) to the collet front diameter (ER per DIN 6499: ER8 8.5, ER11 11.5, ER16 17, ER20 21, ER25 26,
-  ER32 33, ER40 41, ER50 52 mm; TG approximate: TG75 25, TG100 33, TG150 46 mm), clamped 0.5 mm
-  inside the spanner-slot floors, with 8 thin dark radial slits from ER20 / for TG and 6 below.
-  No collet is drawn when the shank leaves less than 0.4 mm of face inside the lip. The collet,
-  opening and slits are render-only (like the slots); the Tools preview and holder editor 3D
-  previews ([R258]) draw the same assembly. A `PROBE` tool ([R283]) renders as a 3D touch probe
-  (dark-anodized and silver housing, tapered stainless stylus, ruby-red spherical ball tip sized to
-  `diameterMm`) fitted below any holder. Without a holder, the existing single-mesh cutter/shank
-  rendering is unchanged for non-probe tools.
+  in [R293]) and its nose segment is such a slotted `nut` / `steel-nut`, a non-probe tool's nut nose
+  shows its collet: a front opening (lip) slightly smaller than the collet with a small 45° chamfer,
+  and behind it, recessed about 1 mm (at most 15 % of the nut height), the bright-steel collet face,
+  an annulus from the tool's shank diameter (bore, with the shank continuing up into it) to the
+  collet front diameter (ER per DIN 6499: ER8 8.5, ER11 11.5, ER16 17, ER20 21, ER25 26, ER32 33,
+  ER40 41, ER50 52 mm; TG approximate: TG75 25, TG100 33, TG150 46 mm), clamped 0.5 mm inside the
+  spanner-slot floors, with 8 thin dark radial slits from ER20 / for TG and 6 below. No collet is
+  drawn when the shank leaves less than 0.4 mm of face inside the lip. The collet, opening and slits
+  are render-only (like the slots); the Tools preview and holder editor 3D previews ([R258]) draw
+  the same assembly. A `PROBE` tool ([R283]) renders as a 3D touch probe (dark-anodized and silver
+  housing, tapered stainless stylus, ruby-red spherical ball tip sized to `diameterMm`) fitted below
+  any holder. Without a holder, the existing single-mesh cutter/shank rendering is unchanged for
+  non-probe tools.
   - [E293] ([R261]): `T1` (Ø10 end mill, `SD=10`, stickout 28) in `ER32` shows, inside the nut's
     nose face at z = 28, a Ø33 bright collet face at z = 29 with a Ø10 bore holding the shank and 8
     radial slits, behind a lip of about Ø29.7; a `Weldon 1/2"` holder, or the ER32 profile given
     only as `HOLDER=` without a resolvable holder name, shows the plain closed nut face; collision
     still uses the Ø50 nut envelope.
-- [R281] [U30] draws the {GCodeModel}'s fixture ([R280]) as the CAM viewport draws it ([R191]): the
-  Kurt-style vise (jaw plates with cap screws, jaw bodies, swooped cast-iron body with side windows,
-  slotted base flange) and parallels, custom jaw blocks, or the hollow chuck body under stepped
-  radial jaws, translucent with edges in the light or dark theme's colours. It shows in the static
-  preview, dry-run playback ([R156]) and live run ([R157]), shows and hides with the stock ([U34]),
-  and leaves the camera framing to the toolpaths and stock ([R52]). A program without one shows
-  none.
+- [R281] [U30] draws the {GCodeModel}'s fixture ([R280]) as the CAM viewport draws it ([R191]), with
+  the posted style and body sizes ([R282]): the Kurt-style vise (jaw plates with cap screws, jaw
+  bodies, swooped cast-iron body with side windows, slotted base flange) and parallels, custom jaw
+  blocks, or the hollow chuck body under stepped radial jaws, translucent with edges in the light or
+  dark theme's colours. It shows in the static preview, dry-run playback ([R156]) and live run
+  ([R157]), shows and hides with the stock ([U34]), and leaves the camera framing to the toolpaths
+  and stock ([R52]). A program without one shows none.
   - [E244] ([R281], [R280]): the program of [E242] → `program-fixture` with 2 jaw plates (the `−Y`
-    one from `Y-30.88` to `Y-15`, `X-50.8` to `X50.8`, top `Z-10`), 4 cap screws, 2 jaw bodies, a body,
-    2 side windows, a base and 2 parallels, framing unchanged; turning [U34] off hides it; the dark
-    theme turns the plate fill `#a3afbb` into `#e2e8f0`; a 3-jaw `Ø100` chuck draws its body below `Z-20`; a program without
-    `(FIXTURE …)` shows none.
+    one from `Y-30.88` to `Y-15`, `X-50.8` to `X50.8`, top `Z-10`), 4 cap screws, 2 jaw bodies, a
+    body, 2 side windows, a base and 2 parallels, framing unchanged; turning [U34] off hides it; the
+    dark theme turns the plate fill `#a3afbb` into `#e2e8f0`; a 3-jaw `Ø100` chuck draws its body
+    below `Z-20`; a program without `(FIXTURE …)` shows none.
 - [R57] Otherwise: invalid or non-positive numbers entered in [U35] are ignored and do not corrupt
   the stock mesh.
 - [R155] Live incremental Dexel simulation partitions {StockBox} (`box`, `cylinder`, or `tube`) into

@@ -27,6 +27,8 @@ export let modalChannel = new EventChannel<ModalEvent>()
 export let toolTableChannel = new EventChannel<void>()
 /** The machine cutting profile (materials & reference cuts) changed (machineProfile.ts). */
 export let machineProfileChannel = new EventChannel<void>()
+/** The workholding fixture library changed (cam/fixtureLibrary.ts, [R308]). */
+export let fixtureLibraryChannel = new EventChannel<void>()
 /** A program was loaded into, or cleared from, the Program tab's viewer (display.ts). */
 export let programModelChannel = new EventChannel<void>()
 /** The colour theme changed (theme.ts); the event is the theme name, 'Light' or 'Dark'. */

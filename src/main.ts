@@ -4,6 +4,7 @@ import {cacheMachine, cachedMachine, MachineIdentity, requestFirmware} from './h
 import {askMachineBbox, currentState, machine, MILL, requestModes, setMachineProperties} from './machine/machine';
 import {initTools, loadToolParams, requestTools} from './machine/tools';
 import {loadMachineProfile} from './cam/machineProfile';
+import {loadFixtureLibrary} from './cam/fixtureLibrary';
 import {connectionChannel, tabSelectChannel} from './events/eventbus';
 import {addTab, createMainMenu, setTabsOffline, showFirstTab, Tab, TabPage} from './ui/tabs';
 import {machineSettings} from './config/machinesettings';
@@ -55,6 +56,7 @@ export function onConnected() {
   if (machine == MILL) {
     requestTools();  // fresh slot names and offsets before offline edits sync
     void loadMachineProfile();
+    void loadFixtureLibrary();
   } else {
     void loadToolParams();
   }

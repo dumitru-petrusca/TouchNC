@@ -1072,9 +1072,22 @@ export function stockComment(setup: CamGenerateSetupPayload): string {
 export function fixtureComment(setup: CamGenerateSetupPayload): string[] {
   const f = setup.fixture;
   if (!f || f.jaws.length == 0) return [];
-  const head = f.kind == 'chuck' && f.chuck
-    ? `(FIXTURE CHUCK X=${fmt(f.chuck.center[0])} Y=${fmt(f.chuck.center[1])} D=${fmt(f.chuck.diameterMm)} Z=${fmt(f.bottomZ)} H=${fmt(f.jawHeightMm)})`
-    : `(FIXTURE VISE Z=${fmt(f.bottomZ)} H=${fmt(f.jawHeightMm)}${f.preset ? ` PRESET=${f.preset.toUpperCase()}` : ''})`;
+  let head: string;
+  if (f.kind == 'chuck' && f.chuck) {
+    const c = f.chuck;
+    // body height, chuck face and jaw steps only when not the defaults ([R282])
+    const extra = (c.bodyHeightMm != undefined ? ` BH=${fmt(c.bodyHeightMm)}` : '')
+      + (c.faceZ != undefined ? ` JZ=${fmt(c.faceZ)}` : '')
+      + (c.jawSteps != undefined && c.jawSteps != 2 ? ` STEPS=${c.jawSteps}` : '');
+    head = `(FIXTURE CHUCK X=${fmt(c.center[0])} Y=${fmt(c.center[1])} D=${fmt(c.diameterMm)} Z=${fmt(f.bottomZ)} H=${fmt(f.jawHeightMm)}${extra})`;
+  } else {
+    const v = f.vise;
+    const body = f.preset ? ` PRESET=${f.preset.toUpperCase()}`
+      : v ? ` STYLE=${v.style.toUpperCase()} JH=${fmt(v.plateHeightMm)} BH=${fmt(v.bodyHeightMm)} HD=${fmt(v.housingDepthMm)}`
+        + ` BW=${fmt(v.bodyWidthMm)} FW=${fmt(v.baseWidthMm)} FH=${fmt(v.baseHeightMm)}`
+        : '';
+    head = `(FIXTURE VISE Z=${fmt(f.bottomZ)} H=${fmt(f.jawHeightMm)}${body})`;
+  }
   return [head, ...f.jaws.map(j => {
     // direction from the gripping face into the jaw, degrees counterclockwise from +X in [0, 360)
     let a = Math.round(Math.atan2(j.normal[1], j.normal[0]) * 180 / Math.PI * 1000) / 1000;

@@ -4,6 +4,8 @@
  * files, re-matching a changed model, the Electron close handshake and the browser Download.
  */
 
+// [U97] the Fixtures dialog's WebGL preview is not available in jsdom
+jest.mock('../fixtureViewer3d', () => ({FixtureViewer3D: class { constructor() { throw new Error('no WebGL'); } }}));
 jest.mock('../../step/stepViewer3d', () => {
   class StepViewer3D {
     setModel = jest.fn();

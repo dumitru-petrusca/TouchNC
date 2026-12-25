@@ -379,6 +379,10 @@ const KEY_D_RE = TOOL_KEY_RE('D'), KEY_A_RE = TOOL_KEY_RE('A'), KEY_W_RE = TOOL_
 // (FIXTURE CHUCK X=0 Y=0 D=100 Z=-20 H=8), then one (FIXTURE JAW X=40 Y=0 A=0 W=101.6 T=15.88) per jaw
 const FIXTURE_RE = /\(\s*FIXTURE\s+(VISE|CHUCK|JAW)\s+(\S*=[^)]*)\)/i;
 const FIXTURE_PRESET_RE = /\bPRESET\s*=\s*(KURT-4|KURT-6)\b/i;
+const FIXTURE_STYLE_RE = /\bSTYLE\s*=\s*(KURT|PLAIN)\b/i;
+const FIXTURE_STEPS_RE = /\bSTEPS\s*=\s*([123])\b/i;
+const KEY_JH_RE = TOOL_KEY_RE('JH'), KEY_BH_RE = TOOL_KEY_RE('BH'), KEY_HD_RE = TOOL_KEY_RE('HD');
+const KEY_BW_RE = TOOL_KEY_RE('BW'), KEY_FW_RE = TOOL_KEY_RE('FW'), KEY_FH_RE = TOOL_KEY_RE('FH'), KEY_JZ_RE = TOOL_KEY_RE('JZ');
 // Free-text tool descriptions such as (1/4 end mill), (6mm flat endmill), (20mm woodruff 3mm)
 const DESCRIPTION_RE = /\(([^)]*\b(?:end\s*-?\s*mill|endmill|flat|ball|bull|bit|cutter|router|drill|em|v-?bit|vee|engrav\w*|chamfer|woodruff|keyway|t-?slot|dovetail|lollipop|reamer|tap|bore|counterbore|countersink|face\s*-?\s*mill|facemill)\b[^)]*)\)/i;
 
@@ -437,11 +441,25 @@ function readFixtureLine(draft: FixtureDraft, kind: string, body: string, inch: 
   const kindUpper = kind.toUpperCase();
   if (kindUpper == 'VISE') {
     const preset = body.match(FIXTURE_PRESET_RE)?.[1].toLowerCase() as 'kurt-4' | 'kurt-6' | undefined;
-    draft.spec = {kind: 'vise', ...(preset ? {preset} : {}), bottomZ: z ?? 0, jawHeightMm: h ?? 0, jaws: []};
+    // a library vise's body ([R282]): STYLE with every body key, else no body
+    const style = body.match(FIXTURE_STYLE_RE)?.[1].toLowerCase() as 'kurt' | 'plain' | undefined;
+    const sizes = [num(KEY_JH_RE), num(KEY_BH_RE), num(KEY_HD_RE), num(KEY_BW_RE), num(KEY_FW_RE), num(KEY_FH_RE)];
+    const vise = !preset && style && sizes.every(v => v != undefined && v > 0)
+      ? {style, plateHeightMm: sizes[0]!, bodyHeightMm: sizes[1]!, housingDepthMm: sizes[2]!, bodyWidthMm: sizes[3]!, baseWidthMm: sizes[4]!, baseHeightMm: sizes[5]!}
+      : undefined;
+    draft.spec = {kind: 'vise', ...(preset ? {preset} : {}), ...(vise ? {vise} : {}), bottomZ: z ?? 0, jawHeightMm: h ?? 0, jaws: []};
     draft.valid = z != undefined && h != undefined && h > 0;
   } else if (kindUpper == 'CHUCK') {
     const d = num(KEY_D_RE);
-    draft.spec = {kind: 'chuck', bottomZ: z ?? 0, jawHeightMm: h ?? 0, jaws: [], chuck: {center: [x ?? 0, y ?? 0], diameterMm: d ?? 0}};
+    const bh = num(KEY_BH_RE), jz = num(KEY_JZ_RE);
+    const steps = body.match(FIXTURE_STEPS_RE)?.[1];
+    const chuck = {
+      center: [x ?? 0, y ?? 0] as [number, number], diameterMm: d ?? 0,
+      ...(bh != undefined && bh > 0 ? {bodyHeightMm: bh} : {}),
+      ...(jz != undefined && z != undefined && jz < z ? {faceZ: jz} : {}),
+      ...(steps ? {jawSteps: Number(steps)} : {}),
+    };
+    draft.spec = {kind: 'chuck', bottomZ: z ?? 0, jawHeightMm: h ?? 0, jaws: [], chuck};
     draft.valid = x != undefined && y != undefined && z != undefined && h != undefined && h > 0 && d != undefined && d > 0;
   } else if (draft.spec) {  // JAW: ignored before any VISE or CHUCK line
     const a = num(KEY_A_RE, 1), w = num(KEY_W_RE), t = num(KEY_T_RE);

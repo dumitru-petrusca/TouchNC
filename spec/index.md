@@ -42,7 +42,7 @@ Input: Touch screen, pointer and keyboard; FluidNC HTTP/WebSocket telemetry; SD 
 Dropbox files.
 External: FluidNC controller ([C1], [C2]), browser platform APIs ([C3]), local Python simulator and
 proxy ([C4]), Google Gemini Interactions API ([C5]), Dropbox API v2 for CAM STEP files and the
-holder library and tool table exports ([C8]).
+holder library, fixture library and tool table exports ([C8]).
 Units: Millimetres (`G21`) internally for positions, limits, preferences and toolpaths; displayed in
 millimetres (2 decimals) or inches (`G20`, 3 decimals); feed in `mm/min` or `in/min`; durations in
 milliseconds; sizes in bytes.
@@ -50,16 +50,16 @@ Status: Implemented; specification authored retroactively from the codebase. Exi
 yet cite Format 0.1 IDs.
 Next I: 11
 Next T: 4
-Next U: 97
-Next R: 308
-Next E: 297
+Next U: 99
+Next R: 315
+Next E: 308
 Next F: 7
 Next N: 6
 Next C: 10
-Next M: 78
+Next M: 81
 Next P: 12
 Next B: 15
-Next D: 20
+Next D: 21
 Next X: 10
 Next Q: 16
 
@@ -140,8 +140,8 @@ Next Q: 16
 - {loadedProgram}: currently selected SD {GCodeFile} and its {GCodeModel} (if under 1,000,000
   bytes), plus in-memory per-file stock/simulation overrides; lifetime page session ([R40])
 - {workZeroProbed}: per-axis flags (`X`, `Y`, `Z`), all initially false; set per axis on successful
-  Measure zeroing ([R173]) and cleared on accepted `$sd/run=`, leaving `Run`, reset, or
-  disconnect ([R299])
+  Measure zeroing ([R173]) and cleared on accepted `$sd/run=`, leaving `Run`, reset, or disconnect
+  ([R299])
 - {manualPrefs}: active Manual tab operation, point-op parameters and conversational milling
   parameters persisted in `localStorage['touchnc.manual']` ([R66])
 - {camPlan}: {MachiningPlan} for the loaded STEP model, with one stock in model coordinates shared

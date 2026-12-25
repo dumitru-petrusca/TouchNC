@@ -1,5 +1,12 @@
 import type {StepModel} from '../step/stepModel';
 import type {CamSetup, EvaluatedSetup, Vec3} from './camSetup';
+import {
+  ChuckFixtureParams, DEFAULT_FIXTURES, defaultChuckBodyHeight, defaultChuckJawWidth, Fixture, fixtureParams,
+  kurtPresetBody, kurtVise, legacyChuck, matchingKurtPreset, sameFixtureParams, sanitizeFixtureParams, ViseBodySpec,
+  viseBody, ViseFixtureParams, viseLabel,
+} from './fixtures';
+
+export {defaultChuckJawWidth};
 
 /**
  * Workholding of a setup ([R191]): how the part is held on the machine.
@@ -18,7 +25,7 @@ export type StockSide = typeof STOCK_SIDES[number];
 /** A clamped face: a 1-based planar model face id or a stock side. */
 export type ClampFace = number | StockSide;
 
-/** Supported vise presets ([R191]). Absent = generic/custom vise. */
+/** Former built-in vise presets ([R191]), read from legacy plans and agent calls ([R313], [R314]). */
 export const VISE_PRESET_IDS = ['kurt-4', 'kurt-6', 'custom'] as const;
 export type VisePreset = typeof VISE_PRESET_IDS[number];
 
@@ -32,38 +39,34 @@ export interface VisePresetSpec {
   maxOpeningMm: number
 }
 
-/** Predefined Kurt machinist vise specifications ([R191]). */
+const presetSpec = (id: 'kurt-4' | 'kurt-6'): VisePresetSpec => {
+  const f = kurtVise(id);
+  return {
+    id, label: viseLabel(f.name), jawWidthMm: f.jawWidthMm, jawDepthMm: f.jawThicknessMm,
+    plateHeightMm: f.jawHeightMm, bodyHeightMm: f.bodyHeightMm, maxOpeningMm: f.maxOpeningMm,
+  };
+};
+
+/** The former Kurt machinist vise presets ([R191]): the seeded `kurt-4` / `kurt-6` fixtures ([R308]). */
 export const VISE_PRESETS: Record<'kurt-4' | 'kurt-6', VisePresetSpec> = {
-  'kurt-4': {
-    id: 'kurt-4',
-    label: 'Kurt 4" vise',
-    jawWidthMm: 101.6,
-    jawDepthMm: 15.88,
-    plateHeightMm: 31.75,
-    bodyHeightMm: 73,
-    maxOpeningMm: 115,
-  },
-  'kurt-6': {
-    id: 'kurt-6',
-    label: 'Kurt 6" vise',
-    jawWidthMm: 152.4,
-    jawDepthMm: 18.4,
-    plateHeightMm: 44.45,
-    bodyHeightMm: 88,
-    maxOpeningMm: 228,
-  },
+  'kurt-4': presetSpec('kurt-4'),
+  'kurt-6': presetSpec('kurt-6'),
 };
 
 export interface ViseHolding {
   kind: 'vise'
-  /** Optional vise preset (`kurt-4`, `kurt-6`, or `custom`); absent = generic/custom vise. */
+  /** The library vise this setup uses ([R313]); absent with a snapshot = not from the library. */
+  fixtureId?: string
+  /** Snapshot of the vise's name and sizes ([R313]); absent = `Custom` jaw blocks. */
+  fixture?: ViseFixtureParams
+  /** Legacy preset (`kurt-4`, `kurt-6`, `custom`), migrated on read ([R313]). */
   preset?: VisePreset
   clampFaces: [ClampFace, ClampFace]
   /** Jaw height above the bottom of the setup's starting stock (mm). */
   jawHeightMm: number
-  /** Jaw width along the clamped faces (mm); absent = wider than the part (or preset width for Kurt). */
+  /** `Custom` (or legacy preset) jaw width along the clamped faces (mm); absent = wider than the part. */
   jawWidthMm?: number
-  /** Jaw thickness outward from the clamped faces, for drawing only (mm). */
+  /** `Custom` (or legacy preset) jaw thickness outward from the clamped faces, for drawing only (mm). */
   jawDepthMm?: number
   /**
    * Lateral shift of the part along {@link jawTangent} relative to the vise center (mm, default 0 =
@@ -83,14 +86,19 @@ export const DEFAULT_CHUCK_DIAMETER_MM = 100;
 
 export interface ChuckHolding {
   kind: 'chuck'
-  jawCount: ChuckJawCount
-  /** Outer diameter of the chuck body (mm). */
-  chuckDiameterMm: number
+  /** The library chuck this setup uses ([R313]). */
+  fixtureId?: string
+  /** Snapshot of the chuck's name and sizes ([R313]). */
+  fixture?: ChuckFixtureParams
+  /** Legacy (and agent) chuck sizes without a snapshot, resolved like a legacy plan ([R313]). */
+  jawCount?: ChuckJawCount
+  /** Legacy outer diameter of the chuck body (mm). */
+  chuckDiameterMm?: number
   /** Jaw height above the bottom of the setup's starting stock (mm). */
   jawHeightMm: number
-  /** Tangential width of each radial jaw (mm). */
+  /** Legacy tangential width of each radial jaw (mm). */
   jawWidthMm?: number
-  /** Radial depth of each jaw outward from the grip circle (mm). */
+  /** Legacy radial depth of each jaw outward from the grip circle (mm). */
   jawDepthMm?: number
   /** Diameter the jaws grip (mm); defaults to placed stock diameter / span. */
   gripDiameterMm?: number
@@ -170,16 +178,21 @@ export interface FixtureJawSpec {
  */
 export interface FixtureSpec {
   kind: 'vise' | 'chuck'
-  /** Kurt vise preset (drawn with housings, bed and parallels); absent = plain jaw blocks. */
+  /** Kurt vise preset whose body the vise has exactly (posted as `PRESET=`, [R282]). */
   preset?: 'kurt-4' | 'kurt-6'
+  /** A library vise's body when it is no default preset; absent without a preset = plain jaw blocks. */
+  vise?: ViseBodySpec
   /** Work Z the jaws stand on (the bottom of the setup's starting stock), also the chuck body's top. */
   bottomZ: number
   /** Jaw (grip) height above `bottomZ` (mm). */
   jawHeightMm: number
   /** The 2 vise jaws (the first one sets a Kurt vise's direction) or the chuck's radial jaws. */
   jaws: FixtureJawSpec[]
-  /** Chuck body: axis in work XY and outer diameter (mm). */
-  chuck?: { center: [number, number], diameterMm: number }
+  /**
+   * Chuck body: axis in work XY and outer diameter (mm); body height when not
+   * `max(15, 0.45 × D)`, jaw steps when not 2, and the chuck face's work Z when below `bottomZ`.
+   */
+  chuck?: { center: [number, number], diameterMm: number, bodyHeightMm?: number, jawSteps?: number, faceZ?: number }
 }
 
 /** One oriented 8-corner box component of a 3D fixture, in its geometry's frame (model or work). */
@@ -192,6 +205,11 @@ export interface FixtureBoxPart {
 export interface ViseFixtureGeometry {
   kind: 'vise'
   preset?: VisePreset
+  /** Drawn as a Kurt-style vise or as plain boxes ([R191]); absent = jaw blocks only. */
+  style?: 'kurt' | 'plain'
+  /** How far the base flange sticks out each side of the body, and its height (mm). */
+  baseEarMm?: number
+  baseHeightMm?: number
   parts: FixtureBoxPart[]
 }
 
@@ -210,9 +228,31 @@ export interface ChuckFixtureGeometry {
 
 export type FixtureGeometry = ViseFixtureGeometry | ChuckFixtureGeometry;
 
-/** Reasonable default tangential jaw width for a chuck of `chuckDiameterMm` (mm). */
-export function defaultChuckJawWidth(chuckDiameterMm: number): number {
-  return Math.round(Math.max(8, Math.min(28, chuckDiameterMm * 0.16)) * 10) / 10;
+/**
+ * The library vise of a holding ([R313]): its snapshot, or a legacy Kurt preset sized as before;
+ * undefined for `Custom` jaw blocks.
+ */
+export function viseFixtureOf(h: ViseHolding): ViseFixtureParams | undefined {
+  if (h.fixture) return h.fixture;
+  if (h.preset == 'kurt-4' || h.preset == 'kurt-6') return kurtVise(h.preset, h.jawWidthMm, h.jawDepthMm);
+  return undefined;
+}
+
+/** The chuck of a holding ([R313]): its snapshot, or legacy sizes resolved as before; undefined when invalid. */
+export function chuckFixtureOf(h: ChuckHolding): ChuckFixtureParams | undefined {
+  if (h.fixture) return h.fixture;
+  if ((h.jawCount === 3 || h.jawCount === 4) && h.chuckDiameterMm != undefined && Number.isFinite(h.chuckDiameterMm) && h.chuckDiameterMm > 0) {
+    return legacyChuck(h.jawCount, h.chuckDiameterMm, h.jawWidthMm, h.jawDepthMm);
+  }
+  return undefined;
+}
+
+/**
+ * Work Z of a chuck's face ([R191]): the stock bottom, or the fixture's jaw height below the jaw top
+ * when that reaches lower.
+ */
+export function chuckFaceZ(f: ChuckFixtureParams, stockBottomZ: number, gripHeightMm: number): number {
+  return stockBottomZ - Math.max(0, (f.jawHeightMm ?? 0) - gripHeightMm);
 }
 
 /**
@@ -276,10 +316,11 @@ export function stockExtentAlong(ev: EvaluatedSetup, t: [number, number]): { cen
 export function cloneHolding(h: SetupHolding): SetupHolding {
   if (h.kind == 'vise') {
     const copy: ViseHolding = {...h, clampFaces: [h.clampFaces[0], h.clampFaces[1]]};
+    if (h.fixture) copy.fixture = {...h.fixture};
     if (copy.jawOffsetMm != undefined && Math.abs(copy.jawOffsetMm) <= 1e-6) delete copy.jawOffsetMm;
     return copy;
   }
-  if (h.kind == 'chuck') return {...h};
+  if (h.kind == 'chuck') return h.fixture ? {...h, fixture: {...h.fixture}} : {...h};
   return {kind: 'other', note: h.note};
 }
 
@@ -309,14 +350,17 @@ export function describeHolding(h: SetupHolding | undefined, inches = false): st
   if (!h) return 'Holding: not set';
   if (h.kind == 'other') return `Holding: ${h.note}`;
   if (h.kind == 'chuck') {
-    return `${h.jawCount}-jaw \u00d8${fmtMm(h.chuckDiameterMm, inches)} chuck, jaws ${fmtMm(h.jawHeightMm, inches)}`;
+    const f = chuckFixtureOf(h);
+    if (!f) return `Chuck, jaws ${fmtMm(h.jawHeightMm, inches)}`;
+    return `${f.jawCount}-jaw \u00d8${fmtMm(f.bodyDiameterMm, inches)} chuck, jaws ${fmtMm(h.jawHeightMm, inches)}`;
   }
   const [a, b] = h.clampFaces;
   let on: string;
   if (typeof a == 'number' && typeof b == 'number') on = `faces ${clampLabel(a)}/${clampLabel(b)}`;
   else if (typeof a != 'number' && typeof b != 'number') on = `stock ${clampLabel(a)}/${clampLabel(b)}`;
   else on = [a, b].map(f => typeof f == 'number' ? `face ${clampLabel(f)}` : `stock ${clampLabel(f)}`).join('/');
-  const prefix = h.preset == 'kurt-4' || h.preset == 'kurt-6' ? VISE_PRESETS[h.preset].label : 'Vise';
+  const vf = viseFixtureOf(h);
+  const prefix = vf ? viseLabel(vf.name) : 'Vise';
   const offset = h.jawOffsetMm != undefined && Math.abs(h.jawOffsetMm) > 1e-6
     ? `, offset ${h.jawOffsetMm > 0 ? '+' : '\u2212'}${fmtMm(Math.abs(h.jawOffsetMm), inches)}`
     : '';
@@ -375,11 +419,9 @@ export function viseJaws(h: ViseHolding, model: StepModel, ev: EvaluatedSetup):
   if (openingMm <= 1e-6) {
     return {ok: false, error: `${label(h.clampFaces[0])} and ${label(h.clampFaces[1])} face each other; a vise clamps two outside faces that face away from each other.`};
   }
-  if (h.preset == 'kurt-4' || h.preset == 'kurt-6') {
-    const spec = VISE_PRESETS[h.preset];
-    if (openingMm > spec.maxOpeningMm + 0.01) {
-      return {ok: false, error: `Clamped span (${Number(openingMm.toFixed(2))} mm) exceeds ${spec.label} max opening (${spec.maxOpeningMm} mm).`};
-    }
+  const vf = viseFixtureOf(h);
+  if (vf && openingMm > vf.maxOpeningMm + 0.01) {
+    return {ok: false, error: `Clamped span (${Number(openingMm.toFixed(2))} mm) exceeds ${viseLabel(vf.name)} max opening (${Number(vf.maxOpeningMm.toFixed(3))} mm).`};
   }
   const partHeight = ev.workModelBounds.max[2] - ev.workModelBounds.min[2];
   if (!(h.jawHeightMm > 0) || h.jawHeightMm >= partHeight) {
@@ -395,10 +437,9 @@ export function viseJaws(h: ViseHolding, model: StepModel, ev: EvaluatedSetup):
       return {ok: false, error: 'jawOffsetMm must be a finite number.'};
     }
     if (Math.abs(h.jawOffsetMm) > 1e-6) {
-      const presetSpec = h.preset == 'kurt-4' || h.preset == 'kurt-6' ? VISE_PRESETS[h.preset] : undefined;
-      const effWidth = h.jawWidthMm ?? presetSpec?.jawWidthMm;
+      const effWidth = viseJawWidth(h);
       if (effWidth == undefined) {
-        return {ok: false, error: 'jawOffsetMm requires a jaw width (or Kurt vise preset).'};
+        return {ok: false, error: 'jawOffsetMm requires a jaw width (or a library vise).'};
       }
       const {span: stockSpan} = stockExtentAlong(ev, jawTangent(jaws[0]));
       const minOverlap = Math.min(5, stockSpan / 2);
@@ -415,6 +456,7 @@ export function viseJaws(h: ViseHolding, model: StepModel, ev: EvaluatedSetup):
 }
 
 export interface EvaluatedChuckJaws {
+  fixture: ChuckFixtureParams
   center: [number, number]
   chuckRadiusMm: number
   gripDiameterMm: number
@@ -430,29 +472,29 @@ export interface EvaluatedChuckJaws {
  */
 export function chuckJaws(h: ChuckHolding, ev: EvaluatedSetup):
     { ok: true, data: EvaluatedChuckJaws } | { ok: false, error: string } {
-  if (h.jawCount != 3 && h.jawCount != 4) {
-    return {ok: false, error: 'jawCount must be 3 or 4.'};
-  }
-  if (!Number.isFinite(h.chuckDiameterMm) || h.chuckDiameterMm <= 0) {
+  const f = chuckFixtureOf(h);
+  if (!f) {
+    if (h.jawCount !== 3 && h.jawCount !== 4) return {ok: false, error: 'jawCount must be 3 or 4.'};
     return {ok: false, error: 'chuckDiameterMm must be greater than 0.'};
   }
+  const chuckDiameterMm = f.bodyDiameterMm;
   const partHeight = ev.workModelBounds.max[2] - ev.workModelBounds.min[2];
   if (!Number.isFinite(h.jawHeightMm) || !(h.jawHeightMm > 0) || h.jawHeightMm >= partHeight) {
     return {ok: false, error: `jawHeightMm must be greater than 0 and less than the part's height in ${ev.setup.name} (${Number(partHeight.toFixed(3))} mm).`};
   }
-  const gripDiameterMm = h.gripDiameterMm ?? defaultChuckGripDiameter(ev, h.jawCount);
+  const gripDiameterMm = h.gripDiameterMm ?? defaultChuckGripDiameter(ev, f.jawCount);
   if (!Number.isFinite(gripDiameterMm) || gripDiameterMm <= 0) {
     return {ok: false, error: 'gripDiameterMm must be greater than 0.'};
   }
-  if (gripDiameterMm >= h.chuckDiameterMm) {
+  if (gripDiameterMm >= chuckDiameterMm) {
     return {
       ok: false,
-      error: `Stock / grip diameter (${Number(gripDiameterMm.toFixed(2))} mm) must be smaller than chuck diameter (${Number(h.chuckDiameterMm.toFixed(2))} mm).`,
+      error: `Stock / grip diameter (${Number(gripDiameterMm.toFixed(2))} mm) must be smaller than chuck diameter (${Number(chuckDiameterMm.toFixed(2))} mm).`,
     };
   }
-  const jawWidthMm = h.jawWidthMm ?? defaultChuckJawWidth(h.chuckDiameterMm);
-  if (!Number.isFinite(jawWidthMm) || jawWidthMm <= 0 || jawWidthMm >= h.chuckDiameterMm) {
-    return {ok: false, error: `jawWidthMm must be greater than 0 and smaller than chuck diameter (${Number(h.chuckDiameterMm.toFixed(2))} mm).`};
+  const jawWidthMm = f.jawWidthMm;
+  if (!Number.isFinite(jawWidthMm) || jawWidthMm <= 0 || jawWidthMm >= chuckDiameterMm) {
+    return {ok: false, error: `jawWidthMm must be greater than 0 and smaller than chuck diameter (${Number(chuckDiameterMm.toFixed(2))} mm).`};
   }
   const angleOffsetDeg = h.angleOffsetDeg ?? 0;
   if (!Number.isFinite(angleOffsetDeg)) {
@@ -460,15 +502,15 @@ export function chuckJaws(h: ChuckHolding, ev: EvaluatedSetup):
   }
   const b = ev.workStockBounds;
   const center: [number, number] = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2];
-  const chuckRadiusMm = h.chuckDiameterMm / 2;
+  const chuckRadiusMm = chuckDiameterMm / 2;
   const gripRadiusMm = gripDiameterMm / 2;
-  const outerDepthMm = h.jawDepthMm != undefined && Number.isFinite(h.jawDepthMm) && h.jawDepthMm > 0
-    ? h.jawDepthMm
+  const outerDepthMm = f.jawDepthMm != undefined && Number.isFinite(f.jawDepthMm) && f.jawDepthMm > 0
+    ? f.jawDepthMm
     : Math.max(0.5, chuckRadiusMm - gripRadiusMm);
   const halfWidthMm = jawWidthMm / 2;
   const jaws: CamHoldingJaw[] = [];
-  for (let i = 0; i < h.jawCount; i++) {
-    const rad = ((i * 360) / h.jawCount + angleOffsetDeg) * Math.PI / 180;
+  for (let i = 0; i < f.jawCount; i++) {
+    const rad = ((i * 360) / f.jawCount + angleOffsetDeg) * Math.PI / 180;
     const nx = Math.cos(rad), ny = Math.sin(rad);
     jaws.push({
       point: [center[0] + gripRadiusMm * nx, center[1] + gripRadiusMm * ny],
@@ -479,7 +521,7 @@ export function chuckJaws(h: ChuckHolding, ev: EvaluatedSetup):
   }
   return {
     ok: true,
-    data: {center, chuckRadiusMm, gripDiameterMm, gripRadiusMm, jawWidthMm, outerDepthMm, jaws},
+    data: {fixture: f, center, chuckRadiusMm, gripDiameterMm, gripRadiusMm, jawWidthMm, outerDepthMm, jaws},
   };
 }
 
@@ -513,13 +555,12 @@ export function holdingPayload(setup: CamSetup, model: StepModel, ev: EvaluatedS
       jawTopZ: stockBottomZ + h.jawHeightMm,
       jawHeightMm: h.jawHeightMm,
       jaws: d.jaws,
-      chuckBody: {center: d.center, radius: d.chuckRadiusMm, topZ: stockBottomZ},
+      chuckBody: {center: d.center, radius: d.chuckRadiusMm, topZ: chuckFaceZ(d.fixture, stockBottomZ, h.jawHeightMm)},
     };
   }
   const r = viseJaws(h, model, ev);
   if (!r.ok) return undefined;
-  const presetSpec = h.preset == 'kurt-4' || h.preset == 'kurt-6' ? VISE_PRESETS[h.preset] : undefined;
-  const effWidth = h.jawWidthMm ?? presetSpec?.jawWidthMm;
+  const effWidth = viseJawWidth(h);
   const half = effWidth != undefined ? effWidth / 2 : undefined;
   const jawOffset = h.jawOffsetMm ?? 0;
   return {
@@ -574,9 +615,9 @@ function orientedWorkBox(
   return orientedBox(nx, ny, dRange, tRange, zRange).map(c => ev.workToModel(c));
 }
 
-/** The Kurt preset of a vise, if any. */
-function kurtSpec(h: ViseHolding): VisePresetSpec | undefined {
-  return h.preset == 'kurt-4' || h.preset == 'kurt-6' ? VISE_PRESETS[h.preset] : undefined;
+/** A vise's jaw width (mm): the library vise's, else the `Custom` jaws' (undefined = wider than the part). */
+export function viseJawWidth(h: ViseHolding): number | undefined {
+  return viseFixtureOf(h)?.jawWidthMm ?? h.jawWidthMm;
 }
 
 /** A vise jaw block in the work frame: `depth` out from its clamped plane `d0` along its outward normal `n`, `half` either side of `c0` along `(-n[1], n[0])`. */
@@ -593,9 +634,9 @@ interface ViseJawBlock {
  * clamped face, its width centred on the vise centre (or the stock's extent plus 5 mm each side).
  */
 function viseJawBlocks(h: ViseHolding, jaws: [JawPlane, JawPlane], ev: EvaluatedSetup): ViseJawBlock[] {
-  const presetSpec = kurtSpec(h);
-  const depth = h.jawDepthMm ?? presetSpec?.jawDepthMm ?? DEFAULT_JAW_DEPTH_MM;
-  const jawW = h.jawWidthMm ?? presetSpec?.jawWidthMm;
+  const vf = viseFixtureOf(h);
+  const depth = vf?.jawThicknessMm ?? h.jawDepthMm ?? DEFAULT_JAW_DEPTH_MM;
+  const jawW = vf?.jawWidthMm ?? h.jawWidthMm;
   const jawOffset = h.jawOffsetMm ?? 0;
   const b = ev.workStockBounds;
   const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2;
@@ -633,14 +674,15 @@ export function jawBoxesModel(setup: CamSetup, model: StepModel, ev: EvaluatedSe
     const r = chuckJaws(h, ev);
     if (!r.ok) return undefined;
     const {jaws} = r.data;
+    const face = chuckFaceZ(r.data.fixture, stockBottomZ, h.jawHeightMm);
     return jaws.map(j => {
       const [nx, ny] = j.normal;
       const tx = -ny, ty = nx;
       const d0 = j.point[0] * nx + j.point[1] * ny;
       const t0 = j.point[0] * tx + j.point[1] * ty;
-      const half = j.halfWidthMm ?? defaultChuckJawWidth(h.chuckDiameterMm) / 2;
-      const depth = j.outerDepthMm ?? Math.max(1, h.chuckDiameterMm / 2 - r.data.gripRadiusMm);
-      return orientedWorkBox(ev, nx, ny, [d0, d0 + depth], [t0 - half, t0 + half], [stockBottomZ, top]);
+      const half = j.halfWidthMm ?? r.data.jawWidthMm / 2;
+      const depth = j.outerDepthMm ?? Math.max(1, r.data.chuckRadiusMm - r.data.gripRadiusMm);
+      return orientedWorkBox(ev, nx, ny, [d0, d0 + depth], [t0 - half, t0 + half], [face, top]);
     });
   }
   const r = viseJaws(h, model, ev);
@@ -662,6 +704,8 @@ export function fixtureSpec(setup: CamSetup, model: StepModel, ev: EvaluatedSetu
     const r = chuckJaws(h, ev);
     if (!r.ok) return undefined;
     const d = r.data;
+    const f = d.fixture;
+    const face = chuckFaceZ(f, stockBottomZ, h.jawHeightMm);
     return {
       kind: 'chuck',
       bottomZ: stockBottomZ,
@@ -672,13 +716,19 @@ export function fixtureSpec(setup: CamSetup, model: StepModel, ev: EvaluatedSetu
         widthMm: 2 * (j.halfWidthMm ?? d.jawWidthMm / 2),
         thicknessMm: j.outerDepthMm ?? Math.max(1, d.chuckRadiusMm - d.gripRadiusMm),
       })),
-      chuck: {center: d.center, diameterMm: h.chuckDiameterMm},
+      chuck: {
+        center: d.center,
+        diameterMm: f.bodyDiameterMm,
+        ...(Math.abs(f.bodyHeightMm - defaultChuckBodyHeight(f.bodyDiameterMm)) > 1e-9 ? {bodyHeightMm: f.bodyHeightMm} : {}),
+        ...(f.jawSteps != 2 ? {jawSteps: f.jawSteps} : {}),
+        ...(face < stockBottomZ - 1e-9 ? {faceZ: face} : {}),
+      },
     };
   }
   const r = viseJaws(h, model, ev);
   if (!r.ok) return undefined;
-  const presetSpec = kurtSpec(h);
-  if (!presetSpec) {
+  const vf = viseFixtureOf(h);
+  if (!vf) {
     // custom vise: each jaw block on its own clamped face
     return {
       kind: 'vise',
@@ -702,11 +752,13 @@ export function fixtureSpec(setup: CamSetup, model: StepModel, ev: EvaluatedSetu
   const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2;
   const tCenter = (cx - jawOffset * jtX) * tx + (cy - jawOffset * jtY) * ty;
   const at = (d: number): [number, number] => [d * nx + tCenter * tx, d * ny + tCenter * ty];
-  const widthMm = h.jawWidthMm ?? presetSpec.jawWidthMm;
-  const thicknessMm = h.jawDepthMm ?? presetSpec.jawDepthMm;
+  const widthMm = vf.jawWidthMm;
+  const thicknessMm = vf.jawThicknessMm;
+  const body = viseBody(vf);
+  const preset = matchingKurtPreset(body, widthMm, thicknessMm);
   return {
     kind: 'vise',
-    preset: presetSpec.id,
+    ...(preset ? {preset} : {vise: body}),
     bottomZ: stockBottomZ,
     jawHeightMm: h.jawHeightMm,
     jaws: [
@@ -719,12 +771,13 @@ export function fixtureSpec(setup: CamSetup, model: StepModel, ev: EvaluatedSetu
 /**
  * The 3D fixture of a {@link FixtureSpec} in work coordinates, drawn by [U63] ([R191], in model
  * coordinates by {@link fixtureGeometryModel}) and the Program tab ([R281]):
- * - Kurt 4" / Kurt 6" vise: steel jaw plates, fixed & movable Kurt housings, vise bed/base, and
- *   parallel bars when the jaws are lower than the plate height.
- * - Custom vise: two translucent jaw blocks.
- * - Chuck: cylindrical chuck body (with center bore) below `bottomZ` and radial stepped jaws from
- *   `bottomZ` up to the jaw top.
- * Undefined for a chuck without its body or jaws, or a Kurt vise without two jaws.
+ * - Library vise (`preset` or `vise` body): steel jaw plates, jaw bodies behind them, the vise body
+ *   on its base flange, and parallel bars when the jaws are lower than the plate height; drawn in
+ *   Kurt style or as plain boxes ({@link ViseFixtureGeometry.style}).
+ * - `Custom` vise: two translucent jaw blocks.
+ * - Chuck: cylindrical chuck body (with center bore) below its face (`bottomZ`, or `chuck.faceZ`)
+ *   and radial jaws of 1–3 steps from the face up to the jaw top.
+ * Undefined for a chuck without its body or jaws, or a library vise without two jaws.
  */
 export function fixtureGeometryWork(spec: FixtureSpec): FixtureGeometry | undefined {
   const z0 = spec.bottomZ;
@@ -735,6 +788,9 @@ export function fixtureGeometryWork(spec: FixtureSpec): FixtureGeometry | undefi
   if (spec.kind == 'chuck') {
     const c = spec.chuck;
     if (!c || spec.jaws.length == 0) return undefined;
+    const face = Math.min(z0, c.faceZ ?? z0);
+    const jawH = top - face;
+    const steps = c.jawSteps == 1 || c.jawSteps == 3 ? c.jawSteps : 2;
     const chuckRadiusMm = c.diameterMm / 2;
     const gripRadiusMm = Math.min(...spec.jaws.map(j =>
       (j.point[0] - c.center[0]) * j.normal[0] + (j.point[1] - c.center[1]) * j.normal[1]));
@@ -744,28 +800,37 @@ export function fixtureGeometryWork(spec: FixtureSpec): FixtureGeometry | undefi
       const {d: d0, t: t0} = local(j.point, j.normal);
       const half = j.widthMm / 2;
       const depth = j.thicknessMm;
-      const innerDepth = Math.max(1, depth * 0.55);
-      // Inner gripping jaw step (full grip height)
-      jaws.push({role: 'jaw', corners: orientedBox(nx, ny, [d0, d0 + innerDepth], [t0 - half, t0 + half], [z0, top])});
-      // Outer lower step of the chuck jaw extending to the chuck OD
-      if (depth > innerDepth + 0.5) {
-        const stepTop = z0 + Math.max(1, spec.jawHeightMm * 0.65);
-        jaws.push({role: 'jaw-step', corners: orientedBox(nx, ny, [d0 + innerDepth, d0 + depth], [t0 - half, t0 + half], [z0, stepTop])});
+      const block = (role: FixtureBoxPart['role'], from: number, to: number, height: number) =>
+        jaws.push({role, corners: orientedBox(nx, ny, [d0 + from, d0 + to], [t0 - half, t0 + half], [face, height])});
+      if (steps == 1) {
+        block('jaw', 0, depth, top);
+      } else if (steps == 2) {
+        const innerDepth = Math.max(1, depth * 0.55);
+        // Inner gripping jaw step (full grip height)
+        block('jaw', 0, innerDepth, top);
+        // Outer lower step of the chuck jaw extending to the chuck OD
+        if (depth > innerDepth + 0.5) block('jaw-step', innerDepth, depth, face + Math.max(1, jawH * 0.65));
+      } else {
+        const inner = Math.max(1, depth * 0.4), mid = Math.max(inner, depth * 0.7);
+        block('jaw', 0, inner, top);
+        if (mid > inner + 0.5) block('jaw-step', inner, mid, face + Math.max(1, jawH * 0.7));
+        if (depth > mid + 0.5) block('jaw-step', mid, depth, face + Math.max(1, jawH * 0.4));
       }
     }
     return {
       kind: 'chuck',
       jawCount: spec.jaws.length,
-      topCenter: [c.center[0], c.center[1], z0],
+      topCenter: [c.center[0], c.center[1], face],
       basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
       chuckRadiusMm,
-      bodyHeightMm: Math.max(15, c.diameterMm * 0.45),
+      bodyHeightMm: c.bodyHeightMm ?? defaultChuckBodyHeight(c.diameterMm),
       boreRadiusMm: Math.min(chuckRadiusMm * 0.28, gripRadiusMm * 0.7),
       jaws,
     };
   }
 
-  if (!spec.preset) {
+  const body = spec.vise ?? (spec.preset ? kurtPresetBody(spec.preset) : undefined);
+  if (!body) {
     return {
       kind: 'vise',
       parts: spec.jaws.map(j => {
@@ -776,8 +841,7 @@ export function fixtureGeometryWork(spec: FixtureSpec): FixtureGeometry | undefi
     };
   }
 
-  // Kurt 4" / Kurt 6" vise with realistic jaw plates, housings, vise bed and parallels
-  const presetSpec = VISE_PRESETS[spec.preset];
+  // Library vise: jaw plates, jaw bodies, vise body and parallels
   const [j0, j1] = spec.jaws;
   if (!j0 || !j1) return undefined;
   const [nx, ny] = j0.normal;  // points from j1 toward j0 (outward from j0's face)
@@ -785,9 +849,10 @@ export function fixtureGeometryWork(spec: FixtureSpec): FixtureGeometry | undefi
   const d1 = local(j1.point, j0.normal).d;  // j1 clamped face (-n side, d1 < d0)
   const halfW = j0.widthMm / 2;
   const jawD = j0.thicknessMm;
-  const plateBottomZ = Math.min(z0, top - presetSpec.plateHeightMm);
-  const housingDepth = presetSpec.id == 'kurt-6' ? 50 : 38;
-  const bedHeight = Math.max(20, presetSpec.bodyHeightMm - presetSpec.plateHeightMm);
+  const plateBottomZ = Math.min(z0, top - body.plateHeightMm);
+  const housingDepth = body.housingDepthMm;
+  const bedHeight = Math.max(20, body.bodyHeightMm - body.plateHeightMm);
+  const halfBody = body.bodyWidthMm / 2;
   const box = (dRange: [number, number], tRange: [number, number], zRange: [number, number]) =>
     orientedBox(nx, ny, dRange, tRange, zRange);
 
@@ -795,15 +860,15 @@ export function fixtureGeometryWork(spec: FixtureSpec): FixtureGeometry | undefi
     // Two steel jaw plates against the clamped faces
     {role: 'jaw', corners: box([d0, d0 + jawD], [tCenter - halfW, tCenter + halfW], [plateBottomZ, top])},
     {role: 'jaw', corners: box([d1 - jawD, d1], [tCenter - halfW, tCenter + halfW], [plateBottomZ, top])},
-    // Fixed & movable Kurt jaw housings behind the plates
+    // Fixed & movable jaw bodies behind the plates
     {role: 'housing', corners: box([d0 + jawD, d0 + jawD + housingDepth], [tCenter - halfW, tCenter + halfW], [plateBottomZ, top])},
     {role: 'housing', corners: box([d1 - jawD - housingDepth, d1 - jawD], [tCenter - halfW, tCenter + halfW], [plateBottomZ, top])},
-    // Vise bed spanning underneath both jaws and housings
+    // Vise body spanning underneath both jaws and jaw bodies
     {
       role: 'bed',
       corners: box(
         [d1 - jawD - housingDepth - 12, d0 + jawD + housingDepth + 18],
-        [tCenter - halfW - 4, tCenter + halfW + 4],
+        [tCenter - halfBody, tCenter + halfBody],
         [plateBottomZ - bedHeight, plateBottomZ],
       ),
     },
@@ -819,7 +884,14 @@ export function fixtureGeometryWork(spec: FixtureSpec): FixtureGeometry | undefi
     );
   }
 
-  return {kind: 'vise', preset: spec.preset, parts};
+  return {
+    kind: 'vise',
+    ...(spec.preset ? {preset: spec.preset} : {}),
+    style: body.style,
+    baseEarMm: Math.max(0, (body.baseWidthMm - body.bodyWidthMm) / 2),
+    baseHeightMm: Math.min(body.baseHeightMm, bedHeight),
+    parts,
+  };
 }
 
 /**
@@ -842,35 +914,90 @@ export function fixtureGeometryModel(
   return {...g, parts: g.parts.map(toModel)};
 }
 
-/** Parses a stored holding ([R120]); undefined when absent or malformed (faces must exist and be planar). */
-export function sanitizeStoredHolding(raw: unknown, model: StepModel): SetupHolding | undefined {
+/** Looks a library fixture up by ID ([R313]). */
+export type FixtureLookup = (id: string) => Fixture | undefined;
+
+/** A legacy chuck's library ID when it matches a seeded 100 mm chuck ([R313]). */
+function legacyChuckId(jawCount: 3 | 4, diameterMm: number, jawWidthMm?: number, jawDepthMm?: number): string | undefined {
+  return Math.abs(diameterMm - 100) <= 1e-9 && (jawWidthMm == undefined || Math.abs(jawWidthMm - 16) <= 1e-9) && jawDepthMm == undefined
+    ? `${jawCount}-jaw-100mm` : undefined;
+}
+
+const defaultFixture = (id: string): Fixture | undefined => DEFAULT_FIXTURES.find(f => f.id == id);
+
+/** `fixtureId` + snapshot for a legacy Kurt preset ([R313]): the default ID unless its jaws differ. */
+function migrateKurt(preset: 'kurt-4' | 'kurt-6', jawWidthMm?: number, jawDepthMm?: number): { fixtureId?: string, fixture: ViseFixtureParams } {
+  const f = kurtVise(preset, jawWidthMm, jawDepthMm);
+  return sameFixtureParams(f, kurtVise(preset)) ? {fixtureId: preset, fixture: f} : {fixture: f};
+}
+
+/** `fixtureId` + snapshot for legacy chuck sizes ([R313]). */
+function migrateChuck(jawCount: 3 | 4, diameterMm: number, jawWidthMm?: number, jawDepthMm?: number): { fixtureId?: string, fixture: ChuckFixtureParams } {
+  const id = legacyChuckId(jawCount, diameterMm, jawWidthMm, jawDepthMm);
+  const def = id ? defaultFixture(id) : undefined;
+  if (id && def?.kind == 'chuck') return {fixtureId: id, fixture: fixtureParams(def) as ChuckFixtureParams};
+  return {fixture: legacyChuck(jawCount, diameterMm, jawWidthMm, jawDepthMm)};
+}
+
+/**
+ * A holding with its library fixture's current sizes ([R313]): a `fixtureId` naming a library entry
+ * of the same kind takes that entry's name and sizes; anything else is returned unchanged.
+ */
+export function syncHoldingWithLibrary<T extends SetupHolding>(h: T, lookup: FixtureLookup): T {
+  if (h.kind == 'other' || !h.fixtureId) return h;
+  const e = lookup(h.fixtureId);
+  if (!e || e.kind != h.kind) return h;
+  const params = fixtureParams(e);
+  if (h.fixture && sameFixtureParams(h.fixture, params)) return h;
+  return {...h, fixture: params} as T;
+}
+
+/** True when the holding's fixture is a library entry of its kind ([R313]). */
+export function holdingInLibrary(h: SetupHolding, lookup: FixtureLookup): boolean {
+  if (h.kind == 'other' || !h.fixtureId) return false;
+  return lookup(h.fixtureId)?.kind == h.kind;
+}
+
+/**
+ * Parses a stored holding ([R120]) and migrates legacy presets and chuck sizes ([R313]); with
+ * `lookup`, the library entry of its `fixtureId` wins over the snapshot. Undefined when absent or
+ * malformed (faces must exist and be planar).
+ */
+export function sanitizeStoredHolding(raw: unknown, model: StepModel, lookup?: FixtureLookup): SetupHolding | undefined {
   if (!raw || typeof raw != 'object') return undefined;
   const r = raw as Record<string, unknown>;
   const pos = (v: unknown) => typeof v == 'number' && Number.isFinite(v) && v > 0 && v <= 10000 ? v : undefined;
+  const fixtureId = typeof r.fixtureId == 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(r.fixtureId) ? r.fixtureId : undefined;
+  const snapshot = sanitizeFixtureParams(r.fixture);
+  const sync = <T extends SetupHolding>(h: T): T => lookup ? syncHoldingWithLibrary(h, lookup) : h;
   if (r.kind == 'other') {
     const note = typeof r.note == 'string' ? r.note.trim().slice(0, MAX_NOTE) : '';
     return note ? {kind: 'other', note} : undefined;
   }
   if (r.kind == 'chuck') {
-    if (r.jawCount !== 3 && r.jawCount !== 4) return undefined;
-    const chuckDiameterMm = pos(r.chuckDiameterMm);
     const jawHeightMm = pos(r.jawHeightMm);
-    if (chuckDiameterMm == undefined || jawHeightMm == undefined) return undefined;
-    const jawWidthMm = pos(r.jawWidthMm);
-    const jawDepthMm = pos(r.jawDepthMm);
+    if (jawHeightMm == undefined) return undefined;
+    let fixture: { fixtureId?: string, fixture: ChuckFixtureParams } | undefined;
+    if (snapshot?.kind == 'chuck') {
+      fixture = {...(fixtureId ? {fixtureId} : {}), fixture: snapshot};
+    } else if (fixtureId && lookup?.(fixtureId)?.kind == 'chuck') {
+      fixture = {fixtureId, fixture: fixtureParams(lookup(fixtureId)!) as ChuckFixtureParams};
+    } else {
+      if (r.jawCount !== 3 && r.jawCount !== 4) return undefined;
+      const chuckDiameterMm = pos(r.chuckDiameterMm);
+      if (chuckDiameterMm == undefined) return undefined;
+      fixture = migrateChuck(r.jawCount, chuckDiameterMm, pos(r.jawWidthMm), pos(r.jawDepthMm));
+    }
     const gripDiameterMm = pos(r.gripDiameterMm);
     const angleOffsetDeg = typeof r.angleOffsetDeg == 'number' && Number.isFinite(r.angleOffsetDeg)
       && r.angleOffsetDeg >= -360 && r.angleOffsetDeg <= 360 ? r.angleOffsetDeg : undefined;
-    return {
+    return sync({
       kind: 'chuck',
-      jawCount: r.jawCount,
-      chuckDiameterMm,
+      ...fixture,
       jawHeightMm,
-      ...(jawWidthMm != undefined ? {jawWidthMm} : {}),
-      ...(jawDepthMm != undefined ? {jawDepthMm} : {}),
       ...(gripDiameterMm != undefined ? {gripDiameterMm} : {}),
       ...(angleOffsetDeg != undefined ? {angleOffsetDeg} : {}),
-    };
+    });
   }
   if (r.kind != 'vise' || !Array.isArray(r.clampFaces) || r.clampFaces.length != 2) return undefined;
   const faces: ClampFace[] = [];
@@ -884,26 +1011,40 @@ export function sanitizeStoredHolding(raw: unknown, model: StepModel): SetupHold
   const preset = isVisePreset(r.preset) ? r.preset : undefined;
   const jawWidthMm = pos(r.jawWidthMm);
   const jawDepthMm = pos(r.jawDepthMm);
+  let fixture: { fixtureId?: string, fixture: ViseFixtureParams } | undefined;
+  if (snapshot?.kind == 'vise') fixture = {...(fixtureId ? {fixtureId} : {}), fixture: snapshot};
+  else if (fixtureId && lookup?.(fixtureId)?.kind == 'vise') fixture = {fixtureId, fixture: fixtureParams(lookup(fixtureId)!) as ViseFixtureParams};
+  else if (preset == 'kurt-4' || preset == 'kurt-6') fixture = migrateKurt(preset, jawWidthMm, jawDepthMm);
   const jawOffsetMm = typeof r.jawOffsetMm == 'number' && Number.isFinite(r.jawOffsetMm)
     && Math.abs(r.jawOffsetMm) > 1e-6 && Math.abs(r.jawOffsetMm) <= 10000
     ? r.jawOffsetMm : undefined;
-  return {
+  return sync({
     kind: 'vise',
-    ...(preset ? {preset} : {}),
+    ...(fixture ?? {}),
     clampFaces: [faces[0], faces[1]],
     jawHeightMm,
-    ...(jawWidthMm != undefined ? {jawWidthMm} : {}),
-    ...(jawDepthMm != undefined ? {jawDepthMm} : {}),
+    ...(!fixture && jawWidthMm != undefined ? {jawWidthMm} : {}),
+    ...(!fixture && jawDepthMm != undefined ? {jawDepthMm} : {}),
     ...(jawOffsetMm != undefined ? {jawOffsetMm} : {}),
-  };
+  });
+}
+
+/** A library fixture by ID or name (case-insensitive) for the agent ([R314]); throws when unknown. */
+function findAgentFixture(raw: unknown, library: readonly Fixture[], kind: 'vise' | 'chuck'): Fixture {
+  const key = String(raw).trim();
+  const lower = key.toLowerCase();
+  const f = library.find(e => e.id == key) ?? library.find(e => e.id.toLowerCase() == lower || e.name.toLowerCase() == lower);
+  if (!f) throw new Error(`Unknown fixture "${key}". Call list_fixtures for the library.`);
+  if (f.kind != kind) throw new Error(`Fixture "${f.name}" is a ${f.kind}, not a ${kind}.`);
+  return f;
 }
 
 /**
- * Parses the agent's `set_setup` `holding` ([R191]); throws with the reason. Geometry (faces
- * opposite, horizontal, jaw height, chuck fit) is checked against the setup by {@link viseJaws} or
- * {@link chuckJaws}.
+ * Parses the agent's `set_setup` `holding` ([R191], [R314]) against the fixture `library`; throws
+ * with the reason. Geometry (faces opposite, horizontal, jaw height, chuck fit) is checked against
+ * the setup by {@link viseJaws} or {@link chuckJaws}.
  */
-export function parseAgentHolding(raw: unknown, model: StepModel): SetupHolding {
+export function parseAgentHolding(raw: unknown, model: StepModel, library: readonly Fixture[] = DEFAULT_FIXTURES): SetupHolding {
   if (!raw || typeof raw != 'object') {
     throw new Error('holding must be an object {kind: "vise", ...}, {kind: "chuck", ...}, or {kind: "other", note}, or null to clear it.');
   }
@@ -917,18 +1058,26 @@ export function parseAgentHolding(raw: unknown, model: StepModel): SetupHolding 
     if (!Number.isFinite(n) || n <= 0 || n > 10000) throw new Error(`holding.${field} must be a number greater than 0 (mm).`);
     return n;
   };
+  const hasFixture = r.fixture !== undefined && r.fixture !== null && String(r.fixture).trim() != '';
   if (r.kind == 'other') {
     const note = typeof r.note == 'string' ? r.note.trim().slice(0, MAX_NOTE) : '';
     if (!note) throw new Error('holding kind "other" needs a note describing how the part is held.');
     return {kind: 'other', note};
   }
   if (r.kind == 'chuck') {
-    const jc = typeof r.jawCount == 'number' ? r.jawCount : Number(r.jawCount);
-    if (jc !== 3 && jc !== 4) throw new Error('holding.jawCount must be 3 or 4.');
-    const chuckDiameterMm = num(r.chuckDiameterMm, 'chuckDiameterMm', false) ?? DEFAULT_CHUCK_DIAMETER_MM;
+    let fixture: { fixtureId?: string, fixture: ChuckFixtureParams };
+    if (hasFixture) {
+      const f = findAgentFixture(r.fixture, library, 'chuck');
+      fixture = {fixtureId: f.id, fixture: fixtureParams(f) as ChuckFixtureParams};
+    } else {
+      const jc = typeof r.jawCount == 'number' ? r.jawCount : Number(r.jawCount);
+      if (jc !== 3 && jc !== 4) throw new Error('holding.jawCount must be 3 or 4 (or pass a library fixture).');
+      const chuckDiameterMm = num(r.chuckDiameterMm, 'chuckDiameterMm', false) ?? DEFAULT_CHUCK_DIAMETER_MM;
+      fixture = migrateChuck(jc, chuckDiameterMm, num(r.jawWidthMm, 'jawWidthMm', false), num(r.jawDepthMm, 'jawDepthMm', false));
+      const lib = fixture.fixtureId ? library.find(e => e.id == fixture.fixtureId) : undefined;
+      if (lib?.kind == 'chuck') fixture = {fixtureId: lib.id, fixture: fixtureParams(lib) as ChuckFixtureParams};
+    }
     const jawHeightMm = num(r.jawHeightMm, 'jawHeightMm', true)!;
-    const jawWidthMm = num(r.jawWidthMm, 'jawWidthMm', false);
-    const jawDepthMm = num(r.jawDepthMm, 'jawDepthMm', false);
     const gripDiameterMm = num(r.gripDiameterMm, 'gripDiameterMm', false);
     let angleOffsetDeg: number | undefined;
     if (r.angleOffsetDeg !== undefined && r.angleOffsetDeg !== null) {
@@ -938,22 +1087,29 @@ export function parseAgentHolding(raw: unknown, model: StepModel): SetupHolding 
     }
     return {
       kind: 'chuck',
-      jawCount: jc,
-      chuckDiameterMm,
+      ...fixture,
       jawHeightMm,
-      ...(jawWidthMm != undefined ? {jawWidthMm} : {}),
-      ...(jawDepthMm != undefined ? {jawDepthMm} : {}),
       ...(gripDiameterMm != undefined ? {gripDiameterMm} : {}),
       ...(angleOffsetDeg != undefined ? {angleOffsetDeg} : {}),
     };
   }
   if (r.kind != 'vise') throw new Error('holding.kind must be "vise", "chuck", or "other".');
   let preset: VisePreset | undefined;
-  if (r.preset !== undefined && r.preset !== null) {
+  if (!hasFixture && r.preset !== undefined && r.preset !== null) {
     if (!isVisePreset(r.preset)) {
-      throw new Error(`holding.preset must be one of: ${VISE_PRESET_IDS.join(', ')}.`);
+      throw new Error(`holding.preset must be one of: ${VISE_PRESET_IDS.join(', ')} (or pass a library fixture).`);
     }
     preset = r.preset;
+  }
+  let fixture: { fixtureId?: string, fixture: ViseFixtureParams } | undefined;
+  if (hasFixture) {
+    const f = findAgentFixture(r.fixture, library, 'vise');
+    fixture = {fixtureId: f.id, fixture: fixtureParams(f) as ViseFixtureParams};
+  } else if (preset == 'kurt-4' || preset == 'kurt-6') {
+    const lib = library.find(e => e.id == preset);
+    fixture = lib?.kind == 'vise'
+      ? {fixtureId: lib.id, fixture: fixtureParams(lib) as ViseFixtureParams}
+      : {fixtureId: preset, fixture: kurtVise(preset)};
   }
   if (!Array.isArray(r.clampFaces) || r.clampFaces.length != 2) {
     throw new Error(`holding.clampFaces must list two opposite faces: planar face ids or stock sides (${STOCK_SIDES.join(', ')}).`);
@@ -979,28 +1135,33 @@ export function parseAgentHolding(raw: unknown, model: StepModel): SetupHolding 
   }
   return {
     kind: 'vise',
-    ...(preset ? {preset} : {}),
+    ...(fixture ?? {}),
     clampFaces: [faces[0], faces[1]],
     jawHeightMm,
-    ...(jawWidthMm != undefined ? {jawWidthMm} : {}),
-    ...(jawDepthMm != undefined ? {jawDepthMm} : {}),
+    ...(!fixture && jawWidthMm != undefined ? {jawWidthMm} : {}),
+    ...(!fixture && jawDepthMm != undefined ? {jawDepthMm} : {}),
     ...(jawOffsetMm != undefined ? {jawOffsetMm} : {}),
   };
 }
 
-/** The holding as the agent sees it in `get_setups` ([R191]). */
-export function holdingForAgent(setup: CamSetup, model: StepModel | undefined, ev: EvaluatedSetup | undefined) {
+/** The holding as the agent sees it in `get_setups` ([R191], [R314]). */
+export function holdingForAgent(setup: CamSetup, model: StepModel | undefined, ev: EvaluatedSetup | undefined, lookup?: FixtureLookup) {
   const h = setup.holding;
   if (!h) return null;
   if (h.kind == 'other') return {kind: 'other', note: h.note, summary: describeHolding(h)};
+  const fixtureInfo = (name: string | undefined) => ({
+    ...(h.fixtureId ? {fixtureId: h.fixtureId} : {}),
+    ...(name ? {fixture: name} : {}),
+    ...(lookup ? {inLibrary: holdingInLibrary(h, lookup)} : {}),
+  });
   if (h.kind == 'chuck') {
+    const f = chuckFixtureOf(h);
     const out: Record<string, unknown> = {
       kind: 'chuck',
-      jawCount: h.jawCount,
-      chuckDiameterMm: h.chuckDiameterMm,
+      ...fixtureInfo(f?.name),
+      ...(f ? {jawCount: f.jawCount, chuckDiameterMm: f.bodyDiameterMm, jawWidthMm: f.jawWidthMm} : {}),
+      ...(f?.jawDepthMm != undefined ? {jawDepthMm: f.jawDepthMm} : {}),
       jawHeightMm: h.jawHeightMm,
-      ...(h.jawWidthMm != undefined ? {jawWidthMm: h.jawWidthMm} : {}),
-      ...(h.jawDepthMm != undefined ? {jawDepthMm: h.jawDepthMm} : {}),
       ...(h.gripDiameterMm != undefined ? {gripDiameterMm: h.gripDiameterMm} : {}),
       ...(h.angleOffsetDeg != undefined ? {angleOffsetDeg: h.angleOffsetDeg} : {}),
       summary: describeHolding(h),
@@ -1017,13 +1178,16 @@ export function holdingForAgent(setup: CamSetup, model: StepModel | undefined, e
     }
     return out;
   }
+  const vf = viseFixtureOf(h);
   const out: Record<string, unknown> = {
     kind: 'vise',
-    ...(h.preset ? {preset: h.preset} : {}),
+    ...fixtureInfo(vf?.name),
+    ...(!vf ? {preset: 'custom'} : {}),
     clampFaces: h.clampFaces,
     jawHeightMm: h.jawHeightMm,
-    ...(h.jawWidthMm != undefined ? {jawWidthMm: h.jawWidthMm} : {}),
-    ...(h.jawDepthMm != undefined ? {jawDepthMm: h.jawDepthMm} : {}),
+    ...(viseJawWidth(h) != undefined ? {jawWidthMm: viseJawWidth(h)} : {}),
+    ...((vf?.jawThicknessMm ?? h.jawDepthMm) != undefined ? {jawDepthMm: vf?.jawThicknessMm ?? h.jawDepthMm} : {}),
+    ...(vf ? {maxOpeningMm: vf.maxOpeningMm} : {}),
     ...(h.jawOffsetMm != undefined && Math.abs(h.jawOffsetMm) > 1e-6 ? {jawOffsetMm: h.jawOffsetMm} : {}),
     summary: describeHolding(h),
   };
@@ -1037,4 +1201,57 @@ export function holdingForAgent(setup: CamSetup, model: StepModel | undefined, e
     }
   }
   return out;
+}
+
+/**
+ * A library fixture clamping a sample stock in work coordinates, for [U97]'s preview ([R309]):
+ * the vise grips a block half its max opening (at most 0.8 × the jaw width) on its `±Y` sides,
+ * the chuck a round bar 0.4 × its body Ø. Returns the fixture and the stock (box or cylinder).
+ */
+export function fixturePreview(f: ViseFixtureParams | ChuckFixtureParams): {
+  spec: FixtureSpec
+  stock: { shape: 'box', min: Vec3, max: Vec3 } | { shape: 'cylinder', center: Vec3, radius: number, height: number }
+} {
+  if (f.kind == 'vise') {
+    const w = Math.max(5, Math.min(f.maxOpeningMm * 0.5, f.jawWidthMm * 0.8));
+    const l = Math.max(5, f.jawWidthMm * 0.75);
+    const h = Math.max(10, Math.min(f.jawHeightMm * 1.2, f.maxOpeningMm * 0.4));
+    const grip = Math.min(h * 0.45, f.jawHeightMm);
+    const body = viseBody(f);
+    const preset = matchingKurtPreset(body, f.jawWidthMm, f.jawThicknessMm);
+    return {
+      spec: {
+        kind: 'vise',
+        ...(preset ? {preset} : {vise: body}),
+        bottomZ: -h,
+        jawHeightMm: grip,
+        jaws: [
+          {point: [0, w / 2], normal: [0, 1], widthMm: f.jawWidthMm, thicknessMm: f.jawThicknessMm},
+          {point: [0, -w / 2], normal: [0, -1], widthMm: f.jawWidthMm, thicknessMm: f.jawThicknessMm},
+        ],
+      },
+      stock: {shape: 'box', min: [-l / 2, -w / 2, -h], max: [l / 2, w / 2, 0]},
+    };
+  }
+  const d = f.bodyDiameterMm * 0.4;
+  const h = Math.max(10, f.bodyDiameterMm * 0.45);
+  const grip = Math.min(h * 0.5, f.jawHeightMm ?? h * 0.3);
+  const gripR = d / 2;
+  const depth = f.jawDepthMm ?? Math.max(0.5, f.bodyDiameterMm / 2 - gripR);
+  const jaws: FixtureJawSpec[] = [];
+  for (let i = 0; i < f.jawCount; i++) {
+    const a = (i * 2 * Math.PI) / f.jawCount;
+    jaws.push({point: [gripR * Math.cos(a), gripR * Math.sin(a)], normal: [Math.cos(a), Math.sin(a)], widthMm: f.jawWidthMm, thicknessMm: depth});
+  }
+  const face = chuckFaceZ(f, -h, grip);
+  return {
+    spec: {
+      kind: 'chuck',
+      bottomZ: -h,
+      jawHeightMm: grip,
+      jaws,
+      chuck: {center: [0, 0], diameterMm: f.bodyDiameterMm, bodyHeightMm: f.bodyHeightMm, jawSteps: f.jawSteps, ...(face < -h ? {faceZ: face} : {})},
+    },
+    stock: {shape: 'cylinder', center: [0, 0, -h], radius: gripR, height: h},
+  };
 }

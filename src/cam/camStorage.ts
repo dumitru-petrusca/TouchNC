@@ -7,6 +7,7 @@ import {
 } from './camSetup';
 import {sanitizeStoredRefs} from './originRefs';
 import {holdingError, sanitizeStoredHolding} from './camHolding';
+import {getFixture} from './fixtureLibrary';
 import {
   CONTOUR_SIDES, ContourSide, CUT_DIRECTIONS, CutDirection, MachiningPlan, OPERATION_TYPES,
   OperationType, PlanOperation, PlanTool,
@@ -330,7 +331,8 @@ export function sanitizeStoredPlan(
   });
   // workholding ([R191]): absent in older plans; dropped when malformed or no longer fitting the setup
   setups = setups.map((s, i) => {
-    const holding = sanitizeStoredHolding(rawSetups[i].holding, model);
+    // legacy presets migrate; the library entry of a fixtureId wins over the snapshot ([R313])
+    const holding = sanitizeStoredHolding(rawSetups[i].holding, model, getFixture);
     if (!holding) return s;
     const next = {...s, holding};
     return holdingError(next, model, evaluateSetup(next, model, stock)) ? s : next;

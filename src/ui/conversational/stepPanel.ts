@@ -6,7 +6,7 @@ import {beep} from '../feedback';
 import {Icon, svgIcon} from '../icons';
 import {btnPrimaryClass, css, cssClass, setToggled} from '../commonStyles';
 import {
-  alertBanner, numFieldButton, sectionLabel, segmentedControl, selectField, SelectFieldOption,
+  alertBanner, numFieldButton, sectionLabel, segmentedControl, selectField, SelectFieldOption, selectInlineClass, selectRow,
 } from '../controls';
 import {isInchMode} from '../../machine/modal';
 import {encodePath, FSFile, FSType, readSdFile, replaceSdFile} from '../../fs/fs';
@@ -22,7 +22,7 @@ import {SimPlayer} from '../../toolpath/simPlayer';
 import {SimPanel, simPanelButtonClass} from '../../toolpath/simPanel';
 import {materialKc, MoveLoads} from '../../toolpath/cutLoad';
 import type {GCodeModel} from '../../toolpath/gcodeModel';
-import {connectionChannel, machineProfileChannel, preferencesChannel, statusReportChannel, tabSelectChannel, toolTableChannel} from '../../events/eventbus';
+import {connectionChannel, fixtureLibraryChannel, machineProfileChannel, preferencesChannel, statusReportChannel, tabSelectChannel, toolTableChannel} from '../../events/eventbus';
 import {selectTab} from '../tabs';
 import {loadGeneratedGCode} from '../program';
 import {
@@ -66,10 +66,13 @@ import {
 import {originRefOverlay} from './originRefsCard';
 import {publishActiveCamSetup} from '../../cam/activeCamSetup';
 import {
-  CHUCK_DIAMETER_PRESETS_MM, ChuckHolding, ChuckJawCount, ClampFace, DEFAULT_JAW_DEPTH_MM, defaultChuckDiameterForStock,
-  defaultChuckJawWidth, defaultJawHeight, describeHolding, fixtureGeometryModel, holdingError, jawBoxesModel,
-  jawTangent, SetupHolding, stockExtentAlong, VISE_PRESETS, ViseHolding, viseJaws,
+  ChuckHolding, chuckFixtureOf, ClampFace, DEFAULT_JAW_DEPTH_MM, defaultChuckDiameterForStock, defaultChuckGripDiameter,
+  defaultJawHeight, describeHolding, fixtureGeometryModel, holdingError, holdingInLibrary, jawBoxesModel,
+  jawTangent, SetupHolding, stockExtentAlong, syncHoldingWithLibrary, viseFixtureOf, ViseHolding, viseJawWidth, viseJaws,
 } from '../../cam/camHolding';
+import {ChuckFixtureParams, fixtureParams, legacyChuck, ViseFixtureParams} from '../../cam/fixtures';
+import {getFixture, getFixtures} from '../../cam/fixtureLibrary';
+import {fixturesButton, openFixturesDialog} from '../fixtureDialog';
 import {Numpad, NumpadType} from '../numpad';
 import {
   buildContourRequests, CamGenerateOpResult, generateContourGCode,
@@ -434,7 +437,9 @@ export class StepPanel {
         () => void this.generateGCode(), '', btnPrimaryClass.plus(generateBtnClass));
     this.setupHeaderActionsEl = panel('cam-setup-header-actions', setupHeaderActionsClass,
         [this.workholdingBtn, this.generateBtn]);
-    const rightGroup = panel('', fileBarRightClass, [this.simulateBtn, this.verifyBtn]);
+    // [U98] the fixture library from the CAM top bar, before Simulate ([R309])
+    const rightGroup = panel('', fileBarRightClass, [fixturesButton(() => openFixturesDialog(this.activeFixtureId())), this.simulateBtn, this.verifyBtn]);
+    fixtureLibraryChannel.register(() => this.syncPlanFixtures(), 'cam-fixtures');
 
     this.fileBar = panel('cam-file-bar', fileBarClass,
         [this.openMenu.element, this.moveMenu.element, rightGroup, this.fileInput]);
@@ -2979,6 +2984,26 @@ export class StepPanel {
     );
   }
 
+  /** The active setup's library fixture ID, for [U98] ([R309]). */
+  private activeFixtureId(): string | undefined {
+    const h = this.plan.setups.find(s => s.name == this.activeSetupName)?.holding;
+    return h && h.kind != 'other' && holdingInLibrary(h, getFixture) ? h.fixtureId : undefined;
+  }
+
+  /** The library changed: setups using an entry take its sizes, the library wins ([R313]). */
+  private syncPlanFixtures() {
+    let changed = false;
+    const setups = this.plan.setups.map(s => {
+      if (!s.holding) return s;
+      const holding = syncHoldingWithLibrary(s.holding, getFixture);
+      if (holding === s.holding) return s;
+      changed = true;
+      return {...s, holding};
+    });
+    if (changed) this.setPlan({...this.plan, setups});
+    else this.renderWorkholdingDialog();
+  }
+
   /**
    * Opens the per-setup Workholding dialog ([U90], [R191]). While open, [U63] stays in the active
    * setup's work frame with the fixture overlay drawn live.
@@ -3092,34 +3117,33 @@ export class StepPanel {
 
     const activeKind: 'none' | 'vise' | 'chuck' | 'other' = !curHolding ? 'none' : curHolding.kind;
 
-    const selectVise = (preset: 'kurt-4' | 'kurt-6' | 'custom') => {
+    // [R191] [R313] fixtures come from the library ([R308]); a snapshot not in it stays selectable
+    const library = getFixtures();
+    const libVises = library.filter((f): f is typeof f & ViseFixtureParams => f.kind == 'vise');
+    const libChucks = library.filter((f): f is typeof f & ChuckFixtureParams => f.kind == 'chuck');
+    const prevGrip = curHolding && curHolding.kind != 'other' ? curHolding.jawHeightMm : defaultJawHeight(ev);
+
+    const selectVise = (choice: string) => {
       const prevVise = curHolding?.kind == 'vise' ? curHolding : undefined;
       const clampFaces: [ClampFace, ClampFace] = prevVise ? [prevVise.clampFaces[0], prevVise.clampFaces[1]] : ['stock:-Y', 'stock:+Y'];
-      const jawHeightMm = prevVise?.jawHeightMm ?? (curHolding?.kind == 'chuck' ? curHolding.jawHeightMm : defaultJawHeight(ev));
+      const keepOffset = prevVise?.jawOffsetMm != undefined ? {jawOffsetMm: prevVise.jawOffsetMm} : {};
       let next: ViseHolding;
-      if (preset == 'kurt-4' || preset == 'kurt-6') {
-        const spec = VISE_PRESETS[preset];
+      if (choice == 'custom') {
+        const prevCustom = prevVise && !viseFixtureOf(prevVise) ? prevVise : undefined;
         next = {
           kind: 'vise',
-          preset,
           clampFaces,
-          jawHeightMm,
-          jawWidthMm: spec.jawWidthMm,
-          jawDepthMm: spec.jawDepthMm,
-          ...(prevVise?.jawOffsetMm != undefined ? {jawOffsetMm: prevVise.jawOffsetMm} : {}),
+          jawHeightMm: prevGrip,
+          ...(prevCustom?.jawWidthMm != undefined ? {jawWidthMm: prevCustom.jawWidthMm} : {}),
+          jawDepthMm: prevCustom?.jawDepthMm ?? DEFAULT_JAW_DEPTH_MM,
+          ...(prevCustom?.jawWidthMm != undefined ? keepOffset : {}),
         };
       } else {
-        next = {
-          kind: 'vise',
-          preset: 'custom',
-          clampFaces,
-          jawHeightMm,
-          ...(prevVise?.jawWidthMm != undefined ? {jawWidthMm: prevVise.jawWidthMm} : {}),
-          jawDepthMm: prevVise?.jawDepthMm ?? DEFAULT_JAW_DEPTH_MM,
-          ...(prevVise?.jawWidthMm != undefined && prevVise.jawOffsetMm != undefined ? {jawOffsetMm: prevVise.jawOffsetMm} : {}),
-        };
+        const f = getFixture(choice);
+        if (f?.kind != 'vise') return;
+        next = {kind: 'vise', fixtureId: f.id, fixture: fixtureParams(f) as ViseFixtureParams, clampFaces, jawHeightMm: prevGrip, ...keepOffset};
       }
-      // If a carried-over jawOffsetMm exceeds the new preset's overlap limit, reset to centered.
+      // If a carried-over jawOffsetMm exceeds the new vise's overlap limit, reset to centered.
       if (next.jawOffsetMm != undefined && this.model) {
         const probe = cloneSetup(setup, setup.name);
         probe.holding = next;
@@ -3132,32 +3156,76 @@ export class StepPanel {
 
     const selectDefaultVise = () => {
       if (curHolding?.kind == 'vise') return;
+      // the library vise with the smallest max opening that fits the stock's Y span, else Custom
       const ySpan = ev.workStockBounds.max[1] - ev.workStockBounds.min[1];
-      const preset: 'kurt-4' | 'kurt-6' | 'custom' = ySpan <= VISE_PRESETS['kurt-4'].maxOpeningMm
-        ? 'kurt-4'
-        : ySpan <= VISE_PRESETS['kurt-6'].maxOpeningMm
-          ? 'kurt-6'
-          : 'custom';
-      selectVise(preset);
+      const fit = libVises.filter(f => f.maxOpeningMm >= ySpan).sort((a, b) => a.maxOpeningMm - b.maxOpeningMm)[0];
+      selectVise(fit ? fit.id : 'custom');
     };
 
-    const selectChuck = (jawCount: ChuckJawCount) => {
+    const chuckWith = (fixture: { fixtureId?: string, fixture: ChuckFixtureParams }): ChuckHolding => {
       const prevChuck = curHolding?.kind == 'chuck' ? curHolding : undefined;
-      const chuckDiameterMm = prevChuck?.chuckDiameterMm ?? defaultChuckDiameterForStock(ev, jawCount);
-      const jawHeightMm = prevChuck?.jawHeightMm ?? (curHolding?.kind == 'vise' ? curHolding.jawHeightMm : defaultJawHeight(ev));
-      const jawWidthMm = prevChuck?.jawWidthMm ?? defaultChuckJawWidth(chuckDiameterMm);
-      const next: ChuckHolding = {
+      return {
         kind: 'chuck',
-        jawCount,
-        chuckDiameterMm,
-        jawHeightMm,
-        jawWidthMm,
-        ...(prevChuck?.jawDepthMm != undefined ? {jawDepthMm: prevChuck.jawDepthMm} : {}),
+        ...fixture,
+        jawHeightMm: prevGrip,
         ...(prevChuck?.gripDiameterMm != undefined ? {gripDiameterMm: prevChuck.gripDiameterMm} : {}),
         ...(prevChuck?.angleOffsetDeg != undefined ? {angleOffsetDeg: prevChuck.angleOffsetDeg} : {}),
       };
-      applyHolding(next);
     };
+
+    const selectChuck = (id: string) => {
+      const f = getFixture(id);
+      if (f?.kind != 'chuck') return;
+      applyHolding(chuckWith({fixtureId: f.id, fixture: fixtureParams(f) as ChuckFixtureParams}));
+    };
+
+    const selectDefaultChuck = () => {
+      if (curHolding?.kind == 'chuck') return;
+      // the smallest library chuck (3-jaw first) at least 10 mm larger than the grip, else the largest
+      const ordered = [...libChucks].sort((a, b) => (a.jawCount == 3 ? 0 : 1) - (b.jawCount == 3 ? 0 : 1) || a.bodyDiameterMm - b.bodyDiameterMm);
+      const fit = ordered.find(f => f.bodyDiameterMm >= defaultChuckGripDiameter(ev, f.jawCount) + 10)
+        ?? [...ordered].sort((a, b) => (a.jawCount == 3 ? 0 : 1) - (b.jawCount == 3 ? 0 : 1) || b.bodyDiameterMm - a.bodyDiameterMm)[0];
+      if (fit) selectChuck(fit.id);
+      else applyHolding(chuckWith({fixture: legacyChuck(3, defaultChuckDiameterForStock(ev, 3))}));
+    };
+
+    /** `#cam-holding-fixture` and the `Fixtures` button ([R191], [R309]). */
+    const fixtureRow = (h: ViseHolding | ChuckHolding) => {
+      const isVise = h.kind == 'vise';
+      const fixture = isVise ? viseFixtureOf(h) : chuckFixtureOf(h);
+      const inLib = holdingInLibrary(h, getFixture);
+      const options = (isVise ? libVises : libChucks).map(f => ({value: f.id, label: f.name}));
+      if (isVise) options.push({value: 'custom', label: 'Custom'});
+      if (fixture && !inLib) options.push({value: '__snapshot', label: `${fixture.name} (not in library)`});
+      const value = fixture ? (inLib ? h.fixtureId! : '__snapshot') : 'custom';
+      const sel = selectField({
+        id: 'cam-holding-fixture',
+        options,
+        value,
+        ariaLabel: isVise ? 'Vise' : 'Chuck',
+        title: isVise ? 'Vise from the fixture library' : 'Chuck from the fixture library',
+        css: selectInlineClass,
+        onChange: v => {
+          if (v == '__snapshot') return;
+          if (isVise) selectVise(v);
+          else selectChuck(v);
+        },
+      });
+      const btn = button('cam-holding-fixtures', 'Fixtures', 'Edit the fixture library',
+          () => openFixturesDialog(inLib ? h.fixtureId : undefined), '', holdingFixturesBtnClass);
+      return panel('', holdingFixtureRowClass, [selectRow(isVise ? 'Vise' : 'Chuck', sel), btn]);
+    };
+
+    const infoTile = (id: string, label: string, mm: number) => numFieldButton({
+      id,
+      variant: 'tile',
+      label,
+      title: `${label} of the library fixture (edit it with Fixtures)`,
+      valueText: `${toDisp(mm)} ${unit}`,
+      getNumpadValue: () => String(toDisp(mm)),
+      onCommit: () => {},
+      disabled: true,
+    });
 
     const kindGrid = segmentedControl<'none' | 'vise' | 'chuck' | 'other'>({
       id: 'cam-holding-kind',
@@ -3178,7 +3246,7 @@ export class StepPanel {
           value: 'vise',
           id: 'cam-holding-kind-vise',
           label: 'Vise',
-          title: 'Machinist vise (Kurt 4", Kurt 6", or custom)',
+          title: 'Machinist vise from the fixture library, or custom jaws',
           dataset: {kind: 'vise'},
           iconSvg: '<rect x="4" y="25" width="36" height="5" rx="1.5" fill="currentColor" fill-opacity="0.16"/><rect x="6" y="10" width="8" height="15" rx="1.5" fill="currentColor" fill-opacity="0.22"/><rect x="30" y="10" width="8" height="15" rx="1.5" fill="currentColor" fill-opacity="0.22"/><rect x="14" y="6" width="16" height="15" rx="1" fill="currentColor" fill-opacity="0.10"/>',
         },
@@ -3186,7 +3254,7 @@ export class StepPanel {
           value: 'chuck',
           id: 'cam-holding-kind-chuck',
           label: 'Chuck',
-          title: '3-jaw or 4-jaw chuck',
+          title: '3-jaw or 4-jaw chuck from the fixture library',
           dataset: {kind: 'chuck'},
           iconSvg: '<circle cx="22" cy="18" r="13.5" fill="currentColor" fill-opacity="0.08"/><circle cx="22" cy="18" r="4.8" fill="currentColor" fill-opacity="0.14"/><rect x="19.5" y="4.8" width="5" height="8" rx="1" fill="currentColor" fill-opacity="0.28"/><rect x="19.5" y="4.8" width="5" height="8" rx="1" fill="currentColor" fill-opacity="0.28" transform="rotate(-120 22 18)"/><rect x="19.5" y="4.8" width="5" height="8" rx="1" fill="currentColor" fill-opacity="0.28" transform="rotate(120 22 18)"/>',
         },
@@ -3202,7 +3270,7 @@ export class StepPanel {
       onSelect: kind => {
         if (kind == 'none') applyHolding(undefined);
         else if (kind == 'vise') selectDefaultVise();
-        else if (kind == 'chuck') { if (curHolding?.kind != 'chuck') selectChuck(3); }
+        else if (kind == 'chuck') selectDefaultChuck();
         else { if (curHolding?.kind != 'other') applyHolding({kind: 'other', note: 'Toe clamps'}); }
       },
     });
@@ -3215,19 +3283,6 @@ export class StepPanel {
       const isX = (v.clampFaces[0] == 'stock:-X' && v.clampFaces[1] == 'stock:+X')
         || (v.clampFaces[0] == 'stock:+X' && v.clampFaces[1] == 'stock:-X');
       const hasModelFaces = !isY && !isX;
-
-      const presetTrack = segmentedControl<'kurt-4' | 'kurt-6' | 'custom'>({
-        variant: 'track',
-        columns: 3,
-        ariaLabel: 'Vise preset',
-        value: v.preset == 'kurt-4' || v.preset == 'kurt-6' ? v.preset : 'custom',
-        options: [
-          {value: 'kurt-4', id: 'cam-holding-kurt-4', label: 'Kurt 4"', title: 'Kurt 4" machinist vise (101.6 mm jaws)'},
-          {value: 'kurt-6', id: 'cam-holding-kurt-6', label: 'Kurt 6"', title: 'Kurt 6" machinist vise (152.4 mm jaws)'},
-          {value: 'custom', id: 'cam-holding-custom', label: 'Custom', title: 'Custom vise jaw dimensions'},
-        ],
-        onSelect: preset => selectVise(preset),
-      });
 
       const fmtFace = (f: ClampFace) => typeof f == 'number' ? `#${f}` : `stock ${f.slice(6).replace('-', '\u2212')}`;
       const clampTrack = segmentedControl<'y' | 'x' | 'faces'>({
@@ -3260,15 +3315,20 @@ export class StepPanel {
         },
       });
 
-      const presetSpec = v.preset == 'kurt-4' || v.preset == 'kurt-6' ? VISE_PRESETS[v.preset] : undefined;
-      const effWidth = v.jawWidthMm ?? presetSpec?.jawWidthMm;
+      const vf = viseFixtureOf(v);
+      const effWidth = viseJawWidth(v);
+      const gripTile = dimTile('cam-holding-jaw-height', 'Grip height', v.jawHeightMm, mm => {
+        if (mm != undefined) applyHolding({...v, jawHeightMm: mm});
+      });
       holdingControls.push(
-        presetTrack,
+        fixtureRow(v),
         clampTrack,
-        panel('', stockDimGrid3Class, [
-          dimTile('cam-holding-jaw-height', 'Grip height', v.jawHeightMm, mm => {
-            if (mm != undefined) applyHolding({...v, jawHeightMm: mm});
-          }),
+        vf ? panel('', stockDimGrid3Class, [
+          gripTile,
+          infoTile('cam-holding-jaw-width', 'Jaw width', vf.jawWidthMm),
+          infoTile('cam-holding-max-opening', 'Max opening', vf.maxOpeningMm),
+        ]) : panel('', stockDimGrid3Class, [
+          gripTile,
           dimTile('cam-holding-jaw-width', 'Jaw width', effWidth, mm => {
             const next: ViseHolding = {...v};
             if (mm != undefined) {
@@ -3278,8 +3338,8 @@ export class StepPanel {
               delete next.jawOffsetMm;
             }
             applyHolding(next);
-          }, {allowEmpty: !presetSpec, placeholder: 'Auto'}),
-          dimTile('cam-holding-jaw-depth', 'Jaw thick.', v.jawDepthMm ?? presetSpec?.jawDepthMm ?? DEFAULT_JAW_DEPTH_MM, mm => {
+          }, {allowEmpty: true, placeholder: 'Auto'}),
+          dimTile('cam-holding-jaw-depth', 'Jaw thick.', v.jawDepthMm ?? DEFAULT_JAW_DEPTH_MM, mm => {
             if (mm != undefined) applyHolding({...v, jawDepthMm: mm});
           }),
         ]),
@@ -3344,50 +3404,17 @@ export class StepPanel {
       }
     } else if (curHolding?.kind == 'chuck') {
       const c: ChuckHolding = curHolding;
-      const jawCountTrack = segmentedControl<'3' | '4'>({
-        variant: 'track',
-        columns: 2,
-        ariaLabel: 'Chuck jaws',
-        value: String(c.jawCount) as '3' | '4',
-        options: [
-          {value: '3', id: 'cam-holding-chuck-3', label: '3-Jaw', title: '3-jaw self-centering chuck'},
-          {value: '4', id: 'cam-holding-chuck-4', label: '4-Jaw', title: '4-jaw chuck for round or square stock'},
-        ],
-        onSelect: jc => selectChuck(Number(jc) as ChuckJawCount),
-      });
-      const matchedDia = CHUCK_DIAMETER_PRESETS_MM.find(d => Math.abs(c.chuckDiameterMm - d) < 0.05);
-      const diaTrack = segmentedControl<string>({
-        variant: 'track',
-        columns: 4,
-        ariaLabel: 'Chuck diameter preset',
-        value: matchedDia != undefined ? String(matchedDia) : null,
-        options: CHUCK_DIAMETER_PRESETS_MM.map(diaMm => {
-          const label = inches ? `${Number((diaMm / 25.4).toFixed(2))}"` : `${diaMm} mm`;
-          return {
-            value: String(diaMm),
-            id: `cam-holding-chuck-${diaMm}`,
-            label,
-            title: `Set chuck diameter to ${label}`,
-          };
-        }),
-        onSelect: v => {
-          const diaMm = Number(v);
-          applyHolding({...c, chuckDiameterMm: diaMm, jawWidthMm: defaultChuckJawWidth(diaMm)});
-        },
-      });
+      const cf = chuckFixtureOf(c);
       holdingControls.push(
-        jawCountTrack,
-        diaTrack,
+        fixtureRow(c),
         panel('', stockDimGrid3Class, [
-          dimTile('cam-holding-chuck-dia', 'Chuck \u00d8', c.chuckDiameterMm, mm => {
-            if (mm != undefined) applyHolding({...c, chuckDiameterMm: mm});
-          }),
           dimTile('cam-holding-jaw-height', 'Grip height', c.jawHeightMm, mm => {
             if (mm != undefined) applyHolding({...c, jawHeightMm: mm});
           }),
-          dimTile('cam-holding-jaw-width', 'Jaw width', c.jawWidthMm ?? defaultChuckJawWidth(c.chuckDiameterMm), mm => {
-            if (mm != undefined) applyHolding({...c, jawWidthMm: mm});
-          }),
+          ...(cf ? [
+            infoTile('cam-holding-chuck-dia', 'Chuck \u00d8', cf.bodyDiameterMm),
+            infoTile('cam-holding-jaw-width', 'Jaw width', cf.jawWidthMm),
+          ] : []),
         ]),
       );
     } else if (curHolding?.kind == 'other') {
@@ -3414,12 +3441,16 @@ export class StepPanel {
       );
     }
 
+    const chuckBadge = (h: ChuckHolding) => {
+      const f = chuckFixtureOf(h);
+      return f ? `${f.jawCount}-jaw \u00d8${toDisp(f.bodyDiameterMm)} ${unit}` : 'Chuck';
+    };
     const badgeSummary = !curHolding
       ? 'None'
       : curHolding.kind == 'vise'
-        ? `${curHolding.preset == 'kurt-4' ? 'Kurt 4"' : curHolding.preset == 'kurt-6' ? 'Kurt 6"' : 'Custom vise'} ${(curHolding.clampFaces[0] == 'stock:-Y' || curHolding.clampFaces[0] == 'stock:+Y') ? '\u00b1Y' : (curHolding.clampFaces[0] == 'stock:-X' || curHolding.clampFaces[0] == 'stock:+X') ? '\u00b1X' : 'Faces'}`
+        ? `${viseFixtureOf(curHolding)?.name ?? 'Custom vise'} ${(curHolding.clampFaces[0] == 'stock:-Y' || curHolding.clampFaces[0] == 'stock:+Y') ? '\u00b1Y' : (curHolding.clampFaces[0] == 'stock:-X' || curHolding.clampFaces[0] == 'stock:+X') ? '\u00b1X' : 'Faces'}`
         : curHolding.kind == 'chuck'
-          ? `${curHolding.jawCount}-jaw \u00d8${toDisp(curHolding.chuckDiameterMm)} ${unit}`
+          ? chuckBadge(curHolding)
           : curHolding.note;
     dlg.badgeEl.textContent = `${setup.name} \u00b7 ${badgeSummary}`;
 
@@ -5812,6 +5843,24 @@ const stockMaterialSelectClass = cssClass("camStockMaterialSelect", css`
   flex: 1;
   min-width: 0;
   font-weight: 600;
+`)
+
+// [U90] fixture select beside the Fixtures button ([R191], [R309])
+const holdingFixtureRowClass = cssClass("camHoldingFixtureRow", css`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+`)
+
+cssClass("camHoldingFixtureRow .selectRow", css`
+  background: var(--card-header);
+  border-radius: var(--radius-sm);
+`)
+
+const holdingFixturesBtnClass = cssClass("camHoldingFixturesBtn", css`
+  height: var(--ctrl-md);
+  padding: 0 16px;
 `)
 
 const holdingGroupClass = cssClass("camHoldingGroup", css`

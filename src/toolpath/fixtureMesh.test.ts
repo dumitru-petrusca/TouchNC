@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import {FixtureSpec, fixtureGeometryWork, ViseFixtureGeometry} from '../cam/camHolding';
+import {FixtureSpec, fixtureGeometryWork, fixturePreview, ViseFixtureGeometry} from '../cam/camHolding';
+import {DEFAULT_FIXTURES, kurtVise, viseBody} from '../cam/fixtures';
 import {buildFixtureGroup, disposeFixtureGroup, setFixtureTheme} from './fixtureMesh';
 
 // A Kurt 6" vise gripping the ±Y sides of a 50 mm wide stock whose bottom is at Z-20, jaws 10 high
@@ -102,3 +103,43 @@ describe('[R191] [R281] Kurt vise fixture mesh', () => {
     expect(g.children.filter(c => !c.userData.fixtureEdge)).toHaveLength(2);
   });
 });
+
+describe('[R191] [R308] library vise styles and chuck steps', () => {
+  test('[R191] a plain-style vise draws plates, jaw bodies, body and a wider base flange as plain boxes', () => {
+    const plain = {...viseBody(kurtVise('kurt-6')), style: 'plain' as const};
+    const g = buildFixtureGroup(fixtureGeometryWork({...KURT6, preset: undefined, vise: plain})!);
+    expect(named(g, 'cam-setup-jaw')).toHaveLength(2);
+    expect(named(g, 'cam-setup-vise-housing')).toHaveLength(2);
+    expect(named(g, 'cam-setup-vise-bed')).toHaveLength(1);
+    expect(named(g, 'cam-setup-vise-base')).toHaveLength(1);
+    expect(named(g, 'cam-setup-vise-body')).toHaveLength(0);
+    const bed = boxOf(named(g, 'cam-setup-vise-bed')[0]), base = boxOf(named(g, 'cam-setup-vise-base')[0]);
+    expect(bed.min.z).toBeCloseTo(BED_BOTTOM + 8.71, 4);
+    expect(bed.max.z).toBeCloseTo(PLATE_BOTTOM, 4);
+    expect(base.min.z).toBeCloseTo(BED_BOTTOM, 4);
+    expect(base.max.x - base.min.x).toBeCloseTo(198.896, 3);
+  });
+
+  test('[R191] a Kurt-style library vise takes its flange from the fixture', () => {
+    const body = {...viseBody(kurtVise('kurt-6')), baseWidthMm: 220, baseHeightMm: 15};
+    const g = buildFixtureGroup(fixtureGeometryWork({...KURT6, preset: undefined, vise: body})!);
+    const base = boxOf(named(g, 'cam-setup-vise-base')[0]);
+    expect(base.max.x - base.min.x).toBeCloseTo(220, 3);
+    expect(base.max.z - base.min.z).toBeCloseTo(15, 4);
+  });
+
+  test('[R191] [R309] chuck jaws have 1, 2 or 3 steps; the preview clamps a sample stock', () => {
+    const chuck = DEFAULT_FIXTURES.find(f => f.id == '3-jaw-100mm')! as any;
+    const count = (steps: number) => {
+      const {spec} = fixturePreview({...chuck, jawSteps: steps});
+      return (fixtureGeometryWork(spec) as any).jaws.length;
+    };
+    expect([count(1), count(2), count(3)]).toEqual([3, 6, 9]);
+    const vise = fixturePreview(kurtVise('kurt-4'));
+    expect(vise.spec).toMatchObject({kind: 'vise', preset: 'kurt-4'});
+    expect(vise.stock.shape).toBe('box');
+    const g = buildFixtureGroup(fixtureGeometryWork(vise.spec)!);
+    expect(named(g, 'cam-setup-vise-body')).toHaveLength(1);
+  });
+});
+
