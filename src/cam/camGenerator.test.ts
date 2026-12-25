@@ -26,6 +26,7 @@ import {buildContourRequests, generateContourGCode, mergeGougeReports, requestKe
 import {bindPlanToToolTable} from './camEmbed';
 import type {CamGenerateRequest, CamGenerateResponse} from './camGenerator';
 import * as engine from './native/nativeCamEngine';
+import {assembleNativeProgram} from './native/nativeCamCommon';
 import {addOperation, emptyPlan, parseToolDimensions, PlanEnvironment, setPlan, setSetup, setStock, updateOperation} from './machiningPlan';
 import {toolTypeFromName} from './camTools';
 import {sanitizeStoredPlan} from './camStorage';
@@ -205,6 +206,90 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     const one = await generateContourGCode(single.plan, roundedModel, roundedBytes);
     expect(one.ok).toBe(true);
     expect(one.fileName).toBe('/One_setup.nc');
+  });
+
+  test('[E285] [R116] first tool change emits no work-Z rapid before T1 M6; subsequent tool changes retract first', async () => {
+    const twoToolEnv: PlanEnvironment = {
+      model: roundedModel,
+      toolName: n => n == 1 ? '3mm flat 2FL' : n == 2 ? '6mm flat 3FL' : undefined,
+      toolType: name => toolTypeFromName(name),
+    };
+    const p = setPlan(emptyPlan(roundedModel), {
+      name: 'Two tools',
+      operations: [
+        {type: 'contour', name: 'Op 1', toolNumber: 1, stepdownMm: 5},
+        {type: 'contour', name: 'Op 2', toolNumber: 2, stepdownMm: 5},
+      ],
+    }, twoToolEnv);
+    expect(p.ok).toBe(true);
+    if (!p.ok) return;
+
+    const res = await generateContourGCode(p.plan, roundedModel, roundedBytes);
+    expect(res.ok).toBe(true);
+    const lines = res.gcode.trim().split('\n').map(l => l.trim());
+
+    const t1Idx = lines.indexOf('T1 M6');
+    const t2Idx = lines.indexOf('T2 M6');
+    expect(t1Idx).toBeGreaterThan(0);
+    expect(t2Idx).toBeGreaterThan(t1Idx);
+
+    // No G0/G1 Z motion (or any work-Z motion) before the first T1 M6
+    const beforeT1 = lines.slice(0, t1Idx).filter(l => !l.startsWith('('));
+    expect(beforeT1.some(l => /\bG0?[01]\b.*\bZ/i.test(l) || /\bZ[+-]?\d/i.test(l))).toBe(false);
+
+    // First tool change: M9 / M5 / T1 M6 / G90 G54 / G90 G0 Z25.000
+    expect(lines.slice(t1Idx - 2, t1Idx + 3)).toEqual([
+      'M9',
+      'M5',
+      'T1 M6',
+      'G90 G54',
+      'G90 G0 Z25.000',
+    ]);
+
+    // Subsequent tool change: G90 G0 Z25.000 BEFORE M9 / M5 / T2 M6 / G90 G54 (and not repeated after)
+    expect(lines.slice(t2Idx - 3, t2Idx + 2)).toEqual([
+      'G90 G0 Z25.000',
+      'M9',
+      'M5',
+      'T2 M6',
+      'G90 G54',
+    ]);
+    expect(lines[t2Idx + 2]).not.toBe('G90 G0 Z25.000');
+
+    // Program end keeps safe retract before M9 / M5 / M30
+    expect(lines.slice(-4)).toEqual(['G90 G0 Z25.000', 'M9', 'M5', 'M30']);
+
+    // Validator accepts the generated program with 0 errors
+    const gm = buildModel(res.gcode, new Coordinate(0, 0, 25));
+    const issues = validateProgram(res.gcode, gm, {x0: -5, y0: -5, x1: 5, y1: 5, top: 0, bottom: -10});
+    expect(issues.filter(i => i.severity == 'error')).toEqual([]);
+
+    // Also verify non-zero stockTop (+10 -> toolChangeZ = 35) and returning to T1 later still retracts before M6
+    const assembled = assembleNativeProgram(
+      {
+        name: 'Setup 1',
+        basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        originOriented: [0, 0, 0],
+        stockShape: 'box',
+        workStockBounds: {min: [-5, -5, 0], max: [5, 5, 10]},
+        workModelBounds: {min: [-5, -5, 0], max: [5, 5, 10]},
+      },
+      [
+        {number: 1, name: '3mm flat', type: 'FLAT', diameterMm: 3},
+        {number: 2, name: '6mm flat', type: 'FLAT', diameterMm: 6},
+      ],
+      [
+        {ok: true, opId: 1, name: 'A', type: 'contour', toolNumber: 1, spindleRpm: 12000, gcodeLines: ['G0 X0 Y0', 'G1 Z9 F300'], moves: 2, cycleTime: '00:00:01'},
+        {ok: true, opId: 2, name: 'B', type: 'contour', toolNumber: 2, spindleRpm: 10000, gcodeLines: ['G0 X1 Y1', 'G1 Z9 F300'], moves: 2, cycleTime: '00:00:01'},
+        {ok: true, opId: 3, name: 'C', type: 'contour', toolNumber: 1, spindleRpm: 12000, gcodeLines: ['G0 X2 Y2', 'G1 Z9 F300'], moves: 2, cycleTime: '00:00:01'},
+      ],
+    ).trim().split('\n');
+    const firstT1 = assembled.indexOf('T1 M6');
+    const secondT2 = assembled.indexOf('T2 M6');
+    const returnT1 = assembled.indexOf('T1 M6', firstT1 + 1);
+    expect(assembled.slice(firstT1 - 2, firstT1 + 3)).toEqual(['M9', 'M5', 'T1 M6', 'G90 G54', 'G90 G0 Z35.000']);
+    expect(assembled.slice(secondT2 - 3, secondT2 + 2)).toEqual(['G90 G0 Z35.000', 'M9', 'M5', 'T2 M6', 'G90 G54']);
+    expect(assembled.slice(returnT1 - 3, returnT1 + 2)).toEqual(['G90 G0 Z35.000', 'M9', 'M5', 'T1 M6', 'G90 G54']);
   });
 
   test('[E121] [R110] [R116] a legacy plan whose setups carry work offsets G56 and G55 loads, and every setup posts G54', async () => {
