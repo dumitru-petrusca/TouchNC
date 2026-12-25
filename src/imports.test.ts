@@ -96,3 +96,13 @@ test('ui.ts and preferences.ts stay free of the imports that made cycles', () =>
   expect(graph.get(path.join(SRC, 'ui/ui.ts'))!.map(rel)).not.toContain('config/preferences.ts');
   expect(graph.get(path.join(SRC, 'config/preferences.ts'))!.map(rel)).not.toContain('machine/jogPanel.ts');
 });
+
+test('package-lock.json only resolves packages from registry.npmjs.org (no internal proxy URLs)', () => {
+  const lock = JSON.parse(fs.readFileSync(path.resolve(SRC, '../package-lock.json'), 'utf8')) as {
+    packages?: Record<string, { resolved?: string }>;
+  };
+  const bad = Object.entries(lock.packages ?? {})
+    .filter(([, meta]) => meta.resolved && !meta.resolved.startsWith('https://registry.npmjs.org/'))
+    .map(([name, meta]) => `${name}: ${meta.resolved}`);
+  expect(bad).toEqual([]);
+});
