@@ -209,7 +209,8 @@
     `mode: {".tag": "overwrite"}`, `autorename: false`, `mute: true`; import downloads the same path
     (`409 path/not_found` means no export yet).
   - Tool table export ([R304], [D19]): `files/upload` of `/TouchNC/tools.json` with the same
-    `overwrite` mode and flags.
+    `overwrite` mode and flags; import ([R307]) downloads the same path (`409 path/not_found` means
+    no export yet).
   - Every call sends `Authorization: Bearer <access token>`. The app needs scopes
     `files.metadata.read`, `files.content.read`, `files.content.write`.
 - [C9] Phone capture receiver (`phoneCapture.cjs` in the Electron main process, [R285]): an HTTP

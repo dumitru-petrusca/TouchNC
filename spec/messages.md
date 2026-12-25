@@ -152,6 +152,14 @@
   tool `T<n>` is selected and tools or a probe are measured:
   `"Cannot zero Z with T<n> selected. Load reference tool T<ref> to zero Z."`. (modal alert and
   error log; [R300])
-- [M76] Tool table Dropbox export: notice `"Exported <n> tools to Dropbox"` (`tool` when `<n>` is 1;
-  `<n>` = non-empty slots; info log) and error `"Cannot export tools to Dropbox: <reason>"` (error
-  log). ([R304])
+- [M76] Tool table Dropbox export: confirmation `Export tool table`
+  `"Export <n> tools to Dropbox? This replaces /TouchNC/tools.json."` (`Cancel` / `Export`), notice
+  `"Exported <n> tools to Dropbox"` (`tool` when `<n>` is 1; `<n>` = non-empty slots; info log) and
+  error `"Cannot export tools to Dropbox: <reason>"` (error log). ([R304])
+- [M77] Tool table Dropbox import: confirmation `Import tool table` (danger)
+  `"Import <n> tools from Dropbox? This replaces T1–T15 and marks every tool length unmeasured — measure the reference tool, then each tool, before running."`
+  (`Cancel` / `Import`), notice `"Imported <n> tools from Dropbox — measure all tools before running"`
+  (`tool` when `<n>` is 1; info log) and errors `"Cannot import tools from Dropbox: <reason>"`,
+  `"No tools.json in Dropbox — export first"` and
+  `"Invalid tools.json: <not JSON | expected {version: 1, tools: [...]} | tool <i> is invalid | duplicate tool T<n> | T<n> has an invalid name | T<n> has an invalid <field> | more than one PROBE tool | holder <i> is invalid | duplicate holder ID <id>>"`
+  (error log). ([R307])

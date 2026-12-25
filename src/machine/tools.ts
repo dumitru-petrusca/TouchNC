@@ -1423,13 +1423,33 @@ export function clearTool(n: number) {
   changed();
 }
 
+/** Options of {@link replaceTools} for a tool table import ([R307]). */
+export interface ReplaceToolsOptions {
+  /** Library holders merged in the same `tools.json` write ([R295] rules: same ID replaces, none deleted). */
+  holders?: readonly ToolHolder[];
+  /**
+   * [R307] Never trust imported lengths: clear the reference Z and the measured set, mark every
+   * defined slot unmeasured (reference first), name geometry-only slots from their geometry, and when
+   * connected send `G43.1 Z0` after the slot writes ([R300]).
+   */
+  remeasure?: boolean;
+}
+
 /**
  * Replaces the whole table with these tools (number, name, and optional structured geometry):
- * the other slots are emptied and every length has to be measured again.
+ * the other slots are emptied and every length has to be measured again (offset `0` on the
+ * controller; offline as a draft, [R266]). Resolves `false` (changing nothing) when the table is not
+ * ready or a holder is invalid, else `true` once the controller and `tools.json` writes are sent.
  */
-export function replaceTools(newTools: ReplaceToolSpec[]) {
+export function replaceTools(newTools: ReplaceToolSpec[], opts: ReplaceToolsOptions = {}): Promise<boolean> {
   const local = isOffline();
-  if (!local && (!toolsReady() || syncBusy)) return;
+  if (!local && (!toolsReady() || syncBusy)) return Promise.resolve(false);
+  const holders: ToolHolder[] = [];
+  for (const h of opts.holders ?? []) {
+    const clean = sanitizeHolder(h);
+    if (!clean) return Promise.resolve(false);
+    holders.push(clean);
+  }
   beginEdit();
   if (!local) {
     measured.clear();
@@ -1439,33 +1459,50 @@ export function replaceTools(newTools: ReplaceToolSpec[]) {
       localStorage.setItem(UNMEASURED_KEY, '[]');
     }
   }
+  for (const h of holders) holderLibrary.set(h.id, h);
   const hadAny = savedParams.size > 0;
   savedParams.clear();
   let anyParams = false;
+  const defined: number[] = [];
+  const tasks: Promise<unknown>[] = [];
   for (let n = 1; n <= TOOL_COUNT; n++) {
     const t = newTools.find(item => item.number == n);
-    const cleaned = t ? cleanName(t.name) : EMPTY_NAME;
+    let cleaned = t ? cleanName(t.name) : EMPTY_NAME;
     const cleanParams = t ? sanitizeToolParams(t) : {};
+    if (opts.remeasure && cleaned == EMPTY_NAME && hasToolParams(cleanParams)) cleaned = autoToolName(cleanParams);
     applyParamsToEntry(tools[n], cleanParams);
     if (t && cleaned != EMPTY_NAME && hasToolParams(cleanParams)) {
       savedParams.set(n, {name: cleaned, ...cleanParams});
       anyParams = true;
     }
-    if (local) tools[n].name = cleaned;
-    else {
+    if (cleaned != EMPTY_NAME || hasToolParams(cleanParams)) defined.push(n);
+    if (local || opts.remeasure) tools[n].name = cleaned;
+    if (!local) {
       tools[n].offset = 0;
-      sendCommandAndGetStatus(`$T${n}=${cleaned},0`);
+      tasks.push(sendCommandAndGetStatus(`$T${n}=${cleaned},0`));
     }
   }
-  if (local) {
-    saveDraft(tools.slice(1).filter(t => !isEmpty(t.number) || previouslyMeasured(t.number)
-        || baseline!.tools[t.number - 1].name != EMPTY_NAME).map(t => t.number));
-    return;
+  if (opts.remeasure) {
+    measured.clear();
+    saveMeasured();
+    tools[0].offset = 0;
+    try { localStorage.removeItem(REFERENCE_KEY); } catch { /* ignore */ }
+    const ref = referenceToolNumber();
+    unmeasured.clear();
+    for (const n of defined.includes(ref) ? [ref, ...defined] : defined) unmeasured.add(n);
+    localStorage.setItem(UNMEASURED_KEY, JSON.stringify([...unmeasured]));
   }
-  if (anyParams || hadAny) {
-    void saveToolParams();
+  if (local) {
+    saveDraft(opts.remeasure ? range(1, TOOL_COUNT) : tools.slice(1).filter(t => !isEmpty(t.number)
+        || previouslyMeasured(t.number) || baseline!.tools[t.number - 1].name != EMPTY_NAME).map(t => t.number));
+    return Promise.resolve(true);
+  }
+  if (opts.remeasure) tasks.push(sendCommandAndGetStatus('G43.1 Z0'));
+  if (anyParams || hadAny || holders.length) {
+    tasks.push(saveToolParams());
   }
   changed();
+  return Promise.all(tasks).then(() => true);
 }
 
 /**

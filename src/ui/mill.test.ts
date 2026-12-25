@@ -41,6 +41,7 @@ jest.mock('./toolsPage', () => ({
 }));
 jest.mock('./toolsExport', () => ({
   toolsExportButton: jest.fn(() => { const b = document.createElement('button'); b.id = 'tools-export-btn'; return b; }),
+  toolsImportButton: jest.fn(() => { const b = document.createElement('button'); b.id = 'tools-import-btn'; return b; }),
 }));
 jest.mock('./conversational/feedsPage', () => ({feedsPanel: jest.fn(() => fakeEl('fake-feeds'))}));
 const mockCamSelect = jest.fn();
@@ -180,8 +181,8 @@ describe('Mill UI', () => {
       expect(nav.children.length).toBe(5);
       // [R288] Holders sits just left of Fullscreen
       expect(nav.children[3].querySelector('#tools-holders-btn')).not.toBeNull();
-      // [R304] [U95] Export sits just left of Holders
-      expect([...nav.children[3].children].map(c => c.id)).toEqual(['tools-export-btn', 'tools-holders-btn']);
+      // [U96] [U95] [R307] [R304] Import then Export sit just left of Holders
+      expect([...nav.children[3].children].map(c => c.id)).toEqual(['tools-import-btn', 'tools-export-btn', 'tools-holders-btn']);
       expect(nav.children[4].id).toBe('fullscreen');
       expect(nav.querySelector('#dropdown-menu-button')).toBeNull();
       expect(nav.querySelector('#active-state')).toBeNull();

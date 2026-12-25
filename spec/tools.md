@@ -12,7 +12,8 @@
 | [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283], [R292], [R293], [R297], [R298] |
 | [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel`, `#tool-holder-phone-qr`, `#tool-holder-phone-url`, `#tool-holder-phone-ip`, `#tool-holder-phone-status`, `#tool-holder-phone-cancel`, `#tool-holders-export`, `#tool-holders-import`, `#tool-holder-notice` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288], [R289], [R290], [R291], [R294], [R295], [R296] |
 | [U92] | Tools top-bar Holders button | `#tools-holders-btn` | [R61.1], [R288] |
-| [U95] | Tools top-bar Export button | `#tools-export-btn` | [R304], [M76] |
+| [U95] | Tools top-bar Export button (icon only) | `#tools-export-btn` | [R304], [R307], [M76] |
+| [U96] | Tools top-bar Import button (icon only) | `#tools-import-btn` | [R304], [R307], [M77] |
 
 ## Behavior
 ### Tool table management
@@ -273,9 +274,12 @@
   `Importing…`.
   - [E274] ([R296]): not connected: both disabled with tooltip `Connect Dropbox in Preferences`;
     connected and `Run`: both disabled; during an export both are disabled and `Export` pulses.
-- [R304] Tool table export: [U95] `Export` (upload icon and text, just left of `Holders`) writes the
-  current tool table to Dropbox `/TouchNC/tools.json` from the API root ([C8], [D19]), replacing an
-  earlier export, as UTF-8 JSON with 2-space indent:
+- [R304] Tool table export: [U95] (icon-only upload button, tooltip `Export tool table to Dropbox`,
+  right of [U96] and just left of `Holders`; both square, as tall as `Holders`) asks to confirm
+  `Export <n> tools to Dropbox? This replaces /TouchNC/tools.json.` (`tool` when `<n>` is 1, `<n>` =
+  non-empty slots; `Cancel` / `Export`); `Export` then writes the current tool table to Dropbox
+  `/TouchNC/tools.json` from the API root ([C8], [D19]), replacing an earlier export, as UTF-8 JSON
+  with 2-space indent:
   `{version: 1, exportedAt: <ISO time>, units: "mm", referenceTool: <n>, tools: [...], holders: [...]}`.
   `referenceTool` is the master reference slot ([R283]); `tools` lists all `T1`–`T15` as
   `{number, name, offsetMm, measured, ...}` (empty slots with `name: "--"`), `offsetMm` the slot's
@@ -285,17 +289,53 @@
   table the Tools tab shows: the cached snapshot ([R223]) with offline draft edits ([R266]). It writes
   nothing to the controller or LocalFS and shows [M76] in {messagesLog}.
   Timing: one upload, no retry; a failure needs another tap.
-  Order: the table is read when the tap starts; later edits are not in this upload.
-  Overlap: disabled (tooltip `Connect Dropbox in Preferences`) while Dropbox is not connected
-  ([R174]), disabled while tool editing is locked ([R61.1], {ProgramLocked}) and while the upload
-  runs, when it pulses with tooltip `Exporting…`.
-  Failure: an upload error logs [M76] `Cannot export tools to Dropbox: <reason>` (error).
+  Order: the table is read when `Export` is confirmed; later edits are not in this upload.
+  Overlap: [U95] and [U96] are disabled (tooltip `Connect Dropbox in Preferences`) while Dropbox is
+  not connected ([R174]), disabled while tool editing is locked ([R61.1], {ProgramLocked}) and both
+  disabled while either transfer runs; the running one pulses with tooltip `Exporting…` or
+  `Importing…`.
+  Failure: `Cancel` uploads nothing; an upload error logs [M76]
+  `Cannot export tools to Dropbox: <reason>` (error).
   - [E292] ([R304], [M76]): in `G20` with `T1` (`6mm flat`, measured reference) and `T2`
-    (`3mm ball`, offset `-2.5 mm`, measured, holder `er16`) and the rest empty, `Export` uploads
-    `/TouchNC/tools.json` in `overwrite` mode with `units: "mm"`, `referenceTool: 1`, 15 slots
+    (`3mm ball`, offset `-2.5 mm`, measured, holder `er16`) and the rest empty, a confirmed `Export`
+    uploads `/TouchNC/tools.json` in `overwrite` mode with `units: "mm"`, `referenceTool: 1`, 15 slots
     (`T3` as `{number: 3, name: "--", offsetMm: 0, measured: false}`), `T2` `offsetMm: -2.5`,
     `holders` with only `er16`, logs `Exported 2 tools to Dropbox`, and sends no command to
-    FluidNC; disconnected from Dropbox it is disabled; in `Run` it is disabled.
+    FluidNC; disconnected from Dropbox both buttons are disabled; in `Run` both are disabled.
+  - [E295] ([R304], [U95]): tapping [U95] with 2 tools shows
+    `Export 2 tools to Dropbox? This replaces /TouchNC/tools.json.`; `Cancel` uploads nothing;
+    `Export` uploads and, while uploading, [U95] pulses and [U96] is disabled too.
+- [R307] Tool table import: [U96] (icon-only download button, tooltip
+  `Import tool table from Dropbox`, just left of [U95]) first downloads `/TouchNC/tools.json` ([C8])
+  and validates it: `version: 1`, a `tools` array of slots `1`–`15` (each once) with names of at most
+  31 characters without `,;&#` or control characters and valid [R122] parameters (at most one
+  `PROBE`), and an optional `holders` array sanitized like [R295]; `offsetMm` and `measured` are
+  ignored. It then asks to confirm (danger style) `Import <n> tools from Dropbox? This replaces T1–T15
+  and marks every tool length unmeasured — measure the reference tool, then each tool, before
+  running.` (`<n>` = defined slots; `Cancel` / `Import`). `Import` replaces all 15 slots' names and
+  [R122] parameters (slots not in the file become empty; a geometry-only slot is named from its
+  geometry) and merges the file's holders into the library by [R295] rules (same ID replaces, others
+  added, none deleted) in one `tools.json` write. Imported Z offsets are never applied: every slot is
+  written `$T<n>=<name>,0` ([C2]), the measured set and the reference Z are cleared and every defined
+  slot is marked unmeasured (reference first, [R283]), so [R42]/[R298] block runs until each is
+  measured again; connected, `G43.1 Z0` follows the slot writes so no stale active TLO remains
+  ([R300]). Offline the import is an offline draft ([R266]): no controller or LocalFS write until
+  sync, which writes every replaced slot with offset `0`; lengths are still unmeasured. Shows [M77].
+  Timing: one download, no retry; nothing changes until `Import` is confirmed.
+  Order: download and validation before the confirmation; slot writes, `tools.json`, then `G43.1 Z0`.
+  Overlap: disabled like [U95] ([R304]); locking or starting another transfer before `Import` drops
+  the import.
+  Failure: a missing file, invalid JSON or invalid content logs [M77] (error) and changes nothing;
+  `Cancel` changes nothing; a table that is not ready logs
+  `Cannot import tools from Dropbox: Tool table is not ready.`
+  - [E296] ([R307], [M77]): with measured `T1` (reference, Z `-50`) and `T2` (`-2.5 mm`), importing a
+    file with `T1` (`offsetMm: -3`) and geometry-only `T3` (`DRILL`, holder `my-shrink`, `offsetMm:
+    12.5`) plus holder `my-shrink` sends `$T1=6mm flat,0`, `$T2=--,0`, `$T3=<auto name>,0`, the other
+    slots `--,0`, then `G43.1 Z0`, writes `tools.json` once with `my-shrink` added and `er16` kept,
+    clears the reference Z and marks `T1`, `T3` unmeasured (so `T1` must be measured first) and logs
+    `Imported 2 tools from Dropbox — measure all tools before running`; `Cancel` changes nothing; text
+    `{` logs `Invalid tools.json: not JSON` and asks nothing; offline the same import sends nothing
+    until reconnected and then writes every slot with offset `0`.
 - [R287] Spindle flange types: a holder's spindle mount is `CAT40`, `BT40`, `CAT30`, `BT30` or none,
   stored as that standard's trailing segments (tool-side land, 60° flank, groove bottom flat, 60°
   flank, spindle-side land, then the gauge neck up to the gauge line), so stickout, collision,

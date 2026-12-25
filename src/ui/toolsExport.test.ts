@@ -4,92 +4,219 @@ jest.mock('../http/http', () => ({
   writeFile: jest.fn(() => Promise.resolve({ok: true})),
 }));
 jest.mock('../fs/dropboxdialog', () => ({
-  dropbox: {connected: jest.fn(() => false), overwriteFile: jest.fn()},
+  dropbox: {connected: jest.fn(() => false), overwriteFile: jest.fn(), download: jest.fn()},
 }));
 jest.mock('./toolAccess', () => ({toolEditingLocked: jest.fn(() => false), toolsLive: jest.fn(() => true)}));
 jest.mock('../messages/messages', () => ({messages: {info: jest.fn(), warning: jest.fn(), error: jest.fn()}}));
-jest.mock('../fs/toolDropbox', () => ({exportToolsToDropbox: jest.fn()}));
+jest.mock('../fs/toolDropbox', () => ({
+  exportToolsToDropbox: jest.fn(),
+  exportedToolCount: jest.fn(() => 2),
+  fetchToolTableFromDropbox: jest.fn(),
+}));
+jest.mock('../machine/tools', () => ({replaceTools: jest.fn(() => Promise.resolve(true))}));
 
 import {dropbox} from '../fs/dropboxdialog';
-import {exportToolsToDropbox} from '../fs/toolDropbox';
+import {DropboxError} from '../fs/dropbox';
+import {exportedToolCount, exportToolsToDropbox, fetchToolTableFromDropbox} from '../fs/toolDropbox';
+import {replaceTools} from '../machine/tools';
 import {messages} from '../messages/messages';
 import {sendCommandAndGetStatus, sendHttpRequest, writeFile} from '../http/http';
 import {toolEditingLocked} from './toolAccess';
-import {exportToolTable, toolsExportButton} from './toolsExport';
+import {exportToolTable, importToolTable, toolsExportButton, toolsImportButton} from './toolsExport';
 import {toolTableChannel} from '../events/eventbus';
 
 const connected = dropbox.connected as jest.Mock;
 const locked = toolEditingLocked as jest.Mock;
 const upload = exportToolsToDropbox as jest.Mock;
+const fetchDoc = fetchToolTableFromDropbox as jest.Mock;
+const replace = replaceTools as jest.Mock;
+const flush = () => new Promise(r => setTimeout(r, 0));
 
-describe('Tools top-bar Export button (toolsExport.ts)', () => {
-  let btn: HTMLButtonElement;
+const findButton = (label: string) => [...document.querySelectorAll('button')].find(x => x.textContent?.trim() == label);
+const dialogOpen = () => !!findButton('Cancel');
+const dialogText = () => document.body.textContent ?? '';
+function tap(label: string) {
+  const b = findButton(label);
+  if (!b) throw new Error(`no ${label} button`);
+  b.click();
+}
+
+const importDoc = {
+  tools: [{number: 1, name: '6mm flat', type: 'FLAT', diameterMm: 6}, {number: 2, name: '3mm ball'}],
+  holders: [{id: 'my-shrink', name: 'My shrink', segments: [{heightMm: 30, bottomDiameterMm: 20, topDiameterMm: 24}]}],
+  count: 2,
+};
+
+describe('Tools top-bar Import and Export buttons (toolsExport.ts)', () => {
+  let exportBtn: HTMLButtonElement;
+  let importBtn: HTMLButtonElement;
   beforeEach(() => {
     jest.clearAllMocks();
     connected.mockReturnValue(true);
     locked.mockReturnValue(false);
-    btn = toolsExportButton();
-    document.body.replaceChildren(btn);
+    (exportedToolCount as jest.Mock).mockReturnValue(2);
+    replace.mockResolvedValue(true);
+    importBtn = toolsImportButton();
+    exportBtn = toolsExportButton();
+    document.body.replaceChildren(importBtn, exportBtn);
   });
 
-  test('[U95] [R304] labelled Export button with upload icon', () => {
-    expect(btn.id).toBe('tools-export-btn');
-    expect(btn.textContent).toContain('Export');
-    expect(btn.querySelector('svg')).not.toBeNull();
-    expect(btn.disabled).toBe(false);
-    expect(btn.title).toBe('Export tool table to Dropbox');
+  test('[U95] [U96] [R304] [R307] icon-only buttons: Import (download) then Export (upload) with tooltips', () => {
+    expect(importBtn.id).toBe('tools-import-btn');
+    expect(exportBtn.id).toBe('tools-export-btn');
+    for (const b of [importBtn, exportBtn]) {
+      expect(b.textContent?.trim()).toBe('');
+      expect(b.querySelectorAll('svg')).toHaveLength(1);
+      expect(b.disabled).toBe(false);
+    }
+    expect(importBtn.title).toBe('Import tool table from Dropbox');
+    expect(exportBtn.title).toBe('Export tool table to Dropbox');
   });
 
-  test('[E292] [R304] disabled with "Connect Dropbox in Preferences" while Dropbox is not connected', async () => {
+  test('[E292] [R304] [R307] both disabled with "Connect Dropbox in Preferences" while Dropbox is not connected', async () => {
     connected.mockReturnValue(false);
     toolTableChannel.sendEvent();
-    expect(btn.disabled).toBe(true);
-    expect(btn.title).toBe('Connect Dropbox in Preferences');
-    await exportToolTable();
-    expect(upload).not.toHaveBeenCalled();
+    for (const b of [importBtn, exportBtn]) {
+      expect(b.disabled).toBe(true);
+      expect(b.title).toBe('Connect Dropbox in Preferences');
+    }
+    exportToolTable();
+    await importToolTable();
+    expect(dialogOpen()).toBe(false);
+    expect(fetchDoc).not.toHaveBeenCalled();
   });
 
-  test('[E292] [R304] [R61.1] disabled while tool editing is locked (ProgramLocked)', async () => {
+  test('[E292] [R304] [R307] [R61.1] both disabled while tool editing is locked (ProgramLocked)', async () => {
     locked.mockReturnValue(true);
     toolTableChannel.sendEvent();
-    expect(btn.disabled).toBe(true);
-    await exportToolTable();
+    expect(importBtn.disabled).toBe(true);
+    expect(exportBtn.disabled).toBe(true);
+    exportToolTable();
+    await importToolTable();
+    expect(upload).not.toHaveBeenCalled();
+    expect(fetchDoc).not.toHaveBeenCalled();
+  });
+
+  test('[E295] [R304] Export asks to confirm; Cancel uploads nothing', () => {
+    exportBtn.click();
+    expect(dialogText()).toContain('Export 2 tools to Dropbox? This replaces /TouchNC/tools.json.');
+    tap('Cancel');
+    expect(upload).not.toHaveBeenCalled();
+    (exportedToolCount as jest.Mock).mockReturnValue(1);
+    exportBtn.click();
+    expect(document.body.textContent).toContain('Export 1 tool to Dropbox?');
+    tap('Cancel');
     expect(upload).not.toHaveBeenCalled();
   });
 
-  test('[R304] disabled and pulsing while the upload runs; a second tap is ignored', async () => {
-    let finish!: (n: number) => void;
-    upload.mockReturnValue(new Promise<number>(r => finish = r));
-    btn.click();
-    expect(btn.disabled).toBe(true);
-    expect(btn.title).toBe('Exporting\u2026');
-    expect(btn.className).toMatch(/toolsExportBusy/);
-    await exportToolTable();
-    expect(upload).toHaveBeenCalledTimes(1);
-    finish(2);
-    await new Promise(r => setTimeout(r, 0));
-    expect(btn.disabled).toBe(false);
-    expect(btn.className).not.toMatch(/toolsExportBusy/);
-  });
-
-  test('[E292] [M76] [R304] success logs "Exported <n> tools to Dropbox" and writes nothing to the controller', async () => {
+  test('[E295] [E292] [M76] [R304] confirming Export uploads, logs "Exported <n> tools to Dropbox" and writes nothing to the controller', async () => {
     upload.mockResolvedValue(2);
-    await exportToolTable();
+    exportBtn.click();
+    tap('Export');
+    await flush();
     expect(upload).toHaveBeenCalledWith(dropbox);
     expect(messages.info).toHaveBeenCalledWith('Exported 2 tools to Dropbox');
-    upload.mockResolvedValue(1);
-    await exportToolTable();
-    expect(messages.info).toHaveBeenCalledWith('Exported 1 tool to Dropbox');
     expect(sendCommandAndGetStatus).not.toHaveBeenCalled();
     expect(sendHttpRequest).not.toHaveBeenCalled();
     expect(writeFile).not.toHaveBeenCalled();
   });
 
-  test('[M76] [R304] failure logs "Cannot export tools to Dropbox: <reason>" as an error', async () => {
+  test('[M76] [R304] export failure logs "Cannot export tools to Dropbox: <reason>"', async () => {
     upload.mockRejectedValue(new Error('insufficient_space'));
-    await exportToolTable();
+    exportBtn.click();
+    tap('Export');
+    await flush();
     expect(messages.error).toHaveBeenCalledWith('Cannot export tools to Dropbox: insufficient_space');
+    expect(exportBtn.disabled).toBe(false);
+  });
+
+  test('[R304] [R307] shared busy state: both disabled during an export, only Export pulses', async () => {
+    let finish!: (n: number) => void;
+    upload.mockReturnValue(new Promise<number>(r => finish = r));
+    exportBtn.click();
+    tap('Export');
+    expect(exportBtn.disabled).toBe(true);
+    expect(importBtn.disabled).toBe(true);
+    expect(exportBtn.title).toBe('Exporting\u2026');
+    expect(exportBtn.className).toMatch(/toolsExportBusy/);
+    expect(importBtn.className).not.toMatch(/toolsExportBusy/);
+    await importToolTable();
+    expect(fetchDoc).not.toHaveBeenCalled();
+    finish(2);
+    await flush();
+    expect(exportBtn.disabled).toBe(false);
+    expect(importBtn.disabled).toBe(false);
+    expect(exportBtn.className).not.toMatch(/toolsExportBusy/);
+  });
+
+  test('[R307] shared busy state: both disabled during the import download, only Import pulses', async () => {
+    let finish!: (d: unknown) => void;
+    fetchDoc.mockReturnValue(new Promise(r => finish = r));
+    importBtn.click();
+    expect(importBtn.disabled).toBe(true);
+    expect(exportBtn.disabled).toBe(true);
+    expect(importBtn.title).toBe('Importing\u2026');
+    expect(importBtn.className).toMatch(/toolsExportBusy/);
+    expect(exportBtn.className).not.toMatch(/toolsExportBusy/);
+    finish(importDoc);
+    await flush();
+    expect(importBtn.disabled).toBe(false);
+    tap('Cancel');
+  });
+
+  test('[E296] [R307] Import downloads first, then asks (danger); Cancel changes nothing', async () => {
+    fetchDoc.mockResolvedValue(importDoc);
+    await importToolTable();
+    expect(fetchDoc).toHaveBeenCalledWith(dropbox);
+    expect(document.body.textContent).toContain('Import 2 tools from Dropbox? This replaces T1\u2013T15 and marks every '
+        + 'tool length unmeasured \u2014 measure the reference tool, then each tool, before running.');
+    expect(findButton('Import')!.className).toMatch(/danger/i);
+    tap('Cancel');
+    expect(dialogOpen()).toBe(false);
+    expect(replace).not.toHaveBeenCalled();
+    expect(sendCommandAndGetStatus).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  test('[E296] [R307] [M77] confirming Import replaces the table with remeasure and merges holders', async () => {
+    fetchDoc.mockResolvedValue(importDoc);
+    await importToolTable();
+    tap('Import');
+    await flush();
+    expect(replace).toHaveBeenCalledWith(importDoc.tools, {holders: importDoc.holders, remeasure: true});
+    expect(messages.info).toHaveBeenCalledWith('Imported 2 tools from Dropbox \u2014 measure all tools before running');
+  });
+
+  test('[R307] [M77] locking before Import is tapped drops the import', async () => {
+    fetchDoc.mockResolvedValue(importDoc);
+    await importToolTable();
+    locked.mockReturnValue(true);
+    tap('Import');
+    await flush();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  test('[E296] [R307] [M77] invalid or missing file logs the reason and asks nothing', async () => {
+    fetchDoc.mockRejectedValueOnce(new Error('Invalid tools.json: not JSON'));
+    await importToolTable();
+    expect(messages.error).toHaveBeenCalledWith('Invalid tools.json: not JSON');
+    fetchDoc.mockRejectedValueOnce(new Error('No tools.json in Dropbox \u2014 export first'));
+    await importToolTable();
+    expect(messages.error).toHaveBeenCalledWith('No tools.json in Dropbox \u2014 export first');
+    fetchDoc.mockRejectedValueOnce(new DropboxError('too_many_requests', 429));
+    await importToolTable();
+    expect(messages.error).toHaveBeenCalledWith('Cannot import tools from Dropbox: too_many_requests');
+    expect(dialogOpen()).toBe(false);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  test('[R307] [M77] a table that is not ready logs "Cannot import tools from Dropbox: …"', async () => {
+    fetchDoc.mockResolvedValue(importDoc);
+    replace.mockResolvedValue(false);
+    await importToolTable();
+    tap('Import');
+    await flush();
+    expect(messages.error).toHaveBeenCalledWith('Cannot import tools from Dropbox: Tool table is not ready.');
     expect(messages.info).not.toHaveBeenCalled();
-    expect(btn.disabled).toBe(false);
   });
 });

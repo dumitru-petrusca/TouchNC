@@ -1,71 +1,161 @@
-import {labelledButton} from './button';
+import {btnIcon, button} from './button';
 import {Icon} from './icons';
 import {css, cssClass, globalCss} from './commonStyles';
 import {toolEditingLocked} from './toolAccess';
 import {connectionChannel, statusReportChannel, tabSelectChannel, toolTableChannel} from '../events/eventbus';
 import {dropbox} from '../fs/dropboxdialog';
-import {exportToolsToDropbox} from '../fs/toolDropbox';
+import {DropboxError} from '../fs/dropbox';
+import {exportedToolCount, exportToolsToDropbox, fetchToolTableFromDropbox, ToolTableImport} from '../fs/toolDropbox';
+import {replaceTools} from '../machine/tools';
+import {ConfirmDialog} from '../dialog/confirmdlg';
 import {messages} from '../messages/messages';
 
 export const EXPORT_TOOLS_TITLE = 'Export tool table to Dropbox';
+export const IMPORT_TOOLS_TITLE = 'Import tool table from Dropbox';
 export const CONNECT_DROPBOX_TITLE = 'Connect Dropbox in Preferences';
 export const EXPORTING_TITLE = 'Exporting\u2026';
+export const IMPORTING_TITLE = 'Importing\u2026';
 
-/** A tool table export upload is running ([R304]). */
-let exporting = false;
-const buttons = new Set<HTMLButtonElement>();
+type Transfer = 'export' | 'import';
 
-/** Whether `Export` may start now ([R304]): Dropbox connected, editing not locked, no upload running. */
-export function toolsExportAllowed(): boolean {
-  return dropbox.connected() && !toolEditingLocked() && !exporting;
+/** The running tool table transfer, shared by both buttons ([R304], [R307]). */
+let busy: Transfer | null = null;
+const buttons = new Map<HTMLButtonElement, Transfer>();
+
+const toolCount = (n: number) => `${n} ${n == 1 ? 'tool' : 'tools'}`;
+const reason = (err: unknown) => err instanceof Error ? err.message : String(err);
+
+/** Whether `Export`/`Import` may start now: Dropbox connected, editing not locked, no transfer running. */
+export function toolsTransferAllowed(): boolean {
+  return dropbox.connected() && !toolEditingLocked() && !busy;
 }
 
-function updateButton(btn: HTMLButtonElement) {
+function updateButton(btn: HTMLButtonElement, kind: Transfer) {
   const connected = dropbox.connected();
-  btn.disabled = !connected || toolEditingLocked() || exporting;
-  btn.classList.toggle(busyClass.name, exporting);
-  btn.title = exporting ? EXPORTING_TITLE : connected ? EXPORT_TOOLS_TITLE : CONNECT_DROPBOX_TITLE;
+  btn.disabled = !connected || toolEditingLocked() || !!busy;
+  btn.classList.toggle(busyClass.name, busy == kind);
+  btn.title = busy == kind ? (kind == 'export' ? EXPORTING_TITLE : IMPORTING_TITLE)
+      : !connected ? CONNECT_DROPBOX_TITLE : kind == 'export' ? EXPORT_TOOLS_TITLE : IMPORT_TOOLS_TITLE;
 }
 
 function updateAll() {
-  buttons.forEach(updateButton);
+  buttons.forEach((kind, btn) => updateButton(btn, kind));
+}
+
+function setBusy(kind: Transfer | null) {
+  busy = kind;
+  updateAll();
+}
+
+/** `Export` ([R304]): asks to confirm ([E295]); nothing is uploaded until `Export` is tapped. */
+export function exportToolTable(): void {
+  if (!toolsTransferAllowed()) return;
+  const n = exportedToolCount();
+  new ConfirmDialog(`Export ${toolCount(n)} to Dropbox? This replaces /TouchNC/tools.json.`,
+      () => void uploadToolTable(),
+      {title: 'Export tool table', confirmLabel: 'Export', cancelLabel: 'Cancel', danger: false});
 }
 
 /**
- * `Export` ([R304]): uploads the current tool table (live, or the cached/offline draft) to
- * `/TouchNC/tools.json` and reports [M76]. Only Dropbox is written; the controller is not touched.
+ * Uploads the current tool table (live, or the cached/offline draft) to `/TouchNC/tools.json` and
+ * reports [M76]. Only Dropbox is written; the controller is not touched ([R304]).
  */
-export async function exportToolTable(): Promise<void> {
-  if (!toolsExportAllowed()) return;
-  exporting = true;
-  updateAll();
+export async function uploadToolTable(): Promise<void> {
+  if (!toolsTransferAllowed()) return;
+  setBusy('export');
   try {
     const n = await exportToolsToDropbox(dropbox);
-    messages.info(`Exported ${n} ${n == 1 ? 'tool' : 'tools'} to Dropbox`);
+    messages.info(`Exported ${toolCount(n)} to Dropbox`);
   } catch (err) {
-    messages.error(`Cannot export tools to Dropbox: ${err instanceof Error ? err.message : String(err)}`);
+    messages.error(`Cannot export tools to Dropbox: ${reason(err)}`);
   } finally {
-    exporting = false;
-    updateAll();
+    setBusy(null);
   }
 }
 
-/** The Tools top-bar `Export` button (`#tools-export-btn`, [U95], [R304]). */
-export function toolsExportButton(): HTMLButtonElement {
-  const btn = labelledButton('tools-export-btn', Icon.upload, 'Export', EXPORT_TOOLS_TITLE,
-      () => void exportToolTable());
-  buttons.add(btn);
-  const update = () => updateButton(btn);
-  connectionChannel.register(update, 'tools-export-btn');
-  toolTableChannel.register(update, 'tools-export-btn');
-  tabSelectChannel.register(update, 'tools-export-btn');  // Dropbox may have been connected in Preferences
+/**
+ * `Import` ([R307]): downloads and validates `/TouchNC/tools.json`, then asks to confirm ([E296]).
+ * Nothing changes until `Import` is tapped.
+ */
+export async function importToolTable(): Promise<void> {
+  if (!toolsTransferAllowed()) return;
+  setBusy('import');
+  let doc: ToolTableImport;
+  try {
+    doc = await fetchToolTableFromDropbox(dropbox);
+  } catch (err) {
+    messages.error(err instanceof DropboxError ? `Cannot import tools from Dropbox: ${reason(err)}` : reason(err));
+    return;
+  } finally {
+    setBusy(null);
+  }
+  if (!toolsTransferAllowed()) return;
+  new ConfirmDialog(`Import ${toolCount(doc.count)} from Dropbox? This replaces T1\u2013T15 and marks every tool `
+      + 'length unmeasured \u2014 measure the reference tool, then each tool, before running.',
+  () => void applyToolTableImport(doc),
+  {title: 'Import tool table', confirmLabel: 'Import', cancelLabel: 'Cancel', danger: true});
+}
+
+/**
+ * Installs a confirmed import ([R307]): names, geometry and holders, with every offset `0` and every
+ * defined slot unmeasured; offline as a draft ([R266]). Imported offsets are never applied.
+ */
+export async function applyToolTableImport(doc: ToolTableImport): Promise<void> {
+  if (!toolsTransferAllowed()) return;  // locked or another transfer started since the confirmation opened
+  setBusy('import');
+  try {
+    const ok = await replaceTools(doc.tools, {holders: doc.holders, remeasure: true});
+    if (!ok) throw new Error('Tool table is not ready.');
+    messages.info(`Imported ${toolCount(doc.count)} from Dropbox \u2014 measure all tools before running`);
+  } catch (err) {
+    messages.error(`Cannot import tools from Dropbox: ${reason(err)}`);
+  } finally {
+    setBusy(null);
+  }
+}
+
+function transferButton(id: string, icon: Icon, title: string, kind: Transfer, click: () => void): HTMLButtonElement {
+  const btn = button(id, btnIcon(icon), title, click, '', iconBtnClass);
+  btn.setAttribute('aria-label', title);
+  buttons.set(btn, kind);
+  const update = () => updateButton(btn, kind);
+  connectionChannel.register(update, id);
+  toolTableChannel.register(update, id);
+  tabSelectChannel.register(update, id);  // Dropbox may have been connected in Preferences
   statusReportChannel.register(e => {
     if (e.nameChanged()) update();
-  }, 'tools-export-btn');
+  }, id);
   btn.addEventListener('pointerenter', update);
   update();
   return btn;
 }
+
+/** The icon-only Tools top-bar `Export` button (`#tools-export-btn`, [U95], [R304]). */
+export function toolsExportButton(): HTMLButtonElement {
+  return transferButton('tools-export-btn', Icon.upload, EXPORT_TOOLS_TITLE, 'export', exportToolTable);
+}
+
+/** The icon-only Tools top-bar `Import` button (`#tools-import-btn`, [U96], [R307]). */
+export function toolsImportButton(): HTMLButtonElement {
+  return transferButton('tools-import-btn', Icon.download, IMPORT_TOOLS_TITLE, 'import', () => void importToolTable());
+}
+
+const iconBtnClass = cssClass("toolsTransferBtn", css`
+  width: var(--ctrl-lg);
+  min-width: var(--ctrl-lg);
+  height: var(--ctrl-lg);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+`)
+
+cssClass("toolsTransferBtn svg", css`
+  width: 24px;
+  height: 24px;
+  vertical-align: middle;
+`)
 
 globalCss('@keyframes toolsExportPulse', css`
   from { opacity: 1; }
