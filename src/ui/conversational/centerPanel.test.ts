@@ -10,7 +10,8 @@ import {sendCommandAndGetStatus} from '../../http/http';
 import {processMachineState} from '../../machine/machine';
 import {clearWorkZeroProbed, isWorkZeroProbed, missingProbedWorkZeroAxes} from '../../machine/workZeroProbe';
 import {currentModal} from '../../machine/modal';
-import {clearTool, processTools, setToolParams} from '../../machine/tools';
+import {clearTool, processTools, replaceTools, setCurrentToolOffset, setToolParams, tools} from '../../machine/tools';
+import {messages} from '../../messages/messages';
 import {closeModal, getActiveModal} from '../../dialog/modaldlg';
 import {DEFAULT_TIP_DIA_MM, fitCenter} from './centerMath';
 import {CenterPanel, CenterStore} from './centerPanel';
@@ -729,5 +730,96 @@ describe('[U81] [R173] CenterPanel UI', () => {
     (document.getElementById('center-zero') as HTMLButtonElement).click();
     await flush();
     expect(missingProbedWorkZeroAxes()).toEqual(['X', 'Y', 'Z']);
+  });
+
+  test('[E283] [E284] [R300] [R173] [R299] [M75] Measure Z zero requires T<ref> (sending G43.1 Z0 before G10 L20), blocks non-ref tools without marking Z probed, and allows XY', async () => {
+    const flush = () => Promise.resolve().then(() => Promise.resolve());
+    const errSpy = jest.spyOn(messages, 'error').mockImplementation(() => {});
+    try {
+      replaceTools([]);
+      for (let n = 1; n <= 15; n++) {
+        tools[n].name = '--';
+        tools[n].offset = 0;
+      }
+      processTools('[TOOLS:1,ref,0;4,6mm flat,0;5,3mm ball,0;15,--,0]');
+      currentModal.tool = 1;
+      await setCurrentToolOffset(-50);
+      currentModal.tool = 4;
+      await setCurrentToolOffset(-70);  // -20 mm
+
+      (document.getElementById('center-cat-inspect') as HTMLButtonElement).click();
+      (document.getElementById('center-mode-z-surface') as HTMLButtonElement).click();
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+      panel.refreshLive();
+
+      // Measured non-ref T4: blocked with [M75], sends nothing, Z NOT probed
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      clearWorkZeroProbed();
+      (document.getElementById('center-zero') as HTMLButtonElement).click();
+      await flush();
+      const t4Msg = 'Cannot zero Z with T4 selected. Load reference tool T1 to zero Z.';
+      expect(sent()).toEqual([]);
+      expect(errSpy).toHaveBeenCalledWith(t4Msg);
+      expect(document.body.textContent).toContain(t4Msg);
+      expect(missingProbedWorkZeroAxes()).toEqual(['X', 'Y', 'Z']);
+      while (getActiveModal() != null) closeModal();
+
+      // Unmeasured non-ref T5: also blocked with [M75], sends nothing, Z NOT probed
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      currentModal.tool = 5;
+      (document.getElementById('center-zero') as HTMLButtonElement).click();
+      await flush();
+      const t5Msg = 'Cannot zero Z with T5 selected. Load reference tool T1 to zero Z.';
+      expect(sent()).toEqual([]);
+      expect(errSpy).toHaveBeenCalledWith(t5Msg);
+      expect(missingProbedWorkZeroAxes()).toEqual(['X', 'Y', 'Z']);
+      while (getActiveModal() != null) closeModal();
+
+      // Reference T1: Measure Z Surface Set Z0 sends G43.1 Z0 then G10 L20 P1 Z0 and marks Z probed
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      currentModal.tool = 1;
+      (document.getElementById('center-zero') as HTMLButtonElement).click();
+      await flush();
+      expect(sent()).toEqual(['G43.1 Z0', 'G10 L20 P1 Z0']);
+      expect(missingProbedWorkZeroAxes()).toEqual(['X', 'Y']);
+
+      // X-only Measure zero with non-ref T5 still succeeds without G43.1
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      clearWorkZeroProbed();
+      currentModal.tool = 5;
+      (document.getElementById('center-cat-edge') as HTMLButtonElement).click();
+      (document.getElementById('center-mode-edge-x+') as HTMLButtonElement).click();
+      recordAt(10, 5);
+      (document.getElementById('center-zero') as HTMLButtonElement).click();
+      await flush();
+      expect(sent()).toEqual(['G10 L20 P1 X-2']);
+      expect(missingProbedWorkZeroAxes()).toEqual(['Y', 'Z']);
+
+      // Configure T15 as PROBE: non-ref T5 blocked referencing T15, while T15 itself succeeds with G43.1 Z0
+      await setToolParams(15, {type: 'PROBE', diameterMm: 2});
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      clearWorkZeroProbed();
+      (document.getElementById('center-cat-inspect') as HTMLButtonElement).click();
+      (document.getElementById('center-mode-z-surface') as HTMLButtonElement).click();
+      (document.getElementById('center-zero') as HTMLButtonElement).click();
+      await flush();
+      const probeMsg = 'Cannot zero Z with T5 selected. Load reference tool T15 to zero Z.';
+      expect(sent()).toEqual([]);
+      expect(errSpy).toHaveBeenCalledWith(probeMsg);
+      expect(missingProbedWorkZeroAxes()).toEqual(['X', 'Y', 'Z']);
+      while (getActiveModal() != null) closeModal();
+
+      currentModal.tool = 15;
+      (document.getElementById('center-zero') as HTMLButtonElement).click();
+      await flush();
+      expect(sent()).toEqual(['G43.1 Z0', 'G10 L20 P1 Z0']);
+      expect(missingProbedWorkZeroAxes()).toEqual(['X', 'Y']);
+    } finally {
+      errSpy.mockRestore();
+      clearTool(15);
+      replaceTools([]);
+      currentModal.tool = 0;
+      localStorage.clear();
+    }
   });
 });

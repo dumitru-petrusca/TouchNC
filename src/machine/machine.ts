@@ -4,9 +4,11 @@ import {FEED_HOLD_CMD, FEED_RESUME_CMD, GET_PARSER_STATE_CMD, HOME_CMD, RESET_CM
 import {Coordinate, resetChannel, restartChannel, State, StatusReportEvent, statusReportChannel} from '../events/eventbus';
 import {getButtonValueAsString} from '../ui/button';
 import {ConfirmDialog} from '../dialog/confirmdlg';
+import {AlertDialog} from '../dialog/alertdlg';
 import {messages} from '../messages/messages';
 import {currentModal} from './modal';
 import {WORK_OFFSET} from './workOffset';
+import {zZeroToolCheck} from './tools';
 
 export const LATHE = "LATHE"
 export const MILL = "MILL"
@@ -70,20 +72,61 @@ export function getAxisMachinePosition(axis: string): number {
   throw "No such axis " + axis
 }
 
+export interface WorkZZeroOptions {
+  /** Allow setting Z with a non-reference tool (used by tool-length measurement on the Tools page, [R63]/[R64]). */
+  allowNonReference?: boolean;
+}
+
+export interface WorkZZeroCheck {
+  block?: string;
+  tloCommand?: string;
+}
+
+export type WorkZZeroHook = (opts?: WorkZZeroOptions) => WorkZZeroCheck | undefined;
+
+let workZZeroHook: WorkZZeroHook | undefined;
+
+/**
+ * Registers a custom Mill Z-zeroing hook (defaults to `zZeroToolCheck` from `tools.ts`, [R272],
+ * [R300]). Passing `undefined` restores the default check.
+ */
+export function setWorkZZeroHook(hook: WorkZZeroHook | undefined) {
+  workZZeroHook = hook;
+}
+
 /**
  * Sets the work coordinates of the current position in `G54`, the only work offset TouchNC uses
  * ([R272], [D18]): `G10 L20 P1 <words>` (e.g. `X0 Y-10.01`), preceded by `G54` when the controller's
  * active offset (from `$G`) is another one, so the DRO, the zero and CAM programs all use `G54`.
+ * On a Mill, when `<words>` sets Z, enforces reference-tool-only work-Z zeroing ([M75], [R300])
+ * and syncs `G43.1` first.
  */
-export function setWorkPosition(words: string): Promise<void> {
+export function setWorkPosition(words: string, opts?: WorkZZeroOptions): Promise<void> {
+  let tloCommand: string | undefined;
+  if (machine == MILL && /(?:^|\s)Z/i.test(words)) {
+    const check = workZZeroHook
+        ? workZZeroHook(opts)
+        : (typeof zZeroToolCheck == 'function' ? zZeroToolCheck(currentModal.tool, opts) : undefined);
+    if (check?.block) {
+      const reason = check.block;
+      messages.error(reason);
+      // Defer past any synchronous closeModal() in the caller (e.g. DRO Numpad Zero/1/2/Set) so it does not close this alert.
+      Promise.resolve().then(() => new AlertDialog('Cannot zero Z', reason));
+      return Promise.reject(reason);
+    }
+    tloCommand = check?.tloCommand;
+  }
   if (currentModal.wcs != WORK_OFFSET) {
     sendCommandAndGetStatus(WORK_OFFSET).catch(() => {});  // an error is logged by the socket
+  }
+  if (tloCommand) {
+    sendCommandAndGetStatus(tloCommand).catch(() => {});
   }
   return sendCommandAndGetStatus(`G10 L20 P1 ${words}`);
 }
 
-export const setAxisPosition = (axis: string, position: number) => {
-  setWorkPosition(axis + position);
+export const setAxisPosition = (axis: string, position: number, opts?: WorkZZeroOptions) => {
+  setWorkPosition(axis + position, opts).catch(() => {});
 }
 
 export const gotoAxisPosition = (axis: string, position: number) => {

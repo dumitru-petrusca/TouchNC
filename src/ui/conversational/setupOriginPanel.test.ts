@@ -13,6 +13,8 @@ import {sendCommandAndGetStatus} from '../../http/http';
 import {processMachineState} from '../../machine/machine';
 import {clearWorkZeroProbed, isWorkZeroProbed, missingProbedWorkZeroAxes} from '../../machine/workZeroProbe';
 import {currentModal} from '../../machine/modal';
+import {processTools, replaceTools, setCurrentToolOffset, tools} from '../../machine/tools';
+import {messages} from '../../messages/messages';
 import {closeModal, getActiveModal} from '../../dialog/modaldlg';
 import {CamSetup, defaultSetup, defaultStock, Vec3} from '../../cam/camSetup';
 import {publishActiveCamSetup} from '../../cam/activeCamSetup';
@@ -290,5 +292,57 @@ describe('[U85] [R186] [R187] Setup origin mode UI', () => {
     await flush();
     expect(isWorkZeroProbed()).toBe(true);
     expect(missingProbedWorkZeroAxes()).toEqual([]);
+  });
+
+  test('[E283] [E284] [R300] [R187] [R299] [M75] Set G54 requires T<ref> (sending G43.1 Z0 before G10 L20) and blocks non-ref tools without recording probed axes', async () => {
+    const flush = () => Promise.resolve().then(() => Promise.resolve());
+    const errSpy = jest.spyOn(messages, 'error').mockImplementation(() => {});
+    try {
+      replaceTools([]);
+      for (let n = 1; n <= 15; n++) {
+        tools[n].name = '--';
+        tools[n].offset = 0;
+      }
+      processTools('[TOOLS:1,ref,0;4,6mm flat,0;5,3mm ball,0]');
+      currentModal.tool = 1;
+      await setCurrentToolOffset(-50);
+      currentModal.tool = 4;
+      await setCurrentToolOffset(-70);  // -20 mm
+
+      click('center-cat-setup');
+      publishActiveCamSetup({model: rounded, setup: threePlanes('Setup 2'), stock: defaultStock()});
+      at(99, 55, -25); click('setup-origin-record');
+      at(102.5, 49, -25); click('setup-origin-record');
+      at(102.5, 55, -20); click('setup-origin-record');
+      at(120, 80, 10);
+      const write = document.getElementById('setup-origin-write') as HTMLButtonElement;
+
+      // Non-ref T4 (even though measured): blocked with [M75], sends nothing, leaves X/Y/Z unprobed
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      clearWorkZeroProbed();
+      write.click();
+      yes();
+      await flush();
+      const expectedMsg = 'Cannot zero Z with T4 selected. Load reference tool T1 to zero Z.';
+      expect(sent()).toEqual([]);
+      expect(errSpy).toHaveBeenCalledWith(expectedMsg);
+      expect(document.body.textContent).toContain(expectedMsg);
+      expect(missingProbedWorkZeroAxes()).toEqual(['X', 'Y', 'Z']);
+      while (getActiveModal() != null) closeModal();
+
+      // Reference T1: sends G43.1 Z0 before G10 L20 P1 X20 Y30 Z30 and marks X, Y, Z probed
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      currentModal.tool = 1;
+      write.click();
+      yes();
+      await flush();
+      expect(sent()).toEqual(['G43.1 Z0', 'G10 L20 P1 X20 Y30 Z30']);
+      expect(isWorkZeroProbed()).toBe(true);
+    } finally {
+      errSpy.mockRestore();
+      replaceTools([]);
+      currentModal.tool = 0;
+      localStorage.clear();
+    }
   });
 });

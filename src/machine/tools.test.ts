@@ -5,7 +5,7 @@ jest.mock('../http/http', () => ({
   sendHttpRequest: jest.fn(() => Promise.reject('404')),
   writeFile: jest.fn(() => Promise.resolve({ok: true})),
 }));
-jest.mock('../messages/messages', () => ({messages: {info: jest.fn(), warning: jest.fn()}}));
+jest.mock('../messages/messages', () => ({messages: {info: jest.fn(), warning: jest.fn(), error: jest.fn()}}));
 
 import {sendCommandAndGetStatus, sendHttpRequest, writeFile} from '../http/http';
 import {
@@ -14,8 +14,8 @@ import {
   hasMeasuredTools, hasProbeTool, importToolHolders, initTools, isMeasured, isProbeTool, loadTool, loadToolParams,
   mdiSpindleBlockReason, mismatchedProgramTools, OFFSET_CONSISTENCY_TOLERANCE_MM, processTool, processTools,
   programProbeSpindleBlockReason, referenceToolNumber, replaceTools, resolveSlotHolder, sanitizeToolParams,
-  saveToolHolder, setCurrentToolOffset, setToolParams, spindleToTipLengthMm, toolReferenceRequired, tools, TOOLS_FILE_NAME,
-  unmeasuredProgramTools, updateTool, validateToolStickout,
+  saveToolHolder, setCurrentToolOffset, setToolParams, spindleToTipLengthMm, toolLengthOffsetCommand, toolReferenceRequired,
+  tools, TOOLS_FILE_NAME, unmeasuredProgramTools, updateTool, validateToolStickout, zZeroToolCheck,
   CORNER_RADIUS_TYPES, defaultHolderFor, setToolType, TAPER_ANGLE_TYPES, TIP_ANGLE_TYPES, TOOL_TYPE_DEFAULTS,
   TOOL_TYPE_OPTIONS, toolTypeFill, ToolParams, extractToolParams,
 } from './tools';
@@ -70,10 +70,125 @@ describe('tool table', () => {
     expect(isMeasured(4)).toBe(false);
   });
 
-  test('loading a tool selects it, then asks for the parser state (where the current tool is reported)', async () => {
+  test('[R59] loading a tool selects it, syncs G43.1, then asks for the parser state', async () => {
     loadTool(2);
     await new Promise(r => setTimeout(r, 0));
-    expect(sent()).toEqual(['T2', '$G']);
+    expect(sent()).toEqual(['T2', 'G43.1 Z0', '$G']);
+  });
+
+  test('[E283] [R59] [R64] loadTool and setCurrentToolOffset sync G43.1 in G21 and G20 and update offset synchronously', async () => {
+    const flush = () => new Promise(r => setTimeout(r, 0));
+    replaceTools([]);
+    processTools('[TOOLS:1,ref,0;4,6mm flat,0;5,3mm ball,0]');
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+
+    // Measure T1 (reference) at -50 -> $T1=ref,0 then G43.1 Z0
+    currentModal.tool = 1;
+    await setCurrentToolOffset(-50);
+    expect(tools[1].offset).toBe(0);
+    expect(sent()).toEqual(['$T1=ref,0', 'G43.1 Z0']);
+
+    // Measure T4 at -70 (-20 mm) -> $T4=6mm flat,-20 then G43.1 Z-20; tools[4].offset updated synchronously
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    currentModal.tool = 4;
+    const p = setCurrentToolOffset(-70);
+    expect(tools[4].offset).toBe(-20);
+    expect(sent()).toEqual(['$T4=6mm flat,-20', 'G43.1 Z-20']);
+    await p;
+
+    // Load measured T4 in G21 -> T4, G43.1 Z-20, $G
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    loadTool(4);
+    await flush();
+    expect(sent()).toEqual(['T4', 'G43.1 Z-20', '$G']);
+
+    // Load measured T4 in G20 -> converts -20 mm to inches (-0.7874)
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    currentModal.units = 'G20';
+    loadTool(4);
+    await flush();
+    expect(sent()).toEqual(['T4', 'G43.1 Z-0.7874', '$G']);
+
+    // Measure T4 in G20 at -75.4 (-25.4 mm = -1 in) -> $T4=6mm flat,-1 then G43.1 Z-1
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    await setCurrentToolOffset(-75.4);
+    expect(tools[4].offset).toBeCloseTo(-25.4, 5);
+    expect(sent()).toEqual(['$T4=6mm flat,-1', 'G43.1 Z-1']);
+    currentModal.units = 'G21';
+
+    // Load reference T1 and unmeasured T5 -> both sync G43.1 Z0
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    loadTool(1);
+    await flush();
+    expect(sent()).toEqual(['T1', 'G43.1 Z0', '$G']);
+
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    loadTool(5);
+    await flush();
+    expect(sent()).toEqual(['T5', 'G43.1 Z0', '$G']);
+  });
+
+  test('[E283] [E284] [R300] [M75] toolLengthOffsetCommand and zZeroToolCheck require T<ref> for work-Z zeroing and allow non-ref only for tool measurement', async () => {
+    const flush = () => new Promise(r => setTimeout(r, 0));
+    replaceTools([]);
+    for (let n = 1; n <= 15; n++) {
+      tools[n].name = '--';
+      tools[n].offset = 0;
+    }
+    processTools('[TOOLS:1,ref,0;4,6mm flat,0;15,--,0]');
+
+    // T0 or out-of-range: unaffected
+    expect(zZeroToolCheck(0)).toEqual({});
+    expect(zZeroToolCheck(99)).toEqual({});
+    expect(toolLengthOffsetCommand(0)).toBe('G43.1 Z0');
+
+    // Before any tool or probe is measured, non-ref T4 is allowed with G43.1 Z0
+    expect(zZeroToolCheck(4)).toEqual({tloCommand: 'G43.1 Z0'});
+    expect(zZeroToolCheck(1)).toEqual({tloCommand: 'G43.1 Z0'});
+
+    // Once T1 (reference) is measured, unmeasured non-ref T4 is blocked with [M75]
+    currentModal.tool = 1;
+    await setCurrentToolOffset(-50);
+    expect(zZeroToolCheck(1)).toEqual({tloCommand: 'G43.1 Z0'});
+    expect(zZeroToolCheck(4)).toEqual({
+      block: 'Cannot zero Z with T4 selected. Load reference tool T1 to zero Z.',
+    });
+
+    // Even AFTER measuring T4 (-20 mm), work-Z zeroing STILL requires T1; tool measurement opts in with allowNonReference
+    currentModal.tool = 4;
+    await setCurrentToolOffset(-70);
+    expect(zZeroToolCheck(4)).toEqual({
+      block: 'Cannot zero Z with T4 selected. Load reference tool T1 to zero Z.',
+    });
+    expect(zZeroToolCheck(4, {allowNonReference: true})).toEqual({tloCommand: 'G43.1 Z-20'});
+    currentModal.units = 'G20';
+    expect(zZeroToolCheck(4, {allowNonReference: true})).toEqual({tloCommand: 'G43.1 Z-0.7874'});
+    currentModal.units = 'G21';
+
+    // Configuring T15 as PROBE invalidates prior measurements and requires T15 (blocks both T4 and T1)
+    await setToolParams(15, {type: 'PROBE', diameterMm: 2});
+    expect(zZeroToolCheck(15)).toEqual({tloCommand: 'G43.1 Z0'});
+    expect(zZeroToolCheck(4)).toEqual({
+      block: 'Cannot zero Z with T4 selected. Load reference tool T15 to zero Z.',
+    });
+    expect(zZeroToolCheck(1)).toEqual({
+      block: 'Cannot zero Z with T1 selected. Load reference tool T15 to zero Z.',
+    });
+
+    // Invalidated slot: failed $T15= returns false and sends no G43.1; retry succeeds and sends G43.1 Z0
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    currentModal.tool = 15;
+    (sendCommandAndGetStatus as jest.Mock).mockRejectedValueOnce('Write failed');
+    expect(await setCurrentToolOffset(-40)).toBe(false);
+    expect(sent()).toEqual(['$T15=2mm probe,0']);
+    (sendCommandAndGetStatus as jest.Mock).mockClear();
+    expect(await setCurrentToolOffset(-40)).toBe(true);
+    await flush();
+    expect(sent()).toEqual(['$T15=2mm probe,0', 'G43.1 Z0']);
+
+    clearTool(15);
+    replaceTools([]);
+    currentModal.tool = 0;
   });
 
   test('names strip separators and fit in 31 chars (+ NUL)', () => {

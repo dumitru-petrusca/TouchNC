@@ -36,8 +36,13 @@ export class Probe {
       sendCommand(`G38.6 Z-${travel} F${feed} P${plate}`).catch(reason => this.isProbing && this.error(String(reason)));
     } else {
       // the operator has already positioned Z at the touch point
-      setCurrentToolOffset(getAxisMachinePosition('Z'));
-      setAxisPosition("Z", mmToCurrent(plate));  // the tool is at the plate thickness
+      const done = setCurrentToolOffset(getAxisMachinePosition('Z'));
+      const setZ = () => setAxisPosition("Z", mmToCurrent(plate), {allowNonReference: true});  // the tool is at the plate thickness
+      if (done && typeof done.then == 'function') {
+        void done.then(ok => { if (ok !== false) setZ(); }, () => {});
+      } else {
+        setZ();
+      }
     }
   }
 
@@ -49,10 +54,23 @@ export class Probe {
         this.error("Probe failed")
       } else {
         let coords = coordsStr.split(",").map(s => parseFloat(s.trim()));
-        setCurrentToolOffset(coords[2]);
-        // G38.6 ... P<plate> already set work Z = plate at contact; retract incrementally above it.
+        const plate = preferences.floatSetting(PROBE_OFFSET).getValue();
         const retract = preferences.floatSetting(PROBE_RETRACT).getValue();
-        sendCommand(`$J=G91 G21 F1000 Z${retract}`);
+        const fixWorkZ = currentModal.tool >= 1 && currentModal.tool != referenceToolNumber();
+        const done = setCurrentToolOffset(coords[2]);
+        const finish = (ok: boolean) => {
+          if (ok && fixWorkZ) {
+            // FluidNC's G38.6 ... P<plate> computes G54 Z ignoring TLO; rewrite G54 Z with the new G43.1 active.
+            setAxisPosition('Z', mmToCurrent(plate), {allowNonReference: true});
+          }
+          // G38.6 ... P<plate> (plus G10 L20 above for non-reference tools) set work Z = plate; retract above it.
+          sendCommand(`$J=G91 G21 F1000 Z${retract}`);
+        };
+        if (done && typeof done.then == 'function') {
+          void done.then(ok => finish(ok !== false), () => finish(false));
+        } else {
+          finish(true);
+        }
       }
     }
   }

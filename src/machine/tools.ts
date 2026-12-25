@@ -2,6 +2,7 @@ import {
   GET_PARSER_STATE_CMD, GET_TOOL_TABLE_CMD, sendCommandAndGetStatus, sendHttpRequest, writeFile,
 } from '../http/http';
 import {currentModal, isInchMode, mmToCurrent, mmToDisplay, setSpindleSafetyCheck} from './modal';
+import type {WorkZZeroCheck, WorkZZeroOptions} from './machine';
 import {isOffline} from '../http/connection';
 import {controllerAddress, OfflineTools} from './offlineTools';
 import type {ToolSnapshot} from './toolDraft';
@@ -666,6 +667,33 @@ export const cleanName = (name: string) => name.replace(/[,;&#]/g, ' ').trim().s
 function formatFirmwareOffset(offsetMm: number): string {
   const value = mmToCurrent(offsetMm);
   return Number(value.toFixed(isInchMode() ? 5 : 3)).toString();
+}
+
+/**
+ * FluidNC `G43.1 Z<offset>` command for tool slot `n` in active `G20`/`G21` units ([R59], [R64],
+ * [R300]). Reference and unmeasured slots default to `0` unless an explicit `offsetMm` is given.
+ */
+export function toolLengthOffsetCommand(n: number, offsetMm?: number): string {
+  const valid = Number.isInteger(n) && n >= 1 && n <= TOOL_COUNT;
+  const mm = offsetMm ?? (!valid || n == referenceToolNumber() || !isMeasured(n) ? 0 : tools[n].offset);
+  return `G43.1 Z${formatFirmwareOffset(mm)}`;
+}
+
+/**
+ * Checks whether Z work-zeroing may proceed with tool `n` active and returns the `G43.1` command
+ * to synchronize FluidNC's active tool length offset ([R300], [M75]). When any tool is measured or
+ * a probe tool is configured, work-Z zeroing requires the master reference tool `T<ref>` unless
+ * `opts.allowNonReference` is set (tool-length measurement on the Tools page, [R63]/[R64]).
+ */
+export function zZeroToolCheck(n = currentModal.tool, opts?: WorkZZeroOptions): WorkZZeroCheck {
+  if (!Number.isInteger(n) || n < 1 || n > TOOL_COUNT) return {};
+  const ref = referenceToolNumber();
+  if (!opts?.allowNonReference && n != ref && (hasMeasuredTools() || hasProbeTool())) {
+    return {
+      block: `Cannot zero Z with T${n} selected. Load reference tool T${ref} to zero Z.`,
+    };
+  }
+  return {tloCommand: toolLengthOffsetCommand(n)};
 }
 
 /** The standard tool type named in a tool-table name (e.g. "6mm ball 2FL" -> BALL), if any. */
@@ -1356,13 +1384,18 @@ export function updateTool(n: number, opts: { name?: string; params?: Partial<To
   return Promise.all(tasks);
 }
 
-/** Selects the tool, then asks for the parser state ($G): the current tool is only reported there. */
+/** Selects the tool, syncs its tool length offset (G43.1), then asks for the parser state ($G). */
 export function loadTool(n: number) {
   if (!toolsReady() || syncBusy) return;
   const session = generation;
-  sendCommandAndGetStatus(`T${n}`).then(() => {
-    if (session == generation && toolsReady()) return sendCommandAndGetStatus(GET_PARSER_STATE_CMD);
-  }).catch(reason => { if (!isOffline()) messages.warning(String(reason)); });
+  sendCommandAndGetStatus(`T${n}`)
+      .then(() => {
+        if (session == generation && toolsReady()) return sendCommandAndGetStatus(toolLengthOffsetCommand(n));
+      })
+      .then(() => {
+        if (session == generation && toolsReady()) return sendCommandAndGetStatus(GET_PARSER_STATE_CMD);
+      })
+      .catch(reason => { if (!isOffline()) messages.warning(String(reason)); });
 }
 
 export function clearTool(n: number) {
@@ -1441,32 +1474,42 @@ export function replaceTools(newTools: ReplaceToolSpec[]) {
  * (`referenceToolNumber()`: the configured `PROBE` slot, else `T1`).
  * The absolute Z position of the reference tool is stored in tool 0 and its offset is 0.
  */
-export const setCurrentToolOffset = (zMPos: number) => {
+export const setCurrentToolOffset = (zMPos: number): Promise<boolean> => {
   const n = currentModal.tool;
   const ref = referenceToolNumber();
-  if (n < 1 || n > TOOL_COUNT) return;
-  if (!toolsReady() || syncBusy || (toolReferenceRequired() && n != ref)) return;
+  if (n < 1 || n > TOOL_COUNT) return Promise.resolve(false);
+  if (!toolsReady() || syncBusy || (toolReferenceRequired() && n != ref)) return Promise.resolve(false);
   const offset = n == ref ? 0 : zMPos - tools[0].offset;
   const session = generation;
-  const record = () => {
-    if (session != generation || isOffline()) return;
+  const tloCmd = toolLengthOffsetCommand(n, offset);
+  const record = (): boolean => {
+    if (session != generation || isOffline()) return false;
     if (n == ref) {
       tools[0].offset = zMPos;
       localStorage.setItem(REFERENCE_KEY, String(zMPos));
     }
+    tools[n].offset = offset;
     measured.add(n);
     saveMeasured();
     if (unmeasured.delete(n)) localStorage.setItem(UNMEASURED_KEY, JSON.stringify([...unmeasured]));
     messages.info(n == ref ? `T${ref} measured: reference set` : `T${n} measured: ${offset >= 0 ? '+' : ''}${mmToDisplay(offset)}`);
     changed();
+    return true;
   };
   const ack = sendCommandAndGetStatus(`$T${n}=${cleanName(tools[n].name)},${formatFirmwareOffset(offset)}`);
   if (unmeasured.has(n)) {
     // An unsuccessful write must not make a stale length or reference valid again.
-    void ack.then(record).catch(reason => messages.warning(`T${n} remains unmeasured: ${reason}`));
-  } else {
-    record();
+    return ack.then(() => {
+      if (!record()) return false;
+      return sendCommandAndGetStatus(tloCmd).then(() => true, () => true);
+    }, reason => {
+      messages.warning(`T${n} remains unmeasured: ${reason}`);
+      return false;
+    });
   }
+  record();
+  const tlo = sendCommandAndGetStatus(tloCmd);
+  return Promise.all([ack.catch(() => {}), tlo.catch(() => {})]).then(() => true);
 };
 
 /** Whether the controller has reported its tool table (`[TOOLS:]`) at least once. */

@@ -275,15 +275,28 @@ describe('Tools page', () => {
       expect(row(2).querySelector('.toolsLength')!.textContent).toBe('-0.122');
     });
 
-    test('tapping a tool loads it (idle only), then asks for the parser state', async () => {
+    test('[R59] tapping a tool loads it (idle only), syncs G43.1, then asks for the parser state', async () => {
       build();
       row(3).click();
       await flush();
-      expect(sent()).toEqual(['T3', '$G']);
+      expect(sent()).toEqual(['T3', 'G43.1 Z0', '$G']);
       // shown at once, before the controller confirms it
       expect(row(3).classList.contains('toolsRowSelected')).toBe(true);
       expect(side().textContent).toContain('T3');
       expect(measureBtn().disabled).toBe(true);  // not loaded until confirmed
+    });
+
+    test('[E283] [R59] tapping a measured tool sends T<n>, G43.1 Z<offset> in active units, and $G', async () => {
+      build();
+      row(2).click();  // T2 has measured offset -3.1 mm
+      await flush();
+      expect(sent()).toEqual(['T2', 'G43.1 Z-3.1', '$G']);
+
+      clearSent();
+      processModal('[GC:G0 G54 G17 G20 G90 G94 M5 M9 T1 F0 S0]');
+      row(2).click();
+      await flush();
+      expect(sent()).toEqual(['T2', 'G43.1 Z-0.12205', '$G']);
     });
 
     test('tapping the loaded tool does nothing', async () => {

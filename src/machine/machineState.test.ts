@@ -7,6 +7,7 @@ import {currentModal} from './modal';
 import {messages} from '../messages/messages';
 import {Firmware} from '../http/firmware';
 import {State, StatusReportEvent, statusReportChannel} from '../events/eventbus';
+import {closeModal, getActiveModal} from '../dialog/modaldlg';
 
 // jsdom doesn't provide structuredClone, which processMachineState uses.
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
@@ -84,6 +85,64 @@ describe('commands', () => {
         currentModal.wcs = 'G54';
         sent.length = 0;
       }
+    }
+  });
+
+  test('[E283] [E284] [R300] [M75] Mill Z zeros run the TLO hook (after G54, before G10 L20) and block non-reference tools without sending', async () => {
+    const errSpy = jest.spyOn(messages, 'error').mockImplementation(() => {});
+    try {
+      m.setWorkZZeroHook(opts => opts?.allowNonReference ? {tloCommand: 'G43.1 Z-20'} : {tloCommand: 'G43.1 Z0'});
+
+      // Mill Z zero sends G43.1 before G10 L20
+      await m.setWorkPosition('Z0');
+      expect(sent).toEqual(['G43.1 Z0', 'G10 L20 P1 Z0']);
+
+      // allowNonReference option is forwarded to the hook (tool-length measurement on Tools page)
+      sent.length = 0;
+      await m.setWorkPosition('Z15', {allowNonReference: true});
+      expect(sent).toEqual(['G43.1 Z-20', 'G10 L20 P1 Z15']);
+
+      // With another WCS active, order is G54 -> G43.1 -> G10 L20
+      sent.length = 0;
+      currentModal.wcs = 'G55';
+      await m.setWorkPosition('X20 Y30 Z30');
+      expect(sent).toEqual(['G54', 'G43.1 Z0', 'G10 L20 P1 X20 Y30 Z30']);
+      currentModal.wcs = 'G54';
+
+      // X/Y-only zero sends no G43.1
+      sent.length = 0;
+      await m.setWorkPosition('X0 Y-10.01');
+      expect(sent).toEqual(['G10 L20 P1 X0 Y-10.01']);
+
+      // Lathe Z zero ignores the Mill TLO hook
+      sent.length = 0;
+      m.setMachineProperties({machine: LATHE, axes: 3} as Firmware);
+      await m.setWorkPosition('Z0');
+      expect(sent).toEqual(['G10 L20 P1 Z0']);
+      m.setMachineProperties({machine: MILL, axes: 3} as Firmware);
+
+      // Blocked Z zero logs error, opens AlertDialog, rejects, and sends NOTHING (not even G54)
+      sent.length = 0;
+      currentModal.wcs = 'G55';
+      const blockMsg = 'Cannot zero Z with T4 selected. Load reference tool T1 to zero Z.';
+      m.setWorkZZeroHook(() => ({block: blockMsg}));
+      await expect(m.setWorkPosition('Z0')).rejects.toBe(blockMsg);
+      expect(sent).toEqual([]);
+      expect(errSpy).toHaveBeenCalledWith(blockMsg);
+      expect(document.body.textContent).toContain('Cannot zero Z');
+      expect(document.body.textContent).toContain(blockMsg);
+
+      // setAxisPosition('Z', 0) swallows the rejection cleanly and sends nothing
+      while (getActiveModal() != null) closeModal();
+      m.setAxisPosition('Z', 0);
+      await flush();
+      expect(sent).toEqual([]);
+      expect(document.body.textContent).toContain(blockMsg);
+    } finally {
+      while (getActiveModal() != null) closeModal();
+      currentModal.wcs = 'G54';
+      m.setMachineProperties({machine: MILL, axes: 3} as Firmware);
+      m.setWorkZZeroHook(undefined);
     }
   });
 

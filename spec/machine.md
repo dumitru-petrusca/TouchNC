@@ -91,16 +91,50 @@
   Overlap: disabled during {RunningOrHeld}.
   Failure: controller `error:` is logged to {messagesLog}.
 - [R272] Every work zero TouchNC sets writes `G54`, the only work offset it uses ([D18]): DRO
-  `Zero`, `1/2` and `Set` ([R22]), tool touch-off ([R64]), Measure `Set` ([R173]) and setup origin
-  `Set G54` ([R187]) send `G10 L20 P1 <axis words>`, preceded by `G54` while {modal} reports another
-  work offset (`G55`–`G59`), so the DRO, the zero and CAM programs ([R116]) all use `G54`.
+  `Zero`, `1/2` and `Set` ([R22]), tool touch-off ([R63], [R64]), Measure `Set` ([R173]) and setup
+  origin `Set G54` ([R187]) send `G10 L20 P1 <axis words>`, preceded by `G54` while {modal} reports
+  another work offset (`G55`–`G59`), and on a Mill when `<axis words>` sets Z, guarded and preceded
+  by `G43.1 Z<offset>` per [R300], so the DRO, the zero and CAM programs ([R116]) all use `G54`
+  with a synchronized tool length offset.
   Timing: queued commands (+ `?` after each).
-  Order: `G54` (only when needed) before `G10 L20 P1`, FIFO via [R8].
-  Overlap: as the action that sets the zero ([R22], [R64], [R173], [R187]).
-  Failure: controller `error:` is logged to {messagesLog}.
-  - [E232] ([R272]): with `[GC:G0 G55 …]` reported, DRO `Zero` on X sends `G54` then
+  Order: `G54` (only when needed) → `G43.1 Z<offset>` (Mill Z zeros per [R300]) → `G10 L20 P1`,
+  FIFO via [R8].
+  Overlap: as the action that sets the zero ([R22], [R63], [R64], [R173], [R187]).
+  Failure: controller `error:` is logged to {messagesLog}; blocked Z zeros send nothing ([R300]).
+  - [E232] ([R272]): with `[GC:G0 G55 …]` reported and `T0` active, DRO `Zero` on X sends `G54` then
     `G10 L20 P1 X0`, and Measure `Set Z0` with the `25.4` mm block sends `G54` then
     `G10 L20 P1 Z25.4`; with `G54` reported, each sends only its `G10 L20 P1 …` line.
+- [R300] Tool length offset sync and reference-tool-only work-Z zero guard: on a Mill, whenever
+  [R272] writes a Z work coordinate (`Z` word in `G10 L20 P1`, case-insensitive) while a tool table
+  slot `T1`–`T15` is active in `{modal}.tool`, TouchNC checks the active tool before sending any
+  command. Whenever any tool is measured (`hasMeasuredTools()`) or a probe tool is configured
+  (`hasProbeTool()`), work-Z zeroing (DRO `Zero`/`1/2`/`Set` [R22], Measure `Set Z0` [R173], and
+  setup origin `Set G54` [R187]) requires the master reference tool `T<ref>` (`PROBE` slot else
+  `T1`, [R283]): if a non-reference slot `T<n>` (`n != ref`, whether measured or unmeasured) is
+  active, TouchNC blocks the Z zero with [M75] (logging to {messagesLog} and opening an
+  `AlertDialog` titled `Cannot zero Z`), rejects the write so Measure does not record Z probed
+  ([R299]), and sends no commands (`G54`, `G43.1`, or `G10 L20`). Otherwise (for `T<ref>`, when no
+  tools or probe are measured yet, or during tool-length measurement on the Tools page [R63]/
+  [R64]), TouchNC sends `G43.1 Z<offset>` in active `G20`/`G21` units (`0` for `T<ref>` or
+  unmeasured slots, else slot `n`'s measured offset) immediately before `G10 L20 P1` (after any
+  `G54` switch), guaranteeing any stale TLO is cleared or matched before `G10 L20`. X-only/Y-only
+  zeros, Lathe zeros, and `T0` (no tool) are unaffected.
+  Timing: synchronous tool check before queueing; queued `G43.1 Z<offset>` (+ `?`) before
+  `G10 L20 P1`.
+  Order: reference-tool check → `G54` (if needed) → `G43.1 Z<offset>` → `G10 L20 P1`.
+  Overlap: applies to all Mill Z work-zero paths ([R22], [R63], [R64], [R173], [R187]).
+  Failure: blocked non-reference tool shows [M75] and sends nothing; controller `error:` is logged.
+  - [E283] ([R300], [R59], [R64]): with `T1` (reference) measured and `T4` measured at `-20.00` mm,
+    loading `T4` sends `T4`, `G43.1 Z-20`, `$G` (`G43.1 Z-0.7874` in `G20`), measuring `T4` on the
+    Tools page sends `$T4=<name>,-20`, `G43.1 Z-20`, and `G10 L20 P1 Z<plate>` before retracting
+    (allowed for tool measurement), and zeroing Z with `T1` loaded via DRO `Zero` or Measure `Set
+    Z0` sends `G43.1 Z0` then `G10 L20 P1 Z0` while X/Y-only zeroing sends no `G43.1`.
+  - [E284] ([R300], [M75]): with `T1` measured (or `T15` configured as `PROBE`) and any
+    non-reference tool `T4` (measured or unmeasured) loaded, tapping DRO Z `Zero`, Measure `Set
+    Z0`, or setup origin `Set G54` shows `Cannot zero Z with T4 selected. Load reference tool T1 to
+    zero Z.` (or `T15`), sends no `G54`, `G43.1`, or `G10 L20`, and leaves Z unprobed; X/Y-only
+    zeroing with `T4` still works, and zeroing Z with `T0`, `T<ref>`, or when no tools or probe are
+    measured succeeds.
 - [R23] Each axis card's [U21] button — and the Tools strip's `#lock-z` button ([R21]) — toggles its
   MPG handwheel lock via `$TL<AXIS>` ([C2]). When `/axes/<axis>/mpg/a_pin` is not configured in
   {machineConfig}, the button stays hidden and disabled. Otherwise it is shown as a borderless

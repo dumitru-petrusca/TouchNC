@@ -24,6 +24,8 @@ import {sendCommandAndGetStatus} from '../http/http';
 import {axesDRO, axesDROPanel, compactAxesDRO, toolsDROStrip} from './dro';
 import {axisNames, processMachineState} from '../machine/machine';
 import {currentModal, processModal} from '../machine/modal';
+import {processTools, replaceTools, setCurrentToolOffset, tools} from '../machine/tools';
+import {messages} from '../messages/messages';
 import {setProgramRunning} from './ui';
 import {machineSettings} from '../config/machinesettings';
 import {connectionChannel} from '../events/eventbus';
@@ -122,6 +124,81 @@ describe('axes DRO', () => {
     tap('zero-z');
     expect(document.getElementById('numWrap')).toBeNull();
     expect(sent()).toEqual(['G10 L20 P1 X0', 'G10 L20 P1 Z0']);
+  });
+
+  test('[E283] [E284] [R300] [R22] [M75] DRO Z Zero requires T<ref> (clearing stale TLO with G43.1 Z0), blocks non-ref tools (measured or unmeasured), and leaves X/Y and T0 working', async () => {
+    const errSpy = jest.spyOn(messages, 'error').mockImplementation(() => {});
+    try {
+      replaceTools([]);
+      for (let n = 1; n <= 15; n++) {
+        tools[n].name = '--';
+        tools[n].offset = 0;
+      }
+      processTools('[TOOLS:1,ref,0;4,6mm flat,0;5,3mm ball,0]');
+
+      // Before any tool or probe is measured, Z Zero with T4 succeeds with G43.1 Z0
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      currentModal.tool = 4;
+      btn('wpos-z').click();
+      tap('zero-z');
+      expect(sent()).toEqual(['G43.1 Z0', 'G10 L20 P1 Z0']);
+
+      // Measure T1 (ref) and T4 (-20 mm)
+      currentModal.tool = 1;
+      await setCurrentToolOffset(-50);
+      currentModal.tool = 4;
+      await setCurrentToolOffset(-70);
+
+      // Measured non-ref T4: Z Zero is blocked with [M75], closes numpad, opens alert, sends nothing
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      btn('wpos-z').click();
+      tap('zero-z');
+      await Promise.resolve();
+      const t4Msg = 'Cannot zero Z with T4 selected. Load reference tool T1 to zero Z.';
+      expect(sent()).toEqual([]);
+      expect(errSpy).toHaveBeenCalledWith(t4Msg);
+      expect(document.getElementById('numWrap')).toBeNull();
+      expect(document.body.textContent).toContain(t4Msg);
+      closeAllModals();
+
+      // Unmeasured non-ref T5: also blocked with [M75], sends nothing
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      currentModal.tool = 5;
+      btn('wpos-z').click();
+      tap('zero-z');
+      await Promise.resolve();
+      const t5Msg = 'Cannot zero Z with T5 selected. Load reference tool T1 to zero Z.';
+      expect(sent()).toEqual([]);
+      expect(errSpy).toHaveBeenCalledWith(t5Msg);
+      expect(document.getElementById('numWrap')).toBeNull();
+      expect(document.body.textContent).toContain(t5Msg);
+      closeAllModals();
+
+      // X Zero still works with non-ref tool and sends no G43.1
+      btn('wpos-x').click();
+      tap('zero-x');
+      expect(sent()).toEqual(['G10 L20 P1 X0']);
+
+      // Reference T1: Z Zero sends G43.1 Z0 before G10 L20 P1 Z0 (clears any stale TLO)
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      currentModal.tool = 1;
+      btn('wpos-z').click();
+      tap('zero-z');
+      expect(sent()).toEqual(['G43.1 Z0', 'G10 L20 P1 Z0']);
+
+      // T0: Z Zero sends only G10 L20 P1 Z0
+      (sendCommandAndGetStatus as jest.Mock).mockClear();
+      currentModal.tool = 0;
+      btn('wpos-z').click();
+      tap('zero-z');
+      expect(sent()).toEqual(['G10 L20 P1 Z0']);
+    } finally {
+      errSpy.mockRestore();
+      currentModal.tool = 0;
+      replaceTools([]);
+      localStorage.clear();
+      closeAllModals();
+    }
   });
 
   test('[E232] [R272] [R22] Zero selects G54 first while the controller reports another work offset', () => {
