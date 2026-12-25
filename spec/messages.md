@@ -149,3 +149,7 @@
   (`"Work zero (<axes>) has not been probed with Measure since the last run.\nForce run anyway?"`,
   where `<axes>` lists the unprobed axes from `X`, `Y`, `Z` joined by `", "`) with `Cancel` /
   `Force run`. (confirm dialog; [R42], [R299])
+- [M75] `"Cannot zero Z"` alert and error log when attempting to set work Z while a non-reference
+  tool `T<n>` is selected and tools or a probe are measured:
+  `"Cannot zero Z with T<n> selected. Load reference tool T<ref> to zero Z."`. (modal alert and
+  error log; [R300])
