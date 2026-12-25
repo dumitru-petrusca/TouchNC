@@ -1182,15 +1182,19 @@ export function assembleNativeProgram(
     const tool = toolByNum.get(op.toolNumber);
     const needToolChange = currentTool !== op.toolNumber;
     if (needToolChange) {
+      const isFirstTool = currentTool === null;
       currentTool = op.toolNumber;
       const cleanLabel = tool ? String(tool.name || '').replace(/[()]/g, '').trim() : `T${op.toolNumber}`;
       if (cleanLabel) out.push(`(${cleanLabel})`);
       if (tool) out.push(toolComment(tool));
-      out.push(`G90 G0 Z${fmt(toolChangeZ)}`);
+      // Never emit a work-Z rapid before the first T<n> M6: a stale G43.1 or different physical
+      // tool may still be in the spindle ([R116]). Retract before M6 only on subsequent changes.
+      if (!isFirstTool) out.push(`G90 G0 Z${fmt(toolChangeZ)}`);
       out.push('M9');
       out.push('M5');
       out.push(`T${op.toolNumber} M6`);
       out.push(`G90 ${WORK_OFFSET}`);
+      if (isFirstTool) out.push(`G90 G0 Z${fmt(toolChangeZ)}`);
       spindleOn = false;
       currentRpm = null;
       posZ = toolChangeZ;

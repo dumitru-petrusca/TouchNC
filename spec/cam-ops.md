@@ -39,11 +39,13 @@
   ([R159]) from the active {CamSetup} transform, placed stock ([R189]) and origin, in TouchNC's
   FluidNC program layout (`assembleNativeProgram`): safety reset block
   `G0 G54 G17 G21 G40 G90 G94` after `(STOCK …)`, no `G43 Hn`, no canned drill cycles
-  `G81`–`G83`/`G98`/`G99` ([R149]), safe tool-change sequence `G90 G0 Z<stockTop+25>` / `M9` / `M5`
-  / `T<n> M6` / `G90 G54` on each tool change for FluidNC `atc_tool_table` / `M6_macro`, `G4 P3`
-  spindle spin-up dwell when starting a stopped spindle, sub-surface rapids converted to `G1`,
-  diagonal retracts split, TouchNC `(STOCK …)`, `(tool name)` and `(TOOL …)` comments, safe end
-  `G90 G0 Z<stockTop+25>` / `M9` / `M5` / `M30`. `Post` never modifies, overwrites, or replaces the
+  `G81`–`G83`/`G98`/`G99` ([R149]), safe tool-change sequence for FluidNC `atc_tool_table` /
+  `M6_macro` — `M9` / `M5` / `T<n> M6` / `G90 G54` / `G90 G0 Z<stockTop+25>` on the first tool
+  change (so no work-Z rapid precedes the first `M6` while a stale `G43.1` or different physical
+  tool may be loaded) and `G90 G0 Z<stockTop+25>` / `M9` / `M5` / `T<n> M6` / `G90 G54` on
+  subsequent tool changes — `G4 P3` spindle spin-up dwell when starting a stopped spindle,
+  sub-surface rapids converted to `G1`, diagonal retracts split, TouchNC `(STOCK …)`, `(tool name)`
+  and `(TOOL …)` comments, safe end `G90 G0 Z<stockTop+25>` / `M9` / `M5` / `M30`. `Post` never modifies, overwrites, or replaces the
   global tool table {tools} and never clears measured length offsets: it emits each operation's
   geometrically matched global slot (`T<n> M6`, [R139], [R268]) with that slot's physical geometry,
   holder and stickout. While any supported operation in the active setup has an unmatched
@@ -75,6 +77,10 @@
     (`Create missing tools in the tool table before posting: 3mm drill`); once `DRILL Ø3` is created
     in `T5`, `Post` emits `T3 M6` and `T5 M6` without sending any `$T` write or clearing measured
     offsets.
+  - [E285] ([R116]): a two-tool program (`T1` then `T2`, `stockTop = 0`) emits no `G0`/`G1` Z
+    motion before `T1 M6`, runs `M9` / `M5` / `T1 M6` / `G90 G54` / `G90 G0 Z25.000` for the first
+    tool change, retracts `G90 G0 Z25.000` before `M9` / `M5` / `T2 M6` / `G90 G54` for the second
+    tool change, and ends with `G90 G0 Z25.000` / `M9` / `M5` / `M30` with 0 validator errors.
 - [R225] While {connectionStatus} is not `CONNECTED` ([R220]), `Post` ([R116]) generates from the
   cached/offline global tool table ([R223], [R266]) — still blocked with [M63] while any active
   setup tool is unmatched — without sending any controller command. On success the program is loaded
