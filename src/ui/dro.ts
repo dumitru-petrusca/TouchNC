@@ -310,8 +310,8 @@ export function compactAxesDRO(): HTMLElement {
 const compactDroCardClass = cssClass("compactDroCard", css`
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px;
+  gap: 6px;
+  padding: 8px 8px;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
   border-radius: var(--radius-md);
@@ -321,12 +321,12 @@ const compactDroCardClass = cssClass("compactDroCard", css`
 
 const compactDroRowClass = cssClass("compactDroRow", css`
   display: grid;
-  grid-template-columns: 22px 1fr auto;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
   gap: 6px;
   align-items: baseline;
   line-height: 1.15;
   width: 100%;
-  padding: 2px 4px;
+  padding: 6px 4px;
   margin: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -359,12 +359,13 @@ const compactDroAxisClass = cssClass("compactDroAxis", css`
 `)
 
 const compactDroWposClass = cssClass("compactDroWpos", css`
-  font-size: 3.0rem;
+  font-size: 3.6rem;
   font-weight: 700;
   color: var(--text);
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  letter-spacing: -0.02em;
 `)
 
 const compactDroMposClass = cssClass("compactDroMpos", css`
@@ -372,7 +373,7 @@ const compactDroMposClass = cssClass("compactDroMpos", css`
   color: var(--muted);
   text-align: right;
   font-variant-numeric: tabular-nums;
-  min-width: 58px;
+  min-width: 52px;
   white-space: nowrap;
 `)
 
