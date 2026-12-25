@@ -12,6 +12,7 @@
 | [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283], [R292], [R293], [R297], [R298] |
 | [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel`, `#tool-holder-phone-qr`, `#tool-holder-phone-url`, `#tool-holder-phone-ip`, `#tool-holder-phone-status`, `#tool-holder-phone-cancel`, `#tool-holders-export`, `#tool-holders-import`, `#tool-holder-notice` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288], [R289], [R290], [R291], [R294], [R295], [R296] |
 | [U92] | Tools top-bar Holders button | `#tools-holders-btn` | [R61.1], [R288] |
+| [U95] | Tools top-bar Export button | `#tools-export-btn` | [R303], [M76] |
 
 ## Behavior
 ### Tool table management
@@ -272,6 +273,29 @@
   `Importing…`.
   - [E274] ([R296]): not connected: both disabled with tooltip `Connect Dropbox in Preferences`;
     connected and `Run`: both disabled; during an export both are disabled and `Export` pulses.
+- [R303] Tool table export: [U95] `Export` (upload icon and text, just left of `Holders`) writes the
+  current tool table to Dropbox `/TouchNC/tools.json` from the API root ([C8], [D19]), replacing an
+  earlier export, as UTF-8 JSON with 2-space indent:
+  `{version: 1, exportedAt: <ISO time>, units: "mm", referenceTool: <n>, tools: [...], holders: [...]}`.
+  `referenceTool` is the master reference slot ([R283]); `tools` lists all `T1`–`T15` as
+  `{number, name, offsetMm, measured, ...}` (empty slots with `name: "--"`), `offsetMm` the slot's
+  stored Z offset in mm even under `G20`, `measured` as in [R298], followed by the slot's stored
+  [R122] parameters (only those set); `holders` holds only the library holders ([R258]) referenced
+  by a slot's `holderId`, as `{id, name, style, segments}` like [R294]. Offline the export uses the
+  table the Tools tab shows: the cached snapshot ([R223]) with offline draft edits ([R266]). It writes
+  nothing to the controller or LocalFS and shows [M76] in {messagesLog}.
+  Timing: one upload, no retry; a failure needs another tap.
+  Order: the table is read when the tap starts; later edits are not in this upload.
+  Overlap: disabled (tooltip `Connect Dropbox in Preferences`) while Dropbox is not connected
+  ([R174]), disabled while tool editing is locked ([R61.1], {ProgramLocked}) and while the upload
+  runs, when it pulses with tooltip `Exporting…`.
+  Failure: an upload error logs [M76] `Cannot export tools to Dropbox: <reason>` (error).
+  - [E289] ([R303], [M76]): in `G20` with `T1` (`6mm flat`, measured reference) and `T2`
+    (`3mm ball`, offset `-2.5 mm`, measured, holder `er16`) and the rest empty, `Export` uploads
+    `/TouchNC/tools.json` in `overwrite` mode with `units: "mm"`, `referenceTool: 1`, 15 slots
+    (`T3` as `{number: 3, name: "--", offsetMm: 0, measured: false}`), `T2` `offsetMm: -2.5`,
+    `holders` with only `er16`, logs `Exported 2 tools to Dropbox`, and sends no command to
+    FluidNC; disconnected from Dropbox it is disabled; in `Run` it is disabled.
 - [R287] Spindle flange types: a holder's spindle mount is `CAT40`, `BT40`, `CAT30`, `BT30` or none,
   stored as that standard's trailing segments (tool-side land, 60° flank, groove bottom flat, 60°
   flank, spindle-side land, then the gauge neck up to the gauge line), so stickout, collision,

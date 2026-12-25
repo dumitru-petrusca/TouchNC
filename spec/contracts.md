@@ -208,6 +208,8 @@
   - Holder library export ([R294], [R295], [D19]): `files/upload` of `/TouchNC/holders.json` with
     `mode: {".tag": "overwrite"}`, `autorename: false`, `mute: true`; import downloads the same path
     (`409 path/not_found` means no export yet).
+  - Tool table export ([R303], [D19]): `files/upload` of `/TouchNC/tools.json` with the same
+    `overwrite` mode and flags.
   - Every call sends `Authorization: Bearer <access token>`. The app needs scopes
     `files.metadata.read`, `files.content.read`, `files.content.write`.
 - [C9] Phone capture receiver (`phoneCapture.cjs` in the Electron main process, [R285]): an HTTP

@@ -153,3 +153,6 @@
   tool `T<n>` is selected and tools or a probe are measured:
   `"Cannot zero Z with T<n> selected. Load reference tool T<ref> to zero Z."`. (modal alert and
   error log; [R300])
+- [M76] Tool table Dropbox export: notice `"Exported <n> tools to Dropbox"` (`tool` when `<n>` is 1;
+  `<n>` = non-empty slots; info log) and error `"Cannot export tools to Dropbox: <reason>"` (error
+  log). ([R303])
