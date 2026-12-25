@@ -30,6 +30,7 @@ import type * as MachineModule from '../machine/machine';
 import type * as EventBusModule from '../events/eventbus';
 import type * as ToolsModule from '../machine/tools';
 import type * as WorkZeroProbeModule from '../machine/workZeroProbe';
+import type * as FlightRecorderModule from '../machine/flightRecorder';
 import type * as UiModule from './ui';
 import {FSFile, FSType} from '../fs/fs';
 
@@ -41,6 +42,7 @@ interface Ctx {
   bus: typeof EventBusModule
   tools: typeof ToolsModule
   workZeroProbe: typeof WorkZeroProbeModule
+  flightRecorder: typeof FlightRecorderModule
   sendCommand: jest.Mock
   sendCommandAndGetStatus: jest.Mock
   display: Record<string, jest.Mock>
@@ -66,6 +68,7 @@ function load(): Ctx {
       bus: require('../events/eventbus'),
       tools: require('../machine/tools'),
       workZeroProbe: require('../machine/workZeroProbe'),
+      flightRecorder: require('../machine/flightRecorder'),
       sendCommand: require('../http/http').sendCommand,
       sendCommandAndGetStatus: require('../http/http').sendCommandAndGetStatus,
       display: require('../toolpath/display').display,
@@ -347,7 +350,11 @@ describe('loading and running programs', () => {
     expect(runButton().disabled).toBe(false);
     expect(runButtonText()).toBe('Run');
     runButton().click();
+    expect(ctx.sendCommand).toHaveBeenCalledWith('$#');
     expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$sd/run=/gen/pocket.nc');
+    const live = ctx.flightRecorder.flightRecorder.getLiveSnapshot();
+    expect(live.program).toBe('/gen/pocket.nc');
+    expect(live.events.some(e => e.kind == 'run' && e.text == '$sd/run=/gen/pocket.nc')).toBe(true);
   });
 
   test('runLoadedProgram runs the loaded program; with nothing loaded it does nothing', () => {

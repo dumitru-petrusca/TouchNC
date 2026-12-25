@@ -38,6 +38,16 @@ jest.mock('../config/preferences', () => ({
   },
 }));
 jest.mock('./reporting', () => ({reporting: {start: jest.fn()}}));
+jest.mock('../machine/flightRecorder', () => ({
+  flightRecorder: {
+    processParamLine: jest.fn(),
+    recordProbe: jest.fn(),
+    recordAlarm: jest.fn(),
+    recordError: jest.fn(),
+    recordReset: jest.fn(),
+    recordControllerMessage: jest.fn(),
+  },
+}));
 
 class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
@@ -90,6 +100,7 @@ interface Ctx {
   eventbus: any;
   preferences: any;
   reporting: any;
+  flightRecorder: any;
 }
 
 function load(): Ctx {
@@ -113,6 +124,7 @@ function load(): Ctx {
     eventbus: require('../events/eventbus'),
     preferences: require('../config/preferences').preferences,
     reporting: require('./reporting').reporting,
+    flightRecorder: require('../machine/flightRecorder').flightRecorder,
   };
 }
 
@@ -390,10 +402,23 @@ describe('controller (binary) message routing', () => {
   });
 
   test('probe results go to the probe', () => {
-    const {ws, probe, messages} = startConnected();
+    const {ws, probe, messages, flightRecorder} = startConnected();
     ws.receiveBinary('[PRB:0,0,-10:1]\n');
     expect(probe.processProbeResult).toHaveBeenCalledWith('[PRB:0,0,-10:1]');
+    expect(flightRecorder.recordProbe).toHaveBeenCalledWith('[PRB:0,0,-10:1]');
     expect(messages.message).toHaveBeenCalledWith('[PRB:0,0,-10:1]');
+  });
+
+  test('[R7] [R301] $# parameter lines ([G54:], [G92:], [TLO:]) forward to flightRecorder', () => {
+    const {ws, messages, flightRecorder} = startConnected();
+    ws.receiveBinary('[G54:10.000,20.000,-100.000]\n[G92:0.000,0.000,0.000]\n[TLO:-12.500]\n');
+    expect(flightRecorder.processParamLine.mock.calls).toEqual([
+      ['[G54:10.000,20.000,-100.000]'],
+      ['[G92:0.000,0.000,0.000]'],
+      ['[TLO:-12.500]'],
+    ]);
+    expect(messages.message).toHaveBeenCalledWith('[G54:10.000,20.000,-100.000]');
+    expect(messages.message).toHaveBeenCalledWith('[TLO:-12.500]');
   });
 
   test('$ setting reads go to processSettingRead', () => {
@@ -403,9 +428,10 @@ describe('controller (binary) message routing', () => {
   });
 
   test('a Grbl banner (controller reset) cancels probing, restarts reporting and resets machine state', () => {
-    const {ws, probe, reporting, machine, messages} = startConnected();
+    const {ws, probe, reporting, machine, messages, flightRecorder} = startConnected();
     reporting.start.mockClear();
     ws.receiveBinary("Grbl 3.7 [FluidNC v3.7.8 (wifi) '$' for help]\n");
+    expect(flightRecorder.recordReset).toHaveBeenCalledWith("Grbl 3.7 [FluidNC v3.7.8 (wifi) '$' for help]");
     expect(probe.cancel).toHaveBeenCalledWith();
     expect(reporting.start).toHaveBeenCalledTimes(1);
     expect(machine.onControllerReset).toHaveBeenCalledTimes(1);
@@ -448,17 +474,25 @@ describe('controller (binary) message routing', () => {
     });
 
     test('ERR asking for a reset marks a critical alarm', () => {
-      const {ws, messages, machine} = startConnected();
+      const {ws, messages, machine, flightRecorder} = startConnected();
       ws.receiveBinary('[MSG:ERR: E-Stop. Reset to continue]\n');
       expect(machine.markCriticalAlarm).toHaveBeenCalledTimes(1);
       expect(messages.error).toHaveBeenCalledWith('E-Stop. Reset to continue');
+      expect(flightRecorder.recordControllerMessage).toHaveBeenCalledWith('[MSG:ERR: E-Stop. Reset to continue]');
+    });
+
+    test('[R301] [MSG:...] File job error forwards to flightRecorder', () => {
+      const {ws, flightRecorder} = startConnected();
+      ws.receiveBinary('[MSG:ERR: File job error:20 at line 42]\n');
+      expect(flightRecorder.recordControllerMessage).toHaveBeenCalledWith('[MSG:ERR: File job error:20 at line 42]');
     });
   });
 
   describe('errors and alarms', () => {
     test('error: fails the pending command and opens the messages drawer', () => {
-      const {ws, http, messages, probe} = startConnected();
+      const {ws, http, messages, probe, flightRecorder} = startConnected();
       ws.receiveBinary('error:20\n');
+      expect(flightRecorder.recordError).toHaveBeenCalledWith('error:20');
       expect(http.processCommandError).toHaveBeenCalledWith('error:20');
       expect(messages.error).toHaveBeenCalledWith('error:20');
       expect(messages.message).not.toHaveBeenCalled();
@@ -473,8 +507,9 @@ describe('controller (binary) message routing', () => {
     });
 
     test.each([1, 2, 13])('ALARM:%i marks a critical alarm', code => {
-      const {ws, machine, messages} = startConnected();
+      const {ws, machine, messages, flightRecorder} = startConnected();
       ws.receiveBinary(`ALARM:${code}\n`);
+      expect(flightRecorder.recordAlarm).toHaveBeenCalledWith(`ALARM:${code}`);
       expect(machine.markCriticalAlarm).toHaveBeenCalledTimes(1);
       expect(messages.error).toHaveBeenCalledWith(`ALARM:${code}`);
       expect(messages.message).not.toHaveBeenCalled();
@@ -495,10 +530,11 @@ describe('controller (binary) message routing', () => {
     });
 
     test.each(['Hold:0', 'Door:1'])('%s cancels probing and is shown as a message', msg => {
-      const {ws, probe, messages, machine} = startConnected();
+      const {ws, probe, messages, machine, flightRecorder} = startConnected();
       probe.isCurrentlyProbing.mockReturnValue(true);
       ws.receiveBinary(msg + '\n');
       expect(probe.cancel).toHaveBeenCalledWith(msg);
+      expect(flightRecorder.recordControllerMessage).toHaveBeenCalledWith(msg);
       expect(machine.markCriticalAlarm).not.toHaveBeenCalled();
       expect(messages.message).toHaveBeenCalledWith(msg);
       expect(messages.error).not.toHaveBeenCalled();

@@ -10,6 +10,7 @@
 | [U3] | TouchNC logo | `.logoTile` | [R13], [R32] |
 | [U4] | Status menu item | `#Status` | [R13] |
 | [U5] | Pins menu item | `#Pins` | [R14] |
+| [U93] | Flight Log dialog | `#Flight Log`, `#flight-log-dialog` | [R301] |
 | [U6] | Restart menu item | `#Restart` | [R15] |
 | [U7] | Fullscreen toggle | `#fullscreen`, `#cam-fullscreen`, `#feeds-fullscreen`, `#<settings-id>-fullscreen` | [R16] |
 
@@ -117,7 +118,8 @@
 ### Command queue, WebSocket framing and reporting
 - [R7] Binary WebSocket frames are decoded as bytes, split on `\r\n`/`\n`, trimmed, and dispatched
   by line prefix: `<` (status report), `[GC:` (modal state), `[TOOLS:`/`[TOOL:` (tool table), `ok`
-  (command success), `[PRB:` (probe result), `[MSG:` (controller message), `error:` (command error),
+  (command success), `[G54:`/`[G92:`/`[TLO:` (`$#` parameters for the flight recorder, [R301]),
+  `[PRB:` (probe result), `[MSG:` (controller message), `error:` (command error),
   `ALARM:`/`Hold:`/`Door:` (alarms and holds), `$` (setting read), and `Grbl ` (controller reset).
   Any other non-empty line is appended to {messagesLog} ([C1]).
   Timing: synchronous per frame.
@@ -189,6 +191,40 @@
   Failure: missing `config.yaml` shows `—` for GPIO labels while still displaying live pin activity.
   - [E5] ([R14]): status report includes `Pn:ZP` while `Input Pins` is open, then `Pn:` clears → `Z`
     and `P` show `ACTIVE` during the first report and keep amber `seen` badges afterwards.
+- [R301] TouchNC runs a persistent Crash Flight Recorder stored in `localStorage['touchnc.flightlog']`
+  (capped in size and safe on quota/parse failures) and viewed through [U93] (`#Flight Log` in the
+  sidebar menu, always enabled even offline or while {ProgramLocked}). It observes outbound commands
+  (ignoring `?` polls and `$Report/Interval=` spam; classifying `G10 L20`/`G10 L2`/`G92` as `zero`
+  and recording the last Z and XY zeroing commands with active tool, `MPos`/`WPos`, `TLO`, and `G54`;
+  `T<n>`/`M6`/`G43.1`/`G49`/`$T<n>=` as `tool`; `G38.*`/`[PRB:` as `probe`; `$sd/run=` as `run`;
+  `[G54:`/`[G92:`/`[TLO:` as `params`), keeps ring buffers of the last `100` events and `120`
+  telemetry samples (~6 s at 20 Hz, deduplicating consecutive static samples whose `state`, `MPos`
+  and `WPos` within `0.005` mm, `pins`, and `sdPercent` match while keeping both the first and last
+  sample of each static stretch), and estimates the active G-code line number and text from the
+  loaded program when `sdPercent > 0`. On `ALARM:`, newly active `Pn:E`/`Pn:F`, `Run`/`Jog`/`Home`
+  → `Alarm`, `File job error` / `reset to continue` messages, `error:` during `Run`, or a reset
+  (`Grbl ` or `0x18`) while active or alarmed, it freezes an immutable incident snapshot (keeping up
+  to `5` newest-first, deduplicating triggers within `1,000` ms) with the tool table, `$#` offsets,
+  last zeroing events, events, and motion trail, and persists immediately on significant events,
+  freezes, and disconnect. [U93] shows a `Live` + frozen-incident pill switcher, summary cards
+  (highlighting `Last Z Zero` when zeroed with a non-zero offset/TLO or unmeasured tool), tool
+  offsets, scrollable events and motion trail, `Copy report` (plain-text report via clipboard),
+  `Clear`, and `Close`.
+  Timing: records synchronously on command, WebSocket line, status report, and modal update.
+  Order: telemetry is appended before edge-triggered incident freezes so the stop sample is included.
+  Overlap: freeze triggers within `1,000` ms coalesce into a single snapshot.
+  Failure: observer or `localStorage` errors are caught and never disrupt machine commands.
+  - [E286] ([R301]): operator zeroes Z with `G10 L20 P1 Z0` while `T2` is loaded, runs `/part.nc`
+    (capturing `$#` `[G54:...]` and `[TLO:...]`), and E-Stop (`ALARM:13` + `Pn:E` within 100 ms)
+    stops the cut mid-program → one deduplicated frozen incident snapshot persists in
+    `localStorage['touchnc.flightlog']` with last Z zero, `G54`/`TLO`, tool offsets, events, and the
+    pre-stop motion trail with estimated G-code line, remaining readable in [U93] after disconnect or
+    reload.
+  - [E287] ([R301]): repeated identical `Idle` status reports (`MPos`/`WPos` within `0.005` mm)
+    after a cutting move keep only the first and last sample of the static stretch, preserving the
+    preceding motion trail; `#Flight Log` stays clickable while offline, [U93] highlights a `Last Z
+    Zero` taken with a non-zero offset or unmeasured tool, and `Copy report` copies the plain-text
+    diagnostic report.
 - [R15] Tapping [U6] prompts with a confirmation dialog (`Restart FluidNC`, [M8]); confirming emits
   `restartChannel` (disconnecting the socket) and sends `[ESP444]RESTART` via plain HTTP ([C1]).
   Timing: immediate after confirmation.

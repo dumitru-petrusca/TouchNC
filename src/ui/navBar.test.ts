@@ -27,6 +27,7 @@ jest.mock('./program', () => ({
 jest.mock('../fs/fsdialog', () => ({FSDialog: jest.fn()}));
 jest.mock('../dialog/statusdlg', () => ({StatusDialog: jest.fn()}));
 jest.mock('../dialog/pinsdlg', () => ({PinsDialog: jest.fn()}));
+jest.mock('../dialog/flightLogDlg', () => ({FlightLogDialog: jest.fn()}));
 jest.mock('../dialog/confirmdlg', () => ({ConfirmDialog: jest.fn()}));
 
 import {sendCommand, sendCommandAndGetStatus, sendHttpRequest} from '../http/http';
@@ -36,6 +37,7 @@ import {FSDialog} from '../fs/fsdialog';
 import {FSType} from '../fs/fs';
 import {StatusDialog} from '../dialog/statusdlg';
 import {PinsDialog} from '../dialog/pinsdlg';
+import {FlightLogDialog} from '../dialog/flightLogDlg';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {navBar, navMenuItems, stateText} from './navBar';
 import {createMainMenu} from './tabs';
@@ -78,10 +80,10 @@ describe('nav bar', () => {
     test('[R32] [P1] [R20] has the sidebar menu with all items and the status/mode buttons, but no work offset selector', () => {
       expect(byId('dropdown-menu-button')).toBeNull();
       expect(document.querySelector('.navRow')!.children).toHaveLength(8);
-      for (const t of ['Stop program', 'Calculator', 'Status', 'Pins', 'Files', 'Homing', 'Restart']) {
+      for (const t of ['Stop program', 'Calculator', 'Status', 'Pins', 'Flight Log', 'Files', 'Homing', 'Restart']) {
         expect(menuItem(t)).not.toBeNull();
       }
-      expect(byId('dropdownmenu-content').children.length).toBe(7);
+      expect(byId('dropdownmenu-content').children.length).toBe(8);
       expect(byId('tool').textContent).toBe('T0');
       expect(document.getElementById('plane')).toBeNull();  // [R19] no plane label
       expect(byId('units').textContent).toBe('mm');
@@ -95,7 +97,7 @@ describe('nav bar', () => {
       expect(byId('fullscreen').title).toBe('Toggle Fullscreen');
     });
 
-    test('[R32] [R220] only Calculator remains available offline, including when the connection drops with the menu open', () => {
+    test('[R32] [R220] [E287] [R301] only Calculator and Flight Log remain available offline, including when the connection drops with the menu open', () => {
       setConnectionStatus(ConnectionStatus.CONNECTED);
       (canStopProgram as jest.Mock).mockReturnValue(true);
       try {
@@ -109,6 +111,10 @@ describe('nav bar', () => {
         expect(StatusDialog).not.toHaveBeenCalled();
         expect(stopProgram).not.toHaveBeenCalled();
         expect(sentWithStatus()).toEqual([]);
+        expect((menuItem('Flight Log') as HTMLButtonElement).disabled).toBe(false);
+        menuItem('Flight Log').click();
+        expect(FlightLogDialog).toHaveBeenCalledTimes(1);
+        toggleMenu();
         menuItem('Calculator').click();
         expect(openCalculator).toHaveBeenCalledTimes(1);
         toggleMenu();
@@ -163,6 +169,9 @@ describe('nav bar', () => {
       menuItem('Pins').click();
       expect(PinsDialog).toHaveBeenCalledTimes(1);
       toggleMenu();
+      menuItem('Flight Log').click();
+      expect(FlightLogDialog).toHaveBeenCalledTimes(1);
+      toggleMenu();
       menuItem('Files').click();
       expect(FSDialog).toHaveBeenCalledWith(FSType.Local);
       toggleMenu();
@@ -181,7 +190,7 @@ describe('nav bar', () => {
       expect(sendHttpRequest).toHaveBeenCalledWith('/command?plain=' + encodeURIComponent('[ESP444]RESTART'));
     });
 
-    test('[I1] [R32] Files, Homing and Restart are locked while a program runs; Calculator, Status and Pins are not', () => {
+    test('[I1] [R32] [R301] Files, Homing and Restart are locked while a program runs; Calculator, Status, Pins and Flight Log are not', () => {
       setProgramRunning(true);
       toggleMenu();
       menuItem('Files').click();
@@ -195,9 +204,12 @@ describe('nav bar', () => {
       menuItem('Status').click();
       toggleMenu();
       menuItem('Pins').click();
+      toggleMenu();
+      menuItem('Flight Log').click();
       expect(openCalculator).toHaveBeenCalledTimes(1);
       expect(StatusDialog).toHaveBeenCalledTimes(1);
       expect(PinsDialog).toHaveBeenCalledTimes(1);
+      expect(FlightLogDialog).toHaveBeenCalledTimes(1);
     });
 
     // the unlock is cleared after it settles: let it finish so the next test can unlock again

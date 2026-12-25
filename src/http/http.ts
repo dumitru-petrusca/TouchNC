@@ -53,6 +53,11 @@ interface Cmd {
 /** Line commands: the head has been sent and waits for its reply, the rest wait their turn. */
 let commandList: Cmd[] = [];
 let pageId = ""
+let commandObserver: ((cmd: string) => void) | undefined;
+
+export function setCommandObserver(fn: ((cmd: string) => void) | undefined) {
+  commandObserver = fn;
+}
 
 export function setPageId(id: string) {
   pageId = id
@@ -90,6 +95,13 @@ export function sendCommand(cmd: string, allowed?: () => boolean): Promise<void>
   log("sendCommand: " + cmd)
   if (isOffline()) {
     return Promise.reject("Disconnected");  // nothing is sent while the WebSocket is down ([R221])
+  }
+  if (commandObserver) {
+    try {
+      commandObserver(cmd);
+    } catch {
+      // Observer failures must never disrupt machine commands.
+    }
   }
   if (cmd.startsWith("[ESP")) {
     throw new Error("Pass commands starting with [ESP to SendGetHttp().")

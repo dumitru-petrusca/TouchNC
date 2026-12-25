@@ -20,6 +20,7 @@ import {initMessages, messages} from './messages/messages';
 import {initProgram} from './ui/program';
 import {initProbe} from './machine/probe';
 import {initWorkZeroProbe} from './machine/workZeroProbe';
+import {initFlightRecorder} from './machine/flightRecorder';
 import {initPhoneCapture} from './ui/toolHolderDialog';
 import {initSocket, setupSocketWatchdog} from './http/socket';
 import {serverUrl, setServerUrl} from './http/http';
@@ -131,6 +132,7 @@ function initModules() {
   initProgram();
   initProbe();
   initWorkZeroProbe();
+  initFlightRecorder();
   initPhoneCapture();  // phone holder photos may arrive at any time ([R285])
   tabSelectChannel.register(e => app.appendChild(e.content), "main", -10)
   initSocket();

@@ -116,6 +116,7 @@ jest.mock('./messages/messages', () => ({initMessages: jest.fn(), messages: {war
 jest.mock('./ui/program', () => ({initProgram: jest.fn()}));
 jest.mock('./machine/probe', () => ({initProbe: jest.fn()}));
 jest.mock('./machine/workZeroProbe', () => ({initWorkZeroProbe: jest.fn()}));
+jest.mock('./machine/flightRecorder', () => ({initFlightRecorder: jest.fn()}));
 jest.mock('./ui/toolHolderDialog', () => ({initPhoneCapture: jest.fn()}));
 jest.mock('./http/socket', () => ({initSocket: jest.fn(), setupSocketWatchdog: jest.fn()}));
 jest.mock('./http/http', () => ({serverUrl: jest.fn(() => 'http://fluidnc.local'), setServerUrl: jest.fn()}));
@@ -157,6 +158,7 @@ function load() {
       require('./ui/program').initProgram,
       require('./machine/probe').initProbe,
       require('./machine/workZeroProbe').initWorkZeroProbe,
+      require('./machine/flightRecorder').initFlightRecorder,
       require('./http/socket').initSocket,
     ] as jest.Mock[],
   };
@@ -189,7 +191,7 @@ describe('start', () => {
   test('registers every module\'s event listeners, in order, before building the UI and connecting', () => {
     const ctx = load();
     const calls: string[] = [];
-    const names = ['messages', 'tools', 'program', 'probe', 'workZeroProbe', 'socket'];
+    const names = ['messages', 'tools', 'program', 'probe', 'workZeroProbe', 'flightRecorder', 'socket'];
     ctx.inits.forEach((init, i) => init.mockImplementation(() => calls.push(names[i])));
     ctx.eventbus.tabSelectChannel.register.mockImplementation(() => calls.push('main'));
     ctx.mill.MillUI.mockImplementationOnce(function (this: any) {
@@ -203,7 +205,7 @@ describe('start', () => {
 
     ctx.main.start();
 
-    expect(calls).toEqual(['messages', 'tools', 'program', 'probe', 'workZeroProbe', 'main', 'socket', 'ui', 'connect']);
+    expect(calls).toEqual(['messages', 'tools', 'program', 'probe', 'workZeroProbe', 'flightRecorder', 'main', 'socket', 'ui', 'connect']);
     expect(ctx.eventbus.tabSelectChannel.register).toHaveBeenCalledWith(expect.any(Function), 'main', -10);
   });
 
