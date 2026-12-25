@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {buildToolAssembly, disposeToolGroup, nutSlotParams, toolAssemblyKey} from './toolMesh';
+import {buildToolAssembly, colletNoseParams, disposeToolGroup, nutSlotParams, toolAssemblyKey} from './toolMesh';
 import {setToolHolderFallback, Tool} from './gcodeModel';
 import {
   FLANGE_SPECS, getDefaultHolder, HOLDER_FLANGES, holderMaxDiameter, holderRadiusAt, holderTotalHeight, LEGACY_FLANGE_SEGMENTS, splitFlange,
@@ -419,5 +419,93 @@ describe('toolMesh ([R261])', () => {
     expect(total.min.z).toBeCloseTo(0, 3);
     expect(total.max.z).toBeCloseTo(65 + holderTotalHeight(er16.segments), 2);
     disposeToolGroup(g);
+  });
+});
+
+describe('collet in ER/TG nut noses ([R261], [E293])', () => {
+  const er32Tool = (holderName?: string): Tool => ({
+    number: 1, diameter: 10, fluteLength: 20, shankDiameter: 10, shape: 'flat', angle: 90, source: 'comment',
+    stickout: 28, holder: getDefaultHolder('er32')!.segments, ...(holderName ? {holderName} : {}),
+  });
+
+  test('[E293] [R261] an ER32 nose renders a recessed Ø33 collet with 8 slits, bore = shank, behind a chamfered lip', () => {
+    const group = buildToolAssembly(er32Tool('ER32'));
+    const collet = group.getObjectByName('holder-seg-0-collet') as THREE.Group;
+    expect(collet).toBeDefined();
+    const c = collet.userData;
+    expect(c.frontDiameterMm).toBeCloseTo(33, 6);
+    expect(c.boreDiameterMm).toBe(10);
+    expect(c.slitCount).toBe(8);
+    expect(c.recessMm).toBeCloseTo(1, 6);
+    expect(c.lipDiameterMm).toBeLessThan(33);
+    expect(c.lipDiameterMm).toBeGreaterThan(28);
+    expect(c.chamferMm).toBeGreaterThan(0);
+    // Collet face 1 mm behind the nut face at z = stickout, from the bore out to Ø33
+    const face = group.getObjectByName('holder-seg-0-collet-face') as THREE.Mesh;
+    expect(meshBox(face).min.z).toBeCloseTo(29, 4);
+    expect(maxRadius(face)).toBeCloseTo(16.5, 3);
+    const pos = face.geometry.getAttribute('position') as THREE.BufferAttribute;
+    let minR = Infinity;
+    for (let i = 0; i < pos.count; i++) minR = Math.min(minR, Math.hypot(pos.getX(i), pos.getY(i)));
+    expect(minR).toBeCloseTo(5, 3);
+    // 8 slits, 2 triangles each
+    const slits = group.getObjectByName('holder-seg-0-collet-slits') as THREE.Mesh;
+    expect(slits.geometry.getAttribute('position').count).toBe(8 * 6);
+    // The nut's nose face has the front opening: no nut geometry inside the lip at the nose face
+    const core = group.getObjectByName('holder-seg-0') as THREE.Mesh;
+    const cp = core.geometry.getAttribute('position') as THREE.BufferAttribute;
+    let coreMinR = Infinity;
+    for (let i = 0; i < cp.count; i++) {
+      if (cp.getZ(i) < 28 + 1.5) coreMinR = Math.min(coreMinR, Math.hypot(cp.getX(i), cp.getY(i)));
+    }
+    expect(coreMinR).toBeCloseTo(c.lipDiameterMm / 2, 3);
+    // The shank continues up into the collet bore
+    expect(meshBox(group.getObjectByName('shank') as THREE.Mesh).max.z).toBeGreaterThan(29);
+    disposeToolGroup(group);
+  });
+
+  test('[R261] collet front diameters follow DIN 6499 and fit inside the nut; 6 slits below ER20', () => {
+    const nose = (name: string) => getDefaultHolder(name)!.segments[0];
+    expect(colletNoseParams('ER11', nose('er11'), 3)).toMatchObject({frontDiameterMm: 11.5, slitCount: 6});
+    expect(colletNoseParams('ER16', nose('er16'), 6)).toMatchObject({frontDiameterMm: 17, slitCount: 6});
+    expect(colletNoseParams('ER16-mini', nose('er16-mini'), 6)!.frontDiameterMm).toBe(17);
+    expect(colletNoseParams('ER20', nose('er20'), 6)).toMatchObject({frontDiameterMm: 21, slitCount: 8});
+    expect(colletNoseParams('ER25', nose('er25'), 6)!.frontDiameterMm).toBe(26);
+    expect(colletNoseParams('TG100', nose('tg100'), 12.7)!.frontDiameterMm).toBe(33);
+    // Clamped inside a small nut: Ø20 nut with ER32 name
+    const small = {heightMm: 15, bottomDiameterMm: 20, topDiameterMm: 20, finish: 'nut' as const};
+    expect(colletNoseParams('ER32', small, 4)!.frontDiameterMm).toBeLessThan(20);
+    // Not a collet-nut nose, or a shank that fills the opening
+    expect(colletNoseParams('ER32', {...small, finish: 'steel'}, 4)).toBeUndefined();
+    expect(colletNoseParams('ER32', nose('er32'), 32)).toBeUndefined();
+    expect(colletNoseParams('Weldon 1/2"', nose('er32'), 10)).toBeUndefined();
+  });
+
+  test('[R261] Weldon and unnamed holders get no collet; a steel-nut ER nose does', () => {
+    const weldon = getDefaultHolder('weldon-1-2')!;
+    const wg = buildToolAssembly({diameter: 12.7, fluteLength: 25, shankDiameter: 12.7, shape: 'flat', angle: 90,
+      source: 'comment', stickout: 35, holder: weldon.segments, holderName: weldon.name});
+    expect(wg.getObjectByName('holder-seg-0-collet')).toBeUndefined();
+    disposeToolGroup(wg);
+    const unnamed = buildToolAssembly(er32Tool());
+    expect(unnamed.getObjectByName('holder-seg-0-collet')).toBeUndefined();
+    disposeToolGroup(unnamed);
+    const steel = buildToolAssembly({...er32Tool('ER32'),
+      holder: [{...getDefaultHolder('er32')!.segments[0], finish: 'steel-nut'}, ...getDefaultHolder('er32')!.segments.slice(1)]});
+    expect(steel.getObjectByName('holder-seg-0-collet')).toBeDefined();
+    disposeToolGroup(steel);
+  });
+
+  test('[R261] the collet is render-only: holder envelope, collision radius and cache key by name', () => {
+    const segs = getDefaultHolder('er32')!.segments;
+    const g = buildToolAssembly(er32Tool('ER32'));
+    expect(maxRadius(g.getObjectByName('holder-seg-0-collet')!)).toBeLessThan(25);
+    expect(holderRadiusAt(segs, 0)).toBe(25);
+    expect(holderRadiusAt(segs, 0.5)).toBe(25);
+    const b = groupBounds(g);
+    expect(b.max.z).toBeCloseTo(28 + holderTotalHeight(segs), 3);
+    expect(maxRadius(g)).toBeCloseTo(holderMaxDiameter(segs) / 2, 2);
+    disposeToolGroup(g);
+    expect(toolAssemblyKey(er32Tool('ER32'))).not.toBe(toolAssemblyKey(er32Tool()));
   });
 });

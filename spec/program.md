@@ -294,10 +294,25 @@
   flat-floored: the ER32 `Ø50 × 22.5 mm` nut has 6 slots 5.2 mm wide, 2.75 mm deep and 19 mm long
   (ending 3.5 mm below the nut top); other nuts scale width and depth by Ø and length by height,
   with 6 slots from Ø40 mm and 4 below. Slots are render-only: collision and simulation keep the
-  revolved segment envelope. A `PROBE` tool ([R283]) renders as a 3D touch probe (dark-anodized and
-  silver housing, tapered stainless stylus, ruby-red spherical ball tip sized to `diameterMm`)
-  fitted below any holder. Without a holder, the existing single-mesh cutter/shank rendering is
-  unchanged for non-probe tools.
+  revolved segment envelope. When the holder's name identifies an ER or TG collet system (parsed as
+  in [R293]) and its nose segment is such a slotted `nut` / `steel-nut`, a non-probe tool's nut
+  nose shows its collet: a front opening (lip) slightly smaller than the collet with a small 45°
+  chamfer, and behind it, recessed about 1 mm (at most 15 % of the nut height), the bright-steel
+  collet face, an annulus from the tool's shank diameter (bore, with the shank continuing up into
+  it) to the collet front diameter (ER per DIN 6499: ER8 8.5, ER11 11.5, ER16 17, ER20 21, ER25 26,
+  ER32 33, ER40 41, ER50 52 mm; TG approximate: TG75 25, TG100 33, TG150 46 mm), clamped 0.5 mm
+  inside the spanner-slot floors, with 8 thin dark radial slits from ER20 / for TG and 6 below.
+  No collet is drawn when the shank leaves less than 0.4 mm of face inside the lip. The collet,
+  opening and slits are render-only (like the slots); the Tools preview and holder editor 3D
+  previews ([R258]) draw the same assembly. A `PROBE` tool ([R283]) renders as a 3D touch probe
+  (dark-anodized and silver housing, tapered stainless stylus, ruby-red spherical ball tip sized to
+  `diameterMm`) fitted below any holder. Without a holder, the existing single-mesh cutter/shank
+  rendering is unchanged for non-probe tools.
+  - [E293] ([R261]): `T1` (Ø10 end mill, `SD=10`, stickout 28) in `ER32` shows, inside the nut's
+    nose face at z = 28, a Ø33 bright collet face at z = 29 with a Ø10 bore holding the shank and 8
+    radial slits, behind a lip of about Ø29.7; a `Weldon 1/2"` holder, or the ER32 profile given
+    only as `HOLDER=` without a resolvable holder name, shows the plain closed nut face; collision
+    still uses the Ø50 nut envelope.
 - [R281] [U30] draws the {GCodeModel}'s fixture ([R280]) as the CAM viewport draws it ([R191]): the
   Kurt-style vise (jaw plates with cap screws, jaw bodies, swooped cast-iron body with side windows,
   slotted base flange) and parallels, custom jaw blocks, or the hollow chuck body under stepped

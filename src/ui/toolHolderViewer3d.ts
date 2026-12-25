@@ -22,6 +22,7 @@ export interface HolderPreviewTool {
 export function buildPreviewToolModel(
     preview: HolderPreviewTool | undefined,
     segments: readonly HolderSegment[],
+    holderName?: string,
 ): Tool {
   const kind = preview?.type ? standardToolType(preview.type) : undefined;
   const isProbe = kind == 'PROBE';
@@ -35,7 +36,7 @@ export function buildPreviewToolModel(
           : (segments.length > 0
               ? Math.max((fluteL ?? 0) + 5, cutD * 2, 15)
               : Math.max((fluteL ?? 0) + cutD * 2.5, cutD * 5, 38));
-  return toolFromProps({
+  const tool = toolFromProps({
     diameter: cutD,
     kind,
     angle: preview?.tipAngleDeg && preview.tipAngleDeg > 0 ? preview.tipAngleDeg : undefined,
@@ -46,6 +47,8 @@ export function buildPreviewToolModel(
     stickout,
     holder: [...segments],
   }, 'comment');
+  // The holder name picks the ER/TG collet rendered in a collet-nut nose ([R261])
+  return holderName && segments.length > 0 ? {...tool, holderName} : tool;
 }
 
 export interface ToolHolderViewerOptions {
@@ -54,6 +57,8 @@ export interface ToolHolderViewerOptions {
 
 export interface ToolHolderSceneOptions {
   previewTool?: HolderPreviewTool;
+  /** Holder name; an ER/TG collet system name adds the collet in the nut nose ([R261]). */
+  holderName?: string;
   /** Number of editable body segments (from index 0); indices >= bodyCount are non-selectable (e.g. CAT40 flange). */
   bodyCount: number;
   selectedSegmentIndex?: number;
@@ -281,7 +286,7 @@ export class ToolHolderViewer3D {
     disposeToolGroup(this.toolGroup);
     disposeToolGroup(this.selectionOutlineGroup);
     if (segments.length > 0 || options.previewTool != undefined) {
-      const tool = buildPreviewToolModel(options.previewTool, segments);
+      const tool = buildPreviewToolModel(options.previewTool, segments, options.holderName);
       this.stickoutMm = tool.stickout!;
       this.spindleToTipMm = validLen;
       this.spindleToTipLabel = validLen != undefined
