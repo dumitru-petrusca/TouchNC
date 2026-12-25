@@ -129,7 +129,9 @@
 - [C4] Local Python FluidNC simulator and proxy (`fluidnc-web-sim.py`, `sim/` package):
   - Simulator mode emulates [C1] and [C2] (including `atc_tool_table` on `M6`: applying the
     tool-table Z offset and, during a job, stopping the spindle, emitting an install prompt, and
-    pausing in `Hold`) backed by `test_files/<machine>/localfs` and `test_files/sd` (default ports
+    pausing in `Hold`; and enforcing FluidNC's 256-byte line buffer / `Channel::maxLine = 255`,
+    failing lines ≥ 255 bytes with `error:14` `Startup line too long` in both SD jobs and MDI)
+    backed by `test_files/<machine>/localfs` and `test_files/sd` (default ports
     `8080` HTTP / `8081` WS, optional `--test-api` endpoints `GET /__sim/state`,
     `GET|DELETE /__sim/commands`, `POST /__sim/alarm?code=<n>`,
     `POST /__sim/set?speed=&probe_z=&mpos=` for Playwright E2E tests).

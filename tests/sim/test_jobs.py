@@ -152,6 +152,37 @@ class JobTest(SimTestCase):
         self.assertAlmostEqual(self.sim.tlo, 4.5)
         self.assertAlmostEqual(self.sim.mpos[0], 10.0)
 
+    def test_line_length_limit_enforced_in_job_and_mdi(self):
+        # [C4] FluidNC 256-byte line buffer (Channel::maxLine = 255): 254-char lines run,
+        # while 255+ char lines (even comments) fail with Error 14 (Startup line too long).
+        ok_comment = '(' + 'a' * 252 + ')'
+        self.assertEqual(len(ok_comment), 254)
+        with open(f'{self.files}/sd/line_ok.nc', 'w') as f:
+            f.write(f'{ok_comment}\nG0 X4\n')
+        self.ok('$SD/Run=/line_ok.nc')
+        self.settle()
+        self.assertPos(self.sim.mpos, [4, 0, 0])
+        self.assertIn('[MSG:INFO: /sd/line_ok.nc job succeeded]', self.sent())
+
+        before = len(self.sent())
+        too_long = '(' + 'b' * 254 + ')'
+        self.assertEqual(len(too_long), 256)
+        with open(f'{self.files}/sd/line_long.nc', 'w') as f:
+            f.write(f'G0 X1\n{too_long}\nG0 X9\n')
+        self.ok('$SD/Run=/line_long.nc')
+        self.settle()
+        sent = self.sent()[before:]
+        self.assertTrue(any('Error 14 (Startup line too long)' in s and 'at line 2' in s for s in sent))
+        self.assertIn('[MSG:INFO: File job error: Error:14 in /line_long.nc at line: 2]', sent)
+        self.assertFalse(any('job succeeded' in s for s in sent))
+        self.assertEqual(self.sim.state, 'Idle')
+        self.assertIsNone(self.sim.job)
+        self.assertAlmostEqual(self.sim.mpos[0], 4.0)  # cleared queue / line 3 never ran
+
+        # Interactive commands also enforce the same line buffer limit
+        self.assertEqual(self.cmd(too_long)[0], 'error:14')
+        self.assertEqual(self.cmd(ok_comment), ['ok'])
+
 
 if __name__ == '__main__':
     unittest.main()

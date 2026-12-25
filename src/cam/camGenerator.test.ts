@@ -765,7 +765,7 @@ describe('[R153] adaptive clearing', () => {
     }
   });
 
-  test('[R260] buildContourRequests carries stickoutMm and resolved holderSegments, and toolComment round-trips SO=/HOLDER= into GCodeModel', async () => {
+  test('[R260] buildContourRequests carries stickoutMm and resolved holderSegments; generated G-code omits HOLDER= and stays within FluidNC line length', async () => {
     const envWithHolder: PlanEnvironment = {
       model: roundedModel,
       toolName: n => n == 1 ? '6.35mm flat' : undefined,
@@ -794,11 +794,14 @@ describe('[R153] adaptive clearing', () => {
     const gen = await generateContourGCode(p.plan, roundedModel, roundedBytes);
     expect(gen.ok).toBe(true);
     expect(gen.gcode).toContain('SO=25.000');
-    expect(gen.gcode).toContain('HOLDER=28-28x18:nut,');
+    expect(gen.gcode).not.toContain('HOLDER=');
+    for (const line of gen.gcode.split('\n')) {
+      expect(line.length).toBeLessThan(128);
+    }
 
     const parsed = buildModel(gen.gcode, new Coordinate(0, 0, 0));
     expect(parsed.tools[0].stickout).toBeCloseTo(25, 3);
-    expect(parsed.tools[0].holder).toEqual(toolPayload.holderSegments);
+    expect(parsed.tools[0].holder).toBeUndefined();
   });
 
 });

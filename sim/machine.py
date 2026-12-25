@@ -17,6 +17,7 @@ from .gcode import ERRORS, GCodeError, err, fmt3, gcode_name, parse_words
 
 FW_VERSION = 'v3.9.6'
 MAX_TOOLS = 16  # tool 0 is reserved, the UI shows tools 1..15
+MAX_LINE_LENGTH = 255  # FluidNC Channel::maxLine (256-byte LINE_BUFFER_SIZE, Error::LineLengthExceeded = 14)
 AXES = 'XYZ'
 
 REALTIME_CMDS = {'?', '!', '~', '\x18'}
@@ -67,11 +68,12 @@ class Job:
     def __init__(self, path, data):
         self.path = path
         self.size = max(len(data), 1)
-        self.lines = []  # (byte offset after the line, text)
+        self.lines = []  # (byte offset after the line, text, raw byte length excluding CR)
         pos = 0
         for raw in data.split(b'\n'):
             pos += len(raw) + 1
-            self.lines.append((min(pos, len(data)), raw.decode('utf-8', 'replace').strip()))
+            raw_len = len(raw.replace(b'\r', b''))
+            self.lines.append((min(pos, len(data)), raw.decode('utf-8', 'replace').strip(), raw_len))
         self.index = 0
         self.pos = 0
         self.done = False
@@ -295,7 +297,10 @@ class Simulator:
         with self.lock:
             if cmd in REALTIME_CMDS or (len(cmd) == 1 and ord(cmd) >= 0x80):
                 return self.realtime(cmd)
-            line = cmd.strip()
+            raw_line = cmd.replace('\r', '').rstrip('\n')
+            if len(raw_line.encode('utf-8')) >= MAX_LINE_LENGTH:
+                return err(14)
+            line = raw_line.strip()
             if not line:
                 return ['ok']
             if line.startswith('$'):
@@ -850,9 +855,11 @@ class Simulator:
             if job.index >= len(job.lines):
                 job.done = True
                 break
-            job.pos, text = job.lines[job.index]
+            job.pos, text, raw_len = job.lines[job.index]
             job.index += 1
             try:
+                if raw_len >= MAX_LINE_LENGTH:
+                    raise GCodeError(14)
                 if self.execute_gcode(text, job.index):
                     job.done = True
             except GCodeError as e:

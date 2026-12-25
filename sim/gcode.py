@@ -9,6 +9,8 @@ ERRORS = {
     5: 'Setting disabled',
     8: 'Not idle',
     9: 'G-code lock',
+    11: 'Line too long',
+    14: 'Startup line too long',
     16: 'Invalid jog command',
     20: 'Unsupported command',
     22: 'Undefined feed rate',

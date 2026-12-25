@@ -273,7 +273,7 @@
 - [R287] Spindle flange types: a holder's spindle mount is `CAT40`, `BT40`, `CAT30`, `BT30` or none,
   stored as that standard's trailing segments (tool-side land, 60° flank, groove bottom flat, 60°
   flank, spindle-side land, then the gauge neck up to the gauge line), so stickout, collision,
-  simulation and `HOLDER=` comments include it exactly. Dimensions follow ISO 7388-1 form U
+  simulation and legacy `HOLDER=` comments include it exactly. Dimensions follow ISO 7388-1 form U
   (= ASME B5.50 CAT) and ISO 7388-2 form J (= MAS 403 BT), in mm, CAT40 / CAT30 / BT40 / BT30:
   flange Ø 63.5 / 46.02 / 63 / 46; thickness 15.9 / 15.9 / 25 / 20; gauge line to spindle-side
   face 3.2 / 3.2 / 2 / 2, to tool-side face 19.1 / 19.1 / 27 / 22; groove bottom Ø 56.25 / 39.15 /

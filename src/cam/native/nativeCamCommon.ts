@@ -6,7 +6,6 @@ import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPaylo
 import type {Vec3} from '../camSetup';
 import type {NativeVerifyMeta} from './nativeVerifyTypes';
 import type {NativeIpw} from './nativeIpw';
-import {formatHolderComment} from '../../machine/toolHolders';
 import {WORK_OFFSET} from '../../machine/workOffset';
 
 export {loadManifold};
@@ -1050,7 +1049,6 @@ export function toolComment(t: CamGenerateToolPayload): string {
   if (t.tipAngleDeg != undefined) s += ` ANGLE=${t.tipAngleDeg.toFixed(2)}`;
   if (t.taperAngleDeg != undefined) s += ` TAPER=${t.taperAngleDeg.toFixed(2)}`;
   if (t.stickoutMm != undefined && t.stickoutMm > 0) s += ` SO=${t.stickoutMm.toFixed(3)}`;
-  if (t.holderSegments && t.holderSegments.length > 0) s += ` HOLDER=${formatHolderComment(t.holderSegments)}`;
   return s + ')';
 }
 
