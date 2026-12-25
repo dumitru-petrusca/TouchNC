@@ -1,7 +1,6 @@
 import {panel, element} from '../ui/ui';
 import {css, cssClass} from '../ui/commonStyles';
 import {DialogShell, dialogButton} from './dialogShell';
-import {subtitleClass} from './dialogStyles';
 import {
   checkToolOffsetConsistency, formatSignedOffset, isEmpty, isMeasured, isProbeTool,
   loadTool, referenceToolNumber, TOOL_COUNT, toolDisplayName, tools, toolsReady, toolSyncBusy,
@@ -37,12 +36,8 @@ export class ToolPickerDialog {
         'Toggle empty tool slots',
     );
 
-    const sub = panel('tool-picker-subtitle', subtitleClass,
-        'Sets T<n> and applies G43.1 length offset \u2014 match the tool in the spindle');
-
     this.shell = new DialogShell({
       title: 'Select Active Tool',
-      subtitle: sub,
       body: this.listEl,
       actions: [
         this.toggleBtn,
