@@ -268,7 +268,7 @@ export function matchRefs(fps: PlanFingerprints, model: StepModel): RefMatch {
 
 /** One reference that needs review: where it was and its label (e.g. `face #31`). */
 export interface ReviewItem {
-  /** `Op <n> "<name>"` or the setup name. */
+  /** `Op <n> "<name>"` (n within its setup, prefixed `<setup> · ` when the plan has several setups) or the setup name. */
   owner: string
   label: string
 }
@@ -299,6 +299,24 @@ export function nearestUpAxis(v: readonly number[] | undefined): UpAxis {
   return best;
 }
 
+/**
+ * The [M47] owner of an operation ([R246], [R108]): its per-setup number and name, prefixed with
+ * its setup when the plan has more than one setup, e.g. `Setup 2 · Op 1 "Pocket"`.
+ */
+export function opOwnerLabel(setup: string, number: number, name: string, multiSetup: boolean): string {
+  return `${multiSetup ? `${setup} \u00b7 ` : ''}Op ${number} "${name}"`;
+}
+
+/** Per-setup 1-based numbers of a list of operations by their setup names (plan order). */
+function perSetupNumbers(setups: readonly string[]): number[] {
+  const seen = new Map<string, number>();
+  return setups.map(s => {
+    const n = (seen.get(s) ?? 0) + 1;
+    seen.set(s, n);
+    return n;
+  });
+}
+
 type Raw = Record<string, unknown>;
 const isObj = (v: unknown): v is Raw => !!v && typeof v == 'object' && !Array.isArray(v);
 
@@ -324,9 +342,15 @@ export function remapStoredPlan(rawPlan: unknown, match: RefMatch, fps: PlanFing
   };
   const existing = (o: Raw): string[] => (Array.isArray(o.unresolvedRefs) ? o.unresolvedRefs.filter(x => typeof x == 'string') as string[] : []);
 
-  const operations = (Array.isArray(rawPlan.operations) ? rawPlan.operations : []).map((rawOp, i) => {
+  const rawOps = Array.isArray(rawPlan.operations) ? rawPlan.operations : [];
+  const rawSetups = Array.isArray(rawPlan.setups) ? rawPlan.setups : [];
+  const firstSetup = isObj(rawSetups[0]) && typeof rawSetups[0].name == 'string' ? rawSetups[0].name : 'Setup 1';
+  const opSetup = (o: unknown) => isObj(o) && typeof o.setup == 'string' && o.setup ? o.setup : firstSetup;
+  const numbers = perSetupNumbers(rawOps.map(opSetup));
+  const operations = rawOps.map((rawOp, i) => {
     if (!isObj(rawOp)) return rawOp;
-    const owner = `Op ${i + 1} "${typeof rawOp.name == 'string' && rawOp.name.trim() ? rawOp.name.trim() : String(rawOp.type ?? 'operation')}"`;
+    const owner = opOwnerLabel(opSetup(rawOp), numbers[i],
+        typeof rawOp.name == 'string' && rawOp.name.trim() ? rawOp.name.trim() : String(rawOp.type ?? 'operation'), rawSetups.length > 1);
     const lost: string[] = [];
     const op: Raw = {...rawOp};
     const mapIds = (v: unknown, map: (id: unknown) => number | undefined, kind: string) =>
@@ -431,8 +455,9 @@ export function lostOriginError(setup: CamSetup): string | undefined {
 /** Every reference to review in the plan, as [M47] owners and labels, in plan order. */
 export function planReviewItems(plan: MachiningPlan): ReviewItem[] {
   const items: ReviewItem[] = [];
+  const numbers = perSetupNumbers(plan.operations.map(o => o.setup));
   plan.operations.forEach((op, i) => {
-    for (const label of op.unresolvedRefs ?? []) items.push({owner: `Op ${i + 1} "${op.name}"`, label});
+    for (const label of op.unresolvedRefs ?? []) items.push({owner: opOwnerLabel(op.setup, numbers[i], op.name, plan.setups.length > 1), label});
   });
   for (const s of plan.setups) {
     for (const label of s.unresolvedRefs ?? []) items.push({owner: s.name, label});

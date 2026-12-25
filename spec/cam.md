@@ -253,8 +253,9 @@
 - [R107] The plan tools edit {camPlan} without confirmation (it does not touch the machine):
   `get_plan`; `set_plan` (replaces the whole plan's operations in one call, keeping the stock and
   setups); `update_plan_info` (name, material, free-text stock note, notes; a `stock` argument is
-  refused, pointing to `set_stock`); `add_operation` (at an optional 1-based position, default the
-  end); `update_operation`; `remove_operation`; `move_operation` (to a 1-based position). Before an
+  refused, pointing to `set_stock`); `add_operation` (at an optional 1-based position within the
+  operation's setup, default the end of that setup); `update_operation`; `remove_operation`;
+  `move_operation` (by id, to a 1-based position within its own setup, [R303]). Before an
   operation is stored, `toolNumber` must name a used non-probe slot (the table is read first,
   [R104]; `PROBE` slots and `toolType: PROBE` are refused), face and edge ids must exist in the
   loaded model, and numbers must be in range; otherwise the call returns `{ error }` and the plan is
@@ -263,9 +264,24 @@
     facing operation on face `#6` using tool `1` and a fillet operation on face `#3` using
     `6mm ball 2FL` stores two operations, the second flagged `missing`; an operation using tool `9`
     (empty) or face `#99` returns `{ error }` and keeps the previous plan.
+- [R303] Plan positions the agent sees and uses are the per-setup op numbers of [R108]; the plan
+  keeps one global operation order internally (plan file, generation), mapped to and from them.
+  `move_operation` never moves an operation to another setup (a `setup` argument naming a different
+  setup is refused). `get_plan` and every edit result report the selected setup (`activeSetup`) and
+  the operations grouped by setup in plan order, each with its id and per-setup `position`; the
+  prompt and tool descriptions say "op 2" means op 2 of the selected setup unless another setup is
+  named, and with several setups the context summary gives the selected setup's operation count.
+  - [E290] ([R303], [R107], [R108]): with `Setup 1` ops `Face` (id 1), `Pocket` (id 2) and
+    `Setup 2` ops `Drill` (id 3), `Chamfer` (id 4) in that plan order and `Setup 2` selected, `get_plan` gives
+    `activeSetup: "Setup 2"` and positions `1, 2, 1, 2`; `move_operation {id: 4, position: 1}`
+    gives plan order `Face, Pocket, Chamfer, Drill` (Setup 1 untouched);
+    then `add_operation {setup: "Setup 2", position: 1, …}` inserts between `Pocket` and `Chamfer`;
+    `move_operation {id: 4, position: 3}` and `move_operation {id: 4, position: 1, setup: "Setup 1"}`
+    return `{ error }` and keep the plan.
 - [R108] Each setup tab ([R192]) shows in [U68] one card per operation of that setup, in plan order
-  and numbered by plan position (no plan summary or tools-required box; the plan name, material and
-  notes stay in the plan for the agent) with its number, name, clickable verification status badge
+  and numbered 1, 2, 3… within that setup (restarting on every setup tab; every other place that
+  shows an op number to the user or the agent uses the same per-setup number; no plan summary or
+  tools-required box; the plan name, material and notes stay in the plan for the agent) with its number, name, clickable verification status badge
   ([R127], in place of any per-card remove button) and a predictable two-column label/value table
   (without a `Setup` row): `Type` | `Est. time` (formatted estimated run time such as `~7:05`,
   cached per operation — keyed with preceding same-setup operations when rest machining is on so
@@ -289,6 +305,8 @@
   - [E45] ([R108]): after [E44], the `Setup 1` tab lists `1 Facing` with `Type Face`,
     `Tool T1 · Reference endmill` and no `Face #6`, card 2 shows `Tool Missing · 6mm ball 2FL`;
     tapping card 2 selects face `#3` and the list stays where it was scrolled.
+  - [E289] ([R108]): in a plan whose `Setup 1` has two operations and `Setup 2` one (`Drill`, third
+    in plan order), the `Setup 2` tab shows `1 Drill`, not `3`.
   - [E46] ([R108], [R106]): loading another STEP file or tapping `Clear` empties the in-memory plan
     (no operation cards); re-opening the same STEP file restores its saved plan ([R120]).
 - [R102] Otherwise: blank prompts and submissions while a turn is in flight are ignored; calling any
@@ -890,6 +908,9 @@
     same for edges `#3`, `#4`) and `Model changed: 4 references re-matched, 3 need review`; Op 2
     shows `Review` and Generate is disabled until `update_operation` sets its faces. A hole split
     into two holes `0.5 mm` either side is ambiguous and reviewed the same way.
+  - [E291] ([M47], [R246], [R108]): in a 2-setup plan, a lost face `#9` of `Pocket`, the first
+    operation of `Setup 2` (third in plan order), is logged as
+    `Setup 2 · Op 1 "Pocket": face #9 not found in the updated model`.
 - [R247] After a re-match, [M48] is logged, every result computed for the previous model (simulated
   stock, verification, cycle times, toolpath keys) is dropped, and the re-matched plan is saved back
   ([R240]) with the loaded model's hash and fingerprints; references to review stay listed in the

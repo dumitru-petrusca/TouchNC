@@ -238,6 +238,23 @@ describe('CAM plan file and reference re-matching (camPlanDoc.ts, planRefs.ts)',
     expect(fixed.ok && setupNeedsReview(fixed.plan, 'Setup 1')).toBe(false);
   });
 
+  test('[E291] [M47] [R246] [R108] review owners use the per-setup op number and name the setup when there are several', () => {
+    const before = block();
+    const after = block({holes: []});
+    const base = planOn(before);
+    const two: MachiningPlan = {
+      ...base,
+      setups: [...base.setups, {...base.setups[0], name: 'Setup 2', originRefs: undefined}],
+      operations: [base.operations[0], {...base.operations[1], setup: 'Setup 2'}],
+    };
+    const r = readPlanFile(save(two, before), after);
+    expect(r.status).toBe('ok');
+    if (r.status != 'ok') return;
+    const bi = ids(before);
+    expect(r.rematch!.review.map(reviewMessage)[0]).toBe(`Setup 2 \u00b7 Op 1 "Bore 6.35": face #${bi.hole} not found in the updated model`);
+    expect(planReviewItems(r.plan)[0]).toEqual({owner: 'Setup 2 \u00b7 Op 1 "Bore 6.35"', label: `face #${bi.hole}`});
+  });
+
   test('[R246] [R245] an ambiguous reference (a hole split into two equally close holes) is reviewed, never guessed', () => {
     const before = block();
     const after = block({holes: [-0.5, 0.5]});

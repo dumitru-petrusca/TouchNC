@@ -57,7 +57,7 @@ import {
 import {renderMarkdown} from '../../cam/markdown';
 import {
   applyMachineFeedsToPlan, emptyPlan, MachiningPlan, operationTypeLabel, PlanOperation, PlanTool,
-  withStock, } from '../../cam/machiningPlan';
+  setupOpNumber, withStock, } from '../../cam/machiningPlan';
 import {getMachineProfile} from '../../cam/machineProfile';
 import {
   CamSetup, CamStock, cloneSetup, describeOrientation, EvaluatedSetup, describeOrigin, evaluateSetup, formatStockSize, isRoundStock, OriginXY, OriginZ, ROTATION_DEGS, UP_AXES,
@@ -1895,13 +1895,13 @@ export class StepPanel {
         rows.push(['Tolerance', `${Math.round(d.leftover.inTolPercent ?? 0)}% (\u00b1${len(d.toleranceMm)})`]);
       }
       for (const l of d.leftover?.leftForLater ?? []) {
-        const pos = this.plan.operations.findIndex(o => o.id == l.id);
+        const pos = setupOpNumber(this.plan.operations, l.id);
         const rest = (l.residualMaxMm ?? 0) > d.toleranceMm ? `, ${len(l.residualMaxMm!)} still left` : '';
-        rows.push([`Left for op ${pos >= 0 ? pos + 1 : l.id}`, `\u2192 ${len(l.robustMaxMm)} (${l.name})${rest}`]);
+        rows.push([`Left for op ${pos ?? l.id}`, `\u2192 ${len(l.robustMaxMm)} (${l.name})${rest}`]);
       }
       for (const inh of d.inherited ?? []) {
-        const pos = this.plan.operations.findIndex(o => o.id == inh.opId);
-        rows.push([`Left on op ${pos >= 0 ? pos + 1 : inh.opId}`, `${len(inh.residualMaxMm)} (${inh.opName})`]);
+        const pos = setupOpNumber(this.plan.operations, inh.opId);
+        rows.push([`Left on op ${pos ?? inh.opId}`, `${len(inh.residualMaxMm)} (${inh.opName})`]);
       }
       if (d.note) rows.push(['Note', d.note]);
       if (rows.length > 0) {
@@ -3711,7 +3711,7 @@ export class StepPanel {
     return `Missing \u00b7 ${tool.description}`;
   }
 
-  /** The active setup's operation cards ([R108], [R192]), numbered by their place in the plan. */
+  /** The active setup's operation cards ([R108], [R192]), numbered 1, 2, 3… within the setup. */
   private renderPlan() {
     const plan = this.plan;
     this.renderSubTabs();
@@ -3729,8 +3729,7 @@ export class StepPanel {
       return;
     }
 
-    plan.operations.forEach((op, i) => {
-      if (op.setup != setupName) return;
+    shown.forEach((op, i) => {
       const badge = this.renderVerifyBadge(op, i + 1, this.opDeviation(op));
 
       // label/value table ([R108]): predictable 2-column semantic rows (no Setup row)

@@ -3,7 +3,7 @@ import * as path from 'path';
 import {buildStepModel, OcctResult, StepModel} from '../step/stepModel';
 import {
   addOperation, emptyPlan, MachiningPlan, moveOperation, PlanEnvironment, planForAgent, removeOperation,
-  requiredTools, setPlan, updateOperation, updatePlanInfo,
+  requiredTools, setPlan, setupOpNumber, updateOperation, updatePlanInfo,
 } from './machiningPlan';
 import {toolTypeFromName} from './camTools';
 
@@ -46,6 +46,47 @@ function planned(): MachiningPlan {
 }
 
 describe('machining plan (machiningPlan.ts)', () => {
+  test('[E290] [R303] [R107] [R108] positions are per setup: get_plan groups by setup, add/move work within the op\'s setup', () => {
+    const base = planned();
+    const two = {...base, setups: [...base.setups, {...base.setups[0], name: 'Setup 2'}]};
+    const r = setPlan(two, {name: 'Two sides', operations: [
+      {type: 'face', name: 'Face', setup: 'Setup 1', faceIds: [6], toolNumber: 1},
+      {type: 'pocket', name: 'Pocket', setup: 'Setup 1', faceIds: [6], toolNumber: 1},
+      {type: 'drill', name: 'Drill', setup: 'Setup 2', toolNumber: 2},
+      {type: 'chamfer', name: 'Chamfer', setup: 'Setup 2', edgeIds: [5], toolNumber: 2},
+    ]}, env());
+    if (!r.ok) throw new Error(r.error);
+    let plan = r.plan;
+    const order = () => plan.operations.map(o => o.name);
+    expect(plan.operations.map(o => setupOpNumber(plan.operations, o.id))).toEqual([1, 2, 1, 2]);
+    const forAgent = planForAgent(plan, model, 'Setup 2');
+    expect(forAgent.activeSetup).toBe('Setup 2');
+    expect(forAgent.operations.map(o => [o.setup, o.position, o.name])).toEqual([
+      ['Setup 1', 1, 'Face'], ['Setup 1', 2, 'Pocket'], ['Setup 2', 1, 'Drill'], ['Setup 2', 2, 'Chamfer'],
+    ]);
+    expect(planForAgent(plan, model).activeSetup).toBe('Setup 1');
+
+    // move within Setup 2 only; the global order keeps Setup 1's ops where they were
+    const mv = moveOperation(plan, {id: 4, position: 1});
+    if (!mv.ok) throw new Error(mv.error);
+    plan = mv.plan;
+    expect(order()).toEqual(['Face', 'Pocket', 'Chamfer', 'Drill']);
+    expect(moveOperation(plan, {id: 4, position: 3})).toMatchObject({ok: false, error: expect.stringContaining('position')});
+    expect(moveOperation(plan, {id: 4, position: 1, setup: 'Setup 1'})).toMatchObject({ok: false, error: expect.stringContaining('within its setup')});
+    expect(moveOperation(plan, {id: 1, position: 2, setup: 'Setup 1'}).ok).toBe(true);
+
+    // add at a per-setup position, or at the end of its setup
+    const add = addOperation(plan, {type: 'drill', name: 'Spot', setup: 'Setup 2', toolNumber: 2, position: 2}, env());
+    if (!add.ok) throw new Error(add.error);
+    expect(add.plan.operations.map(o => o.name)).toEqual(['Face', 'Pocket', 'Chamfer', 'Spot', 'Drill']);
+    const end = addOperation(plan, {type: 'face', name: 'Last', setup: 'Setup 1', faceIds: [6], toolNumber: 1, position: 3}, env());
+    expect(end.ok && end.plan.operations.map(o => o.name)).toEqual(['Face', 'Pocket', 'Last', 'Chamfer', 'Drill']);
+    const tail = addOperation(plan, {type: 'face', name: 'Last', setup: 'Setup 1', faceIds: [6], toolNumber: 1}, env());
+    expect(tail.ok && tail.plan.operations.map(o => o.name)).toEqual(['Face', 'Pocket', 'Chamfer', 'Drill', 'Last']);
+    expect(addOperation(plan, {type: 'drill', setup: 'Setup 2', toolNumber: 2, position: 4}, env()))
+        .toMatchObject({ok: false, error: expect.stringContaining('position')});
+  });
+
   test('[E44] [R106] [R107] set_plan stores operations with tools from the table or flagged missing', () => {
     const plan = planned();
     expect(plan.name).toBe('Rounded cube');

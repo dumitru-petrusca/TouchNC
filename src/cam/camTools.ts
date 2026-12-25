@@ -220,7 +220,7 @@ function planToolDeclarations(): CamToolDeclaration[] {
     {
       type: 'function',
       name: 'get_plan',
-      description: 'Return the current machining plan: name, material, the shared stock (settings and resolved size), notes, setups, the ordered operations (id, position, type, setup, tool, targets, parameters) and the tools required (flagging tools the table lacks).',
+      description: 'Return the current machining plan: name, material, the shared stock (settings and resolved size), notes, setups, the selected setup (activeSetup), the operations grouped by setup in machining order (id, position = op number within its setup, type, setup, tool, targets, parameters) and the tools required (flagging tools the table lacks). Op numbers restart at 1 in every setup: "op 2" means op 2 of the selected setup unless another setup is named.',
       parameters: {type: 'object', properties: {}},
     },
     {
@@ -253,10 +253,10 @@ function planToolDeclarations(): CamToolDeclaration[] {
     {
       type: 'function',
       name: 'add_operation',
-      description: 'Add one operation to the plan, at an optional 1-based position (default: the end). Name its setup (required when the plan has more than one setup).',
+      description: 'Add one operation to the plan, at an optional 1-based position within its setup (default: the end of that setup). Name its setup (required when the plan has more than one setup).',
       parameters: {
         type: 'object',
-        properties: {...op, position: {type: 'integer', description: '1-based position in the plan.'}},
+        properties: {...op, position: {type: 'integer', description: '1-based op number within the operation\'s setup.'}},
         required: ['type'],
       },
     },
@@ -279,10 +279,14 @@ function planToolDeclarations(): CamToolDeclaration[] {
     {
       type: 'function',
       name: 'move_operation',
-      description: 'Move an operation (by id) to a new 1-based position in the plan.',
+      description: 'Move an operation (by id) to a new 1-based position (op number) within its own setup. It never moves an operation to another setup (use update_operation setup for that).',
       parameters: {
         type: 'object',
-        properties: {id: {type: 'integer'}, position: {type: 'integer'}},
+        properties: {
+          id: {type: 'integer', description: 'Operation id (not its number).'},
+          position: {type: 'integer', description: '1-based op number within the operation\'s setup.'},
+          setup: {type: 'string', description: 'Optional: the setup the operation is in (a different setup is refused).'},
+        },
         required: ['id', 'position'],
       },
     },
@@ -812,8 +816,10 @@ export function buildCamContextSummary(ctx: CamAgentContext): string {
     lines.push(`Stock (shared by all setups): ${describeStock(ctx.plan.stock, ctx.model)}`);
     lines.push(`Setups: ${summary}`);
   }
+  const activeName = ctx.activeSetupName ?? setups[0]?.name;
+  const activeCount = ctx.plan.operations.filter(o => o.setup == activeName).length;
   lines.push(ctx.plan.operations.length > 0
-      ? `Machining plan: "${ctx.plan.name || 'unnamed'}", ${ctx.plan.operations.length} operation(s) (call get_plan for details)`
+      ? `Machining plan: "${ctx.plan.name || 'unnamed'}", ${ctx.plan.operations.length} operation(s)${setups.length > 1 ? `, ${activeCount} in the selected setup ${activeName} (op numbers are per setup)` : ''} (call get_plan for details)`
       : 'Machining plan: empty');
   // model edits ([R256])
   if (ctx.modelEdits?.edits.length) {
@@ -1201,7 +1207,7 @@ export function executeCamTool(
     }
 
     case 'get_plan':
-      return {data: planForAgent(ctx.plan, ctx.model)};
+      return {data: planForAgent(ctx.plan, ctx.model, ctx.activeSetupName)};
 
     case 'set_plan':
     case 'update_plan_info':
@@ -1223,7 +1229,7 @@ export function executeCamTool(
         data: {
           ok: true,
           ...(res.operation ? {operationId: res.operation.id} : {}),
-          plan: planForAgent(res.plan, ctx.model),
+          plan: planForAgent(res.plan, ctx.model, ctx.activeSetupName),
         },
       };
     }
