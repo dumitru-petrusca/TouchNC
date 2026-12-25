@@ -109,15 +109,14 @@
   Overlap: disabled during {RunningOrHeld}.
   Failure: controller `error:` is logged to {messagesLog}.
 - [R272] Every work zero TouchNC sets writes `G54`, the only work offset it uses ([D18]): DRO
-  `Zero`, `1/2` and `Set` ([R22]), tool touch-off ([R63], [R64]), Measure `Set` ([R173]) and setup
-  origin `Set G54` ([R187]) send `G10 L20 P1 <axis words>`, preceded by `G54` while {modal} reports
+  `Zero`, `1/2` and `Set` ([R22]), tool touch-off ([R63], [R64]), Measure `Set` ([R173]) send `G10 L20 P1 <axis words>`, preceded by `G54` while {modal} reports
   another work offset (`G55`–`G59`), and on a Mill when `<axis words>` sets Z, guarded and preceded
   by `G43.1 Z<offset>` per [R300], so the DRO, the zero and CAM programs ([R116]) all use `G54`
   with a synchronized tool length offset.
   Timing: queued commands (+ `?` after each).
   Order: `G54` (only when needed) → `G43.1 Z<offset>` (Mill Z zeros per [R300]) → `G10 L20 P1`,
   FIFO via [R8].
-  Overlap: as the action that sets the zero ([R22], [R63], [R64], [R173], [R187]).
+  Overlap: as the action that sets the zero ([R22], [R63], [R64], [R173]).
   Failure: controller `error:` is logged to {messagesLog}; blocked Z zeros send nothing ([R300]).
   - [E232] ([R272]): with `[GC:G0 G55 …]` reported and `T0` active, DRO `Zero` on X sends `G54` then
     `G10 L20 P1 X0`, and Measure `Set Z0` with the `25.4` mm block sends `G54` then
@@ -126,8 +125,8 @@
   [R272] writes a Z work coordinate (`Z` word in `G10 L20 P1`, case-insensitive) while a tool table
   slot `T1`–`T15` is active in `{modal}.tool`, TouchNC checks the active tool before sending any
   command. Whenever any tool is measured (`hasMeasuredTools()`) or a probe tool is configured
-  (`hasProbeTool()`), work-Z zeroing (DRO `Zero`/`1/2`/`Set` [R22], Measure `Set Z0` [R173], and
-  setup origin `Set G54` [R187]) requires the master reference tool `T<ref>` (`PROBE` slot else
+  (`hasProbeTool()`), work-Z zeroing (DRO `Zero`/`1/2`/`Set` [R22], and Measure `Set Z0` [R173])
+  requires the master reference tool `T<ref>` (`PROBE` slot else
   `T1`, [R283]): if a non-reference slot `T<n>` (`n != ref`, whether measured or unmeasured) is
   active, TouchNC blocks the Z zero with [M75] (logging to {messagesLog} and opening an
   `AlertDialog` titled `Cannot zero Z`), rejects the write so Measure does not record Z probed
@@ -140,7 +139,7 @@
   Timing: synchronous tool check before queueing; queued `G43.1 Z<offset>` (+ `?`) before
   `G10 L20 P1`.
   Order: reference-tool check → `G54` (if needed) → `G43.1 Z<offset>` → `G10 L20 P1`.
-  Overlap: applies to all Mill Z work-zero paths ([R22], [R63], [R64], [R173], [R187]).
+  Overlap: applies to all Mill Z work-zero paths ([R22], [R63], [R64], [R173]).
   Failure: blocked non-reference tool shows [M75] and sends nothing; controller `error:` is logged.
   - [E283] ([R300], [R59], [R64]): with `T1` (reference) measured and `T4` measured at `-20.00` mm,
     loading `T4` sends `T4`, `G43.1 Z-20`, `$G` (`G43.1 Z-0.7874` in `G20`), measuring `T4` on the

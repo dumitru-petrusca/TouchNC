@@ -7,7 +7,7 @@
 | [U61] | CAM tab (main menu) | `#CAM` | [R96], [R158] |
 | [U62] | CAM Open and Move menus | `#step-open`, `#step-move`, `#step-move-dropbox`, `#step-move-sd`, `#step-move-local`, `#step-open-local`, `#step-open-sd`, `#step-open-dropbox`, `#step-clear`, `#step-download` | [R74], [R96], [R97], [R99], [R144], [R175], [R224], [R255], [R267] |
 | [U82] | Dropbox file dialog | `#dropbox-dialog` (`#dropbox-refresh`, `#dropbox-up`, `#dropbox-move-here`) | [R175], [R267] |
-| [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158], [R185], [R186], [R191], [R192], [R193], [R195], [R251], [R254] |
+| [U63] | STEP 3D viewport & toolbar | `#step-preview-3d` | [R96], [R97], [R98], [R99], [R101], [R103], [R108], [R111], [R119], [R123], [R158], [R185], [R191], [R192], [R193], [R195], [R251], [R254] |
 | [U80] | CAM simulation panel | `#step-sim-bar` | [R119], [R158], [R170], [R171] |
 | [U64] | STEP model & face inspector | `#step-setup`, `#step-face-edit`, `#step-edits` | [R96], [R98], [R99], [R101], [R103], [R111], [R178], [R250], [R253], [R254], [R257] |
 | [U65] | (removed 2026-12-20: replaced by [U86]) |  |  |
@@ -448,8 +448,8 @@
     `refs: [{axes: "Y", faceId: 1}]` returns `{ error }` and keeps them; `clearRefs: true` restores
     `centre, stock top`.
 - [R185] With references, [U63] tints the reference faces and edges magenta, marks the suggested
-  touch points as dots, and draws the triad ([R111]) at the solved origin; probing steps live on the
-  `Measure` tab ([R186]) and `get_setups` ([R184]). The setup dialog's Work origin section ([U69],
+  touch points as dots, and draws the triad ([R111]) at the solved origin; the agent reads the
+  probing steps with `get_setups` ([R184]). The setup dialog's Work origin section ([U69],
   [R192]) has no origin-references block or per-axis reference editors; its XY and Z stock-box
   controls remain enabled, and choosing any XY or Z stock-box option clears `originRefs` and
   restores the stock-box origin.

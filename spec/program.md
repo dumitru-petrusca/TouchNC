@@ -87,7 +87,7 @@
     with [M10] naming `T15, T2` (or `T2` once `T15` is measured) and succeeds once both are
     measured; with `T0` loaded, the same tool-less program is not blocked.
 - [R299] Measure work-zero evidence ({workZeroProbed}) starts with `X`, `Y`, and `Z` unprobed and is
-  recorded per axis only when a Measure `Set` command (`G10 L20 P1`) succeeds ([R173], [R187]) —
+  recorded per axis only when a Measure `Set` command (`G10 L20 P1`) succeeds ([R173]) —
   never by manual DRO zeroing ([R22]) or tool-length probing ([R63]). All three flags clear when
   `$sd/run=` is accepted, when {machineState} transitions out of `Run`, on controller reset, or on
   WebSocket disconnect.

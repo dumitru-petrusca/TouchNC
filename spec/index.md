@@ -140,7 +140,7 @@ Next Q: 16
 - {loadedProgram}: currently selected SD {GCodeFile} and its {GCodeModel} (if under 1,000,000
   bytes), plus in-memory per-file stock/simulation overrides; lifetime page session ([R40])
 - {workZeroProbed}: per-axis flags (`X`, `Y`, `Z`), all initially false; set per axis on successful
-  Measure zeroing ([R173], [R187]) and cleared on accepted `$sd/run=`, leaving `Run`, reset, or
+  Measure zeroing ([R173]) and cleared on accepted `$sd/run=`, leaving `Run`, reset, or
   disconnect ([R299])
 - {manualPrefs}: active Manual tab operation, point-op parameters and conversational milling
   parameters persisted in `localStorage['touchnc.manual']` ([R66])

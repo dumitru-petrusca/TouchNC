@@ -3,7 +3,7 @@ import type {CamSetup, CamStock} from './camSetup';
 
 /**
  * The CAM tab's active setup and model, shared with the Manual tab's Measure "Setup origin" mode
- * ([R186]). The CAM tab publishes on every model, plan or active-setup change.
+ * ([R185]). The CAM tab publishes on every model, plan or active-setup change.
  */
 export interface ActiveCamSetup {
   model: StepModel

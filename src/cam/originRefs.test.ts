@@ -183,8 +183,8 @@ describe('Setup origin references: persistence and agent ([R183], [R184])', () =
   });
 });
 
-describe('Setup origin probing plan ([R185], [R186])', () => {
-  test('[E128] [R186] plans one step per probed feature, with stock steps for unreferenced axes', () => {
+describe('Setup origin probing plan ([R185])', () => {
+  test('[E128] [R185] plans one step per probed feature, with stock steps for unreferenced axes', () => {
     const s = withRefs({refs: [{axes: ['X', 'Z'], kind: 'face', id: 3}, {axes: ['Y'], kind: 'face', id: 2}]});
     expect(probingStepTexts(s, rounded, defaultStock())).toEqual(['1. \u00d810.00 arc (face #3): 4 touches (OD)', '2. Face #2: 1 touch']);
 
@@ -201,7 +201,7 @@ describe('Setup origin probing plan ([R185], [R186])', () => {
     expect(probingStepTexts(edge, rounded, defaultStock())).toEqual(['1. Face #6: 1 touch', '2. Face #7: 1 touch', '3. Face #2: 1 touch']);
   });
 
-  test('[E129] [R186] tilted faces need 3 touches (2 minimum) and suggest points up the slope', () => {
+  test('[R185] tilted faces need 3 touches (2 minimum) and suggest points up the slope', () => {
     const s = withRefs({refs: [
       {axes: ['X'], kind: 'face', id: 7}, {axes: ['Y'], kind: 'face', id: 2}, {axes: ['Z'], kind: 'face', id: 6},
     ]}, x => { x.tilt = {axis: 'Y', deg: 10}; });

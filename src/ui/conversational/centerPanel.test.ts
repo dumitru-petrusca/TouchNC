@@ -583,20 +583,10 @@ describe('[U81] [R173] CenterPanel UI', () => {
     expect(document.getElementById('center-z-presets')!.textContent).toContain('1.000"');
   });
 
-  test('[R186] Setup category toggles SetupOriginPanel, hides XY controls, and hidden refreshLive is a no-op', () => {
-    const drawSpy = jest.spyOn(panel.setupOrigin, 'draw');
-    (document.getElementById('center-cat-setup') as HTMLButtonElement).click();
-    expect(store.centerSetupOrigin).toBe(true);
-    expect(save).toHaveBeenCalled();
-    expect(document.getElementById('center-result')!.style.display).toBe('none');
-    expect(document.getElementById('center-actions')!.style.display).toBe('none');
-    expect(drawSpy).toHaveBeenCalled();
-
-    // Switching back to Center restores XY controls
-    (document.getElementById('center-cat-center') as HTMLButtonElement).click();
-    expect(store.centerSetupOrigin).toBe(false);
-    expect(document.getElementById('center-result')!.style.display).toBe('');
-    expect(document.getElementById('center-actions')!.style.display).toBe('');
+  test('[R173] Measure has four categories (no Setup) and hidden refreshLive is a no-op', () => {
+    expect(document.getElementById('center-cat-setup')).toBeNull();
+    expect([...document.querySelectorAll('#center-categories button')].map(b => b.textContent))
+      .toEqual(['Center', 'Edge', 'Corner', 'Inspect']);
 
     // refreshLive does nothing while panel is hidden
     panel.setVisible(false);

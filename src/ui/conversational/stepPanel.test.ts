@@ -1919,7 +1919,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(cardText).not.toContain('Stepover');
   });
 
-  test('[E128] [R185] [R186] Setup tab shows origin references read-only, marks them in 3D and shares the setup with Measure', async () => {
+  test('[E128] [R185] Setup tab shows origin references read-only, marks them in 3D and publishes the active setup', async () => {
     setStepParserForTests(async () => roundedOcctResult);
     const {StepPanel} = require('./stepPanel');
     const {activeCamSetup} = require('../../cam/activeCamSetup');

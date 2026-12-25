@@ -32,8 +32,8 @@ beforeAll(async () => {
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const len = (a: Vec3) => Math.hypot(a[0], a[1], a[2]);
 
-describe('originProbe geometry helpers and probing plans ([R185], [R186])', () => {
-  test('[R186] tiltFromSquare and circleBasis compute angles and orthonormal bases', () => {
+describe('originProbe geometry helpers and probing plans ([R185])', () => {
+  test('[R185] tiltFromSquare and circleBasis compute angles and orthonormal bases', () => {
     expect(tiltFromSquare([0, 0, 1])).toBeCloseTo(0, 6);
     expect(tiltFromSquare([-1, 0, 0])).toBeCloseTo(0, 6);
     expect(tiltFromSquare([0, -1, 0])).toBeCloseTo(0, 6);
@@ -53,7 +53,7 @@ describe('originProbe geometry helpers and probing plans ([R185], [R186])', () =
     expect(dot(u, v)).toBeCloseTo(0, 6);
   });
 
-  test('[R186] box stock origins: centre (mid walls), corners, edge centres, model-top, stock-bottom, and face-up', () => {
+  test('[R185] box stock origins: centre (mid walls), corners, edge centres, model-top, stock-bottom, and face-up', () => {
     const stock = defaultStock();
 
     // Default centre + stock-top: 2 X walls (mid), 2 Y walls (mid), 1 stock top
@@ -107,7 +107,7 @@ describe('originProbe geometry helpers and probing plans ([R185], [R186])', () =
     expect(faceUpPlan.steps.at(-1)?.key).toBe(`face:${topFace.id}`);
   });
 
-  test('[R186] round stock (cylinder/tube) generates an OD circle probe step for XY', () => {
+  test('[R185] round stock (cylinder/tube) generates an OD circle probe step for XY', () => {
     const cylStock: CamStock = {...defaultStock(), shape: 'cylinder', mode: 'fixed', diameterMm: 25, heightMm: 12};
     const plan = buildProbePlan(defaultSetup(), cubeModel, cylStock);
     expect(plan.error).toBeUndefined();
@@ -125,7 +125,7 @@ describe('originProbe geometry helpers and probing plans ([R185], [R186])', () =
     expect(sidePlan.steps.map(s => s.key)).toEqual(['stock:-x', 'stock:+x', 'stock:-y', 'stock:+y', 'stock:top']);
   });
 
-  test('[R185] [R186] probes holes (ID), bosses (OD), partial arcs, and faces with holes (centroid fallback)', () => {
+  test('[R185] probes holes (ID), bosses (OD), partial arcs, and faces with holes (centroid fallback)', () => {
     const stock = defaultStock();
     // plate-hole-boss.step: top face has a hole + boss; face #8 is a full Ø6 hole; also has a boss
     const cylFaces = plateModel.faces.filter(f => f.surfaceType == 'cylindrical');
@@ -173,7 +173,7 @@ describe('originProbe geometry helpers and probing plans ([R185], [R186])', () =
     expect(Math.hypot(last[0] - first[0], last[2] - first[2])).toBeLessThan(arcStep.diameter * 0.8);
   });
 
-  test('[R186] probes tilted planar faces with 3 spread touch points and describes tilt angle', () => {
+  test('[R185] probes tilted planar faces with 3 spread touch points and describes tilt angle', () => {
     const stock = defaultStock();
     const topFace = cubeModel.faces.find(f => f.surfaceType == 'planar' && f.normal && f.normal[2] > 0.9)!;
     const rightFace = cubeModel.faces.find(f => f.surfaceType == 'planar' && f.normal && f.normal[0] > 0.9)!;
@@ -217,7 +217,7 @@ describe('originProbe geometry helpers and probing plans ([R185], [R186])', () =
     expect(describeProbeStep(yStep)).toBe(`Face #${frontFace.id}: 1 touch`);
   });
 
-  test('[R185] [R186] probes circular edges, straight edges (2-plane intersect), vertices (3-plane intersect), and deduplicates shared steps', () => {
+  test('[R185] probes circular edges, straight edges (2-plane intersect), vertices (3-plane intersect), and deduplicates shared steps', () => {
     const stock = defaultStock();
 
     // Circular edge on plate-hole-boss.step (hole rim) reuses the adjacent cylindrical face #8
@@ -265,7 +265,7 @@ describe('originProbe geometry helpers and probing plans ([R185], [R186])', () =
     }
   });
 
-  test('[R186] reports clear errors for unsolvable refs, straight edge bordering curved face, and synthetic edge cases', () => {
+  test('[R185] reports clear errors for unsolvable refs, straight edge bordering curved face, and synthetic edge cases', () => {
     const stock = defaultStock();
 
     // Parallel origin ref error from evaluateSetup

@@ -5,8 +5,8 @@
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
 | [U42] | Manual op sidebar | `#manual-ops` | [R66], [R67.1] |
-| [U81] | Measure mode & actions | `#manual-op-measure`, `#center-record`, `#center-zero`, `#center-go` | [R66], [R173], [R186] |
-| [U85] | Setup origin mode | `#center-cat-setup`, `#setup-origin-record`, `#setup-origin-clear`, `#setup-origin-write` | [R186], [R187] |
+| [U81] | Measure mode & actions | `#manual-op-measure`, `#center-record`, `#center-zero`, `#center-go` | [R66], [R173] |
+| [U85] | (removed 2026-12-25) |  |  |
 | [U43] | Point op buttons | `#manual-op-circle`, `#manual-op-grid` | [R66], [R67] |
 | [U44] | Point op Next button | `#manual-go` | [R67], [R67.1] |
 | [U45] | Milling op buttons | `#manual-op-face`, `#manual-op-circ-pocket`, `#manual-op-rect-pocket`, `#manual-op-slot` | [R66], [R68], [R69] |
@@ -28,8 +28,7 @@
   `TR`), and **Inspect** (`Angle`, `Dist`, `Z`) — plus a configurable `Probe / Tip Ø` (default
   `2.54` mm / `0.100"`, auto-initialized and re-synced from a configured `PROBE` tool's `diameterMm`
   when `> 0` while preserving manual overrides until the probe tool's `diameterMm` changes, [R283])
-  and `Gauge / Block Z` (default `0` mm), persisted with the active mode in {manualPrefs} ([T3]); a
-  fifth category, `Setup`, probes a CAM setup's origin ([R186]). XY modes record independent work XY
+  and `Gauge / Block Z` (default `0` mm), persisted with the active mode in {manualPrefs} ([T3]). XY modes record independent work XY
   touch snapshots (stored in mm, rejecting duplicate taps within `0.005` mm so changing an axis in
   the DRO does not alter earlier touches) and render a live 2D diagram showing shaded material
   walls/circles/half-planes/corners, each recorded touch as a scaled probe-tip circle tangent to the
@@ -81,46 +80,8 @@
   - [E251] ([R173], [R283]): configuring `T15` (`PROBE`, `Tip Ø = 2` mm) initializes Measure's
     `Probe / Tip Ø` to `2.00 mm`; manually editing it to `4` mm preserves `4.00 mm` across refreshes
     until `T15`'s `Tip Ø` changes to `3` mm, which re-syncs Measure to `3.00 mm`.
-- [R186] [U85] (`Setup` category of [U81]) probes the work origin of the setup active in the `CAM`
-  tab (model loaded there; otherwise it says to open the model in `CAM`). It lists numbered steps,
-  one per probed feature, from the setup's references ([R182]) and stock-box axes: a planar face
-  within `0.05°` of square to the axes → 1 touch; a tilted face → 3 touches (2 minimum, spread up
-  the slope; 3+ fit a least-squares plane), showing its measured slope from horizontal vs CAD; a
-  hole, boss or circular edge → 4 touches around it (3 minimum, fitted as `ID`/`OD` of [R173]); a
-  straight edge or vertex → its 2 or 3 planar faces (edges are never touched); `stock top` or
-  `model top` → 1 touch on top; box XY → the stock side walls (`centre`/edge centres: both opposite
-  walls); round stock → `OD`. `stock bottom`, curved faces around an edge or vertex, or an
-  unsolvable set block the mode with the reason. `Record` (`#setup-origin-record`) stores the
-  machine position in the active step and moves on when it has its touches; `Clear`
-  (`#setup-origin-clear`) empties the active step; tapping a step makes it active. A touch's Z is
-  the tip's lowest point, so the surface point is `touch + r·Z − r·n` (`r` = `Tip Ø / 2`, `n` the
-  face's outward normal). The work axes are taken as parallel to the machine axes (rotation and tilt
-  are set by the fixture). The 2D view shows the active step's face from above (work XY), numbered
-  suggested touch points (also dots in [U63], [R185]), the recorded touches and the live tip.
-  Touches are cleared when the setup's steps change.
-  - [E129] ([R186], [R187]): `rounded-cube.step` with tilt `Y 10°` and `X0` = face `#7`, `Y0` = face
-    `#2`, `Z0` = face `#6` lists face `#7` (tilted `10°`, 3 touches), face `#2` (1 touch) and face
-    `#6` (tilted `10°`, 3 touches); with the model corner `(0, 0, 10)` at machine `X100 Y50 Z-20`
-    and `Tip Ø = 2`, touches on the true faces (2 each on `#7` and `#6`) give origin
-    `X100.000 Y50.000 Z-20.000` and slope `10.00° (CAD 10.00°)` for face `#6`; touches on a top face
-    tilted `0.5°` more read `10.50°` with a deviation warning.
-- [R187] When every step has its minimum touches, [U85] solves the origin from the measured features
-  with the constraint directions of [R182] and shows it in machine coordinates, plus each step's
-  deviation from CAD (slope and angle, Ø, fit error or spread; warnings above `0.2°` or `0.05 mm`).
-  `Set G54` (`#setup-origin-write`) asks [M27] and on `Yes` sends `G10 L20 P1 X Y Z` (values =
-  current machine position minus the origin, in active units, [C1], [R272]) and on controller
-  acceptance records the written axes (`X`, `Y`, `Z`) in {workZeroProbed} ([R299]); `No` sends
-  nothing.
-  Timing: one queued `G10` (+ `?`), after `G54` when needed ([R272]).
-  Order: confirmation → `Idle` checked again → send.
-  Overlap: disabled unless the origin is solved and {machineState} is `Idle`; locked while
-  {ProgramLocked} ([I1]).
-  Failure: a step that cannot be fitted (collinear or duplicate touches) shows why and disables
-  `Set`; controller `error:` logs to {messagesLog}.
-  - [E130] ([R187], [M27]): `rounded-cube.step` `Setup 2` with `X0` = face `#7`, `Y0` = face `#2`,
-    `Z0` = face `#6`, `Tip Ø = 2`, touches at machine `(99, 55, -25)`, `(102.5, 49, -25)`,
-    `(102.5, 55, -20)` give origin `X100 Y50 Z-20`; at machine `(120, 80, 10)` tapping `Set G54` and
-    `Yes` sends `G10 L20 P1 X20 Y30 Z30`; `No`, or a state other than `Idle`, sends nothing.
+- [R186] (removed 2026-12-25)
+- [R187] (removed 2026-12-25)
 - [R67] [U43] generates a 2D point pattern (`Circle`: centre X/Y, diameter, 1–360 holes, start
   angle, span; `Grid`: start X/Y, 1–100 count X/Y, spacing X/Y, angle, zig-zag order) with a shared
   `Clearance Z` (default `5`) and interactive 2D canvas preview. Tapping a point selects it; tapping
