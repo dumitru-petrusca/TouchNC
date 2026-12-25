@@ -58,6 +58,7 @@
   Updated: 2026-12-23: Manual tab icon changed to a manual gearshift pattern ([P1])
   Updated: 2026-12-23: Removed the WCS button from the Manual top bar (7 columns; TouchNC uses only G54, [D18])
   Updated: 2026-12-25: Make #tool a tappable tool picker button ([U94], [R302])
+  Updated: 2026-12-25: Measure drops the hint text, empty result box and divider line ([R173])
 - [B11] Reference image: Mill `Program` tab with `Portafilter.txt` 3D stock simulation (`1366×768`,
   Dark)
   Path: `spec/ref/screen-program.png`
@@ -102,6 +103,7 @@
   Updated: 2026-12-23: Tool/holder 3D preview opens from slightly below so the tool end tilts toward the viewer
   Updated: 2026-12-24: Highlight unmeasured defined tools with amber row accent, unmeasured badge, and Measure-tab warning banner
   Updated: 2026-12-25: Make #tool a tappable tool picker button ([U94], [R302])
+  Updated: 2026-12-25: Tools top bar gains the Dropbox Export button ([U95], [R304])
 - [B13] Reference image: DRO axis numpad overlay (`1366×768`, Dark)
   Path: `spec/ref/screen-numpad.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
