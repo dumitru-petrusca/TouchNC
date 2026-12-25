@@ -104,6 +104,7 @@
   Updated: 2026-12-24: Highlight unmeasured defined tools with amber row accent, unmeasured badge, and Measure-tab warning banner
   Updated: 2026-12-25: Make #tool a tappable tool picker button ([U94], [R302])
   Updated: 2026-12-25: Tools top bar gains the Dropbox Export button ([U95], [R304])
+  Updated: 2026-12-25: Icon-only Dropbox Import and Export buttons ([U95], [U96], [R304], [R307])
 - [B13] Reference image: DRO axis numpad overlay (`1366×768`, Dark)
   Path: `spec/ref/screen-numpad.png`
   Compare: at most 1% of pixels differ (threshold 0.1)
