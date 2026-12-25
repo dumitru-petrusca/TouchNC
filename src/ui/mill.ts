@@ -7,6 +7,7 @@ import { tabletTabClass } from './commonStyles';
 import { toolPathPanel } from './program';
 import { display } from '../toolpath/display';
 import { toolHoldersButton, toolsPanel } from './toolsPage';
+import { toolsExportButton } from './toolsExport';
 import { row } from './panel';
 import { MachineUI } from "./machine";
 import { TabPage } from './tabs';
@@ -62,7 +63,7 @@ export class MillUI implements MachineUI {
     // Single combined Tools top bar (tool, units, XYZ + inline jog, fullscreen)
     // directly above the full-height tool table body.
     const nav = navBar({
-      stateUnlocksAlarm: true, tools: true, toolsContent: toolsDROStrip(), toolsActions: [toolHoldersButton()],
+      stateUnlocksAlarm: true, tools: true, toolsContent: toolsDROStrip(), toolsActions: [toolsExportButton(), toolHoldersButton()],
     });
     // A stale Run/Hold must not lock the local draft. Reapply the normal lock on reconnect.
     const body = unsafeWhileRunning(toolsPanel(), !isOffline());

@@ -340,7 +340,7 @@ export const toolsNavRowActionsClass = cssClass("toolsNavRowActions", css`
   grid-template-columns: auto 56px minmax(0, 1fr) auto var(--ctrl-lg);
 `)
 
-cssClass("toolsNavRow #tools-holders-btn", css`
+cssClass("toolsNavRow #tools-holders-btn, .toolsNavRow #tools-export-btn", css`
   height: var(--ctrl-lg);
   padding: 0 12px;
   font-size: var(--text-small);

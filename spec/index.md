@@ -42,7 +42,7 @@ Input: Touch screen, pointer and keyboard; FluidNC HTTP/WebSocket telemetry; SD 
 Dropbox files.
 External: FluidNC controller ([C1], [C2]), browser platform APIs ([C3]), local Python simulator and
 proxy ([C4]), Google Gemini Interactions API ([C5]), Dropbox API v2 for CAM STEP files and the
-holder library export ([C8]).
+holder library and tool table exports ([C8]).
 Units: Millimetres (`G21`) internally for positions, limits, preferences and toolpaths; displayed in
 millimetres (2 decimals) or inches (`G20`, 3 decimals); feed in `mm/min` or `in/min`; durations in
 milliseconds; sizes in bytes.
@@ -50,13 +50,13 @@ Status: Implemented; specification authored retroactively from the codebase. Exi
 yet cite Format 0.1 IDs.
 Next I: 11
 Next T: 4
-Next U: 95
-Next R: 304
-Next E: 292
+Next U: 96
+Next R: 305
+Next E: 293
 Next F: 7
 Next N: 6
 Next C: 10
-Next M: 76
+Next M: 77
 Next P: 12
 Next B: 15
 Next D: 20
