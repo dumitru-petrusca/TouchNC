@@ -322,14 +322,24 @@ describe('Viewer3D toolpaths', () => {
     expect(inner(v).content.children).toHaveLength(2);
   });
 
-  test('the axes helper scales with the size of the program', () => {
+  test('[R52] [R111] the origin triad is drawn like the CAM view: labelled X/Y/Z arrows on top, sized by the program then the stock', () => {
     const v = new Viewer3D(container());
     v.setModel(model('G1 X1 Y1 Z0 F100\n'));
-    const small = inner(v).axes.scale.x;
-    v.setModel(model('G1 X1000 Y500 Z0 F100\n'));
-    const big = inner(v).axes.scale.x;
-    expect(small).toBeCloseTo(0.5);  // never below 5 mm
-    expect(big).toBeGreaterThan(small);
+    const triad = inner(v).axes as THREE.Group;
+    expect(triad.name).toBe('program-triad');
+    const arrows = ['x', 'y', 'z'].map(a => triad.getObjectByName(`axis-${a}`) as THREE.ArrowHelper);
+    expect(arrows.every(a => a instanceof THREE.ArrowHelper)).toBe(true);
+    expect(((arrows[0].line.material as THREE.LineBasicMaterial).color.getHex())).toBe(0xef4444);
+    expect(((arrows[1].line.material as THREE.LineBasicMaterial).color.getHex())).toBe(0x22c55e);
+    expect(((arrows[2].line.material as THREE.LineBasicMaterial).color.getHex())).toBe(0x3b82f6);
+    expect((arrows[2].line.material as THREE.Material).depthTest).toBe(false);
+    expect(arrows[0].position.toArray()).toEqual([0, 0, 0]);
+    expect(inner(v).axesLength).toBeCloseTo(2.5);  // never below 2.5 mm
+
+    v.setModel(model('G1 X100 Y50 Z0 F100\n'));
+    expect(inner(v).axesLength).toBeCloseTo(22);   // 22% of the largest dimension
+    v.setStock({x0: 0, y0: 0, x1: 1000, y1: 20, top: 0, bottom: -10}, undefined);
+    expect(inner(v).axesLength).toBeCloseTo(40);   // capped at 40 mm
   });
 
   test('replacing or clearing the model disposes the previous layers and the stock', () => {

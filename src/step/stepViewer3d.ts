@@ -14,6 +14,7 @@ import type {DexelTileMesh} from '../toolpath/dexelSim';
 import type {SimViewer} from '../toolpath/simPlayer';
 import {buildToolAssembly, disposeToolGroup, toolAssemblyKey} from '../toolpath/toolMesh';
 import {buildFixtureGroup, setFixtureTheme} from '../toolpath/fixtureMesh';
+import {buildOriginTriad, triadAxisLength} from '../toolpath/originTriad';
 
 export interface StepSimulatedStock {
   evalSetup: EvaluatedSetup
@@ -524,65 +525,17 @@ export class StepViewer3D implements SimViewer {
       this.setupOverlayGroup.add(buildFixtureGroup(shown, document.documentElement.dataset.theme == 'dark'));
     }
 
-    // Origin axis triad (X red, Y green, Z blue, labelled X, Y, Z)
-    const triadGroup = new THREE.Group();
-    triadGroup.name = 'cam-setup-triad';
-    triadGroup.visible = this.showAxes;
+    // Origin axis triad (X red, Y green, Z blue, labelled X, Y, Z), shared with the Program view
     const origin = new THREE.Vector3(...ev.originModel);
-    const maxDim = Math.max(ev.stockSize[0], ev.stockSize[1], ev.stockSize[2], 1);
-    const axisLen = Math.max(2.5, Math.min(maxDim * 0.22, 40));
-    const headLen = axisLen * 0.22;
-    const headWidth = axisLen * 0.085;
-
-    const addAxis = (dir: THREE.Vector3, color: number, cssColor: string, label: string) => {
-      const arrow = new THREE.ArrowHelper(dir, origin, axisLen, color, headLen, headWidth);
-      arrow.name = `axis-${label.toLowerCase()}`;
-      arrow.renderOrder = 10;
-      (arrow.line.material as THREE.Material).depthTest = false;
-      (arrow.cone.material as THREE.Material).depthTest = false;
-      arrow.line.renderOrder = 10;
-      arrow.cone.renderOrder = 10;
-      triadGroup.add(arrow);
-
-      const sprite = this.makeAxisLabelSprite(label, cssColor, axisLen);
-      if (sprite) {
-        sprite.name = `axis-label-${label.toLowerCase()}`;
-        sprite.position.copy(origin).addScaledVector(dir, axisLen * 1.12);
-        triadGroup.add(sprite);
-      }
-    };
-    addAxis(new THREE.Vector3(...ev.basis[0]), 0xef4444, '#ef4444', 'X');
-    addAxis(new THREE.Vector3(...ev.basis[1]), 0x22c55e, '#22c55e', 'Y');
-    addAxis(new THREE.Vector3(...ev.basis[2]), 0x3b82f6, '#3b82f6', 'Z');
+    const axisLen = triadAxisLength(Math.max(ev.stockSize[0], ev.stockSize[1], ev.stockSize[2]));
+    const triadGroup = buildOriginTriad(origin, [
+      new THREE.Vector3(...ev.basis[0]), new THREE.Vector3(...ev.basis[1]), new THREE.Vector3(...ev.basis[2]),
+    ], axisLen, 'cam-setup-triad');
+    triadGroup.visible = this.showAxes;
 
     this.setupTriadGroup = triadGroup;
     this.setupOverlayGroup.add(triadGroup);
     this.render();
-  }
-
-  private makeAxisLabelSprite(letter: string, color: string, axisLen: number): THREE.Sprite | undefined {
-    const canvas = document.createElement('canvas');
-    canvas.width = 96;
-    canvas.height = 96;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return undefined;
-    ctx.font = 'bold 64px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineWidth = 10;
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
-    ctx.strokeText(letter, 48, 50);
-    ctx.fillStyle = color;
-    ctx.fillText(letter, 48, 50);
-
-    const tex = new THREE.CanvasTexture(canvas);
-    const mat = new THREE.SpriteMaterial({map: tex, depthTest: false, transparent: true});
-    const sprite = new THREE.Sprite(mat);
-    sprite.renderOrder = 11;
-    const size = axisLen * 0.28;
-    sprite.scale.set(size, size, 1);
-    return sprite;
   }
 
   private clearSetupOverlay() {

@@ -196,7 +196,10 @@
 - [R52] [U30] renders the {GCodeModel} with Three.js WebGL using an orthographic Z-up camera and
   orbit/pan/zoom controls (touch: 1-finger rotate, 2-finger dolly/pan) ([C3], [N4]). [U31] switches
   between `Top`, `Front`, `Left`, `Right` and `Iso` preset views; [U32] frames currently visible
-  layers while preserving the camera angle.
+  layers while preserving the camera angle. The work origin `X0 Y0 Z0` shows the same axis triad as
+  the CAM setup view ([R111]): arrows `X` red, `Y` green, `Z` blue, labelled, drawn on top of the
+  stock, toolpaths and fixture, 22% of the largest stock (else program) dimension, between 2.5 and
+  40 mm.
   Timing: renders on demand via `requestAnimationFrame`.
   Order: viewport resizes and camera moves schedule one frame.
   Overlap: multiple invalidations coalesce into one frame.

@@ -9,6 +9,7 @@ import {cssVar} from '../ui/theme';
 import {themeChannel} from '../events/eventbus';
 import {fixtureGeometryWork} from '../cam/camHolding';
 import {buildFixtureGroup, disposeFixtureGroup, setFixtureTheme} from './fixtureMesh';
+import {buildOriginTriad, disposeOriginTriad, triadAxisLength} from './originTriad';
 
 export type ViewName = 'top' | 'front' | 'left' | 'right' | 'iso';
 
@@ -183,7 +184,9 @@ export class Viewer3D {
   private readonly camera: THREE.OrthographicCamera
   private readonly controls: OrbitControls
   private readonly content = new THREE.Group()
-  private readonly axes: THREE.AxesHelper
+  /** The work-origin triad (X0 Y0 Z0), drawn like the CAM setup view's ([R111], [R52]). */
+  private axes?: THREE.Group
+  private axesLength = 0
   private readonly tool = new THREE.Group()
   private toolKey = ''
   private cuts?: PathLines
@@ -225,8 +228,7 @@ export class Viewer3D {
     this.camera.add(key.target);
     key.target.position.set(0, 0, -1);
 
-    this.axes = new THREE.AxesHelper(10);
-    this.scene.add(this.axes);
+    this.setAxesSize(25);
     this.scene.add(this.content);
 
     this.tool.name = 'tool-assembly';
@@ -306,8 +308,7 @@ export class Viewer3D {
       this.cuts.object.position.z = this.rapids.object.position.z = 0.02;
       this.content.add(this.cuts.object, this.rapids.object);
       const b = model.bounds;
-      const size = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2], 1);
-      this.axes.scale.setScalar(Math.max(5, size * 0.12) / 10);
+      this.setAxesSize(Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]));
     }
     this.applyVisibility();
     this.fit();
@@ -332,7 +333,26 @@ export class Viewer3D {
   }
 
   /** Shows the raw stock outline and, if given, the simulated result. */
+  /** Rebuilds the origin triad for a scene whose largest dimension is `maxDim` (mm). */
+  private setAxesSize(maxDim: number) {
+    const len = triadAxisLength(maxDim);
+    if (this.axes && Math.abs(len - this.axesLength) < 1e-6) return;
+    if (this.axes) {
+      this.scene.remove(this.axes);
+      disposeOriginTriad(this.axes);
+    }
+    this.axesLength = len;
+    this.axes = buildOriginTriad(new THREE.Vector3(0, 0, 0),
+        [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)], len, 'program-triad');
+    this.scene.add(this.axes);
+    this.render();
+  }
+
   setStock(stock: StockBox | undefined, mesh: StockMesh | undefined) {
+    if (stock) {
+      // sized from the stock, like the CAM setup view's triad ([R111])
+      this.setAxesSize(Math.max(stock.x1 - stock.x0, stock.y1 - stock.y0, stock.top - stock.bottom));
+    }
     if (this.stockMesh) {
       this.scene.remove(this.stockMesh);
       this.stockMesh.geometry.dispose();
