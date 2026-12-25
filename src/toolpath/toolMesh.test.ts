@@ -464,6 +464,60 @@ describe('collet in ER/TG nut noses ([R261], [E293])', () => {
     disposeToolGroup(group);
   });
 
+  test('[E293] [R261] nothing closes the nut opening; collet face and lip chamfer face -Z (toward the tip)', () => {
+    const group = buildToolAssembly(er32Tool('ER32'));
+    const c = group.getObjectByName('holder-seg-0-collet')!.userData;
+    const rLip = c.lipDiameterMm / 2;
+    // Per-triangle (winding) normals of every mesh inside the lip radius near the nose face
+    const facing = (name: string, zMax: number) => {
+      const mesh = group.getObjectByName(name) as THREE.Mesh;
+      const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
+      const p = geo.getAttribute('position') as THREE.BufferAttribute;
+      const nrm = geo.getAttribute('normal') as THREE.BufferAttribute;
+      let down = 0, up = 0, normalsDown = true;
+      for (let i = 0; i < p.count; i += 3) {
+        const [a, b, d] = [0, 1, 2].map(k => new THREE.Vector3().fromBufferAttribute(p, i + k));
+        const cen = a.clone().add(b).add(d).divideScalar(3);
+        if (Math.hypot(cen.x, cen.y) >= rLip - 1e-3 || cen.z > zMax) continue;
+        const nz = b.clone().sub(a).cross(d.clone().sub(a)).z;
+        if (Math.abs(nz) < 1e-9) continue;  // vertical walls
+        if (nz < 0) down++; else up++;
+        for (let k = 0; k < 3; k++) if (nrm.getZ(i + k) > 1e-6) normalsDown = false;
+      }
+      return {down, up, normalsDown};
+    };
+    // No nut geometry (closed cap) inside the lip opening at the nose
+    for (const n of ['holder-seg-0', 'holder-seg-0-nut-slots', 'holder-seg-0-nut-slot-faces']) {
+      const f = facing(n, 28 + c.recessMm - 1e-3);
+      expect(f.down + f.up).toBe(0);
+    }
+    const face = facing('holder-seg-0-collet-face', 28 + c.recessMm + 0.5);
+    expect(face.down).toBeGreaterThan(0);
+    expect(face.up).toBe(0);
+    expect(face.normalsDown).toBe(true);
+    const slits = facing('holder-seg-0-collet-slits', 29.5);
+    expect(slits.down).toBe(8 * 2);
+    expect(slits.up).toBe(0);
+    // Lip chamfer (rLip..rLip + chamfer at the nose face): winding and normals face -Z
+    const core = group.getObjectByName('holder-seg-0') as THREE.Mesh;
+    const geo = core.geometry.index ? core.geometry.toNonIndexed() : core.geometry;
+    const p = geo.getAttribute('position') as THREE.BufferAttribute, nrm = geo.getAttribute('normal') as THREE.BufferAttribute;
+    let chamfer = 0;
+    for (let i = 0; i < p.count; i += 3) {
+      const [a, b, d] = [0, 1, 2].map(k => new THREE.Vector3().fromBufferAttribute(p, i + k));
+      const cen = a.clone().add(b).add(d).divideScalar(3);
+      const r = Math.hypot(cen.x, cen.y);
+      if (cen.z > 28 + c.chamferMm || r > rLip + c.chamferMm + 1e-3) continue;
+      const nz = b.clone().sub(a).cross(d.clone().sub(a)).z;
+      if (Math.abs(nz) < 1e-9) continue;  // bore wall
+      expect(nz).toBeLessThan(0);
+      chamfer++;
+      for (let k = 0; k < 3; k++) expect(nrm.getZ(i + k)).toBeLessThan(0);
+    }
+    expect(chamfer).toBeGreaterThan(0);
+    disposeToolGroup(group);
+  });
+
   test('[R261] collet front diameters follow DIN 6499 and fit inside the nut; 6 slits below ER20', () => {
     const nose = (name: string) => getDefaultHolder(name)!.segments[0];
     expect(colletNoseParams('ER11', nose('er11'), 3)).toMatchObject({frontDiameterMm: 11.5, slitCount: 6});

@@ -310,8 +310,13 @@ function pushCap(out: { positions: number[]; normals: number[] }, ring: [number,
   pts.forEach(([x, y], idx) => (idx == 0 ? shape.moveTo(x, y) : shape.lineTo(x, y)));
   shape.closePath();
   if (holeR && holeR > 0) {
+    // Explicit polygon: the cap is triangulated with 1 curve segment, which would collapse an arc
     const hole = new THREE.Path();
-    hole.absarc(0, 0, holeR, 0, 2 * Math.PI, true);
+    for (let i = 0; i < RADIAL_SEGMENTS; i++) {
+      const a = (-i / RADIAL_SEGMENTS) * 2 * Math.PI;
+      if (i == 0) hole.moveTo(holeR, 0); else hole.lineTo(holeR * Math.cos(a), holeR * Math.sin(a));
+    }
+    hole.closePath();
     shape.holes.push(hole);
   }
   const cap = new THREE.ShapeGeometry(shape, 1);
