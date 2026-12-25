@@ -69,18 +69,15 @@ describe('ToolPickerDialog ([U94], [R302])', () => {
     expect(document.getElementById('tool-picker-dialog')).toBeNull();
   });
 
-  test('[R302] tapping the already-loaded slot closes without sending commands; Show empty reveals all 15 slots', async () => {
+  test('[R302] tapping the already-loaded slot closes without sending commands; empty slots are hidden', async () => {
     processTools('[TOOLS:1,6mm flat,0;2,3mm ball,-5]');
     processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T2 F0 S0]');
     (sendCommandAndGetStatus as jest.Mock).mockClear();
 
     new ToolPickerDialog();
-    const toggle = document.getElementById('tool-picker-toggle-empty') as HTMLButtonElement;
-    expect(toggle.textContent).toBe('Show empty (13)');
-
-    toggle.click();
-    expect(document.querySelectorAll('#tool-picker-list button[data-tool-slot]')).toHaveLength(15);
-    expect(toggle.textContent).toBe('Hide empty');
+    expect(document.getElementById('tool-picker-toggle-empty')).toBeNull();
+    const rows = [...document.querySelectorAll<HTMLButtonElement>('#tool-picker-list button[data-tool-slot]')];
+    expect(rows.map(r => r.dataset.toolSlot)).toEqual(['1', '2']);
 
     document.getElementById('tool-picker-slot-2')!.click();
     await flush();

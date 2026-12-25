@@ -49,9 +49,9 @@
   `T<tool>`; the plane is not shown.
 - [R302] On a mill, [U94] (`#tool`) in every nav bar (`Manual`, `Program`, `Tools`) is a tappable
   button enabled while connected, `Idle`, and (on `Tools`) live ([R266]); disabled while offline,
-  not `Idle`, or {RunningOrHeld}. Tapping `#tool` opens `#tool-picker-dialog` listing all defined
-  tools (`T1`–`T15`, always including the reference slot and currently loaded slot, with a
-  `Show empty` / `Hide empty` toggle for unused slots) with slot number, display summary, badges
+  not `Idle`, or {RunningOrHeld}. Tapping `#tool` opens `#tool-picker-dialog` listing the defined
+  tools (`T1`–`T15`, always including the reference slot and currently loaded slot; every slot when
+  none is defined; no subtitle and no empty-slot toggle) with slot number, display summary, badges
   (`loaded`, `reference`, `probe`, `unmeasured`, `check offset`), and signed measured Z offset in
   active units. Tapping a different slot loads it via [R59] (`T<n>`, `G43.1 Z<offset>`, `$G`) and
   closes the dialog; tapping the already-loaded slot closes without sending commands. On a lathe,

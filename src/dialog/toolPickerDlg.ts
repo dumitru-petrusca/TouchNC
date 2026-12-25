@@ -11,38 +11,20 @@ import {isOffline} from '../http/connection';
 
 /**
  * Compact touch-friendly picker opened by tapping `#tool` in the nav bar ([U94], [R302]).
- * Shows defined tools (plus the reference slot even if empty) with badges and measured Z offsets;
- * tapping a different slot calls `loadTool(n)` (`T<n>` + `G43.1 Z<offset>` + `$G`) and closes.
+ * Shows defined tools (plus the reference and loaded slots even if empty; every slot when none is
+ * defined) with badges and measured Z offsets; tapping a different slot calls `loadTool(n)`
+ * (`T<n>` + `G43.1 Z<offset>` + `$G`) and closes.
  */
 export class ToolPickerDialog {
   private readonly listEl: HTMLElement;
-  private readonly toggleBtn: HTMLButtonElement;
   private readonly shell: DialogShell;
-  private showEmpty: boolean;
 
   constructor() {
-    const anyDefined = this.hasDefinedSlots();
-    this.showEmpty = !anyDefined;
-
     this.listEl = panel('tool-picker-list', listClass);
-    this.toggleBtn = dialogButton(
-        'tool-picker-toggle-empty',
-        '',
-        () => {
-          this.showEmpty = !this.showEmpty;
-          this.render();
-        },
-        'normal',
-        'Toggle empty tool slots',
-    );
-
     this.shell = new DialogShell({
       title: 'Select Active Tool',
       body: this.listEl,
-      actions: [
-        this.toggleBtn,
-        dialogButton('tool-picker-close', 'Cancel', () => this.shell.close()),
-      ],
+      actions: [dialogButton('tool-picker-close', 'Cancel', () => this.shell.close())],
       size: 'large',
       id: 'tool-picker-modal',
       contentId: 'tool-picker-dialog',
@@ -62,9 +44,10 @@ export class ToolPickerDialog {
   private visibleSlots(): number[] {
     const ref = referenceToolNumber();
     const active = currentModal.tool;
+    const showAll = !this.hasDefinedSlots();  // nothing defined yet: every slot can be picked
     const out: number[] = [];
     for (let n = 1; n <= TOOL_COUNT; n++) {
-      if (this.showEmpty || !isEmpty(n) || n == ref || n == active) {
+      if (showAll || !isEmpty(n) || n == ref || n == active) {
         out.push(n);
       }
     }
@@ -93,11 +76,6 @@ export class ToolPickerDialog {
     const active = currentModal.tool;
     const canPick = !isOffline() && currentState.name == 'Idle' && toolsReady() && !toolSyncBusy();
     const slots = this.visibleSlots();
-    const hiddenEmpty = TOOL_COUNT - slots.length;
-
-    const allDefined = !this.showEmpty && hiddenEmpty == 0;
-    this.toggleBtn.style.display = allDefined ? 'none' : '';
-    this.toggleBtn.textContent = this.showEmpty ? 'Hide empty' : `Show empty (${hiddenEmpty})`;
 
     const rows = slots.map(n => {
       const empty = isEmpty(n);
