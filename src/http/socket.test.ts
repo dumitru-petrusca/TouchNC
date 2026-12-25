@@ -224,8 +224,9 @@ describe('connection watchdog', () => {
     expect(probe.cancel).toHaveBeenCalledTimes(1);
     expect(links.lost()).toBe(1);
     expect(ws.close).toHaveBeenCalledTimes(1);
-    // queued commands will get no reply on this connection (bug 15)
+    // queued commands will get no reply on this connection (bug 15), and stale PAGEID is cleared ([R4])
     expect(require('./http').dropPendingCommands).toHaveBeenCalledWith('Disconnected');
+    expect(require('./http').setPageId).toHaveBeenCalledWith('');
 
     jest.advanceTimersByTime(1900);
     expect(FakeWebSocket.instances).toHaveLength(1);
@@ -512,10 +513,12 @@ describe('controller (binary) message routing', () => {
 });
 
 describe('protocol (text) message routing', () => {
-  test('CURRENT_ID sets the page id', () => {
+  test('[R6] CURRENT_ID and currentID set the page id', () => {
     const {ws, http} = startConnected();
     ws.receiveText('CURRENT_ID:17');
+    ws.receiveText('currentID:23');
     expect(http.setPageId).toHaveBeenCalledWith('17');
+    expect(http.setPageId).toHaveBeenCalledWith('23');
   });
 
   test('PING sets the page id', () => {

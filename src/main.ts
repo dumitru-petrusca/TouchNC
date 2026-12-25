@@ -49,7 +49,7 @@ export function onConnected() {
   // unloaded (their readers fall back to defaults); the Settings tab tries again. Catch it, so it isn't
   // an unhandled rejection.
   machineSettings.load().catch(reason => console.log("Machine settings not loaded: " + reason));
-  requestModes();
+  Promise.resolve(requestModes()).catch(reason => console.log("Parser modes not loaded: " + reason));
   askMachineBbox();
   if (machine == MILL) {
     requestTools();  // fresh slot names and offsets before offline edits sync

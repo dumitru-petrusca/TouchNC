@@ -227,3 +227,33 @@ test('[E222] [R266] clearing a measured but unnamed reference still invalidates 
   expect(a.tools.unmeasuredProgramTools([1, 2])).toEqual([1, 2]);
   expect(a.tools.toolReferenceRequired()).toBe(true);
 });
+
+test('[R58] [C2] [R266] real FluidNC double-bracketed [TOOLS:...]] and [TOOL:...]] mark tools ready and parse commas in legacy names', async () => {
+  const a = start();
+  const realTable = '[TOOLS:' + ['1,1/4, flat,0.000', '2,3mm ball,-2.500',
+    ...Array.from({length: 13}, (_, i) => `${i + 3},--,0.000`)].join(';') + ']]';
+  await a.read(realTable);
+  expect(a.tools.toolsReady()).toBe(true);
+  expect(a.tools.tools[1].name).toBe('1/4, flat');
+  expect(a.tools.tools[2].offset).toBe(-2.5);
+  expect(a.tools.tools[15].name).toBe('--');
+  expect(a.tools.tools[15].offset).toBe(0);
+
+  a.tools.processTool('[TOOL:4,6mm [fin],-4.125]]');
+  expect(a.tools.tools[4].name).toBe('6mm [fin]');
+  expect(a.tools.tools[4].offset).toBe(-4.125);
+});
+
+test('[R58] [R266] re-selecting Tools retries $G when initial modal state has not arrived', async () => {
+  const a = start();
+  a.online();
+  a.status('Idle');
+  a.tools.requestTools();  // initial onConnected() call: does not duplicate $G
+  await flush();
+  expect(a.http.sendCommandAndGetStatus.mock.calls.map(c => c[0])).toEqual(['$TT']);
+  a.http.sendCommandAndGetStatus.mockClear();
+
+  a.tools.requestTools();  // user selects Tools while freshModal is still false
+  await flush();
+  expect(a.http.sendCommandAndGetStatus.mock.calls.map(c => c[0])).toEqual(['$G', '$TT']);
+});

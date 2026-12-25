@@ -57,8 +57,9 @@
   Failure: timeout or socket error triggers [R4].
 - [R4] When the WebSocket closes, errors, or the watchdog detects silence, TouchNC transitions
   {connectionStatus} to `DISCONNECTED`, records the disconnect time, cancels any active probe, drops
-  all pending queued commands with `"Disconnected"`, closes the socket, and enters the offline state
-  ([R220]) instead of covering the UI ([I4], [C1]).
+  all pending queued commands with `"Disconnected"`, clears {pageId} so reconnections never route
+  commands to a dead socket ID, closes the socket, and enters the offline state ([R220]) instead of
+  covering the UI ([I4], [C1]).
   Timing: immediate on close/error, or on the next 100 ms watchdog tick.
   Order: probe cancellation and queue flush happen before the offline state is shown.
   Overlap: stale close/error events from superseded sockets are ignored.
@@ -105,9 +106,9 @@
   - [E170] ([R221]): disconnected → `sendCommand('G0 X10')`, `sendCommand('?')` and
     `sendCommand('!')` reject with `Disconnected` and `fetch` is never called; after the socket
     opens, `G0 X10` is sent as `GET /command?commandText=G0%20X10`.
-- [R6] Otherwise: WebSocket text frames `CURRENT_ID:<id>` and `PING:<id>` update {pageId} and
-  refresh the watchdog timestamp; `ERROR:` and `MSG:` text frames are logged to the console only;
-  unknown text frames are ignored ([C1]).
+- [R6] Otherwise: WebSocket text frames `CURRENT_ID:<id>`, `currentID:<id>` and `PING:<id>` update
+  {pageId} and refresh the watchdog timestamp; `ERROR:` and `MSG:` text frames are logged to the
+  console only; unknown text frames are ignored ([C1]).
   Timing: processed synchronously on message arrival.
   Order: FIFO in arrival order.
   Overlap: n/a.

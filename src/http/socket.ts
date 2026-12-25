@@ -131,6 +131,7 @@ export function disconnect() {
   lastDisconnectTime = Date.now();
   probe.cancel();
   dropPendingCommands("Disconnected");
+  setPageId("");
   setConnectionStatus(ConnectionStatus.DISCONNECTED);
   socket?.close();
 }
@@ -152,7 +153,7 @@ function processProtocolMessage(msg: string) {
   }
   let name = split[0];
   let value = split[1];
-  if (name === 'CURRENT_ID') {
+  if (name === 'CURRENT_ID' || name === 'currentID') {
     setPageId(value)
     console.log("CURRENT_ID = " + value);
   } else if (name === 'PING') {

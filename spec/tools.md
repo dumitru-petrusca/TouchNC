@@ -27,9 +27,11 @@
   mismatch), and Z offset
   (`—` if unmeasured, `0.00`/`0.000` on the reference tool, signed `+/-` in active units on other
   slots).
-  Timing: fetched on connection and every connected Tools tab selection; offline see [R266].
-  Order: `[TOOLS:...]` and `[TOOL:...]` WebSocket lines update {tools} in order and reconcile
-  against `tools.json` ([R122]).
+  Timing: fetched on connection and every connected Tools tab selection (re-selecting [U36] also
+  re-requests `$G` if fresh modal state has not arrived yet); offline see [R266].
+  Order: `[TOOLS:...]` and `[TOOL:...]` WebSocket lines (including FluidNC's double-bracketed
+  `[TOOLS:...]]` / `[TOOL:...]]`, [C2]) update {tools} in order and reconcile against `tools.json`
+  ([R122]).
   Overlap: disabled while {ProgramLocked}.
   Failure: controller `error:` is logged; missing `tools.json` (404) is silently ignored; existing
   in-memory slots stay visible.

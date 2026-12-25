@@ -1471,39 +1471,54 @@ export const setCurrentToolOffset = (zMPos: number) => {
 
 /** Whether the controller has reported its tool table (`[TOOLS:]`) at least once. */
 export let toolTableReported = false;
+/** True on a fresh connection until `onConnected()` has issued the initial `requestTools()`. */
+let initialToolsRequest = false;
+
+function parseToolRow(row: string): {n: number, name: string, offset: number} | undefined {
+  const first = row.indexOf(',');
+  const last = row.lastIndexOf(',');
+  if (first <= 0 || last <= first) return undefined;
+  const n = Number(row.slice(0, first));
+  const name = row.slice(first + 1, last);
+  const offsetText = row.slice(last + 1).trim();
+  const offset = Number(offsetText);
+  if (!Number.isInteger(n) || !offsetText || !Number.isFinite(offset)) return undefined;
+  return {n, name, offset};
+}
 
 export const processTools = (msg: string) => {
   if (isOffline()) return;
-  const rows = msg.slice(7, -1).split(';').filter(Boolean);
+  if (!msg.startsWith('[TOOLS:') || !msg.endsWith(']')) return;
+  // Real FluidNC's LogStream appends `]` to every `[...` line, so atc_tool_table emits `[TOOLS:...]]` ([C2]).
+  const rows = msg.replace(/^\[TOOLS:/, '').replace(/\]+$/, '').split(';').filter(Boolean);
   const seen = new Set<number>();
+  const parsed: {n: number, name: string, offset: number}[] = [];
   for (const row of rows) {
-    const [slot, name, offset] = row.split(',');
-    const n = Number(slot);
-    if (!Number.isInteger(n) || n < 1 || n > TOOL_COUNT || seen.has(n) || name == null || !offset || !Number.isFinite(Number(offset))) return;
-    seen.add(n);
+    const entry = parseToolRow(row);
+    if (!entry || entry.n < 1 || entry.n > TOOL_COUNT || seen.has(entry.n)) return;
+    seen.add(entry.n);
+    parsed.push(entry);
   }
   fullTable = seen.size == TOOL_COUNT;
   toolTableReported = cacheable = true;
-  rows.forEach(row => setTool(row, false));
+  parsed.forEach(entry => setToolEntry(entry.n, entry.name, entry.offset, false));
   changed();
   trySync();
 };
 
 export const processTool = (msg: string) => {
   if (isOffline()) return;
-  setTool(msg.replace('[TOOL:', '').replace(']', ''), true);
+  const entry = parseToolRow(msg.replace(/^\[TOOL:/, '').replace(/\]+$/, ''));
+  if (!entry) return;
+  setToolEntry(entry.n, entry.name, entry.offset, true);
   changed();
 };
 
-function setTool(toolStr: string, fromSingleUpdate = false) {
-  const parts = toolStr.split(',');
-  const n = parseInt(parts[0]);
+function setToolEntry(n: number, incomingName: string, incomingOffset: number, fromSingleUpdate = false) {
   let tool = tools[n];
   if (!tool || n == 0) {
     return;  // tool 0 is T1's absolute Z, kept by TouchNC
   }
-  const incomingName = parts[1];
-  const incomingOffset = parseFloat(parts[2]);
   if (fromSingleUpdate && (pendingNameWrites.get(n) ?? 0) > 0) {
     const expected = savedParams.get(n)?.name;
     if (expected && incomingName != expected) {
@@ -1519,7 +1534,12 @@ function setTool(toolStr: string, fromSingleUpdate = false) {
 
 export function requestTools() {
   if (isOffline() || syncBusy) return;
-  void refreshTools().catch(reason => {
+  const retryModes = !initialToolsRequest && generation > 0 && !freshModal;
+  initialToolsRequest = false;
+  const req = retryModes
+      ? Promise.all([sendCommandAndGetStatus(GET_PARSER_STATE_CMD), refreshTools()])
+      : refreshTools();
+  void req.catch(reason => {
     if (!isOffline()) messages.warning(`Cannot refresh tools: ${reason}`);
   });
 }
@@ -1534,6 +1554,7 @@ export async function refreshTools(): Promise<void> {
 function connectionChanged(connected: boolean) {
   ++generation;
   ++fileRequest;
+  initialToolsRequest = connected;
   syncBusy = syncAttempted = freshModal = freshFile = fullTable = toolTableReported = false;
   freshState = '';
   if (!connected) {

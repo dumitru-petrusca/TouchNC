@@ -72,7 +72,8 @@
     ```
   - Tool table commands `$TT`, `$T<n>=<name>,<offset>` (clear with `$T<n>=--,0`; `<name>` max 31
     chars without `,`, `;`, `&`, `#`), and WebSocket responses (`;` separates slots, `,` separates
-    `number,name,offsetMm`):
+    `number,name,offsetMm`; real FluidNC `LogStream` appends a second closing `]`, so TouchNC
+    accepts one or more trailing `]`):
     ```text
     [TOOLS:1,6mm flat,0.000;2,3mm ball,4.500;3,--,0.000]
     [TOOL:2,3mm ball,4.500]
