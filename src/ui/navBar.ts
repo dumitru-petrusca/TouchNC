@@ -8,6 +8,7 @@ import {getSelectedTab} from './tabs';
 import {TAB_TOOLS} from '../config/preferences';
 import {StatusDialog} from '../dialog/statusdlg';
 import {PinsDialog} from '../dialog/pinsdlg';
+import {FlightLogDialog} from '../dialog/flightLogDlg';
 import {FSDialog} from '../fs/fsdialog';
 import {FSType} from '../fs/fs';
 import {currentState, homeAll, restart, runningOrHeld, unlock} from '../machine/machine';
@@ -49,6 +50,7 @@ export function navMenuItems(): MenuItem[] {
     new MenuItem("Calculator", () => openCalculator()),
     new MenuItem("Status", () => new StatusDialog(), false, available),
     new MenuItem("Pins", () => new PinsDialog(), false, available),
+    new MenuItem("Flight Log", () => new FlightLogDialog()),
     new MenuItem("Files", () => new FSDialog(FSType.Local), true, available),
     new MenuItem("Homing", homeAll, true, available),
     new MenuItem("Restart", restart, true, available),

@@ -9,6 +9,7 @@ import { messages } from '../messages/messages';
 import { restartChannel, startupChannel } from '../events/eventbus';
 import { ConnectionMonitoring, preferences } from '../config/preferences';
 import { reporting } from './reporting';
+import { flightRecorder } from '../machine/flightRecorder';
 
 // The WebSocket to the controller: connects (and reconnects, from a watchdog), and dispatches the
 // messages it receives. It drives {connectionStatus} (connection.ts): while the socket is not open the
@@ -182,12 +183,19 @@ function processControllerMessage(msg: string) {
     displayMsg = ""
   } else if (msg.startsWith('ok')) {
     processCommandCompletion(true);
+  } else if (msg.startsWith('[G54:') || msg.startsWith('[G92:') || msg.startsWith('[TLO:')) {
+    flightRecorder.processParamLine(msg);
   } else if (msg.startsWith('[PRB:')) {
     probe.processProbeResult(msg);
+    flightRecorder.recordProbe(msg);
   } else if (msg.startsWith('[MSG:')) {
+    if (/file job error|reset to continue/i.test(msg)) {
+      flightRecorder.recordControllerMessage(msg);
+    }
     processMessage(msg);
     return;
   } else if (msg.startsWith('error:')) {
+    flightRecorder.recordError(msg);
     processCommandError(msg);
     if (probe.isCurrentlyProbing()) {
       probe.cancel(msg);
@@ -199,6 +207,7 @@ function processControllerMessage(msg: string) {
       probe.cancel(msg);
     }
     if (msg.startsWith('ALARM:')) {
+      flightRecorder.recordAlarm(msg);
       // HardLimit (1), SoftLimit (2), and HardStop/E-Stop (13) enter State::Critical in FluidNC.
       const code = parseInt(msg.substring(6));
       if (code == 1 || code == 2 || code == 13) {
@@ -207,9 +216,11 @@ function processControllerMessage(msg: string) {
       messages.error(msg);
       return;
     }
+    flightRecorder.recordControllerMessage(msg);
   } else if (msg.startsWith('$')) {
     processSettingRead(msg);
   } else if (msg.startsWith('Grbl ')) {
+    flightRecorder.recordReset(msg);
     dropPendingCommands("Reset");  // the controller flushed its input: queued lines get no reply
     processReset();
     onControllerReset();

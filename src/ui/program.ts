@@ -6,7 +6,7 @@ import {display} from '../toolpath/display';
 import type {StockBox} from '../toolpath/stockBox';
 import {jobBar} from '../toolpath/jobBar';
 import {currentState, pauseGCode, requestModes, resumeGCode, reset, runningOrHeld, unlock, wposToXYZ} from '../machine/machine';
-import {CANCEL_JOG_CMD, sendCommand, sendCommandAndGetStatus, serverUrl} from '../http/http';
+import {CANCEL_JOG_CMD, GET_GCODE_PARAMS_CMD, sendCommand, sendCommandAndGetStatus, serverUrl} from '../http/http';
 import {btnIcon, button} from './button';
 import {stateColors} from './stateColors';
 import {EventHandler} from '../common/common';
@@ -18,6 +18,7 @@ import {
   formatSignedOffset, isProbeTool, mismatchedProgramTools, programProbeSpindleBlockReason, unmeasuredProgramTools,
 } from '../machine/tools';
 import {clearWorkZeroProbed, missingProbedWorkZeroAxes} from '../machine/workZeroProbe';
+import {flightRecorder, setFlightProgramSource} from '../machine/flightRecorder';
 import {messages} from '../messages/messages';
 import {css, cssClass, floatingButtonClass} from './commonStyles';
 import {setJoggingAllowed} from '../machine/jogPanel';
@@ -227,6 +228,9 @@ const runGCode = () => {
   }
   const path = gCodeFile.path;
   const startSdRun = (sdPath: string) => {
+    flightRecorder.recordRunStart(sdPath);
+    // Capture live G54 and TLO ($#) right before starting the SD job ([R41], [R301]).
+    sendCommand(GET_GCODE_PARAMS_CMD).catch(() => {});
     sendCommandAndGetStatus('$sd/run=' + sdPath).then(() => clearWorkZeroProbed(), () => {});
   };
   const run = () => {
@@ -353,6 +357,7 @@ const fileNameClass = cssClass("fileName", css`
 
 /** Registers the run buttons' event listeners. Called once, by main.ts at startup. */
 export function initProgram() {
+  setFlightProgramSource(() => gCodeFile?.content ? {path: gCodeFile.path, content: gCodeFile.content} : undefined);
   statusReportChannel.register(e => {
     if (e.nameChanged()) {
       updateRunButtons();

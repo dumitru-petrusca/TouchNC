@@ -43,9 +43,11 @@
   - [E14] ([R40]): selecting `/big.nc` (1,200,000 bytes) → `#filename` shows
     `/big.nc (too large to show)`, 3D preview clears, and `Run` still sends `$sd/run=/big.nc`.
 - [R41] When [U25] is active and {machineState} is `Idle` with a {loadedProgram}, tapping [U15]
-  (`Run`) checks [R42] and then sends `$sd/run=<path>` ([C1]).
-  Timing: queued command (+ `?`).
-  Order: pre-run guards [R42] complete before `$sd/run=` is sent.
+  (`Run`) checks [R42], records the run start in the flight recorder ([R301]), queues `$#`
+  (`GET_GCODE_PARAMS_CMD`) to snapshot active `G54` and `TLO`, and then sends `$sd/run=<path>`
+  ([C1]).
+  Timing: queued `$#` followed by queued `$sd/run=<path>` (+ `?`).
+  Order: pre-run guards [R42] complete before `$#` and `$sd/run=` are sent.
   Overlap: disabled once {machineState} leaves `Idle`.
   Failure: blocked by [R42] or controller `error:` logged to {messagesLog}.
 - [R42] Pre-run safety guards before sending `$sd/run=`:
@@ -101,7 +103,7 @@
   `body.programRunning`, blurs focus inside `data-unsafe-while-running` containers, disables
   keyboard jogging, and blocks pointer, keyboard, focus and change events inside unsafe containers
   at the document capture phase ([I1]). Sidebar tabs, `Menu` (`Stop program`, `Calculator`,
-  `Status`, `Pins`), `#units` (display-only while locked, [R20]), `#active-state`, `#coolant`,
+  `Status`, `Pins`, `Flight Log`), `#units` (display-only while locked, [R20]), `#active-state`, `#coolant`,
   `#btn-start`, `#fullscreen`, 3D viewer, and overrides stay enabled. When {machineState}
   transitions `Run -> Hold` (e.g. an `M6`/`M0` tool change pause) or `Run`/`Hold -> Idle`, TouchNC
   sends `$G` ([C1]) so the active tool (`T<n>`) and modal state stay in sync with the controller.

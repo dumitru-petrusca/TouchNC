@@ -9,6 +9,7 @@ import {
   sendCommandAndGetStatus,
   sendHttpRequest,
   serverUrl,
+  setCommandObserver,
   setPageId,
   setServerUrl,
   writeFile,
@@ -161,6 +162,25 @@ describe('command queue', () => {
     expect(sentCommands()).toEqual(['A', 'C']);
     await answer();
     await c;
+  });
+
+  test('[R301] setCommandObserver observes outbound commands and observer errors never disrupt sends', async () => {
+    const observed: string[] = [];
+    setCommandObserver(cmd => {
+      observed.push(cmd);
+      if (cmd == 'BOOM') throw new Error('observer failure');
+    });
+    try {
+      const a = sendCommand('BOOM');
+      const b = sendCommand('!');
+      await answer();
+      await answer();
+      await Promise.all([a, b]);
+      expect(observed).toEqual(['BOOM', '!']);
+      expect(sentCommands()).toEqual(['BOOM', '!']);
+    } finally {
+      setCommandObserver(undefined);
+    }
   });
 });
 
