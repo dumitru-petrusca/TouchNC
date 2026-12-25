@@ -111,6 +111,9 @@ describe('Deviation verdicts (camDeviation.ts)', () => {
       verdict: 'pass', note: '5.20 mm left for op 3 (Woodruff slots)',
       leftover: {robustMaxMm: 0.204, maxMm: 10.2, leftForLater: [{id: 5, robustMaxMm: 5.2}]},
     });
+    // numbered within the setup: an op of another setup before them does not count ([R108])
+    const [d2] = buildDeviations(ops, [ok, {...ok, id: 5}], gouge(), report, [op({id: 9, name: 'Facing', type: 'face', setup: 'Setup 2'}), ...ops]);
+    expect(d2.note).toBe('5.20 mm left for op 2 (Woodruff slots)');
   });
 
   test('[E111] [R129] residual a later op leaves after cutting into an earlier op\'s faces keeps the earlier op passing and counts against the later op', () => {

@@ -57,8 +57,9 @@
   status; [R225])
 - [M45] `"<file> changed on disk; CAM plan saved to <name>"` (warning log; [R243])
 - [M46] `"<file>: CAM plan file is unreadable; ignored."` (warning log; [R242])
-- [M47] `"Op <n> \"<name>\": <face|edge|entry face> #<id> not found in the updated model"` for an
-  operation and
+- [M47] `"[<setup> · ]Op <n> \"<name>\": <face|edge|entry face> #<id> not found in the updated model"`
+  for an operation (`<n>` its number within its setup, [R108]; the `<setup> · ` prefix only when the
+  plan has more than one setup) and
   `"<setup>: <up face|origin face|origin edge|clamp face> #<id> not found in the updated model"` for
   a setup. (warning log, operation `Review` row and setup editor; [R246])
 - [M48] `"Model changed: <n> references re-matched, <k> need review"` (`1 reference`,

@@ -576,11 +576,20 @@ function needModel(env: PlanEnvironment) {
   if (!env.model) throw new Error('No STEP model is loaded: open one before planning.');
 }
 
-function position(v: unknown, length: number): number {
-  const p = num(v, 'position', 1, length + 1);
-  if (p == undefined) return length;
-  if (!Number.isInteger(p)) throw new Error('position must be an integer.');
-  return p - 1;
+/**
+ * The 1-based number of an operation within its setup ([R108]): plan order filtered to the op's
+ * setup, restarting at 1 on every setup. `undefined` when the id is not in `ops`.
+ */
+export function setupOpNumber(ops: readonly PlanOperation[], id: number): number | undefined {
+  const op = ops.find(o => o.id == id);
+  if (!op) return undefined;
+  return ops.filter(o => o.setup == op.setup).findIndex(o => o.id == id) + 1;
+}
+
+/** The setup a plan edit works in ([R107]): the call's `setup`, else the active one, else the first. */
+function editSetupName(plan: MachiningPlan, args: Record<string, unknown>, activeSetupName?: string): string {
+  const named = typeof args.setup == 'string' && args.setup.trim() ? args.setup.trim() : undefined;
+  return named ?? (activeSetupName && plan.setups.some(s => s.name == activeSetupName) ? activeSetupName : plan.setups[0]?.name ?? '');
 }
 
 function find(plan: MachiningPlan, id: unknown): number {
@@ -644,8 +653,14 @@ export function addOperation(plan: MachiningPlan, args: Record<string, unknown>,
     needModel(env);
     if (plan.operations.length >= MAX_OPERATIONS) throw new Error(`A plan has at most ${MAX_OPERATIONS} operations.`);
     const setups = plan.setups.length > 0 ? plan.setups : [defaultSetup()];
-    const at = position(args.position, plan.operations.length);
     const op = buildOperation(args, env, plan.nextId, setups, undefined, plan.material);
+    // the position is within the op's setup ([R107]); the global plan order is kept internally
+    const same = plan.operations.filter(o => o.setup == op.setup);
+    const p = num(args.position, 'position', 1, same.length + 1);
+    if (p != undefined && !Number.isInteger(p)) throw new Error('position must be an integer.');
+    // no position: the end of the plan (also the end of its setup)
+    const at = p == undefined || same.length == 0 ? plan.operations.length
+        : p <= same.length ? plan.operations.indexOf(same[p - 1]) : plan.operations.indexOf(same[same.length - 1]) + 1;
     const operations = [...plan.operations];
     operations.splice(at, 0, op);
     return {ok: true, plan: {...plan, setups, operations, nextId: plan.nextId + 1}, operation: op};
@@ -702,14 +717,24 @@ export function removeOperation(plan: MachiningPlan, args: Record<string, unknow
   });
 }
 
+/** Moves an operation to a 1-based position within its own setup ([R107]); never across setups. */
 export function moveOperation(plan: MachiningPlan, args: Record<string, unknown>): PlanResult {
   return guard(() => {
     const i = find(plan, args.id);
-    const operations = [...plan.operations];
-    const [op] = operations.splice(i, 1);
-    const p = num(args.position, 'position', 1, plan.operations.length);
+    const op = plan.operations[i];
+    const named = typeof args.setup == 'string' && args.setup.trim() ? args.setup.trim() : undefined;
+    if (named != undefined && named != op.setup) {
+      throw new Error(`Operation id ${op.id} is in ${op.setup}, not ${named}: move_operation moves within its setup (use update_operation setup to change it).`);
+    }
+    const count = plan.operations.filter(o => o.setup == op.setup).length;
+    const p = num(args.position, 'position', 1, count);
     if (p == undefined || !Number.isInteger(p)) throw new Error('position must be an integer.');
-    operations.splice(p - 1, 0, op);
+    const operations = [...plan.operations];
+    operations.splice(i, 1);
+    const rest = operations.filter(o => o.setup == op.setup);
+    const at = rest.length == 0 ? i
+        : p <= rest.length ? operations.indexOf(rest[p - 1]) : operations.indexOf(rest[rest.length - 1]) + 1;
+    operations.splice(at, 0, op);
     return {ok: true, plan: {...plan, operations}, operation: op};
   });
 }
@@ -1157,8 +1182,15 @@ export function setupsForAgent(plan: MachiningPlan, model: StepModel | undefined
 }
 
 /** The plan as the agent sees it (get_plan and every plan edit's result). */
-export function planForAgent(plan: MachiningPlan, model?: StepModel) {
+export function planForAgent(plan: MachiningPlan, model?: StepModel, activeSetupName?: string) {
+  const activeSetup = editSetupName(plan, {}, activeSetupName) || null;
+  // grouped by setup, numbered within each setup ([R107], [R108])
+  const setupOrder = [...plan.setups.map(s => s.name), ...plan.operations.map(o => o.setup)]
+      .filter((s, k, all) => all.indexOf(s) == k);
+  const operations = setupOrder.flatMap(name => plan.operations.filter(o => o.setup == name)
+      .map((op, k) => ({position: k + 1, ...op})));
   return {
+    activeSetup,
     name: plan.name || null,
     material: plan.material ?? null,
     stockNote: plan.stockNote ?? null,
@@ -1177,7 +1209,7 @@ export function planForAgent(plan: MachiningPlan, model?: StepModel) {
       ...(s.unresolvedRefs?.length ? {unresolvedRefs: s.unresolvedRefs} : {}),
     })),
     operationCount: plan.operations.length,
-    operations: plan.operations.map((op, i) => ({position: i + 1, ...op})),
+    operations,
     toolsRequired: requiredTools(plan).map(t => ({
       ...(t.modelNumber != undefined ? {modelToolNumber: t.modelNumber} : {}),
       toolNumber: t.number ?? null,

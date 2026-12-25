@@ -759,6 +759,46 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(document.getElementById('cam-sub-tabs')!.outerHTML).not.toMatch(/G5[4-9]/);
   });
 
+  test('[E289] [R108] op cards are numbered within their setup, restarting on every setup tab', async () => {
+    (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
+    setStepParserForTests(async () => roundedOcctResult);
+    mountCam();
+    const fileInput = document.getElementById('step-file-input') as HTMLInputElement;
+    const file = new File([ROUNDED_BYTES], 'rounded-cube.step');
+    Object.defineProperty(file, 'arrayBuffer', {value: async () => ROUNDED_BYTES.buffer.slice(0)});
+    Object.defineProperty(fileInput, 'files', {value: [file], configurable: true});
+    fileInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 3; i++) await flush();
+    const savedFetch = globalThis.fetch;
+    let n = 0;
+    const steps = [
+      {type: 'function_call', id: 's2', name: 'set_setup', arguments: {name: 'Setup 2', upAxis: '-Z'}},
+      {type: 'function_call', id: 'p1', name: 'set_plan', arguments: {name: 'Two sides', operations: [
+        {type: 'face', name: 'Facing', setup: 'Setup 1', faceIds: [6], toolDescription: '6mm flat 3FL'},
+        {type: 'pocket', name: 'Pocket', setup: 'Setup 1', faceIds: [6], toolDescription: '6mm flat 3FL'},
+        {type: 'drill', name: 'Drill', setup: 'Setup 2', toolDescription: '5mm drill'},
+      ]}},
+    ];
+    globalThis.fetch = jest.fn(async (): Promise<any> => {
+      n++;
+      const out = n == 1 ? steps : [{type: 'model_output', content: [{type: 'text', text: 'Done.'}]}];
+      return {ok: true, status: 200, json: async () => ({id: `n${n}`, steps: out})};
+    }) as any;
+    try {
+      (document.getElementById('cam-chat-input') as HTMLTextAreaElement).value = 'Plan';
+      (document.getElementById('cam-chat-send') as HTMLButtonElement).click();
+      for (let i = 0; i < 8; i++) await flush();
+    } finally {
+      globalThis.fetch = savedFetch;
+    }
+    const nums = () => opCards().map(c => c.firstElementChild!.firstElementChild!.textContent);
+    (document.getElementById('cam-tab-setup-1') as HTMLButtonElement).click();
+    expect(nums()).toEqual(['1', '2']);
+    (document.getElementById('cam-tab-setup-2') as HTMLButtonElement).click();
+    expect(opCards().map(c => c.textContent)).toEqual([expect.stringContaining('Drill')]);
+    expect(nums()).toEqual(['1']);
+  });
+
   test('[E142] [R192] [R204] [R193] [R194] [U86] [U66] a tab per setup then Inspect; agent setups add and remove tabs; the header expands; the dock is on every tab; each tab draws its work frame', async () => {
     (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
     setStepParserForTests(async () => roundedOcctResult);
@@ -1450,7 +1490,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     }
   });
 
-  test('[E120] [R205] [R116] [R192] [R193] Generate G-code generates only the selected setup tab, suffixing the file name with the setup', async () => {
+  test('[E120] [R205] [R116] [R192] [R193] [R108] Generate G-code generates only the selected setup tab, suffixing the file name with the setup', async () => {
     (preferences.geminiApiKey as jest.Mock).mockReturnValue('AIzaLiveKey');
     for (let n = 1; n <= 15; n++) tools[n].name = n == 1 ? '3mm flat 2FL' : n == 2 ? '2mm flat 2FL' : '--';
     setStepParserForTests(async () => roundedOcctResult);
@@ -1504,7 +1544,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect(opCards().map(c => c.querySelector('.camPlanOpName')!.textContent)).toEqual(['Top contour']);
       // Select the Setup 2 tab: Generate (in its header) now targets it
       (document.getElementById('cam-tab-setup-2') as HTMLButtonElement).click();
-      expect(opCards().map(c => c.textContent!.slice(0, 12))).toEqual(['2Flip pocket']);
+      expect(opCards().map(c => c.textContent!.slice(0, 12))).toEqual(['1Flip pocket']);  // numbered within Setup 2 ([R108])
       const genBtn = document.getElementById('cam-plan-generate') as HTMLButtonElement;
       expect(genBtn.closest('#cam-setup-header')).not.toBeNull();
       expect(genBtn.textContent).toBe('Post');

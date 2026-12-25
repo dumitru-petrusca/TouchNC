@@ -1,5 +1,5 @@
 import type {CamGenerateOpResult, CamGougeLocation, CamGougeReport} from './camGenerator';
-import {PlanOperation, SUPPORTED_GENERATE_TYPES} from './machiningPlan';
+import {PlanOperation, setupOpNumber, SUPPORTED_GENERATE_TYPES} from './machiningPlan';
 
 /**
  * Per-operation deviation analysis ("stock vs model" compare, [R126]): combines the gouge
@@ -240,7 +240,7 @@ export function deviationVerdict(
   return {...base, verdict: 'pass', ...extra};
 }
 
-/** Deviation of every operation simulated together ([R126]); `planOps` numbers "op N" by plan position. */
+/** Deviation of every operation simulated together ([R126]); `planOps` numbers "op N" within each op's setup ([R108]). */
 export function buildDeviations(
     ops: PlanOperation[],
     opResults: CamGenerateOpResult[] | undefined,
@@ -248,10 +248,7 @@ export function buildDeviations(
     leftover: CamLeftoverReport | undefined,
     planOps: PlanOperation[] = ops,
 ): OpDeviation[] {
-  const positionOf = (id: number) => {
-    const i = planOps.findIndex(o => o.id == id);
-    return i >= 0 ? i + 1 : undefined;
-  };
+  const positionOf = (id: number) => setupOpNumber(planOps, id);
   return ops.map(op => deviationVerdict(op, opResults?.find(r => r.id == op.id), gouge, leftover, positionOf));
 }
 

@@ -244,7 +244,7 @@
   within tolerance, or else to the last one that removes more than the tolerance there. It is
   reported as `leftForLater` (operation id, name, share of samples, robust and raw max, and for
   material still over tolerance afterwards `residualPercent` / `residualMaxMm`) with the note
-  `<mm> mm left for op <N> (<name>)[, <mm> mm still left after it]` (N = plan position), and does
+  `<mm> mm left for op <N> (<name>)[, <mm> mm still left after it]` (N = the op number within the setup, [R108]), and does
   not count against this operation: its statistics and verdict use only the samples it owns, so an
   operation that cannot reach material a later operation cuts is not blamed for what that operation
   leaves. That residual instead counts against the later operation: when it exceeds the tolerance

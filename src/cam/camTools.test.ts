@@ -370,6 +370,41 @@ describe('CAM tool-table tools (camTools.ts)', () => {
 });
 
 describe('CAM plan tools (camTools.ts)', () => {
+  test('[E290] [R303] [R107] the agent sees per-setup op numbers of the selected setup; add/move positions stay within the op\'s setup', () => {
+    setTable({1: 'Reference endmill', 2: '3mm drill'});
+    const {ctx} = makeCtx(roundedModel);
+    expect(executeCamTool('set_setup', {name: 'Setup 2', upAxis: '-Z'}, ctx).isError).toBeFalsy();
+    expect(executeCamTool('set_plan', {name: 'Two sides', operations: [
+      {type: 'face', name: 'Face', setup: 'Setup 1', faceIds: [6], toolNumber: 1},
+      {type: 'pocket', name: 'Pocket', setup: 'Setup 1', faceIds: [6], toolNumber: 1},
+      {type: 'drill', name: 'Drill', setup: 'Setup 2', toolNumber: 2},
+      {type: 'chamfer', name: 'Chamfer', setup: 'Setup 2', edgeIds: [5], toolNumber: 2},
+    ]}, ctx).isError).toBeFalsy();
+    ctx.activeSetupName = 'Setup 2';
+    const plan = executeCamTool('get_plan', {}, ctx).data as any;
+    expect(plan.activeSetup).toBe('Setup 2');
+    expect(plan.operations.map((o: any) => [o.setup, o.position, o.id])).toEqual([
+      ['Setup 1', 1, 1], ['Setup 1', 2, 2], ['Setup 2', 1, 3], ['Setup 2', 2, 4],
+    ]);
+    expect(buildCamContextSummary(ctx)).toContain('4 operation(s), 2 in the selected setup Setup 2 (op numbers are per setup)');
+
+    const mv = executeCamTool('move_operation', {id: 4, position: 1}, ctx);
+    expect(mv.isError).toBeFalsy();
+    expect(ctx.plan.operations.map(o => o.name)).toEqual(['Face', 'Pocket', 'Chamfer', 'Drill']);
+    expect((mv.data.plan as any).activeSetup).toBe('Setup 2');
+    expect(executeCamTool('move_operation', {id: 4, position: 3}, ctx).isError).toBe(true);
+    expect(executeCamTool('move_operation', {id: 4, position: 1, setup: 'Setup 1'}, ctx).isError).toBe(true);
+    const add = executeCamTool('add_operation', {type: 'drill', name: 'Spot', setup: 'Setup 2', toolNumber: 2, position: 1}, ctx);
+    expect(add.isError).toBeFalsy();
+    expect(ctx.plan.operations.map(o => o.name)).toEqual(['Face', 'Pocket', 'Spot', 'Chamfer', 'Drill']);
+
+    const decl = (n: string) => CAM_TOOL_DECLARATIONS.find(d => d.name == n)!.description;
+    expect(decl('move_operation')).toContain('within its own setup');
+    expect(decl('add_operation')).toContain('within its setup');
+    expect(decl('get_plan')).toContain('op 2 of the selected setup');
+    expect(CAM_SYSTEM_PROMPT).toContain('they mean op 2 of the selected setup');
+  });
+
   test('[E44] [R107] set_plan / add / update / move / remove through executeCamTool commit the plan', () => {
     setTable({1: 'Reference endmill'});
     const {ctx} = makeCtx(roundedModel);
