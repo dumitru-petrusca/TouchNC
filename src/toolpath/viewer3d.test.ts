@@ -897,18 +897,21 @@ describe('[R281] Viewer3D workholding fixture', () => {
     v.setModel(model(KURT + RECT));
     const fixture = scene.getObjectByName('program-fixture')!;
     expect(fixture).toBeDefined();
-    expect(named(fixture, 'cam-setup-jaw')).toHaveLength(2);
-    expect(named(fixture, 'cam-setup-vise-housing')).toHaveLength(2);
-    expect(named(fixture, 'cam-setup-vise-bed')).toHaveLength(1);
+    expect(named(fixture, 'cam-setup-vise-jaw-plate')).toHaveLength(2);
+    expect(named(fixture, 'cam-setup-vise-jaw')).toHaveLength(2);
+    expect(named(fixture, 'cam-setup-vise-body')).toHaveLength(1);
+    expect(named(fixture, 'cam-setup-vise-window')).toHaveLength(2);
+    expect(named(fixture, 'cam-setup-vise-base')).toHaveLength(1);
+    expect(named(fixture, 'cam-setup-vise-screw')).toHaveLength(4);
     expect(named(fixture, 'cam-setup-vise-parallel')).toHaveLength(2);
     // the -Y jaw plate: 15.88 thick out from Y-15, 101.6 wide around X0, up to the jaw top Z-10
-    const plate = new THREE.Box3().setFromObject(named(fixture, 'cam-setup-jaw')[0]);
+    const plate = new THREE.Box3().setFromObject(named(fixture, 'cam-setup-vise-jaw-plate')[0]);
     expect(plate.min.y).toBeCloseTo(-15 - 15.88, 3);
     expect(plate.max.y).toBeCloseTo(-15, 3);
     expect(plate.min.x).toBeCloseTo(-50.8, 3);
     expect(plate.max.x).toBeCloseTo(50.8, 3);
     expect(plate.max.z).toBeCloseTo(-10, 3);
-    expect((named(fixture, 'cam-setup-jaw')[0] as THREE.Mesh).material).toMatchObject({transparent: true, depthWrite: false});
+    expect((named(fixture, 'cam-setup-vise-jaw-plate')[0] as THREE.Mesh).material).toMatchObject({transparent: true, depthWrite: false});
     // not part of the framing
     expect(inner(v).sceneBox().equals(framed)).toBe(true);
 
@@ -923,7 +926,7 @@ describe('[R281] Viewer3D workholding fixture', () => {
     expect(fixture.visible).toBe(true);
 
     // a program without a fixture draws none, and the old meshes are freed
-    const dispose = jest.spyOn((named(fixture, 'cam-setup-jaw')[0] as THREE.Mesh).geometry, 'dispose');
+    const dispose = jest.spyOn((named(fixture, 'cam-setup-vise-jaw-plate')[0] as THREE.Mesh).geometry, 'dispose');
     v.setModel(model(RECT));
     expect(scene.getObjectByName('program-fixture')).toBeUndefined();
     expect(dispose).toHaveBeenCalled();
@@ -933,18 +936,18 @@ describe('[R281] Viewer3D workholding fixture', () => {
     const v = new Viewer3D(container());
     v.setModel(model(KURT + RECT));
     const fixture = inner(v).scene.getObjectByName('program-fixture') as THREE.Object3D;
-    const jaw = named(fixture, 'cam-setup-jaw')[0];
-    expect(fill(jaw)).toBe(0x64748b);
-    expect(edgesOf(fixture).map(fill)).toContain(0x334155);
+    const jaw = named(fixture, 'cam-setup-vise-jaw-plate')[0];
+    expect(fill(jaw)).toBe(0xa3afbb);
+    expect(edgesOf(fixture).map(fill)).toContain(0x475569);
     document.documentElement.dataset.theme = 'dark';
     themeChannel.sendEvent('Dark');
-    expect(fill(jaw)).toBe(0x94a3b8);
-    expect(edgesOf(fixture).map(fill)).toContain(0xcbd5e1);
-    expect(edgesOf(fixture).map(fill)).not.toContain(0x334155);
+    expect(fill(jaw)).toBe(0xe2e8f0);
+    expect(edgesOf(fixture).map(fill)).toContain(0xf8fafc);
+    expect(edgesOf(fixture).map(fill)).not.toContain(0x475569);
     // a fixture built while dark starts dark
     v.setModel(model(KURT + RECT));
     const again = inner(v).scene.getObjectByName('program-fixture') as THREE.Object3D;
-    expect(fill(named(again, 'cam-setup-jaw')[0])).toBe(0x94a3b8);
+    expect(fill(named(again, 'cam-setup-vise-jaw-plate')[0])).toBe(0xe2e8f0);
   });
 
   test('[E244] [R281] a chuck: hollow body below the stock bottom and stepped radial jaws', () => {

@@ -264,28 +264,29 @@ describe('StepViewer3D (stepViewer3d.ts)', () => {
     const scene = (viewer as any).scene;
     const kurtGroup = scene.getObjectByName('cam-setup-jaws');
     expect(kurtGroup).toBeDefined();
-    expect(kurtGroup.children.filter((c: any) => c.name == 'cam-setup-jaw')).toHaveLength(2);
-    expect(kurtGroup.children.filter((c: any) => c.name == 'cam-setup-vise-housing')).toHaveLength(2);
-    expect(kurtGroup.children.filter((c: any) => c.name == 'cam-setup-vise-bed')).toHaveLength(1);
+    expect(kurtGroup.children.filter((c: any) => c.name == 'cam-setup-vise-jaw-plate')).toHaveLength(2);
+    expect(kurtGroup.children.filter((c: any) => c.name == 'cam-setup-vise-jaw')).toHaveLength(2);
+    expect(kurtGroup.children.filter((c: any) => c.name == 'cam-setup-vise-body')).toHaveLength(1);
+    expect(kurtGroup.children.filter((c: any) => c.name == 'cam-setup-vise-base')).toHaveLength(1);
     expect(kurtGroup.children.filter((c: any) => c.name == 'cam-setup-vise-parallel')).toHaveLength(2);
     expect((viewer as any).sceneBox().equals(boxBefore)).toBe(true);
 
     // the same theme-aware look as the Program tab's fixture ([R281]): lighter in the dark theme
-    const plate = kurtGroup.children.find((c: any) => c.name == 'cam-setup-jaw');
-    expect(plate.material.color.getHex()).toBe(0x64748b);
+    const plate = kurtGroup.children.find((c: any) => c.name == 'cam-setup-vise-jaw-plate');
+    expect(plate.material.color.getHex()).toBe(0xa3afbb);
     document.documentElement.dataset.theme = 'dark';
     require('../events/eventbus').themeChannel.sendEvent('Dark');
-    expect(plate.material.color.getHex()).toBe(0x94a3b8);
+    expect(plate.material.color.getHex()).toBe(0xe2e8f0);
     delete document.documentElement.dataset.theme;
     require('../events/eventbus').themeChannel.sendEvent('Light');
-    expect(plate.material.color.getHex()).toBe(0x64748b);
+    expect(plate.material.color.getHex()).toBe(0xa3afbb);
 
     // Kurt 4" vise shifted laterally by jawOffsetMm = 20 -> 3D jaw mesh shifts by -20 along +X
     const shiftedKurt = {...defaultSetup(), holding: {kind: 'vise', preset: 'kurt-4', clampFaces: ['stock:-Y', 'stock:+Y'], jawHeightMm: 5, jawOffsetMm: 20}};
     const evShifted = evaluateSetup(shiftedKurt, model, defaultStock());
     viewer.setSetupOverlay(evShifted, undefined, jawBoxesModel(shiftedKurt, model, evShifted), fixtureGeometryModel(shiftedKurt, model, evShifted));
     const shiftedGroup = scene.getObjectByName('cam-setup-jaws');
-    const shiftedJaw = shiftedGroup.children.find((c: any) => c.name == 'cam-setup-jaw');
+    const shiftedJaw = shiftedGroup.children.find((c: any) => c.name == 'cam-setup-vise-jaw-plate');
     const shiftedPos = shiftedJaw.geometry.getAttribute('position');
     let minX = Infinity, maxX = -Infinity;
     for (let i = 0; i < shiftedPos.count; i++) {

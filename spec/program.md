@@ -298,16 +298,17 @@
   silver housing, tapered stainless stylus, ruby-red spherical ball tip sized to `diameterMm`)
   fitted below any holder. Without a holder, the existing single-mesh cutter/shank rendering is
   unchanged for non-probe tools.
-- [R281] [U30] draws the {GCodeModel}'s fixture ([R280]) as the CAM viewport draws it ([R191]): Kurt
-  jaw plates, housings, bed and parallels, custom jaw blocks, or the hollow chuck body under stepped
+- [R281] [U30] draws the {GCodeModel}'s fixture ([R280]) as the CAM viewport draws it ([R191]): the
+  Kurt-style vise (jaw plates with cap screws, jaw bodies, swooped cast-iron body with side windows,
+  slotted base flange) and parallels, custom jaw blocks, or the hollow chuck body under stepped
   radial jaws, translucent with edges in the light or dark theme's colours. It shows in the static
   preview, dry-run playback ([R156]) and live run ([R157]), shows and hides with the stock ([U34]),
   and leaves the camera framing to the toolpaths and stock ([R52]). A program without one shows
   none.
   - [E244] ([R281], [R280]): the program of [E242] → `program-fixture` with 2 jaw plates (the `−Y`
-    one from `Y-30.88` to `Y-15`, `X-50.8` to `X50.8`, top `Z-10`), 2 housings, a bed and 2
-    parallels, framing unchanged; turning [U34] off hides it; the dark theme turns the plate fill
-    `#64748b` into `#94a3b8`; a 3-jaw `Ø100` chuck draws its body below `Z-20`; a program without
+    one from `Y-30.88` to `Y-15`, `X-50.8` to `X50.8`, top `Z-10`), 4 cap screws, 2 jaw bodies, a body,
+    2 side windows, a base and 2 parallels, framing unchanged; turning [U34] off hides it; the dark
+    theme turns the plate fill `#a3afbb` into `#e2e8f0`; a 3-jaw `Ø100` chuck draws its body below `Z-20`; a program without
     `(FIXTURE …)` shows none.
 - [R57] Otherwise: invalid or non-positive numbers entered in [U35] are ignored and do not corrupt
   the stock mesh.

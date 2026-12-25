@@ -635,9 +635,14 @@
     holding ([R192]); [U63] keeps the active setup's work frame while [U90] is open (not model
     coordinates) and draws the fixture live in the setup view and while [U90] is open (not under
     `Inspect` or the Stock dialog) inside `cam-setup-jaws` without expanding camera framing: custom
-    vises as two translucent grey jaw blocks, Kurt 4"/6" vises with steel jaw plates, Kurt blue-grey
-    housings, vise bed and parallel bars when `jawHeightMm` is below the plate height (all shifted
-    by `−jawOffsetMm` along the jaw tangent to match the keep-out), and chucks as a metallic-grey
+    vises as two translucent grey jaw blocks, Kurt 4"/6" vises in Kurt D688 style — bright
+    ground-steel jaw plates (exactly the jaw boxes, clamping faces on the clamped faces) each with 2
+    recessed socket-head cap screws, dark jaw bodies behind them, a dark cast-iron body with a flat
+    top under the plates running on past the jaw body at its longer free end (the screw end) before
+    swooping down toward the base, and a recessed stadium window low on each long side, standing on a wider base flange with
+    rounded ends and a hold-down slot in each side ear (no back plate or way cover), and parallel
+    bars when `jawHeightMm` is below the plate height (all shifted by `−jawOffsetMm` along the jaw
+    tangent to match the keep-out; the drawing alone, not the keep-out), and chucks as a metallic-grey
     hollow chuck body below the stock bottom with 3 or 4 radial stepped jaws, in theme-aware colours
     shared with the Program tab ([R281]). The plan stores the holding with its setup ([R120]).
   - [E145] ([R191], [R192], [U63], [U90]): on `rounded-cube.step` the agent's
@@ -654,6 +659,12 @@
     setup's holding, saves and round-trips through storage, draws the Kurt vise (jaw plates,
     housings, bed, parallels) or hollow chuck body with 3/4 radial jaws live in [U63], and rejects
     toolpaths or tool holders entering the chuck jaws or chuck body with [M57] / [M58].
+  - [E294] ([R191], [R281]): a Kurt 6" vise gripping the `±Y` sides of a `50 mm` wide stock (bottom
+    `Z-20`, jaws `10 mm`) draws 2 `cam-setup-vise-jaw-plate` meshes with clamping faces at `Y∓25`,
+    each with 2 `cam-setup-vise-screw` heads recessed inside it, 2 `cam-setup-vise-jaw` bodies, a
+    `cam-setup-vise-body` from `Z-98` (with its `cam-setup-vise-base` flange, wider than the body) up
+    to the plate bottom `Z-54.45` whose `−Y` end swoops down, 2 `cam-setup-vise-window` recesses and
+    2 parallels; plate fill `#a3afbb` and body `#33383e` turn `#e2e8f0` / `#5f6873` in the dark theme.
   - [E216] ([R191], [R207], [R208], [U90], [M29]): an `80 × 30 × 20 mm` block centered in a Kurt 4"
     vise (`±Y` jaws, width `101.6 mm`, grip `10 mm`) refuses a full-depth contour along its `+X` end
     with [M29]; shifting the part laterally with `jawOffsetMm: 35` (so the `+X` end overhangs past
