@@ -301,6 +301,11 @@ export const measureResultClass = cssClass("measureResult", css`
   text-align: left;
 `)
 
+// nothing to report yet (e.g. still touching points): no empty box
+cssClass("measureResult:empty", css`
+  display: none;
+`)
+
 export const measureKvRowClass = cssClass("measureKvRow", css`
   display: flex;
   align-items: baseline;
@@ -328,7 +333,6 @@ export const measureActionsRowClass = cssClass("measureActionsRow", css`
   grid-auto-columns: minmax(0, 1fr);
   gap: 7px;
   padding-top: 4px;
-  border-top: 1px solid var(--row-sep);
 `)
 
 export const measureZeroBtnClass = cssClass("measureZeroBtn", css`

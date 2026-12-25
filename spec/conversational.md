@@ -34,7 +34,8 @@
   the DRO does not alter earlier touches) and render a live 2D diagram showing shaded material
   walls/circles/half-planes/corners, each recorded touch as a scaled probe-tip circle tangent to the
   wall, the live green probe-tip circle tracking the machine, and an illustrative schematic before
-  any points are recorded:
+  any points are recorded (no "Touch N more points" hint text while points are still needed, no
+  empty result box, and no divider line above the action buttons):
   - `ID` (bore) / `OD` (boss): 2 points give a provisional circle assuming they are diametrically
     opposite (center = their midpoint, `~` diameter, dashed wall), enabling only `Go Center` so the
     next 2 touches can be taken 90° away from a centered position; 3 points = exact circumcircle; 4+

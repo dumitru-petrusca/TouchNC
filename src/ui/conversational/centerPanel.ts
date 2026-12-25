@@ -594,31 +594,8 @@ export class CenterPanel {
           this.kvRow('\u0394X / \u0394Y', `${dx >= 0 ? '+' : ''}${fmtCoord(dx)}   ${dy >= 0 ? '+' : ''}${fmtCoord(dy)}`),
           element('div', '', centerSubNoteClass, 'Move to P2 and tap Record Point to lock measurement.'),
         );
-      } else {
-        const remaining = res.needed - res.count;
-        const desc = res.mode == 'id'
-          ? `Touch ${remaining} more point${remaining == 1 ? '' : 's'} on the inside bore wall.`
-          : res.mode == 'od'
-          ? `Touch ${remaining} more point${remaining == 1 ? '' : 's'} around the outside boss.`
-          : res.mode == 'inside'
-          ? `Touch ${remaining} more opposing inner wall${remaining == 1 ? '' : 's'} (or 4 for XY).`
-          : res.mode == 'outside'
-          ? `Touch ${remaining} more opposing outer wall${remaining == 1 ? '' : 's'} (or 4 for XY).`
-          : res.mode == 'edge-x+'
-          ? 'Touch wall moving +X (material on right) and tap Record Point.'
-          : res.mode == 'edge-x-'
-          ? 'Touch wall moving \u2212X (material on left) and tap Record Point.'
-          : res.mode == 'edge-y+'
-          ? 'Touch wall moving +Y (material in back) and tap Record Point.'
-          : res.mode == 'edge-y-'
-          ? 'Touch wall moving \u2212Y (material in front) and tap Record Point.'
-          : isCornerMode(res.mode)
-          ? `Touch ${remaining} more wall${remaining == 1 ? '' : 's'} (1 X wall & 1 Y wall, any order).`
-          : res.mode == 'angle'
-          ? `Touch ${remaining} more point${remaining == 1 ? '' : 's'} along the edge or vise jaw.`
-          : 'Touch P1 and tap Record Point (live caliper updates as you move).';
-        rows.push(element('div', '', measureHintClass, desc));
       }
+      // otherwise the canvas and point list already show what to touch: no hint text
     } else if (res.kind == 'collinear') {
       rows.push(element('div', '', measureWarnClass, 'Points are nearly collinear — spread touches around the circle.'));
     } else if (res.kind == 'corner') {
