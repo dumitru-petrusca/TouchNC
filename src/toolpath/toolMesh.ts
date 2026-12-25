@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import {FLANGE_SPECS, FlangeSpec, formatHolderComment, HolderFinish, HolderSegment, matchFlange} from '../machine/toolHolders';
+import {
+  colletFrontDiameterMm, FLANGE_SPECS, FlangeSpec, formatHolderComment, HolderFinish, HolderSegment, holderColletSystem,
+  matchFlange,
+} from '../machine/toolHolders';
 import {resolveToolHolder, shankDiameterOf, Tool} from './gcodeModel';
 
 const PLAIN_TOOL_COLOR = 0xd400d4;
@@ -297,8 +300,8 @@ function pushFlatQuad(
   v(a0, z0); v(b1, z1); v(a1, z1);
 }
 
-/** Triangulated flat cap of `ring` at height `z` facing -Z (`flip`) or +Z. */
-function pushCap(out: { positions: number[]; normals: number[] }, ring: [number, number][], z: number, flip: boolean) {
+/** Triangulated flat cap of `ring` at height `z` facing -Z (`flip`) or +Z, with an optional round hole of radius `holeR`. */
+function pushCap(out: { positions: number[]; normals: number[] }, ring: [number, number][], z: number, flip: boolean, holeR?: number) {
   const pts = ring.filter((p, i) => {
     const q = ring[(i + ring.length - 1) % ring.length];
     return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6;
@@ -306,6 +309,11 @@ function pushCap(out: { positions: number[]; normals: number[] }, ring: [number,
   const shape = new THREE.Shape();
   pts.forEach(([x, y], idx) => (idx == 0 ? shape.moveTo(x, y) : shape.lineTo(x, y)));
   shape.closePath();
+  if (holeR && holeR > 0) {
+    const hole = new THREE.Path();
+    hole.absarc(0, 0, holeR, 0, 2 * Math.PI, true);
+    shape.holes.push(hole);
+  }
   const cap = new THREE.ShapeGeometry(shape, 1);
   const pos = cap.getAttribute('position') as THREE.BufferAttribute;
   const idx = cap.getIndex();
@@ -452,7 +460,7 @@ export function nutSlotParams(dia: number, h: number): { count: number; widthMm:
  * hook-spanner slots: parallel walls `width` apart, flat floor `depth` below the rim, open at the
  * nose face (`z0`): the `rim` (smooth rim normals, flat nose cap) and the machined slot `faces`.
  */
-function nutSlottedGeometry(r: number, count: number, width: number, depth: number, z0: number, z1: number):
+function nutSlottedGeometry(r: number, count: number, width: number, depth: number, z0: number, z1: number, holeR?: number):
     { rim: THREE.BufferGeometry; faces: THREE.BufferGeometry } {
   const hw = Math.min(width / 2, r * 0.4);
   const ye = Math.sqrt(r * r - hw * hw);
@@ -493,8 +501,93 @@ function nutSlottedGeometry(r: number, count: number, width: number, depth: numb
       pushFlatQuad(faces, pts[i], pts[j], pts[j], pts[i], z0, z1);
     }
   }
-  pushCap(out, pts, z0, true);
+  pushCap(out, pts, z0, true, holeR);
   return {rim: bufferGeometry(out), faces: bufferGeometry(faces)};
+}
+
+/** Collet seen through the front opening of an ER/TG collet nut ([R261]); all sizes in mm. */
+export interface ColletNoseParams {
+  /** Collet front diameter (DIN 6499 for ER), clamped inside the nut. */
+  frontDiameterMm: number;
+  /** Nut front opening (lip ID), slightly smaller than the collet front. */
+  lipDiameterMm: number;
+  /** 45° chamfer on the nut's front opening. */
+  chamferMm: number;
+  /** Collet front face recess behind the nut face. */
+  recessMm: number;
+  /** Radial slits visible on the collet face (render-only). */
+  slitCount: number;
+  /** Collet bore: the tool's shank diameter. */
+  boreDiameterMm: number;
+}
+
+/**
+ * The collet rendered inside the nose of an ER/TG collet-nut holder ([R261]): the holder name
+ * identifies the collet system (as in [R293]) and its nose segment is a cylindrical `nut` /
+ * `steel-nut` with spanner slots. Undefined for other holders or when the shank leaves no face.
+ */
+export function colletNoseParams(holderName: string | undefined, nose: HolderSegment | undefined, shankDiameterMm: number):
+    ColletNoseParams | undefined {
+  const front = colletFrontDiameterMm(holderName);
+  if (!front || !nose || (nose.finish != 'nut' && nose.finish != 'steel-nut')) return undefined;
+  const r = nose.bottomDiameterMm / 2, h = nose.heightMm;
+  if (Math.abs(r - nose.topDiameterMm / 2) >= 1e-4 || h < 5 || r < 4) return undefined;
+  const rIn = Math.max(0.5, r - nutSlotParams(2 * r, h).depthMm - 0.05);
+  const rc = Math.min(front / 2, rIn - 0.5);
+  const lipGap = Math.max(0.5, front * 0.05);
+  const rLip = rc - lipGap;
+  const rb = shankDiameterMm / 2;
+  if (!(rb > 0) || rLip - rb < 0.4) return undefined;
+  const c = holderColletSystem(holderName)!;
+  return {
+    frontDiameterMm: 2 * rc,
+    lipDiameterMm: 2 * rLip,
+    chamferMm: Math.min(0.8, Math.max(0.3, front * 0.025), lipGap * 0.6),
+    recessMm: Math.min(1, h * 0.15),
+    slitCount: c.system == 'TG' || c.size >= 20 ? 8 : 6,
+    boreDiameterMm: shankDiameterMm,
+  };
+}
+
+/**
+ * Collet group `holder-seg-<index>-collet` for the nut nose at `z0` ([R261]): the bright-steel
+ * front face (annulus from the bore to the front diameter, small bore chamfer) recessed
+ * `recessMm` behind the nut face, and its radial slits as thin dark grooves.
+ */
+function buildColletGroup(c: ColletNoseParams, index: number, z0: number): THREE.Group {
+  const g = new THREE.Group();
+  g.name = `holder-seg-${index}-collet`;
+  g.userData = {...c};
+  const rb = c.boreDiameterMm / 2, rc = c.frontDiameterMm / 2;
+  const zf = z0 + c.recessMm;
+  const cb = Math.min(0.4, (rc - rb) * 0.1);
+  const face = new THREE.Mesh(latheZ([
+    new THREE.Vector2(rb, zf + cb),
+    new THREE.Vector2(rb + cb, zf),
+    new THREE.Vector2(rc, zf),
+    new THREE.Vector2(rc, zf + 2),
+  ]), new THREE.MeshPhongMaterial({color: 0xc3ccd6, specular: 0xf4f8fc, shininess: 90}));
+  face.name = `holder-seg-${index}-collet-face`;
+  g.add(face);
+  // Slits: thin flat quads just in front of the face, from the bore chamfer to the front diameter
+  const hw = Math.max(0.12, c.frontDiameterMm * 0.006);
+  const zs = zf - 0.04;
+  const out = {positions: [] as number[], normals: [] as number[]};
+  for (let k = 0; k < c.slitCount; k++) {
+    const t = (k + 0.5) * 2 * Math.PI / c.slitCount;
+    const ct = Math.cos(t), st = Math.sin(t);
+    const p = (v: number, u: number) => [v * ct - u * st, v * st + u * ct, zs];
+    const a = p(rb + cb, -hw), b = p(rb + cb, hw), cc = p(rc, hw), d = p(rc, -hw);
+    // Facing -Z (toward the nose): clockwise seen from +Z
+    out.positions.push(...a, ...b, ...cc, ...a, ...cc, ...d);
+    for (let i = 0; i < 6; i++) out.normals.push(0, 0, -1);
+  }
+  const slits = new THREE.Mesh(bufferGeometry(out), new THREE.MeshPhongMaterial({
+    color: 0x1a1e23, specular: 0x202428, shininess: 10, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+  }));
+  slits.name = `holder-seg-${index}-collet-slits`;
+  g.add(slits);
+  return g;
 }
 
 /**
@@ -564,7 +657,7 @@ function holderMaterial(finish: HolderFinish): THREE.MeshPhongMaterial {
   }
 }
 
-/** Builds one holder segment (and optional nut spanner slots or knurled grip bands) into `group`. */
+/** Builds one holder segment (and optional nut spanner slots + collet, or knurled grip bands) into `group`. */
 function addHolderSegment(
     group: THREE.Group,
     seg: HolderSegment,
@@ -573,6 +666,7 @@ function addHolderSegment(
     z1: number,
     stepBottom: boolean,
     stepTop: boolean,
+    collet?: ColletNoseParams,
 ) {
   const h = z1 - z0;
   const r0 = seg.bottomDiameterMm / 2;
@@ -585,13 +679,19 @@ function addHolderSegment(
     const b = Math.min(0.6, h * 0.08, r * 0.08);
     const slot = nutSlotParams(2 * r, h);
     const ze = Math.min(z1 - b - 0.5, z0 + slot.lengthMm);
-    // Slotted lower part, slots open at the nose face (where the hook spanner engages)
-    const {rim, faces} = nutSlottedGeometry(r, slot.count, slot.widthMm, slot.depthMm, z0, ze);
-    // Nut core spanning the whole segment: inside the slot floors from the nose face up, then the
-    // solid ring above the slots (small top bevel) whose bottom face closes the slot ends
     const rIn = Math.max(0.5, r - slot.depthMm - 0.05);
+    // Slotted lower part, slots open at the nose face (where the hook spanner engages); with a
+    // collet the nose cap leaves the core's front opening free
+    const {rim, faces} = nutSlottedGeometry(r, slot.count, slot.widthMm, slot.depthMm, z0, ze, collet ? rIn - 0.2 : undefined);
+    // Nut core spanning the whole segment: inside the slot floors from the nose face up, then the
+    // solid ring above the slots (small top bevel) whose bottom face closes the slot ends. With a
+    // collet, the nose face has the chamfered front opening (lip) in front of the recessed collet.
+    const rLip = collet ? collet.lipDiameterMm / 2 : 0, ch = collet?.chamferMm ?? 0;
+    const front = collet
+        ? [new THREE.Vector2(rLip, z0 + collet.recessMm), new THREE.Vector2(rLip, z0 + ch), new THREE.Vector2(rLip + ch, z0)]
+        : [new THREE.Vector2(0, z0)];
     const core = new THREE.Mesh(latheZ([
-      new THREE.Vector2(0, z0),
+      ...front,
       new THREE.Vector2(rIn, z0),
       new THREE.Vector2(rIn, ze),
       new THREE.Vector2(r, ze),
@@ -609,6 +709,7 @@ function addHolderSegment(
     const slotFaces = new THREE.Mesh(faces, new THREE.MeshPhongMaterial({color: slotColor, specular: 0x8a96a6, shininess: 60}));
     slotFaces.name = `holder-seg-${index}-nut-slot-faces`;
     group.add(slotFaces);
+    if (collet) group.add(buildColletGroup(collet, index, z0));
     return;
   }
 
@@ -678,7 +779,7 @@ export function toolAssemblyKey(tool: Tool, fallbackHeight = 20): string {
         : undefined;
     return `plain|${tool.shape}|${tool.diameter}|${tool.cornerRadius ?? 0}|${tool.angle}|${h}|${shank ?? ''}|${tool.taper ?? ''}`;
   }
-  return `holder|${tool.shape}|${tool.diameter}|${tool.cornerRadius ?? 0}|${tool.angle}|${tool.fluteLength ?? ''}|${shankDiameterOf(tool)}|${tool.taper ?? ''}|${resolved.stickoutMm}|${formatHolderComment(resolved.segments)}`;
+  return `holder|${tool.shape}|${tool.diameter}|${tool.cornerRadius ?? 0}|${tool.angle}|${tool.fluteLength ?? ''}|${shankDiameterOf(tool)}|${tool.taper ?? ''}|${resolved.stickoutMm}|${formatHolderComment(resolved.segments)}|${resolved.holderName ?? ''}`;
 }
 
 /** Disposes all geometries and materials inside a tool assembly group and removes all children. */
@@ -841,6 +942,11 @@ export function buildToolAssembly(
       ? tool.fluteLength
       : Math.min(stickout * 0.65, Math.max(tool.diameter * 2.5, tipH));
   const fluteTop = Math.max(tipH, Math.min(stickout, rawFluteTop));
+  // ER/TG collet nut nose: the collet face shows through the nut's front opening ([R261])
+  const collet = resolved
+      ? colletNoseParams(resolved.holderName, matchFlange(resolved.segments)?.length == resolved.segments.length
+          ? undefined : resolved.segments[0], shankDiameterOf(tool))
+      : undefined;
 
   // 1. Cutting flutes (0..fluteTop)
   const cutterGeom = toolGeometry(tool, fluteTop);
@@ -849,11 +955,12 @@ export function buildToolAssembly(
   cutter.name = 'cutter';
   group.add(cutter);
 
-  // 2. Brushed-steel shank (fluteTop..stickout)
-  if (stickout - fluteTop > 1e-4) {
+  // 2. Brushed-steel shank (fluteTop..stickout), continuing up into the collet bore
+  const shankTop = stickout + (collet ? collet.recessMm + 1 : 0);
+  if (shankTop - fluteTop > 1e-4) {
     const shankR = shankDiameterOf(tool) / 2;
     const shank = new THREE.Mesh(
-        frustumGeometry(shankR, shankR, fluteTop, stickout, true, !resolved),
+        frustumGeometry(shankR, shankR, fluteTop, shankTop, true, !resolved),
         brushedSteelShankMaterial(),
     );
     shank.name = 'shank';
@@ -865,7 +972,7 @@ export function buildToolAssembly(
   }
 
   // 3. Revolved holder segments stacked bottom-up starting at z = stickout
-  addHolderSegments(group, resolved.segments, stickout);
+  addHolderSegments(group, resolved.segments, stickout, collet);
   return group;
 }
 
@@ -874,7 +981,7 @@ export function buildToolAssembly(
  * ([R287]) is rendered parametrically from `FLANGE_SPECS` as one `holder-flange` mesh (V-groove,
  * drive slots), the CAT orientation spot-face `holder-flange-notch` and the plain gauge neck.
  */
-function addHolderSegments(group: THREE.Group, segs: readonly HolderSegment[], z0: number) {
+function addHolderSegments(group: THREE.Group, segs: readonly HolderSegment[], z0: number, collet?: ColletNoseParams) {
   const match = matchFlange(segs);
   const spec = match ? FLANGE_SPECS[match.flange] : undefined;
   const bodyCount = match ? segs.length - match.length : segs.length;
@@ -885,7 +992,7 @@ function addHolderSegments(group: THREE.Group, segs: readonly HolderSegment[], z
     const next = i + 1 < bodyCount ? segs[i + 1] : spec?.segments[0];
     const stepBottom = i == 0 || Math.abs(segs[i - 1].topDiameterMm - seg.bottomDiameterMm) > 1e-4;
     const stepTop = !next || Math.abs(next.bottomDiameterMm - seg.topDiameterMm) > 1e-4;
-    addHolderSegment(group, seg, i, z, z1, stepBottom, stepTop);
+    addHolderSegment(group, seg, i, z, z1, stepBottom, stepTop, i == 0 ? collet : undefined);
     z = z1;
   }
   if (!spec) return;

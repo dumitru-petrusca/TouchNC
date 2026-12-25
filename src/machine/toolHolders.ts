@@ -489,6 +489,29 @@ const TG_RANGES: Readonly<Record<number, readonly [number, number]>> = {
 /** Exact-bore tolerance for Weldon holders and shell-mill arbors in mm. */
 const BORE_TOLERANCE_MM = 0.05;
 
+/** Collet system and size named in a holder name (`ER32`, `ER16-mini`, `TG100`) ([R293], [R261]). */
+export function holderColletSystem(name: string | undefined): { system: 'ER' | 'TG'; size: number } | undefined {
+  const er = /\bER\s*-?\s*(\d+)/i.exec(name ?? '');
+  if (er) return {system: 'ER', size: +er[1]};
+  const tg = /\bTG\s*-?\s*(\d+)/i.exec(name ?? '');
+  return tg ? {system: 'TG', size: +tg[1]} : undefined;
+}
+
+/**
+ * Collet front (nose) diameters in mm: ER per DIN 6499; TG approximate (front end of the 8°
+ * taper, e.g. TG100 ≈ Ø33).
+ */
+const COLLET_FRONT_DIAMETERS: Readonly<Record<'ER' | 'TG', Readonly<Record<number, number>>>> = {
+  ER: {8: 8.5, 11: 11.5, 16: 17, 20: 21, 25: 26, 32: 33, 40: 41, 50: 52},
+  TG: {75: 25, 100: 33, 150: 46},
+};
+
+/** Front diameter of the collet a holder name identifies (`ER32` → 33 mm), or undefined ([R261]). */
+export function colletFrontDiameterMm(name: string | undefined): number | undefined {
+  const c = holderColletSystem(name);
+  return c ? COLLET_FRONT_DIAMETERS[c.system][c.size] : undefined;
+}
+
 /** A size written in a holder name (`1/2"`, `0-1/2`, `13mm`, `0.5in`) in mm, or undefined. */
 function nameSizeMm(name: string): number | undefined {
   const frac = /(?:(\d+)[- ])?(\d+)\s*\/\s*(\d+)/.exec(name);
@@ -506,14 +529,9 @@ function nameSizeMm(name: string): number | undefined {
  */
 export function holderShankFit(h: Pick<ToolHolder, 'name' | 'style'>): HolderShankFit | undefined {
   const name = h.name ?? '';
-  const er = /\bER\s*-?\s*(\d+)/i.exec(name);
-  if (er) {
-    const r = ER_RANGES[+er[1]];
-    return r ? {grip: 'collet', minMm: r[0], maxMm: r[1]} : undefined;
-  }
-  const tg = /\bTG\s*-?\s*(\d+)/i.exec(name);
-  if (tg) {
-    const r = TG_RANGES[+tg[1]];
+  const collet = holderColletSystem(name);
+  if (collet) {
+    const r = (collet.system == 'ER' ? ER_RANGES : TG_RANGES)[collet.size];
     return r ? {grip: 'collet', minMm: r[0], maxMm: r[1]} : undefined;
   }
   const size = nameSizeMm(name);

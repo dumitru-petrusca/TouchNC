@@ -279,7 +279,8 @@ class ToolsPage {
     const spindleToTipMm = spindleToTipLengthMm(n);
     const spindleToTipLabel = spindleToTipMm != undefined ? formatSpindleToTipLength(spindleToTipMm) : undefined;
     const holderKey = segments.length > 0 ? (holderId ?? 'custom') : '';
-    const sig = JSON.stringify({previewTool, segments, spindleToTipMm, spindleToTipLabel});
+    const holderName = holder?.name;
+    const sig = JSON.stringify({previewTool, segments, holderName, spindleToTipMm, spindleToTipLabel});
     if (sig === this.lastPreviewSig && this.previewSlot === n) {
       return;
     }
@@ -292,6 +293,7 @@ class ToolsPage {
 
     this.viewer?.setHolder(segments, {
       previewTool,
+      holderName,
       bodyCount: 0,
       selectedSegmentIndex: -1,
       resetCamera,

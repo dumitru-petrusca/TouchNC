@@ -1096,6 +1096,7 @@ describe('Tools page', () => {
         await setToolParams(2, {holderId: 'er32'});
         expect(setHolder).toHaveBeenLastCalledWith(er32.segments, {
           previewTool: expect.objectContaining({type: 'BALL', diameterMm: 8, stickoutMm: 30}),
+          holderName: 'ER32',  // picks the ER32 collet in the nut nose ([R261])
           bodyCount: 0,
           selectedSegmentIndex: -1,
           resetCamera: true,

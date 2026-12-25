@@ -1089,7 +1089,7 @@ class ToolHolderDialog {
         draft.name = nameInput.value;
         this.errorMsg = '';
         this.renderList();
-        this.updateErrorBanner();
+        this.updateLivePreviewAndError();
         this.scheduleAutoSave();
       };
       nameInput.onchange = () => this.flushAutoSave();
@@ -1326,6 +1326,7 @@ class ToolHolderDialog {
     if (this.viewer3d) {
       this.viewer3d.setHolder(fullSegments, {
         previewTool: this.previewTool,
+        holderName: this.draft?.name,
         bodyCount,
         selectedSegmentIndex: clampedSel,
         resetCamera: this.pendingCameraReset,
