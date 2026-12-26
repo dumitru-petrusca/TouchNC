@@ -874,9 +874,11 @@ export function createEditEngine() {
   /**
    * Applies `edits` (in order) to the STEP geometry `bytes` (edit block stripped) and tessellates the
    * result in the layout of the base mesh: same parts, names, colours, face order and IDs ([R251]).
-   * An edit that cannot be applied is skipped and reported in `failures`.
+   * An edit that cannot be applied is skipped and reported in `failures`. `linearDeflection` (mm,
+   * absolute) tessellates finer than the display default, for the fine CAM model ([R352]).
    */
-  function applyEditsWithOcct(oc: Oc, bytes: Uint8Array, edits: EngineEdit[], layout: EngineMeshLayout[]): EngineResult {
+  function applyEditsWithOcct(oc: Oc, bytes: Uint8Array, edits: EngineEdit[], layout: EngineMeshLayout[],
+                              linearDeflection?: number): EngineResult {
     const root = readStep(oc, bytes);
     const faces = listShapes(oc, root, 'TopAbs_FACE');
     const baseFaces = layout.flatMap(m => m.faces);
@@ -922,7 +924,9 @@ export function createEditEngine() {
     oc.BRepBndLib.Add(root, box, false);
     const mean = ((box.GetXMax() - box.GetXMin()) + (box.GetYMax() - box.GetYMin()) + (box.GetZMax() - box.GetZMin())) / 3;
     box.delete();
-    const deflection = Math.max(mean * LINEAR_DEFLECTION_RATIO, 1e-4);
+    const deflection = linearDeflection != undefined && linearDeflection > 0
+      ? linearDeflection
+      : Math.max(mean * LINEAR_DEFLECTION_RATIO, 1e-4);
     const piecesById = new Map<number, Shape[]>();
     const meshed: Shape[] = [];
     for (const s of solids) {
@@ -975,8 +979,9 @@ export function createEditEngine() {
  * Applies `edits` (in order) to the STEP geometry `bytes` (edit block stripped) and tessellates the
  * result in the layout of the base mesh ([R251]); see {@link createEditEngine}.
  */
-export function applyEditsWithOcct(oc: Oc, bytes: Uint8Array, edits: EngineEdit[], layout: EngineMeshLayout[]): EngineResult {
-  return createEditEngine().applyEditsWithOcct(oc, bytes, edits, layout);
+export function applyEditsWithOcct(oc: Oc, bytes: Uint8Array, edits: EngineEdit[], layout: EngineMeshLayout[],
+                                   linearDeflection?: number): EngineResult {
+  return createEditEngine().applyEditsWithOcct(oc, bytes, edits, layout, linearDeflection);
 }
 
 /** Loads the replicad OpenCascade module from its script text and WASM bytes (worker, main thread, tests). */

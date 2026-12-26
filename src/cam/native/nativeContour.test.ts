@@ -24,6 +24,7 @@ import * as path from 'path';
 import type {CrossSection, ManifoldToplevel, SimplePolygon} from 'manifold-3d';
 import {Coordinate} from '../../events/eventbus';
 import {buildStepModel, OcctBrepFace, OcctResult, StepModel} from '../../step/stepModel';
+import {remapCamModel} from '../../step/camModel';
 import {buildModel, GCodeModel, Move, MoveKind} from '../../toolpath/gcodeModel';
 import type {StockBox} from '../../toolpath/stockBox';
 import {simulateStock} from '../../toolpath/stockSim';
@@ -755,6 +756,71 @@ describe('nativeContour ([R115], [R116], [R132], [R159])', () => {
       expect(sag).toBeLessThanOrEqual(CHORD_TOL + 1e-12);
       expect(chord).toBeLessThanOrEqual(MAX_CHORD_MM + 1e-12);
     }
+  });
+
+  test('[E354] [R352] [R351] a gentle curved edge on the fine CAM model: emitted G1 chords stay within CHORD_TOL of the true offset curve', async () => {
+    // open top edge y = 0.5·sin(x/10), x ∈ [−30, 30] (curvature ≤ 0.005/mm: arcs do not fit near the inflections)
+    const curveY = (x: number) => 0.5 * Math.sin(x / 10);
+    const build = (n: number) => {
+      const b = new BrepMeshBuilder();
+      const top: V3[] = Array.from({length: n + 1}, (_, i) => {
+        const x = -30 + (60 * i) / n;
+        return [x, curveY(x), 0];
+      });
+      const bot: V3[] = top.map(([x, y]) => [x, y, -8]);
+      const topTris: Array<[V3, V3, V3]> = [[[0, -10, 0], [30, -10, 0], top[n]], [[0, -10, 0], top[0], [-30, -10, 0]]];
+      const botTris: Array<[V3, V3, V3]> = [[[0, -10, -8], bot[n], [30, -10, -8]], [[0, -10, -8], [-30, -10, -8], bot[0]]];
+      const wall: Array<[V3, V3, V3]> = [];
+      for (let i = 0; i < n; i++) {
+        topTris.push([[0, -10, 0], top[i + 1], top[i]].reverse() as [V3, V3, V3]);
+        botTris.push([[0, -10, -8], bot[i], bot[i + 1]].reverse() as [V3, V3, V3]);
+        wall.push([bot[i + 1], bot[i], top[i]], [bot[i + 1], top[i], top[i + 1]]);
+      }
+      const topId = b.addFace(topTris);
+      b.addFace(botTris);
+      const wallId = b.addFace(wall);
+      b.addQuad([30, -10, -8], bot[n], top[n], [30, -10, 0]);
+      b.addQuad([-30, -10, -8], [30, -10, -8], [30, -10, 0], [-30, -10, 0]);
+      b.addQuad(bot[0], [-30, -10, -8], [-30, -10, 0], top[0]);
+      return {model: b.build(`sine-${n}`), topId, wallId};
+    };
+    const coarse = build(20);   // 3 mm chords: up to 0.006 mm off the true curve
+    const fine = build(60);     // 1 mm chords: <= 0.001 mm off (as the fine CAM tessellation, <= 0.004 mm)
+    const remap = remapCamModel(coarse.model, fine.model)!;
+    expect(remap).not.toBeNull();
+    expect(remap.coarseEdgeIds).toEqual([]);
+    const model = remap.model;
+    const {setup, stockBox} = setupFromModel(model);
+    const edge = getWorkEdges(model, setup).find(e => e.faceIds.includes(fine.topId) && e.faceIds.includes(fine.wallId))!;
+    expect(edge.kind).toBe('curved');
+    const tool = flatTool(6);
+    const res = await generateOk({op: contourOp({edgeFaces: [[fine.topId, fine.wallId]], depthMm: 8, stepdownMm: 8}), tool, setup, model});
+    const {gm, errors} = runAndValidate(setup, stockBox, tool, res);
+    expect(errors).toEqual([]);
+    // work → model offset from the edge's first point
+    const p0 = edge.points[0], m0 = fine.model.edges.find(e => e.id == edge.id)!.points;
+    const dx = p0[0] - m0[0], dy = p0[1] - m0[1];
+    const distToCurve = (x: number, y: number) => {
+      const px = x - dx, py = y - dy;
+      let best = Infinity;
+      for (let k = 0; k <= 6000; k++) {
+        const cx = -30 + (60 * k) / 6000;
+        best = Math.min(best, Math.hypot(px - cx, py - curveY(cx)));
+      }
+      return best;
+    };
+    const z = cutLevels(gm, stockBox.top)[0];
+    const chords = gm.moves.filter(m => m.kind != MoveKind.Rapid && !m.arc && Math.abs(m.z0 - z) < 1e-6 && Math.abs(m.z1 - z) < 1e-6
+      && Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-3
+      && Math.abs(distToCurve(m.x0, m.y0) - 3) < 0.02 && Math.abs(distToCurve(m.x1, m.y1) - 3) < 0.02);
+    expect(chords.length).toBeGreaterThan(0);
+    let maxSag = 0;
+    for (const m of chords) {
+      for (const t of [0.25, 0.5, 0.75]) {
+        maxSag = Math.max(maxSag, Math.abs(distToCurve(m.x0 + (m.x1 - m.x0) * t, m.y0 + (m.y1 - m.y0) * t) - 3));
+      }
+    }
+    expect(maxSag).toBeLessThanOrEqual(CHORD_TOL);
   });
 
   test('[E351] [R350] exact circular edges: outside/inside × climb/conventional loops and a partial arc are exact G2/G3 on R ± toolR, no G1 chords', async () => {

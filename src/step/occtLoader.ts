@@ -28,7 +28,14 @@ interface OcctWindow extends Window {
   occtBaseUrl?: string
 }
 
-export type StepParserFn = (bytes: Uint8Array, onStatus?: (status: string) => void) => Promise<OcctResult>;
+/** Tessellation options of `ReadStepFile` (absent: occt-import-js defaults, used for display). */
+export interface StepTessellation {
+  linearDeflectionType: 'absolute_value' | 'bounding_box_ratio'
+  linearDeflection: number
+  angularDeflection: number
+}
+
+export type StepParserFn = (bytes: Uint8Array, onStatus?: (status: string) => void, tessellation?: StepTessellation) => Promise<OcctResult>;
 
 /** Verifies the WASM magic header `\0asm` so HTML 404/fallback pages are rejected cleanly. */
 export function isValidWasmBinary(buf: ArrayBuffer): boolean {
@@ -121,7 +128,7 @@ export async function acquireOcctAssets(onStatus?: (status: string) => void): Pr
 }
 
 interface WorkerRunner {
-  parse(bytes: Uint8Array): Promise<OcctResult>
+  parse(bytes: Uint8Array, tessellation?: StepTessellation): Promise<OcctResult>
   dispose(): void
 }
 
@@ -185,14 +192,14 @@ function createWorkerRunner(assets: OcctAssets, onFatal: () => void): Promise<Wo
       if (msg.type == 'ready') {
         initialized = true;
         resolveInit({
-          parse(bytes: Uint8Array): Promise<OcctResult> {
+          parse(bytes: Uint8Array, tessellation?: StepTessellation): Promise<OcctResult> {
             const id = nextId++;
             const copy = new Uint8Array(bytes.byteLength);
             copy.set(bytes);
             return new Promise<OcctResult>((resolve, reject) => {
               pending.set(id, {resolve, reject});
               worker.postMessage(
-                  {type: 'parse', id, buffer: copy.buffer, params: {linearUnit: 'millimeter'}},
+                  {type: 'parse', id, buffer: copy.buffer, params: {linearUnit: 'millimeter', ...(tessellation ?? {})}},
                   [copy.buffer],
               );
             });
@@ -240,12 +247,12 @@ function createWorkerRunner(assets: OcctAssets, onFatal: () => void): Promise<Wo
 
 async function createMainThreadRunner(assets: OcctAssets): Promise<WorkerRunner> {
   const factory = new Function(`${assets.jsText}\nreturn occtimportjs;`)() as (opts: { wasmBinary: Uint8Array }) => Promise<{
-    ReadStepFile(bytes: Uint8Array, params: { linearUnit: string }): OcctResult
+    ReadStepFile(bytes: Uint8Array, params: { linearUnit: string } & Partial<StepTessellation>): OcctResult
   }>;
   const occt = await factory({wasmBinary: new Uint8Array(assets.wasmBinary)});
   return {
-    async parse(bytes: Uint8Array): Promise<OcctResult> {
-      return occt.ReadStepFile(bytes, {linearUnit: 'millimeter'});
+    async parse(bytes: Uint8Array, tessellation?: StepTessellation): Promise<OcctResult> {
+      return occt.ReadStepFile(bytes, {linearUnit: 'millimeter', ...(tessellation ?? {})});
     },
     dispose() {
     },
@@ -279,16 +286,18 @@ async function ensureRunner(onStatus?: (status: string) => void): Promise<Worker
 }
 
 /**
- * Parses a STEP file's raw bytes into an `OcctResult` (always converted to millimetres).
+ * Parses a STEP file's raw bytes into an `OcctResult` (always converted to millimetres), with the
+ * default (display) tessellation or `tessellation` (the fine CAM model, [R352]).
  * OpenCascade WASM is fetched lazily on the first call and kept warm in a Web Worker.
  */
-export async function parseStepBytes(bytes: Uint8Array, onStatus?: (status: string) => void): Promise<OcctResult> {
+export async function parseStepBytes(bytes: Uint8Array, onStatus?: (status: string) => void,
+                                     tessellation?: StepTessellation): Promise<OcctResult> {
   if (testParserOverride) {
-    return testParserOverride(bytes, onStatus);
+    return testParserOverride(bytes, onStatus, tessellation);
   }
   const runner = await ensureRunner(onStatus);
   onStatus?.('Parsing STEP geometry\u2026');
-  return runner.parse(bytes);
+  return runner.parse(bytes, tessellation);
 }
 
 /** Replaces the parser implementation in unit tests. Pass `undefined` to restore default loading. */

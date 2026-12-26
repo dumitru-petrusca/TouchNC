@@ -59,7 +59,7 @@ Next C: 10
 Next M: 81
 Next P: 12
 Next B: 15
-Next D: 21
+Next D: 51
 Next X: 10
 Next Q: 17
 

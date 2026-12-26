@@ -1,4 +1,5 @@
 import type {StepModel} from '../../step/stepModel';
+import {camModelFor} from '../../step/camModel';
 import type {
   CamGenerateOpPayload, CamGenerateOpResult, CamGenerateRequest, CamGenerateResponse, CamGenerateSetupPayload,
   CamGenerateToolPayload, CamGougeReport,
@@ -137,9 +138,11 @@ export async function generateNativeOp(input: NativeOpInput): Promise<NativeOpRe
  */
 export async function generateNativeRequest(
   req: CamGenerateRequest,
-  model: StepModel,
+  displayModel: StepModel,
 ): Promise<CamGenerateResponse> {
   const t0 = Date.now();
+  // toolpaths and verification follow the fine CAM tessellation when the model has one ([R352])
+  const model = await camModelFor(displayModel);
   const needChecks = !!(req.gougeCheck || req.deviationCheck);
   const hasRestConsumers = req.operations.some((o, i) => i > 0 && !o.contextOnly && o.restMachining !== false);
   const toolByNum = new Map(req.tools.map(t => [t.number, t]));
@@ -221,6 +224,7 @@ export async function generateNativeRequest(
   let gouge: CamGougeReport | undefined;
   let leftover: CamLeftoverReport | undefined;
   if (needChecks) {
+    // verification checks the toolpaths against the same fine surfaces they follow ([R352])
     const gougeOut = await gougeCheckNativeOps(verifyOps, req.setup, model);
     gouge = gougeOut.report;
     if (req.deviationCheck) {
