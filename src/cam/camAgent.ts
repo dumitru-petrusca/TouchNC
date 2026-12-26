@@ -1,6 +1,6 @@
 import {
   buildCamContextSummary, CAM_EDIT_TOOLS, CAM_TOOL_DECLARATIONS, CAM_TOOL_TABLE_TOOLS, CAM_WRITE_TOOLS, CamAgentContext,
-  CamToolOutput, executeEditModel,
+  CamToolOutput, executeEditModel, executeGetGcode,
   CamWriteAction, CamWriteResult, describeCamToolActivity, describeCamToolUsage, executeCamTool, prepareCamWriteTool,
 } from './camTools';
 import {CAM_ASYNC_TOOLS, executeSimulateOperations} from './camSimulate';
@@ -115,6 +115,7 @@ Plan every job in three stages and report each briefly in your reply (any stage 
 - Leftover numbers are robust: \`leftover.robustMaxMm\` (99th percentile) is the headline; \`maxMm\` and \`worst\` are the raw extreme for locating it. Material that a LATER operation of the setup removes or cuts into is not this operation's fault: it is listed in \`leftover.leftForLater\` and the \`note\` ("3.70 mm left for op 3 …") and the verdict stays \`pass\`. When that later op cuts into it but does not finish it, the remainder (\`residualMaxMm\`, "… still left after it") counts against the later op, which shows \`leftover\` with \`leftOnEarlierOpsFaces\`.
 - Each setup result has \`afterAllOperations\`: the final stock after every face/adaptive/contour/pocket/slot/chamfer/drill/spot_drill/bore operation of that setup compared with all their target faces (verdict, gouge, robust leftover, % in tolerance, worst faces). Use it as the final acceptance check before you answer: when it is not \`pass\`, fix the plan, or explain the remaining rest material and which tool or operation would remove it.
 - When something is wrong, fix it with \`update_operation\` (or other plan/setup tools: faces/edges, side, depth, stepdown, stock to leave, tool) and call \`simulate_operations\` again. Repeat until the result is correct, staying within the tool-call limit; if you cannot fix it, say exactly what is still wrong.
+- For questions about the generated program itself (arcs vs chords/faceting, plunges and ramps, feeds and speeds, tool changes, Z depths, cycle time, what a line does), call \`get_gcode\` (optionally \`operation\` for one op, \`fromLine\`/\`maxLines\` to page through lines) and answer from its summary and lines; never guess the G-code. \`summary.chordRuns\` lists faceted arcs (runs of short G1 chords on a circle) that are not \`G2\`/\`G3\`.
 - Then briefly report what you verified (e.g. Z levels reached, no gouges, 0 validator errors). Stub operation types (\`tap\`, \`fillet\`, \`other\`) cannot be simulated — say so instead of claiming they were verified. When \`simulate_operations\` returns an error, tell the user the result could not be verified.`;
 
 function extractModelText(steps: InteractionStep[]): string {
@@ -279,6 +280,16 @@ export async function runCamAgentTurn(opts: RunCamAgentOptions): Promise<RunCamA
       if (CAM_EDIT_TOOLS.has(fc.name)) {
         // model edits ([R256]): awaited while the edit engine applies them
         out = await executeEditModel(args, getContext());
+      } else if (fc.name == 'get_gcode') {
+        // read-only program inspection ([R320]): awaited while the program generates
+        try {
+          out = await executeGetGcode(args, getContext());
+        } catch (e) {
+          out = {data: {error: e instanceof Error ? e.message : String(e)}, isError: true};
+        }
+        if (signal?.aborted) {
+          throw new DOMException('Cancelled', 'AbortError');
+        }
       } else if (CAM_ASYNC_TOOLS.has(fc.name)) {
         // Long-running read-only tool ([R123]): awaited here; an abort throws AbortError (Stop).
         try {

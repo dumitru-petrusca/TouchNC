@@ -80,6 +80,7 @@ import {
   SetupCheckResults, setupOperations, setupPlan, setupVerifyKey, simulatePlanOperations, SUPPORTED_GENERATE_TYPES,
 } from '../../cam/camGenerator';
 import {generateNativeRequest} from '../../cam/native/nativeCamEngine';
+import {generatePostProgram, postBlockReason, uniqueMissingTools} from '../../cam/postProgram';
 import {inProcessKey, setupStart, startingSolid} from '../../cam/inProcessStock';
 import {buildDeviations, planDeviation} from '../../cam/camDeviation';
 import type {DeviationVerdict, OpDeviation, PlanDeviation} from '../../cam/camDeviation';
@@ -1674,6 +1675,7 @@ export class StepPanel {
       selectSetup: name => this.selectSetup(name),
       ...(this.model && this.stepBytes ? {
         simulateOperations: (ops, opts) => this.agentSimulateOperations(ops, opts),
+        generateProgram: setupName => this.agentGenerateProgram(setupName),
         captureSimulation: (outcome, opts) => this.viewer?.captureSimulatedStockPng({
           evalSetup: outcome.evalSetup,
           stockMesh: outcome.stockMesh,
@@ -1682,6 +1684,32 @@ export class StepPanel {
         }, opts.view),
       } : {}),
     };
+  }
+
+  /**
+   * Agent `get_gcode` backend ([R320]): the setup's program exactly as `Post` generates it ([R116],
+   * same checks, in-process start and cache) without loading, saving or uploading it. CPU-only, so
+   * it runs while {ProgramLocked} too.
+   */
+  private async agentGenerateProgram(setupName: string) {
+    const model = this.model;
+    const bytes = this.stepBytes;
+    const plan = this.plan;
+    if (!model || !bytes) {
+      return {ok: false as const, error: 'No STEP model is loaded.'};
+    }
+    const blocked = postBlockReason(plan, setupName, this.failedEdits.length > 0);
+    if (blocked) {
+      return {ok: false as const, error: blocked};
+    }
+    const {outcome} = await generatePostProgram(plan, model, bytes, setupName, async () => {
+      try {
+        return await setupStart(plan, model, bytes, setupName);
+      } catch {
+        return undefined;
+      }
+    });
+    return outcome;
   }
 
   /**
@@ -4042,9 +4070,7 @@ export class StepPanel {
     // Post never modifies or replaces the global tool table ([R116], [R139]); unmatched tools block posting.
     const setupName = this.activeSetup().name;
     const plan = setupPlan(this.plan, setupName);
-    if (setupOperations(plan, setupName).length == 0
-        || setupNeedsReview(this.plan, setupName)
-        || uniqueMissingTools(this.plan, setupName, true).length > 0) {
+    if (postBlockReason(this.plan, setupName) != undefined) {
       return;
     }
 
@@ -4055,9 +4081,12 @@ export class StepPanel {
     void this.stepSaver?.flush('generate');  // and the STEP file's edit block ([R252])
 
     const model = this.model;
-    const start = await this.inProcessStart(this.plan, model, this.stepBytes, setupName);
-    const outcome = await generateContourGCode(plan, model, this.stepBytes,
-        start?.request ? {startSolid: start.request} : {});
+    const fullPlan = this.plan;
+    const bytes = this.stepBytes;
+    // shared with the agent's get_gcode ([R320]): same generation call; always regenerates and
+    // refreshes the program cache get_gcode reads
+    const {outcome, start} = await generatePostProgram(fullPlan, model, bytes, setupName,
+        () => this.inProcessStart(fullPlan, model, bytes, setupName), {reuse: false});
     this.generating = false;
 
     if (!outcome.ok) {
@@ -4471,23 +4500,6 @@ const stepToolTable: ToolTableView = {
   params: n => effectiveToolParams(n),
   isMeasured: n => isToolSlotMeasured(n),
 };
-
-/** Distinct unmatched model tools in `setupName` (optionally restricted to supported ops). */
-function uniqueMissingTools(plan: MachiningPlan, setupName: string | undefined, supportedOnly: boolean): PlanTool[] {
-  const seen = new Set<string>();
-  const out: PlanTool[] = [];
-  for (const op of plan.operations) {
-    if (setupName != undefined && op.setup != setupName) continue;
-    if (supportedOnly && !SUPPORTED_GENERATE_TYPES.has(op.type)) continue;
-    if (!op.tool.missing) continue;
-    const key = op.tool.modelNumber != undefined ? `m:${op.tool.modelNumber}` : `d:${op.tool.description.toLowerCase()}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      out.push(op.tool);
-    }
-  }
-  return out;
-}
 
 /** Whether live global tool-table bindings changed between two plans ([R268]). */
 function toolBindingsChanged(a: MachiningPlan, b: MachiningPlan): boolean {

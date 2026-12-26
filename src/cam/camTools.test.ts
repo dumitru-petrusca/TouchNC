@@ -114,7 +114,7 @@ function makeCtx(model?: StepModel) {
 
 describe('CAM internal tools (camTools.ts)', () => {
   test('[E39] [R101] lists, inspects, and selects cylindrical faces and circular edges on rounded-cube.step', () => {
-    expect(CAM_TOOL_DECLARATIONS).toHaveLength(33);
+    expect(CAM_TOOL_DECLARATIONS).toHaveLength(34);
     const {ctx, viewCalls, captureCalls} = makeCtx(roundedModel);
 
     const summary = executeCamTool('get_model_summary', {}, ctx);
