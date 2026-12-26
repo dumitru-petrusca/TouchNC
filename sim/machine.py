@@ -380,6 +380,7 @@ class Simulator(PhysicalInputs):
                 self.state = 'Run' if self.busy() else 'Idle'
         elif c == '\x18':
             moving = self.state in ('Run', 'Jog', 'Home')
+            homing = self.state == 'Home'
             alarm = self.state == 'Alarm'
             critical = alarm and self.critical
             self.soft_reset()
@@ -395,7 +396,8 @@ class Simulator(PhysicalInputs):
             elif moving or alarm:
                 self.state = 'Alarm'
                 if moving:
-                    out.append('ALARM:3')
+                    # protocol_do_rt_reset: Homing::fail(HomingFailReset) while homing, else AbortCycle.
+                    out.append('ALARM:6' if homing else 'ALARM:3')
             else:
                 self.state = 'Idle'
             return out + [self.banner()]

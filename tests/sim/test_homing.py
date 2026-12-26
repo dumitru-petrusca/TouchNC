@@ -52,11 +52,12 @@ class HomingTest(SimTestCase):
         self.sim.tick(0.1)
         self.assertEqual(self.cmd('$H')[0], 'error:8')
 
-    def test_reset_during_homing_raises_alarm_3(self):
+    def test_reset_during_homing_raises_alarm_6(self):
+        """[E342] [R335] reset mid-cycle fails homing with HomingFailReset"""
         self.ok('$H')
         self.sim.tick(0.01)
         self.assertEqual(self.sim.state, 'Home')
-        self.assertEqual(self.cmd('\x18')[0], 'ALARM:3')
+        self.assertEqual(self.cmd('\x18')[0], 'ALARM:6')
         self.assertEqual(self.sim.state, 'Alarm')
 
 
