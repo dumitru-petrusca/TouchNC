@@ -287,7 +287,8 @@ app.whenReady().then(() => {
       callback(true);
       return;
     }
-    callback(permission === 'fullscreen');
+    // writing text to the clipboard (Flight Log `Copy report`, [R301]); reading it stays denied
+    callback(permission === 'fullscreen' || permission === 'clipboard-sanitized-write');
   });
 
   // Closing first lets the CAM tab save its plan ([R143], [C3]): the renderer answers

@@ -130,7 +130,8 @@
     opens no windows; a second request focuses it. Other `window.open` calls are allowed as before.
     The Electron session grants audio-only `media` permissions (calling
     `systemPreferences.askForMediaAccess('microphone')` on macOS) for CAM dictation ([R264]) and
-    `fullscreen` requests, denying other permission requests.
+    `fullscreen` and `clipboard-sanitized-write` (clipboard writes, [R301]) requests, denying other
+    permission requests (clipboard reads included).
 - [C4] Local Python FluidNC simulator and proxy (`fluidnc-web-sim.py`, `sim/` package):
   - Simulator mode emulates [C1] and [C2] (including `atc_tool_table` on `M6`: applying the
     tool-table Z offset and, during a job, stopping the spindle, emitting an install prompt, and

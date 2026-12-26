@@ -211,7 +211,9 @@
   last zeroing events, events, and motion trail, and persists immediately on significant events,
   freezes, and disconnect. [U93] shows a `Live` + frozen-incident pill switcher, summary cards
   (highlighting `Last Z Zero` when zeroed with a non-zero offset/TLO or unmeasured tool), tool
-  offsets, scrollable events and motion trail, `Copy report` (plain-text report via clipboard),
+  offsets, scrollable events and motion trail, `Copy report` (plain-text report via the clipboard
+  API, falling back to a hidden textarea and `execCommand('copy')` when the API is missing, as over
+  `http://`, or refused; shows `Copied` or `Copy failed`),
   `Clear`, and `Close`.
   Timing: records synchronously on command, WebSocket line, status report, and modal update.
   Order: telemetry is appended before edge-triggered incident freezes so the stop sample is included.

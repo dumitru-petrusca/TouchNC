@@ -345,12 +345,15 @@ export class FlightLogDialog {
       }, 1500);
     };
     const clip = typeof navigator != 'undefined' ? navigator.clipboard : undefined;
+    // navigator.clipboard is missing outside secure contexts (the UI served over http:// from the
+    // controller) and can be refused; a hidden textarea + execCommand('copy') covers both ([R301])
+    const fallback = () => showFeedback(copyWithTextarea(report) ? 'Copied' : 'Copy failed');
     if (clip && typeof clip.writeText == 'function') {
       Promise.resolve(clip.writeText(report))
           .then(() => showFeedback('Copied'))
-          .catch(() => showFeedback('Copy failed'));
+          .catch(fallback);
     } else {
-      showFeedback('Copy unavailable');
+      fallback();
     }
   }
 
@@ -359,6 +362,29 @@ export class FlightLogDialog {
     this.selectedId = 'live';
     this.render();
   }
+}
+
+/** Copies `text` through a hidden textarea and `execCommand('copy')`; whether it worked. */
+function copyWithTextarea(text: string): boolean {
+  if (typeof document == 'undefined' || typeof document.execCommand != 'function') return false;
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.top = '-1000px';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  const active = document.activeElement as HTMLElement | null;
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  active?.focus?.();
+  return ok;
 }
 
 const dialogClass = cssClass('flightLogDialog', css`

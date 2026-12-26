@@ -161,4 +161,36 @@ describe('FlightLogDialog ([U93], [R301])', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
     expect(document.getElementById('flight-log-modal')).toBeNull();
   });
+
+  test('[U93] [R301] Copy report falls back to execCommand when the clipboard API is refused or missing', async () => {
+    const execCommand = jest.fn((_cmd: string) => true);
+    Object.defineProperty(document, 'execCommand', {value: execCommand, configurable: true});
+    // refused (e.g. Electron permission denied)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {writeText: jest.fn(() => Promise.reject(new Error('NotAllowedError')))}, configurable: true,
+    });
+    flightRecorder.recordAlarm('ALARM:13');
+    new FlightLogDialog();
+    const copyBtn = document.getElementById('flight-log-copy') as HTMLButtonElement;
+    copyBtn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(execCommand).toHaveBeenCalledWith('copy');
+    expect(copyBtn.textContent).toBe('Copied');
+    expect(document.querySelector('textarea')).toBeNull();  // the helper textarea is removed
+
+    // missing (UI served over http:// from the controller)
+    jest.advanceTimersByTime(1500);
+    Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true});
+    execCommand.mockClear();
+    copyBtn.click();
+    expect(execCommand).toHaveBeenCalledWith('copy');
+    expect(copyBtn.textContent).toBe('Copied');
+
+    // both fail: honest feedback
+    jest.advanceTimersByTime(1500);
+    execCommand.mockReturnValue(false);
+    copyBtn.click();
+    expect(copyBtn.textContent).toBe('Copy failed');
+  });
 });
