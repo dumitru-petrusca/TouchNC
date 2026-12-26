@@ -13,6 +13,7 @@ import {
 } from './machiningPlan';
 import {CamLeftoverReport, mergeLeftoverReports} from './camDeviation';
 import {generateNativeRequest} from './native/nativeCamEngine';
+import {CAM_MODEL_VERSION} from '../step/camModel';
 import type {StartSolidMesh} from './native/nativeStartSolid';
 import {CamHoldingPayload, FixtureSpec, fixtureSpec, holdingPayload} from './camHolding';
 
@@ -734,12 +735,15 @@ export function pickOpSimMethod(gcodeModel: GCodeModel, stock: StockBox): 'layer
   return 'layers';
 }
 
-/** Request key without earlier setups (the requests as built from the plain stock). */
+/**
+ * Request key without earlier setups (the requests as built from the plain stock), with the fine CAM
+ * model version the toolpaths are computed on ([R133], [R352]).
+ */
 export function baseRequestKey(plan: MachiningPlan, model: StepModel, ops: PlanOperation[]): string | undefined {
   if (ops.length == 0) return undefined;
   const built = buildContourRequests({...plan, operations: ops}, model, new Uint8Array(0));
   if (!built.ok) return undefined;
-  return JSON.stringify(built.requests.map(r => ({setup: r.setup, tools: r.tools, operations: r.operations})));
+  return `cam${CAM_MODEL_VERSION}|` + JSON.stringify(built.requests.map(r => ({setup: r.setup, tools: r.tools, operations: r.operations})));
 }
 
 /** Supported operations of one setup, in plan order (the scope of its deviation analysis, [R126]). */

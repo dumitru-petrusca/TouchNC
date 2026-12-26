@@ -47,10 +47,27 @@
   and at most `0.05 mm`, never bulging out of the allowed tool-centre region; their convex vertices
   are offset as single mitre points (at most `0.025 mm` outside the round join) so the offset stays
   fittable. An arc the emitter cannot write exactly becomes `G1` chords with sagitta `≤ 0.005 mm`
-  (`CHORD_TOL`) and length `≤ 1 mm`. Without exact geometry, chords that do not fit arcs stay at the
-  STEP tessellation ([Q16]).
+  (`CHORD_TOL`) and length `≤ 1 mm`; chords that follow a curve without exact geometry come from the
+  fine CAM tessellation ([R352]) and so also stay within `CHORD_TOL` of the true curve.
   - [E352] ([R351]): a half-ellipse edge (`12 × 8`, `48` chords, kind `curved`), `Ø6` flat → about
     `11` arcs instead of `48` lines, every point within `0.05 mm` of the true offset curve.
+- [R352] Every native CAM computation (generation, simulation, verification, run-time estimates)
+  runs on the fine CAM model ([D50]): the same STEP geometry tessellated with an absolute linear
+  deflection of `0.004 mm` (angular `0.5 rad`), or for an edited model ([R251]) the edits re-applied
+  with that deflection, built lazily on the first CAM computation and cached per model object. The
+  display, picking and selection keep the default tessellation. Face IDs are the B-rep face index in
+  both; each edge takes the geometry of the one fine edge joining the same faces with end points
+  within `0.05 mm` (closed edges: bounds and length), and a missing or ambiguous match keeps the
+  display edge for that edge (logged once). Plans keep storing display IDs. A model whose fine faces
+  do not correspond, or whose edits apply differently, uses the display model. Generation keys
+  ([R133]) include the CAM model version.
+  - [E353] ([R352]): `Top.STEP` → `3286` instead of `1216` triangles, all `27` faces and every edge
+    matched with the same IDs; edge `33`'s chords are `≤ 0.005 mm` off the circle (`≈ 0.015 mm` in
+    the display tessellation). Generating its `4` setups takes `359 ms` instead of `254 ms`, with
+    verification `931 ms` instead of `768 ms`.
+  - [E354] ([R352], [R351]): a gentle `0.5 · sin(x/10)` edge whose arcs do not fit near the
+    inflections, on a fine (`1 mm` chord) model → every emitted `G1` chord on the curve is within
+    `0.005 mm` of the true offset curve.
 - [R116] Each setup tab's header ([R192]) shows a `Post` button (`#cam-plan-generate`, in the
   browser and in Electron alike) that generates ONE program for that setup (the active setup,
   [R109], [R193]): only that setup's supported operations and tools, in `G54`. With more than one

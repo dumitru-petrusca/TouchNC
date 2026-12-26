@@ -29,7 +29,7 @@ interface EditEngineWindow extends Window {
 }
 
 export type EditApplier = (bytes: Uint8Array, edits: EngineEdit[], layout: EngineMeshLayout[],
-                           onStatus?: (status: string) => void) => Promise<EngineResult>;
+                           onStatus?: (status: string) => void, linearDeflection?: number) => Promise<EngineResult>;
 
 function exactBuffer(data: ArrayBuffer | Uint8Array): ArrayBuffer {
   if (data instanceof ArrayBuffer) return data;
@@ -80,7 +80,7 @@ export async function acquireEditEngineAssets(onStatus?: (status: string) => voi
 }
 
 interface EditRunner {
-  apply(bytes: Uint8Array, edits: EngineEdit[], layout: EngineMeshLayout[]): Promise<EngineResult>
+  apply(bytes: Uint8Array, edits: EngineEdit[], layout: EngineMeshLayout[], linearDeflection?: number): Promise<EngineResult>
   dispose(): void
 }
 
@@ -111,7 +111,7 @@ self.onmessage = async (ev) => {
   if (msg.type === 'apply') {
     try {
       const oc = await ocPromise;
-      const r = engine.applyEditsWithOcct(oc, new Uint8Array(msg.buffer), msg.edits, msg.layout);
+      const r = engine.applyEditsWithOcct(oc, new Uint8Array(msg.buffer), msg.edits, msg.layout, msg.linearDeflection);
       const transfer = [];
       for (const m of r.result.meshes) {
         transfer.push(m.attributes.position.array.buffer, m.attributes.normal.array.buffer, m.index.array.buffer);
@@ -150,12 +150,12 @@ function createWorkerRunner(assets: EditEngineAssets, onFatal: () => void): Prom
       if (msg.type == 'ready') {
         ready = true;
         resolveInit({
-          apply(bytes, edits, layout) {
+          apply(bytes, edits, layout, linearDeflection) {
             const id = nextId++;
             const copy = bytes.slice();
             return new Promise<EngineResult>((resolve, reject) => {
               pending.set(id, {resolve, reject});
-              worker.postMessage({type: 'apply', id, buffer: copy.buffer, edits, layout}, [copy.buffer]);
+              worker.postMessage({type: 'apply', id, buffer: copy.buffer, edits, layout, linearDeflection}, [copy.buffer]);
             });
           },
           dispose() {
@@ -191,7 +191,7 @@ async function createMainThreadRunner(assets: EditEngineAssets): Promise<EditRun
   const oc = await instantiateOcct(assets.jsText, assets.wasmBinary);
   const engine = createEditEngine();
   return {
-    apply: async (bytes, edits, layout) => engine.applyEditsWithOcct(oc, bytes, edits, layout),
+    apply: async (bytes, edits, layout, linearDeflection) => engine.applyEditsWithOcct(oc, bytes, edits, layout, linearDeflection),
     dispose() {
     },
   };
@@ -231,11 +231,12 @@ export function editEngineRequested(): boolean {
  * Loads the edit engine on first use.
  */
 export async function applyModelEdits(bytes: Uint8Array, edits: EngineEdit[], layout: EngineMeshLayout[],
-                                      onStatus?: (status: string) => void): Promise<EngineResult> {
-  if (testApplier) return testApplier(bytes, edits, layout, onStatus);
+                                      onStatus?: (status: string) => void,
+                                      linearDeflection?: number): Promise<EngineResult> {
+  if (testApplier) return testApplier(bytes, edits, layout, onStatus, linearDeflection);
   const runner = await ensureRunner(onStatus);
   onStatus?.('Applying model edits\u2026');
-  return runner.apply(bytes, edits, layout);
+  return runner.apply(bytes, edits, layout, linearDeflection);
 }
 
 /** Replaces the engine in unit tests; `undefined` restores normal loading. */

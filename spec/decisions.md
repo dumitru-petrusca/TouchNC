@@ -110,6 +110,18 @@
   is small and edited by one operator, so no merge is attempted. Snapshots keep `.touchnc` files
   self-contained when a plan moves to another machine or a fixture is deleted.
 
+- [D50] CAM computes on its own fine tessellation of the STEP geometry ([R352]), not the display
+  one: occt-import-js exposes only meshes, so the true curves are only as close as the mesh; an
+  absolute `0.004 mm` linear deflection keeps every curved edge within `CHORD_TOL` (`0.005 mm`,
+  [R351]). The display keeps the default tessellation and edge IDs are remapped (faces joined plus
+  end points), because re-tessellating the display model renumbers mesh-derived edge IDs saved plans
+  refer to and costs every view. Verification uses the fine model too, so it checks the toolpaths
+  against the surfaces they follow (the display chords lie up to their deflection inside concave
+  walls and would read as gouges).
+  Why: measured on `Top.STEP` and the test parts, the fine model has `1.3–2.7 ×` the triangles and
+  costs `1.2–1.4 ×` generation time (`+70 ms` for verification on `Top.STEP`), within the `2 ×`
+  budget; parsing it twice is `< 0.1 s`.
+
 ## Open questions
 - [Q1] (raised 2026-12-08) Unit-handling inconsistencies when the controller is in inch mode
   (`G20`): continuous jog sends `$J=G91 F<feed> <axis><dir>1000` without `G21` (1,000 inches in
@@ -176,10 +188,4 @@
 - [Q13] (removed 2026-12-11: replaced by [R110])
 - [Q14] (removed 2026-12-22: replaced by [R266])
 - [Q15] (removed 2026-12-22: replaced by [R267])
-- [Q16] (raised 2026-12-26) Fine CAM tessellation for non-circular curves ([R351]): occt-import-js
-  exposes only meshes (no exact B-spline or ellipse geometry), so fallback `G1` chords on such curves
-  are only as fine as the display tessellation (about `0.015 mm` sagitta on `Top.STEP`), not
-  `CHORD_TOL` (`0.005 mm`). Re-tessellating globally at `0.005 mm` gives `3–4 ×` the triangles
-  (`Top.STEP` `1216 → 4748`) and renumbers the mesh-derived edge ids saved plans reference. Options:
-  a CAM-only fine re-parse of the STEP bytes (face ids stable, edges remapped by face pair and end
-  points); keep the display tessellation. Recommendation: CAM-only fine re-parse.
+- [Q16] (removed 2026-12-26: replaced by [D50])

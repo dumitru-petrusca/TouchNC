@@ -37,6 +37,7 @@ import {
   StepSource,
 } from '../../step/stepModel';
 import {parseStepBytes} from '../../step/occtLoader';
+import {CAM_LINEAR_DEFLECTION, CAM_TESSELLATION, camModelFromResult, setCamModelSource} from '../../step/camModel';
 import {applyModelEdits} from '../../step/occtEditLoader';
 import type {EngineResult} from '../../step/occtEditEngine';
 import {
@@ -915,6 +916,7 @@ export class StepPanel {
     this.edits = edits;
     this.failedEdits = failedEdits;
     this.stepBytes = geometry;
+    this.registerCamModel(model, geometry, base, edits);
     this.fileSource = {fileName, source, sourcePath, bytes, rev: opts.rev,
       sdOrigin: source == 'sd' ? (opts.fromRestore ? opts.sdOrigin : serverUrl()) : undefined,
       protectPlan: (!!loaded && !restored) || (!!planSrc.bytes && (!loaded || migrate)),
@@ -1360,6 +1362,28 @@ export class StepPanel {
     }
   }
 
+  /**
+   * Registers how CAM builds `model`'s fine model ([R352]): the STEP geometry re-parsed with the fine
+   * tessellation, or, for an edited model, the edits re-applied with it; built lazily on the first CAM
+   * computation. An edited model whose fine version applies differently keeps the display one.
+   */
+  private registerCamModel(model: StepModel, geometry: Uint8Array, base: StepModel, edits: ModelEdit[]) {
+    const edited = model !== base;
+    const shownFailedIds = this.failedEdits.map(f => f.faceId);
+    setCamModelSource(model, async () => {
+      if (!edited) return camModelFromResult(model, await parseStepBytes(geometry, undefined, CAM_TESSELLATION));
+      const {engine, used} = engineEdits(base, edits);
+      const fine = await applyModelEdits(geometry, engine, meshLayout(base), undefined, CAM_LINEAR_DEFLECTION);
+      // the same edits must apply as for the display model
+      const usedIds = new Set(used.map(u => u.faceId));
+      const key = (ids: number[]) => [...new Set(ids)].sort((x, y) => x - y).join(',');
+      const fineFailed = key(fine.failures.map(f => used[f.index].faceId));
+      const shownFailed = key(shownFailedIds.filter(id => usedIds.has(id)));
+      if (fineFailed != shownFailed) return undefined;
+      return camModelFromResult(model, fine.result);
+    });
+  }
+
   /** The model edit list and which of its edits are applied ([R254], [R256]). */
   modelEdits(): { edits: ModelEdit[], failed: FailedEdit[] } {
     return {edits: [...this.edits], failed: [...this.failedEdits]};
@@ -1429,6 +1453,7 @@ export class StepPanel {
     const faceIds = this.selectedFaces.map(f => f.id);
     const edgeIds = this.selectedEdges.map(e => e.id);
     this.model = model;
+    if (this.stepBytes && this.baseModel) this.registerCamModel(model, this.stepBytes, this.baseModel, this.edits);
     this.selectedFaces = faceIds.map(id => model.faces[id - 1]).filter(f => !!f);
     this.selectedEdges = edgeIds.map(id => model.edges[id - 1]).filter(e => !!e);
     const viewer = this.viewer;

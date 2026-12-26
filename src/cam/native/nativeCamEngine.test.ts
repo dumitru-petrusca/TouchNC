@@ -34,7 +34,8 @@ import {
 import {readEmbeddedPlan} from '../camEmbed';
 import {evaluateSetup} from '../camSetup';
 import {emptyPlan, PlanEnvironment, setPlan, setSetup} from '../machiningPlan';
-import {generateNativeOp, isUndercutSlot} from './nativeCamEngine';
+import {generateNativeOp, generateNativeRequest, isUndercutSlot} from './nativeCamEngine';
+import {setCamModelSource} from '../../step/camModel';
 import {setSetupWithStock} from '../testSetupStock';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -43,6 +44,26 @@ const occtImportJs = require('occt-import-js');
 const BODY_STEP = path.resolve(process.cwd(), 'models/Body.STEP');
 
 describe('Native TS/WASM CAM engine router ([R159])', () => {
+  test('[R352] a request computes on the model\'s fine CAM model, built once', async () => {
+    const occt = await occtImportJs();
+    const bytes = new Uint8Array(fs.readFileSync(path.resolve(__dirname, '../../step/testdata/rounded-cube.step')));
+    const model = buildStepModel(occt.ReadStepFile(bytes, null), 'rounded-cube.step', 'local');
+    const provider = jest.fn(async () => model);
+    setCamModelSource(model, provider);
+    const req: CamGenerateRequest = {
+      stepBytes: new Uint8Array(),
+      setup: {
+        name: 'Setup 1', basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], originOriented: [0, 0, 0], stockShape: 'box',
+        workStockBounds: {min: [0, 0, -10], max: [10, 10, 0]}, workModelBounds: {min: [0, 0, -10], max: [10, 10, 0]},
+      },
+      tools: [],
+      operations: [{id: 1, name: 'Op 1', type: 'contour', toolNumber: 9, faceIds: [], edgeFaces: [], side: 'outside', cutDirection: 'climb'}],
+    };
+    await generateNativeRequest(req, model);
+    await generateNativeRequest(req, model);
+    expect(provider).toHaveBeenCalledTimes(1);
+  });
+
   test('[R118] [R159] slot dispatch: Woodruff / entry point / ceiling -> undercut, else pocket', () => {
     const dummyReq: CamGenerateRequest = {
       stepBytes: new Uint8Array(),
