@@ -51,7 +51,8 @@ test.describe('running a program', () => {
     await sim.clearCommands();
     await startProgram(ui);
 
-    expect(await sim.commands()).toContain('$sd/run=/square.nc');
+    // `$#` (flight recorder, [R301]) is queued first, so `$sd/run=` follows once it is answered
+    await expect.poll(() => sim.commands()).toContain('$sd/run=/square.nc');
     await expect(ui.locator('#btn-start')).toHaveText('Pause');
     await sim.waitFor(s => {
       expect(s.job).toBeNull();

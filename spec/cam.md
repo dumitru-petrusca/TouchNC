@@ -437,9 +437,9 @@
   is no separate `Zero at` readout.
 - [R111] [U63] draws the selected setup, in the frame of [R193]: its stock as a translucent outline
   and a toggleable axis triad at the origin (`X` red, `Y` green, `Z` blue, labelled `X`, `Y`, `Z`);
-  the view is unchanged. [U64] adds a `Work` row (X, Y, Z in active units) for the selected face
-  centroid, circle centre or cylinder axis point, in the selected setup.
-  - [E49] ([R111]): with [E47]'s setup, selecting face `#6` shows `Work X-2.500 Y0.000 Z0.000`.
+  the view is unchanged. [U64]'s details card ([R178]) gives the selected face centroid, circle
+  centre or cylinder axis point (X, Y, Z in active units) in the selected setup's work coordinates.
+  - [E49] ([R111]): with [E47]'s setup, selecting face `#6` shows `Centroid X-2.500 Y0.000 Z0.000`.
 - [R112] The agent edits setups without confirmation: `get_setups` (the shared stock, then each
   setup with the stock as placed in it, [R189]); `set_setup` (create or update by name: up axis or
   `upFaceId`, rotation, `tiltAxis` (`X`/`Y`) and `tiltDeg` (`−45`–`45`, the tool description says

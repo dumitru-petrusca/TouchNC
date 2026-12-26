@@ -345,7 +345,8 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     await ui.locator('#cam-tab-setup-1').click();
 
     await ui.locator('#cam-tab-inspect').click();
-    await expect(ui.locator('#step-face-info')).toContainText('WorkX2.500 Y5.000 Z0.000');
+    // [R111] [R178] the centroid is given in the selected setup's work coordinates (front-left origin)
+    await expect(ui.locator('#step-face-info')).toContainText('CentroidX2.500 Y5.000 Z0.000');
   });
 
   test('[E53] [R116] [R115] Generate G-code generates the contour in the browser and opens Program tab', async ({ui, sim}) => {

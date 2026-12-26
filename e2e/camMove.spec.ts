@@ -20,7 +20,7 @@ test('[F6] [E224] [E225] [R267] move a job between simulator SD folders, preserv
   await expect(ui.locator('#step-open')).toBeFocused();
   const open = async () => {
     await ui.locator('#step-open').click();
-    await expect(ui.locator('#step-open-menu button:visible')).toHaveText(['Dropbox', 'SD Card', 'Local', 'Clear']);
+    await expect(ui.locator('#step-open-menu button:visible')).toHaveText(['Dropbox', 'SD Card', 'Local', 'Close']);
     await ui.locator('#step-open-sd').click();
     await ui.locator('#fs-dialog .fsFileName', {hasText: 'part.stp'}).click();
     await expect(ui.locator('#step-move')).toBeEnabled({timeout: 20000});

@@ -70,11 +70,13 @@ machine; its behaviour follows the FluidNC fork (`my-changes-2`): `Control.cpp`,
   axis's approach at once and sets its MPos to `mpos_mm`. With `Homing switches never trip` on, the
   axes approach `max_travel_mm × 1.1` in their homing direction (`positive_direction`, default true)
   and the cycle fails with `ALARM:9`. A switch of a cycle's axis already on when it starts fails
-  with `ALARM:8`. Homing ends in `Alarm` while `must_home` axes stay unhomed, else in `Idle`.
+  with `ALARM:8`. Homing ends in `Alarm` while `must_home` axes stay unhomed, else in `Idle`. A
+  reset (`0x18`) during a cycle fails it with `ALARM:6` (`Homing Fail Reset`, `Alarm`), whereas a
+  reset during other motion gives `ALARM:3` (`Abort Cycle`).
   - [E341] ([R335]): Z at −50 homing to `mpos_mm: 5`; `+Z` toggled at Z −40 → Z becomes 5,
     `[MSG:INFO: Homed]`, `Idle`.
   - [E342] ([R335]): never-trip on, Z `max_travel_mm: 100` → Z travels to +110, then `ALARM:9`; `+Z`
-    already on at `$H` → `ALARM:8`.
+    already on at `$H` → `ALARM:8`; reset mid-cycle → `ALARM:6`, `Alarm`.
 - [R336] Probe: `Surface Z` sets the probe plane (`--probe-z`). `Contact now` activates the probe
   pin (`P`) for 0.5 simulated seconds and `Stuck on` holds it; the toolsetter pin (`T`) has the same
   pair and is ORed with the probe. A probe toward the work (`G38.2`/`G38.3`, so `G38.6`/`G38.7`)

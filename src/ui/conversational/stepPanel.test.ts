@@ -645,7 +645,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     // Setup overlay drawn on load
     expect(lastViewer.setSetupOverlay).toHaveBeenCalled();
 
-    // Select top face #6 -> Inspect shows Work X-2.500 Y0.000 Z-1.000 ([E49])
+    // Select top face #6 -> Inspect shows Centroid X-2.500 Y0.000 Z-1.000 ([E49])
     (document.getElementById('cam-tab-inspect') as HTMLButtonElement).click();
     const model = lastViewer.setModel.mock.calls[0][0];
     const face6 = model.faces[5];

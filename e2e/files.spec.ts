@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import {expect, test} from './fixtures';
 
 test.describe('SD card files', () => {
@@ -7,8 +9,9 @@ test.describe('SD card files', () => {
     await expect(ui.locator('#fs-dialog')).toBeVisible();
   });
 
-  test('lists the files on the card', async ({ui}) => {
-    await expect(ui.locator('#fs-count')).toHaveText('12 items');
+  test('lists the files on the card', async ({ui, sim}) => {
+    const files = fs.readdirSync(path.join(sim.files, 'sd')).filter(f => !f.startsWith('.'));
+    await expect(ui.locator('#fs-count')).toHaveText(`${files.length} items`);
     await expect(ui.locator('.fsFileName', {hasText: 'Griffin Relief.nc'})).toBeVisible();
   });
 

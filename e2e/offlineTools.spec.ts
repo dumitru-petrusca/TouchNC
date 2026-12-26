@@ -31,7 +31,7 @@ test('[F1] [E221] [R266] offline Tools edits survive reload and synchronize with
   await expect.poll(() => ui.evaluate(() => localStorage.getItem('touchnc.tools.draft'))).toBeNull();
   await expect(row).toContainText('Ø6');
   const commands = await sim.commands();
-  expect(commands.filter(c => c.startsWith('$T3='))).toEqual(['$T3=6mm flat,4.2']);
+  expect(commands.filter(c => c.startsWith('$T3='))).toEqual(['$T3=6mm flat 3FL,4.2']); // picking FLAT fills 3 flutes ([R292])
   await expect(row.locator('.toolsLength')).toHaveText('—');
   await expect(ui.locator('#tools-list .toolsLength').nth(1)).toHaveText('-12.50');
   expect(commands.some(c => /^(T\d|G38|G10|\$J=)/.test(c))).toBe(false);
