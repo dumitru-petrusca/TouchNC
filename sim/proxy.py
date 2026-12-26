@@ -47,7 +47,9 @@ def forward_esp800(opts):
 
 
 def rewrite_esp800(text, ws_port):
-    """Replaces the controller's WebSocket address in an [ESP800] reply with localhost:ws_port."""
+    """Replaces the controller's WebSocket address in an [ESP800] reply with localhost:ws_port and drops
+    any `simulator` key, so a real controller behind the proxy is never taken for the simulator ([C4])."""
+    text = re.sub(r'\s*#\s*simulator\s*:[^#]*', '', text)
     return re.sub(r'webcommunication:\s*\w+:[^#]*', f'webcommunication: Sync: {ws_port}:localhost ', text)
 
 

@@ -4,6 +4,7 @@ import {
 import {currentModal, isInchMode, mmToCurrent, mmToDisplay, setSpindleSafetyCheck} from './modal';
 import type {WorkZZeroCheck, WorkZZeroOptions} from './machine';
 import {isOffline} from '../http/connection';
+import {firmware} from '../http/firmware';
 import {controllerAddress, OfflineTools} from './offlineTools';
 import type {ToolSnapshot} from './toolDraft';
 import {connectionChannel, modalChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
@@ -1433,6 +1434,18 @@ export interface ReplaceToolsOptions {
    * connected send `G43.1 Z0` after the slot writes ([R300]).
    */
   remeasure?: boolean;
+  /**
+   * [R315] Simulator import only: the file's lengths and reference Z. Applied only when connected to
+   * a controller whose `[ESP800]` says `simulator:yes` ([C4]); ignored offline or on a real controller.
+   */
+  lengths?: {slots: readonly ImportedToolLength[]; referenceZ?: number};
+}
+
+/** One imported slot's Z offset (mm, relative to the reference tool) and measured flag ([R315]). */
+export interface ImportedToolLength {
+  number: number;
+  offsetMm: number;
+  measured: boolean;
 }
 
 /**
@@ -1444,6 +1457,8 @@ export interface ReplaceToolsOptions {
 export function replaceTools(newTools: ReplaceToolSpec[], opts: ReplaceToolsOptions = {}): Promise<boolean> {
   const local = isOffline();
   if (!local && (!toolsReady() || syncBusy)) return Promise.resolve(false);
+  // Imported lengths reach only the simulator, never a real controller or an offline draft ([R315]).
+  const simLengths = !local && opts.remeasure && firmware.simulator === true ? opts.lengths : undefined;
   const holders: ToolHolder[] = [];
   for (const h of opts.holders ?? []) {
     const clean = sanitizeHolder(h);
@@ -1464,7 +1479,7 @@ export function replaceTools(newTools: ReplaceToolSpec[], opts: ReplaceToolsOpti
   savedParams.clear();
   let anyParams = false;
   const defined: number[] = [];
-  const tasks: Promise<unknown>[] = [];
+  const names: string[] = [];
   for (let n = 1; n <= TOOL_COUNT; n++) {
     const t = newTools.find(item => item.number == n);
     let cleaned = t ? cleanName(t.name) : EMPTY_NAME;
@@ -1477,19 +1492,36 @@ export function replaceTools(newTools: ReplaceToolSpec[], opts: ReplaceToolsOpti
     }
     if (cleaned != EMPTY_NAME || hasToolParams(cleanParams)) defined.push(n);
     if (local || opts.remeasure) tools[n].name = cleaned;
-    if (!local) {
-      tools[n].offset = 0;
-      tasks.push(sendCommandAndGetStatus(`$T${n}=${cleaned},0`));
-    }
+    if (!local) tools[n].offset = 0;
+    names[n] = cleaned;
   }
   if (opts.remeasure) {
     measured.clear();
-    saveMeasured();
     tools[0].offset = 0;
     try { localStorage.removeItem(REFERENCE_KEY); } catch { /* ignore */ }
     const ref = referenceToolNumber();
+    if (simLengths) {
+      // [R315] measured as the file says; the reference only with the file's reference Z.
+      const file = new Map(simLengths.slots.map(l => [l.number, l]));
+      const refZ = simLengths.referenceZ;
+      for (const n of defined) {
+        const len = file.get(n);
+        if (!len?.measured || !Number.isFinite(len.offsetMm)) continue;
+        if (n == ref) {
+          if (refZ == undefined || !Number.isFinite(refZ)) continue;
+          tools[0].offset = refZ;
+          try { localStorage.setItem(REFERENCE_KEY, String(refZ)); } catch { /* ignore */ }
+        } else {
+          tools[n].offset = len.offsetMm;
+        }
+        measured.add(n);
+      }
+    }
+    saveMeasured();
     unmeasured.clear();
-    for (const n of defined.includes(ref) ? [ref, ...defined] : defined) unmeasured.add(n);
+    for (const n of defined.includes(ref) ? [ref, ...defined] : defined) {
+      if (!measured.has(n)) unmeasured.add(n);
+    }
     localStorage.setItem(UNMEASURED_KEY, JSON.stringify([...unmeasured]));
   }
   if (local) {
@@ -1497,7 +1529,13 @@ export function replaceTools(newTools: ReplaceToolSpec[], opts: ReplaceToolsOpti
         || previouslyMeasured(t.number) || baseline!.tools[t.number - 1].name != EMPTY_NAME).map(t => t.number));
     return Promise.resolve(true);
   }
-  if (opts.remeasure) tasks.push(sendCommandAndGetStatus('G43.1 Z0'));
+  const tasks: Promise<unknown>[] = [];
+  for (let n = 1; n <= TOOL_COUNT; n++) {
+    const offset = tools[n].offset == 0 ? '0' : formatFirmwareOffset(tools[n].offset);
+    tasks.push(sendCommandAndGetStatus(`$T${n}=${names[n]},${offset}`));
+  }
+  // [R300] no stale active TLO: G43.1 Z0, or on the simulator the active tool's imported offset ([R315]).
+  if (opts.remeasure) tasks.push(sendCommandAndGetStatus(simLengths ? toolLengthOffsetCommand(currentModal.tool) : 'G43.1 Z0'));
   if (anyParams || hadAny || holders.length) {
     tasks.push(saveToolParams());
   }

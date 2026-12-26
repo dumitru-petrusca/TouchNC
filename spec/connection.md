@@ -29,7 +29,8 @@
   `localStorage['touchnc.machine']` (`MILL`, 3 axes when absent) and the cached {preferences}
   ([R78]), in the offline state ([R220]). It then sends `GET /command?plain=[ESP800]` ([C1]), parses
   the `#`-delimited `key:value` response into {firmware} (version, target, hardware, WebSocket port,
-  `axisCount`, {MachineType} from `meta:machine=...`, default `MILL`) and caches machine type and
+  `axisCount`, {MachineType} from `meta:machine=...`, default `MILL`, `simulator` from a top-level
+  `simulator:yes` key only, [C4]) and caches machine type and
   axis count. When either differs from the values the UI was built with, TouchNC reloads the page
   once (only if the cache now holds the new values). Otherwise it reloads {preferences} from
   `touchnc.json` ([R78], [R222]), applies the theme and starts the watchdog.
@@ -41,6 +42,8 @@
   - [E2] ([R2]): `[ESP800]` returns
     `FW version:3.9#FW target:FluidNC#webcommunication:Sync: 81#axis:3#meta:machine=LATHE` →
     {firmware} sets `port = 81`, `axisCount = 3`, and {MachineType} = `LATHE`.
+  - [E311] ([R2], [C4]): `…#axis:3#simulator:yes` → `simulator` is true; no such key,
+    `FW version: FluidNC v3.9.6 (simulator)`, `meta:simulator=yes` or `simulator:no` → false.
   - [E165] ([R2]): no controller at `http://fluidnc.local` → the Mill UI shows `CAM` at once, no
     dialog opens, [M30] is logged once, and `[ESP800]` is retried at 2 s, 4 s, 6 s…; when it
     answers, preferences reload and the WebSocket opens.

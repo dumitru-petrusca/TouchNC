@@ -19,7 +19,7 @@ jest.mock('../machine/tools', () => {
 });
 
 import {DropboxClient} from './dropbox';
-import {exportToolsToDropbox, TOOLS_DROPBOX_PATH, toolTableExport, toolTableExportJson} from './toolDropbox';
+import {exportToolsToDropbox, TOOLS_DROPBOX_PATH, toolTableExport, toolTableExportJson, toolTableHash} from './toolDropbox';
 import * as toolsModule from '../machine/tools';
 import {currentModal} from '../machine/modal';
 import {DEFAULT_HOLDERS} from '../machine/toolHolders';
@@ -75,6 +75,23 @@ describe('tool table Dropbox export (toolDropbox.ts)', () => {
   test('[R304] referenceTool follows the master reference slot ([R283])', () => {
     mock.referenceToolNumber.mockReturnValue(7);
     expect(toolTableExport().referenceTool).toBe(7);
+  });
+
+  test('[R304] [R315] referenceZ is exported only while the reference tool is measured', () => {
+    mock.tools[0].offset = -50;
+    expect(toolTableExport().referenceZ).toBe(-50);
+    mock.measured.delete(1);
+    expect(toolTableExport()).not.toHaveProperty('referenceZ');
+    mock.tools[0].offset = 0;
+  });
+
+  test('[R316] the table hash ignores exportedAt and sub-micron noise but sees edits', () => {
+    const a = toolTableHash(toolTableExport(new Date('2026-01-01T00:00:00Z')));
+    expect(toolTableHash(toolTableExport(new Date('2026-06-01T00:00:00Z')))).toBe(a);
+    mock.tools[2].offset = -2.50001;
+    expect(toolTableHash(toolTableExport())).toBe(a);
+    mock.tools[2].offset = -2.6;
+    expect(toolTableHash(toolTableExport())).not.toBe(a);
   });
 
   test('[R304] export text is UTF-8 JSON with 2-space indent', () => {

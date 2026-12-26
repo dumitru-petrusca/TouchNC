@@ -10,8 +10,8 @@ import {currentModal} from './modal';
 import {WORK_OFFSET} from './workOffset';
 import {zZeroToolCheck} from './tools';
 
-export const LATHE = "LATHE"
-export const MILL = "MILL"
+import {LATHE, MILL} from './machineType';
+export {LATHE, MILL};
 
 const ALL_AXES = ['x', 'y', 'z', 'a', 'b', 'c'];
 export let axisNames = [...ALL_AXES];

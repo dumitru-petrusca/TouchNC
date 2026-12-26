@@ -65,3 +65,21 @@ describe('machine cache', () => {
     expect(cachedMachine()).toEqual({machine: MILL, axes: 3});
   });
 });
+
+describe('simulator marker ([C4])', () => {
+  const base = 'FW version: FluidNC v3.9.6 # webcommunication: Sync: 81 # meta:machine=MILL # axis:3';
+  test('[E311] [R2] [C4] a top-level "simulator:yes" key marks the simulator', () => {
+    expect(parseFirmwareData(base + ' # simulator:yes').simulator).toBe(true);
+    expect(parseFirmwareData('FW version:3.9#webcommunication:Sync: 81#axis:3#simulator:yes').simulator).toBe(true);
+  });
+
+  test.each([
+    ['no marker', base],
+    ['version string containing "simulator"', 'FW version: FluidNC v3.9.6 (simulator) # webcommunication: Sync: 81 # axis:3'],
+    ['branch name containing "simulator"', 'FW version: FluidNC v3.9.6 (simulator:yes-branch) # webcommunication: Sync: 81'],
+    ['meta pair instead of a top-level key', 'FW version: FluidNC v3.9.6 # webcommunication: Sync: 81 # meta:machine=MILL,simulator=yes'],
+    ['any other value', base + ' # simulator:no'],
+  ])('[E311] [R2] [C4] %s does not count', (_label, reply) => {
+    expect(parseFirmwareData(reply).simulator).toBe(false);
+  });
+});

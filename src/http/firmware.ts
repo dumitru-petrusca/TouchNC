@@ -1,5 +1,5 @@
 import {sendHttpRequest} from './http';
-import {MILL} from '../machine/machine';
+import {MILL} from '../machine/machineType';
 
 // The controller's identity from `[ESP800]` ({firmware}, [R2]), and the machine type and axis count
 // cached in localStorage so the UI can be built before the controller answers ([D14]).
@@ -14,6 +14,8 @@ export class Firmware {
   port = 0  // the WebSocket port
   axes = -1
   machine = ""
+  /** `# simulator:yes` in `[ESP800]`: the local Python simulator, never a real controller ([C4], [R315]). */
+  simulator = false
 }
 
 export let firmware = new Firmware()
@@ -61,6 +63,9 @@ export function parseFirmwareData(response: string, pairDelimiter = "#", keyValD
       fw.axes = parseInt(value)
     } else if (name == "meta") {
       parseFirmwareData(value, ",", "=", fw)
+    } else if (name == "simulator" && pairDelimiter == "#") {
+      // only this top-level key counts; never inferred from the version string ([C4])
+      fw.simulator = value == "yes"
     } else if (name == "machine") { // meta
       fw.machine = value
     }

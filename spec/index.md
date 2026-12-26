@@ -51,8 +51,8 @@ yet cite Format 0.1 IDs.
 Next I: 11
 Next T: 4
 Next U: 99
-Next R: 315
-Next E: 308
+Next R: 317
+Next E: 312
 Next F: 7
 Next N: 6
 Next C: 10
@@ -116,7 +116,7 @@ Next Q: 16
 - {pageId}: string, assigned by FluidNC WebSocket `CURRENT_ID:` or `PING:` frames; lifetime
   connection ([R3])
 - {firmware}: FluidNC metadata parsed from `[ESP800]` (version, target, hardware, WebSocket port,
-  `axisCount`, {MachineType}); lifetime page session ([R2])
+  `axisCount`, {MachineType}, `simulator` flag [C4]); lifetime page session ([R2])
 - {machineState}: {MachineState} plus optional sub-state message, feed rate, spindle speed,
   overrides, pins string, MPG bitmask, lathe RPM, SD percent and SD filename; updated on every
   `<...>` report ([R17])

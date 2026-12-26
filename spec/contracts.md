@@ -135,6 +135,10 @@
     backed by `test_files/<machine>/localfs` and `test_files/sd` (default ports `8080` HTTP / `8081`
     WS, optional `--test-api` endpoints `GET /__sim/state`, `GET|DELETE /__sim/commands`,
     `POST /__sim/alarm?code=<n>`, `POST /__sim/set?speed=&probe_z=&mpos=` for Playwright E2E tests).
+  - Simulator mode ends its `[ESP800]` reply with `# simulator:yes` (real FluidNC never sends this
+    key); TouchNC sets {firmware}`.simulator` from that top-level key only, never from the version
+    string, and only then allows [R315]. Proxy mode removes any `simulator` key from forwarded
+    `[ESP800]` replies.
   - Proxy mode serves local `dist/index.html` (injecting `window.serverUrl = location.origin`) and
     forwards HTTP and WebSocket traffic to a real FluidNC host. Both simulator and proxy modes serve
     local `dist/occt/*` assets at `GET /occt/<filename>` for offline STEP parsing and model edits

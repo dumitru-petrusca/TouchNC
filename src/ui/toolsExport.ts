@@ -5,7 +5,10 @@ import {toolEditingLocked} from './toolAccess';
 import {connectionChannel, statusReportChannel, tabSelectChannel, toolTableChannel} from '../events/eventbus';
 import {dropbox} from '../fs/dropboxdialog';
 import {DropboxError} from '../fs/dropbox';
-import {exportedToolCount, exportToolsToDropbox, fetchToolTableFromDropbox, ToolTableImport} from '../fs/toolDropbox';
+import {
+  exportedToolCount, exportToolsToDropbox, fetchToolTableFromDropbox, importTargetIsSimulator, markToolTableExported,
+  toolTableExportPending, ToolTableImport,
+} from '../fs/toolDropbox';
 import {replaceTools} from '../machine/tools';
 import {ConfirmDialog} from '../dialog/confirmdlg';
 import {messages} from '../messages/messages';
@@ -15,6 +18,8 @@ export const IMPORT_TOOLS_TITLE = 'Import tool table from Dropbox';
 export const CONNECT_DROPBOX_TITLE = 'Connect Dropbox in Preferences';
 export const EXPORTING_TITLE = 'Exporting\u2026';
 export const IMPORTING_TITLE = 'Importing\u2026';
+/** Tooltip suffix of [U95] while the table has changes not exported yet ([R316]). */
+export const EXPORT_PENDING_SUFFIX = ' \u2014 changes not exported yet';
 
 type Transfer = 'export' | 'import';
 
@@ -34,8 +39,11 @@ function updateButton(btn: HTMLButtonElement, kind: Transfer) {
   const connected = dropbox.connected();
   btn.disabled = !connected || toolEditingLocked() || !!busy;
   btn.classList.toggle(busyClass.name, busy == kind);
+  const pending = kind == 'export' && connected && !busy && toolTableExportPending();
+  btn.classList.toggle(pendingClass.name, pending);
   btn.title = busy == kind ? (kind == 'export' ? EXPORTING_TITLE : IMPORTING_TITLE)
-      : !connected ? CONNECT_DROPBOX_TITLE : kind == 'export' ? EXPORT_TOOLS_TITLE : IMPORT_TOOLS_TITLE;
+      : !connected ? CONNECT_DROPBOX_TITLE : kind == 'export' ? EXPORT_TOOLS_TITLE + (pending ? EXPORT_PENDING_SUFFIX : '')
+      : IMPORT_TOOLS_TITLE;
 }
 
 function updateAll() {
@@ -90,23 +98,35 @@ export async function importToolTable(): Promise<void> {
     setBusy(null);
   }
   if (!toolsTransferAllowed()) return;
-  new ConfirmDialog(`Import ${toolCount(doc.count)} from Dropbox? This replaces T1\u2013T15 and marks every tool `
-      + 'length unmeasured \u2014 measure the reference tool, then each tool, before running.',
-  () => void applyToolTableImport(doc),
+  const simulator = importTargetIsSimulator();
+  new ConfirmDialog(simulator
+      ? `Import ${toolCount(doc.count)} from Dropbox into the simulator? This replaces T1\u2013T15 including their Z offsets.`
+      : `Import ${toolCount(doc.count)} from Dropbox? This replaces T1\u2013T15 and marks every tool `
+        + 'length unmeasured \u2014 measure the reference tool, then each tool, before running.',
+  () => void applyToolTableImport(doc, simulator),
   {title: 'Import tool table', confirmLabel: 'Import', cancelLabel: 'Cancel', danger: true});
 }
 
 /**
  * Installs a confirmed import ([R307]): names, geometry and holders, with every offset `0` and every
- * defined slot unmeasured; offline as a draft ([R266]). Imported offsets are never applied.
+ * defined slot unmeasured; offline as a draft ([R266]). Confirmed for the simulator ([R315]), the
+ * file's offsets, measured flags and reference Z are restored too; if the target is no longer the
+ * simulator, nothing changes.
  */
-export async function applyToolTableImport(doc: ToolTableImport): Promise<void> {
+export async function applyToolTableImport(doc: ToolTableImport, simulator = false): Promise<void> {
   if (!toolsTransferAllowed()) return;  // locked or another transfer started since the confirmation opened
+  if (simulator && !importTargetIsSimulator()) {
+    messages.error('Cannot import tools from Dropbox: Not connected to the simulator.');
+    return;
+  }
   setBusy('import');
   try {
-    const ok = await replaceTools(doc.tools, {holders: doc.holders, remeasure: true});
+    const ok = await replaceTools(doc.tools, {holders: doc.holders, remeasure: true,
+      ...(simulator ? {lengths: {slots: doc.lengths, referenceZ: doc.referenceZ}} : {})});
     if (!ok) throw new Error('Tool table is not ready.');
-    messages.info(`Imported ${toolCount(doc.count)} from Dropbox \u2014 measure all tools before running`);
+    markToolTableExported();
+    messages.info(simulator ? `Imported ${toolCount(doc.count)} from Dropbox into the simulator, including Z offsets`
+        : `Imported ${toolCount(doc.count)} from Dropbox \u2014 measure all tools before running`);
   } catch (err) {
     messages.error(`Cannot import tools from Dropbox: ${reason(err)}`);
   } finally {
@@ -141,6 +161,7 @@ export function toolsImportButton(): HTMLButtonElement {
 }
 
 const iconBtnClass = cssClass("toolsTransferBtn", css`
+  position: relative;
   width: var(--ctrl-lg);
   min-width: var(--ctrl-lg);
   height: var(--ctrl-lg);
@@ -164,4 +185,21 @@ globalCss('@keyframes toolsExportPulse', css`
 
 const busyClass = cssClass("toolsExportBusy", css`
   animation: toolsExportPulse 1s ease-in-out infinite alternate;
+`)
+
+
+/** [R316] Dot badge on [U95] while the table has changes not exported yet (messages-badge look). */
+const pendingClass = cssClass("toolsExportPending", css``)
+
+cssClass("toolsExportPending::after", css`
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
 `)

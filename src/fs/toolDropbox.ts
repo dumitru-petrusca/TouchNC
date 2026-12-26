@@ -1,8 +1,11 @@
 import {
-  EMPTY_NAME, extractToolParams, getToolHolder, isEmpty, isMeasured, referenceToolNumber, ReplaceToolSpec,
-  sanitizeToolParams, TOOL_COUNT, ToolParams, tools,
+  EMPTY_NAME, extractToolParams, getToolHolder, ImportedToolLength, isEmpty, isMeasured, referenceToolNumber,
+  ReplaceToolSpec, sanitizeToolParams, TOOL_COUNT, ToolParams, tools, toolsReady,
 } from '../machine/tools';
 import {sanitizeHolder, ToolHolder} from '../machine/toolHolders';
+import {controllerAddress} from '../machine/offlineTools';
+import {isOffline} from '../http/connection';
+import {firmware} from '../http/firmware';
 import {DropboxClient, DropboxError} from './dropbox';
 
 /** Fixed Dropbox file of the tool table export, from the API root ([R304], [C8]). */
@@ -24,6 +27,8 @@ export interface ToolTableExport {
   exportedAt: string;
   units: 'mm';
   referenceTool: number;
+  /** Machine Z (mm) of the measured reference tool ([R63]); absent while it is unmeasured ([R315]). */
+  referenceZ?: number;
   tools: ExportedTool[];
   holders: Pick<ToolHolder, 'id' | 'name' | 'style' | 'segments'>[];
 }
@@ -52,11 +57,13 @@ export function toolTableExport(now: Date = new Date()): ToolTableExport {
       .map(id => getToolHolder(id))
       .filter((h): h is ToolHolder => !!h)
       .map(({id, name, style, segments}) => ({id, name, ...(style ? {style} : {}), segments}));
+  const ref = referenceToolNumber();
   return {
     version: TOOLS_EXPORT_VERSION,
     exportedAt: now.toISOString(),
     units: 'mm',
-    referenceTool: referenceToolNumber(),
+    referenceTool: ref,
+    ...(isMeasured(ref) && Number.isFinite(tools[0].offset) ? {referenceZ: tools[0].offset} : {}),
     tools: out,
     holders,
   };
@@ -77,12 +84,22 @@ export function exportedToolCount(): number {
 /** [M77] when `tools.json` does not exist in Dropbox ([R307]). */
 export const TOOLS_EXPORT_MISSING = 'No tools.json in Dropbox \u2014 export first';
 
-/** A validated import ([R307]): defined slots to install (offsets dropped), holders to merge, count. */
+/**
+ * A validated import ([R307]): defined slots to install (without offsets), holders to merge, count,
+ * and the file's lengths, which only a simulator import applies ([R315]).
+ */
 export interface ToolTableImport {
   tools: ReplaceToolSpec[];
   holders: ToolHolder[];
   count: number;
+  /** Each defined slot's `offsetMm` and `measured` flag (`measured` false when the offset is unusable). */
+  lengths: ImportedToolLength[];
+  /** The file's reference machine Z in mm, when present and finite ([R315]). */
+  referenceZ?: number;
 }
+
+/** Largest imported offset magnitude (mm) trusted by a simulator import ([R315]). */
+const MAX_IMPORTED_OFFSET_MM = 10000;
 
 const PARAM_KEYS: (keyof ToolParams)[] = [
   'type', 'diameterMm', 'fluteLengthMm', 'shankDiameterMm', 'cornerRadiusMm', 'flutes', 'tipAngleDeg',
@@ -96,7 +113,8 @@ function invalid(why: string): Error {
 /**
  * Parses and validates an export file for import ([R307]): `version: 1`, `tools` slots `1`–`15` with
  * firmware-safe names and valid [R122] geometry (at most one `PROBE`), and `holders` sanitized like
- * [R295]. `offsetMm` and `measured` are ignored: imported lengths are never trusted. Throws [M77]
+ * [R295]. `offsetMm`, `measured` and `referenceZ` are returned separately and applied only by a
+ * simulator import ([R315]); otherwise imported lengths are never trusted. Throws [M77]
  * `Invalid tools.json: …`.
  */
 export function parseToolTableExport(text: string): ToolTableImport {
@@ -111,6 +129,7 @@ export function parseToolTableExport(text: string): ToolTableImport {
     throw invalid('expected {version: 1, tools: [...]}');
   }
   const specs: ReplaceToolSpec[] = [];
+  const lengths: ImportedToolLength[] = [];
   const seen = new Set<number>();
   let probes = 0;
   js.tools.forEach((raw: any, i: number) => {
@@ -130,7 +149,12 @@ export function parseToolTableExport(text: string): ToolTableImport {
     }
     if (params.type == 'PROBE' && ++probes > 1) throw invalid('more than one PROBE tool');
     const trimmed = name.trim() || EMPTY_NAME;
-    if (trimmed != EMPTY_NAME || Object.keys(params).length) specs.push({number: n, name: trimmed, ...params});
+    if (trimmed != EMPTY_NAME || Object.keys(params).length) {
+      specs.push({number: n, name: trimmed, ...params});
+      const off = raw.offsetMm;
+      const usable = typeof off == 'number' && Number.isFinite(off) && Math.abs(off) <= MAX_IMPORTED_OFFSET_MM;
+      lengths.push({number: n, offsetMm: usable ? off : 0, measured: usable && raw.measured === true});
+    }
   });
   const holders: ToolHolder[] = [];
   const ids = new Set<string>();
@@ -142,7 +166,13 @@ export function parseToolTableExport(text: string): ToolTableImport {
     holders.push(h);
   });
   specs.sort((a, b) => a.number - b.number);
-  return {tools: specs, holders, count: specs.length};
+  lengths.sort((a, b) => a.number - b.number);
+  const refZ = js.referenceZ;
+  return {
+    tools: specs, holders, count: specs.length, lengths,
+    ...(typeof refZ == 'number' && Number.isFinite(refZ) && Math.abs(refZ) <= MAX_IMPORTED_OFFSET_MM
+      ? {referenceZ: refZ} : {}),
+  };
 }
 
 /** Downloads and validates {@link TOOLS_DROPBOX_PATH} ([R307]); a missing file throws [M77]. */
@@ -167,5 +197,72 @@ export async function exportToolsToDropbox(client: DropboxClient): Promise<numbe
   const doc = toolTableExport();
   const count = doc.tools.filter(t => !isEmpty(t.number)).length;
   await client.overwriteFile(TOOLS_DROPBOX_PATH, new TextEncoder().encode(JSON.stringify(doc, null, 2)));
+  markToolTableExported(doc);
   return count;
+}
+
+/**
+ * Whether an import goes to the local simulator ([R315]): connected, and the last `[ESP800]` carried
+ * `# simulator:yes` ([C4]). Offline or on any other controller, imported lengths are never applied.
+ */
+export function importTargetIsSimulator(): boolean {
+  return firmware.simulator === true && !isOffline();
+}
+
+/** localStorage map `{<controller address>: <hash>}` of the last successful export or import ([R316]). */
+const EXPORTED_HASH_KEY = 'touchnc.tools.exportedHash';
+
+/** 53-bit string hash (cyrb53), hex. */
+function hash(text: string): string {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+}
+
+/**
+ * Hash of an export document without `exportedAt`, with lengths rounded to 0.001 mm so a controller
+ * echo of the same offsets hashes the same ([R316]).
+ */
+export function toolTableHash(doc: ToolTableExport = toolTableExport()): string {
+  const r = (v: number) => Math.round(v * 1000) / 1000;
+  const {exportedAt: _ignored, ...rest} = doc;
+  return hash(JSON.stringify({
+    ...rest,
+    ...(rest.referenceZ != undefined ? {referenceZ: r(rest.referenceZ)} : {}),
+    tools: rest.tools.map(t => ({...t, offsetMm: r(t.offsetMm)})),
+  }));
+}
+
+function exportedHashes(): Record<string, string> {
+  try {
+    const js = JSON.parse(localStorage.getItem(EXPORTED_HASH_KEY) ?? '{}');
+    return js && typeof js == 'object' && !Array.isArray(js) ? js : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Records the table (default: the current one) as exported to this controller's address ([R316]). */
+export function markToolTableExported(doc: ToolTableExport = toolTableExport()): void {
+  try {
+    localStorage.setItem(EXPORTED_HASH_KEY, JSON.stringify({...exportedHashes(), [controllerAddress()]: toolTableHash(doc)}));
+  } catch { /* the reminder is advisory */ }
+}
+
+/**
+ * [R316] Whether the tool table differs from the last successful export or import made from this
+ * TouchNC for this controller address (never exported: whether any slot is defined). `false` while a
+ * connected table is still loading.
+ */
+export function toolTableExportPending(): boolean {
+  if (!isOffline() && !toolsReady()) return false;
+  const last = exportedHashes()[controllerAddress()];
+  if (last == undefined) return exportedToolCount() > 0;
+  return last != toolTableHash();
 }

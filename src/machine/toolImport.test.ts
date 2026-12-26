@@ -127,3 +127,88 @@ test('[E296] [R307] [R266] offline import is a draft: no controller or LocalFS w
   expect(localStorage.getItem('touchnc.tools.draft')).toBeNull();
   expect(c.tools.isMeasured(2)).toBe(false);
 });
+
+describe('simulator import restores lengths ([R315])', () => {
+  const specs = [
+    {number: 1, name: '6mm flat'}, {number: 2, name: '3mm ball'}, {number: 3, name: 'drill'},
+  ] as import('./tools').ReplaceToolSpec[];
+  const slots = [
+    {number: 1, offsetMm: 0, measured: true}, {number: 2, offsetMm: -2.5, measured: true},
+    {number: 3, offsetMm: 12.5, measured: false},
+  ];
+  function startOn(simulator: boolean) {
+    const c = start();
+    (require('../http/firmware') as typeof import('../http/firmware')).firmware.simulator = simulator;
+    const modal = (require('./modal') as typeof import('./modal')).currentModal;
+    modal.tool = 2;
+    return {...c, modal};
+  }
+
+  test('[E308] [R315] [R300] on the simulator: offsets written, measured flags and reference Z restored, then G43.1 of the active tool', async () => {
+    const c = startOn(true);
+    await c.read();
+    c.http.sendCommandAndGetStatus.mockClear();
+    expect(await c.tools.replaceTools(specs, {remeasure: true, lengths: {slots, referenceZ: -50}})).toBe(true);
+    const cmds = c.sent();
+    expect(cmds.slice(0, 4)).toEqual(['$T1=6mm flat,0', '$T2=3mm ball,-2.5', '$T3=drill,0', '$T4=--,0']);
+    expect(cmds).toHaveLength(16);
+    expect(cmds[15]).toBe('G43.1 Z-2.5');
+    expect(c.tools.tools[0].offset).toBe(-50);
+    expect(localStorage.getItem('touchnc.tools.referenceZ')).toBe('-50');
+    expect(c.tools.isMeasured(1)).toBe(true);
+    expect(c.tools.isMeasured(2)).toBe(true);
+    expect(c.tools.isMeasured(3)).toBe(false);
+    expect(c.tools.tools[3].offset).toBe(0);
+    expect(JSON.parse(localStorage.getItem('touchnc.tools.unmeasured')!)).toEqual([3]);
+    expect(c.tools.toolReferenceRequired()).toBe(false);
+  });
+
+  test('[E308] [R315] under G20 the offset is written in inches; the reference tool active gives G43.1 Z0', async () => {
+    const c = startOn(true);
+    await c.read();
+    c.modal.units = 'G20';
+    c.modal.tool = 1;
+    try {
+      c.http.sendCommandAndGetStatus.mockClear();
+      await c.tools.replaceTools(specs, {remeasure: true, lengths: {slots, referenceZ: -50}});
+      expect(c.sent()[1]).toBe('$T2=3mm ball,-0.09843');
+      expect(c.sent()[15]).toBe('G43.1 Z0');
+    } finally {
+      c.modal.units = 'G21';
+    }
+  });
+
+  test('[E308] [R315] without referenceZ (older export) the reference stays unmeasured, other measured slots stay measured', async () => {
+    const c = startOn(true);
+    await c.read();
+    await c.tools.replaceTools(specs, {remeasure: true, lengths: {slots}});
+    expect(c.tools.isMeasured(1)).toBe(false);
+    expect(c.tools.isMeasured(2)).toBe(true);
+    expect(localStorage.getItem('touchnc.tools.referenceZ')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('touchnc.tools.unmeasured')!)).toEqual([1, 3]);
+    expect(c.tools.toolReferenceRequired()).toBe(true);
+  });
+
+  test('[E309] [R315] [R307] [C4] lengths are ignored on a real controller even if passed: offsets 0, all unmeasured, G43.1 Z0', async () => {
+    const c = startOn(false);
+    await c.read();
+    c.http.sendCommandAndGetStatus.mockClear();
+    await c.tools.replaceTools(specs, {remeasure: true, lengths: {slots, referenceZ: -50}});
+    const cmds = c.sent();
+    cmds.slice(0, 15).forEach(cmd => expect(cmd).toMatch(/,0$/));
+    expect(cmds[15]).toBe('G43.1 Z0');
+    for (const n of [1, 2, 3]) expect(c.tools.isMeasured(n)).toBe(false);
+    expect(localStorage.getItem('touchnc.tools.referenceZ')).toBeNull();
+  });
+
+  test('[E309] [R315] [R266] offline the lengths are ignored even with a stale simulator flag', async () => {
+    const c = startOn(true);
+    await c.read();
+    c.offline();
+    c.http.sendCommandAndGetStatus.mockClear();
+    await c.tools.replaceTools(specs, {remeasure: true, lengths: {slots, referenceZ: -50}});
+    expect(c.http.sendCommandAndGetStatus).not.toHaveBeenCalled();
+    for (const n of [1, 2, 3]) expect(c.tools.isMeasured(n)).toBe(false);
+    expect(localStorage.getItem('touchnc.tools.referenceZ')).toBeNull();
+  });
+});

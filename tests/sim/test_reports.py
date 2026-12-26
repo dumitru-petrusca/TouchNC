@@ -190,6 +190,19 @@ class EspTest(SimTestCase):
         self.assertIn('webcommunication: Sync: 9999:localhost', reply)
         self.assertIn('meta:machine=MILL', reply)
 
+    def test_esp800_marks_the_simulator(self):
+        """[C4] [E311] the simulator's [ESP800] reply ends with a top-level simulator:yes key"""
+        reply = self.sim.sync_command('[ESP800]')
+        self.assertTrue(reply.rstrip().endswith('# simulator:yes'), reply)
+
+    def test_proxy_drops_a_simulator_key_from_forwarded_esp800(self):
+        """[C4] proxy mode never reports a forwarded controller as the simulator"""
+        from sim.proxy import rewrite_esp800
+        text = rewrite_esp800('FW version: FluidNC v3.9.6 # webcommunication: Sync: 81 # axis:3 # simulator:yes', 9999)
+        self.assertNotIn('simulator', text)
+        self.assertIn('webcommunication: Sync: 9999:localhost', text)
+        self.assertIn('axis:3', text)
+
     def test_startup_log_reports_the_http_port(self):
         self.sim = self.make_sim(http_port=1234)
         self.assertIn('[MSG:INFO: HTTP started on port 1234]', self.cmd('$SS'))

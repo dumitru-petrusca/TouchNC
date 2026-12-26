@@ -1016,7 +1016,7 @@ class Simulator:
             return (f'FW version: FluidNC {FW_VERSION} (simulator) # FW target:grbl-embedded  # FW HW:Direct SD  '
                     f'# primary sd:/sd # secondary sd:none  # authentication:no '
                     f'# webcommunication: Sync: {self.ws_port}:localhost # hostname:fluidnc '
-                    f'# meta:machine={self.machine} # axis:3')
+                    f'# meta:machine={self.machine} # axis:3 # simulator:yes')  # [C4]: only the simulator sends it
         if code == 400:
             return json.dumps({'EEPROM': self.wifi})
         if code == 401:

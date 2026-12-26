@@ -12,8 +12,8 @@
 | [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283], [R292], [R293], [R297], [R298] |
 | [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel`, `#tool-holder-phone-qr`, `#tool-holder-phone-url`, `#tool-holder-phone-ip`, `#tool-holder-phone-status`, `#tool-holder-phone-cancel`, `#tool-holders-export`, `#tool-holders-import`, `#tool-holder-notice` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288], [R289], [R290], [R291], [R294], [R295], [R296] |
 | [U92] | Tools top-bar Holders button | `#tools-holders-btn` | [R61.1], [R288] |
-| [U95] | Tools top-bar Export button (icon only) | `#tools-export-btn` | [R304], [R307], [M76] |
-| [U96] | Tools top-bar Import button (icon only) | `#tools-import-btn` | [R304], [R307], [M77] |
+| [U95] | Tools top-bar Export button (icon only) | `#tools-export-btn` | [R304], [R307], [R316], [M76] |
+| [U96] | Tools top-bar Import button (icon only) | `#tools-import-btn` | [R304], [R307], [R315], [M77] |
 
 ## Behavior
 ### Tool table management
@@ -280,8 +280,9 @@
   non-empty slots; `Cancel` / `Export`); `Export` then writes the current tool table to Dropbox
   `/TouchNC/tools.json` from the API root ([C8], [D19]), replacing an earlier export, as UTF-8 JSON
   with 2-space indent:
-  `{version: 1, exportedAt: <ISO time>, units: "mm", referenceTool: <n>, tools: [...], holders: [...]}`.
-  `referenceTool` is the master reference slot ([R283]); `tools` lists all `T1`–`T15` as
+  `{version: 1, exportedAt: <ISO time>, units: "mm", referenceTool: <n>, referenceZ?, tools: [...],`
+  `holders: [...]}`. `referenceTool` is the master reference slot ([R283]); `referenceZ` its stored
+  machine Z in mm ([R63]), only while it is measured (read only by [R315]); `tools` lists all `T1`–`T15` as
   `{number, name, offsetMm, measured, ...}` (empty slots with `name: "--"`), `offsetMm` the slot's
   stored Z offset in mm even under `G20`, `measured` as in [R298], followed by the slot's stored
   [R122] parameters (only those set); `holders` holds only the library holders ([R258]) referenced
@@ -309,8 +310,8 @@
   `Import tool table from Dropbox`, just left of [U95]) first downloads `/TouchNC/tools.json` ([C8])
   and validates it: `version: 1`, a `tools` array of slots `1`–`15` (each once) with names of at most
   31 characters without `,;&#` or control characters and valid [R122] parameters (at most one
-  `PROBE`), and an optional `holders` array sanitized like [R295]; `offsetMm` and `measured` are
-  ignored. It then asks to confirm (danger style) `Import <n> tools from Dropbox? This replaces T1–T15
+  `PROBE`), and an optional `holders` array sanitized like [R295]; `offsetMm`, `measured` and
+  `referenceZ` are ignored (unknown keys too), except on the simulator ([R315]). It then asks to confirm (danger style) `Import <n> tools from Dropbox? This replaces T1–T15
   and marks every tool length unmeasured — measure the reference tool, then each tool, before
   running.` (`<n>` = defined slots; `Cancel` / `Import`). `Import` replaces all 15 slots' names and
   [R122] parameters (slots not in the file become empty; a geometry-only slot is named from its
@@ -336,6 +337,44 @@
     `Imported 2 tools from Dropbox — measure all tools before running`; `Cancel` changes nothing; text
     `{` logs `Invalid tools.json: not JSON` and asks nothing; offline the same import sends nothing
     until reconnected and then writes every slot with offset `0`.
+- [R315] Simulator import: when [U96]'s import starts while connected and {firmware}`.simulator` is
+  set ([C4]), [R307] asks instead (danger) `Import <n> tools from Dropbox into the simulator? This
+  replaces T1–T15 including their Z offsets.` and `Import` also restores lengths: each defined
+  non-reference slot measured in the file with a usable `offsetMm` (finite, at most 10,000 mm) is
+  written `$T<n>=<name>,<offsetMm>` (active units, [C2]) and marked measured; the reference slot
+  ([R283]) is written `0` and marked measured only when the file has a finite `referenceZ`, which
+  becomes the stored reference Z ([R63]); every other slot is written `0` and stays unmeasured
+  (reference first). `G43.1 Z<offset>` for the active tool then follows ([R300]; `0` for the
+  reference, an unmeasured or no tool) and [M77] logs the simulator notice. Offline or without the
+  marker, [R307] applies unchanged; `replaceTools` re-checks the marker, so imported lengths never
+  reach a real controller.
+  Timing: as [R307].
+  Order: slot writes, `tools.json`, then `G43.1`.
+  Overlap: as [R307]; if the target is no longer the simulator when `Import` is tapped, nothing
+  changes.
+  Failure: as [R307]; a lost simulator logs `Cannot import tools from Dropbox: Not connected to the
+  simulator.` (error, [M77]).
+  - [E308] ([R315], [M77]): on the simulator with `T2` active, a file with `referenceZ: -50`, `T1`
+    (measured reference), `T2` (`-2.5`, measured) and `T3` (`12.5`, `measured: false`) shows the
+    simulator dialog and sends `$T1=6mm flat,0`, `$T2=3mm ball,-2.5`, `$T3=drill,0`, `--,0` for the
+    rest, then `G43.1 Z-2.5`; reference Z becomes `-50`, `T1`/`T2` are measured and `T3` is not;
+    under `G20` `T2` is written `-0.09843`; without `referenceZ`, `T1` stays unmeasured and `T2`
+    stays measured.
+  - [E309] ([R315], [R307], [C4]): the same file with a real controller (no `simulator:yes`),
+    offline, or with `simulator` only in the version string shows the [R307] danger dialog and writes
+    every slot `,0` then `G43.1 Z0` (offline: nothing until sync), all lengths unmeasured.
+- [R316] Export reminder: while Dropbox is connected and no transfer runs, [U95] shows a dot badge
+  (theme `--accent`, the messages-badge look) and its tooltip appends ` — changes not exported yet`
+  when the document [R304] would export, without `exportedAt` and with lengths rounded to 0.001 mm,
+  hashes differently from the last successful export or import ([R307], [R315]) from this TouchNC,
+  kept per controller address in `localStorage['touchnc.tools.exportedHash']`. With no record it
+  shows if any slot is defined; it stays hidden while a connected table is still loading.
+  Timing: re-evaluated on every tool table, connection or tab change.
+  Order: an export records the uploaded document; an import records the table after the slot writes.
+  Failure: a failed export or import keeps the badge; unreadable storage counts as no record.
+  - [E310] ([R316], [U95]): after an export the badge is hidden; measuring `T2` or changing `T3`'s
+    diameter shows it with tooltip `Export tool table to Dropbox — changes not exported yet`; another
+    export or a successful import hides it; a different controller address keeps its own record.
 - [R287] Spindle flange types: a holder's spindle mount is `CAT40`, `BT40`, `CAT30`, `BT30` or none,
   stored as that standard's trailing segments (tool-side land, 60° flank, groove bottom flat, 60°
   flank, spindle-side land, then the gauge neck up to the gauge line), so stickout, collision,

@@ -35,6 +35,24 @@ describe('tool table Dropbox import parsing (toolDropbox.ts)', () => {
     expect(res.holders.map(h => h.id)).toEqual(['my-shrink']);
   });
 
+  test('[R315] [R307] lengths and referenceZ are returned separately; unusable offsets are unmeasured', () => {
+    const res = parseToolTableExport(doc({referenceZ: -50}));
+    expect(res.referenceZ).toBe(-50);
+    expect(res.lengths).toEqual([
+      {number: 1, offsetMm: 0, measured: true},
+      {number: 2, offsetMm: -2.5, measured: true},
+      {number: 4, offsetMm: 7, measured: false},
+    ]);
+    const bad = parseToolTableExport(doc({referenceZ: 'x', tools: [
+      {number: 1, name: 'a', offsetMm: 'nope', measured: true},
+      {number: 2, name: 'b', offsetMm: 1e6, measured: true},
+      {number: 3, name: 'c', offsetMm: 1, measured: 'yes'},
+    ]}));
+    expect(bad.referenceZ).toBeUndefined();
+    expect(bad.lengths.every(l => !l.measured)).toBe(true);
+    expect(parseToolTableExport(doc()).referenceZ).toBeUndefined();  // older exports
+  });
+
   test.each([
     ['{', 'Invalid tools.json: not JSON'],
     [JSON.stringify({version: 2, tools: []}), 'Invalid tools.json: expected {version: 1, tools: [...]}'],
