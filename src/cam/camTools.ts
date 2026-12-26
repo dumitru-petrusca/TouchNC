@@ -23,11 +23,12 @@ import {
 } from './camSetup';
 import {
   addOperation, CONTOUR_SIDES, CUT_DIRECTIONS, MachiningPlan, moveOperation, OPERATION_TYPES,
-  PlanEnvironment, PlanOperation, PlanResult, planForAgent, removeOperation, removeSetup, setOrigin, setPlan,
+  PlanEnvironment, PlanOperation, PlanResult, planForAgent, removeOperation, removeSetup, setOrigin, setPlan, SUPPORTED_GENERATE_TYPES,
   describeStock, setSetup, setStock, setupForAgent, setupsForAgent, updateOperation, updatePlanInfo,
 } from './machiningPlan';
 import {describeHolding} from './camHolding';
-import type {OpSimOutcome} from './camGenerator';
+import type {CamGenerateOutcome, OpSimOutcome} from './camGenerator';
+import {operationLineRanges, summarizeGcode} from './gcodeSummary';
 import {describeEdit, editFaceIds, EditRequest, FailedEdit, formatEditFaces, MAX_DIAMETER_MM, MAX_MOVE_MM, ModelEdit} from '../step/modelEdits';
 
 export {toolTypeFromName};
@@ -78,6 +79,11 @@ export interface CamAgentContext {
    * returns a base64 PNG, leaving the live viewport, camera and selection unchanged ([R123]).
    */
   captureSimulation?(outcome: Extract<OpSimOutcome, { ok: true }>, opts: { view: StepViewName, showToolpath: boolean }): string | undefined
+  /**
+   * Generates one setup's program exactly as `Post` does ([R116], [R320]) without loading, saving or
+   * uploading it. Undefined while no STEP file is loaded.
+   */
+  generateProgram?(setupName: string): Promise<CamGenerateOutcome | { ok: false, error: string }>
   /** The model edit list and the edits the shown model lacks ([R254], [R256]). */
   modelEdits?: { edits: ModelEdit[], failed: FailedEdit[] }
   /** Sets or clears one face's model edit like the Edit button ([R250], [R256]). */
@@ -710,6 +716,21 @@ export const CAM_TOOL_DECLARATIONS: CamToolDeclaration[] = [
   ...setupToolDeclarations(),
   {
     type: 'function',
+    name: 'get_gcode',
+    description:
+        'Inspect the G-code that Post would generate for a setup (default: the selected setup) or for one of its operations, without loading, saving or uploading it. Returns a summary (line count; G0/G1/G2/G3/G38 move counts; M6 tool changes with tool numbers; Z min/max in work mm; feed range; spindle RPMs; estimated cycle time; arc count and min/max radius; chordRuns = runs of >= 5 short G1 XY chords lying on a circle, i.e. faceted arcs that are not G2/G3, with line range, chord count, radius and centre), the numbered program lines from fromLine (max 400 per call) and, for a whole setup, the line range of every operation. Use it to answer questions about the program (arcs vs chords, plunges, feeds, speeds, tool changes, Z depths, specific lines) instead of guessing. Read-only; works while a program runs.',
+    parameters: {
+      type: 'object',
+      properties: {
+        setup: {type: 'string', description: 'Optional setup name (default: the selected setup).'},
+        operation: {type: 'integer', description: 'Optional op number within the setup (as the Plan tab numbers them, 1-based): limit the summary and lines to that operation.'},
+        fromLine: {type: 'integer', description: 'Optional first program line to return (1-based, default: the first line of the program or operation).'},
+        maxLines: {type: 'integer', description: 'Optional number of lines to return (default 200, max 400; 0 for the summary only).'},
+      },
+    },
+  },
+  {
+    type: 'function',
     name: 'add_tool',
     description:
         'Propose adding a tool to an EMPTY slot of the CNC tool table (with optional structured geometry saved in tools.json). The user must tap Apply on a confirmation card before it is written. Never sets Z length offsets (they come from measuring on the Tools page).',
@@ -939,6 +960,11 @@ export function describeCamToolUsage(name: string, args: Record<string, unknown>
       const n = Array.isArray(args.operationIds) ? args.operationIds.length : 0;
       return n == 0 ? 'Simulated operations' : `Simulated ${n} ${n == 1 ? 'operation' : 'operations'}`;
     }
+    case 'get_gcode': {
+      const where = typeof args.operation == 'number' ? ` of op ${args.operation}` : '';
+      const setup = typeof args.setup == 'string' && args.setup ? ` (${args.setup})` : '';
+      return `Read the G-code${where}${setup}`;
+    }
     case 'get_model_edits':
       return 'Read model edits';
     case 'edit_model':
@@ -955,6 +981,9 @@ export function describeCamToolUsage(name: string, args: Record<string, unknown>
  * [R123]); undefined when the chip label is used as is.
  */
 export function describeCamToolActivity(name: string, args: Record<string, unknown>): string | undefined {
+  if (name == 'get_gcode') {
+    return 'Generating G-code';
+  }
   if (name == 'simulate_operations') {
     const n = Array.isArray(args.operationIds) ? args.operationIds.length : 0;
     return n == 0 ? 'Simulating operations' : `Simulating ${n} ${n == 1 ? 'operation' : 'operations'}`;
@@ -1521,6 +1550,10 @@ export function executeCamTool(
       // Asynchronous tool: runCamAgentTurn awaits executeEditModel ([R256]).
       return err('edit_model runs asynchronously and is not available here.');
 
+    case 'get_gcode':
+      // Asynchronous tool: runCamAgentTurn awaits executeGetGcode ([R320]).
+      return err('get_gcode runs asynchronously and is not available here.');
+
     default:
       return err(`Unknown tool "${name}".`);
   }
@@ -1530,6 +1563,88 @@ export function executeCamTool(
 
 /** Tools awaited by the agent loop besides simulate_operations. */
 export const CAM_EDIT_TOOLS = new Set(['edit_model']);
+
+export const GCODE_DEFAULT_LINES = 200;
+export const GCODE_MAX_LINES = 400;
+
+/**
+ * `get_gcode` ([R320]): the setup's program as `Post` generates it (via `ctx.generateProgram`), with a
+ * summary, a numbered slice and per-operation line ranges, or just one operation's part. Read-only.
+ */
+export async function executeGetGcode(args: Record<string, unknown>, ctx: CamAgentContext): Promise<CamToolOutput> {
+  const err = (message: string): CamToolOutput => ({data: {error: message}, isError: true});
+  if (!ctx.model) return err('No STEP model is loaded.');
+  const plan = ctx.plan;
+  let setupName = ctx.activeSetupName && plan.setups.some(s => s.name == ctx.activeSetupName)
+      ? ctx.activeSetupName : plan.setups[0]?.name;
+  if (args.setup !== undefined && args.setup !== null && args.setup !== '') {
+    const want = String(args.setup).trim().toLowerCase();
+    const s = plan.setups.find(x => x.name.toLowerCase() == want);
+    if (!s) return err(`Unknown setup "${String(args.setup)}". Setups: ${plan.setups.map(x => x.name).join(', ')}.`);
+    setupName = s.name;
+  }
+  if (!setupName) return err('The plan has no setups.');
+  const intArg = (name: string, min: number, max: number): number | undefined | string => {
+    const v = args[name];
+    if (v === undefined || v === null) return undefined;
+    const n = typeof v == 'number' ? v : Number(v);
+    if (!Number.isInteger(n) || n < min || n > max) return `${name} must be an integer from ${min} to ${max}.`;
+    return n;
+  };
+  const setupOps = plan.operations.filter(o => o.setup == setupName);
+  const opNum = intArg('operation', 1, Math.max(1, setupOps.length));
+  const fromArg = intArg('fromLine', 1, Number.MAX_SAFE_INTEGER);
+  const maxArg = intArg('maxLines', 0, GCODE_MAX_LINES);
+  for (const v of [opNum, fromArg, maxArg]) {
+    if (typeof v == 'string') return err(v);
+  }
+  if (opNum != undefined && setupOps.length == 0) return err(`${setupName} has no operations.`);
+  const op = opNum != undefined ? setupOps[(opNum as number) - 1] : undefined;
+  if (op && !SUPPORTED_GENERATE_TYPES.has(op.type)) {
+    return err(`Op ${opNum} (${op.name}) is a ${op.type} operation, which generates no G-code.`);
+  }
+  if (!ctx.generateProgram) return err('Generating G-code needs a loaded STEP file.');
+
+  const outcome = await ctx.generateProgram(setupName);
+  if (!outcome.ok) return err(outcome.error || 'Could not generate G-code.');
+  const lines = outcome.gcode.replace(/\n+$/, '').split('\n').map(l => l.replace(/\r$/, ''));
+  const generated = outcome.operations.filter(o => o.status == 'ok' && !o.context);
+  const ranges = operationLineRanges(lines, generated);
+  const numberOf = (id: number) => setupOps.findIndex(o => o.id == id) + 1;
+
+  let from = 1, to = lines.length;
+  if (op) {
+    const r = ranges.find(x => x.id == op.id);
+    if (!r) {
+      const res = outcome.operations.find(o => o.id == op.id);
+      return err(`Op ${opNum} (${op.name}) is not in the program${res?.message ? `: ${res.message}` : ` (${res?.status ?? 'not generated'})`}.`);
+    }
+    from = r.fromLine;
+    to = r.toLine;
+  }
+  const maxLines = (maxArg as number | undefined) ?? GCODE_DEFAULT_LINES;
+  const start = (fromArg as number | undefined) ?? from;
+  if (start > to) return err(`fromLine ${start} is past the last line (${to}).`);
+  const sliceFrom = Math.max(start, from);
+  const sliceTo = Math.min(to, sliceFrom + maxLines - 1);
+  const slice = maxLines == 0 ? [] : lines.slice(sliceFrom - 1, sliceTo).map((l, k) => `${sliceFrom + k}: ${l}`);
+  const truncated = maxLines > 0 && sliceTo < to;
+
+  return {
+    data: {
+      setup: setupName,
+      fileName: outcome.fileName,
+      ...(op ? {operation: {number: opNum, id: op.id, name: op.name, type: op.type, fromLine: from, toLine: to}} : {}),
+      totalLines: lines.length,
+      summary: summarizeGcode(lines, from, to),
+      ...(maxLines > 0 ? {lines: slice} : {}),
+      ...(truncated ? {note: `Showing lines ${sliceFrom}-${sliceTo} of ${op ? `${from}-${to}` : to}; call again with fromLine ${sliceTo + 1} for more.`} : {}),
+      ...(op ? {} : {
+        operationLines: ranges.map(r => ({number: numberOf(r.id), id: r.id, name: r.name, fromLine: r.fromLine, toLine: r.toLine})),
+      }),
+    },
+  };
+}
 
 /** The edit list as the agent sees it ([R256]). */
 function modelEditsForAgent(ctx: CamAgentContext): Record<string, unknown> {

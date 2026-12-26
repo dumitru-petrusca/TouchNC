@@ -13,7 +13,7 @@
 | [U65] | (removed 2026-12-20: replaced by [U86]) |  |  |
 | [U68] | Setup tab: header and operation cards | `#cam-plan-pane`, `#cam-missing-tools` | [R100], [R106], [R108], [R116], [R118], [R119], [R126], [R127], [R130], [R131], [R135], [R139], [R146], [R147], [R149], [R151], [R153], [R158], [R172], [R225], [R268] |
 | [U69] | CAM setup dialog | `#cam-setup-dialog`, `#cam-setup-pane`, `#cam-setup-dialog-close` | [R114], [R185], [R192] |
-| [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-mic`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125], [R192], [R204], [R256], [R264] |
+| [U66] | CAM Assistant dock | `#cam-agent-status`, `#cam-chat-input`, `#cam-chat-mic`, `#cam-chat-send`, `#cam-chat-clear` | [R100], [R101], [R102], [R104], [R105], [R123], [R125], [R192], [R204], [R256], [R264], [R320], [R321] |
 | [U86] | CAM setup tabs | `#cam-tab-setup-<n>`, `#cam-tab-inspect`, `#cam-setup-header`, `#cam-setup-summary`, `#cam-setup-start` | [R98], [R100], [R185], [R191], [R192], [R193], [R194], [R204], [R205], [R206] |
 | [U87] | Stock button & dialog | `#step-stock`, `#cam-stock-dialog`, `#cam-stock-material`, `#cam-stock-dialog-close` | [R114], [R188], [R195], [R271] |
 | [U90] | Workholding button & dialog | `#cam-setup-workholding`, `#cam-workholding-dialog`, `#cam-workholding-section`, `#cam-holding-kind`, `#cam-holding-fixture`, `#cam-holding-fixtures`, `#cam-holding-jaw-offset`, `#cam-workholding-dialog-close` | [R191], [R192], [R207], [R309], [R313] |
@@ -158,16 +158,17 @@
   - [E38] ([R100]): with `Gemini API Key` empty, [U66] shows the Preferences prompt; with a key set,
     sending a question calls `POST /v1/interactions` with `x-goog-api-key` and escapes `<script>` in
     rendered Markdown.
-- [R101] The CAM agent exposes 32 internal tools capped at `20` calls per question: inspection
+- [R101] The CAM agent exposes 34 internal tools capped at `20` calls per question: inspection
   (`get_model_summary`, `list_faces`, `get_face_details`, `list_edges`, `get_edge_details`,
   `measure_distance`, `get_machine_context`, `get_tool_table`, `list_tool_holders`,
-  `suggest_feeds_speeds`), viewport/selection control (`select_faces`, `select_edges`,
-  `clear_selection`, `set_view`, `capture_viewport` returning a PNG snapshot without changing the
-  on-screen view), tool-table editing (`add_tool`, `update_tool`, [R105]), machining planning
-  (`get_plan`, `set_plan`, `update_plan_info`, `add_operation`, `update_operation`,
+  `list_fixtures` ([R314]), `suggest_feeds_speeds`), viewport/selection control (`select_faces`,
+  `select_edges`, `clear_selection`, `set_view`, `capture_viewport` returning a PNG snapshot without
+  changing the on-screen view), tool-table editing (`add_tool`, `update_tool`, [R105]), machining
+  planning (`get_plan`, `set_plan`, `update_plan_info`, `add_operation`, `update_operation`,
   `remove_operation`, `move_operation`, [R107]), stock and setup editing (`set_stock`, [R196];
   `get_setups`, `set_setup`, `set_origin`, `remove_setup`, [R112]), operation verification
-  (`simulate_operations`, [R123]) and model edits (`get_model_edits`, `edit_model`, [R256]).
+  (`simulate_operations`, [R123]), program inspection (`get_gcode`, [R320]) and model edits
+  (`get_model_edits`, `edit_model`, [R256]).
   Selection tools immediately highlight the 1-based B-rep faces/edges in [U63] and sync [U64].
   - [E39] ([R101]): asking the agent to select the curved face or circular edges of
     `rounded-cube.step` calls `list_faces`/`list_edges` then `select_faces`/`select_edges` and
@@ -210,6 +211,45 @@
   - [E214] ([R263]): `list_tool_holders` returns the seeded defaults (`ER16`, `ER32`, `TG100`,
     Weldon, drill chucks) and any user holders, without a `predefined` flag; `update_tool` accepts
     `stickoutMm: 28` and `holderId: "er16"`.
+- [R320] The agent tool `get_gcode {setup?, operation?, fromLine?, maxLines?}` returns the program
+  `Post` would generate ([R116]) for `setup` (default the selected setup), or one `operation`
+  (per-setup op number, [R303]) of it, in the format of [R321], through the same path: the same
+  blocking checks (no supported operation, references to review, unapplied model edits, missing
+  tools [M63]), in-process start ([R190]) and `generateContourGCode` call. Successful programs (from
+  `Post` or `get_gcode`) are cached, the last `4` per model, keyed by the setup's request identity
+  ([R133]); `get_gcode` reuses a cached program while the key is unchanged, while `Post` always
+  regenerates and refreshes the cache. It never loads the program into `Program`, saves, uploads,
+  or changes the plan, selected setup, selection or view, and touches no machine; being CPU-only it
+  is allowed while {ProgramLocked}. Unknown setup, out-of-range numbers, a stub operation,
+  `fromLine` past the end or a generation failure return `{ error }` (the blocking or generator
+  message). The prompt tells the agent to use it for questions about the program (arcs vs chords,
+  plunges, feeds, tool changes) instead of guessing.
+  - [E317] ([R320]): calling `get_gcode` loads nothing into `Program`, writes no SD file, sends no
+    command and leaves the plan, selected setup, selection and view unchanged; a second call for
+    the same unchanged setup returns the cached program without generating again.
+- [R321] `get_gcode` ([R320]) returns `fileName`, `totalLines`, a `summary` of its scope (line count;
+  `G0`/`G1`/`G2`/`G3`/`G38` move counts with modal motion; `M6` count and tool changes with line and
+  tool number; Z min/max of move end points in work mm; feed range of `G1`–`G3` moves; spindle
+  RPMs; estimated cycle time at `5000 mm/min` rapids; arc count and min/max radius; `chordRuns`:
+  up to `20` runs of ≥ `5` consecutive same-Z `G1` XY moves shorter than `3 mm` whose vertices lie
+  within `0.05 mm` of one circle, turning one way by ≤ 90° per chord, each with line range, chord
+  count, fitted radius, centre and Z), `lines` numbered with program line numbers (`<n>: <text>`)
+  from `fromLine` (default the scope's first line) for `maxLines` (default `200`, max `400`, `0` for
+  the summary only) with a `note` naming the next `fromLine` when truncated, and for a whole setup
+  `operationLines` (op number, id, name, range from its `(OP …)` marker to its last line before
+  the next tool-change/spindle preamble or the end block). An operation's scope is its range of the
+  whole setup's program, with modal state carried from line 1.
+  - [E315] ([R321]): a two-tool program with `G0`, `G1`, one `G2 … I0 J10`, a `G38.2 Z-8` and
+    `T1`/`T2 M6` reports `G0 7`, `G1 3`, `G2 1`, `G38 1`, tool changes `T1` (line 6) and `T2`
+    (line 21), Z `-8`…`35`, feeds `150`–`1200`, RPMs `8000`, `12000` and one arc of `R10`; 20
+    chords of 4° on a circle `R39` centred (10, 20) give one chord run of `20` chords, radius `39`,
+    centre (10, 20); a straight zig-zag of 20 short moves, 8 mm chords and true `G2`/`G3` arcs give
+    none.
+  - [E316] ([R320], [R321], [R303], [M63]): with `Setup 1` ops `Face`, `Tap` (stub), `Drill`,
+    `get_gcode {maxLines: 10}` returns lines `1:`–`10:` with a note naming `fromLine 11` and
+    `operationLines` op 1 `Face` and op 3 `Drill`; `{operation: 3}` returns only the `Drill` range
+    starting at its `(OP Drill)` line; `{operation: 2}` returns `{ error }` (stub); with a missing
+    tool it returns `{ error: "Create missing tools in the tool table before posting: 6mm flat" }`.
 - [R264] [U66] provides live streaming voice dictation via `#cam-chat-mic` using Gemini Transcribe
   Live 1 (`models/gemini-transcribe-live-1`, `SMART` mode, CNC `customVocabulary` biasing, [C5]).
   Tapping `#cam-chat-mic` captures mono audio from the input chosen in Preferences ([R265], [C3]),
