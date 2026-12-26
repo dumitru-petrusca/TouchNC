@@ -31,7 +31,8 @@ import {validateProgram} from '../../toolpath/validate';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload, CamGenerateToolPayload} from '../camGenerator';
 import {CamSetup, CamStock, defaultSetup, evaluateSetup, stockAlong} from '../camSetup';
 import {
-  assembleNativeProgram, crossSectionFromPolys, getWorkEdges, getWorkFaces, loadManifold, NativeOpSuccess,
+  assembleNativeProgram, CHORD_TOL, chordCountForArc, crossSectionFromPolys, getWorkEdges, getWorkFaces, loadManifold,
+  MAX_CHORD_MM, NativeOpSuccess,
   overhangShadowCrossSection, unionCrossSections,
 } from './nativeCamCommon';
 import {generateNativeContour} from './nativeContour';
@@ -687,7 +688,7 @@ describe('nativeContour ([R115], [R116], [R132], [R159])', () => {
 
   const bodyStepPath = path.resolve(__dirname, '../../../models/Body.STEP');
   const testBody = fs.existsSync(bodyStepPath) ? test : test.skip;
-  const topStepPath = path.resolve(__dirname, '../../../models/Top.STEP');
+  const topStepPath = path.resolve(__dirname, '../../step/testdata/top-curved-wall.step');
   const testTop = fs.existsSync(topStepPath) ? test : test.skip;
 
   testTop('[E116] [R115] Top.STEP curved open edge (faces 9/14): one open pass per level, entered in air, no ramps', async () => {
@@ -704,6 +705,202 @@ describe('nativeContour ([R115], [R116], [R132], [R159])', () => {
     });
     expect(res.message).toMatch(/0 loop\(s\) \+ 1 open path\(s\)/);
     expect(res.message ?? '').not.toMatch(/ramped/);
+  });
+
+  testTop('[E350] [R350] Top.STEP edge 33 (R42.4 concave wall): one exact G3 of radius 42.4 − 3.175 about the exact centre, tangent lead-in and exit, no G1 chords', async () => {
+    const bytes = new Uint8Array(fs.readFileSync(topStepPath));
+    const occt = await occtImportJs();
+    const model = buildStepModel(occt.ReadStepFile(bytes, null), 'Top.STEP', 'local');
+    const {setup, stockBox} = setupFromModel(model, {
+      stock: {shape: 'box', mode: 'auto', marginSideMm: 0, marginTopMm: 0, marginBottomMm: 0},
+    });
+    const edge = getWorkEdges(model, setup).find(e => e.id == 33)!;
+    expect(edge.kind).toBe('circular');
+    const tool = flatTool(6.35);
+    const res = await generateOk({
+      op: contourOp({edgeFaces: [[edge.faceIds[0], edge.faceIds[1]]], side: 'outside', depthMm: 12.7, stepdownMm: 12.7}),
+      tool, setup, model,
+    });
+    const {gm, errors} = runAndValidate(setup, stockBox, tool, res);
+    expect(errors).toEqual([]);
+    expect(gm.badArcs).toEqual([]);
+    const z = cutLevels(gm, stockBox.top)[0];
+    const cutting = gm.moves.filter(m => m.kind != MoveKind.Rapid && Math.abs(m.z0 - z) < 1e-6 && Math.abs(m.z1 - z) < 1e-6
+      && Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-6);
+    // lead-in line, one arc, exit line: at most 3 motion blocks, the curve itself all G2/G3
+    expect(cutting.length).toBeLessThanOrEqual(3);
+    const arcs = cutting.filter(m => m.arc);
+    expect(arcs.length).toBe(1);
+    const a = arcs[0].arc!;
+    expect(a.r).toBeCloseTo(42.4 - 3.175, 2);
+    expect(Math.hypot(a.cx - edge.center![0], a.cy - edge.center![1])).toBeLessThan(0.002);
+    const lines = res.gcodeLines.filter(l => /^G[23]\b/.test(l));
+    expect(lines.every(l => l.startsWith('G3'))).toBe(true);   // climb, tool inside the concave circle
+    // the lead-in and exit lines are tangent to the arc
+    for (const m of cutting.filter(c => !c.arc)) {
+      const onArc = Math.abs(Math.hypot(m.x1 - a.cx, m.y1 - a.cy) - a.r) < 0.002 ? [m.x1, m.y1] : [m.x0, m.y0];
+      const dx = m.x1 - m.x0, dy = m.y1 - m.y0, L = Math.hypot(dx, dy);
+      const radial = [(onArc[0] - a.cx) / a.r, (onArc[1] - a.cy) / a.r];
+      expect(Math.abs((dx * radial[0] + dy * radial[1]) / L)).toBeLessThan(0.002);
+    }
+  });
+
+  test('[R351] exact arcs that must become G1 chords: sagitta <= CHORD_TOL (0.005 mm), chords <= 1 mm', () => {
+    expect(CHORD_TOL).toBe(0.005);
+    expect(MAX_CHORD_MM).toBe(1);
+    for (const [r, sweep] of [[39.4, 1.2], [3, Math.PI], [0.5, 2 * Math.PI], [500, 0.1], [0.004, 1]]) {
+      const n = chordCountForArc(r, sweep);
+      const chord = 2 * r * Math.sin(sweep / n / 2);
+      const sag = r * (1 - Math.cos(sweep / n / 2));
+      expect(sag).toBeLessThanOrEqual(CHORD_TOL + 1e-12);
+      expect(chord).toBeLessThanOrEqual(MAX_CHORD_MM + 1e-12);
+    }
+  });
+
+  test('[E351] [R350] exact circular edges: outside/inside × climb/conventional loops and a partial arc are exact G2/G3 on R ± toolR, no G1 chords', async () => {
+    const N = 24;   // coarse tessellation: 15° chords, sagitta 0.10 mm on R12
+    const tool = flatTool(6);
+    const onCircle = (x: number, y: number, cx: number, cy: number, r: number) => Math.abs(Math.hypot(x - cx, y - cy) - r) < 0.05;
+    /** `dr`: tool-centre radius offset (+3 outside, −3 inside); centre and radius from the exact work edge. */
+    const check = async (model: StepModel, op: CamGenerateOpPayload, dr: number, g: 'G2' | 'G3') => {
+      const {setup, stockBox} = setupFromModel(model);
+      const [fa, fb] = op.edgeFaces![0];
+      const edge = getWorkEdges(model, setup).find(e => e.faceIds.includes(fa) && e.faceIds.includes(fb))!;
+      expect(edge.kind).toBe('circular');
+      const [cx, cy] = edge.center!;
+      const r = edge.radius! + dr;
+      const res = await generateOk({op, tool, setup, model});
+      const {gm, errors} = runAndValidate(setup, stockBox, tool, res);
+      expect(errors).toEqual([]);
+      expect(gm.badArcs).toEqual([]);
+      const levels = cutLevels(gm, stockBox.top);
+      const z = levels[levels.length - 1];
+      const atZ = gm.moves.filter(m => m.kind != MoveKind.Rapid && Math.abs(m.z0 - z) < 1e-6 && Math.abs(m.z1 - z) < 1e-6
+        && Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 1e-6);
+      const arcs = atZ.filter(m => m.arc);
+      expect(arcs.length).toBeGreaterThanOrEqual(1);
+      for (const m of arcs) {
+        expect(m.arc!.r).toBeCloseTo(r, 2);
+        expect(Math.hypot(m.arc!.cx - cx, m.arc!.cy - cy)).toBeLessThan(0.003);   // I/J rounded to 0.001
+      }
+      // no G1 chord on the circle: no line move has both ends on it
+      const chords = atZ.filter(m => !m.arc && onCircle(m.x0, m.y0, cx, cy, r) && onCircle(m.x1, m.y1, cx, cy, r));
+      expect(chords).toEqual([]);
+      const words = res.gcodeLines.filter(l => /^G[23]\b/.test(l)).map(l => l.slice(0, 2));
+      expect(new Set(words)).toEqual(new Set([g]));
+      return {arcs, setup};
+    };
+    // (a) cylinder boss R12 on a plate, by its top edge loop: outside, R + 3
+    const cb = new BrepMeshBuilder();
+    const top: Array<[V3, V3, V3]> = [], wall: Array<[V3, V3, V3]> = [], plate: Array<[V3, V3, V3]> = [];
+    for (let i = 0; i < N; i++) {
+      const t0 = ringPt(12, i, N, 0), t1 = ringPt(12, i + 1, N, 0);
+      const b0 = ringPt(12, i, N, -10), b1 = ringPt(12, i + 1, N, -10);
+      const o0 = rectPt(30, 30, i, N, -10), o1 = rectPt(30, 30, i + 1, N, -10);
+      top.push([[0, 0, 0], t0, t1]);
+      wall.push([b0, b1, t1], [b0, t1, t0]);
+      plate.push([b0, o0, o1], [b0, o1, b1]);
+    }
+    const bossTopId = cb.addFace(top);
+    const bossWallId = cb.addFace(wall);
+    const plateId = cb.addFace(plate);
+    addBlockSides(cb, 30, 30, -15, -10);
+    const boss = cb.build('cyl-boss-plate');
+    const bossEdge: [number, number] = [bossTopId, bossWallId];
+    const full = await check(boss, contourOp({edgeFaces: [bossEdge], faceIds: [plateId], stepdownMm: 10}), 3, 'G2');
+    // a full circle is split into (at least) two arcs
+    expect(full.arcs.length).toBeGreaterThanOrEqual(2);
+    await check(boss, contourOp({edgeFaces: [bossEdge], faceIds: [plateId], stepdownMm: 10, cutDirection: 'conventional'}), 3, 'G3');
+    // (b) through-hole Ø24 by its top edge loop: inside, R − 3
+    const hole = makeThroughHole(60, 60, 10, 24, N);
+    const holeEdge = getWorkEdges(hole.model, setupFromModel(hole.model).setup)
+      .find(e => e.faceIds.includes(hole.topFaceId) && e.faceIds.includes(hole.wallFaceId))!;
+    expect(holeEdge.kind).toBe('circular');
+    const holeFaces: [number, number] = [holeEdge.faceIds[0], holeEdge.faceIds[1]];
+    await check(hole.model, contourOp({edgeFaces: [holeFaces], side: 'inside', depthMm: 10, stepdownMm: 10}), -3, 'G3');
+    await check(hole.model, contourOp({edgeFaces: [holeFaces], side: 'inside', depthMm: 10, stepdownMm: 10, cutDirection: 'conventional'}), -3, 'G2');
+    // (c) partial arc: the open semicircular top edge of a D-shape (R8 about (10, 0)), R + 3
+    const db = new BrepMeshBuilder();
+    const M = 12;
+    const arcTop: V3[] = Array.from({length: M + 1}, (_, i) => {
+      const a = -Math.PI / 2 + (Math.PI * i) / M;
+      return [10 + 8 * Math.cos(a), 8 * Math.sin(a), 0];
+    });
+    const arcBot: V3[] = arcTop.map(([x, y]) => [x, y, -8]);
+    const dTop: Array<[V3, V3, V3]> = [[[0, -8, 0], arcTop[0], arcTop[M]], [[0, -8, 0], arcTop[M], [0, 8, 0]]];
+    const dBot: Array<[V3, V3, V3]> = [[[0, -8, -8], arcBot[M], arcBot[0]], [[0, -8, -8], [0, 8, -8], arcBot[M]]];
+    const dWall: Array<[V3, V3, V3]> = [];
+    for (let i = 0; i < M; i++) {
+      dTop.push([[10, 0, 0], arcTop[i], arcTop[i + 1]]);
+      dBot.push([[10, 0, -8], arcBot[i + 1], arcBot[i]]);
+      dWall.push([arcBot[i], arcBot[i + 1], arcTop[i + 1]], [arcBot[i], arcTop[i + 1], arcTop[i]]);
+    }
+    const dTopId = db.addFace(dTop);
+    db.addFace(dBot);
+    const dWallId = db.addFace(dWall);
+    db.addQuad([0, -8, -8], arcBot[0], arcTop[0], [0, -8, 0]);
+    db.addQuad(arcBot[M], [0, 8, -8], [0, 8, 0], arcTop[M]);
+    db.addQuad([0, 8, -8], [0, -8, -8], [0, -8, 0], [0, 8, 0]);
+    const dModel = db.build('d-partial-arc');
+    for (const [dir, g] of [['climb', 'G2'], ['conventional', 'G3']] as const) {
+      const {arcs} = await check(dModel, contourOp({edgeFaces: [[dTopId, dWallId]], depthMm: 8, stepdownMm: 8, cutDirection: dir}), 3, g);
+      // 180° split into two arcs covering the whole semicircle
+      const sweep = arcs.reduce((s, m) => s + Math.abs(m.arc!.sweep), 0);
+      expect(sweep).toBeGreaterThan(Math.PI - 0.01);
+    }
+  });
+
+  test('[E352] [R351] a tessellated non-circular curve (ellipse edge) still arc-fits within the tessellation-aware tolerance', async () => {
+    // D-shape whose curved side is half an ellipse (a = 12, b = 8), 48 chords: kind 'curved', no exact geometry
+    const db = new BrepMeshBuilder();
+    const M = 48, ea = 12, eb = 8;
+    const arcTop: V3[] = Array.from({length: M + 1}, (_, i) => {
+      const t = -Math.PI / 2 + (Math.PI * i) / M;
+      return [ea * Math.cos(t), eb * Math.sin(t), 0];
+    });
+    const arcBot: V3[] = arcTop.map(([x, y]) => [x, y, -8]);
+    const dTop: Array<[V3, V3, V3]> = [], dBot: Array<[V3, V3, V3]> = [], dWall: Array<[V3, V3, V3]> = [];
+    for (let i = 0; i < M; i++) {
+      dTop.push([[0, 0, 0], arcTop[i], arcTop[i + 1]]);
+      dBot.push([[0, 0, -8], arcBot[i + 1], arcBot[i]]);
+      dWall.push([arcBot[i], arcBot[i + 1], arcTop[i + 1]], [arcBot[i], arcTop[i + 1], arcTop[i]]);
+    }
+    const topId = db.addFace(dTop);
+    db.addFace(dBot);
+    const wallId = db.addFace(dWall);
+    db.addQuad(arcBot[M], arcBot[0], arcTop[0], arcTop[M]);
+    const model = db.build('half-ellipse');
+    const {setup, stockBox} = setupFromModel(model);
+    const edge = getWorkEdges(model, setup).find(e => e.faceIds.includes(topId) && e.faceIds.includes(wallId))!;
+    expect(edge.kind).toBe('curved');
+    const tool = flatTool(6);
+    const res = await generateOk({op: contourOp({edgeFaces: [[topId, wallId]], depthMm: 8, stepdownMm: 8}), tool, setup, model});
+    const {gm, errors} = runAndValidate(setup, stockBox, tool, res);
+    expect(errors).toEqual([]);
+    expect(gm.badArcs).toEqual([]);
+    // work frame: map work XY back to the model via the setup's origin
+    const e0 = getWorkEdges(model, setup).find(e => e.id == edge.id)!;
+    const dxo = e0.points[0][0] - arcTop[0][0], dyo = e0.points[0][1] - arcTop[0][1];
+    /** Distance from a work point to the true ellipse (dense sampling). */
+    const distToEllipse = (x: number, y: number) => {
+      const px = x - dxo, py = y - dyo;
+      let best = Infinity;
+      for (let k = 0; k <= 4000; k++) {
+        const t = -Math.PI / 2 + (Math.PI * k) / 4000;
+        best = Math.min(best, Math.hypot(px - ea * Math.cos(t), py - eb * Math.sin(t)));
+      }
+      return best;
+    };
+    const z = cutLevels(gm, stockBox.top)[0];
+    const onCurve = gm.moves.filter(m => m.kind != MoveKind.Rapid && Math.abs(m.z0 - z) < 1e-6 && Math.abs(m.z1 - z) < 1e-6
+      && Math.abs(distToEllipse(m.x0, m.y0) - 3) < 0.1 && Math.abs(distToEllipse(m.x1, m.y1) - 3) < 0.1);
+    // mostly arcs (far fewer blocks than the 48 source chords), every sample within 0.05 mm of the offset curve
+    const arcCount = onCurve.filter(m => m.arc).length;
+    expect(arcCount).toBeGreaterThan(0);
+    expect(onCurve.length).toBeLessThan(M / 2);
+    for (const m of onCurve) {
+      for (const [x, y] of samplePoints(m, 0.1)) expect(Math.abs(distToEllipse(x, y) - 3)).toBeLessThan(0.05);
+    }
   });
 
   testBody('[R115] [R116] Body.STEP bayonet recess (Face 29, tube Ø84.8/Ø59.1, T1 6.35 mm): inside finish contour, 0 errors, nothing cut under the lugs', async () => {

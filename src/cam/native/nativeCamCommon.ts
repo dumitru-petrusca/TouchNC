@@ -293,6 +293,19 @@ export function segmentsForArc(radius: number, sweepRad: number, tol = 0.02): nu
   return Math.max(4, Math.ceil(Math.abs(sweepRad) / Math.max(step, 1e-3)));
 }
 
+/** Max chord error (sagitta, mm) when an exact arc has to be emitted as `G1` chords ([R351]). */
+export const CHORD_TOL = 0.005;
+/** Max chord length (mm) when an exact arc has to be emitted as `G1` chords ([R351]). */
+export const MAX_CHORD_MM = 1.0;
+
+/** Number of `G1` chords for an exact arc: sagitta <= CHORD_TOL and chords <= MAX_CHORD_MM ([R351]). */
+export function chordCountForArc(radius: number, sweepRad: number): number {
+  const sw = Math.abs(sweepRad);
+  if (!(radius > 0) || sw < 1e-12) return 1;
+  const step = radius > CHORD_TOL ? 2 * Math.acos(Math.max(-1, Math.min(1, 1 - CHORD_TOL / radius))) : Math.PI;
+  return Math.max(1, Math.ceil(sw / Math.max(step, 1e-4)), Math.ceil((radius * sw) / MAX_CHORD_MM));
+}
+
 export function circlePoly(cx: number, cy: number, r: number, tol = 0.02, ccw = true): Poly2 {
   const n = Math.max(16, segmentsForArc(r, 2 * Math.PI, tol));
   const out: Poly2 = [];
