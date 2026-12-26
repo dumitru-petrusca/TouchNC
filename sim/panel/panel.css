@@ -137,13 +137,25 @@ button.warn { border-color: #6b4a12; }
 .limits { display: grid; gap: 8px; }
 .limit-row {
   display: grid;
-  grid-template-columns: 1fr 110px 1fr;
+  grid-template-columns: 1fr 150px 1fr;
   align-items: center;
   gap: 8px;
 }
 .limit-row .axis { text-align: center; font-weight: 700; }
 .limit-row .axis small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; line-height: 1.3; }
 .limit-row .toggle[aria-pressed="true"] { background: #7f1d1d; border-color: #f87171; color: #fee2e2; }
+.limit-row .toggle:disabled { opacity: .35; cursor: not-allowed; }
+.select {
+  flex: 1;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 1px solid #3a3f48;
+  border-radius: 8px;
+  background: #111317;
+  color: var(--text);
+  font: inherit;
+}
+#jog-limit-go:disabled { opacity: .4; cursor: not-allowed; }
 
 .label { flex: 0 0 96px; display: flex; align-items: center; gap: 6px; }
 .led { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #3a3f48; }

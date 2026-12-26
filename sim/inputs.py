@@ -23,6 +23,11 @@ PULSE_S = 0.5  # how long a momentary probe/toolsetter "contact now" holds the p
 SEEK_SCALER = 1.1  # Homing.h _seek_scaler: the first approach travels max_travel x 1.1
 MPG_STEP_MM = 0.001  # one handwheel click at x1
 MPG_MULTIPLIERS = (1, 10, 100)
+# Motor.cpp limit pins per switch direction; limit_all_pin serves both.
+LIMIT_PINS = {'-': ('limit_neg_pin', 'limit_all_pin'), '+': ('limit_pos_pin', 'limit_all_pin')}
+JOG_INTO_LIMIT_MM = 2.0  # panel "Jog into limit": the switch trips this far from the start ([R368])
+JOG_INTO_LIMIT_TRAVEL_MM = 5.0  # the jog's length, so it overruns the switch if nothing stops it
+JOG_INTO_LIMIT_FEED = 300.0  # mm/min
 
 
 class PhysicalInputs:
@@ -34,6 +39,8 @@ class PhysicalInputs:
         self.probe_stuck = self.toolsetter_stuck = False
         self.probe_pulse = self.toolsetter_pulse = 0.0
         self.homing_switches_fail = False  # panel: the homing switches never trip
+        self.limit_note = ''  # the last switch trip that only changed Pn: ([R367])
+        self.limit_note_seq = 0
         self.last_alarm = 0
         self.critical = False
         self.unhomed = 0
@@ -84,8 +91,25 @@ class PhysicalInputs:
         """Probe::get_state: the probe and toolsetter pins are ORed."""
         return self.probe_pin() or self.toolsetter_pin()
 
+    def limit_wired(self, key):
+        """A switch exists only if motor0/motor1 of its axis has a limit pin for its direction ([R365])."""
+        cfg = self.axis_cfg(key[0])
+        for m in ('motor0', 'motor1'):
+            motor = cfg.get(m)
+            if not isinstance(motor, dict):
+                continue
+            for name in LIMIT_PINS[key[1]]:
+                pin = motor.get(name)
+                if pin is not None and str(pin).strip() and str(pin).strip().upper() != 'NO_PIN':
+                    return True
+        return False
+
+    def limit_active(self, key):
+        """An unwired switch never reaches the controller, even if it was left on before a reboot."""
+        return self.limits[key] and self.limit_wired(key)
+
     def axis_limited(self, i):
-        return self.limits[AXES[i] + '-'] or self.limits[AXES[i] + '+']
+        return self.limit_active(AXES[i] + '-') or self.limit_active(AXES[i] + '+')
 
     def pin_string(self):
         """Report.cpp report_recompute_pin_string: P, T, limit axes, then control pins in Control.cpp order."""
@@ -206,27 +230,82 @@ class PhysicalInputs:
             return self.raise_alarm(18)
         return []
 
+    def limit_key(self, axis, direction):
+        key = f'{str(axis).upper()}{direction}'
+        if key not in self.limits:
+            raise ValueError(f'unknown limit {key}')
+        return key
+
     def set_limit(self, axis, direction, on):
-        """A limit switch. protocol_do_limit: during homing it ends the axis's approach; Idle without
-        MPG mode, or moving with hard_limits on that axis, is a critical ALARM:1; otherwise only Pn:."""
+        """A limit switch. Only wired switches can be turned on ([R365]); turning one off always works."""
         with self.lock:
-            key = f'{axis.upper()}{direction}'
-            if key not in self.limits:
-                raise ValueError(f'unknown limit {key}')
+            key = self.limit_key(axis, direction)
             on = bool(on)
+            if on and not self.limit_wired(key):
+                raise ValueError(f'{key} limit is not wired in config.yaml')
             if self.limits[key] == on:
                 return []
             self.limits[key] = on
             if not on:
                 return []
+            return self.limit_tripped(key)
+
+    def limit_tripped(self, key):
+        """protocol_do_limit: during homing it ends the axis's approach; Idle without MPG mode, or moving
+        with hard_limits on that axis, is a critical ALARM:1; otherwise only Pn: changes, and the panel
+        notes why ([R367])."""
+        i = AXES.index(key[0])
+        if self.state == 'Home':
+            return self.homing_limit_reached(i)
+        if self.state == 'Idle' and not self.mpg_mode():
+            return self.raise_alarm(1)
+        if self.state in ('Run', 'Jog', 'Hold', 'Door') and self.hard_limits(i):
+            return self.raise_alarm(1)
+        if self.state == 'Idle':
+            why = 'MPG mode: no alarm'
+        elif self.state in ('Run', 'Jog', 'Hold', 'Door'):
+            why = f'hard limits off on {key[0]}: no alarm'
+        elif self.state == 'Alarm':
+            why = 'already in alarm'
+        else:
+            why = f'{self.state}: no alarm'
+        self.limit_note = f'Limit {key} active ({why})'
+        self.limit_note_seq += 1
+        return []
+
+    def jog_into_limit(self, axis, direction):
+        """Panel "Jog into limit" ([R368]): a slow jog toward a wired switch, which trips after
+        JOG_INTO_LIMIT_MM. Returns (started, reason)."""
+        with self.lock:
+            key = self.limit_key(axis, direction)
+            if not self.limit_wired(key):
+                return False, f'{key} limit is not wired in config.yaml'
+            if self.limits[key]:
+                return False, f'{key} limit is already on'
+            if self.state != 'Idle' or self.busy():
+                return False, 'Jog into limit needs Idle with nothing running'
             i = AXES.index(key[0])
-            if self.state == 'Home':
-                return self.homing_limit_reached(i)
-            if self.state == 'Idle' and not self.mpg_mode():
-                return self.raise_alarm(1)
-            if self.state in ('Run', 'Jog', 'Hold', 'Door') and self.hard_limits(i):
-                return self.raise_alarm(1)
-            return []
+            sign = 1 if key[1] == '+' else -1
+            reply = self.jog(f'G21 G91 {key[0]}{sign * JOG_INTO_LIMIT_TRAVEL_MM:.3f} F{JOG_INTO_LIMIT_FEED:g}')
+            if reply != ['ok']:
+                return False, f'jog refused: {reply[0]}'
+            self.queue[-1].limit_trip = (key, i, self.mpos[i] + sign * JOG_INTO_LIMIT_MM)
+            return True, ''
+
+    def limit_switch_reached(self, mv, new_pos, out):
+        """advance(): a "Jog into limit" move crosses its switch, which turns on where it is."""
+        key, i, at = mv.limit_trip
+        sign = 1 if key[1] == '+' else -1
+        if sign * (new_pos[i] - at) < -1e-9:
+            return False
+        mv.limit_trip = None
+        span = new_pos[i] - self.mpos[i]
+        f = (at - self.mpos[i]) / span if abs(span) > 1e-12 else 1.0
+        self.mpos = [self.mpos[k] + (new_pos[k] - self.mpos[k]) * f for k in range(3)]
+        if self.limit_wired(key) and not self.limits[key]:
+            self.limits[key] = True
+            out += self.limit_tripped(key)
+        return True
 
     def mpg_click(self, axis, clicks, multiplier=1):
         """Turns an axis handwheel. Returns (moved, reason). MPG.cpp: only an unlocked MPG moves, only
@@ -242,7 +321,7 @@ class PhysicalInputs:
             if not self.mpg_mode():
                 return False, 'MPGs move only in Idle, Hold or a critical alarm, with no motion planned'
             delta = int(clicks) * multiplier * MPG_STEP_MM * (-1 if self.mpg_reverse(i) else 1)
-            if (delta > 0 and self.limits[AXES[i] + '+']) or (delta < 0 and self.limits[AXES[i] + '-']):
+            if (delta > 0 and self.limit_active(AXES[i] + '+')) or (delta < 0 and self.limit_active(AXES[i] + '-')):
                 return False, f'{AXES[i]} is on its {"+" if delta > 0 else "-"} limit'
             self.mpos[i] += delta
             return True, ''

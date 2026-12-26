@@ -4,7 +4,7 @@
 ### Simulator control panel
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U111] | Simulator control panel page | `GET /__sim/` (`#state`, `#estop`, `#limits`, `#mpgs`, `#latency`, `#log`) | [R331], [R332], [R333], [R334], [R335], [R336], [R337], [R338], [R339] |
+| [U111] | Simulator control panel page | `GET /__sim/` (`#state`, `#estop`, `#limits`, `#jog-limit`, `#mpgs`, `#latency`, `#log`) | [R331], [R332], [R333], [R334], [R335], [R336], [R337], [R338], [R339], [R365], [R366], [R367], [R368] |
 
 ## Behavior
 ### Control panel and virtual machine inputs
@@ -13,11 +13,11 @@ machine; its behaviour follows the FluidNC fork (`my-changes-2`): `Control.cpp`,
 `Machine/Homing.cpp`, `MotionControl.cpp`, `Probe.cpp`, `Report.cpp` and `Machine/MPG.cpp`.
 
 - [R331] In simulator mode, `fluidnc-web-sim.py` serves [U111] at `GET /__sim/`: a self-contained
-  dark, touch-friendly page (`sim/panel/` `index.html`, `panel.css`, `panel.js`, no build step) with
-  its JSON API `GET /__sim/api/state` and `POST /__sim/api/<pin|button|limit|mpg|set|connection>`.
-  Startup logs [M90]; `--panel` also opens the page in the default browser; `--no-panel` disables it
-  (404). Proxy mode answers 404 to every `/__sim/*` path and never forwards one. The `--test-api`
-  endpoints keep their own gate ([C4]). The page polls the state every 250 ms.
+  dark, touch-friendly page (`sim/panel/`: `index.html`, `panel.css`, `panel.js`) with its JSON API
+  `GET /__sim/api/state` and `POST /__sim/api/<pin|button|limit|jog_limit|mpg|set|connection>`.
+  Startup logs [M90]; `--panel` opens the page in a browser; `--no-panel` disables it (404). Proxy
+  mode answers 404 to every `/__sim/*` path and never forwards one. The `--test-api` endpoints keep
+  their own gate ([C4]). The page polls the state every 250 ms.
   Timing: actions apply at once; the readout follows within one 250 ms poll.
   Order: each action runs under the simulator lock, between simulation ticks and commands.
   Overlap: several open panels see the same machine.
@@ -55,14 +55,14 @@ machine; its behaviour follows the FluidNC fork (`my-changes-2`): `Control.cpp`,
   - [E338] ([R333]): `Alarm` with the door open → `$X` →
     `[MSG:INFO: ALARM: Input Pin Initially On]`, `ALARM:11`, `error:13`, still `Alarm`; `$H` →
     `error:13`.
-- [R334] Limit switches: six toggles `−X`…`+Z` (every simulated axis has both, whatever
-  `config.yaml` wires). An active switch adds its axis letter to `Pn:`. Tripping one during homing
+- [R334] Limit switches: six toggles `−X`…`+Z`, of which only the switches wired in `config.yaml`
+  ([R365]) turn on. An active wired switch adds its axis letter to `Pn:`. Tripping one during homing
   follows [R335]; in `Idle` outside MPG mode ([R337]), or in `Run`/`Jog`/`Hold`/`Door` on an axis
   whose `motor0`/`motor1` `hard_limits` is true, it stops at once with the critical `ALARM:1`
   (`Hard Limit`, `Reset to continue`; axes unhomed with `must_home`). Otherwise only `Pn:` changes.
   - [E339] ([R334]): X has `hard_limits: true`; jogging X, `+X` on →
-    `[MSG:INFO: ALARM: Hard Limit]`, `ALARM:1`, `[MSG:ERR: Reset to continue]`, `Pn:X`; `−Y` (no
-    `hard_limits`) during a `G1` move → `Pn:Y` only, still `Run`.
+    `[MSG:INFO: ALARM: Hard Limit]`, `ALARM:1`, `[MSG:ERR: Reset to continue]`, `Pn:X`; `−Y` (wired,
+    no `hard_limits`) during a `G1` move → `Pn:Y` only, still `Run`.
   - [E340] ([R334]): at rest, `−X` on → `Pn:X` only when an axis has an `mpg` block (the mill
     `config.yaml`); with no MPGs → `ALARM:1`.
 - [R335] Homing switches: each `$H` cycle seeks its axes' switches, which trip at their homing
@@ -77,6 +77,41 @@ machine; its behaviour follows the FluidNC fork (`my-changes-2`): `Control.cpp`,
     `[MSG:INFO: Homed]`, `Idle`.
   - [E342] ([R335]): never-trip on, Z `max_travel_mm: 100` → Z travels to +110, then `ALARM:9`; `+Z`
     already on at `$H` → `ALARM:8`; reset mid-cycle → `ALARM:6`, `Alarm`.
+- [R365] Limit wiring: a switch is wired when its axis's `motor0` or `motor1` has `limit_neg_pin`
+  (`−`), `limit_pos_pin` (`+`) or `limit_all_pin` (both) set to a pin other than `NO_PIN`. The panel
+  disables an unwired switch's toggle (tooltip `Not wired in config.yaml`) and
+  `POST /__sim/api/limit` turning it on answers
+  `400 {ok: false, error: "<axis><dir> limit is not wired in config.yaml"}`. A switch left on but no
+  longer wired after a reboot is not in `Pn:` and can still be turned off.
+  - [E380] ([R365]): no limit pins → `{"axis": "Y", "dir": "+", "on": true}` → 400,
+    `Y+ limit is not wired in config.yaml`, no `Pn:`, still `Idle`.
+  - [E381] ([R365], [R366]): Y wires only `limit_neg_pin` → `limits_wired` has only `Y-` true; the
+    `+Y` toggle is disabled with tooltip `Not wired in config.yaml`.
+  - [E387] ([R365], [R334]): bundled mill `config.yaml`, wired like the owner's machine → all six
+    switches wired with `hard_limits: true`; jogging Y, `−Y` → `ALARM:1`; a `G1 Z50` move, `+Z` →
+    `ALARM:1`, `Alarm`.
+- [R366] Per axis, the panel shows `no switches wired`, or `hard limits on|off`, the outcome at rest
+  (`at rest: Pn only (MPG mode)` when any axis has an `mpg` block, else `at rest: alarms`) and while
+  moving (`moving: alarms` with `hard_limits`, else `moving: Pn only`), as [R334] decides them.
+  - [E382] ([R366]): bundled mill config → each axis shows `hard limits on`,
+    `at rest: Pn only (MPG mode)`, `moving: alarms`.
+- [R367] A switch turned on that only changes `Pn:` (no homing, no alarm) shows a note in `#notice`:
+  `Limit <axis><dir> active (<why>)`, with `<why>` `MPG mode: no alarm` (at rest),
+  `hard limits off on <axis>: no alarm` (moving) or `already in alarm`. The state carries it as
+  `limit_note` with a `limit_note_seq` that increases with each note.
+  - [E383] ([R367]): mill config at rest, `−X` on → `Pn:X`, `Idle`, no alarm, note
+    `Limit X- active (MPG mode: no alarm)`.
+  - [E384] ([R367]): Y without `hard_limits` during a `G1` move, `+Y` → `Run`, note
+    `Limit Y+ active (hard limits off on Y: no alarm)`; in `ALARM:13`, `−Z` →
+    `Limit Z- active (already in alarm)`.
+- [R368] `Jog into limit` (`#jog-limit` picks a wired switch) posts `jog_limit {axis, dir}`: in
+  `Idle` with nothing running it jogs that axis 5 mm toward the switch at 300 mm/min, and the switch
+  turns on 2 mm from the start, then acts as [R334] says. Otherwise it answers `{ok: false, error}`:
+  `<key> limit is not wired in config.yaml`, `<key> limit is already on` or
+  `Jog into limit needs Idle with nothing running`. The button is disabled outside `Idle`.
+  - [E385] ([R368]): mill config, `−Y` → `Jog`; Y −2 → `−Y` on, `ALARM:1`, `Alarm (critical)`.
+  - [E386] ([R368], [R367]): Z without `hard_limits`, `+Z` → switch on at Z 2 with the note, the jog
+    ends at Z 5 in `Idle`; `+X` already on, or during a `G1` move, or an unwired switch → refused.
 - [R336] Probe: `Surface Z` sets the probe plane (`--probe-z`). `Contact now` activates the probe
   pin (`P`) for 0.5 simulated seconds and `Stuck on` holds it; the toolsetter pin (`T`) has the same
   pair and is ORed with the probe. A probe toward the work (`G38.2`/`G38.3`, so `G38.6`/`G38.7`)

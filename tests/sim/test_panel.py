@@ -1,12 +1,16 @@
 """The simulator control panel ([R331]-[R339]): the machine's physical inputs and the /__sim/ routes."""
 
 import copy
+import os
 import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import yaml
+
 from sim import server
+from sim.common import ROOT
 from tests.sim.helpers import BASE_CONFIG, SimTestCase
 
 
@@ -21,6 +25,22 @@ def with_axes(cfg, **axes):
     for axis, block in axes.items():
         cfg['axes'][axis].update(block)
     return cfg
+
+
+def motor(neg=True, pos=True, hard_limits=False):
+    """A motor0 block wiring the axis's limit switches ([R365])."""
+    block = {'hard_limits': hard_limits}
+    if neg:
+        block['limit_neg_pin'] = 'gpio.12'
+    if pos:
+        block['limit_pos_pin'] = 'uart_channel1.4:pu:low'
+    return {'motor0': block}
+
+
+def mill_config():
+    """The bundled mill config.yaml the simulator runs by default."""
+    with open(os.path.join(ROOT, 'test_files', 'mill', 'localfs', 'config.yaml')) as f:
+        return yaml.safe_load(f)
 
 
 class EStopTest(SimTestCase):
@@ -131,7 +151,7 @@ class DoorTest(SimTestCase):
 
 class LimitTest(SimTestCase):
     def config(self):
-        return with_axes(config(), x={'motor0': {'hard_limits': True}})
+        return with_axes(config(), x=motor(hard_limits=True), y=motor())
 
     def test_hard_limit_while_moving(self):
         """[E339] [R334] a switch on an axis with hard_limits while jogging: critical ALARM:1"""
@@ -159,7 +179,7 @@ class LimitTest(SimTestCase):
 
 class LimitWithMpgTest(SimTestCase):
     def config(self):
-        return with_axes(config(), x={'mpg': {}, 'motor0': {'hard_limits': True}})
+        return with_axes(config(), x={'mpg': {}, **motor(hard_limits=True)})
 
     def test_at_rest_in_mpg_mode_only_pn(self):
         """[E340] [R334] at rest in MPG mode a switch only shows in Pn:"""
@@ -172,7 +192,7 @@ class LimitWithMpgTest(SimTestCase):
 
 class HomingSwitchTest(SimTestCase):
     def config(self):
-        return with_axes(config(), z={'homing': {'cycle': 1, 'mpos_mm': 5.0}, 'max_travel_mm': 100.0})
+        return with_axes(config(), z={'homing': {'cycle': 1, 'mpos_mm': 5.0}, 'max_travel_mm': 100.0, **motor()})
 
     def test_switch_tripped_during_the_approach_homes_there(self):
         """[E341] [R335] a switch of the approaching axis ends its approach at mpos_mm"""
@@ -247,7 +267,7 @@ class ProbeTest(SimTestCase):
 
 class MpgTest(SimTestCase):
     def config(self):
-        return with_axes(config(), x={'mpg': {}}, z={'mpg': {'reverse': True}})
+        return with_axes(config(), x={'mpg': {}, **motor()}, z={'mpg': {'reverse': True}})
 
     def test_moves_only_when_unlocked_and_idle(self):
         """[E345] [R337] a handwheel moves its axis only while unlocked, in MPG mode"""
@@ -291,7 +311,7 @@ class LosePositionTest(SimTestCase):
         self.assertEqual(self.sim.state, 'Alarm')
 
 
-class PanelServerTest(SimTestCase):
+class PanelClient(SimTestCase):
     """The /__sim/ routes on a real Simulator, without network servers."""
 
     def setUp(self):
@@ -308,6 +328,14 @@ class PanelServerTest(SimTestCase):
 
     def post(self, action, body):
         return self.client.post(f'/__sim/api/{action}', json=body)
+
+    def state(self):
+        return self.client.get('/__sim/api/state').json
+
+
+class PanelServerTest(PanelClient):
+    def config(self):
+        return with_axes(config(), y=motor(), z=motor())
 
     def test_serves_the_panel(self):
         """[E333] [R331] GET /__sim/ serves the panel page and its assets"""
@@ -379,6 +407,149 @@ class PanelServerTest(SimTestCase):
         self.opts.panel_enabled = False
         self.assertEqual(self.client.get('/__sim/').status_code, 404)
         self.assertEqual(self.client.get('/__sim/api/state').status_code, 404)
+
+
+class UnwiredLimitTest(PanelClient):
+    """BASE_CONFIG wires no limit switches; Y gets only its - switch."""
+
+    def config(self):
+        return with_axes(config(), y=motor(pos=False, hard_limits=True))
+
+    def test_unwired_switch_cannot_be_turned_on(self):
+        """[E380] [R365] an unwired switch is refused by the API and never shows in Pn:"""
+        with self.assertRaisesRegex(ValueError, 'X\\+ limit is not wired in config.yaml'):
+            self.sim.set_limit('X', '+', True)
+        res = self.post('limit', {'axis': 'Y', 'dir': '+', 'on': True})
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.json, {'ok': False, 'error': 'Y+ limit is not wired in config.yaml'})
+        self.assertFalse(self.sim.limits['Y+'])
+        self.assertEqual(self.sim.state, 'Idle')
+        self.assertNotIn('Pn:', self.sim.status_report())
+        # A switch left on while unwired (e.g. config.yaml changed and rebooted) is ignored and can be cleared.
+        self.sim.limits['X-'] = True
+        self.assertNotIn('Pn:', self.sim.status_report())
+        self.assertEqual(self.post('limit', {'axis': 'X', 'dir': '-', 'on': False}).json, {'ok': True})
+        self.assertFalse(self.sim.limits['X-'])
+
+    def test_state_reports_wiring(self):
+        """[E381] [R365] [R366] the panel state says which switches are wired"""
+        state = self.state()
+        self.assertEqual(state['limits_wired'],
+                         {'X-': False, 'X+': False, 'Y-': True, 'Y+': False, 'Z-': False, 'Z+': False})
+        self.assertEqual([a['hard_limits'] for a in state['axes']], [False, True, False])
+
+    def test_wired_switch_still_alarms(self):
+        """[E340] [R334] [R365] a wired switch at rest without MPGs is a hard limit"""
+        self.assertEqual(self.post('limit', {'axis': 'Y', 'dir': '-', 'on': True}).json, {'ok': True})
+        self.assertEqual(self.sim.state, 'Alarm')
+        self.assertEqual(self.sim.last_alarm, 1)
+
+    def test_limit_all_pin_and_no_pin(self):
+        """[R365] limit_all_pin wires both directions; NO_PIN wires nothing"""
+        self.sim.cfg['axes']['x']['motor1'] = {'limit_all_pin': 'gpio.4'}
+        self.sim.cfg['axes']['z']['motor0'] = {'limit_neg_pin': 'NO_PIN'}
+        self.assertTrue(self.sim.limit_wired('X-'))
+        self.assertTrue(self.sim.limit_wired('X+'))
+        self.assertFalse(self.sim.limit_wired('Z-'))
+
+
+class MillConfigLimitTest(PanelClient):
+    """The bundled mill config.yaml: six wired switches with hard limits, and an MPG on every axis."""
+
+    def config(self):
+        return mill_config()
+
+    def test_every_switch_is_wired_with_hard_limits(self):
+        """[E387] [R365] [R334] the mill config wires X, Y and Z both ways, hard limits on"""
+        state = self.state()
+        self.assertTrue(all(state['limits_wired'].values()))
+        self.assertEqual([a['hard_limits'] for a in state['axes']], [True, True, True])
+        self.assertEqual([a['mpg'] for a in state['axes']], [True, True, True])
+
+    def test_y_limit_while_jogging_alarms(self):
+        """[E387] [E339] [R334] jogging Y, -Y on: critical ALARM:1"""
+        self.ok('$J=G91 Y-50 F600')
+        self.sim.tick(0.5)
+        self.assertEqual(self.sim.state, 'Jog')
+        out = self.sim.set_limit('Y', '-', True)
+        self.assertEqual(out, ['[MSG:INFO: ALARM: Hard Limit]', 'ALARM:1', '[MSG:ERR: Reset to continue]'])
+        self.assertTrue(self.sim.critical)
+        self.assertIn('Pn:Y', self.sim.status_report())
+
+    def test_z_limit_while_running_alarms(self):
+        """[E387] [R334] a G1 move on Z, +Z on: critical ALARM:1"""
+        self.ok('G1 Z50 F600')
+        self.sim.tick(0.5)
+        self.assertEqual(self.sim.state, 'Run')
+        self.assertIn('ALARM:1', self.sim.set_limit('Z', '+', True))
+        self.assertEqual(self.sim.state, 'Alarm')
+        self.assertFalse(self.sim.busy())
+
+    def test_trip_at_rest_in_mpg_mode_only_notes(self):
+        """[E383] [R367] [E340] at rest in MPG mode: Pn: and a panel note, no alarm"""
+        seq = self.state()['limit_note_seq']
+        self.assertEqual(self.post('limit', {'axis': 'X', 'dir': '-', 'on': True}).json, {'ok': True})
+        self.assertEqual(self.sim.state, 'Idle')
+        self.assertEqual(self.sim.last_alarm, 0)
+        state = self.state()
+        self.assertEqual(state['pins'], 'X')
+        self.assertTrue(state['mpg_mode'])
+        self.assertEqual(state['limit_note'], 'Limit X- active (MPG mode: no alarm)')
+        self.assertEqual(state['limit_note_seq'], seq + 1)
+        self.assertNotIn('ALARM:1', state['lines'])
+
+    def test_note_when_hard_limits_are_off_or_in_alarm(self):
+        """[E384] [R367] moving without hard limits, or already in alarm: the note says why"""
+        self.sim.cfg['axes']['y']['motor0']['hard_limits'] = False
+        self.ok('G1 X50 F600')
+        self.sim.tick(0.5)
+        self.assertEqual(self.sim.set_limit('Y', '+', True), [])
+        self.assertEqual(self.sim.state, 'Run')
+        self.assertEqual(self.sim.limit_note, 'Limit Y+ active (hard limits off on Y: no alarm)')
+        self.sim.set_pin('E', True)  # ALARM:13
+        self.sim.set_limit('Z', '-', True)
+        self.assertEqual(self.sim.limit_note, 'Limit Z- active (already in alarm)')
+
+    def test_jog_into_limit_raises_a_hard_limit(self):
+        """[E385] [R368] one tap: a slow jog toward Y-, which trips 2 mm away: ALARM:1"""
+        self.assertEqual(self.post('jog_limit', {'axis': 'Y', 'dir': '-'}).json, {'ok': True})
+        self.assertEqual(self.sim.state, 'Jog')
+        self.sim.tick(0.2)  # 1 mm at 300 mm/min
+        self.assertFalse(self.sim.limits['Y-'])
+        self.sim.tick(0.5)
+        self.assertTrue(self.sim.limits['Y-'])
+        self.assertEqual(self.sim.state, 'Alarm')
+        self.assertTrue(self.sim.critical)
+        self.assertAlmostEqual(self.sim.mpos[1], -2.0)
+        self.assertIn('ALARM:1', list(self.ctx.hub.recent))
+
+    def test_jog_into_limit_without_hard_limits_overruns(self):
+        """[E386] [R368] [R367] hard limits off: the switch trips, the note shows, the jog ends 5 mm away"""
+        self.sim.cfg['axes']['z']['motor0']['hard_limits'] = False
+        self.assertEqual(self.sim.jog_into_limit('Z', '+'), (True, ''))
+        self.settle(0.1)
+        self.sim.tick(0.1)  # the jog has ended: Idle on the next tick
+        self.assertTrue(self.sim.limits['Z+'])
+        self.assertEqual(self.sim.state, 'Idle')
+        self.assertAlmostEqual(self.sim.mpos[2], 5.0)
+        self.assertEqual(self.sim.limit_note, 'Limit Z+ active (hard limits off on Z: no alarm)')
+
+    def test_jog_into_limit_refusals(self):
+        """[E386] [R368] refused when the switch is on or the machine is not Idle"""
+        self.sim.set_limit('X', '+', True)
+        self.assertEqual(self.post('jog_limit', {'axis': 'X', 'dir': '+'}).json,
+                         {'ok': False, 'error': 'X+ limit is already on'})
+        self.ok('G1 X-50 F100')
+        self.assertEqual(self.sim.jog_into_limit('Y', '+'),
+                         (False, 'Jog into limit needs Idle with nothing running'))
+        self.assertEqual(self.post('jog_limit', {'axis': 'Q', 'dir': '+'}).status_code, 400)
+
+
+class UnwiredJogIntoLimitTest(SimTestCase):
+    def test_unwired(self):
+        """[E386] [R368] [R365] an unwired switch cannot be jogged into"""
+        self.assertEqual(self.sim.jog_into_limit('X', '-'), (False, 'X- limit is not wired in config.yaml'))
+        self.assertEqual(self.sim.state, 'Idle')
 
 
 class ProxyTest(unittest.TestCase):

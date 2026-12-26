@@ -57,6 +57,13 @@
   const latency = $('latency');
   latency.oninput = () => { latencyEditing = true; $('latency-out').textContent = `${latency.value} ms`; };
   latency.onchange = () => { latencyEditing = false; post('set', {latency_ms: Number(latency.value)}); };
+  $('jog-limit-go').onclick = () => {
+    const key = $('jog-limit').value;
+    if (key) post('jog_limit', {axis: key[0], dir: key[1]});
+  };
+  const NOT_WIRED = 'Not wired in config.yaml';
+  let wiredKeys = null;
+  let noteSeq = null;
 
   // ---- per-axis controls, built once from the first state ----
   let built = false;
@@ -113,7 +120,24 @@
       const p = b.dataset.pin;
       pressed(b, p == 'P' ? s.probe.stuck : p == 'T' ? s.toolsetter.stuck : s.control[p]);
     }
-    for (const b of document.querySelectorAll('[data-limit]')) pressed(b, s.limits[b.dataset.limit]);
+    for (const b of document.querySelectorAll('[data-limit]')) {
+      const key = b.dataset.limit;
+      const wired = !!s.limits_wired[key];
+      pressed(b, s.limits[key] && wired);
+      b.disabled = !wired && !s.limits[key];  // a switch left on can still be turned off
+      b.title = wired ? '' : NOT_WIRED;
+    }
+    const wired = Object.keys(s.limits_wired).filter(k => s.limits_wired[k]);
+    if (wiredKeys !== wired.join()) {
+      wiredKeys = wired.join();
+      const sel = $('jog-limit');
+      const keep = sel.value;
+      sel.innerHTML = wired.map(k => `<option value="${k}">${k[1] == '-' ? '−' : '+'}${k[0]}</option>`).join('');
+      if (wired.includes(keep)) sel.value = keep;
+    }
+    $('jog-limit-go').disabled = !wired.length || s.state != 'Idle' || !!s.job;
+    if (noteSeq !== null && s.limit_note_seq != noteSeq && s.limit_note) notice(s.limit_note);
+    noteSeq = s.limit_note_seq;
     pressed($('homing-fail'), s.homing_switches_fail);
     $('probe-led').classList.toggle('on', s.probe.active);
     $('toolsetter-led').classList.toggle('on', s.toolsetter.active);
@@ -122,8 +146,16 @@
       latency.value = s.latency_ms;
       $('latency-out').textContent = `${s.latency_ms} ms`;
     }
+    const anyMpg = s.axes.some(ax => ax.mpg);
     for (const ax of s.axes) {
-      const info = [`hard limits ${ax.hard_limits ? 'on' : 'off'}`];
+      const info = [];
+      if (!s.limits_wired[`${ax.axis}-`] && !s.limits_wired[`${ax.axis}+`]) {
+        info.push('no switches wired');
+      } else {
+        info.push(`hard limits ${ax.hard_limits ? 'on' : 'off'}`);
+        info.push(`at rest: ${anyMpg ? 'Pn only (MPG mode)' : 'alarms'}`);
+        info.push(`moving: ${ax.hard_limits ? 'alarms' : 'Pn only'}`);
+      }
       if (ax.homing) info.push(ax.homed ? 'homed' : 'unhomed');
       $(`lim-info-${ax.axis}`).innerHTML = info.join('<br>');
       const lock = $(`mpg-lock-${ax.axis}`);

@@ -337,6 +337,8 @@ def panel_snapshot(ctx):
             'mpos': sim.mpos, 'wpos': [sim.mpos[i] - wco[i] for i in range(3)], 'wco': wco,
             'tlo': sim.tlo, 'tool': sim.tool, 'pins': sim.pin_string(),
             'control': dict(sim.pins), 'limits': dict(sim.limits),
+            'limits_wired': {k: sim.limit_wired(k) for k in sim.limits},
+            'limit_note': sim.limit_note, 'limit_note_seq': sim.limit_note_seq,
             'probe': {'stuck': sim.probe_stuck, 'active': sim.probe_pin(), 'z': sim.probe_z},
             'toolsetter': {'stuck': sim.toolsetter_stuck, 'active': sim.toolsetter_pin()},
             'axes': [{'axis': a, 'mpg': sim.has_mpg(i), 'unlocked': bool(sim.mpg_unlocked & (1 << i)),
@@ -362,6 +364,10 @@ def run_panel_action(ctx, action, body):
         lines = sim.press_button(str(body['button']))
     elif action == 'limit':
         lines = sim.set_limit(str(body['axis']), str(body['dir']), bool(body['on']))
+    elif action == 'jog_limit':
+        started, reason = sim.jog_into_limit(str(body['axis']), str(body['dir']))
+        lines = []
+        result = {'ok': False, 'error': reason} if not started else result
     elif action == 'mpg':
         moved, reason = sim.mpg_click(str(body['axis']), int(body['clicks']), int(body.get('multiplier', 1)))
         lines = []

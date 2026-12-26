@@ -104,7 +104,7 @@ axes:
       positive_direction: true
     motor0:
       limit_neg_pin: gpio.12
-#      limit_pos_pin: gpio.35
+      limit_pos_pin: uart_channel1.4:pu:low
       hard_limits: true
       stepstick:
         step_pin: i2so.0
@@ -123,6 +123,13 @@ axes:
     homing:
       mpos_mm: 0.0
       positive_direction: false
+    motor0:
+      limit_neg_pin: uart_channel1.6:pu:low
+      limit_pos_pin: uart_channel1.7:pu:low
+      hard_limits: true
+      stepstick:
+        step_pin: i2so.2
+        direction_pin: i2so.3
     mpg:
       a_pin: gpio.34
       b_pin: gpio.35
@@ -134,6 +141,13 @@ axes:
     max_rate_mm_per_min: 1500.0
     acceleration_mm_per_sec2: 500
     max_travel_mm: 1000
+    motor0:
+      limit_neg_pin: uart_channel1.8:pu:low
+      limit_pos_pin: uart_channel1.9:pu:low
+      hard_limits: true
+      stepstick:
+        step_pin: i2so.4
+        direction_pin: i2so.5
     mpg:
       a_pin: gpio.36
       b_pin: gpio.39

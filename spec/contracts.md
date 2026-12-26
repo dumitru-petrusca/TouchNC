@@ -142,10 +142,10 @@
     `POST /__sim/alarm?code=<n>`, `POST /__sim/set?speed=&probe_z=&mpos=` for Playwright E2E tests).
   - Simulator mode also serves the control panel ([R331]–[R339]) by default: `GET /__sim/` (page),
     `GET /__sim/panel.js|panel.css`, `GET /__sim/api/state` and
-    `POST /__sim/api/<pin|button|limit|mpg|set|connection>` (JSON bodies, e.g.
-    `{"pin": "E", "on": true}`), logs [M90] at startup, opens it with `--panel` and drops it with
-    `--no-panel`. It changes only the simulated machine. Proxy mode never serves or forwards any
-    `/__sim/*` path (404).
+    `POST /__sim/api/<pin|button|limit|jog_limit|mpg|set|connection>` (JSON bodies, e.g.
+    `{"pin": "E", "on": true}`; only limit switches wired in `config.yaml` turn on, [R365]), logs
+    [M90] at startup, opens it with `--panel` and drops it with `--no-panel`. It changes only the
+    simulated machine. Proxy mode never serves or forwards any `/__sim/*` path (404).
   - Simulator mode ends its `[ESP800]` reply with `# simulator:yes` (real FluidNC never sends this
     key); TouchNC sets {firmware}`.simulator` from that top-level key only, never from the version
     string, and only then allows [R315]. Proxy mode removes any `simulator` key from forwarded

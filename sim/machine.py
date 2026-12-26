@@ -51,7 +51,7 @@ def parse_setting_value(s):
 class Move:
     """A queued motion (or dwell/pause/msg) segment. Targets are machine positions in mm."""
     __slots__ = ('kind', 'target', 'rate', 'line', 'time_left', 'probe', 'offset_axis', 'offset', 'text',
-                 'home_axes', 'started')
+                 'home_axes', 'started', 'limit_trip')
 
     def __init__(self, kind, target=None, rate=0.0, line=0, time_left=0.0, probe=None,
                  offset_axis=None, offset=None, text=None, home_axes=None):
@@ -66,6 +66,7 @@ class Move:
         self.text = text
         self.home_axes = home_axes  # homing: {axis index: mpos_mm} still looking for their switch
         self.started = False
+        self.limit_trip = None  # panel "Jog into limit": (switch, axis index, MPos where it trips)
 
 
 class Job:
@@ -1003,6 +1004,8 @@ class Simulator(PhysicalInputs):
             if mv.kind == 'probe' and self.probe_pin_contact(mv, out):
                 continue
             if mv.kind == 'probe' and self.probe_contact(mv, start_z, new_pos, out):
+                continue
+            if mv.limit_trip is not None and self.limit_switch_reached(mv, new_pos, out):
                 continue
             self.mpos = new_pos
             if arrived:
