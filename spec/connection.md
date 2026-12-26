@@ -10,7 +10,7 @@
 | [U3] | TouchNC logo | `.logoTile` | [R13], [R32] |
 | [U4] | Status menu item | `#Status` | [R13] |
 | [U5] | Pins menu item | `#Pins` | [R14] |
-| [U93] | Flight Log dialog | `#Flight Log`, `#flight-log-dialog` | [R301] |
+| [U93] | Flight Log dialog | `#Flight Log`, `#flight-log-dialog` | [R301], [R362], [R364] |
 | [U6] | Restart menu item | `#Restart` | [R15] |
 | [U7] | Fullscreen toggle | `#fullscreen`, `#cam-fullscreen`, `#feeds-fullscreen`, `#<settings-id>-fullscreen` | [R16] |
 
@@ -123,8 +123,9 @@
   by line prefix: `<` (status report), `[GC:` (modal state), `[TOOLS:`/`[TOOL:` (tool table), `ok`
   (command success), `[G54:`/`[G92:`/`[TLO:` (`$#` parameters for the flight recorder, [R301]),
   `[PRB:` (probe result), `[MSG:` (controller message), `error:` (command error),
-  `ALARM:`/`Hold:`/`Door:` (alarms and holds), `$` (setting read), and `Grbl ` (controller reset).
-  Any other non-empty line is appended to {messagesLog} ([C1]).
+  `ALARM:`/`Hold:`/`Door:` (alarms and holds), `$` (setting read), and `Grbl ` (controller reset,
+  logged as [M93]: the protocol word `Grbl` is never shown). Any other non-empty line is appended to
+  {messagesLog} ([C1]).
   Timing: synchronous per frame.
   Order: lines execute in exact arrival order.
   Overlap: n/a.
@@ -132,6 +133,10 @@
   drops pending queued commands with `"Reset"` and restarts reporting ([R10]).
   - [E3] ([R7]): WebSocket receives `ALARM:1` → active probe is cancelled, {criticalAlarm} is set,
     and `ALARM:1` is logged as an error.
+  - [E376] ([R7], [R364], [M93]): banner `Grbl 3.9 [FluidNC v3.9.6 (simulator) '$' for help]` → the
+    messages log shows `FluidNC v3.9.6 (simulator) reset`; the Flight Recorder's reset event and
+    trigger read `Controller reset (FluidNC v3.9.6)` and the incident pill `Reset · <time>`; a
+    banner without `[FluidNC …]` reads `Controller reset`.
 - [R8] Line commands sent through the command queue go via
   `GET /command?commandText=<cmd>&PAGEID=<pageId>` FIFO with at most one command in flight and a
   maximum queue depth of 20 ([C1]). Real-time single-byte commands (`?`, `!`, `~`, `0x18`, `0x85`,
@@ -203,8 +208,8 @@
   `[G54:`/`[G92:`/`[TLO:` as `params`), keeps ring buffers of the last `100` events and `120`
   telemetry samples (~6 s at 20 Hz, deduplicating consecutive static samples whose `state`, `MPos`
   and `WPos` within `0.005` mm, `pins`, and `sdPercent` match while keeping both the first and last
-  sample of each static stretch), and estimates the active G-code line number and text from the
-  loaded program when `sdPercent > 0`. On `ALARM:`, newly active `Pn:E`/`Pn:F`, `Run`/`Jog`/`Home`
+  sample of each static stretch), and estimates the read G-code line number and text from the
+  loaded program when `sdPercent > 0` and from it the executing line ([R362]). On `ALARM:`, newly active `Pn:E`/`Pn:F`, `Run`/`Jog`/`Home`
   → `Alarm`, `File job error` / `reset to continue` messages, `error:` during `Run`, or a reset
   (`Grbl ` or `0x18`) while active or alarmed, it freezes an immutable incident snapshot (keeping up
   to `5` newest-first, deduplicating triggers within `1,000` ms) with the tool table, `$#` offsets,
@@ -230,6 +235,24 @@
     preceding motion trail; `#Flight Log` stays clickable while offline, [U93] highlights a `Last Z
     Zero` taken with a non-zero offset or unmeasured tool, and `Copy report` copies the plain-text
     diagnostic report.
+- [R362] Executing line: SD progress gives the line FluidNC has *read*, several blocks ahead of the
+  motion (planner buffer). For each sample, the Flight Recorder looks back up to `16` motion blocks
+  of the loaded program, ending at the read line (tracking modal `G90`/`G91`, `G20`/`G21`, motion
+  mode and `G17` arcs), and takes the block whose line or arc passes closest to the sample's `WPos`,
+  ties (within `0.001` mm) going to the earliest. [U93] shows it as `L<n> <text>`; the report adds
+  `(read L<read>)`. Without a motion block, the read line shows as `≈L<read> <text>`.
+  - [E374] ([R362]): the machine at `WPos` `0.5, -18.484, -1` on L61 `G1 X0.889 Y-18.484` while the
+    SD read position is at L66 `G1 Z-2` → the motion trail shows `L61 G1 X0.889 Y-18.484`, the
+    report `L61 G1 X0.889 Y-18.484 (read L66)`; a sample with no executing estimate shows
+    `≈L66 G1 Z-2`.
+- [R363] Flight Recorder noise: a `$sd/run=<path>` matching the run recorded by [R41] within
+  `2,000` ms (with `$#` in between) adds no second `run` event, and a `tool` command identical to the
+  previous event within `50` ms (e.g. the second `G43.1 Z<v>` of a measurement) adds none.
+  - [E375] ([R363]): tapping `Run` records one `run` event for `$sd/run=/part.nc`; a measurement
+    sending `G43.1 Z4.5` twice within `50` ms records one `G43.1 Z4.5` event.
+- [R364] A controller reset banner is recorded as `Controller reset (<firmware> <version>)` (or
+  `Controller reset`), the incident pill of such a reset reads `Reset`, and raw `Grbl …` texts in
+  logs stored by older versions are shown the same way ([M93]).
 - [R15] Tapping [U6] prompts with a confirmation dialog (`Restart FluidNC`, [M8]); confirming emits
   `restartChannel` (disconnecting the socket) and sends `[ESP444]RESTART` via plain HTTP ([C1]).
   Timing: immediate after confirmation.

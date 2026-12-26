@@ -129,7 +129,60 @@ export const setAxisPosition = (axis: string, position: number, opts?: WorkZZero
   setWorkPosition(axis + position, opts).catch(() => {});
 }
 
+/** [M91] Why motion is refused while a safety input is active or the machine is in alarm ([R360]). */
+export const ESTOP_BLOCK_REASON = 'E-Stop is active. Release E-Stop, then reset and unlock.';
+export const FAULT_BLOCK_REASON = 'Fault input is active. Clear the fault, then reset and unlock.';
+export const ALARM_BLOCK_REASON = 'Machine is in alarm. Unlock first.';
+
+export interface MotionBlockOptions {
+  /** Homing is how an alarm is cleared: allow it in `Alarm`, block only on the E-Stop/Fault inputs. */
+  allowAlarm?: boolean;
+}
+
+/**
+ * The reason a command that moves the machine or spins the spindle must be refused ([R360]):
+ * the E-Stop (`Pn:E`) or Fault (`Pn:F`) input is active, or the machine is in `Alarm`. FluidNC's
+ * E-Stop is edge-triggered, so a reset with the E-Stop still latched leaves the controller `Idle`
+ * without its alarm lock: only the pin shows it. Undefined when motion is allowed.
+ */
+export function motionBlockReason(opts: MotionBlockOptions = {}, state: State = currentState): string | undefined {
+  const pins = state.pins ?? '';
+  if (pins.includes('E')) return ESTOP_BLOCK_REASON;
+  if (pins.includes('F')) return FAULT_BLOCK_REASON;
+  if (state.name == 'Alarm' && !opts.allowAlarm) return ALARM_BLOCK_REASON;
+  return undefined;
+}
+
+/**
+ * Refuses a motion or spindle command while [motionBlockReason] gives a reason: logs it as an error
+ * and shows it in an alert ([M91], [R360]). Returns true when refused (send nothing).
+ */
+export function refuseIfMotionBlocked(opts: MotionBlockOptions = {}): boolean {
+  const reason = motionBlockReason(opts);
+  if (!reason) return false;
+  messages.error(reason);
+  // Defer past any synchronous closeModal() in the caller (e.g. DRO Numpad Go) so it does not close this alert.
+  Promise.resolve().then(() => new AlertDialog('Machine not ready', reason));
+  return true;
+}
+
+/**
+ * Whether an MDI line moves the machine or starts the spindle ([R35], [R360]): a motion command
+ * (`G0`–`G3`, `G28`/`G30`, probing, canned cycles…) or axis words outside the non-motion `G10`,
+ * `G92` and `G43.1`, or `M3`/`M4`. `$` commands and `[ESP…]` lines never do.
+ */
+export function gcodeMovesOrSpins(line: string): boolean {
+  const code = line.replace(/\(.*?\)/g, ' ').replace(/;.*$/, '').toUpperCase().trim();
+  if (!code || code.startsWith('$') || code.startsWith('[')) return false;
+  if (/(?<![A-Z])M0*[34](?![\d.])/.test(code)) return true;
+  if (/(?<![A-Z])G0*(?:28|30)(?![\d.])/.test(code)) return true;
+  if (/(?<![A-Z])G38\.\d/.test(code)) return true;
+  const hasAxisWord = /(?<![A-Z])[XYZABC]\s*[-+]?[\d.]/.test(code);
+  return hasAxisWord && !/(?<![A-Z])G(?:10|92|43\.1)(?![\d])/.test(code);
+}
+
 export const gotoAxisPosition = (axis: string, position: number) => {
+  if (refuseIfMotionBlocked()) return;
   // Always force G90 mode because synchronization of modal reports is unreliable
   // For controllers that permit it, specifying mode and move in one block is safer
   sendCommandAndGetStatus('G90 G0 ' + axis + position);
@@ -227,7 +280,11 @@ export function unlock(): Promise<void> {
   return flow.catch(() => {}).finally(done);
 }
 
-export const homeAll = () => sendCommandAndGetStatus(HOME_CMD);
+/** Homes all axes; refused while E-Stop/Fault is active, allowed in `Alarm` ([R28], [R360]). */
+export const homeAll = (): Promise<void> => {
+  if (refuseIfMotionBlocked({allowAlarm: true})) return Promise.resolve();
+  return sendCommandAndGetStatus(HOME_CMD);
+};
 export const requestModes = () => sendCommandAndGetStatus(GET_PARSER_STATE_CMD);
 
 export const reset = () => {

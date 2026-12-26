@@ -247,6 +247,31 @@ describe('axes DRO', () => {
     expect(sent()).toEqual(['G90 G0 Y0']);
   });
 
+  test('[E371] [R360] [R22] Go and Go to 0 are disabled with the reason in Alarm and refuse to move', async () => {
+    const errorSpy = jest.spyOn(messages, 'error').mockImplementation(() => {});
+    processMachineState('<Alarm|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+    btn('wpos-y').click();
+    const wrap = document.getElementById('numWrap')!;
+    const go = Array.from(wrap.querySelectorAll('button')).find(el => el.textContent == 'Go') as HTMLButtonElement;
+    expect(btn('goto0-y').disabled).toBe(true);
+    expect(btn('goto0-y').title).toBe('Machine is in alarm. Unlock first.');
+    expect(go.disabled).toBe(true);
+    expect(go.title).toBe('Machine is in alarm. Unlock first.');
+    // the buttons follow the state while the dialog is open
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+    expect(btn('goto0-y').disabled).toBe(false);
+    expect(btn('goto0-y').title).toBe('Goto 0 in Y');
+    expect(go.title).toBe('Move axis to this value');
+    processMachineState('<Alarm|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+    expect(go.disabled).toBe(true);
+    // the handler refuses even if invoked
+    (btn('goto0-y').onclick as any)(new MouseEvent('click'));
+    expect(sent()).toEqual([]);
+    expect(errorSpy).toHaveBeenCalledWith('Machine is in alarm. Unlock first.');
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+    errorSpy.mockRestore();
+  });
+
   test('[U19] [R22] tapping the axis label or machine position also opens the axis dialog', () => {
     document.getElementById('mpos-x')!.click();
     expect(document.getElementById('numWrap')).not.toBeNull();

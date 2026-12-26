@@ -427,7 +427,7 @@ describe('controller (binary) message routing', () => {
     expect(machine.processSettingRead).toHaveBeenCalledWith('$10=1');
   });
 
-  test('a Grbl banner (controller reset) cancels probing, restarts reporting and resets machine state', () => {
+  test('[E376] [R7] [M93] a Grbl banner (controller reset) cancels probing, restarts reporting and resets machine state', () => {
     const {ws, probe, reporting, machine, messages, flightRecorder} = startConnected();
     reporting.start.mockClear();
     ws.receiveBinary("Grbl 3.7 [FluidNC v3.7.8 (wifi) '$' for help]\n");
@@ -437,7 +437,9 @@ describe('controller (binary) message routing', () => {
     expect(machine.onControllerReset).toHaveBeenCalledTimes(1);
     // FluidNC flushed its input, so queued commands will never be answered (bug 15)
     expect(require('./http').dropPendingCommands).toHaveBeenCalledWith('Reset');
-    expect(messages.message).toHaveBeenCalledWith("Grbl 3.7 [FluidNC v3.7.8 (wifi) '$' for help]");
+    // the messages log never shows the protocol's "Grbl" word
+    expect(messages.message).toHaveBeenCalledWith('FluidNC v3.7.8 (wifi) reset');
+    expect(messages.message).not.toHaveBeenCalledWith(expect.stringContaining('Grbl'));
   });
 
   test('unrecognised lines are shown as plain messages', () => {

@@ -427,6 +427,17 @@ describe('Tools page', () => {
       expect(probe.measure).toHaveBeenCalledTimes(1);
     });
 
+    test('[R63] [R360] [M91] Measure is disabled with the reason while E-Stop is active', () => {
+      reportTool(2);
+      build();
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0|Pn:E>');
+      expect(measureBtn().disabled).toBe(true);
+      expect(measureBtn().title).toBe('E-Stop is active. Release E-Stop, then reset and unlock.');
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+      expect(measureBtn().disabled).toBe(false);
+      expect(measureBtn().title).toBe('Measure the length of T2');
+    });
+
     test('Measure is disabled while not idle', () => {
       reportTool(2);
       build();

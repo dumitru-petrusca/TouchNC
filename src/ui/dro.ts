@@ -1,7 +1,7 @@
 import { isProgramRunning, label, panel, unsafeWhileRunning } from './ui';
 import {btnIcon, button, getButtonValueAsString} from './button';
 import {beep} from './feedback';
-import {axisNames, currentState, getAxisPosition, gotoAxisPosition, lockAxis, runningOrHeld, setAxisPosition} from '../machine/machine';
+import {axisNames, currentState, getAxisPosition, gotoAxisPosition, lockAxis, motionBlockReason, runningOrHeld, setAxisPosition} from '../machine/machine';
 import {Numpad, NumpadType} from './numpad';
 import {mmToCurrent, mmToDisplay} from '../machine/modal';
 import {css, cssClass, droMposClass, setToggled, wposClass} from './commonStyles';
@@ -144,6 +144,7 @@ function openAxisDialog(axis: string) {
       onZero: () => setAxisPosition(axisU, 0),
       onHalf: () => setAxisPosition(axisU, mmToCurrent(getAxisPosition(axis)) / 2),
       onGoto0: () => gotoAxisPosition(axisU, 0),
+      gotoBlocked: () => motionBlockReason(),
     },
   );
 }

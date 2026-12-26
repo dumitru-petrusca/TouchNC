@@ -9,10 +9,16 @@ jest.mock('./tools', () => ({
   toolSyncBusy: () => false,
   toolReferenceRequired: jest.fn(() => false),
   referenceToolNumber: jest.fn(() => 1),
+  sameHeightMeasurement: jest.fn(() => undefined),
+  sameHeightMessage: jest.fn(() => 'same height'),
 }));
 jest.mock('./machine', () => ({
   getAxisMachinePosition: jest.fn(() => -25),
   setAxisPosition: jest.fn(),
+  refuseIfMotionBlocked: jest.fn(() => false),
+}));
+jest.mock('../dialog/confirmdlg', () => ({
+  ConfirmDialog: jest.fn(),
 }));
 jest.mock('../dialog/alertdlg', () => ({
   AlertDialog: jest.fn(),
@@ -36,8 +42,9 @@ jest.mock('../config/preferences', () => ({
 }));
 
 import {sendCommand} from '../http/http';
-import {referenceToolNumber, setCurrentToolOffset, toolReferenceRequired, toolsReady} from './tools';
-import {setAxisPosition} from './machine';
+import {referenceToolNumber, sameHeightMeasurement, setCurrentToolOffset, toolReferenceRequired, toolsReady} from './tools';
+import {refuseIfMotionBlocked, setAxisPosition} from './machine';
+import {ConfirmDialog} from '../dialog/confirmdlg';
 import {currentModal} from './modal';
 import {initProbe, probe} from './probe';
 import {resetChannel} from '../events/eventbus';
@@ -72,6 +79,41 @@ describe('Probe', () => {
     expect(setCurrentToolOffset).toHaveBeenCalledWith(-30.25);
     expect(setAxisPosition).not.toHaveBeenCalled();  // must not overwrite P with Z0
     expect(sendCommand).toHaveBeenCalledWith('$J=G91 G21 F1000 Z10');
+  });
+
+  test('[R63] [R64] [R360] Measure is refused while E-Stop/Fault is active or in alarm', () => {
+    jest.mocked(refuseIfMotionBlocked).mockReturnValueOnce(true);
+    probe.measure();
+    expect(probe.isCurrentlyProbing()).toBe(false);
+    expect(sendCommand).not.toHaveBeenCalled();
+    probeType = 'manual';
+    jest.mocked(refuseIfMotionBlocked).mockReturnValueOnce(true);
+    probe.measure();
+    expect(setCurrentToolOffset).not.toHaveBeenCalled();
+  });
+
+  test('[E373] [R361] [M92] a manual measurement at the same height asks first; Probe mode never asks', async () => {
+    probeType = 'manual';
+    currentModal.tool = 2;
+    jest.mocked(sameHeightMeasurement).mockReturnValue({tool: 1, z: -25, offset: 0});
+    probe.measure();
+    expect(sameHeightMeasurement).toHaveBeenCalledWith(2, -25);
+    expect(setCurrentToolOffset).not.toHaveBeenCalled();
+    expect(ConfirmDialog).toHaveBeenCalledWith('same height', expect.any(Function),
+        {title: 'Same height', confirmLabel: 'Measure anyway', cancelLabel: 'Cancel', danger: true});
+    // Measure anyway
+    jest.mocked(ConfirmDialog).mock.calls[0][1]!();
+    expect(setCurrentToolOffset).toHaveBeenCalledWith(-25);
+    await new Promise(r => setTimeout(r, 0));
+    expect(setAxisPosition).toHaveBeenCalledWith('Z', 19.8, {allowNonReference: true});
+
+    jest.clearAllMocks();
+    probeType = 'probe';
+    probe.measure();
+    expect(ConfirmDialog).not.toHaveBeenCalled();
+    expect(sendCommand).toHaveBeenCalledWith('G38.6 Z-50 F100 P19.8');
+    probe.cancel();
+    jest.mocked(sameHeightMeasurement).mockReturnValue(undefined);
   });
 
   test('reset cancels an in-flight probe so later PRB responses are ignored', () => {

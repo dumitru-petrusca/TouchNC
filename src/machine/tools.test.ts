@@ -13,7 +13,7 @@ import {
   effectiveToolParams, formatSignedOffset, formatSpindleToTipLength, formatToolSummary, getProbeTool, getToolHolder, getToolHolders,
   hasMeasuredTools, hasProbeTool, importToolHolders, initTools, isMeasured, isProbeTool, loadTool, loadToolParams,
   mdiSpindleBlockReason, mismatchedProgramTools, OFFSET_CONSISTENCY_TOLERANCE_MM, processTool, processTools,
-  programProbeSpindleBlockReason, referenceToolNumber, replaceTools, resolveSlotHolder, sanitizeToolParams,
+  programProbeSpindleBlockReason, referenceToolNumber, replaceTools, resolveSlotHolder, sameHeightMeasurement, sameHeightMessage, sanitizeToolParams,
   saveToolHolder, setCurrentToolOffset, setToolParams, spindleToTipLengthMm, toolLengthOffsetCommand, toolReferenceRequired,
   tools, TOOLS_FILE_NAME, unmeasuredProgramTools, updateTool, validateToolStickout, zZeroToolCheck,
   CORNER_RADIUS_TYPES, defaultHolderFor, setToolType, TAPER_ANGLE_TYPES, TIP_ANGLE_TYPES, TOOL_TYPE_DEFAULTS,
@@ -48,6 +48,26 @@ describe('tool table', () => {
     expect(isMeasured(2)).toBe(true);
     expect(sent()).toContain('$T2=ball,2.5');
     expect(localStorage.getItem('touchnc.tools.referenceZ')).toBe('-50');
+  });
+
+  test('[E373] [R361] [M92] a manual measurement at the reference or previous tool height is suspicious', () => {
+    processTools('[TOOLS:1,1/4 end mill,0;2,ball,0;3,vbit,0;4,drill,0]');
+    replaceTools([]);
+    processTools('[TOOLS:1,1/4 end mill,0;2,ball,0;3,vbit,0;4,drill,0]');
+    currentModal.tool = 1;
+    setCurrentToolOffset(-30);  // reference
+    expect(sameHeightMeasurement(1, -30)).toBeUndefined();  // the reference itself never asks
+    const same = sameHeightMeasurement(2, -30.004)!;
+    expect(same).toEqual({tool: 1, z: -30, offset: expect.closeTo(-0.004, 6)});
+    expect(sameHeightMessage(2, same)).toBe('T2 is at the same height as T1 (Z -30.000). Did you move Z to touch off this tool? Its offset would be -0.004.');
+    expect(sameHeightMessage(2, {tool: 1, z: -30, offset: 0})).toBe('T2 is at the same height as T1 (Z -30.000). Did you move Z to touch off this tool? Its offset would be 0.000.');
+    expect(sameHeightMeasurement(2, -25.5)).toBeUndefined();
+    currentModal.tool = 2;
+    setCurrentToolOffset(-25.5);
+    // T3 at the height T2 was just measured at
+    expect(sameHeightMeasurement(3, -25.495)).toEqual({tool: 2, z: -25.5, offset: expect.closeTo(4.505, 6)});
+    expect(sameHeightMeasurement(2, -25.5)).toBeUndefined();  // re-measuring T2 itself
+    expect(sameHeightMeasurement(3, -25.0)).toBeUndefined();
   });
 
   test('replacing the table with the program tools empties the other slots and forgets measurements', () => {

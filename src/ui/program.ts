@@ -5,7 +5,7 @@ import {label, panel, setProgramRunning, unsafeWhileRunning} from './ui';
 import {display} from '../toolpath/display';
 import type {StockBox} from '../toolpath/stockBox';
 import {jobBar} from '../toolpath/jobBar';
-import {currentState, pauseGCode, requestModes, resumeGCode, reset, runningOrHeld, unlock, wposToXYZ} from '../machine/machine';
+import {currentState, motionBlockReason, pauseGCode, refuseIfMotionBlocked, requestModes, resumeGCode, reset, runningOrHeld, unlock, wposToXYZ} from '../machine/machine';
 import {CANCEL_JOG_CMD, GET_GCODE_PARAMS_CMD, sendCommand, sendCommandAndGetStatus, serverUrl} from '../http/http';
 import {btnIcon, button} from './button';
 import {stateColors} from './stateColors';
@@ -118,13 +118,15 @@ const showGCode = (startStock?: StockBox) => {
   updateRunButtons();
 };
 
+const RUN_BUTTON_TITLE = 'Run, Pause or Resume the Program';
+
 /**
  * The run button for a nav bar. There is one in each tab's nav bar; all of them show the main
  * action for the state (run, pause, resume, unlock). Stopping a program is in the menu ("Stop
  * program"), away from this button.
  */
 export function runButton(): HTMLButtonElement {
-  const btn = button('btn-start', btnIcon(Icon.play), 'Run, Pause or Resume the Program');
+  const btn = button('btn-start', btnIcon(Icon.play), RUN_BUTTON_TITLE);
   runButtons.push(btn);
   updateRunButtons();
   return btn;
@@ -150,7 +152,9 @@ export function updateRunButtons() {
     case 'Idle':
       // the selected tab's own action (e.g. the Manual page's milling ops), or run the loaded program
       const action = selectedPrimaryAction() ?? runProgramAction();
-      setRunButtons(action.enabled, Icon.play, action.label, action.run);
+      // E-Stop/Fault active while Idle (FluidNC's edge-triggered E-Stop after a reset): no Run ([R41], [R360])
+      const blocked = motionBlockReason();
+      setRunButtons(action.enabled && !blocked, Icon.play, action.label, action.run, blocked);
       break;
     case 'Run':
     case 'Jog':
@@ -176,10 +180,11 @@ export function updateRunButtons() {
   }
 }
 
-/** The run buttons: icon and label for their action, in the colours of the machine state. */
-function setRunButtons(enabled: boolean, icon: Icon, text: string, onClick: EventHandler) {
+/** The run buttons: icon and label for their action, in the colours of the machine state; `blockedReason` is the disabled button's tooltip. */
+function setRunButtons(enabled: boolean, icon: Icon, text: string, onClick: EventHandler, blockedReason?: string) {
   for (const btn of runButtons) {
     btn.disabled = !enabled;
+    btn.title = blockedReason ?? RUN_BUTTON_TITLE;
     const colors = enabled ? stateColors(currentState.name) : {background: '', color: ''};
     btn.style.backgroundColor = colors.background;
     btn.style.color = colors.color;
@@ -223,6 +228,10 @@ export const stopProgram = () => {
 };
 
 const runGCode = () => {
+  // Before any other run check: never start a program with E-Stop/Fault active or in alarm ([R42], [R360]).
+  if (refuseIfMotionBlocked()) {
+    return;
+  }
   if (gCodeFile == null) {
     return;
   }
@@ -359,6 +368,9 @@ const fileNameClass = cssClass("fileName", css`
 export function initProgram() {
   setFlightProgramSource(() => gCodeFile?.content ? {path: gCodeFile.path, content: gCodeFile.content} : undefined);
   statusReportChannel.register(e => {
+    if (!e.nameChanged() && e.pinsChanged()) {
+      updateRunButtons();  // E-Stop/Fault input changed: enable or block Run ([R360])
+    }
     if (e.nameChanged()) {
       updateRunButtons();
       // A UI-only mm/in display switch made while running ends with the run ([R20])

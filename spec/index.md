@@ -52,12 +52,12 @@ yet cite Format 0.1 IDs.
 Next I: 11
 Next T: 4
 Next U: 112
-Next R: 360
-Next E: 370
+Next R: 365
+Next E: 377
 Next F: 7
 Next N: 6
 Next C: 10
-Next M: 91
+Next M: 94
 Next P: 12
 Next B: 15
 Next D: 51
@@ -188,7 +188,8 @@ Next Q: 17
   broken read never overwrites the controller's configuration with defaults ([R82]).
 - [I7] Saving `config.yaml` preserves all comments, blank lines, line endings, key order, and
   unrecognized sections/keys byte-for-byte on unchanged lines ([R83], [B3]).
-- [I8] Keyboard jogging always cancels motion (`0x85`) on key release or window blur, and never
+- [I8] Keyboard jogging always cancels motion (`0x85`) on key release or on window blur while a jog
+  is active, and never
   triggers while a text input, textarea, select or modal numpad has focus ([R25], [R26]).
 - [I9] Real-time single-byte commands (`?`, `!`, `~`, `0x18`, `0x85`, and `>= 0x80` overrides)
   bypass the line command queue so Pause, Reset, Jog Cancel and Overrides are never stuck behind

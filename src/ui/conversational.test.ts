@@ -791,6 +791,23 @@ describe('Manual page: Run / Program / Save', () => {
         typeof result == 'function' ? result() : result);
   }
 
+  test('[R360] [M91] conversational Run is disabled with the reason and refuses while E-Stop is active', () => {
+    setIdle();
+    build();
+    $('manual-op-face').click();
+    expect($('conv-run').disabled).toBe(false);
+    const spy = uploadSpy(Promise.resolve('/_conv.nc'));
+    M.machine.processMachineState('<Idle|MPos:10,5,1|FS:0,0|WCO:0,0,0|Pn:E>');
+    expect($('conv-run').disabled).toBe(true);
+    expect($('conv-run').title).toBe('E-Stop is active. Release E-Stop, then reset and unlock.');
+    lastOverride().run();  // the nav bar Run button's action
+    expect(M.confirm.ConfirmDialog.last).toBeUndefined();
+    expect(spy).not.toHaveBeenCalled();
+    setIdle();
+    expect($('conv-run').disabled).toBe(false);
+    expect($('conv-run').title).toBe('Upload to SD, open in Program tab, and run');
+  });
+
   test('Run asks for confirmation, uploads /_conv.nc, opens the Program tab, loads and runs', async () => {
     setIdle();
     build();

@@ -540,7 +540,8 @@
   (`Travel`) and `Retract` (`Retract`). [U41] (`Measure T<n>`) is enabled only when slot `n` is the
   currently loaded tool, connected and ready, with a valid reference when required by [R266], and
   {machineState} is `Idle` ([X1]).
-- [R63] In `Probe` mode, tapping [U41] sends `G38.6 Z-<travel> F<feed> P<plate>` ([C2], see [Q1])
+- [R63] Measure is refused per [R360] (E-Stop/Fault active or `Alarm`; [U41] disabled with [M91] as
+  tooltip). In `Probe` mode, tapping [U41] sends `G38.6 Z-<travel> F<feed> P<plate>` ([C2], see [Q1])
   with a client timeout of `clamp((|travel| / feed) * 60,000 + 15,000, 30,000, 300,000)` ms. On
   `[PRB:x,y,z:1]`, TouchNC records `z` via [R64] (sending `$T<n>=...` and `G43.1 Z<offset>`), for
   any non-reference tool also rewrites `G54` Z to `<plate>` (`G10 L20 P1 Z<plate>` via [R272] with
@@ -555,7 +556,8 @@
   - [E21] ([R63]): `T1` loaded, `Probe` mode (`Travel=50`, `Feed=100`, `Plate=15`, `Retract=10`),
     controller returns `[PRB:0,0,-30.000:1]` → saves `T1` reference Z `-30.000` in `localStorage`,
     sends `$T1=<name>,0` and `G43.1 Z0`, retracts `Z10`, and logs `T1 measured: reference set`.
-- [R64] In `Manual` mode, tapping [U41] records current machine Z (`mpos[2]`) via this rule and,
+- [R64] In `Manual` mode, tapping [U41] (after [R361]) records current machine Z (`mpos[2]`) via
+  this rule and,
   once recorded, sends `G10 L20 P1 Z<plate>` in active units ([C1], [R272], [R300]). For the master
   reference tool (`PROBE` slot when configured, else `T1`, [R283]), TouchNC saves `z` to
   `localStorage['touchnc.tools.referenceZ']`, updates slot `n`'s offset to `0`, marks it measured,
@@ -571,6 +573,16 @@
   slot leaves it unmeasured and skips `G43.1` and `G10 L20`.
   - [E22] ([R64]): `T1` reference Z is `-30.000` mm, `T2` touches at `-25.500` mm → `T2` offset is
     `+4.500` mm; sends `$T2=<name>,4.5` and `G43.1 Z4.5`, and logs `T2 measured: +4.50`.
+- [R361] Suspicious manual measurement: in `Manual` mode, when a non-reference tool `T<n>` would be
+  recorded ([R64]) at a machine Z within `0.01` mm of the reference measurement (`referenceZ`) or of
+  the previous tool measurement this session (another tool `T<m>`), TouchNC asks [M92] first:
+  `Cancel` records and sends nothing; `Measure anyway` proceeds per [R64]. `Probe` mode never asks
+  (the probe finds the surface).
+  - [E373] ([R361], [M92]): `T1` (reference) measured at machine Z `-30.000`; `T2` loaded, Z not
+    moved → tapping `Measure T2` asks `T2 is at the same height as T1 (Z -30.000). Did you move Z to
+    touch off this tool? Its offset would be 0.000.`; `Cancel` sends nothing, `Measure anyway`
+    sends `$T2=<name>,0` and `G43.1 Z0`. Measuring `T3` at the Z where `T2` was measured asks the
+    same about `T2`; touching off at `-25.500` does not ask.
 - [R65] Otherwise: negative or non-finite values entered for probe settings are rejected; clicking
   [U41] when the selected tool is not loaded or the machine is not `Idle` does nothing.
 

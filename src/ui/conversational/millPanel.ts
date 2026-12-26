@@ -3,7 +3,7 @@ import {button, labelledButton} from '../button';
 import {Icon} from '../icons';
 import {NumpadType} from '../numpad';
 import {btnPrimaryClass, setToggled} from '../commonStyles';
-import {currentState, wposToXYZ} from '../../machine/machine';
+import {currentState, motionBlockReason, refuseIfMotionBlocked, wposToXYZ} from '../../machine/machine';
 import {currentModal, currentToMm, isInchMode, mmToCurrent} from '../../machine/modal';
 import {isProbeTool, tools} from '../../machine/tools';
 import {TAB_PROGRAM} from '../../config/preferences';
@@ -55,6 +55,8 @@ function activeToolInfo(): { number: number, name: string, diameterMm?: number }
   return {number: n, name, diameterMm};
 }
 
+const RUN_TITLE = 'Upload to SD, open in Program tab, and run';
+
 export class MillPanel {
   /** The parameter form and the action buttons, for the page's setup column. */
   readonly setup = panel('conv-setup', millSetupClass)
@@ -62,7 +64,7 @@ export class MillPanel {
   private readonly subTabs = panel('', subTabsClass)
   private readonly fields = panel('conv-fields', millFieldsClass)
   private readonly actions = panel('conv-actions', millActionsClass)
-  private readonly runBtn = labelledButton('conv-run', Icon.play, 'Run', 'Upload to SD, open in Program tab, and run', () => this.run())
+  private readonly runBtn = labelledButton('conv-run', Icon.play, 'Run', RUN_TITLE, () => this.run())
   private readonly sendBtn = button('conv-program', 'Program', 'Upload to SD and inspect on the Program tab', () => this.sendToProgram(), '', actionBtnClass)
   private readonly saveBtn = button('conv-save', 'Save\u2026', 'Save G-code file to SD card', () => this.saveToSD(), '', actionBtnClass)
   private op: MillOp = MILL_OPS[0]
@@ -316,7 +318,10 @@ export class MillPanel {
     const valid = !!this.lastSummary?.valid && !!this.lastResult?.gcode;
     const idle = currentState.name == 'Idle';
     const busy = this.uploading;
-    this.runBtn.disabled = !valid || !idle || busy;
+    // E-Stop/Fault active (even while Idle): Run is disabled and its tooltip says why ([R360])
+    const blocked = motionBlockReason();
+    this.runBtn.disabled = !valid || !idle || busy || Boolean(blocked);
+    this.runBtn.title = blocked ?? RUN_TITLE;
     this.sendBtn.disabled = !valid || !idle || busy;
     this.saveBtn.disabled = !valid || busy;
     primaryActionChannel.sendEvent();
@@ -344,6 +349,10 @@ export class MillPanel {
   }
 
   private run() {
+    // No conversational op run while E-Stop/Fault is active or in alarm ([R360])
+    if (refuseIfMotionBlocked()) {
+      return;
+    }
     if (this.uploading || currentState.name != 'Idle' || !this.lastResult?.gcode || !this.lastSummary?.valid) {
       return;
     }

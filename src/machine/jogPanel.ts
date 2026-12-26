@@ -13,7 +13,8 @@ import { machineSettings } from '../config/machinesettings';
 import { JogDebouncer } from './jogDebouncer';
 import { KEYBOARD_JOGGING_ONLY } from '../config/jogConfig';
 import { EventChannel } from '../events/eventchannel';
-import { connectionChannel, preferencesChannel, tabSelectChannel, toolTableChannel } from '../events/eventbus';
+import { connectionChannel, preferencesChannel, statusReportChannel, tabSelectChannel, toolTableChannel } from '../events/eventbus';
+import { currentState, motionBlockReason, refuseIfMotionBlocked } from './machine';
 
 /** Jogging is not allowed while a program runs; set by ui/program.ts from the machine state. */
 let joggingAllowed = true;
@@ -29,6 +30,14 @@ export function setJoggingAllowed(allowed: boolean) {
 
 const STEP = "step";
 const debounceDelayMs = 100
+
+/** Every jog debouncer (keyboard keys and on-screen buttons), so a window blur knows whether a jog is active. */
+const allDebouncers: JogDebouncer[] = []
+
+function trackDebouncer(d: JogDebouncer): JogDebouncer {
+  allDebouncers.push(d)
+  return d
+}
 
 type Axis = "X" | "Y" | "Z"
 type Dir = "-" | "+"
@@ -95,10 +104,10 @@ class JogController {
 
   constructor() {
     keyboardJogs.forEach((jog, key) => {
-      this.keyDebouncers.set(key, new JogDebouncer(debounceDelayMs,
+      this.keyDebouncers.set(key, trackDebouncer(new JogDebouncer(debounceDelayMs,
         () => this.startJog(jog),
         () => this.cancelJog()
-      ));
+      )));
     })
     tabSelectChannel.register(e => this.onTools = e.tabId == TAB_TOOLS, 'jog');
     connectionChannel.register(connected => {
@@ -115,6 +124,8 @@ class JogController {
 
   startJog(jog: Jog) {
     if (!this.allowed()) return;
+    // No jogging while E-Stop/Fault is active or in alarm ([R25], [R360])
+    if (refuseIfMotionBlocked()) return;
     if (this.setting.getValue() == STEP) {
       let step = isMmMode() ? "0.01" : "0.001"
       let feed = mmToDisplay(100);
@@ -136,9 +147,11 @@ class JogController {
   }
 
   private handleBlur = () => {
-    // Stop machine and reset all debouncers so keys never stay stuck after focus returns.
-    this.keyDebouncers.forEach(d => d.reset());
-    if (!isOffline()) sendCommand(CANCEL_JOG_CMD);
+    // Reset all debouncers so keys never stay stuck after focus returns, and stop a jog in progress.
+    // Only cancel an active jog: a blur during a program run must not send 0x85 ([R25], [I8]).
+    const jogActive = currentState.name == 'Jog' || allDebouncers.some(d => d.isActive());
+    allDebouncers.forEach(d => d.reset());
+    if (jogActive && !isOffline()) sendCommand(CANCEL_JOG_CMD);
   }
 
   private handleKeyDown = (event: KeyboardEvent) => {
@@ -188,18 +201,30 @@ export class JogPanel {
   private readonly controller: JogController = getJogController()
   private readonly feedGroup: SettingButtonGroup = new SettingButtonGroup(this.controller.setting)
   private readonly jogButtons: HTMLButtonElement[] = []
+  private readonly jogTitles: string[] = []
 
   create(inline = false) {
     let feedButtons = this.feedGroup.build();
     const updateEnabled = () => {
       const enabled = joggingAllowed && !isOffline() && (!inline || toolsLive());
-      for (const b of [...feedButtons, ...this.jogButtons]) {
+      // E-Stop/Fault active or in alarm: the jog buttons are disabled and their tooltip says why ([R360])
+      const blocked = motionBlockReason();
+      for (const b of feedButtons) {
         b.disabled = !enabled;
         b.style.opacity = enabled ? '' : '0.4';  // the selected speed has an inline colour: dim instead
       }
+      this.jogButtons.forEach((b, i) => {
+        const on = enabled && !blocked;
+        b.disabled = !on;
+        b.style.opacity = on ? '' : '0.4';
+        b.title = blocked ?? this.jogTitles[i];
+      });
     };
     joggingAllowedChannel.register(updateEnabled, 'jog-panel');
     connectionChannel.register(updateEnabled, 'jog-panel');
+    statusReportChannel.register(e => {
+      if (e.pinsChanged() || e.nameChanged()) updateEnabled();
+    }, 'jog-panel');
     if (inline) toolTableChannel.register(updateEnabled, 'jog-panel');
     const el = KEYBOARD_JOGGING_ONLY
       ? panel('', inline ? inlineJogPanelClass : keyboardJogPanelClass, [
@@ -239,13 +264,14 @@ export class JogPanel {
     let id = jog.axis + jog.dir
     let btn = button(id, jog.icon, `Move ${jog.axis}`, undefined, jog.axis);
     this.jogButtons.push(btn);
-    new JogDebouncer(debounceDelayMs,
+    this.jogTitles.push(`Move ${jog.axis}`);
+    trackDebouncer(new JogDebouncer(debounceDelayMs,
       () => {
         setToggled(btn, true)
         this.controller.startJog(jog)
       },
       () => this.controller.cancelJog(btn)
-    ).registerListener(btn)
+    )).registerListener(btn)
     return btn
   }
 }

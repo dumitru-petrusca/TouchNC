@@ -12,7 +12,7 @@ import {FlightLogDialog} from '../dialog/flightLogDlg';
 import {ToolPickerDialog} from '../dialog/toolPickerDlg';
 import {FSDialog} from '../fs/fsdialog';
 import {FSType} from '../fs/fs';
-import {currentState, homeAll, restart, runningOrHeld, unlock} from '../machine/machine';
+import {currentState, homeAll, motionBlockReason, refuseIfMotionBlocked, restart, runningOrHeld, unlock} from '../machine/machine';
 import {
   currentModal,
   isMmMode,
@@ -115,7 +115,11 @@ export function navBar(options: NavBarOptions): HTMLElement {
           ? button('active-state', "Idle", "Machine state (tap to unlock an alarm)", _ => currentState.name == 'Alarm' && unlock())
           : label('active-state', "Idle");
   const distance = compact ? null : button('distance', "ABS", "Distance Mode", toggleDistanceMode);
-  const spindle = compact ? null : labelledButton('spindle', Icon.spindleOff, 'Spindle', "Spindle", toggleSpindleState);
+  const spindle = compact ? null : labelledButton('spindle', Icon.spindleOff, 'Spindle', "Spindle", () => {
+    // Spindle off (M5) is always allowed; never start it with E-Stop/Fault active or in alarm ([R30], [R360])
+    if (!['M3', 'M4'].includes(currentModal.spindle) && refuseIfMotionBlocked()) return;
+    toggleSpindleState();
+  });
   const coolant = isTools ? null : labelledButton('coolant', Icon.coolantOff, 'Coolant', "Coolant", toggleCoolantState);
 
   const spindleIcon = new LastShown<Icon>();
@@ -159,8 +163,9 @@ export function navBar(options: NavBarOptions): HTMLElement {
     if (spindle) {
       const spindleOn = ['M3', 'M4'].includes(modal.spindle);
       const probeBlock = !spindleOn ? spindleStartBlockReason(modal.tool) : undefined;
-      spindle.disabled = runLocked || Boolean(probeBlock);
-      spindle.title = probeBlock ?? 'Spindle';
+      const motionBlock = !spindleOn ? motionBlockReason() : undefined;
+      spindle.disabled = runLocked || Boolean(probeBlock) || Boolean(motionBlock);
+      spindle.title = motionBlock ?? probeBlock ?? 'Spindle';
       spindle.classList.toggle(spindleBlockedClass.name, Boolean(probeBlock));
     }
   };
