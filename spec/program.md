@@ -91,16 +91,17 @@
 - [R299] Measure work-zero evidence ({workZeroProbed}) starts with `X`, `Y`, and `Z` unprobed and is
   recorded per axis only when a Measure `Set` command (`G10 L20 P1`) succeeds ([R173]) — never by
   manual DRO zeroing ([R22]) or tool-length probing ([R63]). All three flags clear when `$sd/run=`
-  is accepted, when {machineState} transitions out of `Run`, on controller reset, or on WebSocket
-  disconnect.
+  is accepted, on controller reset, or on WebSocket disconnect — not when {machineState} leaves
+  `Run`, because probe cycles, Measure `Go` and MDI moves also pass through `Run`.
   - [E280] ([R299], [R42], [M74]): fresh session or after manual DRO zeroing → tapping `Run` opens
     [M74] naming `X, Y, Z` (`Cancel` sends no `$sd/run=`; `Force run` proceeds to validation and
     `$sd/run=`); after Measure `Corner` `Set X0 Y0` only, [M74] names `Z`; after Measure `Z`
-    `Set Z0` only, [M74] names `X, Y`; once `X`, `Y`, and `Z` are probed via Measure (or `Setup`
-    `Set G54`), `Run` skips [M74] and sends `$sd/run=`.
-  - [E281] ([R299], [R42], [M74]): after `$sd/run=` is accepted — or after leaving `Run`, controller
-    reset, or disconnect — {workZeroProbed} clears so the next `Run` prompts [M74] naming `X, Y, Z`
-    again.
+    `Set Z0` only, [M74] names `X, Y`; once `X`, `Y`, and `Z` are probed via Measure, `Run` skips
+    [M74] and sends `$sd/run=`.
+  - [E281] ([R299], [R42], [M74]): after `$sd/run=` is accepted — or after a controller reset or
+    disconnect — {workZeroProbed} clears so the next `Run` prompts [M74] naming `X, Y, Z` again.
+  - [E395] ([R299]): after Measure `Inside` `Set X0 Y0`, a probe cycle, a Measure `Go` move or an MDI
+    `G0` (each `Idle → Run → Idle`) keeps `X` and `Y` recorded.
 - [R43] Whenever {ProgramLocked} is true (`Run`, `Hold`, `Door0`, `Door1`), TouchNC sets
   `body.programRunning`, blurs focus inside `data-unsafe-while-running` containers, disables
   keyboard jogging, and blocks pointer, keyboard, focus and change events inside unsafe containers

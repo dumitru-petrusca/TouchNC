@@ -45,7 +45,7 @@ describe('[R299] workZeroProbe tracker', () => {
     expect(wz.missingProbedWorkZeroAxes()).toEqual(['X', 'Y', 'Z']);
   });
 
-  test('[E281] [R299] clears on disconnect, controller reset, and transitioning out of Run', () => {
+  test('[E281] [R299] clears on disconnect and controller reset', () => {
     const {bus, wz} = load();
 
     // Disconnect clears; reconnect does not clear already-recorded axes
@@ -60,27 +60,14 @@ describe('[R299] workZeroProbe tracker', () => {
     bus.resetChannel.sendEvent();
     expect(wz.missingProbedWorkZeroAxes()).toEqual(['X', 'Y', 'Z']);
 
-    // Jogging and entering Run do not clear; exiting Run to Idle / Hold / Alarm clears
+  });
+
+  test('[E395] [R299] probe moves, Measure Go and MDI moves (Run -> Idle) keep the evidence', () => {
+    const {bus, wz} = load();
     wz.recordWorkZeroProbed(['X', 'Y', 'Z']);
-    bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(state('Jog', bus), state('Idle', bus)));
-    bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(state('Idle', bus), state('Jog', bus)));
+    for (const [prev, next] of [['Idle', 'Jog'], ['Jog', 'Idle'], ['Idle', 'Run'], ['Run', 'Idle'], ['Run', 'Hold'], ['Hold', 'Idle']]) {
+      bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(state(next, bus), state(prev, bus)));
+    }
     expect(wz.isWorkZeroProbed()).toBe(true);
-
-    bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(state('Run', bus), state('Idle', bus)));
-    bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(state('Run', bus), state('Run', bus)));
-    expect(wz.isWorkZeroProbed()).toBe(true);
-
-    bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(state('Idle', bus), state('Run', bus)));
-    expect(wz.missingProbedWorkZeroAxes()).toEqual(['X', 'Y', 'Z']);
-
-    // Run -> Hold also clears
-    wz.recordWorkZeroProbed(['X', 'Y', 'Z']);
-    bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(state('Hold', bus), state('Run', bus)));
-    expect(wz.missingProbedWorkZeroAxes()).toEqual(['X', 'Y', 'Z']);
-
-    // Run -> Alarm also clears
-    wz.recordWorkZeroProbed(['X', 'Y', 'Z']);
-    bus.statusReportChannel.sendEvent(new bus.StatusReportEvent(state('Alarm', bus), state('Run', bus)));
-    expect(wz.missingProbedWorkZeroAxes()).toEqual(['X', 'Y', 'Z']);
   });
 });

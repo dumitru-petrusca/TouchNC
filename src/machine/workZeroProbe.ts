@@ -1,4 +1,4 @@
-import {connectionChannel, resetChannel, statusReportChannel} from '../events/eventbus';
+import {connectionChannel, resetChannel} from '../events/eventbus';
 
 export type WorkZeroAxis = 'X' | 'Y' | 'Z';
 
@@ -20,7 +20,7 @@ export function clearWorkZeroProbed() {
   probed.z = false;
 }
 
-/** Returns axes not yet probed via Measure since the last run, reset, or disconnect, in X, Y, Z order ([R299]). */
+/** Returns axes not yet probed via Measure since the last program start, reset, or disconnect, in X, Y, Z order ([R299]). */
 export function missingProbedWorkZeroAxes(): WorkZeroAxis[] {
   const missing: WorkZeroAxis[] = [];
   if (!probed.x) missing.push('X');
@@ -29,7 +29,7 @@ export function missingProbedWorkZeroAxes(): WorkZeroAxis[] {
   return missing;
 }
 
-/** True iff X, Y, and Z work zero have all been probed via Measure since the last run, reset, or disconnect ([R299]). */
+/** True iff X, Y, and Z work zero have all been probed via Measure since the last program start, reset, or disconnect ([R299]). */
 export function isWorkZeroProbed(): boolean {
   return probed.x && probed.y && probed.z;
 }
@@ -44,9 +44,6 @@ export function initWorkZeroProbe() {
   resetChannel.register(() => {
     clearWorkZeroProbed();
   }, 'work-zero-probe');
-  statusReportChannel.register(e => {
-    if (e.previous.name == 'Run' && e.state.name != 'Run') {
-      clearWorkZeroProbed();
-    }
-  }, 'work-zero-probe');
+  // Not cleared on leaving `Run`: probe cycles, Measure `Go` and MDI moves also pass through `Run` ([E395]).
+  // A program run clears the evidence when `$sd/run=` is accepted (program.ts).
 }

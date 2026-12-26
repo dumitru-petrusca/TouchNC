@@ -63,7 +63,7 @@ test('[R266] [R299] initTools, initProgram, initProbe, initWorkZeroProbe, initSo
   count('probe', require('./machine/probe').initProbe);
   count('workZeroProbe', require('./machine/workZeroProbe').initWorkZeroProbe);
   count('socket', require('./http/socket').initSocket);
-  expect(counts).toEqual({tools: 3, program: 3, probe: 1, workZeroProbe: 3, socket: 1});
+  expect(counts).toEqual({tools: 3, program: 3, probe: 1, workZeroProbe: 2, socket: 1});
 });
 
 test('initProbe: a controller reset cancels probing', () => {
