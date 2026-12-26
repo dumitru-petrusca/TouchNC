@@ -4,7 +4,7 @@
 ### Navigation bar and machine controls
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U8] | Navigation menu | `#dropdownmenu-content` | [R31], [R32], [R330] |
+| [U8] | Navigation menu | `#dropdownmenu-content` | [R31], [R32], [R330], [R370], [R371] |
 | [U94] | Active tool button and picker | `#tool`, `#tool-picker-dialog` | [R19], [R302] |
 | [U9] | Units toggle | `#units` | [R20] |
 | [U10] | (removed 2026-12-23: replaced by [D18]) |  |  |
@@ -13,10 +13,10 @@
 | [U13] | Spindle toggle | `#spindle` | [R30], [R284] |
 | [U14] | Coolant toggle | `#coolant` | [R30] |
 | [U15] | Primary action button | `#btn-start` | [R29], [R31], [R41] |
-| [U16] | Stop program menu item | `#Stop program` | [R31] |
-| [U17] | Homing menu item | `#Homing` | [R28] |
-| [U18] | Calculator menu item | `#Calculator` | [R38] |
-| [U110] | Sim panel menu item (simulator only) | `#Sim panel` | [R32], [R330] |
+| [U16] | Stop program menu item | `#Stop program` | [R31], [R370], [R371] |
+| [U17] | `Home all` menu item | `#Homing` | [R28], [R370] |
+| [U18] | Calculator menu item | `#Calculator` | [R38], [R370] |
+| [U110] | Sim panel menu item (simulator only) | `#Sim panel` | [R32], [R330], [R370] |
 
 ### DRO, jogging, lathe and MDI
 | ID | Name | Handle | Does |
@@ -236,8 +236,9 @@
   {machineState} ([C1]): `Idle` runs the active tab's primary action or loaded program;
   `Run`/`Jog`/`Home` sends `!` (`Pause`); `Hold`/`Door0` sends `~` (`Resume`); `Sleep` resets
   (`Wake up`); `Alarm` runs [R29]; `Door1` and `Check` disable it. [U16] (enabled on `Run`/
-  `Hold`/`Door0`/`Door1`/`Home`/`Check`) sends `0x85` on `Jog`, reset on `Home`, or `!`, polls every
-  100 ms up to 10,000 ms until stopped, and resets (`0x18`).
+  `Hold`/`Door0`/`Door1`/`Home`/`Check`; otherwise shown disabled in place, [R371]) sends `0x85` on
+  `Jog`, reset on `Home`, or `!`, polls every 100 ms up to 10,000 ms until stopped, and resets
+  (`0x18`).
   Timing: real-time `!`/`~`/`0x18`/`0x85` bypass the queue ([I9]); stop polls every 100 ms (10 s).
   Order: for `Stop program`, feed hold completes before soft reset (`0x18`) is sent.
   Overlap: `0x18` drops all queued line commands ([R8]).
@@ -245,16 +246,43 @@
   - [E11] ([R31]): program is in `Run` → user opens [U8] and taps [U16] → sends `!`, waits until
     `Hold:0` (not `Hold:1`), then sends `0x18`, `$G`, and `?`.
 - [R32] Otherwise: on every mill and lathe tab, tapping the sidebar logo [U3] toggles [U8] beside
-  it. There is no separate menu button. Tapping outside the menu, choosing an enabled item or
-  switching tabs closes it. `Stop program`, `Calculator`, `Status`, `Pins`, `Files`, `Homing` and
-  `Restart` retain their machine and connection locks; disabled items ignore taps. Offline, only
-  `Calculator` is available in the menu. `Sim panel` ([R330]) shows only on the simulator. The logo
-  stays available for a second tap. The logo and
-  items are keyboard buttons; `Escape` closes the menu and returns focus to the logo. Stop
-  availability tracks the live state.
+  it (no separate menu button; a second tap closes it). Tapping outside, choosing an enabled item or
+  switching tabs closes it. Items keep their machine and connection locks; disabled items ignore
+  taps; offline only `Calculator` and `Flight Log` work. `Sim panel` ([R330]) is simulator-only.
+  Keyboard: `role="menu"`/`menuitem`; arrows, `Home`, `End` move focus between usable items;
+  `Escape` closes and refocuses the logo. Layout: [R370].
   - [E223] ([R32], [R13]): on every tab, including `CAM`, `Settings`, `WiFi` and `Preferences`, tap
     the logo once → one menu opens; tap again → the menu closes without opening `System Properties`
     or issuing a command. Open the menu and choose `Status` → `System Properties` opens.
+- [R370] [U8] groups its rows under muted uppercase headers (not focusable, labelling each
+  `role="group"`) split by thin lines: `Machine` — [U17], [U16], [U6]; `Files & tools` — `Files`,
+  [U18]; `Diagnostics` — `Status`, `Pins`, `Flight Log`, [U110]. Rows: icon plus `--text-md` label,
+  ≥ 48 px tall, theme colours; [U16] and [U6] use the danger colour while enabled. The menu is at
+  most the window height minus 16 px and scrolls inside itself; 1366×768 fits every row.
+  Timing: n/a.
+  Order: groups and rows in the order above.
+  Overlap: a group whose rows are all hidden is hidden with its header.
+  Failure: n/a.
+  - [E390] ([R370], [U8]): connected to the simulator at 1366×768 → open [U8] → headers `MACHINE`,
+    `FILES & TOOLS`, `DIAGNOSTICS` with rows `Home all`, `Stop program`, `Restart FluidNC` |
+    `Files`, `Calculator` | `Status`, `Pins`, `Flight Log`, `Sim panel`, each with an icon, all
+    visible with no scrolling; element IDs stay `Homing`, `Stop program`, `Restart`, `Files`, ….
+  - [E391] ([R370]): window 1366×480 → open [U8] → the menu ends 8 px above the window bottom and
+    scrolls inside itself to reach `Sim panel`; the page does not scroll.
+- [R371] A disabled [U8] item keeps its place (it is greyed out, not hidden) and its tooltip says
+  why where TouchNC knows it: `Not connected to FluidNC` while offline; `Waiting for live machine
+  data` on `Tools` before fresh reports and the tool draft sync ([R266]); `No program running` for `Stop program` when nothing can be
+  stopped. Items locked by {ProgramLocked} ([I1]) are dimmed with tooltip `Locked while a program
+  runs`. Enabled items have no tooltip.
+  Timing: rechecked whenever the menu refreshes (opening it, connection, tool table or state name
+  changes).
+  Order: n/a.
+  Overlap: an item without a known reason is disabled without a tooltip.
+  Failure: n/a.
+  - [E392] ([R371], [R31]): connected and `Idle` → open [U8] → `Stop program` is disabled in the
+    `Machine` group with tooltip `No program running`; disconnect → `Home all`, `Stop program`,
+    `Restart FluidNC`, `Files`, `Status` and `Pins` show `Not connected to FluidNC`; `Calculator` has
+    no tooltip; while a program runs → `Home all` shows `Locked while a program runs`.
 - [R330] `Sim panel` ([U110]), the last item of [U8], is shown only while {connectionStatus} is
   `CONNECTED` and {firmware}`.simulator` is true ([C4]); it stays usable while a program runs.
   Tapping it opens `<serverUrl>/__sim/` ([R331]) with
@@ -265,7 +293,7 @@
   Overlap: one panel window; another tap reloads and focuses it.
   Failure: a blocked popup does nothing; a hidden item ignores taps.
   - [E330] ([R330]): connected to `fluidnc-web-sim.py` → the menu shows `Sim panel` after
-    `Restart`; connected to a real FluidNC (no `simulator:yes`) or offline → it is hidden.
+    `Flight Log`; connected to a real FluidNC (no `simulator:yes`) or offline → it is hidden.
   - [E331] ([R330]): server `http://localhost:8090` → tapping opens `http://localhost:8090/__sim/`
     in window `touchnc-sim-panel`; tapping again reuses and focuses it.
   - [E332] ([R330], [C3]): Electron, `window.open('http://localhost:8080/__sim/', 'touchnc-sim-panel')`
@@ -326,7 +354,7 @@ Start: TouchNC is connected to a Mill in `Alarm` with no safety pins active.
 | # | Actor does | TouchNC shows / does | Rules |
 | --- | --- | --- | --- |
 | 1 | Taps `#active-state` (or `#btn-start` on `Program`) | Sends `$X` (with reset fallback if critical), state transitions to `Idle` | [R29], [R31] |
-| 2 | Opens Menu → `Homing` | Sends `$H`, state shows `Home` then `Idle`, DRO updates machine positions | [R17], [R18], [R28] |
+| 2 | Opens Menu → `Home all` | Sends `$H`, state shows `Home` then `Idle`, DRO updates machine positions | [R17], [R18], [R28] |
 | 3 | Selects `Rate 2 (25%)` and holds `ArrowLeft` | Sends continuous `$J=G91 ... X+1000`; on release sends `0x85` | [R24], [R25], [R26] |
 | 4 | Taps `#wpos-x`, then `#zero-x` (`Zero`) | Opens axis dialog, sends `G10 L20 P1 X0` and closes; `#wpos-x` reads `0.00` | [R21], [R22], [R272], [R38] |
 

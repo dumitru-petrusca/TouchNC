@@ -64,6 +64,12 @@ export enum Icon {
   plus,
   copy,
   trash,
+  home,
+  restart,
+  calculator,
+  info,
+  pins,
+  log,
 }
 
 export const iconList = new Map<Icon, string>([
@@ -119,6 +125,18 @@ const strokeIconList = new Map<Icon, { stroke: string, fill?: string }>([
   [Icon.plus, {stroke: "M480 -780 V-180 M180 -480 H780"}],
   [Icon.trash, {stroke: "M190 -720 H770 M370 -720 V-810 H590 V-720 M260 -720 L300 -150 H660 L700 -720 M420 -590 V-290 M540 -590 V-290"}],
   [Icon.copy, {stroke: "M360 -700 H760 V-180 H360 Z M240 -300 V-820 H640"}],
+  // sidebar menu rows ([R370])
+  [Icon.home, {stroke: "M150 -470 L480 -780 L810 -470 M240 -540 V-170 H400 V-380 H560 V-170 H720 V-540"}],
+  [Icon.restart, {stroke: "M760 -480 A280 280 0 1 1 620 -722 M540 -830 L640 -720 L520 -640"}],
+  [Icon.calculator, {
+    stroke: "M270 -860 H690 A50 50 0 0 1 740 -810 V-150 A50 50 0 0 1 690 -100 H270 A50 50 0 0 1 220 -150 V-810 A50 50 0 0 1 270 -860 Z M330 -750 H630 V-620 H330 Z",
+    fill: "M325 -470 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 Z M440 -470 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 Z M555 -470 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 Z " +
+        "M325 -330 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 Z M440 -330 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 Z M555 -330 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 Z " +
+        "M325 -200 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 Z M440 -200 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 Z M555 -200 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 Z",
+  }],
+  [Icon.info, {stroke: "M480 -820 a340 340 0 1 0 0.1 0 Z M480 -500 V-300", fill: "M432 -630 a48 48 0 1 0 96 0 a48 48 0 1 0 -96 0 Z"}],
+  [Icon.pins, {stroke: "M310 -790 H650 V-170 H310 Z M310 -660 H160 M310 -480 H160 M310 -300 H160 M650 -660 H800 M650 -480 H800 M650 -300 H800"}],
+  [Icon.log, {stroke: "M270 -860 H690 V-100 H270 Z M370 -700 H590 M370 -560 H590 M370 -420 H590 M370 -280 H500"}],
   [Icon.viewTop, {stroke: "M480 -860 L810 -670 L810 -290 L480 -100 L150 -290 L150 -670 ZM150 -670 L480 -480 L810 -670 M480 -480 V-100", fill: "M480 -860 L810 -670 L480 -480 L150 -670 Z"}],
   [Icon.viewFront, {stroke: "M190 -770 H770 V-190 H190 Z", fill: "M190 -770 H770 V-190 H190 Z"}],
   [Icon.viewLeft, {stroke: "M480 -860 L810 -670 L810 -290 L480 -100 L150 -290 L150 -670 ZM150 -670 L480 -480 L810 -670 M480 -480 V-100", fill: "M150 -670 L480 -480 L480 -100 L150 -290 Z"}],

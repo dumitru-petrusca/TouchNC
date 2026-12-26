@@ -11,7 +11,7 @@
 | [U4] | Status menu item | `#Status` | [R13] |
 | [U5] | Pins menu item | `#Pins` | [R14] |
 | [U93] | Flight Log dialog | `#Flight Log`, `#flight-log-dialog` | [R301] |
-| [U6] | Restart menu item | `#Restart` | [R15] |
+| [U6] | `Restart FluidNC` menu item | `#Restart` | [R15], [R370] |
 | [U7] | Fullscreen toggle | `#fullscreen`, `#cam-fullscreen`, `#feeds-fullscreen`, `#<settings-id>-fullscreen` | [R16] |
 
 ## Behavior

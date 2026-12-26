@@ -4,6 +4,9 @@ import {setProgramRunning} from './ui';
 import {createMenu, menuItem, MenuItem} from './menu';
 import * as feedback from './feedback';
 
+// rows sit inside role="group" boxes ([R370])
+const rows = (menu: HTMLElement) => Array.from(menu.querySelectorAll<HTMLElement>('[role=menuitem]'));
+
 function pointerDown(target: Element) {
   target.dispatchEvent(new Event('pointerdown', {bubbles: true}));
 }
@@ -31,8 +34,8 @@ describe('createMenu (dropdown menu)', () => {
     expect(document.querySelectorAll('button').length).toBe(3);
     expect(content.querySelectorAll('button').length).toBe(2);
     expect(content.style.display).toBe('');
-    expect(Array.from(content.children).map(c => c.textContent)).toEqual(['Upload', 'Refresh']);
-    expect(Array.from(content.children).map(c => c.className)).toEqual(['menuItem', 'menuItem']);
+    expect(rows(content).map(c => c.textContent)).toEqual(['Upload', 'Refresh']);
+    expect(rows(content).map(c => c.className)).toEqual(['menuItem', 'menuItem']);
   });
 
   test('[R32] clicking the button opens the menu; clicking an item runs its action and closes it', () => {
@@ -43,7 +46,7 @@ describe('createMenu (dropdown menu)', () => {
     button.click();
     expect(content.style.display).toBe('block');
 
-    (content.children[1] as HTMLElement).click();
+    rows(content)[1].click();
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(refresh.mock.calls[0][0]).toBeInstanceOf(Event);
     expect(upload).not.toHaveBeenCalled();
@@ -60,7 +63,7 @@ describe('createMenu (dropdown menu)', () => {
     expect(content.style.display).toBe('');
 
     button.click();
-    pointerDown(content.children[0]);
+    pointerDown(rows(content)[0]);
     expect(content.style.display).toBe('block');
     pointerDown(button);
     expect(content.style.display).toBe('block');
@@ -92,7 +95,7 @@ describe('createMenu (dropdown menu)', () => {
       new MenuItem('Always', always, false, () => true),
       new MenuItem('NoPredicate', () => {}),
     ]);
-    const [delItem, alwaysItem, plainItem] = Array.from(content.children) as HTMLElement[];
+    const [delItem, alwaysItem, plainItem] = rows(content);
 
     button.click();
     expect(delItem.classList.contains('menuItemDisabled')).toBe(true);
@@ -126,7 +129,7 @@ describe('createMenu (dropdown menu)', () => {
       new MenuItem('Format', format, true),
       new MenuItem('Show', show),
     ]);
-    const [unsafeItem, safeItem] = Array.from(content.children) as HTMLElement[];
+    const [unsafeItem, safeItem] = rows(content);
     expect(unsafeItem.hasAttribute('data-unsafe-while-running')).toBe(true);
     expect(safeItem.hasAttribute('data-unsafe-while-running')).toBe(false);
 
@@ -148,7 +151,7 @@ describe('createMenu (dropdown menu)', () => {
     const item = new MenuItem('Nothing', undefined as any);
     const {button, content} = setup([item]);
     button.click();
-    (content.children[0] as HTMLElement).click();
+    rows(content)[0].click();
     expect(content.style.display).toBe('none');
   });
 
@@ -172,6 +175,9 @@ describe('createMenu (dropdown menu)', () => {
     expect(item.onClick).toBe(fn);
     expect(item.unsafe).toBe(false);
     expect(item.isEnabled).toBeUndefined();
+    expect(item.id).toBe('Name');
+    expect(item.look).toEqual({});
+    expect(new MenuItem('Home all', fn, true, undefined, undefined, {id: 'Homing'}).id).toBe('Homing');
   });
 });
 
@@ -211,7 +217,7 @@ describe('menuItem (sidebar menu button)', () => {
     trigger.onclick = menu.toggle;
     document.body.append(trigger, menu.content);
     trigger.click();
-    (menu.content.children[0] as HTMLElement).click();
+    rows(menu.content)[0].click();
     expect(action).toHaveBeenCalledTimes(1);
     expect(beepSpy).toHaveBeenCalledTimes(3); // menuItem + toggle + menu action
     beepSpy.mockRestore();
