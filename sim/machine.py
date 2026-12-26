@@ -14,6 +14,7 @@ import yaml
 
 from .common import ROOT, log
 from .gcode import ERRORS, GCodeError, err, fmt3, gcode_name, parse_words
+from .inputs import PhysicalInputs
 
 FW_VERSION = 'v3.9.6'
 MAX_TOOLS = 16  # tool 0 is reserved, the UI shows tools 1..15
@@ -49,10 +50,11 @@ def parse_setting_value(s):
 
 class Move:
     """A queued motion (or dwell/pause/msg) segment. Targets are machine positions in mm."""
-    __slots__ = ('kind', 'target', 'rate', 'line', 'time_left', 'probe', 'offset_axis', 'offset', 'text')
+    __slots__ = ('kind', 'target', 'rate', 'line', 'time_left', 'probe', 'offset_axis', 'offset', 'text',
+                 'home_axes', 'started')
 
     def __init__(self, kind, target=None, rate=0.0, line=0, time_left=0.0, probe=None,
-                 offset_axis=None, offset=None, text=None):
+                 offset_axis=None, offset=None, text=None, home_axes=None):
         self.kind = kind  # rapid | feed | jog | home | probe | dwell | pause | msg
         self.target = target
         self.rate = rate  # mm/min
@@ -62,6 +64,8 @@ class Move:
         self.offset_axis = offset_axis  # probe P word: on contact set this WCS axis to contact - offset
         self.offset = offset
         self.text = text
+        self.home_axes = home_axes  # homing: {axis index: mpos_mm} still looking for their switch
+        self.started = False
 
 
 class Job:
@@ -86,7 +90,7 @@ def _discard(lines, client_id=None):
     pass
 
 
-class Simulator:
+class Simulator(PhysicalInputs):
     """A FluidNC controller.
 
     machine     'MILL' or 'LATHE': selects <files_dir>/<machine>/localfs (config.yaml, touchnc.json)
@@ -123,6 +127,7 @@ class Simulator:
         self.rpm = rpm
         self.pitch = 0.0
         self.wifi = self.default_wifi()
+        self.init_inputs()  # the physical switches survive power cycles (sim/inputs.py)
         self.power_on()
 
     # ---- configuration -------------------------------------------------
@@ -209,8 +214,13 @@ class Simulator:
             # FluidNC MPGs start unlocked (MPG.h: _locked = false).
             self.mpg_unlocked = sum(1 << i for i in range(3) if self.has_mpg(i))
             self.soft_reset()
-            must_home = bool((self.cfg.get('start') or {}).get('must_home', False))
-            self.state = 'Alarm' if must_home else 'Idle'
+            self.critical = False
+            # Protocol.cpp protocol_do_start: unhomed axes (must_home) mean ALARM:14 on power-up.
+            self.unhomed = 0
+            self.set_all_axes_unhomed()
+            self.state = 'Alarm' if self.unhomed else 'Idle'
+            if self.unhomed:
+                self.last_alarm = 14
 
     def soft_reset(self):
         self.modal = dict(motion='G0', wcs='G54', plane='G17', units='G21', distance='G90',
@@ -244,9 +254,16 @@ class Simulator:
 
     # ---- reports -------------------------------------------------------
 
+    def state_name(self):
+        """Report.cpp state_name(): Hold:0, Door:1 (ajar) / Door:0 (closed, ready to resume)."""
+        if self.state == 'Hold':
+            return 'Hold:0'
+        if self.state == 'Door':
+            return 'Door:1' if self.pins['D'] else 'Door:0'
+        return self.state
+
     def status_report(self):
-        name = 'Hold:0' if self.state == 'Hold' else self.state
-        parts = [name, 'MPos:' + fmt3(self.mpos)]
+        parts = [self.state_name(), 'MPos:' + fmt3(self.mpos)]
         if self.state in ('Run', 'Hold') and self.line_now:
             parts.append(f'Ln:{self.line_now}')
         spindle_on = self.modal['spindle'] != 'M5'
@@ -255,6 +272,9 @@ class Simulator:
         if self.has_synchro():
             parts.append(f'RPM:{self.rpm:.1f}')
             parts.append(f'P:{self.pitch:.3f}')
+        pins = self.pin_string()
+        if pins:
+            parts.append('Pn:' + pins)
         parts.append('WCO:' + fmt3(self.wco()))
         parts.append(f'Ov:{self.feed_ovr},{self.rapid_ovr},{self.spindle_ovr}')
         accessories = ({'M3': 'S', 'M4': 'C'}.get(self.modal['spindle'], '') +
@@ -276,6 +296,14 @@ class Simulator:
 
     def tool_string(self, n):
         return f'{n},{self.tools[n][0]},{self.tools[n][1]:.3f}'
+
+    @staticmethod
+    def fw_version():
+        return FW_VERSION
+
+    @staticmethod
+    def banner():
+        return f"Grbl 3.9 [FluidNC {FW_VERSION} (simulator) '$' for help]"
 
     def startup_log(self):
         lines = [f'[MSG:INFO: FluidNC {FW_VERSION} (simulator) https://github.com/bdring/FluidNC]',
@@ -342,21 +370,35 @@ class Simulator:
                 self.hold = True
                 self.state = 'Hold'
         elif c == '~':
-            if self.hold:
+            if self.state == 'Door':
+                # Door:1 blocks resuming; once closed (Door:0) cycle start resumes (Protocol.cpp).
+                if not self.pins['D']:
+                    self.hold = False
+                    self.state = 'Run' if self.busy() else 'Idle'
+            elif self.hold:
                 self.hold = False
                 self.state = 'Run' if self.busy() else 'Idle'
         elif c == '\x18':
             moving = self.state in ('Run', 'Jog', 'Home')
             alarm = self.state == 'Alarm'
+            critical = alarm and self.critical
             self.soft_reset()
             out = []
-            if moving or alarm:
+            self.critical = False
+            if critical:
+                # protocol_do_rt_reset: a critical alarm clears on reset, unless axes must be homed.
+                if self.unhomed:
+                    out += self.alarm_lines(14)
+                    self.state = 'Alarm'
+                else:
+                    self.state = 'Idle'
+            elif moving or alarm:
                 self.state = 'Alarm'
                 if moving:
                     out.append('ALARM:3')
             else:
                 self.state = 'Idle'
-            return out + [f"Grbl 3.9 [FluidNC {FW_VERSION} (simulator) '$' for help]"]
+            return out + [self.banner()]
         elif c == '\x85':
             if self.state == 'Jog':
                 self.cancel_jog()
@@ -402,11 +444,20 @@ class Simulator:
         if key in ('G', 'GCODE/MODES'):
             return [self.gc_report(), 'ok']
         if key in ('X', 'ALARM/DISABLE'):
-            if self.state == 'Alarm':
+            # ProcessSettings.cpp disable_alarm_lock: only the Alarm state unlocks (a critical alarm
+            # needs a reset first); an open door raises ALARM:11 and error:13.
+            if self.state == 'Alarm' and not self.critical:
+                if self.pins['D']:
+                    return self.alarm_lines(11) + err(13)
                 self.state = 'Idle'
+                self.unhomed = 0
                 return ['[MSG:INFO: Caution: Unlocked]', 'ok']
             return ['ok']
         if key == 'H' or re.fullmatch(r'H[XYZ]', key):
+            if self.pins['E'] or self.pins['F']:
+                return err(40)  # Control::pins_block_unlock: E-Stop and Fault block homing
+            if self.pins['D']:
+                return err(13)
             return self.home(key[1:] or None)
         if key == 'J':
             return self.jog(value or '')
@@ -516,6 +567,7 @@ class Simulator:
             mpos = float(homing.get('mpos_mm', 0.0))
             if cycle == -1:
                 self.mpos[i] = mpos
+                self.unhomed &= ~(1 << i)
                 if only_axis:
                     return ['ok']
             elif only_axis or cycle > 0:
@@ -523,13 +575,16 @@ class Simulator:
         if not cycles:
             self.state = 'Alarm'
             return ['[MSG:ERR: No homing cycles defined]', 'ok']
+        # Each cycle's axes seek their switch, which normally trips at the axis's homing mpos_mm
+        # (start_home_move in sim/inputs.py may change the target when it starts).
         pos = list(self.mpos)
         for cycle in sorted(cycles):
             axes = cycles[cycle]
             for i, mpos in axes:
                 pos[i] = mpos
             rate = min(self.max_rate(i) for i, _ in axes)
-            self.queue.append(Move('home', list(pos), rate))
+            self.queue.append(Move('home', list(pos), rate, home_axes=dict(axes)))
+        self.critical = False
         self.state = 'Home'
         return ['ok']
 
@@ -815,6 +870,7 @@ class Simulator:
     def tick(self, dt):
         out = []
         with self.lock:
+            self.tick_inputs(dt)
             self.feed_job(out)
             self.advance(dt, out)
             now = self.clock()
@@ -904,6 +960,13 @@ class Simulator:
                 elif self.state != 'Hold':
                     self.state = 'Run'
             mv = self.current
+            if not mv.started:
+                mv.started = True
+                # Homing and probing check their switches before moving (sim/inputs.py).
+                if mv.kind == 'home' and not self.start_home_move(mv, out):
+                    return
+                if mv.kind == 'probe' and not self.start_probe_move(mv, out):
+                    return
             if mv.kind == 'dwell':
                 used = min(remaining, mv.time_left)
                 mv.time_left -= used
@@ -935,6 +998,8 @@ class Simulator:
                 remaining = 0.0
                 arrived = False
             self.feed_now = rate
+            if mv.kind == 'probe' and self.probe_pin_contact(mv, out):
+                continue
             if mv.kind == 'probe' and self.probe_contact(mv, start_z, new_pos, out):
                 continue
             self.mpos = new_pos
@@ -942,8 +1007,8 @@ class Simulator:
                 self.current = None
                 if mv.kind == 'probe':
                     self.probe_missed(mv, out)
-                elif mv.kind == 'home' and not any(m.kind == 'home' for m in self.queue):
-                    out.append('[MSG:INFO: Homed]')
+                elif mv.kind == 'home':
+                    self.home_move_arrived(mv, out)
 
     def effective_rate(self, mv):
         if mv.kind == 'rapid':
@@ -959,20 +1024,7 @@ class Simulator:
         if start_z != new_pos[2]:
             f = (start_z - self.probe_z) / (start_z - new_pos[2])
             new_pos = [self.mpos[i] + (new_pos[i] - self.mpos[i]) * f for i in range(3)]
-        self.mpos = new_pos
-        self.prb, self.prb_ok = list(new_pos), 1
-        self.current = None
-        self.queue.clear()
-        self.feed_now = 0.0
-        if self.job is None and self.state == 'Run':
-            # FluidNC finishes the probe line before reading the next command, so a command sent
-            # in reply to [PRB:] (e.g. a retract jog) finds the machine idle.
-            self.state = 'Idle'
-        out.append(f'[PRB:{fmt3(self.prb)}:1]')
-        if mv.offset_axis is not None:
-            # MotionControl.cpp: the current WCS axis becomes contact - P.
-            self.wcs[self.modal['wcs']][mv.offset_axis] = new_pos[mv.offset_axis] - mv.offset
-            out.append('[MSG:INFO: Probe offset applied:]')
+        self.probe_hit(mv, new_pos, out)
         return True
 
     def probe_missed(self, mv, out):

@@ -9,6 +9,7 @@ import stepFile from './stepFile.cjs';
 import planFile from './planFile.cjs';
 import moveFile from './moveFile.cjs';
 import phoneCaptureServer from './phoneCapture.cjs';
+import simPanelWindow from './simPanelWindow.cjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -256,12 +257,17 @@ app.whenReady().then(() => {
   });
 
   // Dropbox sign-in ([R174], [C3]): the authorize page opens in the system browser, never in an
-  // app window (which would get the preload bridges); other window.open calls are unchanged.
-  mainWindow.webContents.setWindowOpenHandler(({url}) => {
+  // app window (which would get the preload bridges). The simulator's control panel
+  // (`<server>/__sim/`, [R330]) opens in its own bridge-less app window; other window.open calls are
+  // unchanged.
+  const simPanel = simPanelWindow.createSimPanelOpener({BrowserWindow, icon});
+  mainWindow.webContents.setWindowOpenHandler(({url, frameName}) => {
     if (url.startsWith('https://www.dropbox.com/oauth2/authorize?')) {
       void shell.openExternal(url);
       return {action: 'deny'};
     }
+    const panel = simPanel.handleWindowOpen({url, frameName});
+    if (panel) return panel;
     return {action: 'allow'};
   });
 

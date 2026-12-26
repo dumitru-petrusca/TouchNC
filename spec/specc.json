@@ -1,4 +1,4 @@
 {
-  "tests": ["src/**/*.test.ts", "e2e/**/*.spec.ts"],
+  "tests": ["src/**/*.test.ts", "e2e/**/*.spec.ts", "tests/sim/test_*.py"],
   "out": "spec/.out"
 }

@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import time
+from collections import deque
 
 import websockets
 from flask import Flask, Response, request, send_from_directory
@@ -17,15 +18,18 @@ from . import proxy
 from .common import ROOT, log
 
 TICK_S = 0.02  # simulation step (seconds of real time)
+PANEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'panel')
+MAX_LATENCY_MS = 2000
 
 
 class Context:
     """State shared by the HTTP routes and the WebSocket server.
 
-    opts      parsed command line (see main.parse_args); the test API may change opts.speed
-    sim       the Simulator, or None in proxy mode
-    hub       the WebSocketHub
-    commands  recent commands the UI sent (status polls excluded), for the test API
+    opts        parsed command line (see main.parse_args); the test API may change opts.speed
+    sim         the Simulator, or None in proxy mode
+    hub         the WebSocketHub
+    commands    recent commands the UI sent (status polls excluded), for the test API
+    latency_ms  delay added to every /command reply (control panel, [R338])
     """
 
     def __init__(self, opts, sim=None, hub=None):
@@ -33,6 +37,7 @@ class Context:
         self.sim = sim
         self.hub = hub if hub is not None else WebSocketHub(sim)
         self.commands = []
+        self.latency_ms = 0
 
     def log_command(self, cmd):
         if cmd != '?':
@@ -54,6 +59,7 @@ class WebSocketHub:
         self.loop = None
         self.clients = {}  # id -> (websocket, asyncio.Queue)
         self.next_id = 1
+        self.recent = deque(maxlen=20)  # the last controller output lines, status reports excluded
 
     async def handler(self, ws):
         cid = self.next_id
@@ -88,6 +94,9 @@ class WebSocketHub:
             pass
 
     def send_lines(self, lines, client_id=None):
+        for line in lines or ():
+            if not line.startswith('<'):
+                self.recent.append(line)
         if lines and self.loop is not None:
             self.loop.call_soon_threadsafe(self._enqueue, list(lines), client_id)
 
@@ -144,16 +153,21 @@ def create_app(ctx):
         sim = ctx.sim
         if plain is not None:
             ctx.log_command(plain)
-            return Response(sim.sync_command(plain), mimetype='text/plain')
+            reply = sim.sync_command(plain)
+            delay_reply(ctx)
+            return Response(reply, mimetype='text/plain')
         if cmd is None:
             return 'Invalid command', 500
         ctx.log_command(cmd)
         upper = cmd.upper()
         if upper.startswith('[ESP') or upper.startswith('$/'):
-            return Response(sim.sync_command(cmd), mimetype='text/plain')
+            reply = sim.sync_command(cmd)
+            delay_reply(ctx)
+            return Response(reply, mimetype='text/plain')
         page_id = request.args.get('PAGEID', '')
         client = int(page_id) if page_id.isdigit() else None
         lines = sim.websocket_command(cmd, client)
+        delay_reply(ctx)
         ctx.hub.send_lines(lines, client)
         return ''
 
@@ -216,6 +230,55 @@ def create_app(ctx):
             sim.mpos = [float(v) for v in request.args['mpos'].split(',')]
         return 'ok'
 
+    # ---- control panel ([R331]): the simulated machine's switches, buttons and faults ----
+
+    def panel_api(f):
+        def wrapper(*args, **kwargs):
+            if opts.proxy or ctx.sim is None or not getattr(opts, 'panel_enabled', True):
+                return 'Not found', 404
+            return f(ctx.sim, *args, **kwargs)
+
+        wrapper.__name__ = f.__name__
+        return wrapper
+
+    @app.route('/__sim/', methods=['GET'])
+    @panel_api
+    def panel_page(sim):
+        return send_from_directory(PANEL_DIR, 'index.html')
+
+    @app.route('/__sim/panel.<ext>', methods=['GET'])
+    @panel_api
+    def panel_asset(sim, ext):
+        if ext not in ('js', 'css'):
+            return 'Not found', 404
+        return send_from_directory(PANEL_DIR, f'panel.{ext}')
+
+    @app.route('/__sim/api/state', methods=['GET'])
+    @panel_api
+    def panel_state(sim):
+        return Response(json.dumps(panel_snapshot(ctx)), mimetype='application/json')
+
+    @app.route('/__sim/api/<action>', methods=['POST'])
+    @panel_api
+    def panel_action(sim, action):
+        body = request.get_json(silent=True) or {}
+        try:
+            result = run_panel_action(ctx, action, body)
+        except KeyError as e:
+            return Response(json.dumps({'ok': False, 'error': f'missing {e.args[0]}'}), 400,
+                            mimetype='application/json')
+        except (ValueError, TypeError) as e:
+            return Response(json.dumps({'ok': False, 'error': str(e)}), 400, mimetype='application/json')
+        if result is None:
+            return Response(json.dumps({'ok': False, 'error': f'unknown action {action}'}), 404,
+                            mimetype='application/json')
+        return Response(json.dumps(result), mimetype='application/json')
+
+    @app.route('/__sim/<path:rest>', methods=['GET', 'POST', 'DELETE'])
+    def sim_not_found(rest):
+        # Never forwarded to a real controller in proxy mode ([C4]).
+        return 'Not found', 404
+
     # ---- file systems ----
 
     @app.route('/files', methods=['GET', 'POST'])
@@ -244,6 +307,8 @@ def create_app(ctx):
 
     @app.route('/<path:filename>', methods=['GET'])
     def do_get_file(filename):
+        if filename.startswith('__sim/'):
+            return 'Not found', 404  # never forwarded to a real controller ([C4])
         if opts.proxy:
             return proxy.forward(opts)
         if filename == 'favicon.ico':
@@ -253,6 +318,83 @@ def create_app(ctx):
         return send_from_directory(ctx.sim.localfs, filename)
 
     return app
+
+
+def delay_reply(ctx):
+    """The control panel's reply latency ([R338]): the machine acts at once, the reply waits."""
+    if ctx.latency_ms > 0:
+        time.sleep(ctx.latency_ms / 1000.0)
+
+
+def panel_snapshot(ctx):
+    """Everything the control panel shows ([R339])."""
+    sim = ctx.sim
+    with sim.lock:
+        wco = sim.wco()
+        job = sim.job
+        return {
+            'state': sim.state_name(), 'critical': sim.critical, 'last_alarm': sim.last_alarm,
+            'mpos': sim.mpos, 'wpos': [sim.mpos[i] - wco[i] for i in range(3)], 'wco': wco,
+            'tlo': sim.tlo, 'tool': sim.tool, 'pins': sim.pin_string(),
+            'control': dict(sim.pins), 'limits': dict(sim.limits),
+            'probe': {'stuck': sim.probe_stuck, 'active': sim.probe_pin(), 'z': sim.probe_z},
+            'toolsetter': {'stuck': sim.toolsetter_stuck, 'active': sim.toolsetter_pin()},
+            'axes': [{'axis': a, 'mpg': sim.has_mpg(i), 'unlocked': bool(sim.mpg_unlocked & (1 << i)),
+                      'hard_limits': sim.hard_limits(i), 'homing': bool(sim.homing_mask() & (1 << i)),
+                      'homed': not sim.unhomed & (1 << i)} for i, a in enumerate('XYZ')],
+            'mpg_bits': sum(1 << i for i in range(3) if sim.has_mpg(i) and sim.mpg_unlocked & (1 << i)),
+            'mpg_mode': sim.mpg_mode(), 'must_home': sim.must_home(),
+            'homing_switches_fail': sim.homing_switches_fail,
+            'job': None if job is None else {
+                'path': job.path, 'line': sim.line_now or job.index, 'percent': round(job.percent(), 2)},
+            'lines': list(ctx.hub.recent), 'clients': len(ctx.hub.clients), 'latency_ms': ctx.latency_ms,
+            'speed': ctx.opts.speed, 'machine': sim.machine,
+        }
+
+
+def run_panel_action(ctx, action, body):
+    """One control panel action; output lines go to every WebSocket client. None: unknown action."""
+    sim, hub = ctx.sim, ctx.hub
+    result = {'ok': True}
+    if action == 'pin':
+        lines = sim.set_pin(str(body['pin']).upper(), bool(body['on']))
+    elif action == 'button':
+        lines = sim.press_button(str(body['button']))
+    elif action == 'limit':
+        lines = sim.set_limit(str(body['axis']), str(body['dir']), bool(body['on']))
+    elif action == 'mpg':
+        moved, reason = sim.mpg_click(str(body['axis']), int(body['clicks']), int(body.get('multiplier', 1)))
+        lines = []
+        result = {'ok': moved, 'error': reason} if not moved else result
+    elif action == 'set':
+        lines = []
+        with sim.lock:
+            if 'probe_z' in body:
+                sim.probe_z = float(body['probe_z'])
+            if 'homing_switches_fail' in body:
+                sim.homing_switches_fail = bool(body['homing_switches_fail'])
+            if 'latency_ms' in body:
+                ctx.latency_ms = max(0, min(MAX_LATENCY_MS, int(body['latency_ms'])))
+    elif action == 'connection':
+        what = str(body['action'])
+        if what == 'drop':
+            lines = []
+            log('Control panel: dropping the WebSocket clients')
+            hub.close_all()
+        elif what == 'reboot':
+            log('Control panel: simulated controller reboot')
+            with sim.lock:
+                hub.send_lines(sim.reboot_lines())
+                sim.restart()  # reloads config.yaml, powers on and drops the clients (on_restart)
+            lines = []
+        elif what == 'lose_position':
+            lines = sim.lose_position()
+        else:
+            raise ValueError(f'unknown connection action {what}')
+    else:
+        return None
+    hub.send_lines(lines)
+    return result
 
 
 def safe_join(root, *parts):

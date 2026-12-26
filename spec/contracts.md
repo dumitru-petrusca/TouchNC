@@ -123,8 +123,12 @@
     window close the main process sends `cam:flush-before-close` and closes on `cam:close-flushed`
     or after `15 s`. The session metadata also keeps a `dropbox` source's path and `rev` ([R177])
     and an SD source's `sdOrigin` to guard cleanup after restoration ([R267]). `window.open` of the
-    Dropbox authorize page opens the system browser instead of an app window ([R174]). The Electron
-    session grants audio-only `media` permissions (calling
+    Dropbox authorize page opens the system browser instead of an app window ([R174]). A
+    `window.open` of exactly `http(s)://<host>[:port]/__sim/` named `touchnc-sim-panel` ([R330])
+    opens one separate 420×800 app window (`simPanelWindow.cjs`: no preload, `nodeIntegration` off,
+    `contextIsolation` and `sandbox` on) that may navigate only within that origin's `/__sim/` and
+    opens no windows; a second request focuses it. Other `window.open` calls are allowed as before.
+    The Electron session grants audio-only `media` permissions (calling
     `systemPreferences.askForMediaAccess('microphone')` on macOS) for CAM dictation ([R264]) and
     `fullscreen` requests, denying other permission requests.
 - [C4] Local Python FluidNC simulator and proxy (`fluidnc-web-sim.py`, `sim/` package):
@@ -135,6 +139,12 @@
     backed by `test_files/<machine>/localfs` and `test_files/sd` (default ports `8080` HTTP / `8081`
     WS, optional `--test-api` endpoints `GET /__sim/state`, `GET|DELETE /__sim/commands`,
     `POST /__sim/alarm?code=<n>`, `POST /__sim/set?speed=&probe_z=&mpos=` for Playwright E2E tests).
+  - Simulator mode also serves the control panel ([R331]–[R339]) by default: `GET /__sim/` (page),
+    `GET /__sim/panel.js|panel.css`, `GET /__sim/api/state` and
+    `POST /__sim/api/<pin|button|limit|mpg|set|connection>` (JSON bodies, e.g.
+    `{"pin": "E", "on": true}`), logs [M90] at startup, opens it with `--panel` and drops it with
+    `--no-panel`. It changes only the simulated machine. Proxy mode never serves or forwards any
+    `/__sim/*` path (404).
   - Simulator mode ends its `[ESP800]` reply with `# simulator:yes` (real FluidNC never sends this
     key); TouchNC sets {firmware}`.simulator` from that top-level key only, never from the version
     string, and only then allows [R315]. Proxy mode removes any `simulator` key from forwarded

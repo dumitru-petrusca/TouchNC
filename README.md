@@ -67,6 +67,12 @@ jogging, MDI G-code (including arcs), homing, unlock, feed hold/resume/reset, ov
 (surface at machine Z=-30, see `--probe-z`), the tool table, MPG locks, and running SD files with progress.
 Files come from `test_files/<machine>/localfs` (`config.yaml`, `touchnc.json`) and `test_files/sd` (G-code).
 
+The simulator's control panel ("virtual machine") is at http://localhost:8080/__sim/ (`--panel` opens it;
+in TouchNC, menu → `Sim panel`). It drives the simulated machine's inputs as on the real FluidNC fork:
+E-Stop and fault (`ALARM:13`), the door, the feed hold / cycle start / reset buttons, a limit switch per
+axis and direction (`ALARM:1`, homing), the probe and toolsetter (contact, stuck on: `ALARM:4`),
+the MPG handwheels, and connection faults (drop clients, reply latency, reboot, lose position).
+
 Then either run the Electron app against it:
 ```
 $  gulp run --url http://localhost:8080
@@ -100,7 +106,8 @@ endpoints let a test read the machine state, see the commands the UI sent, raise
 machine. Use `npx playwright test --ui` or `--headed` to watch them, and
 `npx playwright show-trace test-results/<test>/trace.zip` to inspect a failure.
 
-The simulator itself is the `sim/` package (`gcode`, `machine`, `server`, `proxy`, `main`);
+The simulator itself is the `sim/` package (`gcode`, `machine`, `inputs`, `server`, `proxy`, `main`, and the
+control panel's static files in `sim/panel/`);
 `fluidnc-web-sim.py` is only its entry point. Its unit tests (`tests/sim/`, standard library `unittest`)
 drive the machine model directly, without a network: `npm run test:sim`, or
 `.venv/bin/python -m unittest discover -s tests -t .`.

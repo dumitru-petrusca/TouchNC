@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Simulator panel</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<header class="top">
+  <div class="title">
+    <strong>Virtual machine</strong>
+    <span id="machine" class="muted"></span>
+  </div>
+  <span id="state" class="badge">…</span>
+</header>
+<div id="notice" class="notice" hidden></div>
+
+<section class="card">
+  <h2>Readout</h2>
+  <dl class="readout">
+    <dt>MPos</dt><dd id="r-mpos">—</dd>
+    <dt>WPos</dt><dd id="r-wpos">—</dd>
+    <dt>WCO</dt><dd id="r-wco">—</dd>
+    <dt>TLO</dt><dd id="r-tlo">—</dd>
+    <dt>Tool</dt><dd id="r-tool">—</dd>
+    <dt>Pins</dt><dd id="r-pins">—</dd>
+    <dt>MPG</dt><dd id="r-mpg">—</dd>
+    <dt>Alarm</dt><dd id="r-alarm">—</dd>
+    <dt>Job</dt><dd id="r-job">—</dd>
+    <dt>Clients</dt><dd id="r-clients">—</dd>
+  </dl>
+</section>
+
+<section class="card">
+  <h2>Safety</h2>
+  <button id="estop" class="estop" data-pin="E" aria-pressed="false">E-STOP</button>
+  <div class="row">
+    <button class="toggle" data-pin="F" aria-pressed="false">Fault</button>
+    <button class="toggle" data-pin="D" aria-pressed="false">Door open</button>
+  </div>
+  <div class="row">
+    <button class="btn" data-button="hold">Feed hold</button>
+    <button class="btn" data-button="start">Cycle start</button>
+    <button class="btn warn" data-button="reset">Reset</button>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Limit switches</h2>
+  <div id="limits" class="limits"></div>
+  <button class="toggle wide" id="homing-fail" aria-pressed="false">Homing switches never trip</button>
+</section>
+
+<section class="card">
+  <h2>Probe</h2>
+  <div class="row">
+    <label class="field">Surface Z <input id="probe-z" type="number" step="0.1" inputmode="decimal"></label>
+    <button class="btn small" id="probe-z-set">Set</button>
+  </div>
+  <div class="row">
+    <span class="label">Probe <i id="probe-led" class="led"></i></span>
+    <button class="btn" data-button="probe">Contact now</button>
+    <button class="toggle" data-pin="P" aria-pressed="false">Stuck on</button>
+  </div>
+  <div class="row">
+    <span class="label">Toolsetter <i id="toolsetter-led" class="led"></i></span>
+    <button class="btn" data-button="toolsetter">Contact now</button>
+    <button class="toggle" data-pin="T" aria-pressed="false">Stuck on</button>
+  </div>
+</section>
+
+<section class="card">
+  <h2>MPG handwheels</h2>
+  <div class="row seg" id="mult">
+    <button class="toggle" data-mult="1" aria-pressed="true">×1</button>
+    <button class="toggle" data-mult="10" aria-pressed="false">×10</button>
+    <button class="toggle" data-mult="100" aria-pressed="false">×100</button>
+  </div>
+  <div id="mpgs"></div>
+</section>
+
+<section class="card">
+  <h2>Connection and faults</h2>
+  <div class="row">
+    <button class="btn" data-connection="drop">Drop clients</button>
+    <button class="btn warn" data-connection="reboot">Reboot</button>
+    <button class="btn warn" data-connection="lose_position">Lose position</button>
+  </div>
+  <label class="field wide">Reply latency <output id="latency-out">0 ms</output>
+    <input id="latency" type="range" min="0" max="2000" step="50" value="0">
+  </label>
+</section>
+
+<section class="card">
+  <h2>Controller output</h2>
+  <pre id="log" class="log"></pre>
+</section>
+<script src="panel.js"></script>
+</body>
+</html>
