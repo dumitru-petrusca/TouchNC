@@ -117,15 +117,7 @@
   ([R290]). Saved drafts that don't stack report
   `"Segment <n>: Bottom must be more than <min> and less than <max>."` (` and less than <max>`
   omitted for the nose; active units). (error banner `#tool-holder-error`; [R290])
-- [M70] Holder Dropbox sync: notices `"Exported <n> holders to Dropbox"` and
-  `"Imported <n> holders (<k> replaced)"` (`holder` when `<n>` is 1; `#tool-holder-notice` and info
-  log); confirmation `Import holders`
-  `"Import <n> holders from Dropbox? <k> will replace existing holders with the same ID."` (second
-  sentence only when `<k>` > 0; `Cancel` / `Import`); errors
-  `"Cannot export holders to Dropbox: <reason>"`, `"Cannot import holders from Dropbox: <reason>"`,
-  `"No holders.json in Dropbox — export first"` and
-  `"Invalid holders.json: <not JSON | expected {version: 1, holders: [...]} | holder <i> is invalid | duplicate holder ID <id> | no holders>"`.
-  (`#tool-holder-error`; [R294], [R295])
+- [M70] (removed 2026-12-26: replaced by [M76])
 - [M71] Tool offset vs. geometry consistency warning ([R297]): row badge (`data-tag="offset-warn"`)
   text `"check offset"` with tooltip `"Measured <measured> vs expected <expected> (off by <delta>)"`
   and `#tools-offset-warning` banner
@@ -155,19 +147,22 @@
   `"Cannot zero Z with T<n> selected. Load reference tool T<ref> to zero Z."`. (modal alert and
   error log; [R300])
 - [M76] Tool table Dropbox export: confirmation `Export tool table`
-  `"Export <n> tools to Dropbox? This replaces /TouchNC/tools.json."` (`Cancel` / `Export`), notice
-  `"Exported <n> tools to Dropbox"` (`tool` when `<n>` is 1; `<n>` = non-empty slots; info log) and
+  `"Export <n> tools and <m> holders to Dropbox? This replaces /TouchNC/tools.json."` (`Cancel` /
+  `Export`), notice `"Exported <n> tools and <m> holders to Dropbox"` (`tool`/`holder` when a count
+  is 1; `<n>` = non-empty slots, `<m>` = library holders; info log) and
   error `"Cannot export tools to Dropbox: <reason>"` (error log). ([R304])
 - [M77] Tool table Dropbox import: confirmation `Import tool table` (danger)
-  `"Import <n> tools from Dropbox? This replaces T1–T15 and marks every tool length unmeasured — measure the reference tool, then each tool, before running."`
+  `"Import <n> tools and <m> holders from Dropbox? This replaces T1–T15, merges the holders into the library and marks every tool length unmeasured — measure the reference tool, then each tool, before running."`
   (`Cancel` / `Import`), notice
-  `"Imported <n> tools from Dropbox — measure all tools before running"` (`tool` when `<n>` is 1;
-  info log); on the simulator ([R315]) confirmation
-  `"Import <n> tools from Dropbox into the simulator? This replaces T1–T15 including their Z offsets."`
-  and notice `"Imported <n> tools from Dropbox into the simulator, including Z offsets"`; errors
+  `"Imported <n> tools and <m> holders from Dropbox — measure all tools before running"`
+  (`tool`/`holder` when a count is 1; `<m>` = file holders; info log); on the simulator ([R315])
+  confirmation
+  `"Import <n> tools and <m> holders from Dropbox into the simulator? This replaces T1–T15 including their Z offsets and merges the holders into the library."`
+  and notice
+  `"Imported <n> tools and <m> holders from Dropbox into the simulator, including Z offsets"`; errors
   `"Cannot import tools from Dropbox: <reason>"` (including `Not connected to the simulator.`),
   `"No tools.json in Dropbox — export first"` and
-  `"Invalid tools.json: <not JSON | expected {version: 1, tools: [...]} | tool <i> is invalid | duplicate tool T<n> | T<n> has an invalid name | T<n> has an invalid <field> | more than one PROBE tool | holder <i> is invalid | duplicate holder ID <id>>"`
+  `"Invalid tools.json: <not JSON | expected {version: 1 or 2, tools: [...]} | tool <i> is invalid | duplicate tool T<n> | T<n> has an invalid name | T<n> has an invalid <field> | more than one PROBE tool | holder <i> is invalid | duplicate holder ID <id> | T<n> uses unknown holder <id>>"`
   (error log). ([R307], [R315])
 - [M78] Fixture library storage warnings (warning log):
   `"Ignored invalid fixture <i> in fixtures.json"` (`<i>` 1-based; also for the cache,

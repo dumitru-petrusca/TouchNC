@@ -193,15 +193,15 @@ describe('Dropbox client (dropbox.ts)', () => {
         .toEqual({path: '/CAM/Body (conflicted copy).STEP', name: 'Body (conflicted copy).STEP', rev: '0003', conflict: true});
   });
 
-  test('[R294] [C8] overwriteFile uploads in overwrite mode without autorename', async () => {
-    const f = fakeFetch(token(), () => json({name: 'holders.json', path_display: '/TouchNC/holders.json', rev: '0009'}));
+  test('[R304] [C8] overwriteFile uploads in overwrite mode without autorename', async () => {
+    const f = fakeFetch(token(), () => json({name: 'tools.json', path_display: '/TouchNC/tools.json', rev: '0009'}));
     const c = new DropboxClient(config(), f.fn);
     const bytes = new Uint8Array([1]);
-    expect(await c.overwriteFile('/TouchNC/holders.json', bytes))
-        .toMatchObject({path: '/TouchNC/holders.json', rev: '0009'});
+    expect(await c.overwriteFile('/TouchNC/tools.json', bytes))
+        .toMatchObject({path: '/TouchNC/tools.json', rev: '0009'});
     expect(f.calls[1].url).toBe('https://content.dropboxapi.com/2/files/upload');
     expect(JSON.parse(f.calls[1].init.headers!['Dropbox-API-Arg'])).toEqual({
-      path: '/TouchNC/holders.json', mode: {'.tag': 'overwrite'}, autorename: false, mute: true, strict_conflict: true,
+      path: '/TouchNC/tools.json', mode: {'.tag': 'overwrite'}, autorename: false, mute: true, strict_conflict: true,
     });
     expect(f.calls[1].init.body).toBe(bytes);
   });

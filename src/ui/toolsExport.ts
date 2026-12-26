@@ -6,7 +6,7 @@ import {connectionChannel, statusReportChannel, tabSelectChannel, toolTableChann
 import {dropbox} from '../fs/dropboxdialog';
 import {DropboxError} from '../fs/dropbox';
 import {
-  exportedToolCount, exportToolsToDropbox, fetchToolTableFromDropbox, importTargetIsSimulator, markToolTableExported,
+  exportedHolderCount, exportedToolCount, exportToolsToDropbox, fetchToolTableFromDropbox, importTargetIsSimulator, markToolTableExported,
   toolTableExportPending, ToolTableImport,
 } from '../fs/toolDropbox';
 import {replaceTools} from '../machine/tools';
@@ -27,7 +27,9 @@ type Transfer = 'export' | 'import';
 let busy: Transfer | null = null;
 const buttons = new Map<HTMLButtonElement, Transfer>();
 
-const toolCount = (n: number) => `${n} ${n == 1 ? 'tool' : 'tools'}`;
+/** `<n> tools and <m> holders` ([M76], [M77]); singular when a count is 1. */
+const contents = (tools: number, holders: number) =>
+  `${tools} ${tools == 1 ? 'tool' : 'tools'} and ${holders} ${holders == 1 ? 'holder' : 'holders'}`;
 const reason = (err: unknown) => err instanceof Error ? err.message : String(err);
 
 /** Whether `Export`/`Import` may start now: Dropbox connected, editing not locked, no transfer running. */
@@ -58,22 +60,22 @@ function setBusy(kind: Transfer | null) {
 /** `Export` ([R304]): asks to confirm ([E295]); nothing is uploaded until `Export` is tapped. */
 export function exportToolTable(): void {
   if (!toolsTransferAllowed()) return;
-  const n = exportedToolCount();
-  new ConfirmDialog(`Export ${toolCount(n)} to Dropbox? This replaces /TouchNC/tools.json.`,
+  new ConfirmDialog(`Export ${contents(exportedToolCount(), exportedHolderCount())} to Dropbox? `
+      + 'This replaces /TouchNC/tools.json.',
       () => void uploadToolTable(),
       {title: 'Export tool table', confirmLabel: 'Export', cancelLabel: 'Cancel', danger: false});
 }
 
 /**
- * Uploads the current tool table (live, or the cached/offline draft) to `/TouchNC/tools.json` and
- * reports [M76]. Only Dropbox is written; the controller is not touched ([R304]).
+ * Uploads the current tool table (live, or the cached/offline draft) with the whole holder library
+ * to `/TouchNC/tools.json` and reports [M76]. Only Dropbox is written; the controller is not touched ([R304]).
  */
 export async function uploadToolTable(): Promise<void> {
   if (!toolsTransferAllowed()) return;
   setBusy('export');
   try {
     const n = await exportToolsToDropbox(dropbox);
-    messages.info(`Exported ${toolCount(n)} to Dropbox`);
+    messages.info(`Exported ${contents(n.tools, n.holders)} to Dropbox`);
   } catch (err) {
     messages.error(`Cannot export tools to Dropbox: ${reason(err)}`);
   } finally {
@@ -99,10 +101,12 @@ export async function importToolTable(): Promise<void> {
   }
   if (!toolsTransferAllowed()) return;
   const simulator = importTargetIsSimulator();
+  const what = contents(doc.count, doc.holders.length);
   new ConfirmDialog(simulator
-      ? `Import ${toolCount(doc.count)} from Dropbox into the simulator? This replaces T1\u2013T15 including their Z offsets.`
-      : `Import ${toolCount(doc.count)} from Dropbox? This replaces T1\u2013T15 and marks every tool `
-        + 'length unmeasured \u2014 measure the reference tool, then each tool, before running.',
+      ? `Import ${what} from Dropbox into the simulator? This replaces T1\u2013T15 including their Z offsets `
+        + 'and merges the holders into the library.'
+      : `Import ${what} from Dropbox? This replaces T1\u2013T15, merges the holders into the library and `
+        + 'marks every tool length unmeasured \u2014 measure the reference tool, then each tool, before running.',
   () => void applyToolTableImport(doc, simulator),
   {title: 'Import tool table', confirmLabel: 'Import', cancelLabel: 'Cancel', danger: true});
 }
@@ -125,8 +129,9 @@ export async function applyToolTableImport(doc: ToolTableImport, simulator = fal
       ...(simulator ? {lengths: {slots: doc.lengths, referenceZ: doc.referenceZ}} : {})});
     if (!ok) throw new Error('Tool table is not ready.');
     markToolTableExported();
-    messages.info(simulator ? `Imported ${toolCount(doc.count)} from Dropbox into the simulator, including Z offsets`
-        : `Imported ${toolCount(doc.count)} from Dropbox \u2014 measure all tools before running`);
+    const what = contents(doc.count, doc.holders.length);
+    messages.info(simulator ? `Imported ${what} from Dropbox into the simulator, including Z offsets`
+        : `Imported ${what} from Dropbox \u2014 measure all tools before running`);
   } catch (err) {
     messages.error(`Cannot import tools from Dropbox: ${reason(err)}`);
   } finally {

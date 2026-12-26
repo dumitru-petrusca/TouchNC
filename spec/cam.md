@@ -958,7 +958,7 @@ defaults); a failed write warns with [M78] and stays pending.
 - [R311] Fixture import: `Import` (`#fixtures-import`) downloads `/TouchNC/fixtures.json`, sanitizes
   every fixture like `fixtures.json` and asks [M80] to confirm with the counts; `Import` then merges
   in one library save: a fixture with an existing ID replaces it, others are added, none is deleted
-  ([R295] rules); setups using a replaced fixture take its sizes ([R313]). The selection stays when
+  (like holders in [R307]); setups using a replaced fixture take its sizes ([R313]). The selection stays when
   it still exists. Shows [M80]; `Cancel` changes nothing.
   Timing: one download, no retry; nothing changes until `Import` is confirmed.
   Order: a pending name edit is saved first, so imported fixtures win over it.

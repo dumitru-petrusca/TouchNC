@@ -72,6 +72,25 @@ test('[E310] [R316] a measurement or a geometry edit makes the export pending; r
   expect(c.dropboxTools.toolTableExportPending()).toBe(false);
 });
 
+test('[E398] [R316] adding, editing or deleting a library holder makes the export pending', async () => {
+  const c = start();
+  await c.read();
+  const seen = jest.fn();
+  require('../events/eventbus').toolTableChannel.register(seen, 'reminder-test');
+  c.dropboxTools.markToolTableExported();
+  expect(c.dropboxTools.toolTableExportPending()).toBe(false);
+  const shrink = {id: 'my-shrink', name: 'My shrink', segments: [{heightMm: 30, bottomDiameterMm: 20, topDiameterMm: 24}]};
+  expect((await c.tools.saveToolHolder(shrink)).ok).toBe(true);
+  expect(seen).toHaveBeenCalled();  // [U95] re-evaluates its badge on tool table events
+  expect(c.dropboxTools.toolTableExportPending()).toBe(true);
+  c.dropboxTools.markToolTableExported();
+  expect((await c.tools.saveToolHolder({...shrink, name: 'My shrink 2'})).ok).toBe(true);
+  expect(c.dropboxTools.toolTableExportPending()).toBe(true);
+  c.dropboxTools.markToolTableExported();
+  expect(await c.tools.deleteToolHolder('my-shrink')).toBe(true);
+  expect(c.dropboxTools.toolTableExportPending()).toBe(true);
+});
+
 test('[E310] [R316] each controller address keeps its own record', async () => {
   const c = start();
   await c.read();

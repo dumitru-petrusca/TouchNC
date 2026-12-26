@@ -11,6 +11,7 @@ jest.mock('../messages/messages', () => ({messages: {info: jest.fn(), warning: j
 jest.mock('../fs/toolDropbox', () => ({
   exportToolsToDropbox: jest.fn(),
   exportedToolCount: jest.fn(() => 2),
+  exportedHolderCount: jest.fn(() => 13),
   fetchToolTableFromDropbox: jest.fn(),
   importTargetIsSimulator: jest.fn(() => false),
   markToolTableExported: jest.fn(),
@@ -21,7 +22,7 @@ jest.mock('../machine/tools', () => ({replaceTools: jest.fn(() => Promise.resolv
 import {dropbox} from '../fs/dropboxdialog';
 import {DropboxError} from '../fs/dropbox';
 import {
-  exportedToolCount, exportToolsToDropbox, fetchToolTableFromDropbox, importTargetIsSimulator, markToolTableExported,
+  exportedHolderCount, exportedToolCount, exportToolsToDropbox, fetchToolTableFromDropbox, importTargetIsSimulator, markToolTableExported,
   toolTableExportPending,
 } from '../fs/toolDropbox';
 import {replaceTools} from '../machine/tools';
@@ -109,25 +110,26 @@ describe('Tools top-bar Import and Export buttons (toolsExport.ts)', () => {
     expect(fetchDoc).not.toHaveBeenCalled();
   });
 
-  test('[E295] [R304] Export asks to confirm; Cancel uploads nothing', () => {
+  test('[E295] [E396] [R304] [M76] Export asks to confirm with tool and holder counts; Cancel uploads nothing', () => {
     exportBtn.click();
-    expect(dialogText()).toContain('Export 2 tools to Dropbox? This replaces /TouchNC/tools.json.');
+    expect(dialogText()).toContain('Export 2 tools and 13 holders to Dropbox? This replaces /TouchNC/tools.json.');
     tap('Cancel');
     expect(upload).not.toHaveBeenCalled();
     (exportedToolCount as jest.Mock).mockReturnValue(1);
+    (exportedHolderCount as jest.Mock).mockReturnValueOnce(1);
     exportBtn.click();
-    expect(document.body.textContent).toContain('Export 1 tool to Dropbox?');
+    expect(document.body.textContent).toContain('Export 1 tool and 1 holder to Dropbox?');
     tap('Cancel');
     expect(upload).not.toHaveBeenCalled();
   });
 
-  test('[E295] [E292] [M76] [R304] confirming Export uploads, logs "Exported <n> tools to Dropbox" and writes nothing to the controller', async () => {
-    upload.mockResolvedValue(2);
+  test('[E295] [E292] [M76] [R304] confirming Export uploads, logs "Exported <n> tools and <m> holders to Dropbox" and writes nothing to the controller', async () => {
+    upload.mockResolvedValue({tools: 2, holders: 13});
     exportBtn.click();
     tap('Export');
     await flush();
     expect(upload).toHaveBeenCalledWith(dropbox);
-    expect(messages.info).toHaveBeenCalledWith('Exported 2 tools to Dropbox');
+    expect(messages.info).toHaveBeenCalledWith('Exported 2 tools and 13 holders to Dropbox');
     expect(sendCommandAndGetStatus).not.toHaveBeenCalled();
     expect(sendHttpRequest).not.toHaveBeenCalled();
     expect(writeFile).not.toHaveBeenCalled();
@@ -143,8 +145,8 @@ describe('Tools top-bar Import and Export buttons (toolsExport.ts)', () => {
   });
 
   test('[R304] [R307] shared busy state: both disabled during an export, only Export pulses', async () => {
-    let finish!: (n: number) => void;
-    upload.mockReturnValue(new Promise<number>(r => finish = r));
+    let finish!: (n: {tools: number; holders: number}) => void;
+    upload.mockReturnValue(new Promise<{tools: number; holders: number}>(r => finish = r));
     exportBtn.click();
     tap('Export');
     expect(exportBtn.disabled).toBe(true);
@@ -154,7 +156,7 @@ describe('Tools top-bar Import and Export buttons (toolsExport.ts)', () => {
     expect(importBtn.className).not.toMatch(/toolsExportBusy/);
     await importToolTable();
     expect(fetchDoc).not.toHaveBeenCalled();
-    finish(2);
+    finish({tools: 2, holders: 13});
     await flush();
     expect(exportBtn.disabled).toBe(false);
     expect(importBtn.disabled).toBe(false);
@@ -180,8 +182,8 @@ describe('Tools top-bar Import and Export buttons (toolsExport.ts)', () => {
     fetchDoc.mockResolvedValue(importDoc);
     await importToolTable();
     expect(fetchDoc).toHaveBeenCalledWith(dropbox);
-    expect(document.body.textContent).toContain('Import 2 tools from Dropbox? This replaces T1\u2013T15 and marks every '
-        + 'tool length unmeasured \u2014 measure the reference tool, then each tool, before running.');
+    expect(document.body.textContent).toContain('Import 2 tools and 1 holder from Dropbox? This replaces T1\u2013T15, merges the holders into '
+        + 'the library and marks every tool length unmeasured \u2014 measure the reference tool, then each tool, before running.');
     expect(findButton('Import')!.className).toMatch(/danger/i);
     tap('Cancel');
     expect(dialogOpen()).toBe(false);
@@ -196,7 +198,7 @@ describe('Tools top-bar Import and Export buttons (toolsExport.ts)', () => {
     tap('Import');
     await flush();
     expect(replace).toHaveBeenCalledWith(importDoc.tools, {holders: importDoc.holders, remeasure: true});
-    expect(messages.info).toHaveBeenCalledWith('Imported 2 tools from Dropbox \u2014 measure all tools before running');
+    expect(messages.info).toHaveBeenCalledWith('Imported 2 tools and 1 holder from Dropbox \u2014 measure all tools before running');
     expect(markToolTableExported).toHaveBeenCalled();  // [R316] a successful import clears the reminder
   });
 
@@ -204,14 +206,14 @@ describe('Tools top-bar Import and Export buttons (toolsExport.ts)', () => {
     simulator.mockReturnValue(true);
     fetchDoc.mockResolvedValue(importDoc);
     await importToolTable();
-    expect(dialogText()).toContain('Import 2 tools from Dropbox into the simulator? This replaces T1\u2013T15 including '
-        + 'their Z offsets.');
+    expect(dialogText()).toContain('Import 2 tools and 1 holder from Dropbox into the simulator? This replaces T1\u2013T15 '
+        + 'including their Z offsets and merges the holders into the library.');
     expect(dialogText()).not.toContain('marks every tool length unmeasured');
     tap('Import');
     await flush();
     expect(replace).toHaveBeenCalledWith(importDoc.tools, {holders: importDoc.holders, remeasure: true,
       lengths: {slots: importDoc.lengths, referenceZ: -50}});
-    expect(messages.info).toHaveBeenCalledWith('Imported 2 tools from Dropbox into the simulator, including Z offsets');
+    expect(messages.info).toHaveBeenCalledWith('Imported 2 tools and 1 holder from Dropbox into the simulator, including Z offsets');
     expect(markToolTableExported).toHaveBeenCalled();
   });
 
@@ -245,7 +247,7 @@ describe('Tools top-bar Import and Export buttons (toolsExport.ts)', () => {
     expect(importBtn.className).not.toMatch(/toolsExportPending/);
     upload.mockImplementation(async () => {
       pending.mockReturnValue(false);  // exportToolsToDropbox records the uploaded document
-      return 2;
+      return {tools: 2, holders: 13};
     });
     exportBtn.click();
     tap('Export');

@@ -14,7 +14,10 @@ jest.mock('../machine/tools', () => {
     isEmpty: (n: number) => tools[n].name == EMPTY_NAME && Object.keys(extractToolParams(tools[n])).length == 0,
     isMeasured: jest.fn((n: number) => jest.requireMock('../machine/tools').measured.has(n)),
     referenceToolNumber: jest.fn(() => 1),
-    getToolHolder: (id: string) => DEFAULT_HOLDERS.find((h: any) => h.id == id),
+    library: [...DEFAULT_HOLDERS],
+    getToolHolder: (id: string) => jest.requireMock('../machine/tools').library.find((h: any) => h.id == id),
+    getToolHolders: () => [...jest.requireMock('../machine/tools').library]
+        .sort((a: any, b: any) => a.name.localeCompare(b.name, undefined, {numeric: true, sensitivity: 'base'})),
   };
 });
 
@@ -24,7 +27,8 @@ import * as toolsModule from '../machine/tools';
 import {currentModal} from '../machine/modal';
 import {DEFAULT_HOLDERS} from '../machine/toolHolders';
 
-const mock = toolsModule as unknown as {tools: any[]; measured: Set<number>; referenceToolNumber: jest.Mock};
+const mock = toolsModule as unknown as {tools: any[]; measured: Set<number>; referenceToolNumber: jest.Mock; library: any[]};
+const myShrink = {id: 'my-shrink', name: 'My shrink', segments: [{heightMm: 30, bottomDiameterMm: 20, topDiameterMm: 24}]};
 
 function setTable() {
   mock.tools.forEach((t, n) => {
@@ -32,6 +36,7 @@ function setTable() {
     Object.assign(t, {number: n, name: '--', offset: 0});
   });
   mock.measured.clear();
+  mock.library.splice(0, mock.library.length, ...DEFAULT_HOLDERS, myShrink);
   Object.assign(mock.tools[1], {name: '6mm flat', offset: 0, type: 'FLAT', diameterMm: 6, holderId: 'er32'});
   Object.assign(mock.tools[2], {name: '3mm ball', offset: -2.5, type: 'BALL', diameterMm: 3, stickoutMm: 20,
     holderId: 'er16'});
@@ -45,11 +50,11 @@ function setTable() {
 describe('tool table Dropbox export (toolDropbox.ts)', () => {
   beforeEach(setTable);
 
-  test('[E292] [R304] [C8] export JSON: version, mm units, reference tool, all 15 slots and referenced holders only', () => {
+  test('[E292] [E396] [R304] [C8] export JSON: version 2, mm units, reference tool, all 15 slots and the whole holder library', () => {
     currentModal.units = 'G20';
     try {
       const doc = toolTableExport(new Date('2026-12-25T10:00:00Z'));
-      expect(doc).toMatchObject({version: 1, exportedAt: '2026-12-25T10:00:00.000Z', units: 'mm', referenceTool: 1});
+      expect(doc).toMatchObject({version: 2, exportedAt: '2026-12-25T10:00:00.000Z', units: 'mm', referenceTool: 1});
       expect(doc.tools).toHaveLength(15);
       expect(doc.tools.map(t => t.number)).toEqual(Array.from({length: 15}, (_, i) => i + 1));
       // offsets stay in mm under G20
@@ -62,10 +67,14 @@ describe('tool table Dropbox export (toolDropbox.ts)', () => {
       // geometry-only slot keeps its "--" name and geometry; unmeasured offset is still exported
       expect(doc.tools[3]).toMatchObject({number: 4, name: '--', type: 'DRILL', measured: false});
       expect(doc.tools[4]).toMatchObject({number: 5, name: 'mystery', offsetMm: 1.25, measured: false});
-      // holders: only referenced, existing library holders, each once
-      expect(doc.holders.map(h => h.id)).toEqual(['er32', 'er16']);
+      // [E396] a holderId missing from the library is left out (it means no holder)
+      expect(doc.tools[4]).not.toHaveProperty('holderId');
+      // holders: the whole library (unreferenced my-shrink too), in library order, each once
+      expect(doc.holders).toHaveLength(DEFAULT_HOLDERS.length + 1);
+      expect(doc.holders.map(h => h.id).sort()).toEqual([...DEFAULT_HOLDERS.map(h => h.id), 'my-shrink'].sort());
+      expect(doc.holders.find(h => h.id == 'my-shrink')).toEqual(myShrink);
       const er16 = DEFAULT_HOLDERS.find(h => h.id == 'er16')!;
-      expect(doc.holders[1]).toEqual(JSON.parse(JSON.stringify(
+      expect(doc.holders.find(h => h.id == 'er16')).toEqual(JSON.parse(JSON.stringify(
           {id: er16.id, name: er16.name, ...(er16.style ? {style: er16.style} : {}), segments: er16.segments})));
     } finally {
       currentModal.units = 'G21';
@@ -94,12 +103,21 @@ describe('tool table Dropbox export (toolDropbox.ts)', () => {
     expect(toolTableHash(toolTableExport())).not.toBe(a);
   });
 
-  test('[R304] export text is UTF-8 JSON with 2-space indent', () => {
-    const text = toolTableExportJson(new Date('2026-12-25T10:00:00Z'));
-    expect(text.startsWith('{\n  "version": 1,\n  "exportedAt": "2026-12-25T10:00:00.000Z",\n  "units": "mm"')).toBe(true);
+  test('[E398] [R316] the table hash sees holder library changes, even of holders no slot uses', () => {
+    const a = toolTableHash(toolTableExport());
+    mock.library.splice(mock.library.indexOf(myShrink), 1, {...myShrink, name: 'My shrink 2'});
+    const b = toolTableHash(toolTableExport());
+    expect(b).not.toBe(a);
+    mock.library.pop();
+    expect(toolTableHash(toolTableExport())).not.toBe(b);
   });
 
-  test('[E292] [R304] [C8] uploads /TouchNC/tools.json via overwrite and returns the non-empty slot count', async () => {
+  test('[R304] export text is UTF-8 JSON with 2-space indent', () => {
+    const text = toolTableExportJson(new Date('2026-12-25T10:00:00Z'));
+    expect(text.startsWith('{\n  "version": 2,\n  "exportedAt": "2026-12-25T10:00:00.000Z",\n  "units": "mm"')).toBe(true);
+  });
+
+  test('[E292] [E396] [R304] [C8] uploads /TouchNC/tools.json via overwrite and returns the slot and holder counts', async () => {
     const overwriteFile = jest.fn().mockResolvedValue({});
     const n = await exportToolsToDropbox({overwriteFile} as unknown as DropboxClient);
     expect(TOOLS_DROPBOX_PATH).toBe('/TouchNC/tools.json');
@@ -107,6 +125,7 @@ describe('tool table Dropbox export (toolDropbox.ts)', () => {
     expect(overwriteFile).toHaveBeenCalledWith('/TouchNC/tools.json', expect.any(Uint8Array));
     const js = JSON.parse(new TextDecoder().decode(overwriteFile.mock.calls[0][1]));
     expect(js.tools).toHaveLength(15);
-    expect(n).toBe(4);  // T1, T2, T4 (geometry only), T5
+    expect(js.holders).toHaveLength(DEFAULT_HOLDERS.length + 1);
+    expect(n).toEqual({tools: 4, holders: DEFAULT_HOLDERS.length + 1});  // T1, T2, T4 (geometry only), T5
   });
 });

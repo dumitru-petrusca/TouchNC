@@ -91,13 +91,15 @@
   the zero and every posted program always agree, so a program can never run against another, stale
   offset (a wrong-offset plunge). Setups used to take `G54`–`G59` by position and the Manual nav bar
   had a WCS button.
-- [D19] The holder library export is one fixed Dropbox file, `/TouchNC/holders.json`, written with
-  `overwrite` and merged on import by holder ID ([R294], [R295], [C8]). The tool table export
-  follows the same rule with `/TouchNC/tools.json` ([R304]), and the fixture library with
+- [D19] The tool table and the whole holder library export together as one fixed Dropbox file,
+  `/TouchNC/tools.json`, written with `overwrite`; import replaces `T1`–`T15` and merges holders by
+  ID ([R304], [R307], [R373], [C8]). The fixture library follows the same rule with
   `/TouchNC/fixtures.json` ([R310], [R311]).
   Why: it is a file only TouchNC writes, so the newest export is the one to keep; unlike plan files
   ([D13]) nobody edits it elsewhere, and a fixed path needs no file picker. Merging never deletes,
-  so importing on a second machine cannot lose holders made there.
+  so importing on a second machine cannot lose holders made there. One file keeps each tool's
+  `holderId` with the holder it names; a separate `/TouchNC/holders.json` (dropped 2026-12-26) let
+  tools and holders be synced out of step.
 
 - [D20] The fixture library lives on the controller in LocalFS `fixtures.json`, beside
   `machine.json` and `tools.json`, with a `localStorage` copy for offline CAM, and follows the

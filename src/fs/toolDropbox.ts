@@ -1,5 +1,5 @@
 import {
-  EMPTY_NAME, extractToolParams, getToolHolder, ImportedToolLength, isEmpty, isMeasured, referenceToolNumber,
+  EMPTY_NAME, extractToolParams, getToolHolder, getToolHolders, ImportedToolLength, isEmpty, isMeasured, referenceToolNumber,
   ReplaceToolSpec, sanitizeToolParams, TOOL_COUNT, ToolParams, tools, toolsReady,
 } from '../machine/tools';
 import {sanitizeHolder, ToolHolder} from '../machine/toolHolders';
@@ -10,8 +10,10 @@ import {DropboxClient, DropboxError} from './dropbox';
 
 /** Fixed Dropbox file of the tool table export, from the API root ([R304], [C8]). */
 export const TOOLS_DROPBOX_PATH = '/TouchNC/tools.json';
-/** `version` of the tool table export format ([R304]). */
-export const TOOLS_EXPORT_VERSION = 1;
+/** `version` of the tool table export format ([R304]); 2 carries the whole holder library. */
+export const TOOLS_EXPORT_VERSION = 2;
+/** Export versions an import accepts ([R307]): 1 (referenced holders only) and 2 (whole library). */
+const IMPORT_VERSIONS: readonly unknown[] = [1, 2];
 
 /** One exported slot ([R304]): mm offset, measured state and stored geometry. */
 export interface ExportedTool extends ToolParams {
@@ -35,15 +37,16 @@ export interface ToolTableExport {
 
 /**
  * Snapshot of the current (live, cached or offline draft) tool table: all `T1`–`T{@link TOOL_COUNT}`
- * slots (empty ones named `--`), offsets in mm regardless of `G20`, and only the library holders a
- * slot references ([R304]).
+ * slots (empty ones named `--`), offsets in mm regardless of `G20`, and the whole holder library
+ * ([R304]). A `holderId` not in the library is left out (it means no holder, [R286]), so every
+ * exported `holderId` resolves on import ([R307]).
  */
 export function toolTableExport(now: Date = new Date()): ToolTableExport {
   const out: ExportedTool[] = [];
-  const holderIds: string[] = [];
   for (let n = 1; n <= TOOL_COUNT; n++) {
     const entry = tools[n];
     const params = extractToolParams(entry);
+    if (params.holderId && !getToolHolder(params.holderId)) delete params.holderId;
     out.push({
       number: n,
       name: isEmpty(n) || !entry.name ? EMPTY_NAME : entry.name,
@@ -51,11 +54,8 @@ export function toolTableExport(now: Date = new Date()): ToolTableExport {
       measured: isMeasured(n),
       ...params,
     });
-    if (params.holderId && !holderIds.includes(params.holderId)) holderIds.push(params.holderId);
   }
-  const holders = holderIds
-      .map(id => getToolHolder(id))
-      .filter((h): h is ToolHolder => !!h)
+  const holders = getToolHolders()
       .map(({id, name, style, segments}) => ({id, name, ...(style ? {style} : {}), segments}));
   const ref = referenceToolNumber();
   return {
@@ -72,6 +72,11 @@ export function toolTableExport(now: Date = new Date()): ToolTableExport {
 /** The export file text: UTF-8 JSON with 2-space indent ([R304]). */
 export function toolTableExportJson(now: Date = new Date()): string {
   return JSON.stringify(toolTableExport(now), null, 2);
+}
+
+/** Number of library holders the export would contain ([R304], [M76]). */
+export function exportedHolderCount(): number {
+  return getToolHolders().length;
 }
 
 /** Number of non-empty slots the export would contain ([R304], [M76]). */
@@ -111,11 +116,11 @@ function invalid(why: string): Error {
 }
 
 /**
- * Parses and validates an export file for import ([R307]): `version: 1`, `tools` slots `1`–`15` with
- * firmware-safe names and valid [R122] geometry (at most one `PROBE`), and `holders` sanitized like
- * [R295]. `offsetMm`, `measured` and `referenceZ` are returned separately and applied only by a
- * simulator import ([R315]); otherwise imported lengths are never trusted. Throws [M77]
- * `Invalid tools.json: …`.
+ * Parses and validates an export file for import ([R307]): `version` 1 or 2, `tools` slots `1`–`15`
+ * with firmware-safe names and valid [R122] geometry (at most one `PROBE`), `holders` sanitized like
+ * `tools.json`, and every slot's `holderId` naming a holder in the file or the current library.
+ * `offsetMm`, `measured` and `referenceZ` are returned separately and applied only by a simulator
+ * import ([R315]); otherwise imported lengths are never trusted. Throws [M77] `Invalid tools.json: …`.
  */
 export function parseToolTableExport(text: string): ToolTableImport {
   let js: any;
@@ -124,9 +129,9 @@ export function parseToolTableExport(text: string): ToolTableImport {
   } catch {
     throw invalid('not JSON');
   }
-  if (!js || typeof js != 'object' || js.version !== TOOLS_EXPORT_VERSION || !Array.isArray(js.tools)
+  if (!js || typeof js != 'object' || !IMPORT_VERSIONS.includes(js.version) || !Array.isArray(js.tools)
       || (js.holders != null && !Array.isArray(js.holders))) {
-    throw invalid('expected {version: 1, tools: [...]}');
+    throw invalid('expected {version: 1 or 2, tools: [...]}');
   }
   const specs: ReplaceToolSpec[] = [];
   const lengths: ImportedToolLength[] = [];
@@ -165,6 +170,11 @@ export function parseToolTableExport(text: string): ToolTableImport {
     ids.add(h.id);
     holders.push(h);
   });
+  for (const t of specs) {
+    if (t.holderId && !ids.has(t.holderId) && !getToolHolder(t.holderId)) {
+      throw invalid(`T${t.number} uses unknown holder ${t.holderId}`);
+    }
+  }
   specs.sort((a, b) => a.number - b.number);
   lengths.sort((a, b) => a.number - b.number);
   const refZ = js.referenceZ;
@@ -190,15 +200,16 @@ export async function fetchToolTableFromDropbox(client: DropboxClient): Promise<
 }
 
 /**
- * Writes the tool table to {@link TOOLS_DROPBOX_PATH}, replacing any earlier export ([R304]).
- * Resolves with the number of non-empty slots exported; never writes to the controller.
+ * Writes the tool table and holder library to {@link TOOLS_DROPBOX_PATH}, replacing any earlier
+ * export ([R304]). Resolves with the numbers of non-empty slots and holders exported; never writes
+ * to the controller.
  */
-export async function exportToolsToDropbox(client: DropboxClient): Promise<number> {
+export async function exportToolsToDropbox(client: DropboxClient): Promise<{tools: number; holders: number}> {
   const doc = toolTableExport();
   const count = doc.tools.filter(t => !isEmpty(t.number)).length;
   await client.overwriteFile(TOOLS_DROPBOX_PATH, new TextEncoder().encode(JSON.stringify(doc, null, 2)));
   markToolTableExported(doc);
-  return count;
+  return {tools: count, holders: doc.holders.length};
 }
 
 /**
@@ -256,8 +267,8 @@ export function markToolTableExported(doc: ToolTableExport = toolTableExport()):
 }
 
 /**
- * [R316] Whether the tool table differs from the last successful export or import made from this
- * TouchNC for this controller address (never exported: whether any slot is defined). `false` while a
+ * [R316] Whether the tool table or holder library differs from the last successful export or import
+ * made from this TouchNC for this controller address (never exported: whether any slot is defined). `false` while a
  * connected table is still loading.
  */
 export function toolTableExportPending(): boolean {

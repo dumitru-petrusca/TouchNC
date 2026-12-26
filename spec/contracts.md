@@ -220,12 +220,9 @@
   - Job moves ([R267]) use `add` with `autorename: false` and `strict_conflict: true`, verify
     downloaded bytes and revisions, and remove unchanged originals via `files/delete_v2` with `path`
     and `parent_rev`.
-  - Holder library export ([R294], [R295], [D19]): `files/upload` of `/TouchNC/holders.json` with
-    `mode: {".tag": "overwrite"}`, `autorename: false`, `mute: true`; import downloads the same path
-    (`409 path/not_found` means no export yet).
-  - Tool table export ([R304], [D19]): `files/upload` of `/TouchNC/tools.json` with the same
-    `overwrite` mode and flags; import ([R307]) downloads the same path (`409 path/not_found` means
-    no export yet).
+  - Tool table and holder library export ([R304], [D19]): `files/upload` of `/TouchNC/tools.json`
+    with `mode: {".tag": "overwrite"}`, `autorename: false`, `mute: true`; import ([R307]) downloads
+    the same path (`409 path/not_found` means no export yet).
   - Fixture library export ([R310], [R311], [D19]): `files/upload` of `/TouchNC/fixtures.json` with
     the same `overwrite` mode and flags; import downloads the same path (`409 path/not_found` means
     no export yet).

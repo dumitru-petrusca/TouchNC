@@ -10,7 +10,7 @@
 | [U40] | (removed 2026-12-22: tool table is global) |  |  |
 | [U41] | Measure tool button | `#tools-measure` | [R62], [R63], [R64], [R65], [R283] |
 | [U70] | Tool geometry sub-tab | `#tools-tab-geometry` | [R61.1], [R122], [R259], [R283], [R292], [R293], [R297], [R298] |
-| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel`, `#tool-holder-phone-qr`, `#tool-holder-phone-url`, `#tool-holder-phone-ip`, `#tool-holder-phone-status`, `#tool-holder-phone-cancel`, `#tool-holders-export`, `#tool-holders-import`, `#tool-holder-notice` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288], [R289], [R290], [R291], [R294], [R295], [R296] |
+| [U89] | Tool holder manager dialog | `#tool-holders-dialog`, `#tool-holders-open`, `#tool-holder-from-photo`, `#tool-holder-from-phone`, `#tool-holder-phone-panel`, `#tool-holder-phone-qr`, `#tool-holder-phone-url`, `#tool-holder-phone-ip`, `#tool-holder-phone-status`, `#tool-holder-phone-cancel` | [R61.1], [R258], [R259], [R269], [R285], [R286], [R287], [R288], [R289], [R290], [R291], [R373] |
 | [U92] | Tools top-bar Holders button | `#tools-holders-btn` | [R61.1], [R288] |
 | [U95] | Tools top-bar Export button (icon only) | `#tools-export-btn` | [R304], [R307], [R316], [M76] |
 | [U96] | Tools top-bar Import button (icon only) | `#tools-import-btn` | [R304], [R307], [R315], [M77] |
@@ -239,54 +239,31 @@
   - [E258] ([R286], [U89]): [U89] lists the 13 defaults then user holders in one list without
     section headers; selecting any holder shows an editable name, `Duplicate`, `Delete`,
     `Spindle mount` and editable segment fields; editing `ER16` saves it under ID `er16`.
-- [R294] Holder export: `Export` writes the whole library to Dropbox `/TouchNC/holders.json` from
-  the API root ([C8], [D19]), replacing an earlier export, as
-  `{version: 1, exportedAt: <ISO time>, holders: [{id, name, style, segments}]}` with stored
-  segments as in `tools.json` (flange stacks included), and shows [M70] in `#tool-holder-notice` and
-  the log.
-  Timing: one upload, no retry; a failure needs another tap.
-  Order: a pending rename is saved to the library before it is read.
-  Overlap: one Dropbox transfer at a time ([R296]).
-  Failure: an upload error shows [M70] `Cannot export holders to Dropbox: <reason>` in
-  `#tool-holder-error`.
-  - [E271] ([R294], [M70]): with the 13 defaults, `Export` uploads `/TouchNC/holders.json` in
-    `overwrite` mode with `version: 1` and 13 holders (`er16` with its stored segments) and shows
-    `Exported 13 holders to Dropbox`.
-- [R295] Holder import: `Import` downloads `/TouchNC/holders.json`, sanitizes every holder like
-  `tools.json` (legacy flange stacks migrate, [R287]) and asks to confirm with the counts; `Import`
-  then merges in one `tools.json` write (or offline draft): a holder with an existing ID replaces
-  it, others are added, none is deleted, and slots keep their `holderId`. The selection stays when
-  it still exists. Shows [M70]; `Cancel` changes nothing.
-  Timing: one download, no retry; nothing changes until `Import` is confirmed.
-  Order: a pending rename is saved first, so imported holders win over it.
-  Overlap: one transfer at a time ([R296]); locking or closing before `Import` drops the import.
-  Failure: a missing file, invalid JSON, another `version`, an invalid or repeated holder, or no
-  holders shows [M70] in `#tool-holder-error` and changes nothing.
-  - [E272] ([R295], [M70]): a file with edited `er16` and new `my-shrink` asks `Import 2 holders from
-    Dropbox? 1 will replace existing holders with the same ID.`; `Import` gives 14 holders with the
-    edited `er16` (`T1` still uses `er16`) and shows `Imported 2 holders (1 replaced)`.
-  - [E273] ([R295], [M70]): no file shows `No holders.json in Dropbox — export first`; text `{` or
-    a holder without segments shows `Invalid holders.json: …`; the library stays as it was.
-- [R296] Holder sync buttons: `Export` (upload icon) and `Import` (download icon) follow `Duplicate`
-  and `Delete` in the second row of [U89]'s list actions. Both are disabled while Dropbox is not
-  connected ([R174], tooltip `Connect Dropbox in Preferences`), while tool editing is locked
-  ([R61.1]) or while either transfer runs; the running one pulses with tooltip `Exporting…` or
-  `Importing…`.
-  - [E274] ([R296]): not connected: both disabled with tooltip `Connect Dropbox in Preferences`;
-    connected and `Run`: both disabled; during an export both are disabled and `Export` pulses.
+- [R294] (removed 2026-12-26: replaced by [R304])
+- [E271] (removed 2026-12-26: replaced by [E396])
+- [R295] (removed 2026-12-26: replaced by [R307])
+- [E272] (removed 2026-12-26: replaced by [E397])
+- [E273] (removed 2026-12-26: replaced by [E397])
+- [R296] (removed 2026-12-26: replaced by [R373])
+- [E274] (removed 2026-12-26: replaced by [R373])
+- [R373] Holder library sync: [U89] has no Dropbox `Export`/`Import` buttons and no
+  `#tool-holder-notice`; the whole library travels with the tool table in `/TouchNC/tools.json`
+  ([R304], [R307]), which is the only Dropbox sync of tools and holders.
 - [R304] Tool table export: [U95] (icon-only upload button, tooltip `Export tool table to Dropbox`,
   right of [U96] and just left of `Holders`; both square, as tall as `Holders`) asks to confirm
-  `Export <n> tools to Dropbox? This replaces /TouchNC/tools.json.` (`tool` when `<n>` is 1, `<n>` =
-  non-empty slots; `Cancel` / `Export`); `Export` then writes the current tool table to Dropbox
-  `/TouchNC/tools.json` from the API root ([C8], [D19]), replacing an earlier export, as UTF-8 JSON
-  with 2-space indent:
-  `{version: 1, exportedAt: <ISO time>, units: "mm", referenceTool: <n>, referenceZ?, tools: [...],`
+  `Export <n> tools and <m> holders to Dropbox? This replaces /TouchNC/tools.json.` (`tool`/`holder`
+  when a count is 1, `<n>` = non-empty slots, `<m>` = library holders; `Cancel` / `Export`); `Export`
+  then writes the current tool table and the whole holder library to Dropbox `/TouchNC/tools.json`
+  from the API root ([C8], [D19]), replacing an earlier export, as UTF-8 JSON with 2-space indent:
+  `{version: 2, exportedAt: <ISO time>, units: "mm", referenceTool: <n>, referenceZ?, tools: [...],`
   `holders: [...]}`. `referenceTool` is the master reference slot ([R283]); `referenceZ` its stored
   machine Z in mm ([R63]), only while it is measured (read only by [R315]); `tools` lists all `T1`–`T15` as
   `{number, name, offsetMm, measured, ...}` (empty slots with `name: "--"`), `offsetMm` the slot's
   stored Z offset in mm even under `G20`, `measured` as in [R298], followed by the slot's stored
-  [R122] parameters (only those set); `holders` holds only the library holders ([R258]) referenced
-  by a slot's `holderId`, as `{id, name, style, segments}` like [R294]. Offline the export uses the
+  [R122] parameters (only those set), with a `holderId` missing from the library left out (no
+  holder, [R286]); `holders` holds every library holder ([R258], referenced or not) as
+  `{id, name, style?, segments}` with stored segments as in `tools.json` (flange stacks included).
+  Offline the export uses the
   table the Tools tab shows: the cached snapshot ([R223]) with offline draft edits ([R266]). It writes
   nothing to the controller or LocalFS and shows [M76] in {messagesLog}.
   Timing: one upload, no retry; a failure needs another tap.
@@ -301,22 +278,29 @@
     (`3mm ball`, offset `-2.5 mm`, measured, holder `er16`) and the rest empty, a confirmed `Export`
     uploads `/TouchNC/tools.json` in `overwrite` mode with `units: "mm"`, `referenceTool: 1`, 15 slots
     (`T3` as `{number: 3, name: "--", offsetMm: 0, measured: false}`), `T2` `offsetMm: -2.5`,
-    `holders` with only `er16`, logs `Exported 2 tools to Dropbox`, and sends no command to
+    `holders` with the 13 library holders, logs `Exported 2 tools and 13 holders to Dropbox`, and
+    sends no command to
     FluidNC; disconnected from Dropbox both buttons are disabled; in `Run` both are disabled.
-  - [E295] ([R304], [U95]): tapping [U95] with 2 tools shows
-    `Export 2 tools to Dropbox? This replaces /TouchNC/tools.json.`; `Cancel` uploads nothing;
-    `Export` uploads and, while uploading, [U95] pulses and [U96] is disabled too.
+  - [E295] ([R304], [U95]): tapping [U95] with 2 tools and the 13 default holders shows
+    `Export 2 tools and 13 holders to Dropbox? This replaces /TouchNC/tools.json.`; `Cancel` uploads
+    nothing; `Export` uploads and, while uploading, [U95] pulses and [U96] is disabled too.
+  - [E396] ([R304], [M76]): with the 13 defaults plus `my-shrink` that no slot uses, and `T5`
+    referencing deleted holder `no-such-holder`, the export has `version: 2`, 14 holders including
+    `my-shrink`, and `T5` without `holderId`; it returns 14 as the holder count.
 - [R307] Tool table import: [U96] (icon-only download button, tooltip
   `Import tool table from Dropbox`, just left of [U95]) first downloads `/TouchNC/tools.json` ([C8])
-  and validates it: `version: 1`, a `tools` array of slots `1`–`15` (each once) with names of at most
-  31 characters without `,;&#` or control characters and valid [R122] parameters (at most one
-  `PROBE`), and an optional `holders` array sanitized like [R295]; `offsetMm`, `measured` and
-  `referenceZ` are ignored (unknown keys too), except on the simulator ([R315]). It then asks to confirm (danger style) `Import <n> tools from Dropbox? This replaces T1–T15
-  and marks every tool length unmeasured — measure the reference tool, then each tool, before
-  running.` (`<n>` = defined slots; `Cancel` / `Import`). `Import` replaces all 15 slots' names and
-  [R122] parameters (slots not in the file become empty; a geometry-only slot is named from its
-  geometry) and merges the file's holders into the library by [R295] rules (same ID replaces, others
-  added, none deleted) in one `tools.json` write. Imported Z offsets are never applied: every slot is
+  and validates it: `version` 1 or 2, a `tools` array of slots `1`–`15` (each once) with names of at
+  most 31 characters without `,;&#` or control characters and valid [R122] parameters (at most one
+  `PROBE`), an optional `holders` array sanitized like `tools.json` (legacy flange stacks migrate,
+  [R287]; IDs unique), and every slot's `holderId` naming a holder in the file or the current
+  library; `offsetMm`, `measured` and `referenceZ` are ignored (unknown keys too), except on the
+  simulator ([R315]). It then asks to confirm (danger style) `Import <n> tools and <m> holders from
+  Dropbox? This replaces T1–T15, merges the holders into the library and marks every tool length
+  unmeasured — measure the reference tool, then each tool, before running.` (`<n>` = defined slots,
+  `<m>` = file holders; `Cancel` / `Import`). `Import` replaces all 15 slots' names and [R122]
+  parameters (slots not in the file become empty; a geometry-only slot is named from its geometry)
+  and merges the file's holders into the library (same ID replaces, others added; library holders
+  absent from the file are kept) in one `tools.json` write. Imported Z offsets are never applied: every slot is
   written `$T<n>=<name>,0` ([C2]), the measured set and the reference Z are cleared and every defined
   slot is marked unmeasured (reference first, [R283]), so [R42]/[R298] block runs until each is
   measured again; connected, `G43.1 Z0` follows the slot writes so no stale active TLO remains
@@ -334,12 +318,18 @@
     12.5`) plus holder `my-shrink` sends `$T1=6mm flat,0`, `$T2=--,0`, `$T3=<auto name>,0`, the other
     slots `--,0`, then `G43.1 Z0`, writes `tools.json` once with `my-shrink` added and `er16` kept,
     clears the reference Z and marks `T1`, `T3` unmeasured (so `T1` must be measured first) and logs
-    `Imported 2 tools from Dropbox — measure all tools before running`; `Cancel` changes nothing; text
+    `Imported 2 tools and 1 holder from Dropbox — measure all tools before running`; `Cancel`
+    changes nothing; text
     `{` logs `Invalid tools.json: not JSON` and asks nothing; offline the same import sends nothing
     until reconnected and then writes every slot with offset `0`.
+  - [E397] ([R307], [M77]): a `version: 1` or `version: 2` file is accepted; `T1` with `holderId:
+    er16` and no `holders` imports using the library's `er16`; `T2` with `holderId: ghost` (in neither
+    the file nor the library) logs `Invalid tools.json: T2 uses unknown holder ghost` and changes
+    nothing; `version: 3` logs `Invalid tools.json: expected {version: 1 or 2, tools: [...]}`.
 - [R315] Simulator import: when [U96]'s import starts while connected and {firmware}`.simulator` is
-  set ([C4]), [R307] asks instead (danger) `Import <n> tools from Dropbox into the simulator? This
-  replaces T1–T15 including their Z offsets.` and `Import` also restores lengths: each defined
+  set ([C4]), [R307] asks instead (danger) `Import <n> tools and <m> holders from Dropbox into the
+  simulator? This replaces T1–T15 including their Z offsets and merges the holders into the
+  library.` and `Import` also restores lengths: each defined
   non-reference slot measured in the file with a usable `offsetMm` (finite, at most 10,000 mm) is
   written `$T<n>=<name>,<offsetMm>` (active units, [C2]) and marked measured; the reference slot
   ([R283]) is written `0` and marked measured only when the file has a finite `referenceZ`, which
@@ -365,16 +355,20 @@
     every slot `,0` then `G43.1 Z0` (offline: nothing until sync), all lengths unmeasured.
 - [R316] Export reminder: while Dropbox is connected and no transfer runs, [U95] shows a dot badge
   (theme `--accent`, the messages-badge look) and its tooltip appends ` — changes not exported yet`
-  when the document [R304] would export, without `exportedAt` and with lengths rounded to 0.001 mm,
+  when the document [R304] would export (tool table and holder library), without `exportedAt` and
+  with lengths rounded to 0.001 mm,
   hashes differently from the last successful export or import ([R307], [R315]) from this TouchNC,
   kept per controller address in `localStorage['touchnc.tools.exportedHash']`. With no record it
   shows if any slot is defined; it stays hidden while a connected table is still loading.
-  Timing: re-evaluated on every tool table, connection or tab change.
+  Timing: re-evaluated on every tool table (holder library edits included), connection or tab
+  change.
   Order: an export records the uploaded document; an import records the table after the slot writes.
   Failure: a failed export or import keeps the badge; unreadable storage counts as no record.
   - [E310] ([R316], [U95]): after an export the badge is hidden; measuring `T2` or changing `T3`'s
     diameter shows it with tooltip `Export tool table to Dropbox — changes not exported yet`; another
     export or a successful import hides it; a different controller address keeps its own record.
+  - [E398] ([R316]): after an export, adding `my-shrink` to the library (no slot uses it) shows the
+    badge; after another export, renaming it or deleting it shows the badge again.
 - [R287] Spindle flange types: a holder's spindle mount is `CAT40`, `BT40`, `CAT30`, `BT30` or none,
   stored as that standard's trailing segments (tool-side land, 60° flank, groove bottom flat, 60°
   flank, spindle-side land, then the gauge neck up to the gauge line), so stickout, collision,

@@ -11,7 +11,7 @@ import {sendCommandAndGetStatus, sendHttpRequest, writeFile} from '../http/http'
 import {
   addTool, assembledToolLengthMm, autoToolName, checkToolOffsetConsistency, cleanName, clearTool, deleteToolHolder,
   effectiveToolParams, formatSignedOffset, formatSpindleToTipLength, formatToolSummary, getProbeTool, getToolHolder, getToolHolders,
-  hasMeasuredTools, hasProbeTool, importToolHolders, initTools, isMeasured, isProbeTool, loadTool, loadToolParams,
+  hasMeasuredTools, hasProbeTool, initTools, isMeasured, isProbeTool, loadTool, loadToolParams,
   mdiSpindleBlockReason, mismatchedProgramTools, OFFSET_CONSISTENCY_TOLERANCE_MM, processTool, processTools,
   programProbeSpindleBlockReason, referenceToolNumber, replaceTools, resolveSlotHolder, sameHeightMeasurement, sameHeightMessage, sanitizeToolParams,
   saveToolHolder, setCurrentToolOffset, setToolParams, spindleToTipLengthMm, toolLengthOffsetCommand, toolReferenceRequired,
@@ -550,36 +550,6 @@ describe('tool table cache ([R223])', () => {
     expect(getToolHolder('gone')).toBeUndefined();
     expect(resolveSlotHolder(1)).toBeUndefined();
     expect(await deleteToolHolder('gone')).toBe(false);
-
-    (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify({version: 1, tools: {}}));
-    await loadToolParams();
-  });
-
-  test('[E272] [R295] importToolHolders merges by ID in one tools.json write; slot holderIds stay; an invalid holder changes nothing', async () => {
-    processTools('[TOOLS:1,6.35mm flat,0]');
-    await setToolParams(1, {type: 'FLAT', diameterMm: 6.35, stickoutMm: 25, holderId: 'er16'});
-    const before = getToolHolders().length;
-    (writeFile as jest.Mock).mockClear();
-    const seg = {heightMm: 30, bottomDiameterMm: 32, topDiameterMm: 32, finish: 'nut' as const};
-    const res = await importToolHolders([
-      {id: 'er16', name: 'ER16 imported', segments: [seg]},
-      {id: 'my-shrink', name: 'My shrink', style: 'chuck', segments: [seg]},
-    ]);
-    expect(res).toEqual({ok: true, added: 1, replaced: 1});
-    expect(writeFile).toHaveBeenCalledTimes(1);
-    const saved = JSON.parse((writeFile as jest.Mock).mock.calls[0][1]);
-    expect(saved.holders).toHaveLength(before + 1);
-    expect(getToolHolder('er16')?.name).toBe('ER16 imported');
-    expect(getToolHolder('my-shrink')?.style).toBe('chuck');
-    expect(getToolHolder('er32')).toBeDefined();
-    expect(tools[1].holderId).toBe('er16');
-    expect(resolveSlotHolder(1)?.holderName).toBe('ER16 imported');
-
-    (writeFile as jest.Mock).mockClear();
-    expect(await importToolHolders([{id: 'x', name: 'X', segments: [seg]}, {id: 'bad', name: 'Bad', segments: []}]))
-        .toEqual({ok: false, error: expect.any(String)});
-    expect(getToolHolder('x')).toBeUndefined();
-    expect(writeFile).not.toHaveBeenCalled();
 
     (sendHttpRequest as jest.Mock).mockResolvedValueOnce(JSON.stringify({version: 1, tools: {}}));
     await loadToolParams();

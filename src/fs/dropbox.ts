@@ -302,7 +302,7 @@ export class DropboxClient {
 
   /**
    * Writes `bytes` to `path`, replacing any file there (`mode: overwrite`, no autorename). Only for
-   * files TouchNC owns outright, such as the holder library export ([R294]).
+   * files TouchNC owns outright, such as the tool table and holder library export ([R304]).
    */
   async overwriteFile(path: string, bytes: Uint8Array, signal?: AbortSignal): Promise<DropboxEntry> {
     return this.write(path, bytes, {autorename: false, overwrite: true, signal});

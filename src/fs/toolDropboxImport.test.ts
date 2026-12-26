@@ -35,6 +35,19 @@ describe('tool table Dropbox import parsing (toolDropbox.ts)', () => {
     expect(res.holders.map(h => h.id)).toEqual(['my-shrink']);
   });
 
+  test('[E397] [R307] version 1 and 2 are accepted; a holderId may name a library holder instead of a file holder', () => {
+    expect(parseToolTableExport(doc({version: 2})).count).toBe(3);
+    const res = parseToolTableExport(doc({version: 2, holders: [],
+      tools: [{number: 1, name: '6mm flat', type: 'FLAT', diameterMm: 6, holderId: 'er16'}]}));
+    expect(res.tools).toEqual([{number: 1, name: '6mm flat', type: 'FLAT', diameterMm: 6, holderId: 'er16'}]);
+    expect(res.holders).toEqual([]);
+  });
+
+  test('[E397] [R307] [M77] a holderId in neither the file nor the library rejects the file', () => {
+    const text = doc({version: 2, tools: [{number: 2, name: '3mm ball', holderId: 'ghost'}]});
+    expect(() => parseToolTableExport(text)).toThrow('Invalid tools.json: T2 uses unknown holder ghost');
+  });
+
   test('[R315] [R307] lengths and referenceZ are returned separately; unusable offsets are unmeasured', () => {
     const res = parseToolTableExport(doc({referenceZ: -50}));
     expect(res.referenceZ).toBe(-50);
@@ -55,9 +68,9 @@ describe('tool table Dropbox import parsing (toolDropbox.ts)', () => {
 
   test.each([
     ['{', 'Invalid tools.json: not JSON'],
-    [JSON.stringify({version: 2, tools: []}), 'Invalid tools.json: expected {version: 1, tools: [...]}'],
-    [JSON.stringify({version: 1}), 'Invalid tools.json: expected {version: 1, tools: [...]}'],
-    [doc({holders: {}}), 'Invalid tools.json: expected {version: 1, tools: [...]}'],
+    [JSON.stringify({version: 3, tools: []}), 'Invalid tools.json: expected {version: 1 or 2, tools: [...]}'],
+    [JSON.stringify({version: 1}), 'Invalid tools.json: expected {version: 1 or 2, tools: [...]}'],
+    [doc({holders: {}}), 'Invalid tools.json: expected {version: 1 or 2, tools: [...]}'],
     [doc({tools: [{number: 16, name: 'x'}]}), 'Invalid tools.json: tool 1 is invalid'],
     [doc({tools: [{number: 2, name: 'a'}, {number: 2, name: 'b'}]}), 'Invalid tools.json: duplicate tool T2'],
     [doc({tools: [{number: 1, name: 'a,b'}]}), 'Invalid tools.json: T1 has an invalid name'],
