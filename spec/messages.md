@@ -194,3 +194,14 @@
   (`#fixture-error`).
 - [M90] `"Control panel: http://<host>:<port>/__sim/"` (simulator console line at startup in
   simulator mode; [R331])
+- [M91] Motion safety block reasons (error log, `Machine not ready` alert and disabled-button
+  tooltip; [R360]):
+  - `"E-Stop is active. Release E-Stop, then reset and unlock."`
+  - `"Fault input is active. Clear the fault, then reset and unlock."`
+  - `"Machine is in alarm. Unlock first."`
+- [M92] `"T<n> is at the same height as T<m> (Z <z>). Did you move Z to touch off this tool? Its
+  offset would be <offset>."` (`Same height` confirmation, `Cancel` / `Measure anyway`, values in
+  active units with 3 decimals mm / 4 in; [R361])
+- [M93] Controller reset: `"<firmware> reset"` (e.g. `FluidNC v3.9.6 (simulator) reset`, else
+  `"Controller reset"`; messages log, [R7]) and `"Controller reset (<firmware> <version>)"` (Flight
+  Recorder reset event and trigger, pill `Reset`; [R364])

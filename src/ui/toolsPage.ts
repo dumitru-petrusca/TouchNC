@@ -10,7 +10,7 @@ import {
   alertBanner, badge, numFieldButton, segmentedControl, selectField, SelectFieldItem, selectInlineClass, selectRow,
 } from './controls';
 import {ConfirmDialog} from '../dialog/confirmdlg';
-import {currentState} from '../machine/machine';
+import {currentState, motionBlockReason} from '../machine/machine';
 import {currentModal, currentToMm, mmToDisplay} from '../machine/modal';
 import {
   connectionChannel, modalChannel, programModelChannel, statusReportChannel, tabSelectChannel, toolTableChannel,
@@ -78,7 +78,7 @@ class ToolsPage {
     }, 'tools-page');
     programModelChannel.register(() => this.refresh(), 'tools-page');
     statusReportChannel.register(e => {
-      if (e.nameChanged()) {
+      if (e.nameChanged() || e.pinsChanged()) {
         this.refresh();
       }
     }, 'tools-page');
@@ -328,11 +328,14 @@ class ToolsPage {
     const measure = labelledButton('tools-measure', Icon.alightBottom, `Measure T${n}`,
         `Measure the length of T${n}`, () => { if (canMeasure()) probe.measure(); });
     measure.classList.add(btnPrimaryClass.name, measureClass.name);
-    measure.disabled = !canMeasure();
+    // E-Stop/Fault active or in alarm: disabled, and the tooltip says why ([R360])
+    const blocked = motionBlockReason();
+    measure.disabled = !canMeasure() || Boolean(blocked);
     if (n != ref && toolReferenceRequired()) {
       measure.textContent = `Measure T${ref} first`;
       measure.title = 'The reference tool length needs remeasurement';
     }
+    if (blocked) measure.title = blocked;
     items.push(measure);
   }
 

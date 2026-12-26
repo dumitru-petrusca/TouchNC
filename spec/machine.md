@@ -26,7 +26,7 @@
 | [U21] | MPG axis lock toggle | `#lock-x` | [R21], [R23], [R23.1] |
 | [U22] | Keyboard jog rate strip | `.keyboardJogPanelClass` | [R21], [R24], [R25], [R26], [R27] |
 | [U23] | Lathe manual controls | `#lathe_rpm` | [R34] |
-| [U24] | MDI command rows | `#manual-mdi`, `#mdi` | [R35], [R284] |
+| [U24] | MDI command rows | `#manual-mdi`, `#mdi` | [R35], [R284], [R360] |
 
 ## Behavior
 ### Status, positions and modal state
@@ -104,7 +104,8 @@
   uniform action row [U20]: `Zero`, `1/2`, `Go to 0`, `C`, and bottom row `=`, `Go`, `Set`, red
   `Cancel` on the right); `Zero` sends `G10 L20 P1 <AXIS>0`, `1/2` sends `G10 L20 P1 <AXIS><wpos/2>`
   in current units, and `Go to 0` sends `G90 G0 <AXIS>0`, each closing the dialog; `Set` sends
-  `G10 L20 P1 <axis><v>` ([R272]) and `Go` sends `G90 G0 <axis><v>`.
+  `G10 L20 P1 <axis><v>` ([R272]) and `Go` sends `G90 G0 <axis><v>`. `Go` and `Go to 0` are
+  refused per [R360] and, while it blocks, disabled with [M91] as their tooltip.
   Timing: queued command (+ `?`).
   Order: FIFO via [R8].
   Overlap: disabled during {RunningOrHeld}.
@@ -174,7 +175,7 @@
   jogging. Step mode jogs `0.01` mm in `G21` or `0.001` in in `G20` at `F100 mm/min`; rate modes jog
   continuously at `maxRate * percent` (default fallback `1,000 mm/min`, see [Q2]).
 - [R25] When jogging is allowed (not {ProgramLocked}, no input/textarea/select/numpad focused,
-  [I8]), keyboard arrows and page keys send jog commands ([C1]): `ArrowLeft` (`X+`), `ArrowRight`
+  [I8]; a jog refused per [R360] sends nothing), keyboard arrows and page keys send jog commands ([C1]): `ArrowLeft` (`X+`), `ArrowRight`
   (`X-`), `ArrowUp` (`Y-`), `ArrowDown` (`Y+`), `PageUp` (`Z+`), `PageDown` (`Z-`). Step mode sends
   `$J=G91 F<feed> <axis><dir><step>` directly; continuous mode debounces key-repeat gaps with a 100
   ms `STOPPING` window and sends `$J=G91 F<feed> <axis><dir>1000` (see [Q1]).
@@ -184,18 +185,40 @@
   Failure: jog rejection is logged to {messagesLog}.
   - [E8] ([R25]): `Rate 1 (10%)` selected, `ArrowLeft` held then released → sends
     `$J=G91 F... X+1000` on press and sends `0x85` (jog cancel) after release.
-- [R26] Releasing a jog key after continuous motion or blurring the browser window (`window.blur`)
-  resets all jog debouncers and sends the real-time jog-cancel byte `0x85` ([I8], [I9], [C1]).
+- [R26] Releasing a jog key after continuous motion sends the real-time jog-cancel byte `0x85`.
+  Blurring the browser window (`window.blur`) resets all jog debouncers and sends `0x85` only while
+  a jog is active ({machineState} `Jog` or a jog debouncer jogging or stopping); otherwise, e.g.
+  during a program run, it sends nothing ([I8], [I9], [C1]).
   Timing: immediate real-time HTTP request.
   Order: debouncers reset before `0x85` is sent.
   Overlap: bypasses line queue ([I9]).
   Failure: HTTP errors are logged; controller remains in `Idle` or stops on disconnect.
+  - [E372] ([R26], [I8]): window blur while {machineState} is `Run` sends no `0x85`; blur while
+    `Jog`, or while `ArrowLeft` is held in continuous mode, sends `0x85` once.
 - [R27] Otherwise: when an input element or modal numpad has focus, or while {ProgramLocked}, jog
   keys are not intercepted by [U22] and send no commands ([I1], [I8]).
 
 ### Homing, unlock, stop, spindle and coolant
-- [R28] Tapping [U17] sends `$H` (+ `?`) with a 330,000 ms command timeout ([C1]). Disabled while
-  {ProgramLocked} ([I1]).
+- [R360] Motion safety block: while `Pn:` contains `E` (E-Stop) or `F` (Fault), or {machineState}
+  is `Alarm`, TouchNC refuses every action that moves the machine or starts the spindle — `Run`
+  ([R41], [R42]), conversational op `Run`, moving [U24] lines ([R35]), jogging ([R25]), DRO `Go` /
+  `Go to 0` ([R22]), Measure ([R63], [R64]) and spindle on ([R30]) — logging [M91] as an error,
+  opening a `Machine not ready` alert and sending nothing. Homing ([R28]) is refused only on `E`/`F`.
+  Their buttons are disabled with [M91] as tooltip.
+  Timing: checked on every tap or key press; buttons follow every status report.
+  Order: before any other check of the action.
+  Overlap: feed hold, resume, reset, unlock, `Stop program`, coolant and spindle off stay usable.
+  Failure: a refusal sends no command.
+  - [E370] ([R360], [R41], [M91]): a reset with the E-Stop still latched leaves FluidNC `Idle` with
+    `Pn:E` → `#btn-start` (`Run`) is disabled with tooltip
+    `E-Stop is active. Release E-Stop, then reset and unlock.`; running the loaded program logs that
+    error, opens `Machine not ready` and sends no `$#` or `$sd/run=`.
+  - [E371] ([R360], [R28], [R35], [R30]): in `Alarm` with no pins → MDI `G0 X10`, `M3 S1000`, an
+    `ArrowLeft` jog, DRO `Go to 0` and Measure send nothing and log `Machine is in alarm. Unlock
+    first.`; MDI `$X`, `G21` and `M5`, `Homing` (`$H`), coolant and unlock are sent. With `Pn:E`,
+    `Homing` is refused too.
+- [R28] Tapping [U17] sends `$H` (+ `?`) with a 330,000 ms command timeout ([C1]); refused while
+  E-Stop or Fault is active, but allowed in `Alarm` ([R360]). Disabled while {ProgramLocked} ([I1]).
   Timing: up to 330,000 ms reply timeout ([R8]).
   Order: queued FIFO.
   Overlap: disabled during {RunningOrHeld}.
@@ -214,7 +237,8 @@
   - [E10] ([R29]): machine has `ALARM:1` ({criticalAlarm} true) with no safety pins active → tapping
     `Unlock` sends `0x18`, waits for `Grbl `, sends `$X`, then sends `$G`.
 - [R30] Tapping [U13] (`Spindle`) sends `M5` if {modal} spindle is `M3`/`M4`, or `M3` otherwise
-  (blocked when a touch probe is loaded per [R284], [I10]); locked while {ProgramLocked} ([I1]).
+  (blocked when a touch probe is loaded per [R284], [I10], and per [R360], which disables it with
+  [M91] as tooltip while off); locked while {ProgramLocked} ([I1]).
   Tapping [U14] (`Coolant`) sends `M9` if mist or flood is on, or `M7` otherwise, and stays unlocked
   during program execution ([C1]).
   Timing: queued command (+ `?`).
@@ -315,7 +339,9 @@
   Failure: controller `error:` is logged to {messagesLog}.
 - [R35] [U24] provides 8 persisted MDI rows (`localStorage['touchnc.mdi.0'..'7']`) on Mill `Manual`
   and 3 non-persisted rows on Lathe `Manual`. Clicking a row's play button or pressing `Enter` in
-  its text field checks [R284] ([I10]) and, if allowed, sends the line via `sendCommandAndGetStatus`
+  its text field checks [R360] for lines that move or start the spindle (`G0`–`G3`, `G28`/`G30`,
+  `G38.x`, axis words outside `G10`/`G92`/`G43.1`, or `M3`/`M4`; never `$` lines), then [R284]
+  ([I10]) and, if allowed, sends the line via `sendCommandAndGetStatus`
   ([C1]) and flashes the play button green (`#3f9a3f`) for 200 ms.
   Timing: queued command (+ `?`); 200 ms visual flash.
   Order: FIFO via [R8].

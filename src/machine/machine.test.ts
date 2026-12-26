@@ -1,5 +1,8 @@
 import * as http from '../http/http';
-import { currentState, markCriticalAlarm, onControllerReset, processMachineState, unlock } from './machine';
+import {
+  ALARM_BLOCK_REASON, currentState, ESTOP_BLOCK_REASON, FAULT_BLOCK_REASON, gcodeMovesOrSpins, gotoAxisPosition, homeAll,
+  markCriticalAlarm, motionBlockReason, onControllerReset, processMachineState, refuseIfMotionBlocked, unlock,
+} from './machine';
 import { messages } from '../messages/messages';
 
 // jsdom doesn't provide structuredClone, which processMachineState uses.
@@ -103,5 +106,65 @@ describe('unlock', () => {
     await jest.advanceTimersByTimeAsync(700);
     await p;
     expect(sent).toEqual([http.UNLOCK_CMD, http.RESET_CMD, http.UNLOCK_CMD, http.GET_PARSER_STATE_CMD]);
+  });
+});
+
+describe('motion safety block', () => {
+  let sent: string[];
+  let statusCmdSpy: jest.SpyInstance;
+  let errorSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    sent = [];
+    statusCmdSpy = jest.spyOn(http, 'sendCommandAndGetStatus').mockImplementation(async cmd => { sent.push(cmd); });
+    errorSpy = jest.spyOn(messages, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    statusCmdSpy.mockRestore();
+    errorSpy.mockRestore();
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+  });
+
+  test('[R360] [M91] reason for E-Stop, Fault and Alarm; homing allowed in Alarm', () => {
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+    expect(motionBlockReason()).toBeUndefined();
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|Pn:E>');
+    expect(motionBlockReason()).toBe('E-Stop is active. Release E-Stop, then reset and unlock.');
+    expect(motionBlockReason({allowAlarm: true})).toBe(ESTOP_BLOCK_REASON);
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|Pn:F>');
+    expect(motionBlockReason()).toBe(FAULT_BLOCK_REASON);
+    processMachineState('<Alarm|MPos:0,0,0|FS:0,0|Pn:XY>');
+    expect(motionBlockReason()).toBe('Machine is in alarm. Unlock first.');
+    expect(motionBlockReason({allowAlarm: true})).toBeUndefined();
+  });
+
+  test('[E371] [R360] [R28] homing is refused only on E-Stop/Fault, DRO Go is refused in Alarm', async () => {
+    processMachineState('<Alarm|MPos:0,0,0|FS:0,0>');
+    await homeAll();
+    expect(sent).toEqual(['$H']);
+    gotoAxisPosition('X', 0);
+    expect(sent).toEqual(['$H']);
+    expect(errorSpy).toHaveBeenCalledWith(ALARM_BLOCK_REASON);
+
+    processMachineState('<Alarm|MPos:0,0,0|FS:0,0|Pn:E>');
+    await homeAll();
+    expect(sent).toEqual(['$H']);
+    expect(errorSpy).toHaveBeenLastCalledWith(ESTOP_BLOCK_REASON);
+    expect(refuseIfMotionBlocked()).toBe(true);
+
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+    expect(refuseIfMotionBlocked()).toBe(false);
+    gotoAxisPosition('X', 0);
+    expect(sent).toEqual(['$H', 'G90 G0 X0']);
+  });
+
+  test('[R35] [R360] MDI lines that move or start the spindle', () => {
+    for (const line of ['G0 X10', 'g1 z-1 f100', 'X5', 'M3 S1000', 'm04', 'G28', 'G38.2 Z-10 F50', 'G53 G0 Z0', 'G2 X1 Y1 I1 J0']) {
+      expect([line, gcodeMovesOrSpins(line)]).toEqual([line, true]);
+    }
+    for (const line of ['$X', '$H', '$J=G91 X1', 'G21', 'G90', 'M5', 'M9', 'M8', 'G10 L20 P1 X0', 'G92 Z0', 'G43.1 Z1.5', 'G4 P1', 'M30', '(X10 comment)', '[ESP800]', '']) {
+      expect([line, gcodeMovesOrSpins(line)]).toEqual([line, false]);
+    }
   });
 });

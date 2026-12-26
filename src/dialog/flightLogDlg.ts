@@ -7,7 +7,9 @@ import {
   FlightEventKind,
   flightRecorder,
   FlightSnapshot,
+  displayFlightText,
   formatFlightReport,
+  formatSampleLine,
   formatTimeMs,
   formatTimeShort,
   lastZeroZWarning,
@@ -48,7 +50,10 @@ function eventKindClass(kind: FlightEventKind) {
 }
 
 function pillLabel(snap: FlightSnapshot): string {
-  const reason = snap.reason.length > 24 ? `${snap.reason.slice(0, 23)}\u2026` : snap.reason;
+  const text = displayFlightText(snap.reason);
+  // a controller reset reads `Reset` on the pill; the trigger card shows the full label ([M93])
+  const short = text.startsWith('Controller reset') ? 'Reset' : text;
+  const reason = short.length > 24 ? `${short.slice(0, 23)}\u2026` : short;
   return `${reason} \u00b7 ${formatTimeShort(snap.t)}`;
 }
 
@@ -160,7 +165,7 @@ export class FlightLogDialog {
           : pillClass.plus(pillIncidentClass);
       const btn = element('button', `flight-log-tab-${idx}`, cls, pillLabel(snap)) as HTMLButtonElement;
       btn.type = 'button';
-      btn.title = `${snap.reason} at ${formatTimeMs(snap.t)}`;
+      btn.title = `${displayFlightText(snap.reason)} at ${formatTimeMs(snap.t)}`;
       btn.onclick = () => {
         this.selectedId = snap.id;
         this.render();
@@ -226,12 +231,12 @@ export class FlightLogDialog {
 
     const progSample = latestProgramSample(snap);
     const progPrimary = snap.program || progSample?.sdFile || '\u2014';
-    const progSecondary = progSample?.gcodeLine != undefined
-      ? `L${progSample.gcodeLine}${progSample.gcodeText ? `: ${progSample.gcodeText}` : ''}${progSample.sdPercent != undefined ? ` (${progSample.sdPercent.toFixed(1)}%)` : ''}`
+    const progSecondary = progSample?.execLine != undefined || progSample?.gcodeLine != undefined
+      ? `${formatSampleLine(progSample)}${progSample.sdPercent != undefined ? ` (${progSample.sdPercent.toFixed(1)}%)` : ''}`
       : progSample?.sdPercent != undefined ? `${progSample.sdPercent.toFixed(1)}%` : undefined;
 
     this.summaryEl.replaceChildren(
-      this.summaryCard('Trigger / Time', snap.reason, `${formatTimeMs(snap.t)} \u00b7 ${snap.units == 'G20' ? 'in' : 'mm'}`, isIncident ? 'danger' : undefined),
+      this.summaryCard('Trigger / Time', displayFlightText(snap.reason), `${formatTimeMs(snap.t)} \u00b7 ${snap.units == 'G20' ? 'in' : 'mm'}`, isIncident ? 'danger' : undefined),
       this.summaryCard('Active Tool', toolPrimary, toolSecondary, toolTone),
       this.summaryCard('G54 / TLO ($#)', g54Primary, `${tloPart}${g92Part}`),
       this.summaryCard('Last Z Zero', zZero.primary, zSub || undefined, zWarn ? 'warn' : undefined),
@@ -271,7 +276,7 @@ export class FlightLogDialog {
         return panel('', eventRowClass, [
           element('span', '', monoTimeClass, formatTimeMs(ev.t)),
           element('span', '', kindBadgeClass.plus(eventKindClass(ev.kind)), ev.kind),
-          element('span', '', eventTextClass, `${ev.text}${meta}`),
+          element('span', '', eventTextClass, `${displayFlightText(ev.text)}${meta}`),
         ]);
       });
       this.eventsEl.replaceChildren(...rows);
@@ -301,9 +306,7 @@ export class FlightLogDialog {
         if (alertRow) {
           tr.className = alertRowClass.name;
         }
-        const lineText = s.gcodeLine != undefined
-          ? `L${s.gcodeLine}${s.gcodeText ? ` ${s.gcodeText}` : ''}`
-          : s.sdPercent != undefined ? `${s.sdPercent.toFixed(1)}%` : '\u2014';
+        const lineText = formatSampleLine(s, '\u2014');
         const cells = [
           formatTimeMs(s.t),
           s.state,

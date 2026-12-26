@@ -10,6 +10,7 @@ import { restartChannel, startupChannel } from '../events/eventbus';
 import { ConnectionMonitoring, preferences } from '../config/preferences';
 import { reporting } from './reporting';
 import { flightRecorder } from '../machine/flightRecorder';
+import { resetLogMessage } from './banner';
 
 // The WebSocket to the controller: connects (and reconnects, from a watchdog), and dispatches the
 // messages it receives. It drives {connectionStatus} (connection.ts): while the socket is not open the
@@ -224,6 +225,7 @@ function processControllerMessage(msg: string) {
     dropPendingCommands("Reset");  // the controller flushed its input: queued lines get no reply
     processReset();
     onControllerReset();
+    displayMsg = resetLogMessage(msg);  // never show the protocol's "Grbl" word ([R7], [M93])
   }
   messages.message(displayMsg);
 }

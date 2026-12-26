@@ -1061,3 +1061,45 @@ describe('[R299] [R42] [M74] Measure work-zero probing guard', () => {
     expect(ctx.ConfirmDialog).not.toHaveBeenCalled();
   });
 });
+
+describe('motion safety block', () => {
+  beforeEach(() => {
+    ctx.workZeroProbe.recordWorkZeroProbed(['X', 'Y', 'Z']);
+  });
+
+  test('[E370] [R360] [R41] [R42] [M91] Idle with Pn:E after a reset: Run is disabled with the reason and refuses before any other check', async () => {
+    setState('Idle');
+    ctx.program.loadGeneratedGCode('/gen/pocket.nc', 'G0 X1\n');
+    expect(runButton().disabled).toBe(false);
+    expect(runButton().title).toBe('Run, Pause or Resume the Program');
+
+    setState('<Idle|MPos:0,0,0|FS:0,0|Pn:E>');  // only the pins changed
+    expect(runButton().disabled).toBe(true);
+    expect(runButton().title).toBe('E-Stop is active. Release E-Stop, then reset and unlock.');
+
+    // unmeasured tools would block too: the safety block comes first
+    ctx.display.programTools.mockReturnValue([{number: 1}, {number: 2}]);
+    ctx.program.runLoadedProgram();
+    await flush();
+    expect(ctx.sendCommand).not.toHaveBeenCalledWith('$#');
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalledWith('$sd/run=/gen/pocket.nc');
+    expect(ctx.AlertDialog).toHaveBeenCalledWith('Machine not ready', 'E-Stop is active. Release E-Stop, then reset and unlock.');
+    expect(ctx.AlertDialog).toHaveBeenCalledTimes(1);
+
+    ctx.display.programTools.mockReturnValue([]);
+    setState('Idle');  // E-Stop released
+    expect(runButton().disabled).toBe(false);
+    expect(runButton().title).toBe('Run, Pause or Resume the Program');
+    ctx.program.runLoadedProgram();
+    expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$sd/run=/gen/pocket.nc');
+  });
+
+  test('[R360] [R42] a Fault input refuses Run', async () => {
+    ctx.program.loadGeneratedGCode('/gen/pocket.nc', 'G0 X1\n');
+    setState('<Idle|MPos:0,0,0|FS:0,0|Pn:F>');
+    ctx.program.runLoadedProgram();
+    await flush();
+    expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalledWith('$sd/run=/gen/pocket.nc');
+    expect(ctx.AlertDialog).toHaveBeenCalledWith('Machine not ready', 'Fault input is active. Clear the fault, then reset and unlock.');
+  });
+});

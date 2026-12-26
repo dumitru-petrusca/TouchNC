@@ -1543,6 +1543,47 @@ export function replaceTools(newTools: ReplaceToolSpec[], opts: ReplaceToolsOpti
   return Promise.all(tasks).then(() => true);
 }
 
+/** Machine Z (mm) of the latest tool length measurement this session, any tool ([R361]). */
+let lastMeasurement: {tool: number, z: number} | undefined;
+
+/** Two manual measurements closer than this in machine Z are taken at "the same height" ([R361]). */
+export const SAME_HEIGHT_EPS_MM = 0.01;
+
+export interface SameHeightMeasurement {
+  /** The tool already measured at that height: the reference tool, or the previously measured tool. */
+  tool: number;
+  /** That tool's machine Z (mm). */
+  z: number;
+  /** The offset tool `n` would get (mm). */
+  offset: number;
+}
+
+/**
+ * A manual measurement of non-reference tool `n` at machine Z `zMPos` (mm) that is suspicious: at the
+ * same height (|Δ| < 0.01 mm) as the reference measurement or the previous tool measurement, which
+ * usually means Z was not moved to touch off this tool ([R361], [M92]). Undefined when it looks fine.
+ */
+export function sameHeightMeasurement(n: number, zMPos: number): SameHeightMeasurement | undefined {
+  const ref = referenceToolNumber();
+  if (n < 1 || n > TOOL_COUNT || n == ref) return undefined;
+  const offset = zMPos - tools[0].offset;
+  if (isMeasured(ref) && Math.abs(zMPos - tools[0].offset) < SAME_HEIGHT_EPS_MM) {
+    return {tool: ref, z: tools[0].offset, offset};
+  }
+  if (lastMeasurement && lastMeasurement.tool != n && Math.abs(zMPos - lastMeasurement.z) < SAME_HEIGHT_EPS_MM) {
+    return {tool: lastMeasurement.tool, z: lastMeasurement.z, offset};
+  }
+  return undefined;
+}
+
+/** [M92] The confirmation text for a suspicious same-height manual measurement ([R361]). */
+export function sameHeightMessage(n: number, same: SameHeightMeasurement): string {
+  const digits = isInchMode() ? 4 : 3;
+  const z = mmToCurrent(same.z).toFixed(digits);
+  const offset = mmToCurrent(Math.abs(same.offset) < 0.0005 ? 0 : same.offset).toFixed(digits);
+  return `T${n} is at the same height as T${same.tool} (Z ${z}). Did you move Z to touch off this tool? Its offset would be ${offset}.`;
+}
+
 /**
  * Sets the tool length offset for the current tool based on a Z machine position.
  * The tool table stores relative Z offsets between the tool and the reference tool
@@ -1564,6 +1605,7 @@ export const setCurrentToolOffset = (zMPos: number): Promise<boolean> => {
       localStorage.setItem(REFERENCE_KEY, String(zMPos));
     }
     tools[n].offset = offset;
+    lastMeasurement = {tool: n, z: zMPos};
     measured.add(n);
     saveMeasured();
     if (unmeasured.delete(n)) localStorage.setItem(UNMEASURED_KEY, JSON.stringify([...unmeasured]));

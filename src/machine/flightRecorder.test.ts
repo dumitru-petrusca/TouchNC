@@ -2,11 +2,13 @@
 
 import {
   classifyCommand,
+  displayFlightText,
   estimateGcodeLine,
   FLIGHT_LOG_STORAGE_KEY,
   FlightRecorder,
   flightRecorder,
   formatFlightReport,
+  formatSampleLine,
   initFlightRecorder,
   lastZeroZWarning,
   MAX_FLIGHT_EVENTS,
@@ -122,14 +124,14 @@ describe('FlightRecorder ([R301])', () => {
 
     // Run start + $# replies
     flightRecorder.recordRunStart('/part.nc');
-    flightRecorder.recordCommand('$sd/run=/part.nc');  // deduplicated with recordRunStart within 500 ms
+    flightRecorder.recordCommand('$sd/run=/part.nc');  // deduplicated with recordRunStart ([R363])
     flightRecorder.processParamLine('[G54:10.000,20.000,-105.200]');
     flightRecorder.processParamLine('[TLO:-12.500]');
     flightRecorder.recordProbe('[PRB:10.000,20.000,-105.200:1]');
 
     // Running cut telemetry with SD progress
     jest.advanceTimersByTime(100);
-    processMachineState('<Run|MPos:12.000,22.000,-110.200|WCO:10.000,20.000,-105.200|FS:400,12000|SD:65.0,/part.nc>');
+    processMachineState('<Run|MPos:22.000,42.000,-110.200|WCO:10.000,20.000,-105.200|FS:400,12000|SD:65.0,/part.nc>');
 
     // E-Stop triggers ALARM:13, Pn:E, and Run -> Alarm within 100 ms -> ONE deduplicated snapshot!
     jest.advanceTimersByTime(50);
@@ -156,6 +158,7 @@ describe('FlightRecorder ([R301])', () => {
     const cutSample = snap.telemetry.find(s => s.state == 'Run');
     expect(cutSample?.gcodeLine).toBe(4);
     expect(cutSample?.gcodeText).toBe('G1 X12 Y22 Z-5 F400');
+    expect(cutSample?.execLine).toBe(4);  // WPos 12, 22, -5 is on L4 ([R362])
     const stopSample = snap.telemetry[snap.telemetry.length - 1];
     expect(stopSample.state).toBe('Alarm');
     expect(stopSample.pins).toBe('E');
@@ -187,7 +190,7 @@ describe('FlightRecorder ([R301])', () => {
     expect(report).toContain('--- Events');
     expect(report).toContain('--- Telemetry');
     expect(report).toContain('t | state | MPos | WPos | WCO | pins | line');
-    expect(report).toContain('L4 G1 X12 Y22 Z-5 F400');
+    expect(report).toContain('L4 G1 X12 Y22 Z-5 F400 (read L4)');
   });
 
   test('[E287] [R301] telemetry deduplicates consecutive static samples (keeping first and last) and caps ring buffers', () => {
@@ -312,5 +315,83 @@ describe('FlightRecorder ([R301])', () => {
     const last = flightRecorder.getLiveSnapshot().telemetry[flightRecorder.getLiveSnapshot().telemetry.length - 1];
     expect(last.sdFile).toBe('/other.nc');
     expect(last.gcodeLine).toBeUndefined();
+  });
+});
+
+describe('Flight Recorder executing line, noise and reset labels', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({now: 1_700_000_000_000});
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    localStorage.clear();
+    setFlightProgramSource(undefined);
+    setConnectionStatus(ConnectionStatus.CONNECTED);
+    processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]');
+    processMachineState('<Idle|MPos:0,0,0|WCO:0,0,0|FS:0,0>');
+    processTools(EMPTY_TOOLS);
+    flightRecorder.clear();
+    initFlightRecorder();
+  });
+
+  afterEach(() => {
+    setCommandObserver(undefined);
+    setFlightProgramSource(undefined);
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
+
+  test('[E374] [R362] samples carry the executing line; the report keeps the read line', () => {
+    const lines = ['G21 G90', 'G0 Z5', 'G0 X10 Y-18.484', 'G1 Z-1 F300', 'G1 X0.889 Y-18.484', 'G0 Z5', 'G0 X20', 'G0 Y-10', 'G1 Z-2 F100', 'M30'];
+    const content = lines.join('\n') + '\n';
+    setFlightProgramSource(() => ({path: '/part.nc', content}));
+    // SD progress has read up to L9 (G1 Z-2) while the machine is still on L5
+    const readOffset = content.indexOf('G1 Z-2');
+    const pct = (readOffset + 2) / content.length * 100;
+    processMachineState(`<Run|MPos:5.000,-18.484,-1.000|WCO:0,0,0|FS:300,0|SD:${pct.toFixed(3)},/part.nc>`);
+    const live = flightRecorder.getLiveSnapshot();
+    const sample = live.telemetry[live.telemetry.length - 1];
+    expect(sample.gcodeLine).toBe(9);
+    expect(sample.execLine).toBe(5);
+    expect(formatSampleLine(sample)).toBe('L5 G1 X0.889 Y-18.484');
+    expect(formatFlightReport(live)).toContain('L5 G1 X0.889 Y-18.484 (read L9)');
+    expect(formatFlightReport(live)).toContain('Program:  /part.nc (line 5: G1 X0.889 Y-18.484, read L9)');
+    // without an executing estimate the read line is marked ≈
+    expect(formatSampleLine({...sample, execLine: undefined, execText: undefined})).toBe('\u2248L9 G1 Z-2 F100');
+    expect(formatSampleLine({t: 0, state: 'Idle', mpos: [], wpos: [], wco: []}, '\u2014')).toBe('\u2014');
+  });
+
+  test('[E375] [R363] $sd/run= is recorded once and a repeated G43.1 within 50 ms is collapsed', () => {
+    flightRecorder.recordRunStart('/part.nc');
+    flightRecorder.recordCommand('$#');
+    jest.advanceTimersByTime(300);
+    flightRecorder.recordCommand('$sd/run=/part.nc');
+    let events = flightRecorder.getLiveSnapshot().events;
+    expect(events.filter(e => e.kind == 'run')).toHaveLength(1);
+
+    flightRecorder.recordCommand('$T2=3mm flat,4.5');
+    flightRecorder.recordCommand('G43.1 Z4.5');
+    jest.advanceTimersByTime(20);
+    flightRecorder.recordCommand('G43.1 Z4.5');
+    events = flightRecorder.getLiveSnapshot().events;
+    expect(events.filter(e => e.text == 'G43.1 Z4.5')).toHaveLength(1);
+    // the same command later (another measurement) is a new event
+    jest.advanceTimersByTime(100);
+    flightRecorder.recordCommand('G43.1 Z4.5');
+    expect(flightRecorder.getLiveSnapshot().events.filter(e => e.text == 'G43.1 Z4.5')).toHaveLength(2);
+    // a run started again later is recorded again
+    jest.advanceTimersByTime(5000);
+    flightRecorder.recordCommand('$sd/run=/part.nc');
+    expect(flightRecorder.getLiveSnapshot().events.filter(e => e.kind == 'run')).toHaveLength(2);
+  });
+
+  test('[E376] [R364] [M93] a reset banner is recorded as Controller reset, never Grbl', () => {
+    processMachineState('<Run|MPos:1,0,0|WCO:0,0,0|FS:100,0>');
+    flightRecorder.recordReset("Grbl 3.9 [FluidNC v3.9.6 (simulator) '$' for help]");
+    const snap = flightRecorder.getSnapshots()[0];
+    expect(snap.reason).toBe('Controller reset (FluidNC v3.9.6)');
+    expect(snap.events.some(e => e.kind == 'reset' && e.text == 'Controller reset (FluidNC v3.9.6)')).toBe(true);
+    expect(formatFlightReport(snap)).not.toMatch(/Grbl/);
+    // logs stored by older versions show the same label
+    expect(displayFlightText("Grbl 3.7 [FluidNC v3.7.8 (wifi) '$' for help]")).toBe('Controller reset (FluidNC v3.7.8)');
+    expect(formatFlightReport({...snap, reason: 'Grbl 3.9'})).toContain('Trigger:  Controller reset');
   });
 });

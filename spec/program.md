@@ -43,14 +43,16 @@
   - [E14] ([R40]): selecting `/big.nc` (1,200,000 bytes) → `#filename` shows
     `/big.nc (too large to show)`, 3D preview clears, and `Run` still sends `$sd/run=/big.nc`.
 - [R41] When [U25] is active and {machineState} is `Idle` with a {loadedProgram}, tapping [U15]
-  (`Run`) checks [R42], records the run start in the flight recorder ([R301]), queues `$#`
+  (`Run`) checks [R360] first, then [R42], records the run start in the flight recorder ([R301]), queues `$#`
   (`GET_GCODE_PARAMS_CMD`) to snapshot active `G54` and `TLO`, and then sends `$sd/run=<path>`
   ([C1]).
   Timing: queued `$#` followed by queued `$sd/run=<path>` (+ `?`).
-  Order: pre-run guards [R42] complete before `$#` and `$sd/run=` are sent.
-  Overlap: disabled once {machineState} leaves `Idle`.
+  Order: [R360] → pre-run guards [R42], all before `$#` and `$sd/run=` are sent.
+  Overlap: disabled once {machineState} leaves `Idle`, and while [R360] blocks (tooltip [M91]).
   Failure: blocked by [R42] or controller `error:` logged to {messagesLog}.
 - [R42] Pre-run safety guards before sending `$sd/run=`:
+  - Motion safety block ([R360]), before any other guard: E-Stop or Fault input active, or `Alarm`,
+    refuses with [M91].
   - Probe spindle interlock ([I10]): if {loadedProgram} commands `M3`/`M4` while a `PROBE` tool
     ([R283]) is active — explicitly selected in the program (`T<probe> M6` or `T<probe>` with
     `M3`/`M4`) or currently loaded in `{modal}.tool` before any `M6` tool change to a non-probe tool

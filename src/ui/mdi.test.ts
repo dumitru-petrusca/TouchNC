@@ -39,6 +39,30 @@ describe('MDI', () => {
     document.body.innerHTML = '';
   });
 
+  test('[E371] [R35] [R360] [M91] in Alarm, lines that move or spin are refused; $ commands and modes are sent', () => {
+    const errorSpy = jest.spyOn(messages, 'error').mockImplementation(() => {});
+    document.body.appendChild(mdi());
+    processMachineState('<Alarm|MPos:0,0,0|FS:0,0>');
+    for (const line of ['G0 X10', 'M3 S1000']) {
+      type('mditext0', line);
+      key('mditext0', 'Enter');
+    }
+    expect(sent()).toEqual([]);
+    expect(errorSpy).toHaveBeenCalledWith('Machine is in alarm. Unlock first.');
+    for (const line of ['$X', 'G21', 'M5']) {
+      type('mditext0', line);
+      key('mditext0', 'Enter');
+    }
+    expect(sent()).toEqual(['$X', 'G21', 'M5']);
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0|Pn:E>');
+    type('mditext0', 'G1 Z-1 F100');
+    btn('btn_mditext0').click();
+    expect(sent()).toEqual(['$X', 'G21', 'M5']);
+    expect(errorSpy).toHaveBeenLastCalledWith('E-Stop is active. Release E-Stop, then reset and unlock.');
+    processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+    errorSpy.mockRestore();
+  });
+
   test('mdi() has three G-code lines, each with a send button', () => {
     document.body.appendChild(mdi());
     for (const id of ['mditext0', 'mditext1', 'mditext2']) {

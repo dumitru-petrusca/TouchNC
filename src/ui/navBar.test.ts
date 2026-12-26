@@ -333,6 +333,25 @@ describe('nav bar', () => {
       await unlocked();
     });
 
+    test('[R30] [R360] [M91] spindle on is refused (disabled with the reason) while E-Stop is active; spindle off and coolant stay usable', () => {
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0|Pn:E>');
+      currentModal.spindle = 'M5';
+      currentModal.mist = 'M9';
+      currentModal.flood = 'M8';
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0|Pn:E>');  // re-render with the modal state
+      expect((byId('spindle') as HTMLButtonElement).disabled).toBe(true);
+      expect(byId('spindle').title).toBe('E-Stop is active. Release E-Stop, then reset and unlock.');
+      (byId('spindle').onclick as any)(new MouseEvent('click'));
+      byId('coolant').click();
+      expect(sentPlain()).toEqual(['M9']);
+      currentModal.spindle = 'M3';
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0|Pn:E>');
+      expect((byId('spindle') as HTMLButtonElement).disabled).toBe(false);
+      byId('spindle').click();
+      expect(sentPlain()).toEqual(['M9', 'M5']);
+      processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+    });
+
     test('[R20] [R30] mode buttons toggle units, distance mode, spindle and coolant', () => {
       currentModal.units = 'G20';
       currentModal.distance = 'G91';

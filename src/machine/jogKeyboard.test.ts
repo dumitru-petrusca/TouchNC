@@ -36,6 +36,10 @@ import {element} from '../ui/ui';
 import {sendCommand, sendCommandAndGetStatus} from '../http/http';
 import {JogPanel, setJoggingAllowed} from './jogPanel';
 import {KEYBOARD_JOGGING_ONLY} from '../config/jogConfig';
+import {processMachineState} from './machine';
+import {messages} from '../messages/messages';
+
+(globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
 const jogCmd = sendCommandAndGetStatus as jest.Mock;
 const cmd = sendCommand as jest.Mock;
@@ -240,9 +244,33 @@ describe('continuous mode', () => {
   });
 });
 
-test('window blur in step mode also sends the cancel-jog byte', () => {
+test('[E372] [R26] [I8] window blur with no active jog (e.g. during a program run) sends no cancel-jog byte', () => {
+  processMachineState('<Run|MPos:0,0,0|FS:100,0>');
+  window.dispatchEvent(new Event('blur'));
+  expect(cmd.mock.calls).toEqual([]);
+  processMachineState('<Jog|MPos:0,0,0|FS:100,0>');  // a jog started elsewhere (e.g. a step)
   window.dispatchEvent(new Event('blur'));
   expect(cmd.mock.calls).toEqual([['\x85']]);
+  processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+});
+
+test('[E371] [R25] [R360] [M91] jogging is refused while in alarm or with E-Stop active', () => {
+  const errorSpy = jest.spyOn(messages, 'error').mockImplementation(() => {});
+  processMachineState('<Alarm|MPos:0,0,0|FS:0,0>');
+  keyDown('ArrowLeft');
+  expect(jogs()).toEqual([]);
+  expect(errorSpy).toHaveBeenCalledWith('Machine is in alarm. Unlock first.');
+  processMachineState('<Idle|MPos:0,0,0|FS:0,0|Pn:E>');
+  selectSpeed(1);
+  keyDown('PageUp');
+  expect(jogs()).toEqual([]);
+  expect(errorSpy).toHaveBeenLastCalledWith('E-Stop is active. Release E-Stop, then reset and unlock.');
+  keyUp('PageUp');
+  processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+  keyDown('ArrowLeft');
+  expect(jogs()).toEqual(['$J=G91 F200.00 X+1000']);
+  keyUp('ArrowLeft');
+  errorSpy.mockRestore();
 });
 
 describe('focused text input', () => {

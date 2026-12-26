@@ -7,6 +7,8 @@ import {
 import {currentState} from './machine';
 import {currentModal} from './modal';
 import {isEmpty, isMeasured, TOOL_COUNT, toolDisplayName, tools} from './tools';
+import {estimateExecutingLine} from './executingLine';
+import {isRawBanner, resetEventLabel} from '../http/banner';
 
 export const FLIGHT_LOG_STORAGE_KEY = 'touchnc.flightlog';
 export const MAX_FLIGHT_EVENTS = 100;
@@ -14,6 +16,10 @@ export const MAX_FLIGHT_TELEMETRY = 120;
 export const MAX_FLIGHT_SNAPSHOTS = 5;
 export const FREEZE_DEDUP_MS = 1000;
 export const TELEMETRY_POS_EPS_MM = 0.005;
+/** A `$sd/run=` sent within this time of recordRunStart() is the same run ([R363]). */
+export const RUN_DEDUP_MS = 2000;
+/** Consecutive identical tool/TLO commands within this time are one event ([R363]). */
+export const TOOL_DEDUP_MS = 50;
 const MAX_STORAGE_CHARS = 200_000;
 
 export type FlightEventKind =
@@ -51,8 +57,12 @@ export interface TelemetrySample {
   pins?: string;
   sdPercent?: number;
   sdFile?: string;
+  /** The line FluidNC has read up to (SD progress), ahead of the motion ([R301]). */
   gcodeLine?: number;
   gcodeText?: string;
+  /** The estimated executing line ([R362]). */
+  execLine?: number;
+  execText?: string;
 }
 
 export interface FlightToolEntry {
@@ -284,6 +294,34 @@ function emptyLive(): LiveFlightState {
   return {events: [], telemetry: []};
 }
 
+/**
+ * A telemetry sample's program line as shown in [U93]: the executing block (`L61 G1 X0.889`,
+ * [R362]), else the read line marked `≈` (`≈L66 G1 Z-1`), else the SD progress, else `fallback`.
+ */
+export function formatSampleLine(s: TelemetrySample, fallback = '-'): string {
+  if (s.execLine != undefined) {
+    return `L${s.execLine}${s.execText ? ` ${s.execText}` : ''}`;
+  }
+  if (s.gcodeLine != undefined) {
+    return `\u2248L${s.gcodeLine}${s.gcodeText ? ` ${s.gcodeText}` : ''}`;
+  }
+  return s.sdPercent != undefined ? `${s.sdPercent.toFixed(1)}%` : fallback;
+}
+
+/** The plain-text report's line column: [formatSampleLine] plus the read line (`(read L66)`, [R362]). */
+function reportSampleLine(s: TelemetrySample): string {
+  const text = formatSampleLine(s);
+  return s.execLine != undefined && s.gcodeLine != undefined ? `${text} (read L${s.gcodeLine})` : text;
+}
+
+/**
+ * A trigger or event text as shown to the operator: raw controller banners stored by older logs
+ * become `Controller reset (FluidNC v3.9.6)` ([M93]).
+ */
+export function displayFlightText(text: string): string {
+  return isRawBanner(text) ? resetEventLabel(text) : text;
+}
+
 /** Finds the most recent telemetry sample with G-code line or SD progress information. */
 export function latestProgramSample(snapshot: FlightSnapshot): TelemetrySample | undefined {
   for (let i = snapshot.telemetry.length - 1; i >= 0; i--) {
@@ -363,8 +401,11 @@ export function formatFlightReport(snapshot: FlightSnapshot): string {
   const progSample = latestProgramSample(snapshot);
   const progPath = snapshot.program || progSample?.sdFile;
   let progDesc = progPath || '—';
-  if (progSample?.gcodeLine != undefined) {
-    progDesc += ` (line ${progSample.gcodeLine}${progSample.gcodeText ? `: ${progSample.gcodeText}` : ''})`;
+  if (progSample?.execLine != undefined) {
+    const read = progSample.gcodeLine != undefined ? `, read L${progSample.gcodeLine}` : '';
+    progDesc += ` (line ${progSample.execLine}${progSample.execText ? `: ${progSample.execText}` : ''}${read})`;
+  } else if (progSample?.gcodeLine != undefined) {
+    progDesc += ` (line \u2248${progSample.gcodeLine}${progSample.gcodeText ? `: ${progSample.gcodeText}` : ''})`;
   } else if (progSample?.sdPercent != undefined) {
     progDesc += ` (${progSample.sdPercent.toFixed(1)}%)`;
   }
@@ -379,7 +420,7 @@ export function formatFlightReport(snapshot: FlightSnapshot): string {
   };
 
   lines.push('=== TouchNC Flight Log ===');
-  lines.push(`Trigger:  ${snapshot.reason}`);
+  lines.push(`Trigger:  ${displayFlightText(snapshot.reason)}`);
   lines.push(`Time:     ${formatDateTime(snapshot.t)}`);
   lines.push(`Tool:     ${toolDesc}`);
   lines.push(`Units:    ${unitsLabel}`);
@@ -421,7 +462,7 @@ export function formatFlightReport(snapshot: FlightSnapshot): string {
       if (ev.tlo != undefined && ['zero', 'run'].includes(ev.kind)) {
         ctx.push(`TLO=${ev.tlo.toFixed(3)}`);
       }
-      lines.push(`${formatTimeMs(ev.t)} [${tag}] ${ev.text}${ctx.length ? ` (${ctx.join(' ')})` : ''}`);
+      lines.push(`${formatTimeMs(ev.t)} [${tag}] ${displayFlightText(ev.text)}${ctx.length ? ` (${ctx.join(' ')})` : ''}`);
     }
   }
 
@@ -433,9 +474,7 @@ export function formatFlightReport(snapshot: FlightSnapshot): string {
     lines.push('(no telemetry)');
   } else {
     for (const s of tail) {
-      const lineStr = s.gcodeLine != undefined
-        ? `L${s.gcodeLine}${s.gcodeText ? ` ${s.gcodeText}` : ''}`
-        : s.sdPercent != undefined ? `${s.sdPercent.toFixed(1)}%` : '-';
+      const lineStr = reportSampleLine(s);
       lines.push(
         `${formatTimeMs(s.t)} | ${s.state} | ${formatCoords(s.mpos)} | ${formatCoords(s.wpos)} | ${formatCoords(s.wco)} | ${s.pins || '-'} | ${lineStr}`,
       );
@@ -532,9 +571,20 @@ export class FlightRecorder {
       if (path) {
         this.live.program = path;
       }
-      // Avoid duplicate 'run' event when program.ts calls recordRunStart() right before sendCommand().
+      // program.ts calls recordRunStart() before queueing `$#` and `$sd/run=`: record the run once ([R363]).
+      for (let i = this.live.events.length - 1; i >= 0; i--) {
+        const ev = this.live.events[i];
+        if (now - ev.t >= RUN_DEDUP_MS) break;
+        if (ev.kind == 'run') {
+          if (ev.text == classified.text) return;
+          break;
+        }
+      }
+    }
+    if (classified.kind == 'tool') {
+      // e.g. a measurement syncs the same `G43.1 Z<v>` twice (offset update, then work-Z zeroing): one event ([R363])
       const prev = this.live.events[this.live.events.length - 1];
-      if (prev && prev.kind == 'run' && prev.text == classified.text && now - prev.t < 500) {
+      if (prev && prev.kind == 'tool' && prev.text == classified.text && now - prev.t < TOOL_DEDUP_MS) {
         return;
       }
     }
@@ -658,7 +708,8 @@ export class FlightRecorder {
   }
 
   recordReset(reason: string) {
-    const trimmed = reason.trim();
+    // The controller's banner (`Grbl 3.9 [FluidNC v3.9.6 …]`) is shown as `Controller reset (FluidNC v3.9.6)` ([M93])
+    const trimmed = displayFlightText(reason.trim());
     const shouldFreeze = ACTIVE_OR_ALARM_STATES.has(currentState.name);
     this.pushEvent({
       t: Date.now(),
@@ -737,6 +788,12 @@ export class FlightRecorder {
         if (est) {
           sample.gcodeLine = est.line;
           sample.gcodeText = est.text;
+          // SD progress is the read position, ahead of the motion: estimate the executing block ([R362])
+          const exec = estimateExecutingLine(prog.content, est.line, s.wpos);
+          if (exec) {
+            sample.execLine = exec.line;
+            sample.execText = exec.text;
+          }
         }
       }
     }

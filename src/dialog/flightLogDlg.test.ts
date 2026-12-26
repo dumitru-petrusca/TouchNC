@@ -85,7 +85,7 @@ describe('FlightLogDialog ([U93], [R301])', () => {
     expect(summary.textContent).toContain('G10 L20 P1 Z0');
     expect(summary.textContent).toContain('G10 L20 P1 X0 Y0');
     expect(summary.textContent).toContain('/bracket.nc');
-    expect(summary.textContent).toContain('L3: G1 Z-4 F200');
+    expect(summary.textContent).toContain('L3 G1 Z-4 F200 (70.0%)');
 
     // Events & Motion Trail rendered
     const eventsEl = document.getElementById('flight-log-events')!;
@@ -101,6 +101,18 @@ describe('FlightLogDialog ([U93], [R301])', () => {
     expect(eventsEl.textContent).toContain('G0 X55');
     flightRecorder.recordCommand('G0 Y88');
     expect(eventsEl.textContent).toContain('G0 Y88');
+  });
+
+  test('[E376] [R364] [M93] a controller reset incident reads Reset on its pill and Controller reset on the trigger card', () => {
+    processMachineState('<Run|MPos:1,0,0|WCO:0,0,0|FS:100,0>');
+    flightRecorder.recordReset("Grbl 3.9 [FluidNC v3.9.6 (simulator) '$' for help]");
+    new FlightLogDialog();
+    const pill = document.getElementById('flight-log-tab-0') as HTMLButtonElement;
+    expect(pill.textContent).toMatch(/^Reset \u00b7 /);
+    expect(pill.title).toContain('Controller reset (FluidNC v3.9.6)');
+    const dlg = document.getElementById('flight-log-dialog')!;
+    expect(document.getElementById('flight-log-summary')!.textContent).toContain('Controller reset (FluidNC v3.9.6)');
+    expect(dlg.textContent).not.toMatch(/Grbl/);
   });
 
   test('[U93] [E287] [R301] highlights Last Z Zero card when zeroed with non-zero offset or unmeasured tool', () => {

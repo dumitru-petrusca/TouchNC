@@ -101,7 +101,7 @@ class ManualPage {
     }).observe(preview);
 
     statusReportChannel.register(e => {
-      if (e.positionChanged() || e.nameChanged()) {
+      if (e.positionChanged() || e.nameChanged() || e.pinsChanged()) {
         this.refreshLive();
       }
     }, 'manual-page');

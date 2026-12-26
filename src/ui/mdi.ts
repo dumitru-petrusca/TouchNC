@@ -3,7 +3,7 @@ import { button, getButton, getButtonValueAsString, getParentButton } from './bu
 import { sendCommandAndGetStatus } from '../http/http';
 import { css, cssClass } from './commonStyles';
 import { row, column } from './panel';
-import { currentState, runningOrHeld } from '../machine/machine';
+import { currentState, gcodeMovesOrSpins, refuseIfMotionBlocked, runningOrHeld } from '../machine/machine';
 import { mdiSpindleBlockReason } from '../machine/tools';
 import { messages } from '../messages/messages';
 import { followMachine, LastShown, setControlsEnabled } from './stateView';
@@ -77,6 +77,10 @@ function sendIcon(): SVGSVGElement {
 }
 
 function submitMdi(line: string, btn: HTMLElement | null) {
+  // No motion or spindle start while E-Stop/Fault is active or in alarm ([R35], [R360]).
+  if (gcodeMovesOrSpins(line) && refuseIfMotionBlocked()) {
+    return;
+  }
   const blocked = mdiSpindleBlockReason(line);
   if (blocked) {
     messages.error(blocked);

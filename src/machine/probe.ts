@@ -1,8 +1,12 @@
 import {beep} from '../ui/feedback';
 import {sendCommand} from '../http/http';
 import {AlertDialog} from '../dialog/alertdlg';
-import {setCurrentToolOffset, toolsReady, toolSyncBusy, toolReferenceRequired, referenceToolNumber} from './tools';
-import {getAxisMachinePosition, setAxisPosition} from './machine';
+import {ConfirmDialog} from '../dialog/confirmdlg';
+import {
+  referenceToolNumber, sameHeightMeasurement, sameHeightMessage, setCurrentToolOffset, toolReferenceRequired, toolsReady,
+  toolSyncBusy,
+} from './tools';
+import {getAxisMachinePosition, refuseIfMotionBlocked, setAxisPosition} from './machine';
 import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, PROBE_TYPE} from '../config/preferences';
 import {currentModal, mmToCurrent} from './modal';
 import {resetChannel} from '../events/eventbus';
@@ -25,6 +29,8 @@ export class Probe {
   isProbeMode = () => preferences.getSelect(PROBE_TYPE)?.getValue() != 'manual';
 
   measure() {
+    // No probing or measuring while E-Stop/Fault is active or in alarm ([R63], [R64], [R360])
+    if (refuseIfMotionBlocked()) return;
     if (!toolsReady() || toolSyncBusy() || (toolReferenceRequired() && currentModal.tool != referenceToolNumber())) return;
     const plate = preferences.floatSetting(PROBE_OFFSET).getValue();
     if (this.isProbeMode()) {
@@ -36,13 +42,27 @@ export class Probe {
       sendCommand(`G38.6 Z-${travel} F${feed} P${plate}`).catch(reason => this.isProbing && this.error(String(reason)));
     } else {
       // the operator has already positioned Z at the touch point
-      const done = setCurrentToolOffset(getAxisMachinePosition('Z'));
-      const setZ = () => setAxisPosition("Z", mmToCurrent(plate), {allowNonReference: true});  // the tool is at the plate thickness
-      if (done && typeof done.then == 'function') {
-        void done.then(ok => { if (ok !== false) setZ(); }, () => {});
-      } else {
-        setZ();
+      const z = getAxisMachinePosition('Z');
+      const n = currentModal.tool;
+      // Same height as the reference or the previous tool: Z was probably not moved to this tool's touch point ([R361], [M92])
+      const same = sameHeightMeasurement(n, z);
+      if (same) {
+        new ConfirmDialog(sameHeightMessage(n, same), () => this.measureManually(z, plate),
+            {title: 'Same height', confirmLabel: 'Measure anyway', cancelLabel: 'Cancel', danger: true});
+        return;
       }
+      this.measureManually(z, plate);
+    }
+  }
+
+  /** Records the manual measurement at machine Z `z` and sets work Z to the plate thickness ([R64]). */
+  private measureManually(z: number, plate: number) {
+    const done = setCurrentToolOffset(z);
+    const setZ = () => setAxisPosition("Z", mmToCurrent(plate), {allowNonReference: true});  // the tool is at the plate thickness
+    if (done && typeof done.then == 'function') {
+      void done.then(ok => { if (ok !== false) setZ(); }, () => {});
+    } else {
+      setZ();
     }
   }
 

@@ -52,6 +52,11 @@ export class JogDebouncer {
     }
   }
 
+  /** A jog is running or about to be cancelled (JOGGING or STOPPING). */
+  isActive(): boolean {
+    return this.state != JogState.NONE;
+  }
+
   isStopping(): boolean {
     return this.state == JogState.STOPPING;
   }

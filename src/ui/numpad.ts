@@ -1,7 +1,7 @@
 import {element, panel} from './ui';
 import {Consumer, countCharInstances, EventHandler, Producer} from '../common/common';
 import {btnClass, css, CssClass, cssClass} from './commonStyles';
-import {connectionChannel} from '../events/eventbus';
+import {connectionChannel, statusReportChannel, StatusReportEvent} from '../events/eventbus';
 import {closeModal, getActiveModal, pushModal} from '../dialog/modaldlg';
 import {modalClass} from '../dialog/dialogStyles';
 import {button, iconText} from './button';
@@ -14,6 +14,8 @@ export interface NumpadAxisActions {
   onZero: () => void;
   onHalf: () => void;
   onGoto0: () => void;
+  /** Why `Go` / `Go to 0` would be refused (E-Stop/Fault or alarm, [R360]); shown as their tooltip while disabled. */
+  gotoBlocked?: () => string | undefined;
 }
 
 export enum NumpadType {
@@ -35,6 +37,9 @@ export class Numpad {
   private ipValue = '0';
   private ipOverwrite = false;
   private readonly onKeyDown: (e: KeyboardEvent) => void;
+  /** The `Go` and `Go to 0` buttons with their normal tooltips. */
+  private readonly gotoButtons: {btn: HTMLButtonElement, title: string}[] = [];
+  private axisActions?: NumpadAxisActions;
 
   constructor(
     type: NumpadType,
@@ -49,6 +54,7 @@ export class Numpad {
     this.get = get;
     this.goto = goto;
     this.maxDigits = max;
+    this.axisActions = axisActions;
 
     this.exprEl = element('div', '', calcExprClass, '');
     this.valueEl = element('div', 'numDisplay', calcValueClass, '0');
@@ -77,9 +83,19 @@ export class Numpad {
     const onConnection = (connected: boolean) => {
       if (!connected && getActiveModal()?.element === this.dialog) closeModal();
     };
-    if (axisActions) connectionChannel.register(onConnection, 'axis-numpad');
+    const onStatus = (e: StatusReportEvent) => {
+      if (e.pinsChanged() || e.nameChanged()) this.updateGotoButtons();
+    };
+    if (axisActions) {
+      connectionChannel.register(onConnection, 'axis-numpad');
+      statusReportChannel.register(onStatus, 'axis-numpad');
+    }
+    this.updateGotoButtons();
     pushModal(this.dialog, () => {
-      if (axisActions) connectionChannel.unregister(onConnection);
+      if (axisActions) {
+        connectionChannel.unregister(onConnection);
+        statusReportChannel.unregister(onStatus);
+      }
       window.removeEventListener('keydown', this.onKeyDown, true);
       document.body.removeChild(this.dialog);
     });
@@ -87,6 +103,15 @@ export class Numpad {
       this.getValue();
     } else {
       this.refresh();
+    }
+  }
+
+  /** Disables `Go` / `Go to 0` while motion is refused, with the reason as their tooltip ([R360]). */
+  private updateGotoButtons() {
+    const reason = this.axisActions?.gotoBlocked?.();
+    for (const {btn, title} of this.gotoButtons) {
+      btn.disabled = Boolean(reason);
+      btn.title = reason ?? title;
     }
   }
 
@@ -105,6 +130,7 @@ export class Numpad {
       actions.onGoto0();
       closeModal();
     }, axisU, gotoClass.plus(axisActionBtnClass));
+    this.gotoButtons.push({btn: goto0Btn, title: goto0Btn.title});
     const clearBtn = button('', 'C', 'Clear', () => {
       this.calc!.clear();
       this.refresh();
@@ -139,7 +165,7 @@ export class Numpad {
       // DRO axis entry: (= or C) | Go | Set | Cancel
       rows.push(
         hasAxisBar ? eq(equalsClass) : clearBtn(),
-        button('', 'Go', 'Move axis to this value', () => this.gotoValue(), '', gotoClass),
+        this.trackGoto(button('', 'Go', 'Move axis to this value', () => this.gotoValue(), '', gotoClass)),
         button('', 'Set', 'Set position to this value', () => this.setValue(), '', setClass),
         button('', 'Cancel', 'Cancel', () => closeModal(), '', cancelClass),
       );
@@ -153,6 +179,11 @@ export class Numpad {
       );
     }
     return rows;
+  }
+
+  private trackGoto(btn: HTMLButtonElement): HTMLButtonElement {
+    this.gotoButtons.push({btn, title: btn.title});
+    return btn;
   }
 
   private buildIpKeys(): HTMLElement[] {
