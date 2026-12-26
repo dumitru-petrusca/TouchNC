@@ -4,7 +4,7 @@
 ### Navigation bar and machine controls
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U8] | Navigation menu | `#dropdownmenu-content` | [R31], [R32] |
+| [U8] | Navigation menu | `#dropdownmenu-content` | [R31], [R32], [R330] |
 | [U94] | Active tool button and picker | `#tool`, `#tool-picker-dialog` | [R19], [R302] |
 | [U9] | Units toggle | `#units` | [R20] |
 | [U10] | (removed 2026-12-23: replaced by [D18]) |  |  |
@@ -16,6 +16,7 @@
 | [U16] | Stop program menu item | `#Stop program` | [R31] |
 | [U17] | Homing menu item | `#Homing` | [R28] |
 | [U18] | Calculator menu item | `#Calculator` | [R38] |
+| [U110] | Sim panel menu item (simulator only) | `#Sim panel` | [R32], [R330] |
 
 ### DRO, jogging, lathe and MDI
 | ID | Name | Handle | Does |
@@ -247,12 +248,30 @@
   it. There is no separate menu button. Tapping outside the menu, choosing an enabled item or
   switching tabs closes it. `Stop program`, `Calculator`, `Status`, `Pins`, `Files`, `Homing` and
   `Restart` retain their machine and connection locks; disabled items ignore taps. Offline, only
-  `Calculator` is available in the menu. The logo stays available for a second tap. The logo and
+  `Calculator` is available in the menu. `Sim panel` ([R330]) shows only on the simulator. The logo
+  stays available for a second tap. The logo and
   items are keyboard buttons; `Escape` closes the menu and returns focus to the logo. Stop
   availability tracks the live state.
   - [E223] ([R32], [R13]): on every tab, including `CAM`, `Settings`, `WiFi` and `Preferences`, tap
     the logo once → one menu opens; tap again → the menu closes without opening `System Properties`
     or issuing a command. Open the menu and choose `Status` → `System Properties` opens.
+- [R330] `Sim panel` ([U110]), the last item of [U8], is shown only while {connectionStatus} is
+  `CONNECTED` and {firmware}`.simulator` is true ([C4]); it stays usable while a program runs.
+  Tapping it opens `<serverUrl>/__sim/` ([R331]) with
+  `window.open(url, 'touchnc-sim-panel', 'popup,width=420,height=800')`, reusing that window while
+  it is open, and focuses it. In Electron that request opens a separate app window instead ([C3]).
+  Timing: visibility is rechecked whenever the menu refreshes (opening it, connection changes).
+  Order: n/a.
+  Overlap: one panel window; another tap reloads and focuses it.
+  Failure: a blocked popup does nothing; a hidden item ignores taps.
+  - [E330] ([R330]): connected to `fluidnc-web-sim.py` → the menu shows `Sim panel` after
+    `Restart`; connected to a real FluidNC (no `simulator:yes`) or offline → it is hidden.
+  - [E331] ([R330]): server `http://localhost:8090` → tapping opens `http://localhost:8090/__sim/`
+    in window `touchnc-sim-panel`; tapping again reuses and focuses it.
+  - [E332] ([R330], [C3]): Electron, `window.open('http://localhost:8080/__sim/', 'touchnc-sim-panel')`
+    → one 420×800 app window without preload bridges; `…/__sim/api/state`, `file:///__sim/`, a query
+    string or another window name keep today's behaviour; a link to `https://example.com` inside the
+    panel does not navigate, and a second request focuses the same window.
 
 ### Lathe controls and MDI
 - [R33] When {MachineType} is `LATHE`, TouchNC displays only `Manual`, `Settings`, `WiFi` and

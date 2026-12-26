@@ -49,6 +49,7 @@ import {clearTool, processTools, setToolParams} from '../machine/tools';
 import {setProgramRunning} from './ui';
 import {State} from '../events/eventbus';
 import {ConnectionStatus, setConnectionStatus} from '../http/connection';
+import {firmware} from '../http/firmware';
 
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
 
@@ -85,7 +86,7 @@ describe('nav bar', () => {
       for (const t of ['Stop program', 'Calculator', 'Status', 'Pins', 'Flight Log', 'Files', 'Homing', 'Restart']) {
         expect(menuItem(t)).not.toBeNull();
       }
-      expect(byId('dropdownmenu-content').children.length).toBe(8);
+      expect(byId('dropdownmenu-content').children.length).toBe(9);
       expect(byId('tool').textContent).toBe('T0');
       expect(document.getElementById('plane')).toBeNull();  // [R19] no plane label
       expect(byId('units').textContent).toBe('mm');
@@ -179,6 +180,32 @@ describe('nav bar', () => {
       toggleMenu();
       menuItem('Homing').click();
       expect(sentWithStatus()).toEqual(['$H']);
+    });
+
+    test('[E330] [E331] [R330] [R32] Sim panel shows only while connected to the simulator and opens its window', () => {
+      const open = jest.spyOn(window, 'open').mockImplementation(() => null);
+      const visible = () => menuItem('Sim panel').style.display != 'none';
+      try {
+        setConnectionStatus(ConnectionStatus.CONNECTED);
+        firmware.simulator = false;
+        toggleMenu();
+        expect(visible()).toBe(false);
+        menuItem('Sim panel').click();
+        expect(open).not.toHaveBeenCalled();
+        toggleMenu();
+        firmware.simulator = true;
+        toggleMenu();
+        expect(visible()).toBe(true);
+        menuItem('Sim panel').click();
+        expect(open).toHaveBeenCalledWith(expect.stringMatching(/\/__sim\/$/), 'touchnc-sim-panel', expect.any(String));
+        toggleMenu();
+        setConnectionStatus(ConnectionStatus.DISCONNECTED);  // refreshes the open menu
+        expect(visible()).toBe(false);
+      } finally {
+        open.mockRestore();
+        firmware.simulator = false;
+        setConnectionStatus(ConnectionStatus.CONNECTED);
+      }
     });
 
     test('[R15] [R32] Restart asks first, then restarts FluidNC', () => {

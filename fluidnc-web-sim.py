@@ -21,6 +21,10 @@ Simulator mode (default) - no hardware needed:
   Files are served from test_files/<machine>/localfs (config.yaml, touchnc.json)
   and test_files/sd (G-code programs). Uploads and settings saves write there.
 
+  Control panel: http://localhost:8080/__sim/ (--panel opens it, --no-panel turns it off):
+  E-Stop, fault, door, buttons, limit switches, probe/toolsetter, MPG handwheels,
+  dropped clients, reply latency, reboot and lost position, plus a live readout.
+
 Proxy mode - forward to a real controller:
     python fluidnc-web-sim.py <FluidNC IP or hostname> [MILL|LATHE]
 

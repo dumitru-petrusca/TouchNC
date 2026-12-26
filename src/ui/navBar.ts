@@ -32,6 +32,7 @@ import {isOffline} from '../http/connection';
 import {State, toolTableChannel} from '../events/eventbus';
 import {toolsLive} from './toolAccess';
 import {followMachine, LastShown, setText} from './stateView';
+import {openSimPanel, simPanelAvailable} from './simPanel';
 
 const PROGRAM_LOCKED_STATES = ['Run', 'Hold', 'Door0', 'Door1'];
 
@@ -55,6 +56,8 @@ export function navMenuItems(): MenuItem[] {
     new MenuItem("Files", () => new FSDialog(FSType.Local), true, available),
     new MenuItem("Homing", homeAll, true, available),
     new MenuItem("Restart", restart, true, available),
+    // only on the local simulator: its virtual machine panel ([R330], [C4])
+    new MenuItem("Sim panel", openSimPanel, false, undefined, simPanelAvailable),
   ];
 }
 

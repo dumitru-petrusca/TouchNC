@@ -12,12 +12,16 @@ export class MenuItem {
   unsafe: boolean
   /** When given, the item is greyed out and does nothing while this returns false. */
   isEnabled?: () => boolean
+  /** When given, the item is hidden while this returns false (checked whenever the menu refreshes). */
+  isVisible?: () => boolean
 
-  constructor(name: string, onclick: EventHandler, unsafe = false, isEnabled?: () => boolean) {
+  constructor(name: string, onclick: EventHandler, unsafe = false, isEnabled?: () => boolean,
+              isVisible?: () => boolean) {
     this.text = name;
     this.onClick = onclick;
     this.unsafe = unsafe;
     this.isEnabled = isEnabled;
+    this.isVisible = isVisible;
   }
 }
 
@@ -33,7 +37,7 @@ export function createMenu(trigger: HTMLButtonElement, items: MenuItem[]) {
       id: item.text,
       label: item.text,
       unsafe: item.unsafe,
-      isEnabled: item.isEnabled,
+      isEnabled: () => item.isEnabled?.() !== false && item.isVisible?.() !== false,
       onClick: e => item.onClick?.(e),
     })),
     onOpenChange: open => {
@@ -50,6 +54,7 @@ export function createMenu(trigger: HTMLButtonElement, items: MenuItem[]) {
       const disabled = item.isEnabled?.() === false;
       buttons[i].disabled = disabled;
       buttons[i].classList.toggle(menuItemDisabledClass.name, disabled);
+      buttons[i].style.display = item.isVisible?.() === false ? 'none' : '';
     });
   };
   // Reconnect, draft sync and running state can change command availability while open.

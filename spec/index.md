@@ -18,6 +18,7 @@ Format: 0.1
   messages
 - [Contracts](contracts.md): FluidNC HTTP/WebSocket protocol, firmware extensions, browser APIs and
   simulator
+- [Simulator](simulator.md): the local simulator's control panel (virtual machine inputs and faults)
 - [Messages](messages.md): fixed dialog, error and status wording
 - [Presentation](presentation.md): layout, theme, state colours and touch feedback
 - [Baselines](baselines.md): G-code, ESP3D and YAML round-trip baselines
@@ -50,13 +51,13 @@ Status: Implemented; specification authored retroactively from the codebase. Exi
 yet cite Format 0.1 IDs.
 Next I: 11
 Next T: 4
-Next U: 99
+Next U: 112
 Next R: 360
 Next E: 370
 Next F: 7
 Next N: 6
 Next C: 10
-Next M: 81
+Next M: 91
 Next P: 12
 Next B: 15
 Next D: 51

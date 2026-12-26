@@ -192,3 +192,5 @@
   and
   `"Invalid fixtures.json: <not JSON | expected {version: 1, fixtures: [...]} | fixture <i> is invalid | duplicate fixture ID <id> | no fixtures>"`
   (`#fixture-error`).
+- [M90] `"Control panel: http://<host>:<port>/__sim/"` (simulator console line at startup in
+  simulator mode; [R331])

@@ -5,6 +5,7 @@ import asyncio
 import logging
 import os
 import threading
+import webbrowser
 
 from . import proxy
 from .common import ROOT, log
@@ -27,6 +28,10 @@ def parse_args(argv=None):
     p.add_argument('--speed', type=float, default=1.0, help='simulated time multiplier (e.g. 5 = motion 5x faster)')
     p.add_argument('--test-api', action='store_true',
                    help='enable the /__sim/* endpoints used by the end-to-end tests')
+    p.add_argument('--panel', action='store_true',
+                   help='open the simulator control panel (/__sim/) in the default browser')
+    p.add_argument('--no-panel', dest='panel_enabled', action='store_false',
+                   help='do not serve the simulator control panel (/__sim/ and /__sim/api/*)')
     p.add_argument('-v', '--verbose', action='store_true', help='log every HTTP request')
     args = p.parse_args(argv)
     args.machine = (args.machine or args.legacy_machine or 'MILL').upper()
@@ -61,6 +66,11 @@ def main(argv=None):
     threading.Thread(target=lambda: app.run(host=opts.host, port=opts.http_port, threaded=True,
                                             use_reloader=False), daemon=True).start()
     log(f'Open http://{opts.host}:{opts.http_port} or run: gulp run --url http://{opts.host}:{opts.http_port}')
+    if ctx.sim is not None and opts.panel_enabled:
+        panel_url = f'http://{opts.host}:{opts.http_port}/__sim/'
+        log(f'Control panel: {panel_url}')
+        if opts.panel:
+            threading.Timer(0.5, lambda: webbrowser.open(panel_url)).start()
     try:
         asyncio.run(serve_websockets(ctx))
     except KeyboardInterrupt:
