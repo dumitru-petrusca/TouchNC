@@ -2,11 +2,11 @@ import type {CrossSection, ManifoldToplevel, SimplePolygon} from 'manifold-3d';
 import type {StepModel} from '../../step/stepModel';
 import type {CamGenerateOpPayload, CamGenerateSetupPayload} from '../camGenerator';
 import {
-  countMotionMoves, crossSectionFromPolys, crossSectionToPolys, distPointToPolys, distPointToSegment2D, ensureCcw,
+  chordCountForArc, countMotionMoves, crossSectionFromPolys, crossSectionToPolys, distPointToPolys, distPointToSegment2D, ensureCcw,
   estimateLinesCycleTime, faceToCrossSection2D, fitArcs2D, fmt, getWorkEdges, getWorkFaces, isHorizontalPlane,
   isVerticalHoleAxis, isVerticalWall, loadManifold, NativeOpInput, NativeOpResult, Path2DSegment, pointInPolys, Poly2, polyArea, Pt2,
   resolveOpEdges, segmentsForArc, sliceWorkMeshAtZ, stockOutlinePoly, toWorkPoint, tubeBorePoly, unionCrossSections,
-  WorkEdgeInfo, WorkFaceInfo,
+  WorkEdgeInfo, WorkFaceInfo, Pt3,
 } from './nativeCamCommon';
 import {buildInsideClearableCS, fitSafeArcs2D} from './nativeAdaptive';
 import {stadiumPoly, unionSweepPolys} from './nativeSweep';
@@ -43,6 +43,10 @@ const FLOOR_EPS = 0.05;
 const MIN_REGION_AREA = 0.5;
 const CIRCLE_FIT_TOL = 0.01;
 const CIRCLE_SNAP_TOL = 0.02;
+/** Upper bound of the tessellation-aware arc-fit tolerance ([R351]). */
+const MAX_FIT_TOL = 0.05;
+/** Largest turn (rad) at a vertex of a tessellated curved edge that is offset as a smooth curve point. */
+const SMOOTH_JOINT_MAX = 0.35;
 const CUT_PATH_TOL = 0.05;
 const LINK_SAMPLE_MM = 0.25;
 /** Loops shorter than this are not profiled (the tool fills the feature; use bore or drill instead). */
@@ -382,7 +386,8 @@ class ContourEmitter {
 
   /**
    * FluidNC-safe `G2`/`G3` (helical when `z` changes): the centre is projected onto the perpendicular bisector of
-   * the rounded end points so both radii agree; degenerate or inexact arcs fall back to `G1`.
+   * the rounded end points so both radii agree; degenerate or inexact arcs fall back to `G1` chords within
+   * CHORD_TOL of the arc, at most MAX_CHORD_MM long ([R351]).
    */
   arcTo(x1: number, y1: number, cx: number, cy: number, ccw: boolean, z: number = this.z, rate = this.cutFeed): void {
     const rx1 = round3(x1), ry1 = round3(y1), rz1 = round3(z);
@@ -399,7 +404,7 @@ class ContourEmitter {
     const rStart = Math.hypot(ri, rj);
     const rEnd = Math.hypot(rx1 - (x0 + ri), ry1 - (y0 + rj));
     if (rStart < 0.02 || Math.abs(rEnd - rStart) > 0.003) {
-      this.feedTo(rx1, ry1, rz1, rate);
+      this.chordsTo(x1, y1, cx, cy, ccw, z, rate);
       return;
     }
     const zPart = Math.abs(rz1 - this.z) > 1e-4 ? ` Z${fmt(rz1)}` : '';
@@ -408,6 +413,22 @@ class ContourEmitter {
     this.y = ry1;
     this.z = rz1;
     this.hasXY = true;
+  }
+
+  /** An arc from the current position as `G1` chords (sagitta <= CHORD_TOL, length <= MAX_CHORD_MM). */
+  private chordsTo(x1: number, y1: number, cx: number, cy: number, ccw: boolean, z: number, rate: number): void {
+    const x0 = this.x, y0 = this.y, z0 = this.z;
+    const r = Math.hypot(x0 - cx, y0 - cy);
+    const a0 = Math.atan2(y0 - cy, x0 - cx);
+    let sw = Math.atan2(y1 - cy, x1 - cx) - a0;
+    if (ccw) while (sw <= 0) sw += 2 * Math.PI;
+    else while (sw >= 0) sw -= 2 * Math.PI;
+    const n = r < 1e-6 ? 1 : chordCountForArc(r, sw);
+    for (let k = 1; k < n; k++) {
+      const a = a0 + (sw * k) / n;
+      this.feedTo(cx + r * Math.cos(a), cy + r * Math.sin(a), z0 + ((z - z0) * k) / n, rate);
+    }
+    this.feedTo(x1, y1, z, rate);
   }
 
   /** Emits `pieces` with Z interpolated linearly by length from `z0` to `z1`. */
@@ -922,10 +943,40 @@ function airLeftBySlices(
   return null;
 }
 
+/**
+ * Re-samples the tessellated polyline of an exact circular edge (axis along the work Z) from its exact centre and
+ * radius, with chords within 0.001 mm of the circle, keeping its end points and direction; other edges unchanged
+ * ([R350]). The part's exact shadow follows the true circle, so offsets of the coarse chords would graze it.
+ */
+function resampleExactCircle(e: WorkEdgeInfo, pl: Pt2[]): Pt2[] {
+  if (e.kind != 'circular' || !e.center || !(e.radius! > 0.05) || !e.axis || !isVerticalHoleAxis(e.axis) || pl.length < 3) return pl;
+  const [cx, cy] = e.center, r = e.radius!;
+  if (pl.some(p => Math.abs(Math.hypot(p[0] - cx, p[1] - cy) - r) > 0.05)) return pl;
+  const ang = (p: Pt2) => Math.atan2(p[1] - cy, p[0] - cx);
+  let sweep = 0;
+  for (let i = 0; i + 1 < pl.length; i++) sweep += wrapPi(ang(pl[i + 1]) - ang(pl[i]));
+  const closed = dist2(pl[0], pl[pl.length - 1]) < 1e-3;
+  if (closed) sweep = Math.sign(sweep) * 2 * Math.PI;
+  const step = 2 * Math.acos(Math.max(-1, 1 - 0.001 / r));
+  const n = Math.min(2048, Math.max(2, Math.ceil(Math.abs(sweep) / Math.max(step, 1e-4))));
+  const a0 = ang(pl[0]);
+  const out: Pt2[] = [pl[0]];
+  for (let k = 1; k < n; k++) {
+    const a = a0 + (sweep * k) / n;
+    out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+  }
+  out.push(pl[pl.length - 1]);
+  return out;
+}
+
 // ------------------------------------------------------------------ Open-chain offsetting & clipping
 
-/** Offsets an open polyline by `d` to its left (`airLeft`) or right, rolling around convex joints with arcs. */
-function offsetOpenPolyline(pts: Pt2[], d: number, airLeft: boolean): Pt2[] {
+/**
+ * Offsets an open polyline by `d` to its left (`airLeft`) or right, rolling around convex joints with arcs. A convex
+ * vertex flagged `smooth` (inside a tessellated curved edge) with a small turn gets the single mitre vertex instead
+ * (at most 0.025 mm outside the round join, never closer to the chords), so the offset stays arc-fittable ([R351]).
+ */
+function offsetOpenPolyline(pts: Pt2[], d: number, airLeft: boolean, smooth?: boolean[]): Pt2[] {
   const n = pts.length;
   if (n < 2) return [];
   const s = airLeft ? 1 : -1;
@@ -948,7 +999,15 @@ function offsetOpenPolyline(pts: Pt2[], d: number, airLeft: boolean): Pt2[] {
       const a0 = Math.atan2(a[1] - v[1], a[0] - v[0]);
       const a1 = Math.atan2(b[1] - v[1], b[0] - v[0]);
       const sweep = ccw ? normAngle(a1 - a0) : normAngle(a0 - a1);
-      const k = Math.max(1, segmentsForArc(d, sweep, 0.002));
+      if (smooth?.[i] && sweep <= SMOOTH_JOINT_MAX && d * (1 / Math.cos(0.5 * sweep) - 1) <= 0.5 * MAX_FIT_TOL) {
+        const det = d0[0] * d1[1] - d0[1] * d1[0];
+        const t = ((b[0] - a[0]) * d1[1] - (b[1] - a[1]) * d1[0]) / det;
+        out.push([a[0] + d0[0] * t, a[1] + d0[1] * t]);
+        continue;
+      }
+      // join chords within 0.002 mm of the round join (no minimum count: the tiny joints of a tessellated smooth
+      // curve stay single short chords, so the offset still arc-fits instead of zig-zagging between chord lengths)
+      const k = d > 0.002 ? Math.max(1, Math.ceil(sweep / (2 * Math.acos(1 - 0.002 / d)))) : 1;
       out.push(a);
       for (let j = 1; j < k; j++) {
         const ang = a0 + (ccw ? 1 : -1) * (sweep * j) / k;
@@ -1089,13 +1148,10 @@ function loopSegments(
   allowed: Poly2[],
   circles: CircleFeature[],
   rOff: number,
+  fitTol = ARC_TOL,
 ): Path2DSegment[] {
   const clean = cleanRing(ring);
-  const offsetCircles: SnapCircle[] = [];
-  for (const c of circles) {
-    offsetCircles.push({cx: c.cx, cy: c.cy, r: c.r + rOff, tol: c.tol});
-    if (c.r - rOff > 0.05) offsetCircles.push({cx: c.cx, cy: c.cy, r: c.r - rOff, tol: c.tol});
-  }
+  const offsetCircles = offsetSnapCircles(circles, rOff);
   const fit = clean.length >= 12 ? fitCircle(clean) : null;
   if (fit && fit.maxErr <= CIRCLE_FIT_TOL && fit.r > 0.05) {
     let {cx, cy, r} = fit;
@@ -1119,7 +1175,7 @@ function loopSegments(
       {kind: 'arc', x0: m[0], y0: m[1], x1: s[0], y1: s[1], cx, cy, r, ccw},
     ];
   }
-  return mergeCollinear(snapRingToCircles(clean, offsetCircles, allowed));
+  return mergeCollinear(snapRingToCircles(clean, offsetCircles, allowed, true, fitTol));
 }
 
 interface SnapCircle {
@@ -1127,6 +1183,50 @@ interface SnapCircle {
   cy: number
   r: number
   tol: number
+}
+
+/** The tool-centre circles of the model's exact circles: radius `R ± (toolR + leave)` about the exact centre. */
+function offsetSnapCircles(circles: CircleFeature[], rOff: number): SnapCircle[] {
+  const out: SnapCircle[] = [];
+  for (const c of circles) {
+    out.push({cx: c.cx, cy: c.cy, r: c.r + rOff, tol: c.tol});
+    if (c.r - rOff > 0.05) out.push({cx: c.cx, cy: c.cy, r: c.r - rOff, tol: c.tol});
+  }
+  return out;
+}
+
+/**
+ * Chord sagitta of a tessellated curve (largest over its vertices, from the circle through each three
+ * consecutive points); 0 for straight polylines.
+ */
+function polylineSag(pts: ReadonlyArray<Readonly<Pt2 | Pt3>>): number {
+  let sag = 0;
+  for (let i = 1; i + 1 < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], c = pts[i + 1];
+    const ab = Math.hypot(b[0] - a[0], b[1] - a[1]), bc = Math.hypot(c[0] - b[0], c[1] - b[1]);
+    const ac = Math.hypot(c[0] - a[0], c[1] - a[1]);
+    const cross = Math.abs((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]));
+    if (cross < 1e-12 || ab < 1e-6 || bc < 1e-6) continue;
+    const r = (ab * bc * ac) / (2 * cross);
+    const L = Math.max(ab, bc);
+    if (r <= 0.5 * L) continue;
+    sag = Math.max(sag, r - Math.sqrt(r * r - 0.25 * L * L));
+  }
+  return sag;
+}
+
+/**
+ * Arc-fit tolerance for toolpaths that follow tessellated curves ([R351]): the source's chord sagitta (points
+ * split off a chord lie up to that far from the true curve) with margin, at least ARC_TOL and at most
+ * MAX_FIT_TOL so fitted arcs stay within the stated accuracy.
+ */
+function curveFitTol(edges: ReadonlyArray<{ kind: string, points: ReadonlyArray<Readonly<Pt3>> }>): number {
+  let sag = 0;
+  for (const e of edges) {
+    if (e.kind == 'straight') continue;
+    sag = Math.max(sag, polylineSag(e.points));
+  }
+  return Math.min(MAX_FIT_TOL, Math.max(ARC_TOL, 1.25 * sag + 0.002));
 }
 
 /** Removes near-duplicate and collinear vertices (keeping vertex 0, the loop start). */
@@ -1166,9 +1266,13 @@ function wrapPi(a: number): number {
  * Replaces runs of loop vertices that follow an offset model circle (a cylinder wall's exact circle ± R + leave)
  * with exact arcs on that circle; the remaining stretches get fitted arcs (round-join corners) and lines.
  */
-function snapRingToCircles(ring: Poly2, circles: SnapCircle[], allowed: Poly2[]): Path2DSegment[] {
+function snapRingToCircles(
+  ring: Poly2, circles: SnapCircle[], allowed: Poly2[], closed = true, fitTol = ARC_TOL,
+): Path2DSegment[] {
   const n = ring.length;
-  if (n < 3) return [];
+  if (n < (closed ? 3 : 2)) return [];
+  /** Segments of the polyline: the closing one too for rings. */
+  const nSeg = closed ? n : n - 1;
   const bb = ringBBox(ring);
   const cands = circles.filter(c =>
     c.cx + c.r >= bb.minX - c.tol && c.cx - c.r <= bb.maxX + c.tol
@@ -1189,17 +1293,17 @@ function snapRingToCircles(ring: Poly2, circles: SnapCircle[], allowed: Poly2[])
   const out: Path2DSegment[] = [];
   let stretch: Pt2[] = [V(0)];
   const flushStretch = () => {
-    if (stretch.length >= 2) out.push(...fitStretch(stretch, allowed));
+    if (stretch.length >= 2) out.push(...fitStretch(stretch, allowed, fitTol));
   };
   let prevCircle: SnapCircle | null = null;
   let i = 0;
-  while (i < n) {
+  while (i < nSeg) {
     let bestC = -1, bestJ = i;
     for (const ci of M(i)) {
       const c = cands[ci];
       const ang = (k: number) => Math.atan2(V(k)[1] - c.cy, V(k)[0] - c.cx);
       let j = i, dir = 0, sweep = 0;
-      while (j < n && M(j + 1).includes(ci)) {
+      while (j < nSeg && M(j + 1).includes(ci)) {
         const step = wrapPi(ang(j + 1) - ang(j));
         if (Math.abs(step) < 1e-9 || Math.abs(step) > Math.PI / 3) break;
         const sg = Math.sign(step);
@@ -1252,7 +1356,8 @@ function snapRingToCircles(ring: Poly2, circles: SnapCircle[], allowed: Poly2[])
     if (stretch.length >= 2) {
       stretch[stretch.length - 1] = p0;
       flushStretch();
-    } else if (dist2(stretch[0], p0) > 1e-6) {
+    } else if (dist2(stretch[0], p0) > 1e-6 && (closed || i > 0)) {
+      // (an open path starting on the circle starts on its exact projection instead)
       out.push({kind: 'line', x0: stretch[0][0], y0: stretch[0][1], x1: p0[0], y1: p0[1]});
     }
     const ccw = wrapPi(Math.atan2(V(i + 1)[1] - c.cy, V(i + 1)[0] - c.cx) - Math.atan2(V(i)[1] - c.cy, V(i)[0] - c.cx)) > 0;
@@ -1269,6 +1374,7 @@ function snapRingToCircles(ring: Poly2, circles: SnapCircle[], allowed: Poly2[])
     i = bestJ;
   }
   flushStretch();
+  if (!closed) return out;
   // Start on the first circle when the loop start was projected onto it at the end of the last run.
   if (out.length >= 2) {
     const first = out[0], last = out[out.length - 1];
@@ -1321,7 +1427,7 @@ function circleJunction(c1: SnapCircle, c2: SnapCircle, near: Pt2): Pt2 | null {
  * Fits arcs to an open stretch of a toolpath polyline; segments much longer than a neighbour (straight walls next
  * to arcs) are kept as lines so no arc can bridge a straight wall.
  */
-function fitStretch(pts: Pt2[], allowed: Poly2[]): Path2DSegment[] {
+function fitStretch(pts: Pt2[], allowed: Poly2[], tol = ARC_TOL): Path2DSegment[] {
   const n = pts.length;
   if (n < 2) return [];
   const L: number[] = [];
@@ -1329,12 +1435,16 @@ function fitStretch(pts: Pt2[], allowed: Poly2[]): Path2DSegment[] {
   const out: Path2DSegment[] = [];
   let start = 0;
   const fitRange = (a: number, b: number) => {
-    if (b - a >= 1) out.push(...fitSafeArcs2D(pts.slice(a, b + 1), false, allowed, ARC_TOL));
+    if (b - a >= 1) out.push(...fitSafeArcs2D(pts.slice(a, b + 1), false, allowed, tol));
   };
   for (let i = 0; i + 1 < n; i++) {
-    // Compare with the larger of the two neighbours on each side (arcs start and end with partial chords).
-    const left = i > 0 ? Math.max(L[i - 1], i > 1 ? L[i - 2] : 0) : Infinity;
-    const right = i + 2 < n ? Math.max(L[i + 1], i + 3 < n ? L[i + 2] : 0) : Infinity;
+    // Compare with the longest of up to 4 neighbours on each side (arcs start and end with partial chords, and the
+    // offset of a tessellated curve alternates source-chord offsets with short round-join chords).
+    let left = i > 0 ? 0 : Infinity, right = i + 2 < n ? 0 : Infinity;
+    for (let k = 1; k <= 4; k++) {
+      if (i - k >= 0) left = Math.max(left, L[i - k]);
+      if (i + k < n - 1) right = Math.max(right, L[i + k]);
+    }
     if (L[i] > 0.2 && (L[i] > 3 * left || L[i] > 3 * right)) {
       fitRange(start, i);
       out.push({kind: 'line', x0: pts[i][0], y0: pts[i][1], x1: pts[i + 1][0], y1: pts[i + 1][1]});
@@ -1343,6 +1453,29 @@ function fitStretch(pts: Pt2[], allowed: Poly2[]): Path2DSegment[] {
   }
   fitRange(start, n - 1);
   return out;
+}
+
+/**
+ * Re-aims an open path's end extension (a line into air, see `extendEnd`) along the exact tangent of the arc it
+ * continues, so the path enters and leaves tangentially; keeps the original line when the tangent ray is blocked.
+ */
+function retangentEnd(
+  segs: Path2DSegment[], atHead: boolean, extendEnd: (a: Pt2, b: Pt2) => Pt2 | null,
+): void {
+  const k = atHead ? 0 : segs.length - 1;
+  const line = segs[k], arc = segs[atHead ? 1 : segs.length - 2];
+  if (line.kind != 'line' || arc.kind != 'arc') return;
+  const b: Pt2 = atHead ? [arc.x0, arc.y0] : [arc.x1, arc.y1];
+  const joined: Pt2 = atHead ? [line.x1, line.y1] : [line.x0, line.y0];
+  if (dist2(b, joined) > 1e-6) return;
+  const rx = (b[0] - arc.cx) / arc.r, ry = (b[1] - arc.cy) / arc.r;
+  const t: Pt2 = arc.ccw ? [-ry, rx] : [ry, -rx];
+  const sgn = atHead ? -1 : 1;
+  const q = extendEnd([b[0] - sgn * t[0], b[1] - sgn * t[1]], b);
+  if (!q) return;
+  segs[k] = atHead
+    ? {kind: 'line', x0: q[0], y0: q[1], x1: b[0], y1: b[1]}
+    : {kind: 'line', x0: b[0], y0: b[1], x1: q[0], y1: q[1]};
 }
 
 /** Merges consecutive collinear line segments. */
@@ -1366,7 +1499,7 @@ function mergeCollinear(segs: Path2DSegment[]): Path2DSegment[] {
 // ------------------------------------------------------------------ Main entry point
 
 /**
- * Generates native TypeScript/WASM `contour` (profile) G-code ([R115], [R116], [R132], [R159], [E52], [E53]).
+ * Generates native TypeScript/WASM `contour` (profile) G-code ([R115], [R116], [R132], [R159], [R350], [E52], [E53]).
  */
 export async function generateNativeContour(input: NativeOpInput): Promise<NativeOpResult> {
   const {op, tool, setup, model} = input;
@@ -1466,7 +1599,7 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
     const targets: Array<{ region: CrossSection, side: Side }> = [];
     let silhouette: CrossSection | null = null;
     const holesOnly = mode == 'model' && side == 'inside';
-    const openChains: Array<{ pts: Pt2[], airLeft: boolean }> = [];
+    const openChains: Array<{ pts: Pt2[], airLeft: boolean, smooth: boolean[] }> = [];
     const sliceCache = new Map<number, Poly2[]>();
     const sliceAt = (z: number): Poly2[] => {
       const k = Math.round(z * 1000);
@@ -1520,12 +1653,16 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
     } else {
       const facePolys: Poly2[] = [];
       const lines: Pt2[][] = [];
+      /** Whether each line follows a curved (tessellated) edge or wall, i.e. its interior vertices are smooth. */
+      const lineCurved: boolean[] = [];
       const lineAir: Array<(dir: Pt2) => boolean | null> = [];
       if (mode == 'edges') {
         for (const e of selectedEdges) {
-          const pl = dedupePolyline(e.points.map(p => [p[0], p[1]] as Pt2));
+          let pl = dedupePolyline(e.points.map(p => [p[0], p[1]] as Pt2));
           if (pl.length < 2 || polylineLength(pl, false) < 1e-3) continue;
+          pl = resampleExactCircle(e, pl);
           lines.push(pl);
+          lineCurved.push(e.kind != 'straight');
           lineAir.push((dir: Pt2) => {
             for (const fid of e.faceIds) {
               const f = faceById.get(fid);
@@ -1543,6 +1680,7 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
             const tr = wallTrace(f, setup);
             if (!tr) continue;
             lines.push(tr.pts);
+            lineCurved.push(!f.planar);
             const air = tr.airDir;
             lineAir.push((dir: Pt2) => dir[0] * air[1] - dir[1] * air[0] > 0);
           } else {
@@ -1582,7 +1720,15 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
         if (left == 0 && right == 0) {
           return fail('Could not find the open side of the selected open edge chain (select edges between a top face and a wall).');
         }
-        openChains.push({pts: c.pts, airLeft: left >= right});
+        // interior vertices of curved sources are smooth; junctions between sources are corners
+        const smooth: boolean[] = [];
+        c.src.forEach((si, k) => {
+          const m = lines[si].length;
+          if (k == 0) smooth.push(false);
+          for (let j = 1; j < m - 1; j++) smooth.push(lineCurved[si]);
+          smooth.push(false);
+        });
+        openChains.push({pts: c.pts, airLeft: left >= right, smooth: smooth.length == c.pts.length ? smooth : []});
       }
     }
 
@@ -1632,6 +1778,31 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
 
     // Open chains: offset to the air side, clipped clear of the part
     const openPasses: OpenPass[] = [];
+    // Analytic circles of the model (circular edges whose axis is the work Z after the setup transform) for exact
+    // G2/G3 snapping: the tool centre runs on R ± (toolR + leave) about the exact centre ([R350]).
+    const circles: CircleFeature[] = [];
+    const circleKeys = new Set<string>();
+    for (const e of workEdges) {
+      if (e.kind != 'circular' || !e.center || !e.radius || !e.axis || !isVerticalHoleAxis(e.axis)) continue;
+      const key = `${Math.round(e.center[0] * 1000)},${Math.round(e.center[1] * 1000)},${Math.round(e.radius * 1000)}`;
+      if (circleKeys.has(key)) continue;
+      circleKeys.add(key);
+      let sag = 0;
+      for (let i = 0; i + 1 < e.points.length; i++) {
+        const L = Math.hypot(e.points[i + 1][0] - e.points[i][0], e.points[i + 1][1] - e.points[i][1]);
+        sag = Math.max(sag, e.radius - Math.sqrt(Math.max(0, e.radius * e.radius - 0.25 * L * L)));
+      }
+      circles.push({cx: e.center[0], cy: e.center[1], r: e.radius, tol: Math.min(0.15, Math.max(0.02, 1.5 * sag + 0.01))});
+    }
+    const snapCircles = offsetSnapCircles(circles, rOff);
+    // Arc-fit tolerance of the remaining curves (B-splines, ellipses, tilted circles): their tessellation sag.
+    const fitEdges = mode == 'edges'
+      ? selectedEdges
+      : mode == 'model'
+        ? workEdges
+        : [...new Set([...selectedFaces, ...(floor?.floorFaces ?? [])].flatMap(f => f.edgeIds))]
+          .map(id => edgeById.get(id)).filter((e): e is WorkEdgeInfo => e != undefined);
+    const fitTol = curveFitTol(fitEdges);
     if (openChains.length > 0) {
       const F = own(S.offset(Math.max(0.001, rOff - AIR_TOL), 'Round', 2, segsR));
       const fRings = new RingSet(crossSectionToPolys(F));
@@ -1658,11 +1829,13 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
       };
       for (const ch of openChains) {
         // climb: material on the right, i.e. air on the left of travel
-        const pts = ch.airLeft == climb ? ch.pts : [...ch.pts].reverse();
-        const off = offsetOpenPolyline(pts, rOff, climb);
+        const fwd = ch.airLeft == climb;
+        const pts = fwd ? ch.pts : [...ch.pts].reverse();
+        const off = offsetOpenPolyline(pts, rOff, climb, fwd ? ch.smooth : [...ch.smooth].reverse());
+        let head: Pt2 | null = null, tail: Pt2 | null = null;
         if (off.length >= 2) {
-          const head = extendEnd(off[1], off[0]);
-          const tail = extendEnd(off[off.length - 2], off[off.length - 1]);
+          head = extendEnd(off[1], off[0]);
+          tail = extendEnd(off[off.length - 2], off[off.length - 1]);
           if (head) off.unshift(head);
           if (tail) off.push(tail);
         }
@@ -1687,9 +1860,16 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
         }
         for (const piece of pieces) {
           if (polylineLength(piece, false) < 0.1) continue;
-          const segs = mergeCollinear(fitStretch(piece, allowedOpen));
-          const path = makeSegPath(segs.length > 0 ? segs : fitArcs2D(piece, false, ARC_TOL), false);
-          if (path.length >= 0.1) openPasses.push({kind: 'open', pts: piece, path, lastZ: null});
+          const segs = mergeCollinear(snapRingToCircles(piece, snapCircles, allowedOpen, false, fitTol));
+          // The end extensions leave along the exact tangent of the arc they continue.
+          if (head && segs.length >= 2 && dist2(piece[0], head) < 1e-9) retangentEnd(segs, true, extendEnd);
+          if (tail && segs.length >= 2 && dist2(piece[piece.length - 1], tail) < 1e-9) retangentEnd(segs, false, extendEnd);
+          const path = makeSegPath(segs.length > 0 ? segs : fitArcs2D(piece, false, fitTol), false);
+          if (path.length < 0.1) continue;
+          // The polyline (entry point, cut registration) starts and ends where the exact path does.
+          const ps = path.segs[0], pe = path.segs[path.segs.length - 1];
+          const ptsOut: Pt2[] = [[ps.x0, ps.y0], ...piece.slice(1, -1), [pe.x1, pe.y1]];
+          openPasses.push({kind: 'open', pts: ptsOut, path, lastZ: null});
         }
       }
     }
@@ -1705,22 +1885,6 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
         `Tool T${tool.number} (Ø${toolDia.toFixed(2)} mm) with ${leave.toFixed(2)} mm stock to leave does not fit the contour target, `
         + `or the target is covered by part material above Z${fmt(finalZ)}.`,
       );
-    }
-
-    // Analytic circles of the model (horizontal circular edges) for exact G2/G3 snapping
-    const circles: CircleFeature[] = [];
-    const circleKeys = new Set<string>();
-    for (const e of workEdges) {
-      if (e.kind != 'circular' || !e.center || !e.radius || !e.axis || !isVerticalHoleAxis(e.axis)) continue;
-      const key = `${Math.round(e.center[0] * 1000)},${Math.round(e.center[1] * 1000)},${Math.round(e.radius * 1000)}`;
-      if (circleKeys.has(key)) continue;
-      circleKeys.add(key);
-      let sag = 0;
-      for (let i = 0; i + 1 < e.points.length; i++) {
-        const L = Math.hypot(e.points[i + 1][0] - e.points[i][0], e.points[i + 1][1] - e.points[i][1]);
-        sag = Math.max(sag, e.radius - Math.sqrt(Math.max(0, e.radius * e.radius - 0.25 * L * L)));
-      }
-      circles.push({cx: e.center[0], cy: e.center[1], r: e.radius, tol: Math.min(0.15, Math.max(0.02, 1.5 * sag + 0.01))});
     }
 
     // 6a. Starting solid: levels at or above its highest point within reach of the passes cut nothing ([R210])
@@ -1948,7 +2112,7 @@ export async function generateNativeContour(input: NativeOpInput): Promise<Nativ
       }
       const chosen: Entry = entry;
       const rotated = rotateRingToPoint(pass.cutRing, chosen.P);
-      const path = makeSegPath(loopSegments(rotated, pass.allowed.rings, circles, rOff), true);
+      const path = makeSegPath(loopSegments(rotated, pass.allowed.rings, circles, rOff, fitTol), true);
       const start: Pt2 = path.segs.length > 0 ? [path.segs[0].x0, path.segs[0].y0] : chosen.P;
       pass.path = path;
       pass.entry = chosen.kind == 'lead'

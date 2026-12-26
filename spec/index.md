@@ -51,8 +51,8 @@ yet cite Format 0.1 IDs.
 Next I: 11
 Next T: 4
 Next U: 99
-Next R: 322
-Next E: 318
+Next R: 360
+Next E: 370
 Next F: 7
 Next N: 6
 Next C: 10
@@ -61,7 +61,7 @@ Next P: 12
 Next B: 15
 Next D: 21
 Next X: 10
-Next Q: 16
+Next Q: 17
 
 ## Defs
 - def {MachineType} = `MILL` or `LATHE`, declared by FluidNC in `[ESP800]` `meta:machine=...`

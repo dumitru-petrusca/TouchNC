@@ -25,6 +25,32 @@
     paths with `4` zig-zag ramps before), gouge `0`.
   - [E52] ([R115]): a `contour` operation using `New · 6mm flat 3FL` resolves diameter `6 mm` and
     generates; one using `custom endmill` (no diameter) returns an error naming the operation.
+- [R350] Natively ([R159]), contour toolpaths follow the model's exact curves rather than its
+  display tessellation. A circular {StepModel} edge whose axis is the work Z after the setup
+  transform is re-sampled from its exact centre and radius, and the tool centre runs on the circle of
+  radius `R ± (tool radius + stockToLeaveMm)` about that exact centre as `G2`/`G3` arcs: closed loops
+  and open edge chains alike, partial arcs as one arc (split above `175°`), full circles as at least
+  `2` arcs, `G2`/`G3` from side and cut direction ([R115]), meeting neighbouring lines and arcs at
+  their exact junctions, open-pass end extensions leaving along the arc's exact tangent, and no `G1`
+  chords on the circle.
+  - [E350] ([R350]): the user's `Top.STEP` concave wall edge `33` (`R42.4`, open, outside, climb,
+    `Ø6.35` flat, `12.7 mm` deep, `0` leave) → one `G3` of radius `39.225` about the exact centre
+    (`G3 X3.218 Y-22.628 I32.040 J-22.628`), entered and left in air; it was one `G3` and `18`
+    `G1` chords of about `2.1 mm` before.
+  - [E351] ([R350]): `R12` boss and `Ø24` through-hole tessellated in `15°` chords, by their top edge
+    loops, `Ø6` flat → arcs of radius `15` (outside: climb `G2`, conventional `G3`) and `9` (inside:
+    climb `G3`, conventional `G2`) about the exact centre, the boss loop as `≥ 2` arcs; the open
+    semicircular top edge of a D-shape (`R8`, `15°` chords) → `2` arcs of radius `11` covering
+    `180°`; no `G1` chord on any circle.
+- [R351] Natively, other contour curves (B-splines, ellipses, tilted circles) are arc-fitted with a
+  tolerance of `1.25 ×` the source tessellation's chord sagitta `+ 0.002 mm`, at least `0.015 mm`
+  and at most `0.05 mm`, never bulging out of the allowed tool-centre region; their convex vertices
+  are offset as single mitre points (at most `0.025 mm` outside the round join) so the offset stays
+  fittable. An arc the emitter cannot write exactly becomes `G1` chords with sagitta `≤ 0.005 mm`
+  (`CHORD_TOL`) and length `≤ 1 mm`. Without exact geometry, chords that do not fit arcs stay at the
+  STEP tessellation ([Q16]).
+  - [E352] ([R351]): a half-ellipse edge (`12 × 8`, `48` chords, kind `curved`), `Ø6` flat → about
+    `11` arcs instead of `48` lines, every point within `0.05 mm` of the true offset curve.
 - [R116] Each setup tab's header ([R192]) shows a `Post` button (`#cam-plan-generate`, in the
   browser and in Electron alike) that generates ONE program for that setup (the active setup,
   [R109], [R193]): only that setup's supported operations and tools, in `G54`. With more than one

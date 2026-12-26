@@ -176,3 +176,10 @@
 - [Q13] (removed 2026-12-11: replaced by [R110])
 - [Q14] (removed 2026-12-22: replaced by [R266])
 - [Q15] (removed 2026-12-22: replaced by [R267])
+- [Q16] (raised 2026-12-26) Fine CAM tessellation for non-circular curves ([R351]): occt-import-js
+  exposes only meshes (no exact B-spline or ellipse geometry), so fallback `G1` chords on such curves
+  are only as fine as the display tessellation (about `0.015 mm` sagitta on `Top.STEP`), not
+  `CHORD_TOL` (`0.005 mm`). Re-tessellating globally at `0.005 mm` gives `3–4 ×` the triangles
+  (`Top.STEP` `1216 → 4748`) and renumbers the mesh-derived edge ids saved plans reference. Options:
+  a CAM-only fine re-parse of the STEP bytes (face ids stable, edges remapped by face pair and end
+  points); keep the display tessellation. Recommendation: CAM-only fine re-parse.
