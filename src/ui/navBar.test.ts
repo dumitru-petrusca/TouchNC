@@ -86,7 +86,7 @@ describe('nav bar', () => {
       for (const t of ['Stop program', 'Calculator', 'Status', 'Pins', 'Flight Log', 'Files', 'Homing', 'Restart']) {
         expect(menuItem(t)).not.toBeNull();
       }
-      expect(byId('dropdownmenu-content').children.length).toBe(9);
+      expect(byId('dropdownmenu-content').querySelectorAll('[role=menuitem]')).toHaveLength(9);
       expect(byId('tool').textContent).toBe('T0');
       expect(document.getElementById('plane')).toBeNull();  // [R19] no plane label
       expect(byId('units').textContent).toBe('mm');
@@ -98,6 +98,74 @@ describe('nav bar', () => {
       expect(byId('coolant').textContent).toContain('Coolant');
       expect(byId('btn-start').title).toBe('Run, Pause or Resume the Program');
       expect(byId('fullscreen').title).toBe('Toggle Fullscreen');
+    });
+
+    test('[E390] [R370] [U8] rows are grouped Machine / Files & tools / Diagnostics with icons and the old element IDs', () => {
+      toggleMenu();
+      const menu = byId('dropdownmenu-content');
+      expect(menu.getAttribute('role')).toBe('menu');
+      const groups = Array.from(menu.querySelectorAll('[role=group]'));
+      const layout = groups.map(g => ({
+        header: g.querySelector('.menuGroupHeader')!.textContent,
+        rows: Array.from(g.querySelectorAll('[role=menuitem]')).map(r => `${r.id}=${r.textContent}`),
+      }));
+      expect(layout).toEqual([
+        {header: 'Machine', rows: ['Homing=Home all', 'Stop program=Stop program', 'Restart=Restart FluidNC']},
+        {header: 'Files & tools', rows: ['Files=Files', 'Calculator=Calculator']},
+        {header: 'Diagnostics', rows: ['Status=Status', 'Pins=Pins', 'Flight Log=Flight Log', 'Sim panel=Sim panel']},
+      ]);
+      for (const g of groups) {
+        const header = g.querySelector('.menuGroupHeader') as HTMLElement;
+        expect(g.getAttribute('aria-labelledby')).toBe(header.id);
+        expect(header.tabIndex).toBe(-1);  // headers are not focusable
+        expect(header.getAttribute('role')).toBe('presentation');
+      }
+      for (const row of Array.from(menu.querySelectorAll('[role=menuitem]'))) {
+        expect(row.querySelector('svg')).not.toBeNull();
+      }
+      expect(menuItem('Stop program').classList.contains('menuItemDanger')).toBe(true);
+      expect(menuItem('Restart').classList.contains('menuItemDanger')).toBe(true);
+    });
+
+    test('[E391] [R371] disabled rows say why: offline, nothing to stop, locked while running', () => {
+      setConnectionStatus(ConnectionStatus.DISCONNECTED);
+      try {
+        toggleMenu();
+        for (const id of ['Homing', 'Restart', 'Files', 'Status', 'Pins', 'Stop program']) {
+          expect(menuItem(id).title).toBe('Not connected to FluidNC');
+        }
+        expect(menuItem('Calculator').hasAttribute('title')).toBe(false);
+        setConnectionStatus(ConnectionStatus.CONNECTED);
+        expect(menuItem('Stop program').title).toBe('No program running');
+        expect(menuItem('Stop program').style.display).toBe('');  // stays in place, disabled
+        expect(menuItem('Homing').hasAttribute('title')).toBe(false);
+        toggleMenu();
+        setProgramRunning(true);
+        (canStopProgram as jest.Mock).mockReturnValue(true);
+        toggleMenu();
+        expect(menuItem('Homing').title).toBe('Locked while a program runs');
+        expect(menuItem('Stop program').hasAttribute('title')).toBe(false);
+      } finally {
+        setConnectionStatus(ConnectionStatus.CONNECTED);
+        (canStopProgram as jest.Mock).mockReturnValue(false);
+      }
+    });
+
+    test('[R32] [U8] arrow keys move between usable rows and Escape closes back to the logo', () => {
+      setConnectionStatus(ConnectionStatus.CONNECTED);
+      toggleMenu();
+      const menu = byId('dropdownmenu-content');
+      const key = (k: string) => menu.dispatchEvent(new KeyboardEvent('keydown', {key: k, bubbles: true}));
+      key('Home');
+      expect(document.activeElement!.id).toBe('Homing');
+      key('ArrowDown');  // Stop program is disabled: skipped
+      expect(document.activeElement!.id).toBe('Restart');
+      key('ArrowUp');
+      key('ArrowUp');  // wraps to the last visible row (Sim panel is hidden off the simulator)
+      expect(document.activeElement!.id).toBe('Flight Log');
+      document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+      expect(menu.style.display).toBe('none');
+      expect(document.activeElement).toBe(document.querySelector('.logoTile'));
     });
 
     test('[R32] [R220] [E287] [R301] only Calculator and Flight Log remain available offline, including when the connection drops with the menu open', () => {

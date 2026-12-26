@@ -44,20 +44,36 @@ function handleUnitsClick() {
   }
 }
 
-/** The shared sidebar menu follows the selected tab, including Tools' live-data gate. */
+/**
+ * The shared sidebar menu follows the selected tab, including Tools' live-data gate. Rows are
+ * grouped Machine / Files & tools / Diagnostics; `Home all` and `Restart FluidNC` keep the element
+ * IDs `Homing` and `Restart` ([R370]).
+ */
 export function navMenuItems(): MenuItem[] {
   const available = () => getSelectedTab() === TAB_TOOLS ? toolsLive() : !isOffline();
+  // why a row is greyed out, where we know it ([R371])
+  const why = () => isOffline() ? 'Not connected to FluidNC' : !available() ? 'Waiting for live machine data' : undefined;
+  const machine = 'Machine', files = 'Files & tools', diagnostics = 'Diagnostics';
   return [
-    new MenuItem("Stop program", stopProgram, false, () => available() && canStopProgram()),
-    new MenuItem("Calculator", () => openCalculator()),
-    new MenuItem("Status", () => new StatusDialog(), false, available),
-    new MenuItem("Pins", () => new PinsDialog(), false, available),
-    new MenuItem("Flight Log", () => new FlightLogDialog()),
-    new MenuItem("Files", () => new FSDialog(FSType.Local), true, available),
-    new MenuItem("Homing", homeAll, true, available),
-    new MenuItem("Restart", restart, true, available),
+    new MenuItem("Home all", homeAll, true, available, undefined,
+        {id: 'Homing', icon: Icon.home, group: machine, whyDisabled: why}),
+    new MenuItem("Stop program", stopProgram, false, () => available() && canStopProgram(), undefined,
+        {icon: Icon.stop, group: machine, danger: true, whyDisabled: () => why() ?? 'No program running'}),
+    new MenuItem("Restart FluidNC", restart, true, available, undefined,
+        {id: 'Restart', icon: Icon.restart, group: machine, danger: true, whyDisabled: why}),
+    new MenuItem("Files", () => new FSDialog(FSType.Local), true, available, undefined,
+        {icon: Icon.folder, group: files, whyDisabled: why}),
+    new MenuItem("Calculator", () => openCalculator(), false, undefined, undefined,
+        {icon: Icon.calculator, group: files}),
+    new MenuItem("Status", () => new StatusDialog(), false, available, undefined,
+        {icon: Icon.info, group: diagnostics, whyDisabled: why}),
+    new MenuItem("Pins", () => new PinsDialog(), false, available, undefined,
+        {icon: Icon.pins, group: diagnostics, whyDisabled: why}),
+    new MenuItem("Flight Log", () => new FlightLogDialog(), false, undefined, undefined,
+        {icon: Icon.log, group: diagnostics}),
     // only on the local simulator: its virtual machine panel ([R330], [C4])
-    new MenuItem("Sim panel", openSimPanel, false, undefined, simPanelAvailable),
+    new MenuItem("Sim panel", openSimPanel, false, undefined, simPanelAvailable,
+        {icon: Icon.prefs, group: diagnostics}),
   ];
 }
 

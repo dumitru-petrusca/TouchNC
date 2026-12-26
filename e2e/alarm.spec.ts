@@ -34,7 +34,7 @@ test.describe('alarms and homing', () => {
 
   test('[F2] [R28] [R32] Homing without homing cycles alarms, like FluidNC', async ({ui, sim}) => {
     await ui.locator('.logoTile').click();
-    await ui.locator('.menuItem', {hasText: 'Homing'}).first().click();
+    await ui.locator('#dropdownmenu-content #Homing').first().click();
     await sim.waitFor(s => expect(s.state).toBe('Alarm'));
     await expect(ui.locator('#active-state')).toHaveText('Alarm');
     await ui.locator('#messages-toggle').click();
@@ -48,7 +48,7 @@ test.describe('alarms and homing', () => {
     await sim.command('$/axes/y/homing/cycle=2');
     await sim.set({mpos: [-100, -50, -20]});
     await ui.locator('.logoTile').click();
-    await ui.locator('.menuItem', {hasText: 'Homing'}).first().click();
+    await ui.locator('#dropdownmenu-content #Homing').first().click();
     await sim.waitFor(s => {
       expect(s.state).toBe('Idle');
       expect(s.mpos).toEqual([0, 0, 0]);

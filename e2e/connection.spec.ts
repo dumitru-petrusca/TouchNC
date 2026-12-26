@@ -91,7 +91,7 @@ test.describe('connection and status', () => {
     await expect(ui.locator('#tools-measure')).toBeEnabled();
     await expect(ui.locator('#tool')).toHaveText('T2');
     await ui.locator('.logoTile').click();
-    await ui.locator('.menuItem', {hasText: 'Restart'}).click();
+    await ui.locator('#dropdownmenu-content #Restart').click();
     await ui.getByRole('button', {name: 'Yes'}).click();
     await expect(ui.locator('#Manual')).toBeDisabled();
     await expect(ui.locator('#Tools')).toBeEnabled();
@@ -107,7 +107,7 @@ test.describe('connection and status', () => {
 
   test('[F1] [R220] [R4] [R32] reconnects after the controller restarts: CAM with locked machine tabs meanwhile, then back to Manual', async ({ui, sim}) => {
     await ui.locator('.logoTile').click();
-    await ui.locator('.menuItem', {hasText: 'Restart'}).first().click();
+    await ui.locator('#dropdownmenu-content #Restart').first().click();
     await ui.getByRole('button', {name: 'Yes'}).click();
     // no connection dialog: the machine tabs lock and the CAM tab is shown
     await expect(ui.locator('#Manual')).toBeDisabled();

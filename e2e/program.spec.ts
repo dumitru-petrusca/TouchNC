@@ -91,7 +91,7 @@ test.describe('running a program', () => {
     await sim.waitFor(s => expect(s.state).toBe('Run'));
 
     await ui.locator('.logoTile').click();
-    await ui.locator('.menuItem', {hasText: 'Stop program'}).first().click();
+    await ui.locator('#dropdownmenu-content [id="Stop program"]').first().click();
     await sim.waitFor(s => {
       expect(s.job).toBeNull();
       expect(s.state).toBe('Idle');  // held before the reset, so no alarm
