@@ -37,7 +37,6 @@ export interface StockSolidMesh {
 const DEFAULT_PART_COLOR = new THREE.Color(0x9eb2c4);
 const FACE_HIGHLIGHT_COLOR = 0x38bdf8;
 /** Setup origin reference features and suggested touch points ([R185]). */
-const ORIGIN_REF_COLOR = 0xd946ef;
 const FACE_HIGHLIGHT_OPACITY = 0.5;
 const EDGE_SELECT_COLOR = 0xf59e0b;
 const EDGE_SELECT_WIDTH_PX = 3;
@@ -139,7 +138,6 @@ export class StepViewer3D implements SimViewer {
   private readonly edgeHoverGroup = new THREE.Group()
   private readonly setupOverlayGroup = new THREE.Group()
   private readonly originRefGroup = new THREE.Group()
-  private originRefEdgeMaterial?: LineMaterial
   private readonly simStockGroup = new THREE.Group()
   private setupStockGroup?: THREE.Group
   private setupTriadGroup?: THREE.Group
@@ -264,7 +262,6 @@ export class StepViewer3D implements SimViewer {
     this.renderer.setSize(w, h, false);
     this.edgeSelectMaterial?.resolution.set(w, h);
     this.edgeHoverMaterial?.resolution.set(w, h);
-    this.originRefEdgeMaterial?.resolution.set(w, h);
     this.updateFrustum();
     this.render();
   }
@@ -1214,31 +1211,15 @@ export class StepViewer3D implements SimViewer {
   }
 
   /**
-   * Marks a setup's origin reference faces and edges (magenta) and the suggested touch points
-   * (dots, model coordinates), or clears them ([R185]).
+   * Marks a setup's suggested origin touch points (dots, model coordinates), or clears them; the
+   * reference faces and edges themselves are not drawn ([R185]).
    */
-  setOriginRefOverlay(overlay: { faceIds: number[], edgeIds: number[], points: [number, number, number][] } | undefined) {
+  setOriginRefOverlay(overlay: { points: [number, number, number][] } | undefined) {
     for (const child of [...this.originRefGroup.children]) {
-      if (child instanceof LineSegments2) child.geometry.dispose();
-      else disposeObject(child);
+      disposeObject(child);
     }
     this.originRefGroup.clear();
     if (overlay && this.model) {
-      for (const mesh of this.faceMeshes(overlay.faceIds, ORIGIN_REF_COLOR, 0.45)) {
-        this.originRefGroup.add(mesh);
-      }
-      const edges = overlay.edgeIds.map(id => this.model!.edges[id - 1]).filter(e => e && this.visuals[e.meshIndex]?.visible);
-      if (edges.length > 0) {
-        if (!this.originRefEdgeMaterial) {
-          this.originRefEdgeMaterial = new LineMaterial({
-            color: ORIGIN_REF_COLOR, linewidth: EDGE_SELECT_WIDTH_PX, transparent: true, opacity: 0.95,
-            polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8,
-          });
-          this.originRefEdgeMaterial.resolution.set(this.container.clientWidth || 400, this.container.clientHeight || 400);
-        }
-        const lines = this.makeEdgeLines(edges, this.originRefEdgeMaterial, 4);
-        if (lines) this.originRefGroup.add(lines);
-      }
       const size = Math.max(...this.model.size, 1);
       const r = Math.max(0.3, size * 0.012);
       for (const p of overlay.points) {
@@ -1686,7 +1667,6 @@ export class StepViewer3D implements SimViewer {
     this.setModel(undefined);
     this.clearSetupOverlay();
     this.setOriginRefOverlay(undefined);
-    this.originRefEdgeMaterial?.dispose();
     this.clearLiveStock();
     disposeObject(this.simStockGroup);
     this.simStockGroup.clear();

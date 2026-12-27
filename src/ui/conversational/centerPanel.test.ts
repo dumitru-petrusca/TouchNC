@@ -603,7 +603,7 @@ describe('[U81] [R173] CenterPanel UI', () => {
       await setToolParams(15, {type: 'PROBE', diameterMm: 2});
       panel.refresh();
       expect(store.centerTipDia).toBe(2);
-      expect(document.getElementById('center-tip')!.textContent).toBe('2.00 mm');
+      expect(document.querySelector('#center-tip .numFieldInlineValue')!.textContent).toBe('2.00 mm');
 
       // Manual override in Measure tab to 4 mm is preserved across refresh while probe stays 2 mm
       document.getElementById('center-tip')!.click();
@@ -614,14 +614,14 @@ describe('[U81] [R173] CenterPanel UI', () => {
       expect(store.centerTipDiaManual).toBe(true);
       panel.refresh();
       expect(store.centerTipDia).toBe(4);
-      expect(document.getElementById('center-tip')!.textContent).toBe('4.00 mm');
+      expect(document.querySelector('#center-tip .numFieldInlineValue')!.textContent).toBe('4.00 mm');
 
       // Editing T15 probe Tip Ø to 3 mm re-syncs Measure to 3.00 mm
       await setToolParams(15, {diameterMm: 3});
       panel.refresh();
       expect(store.centerTipDia).toBe(3);
       expect(store.centerTipDiaManual).toBe(false);
-      expect(document.getElementById('center-tip')!.textContent).toBe('3.00 mm');
+      expect(document.querySelector('#center-tip .numFieldInlineValue')!.textContent).toBe('3.00 mm');
     } finally {
       closeModal();
       clearTool(15);

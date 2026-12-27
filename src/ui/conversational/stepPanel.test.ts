@@ -2007,7 +2007,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(cardText).not.toContain('Stepover');
   });
 
-  test('[E128] [R185] Setup tab shows origin references read-only, marks them in 3D and publishes the active setup', async () => {
+  test('[E128] [R185] Setup tab shows origin references read-only, marks their touch points in 3D and publishes the active setup', async () => {
     setStepParserForTests(async () => roundedOcctResult);
     const {StepPanel} = require('./stepPanel');
     const {activeCamSetup} = require('../../cam/activeCamSetup');
@@ -2049,9 +2049,9 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     const originCard = document.getElementById('cam-setup-origin')!;
     expect([...originCard.querySelectorAll('[data-origin-xy]')].every(b => !(b as HTMLButtonElement).disabled)).toBe(true);
     expect([...originCard.querySelectorAll('[data-origin-z]')].every(b => !(b as HTMLButtonElement).disabled)).toBe(true);
-    // 3D: reference faces, suggested points and the triad at the solved origin (model 5, 0, 5)
+    // 3D: suggested points (reference faces not tinted) and the triad at the solved origin (model 5, 0, 5)
     const overlay = lastViewer.setOriginRefOverlay.mock.calls.at(-1)[0];
-    expect(overlay.faceIds).toEqual([3, 2]);
+    expect(overlay).toEqual({points: expect.any(Array)});
     expect(overlay.points).toHaveLength(5);
     const ev = lastViewer.setSetupOverlay.mock.calls.at(-1)[0];
     expect(ev.originModel.map((v: number) => Math.round(v * 1000) / 1000)).toEqual([5, 0, 5]);

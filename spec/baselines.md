@@ -59,6 +59,7 @@
   Updated: 2026-12-23: Removed the WCS button from the Manual top bar (7 columns; TouchNC uses only G54, [D18])
   Updated: 2026-12-25: Make #tool a tappable tool picker button ([U94], [R302])
   Updated: 2026-12-25: Measure drops the hint text, empty result box and divider line ([R173])
+  Updated: 2026-12-27: Manual setup fields use inline-labelled card buttons ([R375])
 - [B11] Reference image: Mill `Program` tab with `Portafilter.txt` 3D stock simulation (`1366×768`,
   Dark)
   Path: `spec/ref/screen-program.png`

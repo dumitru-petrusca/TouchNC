@@ -598,9 +598,9 @@ describe('StepViewer3D (stepViewer3d.ts)', () => {
       viewer.setSetupOverlay(evTube);
       expect((viewer as any).setupStockGroup).toBeDefined();
 
-      // setOriginRefOverlay with faces, edges, and touch points, then clear
-      viewer.setOriginRefOverlay({faceIds: [1], edgeIds: [1], points: [[0, 0, 0], [5, 5, 5]]});
-      expect((viewer as any).originRefGroup.children.length).toBeGreaterThanOrEqual(3);
+      // [R185] setOriginRefOverlay draws only the touch-point dots (no face/edge tint), then clears
+      viewer.setOriginRefOverlay({points: [[0, 0, 0], [5, 5, 5]]});
+      expect((viewer as any).originRefGroup.children).toHaveLength(2);
       viewer.setOriginRefOverlay(undefined);
       expect((viewer as any).originRefGroup.children).toHaveLength(0);
 

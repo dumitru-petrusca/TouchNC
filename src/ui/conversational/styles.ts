@@ -65,7 +65,7 @@ cssClass("manualPreview canvas", css`
 
 export const setupClass = cssClass("manualSetup", css`
   display: grid;
-  grid-template-columns: 1fr 1.2fr;
+  grid-template-columns: 1fr 1fr;
   grid-auto-rows: max-content;
   gap: 8px;
   align-content: start;
@@ -89,6 +89,11 @@ export const mdiPanelClass = cssClass("manualMdi", css`
   grid-column: 2 / -1;
   min-height: 0;
   font-size: var(--text-normal);
+`)
+
+/** A Manual setup card that spans the whole row ([R375]). */
+export const spanRowClass = cssClass("manualSpanRow", css`
+  grid-column: 1 / -1;
 `)
 
 export const goClass = cssClass("manualGo", css`
@@ -166,7 +171,7 @@ export const millValBtnClass = cssClass("convValBtn", css`
 `)
 
 export const hereBtnClass = cssClass("convHereBtn", css`
-  height: 34px;
+  height: var(--ctrl-md);
   font-size: 1.65rem;
   padding: 0 6px;
 `)

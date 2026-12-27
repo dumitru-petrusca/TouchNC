@@ -1,5 +1,5 @@
 import {panel} from '../ui';
-import {button, labelledButton} from '../button';
+import {labelledButton} from '../button';
 import {Icon} from '../icons';
 import {NumpadType} from '../numpad';
 import {btnPrimaryClass, setToggled} from '../commonStyles';
@@ -8,8 +8,8 @@ import {sendCommandAndGetStatus} from '../../http/http';
 import {currentState} from '../../machine/machine';
 import {mmToCurrent} from '../../machine/modal';
 import {MANUAL_OPS, ManualOp, moveCommands, Param, Point, Values, withDefaults} from './op';
-import {decimals, numberButton} from './common';
-import {goClass, paramLabelClass, setupClass} from './styles';
+import {cardButton, decimals, labelledNumberButton} from './common';
+import {goClass, setupClass, spanRowClass} from './styles';
 
 /**
  * The positioning ops of the Manual page (Circle, Grid): a 2D drawing of the point pattern (tap a
@@ -124,29 +124,32 @@ export class PointPanel {
     return i;
   }
 
+  /** Inline-labelled cards, two per row, an odd last one spanning the row, then `Next` ([R375]). */
   private buildSetup() {
-    const rows: HTMLElement[] = [];
+    const cards: HTMLElement[] = [];
     const v = this.values;
     for (const p of this.op.params) {
-      rows.push(panel('', paramLabelClass, p.label), this.valueButton(p, v[p.key]));
+      cards.push(this.valueButton(p, v[p.key]));
     }
-    rows.push(panel('', paramLabelClass, 'Clearance Z'),
-        numberButton('manual-clearance', fmt(this.stored.clearance), NumpadType.FLOAT, () => '' + this.stored.clearance, x => {
+    cards.push(labelledNumberButton('manual-clearance', 'Clearance Z', fmt(this.stored.clearance), NumpadType.FLOAT,
+        () => '' + this.stored.clearance, x => {
           this.stored.clearance = x;
           this.changed();
         }));
-    rows.push(this.goBtn);
-    this.setup.replaceChildren(...rows);
+    if (cards.length % 2 == 1) {
+      cards[cards.length - 1].classList.add(spanRowClass.name);
+    }
+    this.setup.replaceChildren(...cards, this.goBtn);
   }
 
   private valueButton(p: Param, value: number): HTMLElement {
     if (p.kind == 'toggle') {
-      const b = button('', value ? 'On' : 'Off', p.label, () => this.setValue(p.key, value ? 0 : 1));
+      const b = cardButton('', p.label, value ? 'On' : 'Off', p.label, () => this.setValue(p.key, value ? 0 : 1));
       setToggled(b, !!value);
       return b;
     }
     const text = p.kind == 'count' ? '' + Math.round(value) : p.kind == 'angle' ? `${+value.toFixed(2)}\u00b0` : fmt(value);
-    return numberButton('', text, p.kind == 'count' ? NumpadType.INTEGER : NumpadType.FLOAT, () => '' + value, x => {
+    return labelledNumberButton('', p.label, text, p.kind == 'count' ? NumpadType.INTEGER : NumpadType.FLOAT, () => '' + value, x => {
       const lo = p.min ?? -1e6, hi = p.max ?? 1e6;
       this.setValue(p.key, Math.min(hi, Math.max(lo, p.kind == 'count' ? Math.round(x) : x)));
     });

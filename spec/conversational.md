@@ -23,18 +23,27 @@
   conversational milling ops ([U45]: `Face`, `Circ Pocket`, `Rect Pocket`, `Slot`) ([X5]); a saved
   selection that no longer exists (e.g. the former `CAM` sub-tab) falls back to `MDI`. Active
   selection and per-op parameters persist in {manualPrefs} (`localStorage['touchnc.manual']`, [T3]).
+- [R375] The Manual setup panels show each numeric field as an inline-labelled `--card-bg` button
+  (muted label left, bold value right; tap opens the numpad), as on `Tools` and `Settings` ([P1]):
+  `Circle`/`Grid` fields two per row, an odd last field spanning the row; milling fields one or two
+  per row with `X`/`Y` beside `Here`, feed labels naming their unit and lengths in the nav bar's
+  units; a full-row `Use T<n> (Ø…)` card labelled with the active tool's name under `Tool Ø`;
+  Measure's `Probe / Tip Ø` or `Gauge / Block Z` as one full-row button.
+  - [E400] ([R375]): `Circle` shows `Centre X`|`Centre Y`, `Diameter`|`Holes`, `Start angle`|`Span`
+    and a full-row `Clearance Z` `5.00`; `Face` in inches labels `Feed (ipm)` and `Tool Ø` (no
+    unit).
 - [R173] [U81] (`Measure`) provides 15 explicit modes across four categories — **Center** (`ID`,
   `OD`, `Inside`, `Outside`), **Edge** (`X+`, `X−`, `Y+`, `Y−`), **Corner** (`BL`, `BR`, `TL`,
   `TR`), and **Inspect** (`Angle`, `Dist`, `Z`) — plus a configurable `Probe / Tip Ø` (default
   `2.54` mm / `0.100"`, auto-initialized and re-synced from a configured `PROBE` tool's `diameterMm`
   when `> 0` while preserving manual overrides until the probe tool's `diameterMm` changes, [R283])
-  and `Gauge / Block Z` (default `0` mm), persisted with the active mode in {manualPrefs} ([T3]). XY modes record independent work XY
-  touch snapshots (stored in mm, rejecting duplicate taps within `0.005` mm so changing an axis in
-  the DRO does not alter earlier touches) and render a live 2D diagram showing shaded material
-  walls/circles/half-planes/corners, each recorded touch as a scaled probe-tip circle tangent to the
-  wall, the live green probe-tip circle tracking the machine, and an illustrative schematic before
-  any points are recorded (no "Touch N more points" hint text while points are still needed, no
-  empty result box, and no divider line above the action buttons):
+  and `Gauge / Block Z` (default `0` mm), persisted with the active mode in {manualPrefs} ([T3]). XY
+  modes record independent work XY touch snapshots (stored in mm, rejecting duplicate taps within
+  `0.005` mm so changing an axis in the DRO does not alter earlier touches) and render a live 2D
+  diagram showing shaded material walls/circles/half-planes/corners, each recorded touch as a scaled
+  probe-tip circle tangent to the wall, the live green probe-tip circle tracking the machine, and an
+  illustrative schematic before any points are recorded (no "Touch N more points" hint text while
+  points are still needed, no empty result box, and no divider line above the action buttons):
   - `ID` (bore) / `OD` (boss): 2 points give a provisional circle assuming they are diametrically
     opposite (center = their midpoint, `~` diameter, dashed wall), enabling only `Go Center` so the
     next 2 touches can be taken 90° away from a centered position; 3 points = exact circumcircle; 4+

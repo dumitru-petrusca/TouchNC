@@ -21,7 +21,7 @@ import {
   isCornerMode,
   isEdgeMode,
 } from './centerMath';
-import {decimals, numberButton} from './common';
+import {decimals, labelledNumberButton} from './common';
 import {
   measureActionsRowClass, measureCaptureRowClass, measureClearBtnClass, measureHintClass,
   measureKvKeyClass, measureKvRowClass, measureKvValClass, measureOkTextClass,
@@ -196,7 +196,6 @@ export class CenterPanel {
   private readonly catRows = new Map<MeasureCategory, HTMLElement>();
   private readonly modeButtons = new Map<CenterMode, HTMLButtonElement>();
   private readonly tipRow: HTMLElement;
-  private readonly tipLabelEl: HTMLElement;
   private readonly tipHost = panel('', centerTipHostClass);
   private readonly zPresetsRow: HTMLElement;
   private readonly captureRow: HTMLElement;
@@ -250,8 +249,8 @@ export class CenterPanel {
     this.modeRows = [centerRow, edgeRow, cornerRow, inspectRow];
     const modeGrid = panel('', centerModeGridClass, [catRow, centerRow, edgeRow, cornerRow, inspectRow]);
 
-    this.tipLabelEl = element('span', '', centerTipLabelClass, 'Probe / Tip \u00d8');
-    this.tipRow = panel('', centerTipRowClass, [this.tipLabelEl, this.tipHost]);
+    // One full-row inline-labelled button: Probe / Tip Ø, or Gauge / Block Z in Z mode ([R375])
+    this.tipRow = this.tipHost;
     this.zPresetsRow = panel('center-z-presets', centerZPresetsClass, []);
 
     this.recordBtn = button('center-record', 'Record Point', 'Record current XY position', () => this.recordPoint(), '', btnPrimaryClass.plus(measureRecordBtnClass));
@@ -477,14 +476,13 @@ export class CenterPanel {
     this.listEl.style.display = isZ ? 'none' : '';
 
     if (isZ) {
-      this.tipLabelEl.textContent = 'Gauge / Block Z';
       const zText = `${fmtCoord(this.zOffsetMm)} ${unitSuffix()}`;
       const zRaw = fmtCoord(this.zOffsetMm);
-      const zBtn = numberButton('center-z-offset', zText, NumpadType.FLOAT, () => zRaw, v => {
+      const zBtn = labelledNumberButton('center-z-offset', 'Gauge / Block Z', zText, NumpadType.FLOAT, () => zRaw, v => {
         this.stored.centerZOffset = Math.max(0, currentToMm(v));
         this.save();
         this.renderAll();
-      }, centerTipBtnClass);
+      });
       this.tipHost.replaceChildren(zBtn);
 
       const presets: {label: string; mm: number}[] = isMmMode()
@@ -729,10 +727,9 @@ export class CenterPanel {
   }
 
   private renderTipDiameterButton() {
-    this.tipLabelEl.textContent = 'Probe / Tip \u00d8';
     const tipText = `${fmtCoord(this.tipDiaMm)} ${unitSuffix()}`;
     const tipRaw = fmtCoord(this.tipDiaMm);
-    const tipBtn = numberButton('center-tip', tipText, NumpadType.FLOAT, () => tipRaw, v => {
+    const tipBtn = labelledNumberButton('center-tip', 'Probe / Tip \u00d8', tipText, NumpadType.FLOAT, () => tipRaw, v => {
       const next = Math.max(0, currentToMm(v));
       this.stored.centerTipDia = next;
       const probe = getProbeTool();
@@ -741,7 +738,7 @@ export class CenterPanel {
       this.stored.centerTipDiaManual = probeDia != undefined && Math.abs(next - probeDia) > 1e-6;
       this.save();
       this.renderAll();
-    }, centerTipBtnClass);
+    });
     this.tipHost.replaceChildren(tipBtn);
   }
 
@@ -1570,30 +1567,8 @@ const centerIconBtnClass = cssClass("centerIconBtn", css`
   gap: 4px;
 `)
 
-const centerTipRowClass = cssClass("centerTipRow", css`
-  display: grid;
-  grid-template-columns: 1fr 1.1fr;
-  align-items: center;
-  gap: 8px;
-`)
-
-const centerTipLabelClass = cssClass("centerTipLabel", css`
-  font-size: 1.7rem;
-  color: var(--muted);
-  text-align: left;
-  white-space: nowrap;
-`)
-
 const centerTipHostClass = cssClass("centerTipHost", css`
   min-width: 0;
-`)
-
-const centerTipBtnClass = cssClass("centerTipBtn", css`
-  height: 38px;
-  font-size: 1.85rem;
-  font-variant-numeric: tabular-nums;
-  padding: 0 8px;
-  border-radius: var(--radius-sm);
 `)
 
 const centerZPresetsClass = cssClass("centerZPresets", css`

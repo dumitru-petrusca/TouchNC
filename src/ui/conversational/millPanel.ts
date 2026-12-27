@@ -19,11 +19,10 @@ import {loadGeneratedGCode, runLoadedProgram} from '../program';
 import {Values} from './op';
 import {MILL_OPS, MillOp, MillParam, MillParamSection, MillProgramResult, withMillDefaults} from './millOps';
 import {ConversationalPreview3D, PreviewSummary} from './preview3d';
-import {decimals, numberButton} from './common';
+import {cardButton, decimals, labelledNumberButton} from './common';
 import {
-  actionBtnClass, choiceBtnClass, choiceGroupClass, choiceLabelClass, choiceRowClass, fieldCellClass, hereBtnClass,
-  microLabelClass, millActionsClass, millFieldsClass, millSetupClass, millValBtnClass, pairRowClass, runBtnClass,
-  subTabBtnClass, subTabsClass, summaryChipClass, toolSyncBtnClass, xyRowClass,
+  actionBtnClass, choiceBtnClass, choiceGroupClass, choiceLabelClass, choiceRowClass, hereBtnClass, millActionsClass,
+  millFieldsClass, millSetupClass, pairRowClass, runBtnClass, subTabBtnClass, subTabsClass, summaryChipClass, xyRowClass,
 } from './styles';
 
 /**
@@ -180,7 +179,7 @@ export class MillPanel {
       nodes.push(panel('', xyRowClass, [
         this.fieldCell(xP, v[xP.key]),
         this.fieldCell(yP, v[yP.key]),
-        panel('', fieldCellClass, [panel('', microLabelClass, 'Work XY'), hereBtn]),
+        hereBtn,
       ]));
 
       // Remaining geometry fields
@@ -194,18 +193,14 @@ export class MillPanel {
       summaryBtn.innerHTML = `<span>${cutSummary}</span><span class="convChipArrow">\u203a</span>`;
       nodes.push(summaryBtn);
     } else {
-      // Cutting tab: Tool Ø row with optional auto-fill from active tool name
+      // Cutting tab: Tool Ø, then a full-row card (labelled with the active tool's name) to copy its Ø ([R375])
       const toolP = this.paramByKey('toolDia')!;
       const tInfo = activeToolInfo();
+      nodes.push(this.fieldCell(toolP, v[toolP.key]));
       if (tInfo.diameterMm != undefined) {
-        const fromToolBtn = button('conv-from-tool', `Use T${tInfo.number} (\u00d8${fmtMm(tInfo.diameterMm)})`,
-            `Set Tool \u00d8 from ${tInfo.name}`, () => this.setValue('toolDia', tInfo.diameterMm!), '', toolSyncBtnClass);
-        nodes.push(panel('', pairRowClass, [
-          this.fieldCell(toolP, v[toolP.key]),
-          panel('', fieldCellClass, [panel('', microLabelClass, tInfo.name || `Tool ${tInfo.number}`), fromToolBtn]),
-        ]));
-      } else {
-        nodes.push(this.fieldCell(toolP, v[toolP.key]));
+        nodes.push(cardButton('conv-from-tool', tInfo.name || `Tool ${tInfo.number}`,
+            `Use T${tInfo.number} (\u00d8${fmtMm(tInfo.diameterMm)})`, `Set Tool \u00d8 from ${tInfo.name}`,
+            () => this.setValue('toolDia', tInfo.diameterMm!)));
       }
 
       const rest = this.op.params.filter(p => p.section == 'cutting' && p.key != 'toolDia');
@@ -235,9 +230,9 @@ export class MillPanel {
     }
   }
 
+  /** An inline-labelled card; feed labels name their unit, lengths use the nav bar's units ([R375]). */
   private fieldCell(p: MillParam, valueMm: number): HTMLElement {
-    const labelSuffix = p.kind == 'length' ? ` (${unitSuffix()})` : p.kind == 'feed' ? ` (${feedSuffix()})` : '';
-    const micro = panel('', microLabelClass, p.label + labelSuffix);
+    const label = p.label + (p.kind == 'feed' ? ` (${feedSuffix()})` : '');
     const displayVal = this.formatParam(p, valueMm);
     const numType = p.kind == 'rpm' || p.kind == 'percent' ? NumpadType.INTEGER : NumpadType.FLOAT;
     const getInput = () => {
@@ -245,15 +240,14 @@ export class MillPanel {
       if (p.kind == 'feed') return '' + Number(mmToCurrent(valueMm).toFixed(isInchMode() ? 1 : 0));
       return '' + Number(valueMm.toFixed(2));
     };
-    const btn = numberButton(`conv-param-${p.key}`, displayVal, numType, getInput, raw => {
+    return labelledNumberButton(`conv-param-${p.key}`, label, displayVal, numType, getInput, raw => {
       let val = p.kind == 'length' || p.kind == 'feed' ? currentToMm(raw) : raw;
       if (p.kind == 'rpm' || p.kind == 'percent') {
         val = Math.round(val);
       }
       const lo = p.min ?? -1e6, hi = p.max ?? 1e6;
       this.setValue(p.key, Math.min(hi, Math.max(lo, val)));
-    }, millValBtnClass);
-    return panel('', fieldCellClass, [micro, btn]);
+    });
   }
 
   private choiceRow(p: MillParam, value: number): HTMLElement {

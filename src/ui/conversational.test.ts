@@ -239,13 +239,18 @@ function enter(btn: HTMLElement, value: string) {
   return np;
 }
 
-/** The value button following a point-op parameter label in the setup panel. */
+/** The inline-labelled value button of a point-op parameter in the setup panel. */
 function pointBtn(label: string): HTMLButtonElement {
   const setup = $('manual-setup');
-  const lbl = Array.from(setup.children).find(e => e.textContent == label);
-  expect(lbl).toBeDefined();
-  return lbl!.nextElementSibling as HTMLButtonElement;
+  const btn = Array.from(setup.querySelectorAll('button')).find(b => b.querySelector('.numFieldInlineLabel')?.textContent == label);
+  expect(btn).toBeDefined();
+  return btn!;
 }
+
+/** The value shown on an inline-labelled button (without its label). */
+const val = (btn: HTMLElement) => btn.querySelector('.numFieldInlineValue')!.textContent;
+/** The label shown on an inline-labelled button. */
+const lbl = (btn: HTMLElement) => btn.querySelector('.numFieldInlineLabel')!.textContent;
 
 /** The point circles drawn in the last frame (arc calls with a non-guide radius). */
 function drawnPoints() {
@@ -325,8 +330,8 @@ describe('Manual page: MDI mode and persistence', () => {
     localStorage.setItem('touchnc.manual', JSON.stringify({op: 'grid', values: {grid: {nx: 2, ny: 2}}, clearance: 7}));
     build();
     expect($('manual-setup').style.display).toBe('');
-    expect(pointBtn('Count X').textContent).toBe('2');
-    expect(pointBtn('Clearance Z').textContent).toBe('7.00');
+    expect(val(pointBtn('Count X'))).toBe('2');
+    expect(val(pointBtn('Clearance Z'))).toBe('7.00');
     expect(drawnPoints().length).toBe(4);
   });
 
@@ -363,11 +368,11 @@ describe('Manual page: point ops (Circle, Grid)', () => {
     build();
     $('manual-op-circle').click();
 
-    expect(pointBtn('Centre X').textContent).toBe('0.00');
-    expect(pointBtn('Diameter').textContent).toBe('50.00');
-    expect(pointBtn('Holes').textContent).toBe('6');
-    expect(pointBtn('Start angle').textContent).toBe('90\u00b0');
-    expect(pointBtn('Clearance Z').textContent).toBe('5.00');
+    expect(val(pointBtn('Centre X'))).toBe('0.00');
+    expect(val(pointBtn('Diameter'))).toBe('50.00');
+    expect(val(pointBtn('Holes'))).toBe('6');
+    expect(val(pointBtn('Start angle'))).toBe('90\u00b0');
+    expect(val(pointBtn('Clearance Z'))).toBe('5.00');
     expect($('manual-go').disabled).toBe(false);
 
     const arcs = drawnPoints();
@@ -383,15 +388,15 @@ describe('Manual page: point ops (Circle, Grid)', () => {
 
     const np = enter(pointBtn('Holes'), '4.6');
     expect(np.type).toBe(M.numpad.NumpadType.INTEGER);
-    expect(pointBtn('Holes').textContent).toBe('5');
+    expect(val(pointBtn('Holes'))).toBe('5');
     expect(stored().values.circle.count).toBe(5);
 
     enter(pointBtn('Holes'), '1000');
-    expect(pointBtn('Holes').textContent).toBe('360');
+    expect(val(pointBtn('Holes'))).toBe('360');
 
     const dia = enter(pointBtn('Diameter'), '-5');
     expect(dia.type).toBe(M.numpad.NumpadType.FLOAT);
-    expect(pointBtn('Diameter').textContent).toBe('0.00');
+    expect(val(pointBtn('Diameter'))).toBe('0.00');
 
     // getter shows the current raw value
     pointBtn('Span').click();
@@ -399,10 +404,10 @@ describe('Manual page: point ops (Circle, Grid)', () => {
 
     // non-numeric input is ignored
     enter(pointBtn('Centre X'), 'abc');
-    expect(pointBtn('Centre X').textContent).toBe('0.00');
+    expect(val(pointBtn('Centre X'))).toBe('0.00');
 
     enter(pointBtn('Clearance Z'), '12.5');
-    expect(pointBtn('Clearance Z').textContent).toBe('12.50');
+    expect(val(pointBtn('Clearance Z'))).toBe('12.50');
     expect(stored().clearance).toBe(12.5);
     pointBtn('Clearance Z').click();
     expect(M.numpad.Numpad.last.get()).toBe('12.5');
@@ -412,10 +417,10 @@ describe('Manual page: point ops (Circle, Grid)', () => {
     setInch(true);
     build();
     $('manual-op-grid').click();
-    expect(pointBtn('Spacing X').textContent).toBe('20.000');
-    expect(pointBtn('Clearance Z').textContent).toBe('5.000');
+    expect(val(pointBtn('Spacing X'))).toBe('20.000');
+    expect(val(pointBtn('Clearance Z'))).toBe('5.000');
     setInch(false);
-    expect(pointBtn('Spacing X').textContent).toBe('20.00');
+    expect(val(pointBtn('Spacing X'))).toBe('20.00');
   });
 
   test('Next lifts to clearance, moves to the target and advances to the next undone point', async () => {
@@ -536,11 +541,11 @@ describe('Manual page: point ops (Circle, Grid)', () => {
   test('units and tools changes refresh the point setup', () => {
     build();
     $('manual-op-circle').click();
-    expect(pointBtn('Diameter').textContent).toBe('50.00');
+    expect(val(pointBtn('Diameter'))).toBe('50.00');
     setInch(true);  // unit channel -> onUnitsOrToolsChanged -> changedPoint
-    expect(pointBtn('Diameter').textContent).toBe('50.000');
+    expect(val(pointBtn('Diameter'))).toBe('50.000');
     M.tools.processTools('[TOOLS:2,3mm drill,0]');  // toolTableChannel
-    expect(pointBtn('Diameter').textContent).toBe('50.000');
+    expect(val(pointBtn('Diameter'))).toBe('50.000');
   });
 
   test('a single-point grid falls back to the default point radius', () => {
@@ -567,8 +572,8 @@ describe('Manual page: milling ops', () => {
 
     expect($('conv-choice-origin-0').textContent).toBe('Corner');
     expect($('conv-choice-origin-1').textContent).toBe('Center');
-    expect($('conv-param-x').textContent).toBe('0.00');
-    expect($('conv-param-width').textContent).toBe('60.00');
+    expect(val($('conv-param-x'))).toBe('0.00');
+    expect(val($('conv-param-width'))).toBe('60.00');
     expect($('conv-here')).not.toBeNull();
     const summary = $('conv-cut-summary').textContent!;
     expect(summary).toContain('\u00d86.35 mm');
@@ -604,7 +609,7 @@ describe('Manual page: milling ops', () => {
     $('conv-here').click();
     expect(stored().millValues.face.x).toBe(12.346);
     expect(stored().millValues.face.y).toBe(-7.5);
-    expect($('conv-param-x').textContent).toBe('12.35');
+    expect(val($('conv-param-x'))).toBe('12.35');
 
     enter($('conv-param-width'), '5000');
     expect(stored().millValues.face.width).toBe(2000);
@@ -622,10 +627,10 @@ describe('Manual page: milling ops', () => {
     expect(stored().millSubTab).toBe('cutting');
     expect($('conv-param-cx')).toBeNull();
 
-    expect($('conv-param-feed').textContent).toBe('800');
-    expect($('conv-param-stepover').textContent).toBe('45%');
-    expect($('conv-param-rampAngle').textContent).toBe('3\u00b0');
-    expect($('conv-param-rpm').textContent).toBe('12000');
+    expect(val($('conv-param-feed'))).toBe('800');
+    expect(val($('conv-param-stepover'))).toBe('45%');
+    expect(val($('conv-param-rampAngle'))).toBe('3\u00b0');
+    expect(val($('conv-param-rpm'))).toBe('12000');
     expect($('conv-choice-cutDir-0').textContent).toBe('Climb');
     // no tool info -> plain Tool Ø cell, no "Use T" button
     expect($('conv-from-tool')).toBeNull();
@@ -656,7 +661,7 @@ describe('Manual page: milling ops', () => {
     setInch(true);
     build();
     $('manual-op-rect-pocket').click();
-    expect($('conv-param-width').textContent).toBe((50 / 25.4).toFixed(3));
+    expect(val($('conv-param-width'))).toBe((50 / 25.4).toFixed(3));
     $('conv-param-width').click();
     expect(M.numpad.Numpad.last.get()).toBe('' + Number((50 / 25.4).toFixed(3)));
     enter($('conv-param-width'), '2');
@@ -667,14 +672,14 @@ describe('Manual page: milling ops', () => {
     expect($('conv-cut-summary').textContent).toContain('Climb');
 
     $('conv-tab-cut').click();
-    expect($('conv-param-feed').textContent).toBe((800 / 25.4).toFixed(1));
+    expect(val($('conv-param-feed'))).toBe((800 / 25.4).toFixed(1));
     $('conv-param-feed').click();
     expect(M.numpad.Numpad.last.get()).toBe('' + Number((800 / 25.4).toFixed(1)));
     enter($('conv-param-feed'), '10');
     expect(stored().millValues['rect-pocket'].feed).toBeCloseTo(254);
     // labels have unit suffixes
     expect($('conv-fields').textContent).toContain('Feed (ipm)');
-    expect($('conv-fields').textContent).toContain('Tool \u00d8 (in)');
+    expect(lbl($('conv-param-toolDia'))).toBe('Tool \u00d8');  // lengths are in the nav bar's units
 
     const r = preview3d().renderProgram;
     const subtitle = r.mock.calls[r.mock.calls.length - 1][1];
@@ -693,7 +698,7 @@ describe('Manual page: milling ops', () => {
     expect(r.mock.calls[r.mock.calls.length - 1][1]).toBe('40.00 \u00d7 10.00 \u00d7 5.00 mm');
     enter($('conv-param-angle'), '30');
     expect(r.mock.calls[r.mock.calls.length - 1][1]).toBe('40.00 \u00d7 10.00 \u00d7 5.00 mm @ 30\u00b0');
-    expect($('conv-param-angle').textContent).toBe('30\u00b0');
+    expect(val($('conv-param-angle'))).toBe('30\u00b0');
   });
 
   test('active tool diameter: adopted on first visit and offered as "Use T<n>"', () => {
@@ -707,7 +712,7 @@ describe('Manual page: milling ops', () => {
 
     $('conv-tab-cut').click();
     const useBtn = $('conv-from-tool');
-    expect(useBtn.textContent).toBe('Use T2 (\u00d86.00)');
+    expect(val(useBtn)).toBe('Use T2 (\u00d86.00)');
     expect($('conv-fields').textContent).toContain('6mm flat end mill');
 
     enter($('conv-param-toolDia'), '3');
@@ -724,7 +729,7 @@ describe('Manual page: milling ops', () => {
     // tool change rebuilds the setup (tool channel)
     M.tools.processTools('[TOOLS:3,1/4 end mill,0]');
     setInch(false, 3);
-    expect($('conv-from-tool').textContent).toBe('Use T3 (\u00d86.35)');
+    expect(val($('conv-from-tool'))).toBe('Use T3 (\u00d86.35)');
     expect($('conv-from-tool').title).toBe('Set Tool \u00d8 from 1/4 end mill');
   });
 

@@ -507,14 +507,14 @@
     stores both and `get_setups` reads `X0 Z0: Ø10.00 arc (face #3) · Y0: face #2`;
     `refs: [{axes: "Y", faceId: 1}]` returns `{ error }` and keeps them; `clearRefs: true` restores
     `centre, stock top`.
-- [R185] With references, [U63] tints the reference faces and edges magenta, marks the suggested
-  touch points as dots, and draws the triad ([R111]) at the solved origin; the agent reads the
+- [R185] With references, [U63] marks the suggested touch points as dots (the reference faces and
+  edges are not tinted) and draws the triad ([R111]) at the solved origin; the agent reads the
   probing steps with `get_setups` ([R184]). The setup dialog's Work origin section ([U69], [R192])
   has no origin-references block or per-axis reference editors; its XY and Z stock-box controls
   remain enabled, and choosing any XY or Z stock-box option clears `originRefs` and restores the
   stock-box origin.
-  - [E128] ([R185]): after [E127], [U63] tints faces `#3` and `#2` magenta with `5` suggested touch
-    points and draws the triad at model `(5, 0, 5)`, while `#cam-setup-dialog` shows no
+  - [E128] ([R185]): after [E127] (references on faces `#3` and `#2`), [U63] shows `5` suggested
+    touch points, no tinted faces, and draws the triad at model `(5, 0, 5)`, while `#cam-setup-dialog` shows no
     `#cam-origin-refs` block and keeps all XY/Z stock-box buttons enabled; clicking a stock-box XY
     or Z option clears `originRefs`, removes the 3D overlay and restores the stock-box origin.
 
