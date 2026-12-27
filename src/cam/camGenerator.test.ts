@@ -182,7 +182,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     expect(res.ok).toBe(true);
     expect(calls()).toEqual(['Setup 2']);
     expect(res.operations.map(o => o.name)).toEqual(['Op 2']);
-    expect(res.fileName).toBe('/Two_setups_Setup_2.nc');
+    expect(res.fileName).toBe('/rounded-cube_-_Setup_2.nc');
     expect(res.gcode.match(/\(STOCK /g)).toHaveLength(1);
     expect(res.gcode).toMatch(/^G0 G54 G17 G21 G40 G90 G94$/m);
     expect(res.gcode).toMatch(/^G90 G54$/m);  // after the tool change
@@ -205,7 +205,7 @@ describe('CAM contour G-code generator (camGenerator.ts)', () => {
     if (!single.ok) return;
     const one = await generateContourGCode(single.plan, roundedModel, roundedBytes);
     expect(one.ok).toBe(true);
-    expect(one.fileName).toBe('/One_setup.nc');
+    expect(one.fileName).toBe('/rounded-cube.nc');
   });
 
   test('[E285] [R116] first tool change emits no work-Z rapid before T1 M6; subsequent tool changes retract first', async () => {

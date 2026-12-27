@@ -32,16 +32,18 @@
 ## Behavior
 ### Loading, safety guards, running and overrides
 - [R40] On [U25] (Mill only), tapping [U26] opens the SD card file dialog ([R74]). Choosing a file
-  stores it in {loadedProgram}, updates [U27], and fetches `GET /SD<encodedPath>` ([C1]) when its
+  stores it in {loadedProgram}, updates [U27] (its readable name: no leading `/`, no `.nc`,
+  underscores as spaces, e.g. `/Body_-_Setup_1.nc` → `Body - Setup 1`; the tooltip has the path),
+  and fetches `GET /SD<encodedPath>` ([C1]) when its
   size is strictly under `1,000,000` bytes; files `>= 1,000,000` bytes display
-  `"<path> (too large to show)"`, clear the 3D view, and remain runnable by path. Stale fetches from
+  `"<name> (too large to show)"`, clear the 3D view, and remain runnable by path. Stale fetches from
   earlier selections are discarded via a monotonic load token.
   Timing: async HTTP fetch; UI updates when the latest fetch completes.
   Order: only the newest `loadToken` renders to [U30].
   Overlap: disabled while {RunningOrHeld}; newer file selection cancels display of older fetches.
   Failure: fetch errors log to {messagesLog} without crashing the viewer.
   - [E14] ([R40]): selecting `/big.nc` (1,200,000 bytes) → `#filename` shows
-    `/big.nc (too large to show)`, 3D preview clears, and `Run` still sends `$sd/run=/big.nc`.
+    `big (too large to show)`, 3D preview clears, and `Run` still sends `$sd/run=/big.nc`.
 - [R41] When [U25] is active and {machineState} is `Idle` with a {loadedProgram}, tapping [U15]
   (`Run`) checks [R360] first, then [R42], records the run start in the flight recorder ([R301]), queues `$#`
   (`GET_GCODE_PARAMS_CMD`) to snapshot active `G54` and `TLO`, and then sends `$sd/run=<path>`

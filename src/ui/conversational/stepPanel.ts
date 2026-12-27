@@ -4132,7 +4132,8 @@ export class StepPanel {
     const secs = outcome.seconds != undefined ? ` in ${outcome.seconds.toFixed(1)} s` : '';
     const skipNote = skippedCount > 0 ? ` (${skippedCount} skipped)` : '';
     const info = `Generated ${okCount} ${okCount == 1 ? 'op' : 'ops'}${plan.setups.length > 1 ? ` for ${setupName}` : ''}${skipNote}${secs}`;
-    this.planStatus = {kind: 'info', text: info};
+    // success goes to the messages log only; the setup header shows no status banner
+    this.planStatus = undefined;
     messages.info(`CAM: ${info} \u2192 ${outcome.fileName}`);
     const startStock = start && !start.plain ? start.stockBox : undefined;
     if (offline || isOffline()) {

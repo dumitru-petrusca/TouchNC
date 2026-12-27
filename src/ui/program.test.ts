@@ -339,7 +339,7 @@ describe('loading and running programs', () => {
     ctx.program.loadGeneratedGCode('/gen/pocket.nc', 'G0 X1\n');
 
     expect(globalThis.fetch).not.toHaveBeenCalled();
-    expect(document.getElementById('filename')!.innerHTML).toBe('/gen/pocket.nc');
+    expect(document.getElementById('filename')!.innerHTML).toBe('gen/pocket');
     expect(ctx.display.setGcodeFile).toHaveBeenCalledTimes(1);
     const file = ctx.display.setGcodeFile.mock.calls[0][0];
     expect(file.path).toBe('/gen/pocket.nc');
@@ -361,7 +361,7 @@ describe('loading and running programs', () => {
     ctx.program.runLoadedProgram();
     expect(ctx.sendCommandAndGetStatus).not.toHaveBeenCalled();
     ctx.program.loadGeneratedGCode('job.nc', 'G1 X1 F100\n');
-    expect(document.getElementById('filename')!.innerHTML).toBe('job.nc');
+    expect(document.getElementById('filename')!.innerHTML).toBe('job');
     ctx.program.runLoadedProgram();
     expect(ctx.sendCommandAndGetStatus).toHaveBeenCalledWith('$sd/run=job.nc');
   });
@@ -381,7 +381,7 @@ describe('loading and running programs', () => {
     ctx.program.loadGCodeFile(new FSFile('my job.nc', '/dir/my job.nc', 100, false));
 
     expect(globalThis.fetch).toHaveBeenCalledWith('/SD/dir/my%20job.nc');
-    expect(document.getElementById('filename')!.innerHTML).toBe('/dir/my job.nc');
+    expect(document.getElementById('filename')!.innerHTML).toBe('dir/my job');
     expect(runButton().disabled).toBe(true);  // not loaded yet
     expect(ctx.display.setGcodeFile).not.toHaveBeenCalled();
 
@@ -401,7 +401,7 @@ describe('loading and running programs', () => {
     setState('Idle');
     ctx.program.loadGCodeFile(new FSFile('big.nc', '/big.nc', 2_000_000, false));
     expect(globalThis.fetch).not.toHaveBeenCalled();
-    expect(document.getElementById('filename')!.innerHTML).toBe('/big.nc (too large to show)');
+    expect(document.getElementById('filename')!.innerHTML).toBe('big (too large to show)');
     expect(ctx.display.clear).toHaveBeenCalled();
     expect(ctx.display.setGcodeFile).not.toHaveBeenCalled();
     expect(runButton().disabled).toBe(false);
@@ -418,7 +418,7 @@ describe('loading and running programs', () => {
     ctx.program.loadGCodeFile(new FSFile('a.nc', '/a.nc', 10, false));
     await flush();
 
-    expect(document.getElementById('filename')!.innerHTML).toBe('/a.nc (failed to load)');
+    expect(document.getElementById('filename')!.innerHTML).toBe('a (failed to load)');
     expect(ctx.display.clear).toHaveBeenCalled();
     expect(runButton().disabled).toBe(true);  // the old program is gone too
     expect(ctx.AlertDialog).toHaveBeenCalledWith('Failed to load file', '/a.nc: Error: HTTP 404 Not Found');
@@ -444,7 +444,7 @@ describe('loading and running programs', () => {
     setState('Idle');
     ctx.program.loadGCodeFile(new FSFile('a.nc', '/a.nc', 10, false));
     ctx.program.loadGCodeFile(new FSFile('b.nc', '/b.nc', 10, false));
-    expect(document.getElementById('filename')!.innerHTML).toBe('/b.nc');
+    expect(document.getElementById('filename')!.innerHTML).toBe('b');
 
     first.resolve({ok: true, text: async () => 'G0 X1 (a)\n'});
     await flush();
@@ -468,7 +468,7 @@ describe('loading and running programs', () => {
     first.reject(new Error('timeout'));
     await flush();
     expect(ctx.AlertDialog).not.toHaveBeenCalled();
-    expect(document.getElementById('filename')!.innerHTML).toBe('/gen.nc');
+    expect(document.getElementById('filename')!.innerHTML).toBe('gen');
     expect(runButton().disabled).toBe(false);
   });
 });
@@ -829,22 +829,24 @@ describe('tool path panel', () => {
     expect(open.title).toBe('Open GCode File');
   });
 
-  test('the file name element shows loaded files', () => {
+  test('[R40] the file name element shows loaded files by readable name, path in the tooltip', () => {
+    expect(ctx.program.programDisplayName('/Body_-_Setup_1.nc')).toBe('Body - Setup 1');
     globalThis.fetch = jest.fn(() => new Promise(() => {})) as any;
     document.body.innerHTML = '<button id="btn-start"></button>';
     const p = ctx.program.toolPathPanel();
     const name = p.querySelector('#filename') as HTMLElement;
     // not attached to the document: only the element reference can show it
     ctx.program.loadGeneratedGCode('/gen/a.nc', 'G0 X1\n');
-    expect(name.textContent).toBe('/gen/a.nc');
+    expect(name.textContent).toBe('gen/a');
+    expect(name.title).toBe('/gen/a.nc');
     ctx.program.loadGCodeFile(new FSFile('b.nc', '/b.nc', 10, false));
-    expect(name.textContent).toBe('/b.nc');
+    expect(name.textContent).toBe('b');
   });
 
   test('a panel created after a file was loaded shows its name', () => {
     ctx.program.loadGeneratedGCode('/gen/a.nc', 'G0 X1\n');
     const p = ctx.program.toolPathPanel();
-    expect((p.querySelector('#filename') as HTMLElement).textContent).toBe('/gen/a.nc');
+    expect((p.querySelector('#filename') as HTMLElement).textContent).toBe('gen/a');
   });
 
   test('Open lists the SD card and loads the chosen file', () => {
@@ -858,7 +860,7 @@ describe('tool path panel', () => {
     expect(type).toBe(FSType.SDCard);
     onSelect(new FSFile('c.nc', '/c.nc', 10, false));
     expect(globalThis.fetch).toHaveBeenCalledWith('/SD/c.nc');
-    expect((p.querySelector('#filename') as HTMLElement).textContent).toBe('/c.nc');
+    expect((p.querySelector('#filename') as HTMLElement).textContent).toBe('c');
   });
 
   test('Open is locked and disabled while a program runs', () => {

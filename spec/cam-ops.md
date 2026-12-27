@@ -72,8 +72,10 @@
   browser and in Electron alike) that generates ONE program for that setup (the active setup,
   [R109], [R193]): only that setup's supported operations and tools, in `G54`. With more than one
   setup its title names the target (`Post G-code for Setup 2 and open in Program`) and the file name
-  gets the setup name as suffix (`/<plan>_<setup>.nc`, e.g. `/Body_Setup_2.nc`; one setup keeps
-  `/<plan>.nc`). It is disabled when the active setup has no supported operation (title
+  gets the setup name as suffix (`/<part>_-_<setup>.nc`, e.g. `/Body_-_Setup_2.nc`, shown as
+  `Body - Setup 2`, [R40]; one setup keeps `/<part>.nc`), where `<part>` is the STEP file name
+  without its extension (the plan name only when there is none). A successful `Post` shows no status banner
+  in the setup header; only the messages log records `CAM: Generated <n> ops … → <file>`. It is disabled when the active setup has no supported operation (title
   `<setup> has no supported operations to generate; select another setup`, or the add-an-operation
   hint when the plan has none). Operations of several setups are never concatenated into one
   program: each setup is a separate complete program with its own safe start and end, so the
@@ -108,9 +110,9 @@
     `G43 H`), switches to `Program`, and displays the toolpath and simulated stock.
   - [E120] ([R116]): plan `Body` with `Setup 1` and `Setup 2` and operations in both: with
     `Setup 2` active, `Generate G-code` sends only Setup 2's operations and tools, loads
-    `/Body_Setup_2.nc` starting `G0 G54 …` (as does Setup 1's program) and ending `M5` / `M30`;
+    `/Body_-_Setup_2.nc` starting `G0 G54 …` (as does Setup 1's program) and ending `M5` / `M30`;
     generating both setups' operations in one request is refused (no concatenated program); a
-    single-setup plan keeps `/<plan>.nc`.
+    single-setup plan keeps `/<part>.nc`.
   - [E219] ([R116], [R198], [R54]): posting Setup 2 with an in-process starting solid passes Setup
     2's starting {StockBox} (with `startMesh`, `startTop`, `startBottom`) into `Program` so both
     static stock simulation and `SimPlayer` start from the solid left by Setup 1; opening a regular

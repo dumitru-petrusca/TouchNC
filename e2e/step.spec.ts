@@ -386,7 +386,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     // Post generates using the matched global slot (T4) without overwriting T1–T3 ([R116], [R139])
     await sim.clearCommands();
     await ui.locator('#cam-plan-generate').click();
-    await expect(ui.locator('#filename')).toContainText('/Cube_Contour.nc', {timeout: 20_000});
+    await expect(ui.locator('#filename')).toHaveAttribute('title', '/rounded-cube.nc', {timeout: 20_000});
     expect((await sim.commands()).filter(c => /^\$T\d+=/.test(c))).toEqual([]);
 
     // Pressing Run uploads the in-memory generated G-code to SD before sending $sd/run= (no error:66)
@@ -401,7 +401,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
       await anyway.click();
     }
     await sim.waitFor(async () => {
-      expect(await sim.commands()).toContain('$sd/run=/Cube_Contour.nc');
+      expect(await sim.commands()).toContain('$sd/run=/rounded-cube.nc');
     }, 10_000);
     await expect(ui.locator('#messages-drawer-log')).not.toContainText('error:66');
   });

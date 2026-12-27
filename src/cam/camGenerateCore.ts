@@ -577,14 +577,15 @@ export function buildContourRequests(
 }
 
 /**
- * File name of a generated program ([R116]): the plan (or STEP) name, suffixed with the setup name
- * when the plan has more than one setup (e.g. `/Body_Setup_2.nc`).
+ * File name of a generated program ([R116]): the STEP file name (else the plan name), then `_-_` and
+ * the setup name when the plan has more than one setup (e.g. `/Body_-_Setup_2.nc`, shown as
+ * `Body - Setup 2`, [R40]).
  */
 export function generatedFileName(plan: MachiningPlan, model: StepModel, setupName?: string): string {
   const clean = (s: string) => s.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
-  const base = clean(plan.name || model.fileName.replace(/\.(step|stp)$/i, '') || 'cam-plan').slice(0, 48) || 'cam-plan';
+  const base = clean(model.fileName.replace(/\.(step|stp)$/i, '') || plan.name || 'cam-plan').slice(0, 48) || 'cam-plan';
   const suffix = setupName != undefined && plan.setups.length > 1 ? clean(setupName).slice(0, 32) : '';
-  return suffix ? `/${base}_${suffix}.nc` : `/${base}.nc`;
+  return suffix ? `/${base}_-_${suffix}.nc` : `/${base}.nc`;
 }
 
 /** The plan restricted to one setup's operations: the scope of one generated program ([R116]). */

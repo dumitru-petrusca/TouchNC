@@ -22,7 +22,7 @@ async function openProgram(page: Page, name: string) {
   await page.locator('#open-gcode-file').click();
   await page.locator('.fsFileName', {hasText: name}).click();
   await expect(page.locator('#fs-dialog')).toBeHidden();
-  await expect(page.locator('#filename')).toContainText(name);
+  await expect(page.locator('#filename')).toHaveAttribute('title', `/${name}`);
   await expect(page.locator('#btn-start')).toBeEnabled();
 }
 

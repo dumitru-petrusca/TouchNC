@@ -35,10 +35,19 @@ let fileNameEl: HTMLElement | undefined = undefined;
 /** The run buttons: one in each tab's nav bar. */
 const runButtons: HTMLButtonElement[] = [];
 
-/** Shows the loaded program's file name (or what went wrong with it) in the tool path panel. */
-function setFileName(text: string) {
+/**
+ * The readable name of a program path ([R40]): no leading `/`, no `.nc` extension, underscores as
+ * spaces (`/Body_-_Setup_1.nc` → `Body - Setup 1`).
+ */
+export function programDisplayName(path: string): string {
+  return path.replace(/^\/+/, '').replace(/\.nc$/i, '').replace(/_/g, ' ');
+}
+
+/** Shows the loaded program's readable name (plus what went wrong with it) in the tool path panel; the tooltip has the path. */
+function setFileName(path: string, note = '') {
   if (fileNameEl) {
-    fileNameEl.textContent = text;
+    fileNameEl.textContent = programDisplayName(path) + note;
+    fileNameEl.title = path;
   }
 }
 
@@ -95,7 +104,7 @@ export const loadGCodeFile = (file: FSFile) => {
           return;
         }
         gCodeFile = undefined;
-        setFileName(`${file.path} (failed to load)`);
+        setFileName(file.path, ' (failed to load)');
         display.clear();
         updateRunButtons();
         new AlertDialog('Failed to load file', `${file.path}: ${reason}`);
@@ -112,7 +121,7 @@ const showGCode = (startStock?: StockBox) => {
     }
     display.showToolPath(wposToXYZ(currentState));
   } else {
-    setFileName(gCodeFile!.path + " (too large to show)");
+    setFileName(gCodeFile!.path, ' (too large to show)');
     display.clear();
   }
   updateRunButtons();
@@ -321,7 +330,8 @@ const runGCode = () => {
 };
 
 export function toolPathPanel() {
-  fileNameEl = label('filename', gCodeFile?.path ?? "", fileNameClass);
+  fileNameEl = label('filename', gCodeFile ? programDisplayName(gCodeFile.path) : "", fileNameClass);
+  if (gCodeFile) fileNameEl.title = gCodeFile.path;
   const open = button('open-gcode-file', svgIcon(Icon.file, "1.1em", "1.1em"), 'Open GCode File',
       () => new FSDialog(FSType.SDCard, (file) => loadGCodeFile(file)), "", floatingButtonClass);
   const running = new LastShown<boolean>();

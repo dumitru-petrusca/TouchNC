@@ -6,8 +6,8 @@ test.describe('conversational milling', () => {
     await expect(ui.locator('#manual-preview')).toContainText('60.00 × 40.00 × 1.00 mm');
     await ui.locator('#conv-program').click();
 
-    await expect(ui.locator('#filename')).toContainText('.nc');
-    const file = (await ui.locator('#filename').innerText()).trim().replace(/^\//, '');
+    await expect(ui.locator('#filename')).toHaveAttribute('title', /\.nc$/);
+    const file = (await ui.locator('#filename').getAttribute('title'))!.trim().replace(/^\//, '');
     expect(sim.fileExists('sd', file)).toBe(true);
     await expect(ui.locator('#btn-start')).toBeEnabled();
   });

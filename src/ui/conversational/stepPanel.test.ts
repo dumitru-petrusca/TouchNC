@@ -1457,7 +1457,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       const sentCmds = (sendCommandAndGetStatus as jest.Mock).mock.calls.map(c => c[0]);
       expect(sentCmds.filter(c => /^\$T\d+=/.test(c))).toEqual([]);
       expect(selectTabMock).toHaveBeenCalledWith(TAB_PROGRAM);
-      expect(loadGeneratedGCode).toHaveBeenCalledWith('/Contour_demo.nc', expect.stringContaining('(STOCK L=14.000'), true);
+      expect(loadGeneratedGCode).toHaveBeenCalledWith('/rounded-cube.nc', expect.stringContaining('(STOCK L=14.000'), true);
 
       // Error case stays on CAM and shows inline error
       selectTabMock.mockClear();
@@ -1531,7 +1531,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
         cutDirection: 'climb',
       });
       expect(selectTabMock).toHaveBeenCalledWith(TAB_PROGRAM);
-      expect(loadGeneratedGCode).toHaveBeenCalledWith('/Pocket_demo.nc', expect.stringContaining('(STOCK L=10.000'), true);
+      expect(loadGeneratedGCode).toHaveBeenCalledWith('/rounded-cube.nc', expect.stringContaining('(STOCK L=10.000'), true);
     } finally {
       globalThis.fetch = origFetch;
       mockEngine.generate = undefined;
@@ -1610,8 +1610,10 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       expect(req.operations.map((o: any) => o.name)).toEqual(['Flip pocket']);
       expect(req.tools.map((t: any) => t.number)).toEqual([2]);
       expect(selectTabMock).toHaveBeenCalledWith(TAB_PROGRAM);
-      expect(loadGeneratedGCode).toHaveBeenCalledWith('/Body_Setup_2.nc', expect.stringContaining('G0 G54'), true);
-      expect(document.getElementById('cam-plan-status')!.textContent).toContain('for Setup 2');
+      expect(loadGeneratedGCode).toHaveBeenCalledWith('/rounded-cube_-_Setup_2.nc', expect.stringContaining('G0 G54'), true);
+      // success shows no status banner; the messages log names the setup
+      expect(document.getElementById('cam-plan-status')).toBeNull();
+      expect(messages.entries.some(e => e.text.includes('for Setup 2'))).toBe(true);
 
       // Setup 1 tab -> its own program and file
       (document.getElementById('cam-tab-setup-1') as HTMLButtonElement).click();
@@ -2698,7 +2700,7 @@ describe('CAM tab while FluidNC is offline ([R224], [R225])', () => {
 
       expect(selectTabMock).toHaveBeenCalledWith(TAB_PROGRAM);
       expect(loadGeneratedGCode).toHaveBeenCalledWith(
-          '/Body_Setup_2.nc', expect.stringContaining('G0 G54'), true, startStockBox);
+          '/rounded-cube_-_Setup_2.nc', expect.stringContaining('G0 G54'), true, startStockBox);
     } finally {
       startSpy.mockRestore();
       globalThis.fetch = origFetch;
