@@ -613,6 +613,8 @@ export function fixturesButton(onOpen: () => void = () => openFixturesDialog()):
     glyph.setAttribute('class', old.getAttribute('class') ?? '');
     glyph.setAttribute('width', '1.3em');
     glyph.setAttribute('height', '1.3em');
+    // the vise drawing spans y 7–21: centre the viewBox on it so it lines up with the label
+    glyph.setAttribute('viewBox', '0 2 24 24');
     old.replaceWith(glyph);
   }
   const update = () => {
