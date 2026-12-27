@@ -656,7 +656,7 @@ test.describe('CAM tab (STEP 3D viewer & AI assistant)', () => {
     // Reload app (simulated restart) and switch to CAM -> restores model, tube stock, and Plan (1)
     await reloadUI(ui);
     await ui.locator('#CAM').click();
-    await expect(ui.locator('#step-title')).toHaveText('rounded-cube.step', {timeout: 20_000});
+    await expect(ui.locator('#step-title')).toHaveText('rounded-cube', {timeout: 20_000});
     await expect(ui.locator('#cam-plan-pane .camPlanOp')).toHaveCount(1);
     await expect(ui.locator('#cam-plan-pane')).toContainText('Saved contour');
     await ui.locator('#step-stock').click();

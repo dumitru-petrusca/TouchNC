@@ -270,7 +270,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     expect(JSON.parse(localStorage.getItem('touchnc.manual')!).op).toBe('mdi');
   });
 
-  test('[E35] [E37] [R96] [R97] [R98] [R99] loads local STEP file, inspects face, switches G21/G20 units, and clears', async () => {
+  test('[R376] [E35] [E37] [R96] [R97] [R98] [R99] loads local STEP file, inspects face, switches G21/G20 units, and clears', async () => {
     const parseSpy = jest.fn(async () => cubeOcctResult);
     setStepParserForTests(parseSpy);
 
@@ -286,7 +286,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
     await flush();
 
     expect(parseSpy).toHaveBeenCalledTimes(1);
-    expect(document.getElementById('step-title')!.textContent).toBe('Cube 10x10.stp');
+    expect(document.getElementById('step-title')!.textContent).toBe('Cube 10x10');  // [R376] no .stp
     expect(document.getElementById('step-meta')).toBeNull();
     expect(document.getElementById('step-info')!.textContent).toContain('10.00 \u00d7 10.00 \u00d7 10.00 mm');
     expect(document.getElementById('step-info')!.textContent).toContain('1 part \u00b7 6 faces');
@@ -1735,7 +1735,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       document.body.innerHTML = '';
       mountCam();
       for (let i = 0; i < 5; i++) await flush();
-      expect(document.getElementById('step-title')!.textContent).toBe('rounded-cube.step');
+      expect(document.getElementById('step-title')!.textContent).toBe('rounded-cube');
       expect(opCards()).toHaveLength(1);
       expect(document.getElementById('cam-plan-pane')!.textContent).toContain('Outer cut');
       expect(openStockDialog().textContent).toContain('OD \u00d814.14 / ID \u00d87.07');
@@ -1764,7 +1764,7 @@ describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
       document.body.innerHTML = '';
       mountCam();
       for (let i = 0; i < 5; i++) await flush();
-      expect(document.getElementById('step-title')!.textContent).toBe('rounded-cube.step');
+      expect(document.getElementById('step-title')!.textContent).toBe('rounded-cube');
       expect(opCards()).toHaveLength(0);
 
       // 4. Tapping Clear empties the session (restart opens empty), and opening a plain file starts at Plan (0)
@@ -2741,7 +2741,7 @@ describe('CAM tab UI edge cases (stepPanel.ts)', () => {
     Object.defineProperty(goodDrop, 'dataTransfer', {value: {files: [goodFile]}});
     preview.dispatchEvent(goodDrop);
     for (let i = 0; i < 4; i++) await flush();
-    expect(document.getElementById('step-title')!.textContent).toBe('rounded-cube.step');
+    expect(document.getElementById('step-title')!.textContent).toBe('rounded-cube');
 
     // Toolbar edges toggle
     const edgesBtn = document.getElementById('step-toggle-edges') as HTMLButtonElement;

@@ -1494,6 +1494,8 @@ defaults); a failed write warns with [M78] and stays pending.
     stored area is `999 mm²` opens unedited, lists `Face #3 · Move +0.50 mm · not applied`, logs
     `plate-hole-boss.step: 1 model edit not applied: face #3 is not the face the edit was made on`
     and keeps Generate disabled until the edit is removed.
+- [R376] The viewport title (`#step-title`) shows the STEP file name without its `.step`/`.stp`
+  extension (case-insensitive): `Body.STEP` → `Body`.
 - [R254] With edits, the viewport title shows a badge `<n> edits` (`#step-edits-badge`, `1 edit`)
   after the file name, and the `Inspect` model card lists them under `Edits` (`#step-edits`), one
   row per edit in list order: `Face #<n> · Move +0.50 mm`, `Face #<n> · Ø6.60 mm (was Ø6.00)` or

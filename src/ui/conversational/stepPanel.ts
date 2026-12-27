@@ -2291,7 +2291,8 @@ export class StepPanel {
     const faceLabel = `${m.faces.length} ${m.faces.length == 1 ? 'face' : 'faces'}`;
     const edgeLabel = `${m.edges.length} ${m.edges.length == 1 ? 'edge' : 'edges'}`;
 
-    this.titleEl.replaceChildren(document.createTextNode(m.fileName));
+    // the file name without its .step/.stp extension ([R376])
+    this.titleEl.replaceChildren(document.createTextNode(m.fileName.replace(/\.(step|stp)$/i, '')));
     if (this.edits.length) {
       // the model has edits ([R254])
       this.titleEl.append(panel('step-edits-badge', editsBadgeClass, editCountLabel(this.edits.length)));
