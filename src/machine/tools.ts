@@ -10,7 +10,7 @@ import type {ToolSnapshot} from './toolDraft';
 import {connectionChannel, modalChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
 import {range} from '../common/common';
 import {messages} from '../messages/messages';
-import {diameterFromDescription, ResolvedToolHolder, setToolHolderFallback, standardToolType} from '../toolpath/gcodeModel';
+import {diameterFromDescription, ResolvedToolHolder, setToolHolderFallback, standardToolType, Tool, toolFromProps} from '../toolpath/gcodeModel';
 import {
   cloneHolder, DEFAULT_HOLDERS, HolderGrip, holderShankFit, holderTotalHeight, sanitizeHolder,
   seedHolderLibrary, ToolHolder,
@@ -897,6 +897,28 @@ export function resolveSlotHolder(n: number): ResolvedToolHolder | undefined {
 
 setToolHolderFallback(resolveSlotHolder);
 
+/**
+ * Cutter geometry of tool table slot `n` as a 3D-viewer `Tool` (holder and stickout resolve from the
+ * slot via [R260]), or undefined for an empty slot or one without a diameter ([R374]).
+ */
+export function slotTool(n: number): Tool | undefined {
+  if (!Number.isInteger(n) || n < 1 || n > TOOL_COUNT || isEmpty(n)) return undefined;
+  const p = effectiveToolParams(n);
+  if (!(p.diameterMm != undefined && p.diameterMm > 0)) return undefined;
+  const kind = p.type ? standardToolType(p.type) : undefined;
+  return toolFromProps({
+    diameter: p.diameterMm,
+    number: n,
+    kind,
+    description: tools[n].name,
+    angle: p.tipAngleDeg,
+    cornerRadius: p.cornerRadiusMm,
+    fluteLength: p.fluteLengthMm,
+    shankDiameter: p.shankDiameterMm,
+    taper: p.taperAngleDeg,
+  }, 'comment');
+}
+
 export function hasToolParams(p: ToolParams | undefined): boolean {
   if (!p) return false;
   return TOOL_PARAM_KEYS.some(k => p[k] != undefined);
@@ -1057,6 +1079,11 @@ function formatTrimmedLength(mm: number): string {
 }
 
 /** Compact structured property summary shown on the Tools page when a slot has parameters saved. */
+/** Label of slot `n` in the Tools list and tool picker: the structured summary, else the `$TT` name ([R60], [R302]). */
+export function toolSlotLabel(n: number): string {
+  return formatToolSummary(n) || (hasCustomName(n) ? tools[n].name : '');
+}
+
 export function formatToolSummary(n: number): string {
   const entry = tools[n];
   if (!entry || isEmpty(n) || !hasToolParams(entry)) return '';

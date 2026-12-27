@@ -133,9 +133,10 @@
     `fullscreen` and `clipboard-sanitized-write` (clipboard writes, [R301]) requests, denying other
     permission requests (clipboard reads included).
 - [C4] Local Python FluidNC simulator and proxy (`fluidnc-web-sim.py`, `sim/` package):
-  - Simulator mode emulates [C1] and [C2] (including `atc_tool_table` on `M6`: applying the
+  - Simulator mode emulates [C1] and [C2] (including `atc_tool_table` on `M6`: after earlier
+    buffered motion finishes, like FluidNC's `protocol_buffer_synchronize()`, applying the
     tool-table Z offset and, during a job, stopping the spindle, emitting an install prompt, and
-    pausing in `Hold`; and enforcing FluidNC's 256-byte line buffer / `Channel::maxLine = 255`,
+    pausing in `Hold`, while `$G` reports the block's `T` as soon as it is read; and enforcing FluidNC's 256-byte line buffer / `Channel::maxLine = 255`,
     failing lines ≥ 255 bytes with `error:14` `Startup line too long` in both SD jobs and MDI)
     backed by `test_files/<machine>/localfs` and `test_files/sd` (default ports `8080` HTTP / `8081`
     WS, optional `--test-api` endpoints `GET /__sim/state`, `GET|DELETE /__sim/commands`,

@@ -904,6 +904,20 @@ class Simulator(PhysicalInputs):
         for cid in modes:
             self.send([gc], cid)
 
+    def wait_for_tool_change_sync(self, text):
+        """GCode.cpp: an M6 block calls protocol_buffer_synchronize() before the tool change runs,
+        so earlier buffered motion finishes with the old tool's TLO. The parser has already set
+        selected_tool (reported by $G) from the block's T word. Returns True while it must wait."""
+        if self.current is None and not self.queue:
+            return False
+        code = re.sub(r'\([^)]*\)', '', text).split(';')[0].upper()
+        if not re.search(r'M\s*0*6(?![0-9.])', code):
+            return False
+        t = re.search(r'T\s*([0-9]+)', code)
+        if t:
+            self.tool = int(t.group(1))
+        return True
+
     def feed_job(self, out):
         job = self.job
         if job is None or self.hold or self.state == 'Alarm':
@@ -914,7 +928,10 @@ class Simulator(PhysicalInputs):
             if job.index >= len(job.lines):
                 job.done = True
                 break
-            job.pos, text, raw_len = job.lines[job.index]
+            pos, text, raw_len = job.lines[job.index]
+            if raw_len < MAX_LINE_LENGTH and self.wait_for_tool_change_sync(text):
+                break
+            job.pos = pos
             job.index += 1
             try:
                 if raw_len >= MAX_LINE_LENGTH:

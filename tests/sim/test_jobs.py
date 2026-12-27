@@ -109,6 +109,26 @@ class JobTest(SimTestCase):
         self.assertPos(self.sim.mpos, [10, 0, 25])
         self.assertEqual(self.sim.tool, 3)
 
+    def test_m6_waits_for_buffered_motion_before_tool_change(self):
+        # [C4] GCode.cpp protocol_buffer_synchronize(): the M6 TLO applies only after earlier moves
+        # finish; $G's T (selected_tool) already shows the new tool while they drain.
+        self.assertEqual(self.cmd('$T3=drill,90.0')[-1], 'ok')
+        with open(f'{self.files}/sd/sync.nc', 'w') as f:
+            f.write('G21 G90\nG1 X5 F600\nG0 Z25\nM5\nT3 M6\nG1 X10 F400\nM30\n')
+        self.ok('$SD/Run=/sync.nc')
+        self.sim.tick(0.01)
+        self.assertEqual(self.sim.tool, 3)
+        self.assertTrue(self.sim.current is not None or self.sim.queue)
+        self.assertAlmostEqual(self.sim.tlo, 0.0)
+        for _ in range(400):
+            self.sim.tick(0.05)
+            if self.sim.state == 'Hold':
+                break
+            self.assertAlmostEqual(self.sim.tlo, 0.0)
+        self.assertEqual(self.sim.state, 'Hold')
+        self.assertPos(self.sim.mpos, [5, 0, 25])
+        self.assertAlmostEqual(self.sim.tlo, 90.0)
+
     def test_m6_emulates_atc_tool_table_in_job_and_mdi(self):
         # [C4] atc_tool_table emulation: M6 applies tool-table Z offset and, during a job,
         # stops spindle, emits install prompt, and pauses in Hold; MDI M6 stays Idle.

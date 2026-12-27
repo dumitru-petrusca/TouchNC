@@ -16,7 +16,7 @@ import {sendCommandAndGetStatus} from '../http/http';
 import {ConnectionStatus, setConnectionStatus} from '../http/connection';
 import {processMachineState} from '../machine/machine';
 import {processModal} from '../machine/modal';
-import {clearTool, processTools, setCurrentToolOffset, setToolParams} from '../machine/tools';
+import {clearTool, processTools, setCurrentToolOffset, setToolParams, toolSlotLabel} from '../machine/tools';
 import {ToolPickerDialog} from './toolPickerDlg';
 
 (globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
@@ -37,6 +37,17 @@ describe('ToolPickerDialog ([U94], [R302])', () => {
 
   afterEach(() => {
     document.body.innerHTML = '';
+  });
+
+  test('[R302] [R60] rows use the Tools list label (structured summary over the $TT name)', async () => {
+    processTools('[TOOLS:1,6.35mm flat 2FL,0;3,6.5mm v 90deg 4FL,-7.135;15,--,0]');
+    await setToolParams(3, {type: 'CHAMFER', diameterMm: 6.5, tipAngleDeg: 90, flutes: 4});
+    await flush();
+    new ToolPickerDialog();
+    const row3 = document.getElementById('tool-picker-slot-3')!;
+    expect(row3.textContent).toContain(toolSlotLabel(3));
+    expect(toolSlotLabel(3)).toContain('Ø6.5');
+    expect(row3.textContent).not.toContain('6.5mm v 90deg 4FL');
   });
 
   test('[E288] [R302] [R59] lists defined tools with badges and offsets, loads selected tool with G43.1, and closes', async () => {

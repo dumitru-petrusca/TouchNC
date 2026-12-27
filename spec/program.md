@@ -13,7 +13,7 @@
 ### 3D viewer toolbar and stock settings
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U30] | 3D canvas container | `#toolpath` | [R40], [R52], [R53], [R54], [R156], [R281] |
+| [U30] | 3D canvas container | `#toolpath` | [R40], [R52], [R53], [R54], [R156], [R281], [R374] |
 | [U31] | Camera view buttons | `Top view` | [R52] |
 | [U32] | Fit drawing button | `Centre and fit the drawing` | [R52] |
 | [U33] | Layer visibility toggles | `Show toolpaths` | [R53] |
@@ -319,6 +319,13 @@
     radial slits, behind a lip of about Ø29.7; a `Weldon 1/2"` holder, or the ER32 profile given
     only as `HOLDER=` without a resolvable holder name, shows the plain closed nut face; collision
     still uses the Ø50 nut envelope.
+- [R374] Outside dry-run playback, the [U30] tool assembly shows the loaded tool `T<n>` ({modal}
+  `T`): the program's matching `(TOOL …)` tool when it has one, else slot `T<n>`'s cutter geometry,
+  holder and stickout from {tools} when the slot has a diameter, else the program's first tool
+  ([R261]). It redraws when the loaded tool or {tools} changes.
+  - [E399] ([R374]): a program using only `T3` and `T6`, with `T1` (`6.35mm flat 2FL`) loaded and
+    the machine `Idle` → the 3D view shows a Ø6.35 flat `T1`, not `T3`; loading `T3` → it shows the
+    program's `T3`.
 - [R281] [U30] draws the {GCodeModel}'s fixture ([R280]) as the CAM viewport draws it ([R191]), with
   the posted style and body sizes ([R282]): the Kurt-style vise (jaw plates with cap screws, jaw
   bodies, swooped cast-iron body with side windows, slotted base flange) and parallels, custom jaw

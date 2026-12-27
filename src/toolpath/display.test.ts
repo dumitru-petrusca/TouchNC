@@ -109,6 +109,7 @@ interface Loaded {
   machine: any
   modal: typeof import('../machine/modal')
   gcodeModel: typeof import('./gcodeModel')
+  tools: any
 }
 
 function load(): Loaded {
@@ -122,6 +123,7 @@ function load(): Loaded {
       machine: require('../machine/machine'),
       modal: require('../machine/modal'),
       gcodeModel: require('./gcodeModel'),
+      tools: require('../machine/tools'),
     };
   });
   return loaded;
@@ -679,6 +681,33 @@ describe('ToolPathDisplay public API', () => {
     ext.modal.currentModal.tool = 5;
     ext.bus.modalChannel.sendEvent(new ext.bus.ModalEvent(ext.modal.currentModal, prevExt));
     expect(ext.viewer.setToolPosition).toHaveBeenLastCalledWith(0, 0, 0, expect.objectContaining({number: 5}));
+  });
+
+  test('[E399] [R374] a loaded tool the program does not use shows from the tool table, not the first program tool', async () => {
+    const prog = [
+      '(TOOL T3 TYPE=V D=6.500 FL=4.000 SD=6.500 ANGLE=90.00)',
+      'T3 M6',
+      'G21 G90 G0 Z5',
+      'G1 Z-1 F110',
+      '(TOOL T6 TYPE=DRILL D=4.200 FL=43.000 SD=4.200 ANGLE=118.00)',
+      'T6 M6',
+      'G1 Z-5 F190',
+      'M30',
+    ].join('\n');
+    const l = load();
+    l.tools.tools[1].name = '6.35mm flat 2FL';
+    l.modal.currentModal.tool = 1;
+    l.display.setGcodeFile(file('job.nc', prog));
+    document.body.appendChild(l.display.element('preview'));
+    document.body.appendChild(l.display.toolbar());
+    await jest.advanceTimersByTimeAsync(20);
+    const viewer = mockViewers[mockViewers.length - 1];
+    expect(viewer.setToolPosition).toHaveBeenLastCalledWith(0, 0, 0, expect.objectContaining({number: 1, diameter: 6.35, shape: 'flat'}));
+
+    const prev = Object.assign(new l.modal.ModalType(), l.modal.currentModal);
+    l.modal.currentModal.tool = 3;
+    l.bus.modalChannel.sendEvent(new l.bus.ModalEvent(l.modal.currentModal, prev));
+    expect(viewer.setToolPosition).toHaveBeenLastCalledWith(0, 0, 0, expect.objectContaining({number: 3, diameter: 6.5, shape: 'v'}));
   });
 
   test('drawTool and redraw without a viewer do nothing', () => {

@@ -8,6 +8,7 @@ import {NumpadType} from '../ui/numpad';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
 import {Coordinate, GCodeFile, modalChannel, programModelChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
 import {buildModel, GCodeModel, Tool} from './gcodeModel';
+import {slotTool} from '../machine/tools';
 import {simulateStock} from './stockSim';
 import {resolveStock, SimIssue, STOCK_ORIGINS, StockBox, StockSettings, StockShape} from './stockBox';
 import {simulateGrid} from './heightGrid';
@@ -325,12 +326,18 @@ class ToolPathDisplay {
   }
 
   /**
-   * Tool to show on the 3D assembly: the loaded modal tool when the program defines it, else the
-   * program's first tool (attaching the modal tool number when the program has no numbered tool
-   * comments so `resolveToolHolder` can fall back to `{tools}` [R260], [R261]).
+   * Tool to show on the 3D assembly: the loaded modal tool from the program when it defines it, else
+   * that slot's geometry from `{tools}` ([R374]), else the program's first tool (attaching the modal
+   * tool number when the program has no numbered tool comments so `resolveToolHolder` can fall back
+   * to `{tools}` [R260], [R261]).
    */
   private activeTool(model?: GCodeModel): Tool {
     const modalTool = currentModal.tool > 0 ? currentModal.tool : undefined;
+    const programHasModal = modalTool != undefined && model?.tools.some(t => t.number == modalTool);
+    const loaded = modalTool != undefined && !programHasModal ? slotTool(modalTool) : undefined;
+    if (loaded) {
+      return loaded;
+    }
     if (!model?.tools.length) {
       return modalTool != undefined && this.lastTool.number != modalTool
           ? {...this.lastTool, number: modalTool}
@@ -357,6 +364,7 @@ class ToolPathDisplay {
   /** Refreshes the 3D tool assembly when `{tools}` (e.g. a holder or stickout) changes ([R261]). */
   onToolTableChanged() {
     if (this.model && !this.player.isActive) {
+      this.lastTool = this.activeTool(this.model);
       this.drawTool(wposToXYZ(currentState));
     }
   }

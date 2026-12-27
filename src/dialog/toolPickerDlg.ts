@@ -3,7 +3,7 @@ import {css, cssClass} from '../ui/commonStyles';
 import {DialogShell, dialogButton} from './dialogShell';
 import {
   checkToolOffsetConsistency, formatSignedOffset, isEmpty, isMeasured, isProbeTool,
-  loadTool, referenceToolNumber, TOOL_COUNT, toolDisplayName, tools, toolsReady, toolSyncBusy,
+  loadTool, referenceToolNumber, TOOL_COUNT, toolSlotLabel, tools, toolsReady, toolSyncBusy,
 } from '../machine/tools';
 import {currentModal, isInchMode} from '../machine/modal';
 import {currentState} from '../machine/machine';
@@ -96,7 +96,7 @@ export class ToolPickerDialog {
       btn.onclick = () => this.pick(n);
 
       const numEl = element('span', '', numClass, `T${n}`);
-      const desc = toolDisplayName(n);
+      const desc = toolSlotLabel(n);
       const nameEl = element('span', '', empty ? nameMutedClass : nameClass, desc || 'empty');
 
       const badges: HTMLElement[] = [];

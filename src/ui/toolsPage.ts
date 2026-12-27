@@ -19,10 +19,10 @@ import {preferences, PROBE_FEED, PROBE_MAX_TRAVEL, PROBE_OFFSET, PROBE_RETRACT, 
 import {probe} from '../machine/probe';
 import {
   checkToolOffsetConsistency, clearTool, CORNER_RADIUS_TYPES, effectiveToolParams, formatSignedOffset,
-  formatSpindleToTipLength, formatToolSummary, getToolHolder, getToolHolders, hasCustomName, hasProbeTool, isEmpty,
+  formatSpindleToTipLength, getToolHolder, getToolHolders, hasProbeTool, isEmpty,
   isMeasured, isProbeTool, loadTool, referenceToolNumber, setToolParams, setToolType, spindleToTipLengthMm,
   TAPER_ANGLE_TYPES, TIP_ANGLE_TYPES, TOOL_COUNT, TOOL_MATERIAL_OPTIONS, TOOL_TYPE_OPTIONS, ToolOffsetCheck,
-  ToolParams, tools, toolReferenceRequired, validateToolStickout,
+  ToolParams, tools, toolReferenceRequired, toolSlotLabel, validateToolStickout,
 } from '../machine/tools';
 import {messages} from '../messages/messages';
 import {openToolHolderDialog} from './toolHolderDialog';
@@ -148,7 +148,7 @@ class ToolsPage {
         warnPill.title = offsetMismatchTooltip(offsetCheck);
         tagNodes.push(warnPill);
       }
-      const summaryText = slotLabel(n);
+      const summaryText = toolSlotLabel(n);
       const row = document.createElement('div');
       row.className = rowClass.name;
       row.classList.toggle(unmeasuredRowClass.name, unmeasured);
@@ -196,7 +196,7 @@ class ToolsPage {
     const n = this.selected;
     const live = toolsLive();
     const measuring = live && this.sideTab == 'measure';
-    const labelText = slotLabel(n);
+    const labelText = toolSlotLabel(n);
     const clear = labelledButton('', Icon.x, 'Clear', `Empty T${n}`, () =>
         new ConfirmDialog(`Clear T${n}${labelText ? ` (${labelText})` : ''}?`, this.guardEdit(() => clearTool(n))));
     clear.classList.add(clearBtnClass.name);
@@ -653,10 +653,6 @@ class ToolsPage {
       },
     });
   }
-}
-
-function slotLabel(n: number): string {
-  return formatToolSummary(n) || (hasCustomName(n) ? tools[n].name : '');
 }
 
 function lengthText(n: number): string {
