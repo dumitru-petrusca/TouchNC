@@ -3,11 +3,11 @@ board: "6 Pack"
 meta: "machine=MILL"
 arc_tolerance_mm: 0.01
 junction_deviation_mm: 0.01
+verbose_errors: true
 report_inches: false
 enable_parking_override_control: false
 use_line_numbers: false
 planner_blocks: 16
-verbose_errors: true
 
 ########################################
 ## Golden-file test config: everything the settings template does not know
