@@ -16,6 +16,8 @@ export class Firmware {
   machine = ""
   /** `# simulator:yes` in `[ESP800]`: the local Python simulator, never a real controller ([C4], [R315]). */
   simulator = false
+  /** `# chip:` in `[ESP800]` (e.g. `esp32`, `esp32s3`; the user's FluidNC fork); empty when not reported. */
+  chip = ""
 }
 
 export let firmware = new Firmware()
@@ -66,6 +68,8 @@ export function parseFirmwareData(response: string, pairDelimiter = "#", keyValD
     } else if (name == "simulator" && pairDelimiter == "#") {
       // only this top-level key counts; never inferred from the version string ([C4])
       fw.simulator = value == "yes"
+    } else if (name == "chip" && pairDelimiter == "#") {
+      fw.chip = value.toLowerCase()
     } else if (name == "machine") { // meta
       fw.machine = value
     }

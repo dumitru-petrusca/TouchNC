@@ -10,7 +10,7 @@
 | [U54] | Preferences tab | `#Preferences` | [R79], [R80] |
 | [U67] | AI preferences pane | `#/ai-pane` (`Gemini API Key`, `Gemini Model`, `Gemini Thinking`, `#mic-input`, `#mic-test`, `#mic-level`) | [R78], [R79], [R100], [R265] |
 | [U83] | Dropbox preferences pane | `#/dropbox-pane` (`Dropbox App Key`; `Account` row `#dropbox-account`: `#dropbox-connect` when not connected, else `#dropbox-disconnect`, no status text) | [R78], [R79], [R174] |
-| [U55] | Settings tab | `#Settings` | [R82], [R83], [R84] |
+| [U55] | Settings tab | `#Settings` | [R82], [R83], [R84], [R382] |
 | [U56] | Settings Save / Reload | `Save`, `Reload` | [R81], [R84] |
 | [U57] | ESP32 Pin picker dialog | `Pin` | [R85], [R86] |
 | [U58] | WiFi tab | `#WiFi` | [R87], [R88] |
@@ -131,6 +131,11 @@
 - [R377] The `w5500` group (the user's FluidNC fork, W5500 Ethernet) has `CS Pin`, `Interrupt Pin`,
   `IP`, `Gateway`, `Netmask` and `Wake-on-LAN MAC` (`wol_mac`, empty by default): the PC's Ethernet
   MAC that FluidNC wakes once its link first comes up after boot (`$WOL` sends it on demand).
+- [R382] The upstream `ethernet` group exists only in ESP32-S3 firmware (an unknown key raises
+  ConfigAlarm on a classic ESP32), so [U55] shows it only when `[ESP800]` reports `# chip:esp32s3`
+  (the user's fork reports the chip; [R2]) or the loaded `config.yaml` already has the section.
+  - [E405] ([R382]): `# chip:esp32` (the simulator) and no `ethernet:` in the file → no Ethernet
+    pane; `# chip:esp32s3` → the pane is shown next to W5500.
 - [R380] The template ([B4]) has the keys of the user's FluidNC branch `my-changes-3` and none it
   rejects: all its motor drivers (`standard_stepper`, `stepstick`, `tmc_2130`, `tmc_2160`,
   `tmc_2160Pro`, `tmc_5160`, `tmc_5160Pro`, `tmc_2208`, `tmc_2209`, `rc_servo`, `solenoid`,

@@ -83,3 +83,8 @@ describe('simulator marker ([C4])', () => {
     expect(parseFirmwareData(reply).simulator).toBe(false);
   });
 });
+
+test('[R382] parseFirmwareData reads the chip variant', () => {
+  expect(parseFirmwareData('FW version: FluidNC v4.0 # chip:esp32s3 # webcommunication: Sync: 81').chip).toBe('esp32s3');
+  expect(parseFirmwareData('FW version: FluidNC v4.0 # webcommunication: Sync: 81').chip).toBe('');
+});

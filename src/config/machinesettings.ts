@@ -1,4 +1,5 @@
 import {sendHttpRequest, writeFile} from '../http/http';
+import {firmware} from '../http/firmware';
 import {cloneSetting, SaveContext, Setting, SettingAttr, SettingGroup, Settings} from './settings';
 import {YAML} from './yaml';
 import {messages} from '../messages/messages';
@@ -117,7 +118,7 @@ export class MachineSettings extends Settings {
   }
 
   getDisplayGroups() {
-    let groups = this.settings?.groups ?? [];
+    let groups = (this.settings?.groups ?? []).filter(g => g.path != '/ethernet' || showEthernetGroup(g.isConfigured()));
     return [...groups].sort((a, b) => groupLayout.indexOf(a.path) - groupLayout.indexOf(b.path))
   }
 
@@ -152,6 +153,15 @@ function instantiate(obj: any, path: string, parent: SettingGroup): SettingGroup
     }
   }
   return groups
+}
+
+/**
+ * The upstream `ethernet` section only exists in ESP32-S3 firmware (FluidNC `MAX_N_ETH`); on a classic
+ * ESP32 the key is unknown and FluidNC enters ConfigAlarm. Shown when `[ESP800]` reports an `esp32s3`
+ * chip or the loaded config.yaml already has the section ([R382]).
+ */
+export function showEthernetGroup(inConfig: boolean): boolean {
+  return inConfig || firmware.chip.startsWith('esp32s3') || firmware.chip.startsWith('esp32-s3');
 }
 
 let groupLayout = [

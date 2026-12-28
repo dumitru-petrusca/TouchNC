@@ -1032,3 +1032,20 @@ test('a failed load warns once, rejects and leaves the settings unloaded', async
     log.mockRestore()
   }
 })
+
+test('[E405] [R382] the Ethernet group shows only on an ESP32-S3 or when the file has it', () => {
+  const fwMod = require('../http/firmware');
+  const {showEthernetGroup} = require('./machinesettings');
+  const saved = fwMod.firmware.chip;
+  try {
+    fwMod.firmware.chip = 'esp32';
+    expect(showEthernetGroup(false)).toBe(false);
+    expect(showEthernetGroup(true)).toBe(true);
+    fwMod.firmware.chip = 'esp32s3';
+    expect(showEthernetGroup(false)).toBe(true);
+    fwMod.firmware.chip = '';
+    expect(showEthernetGroup(false)).toBe(false);
+  } finally {
+    fwMod.firmware.chip = saved;
+  }
+});

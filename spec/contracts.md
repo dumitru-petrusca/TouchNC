@@ -147,7 +147,8 @@
     `{"pin": "E", "on": true}`; only limit switches wired in `config.yaml` turn on, [R365]), logs
     [M90] at startup, opens it with `--panel` and drops it with `--no-panel`. It changes only the
     simulated machine. Proxy mode never serves or forwards any `/__sim/*` path (404).
-  - Simulator mode ends its `[ESP800]` reply with `# simulator:yes` (real FluidNC never sends this
+  - Simulator mode reports `# chip:esp32` in `[ESP800]` (as the user's fork does, [R382]) and ends
+    the reply with `# simulator:yes` (real FluidNC never sends this
     key); TouchNC sets {firmware}`.simulator` from that top-level key only, never from the version
     string, and only then allows [R315]. Proxy mode removes any `simulator` key from forwarded
     `[ESP800]` replies.
