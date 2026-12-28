@@ -698,6 +698,8 @@ let acronyms = new Map([
   ["bck", "BCK"],
   ["ws", "WS"],
   ["ip", "IP"],
+  ["wol", "Wake-on-LAN"],
+  ["mac", "MAC"],
   ["mpg", "MPG"],
   ["oled", "OLED"],
   ["ai", "AI"],

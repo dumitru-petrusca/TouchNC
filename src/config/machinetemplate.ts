@@ -151,7 +151,9 @@ export let machineTemplate = {
     interrupt_pin: pin(PinCap.GPIO | PinCap.Input),
     ip: alpha("192.168.2.2"),
     gateway: alpha("192.168.2.1"),
-    netmask: alpha("255.255.255.0")
+    netmask: alpha("255.255.255.0"),
+    // PC to wake (Wake-on-LAN) when FluidNC boots; $WOL sends it on demand. Empty = off.
+    wol_mac: alpha(""),
   },
 
   i2so: {

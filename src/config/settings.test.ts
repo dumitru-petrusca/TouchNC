@@ -13,7 +13,7 @@ test('pin validation', () => {
   expect(p.validate("gpio.132")).toBe(false)
 });
 
-test('settingName', () => {
+test('[R377] settingName', () => {
   expect(settingName("atc_manual/probe_seek_rate_mm_per_min")).toBe("Probe Seek Rate (mm/min)")
   expect(settingName("atc_manual/change_mpos_mm")).toBe("Change Mpos (mm)")
   expect(settingName("coolant/delay_ms")).toBe("Delay (ms)")
@@ -25,6 +25,7 @@ test('settingName', () => {
   expect(settingName("uart1/rxd_pin")).toBe("RXD Pin")
   expect(settingName("i2so/ws_pin")).toBe("WS Pin")
   expect(settingName("sdcard/frequency_hz")).toBe("Frequency (Hz)")
+  expect(settingName("w5500/wol_mac")).toBe("Wake-on-LAN MAC")  // [R377]
 });
 
 test('groupName', () => {

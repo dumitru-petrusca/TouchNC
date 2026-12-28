@@ -128,6 +128,9 @@
   `status_outputs`, `user_outputs`, `user_inputs`, `synchro`, `spindle`, `atc`).
   Overlap: reload via [U56] prompts if dirty.
   Failure: read or parse failure logs an error and leaves `Save` disabled ([I6]).
+- [R377] The `w5500` group (the user's FluidNC fork, W5500 Ethernet) has `CS Pin`, `Interrupt Pin`,
+  `IP`, `Gateway`, `Netmask` and `Wake-on-LAN MAC` (`wol_mac`, empty by default): the PC's Ethernet
+  MAC that FluidNC wakes once its link first comes up after boot (`$WOL` sends it on demand).
 - [R82] [U55] (locked while {ProgramLocked}, [I1]) renders {machineConfig} with filter pills
   (`Configured`, `Board`, `Buses`, `Axes`, `Motors`, `Drivers`, `Homing`, `MPG`, `Spindle`,
   `Control`, `I/O`), `ONE_OF` group selectors
