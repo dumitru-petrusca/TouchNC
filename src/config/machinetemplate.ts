@@ -115,11 +115,11 @@ export let machineTemplate = {
     _attributes: SettingAttr.VIRTUAL,
     arc_tolerance_mm: float(0.002, 0.001, 1.0),
     junction_deviation_mm: float(0.01, 0.01, 1),
-    verbose_errors: bool(true),
     report_inches: bool(false),
     enable_parking_override_control: bool(false),
     use_line_numbers: bool(false),
     planner_blocks: int(16, 10, 120),
+    verbose_errors: bool(true),
   },
 
   // Hardware
