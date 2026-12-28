@@ -43,6 +43,11 @@ export abstract class Setting<T, B extends Setting<T, B>> {
   protected oldValue: T
   protected value: T
   private configured = false;
+  /**
+   * Written only when configured, never just because its group is new: for keys whose real FluidNC default
+   * depends on the board, the spindle or VFD type, or means "not set" (see `sparse`, [R378]).
+   */
+  sparse = false;
 
   protected constructor(name: string, defaultValue: T) {
     this.setName(name)
@@ -104,7 +109,7 @@ export abstract class Setting<T, B extends Setting<T, B>> {
    * only when it is in the file already or was changed.
    */
   save(yml: YAML, writeAll: boolean, _: SaveContext) {
-    if (this.isReal() && (writeAll || this.isConfigured())) {
+    if (this.isReal() && ((writeAll && !this.sparse) || this.isConfigured())) {
       const previous = yml.get(this.path)
       yml.setValue(this.path, this.yamlValue(typeof previous == "string" ? previous : undefined))
     }
@@ -170,8 +175,9 @@ export abstract class Setting<T, B extends Setting<T, B>> {
     this.configured = false;
   }
 
-  // Copies the value into a clone made by a subclass.
+  // Copies the value (and how it is written) into a clone made by a subclass.
   protected withValueOf(s: B): B {
+    this.sparse = s.sparse
     return this.setValue(s.getValue())
   }
 }
@@ -243,6 +249,8 @@ export class FloatSetting extends Setting<number, FloatSetting> {
 
 export class SelectSetting extends Setting<string, SelectSetting> {
   options: SelectOption[] = []
+  // a value that starts with an option's value also means that option (FluidNC's step engines, [R379])
+  prefix = false
 
   constructor(name: string, defaultValue: string, options: SelectOption[]) {
     super(name, defaultValue);
@@ -253,8 +261,23 @@ export class SelectSetting extends Setting<string, SelectSetting> {
     this.options = options.sort((o1, o2) => o1.id - o2.id);
   }
 
+  /**
+   * The option a config.yaml value means: FluidNC matches enum values ignoring case ([R379]). A value that
+   * matches no option is kept as written.
+   */
+  parse(text: string): string {
+    const value = text.trim().toLowerCase()
+    const option = this.options.find(o => o.value.toLowerCase() == value) ??
+      (this.prefix ? [...this.options]
+        .sort((o1, o2) => o2.value.length - o1.value.length)
+        .find(o => value.startsWith(o.value.toLowerCase())) : undefined)
+    return option?.value ?? text
+  }
+
   clone(): SelectSetting {
-    return new SelectSetting(this.path, this.defaultValue, this.options).withValueOf(this);
+    const s = new SelectSetting(this.path, this.defaultValue, this.options).withValueOf(this);
+    s.prefix = this.prefix
+    return s
   }
 
   accept<R>(v: SettingVisitor<R>): R {
@@ -420,6 +443,17 @@ export const position = (min: number, max: number) => new StringSetting("", "0, 
 export const select = (value: string, values: string[]) => new SelectSetting("", value, values.map((v, i) => new SelectOption(i, v, v))).setValue(value);
 export const select_ = (name: string, value: string, values: string[]) => new SelectSetting(name, value, values.map((v, i) => new SelectOption(i, v, v))).setValue(value);
 export const group = (group: string, attr: SettingAttr = 0) => new GroupSetting("", group, attr);
+/** A select whose config.yaml value may be any text starting with one of the options, ignoring case. */
+export const selectPrefix = (value: string, values: string[]) => {
+  const s = select(value, values);
+  s.prefix = true;
+  return s;
+}
+/** Marks a setting as written only when configured ([R378]). */
+export function sparse<S extends Setting<any, any>>(s: S): S {
+  s.sparse = true;
+  return s;
+}
 export const pin = (cap: PinCap) => new PinSetting("", NO_PIN_CONFIG, cap).setValue(NO_PIN_CONFIG);
 
 export function cloneSetting<T extends Setting<any, T>>(s: T): T {
@@ -701,9 +735,36 @@ let acronyms = new Map([
   ["wol", "Wake-on-LAN"],
   ["mac", "MAC"],
   ["mpg", "MPG"],
-  ["oled", "OLED"],
   ["ai", "AI"],
   ["api", "API"],
+  // FluidNC drivers, spindles and buses ([R380])
+  ["tmc", "TMC"],
+  ["rc", "RC"],
+  ["vfd", "VFD"],
+  ["dac", "DAC"],
+  ["phy", "PHY"],
+  ["cts", "CTS"],
+  ["oe", "OE"],
+  ["rst", "Reset"],
+  ["int", "Interrupt"],
+  ["addr", "Address"],
+  ["id", "ID"],
+  ["ok", "OK"],
+  ["cw", "CW"],
+  ["ccw", "CCW"],
+  ["cmd", "Command"],
+  ["amps", "(A)"],
+  ["ohms", "(\u03A9)"],
+  ["percent", "(%)"],
+  ["degrees", "(\u00B0)"],
+  ["toff", "TOFF"],
+  ["tpfd", "TPFD"],
+  ["stallguard", "StallGuard"],
+  ["stealthchop", "StealthChop"],
+  ["coolstep", "CoolStep"],
+  ["diag0", "DIAG0"],
+  ["otpw", "OTPW"],
+  ["pushpull", "Push-Pull"],
 ]);
 
 export function groupName(path: string) {
@@ -745,4 +806,12 @@ let renames = new Map([
   ["Shared Stepper Disable Pin", "Shared Disable Pin"],
   ["Shared Stepper Reset Pin", "Shared Reset Pin"],
   ["Parking Override Control", "Parking Override"],
+  ["Up (\u00B0)", "Up Angle (\u00B0)"],
+  ["TMC 2160Pro", "TMC 2160 Pro"],
+  ["TMC 5160Pro", "TMC 5160 Pro"],
+  ["PlasmaSpindle", "Plasma"],
+  ["ModbusVFD", "Modbus VFD"],
+  ["DeltaMS300", "Delta MS300"],
+  ["FolinnBD600", "Folinn BD600"],
+  ["MollomG70", "Mollom G70"],
 ]);

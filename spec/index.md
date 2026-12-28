@@ -52,8 +52,8 @@ yet cite Format 0.1 IDs.
 Next I: 11
 Next T: 4
 Next U: 112
-Next R: 378
-Next E: 401
+Next R: 382
+Next E: 405
 Next F: 7
 Next N: 6
 Next C: 10

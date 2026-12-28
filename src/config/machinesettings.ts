@@ -158,9 +158,9 @@ let groupLayout = [
   '/general',
 
   '/i2so', '/i2c0', '/i2c1',
-  '/uart1', '/uart2', '/uart3',
+  '/uart1', '/uart2',
   '/spi', '/vspi', '/uart_channel1',
-  '/sdcard', "/w5500", '/uart_channel2',
+  '/sdcard', "/w5500", '/ethernet', '/uart_channel2',
 
   '/axes/x', '/axes/y', '/axes/z',
   '/axes/x/motor0', '/axes/y/motor0', '/axes/z/motor0',
@@ -181,7 +181,7 @@ let groupLayout = [
   '/spindle', '/atc', '/coolant', '/synchro',
   '/start', '/probe', '/control', '/macros',
   '/status_outputs', '/user_inputs', '/user_outputs',
-  '/oled', '/various',
+  '/various',
 ]
 
 export let machineSettings = new MachineSettings()

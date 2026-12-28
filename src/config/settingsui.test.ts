@@ -355,10 +355,10 @@ describe('filters', () => {
 
   test('[R82] category pills match expected groups and fallback unmatched groups to I/O', async () => {
     const categories: Record<string, string[]> = {
-      board: ['/general', '/various', '/oled', '/sdcard', '/w5500'],
+      board: ['/general', '/various', '/sdcard', '/w5500', '/ethernet'],
       buses: [
         '/i2so', '/i2c0', '/i2c1', '/spi', '/vspi',
-        '/uart1', '/uart2', '/uart3', '/uart_channel1', '/uart_channel2',
+        '/uart1', '/uart2', '/uart_channel1', '/uart_channel2',
       ],
       axes: ['/stepping', '/axes', '/kinematics', '/axes/x', '/axes/y', '/axes/z', '/axes/a', '/axes/b', '/axes/c'],
       motors: ['/axes/x/motor0', '/axes/y/motor0', '/axes/z/motor1', '/axes/a/motor0'],

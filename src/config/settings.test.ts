@@ -28,6 +28,17 @@ test('[R377] settingName', () => {
   expect(settingName("w5500/wol_mac")).toBe("Wake-on-LAN MAC")  // [R377]
 });
 
+test('[R380] FluidNC driver, spindle and bus names read well', () => {
+  expect(["tmc_2209", "tmc_5160Pro", "rc_servo", "null_motor", "dynamixel2", "PlasmaSpindle", "ModbusVFD", "MollomG70", "/ethernet"]
+    .map(groupName))
+    .toEqual(["TMC 2209", "TMC 5160 Pro", "RC Servo", "Null Motor", "Dynamixel 2", "Plasma", "Modbus VFD", "Mollom G70", "Ethernet"])
+  expect(["ethernet/phy_type", "ethernet/int_pin", "uart1/cts_pin", "i2so/oe_pin", "H100/min_RPM", "H100/get_rpm_cmd",
+    "H100/modbus_id", "tmc_2209/run_amps", "tmc_2209/r_sense_ohms", "tmc_2209/toff_stealthchop", "solenoid/hold_percent",
+    "parallel_delta/up_degrees", "PlasmaSpindle/arc_ok_pin"].map(settingName))
+    .toEqual(["PHY Type", "Interrupt Pin", "CTS Pin", "OE Pin", "Min RPM", "Get RPM Command", "Modbus ID", "Run (A)",
+      "R Sense (\u03A9)", "TOFF StealthChop", "Hold (%)", "Up Angle (\u00B0)", "Arc OK Pin"])
+});
+
 test('groupName', () => {
   expect(groupName("/axes/x/motor0/driver")).toBe("X Motor 0 Driver")
   expect(groupName("/vspi")).toBe("VSPI")

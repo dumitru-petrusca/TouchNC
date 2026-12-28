@@ -1,5 +1,74 @@
-import {alpha, bool, float, group, int, pin, position, select, SettingAttr, string} from './settings';
+import {alpha, bool, float, group, int, pin, position, select, selectPrefix, SettingAttr, sparse, string} from './settings';
 import {PinCap} from './esp32';
+
+// The FluidNC config.yaml keys TouchNC knows ([R81], [B4]): the names, defaults, ranges, enum values and pin
+// capabilities of the user's FluidNC branch. FluidNC rejects unknown keys (ConfigAlarm), so a key belongs
+// here only if FluidNC reads it; keys this template doesn't know are kept as written ([R83]).
+
+const UINT32_MAX = 4294967295;
+
+// any [5-8][N|E|O][1|1.5|2], as FluidNC's UART mode parser accepts ([R379])
+const uartModes = [8, 7, 6, 5].flatMap(bits => ["N", "E", "O"].flatMap(parity => ["1", "1.5", "2"].map(stop => `${bits}${parity}${stop}`)));
+
+const trinamicModes = ["StealthChop", "CoolStep", "StallGuard"];
+
+const stepper = {
+  step_pin: pin(PinCap.Output),
+  direction_pin: pin(PinCap.Output),
+  disable_pin: pin(PinCap.Output),
+};
+
+// TrinamicBase::group()
+const trinamic = {
+  ...stepper,
+  r_sense_ohms: float(0, 0, 1),  // 0: the driver's own default
+  run_amps: float(0.5, 0.05, 10),
+  hold_amps: float(0.5, 0.05, 10),
+  microsteps: int(16, 1, 256),
+  toff_disable: int(0, 0, 15),
+  toff_stealthchop: int(5, 2, 15),
+  use_enable: bool(false),
+};
+
+// TrinamicSpiDriver::group()
+const trinamicSpi = {
+  ...trinamic,
+  cs_pin: pin(PinCap.Output),
+  spi_index: int(-1, -1, 127),
+  run_mode: select("StealthChop", trinamicModes),
+  homing_mode: select("StealthChop", trinamicModes),
+  stallguard: int(0, -64, 63),
+  homing_amps: float(0, 0, 10),  // 0: run_amps
+  stallguard_debug: bool(false),
+  stallguard_seek: sparse(int(0, -64, 63)),  // not set: stallguard
+  toff_coolstep: int(3, 2, 15),
+  diag0_error: bool(false),
+  diag0_otpw: bool(false),
+  diag0_int_pushpull: bool(false),
+};
+
+// TMC5160ProDriver::group(): raw registers in place of the currents and modes
+const trinamicSpiPro = {
+  ...stepper,
+  cs_pin: pin(PinCap.Output),
+  spi_index: int(-1, -1, 127),
+  use_enable: bool(false),
+  CHOPCONF: int(322994520, 0, UINT32_MAX),
+  COOLCONF: int(0, 0, UINT32_MAX),
+  THIGH: int(0, 0, UINT32_MAX),
+  TCOOLTHRS: int(0, 0, UINT32_MAX),
+  GCONF: int(4, 0, UINT32_MAX),
+  PWMCONF: int(3289120798, 0, UINT32_MAX),
+  IHOLD_IRUN: int(7948, 0, UINT32_MAX),
+};
+
+// TrinamicUartDriver::group()
+const trinamicUart = {
+  addr: int(0, 0, 3),
+  cs_pin: pin(PinCap.Output),
+  uart_num: int(-1, -1, 2),
+  ...trinamic,
+};
 
 let motor = {
   limit_neg_pin: pin(PinCap.Input),
@@ -10,21 +79,69 @@ let motor = {
   driver: {
     _attributes: SettingAttr.VIRTUAL | SettingAttr.ONE_OF,
     _type: group("this", SettingAttr.VIRTUAL),
-    standard_stepper: {
-      step_pin: pin(PinCap.Output),
-      direction_pin: pin(PinCap.Output),
-      disable_pin: pin(PinCap.Input),
-    },
+    standard_stepper: stepper,
     stepstick: {
-      step_pin: pin(PinCap.Output),
-      direction_pin: pin(PinCap.Output),
-      disable_pin: pin(PinCap.Output),
+      ...stepper,
       ms1_pin: pin(PinCap.Output),
       ms2_pin: pin(PinCap.Output),
       ms3_pin: pin(PinCap.Output),
-      reset_pin: pin(PinCap.Input),
-    }
-    //TODO-dp other types of motors
+      reset_pin: pin(PinCap.Output),
+    },
+    tmc_2130: trinamicSpi,
+    tmc_2160: {...trinamicSpi, tpfd: int(4, 0, 15)},
+    tmc_2160Pro: trinamicSpiPro,
+    tmc_5160: {...trinamicSpi, tpfd: int(4, 0, 15)},
+    tmc_5160Pro: trinamicSpiPro,
+    tmc_2208: {
+      ...trinamicUart,
+      run_mode: select("StealthChop", trinamicModes),
+      homing_mode: select("StealthChop", trinamicModes),
+      stallguard: int(0, -64, 63),
+      stallguard_debug: bool(false),
+      toff_coolstep: int(3, 2, 15),
+    },
+    tmc_2209: {
+      ...trinamicUart,
+      run_mode: select("StealthChop", trinamicModes),
+      homing_mode: select("StealthChop", trinamicModes),
+      homing_amps: float(0, 0, 10),  // 0: run_amps
+      stallguard: int(0, 0, 255),
+      stallguard_debug: bool(false),
+      toff_coolstep: int(3, 2, 15),
+      shared_address_write_only: bool(false),
+    },
+    rc_servo: {
+      output_pin: pin(PinCap.Output | PinCap.PWM),
+      pwm_hz: int(50, 50, 200),
+      min_pulse_us: int(1000, 500, 2500),
+      max_pulse_us: int(2000, 500, 2500),
+      timer_ms: int(20, 20, 250),
+    },
+    solenoid: {
+      output_pin: pin(PinCap.Output | PinCap.PWM),
+      pwm_hz: int(1000, 1000, 100000),
+      off_percent: float(0, 0, 100),
+      pull_percent: float(100, 0, 100),
+      hold_percent: float(75, 0, 100),
+      pull_ms: int(500, 0, 3000),
+      direction_invert: bool(false),
+      timer_ms: int(50, 20, 250),
+    },
+    dynamixel2: {
+      uart_num: int(-1, -1, 2),
+      id: int(255, 0, 255),
+      count_min: int(1024, 0, UINT32_MAX),
+      count_max: int(3072, 0, UINT32_MAX),
+      timer_ms: int(50, 0, 1000000),
+    },
+    unipolar: {
+      phase0_pin: pin(PinCap.Output),
+      phase1_pin: pin(PinCap.Output),
+      phase2_pin: pin(PinCap.Output),
+      phase3_pin: pin(PinCap.Output),
+      half_step: bool(true),
+    },
+    null_motor: {},
   }
 }
 
@@ -34,6 +151,7 @@ let axis = {
   acceleration_mm_per_sec2: float(25, 0.001, 100000.0),
   max_travel_mm: float(1000, 0.1, 10000000.0),
   soft_limits: bool(false),
+  idle_disable: bool(true),
   homing: {
     cycle: int(0, -1, 6),
     allow_single_axis: bool(true),
@@ -48,7 +166,7 @@ let axis = {
   mpg: {
     a_pin: pin(PinCap.Input),
     b_pin: pin(PinCap.Input),
-    pulses_per_rev: int(1, 0, 1000000),
+    pulses_per_rev: float(500, 0.001, 1000000),
     gain: float(1, 0.01, 1000),
     reverse: bool(false),
   },
@@ -62,24 +180,15 @@ let i2c = {
   frequency: int(100000, 0, 20000000)
 }
 
-let vfd = {
-  uart_num: int(-1, 0, 1e7),
-  modbus_id: int(1, 0, 247),
-  spinup_ms: int(0, 0, 60000),
-  spindown_ms: int(0, 0, 60000),
-  tool_num: int(-1, 0, 99999999),
-  speed_map: string("0=0% 750=25% 1500=50% 3000=100%", 0, 256),
-  off_on_alarm: bool(false),
-  m6_macro: string("", 0, 256),
-  atc: group("/atc"),
-}
-
 let uart = {
   rxd_pin: pin(PinCap.GPIO | PinCap.Input),
   txd_pin: pin(PinCap.GPIO | PinCap.Output),
   rts_pin: pin(PinCap.GPIO | PinCap.Output),
+  cts_pin: pin(PinCap.GPIO | PinCap.Input),
   baud: int(115200, 2400, 10000000),
-  mode: select("8N1", ["8N1", "8E1", "8O1", "8N2", "7N1", "7E1", "7O1"]),
+  mode: select("8N1", uartModes),
+  passthrough_baud: int(0, 0, 10000000),  // 0: not set
+  passthrough_mode: select("8E1", uartModes),
 }
 
 let uart_channel = {
@@ -88,19 +197,62 @@ let uart_channel = {
   message_level: select("Verbose", ["None", "Error", "Warn", "Info", "Debug", "Verbose"]),
 }
 
-let onOffSpindle = {
-  output_pin: pin(PinCap.Output),
-  enable_pin: pin(PinCap.Input),
+// Spindle::group(), split so that each spindle keeps its keys in the order TouchNC writes them
+const s0 = {
   disable_with_s0: bool(false),
-  s0_with_disable: bool(true),
+  s0_with_disable: bool(false),
+};
+
+// Spindle::groupDelaySettings(): not on Laser and PlasmaSpindle
+const delays = {
   spinup_ms: int(0, 0, 60000),
   spindown_ms: int(0, 0, 60000),
-  tool_num: int(-1, 0, 99999999),
-  speed_map: string("0=0% 750=25% 1500=50% 3000=100%", 0, 256),
+};
+
+const spindleCommon = {
+  tool_num: int(0, 0, 99999999),
+  speed_map: sparse(string("", 0, 256)),  // not set: the spindle type's own map
   off_on_alarm: bool(false),
   m6_macro: string("", 0, 256),
   atc: group("/atc"),
 };
+
+const onOffSpindle = {
+  output_pin: pin(PinCap.Output),
+  enable_pin: pin(PinCap.Output),
+  direction_pin: pin(PinCap.Output),
+  ...s0,
+  ...delays,
+  ...spindleCommon,
+};
+
+let vfd = {
+  uart_num: int(-1, -1, 2),  // -1: not set
+  modbus_id: int(1, 0, 247),
+  debug: int(1, 0, 5),
+  poll_ms: int(250, 250, 20000),
+  retries: int(5, 0, 1000),
+  ...delays,
+  ...spindleCommon,
+  ...s0,
+}
+
+// ModbusVFD::group(): every built-in VFD but DanfossVLT2800. Each model sets its own commands, so these are
+// written only when the user sets them ([R378]).
+let modbusVfd = {
+  ...vfd,
+  safety_polling: sparse(bool(false)),
+  model: sparse(string("", 0, 64)),
+  min_RPM: sparse(int(UINT32_MAX, 0, UINT32_MAX)),  // not set: read from the VFD
+  max_RPM: sparse(int(UINT32_MAX, 0, UINT32_MAX)),
+  cw_cmd: sparse(string("", 0, 256)),
+  ccw_cmd: sparse(string("", 0, 256)),
+  off_cmd: sparse(string("", 0, 256)),
+  set_rpm_cmd: sparse(string("", 0, 256)),
+  get_min_rpm_cmd: sparse(string("", 0, 256)),
+  get_max_rpm_cmd: sparse(string("", 0, 256)),
+  get_rpm_cmd: sparse(string("", 0, 256)),
+}
 
 export let machineTemplate = {
 
@@ -129,20 +281,19 @@ export let machineTemplate = {
 
   uart1: uart,
   uart2: uart,
-  uart3: uart,
 
   uart_channel1: uart_channel,
   uart_channel2: uart_channel,
 
   spi: {
-    miso_pin: pin(PinCap.GPIO | PinCap.Output),
-    mosi_pin: pin(PinCap.GPIO | PinCap.Input),
+    miso_pin: pin(PinCap.GPIO | PinCap.Input),
+    mosi_pin: pin(PinCap.GPIO | PinCap.Output),
     sck_pin: pin(PinCap.GPIO | PinCap.Output),
   },
 
   vspi: {
-    miso_pin: pin(PinCap.GPIO | PinCap.Output),
-    mosi_pin: pin(PinCap.GPIO | PinCap.Input),
+    miso_pin: pin(PinCap.GPIO | PinCap.Input),
+    mosi_pin: pin(PinCap.GPIO | PinCap.Output),
     sck_pin: pin(PinCap.GPIO | PinCap.Output),
   },
 
@@ -156,28 +307,28 @@ export let machineTemplate = {
     wol_mac: alpha(""),
   },
 
+  // FluidNC's own SPI Ethernet (ESP32-S3 builds only), next to the fork's w5500 ([R380])
+  ethernet: {
+    cs_pin: pin(PinCap.GPIO | PinCap.Output),
+    int_pin: pin(PinCap.GPIO | PinCap.Input),
+    rst_pin: pin(PinCap.GPIO | PinCap.Output),
+    phy_type: select("w5500", ["w5500", "ksz8851", "dm9051"]),
+    phy_addr: int(1, 0, 31),
+    frequency_hz: int(20000000, 1000000, 80000000),
+  },
+
   i2so: {
     bck_pin: pin(PinCap.GPIO | PinCap.Output),
     data_pin: pin(PinCap.GPIO | PinCap.Output),
     ws_pin: pin(PinCap.GPIO | PinCap.Output),
+    min_pulse_us: select("2", ["1", "2", "4"]),
+    oe_pin: pin(PinCap.GPIO | PinCap.Output),
   },
 
   sdcard: {
     cs_pin: pin(PinCap.GPIO | PinCap.Output),
     card_detect_pin: pin(PinCap.GPIO | PinCap.Input),
     frequency_hz: int(8000000, 400000, 20000000),
-  },
-
-  oled: {
-    report_interval_ms: int(500, 100, 5000),
-    i2c_num: int(0, 0, 1),
-    i2c_address: int(0x3c, 0, 1e6),
-    width: int(64, 0, 1e6),
-    height: int(48, 0, 1e6),
-    flip: bool(true),
-    mirror: bool(false),
-    type: select("SH1106", ["SH1106"]),
-    radio_delay_ms: int(0, 0, 1e6)
   },
 
   // Machine settings
@@ -190,7 +341,7 @@ export let machineTemplate = {
 
   parking: {
     enable: bool(false),
-    axis: select("Z", ["X", "Y", "Z"]),
+    axis: select("Z", ["X", "Y", "Z", "A", "B", "C"]),
     target_mpos_mm: float(-5, -1e6, 1e6),
     rate_mm_per_min: float(800, 0, 1e6),
     pullout_distance_mm: float(5, 0, 3e38),
@@ -208,10 +359,12 @@ export let machineTemplate = {
     toolsetter_pin: pin(PinCap.Input),
     check_mode_start: bool(true),
     hard_stop: bool(false),
+    probe_hard_limit: bool(false),
   },
 
   stepping: {
-    engine: select("RMT_ENGINE", ["TIMED", "RMT_ENGINE", "I2S_STATIC", "I2S_STREAM"]),
+    // FluidNC takes any value starting with an engine name; its default depends on the board ([R379])
+    engine: sparse(selectPrefix("RMT", ["Timed", "RMT", "I2S_STATIC", "I2S_STREAM"])),
     idle_ms: int(255, 0, 10000000),
     pulse_us: int(4, 0, 30),
     dir_delay_us: int(0, 0, 10),
@@ -225,7 +378,9 @@ export let machineTemplate = {
 
     Cartesian: {},
     midtbot: {},
-    CoreXY: {},
+    CoreXY: {
+      x_scaler: float(1, 0.1, 10),
+    },
     WallPlotter: {
       left_axis: int(0, -1e6, 1e6),
       left_anchor_x: float(-100, -1e6, 1e6),
@@ -241,23 +396,21 @@ export let machineTemplate = {
       linkage_mm: float(133.50, 20.0, 500.0),
       end_effector_triangle_mm: float(86.603, 20.0, 500.0),
       kinematic_segment_len_mm: float(1, 0.05, 20.0),
-      homing_mpos_radians: position(-1e6, 1e6),
-      soft_limits: bool(false),
-      max_z_mm: float(0, -10000.0, 0.0),
-      use_servos: bool(true),
+      use_servos: bool(false),
+      up_degrees: float(-30, -90, 0),
     },
   },
 
   axes: {
-    shared_stepper_disable_pin: pin(PinCap.Input),
-    shared_stepper_reset_pin: pin(PinCap.Input),
+    shared_stepper_disable_pin: pin(PinCap.Output),
+    shared_stepper_reset_pin: pin(PinCap.Output),
     homing_runs: int(2, 1, 5),
     x: axis,
     y: axis,
     z: axis,
-    // a: axis,
-    // b: axis,
-    // c: axis,
+    a: axis,
+    b: axis,
+    c: axis,
   },
 
   macros: {
@@ -286,6 +439,7 @@ export let machineTemplate = {
     fault_pin: pin(PinCap.Input),
     estop_pin: pin(PinCap.Input),
     homing_button_pin: pin(PinCap.Input),
+    single_block_pin: pin(PinCap.Input),
   },
 
   status_outputs: {
@@ -294,6 +448,7 @@ export let machineTemplate = {
     run_pin: pin(PinCap.Output),
     hold_pin: pin(PinCap.Output),
     alarm_pin: pin(PinCap.Output),
+    door_pin: pin(PinCap.Output),
   },
 
   user_outputs: {
@@ -341,46 +496,38 @@ export let machineTemplate = {
     _type: group("this", SettingAttr.VIRTUAL),
 
     NoSpindle: {},
-    DAC: {},  // TODO add spindle
+    DAC: {...onOffSpindle, output_pin: pin(PinCap.DAC)},
 
-    H100: vfd,
-    Huanyang: vfd,
-    YL620: vfd,
-    SiemensV20: vfd,
-    NowForever: vfd,
-    H2A: vfd,
+    H100: modbusVfd,
+    Huanyang: modbusVfd,
+    YL620: modbusVfd,
+    SiemensV20: modbusVfd,
+    NowForever: modbusVfd,
+    H2A: modbusVfd,
     DanfossVLT2800: vfd,
+    ModbusVFD: modbusVfd,
+    DeltaMS300: modbusVfd,
+    FolinnBD600: modbusVfd,
+    MollomG70: modbusVfd,
 
     PWM: {
       pwm_hz: int(5000, 1, 20000000),
       direction_pin: pin(PinCap.Output),
       output_pin: pin(PinCap.Output | PinCap.PWM),
       enable_pin: pin(PinCap.Output),
-      disable_with_s0: bool(false),
-      s0_with_disable: bool(true),
-      spinup_ms: int(0, 0, 60000),
-      spindown_ms: int(0, 0, 60000),
-      tool_num: int(-1, 0, 99999999),
-      speed_map: string("0=0% 750=25% 1500=50% 3000=100%", 0, 256),
-      off_on_alarm: bool(false),
-      m6_macro: string("", 0, 256),
-      atc: group("/atc"),
+      ...s0,
+      ...delays,
+      ...spindleCommon,
     },
 
     BESC: {
       pwm_hz: int(5000, 1, 20000000),
-      direction_pin: pin(PinCap.Input),
+      direction_pin: pin(PinCap.Output),
       output_pin: pin(PinCap.Output | PinCap.PWM),
-      enable_pin: pin(PinCap.Input),
-      disable_with_s0: bool(false),
-      s0_with_disable: bool(true),
-      spinup_ms: int(0, 0, 60000),
-      spindown_ms: int(0, 0, 60000),
-      tool_num: int(-1, 0, 99999999),
-      speed_map: string("0=0% 750=25% 1500=50% 3000=100%", 0, 256),
-      off_on_alarm: bool(false),
-      m6_macro: string("", 0, 256),
-      atc: group("/atc"),
+      enable_pin: pin(PinCap.Output),
+      ...s0,
+      ...delays,
+      ...spindleCommon,
       min_pulse_us: int(900, 500, 3000),
       max_pulse_us: int(2200, 500, 3000),
     },
@@ -388,53 +535,43 @@ export let machineTemplate = {
     Laser: {
       pwm_hz: int(5000, 1000, 100000),
       output_pin: pin(PinCap.Output | PinCap.PWM),
-      enable_pin: pin(PinCap.Input),
-      disable_with_s0: bool(false),
-      s0_with_disable: bool(true),
-      spinup_ms: int(0, 0, 60000),
-      spindown_ms: int(0, 0, 60000),
-      tool_num: int(-1, 0, 99999999),
-      speed_map: string("0=0% 750=25% 1500=50% 3000=100%", 0, 256),
-      off_on_alarm: bool(false),
-      m6_macro: string("", 0, 256),
-      atc: group("/atc"),
+      enable_pin: pin(PinCap.Output),
+      ...s0,
+      ...spindleCommon,
     },
 
     "10V": {
-      forward_pin: pin(PinCap.Input),
-      reverse_pin: pin(PinCap.Input),
+      forward_pin: pin(PinCap.Output),
+      reverse_pin: pin(PinCap.Output),
       pwm_hz: int(5000, 1, 20000000),
-      direction_pin: pin(PinCap.Input),
+      direction_pin: pin(PinCap.Output),
       output_pin: pin(PinCap.Output | PinCap.PWM),
-      enable_pin: pin(PinCap.Input),
-      disable_with_s0: bool(false),
-      s0_with_disable: bool(true),
-      spinup_ms: int(0, 0, 60000),
-      spindown_ms: int(0, 0, 60000),
-      tool_num: int(-1, 0, 99999999),
-      speed_map: string("0=0% 750=25% 1500=50% 3000=100%", 0, 256),
-      off_on_alarm: bool(false),
-      m6_macro: string("", 0, 256),
-      atc: group("/atc"),
+      enable_pin: pin(PinCap.Output),
+      ...s0,
+      ...delays,
+      ...spindleCommon,
     },
 
     HBridge: {
       pwm_hz: int(5000, 1, 20000000),
       output_cw_pin: pin(PinCap.Output),
       output_ccw_pin: pin(PinCap.Output),
-      enable_pin: pin(PinCap.Input),
-      disable_with_s0: bool(false),
-      spinup_ms: int(0, 0, 60000),
-      spindown_ms: int(0, 0, 60000),
-      tool_num: int(-1, 0, 99999999),
-      speed_map: string("0=0% 750=25% 1500=50% 3000=100%", 0, 256),
-      off_on_alarm: bool(false),
-      m6_macro: string("", 0, 256),
-      atc: group("/atc"),
+      enable_pin: pin(PinCap.Output),
+      ...s0,
+      ...delays,
+      ...spindleCommon,
     },
 
     OnOff: onOffSpindle,
     Relay: onOffSpindle,
+
+    PlasmaSpindle: {
+      enable_pin: pin(PinCap.Output),
+      arc_ok_pin: pin(PinCap.Input),
+      arc_wait_ms: int(1000, 0, 3000),
+      ...s0,
+      ...spindleCommon,
+    },
   },
 
   atc: {

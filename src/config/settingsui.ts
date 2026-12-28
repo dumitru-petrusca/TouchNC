@@ -46,13 +46,13 @@ type SettingsCategory = 'board' | 'buses' | 'axes' | 'motors' | 'drivers' | 'hom
 type SettingsFilter = 'configured' | SettingsCategory;
 
 const BOARD_GROUPS = new Set([
-  '/general', '/various', '/oled', '/sdcard', '/w5500',
+  '/general', '/various', '/sdcard', '/w5500', '/ethernet',
 ]);
 
 const BUSES_GROUPS = new Set([
   '/i2so', '/i2c0', '/i2c1',
   '/spi', '/vspi',
-  '/uart1', '/uart2', '/uart3', '/uart_channel1', '/uart_channel2',
+  '/uart1', '/uart2', '/uart_channel1', '/uart_channel2',
 ]);
 
 const AXES_GROUPS = new Set([

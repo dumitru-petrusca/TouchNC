@@ -123,14 +123,41 @@
   groups while attaching comments and blank lines as trivia. Failed loads leave {machineConfig}
   undefined and disable saving ([I6]).
   Timing: loaded asynchronously on connect without blocking DRO or machine control.
-  Order: parsed AST binds against the FluidNC machine template ([B4]: `general`, `various`, buses,
-  `start`, `parking`, `stepping`, `kinematics`, `axes`, `coolant`, `probe`, `macros`, `control`,
-  `status_outputs`, `user_outputs`, `user_inputs`, `synchro`, `spindle`, `atc`).
+  Order: the AST binds to the FluidNC machine template ([B4], [R380]): `general`, `various`, buses,
+  `w5500`, `ethernet`, `start`, `parking`, `stepping`, `kinematics`, `axes`, `coolant`, `probe`,
+  `macros`, `control`, `status_outputs`, `user_outputs`, `user_inputs`, `synchro`, `spindle`, `atc`.
   Overlap: reload via [U56] prompts if dirty.
   Failure: read or parse failure logs an error and leaves `Save` disabled ([I6]).
 - [R377] The `w5500` group (the user's FluidNC fork, W5500 Ethernet) has `CS Pin`, `Interrupt Pin`,
   `IP`, `Gateway`, `Netmask` and `Wake-on-LAN MAC` (`wol_mac`, empty by default): the PC's Ethernet
   MAC that FluidNC wakes once its link first comes up after boot (`$WOL` sends it on demand).
+- [R380] The template ([B4]) has the keys of the user's FluidNC branch `my-changes-3` and none it
+  rejects: all its motor drivers (`standard_stepper`, `stepstick`, `tmc_2130`, `tmc_2160`,
+  `tmc_2160Pro`, `tmc_5160`, `tmc_5160Pro`, `tmc_2208`, `tmc_2209`, `rc_servo`, `solenoid`,
+  `dynamixel2`, `unipolar`, `null_motor`) and spindles (with `PlasmaSpindle` and the Modbus VFDs),
+  and `ethernet` (ESP32-S3 builds) next to `w5500`; no `oled`, `uart3`, Laser delays, `extenders` or
+  `rgbled` (not built for ESP32). Labels spell out acronyms (`TMC`, `RPM`, `PHY`, `CTS`, `VFD`).
+  - [E403] ([R380]): the template has `/probe/probe_hard_limit`, `/control/single_block_pin` and
+    `/axes/x/motor0/tmc_2209/shared_address_write_only`, and no `/oled` or `/uart3` group.
+- [R381] Defaults, ranges and pin capabilities follow FluidNC: spindle `tool_num` `0` and
+  `s0_with_disable` off, `parallel_delta/use_servos` off, MPG `pulses_per_rev` a number defaulting
+  to `500`, VFD and TMC `uart_num` `-1` (not set) to `2`, `parking/axis` `X`–`C`. Driver, spindle
+  and shared stepper pins are outputs, SPI `miso_pin` an input and `mosi_pin` an output, and a `DAC`
+  spindle's `output_pin` a DAC pin.
+  - [E404] ([R381]): the pin picker for `/spi/miso_pin` offers `gpio.34`–`gpio.39`; the one for
+    `/spi/mosi_pin` does not.
+- [R378] Saving a group new to `config.yaml` writes all its keys but those whose FluidNC default
+  depends on the board or type or means "not set": `stepping/engine`, every spindle's `speed_map`, a
+  TMC SPI driver's `stallguard_seek` and the Modbus VFD overrides (`safety_polling`, `model`,
+  `min_RPM`, `max_RPM`, `*_cmd`). These are written only once set by the user or in the file.
+  - [E401] ([R378]): switch a `PWM` spindle to `Huanyang` and save → `Huanyang:` has `poll_ms: 250`
+    but no `speed_map`, `min_RPM` or `cw_cmd`; setting `cw_cmd` then writes it.
+- [R379] Choice settings match `config.yaml` values ignoring case, as FluidNC does;
+  `stepping/engine` (`Timed`, `RMT`, `I2S_STATIC`, `I2S_STREAM`) also matches a value starting with
+  an option (`RMT_ENGINE` reads as `RMT`). A value matching no option is kept, and an unchanged
+  value keeps its text. `uartN` `mode` and `passthrough_mode` offer every `[5-8][N|E|O][1|1.5|2]`.
+  - [E402] ([R379]): `engine: RMT_ENGINE` and `mode: 8n1` load as `RMT` and `8N1`; saving without
+    edits writes the file back unchanged.
 - [R82] [U55] (locked while {ProgramLocked}, [I1]) renders {machineConfig} with filter pills
   (`Configured`, `Board`, `Buses`, `Axes`, `Motors`, `Drivers`, `Homing`, `MPG`, `Spindle`,
   `Control`, `I/O`), `ONE_OF` group selectors

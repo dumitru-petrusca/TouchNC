@@ -16,10 +16,11 @@
   Path: `src/config/testdata/sixpack_tmc.edited.yaml`
   Compare: exact text
   Covers: [T2], [I7], [R83], [E27].
-- [B4] Golden file: FluidNC `config.yaml` machine template schema (51 groups, 471 settings)
+- [B4] Golden file: FluidNC `config.yaml` machine template schema (71 groups, 2717 settings),
+  checked by `src/config/machinetemplate.test.ts`
   Path: `spec/ref/machine-template.json`
   Compare: exact text
-  Covers: [T2], [R81], [R82].
+  Covers: [T2], [R81], [R82], [R380], [R381].
 - [B5] Golden file: ESP32, I2SO and UART pin capability table (109 pins)
   Path: `spec/ref/esp32-pins.json`
   Compare: exact text
@@ -134,3 +135,4 @@
   Updated: 2026-12-23: Add dedicated MPG filter pill, remove All filter, and shorten title to Settings
   Updated: 2026-12-23: Settings: X/Y/Z first on Axes, Spindle/ATC first on Spindle (Stepping moved out of the Configured top row)
   Updated: 2026-12-24: Settings: bus/pin acronyms capitalized (VSPI, SD Card, MISO, MOSI, SCK, CS, RXD, TXD, RTS, BCK, WS, IP) and Frequency (Hz)
+  Updated: 2026-12-28: Settings: FluidNC my-changes-3 keys (I2SO Min Pulse/OE Pin, UART CTS/Passthrough); enum values matched ignoring case ([R379], [R380])

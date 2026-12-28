@@ -90,17 +90,6 @@ sdcard:
   card_detect_pin: NO_PIN
   frequency_hz: 8000000
 
-oled:
-  report_interval_ms: 500
-  i2c_num: 0
-  i2c_address: 60
-  width: 128
-  height: 64
-  flip: true
-  mirror: false
-  type: SH1106
-  radio_delay_ms: 1000
-
 start:
   must_home: false
   deactivate_parking: false
@@ -284,17 +273,6 @@ sdcard:
   card_detect_pin: NO_PIN
   frequency_hz: 8000000
 
-oled:
-  report_interval_ms: 500
-  i2c_num: 0
-  i2c_address: 60
-  width: 128
-  height: 64
-  flip: true
-  mirror: false
-  type: SH1106
-  radio_delay_ms: 1000
-
 start:
   must_home: false
   deactivate_parking: false
@@ -422,6 +400,9 @@ synchro:
 H100:
   uart_num: 2
   modbus_id: 1
+  debug: 1
+  poll_ms: 250
+  retries: 5
   spinup_ms: 0
   spindown_ms: 0
   tool_num: 0
@@ -429,6 +410,8 @@ H100:
   off_on_alarm: false
   m6_macro:
   atc: atc_manual
+  disable_with_s0: false
+  s0_with_disable: true
 
 atc_manual:
   safe_z_mpos_mm: 50
@@ -476,17 +459,6 @@ sdcard:
   cs_pin: gpio.5
   card_detect_pin: NO_PIN
   frequency_hz: 8000000
-
-oled:
-  report_interval_ms: 500
-  i2c_num: 0
-  i2c_address: 60
-  width: 128
-  height: 64
-  flip: true
-  mirror: false
-  type: SH1106
-  radio_delay_ms: 1000
 
 start:
   must_home: false
@@ -671,17 +643,6 @@ sdcard:
   card_detect_pin: NO_PIN
   frequency_hz: 8000000
 
-oled:
-  report_interval_ms: 500
-  i2c_num: 0
-  i2c_address: 60
-  width: 128
-  height: 64
-  flip: true
-  mirror: false
-  type: SH1106
-  radio_delay_ms: 1000
-
 start:
   must_home: false
   deactivate_parking: false
@@ -722,10 +683,8 @@ kinematics:
     linkage_mm: 133.5
     end_effector_triangle_mm: 86.603
     kinematic_segment_len_mm: 1
-    homing_mpos_radians: 0, 0, 0
-    soft_limits: false
-    max_z_mm: 0
-    use_servos: true
+    use_servos: false
+    up_degrees: -30
 
 axes:
   shared_stepper_disable_pin: NO_PIN
@@ -904,14 +863,6 @@ sdcard:
 i2c0:
   sda_pin: gpio.13
   scl_pin: gpio.14
-oled:
-  type: "SH1106"
-  i2c_num: 0
-  i2c_address: 60
-  width: 128
-  height: 64
-  radio_delay_ms: 1000
-
 atc_tool_table:
 
 #uart1:

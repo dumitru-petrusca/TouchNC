@@ -264,15 +264,6 @@ test('iterate', () => {
     "/sdcard/cs_pin=gpio.5",
     "/sdcard/card_detect_pin=NO_PIN",
     "/sdcard/frequency_hz=8000000",
-    "/oled/report_interval_ms=500",
-    "/oled/i2c_num=0",
-    "/oled/i2c_address=60",
-    "/oled/width=128",
-    "/oled/height=64",
-    "/oled/flip=true",
-    "/oled/mirror=false",
-    "/oled/type=SH1106",
-    "/oled/radio_delay_ms=1000",
     "/start/must_home=false",
     "/start/deactivate_parking=false",
     "/start/check_limits=true",
@@ -412,17 +403,6 @@ sdcard:
   cs_pin: gpio.5
   card_detect_pin: NO_PIN
   frequency_hz: 8000000
-
-oled:
-  report_interval_ms: 500
-  i2c_num: 0
-  i2c_address: 60
-  width: 128
-  height: 64
-  flip: true
-  mirror: false
-  type: SH1106
-  radio_delay_ms: 1000
 
 start:
   must_home: false
