@@ -15,8 +15,8 @@ import {ConnectionStatus, setConnectionStatus} from '../http/connection';
 import {messages} from '../messages/messages';
 import {processMachineState} from './machine';
 import {
-  abortReasonFor, bandsOf, feedLevels, formatBand, levelLines, levelPlan, readAxisSettings, ResonanceSweep,
-  startBlockReason, stepRateHz,
+  abortReasonFor, bandsOf, feedLevels, formatBand, formatFeed, levelLines, levelPlan, readAxisSettings,
+  refineStepPct, ResonanceSweep, startBlockReason, stepRateHz,
 } from './resonance';
 import {State} from '../events/eventbus';
 
@@ -37,14 +37,16 @@ async function ack(n = 1) {
 const report = (s: string) => processMachineState(s);
 
 describe('resonance test logic ([R385], [R387], [R388], [R394])', () => {
-  test('[E407] [R385] feed levels rise geometrically, skip repeats and end at Max feed', () => {
+  test('[E407] [R385] feed levels rise geometrically to 0.01 mm/min, skip repeats and end at Max feed', () => {
     const levels = feedLevels(20, 3000, 5);
     expect(levels).toHaveLength(104);
-    expect(levels.slice(0, 7)).toEqual([20, 21, 22, 23, 24, 26, 27]);
-    expect(levels.slice(-4)).toEqual([2630, 2762, 2900, 3000]);
+    expect(levels.slice(0, 7)).toEqual([20, 21, 22.05, 23.15, 24.31, 25.53, 26.8]);
+    expect(levels.slice(-4)).toEqual([2630.03, 2761.53, 2899.6, 3000]);
     const ten = feedLevels(1000, 2000, 5);
-    expect(ten.slice(0, 4)).toEqual([1000, 1050, 1103, 1158]);
-    expect(ten.slice(-3)).toEqual([1886, 1980, 2000]);
+    expect(ten.slice(0, 4)).toEqual([1000, 1050, 1102.5, 1157.63]);
+    expect(ten.slice(-3)).toEqual([1885.65, 1979.93, 2000]);
+    expect(feedLevels(15, 18, 5)).toEqual([15, 15.75, 16.54, 17.36, 18]);
+    expect(feedLevels(1, 1.05, 0.1).every((f, i, a) => i == 0 || f > a[i - 1])).toBe(true);  // repeats skipped
   });
 
   test('[E408] [R385] stroke, repeat count and the not reached tag', () => {
@@ -66,20 +68,37 @@ describe('resonance test logic ([R385], [R387], [R388], [R394])', () => {
     expect(stepRateHz(1500, 800)).toBe(20000);
   });
 
+  test('[E415] [R387] [R388] fractional feeds go into the F word with up to 2 decimals', () => {
+    expect(levelLines('x', -100, levelPlan(16.54, 20, 2, 500))).toEqual([
+      '$J=G53 G21 F16.54 X-100.000', '$J=G53 G21 F16.54 X-99.724', '$J=G53 G21 F16.54 X-100.000',
+    ]);
+    expect(levelLines('x', 0, levelPlan(16.5, 20, 2, 500))[0]).toBe('$J=G53 G21 F16.5 X0.000');
+    expect(formatFeed(1157.625)).toBe('1157.63');
+    expect(formatFeed(2000)).toBe('2000');
+    expect(stepRateHz(16.54, 800)).toBe(221);
+  });
+
   test('[E413] [R394] consecutive marked levels merge into bands', () => {
     const levels = feedLevels(1000, 2000, 5);
     const marked = new Set([0, 1, 2, levels.length - 1]);
     const bands = bandsOf(levels.length, marked);
     expect(bands).toEqual([{first: 0, last: 2}, {first: levels.length - 1, last: levels.length - 1}]);
     expect(bands.map(b => formatBand(levels[b.first], levels[b.last], 800)))
-        .toEqual(['1000\u20131103 mm/min (13333\u201314707 Hz)', '2000 mm/min (26667 Hz)']);
+        .toEqual(['1000\u20131102.5 mm/min (13333\u201314700 Hz)', '2000 mm/min (26667 Hz)']);
   });
 
-  test('[E414] [R395] refine levels at 1 % from the level below to the level above the band', () => {
-    const levels = feedLevels(1000, 1158, 1);
-    expect(levels.slice(0, 5)).toEqual([1000, 1010, 1020, 1030, 1041]);
-    expect(levels.slice(-2)).toEqual([1149, 1158]);
-    expect(formatBand(1030, 1094, 800)).toBe('1030\u20131094 mm/min (13733\u201314587 Hz)');
+  test('[E414] [E416] [R395] refine at a fifth of the step (at least 0.1 %), again and again', () => {
+    expect(refineStepPct(5)).toBe(1);
+    expect(refineStepPct(1)).toBe(0.2);
+    expect(refineStepPct(0.2)).toBe(0.1);
+    const levels = feedLevels(1000, 1157.63, 1);
+    expect(levels.slice(0, 5)).toEqual([1000, 1010, 1020.1, 1030.3, 1040.6]);
+    expect(levels.slice(-2)).toEqual([1149.47, 1157.63]);
+    expect(levels[9]).toBe(1093.69);
+    expect(formatBand(1030.3, 1093.69, 800)).toBe('1030.3\u20131093.69 mm/min (13737\u201314583 Hz)');
+    const again = feedLevels(levels[2], levels[10], 0.2);
+    expect(again.slice(0, 3)).toEqual([1020.1, 1022.14, 1024.18]);
+    expect(again.slice(-2)).toEqual([1102.77, 1104.62]);
   });
 
   test('[R391] states and pins that end the sweep', () => {

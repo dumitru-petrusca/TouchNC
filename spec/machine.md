@@ -403,26 +403,29 @@ marks the feeds that sound rough ([D51], [X10]).
   `Cannot read <AXIS> settings from FluidNC` ([M94]).
 - [R384] [U113] holds these fields, numpad buttons per [P10], always in mm and mm/min whatever the
   `G20`/`G21` mode ([R392]); their values last for the page session only ([X10]). Choosing another
-  `Axis` resets `Max feed` to its default for that axis.
+  `Axis` resets `Max feed` to its default for that axis. `Min feed`, `Max feed` and `Step` take
+  decimals and keep one (`0.1` mm/min, `0.1 %`).
 
   | Field | Range | Default |
   | --- | --- | --- |
   | `Axis` (`#res-axis`) | each {Axis} | `X` |
   | `Min feed` (`#res-feed-min`) | `1` – `Max feed` mm/min | `20` |
   | `Max feed` (`#res-feed-max`) | `Min feed` – the axis `max_rate_mm_per_min` | `3000`, or the axis max rate when lower |
-  | `Step` (`#res-step`) | `1`–`25` % | `5` |
+  | `Step` (`#res-step`) | `0.1`–`25` % | `5` |
   | `Stroke` (`#res-stroke`) | `1`–`100` mm | `20` |
   | `Time per feed` (`#res-time`) | `1`–`10` s | `2` |
   - [E406] ([R384]): X `max_rate_mm_per_min: 2000` → `Max feed` is `2000`; choosing Z with `5000` →
-    `Max feed` is `3000`; entering `2500` for X is refused.
-- [R385] Feed levels are `round(Min feed × (1 + Step / 100)^k)` mm/min for `k = 0, 1, …` while below
-  `Max feed`, repeats skipped, then `Max feed` itself. At level `F` with stroke `S` and time `T`,
+    `Max feed` is `3000`; entering `2500` for X is refused; `Min feed` `16.04` is kept as `16`,
+    `Step` `0.25` as `0.3`.
+- [R385] Feed levels are `Min feed × (1 + Step / 100)^k` mm/min rounded to `0.01` (never to whole
+  mm/min) for `k = 0, 1, …` while below `Max feed`, repeats skipped, then `Max feed` itself. At level `F` with stroke `S` and time `T`,
   the axis strokes `s = min(S, F × T / 120)` mm out and back `n = ceil(F × T / (120 × s))` times
   (about `T` s of motion). A level with `s < (F / 60)² / a` (`a` the axis acceleration in mm/s²)
   cannot reach `F` and is tagged `not reached`.
   - [E407] ([R385]): `20`–`3000` mm/min at `5 %` → 104 levels
-    `20, 21, 22, 23, 24, 26, 27, …, 2630, 2762, 2900, 3000`; `1000`–`2000` →
-    `1000, 1050, 1103, 1158, …, 1886, 1980, 2000`.
+    `20, 21, 22.05, 23.15, 24.31, 25.53, 26.8, …, 2630.03, 2761.53, 2899.6, 3000`; `1000`–`2000` →
+    `1000, 1050, 1102.5, 1157.63, …, 1885.65, 1979.93, 2000`; `15`–`18` → `15, 15.75, 16.54,
+    17.36, 18`.
   - [E408] ([R385]): `S = 20`, `T = 2` → `F = 20`: `s = 0.333` mm, `n = 1`; `F = 1500`: `s = 20`,
     `n = 2`; `F = 3000`: `s = 20`, `n = 3`, reached with `a = 500` (needs `5` mm) and `not reached`
     with `a = 100` (needs `25` mm).
@@ -436,8 +439,8 @@ marks the feeds that sound rough ([D51], [X10]).
     reason.
 - [R387] The sweep moves the axis only with jog lines in machine coordinates and mm ([D51]): each
   level sends `$J=G53 G21 F<F> <AXIS><p>` (back to the start; no motion when already there), then
-  `n` pairs `$J=G53 G21 F<F> <AXIS><p + s>` and `$J=G53 G21 F<F> <AXIS><p>`, positions with 3
-  decimals.
+  `n` pairs `$J=G53 G21 F<F> <AXIS><p + s>` and `$J=G53 G21 F<F> <AXIS><p>`, `F` with up to 2
+  decimals (trailing zeros trimmed) and positions with 3 decimals.
   Timing: each line is sent once the previous one is acknowledged (`ok`), so at most one sweep line
   is outstanding; the next level starts after the level's last `ok` and a later `Idle` report.
   Order: through the line queue ([R8]).
@@ -446,7 +449,11 @@ marks the feeds that sound rough ([D51], [X10]).
   - [E410] ([R387]): X, `p = -100`, direction `+`, `F = 1500`, `S = 20`, `T = 2` → sends
     `$J=G53 G21 F1500 X-100.000`, then `X-80.000`, `X-100.000`, `X-80.000`, `X-100.000` lines with
     the same `$J=G53 G21 F1500` prefix.
-- [R388] [U114] shows the current level's feed (`#res-feed`, `<F> mm/min`), its step rate
+  - [E415] ([R387], [R388]): level `F = 16.54`, `p = -100`, `S = 20`, `T = 2` → `s = 0.276` mm;
+    sends `$J=G53 G21 F16.54 X-100.000`, `$J=G53 G21 F16.54 X-99.724`, `$J=G53 G21 F16.54 X-100.000`;
+    with `steps_per_mm: 800`, [U114] shows `16.54 mm/min` and `221 Hz`.
+- [R388] [U114] shows the current level's feed (`#res-feed`, `<F> mm/min`; feeds everywhere in the
+  test show up to 2 decimals, trailing zeros trimmed), its step rate
   (`#res-hz`, `<round(F / 60 × steps_per_mm)> Hz`), `#res-level` (`<k + 1> / <levels>`, plus
   `not reached` per [R385] and `marked` once marked), and `Paused` while paused.
   - [E411] ([R388]): X `steps_per_mm: 800`, level 5 of 104 at `F = 1500` → `1500 mm/min`,
@@ -489,15 +496,18 @@ marks the feeds that sound rough ([D51], [X10]).
   consecutive marked levels), lowest first, as `<Fa>–<Fb> mm/min (<Ha>–<Hb> Hz)`, or
   `<F> mm/min (<H> Hz)` for one level; with no marks it reads `No rough feeds marked`. `New test`
   (`#res-new`) returns to [U113] with the same values.
-  - [E413] ([R394]): X `steps_per_mm: 800`, `1000`–`2000` swept with `1000`, `1050`, `1103` and
-    `2000` marked → bands `1000–1103 mm/min (13333–14707 Hz)` and `2000 mm/min (26667 Hz)`.
-- [R395] Each band has `Refine` (`#res-refine-<n>`): after the `Start` checks ([R386]) it sweeps
-  from the level below the band to the level above it (within `Min feed`–`Max feed`) at `1 %` steps
-  with the same axis, stroke and time; the band then spans the first to last refine-marked level, or
-  stays unchanged and is tagged `not confirmed` when none was marked.
-  - [E414] ([R395]): band `1000–1103` of [E413] → levels
-    `1000, 1010, 1020, 1030, 1041, …, 1149, 1158`; `1030`–`1094` marked →
-    `1030–1094 mm/min (13733–14587 Hz)`.
+  - [E413] ([R394]): X `steps_per_mm: 800`, `1000`–`2000` swept with `1000`, `1050`, `1102.5` and
+    `2000` marked → bands `1000–1102.5 mm/min (13333–14700 Hz)` and `2000 mm/min (26667 Hz)`.
+- [R395] Each band has `Refine` (`#res-refine-<n>`): after the `Start` checks ([R386]) it sweeps,
+  with the same axis, stroke and time, from the level below the band to the level above it in the
+  sweep that found the band, at a fifth of that sweep's step (at least `0.1 %`). The band then spans
+  the first to last refine-marked level and keeps that refine sweep, so `Refine` narrows it again;
+  with no marks it stays unchanged and is tagged `not confirmed`.
+  - [E414] ([R395]): band `1000–1102.5` of [E413] (`5 %`) → `1 %` levels
+    `1000, 1010, 1020.1, 1030.3, 1040.6, …, 1149.47, 1157.63`; `1030.3`–`1093.69` marked →
+    `1030.3–1093.69 mm/min (13737–14583 Hz)`.
+  - [E416] ([R395]): `Refine` on that band again → `0.2 %` levels from `1020.1` to `1104.62`
+    (`1020.1, 1022.14, 1024.18, …, 1102.77, 1104.62`); after that `0.1 %` steps.
 
 ## Flows
 ### [F2] Home, jog, zero an axis and recover from an alarm

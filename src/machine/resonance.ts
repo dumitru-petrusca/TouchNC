@@ -39,18 +39,28 @@ export const readingReason = (axis: string) => `Reading ${axis.toUpperCase()} se
 export const readFailedReason = (axis: string) => `Cannot read ${axis.toUpperCase()} settings from FluidNC`;
 export const stoppedMessage = (reason: string) => `Resonance test stopped: ${reason}`;
 
-/** The feed levels from `min` up to `max` in `stepPct` % steps, repeats skipped, `max` last ([R385]). */
+/** A feed rounded to 0.01 mm/min: feeds are never rounded to whole mm/min ([R385]). */
+export const roundFeed = (f: number) => Math.round(f * 100) / 100;
+
+/** A feed with up to 2 decimals, trailing zeros trimmed: `16.5`, `1157.63`, `2000` ([R387], [R388]). */
+export const formatFeed = (f: number) => String(roundFeed(f));
+
+/** The feed levels from `min` up to `max` in `stepPct` % steps (0.01 mm/min), repeats skipped, `max` last ([R385]). */
 export function feedLevels(min: number, max: number, stepPct: number): number[] {
   const out: number[] = [];
   const factor = 1 + stepPct / 100;
+  const top = roundFeed(max);
   for (let k = 0; ; k++) {
-    const f = Math.round(min * Math.pow(factor, k));
-    if (f >= max) break;
+    const f = roundFeed(min * Math.pow(factor, k));
+    if (f >= top) break;
     if (out[out.length - 1] != f) out.push(f);
   }
-  out.push(Math.round(max));
+  out.push(top);
   return out;
 }
+
+/** The Refine step: a fifth of the step of the sweep that found the band, at least 0.1 % ([R395]). */
+export const refineStepPct = (parentStepPct: number) => Math.max(0.1, Math.round(parentStepPct / 5 * 1000) / 1000);
 
 /** The stroke and repeat count for a level ([R385]). */
 export function levelPlan(feed: number, stroke: number, timeS: number, accel: number): LevelPlan {
@@ -66,7 +76,7 @@ export const stepRateHz = (feed: number, stepsPerMm: number) => Math.round(feed 
 /** The jog lines of one level ([R387]): back to the start, then `n` out-and-back pairs. */
 export function levelLines(axis: string, start: number, plan: LevelPlan): string[] {
   const a = axis.toUpperCase();
-  const line = (pos: number) => `$J=G53 G21 F${plan.feed} ${a}${pos.toFixed(3)}`;
+  const line = (pos: number) => `$J=G53 G21 F${formatFeed(plan.feed)} ${a}${pos.toFixed(3)}`;
   const lines = [line(start)];
   for (let i = 0; i < plan.n; i++) {
     lines.push(line(start + plan.s), line(start));
@@ -94,8 +104,8 @@ export function bandsOf(levelCount: number, marked: Set<number>): Band[] {
 export function formatBand(lo: number, hi: number, stepsPerMm: number): string {
   const hz = (f: number) => stepRateHz(f, stepsPerMm);
   return lo == hi
-    ? `${lo} mm/min (${hz(lo)} Hz)`
-    : `${lo}\u2013${hi} mm/min (${hz(lo)}\u2013${hz(hi)} Hz)`;
+    ? `${formatFeed(lo)} mm/min (${hz(lo)} Hz)`
+    : `${formatFeed(lo)}\u2013${formatFeed(hi)} mm/min (${hz(lo)}\u2013${hz(hi)} Hz)`;
 }
 
 const SETTING_KEYS: [keyof AxisSettings, string][] = [

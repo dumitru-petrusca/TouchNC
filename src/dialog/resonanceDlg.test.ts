@@ -122,6 +122,14 @@ describe('ResonanceDialog ([U113]–[U115])', () => {
     expect(text('res-feed-max')).toContain('1500 mm/min');
     enter('res-step', '30');
     expect(text('res-step')).toContain('5 %');
+    enter('res-step', '0.25');
+    expect(text('res-step')).toContain('0.3 %');
+    enter('res-feed-min', '16.04');
+    expect(text('res-feed-min')).toContain('16 mm/min');
+    enter('res-feed-min', '0.5');  // below 1 mm/min: refused
+    expect(text('res-feed-min')).toContain('16 mm/min');
+    enter('res-step', '5');
+    enter('res-feed-min', '20');
     btn('res-axis-z').click();  // a new axis resets Max feed to its default
     expect(text('res-feed-max')).toContain('3000 mm/min');
     btn('res-axis-x').click();
@@ -158,7 +166,7 @@ describe('ResonanceDialog ([U113]–[U115])', () => {
     expect(byId('res-chart').children).toHaveLength(1);  // only the swept level ([R394])
   });
 
-  test('[E413] [R394] [R395] results list the bands; Refine narrows a band or tags it not confirmed', async () => {
+  test('[E413] [E414] [E416] [R394] [R395] results list the bands; Refine narrows a band again and again or tags it not confirmed', async () => {
     await open();
     enter('res-feed-min', '1000');
     enter('res-feed-max', '2000');
@@ -172,19 +180,26 @@ describe('ResonanceDialog ([U113]–[U115])', () => {
       await finishLevel();
     }
     expect(Array.from(byId('res-bands').querySelectorAll('span')).map(s => s.textContent))
-        .toEqual(['1000\u20131103 mm/min (13333\u201314707 Hz)', '2000 mm/min (26667 Hz)']);
+        .toEqual(['1000\u20131102.5 mm/min (13333\u201314700 Hz)', '2000 mm/min (26667 Hz)']);
     expect(byId('res-chart').children).toHaveLength(levels);
 
-    btn('res-refine-1').click();  // 1000 … 1158 at 1 %
+    btn('res-refine-1').click();  // 1000 … 1157.63 at 1 %
     expect(lines().slice(-1)).toEqual(['$J=G53 G21 F1000 X-100.000']);
     for (let k = 0; k < 16; k++) {
-      if (k >= 3 && k <= 9) {  // 1030 … 1094
+      if (k >= 3 && k <= 9) {  // 1030.3 … 1093.69
         byId('res-rough').dispatchEvent(new Event('pointerdown'));
         byId('res-rough').dispatchEvent(new Event('pointerup'));
       }
       await finishLevel();
     }
-    expect(byId('res-bands').querySelector('span')!.textContent).toBe('1030\u20131094 mm/min (13733\u201314587 Hz)');
+    expect(byId('res-bands').querySelector('span')!.textContent).toBe('1030.3\u20131093.69 mm/min (13737\u201314583 Hz)');
+
+    btn('res-refine-1').click();  // again: 1020.1 … 1104.62 at 0.2 % ([E416])
+    expect(lines().slice(-1)).toEqual(['$J=G53 G21 F1020.1 X-100.000']);
+    expect(text('res-level')).toBe('1 / 41');
+    btn('res-stop').click();
+    expect(byId('res-bands').querySelector('span')!.textContent)
+        .toBe('1030.3\u20131093.69 mm/min (13737\u201314583 Hz) \u00b7 not confirmed');
 
     btn('res-refine-2').click();
     btn('res-stop').click();
