@@ -149,8 +149,8 @@
 - [M76] Tool table Dropbox export: confirmation `Export tool table`
   `"Export <n> tools and <m> holders to Dropbox? This replaces /TouchNC/tools.json."` (`Cancel` /
   `Export`), notice `"Exported <n> tools and <m> holders to Dropbox"` (`tool`/`holder` when a count
-  is 1; `<n>` = non-empty slots, `<m>` = library holders; info log) and
-  error `"Cannot export tools to Dropbox: <reason>"` (error log). ([R304])
+  is 1; `<n>` = non-empty slots, `<m>` = library holders; info log) and error
+  `"Cannot export tools to Dropbox: <reason>"` (error log). ([R304])
 - [M77] Tool table Dropbox import: confirmation `Import tool table` (danger)
   `"Import <n> tools and <m> holders from Dropbox? This replaces T1–T15, merges the holders into the library and marks every tool length unmeasured — measure the reference tool, then each tool, before running."`
   (`Cancel` / `Import`), notice
@@ -159,9 +159,9 @@
   confirmation
   `"Import <n> tools and <m> holders from Dropbox into the simulator? This replaces T1–T15 including their Z offsets and merges the holders into the library."`
   and notice
-  `"Imported <n> tools and <m> holders from Dropbox into the simulator, including Z offsets"`; errors
-  `"Cannot import tools from Dropbox: <reason>"` (including `Not connected to the simulator.`),
-  `"No tools.json in Dropbox — export first"` and
+  `"Imported <n> tools and <m> holders from Dropbox into the simulator, including Z offsets"`;
+  errors `"Cannot import tools from Dropbox: <reason>"` (including
+  `Not connected to the simulator.`), `"No tools.json in Dropbox — export first"` and
   `"Invalid tools.json: <not JSON | expected {version: 1 or 2, tools: [...]} | tool <i> is invalid | duplicate tool T<n> | T<n> has an invalid name | T<n> has an invalid <field> | more than one PROBE tool | holder <i> is invalid | duplicate holder ID <id> | T<n> uses unknown holder <id>>"`
   (error log). ([R307], [R315])
 - [M78] Fixture library storage warnings (warning log):
@@ -194,9 +194,16 @@
   - `"E-Stop is active. Release E-Stop, then reset and unlock."`
   - `"Fault input is active. Clear the fault, then reset and unlock."`
   - `"Machine is in alarm. Unlock first."`
-- [M92] `"T<n> is at the same height as T<m> (Z <z>). Did you move Z to touch off this tool? Its
-  offset would be <offset>."` (`Same height` confirmation, `Cancel` / `Measure anyway`, values in
-  active units with 3 decimals mm / 4 in; [R361])
+- [M92]
+  `"T<n> is at the same height as T<m> (Z <z>). Did you move Z to touch off this tool? Its offset would be <offset>."`
+  (`Same height` confirmation, `Cancel` / `Measure anyway`, values in active units with 3 decimals
+  mm / 4 in; [R361])
 - [M93] Controller reset: `"<firmware> reset"` (e.g. `FluidNC v3.9.6 (simulator) reset`, else
   `"Controller reset"`; messages log, [R7]) and `"Controller reset (<firmware> <version>)"` (Flight
   Recorder reset event and trigger, pill `Reset`; [R364])
+- [M94] Resonance test start reasons (`#res-reason`; the first one also as the [U112] tooltip;
+  [R383], [R386], [R396]): `"Machine must be Idle"`, `"Reading <AXIS> settings…"`,
+  `"Cannot read <AXIS> settings from FluidNC"`, besides [M3] and [M91].
+- [M95] `"Resonance test stopped: <reason>"` with `<reason>` one of `connection lost`, `alarm`,
+  `door open`, `feed hold`, `E-Stop or fault input`, `machine state <state>`, `FluidNC error <text>`
+  (warning log and results header; [R391])

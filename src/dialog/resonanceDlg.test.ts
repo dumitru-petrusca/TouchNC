@@ -1,0 +1,203 @@
+import '../ui/ui';
+import '../ui/icons';
+import '../ui/button';
+
+jest.mock('../http/http', () => ({
+  ...jest.requireActual('../http/http'),
+  sendCommandAndGetStatus: jest.fn(),
+  sendCommand: jest.fn(() => Promise.resolve()),
+  sendHttpRequest: jest.fn(),
+}));
+jest.mock('../messages/messages', () => ({
+  messages: {info: jest.fn(), warning: jest.fn(), error: jest.fn(), message: jest.fn()},
+}));
+jest.mock('../ui/numpad', () => ({
+  NumpadType: {INTEGER: 0, FLOAT: 1, IP: 2},
+  Numpad: jest.fn(),
+}));
+jest.mock('../machine/jogPanel', () => ({setKeyboardJogBlocked: jest.fn()}));
+
+import {CANCEL_JOG_CMD, sendCommand, sendCommandAndGetStatus, sendHttpRequest} from '../http/http';
+import {ConnectionStatus, setConnectionStatus} from '../http/connection';
+import {Numpad} from '../ui/numpad';
+import {setKeyboardJogBlocked} from '../machine/jogPanel';
+import {processMachineState, setMachineProperties} from '../machine/machine';
+import {ResonanceDialog} from './resonanceDlg';
+import {closeModal, getActiveModal} from './modaldlg';
+
+(globalThis as any).structuredClone ??= (v: any) => JSON.parse(JSON.stringify(v));
+
+const flush = () => new Promise(r => setTimeout(r, 0));
+const byId = (id: string) => document.getElementById(id) as HTMLElement;
+const btn = (id: string) => byId(id) as HTMLButtonElement;
+const text = (id: string) => byId(id)?.textContent ?? '';
+
+const SETTINGS: Record<string, Record<string, string>> = {
+  x: {steps_per_mm: '800', max_rate_mm_per_min: '2000', acceleration_mm_per_sec2: '500'},
+  y: {steps_per_mm: '800', max_rate_mm_per_min: '2000', acceleration_mm_per_sec2: '500'},
+  z: {steps_per_mm: '400', max_rate_mm_per_min: '5000', acceleration_mm_per_sec2: '200'},
+};
+let replies: {cmd: string, ok: () => void}[] = [];
+const lines = () => (sendCommandAndGetStatus as jest.Mock).mock.calls.map(c => c[0]);
+const cancels = () => (sendCommand as jest.Mock).mock.calls.filter(c => c[0] == CANCEL_JOG_CMD).length;
+
+/** Acknowledges every jog line of the current level and reports Idle: the next level starts. */
+async function finishLevel() {
+  while (replies.length) {
+    replies.shift()!.ok();
+    await flush();
+  }
+  processMachineState('<Idle|MPos:-100,0,0|FS:0,0>');
+  await flush();
+}
+
+/** Enters a value through the field's numpad (the Numpad mock hands over its `set` callback). */
+function enter(id: string, value: string) {
+  btn(id).click();
+  const calls = (Numpad as unknown as jest.Mock).mock.calls;
+  calls[calls.length - 1][2](value);
+}
+
+async function open() {
+  const dlg = new ResonanceDialog();
+  await flush();
+  await flush();
+  return dlg;
+}
+
+describe('ResonanceDialog ([U113]–[U115])', () => {
+  beforeAll(() => setMachineProperties({machine: 'MILL', axes: 3} as any));
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    while (getActiveModal()) closeModal();
+    document.body.innerHTML = '';
+    replies = [];
+    (sendCommandAndGetStatus as jest.Mock).mockImplementation((cmd: string) =>
+        new Promise<void>(ok => replies.push({cmd, ok})));
+    (sendHttpRequest as jest.Mock).mockImplementation((url: string) => {
+      const name = decodeURIComponent(url.replace('/command?plain=', ''));
+      const [, , axis, key] = name.split('/');
+      return Promise.resolve(SETTINGS[axis] ? `${name}=${SETTINGS[axis][key]}\nok\n` : 'error:3\n');
+    });
+    setConnectionStatus(ConnectionStatus.CONNECTED);
+    processMachineState('<Idle|MPos:-100,0,0|FS:0,0>');
+  });
+
+  afterEach(() => {
+    while (getActiveModal()) closeModal();
+  });
+
+  test('[R396] [E409] [R386] [M94] Start waits for the axis settings, then needs Idle', async () => {
+    new ResonanceDialog();
+    expect(text('res-reason')).toBe('Reading X settings\u2026');
+    expect(btn('res-start').disabled).toBe(true);
+    await flush();
+    await flush();
+    expect(text('res-reason')).toBe('');
+    expect(btn('res-start').disabled).toBe(false);
+    processMachineState('<Jog|MPos:-100,0,0|FS:0,0>');
+    expect(text('res-reason')).toBe('Machine must be Idle');
+    expect(btn('res-start').disabled).toBe(true);
+    processMachineState('<Idle|MPos:-100,0,0|FS:0,0|Pn:E>');
+    expect(text('res-reason')).toBe('E-Stop is active. Release E-Stop, then reset and unlock.');
+  });
+
+  test('[R396] [M94] a failed read keeps Start disabled', async () => {
+    (sendHttpRequest as jest.Mock).mockResolvedValue('error:3\n');
+    await open();
+    expect(text('res-reason')).toBe('Cannot read X settings from FluidNC');
+    expect(btn('res-start').disabled).toBe(true);
+  });
+
+  test('[E406] [R384] [R393] Max feed follows the axis max rate; out-of-range values are refused', async () => {
+    await open();
+    expect(text('res-feed-max')).toContain('2000 mm/min');
+    btn('res-axis-z').click();
+    expect(text('res-feed-max')).toContain('3000 mm/min');
+    btn('res-axis-x').click();
+    enter('res-feed-max', '2500');
+    expect(text('res-feed-max')).toContain('2000 mm/min');
+    enter('res-feed-max', '1500');
+    expect(text('res-feed-max')).toContain('1500 mm/min');
+    enter('res-step', '30');
+    expect(text('res-step')).toContain('5 %');
+    btn('res-axis-z').click();  // a new axis resets Max feed to its default
+    expect(text('res-feed-max')).toContain('3000 mm/min');
+    btn('res-axis-x').click();
+  });
+
+  test('[R392] keyboard jogging is blocked while the dialog is open', async () => {
+    await open();
+    expect(setKeyboardJogBlocked).toHaveBeenLastCalledWith(true);
+    closeModal();
+    expect(setKeyboardJogBlocked).toHaveBeenLastCalledWith(false);
+  });
+
+  test('[R388] [R387] [R389] the sweep shows feed, Hz and level, and Rough! marks it', async () => {
+    await open();
+    enter('res-feed-min', '1500');
+    btn('res-start').click();
+    expect(lines()).toEqual(['$J=G53 G21 F1500 X-100.000']);
+    expect(text('res-feed')).toBe('1500 mm/min');
+    expect(text('res-hz')).toBe('20000 Hz');
+    expect(text('res-level')).toBe('1 / 7');
+    byId('res-rough').dispatchEvent(new Event('pointerdown'));
+    byId('res-rough').dispatchEvent(new Event('pointerup'));
+    expect(text('res-level')).toBe('1 / 7 \u00b7 marked');
+  });
+
+  test('[R390] [U114] Escape during the sweep is Stop and shows the results', async () => {
+    await open();
+    enter('res-feed-min', '1500');
+    btn('res-start').click();
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+    expect(cancels()).toBe(1);
+    expect(byId('resonance-dialog')).not.toBeNull();
+    expect(text('res-bands')).toBe('No rough feeds marked');
+    expect(byId('res-chart').children).toHaveLength(1);  // only the swept level ([R394])
+  });
+
+  test('[E413] [R394] [R395] results list the bands; Refine narrows a band or tags it not confirmed', async () => {
+    await open();
+    enter('res-feed-min', '1000');
+    enter('res-feed-max', '2000');
+    btn('res-start').click();
+    const levels = 16;  // 1000, 1050, 1103, 1158, …, 1980, 2000
+    for (let k = 0; k < levels; k++) {
+      if ([0, 1, 2, levels - 1].includes(k)) {
+        byId('res-rough').dispatchEvent(new Event('pointerdown'));
+        byId('res-rough').dispatchEvent(new Event('pointerup'));
+      }
+      await finishLevel();
+    }
+    expect(Array.from(byId('res-bands').querySelectorAll('span')).map(s => s.textContent))
+        .toEqual(['1000\u20131103 mm/min (13333\u201314707 Hz)', '2000 mm/min (26667 Hz)']);
+    expect(byId('res-chart').children).toHaveLength(levels);
+
+    btn('res-refine-1').click();  // 1000 … 1158 at 1 %
+    expect(lines().slice(-1)).toEqual(['$J=G53 G21 F1000 X-100.000']);
+    for (let k = 0; k < 16; k++) {
+      if (k >= 3 && k <= 9) {  // 1030 … 1094
+        byId('res-rough').dispatchEvent(new Event('pointerdown'));
+        byId('res-rough').dispatchEvent(new Event('pointerup'));
+      }
+      await finishLevel();
+    }
+    expect(byId('res-bands').querySelector('span')!.textContent).toBe('1030\u20131094 mm/min (13733\u201314587 Hz)');
+
+    btn('res-refine-2').click();
+    btn('res-stop').click();
+    expect(byId('res-bands').querySelectorAll('span')[1].textContent)
+        .toBe('2000 mm/min (26667 Hz) \u00b7 not confirmed');
+    btn('res-new').click();
+    expect(byId('res-start')).not.toBeNull();
+  });
+
+  test('[R391] [M95] an abort shows its reason above the results', async () => {
+    await open();
+    btn('res-start').click();
+    processMachineState('<Alarm|MPos:-100,0,0|FS:0,0>');
+    expect(text('res-stopped')).toBe('Resonance test stopped: alarm');
+  });
+});

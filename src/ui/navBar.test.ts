@@ -30,6 +30,7 @@ jest.mock('../dialog/pinsdlg', () => ({PinsDialog: jest.fn()}));
 jest.mock('../dialog/flightLogDlg', () => ({FlightLogDialog: jest.fn()}));
 jest.mock('../dialog/toolPickerDlg', () => ({ToolPickerDialog: jest.fn()}));
 jest.mock('../dialog/confirmdlg', () => ({ConfirmDialog: jest.fn()}));
+jest.mock('../dialog/resonanceDlg', () => ({openResonanceTest: jest.fn()}));
 
 import {sendCommand, sendCommandAndGetStatus, sendHttpRequest} from '../http/http';
 import {openCalculator} from './numpad';
@@ -41,10 +42,11 @@ import {PinsDialog} from '../dialog/pinsdlg';
 import {FlightLogDialog} from '../dialog/flightLogDlg';
 import {ToolPickerDialog} from '../dialog/toolPickerDlg';
 import {ConfirmDialog} from '../dialog/confirmdlg';
+import {openResonanceTest} from '../dialog/resonanceDlg';
 import {navBar, navMenuItems, stateText} from './navBar';
 import {createMainMenu} from './tabs';
 import {clearDisplayUnitsOverride, currentModal, processModal} from '../machine/modal';
-import {processMachineState} from '../machine/machine';
+import {processMachineState, setMachineProperties} from '../machine/machine';
 import {clearTool, processTools, setToolParams} from '../machine/tools';
 import {setProgramRunning} from './ui';
 import {State} from '../events/eventbus';
@@ -86,7 +88,7 @@ describe('nav bar', () => {
       for (const t of ['Stop program', 'Calculator', 'Status', 'Pins', 'Flight Log', 'Files', 'Homing', 'Restart']) {
         expect(menuItem(t)).not.toBeNull();
       }
-      expect(byId('dropdownmenu-content').querySelectorAll('[role=menuitem]')).toHaveLength(9);
+      expect(byId('dropdownmenu-content').querySelectorAll('[role=menuitem]')).toHaveLength(10);
       expect(byId('tool').textContent).toBe('T0');
       expect(document.getElementById('plane')).toBeNull();  // [R19] no plane label
       expect(byId('units').textContent).toBe('mm');
@@ -110,7 +112,7 @@ describe('nav bar', () => {
         rows: Array.from(g.querySelectorAll('[role=menuitem]')).map(r => `${r.id}=${r.textContent}`),
       }));
       expect(layout).toEqual([
-        {header: 'Machine', rows: ['Homing=Home all', 'Stop program=Stop program', 'Restart=Restart FluidNC']},
+        {header: 'Machine', rows: ['Homing=Home all', 'Resonance test=Resonance test', 'Stop program=Stop program', 'Restart=Restart FluidNC']},
         {header: 'Files & tools', rows: ['Files=Files', 'Calculator=Calculator']},
         {header: 'Diagnostics', rows: ['Status=Status', 'Pins=Pins', 'Flight Log=Flight Log', 'Sim panel=Sim panel']},
       ]);
@@ -151,6 +153,43 @@ describe('nav bar', () => {
       }
     });
 
+    test('[R383] [U112] Resonance test is in the Machine group on a Mill, enabled only while Idle with motion allowed', () => {
+      setConnectionStatus(ConnectionStatus.CONNECTED);
+      toggleMenu();
+      const item = menuItem('Resonance test') as HTMLButtonElement;
+      expect(item.style.display).toBe('');
+      expect(item.disabled).toBe(false);
+      expect(item.hasAttribute('title')).toBe(false);
+      item.click();
+      expect(openResonanceTest).toHaveBeenCalledTimes(1);
+      toggleMenu();
+      processMachineState('<Jog|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+      expect(item.disabled).toBe(true);
+      expect(item.title).toBe('Machine must be Idle');
+      processMachineState('<Alarm|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+      expect(item.title).toBe('Machine is in alarm. Unlock first.');
+      item.click();
+      expect(openResonanceTest).toHaveBeenCalledTimes(1);
+      setConnectionStatus(ConnectionStatus.DISCONNECTED);
+      expect(item.title).toBe('Not connected to FluidNC');
+      setConnectionStatus(ConnectionStatus.CONNECTED);
+      processMachineState('<Run|MPos:0,0,0|FS:0,0|WCO:0,0,0>');
+      setProgramRunning(true);
+      toggleMenu();
+      toggleMenu();
+      expect(item.title).toBe('Locked while a program runs');
+    });
+
+    test('[R383] Resonance test is hidden on a Lathe', () => {
+      setMachineProperties({machine: 'LATHE', axes: 3} as any);
+      try {
+        toggleMenu();
+        expect(menuItem('Resonance test').style.display).toBe('none');
+      } finally {
+        setMachineProperties({machine: 'MILL', axes: 3} as any);
+      }
+    });
+
     test('[R32] [U8] arrow keys move between usable rows and Escape closes back to the logo', () => {
       setConnectionStatus(ConnectionStatus.CONNECTED);
       toggleMenu();
@@ -158,8 +197,11 @@ describe('nav bar', () => {
       const key = (k: string) => menu.dispatchEvent(new KeyboardEvent('keydown', {key: k, bubbles: true}));
       key('Home');
       expect(document.activeElement!.id).toBe('Homing');
+      key('ArrowDown');
+      expect(document.activeElement!.id).toBe('Resonance test');
       key('ArrowDown');  // Stop program is disabled: skipped
       expect(document.activeElement!.id).toBe('Restart');
+      key('ArrowUp');
       key('ArrowUp');
       key('ArrowUp');  // wraps to the last visible row (Sim panel is hidden off the simulator)
       expect(document.activeElement!.id).toBe('Flight Log');

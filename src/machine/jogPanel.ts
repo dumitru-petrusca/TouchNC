@@ -21,6 +21,13 @@ let joggingAllowed = true;
 /** Tells the jog panels when jogging becomes allowed or not (only this module's panels listen). */
 const joggingAllowedChannel = new EventChannel<boolean>();
 
+/** Keyboard jogging is off while a dialog that runs its own motion is open (the resonance test, [R392]). */
+let keyboardJogBlocked = false;
+
+export function setKeyboardJogBlocked(blocked: boolean) {
+  keyboardJogBlocked = blocked;
+}
+
 export function setJoggingAllowed(allowed: boolean) {
   if (allowed != joggingAllowed) {
     joggingAllowed = allowed;
@@ -157,7 +164,7 @@ class JogController {
   private handleKeyDown = (event: KeyboardEvent) => {
     const activeTag = document.activeElement?.tagName;
     const editableFocused = activeTag == 'INPUT' || activeTag == 'TEXTAREA' || activeTag == 'SELECT';
-    if (event.repeat || isInputFocused || editableFocused || !this.allowed()) return;
+    if (event.repeat || isInputFocused || editableFocused || keyboardJogBlocked || !this.allowed()) return;
     const jog = keyboardJogs.get(event.key);
     if (jog == undefined) return;
     if (this.setting.getValue() == STEP) {

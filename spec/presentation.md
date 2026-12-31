@@ -5,31 +5,29 @@
   `"TouchNC"` logo tile (`#14304d` background, white `"Touch"`, `#ffc433` `"NC"`), vertical tab
   icons (`Manual`, `Program`, `CAM`, `Tools`, `FS`, `Settings`, `WiFi`, `Preferences` on Mill;
   `Manual`, `Settings`, `WiFi`, `Preferences` on Lathe; `Manual` is a 5-speed manual gearshift
-  pattern, the counterpart of `Program`'s automatic run), and the Mill messages toggle at the bottom. Mill
-  `Manual` stacks a seven-column top nav bar without `#btn-start` (active tool, `mm`/`in` units,
-  machine state, distance mode, `Spindle`, `Coolant`, `Fullscreen`; Lathe `Manual` keeps the
-  eight-column top nav bar with `#btn-start`; no bar has a work offset selector, [D18]), the DRO
-  strip (`#axis-position`: horizontal row of XYZ
-  axis cards above an optional horizontal row of jog-rate buttons, hidden by default unless
-  `Show Jog Bar` is enabled in {preferences}), and the tab body (`minmax(0, 1fr)`). Mill `Tools`
-  stacks a single combined top bar (active tool, `mm`/`in` units, inline XYZ readout + optional
-  jog-speed strip `#tools-dro`, `Holders` ([R288]) and `Fullscreen`) directly above the full-height
-  three-column body
-  (`minmax(0, 1fr)`): the 15-slot tool list (`#tools-list`), a live full-height 3D tool + holder
-  assembly preview (`#tools-preview`), and the selected tool's `Measure` / `Geometry` controls
-  (`#tools-side`). The logo toggles the navigation menu ([R32]); no top bar reserves space for a
-  menu button. Mill `Program` stacks a six-column top nav bar (active tool, `mm`/`in` units, machine
-  state/feed/RPM, `Coolant`, `Run`, `Fullscreen`) directly above the full-height body
-  (`minmax(0, 1fr)`), with a compact stacked coordinate card (`#compact-dro`, tapping an axis row
-  opens the axis dialog when idle) at the top of the `242` px right sidebar above overrides and 3D
-  viewer controls. `CAM` has only its file bar above the body ([R96]). Mill `FS` (`Feeds & Speeds`,
-  [U91]) is a full-page tab with no nav bar or DRO: a 4-field machine strip and clean toolbar
-  above the full-width borderless overrides table ([R270]). `Settings`, `WiFi`, and `Preferences` render
-  borderless three-column sections of full-row inline-labelled `--card-bg` pills beneath a
-  top header bar with borderless filter/action pills and the `50 × 50` px `Fullscreen` button.
-  Reference screens
-  (`1366×768`, Dark theme): [B10] (`Manual`), [B11] (`Program`), [B12] (`Tools`), [B13] (DRO
-  numpad), [B14] (`Settings`).
+  pattern, the counterpart of `Program`'s automatic run), and the Mill messages toggle at the
+  bottom. Mill `Manual` stacks a seven-column top nav bar without `#btn-start` (active tool,
+  `mm`/`in` units, machine state, distance mode, `Spindle`, `Coolant`, `Fullscreen`; Lathe `Manual`
+  keeps the eight-column top nav bar with `#btn-start`; no bar has a work offset selector, [D18]),
+  the DRO strip (`#axis-position`: horizontal row of XYZ axis cards above an optional horizontal row
+  of jog-rate buttons, hidden by default unless `Show Jog Bar` is enabled in {preferences}), and the
+  tab body (`minmax(0, 1fr)`). Mill `Tools` stacks a single combined top bar (active tool, `mm`/`in`
+  units, inline XYZ readout + optional jog-speed strip `#tools-dro`, `Holders` ([R288]) and
+  `Fullscreen`) directly above the full-height three-column body (`minmax(0, 1fr)`): the 15-slot
+  tool list (`#tools-list`), a live full-height 3D tool + holder assembly preview
+  (`#tools-preview`), and the selected tool's `Measure` / `Geometry` controls (`#tools-side`). The
+  logo toggles the navigation menu ([R32]); no top bar reserves space for a menu button. Mill
+  `Program` stacks a six-column top nav bar (active tool, `mm`/`in` units, machine state/feed/RPM,
+  `Coolant`, `Run`, `Fullscreen`) directly above the full-height body (`minmax(0, 1fr)`), with a
+  compact stacked coordinate card (`#compact-dro`, tapping an axis row opens the axis dialog when
+  idle) at the top of the `242` px right sidebar above overrides and 3D viewer controls. `CAM` has
+  only its file bar above the body ([R96]). Mill `FS` (`Feeds & Speeds`, [U91]) is a full-page tab
+  with no nav bar or DRO: a 4-field machine strip and clean toolbar above the full-width borderless
+  overrides table ([R270]). `Settings`, `WiFi`, and `Preferences` render borderless three-column
+  sections of full-row inline-labelled `--card-bg` pills beneath a top header bar with borderless
+  filter/action pills and the `50 × 50` px `Fullscreen` button. Reference screens (`1366×768`, Dark
+  theme): [B10] (`Manual`), [B11] (`Program`), [B12] (`Tools`), [B13] (DRO numpad), [B14]
+  (`Settings`).
 - [P2] **Themes:** `Light` and `Dark` themes controlled by `document.documentElement.dataset.theme`
   (`light` | `dark`) and CSS custom properties, persisted in `localStorage['touchnc.theme']` and
   `touchnc.json`. The 3D viewer canvas background syncs to `--viewer-bg` (`#ffffff` fallback).
@@ -61,15 +59,22 @@
   cards) and compact Program DRO axis rows (`.compactDroRow`, which stay at full `opacity: 1`).
   Numeric DRO readouts use `tabular-nums`.
 - [P6] **Touch feedback:** controlled by the `Feedback` preference ([R78]): `Visual` shows an
-  expanding amber ripple ring (`.tapRipple`, `52` px, `360` ms, `pointer-events: none` above
-  modals) at the tap point on every primary screen tap/click and briefly flashes (`.tapFlash`,
-  `220` ms) the tapped enabled button for low-sensitivity touchscreens (except controls marked
+  expanding amber ripple ring (`.tapRipple`, `52` px, `360` ms, `pointer-events: none` above modals)
+  at the tap point on every primary screen tap/click and briefly flashes (`.tapFlash`, `220` ms) the
+  tapped enabled button for low-sensitivity touchscreens (except controls marked
   `data-no-tap-feedback`, such as the MPG lock icon of [R23]); `Tactile` calls
-  `navigator.vibrate(200)` on button presses; `Audio` plays an embedded WAV click on button
-  presses; and `None` (default) disables all feedback.
-- [P9] **Inspect readability** ([R98], [R178]): in the CAM `Inspect` cards (`#step-details`) property
-  values are `2rem` semibold (labels and section titles `1.65rem`, label column `96` px) and wrap
-  onto a second line instead of being cut off, so they can be read from a distance in the shop.
+  `navigator.vibrate(200)` on button presses; `Audio` plays an embedded WAV click on button presses;
+  and `None` (default) disables all feedback.
+- [P9] **Inspect readability** ([R98], [R178]): in the CAM `Inspect` cards (`#step-details`)
+  property values are `2rem` semibold (labels and section titles `1.65rem`, label column `96` px)
+  and wrap onto a second line instead of being cut off, so they can be read from a distance in the
+  shop.
+- [P12] **Resonance test** ([U113]–[U115]): one `DialogShell` dialog showing one view at a time
+  (setup, sweep, results) without scrolling at `1024×600` and up. Sweep view: `#res-feed` in bold
+  `tabular-nums` at least `6rem`, `#res-hz` at `--text-xl` below it, `#res-rough` full width and at
+  least `160` px tall on `--warning` (`--danger` while held), then a `--ctrl-lg` row `Pause`,
+  `Back`, `Stop` (`btnDanger`). Results: chart bars `--warning`, band ranges shaded `--danger-soft`,
+  `not reached` levels at `opacity 0.4`.
 - [P10] **Touchscreen UI guidelines:**
   - Never use `<input type="number">` with desktop spin buttons; numeric fields must be touch-sized
     buttons that open TouchNC's `Numpad` popup (`FLOAT` or `INTEGER`).
@@ -81,8 +86,8 @@
   - Design for small shop-floor touchscreens (`1024–1366` px): generous tap targets, zero horizontal
     clipping of values or headers, and a full-page top-level tab instead of a cramped modal dialog
     for multi-column tables.
-- [P11] **Design token system:** shared CSS custom properties defined in `src/ui/commonStyles.ts`
-  on `:root` (Light) and `:root[data-theme="dark"]` (Dark) keep corner radii, control heights,
+- [P11] **Design token system:** shared CSS custom properties defined in `src/ui/commonStyles.ts` on
+  `:root` (Light) and `:root[data-theme="dark"]` (Dark) keep corner radii, control heights,
   typography, and semantic colours uniform across all tabs and dialogs:
   - **Radius scale:** `--radius-sm: 6px` (buttons, inputs, selects, compact rows/chips),
     `--radius-md: 10px` (cards, menus, tiles, segmented tracks, list containers, DRO/sim cards),

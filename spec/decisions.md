@@ -124,6 +124,21 @@
   costs `1.2–1.4 ×` generation time (`+70 ms` for verification on `Top.STEP`), within the `2 ×`
   budget; parsing it twice is `< 0.1 s`.
 
+- [D51] The resonance test ([R387]) strokes with `$J=G53 G21` jog lines, not `G91 G1` moves, and
+  reads the axis settings live from the controller (`$/axes/...`, [R396]), not from `config.yaml`.
+  Why: jog cancel (`0x85`) decelerates to a stop without a reset or alarm and keeps the position, so
+  `Pause`, `Back`, `Stop` and aborts need no feed hold + reset ([R31]); jogs leave the modal state
+  alone, so `G90`/`G91` and units need no restoring; FluidNC accepts jogs only in `Idle` or `Jog`
+  and constrains them to soft limits when enabled; `G53` absolute end points keep every stroke on
+  the start position after a cancel. The controller runs the config it booted with, and
+  `config.yaml` may be edited but not restarted, or fail to load ([I6]).
+
+- [D52] The resonance test ([R386]) does no travel check of its own: it strokes `+S` from wherever
+  the operator left the axis, and FluidNC's soft limits (which constrain jogs) and hard limits guard
+  the travel; a limit alarm aborts the test ([R391]).
+  Why: FluidNC reports no homed flag, so a check against the machine position means nothing before
+  homing; the Owner chose this over requiring or confirming homing (2026-12-31).
+
 ## Open questions
 - [Q1] (raised 2026-12-08) Unit-handling inconsistencies when the controller is in inch mode
   (`G20`): continuous jog sends `$J=G91 F<feed> <axis><dir>1000` without `G21` (1,000 inches in
@@ -191,3 +206,4 @@
 - [Q14] (removed 2026-12-22: replaced by [R266])
 - [Q15] (removed 2026-12-22: replaced by [R267])
 - [Q16] (removed 2026-12-26: replaced by [D50])
+- [Q17] (removed 2026-12-31: replaced by [D52])

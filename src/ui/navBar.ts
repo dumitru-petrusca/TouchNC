@@ -1,9 +1,9 @@
-import {label, panel, unsafeWhileRunning} from './ui';
+import {isProgramRunning, label, panel, unsafeWhileRunning} from './ui';
 import {button, fullscreenButton, labelledButton, setButtonIcon} from './button';
 import {
   css, cssClass, manualNavRowClass, navRowClass, programNavRowClass, toolsNavRowActionsClass, toolsNavRowClass,
 } from './commonStyles';
-import {MenuItem} from './menu';
+import {LOCKED_WHILE_RUNNING, MenuItem} from './menu';
 import {getSelectedTab} from './tabs';
 import {TAB_TOOLS} from '../config/preferences';
 import {StatusDialog} from '../dialog/statusdlg';
@@ -12,7 +12,9 @@ import {FlightLogDialog} from '../dialog/flightLogDlg';
 import {ToolPickerDialog} from '../dialog/toolPickerDlg';
 import {FSDialog} from '../fs/fsdialog';
 import {FSType} from '../fs/fs';
-import {currentState, homeAll, motionBlockReason, refuseIfMotionBlocked, restart, runningOrHeld, unlock} from '../machine/machine';
+import {currentState, homeAll, machine as machineType, MILL, motionBlockReason, refuseIfMotionBlocked, restart, runningOrHeld, unlock} from '../machine/machine';
+import {openResonanceTest} from '../dialog/resonanceDlg';
+import {IDLE_REASON} from '../machine/resonance';
 import {
   currentModal,
   isMmMode,
@@ -57,6 +59,12 @@ export function navMenuItems(): MenuItem[] {
   return [
     new MenuItem("Home all", homeAll, true, available, undefined,
         {id: 'Homing', icon: Icon.home, group: machine, whyDisabled: why}),
+    // Mill only: the ear-based resonance test, enabled while Idle with motion allowed ([R383])
+    new MenuItem("Resonance test", openResonanceTest, true,
+        () => available() && currentState.name == 'Idle' && !motionBlockReason(),
+        () => machineType == MILL,
+        {icon: Icon.arrowRange, group: machine,
+          whyDisabled: () => why() ?? (isProgramRunning() ? LOCKED_WHILE_RUNNING : motionBlockReason() ?? IDLE_REASON)}),
     new MenuItem("Stop program", stopProgram, false, () => available() && canStopProgram(), undefined,
         {icon: Icon.stop, group: machine, danger: true, whyDisabled: () => why() ?? 'No program running'}),
     new MenuItem("Restart FluidNC", restart, true, available, undefined,

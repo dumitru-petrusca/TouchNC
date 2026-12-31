@@ -4,7 +4,8 @@ Format: 0.1
 
 ## Files
 - [Connection](connection.md): startup, FluidNC transport, watchdog, status and pin diagnostics
-- [Machine](machine.md): machine state, DRO, jogging, homing, unlock, spindle, lathe, MDI and numpad
+- [Machine](machine.md): machine state, DRO, jogging, homing, unlock, spindle, lathe, MDI, numpad
+  and the resonance test
 - [Program](program.md): SD program execution, safety locks, overrides, G-code validation and 3D
   simulation
 - [Tools](tools.md): 15-slot tool table and Z tool-length probing
@@ -51,18 +52,18 @@ Status: Implemented; specification authored retroactively from the codebase. Exi
 yet cite Format 0.1 IDs.
 Next I: 11
 Next T: 4
-Next U: 112
-Next R: 383
-Next E: 406
-Next F: 7
+Next U: 116
+Next R: 397
+Next E: 415
+Next F: 8
 Next N: 6
 Next C: 10
-Next M: 94
-Next P: 12
+Next M: 96
+Next P: 13
 Next B: 15
-Next D: 51
-Next X: 10
-Next Q: 17
+Next D: 53
+Next X: 11
+Next Q: 18
 
 ## Defs
 - def {MachineType} = `MILL` or `LATHE`, declared by FluidNC in `[ESP800]` `meta:machine=...`
@@ -189,8 +190,8 @@ Next Q: 17
 - [I7] Saving `config.yaml` preserves all comments, blank lines, line endings, key order, and
   unrecognized sections/keys byte-for-byte on unchanged lines ([R83], [B3]).
 - [I8] Keyboard jogging always cancels motion (`0x85`) on key release or on window blur while a jog
-  is active, and never
-  triggers while a text input, textarea, select or modal numpad has focus ([R25], [R26]).
+  is active, and never triggers while a text input, textarea, select or modal numpad has focus
+  ([R25], [R26]).
 - [I9] Real-time single-byte commands (`?`, `!`, `~`, `0x18`, `0x85`, and `>= 0x80` overrides)
   bypass the line command queue so Pause, Reset, Jog Cancel and Overrides are never stuck behind
   queued G-code ([R8]).
@@ -234,6 +235,10 @@ Next Q: 17
   `fillet`, `other`).
 - [X9] TouchNC does not support multi-offset or gang (multi-fixture) machining: its CAM programs and
   zeroing use only `G54`, and it has no work offset selector ([D18]).
+- [X10] The resonance test ([R383]) detects nothing itself (no accelerometer, microphone or audio
+  analysis), runs only on a Mill, and keeps its results on screen for the session: no bands are
+  saved to {preferences}, `localStorage`, files or `config.yaml`, nothing is exported, and FluidNC
+  does not skip resonant feeds (future firmware work).
 
 ## Discretionary
 - Exact icon artwork, minor CSS spacing, and wording of non-quoted informational messages not listed

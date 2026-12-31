@@ -34,7 +34,7 @@ import '../ui/ui';
 import '../ui/icons';
 import {element} from '../ui/ui';
 import {sendCommand, sendCommandAndGetStatus} from '../http/http';
-import {JogPanel, setJoggingAllowed} from './jogPanel';
+import {JogPanel, setJoggingAllowed, setKeyboardJogBlocked} from './jogPanel';
 import {KEYBOARD_JOGGING_ONLY} from '../config/jogConfig';
 import {processMachineState} from './machine';
 import {messages} from '../messages/messages';
@@ -134,6 +134,19 @@ describe('step mode', () => {
     keyDown('ArrowUp', {repeat: true});
     expect(jogs()).toHaveLength(1);
   });
+});
+
+test('[R392] keyboard jogging sends nothing while the resonance test blocks it', () => {
+  setKeyboardJogBlocked(true);
+  try {
+    keyDown('ArrowLeft');
+    keyDown('PageUp');
+    expect(jogs()).toEqual([]);
+  } finally {
+    setKeyboardJogBlocked(false);
+  }
+  keyDown('ArrowLeft');
+  expect(jogs()).toEqual(['$J=G91 F100.00 X+0.01']);
 });
 
 test('unmapped keys are ignored and not prevented', () => {
